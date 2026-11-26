@@ -1,0 +1,12 @@
+{
+  admin off
+}
+http://nas-test.local:18449 {
+  handle /syncthing/* {
+    route {
+      request_header Host "127.0.0.1:18996"
+      uri strip_prefix /syncthing
+      reverse_proxy 127.0.0.1:18996
+    }
+  }
+}
