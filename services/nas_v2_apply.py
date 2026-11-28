@@ -1,24 +1,19 @@
 #!/usr/bin/env python3
-"""Transactional file-level apply primitives for Managed Services V2.
-
-The core materializes derived effective/plan files transactionally. Native
-projection adapters stage their files through the same boundary before any
-reload/reconcile action is permitted.
-"""
+"""Compile and render Managed Services V2 for the transactional apply worker."""
 
 from __future__ import annotations
 
+import base64
 import copy
 import hashlib
 import json
 import os
 import pathlib
 import stat
-import tempfile
+import subprocess
 from dataclasses import dataclass, field
 from typing import Any
 
-from nas_common import fsync_directory as _fsync_directory
 from nas_v2_accelerator import enabled_capabilities, load_platform_inventory, resolve_effective
 from nas_v2_backup import compile_backup_projection
 from nas_v2_caddy import generate_caddyfile, portal_bytes, validate_caddyfile
@@ -151,22 +146,6 @@ def _bind_platform_vlan_parent(effective: dict[str, Any], vlan_parent: str | Non
     return bound
 
 
-def _prepare_temp(path: pathlib.Path, data: bytes, mode: int) -> pathlib.Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, raw_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
-    temp = pathlib.Path(raw_name)
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(data)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.chmod(temp, mode)
-        return temp
-    except Exception:
-        temp.unlink(missing_ok=True)
-        raise
-
-
 _V2_OWNED_DIRS = {
     "units",
     "descriptors",
@@ -219,91 +198,28 @@ def _projection_stale_files(root: pathlib.Path, current: set[pathlib.Path]) -> s
     return stale
 
 
-def _replace_bundle(
-    files: list[tuple[pathlib.Path, bytes, int]],
-    *,
-    remove_paths: set[pathlib.Path] | None = None,
-) -> set[pathlib.Path]:
-    """Replace/delete generated files as one bundle, restoring prior bytes on failure."""
-    replacement_paths = {path for path, _data, _mode in files}
-    removals = set() if remove_paths is None else set(remove_paths) - replacement_paths
-    changed_files: list[tuple[pathlib.Path, bytes, int]] = []
-    for path, data, mode in files:
-        try:
-            if path.read_bytes() == data and path.stat().st_mode & 0o777 == mode:
-                continue
-        except FileNotFoundError:
-            pass
-        changed_files.append((path, data, mode))
+def _run_worker(request: dict[str, Any], lock_fd: int | None) -> None:
+    worker = os.environ.get("NAS_V2_APPLY_WORKER_BIN", "nas-v2-apply-worker")
+    result = subprocess.run(
+        [worker],
+        input=json.dumps(request),
+        text=True,
+        stderr=subprocess.PIPE,
+        check=False,
+        pass_fds=() if lock_fd is None else (lock_fd,),
+    )
+    if result.returncode:
+        raise SystemdProjectionError(result.stderr.strip() or f"apply worker exited {result.returncode}")
 
-    prepared: list[tuple[pathlib.Path, pathlib.Path]] = []
-    previous: dict[pathlib.Path, tuple[bytes, int] | None] = {}
-    mutated: list[pathlib.Path] = []
+
+def _would_change(path: pathlib.Path, data: bytes, mode: int) -> bool:
     try:
-        for path, data, mode in changed_files:
-            try:
-                stat_result = path.stat()
-                previous[path] = (path.read_bytes(), stat_result.st_mode & 0o777)
-            except FileNotFoundError:
-                previous[path] = None
-            prepared.append((path, _prepare_temp(path, data, mode)))
-        for path in removals:
-            try:
-                stat_result = path.stat()
-                previous[path] = (path.read_bytes(), stat_result.st_mode & 0o777)
-            except FileNotFoundError:
-                previous[path] = None
-
-        try:
-            for path, temp in prepared:
-                os.replace(temp, path)
-                mutated.append(path)
-            for path in sorted(removals, key=str):
-                try:
-                    path.unlink()
-                except FileNotFoundError:
-                    continue
-                mutated.append(path)
-            for directory in {path.parent for path in mutated}:
-                _fsync_directory(directory)
-        except Exception:
-            for path in reversed(mutated):
-                old = previous[path]
-                if old is None:
-                    path.unlink(missing_ok=True)
-                    _fsync_directory(path.parent)
-                    continue
-                rollback = _prepare_temp(path, old[0], old[1])
-                os.replace(rollback, path)
-                _fsync_directory(path.parent)
-            raise
-    finally:
-        for _path, temp in prepared:
-            temp.unlink(missing_ok=True)
-    return {path for path, _data, _mode in changed_files} | {
-        path for path in removals if previous.get(path) is not None
-    }
-
-
-def _write_unpublished_bundle(files: list[tuple[pathlib.Path, bytes, int]]) -> None:
-    """Write a new, unpublished tree; its caller discards it on any failure."""
-    destinations = [path for path, _data, _mode in files]
-    if len(destinations) != len(set(destinations)):
-        raise SystemdProjectionError("duplicate unpublished generation destination")
-    for path in destinations:
-        if path.exists() or path.is_symlink():
-            raise SystemdProjectionError(f"unpublished generation destination already exists: {path}")
-    prepared: list[tuple[pathlib.Path, pathlib.Path]] = []
-    try:
-        for path, data, mode in files:
-            prepared.append((path, _prepare_temp(path, data, mode)))
-        for path, temp in prepared:
-            os.replace(temp, path)
-        for directory in {path.parent for path in destinations}:
-            _fsync_directory(directory)
-    finally:
-        for _path, temp in prepared:
-            temp.unlink(missing_ok=True)
+        info = path.stat()
+        if not stat.S_ISREG(info.st_mode):
+            raise SystemdProjectionError(f"unexpected non-regular projection destination: {path}")
+        return stat.S_IMODE(info.st_mode) & 0o777 != mode or path.read_bytes() != data
+    except FileNotFoundError:
+        return True
 
 
 def _compile_document_with_platform(
@@ -465,31 +381,8 @@ def _service_storage_dirs(effective: dict[str, Any]) -> list[pathlib.Path]:
     return uniq
 
 
-def _ensure_service_dirs(effective: dict[str, Any]) -> None:
-    """Create required app directories, failing closed in the root reconciler."""
-    strict = os.geteuid() == 0
-    gid: int | None = None
-    if strict:
-        import grp
-
-        try:
-            gid = grp.getgrnam("nas-operations").gr_gid
-        except KeyError as exc:
-            raise SystemdProjectionError(
-                "unable to prepare service storage directory: nas-operations group is missing"
-            ) from exc
-
-    for path in _service_storage_dirs(effective):
-        try:
-            path.mkdir(parents=True, exist_ok=True)
-            os.chmod(path, 0o750)
-            if strict:
-                assert gid is not None
-                os.chown(path, 0, gid)
-        except OSError as exc:
-            if strict:
-                raise SystemdProjectionError(f"unable to prepare service storage directory {path}: {exc}") from exc
-            continue
+def _ensure_service_dirs(effective: dict[str, Any], lock_fd: int | None = None) -> None:
+    _run_worker({"storage": [str(path) for path in _service_storage_dirs(effective)]}, lock_fd)
 
 
 def apply(
@@ -501,7 +394,7 @@ def apply(
     firewalld: FirewalldProjection | None = None,
     portal: PortalProjection | None = None,
 ) -> dict[str, Any]:
-    with authority_lock(paths.desired):
+    with authority_lock(paths.desired) as lock_fd:
         if paths.unpublished_generation and paths.history_repository is None:
             raise SystemdProjectionError("unpublished generation requires guarded history authority")
         if os.environ.get("NAS_V2_APPLY_BUDGET"):
@@ -518,7 +411,7 @@ def apply(
         effective, plan = _compile_paths_inner(paths)
         if desired_revision is not None:
             plan["desiredRevision"] = desired_revision
-        _ensure_service_dirs(effective)
+        _ensure_service_dirs(effective, lock_fd)
         try:
             needs_firewalld = requires_firewalld(effective)
         except PodmanNetworkProjectionError as exc:
@@ -547,33 +440,39 @@ def apply(
             files.extend(_firewalld_files(effective, firewalld))
 
         if paths.unpublished_generation:
-            if stale:
-                raise SystemdProjectionError("unpublished generation unexpectedly contains stale files")
-            plan["changedFiles"] = sorted(str(path) for path, _data, _mode in files) + [str(paths.plan)]
-            plan["changedFiles"].sort()
-            files.append((paths.plan, _json_bytes(plan), 0o640))
-            _write_unpublished_bundle(files)
-            return plan
-
-        def _would_change(path: pathlib.Path, data: bytes, mode: int) -> bool:
-            try:
-                return path.read_bytes() != data or (path.stat().st_mode & 0o777) != mode
-            except FileNotFoundError:
-                return True
-
-        predicted: set[pathlib.Path] = {path for path, data, mode in files if _would_change(path, data, mode)}
-        predicted.update({path for path in stale if path.exists()})
-        plan["changedFiles"] = sorted(str(path) for path in predicted)
-        plan_bytes = _json_bytes(plan)
-        if _would_change(paths.plan, plan_bytes, 0o640):
-            predicted.add(paths.plan)
-            plan["changedFiles"] = sorted(str(path) for path in predicted)
+            predicted = {path for path, _data, _mode in files} | {paths.plan}
+            plan["changedFiles"] = sorted(map(str, predicted))
             plan_bytes = _json_bytes(plan)
+        else:
+            predicted = {path for path, data, mode in files if _would_change(path, data, mode)}
+            predicted.update(path for path in stale if path.exists())
+            plan["changedFiles"] = sorted(map(str, predicted))
+            plan_bytes = _json_bytes(plan)
+            if _would_change(paths.plan, plan_bytes, 0o640):
+                predicted.add(paths.plan)
+                plan["changedFiles"] = sorted(map(str, predicted))
+                with_plan = _json_bytes(plan)
+                if _would_change(paths.plan, with_plan, 0o640):
+                    plan_bytes = with_plan
+                else:
+                    # Settle on the plan that omits itself when the other entries match.
+                    plan["changedFiles"] = [path for path in plan["changedFiles"] if path != str(paths.plan)]
+
         files.append((paths.plan, plan_bytes, 0o640))
-        changed = _replace_bundle(files, remove_paths=stale)
-        if {str(path) for path in changed} != set(plan["changedFiles"]):
-            plan["changedFiles"] = sorted(str(path) for path in changed)
-            _replace_bundle([(paths.plan, _json_bytes(plan), 0o640)], remove_paths=set())
+        _run_worker(
+            {
+                "bundle": {
+                    "files": [
+                        {"path": str(path), "data": base64.b64encode(data).decode("ascii"), "mode": mode}
+                        for path, data, mode in files
+                    ],
+                    "remove": sorted(map(str, stale)),
+                    "changed": sorted(map(str, predicted)),
+                    "unpublished": paths.unpublished_generation,
+                }
+            },
+            lock_fd,
+        )
         return plan
 
 

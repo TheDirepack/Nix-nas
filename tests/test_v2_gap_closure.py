@@ -796,7 +796,7 @@ class ApplyGapTests(unittest.TestCase):
         self.assertTrue(any("demo" in str(d) for d in dirs))
         apply_mod._ensure_service_dirs(eff)
 
-    def test_stale_and_replace_bundle(self):
+    def test_stale_projection(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             p = root / "units" / "nas-v2-demo.service"
@@ -809,11 +809,6 @@ class ApplyGapTests(unittest.TestCase):
             extra.write_text("extra", encoding="utf-8")
             stale2 = apply_mod._projection_stale_files(root, cur)
             self.assertIn(extra, stale2)
-            dest = root / "out.json"
-            changed = apply_mod._replace_bundle([(dest, b"hello", 0o644)])
-            self.assertIn(dest, changed)
-            changed2 = apply_mod._replace_bundle([(dest, b"hello", 0o644)])
-            self.assertEqual(changed2, set())
 
 
 class SessionGapTests(unittest.TestCase):

@@ -1,5 +1,15 @@
 {
   "executables": {
+    "nas-v2-apply-worker": {
+      "fuzzStrategy": "unknown-argv",
+      "source": "go/cmd/nas-v2-apply-worker/main.go",
+      "systemTest": "tests/vm/adversarial-installed.py",
+      "tests": [
+        "go/cmd/nas-v2-apply-worker/main_test.go",
+        "go/internal/v2apply/bundle_test.go",
+        "tests/test_v2_apply_stale_projection.py"
+      ]
+    },
     "nas-v2": {
       "fuzzStrategy": "unknown-argv",
       "source": "services/nas_v2_cli.py",

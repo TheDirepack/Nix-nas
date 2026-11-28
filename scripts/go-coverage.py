@@ -25,11 +25,13 @@ BLACKBOX_SUITES = (
     "tests.test_zfs_key_staging",
     "tests.test_setup",
     "tests.test_v2_setup_runtime_coverage",
+    "tests.test_v2_apply_stale_projection",
 )
 FLOORS = {
     "cmd/nas-keepass-setup": 72.0,
     "cmd/nas-secrets": 60.0,
     "cmd/nas-unlock-api": 55.0,
+    "cmd/nas-v2-apply-worker": 60.0,
     "internal/cmdexec": 85.0,
     "internal/config": 67.0,
     "internal/hardening": 100.0,
@@ -42,6 +44,7 @@ FLOORS = {
     "internal/syspath": 80.0,
     "internal/txn": 80.0,
     "internal/unlockapi": 88.0,
+    "internal/v2apply": 73.0,
 }
 
 

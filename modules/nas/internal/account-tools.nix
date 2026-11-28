@@ -7,6 +7,7 @@ let
     cfg
     copypartyUserConfigDir
     lib
+    nasKeepass
     nasKeepassSetup
     nasSecrets
     nasUpdate
@@ -69,6 +70,9 @@ let
       "nas_v2_control"
       "nas_v2_editor"
       "nas_v2_session"
+    ];
+    makeWrapperArgs = [
+      "--set" "NAS_V2_APPLY_WORKER_BIN" "${nasKeepass}/bin/nas-v2-apply-worker"
     ];
     doCheck = false;
   };

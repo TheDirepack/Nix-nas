@@ -14,9 +14,7 @@ let
     secretRoot
   ;
 
-  # The KeePass secret system: nas-secrets, nas-unlock-api and
-  # nas-keepass-setup. Regenerate vendorHash with scripts/go-vendor-hash.py
-  # after a go.mod change.
+  # Regenerate vendorHash with scripts/go-vendor-hash.py after a go.mod change.
   buildKeepassGoModule = pkgs.buildGoModule.override {
     go = pkgs.buildPackages.callPackage ../../../go/toolchain.nix { };
   };
@@ -29,6 +27,7 @@ let
       "cmd/nas-keepass-setup"
       "cmd/nas-secrets"
       "cmd/nas-unlock-api"
+      "cmd/nas-v2-apply-worker"
     ];
     env.CGO_ENABLED = 0;
     ldflags = [ "-s" "-w" ];

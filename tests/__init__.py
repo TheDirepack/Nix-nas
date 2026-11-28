@@ -3,11 +3,14 @@
 import os
 import unittest
 
-if "NAS_KEEPASS_SETUP_BIN" not in os.environ:
-    # Setup code validates KeePass passwords through the Go helper.
-    from tests.go_binaries import binary
+from tests.go_binaries import binary
 
-    try:
-        os.environ["NAS_KEEPASS_SETUP_BIN"] = str(binary("nas-keepass-setup"))
-    except unittest.SkipTest:
-        pass
+for setting, name in (
+    ("NAS_KEEPASS_SETUP_BIN", "nas-keepass-setup"),
+    ("NAS_V2_APPLY_WORKER_BIN", "nas-v2-apply-worker"),
+):
+    if setting not in os.environ:
+        try:
+            os.environ[setting] = str(binary(name))
+        except unittest.SkipTest:
+            pass
