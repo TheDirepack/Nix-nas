@@ -131,3 +131,29 @@ func assertTrace(t *testing.T, path string, want []string) {
 		t.Fatalf("command order = %q, want %q", got, want)
 	}
 }
+
+func TestRecoveryPublisherPreservesPreviousKeyOnInvalidInput(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "recovery")
+	key := strings.Repeat("CD", 32)
+	if err := publishRecoveryKey(path, strings.NewReader(key), os.Geteuid(), os.Getegid()); err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []string{key[:63], key + "\n", strings.Repeat("g", 64)} {
+		if err := publishRecoveryKey(path, strings.NewReader(invalid), os.Geteuid(), os.Getegid()); err == nil {
+			t.Fatal("publisher accepted malformed key")
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil || string(raw) != key {
+			t.Fatalf("previous recovery key lost: %v", err)
+		}
+	}
+	if err := publishRecoveryKey(filepath.Join(path, "missing"), strings.NewReader(key), os.Geteuid(), os.Getegid()); err == nil {
+		t.Fatal("publisher accepted a non-directory parent")
+	}
+}
+
+func TestRecoveryPublisherRejectsRelativePath(t *testing.T) {
+	if code := run([]string{"--publish-recovery-key", "relative"}); code != 1 {
+		t.Fatalf("publisher exit = %d", code)
+	}
+}

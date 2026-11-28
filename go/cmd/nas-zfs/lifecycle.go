@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -214,10 +216,31 @@ func (a app) export(ctx context.Context, output string) error {
 	if key.Fingerprint() != stored {
 		return errors.New("the stored ZFS key does not match the configured encryption root")
 	}
-	result, err := a.runner.InstallSecret(ctx, a.Install, cmdexec.Word(output), key)
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	result, err := a.runner.PublishZFSRecoveryKey(context.WithoutCancel(ctx), cmdexec.Program(self), cmdexec.Word(output), key)
 	if err := commandError(err, result); err != nil {
 		return err
 	}
 	fmt.Printf("Wrote a root-only recovery key to %s. Store it offline and test it before relying on encryption.\n", output)
 	return nil
+}
+
+func publishRecoveryKey(path string, input io.Reader, uid, gid int) error {
+	key, err := secret.ReadHexZFSKey(input)
+	if err != nil {
+		return err
+	}
+	defer key.Secret().Destroy()
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return secret.PublishRecoveryKey(root, filepath.Base(path), key, uid, gid)
 }

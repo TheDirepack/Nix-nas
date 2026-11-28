@@ -398,3 +398,50 @@ func TestReadStagedZFSKeyRejectsSymlinkAndUnsafeFile(t *testing.T) {
 		t.Fatalf("open key with unsafe permissions: %v", err)
 	}
 }
+
+func TestPublishRecoveryKeyReplacesFileAndPreservesFailedDestination(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	value := strings.Repeat("A0", 32)
+	key, err := ReadHexZFSKey(strings.NewReader(value))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer key.Secret().Destroy()
+	if err := PublishRecoveryKey(root, "../recovery", key, os.Geteuid(), os.Getegid()); err == nil {
+		t.Fatal("publisher accepted an output outside its directory")
+	}
+	if err := root.WriteFile("recovery", []byte("old key"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.Mkdir("directory", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := PublishRecoveryKey(root, "directory", key, os.Geteuid(), os.Getegid()); err == nil {
+		t.Fatal("publisher replaced a directory")
+	}
+	if st, err := root.Stat("directory"); err != nil || !st.IsDir() {
+		t.Fatalf("directory lost after failed publish: %v", err)
+	}
+	if err := PublishRecoveryKey(root, "recovery", key, os.Geteuid(), os.Getegid()); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := root.ReadFile("recovery")
+	if err != nil || string(raw) != value {
+		t.Fatalf("incorrect recovery key: %v", err)
+	}
+	if st, err := root.Stat("recovery"); err != nil || st.Mode().Perm() != 0o400 {
+		t.Fatalf("incorrect recovery key permissions: %v", err)
+	}
+	dir, err := root.Open(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	if names, err := dir.Readdirnames(-1); err != nil || len(names) != 2 {
+		t.Fatalf("publisher left staging files: %v (%v)", names, err)
+	}
+}

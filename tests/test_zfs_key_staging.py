@@ -34,10 +34,26 @@ class ZfsKeyStagingTests(unittest.TestCase):
         argv = [str(binary("nas-zfs")), command]
         if export:
             argv.append(str(output))
+            if fail_install:
+                output.mkdir()
+                (output / "marker").touch()
 
         stubs = {
             "id": 'test "$1" = -nG && echo "users nas-administrators"',
-            "sudo": 'if [ "$1" = -v ]; then exit 0; fi; if [ "$1" = -n ]; then shift; fi; shift; exec "$@"',
+            "sudo": """
+if [ "$1" = -v ]; then exit 0; fi
+if [ "$1" = -n ]; then shift; fi
+test "$1" = --
+shift
+if [ "${2:-}" = --publish-recovery-key ]; then
+    staging=$("$REAL_MKTEMP" -d "$PWD/publisher.XXXXXX")
+    trap 'rm -rf -- "$staging"' EXIT
+    "$REAL_INSTALL" -T -m 0400 -- /dev/stdin "$staging/key"
+    mv -fT -- "$staging/key" "$3"
+else
+    exec "$@"
+fi
+""",
             "mktemp": 'exec "$REAL_MKTEMP" "$PWD/runtime.XXXXXX"',
             "install": """
 test "${FAIL_INSTALL:-0}" = 0 || exit 92
@@ -101,8 +117,11 @@ esac
             if result.returncode == 0:
                 self.assertEqual(output.read_text(), key)
                 self.assertEqual(output.stat().st_mode & 0o777, 0o400)
+            elif fail_install:
+                self.assertTrue((output / "marker").is_file())
             else:
                 self.assertFalse(output.exists())
+            self.assertEqual(list(work.glob("publisher.*")) + list(work.glob(".nas-zfs-key-*")), [])
         elif result.returncode == 0:
             self.assertIn(f"org.nixos:key={fingerprint}", (work / "zfs.log").read_text())
         self.assertNotIn(key, result.stdout + result.stderr)
@@ -220,7 +239,7 @@ esac
         for export in (False, True):
             with self.subTest(export=export):
                 result = self.run_key_path(export=export, fail_install=True)
-                self.assertEqual(result.returncode, 92, result.stderr)
+                self.assertEqual(result.returncode, 1 if export else 92, result.stderr)
 
 
 if __name__ == "__main__":

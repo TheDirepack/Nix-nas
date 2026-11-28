@@ -292,6 +292,19 @@ run_as_admin_with_stdin "$(nas_vm_ordinary_wait_seconds)" nas-zfs-export-recover
 cmp -s /tmp/nas-zfs-recovery.key /run/nas-secrets/zfs/dataset-key
 pass "recovery-key export matches the staged KeePassXC key"
 
+blocked_output="$(mktemp -d /tmp/nas-zfs-export-blocked.XXXXXX)"
+touch "$blocked_output/marker"
+if run_as_admin_with_stdin "$(nas_vm_ordinary_wait_seconds)" nas-zfs-export-recovery-key "$blocked_output"; then
+  fail "recovery-key export replaced a directory"
+fi
+[[ -f "$blocked_output/marker" ]] || fail "failed publication damaged the existing destination"
+if find /tmp -maxdepth 1 -type d -name '.nas-zfs-key-*' -print -quit | grep -q .; then
+  fail "failed publication left a recovery-key staging directory"
+fi
+rm -- "$blocked_output/marker"
+rmdir -- "$blocked_output"
+pass "failed publication preserves the existing destination and removes its staged key"
+
 fingerprint_property=org.nixos:keystore-sha256
 correct_fingerprint="$(zfs get -H -o value "$fingerprint_property" tank/nas)"
 zfs set "$fingerprint_property=$(printf '0%.0s' {1..64})" tank/nas

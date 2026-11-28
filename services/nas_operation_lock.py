@@ -352,22 +352,24 @@ def operation_state() -> dict[str, Any]:
 
 def _run_terminable(command: list[str], environment: dict[str, str]) -> int:
     child = None
-    pending = False
+    pending = None
 
-    def forward(_signum: int, _frame: Any) -> None:
+    def forward(signum: int, _frame: Any) -> None:
         nonlocal pending
-        pending = True
-        if child is not None:
-            child.terminate()
+        if child is None:
+            pending = signum
+        else:
+            child.send_signal(signum)
 
-    previous = signal.signal(signal.SIGTERM, forward)
+    previous = {signum: signal.signal(signum, forward) for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
     try:
         child = subprocess.Popen(command, env=environment)
-        if pending:
-            child.terminate()
+        if pending is not None:
+            child.send_signal(pending)
         return child.wait()
     finally:
-        signal.signal(signal.SIGTERM, previous)
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -390,7 +392,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Validate the inherited parent coordination token instead of launching a command.",
     )
     parser.add_argument(
-        "--forward-termination", action="store_true", help="Keep the lock while the child handles SIGTERM."
+        "--forward-termination", action="store_true", help="Keep the lock while the child handles termination signals."
     )
     parser.add_argument("command", nargs=argparse.REMAINDER, help="Command argv after --")
     args = parser.parse_args(argv)

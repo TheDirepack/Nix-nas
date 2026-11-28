@@ -43,7 +43,7 @@ func (a app) create(ctx context.Context) (err error) {
 	// Observe mktemp and create to completion before deciding what we own.
 	rollback := context.WithoutCancel(ctx)
 	result, err = a.runner.RunRoot(rollback, cmdexec.Root(a.Mktemp,
-		cmdexec.Word("/run/nas-zfs-bootstrap.XXXXXX")).Stdout(cmdexec.Capture).Stderr(cmdexec.Inherit))
+		cmdexec.Word("/run/nas-zfs-bootstrap.XXXXXX")).WithTerminationGroup().Stdout(cmdexec.Capture).Stderr(cmdexec.Inherit))
 	if err := commandError(err, result); err != nil {
 		return err
 	}
@@ -52,11 +52,12 @@ func (a app) create(ctx context.Context) (err error) {
 	defer func() {
 		var cleanup error
 		if err != nil && created {
-			if destroyErr := a.root(rollback, a.ZFS, "destroy", a.Dataset); destroyErr != nil {
+			// A concurrent upstream ZFS writer may own descendants of this dataset.
+			if destroyErr := a.bootstrapCommand(rollback, a.ZFS, "destroy", a.Dataset); destroyErr != nil {
 				cleanup = fmt.Errorf("could not destroy %s after encrypted bootstrap failed. Recover or destroy it before retrying setup: %w", a.Dataset, destroyErr)
 			}
 		}
-		if rmErr := a.root(rollback, a.Remove, "-f", "--", tmp); rmErr != nil {
+		if rmErr := a.bootstrapCommand(rollback, a.Remove, "-f", "--", tmp); rmErr != nil {
 			cleanup = errors.Join(cleanup, fmt.Errorf("could not remove bootstrap key at %s: %w", tmp, rmErr))
 		}
 		if cleanup != nil {
@@ -71,7 +72,7 @@ func (a app) create(ctx context.Context) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := a.root(rollback, a.ZFS, "create", "-p",
+	if err := a.bootstrapCommand(rollback, a.ZFS, "create", "-p",
 		"-o", "encryption="+a.Algorithm, "-o", "keyformat=hex",
 		"-o", "keylocation=file://"+tmp, "-o", "canmount=off",
 		"-o", "mountpoint="+a.Mountpoint, a.Dataset); err != nil {
@@ -127,4 +128,9 @@ func bootstrapFault(step string) error {
 		return fmt.Errorf("Injected ZFS bootstrap failure after %s: %w", step, exitError(97))
 	}
 	return nil
+}
+
+func (a app) bootstrapCommand(ctx context.Context, program cmdexec.Program, args ...string) error {
+	result, err := a.runner.RunRoot(ctx, cmdexec.Root(program, words(args)...).WithTerminationGroup().Stderr(cmdexec.Inherit))
+	return commandError(err, result)
 }

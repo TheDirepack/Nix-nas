@@ -87,6 +87,17 @@ func run(args []string) int {
 		return 2
 	}
 	name, args := args[0], args[1:]
+	if name == "--publish-recovery-key" {
+		if os.Geteuid() != 0 || len(args) != 1 || !validPath(args[0]) {
+			fmt.Fprintln(os.Stderr, "recovery-key publisher requires root and an absolute output file")
+			return 1
+		}
+		if err := publishRecoveryKey(args[0], os.Stdin, 0, 0); err != nil {
+			fmt.Fprintln(os.Stderr, "publish recovery key:", err)
+			return 1
+		}
+		return 0
+	}
 	switch name {
 	case "nas-zfs-lock", "nas-zfs-unlock", "nas-zfs-create-encrypted-dataset", "nas-zfs-export-recovery-key":
 	default:
