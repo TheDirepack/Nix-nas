@@ -57,8 +57,12 @@ class GoToolingTests(unittest.TestCase):
     def test_nix_packaging_pins_a_vendor_hash_and_the_go_entry_points(self) -> None:
         nix = (ROOT / "modules/nas/internal/secret-tools.nix").read_text(encoding="utf-8")
         self.assertRegex(nix, r'vendorHash = "sha256-[A-Za-z0-9+/]{43}=";')
+        accounts = (ROOT / "modules/nas/internal/account-tools.nix").read_text(encoding="utf-8")
         for command in sorted(os.listdir(ROOT / "go/cmd")):
-            self.assertIn(f'"cmd/{command}"', nix)
+            self.assertIn(f'"cmd/{command}"', nix + accounts)
+        self.assertIn("nasCockpitDispatch = buildNasGoModule", accounts)
+        self.assertIn("main.workerPath=${nasPythonApplication}/libexec/nas-cockpit-api-worker", accounts)
+        self.assertIn('exec ${nasCockpitApiScript} "$@"', accounts)
 
     def test_go_module_targets_the_pinned_nix_toolchain(self) -> None:
         mod = (ROOT / "go/go.mod").read_text(encoding="utf-8")

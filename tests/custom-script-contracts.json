@@ -30,11 +30,13 @@
     "nas-cockpit-api": {
       "fuzzStrategy": "unknown-argv",
       "sources": [
-        "services/nas_cockpit_api.py",
+        "go/cmd/nas-cockpit-api/main.go",
+        "go/cmd/nas-cockpit-api/payload.go",
         "modules/nas/internal/account-tools.nix"
       ],
       "systemTest": "tests/vm/guest-test.sh",
       "tests": [
+        "go/cmd/nas-cockpit-api/main_test.go",
         "tests/test_cockpit_api.py",
         "tests/test_adversarial_security.py",
         "tests/test_protected_restart_action.py"

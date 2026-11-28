@@ -321,15 +321,6 @@ class CockpitApiTests(unittest.TestCase):
                 api.source_control({"operation": "shell"})
         run.assert_not_called()
 
-    def test_parser_contains_only_current_v2_and_appliance_commands(self) -> None:
-        parser = api.build_parser()
-        help_text = parser.format_help()
-        self.assertNotIn("feature", help_text.lower())
-        with self.assertRaises(SystemExit):
-            parser.parse_args(["feature", "ai", "always"])
-        parsed = parser.parse_args(["managed-service", "grafana", "always"])
-        self.assertEqual(parsed.service, "grafana")
-
 
 class SetupApiTransportTests(unittest.TestCase):
     """A04/A06: the setup API listens on a permissioned Unix socket with bounded requests."""
@@ -349,11 +340,6 @@ class SetupApiTransportTests(unittest.TestCase):
         return handler
 
     def test_serve_listens_on_unix_socket_not_loopback_tcp(self) -> None:
-        parsed = api.build_parser().parse_args(["serve", "--socket-path", "/run/nas-setup-api/setup.sock"])
-        self.assertEqual(parsed.socket_path, "/run/nas-setup-api/setup.sock")
-        help_text = api.build_parser().format_help()
-        self.assertNotIn("--bind", help_text)
-        self.assertNotIn("--port", help_text)
         self.assertNotIn("127.0.0.1", api.SETUP_SOCKET_DOC)
 
     def test_request_framing_rejects_abusive_bodies(self) -> None:

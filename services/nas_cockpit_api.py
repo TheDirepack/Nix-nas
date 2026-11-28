@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import argparse
 import concurrent.futures
 import contextlib
 import fcntl
@@ -145,19 +144,6 @@ def _json_command(
         if optional:
             return {"ok": False, "error": f"{' '.join(command)} returned invalid data"}
         raise ApiError(f"{' '.join(command)} returned invalid data")
-    return value
-
-
-def _json_input() -> dict[str, Any]:
-    raw = sys.stdin.buffer.read(MAX_JSON_INPUT_BYTES + 1)
-    if len(raw) > MAX_JSON_INPUT_BYTES:
-        raise ApiError("JSON request exceeds the input limit")
-    try:
-        value = json.loads(raw.decode("utf-8") or "{}")
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise ApiError("Invalid JSON request") from exc
-    if not isinstance(value, dict):
-        raise ApiError("JSON request must be an object")
     return value
 
 
@@ -800,34 +786,6 @@ def update_control(request: dict[str, Any]) -> dict[str, Any]:
         "stdout": result.stdout,
         "stderr": result.stderr,
     }
-
-
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__)
-    sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("overview")
-    sub.add_parser("operations")
-    sub.add_parser("first-start-status")
-    job = sub.add_parser("first-start-job-status")
-    job.add_argument("job_id")
-    sub.add_parser("first-start")
-    sub.add_parser("first-start-reconcile")
-    action = sub.add_parser("action")
-    action.add_argument("name", help="Host action or enabled Managed Services V2 job identifier")
-    managed = sub.add_parser("managed-service")
-    managed.add_argument("service")
-    managed.add_argument("mode", choices=["off", "on-demand", "always"])
-    sub.add_parser("source-control")
-    sub.add_parser("update-control")
-    serve = sub.add_parser(
-        "serve", help="Serve the first-start setup API on a permissioned Unix socket for the setup wizard"
-    )
-    serve.add_argument(
-        "--socket-path",
-        default=str(pathlib.Path(os.environ.get("NAS_SETUP_SOCKET", "/run/nas-setup-api/setup.sock"))),
-        help="Unix socket path for the setup API",
-    )
-    return parser
 
 
 SETUP_STATE_PATH = pathlib.Path(os.environ.get("NAS_SETUP_STATE", "/var/lib/nas-setup/state.json"))
@@ -1560,37 +1518,43 @@ def serve_setup_api(socket_path: str | pathlib.Path) -> int:
     return 0
 
 
-def main() -> int:
-    if os.geteuid() != 0 and "--help" not in sys.argv and "-h" not in sys.argv:
+def _worker_request() -> dict[str, Any]:
+    # Go has already bounded the public input. Re-encoding strings can expand it.
+    limit = MAX_JSON_INPUT_BYTES * 6 + 512
+    raw = sys.stdin.buffer.read(limit + 1)
+    if len(raw) > limit:
+        raise ApiError("JSON request exceeds the input limit")
+    request = json.loads(raw.decode("utf-8"))
+    if not isinstance(request, dict):
+        raise ApiError("JSON request must be an object")
+    return request
+
+
+def worker_main() -> int:
+    """Private worker for the installed Go CLI."""
+    if os.geteuid() != 0:
         print("nas-cockpit-api requires Cockpit superuser escalation", file=sys.stderr)
         return 1
-    args = build_parser().parse_args()
+    handlers = {
+        "overview": overview,
+        "operations": operation_state,
+        "first-start-status": first_start_status,
+        "first-start-job-status": first_start_job_status,
+        "first-start": lambda: start_first_start(_worker_request()),
+        "first-start-reconcile": lambda: reconcile_first_start(_worker_request()),
+        "action": run_action,
+        "managed-service": set_managed_service,
+        "source-control": lambda: source_control(_worker_request()),
+        "update-control": lambda: update_control(_worker_request()),
+    }
+    name, *args = sys.argv[1:] or [""]
     try:
-        if args.command == "overview":
-            result = overview()
-        elif args.command == "operations":
-            result = operation_state()
-        elif args.command == "first-start-status":
-            result = first_start_status()
-        elif args.command == "first-start-job-status":
-            result = first_start_job_status(args.job_id)
-        elif args.command == "first-start":
-            result = start_first_start(_json_input())
-        elif args.command == "first-start-reconcile":
-            result = reconcile_first_start(_json_input())
-        elif args.command == "action":
-            result = run_action(args.name)
-        elif args.command == "managed-service":
-            result = set_managed_service(args.service, args.mode)
-        elif args.command == "source-control":
-            result = source_control(_json_input())
-        elif args.command == "update-control":
-            result = update_control(_json_input())
-        elif args.command == "serve":
-            return serve_setup_api(args.socket_path)
-        else:  # pragma: no cover
-            raise ApiError(f"Unsupported command: {args.command}")
-        print(json.dumps(result, indent=2, sort_keys=True))
+        if name == "serve" and len(args) == 1:
+            return serve_setup_api(args[0])
+        handler = handlers.get(name)
+        if handler is None:
+            raise ApiError("Unsupported worker action")
+        print(json.dumps(handler(*args), indent=2, sort_keys=True))
         return 0
     except (ApiError, OSError, ValueError) as exc:
         print(f"nas-cockpit-api: {exc}", file=sys.stderr)
@@ -1598,4 +1562,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(worker_main())

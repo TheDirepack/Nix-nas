@@ -28,7 +28,6 @@ class CliSurfaceTests(unittest.TestCase):
 
     def test_all_argument_driven_python_commands_have_working_help(self) -> None:
         commands = (
-            "nas_cockpit_api",
             "nas_doctor",
             "nas_v2_control",
             "nas_identity_sync",
@@ -57,7 +56,6 @@ class CliSurfaceTests(unittest.TestCase):
 
     def test_python_cli_parsers_reject_hostile_unknown_arguments_without_execution(self) -> None:
         commands = (
-            "nas_cockpit_api",
             "nas_doctor",
             "nas_v2_control",
             "nas_identity_sync",

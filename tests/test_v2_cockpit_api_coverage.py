@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import io
 import json
 import pathlib
 import sys
@@ -35,23 +34,6 @@ class CockpitApiCoverageTests(unittest.TestCase):
             self.assertFalse(api._json_command(["tool"], optional=True)["ok"])
             with self.assertRaisesRegex(api.ApiError, "invalid data"):
                 api._json_command(["tool"])
-
-    def test_json_input_enforces_size_encoding_and_object_shape(self) -> None:
-        class Buffer:
-            def __init__(self, payload: bytes):
-                self.buffer = io.BytesIO(payload)
-
-        with mock.patch.object(api.sys, "stdin", Buffer(b'{"x":1}')):
-            self.assertEqual(api._json_input(), {"x": 1})
-        with mock.patch.object(api.sys, "stdin", Buffer(b"[]")):
-            with self.assertRaisesRegex(api.ApiError, "must be an object"):
-                api._json_input()
-        with mock.patch.object(api.sys, "stdin", Buffer(b"\xff")):
-            with self.assertRaisesRegex(api.ApiError, "Invalid JSON"):
-                api._json_input()
-        with mock.patch.object(api.sys, "stdin", Buffer(b"x" * (api.MAX_JSON_INPUT_BYTES + 1))):
-            with self.assertRaisesRegex(api.ApiError, "input limit"):
-                api._json_input()
 
     def test_json_string_and_list_validation(self) -> None:
         self.assertEqual(api._json_string({"name": "value"}, "name", required=True), "value")
