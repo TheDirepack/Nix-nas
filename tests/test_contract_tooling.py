@@ -567,12 +567,18 @@ class ContractTests(unittest.TestCase):
             "modules/nas/internal/account-tools.nix": 1,
             "modules/nas/internal/maintenance-tools.nix": 1,
             "modules/nas/internal/secret-tools.nix": 2,
-            "modules/nas/internal/zfs-tools.nix": 3,
+            "modules/nas/internal/zfs-tools.nix": 1,
         }
         for filename, count in expected_wrappers.items():
             source = text(filename)
             self.assertNotIn("pkgs.sudo", source, msg=filename)
             self.assertEqual(source.count(wrapper_path), count, msg=filename)
+
+        zfs = text("modules/nas/internal/zfs-tools.nix")
+        wrapper = zfs.split("  zfsCommand = name: classes: ", 1)[1].split("\n  nasZfsUnlock =", 1)[0]
+        self.assertIn(wrapper_path, wrapper)
+        for command in ("nas-zfs-lock", "nas-zfs-create-encrypted-dataset", "nas-zfs-export-recovery-key"):
+            self.assertIn(f'text = zfsCommand "{command}"', zfs)
 
     def test_browser_authorization_matrix_is_exercised_in_qemu(self):
         browser = text("tests/browser/authz.py")
