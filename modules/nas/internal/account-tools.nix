@@ -203,6 +203,14 @@ let
 
   stateRegistryFile = pkgs.writeText "nas-state-authorities.json" (builtins.toJSON stateRegistry);
 
+  nasStateIO = buildNasGoModule {
+    pname = "nas-state-io";
+    subPackages = [ "internal/stateio" ];
+    postInstall = ''
+      mkdir -p "$out/libexec"
+      mv "$out/bin/stateio" "$out/libexec/nas-state-io"
+    '';
+  };
   nasStateScript = "${nasPythonApplication}/bin/nas-state";
   nasState = pkgs.writeShellApplication {
     name = "nas-state";
@@ -219,6 +227,7 @@ let
       export NAS_STATE_RESTORE_UNITS_JSON=${lib.escapeShellArg (builtins.toJSON stateRestoreUnits)}
       export NAS_STATE_SCHEMA=${../../../schemas/state-bundle.schema.json}
       export NAS_STATE_SIGNING_KEY=/run/nas-secrets/state/bundle-signing-key
+      export NAS_STATE_IO=${nasStateIO}/libexec/nas-state-io
       export NAS_VERSION=${lib.escapeShellArg (lib.removeSuffix "\n" (builtins.readFile ../../../VERSION))}
       export NAS_SOURCE_REVISION=${lib.escapeShellArg (toString ../../..)}
       exec ${nasStateScript} "$@"

@@ -42,6 +42,7 @@ FLOORS = {
     "internal/nassecrets": 75.0,
     "internal/secret": 81.0,
     "internal/setupkp": 68.0,
+    "internal/stateio": 73.0,
     "internal/syspath": 80.0,
     "internal/txn": 80.0,
     "internal/unlockapi": 88.0,
@@ -73,6 +74,19 @@ def main(argv: list[str] | None = None) -> int:
                 "GOCOVERDIR": str(blackbox),
                 "NAS_REQUIRE_GO_BINARIES": "1",
             },
+            check=True,
+        )
+        state_io = pathlib.Path(raw) / "nas-state-io"
+        subprocess.run(
+            [args.go, "build", "-cover", "-o", str(state_io), "./internal/stateio"],
+            cwd=ROOT / "go",
+            env=env,
+            check=True,
+        )
+        subprocess.run(
+            [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_state*.py"],
+            cwd=ROOT,
+            env={**env, "GOCOVERDIR": str(blackbox), "NAS_STATE_IO": str(state_io)},
             check=True,
         )
         report = subprocess.run(

@@ -1,0 +1,71 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"strings"
+	"unicode/utf8"
+)
+
+func decodeKey(raw []byte) ([]byte, error) {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) < 64 || len(raw) > 256 {
+		return nil, errors.New("invalid format: must be 64-256 hex digits")
+	}
+	key, err := hex.DecodeString(string(raw))
+	if err != nil {
+		return nil, errors.New("invalid format: must be 64-256 hex digits")
+	}
+	if len(bytes.Trim(key, "\x00")) == 0 {
+		return nil, errors.New("must not be all zeros")
+	}
+	return key, nil
+}
+
+func digestPath(filename string) (string, error) {
+	root, err := os.OpenRoot(path.Dir(filename))
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+
+	items, err := authorityTree(root, path.Base(filename))
+	if err != nil {
+		return "", err
+	}
+	digest := sha256.New()
+	for _, item := range items {
+		if !utf8.ValidString(item.relative) {
+			return "", errors.New("invalid UTF-8 in state authority")
+		}
+		kind := "f"
+		if item.info.IsDir() {
+			kind = "d"
+		}
+		fmt.Fprintf(digest, "%s\x00%s\x00%o\x00", kind, item.relative, item.info.Mode().Perm())
+		if !item.info.IsDir() {
+			file, err := openRegular(root, item.name)
+			if err != nil {
+				return "", err
+			}
+			_, copyErr := io.Copy(digest, file)
+			if err := errors.Join(copyErr, file.Close()); err != nil {
+				return "", err
+			}
+		}
+	}
+	return hex.EncodeToString(digest.Sum(nil)), nil
+}
+
+func position(base, name string) string {
+	if name == base {
+		return "."
+	}
+	return strings.TrimPrefix(name, base+"/")
+}

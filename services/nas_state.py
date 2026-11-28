@@ -576,6 +576,30 @@ def sign_manifest(manifest: Mapping[str, Any]) -> str:
     return hmac.new(key, canonical_manifest_payload(manifest), hashlib.sha256).hexdigest()
 
 
+def state_io_command(operation: str, *args: str | pathlib.Path) -> list[str] | None:
+    helper = os.environ.get("NAS_STATE_IO")
+    return [helper, str(os.getpid()), operation, *(str(arg) for arg in args)] if helper else None
+
+
+def run_state_io(command: list[str], *, payload: bytes | None = None) -> str:
+    try:
+        result = subprocess.run(command, input=payload, capture_output=True, check=False)
+    except OSError as exc:
+        raise StateError(f"Unable to run state I/O helper: {exc}") from exc
+    if result.returncode:
+        raise StateError(result.stderr.decode(errors="replace").strip() or "State I/O helper failed")
+    return result.stdout.decode("ascii")
+
+
+def verify_manifest_signature(manifest: Mapping[str, Any]) -> None:
+    key_path = os.environ.get("NAS_STATE_SIGNING_KEY", str(SIGNING_KEY_PATH))
+    command = state_io_command("verify-signature", key_path, manifest["signature"])
+    if command:
+        run_state_io(command, payload=canonical_manifest_payload(manifest))
+    elif not hmac.compare_digest(manifest["signature"], sign_manifest(manifest)):
+        raise StateError("State bundle signature verification failed")
+
+
 def compatible_version(producer: str, current: str) -> bool:
     if current == "unknown":
         return True
@@ -905,12 +929,69 @@ def _copy_bounded(source: Any, handle: Any, *, member_size: int, total_before: i
     return written
 
 
+def _extract_with_state_io(bundle: pathlib.Path, destination: pathlib.Path, command: list[str]) -> None:
+    try:
+        if not stat.S_ISDIR(destination.lstat().st_mode):
+            raise StateError(f"Extraction destination is not a directory: {destination}")
+        with (
+            tarfile.open(bundle, "r:*", tarinfo=_BoundedTarInfo) as archive,
+            tempfile.TemporaryFile(dir=runtime_root()) as stderr,
+            subprocess.Popen(command, stdin=subprocess.PIPE, stderr=stderr) as process,
+        ):
+            handle = process.stdin
+            assert handle is not None
+            seen: set[str] = set()
+            total = 0
+            try:
+                index = 0
+                while (member := _next_member(archive)) is not None:
+                    index += 1
+                    normalized, total = _check_streamed_header(member, index=index, seen=seen, total=total)
+                    header = {
+                        "name": normalized,
+                        "dir": member.isdir(),
+                        "mode": member.mode & 0o777,
+                        "size": member.size if member.isreg() else 0,
+                    }
+                    handle.write(json.dumps(header, ensure_ascii=False).encode() + b"\n")
+                    if member.isreg():
+                        source = archive.extractfile(member)
+                        if source is None:
+                            raise StateError(f"Unable to extract state member: {member.name}")
+                        with source:
+                            _copy_bounded(
+                                source,
+                                handle,
+                                member_size=member.size,
+                                total_before=total - member.size,
+                                member_name=member.name,
+                            )
+                handle.write(b"null\n")
+                handle.close()
+            except BaseException:
+                # EOF without a commit frame tells the helper to remove partial output.
+                try:
+                    handle.close()
+                except BrokenPipeError:
+                    pass
+                raise
+            if process.wait():
+                stderr.seek(0)
+                raise StateError(stderr.read(COMMAND_OUTPUT_LIMIT).decode(errors="replace").strip())
+    except (OSError, EOFError, tarfile.TarError) as exc:
+        raise StateError(f"State bundle extraction failed: {exc}") from exc
+
+
 def extract_bundle(bundle: pathlib.Path, destination: pathlib.Path) -> None:
     destination_preexisted = lstat_type(destination) != 0
     try:
         destination.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         raise StateError(f"Unable to prepare extraction destination: {exc}") from exc
+    command = state_io_command("extract", destination)
+    if command:
+        _extract_with_state_io(bundle, destination, command)
+        return
     seen: set[str] = set()
     total = 0
     created: list[pathlib.Path] = []
@@ -1072,9 +1153,7 @@ def load_extracted_manifest(staging: pathlib.Path) -> dict[str, Any]:
         raise StateError("State bundle signature metadata is invalid")
     if not compatible_version(manifest["producerVersion"], PRODUCER_VERSION):
         raise StateError(f"State bundle producer {manifest['producerVersion']} is incompatible with {PRODUCER_VERSION}")
-    expected_signature = sign_manifest(manifest)
-    if not hmac.compare_digest(manifest["signature"], expected_signature):
-        raise StateError("State bundle signature verification failed")
+    verify_manifest_signature(manifest)
     if not DIGEST_RE.fullmatch(manifest["registryDigest"]):
         raise StateError("State registry digest has invalid format")
     registry_items = authorities()
@@ -1114,7 +1193,11 @@ def load_extracted_manifest(staging: pathlib.Path) -> dict[str, Any]:
             elif comparison_digest is not None:
                 raise StateError(f"Path authority unexpectedly contains a comparison digest: {name}")
             payload_path = staging.joinpath(*safe_member_name(payload).parts)
-            if lstat_type(payload_path) == 0 or hash_path(payload_path) != digest:
+            command = state_io_command("digest", payload_path)
+            if lstat_type(payload_path) == 0:
+                raise StateError(f"State authority checksum failed: {name}")
+            actual = run_state_io(command).strip() if command else hash_path(payload_path)
+            if actual != digest:
                 raise StateError(f"State authority checksum failed: {name}")
         elif payload is not None or digest is not None or comparison_digest is not None:
             raise StateError(f"Uncaptured authority contains payload metadata: {name}")
@@ -1209,6 +1292,10 @@ def run_systemctl(*arguments: str, check: bool = True) -> subprocess.CompletedPr
 
 
 def remove_path(path: pathlib.Path) -> None:
+    command = state_io_command("remove", path)
+    if command:
+        run_state_io(command)
+        return
     mode = lstat_type(path)
     if mode == 0:
         return
@@ -1296,6 +1383,11 @@ def apply_local_path_policies(path: pathlib.Path, policies: Mapping[str, PathPol
 
 
 def restore_path(source: pathlib.Path, destination: pathlib.Path, authority: Authority) -> None:
+    command = state_io_command("replace", source, destination)
+    if command:
+        policy = authority_root_policy(authority)
+        run_state_io(command, payload=json.dumps(asdict(policy)).encode())
+        return
     ensure_safe_tree(source)
     policies = local_path_policies(destination, authority)
     destination.parent.mkdir(parents=True, exist_ok=True)

@@ -295,6 +295,28 @@ class StateArchiveBoundTests(unittest.TestCase):
                 self.assertEqual(before_public, public.read_text(encoding="utf-8"))
                 self.assertEqual("original-secret\n", sensitive.read_text(encoding="utf-8"))
 
+    def test_bundle_verification_preserves_archive_codecs_and_path_order(self) -> None:
+        root = pathlib.Path(self._tmp.name)
+        public = root / "données & config"
+        public.mkdir()
+        (public / "nested").mkdir()
+        (public / "nested" / ("é" * 100)).write_bytes(b"\x00payload\r\n")
+        (public / "nested.txt").write_bytes(b"sibling")
+        registry = _registry(public, root / "sensitive", root / "missing")
+        original = root / "original.tar.gz"
+        staging = root / "repack"
+        with mock.patch.dict(os.environ, _env(registry)):
+            state.export_bundle(original, include_sensitive=False)
+            manifest = state.validate_bundle(original)
+            state.extract_bundle(original, staging)
+            for index, mode in enumerate(("w", "w:bz2", "w:xz")):
+                with self.subTest(mode=mode):
+                    bundle = root / f"repacked-{index}.tar"
+                    with tarfile.open(bundle, mode, format=tarfile.PAX_FORMAT) as archive:
+                        archive.add(staging / "manifest.json", arcname="manifest.json")
+                        archive.add(staging / "payload", arcname="payload")
+                    self.assertEqual(manifest, state.validate_bundle(bundle))
+
     def test_valid_small_bundles_validate_and_restore(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = pathlib.Path(temporary)
