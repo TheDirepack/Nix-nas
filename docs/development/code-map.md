@@ -88,6 +88,11 @@ offline error format.
 
 Pure Cockpit API and view-model behavior has direct Node coverage. JSX component composition is checked structurally and through the built browser package in CI.
 
+## First-start storage
+
+- `services/nas_setup.py` owns plan confirmation and the durable setup journal.
+- `go/cmd/nas-setup-storage/` applies the confirmed plan in a transient root unit with host device access. It rechecks disk identity and use before each destructive command and calls the installed ZFS lifecycle helpers for encrypted creation and mount verification.
+
 ## KeePass control plane
 
 - `go/cmd/nas-secrets/`, `go/internal/nassecrets/` and `go/internal/txn/` own secret activation, protected-stack restart, and rollback.

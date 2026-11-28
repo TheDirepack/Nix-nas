@@ -7,6 +7,7 @@ let
     cfg
     copypartyUserConfigDir
     lib
+    nasKeepass
     nasKeepassSetup
     nasSecrets
     nasUpdate
@@ -90,6 +91,11 @@ let
     '';
   };
 
+  nasSetupStorage = pkgs.writeShellScript "nas-setup-storage" ''
+    export PATH=${lib.makeBinPath [ pkgs.zfs pkgs.util-linux nasZfsCreateEncryptedDataset nasZfsMountCheck ]}
+    exec ${nasKeepass}/bin/nas-setup-storage ${lib.escapeShellArg cfg.zfsPool} ${lib.escapeShellArg cfg.zfsDataset} ${lib.escapeShellArg cfg.zfsRoot}
+  '';
+
   nasSetupScript = "${nasPythonApplication}/bin/nas-setup";
   nasSetup = pkgs.writeShellApplication {
     name = "nas-setup";
@@ -110,6 +116,7 @@ let
     ];
     text = ''
       export PATH=/run/wrappers/bin:$PATH
+      export NAS_SETUP_STORAGE_BIN=${nasSetupStorage}
       export NAS_KEEPASS_SETUP_BIN=${nasKeepassSetup}/bin/nas-keepass-setup
       export NAS_KEEPASS_DATABASE=${lib.escapeShellArg cfg.secrets.keepassDatabase}
       export NAS_KEEPASS_KEY_FILE=${lib.escapeShellArg (if cfg.secrets.keepassKeyFile == null then "" else cfg.secrets.keepassKeyFile)}

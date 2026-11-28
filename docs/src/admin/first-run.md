@@ -205,6 +205,11 @@ First start page, before retrying. The wizard shows this state, and the step
 that stopped, before you enter passwords, and it does not offer a retry until a
 refreshed plan shows the acknowledgement. An interrupted journal that can resume
 is also shown; resume it with the same administrator and KeePassXC passwords.
+If setup stops during storage mutation, review the host storage unit and the
+actual pool and dataset state from the console or SSH before acknowledging
+recovery. If pool creation was interrupted, recover or import the intended
+pool first. Setup will only resume against an existing pool after a recorded
+creation attempt.
 Keep the recovery terminal available until the protected stack is ready.
 
 Identity database regeneration pauses the timers that trigger identity and

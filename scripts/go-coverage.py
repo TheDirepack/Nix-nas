@@ -29,6 +29,7 @@ BLACKBOX_SUITES = (
 FLOORS = {
     "cmd/nas-keepass-setup": 72.0,
     "cmd/nas-secrets": 60.0,
+    "cmd/nas-setup-storage": 32.0,
     "cmd/nas-unlock-api": 55.0,
     "internal/cmdexec": 85.0,
     "internal/config": 67.0,

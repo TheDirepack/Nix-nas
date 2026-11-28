@@ -28,6 +28,7 @@ let
     subPackages = [
       "cmd/nas-keepass-setup"
       "cmd/nas-secrets"
+      "cmd/nas-setup-storage"
       "cmd/nas-unlock-api"
     ];
     env.CGO_ENABLED = 0;

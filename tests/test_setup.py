@@ -470,85 +470,45 @@ class StorageProvisioningTests(unittest.TestCase):
             with self.assertRaisesRegex(setup.SetupError, "inventory"):
                 setup.validate_storage_request({"createPool": True, "devices": ["/dev/sda"]}, ["/dev/sda"], True)
 
-    def test_pool_creation_uses_a_short_lived_device_helper_for_future_zfs_partitions(self) -> None:
-        calls: list[list[str]] = []
-
-        def capture(command, **_kwargs):
-            calls.append(list(command))
-            output = "off\n" if "encryption" in command else ""
-            return setup.Completed(tuple(command), output, "")
-
+    def test_pool_creation_passes_the_validated_disk_snapshot_to_a_host_unit(self) -> None:
+        snapshot = [{"path": "/dev/disk/by-id/confirmed", "majorMinor": "8:16", "diskSeq": "11"}]
         with (
-            mock.patch.object(setup, "pool_exists", return_value=False),
-            mock.patch.object(setup, "dataset_exists", return_value=True),
-            mock.patch.object(setup, "validate_storage_request"),
-            mock.patch.object(setup, "validate_unused_devices"),
-            mock.patch.object(setup, "run_root", side_effect=capture),
-            mock.patch.object(setup.secrets, "token_hex", return_value="0123456789abcdef"),
+            mock.patch.object(setup, "validate_storage_request", return_value=snapshot),
+            mock.patch.object(
+                setup, "run_root", return_value=setup.Completed((), '{"createdPool":true,"createdDataset":false}', "")
+            ) as root,
         ):
             result = setup.setup_storage(
-                {
-                    "createPool": True,
-                    "devices": ["/dev/disk/by-id/confirmed"],
-                    "topology": "single",
-                    "ashift": 12,
-                    "wipeDevices": False,
-                },
+                {"createPool": True, "devices": ["/dev/disk/by-id/confirmed"]},
                 keepass_password="unused",
                 confirmed_devices=["/dev/disk/by-id/confirmed"],
                 allow_destructive=True,
                 encrypt_storage=False,
             )
-
-        helper = calls[0]
-        self.assertEqual(helper[:2], ["systemd-run", "--quiet"])
-        self.assertIn("--wait", helper)
-        self.assertIn("--collect", helper)
-        self.assertIn("--property=PrivateDevices=no", helper)
-        self.assertIn("--property=DevicePolicy=auto", helper)
-        self.assertIn("--setenv=NAS_SETUP_ALLOW_ROOT=1", helper)
-        self.assertFalse(any(value.startswith("--property=Protect") for value in helper))
+        root.assert_called_once()
+        command = root.call_args.args[0]
+        self.assertEqual(command[:2], ["systemd-run", "--quiet"])
+        self.assertIn("--wait", command)
+        self.assertIn("--collect", command)
+        self.assertIn("--property=PrivateDevices=no", command)
+        self.assertIn("--property=DevicePolicy=auto", command)
+        self.assertIn("--setenv=NAS_SETUP_ALLOW_ROOT=1", command)
+        self.assertIn(setup.STORAGE_MUTATION_UNIT, command)
+        self.assertEqual(command[command.index("--") + 1 :], ["nas-setup-storage"])
         self.assertEqual(
-            helper[helper.index("--") + 1 : -2],
-            [
-                "zpool",
-                "create",
-                "-o",
-                "ashift=12",
-                "-O",
-                "compression=zstd",
-                "-O",
-                "atime=off",
-                "-O",
-                "xattr=sa",
-                "-O",
-                "acltype=posixacl",
-                "-O",
-                "mountpoint=none",
-                "-m",
-                "none",
-            ],
+            json.loads(root.call_args.kwargs["input_text"]),
+            {"devices": snapshot, "topology": "single", "ashift": 12, "wipeDevices": False, "encrypted": False},
         )
-        self.assertEqual(helper[-2:], [setup.ZFS_POOL, "/dev/disk/by-id/confirmed"])
-        self.assertEqual(
-            calls[2][calls[2].index("--") + 1 :],
-            ["zfs", "get", "-H", "-o", "value", "encryption", setup.ZFS_DATASET],
-        )
-        self.assertEqual(calls[3][calls[3].index("--") + 1 :], ["zfs", "mount", setup.ZFS_DATASET])
-        self.assertEqual(calls[4][calls[4].index("--") + 1 :], ["nas-zfs-mount-check"])
         self.assertTrue(result["createdPool"])
 
-    def test_encryption_toggle_creates_the_dataset_through_the_keepass_backed_helper(self) -> None:
-        calls: list[tuple[list[str], str | None, bool]] = []
-
-        def capture(command, *, input_text=None, check=True, **_kwargs):
-            calls.append((list(command), input_text, check))
-            return setup.Completed(tuple(command), "", "")
-
+    def test_encryption_password_follows_plan_on_stdin_only(self) -> None:
         with (
             mock.patch.object(setup, "pool_exists", return_value=True),
-            mock.patch.object(setup, "dataset_exists", return_value=False),
-            mock.patch.object(setup, "run_storage_host", side_effect=capture),
+            mock.patch.object(
+                setup,
+                "run_storage_host",
+                return_value=setup.Completed((), '{"createdPool":false,"createdDataset":true}', ""),
+            ) as host,
         ):
             result = setup.setup_storage(
                 {"createPool": False},
@@ -557,32 +517,12 @@ class StorageProvisioningTests(unittest.TestCase):
                 allow_destructive=False,
                 encrypt_storage=True,
             )
-
-        self.assertEqual(calls, [(["nas-zfs-create-encrypted-dataset"], "database-password\n", True)])
+        header, secret_line = host.call_args.kwargs["input_text"].splitlines()
+        self.assertEqual(json.loads(header), {"devices": [], "encrypted": True})
+        self.assertEqual(secret_line, "database-password")
+        self.assertEqual(host.call_args.args[0], ["nas-setup-storage"])
         self.assertTrue(result["createdDataset"])
         self.assertTrue(result["encrypted"])
-
-    def test_existing_dataset_must_match_the_reviewed_encryption_toggle(self) -> None:
-        for encryption_value, selected in (("off\n", True), ("aes-256-gcm\n", False)):
-            with (
-                self.subTest(encryption_value=encryption_value, selected=selected),
-                mock.patch.object(setup, "pool_exists", return_value=True),
-                mock.patch.object(setup, "dataset_exists", return_value=True),
-                mock.patch.object(
-                    setup,
-                    "run_storage_host",
-                    return_value=setup.Completed(("zfs", "get"), encryption_value, ""),
-                ) as run_storage,
-            ):
-                with self.assertRaisesRegex(setup.SetupError, "does not match the encryption choice"):
-                    setup.setup_storage(
-                        {"createPool": False},
-                        keepass_password="database-password",
-                        confirmed_devices=[],
-                        allow_destructive=False,
-                        encrypt_storage=selected,
-                    )
-            self.assertEqual(run_storage.call_count, 1)
 
     def test_storage_runtime_unlocks_only_when_encryption_was_selected(self) -> None:
         for selected in (True, False):
@@ -877,6 +817,39 @@ class FirstStartStatusTests(unittest.TestCase):
         self.assertIn("identity-database-regeneration", str(result["message"]))
         self.assertIn("reconcile-first-run", str(result["message"]))
         self.assertNotIn("SECRET-BEARING", json.dumps(result))
+
+    def test_interrupted_storage_is_blocked_even_when_mount_is_healthy(self) -> None:
+        result = self.status_with_journal(self.journal("running", "storage"))
+        self.assertEqual(result["status"], "manual-recovery-required")
+        self.assertNotIn("planDigest", result)
+
+    def test_storage_recovery_requires_stopped_helper_and_recovered_pool(self) -> None:
+        for active, pool_present, error in (
+            (True, True, "storage units to stop"),
+            (False, False, "Recover or import"),
+            (False, True, None),
+        ):
+            with self.subTest(active=active, pool_present=pool_present), tempfile.TemporaryDirectory() as tmp:
+                path = pathlib.Path(tmp) / "journal.json"
+                journal = self.journal("running", "storage", metadata={"storageMutation": "create"})
+                path.write_text(json.dumps(journal))
+                with (
+                    mock.patch.object(setup, "JOURNAL_PATH", path),
+                    mock.patch.object(setup, "pool_exists", return_value=pool_present),
+                    mock.patch.object(
+                        setup,
+                        "run_root",
+                        return_value=setup.Completed((), setup.STORAGE_MUTATION_UNIT if active else "", ""),
+                    ),
+                ):
+                    if error is None:
+                        self.assertEqual(
+                            setup.reconcile_first_run("recovered the original pool")["status"], "reconciled"
+                        )
+                    else:
+                        with self.assertRaisesRegex(setup.SetupError, error):
+                            setup.reconcile_first_run("attempted recovery")
+                        self.assertEqual(json.loads(path.read_text())["status"], "running")
 
     def test_verifiable_storage_recovery_stays_submittable(self) -> None:
         journal = self.journal("manual-recovery-required", "storage")
