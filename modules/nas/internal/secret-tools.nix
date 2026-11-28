@@ -29,6 +29,7 @@ let
       "cmd/nas-keepass-setup"
       "cmd/nas-secrets"
       "cmd/nas-unlock-api"
+      "cmd/nas-zfs"
     ];
     env.CGO_ENABLED = 0;
     ldflags = [ "-s" "-w" ];

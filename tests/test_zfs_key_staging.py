@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
-import pathlib
 import pty
-import shlex
+import shutil
 import subprocess
-import tempfile
 import threading
 import time
 import unittest
@@ -14,123 +13,103 @@ import unittest
 from tests.go_binaries import binary
 from tests.nas_secrets_harness import Appliance, entries
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-
 PROMPT = b"KeePass database password: "
 PASSWORD = b"fixture-password"
 
 
 class ZfsKeyStagingTests(unittest.TestCase):
-    def reader_script(self, key: str) -> str:
-        """Wrap the real Go nas-secrets as the key reader.
-
-        Only the KeePassXC database is a fake (a JSON store holding ``key``).
-        The prompt, its terminal handling and the key emission are the
-        production binary, so prompt output that reaches stdout makes the
-        captured key unusable and fails these tests.
-        """
+    def appliance(self, key: str) -> Appliance:
         app = Appliance(store=entries(**{"zfs-dataset-key": key}))
         self.addCleanup(app.close)
         app.write_store(app.entries(), password=PASSWORD.decode())
-        exports = "".join(f"export {name}={shlex.quote(value)}\n" for name, value in app.env().items())
-        return f'#!/bin/sh\n{exports}exec {shlex.quote(str(binary("nas-secrets")))} "$@"\n'
+        return app
 
     def run_key_path(self, *, export: bool, fail_install: bool = False, tty: bool = False):
-        source = (ROOT / "modules/nas/internal/zfs-tools.nix").read_text()
+        key = "ab" * 32
+        fingerprint = hashlib.sha256(key.encode()).hexdigest()
+        app = self.appliance(key)
+        work = app.root
+        output = work / "recovery.key"
+        command = "nas-zfs-export-recovery-key" if export else "nas-zfs-create-encrypted-dataset"
+        argv = [str(binary("nas-zfs")), command]
         if export:
-            block = source.split("nasZfsExportRecoveryKey =", 1)[1]
-            boundary = "      if [[ -t 0 ]]; then"
-            body = boundary + block.split(boundary, 1)[1].split("    '';", 1)[0]
-            body = body.replace("${nasSecrets}/bin/nas-secrets", "$secret_reader")
+            argv.append(str(output))
+
+        stubs = {
+            "id": 'test "$1" = -nG && echo "users nas-administrators"',
+            "sudo": 'if [ "$1" = -v ]; then exit 0; fi; if [ "$1" = -n ]; then shift; fi; shift; exec "$@"',
+            "mktemp": 'exec "$REAL_MKTEMP" "$PWD/runtime.XXXXXX"',
+            "install": """
+test "${FAIL_INSTALL:-0}" = 0 || exit 92
+test "$*" = "-T -m 0400 -o 0 -g 0 -- /dev/stdin ${10}"
+exec "$REAL_INSTALL" -T -m 0400 -- /dev/stdin "${10}"
+""",
+            "zfs": """
+printf '%s\n' "$*" >> zfs.log
+case "$1:${5:-}" in
+  list:*) test "$2" = -H && test "$3" = -o ;;
+  get:encryption) echo aes-256-gcm ;;
+  get:encryptionroot) echo tank/nas ;;
+  get:keyformat) echo hex ;;
+  get:keylocation) echo file:///run/nas-secrets/zfs/key ;;
+  get:org.nixos:key) echo "$TEST_FINGERPRINT" ;;
+  get:mounted) echo no ;;
+  create:*)
+    key_path="${8#keylocation=file://}"
+    test "$(sha256sum "$key_path" | cut -d ' ' -f 1)" = "$TEST_FINGERPRINT"
+    test "$(stat -c '%a' "$key_path")" = 400
+    ;;
+esac
+""",
+            "zpool": 'test "$*" = "list -H tank"',
+        }
+        for name, body in stubs.items():
+            path = app.bin / name
+            path.write_text(f"#!/bin/sh\nset -eu\n{body}\n", encoding="utf-8")
+            path.chmod(0o700)
+
+        env = app.env(
+            NAS_ZFS_CONFIG=json.dumps(
+                {
+                    "Dataset": "tank/nas",
+                    "Pool": "tank",
+                    "Mountpoint": "/tank",
+                    "Algorithm": "aes-256-gcm",
+                    "Encryption": True,
+                    "KeyFile": "/run/nas-secrets/zfs/key",
+                    "FingerprintProperty": "org.nixos:key",
+                    **{field: str(app.bin / field.lower()) for field in ("ZFS", "Zpool", "ID", "Mktemp", "Install")},
+                    "Remove": shutil.which("rm"),
+                }
+            ),
+            TEST_FINGERPRINT=fingerprint,
+            FAIL_INSTALL="1" if fail_install else "0",
+            REAL_INSTALL=shutil.which("install") or "",
+            REAL_MKTEMP=shutil.which("mktemp") or "",
+        )
+        if tty:
+            result, password_sent, _ = self._run_on_terminal(argv, work, env, timeout=20)
+            self.assertTrue(password_sent, "interactive reader never displayed its prompt")
+            self.assertIn(PROMPT.decode(), result.stdout)
+            self.assertNotIn(PASSWORD.decode(), result.stdout)
         else:
-            block = source.split("nasZfsCreateEncryptedDataset =", 1)[1]
-            boundary = '      key="$($secret_reader'
-            body = boundary + block.split(boundary, 1)[1].split("    '';", 1)[0]
-        body = body.replace("''${", "${").replace("${zfsKeyFingerprintProperty}", "org.nixos:key")
-        with tempfile.TemporaryDirectory() as raw:
-            work = pathlib.Path(raw)
-            key = "ab" * 32
-            fingerprint = hashlib.sha256(key.encode()).hexdigest()
-            harness = """
-set -euo pipefail
-key="$TEST_KEY"
-stored_fingerprint="$TEST_FINGERPRINT"
-dataset=tank/nas
-root=/tank
-algorithm=aes-256-gcm
-final_keylocation=file:///run/nas-secrets/zfs/key
-output="$PWD/recovery.key"
-created_dataset=false
-bootstrap_committed=false
-secret_reader="$PWD/reader"
-zfs=zfs_stub
-zfs_stub() {
-  printf '%s\\n' "$*" >> zfs.log
-  [[ "$1" != get ]] || printf 'no\\n'
-}
-mktemp() { echo 'UNPRIVILEGED_MKTEMP' >&2; return 91; }
-sudo() {
-  case "$1" in -n) shift ;; esac
-  case "$1" in
-    mktemp) command mktemp "$PWD/runtime.XXXXXX" ;;
-    install)
-      shift
-      [[ "${FAIL_INSTALL:-0}" != 1 ]] || return 92
-      command install -m 0400 "${@: -2:1}" "${@: -1}"
-      ;;
-    *) "$@" ;;
-  esac
-}
-"""
-            (work / "reader").write_text(self.reader_script(key))
-            (work / "reader").chmod(0o700)
-            # Provide keepassxc-cli as a real executable on PATH, matching how
-            # the production reader resolves it.
-            stub_bin = work / "bin"
-            stub_bin.mkdir()
-            keepass = stub_bin / "keepassxc-cli"
-            keepass.write_text("#!/bin/sh\ncat >/dev/null\nexit 0\n", encoding="utf-8")
-            keepass.chmod(0o755)
-            env = {
-                **os.environ,
-                "PATH": f"{stub_bin}{os.pathsep}{os.environ.get('PATH', '')}",
-                "TEST_KEY": key,
-                "TEST_FINGERPRINT": fingerprint,
-                "FAIL_INSTALL": "1" if fail_install else "0",
-            }
-            if tty:
-                result, password_sent, _ = self._run_on_terminal(["bash", "-c", harness + body], work, env, timeout=20)
-                self.assertTrue(password_sent, "interactive reader never displayed its prompt")
-                self.assertIn(PROMPT.decode(), result.stdout)
-                self.assertNotIn(PASSWORD.decode(), result.stdout)
-            else:
-                result = subprocess.run(
-                    ["bash", "-c", harness + body],
-                    cwd=work,
-                    input=PASSWORD.decode() + "\n",
-                    capture_output=True,
-                    text=True,
-                    timeout=20,
-                    env=env,
-                )
-            self.assertEqual(list(work.glob("runtime.*")), [])
-            if export and not fail_install and result.returncode == 0:
-                output = work / "recovery.key"
+            result = subprocess.run(
+                argv, cwd=work, input=PASSWORD.decode() + "\n", capture_output=True, text=True, timeout=20, env=env
+            )
+        self.assertEqual(list(work.glob("runtime.*")), [])
+        if export:
+            if result.returncode == 0:
                 self.assertEqual(output.read_text(), key)
                 self.assertEqual(output.stat().st_mode & 0o777, 0o400)
-            if not export and result.returncode == 0:
-                # The bootstrap only accepts a key that survives the hex check,
-                # which fails when the reader leaks a newline into stdout.
-                self.assertIn(f"org.nixos:key={fingerprint}", (work / "zfs.log").read_text())
-            self.assertNotIn(key, result.stdout + result.stderr)
-            return result
+            else:
+                self.assertFalse(output.exists())
+        elif result.returncode == 0:
+            self.assertIn(f"org.nixos:key={fingerprint}", (work / "zfs.log").read_text())
+        self.assertNotIn(key, result.stdout + result.stderr)
+        return result
 
     def _run_on_terminal(self, argv, cwd, env, timeout, capture_stdout=False):
-        """Run argv on a pseudo-terminal and type the password at the prompt.
-
-        Bash only prints the ``read -p`` prompt on a terminal, so a pipe would
-        leave the prompt and terminal echo untreated.
-        """
+        """Type the password after the production reader disables terminal echo."""
         master, slave = pty.openpty()
         proc = subprocess.Popen(
             argv,
@@ -223,29 +202,15 @@ sudo() {
 
     def test_interactive_reader_writes_only_the_key_to_stdout(self):
         """A password prompt must not contaminate the captured ZFS key."""
-        with tempfile.TemporaryDirectory() as raw:
-            work = pathlib.Path(raw)
-            key = "cd" * 32
-            (work / "reader").write_text(self.reader_script(key))
-            (work / "reader").chmod(0o700)
-            stub_bin = work / "bin"
-            stub_bin.mkdir()
-            keepass = stub_bin / "keepassxc-cli"
-            keepass.write_text("#!/bin/sh\ncat >/dev/null\nexit 0\n", encoding="utf-8")
-            keepass.chmod(0o755)
-            env = {
-                **os.environ,
-                "PATH": f"{stub_bin}{os.pathsep}{os.environ.get('PATH', '')}",
-                "TEST_KEY": key,
-                "TEST_FINGERPRINT": "unused",
-            }
-            result, password_sent, captured = self._run_on_terminal(
-                [str(work / "reader"), "show-zfs-key"],
-                work,
-                env,
-                timeout=20,
-                capture_stdout=True,
-            )
+        key = "cd" * 32
+        app = self.appliance(key)
+        result, password_sent, captured = self._run_on_terminal(
+            [str(binary("nas-secrets")), "show-zfs-key"],
+            app.root,
+            app.env(),
+            timeout=20,
+            capture_stdout=True,
+        )
         self.assertTrue(password_sent, "reader never displayed its prompt")
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn(PROMPT.decode(), result.stdout)

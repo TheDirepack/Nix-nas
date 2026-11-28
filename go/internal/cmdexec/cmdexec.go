@@ -294,3 +294,16 @@ func (r *OS) RunRoot(ctx context.Context, c Privileged) (Result, error) {
 	_, res, err := r.run(ctx, argv, nil, c.stdout, c.stderr, false, false)
 	return res, err
 }
+
+// InstallSecret delivers only the install payload. Noninteractive sudo cannot
+// prompt or consume stdin for authentication.
+func (r *OS) InstallSecret(ctx context.Context, install Program, path Arg, value secret.Holder) (Result, error) {
+	argv := New(install, Word("-T"), Word("-m"), Mode(0o400), Word("-o"), Int(0),
+		Word("-g"), Int(0), Word("--"), Word("/dev/stdin"), path).Argv()
+	if r.Escalate {
+		argv = append([]string{string(Sudo), "-n", "--"}, argv...)
+	}
+	payload := secret.Exact(value)
+	_, result, err := r.run(ctx, argv, &payload, Discard, Inherit, false, false)
+	return result, err
+}

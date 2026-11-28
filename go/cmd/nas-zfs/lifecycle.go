@@ -1,0 +1,223 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/cmdexec"
+	"github.com/TheDirepack/Nix-nas/go/internal/secret"
+)
+
+func words(args []string) []cmdexec.Arg {
+	argv := make([]cmdexec.Arg, len(args))
+	for i, arg := range args {
+		argv[i] = cmdexec.Word(arg)
+	}
+	return argv
+}
+
+func (a app) root(ctx context.Context, program cmdexec.Program, args ...string) error {
+	result, err := a.runner.RunRoot(ctx, cmdexec.Root(program, words(args)...).Stderr(cmdexec.Inherit))
+	return commandError(err, result)
+}
+
+func commandError(err error, result cmdexec.Result) error {
+	if err != nil {
+		return err
+	}
+	if !result.OK() {
+		return exitError(result.Code)
+	}
+	return nil
+}
+
+func (a app) get(ctx context.Context, property string) (string, error) {
+	result, err := a.runner.RunRoot(ctx, cmdexec.Root(a.ZFS, words([]string{
+		"get", "-H", "-o", "value", property, a.Dataset,
+	})...).Stdout(cmdexec.Capture).Stderr(cmdexec.Inherit))
+	if err := commandError(err, result); err != nil {
+		return "", fmt.Errorf("read ZFS property %s: %w", property, err)
+	}
+	return strings.TrimSuffix(string(result.Stdout), "\n"), nil
+}
+
+func (a app) requireProperty(ctx context.Context, property, expected string) error {
+	value, err := a.get(ctx, property)
+	if err != nil {
+		return err
+	}
+	if value != expected {
+		return fmt.Errorf("%s must have %s=%s", a.Dataset, property, expected)
+	}
+	return nil
+}
+
+func (a app) requireEncrypted(ctx context.Context) error {
+	encryption, err := a.get(ctx, "encryption")
+	if err != nil {
+		return err
+	}
+	if encryption == "off" {
+		return fmt.Errorf("%s is not encrypted", a.Dataset)
+	}
+	return nil
+}
+
+func (a app) requireManagedRoot(ctx context.Context) error {
+	for _, property := range [][2]string{
+		{"encryptionroot", a.Dataset},
+		{"keyformat", "hex"},
+		{"keylocation", "file://" + a.KeyFile},
+	} {
+		if err := a.requireProperty(ctx, property[0], property[1]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (a app) unlock(ctx context.Context) error {
+	// The oneshot runs as root. Direct invocations retain the caller's privileges.
+	a.runner = &cmdexec.OS{}
+	if !a.Encryption {
+		return errors.New("nas.zfsEncryption.enable is false; no managed ZFS key is configured")
+	}
+	encryption, err := a.get(ctx, "encryption")
+	if err != nil {
+		return err
+	}
+	if err := a.requireProperty(ctx, "mountpoint", a.Mountpoint); err != nil {
+		return err
+	}
+	if encryption != "off" {
+		if err := a.requireManagedRoot(ctx); err != nil {
+			return err
+		}
+		key, err := secret.ReadStagedZFSKey(a.KeyFile)
+		if err != nil {
+			return err
+		}
+		defer key.Secret().Destroy()
+		stored, err := a.get(ctx, a.FingerprintProperty)
+		if err != nil {
+			return err
+		}
+		if stored != key.Fingerprint() {
+			return fmt.Errorf("%s does not match the KeePassXC-staged key fingerprint", a.Dataset)
+		}
+		status, err := a.get(ctx, "keystatus")
+		if err != nil {
+			return err
+		}
+		if status != "available" {
+			if err := a.root(ctx, a.ZFS, "load-key", "-L", "file://"+a.KeyFile, a.Dataset); err != nil {
+				return err
+			}
+		}
+	}
+	mounted, err := a.get(ctx, "mounted")
+	if err != nil {
+		return err
+	}
+	if mounted != "yes" {
+		if err := a.root(ctx, a.ZFS, "mount", a.Dataset); err != nil {
+			return err
+		}
+	}
+	result, err := a.runner.Run(ctx, cmdexec.New(a.MountpointTool, words([]string{"--quiet", "--", a.Mountpoint})...))
+	return commandError(err, result)
+}
+
+func (a app) lock(ctx context.Context) error {
+	if err := a.requireEncrypted(ctx); err != nil {
+		return err
+	}
+	if err := a.root(ctx, a.Systemctl, "stop", "nas-managed-services-dirty.path", "nas-managed-services-reconcile.path"); err != nil {
+		return err
+	}
+	if err := a.root(ctx, a.Systemctl, "stop", "nas-protected-services.target"); err != nil {
+		return err
+	}
+	mounted, err := a.get(ctx, "mounted")
+	if err != nil {
+		return err
+	}
+	if mounted == "yes" {
+		if err := a.retryZFS(ctx, "unmount", a.Dataset); err != nil {
+			return err
+		}
+	}
+	status, err := a.get(ctx, "keystatus")
+	if err != nil {
+		return err
+	}
+	if status == "available" {
+		if err := a.retryZFS(ctx, "unload-key", "-r", a.Dataset); err != nil {
+			return err
+		}
+	}
+	if err := a.root(ctx, a.Remove, "-f", "--", a.KeyFile); err != nil {
+		return err
+	}
+	fmt.Println("ZFS dataset unmounted and key unloaded. Run nas-secrets activate to unlock it again.")
+	return nil
+}
+
+func (a app) retryZFS(ctx context.Context, args ...string) error {
+	command := cmdexec.Root(a.ZFS, words(args)...).Stderr(cmdexec.Capture).Stdout(cmdexec.Capture)
+	for attempt := 1; ; attempt++ {
+		result, err := a.runner.RunRoot(ctx, command)
+		if err != nil || result.OK() {
+			return err
+		}
+		if attempt == 120 {
+			fmt.Fprint(os.Stderr, string(result.Stdout), string(result.Stderr))
+			return fmt.Errorf("timed out waiting to %s for %s after protected services stopped", args[0], a.Dataset)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+var fingerprintPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+func (a app) export(ctx context.Context, output string) error {
+	if !a.administrator(ctx) {
+		return errors.New("run this as the wizard-created Linux administrator")
+	}
+	if err := a.requireEncrypted(ctx); err != nil {
+		return err
+	}
+	if err := a.requireManagedRoot(ctx); err != nil {
+		return err
+	}
+	stored, err := a.get(ctx, a.FingerprintProperty)
+	if err != nil {
+		return err
+	}
+	if !fingerprintPattern.MatchString(stored) {
+		return errors.New("the configured ZFS dataset has no valid managed-key fingerprint")
+	}
+	key, err := a.readKey(ctx)
+	if err != nil {
+		return err
+	}
+	defer key.Secret().Destroy()
+	if key.Fingerprint() != stored {
+		return errors.New("the stored ZFS key does not match the configured encryption root")
+	}
+	result, err := a.runner.InstallSecret(ctx, a.Install, cmdexec.Word(output), key)
+	if err := commandError(err, result); err != nil {
+		return err
+	}
+	fmt.Printf("Wrote a root-only recovery key to %s. Store it offline and test it before relying on encryption.\n", output)
+	return nil
+}

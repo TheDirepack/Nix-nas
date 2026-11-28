@@ -93,21 +93,10 @@ class ContractTests(unittest.TestCase):
         blueprints = text("modules/nas/internal/account-tools.nix")
         self.assertIn("${authentikPackage.src}/blueprints/.", blueprints)
 
-    def test_zfs_recovery_export_supports_piped_and_interactive_passwords(self):
-        zfs_tools = text("modules/nas/internal/zfs-tools.nix")
+    def test_zfs_recovery_export_has_installed_behavior_coverage(self):
         encrypted_guest = text("tests/vm/encrypted-guest-test.sh")
-        exporter = zfs_tools.split("nasZfsExportRecoveryKey =", 1)[1].split("in\n{", 1)[0]
-        self.assertIn("pkgs.findutils", zfs_tools)
-        self.assertIn("if [[ -t 0 ]]; then", zfs_tools)
-        self.assertIn("show-zfs-key-stdin", zfs_tools)
-        self.assertIn('encryption "$dataset"', exporter)
-        self.assertIn('encryptionroot "$dataset"', exporter)
-        self.assertIn('keyformat "$dataset"', exporter)
-        self.assertIn('keylocation "$dataset"', exporter)
-        self.assertIn("zfsKeyFingerprintProperty", exporter)
-        self.assertIn('stored_fingerprint" == "$key_fingerprint', exporter)
-        self.assertLess(exporter.index("stored_fingerprint"), exporter.index("/dev/stdin"))
         self.assertIn("nas-zfs-export-recovery-key /tmp/nas-zfs-recovery.key", encrypted_guest)
+        self.assertIn("cmp -s /tmp/nas-zfs-recovery.key /run/nas-secrets/zfs/dataset-key", encrypted_guest)
 
     def test_zfs_mount_check_accepts_the_expected_mount_inside_a_stacked_namespace(self) -> None:
         zfs_tools = text("modules/nas/internal/zfs-tools.nix")
@@ -349,7 +338,6 @@ class ContractTests(unittest.TestCase):
     def test_managed_services_reconciliation_stops_with_protected_storage(self) -> None:
         managed = text("modules/nas/config/managed-services.nix")
         transactions = text("modules/nas/config/managed-services-transactions.nix")
-        zfs_tools = text("modules/nas/internal/zfs-tools.nix")
         encrypted_guest = text("tests/vm/encrypted-guest-test.sh")
 
         reconcile = managed.split("systemd.services.nas-managed-services-reconcile = {", 1)[1].split(
@@ -365,10 +353,6 @@ class ContractTests(unittest.TestCase):
             self.assertIn('wantedBy = [ "nas-protected-services.target" ];', unit)
             self.assertIn('partOf = [ "nas-protected-services.target" ];', unit)
             self.assertNotIn('wantedBy = [ "multi-user.target" ];', unit)
-        self.assertIn(
-            "systemctl stop nas-managed-services-dirty.path nas-managed-services-reconcile.path",
-            zfs_tools,
-        )
         self.assertIn("wait_inactive nas-managed-services-dirty.path", encrypted_guest)
         self.assertIn("wait_inactive nas-managed-services-reconcile.path", encrypted_guest)
         self.assertNotIn("stale handler", encrypted_guest)

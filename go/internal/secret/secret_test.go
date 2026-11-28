@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"golang.org/x/sys/unix"
 )
 
 const canary = "hunter2-canary-value"
@@ -376,5 +378,23 @@ func TestInstallPrivateFileRefusesSymlinksAndAtomicallyReplacesDestination(t *te
 	}
 	if data, err := target.ReadFile("token"); err != nil || string(data) != canary {
 		t.Fatal("installed token differs from source")
+	}
+}
+
+func TestReadStagedZFSKeyRejectsSymlinkAndUnsafeFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "key")
+	if err := os.WriteFile(path, []byte(strings.Repeat("ab", 32)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(path, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadStagedZFSKey(link); !errors.Is(err, unix.ELOOP) {
+		t.Fatalf("open symlink: %v", err)
+	}
+	if _, err := ReadStagedZFSKey(path); err == nil || !strings.Contains(err.Error(), "mode 0400") {
+		t.Fatalf("open key with unsafe permissions: %v", err)
 	}
 }

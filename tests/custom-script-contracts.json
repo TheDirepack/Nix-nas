@@ -164,6 +164,19 @@
         "tests/test_contract_operations.py"
       ]
     },
+    "nas-zfs": {
+      "fuzzStrategy": "disposable-zfs-lifecycle",
+      "sources": [
+        "go/cmd/nas-zfs/main.go",
+        "go/cmd/nas-zfs/create.go",
+        "go/cmd/nas-zfs/lifecycle.go"
+      ],
+      "systemTest": "tests/vm/encrypted-guest-test.sh",
+      "tests": [
+        "go/cmd/nas-zfs/main_test.go",
+        "tests/test_zfs_key_staging.py"
+      ]
+    },
     "nas-zfs-create-encrypted-dataset": {
       "fuzzStrategy": "disposable-zfs-lifecycle",
       "source": "modules/nas/internal/zfs-tools.nix",

@@ -26,6 +26,11 @@ func Lines(hs ...Holder) Payload {
 	return Payload{s: FromBytes(out)}
 }
 
+// Exact renders a secret file payload without a trailing newline.
+func Exact(h Holder) Payload {
+	return Payload{s: FromBytes(h.secret().appendRaw(nil))}
+}
+
 // Destroy zeroises the rendered payload.
 func (p Payload) Destroy() { p.s.Destroy() }
 
@@ -146,4 +151,33 @@ func InstallPrivateFile(src *os.Root, from string, dst *os.Root, to string, uid,
 	}
 	complete = true
 	return nil
+}
+
+// ReadStagedZFSKey checks and reads the same staged file descriptor.
+func ReadStagedZFSKey(path string) (HexKey, error) {
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return HexKey{}, fmt.Errorf("open staged ZFS key: %w", err)
+	}
+	file := os.NewFile(uintptr(fd), path) // #nosec G115 -- open succeeded
+	defer file.Close()
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return HexKey{}, err
+	}
+	if st.Mode != unix.S_IFREG|0o400 || st.Uid != 0 || st.Gid != 0 {
+		return HexKey{}, errors.New("ZFS key must be a regular file with mode 0400 and owned by root:root")
+	}
+	var buf [65]byte
+	n, err := io.ReadFull(file, buf[:])
+	defer clear(buf[:])
+	if n != 64 || !errors.Is(err, io.ErrUnexpectedEOF) {
+		return HexKey{}, errors.New("invalid staged ZFS key length")
+	}
+	value := FromBytes(buf[:n])
+	key, err := NewHexKey(value, 64, "staged ZFS key")
+	if err != nil {
+		value.Destroy()
+	}
+	return key, err
 }
