@@ -109,6 +109,10 @@ func run(args []string) int {
 			fmt.Fprintln(os.Stderr, "Usage: nas-zfs-export-recovery-key /absolute/output-file")
 			return 2
 		}
+		if !filepath.IsAbs(args[0]) {
+			fmt.Fprintln(os.Stderr, "The output path must be absolute.")
+			return 2
+		}
 		if !validPath(args[0]) {
 			fmt.Fprintln(os.Stderr, "The output path must be a clean absolute file path.")
 			return 2

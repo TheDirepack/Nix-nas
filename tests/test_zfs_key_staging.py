@@ -241,6 +241,17 @@ esac
                 result = self.run_key_path(export=export, fail_install=True)
                 self.assertEqual(result.returncode, 1 if export else 92, result.stderr)
 
+    def test_export_rejects_relative_paths_with_the_installed_diagnostic(self):
+        result = subprocess.run(
+            [str(binary("nas-zfs")), "nas-zfs-export-recovery-key", "../escape"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("The output path must be absolute.", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
