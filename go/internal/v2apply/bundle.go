@@ -1,3 +1,4 @@
+// Package v2apply applies rendered Managed Services projections as file transactions.
 package v2apply
 
 import (
