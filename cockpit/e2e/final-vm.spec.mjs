@@ -374,7 +374,8 @@ for (const styleMode of ["native", "fallback"]) {
       expect(nonces.has(nonce)).toBe(false);
       nonces.add(nonce);
     }
-    await login(page);
+    // Let Cockpit mount its shell before navigating away from the login destination.
+    await openNasOverview(page);
     const user = await page.request.get("/identity/api/v3/core/users/me/");
     expect(user.status()).toBe(200);
     expect((await user.json()).user.username).toBe(username);

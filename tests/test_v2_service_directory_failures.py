@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import json
+import os
 import pathlib
 import sys
+import subprocess
 import unittest
 from unittest import mock
 
@@ -14,7 +17,22 @@ import nas_v2_apply as apply_mod  # noqa: E402
 
 
 class V2ServiceDirectoryFailureTests(unittest.TestCase):
-    def test_root_reconcile_fails_when_required_service_directory_cannot_be_created(self) -> None:
+    def test_apply_worker_command_is_fixed_and_request_uses_stdin(self) -> None:
+        request = {"storage": ["/var/lib/nas-control/apps/demo"]}
+        with (
+            mock.patch.dict(os.environ, {"NAS_V2_APPLY_WORKER_BIN": "/tmp/other-executable"}),
+            mock.patch.object(apply_mod.subprocess, "run") as run,
+        ):
+            run.return_value = subprocess.CompletedProcess([], 0, stderr="")
+            apply_mod._run_worker(request, 7)
+
+        args, options = run.call_args
+        self.assertEqual(args, (["nas-v2-apply-worker"],))
+        self.assertEqual(json.loads(options["input"]), request)
+        self.assertEqual(options["pass_fds"], (7,))
+        self.assertFalse(options.get("shell", False))
+
+    def test_storage_worker_failure_is_propagated(self) -> None:
         effective = {
             "services": {
                 "demo": {
@@ -24,13 +42,9 @@ class V2ServiceDirectoryFailureTests(unittest.TestCase):
                 }
             }
         }
-        with (
-            mock.patch.object(apply_mod.os, "geteuid", return_value=0),
-            mock.patch.object(pathlib.Path, "mkdir", side_effect=PermissionError("read-only filesystem")),
-        ):
+        with mock.patch.object(apply_mod.subprocess, "run") as run:
+            run.return_value = subprocess.CompletedProcess(
+                [], 1, stderr="unable to prepare service storage directory: read-only filesystem"
+            )
             with self.assertRaisesRegex(apply_mod.SystemdProjectionError, "service storage directory"):
                 apply_mod._ensure_service_dirs(effective)
-
-
-if __name__ == "__main__":
-    unittest.main()

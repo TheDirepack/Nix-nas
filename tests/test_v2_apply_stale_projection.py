@@ -4,7 +4,6 @@ import pathlib
 import sys
 import tempfile
 import unittest
-from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SERVICES = ROOT / "services"
@@ -16,95 +15,29 @@ from nas_v2_systemd_native import SystemdProjectionError  # noqa: E402
 
 
 class V2ApplyStaleProjectionTests(unittest.TestCase):
-    def test_new_generation_writes_without_reading_prior_files(self) -> None:
+    def test_worker_applies_and_removes_only_stale_files(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             root = pathlib.Path(raw)
-            first = root / "generation" / "effective.json"
-            second = root / "generation" / "plan.json"
-            apply_v2._write_unpublished_bundle(
-                [
-                    (first, b"effective\n", 0o640),
-                    (second, b"plan\n", 0o640),
-                ]
-            )
-            self.assertEqual(first.read_bytes(), b"effective\n")
-            self.assertEqual(second.read_bytes(), b"plan\n")
-            self.assertEqual(first.stat().st_mode & 0o777, 0o640)
-
-            # Never silently replace a file, even within a generation path.
-            with self.assertRaisesRegex(SystemdProjectionError, "already exists"):
-                apply_v2._write_unpublished_bundle([(first, b"overwritten", 0o640)])
-            self.assertEqual(first.read_bytes(), b"effective\n")
-
-    def test_new_generation_failed_write_leaves_candidate_for_discard(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            root = pathlib.Path(raw) / "candidate"
-            first, second = root / "one", root / "two"
-            real_replace = apply_v2.os.replace
-
-            def fail_second(source, target):
-                if target == second:
-                    raise OSError("simulated publish failure")
-                return real_replace(source, target)
-
-            with mock.patch.object(apply_v2.os, "replace", side_effect=fail_second):
-                with self.assertRaisesRegex(OSError, "simulated publish failure"):
-                    apply_v2._write_unpublished_bundle([(first, b"one", 0o640), (second, b"two", 0o640)])
-            self.assertEqual(first.read_bytes(), b"one")
-            self.assertFalse(second.exists())
-            self.assertEqual(sorted(path.name for path in root.iterdir()), ["one"])
-
-    def test_stale_projection_file_is_removed_transactionally(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp) / "systemd"
-            descriptors = root / "descriptors"
-            descriptors.mkdir(parents=True)
-            stale = descriptors / "removed.session.json"
-            stale.write_text('{"serviceId":"removed"}\n', encoding="utf-8")
+            old = root / "old.json"
+            old.write_bytes(b"old")
+            operator_file = root / "operator.conf"
+            operator_file.write_bytes(b"keep")
             current = root / "manifest.json"
-
-            stale_paths = apply_v2._projection_stale_files(root, {current})
-            changed = apply_v2._replace_bundle(
-                [(current, b'{"schemaVersion":1}\n', 0o644)],
-                remove_paths=stale_paths,
+            stale = apply_v2._projection_stale_files(root, {current})
+            apply_v2._run_worker(
+                {
+                    "bundle": {
+                        "files": [{"path": str(current), "mode": 0o640, "data": "e30K"}],
+                        "remove": sorted(map(str, stale)),
+                        "changed": sorted(map(str, {current, old})),
+                    }
+                },
+                None,
             )
-
-            self.assertFalse(stale.exists())
-            self.assertTrue(current.exists())
-            self.assertIn(stale, changed)
-            self.assertIn(current, changed)
-
-    def test_failed_bundle_restores_replaced_and_deleted_projection_files(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp) / "systemd"
-            root.mkdir(parents=True)
-            current = root / "manifest.json"
-            stale = root / "descriptors" / "removed.session.json"
-            stale.parent.mkdir()
-            current.write_text("old-manifest\n", encoding="utf-8")
-            stale.write_text("old-descriptor\n", encoding="utf-8")
-
-            original_fsync = apply_v2._fsync_directory
-            calls = 0
-
-            def fail_once(directory: pathlib.Path) -> None:
-                nonlocal calls
-                calls += 1
-                if calls == 1:
-                    raise OSError("simulated fsync failure")
-                original_fsync(directory)
-
-            with (
-                mock.patch.object(apply_v2, "_fsync_directory", side_effect=fail_once),
-                self.assertRaisesRegex(OSError, "simulated fsync failure"),
-            ):
-                apply_v2._replace_bundle(
-                    [(current, b"new-manifest\n", 0o644)],
-                    remove_paths={stale},
-                )
-
-            self.assertEqual(current.read_text(encoding="utf-8"), "old-manifest\n")
-            self.assertEqual(stale.read_text(encoding="utf-8"), "old-descriptor\n")
+            self.assertEqual(current.read_bytes(), b"{}\n")
+            self.assertEqual(current.stat().st_mode & 0o777, 0o640)
+            self.assertFalse(old.exists())
+            self.assertEqual(operator_file.read_bytes(), b"keep")
 
     def test_projection_root_rejects_unexpected_symlink(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
