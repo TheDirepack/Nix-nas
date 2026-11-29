@@ -60,6 +60,18 @@ class GoToolingTests(unittest.TestCase):
         for command in sorted(os.listdir(ROOT / "go/cmd")):
             self.assertIn(f'"cmd/{command}"', nix)
 
+    def test_apply_worker_has_a_dedicated_command_search_path(self) -> None:
+        modules = ROOT / "modules/nas"
+        tools = (modules / "internal/secret-tools.nix").read_text(encoding="utf-8")
+        worker_package = tools.split('nasV2ApplyWorker = pkgs.runCommand "nas-v2-apply-worker-bin"', 1)[1].split(
+            "'';", 1
+        )[0]
+        self.assertEqual(re.findall(r'"\$out/bin/([^"]+)"', worker_package), ["nas-v2-apply-worker"])
+        wrappers = (modules / "internal/account-tools.nix").read_text(encoding="utf-8")
+        self.assertIn("(lib.makeBinPath [ nasV2ApplyWorker ])", wrappers)
+        reconcile = (modules / "config/managed-services.nix").read_text(encoding="utf-8")
+        self.assertIn("path = [ nasInternal.nasV2ApplyWorker pkgs.nvidia-container-toolkit ];", reconcile)
+
     def test_go_module_targets_the_pinned_nix_toolchain(self) -> None:
         mod = (ROOT / "go/go.mod").read_text(encoding="utf-8")
         language = re.search(r"^go (\d+)\.(\d+)", mod, re.MULTILINE)

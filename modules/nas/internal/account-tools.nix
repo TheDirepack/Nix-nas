@@ -11,6 +11,7 @@ let
     nasKeepassSetup
     nasSecrets
     nasUpdate
+    nasV2ApplyWorker
     nasPreflight
     nasZfsCreateEncryptedDataset
     nasZfsMountCheck
@@ -70,6 +71,9 @@ let
       "nas_v2_control"
       "nas_v2_editor"
       "nas_v2_session"
+    ];
+    makeWrapperArgs = [
+      "--prefix" "PATH" ":" (lib.makeBinPath [ nasV2ApplyWorker ])
     ];
     doCheck = false;
   };
