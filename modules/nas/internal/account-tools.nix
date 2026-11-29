@@ -72,7 +72,7 @@ let
       "nas_v2_session"
     ];
     makeWrapperArgs = [
-      "--set" "NAS_V2_APPLY_WORKER_BIN" "${nasKeepass}/bin/nas-v2-apply-worker"
+      "--prefix" "PATH" ":" (lib.makeBinPath [ nasKeepass ])
     ];
     doCheck = false;
   };

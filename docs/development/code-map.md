@@ -106,8 +106,9 @@ direct-output write can require reapplying the desired document.
 
 For source-tree apply tests, build the worker with
 `(cd go && go build -o /tmp/nas-v2-apply-worker ./cmd/nas-v2-apply-worker)`
-and set `NAS_V2_APPLY_WORKER_BIN` to that path. The repository test harness
-can also build it with an available Go toolchain.
+and add its directory to `PATH`. The repository test harness can also build
+it with an available Go toolchain. Nix adds the packaged worker to the CLI
+and reconcile unit's command search paths.
 
 ## KeePass control plane
 

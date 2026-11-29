@@ -199,9 +199,8 @@ def _projection_stale_files(root: pathlib.Path, current: set[pathlib.Path]) -> s
 
 
 def _run_worker(request: dict[str, Any], lock_fd: int | None) -> None:
-    worker = os.environ.get("NAS_V2_APPLY_WORKER_BIN", "nas-v2-apply-worker")
     result = subprocess.run(
-        [worker],
+        ["nas-v2-apply-worker"],
         input=json.dumps(request),
         text=True,
         stderr=subprocess.PIPE,

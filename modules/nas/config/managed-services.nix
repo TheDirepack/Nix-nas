@@ -153,10 +153,9 @@ in
       # Nix passes the toolkit store path to the probe explicitly; this PATH
       # entry and NAS_V2_NVIDIA_CTK_BIN keep a bare `nvidia-ctk` resolvable for
       # manual runs without overriding the service's default PATH.
-      path = [ pkgs.nvidia-container-toolkit ];
+      path = [ nasInternal.nasKeepass pkgs.nvidia-container-toolkit ];
       environment = {
         PYTHONPATH = "${v2Source}";
-        NAS_V2_APPLY_WORKER_BIN = "${nasInternal.nasKeepass}/bin/nas-v2-apply-worker";
         NAS_V2_DESIRED = desiredPath;
         NAS_V2_SCHEMA = schemaPath;
         NAS_V2_PLATFORM = platformPath;

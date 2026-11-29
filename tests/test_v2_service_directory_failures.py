@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import os
 import pathlib
 import sys
 import subprocess
@@ -15,6 +17,21 @@ import nas_v2_apply as apply_mod  # noqa: E402
 
 
 class V2ServiceDirectoryFailureTests(unittest.TestCase):
+    def test_apply_worker_command_is_fixed_and_request_uses_stdin(self) -> None:
+        request = {"storage": ["/var/lib/nas-control/apps/demo"]}
+        with (
+            mock.patch.dict(os.environ, {"NAS_V2_APPLY_WORKER_BIN": "/tmp/other-executable"}),
+            mock.patch.object(apply_mod.subprocess, "run") as run,
+        ):
+            run.return_value = subprocess.CompletedProcess([], 0, stderr="")
+            apply_mod._run_worker(request, 7)
+
+        args, options = run.call_args
+        self.assertEqual(args, (["nas-v2-apply-worker"],))
+        self.assertEqual(json.loads(options["input"]), request)
+        self.assertEqual(options["pass_fds"], (7,))
+        self.assertFalse(options.get("shell", False))
+
     def test_storage_worker_failure_is_propagated(self) -> None:
         effective = {
             "services": {
