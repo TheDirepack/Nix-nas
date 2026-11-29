@@ -377,6 +377,48 @@ fail() { echo "$*" >&2; exit 1; }
                 self.assertEqual(restore in result.stdout, enabled)
                 self.assertIn("start nas-identity-sync.service", result.stdout)
 
+    def test_secret_stop_checks_the_old_invocation_when_locked_services_restart(self) -> None:
+        source = GUEST_TEST.read_text(encoding="utf-8")
+        start = source.index("wait_invocation_stopped() {")
+        wait = source[start : source.index("\n}", start) + 2]
+        phase = source.split('log "Secret stop/reactivation transaction"', 1)[1].split("\nactivate_secrets\n", 1)[0]
+        before, after = phase.split("\nrun_as_admin nas-secrets stop\n", 1)
+        for unit in ("authentik", "caddy"):
+            self.assertIn(
+                f'{unit}_invocation="$(systemctl show {unit}.service --property=InvocationID --value)"', before
+            )
+            self.assertIn(f'wait_invocation_stopped {unit}.service "${unit}_invocation"', after)
+        self.assertIn("! systemctl is-active --quiet nas-protected-services.target", after)
+        self.assertIn("[[ ! -e /run/nas-secrets ]]", after)
+        for invocation, state, expected in (("new", "active", 0), ("old", "inactive", 0), ("old", "active", 1)):
+            with self.subTest(invocation=invocation, state=state):
+                result = subprocess.run(
+                    [
+                        "bash",
+                        "-c",
+                        """set -euo pipefail
+TEST_TIMEOUT=0
+systemctl() {
+  case "$*" in
+    *InvocationID*) echo "$UNIT_INVOCATION" ;;
+    *ActiveState*) echo "$UNIT_STATE" ;;
+    status*) : ;;
+  esac
+}
+fail() { echo "$*" >&2; exit 1; }
+"""
+                        + wait
+                        + "\nwait_invocation_stopped authentik.service old",
+                    ],
+                    env={**os.environ, "UNIT_INVOCATION": invocation, "UNIT_STATE": state},
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertEqual("retained its previous invocation" in result.stderr, expected == 1)
+
     def test_reactivation_waits_for_syncthing_sync_to_recover(self) -> None:
         source = GUEST_TEST.read_text(encoding="utf-8")
         start = source.index("wait_syncthing_sync_success() {")

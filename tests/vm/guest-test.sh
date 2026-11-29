@@ -179,6 +179,23 @@ wait_inactive() {
   fi
 }
 
+wait_invocation_stopped() {
+  local unit=$1 previous=$2 current state deadline=$((SECONDS + TEST_TIMEOUT))
+  [[ -n "$previous" ]] || fail "$unit had no invocation before secret stop"
+  while true; do
+    current="$(systemctl show "$unit" --property=InvocationID --value)"
+    state="$(systemctl show "$unit" --property=ActiveState --value)"
+    if [[ "$current" != "$previous" || "$state" == inactive || "$state" == failed ]]; then
+      return 0
+    fi
+    ((SECONDS < deadline)) || {
+      systemctl status "$unit" --no-pager >&2 || true
+      fail "$unit retained its previous invocation after secret stop"
+    }
+    sleep 1
+  done
+}
+
 wait_oneshot_completed() {
   local unit=$1 started state result deadline=$((SECONDS + TEST_TIMEOUT))
   while ((SECONDS < deadline)); do
@@ -1777,13 +1794,17 @@ pass "Cockpit GUI protected restart completes and Cockpit recovers with protecte
 
 log "Secret stop/reactivation transaction"
 python3 "$CONFIG_DIR/tests/vm/oci-probe.py" create
+caddy_invocation="$(systemctl show caddy.service --property=InvocationID --value)"
+authentik_invocation="$(systemctl show authentik.service --property=InvocationID --value)"
 run_as_admin nas-secrets stop
 wait_inactive nas-v2-vm-oci-persist.service
 python3 "$CONFIG_DIR/tests/vm/oci-probe.py" locked
-wait_inactive caddy.service
+# A boot-mode identity or proxy start can follow the protected target stop.
+wait_invocation_stopped caddy.service "$caddy_invocation"
 wait_inactive copyparty.service
-wait_inactive authentik.service
+wait_invocation_stopped authentik.service "$authentik_invocation"
 wait_inactive nas-zfs-mount-guard.service
+! systemctl is-active --quiet nas-protected-services.target || fail "protected target remained active after secret stop"
 wait_active nas-cockpit-sso.service
 ! systemctl is-active --quiet cockpit.socket || fail "stock Cockpit socket started after setup"
 [[ -S /run/nas-cockpit-sso/ws.sock ]] || fail "Cockpit permissioned Unix listener is missing"
