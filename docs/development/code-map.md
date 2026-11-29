@@ -28,7 +28,7 @@ Managed Services V2 has one mutable desired-state authority: `/var/lib/nas-contr
 | `nas_setup_first_start.py` | Pure systemd first-start job request and secret-payload validation | `test_setup_first_start.py` |
 | `nas_identity_sync.py` | Authentik and Syncthing I/O/reconciliation entry point | `test_identity_sync.py` |
 | `nas_identity_model.py` | Pure identity, account-plan, and Syncthing desired-state model | `test_identity_sync.py` |
-| `nas_cockpit_api.py` | Fixed privileged action allow-list for the Authentik-authorized Cockpit session | `test_cockpit_api.py` |
+| `nas_cockpit_api.py` | Private Cockpit action worker and first-start Unix socket, including peer and setup capability checks | `test_cockpit_api.py` |
 | `nas_backup_status.py` | `nas-backup-status`: classifies the configured Restic repository location without printing it, records unit results, and gates installation readiness; consumes the Nix policy from `modules/nas/internal/backup-policy.nix` | `test_backup_status.py`, `tests/nixos/backup-policy-eval.nix` |
 | `nas_operation_lock.py` | One cross-process mutation flock; class labels constrain nested work and active metadata is advisory | `test_operation_lock.py`, `test_cockpit_api.py` |
 | `nas_operation_journal.py` | Durable resumable-operation phases and manual-recovery stop semantics | `test_setup.py`, `test_identity_sync.py` |
@@ -87,6 +87,11 @@ offline error format.
 - `web/locked/`: the static notice Caddy serves when the locked sign-in layer is unavailable.
 
 Pure Cockpit API and view-model behavior has direct Node coverage. JSX component composition is checked structurally and through the built browser package in CI.
+
+## Cockpit CLI
+
+- `go/cmd/nas-cockpit-api/` owns the installed CLI's root check, fixed action table, and typed request decoding. Nix pins the Python worker by absolute store path. The process hands JSON actions to the worker on stdin and preserves the worker's exit status and signals.
+- The worker delegates to existing appliance authorities. Caddy and Authentik authorize the browser transport, and the first-start Unix server enforces peer, origin, and capability checks.
 
 ## Managed Services file transactions
 

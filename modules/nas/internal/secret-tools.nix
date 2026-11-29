@@ -15,24 +15,26 @@ let
   ;
 
   # Regenerate vendorHash with scripts/go-vendor-hash.py after a go.mod change.
-  buildKeepassGoModule = pkgs.buildGoModule.override {
+  buildGoModule = pkgs.buildGoModule.override {
     go = pkgs.buildPackages.callPackage ../../../go/toolchain.nix { };
   };
-  nasKeepass = buildKeepassGoModule {
-    pname = "nas-keepass";
+  buildNasGoModule = attrs: buildGoModule ({
     version = lib.removeSuffix "\n" (builtins.readFile ../../../VERSION);
     src = lib.cleanSource ../../../go;
     vendorHash = "sha256-cO051trct9jCpF7swRL2ed1nyN1DeUwXPfgjZnq1ZBs=";
+    env.CGO_ENABLED = 0;
+    ldflags = [ "-s" "-w" ];
+    # The compile-fail probes resolve the module via the local Go module cache.
+    checkFlags = [ "-short" ];
+  } // attrs);
+  nasKeepass = buildNasGoModule {
+    pname = "nas-keepass";
     subPackages = [
       "cmd/nas-keepass-setup"
       "cmd/nas-secrets"
       "cmd/nas-unlock-api"
       "cmd/nas-v2-apply-worker"
     ];
-    env.CGO_ENABLED = 0;
-    ldflags = [ "-s" "-w" ];
-    # The compile-fail probes resolve the module via the local Go module cache.
-    checkFlags = [ "-short" ];
     meta.mainProgram = "nas-secrets";
   };
 
@@ -98,5 +100,5 @@ let
   };
 in
 {
-  inherit nasKeepass nasKeepassSetup nasSecrets nasSecretsConfig nasV2ApplyWorker;
+  inherit buildNasGoModule nasKeepass nasKeepassSetup nasSecrets nasSecretsConfig nasV2ApplyWorker;
 }

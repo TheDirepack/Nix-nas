@@ -10,7 +10,7 @@ requires-python = ">=3.12"
 
 [project.scripts]
 nas-backup-status = "nas_backup_status:main"
-nas-cockpit-api = "nas_cockpit_api:main"
+nas-cockpit-api-worker = "nas_cockpit_api:worker_main"
 nas-doctor = "nas_doctor:main"
 nas-identity-sync = "nas_identity_sync:main"
 nas-managed-services-control = "nas_v2_control:main"

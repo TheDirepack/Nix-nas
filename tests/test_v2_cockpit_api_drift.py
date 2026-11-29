@@ -586,14 +586,34 @@ class CockpitApiDriftTests(unittest.TestCase):
                 with self.assertRaises(api.ApiError):
                     api.update_control({"operation": "sync"})
 
-    def test_build_parser_exposes_v2_managed_service_surface(self) -> None:
-        parser = api.build_parser()
-        args = parser.parse_args(["managed-service", "demo", "on-demand"])
-        self.assertEqual((args.command, args.service, args.mode), ("managed-service", "demo", "on-demand"))
-        args = parser.parse_args(["first-start-job-status", "a" * 24])
-        self.assertEqual(args.job_id, "a" * 24)
+    def test_worker_dispatches_json_and_socket_actions(self) -> None:
+        for command, handler in (
+            ("source-control", "source_control"),
+            ("update-control", "update_control"),
+            ("first-start", "start_first_start"),
+            ("first-start-reconcile", "reconcile_first_start"),
+        ):
+            with (
+                self.subTest(command=command),
+                mock.patch.object(api.os, "geteuid", return_value=0),
+                mock.patch.object(sys, "argv", ["nas-cockpit-api-worker", command]),
+                mock.patch.object(sys, "stdin", mock.Mock(buffer=io.BytesIO(b'{"test":true}'))),
+                mock.patch.object(api, handler, return_value={"ok": True}) as run,
+                mock.patch("sys.stdout", new_callable=io.StringIO) as stdout,
+            ):
+                self.assertEqual(api.worker_main(), 0)
+                run.assert_called_once_with({"test": True})
+                self.assertEqual(json.loads(stdout.getvalue()), {"ok": True})
 
-    def test_main_dispatches_read_and_json_commands_and_handles_errors(self) -> None:
+        with (
+            mock.patch.object(api.os, "geteuid", return_value=0),
+            mock.patch.object(sys, "argv", ["nas-cockpit-api-worker", "serve", "/run/custom.sock"]),
+            mock.patch.object(api, "serve_setup_api", return_value=23) as serve,
+        ):
+            self.assertEqual(api.worker_main(), 23)
+            serve.assert_called_once_with("/run/custom.sock")
+
+    def test_worker_dispatches_read_commands_and_handles_errors(self) -> None:
         cases = [
             (["nas-cockpit-api", "overview"], "overview", {"ok": True}),
             (["nas-cockpit-api", "operations"], "operation_state", {"ok": True}),
@@ -607,20 +627,20 @@ class CockpitApiDriftTests(unittest.TestCase):
                 mock.patch.object(api, function, return_value=value),
                 mock.patch("sys.stdout", new_callable=io.StringIO) as stdout,
             ):
-                self.assertEqual(api.main(), 0)
+                self.assertEqual(api.worker_main(), 0)
                 self.assertEqual(json.loads(stdout.getvalue()), value)
 
         with (
             mock.patch.object(api.os, "geteuid", return_value=1000),
             mock.patch.object(sys, "argv", ["nas-cockpit-api", "overview"]),
         ):
-            self.assertEqual(api.main(), 1)
+            self.assertEqual(api.worker_main(), 1)
         with (
             mock.patch.object(api.os, "geteuid", return_value=0),
             mock.patch.object(sys, "argv", ["nas-cockpit-api", "overview"]),
             mock.patch.object(api, "overview", side_effect=api.ApiError("bad")),
         ):
-            self.assertEqual(api.main(), 1)
+            self.assertEqual(api.worker_main(), 1)
 
 
 if __name__ == "__main__":

@@ -28,6 +28,7 @@ BLACKBOX_SUITES = (
     "tests.test_v2_apply_stale_projection",
 )
 FLOORS = {
+    "cmd/nas-cockpit-api": 75.0,
     "cmd/nas-keepass-setup": 72.0,
     "cmd/nas-secrets": 60.0,
     "cmd/nas-unlock-api": 55.0,
