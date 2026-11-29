@@ -36,6 +36,11 @@ let
     meta.mainProgram = "nas-secrets";
   };
 
+  nasV2ApplyWorker = pkgs.runCommand "nas-v2-apply-worker-bin" { } ''
+    mkdir -p "$out/bin"
+    ln -s ${nasKeepass}/bin/nas-v2-apply-worker "$out/bin/nas-v2-apply-worker"
+  '';
+
   # Non-secret settings only: paths, unit names and optional consumers.
   nasSecretsConfig = pkgs.writeText "nas-secrets.json" (builtins.toJSON {
     schemaVersion = 1;
@@ -93,5 +98,5 @@ let
   };
 in
 {
-  inherit nasKeepass nasKeepassSetup nasSecrets nasSecretsConfig;
+  inherit nasKeepass nasKeepassSetup nasSecrets nasSecretsConfig nasV2ApplyWorker;
 }

@@ -7,10 +7,10 @@ let
     cfg
     copypartyUserConfigDir
     lib
-    nasKeepass
     nasKeepassSetup
     nasSecrets
     nasUpdate
+    nasV2ApplyWorker
     nasPreflight
     nasZfsCreateEncryptedDataset
     nasZfsMountCheck
@@ -72,7 +72,7 @@ let
       "nas_v2_session"
     ];
     makeWrapperArgs = [
-      "--prefix" "PATH" ":" (lib.makeBinPath [ nasKeepass ])
+      "--prefix" "PATH" ":" (lib.makeBinPath [ nasV2ApplyWorker ])
     ];
     doCheck = false;
   };
