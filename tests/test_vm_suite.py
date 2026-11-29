@@ -377,6 +377,44 @@ fail() { echo "$*" >&2; exit 1; }
                 self.assertEqual(restore in result.stdout, enabled)
                 self.assertIn("start nas-identity-sync.service", result.stdout)
 
+    def test_reactivation_waits_for_syncthing_sync_to_recover(self) -> None:
+        source = GUEST_TEST.read_text(encoding="utf-8")
+        start = source.index("wait_syncthing_sync_success() {")
+        wait = source[start : source.index("\n}", start) + 2]
+        reactivation = source.split('log "Secret stop/reactivation transaction"', 1)[1].split('log "Final state"', 1)[0]
+        self.assertIn("\nwait_syncthing_sync_success\n", reactivation)
+        for timeout, expected in ((10, 0), (0, 1)):
+            with self.subTest(timeout=timeout):
+                result = subprocess.run(
+                    [
+                        "bash",
+                        "-c",
+                        """set -euo pipefail
+TEST_TIMEOUT=$1
+retried=0
+sleep() { retried=1; }
+systemctl() {
+  case "$*" in
+    *ActiveState*) if ((retried)); then echo inactive; else echo failed; fi ;;
+    *Result*) if ((retried)); then echo success; else echo exit-code; fi ;;
+    status*) : ;;
+  esac
+}
+fail() { echo "$*" >&2; exit 1; }
+"""
+                        + wait
+                        + "\nwait_syncthing_sync_success\n[[ $retried == 1 ]]",
+                        "bash",
+                        str(timeout),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertEqual("did not recover" in result.stderr, expected == 1)
+
     def test_installed_fuzz_evidence_matches_both_canonical_inventories(self) -> None:
         source = FINAL_BROWSER.read_text(encoding="utf-8")
         verifier = source.split("    python3 - ", 1)[1].split("<<'PY'\n", 1)[1].split("\nPY", 1)[0]

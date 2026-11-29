@@ -1094,6 +1094,17 @@ nas-identity-sync capabilities | jq -e '
   ]
 ' >/dev/null
 nas-identity-sync sync-syncthing >/tmp/nas-post-setup-syncthing.json
+wait_syncthing_sync_success() {
+  local deadline=$((SECONDS + TEST_TIMEOUT))
+  while [[ "$(systemctl show nas-syncthing-sync.service --property=ActiveState --value)" != inactive ||
+    "$(systemctl show nas-syncthing-sync.service --property=Result --value)" != success ]]; do
+    ((SECONDS < deadline)) || {
+      systemctl status nas-syncthing-sync.service --no-pager >&2 || true
+      fail "Syncthing sync did not recover after runtime-lock contention"
+    }
+    sleep 1
+  done
+}
 rm -f /run/nas-vm-syncthing-lock-held
 nas-operation-run --action vm-syncthing-lock-collision --class runtime -- \
   sh -c 'touch /run/nas-vm-syncthing-lock-held; sleep 10' &
@@ -1111,15 +1122,7 @@ while [[ "$(systemctl show nas-syncthing-sync.service --property=ExecMainStatus 
 done
 wait "$sync_lock_holder"
 rm -f /run/nas-vm-syncthing-lock-held
-sync_deadline=$((SECONDS + TEST_TIMEOUT))
-while [[ "$(systemctl show nas-syncthing-sync.service --property=ActiveState --value)" != inactive ||
-  "$(systemctl show nas-syncthing-sync.service --property=Result --value)" != success ]]; do
-  ((SECONDS < sync_deadline)) || {
-    systemctl status nas-syncthing-sync.service --no-pager >&2 || true
-    fail "Syncthing sync did not recover after runtime-lock contention"
-  }
-  sleep 1
-done
+wait_syncthing_sync_success
 pass "scheduled Syncthing sync retries runtime-lock contention and recovers"
 if [[ -f /var/lib/syncthing/.config/syncthing/apikey ]]; then
   syncthing_api_key="$(tr -d '\n' </var/lib/syncthing/.config/syncthing/apikey)"
@@ -1796,6 +1799,7 @@ wait_active authentik.service
   >/tmp/nas-secrets-wrong-active.log 2>&1 || fail "wrong password was accepted while active"
 systemctl is-active --quiet nas-protected-services.target
 [[ -f /run/nas-secrets/ready ]]
+wait_syncthing_sync_success
 pass "secret stop, reactivation, and wrong-password rollback behavior passed"
 
 log "Final state"
