@@ -218,7 +218,13 @@ services:
             self.assertIn("changedFiles", result)
             on_disk = json.loads(plan_path.read_text(encoding="utf-8"))
             self.assertEqual(on_disk.get("changedFiles"), result["changedFiles"])
-            self.assertTrue(any(str(plan_path) in f for f in result["changedFiles"]))
+            self.assertEqual(result["changedFiles"], sorted(map(str, (effective, plan_path))))
+
+            for expected in ([str(plan_path)], [], []):
+                with self.subTest(expected=expected):
+                    result = v2apply.apply(paths)
+                    self.assertEqual(result["changedFiles"], expected)
+                    self.assertEqual(json.loads(plan_path.read_text(encoding="utf-8")), result)
 
     def test_editor_then_apply_preserves_existing_mode(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import fcntl
+import json
 import pathlib
 import shutil
 import subprocess
@@ -22,6 +23,60 @@ import nas_v2_editor as editor  # noqa: E402
 
 @unittest.skipUnless(shutil.which("git"), "git is required")
 class V2ApplyHistoryTests(unittest.TestCase):
+    def test_unpublished_apply_requires_history(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = pathlib.Path(raw)
+            paths = v2apply.ApplyPaths(
+                desired=root / "services.yaml",
+                schema=SCHEMA,
+                platform=None,
+                effective=root / "candidate" / "effective.json",
+                plan=root / "candidate" / "plan.json",
+                unpublished_generation=True,
+            )
+            with self.assertRaisesRegex(v2apply.SystemdProjectionError, "requires guarded history"):
+                v2apply.apply(paths)
+            self.assertFalse(paths.effective.parent.exists())
+
+    def test_unpublished_apply_stages_all_projections_and_records_the_revision(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = pathlib.Path(raw)
+            desired = root / "services.yaml"
+            desired.write_text("schemaVersion: 3\nservices: {}\n", encoding="utf-8")
+            candidate = root / "candidate"
+            history = root / "history.git"
+            paths = v2apply.ApplyPaths(
+                desired=desired,
+                schema=SCHEMA,
+                platform=None,
+                effective=candidate / "effective.json",
+                plan=candidate / "plan.json",
+                history_repository=history,
+                unpublished_generation=True,
+            )
+            caddy = v2apply.CaddyProjection(candidate / "Caddyfile", "caddy")
+            portal = v2apply.PortalProjection(candidate / "portal.json")
+            systemd = v2apply.SystemdProjection(
+                candidate / "systemd", "systemd-analyze", sys.executable, SERVICES, "systemctl", "uv"
+            )
+            firewalld = v2apply.FirewalldProjection(candidate / "firewalld", "internal")
+            with mock.patch.object(v2apply, "validate_caddyfile"):
+                plan = v2apply.apply(paths, caddy=caddy, portal=portal, systemd=systemd, firewalld=firewalld)
+
+            expected = {
+                paths.effective,
+                paths.plan,
+                caddy.output,
+                portal.output,
+                systemd.output_dir / "manifest.json",
+                firewalld.output_dir / "manifest.json",
+            }
+            self.assertEqual({path for path in candidate.rglob("*") if path.is_file()}, expected)
+            self.assertEqual(plan["changedFiles"], sorted(map(str, expected)))
+            self.assertEqual(json.loads(paths.plan.read_bytes()), plan)
+            revision = subprocess.check_output(["git", f"--git-dir={history}", "rev-parse", "HEAD"], text=True)
+            self.assertEqual(plan["desiredRevision"], revision.strip())
+
     def test_history_revision_and_compile_share_one_authority_lock(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             root = pathlib.Path(raw)

@@ -100,15 +100,14 @@ def _revision_for_path(path: pathlib.Path) -> str:
 
 
 @contextmanager
-def authority_lock(path: pathlib.Path) -> Iterator[None]:
+def authority_lock(path: pathlib.Path) -> Iterator[int]:
     lock_path = path.with_name(f".{path.name}.lock")
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with lock_path.open("a+") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
+        # Closing the last descriptor releases the flock, including when
+        # the apply worker inherits it and the reconciler is terminated.
+        yield handle.fileno()
 
 
 _authority_lock = authority_lock
