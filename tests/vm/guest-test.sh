@@ -747,6 +747,22 @@ pass "nas-managed-services-control document returns the editable YAML authority"
 pass "nas-setup created storage, KeePass secrets, accounts, shares, and activated the stack"
 
 log "Adversarial command, SQL-like input, and HTTP validation"
+nas_cockpit_api="$(command -v nas-cockpit-api)"
+runuser -u nobody -- "$nas_cockpit_api" --help | grep 'usage: nas-cockpit-api' >/dev/null
+cockpit_api_rc=0
+runuser -u nobody -- "$nas_cockpit_api" overview >/tmp/nas-cockpit-denied.out 2>/tmp/nas-cockpit-denied.err || cockpit_api_rc=$?
+[[ "$cockpit_api_rc" == 1 && ! -s /tmp/nas-cockpit-denied.out ]]
+grep -q 'requires Cockpit superuser escalation' /tmp/nas-cockpit-denied.err
+job_probe="$(tr -d '-' </proc/sys/kernel/random/uuid | cut -c1-24)"
+nas-cockpit-api first-start-job-status "$job_probe" |
+  jq -e --arg job "$job_probe" '.schemaVersion == 1 and .jobId == $job and .status == "pending"' >/dev/null
+cockpit_api_rc=0
+printf '%s' '{"operation":"status","ignored":true}' | nas-cockpit-api source-control |
+  jq -e 'has("returncode") and (.stdout | type == "string") and (.stderr | type == "string")' >/dev/null
+printf '%s' '{"operation":null}' | nas-cockpit-api source-control >/tmp/nas-cockpit-invalid.out 2>/tmp/nas-cockpit-invalid.err || cockpit_api_rc=$?
+[[ "$cockpit_api_rc" == 1 && ! -s /tmp/nas-cockpit-invalid.out ]]
+grep -q 'operation must be a string' /tmp/nas-cockpit-invalid.err
+pass "installed Cockpit API enforces root admission and preserves the CLI worker responses"
 rm -f /tmp/nas-command-injection-marker
 # shellcheck disable=SC2016
 if nas-cockpit-api managed-service 'copyparty;touch${IFS}/tmp/nas-command-injection-marker' always >/tmp/nas-bad-feature.out 2>/tmp/nas-bad-feature.err; then

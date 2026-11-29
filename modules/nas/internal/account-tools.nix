@@ -4,6 +4,7 @@ let
     authentikApiTokenFile
     authentikBootstrapTokenFile
     authentikPort
+    buildNasGoModule
     cfg
     copypartyUserConfigDir
     lib
@@ -76,6 +77,13 @@ let
       "--prefix" "PATH" ":" (lib.makeBinPath [ nasV2ApplyWorker ])
     ];
     doCheck = false;
+    postInstall = ''
+      install -d "$out/libexec"
+      mv "$out/bin/nas-cockpit-api-worker" "$out/libexec/"
+    '';
+    postFixup = ''
+      wrapPythonProgramsIn "$out/libexec" "$out ''${pythonPath[*]}"
+    '';
   };
   nasIdentitySyncScript = "${nasPythonApplication}/bin/nas-identity-sync";
   nasIdentityPython = pkgs.python3;
@@ -263,7 +271,13 @@ let
     '';
   };
 
-  nasCockpitApiScript = "${nasPythonApplication}/bin/nas-cockpit-api";
+  nasCockpitDispatch = buildNasGoModule {
+    pname = "nas-cockpit-api";
+    subPackages = [ "cmd/nas-cockpit-api" ];
+    ldflags = [ "-s" "-w" "-X main.workerPath=${nasPythonApplication}/libexec/nas-cockpit-api-worker" ];
+    meta.mainProgram = "nas-cockpit-api";
+  };
+  nasCockpitApiScript = "${nasCockpitDispatch}/bin/nas-cockpit-api";
   nasCockpitApi = pkgs.writeShellApplication {
     name = "nas-cockpit-api";
     runtimeInputs = [
