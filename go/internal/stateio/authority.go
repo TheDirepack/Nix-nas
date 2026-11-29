@@ -60,8 +60,7 @@ func openRegular(root *os.Root, name string) (*os.File, error) {
 	}
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() {
-		file.Close()
-		return nil, fmt.Errorf("unable to open regular state file: %s", name)
+		return nil, errors.Join(fmt.Errorf("unable to open regular state file: %s", name), err, file.Close())
 	}
 	return file, nil
 }
@@ -182,6 +181,7 @@ func replaceAuthority(source, destination string, defaults pathPolicy) error {
 	}
 
 	parent := path.Dir(destination)
+	// #nosec G301 G703 -- the registry selects the destination, and missing parents inherit the process umask
 	if err := os.MkdirAll(parent, 0o777); err != nil {
 		return err
 	}

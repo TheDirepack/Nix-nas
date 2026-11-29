@@ -15,7 +15,7 @@ import (
 )
 
 func verifySignature(keyPath, signature string, manifest io.Reader) error {
-	raw, err := os.ReadFile(keyPath) // #nosec G304 -- key path comes from the local state configuration
+	raw, err := os.ReadFile(keyPath) // #nosec G304 G703 -- the installed wrapper selects the local signing key path
 	if err != nil {
 		return fmt.Errorf("state bundle signing key is unavailable: %s", keyPath)
 	}

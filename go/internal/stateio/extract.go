@@ -91,6 +91,9 @@ func extract(destination string, input io.Reader) (err error) {
 	defer root.Close()
 	mask := syscall.Umask(0)
 	syscall.Umask(mask)
+	if mask < 0 || mask > 0o777 {
+		return fmt.Errorf("invalid file creation mask: %d", mask)
+	}
 	e := extraction{root: root, dirs: make(map[string]fs.FileMode), implicitMode: 0o777 &^ fs.FileMode(mask)}
 	defer func() {
 		if err != nil {
