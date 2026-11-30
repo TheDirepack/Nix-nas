@@ -163,6 +163,48 @@ class StateBundleTests(unittest.TestCase):
                             state.prune_rollbacks()
                         self.assertTrue(rollback.exists())
 
+    def test_interruption_after_path_apply_pins_valid_rollback(self):
+        root = pathlib.Path(self.temporary.name)
+        public = root / "public"
+        public.write_text("saved")
+        bundle = root / "bundle.tar.gz"
+        update = state.restore_journal_update
+
+        def interrupt_before_commit(status, **fields):
+            if status == "state-applied":
+                raise KeyboardInterrupt
+            update(status, **fields)
+
+        with mock.patch.dict(os.environ, self.environment(self.registry(public, root / "secret", root / "missing"))):
+            state.export_bundle(bundle, include_sensitive=False)
+            public.write_text("current")
+            rollback_digest = state.hash_path(public)
+            with (
+                mock.patch.object(state, "capture_unit_state", return_value={"app.service": True}),
+                mock.patch.object(state, "stop_active_units"),
+                mock.patch.object(state, "restore_journal_update", side_effect=interrupt_before_commit),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                state.restore_bundle(
+                    bundle, confirm_host=socket.gethostname(), allow_partial=True, include_sensitive=False
+                )
+            self.assertEqual(public.read_text(), "saved")
+            journal = json.loads(state.RESTORE_JOURNAL.read_text())
+            self.assertEqual(journal["status"], "quiesced")
+            self.assertEqual(journal["unitSnapshot"], {"app.service": True})
+            rollback = pathlib.Path(journal["rollbackBundle"])
+            os.utime(rollback, (1, 1))
+            old = rollback.parent / "rollback-1-unused.tar.gz"
+            old.touch()
+            os.utime(old, (1, 1))
+            with mock.patch.multiple(state, ROLLBACK_RETAIN_COUNT=0, ROLLBACK_RETAIN_SECONDS=1):
+                state.prune_rollbacks()
+            self.assertFalse(old.exists())
+            [entry] = [item for item in state.validate_bundle(rollback)["entries"] if item["name"] == "public"]
+            self.assertEqual(rollback_digest, entry["digest"])
+            with self.assertRaisesRegex(state.StateError, "recovery"):
+                state.require_resolved_restore()
+
     def test_failed_acknowledgement_archive_does_not_release_recovery(self):
         _, evidence = self.seed_recovery()
         with (
@@ -1164,16 +1206,22 @@ class StateBundleTests(unittest.TestCase):
             )
             fake_user = mock.Mock(pw_uid=1234)
             fake_group = mock.Mock(gr_gid=2345)
+            helper_enabled = bool(os.environ.get("NAS_STATE_IO"))
             with (
                 mock.patch.object(state.pwd, "getpwnam", return_value=fake_user),
                 mock.patch.object(state.grp, "getgrnam", return_value=fake_group),
                 mock.patch.object(state.os, "geteuid", return_value=0),
                 mock.patch.object(state.os, "chown") as chown,
+                mock.patch.object(state, "run_state_io", wraps=state.run_state_io) as run_state_io,
             ):
                 state.restore_path(source, destination, authority)
             self.assertTrue(destination.is_dir())
             self.assertEqual(destination.stat().st_mode & 0o777, 0o710)
-            self.assertTrue(any(call.args[1:3] == (1234, 2345) for call in chown.call_args_list))
+            if helper_enabled:
+                policy = json.loads(run_state_io.call_args.kwargs["payload"])
+                self.assertEqual((policy["uid"], policy["gid"]), (1234, 2345))
+            else:
+                self.assertTrue(any(call.args[1:3] == (1234, 2345) for call in chown.call_args_list))
 
     def test_quiesce_failure_restarts_units_already_stopped(self) -> None:
         calls: list[tuple[str, str]] = []

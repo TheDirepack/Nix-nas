@@ -1,0 +1,261 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"syscall"
+)
+
+type pathPolicy struct {
+	UID       int
+	GID       int
+	Mode      fs.FileMode `json:"root_mode"`
+	Sensitive bool
+}
+
+type treeItem struct {
+	name     string
+	relative string
+	info     fs.FileInfo
+}
+
+func authorityTree(root *os.Root, base string) ([]treeItem, error) {
+	info, err := root.Lstat(base)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		return nil, fmt.Errorf("state authority may not be a symlink: %s", base)
+	}
+	var items []treeItem
+	// WalkDir's lexical traversal matches pathlib's component-wise digest order.
+	err = fs.WalkDir(root.FS(), base, func(name string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() && !info.Mode().IsRegular() {
+			if info.Mode()&fs.ModeSymlink != 0 {
+				return fmt.Errorf("state authority contains a symlink: %s", name)
+			}
+			return fmt.Errorf("state authority contains an unsupported object: %s", name)
+		}
+		items = append(items, treeItem{name: name, relative: position(base, name), info: info})
+		return nil
+	})
+	return items, err
+}
+
+func openRegular(root *os.Root, name string) (*os.File, error) {
+	file, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, errors.Join(fmt.Errorf("unable to open regular state file: %s", name), err, file.Close())
+	}
+	return file, nil
+}
+
+func capturePolicies(root *os.Root, base string, defaults pathPolicy) (map[string]pathPolicy, error) {
+	policies := map[string]pathPolicy{".": defaults}
+	items, err := authorityTree(root, base)
+	if len(items) == 0 && errors.Is(err, fs.ErrNotExist) {
+		return policies, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range items {
+		metadata := item.info.Sys().(*syscall.Stat_t)
+		policies[item.relative] = pathPolicy{
+			UID: int(metadata.Uid), GID: int(metadata.Gid),
+			Mode: item.info.Mode().Perm(), Sensitive: defaults.Sensitive,
+		}
+	}
+	return policies, nil
+}
+
+func policyFor(item treeItem, policies map[string]pathPolicy) pathPolicy {
+	policy, exists := policies[item.relative]
+	if !exists {
+		for parent := path.Dir(item.relative); ; parent = path.Dir(parent) {
+			if inherited, ok := policies[parent]; ok {
+				policy = inherited
+				break
+			}
+		}
+		mode := item.info.Mode().Perm()
+		if item.info.IsDir() {
+			policy.Mode = mode&0o775 | 0o700
+		} else {
+			policy.Mode = mode&0o664 | 0o600
+		}
+	}
+	if policy.Sensitive {
+		if item.info.IsDir() {
+			policy.Mode &= 0o750
+		} else {
+			policy.Mode &= 0o640
+		}
+	}
+	return policy
+}
+
+func setPolicy(file *os.File, policy pathPolicy) error {
+	if os.Geteuid() == 0 {
+		if err := file.Chown(policy.UID, policy.GID); err != nil {
+			return err
+		}
+	}
+	return file.Chmod(policy.Mode.Perm())
+}
+
+func copyRegular(src, dst *os.Root, item treeItem, target string, policy pathPolicy) (err error) {
+	input, err := openRegular(src, item.name)
+	if err != nil {
+		return err
+	}
+	defer input.Close()
+	output, err := dst.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, output.Close()) }()
+	if _, err := io.Copy(output, input); err != nil {
+		return err
+	}
+	if err := setPolicy(output, policy); err != nil {
+		return err
+	}
+	return output.Sync()
+}
+
+func copyTree(src, dst *os.Root, items []treeItem, policies map[string]pathPolicy) error {
+	for _, item := range items {
+		target := path.Join("replacement", item.relative)
+		if item.info.IsDir() {
+			if err := dst.Mkdir(target, 0o700); err != nil {
+				return err
+			}
+		} else if err := copyRegular(src, dst, item, target, policyFor(item, policies)); err != nil {
+			return err
+		}
+	}
+	for i := len(items) - 1; i >= 0; i-- {
+		item := items[i]
+		if item.info.IsDir() {
+			dir, err := dst.Open(path.Join("replacement", item.relative))
+			if err != nil {
+				return err
+			}
+			err = setPolicy(dir, policyFor(item, policies))
+			if err == nil {
+				err = dir.Sync()
+			}
+			if err := errors.Join(err, dir.Close()); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func replaceAuthority(source, destination string, defaults pathPolicy) error {
+	src, err := os.OpenRoot(path.Dir(source))
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	items, err := authorityTree(src, path.Base(source))
+	if err != nil {
+		return err
+	}
+
+	parent := path.Dir(destination)
+	// #nosec G301 G703 -- the registry selects the destination, and missing parents inherit the process umask
+	if err := os.MkdirAll(parent, 0o777); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(parent)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	name := path.Base(destination)
+	policies, err := capturePolicies(root, name, defaults)
+	if err != nil {
+		return err
+	}
+	work, err := os.MkdirTemp(parent, "."+name+".nas-state-")
+	if err != nil {
+		return err
+	}
+	workName := path.Base(work)
+	workRoot, err := root.OpenRoot(workName)
+	if err != nil {
+		return err
+	}
+	defer workRoot.Close()
+	defer root.Remove(workName)
+	defer workRoot.RemoveAll("replacement")
+
+	if err := copyTree(src, workRoot, items, policies); err != nil {
+		return err
+	}
+	proposed, backup := path.Join(workName, "replacement"), path.Join(workName, "previous")
+	info, err := root.Lstat(name)
+	hadPrevious := err == nil
+	if hadPrevious {
+		if !info.IsDir() && !info.Mode().IsRegular() {
+			return fmt.Errorf("refusing to replace unsupported destination: %s", destination)
+		}
+		if err := root.Rename(name, backup); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+
+	if err := root.Rename(proposed, name); err != nil {
+		if hadPrevious {
+			err = errors.Join(err, root.Rename(backup, name))
+		}
+		return err
+	}
+	if hadPrevious {
+		return workRoot.RemoveAll("previous")
+	}
+	return nil
+}
+
+func removeAuthority(filename string) error {
+	root, err := os.OpenRoot(path.Dir(filename))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	name := path.Base(filename)
+	info, err := root.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() && !info.Mode().IsRegular() {
+		return fmt.Errorf("Refusing to remove unsupported path: %s", filename)
+	}
+	return root.RemoveAll(name)
+}
