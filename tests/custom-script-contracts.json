@@ -124,6 +124,18 @@
         "tests/test_fuzz_boundaries.py"
       ]
     },
+    "nas-setup-storage": {
+      "fuzzStrategy": "unknown-argv",
+      "sources": [
+        "go/cmd/nas-setup-storage/devices.go",
+        "go/cmd/nas-setup-storage/main.go"
+      ],
+      "systemTest": "tests/vm/adversarial-installed.py",
+      "tests": [
+        "go/cmd/nas-setup-storage/main_test.go",
+        "tests/test_setup.py"
+      ]
+    },
     "nas-state": {
       "fuzzStrategy": "unknown-argv",
       "sources": [

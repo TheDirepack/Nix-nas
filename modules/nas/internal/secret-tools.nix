@@ -32,6 +32,7 @@ let
     subPackages = [
       "cmd/nas-keepass-setup"
       "cmd/nas-secrets"
+      "cmd/nas-setup-storage"
       "cmd/nas-unlock-api"
       "cmd/nas-v2-apply-worker"
     ];

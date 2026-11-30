@@ -88,6 +88,11 @@ offline error format.
 
 Pure Cockpit API and view-model behavior has direct Node coverage. JSX component composition is checked structurally and through the built browser package in CI.
 
+## First-start storage
+
+- `services/nas_setup.py` owns plan confirmation and the durable setup journal.
+- `go/cmd/nas-setup-storage/` applies the confirmed plan in a transient root unit with host device access. It rechecks disk identity and use before each destructive command and calls the installed ZFS lifecycle helpers for encrypted creation and mount verification.
+
 ## Cockpit CLI
 
 - `go/cmd/nas-cockpit-api/` owns the installed CLI's root check, fixed action table, and typed request decoding. Nix pins the Python worker by absolute store path. The process hands JSON actions to the worker on stdin and preserves the worker's exit status and signals.

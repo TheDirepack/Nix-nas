@@ -31,6 +31,7 @@ FLOORS = {
     "cmd/nas-cockpit-api": 75.0,
     "cmd/nas-keepass-setup": 72.0,
     "cmd/nas-secrets": 60.0,
+    "cmd/nas-setup-storage": 32.0,
     "cmd/nas-unlock-api": 55.0,
     "cmd/nas-v2-apply-worker": 60.0,
     "internal/cmdexec": 85.0,

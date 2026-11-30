@@ -337,13 +337,16 @@ def dataset_exists(timeout_seconds: float = 30) -> bool:
     )
 
 
+STORAGE_MUTATION_UNIT = "nas-storage-host-first-start.service"
+
+
 def validate_storage_request(
     storage: Mapping[str, Any],
     confirmed_devices: Sequence[str] | None,
     allow_destructive: bool,
-) -> None:
+) -> list[dict[str, str]]:
     if pool_exists():
-        return
+        return []
     if not storage.get("createPool"):
         raise SetupError(
             f"ZFS pool {ZFS_POOL} does not exist. Configure storage.createPool/devices or create/import it before setup."
@@ -382,7 +385,30 @@ def validate_storage_request(
         raise SetupError(f"Configured storage path(s) are not block devices: {', '.join(not_block)}")
     if aliases:
         raise SetupError(f"Multiple configured paths refer to the same block device: {', '.join(aliases)}")
-    validate_unused_devices(devices)
+    validate_unused_devices(underlying)
+    try:
+        return [storage_device_identity(device, number) for number, device in underlying.items()]
+    except OSError as exc:
+        raise SetupError(f"Unable to capture storage device identity: {exc}") from exc
+
+
+def storage_device_identity(device: str, number: int) -> dict[str, str]:
+    identity = f"{os.major(number)}:{os.minor(number)}"
+    sys_path = (pathlib.Path("/sys/dev/block") / identity).resolve(strict=True)
+    if (sys_path / "partition").exists():
+        start = (sys_path / "start").read_text().strip()
+        disk = sys_path.parent
+    else:
+        start = ""
+        disk = sys_path
+    return {
+        "path": device,
+        "majorMinor": identity,
+        "sysPath": str(sys_path),
+        "diskSeq": (disk / "diskseq").read_text().strip(),
+        "start": start,
+        "size": (sys_path / "size").read_text().strip(),
+    }
 
 
 def storage_device_inventory() -> list[dict[str, Any]]:
@@ -459,11 +485,10 @@ def storage_device_inventory() -> list[dict[str, Any]]:
         raise SetupError(f"Unable to validate storage device inventory: {exc}") from exc
 
 
-def validate_unused_devices(devices: Sequence[str]) -> None:
+def validate_unused_devices(devices: Mapping[int, str]) -> None:
     inventory = {row["identity"]: row for row in storage_device_inventory()}
-    for device in devices:
-        info = os.stat(device)
-        identity = f"{os.major(info.st_rdev)}:{os.minor(info.st_rdev)}"
+    for number, device in devices.items():
+        identity = f"{os.major(number)}:{os.minor(number)}"
         if identity not in inventory:
             raise SetupError(f"Storage device missing from inventory: {device}")
         if not inventory[identity]["available"]:
@@ -875,74 +900,47 @@ def setup_storage(
     confirmed_devices: Sequence[str] | None,
     allow_destructive: bool,
     encrypt_storage: bool | None = None,
+    validated_devices: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     if encrypt_storage is None:
         encrypt_storage = ZFS_ENCRYPTION
-    created_pool = False
-    created_dataset = False
-    devices = [str(item) for item in storage.get("devices", [])]
-    topology = str(storage.get("topology", "single"))
-    ashift = int(storage.get("ashift", 12))
-    if not pool_exists():
-        validate_storage_request(storage, confirmed_devices, allow_destructive)
-        if storage.get("wipeDevices"):
-            for device in devices:
-                validate_unused_devices(devices)
-                run_storage_host(["wipefs", "--all", device])
-        validate_unused_devices(devices)
-        vdev = devices if topology in {"single", "stripe"} else [topology, *devices]
-        zpool_create = [
-            "zpool",
-            "create",
-            "-o",
-            f"ashift={ashift}",
-            "-O",
-            "compression=zstd",
-            "-O",
-            "atime=off",
-            "-O",
-            "xattr=sa",
-            "-O",
-            "acltype=posixacl",
-            "-O",
-            "mountpoint=none",
-            "-m",
-            "none",
-            ZFS_POOL,
-            *vdev,
-        ]
-        run_storage_host(zpool_create)
-        run_root(["zpool", "set", "autotrim=on", ZFS_POOL])
-        created_pool = True
-    if not dataset_exists():
-        if encrypt_storage:
-            run_storage_host(["nas-zfs-create-encrypted-dataset"], input_text=keepass_password + "\n")
-        else:
-            run_storage_host(["zfs", "create", "-o", f"mountpoint={ZFS_ROOT}", ZFS_DATASET])
-        created_dataset = True
-    else:
-        encryption = run_storage_host(["zfs", "get", "-H", "-o", "value", "encryption", ZFS_DATASET]).stdout.strip()
-        existing_encrypted = encryption != "off"
-        if existing_encrypted != encrypt_storage:
-            raise SetupError("The existing managed ZFS dataset does not match the encryption choice reviewed in setup")
-    if not encrypt_storage:
-        run_storage_host(["zfs", "mount", ZFS_DATASET], check=False)
-        run_storage_host(["nas-zfs-mount-check"])
+    if validated_devices is None:
+        validated_devices = validate_storage_request(storage, confirmed_devices, allow_destructive)
     creation_request = None
     if storage.get("createPool"):
         creation_request = {
-            "topology": topology,
-            "devices": devices,
-            "ashift": ashift,
+            "topology": str(storage.get("topology", "single")),
+            "devices": list(storage.get("devices", [])),
+            "ashift": int(storage.get("ashift", 12)),
             "wipeDevices": bool(storage.get("wipeDevices")),
         }
+    plan: dict[str, Any] = {"devices": validated_devices, "encrypted": encrypt_storage}
+    if validated_devices and creation_request is not None:
+        plan.update({key: creation_request[key] for key in ("topology", "ashift", "wipeDevices")})
+    payload = json.dumps(plan) + "\n"
+    if encrypt_storage:
+        payload += keepass_password + "\n"
+    completed = run_storage_host(
+        [os.environ.get("NAS_SETUP_STORAGE_BIN", "nas-setup-storage")],
+        input_text=payload,
+        unit=STORAGE_MUTATION_UNIT,
+        timeout_seconds=COMMAND_TIMEOUT_SECONDS,
+    )
+    try:
+        result = json.loads(completed.stdout)
+    except ValueError as exc:
+        raise SetupError("The setup storage helper returned invalid JSON") from exc
+    if not isinstance(result, dict) or any(
+        type(result.get(key)) is not bool for key in ("createdPool", "createdDataset")
+    ):
+        raise SetupError("The setup storage helper did not return its mutation result")
     return {
         "pool": ZFS_POOL,
         "dataset": ZFS_DATASET,
         "root": str(ZFS_ROOT),
         "creationRequest": creation_request,
-        "createdPool": created_pool,
-        "createdDataset": created_dataset,
+        "createdPool": result["createdPool"],
+        "createdDataset": result["createdDataset"],
         "encrypted": encrypt_storage,
     }
 
@@ -973,6 +971,7 @@ def run_storage_host(
     *,
     input_text: str | None = None,
     check: bool = True,
+    unit: str | None = None,
     timeout_seconds: float | None = None,
 ) -> Completed:
     # The transient unit outlives a killed `systemd-run --wait` client, so a
@@ -986,7 +985,7 @@ def run_storage_host(
             "--collect",
             "--pipe",
             "--unit",
-            f"nas-storage-host-{secrets.token_hex(8)}.service",
+            unit or f"nas-storage-host-{secrets.token_hex(8)}.service",
             "--property=Type=exec",
             "--property=User=root",
             "--property=Group=root",
@@ -1397,9 +1396,15 @@ def reconcile_verified_storage_retry(
 ) -> str | None:
     if encrypt_storage is None:
         encrypt_storage = ZFS_ENCRYPTION
-    if not storage_ready():
-        return None
+    storage_verified = storage_ready()
     existing = load_json(JOURNAL_PATH)
+    if not storage_verified and not (
+        existing is not None
+        and existing.get("status") == "reconciled"
+        and existing.get("metadata", {}).get("storageMutation") == "create"
+        and pool_exists()
+    ):
+        return None
     if existing is None or not fingerprints:
         return None
     fingerprint = existing.get("fingerprint")
@@ -1428,7 +1433,11 @@ def reconcile_verified_storage_retry(
         "recoveredAfterVerification": True,
     }
     primary_fingerprint = fingerprints[0]
-    if existing.get("status") == "manual-recovery-required" and existing.get("currentStep") == "storage":
+    if (
+        existing.get("status") == "manual-recovery-required"
+        and existing.get("currentStep") == "storage"
+        and "storageMutation" not in existing.get("metadata", {})
+    ):
         OperationJournal.complete_verified_recovery_step(
             JOURNAL_PATH,
             workflow="first-run-v2",
@@ -1441,12 +1450,14 @@ def reconcile_verified_storage_retry(
         return primary_fingerprint
     storage_record = existing.get("steps", {}).get("storage")
     storage_result = storage_record.get("result") if isinstance(storage_record, Mapping) else None
-    if (
-        not secrets.compare_digest(fingerprint, primary_fingerprint)
-        and isinstance(storage_record, Mapping)
-        and storage_record.get("status") == "complete"
-        and isinstance(storage_result, Mapping)
-        and storage_result.get("createdPool") is True
+    if not secrets.compare_digest(fingerprint, primary_fingerprint) and (
+        (
+            isinstance(storage_record, Mapping)
+            and storage_record.get("status") == "complete"
+            and isinstance(storage_result, Mapping)
+            and storage_result.get("createdPool") is True
+        )
+        or (existing.get("status") == "reconciled" and existing.get("metadata", {}).get("storageMutation") == "create")
     ):
         existing["fingerprint"] = primary_fingerprint
         journal = OperationJournal(JOURNAL_PATH, existing)
@@ -1660,7 +1671,19 @@ def _first_run_locked(args: argparse.Namespace) -> dict[str, Any]:
     if args.config != "-":
         fsync_directory(pathlib.Path(args.config).parent)
     with maintained_sudo_authorization():
-        validate_storage_request(config["storage"], args.confirm_storage_device, args.allow_destructive_storage)
+        existing = load_json(JOURNAL_PATH)
+        if storage_interrupted(setup_journal_summary(existing)):
+            raise SetupError(f"Setup stopped during storage mutation. {SETUP_RECOVERY_GUIDANCE}")
+        validated_devices = validate_storage_request(
+            config["storage"], args.confirm_storage_device, args.allow_destructive_storage
+        )
+        if (
+            validated_devices
+            and existing is not None
+            and existing.get("metadata", {}).get("storageMutation") in ("create", "reuse")
+            and "storage" in existing.get("steps", {})
+        ):
+            raise SetupError(f"Recover or import the original ZFS pool {ZFS_POOL}; setup will not recreate it")
         validate_service_request(config["services"])
         account_plan = identity_plan(config)
         password = ""
@@ -1735,7 +1758,9 @@ def _first_run_locked(args: argparse.Namespace) -> dict[str, Any]:
                 ),
             )
             progress("creating or validating managed ZFS storage")
-            pool_was_missing = not pool_exists()
+            if not journal.step_complete("storage") and "storageMutation" not in journal.value["metadata"]:
+                journal.value["metadata"]["storageMutation"] = "create" if validated_devices else "reuse"
+                journal.save()
             storage_result = run_setup_stage(
                 journal,
                 "storage",
@@ -1745,8 +1770,9 @@ def _first_run_locked(args: argparse.Namespace) -> dict[str, Any]:
                     confirmed_devices=args.confirm_storage_device,
                     allow_destructive=args.allow_destructive_storage,
                     encrypt_storage=args.encrypt_storage,
+                    validated_devices=validated_devices,
                 ),
-                manual_recovery_on_failure=pool_was_missing and args.allow_destructive_storage,
+                manual_recovery_on_failure=True,
                 postcondition=storage_ready,
             )
             run_setup_stage(
@@ -2098,13 +2124,31 @@ def setup_journal_summary(journal: Mapping[str, Any] | None) -> dict[str, Any] |
         return None
     step = journal.get("currentStep")
     updated = journal.get("updatedAt")
-    return {
+    summary = {
         "schemaVersion": journal.get("schemaVersion"),
         "workflow": str(journal.get("workflow")),
         "status": str(journal.get("status")),
         "step": step if isinstance(step, str) else None,
         "updatedAt": updated if isinstance(updated, int) else None,
     }
+    metadata = journal.get("metadata")
+    mutation = metadata.get("storageMutation") if isinstance(metadata, Mapping) else None
+    if step == "storage" and mutation in ("create", "reuse"):
+        summary["storageMutation"] = mutation
+    return summary
+
+
+def storage_interrupted(summary: Mapping[str, Any] | None) -> bool:
+    return (
+        summary is not None
+        and summary["schemaVersion"] == 1
+        and summary["workflow"] == "first-run-v2"
+        and summary["step"] == "storage"
+        and (
+            summary["status"] == "running"
+            or (summary["status"] == "manual-recovery-required" and "storageMutation" in summary)
+        )
+    )
 
 
 def storage_recovery_pending(summary: Mapping[str, Any] | None) -> bool:
@@ -2114,6 +2158,7 @@ def storage_recovery_pending(summary: Mapping[str, Any] | None) -> bool:
         and summary["workflow"] == "first-run-v2"
         and summary["status"] == "manual-recovery-required"
         and summary["step"] == "storage"
+        and "storageMutation" not in summary
     )
 
 
@@ -2125,7 +2170,7 @@ def setup_journal_blocker(summary: Mapping[str, Any] | None, *, storage_verified
         return "The first-run journal belongs to another operation or an unsupported version."
     if summary["status"] not in SETUP_JOURNAL_STATUSES:
         return f"The first-run journal has an unrecognized status {summary['status']!r}."
-    if summary["status"] != "manual-recovery-required":
+    if summary["status"] != "manual-recovery-required" and not storage_interrupted(summary):
         return None
     if storage_recovery_pending(summary):
         if storage_verified is None:
@@ -2301,6 +2346,23 @@ def prepare_first_start(config_source: str) -> dict[str, Any]:
 
 
 def reconcile_first_run(note: str) -> dict[str, Any]:
+    existing = load_json(JOURNAL_PATH)
+    summary = setup_journal_summary(existing)
+    if existing is not None and summary is not None and storage_interrupted(summary):
+        units = run_root(
+            ["systemctl", "list-units", "--plain", "--no-legend", "--no-pager", "nas-storage-host-*.service"]
+        )
+        if units.stdout.strip():
+            raise SetupError("Wait for the first-start storage units to stop before acknowledging recovery")
+        if summary.get("storageMutation", "create") == "create" and not pool_exists():
+            raise SetupError(
+                f"Recover or import the original ZFS pool {ZFS_POOL} before acknowledging storage recovery"
+            )
+        if summary["status"] == "running":
+            existing.setdefault("metadata", {}).setdefault("storageMutation", "create")
+            OperationJournal(JOURNAL_PATH, existing).fail_step(
+                "storage", "Storage mutation was interrupted", manual_recovery=True
+            )
     journal = OperationJournal.acknowledge_manual_recovery(JOURNAL_PATH, workflow="first-run-v2", note=note)
     metadata = journal.value.get("metadata")
     config_path = metadata.get("configPath") if isinstance(metadata, Mapping) else None

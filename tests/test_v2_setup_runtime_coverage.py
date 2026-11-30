@@ -341,54 +341,6 @@ class SetupRuntimeCoverageTests(unittest.TestCase):
                 setup.verify_or_create_database("correct horse battery staple", True)
             self.assertIn("--set-key-file /key", next(line for line in operations(root) if "db-create" in line))
 
-    def test_setup_storage_creates_plain_pool_and_dataset(self) -> None:
-        calls: list[list[str]] = []
-        storage = {
-            "createPool": True,
-            "devices": ["/dev/a", "/dev/b"],
-            "topology": "mirror",
-            "ashift": 13,
-            "wipeDevices": True,
-        }
-        with (
-            mock.patch.object(setup, "pool_exists", return_value=False),
-            mock.patch.object(setup, "dataset_exists", return_value=False),
-            mock.patch.object(setup, "validate_storage_request"),
-            mock.patch.object(setup, "validate_unused_devices"),
-            mock.patch.object(setup, "ZFS_ENCRYPTION", False),
-            mock.patch.object(
-                setup,
-                "run_root",
-                side_effect=lambda command, **_kwargs: (
-                    calls.append(list(command)) or setup.Completed(tuple(command), "", "")
-                ),
-            ),
-        ):
-            result = setup.setup_storage(
-                storage, keepass_password="pw", confirmed_devices=["/dev/a", "/dev/b"], allow_destructive=True
-            )
-        self.assertTrue(result["createdPool"])
-        self.assertTrue(result["createdDataset"])
-        rendered = [" ".join(call) for call in calls]
-        self.assertTrue(any("wipefs --all /dev/a" in line for line in rendered))
-        self.assertTrue(any("zpool create" in line and "mirror /dev/a /dev/b" in line for line in rendered))
-        self.assertTrue(any("zfs create" in line for line in rendered))
-
-    def test_setup_storage_encrypted_dataset_uses_privileged_helper(self) -> None:
-        with (
-            mock.patch.object(setup, "pool_exists", return_value=True),
-            mock.patch.object(setup, "dataset_exists", return_value=False),
-            mock.patch.object(setup, "ZFS_ENCRYPTION", True),
-            mock.patch.object(setup, "run_storage_host") as storage_host,
-            mock.patch.object(setup, "run_root") as root,
-        ):
-            result = setup.setup_storage(
-                {"createPool": False}, keepass_password="pw", confirmed_devices=[], allow_destructive=False
-            )
-        storage_host.assert_called_once_with(["nas-zfs-create-encrypted-dataset"], input_text="pw\n")
-        root.assert_not_called()
-        self.assertTrue(result["encrypted"])
-
     def test_storage_runtime_preparation_unlocks_encryption_then_applies_zfs_tmpfiles(self) -> None:
         with (
             mock.patch.object(setup, "ZFS_ENCRYPTION", True),
@@ -610,11 +562,10 @@ class SetupRuntimeCoverageTests(unittest.TestCase):
         )
         with (
             mock.patch.object(setup, "storage_ready", return_value=False),
-            mock.patch.object(setup, "load_json") as load,
+            mock.patch.object(setup, "load_json", return_value=None),
             mock.patch.object(setup.OperationJournal, "complete_verified_recovery_step") as recover,
         ):
             self.assertIsNone(setup.reconcile_verified_storage_retry(("fingerprint",), config["storage"]))
-        load.assert_not_called()
         recover.assert_not_called()
 
     def test_verified_storage_retry_migrates_confirmation_after_later_failure(self) -> None:
