@@ -92,6 +92,7 @@ Pure Cockpit API and view-model behavior has direct Node coverage. JSX component
 
 - `services/nas_setup.py` owns plan confirmation and the durable setup journal.
 - `go/cmd/nas-setup-storage/` applies the confirmed plan in a transient root unit with host device access. It rechecks disk identity and use before each destructive command and calls the installed ZFS lifecycle helpers for encrypted creation and mount verification.
+- `go/cmd/nas-zfs/` implements managed lock, unlock, encrypted creation, and recovery-key export. The wrappers in `modules/nas/internal/zfs-tools.nix` preserve the installed command names and the setup and activation call paths.
 
 ## Cockpit CLI
 

@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"golang.org/x/sys/unix"
 )
 
 const canary = "hunter2-canary-value"
@@ -376,5 +378,70 @@ func TestInstallPrivateFileRefusesSymlinksAndAtomicallyReplacesDestination(t *te
 	}
 	if data, err := target.ReadFile("token"); err != nil || string(data) != canary {
 		t.Fatal("installed token differs from source")
+	}
+}
+
+func TestReadStagedZFSKeyRejectsSymlinkAndUnsafeFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "key")
+	if err := os.WriteFile(path, []byte(strings.Repeat("ab", 32)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(path, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadStagedZFSKey(link); !errors.Is(err, unix.ELOOP) {
+		t.Fatalf("open symlink: %v", err)
+	}
+	if _, err := ReadStagedZFSKey(path); err == nil || !strings.Contains(err.Error(), "mode 0400") {
+		t.Fatalf("open key with unsafe permissions: %v", err)
+	}
+}
+
+func TestPublishRecoveryKeyReplacesFileAndPreservesFailedDestination(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	value := strings.Repeat("A0", 32)
+	key, err := ReadHexZFSKey(strings.NewReader(value))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer key.Secret().Destroy()
+	if err := PublishRecoveryKey(root, "../recovery", key, os.Geteuid(), os.Getegid()); err == nil {
+		t.Fatal("publisher accepted an output outside its directory")
+	}
+	if err := root.WriteFile("recovery", []byte("old key"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.Mkdir("directory", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := PublishRecoveryKey(root, "directory", key, os.Geteuid(), os.Getegid()); err == nil {
+		t.Fatal("publisher replaced a directory")
+	}
+	if st, err := root.Stat("directory"); err != nil || !st.IsDir() {
+		t.Fatalf("directory lost after failed publish: %v", err)
+	}
+	if err := PublishRecoveryKey(root, "recovery", key, os.Geteuid(), os.Getegid()); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := root.ReadFile("recovery")
+	if err != nil || string(raw) != value {
+		t.Fatalf("incorrect recovery key: %v", err)
+	}
+	if st, err := root.Stat("recovery"); err != nil || st.Mode().Perm() != 0o400 {
+		t.Fatalf("incorrect recovery key permissions: %v", err)
+	}
+	dir, err := root.Open(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	if names, err := dir.Readdirnames(-1); err != nil || len(names) != 2 {
+		t.Fatalf("publisher left staging files: %v (%v)", names, err)
 	}
 }

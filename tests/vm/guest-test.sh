@@ -179,6 +179,23 @@ wait_inactive() {
   fi
 }
 
+wait_invocation_stopped() {
+  local unit=$1 previous=$2 current state deadline=$((SECONDS + TEST_TIMEOUT))
+  [[ -n "$previous" ]] || fail "$unit had no invocation before secret stop"
+  while true; do
+    current="$(systemctl show "$unit" --property=InvocationID --value)"
+    state="$(systemctl show "$unit" --property=ActiveState --value)"
+    if [[ "$current" != "$previous" || "$state" == inactive || "$state" == failed ]]; then
+      return 0
+    fi
+    ((SECONDS < deadline)) || {
+      systemctl status "$unit" --no-pager >&2 || true
+      fail "$unit retained its previous invocation after secret stop"
+    }
+    sleep 1
+  done
+}
+
 wait_oneshot_completed() {
   local unit=$1 started state result deadline=$((SECONDS + TEST_TIMEOUT))
   while ((SECONDS < deadline)); do
@@ -1110,6 +1127,17 @@ nas-identity-sync capabilities | jq -e '
   ]
 ' >/dev/null
 nas-identity-sync sync-syncthing >/tmp/nas-post-setup-syncthing.json
+wait_syncthing_sync_success() {
+  local deadline=$((SECONDS + TEST_TIMEOUT))
+  while [[ "$(systemctl show nas-syncthing-sync.service --property=ActiveState --value)" != inactive ||
+    "$(systemctl show nas-syncthing-sync.service --property=Result --value)" != success ]]; do
+    ((SECONDS < deadline)) || {
+      systemctl status nas-syncthing-sync.service --no-pager >&2 || true
+      fail "Syncthing sync did not recover after runtime-lock contention"
+    }
+    sleep 1
+  done
+}
 rm -f /run/nas-vm-syncthing-lock-held
 nas-operation-run --action vm-syncthing-lock-collision --class runtime -- \
   sh -c 'touch /run/nas-vm-syncthing-lock-held; sleep 10' &
@@ -1127,15 +1155,7 @@ while [[ "$(systemctl show nas-syncthing-sync.service --property=ExecMainStatus 
 done
 wait "$sync_lock_holder"
 rm -f /run/nas-vm-syncthing-lock-held
-sync_deadline=$((SECONDS + TEST_TIMEOUT))
-while [[ "$(systemctl show nas-syncthing-sync.service --property=ActiveState --value)" != inactive ||
-  "$(systemctl show nas-syncthing-sync.service --property=Result --value)" != success ]]; do
-  ((SECONDS < sync_deadline)) || {
-    systemctl status nas-syncthing-sync.service --no-pager >&2 || true
-    fail "Syncthing sync did not recover after runtime-lock contention"
-  }
-  sleep 1
-done
+wait_syncthing_sync_success
 pass "scheduled Syncthing sync retries runtime-lock contention and recovers"
 if [[ -f /var/lib/syncthing/.config/syncthing/apikey ]]; then
   syncthing_api_key="$(tr -d '\n' </var/lib/syncthing/.config/syncthing/apikey)"
@@ -1790,13 +1810,17 @@ pass "Cockpit GUI protected restart completes and Cockpit recovers with protecte
 
 log "Secret stop/reactivation transaction"
 python3 "$CONFIG_DIR/tests/vm/oci-probe.py" create
+caddy_invocation="$(systemctl show caddy.service --property=InvocationID --value)"
+authentik_invocation="$(systemctl show authentik.service --property=InvocationID --value)"
 run_as_admin nas-secrets stop
 wait_inactive nas-v2-vm-oci-persist.service
 python3 "$CONFIG_DIR/tests/vm/oci-probe.py" locked
-wait_inactive caddy.service
+# A boot-mode identity or proxy start can follow the protected target stop.
+wait_invocation_stopped caddy.service "$caddy_invocation"
 wait_inactive copyparty.service
-wait_inactive authentik.service
+wait_invocation_stopped authentik.service "$authentik_invocation"
 wait_inactive nas-zfs-mount-guard.service
+! systemctl is-active --quiet nas-protected-services.target || fail "protected target remained active after secret stop"
 wait_active nas-cockpit-sso.service
 ! systemctl is-active --quiet cockpit.socket || fail "stock Cockpit socket started after setup"
 [[ -S /run/nas-cockpit-sso/ws.sock ]] || fail "Cockpit permissioned Unix listener is missing"
@@ -1812,6 +1836,7 @@ wait_active authentik.service
   >/tmp/nas-secrets-wrong-active.log 2>&1 || fail "wrong password was accepted while active"
 systemctl is-active --quiet nas-protected-services.target
 [[ -f /run/nas-secrets/ready ]]
+wait_syncthing_sync_success
 pass "secret stop, reactivation, and wrong-password rollback behavior passed"
 
 log "Final state"

@@ -482,17 +482,9 @@ func (a *App) cmdShow(ctx context.Context, src PasswordSource, e keepass.Entry, 
 }
 
 func (a *App) cmdShowZFSStdin(ctx context.Context) error {
-	s, err := a.unlock(ctx, FromStdin)
+	v, err := a.readZFSKey(ctx, FromStdin)
 	if err != nil {
 		return err
-	}
-	defer s.Close()
-	if err := a.expectEOF("showing the ZFS dataset key"); err != nil {
-		return err
-	}
-	v, err := s.Get(ctx, keepass.ZFSDatasetKey)
-	if err != nil {
-		return formatFail(err)
 	}
 	defer v.Destroy()
 	o, err := secret.NewOpaque(v, "zfs-dataset-key")
@@ -500,4 +492,36 @@ func (a *App) cmdShowZFSStdin(ctx context.Context) error {
 		return formatFail(err)
 	}
 	return secret.DiscloseToStdout("", o, "")
+}
+
+// ReadZFSKey returns the managed key for consumers that do not disclose it.
+func (a *App) ReadZFSKey(ctx context.Context, src PasswordSource) (secret.HexKey, error) {
+	v, err := a.readZFSKey(ctx, src)
+	if err != nil {
+		return secret.HexKey{}, err
+	}
+	key, err := secret.NewHexKey(v, 64, "ZFS dataset key")
+	if err != nil {
+		v.Destroy()
+		return secret.HexKey{}, formatFail(err)
+	}
+	return key, nil
+}
+
+func (a *App) readZFSKey(ctx context.Context, src PasswordSource) (secret.Secret, error) {
+	s, err := a.unlock(ctx, src)
+	if err != nil {
+		return secret.Secret{}, err
+	}
+	defer s.Close()
+	if src == FromStdin {
+		if err := a.expectEOF("showing the ZFS dataset key"); err != nil {
+			return secret.Secret{}, err
+		}
+	}
+	v, err := s.Get(ctx, keepass.ZFSDatasetKey)
+	if err != nil {
+		return secret.Secret{}, formatFail(err)
+	}
+	return v, nil
 }

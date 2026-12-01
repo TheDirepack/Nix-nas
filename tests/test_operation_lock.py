@@ -127,39 +127,42 @@ class OperationLockTests(unittest.TestCase):
                 run.assert_called_once()
 
     def test_cli_retains_lock_until_terminated_child_exits(self) -> None:
-        for before_launch in (True, False):
-            with (
-                self.subTest(before_launch=before_launch),
-                mock.patch.object(locks.signal, "signal", return_value=signal.SIG_DFL) as install_handler,
-                mock.patch.object(locks.subprocess, "Popen") as popen,
-            ):
-                child = popen.return_value
+        for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            for before_launch in (True, False):
+                with (
+                    self.subTest(signum=signum, before_launch=before_launch),
+                    mock.patch.object(locks.signal, "signal", return_value=signal.SIG_DFL) as install_handler,
+                    mock.patch.object(locks.subprocess, "Popen") as popen,
+                ):
+                    child = popen.return_value
 
-                def deliver_term() -> None:
-                    handler = install_handler.call_args_list[0].args[1]
-                    handler(signal.SIGTERM, None)
+                    def deliver_signal() -> None:
+                        handler = next(
+                            call.args[1] for call in install_handler.call_args_list if call.args[0] == signum
+                        )
+                        handler(signum, None)
 
-                def launch(*_args: object, **_kwargs: object) -> mock.MagicMock:
-                    if before_launch:
-                        deliver_term()
-                        child.terminate.assert_not_called()
-                    return child
+                    def launch(*_args: object, **_kwargs: object) -> mock.MagicMock:
+                        if before_launch:
+                            deliver_signal()
+                            child.send_signal.assert_not_called()
+                        return child
 
-                def wait() -> int:
-                    self.assertEqual(locks.operation_state()["busyClasses"], ["runtime"])
-                    if not before_launch:
-                        deliver_term()
-                    child.terminate.assert_called_once_with()
-                    return 143
+                    def wait() -> int:
+                        self.assertEqual(locks.operation_state()["busyClasses"], ["runtime"])
+                        if not before_launch:
+                            deliver_signal()
+                        child.send_signal.assert_called_once_with(signum)
+                        return 128 + signum
 
-                popen.side_effect = launch
-                child.wait.side_effect = wait
-                result = locks.main(
-                    ["--action", "unlock", "--class", "runtime", "--forward-termination", "--", "/bin/false"]
-                )
-                self.assertEqual(result, 143)
-                install_handler.assert_called_with(signal.SIGTERM, signal.SIG_DFL)
-                self.assertEqual((self.root / locks.LOCK_PATH_NAME).read_text(encoding="utf-8"), "")
+                    popen.side_effect = launch
+                    child.wait.side_effect = wait
+                    result = locks.main(
+                        ["--action", "unlock", "--class", "runtime", "--forward-termination", "--", "/bin/false"]
+                    )
+                    self.assertEqual(result, 128 + signum)
+                    install_handler.assert_any_call(signum, signal.SIG_DFL)
+                    self.assertEqual((self.root / locks.LOCK_PATH_NAME).read_text(encoding="utf-8"), "")
 
     def test_cli_contender_fails_without_executing_command(self) -> None:
         with locks.acquire_operation("backup", ("storage",)):
@@ -234,6 +237,52 @@ class OperationLockTests(unittest.TestCase):
                 if holder.poll() is None:
                     holder.kill()
                     holder.communicate(timeout=10)
+
+    def test_sigint_keeps_kernel_lock_held_through_child_cleanup(self) -> None:
+        script = (
+            "import signal, sys\n"
+            "signal.signal(signal.SIGINT, lambda *_: print('interrupted', flush=True))\n"
+            "print('ready', flush=True)\n"
+            "sys.stdin.read(1)\n"
+            "sys.exit(130)\n"
+        )
+        argv = [
+            sys.executable,
+            str(SERVICES / "nas_operation_lock.py"),
+            "--action",
+            "create",
+            "--class",
+            "storage",
+            "--forward-termination",
+            "--",
+            sys.executable,
+            "-c",
+            script,
+        ]
+        with subprocess.Popen(
+            argv,
+            env={**os.environ, "NAS_OPERATION_ROOT": str(self.root)},
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        ) as coordinator:
+            try:
+                assert coordinator.stdout is not None
+                self.assertTrue(select.select([coordinator.stdout], [], [], 10)[0], "child did not become ready")
+                self.assertEqual(coordinator.stdout.readline().strip(), "ready")
+                coordinator.send_signal(signal.SIGINT)
+                self.assertTrue(select.select([coordinator.stdout], [], [], 10)[0], "child did not receive SIGINT")
+                self.assertEqual(coordinator.stdout.readline().strip(), "interrupted")
+                with self.assertRaises(locks.OperationBusyError):
+                    with locks.acquire_operation("lock", ("storage",)):
+                        self.fail("contender acquired the lock during cleanup")
+                coordinator.communicate("x", timeout=10)
+                self.assertEqual(coordinator.returncode, 130)
+                self.assertEqual(locks.operation_state()["busyClasses"], [])
+            finally:
+                if coordinator.poll() is None:
+                    coordinator.kill()
+                    coordinator.communicate(timeout=10)
 
 
 if __name__ == "__main__":

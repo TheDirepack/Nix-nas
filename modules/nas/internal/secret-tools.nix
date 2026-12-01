@@ -35,6 +35,7 @@ let
       "cmd/nas-setup-storage"
       "cmd/nas-unlock-api"
       "cmd/nas-v2-apply-worker"
+      "cmd/nas-zfs"
     ];
     meta.mainProgram = "nas-secrets";
   };

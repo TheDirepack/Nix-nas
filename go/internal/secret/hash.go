@@ -2,6 +2,7 @@ package secret
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
 
@@ -52,3 +53,8 @@ func Bcrypt(a Atom) (BcryptHash, error) {
 
 func (b BcryptHash) appendTo(dst []byte) []byte { return b.s.appendRaw(dst) }
 func (b BcryptHash) secret() Secret             { return b.s }
+
+// Fingerprint matches sha256sum on the hex-encoded ZFS key file.
+func (k HexKey) Fingerprint() string {
+	return fmt.Sprintf("%x", sha256.Sum256(k.s.bytes()))
+}

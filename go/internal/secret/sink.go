@@ -1,6 +1,7 @@
 package secret
 
 import (
+	"bytes"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -24,6 +25,11 @@ func Lines(hs ...Holder) Payload {
 		out = append(out, '\n')
 	}
 	return Payload{s: FromBytes(out)}
+}
+
+// Exact renders a secret file payload without a trailing newline.
+func Exact(h Holder) Payload {
+	return Payload{s: FromBytes(h.secret().appendRaw(nil))}
 }
 
 // Destroy zeroises the rendered payload.
@@ -113,6 +119,10 @@ func InstallPrivateFile(src *os.Root, from string, dst *os.Root, to string, uid,
 		}
 		reader = in
 	}
+	return installPrivateReader(reader, dst, to, uid, gid, replace)
+}
+
+func installPrivateReader(reader io.Reader, dst *os.Root, to string, uid, gid int, replace bool) error {
 	name := to
 	if replace {
 		name = ".secret-" + rand.Text()
@@ -146,4 +156,81 @@ func InstallPrivateFile(src *os.Root, from string, dst *os.Root, to string, uid,
 	}
 	complete = true
 	return nil
+}
+
+// ReadStagedZFSKey checks and reads the same staged file descriptor.
+func ReadStagedZFSKey(path string) (HexKey, error) {
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return HexKey{}, fmt.Errorf("open staged ZFS key: %w", err)
+	}
+	file := os.NewFile(uintptr(fd), path) // #nosec G115 -- open succeeded
+	defer file.Close()
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return HexKey{}, err
+	}
+	if st.Mode != unix.S_IFREG|0o400 || st.Uid != 0 || st.Gid != 0 {
+		return HexKey{}, errors.New("ZFS key must be a regular file with mode 0400 and owned by root:root")
+	}
+	return ReadHexZFSKey(file)
+}
+
+// ReadHexZFSKey accepts exactly the 64 bytes of a ZFS hex key.
+func ReadHexZFSKey(reader io.Reader) (HexKey, error) {
+	var buf [65]byte
+	n, err := io.ReadFull(reader, buf[:])
+	defer clear(buf[:])
+	if n != 64 || !errors.Is(err, io.ErrUnexpectedEOF) {
+		return HexKey{}, errors.New("invalid ZFS key length")
+	}
+	value := FromBytes(buf[:n])
+	key, err := NewHexKey(value, 64, "ZFS key")
+	if err != nil {
+		value.Destroy()
+	}
+	return key, err
+}
+
+// PublishRecoveryKey stages a complete key before replacing the destination.
+func PublishRecoveryKey(root *os.Root, name string, key HexKey, uid, gid int) error {
+	if !filepath.IsLocal(name) || filepath.Base(name) != name || name == "." {
+		return errors.New("recovery-key destination must be a filename")
+	}
+	staging := ".nas-zfs-key-" + rand.Text()
+	if err := root.Mkdir(staging, 0o700); err != nil {
+		return err
+	}
+	defer root.Remove(staging)
+	parent, err := root.Open(".")
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+
+	// An output directory can be writable by the operator. Verify the pinned
+	// staging directory before writing and rename relative to its descriptor.
+	parentFD := int(parent.Fd()) // #nosec G115 -- descriptor fits int
+	stagingFD, err := unix.Openat(parentFD, staging, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(stagingFD)
+	var stat unix.Stat_t
+	if err := unix.Fstat(stagingFD, &stat); err != nil {
+		return err
+	}
+	if stat.Mode&0o777 != 0o700 || int(stat.Uid) != uid {
+		return errors.New("recovery-key staging directory has unsafe ownership or permissions")
+	}
+	private, err := os.OpenRoot(fmt.Sprintf("/proc/self/fd/%d", stagingFD))
+	if err != nil {
+		return err
+	}
+	defer private.Close()
+	if err := installPrivateReader(bytes.NewReader(key.s.bytes()), private, "key", uid, gid, false); err != nil {
+		return err
+	}
+	defer private.Remove("key")
+	return unix.Renameat(stagingFD, "key", parentFD, name)
 }
