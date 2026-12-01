@@ -1,0 +1,159 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/cmdexec"
+)
+
+func TestInvalidConfigurationNeverInvokesZFS(t *testing.T) {
+	cases := []struct{ pool, dataset, mount string }{
+		{"-tank", "-tank/nas", "/tank"},
+		{"tank", "other/nas", "/tank"},
+		{"tank", "tank/nas@snapshot", "/tank"},
+		{"tank", "tank/nas#bookmark", "/tank"},
+		{"tank", "tank/../nas", "/tank"},
+		{"tank", "tank//nas", "/tank"},
+		{"tank", "tank/nas", "/"},
+		{"tank", "tank/nas", "relative"},
+		{"tank", "tank/nas", "/tank/../elsewhere"},
+		{"tank", "tank/nas", "/tank\nelsewhere"},
+	}
+	for _, c := range cases {
+		t.Run(c.dataset+":"+c.mount, func(t *testing.T) {
+			a, trace := fixture(t)
+			a.Pool, a.Dataset, a.Mountpoint = c.pool, c.dataset, c.mount
+			raw, err := json.Marshal(a.settings)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("NAS_ZFS_CONFIG", string(raw))
+			if status := run([]string{"nas-zfs-lock"}); status != 1 {
+				t.Fatalf("invalid configuration: exit %d", status)
+			}
+			if _, err := os.Stat(trace); !os.IsNotExist(err) {
+				t.Fatalf("invalid configuration reached a host command: %v", err)
+			}
+		})
+	}
+}
+
+func TestLockStopsWritersBeforeUnmountAndUnload(t *testing.T) {
+	a, trace := fixture(t)
+	if err := a.lock(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	assertTrace(t, trace, []string{
+		"zfs get -H -o value encryption tank/nas",
+		"systemctl stop nas-managed-services-dirty.path nas-managed-services-reconcile.path",
+		"systemctl stop nas-protected-services.target",
+		"zfs get -H -o value mounted tank/nas",
+		"zfs unmount tank/nas",
+		"zfs get -H -o value keystatus tank/nas",
+		"zfs unload-key -r tank/nas",
+		"rm -f -- " + a.KeyFile,
+	})
+}
+
+func TestUnlockRejectsWrongMountpointBeforeReadingKey(t *testing.T) {
+	a, trace := fixture(t)
+	a.Mountpoint = "/wrong"
+	if err := a.unlock(context.Background()); err == nil || !strings.Contains(err.Error(), "mountpoint") {
+		t.Fatalf("want mountpoint rejection, got %v", err)
+	}
+	assertTrace(t, trace, []string{
+		"zfs get -H -o value encryption tank/nas",
+		"zfs get -H -o value mountpoint tank/nas",
+	})
+}
+
+func TestUnlockMountsUnencryptedDatasetWithoutAKey(t *testing.T) {
+	a, trace := fixture(t)
+	t.Setenv("NAS_ZFS_TEST_ENCRYPTION", "off")
+	t.Setenv("NAS_ZFS_TEST_MOUNTED", "no")
+	if err := a.unlock(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	assertTrace(t, trace, []string{
+		"zfs get -H -o value encryption tank/nas",
+		"zfs get -H -o value mountpoint tank/nas",
+		"zfs get -H -o value mounted tank/nas",
+		"zfs mount tank/nas",
+		"mountpoint --quiet -- /tank",
+	})
+}
+
+func fixture(t *testing.T) (app, string) {
+	t.Helper()
+	dir := t.TempDir()
+	trace := filepath.Join(dir, "trace")
+	t.Setenv("NAS_ZFS_TEST_TRACE", trace)
+	s := settings{
+		Pool: "tank", Dataset: "tank/nas", Mountpoint: "/tank",
+		Encryption: true, Algorithm: "aes-256-gcm", KeyFile: filepath.Join(dir, "key"),
+		FingerprintProperty: "org.nixos:keystore-sha256",
+	}
+	for _, tool := range []struct {
+		name string
+		p    *cmdexec.Program
+	}{{"zfs", &s.ZFS}, {"systemctl", &s.Systemctl}, {"rm", &s.Remove}, {"mountpoint", &s.MountpointTool}} {
+		path := filepath.Join(dir, tool.name)
+		script := `#!/bin/sh
+printf '%s %s\n' "${0##*/}" "$*" >> "$NAS_ZFS_TEST_TRACE"
+case "$1:$5" in
+  get:encryption) echo "${NAS_ZFS_TEST_ENCRYPTION:-aes-256-gcm}" ;;
+  get:mounted) echo "${NAS_ZFS_TEST_MOUNTED:-yes}" ;;
+  get:mountpoint) echo /tank ;;
+  get:keystatus) echo available ;;
+esac
+`
+		if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		*tool.p = cmdexec.Program(path)
+	}
+	return app{settings: s, runner: &cmdexec.OS{}}, trace
+}
+
+func assertTrace(t *testing.T, path string, want []string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Split(strings.TrimSpace(string(data)), "\n"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("command order = %q, want %q", got, want)
+	}
+}
+
+func TestRecoveryPublisherPreservesPreviousKeyOnInvalidInput(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "recovery")
+	key := strings.Repeat("CD", 32)
+	if err := publishRecoveryKey(path, strings.NewReader(key), os.Geteuid(), os.Getegid()); err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []string{key[:63], key + "\n", strings.Repeat("g", 64)} {
+		if err := publishRecoveryKey(path, strings.NewReader(invalid), os.Geteuid(), os.Getegid()); err == nil {
+			t.Fatal("publisher accepted malformed key")
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil || string(raw) != key {
+			t.Fatalf("previous recovery key lost: %v", err)
+		}
+	}
+	if err := publishRecoveryKey(filepath.Join(path, "missing"), strings.NewReader(key), os.Geteuid(), os.Getegid()); err == nil {
+		t.Fatal("publisher accepted a non-directory parent")
+	}
+}
+
+func TestRecoveryPublisherRejectsRelativePath(t *testing.T) {
+	if code := run([]string{"--publish-recovery-key", "relative"}); code != 1 {
+		t.Fatalf("publisher exit = %d", code)
+	}
+}

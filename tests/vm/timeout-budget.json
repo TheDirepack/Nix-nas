@@ -139,7 +139,7 @@
     {
       "id": "secrets",
       "label": "Secret stop/reactivation transaction",
-      "ordinaryWaits": 9,
+      "ordinaryWaits": 10,
       "fixedSeconds": 240,
       "timeoutKeys": [
         "secretActivation"

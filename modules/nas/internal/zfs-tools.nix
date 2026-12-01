@@ -3,7 +3,8 @@ let
   inherit (args)
     cfg
     lib
-    nasSecrets
+    nasKeepass
+    nasSecretsConfig
     pkgs
     zfsKeyFingerprintProperty
     zfsKeyPath
@@ -166,280 +167,64 @@ let
     '';
   };
 
+  zfsConfig = builtins.toJSON {
+    Pool = cfg.zfsPool;
+    Dataset = cfg.zfsDataset;
+    Mountpoint = cfg.zfsRoot;
+    Algorithm = cfg.zfsEncryption.algorithm;
+    Encryption = cfg.zfsEncryption.enable;
+    KeyFile = zfsKeyPath;
+    FingerprintProperty = zfsKeyFingerprintProperty;
+    ZFS = "${pkgs.zfs}/bin/zfs";
+    Zpool = "${pkgs.zfs}/bin/zpool";
+    Systemctl = "${pkgs.systemd}/bin/systemctl";
+    MountpointTool = "${pkgs.util-linux}/bin/mountpoint";
+    ID = "${pkgs.coreutils}/bin/id";
+    Mktemp = "${pkgs.coreutils}/bin/mktemp";
+    Install = "${pkgs.coreutils}/bin/install";
+    Remove = "${pkgs.coreutils}/bin/rm";
+  };
+
+  zfsCommand = name: classes: ''
+    export PATH=/run/wrappers/bin:$PATH
+    export NAS_ZFS_CONFIG=${lib.escapeShellArg zfsConfig}
+    export NAS_SECRETS_CONFIG=${nasSecretsConfig}
+    ${lib.optionalString (classes != [ ]) ''
+      ${lib.optionalString (name == "nas-zfs-create-encrypted-dataset") ''
+        # The first-start worker holds the flock across its root transient storage unit.
+        if (( EUID == 0 )) && [[ "''${NAS_SETUP_ALLOW_ROOT:-}" == 1 ]]; then
+          exec ${nasKeepass}/bin/nas-zfs ${name} "$@"
+        fi
+      ''}
+      exec /run/current-system/sw/bin/nas-operation-run --action ${name} \
+        ${lib.concatMapStringsSep " " (class: "--class ${class}") classes} --forward-termination -- \
+        ${nasKeepass}/bin/nas-zfs ${name} "$@"
+    ''}
+    ${lib.optionalString (classes == [ ]) ''
+      exec ${nasKeepass}/bin/nas-zfs ${name} "$@"
+    ''}
+  '';
+
+  # Activation holds the flock while waiting for this systemd oneshot.
   nasZfsUnlock = pkgs.writeShellApplication {
     name = "nas-zfs-unlock";
-    runtimeInputs = [ pkgs.coreutils pkgs.util-linux pkgs.zfs ];
-    text = ''
-      set -euo pipefail
-      dataset=${lib.escapeShellArg cfg.zfsDataset}
-      root=${lib.escapeShellArg cfg.zfsRoot}
-      key_file=${lib.escapeShellArg zfsKeyPath}
-      real_zfs=${pkgs.zfs}/bin/zfs
-      encryption_enabled=${if cfg.zfsEncryption.enable then "1" else "0"}
-
-      if [[ "$encryption_enabled" != "1" ]]; then
-        echo "nas.zfsEncryption.enable is false; no managed ZFS key is configured." >&2
-        exit 1
-      fi
-      if [[ "$($real_zfs get -H -o value encryption "$dataset")" == off ]]; then
-        if [[ "$($real_zfs get -H -o value mounted "$dataset")" != yes ]]; then
-          $real_zfs mount "$dataset"
-        fi
-        mountpoint --quiet -- "$root"
-        exit 0
-      fi
-      [[ -r "$key_file" ]] || { echo "Missing staged ZFS key: $key_file" >&2; exit 1; }
-      identity="$(stat -c '%a:%U:%G' "$key_file")"
-      [[ "$identity" == "400:root:root" ]] || {
-        echo "ZFS key has unsafe mode or ownership: $identity" >&2
-        exit 1
-      }
-      [[ "$($real_zfs get -H -o value encryptionroot "$dataset")" == "$dataset" ]] || {
-        echo "$dataset is not its own encryption root" >&2
-        exit 1
-      }
-      [[ "$($real_zfs get -H -o value keyformat "$dataset")" == "hex" ]] || {
-        echo "$dataset does not use keyformat=hex" >&2
-        exit 1
-      }
-      stored_fingerprint="$($real_zfs get -H -o value ${lib.escapeShellArg zfsKeyFingerprintProperty} "$dataset")"
-      staged_fingerprint="$(sha256sum "$key_file" | cut -d ' ' -f1)"
-      [[ "$stored_fingerprint" == "$staged_fingerprint" ]] || {
-        echo "$dataset does not match the KeePassXC-staged key fingerprint" >&2
-        exit 1
-      }
-      if [[ "$($real_zfs get -H -o value keystatus "$dataset")" != "available" ]]; then
-        $real_zfs load-key -L "file://$key_file" "$dataset"
-      fi
-      if [[ "$($real_zfs get -H -o value mounted "$dataset")" != "yes" ]]; then
-        $real_zfs mount "$dataset"
-      fi
-      mountpoint --quiet -- "$root"
-    '';
+    text = zfsCommand "nas-zfs-unlock" [ ];
   };
-
   nasZfsLock = pkgs.writeShellApplication {
     name = "nas-zfs-lock";
-    runtimeInputs = [ pkgs.coreutils pkgs.systemd pkgs.zfs ];
-    text = ''
-      export PATH=/run/wrappers/bin:$PATH
-      set -euo pipefail
-      dataset=${lib.escapeShellArg cfg.zfsDataset}
-      if [[ "$(${pkgs.zfs}/bin/zfs get -H -o value encryption "$dataset")" == off ]]; then
-        echo "$dataset is not encrypted; there is no ZFS key to unload." >&2
-        exit 1
-      fi
-      sudo systemctl stop nas-managed-services-dirty.path nas-managed-services-reconcile.path
-      sudo systemctl stop nas-protected-services.target
-      zfs_retry() {
-        local label=$1
-        shift
-        local attempt output
-        for attempt in $(seq 1 120); do
-          if output="$(sudo ${pkgs.zfs}/bin/zfs "$@" 2>&1)"; then
-            return 0
-          fi
-          if [[ "$attempt" -eq 120 ]]; then
-            printf '%s\n' "$output" >&2
-            echo "Timed out waiting to $label for $dataset after protected services stopped." >&2
-            return 1
-          fi
-          sleep 1
-        done
-      }
-      if [[ "$(${pkgs.zfs}/bin/zfs get -H -o value mounted "$dataset")" == "yes" ]]; then
-        zfs_retry unmount unmount "$dataset"
-      fi
-      if [[ "$(${pkgs.zfs}/bin/zfs get -H -o value keystatus "$dataset")" == "available" ]]; then
-        zfs_retry unload-key unload-key -r "$dataset"
-      fi
-      sudo rm -f -- ${lib.escapeShellArg zfsKeyPath}
-      echo "ZFS dataset unmounted and key unloaded. Run nas-secrets activate to unlock it again."
-    '';
+    text = zfsCommand "nas-zfs-lock" [ "storage" "runtime" "secrets" ];
   };
-
   nasZfsCreateEncryptedDataset = pkgs.writeShellApplication {
     name = "nas-zfs-create-encrypted-dataset";
-    runtimeInputs = [ pkgs.coreutils nasSecrets pkgs.zfs ];
-    text = ''
-      export PATH=/run/wrappers/bin:$PATH
-      set -euo pipefail
-      dataset=${lib.escapeShellArg cfg.zfsDataset}
-      pool=${lib.escapeShellArg cfg.zfsPool}
-      root=${lib.escapeShellArg cfg.zfsRoot}
-      algorithm=${lib.escapeShellArg cfg.zfsEncryption.algorithm}
-      final_keylocation=${lib.escapeShellArg "file://${zfsKeyPath}"}
-      secret_reader=${lib.escapeShellArg "${nasSecrets}/bin/nas-secrets"}
-      zfs=${lib.escapeShellArg "${pkgs.zfs}/bin/zfs"}
-      zpool=${lib.escapeShellArg "${pkgs.zfs}/bin/zpool"}
-      encryption_enabled=${if cfg.zfsEncryption.enable then "1" else "0"}
-      created_dataset=false
-      bootstrap_committed=false
-
-      if [[ "$encryption_enabled" != "1" ]]; then
-        echo "Enable nas.zfsEncryption.enable before creating the managed encryption root." >&2
-        exit 1
-      fi
-      actor="$(id -un)"
-      [[ " $(id -nG) " == *" nas-administrators "* || ( "$actor" == root && "''${NAS_SETUP_ALLOW_ROOT:-}" == 1 ) ]] || {
-        echo "Run this as the wizard-created Linux administrator; Cockpit may execute it as an explicitly authorized root setup operation." >&2
-        exit 1
-      }
-      sudo -v
-      sudo "$zpool" list -H "$pool" >/dev/null
-      if sudo "$zfs" list -H "$dataset" >/dev/null 2>&1; then
-        echo "$dataset already exists; refusing to modify or recreate it." >&2
-        exit 1
-      fi
-
-      # Mirror nas-zfs-export-recovery-key: prompt interactively on a TTY, read
-      # from stdin otherwise. Keep the reader selection inline so the key read
-      # stays a single self-contained statement.
-      key="$($secret_reader "$(if [[ -t 0 ]]; then printf '%s' show-zfs-key; else printf '%s' show-zfs-key-stdin; fi)")" || {
-        echo "The KeePassXC ZFS key is missing. Run nas-secrets init first." >&2
-        exit 1
-      }
-      [[ "$key" =~ ^[0-9a-fA-F]{64}$ ]] || {
-        echo "The stored ZFS key is not a 32-byte hexadecimal key." >&2
-        exit 1
-      }
-      root_tmp="$(sudo mktemp /run/nas-zfs-bootstrap.XXXXXX)"
-      cleanup() {
-        local rc=$? cleanup_failed=false
-        trap - EXIT HUP INT TERM
-        set +e
-        if [[ "$rc" -ne 0 && "$created_dataset" == true && "$bootstrap_committed" != true ]]; then
-          # The dataset was created by this invocation and canmount=off kept it
-          # inaccessible to ordinary writers. Remove it rather than leaving an
-          # encryption root whose configured keylocation points at a transient file.
-          if sudo "$zfs" list -H "$dataset" >/dev/null 2>&1; then
-            if sudo "$zfs" destroy -r "$dataset" >/dev/null 2>&1; then
-              created_dataset=false
-            else
-              echo "CRITICAL: encrypted dataset bootstrap failed and automatic cleanup could not destroy $dataset." >&2
-              echo "The key remains in KeePassXC. Recover or destroy the dataset before retrying setup." >&2
-              cleanup_failed=true
-            fi
-          fi
-        fi
-        sudo rm -f -- "$root_tmp" || cleanup_failed=true
-        unset key
-        if $cleanup_failed; then
-          exit 125
-        fi
-        exit "$rc"
-      }
-      trap cleanup EXIT
-      trap 'exit 129' HUP
-      trap 'exit 130' INT
-      trap 'exit 143' TERM
-      printf '%s' "$key" | sudo -n install -m 0400 -o root -g root /dev/stdin "$root_tmp"
-      fingerprint="$(printf '%s' "$key" | sha256sum | cut -d ' ' -f1)"
-
-      sudo "$zfs" create -p \
-        -o encryption="$algorithm" \
-        -o keyformat=hex \
-        -o keylocation="file://$root_tmp" \
-        -o canmount=off \
-        -o mountpoint="$root" \
-        "$dataset"
-      created_dataset=true
-
-      # Fault-injection points are disabled unless explicitly enabled by the VM
-      # security test. They make every post-create transition reproducibly testable
-      # without weakening normal execution.
-      bootstrap_fault() {
-        local step=$1
-        if [[ "''${NAS_TEST_FAULT_INJECTION:-}" == 1 && "''${NAS_TEST_ZFS_BOOTSTRAP_FAIL_AFTER:-}" == "$step" ]]; then
-          echo "Injected ZFS bootstrap failure after $step" >&2
-          return 97
-        fi
-      }
-
-      bootstrap_fault create
-      sudo "$zfs" set keylocation="$final_keylocation" "$dataset"
-      bootstrap_fault keylocation
-      sudo "$zfs" set ${zfsKeyFingerprintProperty}="$fingerprint" "$dataset"
-      bootstrap_fault fingerprint
-      sudo "$zfs" set canmount=on "$dataset"
-      bootstrap_fault canmount
-      if [[ "$(sudo "$zfs" get -H -o value mounted "$dataset")" == "yes" ]]; then
-        sudo "$zfs" unmount "$dataset"
-      fi
-      bootstrap_fault unmount
-      sudo "$zfs" unload-key "$dataset"
-      bootstrap_fault unload-key
-
-      bootstrap_committed=true
-      echo "Created $dataset as a locked ZFS encryption root. Run nas-secrets activate to stage the key, unlock it, and start the NAS services."
-    '';
+    runtimeInputs = [ pkgs.keepassxc ];
+    text = zfsCommand "nas-zfs-create-encrypted-dataset" [ "storage" "secrets" ];
   };
-
   nasZfsExportRecoveryKey = pkgs.writeShellApplication {
     name = "nas-zfs-export-recovery-key";
-    runtimeInputs = [ pkgs.coreutils nasSecrets ];
-    text = ''
-      export PATH=/run/wrappers/bin:$PATH
-      set -euo pipefail
-      [[ $# -eq 1 ]] || { echo "Usage: nas-zfs-export-recovery-key /absolute/output-file" >&2; exit 2; }
-      output="$1"
-      dataset=${lib.escapeShellArg cfg.zfsDataset}
-      zfs=${pkgs.zfs}/bin/zfs
-      fingerprint_property=${lib.escapeShellArg zfsKeyFingerprintProperty}
-      expected_keylocation=${lib.escapeShellArg "file://${zfsKeyPath}"}
-      [[ "$output" == /* ]] || { echo "The output path must be absolute." >&2; exit 2; }
-      [[ " $(id -nG) " == *" nas-administrators "* ]] || {
-        echo "Run this as the wizard-created Linux administrator; the KeePassXC database password will be requested interactively." >&2
-        exit 1
-      }
-      sudo "$zfs" list -H -o name "$dataset" >/dev/null 2>&1 || {
-        echo "The configured ZFS dataset '$dataset' does not exist." >&2
-        exit 1
-      }
-      encryption="$(sudo "$zfs" get -H -o value encryption "$dataset")"
-      [[ "$encryption" != off ]] || {
-        echo "The configured ZFS dataset '$dataset' is not encrypted." >&2
-        exit 1
-      }
-      encryptionroot="$(sudo "$zfs" get -H -o value encryptionroot "$dataset")"
-      keyformat="$(sudo "$zfs" get -H -o value keyformat "$dataset")"
-      keylocation="$(sudo "$zfs" get -H -o value keylocation "$dataset")"
-      [[ "$encryptionroot" == "$dataset" ]] || {
-        echo "The configured ZFS dataset is not its own encryption root." >&2
-        exit 1
-      }
-      [[ "$keyformat" == hex ]] || {
-        echo "The configured ZFS dataset does not use a hexadecimal key." >&2
-        exit 1
-      }
-      [[ "$keylocation" == "$expected_keylocation" ]] || {
-        echo "The configured ZFS dataset does not use the managed key location." >&2
-        exit 1
-      }
-      stored_fingerprint="$(sudo "$zfs" get -H -o value "$fingerprint_property" "$dataset")"
-      [[ "$stored_fingerprint" =~ ^[0-9a-f]{64}$ ]] || {
-        echo "The configured ZFS dataset has no valid managed-key fingerprint." >&2
-        exit 1
-      }
-      if [[ -t 0 ]]; then
-        key="$(${nasSecrets}/bin/nas-secrets show-zfs-key)"
-      else
-        key="$(${nasSecrets}/bin/nas-secrets show-zfs-key-stdin)"
-      fi || {
-        echo "The KeePassXC ZFS key is missing." >&2
-        exit 1
-      }
-      [[ "$key" =~ ^[0-9a-fA-F]{64}$ ]] || { echo "The stored ZFS key has an unexpected format." >&2; exit 1; }
-      key_fingerprint="$(printf '%s' "$key" | sha256sum | cut -d ' ' -f1)"
-      [[ "$stored_fingerprint" == "$key_fingerprint" ]] || {
-        echo "The stored ZFS key does not match the configured encryption root." >&2
-        exit 1
-      }
-      trap 'unset key' EXIT
-      printf '%s' "$key" | sudo -n install -m 0400 -o root -g root /dev/stdin "$output"
-      echo "Wrote a root-only recovery key to $output. Store it offline and test it before relying on encryption."
-    '';
+    runtimeInputs = [ pkgs.keepassxc ];
+    text = zfsCommand "nas-zfs-export-recovery-key" [ "storage" "secrets" ];
   };
+
 in
 {
   inherit

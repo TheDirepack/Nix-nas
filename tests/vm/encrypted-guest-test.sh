@@ -92,7 +92,22 @@ run_as_admin() {
 }
 
 activate_secrets() {
-  run_as_admin_with_stdin "$(nas_vm_timeout_value secretActivation)" nas-secrets activate-stdin
+  retry_on_operation_busy run_as_admin_with_stdin "$(nas_vm_timeout_value secretActivation)" nas-secrets activate-stdin
+}
+
+retry_on_operation_busy() {
+  local status deadline=$((SECONDS + TEST_TIMEOUT))
+  while true; do
+    if "$@"; then
+      return 0
+    else
+      status=$?
+    fi
+    if [[ "$status" != 75 ]] || (( SECONDS >= deadline )); then
+      return "$status"
+    fi
+    sleep 2
+  done
 }
 
 run_as_admin_with_stdin() {
@@ -237,7 +252,7 @@ nas-setup status | jq -e '
 ' >/dev/null
 pass "nas-setup created and activated the encrypted storage stack"
 
-! run_as_admin nas-zfs-create-encrypted-dataset >/tmp/nas-zfs-create-existing.log 2>&1 || \
+! retry_on_operation_busy run_as_admin nas-zfs-create-encrypted-dataset >/tmp/nas-zfs-create-existing.log 2>&1 || \
   fail "direct encrypted-dataset command recreated an existing encryption root"
 grep -q 'already exists' /tmp/nas-zfs-create-existing.log
 pass "direct encrypted-dataset command refuses to modify an existing encryption root"
@@ -247,13 +262,13 @@ log "Fault-inject every encrypted dataset bootstrap transition"
 # failure matrix repeatedly creates and tears down a brand-new tank/nas. Locking first
 # means the preserved dataset is unmounted and no protected consumer can write to it.
 wait_reconciliation_idle
-run_as_admin nas-zfs-lock
+retry_on_operation_busy run_as_admin nas-zfs-lock
 wait_inactive nas-protected-services.target
 zfs rename tank/nas tank/nas-preserved
 [[ "$(zfs get -H -o value mounted tank/nas-preserved)" == "no" ]]
 for step in create keylocation fingerprint canmount unmount unload-key; do
   rm -f "/tmp/nas-zfs-fault-$step.out" "/tmp/nas-zfs-fault-$step.err"
-  if nas_vm_run_with_secret_stdin "$KEEPASS_PASSWORD" run_as_admin \
+  if retry_on_operation_busy run_as_admin_with_stdin "$(nas_vm_ordinary_wait_seconds)" \
     env NAS_TEST_FAULT_INJECTION=1 NAS_TEST_ZFS_BOOTSTRAP_FAIL_AFTER="$step" \
     nas-zfs-create-encrypted-dataset \
     >"/tmp/nas-zfs-fault-$step.out" 2>"/tmp/nas-zfs-fault-$step.err"; then
@@ -287,14 +302,62 @@ pass "encrypted bootstrap fault matrix preserves and recovers the original datas
 
 log "Export and verify the offline recovery key"
 rm -f /tmp/nas-zfs-recovery.key
-run_as_admin_with_stdin "$(nas_vm_ordinary_wait_seconds)" nas-zfs-export-recovery-key /tmp/nas-zfs-recovery.key
+retry_on_operation_busy run_as_admin_with_stdin "$(nas_vm_ordinary_wait_seconds)" nas-zfs-export-recovery-key /tmp/nas-zfs-recovery.key
 [[ "$(stat -c '%a:%U:%G' /tmp/nas-zfs-recovery.key)" == "400:root:root" ]]
 cmp -s /tmp/nas-zfs-recovery.key /run/nas-secrets/zfs/dataset-key
 pass "recovery-key export matches the staged KeePassXC key"
 
+blocked_output="$(mktemp -d /tmp/nas-zfs-export-blocked.XXXXXX)"
+touch "$blocked_output/marker"
+if retry_on_operation_busy run_as_admin_with_stdin "$(nas_vm_ordinary_wait_seconds)" \
+  nas-zfs-export-recovery-key "$blocked_output" >/tmp/nas-zfs-export-blocked.log 2>&1; then
+  fail "recovery-key export replaced a directory"
+fi
+grep -Fq 'publish recovery key:' /tmp/nas-zfs-export-blocked.log
+[[ -f "$blocked_output/marker" ]] || fail "failed publication damaged the existing destination"
+if find /tmp -maxdepth 1 -type d -name '.nas-zfs-key-*' -print -quit | grep -q .; then
+  fail "failed publication left a recovery-key staging directory"
+fi
+rm -- "$blocked_output/marker"
+rmdir -- "$blocked_output"
+pass "failed publication preserves the existing destination and removes its staged key"
+
+fingerprint_property=org.nixos:keystore-sha256
+correct_fingerprint="$(zfs get -H -o value "$fingerprint_property" tank/nas)"
+zfs set "$fingerprint_property=$(printf '0%.0s' {1..64})" tank/nas
+if retry_on_operation_busy run_as_admin_with_stdin "$(nas_vm_ordinary_wait_seconds)" nas-zfs-export-recovery-key /tmp/nas-zfs-mismatch.key \
+  >/tmp/nas-zfs-mismatch.log 2>&1; then
+  zfs set "$fingerprint_property=$correct_fingerprint" tank/nas
+  fail "recovery-key export accepted a mismatched fingerprint"
+fi
+zfs set "$fingerprint_property=$correct_fingerprint" tank/nas
+grep -Fq 'does not match' /tmp/nas-zfs-mismatch.log
+[[ ! -e /tmp/nas-zfs-mismatch.key ]] || fail "fingerprint mismatch left a recovery key file"
+pass "recovery-key export checks the managed fingerprint before writing"
+
+log "Reject standalone ZFS mutations while another operation owns the appliance flock"
+retry_on_operation_busy nas-operation-run --action zfs-test-holder --class runtime -- bash -eu -s <<'TEST_FLOCK'
+  unset NAS_OPERATION_COORDINATION_TOKEN
+  for name in nas-zfs-lock nas-zfs-create-encrypted-dataset nas-zfs-export-recovery-key; do
+    args=()
+    if [[ "$name" == nas-zfs-export-recovery-key ]]; then
+      args=(/tmp/nas-zfs-busy.key)
+    fi
+    set +e
+    "$name" "${args[@]}" </dev/null
+    rc=$?
+    set -e
+    [[ "$rc" == 75 ]]
+  done
+TEST_FLOCK
+[[ ! -e /tmp/nas-zfs-busy.key ]]
+systemctl is-active --quiet nas-protected-services.target
+nas-zfs-mount-check
+pass "ZFS command contention leaves the running stack and recovery output intact"
+
 log "Lock the dataset and prove reactivation restores it"
 wait_reconciliation_idle
-run_as_admin nas-zfs-lock
+retry_on_operation_busy run_as_admin nas-zfs-lock
 wait_inactive nas-protected-services.target
 wait_inactive nas-managed-services-dirty.path
 wait_inactive nas-managed-services-reconcile.path
@@ -309,6 +372,11 @@ wait_active nas-protected-services.target
 nas-zfs-mount-check
 [[ "$(zfs get -H -o value keystatus tank/nas)" == "available" ]]
 [[ "$(zfs get -H -o value mounted tank/nas)" == "yes" ]]
+unlock_exit="$(systemctl show nas-zfs-unlock.service --property=ExecMainExitTimestampMonotonic --value)"
+guard_start="$(systemctl show nas-zfs-mount-guard.service --property=ExecMainStartTimestampMonotonic --value)"
+target_start="$(systemctl show nas-protected-services.target --property=ActiveEnterTimestampMonotonic --value)"
+((unlock_exit > 0 && unlock_exit <= guard_start && guard_start <= target_start)) || \
+  fail "protected services started outside the unlock and mount-guard ordering"
 pass "nas-zfs-lock and secret reactivation complete a full lock/unlock cycle"
 
 systemctl --failed --no-legend --plain | grep -Ev '(^$|nas-health-alert@)' >/tmp/nas-encrypted-failed || true

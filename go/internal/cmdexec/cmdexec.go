@@ -119,14 +119,18 @@ func (c Command) Argv() []string {
 // Privileged is a command that runs as root: directly when this process is
 // root, otherwise through sudo. It has no stdin field.
 type Privileged struct {
-	prog   Program
-	args   []Arg
-	stdout Output
-	stderr Output
+	terminationGroup bool
+	prog             Program
+	args             []Arg
+	stdout           Output
+	stderr           Output
 }
 
 // Root builds a privileged command.
 func Root(p Program, args ...Arg) Privileged { return Privileged{prog: p, args: args} }
+
+// WithTerminationGroup isolates a noninteractive command from terminal signals.
+func (c Privileged) WithTerminationGroup() Privileged { c.terminationGroup = true; return c }
 
 // Stdout selects the stdout disposition.
 func (c Privileged) Stdout(o Output) Privileged { c.stdout = o; return c }
@@ -291,6 +295,30 @@ func (r *OS) RunRoot(ctx context.Context, c Privileged) (Result, error) {
 		}
 		argv = append(prefix, argv...)
 	}
-	_, res, err := r.run(ctx, argv, nil, c.stdout, c.stderr, false, false)
+	_, res, err := r.run(ctx, argv, nil, c.stdout, c.stderr, false, c.terminationGroup)
 	return res, err
+}
+
+// InstallSecret delivers only the install payload. Noninteractive sudo cannot
+// prompt or consume stdin for authentication.
+func (r *OS) InstallSecret(ctx context.Context, install Program, path Arg, value secret.Holder) (Result, error) {
+	argv := New(install, Word("-T"), Word("-m"), Mode(0o400), Word("-o"), Int(0),
+		Word("-g"), Int(0), Word("--"), Word("/dev/stdin"), path).Argv()
+	if r.Escalate {
+		argv = append([]string{string(Sudo), "-n", "--"}, argv...)
+	}
+	payload := secret.Exact(value)
+	_, result, err := r.run(ctx, argv, &payload, Discard, Inherit, false, false)
+	return result, err
+}
+
+// PublishZFSRecoveryKey pipes the key to the root-only publisher in nas-zfs.
+func (r *OS) PublishZFSRecoveryKey(ctx context.Context, executable Program, path Arg, key secret.HexKey) (Result, error) {
+	argv := New(executable, Word("--publish-recovery-key"), path).Argv()
+	if r.Escalate {
+		argv = append([]string{string(Sudo), "-n", "--"}, argv...)
+	}
+	payload := secret.Exact(key)
+	_, result, err := r.run(ctx, argv, &payload, Discard, Inherit, false, true)
+	return result, err
 }
