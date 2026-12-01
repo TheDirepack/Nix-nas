@@ -87,6 +87,27 @@ class V2QuadletTests(unittest.TestCase):
         )
         self.assertNotIn("network", native)
 
+        effective, compiled = self.compile_service({**oci, "networkProfile": "shared"}, networkProfiles={"shared": {}})
+        self.assertEqual(effective["networkProfiles"]["shared"]["mode"], "isolated")
+        self.assertIn("Network=nas-v2-net-demo.network", self.render(effective, compiled))
+
+        document = {
+            "schemaVersion": 3,
+            "networkProfiles": {"shared": {}},
+            "services": {
+                "demo": {**oci, "networkProfile": "shared"},
+                "native": {
+                    "name": "Native",
+                    "workload": {"kind": "daemon"},
+                    "runtime": {"type": "exec", "command": ["/bin/true"]},
+                    "networkProfile": "shared",
+                },
+            },
+        }
+        with self.assertRaises(v2.ManagedServicesV2Error) as raised:
+            v2.compile_document(document, self.schema)
+        self.assertEqual(raised.exception.code, "ambiguous-network-mode")
+
     def test_oci_storage_and_required_credentials_use_native_container_mounts(self):
         effective, service = self.compile_service(
             {

@@ -101,8 +101,10 @@ in
       MaxRetentionSec=30day
       Compress=yes
     '';
-    networking.nftables.enable = lib.mkIf cfg.networking.firewall.enable true;
-    networking.nftables.tables.nas-loopback-guard = lib.mkIf (cfg.networking.firewall.enable && loopbackClientGuards != [ ]) {
+    # The loopback guard protects local authority, not network exposure, so it
+    # stays on when the operator disables the NAS firewall.
+    networking.nftables.enable = lib.mkIf (cfg.networking.firewall.enable || loopbackClientGuards != [ ]) true;
+    networking.nftables.tables.nas-loopback-guard = lib.mkIf (loopbackClientGuards != [ ]) {
       family = "inet";
       content = ''
         chain output {

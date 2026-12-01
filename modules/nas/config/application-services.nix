@@ -91,8 +91,6 @@ let
     ProtectHome = true;
     ProtectSystem = "strict";
     ReadWritePaths = [ authentikDataDir "/var/lib/authentik" ];
-    AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];
-    CapabilityBoundingSet = [ "CAP_NET_BIND_SERVICE" ];
     Restart = "on-failure";
     RestartSec = "2s";
   };
@@ -132,20 +130,22 @@ let
 
   # Expects $target to hold the control-plane root. Releases before the
   # credential directory kept these files in the authentik-owned data
-  # directory. rename(2) moves the entry itself, so a symlink planted there
-  # arrives as a symlink and is discarded instead of being followed.
+  # directory. rename(2) moves the entry itself, so a planted symlink arrives
+  # as a symlink. Every run then validates whatever is in place, including an
+  # entry an interrupted earlier run moved, before any root consumer reads it.
   migrateBootstrapAuthentikCredentials = ''
     ${pkgs.coreutils}/bin/install -d -m 0700 -o root -g root "$target/authentik-credentials"
     for name in environment api-token outpost-token; do
       legacy="$target/authentik/$name"
       current="$target/authentik-credentials/$name"
-      if [[ -e "$current" || -L "$current" ]] || [[ ! -e "$legacy" && ! -L "$legacy" ]]; then
-        continue
+      if [[ ! -e "$current" && ! -L "$current" ]] && [[ -e "$legacy" || -L "$legacy" ]]; then
+        ${pkgs.coreutils}/bin/mv -T -- "$legacy" "$current"
       fi
-      ${pkgs.coreutils}/bin/mv -T -- "$legacy" "$current"
-      if [[ -L "$current" || ! -f "$current" ]] || [[ "$(${pkgs.coreutils}/bin/stat -c %u -- "$current")" != 0 ]]; then
-        echo "Discarding untrusted legacy Authentik credential $name" >&2
-        ${pkgs.coreutils}/bin/rm -f -- "$current"
+      if [[ -e "$current" || -L "$current" ]]; then
+        if [[ -L "$current" || ! -f "$current" ]] || [[ "$(${pkgs.coreutils}/bin/stat -c %u -- "$current")" != 0 ]]; then
+          echo "Discarding untrusted Authentik credential entry $name" >&2
+          ${pkgs.coreutils}/bin/rm -rf -- "$current"
+        fi
       fi
     done
   '';
@@ -173,21 +173,13 @@ let
         | ${pkgs.jq}/bin/jq -er '.key')"
       unset token
     fi
-    [[ -n "$outpost_token" ]]
-    ${pkgs.coreutils}/bin/install -d -m 0750 -o root -g authentik ${authentikOutpostCredentialDir}
-    temporary="$(${pkgs.coreutils}/bin/mktemp ${authentikOutpostCredentialDir}/token.XXXXXX)"
-    printf '%s' "$outpost_token" > "$temporary"
+    # The value becomes one KEY=VALUE line; refuse anything that could add more.
+    [[ "$outpost_token" =~ ^[A-Za-z0-9._~-]+$ ]]
+    ${pkgs.coreutils}/bin/install -d -m 0700 -o root -g root ${authentikOutpostCredentialDir}
+    temporary="$(${pkgs.coreutils}/bin/mktemp ${authentikOutpostCredentialDir}/environment.XXXXXX)"
+    printf 'AUTHENTIK_TOKEN=%s\n' "$outpost_token" > "$temporary"
     unset outpost_token
-    ${pkgs.coreutils}/bin/chgrp authentik "$temporary"
-    ${pkgs.coreutils}/bin/chmod 0440 "$temporary"
-    ${pkgs.coreutils}/bin/mv -f -T -- "$temporary" ${authentikOutpostCredentialDir}/token
-  '';
-  authentikProxyOutpost = pkgs.writeShellScript "nas-authentik-proxy-outpost" ''
-    set -euo pipefail
-    AUTHENTIK_TOKEN=""
-    IFS= read -r AUTHENTIK_TOKEN < ${authentikOutpostCredentialDir}/token || [[ -n "$AUTHENTIK_TOKEN" ]]
-    export AUTHENTIK_TOKEN
-    exec ${pkgs.authentik-outposts.proxy}/bin/proxy
+    ${pkgs.coreutils}/bin/mv -f -T -- "$temporary" ${authentikOutpostCredentialDir}/environment
   '';
 in
 {
@@ -336,9 +328,12 @@ in
       serviceConfig = {
         User = "authentik";
         Group = "authentik";
+        # systemd reads this root-only file as root after ExecStartPre has
+        # written it; the authentik user never gets file access to the token.
+        EnvironmentFile = "-${authentikOutpostCredentialDir}/environment";
         ExecStartPre = "+${authentikOutpostPrepare}";
-        ExecStart = authentikProxyOutpost;
-        ExecStopPost = "+${pkgs.coreutils}/bin/rm -f -- ${authentikOutpostCredentialDir}/token";
+        ExecStart = "${pkgs.authentik-outposts.proxy}/bin/proxy";
+        ExecStopPost = "+${pkgs.coreutils}/bin/rm -f -- ${authentikOutpostCredentialDir}/environment";
         AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];
         CapabilityBoundingSet = [ "CAP_NET_BIND_SERVICE" ];
         Restart = "on-failure";
@@ -453,6 +448,10 @@ in
       serviceConfig = authentikServiceConfig // {
         RuntimeDirectory = "authentik-server";
         RuntimeDirectoryMode = "0750";
+        # Only the server binds the privileged listener; the worker and
+        # migration units must not be able to take the forward-auth ports.
+        AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];
+        CapabilityBoundingSet = [ "CAP_NET_BIND_SERVICE" ];
         ExecStartPre = "${pkgs.coreutils}/bin/mkdir -p ${authentikDataDir}/data";
         ExecStart = "${authentikPackage}/bin/ak server";
         TimeoutStartSec = "4min";

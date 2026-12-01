@@ -1941,7 +1941,6 @@ class StateBundleTests(unittest.TestCase):
                 self.assertLess(forward_idx, rollback_idx, events)
 
 
-
 class AuthorityCopySymlinkRaceTests(unittest.TestCase):
     """The service owning an authority can swap entries while root copies it."""
 
@@ -1994,6 +1993,30 @@ class AuthorityCopySymlinkRaceTests(unittest.TestCase):
             with self.assertRaises(state.StateError):
                 state.copy_authority(authority, root / "copy")
             self.assertFalse((root / "copy").exists())
+
+    def test_trusted_parent_link_target_is_walked_with_the_same_checks(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            secret = root / "secret-dir"
+            (secret / "user.d").mkdir(parents=True)
+            (secret / "user.d" / "x.conf").write_text("ROOT-ONLY-SECRET\n", encoding="utf-8")
+            writable = root / "service-writable"
+            writable.mkdir()
+            os.chmod(writable, 0o777)
+            # The service replaced a component of the trusted link's target.
+            (writable / "data").symlink_to(secret)
+            (root / "trusted-link").symlink_to(writable / "data")
+            with self.assertRaisesRegex(state.StateError, "untrusted symlink"):
+                state.copy_authority(root / "trusted-link" / "user.d", root / "copy")
+            self.assertFalse((root / "copy").exists())
+
+            os.chmod(writable, 0o755)
+            (writable / "data").unlink()
+            (writable / "data").mkdir()
+            (writable / "data" / "user.d").mkdir()
+            (writable / "data" / "user.d" / "x.conf").write_text("public\n", encoding="utf-8")
+            state.copy_authority(root / "trusted-link" / "user.d", root / "copy")
+            self.assertEqual((root / "copy" / "x.conf").read_text(encoding="utf-8"), "public\n")
 
     def test_copy_preserves_tree_content_and_modes(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

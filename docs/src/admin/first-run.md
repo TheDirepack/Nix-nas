@@ -60,7 +60,7 @@ Nix store, release notes, or the installer image. From a trusted local console o
 a previously authorized SSH recovery session, retrieve only the password:
 
 ```bash
-sudo sed -n 's/^AUTHENTIK_BOOTSTRAP_PASSWORD=//p' /var/lib/nas-control-plane/authentik/environment
+sudo sed -n 's/^AUTHENTIK_BOOTSTRAP_PASSWORD=//p' /var/lib/nas-control-plane/authentik-credentials/environment
 ```
 
 Do not share the full environment file: it also contains the signing secret and

@@ -38,7 +38,7 @@ An Authentik administrator is not automatically a Linux/PAM administrator. Brows
 
 ## Secrets and privileged input
 
-- Secrets must not appear in Nix store paths, command arguments, URLs, persistent JSON, browser storage, or environment variables. Upstream services that read secrets only from `EnvironmentFile=` (Authentik, Vaultwarden, ntfy) are the exception; their files are rendered under `/run` from KeePass, or per boot for the locked Authentik key.
+- Secrets must not appear in Nix store paths, command arguments, URLs, persistent JSON, browser storage, or environment variables. Upstream services that read secrets only from `EnvironmentFile=` (Authentik and its proxy outpost, Vaultwarden, ntfy) are the exception; their files are rendered under `/run` from KeePass, or per boot for the locked Authentik key.
 - After setup, the only Authentik credential on the system partition is the embedded-outpost token. The superuser API token and the Authentik secret key resolve through the KeePass tree; activation retires the first-boot plaintext copies.
 - The KeePass database password is at least 16 characters, uses at least 6 distinct characters, and differs from the administrator password. Setup never deletes an existing KDBX: it moves it aside, and refuses outright when the managed dataset is already encrypted.
 - Resumable setup journals bind passwords only through a per-journal salted scrypt verifier, which completion removes.

@@ -138,8 +138,11 @@ class Alpha18HardeningContracts(unittest.TestCase):
 
         # Caddy's admin API can rewrite every route, so it must not be on TCP.
         self.assertIn('caddyAdminAddress = "unix//run/caddy/admin.sock";', base)
+        reverse_proxy = text("modules/nas/config/reverse-proxy.nix")
         self.assertIn("  admin ${caddyAdminAddress}\n", caddy)
-        self.assertIn('RuntimeDirectoryMode = "0700";', caddy)
+        self.assertIn('globalConfig = "admin ${caddyAdminAddress}";', reverse_proxy)
+        self.assertIn('systemd.services.caddy.serviceConfig.RuntimeDirectory = "caddy";', caddy)
+        self.assertIn('systemd.services.caddy.serviceConfig.RuntimeDirectoryMode = "0700";', caddy)
 
         # Forward-auth trusts whatever answers these ports: keep them privileged.
         port = re.search(r"authentikPort = (\d+);", base)
@@ -149,11 +152,22 @@ class Alpha18HardeningContracts(unittest.TestCase):
         self.assertLess(int(outpost.group(1)), 1024)
         self.assertIn("cfg.identity.authentikOutpostPort < 1024", validation)
         self.assertEqual(services.count('AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];'), 2)
+        shared = services[
+            services.index("  authentikServiceConfig = {") : services.index(
+                "  };", services.index("  authentikServiceConfig = {")
+            )
+        ]
+        self.assertNotIn("CAP_NET_BIND_SERVICE", shared, "only the server and outpost may bind privileged ports")
 
         # Credential-less loopback admin APIs accept only named local users.
-        self.assertIn("networking.nftables.tables.nas-loopback-guard", system)
+        self.assertIn(
+            "networking.nftables.tables.nas-loopback-guard = lib.mkIf (loopbackClientGuards != [ ]) {", system
+        )
+        self.assertIn("          ${lib.concatMapStrings loopbackGuardRule loopbackClientGuards}\n", system)
         self.assertIn("meta skuid != { 0,", system)
         self.assertIn("reject with tcp reset", system)
+        for port in ("port = syncthingGuiPort;", "port = cfg.observability.grafana.port;"):
+            self.assertIn(port, system)
 
         # Root-consumed boot credentials live outside the authentik-owned tree.
         self.assertIn('bootstrapAuthentikCredentialDir = "${bootstrapRuntimeRoot}/authentik-credentials";', base)

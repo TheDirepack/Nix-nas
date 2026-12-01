@@ -4,6 +4,7 @@ let
   inherit (nasInternal)
     authentikPort
     authentikOutpostPort
+    caddyAdminAddress
     caddyForwardAuth
     caddyOnDemandTransport
     cfg
@@ -17,6 +18,9 @@ in
   config.services.caddy = {
     enable = true;
     openFirewall = false;
+    # The full configuration is loaded from /etc/caddy/caddy_config; without
+    # this, Caddy falls back to its TCP admin listener on localhost:2019.
+    globalConfig = "admin ${caddyAdminAddress}";
     logFormat = ''format json'';
     virtualHosts.${lanHost}.extraConfig = ''
       tls internal

@@ -275,33 +275,47 @@ _DIRECTORY_NOFOLLOW = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXE
 _FILE_NOFOLLOW = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
 
 
+_MAX_SOURCE_SYMLINKS = 40
+
+
 def _open_source_parent(path: pathlib.Path) -> int:
     """Open the directory holding an authority without following writable links.
 
     Authorities can sit in directories owned by the service they describe, and
-    export runs as root while that service may still be running. A symlink in
-    the path is followed only when its directory is controlled by root or the
-    caller, so a service cannot redirect root into files it may not read.
+    export runs as root while that service may still be running. A symlink is
+    followed only when root or the caller controls it and its directory, and
+    its target is walked with the same rule rather than resolved by the kernel.
     """
 
     trusted = {0, os.geteuid()}
+    pending = list(path.parent.parts[1:])
+    followed = 0
     fd = os.open("/", _DIRECTORY_NOFOLLOW)
     try:
-        for part in path.parent.parts[1:]:
+        while pending:
+            part = pending.pop(0)
+            if part in ("", "."):
+                continue
             metadata = os.stat(part, dir_fd=fd, follow_symlinks=False)
-            if stat.S_ISLNK(metadata.st_mode):
-                container = os.fstat(fd)
-                if (
-                    metadata.st_uid not in trusted
-                    or container.st_uid not in trusted
-                    or container.st_mode & 0o022
-                ):
-                    raise StateError(f"State authority path crosses an untrusted symlink: {path}")
-                child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=fd)
-            else:
+            if not stat.S_ISLNK(metadata.st_mode):
                 child = os.open(part, _DIRECTORY_NOFOLLOW, dir_fd=fd)
-            os.close(fd)
-            fd = child
+                os.close(fd)
+                fd = child
+                continue
+            container = os.fstat(fd)
+            if metadata.st_uid not in trusted or container.st_uid not in trusted or container.st_mode & 0o022:
+                raise StateError(f"State authority path crosses an untrusted symlink: {path}")
+            followed += 1
+            if followed > _MAX_SOURCE_SYMLINKS:
+                raise StateError(f"State authority path has too many symlinks: {path}")
+            target = os.readlink(part, dir_fd=fd)
+            parts = list(pathlib.PurePosixPath(target).parts)
+            if target.startswith("/"):
+                child = os.open("/", _DIRECTORY_NOFOLLOW)
+                os.close(fd)
+                fd = child
+                parts = parts[1:]
+            pending[:0] = parts
     except OSError as exc:
         os.close(fd)
         raise StateError(f"Unable to open state authority parent safely: {path}: {exc}") from exc

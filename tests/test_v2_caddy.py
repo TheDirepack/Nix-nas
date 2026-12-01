@@ -121,7 +121,11 @@ class ManagedServicesV2CaddyTests(unittest.TestCase):
         self.assertNotIn("runuser --user authentik", config)
         self.assertNotIn('-H "Authorization: Bearer', config)
         self.assertIn('ExecStartPre = "+${authentikOutpostPrepare}";', config)
-        self.assertIn("IFS= read -r AUTHENTIK_TOKEN <", config)
+        self.assertIn('EnvironmentFile = "-${authentikOutpostCredentialDir}/environment";', config)
+        self.assertIn('ExecStart = "${pkgs.authentik-outposts.proxy}/bin/proxy";', config)
+        self.assertIn(
+            "${pkgs.coreutils}/bin/install -d -m 0700 -o root -g root ${authentikOutpostCredentialDir}", config
+        )
         self.assertIn('after = [ "authentik.service" "nas-identity-bootstrap.service" ];', config)
 
     def test_bootstrap_waits_for_authentik_default_flows_before_reconciling(self):
