@@ -956,7 +956,7 @@ def _read_syncthing_file(path: pathlib.Path) -> str | None:
         account = pwd.getpwnam(SYNCTHING_USER)
     except KeyError as exc:
         raise SyncError(f"Syncthing account {SYNCTHING_USER!r} does not exist") from exc
-    completed = subprocess.run(
+    completed = subprocess.run(  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
         [sys.executable, "-I", "-S", "-c", _SYNCTHING_FILE_READER, str(path)],
         user=account.pw_uid,
         group=account.pw_gid,
