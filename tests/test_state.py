@@ -1941,5 +1941,73 @@ class StateBundleTests(unittest.TestCase):
                 self.assertLess(forward_idx, rollback_idx, events)
 
 
+
+class AuthorityCopySymlinkRaceTests(unittest.TestCase):
+    """The service owning an authority can swap entries while root copies it."""
+
+    def make_authority(self, root: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path]:
+        authority = root / "service" / "user.d"
+        (authority / "nested").mkdir(parents=True)
+        (authority / "a.conf").write_text("public\n", encoding="utf-8")
+        (authority / "nested" / "b.conf").write_text("public\n", encoding="utf-8")
+        secret = root / "root-only-secret"
+        secret.write_text("ROOT-ONLY-SECRET\n", encoding="utf-8")
+        return authority, secret
+
+    def test_entry_swapped_for_symlink_after_listing_is_refused(self) -> None:
+        real_listdir = os.listdir
+        for victim in ("a.conf", "nested"):
+            with self.subTest(victim=victim), tempfile.TemporaryDirectory() as directory:
+                root = pathlib.Path(directory)
+                authority, secret = self.make_authority(root)
+                swapped = False
+
+                def racing_listdir(path: Any) -> list[str]:
+                    nonlocal swapped
+                    names = real_listdir(path)
+                    if not swapped and victim in names:
+                        swapped = True
+                        target = authority / victim
+                        if target.is_dir():
+                            (target / "b.conf").unlink()
+                            target.rmdir()
+                        else:
+                            target.unlink()
+                        target.symlink_to(secret if victim == "a.conf" else root)
+                    return names
+
+                output = root / "copy"
+                with mock.patch.object(state.os, "listdir", racing_listdir):
+                    with self.assertRaises(state.StateError):
+                        state.copy_authority(authority, output)
+                self.assertTrue(swapped)
+                copied = [path.read_text(encoding="utf-8") for path in output.rglob("*") if path.is_file()]
+                self.assertNotIn("ROOT-ONLY-SECRET\n", copied)
+
+    def test_authority_replaced_by_symlink_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            authority, secret = self.make_authority(root)
+            replacement = root / "service" / "user.d.old"
+            authority.rename(replacement)
+            authority.symlink_to(secret.parent)
+            with self.assertRaises(state.StateError):
+                state.copy_authority(authority, root / "copy")
+            self.assertFalse((root / "copy").exists())
+
+    def test_copy_preserves_tree_content_and_modes(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            authority, _ = self.make_authority(root)
+            os.chmod(authority / "a.conf", 0o640)
+            output = root / "out" / "copy"
+            state.copy_authority(authority, output)
+            self.assertEqual((output / "a.conf").read_text(encoding="utf-8"), "public\n")
+            self.assertEqual((output / "nested" / "b.conf").read_text(encoding="utf-8"), "public\n")
+            self.assertEqual(stat.S_IMODE((output / "a.conf").stat().st_mode), 0o640)
+            state.copy_authority(authority / "a.conf", root / "single" / "a.conf")
+            self.assertEqual((root / "single" / "a.conf").read_text(encoding="utf-8"), "public\n")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 import unittest
@@ -122,10 +123,42 @@ class Alpha18HardeningContracts(unittest.TestCase):
 
     def test_authentik_has_one_non_secret_config_channel_and_distinct_runtime_dirs(self) -> None:
         services = text("modules/nas/config/application-services.nix")
-        self.assertIn('AUTHENTIK_LISTEN__HTTP="127.0.0.1:${toString authentikOutpostPort}"', services)
+        self.assertIn('AUTHENTIK_LISTEN__HTTP = "127.0.0.1:${toString authentikOutpostPort}";', services)
         self.assertNotIn("AUTHENTIK_WEB__", services)
         for directory in ("authentik-migrate", "authentik-worker", "authentik-server"):
             self.assertIn(f'RuntimeDirectory = "{directory}";', services)
+
+    def test_local_processes_cannot_hijack_or_drive_trusted_loopback_listeners(self) -> None:
+        base = text("modules/nas/internal/base.nix")
+        caddy = text("modules/nas/config/caddy-bootstrap.nix")
+        system = text("modules/nas/config/system.nix")
+        options = text("modules/nas/options/core.nix")
+        validation = text("modules/nas/config/validation.nix")
+        services = text("modules/nas/config/application-services.nix")
+
+        # Caddy's admin API can rewrite every route, so it must not be on TCP.
+        self.assertIn('caddyAdminAddress = "unix//run/caddy/admin.sock";', base)
+        self.assertIn("  admin ${caddyAdminAddress}\n", caddy)
+        self.assertIn('RuntimeDirectoryMode = "0700";', caddy)
+
+        # Forward-auth trusts whatever answers these ports: keep them privileged.
+        port = re.search(r"authentikPort = (\d+);", base)
+        outpost = re.search(r"authentikOutpostPort = lib.mkOption \{.*?default = (\d+);", options, re.S)
+        assert port and outpost
+        self.assertLess(int(port.group(1)), 1024)
+        self.assertLess(int(outpost.group(1)), 1024)
+        self.assertIn("cfg.identity.authentikOutpostPort < 1024", validation)
+        self.assertEqual(services.count('AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];'), 2)
+
+        # Credential-less loopback admin APIs accept only named local users.
+        self.assertIn("networking.nftables.tables.nas-loopback-guard", system)
+        self.assertIn("meta skuid != { 0,", system)
+        self.assertIn("reject with tcp reset", system)
+
+        # Root-consumed boot credentials live outside the authentik-owned tree.
+        self.assertIn('bootstrapAuthentikCredentialDir = "${bootstrapRuntimeRoot}/authentik-credentials";', base)
+        self.assertIn('"d ${bootstrapAuthentikCredentialDir} 0700 root root -"', services)
+        self.assertNotIn('"$target/authentik/api-token"', services)
 
     def test_host_compatibility_policy_is_not_hidden_in_reusable_module(self) -> None:
         reusable = "\n".join(path.read_text(encoding="utf-8") for path in (ROOT / "modules").rglob("*.nix"))

@@ -286,7 +286,7 @@ class SetupRebootE2eContracts(unittest.TestCase):
                 "http://localhost/console/",
             ),
         )
-        self.assertIn('"http://127.0.0.1:9010/outpost.goauthentik.io/ping"', source)
+        self.assertIn('"http://127.0.0.1:1022/outpost.goauthentik.io/ping"', source)
         self.assertIn('require(("zpool", "import", "-N", "tank"))', source)
         self.assertIn('KEEPASS_PASSWORD = "nixos-nas-vm-test-password"', source)
         self.assertIn('"nas-unlock-api.service"', source)

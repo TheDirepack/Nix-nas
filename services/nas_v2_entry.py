@@ -90,7 +90,7 @@ def main(*, overrides: dict[str, str | None] | None = None) -> int:
     caddy = CaddyProjection(
         output=caddy_output,
         caddy_bin=setting("NAS_V2_CADDY_BIN", "caddy"),
-        authentik_upstream=setting("NAS_V2_AUTHENTIK_UPSTREAM", "127.0.0.1:9010"),
+        authentik_upstream=setting("NAS_V2_AUTHENTIK_UPSTREAM", "127.0.0.1:1022"),
         authentik_path=setting("NAS_V2_AUTHENTIK_PATH", "/identity/"),
         lan_host=setting("NAS_V2_LAN_HOST", "nas.local"),
     )

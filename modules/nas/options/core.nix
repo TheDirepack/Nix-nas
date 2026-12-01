@@ -73,8 +73,8 @@
       };
       authentikOutpostPort = lib.mkOption {
         type = lib.types.port;
-        default = 9010;
-        description = "Loopback port used by the dedicated Authentik proxy outpost.";
+        default = 1022;
+        description = "Loopback port used by the dedicated Authentik proxy outpost. It must be below 1024 so that only a privileged process can bind it; Caddy trusts every forward-auth answer from this port.";
       };
       bootstrapEmail = lib.mkOption {
         type = lib.types.strMatching "^[^[:space:]@]+@[^[:space:]@]+$";

@@ -154,7 +154,7 @@ The exact database/user names must match the installed module configuration and 
 sudo systemctl start authentik-migrate.service
 sudo systemctl status authentik-migrate.service
 sudo systemctl start authentik-worker.service authentik.service
-curl --fail http://127.0.0.1:9000/identity/-/health/ready/
+curl --fail http://127.0.0.1:1021/identity/-/health/ready/
 ```
 
 After login, confirm there is at least one enabled explicit `nas_admin` member and that `nas_admin` is the only reserved NAS group with Authentik superuser status. Run:

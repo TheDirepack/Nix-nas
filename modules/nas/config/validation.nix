@@ -42,6 +42,10 @@ in
         message = "nas.trustedInterfaces must contain real non-loopback interface names.";
       }
       {
+        assertion = cfg.identity.authentikOutpostPort < 1024;
+        message = "nas.identity.authentikOutpostPort must be below 1024 so an unprivileged local process cannot bind it and answer Caddy's forward-auth requests.";
+      }
+      {
         assertion = !cfg.tftp.enable || cfg.tftp.internalPort >= 1024;
         message = "nas.tftp.internalPort must be unprivileged because CopyParty does not run as root.";
       }

@@ -252,7 +252,7 @@ def _render_handler(
 def generate_caddyfile(
     effective: dict[str, Any],
     *,
-    authentik_upstream: str = "127.0.0.1:9010",
+    authentik_upstream: str = "127.0.0.1:1022",
     authentik_path: str = "/identity/",
     lan_host: str = "nas.local",
 ) -> str:

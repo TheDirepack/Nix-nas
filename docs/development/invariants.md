@@ -32,6 +32,9 @@ An Authentik administrator is not automatically a Linux/PAM administrator. Brows
 - Authentik and the identity synchronizer own disabled-account enforcement; retired allow/deny groups are not V2 route grants.
 - Caddy strips client-supplied identity headers before trusted forward-auth headers are used.
 - Cockpit privileged actions use a fixed allow-list and validated arguments.
+- Caddy's admin API listens only on a Unix socket in a caddy-only runtime directory, never on TCP.
+- Listeners whose answers or clients are trusted by source address stay out of reach of other local users: forward-auth and Authentik bind ports below 1024, and the `nas-loopback-guard` nftables table limits who may connect to credential-less loopback admin APIs.
+- Direct OCI and Quadlet services default to an isolated Podman network; a host-network container is trusted like a local root process and must be requested explicitly.
 
 ## Secrets and privileged input
 
@@ -41,6 +44,7 @@ An Authentik administrator is not automatically a Linux/PAM administrator. Brows
 - Resumable setup journals bind passwords only through a per-journal salted scrypt verifier, which completion removes.
 - Secret stdin is one bounded nonempty line.
 - Password files are absolute, private, regular, non-symlink files and are opened once.
+- Root never follows a path inside a directory that a less-privileged service owns. Root-consumed credentials live in root-owned directories, and root reads of service-owned trees use descriptor walks with `O_NOFOLLOW` or drop to the owning account first.
 - Long setup operations use pre-authorized, noninteractive sudo; payload stdin must never be consumed by sudo.
 - Root activation opens transaction parents without following symlinks and swaps entries with `renameat2(RENAME_NOREPLACE)`. If rollback cannot remove the live tree, it preserves recovery material and exits 125.
 - Setup moves a KDBX aside with `RENAME_NOREPLACE`. A destination collision aborts setup. On `EINVAL` or `ENOSYS`, the serialized setup worker reports the fallback and creates a non-replacing hard link before unlinking the old name. An interrupted fallback can leave both names in place.

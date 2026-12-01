@@ -27,7 +27,25 @@ let
     nasZfsLock
     nasZfsMountCheck
     nasZfsUnlock
+    syncthingGuiPort
   ;
+  uidOf = name: toString config.users.users.${name}.uid;
+  # Syncthing's GUI/REST API has no credentials and Grafana's auth proxy trusts
+  # identity headers from any 127.0.0.1 client. Only the listed local users may
+  # connect; root stays allowed for reconcilers, readiness probes, and the
+  # on-demand socket proxy.
+  loopbackClientGuards =
+    lib.optional cfg.syncthing.enable {
+      port = syncthingGuiPort;
+      users = [ config.services.caddy.user config.services.syncthing.user ];
+    }
+    ++ lib.optional (cfg.observability.enable && cfg.observability.grafana.enable) {
+      port = cfg.observability.grafana.port;
+      users = [ config.services.caddy.user ];
+    };
+  loopbackGuardRule = guard: ''
+    oifname "lo" tcp dport ${toString guard.port} meta skuid != { 0, ${lib.concatMapStringsSep ", " uidOf guard.users} } reject with tcp reset
+  '';
   copypartyUserSeed = pkgs.writeText "00-local-overrides.conf" ''
     # Mutable seed; edit through /shares/admin/copyparty-config and reload CopyParty.
 
@@ -84,6 +102,15 @@ in
       Compress=yes
     '';
     networking.nftables.enable = lib.mkIf cfg.networking.firewall.enable true;
+    networking.nftables.tables.nas-loopback-guard = lib.mkIf (cfg.networking.firewall.enable && loopbackClientGuards != [ ]) {
+      family = "inet";
+      content = ''
+        chain output {
+          type filter hook output priority filter; policy accept;
+          ${lib.concatMapStrings loopbackGuardRule loopbackClientGuards}
+        }
+      '';
+    };
 
     # Seed mutable upstream configuration only when absent.
     # Per-type ZFS app data (copyparty) lives under cfg.zfsRoot; main partition

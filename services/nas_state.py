@@ -271,20 +271,95 @@ def apply_safe_mode(source: pathlib.Path, target: pathlib.Path) -> None:
     os.chmod(target, mode, follow_symlinks=False)
 
 
+_DIRECTORY_NOFOLLOW = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+_FILE_NOFOLLOW = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
+
+
+def _open_source_parent(path: pathlib.Path) -> int:
+    """Open the directory holding an authority without following writable links.
+
+    Authorities can sit in directories owned by the service they describe, and
+    export runs as root while that service may still be running. A symlink in
+    the path is followed only when its directory is controlled by root or the
+    caller, so a service cannot redirect root into files it may not read.
+    """
+
+    trusted = {0, os.geteuid()}
+    fd = os.open("/", _DIRECTORY_NOFOLLOW)
+    try:
+        for part in path.parent.parts[1:]:
+            metadata = os.stat(part, dir_fd=fd, follow_symlinks=False)
+            if stat.S_ISLNK(metadata.st_mode):
+                container = os.fstat(fd)
+                if (
+                    metadata.st_uid not in trusted
+                    or container.st_uid not in trusted
+                    or container.st_mode & 0o022
+                ):
+                    raise StateError(f"State authority path crosses an untrusted symlink: {path}")
+                child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=fd)
+            else:
+                child = os.open(part, _DIRECTORY_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = child
+    except OSError as exc:
+        os.close(fd)
+        raise StateError(f"Unable to open state authority parent safely: {path}: {exc}") from exc
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _copy_open_file(source_fd: int, metadata: os.stat_result, target: pathlib.Path) -> None:
+    output = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    with os.fdopen(output, "wb") as handle:
+        while block := os.read(source_fd, 1024 * 1024):
+            handle.write(block)
+    os.chmod(target, stat.S_IMODE(metadata.st_mode) & 0o777, follow_symlinks=False)
+    os.utime(target, ns=(metadata.st_atime_ns, metadata.st_mtime_ns), follow_symlinks=False)
+
+
+def _copy_entry(parent_fd: int, name: str, target: pathlib.Path, display: pathlib.Path) -> None:
+    try:
+        source_fd = os.open(name, _FILE_NOFOLLOW, dir_fd=parent_fd)
+    except OSError as exc:
+        raise StateError(f"State authority entry changed or is a symlink: {display}: {exc}") from exc
+    try:
+        metadata = os.fstat(source_fd)
+        if stat.S_ISREG(metadata.st_mode):
+            os.set_blocking(source_fd, True)
+            _copy_open_file(source_fd, metadata, target)
+        elif stat.S_ISDIR(metadata.st_mode):
+            target.mkdir(mode=0o700)
+            for child in sorted(os.listdir(source_fd)):
+                _copy_entry(source_fd, child, target / child, display / child)
+            os.chmod(target, stat.S_IMODE(metadata.st_mode) & 0o777, follow_symlinks=False)
+            os.utime(target, ns=(metadata.st_atime_ns, metadata.st_mtime_ns), follow_symlinks=False)
+        else:
+            raise StateError(f"State authority contains an unsupported object: {display}")
+    finally:
+        os.close(source_fd)
+
+
 def copy_authority(source: pathlib.Path, target: pathlib.Path) -> None:
-    ensure_safe_tree(source)
-    mode = source.lstat().st_mode
-    if stat.S_ISDIR(mode):
-        shutil.copytree(source, target, copy_function=shutil.copy2, symlinks=False)
-        apply_safe_mode(source, target)
-        for child in source.rglob("*"):
-            apply_safe_mode(child, target / child.relative_to(source))
-    elif stat.S_ISREG(mode):
+    """Copy an authority through descriptors, refusing symlinks at every level.
+
+    A path-based check followed by a path-based copy lets the owner of the
+    authority swap an entry for a symlink in between, which would make root
+    copy an arbitrary file into the bundle.
+    """
+
+    source = pathlib.Path(os.path.abspath(source))
+    parent_fd = _open_source_parent(source)
+    try:
+        os.stat(source.name, dir_fd=parent_fd, follow_symlinks=False)
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, target, follow_symlinks=False)
-        apply_safe_mode(source, target)
-    else:
-        raise StateError(f"Unsupported authority source: {source}")
+        _copy_entry(parent_fd, source.name, target, source)
+    except FileNotFoundError as exc:
+        raise StateError(f"Unsupported authority source: {source}") from exc
+    finally:
+        os.close(parent_fd)
 
 
 def _drain_bounded(stream: Any, *, limit: int, result: list[str]) -> None:

@@ -76,9 +76,11 @@ BOOTSTRAP_ADMIN_USER = "akadmin"
 ADMIN_USER = BOOTSTRAP_ADMIN_USER
 ADMIN_STATE_PATH = pathlib.Path(os.environ.get("NAS_ADMIN_STATE", "/var/lib/nas-setup/local-administrator.json"))
 BOOTSTRAP_RUNTIME_ROOT = pathlib.Path(os.environ.get("NAS_BOOTSTRAP_RUNTIME_ROOT", "/var/lib/nas-control-plane"))
-BOOTSTRAP_AUTHENTIK_ENVIRONMENT = BOOTSTRAP_RUNTIME_ROOT / "authentik/environment"
-BOOTSTRAP_AUTHENTIK_TOKEN = BOOTSTRAP_RUNTIME_ROOT / "authentik/api-token"
-BOOTSTRAP_AUTHENTIK_OUTPOST_TOKEN = BOOTSTRAP_RUNTIME_ROOT / "authentik/outpost-token"
+# Root reads and writes these; they live outside the authentik-owned data tree.
+BOOTSTRAP_AUTHENTIK_CREDENTIALS = BOOTSTRAP_RUNTIME_ROOT / "authentik-credentials"
+BOOTSTRAP_AUTHENTIK_ENVIRONMENT = BOOTSTRAP_AUTHENTIK_CREDENTIALS / "environment"
+BOOTSTRAP_AUTHENTIK_TOKEN = BOOTSTRAP_AUTHENTIK_CREDENTIALS / "api-token"
+BOOTSTRAP_AUTHENTIK_OUTPOST_TOKEN = BOOTSTRAP_AUTHENTIK_CREDENTIALS / "outpost-token"
 PASSWORD_VERIFIER_ALGORITHM = "scrypt-n32768-r8-p1"
 SETUP_BLUEPRINT_PATH = BOOTSTRAP_RUNTIME_ROOT / "authentik/blueprints/nas-setup.yaml"
 KEEPASS_DATABASE = pathlib.Path(
@@ -763,6 +765,7 @@ def local_administrator_ready(administrator: Mapping[str, Any]) -> bool:
 def regenerate_boot_identity_databases(control_root: pathlib.Path) -> dict[str, bool]:
     """Replace all temporary identity state without touching KeePass or ZFS."""
     authentik_root = control_root / "authentik"
+    credential_root = control_root / "authentik-credentials"
     postgresql_root = control_root / "postgresql"
     sync_units = ["nas-identity-sync.service"]
     if SYNCTHING_ENABLED:
@@ -803,7 +806,7 @@ def regenerate_boot_identity_databases(control_root: pathlib.Path) -> dict[str, 
         # waiting for the generic command timeout.
         timeout_seconds=120,
     )
-    for path in (authentik_root, postgresql_root):
+    for path in (authentik_root, credential_root, postgresql_root):
         if path.is_dir() and not path.is_symlink():
             # Constrain the cleanup of service data to avoid stalling the outer
             # budget if a process is still holding a directory open.
@@ -844,7 +847,7 @@ def retire_bootstrap_runtime(
             "sed",
             "--in-place",
             "/^AUTHENTIK_BOOTSTRAP_/d",
-            str(bootstrap_root / "authentik/environment"),
+            str(bootstrap_root / "authentik-credentials/environment"),
         ]
     )
     run_interactive_privileged(coordinated_child(["nas-secrets", "activate-stdin"]), input_text=keepass_password + "\n")

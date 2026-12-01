@@ -381,7 +381,15 @@ def _normalize_service(service: dict[str, Any]) -> None:
                 probe.setdefault("acceptStatusMin", 200)
                 probe.setdefault("acceptStatusMax", 399)
 
+    # Rootful containers on the host network share loopback with control-plane
+    # listeners that trust local clients, so host networking must be explicit.
+    container_runtime = service["runtime"]["type"] in {"oci", "quadlet"}
     if "network" in service:
+        if container_runtime:
+            service["network"].setdefault("mode", "isolated")
+        _normalize_network(service["network"])
+    elif container_runtime and "networkProfile" not in service and workload.get("kind") != "session":
+        service["network"] = {"mode": "isolated"}
         _normalize_network(service["network"])
     elif workload.get("kind") == "session":
         policy = service.setdefault("network", {})

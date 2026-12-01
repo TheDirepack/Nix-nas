@@ -31,7 +31,7 @@ class VmSuiteWrapperTests(unittest.TestCase):
             source = path.read_text(encoding="utf-8")
             start = source.index("[[ ! -e /run/nas-secrets/ready ]]")
             end = (
-                source.index("\nwait_http http://127.0.0.1:9000", start)
+                source.index("\nwait_http http://127.0.0.1:1021", start)
                 if path == GUEST_TEST
                 else source.index("\nfor _ in", start)
             )
@@ -343,7 +343,7 @@ run_setup_reboot_e2e unused-test-key
                         """set -euo pipefail
 PUBLIC_HOST=nas-test.local
 AUTHENTIK_PUBLIC_HOST=nas-test.local:8443
-AUTHENTIK_OUTPOST_PORT=9010
+AUTHENTIK_OUTPOST_PORT=1022
 timers_stopped=0
 retry_cancelled=0
 systemctl() {

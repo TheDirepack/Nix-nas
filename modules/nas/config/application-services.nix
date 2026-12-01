@@ -4,6 +4,7 @@ let
   inherit (nasInternal)
     authentikPackage
     authentikDataDir
+    bootstrapAuthentikCredentialDir
     bootstrapAuthentikDataDir
     bootstrapPostgresqlDataDir
     bootstrapRuntimeRoot
@@ -90,6 +91,8 @@ let
     ProtectHome = true;
     ProtectSystem = "strict";
     ReadWritePaths = [ authentikDataDir "/var/lib/authentik" ];
+    AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];
+    CapabilityBoundingSet = [ "CAP_NET_BIND_SERVICE" ];
     Restart = "on-failure";
     RestartSec = "2s";
   };
@@ -127,30 +130,64 @@ let
     "${cockpitPatched}/bin/cockpit-bridge"
   ];
 
-  authentikProxyOutpost = pkgs.writeShellScript "nas-authentik-proxy-outpost" ''
+  # Expects $target to hold the control-plane root. Releases before the
+  # credential directory kept these files in the authentik-owned data
+  # directory. rename(2) moves the entry itself, so a symlink planted there
+  # arrives as a symlink and is discarded instead of being followed.
+  migrateBootstrapAuthentikCredentials = ''
+    ${pkgs.coreutils}/bin/install -d -m 0700 -o root -g root "$target/authentik-credentials"
+    for name in environment api-token outpost-token; do
+      legacy="$target/authentik/$name"
+      current="$target/authentik-credentials/$name"
+      if [[ -e "$current" || -L "$current" ]] || [[ ! -e "$legacy" && ! -L "$legacy" ]]; then
+        continue
+      fi
+      ${pkgs.coreutils}/bin/mv -T -- "$legacy" "$current"
+      if [[ -L "$current" || ! -f "$current" ]] || [[ "$(${pkgs.coreutils}/bin/stat -c %u -- "$current")" != 0 ]]; then
+        echo "Discarding untrusted legacy Authentik credential $name" >&2
+        ${pkgs.coreutils}/bin/rm -f -- "$current"
+      fi
+    done
+  '';
+  authentikOutpostCredentialDir = "/run/nas-authentik-outpost";
+  # Runs as root (ExecStartPre=+). Every source is a root-owned file or a link
+  # that runtime selection or activation created to one, so these reads cannot
+  # be redirected by the authentik user. Tokens never reach an argument vector.
+  authentikOutpostPrepare = pkgs.writeShellScript "nas-authentik-outpost-prepare" ''
     set -euo pipefail
+    umask 0077
+    api="http://127.0.0.1:${toString authentikPort}${cfg.identity.authentikPath}api/v3"
     if [[ -s ${lib.escapeShellArg authentikOutpostTokenFile} ]]; then
       outpost_token="$(${pkgs.coreutils}/bin/cat ${lib.escapeShellArg authentikOutpostTokenFile})"
     elif [[ -s ${lib.escapeShellArg authentikRuntimeOutpostTokenFile} ]]; then
       outpost_token="$(${pkgs.coreutils}/bin/cat ${lib.escapeShellArg authentikRuntimeOutpostTokenFile})"
     else
       token="$(${pkgs.coreutils}/bin/cat ${authentikRuntimeApiTokenFile})"
-      outpost="$(${pkgs.curl}/bin/curl --fail --silent --show-error \
-        -H "Authorization: Bearer $token" \
-        http://127.0.0.1:${toString authentikPort}${cfg.identity.authentikPath}api/v3/outposts/instances/?page_size=100 \
+      outpost="$(printf 'Authorization: Bearer %s\n' "$token" \
+        | ${pkgs.curl}/bin/curl --fail --silent --show-error -H @- \
+          "$api/outposts/instances/?page_size=100" \
         | ${pkgs.jq}/bin/jq -er '.results[] | select(.managed == "goauthentik.io/outposts/embedded") | .pk')"
-      outpost_token="$(${pkgs.curl}/bin/curl --fail --silent --show-error \
-        -H "Authorization: Bearer $token" \
-        "http://127.0.0.1:${toString authentikPort}${cfg.identity.authentikPath}api/v3/core/tokens/ak-outpost-$outpost-api/view_key/" \
+      outpost_token="$(printf 'Authorization: Bearer %s\n' "$token" \
+        | ${pkgs.curl}/bin/curl --fail --silent --show-error -H @- \
+          "$api/core/tokens/ak-outpost-$outpost-api/view_key/" \
         | ${pkgs.jq}/bin/jq -er '.key')"
+      unset token
     fi
-    exec ${pkgs.util-linux}/bin/runuser --user authentik -- env \
-      AUTHENTIK_HOST="http://127.0.0.1:${toString authentikPort}${cfg.identity.authentikPath}" \
-      AUTHENTIK_HOST_BROWSER="https://${cfg.identity.publicHost}${cfg.identity.authentikPath}" \
-      AUTHENTIK_TOKEN="$outpost_token" \
-      AUTHENTIK_INSECURE=true \
-      AUTHENTIK_LISTEN__HTTP="127.0.0.1:${toString authentikOutpostPort}" \
-      ${pkgs.authentik-outposts.proxy}/bin/proxy
+    [[ -n "$outpost_token" ]]
+    ${pkgs.coreutils}/bin/install -d -m 0750 -o root -g authentik ${authentikOutpostCredentialDir}
+    temporary="$(${pkgs.coreutils}/bin/mktemp ${authentikOutpostCredentialDir}/token.XXXXXX)"
+    printf '%s' "$outpost_token" > "$temporary"
+    unset outpost_token
+    ${pkgs.coreutils}/bin/chgrp authentik "$temporary"
+    ${pkgs.coreutils}/bin/chmod 0440 "$temporary"
+    ${pkgs.coreutils}/bin/mv -f -T -- "$temporary" ${authentikOutpostCredentialDir}/token
+  '';
+  authentikProxyOutpost = pkgs.writeShellScript "nas-authentik-proxy-outpost" ''
+    set -euo pipefail
+    AUTHENTIK_TOKEN=""
+    IFS= read -r AUTHENTIK_TOKEN < ${authentikOutpostCredentialDir}/token || [[ -n "$AUTHENTIK_TOKEN" ]]
+    export AUTHENTIK_TOKEN
+    exec ${pkgs.authentik-outposts.proxy}/bin/proxy
   '';
 in
 {
@@ -290,11 +327,23 @@ in
         "|${authentikRuntimeOutpostTokenFile}"
         "|${authentikRuntimeApiTokenFile}"
       ];
+      environment = {
+        AUTHENTIK_HOST = "http://127.0.0.1:${toString authentikPort}${cfg.identity.authentikPath}";
+        AUTHENTIK_HOST_BROWSER = "https://${cfg.identity.publicHost}${cfg.identity.authentikPath}";
+        AUTHENTIK_INSECURE = "true";
+        AUTHENTIK_LISTEN__HTTP = "127.0.0.1:${toString authentikOutpostPort}";
+      };
       serviceConfig = {
+        User = "authentik";
+        Group = "authentik";
+        ExecStartPre = "+${authentikOutpostPrepare}";
         ExecStart = authentikProxyOutpost;
+        ExecStopPost = "+${pkgs.coreutils}/bin/rm -f -- ${authentikOutpostCredentialDir}/token";
+        AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];
+        CapabilityBoundingSet = [ "CAP_NET_BIND_SERVICE" ];
         Restart = "on-failure";
         RestartSec = "2s";
-        NoNewPrivileges = false;
+        NoNewPrivileges = true;
         PrivateTmp = true;
         ProtectHome = true;
         ProtectSystem = "strict";
@@ -334,6 +383,7 @@ in
       "d ${bootstrapRuntimeRoot} 0755 root root -"
       "d ${bootstrapAuthentikDataDir} 0750 authentik authentik -"
       "d ${bootstrapAuthentikDataDir}/data 0750 authentik authentik -"
+      "d ${bootstrapAuthentikCredentialDir} 0700 root root -"
       "d ${bootstrapPostgresqlDataDir} 0700 postgres postgres -"
       "d ${bootstrapSecretsDir} 0700 root users -"
       "d ${syncthingDataDir} 0700 syncthing copyparty -"
@@ -560,9 +610,10 @@ in
       ExecStart = pkgs.writeShellScript "nas-bootstrap-runtime-select" ''
         set -euo pipefail
         target=${lib.escapeShellArg bootstrapRuntimeRoot}
-        environment="$target/authentik/environment"
-        api_token="$target/authentik/api-token"
-        outpost_token="$target/authentik/outpost-token"
+        ${migrateBootstrapAuthentikCredentials}
+        environment="$target/authentik-credentials/environment"
+        api_token="$target/authentik-credentials/api-token"
+        outpost_token="$target/authentik-credentials/outpost-token"
         secret_owner=${lib.escapeShellArg bootstrapUsername}
         if [[ -s /var/lib/nas-setup/local-administrator.json ]]; then
           secret_owner="$(${pkgs.jq}/bin/jq -er \
@@ -644,7 +695,9 @@ in
       RemainAfterExit = true;
       ExecStart = pkgs.writeShellScript "nas-bootstrap-authentik-secrets" ''
         set -euo pipefail
-        environment=${lib.escapeShellArg "${bootstrapAuthentikDataDir}/environment"}
+        target=${lib.escapeShellArg bootstrapRuntimeRoot}
+        ${migrateBootstrapAuthentikCredentials}
+        environment=${lib.escapeShellArg "${bootstrapAuthentikCredentialDir}/environment"}
         # Completed setup retires this file. Recreating it would bring back a
         # persistent key and AUTHENTIK_BOOTSTRAP_PASSWORD, which recreates akadmin.
         if [[ -e /var/lib/nas-setup/state.json ]]; then
@@ -659,7 +712,7 @@ in
           exit 0
         fi
         ${pkgs.coreutils}/bin/install -d -m 0750 -o authentik -g authentik ${lib.escapeShellArg bootstrapAuthentikDataDir}
-        temporary="$(${pkgs.coreutils}/bin/mktemp ${lib.escapeShellArg "${bootstrapAuthentikDataDir}/environment.XXXXXX"})"
+        temporary="$(${pkgs.coreutils}/bin/mktemp ${lib.escapeShellArg "${bootstrapAuthentikCredentialDir}/environment.XXXXXX"})"
         token_file="$temporary.token"
         trap '${pkgs.coreutils}/bin/rm -f -- "$temporary" "$token_file"' EXIT
         {
@@ -674,7 +727,7 @@ in
         } > "$temporary"
         ${pkgs.coreutils}/bin/install -m 0640 -o root -g authentik "$temporary" "$environment"
         printf '%s' "$token" > "$token_file"
-        ${pkgs.coreutils}/bin/install -m 0400 -o root -g root "$token_file" ${lib.escapeShellArg "${bootstrapAuthentikDataDir}/api-token"}
+        ${pkgs.coreutils}/bin/install -m 0400 -o root -g root "$token_file" ${lib.escapeShellArg "${bootstrapAuthentikCredentialDir}/api-token"}
         unset token
       '';
       UMask = "0077";

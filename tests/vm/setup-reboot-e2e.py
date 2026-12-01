@@ -447,7 +447,7 @@ def verify_services(stage: str) -> None:
         "Cockpit",
     )
     wait_http(
-        ("curl", "--fail", "--silent", "--show-error", "http://127.0.0.1:9010/outpost.goauthentik.io/ping"),
+        ("curl", "--fail", "--silent", "--show-error", "http://127.0.0.1:1022/outpost.goauthentik.io/ping"),
         "Authentik proxy outpost",
     )
 

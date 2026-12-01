@@ -3,9 +3,11 @@ from __future__ import annotations
 import json
 import os
 import pathlib
+import subprocess
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -595,6 +597,32 @@ class IdentitySyncTests(unittest.TestCase):
                     "<configuration><apikey>xml-key</apikey></configuration>", encoding="utf-8"
                 )
                 self.assertEqual(sync.syncthing_api_key(), "xml-key")
+
+    def test_root_reads_syncthing_key_files_only_as_the_syncthing_account(self) -> None:
+        real_run = subprocess.run
+        calls: list[dict[str, object]] = []
+
+        def drop_privileges(command, **kwargs):
+            calls.append({key: kwargs[key] for key in ("user", "group", "extra_groups", "env")})
+            for key in ("user", "group", "extra_groups"):
+                kwargs.pop(key)
+            return real_run(command, **kwargs)
+
+        account = SimpleNamespace(pw_uid=4321, pw_gid=4322)
+        with tempfile.TemporaryDirectory() as raw:
+            root = pathlib.Path(raw)
+            (root / "config.xml").write_text("<apikey>xml-key</apikey>", encoding="utf-8")
+            with (
+                mock.patch.object(sync, "SYNCTHING_CONFIG_DIR", root),
+                mock.patch.object(sync.os, "geteuid", return_value=0),
+                mock.patch.object(sync.pwd, "getpwnam", return_value=account) as getpwnam,
+                mock.patch.object(sync.subprocess, "run", side_effect=drop_privileges),
+            ):
+                self.assertEqual(sync.syncthing_api_key(), "xml-key")
+            getpwnam.assert_called_with(sync.SYNCTHING_USER)
+        self.assertEqual(len(calls), 2)
+        for call in calls:
+            self.assertEqual(call, {"user": 4321, "group": 4322, "extra_groups": [], "env": {}})
 
     def test_source_never_reintroduces_copyparty_or_legacy_capability_authority(self) -> None:
         source = (ROOT / "services" / "nas_identity_sync.py").read_text(encoding="utf-8")

@@ -65,7 +65,7 @@ class ApplyPaths:
 class CaddyProjection:
     output: pathlib.Path
     caddy_bin: str
-    authentik_upstream: str = "127.0.0.1:9010"
+    authentik_upstream: str = "127.0.0.1:1022"
     authentik_path: str = "/identity/"
     lan_host: str = "nas.local"
 

@@ -22,6 +22,7 @@ import pathlib
 import pwd
 import re
 import secrets
+import subprocess
 import sys
 import syslog
 import tempfile
@@ -56,7 +57,7 @@ from nas_identity_model import (
     desired_syncthing as desired_syncthing_model,
 )
 
-AUTHENTIK_URL = os.environ.get("NAS_AUTHENTIK_URL", "http://127.0.0.1:9000/identity").rstrip("/")
+AUTHENTIK_URL = os.environ.get("NAS_AUTHENTIK_URL", "http://127.0.0.1:1021/identity").rstrip("/")
 AUTHENTIK_TOKEN_FILE = pathlib.Path(os.environ.get("NAS_AUTHENTIK_TOKEN_FILE", "/run/nas-secrets/authentik/api-token"))
 AUTHENTIK_BOOTSTRAP_TOKEN_FILE = pathlib.Path(
     os.environ.get("NAS_AUTHENTIK_BOOTSTRAP_TOKEN_FILE", "/run/nas-secrets/authentik/bootstrap-token")
@@ -135,6 +136,7 @@ except RuntimeError as exc:
     SYNCTHING_URL = ""
     SYNCTHING_URL_ERROR = str(exc)
 SYNCTHING_CONFIG_DIR = pathlib.Path(os.environ.get("NAS_SYNCTHING_CONFIG_DIR", "/var/lib/syncthing/.config/syncthing"))
+SYNCTHING_USER = os.environ.get("NAS_SYNCTHING_USER", "syncthing")
 
 
 def diagnostic(message: str) -> None:
@@ -926,14 +928,61 @@ def desired_syncthing(
     return desired_syncthing_model(model, SHARE_ROOT)
 
 
-def syncthing_api_key() -> str:
-    key_file = SYNCTHING_CONFIG_DIR / "apikey"
-    if key_file.exists() and (value := key_file.read_text(encoding="utf-8").strip()):
-        return value
+_SYNCTHING_FILE_READER = (
+    "import sys\n"
+    "try:\n"
+    "    handle = open(sys.argv[1], encoding='utf-8')\n"
+    "except FileNotFoundError:\n"
+    "    sys.exit(3)\n"
+    "with handle:\n"
+    "    sys.stdout.write(handle.read(1048576))\n"
+)
+
+
+def _read_syncthing_file(path: pathlib.Path) -> str | None:
+    """Read a Syncthing-owned file with only the Syncthing user's access.
+
+    The configuration directory belongs to the syncthing account, which can
+    replace these files with symlinks. Reading them as root would turn that
+    into a read of any root-only file, sent back to the Syncthing port.
+    """
+
+    if os.geteuid() != 0:
+        try:
+            return path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return None
     try:
-        text = (SYNCTHING_CONFIG_DIR / "config.xml").read_text(encoding="utf-8")
-    except FileNotFoundError as exc:
-        raise SyncError("Syncthing API key is unavailable") from exc
+        account = pwd.getpwnam(SYNCTHING_USER)
+    except KeyError as exc:
+        raise SyncError(f"Syncthing account {SYNCTHING_USER!r} does not exist") from exc
+    completed = subprocess.run(
+        [sys.executable, "-I", "-S", "-c", _SYNCTHING_FILE_READER, str(path)],
+        user=account.pw_uid,
+        group=account.pw_gid,
+        extra_groups=[],
+        env={},
+        cwd="/",
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    if completed.returncode == 3:
+        return None
+    if completed.returncode != 0:
+        raise SyncError("Unable to read the Syncthing configuration as the Syncthing account")
+    return completed.stdout
+
+
+def syncthing_api_key() -> str:
+    dedicated = _read_syncthing_file(SYNCTHING_CONFIG_DIR / "apikey")
+    if dedicated and (value := dedicated.strip()):
+        return value
+    text = _read_syncthing_file(SYNCTHING_CONFIG_DIR / "config.xml")
+    if text is None:
+        raise SyncError("Syncthing API key is unavailable")
     match = re.search(r"<apikey>([^<]+)</apikey>", text)
     if not match:
         raise SyncError("Syncthing config does not contain an API key")
