@@ -8,7 +8,8 @@ let
     caddyForwardAuth
     caddyOnDemandTransport
     cfg
-    lanHost
+    siteHost
+    siteOrigin
   ;
   authentikPathNoSlash = lib.removeSuffix "/" cfg.identity.authentikPath;
   # Dynamic Authentik pages supply their own nonce CSP; never replace it.
@@ -22,7 +23,7 @@ in
     # this, Caddy falls back to its TCP admin listener on localhost:2019.
     globalConfig = "admin ${caddyAdminAddress}";
     logFormat = ''format json'';
-    virtualHosts.${lanHost}.extraConfig = ''
+    virtualHosts.${siteHost}.extraConfig = ''
       tls internal
       encode zstd gzip
       ${builtins.readFile ../../../services/nas_policy/proxy-probes.caddy}
@@ -71,7 +72,7 @@ in
           header_up Host {http.request.host}
           header_up X-Forwarded-Proto https
           header_up X-Forwarded-For {remote_host}
-          header_down Location "^http://127.0.0.1:${toString authentikPort}${cfg.identity.authentikPath}(.*)$" "https://${lanHost}${cfg.identity.authentikPath}$1"
+          header_down Location "^http://127.0.0.1:${toString authentikPort}${cfg.identity.authentikPath}(.*)$" "${siteOrigin}${cfg.identity.authentikPath}$1"
         }
       }
       handle ${authentikPathNoSlash} {

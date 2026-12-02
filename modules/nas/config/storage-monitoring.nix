@@ -111,7 +111,7 @@ in
           <service>
             <type>_webdavs._tcp</type>
             <port>443</port>
-            <txt-record>path=/dav/</txt-record>
+            <txt-record>path=/shares/dav/</txt-record>
           </service>
           ${lib.optionalString cfg.tftp.enable ''
           <service>

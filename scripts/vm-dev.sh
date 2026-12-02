@@ -56,7 +56,7 @@ for _ in $(seq 1 30); do
   code="$(curl -ksS -o /dev/null -w '%{http_code}' \
     --noproxy '*' \
     --resolve "nas-test.local:${HTTPS_PORT}:127.0.0.1" \
-    "https://nas-test.local:${HTTPS_PORT}/console/")" || curl_status=$?
+    "https://nas-test.local:${HTTPS_PORT}/cockpit/")" || curl_status=$?
   if (( curl_status == 0 )) && [[ "$code" == 302 || "$code" == 200 ]]; then
     ready=1
     break
@@ -73,7 +73,7 @@ cat <<EOF
 VM ready for interactive testing:
   Launcher/setup : https://nas-test.local:${HTTPS_PORT}/
   Authentik      : https://nas-test.local:${HTTPS_PORT}/identity/
-  Cockpit console: https://nas-test.local:${HTTPS_PORT}/console/
+  Cockpit console: https://nas-test.local:${HTTPS_PORT}/cockpit/
 
 Pre-setup bootstrap sign-in (retired after first-run setup completes):
   akadmin / nas-admin-first-boot

@@ -7,7 +7,10 @@ let
   ;
   cfg = config.nas;
   systemStateVersion = config.system.stateVersion;
-  lanHost = "${config.networking.hostName}.local";
+  # One browser-facing name: Caddy serves only this host, and every built-in
+  # UI is a path under it. A port names an external forward to Caddy's 443.
+  siteHost = builtins.head (lib.splitString ":" cfg.identity.publicHost);
+  siteOrigin = "https://${cfg.identity.publicHost}";
   identityAdminGroup = "nas_admin";
   secretRoot = "/run/nas-secret-runtime/live";
   authentikSecretDir = "${secretRoot}/authentik";
@@ -66,8 +69,8 @@ let
   caddyCaExportDir = "/run/nas-caddy-ca";
   caddyCaExportPath = "${caddyCaExportDir}/ca-bundle.crt";
   vaultwardenOidcClientId = "vaultwarden";
-  vaultwardenOidcAuthority = "https://${lanHost}${cfg.identity.authentikPath}application/o/vaultwarden/";
-  vaultwardenOidcCallback = "https://${lanHost}/vault/identity/connect/oidc-signin";
+  vaultwardenOidcAuthority = "${siteOrigin}${cfg.identity.authentikPath}application/o/vaultwarden/";
+  vaultwardenOidcCallback = "${siteOrigin}/vault/identity/connect/oidc-signin";
   shareRoot = "${cfg.zfsRoot}/shares";
   copypartyMountRoot = "${copypartyDataDir}/shares";
   tftpMountRoot = "${copypartyMountRoot}/tftp";
@@ -139,7 +142,7 @@ let
 in
 {
   inherit
-    cfg systemStateVersion lanHost identityAdminGroup secretRoot authentikSecretDir authentikEnvironmentFile
+    cfg systemStateVersion siteHost siteOrigin identityAdminGroup secretRoot authentikSecretDir authentikEnvironmentFile
     authentikRuntimeEnvironmentFile authentikRuntimeApiTokenFile authentikRuntimeOutpostTokenFile
     authentikUnlockedEnvironmentFile
     authentikApiTokenFile authentikBootstrapTokenFile authentikOutpostTokenFile copypartyUserConfigDir copypartyDataDir

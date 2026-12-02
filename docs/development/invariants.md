@@ -33,6 +33,8 @@ An Authentik administrator is not automatically a Linux/PAM administrator. Brows
 - Caddy strips client-supplied identity headers before trusted forward-auth headers are used.
 - Cockpit privileged actions use a fixed allow-list and validated arguments.
 - Caddy's admin API listens only on a Unix socket in a caddy-only runtime directory, never on TCP.
+- The browser front door is one hostname (`nas.identity.publicHost`) with each interface under its own path. Additional names exist only as explicit V2 `hostname` routes.
+- Cockpit's root bridge is reachable only through the platform V2 route at `/cockpit` with the Cockpit admin capability. The V2 compiler rejects every other route to its socket and every other route under `/cockpit`; cockpit-ws accepts only the site origin and never binds TCP.
 - Listeners whose answers or clients are trusted by source address stay out of reach of other local users: forward-auth and Authentik bind ports below 1024, and the `nas-loopback-guard` nftables table limits who may connect to credential-less loopback admin APIs.
 - Direct OCI and Quadlet services default to an isolated Podman network; a host-network container is trusted like a local root process and must be requested explicitly.
 

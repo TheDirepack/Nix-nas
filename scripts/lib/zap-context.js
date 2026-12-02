@@ -15,14 +15,14 @@ function classifyObservation(rule, uri, parameter, evidence, otherInfo, origin, 
         parameter === "authentik_csrf" && evidence === "Set-Cookie: authentik_csrf") {
         return "Authentik's CSRF request header requires its JavaScript-readable CSRF cookie";
     }
-    if (rule === 2 && path === "/console/cockpit/@localhost/network/networkmanager.js" && evidence === "10.0.0.1") {
+    if (rule === 2 && path === "/cockpit/cockpit/@localhost/network/networkmanager.js" && evidence === "10.0.0.1") {
         return "Cockpit's static network editor example address";
     }
-    if (rule === 10096 && ["/console/cockpit/@localhost/podman/index.js", "/console/cockpit/@localhost/system/terminal.js"].includes(path) &&
+    if (rule === 10096 && ["/cockpit/cockpit/@localhost/podman/index.js", "/cockpit/cockpit/@localhost/system/terminal.js"].includes(path) &&
         ["1518500249", "1732584193", "1859775393"].includes(evidence)) {
         return "SHA-1 algorithm constant in Cockpit's bundled JavaScript";
     }
-    if (rule === 110006 && authenticated === true && path === "/console/cockpit/socket") {
+    if (rule === 110006 && authenticated === true && path === "/cockpit/cockpit/socket") {
         const ip = evidence.split(".").map(Number);
         if (!/^\d+\.\d+\.\d+\.\d+$/.test(evidence) || ip.some(octet => octet > 255) ||
             !(ip[0] === 10 || (ip[0] === 172 && ip[1] >= 16 && ip[1] <= 31) || (ip[0] === 192 && ip[1] === 168))) return null;
@@ -70,7 +70,7 @@ function classifyObservation(rule, uri, parameter, evidence, otherInfo, origin, 
         })) return "Authenticated Cockpit journal records of firewalld's unassigned-source diagnostic";
         return null;
     }
-    if (rule !== 110005 || path !== "/console/cockpit/socket" || !/^\d+$/.test(evidence)) return null;
+    if (rule !== 110005 || path !== "/cockpit/cockpit/socket" || !/^\d+$/.test(evidence)) return null;
     const frame = otherInfo.match(/^\[WebSocket Message\] [0-9]+:[0-9]+![0-9]+\n(\[[\s\S]*\])$/);
     if (!frame) return null;
     let payload;

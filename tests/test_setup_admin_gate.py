@@ -48,7 +48,7 @@ class SetupAdministratorGateTests(unittest.TestCase):
         bootstrap = bootstrap.split("cat <<'EOCF'\n", 1)[1].rsplit("\nEOCF", 1)[0]
         substitutions = {
             "${caddyGlobalOptions}": "{\n admin off\n auto_https off\n}",
-            "https://${lanHost}": f"http://127.0.0.1:{self.port}",
+            "https://${siteHost}": f"http://127.0.0.1:{self.port}",
             "${caddySiteHeaders}": "",
             "${caddyForwardAuth}": forward_auth,
             "${cfg.identity.authentikPath}": "/identity/",
@@ -148,7 +148,7 @@ class SetupAdministratorGateTests(unittest.TestCase):
             ("application.cockpit.admin-extra", 403),
         ):
             with self.subTest(groups=groups):
-                self.assertEqual(self.request("/console/", groups=groups), expected)
+                self.assertEqual(self.request("/cockpit/", groups=groups), expected)
 
     def test_job_polling_and_reboot_still_reach_the_capability_verifier(self) -> None:
         for path, method in (("/setup/api/first-start/job", "GET"), ("/setup/api/reboot", "POST")):

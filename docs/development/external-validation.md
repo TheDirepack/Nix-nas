@@ -30,7 +30,7 @@ Use a disposable Authentik account and personal volume. `NAS_COPY_NATIVE_SHARE_U
 ```bash
 NAS_COPY_USER=validation \
 NAS_COPY_PASSWORD_FILE=/run/keys/validation-password \
-NAS_COPY_BASE_URL=https://nas.local/dav/users/validation/ \
+NAS_COPY_BASE_URL=https://nas.local/shares/dav/users/validation/ \
 NAS_COPY_EXPECTED_PATH=/tank/shares/users/validation \
 NAS_COPY_NATIVE_SHARE_URL=https://nas.local/share/TEMPORARY_TOKEN \
 ./scripts/live-validation.sh copyparty

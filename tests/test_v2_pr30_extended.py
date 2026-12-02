@@ -77,7 +77,7 @@ class V2SeedGenerationTests(unittest.TestCase):
                         },
                         "dav": {
                             "target": {"type": "http", "port": 8000},
-                            "exposure": {"type": "path", "paths": ["/dav"]},
+                            "exposure": {"type": "path", "paths": ["/shares/dav"]},
                             "auth": {"mode": "identity", "capability": "files"},
                         },
                     },
@@ -136,8 +136,8 @@ class V2SeedGenerationTests(unittest.TestCase):
                     "authorization": {"capabilities": [{"id": "admin", "title": "Admin"}]},
                     "routes": {
                         "console": {
-                            "target": {"type": "http", "port": 9090},
-                            "exposure": {"type": "path", "paths": ["/console"]},
+                            "target": {"type": "unix-http", "socket": "/run/nas-cockpit-sso/ws.sock"},
+                            "exposure": {"type": "path", "paths": ["/cockpit"]},
                             "auth": {"mode": "identity", "capability": "admin"},
                         }
                     },
@@ -154,7 +154,7 @@ class V2SeedGenerationTests(unittest.TestCase):
             "/metrics",
             "/metrics/api",
             "/metrics/admin",
-            "/console",
+            "/cockpit",
         ):
             self.assertIn(p, rendered)
         self.assertLess(rendered.index("/shares/admin"), rendered.index('"/shares"'))

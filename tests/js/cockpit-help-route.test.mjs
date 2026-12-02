@@ -52,9 +52,9 @@ for (const cached of [false, true]) {
     const frame = compute_frame_url({connection_string: "localhost", manifests}, help.path);
     const url = new URL(
       frame,
-      "https://nas-test.local:8443/console/cockpit/@localhost/shell/index.html",
+      "https://nas-test.local:8443/cockpit/cockpit/@localhost/shell/index.html",
     );
-    const prefix = "/console/cockpit/@localhost/nas/docs/";
+    const prefix = "/cockpit/cockpit/@localhost/nas/docs/";
     assert.ok(
       url.pathname.startsWith(prefix),
       `Help resolved outside the packaged manual: ${url.pathname}`,

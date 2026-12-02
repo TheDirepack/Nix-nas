@@ -54,9 +54,9 @@ class CockpitApiDriftTests(unittest.TestCase):
 
     def test_static_and_status_helpers_use_v2_commands(self) -> None:
         links = api.static_links()
-        self.assertEqual(links["scheduler"], "/console/system/services#/timers")
+        self.assertEqual(links["scheduler"], "/cockpit/system/services#/timers")
         self.assertEqual(links["accountSettings"], "/settings/")
-        self.assertEqual(links["docs"], "/console/cockpit/@localhost/nas/docs/index.html")
+        self.assertEqual(links["docs"], "/cockpit/cockpit/@localhost/nas/docs/index.html")
         self.assertNotIn("files", links)
         with mock.patch.object(api, "_json_command", return_value={"ok": True}) as command:
             self.assertEqual(api.update_status(), {"ok": True})

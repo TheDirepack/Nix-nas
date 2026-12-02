@@ -22,7 +22,7 @@ let
   ownedServices = [ "ssh" "http" "https" "mdns" ];
   # The NAS-owned zone exposes exactly the management plane: SSH plus the Caddy
   # HTTPS front door (Caddy is the only host on the default HTTPS port).
-  # Cockpit is reachable only through Caddy at /console on loopback and never
+  # Cockpit is reachable only through Caddy at /cockpit on loopback and never
   # opens a LAN firewall port.
   ownedPorts = [
     { port = "443"; protocol = "udp"; }

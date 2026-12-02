@@ -574,7 +574,7 @@ class CleanupOnFailureTests(unittest.TestCase):
             {
                 "NAS_COPY_USER": "validation",
                 "NAS_COPY_PASSWORD_FILE": str(password_file),
-                "NAS_COPY_BASE_URL": "http://127.0.0.1:1/dav/validation/",
+                "NAS_COPY_BASE_URL": "http://127.0.0.1:1/shares/dav/validation/",
                 "TMPDIR": str(temporary),
                 "NAS_LIVE_CONFIRM": "COPY_DRILL",
             },

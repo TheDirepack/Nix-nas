@@ -170,7 +170,7 @@ AUTHENTIK_TRANSIENT_HTTP_STATUSES = (502, 503, 504)
 def expected_cockpit_shell_entry(entry: dict[str, Any]) -> bool:
     message = str(entry.get("message", ""))
     return ("/favicon.ico" in message and "404" in message) or (
-        "/console/cockpit/login" in message and "401" in message
+        "/cockpit/cockpit/login" in message and "401" in message
     )
 
 
@@ -449,14 +449,14 @@ def assign_application_capabilities(
 
 def cockpit_destination_loaded(driver: webdriver.Chrome, origin: str) -> bool:
     return (
-        driver.current_url.startswith(origin.rstrip("/") + "/console/")
+        driver.current_url.startswith(origin.rstrip("/") + "/cockpit/")
         and not login_form_visible(driver)
         and not any(marker in driver.page_source for marker in COCKPIT_TRANSIENT_HTTP_ERRORS)
     )
 
 
 def cockpit_login(driver: webdriver.Chrome, origin: str, username: str, password: str) -> None:
-    cockpit_root = origin.rstrip("/") + "/console/"
+    cockpit_root = origin.rstrip("/") + "/cockpit/"
     wait = WebDriverWait(driver, 60)
     for session_attempt in range(COCKPIT_SESSION_ATTEMPTS):
         login(driver, origin, username, password)
@@ -488,7 +488,7 @@ def callback_return_matches(expected_path: str, returned_path: str) -> bool:
     # Cockpit redirects an authenticated console visit to its default page
     # inside the console subtree; the gate still returned the user to the
     # requested application.
-    if canonical_path == "/console/" and returned_path.startswith("/console/"):
+    if canonical_path == "/cockpit/" and returned_path.startswith("/cockpit/"):
         return True
     return False
 
@@ -510,10 +510,10 @@ def verify_launcher_opens_console(origin: str, username: str, password: str) -> 
     try:
         browser_step(driver, f"Launcher login ({username})", lambda: login(driver, origin, username, password))
         wait = WebDriverWait(driver, 60)
-        launcher_link = wait.until(lambda current: first(current, ['a[href="/console/"]', 'a[href$="/console/"]']))
+        launcher_link = wait.until(lambda current: first(current, ['a[href="/cockpit/"]', 'a[href$="/cockpit/"]']))
         browser_step(driver, "Launcher opens Cockpit", launcher_link.click)
         wait.until(
-            lambda current: callback_return_matches("/console/", urllib.parse.urlsplit(current.current_url).path)
+            lambda current: callback_return_matches("/cockpit/", urllib.parse.urlsplit(current.current_url).path)
         )
     finally:
         close_browser(driver)
@@ -599,7 +599,7 @@ def verify_cockpit_react_interactions(origin: str, username: str, password: str)
         browser_step(driver, f"Cockpit login ({username})", lambda: cockpit_login(driver, origin, username, password))
 
         def verify_page() -> None:
-            driver.get(origin.rstrip("/") + "/console/cockpit/@localhost/nas/index.html")
+            driver.get(origin.rstrip("/") + "/cockpit/cockpit/@localhost/nas/index.html")
             wait = WebDriverWait(driver, 90)
             wait_for_page_text(driver, wait, "NAS Overview", "Cockpit NAS page")
             wait_for_page_text(driver, wait, "Protected services:", "Cockpit NAS page")
@@ -654,7 +654,7 @@ def protected_restart_outcome(text: str) -> str | None:
 
 
 def open_cockpit_nas_page(driver: webdriver.Chrome, origin: str) -> None:
-    driver.get(origin.rstrip("/") + "/console/cockpit/@localhost/nas/index.html")
+    driver.get(origin.rstrip("/") + "/cockpit/cockpit/@localhost/nas/index.html")
     wait = WebDriverWait(driver, 90)
     wait_for_page_text(driver, wait, "NAS Overview", "Cockpit NAS page")
     wait_for_page_text(driver, wait, "Protected services:", "Cockpit NAS page")
@@ -1249,7 +1249,7 @@ def verify_oci_authorization(
 def capability_routes() -> dict[str, str]:
     return {
         "files": "/shares/",
-        "webdav": "/dav/",
+        "webdav": "/shares/dav/",
         "vault": "/vault/",
         "syncthing": "/settings/syncthing",
     }
@@ -1297,7 +1297,7 @@ def main() -> int:
         if args.bootstrap_password_file is None:
             parser.error("--bootstrap-only requires --bootstrap-password-file")
         password = read_secret(args.bootstrap_password_file)
-        verify_callback_return_paths(args.origin, "akadmin", password, ["/setup", "/console/"])
+        verify_callback_return_paths(args.origin, "akadmin", password, ["/setup", "/cockpit/"])
         verify_launcher_opens_console(args.origin, "akadmin", password)
         run_account(
             args.origin,
@@ -1306,7 +1306,7 @@ def main() -> int:
             [
                 RouteExpectation("/", True, "/identity/if/user/"),
                 RouteExpectation("/setup", True),
-                RouteExpectation("/console/", True),
+                RouteExpectation("/cockpit/", True),
             ],
             False,
         )
@@ -1383,7 +1383,7 @@ def main() -> int:
         RouteExpectation("/syncthing/", True),
         RouteExpectation("/alerts/", True),
         RouteExpectation("/victoriametrics/", True),
-        RouteExpectation("/console/", True),
+        RouteExpectation("/cockpit/", True),
         RouteExpectation("/shares/admin/", True),
         RouteExpectation("/vault/admin/", True),
     ]
@@ -1400,7 +1400,7 @@ def main() -> int:
         RouteExpectation("/syncthing/", False),
         RouteExpectation("/alerts/", False),
         RouteExpectation("/victoriametrics/", False),
-        RouteExpectation("/console/", False),
+        RouteExpectation("/cockpit/", False),
         RouteExpectation("/shares/admin/", False),
         RouteExpectation("/vault/admin/", False),
     ]
@@ -1419,7 +1419,7 @@ def main() -> int:
         [RouteExpectation(path, False) for path in routes.values()]
         + [
             RouteExpectation("/syncthing/", False),
-            RouteExpectation("/console/", False),
+            RouteExpectation("/cockpit/", False),
             RouteExpectation("/shares/admin/", False),
             RouteExpectation("/vault/admin/", False),
         ],
@@ -1427,7 +1427,7 @@ def main() -> int:
     )
     denied_expectations = [RouteExpectation(path, False) for path in routes.values()] + [
         RouteExpectation("/syncthing/", False),
-        RouteExpectation("/console/", False),
+        RouteExpectation("/cockpit/", False),
         RouteExpectation("/shares/admin/", False),
         RouteExpectation("/vault/admin/", False),
     ]
@@ -1453,7 +1453,7 @@ def main() -> int:
         RouteExpectation(routes["files"], True),
         RouteExpectation(routes["syncthing"], True, "/identity/if/flow/nas-user-settings/"),
         RouteExpectation("/syncthing/", False),
-        RouteExpectation("/console/", False),
+        RouteExpectation("/cockpit/", False),
         RouteExpectation("/shares/admin/", False),
         RouteExpectation("/vault/admin/", False),
     ] + [RouteExpectation(path, False) for name, path in routes.items() if name not in {"files", "syncthing"}]
@@ -1469,7 +1469,7 @@ def main() -> int:
         + [RouteExpectation(path, False) for name, path in routes.items() if name not in {"files", "syncthing"}]
         + [
             RouteExpectation("/syncthing/", False),
-            RouteExpectation("/console/", False),
+            RouteExpectation("/cockpit/", False),
             RouteExpectation("/shares/admin/", False),
             RouteExpectation("/vault/admin/", False),
         ],

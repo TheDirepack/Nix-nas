@@ -94,8 +94,8 @@ test("administrator username starts blank and obsolete setup authorities stay re
 
 test("setup keeps only actionable administrator, storage, and confirmation steps", async () => {
   const storage = await wizard("src/steps/StorageStep.jsx");
-  assert.match(storage, /\/console\/storage/);
-  assert.match(storage, /\/console\/system\/terminal/);
+  assert.match(storage, /\/cockpit\/storage/);
+  assert.match(storage, /\/cockpit\/system\/terminal/);
   assert.match(storage, /Refresh plan/);
   assert.doesNotMatch(
     await wizard("src/index.jsx"),

@@ -7,7 +7,7 @@ let
     caddyForwardAuth
     cfg
     firstRunWizardStatic
-    lanHost
+    siteHost
     secretRoot
   ;
   authentikPathNoSlash = lib.removeSuffix "/" cfg.identity.authentikPath;
@@ -57,7 +57,7 @@ let
   # static notice points to the recovery console.
   lockedCaddyfile = pkgs.writeText "locked-caddyfile" ''
 ${caddyGlobalOptions}
-https://${lanHost} {
+https://${siteHost} {
 ${caddySiteHeaders}
   header Cache-Control "no-store"
 
@@ -123,7 +123,7 @@ ${caddySiteHeaders}
   bootstrapCaddyfileGen = pkgs.writeShellScript "bootstrap-caddyfile-gen" ''
     cat <<'EOCF'
 ${caddyGlobalOptions}
-https://${lanHost} {
+https://${siteHost} {
 ${caddySiteHeaders}
 
   handle / {
@@ -192,7 +192,8 @@ ${caddySiteHeaders}
       header_up X-Forwarded-Proto https
     }
   }
-  handle /console* {
+  @cockpit path /cockpit /cockpit/*
+  handle @cockpit {
     route {
       ${caddyForwardAuth}
       # Match V2's case-sensitive grants; similarly named Authentik groups
@@ -201,7 +202,7 @@ ${caddySiteHeaders}
       respond @missingCockpitAdmin 403
       reverse_proxy unix//run/nas-cockpit-sso/ws.sock {
         header_up X-Forwarded-Proto https
-        header_up X-Forwarded-Prefix /console
+        header_up X-Forwarded-Prefix /cockpit
       }
     }
   }

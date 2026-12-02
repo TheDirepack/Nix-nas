@@ -752,7 +752,7 @@ def ensure_cockpit_launcher(token: str) -> dict[str, Any]:
         token,
         provider_name="NAS Cockpit",
         application_slug="nas-cockpit",
-        external_host=f"https://{PUBLIC_HOST}/console/",
+        external_host=f"https://{PUBLIC_HOST}/cockpit/",
         internal_host="http://127.0.0.1:9092",
     )
 

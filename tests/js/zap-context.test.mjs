@@ -9,7 +9,7 @@ vm.runInContext(
 );
 const classify = context.classifyObservation;
 const origin = "https://nas-test.local:8443";
-const socket = origin + "/console/cockpit/socket";
+const socket = origin + "/cockpit/cockpit/socket";
 const sample = "[WebSocket Message] 5:10!9\n[[[625.0605398075708, 1722.4112318978587]]]";
 test("fractional metrics are observations; genuine card numbers and unrelated alerts stay fatal", () => {
   assert.ok(classify(110005, socket, "", "4112318978587", sample, origin));
@@ -24,14 +24,14 @@ test("fractional metrics are observations; genuine card numbers and unrelated al
     ],
     [110005, socket, "4112318978587", sample + " secret"],
     [110005, origin + "/public/socket", "4112318978587", sample],
-    [110005, "https://other.test/console/cockpit/socket", "4112318978587", sample],
+    [110005, "https://other.test/cockpit/cockpit/socket", "4112318978587", sample],
     [90027, socket, "4112318978587", sample],
     [110006, socket, "10.89.0.0", "[WebSocket Message] 4:4!3 truncated journal"],
   ])
     assert.equal(classify(rule, url, "", evidence, frame, origin), null);
 });
 test("only exact upstream static examples and cryptographic constants are classified", () => {
-  const js = origin + "/console/cockpit/@localhost/";
+  const js = origin + "/cockpit/cockpit/@localhost/";
   assert.ok(classify(2, js + "network/networkmanager.js", "", "10.0.0.1", "", origin));
   assert.equal(classify(2, js + "network/networkmanager.js", "", "10.0.2.15", "", origin), null);
   assert.ok(classify(10096, js + "podman/index.js", "", "1732584193", "", origin));
@@ -54,7 +54,7 @@ test("CSRF cookie exception cannot classify session-cookie failures", () => {
 test("plaintext-on-TLS blind-spot proxy reports are classified but real proxy reports are not", () => {
   const report =
     "Using the TRACE, OPTIONS, and TRACK methods, the following proxy servers have been identified between ZAP and the application/web server:\n- Unknown\nThe following web/application server has been identified:\n- Unknown\n";
-  const url = origin + "/console/";
+  const url = origin + "/cockpit/";
   assert.ok(classify(40025, url, "", "", report, origin));
   assert.equal(classify(40025, url, "", "", report, "http://nas-test.local:8443"), null);
   assert.equal(classify(40025, url, "", "proxy", report, origin), null);
@@ -70,7 +70,7 @@ test("plaintext-on-TLS blind-spot proxy reports are classified but real proxy re
     null,
   );
   assert.equal(classify(40025, url, "", "", report + "\nTRACE is enabled", origin), null);
-  assert.equal(classify(40025, "https://other.test/console/", "", "", report, origin), null);
+  assert.equal(classify(40025, "https://other.test/cockpit/", "", "", report, origin), null);
 });
 
 test("admin network observations require authentication and structured NetworkManager properties", () => {

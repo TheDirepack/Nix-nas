@@ -56,7 +56,7 @@ class ContractTests(unittest.TestCase):
         observability = text("modules/nas/config/observability.nix")
         storage = text("modules/nas/config/storage-monitoring.nix")
         self.assertIn("services.ntfy-sh", observability)
-        self.assertIn('base-url = "https://${lanHost}";', observability)
+        self.assertIn("base-url = siteOrigin;", observability)
         self.assertIn('web-root = "/notifications";', observability)
         self.assertIn("services.telegraf", observability)
         self.assertIn('path_smartctl = "${smartctlReadOnly}";', observability)
@@ -188,7 +188,7 @@ class ContractTests(unittest.TestCase):
         self.assertIn("systemd.sockets.cockpit.enable = false;", system)
         self.assertNotIn("directCockpitRecovery", firewall)
         self.assertIn("nas-management-network-guard.service", caddy)
-        console = caddy.split("handle /console* {", 1)[1].split("reverse_proxy", 1)[0]
+        console = caddy.split("handle @cockpit {", 1)[1].split("reverse_proxy", 1)[0]
         self.assertIn("${caddyForwardAuth}", console)
         self.assertIn("@missingCockpitAdmin", caddy)
         self.assertIn("respond @missingCockpitAdmin 403", caddy)

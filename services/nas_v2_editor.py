@@ -35,6 +35,7 @@ from nas_v2_spec import (
     normalize,
     parse_yaml_text,
     retire_backup_remote,
+    retire_legacy_route_paths,
 )
 
 _MANAGED_PREAMBLE = (
@@ -425,6 +426,7 @@ def read_document(
         # The form then saves without the inert block; a non-default block
         # stays visible so saving reports the migration instead of hiding it.
         document = retire_backup_remote(document)
+    document = retire_legacy_route_paths(document)
     return {
         "ok": True,
         "authority": str(desired_path),

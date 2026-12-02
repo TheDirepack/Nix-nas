@@ -56,7 +56,7 @@
       publicHost = lib.mkOption {
         type = lib.types.strMatching "^[A-Za-z0-9.-]+(:[0-9]+)?$";
         default = "${config.networking.hostName}.local";
-        description = "Browser-facing NAS hostname, optionally with its HTTPS port. This is used for Authentik application redirect URLs.";
+        description = "The single browser-facing NAS hostname, optionally with the HTTPS port of an external forward to it. Caddy serves only this host, every built-in interface is a path under it (Cockpit at /cockpit, files at /shares), and Authentik, Cockpit and application redirect URLs use it. Additional hostnames exist only as explicit Managed Services V2 hostname routes.";
       };
       authentikPath = lib.mkOption {
         type = lib.types.strMatching "^/[A-Za-z0-9._/-]*/$";

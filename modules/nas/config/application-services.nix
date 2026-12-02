@@ -27,7 +27,7 @@ let
     cfg
     copypartyDataDir
     copypartyUserConfigDir
-    lanHost
+    siteOrigin
     nasCockpitApi
     nasKeepass
     nasPythonApplication
@@ -199,16 +199,13 @@ in
       ]
       ++ lib.optional cfg.virtualization.enable pkgs.cockpit-machines
       ++ lib.optional (cfg.scheduler.backend == "cockpit-scheduler" && cfg.scheduler.package != null) cfg.scheduler.package;
-      allowed-origins = [
-        "https://${lanHost}"
-        "https://${cfg.identity.publicHost}"
-        "https://${lanHost}:${toString cockpitPort}"
-      ];
+      # Caddy's /cockpit route on the appliance site is the only way in.
+      allowed-origins = [ siteOrigin ];
       settings.WebService = {
         AllowUnencrypted = false;
         ProtocolHeader = "X-Forwarded-Proto";
         ForwardedForHeader = "X-Forwarded-For";
-        UrlRoot = "/console";
+        UrlRoot = "/cockpit";
         LoginTo = false;
         AllowMultiHost = false;
       };
@@ -541,7 +538,7 @@ in
       backupDir = vaultwardenBackupDir;
       environmentFile = [ "${vaultwardenSecretDir}/environment" ];
       config = {
-        DOMAIN = "https://${lanHost}/vault";
+        DOMAIN = "${siteOrigin}/vault";
         ROCKET_ADDRESS = "127.0.0.1";
         ROCKET_PORT = vaultwardenPort;
         ENABLE_WEBSOCKET = true;

@@ -83,7 +83,7 @@ class Alpha20CockpitContracts(unittest.TestCase):
         # cockpit admin capability (or legacy nas_admin) check before any
         # request reaches Cockpit, and the only upstream is the permissioned
         # Cockpit Unix socket.
-        console = bootstrap.split("handle /console* {", 1)[1].split("\n  }", 1)[0]
+        console = bootstrap.split("handle @cockpit {", 1)[1].split("\n  }", 1)[0]
         self.assertIn("${caddyForwardAuth}", console)
         self.assertIn("missingCockpitAdmin", console)
         self.assertIn("respond @missingCockpitAdmin 403", console)
@@ -119,6 +119,33 @@ class Alpha20CockpitContracts(unittest.TestCase):
         self.assertIn('unit = "nas-cockpit-sso.service";', cockpit)
         self.assertIn('mode = "identity";', cockpit)
         self.assertIn('capability = "admin";', cockpit)
+
+    def test_one_hostname_serves_every_interface_and_cockpit_only_at_its_path(self) -> None:
+        base = text("modules/nas/internal/base.nix")
+        application = text("modules/nas/config/application-services.nix")
+        bootstrap = text("modules/nas/config/caddy-bootstrap.nix")
+        proxy = text("modules/nas/config/reverse-proxy.nix")
+        managed = text("modules/nas/config/managed-services.nix")
+        seed = text("modules/nas/config/managed-services-seed-v2.nix")
+
+        self.assertIn('siteHost = builtins.head (lib.splitString ":" cfg.identity.publicHost);', base)
+        self.assertIn('siteOrigin = "https://${cfg.identity.publicHost}";', base)
+        for source in (base, application, bootstrap, proxy, managed):
+            self.assertNotIn("lanHost", source)
+            self.assertNotIn("hostName}.local", source)
+        self.assertEqual(bootstrap.count("https://${siteHost} {"), 2)
+        self.assertIn("virtualHosts.${siteHost}.extraConfig", proxy)
+        self.assertIn("services.caddy.virtualHosts.${nasInternal.siteHost}", managed)
+
+        cockpit = application.split("services.cockpit = {", 1)[1].split("\n    };", 1)[0]
+        self.assertIn("allowed-origins = [ siteOrigin ];", cockpit)
+        self.assertIn('UrlRoot = "/cockpit";', cockpit)
+        self.assertIn('paths = [ "/cockpit" ];', seed)
+        self.assertIn('"X-Forwarded-Prefix" = "/cockpit";', seed)
+        self.assertIn("@cockpit path /cockpit /cockpit/*\n  handle @cockpit {", bootstrap)
+        self.assertNotIn("/console", bootstrap + seed + application)
+        self.assertIn('dav = (pathRoute [ "/shares/dav" ]', seed)
+        self.assertIn('proxy.stripPrefix = "/shares/dav";', seed)
 
     def test_cockpit_is_react_patternfly_and_has_no_legacy_dom_renderer(self) -> None:
         package = text("cockpit/package.json")
@@ -362,12 +389,12 @@ class Alpha20CockpitContracts(unittest.TestCase):
         self.assertIn('page.getByRole("textbox", {name: "Email or Username", exact: true})', vm)
         self.assertIn('page.getByRole("textbox", {name: "Password", exact: true})', vm)
         self.assertIn("node.tabIndex === -1 && node.closest('[aria-hidden=\"true\"]')", vm)
-        self.assertIn('await page.goto("/console/")', vm)
-        self.assertIn('await page.goto("/console/nas")', vm)
+        self.assertIn('await page.goto("/cockpit/")', vm)
+        self.assertIn('await page.goto("/cockpit/nas")', vm)
         self.assertNotIn("nixos-nas", vm)
         login = vm.split("async function login(page) {", 1)[1].split("\n}", 1)[0]
-        self.assertIn('await page.goto("/console/nas")', login)
-        self.assertNotIn('await page.goto("/console/")', login)
+        self.assertIn('await page.goto("/cockpit/nas")', login)
+        self.assertNotIn('await page.goto("/cockpit/")', login)
         self.assertIn("unexpected interactive element overlaps", vm)
 
 

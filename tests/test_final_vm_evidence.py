@@ -150,7 +150,7 @@ exit "${FIXTURE_WORKLOAD_EXIT:-0}"
         for flag in ("--fail", "--insecure", "--resolve"):
             self.assertIn(flag, arguments)
         self.assertIn("nas-test.local:8443:127.0.0.1", arguments)
-        self.assertIn("https://nas-test.local:8443/console/", arguments)
+        self.assertIn("https://nas-test.local:8443/cockpit/", arguments)
 
     def test_console_readiness_charges_requests_and_sleeps_to_the_original_180_seconds(self) -> None:
         result = self.run_console_gate("curl() { SECONDS=$((SECONDS + 2)); return 28; }")

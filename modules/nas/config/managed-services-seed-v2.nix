@@ -72,8 +72,8 @@ let
       };
       routes = {
         admin = (pathRoute [ "/shares/admin" ] copypartyTarget (identity "admin")) // { portal.visible = false; };
-        dav = (pathRoute [ "/dav" ] copypartyTarget (identity "webdav")) // {
-          proxy.stripPrefix = "/dav";
+        dav = (pathRoute [ "/shares/dav" ] copypartyTarget (identity "webdav")) // {
+          proxy.stripPrefix = "/shares/dav";
           portal.visible = false;
         };
         files = (pathRoute [ "/shares" ] copypartyTarget (identity "files")) // {
@@ -423,7 +423,7 @@ let
       routes.console = {
         exposure = {
           type = "path";
-          paths = [ "/console" ];
+          paths = [ "/cockpit" ];
         };
         target = {
           type = "unix-http";
@@ -435,7 +435,7 @@ let
         };
         proxy.requestHeaders = {
           "X-Forwarded-Proto" = "https";
-          "X-Forwarded-Prefix" = "/console";
+          "X-Forwarded-Prefix" = "/cockpit";
         };
         portal = {
           visible = true;

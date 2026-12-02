@@ -242,7 +242,7 @@ class LockedNoticeContentTests(unittest.TestCase):
             sorted(set(re.findall(r"reverse_proxy (\$\{[^}]+\}|\S+)", locked.replace("127.0.0.1:", "")))),
             ["${toString authentikOutpostPort}", "${toString authentikPort}", "unix//run/nas-unlock/unlock.sock"],
         )
-        for absent in ("/console", "/setup", "nas-setup-api", "nas-cockpit-sso", "caddy_config", "/shares"):
+        for absent in ("/cockpit", "/setup", "nas-setup-api", "nas-cockpit-sso", "caddy_config", "/shares"):
             self.assertNotIn(absent, locked)
         self.assertIn("redir * /unlock/ 303", locked)
         self.assertIn('Cache-Control "no-store"', locked)

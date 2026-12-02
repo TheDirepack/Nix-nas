@@ -52,8 +52,8 @@ services:
     authorization: {capabilities: [{id: admin, title: Admin}]}
     routes:
       console:
-        target: {type: http, host: 127.0.0.1, port: 9092}
-        exposure: {type: path, paths: ["/console"]}
+        target: {type: unix-http, socket: /run/nas-cockpit-sso/ws.sock}
+        exposure: {type: path, paths: ["/cockpit"]}
         auth: {mode: identity, capability: admin}
 storageResources:
   authentik-database:

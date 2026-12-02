@@ -8,7 +8,6 @@ let
     copypartyMountRoot
     copypartyUserConfigDir
     nasAuthentikBlueprints
-    lanHost
     nasAlert
     nasCockpitApi
     nasDoctor

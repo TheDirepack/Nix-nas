@@ -137,7 +137,7 @@ if name == "curl":
                 result, calls = self.run_fixture(codes=(code,))
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertIn("VM ready", result.stdout)
-                self.assertIn("https://nas-test.local:8844/console/", result.stdout)
+                self.assertIn("https://nas-test.local:8844/cockpit/", result.stdout)
                 self.assertEqual(len(calls["curl"]), 1)
                 self.assertIn("nas-test.local:8844:127.0.0.1", calls["curl"][0])
                 self.assertEqual(calls["sleep"], [])

@@ -20,7 +20,7 @@ main (int argc, char **argv)
   g_autoptr(GOutputStream) output = g_memory_output_stream_new_resizable ();
   g_autoptr(GIOStream) io = g_simple_io_stream_new (input, output);
   g_autoptr(CockpitWebResponse) response = cockpit_web_response_new (
-    io, "/console/missing.html", "/missing.html", NULL, argv[1], "https");
+    io, "/cockpit/missing.html", "/missing.html", NULL, argv[1], "https");
   g_autoptr(GHashTable) headers = NULL;
   g_autoptr(GBytes) body = NULL;
   gboolean done = FALSE;

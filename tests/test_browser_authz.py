@@ -376,10 +376,10 @@ class BrowserAuthzInputTests(unittest.TestCase):
             (origin, username, secret, settings), ("https://nas-test.local:8443", "akadmin", "bootstrap-secret", False)
         )
         self.assertEqual(
-            [(item.path, item.allowed) for item in expectations], [("/", True), ("/setup", True), ("/console/", True)]
+            [(item.path, item.allowed) for item in expectations], [("/", True), ("/setup", True), ("/cockpit/", True)]
         )
         callback_paths.assert_called_once_with(
-            "https://nas-test.local:8443", "akadmin", "bootstrap-secret", ["/setup", "/console/"]
+            "https://nas-test.local:8443", "akadmin", "bootstrap-secret", ["/setup", "/cockpit/"]
         )
         launcher_console.assert_called_once_with("https://nas-test.local:8443", "akadmin", "bootstrap-secret")
 
@@ -519,17 +519,17 @@ class BrowserAuthzInputTests(unittest.TestCase):
 
     def test_callback_return_accepts_caddys_canonical_trailing_slash(self) -> None:
         self.assertTrue(self.authz.callback_return_matches("/setup", "/setup/"))
-        self.assertTrue(self.authz.callback_return_matches("/console/", "/console/"))
-        self.assertFalse(self.authz.callback_return_matches("/setup", "/console/"))
+        self.assertTrue(self.authz.callback_return_matches("/cockpit/", "/cockpit/"))
+        self.assertFalse(self.authz.callback_return_matches("/setup", "/cockpit/"))
 
     def test_callback_return_accepts_cockpits_default_console_landing(self) -> None:
-        self.assertTrue(self.authz.callback_return_matches("/console/", "/console/system"))
-        self.assertFalse(self.authz.callback_return_matches("/setup", "/console/system"))
-        self.assertFalse(self.authz.callback_return_matches("/console/", "/identity/if/user/"))
+        self.assertTrue(self.authz.callback_return_matches("/cockpit/", "/cockpit/system"))
+        self.assertFalse(self.authz.callback_return_matches("/setup", "/cockpit/system"))
+        self.assertFalse(self.authz.callback_return_matches("/cockpit/", "/identity/if/user/"))
 
     def test_launcher_accepts_cockpits_default_console_landing(self) -> None:
         driver = mock.Mock()
-        driver.current_url = "https://nas-test.local/console/system"
+        driver.current_url = "https://nas-test.local/cockpit/system"
         launcher_link = driver.find_element.return_value
         launcher_link.is_displayed.return_value = True
         driver.find_elements.return_value = []
@@ -554,7 +554,7 @@ class BrowserAuthzInputTests(unittest.TestCase):
 
     def test_cockpit_login_retries_transient_denial_with_top_level_navigation(self) -> None:
         driver = mock.Mock()
-        driver.current_url = "https://nas-test.local/console/"
+        driver.current_url = "https://nas-test.local/cockpit/"
         driver.find_elements.return_value = []
         pages = iter(["Access was denied HTTP ERROR 403 Reload", "Cockpit"])
 
@@ -577,14 +577,14 @@ class BrowserAuthzInputTests(unittest.TestCase):
 
     def test_cockpit_destination_rejects_chrome_http_error_page(self) -> None:
         driver = mock.Mock()
-        driver.current_url = "https://nas-test.local/console/"
+        driver.current_url = "https://nas-test.local/cockpit/"
         driver.page_source = "Access was denied HTTP ERROR 403 Reload"
         driver.find_elements.return_value = []
         self.assertFalse(self.authz.cockpit_destination_loaded(driver, "https://nas-test.local"))
 
     def test_cockpit_login_restarts_one_persistently_denied_session(self) -> None:
         driver = mock.Mock()
-        driver.current_url = "https://nas-test.local/console/"
+        driver.current_url = "https://nas-test.local/cockpit/"
         driver.find_elements.return_value = []
         pages = iter(["HTTP ERROR 403", "HTTP ERROR 403", "Cockpit"])
         driver.get.side_effect = lambda _url: setattr(driver, "page_source", next(pages))
@@ -605,7 +605,7 @@ class BrowserAuthzInputTests(unittest.TestCase):
 
     def test_cockpit_login_fails_closed_after_persistent_denial(self) -> None:
         driver = mock.Mock()
-        driver.current_url = "https://nas-test.local/console/"
+        driver.current_url = "https://nas-test.local/cockpit/"
         driver.page_source = "Access was denied HTTP ERROR 403 Reload"
         driver.find_elements.return_value = []
         wait = mock.Mock()
@@ -626,7 +626,7 @@ class BrowserAuthzInputTests(unittest.TestCase):
 
     def test_cockpit_login_does_not_restart_session_for_502(self) -> None:
         driver = mock.Mock()
-        driver.current_url = "https://nas-test.local/console/"
+        driver.current_url = "https://nas-test.local/cockpit/"
         driver.page_source = "HTTP ERROR 502"
         driver.find_elements.return_value = []
         wait = mock.Mock()
@@ -814,8 +814,8 @@ class BrowserAuthzInputTests(unittest.TestCase):
 
     def test_browser_diagnostics_redact_url_query_and_fragment(self) -> None:
         self.assertEqual(
-            self.authz.safe_browser_url("https://nas.example/console/?token=secret#auth-code"),
-            "https://nas.example/console/",
+            self.authz.safe_browser_url("https://nas.example/cockpit/?token=secret#auth-code"),
+            "https://nas.example/cockpit/",
         )
 
     def test_login_discards_pre_authentication_browser_diagnostics(self) -> None:
@@ -1031,7 +1031,7 @@ class BrowserAuthzInputTests(unittest.TestCase):
             return_value={"status": 200, "url": "https://nas-test.local/identity/if/flow/login/"},
         ):
             with self.assertRaisesRegex(RuntimeError, "expectedAllowed"):
-                self.authz.verify_routes(object(), [self.authz.RouteExpectation("/console/", False)])
+                self.authz.verify_routes(object(), [self.authz.RouteExpectation("/cockpit/", False)])
 
     def test_personal_file_operations_write_read_and_delete_inside_own_volume(self) -> None:
         responses = [
@@ -1374,7 +1374,7 @@ class BrowserAuthzInputTests(unittest.TestCase):
             self.authz.capability_routes(),
             {
                 "files": "/shares/",
-                "webdav": "/dav/",
+                "webdav": "/shares/dav/",
                 "vault": "/vault/",
                 "syncthing": "/settings/syncthing",
             },

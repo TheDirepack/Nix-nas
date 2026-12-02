@@ -160,7 +160,7 @@ class V2ReferenceTests(unittest.TestCase):
         self.assertIn("derived", effective)
 
     def test_cockpit_socket_consistency(self):
-        # Caddy reaches Cockpit through a permissioned Unix socket on /console.
+        # Caddy reaches Cockpit through a permissioned Unix socket on /cockpit.
         # No TCP port may be reserved for it in the remote-admin firewall policy.
         network = (ROOT / "services/nas_v2_network.py").read_text(encoding="utf-8")
         self.assertIn("_remote_admin_ports", network)
@@ -168,10 +168,10 @@ class V2ReferenceTests(unittest.TestCase):
         self.assertNotIn('"9092"', network)
         self.assertNotIn('("9090", "tcp")', network)
         interfaces = (ROOT / "docs/src/reference/interfaces.md").read_text(encoding="utf-8")
-        self.assertIn("`/console/`", interfaces)
+        self.assertIn("`/cockpit/`", interfaces)
         self.assertNotIn("9092", interfaces)
         interfaces = (ROOT / "docs/src/reference/interfaces.md").read_text(encoding="utf-8")
-        self.assertIn("`/console/`", interfaces)
+        self.assertIn("`/cockpit/`", interfaces)
         self.assertNotIn("9092", interfaces)
 
     def test_group_headers_have_one_parser(self):

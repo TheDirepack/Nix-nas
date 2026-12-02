@@ -107,7 +107,7 @@ class Ws12VmEndpointContractTests(unittest.TestCase):
         self.assertIn("HTTPS_PORT->443", ports["forwards"])
         self.assertIn("2222", guide)
         self.assertIn("8443", guide)
-        self.assertIn("/console", guide)
+        self.assertIn("/cockpit", guide)
         # Stale endpoints and locked-boot promises must be gone.
         self.assertNotIn("8088", guide)
         self.assertNotIn("9094", guide)

@@ -95,7 +95,7 @@ in
     services.caddy.extraConfig = lib.mkAfter ''
       import ${caddyManagedPath}
     '';
-    services.caddy.virtualHosts.${nasInternal.lanHost}.extraConfig = lib.mkBefore ''
+    services.caddy.virtualHosts.${nasInternal.siteHost}.extraConfig = lib.mkBefore ''
       import nas_v2_managed_paths
     '';
 
@@ -170,7 +170,7 @@ in
         NAS_V2_CADDY_BIN = "${pkgs.caddy}/bin/caddy";
         NAS_V2_AUTHENTIK_UPSTREAM = "127.0.0.1:${toString authentikOutpostPort}";
         NAS_V2_AUTHENTIK_PATH = cfg.identity.authentikPath;
-        NAS_V2_LAN_HOST = nasInternal.lanHost;
+        NAS_V2_LAN_HOST = nasInternal.siteHost;
         NAS_V2_NVIDIA_CTK_BIN = "${pkgs.nvidia-container-toolkit}/bin/nvidia-ctk";
         NAS_V2_SYSTEMD_ANALYZE_BIN = "${pkgs.systemd}/bin/systemd-analyze";
         NAS_V2_SYSTEMCTL_BIN = "${pkgs.systemd}/bin/systemctl";
