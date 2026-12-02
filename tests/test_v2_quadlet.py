@@ -59,10 +59,54 @@ class V2QuadletTests(unittest.TestCase):
         self.assertIn('[Container]\nImage="docker.io/library/nginx:stable"', rendered)
         self.assertIn("Pull=missing", rendered)
         self.assertIn('Exec="nginx" "-g" "daemon off;"', rendered)
-        self.assertIn("Network=host", rendered)
+        self.assertIn("Network=nas-v2-net-demo.network", rendered)
+        self.assertNotIn("Network=host", rendered)
         self.assertIn("ReadOnly=true", rendered)
         self.assertIn("NoNewPrivileges=true", rendered)
         self.assertIn("[Service]\nMemoryMax=1048576", rendered)
+
+    def test_container_runtimes_default_to_isolated_network(self):
+        oci = {
+            "name": "Demo",
+            "workload": {"kind": "daemon"},
+            "runtime": {"type": "oci", "image": "docker.io/library/nginx:stable"},
+        }
+        for network in (None, {}, {"outboundDefault": "allow"}):
+            with self.subTest(network=network):
+                service = dict(oci) if network is None else {**oci, "network": network}
+                effective, compiled = self.compile_service(service)
+                self.assertEqual(compiled["network"]["mode"], "isolated")
+                self.assertIn("Network=nas-v2-net-demo.network", self.render(effective, compiled))
+
+        effective, compiled = self.compile_service({**oci, "network": {"mode": "host"}})
+        self.assertEqual(compiled["network"]["mode"], "host")
+        self.assertIn("Network=host", self.render(effective, compiled))
+
+        _, native = self.compile_service(
+            {"name": "Demo", "workload": {"kind": "daemon"}, "runtime": {"type": "exec", "command": ["/bin/true"]}}
+        )
+        self.assertNotIn("network", native)
+
+        effective, compiled = self.compile_service({**oci, "networkProfile": "shared"}, networkProfiles={"shared": {}})
+        self.assertEqual(effective["networkProfiles"]["shared"]["mode"], "isolated")
+        self.assertIn("Network=nas-v2-net-demo.network", self.render(effective, compiled))
+
+        document = {
+            "schemaVersion": 3,
+            "networkProfiles": {"shared": {}},
+            "services": {
+                "demo": {**oci, "networkProfile": "shared"},
+                "native": {
+                    "name": "Native",
+                    "workload": {"kind": "daemon"},
+                    "runtime": {"type": "exec", "command": ["/bin/true"]},
+                    "networkProfile": "shared",
+                },
+            },
+        }
+        with self.assertRaises(v2.ManagedServicesV2Error) as raised:
+            v2.compile_document(document, self.schema)
+        self.assertEqual(raised.exception.code, "ambiguous-network-mode")
 
     def test_oci_storage_and_required_credentials_use_native_container_mounts(self):
         effective, service = self.compile_service(
@@ -179,6 +223,7 @@ class V2QuadletTests(unittest.TestCase):
                 "name": "Demo",
                 "workload": {"kind": "daemon", "activation": "persistent"},
                 "runtime": {"type": "oci", "image": "example.invalid/demo:1", "pull": "never"},
+                "network": {"mode": "host"},
                 "storage": [{"resource": "state", "mountPath": "/srv/my state", "access": "write"}],
                 "credentials": [{"credential": "token", "use": "file", "mountPath": "/run/secrets/token"}],
                 "sandbox": {"tmpfs": [{"path": "/tmp/100% scratch", "sizeBytes": 1024}]},
@@ -362,6 +407,7 @@ class V2QuadletTests(unittest.TestCase):
                 "name": "Demo",
                 "workload": {"kind": "daemon", "activation": "persistent"},
                 "runtime": {"type": "oci", "image": "example.invalid/demo:1", "pull": "never"},
+                "network": {"mode": "host"},
                 "readiness": {"probes": [{"type": "tcp", "port": 8080}]},
             }
         )

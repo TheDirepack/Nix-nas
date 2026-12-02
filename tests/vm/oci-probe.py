@@ -407,7 +407,7 @@ def remove() -> None:
     )
     token = TOKEN.read_text().strip()
     request = urllib.request.Request(
-        f"http://127.0.0.1:9000/identity/api/v3/core/groups/?name=application.{SERVICE}.access&page_size=100",
+        f"http://127.0.0.1:1021/identity/api/v3/core/groups/?name=application.{SERVICE}.access&page_size=100",
         headers={"Authorization": f"Bearer {token}"},
     )
     with urllib.request.urlopen(request, timeout=30) as response:

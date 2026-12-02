@@ -27,6 +27,9 @@ let
   bootstrapUsername = "akadmin";
   bootstrapPassword = "nas-admin-first-boot";
   bootstrapAuthentikDataDir = "${bootstrapRuntimeRoot}/authentik";
+  # Root consumes these boot-side credentials. They must not live in the
+  # authentik-owned data directory, where that user could swap in symlinks.
+  bootstrapAuthentikCredentialDir = "${bootstrapRuntimeRoot}/authentik-credentials";
   bootstrapPostgresqlDataDir = "${bootstrapRuntimeRoot}/postgresql";
   bootstrapSecretsDir = "${bootstrapRuntimeRoot}/nas-secrets";
   # Stable compatibility paths always resolve to the boot-side control plane.
@@ -41,7 +44,10 @@ let
 
   # Core appliance integration constants. Managed Services V2 owns the
   # service/route model; Authentik and Cockpit are platform substrate.
-  authentikPort = 9000;
+  # Forward-auth and Authentik's own outpost connection trust whatever answers
+  # on these loopback ports. Ports below 1024 need CAP_NET_BIND_SERVICE, so an
+  # unprivileged local process cannot squat them while Authentik restarts.
+  authentikPort = 1021;
   authentikOutpostPort = cfg.identity.authentikOutpostPort;
   authentikOutpostPath = "/outpost.goauthentik.io/auth/caddy";
   cockpitPort = 9092;
@@ -55,6 +61,7 @@ let
   powerSecretDir = "${secretRoot}/power";
   zfsKeyPath = "${zfsSecretDir}/dataset-key";
   zfsKeyFingerprintProperty = "org.nixos:keystore-sha256";
+  caddyAdminAddress = "unix//run/caddy/admin.sock";
   caddyInternalCaPath = "/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt";
   caddyCaExportDir = "/run/nas-caddy-ca";
   caddyCaExportPath = "${caddyCaExportDir}/ca-bundle.crt";
@@ -138,11 +145,11 @@ in
     authentikApiTokenFile authentikBootstrapTokenFile authentikOutpostTokenFile copypartyUserConfigDir copypartyDataDir
     authentikPort cockpitPort syncthingGuiPort syncthingSyncPort syncthingDiscoveryPort vaultwardenPort nutUpsdPort
     authentikOutpostPort authentikOutpostPath
-    bootstrapRuntimeRoot bootstrapAuthentikDataDir bootstrapPostgresqlDataDir bootstrapSecretsDir
+    bootstrapRuntimeRoot bootstrapAuthentikDataDir bootstrapAuthentikCredentialDir bootstrapPostgresqlDataDir bootstrapSecretsDir
     bootstrapUsername bootstrapPassword
     authentikDataDir postgresqlDataDir vaultwardenDataDir vaultwardenStateDirectory
     vaultwardenSecretDir zfsSecretDir observabilitySecretDir powerSecretDir
-    zfsKeyPath zfsKeyFingerprintProperty vaultwardenBackupDir caddyInternalCaPath
+    zfsKeyPath zfsKeyFingerprintProperty vaultwardenBackupDir caddyInternalCaPath caddyAdminAddress
     caddyCaExportDir caddyCaExportPath vaultwardenOidcClientId vaultwardenOidcAuthority
     vaultwardenOidcCallback shareRoot copypartyMountRoot tftpMountRoot
     vmStoragePath upsUsesLocalDriver upsMonitorSystem syncthingDataDir syncthingConfigDir

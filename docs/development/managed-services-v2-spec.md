@@ -818,6 +818,12 @@ Modes:
 - `isolated`;
 - `none`.
 
+Direct OCI and Quadlet services default to `isolated`, including when a
+`network` block omits `mode`. Rootful containers on the host network share the
+loopback interface with control-plane listeners, so `host` must be requested
+explicitly and grants the container the same loopback reach as a root process.
+Native `exec`, `python`, and `systemd` services keep `host` as their default.
+
 V2 may generate stable per-service Podman bridge networks and matching firewalld policy.
 
 Host trusted-zone identity is a platform setting, not application data.

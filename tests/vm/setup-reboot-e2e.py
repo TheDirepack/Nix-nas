@@ -333,9 +333,9 @@ def verify_locked_browser_surface() -> None:
     code, _location, body = locked_request("/setup/api/reboot", "--request", "POST", "--data", "{}")
     if code != "303" or "rebooting" in body:
         raise CheckError(f"locked setup API reboot route reached a backend (HTTP {code})")
-    if pathlib.Path("/var/lib/nas-control-plane/authentik/api-token").exists():
+    if pathlib.Path("/var/lib/nas-control-plane/authentik-credentials/api-token").exists():
         raise CheckError("a superuser Authentik API token is stored on disk while locked")
-    if not pathlib.Path("/var/lib/nas-control-plane/authentik/outpost-token").is_file():
+    if not pathlib.Path("/var/lib/nas-control-plane/authentik-credentials/outpost-token").is_file():
         raise CheckError("the boot-side Authentik outpost token is missing")
 
 
@@ -372,7 +372,7 @@ def activate_after_reboot() -> None:
     wait_active("nas-authentik-proxy-outpost.service", timeout_seconds=120)
     if authentik_started_at() <= locked_started:
         raise CheckError("Authentik was not restarted with the KeePassXC environment after unlock")
-    if pathlib.Path("/var/lib/nas-control-plane/authentik/environment").exists():
+    if pathlib.Path("/var/lib/nas-control-plane/authentik-credentials/environment").exists():
         raise CheckError("the plaintext first-boot Authentik environment survived unlock")
 
 
@@ -447,7 +447,7 @@ def verify_services(stage: str) -> None:
         "Cockpit",
     )
     wait_http(
-        ("curl", "--fail", "--silent", "--show-error", "http://127.0.0.1:9010/outpost.goauthentik.io/ping"),
+        ("curl", "--fail", "--silent", "--show-error", "http://127.0.0.1:1022/outpost.goauthentik.io/ping"),
         "Authentik proxy outpost",
     )
 

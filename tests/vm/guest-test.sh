@@ -7,7 +7,7 @@ PUBLIC_HOST="${NAS_TEST_PUBLIC_HOST:-nas-test.local}"
 AUTHENTIK_PUBLIC_HOST="${NAS_TEST_AUTHENTIK_PUBLIC_HOST:-nas-test.local:8443}"
 CONFIG_DIR="${NAS_CONFIG_DIR:-/var/lib/nas-test/repo}"
 TEST_TIMEOUT="${NAS_TEST_TIMEOUT:-$(nas_vm_ordinary_wait_seconds)}"
-AUTHENTIK_OUTPOST_PORT="${NAS_AUTHENTIK_OUTPOST_PORT:-9010}"
+AUTHENTIK_OUTPOST_PORT="${NAS_AUTHENTIK_OUTPOST_PORT:-1022}"
 AUTHENTIK_OUTPOST_PID=""
 AUTHENTIK_OUTPOST_LOG="/run/nas-authentik-vm-outpost.log"
 BROWSER_PORT_FORWARD_PID=""
@@ -340,9 +340,9 @@ run_as_admin_with_stdin() {
 authentik_api() {
   local method=$1 path=$2 body=${3:-}
   if [[ -n "$body" ]]; then
-    curl --fail --silent --show-error --max-time 30 -X "$method" -H "Authorization: Bearer $AUTHENTIK_BOOTSTRAP_TOKEN" -H 'Content-Type: application/json' --data-binary "$body" "http://127.0.0.1:9000/identity/api/v3/$path"
+    curl --fail --silent --show-error --max-time 30 -X "$method" -H "Authorization: Bearer $AUTHENTIK_BOOTSTRAP_TOKEN" -H 'Content-Type: application/json' --data-binary "$body" "http://127.0.0.1:1021/identity/api/v3/$path"
   else
-    curl --fail --silent --show-error --max-time 30 -X "$method" -H "Authorization: Bearer $AUTHENTIK_BOOTSTRAP_TOKEN" "http://127.0.0.1:9000/identity/api/v3/$path"
+    curl --fail --silent --show-error --max-time 30 -X "$method" -H "Authorization: Bearer $AUTHENTIK_BOOTSTRAP_TOKEN" "http://127.0.0.1:1021/identity/api/v3/$path"
   fi
 }
 
@@ -445,7 +445,7 @@ systemctl start nas-managed-services-authentik-reconcile.service
   fail "managed Authentik projection executed before unlock"
 [[ "$(systemctl show nas-managed-services-authentik-reconcile.service --property=ActiveState --value)" == inactive ]] || \
   fail "managed Authentik projection is not inactive while locked"
-wait_http http://127.0.0.1:9000/identity/-/health/ready/
+wait_http http://127.0.0.1:1021/identity/-/health/ready/
 # nas-bootstrap-administrator expires the bootstrap password (chage -d 0), so
 # the first login must complete the forced change before the command runs.
 # Expect's default timeout action falls through to wait(1), which blocks
@@ -522,14 +522,14 @@ AUTHENTIK_BOOTSTRAP_TOKEN="$(< /run/nas-authentik/api-token)"
 # This credential is created at runtime, never stored in a fixed development
 # or release artifact. Read only the password and never expose the other
 # private environment entries in browser logs or command arguments.
-bootstrap_authentik_password="$(sed -n 's/^AUTHENTIK_BOOTSTRAP_PASSWORD=//p' /var/lib/nas-control-plane/authentik/environment)"
+bootstrap_authentik_password="$(sed -n 's/^AUTHENTIK_BOOTSTRAP_PASSWORD=//p' /var/lib/nas-control-plane/authentik-credentials/environment)"
 [[ "$bootstrap_authentik_password" =~ ^[[:xdigit:]]{48}$ ]] || fail "missing secure Authentik first-boot password"
 verify_bootstrap_authentik_proxy
-[[ -f /var/lib/nas-control-plane/authentik/environment ]] || fail "first-boot Authentik environment is missing"
-[[ -f /var/lib/nas-control-plane/authentik/api-token ]] || fail "first-boot Authentik API token is missing"
-[[ "$(readlink -f /run/nas-authentik/environment)" == "/var/lib/nas-control-plane/authentik/environment" ]] || \
+[[ -f /var/lib/nas-control-plane/authentik-credentials/environment ]] || fail "first-boot Authentik environment is missing"
+[[ -f /var/lib/nas-control-plane/authentik-credentials/api-token ]] || fail "first-boot Authentik API token is missing"
+[[ "$(readlink -f /run/nas-authentik/environment)" == "/var/lib/nas-control-plane/authentik-credentials/environment" ]] || \
   fail "Authentik did not select the first-boot environment"
-wait_http http://127.0.0.1:9000/identity/-/health/ready/
+wait_http http://127.0.0.1:1021/identity/-/health/ready/
 assert_no_502_authentik_redirect / "locked base route"
 assert_no_502_authentik_redirect /console "locked console route"
 start_browser_port_forward
@@ -658,16 +658,16 @@ pass "setup capability bytes are absent from backend and proxy logs"
 [[ -f /var/lib/nas-control-plane/nas-secrets/NAS.kdbx ]] || fail "KeePassXC database moved off the system control partition"
 [[ ! -e /tank/authentik && ! -e /tank/postgresql && ! -e /tank/nas-secrets ]] || \
   fail "unlock control data was copied onto the managed ZFS data partition"
-! grep -q '^AUTHENTIK_BOOTSTRAP_' /var/lib/nas-control-plane/authentik/environment || \
+! grep -q '^AUTHENTIK_BOOTSTRAP_' /var/lib/nas-control-plane/authentik-credentials/environment || \
   fail "retired Authentik bootstrap values remain in the persistent environment"
 runtime_authentik_token="$(< /run/nas-authentik/api-token)"
 curl --fail --silent --show-error \
   -H "Authorization: Bearer $runtime_authentik_token" \
-  'http://127.0.0.1:9000/identity/api/v3/core/users/?username=akadmin' \
+  'http://127.0.0.1:1021/identity/api/v3/core/users/?username=akadmin' \
   | jq -e '.pagination.count == 0' >/dev/null || fail "Authenik bootstrap account still exists after setup"
 curl --fail --silent --show-error \
   -H "Authorization: Bearer $runtime_authentik_token" \
-  'http://127.0.0.1:9000/identity/api/v3/core/applications/?slug=nas-setup' \
+  'http://127.0.0.1:1021/identity/api/v3/core/applications/?slug=nas-setup' \
   | jq -e '.pagination.count == 0' >/dev/null || fail "one-time Authentik setup application still exists after setup"
 [[ "$(getent passwd nasadmin | cut -d: -f6)" == "/tank/homes/nasadmin" ]] || \
   fail "permanent administrator home is not on the ZFS data root"
@@ -839,7 +839,7 @@ for unit in \
 done
 wait_active nas-v2-timer-identity-sync-0.timer
 [[ -S /run/copyparty/http.sock ]] || fail "CopyParty Unix socket is missing"
-wait_http http://127.0.0.1:9000/identity/-/health/ready/
+wait_http http://127.0.0.1:1021/identity/-/health/ready/
 copyparty_code="$(http_code --unix-socket /run/copyparty/http.sock http://localhost/)"
 case "$copyparty_code" in
   200|301|302|303|307|308|401|403) : ;;
@@ -911,10 +911,10 @@ nas-identity-sync capabilities | jq -e '
 pass "core services, account apply/disable CLI, and CopyParty backend are healthy"
 
 log "Authentik API, identity policy, and proxy authorization"
-unauth_code="$(http_code http://127.0.0.1:9000/identity/api/v3/core/users/)"
+unauth_code="$(http_code http://127.0.0.1:1021/identity/api/v3/core/users/)"
 case "$unauth_code" in 401|403) : ;; *) fail "Authentik API without a token returned $unauth_code" ;; esac
 token="$(cat /run/nas-secrets/authentik/api-token)"
-auth_code="$(http_code -H "Authorization: Bearer $token" http://127.0.0.1:9000/identity/api/v3/core/users/)"
+auth_code="$(http_code -H "Authorization: Bearer $token" http://127.0.0.1:1021/identity/api/v3/core/users/)"
 [[ "$auth_code" == 200 ]] || fail "Authentik API token returned HTTP $auth_code"
 post_a_device_home="$(mktemp -d /tmp/nas-post-a-device.XXXXXX)"
 post_b_device_home="$(mktemp -d /tmp/nas-post-b-device.XXXXXX)"
@@ -927,7 +927,7 @@ rm -rf -- "$post_a_device_home" "$post_b_device_home"
 for account in post-a post-b; do
   account_json="$(curl --silent --show-error --fail \
     -H "Authorization: Bearer $token" \
-    "http://127.0.0.1:9000/identity/api/v3/core/users/?username=$account")"
+    "http://127.0.0.1:1021/identity/api/v3/core/users/?username=$account")"
   account_pk="$(jq -er --arg account "$account" '.results[] | select(.username == $account) | .pk' \
     <<<"$account_json")"
   if [[ "$account" == post-a ]]; then
@@ -945,7 +945,7 @@ for account in post-a post-b; do
     -H "Authorization: Bearer $token" \
     -H 'Content-Type: application/json' \
     --data "$(jq -cn --argjson attributes "$attributes" '{attributes: $attributes}')" \
-    "http://127.0.0.1:9000/identity/api/v3/core/users/$account_pk/" >/dev/null
+    "http://127.0.0.1:1021/identity/api/v3/core/users/$account_pk/" >/dev/null
 done
 
 nas-identity-sync status | jq -e \
@@ -1028,7 +1028,7 @@ case "$auth_down_response" in
 esac
 systemctl start authentik.service
 wait_active authentik.service
-wait_http http://127.0.0.1:9000/identity/-/health/live/
+wait_http http://127.0.0.1:1021/identity/-/health/live/
 systemctl start nas-authentik-proxy-outpost.service
 wait_active nas-authentik-proxy-outpost.service
 wait_http "http://127.0.0.1:$AUTHENTIK_OUTPOST_PORT/outpost.goauthentik.io/ping" -H "Host: $PUBLIC_HOST"

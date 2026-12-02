@@ -491,14 +491,14 @@ class RuntimeSelectAuthentikModeTests(unittest.TestCase):
         script = (
             "set -euo pipefail\n"
             f"target={target}\n"
-            'environment="$target/authentik/environment"\n'
-            'api_token="$target/authentik/api-token"\n'
-            'outpost_token="$target/authentik/outpost-token"\n' + tail + "\n"
+            'environment="$target/authentik-credentials/environment"\n'
+            'api_token="$target/authentik-credentials/api-token"\n'
+            'outpost_token="$target/authentik-credentials/outpost-token"\n' + tail + "\n"
         )
         return subprocess.run(["bash", "-c", script], text=True, capture_output=True, check=False, timeout=30)
 
     def fixture(self, root: pathlib.Path, *, outpost: bool) -> pathlib.Path:
-        authentik = root / "control-plane/authentik"
+        authentik = root / "control-plane/authentik-credentials"
         authentik.mkdir(parents=True)
         (authentik / "environment").write_text("AUTHENTIK_SECRET_KEY=" + "a" * 128 + "\n", encoding="utf-8")
         (authentik / "api-token").write_text("superuser-token", encoding="utf-8")
@@ -549,3 +549,52 @@ class RuntimeSelectAuthentikModeTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual((root / "run/api-token").resolve(), authentik / "api-token")
             self.assertFalse((root / "run/outpost-token").exists())
+
+
+class BootstrapAuthentikCredentialMigrationTests(unittest.TestCase):
+    """Run the credential migration snippet against an untrusted legacy tree."""
+
+    def migrate(self, target: pathlib.Path) -> subprocess.CompletedProcess[str]:
+        applications = text("modules/nas/config/application-services.nix")
+        start = applications.index("  migrateBootstrapAuthentikCredentials = ''\n") + len(
+            "  migrateBootstrapAuthentikCredentials = ''\n"
+        )
+        snippet = applications[start : applications.index("\n  '';", start)]
+        snippet = snippet.replace("${pkgs.coreutils}/bin/install -d -m 0700 -o root -g root", "mkdir -p")
+        snippet = snippet.replace("${pkgs.coreutils}/bin/", "")
+        # The fixture is owned by the test user rather than root.
+        snippet = snippet.replace('" != 0 ]]', '" != "$(id -u)" ]]')
+        self.assertNotIn("${", snippet)
+        script = f"set -euo pipefail\ntarget={target}\n{snippet}\n"
+        return subprocess.run(["bash", "-c", script], text=True, capture_output=True, check=False, timeout=30)
+
+    def test_regular_files_move_and_planted_entries_are_discarded(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            target = pathlib.Path(raw)
+            legacy = target / "authentik"
+            legacy.mkdir()
+            secret = target / "root-only-secret"
+            secret.write_text("ROOT-ONLY\n", encoding="utf-8")
+            (legacy / "environment").write_text("AUTHENTIK_SECRET_KEY=x\n", encoding="utf-8")
+            (legacy / "api-token").symlink_to(secret)
+            (legacy / "outpost-token").mkdir()
+            result = self.migrate(target)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            current = target / "authentik-credentials"
+            self.assertEqual((current / "environment").read_text(encoding="utf-8"), "AUTHENTIK_SECRET_KEY=x\n")
+            self.assertFalse((current / "api-token").exists() or (current / "api-token").is_symlink())
+            self.assertFalse((current / "outpost-token").exists())
+            self.assertEqual(secret.read_text(encoding="utf-8"), "ROOT-ONLY\n")
+            self.assertIn("Discarding untrusted Authentik credential entry api-token", result.stderr)
+
+    def test_entry_left_by_an_interrupted_run_is_validated_again(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            target = pathlib.Path(raw)
+            current = target / "authentik-credentials"
+            current.mkdir()
+            (current / "outpost-token").symlink_to(target / "elsewhere")
+            (current / "api-token").write_text("token", encoding="utf-8")
+            result = self.migrate(target)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse((current / "outpost-token").is_symlink())
+            self.assertEqual((current / "api-token").read_text(encoding="utf-8"), "token")

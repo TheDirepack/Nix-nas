@@ -34,6 +34,16 @@ leave matching network files and services alone.
 
 Syncthing, NUT, TFTP, and other optional listeners are opened only when their feature and firewall policy require them. Use Cockpit Networking or `firewall-cmd` to inspect the effective runtime policy.
 
+## Container network default
+
+OCI and Quadlet applications run on their own isolated Podman network unless
+the service sets `network: {mode: host}`. A host-network container runs as
+root on the host's loopback interface and can reach every local management
+listener, so request host networking only for images you would trust as a
+local root process. Containers created before this default changed that relied
+on the host network implicitly need either `mode: host` or route and listener
+publications like the example below.
+
 ## Isolated applications sharing a container port
 
 Two isolated OCI/Quadlet applications can both listen on container port `8080`,

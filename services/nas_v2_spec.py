@@ -297,6 +297,9 @@ def _safe_host_path_under(root: pathlib.PurePosixPath, value: str, *, path: str)
     return candidate
 
 
+_CONTAINER_RUNTIMES = frozenset({"oci", "quadlet"})
+
+
 def _normalize_network(policy: dict[str, Any]) -> None:
     policy.setdefault("mode", "host")
     policy.setdefault("outboundDefault", "allow")
@@ -381,7 +384,15 @@ def _normalize_service(service: dict[str, Any]) -> None:
                 probe.setdefault("acceptStatusMin", 200)
                 probe.setdefault("acceptStatusMax", 399)
 
+    # Rootful containers on the host network share loopback with control-plane
+    # listeners that trust local clients, so host networking must be explicit.
+    container_runtime = service["runtime"]["type"] in _CONTAINER_RUNTIMES
     if "network" in service:
+        if container_runtime:
+            service["network"].setdefault("mode", "isolated")
+        _normalize_network(service["network"])
+    elif container_runtime and "networkProfile" not in service and workload.get("kind") != "session":
+        service["network"] = {"mode": "isolated"}
         _normalize_network(service["network"])
     elif workload.get("kind") == "session":
         policy = service.setdefault("network", {})
@@ -437,11 +448,33 @@ def normalize(document: dict[str, Any]) -> dict[str, Any]:
         resource["fileBrowser"].setdefault("visible", False)
     for credential in result["credentials"].values():
         credential.setdefault("required", True)
+    _default_container_profile_modes(result)
     for profile in result["networkProfiles"].values():
         _normalize_network(profile)
     for service in result["services"].values():
         _normalize_service(service)
     return result
+
+
+def _default_container_profile_modes(document: dict[str, Any]) -> None:
+    """Give container-only profiles the same isolated default as inline policy."""
+
+    container_use: dict[str, set[bool]] = {}
+    for service in document["services"].values():
+        profile_id = service.get("networkProfile")
+        if isinstance(profile_id, str):
+            container_use.setdefault(profile_id, set()).add(service["runtime"]["type"] in _CONTAINER_RUNTIMES)
+    for profile_id, profile in document["networkProfiles"].items():
+        uses = container_use.get(profile_id, set())
+        if "mode" in profile or True not in uses:
+            continue
+        if False in uses:
+            raise ManagedServicesV2Error(
+                f"Network profile {profile_id!r} is shared by container and native services; set its mode explicitly",
+                path=f"$.networkProfiles.{profile_id}.mode",
+                code="ambiguous-network-mode",
+            )
+        profile["mode"] = "isolated"
 
 
 def _validate_runtime_paths(service_id: str, service: dict[str, Any]) -> None:

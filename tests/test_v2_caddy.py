@@ -82,7 +82,7 @@ class ManagedServicesV2CaddyTests(unittest.TestCase):
         }
         rendered = caddy.generate_caddyfile(self.compile(service))
         self.assertIn("request_header -X-Authentik-Username", rendered)
-        self.assertIn("forward_auth 127.0.0.1:9010", rendered)
+        self.assertIn("forward_auth 127.0.0.1:1022", rendered)
         self.assertIn('uri "/outpost.goauthentik.io/auth/caddy"', rendered)
         self.assertIn("X-Original-URL {http.request.scheme}://{http.request.hostport}{http.request.orig_uri}", rendered)
         self.assertIn("header_up X-Forwarded-Host {http.request.hostport}", rendered)
@@ -92,7 +92,7 @@ class ManagedServicesV2CaddyTests(unittest.TestCase):
         self.assertIn("application[.]demo[.]admin", rendered)
         self.assertNotIn(r"application\\.demo", rendered)
         self.assertIn("respond @v2_demo_web_missing_capability 403", rendered)
-        self.assertLess(rendered.index("forward_auth 127.0.0.1:9010"), rendered.index("reverse_proxy 127.0.0.1:8080"))
+        self.assertLess(rendered.index("forward_auth 127.0.0.1:1022"), rendered.index("reverse_proxy 127.0.0.1:8080"))
         self.assertLess(rendered.index("missing_capability"), rendered.index("reverse_proxy 127.0.0.1:8080"))
         self.assertNotIn("nas-feature-control", rendered)
         self.assertNotIn("/authorize?", rendered)
@@ -108,13 +108,24 @@ class ManagedServicesV2CaddyTests(unittest.TestCase):
         self.assertIn("systemd.services.nas-authentik-proxy-outpost", config)
         self.assertIn("${pkgs.authentik-outposts.proxy}/bin/proxy", config)
         self.assertIn(
-            'AUTHENTIK_HOST="http://127.0.0.1:${toString authentikPort}${cfg.identity.authentikPath}"',
+            'AUTHENTIK_HOST = "http://127.0.0.1:${toString authentikPort}${cfg.identity.authentikPath}";',
             config,
         )
         self.assertIn(
-            'AUTHENTIK_HOST_BROWSER="https://${cfg.identity.publicHost}${cfg.identity.authentikPath}"', config
+            'AUTHENTIK_HOST_BROWSER = "https://${cfg.identity.publicHost}${cfg.identity.authentikPath}";', config
         )
-        self.assertIn('AUTHENTIK_LISTEN__HTTP="127.0.0.1:${toString authentikOutpostPort}"', config)
+        self.assertIn('AUTHENTIK_LISTEN__HTTP = "127.0.0.1:${toString authentikOutpostPort}";', config)
+        # The token is read from a root-prepared file by the unprivileged
+        # proxy; it must never appear in an argument vector.
+        self.assertNotIn('AUTHENTIK_TOKEN="$outpost_token"', config)
+        self.assertNotIn("runuser --user authentik", config)
+        self.assertNotIn('-H "Authorization: Bearer', config)
+        self.assertIn('ExecStartPre = "+${authentikOutpostPrepare}";', config)
+        self.assertIn('EnvironmentFile = "-${authentikOutpostCredentialDir}/environment";', config)
+        self.assertIn('ExecStart = "${pkgs.authentik-outposts.proxy}/bin/proxy";', config)
+        self.assertIn(
+            "${pkgs.coreutils}/bin/install -d -m 0700 -o root -g root ${authentikOutpostCredentialDir}", config
+        )
         self.assertIn('after = [ "authentik.service" "nas-identity-bootstrap.service" ];', config)
 
     def test_bootstrap_waits_for_authentik_default_flows_before_reconciling(self):
@@ -207,7 +218,7 @@ class ManagedServicesV2CaddyTests(unittest.TestCase):
             }
         }
         rendered = caddy.generate_caddyfile(self.compile(service))
-        self.assertIn("forward_auth 127.0.0.1:9010", rendered)
+        self.assertIn("forward_auth 127.0.0.1:1022", rendered)
         self.assertIn("header_up X-Forwarded-Uri {uri}", rendered)
         self.assertNotIn("header_down Location", rendered)
 
@@ -257,7 +268,7 @@ class ManagedServicesV2CaddyTests(unittest.TestCase):
                     }
                 }
                 rendered = caddy.generate_caddyfile(self.compile(service))
-                self.assertNotIn("forward_auth 127.0.0.1:9000", rendered)
+                self.assertNotIn("forward_auth 127.0.0.1:1022", rendered)
                 self.assertNotIn("copy_headers", rendered)
                 self.assertIn("reverse_proxy 127.0.0.1:8080", rendered)
 
@@ -471,12 +482,12 @@ class ManagedServicesV2CaddyTests(unittest.TestCase):
                 "auth": {"mode": "identity", "capability": "admin"},
             }
         }
-        rendered = caddy.generate_caddyfile(self.compile(service), authentik_upstream="127.0.0.1:9010")
+        rendered = caddy.generate_caddyfile(self.compile(service), authentik_upstream="127.0.0.1:1022")
         site = rendered.split("https://app.example.com {", 1)[1]
         self.assertIn('@authentik_outpost path "/outpost.goauthentik.io/*"', site)
-        self.assertIn("reverse_proxy 127.0.0.1:9010 {", site)
+        self.assertIn("reverse_proxy 127.0.0.1:1022 {", site)
         self.assertLess(site.index("@authentik_outpost"), site.index("forward_auth"))
-        self.assertLess(site.index("reverse_proxy 127.0.0.1:9010"), site.index("reverse_proxy 127.0.0.1:8080"))
+        self.assertLess(site.index("reverse_proxy 127.0.0.1:1022"), site.index("reverse_proxy 127.0.0.1:8080"))
 
     def test_public_hostname_site_does_not_expose_the_authentik_outpost(self):
         service = self.base_service()

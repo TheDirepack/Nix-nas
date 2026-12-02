@@ -12,8 +12,10 @@ let
   ;
   authentikPathNoSlash = lib.removeSuffix "/" cfg.identity.authentikPath;
   activeCaddyPath = "/run/nas-control/caddy-active.conf";
+  inherit (nasInternal) caddyAdminAddress;
   caddyGlobalOptions = ''
 {
+  admin ${caddyAdminAddress}
   log {
     output file ${config.services.caddy.logDir}/access.log {
       mode 0640
@@ -356,6 +358,10 @@ in
     ""
     "${caddyPackage}/bin/caddy reload ${runOptions} --force"
   ];
+  # Caddy's admin API can replace every route, including the root Cockpit
+  # bridge. Keep it off TCP loopback, where any local process could reach it.
+  systemd.services.caddy.serviceConfig.RuntimeDirectory = "caddy";
+  systemd.services.caddy.serviceConfig.RuntimeDirectoryMode = "0700";
   systemd.services.caddy.requires = lib.mkIf (
     cfg.networking.firewall.enable
     && cfg.trustedInterfaces != [ ]
