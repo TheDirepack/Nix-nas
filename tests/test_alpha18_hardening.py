@@ -205,7 +205,7 @@ class Alpha18HardeningContracts(unittest.TestCase):
         route = seed.split('routes.web = (pathRoute [ "/alerts/" ]', 1)[1].split("};", 1)[0]
         self.assertIn('proxy.stripPrefix = "/alerts";', route)
         observability = text("modules/nas/config/observability.nix")
-        self.assertIn('webExternalUrl = "https://${lanHost}/alerts/";', observability)
+        self.assertIn('webExternalUrl = "${siteOrigin}/alerts/";', observability)
         self.assertIn('"--web.route-prefix=/"', observability)
 
     def test_mutable_state_has_versioned_export_diff_validate_and_restore(self) -> None:

@@ -62,7 +62,7 @@ The installed VM forwards SSH (default host port 2222) and Caddy HTTPS
 `scripts/qemu-test.sh`. The default bind address is loopback, so after
 `vm-start.sh` you can reach SSH at `127.0.0.1:2222` and the appliance at
 `https://127.0.0.1:8443` without a bridge or host NIC. Cockpit is accessed
-through the authenticated `/console` route. Use
+through the authenticated `/cockpit` route. Use
 `NAS_QEMU_HOST_BIND_ADDRESS=0.0.0.0` only when another machine must reach the
 test VM; user-mode networking remains in use and the forwarded services are
 then exposed on every host interface.

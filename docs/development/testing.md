@@ -396,7 +396,7 @@ Console redirect, and prints the testing URLs:
 
 - Launcher/setup: `https://nas-test.local:8443/`
 - Authentik: `https://nas-test.local:8443/identity/`
-- Cockpit console: `https://nas-test.local:8443/console/`
+- Cockpit console: `https://nas-test.local:8443/cockpit/`
 
 Before first-run setup completes, sign in with the bootstrap account
 `akadmin` / `nas-admin-first-boot`; setup retires it after verifying the
@@ -406,7 +406,7 @@ needs QEMU/KVM; Nix runs inside the guest, so host-side Nix is not required.
 
 ## 8. Dynamic web security
 
-The Playwright suite is the deterministic application-level browser layer. Curl handles focused request/response adversarial probes, while the final ZAP workload provisions an independent official-ISO VM and runs broader unauthenticated and authenticated active scans through the loopback-forwarded public Caddy endpoint and protected `/console/` routes while its disposable overlay is alive. The harness does not expose Cockpit's native listener. Local runs require `NAS_ZAP_IMAGE` to be an immutable `@sha256:` image reference; the harness intentionally refuses floating tags. CI uses its committed upstream image digest unless the optional repository variable overrides it, and retains HTML, JSON, and Markdown reports plus the scan's `.addons.json` inventory.
+The Playwright suite is the deterministic application-level browser layer. Curl handles focused request/response adversarial probes, while the final ZAP workload provisions an independent official-ISO VM and runs broader unauthenticated and authenticated active scans through the loopback-forwarded public Caddy endpoint and protected `/cockpit/` routes while its disposable overlay is alive. The harness does not expose Cockpit's native listener. Local runs require `NAS_ZAP_IMAGE` to be an immutable `@sha256:` image reference; the harness intentionally refuses floating tags. CI uses its committed upstream image digest unless the optional repository variable overrides it, and retains HTML, JSON, and Markdown reports plus the scan's `.addons.json` inventory.
 
 Both wrappers use the shared hash-locked source build and add-on preparation described in
 [`dependencies.md`](dependencies.md). A zero scanner exit also requires fresh

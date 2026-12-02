@@ -47,11 +47,11 @@ async function goToConfirmation(page) {
   await expect(page.getByText("Review the storage plan published by the appliance")).toBeVisible();
   await expect(page.getByRole("link", {name: "Open Storage"})).toHaveAttribute(
     "href",
-    "/console/storage",
+    "/cockpit/storage",
   );
   await expect(page.getByRole("link", {name: "Open Terminal"})).toHaveAttribute(
     "href",
-    "/console/system/terminal",
+    "/cockpit/system/terminal",
   );
   await page.getByLabel("I understand the listed devices will be wiped").check();
   await page.getByRole("button", {name: "Next"}).click();

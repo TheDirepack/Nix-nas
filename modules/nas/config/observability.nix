@@ -3,7 +3,8 @@
 let
   inherit (nasInternal)
     cfg
-    lanHost
+    siteHost
+    siteOrigin
     observabilitySecretDir
     powerSecretDir
   ;
@@ -370,7 +371,7 @@ in
         enable = true;
         listenAddress = "127.0.0.1";
         port = obs.alertmanagerPort;
-        webExternalUrl = "https://${lanHost}/alerts/";
+        webExternalUrl = "${siteOrigin}/alerts/";
         extraFlags = [
           "--cluster.listen-address="
           "--web.route-prefix=/"
@@ -436,8 +437,8 @@ in
           server = {
             http_addr = "127.0.0.1";
             http_port = grafana.port;
-            domain = lanHost;
-            root_url = "https://${lanHost}/metrics/";
+            domain = siteHost;
+            root_url = "${siteOrigin}/metrics/";
             serve_from_sub_path = true;
           };
           security = {
@@ -510,7 +511,7 @@ in
         enable = true;
         environmentFile = "${observabilitySecretDir}/ntfy-environment";
         settings = {
-          base-url = "https://${lanHost}";
+          base-url = siteOrigin;
           listen-http = "127.0.0.1:${toString obs.ntfy.port}";
           web-root = "/notifications";
           behind-proxy = true;

@@ -76,14 +76,14 @@ class ManagedServicesV2RealCaddyTests(unittest.TestCase):
                         time.sleep(0.02)
                 cors = {"Origin": "https://example.test", "Access-Control-Request-Method": "POST"}
                 for path, method, headers, expected, body in (
-                    ("/console/", "TRACE", {}, 405, b""),
-                    ("/console/", "TRACK", {}, 405, b""),
-                    ("/console/", "OPTIONS", {"Max-Forwards": "0"}, 405, b""),
-                    ("/console/", "OPTIONS", {"Max-Forwards": "7"}, 405, b""),
-                    ("/console/", "OPTIONS", cors, 200, b"application"),
-                    ("/console/", "GET", {}, 200, b"application"),
-                    ("/console/", "POST", {}, 200, b"application"),
-                    ("/console/", "PROPFIND", {}, 200, b"application"),
+                    ("/cockpit/", "TRACE", {}, 405, b""),
+                    ("/cockpit/", "TRACK", {}, 405, b""),
+                    ("/cockpit/", "OPTIONS", {"Max-Forwards": "0"}, 405, b""),
+                    ("/cockpit/", "OPTIONS", {"Max-Forwards": "7"}, 405, b""),
+                    ("/cockpit/", "OPTIONS", cors, 200, b"application"),
+                    ("/cockpit/", "GET", {}, 200, b"application"),
+                    ("/cockpit/", "POST", {}, 200, b"application"),
+                    ("/cockpit/", "PROPFIND", {}, 200, b"application"),
                     ("/identity", "TRACE", {}, 405, b""),
                     ("/identity", "TRACK", {}, 405, b""),
                     ("/identity", "OPTIONS", {"Max-Forwards": "7"}, 405, b""),

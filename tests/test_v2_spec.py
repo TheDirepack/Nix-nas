@@ -423,6 +423,97 @@ class ManagedServicesV2SpecTests(unittest.TestCase):
         with self.assertRaisesRegex(v2.ManagedServicesV2Error, "reserved Authentik outpost prefix"):
             self.compile({"schemaVersion": 3, "services": {"one": hostname_service}})
 
+    def cockpit_service(self, *, paths: list[str] | None = None, socket: str = "/run/nas-cockpit-sso/ws.sock") -> dict:
+        service = minimal_service(runtime={"type": "systemd", "unit": "nas-cockpit-sso.service"})
+        service["authorization"] = {"capabilities": [{"id": "admin", "title": "Admin"}]}
+        service["routes"] = {
+            "console": {
+                "target": {"type": "unix-http", "socket": socket},
+                "exposure": {"type": "path", "paths": paths or ["/cockpit"]},
+                "auth": {"mode": "identity", "capability": "admin"},
+                "proxy": {"requestHeaders": {"X-Forwarded-Prefix": (paths or ["/cockpit"])[0]}},
+            }
+        }
+        return service
+
+    def test_cockpit_is_reachable_only_through_its_platform_route(self) -> None:
+        self.compile({"schemaVersion": 3, "services": {"cockpit": self.cockpit_service()}})
+
+        def rejected(document: dict, message: str) -> None:
+            with self.assertRaisesRegex(v2.ManagedServicesV2Error, message):
+                self.compile(document)
+
+        for socket in (
+            "/run/nas-cockpit-sso/ws.sock",
+            "//run/nas-cockpit-sso/ws.sock",
+            "/run/x/../nas-cockpit-sso/ws.sock",
+            "/var/run/nas-cockpit-sso/ws.sock",
+        ):
+            with self.subTest(socket=socket):
+                other = self.cockpit_service(paths=["/admin"], socket=socket)
+                rejected(
+                    {"schemaVersion": 3, "services": {"cockpit": self.cockpit_service(), "other": other}},
+                    "Only the platform Cockpit service",
+                )
+        for paths in (["/admin"], ["/cockpit", "/admin"], ["/cockpit/"]):
+            with self.subTest(paths=paths):
+                rejected(
+                    {"schemaVersion": 3, "services": {"cockpit": self.cockpit_service(paths=paths)}},
+                    "Cockpit is served only at /cockpit",
+                )
+        by_hostname = self.cockpit_service()
+        by_hostname["routes"]["console"]["exposure"] = {"type": "hostname", "hostnames": ["cockpit.example"]}
+        rejected({"schemaVersion": 3, "services": {"cockpit": by_hostname}}, "Cockpit is served only at /cockpit")
+        for auth in ({"mode": "public"}, {"mode": "upstream"}, {"mode": "identity", "capability": "access"}):
+            with self.subTest(auth=auth):
+                weak = self.cockpit_service()
+                weak["routes"]["console"]["auth"] = auth
+                rejected({"schemaVersion": 3, "services": {"cockpit": weak}}, "Cockpit admin capability")
+        for path in ("/cockpit", "/Cockpit/system", "/%63ockpit/"):
+            with self.subTest(path=path):
+                rejected(
+                    {"schemaVersion": 3, "services": {"other": self.route_service(path=path)}},
+                    "reserved Cockpit prefix",
+                )
+        # Another hostname's /cockpit path is that site's own route, not Cockpit.
+        elsewhere = self.route_service(hostname="apps.example")
+        elsewhere["routes"]["web"]["exposure"]["path"] = "/cockpit"
+        self.compile({"schemaVersion": 3, "services": {"other": elsewhere}})
+
+    def test_seeded_root_level_routes_move_under_their_application_prefix(self) -> None:
+        copyparty = minimal_service(runtime={"type": "systemd", "unit": "copyparty.service"})
+        copyparty["authorization"] = {"capabilities": [{"id": "webdav", "title": "WebDAV"}]}
+        copyparty["routes"] = {
+            "dav": {
+                "target": {"type": "unix-http", "socket": "/run/copyparty/http.sock"},
+                "exposure": {"type": "path", "paths": ["/dav"]},
+                "auth": {"mode": "identity", "capability": "webdav"},
+                "proxy": {"stripPrefix": "/dav"},
+            }
+        }
+        legacy = {
+            "schemaVersion": 3,
+            "services": {"cockpit": self.cockpit_service(paths=["/console"]), "copyparty": copyparty},
+        }
+        migrated = v2.retire_legacy_route_paths(legacy)
+        cockpit = migrated["services"]["cockpit"]["routes"]["console"]
+        dav = migrated["services"]["copyparty"]["routes"]["dav"]
+        self.assertEqual(cockpit["exposure"]["paths"], ["/cockpit"])
+        self.assertEqual(cockpit["proxy"]["requestHeaders"]["X-Forwarded-Prefix"], "/cockpit")
+        self.assertEqual(dav["exposure"]["paths"], ["/shares/dav"])
+        self.assertEqual(dav["proxy"]["stripPrefix"], "/shares/dav")
+        self.assertEqual(legacy["services"]["copyparty"]["routes"]["dav"]["exposure"]["paths"], ["/dav"])
+        self.compile(legacy)
+
+        edited = json.loads(json.dumps(legacy))
+        edited["services"]["copyparty"]["routes"]["dav"]["exposure"]["paths"] = ["/dav", "/webdav"]
+        self.assertEqual(
+            v2.retire_legacy_route_paths(edited)["services"]["copyparty"]["routes"]["dav"]["exposure"]["paths"],
+            ["/dav", "/webdav"],
+        )
+        current = {"schemaVersion": 3, "services": {"cockpit": self.cockpit_service()}}
+        self.assertIs(v2.retire_legacy_route_paths(current), current)
+
     def test_real_seed_overlapping_routes_compile(self):
         # Real seed uses parent/child routes: /shares with /shares/admin,
         # /vault with /vault/admin, and /metrics/ with /metrics/api and

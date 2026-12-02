@@ -252,16 +252,16 @@ def portal_entries() -> list[dict[str, Any]]:
 def static_links() -> dict[str, str]:
     return {
         "identity": os.environ.get("NAS_IDENTITY_URL", "/identity/if/user/"),
-        "scheduler": "/console/system/services#/timers",
-        "virtualMachines": "/console/@localhost/machines",
-        "containers": "/console/podman",
-        "storage": "/console/storage",
-        "network": "/console/network",
-        "power": "/console/system",
-        "logs": "/console/system/logs",
-        "softwareUpdates": "/console/system/software",
-        "terminal": "/console/system/terminal",
-        "docs": "/console/cockpit/@localhost/nas/docs/index.html",
+        "scheduler": "/cockpit/system/services#/timers",
+        "virtualMachines": "/cockpit/@localhost/machines",
+        "containers": "/cockpit/podman",
+        "storage": "/cockpit/storage",
+        "network": "/cockpit/network",
+        "power": "/cockpit/system",
+        "logs": "/cockpit/system/logs",
+        "softwareUpdates": "/cockpit/system/software",
+        "terminal": "/cockpit/system/terminal",
+        "docs": "/cockpit/cockpit/@localhost/nas/docs/index.html",
         "accountSettings": "/settings/",
     }
 

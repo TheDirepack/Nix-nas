@@ -213,7 +213,7 @@ for _ in $(seq 1 90); do
   ((remaining > 0)) || break
   if curl --fail --insecure --silent --show-error --connect-timeout 2 \
     --max-time "$((remaining < 2 ? remaining : 2))" \
-    --resolve "nas-test.local:$HTTPS_PORT:${HOST_BIND_ADDRESS:-127.0.0.1}" "https://nas-test.local:$HTTPS_PORT/console/" >/dev/null 2>&1; then
+    --resolve "nas-test.local:$HTTPS_PORT:${HOST_BIND_ADDRESS:-127.0.0.1}" "https://nas-test.local:$HTTPS_PORT/cockpit/" >/dev/null 2>&1; then
     if ((SECONDS < console_deadline)); then console_ready=1; fi
     break
   fi
@@ -284,10 +284,10 @@ run_http_adversarial_contracts() {
 
   log "Running curl-based HTTP adversarial contracts"
   probe_not_5xx "Cockpit hostile query" \
-    "https://nas-test.local:$HTTPS_PORT/console/?q=%3Cscript%3EglobalThis.__nas_xss%3D1%3C%2Fscript%3E" \
+    "https://nas-test.local:$HTTPS_PORT/cockpit/?q=%3Cscript%3EglobalThis.__nas_xss%3D1%3C%2Fscript%3E" \
     --resolve "nas-test.local:$HTTPS_PORT:${HOST_BIND_ADDRESS:-127.0.0.1}"
   probe_not_5xx "Cockpit encoded traversal" \
-    "https://nas-test.local:$HTTPS_PORT/console/%2e%2e/%2e%2e/etc/passwd" \
+    "https://nas-test.local:$HTTPS_PORT/cockpit/%2e%2e/%2e%2e/etc/passwd" \
     --resolve "nas-test.local:$HTTPS_PORT:${HOST_BIND_ADDRESS:-127.0.0.1}" --path-as-is
   probe_not_5xx "Caddy hostile query" \
     "https://nas-test.local:$HTTPS_PORT/?q=%3Csvg%2Fonload%3Dalert%281%29%3E" \
@@ -296,7 +296,7 @@ run_http_adversarial_contracts() {
     "https://nas-test.local:$HTTPS_PORT/%2e%2e/%2e%2e/etc/shadow" \
     --resolve "nas-test.local:$HTTPS_PORT:${HOST_BIND_ADDRESS:-127.0.0.1}" --path-as-is
 
-  for path in /shares/ /shares/admin/ /console/ /syncthing/ /vault/admin /metrics/ /alerts/; do
+  for path in /shares/ /shares/admin/ /cockpit/ /syncthing/ /vault/admin /metrics/ /alerts/; do
     probe_blocked "$path"
   done
 
@@ -419,17 +419,17 @@ PY
     NAS_ZAP_OUT_DIR="$fuzz_out" \
     NAS_ZAP_REPORT_PREFIX="cockpit" \
     NAS_ZAP_EXTRA_HOST="nas-test.local:${HOST_BIND_ADDRESS:-127.0.0.1}" \
-      run_zap_check cockpit bash "$ROOT/scripts/zap-scan.sh" "$scan_mode" "https://nas-test.local:$HTTPS_PORT/console/"
+      run_zap_check cockpit bash "$ROOT/scripts/zap-scan.sh" "$scan_mode" "https://nas-test.local:$HTTPS_PORT/cockpit/"
     log "Running state-aware unauthenticated ZAP Client Spider and active scan"
     NAS_ZAP_OUT_DIR="$fuzz_out" \
     NAS_ZAP_EXTRA_HOST="nas-test.local:${HOST_BIND_ADDRESS:-127.0.0.1}" \
-      run_zap_check unauthenticated bash "$ROOT/scripts/zap-automation-scan.sh" unauthenticated "https://nas-test.local:$HTTPS_PORT/console/"
+      run_zap_check unauthenticated bash "$ROOT/scripts/zap-automation-scan.sh" unauthenticated "https://nas-test.local:$HTTPS_PORT/cockpit/"
     log "Running state-aware authenticated ZAP Client Spider and active scan"
     NAS_ZAP_OUT_DIR="$fuzz_out" \
     NAS_ZAP_AUTH_USER="$TEST_USER" \
     NAS_ZAP_AUTH_PASSWORD="$TEST_PASSWORD" \
     NAS_ZAP_EXTRA_HOST="nas-test.local:${HOST_BIND_ADDRESS:-127.0.0.1}" \
-      run_zap_check authenticated bash "$ROOT/scripts/zap-automation-scan.sh" authenticated "https://nas-test.local:$HTTPS_PORT/console/"
+      run_zap_check authenticated bash "$ROOT/scripts/zap-automation-scan.sh" authenticated "https://nas-test.local:$HTTPS_PORT/cockpit/"
     CI_REPORT_TITLE="Installed ZAP scans" python3 "$ROOT/scripts/ci-check-report.py" \
       --results "$CI_RESULTS_FILE" "${zap_outcomes[@]}"
     ;;

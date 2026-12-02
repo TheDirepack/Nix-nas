@@ -62,14 +62,14 @@ async function submitUsername(page, value) {
 }
 
 async function login(page) {
-  await page.goto("/console/nas");
+  await page.goto("/cockpit/nas");
   await expectLogin(page);
   await submitUsername(page, username);
   const pass = page.getByRole("textbox", {name: "Password", exact: true});
   await expect(pass).toBeVisible();
   await pass.fill(password);
   await page.locator('button[type="submit"]').filter({visible: true}).first().click();
-  await expect(page).toHaveURL(/\/console\/nas(?:[?#]|$)/);
+  await expect(page).toHaveURL(/\/cockpit\/nas(?:[?#]|$)/);
 }
 
 async function openNasOverview(page) {
@@ -175,7 +175,7 @@ async function exerciseLayoutMatrix(page, frame) {
 test("anonymous clients see only the Authentik login boundary", async ({page}) => {
   const errors = [];
   page.on("pageerror", (error) => errors.push(String(error)));
-  const response = await page.goto("/console/");
+  const response = await page.goto("/cockpit/");
   expect(response).not.toBeNull();
   expect(response.headers()["strict-transport-security"]).toBe("max-age=31536000");
   expect(response.headers()["x-powered-by"]).toBeUndefined();
@@ -186,7 +186,7 @@ test("anonymous clients see only the Authentik login boundary", async ({page}) =
 test("anonymous login boundary remains accessible and responsive at common sizes and 200 percent text", async ({
   page,
 }) => {
-  await page.goto("/console/");
+  await page.goto("/cockpit/");
   await expectLogin(page);
   const result = await new AxeBuilder({page})
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
@@ -210,9 +210,9 @@ test("direct anonymous attempts to reach the NAS component remain login-protecte
   page,
 }) => {
   for (const path of [
-    "/console/cockpit/@localhost/nas/index.html",
-    "/console/cockpit/@localhost/nas/",
-    "/console/nas",
+    "/cockpit/cockpit/@localhost/nas/index.html",
+    "/cockpit/cockpit/@localhost/nas/",
+    "/cockpit/nas",
   ]) {
     await page.goto(path);
     await expectLogin(page);
@@ -220,7 +220,7 @@ test("direct anonymous attempts to reach the NAS component remain login-protecte
 });
 
 test("invalid credentials cannot expose the NAS component", async ({page}) => {
-  await page.goto("/console/");
+  await page.goto("/cockpit/");
   await expectLogin(page);
   await submitUsername(page, username);
   await page
@@ -255,7 +255,7 @@ for (const [index, payload] of hostileLoginPayloads.entries()) {
     await page.addInitScript(() => {
       globalThis.__nas_login_xss = 0;
     });
-    await page.goto("/console/");
+    await page.goto("/cockpit/");
     await expectLogin(page);
     await submitUsername(page, payload);
     const pass = page.getByRole("textbox", {name: "Password", exact: true});
@@ -284,11 +284,11 @@ test("final VM exposes the installed Cockpit NAS component after real authentica
 test("native Cockpit HTML retains same-origin framing and isolation", async ({page}) => {
   await openNasOverview(page);
   for (const path of [
-    "/console/",
-    "/console/cockpit/@localhost/system/index.html",
-    "/console/cockpit/@localhost/system/services.html",
-    "/console/cockpit/@localhost/zfs/index.html",
-    "/console/system",
+    "/cockpit/",
+    "/cockpit/cockpit/@localhost/system/index.html",
+    "/cockpit/cockpit/@localhost/system/services.html",
+    "/cockpit/cockpit/@localhost/zfs/index.html",
+    "/cockpit/system",
   ]) {
     const response = await page.request.get(path);
     expect(response.status(), path).toBe(200);
@@ -308,7 +308,7 @@ test("NAS Help menu opens the installed manual instead of an error page", async 
   const loaded = page.waitForResponse((response) => {
     const path = new URL(response.url()).pathname;
     return (
-      path.startsWith("/console/cockpit/") && path.endsWith("/nas/docs/admin/installation.html")
+      path.startsWith("/cockpit/cockpit/") && path.endsWith("/nas/docs/admin/installation.html")
     );
   });
   await page.getByRole("link", {name: "NAS Help", exact: true}).click();
@@ -358,7 +358,7 @@ for (const styleMode of ["native", "fallback"]) {
     });
     const nonces = new Set();
     for (let index = 0; index < 2; index += 1) {
-      const response = await page.goto("/console/");
+      const response = await page.goto("/cockpit/");
       await expectLogin(page);
       const headers = response.headers();
       const csp = headers["content-security-policy"];
@@ -631,7 +631,7 @@ test("installed Services editor reconciles form changes and preserves rejected e
     return state;
   };
   const openEditor = async (target) => {
-    await target.goto("/console/nas");
+    await target.goto("/cockpit/nas");
     if (/\/identity\//.test(target.url())) await login(target);
     const frame = await getNasComponentFrame(target);
     await frame.locator(".pf-v6-c-nav").getByText("Managed services", {exact: true}).click();

@@ -42,10 +42,10 @@ var Alert = Java.type("org.parosproxy.paros.core.scanner.Alert");
 var Message = Java.type("org.parosproxy.paros.network.HttpMessage");
 var URI = Java.type("org.apache.commons.httpclient.URI");
 var ext = Java.type("org.parosproxy.paros.control.Control").getSingleton().getExtensionLoader().getExtension("ExtensionAlert");
-var msg = new Message(new URI("https://localhost/console/cockpit/socket", false));
+var msg = new Message(new URI("https://localhost/cockpit/cockpit/socket", false));
 msg.setResponseHeader("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n");
 var alert = new Alert(__RULE__, __RISK__, 2, "Native context control");
-alert.setUri("https://localhost/console/cockpit/socket");
+alert.setUri("https://localhost/cockpit/cockpit/socket");
 alert.setEvidence(__EVIDENCE__);
 alert.setOtherInfo(__FRAME__);
 alert.setMessage(msg);
@@ -300,12 +300,12 @@ with tempfile.TemporaryDirectory() as temporary:
 
                 def do_GET(self):
                     valid_cookie = f"sessionid={session}" in self.headers.get("Cookie", "")
-                    if self.path.startswith("/console/"):
+                    if self.path.startswith("/cockpit/"):
                         if not self.authenticated or valid_cookie or self.broken_session:
                             type(self).private_requests += int(valid_cookie)
                             self.respond(
                                 200,
-                                b'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Private fixture</title></head><body><a href="/console/private-marker">Owned private marker</a><script src="/session.js"></script></body></html>',
+                                b'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Private fixture</title></head><body><a href="/cockpit/private-marker">Owned private marker</a><script src="/session.js"></script></body></html>',
                             )
                         else:
                             self.respond(302, headers=[("Location", "/identity/login/")])
@@ -351,7 +351,7 @@ with tempfile.TemporaryDirectory() as temporary:
                         self.respond(
                             302,
                             headers=[
-                                ("Location", "/console/"),
+                                ("Location", "/cockpit/"),
                                 ("Set-Cookie", f"sessionid={session}; Path=/; HttpOnly; Secure; SameSite=Lax"),
                             ],
                         )
@@ -400,7 +400,7 @@ with tempfile.TemporaryDirectory() as temporary:
                         False,
                         True,
                         False,
-                        "/console/",
+                        "/cockpit/",
                     ),
                     ("hardened-automation", "zap-automation-scan.sh", "unauthenticated", True, False, False, "/"),
                     (
@@ -410,10 +410,10 @@ with tempfile.TemporaryDirectory() as temporary:
                         True,
                         True,
                         False,
-                        "/console/",
+                        "/cockpit/",
                     ),
-                    ("vulnerable-session", "zap-automation-scan.sh", "authenticated", True, True, True, "/console/"),
-                    ("errored-identity", "zap-automation-scan.sh", "authenticated", True, True, False, "/console/"),
+                    ("vulnerable-session", "zap-automation-scan.sh", "authenticated", True, True, True, "/cockpit/"),
+                    ("errored-identity", "zap-automation-scan.sh", "authenticated", True, True, False, "/cockpit/"),
                     (
                         "rejected-authentication",
                         "zap-automation-scan.sh",
@@ -421,7 +421,7 @@ with tempfile.TemporaryDirectory() as temporary:
                         True,
                         True,
                         False,
-                        "/console/",
+                        "/cockpit/",
                     ),
                 ):
                     with self.subTest(scan=name):

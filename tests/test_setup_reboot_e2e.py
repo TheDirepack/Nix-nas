@@ -193,14 +193,14 @@ class SetupRebootE2eContracts(unittest.TestCase):
     def test_locked_boot_serves_only_sign_in_and_the_gated_unlock_page(self) -> None:
         _runner, requests = self.locked_surface(self.healthy_locked)
         paths = [command[-1].removeprefix("https://nas-test.local") for command in requests]
-        for route in ("/", "/console/", "/identity/if/admin/", "/unlock/", "/unlock/api/activate", "/setup/api/reboot"):
+        for route in ("/", "/cockpit/", "/identity/if/admin/", "/unlock/", "/unlock/api/activate", "/setup/api/reboot"):
             self.assertIn(route, paths)
 
         def override(target, answer):
             return lambda method, path: answer if path == target else self.healthy_locked(method, path)
 
         for label, responses in (
-            ("Cockpit proxied", override("/console/", ("200", "", "cockpit"))),
+            ("Cockpit proxied", override("/cockpit/", ("200", "", "cockpit"))),
             ("admin interface served", override("/identity/if/admin/", ("200", "", "admin"))),
             ("unlock page without sign-in", override("/unlock/", ("200", "", '<form id="unlock-form">'))),
             ("unlock form in an error response", override("/unlock/", ("503", "", '<form id="unlock-form">'))),
@@ -283,7 +283,7 @@ class SetupRebootE2eContracts(unittest.TestCase):
                 "10",
                 "--unix-socket",
                 "/run/nas-cockpit-sso/ws.sock",
-                "http://localhost/console/",
+                "http://localhost/cockpit/",
             ),
         )
         self.assertIn('"http://127.0.0.1:1022/outpost.goauthentik.io/ping"', source)

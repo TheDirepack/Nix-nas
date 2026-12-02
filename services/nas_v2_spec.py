@@ -621,6 +621,88 @@ _INVALID_ROUTE_PATH_CHARACTERS = frozenset("*?#\\")
 _PERCENT_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
 RESERVED_ROUTE_PREFIXES = ("/outpost.goauthentik.io",)
 
+# Cockpit's shared bridge runs as root. Its one route is the platform route on
+# the appliance site; no other route, path or hostname may reach the socket.
+COCKPIT_SERVICE_ID = "cockpit"
+COCKPIT_ROUTE_PATH = "/cockpit"
+COCKPIT_SOCKET_DIR = "/run/nas-cockpit-sso"
+COCKPIT_ROUTE_AUTH = {"mode": "identity", "capability": "admin"}
+
+# Routes the seed once placed outside a per-application prefix. Only the exact
+# seeded shape is moved; an administrator's own edits are left to validation.
+_LEGACY_ROUTE_PATHS = {
+    (COCKPIT_SERVICE_ID, "console"): ("/console", COCKPIT_ROUTE_PATH),
+    ("copyparty", "dav"): ("/dav", "/shares/dav"),
+}
+
+
+def _socket_paths(socket: str) -> set[str]:
+    lexical = os.path.normpath("/" + socket.lstrip("/"))
+    # /var/run and similar aliases resolve here; the socket itself is Caddy-only.
+    return {lexical, os.path.realpath(lexical)}
+
+
+def targets_cockpit(target: Mapping[str, Any]) -> bool:
+    if target.get("type") != "unix-http" or not isinstance(target.get("socket"), str):
+        return False
+    return any(
+        candidate == COCKPIT_SOCKET_DIR or candidate.startswith(COCKPIT_SOCKET_DIR + "/")
+        for candidate in _socket_paths(target["socket"])
+    )
+
+
+def _validate_cockpit_route(service_id: str, route_id: str, route: Mapping[str, Any]) -> None:
+    location = f"$.services.{service_id}.routes.{route_id}"
+    if service_id != COCKPIT_SERVICE_ID:
+        raise ManagedServicesV2Error(
+            "Only the platform Cockpit service may route to the Cockpit socket",
+            path=f"{location}.target.socket",
+            code="cockpit-route",
+        )
+    exposure = route["exposure"]
+    if exposure.get("type") != "path" or list(exposure.get("paths", [])) != [COCKPIT_ROUTE_PATH]:
+        raise ManagedServicesV2Error(
+            f"Cockpit is served only at {COCKPIT_ROUTE_PATH} on the appliance hostname",
+            path=f"{location}.exposure",
+            code="cockpit-route",
+        )
+    auth = route["auth"]
+    if auth.get("mode") != COCKPIT_ROUTE_AUTH["mode"] or auth.get("capability") != COCKPIT_ROUTE_AUTH["capability"]:
+        raise ManagedServicesV2Error(
+            "The Cockpit route requires identity authentication with the Cockpit admin capability",
+            path=f"{location}.auth",
+            code="cockpit-route",
+        )
+
+
+def retire_legacy_route_paths(document: dict[str, Any]) -> dict[str, Any]:
+    """Move seeded root-level routes under their application prefix."""
+    services = document.get("services")
+    if not isinstance(services, dict):
+        return document
+    result: dict[str, Any] | None = None
+    for (service_id, route_id), (old, new) in _LEGACY_ROUTE_PATHS.items():
+        service = services.get(service_id)
+        routes = service.get("routes") if isinstance(service, dict) else None
+        route = routes.get(route_id) if isinstance(routes, dict) else None
+        if not isinstance(route, dict):
+            continue
+        exposure = route.get("exposure")
+        if not isinstance(exposure, dict) or exposure.get("type") != "path" or list(exposure.get("paths", [])) != [old]:
+            continue
+        if result is None:
+            result = copy.deepcopy(document)
+        moved = result["services"][service_id]["routes"][route_id]
+        moved["exposure"]["paths"] = [new]
+        proxy = moved.get("proxy")
+        if isinstance(proxy, dict):
+            if proxy.get("stripPrefix") == old:
+                proxy["stripPrefix"] = new
+            headers = proxy.get("requestHeaders")
+            if isinstance(headers, dict) and headers.get("X-Forwarded-Prefix") == old:
+                headers["X-Forwarded-Prefix"] = new
+    return document if result is None else result
+
 
 def _route_path_is_unsafe(value: str) -> bool:
     return any(
@@ -1050,11 +1132,23 @@ def semantic_validate(
                     code="route-auth",
                 )
 
+            cockpit_route = targets_cockpit(route["target"])
+            if cockpit_route:
+                _validate_cockpit_route(service_id, route_id, route)
+
             exposure = route["exposure"]
             if exposure["type"] == "path":
                 path_location = f"$.services.{service_id}.routes.{route_id}.exposure.paths"
                 for route_path in exposure["paths"]:
                     normalized = _canonical_route_path(route_path, path=path_location)
+                    if not cockpit_route and (
+                        normalized == COCKPIT_ROUTE_PATH or normalized.startswith(COCKPIT_ROUTE_PATH + "/")
+                    ):
+                        raise ManagedServicesV2Error(
+                            f"Route path {route_path!r} uses the reserved Cockpit prefix {COCKPIT_ROUTE_PATH!r}",
+                            path=path_location,
+                            code="route-reserved",
+                        )
                     for registered_path, registered_owner in route_paths.items():
                         if not _routes_conflict(normalized, registered_path):
                             continue
@@ -1304,7 +1398,7 @@ def compile_document(
     *,
     platform_capabilities: set[str] | None = None,
 ) -> dict[str, Any]:
-    document = retire_backup_remote(document)
+    document = retire_legacy_route_paths(retire_backup_remote(document))
     validate_schema(document, schema)
     normalized = normalize(document)
     validate_schema(normalized, schema)

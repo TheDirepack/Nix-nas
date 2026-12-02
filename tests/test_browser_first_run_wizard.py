@@ -194,7 +194,7 @@ class WizardFlowContractTests(unittest.TestCase):
     def test_diagnostic_capture_omits_input_values(self) -> None:
         wizard = load_wizard()
         driver = mock.MagicMock()
-        driver.current_url = "https://nas-test.local:8443/console/"
+        driver.current_url = "https://nas-test.local:8443/cockpit/"
         driver.title = "Cockpit"
         body = mock.MagicMock()
         body.text = "First start\nStart"

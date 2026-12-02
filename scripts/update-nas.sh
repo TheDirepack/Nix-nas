@@ -344,7 +344,7 @@ health_check() {
     [[ -S "$cockpit_socket" ]] || { echo "Cockpit Unix listener is missing" >&2; return 1; }
     listener_present 443 || { echo "Caddy is not listening on 443" >&2; return 1; }
     curl --fail --silent --show-error --max-time 10 "http://127.0.0.1:${authentik_port}${authentik_path}-/health/ready/" >/dev/null
-    curl --fail --silent --show-error --max-time 10 --unix-socket "$cockpit_socket" http://localhost/console/ >/dev/null
+    curl --fail --silent --show-error --max-time 10 --unix-socket "$cockpit_socket" http://localhost/cockpit/ >/dev/null
     management_route_reachable
   fi
 }

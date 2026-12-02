@@ -52,7 +52,7 @@ class ManagedServicesV2PlatformRouteOwnershipTests(unittest.TestCase):
 
         self.assertIn("platformServices", seed)
         self.assertIn("cockpit", seed)
-        self.assertIn('paths = [ "/console" ];', seed)
+        self.assertIn('paths = [ "/cockpit" ];', seed)
         console = seed.split("routes.console = {", 1)[1]
         console = console.split("auth = {", 1)[0]
         self.assertIn('type = "unix-http";', console)

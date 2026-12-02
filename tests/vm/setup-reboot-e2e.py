@@ -217,7 +217,7 @@ UNLOCK_SOCKET = "/run/nas-unlock/unlock.sock"
 KEEPASS_PASSWORD = "nixos-nas-vm-test-password"
 LOCKED_REDIRECT_ROUTES = (
     "/",
-    "/console/",
+    "/cockpit/",
     "/setup/",
     "/setup/api/first-start",
     "/identity/if/user/",
@@ -442,7 +442,7 @@ def verify_services(stage: str) -> None:
             "10",
             "--unix-socket",
             "/run/nas-cockpit-sso/ws.sock",
-            "http://localhost/console/",
+            "http://localhost/cockpit/",
         ),
         "Cockpit",
     )

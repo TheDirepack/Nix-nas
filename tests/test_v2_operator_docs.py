@@ -159,7 +159,7 @@ class V2OperatorDocumentationTests(unittest.TestCase):
         cockpit_rows = [
             line
             for line in interfaces.splitlines()
-            if line.startswith("| `/console/`") or "Cockpit navigation item" in line
+            if line.startswith("| `/cockpit/`") or "Cockpit navigation item" in line
         ]
         self.assertEqual(len(cockpit_rows), 2, interfaces)
         for row in cockpit_rows:
@@ -169,7 +169,7 @@ class V2OperatorDocumentationTests(unittest.TestCase):
 
         permissions = (DOC / "permissions.md").read_text()
         self.assertNotIn("cannot open Cockpit", permissions)
-        self.assertIn("the `/console` route grants access to `application.cockpit.admin` or `nas_admin`", permissions)
+        self.assertIn("the `/cockpit` route grants access to `application.cockpit.admin` or `nas_admin`", permissions)
 
     def test_webdav_row_requires_the_files_group(self) -> None:
         applications = (DOC / "users/applications.md").read_text()

@@ -6,7 +6,7 @@ let
     cfg
     cockpitPort
     config
-    lanHost
+    siteHost
     lib
     pkgs
   ;
@@ -166,7 +166,7 @@ CURL_CONFIG
       export NAS_COCKPIT_PORT=${toString cockpitPort}
       export NAS_FIREWALL_ENABLED=${if cfg.networking.enable && cfg.networking.firewall.enable then "1" else "0"}
       export NAS_FIREWALL_ZONE=${lib.escapeShellArg cfg.networking.firewall.zone}
-      export NAS_LAN_HOST=${lib.escapeShellArg lanHost}
+      export NAS_LAN_HOST=${lib.escapeShellArg siteHost}
       export NAS_TRUSTED_INTERFACES=${lib.escapeShellArg (lib.concatStringsSep " " cfg.trustedInterfaces)}
       export NAS_UPDATE_EXTERNAL_PROBE_COMMAND_JSON=${lib.escapeShellArg updateExternalProbeJson}
       ${builtins.readFile ../../../scripts/update-nas.sh}

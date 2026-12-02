@@ -1,6 +1,6 @@
 args:
 let
-  inherit (args) authentikPort authentikOutpostPort authentikOutpostPath cfg lanHost vaultwardenPort;
+  inherit (args) authentikPort authentikOutpostPort authentikOutpostPath cfg vaultwardenPort;
   identityHeaders = builtins.fromJSON (builtins.readFile ../../../services/nas_policy/identity-headers.json);
   caddyForwardAuth = ''
     ${args.lib.concatMapStringsSep "\n" (header: "request_header -${header}") identityHeaders}

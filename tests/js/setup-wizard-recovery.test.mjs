@@ -100,7 +100,7 @@ test("manual recovery is shown before any password is submitted, without acknowl
   assert.match(notice, /id="wizard-recovery-required"/);
   assert.match(notice, /Setup needs manual recovery/);
   assert.match(notice, /identity-database-regeneration/);
-  assert.match(notice, /href="\/console\/nas#\/setup"/);
+  assert.match(notice, /href="\/cockpit\/nas#\/setup"/);
   assert.doesNotMatch(
     notice,
     /<form|<input|<textarea/,

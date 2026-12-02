@@ -137,7 +137,7 @@ Everything below happens after setup completes and the system reboots.
    sudo nas-secrets activate
    ```
 
-2. **Sign in through the browser.** Use Authentik via Caddy at `https://<nas-hostname>.local/console/` with the administrator account created during setup; do not use the retired `akadmin` identity.
+2. **Sign in through the browser.** Use Authentik via Caddy at `https://<nas-hostname>.local/cockpit/` with the administrator account created during setup; do not use the retired `akadmin` identity.
 
 3. **Harden the Authentik API token.** Run `sudo nas-secrets status` to inspect the runtime token warning. If rotation is required, follow the [Authentik token procedure](authentik.md#service-token). Bootstrap and runtime credentials have separate lifecycles; do not reuse retired bootstrap credentials.
 

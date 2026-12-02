@@ -9,10 +9,26 @@ Interfaces not listed in `nas.trustedInterfaces` remain fail-closed by default.
 | Purpose | Address |
 |---|---|
 | Application landing page | `https://<nas-hostname>.local/` |
-| Cockpit after unlock | `https://<nas-hostname>.local/console/` |
+| Cockpit after unlock | `https://<nas-hostname>.local/cockpit/` |
 | Authentik | `https://<nas-hostname>.local/identity/` |
 | CopyParty | `https://<nas-hostname>.local/shares/` |
+| CopyParty WebDAV | `https://<nas-hostname>.local/shares/dav/` |
 | Native CopyParty share links | `https://<nas-hostname>.local/share/` |
+
+Every interface is a path on one hostname. Set `nas.identity.publicHost` to
+change it, for example to a DNS name or to `name:port` when a router forwards
+an external port to the appliance's HTTPS port. Caddy, Authentik redirects and
+Cockpit's allowed origin all follow that setting, and Caddy answers no other
+name. A Managed Services V2 route with a `hostname` exposure is the only way to
+serve an application on an additional name.
+
+Cockpit is served only at `/cockpit/`; it has no TCP listener and no other
+route. CopyParty share links stay at `/share/` because CopyParty requires its
+share folder at the top level.
+
+Releases before this layout used `/console/` for Cockpit and `/dav/` for
+WebDAV. An unmodified seeded route in `services.yaml` moves to the new path on
+upgrade. Update bookmarks and WebDAV clients.
 
 ## Locked-state recovery
 

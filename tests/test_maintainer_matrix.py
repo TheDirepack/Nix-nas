@@ -388,7 +388,7 @@ sys.exit(int(os.environ.get('FAKE_ZAP_RC', '0')))
             with self.subTest(mode=mode):
                 out = pathlib.Path(self._temporary.name) / f"automation-{mode}-reports"
                 result = subprocess.run(
-                    ["bash", "scripts/zap-automation-scan.sh", mode, "https://127.0.0.1:8443/console/"],
+                    ["bash", "scripts/zap-automation-scan.sh", mode, "https://127.0.0.1:8443/cockpit/"],
                     cwd=self.clean_root,
                     env={
                         **os.environ,
@@ -413,7 +413,7 @@ sys.exit(int(os.environ.get('FAKE_ZAP_RC', '0')))
                 self.assertIn("sha256:" + "b" * 64, invocation)
                 plan = json.loads((out / "captured-plan.json").read_text())
                 context = plan["env"]["contexts"][0]
-                self.assertEqual(context["urls"], ["https://127.0.0.1:8443/console/"])
+                self.assertEqual(context["urls"], ["https://127.0.0.1:8443/cockpit/"])
                 self.assertEqual(context.get("includePaths"), [r"https://127\.0\.0\.1:8443/.*"])
                 self.assertNotIn("excludePaths", context)
                 classification = next(

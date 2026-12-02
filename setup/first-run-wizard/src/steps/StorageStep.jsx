@@ -21,10 +21,10 @@ const StorageStep = ({
         <div className="nas-storage-actions">
           <p>Configure or partition the disks in Cockpit, then return here and refresh the plan.</p>
           <div className="nas-storage-links">
-            <Button component="a" href="/console/storage" target="_blank" rel="noreferrer">
+            <Button component="a" href="/cockpit/storage" target="_blank" rel="noreferrer">
               Open Storage
             </Button>
-            <Button component="a" href="/console/system/terminal" target="_blank" rel="noreferrer" variant="secondary">
+            <Button component="a" href="/cockpit/system/terminal" target="_blank" rel="noreferrer" variant="secondary">
               Open Terminal
             </Button>
             <Button variant="link" onClick={onRefresh}>
@@ -52,10 +52,10 @@ const StorageStep = ({
         <h2>Need to change the disk layout?</h2>
         <p>Use Cockpit to partition disks or import an existing pool, then come back and refresh this plan.</p>
         <div className="nas-storage-links">
-          <Button component="a" href="/console/storage" target="_blank" rel="noreferrer">
+          <Button component="a" href="/cockpit/storage" target="_blank" rel="noreferrer">
             Open Storage
           </Button>
-          <Button component="a" href="/console/system/terminal" target="_blank" rel="noreferrer" variant="secondary">
+          <Button component="a" href="/cockpit/system/terminal" target="_blank" rel="noreferrer" variant="secondary">
             Open Terminal
           </Button>
           <Button variant="link" onClick={onRefresh}>

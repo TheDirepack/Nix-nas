@@ -233,9 +233,9 @@ class IdentityModelTests(unittest.TestCase):
         payload = provider_request.kwargs["body"]
         self.assertEqual(provider_request.args[1], "providers/proxy/")
         self.assertEqual(payload["mode"], "forward_single")
-        self.assertEqual(payload["external_host"], "https://nas.local/console/")
+        self.assertEqual(payload["external_host"], "https://nas.local/cockpit/")
         self.assertEqual(payload["internal_host"], "http://127.0.0.1:9092")
-        self.assertEqual(application_request.kwargs["body"]["meta_launch_url"], "https://nas.local/console/")
+        self.assertEqual(application_request.kwargs["body"]["meta_launch_url"], "https://nas.local/cockpit/")
         self.assertEqual(outpost_request.kwargs["body"], {"providers": [9]})
         self.assertEqual(outpost_request.args[1], "outposts/instances/7/")
 

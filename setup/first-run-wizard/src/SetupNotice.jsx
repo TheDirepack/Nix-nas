@@ -9,7 +9,7 @@ export const RecoveryAlert = ({ title, message, onRefresh, status }) => (
     <p>{message}</p>
     {status && <p role="status">{status}</p>}
     <div className="nas-storage-links">
-      <Button component="a" href="/console/nas#/setup" target="_blank" rel="noreferrer" variant="secondary">
+      <Button component="a" href="/cockpit/nas#/setup" target="_blank" rel="noreferrer" variant="secondary">
         Open First start in Cockpit
       </Button>
       {onRefresh && (

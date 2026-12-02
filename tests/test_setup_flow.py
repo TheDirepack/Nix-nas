@@ -56,7 +56,7 @@ class TestCaddyConfig(unittest.TestCase):
         setup_end = content.find("\n  }\n", setup_start)
         self.assertIn("${caddyForwardAuth}", content[setup_start:setup_end], "/setup/* must require Authentik")
 
-        console_start = content.index("handle /console* {")
+        console_start = content.index("handle @cockpit {")
         console_end = content.find("\n  }\n", console_start)
         console = content[console_start:console_end]
         self.assertIn("${caddyForwardAuth}", console)

@@ -531,7 +531,7 @@ verify_bootstrap_authentik_proxy
   fail "Authentik did not select the first-boot environment"
 wait_http http://127.0.0.1:1021/identity/-/health/ready/
 assert_no_502_authentik_redirect / "locked base route"
-assert_no_502_authentik_redirect /console "locked console route"
+assert_no_502_authentik_redirect /cockpit "locked console route"
 start_browser_port_forward
 bootstrap_authz_secret_dir=$(mktemp -d /run/nas-bootstrap-authz-test.XXXXXX)
 cleanup_bootstrap_authz_secrets() {
@@ -967,13 +967,13 @@ case "$backend_admin" in 200|301|302|303|307|308) : ;; *) fail "trusted CopyPart
 assert_blocked /shares/
 assert_spoof_blocked /shares/
 assert_blocked /shares/admin/
-assert_spoof_blocked /console/
+assert_spoof_blocked /cockpit/
 assert_blocked /metrics/
 assert_blocked /alerts/
 
 # V2 routes must begin their unauthenticated flow at Authentik, rather than
 # falling through to the launcher after the flow completes.
-assert_no_502_authentik_redirect /console/ "managed Cockpit route"
+assert_no_502_authentik_redirect /cockpit/ "managed Cockpit route"
 assert_no_502_authentik_redirect /shares/ "managed application route"
 
 identity_code="$(http_code --resolve "$PUBLIC_HOST:443:127.0.0.1" "https://$PUBLIC_HOST/identity/")"
