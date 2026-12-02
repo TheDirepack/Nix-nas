@@ -511,6 +511,12 @@ class ManagedServicesV2SpecTests(unittest.TestCase):
             v2.retire_legacy_route_paths(edited)["services"]["copyparty"]["routes"]["dav"]["exposure"]["paths"],
             ["/dav", "/webdav"],
         )
+        unstripped = json.loads(json.dumps(legacy))
+        del unstripped["services"]["copyparty"]["routes"]["dav"]["proxy"]
+        self.assertEqual(
+            v2.retire_legacy_route_paths(unstripped)["services"]["copyparty"]["routes"]["dav"]["exposure"]["paths"],
+            ["/dav"],
+        )
         current = {"schemaVersion": 3, "services": {"cockpit": self.cockpit_service()}}
         self.assertIs(v2.retire_legacy_route_paths(current), current)
 

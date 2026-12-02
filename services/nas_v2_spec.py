@@ -630,10 +630,12 @@ COCKPIT_ROUTE_AUTH = {"mode": "identity", "capability": "admin"}
 
 # Routes the seed once placed outside a per-application prefix. Only the exact
 # seeded shape is moved; an administrator's own edits are left to validation.
-_LEGACY_ROUTE_PATHS = {
-    (COCKPIT_SERVICE_ID, "console"): ("/console", COCKPIT_ROUTE_PATH),
-    ("copyparty", "dav"): ("/dav", "/shares/dav"),
-}
+# Entries: (service id or None for any service, route id, old path, new path,
+# whether the route must also strip the old path).
+_LEGACY_ROUTE_PATHS: tuple[tuple[str | None, str, str, str, bool], ...] = (
+    (COCKPIT_SERVICE_ID, "console", "/console", COCKPIT_ROUTE_PATH, False),
+    (None, "dav", "/dav", "/shares/dav", True),
+)
 
 
 def _socket_paths(socket: str) -> set[str]:
@@ -681,26 +683,34 @@ def retire_legacy_route_paths(document: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(services, dict):
         return document
     result: dict[str, Any] | None = None
-    for (service_id, route_id), (old, new) in _LEGACY_ROUTE_PATHS.items():
-        service = services.get(service_id)
+    for service_id, service in services.items():
         routes = service.get("routes") if isinstance(service, dict) else None
-        route = routes.get(route_id) if isinstance(routes, dict) else None
-        if not isinstance(route, dict):
+        if not isinstance(routes, dict):
             continue
-        exposure = route.get("exposure")
-        if not isinstance(exposure, dict) or exposure.get("type") != "path" or list(exposure.get("paths", [])) != [old]:
-            continue
-        if result is None:
-            result = copy.deepcopy(document)
-        moved = result["services"][service_id]["routes"][route_id]
-        moved["exposure"]["paths"] = [new]
-        proxy = moved.get("proxy")
-        if isinstance(proxy, dict):
-            if proxy.get("stripPrefix") == old:
-                proxy["stripPrefix"] = new
-            headers = proxy.get("requestHeaders")
-            if isinstance(headers, dict) and headers.get("X-Forwarded-Prefix") == old:
-                headers["X-Forwarded-Prefix"] = new
+        for owner, route_id, old, new, strips in _LEGACY_ROUTE_PATHS:
+            route = routes.get(route_id)
+            if (owner is not None and service_id != owner) or not isinstance(route, dict):
+                continue
+            exposure = route.get("exposure")
+            proxy = route.get("proxy")
+            if (
+                not isinstance(exposure, dict)
+                or exposure.get("type") != "path"
+                or list(exposure.get("paths", [])) != [old]
+                or (strips and not (isinstance(proxy, dict) and proxy.get("stripPrefix") == old))
+            ):
+                continue
+            if result is None:
+                result = copy.deepcopy(document)
+            moved = result["services"][service_id]["routes"][route_id]
+            moved["exposure"]["paths"] = [new]
+            proxy = moved.get("proxy")
+            if isinstance(proxy, dict):
+                if proxy.get("stripPrefix") == old:
+                    proxy["stripPrefix"] = new
+                headers = proxy.get("requestHeaders")
+                if isinstance(headers, dict) and headers.get("X-Forwarded-Prefix") == old:
+                    headers["X-Forwarded-Prefix"] = new
     return document if result is None else result
 
 
