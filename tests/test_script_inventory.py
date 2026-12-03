@@ -6,6 +6,8 @@ import sys
 import tomllib
 import unittest
 
+from tests.go_binaries import binary
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
@@ -22,8 +24,8 @@ class ScriptInventoryTests(unittest.TestCase):
     def test_safe_cli_help_surfaces_do_not_touch_system_state(self):
         commands = [
             [sys.executable, "services/nas_doctor.py", "--help"],
-            [sys.executable, "services/nas_v2_control.py", "--help"],
-            [sys.executable, "services/nas_v2_cli.py", "--help"],
+            [str(binary("nas-v2")), "control", "--help"],
+            [str(binary("nas-v2")), "--help"],
             [sys.executable, "services/nas_identity_sync.py", "--help"],
             [sys.executable, "services/nas_setup.py", "--help"],
             [sys.executable, "services/nas_state.py", "--help"],

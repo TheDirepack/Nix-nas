@@ -17,10 +17,10 @@ SCHEMA = ROOT / "schemas" / "managed-services-v3.schema.json"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_accelerator as accelerator  # noqa: E402
-import nas_v2_quadlet as quadlet  # noqa: E402
-import nas_v2_spec as v2  # noqa: E402
-import nas_v2_systemd_native as systemd  # noqa: E402
+from tests.v2_reference import nas_v2_accelerator as accelerator  # noqa: E402
+from tests.v2_reference import nas_v2_quadlet as quadlet  # noqa: E402
+from tests import v2_reference_spec as v2  # noqa: E402
+from tests.v2_reference import nas_v2_systemd_native as systemd  # noqa: E402
 
 
 class V2QuadletTests(unittest.TestCase):
@@ -380,8 +380,6 @@ class V2QuadletTests(unittest.TestCase):
         files, manifest = systemd.generate_projection(
             effective,
             output_dir=output,
-            python_bin="/run/current-system/sw/bin/python3",
-            source_dir=pathlib.Path("/nix/store/v2/services"),
             systemctl_bin="/run/current-system/sw/bin/systemctl",
             uv_bin="/nix/store/uv/bin/uv",
         )
@@ -414,8 +412,6 @@ class V2QuadletTests(unittest.TestCase):
         files, _ = systemd.generate_projection(
             effective,
             output_dir=pathlib.Path("/projection"),
-            python_bin=sys.executable,
-            source_dir=SERVICES,
             systemctl_bin="/bin/true",
             uv_bin="/bin/true",
         )
@@ -457,8 +453,6 @@ class V2QuadletTests(unittest.TestCase):
         files, _manifest = systemd.generate_projection(
             effective,
             output_dir=pathlib.Path("/run/nas-control/systemd"),
-            python_bin="/run/current-system/sw/bin/python3",
-            source_dir=pathlib.Path("/nix/store/v2/services"),
             systemctl_bin="/run/current-system/sw/bin/systemctl",
             uv_bin="/nix/store/uv/bin/uv",
         )

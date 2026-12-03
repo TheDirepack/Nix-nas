@@ -166,20 +166,20 @@ class ContractTests(unittest.TestCase):
 
     def test_portal_and_service_routes_are_v2_projected(self) -> None:
         proxy = text("modules/nas/config/reverse-proxy.nix")
-        caddy = text("services/nas_v2_caddy.py")
+        caddy = text("go/cmd/nas-v2/caddy.go")
         projection = caddy
         self.assertIn("redir * ${cfg.identity.authentikPath}if/user/ 303", proxy)
         self.assertNotIn("templates", proxy)
         self.assertNotIn("file_server", proxy)
         self.assertNotIn("nasPortalStatic", proxy)
-        self.assertIn("generate_caddyfile", caddy)
-        self.assertIn("project", projection)
+        self.assertIn("runCaddyProject", caddy)
+        self.assertIn("caddy-project", projection)
         self.assertFalse((ROOT / "modules/nas/config/managed-services-migration.nix").exists())
         self.assertFalse((ROOT / "services" / "nas_portal.py").exists())
 
     def test_canonical_application_capabilities_replace_legacy_groups(self) -> None:
         common = text("services/nas_common.py")
-        caddy = text("services/nas_v2_caddy.py")
+        caddy = text("go/cmd/nas-v2/caddy.go")
         system = text("modules/nas/config/system.nix")
         self.assertIn("application_capability_group", common)
         self.assertIn("application_capability_allowed", common)

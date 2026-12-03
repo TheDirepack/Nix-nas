@@ -4,7 +4,6 @@ import pathlib
 import sys
 import tempfile
 import unittest
-from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SERVICES = ROOT / "services"
@@ -12,7 +11,7 @@ SCHEMA = ROOT / "schemas" / "managed-services-v3.schema.json"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_editor as editor  # noqa: E402
+from tests.v2_reference import nas_v2_editor as editor  # noqa: E402
 
 
 def minimal_yaml(name: str = "demo") -> str:
@@ -58,7 +57,7 @@ class RevisionTests(unittest.TestCase):
             self.assertEqual(editor.read_document(desired_path=p, schema_path=SCHEMA)["revision"], rev2)
 
     def test_control_does_not_restore_yaml_after_reconcile_failure(self):
-        import nas_v2_control as control
+        from tests.test_v2_control import control_call, systemctl_fixture
 
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
@@ -66,22 +65,14 @@ class RevisionTests(unittest.TestCase):
             source = root / "replacement.yaml"
             desired.write_text(minimal_yaml("a"), encoding="utf-8")
             source.write_text(minimal_yaml("b"), encoding="utf-8")
-            original_desired = control.DESIRED_PATH
-            original_schema = control.SCHEMA_PATH
-            try:
-                control.DESIRED_PATH = desired
-                control.SCHEMA_PATH = SCHEMA
-                revision = editor.read_document(desired_path=desired, schema_path=SCHEMA)["revision"]
-                with mock.patch.object(control, "_reconcile", side_effect=control.ControlError("reconcile failed")):
-                    with self.assertRaisesRegex(control.ControlError, "reconcile failed"):
-                        control.replace_from_source(str(source), revision)
-                # Rollback belongs to the guarded Git reconcile transaction.
-                # The control CLI must not race it by restoring prior text.
-                self.assertEqual(desired.read_text(encoding="utf-8"), minimal_yaml("b"))
-                self.assertFalse(hasattr(control, "_rollback"))
-            finally:
-                control.DESIRED_PATH = original_desired
-                control.SCHEMA_PATH = original_schema
+            revision = editor.read_document(desired_path=desired, schema_path=SCHEMA)["revision"]
+            systemctl = systemctl_fixture(root, fail="start")
+            failed = control_call(
+                desired, root / "effective.json", "replace-document", str(source), revision, systemctl=systemctl
+            )
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn("fixture failed", failed.stderr)
+            self.assertEqual(desired.read_text(encoding="utf-8"), minimal_yaml("b"))
 
 
 if __name__ == "__main__":

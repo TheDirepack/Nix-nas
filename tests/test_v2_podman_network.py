@@ -9,10 +9,10 @@ SERVICES = ROOT / "services"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_network as network  # noqa: E402
-import nas_v2_podman_network as podman_network  # noqa: E402
-import nas_v2_quadlet as quadlet  # noqa: E402
-import nas_v2_systemd_reconcile as reconcile  # noqa: E402
+from tests.v2_reference import nas_v2_network as network  # noqa: E402
+from tests.v2_reference import nas_v2_podman_network as podman_network  # noqa: E402
+from tests.v2_reference import nas_v2_quadlet as quadlet  # noqa: E402
+from tests import v2_reference_systemd_reconcile as reconcile  # noqa: E402
 
 
 class V2PodmanNetworkTests(unittest.TestCase):
@@ -310,7 +310,6 @@ class V2PodmanNetworkTests(unittest.TestCase):
         }
         effective, service = self.service(policy=policy)
         self.assertTrue(network.requires_firewalld(effective))
-        self.assertTrue(network._external_egress(policy))
         with self.assertRaisesRegex(network.PodmanNetworkProjectionError, "firewalld policy projection"):
             network.quadlet_network_reference(effective, "demo", service, firewalld_enabled=False)
         self.assertEqual(
@@ -327,7 +326,6 @@ class V2PodmanNetworkTests(unittest.TestCase):
             "web": {"protocol": "tcp", "exposure": {"port": 8080}, "firewall": False},
         }
         self.assertTrue(network._has_listeners(service))
-        self.assertFalse(network._listener_firewall_requested(service))
         self.assertTrue(network.requires_firewalld(effective))
         with self.assertRaisesRegex(network.PodmanNetworkProjectionError, "firewalld policy projection"):
             network.quadlet_network_reference(effective, "demo", service, firewalld_enabled=False)

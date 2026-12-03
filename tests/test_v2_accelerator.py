@@ -1,22 +1,24 @@
 from __future__ import annotations
 
+import json
 import os
 import pathlib
+import shlex
 import subprocess
 import sys
 import tempfile
 import unittest
-from typing import cast
-from unittest import mock
+from typing import Any, cast
+
+from tests.go_binaries import binary
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "services"))
 
-import nas_v2_accelerator as accelerator  # noqa: E402
-import nas_v2_platform_probe as platform_probe  # noqa: E402
-import nas_v2_quadlet as quadlet  # noqa: E402
-from nas_v2_systemd_attachments import SystemdAttachmentError  # noqa: E402
-from nas_v2_systemd_native import attachment_lines  # noqa: E402
+from tests.v2_reference import nas_v2_accelerator as accelerator  # noqa: E402
+from tests.v2_reference import nas_v2_quadlet as quadlet  # noqa: E402
+from tests.v2_reference.nas_v2_systemd_attachments import SystemdAttachmentError  # noqa: E402
+from tests.v2_reference.nas_v2_systemd_native import attachment_lines  # noqa: E402
 
 
 def service(runtime_type: str, request: dict[str, object]) -> dict[str, object]:
@@ -70,6 +72,55 @@ def inventory() -> dict[str, object]:
     }
 
 
+class ProbeError(RuntimeError):
+    pass
+
+
+def probe_inventory(
+    base: dict[str, Any],
+    *,
+    sys_class_drm: pathlib.Path,
+    dev_root: pathlib.Path,
+    cdi_device_names: set[str],
+    proc_nvidia_gpus: pathlib.Path | None = None,
+    toolkit: pathlib.Path | None = None,
+) -> dict[str, Any]:
+    with tempfile.TemporaryDirectory() as raw:
+        root = pathlib.Path(raw)
+        source = root / "base.json"
+        source.write_text(json.dumps({"schemaVersion": 1, **base}), encoding="utf-8")
+        output = root / "platform.json"
+        if toolkit is None:
+            toolkit = root / "nvidia-ctk"
+            lines = " ".join(shlex.quote(value) for value in sorted(cdi_device_names))
+            toolkit.write_text(f"#!/bin/sh\nprintf '%s\\n' {lines}\n", encoding="utf-8")
+            toolkit.chmod(0o755)
+        result = subprocess.run(
+            [
+                binary("nas-v2"),
+                "platform-probe",
+                "--base",
+                source,
+                "--output",
+                output,
+                "--sys-class-drm",
+                sys_class_drm,
+                "--dev-root",
+                dev_root,
+                "--proc-nvidia-gpus",
+                proc_nvidia_gpus or (root / "missing-proc"),
+            ],
+            env={**os.environ, "NAS_V2_NVIDIA_CTK_BIN": str(toolkit)},
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=15,
+        )
+        if result.returncode != 0:
+            raise ProbeError(result.stderr)
+        return json.loads(output.read_bytes())
+
+
 class PlatformProbeTests(unittest.TestCase):
     def test_probe_discovers_drm_nvidia_device_set_and_cdi(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -97,7 +148,7 @@ class PlatformProbeTests(unittest.TestCase):
                     "gpu-nvidia-cdi": True,
                 },
             }
-            result = platform_probe.probe_inventory(
+            result = probe_inventory(
                 base,
                 sys_class_drm=sys_drm,
                 dev_root=dev,
@@ -130,7 +181,7 @@ class PlatformProbeTests(unittest.TestCase):
             dev.mkdir()
             (dev / "nvidia0").touch()
             (dev / "nvidia00").touch()
-            result = platform_probe.probe_inventory(
+            result = probe_inventory(
                 {"schemaVersion": 1, "capabilities": {"gpu-nvidia": True, "gpu-nvidia-cdi": True}},
                 sys_class_drm=pathlib.Path(temporary) / "empty-drm",
                 dev_root=dev,
@@ -162,7 +213,7 @@ class PlatformProbeTests(unittest.TestCase):
             uuid_b = "GPU-bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
             (first / "information").write_text(f"GPU UUID: {uuid_a}\nDevice Minor: 2\n", encoding="ascii")
             (second / "information").write_text(f"GPU UUID: {uuid_b}\nDevice Minor: 0\n", encoding="ascii")
-            result = platform_probe.probe_inventory(
+            result = probe_inventory(
                 {"capabilities": {"gpu-nvidia": True, "gpu-nvidia-cdi": True}},
                 sys_class_drm=root / "no-drm",
                 dev_root=dev,
@@ -192,7 +243,7 @@ class PlatformProbeTests(unittest.TestCase):
             dev = root / "dev"
             dev.mkdir()
             (dev / "nvidia3").touch()
-            result = platform_probe.probe_inventory(
+            result = probe_inventory(
                 {"capabilities": {"gpu-nvidia": True, "gpu-nvidia-cdi": True}},
                 sys_class_drm=root / "no-drm",
                 dev_root=dev,
@@ -220,7 +271,7 @@ class PlatformProbeTests(unittest.TestCase):
             info = proc / "0000:03:00.0"
             info.mkdir(parents=True)
             (info / "information").write_text("GPU UUID: GPU-not-a-uuid\nDevice Minor: 3\n", encoding="ascii")
-            result = platform_probe.probe_inventory(
+            result = probe_inventory(
                 {"capabilities": {"gpu-nvidia": True, "gpu-nvidia-cdi": True}},
                 sys_class_drm=root / "no-drm",
                 dev_root=dev,
@@ -247,7 +298,7 @@ class PlatformProbeTests(unittest.TestCase):
             info.mkdir(parents=True)
             uuid = "GPU-cccccccc-cccc-cccc-cccc-cccccccccccc"
             (info / "information").write_text(f"GPU UUID: {uuid}\nDevice Minor: 3\n", encoding="ascii")
-            result = platform_probe.probe_inventory(
+            result = probe_inventory(
                 {"capabilities": {"gpu-nvidia": True, "gpu-nvidia-cdi": True}},
                 sys_class_drm=root / "no-drm",
                 dev_root=dev,
@@ -272,7 +323,7 @@ class PlatformProbeTests(unittest.TestCase):
             info.mkdir(parents=True)
             uuid = "GPU-cccccccc-cccc-cccc-cccc-cccccccccccc"
             (info / "information").write_text(f"GPU UUID: {uuid}\nDevice Minor: 3\n", encoding="ascii")
-            result = platform_probe.probe_inventory(
+            result = probe_inventory(
                 {"capabilities": {"gpu-nvidia": True, "gpu-nvidia-cdi": True}},
                 sys_class_drm=root / "no-drm",
                 dev_root=dev,
@@ -299,7 +350,7 @@ class PlatformProbeTests(unittest.TestCase):
             info.mkdir(parents=True)
             uuid = "GPU-dddddddd-dddd-dddd-dddd-dddddddddddd"
             (info / "information").write_text(f"GPU UUID: {uuid}\nDevice Minor: 0\n", encoding="ascii")
-            result = platform_probe.probe_inventory(
+            result = probe_inventory(
                 {"capabilities": {"gpu-nvidia": True, "gpu-nvidia-cdi": True}},
                 sys_class_drm=root / "no-drm",
                 dev_root=dev,
@@ -310,49 +361,40 @@ class PlatformProbeTests(unittest.TestCase):
             self.assertIn({"type": "cdi", "value": f"nvidia.com/gpu={uuid}"}, nvidia["selectors"])
             self.assertEqual({"type": "cdi", "value": "nvidia.com/gpu=all"}, nvidia["allSelector"])
 
-    def test_cdi_names_must_be_reported_by_toolkit(self) -> None:
-        good = subprocess.CompletedProcess(
-            args=["nvidia-ctk", "cdi", "list"],
-            returncode=0,
-            stdout=(
-                "INFO NVIDIA devices\n"
-                "nvidia.com/gpu=0\n"
-                "nvidia.com/gpu=GPU-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa\n"
-                "nvidia.com/gpu=all\n"
-            ),
-            stderr="",
-        )
-        with mock.patch.object(platform_probe.subprocess, "run", return_value=good) as run:
-            listed = platform_probe._listed_nvidia_cdi_devices("nvidia-ctk")
-        self.assertIn("nvidia.com/gpu=all", listed)
-        self.assertIn("nvidia.com/gpu=GPU-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", listed)
-        self.assertNotIn("INFO NVIDIA devices", listed)
-        run.assert_called_once_with(
-            ["nvidia-ctk", "cdi", "list"],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=10,
-        )
+    def test_toolkit_receives_fixed_args_and_nonzero_exit_falls_back(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            dev = root / "dev"
+            dev.mkdir()
+            (dev / "nvidia3").touch()
+            toolkit = root / "toolkit"
+            toolkit.write_text(
+                '#!/bin/sh\n[ "$*" = "cdi list" ] || exit 1\nprintf "%s\\n" nvidia.com/gpu=all\n',
+                encoding="utf-8",
+            )
+            toolkit.chmod(0o755)
 
-        failed = subprocess.CompletedProcess(args=[], returncode=1, stdout="nvidia.com/gpu=all", stderr="error")
-        with mock.patch.object(platform_probe.subprocess, "run", return_value=failed):
-            self.assertEqual(platform_probe._listed_nvidia_cdi_devices("nvidia-ctk"), set())
-        with mock.patch.object(platform_probe.subprocess, "run", side_effect=FileNotFoundError()):
-            self.assertEqual(platform_probe._listed_nvidia_cdi_devices("nvidia-ctk"), set())
-        timeout = subprocess.TimeoutExpired(cmd=["nvidia-ctk", "cdi", "list"], timeout=10)
-        with mock.patch.object(platform_probe.subprocess, "run", side_effect=timeout):
-            self.assertEqual(platform_probe._listed_nvidia_cdi_devices("nvidia-ctk"), set())
+            def probe():
+                return probe_inventory(
+                    {"capabilities": {"gpu-nvidia": True, "gpu-nvidia-cdi": True}},
+                    sys_class_drm=root / "drm",
+                    dev_root=dev,
+                    proc_nvidia_gpus=root / "proc",
+                    cdi_device_names=set(),
+                    toolkit=toolkit,
+                )
 
-    def test_cli_accepts_the_toolkit_binary_and_environment_default(self) -> None:
-        parser = platform_probe.build_parser()
-        explicit = parser.parse_args(
-            ["--base", "base.json", "--output", "out.json", "--nvidia-ctk-bin", "/run/nix-ctk"]
-        )
-        self.assertEqual("/run/nix-ctk", explicit.nvidia_ctk_bin)
-        with mock.patch.dict(os.environ, {"NAS_V2_NVIDIA_CTK_BIN": "/env/nvidia-ctk"}, clear=False):
-            from_environment = platform_probe.build_parser().parse_args(["--base", "base.json", "--output", "out.json"])
-        self.assertEqual("/env/nvidia-ctk", from_environment.nvidia_ctk_bin)
+            result = probe()
+            self.assertEqual(
+                result["accelerators"]["NVIDIA"]["selectors"],
+                [{"type": "devices", "values": [str(dev / "nvidia3")]}],
+            )
+            toolkit.write_text("#!/bin/sh\nprintf '%s\\n' nvidia.com/gpu=all\nexit 1\n", encoding="utf-8")
+            result = probe()
+            self.assertIn(
+                {"type": "cdi", "value": "nvidia.com/gpu=3"},
+                result["accelerators"]["NVIDIA"]["selectors"],
+            )
 
     def _probe_with_driver_identities(self, identity_files: dict[str, str]) -> dict[str, object]:
         with tempfile.TemporaryDirectory() as temporary:
@@ -365,7 +407,7 @@ class PlatformProbeTests(unittest.TestCase):
                 info = proc / device
                 info.mkdir(parents=True)
                 (info / "information").write_text(information, encoding="ascii")
-            return platform_probe.probe_inventory(
+            return probe_inventory(
                 {"capabilities": {"gpu-nvidia": True, "gpu-nvidia-cdi": True}},
                 sys_class_drm=root / "no-drm",
                 dev_root=dev,
@@ -375,7 +417,7 @@ class PlatformProbeTests(unittest.TestCase):
 
     def test_duplicate_driver_minor_fails_closed(self) -> None:
         # Distinct UUIDs, same minor: only the duplicate-minor check can reject this.
-        with self.assertRaisesRegex(platform_probe.PlatformProbeError, "duplicate NVIDIA GPU minor"):
+        with self.assertRaisesRegex(ProbeError, "duplicate NVIDIA GPU minor"):
             self._probe_with_driver_identities(
                 {
                     "0000:01:00.0": "GPU UUID: GPU-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa\nDevice Minor: 0\n",
@@ -385,7 +427,7 @@ class PlatformProbeTests(unittest.TestCase):
 
     def test_duplicate_driver_uuid_fails_closed(self) -> None:
         # Distinct minors, same UUID: only the duplicate-UUID check can reject this.
-        with self.assertRaisesRegex(platform_probe.PlatformProbeError, "duplicate NVIDIA GPU UUID"):
+        with self.assertRaisesRegex(ProbeError, "duplicate NVIDIA GPU UUID"):
             self._probe_with_driver_identities(
                 {
                     "0000:01:00.0": "GPU UUID: GPU-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa\nDevice Minor: 0\n",
@@ -546,7 +588,7 @@ class AcceleratorResolutionTests(unittest.TestCase):
                 info = proc / f"0000:0{index}:00.0"
                 info.mkdir(parents=True)
                 (info / "information").write_text(f"GPU UUID: {uuid}\nDevice Minor: {minor}\n", encoding="ascii")
-            probed = platform_probe.probe_inventory(
+            probed = probe_inventory(
                 {"capabilities": {"gpu-nvidia": True, "gpu-nvidia-cdi": True}},
                 sys_class_drm=root / "no-drm",
                 dev_root=dev,
@@ -784,7 +826,7 @@ class CdiNameStrategyContractTests(unittest.TestCase):
             info.mkdir(parents=True)
             uuid = "GPU-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
             (info / "information").write_text(f"GPU UUID: {uuid}\nDevice Minor: 0\n", encoding="ascii")
-            result = platform_probe.probe_inventory(
+            result = probe_inventory(
                 {"capabilities": {"gpu-nvidia": True, "gpu-nvidia-cdi": True}},
                 sys_class_drm=root / "no-drm",
                 dev_root=dev,

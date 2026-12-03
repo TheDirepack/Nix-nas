@@ -41,7 +41,7 @@ names.
 - `modules/nas/config/host-platform.nix` keeps index as the primary strategy and
   the UUID strategy in `extraArgs`, so the generator publishes one CDI device per
   GPU per strategy.
-- `services/nas_v2_platform_probe.py` reads `Device Minor` and `GPU UUID` from
+- `nas-v2 platform-probe` reads `Device Minor` and `GPU UUID` from
   `/proc/driver/nvidia/gpus/*/information` and emits `nvidia.com/gpu=GPU-<uuid>`
   when it can resolve one, falling back to `nvidia.com/gpu=<minor>` when it cannot
   or when the installed provider only publishes index names. The device-node

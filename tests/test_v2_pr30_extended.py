@@ -16,12 +16,12 @@ SCHEMA = ROOT / "schemas" / "managed-services-v3.schema.json"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_backup as backup  # noqa: E402
-import nas_v2_caddy as caddy  # noqa: E402
-import nas_v2_network as net  # noqa: E402
-import nas_v2_spec as spec  # noqa: E402
-import nas_v2_systemd_reconcile as sysrec  # noqa: E402
-import nas_v2_bootstrap as bootstrap  # noqa: E402
+from tests import v2_reference_backup_runtime as backup  # noqa: E402
+from tests.v2_reference import nas_v2_caddy as caddy  # noqa: E402
+from tests.v2_reference import nas_v2_network as net  # noqa: E402
+from tests import v2_reference_spec as spec  # noqa: E402
+from tests import v2_reconcile_native as sysrec  # noqa: E402
+from tests.test_v2_bootstrap import seed_authority  # noqa: E402
 
 try:
     from hypothesis import HealthCheck, given, settings, strategies as st
@@ -240,7 +240,7 @@ class V2SeedGenerationTests(unittest.TestCase):
                 "schemaVersion: 3\nservices:\n  demo:\n    name: Demo\n    workload: {kind: daemon}\n    runtime: {type: systemd, unit: demo.service}\n",
                 encoding="utf-8",
             )
-            result = bootstrap.migrate(desired=desired, seed=seed, marker=marker, schema=SCHEMA, platform=None)
+            result = seed_authority(desired=desired, seed=seed, marker=marker, schema=SCHEMA, platform=None)
             self.assertTrue(result["changed"])
             self.assertEqual(result["reason"], "initial-seed")
             self.assertFalse(marker.exists())
@@ -249,7 +249,7 @@ class V2SeedGenerationTests(unittest.TestCase):
                 "schemaVersion: 3\nservices:\n  new:\n    name: New\n    workload: {kind: daemon}\n    runtime: {type: systemd, unit: new.service}\n",
                 encoding="utf-8",
             )
-            result2 = bootstrap.migrate(desired=desired, seed=seed, marker=marker, schema=SCHEMA, platform=None)
+            result2 = seed_authority(desired=desired, seed=seed, marker=marker, schema=SCHEMA, platform=None)
             self.assertFalse(result2["changed"])
             self.assertIn(result2["reason"], ("authority-exists", "authority-created-concurrently"))
             self.assertIn("demo:", desired.read_text(encoding="utf-8"))
@@ -269,7 +269,7 @@ class V2SeedGenerationTests(unittest.TestCase):
                 encoding="utf-8",
             )
             with self.assertRaises(Exception):
-                bootstrap.migrate(desired=desired, seed=seed, marker=marker, schema=SCHEMA, platform=None)
+                seed_authority(desired=desired, seed=seed, marker=marker, schema=SCHEMA, platform=None)
             self.assertEqual(desired.read_text(encoding="utf-8"), original)
             self.assertTrue(marker.exists())
 
@@ -1024,15 +1024,15 @@ class V2ReleaseManifestIdempotenceTests(unittest.TestCase):
         self.assertIn(f"policies/{net.remote_admin_policy_name()}", files)
 
     def test_backend_projection_has_no_application_names(self):
-        text = (ROOT / "services/nas_v2_backup.py").read_text(encoding="utf-8").lower()
+        text = (ROOT / "go/cmd/nas-v2/backup_runtime.go").read_text(encoding="utf-8").lower()
         for name in ("authentik", "copyparty", "syncthing", "vaultwarden"):
             self.assertNotIn(name, text)
-        text2 = (ROOT / "services/nas_v2_network.py").read_text(encoding="utf-8").lower()
+        text2 = (ROOT / "go/cmd/nas-v2/network_projection.go").read_text(encoding="utf-8").lower()
         for name in ("authentik", "copyparty", "vaultwarden"):
             self.assertNotIn(name, text2)
 
     def test_portal_projection_is_sorted_and_visible_only(self):
-        import nas_v2_caddy as portal  # noqa: E402
+        from tests.v2_reference import nas_v2_caddy as portal  # noqa: E402
 
         eff = spec.compile_document(
             {

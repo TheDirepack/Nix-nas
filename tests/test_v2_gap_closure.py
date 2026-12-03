@@ -9,26 +9,26 @@ import tempfile
 import unittest
 import unittest.mock as mock
 
+from tests.v2_caddy_fixture import caddy_state
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SERVICES = ROOT / "services"
 SCHEMA = ROOT / "schemas" / "managed-services-v3.schema.json"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_apply as apply_mod  # noqa: E402
-import nas_v2_backup as backup  # noqa: E402
-import nas_v2_bootstrap as bootstrap  # noqa: E402
-import nas_v2_caddy as caddy  # noqa: E402
-import nas_v2_firewalld_reconcile as fwrec  # noqa: E402
-import nas_v2_network as net  # noqa: E402
-import nas_v2_podman_network as podnet  # noqa: E402
-import nas_v2_session as sess  # noqa: E402
-import nas_v2_spec as spec  # noqa: E402
-import nas_v2_editor as editor  # noqa: E402
-import nas_v2_systemd_native as sysd  # noqa: E402
-import nas_v2_systemd_attachments as sysattach  # noqa: E402
-import nas_v2_systemd_reconcile as recon  # noqa: E402
-from nas_v2_accelerator import enabled_capabilities, is_cdi_selector, load_platform_inventory  # noqa: E402
+from tests.v2_reference import nas_v2_apply as apply_mod  # noqa: E402
+from tests.v2_reference import nas_v2_backup as backup  # noqa: E402
+from tests import v2_reference_backup_runtime as backup_runtime  # noqa: E402
+from tests.v2_reference import nas_v2_caddy as caddy  # noqa: E402
+from tests.v2_reference import nas_v2_network as net  # noqa: E402
+from tests.v2_reference import nas_v2_podman_network as podnet  # noqa: E402
+from tests import v2_reference_spec as spec  # noqa: E402
+from tests.v2_reference import nas_v2_editor as editor  # noqa: E402
+from tests.v2_reference import nas_v2_systemd_native as sysd  # noqa: E402
+from tests.v2_reference import nas_v2_systemd_attachments as sysattach  # noqa: E402
+from tests import v2_reference_systemd_reconcile as recon  # noqa: E402
+from tests.v2_reference.nas_v2_accelerator import enabled_capabilities, load_platform_inventory  # noqa: E402
 
 
 def _effective_for(service_id="demo", service_extra=None, resources=None, credentials=None):
@@ -240,28 +240,30 @@ class CaddyGapTests(unittest.TestCase):
         return spec.compile_document({"schemaVersion": 3, "services": {"demo": service}}, self.schema)
 
     def test_header_name_and_matcher(self):
-        self.assertEqual(caddy._header_name("X-Custom"), "X-Custom")
+        self.assertIn(
+            'request_header X-Custom "value"',
+            caddy.generate_caddyfile(caddy_state(proxy={"requestHeaders": {"X-Custom": "value"}})),
+        )
         with self.assertRaises(caddy.CaddyProjectionError):
-            caddy._header_name("Bad Header")
-        self.assertEqual(caddy._matcher("a-b", "c", "x"), "v2_a_b_c_x")
+            caddy.generate_caddyfile(caddy_state(proxy={"requestHeaders": {"Bad Header": "value"}}))
+        self.assertIn("@v2_a_b_web_path_0", caddy.generate_caddyfile(caddy_state(service="a-b")))
 
     def test_safe_posix_and_path_patterns(self):
-        self.assertEqual(str(caddy._safe_posix("/ok/path", "msg")), "/ok/path")
-        with self.assertRaises(caddy.CaddyProjectionError):
-            caddy._safe_posix("relative", "msg")
-        with self.assertRaises(caddy.CaddyProjectionError):
-            caddy._safe_posix("/bad{brace", "msg")
-        self.assertEqual(caddy._path_patterns("/"), ("/*",))
-        self.assertEqual(caddy._path_patterns("/api/"), ("/api/", "/api", "/api/*"))
-        self.assertEqual(caddy._path_patterns("/api"), ("/api", "/api/*"))
-        with self.assertRaises(caddy.CaddyProjectionError):
-            caddy._path_patterns("no-slash")
-        with self.assertRaises(caddy.CaddyProjectionError):
-            caddy._path_patterns("/wildcard*")
+        target = {"type": "unix-http", "socket": "/ok/path"}
+        self.assertIn("reverse_proxy unix//ok/path", caddy.generate_caddyfile(caddy_state(target=target)))
+        for bad in ("relative", "/bad{brace"):
+            with self.subTest(bad=bad), self.assertRaises(caddy.CaddyProjectionError):
+                caddy.generate_caddyfile(caddy_state(target={**target, "socket": bad}))
+        for path, patterns in (("/", '"/*"'), ("/api/", '"/api/" "/api" "/api/*"'), ("/api", '"/api" "/api/*"')):
+            with self.subTest(path=path):
+                self.assertIn(f"path {patterns}", caddy.generate_caddyfile(caddy_state(path=path)))
+        for bad in ("no-slash", "/wildcard*"):
+            with self.subTest(bad=bad), self.assertRaises(caddy.CaddyProjectionError):
+                caddy.generate_caddyfile(caddy_state(path=bad))
 
     def test_q_control_rejection(self):
         with self.assertRaises(caddy.CaddyProjectionError):
-            caddy._q("bad\x00")
+            caddy.generate_caddyfile(caddy_state(proxy={"requestHeaders": {"X-Bad": "bad\x00"}}))
 
     def test_render_native_activation_and_upstream_auth_boundary(self):
         svc = {
@@ -345,7 +347,8 @@ class CaddyGapTests(unittest.TestCase):
         eff = self._eff(svc)
         data = caddy.portal_bytes(eff)
         self.assertIn(b"Demo", data)
-        self.assertEqual(caddy._route_url({"type": "path", "paths": ["/a"]}, {"url": "/custom"}), "/custom")
+        eff["derived"]["routes"][0]["portal"]["url"] = "/custom"
+        self.assertEqual(caddy.compile_portal_projection(eff)["entries"][0]["url"], "/custom")
         with self.assertRaises(caddy.PortalProjectionError):
             caddy.compile_portal_projection({"schemaVersion": 2, "services": {}})
 
@@ -440,12 +443,9 @@ class SystemdGapTests(unittest.TestCase):
             )
             src = pathlib.Path(tmp) / "src"
             src.mkdir()
-            (src / "nas_v2_exec_runner.py").write_text("# stub", encoding="utf-8")
             files, manifest = sysd.generate_projection(
                 eff,
                 output_dir=out,
-                python_bin="/run/current-system/sw/bin/python3",
-                source_dir=src,
                 systemctl_bin="/bin/systemctl",
                 uv_bin="/bin/uv",
             )
@@ -466,8 +466,6 @@ class SystemdGapTests(unittest.TestCase):
             files2, _ = sysd.generate_projection(
                 eff2,
                 output_dir=out,
-                python_bin="/bin/python3",
-                source_dir=src,
                 systemctl_bin="/bin/systemctl",
                 uv_bin="/bin/uv",
             )
@@ -498,17 +496,17 @@ class SystemdGapTests(unittest.TestCase):
                 sysd.generate_projection(
                     eff,
                     output_dir=out,
-                    python_bin="/bin/python3",
-                    source_dir=src,
                     systemctl_bin="/bin/systemctl",
                     uv_bin="/bin/uv",
                 )
 
-    def test_quote_and_protect_conflicts(self):
-        with self.assertRaises(sysattach.SystemdAttachmentError):
-            sysattach._quote_attachment("bad\n")
-        with self.assertRaises(sysattach.SystemdAttachmentError):
-            sysattach._bind_path("/bad:colon", field="test")
+    def test_generated_attachment_rejects_unsafe_storage_paths(self):
+        for path in ("/bad:colon", "/bad\nline"):
+            with self.subTest(path=path), self.assertRaises(sysattach.SystemdAttachmentError):
+                sysattach.attachment_lines(
+                    {"storageResources": {"data": {"path": path}}},
+                    {"storage": [{"resource": "data", "mountPath": "/srv/data", "access": "read"}]},
+                )
 
     def test_validate_projection_no_files(self):
         sysd.validate_projection({}, systemd_analyze_bin="/bin/true")
@@ -519,12 +517,9 @@ class BackupGapTests(unittest.TestCase):
     def setUpClass(cls):
         cls.schema = spec.load_schema(SCHEMA)
 
-    def test_absolute_source_and_runtime_safe(self):
-        self.assertIsNotNone(backup._absolute_source("/ok", label="x"))
-        with self.assertRaises(backup.BackupVerificationError):
-            backup._absolute_source("relative", label="x")
-        with self.assertRaises(backup.BackupRuntimeError):
-            backup._runtime_safe_absolute_path("relative", label="x")
+    def test_runtime_rejects_relative_sources(self):
+        with self.assertRaises(backup_runtime.BackupRuntimeError):
+            backup_runtime._runtime_safe_absolute_path("relative", label="x")
 
     def test_compile_backup_projection_native_dump(self):
         doc = {
@@ -602,12 +597,12 @@ class BackupGapTests(unittest.TestCase):
             paths = t / "paths"
             state = t / "state.json"
             inv.write_text(json.dumps({"schemaVersion": 99, "resources": []}), encoding="utf-8")
-            with self.assertRaises(backup.BackupRuntimeError):
-                backup.prepare(
+            with self.assertRaises(backup_runtime.BackupRuntimeError):
+                backup_runtime.prepare(
                     inventory_path=inv, paths_path=paths, state_path=state, zfs_bin="true", systemctl_bin="true"
                 )
             state.unlink(missing_ok=True)
-            res = backup.cleanup(state_path=state, paths_path=paths, zfs_bin="true")
+            res = backup_runtime.cleanup(state_path=state, paths_path=paths, zfs_bin="true")
             self.assertEqual(res["destroyed"], [])
             inv.write_text(
                 json.dumps(
@@ -626,19 +621,15 @@ class BackupGapTests(unittest.TestCase):
             res2 = backup.verify(inventory_path=inv, restore_root=root, pg_restore_bin="true")
             self.assertEqual(res2["schemaVersion"], 1)
             self.assertIsNotNone(backup.build_verify_parser())
-            self.assertIsNotNone(backup.build_parser())
-            f = t / "test.txt"
-            f.write_bytes(b"hello")
-            self.assertTrue(backup._has_prefix(f, b"hel", restore_root=t))
-            self.assertFalse(backup._has_prefix(f, b"world", restore_root=t))
+            self.assertIsNotNone(backup_runtime.build_parser())
             rc = backup.verify_main(["--inventory", str(inv), "--restore-root", str(t / "nonexistent")])
             self.assertEqual(rc, 2)
             inv2 = t / "inv2.json"
             inv2.write_text(json.dumps({"schemaVersion": 1, "resources": []}), encoding="utf-8")
-            with mock.patch("nas_v2_backup._run", return_value="ok"):
+            with mock.patch("tests.v2_reference_backup_runtime._run", return_value="ok"):
                 out_paths = t / "out_paths"
                 out_state = t / "out_state"
-                result = backup.prepare(
+                result = backup_runtime.prepare(
                     inventory_path=inv2,
                     paths_path=out_paths,
                     state_path=out_state,
@@ -693,61 +684,6 @@ class NetworkGapTests(unittest.TestCase):
             manifest = {"quadletLinks": [], "links": [], "ownedUnits": []}
             podnet.augment_projection({"services": {}}, output_dir=out, files=files, manifest=manifest)
             self.assertEqual(files, {})
-
-    def test_native_firewalld_reconcile_requires_manifest_and_safe_namespace(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            t = pathlib.Path(tmp)
-            with self.assertRaises(fwrec.FirewalldReconcileError):
-                fwrec.reconcile(manifest_path=t / "missing.json", firewall_cmd="true")
-            with self.assertRaises(fwrec.FirewalldReconcileError):
-                fwrec._check_object({"kind": "zone", "name": "bad", "interface": "nv20123456789a"})
-
-
-class BootstrapGapTests(unittest.TestCase):
-    def test_is_seed_stub_and_yaml_files(self):
-        from ruamel.yaml.comments import CommentedMap
-
-        stub = CommentedMap()
-        stub["schemaVersion"] = 3
-        stub["services"] = CommentedMap()
-        self.assertTrue(bootstrap._is_seed_stub(stub))
-        stub["extra"] = 1
-        self.assertFalse(bootstrap._is_seed_stub(stub))
-        with tempfile.TemporaryDirectory() as tmp:
-            d = pathlib.Path(tmp)
-            self.assertEqual(bootstrap._yaml_files(d), [])
-            (d / "a.yaml").write_text("x: 1", encoding="utf-8")
-            self.assertEqual(len(bootstrap._yaml_files(d)), 1)
-            self.assertTrue(bootstrap._is_directory_desired(d))
-            self.assertFalse(bootstrap._is_directory_desired(d / "a.yaml"))
-
-    def test_atomic_dump_and_marker(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            d = pathlib.Path(tmp)
-            p = d / "svc.yaml"
-            from ruamel.yaml.comments import CommentedMap
-
-            cm = CommentedMap()
-            cm["schemaVersion"] = 3
-            cm["services"] = CommentedMap()
-            bootstrap._atomic_dump(p, cm)
-            self.assertTrue(p.exists())
-            marker = d / "marker"
-            marker.write_text("", encoding="utf-8")
-            bootstrap._clear_marker(marker)
-            self.assertFalse(marker.exists())
-            bootstrap._clear_marker(marker)
-
-    def test_migrate_no_marker(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            d = pathlib.Path(tmp)
-            desired = d / "desired.yaml"
-            seed = d / "seed.yaml"
-            marker = d / "marker"
-            seed.write_text("schemaVersion: 3\nservices: {}\n", encoding="utf-8")
-            desired.write_text("schemaVersion: 3\nservices: {}\n", encoding="utf-8")
-            res = bootstrap.migrate(desired=desired, seed=seed, marker=marker, schema=SCHEMA, platform=None)
-            self.assertFalse(res["changed"])
 
 
 class ApplyGapTests(unittest.TestCase):
@@ -812,28 +748,6 @@ class ApplyGapTests(unittest.TestCase):
 
 
 class SessionGapTests(unittest.TestCase):
-    def test_validate_and_unit_names(self):
-        self.assertEqual(sess.validate_service_id("my-service"), "my-service")
-        with self.assertRaises(sess.SessionError):
-            sess.validate_service_id("Bad")
-        self.assertEqual(sess.validate_instance_id("abc-123"), "abc-123")
-        with self.assertRaises(sess.SessionError):
-            sess.validate_instance_id("Bad!")
-        self.assertEqual(sess.validate_user_id("alice@example.com"), "alice@example.com")
-        with self.assertRaises(sess.SessionError):
-            sess.validate_user_id("..")
-        self.assertTrue(sess.unit_name("demo", "inst").endswith(".service"))
-        self.assertIn("u", sess.unit_name("demo", "inst", user_id="alice"))
-        self.assertTrue(sess.container_name("demo", "inst").startswith("nas-v2-session"))
-
-    def test_safe_path_and_storage(self):
-        with self.assertRaises(sess.SessionError):
-            sess._safe_path("relative", field="test")
-        with self.assertRaises(sess.SessionError):
-            sess._safe_path("/bad:colon", field="test")
-        self.assertFalse(is_cdi_selector("/dev/nvidia0"))
-        self.assertTrue(is_cdi_selector("nvidia.com/gpu=0"))
-
     def test_accelerator_helpers(self):
         inv = {
             "schemaVersion": 1,

@@ -21,46 +21,23 @@ APPLICATION_NAMES = (
     "nut-webgui",
 )
 
-# Required generic modules are pinned by name. A glob would drop a deleted
-# module from the requirement set silently, so every generic module that must
-# stay free of application knowledge is listed here.
-REQUIRED_V2_MODULES = (
-    "nas_v2_accelerator.py",
-    "nas_v2_activation.py",
-    "nas_v2_apply.py",
-    "nas_v2_apply_budget.py",
-    "nas_v2_authentik_blueprint.py",
-    "nas_v2_backup.py",
-    "nas_v2_bootstrap.py",
-    "nas_v2_caddy.py",
-    "nas_v2_cli.py",
-    "nas_v2_compose.py",
-    "nas_v2_compose_import.py",
-    "nas_v2_control.py",
-    "nas_v2_editor.py",
-    "nas_v2_entry.py",
-    "nas_v2_exec_runner.py",
-    "nas_v2_firewalld_reconcile.py",
-    "nas_v2_generation.py",
-    "nas_v2_history.py",
-    "nas_v2_libvirt.py",
-    "nas_v2_network.py",
-    "nas_v2_nmstate.py",
-    "nas_v2_plan.py",
-    "nas_v2_platform_probe.py",
-    "nas_v2_podman_network.py",
-    "nas_v2_quadlet.py",
-    "nas_v2_readiness.py",
-    "nas_v2_session.py",
-    "nas_v2_source_watch.py",
-    "nas_v2_spec.py",
-    "nas_v2_systemd_attachments.py",
-    "nas_v2_systemd_native.py",
-    "nas_v2_systemd_reconcile.py",
+GENERIC_GO_PACKAGES = ("go/cmd/nas-v2", "go/internal/v2apply", "go/internal/v2request", "go/internal/v2spec")
+REQUIRED_GO_FILES = (
+    "go/cmd/nas-v2/main.go",
+    "go/cmd/nas-v2/apply.go",
+    "go/internal/v2spec/compile.go",
+    "go/internal/v2apply/bundle.go",
+    "go/internal/v2request/worker.go",
 )
 
 GENERIC_PATHS = (
-    *(ROOT / "services" / name for name in REQUIRED_V2_MODULES),
+    *(ROOT / name for name in REQUIRED_GO_FILES),
+    *(
+        path
+        for directory in GENERIC_GO_PACKAGES
+        for path in sorted((ROOT / directory).glob("*.go"))
+        if not path.name.endswith("_test.go") and str(path.relative_to(ROOT)) not in REQUIRED_GO_FILES
+    ),
     ROOT / "modules/nas/config/managed-services.nix",
     ROOT / "modules/nas/config/managed-services-lifecycle.nix",
     ROOT / "modules/nas/config/managed-services-transactions.nix",

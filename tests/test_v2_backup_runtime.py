@@ -14,7 +14,7 @@ SERVICES = ROOT / "services"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_backup as runtime  # noqa: E402
+from tests import v2_reference_backup_runtime as runtime  # noqa: E402
 
 
 class V2BackupRuntimeTests(unittest.TestCase):
@@ -531,20 +531,16 @@ class V2BackupRuntimeTests(unittest.TestCase):
             }
             state_path.write_text(json.dumps(state), encoding="utf-8")
             paths_path.write_text(f"{artifact}\n", encoding="utf-8")
-            original_root = runtime.BACKUP_STAGING_ROOT
-            runtime.BACKUP_STAGING_ROOT = staging
-            original_run = runtime._run
-            runtime._run = lambda _argv, **_kwargs: ""
-            # Make rmtree fail via mock
-            with mock.patch("nas_v2_backup.shutil.rmtree", side_effect=OSError("permission denied")):
+            with (
+                mock.patch.object(runtime, "BACKUP_STAGING_ROOT", staging),
+                mock.patch.object(runtime, "_run", return_value=""),
+                mock.patch.object(runtime.shutil, "rmtree", side_effect=OSError("permission denied")),
+            ):
                 with self.assertRaisesRegex(
                     runtime.BackupRuntimeError, "unable to clean native-dump artifact|failed to clean"
                 ):
                     runtime.cleanup(state_path=state_path, paths_path=paths_path, zfs_bin="/bin/zfs")
-            # state should still exist for retry
             self.assertTrue(state_path.exists())
-            runtime.BACKUP_STAGING_ROOT = original_root
-            runtime._run = original_run
 
     def test_failed_native_stop_preserves_artifact_and_outstanding_state(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -17,7 +17,7 @@ SERVICES = ROOT / "services"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_spec as v2  # noqa: E402
+from tests import v2_reference_spec as v2  # noqa: E402
 
 
 class ManagedFileContractTests(unittest.TestCase):

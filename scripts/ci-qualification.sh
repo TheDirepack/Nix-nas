@@ -81,6 +81,8 @@ case "$section" in
       nix develop .#test -c pyright --project pyproject.toml || failed=1
     ci_run static-code go-static "Go vet, staticcheck, gosec, exhaustive and unit tests" \
       nix develop .#test -c ./scripts/go-check.sh || failed=1
+    ci_run static-code gobra-v2 "Gobra verification of V2 request guards" \
+      env NAS_GOBRA_RUNTIME=docker ./scripts/gobra-check.sh internal/v2request || failed=1
     ci_run static-code prettier "JavaScript formatting" \
       nix develop .#test -c prettier --check \
       "cockpit/src/**/*.{js,jsx,scss}" "cockpit/e2e/*.mjs" \

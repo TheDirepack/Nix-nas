@@ -10,10 +10,10 @@ SERVICES = ROOT / "services"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_apply as apply_mod  # noqa: E402
-import nas_v2_network as firewalld  # noqa: E402
-from nas_v2_network import requires_firewalld  # noqa: E402
-from nas_v2_systemd_native import SystemdProjectionError  # noqa: E402
+from tests.v2_reference import nas_v2_apply as apply_mod  # noqa: E402
+from tests.v2_reference import nas_v2_network as firewalld  # noqa: E402
+from tests.v2_reference.nas_v2_network import requires_firewalld  # noqa: E402
+from tests.v2_reference.nas_v2_systemd_native import SystemdProjectionError  # noqa: E402
 
 
 class V2FirewalldTests(unittest.TestCase):

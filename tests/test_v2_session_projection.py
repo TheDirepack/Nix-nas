@@ -12,9 +12,9 @@ SERVICES = ROOT / "services"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_podman_network as podman_network  # noqa: E402
-import nas_v2_session as projection  # noqa: E402
-from nas_v2_spec import compile_document, load_schema, parse_yaml_text  # noqa: E402
+from tests.v2_reference import nas_v2_podman_network as podman_network  # noqa: E402
+from tests.v2_reference import nas_v2_session as projection  # noqa: E402
+from tests.v2_reference_spec import compile_document, load_schema, parse_yaml_text  # noqa: E402
 
 
 class V2SessionProjectionTests(unittest.TestCase):
@@ -58,8 +58,6 @@ services:
         return projection.generate_projection(
             effective,
             output_dir=output,
-            python_bin="/usr/bin/python3",
-            source_dir=SERVICES,
             systemctl_bin="/usr/bin/systemctl",
             uv_bin="/usr/bin/uv",
             podman_bin="/usr/bin/podman",
@@ -200,7 +198,6 @@ services:
             reassociated = self.effective()
             reassociated["storageResources"]["workspace-copy"] = {
                 **reassociated["storageResources"]["workspace"],
-                "pathTemplate": "/srv/sessions/{instance}/copy",
             }
             reassociated["services"]["agent"]["storage"][0]["resource"] = "workspace-copy"
             self.assertNotEqual(original, fingerprint(reassociated, root / "projection-c"))

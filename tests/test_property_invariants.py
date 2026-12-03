@@ -15,7 +15,7 @@ except ImportError:
     HAS_HYPOTHESIS = False
 else:
     HAS_HYPOTHESIS = True
-    import nas_v2_spec as v2_spec
+    from tests import v2_reference_spec as v2_spec
     import nas_common as common
     import nas_logging as nas_logging
     import nas_setup_config as setup_config

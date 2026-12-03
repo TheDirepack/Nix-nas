@@ -17,7 +17,7 @@ import nas_cockpit_api as api  # noqa: E402
 import nas_common as common  # noqa: E402
 import nas_identity_model as identity  # noqa: E402
 import nas_setup_config as setup  # noqa: E402
-import nas_v2_caddy as caddy  # noqa: E402
+from tests.v2_reference import nas_v2_caddy as caddy  # noqa: E402
 
 
 class DeadPathCleanupTests(unittest.TestCase):
@@ -58,9 +58,8 @@ class DeadPathCleanupTests(unittest.TestCase):
     def test_admin_override_reaches_policy_caddy_portal_and_blueprint(self):
         script = """
 import nas_common as common
-import nas_v2_caddy as caddy
-import nas_v2_authentik_blueprint as blueprint
-from test_v2_authentik_blueprint import effective
+from tests.v2_reference import nas_v2_caddy as caddy
+from test_v2_authentik_blueprint import effective, render_blueprint
 state = effective()
 route = state["derived"]["routes"][0]
 route.update(onDemandWake=False, target={"type":"http", "host":"127.0.0.1", "port":8080},
@@ -69,7 +68,7 @@ route.update(onDemandWake=False, target={"type":"http", "host":"127.0.0.1", "por
 assert common.application_capability_allowed({"custom_admin"}, "demo")
 assert "custom_admin" in caddy.generate_caddyfile(state)
 assert "custom_admin" in caddy.compile_portal_projection(state)["entries"][0]["access"]["groups"]
-assert '[name, "custom_admin"]' in blueprint.render_blueprint(state, public_host="nas.test")[0].decode()
+assert '[name, "custom_admin"]' in render_blueprint(state, public_host="nas.test")[0].decode()
 """
         result = subprocess.run(
             [sys.executable, "-c", script],
@@ -130,10 +129,6 @@ assert '[name, "custom_admin"]' in blueprint.render_blueprint(state, public_host
     def test_unreferenced_wrappers_are_removed(self):
         removed = {
             "nas_state.py": {"bounded"},
-            "nas_v2_history.py": {"authority_matches_commit"},
-            "nas_v2_spec.py": {"is_directory_authority", "hash_authority", "load_and_compile"},
-            "nas_v2_apply.py": {"save_and_apply"},
-            "nas_v2_network.py": {"_deny_egress_needs_firewalld"},
             "nas_logging.py": {"log_event"},
             "nas_cockpit_api.py": {
                 "refresh_setup_capability",

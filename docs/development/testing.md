@@ -71,6 +71,12 @@ Git, Python, and core utility commands required by the wrapper.
 
 Use Go 1.27 to run `./scripts/go-check.sh` for formatting, vet, Staticcheck, gosec, exhaustive switches, and unit tests. Run `python3 scripts/go-coverage.py` to merge Go unit coverage with the Python black-box suites against instrumented Go binaries. The unlock tests build a separate `nasblackbox` variant for explicit unprivileged peer fixtures and exercise the production binary's startup policy separately.
 
+### Gobra verification
+
+`./scripts/gobra-check.sh internal/v2request` runs the V2 guard proofs checked by the static-code CI job. The runner mounts source read-only and runs the pinned [Gobra](https://github.com/viperproject/gobra) image with container networking disabled. Set `NAS_GOBRA_RUNTIME` to choose Podman or Docker.
+
+Keep the proof contracts in the production package and qualify the surrounding filesystem and subprocess operations with tests. The [V2 port notes](managed-services-v2-go-port.md#verification) describe the proof scope and negative mutations.
+
 Run native Go fuzz searches from `go/`, one target at a time. For example:
 
 ```bash

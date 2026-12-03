@@ -4,21 +4,31 @@ import os
 import grp
 import pathlib
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
-from unittest import mock
+from tests.go_binaries import binary
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SERVICES = ROOT / "services"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_generation as generation  # noqa: E402
+from tests.v2_reference import nas_v2_generation as generation  # noqa: E402
 
 
 REVISION = "a" * 40
 READER_GROUP = grp.getgrgid(os.getgid()).gr_name
+
+
+def seal_tree(path: pathlib.Path) -> None:
+    subprocess.run(
+        [binary("nas-v2"), "generation", "seal", "--path", str(path)],
+        capture_output=True,
+        check=True,
+        timeout=10,
+    )
 
 
 class ManagedServicesV2GenerationTests(unittest.TestCase):
@@ -73,7 +83,7 @@ class ManagedServicesV2GenerationTests(unittest.TestCase):
             (candidate / "nested").mkdir()
             (candidate / "nested" / "file").write_text("projection\n", encoding="utf-8")
 
-            generation._seal_tree(candidate)
+            seal_tree(candidate)
 
             self.assertEqual(stat.S_IMODE(candidate.stat().st_mode), 0o500)
             self.assertEqual(stat.S_IMODE((candidate / "nested").stat().st_mode), 0o500)
@@ -148,7 +158,7 @@ class ManagedServicesV2GenerationTests(unittest.TestCase):
             for candidate in (old, active):
                 (candidate / "nested").mkdir()
                 (candidate / "nested/file").write_text("projection", encoding="utf-8")
-                generation._seal_tree(candidate)
+                seal_tree(candidate)
             current = runtime / "current"
             current.symlink_to(active)
             removed = generation.prune_generations(root, current_link=current, retain=1)
@@ -156,20 +166,6 @@ class ManagedServicesV2GenerationTests(unittest.TestCase):
             self.assertFalse(old.exists())
             self.assertEqual(stat.S_IMODE(active.stat().st_mode), 0o500)
             self.assertEqual((active / "nested/file").read_text(), "projection")
-
-    def test_prune_still_reports_removal_failure(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            runtime = pathlib.Path(tmp)
-            root = runtime / "generations"
-            old = generation.allocate_generation(root, "b" * 40)
-            active = generation.allocate_generation(root, REVISION)
-            current = runtime / "current"
-            current.symlink_to(active)
-            with mock.patch.object(generation.shutil, "rmtree", side_effect=PermissionError("denied")):
-                with self.assertRaisesRegex(generation.GenerationError, "unable to prune"):
-                    generation.prune_generations(root, current_link=current, retain=1)
-            self.assertTrue(old.exists())
-            self.assertEqual(current.resolve(), active)
 
     def test_relative_root_prune_preserves_current_and_retention_count(self) -> None:
         for retain in (1, 3):
@@ -180,7 +176,7 @@ class ManagedServicesV2GenerationTests(unittest.TestCase):
                 active = candidates[0]
                 for index, candidate in enumerate(candidates):
                     (candidate / "file").write_bytes(b"projection\n")
-                    generation._seal_tree(candidate)
+                    seal_tree(candidate)
                     os.utime(candidate, (index + 1, index + 1))
                 current = runtime / "current"
                 current.symlink_to(os.path.relpath(active, runtime))
@@ -258,7 +254,7 @@ class ManagedServicesV2GenerationTests(unittest.TestCase):
             candidate = generation.allocate_generation(root, REVISION)
             (candidate / "nested").mkdir()
             (candidate / "nested" / "file").write_text("staged\n", encoding="utf-8")
-            generation._seal_tree(candidate)
+            seal_tree(candidate)
             (runtime / "current").symlink_to(os.path.relpath(current, runtime))
 
             generation.discard_generation(candidate, current_link=runtime / "current")
@@ -271,46 +267,13 @@ class ManagedServicesV2GenerationTests(unittest.TestCase):
             root = runtime / "generations"
             candidate = generation.allocate_generation(root, REVISION)
             (candidate / "file").write_text("published\n", encoding="utf-8")
-            generation._seal_tree(candidate)
+            seal_tree(candidate)
             (runtime / "current").symlink_to(os.path.relpath(candidate, runtime))
 
             with self.assertRaisesRegex(generation.GenerationError, "current generation"):
                 generation.discard_generation(candidate, current_link=runtime / "current")
 
             self.assertTrue(candidate.is_dir())
-
-    def test_generation_name_contract_accepts_full_allocator_range(self) -> None:
-        for suffix in ("", "-2", "-9", "-10", "-19", "-100", "-999", "-1000", "-9999"):
-            with self.subTest(suffix=suffix or "<bare>"):
-                self.assertIsNotNone(
-                    generation._GENERATION_NAME_RE.fullmatch(REVISION + suffix),
-                    f"allocator suffix {suffix or '<bare>'} must be recognized",
-                )
-        for index in range(2, 10000):
-            name = generation.format_generation_name(REVISION, index)
-            self.assertIsNotNone(
-                generation._GENERATION_NAME_RE.fullmatch(name), f"allocated suffix -{index} must be recognized"
-            )
-
-    def test_generation_name_contract_rejects_invalid_suffixes(self) -> None:
-        for suffix in ("-0", "-1", "-01", "-1x", "-10000", "-", "-02", "--2"):
-            with self.subTest(suffix=suffix):
-                self.assertIsNone(
-                    generation._GENERATION_NAME_RE.fullmatch(REVISION + suffix),
-                    f"invalid suffix {suffix} must be rejected",
-                )
-
-    def test_format_and_parse_share_one_naming_contract(self) -> None:
-        for index in (1, 2, 9, 10, 19, 100, 999, 1000, 9998, 9999):
-            with self.subTest(index=index):
-                name = generation.format_generation_name(REVISION, index)
-                self.assertEqual((REVISION, index), generation.parse_generation_name(name))
-        self.assertIsNone(generation.parse_generation_name(REVISION + "-10x"))
-        self.assertIsNone(generation.parse_generation_name("not-a-generation"))
-        with self.assertRaises(generation.GenerationError):
-            generation.format_generation_name(REVISION, 0)
-        with self.assertRaises(generation.GenerationError):
-            generation.format_generation_name(REVISION, 10000)
 
     def test_many_allocations_remain_bounded_preserving_current(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

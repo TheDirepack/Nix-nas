@@ -8,6 +8,8 @@ import re
 import sys
 import unittest
 
+from tests.v2_caddy_fixture import caddy_state
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SERVICES = ROOT / "services"
 TESTS = ROOT / "tests"
@@ -28,9 +30,9 @@ else:
     import nas_setup_config as setup_config
     import nas_state as state
     import nas_syncthing_devices as syncthing
-    import nas_v2_accelerator as accelerator
-    import nas_v2_caddy as caddy
-    import nas_v2_spec as v2_spec
+    from tests.v2_reference import nas_v2_accelerator as accelerator
+    from tests.v2_reference import nas_v2_caddy as caddy
+    from tests import v2_reference_spec as v2_spec
     from fuzz_strategies import (
         bounded_paths,
         identifier_candidates,
@@ -192,14 +194,14 @@ if HAS_HYPOTHESIS:
         def test_caddy_header_and_path_are_control_safe(self, raw_header: str, raw_path: str) -> None:
             target(len(raw_header) + len(raw_path), label="caddy-input-length")
             try:
-                caddy._header_name(raw_header)  # type: ignore[attr-defined]
+                caddy.generate_caddyfile(caddy_state(proxy={"requestHeaders": {raw_header: "value"}}))
             except caddy.CaddyProjectionError:
                 event("caddy-header:rejected")
             else:
                 event("caddy-header:accepted")
                 self.assertNotIn("\x00", raw_header)
             try:
-                caddy._path_patterns(raw_path)  # type: ignore[attr-defined]
+                caddy.generate_caddyfile(caddy_state(path=raw_path))
             except caddy.CaddyProjectionError:
                 event("caddy-path:rejected")
             else:

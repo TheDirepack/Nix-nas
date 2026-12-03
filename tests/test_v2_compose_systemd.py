@@ -17,10 +17,10 @@ SCHEMA = ROOT / "schemas" / "managed-services-v3.schema.json"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_compose as compose  # noqa: E402
-import nas_v2_compose_import as compose_import  # noqa: E402
-import nas_v2_spec as v2  # noqa: E402
-import nas_v2_systemd_native as systemd  # noqa: E402
+from tests.v2_reference import nas_v2_compose as compose  # noqa: E402
+from tests.v2_reference import nas_v2_compose_import as compose_import  # noqa: E402
+from tests import v2_reference_spec as v2  # noqa: E402
+from tests.v2_reference import nas_v2_systemd_native as systemd  # noqa: E402
 
 
 class V2ComposeSystemdTests(unittest.TestCase):
@@ -142,8 +142,6 @@ if [ -n "${NAS_V2_PODLET_COUNT_FILE:-}" ]; then printf '1\n' >> "$NAS_V2_PODLET_
             return systemd.generate_projection(
                 effective,
                 output_dir=root / "projection",
-                python_bin="/run/current-system/sw/bin/python3",
-                source_dir=pathlib.Path("/nix/store/v2/services"),
                 systemctl_bin="/run/current-system/sw/bin/systemctl",
                 uv_bin="/nix/store/uv/bin/uv",
                 podman_bin=str(podman),
@@ -574,7 +572,7 @@ VolumeName=data.volume
             with mock.patch.object(
                 compose_import, "_run", side_effect=AssertionError("unvalidated nested source reached provider")
             ) as provider:
-                with self.assertRaisesRegex(systemd.SystemdProjectionError, "nests too deeply"):
+                with self.assertRaisesRegex(systemd.SystemdProjectionError, "deeper than 128"):
                     self.generate(effective, root)
             provider.assert_not_called()
 

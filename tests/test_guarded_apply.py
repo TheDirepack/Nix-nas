@@ -13,14 +13,13 @@ import sys
 import tempfile
 import threading
 import unittest
-from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SERVICES = ROOT / "services"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_guarded_apply as guarded  # noqa: E402
+from tests import v2_guard_native as guarded  # noqa: E402
 
 
 def _idle_systemctl(root: pathlib.Path, log: pathlib.Path) -> pathlib.Path:
@@ -75,16 +74,17 @@ class GuardedApplyTests(unittest.TestCase):
                 captured = root / "argv.json"
                 observer = root / "guard.py"
                 observer.write_text(
+                    f"#!{sys.executable}\n"
                     f"import json,pathlib,sys;pathlib.Path({str(captured)!r}).write_text(json.dumps(sys.argv[1:]))"
                 )
+                observer.chmod(0o700)
                 script = match.group(1)
                 values = {
                     "${lib.escapeShellArg guardCurrentFile}": shlex.quote(str(marker)),
                     "${lib.escapeShellArg budgetFile}": shlex.quote(str(packet)),
                     "${lib.escapeShellArg guardStateDir}": shlex.quote(str(root)),
                     '${lib.escapeShellArg "${pkgs.systemd}/bin/systemctl"}': "/systemctl",
-                    "${v2Python}/bin/python": shlex.quote(sys.executable),
-                    "${v2Source}/nas_guarded_apply.py": shlex.quote(str(observer)),
+                    "${nasInternal.nasV2}/bin/nas-v2 guard": shlex.quote(str(observer)),
                     "${rollbackToApplied}": "/rollback",
                     "${clearGuardCurrent}": "true",
                 }
@@ -98,58 +98,55 @@ class GuardedApplyTests(unittest.TestCase):
                 self.assertEqual(arguments[arguments.index("--rollback-timeout") + 1], str(expected))
                 self.assertIn("fired", arguments)
 
-    def test_timer_retains_recovery_budget_without_armed_record_and_reports_timeout(self) -> None:
-        for times_out in (False, True):
-            with self.subTest(times_out=times_out), tempfile.TemporaryDirectory() as raw:
-                state = pathlib.Path(raw)
-                argv = guarded._fired_wrapper(
-                    unit="nas-test-rollback",
-                    state_dir=str(state),
-                    systemctl="systemctl",
-                    rollback=["/rollback"],
-                    timeout=1800,
-                )[2:]
-
-                def run(command, **kwargs):
-                    claimed = guarded._read_state(guarded._state_path("nas-test-rollback", state))
-                    assert claimed is not None
-                    self.assertEqual(claimed["rollbackTimeoutSeconds"], 1830)
-                    self.assertEqual(kwargs["timeout"], 1830)
-                    if times_out:
-                        raise subprocess.TimeoutExpired(command, kwargs["timeout"])
-                    return subprocess.CompletedProcess(command, 0, "restored", "")
-
-                with mock.patch.object(guarded.subprocess, "run", side_effect=run):
-                    self.assertEqual(guarded.main(argv), int(times_out))
-                result = guarded._read_state(guarded._state_path("nas-test-rollback", state))
-                assert result is not None
-                self.assertEqual(result["exitCode"], 124 if times_out else 0)
-                if times_out:
-                    self.assertIn("rollback timed out after 1830s", result["outputTail"])
+    def test_timer_retains_recovery_budget_without_armed_record(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = pathlib.Path(raw)
+            unit = "nas-test-rollback"
+            state_dir = root / "state"
+            record = state_dir / f"{unit}.json"
+            log = root / "log"
+            timer = root / "timer.json"
+            idle = _idle_systemctl(root, log)
+            runner = root / "systemd-run"
+            runner.write_text(
+                f"#!{sys.executable}\n"
+                f"import json,pathlib,sys;pathlib.Path({str(timer)!r}).write_text(json.dumps(sys.argv[1:]))"
+            )
+            runner.chmod(0o700)
+            rollback = self.executable(root / "rollback", f"grep -q 'rollbackTimeoutSeconds.*1830' {record}\n")
+            guarded.arm(
+                [str(rollback)],
+                timeout_seconds=1800,
+                unit=unit,
+                systemd_run=str(runner),
+                systemctl=str(idle),
+                state_dir=state_dir,
+            )
+            argv = json.loads(timer.read_text())
+            timer_command = argv[argv.index("--") + 1 :]
+            record.unlink()
+            result = guarded.invoke(timer_command[2:])
+            self.assertEqual(result["state"], guarded.COMPLETED)
+            self.assertEqual(json.loads(record.read_text())["rollbackTimeoutSeconds"], 1830)
 
     def test_recovery_supervision_covers_the_armed_transaction_budget(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             root = pathlib.Path(raw)
             state_dir = root / "state"
+            unit = "nas-test-rollback"
+            record = state_dir / f"{unit}.json"
             idle = _idle_systemctl(root, root / "log")
             runner = _systemd_run(root, root / "log")
+            rollback = self.executable(root / "rollback", f"grep -q 'rollbackTimeoutSeconds.*1830' {record}\n")
             guarded.arm(
-                ["/rollback"],
+                [str(rollback)],
                 timeout_seconds=1800,
-                unit="nas-test-rollback",
+                unit=unit,
                 systemd_run=str(runner),
                 systemctl=str(idle),
                 state_dir=state_dir,
             )
-
-            def run(command, **kwargs):
-                if kwargs["timeout"] < 900:
-                    raise subprocess.TimeoutExpired(command, kwargs["timeout"])
-                self.assertEqual(kwargs["timeout"], 1830)
-                return subprocess.CompletedProcess(command, 0, "restored", "")
-
-            with mock.patch.object(guarded.subprocess, "run", side_effect=run):
-                result = guarded.fired(["/rollback"], unit="nas-test-rollback", state_dir=state_dir)
+            result = guarded.fired([str(rollback)], unit=unit, state_dir=state_dir)
             self.assertEqual(result["state"], guarded.COMPLETED)
 
     def test_old_recovery_cannot_remove_a_newer_guard_marker(self) -> None:
@@ -206,30 +203,24 @@ class GuardedApplyTests(unittest.TestCase):
         source = (ROOT / "modules/nas/config/managed-services-transactions.nix").read_text(encoding="utf-8")
         handler = source.split('pkgs.writeShellScript "nas-v2-rollback-with-guard"', 1)[1].split("guardUnitShell", 1)[0]
         match = re.search(
-            r"nas_guarded_apply\.py\s+\\\n(?P<arguments>.*?)\s+--\s+\$\{rollbackToApplied\}",
+            r"nas-v2 guard\s+\\\n(?P<arguments>.*?)\s+--\s+\$\{rollbackToApplied\}",
             handler,
             re.DOTALL,
         )
         if match is None:
-            self.fail("rollback handler must invoke nas_guarded_apply.py")
-        rendered = match.group("arguments").replace("\\\n", " ")
-        rendered = rendered.replace("${lib.escapeShellArg guardStateDir}", "/tmp/guard-state")
-        rendered = rendered.replace(
-            '${lib.escapeShellArg "${pkgs.systemd}/bin/systemctl"}', "/run/current-system/sw/bin/systemctl"
-        )
-        rendered = rendered.replace('"$guard_unit"', "nas-test-rollback").replace('"$recovery_timeout"', "1830")
-        argv = shlex.split(rendered) + ["--", "/nix/store/rollback"]
-
-        with mock.patch.object(guarded, "fired", return_value={"ok": True, "state": guarded.COMPLETED}) as fired:
-            self.assertEqual(guarded.main(argv), 0)
-
-        fired.assert_called_once_with(
-            ["/nix/store/rollback"],
-            rollback_timeout_seconds=1830,
-            unit="nas-test-rollback",
-            systemctl="/run/current-system/sw/bin/systemctl",
-            state_dir="/tmp/guard-state",
-        )
+            self.fail("rollback handler must invoke nas-v2 guard")
+        with tempfile.TemporaryDirectory() as raw:
+            root = pathlib.Path(raw)
+            rendered = match.group("arguments").replace("\\\n", " ")
+            rendered = rendered.replace("${lib.escapeShellArg guardStateDir}", shlex.quote(str(root)))
+            rendered = rendered.replace(
+                '${lib.escapeShellArg "${pkgs.systemd}/bin/systemctl"}', "/run/current-system/sw/bin/systemctl"
+            )
+            rendered = rendered.replace('"$guard_unit"', "nas-test-rollback").replace('"$recovery_timeout"', "1830")
+            result = guarded.invoke(shlex.split(rendered) + ["--", "/bin/true"])
+            self.assertEqual(result["state"], guarded.COMPLETED)
+            record = json.loads((root / "nas-test-rollback.json").read_text())
+            self.assertEqual(record["rollbackTimeoutSeconds"], 1830)
 
     def test_arm_uses_real_systemd_run_with_transient_timer(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

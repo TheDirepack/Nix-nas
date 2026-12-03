@@ -2,33 +2,32 @@ from __future__ import annotations
 
 import json
 import pathlib
-import sys
+import subprocess
 import tempfile
-import types
 import unittest
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-SERVICES = ROOT / "services"
-if str(SERVICES) not in sys.path:
-    sys.path.insert(0, str(SERVICES))
-
-import nas_v2_session as session  # noqa: E402
+from tests.go_binaries import binary
 
 
 class V2SessionRuntimeTests(unittest.TestCase):
     def descriptor(self, root: pathlib.Path, *, user_scoped: bool = False) -> pathlib.Path:
         storage = root / ("users" if user_scoped else "instances")
         storage.mkdir()
-        path = root / "session.json"
+        path = root / "descriptors/code-agent.session.json"
+        path.parent.mkdir()
+        for tool in ("podman", "systemctl", "systemd-run"):
+            executable = root / tool
+            executable.write_text('#!/bin/sh\nprintf "%s\\n" "${0##*/}" "$@"\n')
+            executable.chmod(0o700)
         token = "{user}" if user_scoped else "{instance}"
         path.write_text(
             json.dumps(
                 {
                     "schemaVersion": 3,
                     "serviceId": "code-agent",
-                    "podman": "/usr/bin/podman",
-                    "systemctl": "/usr/bin/systemctl",
-                    "systemdRun": "/usr/bin/systemd-run",
+                    "podman": str(root / "podman"),
+                    "systemctl": str(root / "systemctl"),
+                    "systemdRun": str(root / "systemd-run"),
                     "targetUnit": "nas-v2-session-code-agent.target",
                     "requires": ["nas-v2-session-code-agent.target", "nas-v2-snet-code-agent-network.service"],
                     "after": ["nas-v2-session-code-agent.target", "nas-v2-snet-code-agent-network.service"],
@@ -51,107 +50,150 @@ class V2SessionRuntimeTests(unittest.TestCase):
         )
         return path
 
+    def invoke(self, root: pathlib.Path, action: str, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [binary("nas-v2"), "session", action, *args],
+            cwd=root,
+            capture_output=True,
+            timeout=10,
+            text=True,
+            check=False,
+        )
+
+    def start(self, descriptor: pathlib.Path, instance: str, *flags: str) -> subprocess.CompletedProcess[str]:
+        return self.invoke(
+            descriptor.parent.parent,
+            "start",
+            "code-agent",
+            instance,
+            "--projection-root",
+            str(descriptor.parent.parent),
+            *flags,
+        )
+
     def test_instance_volume_substitution_stays_shell_free(self):
         with tempfile.TemporaryDirectory() as raw:
             root = pathlib.Path(raw)
-            descriptor_path = self.descriptor(root)
-            descriptor = session._load_descriptor(descriptor_path)
-            run = session._podman_run_command(descriptor, "work-01", None)
-            self.assertEqual(run[0:2], ["/usr/bin/podman", "run"])
-            self.assertIn("nas-v2-session-code-agent-work-01", run)
-            self.assertIn(f"{root / 'instances/work-01'}:/workspace:rw", run)
-            self.assertEqual(run[-3:], ["example.invalid/agent:1", "agent", "serve"])
+            descriptor = self.descriptor(root)
+            result = self.start(descriptor, "work-01")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            argv = result.stdout.splitlines()
+            self.assertIn("nas-v2-session-code-agent-work-01", argv)
+            self.assertIn(f"{root / 'instances/work-01'}:/workspace:rw", argv)
+            self.assertEqual(argv[-3:], ["example.invalid/agent:1", "agent", "serve"])
 
     def test_user_scoped_volume_requires_and_substitutes_authenticated_user(self):
         with tempfile.TemporaryDirectory() as raw:
             root = pathlib.Path(raw)
-            descriptor_path = self.descriptor(root, user_scoped=True)
-            descriptor = session._load_descriptor(descriptor_path)
-            with self.assertRaisesRegex(session.SessionError, "requires --user"):
-                session._podman_run_command(descriptor, "work-01", None)
-            run = session._podman_run_command(descriptor, "work-01", "alice@example.com")
-            self.assertIn(f"{root / 'users/alice@example.com'}:/workspace:rw", run)
-            self.assertIn("io.nixos-nas.v2.user=alice@example.com", run)
-            self.assertNotIn("alice@example.com", session.unit_name("code-agent", "work-01", "alice@example.com"))
+            descriptor = self.descriptor(root, user_scoped=True)
+            missing_user = self.start(descriptor, "work-01")
+            self.assertEqual(missing_user.returncode, 2)
+            self.assertIn("requires --user", missing_user.stderr)
+            result = self.start(descriptor, "work-01", "--user", "alice@example.com")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            argv = result.stdout.splitlines()
+            self.assertIn(f"{root / 'users/alice@example.com'}:/workspace:rw", argv)
+            self.assertIn("io.nixos-nas.v2.user=alice@example.com", argv)
+            self.assertNotIn("alice@example.com", argv[argv.index("--unit") + 1])
 
     def test_volume_template_access_and_scope_must_be_strings(self):
         with tempfile.TemporaryDirectory() as raw:
             root = pathlib.Path(raw)
-            descriptor_path = self.descriptor(root)
-            document = json.loads(descriptor_path.read_text(encoding="utf-8"))
-            template = document["volumeTemplates"][0]
+            path = self.descriptor(root)
+            original = path.read_text(encoding="utf-8")
             for field, value in (("access", None), ("access", 1), ("scope", None), ("scope", ["instance"])):
                 with self.subTest(field=field, value=value):
-                    mutated = json.loads(json.dumps(document))
-                    mutated["volumeTemplates"][0][field] = value
-                    descriptor_path.write_text(json.dumps(mutated), encoding="utf-8")
-                    with self.assertRaisesRegex(session.SessionError, "volume template fields are invalid"):
-                        session._load_descriptor(descriptor_path)
-            self.assertEqual(template["access"], "rw")
-            self.assertEqual(template["scope"], "instance")
+                    document = json.loads(original)
+                    document["volumeTemplates"][0][field] = value
+                    path.write_text(json.dumps(document), encoding="utf-8")
+                    result = self.start(path, "work-01")
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn("volume template fields are invalid", result.stderr)
+                    self.assertEqual(result.stdout, "")
 
-    def test_instance_identifier_rejects_systemd_and_path_metacharacters(self):
-        for value in ("../escape", "bad/name", "name@unit", "UPPER", "x y", ""):
-            with self.subTest(value=value), self.assertRaises(session.SessionError):
-                session.validate_instance_id(value)
-
-    def test_user_identifier_rejects_path_metacharacters(self):
-        for value in ("../escape", "bad/name", "x y", "", ".."):
-            with self.subTest(value=value), self.assertRaises(session.SessionError):
-                session.validate_user_id(value)
+    def test_instance_and_user_identifiers_reject_systemd_and_path_metacharacters(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = pathlib.Path(raw)
+            path = self.descriptor(root)
+            for value in ("../escape", "bad/name", "name@unit", "UPPER", "x y", ""):
+                with self.subTest(instance=value):
+                    result = self.invoke(root, "cleanup", "--config", str(path), f"--instance={value}")
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn("instance identifier", result.stderr)
+            for value in ("../escape", "bad/name", "x y", "", ".."):
+                with self.subTest(user=value):
+                    result = self.start(path, "valid", f"--user={value}")
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn("user identifier", result.stderr)
 
     def test_existing_symlink_cannot_escape_instance_storage_root(self):
         with tempfile.TemporaryDirectory() as raw:
             root = pathlib.Path(raw)
-            descriptor_path = self.descriptor(root)
+            path = self.descriptor(root)
             outside = root / "outside"
             outside.mkdir()
-            (root / "instances" / "escape").symlink_to(outside, target_is_directory=True)
-            descriptor = session._load_descriptor(descriptor_path)
-            with self.assertRaisesRegex(session.SessionError, "escapes its declared storage root"):
-                session._resolved_volume_args(descriptor, "escape", None)
+            (root / "instances/escape").symlink_to(outside)
+            result = self.start(path, "escape")
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("escapes its declared storage root", result.stderr)
+            self.assertEqual(result.stdout, "")
 
     def test_transient_start_runs_podman_directly_under_systemd(self):
         with tempfile.TemporaryDirectory() as raw:
             root = pathlib.Path(raw)
-            descriptor_path = self.descriptor(root, user_scoped=True)
-            captured: list[list[str]] = []
-            original = session._run
-            session._run = lambda command, timeout=None: captured.append(command) or types.SimpleNamespace(returncode=0)
-            try:
-                self.assertEqual(session.start_transient(descriptor_path, "abc1", "alice"), 0)
-            finally:
-                session._run = original
-            command = captured[0]
-            self.assertEqual("/usr/bin/systemd-run", command[0])
-            self.assertIn("--collect", command)
-            self.assertIn("--service-type=exec", command)
-            self.assertIn("--property=PartOf=nas-v2-session-code-agent.target", command)
-            self.assertTrue(any(item.startswith("--property=Requires=") for item in command))
-            self.assertIn("--property=KillMode=mixed", command)
-            payload = command[command.index("--") + 1 :]
+            path = self.descriptor(root, user_scoped=True)
+            result = self.start(path, "abc1", "--user", "alice")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            argv = result.stdout.splitlines()
+            self.assertEqual(argv[0], "systemd-run")
+            self.assertIn("--property=KillMode=mixed", argv)
+            self.assertIn("--property=TimeoutStopSec=45s", argv)
+            self.assertIn("--property=PartOf=nas-v2-session-code-agent.target", argv)
+            self.assertEqual(argv[argv.index("--") + 1 : argv.index("--") + 3], [str(root / "podman"), "run"])
+            container = argv[argv.index("--name") + 1]
+            self.assertIn(f"--property=ExecStopPost={root / 'podman'} rm --force --ignore {container}", argv)
+            self.assertNotIn("--user", argv)
+            self.assertFalse(any(item.startswith("--uid=") for item in argv))
+
+    def test_stop_and_restart_call_only_the_session_owner_and_container(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = pathlib.Path(raw)
+            path = self.descriptor(root)
+            stop = self.invoke(root, "stop", "--config", str(path), "--instance", "demo")
+            self.assertEqual(stop.returncode, 0, stop.stderr)
             self.assertEqual(
-                payload[0:2], ["/usr/bin/podman", "run"], "no Python supervisor between systemd and Podman"
+                stop.stdout.splitlines(),
+                ["podman", "stop", "--ignore", "--time", "10", "nas-v2-session-code-agent-demo"],
             )
-            self.assertNotIn("/usr/bin/python3", command)
-            container = session.container_name("code-agent", "abc1", "alice")
-            self.assertIn(
-                f"--property=ExecStopPost=/usr/bin/podman rm --force --ignore {container}",
-                command,
-                "systemd owns stop/cleanup instead of a Python signal handler",
+            restart = self.invoke(root, "restart", "code-agent", "demo", "--projection-root", str(root))
+            self.assertEqual(restart.returncode, 0, restart.stderr)
+            self.assertEqual(
+                restart.stdout.splitlines()[:9],
+                [
+                    "systemctl",
+                    "stop",
+                    "nas-v2-session-code-agent@demo.service",
+                    "podman",
+                    "rm",
+                    "--force",
+                    "--ignore",
+                    "nas-v2-session-code-agent-demo",
+                    "systemd-run",
+                ],
             )
-            # The authenticated user selects naming and user-scoped storage;
-            # systemd-run --user would target the caller's user manager and
-            # takes no uid, so it must not be passed from the system helper.
-            self.assertNotIn("--user", command)
-            self.assertFalse(any(item.startswith("--uid=") for item in command))
-            self.assertFalse(any("session.db" in item for item in command))
 
     def test_descriptor_path_is_derived_from_safe_service_id(self):
-        root = pathlib.Path("/run/test-projection")
-        self.assertEqual(root / "descriptors/code-agent.session.json", session.descriptor_path("code-agent", root))
-        with self.assertRaises(session.SessionError):
-            session.descriptor_path("../escape", root)
+        with tempfile.TemporaryDirectory() as raw:
+            root = pathlib.Path(raw)
+            path = self.descriptor(root)
+            unsafe = self.invoke(root, "start", "../escape", "demo", "--projection-root", str(root))
+            self.assertEqual(unsafe.returncode, 2)
+            document = json.loads(path.read_text())
+            document["serviceId"] = "other"
+            path.write_text(json.dumps(document))
+            mismatched = self.start(path, "demo")
+            self.assertEqual(mismatched.returncode, 2)
+            self.assertIn("owner does not match", mismatched.stderr)
 
 
 if __name__ == "__main__":

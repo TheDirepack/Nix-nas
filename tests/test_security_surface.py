@@ -235,12 +235,13 @@ class SecuritySurfaceTests(unittest.TestCase):
             rules = {finding.rule for finding in scanner.scan_shell(path)}
         self.assertEqual({"shell-format-string", "insecure-temporary-file"}, rules)
 
-    def test_copyparty_backup_uses_sqlite_backup_api_not_meta_commands(self):
+    def test_copyparty_backup_keeps_source_paths_out_of_sqlite_meta_commands(self):
         source = (ROOT / "modules" / "nas" / "config" / "storage-monitoring.nix").read_text(encoding="utf-8")
-        self.assertIn("source_db.backup(destination_db)", source)
-        self.assertIn('sqlite3.connect(f"file:{source}?mode=ro", uri=True)', source)
-        self.assertNotIn(".backup '$destination'", source)
-        self.assertNotIn(".restore '$source'", source)
+        dump = source.split('pkgs.writeShellScript "nas-backup-copyparty-dump"', 1)[1].split("'';", 1)[0]
+        self.assertIn("for name in shares.db sessions.db", dump)
+        self.assertIn('cd -- "$artifact"', dump)
+        self.assertIn(" -readonly -nofollow ", dump)
+        self.assertIn('-- "$source" ".backup $name"', dump)
 
     def test_static_pages_render_no_identity_headers(self):
         # Caddy serves only the locked notice and the gated unlock page; neither

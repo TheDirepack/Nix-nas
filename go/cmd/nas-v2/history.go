@@ -1,0 +1,507 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
+)
+
+const (
+	appliedRef         = "refs/nas/applied"
+	previousAppliedRef = "refs/nas/previous-applied"
+	desiredRef         = "refs/heads/main"
+	bootstrapYAML      = "schemaVersion: 3\nservices: {}\n"
+	recordMessage      = "Update Managed Services V2 desired state"
+	restoreMessage     = "Automatic rollback to last applied Managed Services V2 state"
+)
+
+type desiredHistory struct {
+	authority, repository, git string
+}
+
+func (history desiredHistory) gitCommand(ctx context.Context, repository bool, input []byte, args ...string) (out []byte, status int, err error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	options := []string{
+		"--no-replace-objects",
+		"-c", "core.hooksPath=/dev/null",
+		"-c", "user.name=Nix NAS",
+		"-c", "user.email=nix-nas@localhost",
+		"-c", "commit.gpgSign=false",
+	}
+	if repository {
+		options = append(options, "--git-dir="+history.repository)
+	}
+	command := exec.CommandContext(ctx, history.git, append(options, args...)...) // #nosec G204 G702 -- Nix pins Git; commands use fixed refs and validated revisions
+	for _, entry := range os.Environ() {
+		if !strings.HasPrefix(entry, "GIT_") {
+			command.Env = append(command.Env, entry)
+		}
+	}
+	command.Env = append(command.Env, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0")
+	command.Stdin = bytes.NewReader(input)
+	var stdout, stderr bytes.Buffer
+	command.Stdout, command.Stderr = &stdout, &stderr
+	err = command.Run()
+	if err != nil {
+		var exit *exec.ExitError
+		if ctx.Err() == nil && errors.As(err, &exit) && exit.ExitCode() >= 0 {
+			return nil, exit.ExitCode(), fmt.Errorf("Git %s failed: %.4000s", args[0], strings.TrimSpace(stderr.String()))
+		}
+		return nil, -1, fmt.Errorf("unable to run Git %s: %w", args[0], err)
+	}
+	return stdout.Bytes(), 0, nil
+}
+
+func (history desiredHistory) execute(ctx context.Context, input []byte, args ...string) ([]byte, error) {
+	out, _, err := history.gitCommand(ctx, true, input, args...)
+	return out, err
+}
+
+func (history desiredHistory) ensureRepository(ctx context.Context) error {
+	info, err := os.Lstat(history.repository)
+	if err == nil {
+		head, headErr := os.Lstat(filepath.Join(history.repository, "HEAD"))
+		if !info.IsDir() || headErr != nil || !head.Mode().IsRegular() {
+			return errors.New("history path is not a real Git repository")
+		}
+		return nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(history.repository), 0o750); err != nil {
+		return err
+	}
+	_, _, err = history.gitCommand(ctx, false, nil, "init", "--bare", "--initial-branch=main", "--", history.repository)
+	if err != nil {
+		return err
+	}
+	return os.Chmod(history.repository, 0o750) // #nosec G302 -- private history has group traversal and no access for others
+}
+
+func historyObject(output []byte) (string, error) {
+	object := strings.TrimSpace(string(output))
+	if !generationRevision.MatchString(object) {
+		return "", errors.New("Git did not return a valid object ID")
+	}
+	return object, nil
+}
+
+func (history desiredHistory) revision(ctx context.Context, ref string) (string, error) {
+	if ref != "HEAD" && ref != desiredRef && ref != appliedRef && ref != previousAppliedRef && !generationRevision.MatchString(ref) {
+		return "", fmt.Errorf("invalid Git revision %q", ref)
+	}
+	out, status, err := history.gitCommand(ctx, true, nil, "rev-parse", "--verify", "-q", "--end-of-options", ref+"^{commit}")
+	if status == 1 {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return historyObject(out)
+}
+
+func nullRevision(value string) *string {
+	if value == "" {
+		return nil
+	}
+	return &value
+}
+
+func (history desiredHistory) snapshot(ctx context.Context, commit string) ([]byte, error) {
+	if !generationRevision.MatchString(commit) {
+		return nil, fmt.Errorf("invalid Git revision %q", commit)
+	}
+	return history.execute(ctx, nil, "show", commit+":"+filepath.Base(history.authority))
+}
+
+func (history desiredHistory) tree(ctx context.Context, snapshot []byte) (string, error) {
+	hashed, err := history.execute(ctx, snapshot, "hash-object", "-w", "--stdin")
+	if err != nil {
+		return "", err
+	}
+	blob, err := historyObject(hashed)
+	if err != nil {
+		return "", err
+	}
+	entry := fmt.Sprintf("100644 blob %s\t%s\x00", blob, filepath.Base(history.authority))
+	made, err := history.execute(ctx, []byte(entry), "mktree", "-z")
+	if err != nil {
+		return "", err
+	}
+	return historyObject(made)
+}
+
+func (history desiredHistory) commit(ctx context.Context, tree, parent, message string) (string, error) {
+	if strings.TrimSpace(message) == "" {
+		return "", errors.New("history commit message must not be empty")
+	}
+	args := []string{"commit-tree", tree, "-m", message}
+	if parent != "" {
+		args = append(args, "-p", parent)
+	}
+	made, err := history.execute(ctx, nil, args...)
+	if err != nil {
+		return "", err
+	}
+	return historyObject(made)
+}
+
+func (history desiredHistory) update(ctx context.Context, edits ...string) error {
+	payload := "start\n" + strings.Join(edits, "\n") + "\nprepare\ncommit\n"
+	_, err := history.execute(ctx, []byte(payload), "update-ref", "--stdin")
+	return err
+}
+
+func updateHistoryRef(ref, next, previous string) string {
+	if previous == "" {
+		return "create " + ref + " " + next
+	}
+	if next == "" {
+		return "delete " + ref + " " + previous
+	}
+	return "update " + ref + " " + next + " " + previous
+}
+
+func (history desiredHistory) bootstrap(ctx context.Context) (map[string]any, error) {
+	applied, err := history.revision(ctx, appliedRef)
+	if err != nil {
+		return nil, err
+	}
+	if applied != "" {
+		return map[string]any{"ok": true, "created": false, "applied": applied}, nil
+	}
+	head, err := history.revision(ctx, desiredRef)
+	if err != nil {
+		return nil, err
+	}
+	if head != "" {
+		return nil, errors.New("history has desired revisions but no applied revision; refusing to invent a first-boot rollback target")
+	}
+	tree, err := history.tree(ctx, []byte(bootstrapYAML))
+	if err != nil {
+		return nil, err
+	}
+	revision, err := history.commit(ctx, tree, "", "Managed Services V2 bootstrap baseline")
+	if err != nil {
+		return nil, err
+	}
+	if err := history.update(ctx, updateHistoryRef(desiredRef, revision, ""), updateHistoryRef(appliedRef, revision, "")); err != nil {
+		return nil, err
+	}
+	return map[string]any{"ok": true, "created": true, "applied": revision}, nil
+}
+
+func (history desiredHistory) record(ctx context.Context, message string) (map[string]any, error) {
+	raw, _, err := readDesiredFile(history.authority)
+	if err != nil {
+		return nil, err
+	}
+	return history.recordSnapshot(ctx, raw, message)
+}
+
+func (history desiredHistory) recordSnapshot(ctx context.Context, raw []byte, message string) (map[string]any, error) {
+	head, err := history.revision(ctx, desiredRef)
+	if err != nil {
+		return nil, err
+	}
+	if head != "" {
+		previous, err := history.snapshot(ctx, head)
+		if err != nil {
+			return nil, err
+		}
+		if bytes.Equal(previous, raw) {
+			return map[string]any{"ok": true, "changed": false, "head": head, "authority": history.authority}, nil
+		}
+	}
+	tree, err := history.tree(ctx, raw)
+	if err != nil {
+		return nil, err
+	}
+	next, err := history.commit(ctx, tree, head, message)
+	if err != nil {
+		return nil, err
+	}
+	if err := history.update(ctx, updateHistoryRef(desiredRef, next, head)); err != nil {
+		return nil, err
+	}
+	return map[string]any{"ok": true, "changed": true, "head": next, "authority": history.authority}, nil
+}
+
+func (history desiredHistory) mark(ctx context.Context, requested string) (map[string]any, error) {
+	desired := requested
+	if desired == "" {
+		desired = "HEAD"
+	}
+	verified, err := history.revision(ctx, desired)
+	if err != nil {
+		return nil, err
+	}
+	if verified == "" {
+		return nil, errors.New("cannot mark an unknown desired-state revision as applied")
+	}
+	applied, err := history.revision(ctx, appliedRef)
+	if err != nil {
+		return nil, err
+	}
+	previous, err := history.revision(ctx, previousAppliedRef)
+	if err != nil {
+		return nil, err
+	}
+	// A repeated mark for the same revision must retain the earlier rollback target.
+	if applied == verified && previous != "" {
+		return map[string]any{"ok": true, "applied": applied, "previousApplied": nullRevision(previous)}, nil
+	}
+	edits := []string{updateHistoryRef(appliedRef, verified, applied)}
+	if applied != "" || previous != "" {
+		edits = append(edits, updateHistoryRef(previousAppliedRef, applied, previous))
+	}
+	if err := history.update(ctx, edits...); err != nil {
+		return nil, err
+	}
+	return map[string]any{"ok": true, "applied": verified, "previousApplied": nullRevision(applied)}, nil
+}
+
+func (history desiredHistory) clear(ctx context.Context) (map[string]any, error) {
+	previous, err := history.revision(ctx, previousAppliedRef)
+	if err == nil && previous != "" {
+		err = history.update(ctx, updateHistoryRef(previousAppliedRef, "", previous))
+	}
+	return map[string]any{"ok": true, "cleared": nullRevision(previous)}, err
+}
+
+func (history desiredHistory) acknowledge(ctx context.Context, commit, pending string) (map[string]any, error) {
+	committed, err := history.snapshot(ctx, commit)
+	if err != nil {
+		return nil, err
+	}
+	raw, _, err := readDesiredFile(history.authority)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	current := err == nil && bytes.Equal(committed, raw)
+	if current {
+		if err := removeDurableMarker(pending); err != nil {
+			return nil, err
+		}
+	}
+	return map[string]any{"ok": true, "current": current, "pending": pending, "commit": commit}, nil
+}
+
+type historyRefs struct {
+	desired, applied, previous string
+}
+
+func (history desiredHistory) readRefs(ctx context.Context) (historyRefs, error) {
+	head, headErr := history.revision(ctx, desiredRef)
+	applied, appliedErr := history.revision(ctx, appliedRef)
+	previous, previousErr := history.revision(ctx, previousAppliedRef)
+	return historyRefs{desired: head, applied: applied, previous: previous}, errors.Join(headErr, appliedErr, previousErr)
+}
+
+func (history desiredHistory) restore(ctx context.Context, failed, message string) (map[string]any, error) {
+	applied, err := history.revision(ctx, appliedRef)
+	if err != nil {
+		return nil, err
+	}
+	if applied == "" {
+		return nil, errors.New("no last-applied desired-state revision exists")
+	}
+	raw, info, err := readDesiredFile(history.authority)
+	if err != nil {
+		return nil, err
+	}
+	head, err := history.revision(ctx, desiredRef)
+	if err != nil {
+		return nil, err
+	}
+	if failed != "" {
+		failedSnapshot, err := history.snapshot(ctx, failed)
+		if err != nil {
+			return nil, err
+		}
+		if !bytes.Equal(failedSnapshot, raw) {
+			return map[string]any{"ok": true, "changed": false, "superseded": true, "failedCommit": failed,
+				"restoredFrom": nil, "applied": applied, "head": nullRevision(head)}, nil
+		}
+	}
+	previous, err := history.revision(ctx, previousAppliedRef)
+	if err != nil {
+		return nil, err
+	}
+	target := applied
+	if failed == applied && previous != "" {
+		target = previous
+	}
+	snapshot, err := history.snapshot(ctx, target)
+	if err != nil {
+		return nil, err
+	}
+	if failed == applied && previous == "" && !bytes.Equal(snapshot, []byte(bootstrapYAML)) {
+		return nil, errors.New("applied revision matches the failed transaction but no previous rollback target exists")
+	}
+	committed, err := history.snapshot(ctx, head)
+	if err != nil {
+		return nil, err
+	}
+	next := head
+	if !bytes.Equal(committed, snapshot) {
+		tree, err := history.tree(ctx, snapshot)
+		if err != nil {
+			return nil, err
+		}
+		next, err = history.commit(ctx, tree, head, message)
+		if err != nil {
+			return nil, err
+		}
+	}
+	changed := !bytes.Equal(raw, snapshot)
+	if changed {
+		if err := replaceDesiredFile(history.authority, info, raw, snapshot); err != nil {
+			return nil, err
+		}
+	}
+	var edits []string
+	if next != head {
+		edits = append(edits, updateHistoryRef(desiredRef, next, head))
+	}
+	if target != applied {
+		edits = append(edits, updateHistoryRef(appliedRef, target, applied))
+	}
+	if previous != "" {
+		edits = append(edits, updateHistoryRef(previousAppliedRef, "", previous))
+	}
+	if len(edits) != 0 {
+		if err := history.update(ctx, edits...); err != nil {
+			// Git can commit the transaction before the coordinator sees its exit.
+			check, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			refs, inspectErr := history.readRefs(check)
+			switch {
+			case inspectErr != nil:
+				return nil, errors.Join(err, inspectErr)
+			case refs == (historyRefs{desired: next, applied: target}):
+			case refs == (historyRefs{desired: head, applied: applied, previous: previous}):
+				if changed {
+					_, restoredInfo, readErr := readDesiredFile(history.authority)
+					if readErr == nil {
+						readErr = replaceDesiredFile(history.authority, restoredInfo, snapshot, raw)
+					}
+					err = errors.Join(err, readErr)
+				}
+				return nil, err
+			default:
+				return nil, errors.Join(err, errors.New("history refs changed during rollback"))
+			}
+		}
+	}
+	return map[string]any{"ok": true, "changed": changed || next != head, "superseded": false, "failedCommit": nullRevision(failed),
+		"restoredFrom": target, "head": next}, nil
+}
+
+func (history desiredHistory) status(ctx context.Context) (map[string]any, error) {
+	if _, err := os.Lstat(history.repository); errors.Is(err, os.ErrNotExist) {
+		return map[string]any{"ok": true, "initialized": false, "desired": nil, "applied": nil}, nil
+	}
+	desired, err := history.revision(ctx, "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	applied, err := history.revision(ctx, appliedRef)
+	return map[string]any{"ok": true, "initialized": true, "desired": nullRevision(desired),
+		"applied": nullRevision(applied), "inSync": desired != "" && desired == applied}, err
+}
+
+func runHistory(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	var history desiredHistory
+	flags := flag.NewFlagSet("history", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	flags.StringVar(&history.authority, "authority", "/var/lib/nas-control/services.yaml", "desired-state authority file")
+	flags.StringVar(&history.repository, "repository", "/var/lib/nas-control/config-history.git", "bare Git history repository")
+	flags.StringVar(&history.git, "git-bin", "git", "Git executable")
+	commit := flags.String("commit", "", "revision to mark or acknowledge")
+	failed := flags.String("failed-commit", "", "revision that failed reconciliation")
+	message := flags.String("message", "", "commit message")
+	pending := flags.String("pending", "", "reconciliation pending marker")
+	inherited := flags.Int("lock-fd", -1, "inherited authority lock descriptor")
+	if flags.Parse(args) != nil || flags.NArg() == 0 {
+		return 2
+	}
+	action, operands := flags.Arg(0), flags.Args()[1:]
+	if flags.Parse(operands) != nil || flags.NArg() != 0 {
+		return 2
+	}
+	for _, path := range []string{history.authority, history.repository} {
+		if !filepath.IsAbs(path) || filepath.Clean(path) == "/" || !v2request.SafeDirectiveValue(path) {
+			fmt.Fprintln(stderr, "invalid V2 history path")
+			return 2
+		}
+	}
+	if action == "ack-pending" && (*commit == "" || !filepath.IsAbs(*pending) || !v2request.SafeDirectiveValue(*pending)) {
+		fmt.Fprintln(stderr, "ack-pending requires --commit and --pending")
+		return 2
+	}
+	result, err := history.perform(ctx, action, *inherited, *commit, *failed, *message, *pending)
+	if err == nil {
+		err = json.NewEncoder(stdout).Encode(result)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "nas-v2 history: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func (history desiredHistory) perform(ctx context.Context, action string, inherited int, commit, failed, message, pending string) (map[string]any, error) {
+	switch action {
+	case "status":
+		return history.status(ctx)
+	case "bootstrap", "init", "record", "mark-applied", "restore-applied", "clear-previous-applied", "ack-pending":
+	default:
+		return nil, errors.New("invalid history action")
+	}
+	lock, err := lockAuthority(history.authority, inherited)
+	if err != nil {
+		return nil, err
+	}
+	defer lock.Close()
+	if err := history.ensureRepository(ctx); err != nil {
+		return nil, err
+	}
+	switch action {
+	case "init":
+		return map[string]any{"ok": true}, nil
+	case "bootstrap":
+		return history.bootstrap(ctx)
+	case "record":
+		if message == "" {
+			message = recordMessage
+		}
+		return history.record(ctx, message)
+	case "mark-applied":
+		return history.mark(ctx, commit)
+	case "restore-applied":
+		if message == "" {
+			message = restoreMessage
+		}
+		return history.restore(ctx, failed, message)
+	case "clear-previous-applied":
+		return history.clear(ctx)
+	case "ack-pending":
+		return history.acknowledge(ctx, commit, pending)
+	default:
+		return nil, errors.New("invalid history action")
+	}
+}

@@ -8,23 +8,24 @@ import unittest
 from unittest import mock
 import xml.etree.ElementTree as ET
 
+from tests.test_v2_authentik_blueprint import render_blueprint
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SERVICES = ROOT / "services"
 SCHEMA = ROOT / "schemas" / "managed-services-v3.schema.json"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_accelerator as accelerator  # noqa: E402
-import nas_v2_caddy as caddy  # noqa: E402
-import nas_v2_compose as compose  # noqa: E402
-import nas_v2_libvirt as libvirt  # noqa: E402
-import nas_v2_network as podnet  # noqa: E402
-import nas_v2_quadlet as quadlet  # noqa: E402
-import nas_v2_spec as spec  # noqa: E402
-import nas_v2_systemd_native as systemd  # noqa: E402
-import nas_v2_systemd_attachments as attachments  # noqa: E402
-import nas_v2_backup as backup  # noqa: E402
-import nas_v2_authentik_blueprint as authentik  # noqa: E402
+from tests.v2_reference import nas_v2_accelerator as accelerator  # noqa: E402
+from tests.v2_reference import nas_v2_caddy as caddy  # noqa: E402
+from tests.v2_reference import nas_v2_compose as compose  # noqa: E402
+from tests.v2_reference import nas_v2_libvirt as libvirt  # noqa: E402
+from tests.v2_reference import nas_v2_network as podnet  # noqa: E402
+from tests.v2_reference import nas_v2_quadlet as quadlet  # noqa: E402
+from tests import v2_reference_spec as spec  # noqa: E402
+from tests.v2_reference import nas_v2_systemd_native as systemd  # noqa: E402
+from tests.v2_reference import nas_v2_systemd_attachments as attachments  # noqa: E402
+from tests.v2_reference import nas_v2_backup as backup  # noqa: E402
 
 
 def _compile(doc: dict, schema: dict) -> dict:
@@ -415,12 +416,10 @@ class V2FunctionalCoverageTests(unittest.TestCase):
             self.assertIsNotNone(dom.find("devices/hostdev"))
             # systemd projection owns lifecycle
             out = root / "out"
-            with mock.patch.object(libvirt, "APP_ROOT", app_root):
+            with mock.patch.object(systemd, "APP_ROOT", app_root):
                 files, manifest = systemd.generate_projection(
                     eff,
                     output_dir=out,
-                    python_bin="/run/current-system/sw/bin/python3",
-                    source_dir=pathlib.Path("/nix/store/v2/services"),
                     systemctl_bin="/run/current-system/sw/bin/systemctl",
                     uv_bin="/nix/store/uv/bin/uv",
                     podman_bin="/run/current-system/sw/bin/podman",
@@ -429,7 +428,7 @@ class V2FunctionalCoverageTests(unittest.TestCase):
                 )
             unit = files[out / "units/nas-v2-vm-demo.service"].decode()
             self.assertIn("Requires=libvirtd.service", unit)
-            self.assertIn("nas_v2_libvirt.py", unit)
+            self.assertIn(" vm-start --config ", unit)
 
     # --------------------------------------------------------------- Systemd
     def test_systemd_projection_covers_native_runtimes_and_applies(self) -> None:
@@ -494,8 +493,6 @@ class V2FunctionalCoverageTests(unittest.TestCase):
                 files, manifest = systemd.generate_projection(
                     eff,
                     output_dir=out,
-                    python_bin="/run/current-system/sw/bin/python3",
-                    source_dir=pathlib.Path("/nix/store/v2/services"),
                     systemctl_bin="/run/current-system/sw/bin/systemctl",
                     uv_bin="/nix/store/uv/bin/uv",
                     podman_bin="/run/current-system/sw/bin/podman",
@@ -596,7 +593,7 @@ class V2FunctionalCoverageTests(unittest.TestCase):
         ref = podnet.quadlet_network_reference(eff, "iso", eff["services"]["iso"])
         self.assertEqual("nas-v2-net-iso.network", ref)
         # firewalld is exercised via systemd integration (compile via nas_v2_network)
-        import nas_v2_network as fw
+        from tests.v2_reference import nas_v2_network as fw
 
         proj, _ = fw.compile_projection(eff, lan_zone="nas-lan")  # pyright: ignore[reportCallIssue]
         self.assertIn(f"zones/{fw.zone_name('iso')}", proj)
@@ -672,8 +669,8 @@ class V2FunctionalCoverageTests(unittest.TestCase):
             },
         }
         eff = _compile(doc, self.schema)
-        caps = authentik.desired_capabilities(eff)
-        groups = list(caps.keys())
+        _, manifest = render_blueprint(eff, public_host="nas.local")
+        groups = manifest["groups"]
         self.assertIn("application.demo.access", groups)
         self.assertIn("application.demo.admin", groups)
 
@@ -699,8 +696,6 @@ class V2FunctionalCoverageTests(unittest.TestCase):
             files, manifest = systemd.generate_projection(
                 eff,
                 output_dir=out,
-                python_bin=sys.executable,
-                source_dir=SERVICES,
                 systemctl_bin="/bin/true",
                 uv_bin="/bin/true",
             )

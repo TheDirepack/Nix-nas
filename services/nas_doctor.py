@@ -10,6 +10,7 @@ import os
 import pathlib
 import re
 import stat
+import subprocess
 import time
 from dataclasses import asdict, dataclass
 from typing import Any, Mapping
@@ -167,32 +168,30 @@ def _managed_services_platform_path() -> pathlib.Path:
 
 
 def _compile_managed_services() -> dict[str, Any]:
-    # Keep the diagnostic command's parser/help surface independent from the
-    # runtime-adapter dependency graph. Installed nas-doctor has the complete
-    # V2 dependency set; source-level CLI tests should not need libvirt/XML
-    # packages merely to parse argv.
+    runner = os.environ.get("NAS_V2_GO_BIN", "/run/current-system/sw/bin/nas-v2")
+    args = [runner, "compile-snapshot", "--schema", str(MANAGED_SERVICES_SCHEMA)]
+    platform = _managed_services_platform_path()
+    if platform.is_file():
+        args.extend(("--platform", str(platform)))
+    else:
+        args.append("--no-platform")
+    with MANAGED_SERVICES_SPEC.open("rb") as source:
+        raw = source.read((16 << 20) + 1)
     try:
-        from nas_v2_accelerator import AcceleratorResolutionError
-        from nas_v2_apply import ApplyPaths, compile_paths
-        from nas_v2_spec import ManagedServicesV2Error
-    except ImportError as exc:
-        raise ManagedServicesDiagnosticError(
-            f"Managed Services V2 compiler dependencies are unavailable: {exc}"
-        ) from exc
-
+        result = subprocess.run(args, input=raw, capture_output=True, timeout=30, check=False)
+    except subprocess.TimeoutExpired as exc:
+        raise ManagedServicesDiagnosticError("Managed Services V2 compiler timed out") from exc
+    if result.returncode:
+        message = result.stderr.decode(errors="replace").strip()
+        try:
+            message = json.loads(message)["error"]["message"]
+        except (ValueError, KeyError, TypeError):
+            pass
+        raise ManagedServicesDiagnosticError(message or "Managed Services V2 compiler failed")
     try:
-        expected, _plan = compile_paths(
-            ApplyPaths(
-                desired=MANAGED_SERVICES_SPEC,
-                schema=MANAGED_SERVICES_SCHEMA,
-                platform=_managed_services_platform_path(),
-                effective=MANAGED_SERVICES_EFFECTIVE,
-                plan=MANAGED_SERVICES_EFFECTIVE.with_name("plan.json"),
-            )
-        )
-    except (ManagedServicesV2Error, AcceleratorResolutionError) as exc:
-        raise ManagedServicesDiagnosticError(str(exc)) from exc
-    return expected
+        return json.loads(result.stdout)["effective"]
+    except (ValueError, KeyError, TypeError) as exc:
+        raise ManagedServicesDiagnosticError("Managed Services V2 compiler returned an invalid report") from exc
 
 
 def _managed_services_check() -> Check:

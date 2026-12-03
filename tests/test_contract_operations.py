@@ -46,10 +46,10 @@ class ContractTests(unittest.TestCase):
         self.assertIn("zfsReplication", options)
         self.assertIn("syncoid", storage)
         self.assertIn("nas-boot-system", storage)
-        self.assertIn("nas_v2_backup.py prepare", storage)
+        self.assertIn("nas-v2 backup-prepare", storage)
         self.assertIn("backupStage = cfg.backup.stagingPath", storage)
         self.assertNotIn("/run/nas-backup-stage", storage)
-        self.assertIn("source_db.backup(destination_db)", storage)
+        self.assertIn('-- "$source" ".backup $name"', storage)
         self.assertIn("native-dump", seed)
 
     def test_native_ntfy_and_telegraf_smart_collection_are_authoritative(self) -> None:

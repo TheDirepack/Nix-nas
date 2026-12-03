@@ -14,6 +14,8 @@ let
     nasIdentitySync
     nasKeepass
     nasKeepassSetup
+    nasManagedSession
+    nasManagedServicesControl
     nasPythonApplication
     nasPreflight
     nasSecrets
@@ -21,6 +23,7 @@ let
     nasState
     nasUpdate
     nasUpsInitPassword
+    nasV2
     nasZfsCreateEncryptedDataset
     nasZfsExportRecoveryKey
     nasZfsLock
@@ -143,6 +146,9 @@ in
       (lib.lowPrio nasKeepass)
       keepassxc
       nasKeepassSetup
+      nasManagedSession
+      nasManagedServicesControl
+      nasV2
       nasSecrets
       nasSetup
       nasState

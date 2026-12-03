@@ -12,14 +12,14 @@ SERVICES = ROOT / "services"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_entry  # noqa: E402
+from tests.v2_reference import nas_v2_entry  # noqa: E402
 
 
 class V2EntryTests(unittest.TestCase):
     def test_default_authority_is_canonical_services_yaml(self) -> None:
         with (
             mock.patch.dict("os.environ", {}, clear=True),
-            mock.patch.object(sys, "argv", ["nas_v2_entry.py"]),
+            mock.patch.object(sys, "argv", ["tests.v2_reference.nas_v2_entry.py"]),
             mock.patch.object(nas_v2_entry, "apply") as apply_mock,
         ):
             self.assertEqual(nas_v2_entry.main(), 0)
@@ -40,7 +40,7 @@ class V2EntryTests(unittest.TestCase):
                         {"NAS_V2_DESIRED": desired_value, "NAS_V2_SPEC": legacy_value},
                         clear=True,
                     ),
-                    mock.patch.object(sys, "argv", ["nas_v2_entry.py"]),
+                    mock.patch.object(sys, "argv", ["tests.v2_reference.nas_v2_entry.py"]),
                     mock.patch.object(nas_v2_entry, "apply") as apply_mock,
                 ):
                     self.assertEqual(nas_v2_entry.main(), 0)
@@ -49,7 +49,7 @@ class V2EntryTests(unittest.TestCase):
     def test_positional_authority_argument_remains_supported_for_nix_entrypoint(self) -> None:
         with (
             mock.patch.dict("os.environ", {"NAS_V2_DESIRED": "/configured/services.yaml"}, clear=True),
-            mock.patch.object(sys, "argv", ["nas_v2_entry.py", "/explicit/services.yaml"]),
+            mock.patch.object(sys, "argv", ["tests.v2_reference.nas_v2_entry.py", "/explicit/services.yaml"]),
             mock.patch.object(nas_v2_entry, "apply") as apply_mock,
         ):
             self.assertEqual(nas_v2_entry.main(), 0)
@@ -64,7 +64,7 @@ class V2EntryTests(unittest.TestCase):
             }
             with (
                 mock.patch.dict("os.environ", env, clear=True),
-                mock.patch.object(sys, "argv", ["nas_v2_entry.py"]),
+                mock.patch.object(sys, "argv", ["tests.v2_reference.nas_v2_entry.py"]),
                 mock.patch.object(nas_v2_entry, "apply") as apply_mock,
             ):
                 self.assertEqual(nas_v2_entry.main(), 0)
@@ -80,7 +80,7 @@ class V2EntryTests(unittest.TestCase):
             }
             with (
                 mock.patch.dict("os.environ", env, clear=True),
-                mock.patch.object(sys, "argv", ["nas_v2_entry.py"]),
+                mock.patch.object(sys, "argv", ["tests.v2_reference.nas_v2_entry.py"]),
                 mock.patch.object(nas_v2_entry, "apply") as apply_mock,
             ):
                 self.assertEqual(nas_v2_entry.main(), 0)
@@ -93,7 +93,7 @@ class V2EntryTests(unittest.TestCase):
         env = {"NAS_V2_VLAN_PARENT": "enp1s0"}
         with (
             mock.patch.dict("os.environ", env, clear=True),
-            mock.patch.object(sys, "argv", ["nas_v2_entry.py"]),
+            mock.patch.object(sys, "argv", ["tests.v2_reference.nas_v2_entry.py"]),
             mock.patch.object(nas_v2_entry, "apply") as apply_mock,
         ):
             self.assertEqual(nas_v2_entry.main(), 0)
@@ -108,7 +108,7 @@ class V2EntryTests(unittest.TestCase):
         env = {"NAS_V2_LAN_ZONE": "environment-zone", "NAS_V2_FIREWALLD_ENABLED": "0"}
         with (
             mock.patch.dict(os.environ, env, clear=True),
-            mock.patch.object(sys, "argv", ["nas_v2_entry.py", "/unexpected/argv.yaml"]),
+            mock.patch.object(sys, "argv", ["tests.v2_reference.nas_v2_entry.py", "/unexpected/argv.yaml"]),
             mock.patch.object(nas_v2_entry, "apply") as apply_mock,
         ):
             before = dict(os.environ)
@@ -144,7 +144,7 @@ class V2EntryTests(unittest.TestCase):
             }
             with (
                 mock.patch.dict("os.environ", env, clear=True),
-                mock.patch.object(sys, "argv", ["nas_v2_entry.py", "/unexpected/argv.yaml"]),
+                mock.patch.object(sys, "argv", ["tests.v2_reference.nas_v2_entry.py", "/unexpected/argv.yaml"]),
                 mock.patch.object(nas_v2_entry, "apply") as apply_mock,
             ):
                 before = dict(os.environ)

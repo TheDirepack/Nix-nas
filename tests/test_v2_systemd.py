@@ -14,28 +14,13 @@ SCHEMA = ROOT / "schemas" / "managed-services-v3.schema.json"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_spec as v2  # noqa: E402
-import nas_v2_systemd_native as systemd  # noqa: E402
-import nas_v2_systemd_attachments as attachments  # noqa: E402
-import nas_v2_activation as activation  # noqa: E402
-import nas_v2_caddy as caddy  # noqa: E402
+from tests import v2_reference_spec as v2  # noqa: E402
+from tests.v2_reference import nas_v2_systemd_native as systemd  # noqa: E402
+from tests.v2_reference import nas_v2_systemd_attachments as attachments  # noqa: E402
+from tests.v2_reference import nas_v2_caddy as caddy  # noqa: E402
 
 
 class V2SystemdProjectionTests(unittest.TestCase):
-    def test_backend_target_uses_socket_proxyd_unbracketed_host_port_contract(self):
-        for host, expected in (
-            ("127.0.0.1", "127.0.0.1:8080"),
-            ("localhost", "localhost:8080"),
-            ("::1", "::1:8080"),
-            ("[::1]", "::1:8080"),
-        ):
-            with self.subTest(host=host):
-                route = {"target": {"type": "http", "host": host, "port": 8080}}
-                self.assertEqual(activation.backend_target(route), expected)
-        for host in ("[::1", "::1]", "[]", "[::1]:8080", "[::::]"):
-            with self.subTest(host=host), self.assertRaises(activation.ActivationProjectionError):
-                activation.backend_target({"target": {"type": "http", "host": host, "port": 8080}})
-
     def test_ambiguous_route_pairs_preserve_distinct_proxy_backend_and_capability(self):
         services = {}
         pairs = [("a", "b-c", 8001), ("a-b", "c", 8002)]
@@ -57,9 +42,20 @@ class V2SystemdProjectionTests(unittest.TestCase):
         files, _ = self.generate(effective, output)
         caddyfile = caddy.generate_caddyfile(effective)
         for service, route, port in pairs:
-            proxy = files[output / "units" / activation.proxy_unit(service, route)].decode()
+            identity = f"{service}.{route}"
+            proxy = next(
+                content.decode() for content in files.values() if f"socket proxy for {identity}\n".encode() in content
+            )
+            socket = next(
+                content.decode()
+                for content in files.values()
+                if f"activation socket for {identity}\n".encode() in content
+            )
+            address = next(
+                line.removeprefix("ListenStream=") for line in socket.splitlines() if line.startswith("ListenStream=")
+            )
             self.assertIn(f'"127.0.0.1:{port}"', proxy)
-            self.assertIn(str(activation.socket_path(service, route)), caddyfile)
+            self.assertIn(address, caddyfile)
             escaped_service = service.replace("-", "[-]")
             self.assertIn(f"application[.]{escaped_service}[.]access", caddyfile)
 
@@ -85,8 +81,6 @@ class V2SystemdProjectionTests(unittest.TestCase):
         return systemd.generate_projection(
             effective,
             output_dir=output,
-            python_bin="/run/current-system/sw/bin/python3",
-            source_dir=pathlib.Path("/nix/store/v2/services"),
             systemctl_bin="/run/current-system/sw/bin/systemctl",
             uv_bin="/nix/store/uv/bin/uv",
         )
@@ -129,7 +123,7 @@ class V2SystemdProjectionTests(unittest.TestCase):
         self.assertIn("CPUQuota=75%", unit)
         self.assertIn("MemoryMax=1048576", unit)
         self.assertIn("TasksMax=32", unit)
-        self.assertIn("nas_v2_exec_runner.py", unit)
+        self.assertIn(" exec-runner --config ", unit)
         self.assertNotIn("hello; not-a-shell", unit)
         self.assertEqual(descriptor["command"][1], "hello; not-a-shell")
         self.assertEqual(manifest["startUnits"], ["nas-v2-demo.service"])
@@ -175,7 +169,7 @@ class V2SystemdProjectionTests(unittest.TestCase):
         self.assertIn('Environment="UV_CACHE_DIR=/var/cache/nas-v2-uv/demo"', unit)
         self.assertIn("Environment=UV_REQUIRE_HASHES=1", unit)
         self.assertNotIn("nas_v2_python_prepare.py", unit)
-        self.assertNotIn("nas_v2_exec_runner.py", unit)
+        self.assertNotIn(" exec-runner --config ", unit)
         self.assertNotIn("StateDirectory=nas-control/venvs/demo", unit)
         self.assertFalse(any("python-env" in str(path) or "python-exec" in str(path) for path in files))
         self.assertIn("nas-v2-demo.service", manifest["startUnits"])

@@ -1,0 +1,7 @@
+{
+  "default_job_cfg": {
+    "module": "github.com/TheDirepack/Nix-nas/go",
+    "project_root": ".",
+    "includes": ["."]
+  }
+}

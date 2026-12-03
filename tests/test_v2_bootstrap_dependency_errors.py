@@ -1,20 +1,13 @@
 from __future__ import annotations
 
-import contextlib
-import io
 import pathlib
-import sys
 import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-SERVICES = ROOT / "services"
 SCHEMA = ROOT / "schemas" / "managed-services-v3.schema.json"
-if str(SERVICES) not in sys.path:
-    sys.path.insert(0, str(SERVICES))
 
-import nas_v2_bootstrap as bootstrap  # noqa: E402
-import nas_v2_spec as spec  # noqa: E402
+from tests.test_v2_bootstrap import seed_authority, seed_command  # noqa: E402
 
 
 class V2BootstrapDependencyErrorTests(unittest.TestCase):
@@ -40,8 +33,8 @@ services:
                 encoding="utf-8",
             )
 
-            with self.assertRaises(spec.ManagedServicesV2Error) as raised:
-                bootstrap.migrate(
+            with self.assertRaisesRegex(RuntimeError, "misspelled-backend"):
+                seed_authority(
                     desired=desired,
                     seed=seed,
                     marker=marker,
@@ -49,7 +42,6 @@ services:
                     platform=None,
                 )
 
-            self.assertEqual(raised.exception.code, "missing-reference")
             self.assertTrue(marker.exists())
             self.assertEqual(desired.read_text(encoding="utf-8"), "schemaVersion: 3\nservices: {}\n")
 
@@ -74,24 +66,10 @@ services:
 """,
                 encoding="utf-8",
             )
-            stderr = io.StringIO()
-            with contextlib.redirect_stderr(stderr):
-                rc = bootstrap.main(
-                    [
-                        "--desired",
-                        str(desired),
-                        "--seed",
-                        str(seed),
-                        "--marker",
-                        str(marker),
-                        "--schema",
-                        str(SCHEMA),
-                    ]
-                )
-
-            self.assertEqual(rc, 2)
-            self.assertIn("nas-v2-bootstrap:", stderr.getvalue())
-            self.assertNotIn("Traceback", stderr.getvalue())
+            result = seed_command(desired=desired, seed=seed, marker=marker, schema=SCHEMA)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("nas-v2 seed:", result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
             self.assertTrue(marker.exists())
             self.assertEqual(desired.read_text(encoding="utf-8"), "schemaVersion: 3\nservices: {}\n")
 

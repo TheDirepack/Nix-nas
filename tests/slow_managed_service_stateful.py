@@ -37,10 +37,10 @@ except ImportError:
     HAS_HYPOTHESIS = False
 else:
     HAS_HYPOTHESIS = True
-    import nas_v2_caddy as caddy
-    import nas_v2_spec as v2
-    import nas_v2_editor as editor
-    import nas_v2_apply as apply
+    from tests.v2_reference import nas_v2_caddy as caddy
+    from tests import v2_reference_spec as v2
+    from tests.v2_reference import nas_v2_editor as editor
+    from tests.v2_reference import nas_v2_apply as apply
 
 
 def _valid_service_doc(service_id: str, enabled: bool = True) -> dict:

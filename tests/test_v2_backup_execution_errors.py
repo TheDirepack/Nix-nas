@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-import nas_v2_backup as backup
+from tests import v2_reference_backup_runtime as backup
 import test_v2_backup_runtime as fixtures
 
 

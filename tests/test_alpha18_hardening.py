@@ -10,7 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "services"))
 
-import nas_v2_spec as v2  # noqa: E402
+from tests import v2_reference_spec as v2  # noqa: E402
 
 
 def text(relative: str) -> str:
@@ -20,10 +20,10 @@ def text(relative: str) -> str:
 class Alpha18HardeningContracts(unittest.TestCase):
     def test_managed_services_v2_schema_is_the_service_authority(self) -> None:
         schema = json.loads(text("schemas/managed-services-v3.schema.json"))
-        spec = text("services/nas_v2_spec.py")
+        spec = text("go/internal/v2spec/compile.go")
         default_module = text("modules/nas/default.nix")
         self.assertEqual(schema["properties"]["schemaVersion"]["const"], 3)
-        self.assertIn("compile_document", spec)
+        self.assertIn("func (s *Schema) Compile", spec)
         for module in (
             "managed-services.nix",
             "managed-services-seed-v2.nix",
@@ -79,11 +79,11 @@ class Alpha18HardeningContracts(unittest.TestCase):
             "nas-cockpit-api",
             "nas-identity-sync",
             "nas-setup",
-            "nas-managed-services",
-            "nas-managed-services-control",
-            "nas-managed-session",
         ):
             self.assertIn(entrypoint, pyproject)
+        tools = text("modules/nas/internal/secret-tools.nix")
+        self.assertIn('name = "nas-managed-services-control";', tools)
+        self.assertIn('name = "nas-managed-session";', tools)
         for retired in ("nas-feature-control", "nas-managed-service", "nas-migrate-state", "nas-alert-router"):
             self.assertNotIn(f'{retired} = "', pyproject)
 

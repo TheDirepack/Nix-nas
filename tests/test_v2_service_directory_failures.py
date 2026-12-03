@@ -13,7 +13,7 @@ SERVICES = ROOT / "services"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_apply as apply_mod  # noqa: E402
+from tests.v2_reference import nas_v2_apply as apply_mod  # noqa: E402
 
 
 class V2ServiceDirectoryFailureTests(unittest.TestCase):

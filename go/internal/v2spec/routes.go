@@ -1,0 +1,304 @@
+package v2spec
+
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"net/url"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"golang.org/x/text/cases"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
+)
+
+const cockpitSocket = "/run/nas-cockpit-sso"
+
+func canonicalRoute(value, location string) (string, error) {
+	if !strings.HasPrefix(value, "/") {
+		return "", policyError("route-path", location, "route path must be absolute")
+	}
+	unsafe := func(value string) bool {
+		return strings.IndexFunc(value, func(character rune) bool {
+			return character < 0x20 || character == 0x7f || unicode.IsSpace(character) ||
+				strings.ContainsRune("*?#\\", character)
+		}) >= 0
+	}
+	if unsafe(value) {
+		return "", policyError("route-wildcard", location, "route contains a wildcard, whitespace, or forbidden character")
+	}
+	decoded, err := url.PathUnescape(value)
+	if err != nil || !utf8.ValidString(decoded) {
+		return "", policyError("route-encoding", location, "route contains an invalid percent escape or UTF-8 sequence")
+	}
+	if unsafe(decoded) {
+		return "", policyError("route-wildcard", location, "decoded route contains a wildcard, whitespace, or forbidden character")
+	}
+	for _, segment := range strings.Split(decoded, "/") {
+		if segment == "." || segment == ".." {
+			return "", policyError("route-path", location, "route cannot contain dot segments")
+		}
+	}
+	canonical := cases.Fold().String(filepath.Clean(decoded))
+	if beneath("/outpost.goauthentik.io", canonical) {
+		return "", policyError("route-reserved", location, "route uses the reserved Authentik outpost prefix")
+	}
+	return canonical, nil
+}
+
+func cockpitTarget(target object, location string) (bool, error) {
+	if target["type"] != "unix-http" {
+		return false, nil
+	}
+	socket := target["socket"].(string)
+	if strings.HasPrefix(socket, "/") && beneath(cockpitSocket, filepath.Clean(socket)) {
+		return true, nil
+	}
+	lexical, err := absolutePath(socket, location)
+	if err != nil {
+		return false, err
+	}
+	resolved, err := ResolveExisting(lexical)
+	if err != nil {
+		return false, documentError("unsafe-path", location, err)
+	}
+	return beneath(cockpitSocket, resolved), nil
+}
+
+func registerRoute(paths map[string]string, canonical, owner, location string) error {
+	if previous, exists := paths[canonical]; exists {
+		return documentError("route-conflict", location, fmt.Errorf("route already used by %s", previous))
+	}
+	if (canonical == "/" && len(paths) != 0) || paths["/"] != "" {
+		return policyError("route-overlap", location, "a root route overlaps another route on the same site")
+	}
+	paths[canonical] = owner
+	return nil
+}
+
+func declareCapabilities(service object, location string) (map[string]bool, error) {
+	capabilities := make(map[string]bool)
+	for _, entry := range items(service["authorization"].(object), "capabilities") {
+		capability := entry.(object)["id"].(string)
+		if capabilities[capability] {
+			return nil, policyError("capability-duplicate", location+".authorization.capabilities", "duplicate service capability")
+		}
+		capabilities[capability] = true
+	}
+	capabilities["access"] = true
+	return capabilities, nil
+}
+
+type routeRegistry struct {
+	site      map[string]string
+	hostnames map[string]map[string]string
+}
+
+func (registry routeRegistry) add(serviceID, routeID string, route object, capabilities map[string]bool) error {
+	location := "$.services." + serviceID + ".routes." + routeID
+	auth := route["auth"].(object)
+	if auth["mode"] == "identity" {
+		if !capabilities[auth["capability"].(string)] {
+			return policyError("capability-reference", location+".auth.capability", "undeclared service capability")
+		}
+	} else if auth["capability"] != nil {
+		return policyError("route-auth", location+".auth.capability", "only identity-protected routes may name a capability")
+	}
+	target := route["target"].(object)
+	cockpit, err := cockpitTarget(target, location+".target.socket")
+	if err != nil {
+		return err
+	}
+	exposure := route["exposure"].(object)
+	paths := items(exposure, "paths")
+	if cockpit {
+		request := v2request.CockpitRoute{
+			Service: serviceID, Exposure: exposure["type"].(string), AuthMode: auth["mode"].(string), PathCount: len(paths),
+		}
+		request.Capability, _ = auth["capability"].(string)
+		if len(paths) == 1 {
+			request.Path = paths[0].(string)
+		}
+		if !request.Allowed() {
+			return policyError("cockpit-route", location, "Cockpit requires its platform path and identity admin capability")
+		}
+	}
+	owner := serviceID + ":" + routeID
+	if exposure["type"] == "path" {
+		pathLocation := location + ".exposure.paths"
+		for _, path := range paths {
+			canonical, err := canonicalRoute(path.(string), pathLocation)
+			if err != nil {
+				return err
+			}
+			if !cockpit && beneath(v2request.CockpitPath, canonical) {
+				return policyError("route-reserved", pathLocation, "route uses the reserved Cockpit prefix")
+			}
+			if err := registerRoute(registry.site, canonical, owner, pathLocation); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	pathLocation := location + ".exposure.path"
+	canonical, err := canonicalRoute(exposure["path"].(string), pathLocation)
+	if err != nil {
+		return err
+	}
+	for _, hostname := range items(exposure, "hostnames") {
+		key := cases.Fold().String(hostname.(string))
+		sites := registry.hostnames[key]
+		if sites == nil {
+			sites = make(map[string]string)
+			registry.hostnames[key] = sites
+		}
+		if err := registerRoute(sites, canonical, owner, pathLocation); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type socketKey struct {
+	protocol string
+	port     int
+}
+
+func portNumber(value any) int {
+	switch number := value.(type) {
+	case json.Number:
+		value, _ := strconv.ParseFloat(number.String(), 64)
+		return int(value)
+	case int:
+		return number
+	case float64:
+		return int(number)
+	default:
+		return 0
+	}
+}
+
+func registerListener(listeners map[socketKey]string, listener object, owner, location string) error {
+	exposure := listener["exposure"].(object)
+	first, last := portNumber(exposure["port"]), portNumber(exposure["port"])
+	if exposure["port"] == nil {
+		first, last = portNumber(exposure["start"]), portNumber(exposure["end"])
+		if last < first {
+			return policyError("listener-range", location+".exposure", "listener range end precedes its start")
+		}
+		if listener["targetPort"] != nil {
+			return policyError("listener-target-port", location+".targetPort", "remapping requires a single exposed port")
+		}
+	}
+	protocol := listener["protocol"].(string)
+	for port := first; port <= last; port++ {
+		key := socketKey{protocol: protocol, port: port}
+		if previous := listeners[key]; previous != "" {
+			return documentError("listener-conflict", location+".exposure", fmt.Errorf("listener %s/%d conflicts with %s", protocol, port, previous))
+		}
+		listeners[key] = owner
+	}
+	return nil
+}
+
+func validateRoutesAndListeners(services, profiles object, ids []string) error {
+	routes := routeRegistry{site: make(map[string]string), hostnames: make(map[string]map[string]string)}
+	listeners := make(map[socketKey]string)
+	for _, id := range ids {
+		service := services[id].(object)
+		location := "$.services." + id
+		capabilities, err := declareCapabilities(service, location)
+		if err != nil {
+			return err
+		}
+		exposures := service["routes"].(object)
+		for _, routeID := range slices.Sorted(maps.Keys(exposures)) {
+			if err := routes.add(id, routeID, exposures[routeID].(object), capabilities); err != nil {
+				return err
+			}
+		}
+		bindings := service["listeners"].(object)
+		for _, listenerID := range slices.Sorted(maps.Keys(bindings)) {
+			if err := registerListener(listeners, bindings[listenerID].(object), id+":"+listenerID, location+".listeners."+listenerID); err != nil {
+				return err
+			}
+		}
+	}
+	return checkPublications(services, profiles, ids, listeners)
+}
+
+type publication struct {
+	service string
+	route   string
+	port    int
+}
+
+func checkPublications(services, profiles object, ids []string, listeners map[socketKey]string) error {
+	owners := make(map[int]map[string]string)
+	register := func(port int, service, owner string) {
+		if owners[port] == nil {
+			owners[port] = make(map[string]string)
+		}
+		owners[port][service] = owner
+	}
+	for key, owner := range listeners {
+		if key.protocol == "tcp" {
+			service, _, _ := strings.Cut(owner, ":")
+			register(key.port, service, owner)
+		}
+	}
+	var isolated []publication
+	for _, id := range ids {
+		service := services[id].(object)
+		policy := servicePolicy(service, profiles)
+		mode, _ := policy["mode"].(string)
+		if mode == "" {
+			mode = "host"
+		}
+		if mode == "host" {
+			bindings := service["listeners"].(object)
+			for _, listenerID := range slices.Sorted(maps.Keys(bindings)) {
+				listener := bindings[listenerID].(object)
+				if listener["protocol"] == "tcp" && listener["targetPort"] != nil {
+					register(portNumber(listener["targetPort"]), id, id+":"+listenerID)
+				}
+			}
+		}
+		exposures := service["routes"].(object)
+		for _, routeID := range slices.Sorted(maps.Keys(exposures)) {
+			target := exposures[routeID].(object)["target"].(object)
+			if target["type"] != "http" && target["type"] != "https" {
+				continue
+			}
+			host := target["host"].(string)
+			if mode == "host" {
+				host = strings.ToLower(host)
+			}
+			if host != "127.0.0.1" && host != "localhost" && host != "::1" {
+				continue
+			}
+			port := portNumber(target["port"])
+			switch mode {
+			case "isolated":
+				isolated = append(isolated, publication{id, routeID, port})
+			case "host":
+				register(port, id, id+":"+routeID)
+			}
+		}
+	}
+	for _, entry := range isolated {
+		for _, service := range slices.Sorted(maps.Keys(owners[entry.port])) {
+			if service != entry.service {
+				location := "$.services." + entry.service + ".routes." + entry.route + ".target.port"
+				return documentError("route-port-conflict", location, fmt.Errorf("isolated TCP/%d conflicts with %s", entry.port, owners[entry.port][service]))
+			}
+		}
+		register(entry.port, entry.service, entry.service+":"+entry.route)
+	}
+	return nil
+}

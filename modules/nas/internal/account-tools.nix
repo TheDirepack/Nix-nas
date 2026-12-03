@@ -11,9 +11,10 @@ let
     lib
     nasKeepass
     nasKeepassSetup
+    nasManagedServicesControl
     nasSecrets
     nasUpdate
-    nasV2ApplyWorker
+    nasV2
     nasPreflight
     nasZfsCreateEncryptedDataset
     nasZfsMountCheck
@@ -56,8 +57,6 @@ let
     src = lib.cleanSource ../../..;
     build-system = [ pkgs.python3Packages.setuptools ];
     dependencies = with pkgs.python3Packages; [
-      defusedxml
-      jsonschema
       ruamel-yaml
     ];
     pythonImportsCheck = [
@@ -69,13 +68,9 @@ let
       "nas_setup"
       "nas_setup_first_start"
       "nas_state"
-      "nas_v2_backup"
-      "nas_v2_control"
-      "nas_v2_editor"
-      "nas_v2_session"
     ];
     makeWrapperArgs = [
-      "--prefix" "PATH" ":" (lib.makeBinPath [ nasV2ApplyWorker ])
+      "--set" "NAS_V2_GO_BIN" "${nasV2}/bin/nas-v2"
     ];
     doCheck = false;
     postInstall = ''
@@ -122,6 +117,7 @@ let
       pkgs.util-linux
       pkgs.zfs
       nasPythonApplication
+      nasManagedServicesControl
       nasIdentitySync
       nasPreflight
       nasSecrets
@@ -293,7 +289,7 @@ let
     name = "nas-cockpit-api";
     runtimeInputs = [
       pkgs.coreutils pkgs.git pkgs.hostname pkgs.python3 pkgs.sanoid pkgs.systemd pkgs.zfs
-      nasPythonApplication nasIdentitySync nasSetup nasUpdate
+      nasPythonApplication nasManagedServicesControl nasIdentitySync nasSetup nasUpdate
     ];
     text = ''
       export NAS_KEEPASS_SETUP_BIN=${nasKeepassSetup}/bin/nas-keepass-setup

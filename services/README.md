@@ -17,22 +17,8 @@ The Go KeePass commands under `go/cmd/` own secret activation and the locked-boo
 | `nas_state.py` | Signed state export, validation, diff, and restore |
 | `nas_doctor.py` | Unified appliance diagnostics, including V2 desired/effective drift |
 | `nas_syncthing_devices.py` | Narrow user-device declaration validation |
-| `nas_v2_spec.py` | YAML 1.2 parsing, schema validation, normalization, semantic validation, and effective-state compilation |
-| `nas_v2_plan.py` | Deterministic reconciliation plan generation |
-| `nas_v2_apply.py` | Finite compile/apply orchestration and projection staging |
-| `nas_v2_entry.py` | V2 command-surface entry/import boundary |
-| `nas_v2_cli.py` | Thin offline `validate`/`effective`/`plan` frontend and normal `apply` delegate |
-| `nas_v2_control.py` | Finite status/document/edit/reconcile surface used by Cockpit and operators |
-| `nas_v2_editor.py` | Comment-preserving atomic `services.yaml` editing |
-| `nas_v2_systemd_native.py` | Unified systemd projection for cross-runtime lifecycle, Compose imports, jobs, readiness, dependencies, and native on-demand activation |
-| `nas_v2_quadlet.py` | Direct OCI/Quadlet projection |
-| `nas_v2_compose.py` | Compose override projection for V2-owned cross-cutting policy |
-| `nas_v2_libvirt.py` | Libvirt/QEMU runtime projection |
-| `nas_v2_session.py` | Finite transient-session launcher plus session descriptors, lifecycle targets, and resource/device/network lowering |
-| `nas_v2_network.py` | Combined network projection: native Podman isolated networks and firewalld policy for compiled network intent |
-| `nas_v2_authentik_blueprint.py` | Generates the native Authentik blueprint for V2 capability/application objects; Authentik owns assignments |
-| `nas_v2_caddy.py` | Caddy routing and Authentik request-time authorization projection |
-| `nas_v2_backup.py` | Resource-oriented backup inventory compilation plus finite preparation/cleanup from compiled inventory |
+
+Managed Services V2 is implemented by the [Go multicall binary](../go/cmd/nas-v2/) and [V3 compiler](../go/internal/v2spec/). The remaining Python appliance services use its finite command API for V2 operations. See the [code map](../docs/development/code-map.md) for the Go subsystems and their tests.
 
 ## Dependency direction
 

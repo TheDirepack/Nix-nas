@@ -17,13 +17,9 @@ class IoPrimitiveTests(unittest.TestCase):
             fsync.assert_called_once()
 
     def test_callers_keep_patchable_local_aliases(self) -> None:
-        import nas_v2_bootstrap as bootstrap
-        import nas_v2_generation as generation
-        import nas_v2_systemd_reconcile as reconcile
+        from tests import v2_reference_systemd_reconcile as reconcile
         import nas_operation_journal as journal
 
-        self.assertIs(bootstrap._fsync_directory, nas_common.fsync_directory)
-        self.assertIs(generation._fsync_directory, nas_common.fsync_directory)
         self.assertIs(reconcile._fsync_directory, nas_common.fsync_directory)
         self.assertIs(journal.fsync_directory, nas_common.fsync_directory)
 

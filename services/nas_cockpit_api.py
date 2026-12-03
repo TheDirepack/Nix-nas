@@ -11,6 +11,7 @@ import hashlib
 import http.server
 import json
 import os
+import subprocess
 import pathlib
 import pwd
 import re
@@ -29,7 +30,6 @@ from typing import Any, cast
 
 from nas_backup_status import status_from_environment as backup_status
 from nas_common import CommandResult, parse_systemd_show, run_command
-from nas_v2_apply_budget import client_timeout as managed_apply_timeout
 from nas_operation_lock import (
     OperationBusyError,
     acquire_operation,
@@ -69,6 +69,23 @@ class ApiError(RuntimeError):
 
 
 PROTECTED_RESTART_CONFLICTS = ("identity", "runtime")
+
+
+def managed_apply_timeout() -> int:
+    runner = os.environ.get("NAS_V2_GO_BIN", "/run/current-system/sw/bin/nas-v2")
+    authority = (
+        os.environ.get("NAS_V2_DESIRED") or os.environ.get("NAS_V2_SPEC") or "/var/lib/nas-control/services.yaml"
+    )
+    try:
+        result = subprocess.run(
+            [runner, "apply-budget", "--desired", authority, "--state", "/run/nas-control/systemd-reconciled.json"],
+            capture_output=True,
+            timeout=30,
+            check=True,
+        )
+        return int(json.loads(result.stdout)["transactionSeconds"]) + 30
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return 330
 
 
 def diagnostic(message: str) -> None:

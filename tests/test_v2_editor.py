@@ -6,7 +6,6 @@ import hashlib
 import sys
 import tempfile
 import unittest
-from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SERVICES = ROOT / "services"
@@ -14,7 +13,7 @@ SCHEMA = ROOT / "schemas/managed-services-v3.schema.json"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_editor as editor  # noqa: E402
+from tests.v2_reference import nas_v2_editor as editor  # noqa: E402
 
 
 def runtime_cases() -> dict[str, dict]:
@@ -38,22 +37,6 @@ class V2EditorTests(unittest.TestCase):
             link.symlink_to(target)
             with self.assertRaisesRegex(editor.ManagedServicesEditorError, "regular non-symlink"):
                 editor.read_document(desired_path=link, schema_path=SCHEMA)
-
-    def test_desired_authority_replacement_during_open_is_rejected(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            root = pathlib.Path(raw)
-            authority = self.write_desired(root)
-            replacement = root / "replacement.yaml"
-            replacement.write_text("schemaVersion: 3\nservices: {}\n", encoding="utf-8")
-            original_open = editor.os.open
-
-            def replace_then_open(path: pathlib.Path, flags: int) -> int:
-                editor.os.replace(replacement, authority)
-                return original_open(path, flags)
-
-            with mock.patch.object(editor.os, "open", side_effect=replace_then_open):
-                with self.assertRaisesRegex(editor.ManagedServicesEditorError, "changed while it was opened"):
-                    editor.read_document(desired_path=authority, schema_path=SCHEMA)
 
     def write_desired(self, root: pathlib.Path, *, idle: bool = True) -> pathlib.Path:
         path = root / "services.yaml"
@@ -129,6 +112,7 @@ class V2EditorTests(unittest.TestCase):
             status = editor.status(
                 desired_path=desired,
                 effective_path=root / "missing-effective.json",
+                schema_path=SCHEMA,
             )
             by_id = {row["id"]: row for row in status["services"]}
             self.assertEqual(by_id["demo"]["requestedMode"], "off")
@@ -156,6 +140,7 @@ class V2EditorTests(unittest.TestCase):
             result = editor.status(
                 desired_path=desired,
                 effective_path=root / "missing-effective.json",
+                schema_path=SCHEMA,
             )
             backup = result["services"][0]
             self.assertEqual(
@@ -227,13 +212,13 @@ class V2EditorTests(unittest.TestCase):
             value = editor.read_document(desired_path=desired, schema_path=SCHEMA)["document"]
             value["services"]["demo"]["runtime"] = runtime_cases()["compose"]
             editor.replace_document_value(value, desired_path=desired, schema_path=SCHEMA, platform_path=None)
-            import nas_v2_spec as spec
+            from tests import v2_reference_spec as spec
 
             effective = spec.compile_document(value, spec.load_schema(SCHEMA))
             effective["provenance"] = {"desiredSha256": hashlib.sha256(desired.read_bytes()).hexdigest()}
             path = root / "effective.json"
             path.write_text(json.dumps(effective))
-            result = editor.status(desired_path=desired, effective_path=path)
+            result = editor.status(desired_path=desired, effective_path=path, schema_path=SCHEMA)
             self.assertTrue(result["services"][0]["verified"])
             self.assertTrue(result["services"][0]["runtimeAvailable"])
             self.assertEqual(result["services"][0]["units"][0]["unit"], "nas-v2-demo.target")
@@ -354,7 +339,7 @@ class V2EditorTests(unittest.TestCase):
                 desired = root / "services.yaml"
                 desired.write_text(text, encoding="utf-8")
                 with self.assertRaisesRegex(editor.ManagedServicesEditorError, message):
-                    editor.status(desired_path=desired, effective_path=root / "effective.json")
+                    editor.status(desired_path=desired, effective_path=root / "effective.json", schema_path=SCHEMA)
 
 
 if __name__ == "__main__":

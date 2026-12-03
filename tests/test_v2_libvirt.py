@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import pathlib
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -9,15 +10,17 @@ import unittest
 from unittest import mock
 import xml.etree.ElementTree as ET
 
+from tests.go_binaries import binary
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SERVICES = ROOT / "services"
 SCHEMA = ROOT / "schemas" / "managed-services-v3.schema.json"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_libvirt as libvirt  # noqa: E402
-import nas_v2_spec as v2  # noqa: E402
-import nas_v2_systemd_native as systemd_native  # noqa: E402
+from tests.v2_reference import nas_v2_libvirt as libvirt  # noqa: E402
+from tests import v2_reference_spec as v2  # noqa: E402
+from tests.v2_reference import nas_v2_systemd_native as systemd_native  # noqa: E402
 
 systemd = systemd_native
 
@@ -170,43 +173,62 @@ class V2LibvirtTests(unittest.TestCase):
             ):
                 libvirt.render_domain_xml(effective, "demo", service)
 
+    def run_vm(self, command: str, *, domain: str = "demo-vm"):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            virsh = root / "virsh"
+            log = root / "log"
+            descriptor = root / "descriptor.json"
+            virsh.write_text(
+                "#!/bin/sh\n"
+                f'printf "%s\\n" "$*" >> {shlex.quote(str(log))}\n'
+                'if [ "$1" = domstate ]; then printf "running\\n"; fi\n',
+                encoding="utf-8",
+            )
+            virsh.chmod(0o755)
+            descriptor.write_text(
+                json.dumps(
+                    {"virsh": str(virsh), "domain": domain, "xml": "/run/demo.xml", "shutdownTimeoutSeconds": 1}
+                ),
+                encoding="utf-8",
+            )
+            result = subprocess.run(
+                [binary("nas-v2"), command, "--config", descriptor],
+                capture_output=True,
+                check=False,
+                text=True,
+                timeout=10,
+            )
+            commands = log.read_text().splitlines() if log.exists() else []
+            return result, commands
+
     def test_start_uses_transient_create_only(self):
-        config = {"virsh": "/nix/store/libvirt/bin/virsh", "domain": "demo-vm", "xml": "/run/demo.xml"}
-        with mock.patch.object(libvirt, "_run") as run:
-            libvirt.start_domain(config)
-        run.assert_called_once_with("/nix/store/libvirt/bin/virsh", "create", "/run/demo.xml")
+        result, commands = self.run_vm("vm-start")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(commands, ["create /run/demo.xml"])
 
     def test_stop_times_out_without_force_destroy(self):
-        config = {
-            "virsh": "/nix/store/libvirt/bin/virsh",
-            "domain": "demo-vm",
-            "xml": "/run/demo.xml",
-            "shutdownTimeoutSeconds": 1,
-        }
-        running = subprocess.CompletedProcess([], 0, stdout="running\n", stderr="")
-        with (
-            mock.patch.object(libvirt, "_run", return_value=running) as run,
-            mock.patch.object(libvirt.time, "monotonic", side_effect=[0.0, 0.0, 2.0]),
-            mock.patch.object(libvirt.time, "sleep"),
-            self.assertRaisesRegex(libvirt.LibvirtProjectionError, "did not shut down gracefully"),
-        ):
-            libvirt.stop_domain(config)
+        result, commands = self.run_vm("vm-stop")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("did not shut down gracefully", result.stderr)
+        self.assertEqual(commands[:2], ["domstate demo-vm", "shutdown demo-vm"])
+        self.assertTrue(all(command == "domstate demo-vm" for command in commands[2:]))
 
-        commands = [call.args[1:] for call in run.call_args_list]
-        self.assertIn(("shutdown", "demo-vm"), commands)
-        self.assertFalse(any(command and command[0] == "destroy" for command in commands))
+    def test_option_shaped_domain_is_rejected_before_invoking_virsh(self):
+        result, commands = self.run_vm("vm-stop", domain="--help")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("leading hyphen", result.stderr)
+        self.assertEqual(commands, [])
 
     def test_unified_systemd_projection_owns_transient_vm_lifecycle(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             effective, _service, app_root = self.fixture(root)
             output = root / "projection"
-            with mock.patch.object(libvirt, "APP_ROOT", app_root):
+            with mock.patch.object(systemd_native, "APP_ROOT", app_root):
                 files, manifest = systemd.generate_projection(
                     effective,
                     output_dir=output,
-                    python_bin="/run/current-system/sw/bin/python3",
-                    source_dir=pathlib.Path("/nix/store/v2/services"),
                     systemctl_bin="/run/current-system/sw/bin/systemctl",
                     uv_bin="/nix/store/uv/bin/uv",
                     virsh_bin="/nix/store/libvirt/bin/virsh",
@@ -215,8 +237,8 @@ class V2LibvirtTests(unittest.TestCase):
         unit = files[output / "units/nas-v2-demo.service"].decode()
         descriptor = json.loads(files[output / "descriptors/demo.vm.json"])
         self.assertIn("Requires=libvirtd.service", unit)
-        self.assertIn('nas_v2_libvirt.py" start', unit)
-        self.assertIn('nas_v2_libvirt.py" stop', unit)
+        self.assertIn(" vm-start --config ", unit)
+        self.assertIn(" vm-stop --config ", unit)
         self.assertEqual(descriptor["domain"], "demo-vm")
         self.assertEqual(descriptor["virsh"], "/nix/store/libvirt/bin/virsh")
         self.assertIn(output / "vm/demo.xml", files)
@@ -228,16 +250,29 @@ class V2LibvirtTests(unittest.TestCase):
         with self.assertRaisesRegex(systemd.SystemdProjectionError, "virt-xml-validate"):
             systemd.validate_projection(files, systemd_analyze_bin="systemd-analyze")
 
-        with mock.patch.object(systemd_native, "validate_domain_xml") as validate:
+        with tempfile.TemporaryDirectory() as tmp:
+            validator = pathlib.Path(tmp) / "virt-xml-validate"
+            validator.write_text(
+                """#!/bin/sh
+set -eu
+test "$#" = 1
+grep -qx '<domain><name>demo</name></domain>' "$1"
+""",
+                encoding="utf-8",
+            )
+            validator.chmod(0o700)
             systemd.validate_projection(
                 files,
                 systemd_analyze_bin="systemd-analyze",
-                virt_xml_validate_bin="/nix/store/libvirt/bin/virt-xml-validate",
+                virt_xml_validate_bin=str(validator),
             )
-        validate.assert_called_once_with(
-            files[pathlib.Path("/run/nas-control/systemd/vm/demo.xml")],
-            validator_bin="/nix/store/libvirt/bin/virt-xml-validate",
-        )
+            files[next(iter(files))] = b"<bad/>"
+            with self.assertRaisesRegex(systemd.SystemdProjectionError, "rejected derived domain XML"):
+                systemd.validate_projection(
+                    files,
+                    systemd_analyze_bin="systemd-analyze",
+                    virt_xml_validate_bin=str(validator),
+                )
 
     def test_nix_runtime_module_pins_libvirt_tools(self):
         module = (ROOT / "modules/nas/config/managed-services.nix").read_text(encoding="utf-8")

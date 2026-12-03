@@ -19,8 +19,7 @@ import nas_common as common
 import nas_identity_model as identity_model
 import nas_setup_config as setup_config
 import nas_syncthing_devices as syncthing_devices
-import nas_v2_readiness as readiness
-import nas_v2_session as session
+from tests.go_binaries import binary
 
 
 class AdversarialInputTests(unittest.TestCase):
@@ -51,20 +50,19 @@ class AdversarialInputTests(unittest.TestCase):
                     cockpit_api.set_managed_service(payload, "always")
 
     def test_session_instance_ids_reject_hostile_payloads(self) -> None:
-        for payload in payloads.ALL_TEXT_PAYLOADS:
-            with self.subTest(payload=repr(payload)), self.assertRaises(session.SessionError):
-                session.validate_instance_id(payload)
-
-    def test_readiness_http_rejects_credentials_fragments_and_non_http_schemes(self) -> None:
-        rejected = (
-            "http://user:secret@127.0.0.1:8080/health",
-            "http://127.0.0.1:8080/health#secret",
-            "file:///etc/shadow",
-            "javascript:alert(1)",
-        )
-        for url in rejected:
-            with self.subTest(url=url), self.assertRaises(readiness.ReadinessError):
-                readiness._probe_http({"type": "http", "url": url})
+        for payload in payloads.PATH_PAYLOADS:
+            if "\0" in payload:
+                continue
+            with self.subTest(payload=repr(payload)):
+                result = subprocess.run(
+                    [binary("nas-v2"), "session", "cleanup", "--config", "/unused", f"--instance={payload}"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=10,
+                )
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("session instance identifier", result.stderr)
 
     def test_setup_username_and_device_paths_fail_closed(self) -> None:
         for payload in payloads.ALL_TEXT_PAYLOADS:
@@ -105,18 +103,18 @@ class ManagedServicesV2BoundaryTests(unittest.TestCase):
 
     def test_native_activation_contains_no_identity_or_group_authorization_logic(self) -> None:
         self.assertFalse((SERVICES / "nas_v2_wake.py").exists())
-        source = (SERVICES / "nas_v2_activation.py").read_text(encoding="utf-8")
+        source = (ROOT / "go/cmd/nas-v2/activation.go").read_text(encoding="utf-8")
         self.assertNotIn("Remote-User", source)
         self.assertNotIn("Remote-Groups", source)
         self.assertNotIn("X-authentik", source)
-        self.assertNotIn("capability_allowed", source)
+        self.assertNotIn("RequiredCapability", source)
 
     def test_caddy_owns_request_time_identity_header_sanitization(self) -> None:
-        source = (SERVICES / "nas_v2_caddy.py").read_text(encoding="utf-8")
+        source = (ROOT / "go/cmd/nas-v2/caddy.go").read_text(encoding="utf-8")
         self.assertIn("Remote-User", source)
         self.assertIn("X-Authentik", source)
         self.assertIn("forward_auth", source)
-        self.assertIn("requiredCapability", source)
+        self.assertIn("RequiredCapability", source)
 
 
 if __name__ == "__main__":

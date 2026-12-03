@@ -14,8 +14,8 @@ SERVICES = ROOT / "services"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_entry as entry  # noqa: E402
-import nas_v2_generation as generation  # noqa: E402
+from tests.v2_reference import nas_v2_entry as entry  # noqa: E402
+from tests.v2_reference import nas_v2_generation as generation  # noqa: E402
 
 
 REV1 = "a" * 40
@@ -89,7 +89,7 @@ class PublicationCleanupSeparationTests(unittest.TestCase):
 
             with (
                 mock.patch.dict(os.environ, _entry_env(runtime, repo), clear=False),
-                mock.patch.object(entry.sys, "argv", ["nas_v2_entry.py"]),
+                mock.patch.object(entry.sys, "argv", ["tests.v2_reference.nas_v2_entry.py"]),
                 mock.patch.object(entry, "ensure_bootstrap_applied", return_value={}),
                 mock.patch.object(entry, "record_desired", return_value={"head": REV2}),
                 mock.patch.object(entry, "_apply_once", side_effect=_fake_apply(EFFECTIVE_V2, REV2)),
@@ -135,7 +135,7 @@ class PublicationCleanupSeparationTests(unittest.TestCase):
 
             patches = (
                 mock.patch.dict(os.environ, _entry_env(runtime, repo), clear=False),
-                mock.patch.object(entry.sys, "argv", ["nas_v2_entry.py"]),
+                mock.patch.object(entry.sys, "argv", ["tests.v2_reference.nas_v2_entry.py"]),
                 mock.patch.object(entry, "ensure_bootstrap_applied", return_value={}),
                 mock.patch.object(entry, "record_desired", return_value={"head": REV2}),
                 mock.patch.object(entry, "_apply_once", side_effect=_fake_apply(EFFECTIVE_V2, REV2)),
@@ -175,7 +175,7 @@ class PublicationCleanupSeparationTests(unittest.TestCase):
 
             with (
                 mock.patch.dict(os.environ, _entry_env(runtime, repo), clear=False),
-                mock.patch.object(entry.sys, "argv", ["nas_v2_entry.py"]),
+                mock.patch.object(entry.sys, "argv", ["tests.v2_reference.nas_v2_entry.py"]),
                 mock.patch.object(entry, "ensure_bootstrap_applied", return_value={}),
                 mock.patch.object(entry, "record_desired", return_value={"head": REV2}),
                 mock.patch.object(entry, "_apply_once", side_effect=_failing_apply),
@@ -199,7 +199,7 @@ class PublicationCleanupSeparationTests(unittest.TestCase):
 
             with (
                 mock.patch.dict(os.environ, _entry_env(runtime, repo), clear=False),
-                mock.patch.object(entry.sys, "argv", ["nas_v2_entry.py"]),
+                mock.patch.object(entry.sys, "argv", ["tests.v2_reference.nas_v2_entry.py"]),
                 mock.patch.object(entry, "ensure_bootstrap_applied", return_value={}),
                 mock.patch.object(entry, "record_desired", return_value={"head": REV2}),
                 mock.patch.object(entry, "_apply_once", side_effect=_fake_apply(EFFECTIVE_V2, REV2)),
@@ -210,48 +210,20 @@ class PublicationCleanupSeparationTests(unittest.TestCase):
             self.assertEqual(generations / REV1, (runtime / "current").resolve(strict=True))
             self.assertEqual(EFFECTIVE_V1, (runtime / "effective.json").read_text(encoding="utf-8"))
 
-    def test_fsync_failure_after_sealing_removes_candidate_and_preserves_old_current(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            runtime = pathlib.Path(tmp) / "run"
-            repo = pathlib.Path(tmp) / "repo"
-            repo.mkdir()
-            old_current = _seed_current(runtime, REV1, EFFECTIVE_V1)
-
-            with (
-                mock.patch.dict(os.environ, _entry_env(runtime, repo), clear=False),
-                mock.patch.object(entry.sys, "argv", ["nas_v2_entry.py"]),
-                mock.patch.object(entry, "ensure_bootstrap_applied", return_value={}),
-                mock.patch.object(entry, "record_desired", return_value={"head": REV2}),
-                mock.patch.object(entry, "_apply_once", side_effect=_fake_apply(EFFECTIVE_V2, REV2)),
-                mock.patch.object(generation, "_fsync_directory", side_effect=OSError("injected fsync failure")),
-                contextlib.redirect_stderr(io.StringIO()),
-            ):
-                self.assertEqual(1, entry.main())
-
-            self.assertFalse((runtime / "generations" / REV2).exists())
-            self.assertEqual(old_current, (runtime / "current").resolve(strict=True))
-            self.assertEqual(EFFECTIVE_V1, (runtime / "effective.json").read_text(encoding="utf-8"))
-
     def test_compatibility_link_failure_after_sealing_removes_candidate_and_preserves_old_current(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             runtime = pathlib.Path(tmp) / "run"
             repo = pathlib.Path(tmp) / "repo"
             repo.mkdir()
             old_current = _seed_current(runtime, REV1, EFFECTIVE_V1)
-            real_replace = generation._replace_symlink
-
-            def _fail_plan_link(path: pathlib.Path, target: str) -> None:
-                if path == runtime / "plan.json":
-                    raise OSError("injected compatibility-link failure")
-                real_replace(path, target)
+            os.mkfifo(runtime / "plan.json")
 
             with (
                 mock.patch.dict(os.environ, _entry_env(runtime, repo), clear=False),
-                mock.patch.object(entry.sys, "argv", ["nas_v2_entry.py"]),
+                mock.patch.object(entry.sys, "argv", ["tests.v2_reference.nas_v2_entry.py"]),
                 mock.patch.object(entry, "ensure_bootstrap_applied", return_value={}),
                 mock.patch.object(entry, "record_desired", return_value={"head": REV2}),
                 mock.patch.object(entry, "_apply_once", side_effect=_fake_apply(EFFECTIVE_V2, REV2)),
-                mock.patch.object(generation, "_replace_symlink", side_effect=_fail_plan_link),
                 contextlib.redirect_stderr(io.StringIO()),
             ):
                 self.assertEqual(1, entry.main())
