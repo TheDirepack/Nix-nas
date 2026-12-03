@@ -5,10 +5,16 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
+
+	"golang.org/x/sys/unix"
 )
+
+// Set by the Nix build to the immutable Python worker executable.
+var workerPath string
 
 type action struct {
 	arguments []string
@@ -206,6 +212,48 @@ func actionArgs(name string, selected action, args []string) (res []string, err 
 		return nil, errors.New("Invalid service mode") /*@, 0 @*/
 	}
 	return rest, nil /*@, c @*/
+}
+
+// @ requires request != nil
+func runWorker(name string, request payload) error {
+	if !filepath.IsAbs(workerPath) {
+		return errors.New("Cockpit action worker path is not configured")
+	}
+	args, body := request.workerInput()
+	argv := append( /*@ perm(1/2), @*/ []string{workerPath, name}, args...)
+	// @ assert len(argv) == 2 + len(args) && argv[0] == workerPath && argv[1] == name
+	return handoff(argv, body)
+}
+
+// @ trusted
+// @ decreases _
+func handoff(argv []string, body []byte) error {
+	if body != nil {
+		if err := replaceStdin(body); err != nil {
+			return err
+		}
+	}
+	// Preserve the worker's PID, signals and exit status for Cockpit and systemd.
+	return unix.Exec(workerPath, argv, os.Environ())
+}
+
+// @ trusted
+// @ decreases _
+func replaceStdin(body []byte) error {
+	// First-start credentials travel through an anonymous memory-backed descriptor.
+	fd, err := unix.MemfdCreate("nas-cockpit-request", unix.MFD_CLOEXEC)
+	if err != nil {
+		return err
+	}
+	file := os.NewFile(uintptr(fd), "nas-cockpit-request") // #nosec G115 -- memfd_create succeeded
+	defer file.Close()
+	if _, err := file.Write(body); err != nil {
+		return err
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	return unix.Dup3(fd, unix.Stdin, 0)
 }
 
 // @ trusted
