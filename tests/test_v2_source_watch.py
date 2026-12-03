@@ -15,7 +15,6 @@ if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
 from tests.v2_reference import nas_v2_apply as apply  # noqa: E402
-from tests import v2_reference_systemd_reconcile as reconcile  # noqa: E402
 
 
 class V2SourceWatchTests(unittest.TestCase):
@@ -332,14 +331,6 @@ class V2SourceWatchTests(unittest.TestCase):
                     manifest=self.manifest(),
                     systemd_analyze_bin=str(validator),
                 )
-
-    def test_reconciler_safe_target_accepts_path_units(self):
-        target, affected = reconcile._safe_target(
-            pathlib.Path("/run/systemd/system"),
-            "nas-v2-source-demo.path",
-        )
-        self.assertEqual(target, pathlib.Path("/run/systemd/system/nas-v2-source-demo.path"))
-        self.assertEqual(affected, "nas-v2-source-demo.path")
 
 
 if __name__ == "__main__":

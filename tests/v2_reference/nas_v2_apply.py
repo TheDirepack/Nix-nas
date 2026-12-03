@@ -28,8 +28,8 @@ from .nas_v2_history import record_desired_locked
 from .nas_v2_network import PodmanNetworkProjectionError, requires_firewalld
 from .nas_v2_network import materialize_projection as materialize_firewalld_projection
 from .nas_v2_podman_network import augment_projection as augment_podman_networks
-from .nas_v2_session import SessionProjectionError, generate_projection as generate_systemd_projection
 from .nas_v2_systemd_native import SystemdProjectionError
+from .nas_v2_systemd_native import generate_projection as generate_systemd_projection
 from .nas_v2_systemd_native import validate_projection as validate_systemd_projection
 
 # Base prefixes for per-service ZFS storage. On NixOS these are symlinks
@@ -313,7 +313,7 @@ def _systemd_files(
             manifest=manifest,
             systemd_analyze_bin=projection.systemd_analyze_bin,
         )
-    except (PodmanNetworkProjectionError, SessionProjectionError) as exc:
+    except PodmanNetworkProjectionError as exc:
         raise SystemdProjectionError(str(exc)) from exc
     generated[projection.output_dir / "manifest.json"] = _json_bytes(manifest)
     validate_systemd_projection(

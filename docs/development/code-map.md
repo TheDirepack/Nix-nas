@@ -40,17 +40,17 @@ Managed Services V2 has one mutable desired-state authority: `/var/lib/nas-contr
 | `go/internal/v2spec` | YAML 1.2 parsing (rejects empty/null), V3 schema validation, normalization, semantic validation, and effective-state compilation | `test_v2_spec.py` |
 | `go/cmd/nas-v2/bootstrap.go` | Seed-once: validates one complete V3 seed and atomically creates `services.yaml` once (with flock) | `test_v2_bootstrap.py`, `test_v2_seed_aggregation.py` |
 | `go/internal/v2spec/compile.go`, `go/cmd/nas-v2/apply_budget.go` | Deterministic plans and dependency-derived apply deadlines | `test_v2_plan_apply.py`, `test_v2_apply_budget.py` |
-| `go/cmd/nas-v2/main.go`, `apply.go`, `apply_projection.go` | Multicall dispatch, offline compilation, and locked reconciliation | `test_v2_cli.py`, `test_v2_entry.py`, `test_v2_boundary.py` |
+| `go/cmd/nas-v2/main.go`, `apply.go`, `apply_projection.go` | Multicall dispatch, offline compilation, and locked reconciliation | `test_v2_cli.py`, `test_v2_native_apply.py`, `test_v2_boundary.py` |
 | `go/cmd/nas-v2/control.go`, `go/cmd/nas-v2/editor.go` | Finite status/document/edit/reconcile API, revision-safe CAS (sha256), comment-preserving atomic edits | `test_v2_editor.py`, `test_v2_revision.py` |
 | `go/cmd/nas-v2/systemd_projection.go`, `systemd_reconcile.go`, `activation.go`, `generation.go` | Systemd and Quadlet lifecycle, attachment wiring, activation, and generation bookkeeping | `test_v2_systemd*.py`, `test_v2_generation.py`, `test_v2_restore_wiring.py` |
 | `go/cmd/nas-v2/quadlet_projection.go` | Direct OCI/Quadlet projection | `test_v2_quadlet.py` |
 | `go/cmd/nas-v2/compose_projection.go`, `compose_import.go` | Compose overrides and isolated import of Compose workloads | `test_v2_compose.py`, `test_v2_compose_systemd.py`, `test_v2_compose_projection.py` |
 | `go/cmd/nas-v2/libvirt.go`, `native_validation.go` | Libvirt XML projection, native validation, and transient VM lifecycle | `test_v2_libvirt.py` |
-| `go/cmd/nas-v2/session.go`, `session_projection.go` | OCI session launch, descriptors, lifecycle targets, and resource and network projection | `test_v2_session.py`, `test_v2_session_projection.py` |
+| `go/cmd/nas-v2/session.go`, `session_projection.go` | OCI session launch, descriptors, lifecycle targets, and resource and network projection | `test_v2_session.py`, `session_projection_test.go` |
 | `go/cmd/nas-v2/platform_probe.go`, `quadlet_projection.go`, `libvirt_projection.go` | Accelerator discovery and projection for device nodes, CDI, and VM passthrough | `test_v2_accelerator.py` |
 | `go/cmd/nas-v2/podman_network.go`, `firewalld.go`, `nmstate.go` | Isolated Podman networks, host networking, and firewall policy | `test_v2_podman_network.py`, `test_v2_firewalld.py`, `test_v2_firewalld_stateless.py`, `test_v2_network_semantics.py`, `test_v2_nmstate.py` |
 | `go/cmd/nas-v2/caddy.go`, `portal.go` | Caddy routing, request-time authorization, and portal metadata | `test_v2_caddy.py` |
-| `go/cmd/nas-v2/backup_projection.go`, `backup_runtime.go`, `backup_verify.go` | Backup inventory, preparation, cleanup, and restore verification | `test_v2_backup.py`, `test_v2_backup_runtime.py`, `test_v2_native_dump.py` |
+| `go/cmd/nas-v2/backup_projection.go`, `backup_runtime.go`, `backup_verify.go` | Backup inventory, preparation, cleanup, and restore verification | `test_v2_backup.py`, `backup_runtime_test.go`, `test_v2_backup_cleanup_recovery.py`, `test_v2_native_dump.py` |
 | `go/cmd/nas-v2/source_watch.go`, `history.go` | Source watching and desired-state history | `test_v2_source_watch.py`, `test_v2_history.py` |
 
 The local-AI control plane (llama-swap, Open WebUI, the model downloader, and the Pi coding agent) has been removed; no `nas_ai_*` implementation remains. Do not restore it from history.

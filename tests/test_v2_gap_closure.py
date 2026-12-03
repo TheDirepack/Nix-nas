@@ -19,7 +19,6 @@ if str(SERVICES) not in sys.path:
 
 from tests.v2_reference import nas_v2_apply as apply_mod  # noqa: E402
 from tests.v2_reference import nas_v2_backup as backup  # noqa: E402
-from tests import v2_reference_backup_runtime as backup_runtime  # noqa: E402
 from tests.v2_reference import nas_v2_caddy as caddy  # noqa: E402
 from tests.v2_reference import nas_v2_network as net  # noqa: E402
 from tests.v2_reference import nas_v2_podman_network as podnet  # noqa: E402
@@ -27,8 +26,6 @@ from tests import v2_reference_spec as spec  # noqa: E402
 from tests.v2_reference import nas_v2_editor as editor  # noqa: E402
 from tests.v2_reference import nas_v2_systemd_native as sysd  # noqa: E402
 from tests.v2_reference import nas_v2_systemd_attachments as sysattach  # noqa: E402
-from tests import v2_reference_systemd_reconcile as recon  # noqa: E402
-from tests.v2_reference.nas_v2_accelerator import enabled_capabilities, load_platform_inventory  # noqa: E402
 
 
 def _effective_for(service_id="demo", service_extra=None, resources=None, credentials=None):
@@ -98,16 +95,6 @@ class SpecGapTests(unittest.TestCase):
             with self.assertRaises(spec.ManagedServicesV2Error):
                 spec.validate_schema({"schemaVersion": 99}, spec.load_schema(SCHEMA))
 
-    def test_safe_absolute_path_controls(self):
-        with self.assertRaises(spec.ManagedServicesV2Error):
-            spec._safe_absolute_path("relative/path", path="$.x")
-        with self.assertRaises(spec.ManagedServicesV2Error):
-            spec._safe_absolute_path("/tmp/../etc", path="$.x")
-        with self.assertRaises(spec.ManagedServicesV2Error):
-            spec._safe_absolute_path("/tmp/\x00bad", path="$.x")
-        self.assertTrue(spec._under(pathlib.PurePosixPath("/a/b"), pathlib.PurePosixPath("/a/b/c")))
-        self.assertFalse(spec._under(pathlib.PurePosixPath("/a/b"), pathlib.PurePosixPath("/a/c")))
-
     def test_normalize_network_and_runtime(self):
         doc = {
             "schemaVersion": 3,
@@ -133,34 +120,7 @@ class SpecGapTests(unittest.TestCase):
         }
         spec.normalize(doc2)
 
-    def test_validate_runtime_paths_and_dependency_graph(self):
-        svc = {
-            "name": "X",
-            "workload": {"kind": "daemon", "activation": "persistent"},
-            "runtime": {"type": "exec", "command": ["/bin/true"]},
-            "sandbox": {"mode": "inherit"},
-            "resources": {"accelerators": []},
-            "storage": [],
-            "credentials": [],
-            "routes": {},
-            "listeners": {},
-            "dependencies": [],
-            "authorization": {"capabilities": []},
-        }
-        spec._validate_runtime_paths("x", {**svc, "runtime": {"type": "exec", "command": ["/bin/true"]}})
-        with self.assertRaises(spec.ManagedServicesV2Error):
-            spec._validate_runtime_paths("x", {**svc, "runtime": {"type": "exec", "command": ["relative"]}})
-        with self.assertRaises(spec.ManagedServicesV2Error):
-            spec._validate_runtime_paths("x", {**svc, "runtime": {"type": "exec", "command": ["/"]}})
-        with self.assertRaises(spec.ManagedServicesV2Error):
-            spec._validate_runtime_paths("x", {**svc, "runtime": {"type": "systemd", "unit": "bad"}})
-        services = {"a": {"dependencies": [{"service": "b"}]}, "b": {"dependencies": [{"service": "a"}]}}
-        with self.assertRaises(spec.ManagedServicesV2Error):
-            spec._validate_dependency_graph(services)
-
-    def test_listener_ports_routes_conflict(self):
-        self.assertEqual(list(spec._listener_ports({"port": 80})), [80])
-        self.assertEqual(list(spec._listener_ports({"start": 80, "end": 81})), [80, 81])
+    def test_routes_conflict(self):
         self.assertTrue(spec._routes_conflict("/api", "/api/users"))
         self.assertTrue(spec._routes_conflict("/", "/anything"))
         self.assertFalse(spec._routes_conflict("/api/v1", "/api/v2"))
@@ -517,10 +477,6 @@ class BackupGapTests(unittest.TestCase):
     def setUpClass(cls):
         cls.schema = spec.load_schema(SCHEMA)
 
-    def test_runtime_rejects_relative_sources(self):
-        with self.assertRaises(backup_runtime.BackupRuntimeError):
-            backup_runtime._runtime_safe_absolute_path("relative", label="x")
-
     def test_compile_backup_projection_native_dump(self):
         doc = {
             "schemaVersion": 3,
@@ -590,20 +546,10 @@ class BackupGapTests(unittest.TestCase):
                 "x",
             )
 
-    def test_prepare_cleanup_verify(self):
+    def test_verify_requires_restored_data(self):
         with tempfile.TemporaryDirectory() as tmp:
             t = pathlib.Path(tmp)
             inv = t / "inv.json"
-            paths = t / "paths"
-            state = t / "state.json"
-            inv.write_text(json.dumps({"schemaVersion": 99, "resources": []}), encoding="utf-8")
-            with self.assertRaises(backup_runtime.BackupRuntimeError):
-                backup_runtime.prepare(
-                    inventory_path=inv, paths_path=paths, state_path=state, zfs_bin="true", systemctl_bin="true"
-                )
-            state.unlink(missing_ok=True)
-            res = backup_runtime.cleanup(state_path=state, paths_path=paths, zfs_bin="true")
-            self.assertEqual(res["destroyed"], [])
             inv.write_text(
                 json.dumps(
                     {"schemaVersion": 1, "resources": [{"id": "r", "path": "/srv/r", "consistency": "filesystem"}]}
@@ -621,22 +567,8 @@ class BackupGapTests(unittest.TestCase):
             res2 = backup.verify(inventory_path=inv, restore_root=root, pg_restore_bin="true")
             self.assertEqual(res2["schemaVersion"], 1)
             self.assertIsNotNone(backup.build_verify_parser())
-            self.assertIsNotNone(backup_runtime.build_parser())
             rc = backup.verify_main(["--inventory", str(inv), "--restore-root", str(t / "nonexistent")])
             self.assertEqual(rc, 2)
-            inv2 = t / "inv2.json"
-            inv2.write_text(json.dumps({"schemaVersion": 1, "resources": []}), encoding="utf-8")
-            with mock.patch("tests.v2_reference_backup_runtime._run", return_value="ok"):
-                out_paths = t / "out_paths"
-                out_state = t / "out_state"
-                result = backup_runtime.prepare(
-                    inventory_path=inv2,
-                    paths_path=out_paths,
-                    state_path=out_state,
-                    zfs_bin="true",
-                    systemctl_bin="true",
-                )
-                self.assertEqual(result["paths"], [])
 
 
 class NetworkGapTests(unittest.TestCase):
@@ -651,26 +583,7 @@ class NetworkGapTests(unittest.TestCase):
             net.listener_policy_name,
         ):
             self.assertTrue(fn("svc").startswith("nv2"))
-        self.assertEqual(
-            net.network_policy({}, {}),
-            {
-                "mode": "host",
-                "outboundDefault": "allow",
-                "lanAccess": False,
-                "allowedHostPorts": [],
-                "allowedEgress": [],
-            },
-        )
-        self.assertIsNone(net.vlan_binding({}))
-        with self.assertRaises(net.PodmanNetworkProjectionError):
-            net.vlan_binding({"vlanId": 10})
-        with self.assertRaises(net.PodmanNetworkProjectionError):
-            net.vlan_binding({"vlanId": 9999, "vlanParent": "eth0"})
-        self.assertFalse(net.requires_firewalld({"services": {"a": {"enabled": False, "network": {"mode": "host"}}}}))
-        self.assertEqual(net.quadlet_network_reference({"services": {}}, "s", {"network": {"mode": "host"}}), "host")
-        self.assertEqual(net.quadlet_network_reference({"services": {}}, "s", {"network": {"mode": "none"}}), "none")
-        with self.assertRaises(net.PodmanNetworkProjectionError):
-            net.quadlet_network_reference({"services": {}}, "s", {"network": {"mode": "none"}, "listeners": {"x": {}}})
+        self.assertFalse(net.requires_firewalld({"services": {"a": {"enabled": False}}}))
         files, manifest = net.compile_projection({"services": {}}, lan_zone="trusted")
         self.assertEqual(set(files), {f"policies/{net.remote_admin_policy_name()}"})
         for unsafe_zone in ("bad zone!", "-unsafe", "näs-lan"):
@@ -745,51 +658,6 @@ class ApplyGapTests(unittest.TestCase):
             extra.write_text("extra", encoding="utf-8")
             stale2 = apply_mod._projection_stale_files(root, cur)
             self.assertIn(extra, stale2)
-
-
-class SessionGapTests(unittest.TestCase):
-    def test_accelerator_helpers(self):
-        inv = {
-            "schemaVersion": 1,
-            "devices": [],
-            "cdi": {"nvidia.com/gpu": ["0"]},
-            "capabilities": {"accelerator:nvidia.com/gpu": True},
-        }
-        caps = enabled_capabilities(inv)
-        self.assertIsInstance(caps, set)
-        with tempfile.TemporaryDirectory() as tmp:
-            p = pathlib.Path(tmp) / "inv.json"
-            p.write_text(
-                json.dumps(
-                    {"schemaVersion": 1, "devices": [{"path": "/dev/dri/card0"}], "capabilities": {"kvm": True}}
-                ),
-                encoding="utf-8",
-            )
-            inv2 = load_platform_inventory(p)
-            self.assertIsInstance(inv2, dict)
-
-
-class ReconcileGapTests(unittest.TestCase):
-    def test_safe_targets_and_links(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp) / "proj"
-            runtime = pathlib.Path(tmp) / "run"
-            root.mkdir()
-            runtime.mkdir()
-            src = root / "demo.service"
-            src.write_text("content", encoding="utf-8")
-            p, name = recon._safe_target(runtime, "demo.service")
-            self.assertEqual(name, "demo.service")
-            with self.assertRaises(recon.SystemdReconcileError):
-                recon._safe_target(runtime, "../escape.service")
-            pq, _ = recon._safe_quadlet_target(runtime, "nas-v2-demo.container")
-            self.assertTrue(str(pq).endswith(".container"))
-            with self.assertRaises(recon.SystemdReconcileError):
-                recon._safe_quadlet_target(runtime, "bad.container")
-            res = recon._source_under_current(root, str(src))
-            self.assertEqual(res, src.resolve())
-            with self.assertRaises(recon.SystemdReconcileError):
-                recon._source_under_current(root, "/etc/passwd")
 
 
 if __name__ == "__main__":

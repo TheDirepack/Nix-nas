@@ -13,7 +13,6 @@ import hashlib
 import json
 import os
 import pathlib
-import re
 import subprocess
 from typing import Any
 
@@ -26,77 +25,8 @@ class FirewalldProjectionError(RuntimeError):
     pass
 
 
-_INTERFACE_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
-
-
 def bridge_interface_name(service_id: str) -> str:
     return f"nv2{hashlib.sha256(service_id.encode()).hexdigest()[:11]}"
-
-
-def podman_network_name(service_id: str, service: dict[str, Any]) -> str:
-    if service.get("workload", {}).get("kind") == "session":
-        return f"nas-v2-session-{service_id}"
-    return f"nas-v2-{service_id}"
-
-
-def network_policy(effective: dict[str, Any], service: dict[str, Any]) -> dict[str, Any]:
-    if "networkProfile" in service:
-        profiles = effective.get("networkProfiles", {})
-        policy = profiles.get(service["networkProfile"]) if isinstance(profiles, dict) else None
-        if not isinstance(policy, dict):
-            raise PodmanNetworkProjectionError("compiled network profile is missing")
-        return policy
-    policy = service.get("network")
-    if isinstance(policy, dict):
-        return policy
-    return {
-        "mode": "host",
-        "outboundDefault": "allow",
-        "lanAccess": False,
-        "allowedHostPorts": [],
-        "allowedEgress": [],
-    }
-
-
-def vlan_binding(policy: dict[str, Any]) -> dict[str, Any] | None:
-    vid = policy.get("vlanId")
-    parent = policy.get("vlanParent")
-    if vid is None and parent is None:
-        return None
-    if vid is None or parent is None:
-        raise PodmanNetworkProjectionError("network vlanId and vlanParent must be specified together")
-    if not isinstance(vid, int) or isinstance(vid, bool) or not 1 <= vid <= 4094:
-        raise PodmanNetworkProjectionError("network vlanId must be an integer from 1 through 4094")
-    if not isinstance(parent, str) or _INTERFACE_RE.fullmatch(parent) is None:
-        raise PodmanNetworkProjectionError("network vlanParent is not a safe interface name")
-    digest = hashlib.sha256(f"{parent}\0{vid}".encode()).hexdigest()[:10]
-    return {
-        "id": vid,
-        "parent": parent,
-        "key": digest,
-        "table": 1_000_000_000 + (int(digest, 16) % 3_000_000_000),
-        "vrfInterface": f"nv2vrf{digest[:7]}",
-        "vlanInterface": f"nv2vl{digest[:8]}",
-        "vrfProfile": f"nas-v2-vrf-{digest}",
-        "vlanProfile": f"nas-v2-vlan-{digest}",
-        "unit": f"nas-v2-vlan-{digest}.service",
-    }
-
-
-def _has_listeners(service: dict[str, Any]) -> bool:
-    listeners = service.get("listeners", {})
-    return isinstance(listeners, dict) and bool(listeners)
-
-
-def _needs_isolated_firewalld(service: dict[str, Any], policy: dict[str, Any]) -> bool:
-    return (
-        policy.get("outboundDefault", "allow") != "deny"
-        or bool(policy.get("lanAccess"))
-        or bool(policy.get("allowedHostPorts"))
-        or bool(policy.get("allowedEgress"))
-        or bool(service.get("routes"))
-        or _has_listeners(service)
-    )
 
 
 def _native_network(command: str, effective: dict[str, Any], *args: str) -> Any:
@@ -123,69 +53,8 @@ def requires_firewalld(effective: dict[str, Any]) -> bool:
     return _native_network("firewall-project", effective, "--scope", "required")
 
 
-def _isolated_supported(
-    service_id: str,
-    service: dict[str, Any],
-    policy: dict[str, Any],
-    *,
-    firewalld_enabled: bool,
-) -> None:
-    runtime = service.get("runtime")
-    runtime_type = runtime.get("type") if isinstance(runtime, dict) else None
-    vlan_binding(policy)
-    if runtime_type not in {"oci", "quadlet", "compose"}:
-        raise PodmanNetworkProjectionError(
-            f"isolated service {service_id!r} requires a runtime with a stable V2 bridge; "
-            f"runtime {runtime_type!r} is not implemented yet"
-        )
-    if service.get("workload", {}).get("kind") == "session" and runtime_type != "oci":
-        raise PodmanNetworkProjectionError(
-            f"session service {service_id!r} currently requires direct OCI runtime for per-instance execution"
-        )
-    if service.get("workload", {}).get("kind") == "session" and (service.get("routes") or service.get("listeners")):
-        raise PodmanNetworkProjectionError(
-            f"session service {service_id!r} cannot expose fixed routes/listeners because concurrent instances "
-            "require per-instance endpoints"
-        )
-    if _needs_isolated_firewalld(service, policy) and not firewalld_enabled:
-        raise PodmanNetworkProjectionError(
-            f"isolated service {service_id!r} requires the V2 firewalld policy projection in the same apply transaction"
-        )
-
-
-def quadlet_network_reference(
-    effective: dict[str, Any],
-    service_id: str,
-    service: dict[str, Any],
-    *,
-    firewalld_enabled: bool = True,
-) -> str:
-    policy = network_policy(effective, service)
-    mode = policy.get("mode", "host")
-    vlan = vlan_binding(policy)
-    if mode == "none":
-        if service.get("listeners") or service.get("routes"):
-            raise PodmanNetworkProjectionError(f"service {service_id!r} network=none cannot expose listeners/routes")
-        if policy.get("allowedHostPorts") or policy.get("allowedEgress") or policy.get("lanAccess") or vlan is not None:
-            raise PodmanNetworkProjectionError(f"service {service_id!r} network=none cannot contain network exceptions")
-        return "none"
-    if mode == "host":
-        if (
-            policy.get("outboundDefault", "allow") != "allow"
-            or bool(policy.get("lanAccess"))
-            or bool(policy.get("allowedHostPorts"))
-            or bool(policy.get("allowedEgress"))
-            or vlan is not None
-        ):
-            raise PodmanNetworkProjectionError(
-                f"host-network service {service_id!r} restrictions are not safely attributable to one workload"
-            )
-        return "host"
-    if mode != "isolated":
-        raise PodmanNetworkProjectionError(f"unsupported network mode {mode!r}")
-    _isolated_supported(service_id, service, policy, firewalld_enabled=firewalld_enabled)
-    prefix = "nas-v2-snet" if service.get("workload", {}).get("kind") == "session" else "nas-v2-net"
-    return f"{prefix}-{service_id}.network"
+def project_podman_networks(effective: dict[str, Any], *, firewalld_enabled: bool = True) -> list[dict[str, Any]]:
+    return _native_network("podman-networks", effective, f"--firewalld={str(firewalld_enabled).lower()}")
 
 
 def _digest(service_id: str) -> str:
@@ -260,13 +129,10 @@ __all__ = [
     "lan_policy_name",
     "listener_policy_name",
     "materialize_projection",
-    "network_policy",
-    "podman_network_name",
-    "quadlet_network_reference",
+    "project_podman_networks",
     "remote_admin_policy_name",
     "requires_firewalld",
     "route_policy_name",
-    "vlan_binding",
     "world_policy_name",
     "zone_name",
 ]

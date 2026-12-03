@@ -15,7 +15,7 @@ from tests.go_binaries import binary
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "services"))
 
-from tests.v2_reference import nas_v2_accelerator as accelerator  # noqa: E402
+from tests.v2_accelerator_native import AcceleratorCompileError, compile_with_platform  # noqa: E402
 from tests.v2_reference import nas_v2_quadlet as quadlet  # noqa: E402
 from tests.v2_reference.nas_v2_systemd_attachments import SystemdAttachmentError  # noqa: E402
 from tests.v2_reference.nas_v2_systemd_native import attachment_lines  # noqa: E402
@@ -25,6 +25,8 @@ def service(runtime_type: str, request: dict[str, object]) -> dict[str, object]:
     runtime: dict[str, object]
     if runtime_type == "compose":
         runtime = {"type": "compose", "source": "/var/lib/nas-control/apps/test/compose.yaml"}
+    elif runtime_type == "quadlet":
+        runtime = {"type": "quadlet", "source": "/var/lib/nas-control/apps/test/demo.container"}
     elif runtime_type == "vm":
         runtime = {"type": "vm", "source": "/var/lib/nas-control/apps/test/domain.xml"}
     elif runtime_type == "systemd":
@@ -35,7 +37,6 @@ def service(runtime_type: str, request: dict[str, object]) -> dict[str, object]:
         runtime = {"type": runtime_type, "image": "example.invalid/test:latest"}
     return {
         "name": "test",
-        "managed": True,
         "workload": {"kind": "daemon", "activation": "persistent"},
         "runtime": runtime,
         "resources": {"accelerators": [request]},
@@ -43,6 +44,12 @@ def service(runtime_type: str, request: dict[str, object]) -> dict[str, object]:
         "credentials": [],
         "sandbox": {"mode": "inherit"},
     }
+
+
+def resolved_accelerators(
+    service_id: str, desired: dict[str, Any], inventory_value: dict[str, Any]
+) -> list[dict[str, Any]]:
+    return compile_with_platform({service_id: desired}, inventory_value)["derived"]["accelerators"][service_id]
 
 
 def inventory() -> dict[str, object]:
@@ -439,7 +446,7 @@ class PlatformProbeTests(unittest.TestCase):
 class AcceleratorResolutionTests(unittest.TestCase):
     def test_optional_missing_gpu_falls_back_to_cpu(self) -> None:
         empty = {"schemaVersion": 1, "capabilities": {}, "accelerators": {}}
-        resolved = accelerator.resolve_service_accelerators(
+        resolved = resolved_accelerators(
             "test",
             service("oci", {"kind": "gpu", "vendor": "any", "quantity": 1, "required": False, "mode": "shared"}),
             empty,
@@ -448,15 +455,15 @@ class AcceleratorResolutionTests(unittest.TestCase):
 
     def test_required_missing_gpu_fails_closed(self) -> None:
         empty = {"schemaVersion": 1, "capabilities": {}, "accelerators": {}}
-        with self.assertRaisesRegex(accelerator.AcceleratorResolutionError, "requires unavailable GPU"):
-            accelerator.resolve_service_accelerators(
+        with self.assertRaisesRegex(AcceleratorCompileError, "requires unavailable GPU"):
+            resolved_accelerators(
                 "test",
                 service("oci", {"kind": "gpu", "vendor": "AMD", "quantity": 1, "required": True, "mode": "shared"}),
                 empty,
             )
 
     def test_oci_prefers_nvidia_cdi_for_vendor_any(self) -> None:
-        resolved = accelerator.resolve_service_accelerators(
+        resolved = resolved_accelerators(
             "test",
             service("oci", {"kind": "gpu", "vendor": "any", "quantity": 1, "required": True, "mode": "shared"}),
             inventory(),
@@ -465,7 +472,7 @@ class AcceleratorResolutionTests(unittest.TestCase):
         self.assertEqual([{"type": "cdi", "value": "nvidia.com/gpu=0"}], resolved[0]["selectors"])
 
     def test_quadlet_prefers_nvidia_cdi_for_vendor_any(self) -> None:
-        resolved = accelerator.resolve_service_accelerators(
+        resolved = resolved_accelerators(
             "test",
             service("quadlet", {"kind": "gpu", "vendor": "any", "quantity": 1, "required": True, "mode": "shared"}),
             inventory(),
@@ -473,7 +480,7 @@ class AcceleratorResolutionTests(unittest.TestCase):
         self.assertEqual([{"type": "cdi", "value": "nvidia.com/gpu=0"}], resolved[0]["selectors"])
 
     def test_systemd_uses_one_gpu_device_set(self) -> None:
-        resolved = accelerator.resolve_service_accelerators(
+        resolved = resolved_accelerators(
             "test",
             service("systemd", {"kind": "gpu", "vendor": "any", "quantity": 1, "required": True, "mode": "shared"}),
             inventory(),
@@ -492,10 +499,10 @@ class AcceleratorResolutionTests(unittest.TestCase):
             "required": True,
             "mode": "shared",
         }
-        with self.assertRaises(accelerator.AcceleratorResolutionError):
-            accelerator.resolve_service_accelerators("test", service("oci", request), inventory())
+        with self.assertRaises(AcceleratorCompileError):
+            resolved_accelerators("test", service("oci", request), inventory())
         optional = dict(request, required=False)
-        self.assertEqual([], accelerator.resolve_service_accelerators("test", service("oci", optional), inventory()))
+        self.assertEqual([], resolved_accelerators("test", service("oci", optional), inventory()))
 
     def test_quantity_counts_distinct_physical_gpus_not_representations(self) -> None:
         two_gpus = inventory()
@@ -507,7 +514,7 @@ class AcceleratorResolutionTests(unittest.TestCase):
             {"type": "devices", "values": ["/dev/nvidia1", "/dev/nvidiactl", "/dev/nvidia-uvm"]},
             {"type": "cdi", "value": "nvidia.com/gpu=1"},
         ]
-        resolved = accelerator.resolve_service_accelerators(
+        resolved = resolved_accelerators(
             "test",
             service("oci", {"kind": "gpu", "vendor": "NVIDIA", "quantity": 2, "required": True, "mode": "shared"}),
             two_gpus,
@@ -516,8 +523,8 @@ class AcceleratorResolutionTests(unittest.TestCase):
             [{"type": "cdi", "value": "nvidia.com/gpu=0"}, {"type": "cdi", "value": "nvidia.com/gpu=1"}],
             resolved[0]["selectors"],
         )
-        with self.assertRaises(accelerator.AcceleratorResolutionError):
-            accelerator.resolve_service_accelerators(
+        with self.assertRaises(AcceleratorCompileError):
+            resolved_accelerators(
                 "test",
                 service("oci", {"kind": "gpu", "vendor": "NVIDIA", "quantity": 3, "required": True, "mode": "shared"}),
                 two_gpus,
@@ -540,7 +547,7 @@ class AcceleratorResolutionTests(unittest.TestCase):
             "GPU-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa": 0,
             "GPU-bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb": 1,
         }
-        resolved = accelerator.resolve_service_accelerators(
+        resolved = resolved_accelerators(
             "test",
             service("oci", {"kind": "gpu", "vendor": "NVIDIA", "quantity": 2, "required": True, "mode": "shared"}),
             two_gpus,
@@ -554,8 +561,8 @@ class AcceleratorResolutionTests(unittest.TestCase):
         )
         for quantity in (3, 4):
             with self.subTest(quantity=quantity):
-                with self.assertRaises(accelerator.AcceleratorResolutionError):
-                    accelerator.resolve_service_accelerators(
+                with self.assertRaises(AcceleratorCompileError):
+                    resolved_accelerators(
                         "test",
                         service(
                             "oci",
@@ -595,7 +602,7 @@ class AcceleratorResolutionTests(unittest.TestCase):
                 proc_nvidia_gpus=proc,
                 cdi_device_names={f"nvidia.com/gpu={uuid}" for uuid in uuids.values()} | {"nvidia.com/gpu=all"},
             )
-            resolved = accelerator.resolve_service_accelerators(
+            resolved = resolved_accelerators(
                 "test",
                 service("oci", {"kind": "gpu", "vendor": "NVIDIA", "quantity": 2, "required": True, "mode": "shared"}),
                 probed,
@@ -604,8 +611,8 @@ class AcceleratorResolutionTests(unittest.TestCase):
                 [f"nvidia.com/gpu={uuid}" for uuid in uuids.values()],
                 [entry["value"] for entry in resolved[0]["selectors"]],
             )
-            with self.assertRaises(accelerator.AcceleratorResolutionError):
-                accelerator.resolve_service_accelerators(
+            with self.assertRaises(AcceleratorCompileError):
+                resolved_accelerators(
                     "test",
                     service(
                         "oci",
@@ -629,8 +636,8 @@ class AcceleratorResolutionTests(unittest.TestCase):
         ]
         for quantity in (2, 3, 4):
             with self.subTest(quantity=quantity):
-                with self.assertRaisesRegex(accelerator.AcceleratorResolutionError, "minorByUuid"):
-                    accelerator.resolve_service_accelerators(
+                with self.assertRaisesRegex(AcceleratorCompileError, "minorByUuid"):
+                    resolved_accelerators(
                         "test",
                         service(
                             "oci",
@@ -645,7 +652,7 @@ class AcceleratorResolutionTests(unittest.TestCase):
                         two_gpus,
                     )
         # A device-only runtime never consults the UUID names, so it still works.
-        resolved = accelerator.resolve_service_accelerators(
+        resolved = resolved_accelerators(
             "test",
             service("systemd", {"kind": "gpu", "vendor": "NVIDIA", "quantity": 2, "required": True, "mode": "shared"}),
             two_gpus,
@@ -661,13 +668,13 @@ class AcceleratorResolutionTests(unittest.TestCase):
             {"type": "cdi", "value": "nvidia.com/gpu=GPU-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"},
         ]
         nvidia["minorByUuid"] = {"GPU-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa": 0}
-        with self.assertRaises(accelerator.AcceleratorResolutionError):
-            accelerator.resolve_service_accelerators(
+        with self.assertRaises(AcceleratorCompileError):
+            resolved_accelerators(
                 "test",
                 service("oci", {"kind": "gpu", "vendor": "NVIDIA", "quantity": 2, "required": True, "mode": "shared"}),
                 one_gpu,
             )
-        resolved = accelerator.resolve_service_accelerators(
+        resolved = resolved_accelerators(
             "test",
             service("oci", {"kind": "gpu", "vendor": "NVIDIA", "quantity": 1, "required": True, "mode": "shared"}),
             one_gpu,
@@ -678,7 +685,7 @@ class AcceleratorResolutionTests(unittest.TestCase):
         )
 
     def test_compose_target_survives_resolution(self) -> None:
-        resolved = accelerator.resolve_service_accelerators(
+        resolved = resolved_accelerators(
             "test",
             service(
                 "compose",
@@ -705,9 +712,7 @@ class AcceleratorResolutionTests(unittest.TestCase):
             "mode": "passthrough",
             "device": "pci:0000:01:00.0",
         }
-        self.assertEqual(
-            [request], accelerator.resolve_service_accelerators("test", service("vm", request), inventory())
-        )
+        self.assertEqual([request], resolved_accelerators("test", service("vm", request), inventory()))
 
     def test_effective_materializes_cdi_runtime_request(self) -> None:
         raw_service = service(
@@ -715,7 +720,7 @@ class AcceleratorResolutionTests(unittest.TestCase):
             {"kind": "gpu", "vendor": "NVIDIA", "quantity": 1, "required": True, "mode": "shared"},
         )
         effective = {"services": {"test": raw_service}, "derived": {}}
-        resolved = accelerator.resolve_effective(effective, inventory())
+        resolved = compile_with_platform(effective["services"], inventory())
         self.assertEqual("nvidia.com/gpu=0", resolved["services"]["test"]["resources"]["accelerators"][0]["device"])
         self.assertEqual("cdi", resolved["derived"]["accelerators"]["test"][0]["selectors"][0]["type"])
 
@@ -724,7 +729,7 @@ class AcceleratorResolutionTests(unittest.TestCase):
             "systemd",
             {"kind": "gpu", "vendor": "NVIDIA", "quantity": 1, "required": True, "mode": "shared"},
         )
-        resolved = accelerator.resolve_effective({"services": {"test": raw_service}, "derived": {}}, inventory())
+        resolved = compile_with_platform({"test": raw_service}, inventory())
         lines = attachment_lines(resolved, resolved["services"]["test"])
         self.assertEqual("DevicePolicy=closed", lines[0])
         self.assertIn('DeviceAllow="/dev/nvidia0" rw', lines)
@@ -781,7 +786,7 @@ class AcceleratorResolutionTests(unittest.TestCase):
                 "routes": {},
             }
         )
-        resolved = accelerator.resolve_effective({"services": {"test": raw_service}, "derived": {}}, inventory())
+        resolved = compile_with_platform({"test": raw_service}, inventory())
         rendered = quadlet.render_quadlet(
             resolved,
             "test",

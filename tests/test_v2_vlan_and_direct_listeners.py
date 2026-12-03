@@ -38,18 +38,12 @@ class V2VlanAndDirectListenerTests(unittest.TestCase):
             "derived": {"runtime": {"demo": {"ownerUnit": "nas-v2-demo.service"}}},
         }
 
-        reference = network.quadlet_network_reference(effective, "demo", service)
-        vlan = network.vlan_binding(service["network"])
-        self.assertEqual(reference, "nas-v2-net-demo.network")
-        assert vlan is not None
-        self.assertEqual(vlan["id"], 42)
-        self.assertEqual(vlan["parent"], "eno1")
-
+        reference = "nas-v2-net-demo.network"
         output = pathlib.Path("/run/nas-control/systemd")
         files = {}
         augment_projection(effective, output_dir=output, files=files, manifest={"quadletLinks": []})
         rendered = files[output / "quadlet" / reference].decode()
-        self.assertIn(f"Options=vrf={vlan['vrfInterface']}", rendered)
+        self.assertIn("Options=vrf=nv2vrf057d673", rendered)
         self.assertNotIn("Options=vlan=", rendered)
 
     def test_vlan_is_rejected_for_host_network_mode(self) -> None:
@@ -69,7 +63,7 @@ class V2VlanAndDirectListenerTests(unittest.TestCase):
             "listeners": {},
         }
         with self.assertRaisesRegex(network.PodmanNetworkProjectionError, "host-network"):
-            network.quadlet_network_reference({"services": {"demo": service}}, "demo", service)
+            network.project_podman_networks({"services": {"demo": service}})
 
     def test_host_listener_can_forward_privileged_port_to_unprivileged_backend(self) -> None:
         effective = {

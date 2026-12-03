@@ -2,6 +2,7 @@ package v2spec
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -101,4 +102,50 @@ func TestResolveAcceleratorsMaterializesWithoutPartialSuccess(t *testing.T) {
 	if len(items(original, "accelerators")) != 2 {
 		t.Fatal("a failed resolution rewrote the resource requests")
 	}
+}
+
+func TestAcceleratorSelectorPreferenceByRuntime(t *testing.T) {
+	inventory := Platform{Accelerators: map[string]*GPUInventory{
+		"NVIDIA": {
+			Selectors: []GPUSelector{
+				{Type: "devices", Values: []string{"/dev/nvidia0", "/dev/nvidiactl"}},
+				{Type: "cdi", Value: NVIDIASelectorPrefix + "0"},
+			},
+			AllSelector: &GPUSelector{Type: "cdi", Value: NVIDIASelectorPrefix + "all"},
+		},
+		"AMD": {Selectors: []GPUSelector{{Type: "devices", Values: []string{"/dev/dri/renderD128"}}}},
+	}}
+	for _, tc := range []struct{ runtime, workload, representation string }{
+		{"oci", "daemon", "cdi"},
+		{"quadlet", "daemon", "cdi"},
+		{"compose", "daemon", "cdi"},
+		{"systemd", "daemon", "devices"},
+		{"exec", "daemon", "devices"},
+		{"python", "daemon", "devices"},
+		{"oci", "session", "devices"},
+	} {
+		t.Run(tc.runtime+"/"+tc.workload, func(t *testing.T) {
+			service := object{"runtime": object{"type": tc.runtime}, "workload": object{"kind": tc.workload}}
+			request := object{"kind": "gpu", "vendor": "any", "quantity": 1, "required": true, "mode": "shared"}
+			result, selectors, err := resolveGPU(service, request, inventory)
+			if err != nil || len(selectors) != 1 || selectors[0].Type != tc.representation || result["vendor"] != "NVIDIA" {
+				t.Fatalf("got result %v and selectors %v: %v", result, selectors, err)
+			}
+		})
+	}
+}
+
+func FuzzCDISelector(f *testing.F) {
+	for _, seed := range []string{"nvidia.com/gpu=0", "/dev/nvidia0", "/dev/gpu=0", "a/b=x/y", "", "a/b=x\x00", "a/b=x\n"} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, selector string) {
+		if !IsCDISelector(selector) {
+			return
+		}
+		kind, qualifier, equal := strings.Cut(selector, "=")
+		if !equal || strings.HasPrefix(kind, "/") || strings.Count(kind, "/") != 1 || strings.Contains(qualifier, "/") {
+			t.Fatalf("CDI accepted malformed selector %q", selector)
+		}
+	})
 }

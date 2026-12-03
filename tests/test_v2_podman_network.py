@@ -12,7 +12,6 @@ if str(SERVICES) not in sys.path:
 from tests.v2_reference import nas_v2_network as network  # noqa: E402
 from tests.v2_reference import nas_v2_podman_network as podman_network  # noqa: E402
 from tests.v2_reference import nas_v2_quadlet as quadlet  # noqa: E402
-from tests import v2_reference_systemd_reconcile as reconcile  # noqa: E402
 
 
 class V2PodmanNetworkTests(unittest.TestCase):
@@ -61,9 +60,9 @@ class V2PodmanNetworkTests(unittest.TestCase):
         return files, manifest
 
     def test_deny_all_isolated_policy_uses_native_quadlet_network(self):
-        effective, service = self.service()
+        effective, _service = self.service()
         self.assertEqual(
-            network.quadlet_network_reference(effective, "demo", service),
+            network.project_podman_networks(effective)[0]["reference"],
             "nas-v2-net-demo.network",
         )
 
@@ -83,7 +82,7 @@ class V2PodmanNetworkTests(unittest.TestCase):
         )
 
     def test_isolated_vlan_references_nmstate_owned_vrf_without_host_unit(self):
-        effective, service = self.service(
+        effective, _service = self.service(
             policy={
                 "mode": "isolated",
                 "vlanId": 42,
@@ -94,20 +93,18 @@ class V2PodmanNetworkTests(unittest.TestCase):
                 "allowedEgress": [],
             }
         )
-        vlan = network.vlan_binding(service["network"])
-        assert vlan is not None
         files, manifest = self.project(effective)
         output = pathlib.Path("/run/nas-control/systemd")
 
         rendered = files[output / "quadlet/nas-v2-net-demo.network"].decode()
         self.assertIn("Driver=bridge", rendered)
         self.assertIn("Options=isolate=strict", rendered)
-        self.assertIn(f"Options=vrf={vlan['vrfInterface']}", rendered)
-        self.assertNotIn(f"Requires={vlan['unit']}", rendered)
+        self.assertIn("Options=vrf=nv2vrf057d673", rendered)
+        self.assertNotIn("Requires=nas-v2-vlan-057d673ff9.service", rendered)
         self.assertNotIn("Options=vlan=42", rendered)
-        self.assertNotIn(vlan["unit"], manifest["ownedUnits"])
+        self.assertNotIn("nas-v2-vlan-057d673ff9.service", manifest["ownedUnits"])
         self.assertFalse(any("networkmanager" in str(path) for path in files))
-        self.assertFalse(any(path.name == vlan["unit"] for path in files))
+        self.assertFalse(any(path.name == "nas-v2-vlan-057d673ff9.service" for path in files))
 
     def test_network_profile_can_supply_nmstate_owned_physical_vlan(self):
         effective, service = self.service()
@@ -124,11 +121,9 @@ class V2PodmanNetworkTests(unittest.TestCase):
                 "allowedEgress": [],
             }
         }
-        vlan = network.vlan_binding(effective["networkProfiles"]["media"])
-        assert vlan is not None
         files, _manifest = self.project(effective)
         rendered = files[pathlib.Path("/run/nas-control/systemd/quadlet/nas-v2-net-demo.network")].decode()
-        self.assertIn(f"Options=vrf={vlan['vrfInterface']}", rendered)
+        self.assertIn("Options=vrf=nv2vrf2ae6726", rendered)
 
     def test_services_sharing_vlan_reference_same_nmstate_vrf(self):
         policy = {
@@ -149,10 +144,8 @@ class V2PodmanNetworkTests(unittest.TestCase):
         }
         effective["services"]["second"] = second
         effective["derived"]["runtime"]["second"] = {"ownerUnit": "nas-v2-second.service"}
-        vlan = network.vlan_binding(policy)
-        assert vlan is not None
         files, manifest = self.project(effective)
-        vrf_line = f"Options=vrf={vlan['vrfInterface']}"
+        vrf_line = "Options=vrf=nv2vrf17be102"
         self.assertIn(
             vrf_line, files[pathlib.Path("/run/nas-control/systemd/quadlet/nas-v2-net-demo.network")].decode()
         )
@@ -160,7 +153,7 @@ class V2PodmanNetworkTests(unittest.TestCase):
             vrf_line, files[pathlib.Path("/run/nas-control/systemd/quadlet/nas-v2-net-second.network")].decode()
         )
         self.assertEqual(len(manifest["quadletLinks"]), 2)
-        self.assertNotIn(vlan["unit"], manifest["ownedUnits"])
+        self.assertNotIn("nas-v2-vlan-17be102a1e.service", manifest["ownedUnits"])
 
     def test_vlan_pair_is_required_and_validated_defensively(self):
         invalid = [
@@ -181,11 +174,12 @@ class V2PodmanNetworkTests(unittest.TestCase):
                 **extra,
             }
             with self.subTest(extra=extra), self.assertRaises(network.PodmanNetworkProjectionError):
-                network.vlan_binding(policy)
+                effective, _service = self.service(policy=policy)
+                network.project_podman_networks(effective)
 
     def test_vlan_fails_closed_for_host_and_none_networks(self):
         for mode in ("host", "none"):
-            effective, service = self.service(
+            effective, _service = self.service(
                 policy={
                     "mode": mode,
                     "vlanId": 77,
@@ -197,7 +191,7 @@ class V2PodmanNetworkTests(unittest.TestCase):
                 }
             )
             with self.subTest(mode=mode), self.assertRaises(network.PodmanNetworkProjectionError):
-                network.quadlet_network_reference(effective, "demo", service)
+                network.project_podman_networks(effective)
 
     def test_disabled_service_projects_no_network_or_firewalld_requirement(self):
         effective, service = self.service()
@@ -227,7 +221,7 @@ class V2PodmanNetworkTests(unittest.TestCase):
         service["networkProfile"] = "locked"
         effective["networkProfiles"] = {"locked": policy}
         self.assertEqual(
-            network.quadlet_network_reference(effective, "demo", service),
+            network.project_podman_networks(effective)[0]["reference"],
             "nas-v2-net-demo.network",
         )
 
@@ -249,10 +243,10 @@ class V2PodmanNetworkTests(unittest.TestCase):
             },
         ):
             with self.subTest(policy=policy):
-                effective, service = self.service(policy=policy)
+                effective, _service = self.service(policy=policy)
                 self.assertTrue(network.requires_firewalld(effective))
                 with self.assertRaisesRegex(network.PodmanNetworkProjectionError, "firewalld policy projection"):
-                    network.quadlet_network_reference(effective, "demo", service, firewalld_enabled=False)
+                    network.project_podman_networks(effective, firewalld_enabled=False)
 
     def test_isolated_listener_is_published_and_requires_firewalld_when_managed(self):
         effective, service = self.service()
@@ -292,14 +286,6 @@ class V2PodmanNetworkTests(unittest.TestCase):
         ).decode()
         self.assertIn('PublishPort="127.0.0.1:8080:8080/tcp"', rendered)
 
-    def test_network_quadlet_changes_are_attributed_to_workload_owner(self):
-        target, affected = reconcile._safe_quadlet_target(
-            pathlib.Path("/run/containers/systemd"),
-            "nas-v2-net-demo.network",
-        )
-        self.assertEqual(target, pathlib.Path("/run/containers/systemd/nas-v2-net-demo.network"))
-        self.assertEqual(affected, "nas-v2-demo.service")
-
     def test_deny_with_allowed_egress_requires_firewalld_and_sets_internal_false(self):
         policy = {
             "mode": "isolated",
@@ -308,12 +294,12 @@ class V2PodmanNetworkTests(unittest.TestCase):
             "allowedHostPorts": [],
             "allowedEgress": [{"cidr": "1.1.1.0/24", "ports": [443]}],
         }
-        effective, service = self.service(policy=policy)
+        effective, _service = self.service(policy=policy)
         self.assertTrue(network.requires_firewalld(effective))
         with self.assertRaisesRegex(network.PodmanNetworkProjectionError, "firewalld policy projection"):
-            network.quadlet_network_reference(effective, "demo", service, firewalld_enabled=False)
+            network.project_podman_networks(effective, firewalld_enabled=False)
         self.assertEqual(
-            network.quadlet_network_reference(effective, "demo", service, firewalld_enabled=True),
+            network.project_podman_networks(effective)[0]["reference"],
             "nas-v2-net-demo.network",
         )
         files, _manifest = self.project(effective)
@@ -325,10 +311,9 @@ class V2PodmanNetworkTests(unittest.TestCase):
         service["listeners"] = {
             "web": {"protocol": "tcp", "exposure": {"port": 8080}, "firewall": False},
         }
-        self.assertTrue(network._has_listeners(service))
         self.assertTrue(network.requires_firewalld(effective))
         with self.assertRaisesRegex(network.PodmanNetworkProjectionError, "firewalld policy projection"):
-            network.quadlet_network_reference(effective, "demo", service, firewalld_enabled=False)
+            network.project_podman_networks(effective, firewalld_enabled=False)
 
     def test_host_listener_firewall_false_does_not_require_firewalld(self):
         effective, service = self.service(

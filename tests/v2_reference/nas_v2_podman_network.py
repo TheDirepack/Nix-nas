@@ -11,7 +11,7 @@ from __future__ import annotations
 import pathlib
 from typing import Any
 
-from .nas_v2_network import PodmanNetworkProjectionError, _native_network
+from .nas_v2_network import PodmanNetworkProjectionError, project_podman_networks
 
 
 def _attach_compose_dependency(
@@ -53,7 +53,7 @@ def augment_projection(
     if not isinstance(quadlet_links, list):
         raise PodmanNetworkProjectionError("systemd projection manifest is missing quadletLinks")
     known = {item.get("target") for item in quadlet_links if isinstance(item, dict)}
-    projected = _native_network("podman-networks", effective, f"--firewalld={str(firewalld_enabled).lower()}")
+    projected = project_podman_networks(effective, firewalld_enabled=firewalld_enabled)
     for entry in projected:
         reference = entry["reference"]
         if reference in known:

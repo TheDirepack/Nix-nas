@@ -1,18 +1,10 @@
 from __future__ import annotations
 
-import json
 import pathlib
-import sys
 import tempfile
 import unittest
-from unittest import mock
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-SERVICES = ROOT / "services"
-if str(SERVICES) not in sys.path:
-    sys.path.insert(0, str(SERVICES))
-
-from tests.v2_reference import nas_v2_compose as compose  # noqa: E402
+from tests.v2_compose_native import ComposeProjectionError, render_compose
 
 
 class V2ComposeTests(unittest.TestCase):
@@ -54,9 +46,7 @@ class V2ComposeTests(unittest.TestCase):
         return effective, service
 
     def render(self, effective: dict, service: dict, app_root: pathlib.Path) -> tuple[pathlib.Path, dict]:
-        with mock.patch.object(compose, "APP_ROOT", app_root):
-            source, rendered = compose.render_compose_override(effective, "demo", service)
-        return source, json.loads(rendered)
+        return render_compose(effective, "demo", service, app_root)
 
     def test_renders_storage_file_env_and_explicit_device_overrides(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -109,11 +99,8 @@ class V2ComposeTests(unittest.TestCase):
             root = pathlib.Path(tmp)
             effective, service = self.fixture(root)
             service["storage"] = [{"resource": "data", "mountPath": "/data", "access": "read", "target": "missing"}]
-            with (
-                mock.patch.object(compose, "APP_ROOT", root / "apps"),
-                self.assertRaisesRegex(compose.ComposeProjectionError, "does not exist"),
-            ):
-                compose.render_compose_override(effective, "demo", service)
+            with self.assertRaisesRegex(ComposeProjectionError, "does not exist"):
+                self.render(effective, service, root / "apps")
 
     def test_source_symlink_escape_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -124,11 +111,8 @@ class V2ComposeTests(unittest.TestCase):
             source = pathlib.Path(service["runtime"]["source"])
             source.unlink()
             source.symlink_to(outside)
-            with (
-                mock.patch.object(compose, "APP_ROOT", root / "apps"),
-                self.assertRaisesRegex(compose.ComposeProjectionError, "managed app root"),
-            ):
-                compose.render_compose_override(effective, "demo", service)
+            with self.assertRaisesRegex(ComposeProjectionError, "managed app root"):
+                self.render(effective, service, root / "apps")
 
     def test_scalar_resources_are_applied_to_each_compose_service(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -149,19 +133,13 @@ class V2ComposeTests(unittest.TestCase):
             service["credentials"] = [
                 {"credential": "token", "use": "file", "mountPath": "/run/token", "target": "web"}
             ]
-            with (
-                mock.patch.object(compose, "APP_ROOT", root / "apps"),
-                self.assertRaisesRegex(compose.ComposeProjectionError, "optional Compose credential"),
-            ):
-                compose.render_compose_override(effective, "demo", service)
+            with self.assertRaisesRegex(ComposeProjectionError, "optional Compose credential"):
+                self.render(effective, service, root / "apps")
 
             effective["credentials"]["token"]["required"] = True
             service["credentials"][0]["use"] = "native-reference"
-            with (
-                mock.patch.object(compose, "APP_ROOT", root / "apps"),
-                self.assertRaisesRegex(compose.ComposeProjectionError, "not implemented"),
-            ):
-                compose.render_compose_override(effective, "demo", service)
+            with self.assertRaisesRegex(ComposeProjectionError, "not implemented"):
+                self.render(effective, service, root / "apps")
 
     def test_network_none_applies_to_every_compose_service(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -263,11 +241,8 @@ class V2ComposeTests(unittest.TestCase):
                 }
             }
 
-            with (
-                mock.patch.object(compose, "APP_ROOT", root / "apps"),
-                self.assertRaisesRegex(compose.ComposeProjectionError, "runtimeTarget 'missing' does not exist"),
-            ):
-                compose.render_compose_override(effective, "demo", service)
+            with self.assertRaisesRegex(ComposeProjectionError, "runtimeTarget .missing. does not exist"):
+                self.render(effective, service, root / "apps")
 
     def test_isolated_route_rejects_non_loopback_target(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -289,11 +264,8 @@ class V2ComposeTests(unittest.TestCase):
                 }
             }
 
-            with (
-                mock.patch.object(compose, "APP_ROOT", root / "apps"),
-                self.assertRaisesRegex(compose.ComposeProjectionError, "must use a loopback host target"),
-            ):
-                compose.render_compose_override(effective, "demo", service)
+            with self.assertRaisesRegex(ComposeProjectionError, "must use a loopback host target"):
+                self.render(effective, service, root / "apps")
 
     def test_strict_rejects_host_bind_mount_string(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -305,11 +277,8 @@ class V2ComposeTests(unittest.TestCase):
                 encoding="utf-8",
             )
             service["sandbox"] = {"mode": "strict"}
-            with (
-                mock.patch.object(compose, "APP_ROOT", root / "apps"),
-                self.assertRaisesRegex(compose.ComposeProjectionError, "host volume"),
-            ):
-                compose.render_compose_override(effective, "demo", service)
+            with self.assertRaisesRegex(ComposeProjectionError, "host volume"):
+                self.render(effective, service, root / "apps")
 
     def test_strict_rejects_host_bind_mount_dict(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -321,11 +290,8 @@ class V2ComposeTests(unittest.TestCase):
                 encoding="utf-8",
             )
             service["sandbox"] = {"mode": "strict"}
-            with (
-                mock.patch.object(compose, "APP_ROOT", root / "apps"),
-                self.assertRaisesRegex(compose.ComposeProjectionError, "host volume"),
-            ):
-                compose.render_compose_override(effective, "demo", service)
+            with self.assertRaisesRegex(ComposeProjectionError, "host volume"):
+                self.render(effective, service, root / "apps")
 
     def test_strict_rejects_env_file(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -337,20 +303,14 @@ class V2ComposeTests(unittest.TestCase):
                 encoding="utf-8",
             )
             service["sandbox"] = {"mode": "strict"}
-            with (
-                mock.patch.object(compose, "APP_ROOT", root / "apps"),
-                self.assertRaisesRegex(compose.ComposeProjectionError, "env_file"),
-            ):
-                compose.render_compose_override(effective, "demo", service)
+            with self.assertRaisesRegex(ComposeProjectionError, "env_file"):
+                self.render(effective, service, root / "apps")
             source.write_text(
                 "services:\n  web:\n    image: example/web:latest\n    env_file:\n      - /etc/shadow\n  worker:\n    image: example/worker:latest\n",
                 encoding="utf-8",
             )
-            with (
-                mock.patch.object(compose, "APP_ROOT", root / "apps"),
-                self.assertRaisesRegex(compose.ComposeProjectionError, "env_file"),
-            ):
-                compose.render_compose_override(effective, "demo", service)
+            with self.assertRaisesRegex(ComposeProjectionError, "env_file"):
+                self.render(effective, service, root / "apps")
 
     def test_strict_allows_non_host_volume(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -430,17 +390,11 @@ class V2ComposeTests(unittest.TestCase):
             root = pathlib.Path(tmp)
             effective, service = self.fixture(root)
             service["sandbox"] = {"mode": "strict", "tmpfs": [{"path": "relative/path"}]}
-            with (
-                mock.patch.object(compose, "APP_ROOT", root / "apps"),
-                self.assertRaisesRegex(compose.ComposeProjectionError, "absolute path"),
-            ):
-                compose.render_compose_override(effective, "demo", service)
+            with self.assertRaisesRegex(ComposeProjectionError, "absolute safe path"):
+                self.render(effective, service, root / "apps")
             service["sandbox"] = {"mode": "strict", "tmpfs": [{"path": "/tmp/../escape"}]}
-            with (
-                mock.patch.object(compose, "APP_ROOT", root / "apps"),
-                self.assertRaisesRegex(compose.ComposeProjectionError, r"\.\."),
-            ):
-                compose.render_compose_override(effective, "demo", service)
+            with self.assertRaisesRegex(ComposeProjectionError, "absolute safe path"):
+                self.render(effective, service, root / "apps")
             service["sandbox"] = {"mode": "strict", "tmpfs": [{"path": "/cache", "sizeBytes": 1024}]}
             _source, override = self.render(effective, service, root / "apps")
             self.assertEqual(override["services"]["web"]["volumes"][0]["target"], "/cache")
@@ -451,11 +405,8 @@ class V2ComposeTests(unittest.TestCase):
             effective, service = self.fixture(root)
             service["sandbox"] = {"mode": "strict", "tmpfs": [{"path": "/data"}]}
             service["storage"] = [{"resource": "data", "mountPath": "/data", "access": "write", "target": "web"}]
-            with (
-                mock.patch.object(compose, "APP_ROOT", root / "apps"),
-                self.assertRaisesRegex(compose.ComposeProjectionError, "duplicate mount target"),
-            ):
-                compose.render_compose_override(effective, "demo", service)
+            with self.assertRaisesRegex(ComposeProjectionError, "duplicate mount target"):
+                self.render(effective, service, root / "apps")
 
     def test_duplicate_mount_targets_via_storage_and_credential(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -463,11 +414,8 @@ class V2ComposeTests(unittest.TestCase):
             effective, service = self.fixture(root)
             service["storage"] = [{"resource": "data", "mountPath": "/shared", "access": "write", "target": "web"}]
             service["credentials"] = [{"credential": "token", "use": "file", "mountPath": "/shared", "target": "web"}]
-            with (
-                mock.patch.object(compose, "APP_ROOT", root / "apps"),
-                self.assertRaisesRegex(compose.ComposeProjectionError, "duplicate mount target"),
-            ):
-                compose.render_compose_override(effective, "demo", service)
+            with self.assertRaisesRegex(ComposeProjectionError, "duplicate mount target"):
+                self.render(effective, service, root / "apps")
 
     def test_duplicate_mount_targets_app_vs_v2(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -479,11 +427,8 @@ class V2ComposeTests(unittest.TestCase):
                 encoding="utf-8",
             )
             service["storage"] = [{"resource": "data", "mountPath": "/data", "access": "write", "target": "web"}]
-            with (
-                mock.patch.object(compose, "APP_ROOT", root / "apps"),
-                self.assertRaisesRegex(compose.ComposeProjectionError, "duplicate mount target"),
-            ):
-                compose.render_compose_override(effective, "demo", service)
+            with self.assertRaisesRegex(ComposeProjectionError, "duplicate mount target"):
+                self.render(effective, service, root / "apps")
 
     def test_duplicate_mount_targets_within_source(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -494,11 +439,8 @@ class V2ComposeTests(unittest.TestCase):
                 "services:\n  web:\n    image: example/web:latest\n    volumes:\n      - data:/data\n      - other:/data\n  worker:\n    image: example/worker:latest\n",
                 encoding="utf-8",
             )
-            with (
-                mock.patch.object(compose, "APP_ROOT", root / "apps"),
-                self.assertRaisesRegex(compose.ComposeProjectionError, "duplicate mount target"),
-            ):
-                compose.render_compose_override(effective, "demo", service)
+            with self.assertRaisesRegex(ComposeProjectionError, "duplicate mount target"):
+                self.render(effective, service, root / "apps")
 
 
 if __name__ == "__main__":

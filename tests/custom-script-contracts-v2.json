@@ -95,7 +95,7 @@
       "systemTest": "tests/vm/adversarial-installed.py",
       "tests": [
         "tests/test_v2_session.py",
-        "tests/test_v2_session_projection.py"
+        "go/cmd/nas-v2/session_projection_test.go"
       ]
     }
   },

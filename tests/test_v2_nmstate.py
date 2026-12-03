@@ -15,8 +15,6 @@ SERVICES = ROOT / "services"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-from tests.v2_reference import nas_v2_network as network  # noqa: E402
-
 
 def effective() -> dict:
     return {
@@ -74,11 +72,9 @@ class V2NmstateTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(json.loads(result.stdout)["ok"])
         vlan, vrf = json.loads(self.payload.read_bytes())["interfaces"]
-        binding = network.vlan_binding({"vlanParent": "enp1s0", "vlanId": 42})
-        assert binding is not None
-        self.assertEqual((vlan["name"], vrf["name"]), (binding["vlanInterface"], binding["vrfInterface"]))
+        self.assertEqual((vlan["name"], vrf["name"]), ("nv2vld756d01c", "nv2vrfd756d01"))
         self.assertEqual(vlan["vlan"], {"base-iface": "enp1s0", "id": 42})
-        self.assertEqual(vrf["vrf"], {"port": [vlan["name"]], "route-table-id": binding["table"]})
+        self.assertEqual(vrf["vrf"], {"port": [vlan["name"]], "route-table-id": 1874448056})
         self.assertFalse(vlan["ipv4"]["auto-dns"])
         self.assertFalse(vlan["ipv6"]["auto-dns"])
         self.assertEqual(self.trace.read_text().splitlines(), ["show --json", "apply -"])

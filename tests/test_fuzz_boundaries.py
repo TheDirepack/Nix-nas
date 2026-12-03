@@ -30,7 +30,6 @@ else:
     import nas_setup_config as setup_config
     import nas_state as state
     import nas_syncthing_devices as syncthing
-    from tests.v2_reference import nas_v2_accelerator as accelerator
     from tests.v2_reference import nas_v2_caddy as caddy
     from tests import v2_reference_spec as v2_spec
     from fuzz_strategies import (
@@ -207,19 +206,6 @@ if HAS_HYPOTHESIS:
             else:
                 event("caddy-path:accepted")
                 self.assertTrue(raw_path.startswith("/"))
-
-        @settings(max_examples=500, deadline=None)
-        @given(st.text(max_size=2048), st.text(max_size=64))
-        def test_accelerator_cdi_selector_never_accepts_device_paths(self, raw: str, dev: str) -> None:
-            target(len(raw), label="cdi-input-length")
-            is_cdi = accelerator.is_cdi_selector(raw)
-            event("cdi:accepted" if is_cdi else "cdi:rejected")
-            if is_cdi:
-                left, _, qualifier = raw.partition("=")
-                self.assertNotRegex(left, r"^/")
-                self.assertEqual(1, left.count("/"))
-                self.assertNotIn("/", qualifier)
-                self.assertIn("=", raw)
 
         @settings(max_examples=500, deadline=None, suppress_health_check=[HealthCheck.too_slow])
         @given(bounded_paths(prefix="/tank"), st.text(max_size=2048))

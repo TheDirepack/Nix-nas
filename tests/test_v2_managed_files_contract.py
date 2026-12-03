@@ -7,7 +7,6 @@ delivery are implemented, rather than being silently ignored.
 
 from __future__ import annotations
 
-import copy
 import pathlib
 import sys
 import unittest
@@ -62,19 +61,6 @@ class ManagedFileContractTests(unittest.TestCase):
 
     def test_explicit_empty_file_list_remains_a_noop(self) -> None:
         self.assertEqual(self.compile(self.doc([]))["services"]["demo"]["files"], [])
-
-    def test_valid_contract_normalizes_defaults_but_cannot_silently_apply(self) -> None:
-        document = self.doc([self.item()])
-        original = copy.deepcopy(document)
-        v2.validate_schema(document, self.schema)
-        normalized = v2.normalize(document)
-        v2.validate_schema(normalized, self.schema)
-        entry = normalized["services"]["demo"]["files"][0]
-        self.assertEqual(entry["delivery"], "generation")
-        self.assertEqual(entry["mode"], "0444")
-        self.assertEqual(entry["onChange"], "restart")
-        self.assertEqual(document, original)
-        self.assert_file_error(document, "managed-file-unavailable")
 
     def test_even_disabled_files_fail_closed(self) -> None:
         document = self.doc([self.item()])

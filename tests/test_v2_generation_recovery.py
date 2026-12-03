@@ -1,246 +1,107 @@
 from __future__ import annotations
 
-import contextlib
-import io
 import os
 import pathlib
-import sys
 import tempfile
 import unittest
-from unittest import mock
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-SERVICES = ROOT / "services"
-if str(SERVICES) not in sys.path:
-    sys.path.insert(0, str(SERVICES))
-
-from tests.v2_reference import nas_v2_entry as entry  # noqa: E402
-from tests.v2_reference import nas_v2_generation as generation  # noqa: E402
-
-
-REV1 = "a" * 40
-REV2 = "b" * 40
-
-EFFECTIVE_V1 = '{"schemaVersion":3,"rev":1}\n'
-EFFECTIVE_V2 = '{"schemaVersion":3,"rev":2}\n'
-
-
-def _entry_env(runtime: pathlib.Path, repo: pathlib.Path) -> dict[str, str]:
-    return {
-        "NAS_V2_DESIRED": str(runtime.parent / "services.yaml"),
-        "NAS_V2_SCHEMA": str(runtime.parent / "schema.json"),
-        "NAS_V2_PLATFORM": str(runtime.parent / "platform.json"),
-        "NAS_V2_EFFECTIVE": str(runtime / "effective.json"),
-        "NAS_V2_PLAN": str(runtime / "plan.json"),
-        "NAS_V2_PORTAL": str(runtime / "portal.json"),
-        "NAS_V2_CADDY": str(runtime / "caddy-managed.conf"),
-        "NAS_V2_SYSTEMD": str(runtime / "systemd"),
-        "NAS_V2_BACKUP_INVENTORY": str(runtime / "backup-resources.json"),
-        "NAS_V2_RESTIC_PATHS": str(runtime / "restic-v2-paths"),
-        "NAS_V2_FIREWALLD": str(runtime / "firewalld"),
-        "NAS_V2_HISTORY_REPOSITORY": str(repo),
-        "NAS_V2_GIT_BIN": "git",
-        "NAS_V2_GENERATION_READER_GROUP": str(os.getgid()),
-    }
-
-
-def _seed_current(runtime: pathlib.Path, revision: str, effective_text: str) -> pathlib.Path:
-    generations = runtime / "generations"
-    candidate = generation.allocate_generation(generations, revision)
-    (candidate / "effective.json").write_text(effective_text, encoding="utf-8")
-    generation.publish_generation(
-        candidate,
-        expected_revision=revision,
-        plan={"desiredRevision": revision},
-        generation_root=generations,
-        current_link=runtime / "current",
-        compatibility_paths={runtime / "effective.json": pathlib.PurePosixPath("effective.json")},
-    )
-    return candidate
-
-
-def _fake_apply(effective_text: str, revision: str):
-    def _apply(*, paths, caddy, systemd, backup, firewalld, portal) -> dict:
-        assert paths.unpublished_generation
-        paths.effective.parent.mkdir(parents=True, exist_ok=True)
-        paths.effective.write_text(effective_text, encoding="utf-8")
-        return {"desiredRevision": revision}
-
-    return _apply
+from tests.v2_apply_native import apply, apply_configuration
+from tests.v2_reference import nas_v2_generation as generation
 
 
 class PublicationCleanupSeparationTests(unittest.TestCase):
-    def test_prune_failure_after_publication_preserves_current_and_links(self) -> None:
+    def initial_generation(self, root: pathlib.Path) -> tuple[dict[str, str], pathlib.Path, pathlib.Path]:
+        env, desired = apply_configuration(root, history=True)
+        result = apply(env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        current = root / "runtime/current"
+        return env, desired, current.resolve(strict=True)
+
+    def test_compatibility_link_failure_removes_candidate_and_preserves_current(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            runtime = pathlib.Path(tmp) / "run"
-            repo = pathlib.Path(tmp) / "repo"
-            repo.mkdir()
-            _seed_current(runtime, REV1, EFFECTIVE_V1)
-            generations = runtime / "generations"
-            discarded: list[str] = []
-            real_discard = generation.discard_generation
+            root = pathlib.Path(tmp)
+            env, desired, old = self.initial_generation(root)
+            current = root / "runtime/current"
+            effective = pathlib.Path(env["NAS_V2_EFFECTIVE"])
+            original = effective.read_bytes()
+            plan = pathlib.Path(env["NAS_V2_PLAN"])
+            plan.unlink()
+            os.mkfifo(plan)
+            desired.write_text("schemaVersion: 3\nservices: {}\n# new revision\n")
 
-            def _spy_discard(path: pathlib.Path, *, current_link: pathlib.Path) -> None:
-                discarded.append(path.name)
-                real_discard(path, current_link=current_link)
+            result = apply(env)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("invalid generation link destination", result.stderr)
+            self.assertEqual(current.resolve(strict=True), old)
+            self.assertEqual(effective.read_bytes(), original)
+            self.assertEqual(list(old.parent.iterdir()), [old])
 
-            def _flaky_prune(*args: object, **kwargs: object) -> list[pathlib.Path]:
-                raise OSError("injected post-publication prune failure")
-
-            with (
-                mock.patch.dict(os.environ, _entry_env(runtime, repo), clear=False),
-                mock.patch.object(entry.sys, "argv", ["tests.v2_reference.nas_v2_entry.py"]),
-                mock.patch.object(entry, "ensure_bootstrap_applied", return_value={}),
-                mock.patch.object(entry, "record_desired", return_value={"head": REV2}),
-                mock.patch.object(entry, "_apply_once", side_effect=_fake_apply(EFFECTIVE_V2, REV2)),
-                mock.patch.object(entry, "prune_generations", side_effect=_flaky_prune),
-                mock.patch.object(entry, "discard_generation", side_effect=_spy_discard),
-                contextlib.redirect_stderr(io.StringIO()) as stderr,
-            ):
-                self.assertEqual(0, entry.main())
-            warning = stderr.getvalue()
-            published = generations / REV2
-            self.assertTrue(published.is_dir(), "post-publication prune failure must not discard current output")
-            self.assertNotIn(REV2, discarded)
-            self.assertEqual(published, (runtime / "current").resolve(strict=True))
-            self.assertEqual(EFFECTIVE_V2, (runtime / "effective.json").read_text(encoding="utf-8"))
-            self.assertIn("post-publication prune deferred:", warning)
-
-    def test_prune_retry_after_publication_failure_succeeds(self) -> None:
+    def test_failed_projection_removes_only_unpublished_candidate(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            runtime = pathlib.Path(tmp) / "run"
-            repo = pathlib.Path(tmp) / "repo"
-            repo.mkdir()
-            _seed_current(runtime, REV1, EFFECTIVE_V1)
-            generations = runtime / "generations"
+            root = pathlib.Path(tmp)
+            env, desired, old = self.initial_generation(root)
+            current = root / "runtime/current"
+            effective = pathlib.Path(env["NAS_V2_EFFECTIVE"])
+            before = effective.read_bytes()
+            validator = root / "reject-caddy"
+            validator.write_text("#!/bin/sh\nprintf 'rejected fixture' >&2\nexit 1\n")
+            validator.chmod(0o700)
+            desired.write_text("schemaVersion: 3\nservices: {}\n# new revision\n")
 
-            # More than three generations exist before the retry so that the
-            # retry's real prune (retain=3) must remove an older generation.
-            generation.allocate_generation(generations, REV1)  # f"{REV1}-2"
-            generation.allocate_generation(generations, REV1)  # f"{REV1}-3"
+            result = apply({**env, "NAS_V2_CADDY_BIN": str(validator)})
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("rejected fixture", result.stderr)
+            self.assertEqual(current.resolve(strict=True), old)
+            self.assertEqual(effective.read_bytes(), before)
+            self.assertEqual(list(old.parent.iterdir()), [old])
 
-            real_prune = entry.prune_generations
-            state: dict[str, int] = {"calls": 0}
-
-            def _retry_prune(
-                generation_root: pathlib.Path,
-                *,
-                current_link: pathlib.Path,
-                retain: int = 3,
-            ) -> list[pathlib.Path]:
-                state["calls"] += 1
-                if state["calls"] == 1:
-                    raise generation.GenerationError("injected post-publication prune failure")
-                return real_prune(generation_root, current_link=current_link, retain=retain)
-
-            patches = (
-                mock.patch.dict(os.environ, _entry_env(runtime, repo), clear=False),
-                mock.patch.object(entry.sys, "argv", ["tests.v2_reference.nas_v2_entry.py"]),
-                mock.patch.object(entry, "ensure_bootstrap_applied", return_value={}),
-                mock.patch.object(entry, "record_desired", return_value={"head": REV2}),
-                mock.patch.object(entry, "_apply_once", side_effect=_fake_apply(EFFECTIVE_V2, REV2)),
-                mock.patch.object(entry, "prune_generations", side_effect=_retry_prune),
-            )
-            for patch in patches:
-                patch.start()
-                self.addCleanup(patch.stop)
-
-            # First publication: prune is injected to fail, is deferred, and
-            # reconciliation still reports success with the deferred warning.
-            with contextlib.redirect_stderr(io.StringIO()) as first_stderr:
-                self.assertEqual(0, entry.main())
-            self.assertIn("post-publication prune deferred:", first_stderr.getvalue())
-
-            # Retry: prune succeeds, removes an older generation, and emits no
-            # deferred-pruning warning.
-            with contextlib.redirect_stderr(io.StringIO()) as second_stderr:
-                self.assertEqual(0, entry.main())
-            self.assertNotIn("post-publication prune deferred:", second_stderr.getvalue())
-
-            self.assertEqual(EFFECTIVE_V2, (runtime / "effective.json").read_text(encoding="utf-8"))
-            self.assertTrue((runtime / "current").resolve(strict=True).is_dir())
-            self.assertFalse((generations / REV1).exists(), "retry prune must remove an older generation")
-            self.assertEqual(generations / f"{REV2}-2", (runtime / "current").resolve(strict=True))
-
-    def test_pre_publication_failure_removes_only_its_unpublished_candidate(self) -> None:
+    @unittest.skipIf(os.geteuid() == 0, "requires an unprivileged generation owner to simulate prune failure")
+    def test_prune_failure_preserves_publication_and_is_retryable(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            runtime = pathlib.Path(tmp) / "run"
-            repo = pathlib.Path(tmp) / "repo"
-            repo.mkdir()
-            _seed_current(runtime, REV1, EFFECTIVE_V1)
-            generations = runtime / "generations"
+            root = pathlib.Path(tmp)
+            env, desired, old = self.initial_generation(root)
+            current = root / "runtime/current"
+            effective = pathlib.Path(env["NAS_V2_EFFECTIVE"])
+            retained_before_failure = [old]
+            for name in ("middle", "recent"):
+                desired.write_text(f"schemaVersion: 3\nservices: {{}}\n# {name}\n")
+                result = apply(env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                retained_before_failure.append(current.resolve(strict=True))
+            self.assertEqual(set(old.parent.iterdir()), set(retained_before_failure))
 
-            def _failing_apply(*args: object, **kwargs: object) -> dict:
-                raise RuntimeError("injected pre-publication apply failure")
+            os.utime(old, (1, 1))
+            old.chmod(0o000)
+            try:
+                desired.write_text("schemaVersion: 3\nservices: {}\n# last revision\n")
+                failed_prune = apply(env)
+                self.assertEqual(failed_prune.returncode, 0, failed_prune.stderr)
+                self.assertIn("post-publication prune deferred", failed_prune.stderr)
+                selected = current.resolve(strict=True)
+                self.assertNotIn(selected, retained_before_failure)
+                self.assertEqual(effective.resolve().parent, selected)
+                projected = effective.read_bytes()
+            finally:
+                old.chmod(0o700)
 
-            with (
-                mock.patch.dict(os.environ, _entry_env(runtime, repo), clear=False),
-                mock.patch.object(entry.sys, "argv", ["tests.v2_reference.nas_v2_entry.py"]),
-                mock.patch.object(entry, "ensure_bootstrap_applied", return_value={}),
-                mock.patch.object(entry, "record_desired", return_value={"head": REV2}),
-                mock.patch.object(entry, "_apply_once", side_effect=_failing_apply),
-                contextlib.redirect_stderr(io.StringIO()),
-            ):
-                self.assertEqual(1, entry.main())
-            self.assertFalse((generations / REV2).exists(), "failed candidate must be cleaned up")
-            self.assertEqual(generations / REV1, (runtime / "current").resolve(strict=True))
-            self.assertEqual(EFFECTIVE_V1, (runtime / "effective.json").read_text(encoding="utf-8"))
-
-    def test_failed_publish_retains_previous_current_as_recovery_material(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            runtime = pathlib.Path(tmp) / "run"
-            repo = pathlib.Path(tmp) / "repo"
-            repo.mkdir()
-            _seed_current(runtime, REV1, EFFECTIVE_V1)
-            generations = runtime / "generations"
-
-            def _failing_publish(*args: object, **kwargs: object) -> pathlib.Path:
-                raise generation.GenerationError("injected publication failure")
-
-            with (
-                mock.patch.dict(os.environ, _entry_env(runtime, repo), clear=False),
-                mock.patch.object(entry.sys, "argv", ["tests.v2_reference.nas_v2_entry.py"]),
-                mock.patch.object(entry, "ensure_bootstrap_applied", return_value={}),
-                mock.patch.object(entry, "record_desired", return_value={"head": REV2}),
-                mock.patch.object(entry, "_apply_once", side_effect=_fake_apply(EFFECTIVE_V2, REV2)),
-                mock.patch.object(entry, "publish_generation", side_effect=_failing_publish),
-                contextlib.redirect_stderr(io.StringIO()),
-            ):
-                self.assertEqual(1, entry.main())
-            self.assertEqual(generations / REV1, (runtime / "current").resolve(strict=True))
-            self.assertEqual(EFFECTIVE_V1, (runtime / "effective.json").read_text(encoding="utf-8"))
-
-    def test_compatibility_link_failure_after_sealing_removes_candidate_and_preserves_old_current(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            runtime = pathlib.Path(tmp) / "run"
-            repo = pathlib.Path(tmp) / "repo"
-            repo.mkdir()
-            old_current = _seed_current(runtime, REV1, EFFECTIVE_V1)
-            os.mkfifo(runtime / "plan.json")
-
-            with (
-                mock.patch.dict(os.environ, _entry_env(runtime, repo), clear=False),
-                mock.patch.object(entry.sys, "argv", ["tests.v2_reference.nas_v2_entry.py"]),
-                mock.patch.object(entry, "ensure_bootstrap_applied", return_value={}),
-                mock.patch.object(entry, "record_desired", return_value={"head": REV2}),
-                mock.patch.object(entry, "_apply_once", side_effect=_fake_apply(EFFECTIVE_V2, REV2)),
-                contextlib.redirect_stderr(io.StringIO()),
-            ):
-                self.assertEqual(1, entry.main())
-
-            self.assertFalse((runtime / "generations" / REV2).exists())
-            self.assertEqual(old_current, (runtime / "current").resolve(strict=True))
-            self.assertEqual(EFFECTIVE_V1, (runtime / "effective.json").read_text(encoding="utf-8"))
+            retried = apply(env)
+            self.assertEqual(retried.returncode, 0, retried.stderr)
+            self.assertNotIn("post-publication prune deferred", retried.stderr)
+            self.assertFalse(old.exists())
+            self.assertEqual(len(list(old.parent.iterdir())), 3)
+            self.assertEqual(effective.read_bytes(), projected)
 
     def test_discard_never_removes_published_current_output(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            runtime = pathlib.Path(tmp) / "run"
-            published = _seed_current(runtime, REV1, EFFECTIVE_V1)
+            root = pathlib.Path(tmp)
+            env, _, selected = self.initial_generation(root)
+            current = root / "runtime/current"
+            effective = pathlib.Path(env["NAS_V2_EFFECTIVE"])
+            before = effective.read_bytes()
             with self.assertRaisesRegex(generation.GenerationError, "current generation"):
-                generation.discard_generation(published, current_link=runtime / "current")
-            self.assertTrue(published.is_dir(), "cleanup must refuse a published current generation")
-            self.assertEqual(published, (runtime / "current").resolve(strict=True))
-            self.assertEqual(EFFECTIVE_V1, (runtime / "effective.json").read_text(encoding="utf-8"))
+                generation.discard_generation(selected, current_link=current)
+            self.assertEqual(current.resolve(strict=True), selected)
+            self.assertEqual(effective.read_bytes(), before)
 
 
 if __name__ == "__main__":
