@@ -25,7 +25,7 @@ import (
 
 const (
 	LockPathName         = "operation.lock"
-	CoordinationTokenEnv = "NAS_OPERATION_COORDINATION_TOKEN"
+	CoordinationTokenEnv = "NAS_OPERATION_COORDINATION_TOKEN" // #nosec G101 -- environment variable name
 	metadataReadLimit    = 4096
 	bootIDPath           = "/proc/sys/kernel/random/boot_id"
 )
@@ -146,10 +146,10 @@ func EnsureRoot() error {
 			if os.Getenv("NAS_STATE_ALLOW_UNPRIVILEGED") != "1" {
 				return &PermissionError{Message: fmt.Sprintf("NAS operation root is missing: %s; repair systemd-tmpfiles policy as root", root)}
 			}
-			if err := os.MkdirAll(root, 0o770); err != nil {
+			if err := os.MkdirAll(root, 0o770); err != nil { // #nosec G301 -- nas-operations members share this lock directory
 				return err
 			}
-			return os.Chmod(root, os.ModeSetgid|0o770)
+			return os.Chmod(root, os.ModeSetgid|0o770) // #nosec G302 -- preserve the shared operations group
 		}
 		group, lookupErr := user.LookupGroup("nas-operations")
 		if lookupErr != nil {
@@ -159,13 +159,13 @@ func EnsureRoot() error {
 		if convErr != nil {
 			return errors.New("Required nas-operations group is unavailable")
 		}
-		if err := os.MkdirAll(root, 0o770); err != nil {
+		if err := os.MkdirAll(root, 0o770); err != nil { // #nosec G301 -- nas-operations members share this lock directory
 			return err
 		}
 		if err := os.Chown(root, 0, gid); err != nil {
 			return err
 		}
-		if err := os.Chmod(root, os.ModeSetgid|0o770); err != nil {
+		if err := os.Chmod(root, os.ModeSetgid|0o770); err != nil { // #nosec G302 -- preserve the shared operations group
 			return err
 		}
 		if info, err = os.Lstat(root); err != nil {
@@ -191,7 +191,7 @@ func openLock() (*os.File, error) {
 		return nil, err
 	}
 	path := filepath.Join(OperationRoot, LockPathName)
-	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o660)
+	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o660) // #nosec G304 G302 -- fixed basename under the validated shared operations directory
 	if err != nil {
 		return nil, err
 	}

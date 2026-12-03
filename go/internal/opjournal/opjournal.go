@@ -40,7 +40,7 @@ func AtomicWriteJSON(path string, value any, mode os.FileMode) (err error) {
 		return err
 	}
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o777); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
 	}
 	file, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*")
@@ -77,7 +77,7 @@ func AtomicWriteJSON(path string, value any, mode os.FileMode) (err error) {
 // LoadJSON reads a journal object. A missing file yields (nil, nil); an
 // unreadable, malformed or non-object file is a *JournalError.
 func LoadJSON(path string) (map[string]any, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) // #nosec G304 -- caller selects the local operation journal
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}

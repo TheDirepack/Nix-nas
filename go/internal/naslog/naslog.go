@@ -176,6 +176,8 @@ func SanitizeField(value any, key string, depth int) any {
 		}
 		rv = rv.Elem()
 	}
+	// Other reflection kinds use the general fallback.
+	//exhaustive:ignore
 	switch rv.Kind() {
 	case reflect.Bool, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
 		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
@@ -189,6 +191,8 @@ func SanitizeField(value any, key string, depth int) any {
 	if depth >= MaxDepth {
 		return DepthLimit
 	}
+	// Other reflection kinds use the general fallback.
+	//exhaustive:ignore
 	switch rv.Kind() {
 	case reflect.Map:
 		if rv.Type().Elem().Kind() == reflect.Struct && rv.Type().Elem().NumField() == 0 {

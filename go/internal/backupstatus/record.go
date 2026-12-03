@@ -81,7 +81,7 @@ func ReadAttempt(policy *Policy, name string) (map[string]any, error) {
 }
 
 func fsyncDirectory(path string) error {
-	directory, err := os.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY, 0)
+	directory, err := os.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY, 0) // #nosec G304 -- sync the directory selected by the backup policy
 	if err != nil {
 		return err
 	}
@@ -92,7 +92,7 @@ func fsyncDirectory(path string) error {
 func ensureRecordDirectory(directory string) error {
 	err := os.Mkdir(directory, 0o700)
 	if errors.Is(err, fs.ErrNotExist) {
-		if err = os.MkdirAll(filepath.Dir(directory), 0o777); err == nil {
+		if err = os.MkdirAll(filepath.Dir(directory), 0o750); err == nil {
 			err = os.Mkdir(directory, 0o700)
 		}
 	}

@@ -132,7 +132,7 @@ func equalsOne(value any) bool {
 // ReadRepositoryReference reads the repository string the way Restic's
 // --repository-file does.
 func ReadRepositoryReference(path string) (string, error) {
-	file, err := os.Open(path)
+	file, err := os.Open(path) // #nosec G304 -- repository file path comes from the backup policy
 	if err != nil {
 		return "", fail("The Restic repository file is unreadable")
 	}
@@ -171,7 +171,7 @@ func pyStrip(text, cutset string) string {
 }
 
 func readOptionalText(path string) (string, bool) {
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) // #nosec G304 -- caller supplies the mount inventory path
 	if err != nil || !utf8.Valid(raw) {
 		return "", false
 	}

@@ -85,7 +85,7 @@ func RunCommand(argv []string, opts RunOptions) (CommandResult, error) {
 	case limit < 0:
 		limit = 0
 	}
-	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd := exec.Command(argv[0], argv[1:]...) // #nosec G204 -- callers select the executable and pass discrete arguments without shell expansion
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.WaitDelay = 2 * time.Second
 	if opts.Env != nil {

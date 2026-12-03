@@ -345,7 +345,7 @@ func TestSetupUsernameAndDevicePayloadsFailClosed(t *testing.T) {
 		"&& touch /tmp/nas-injection", "\n/bin/sh -c id", "${IFS}id", "--help;touch /tmp/nas-injection",
 		"<script>x</script>", "../etc/shadow", "/etc/passwd", "..\\..\\Windows\\System32", "%2e%2e/%2e%2e/etc/passwd",
 		"..\x00/etc/passwd", "nas_admin\r\nX-Injected: yes", "nas_admin\x00nas_disabled", "nas_admin\x7fnas_users",
-		"nas_admin\t,nas_users", "{{7*7}}", "http://127.0.0.1@evil.invalid/", "‮admin", "ＡＤＭＩＮ", "admiń",
+		"nas_admin\t,nas_users", "{{7*7}}", "http://127.0.0.1@evil.invalid/", "\u202eadmin", "ＡＤＭＩＮ", "admiń",
 		strings.Repeat("🧪", 512),
 	}
 	for _, payload := range text {

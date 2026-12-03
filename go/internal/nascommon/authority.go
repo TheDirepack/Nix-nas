@@ -54,7 +54,7 @@ func LoadEffectiveAuthority(path string) (map[string]any, error) {
 	if path == "" {
 		path = EffectivePath()
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) // #nosec G304 -- caller supplies the compiled authority path
 	if err != nil {
 		return nil, err
 	}
@@ -129,7 +129,7 @@ func ResolveV2ServiceCapability(serviceEnv, capabilityEnv, fallbackService, fall
 	service := envOr(serviceEnv, fallbackService)
 	capability := envOr(capabilityEnv, fallbackCapability)
 	effective := EffectivePath()
-	raw, err := os.ReadFile(effective)
+	raw, err := os.ReadFile(effective) // #nosec G304 -- effective authority comes from appliance configuration
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
 			return nil, valueErrorf("effective state %s is unreadable: %v", effective, err)

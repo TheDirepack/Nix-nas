@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import pathlib
@@ -145,6 +147,21 @@ class PolicyFixture:
             timeout=30,
         )
         return result.returncode, result.stdout, result.stderr
+
+    def python_main(self, *argv: str, env: dict[str, str] | None = None) -> tuple[int, str, str]:
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with (
+            contextlib.redirect_stdout(stdout),
+            contextlib.redirect_stderr(stderr),
+            mock.patch.dict(os.environ, env or {}, clear=False),
+        ):
+            if not env or "SERVICE_RESULT" not in env:
+                os.environ.pop("SERVICE_RESULT", None)
+            try:
+                code = status.main(["--policy", str(self.path), "--mountinfo", str(self.mountinfo), *argv])
+            except SystemExit as exc:
+                code = int(str(exc.code))
+        return code, stdout.getvalue(), stderr.getvalue()
 
 
 class BackupStatusTests(unittest.TestCase):
@@ -546,6 +563,84 @@ class RecordTests(unittest.TestCase):
                 with self.subTest(content=content):
                     (records / "backup.json").write_text(content, encoding="utf-8")
                     self.assertIsNone(status.read_record(fixture.policy, "backup"))
+
+
+class PythonBackupStatusTests(BackupStatusTests):
+    """Exercise the backup status implementation still used by Cockpit."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.enterContext(mock.patch.object(PolicyFixture, "main", PolicyFixture.python_main))
+
+    def test_completed_attempt_survives_result_write_before_unlink_with_backward_clock(self) -> None:
+        for name, row_id in (("backup", "last-backup"), ("restore-verify", "restore-verification")):
+            with self.subTest(name=name):
+                fixture = PolicyFixture(self.root)
+                fixture.repository("b2:bucket:nas")
+                start = datetime(2026, 11, 9, 3, 0, tzinfo=timezone.utc)
+                attempt = status.write_attempt(fixture.policy, name, now=start)
+                attempt_path = self.root / "records" / f"{name}.attempt.json"
+                unlink = pathlib.Path.unlink
+
+                def fail_attempt_unlink(path, *args, **kwargs):
+                    if path == attempt_path:
+                        raise OSError("injected interruption before attempt removal")
+                    return unlink(path, *args, **kwargs)
+
+                with mock.patch.object(pathlib.Path, "unlink", autospec=True, side_effect=fail_attempt_unlink):
+                    with self.assertRaisesRegex(OSError, "injected interruption"):
+                        status.write_record(
+                            fixture.policy, name, {"SERVICE_RESULT": "success"}, now=start.replace(day=8)
+                        )
+
+                self.assertTrue(attempt_path.exists())
+                record = status.read_record(fixture.policy, name)
+                assert record is not None, "Completed backup result was not persisted"
+                self.assertEqual(record["runId"], attempt["runId"])
+                value = json.loads(fixture.main("status")[1])
+                self.assertEqual(self.rows(value)[row_id]["summary"], "Succeeded")
+                if name == "backup":
+                    self.assertTrue(value["ok"])
+
+    def test_status_reports_the_same_result_it_correlates_with_the_attempt(self) -> None:
+        for name, row_id, result_key in (
+            ("backup", "last-backup", "lastBackup"),
+            ("restore-verify", "restore-verification", "lastRestoreVerification"),
+        ):
+            with self.subTest(name=name):
+                fixture = PolicyFixture(self.root)
+                fixture.repository("b2:bucket:nas")
+                status.write_attempt(fixture.policy, name)
+                previous = status.write_record(fixture.policy, name, {"SERVICE_RESULT": "success"})
+                read_attempt = status.read_attempt
+
+                def read_after_completion(policy, record_name):
+                    if record_name == name:
+                        attempt = status.write_attempt(policy, record_name)
+                        # The new result is durable, but attempt cleanup has yet to run.
+                        status._write_private_json(
+                            self.root / "records" / f"{name}.json",
+                            {**previous, **attempt, "result": "exit-code"},
+                        )
+                    return read_attempt(policy, record_name)
+
+                with mock.patch.object(status, "read_attempt", side_effect=read_after_completion):
+                    value = json.loads(fixture.main("status")[1])
+                self.assertEqual(self.rows(value)[row_id]["summary"], "Failed")
+                self.assertEqual(value[result_key]["result"], "exit-code")
+                if name == "backup":
+                    self.assertFalse(value["ok"])
+
+
+class PythonReadinessTests(ReadinessTests):
+    def setUp(self) -> None:
+        super().setUp()
+        self.enterContext(mock.patch.object(PolicyFixture, "main", PolicyFixture.python_main))
+
+
+class PythonRecordTests(RecordTests):
+    def setUp(self) -> None:
+        self.enterContext(mock.patch.object(PolicyFixture, "main", PolicyFixture.python_main))
 
 
 class NixWiringTests(unittest.TestCase):

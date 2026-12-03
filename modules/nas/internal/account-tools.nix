@@ -210,10 +210,10 @@ let
 
   nasStateIO = buildNasGoModule {
     pname = "nas-state-io";
-    subPackages = [ "internal/stateio" ];
+    subPackages = [ "internal/stateio/cmd/nas-state-io" ];
     postInstall = ''
       mkdir -p "$out/libexec"
-      mv "$out/bin/stateio" "$out/libexec/nas-state-io"
+      mv "$out/bin/nas-state-io" "$out/libexec/nas-state-io"
     '';
   };
   nasStateScript = "${nasPythonApplication}/bin/nas-state";

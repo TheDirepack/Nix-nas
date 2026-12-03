@@ -112,6 +112,8 @@ func TypeName(v any) string {
 	case []byte:
 		return "bytes"
 	}
+	// Other reflection kinds use the general fallback.
+	//exhaustive:ignore
 	switch reflect.ValueOf(v).Kind() {
 	case reflect.Map:
 		return "dict"
@@ -181,6 +183,8 @@ func Truthy(v any) bool {
 		return f != 0
 	}
 	rv := reflect.ValueOf(v)
+	// Other reflection kinds use the general fallback.
+	//exhaustive:ignore
 	switch rv.Kind() {
 	case reflect.Map, reflect.Slice, reflect.Array:
 		return rv.Len() > 0
@@ -212,6 +216,8 @@ func Repr(v any) string {
 		return floatRepr(float64(t))
 	}
 	rv := reflect.ValueOf(v)
+	// Other reflection kinds use the general fallback.
+	//exhaustive:ignore
 	switch rv.Kind() {
 	case reflect.Slice, reflect.Array:
 		parts := make([]string, rv.Len())
