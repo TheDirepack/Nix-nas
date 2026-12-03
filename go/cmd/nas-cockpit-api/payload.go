@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,35 +23,22 @@ var (
 )
 
 type payload interface {
-	// @ ensures forall j int :: { &args[j] } 0 <= j && j < len(args) ==> acc(&args[j])
-	workerInput() (args []string, stdin []byte)
+	isPayload()
 }
 
 type emptyPayload struct{}
 
-// @ ensures forall j int :: { &args[j] } 0 <= j && j < len(args) ==> acc(&args[j])
-func (emptyPayload) workerInput() (args []string, stdin []byte) { return nil, nil }
+func (emptyPayload) isPayload() {}
 
 type jobPayload struct{ id string }
 type jobActionPayload struct{ name string }
 type servicePayload struct{ id, mode string }
 type socketPayload struct{ path string }
 
-// @ ensures forall j int :: { &args[j] } 0 <= j && j < len(args) ==> acc(&args[j])
-func (p jobPayload) workerInput() (args []string, stdin []byte) { return []string{p.id}, nil }
-
-// @ ensures forall j int :: { &args[j] } 0 <= j && j < len(args) ==> acc(&args[j])
-func (p jobActionPayload) workerInput() (args []string, stdin []byte) {
-	return []string{p.name}, nil
-}
-
-// @ ensures forall j int :: { &args[j] } 0 <= j && j < len(args) ==> acc(&args[j])
-func (p servicePayload) workerInput() (args []string, stdin []byte) {
-	return []string{p.id, p.mode}, nil
-}
-
-// @ ensures forall j int :: { &args[j] } 0 <= j && j < len(args) ==> acc(&args[j])
-func (p socketPayload) workerInput() (args []string, stdin []byte) { return []string{p.path}, nil }
+func (jobPayload) isPayload()       {}
+func (jobActionPayload) isPayload() {}
+func (servicePayload) isPayload()   {}
+func (socketPayload) isPayload()    {}
 
 // @ requires forall j int :: { &args[j] } 0 <= j && j < len(args) ==> acc(&args[j], _)
 // @ requires len(args) == 1
@@ -236,33 +222,9 @@ type firstStartPayload struct {
 	EncryptStorage         bool            `json:"encryptStorage"`
 }
 
-// @ ensures forall j int :: { &args[j] } 0 <= j && j < len(args) ==> acc(&args[j])
-func (p operationPayload) workerInput() (args []string, stdin []byte) {
-	return nil, encodePayload(p)
-}
-
-// @ ensures forall j int :: { &args[j] } 0 <= j && j < len(args) ==> acc(&args[j])
-func (p reconcilePayload) workerInput() (args []string, stdin []byte) {
-	return nil, encodePayload(p)
-}
-
-// @ ensures forall j int :: { &args[j] } 0 <= j && j < len(args) ==> acc(&args[j])
-func (p firstStartPayload) workerInput() (args []string, stdin []byte) {
-	return nil, encodePayload(p)
-}
-
-// @ trusted
-// @ decreases _
-func encodePayload(request payload) []byte {
-	var body bytes.Buffer
-	encoder := json.NewEncoder(&body)
-	encoder.SetEscapeHTML(false)
-	// Only encodable field types and previously validated JSON reach this encoder.
-	if err := encoder.Encode(request); err != nil {
-		panic(err)
-	}
-	return body.Bytes()
-}
+func (operationPayload) isPayload()  {}
+func (reconcilePayload) isPayload()  {}
+func (firstStartPayload) isPayload() {}
 
 func parseSourceControl(_ []string, input io.Reader) (payload, error) {
 	return parseOperation("source-control", input)

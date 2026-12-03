@@ -27,9 +27,10 @@ if str(SERVICES) not in sys.path:
 import nas_cockpit_api as api  # noqa: E402
 import nas_operation_lock as locks  # noqa: E402
 from nas_common import CommandResult  # noqa: E402
+from tests.go_binaries import binary  # noqa: E402
 
 UNIT_SOURCE = ROOT / "modules" / "nas" / "config" / "systemd-services.nix"
-OPERATION_RUN = "${nasPythonApplication}/bin/nas-operation-run"
+OPERATION_RUN = "${nasControl}/bin/nas-operation-run"
 SYSTEMCTL = "${pkgs.systemd}/bin/systemctl"
 START_COMMAND = ("systemctl", "start", "nas-protected-restart.service")
 
@@ -105,7 +106,7 @@ class ProtectedRestartActionTests(unittest.TestCase):
         argv: list[str] = []
         for part in unit_exec_start():
             if part == OPERATION_RUN:
-                argv.extend([sys.executable, str(SERVICES / "nas_operation_lock.py")])
+                argv.append(str(binary("nas-operation-run")))
             elif part == SYSTEMCTL:
                 argv.extend([sys.executable, str(self.fake_systemctl)])
             else:

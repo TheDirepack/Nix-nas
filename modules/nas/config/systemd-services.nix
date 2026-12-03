@@ -19,6 +19,7 @@ let
     copypartyMountRoot
     failureAlert
     nasAlert
+    nasControl
     nasIdentitySync
     nasPythonApplication
     nasSetup
@@ -96,7 +97,7 @@ in
       wantedBy = lib.mkOverride 90 [ ];
       serviceConfig = {
         Type = "oneshot";
-        ExecStart = "${nasPythonApplication}/bin/nas-operation-run --action protected-restart --class identity --class runtime -- ${pkgs.systemd}/bin/systemctl restart nas-protected-services.target";
+        ExecStart = "${nasControl}/bin/nas-operation-run --action protected-restart --class identity --class runtime -- ${pkgs.systemd}/bin/systemctl restart nas-protected-services.target";
         NoNewPrivileges = false;
       };
     };
@@ -195,7 +196,7 @@ in
         Type = "oneshot";
         ExecStart = pkgs.writeShellScript "nas-identity-bootstrap" ''
           set -u
-          ${nasPythonApplication}/bin/nas-operation-run \
+          ${nasControl}/bin/nas-operation-run \
             --action identity-bootstrap --class identity --class runtime -- \
             ${nasIdentitySync}/bin/nas-identity-sync bootstrap
           rc=$?
@@ -394,7 +395,7 @@ in
             --retry 30 --retry-delay 2 --retry-connrefused --retry-all-errors \
             http://127.0.0.1:${toString syncthingGuiPort}/rest/noauth/health
         '';
-        ExecStart = "${nasPythonApplication}/bin/nas-operation-run --action syncthing-sync --class identity --class runtime -- ${nasIdentitySync}/bin/nas-identity-sync sync-syncthing";
+        ExecStart = "${nasControl}/bin/nas-operation-run --action syncthing-sync --class identity --class runtime -- ${nasIdentitySync}/bin/nas-identity-sync sync-syncthing";
         # Unlike daemon services, oneshot units treat the protected target's
         # normal SIGTERM stop as failure unless it is explicitly accepted.
         SuccessExitStatus = [ "SIGTERM" ];

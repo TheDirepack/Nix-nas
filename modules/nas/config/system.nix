@@ -10,6 +10,7 @@ let
     nasAuthentikBlueprints
     nasAlert
     nasCockpitApi
+    nasControl
     nasDoctor
     nasIdentitySync
     nasKeepass
@@ -143,6 +144,7 @@ in
     environment.systemPackages = with pkgs; [
       copyparty
       (lib.lowPrio nasPythonApplication)
+      nasControl
       (lib.lowPrio nasKeepass)
       keepassxc
       nasKeepassSetup

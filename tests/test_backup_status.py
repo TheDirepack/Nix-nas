@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-import contextlib
-import io
 import json
 import os
 import pathlib
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -14,8 +13,11 @@ from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SERVICES = ROOT / "services"
-if str(SERVICES) not in sys.path:
-    sys.path.insert(0, str(SERVICES))
+for directory in (SERVICES, ROOT):
+    if str(directory) not in sys.path:
+        sys.path.insert(0, str(directory))
+
+from tests.go_binaries import binary  # noqa: E402
 
 import nas_backup_status as status  # noqa: E402
 
@@ -132,14 +134,17 @@ class PolicyFixture:
         self.repository_file.chmod(0o600)
 
     def main(self, *argv: str, env: dict[str, str] | None = None) -> tuple[int, str, str]:
-        stdout, stderr = io.StringIO(), io.StringIO()
-        with (
-            contextlib.redirect_stdout(stdout),
-            contextlib.redirect_stderr(stderr),
-            mock.patch.dict(os.environ, env or {}, clear=False),
-        ):
-            code = status.main(["--policy", str(self.path), "--mountinfo", str(self.mountinfo), *argv])
-        return code, stdout.getvalue(), stderr.getvalue()
+        environment = {key: value for key, value in os.environ.items() if key != "SERVICE_RESULT"}
+        environment.update(env or {})
+        result = subprocess.run(
+            [binary("nas-backup-status"), "--policy", str(self.path), "--mountinfo", str(self.mountinfo), *argv],
+            capture_output=True,
+            text=True,
+            env=environment,
+            check=False,
+            timeout=30,
+        )
+        return result.returncode, result.stdout, result.stderr
 
 
 class BackupStatusTests(unittest.TestCase):
@@ -277,65 +282,6 @@ class BackupStatusTests(unittest.TestCase):
                     record = status.write_record(fixture.policy, name, {"SERVICE_RESULT": "exit-code"}, now=retry_start)
                     self.assertEqual(record["runId"], retry["runId"])
                     self.assertEqual(self.rows(json.loads(fixture.main("status")[1]))[row_id]["summary"], "Failed")
-
-    def test_completed_attempt_survives_result_write_before_unlink_with_backward_clock(self) -> None:
-        for name, row_id in (("backup", "last-backup"), ("restore-verify", "restore-verification")):
-            with self.subTest(name=name):
-                fixture = PolicyFixture(self.root)
-                fixture.repository("b2:bucket:nas")
-                start = datetime(2026, 11, 9, 3, 0, tzinfo=timezone.utc)
-                attempt = status.write_attempt(fixture.policy, name, now=start)
-                attempt_path = self.root / "records" / f"{name}.attempt.json"
-                unlink = pathlib.Path.unlink
-
-                def fail_attempt_unlink(path, *args, **kwargs):
-                    if path == attempt_path:
-                        raise OSError("injected interruption before attempt removal")
-                    return unlink(path, *args, **kwargs)
-
-                with mock.patch.object(pathlib.Path, "unlink", autospec=True, side_effect=fail_attempt_unlink):
-                    with self.assertRaisesRegex(OSError, "injected interruption"):
-                        status.write_record(
-                            fixture.policy, name, {"SERVICE_RESULT": "success"}, now=start.replace(day=8)
-                        )
-
-                self.assertTrue(attempt_path.exists())
-                record = status.read_record(fixture.policy, name)
-                assert record is not None, "Completed backup result was not persisted"
-                self.assertEqual(record["runId"], attempt["runId"])
-                value = json.loads(fixture.main("status")[1])
-                self.assertEqual(self.rows(value)[row_id]["summary"], "Succeeded")
-                if name == "backup":
-                    self.assertTrue(value["ok"])
-
-    def test_status_reports_the_same_result_it_correlates_with_the_attempt(self) -> None:
-        for name, row_id, result_key in (
-            ("backup", "last-backup", "lastBackup"),
-            ("restore-verify", "restore-verification", "lastRestoreVerification"),
-        ):
-            with self.subTest(name=name):
-                fixture = PolicyFixture(self.root)
-                fixture.repository("b2:bucket:nas")
-                status.write_attempt(fixture.policy, name)
-                previous = status.write_record(fixture.policy, name, {"SERVICE_RESULT": "success"})
-                read_attempt = status.read_attempt
-
-                def read_after_completion(policy, record_name):
-                    if record_name == name:
-                        attempt = status.write_attempt(policy, record_name)
-                        # The new result is durable, but attempt cleanup has yet to run.
-                        status._write_private_json(
-                            self.root / "records" / f"{name}.json",
-                            {**previous, **attempt, "result": "exit-code"},
-                        )
-                    return read_attempt(policy, record_name)
-
-                with mock.patch.object(status, "read_attempt", side_effect=read_after_completion):
-                    value = json.loads(fixture.main("status")[1])
-                self.assertEqual(self.rows(value)[row_id]["summary"], "Failed")
-                self.assertEqual(value[result_key]["result"], "exit-code")
-                if name == "backup":
-                    self.assertFalse(value["ok"])
 
     def test_matching_run_id_also_requires_matching_repository_fingerprint(self) -> None:
         fixture = PolicyFixture(self.root)
@@ -572,9 +518,7 @@ class RecordTests(unittest.TestCase):
     def test_record_requires_systemd_result_and_writes_a_readable_record(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             fixture = PolicyFixture(pathlib.Path(raw))
-            with mock.patch.dict(os.environ, {}, clear=False):
-                os.environ.pop("SERVICE_RESULT", None)
-                code, _, err = fixture.main("record", "backup")
+            code, _, err = fixture.main("record", "backup")
             self.assertEqual(code, 2)
             self.assertIn("ExecStopPost", err)
             self.assertFalse((pathlib.Path(raw) / "records" / "backup.json").exists())
@@ -591,8 +535,7 @@ class RecordTests(unittest.TestCase):
             self.assertEqual(list(path.parent.glob(".*")), [])
             with self.assertRaises(status.BackupStatusError):
                 status.write_record(fixture.policy, "../escape", {"SERVICE_RESULT": "success"})
-            with self.assertRaises(SystemExit):
-                fixture.main("record", "other")
+            self.assertEqual(fixture.main("record", "other")[0], 2)
 
     def test_corrupt_record_is_treated_as_no_run(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

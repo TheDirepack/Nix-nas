@@ -269,12 +269,21 @@ let
       "$out/share/authentik/blueprints/nas-setup.yaml"
   '';
 
+  nasControl = buildNasGoModule {
+    pname = "nas-control";
+    subPackages = [
+      "cmd/nas-backup-status"
+      "cmd/nas-operation-run"
+    ];
+    meta.mainProgram = "nas-operation-run";
+  };
+
   nasBackupStatus = pkgs.writeShellApplication {
     name = "nas-backup-status";
     runtimeInputs = [ pkgs.coreutils ];
     text = ''
       export NAS_BACKUP_POLICY=/etc/nas-control/backup-policy.json
-      exec ${nasPythonApplication}/bin/nas-backup-status "$@"
+      exec ${nasControl}/bin/nas-backup-status "$@"
     '';
   };
 
@@ -313,6 +322,6 @@ in
     authentikPackage
     nasPythonApplication nasIdentitySyncScript nasIdentityPython nasIdentitySync
     nasSetupScript nasSetup nasStateScript nasState nasDoctorScript nasDoctor nasAuthentikBlueprints
-    nasCockpitApiScript nasCockpitApi nasBackupStatus
+    nasCockpitApiScript nasCockpitApi nasBackupStatus nasControl
   ;
 }

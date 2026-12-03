@@ -19,6 +19,7 @@ if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
 import nas_operation_lock as locks  # noqa: E402
+from tests.go_binaries import binary  # noqa: E402
 
 
 class OperationLockTests(unittest.TestCase):
@@ -247,8 +248,7 @@ class OperationLockTests(unittest.TestCase):
             "sys.exit(130)\n"
         )
         argv = [
-            sys.executable,
-            str(SERVICES / "nas_operation_lock.py"),
+            str(binary("nas-operation-run")),
             "--action",
             "create",
             "--class",

@@ -29,14 +29,17 @@ Managed Services V2 has one mutable desired-state authority: `/var/lib/nas-contr
 | `nas_identity_sync.py` | Authentik and Syncthing I/O/reconciliation entry point | `test_identity_sync.py` |
 | `nas_identity_model.py` | Pure identity, account-plan, and Syncthing desired-state model | `test_identity_sync.py` |
 | `nas_cockpit_api.py` | Private Cockpit action worker and first-start Unix socket, including peer and setup capability checks | `test_cockpit_api.py` |
-| `nas_backup_status.py` | `nas-backup-status`: classifies the configured Restic repository location without printing it, records unit results, and gates installation readiness; consumes the Nix policy from `modules/nas/internal/backup-policy.nix` | `test_backup_status.py`, `tests/nixos/backup-policy-eval.nix` |
-| `nas_operation_lock.py` | One cross-process mutation flock; class labels constrain nested work and active metadata is advisory | `test_operation_lock.py`, `test_cockpit_api.py` |
+| `go/cmd/nas-backup-status`, `go/internal/backupstatus` | `nas-backup-status`: classifies the configured Restic repository location without printing it, records unit results, and gates installation readiness; consumes the Nix policy from `modules/nas/internal/backup-policy.nix` | `backupstatus_test.go`, `test_backup_status.py`, `tests/nixos/backup-policy-eval.nix` |
+| `nas_backup_status.py` | Python status reader still imported by the Cockpit worker until it is ported | `test_backup_status.py` |
+| `go/internal/oplock`, `go/cmd/nas-operation-run` | `nas-operation-run` and the Go side of the cross-process mutation flock; class labels constrain nested work and active metadata is advisory | `oplock_test.go`, `main_test.go`, `test_operation_lock.py` |
+| `nas_operation_lock.py` | Python flock helpers still imported by the unported services | `test_operation_lock.py`, `test_cockpit_api.py` |
 | `nas_operation_journal.py` | Durable resumable-operation phases and manual-recovery stop semantics | `test_setup.py`, `test_identity_sync.py` |
 | `nas_state.py` | State export, manifest and registry policy, bounded tar decoding, drift, quiesce, and restore recovery | `test_state.py`, `test_state_archive_bounds.py`, `test_v2_state_authority.py` |
 | `nas_doctor.py` | Unified appliance diagnostics and V2 desired/effective drift detection (absorbs legacy state-authority migration checks) | `test_doctor.py` |
 | `nas_syncthing_devices.py` | Narrow user-attribute parser/validator | `test_syncthing_devices.py` |
 | `nas_common.py` | Shared appliance parsing and policy helpers | `test_common.py`, `test_contract_identity.py` |
 | `nas_logging.py` | Redacted bounded JSON operation records for journald | `test_logging.py` |
+| `go/internal/nascommon`, `naslog`, `opjournal`, `syncthing` | Go ports of the shared helpers, log redaction, operation journal and Syncthing device validation, for the services still being ported | package tests |
 | `go/internal/v2spec` | YAML 1.2 parsing (rejects empty/null), V3 schema validation, normalization, semantic validation, and effective-state compilation | `test_v2_spec.py` |
 | `go/cmd/nas-v2/bootstrap.go` | Seed-once: validates one complete V3 seed and atomically creates `services.yaml` once (with flock) | `test_v2_bootstrap.py`, `test_v2_seed_aggregation.py` |
 | `go/internal/v2spec/compile.go`, `go/cmd/nas-v2/apply_budget.go` | Deterministic plans and dependency-derived apply deadlines | `test_v2_plan_apply.py`, `test_v2_apply_budget.py` |

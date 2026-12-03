@@ -1,4 +1,4 @@
-package main
+package stateio
 
 import (
 	"bufio"
@@ -127,7 +127,7 @@ func extract(destination string, input io.Reader) (err error) {
 	seen := make(map[string]bool)
 	// @ invariant acc(&err) && (&e).Mem() && acc(seen)
 	for {
-		// Python validates raw tar/PAX headers and limits before forwarding members.
+		// The caller validates raw tar/PAX headers and limits before forwarding members.
 		line, err := reader.ReadSlice('\n')
 		if err != nil {
 			return fmt.Errorf("incomplete state extraction stream: %w", err)

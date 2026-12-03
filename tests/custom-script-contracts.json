@@ -19,11 +19,12 @@
     "nas-backup-status": {
       "fuzzStrategy": "unknown-argv",
       "sources": [
-        "services/nas_backup_status.py",
+        "go/cmd/nas-backup-status/main.go",
         "modules/nas/internal/account-tools.nix"
       ],
       "systemTest": "tests/vm/guest-test.sh",
       "tests": [
+        "go/internal/backupstatus/backupstatus_test.go",
         "tests/test_backup_status.py"
       ]
     },
@@ -81,9 +82,13 @@
     },
     "nas-operation-run": {
       "fuzzStrategy": "unknown-argv",
-      "source": "services/nas_operation_lock.py",
+      "sources": [
+        "go/cmd/nas-operation-run/args.go",
+        "go/cmd/nas-operation-run/main.go"
+      ],
       "systemTest": "tests/vm/guest-test.sh",
       "tests": [
+        "go/cmd/nas-operation-run/main_test.go",
         "tests/test_operation_lock.py",
         "tests/test_script_inventory.py"
       ]

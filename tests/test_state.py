@@ -17,6 +17,8 @@ from types import SimpleNamespace
 from typing import Any, Mapping
 from unittest import mock
 
+from tests.go_binaries import binary
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "services"))
 SPEC = importlib.util.spec_from_file_location("nas_state", ROOT / "services" / "nas_state.py")
@@ -610,8 +612,7 @@ class StateBundleTests(unittest.TestCase):
             environment["PYTHONPATH"] = str(ROOT / "services")
             result = subprocess.run(
                 [
-                    sys.executable,
-                    str(ROOT / "services" / "nas_operation_lock.py"),
+                    str(binary("nas-operation-run")),
                     "--action",
                     "nested-state-contract",
                     "--class",
