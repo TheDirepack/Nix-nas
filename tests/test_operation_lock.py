@@ -240,9 +240,9 @@ class OperationLockTests(unittest.TestCase):
 
     def test_sigint_keeps_kernel_lock_held_through_child_cleanup(self) -> None:
         script = (
-            "import signal, sys\n"
-            "signal.signal(signal.SIGINT, lambda *_: print('interrupted', flush=True))\n"
-            "print('ready', flush=True)\n"
+            "import os, signal, sys\n"
+            "signal.signal(signal.SIGINT, lambda *_: os.write(1, b'interrupted\\n'))\n"
+            "os.write(1, b'ready\\n')\n"
             "sys.stdin.read(1)\n"
             "sys.exit(130)\n"
         )

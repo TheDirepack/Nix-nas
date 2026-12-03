@@ -1,6 +1,7 @@
 package v2spec
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -9,6 +10,34 @@ import (
 	"strings"
 	"testing"
 )
+
+func FuzzDesiredDocument(f *testing.F) {
+	for _, source := range []string{
+		"schemaVersion: 3\nservices: {}\n", "", "null", "[]", "\xff", "hello\x00world",
+		"x: &x {next: *x}", "x: 1\nx: 2", "base: &b {x: on}\nmerged: {<<: *b}",
+		"%YAML 1.2\n---\nvalue: 18446744073709551616\n",
+	} {
+		f.Add([]byte(source))
+	}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) > 64<<10 {
+			t.Skip("use the size-limit fixtures for larger inputs")
+		}
+		original := bytes.Clone(data)
+		value, err := Parse(data)
+		if !bytes.Equal(data, original) {
+			t.Fatal("parser changed authority bytes")
+		}
+		if err == nil {
+			if value == nil {
+				t.Fatal("successful decode returned no document")
+			}
+			if _, err := json.Marshal(value); err != nil {
+				t.Fatalf("accepted data cannot be rendered as JSON: %v", err)
+			}
+		}
+	})
+}
 
 func TestParseYAML12ScalarsAndAliases(t *testing.T) {
 	value, err := Parse([]byte(`

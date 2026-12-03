@@ -5,6 +5,7 @@ package v2request
 //
 // @ ensures allowed ==> len(value) >= 1 && value[0] != '-'
 // @ ensures allowed ==> forall i int :: 0 <= i && i < len(value) ==> ('a' <= value[i] && value[i] <= 'z') || ('A' <= value[i] && value[i] <= 'Z') || ('0' <= value[i] && value[i] <= '9') || value[i] == '_' || value[i] == '.' || value[i] == '@' || value[i] == ':' || value[i] == '-'
+// @ ensures len(value) >= 1 && value[0] != '-' && (forall i int :: 0 <= i && i < len(value) ==> ('a' <= value[i] && value[i] <= 'z') || ('A' <= value[i] && value[i] <= 'Z') || ('0' <= value[i] && value[i] <= '9') || value[i] == '_' || value[i] == '.' || value[i] == '@' || value[i] == ':' || value[i] == '-') ==> allowed
 func SafeSystemdUnitToken(value string) (allowed bool) {
 	if len(value) == 0 || value[0] == '-' {
 		return false

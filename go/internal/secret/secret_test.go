@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -77,6 +78,113 @@ func TestUnmarshalIntoSecretIsRefused(t *testing.T) {
 	var target struct{ Pw Secret }
 	if err := json.Unmarshal([]byte(`{"Pw":"x"}`), &target); err == nil {
 		t.Fatal("decoding into a Secret must fail")
+	}
+}
+
+func TestSecretSerializationAllowlist(t *testing.T) {
+	s := FromBytes([]byte(canary))
+	defer s.Destroy()
+	payload, err := s.MarshalText()
+	if err != nil || string(payload) != Redacted {
+		t.Fatal("text serialization must return the redacted marker")
+	}
+	if value, err := s.MarshalBinary(); value != nil || err == nil {
+		t.Fatal("binary serialization must fail closed")
+	}
+	if value, err := s.GobEncode(); value != nil || err == nil {
+		t.Fatal("gob serialization must fail closed")
+	}
+	if err := s.UnmarshalBinary([]byte("replacement")); err == nil {
+		t.Fatal("binary deserialization must be refused")
+	}
+	if err := s.GobDecode([]byte("replacement")); err == nil {
+		t.Fatal("gob deserialization must be refused")
+	}
+	if string(s.bytes()) != canary {
+		t.Fatal("a refused decoder modified the secret")
+	}
+}
+
+func TestSecretPipePayloadFraming(t *testing.T) {
+	first, err := NewOpaque(FromBytes([]byte("first")), "first secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := mustAtom(t)
+	if _, err := NewOpaque(Secret{}, "empty secret"); err == nil {
+		t.Fatal("accepted an empty opaque value")
+	}
+	for _, test := range []struct {
+		payload Payload
+		want    string
+	}{
+		{Exact(first), "first"},
+		{Lines(first, second), "first\n" + canary + "\n"},
+	} {
+		writer, reader, err := NewStdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := test.payload.Feed(writer); err != nil {
+			reader.Close()
+			t.Fatal(err)
+		}
+		got, err := io.ReadAll(reader)
+		reader.Close()
+		test.payload.Destroy()
+		if err != nil || string(got) != test.want || !test.payload.secret().Empty() {
+			t.Fatal("unexpected child input or payload lifetime")
+		}
+	}
+	writer, reader, err := NewStdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := io.ReadAll(reader); err != nil || len(data) != 0 {
+		t.Fatal("closing the write end must deliver EOF without data")
+	}
+}
+
+func TestPasswordInputDiagnosticsAndByteBoundaries(t *testing.T) {
+	for _, code := range []error{
+		LineMissing, LineTooLong, LineEmpty, LineMalformed, LineError(255),
+		TooShort, TooFewDistinct, SameAsAdministrator, StrengthError(255),
+	} {
+		if detail := code.Error(); detail == "" || strings.Contains(detail, canary) {
+			t.Error("expected a safe, nonempty error message")
+		}
+	}
+	for _, value := range []string{"", strings.Repeat("é", MaxLineRunes+1), "x\ny", "x\x00y", "\xff"} {
+		if _, err := NewKeePassPassword(FromBytes([]byte(value))); err == nil {
+			t.Error("accepted input outside the KeePass password grammar")
+		}
+	}
+	for _, test := range []struct {
+		value   string
+		control bool
+	}{
+		{"safe é", false}, {"x\x00y", true}, {"x\x7fy", true}, {"", false},
+	} {
+		if FromBytes([]byte(test.value)).HasControl() != test.control {
+			t.Error("incorrect control-byte classification")
+		}
+	}
+}
+
+func TestTrimAndDestroyPreserveSecretOwnership(t *testing.T) {
+	original := FromBytes([]byte("line\ninside\n\n"))
+	trimmed := TrimTrailingNewlines(original)
+	if !original.Empty() || string(trimmed.bytes()) != "line\ninside" {
+		t.Fatal("trimming must wipe the original and preserve internal newlines")
+	}
+	second := mustHex(t)
+	DestroyAll(trimmed, nil, second, trimmed)
+	if !trimmed.Empty() || !second.secret().Empty() {
+		t.Fatal("batch destruction must wipe every secret, including aliases")
 	}
 }
 

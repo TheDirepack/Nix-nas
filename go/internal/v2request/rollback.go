@@ -1,9 +1,26 @@
 package v2request
 
-// MayClaimRollback admits the first claim of an armed command or the recovery
-// hook that runs before there is a durable timer record.
+const (
+	RollbackArmed   = "armed"
+	RollbackClaimed = "claimed"
+)
+
+// ClaimRollback transitions an armed record, or creates the initial claim
+// when a pinned recovery invocation arrives without a record.
 //
-// @ ensures allowed == (!recordExists || (armed && commandMatches))
-func MayClaimRollback(recordExists, armed, commandMatches bool) (allowed bool) {
-	return !recordExists || (armed && commandMatches)
+// @ ensures claimed == (!recordExists || (state == RollbackArmed && commandMatches))
+// @ ensures claimed ==> next == RollbackClaimed
+// @ ensures !claimed ==> next == state
+func ClaimRollback(recordExists bool, state string, commandMatches bool) (next string, claimed bool) {
+	if recordExists && (state != RollbackArmed || !commandMatches) {
+		return state, false
+	}
+	return RollbackClaimed, true
+}
+
+// RollbackExecutionAllowed requires the claim and successful durable storage.
+//
+// @ ensures allowed == (claimed && persisted)
+func RollbackExecutionAllowed(claimed, persisted bool) (allowed bool) {
+	return claimed && persisted
 }

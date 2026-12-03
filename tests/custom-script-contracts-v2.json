@@ -7,7 +7,6 @@
         "go/cmd/nas-v2/apply.go",
         "go/cmd/nas-v2/apply_budget.go",
         "go/cmd/nas-v2/apply_projection.go",
-        "go/cmd/nas-v2/apply_worker.go",
         "go/cmd/nas-v2/backup_projection.go",
         "go/cmd/nas-v2/backup_runtime.go",
         "go/cmd/nas-v2/backup_verify.go",

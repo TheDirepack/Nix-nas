@@ -102,6 +102,26 @@ class V2NativeApplyTests(unittest.TestCase):
             self.assertFalse((root / "history.git").exists())
             self.assertFalse((root / "runtime/current").exists())
 
+    def test_authority_change_during_validation_preserves_current_generation(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = pathlib.Path(raw)
+            env, desired = self.configuration(root, history=True)
+            first = self.apply(env)
+            self.assertEqual(first.returncode, 0, first.stderr)
+            current = root / "runtime/current"
+            original = current.resolve()
+            desired.write_text("schemaVersion: 3\nservices: {}\n# compile this revision\n")
+            validator = root / "fixture-validator"
+            validator.write_text(
+                '#!/bin/sh\nprintf "\\n# an external writer changed the authority\\n" >> "$NAS_V2_DESIRED"\n'
+            )
+            validator.chmod(0o700)
+            result = self.apply({**env, "NAS_V2_CADDY_BIN": str(validator)})
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("desired state changed before generation selection", result.stderr)
+            self.assertEqual(current.resolve(), original)
+            self.assertEqual(list(original.parent.iterdir()), [original])
+
     def test_direct_apply_removes_only_owned_stale_systemd_entries(self):
         with tempfile.TemporaryDirectory() as raw:
             env, _ = self.configuration(pathlib.Path(raw), history=False)

@@ -1,6 +1,29 @@
 package v2request
 
-import "testing"
+import (
+	"regexp"
+	"strings"
+	"testing"
+)
+
+func FuzzRequestValidators(f *testing.F) {
+	for _, input := range []string{"", "abc-9", "A@instance.service", "--help", "naïve", "x\x00y", "x\ny", "x\ry", strings.Repeat("a", 49)} {
+		f.Add(input)
+	}
+	session := regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,47}$`)
+	unit := regexp.MustCompile(`^[a-zA-Z0-9_.@:][a-zA-Z0-9_.@:-]*$`)
+	f.Fuzz(func(t *testing.T, input string) {
+		if ValidSessionInstance(input) != session.MatchString(input) {
+			t.Errorf("session validator disagrees with grammar for %q", input)
+		}
+		if SafeSystemdUnitToken(input) != unit.MatchString(input) {
+			t.Errorf("systemd operand validator disagrees with grammar for %q", input)
+		}
+		if SafeDirectiveValue(input) != !strings.ContainsAny(input, "\x00\n\r") {
+			t.Errorf("directive validator disagrees with byte rules for %q", input)
+		}
+	})
+}
 
 func TestSafeSystemdUnitToken(t *testing.T) {
 	for _, token := range []string{"", "--help", "naïve.service", "two words.service", "path/to.service", "unit\n.service"} {
@@ -13,19 +36,30 @@ func TestSafeSystemdUnitToken(t *testing.T) {
 	}
 }
 
-func TestMayClaimRollback(t *testing.T) {
+func TestClaimRollback(t *testing.T) {
 	for _, test := range []struct {
-		name                                string
-		exists, armed, matches, wantAllowed bool
+		name, state                  string
+		exists, matches, wantClaimed bool
 	}{
-		{name: "early recovery", wantAllowed: true},
-		{name: "armed command", exists: true, armed: true, matches: true, wantAllowed: true},
-		{name: "different command", exists: true, armed: true},
-		{name: "already claimed", exists: true, matches: true},
+		{name: "early recovery", wantClaimed: true},
+		{name: "armed command", state: RollbackArmed, exists: true, matches: true, wantClaimed: true},
+		{name: "different command", state: RollbackArmed, exists: true},
+		{name: "already claimed", state: RollbackClaimed, exists: true, matches: true},
+		{name: "unknown state", state: "unknown", exists: true, matches: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if got := MayClaimRollback(test.exists, test.armed, test.matches); got != test.wantAllowed {
-				t.Errorf("allowed = %t, want %t", got, test.wantAllowed)
+			wantState := test.state
+			if test.wantClaimed {
+				wantState = RollbackClaimed
+			}
+			state, claimed := ClaimRollback(test.exists, test.state, test.matches)
+			if state != wantState || claimed != test.wantClaimed {
+				t.Errorf("next = %q, %t, want %q, %t", state, claimed, wantState, test.wantClaimed)
+			}
+			for _, persisted := range []bool{false, true} {
+				if RollbackExecutionAllowed(claimed, persisted) != (test.wantClaimed && persisted) {
+					t.Errorf("unexpected execution decision for persisted = %t", persisted)
+				}
 			}
 		})
 	}
@@ -44,6 +78,15 @@ func TestReserveNode(t *testing.T) {
 		if next != test.wantNext || decision != test.wantDecision {
 			t.Errorf("ReserveNode(%d, %d) = (%d, %v), want (%d, %v)", test.remaining, test.depth, next, decision, test.wantNext, test.wantDecision)
 		}
+	}
+}
+
+func TestMatchesDesiredSnapshot(t *testing.T) {
+	if !MatchesDesiredSnapshot("snapshot", "snapshot") {
+		t.Error("rejected the exact snapshot digest")
+	}
+	if MatchesDesiredSnapshot("", "") || MatchesDesiredSnapshot("snapshot", "new") {
+		t.Error("accepted a missing or mismatched snapshot digest")
 	}
 }
 

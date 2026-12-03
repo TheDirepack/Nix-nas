@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/v2apply"
+	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
 )
 
@@ -384,7 +385,7 @@ func applyProjectionBundle(ctx context.Context, options managedApply, effective,
 	return v2apply.Run(ctx, request)
 }
 
-func (options managedApply) publish(ctx context.Context, effective, plan map[string]any, revision string, stderr io.Writer) (err error) {
+func (options managedApply) publish(ctx context.Context, effective, plan map[string]any, revision, snapshotDigest string, stderr io.Writer) (err error) {
 	root := filepath.Dir(options.output.effective)
 	compatibility := map[string]string{}
 	for _, path := range options.output.paths() {
@@ -421,7 +422,20 @@ func (options managedApply) publish(ctx context.Context, effective, plan map[str
 	}
 	publication := generationPublication{Generation: allocated, Root: generations, Current: current,
 		ExpectedRevision: revision, DesiredRevision: revision, ReaderGroup: options.group, Compatibility: compatibility}
-	if _, err := publication.publish(syncArtifactDirectory); err != nil {
+	checkAuthority := func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		latest, _, err := readDesiredFile(options.spec)
+		if err != nil {
+			return err
+		}
+		if !v2request.MatchesDesiredSnapshot(snapshotDigest, desiredRevision(latest)) {
+			return errors.New("desired state changed before generation selection")
+		}
+		return nil
+	}
+	if _, err := publication.publishChecked(syncArtifactDirectory, checkAuthority); err != nil {
 		return err
 	}
 	published = true
@@ -468,7 +482,7 @@ func (options managedApply) run(ctx context.Context, stderr io.Writer) (err erro
 		return errors.New("Git history returned an invalid V2 desired revision")
 	}
 	plan["desiredRevision"] = revision
-	return options.publish(ctx, effective, plan, revision, stderr)
+	return options.publish(ctx, effective, plan, revision, desiredRevision(raw), stderr)
 }
 
 func runManagedApply(ctx context.Context, args []string, stdout, stderr io.Writer) int {

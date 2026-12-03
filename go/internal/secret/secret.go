@@ -169,55 +169,77 @@ func (s Secret) Equal(o Secret) (res bool) {
 	return res
 }
 
+// String returns the redacted display value.
+//
 // @ ensures res == Redacted
 // @ decreases
 func (Secret) String() (res string) { return Redacted }
 
+// GoString returns a redacted Go representation.
+//
 // @ ensures res == "secret.Secret{" + Redacted + "}"
 // @ decreases
 func (Secret) GoString() (res string) { return "secret.Secret{" + Redacted + "}" }
 
+// Format writes the redacted display value.
+//
 // @ requires f != nil
 func (Secret) Format(f fmt.State, _ rune) { _, _ = f.Write([]byte(Redacted)) }
 
+// MarshalJSON encodes the redacted display value as JSON.
+//
 // @ ensures err == nil
 // @ ensures forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i])
 // @ ensures seq(res) == strSeq(`"` + Redacted + `"`)
 // @ decreases
 func (Secret) MarshalJSON() (res []byte, err error) { return []byte(`"` + Redacted + `"`), nil }
 
+// MarshalText encodes the redacted display value as text.
+//
 // @ ensures err == nil
 // @ ensures forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i])
 // @ ensures seq(res) == strSeq(Redacted)
 // @ decreases
 func (Secret) MarshalText() (res []byte, err error) { return []byte(Redacted), nil }
 
+// LogValue returns the redacted structured log value.
+//
 // @ ensures res == slog.StringValue(Redacted)
 // @ decreases
 func (Secret) LogValue() (res slog.Value) { return slog.StringValue(Redacted) }
 
+// MarshalBinary refuses binary serialization.
+//
 // @ ensures res == nil && err != nil
 // @ decreases
 func (Secret) MarshalBinary() (res []byte, err error) {
 	return nil, errors.New("secret: binary marshalling refused")
 }
 
+// UnmarshalText refuses text deserialization.
+//
 // @ ensures err != nil
 // @ decreases
 func (*Secret) UnmarshalText([]byte) (err error) {
 	return errors.New("secret: text unmarshalling refused")
 }
 
+// UnmarshalBinary refuses binary deserialization.
+//
 // @ ensures err != nil
 // @ decreases
 func (*Secret) UnmarshalBinary([]byte) (err error) {
 	return errors.New("secret: binary unmarshalling refused")
 }
 
+// GobDecode refuses gob deserialization.
+//
 // @ ensures err != nil
 // @ decreases
 func (*Secret) GobDecode([]byte) (err error) { return errors.New("secret: gob refused") }
 
+// GobEncode refuses gob serialization.
+//
 // @ ensures res == nil && err != nil
 // @ decreases
 func (Secret) GobEncode() (res []byte, err error) { return nil, errors.New("secret: gob refused") }

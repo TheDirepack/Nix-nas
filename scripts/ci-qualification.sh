@@ -82,7 +82,16 @@ case "$section" in
     ci_run static-code go-static "Go vet, staticcheck, gosec, exhaustive and unit tests" \
       nix develop .#test -c ./scripts/go-check.sh || failed=1
     ci_run static-code gobra-v2 "Gobra verification of V2 request guards" \
-      env NAS_GOBRA_RUNTIME=docker ./scripts/gobra-check.sh internal/v2request || failed=1
+      env NAS_GOBRA_RUNTIME=docker ./scripts/gobra-check.sh --check-negative || failed=1
+    ci_run static-code go-v2-race "Go race detector for V2 apply and request packages" \
+      nix develop .#test -c env CGO_ENABLED=1 go -C go test -race -count=2 \
+      ./cmd/nas-v2 ./internal/v2apply ./internal/v2request || failed=1
+    ci_run static-code go-v2-input-fuzz "Fuzz V2 request validators" \
+      nix develop .#test -c go -C go test ./internal/v2request \
+      -run '^$' -fuzz '^FuzzRequestValidators$' -fuzztime 15s -parallel 2 || failed=1
+    ci_run static-code go-v2-yaml-fuzz "Fuzz V2 YAML decoding" \
+      nix develop .#test -c go -C go test ./internal/v2spec \
+      -run '^$' -fuzz '^FuzzDesiredDocument$' -fuzztime 15s -parallel 2 || failed=1
     ci_run static-code prettier "JavaScript formatting" \
       nix develop .#test -c prettier --check \
       "cockpit/src/**/*.{js,jsx,scss}" "cockpit/e2e/*.mjs" \

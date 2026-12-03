@@ -2,23 +2,6 @@ package v2request
 
 import "testing"
 
-func TestSelectOperation(t *testing.T) {
-	for _, test := range []struct {
-		bundle  bool
-		storage bool
-		want    Operation
-	}{
-		{false, false, Invalid},
-		{true, false, ApplyBundle},
-		{false, true, PrepareStorage},
-		{true, true, Invalid},
-	} {
-		if got := SelectOperation(test.bundle, test.storage); got != test.want {
-			t.Errorf("SelectOperation(%t, %t) = %v, want %v", test.bundle, test.storage, got, test.want)
-		}
-	}
-}
-
 func TestFirewallOwnershipRejectsMalformedNames(t *testing.T) {
 	for _, name := range []string{
 		"nas-lan",

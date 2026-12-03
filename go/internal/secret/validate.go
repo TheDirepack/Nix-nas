@@ -33,6 +33,8 @@ func (e *FormatError) Duplicate() {
 *FormatError implements error
 @*/
 
+// Error describes the invalid secret format.
+//
 // @ preserves e.ErrorMem()
 // @ ensures e.IsDuplicableMem() == old(e.IsDuplicableMem())
 // @ decreases
@@ -321,6 +323,8 @@ func (e *TokenFormatError) Duplicate() {
 *TokenFormatError implements error
 @*/
 
+// Error describes the invalid secret format.
+//
 // @ preserves e.ErrorMem()
 // @ ensures e.IsDuplicableMem() == old(e.IsDuplicableMem())
 // @ decreases

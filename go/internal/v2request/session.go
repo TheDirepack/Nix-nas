@@ -5,6 +5,7 @@ package v2request
 // @ ensures valid ==> 1 <= len(value) && len(value) <= 48
 // @ ensures valid ==> ('a' <= value[0] && value[0] <= 'z') || ('0' <= value[0] && value[0] <= '9')
 // @ ensures valid ==> forall i int :: 1 <= i && i < len(value) ==> ('a' <= value[i] && value[i] <= 'z') || ('0' <= value[i] && value[i] <= '9') || value[i] == '-'
+// @ ensures 1 <= len(value) && len(value) <= 48 && (('a' <= value[0] && value[0] <= 'z') || ('0' <= value[0] && value[0] <= '9')) && (forall i int :: 1 <= i && i < len(value) ==> ('a' <= value[i] && value[i] <= 'z') || ('0' <= value[i] && value[i] <= '9') || value[i] == '-') ==> valid
 func ValidSessionInstance(value string) (valid bool) {
 	if len(value) == 0 || len(value) > 48 {
 		return false

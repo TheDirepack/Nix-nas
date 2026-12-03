@@ -51,6 +51,8 @@ func (e LineError) Duplicate() {
 LineError implements error
 @*/
 
+// Error describes the validation failure.
+//
 // @ preserves e.ErrorMem()
 // @ ensures e.IsDuplicableMem() == old(e.IsDuplicableMem())
 // @ decreases
@@ -303,6 +305,8 @@ func (e StrengthError) Duplicate() {
 StrengthError implements error
 @*/
 
+// Error describes the validation failure.
+//
 // @ preserves e.ErrorMem()
 // @ ensures e.IsDuplicableMem() == old(e.IsDuplicableMem())
 // @ decreases

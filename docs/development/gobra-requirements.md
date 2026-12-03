@@ -128,7 +128,6 @@ Each row names the protected boundary, the code, the property in Gobra terms, an
 | GOBRA-V2-02 | apply/verify/rollback | `run`, `rollback`, `restore`, `cleanup` | `err == nil ==>` every entry passed `verify` and every applied directory was synced (ghost per-entry flags); on error with `!Unpublished`, the applied entries are restored in reverse order; `cleanup` always runs. The `check` callback uses a closure spec, otherwise a trusted wrapper | `os.*`; closure spec | B |
 | GOBRA-V2-03 | unpublished generations never overwrite | `entry.stage`, `entry.apply` | `unpublished ==>` an existing destination is rejected during staging, and `apply` uses `os.Link` and never `os.Rename` | `os.Link/Rename/Remove/Lstat` | A |
 | GOBRA-V2-04 | storage preparation | `PrepareStorage`, `prepareStorageDir` | when `Geteuid() == 0`, any per-directory failure is returned; mode `0750`; owner `0:gid(nas-operations)` | `os.MkdirAll/Chmod/Chown`, `user.LookupGroup` | A |
-| GOBRA-V2-05 | worker input | `v2request.SelectOperation`; `cmd/nas-v2` `execute`, `runApplyWorker` | dispatch accepts exactly one of `bundle`/`storage` (proved); trailing JSON is an error; any argv other than none or `--help` returns 2 | `json.Decoder` (opaque) for the worker; none for selection | A |
 | GOBRA-V2-06 | YAML traversal budget | `v2request.ReserveNode` | admits a node precisely when the depth is within the limit and the budget is positive, then subtracts one node. Parser tests exercise that the traversal applies it before alias expansion. | none | A |
 | GOBRA-V2-07 | Cockpit route authorization | `v2request.CockpitRoute.Allowed` | only the Cockpit service, a single appliance path exactly equal to `/cockpit`, and the identity admin capability pass the gate. Tests cover socket aliases and normalized path inputs. | none for the gate | A |
 | GOBRA-V2-08 | Firewalld ownership | `v2request.OwnsFirewallObject` | accepted names have the `nv2` prefix, one permitted object identifier, and twelve lowercase hexadecimal characters. Installed command tests exercise the guard on object creation and removal. | none | A |
@@ -137,7 +136,7 @@ Each row names the protected boundary, the code, the property in Gobra terms, an
 | GOBRA-V2-11 | Session instance names | `v2request.ValidSessionInstance` | accepted instances are bounded ASCII labels that cannot introduce path separators, systemd specifiers, or options. | none | A |
 | GOBRA-V2-12 | Unpublished install selection | `v2request.SelectInstallOperation` | unpublished work selects link creation only and rejects removals. | none | A |
 | GOBRA-V2-13 | systemctl unit arguments | `v2request.SafeSystemdUnitToken` | accepted names contain only unit-name characters and cannot begin with a hyphen. | none | A |
-| GOBRA-V2-14 | Rollback claim | `v2request.MayClaimRollback` | A durable record permits a claim only while armed and for its exact command. The missing-record case permits the early recovery hook. | Durable claim and command comparison are handled by the Go guard. | A |
+| GOBRA-V2-14 | Rollback claim | `v2request.ClaimRollback`, `v2request.RollbackExecutionAllowed` | A durable record permits a claim only while armed and for its exact command. The missing-record case permits the early recovery hook. | Durable claim and command comparison are handled by the Go guard. | A |
 
 ### 2.5 Unlock API, Cockpit dispatcher and setup (group G5)
 
@@ -418,7 +417,6 @@ Each group edits only its own subsection. Format: `ID | mutation | reported erro
 
 | ID | Mutation | Reported error |
 |---|---|---|
-| GOBRA-V2-05, operation selection | Drop `!hasStorage` from the bundle branch, allowing it to accept both operations | `go/internal/v2request/worker.go:11`: postcondition might not hold, `(operation == Invalid) == (hasBundle == hasStorage)`. The unmodified package has zero errors. |
 | GOBRA-V2-06, traversal budget | Admit a node without decrementing the remaining budget | Postcondition might not hold, `decision == NodeAccepted ==> next == remaining-1`. |
 | GOBRA-V2-07, Cockpit route | Omit the admin capability comparison from the authorization gate | Postcondition might not hold at `go/internal/v2request/cockpit.go:10`. |
 | GOBRA-V2-08, firewall ownership | Include `g` in the permitted suffix alphabet | Gobra rejects the suffix loop invariant at `go/internal/v2request/firewall.go:16`. |

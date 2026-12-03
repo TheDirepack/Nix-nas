@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestMulticallSeparatesWorkerFromPublicCommands(t *testing.T) {
+func TestMulticallRejectsUnknownCommandsAndApplets(t *testing.T) {
 	for _, test := range []struct {
 		name string
 		args []string
@@ -17,7 +17,7 @@ func TestMulticallSeparatesWorkerFromPublicCommands(t *testing.T) {
 		{"/bin/nas-v2", []string{"apply-worker"}, 2},
 		{"/bin/nas-v2", []string{"exec-runner", "--help"}, 0},
 		{"/bin/nas-v2", []string{"readiness", "--help"}, 0},
-		{"/bin/nas-v2-apply-worker", nil, 0},
+		{"/bin/nas-v2-apply-worker", nil, 2},
 		{"/bin/nas-v2-apply-worker", []string{"readiness", "--help"}, 2},
 		{"/bin/unknown", nil, 2},
 	} {

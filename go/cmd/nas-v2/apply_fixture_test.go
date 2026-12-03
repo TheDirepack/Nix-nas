@@ -6,10 +6,24 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"testing"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/v2apply"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 )
+
+func TestMain(m *testing.M) {
+	if filepath.Base(os.Args[0]) == "nas-v2-apply-worker" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		status := runApplyWorker(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
+		stop()
+		os.Exit(status)
+	}
+	os.Exit(m.Run())
+}
 
 func execute(ctx context.Context, input io.Reader) error {
 	var request struct {
@@ -24,12 +38,11 @@ func execute(ctx context.Context, input io.Reader) error {
 	if err := decoder.Decode(new(any)); err != io.EOF {
 		return errors.New("unexpected data after apply worker request")
 	}
-	switch v2request.SelectOperation(request.Bundle != nil, request.Storage != nil) {
-	case v2request.ApplyBundle:
+	switch {
+	case request.Bundle != nil && request.Storage == nil:
 		return v2apply.Run(ctx, *request.Bundle)
-	case v2request.PrepareStorage:
+	case request.Storage != nil && request.Bundle == nil:
 		return v2apply.PrepareStorage(ctx, *request.Storage)
-	case v2request.Invalid:
 	}
 	return errors.New("expected one apply worker operation")
 }

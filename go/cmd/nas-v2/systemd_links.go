@@ -207,7 +207,7 @@ func (runtime runtimeProjection) setLink(relative, source string) error {
 	if err := os.MkdirAll(parent, 0o755); err != nil { // #nosec G301 -- native runtime directories contain references to immutable generations
 		return err
 	}
-	return replaceGenerationLink(target, source)
+	return replaceGenerationLink(target, source, syncArtifactDirectory)
 }
 
 func (runtime runtimeProjection) updateLinks(links map[string]string) error {

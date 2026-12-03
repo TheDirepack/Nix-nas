@@ -14,8 +14,6 @@ const maxEffectiveBytes = 64 << 20
 
 func run(ctx context.Context, name string, args []string, input io.Reader, stdout, stderr io.Writer) int {
 	switch filepath.Base(name) {
-	case "nas-v2-apply-worker":
-		return runApplyWorker(ctx, args, input, stdout, stderr)
 	case "nas-v2":
 		const usage = "usage: nas-v2 {validate|effective|plan|apply|exec-runner|readiness|platform-probe|firewalld-reconcile|nmstate-reconcile|authentik-blueprint|vm-start|vm-stop|vm-project|vm-validate|source-watches|activation-project|caddy-project|caddy-validate|portal-project|firewall-project|backup-project|backup-prepare|backup-cleanup|backup-verify|podman-networks|apply-budget|seed|session|generation|history|guard|compose-project|compose-import|quadlet-project|systemd-project|systemd-attachments|systemd-validate|systemd-reconcile|editor|control} [ARGS]"
 		if len(args) > 0 {
@@ -106,7 +104,7 @@ func run(ctx context.Context, name string, args []string, input io.Reader, stdou
 func main() {
 	ctx := context.Background()
 	stop := func() {}
-	needsCancellation := filepath.Base(os.Args[0]) == "nas-v2-apply-worker"
+	needsCancellation := false
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "apply", "readiness", "platform-probe", "firewalld-reconcile", "nmstate-reconcile", "vm-start", "vm-stop", "source-watches", "session", "history", "guard", "control", "compose-import", "caddy-validate", "vm-validate", "systemd-project", "systemd-validate", "systemd-reconcile", "backup-prepare", "backup-cleanup", "backup-verify":

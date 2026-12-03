@@ -27,7 +27,7 @@ REQUIRED_GO_FILES = (
     "go/cmd/nas-v2/apply.go",
     "go/internal/v2spec/compile.go",
     "go/internal/v2apply/bundle.go",
-    "go/internal/v2request/worker.go",
+    "go/internal/v2request/publication.go",
 )
 
 GENERIC_PATHS = (

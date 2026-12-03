@@ -20,8 +20,8 @@ import (
 )
 
 const (
-	guardArmed             = "armed"
-	guardClaimed           = "claimed"
+	guardArmed             = v2request.RollbackArmed
+	guardClaimed           = v2request.RollbackClaimed
 	guardCompleted         = "completed"
 	guardFailed            = "failed"
 	guardCancelled         = "cancelled"
@@ -347,19 +347,23 @@ func guardCommand(ctx context.Context, duration time.Duration, executable string
 }
 
 func (guard rollbackGuard) fire(ctx context.Context, seconds int, command []string) (map[string]any, error) {
+	return guard.fireWithClaimWriter(ctx, seconds, command, guard.write)
+}
+
+func (guard rollbackGuard) fireWithClaimWriter(ctx context.Context, seconds int, command []string, persistClaim func(*guardRecord) error) (map[string]any, error) {
 	if seconds < minimumRollbackSeconds || seconds > int((1<<63-1)/time.Second) {
 		return nil, errors.New("rollback timeout must be at least 600 seconds and within the supported duration")
 	}
 	var claimed bool
 	outcome := ""
 	err := guard.transaction(func(record *guardRecord) error {
-		exists, armed, matches := record != nil, false, false
+		exists, matches := record != nil, false
 		if exists {
 			outcome = record.State
-			armed = outcome == guardArmed
 			matches = slices.Equal(record.RollbackCommand, command)
 		}
-		if !v2request.MayClaimRollback(exists, armed, matches) {
+		next, selected := v2request.ClaimRollback(exists, outcome, matches)
+		if !selected {
 			switch outcome {
 			case guardCancelled, guardCompleted, guardFailed, guardCollected:
 				return nil
@@ -379,14 +383,14 @@ func (guard rollbackGuard) fire(ctx context.Context, seconds int, command []stri
 			}
 			seconds = max(seconds, record.TimeoutSeconds+30)
 		}
-		record.State, record.PID, record.RollbackTimeoutSeconds = guardClaimed, os.Getpid(), seconds
+		record.State, record.PID, record.RollbackTimeoutSeconds = next, os.Getpid(), seconds
 		claimed = true
-		return guard.write(record)
+		return persistClaim(record)
 	})
-	if err != nil {
-		return nil, err
-	}
-	if !claimed {
+	if !v2request.RollbackExecutionAllowed(claimed, err == nil) {
+		if err != nil {
+			return nil, err
+		}
 		return map[string]any{"ok": true, "unit": guard.unit, "state": outcome, "ranRollback": false}, nil
 	}
 	output, exitCode, execution := guardCommand(ctx, time.Duration(seconds)*time.Second, command[0], command[1:]...)

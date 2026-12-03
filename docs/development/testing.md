@@ -75,6 +75,8 @@ Use Go 1.27 to run `./scripts/go-check.sh` for formatting, vet, Staticcheck, gos
 
 `./scripts/gobra-check.sh internal/v2request` runs the V2 guard proofs checked by the static-code CI job. The runner mounts source read-only and runs the pinned [Gobra](https://github.com/viperproject/gobra) image with container networking disabled. Set `NAS_GOBRA_RUNTIME` to choose Podman or Docker.
 
+`./scripts/gobra-check.sh --check-negative` also runs the CI mutation checks in a temporary copy. It requires a postcondition failure for an overlong session name, a rollback without successful persistence, and publication with a stale authority digest.
+
 Keep the proof contracts in the production package and qualify the surrounding filesystem and subprocess operations with tests. The [V2 port notes](managed-services-v2-go-port.md#verification) describe the proof scope and negative mutations.
 
 Run native Go fuzz searches from `go/`, one target at a time. For example:
@@ -82,6 +84,8 @@ Run native Go fuzz searches from `go/`, one target at a time. For example:
 ```bash
 go test ./internal/secret -run '^$' -fuzz '^FuzzReadLine$' -fuzztime 30s
 go test ./internal/unlockapi -run '^$' -fuzz '^FuzzParseUnlockBody$' -fuzztime 30s
+go test ./internal/v2request -run '^$' -fuzz '^FuzzRequestValidators$' -fuzztime 30s
+go test ./internal/v2spec -run '^$' -fuzz '^FuzzDesiredDocument$' -fuzztime 30s
 ```
 
 ## 2. Smart fuzzing and generated properties

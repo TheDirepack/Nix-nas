@@ -51,7 +51,7 @@ esac
 	}
 	selectProjection := func(projection, fingerprint string) {
 		t.Helper()
-		if err := replaceGenerationLink(args.projection, projection); err != nil {
+		if err := replaceGenerationLink(args.projection, projection, syncArtifactDirectory); err != nil {
 			t.Fatal(err)
 		}
 		manifest := reconcileManifest{

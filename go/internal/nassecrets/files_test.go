@@ -11,7 +11,27 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/cmdexec"
 	"github.com/TheDirepack/Nix-nas/go/internal/config"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
+	"github.com/TheDirepack/Nix-nas/go/internal/txn"
 )
+
+func TestActivationReportsSignalAndNativeStepExit(t *testing.T) {
+	app := App{}
+	ctx := context.Background()
+	step := &txn.StepError{Code: 42}
+	if got := app.report(ctx, step); got != 42 {
+		t.Fatalf("native step exit = %v, want 42", got)
+	}
+	stopped, cancel := context.WithCancel(ctx)
+	cancel()
+	if got := app.report(stopped, step); got != ExitTerminate {
+		t.Fatalf("cancelled exit = %v, want %v", got, ExitTerminate)
+	}
+	interrupted, signal := context.WithCancelCause(ctx)
+	signal(&SignalExit{Code: ExitInterrupt})
+	if got := app.report(interrupted, step); got != ExitInterrupt {
+		t.Fatalf("interrupted exit = %v, want %v", got, ExitInterrupt)
+	}
+}
 
 type stateReader struct {
 	cmdexec.Runner

@@ -165,7 +165,7 @@ func sealGeneration(path string, gid int) error {
 	return nil
 }
 
-func replaceGenerationLink(path, target string) error {
+func replaceGenerationLink(path, target string, syncDirectory func(string) error) error {
 	parent := filepath.Dir(path)
 	staging, err := os.MkdirTemp(parent, ".nas-v2-link-")
 	if err != nil {
@@ -195,8 +195,8 @@ func replaceGenerationLink(path, target string) error {
 		}
 		return err
 	}
-	if err := syncArtifactDirectory(parent); err != nil {
-		return err
+	if err := syncDirectory(parent); err != nil {
+		return fmt.Errorf("generation link %s was replaced but its directory sync failed: %w", path, err)
 	}
 	if info != nil && info.IsDir() {
 		_ = os.RemoveAll(legacy)
@@ -210,6 +210,10 @@ type generationPublication struct {
 }
 
 func (publication generationPublication) publish(syncDirectory func(string) error) (string, error) {
+	return publication.publishChecked(syncDirectory, nil)
+}
+
+func (publication generationPublication) publishChecked(syncDirectory func(string) error, checkAuthority func() error) (string, error) {
 	if publication.Root == "" || publication.Generation == "" || publication.Current == "" {
 		return "", errors.New("generation publication requires its root, candidate, and current link")
 	}
@@ -271,7 +275,7 @@ func (publication generationPublication) publish(syncDirectory func(string) erro
 	// Stable paths always traverse current; select the sealed generation last.
 	for _, stable := range links {
 		target := filepath.Join(filepath.Base(current), publication.Compatibility[stable])
-		if err := replaceGenerationLink(stable, target); err != nil {
+		if err := replaceGenerationLink(stable, target, syncDirectory); err != nil {
 			return "", err
 		}
 	}
@@ -279,7 +283,12 @@ func (publication generationPublication) publish(syncDirectory func(string) erro
 	if err != nil {
 		return "", err
 	}
-	if err := replaceGenerationLink(current, target); err != nil {
+	if checkAuthority != nil {
+		if err := checkAuthority(); err != nil {
+			return "", err
+		}
+	}
+	if err := replaceGenerationLink(current, target, syncDirectory); err != nil {
 		return "", err
 	}
 	return generation, nil
