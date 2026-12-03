@@ -149,6 +149,9 @@ func effectiveStatus(path, revision string, desiredServices statusObject) (statu
 
 func compiledStatus(path, schemaPath, effectivePath string) (map[string]any, error) {
 	raw, _, err := readDesiredFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("unable to read Managed Services V2 authority: %w", err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("desired authority must be one YAML file: %w", err)
 	}

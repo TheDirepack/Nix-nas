@@ -409,10 +409,12 @@ if nas-managed-services-control status >/tmp/nas-locked-v2-status.json 2>/tmp/na
   cat /tmp/nas-locked-v2-status.json >&2 || true
   fail "Managed Services V2 authority was reported before the ZFS data root was mounted"
 fi
-grep -q 'Unable to read Managed Services V2 authority' /tmp/nas-locked-v2-status.err || {
+if [[ -s /tmp/nas-locked-v2-status.json ]] ||
+  ! grep -Fq 'unable to read Managed Services V2 authority' /tmp/nas-locked-v2-status.err; then
+  cat /tmp/nas-locked-v2-status.json >&2 || true
   cat /tmp/nas-locked-v2-status.err >&2 || true
   fail "locked Managed Services V2 status did not fail closed on the missing authority"
-}
+fi
 [[ ! -e /var/lib/nas-control/services.yaml ]] || \
   fail "managed services desired state was seeded onto the boot filesystem beneath the unmounted ZFS root"
 pass "managed services authority stays absent until the ZFS data root is mounted"

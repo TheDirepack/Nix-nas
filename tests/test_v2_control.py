@@ -48,6 +48,21 @@ def systemctl_fixture(root, *, snapshot="", fail="", checks=""):
 
 
 class ManagedServicesV2ControlTests(unittest.TestCase):
+    def test_status_fails_closed_before_the_authority_is_seeded(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = pathlib.Path(raw)
+            desired = root / "unmounted" / "services.yaml"
+            effective = root / "effective.json"
+            effective.write_text('{"schemaVersion": 3, "services": {}}')
+            systemctl = systemctl_fixture(root)
+            result = control_call(desired, effective, "status", systemctl=systemctl)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.stdout, "")
+            self.assertIn("unable to read Managed Services V2 authority", result.stderr)
+            self.assertIn(str(desired), result.stderr)
+            self.assertFalse(desired.parent.exists())
+            self.assertFalse((root / "calls").exists())
+
     def fixture(self, root, *, mode="persistent"):
         desired = root / "services.yaml"
         effective = root / "effective.json"
