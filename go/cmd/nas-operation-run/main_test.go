@@ -25,10 +25,13 @@ func TestMain(m *testing.M) {
 
 func setup(t *testing.T) string {
 	t.Helper()
+	// The installed runner receives this directory from systemd-tmpfiles.
 	root := filepath.Join(t.TempDir(), "operations")
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	previous := oplock.OperationRoot
 	oplock.OperationRoot = root
-	t.Setenv("NAS_STATE_ALLOW_UNPRIVILEGED", "1")
 	t.Setenv("NAS_OPERATION_ROOT", root)
 	t.Setenv(oplock.CoordinationTokenEnv, "")
 	_ = os.Unsetenv(oplock.CoordinationTokenEnv)
@@ -180,7 +183,7 @@ func TestNestedValidationAndCommandExecution(t *testing.T) {
 	if code, _, stderr := invokeRun("--class", "state", "--validate-current"); code != 0 {
 		t.Fatalf("code %d %s", code, stderr)
 	}
-	if code, _, _ := invokeRun("--action", "nested", "--class", "state", "--", "/bin/sh", "-c", "exit 7"); code != 7 {
+	if code, _, _ := invokeRun("--action", "nested", "--class", "state", "--", "bash", "-c", "exit 7"); code != 7 {
 		t.Fatalf("code %d", code)
 	}
 	code, _, stderr := invokeRun("--action", "nested", "--class", "storage", "--", "/bin/true")
@@ -234,7 +237,7 @@ func TestContenderFailsWithoutExecutingCommand(t *testing.T) {
 func TestChildReceivesCoordinationTokenAndLockIsReleased(t *testing.T) {
 	root := setup(t)
 	out := filepath.Join(t.TempDir(), "token")
-	code, _, stderr := invokeRun("--action", "run", "--class", "runtime", "--", "/bin/sh", "-c",
+	code, _, stderr := invokeRun("--action", "run", "--class", "runtime", "--", "bash", "-c",
 		`printf %s "$`+oplock.CoordinationTokenEnv+`" > "$1"`, "sh", out)
 	if code != 0 {
 		t.Fatalf("code %d %s", code, stderr)
@@ -270,7 +273,7 @@ func TestMissingCommandFailsWithExitOneAndReleasesLock(t *testing.T) {
 
 func TestChildKilledBySignalReportsPythonStatus(t *testing.T) {
 	setup(t)
-	code, _, _ := invokeRun("--action", "run", "--class", "runtime", "--", "/bin/sh", "-c", "kill -TERM $$")
+	code, _, _ := invokeRun("--action", "run", "--class", "runtime", "--", "bash", "-c", "kill -TERM $$")
 	if code != 241 {
 		t.Fatalf("code %d, want 241 (Python SystemExit(-15))", code)
 	}
@@ -279,7 +282,7 @@ func TestChildKilledBySignalReportsPythonStatus(t *testing.T) {
 func startCLI(t *testing.T, root string, args ...string) (*exec.Cmd, io.WriteCloser, *bufio.Reader) {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], args...)
-	cmd.Env = append(os.Environ(), "NAS_OPERATION_RUN_TEST_MAIN=1", "NAS_OPERATION_ROOT="+root, "NAS_STATE_ALLOW_UNPRIVILEGED=1")
+	cmd.Env = append(os.Environ(), "NAS_OPERATION_RUN_TEST_MAIN=1", "NAS_OPERATION_ROOT="+root)
 	cmd.Env = removeEnv(cmd.Env, oplock.CoordinationTokenEnv)
 	stdin, _ := cmd.StdinPipe()
 	stdout, _ := cmd.StdoutPipe()
@@ -325,7 +328,7 @@ func TestForwardedSignalsKeepLockHeldUntilChildExits(t *testing.T) {
 			root := setup(t)
 			script := `trap 'echo interrupted; read x; exit 130' ` + strings.TrimPrefix(tc.name, "SIG") + `; echo ready; while :; do sleep 0.05; done`
 			cmd, stdin, stdout := startCLI(t, root, "--action", "create", "--class", "storage", "--forward-termination",
-				"--", "/bin/sh", "-c", script)
+				"--", "bash", "-c", script)
 			if got := readLine(t, stdout); got != "ready" {
 				t.Fatalf("got %q", got)
 			}
@@ -355,7 +358,7 @@ func TestForwardedSignalsKeepLockHeldUntilChildExits(t *testing.T) {
 func TestWithoutForwardTerminationSIGTERMKillsCoordinatorAndReleasesLock(t *testing.T) {
 	root := setup(t)
 	cmd, _, stdout := startCLI(t, root, "--action", "create", "--class", "storage", "--",
-		"/bin/sh", "-c", "echo ready; sleep 30")
+		"bash", "-c", "echo ready; sleep 30")
 	if got := readLine(t, stdout); got != "ready" {
 		t.Fatalf("got %q", got)
 	}
