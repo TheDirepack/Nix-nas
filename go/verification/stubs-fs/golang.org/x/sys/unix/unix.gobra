@@ -1,0 +1,177 @@
+// +gobra
+
+// Trusted declarations for the subset of golang.org/x/sys/unix used by go/.
+// Contracts follow docs/development/gobra-requirements.md section 4.
+
+package unix
+
+import (
+	"syscall"
+)
+
+const AT_SYMLINK_NOFOLLOW = 256
+
+const ECHO = 8
+
+const EEXIST syscall.Errno = 17
+
+const EINVAL syscall.Errno = 22
+
+const ENOENT syscall.Errno = 2
+
+const ENOSYS syscall.Errno = 38
+
+const ENOTTY syscall.Errno = 25
+
+const MFD_CLOEXEC = 1
+
+const O_CLOEXEC = 524288
+
+const O_DIRECTORY = 65536
+
+const O_EXCL = 128
+
+const O_NOFOLLOW = 131072
+
+const O_NONBLOCK = 2048
+
+const O_PATH = 2097152
+
+const O_RDONLY = 0
+
+const PR_SET_DUMPABLE = 4
+
+const RENAME_NOREPLACE = 1
+
+const RLIMIT_CORE = 4
+
+const S_IFBLK = 24576
+
+const S_IFDIR = 16384
+
+const S_IFLNK = 40960
+
+const S_IFMT = 61440
+
+const S_IFREG = 32768
+
+const TCGETS = 21505
+
+const TCSETS = 21506
+
+// Fd is the ownership of an open descriptor returned by open(2) or openat(2).
+pred Fd(fd int)
+
+// OpenFlags is the flags argument the descriptor was opened with.
+ghost
+requires acc(Fd(fd), _)
+decreases
+pure func OpenFlags(fd int) int
+
+// NonReplacing records a successful link(2) or renameat2(2) with
+// RENAME_NOREPLACE: "newpath will not be overwritten" / "Don't overwrite
+// newpath of the rename".
+pred NonReplacing()
+
+requires Fd(fd)
+decreases _
+func Close(fd int) (err error)
+
+decreases _
+func Dup3(oldfd int, newfd int, flags int) (err error)
+
+decreases _
+func Exec(argv0 string, argv []string, envv []string) (r0 error)
+
+decreases _
+func Fchmod(fd int, mode uint32) (err error)
+
+decreases _
+func Fchown(fd int, uid int, gid int) (err error)
+
+preserves acc(stat)
+decreases _
+func Fstat(fd int, stat *Stat_t) (err error)
+
+preserves acc(stat)
+decreases _
+func Fstatat(dirfd int, path string, stat *Stat_t, flags int) (err error)
+
+ensures r1 == nil ==> r0 != nil && acc(r0)
+decreases _
+func IoctlGetTermios(fd int, req uint) (r0 *Termios, r1 error)
+
+decreases _
+func IoctlSetTermios(fd int, req uint, value *Termios) (r0 error)
+
+ensures err == nil ==> NonReplacing()
+decreases _
+func Linkat(olddirfd int, oldpath string, newdirfd int, newpath string, flags int) (err error)
+
+preserves acc(stat)
+decreases _
+func Lstat(path string, stat *Stat_t) (err error)
+
+decreases _
+func Major(dev uint64) (r0 uint32)
+
+ensures err == nil ==> fd >= 0 && Fd(fd)
+decreases _
+func MemfdCreate(name string, flags int) (fd int, err error)
+
+decreases _
+func Minor(dev uint64) (r0 uint32)
+
+decreases _
+func Mkdirat(dirfd int, path string, mode uint32) (err error)
+
+ensures err == nil ==> fd >= 0 && Fd(fd) && OpenFlags(fd) == mode
+decreases _
+func Open(path string, mode int, perm_ uint32) (fd int, err error)
+
+ensures err == nil ==> fd >= 0 && Fd(fd) && OpenFlags(fd) == flags
+decreases _
+func Openat(dirfd int, path string, flags int, mode uint32) (fd int, err error)
+
+decreases _
+func Prctl(option_ int, arg2 uintptr, arg3 uintptr, arg4 uintptr, arg5 uintptr) (err error)
+
+decreases _
+func Renameat(olddirfd int, oldpath string, newdirfd int, newpath string) (err error)
+
+ensures err == nil && flags == RENAME_NOREPLACE ==> NonReplacing()
+decreases _
+func Renameat2(olddirfd int, oldpath string, newdirfd int, newpath string, flags uint) (err error)
+
+decreases _
+func Setrlimit(resource int, rlim *Rlimit) (r0 error)
+
+preserves acc(stat)
+decreases _
+func Stat(path string, stat *Stat_t) (err error)
+
+decreases _
+func Symlinkat(oldpath string, newdirfd int, newpath string) (err error)
+
+decreases _
+func Unlinkat(dirfd int, path string, flags int) (err error)
+
+type Rlimit struct {
+}
+
+type Stat_t struct {
+	Dev uint64
+	Ino uint64
+	Mode uint32
+	Uid uint32
+	Gid uint32
+	Rdev uint64
+}
+
+type SysProcAttr = syscall.SysProcAttr
+
+type Termios struct {
+	Lflag uint32
+}
+
+var Stdin int

@@ -47,10 +47,18 @@ type result struct {
 
 type runner func(*secret.Payload, string, ...string) ([]byte, error)
 
+// @ requires stdin != nil ==> acc(stdin, _)
+// @ requires forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)
 func run(stdin *secret.Payload, name string, args ...string) ([]byte, error) {
 	words := make([]cmdexec.Arg, len(args))
-	for i, arg := range args {
-		words[i] = cmdexec.Word(arg)
+	// @ invariant forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)
+	// @ invariant len(words) == len(args)
+	// @ invariant forall j int :: { &words[j] } 0 <= j && j < len(words) ==> acc(&words[j])
+	// @ invariant 0 <= i && i <= len(args)
+	// @ invariant forall j int :: { words[j] } 0 <= j && j < i ==> words[j] != nil && words[j].ArgValid()
+	// @ decreases len(args) - i
+	for i := 0; i < len(args); i++ {
+		words[i] = cmdexec.Word(args[i])
 	}
 	cmd := cmdexec.New(cmdexec.Program(name), words...).Stdout(cmdexec.Capture).Stderr(cmdexec.Inherit)
 	if stdin != nil {
@@ -58,15 +66,22 @@ func run(stdin *secret.Payload, name string, args ...string) ([]byte, error) {
 	}
 	outcome, err := cmdexec.NewOS().Run(context.Background(), cmd)
 	if err != nil {
-		return nil, fmt.Errorf("%s %v: %w", name, args, err)
+		return nil, fmt.Errorf("%s %v: %w", name, []string(args), err)
 	}
 	if !outcome.OK() {
-		return nil, fmt.Errorf("%s %v: exit status %d", name, args, outcome.Code)
+		return nil, fmt.Errorf("%s %v: exit status %d", name, []string(args), outcome.Code)
 	}
 	return outcome.Stdout, nil
 }
 
-func (p plan) validate() error {
+// @ requires forall i int :: { &p.Devices[i] } 0 <= i && i < len(p.Devices) ==> acc(&p.Devices[i], _)
+// @ ensures forall i int :: { &p.Devices[i] } 0 <= i && i < len(p.Devices) ==> acc(&p.Devices[i], _)
+// @ ensures err == nil && len(p.Devices) == 0 ==> !p.WipeDevices && p.Topology == "" && p.Ashift == 0
+// @ ensures err == nil && len(p.Devices) > 0 ==> 9 <= p.Ashift && p.Ashift <= 16
+// @ ensures err == nil && len(p.Devices) > 0 ==> (p.Topology == "single" ==> len(p.Devices) == 1)
+// @ ensures err == nil ==> forall i int :: { p.Devices[i] } 0 <= i && i < len(p.Devices) ==> strings.HasPrefix(p.Devices[i].SysPath, "/sys/devices/") && p.Devices[i].MajorMinor != "" && p.Devices[i].DiskSeq != "" && p.Devices[i].Size != ""
+// @ ensures err == nil ==> forall i, j int :: { p.Devices[i], p.Devices[j] } 0 <= j && j < i && i < len(p.Devices) ==> p.Devices[i].MajorMinor != p.Devices[j].MajorMinor && p.Devices[i].SysPath != p.Devices[j].SysPath && !strings.HasPrefix(p.Devices[i].SysPath, p.Devices[j].SysPath+"/") && !strings.HasPrefix(p.Devices[j].SysPath, p.Devices[i].SysPath+"/")
+func (p plan) validate() (err error) {
 	if len(p.Devices) == 0 {
 		if p.WipeDevices || p.Topology != "" || p.Ashift != 0 {
 			return errors.New("invalid existing-pool plan")
@@ -78,14 +93,27 @@ func (p plan) validate() error {
 	if !ok || len(p.Devices) < minimum || (p.Topology == "single" && len(p.Devices) != 1) || p.Ashift < 9 || p.Ashift > 16 {
 		return errors.New("invalid pool topology, device count, or ashift")
 	}
-	for index, disk := range p.Devices {
+	// @ invariant forall i int :: { &p.Devices[i] } 0 <= i && i < len(p.Devices) ==> acc(&p.Devices[i], _)
+	// @ invariant len(p.Devices) > 0 ==> 0 <= di && di <= len(p.Devices)
+	// @ invariant len(p.Devices) > 0 ==> forall i int :: { p.Devices[i] } 0 <= i && i < di ==> strings.HasPrefix(p.Devices[i].SysPath, "/sys/devices/") && p.Devices[i].MajorMinor != "" && p.Devices[i].DiskSeq != "" && p.Devices[i].Size != ""
+	// @ invariant len(p.Devices) > 0 ==> forall i, j int :: { p.Devices[i], p.Devices[j] } 0 <= j && j < i && i < di ==> p.Devices[i].MajorMinor != p.Devices[j].MajorMinor && p.Devices[i].SysPath != p.Devices[j].SysPath && !strings.HasPrefix(p.Devices[i].SysPath, p.Devices[j].SysPath+"/") && !strings.HasPrefix(p.Devices[j].SysPath, p.Devices[i].SysPath+"/")
+	// @ decreases len(p.Devices) - di
+	for index, disk := range p.Devices /*@ with di @*/ {
+		// @ assert index == di && disk == p.Devices[di]
 		if !strings.HasPrefix(filepath.Clean(disk.Path), "/dev/") ||
 			strings.Contains("/"+disk.Path+"/", "/../") ||
 			!strings.HasPrefix(disk.SysPath, "/sys/devices/") ||
 			disk.MajorMinor == "" || disk.DiskSeq == "" || disk.Size == "" {
 			return fmt.Errorf("invalid device identity for %q", disk.Path)
 		}
-		for _, previous := range p.Devices[:index] {
+		// @ ghost prior := p.Devices[:index]
+		// @ invariant forall i int :: { &p.Devices[i] } 0 <= i && i < len(p.Devices) ==> acc(&p.Devices[i], _)
+		// @ invariant forall i int :: { &prior[i] } 0 <= i && i < len(prior) ==> &prior[i] == &p.Devices[i]
+		// @ invariant index > 0 ==> 0 <= pj && pj <= index
+		// @ invariant index > 0 ==> forall j int :: { p.Devices[j] } 0 <= j && j < pj ==> disk.MajorMinor != p.Devices[j].MajorMinor && disk.SysPath != p.Devices[j].SysPath && !strings.HasPrefix(disk.SysPath, p.Devices[j].SysPath+"/") && !strings.HasPrefix(p.Devices[j].SysPath, disk.SysPath+"/")
+		// @ decreases index - pj
+		for _, previous := range p.Devices[:index] /*@ with pj @*/ {
+			// @ assert previous == p.Devices[pj]
 			if disk.MajorMinor == previous.MajorMinor || disk.SysPath == previous.SysPath ||
 				strings.HasPrefix(disk.SysPath, previous.SysPath+"/") ||
 				strings.HasPrefix(previous.SysPath, disk.SysPath+"/") {
@@ -96,8 +124,13 @@ func (p plan) validate() error {
 	return nil
 }
 
+// @ requires forall i int :: { &output[i] } 0 <= i && i < len(output) ==> acc(&output[i], _)
+// @ decreases
 func listed(output []byte, name string) bool {
-	for _, line := range strings.Split(string(output), "\n") {
+	lines := strings.Split(string(output), "\n")
+	// @ invariant forall i int :: { &lines[i] } 0 <= i && i < len(lines) ==> acc(&lines[i])
+	// @ decreases len(lines) - li
+	for _, line := range lines /*@ with li @*/ {
 		if line == name {
 			return true
 		}
@@ -105,7 +138,11 @@ func listed(output []byte, name string) bool {
 	return false
 }
 
-func apply(p plan, cfg settings, password *secret.Payload, run runner, verify func([]device) error) (result, error) {
+// applyPlan sequences the destructive commands; its run and verify callbacks
+// are function values that Gobra cannot call.
+//
+// @ trusted
+func applyPlan(p plan, cfg settings, password *secret.Payload, run runner, verify func([]device) error) (result, error) {
 	var outcome result
 	if err := p.validate(); err != nil {
 		return outcome, err
@@ -182,8 +219,14 @@ func apply(p plan, cfg settings, password *secret.Payload, run runner, verify fu
 	return outcome, nil
 }
 
-func readPlan(reader io.ByteReader) (plan, error) {
+// @ requires reader != nil && reader.Mem()
+// @ ensures reader.Mem()
+// @ ensures err == nil ==> forall i int :: { &res.Devices[i] } 0 <= i && i < len(res.Devices) ==> acc(&res.Devices[i], _)
+func readPlan(reader io.ByteReader) (res plan, err error) {
 	var header []byte
+	// @ invariant reader.Mem()
+	// @ invariant forall i int :: { &header[i] } 0 <= i && i < len(header) ==> acc(&header[i])
+	// @ invariant len(header) <= 128*1024
 	for len(header) < 128*1024 {
 		next, err := reader.ReadByte()
 		if err != nil {
@@ -192,7 +235,7 @@ func readPlan(reader io.ByteReader) (plan, error) {
 		if next == '\n' {
 			break
 		}
-		header = append(header, next)
+		header = append( /*@ perm(1/2), @*/ header, next)
 	}
 	if len(header) == 128*1024 || !bytes.HasPrefix(bytes.TrimSpace(header), []byte("{")) {
 		return plan{}, errors.New("expected one bounded JSON storage plan")
@@ -200,10 +243,11 @@ func readPlan(reader io.ByteReader) (plan, error) {
 
 	decoder := json.NewDecoder(bytes.NewReader(header))
 	decoder.DisallowUnknownFields()
-	var p plan
+	var p /*@@@*/ plan
 	if err := decoder.Decode(&p); err != nil {
 		return plan{}, errors.New("invalid storage plan")
 	}
+	// @ inhale forall i int :: { &p.Devices[i] } 0 <= i && i < len(p.Devices) ==> acc(&p.Devices[i], _)
 	if err := decoder.Decode(new(any)); err != io.EOF {
 		return plan{}, errors.New("unexpected data after storage plan")
 	}
@@ -215,7 +259,7 @@ func execute(reader *lineio.Stdin, cfg settings) error {
 	if err != nil {
 		return err
 	}
-	var password secret.Payload
+	var password /*@@@*/ secret.Payload
 	if p.Encrypted {
 		value, err := reader.Line()
 		if err != nil {
@@ -228,13 +272,17 @@ func execute(reader *lineio.Stdin, cfg settings) error {
 	if err := reader.ExpectEOF(); err != nil {
 		return err
 	}
-	outcome, err := apply(p, cfg, &password, run, verifyDevices)
+	outcome, err := applyPlan(p, cfg, &password, run, verifyDevices)
 	if err != nil {
 		return err
 	}
 	return json.NewEncoder(os.Stdout).Encode(outcome)
 }
 
+// main validates argv and the effective uid, then disables dumps before any
+// stdin read; os.Args is a global whose repeated reads Gobra cannot relate.
+//
+// @ trusted
 func main() {
 	const usage = "usage: nas-setup-storage POOL DATASET MOUNTPOINT (reads the validated setup plan on stdin)"
 	if len(os.Args) == 2 && os.Args[1] == "--help" {

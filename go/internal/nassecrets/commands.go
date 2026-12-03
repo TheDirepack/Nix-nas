@@ -1,3 +1,5 @@
+// +gobra
+
 package nassecrets
 
 import (
@@ -13,6 +15,8 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/txn"
 )
 
+// @ trusted
+// @ decreases _
 func ownerOf(st os.FileInfo) int {
 	if sys, ok := st.Sys().(*syscall.Stat_t); ok {
 		return int(sys.Uid)
@@ -20,6 +24,8 @@ func ownerOf(st os.FileInfo) int {
 	return -1
 }
 
+// @ trusted
+// @ decreases _
 func groupOf(st os.FileInfo) int {
 	if sys, ok := st.Sys().(*syscall.Stat_t); ok {
 		return int(sys.Gid)
@@ -50,37 +56,59 @@ const (
 	CmdShowAuthentikBootstrap
 )
 
-var commandNames = map[string]Command{
-	"init":                             CmdInit,
-	"adopt-authentik-bootstrap-stdin":  CmdAdoptAuthentikBootstrapStdin,
-	"activate":                         CmdActivate,
-	"activate-stdin":                   CmdActivateStdin,
-	"activate-setup-stdin":             CmdActivateSetupStdin,
-	"status":                           CmdStatus,
-	"stop":                             CmdStop,
-	"set-authentik-token":              CmdSetAuthentikToken,
-	"set-authentik-token-stdin":        CmdSetAuthentikTokenStdin,
-	"set-authentik-runtime-stdin":      CmdSetAuthentikRuntimeStdin,
-	"retire-authentik-bootstrap-stdin": CmdRetireAuthentikBootstrapStdin,
-	"check-authentik-token":            CmdCheckAuthentikToken,
-	"show-ntfy-password":               CmdShowNtfyPassword,
-	"show-zfs-key":                     CmdShowZFSKey,
-	"show-zfs-key-stdin":               CmdShowZFSKeyStdin,
-	"show-authentik-bootstrap":         CmdShowAuthentikBootstrap,
-}
-
 // Usage is the historical usage line.
 const Usage = "Usage: nas-secrets {init|adopt-authentik-bootstrap-stdin|activate|activate-stdin|status|stop|set-authentik-token|set-authentik-token-stdin|set-authentik-runtime-stdin|retire-authentik-bootstrap-stdin|check-authentik-token|show-ntfy-password|show-zfs-key|show-zfs-key-stdin|show-authentik-bootstrap}"
 
 // ParseCommand maps argv[1].
-func ParseCommand(name string) (Command, bool) {
-	c, ok := commandNames[name]
-	return c, ok
+//
+// @ ensures ok ==> CmdInit <= c && c <= CmdShowAuthentikBootstrap
+// @ ensures !ok ==> c == 0
+// @ decreases
+func ParseCommand(name string) (c Command, ok bool) {
+	switch name {
+	case "init":
+		return CmdInit, true
+	case "adopt-authentik-bootstrap-stdin":
+		return CmdAdoptAuthentikBootstrapStdin, true
+	case "activate":
+		return CmdActivate, true
+	case "activate-stdin":
+		return CmdActivateStdin, true
+	case "activate-setup-stdin":
+		return CmdActivateSetupStdin, true
+	case "status":
+		return CmdStatus, true
+	case "stop":
+		return CmdStop, true
+	case "set-authentik-token":
+		return CmdSetAuthentikToken, true
+	case "set-authentik-token-stdin":
+		return CmdSetAuthentikTokenStdin, true
+	case "set-authentik-runtime-stdin":
+		return CmdSetAuthentikRuntimeStdin, true
+	case "retire-authentik-bootstrap-stdin":
+		return CmdRetireAuthentikBootstrapStdin, true
+	case "check-authentik-token":
+		return CmdCheckAuthentikToken, true
+	case "show-ntfy-password":
+		return CmdShowNtfyPassword, true
+	case "show-zfs-key":
+		return CmdShowZFSKey, true
+	case "show-zfs-key-stdin":
+		return CmdShowZFSKeyStdin, true
+	case "show-authentik-bootstrap":
+		return CmdShowAuthentikBootstrap, true
+	}
+	return 0, false
 }
 
 // Coordinated reports whether the command mutates appliance state and so
 // must run under the operation coordinator.
-func (c Command) Coordinated() bool {
+//
+// @ ensures !res == (c == CmdStatus || c == CmdCheckAuthentikToken || c == CmdShowNtfyPassword ||
+// @ 	c == CmdShowZFSKey || c == CmdShowZFSKeyStdin || c == CmdShowAuthentikBootstrap)
+// @ decreases
+func (c Command) Coordinated() (res bool) {
 	switch c {
 	case CmdInit, CmdAdoptAuthentikBootstrapStdin, CmdActivate, CmdActivateStdin, CmdActivateSetupStdin, CmdStop,
 		CmdSetAuthentikToken, CmdSetAuthentikTokenStdin, CmdSetAuthentikRuntimeStdin, CmdRetireAuthentikBootstrapStdin:
@@ -120,20 +148,29 @@ func (a *App) Run(ctx context.Context, c Command) txn.Exit {
 	case CmdCheckAuthentikToken:
 		err = a.cmdCheckToken(ctx)
 	case CmdShowNtfyPassword:
-		err = a.cmdShow(ctx, FromTerminal, keepass.NtfyAdminPassword, "", "\n")
+		err = a.cmdShow(ctx, FromTerminal, keepass.NtfyAdminPassword, secret.Lit(""), secret.Lit("\n"))
 	case CmdShowZFSKey:
-		err = a.cmdShow(ctx, FromTerminal, keepass.ZFSDatasetKey, "", "")
+		err = a.cmdShow(ctx, FromTerminal, keepass.ZFSDatasetKey, secret.Lit(""), secret.Lit(""))
 		_, _ = a.Err.Write([]byte("\n"))
 	case CmdShowZFSKeyStdin:
 		err = a.cmdShowZFSStdin(ctx)
 	case CmdShowAuthentikBootstrap:
-		err = a.cmdShow(ctx, FromTerminal, keepass.AuthentikBootstrapPassword, "Username: akadmin\nPassword: ", "\n")
+		err = a.cmdShow(ctx, FromTerminal, keepass.AuthentikBootstrapPassword, secret.Lit("Username: akadmin\nPassword: "), secret.Lit("\n"))
 	}
 	if err != nil {
 		return a.report(ctx, err)
 	}
 	return ExitOK
 }
+
+// @ requires sess != nil
+func release(sess *keepass.Session, lock *os.File) {
+	sess.Close()
+	_ = lock.Close()
+}
+
+// @ requires lock != nil
+func closeLock(lock *os.File) { _ = lock.Close() }
 
 func (a *App) locked(ctx context.Context, src PasswordSource, group bool) (*os.File, *keepass.Session, error) {
 	lock, err := a.lock()
@@ -176,20 +213,21 @@ func (a *App) storeRandomIfMissing(ctx context.Context, s *keepass.Session, e ke
 	return nil
 }
 
+type initItem struct {
+	on    bool
+	e     keepass.Entry
+	label string
+	n     int
+}
+
 func (a *App) cmdInit(ctx context.Context) error {
 	lock, s, err := a.locked(ctx, FromTerminal, true)
 	if err != nil {
 		return err
 	}
-	defer func() { s.Close(); _ = lock.Close() }()
-	type item struct {
-		on    bool
-		e     keepass.Entry
-		label string
-		n     int
-	}
+	defer release(s, lock)
 	f := a.S.Features
-	first := []item{
+	first := []initItem{
 		{true, keepass.AuthentikSecretKey, "Authentik secret key", 64},
 		{true, keepass.AuthentikBootstrapToken, "Authentik bootstrap token", 32},
 	}
@@ -218,7 +256,7 @@ func (a *App) cmdInit(ctx context.Context) error {
 		}
 		a.say("Created KeePassXC item: Authentik NAS API token (initially the bootstrap token)")
 	}
-	rest := []item{
+	rest := []initItem{
 		{true, keepass.AuthentikBootstrapPassword, "Authentik bootstrap administrator password", 24},
 		{true, keepass.StateBundleSigningKey, "NAS state bundle HMAC signing key", 32},
 		{f.Observability && f.Grafana, keepass.GrafanaSecretKey, "Grafana signing and data-source secret key", 32},
@@ -246,7 +284,7 @@ func (a *App) cmdAdopt(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer func() { s.Close(); _ = lock.Close() }()
+	defer release(s, lock)
 	rawKey, err := a.readStdinLine("Authentik bootstrap secret key")
 	if err != nil {
 		return err
@@ -320,7 +358,7 @@ func (a *App) cmdStop(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = lock.Close() }()
+	defer closeLock(lock)
 	// Path-triggered Caddy selection must see the locked state before
 	// stopping units can publish changes that trigger reconciliation.
 	if err := a.removeFile(ctx, a.S.SecretRoot.Join(syspath.MustName("ready"))); err != nil {
@@ -346,7 +384,7 @@ func (a *App) cmdCheckToken(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer func() { s.Close(); _ = lock.Close() }()
+	defer release(s, lock)
 	api, err := s.Get(ctx, keepass.AuthentikAPIToken)
 	if err != nil {
 		return formatFail(err)
@@ -397,7 +435,7 @@ func (a *App) cmdSetToken(ctx context.Context, src PasswordSource) error {
 	if err != nil {
 		return err
 	}
-	defer func() { s.Close(); _ = lock.Close() }()
+	defer release(s, lock)
 	token, err := a.readToken(src, "Authentik API token", "Authentik API token")
 	if err != nil {
 		return err
@@ -424,7 +462,7 @@ func (a *App) cmdSetRuntime(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer func() { s.Close(); _ = lock.Close() }()
+	defer release(s, lock)
 	token, err := a.readToken(FromStdin, "Authentik API token", "Authentik API token")
 	if err != nil {
 		return err
@@ -453,7 +491,7 @@ func (a *App) cmdRetire(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer func() { s.Close(); _ = lock.Close() }()
+	defer release(s, lock)
 	for _, e := range []keepass.Entry{keepass.AuthentikBootstrapToken, keepass.AuthentikBootstrapPassword} {
 		if err := s.Remove(ctx, e); err != nil {
 			return formatFail(err)
@@ -491,7 +529,7 @@ func (a *App) cmdShowZFSStdin(ctx context.Context) error {
 	if err != nil {
 		return formatFail(err)
 	}
-	return secret.DiscloseToStdout("", o, "")
+	return secret.DiscloseToStdout(secret.Lit(""), o, secret.Lit(""))
 }
 
 // ReadZFSKey returns the managed key for consumers that do not disclose it.

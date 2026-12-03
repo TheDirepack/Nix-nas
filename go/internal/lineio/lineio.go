@@ -1,3 +1,5 @@
+// +gobra
+
 // Package lineio reads secret lines from stdin without userspace buffering,
 // so no copy of a secret survives in a bufio buffer and child processes
 // never inherit unread payload bytes.
@@ -14,37 +16,71 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 )
 
+// @ import "github.com/TheDirepack/Nix-nas/go/internal/hardening"
+
 // Stdin reads one byte per system call.
 type Stdin struct {
 	f   *os.File
 	one [1]byte
 }
 
+/*@
+pred (s *Stdin) Mem() {
+	acc(&s.f) && acc(&s.one) && s.one[0] == 0
+}
+@*/
+
 // NewStdin wraps f, normally os.Stdin.
-func NewStdin(f *os.File) *Stdin { return &Stdin{f: f} }
+//
+// @ ensures res != nil && res.Mem()
+// @ decreases
+func NewStdin(f *os.File) (res *Stdin) {
+	res = &Stdin{f: f}
+	// @ fold res.Mem()
+	return res
+}
 
 // ReadByte implements io.ByteReader.
-func (s *Stdin) ReadByte() (byte, error) {
+//
+// @ preserves s.Mem()
+// @ decreases _
+func (s *Stdin) ReadByte() (c byte, err error) {
+	// @ unfold s.Mem()
+	// @ invariant acc(&s.f) && acc(&s.one) && s.one[0] == 0
 	for {
 		n, err := s.f.Read(s.one[:])
 		if n == 1 {
 			c := s.one[0]
 			s.one[0] = 0
+			// @ fold s.Mem()
 			return c, nil
 		}
 		if err != nil {
+			// @ fold s.Mem()
 			return 0, err
 		}
 	}
 }
 
 // Line reads one bounded secret line.
-func (s *Stdin) Line() (secret.Secret, error) { return secret.ReadLine(s, secret.MaxLineRunes) }
+//
+// @ requires s.Mem() && acc(hardening.DumpsDisabled(), _)
+// @ ensures s.Mem() && res.Mem()
+// @ ensures err != nil ==> res.View() == seq[byte]{}
+// @ ensures err == nil ==> 0 < len(res.View()) && len(res.View()) <= secret.MaxLineRunes*utf8.UTFMax
+// @ ensures err == nil ==> forall i int :: { res.View()[i] } 0 <= i && i < len(res.View()) ==> res.View()[i] != 0 && res.View()[i] != '\n'
+// @ decreases
+func (s *Stdin) Line() (res secret.Secret, err error) {
+	return secret.ReadLine(s, secret.MaxLineRunes)
+}
 
 // ErrExtraInput means bytes followed the expected lines.
 var ErrExtraInput = errors.New("unexpected extra input")
 
 // ExpectEOF rejects any further byte on stdin.
+//
+// @ preserves s.Mem()
+// @ decreases _
 func (s *Stdin) ExpectEOF() error {
 	_, err := s.ReadByte()
 	if errors.Is(err, io.EOF) {
@@ -57,26 +93,45 @@ func (s *Stdin) ExpectEOF() error {
 }
 
 // IsTerminal reports whether stdin is a terminal.
+//
+// @ preserves acc(s.Mem(), 1/2)
+// @ decreases
 func (s *Stdin) IsTerminal() bool {
+	// @ unfold acc(s.Mem(), 1/2)
 	_, err := unix.IoctlGetTermios(int(s.f.Fd()), unix.TCGETS) // #nosec -- fd fits int
+	// @ fold acc(s.Mem(), 1/2)
 	return err == nil
+}
+
+// @ decreases
+func restoreTermios(fd int, saved *unix.Termios) {
+	_ = unix.IoctlSetTermios(fd, unix.TCSETS, saved)
 }
 
 // Prompt writes prompt to stderr and reads a line with echo disabled when
 // stdin is a terminal. The trailing newline goes to stderr so stdout stays
 // clean for commands whose output is a secret.
-func (s *Stdin) Prompt(prompt string) (secret.Secret, error) {
+//
+// @ requires s.Mem() && acc(hardening.DumpsDisabled(), _)
+// @ ensures s.Mem() && res.Mem()
+// @ ensures err != nil ==> res.View() == seq[byte]{}
+// @ decreases
+func (s *Stdin) Prompt(prompt string) (res secret.Secret, err error) {
+	// @ unfold acc(s.Mem(), 1/2)
 	fd := int(s.f.Fd()) // #nosec -- fd fits int
-	old, err := unix.IoctlGetTermios(fd, unix.TCGETS)
+	// @ fold acc(s.Mem(), 1/2)
+	saved, err := unix.IoctlGetTermios(fd, unix.TCGETS)
 	switch {
 	case err == nil:
-		quiet := *old
+		quiet /*@@@*/ := *saved
 		quiet.Lflag &^= unix.ECHO
 		if err := unix.IoctlSetTermios(fd, unix.TCSETS, &quiet); err != nil {
+			// @ fold secret.Secret{}.Mem()
 			return secret.Secret{}, err
 		}
-		defer func() { _ = unix.IoctlSetTermios(fd, unix.TCSETS, old) }()
+		defer restoreTermios(fd, saved)
 	case !errors.Is(err, unix.ENOTTY):
+		// @ fold secret.Secret{}.Mem()
 		return secret.Secret{}, err
 	}
 	_, _ = io.WriteString(os.Stderr, prompt)
@@ -90,8 +145,18 @@ func (s *Stdin) Prompt(prompt string) (secret.Secret, error) {
 var ErrPlainLine = errors.New("malformed input line")
 
 // PlainLine reads one bounded non-secret line such as a username.
-func (s *Stdin) PlainLine() (string, error) {
+//
+// @ preserves s.Mem()
+// @ ensures err == nil ==> 1 <= len(res) && len(res) <= 256
+// @ ensures err == nil ==> forall i int :: { res[i] } 0 <= i && i < len(res) ==> res[i] >= 0x20 && res[i] != 0x7f
+// @ decreases
+func (s *Stdin) PlainLine() (res string, err error) {
 	var out []byte
+	// @ invariant s.Mem()
+	// @ invariant forall j int :: { &out[j] } 0 <= j && j < len(out) ==> acc(&out[j])
+	// @ invariant len(out) <= 257
+	// @ invariant forall j int :: { out[j] } 0 <= j && j < len(out) ==> out[j] >= 0x20 && out[j] != 0x7f
+	// @ decreases 257 - len(out)
 	for len(out) <= 256 {
 		c, err := s.ReadByte()
 		if err != nil {
@@ -106,7 +171,7 @@ func (s *Stdin) PlainLine() (string, error) {
 		if c < 0x20 || c == 0x7f {
 			return "", ErrPlainLine
 		}
-		out = append(out, c)
+		out = append( /*@ perm(1/2), @*/ out, c)
 	}
 	return "", ErrPlainLine
 }

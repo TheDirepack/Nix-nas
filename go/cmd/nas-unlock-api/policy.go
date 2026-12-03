@@ -1,3 +1,4 @@
+// +gobra
 //go:build !nasblackbox
 
 package main
@@ -15,8 +16,10 @@ import (
 type policy struct{}
 
 // caddyUIDs admits root and the Caddy service user.
-func caddyUIDs() map[uint32]bool {
-	allowed := map[uint32]bool{0: true}
+// @ ensures acc(allowed) && forall k uint32 :: k elem domain(allowed) ==> k == 0 || k == caddy
+func caddyUIDs() (allowed map[uint32]bool /*@, ghost caddy uint32 @*/) {
+	allowed = map[uint32]bool{0: true}
+	// @ ghost var c uint32
 	name := os.Getenv("NAS_CADDY_USER")
 	if name == "" {
 		name = "caddy"
@@ -24,21 +27,28 @@ func caddyUIDs() map[uint32]bool {
 	if u, err := user.Lookup(name); err == nil {
 		if uid, err := strconv.ParseUint(u.Uid, 10, 32); err == nil {
 			allowed[uint32(uid)] = true
+			// @ c = uint32(uid)
 		}
 	}
-	return allowed
+	return allowed /*@, c @*/
 }
 
 func registerPolicyFlags(*flag.FlagSet) policy { return policy{} }
 
-func (policy) requireRoot() error {
-	if os.Geteuid() != 0 {
-		return errors.New("nas-unlock-api must run as root")
+// @ ensures err == nil ==> euid == 0
+func (policy) requireRoot() (err error /*@, ghost euid int @*/) {
+	uid := os.Geteuid()
+	if uid != 0 {
+		return errors.New("nas-unlock-api must run as root") /*@, uid @*/
 	}
-	return nil
+	return nil /*@, uid @*/
 }
 
-func (policy) allowedUIDs() map[uint32]bool { return caddyUIDs() }
+// @ ensures acc(res) && forall k uint32 :: k elem domain(res) ==> k == 0 || k == caddy
+func (policy) allowedUIDs() (res map[uint32]bool /*@, ghost caddy uint32 @*/) {
+	res /*@, caddy @*/ = caddyUIDs()
+	return res /*@, caddy @*/
+}
 
 func (policy) activationLimit() time.Duration { return 0 }
 

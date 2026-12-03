@@ -23,23 +23,39 @@ func verifySignature(keyPath, signature string, manifest io.Reader) error {
 	if err != nil {
 		return fmt.Errorf("state bundle signing key at %s: %w", keyPath, err)
 	}
-	mac := hmac.New(sha256.New, key)
-	if _, err := io.Copy(mac, manifest); err != nil {
+	sum, err := manifestMAC(key, manifest)
+	if err != nil {
 		return err
 	}
 	expected, err := hex.DecodeString(signature)
-	if err != nil || !hmac.Equal(mac.Sum(nil), expected) {
+	if err != nil || !hmac.Equal(sum, expected) {
 		return errors.New("State bundle signature verification failed")
 	}
+	// @ assert hmac.Equal(sum, expected)
 	return nil
 }
 
+// manifestMAC passes the sha256.New function value, which Gobra cannot encode.
+//
+// @ trusted
+// @ ensures err == nil ==> forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i])
+func manifestMAC(key []byte, manifest io.Reader) (res []byte, err error) {
+	mac := hmac.New(sha256.New, key)
+	if _, err := io.Copy(mac, manifest); err != nil {
+		return nil, err
+	}
+	return mac.Sum(nil), nil
+}
+
+// @ requires forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)
 func run(args []string, input io.Reader, output io.Writer) error {
 	if len(args) == 2 {
 		switch args[0] {
 		case "extract":
+			// @ assert len(args) == 2 && args[0] == "extract"
 			return extract(args[1], input)
 		case "digest":
+			// @ assert len(args) == 2 && args[0] == "digest"
 			digest, err := digestPath(args[1])
 			if err != nil {
 				return err
@@ -47,15 +63,18 @@ func run(args []string, input io.Reader, output io.Writer) error {
 			_, err = fmt.Fprintln(output, digest)
 			return err
 		case "remove":
+			// @ assert len(args) == 2 && args[0] == "remove"
 			return removeAuthority(args[1])
 		}
 	}
 	if len(args) == 3 {
 		switch args[0] {
 		case "verify-signature":
+			// @ assert len(args) == 3 && args[0] == "verify-signature"
 			return verifySignature(args[1], args[2], input)
 		case "replace":
-			var policy pathPolicy
+			// @ assert len(args) == 3 && args[0] == "replace"
+			var policy /*@@@*/ pathPolicy
 			if err := json.NewDecoder(input).Decode(&policy); err != nil {
 				return err
 			}
@@ -84,9 +103,13 @@ func checkParent(expected string) error {
 	if os.Getppid() != parent {
 		return errors.New("state I/O coordinator exited")
 	}
+	// @ assert parent > 0 && errno == 0
 	return nil
 }
 
+// main reads os.Args, a global of another package that Gobra cannot frame.
+//
+// @ trusted
 func main() {
 	if len(os.Args) < 2 {
 		fmt.Fprintln(os.Stderr, "invalid nas-state-io invocation")

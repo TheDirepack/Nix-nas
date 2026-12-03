@@ -1,0 +1,20 @@
+// +gobra
+
+// Trusted declarations for the subset of os/signal used by go/.
+// Contracts follow docs/development/gobra-requirements.md section 4.
+
+package signal
+
+import (
+	"context"
+	"os"
+)
+
+decreases _
+func Notify(c chan<- os.Signal, sig ...os.Signal)
+
+decreases _
+func NotifyContext(parent context.Context, signals ...os.Signal) (ctx context.Context, stop context.CancelFunc)
+
+decreases _
+func Stop(c chan<- os.Signal)

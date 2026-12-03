@@ -19,7 +19,12 @@ import (
 const directoryFlags = unix.O_PATH | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
 
 // openDir traverses each path component without following symlinks.
-func openDir(p syspath.Abs, create bool) (int, error) {
+//
+// @ ensures err == nil ==> !p.IsZero() && res >= 0 && unix.Fd(res) && unix.OpenFlags(res) == directoryFlags
+// @ ensures err != nil ==> res == -1
+// @ ensures p.IsZero() ==> err != nil
+func openDir(p syspath.Abs, create bool) (res int, err error) {
+	// @ syspath.ErrorsNonNil()
 	if p.IsZero() {
 		return -1, syspath.ErrNotAbsolute
 	}
@@ -28,10 +33,14 @@ func openDir(p syspath.Abs, create bool) (int, error) {
 		return -1, err
 	}
 	parts := strings.Split(strings.TrimPrefix(p.String(), "/"), "/")
+	// @ invariant forall j int :: { &parts[j] } 0 <= j && j < len(parts) ==> acc(&parts[j])
+	// @ invariant forall k, j int :: { parts[k][j] } 0 <= k && k < len(parts) && 0 <= j && j < len(parts[k]) ==> parts[k][j] != '/'
+	// @ invariant fd >= 0 && unix.Fd(fd) && unix.OpenFlags(fd) == directoryFlags
 	for i, part := range parts {
 		if part == "" {
 			continue
 		}
+		// @ assert forall j int :: { part[j] } 0 <= j && j < len(part) ==> part[j] != '/'
 		child, err := unix.Openat(fd, part, directoryFlags, 0)
 		if create && errors.Is(err, unix.ENOENT) {
 			mode := uint32(0o755)
@@ -52,7 +61,9 @@ func openDir(p syspath.Abs, create bool) (int, error) {
 	return fd, nil
 }
 
-func openParent(p syspath.Abs) (int, error) {
+// @ ensures err == nil ==> !p.IsZero() && !p.IsRoot() && res >= 0 && unix.Fd(res) && unix.OpenFlags(res) == directoryFlags
+// @ ensures err != nil ==> res == -1
+func openParent(p syspath.Abs) (res int, err error) {
 	if p.IsZero() || p.IsRoot() {
 		return -1, unix.EINVAL
 	}
@@ -67,7 +78,10 @@ func CheckDir(p syspath.Abs) error {
 	return unix.Close(fd)
 }
 
-func Mkdir(p syspath.Abs, uid, gid int, mode uint32) error {
+// Mkdir sets ownership and permissions through a directory descriptor without following symlinks.
+//
+// @ ensures p.IsZero() || p.IsRoot() ==> err != nil
+func Mkdir(p syspath.Abs, uid, gid int, mode uint32) (err error) {
 	if p.IsZero() || p.IsRoot() {
 		return unix.EINVAL
 	}
@@ -81,24 +95,30 @@ func Mkdir(p syspath.Abs, uid, gid int, mode uint32) error {
 		return err
 	}
 	defer unix.Close(dir)
+	// @ assert unix.OpenFlags(fd) == directoryFlags && unix.OpenFlags(dir) == unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC
 	if err := unix.Fchown(dir, uid, gid); err != nil {
 		return err
 	}
 	return unix.Fchmod(dir, mode)
 }
 
-func Lstat(p syspath.Abs) (unix.Stat_t, error) {
-	var st unix.Stat_t
+// Lstat reads metadata for the directory entry itself without following symlinks.
+//
+// @ ensures p.IsZero() || p.IsRoot() ==> err != nil
+func Lstat(p syspath.Abs) (res unix.Stat_t, err error) {
+	var st /*@@@*/ unix.Stat_t
 	fd, err := openParent(p)
 	if err != nil {
 		return st, err
 	}
 	defer unix.Close(fd)
+	// @ assert unix.OpenFlags(fd) == directoryFlags
 	err = unix.Fstatat(fd, p.Base(), &st, unix.AT_SYMLINK_NOFOLLOW)
 	return st, err
 }
 
-func RemoveAll(p syspath.Abs) error {
+// RemoveAll removes the selected tree through its confined parent directory.
+func RemoveAll(p syspath.Abs) (err error) {
 	fd, err := openParent(p)
 	if errors.Is(err, unix.ENOENT) {
 		return nil
@@ -117,18 +137,23 @@ func RemoveAll(p syspath.Abs) error {
 }
 
 // MoveNoReplace atomically moves a transaction entry into an empty name.
-func MoveNoReplace(src, dst syspath.Abs) error { return move(src, dst, nil) }
+//
+// @ ensures err == nil ==> unix.NonReplacing()
+func MoveNoReplace(src, dst syspath.Abs) (err error) { return move(src, dst, nil) }
 
 // MoveDatabase may fall back to preserving a regular file by hard link on
 // filesystems without RENAME_NOREPLACE. The setup coordinator owns serialization.
-func MoveDatabase(src, dst syspath.Abs, diagnostics io.Writer) error {
+//
+// @ ensures err == nil ==> unix.NonReplacing()
+func MoveDatabase(src, dst syspath.Abs, diagnostics io.Writer) (err error) {
 	if diagnostics == nil {
 		diagnostics = io.Discard
 	}
 	return move(src, dst, diagnostics)
 }
 
-func move(src, dst syspath.Abs, diagnostics io.Writer) error {
+// @ ensures err == nil ==> unix.NonReplacing()
+func move(src, dst syspath.Abs, diagnostics io.Writer) (err error) {
 	from, err := openParent(src)
 	if err != nil {
 		return err
@@ -144,28 +169,31 @@ func move(src, dst syspath.Abs, diagnostics io.Writer) error {
 	}
 	oldName, newName := src.Base(), dst.Base()
 	if diagnostics != nil {
-		var st unix.Stat_t
+		var st /*@@@*/ unix.Stat_t
 		if err := unix.Fstatat(from, oldName, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 			return err
 		}
 		if st.Mode&unix.S_IFMT != unix.S_IFREG {
 			return unix.EINVAL
 		}
+		// @ assert st.Mode&unix.S_IFMT == unix.S_IFREG
 	}
 	err = unix.Renameat2(from, oldName, to, newName, unix.RENAME_NOREPLACE)
 	if diagnostics == nil || !(errors.Is(err, unix.EINVAL) || errors.Is(err, unix.ENOSYS)) {
 		return err
 	}
+	// @ assert diagnostics != nil
 	fmt.Fprintln(diagnostics, "nas-setup: atomic rename unavailable; preserving the previous database by hard link.")
 	return linkThenUnlink(from, oldName, to, newName)
 }
 
-func linkThenUnlink(from int, oldName string, to int, newName string) error {
-	var before, after, saved unix.Stat_t
-	if err := unix.Fstatat(from, oldName, &before, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+// @ ensures err == nil ==> unix.NonReplacing()
+func linkThenUnlink(from int, oldName string, to int, newName string) (err error) {
+	var initial /*@@@*/, after /*@@@*/, saved /*@@@*/ unix.Stat_t
+	if err := unix.Fstatat(from, oldName, &initial, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		return err
 	}
-	if before.Mode&unix.S_IFMT != unix.S_IFREG {
+	if initial.Mode&unix.S_IFMT != unix.S_IFREG {
 		return unix.EINVAL
 	}
 	if err := unix.Linkat(from, oldName, to, newName, 0); err != nil {
@@ -177,13 +205,18 @@ func linkThenUnlink(from int, oldName string, to int, newName string) error {
 	if err := unix.Fstatat(to, newName, &saved, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		return err
 	}
-	if before.Ino != after.Ino || before.Dev != after.Dev || before.Ino != saved.Ino || before.Dev != saved.Dev {
+	if initial.Ino != after.Ino || initial.Dev != after.Dev || initial.Ino != saved.Ino || initial.Dev != saved.Dev {
 		return errors.New("database changed during move-aside; inspect both names")
 	}
+	// @ assert initial.Mode&unix.S_IFMT == unix.S_IFREG
+	// @ assert initial.Ino == after.Ino && initial.Dev == after.Dev && initial.Ino == saved.Ino && initial.Dev == saved.Dev
 	return unix.Unlinkat(from, oldName, 0)
 }
 
-func OpenRoot(p syspath.Abs) (*os.Root, error) {
+// OpenRoot opens the directory for subsequent relative filesystem operations.
+//
+// @ ensures p.IsZero() ==> err != nil
+func OpenRoot(p syspath.Abs) (res *os.Root, err error) {
 	fd, err := openDir(p, false)
 	if err != nil {
 		return nil, err
@@ -192,7 +225,8 @@ func OpenRoot(p syspath.Abs) (*os.Root, error) {
 	return os.OpenRoot(fmt.Sprintf("/proc/self/fd/%d", fd))
 }
 
-func Unlink(p syspath.Abs) error {
+// Unlink removes the selected entry without following it.
+func Unlink(p syspath.Abs) (err error) {
 	fd, err := openParent(p)
 	if err == nil {
 		defer unix.Close(fd)
@@ -204,7 +238,10 @@ func Unlink(p syspath.Abs) error {
 	return err
 }
 
-func ReplaceSymlink(target, path syspath.Abs) error {
+// ReplaceSymlink publishes the replacement link through its parent directory.
+//
+// @ ensures path.IsZero() || path.IsRoot() ==> err != nil
+func ReplaceSymlink(target, path syspath.Abs) (err error) {
 	fd, err := openParent(path)
 	if err != nil {
 		return err
@@ -218,7 +255,10 @@ func ReplaceSymlink(target, path syspath.Abs) error {
 	return unix.Renameat(fd, tmp, fd, path.Base())
 }
 
-func RestoreFileMetadata(p syspath.Abs, uid, gid int, mode uint32) error {
+// RestoreFileMetadata restores the owner and mode while holding a descriptor to the file.
+//
+// @ ensures p.IsZero() || p.IsRoot() ==> err != nil
+func RestoreFileMetadata(p syspath.Abs, uid, gid int, mode uint32) (err error) {
 	parent, err := openParent(p)
 	if err != nil {
 		return err
@@ -229,13 +269,16 @@ func RestoreFileMetadata(p syspath.Abs, uid, gid int, mode uint32) error {
 		return err
 	}
 	defer unix.Close(fd)
-	var st unix.Stat_t
+	var st /*@@@*/ unix.Stat_t
 	if err := unix.Fstat(fd, &st); err != nil {
 		return err
 	}
 	if st.Mode&unix.S_IFMT != unix.S_IFREG {
 		return unix.EINVAL
 	}
+	// @ assert unix.OpenFlags(parent) == directoryFlags
+	// @ assert unix.OpenFlags(fd) == unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC
+	// @ assert st.Mode&unix.S_IFMT == unix.S_IFREG
 	if err := unix.Fchown(fd, uid, gid); err != nil {
 		return err
 	}

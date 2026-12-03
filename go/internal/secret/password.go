@@ -1,3 +1,7 @@
+// +gobra
+
+// @ dup pkgInvariant ErrPasswordEmpty != nil && ErrPasswordTooLong != nil
+
 package secret
 
 import (
@@ -27,6 +31,29 @@ const (
 	LineMalformed
 )
 
+/*@
+pred (e LineError) ErrorMem() { true }
+
+ghost
+requires acc(e.ErrorMem(), _)
+decreases
+pure func (e LineError) IsDuplicableMem() bool { return true }
+
+ghost
+preserves e.ErrorMem()
+ensures e.IsDuplicableMem() == old(e.IsDuplicableMem())
+ensures e.IsDuplicableMem() ==> e.ErrorMem()
+decreases
+func (e LineError) Duplicate() {
+	fold e.ErrorMem()
+}
+
+LineError implements error
+@*/
+
+// @ preserves e.ErrorMem()
+// @ ensures e.IsDuplicableMem() == old(e.IsDuplicableMem())
+// @ decreases
 func (e LineError) Error() string {
 	switch e {
 	case LineMissing:
@@ -41,63 +68,150 @@ func (e LineError) Error() string {
 	return "secret line is invalid"
 }
 
+/*@
+ghost
+decreases len(b)
+pure func leadBytes(b seq[byte]) int {
+	return len(b) == 0 ? 0 : leadBytes(b[:len(b)-1]) + (b[len(b)-1] & 0xC0 != 0x80 ? 1 : 0)
+}
+
+ghost
+requires acc(s.Mem(), _)
+decreases
+pure func (s Secret) RuneCountSpec() int {
+	return unfolding acc(s.Mem(), _) in utf8.RuneCount(s.b == nil ? []byte(nil) : s.b.data)
+}
+
+ghost
+requires acc(s.Mem(), _)
+decreases
+pure func (s Secret) ValidSpec() bool {
+	return unfolding acc(s.Mem(), _) in utf8.Valid(s.b == nil ? []byte(nil) : s.b.data)
+}
+
+ghost
+requires acc(s.Mem(), _)
+decreases
+pure func (s Secret) HasControlSpec() bool {
+	return exists i int :: { s.View()[i] } 0 <= i && i < len(s.View()) && (s.View()[i] < 0x20 || s.View()[i] == 0x7f)
+}
+@*/
+
+// @ requires forall i int :: { &buf[i] } 0 <= i && i < len(buf) ==> acc(&buf[i])
+// @ ensures res.Mem() && res.View() == seq[byte]{} && err === e
+// @ decreases
+func failLine(buf []byte, e error) (res Secret, err error) {
+	zero(buf)
+	// @ fold Secret{}.Mem()
+	return Secret{}, e
+}
+
 // ReadLine reads one newline-terminated line of at most maxRunes UTF-8
 // characters. It never buffers past the newline, so later reads on r see the
 // following line. The newline is not part of the secret.
-func ReadLine(r io.ByteReader, maxRunes int) (Secret, error) {
+//
+// @ requires r != nil && r.Mem() && 0 < maxRunes
+// @ ensures r.Mem() && res.Mem()
+// @ ensures err != nil ==> res.View() == seq[byte]{}
+// @ ensures err == nil ==> 0 < len(res.View()) && len(res.View()) <= maxRunes*utf8.UTFMax
+// @ ensures err == nil ==> leadBytes(res.View()) <= maxRunes
+// @ ensures err == nil ==> forall i int :: { res.View()[i] } 0 <= i && i < len(res.View()) ==> res.View()[i] != 0 && res.View()[i] != '\n'
+// @ decreases
+func ReadLine(r io.ByteReader, maxRunes int) (res Secret, err error) {
 	buf := make([]byte, 0, 64)
-	fail := func(err error) (Secret, error) {
-		clear(buf)
-		return Secret{}, err
-	}
 	runes := 0
+	// @ invariant r.Mem()
+	// @ invariant forall i int :: { &buf[i] } 0 <= i && i < len(buf) ==> acc(&buf[i])
+	// @ invariant 0 <= len(buf) && len(buf) <= maxRunes*utf8.UTFMax
+	// @ invariant runes == leadBytes(seq(buf)) && runes <= maxRunes
+	// @ invariant forall i int :: { buf[i] } 0 <= i && i < len(buf) ==> buf[i] != 0 && buf[i] != '\n'
+	// @ decreases maxRunes*utf8.UTFMax - len(buf)
 	for {
 		c, err := r.ReadByte()
 		if err != nil {
-			return fail(LineMissing)
+			return failLine(buf, LineMissing)
 		}
 		if c == '\n' {
 			break
 		}
 		if c == 0 {
-			return fail(LineMalformed)
+			return failLine(buf, LineMalformed)
 		}
 		if len(buf) == maxRunes*utf8.UTFMax {
-			return fail(LineTooLong)
+			return failLine(buf, LineTooLong)
 		}
 		if c&0xC0 != 0x80 {
 			runes++
 			if runes > maxRunes {
-				return fail(LineTooLong)
+				return failLine(buf, LineTooLong)
 			}
 		}
 		if len(buf) == cap(buf) {
 			grown := make([]byte, len(buf), 2*cap(buf))
-			copy(grown, buf)
-			clear(buf)
+			copy(grown, buf /*@, perm(1/2) @*/)
+			zero(buf)
 			buf = grown
 		}
-		buf = append(buf, c)
+		// @ ghost prev := seq(buf)
+		buf = append( /*@ perm(1/2), @*/ buf, c)
+		// @ assert seq(buf)[:len(buf)-1] == prev
 	}
 	if !utf8.Valid(buf) {
-		return fail(LineMalformed)
+		return failLine(buf, LineMalformed)
 	}
 	if len(buf) == 0 {
-		return fail(LineEmpty)
+		return failLine(buf, LineEmpty)
 	}
 	return FromBytes(buf), nil
 }
 
 // RuneCount is the number of UTF-8 characters, the unit Python's len() uses.
-func (s Secret) RuneCount() int { return utf8.RuneCount(s.bytes()) }
+//
+// @ requires acc(s.Mem(), 1/16)
+// @ ensures acc(s.Mem(), 1/16) && res == s.RuneCountSpec() && 0 <= res && res <= len(s.View())
+// @ decreases
+func (s Secret) RuneCount() (res int) {
+	b := s.bytes()
+	// @ unfold acc(s.Mem(), 1/16)
+	res = utf8.RuneCount(b)
+	// @ fold acc(s.Mem(), 1/16)
+	return res
+}
+
+// @ requires acc(s.Mem(), 1/16)
+// @ ensures acc(s.Mem(), 1/16) && res == s.ValidSpec()
+// @ decreases
+func (s Secret) validUTF8() (res bool) {
+	b := s.bytes()
+	// @ unfold acc(s.Mem(), 1/16)
+	res = utf8.Valid(b)
+	// @ fold acc(s.Mem(), 1/16)
+	return res
+}
 
 // HasControl reports C0 control characters or DEL.
-func (s Secret) HasControl() bool {
-	for _, c := range s.bytes() {
+//
+// @ requires acc(s.Mem(), 1/16)
+// @ ensures acc(s.Mem(), 1/16) && res == s.HasControlSpec()
+// @ decreases
+func (s Secret) HasControl() (res bool) {
+	b := s.bytes()
+	// @ unfold acc(s.Mem(), 1/16)
+	// @ invariant s.b != nil ==> acc(s.b, 1/16) && (s.b.destroyed ==> s.b.data == nil)
+	// @ invariant b === (s.b == nil ? []byte(nil) : s.b.data)
+	// @ invariant forall j int :: { &b[j] } 0 <= j && j < len(b) ==> acc(&b[j], 1/16)
+	// @ invariant len(b) > 0 ==> 0 <= i0 && i0 <= len(b)
+	// @ invariant len(b) > 0 ==> forall j int :: { b[j] } 0 <= j && j < i0 ==> b[j] >= 0x20 && b[j] != 0x7f
+	// @ decreases len(b) - i0
+	for _, c := range b /*@ with i0 @*/ {
 		if c < 0x20 || c == 0x7f {
+			// @ fold acc(s.Mem(), 1/16)
+			// @ assert s.View() == seq(b)
 			return true
 		}
 	}
+	// @ fold acc(s.Mem(), 1/16)
+	// @ assert s.View() == seq(b)
 	return false
 }
 
@@ -111,7 +225,15 @@ var (
 )
 
 // NewKeePassPassword applies the shared bounds.
-func NewKeePassPassword(s Secret) (KeePassPassword, error) {
+//
+// @ requires acc(s.Mem(), 1/16)
+// @ ensures acc(s.Mem(), 1/16)
+// @ ensures err == nil ==> res.Inner() == s
+// @ ensures err == nil ==> 0 < len(s.View()) && s.RuneCountSpec() <= MaxLineRunes && s.ValidSpec()
+// @ ensures err == nil ==> forall i int :: { s.View()[i] } 0 <= i && i < len(s.View()) ==> s.View()[i] != '\n' && s.View()[i] != 0
+// @ decreases
+func NewKeePassPassword(s Secret) (res KeePassPassword, err error) {
+	// @ openDupPkgInv
 	switch {
 	case s.Empty():
 		return KeePassPassword{}, ErrPasswordEmpty
@@ -119,15 +241,28 @@ func NewKeePassPassword(s Secret) (KeePassPassword, error) {
 		return KeePassPassword{}, ErrPasswordTooLong
 	case s.indexByte('\n') >= 0 || s.indexByte(0) >= 0:
 		return KeePassPassword{}, LineMalformed
-	case !utf8.Valid(s.bytes()):
+	case !s.validUTF8():
 		return KeePassPassword{}, LineMalformed
 	}
 	return KeePassPassword{s: s}, nil
 }
 
-func (p KeePassPassword) secret() Secret { return p.s }
+/*@
+ghost
+decreases
+pure func (p KeePassPassword) Inner() Secret { return p.s }
+@*/
+
+// @ ensures res == p.Inner()
+// @ decreases
+// @ pure
+func (p KeePassPassword) secret() (res Secret) { return p.s }
 
 // Destroy zeroises the password.
+//
+// @ requires p.Inner().Mem()
+// @ ensures p.Inner().Mem() && p.Inner().View() == seq[byte]{}
+// @ decreases
 func (p KeePassPassword) Destroy() { p.s.Destroy() }
 
 // Strength floor for a KeePass database password that is created by setup.
@@ -148,6 +283,29 @@ const (
 	SameAsAdministrator
 )
 
+/*@
+pred (e StrengthError) ErrorMem() { true }
+
+ghost
+requires acc(e.ErrorMem(), _)
+decreases
+pure func (e StrengthError) IsDuplicableMem() bool { return true }
+
+ghost
+preserves e.ErrorMem()
+ensures e.IsDuplicableMem() == old(e.IsDuplicableMem())
+ensures e.IsDuplicableMem() ==> e.ErrorMem()
+decreases
+func (e StrengthError) Duplicate() {
+	fold e.ErrorMem()
+}
+
+StrengthError implements error
+@*/
+
+// @ preserves e.ErrorMem()
+// @ ensures e.IsDuplicableMem() == old(e.IsDuplicableMem())
+// @ decreases
 func (e StrengthError) Error() string {
 	switch e {
 	case TooShort:
@@ -163,20 +321,49 @@ func (e StrengthError) Error() string {
 // StrongKeePassPassword can only be obtained from NewStrongKeePassPassword.
 type StrongKeePassPassword struct{ p KeePassPassword }
 
+/*@
+ghost
+decreases
+pure func foldEqualSpec(a, b seq[byte]) bool
+@*/
+
 // NewStrongKeePassPassword enforces the setup strength floor. administrator
 // may be nil when no administrator password is being set.
-func NewStrongKeePassPassword(p KeePassPassword, administrator *Secret) (StrongKeePassPassword, error) {
+//
+// @ requires acc(p.Inner().Mem(), 1/16)
+// @ requires administrator != nil ==> acc(administrator, 1/16) && acc((*administrator).Mem(), 1/16)
+// @ ensures acc(p.Inner().Mem(), 1/16)
+// @ ensures administrator != nil ==> acc(administrator, 1/16) && acc((*administrator).Mem(), 1/16)
+// @ ensures err == nil ==> res.Inner() == p.Inner()
+// @ ensures err == nil ==> p.Inner().RuneCountSpec() >= KeePassMinLength
+// @ ensures err == nil && administrator != nil ==> !foldEqualSpec(p.Inner().View(), (*administrator).View())
+// @ decreases
+func NewStrongKeePassPassword(p KeePassPassword, administrator *Secret) (res StrongKeePassPassword, err error) {
 	b := p.s.bytes()
+	// @ unfold acc(p.s.Mem(), 1/16)
 	if utf8.RuneCount(b) < KeePassMinLength {
+		// @ fold acc(p.s.Mem(), 1/16)
 		return StrongKeePassPassword{}, TooShort
 	}
 	distinct := map[rune]struct{}{}
-	for _, r := range string(b) { // #nosec -- ranging converts without retaining a string copy beyond the loop
+	// @ invariant p.s.b != nil ==> acc(p.s.b, 1/32)
+	// @ invariant b === (p.s.b == nil ? []byte(nil) : p.s.b.data)
+	// @ invariant forall j int :: { &b[j] } 0 <= j && j < len(b) ==> acc(&b[j], 1/32)
+	// @ invariant acc(distinct)
+	// @ invariant 0 <= i && i <= len(b)
+	// @ decreases len(b) - i
+	for i := 0; i < len(b); {
+		// @ assert forall k int :: { &b[i:][k] } 0 <= k && k < len(b)-i ==> &b[i:][k] == &b[i+k]
+		r, size := utf8.DecodeRune(b[i:])
 		distinct[r] = struct{}{}
+		i += size
 	}
 	if len(distinct) < KeePassMinDistinct {
+		// @ fold acc(p.s.Mem(), 1/16)
 		return StrongKeePassPassword{}, TooFewDistinct
 	}
+	// @ assert len(distinct) >= KeePassMinDistinct
+	// @ fold acc(p.s.Mem(), 1/16)
 	if administrator != nil && foldEqual(b, administrator.bytes()) {
 		return StrongKeePassPassword{}, SameAsAdministrator
 	}
@@ -184,12 +371,32 @@ func NewStrongKeePassPassword(p KeePassPassword, administrator *Secret) (StrongK
 }
 
 // Password widens to the plain password type.
-func (s StrongKeePassPassword) Password() KeePassPassword { return s.p }
+//
+// @ ensures res == s.p
+// @ decreases
+func (s StrongKeePassPassword) Password() (res KeePassPassword) { return s.p }
 
-func (s StrongKeePassPassword) secret() Secret { return s.p.s }
+/*@
+ghost
+decreases
+pure func (s StrongKeePassPassword) Inner() Secret { return s.p.s }
+@*/
+
+// @ ensures res == s.Inner()
+// @ decreases
+// @ pure
+func (s StrongKeePassPassword) secret() (res Secret) { return s.p.s }
 
 // foldEqual is full Unicode case folding, matching Python's str.casefold.
-func foldEqual(a, b []byte) bool {
+//
+// @ trusted
+// @ requires forall i int :: { &a[i] } 0 <= i && i < len(a) ==> acc(&a[i], 1/64)
+// @ requires forall i int :: { &b[i] } 0 <= i && i < len(b) ==> acc(&b[i], 1/64)
+// @ ensures forall i int :: { &a[i] } 0 <= i && i < len(a) ==> acc(&a[i], 1/64)
+// @ ensures forall i int :: { &b[i] } 0 <= i && i < len(b) ==> acc(&b[i], 1/64)
+// @ ensures res == foldEqualSpec(seq(a), seq(b))
+// @ decreases _
+func foldEqual(a, b []byte) (res bool) {
 	fa := cases.Fold().Bytes(a)
 	fb := cases.Fold().Bytes(b)
 	defer clear(fa)

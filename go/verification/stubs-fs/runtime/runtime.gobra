@@ -1,0 +1,9 @@
+// +gobra
+
+// Trusted declarations for the subset of runtime used by go/.
+// Contracts follow docs/development/gobra-requirements.md section 4.
+
+package runtime
+
+decreases _
+func LockOSThread()

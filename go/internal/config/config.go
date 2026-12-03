@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	// @ "strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/keepass"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
@@ -93,59 +94,89 @@ func Load(path string) (*Settings, error) {
 	return Parse(data)
 }
 
+// abs converts one path field and records its error; it is the former
+// closure of Parse.
+//
+// @ requires acc(errs)
+// @ requires forall i int :: { &(*errs)[i] } 0 <= i && i < len(*errs) ==> acc(&(*errs)[i])
+// @ ensures acc(errs)
+// @ ensures forall i int :: { &(*errs)[i] } 0 <= i && i < len(*errs) ==> acc(&(*errs)[i])
+// @ ensures len(*errs) >= old(len(*errs))
+// @ ensures len(*errs) == old(len(*errs)) ==> !res.IsZero() && res.IsRooted()
+// @ decreases
+func abs(errs *[]error, label, v string) (res syspath.Abs) {
+	a, err := syspath.NewAbs(v)
+	if err != nil {
+		*errs = append( /*@ perm(1/2), @*/ *errs, fmt.Errorf("%s: %w", label, err))
+	}
+	return a
+}
+
 // Parse validates a settings document.
-func Parse(data []byte) (*Settings, error) {
+//
+// @ ensures err == nil ==> res != nil && acc(res)
+// @ ensures err == nil ==> !res.Database.IsZero() && res.Database.IsRooted()
+// @ ensures err == nil ==> !res.SecretRoot.IsZero() && res.SecretRoot.IsRooted()
+// @ ensures err == nil ==> !res.RuntimeRoot.IsZero() && res.RuntimeRoot.IsRooted()
+// @ ensures err == nil ==> !res.LockFile.IsZero() && res.LockFile.IsRooted()
+// @ ensures err == nil ==> !res.SetupState.IsZero() && res.SetupState.IsRooted()
+// @ ensures err == nil ==> !res.V2SystemdState.IsZero() && res.V2SystemdState.IsRooted()
+// @ ensures err == nil ==> !res.BootstrapAuthentikDir.IsZero() && res.BootstrapAuthentikDir.IsRooted()
+// @ ensures err == nil ==> !res.AuthentikRuntimeEnvironmentFile.IsZero() && res.AuthentikRuntimeEnvironmentFile.IsRooted()
+// @ ensures err == nil ==> !res.AuthentikUnlockedEnvironmentFile.IsZero() && res.AuthentikUnlockedEnvironmentFile.IsRooted()
+// @ ensures err == nil ==> !res.AuthentikRuntimeOutpostTokenFile.IsZero() && res.AuthentikRuntimeOutpostTokenFile.IsRooted()
+// @ ensures err == nil ==> !res.AuthentikAPITokenFile.IsZero() && res.AuthentikAPITokenFile.IsRooted()
+// @ ensures err == nil ==> !res.AuthentikRuntimeAPITokenFile.IsZero() && res.AuthentikRuntimeAPITokenFile.IsRooted()
+// @ ensures err == nil ==> !res.OperationRunner.IsZero() && res.OperationRunner.IsRooted()
+// @ ensures err == nil && res.KeyFile != nil ==> acc(res.KeyFile) && !res.KeyFile.IsZero() && res.KeyFile.IsRooted()
+// @ ensures err == nil ==> strings.HasSuffix(res.ProtectedTarget.String(), ".target") && !strings.HasPrefix(res.ProtectedTarget.String(), "-")
+// @ ensures err == nil ==> res.AuthentikReadyURL != nil && acc(res.AuthentikReadyURL, _)
+// @ ensures err == nil ==> res.AuthentikReadyURL.Scheme == "http" && res.AuthentikReadyURL.Host != "" && res.AuthentikReadyURL.User == nil
+// @ decreases
+func Parse(data []byte) (res *Settings, err error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
-	var r raw
+	var r /*@@@*/ raw
 	if err := dec.Decode(&r); err != nil {
 		return nil, fmt.Errorf("nas-secrets configuration: %w", err)
 	}
 	if r.SchemaVersion != 1 {
 		return nil, fmt.Errorf("nas-secrets configuration: unsupported schemaVersion %d", r.SchemaVersion)
 	}
-	var errs []error
-	abs := func(label, v string) syspath.Abs {
-		a, err := syspath.NewAbs(v)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", label, err))
-		}
-		return a
-	}
+	var errs /*@@@*/ []error
 	s := &Settings{
-		Database:                         abs("database", r.Database),
-		SecretRoot:                       abs("secretRoot", r.SecretRoot),
-		RuntimeRoot:                      abs("runtimeRoot", r.RuntimeRoot),
-		LockFile:                         abs("lockFile", r.LockFile),
-		SetupState:                       abs("setupState", r.SetupState),
-		V2SystemdState:                   abs("v2SystemdState", r.V2SystemdState),
-		BootstrapAuthentikDir:            abs("bootstrapAuthentikDir", r.BootstrapAuthentikDir),
-		AuthentikRuntimeEnvironmentFile:  abs("authentikRuntimeEnvironmentFile", r.AuthentikRuntimeEnvironmentFile),
-		AuthentikUnlockedEnvironmentFile: abs("authentikUnlockedEnvironmentFile", r.AuthentikUnlockedEnvironmentFile),
-		AuthentikRuntimeOutpostTokenFile: abs("authentikRuntimeOutpostTokenFile", r.AuthentikRuntimeOutpostTokenFile),
-		AuthentikAPITokenFile:            abs("authentikApiTokenFile", r.AuthentikAPITokenFile),
-		AuthentikRuntimeAPITokenFile:     abs("authentikRuntimeApiTokenFile", r.AuthentikRuntimeAPITokenFile),
-		OperationRunner:                  abs("operationRunner", r.OperationRunner),
+		Database:                         abs(&errs, "database", r.Database),
+		SecretRoot:                       abs(&errs, "secretRoot", r.SecretRoot),
+		RuntimeRoot:                      abs(&errs, "runtimeRoot", r.RuntimeRoot),
+		LockFile:                         abs(&errs, "lockFile", r.LockFile),
+		SetupState:                       abs(&errs, "setupState", r.SetupState),
+		V2SystemdState:                   abs(&errs, "v2SystemdState", r.V2SystemdState),
+		BootstrapAuthentikDir:            abs(&errs, "bootstrapAuthentikDir", r.BootstrapAuthentikDir),
+		AuthentikRuntimeEnvironmentFile:  abs(&errs, "authentikRuntimeEnvironmentFile", r.AuthentikRuntimeEnvironmentFile),
+		AuthentikUnlockedEnvironmentFile: abs(&errs, "authentikUnlockedEnvironmentFile", r.AuthentikUnlockedEnvironmentFile),
+		AuthentikRuntimeOutpostTokenFile: abs(&errs, "authentikRuntimeOutpostTokenFile", r.AuthentikRuntimeOutpostTokenFile),
+		AuthentikAPITokenFile:            abs(&errs, "authentikApiTokenFile", r.AuthentikAPITokenFile),
+		AuthentikRuntimeAPITokenFile:     abs(&errs, "authentikRuntimeApiTokenFile", r.AuthentikRuntimeAPITokenFile),
+		OperationRunner:                  abs(&errs, "operationRunner", r.OperationRunner),
 		Features:                         Features(r.Features),
 	}
 	if r.KeyFile != "" {
-		k := abs("keyFile", r.KeyFile)
+		k /*@@@*/ := abs(&errs, "keyFile", r.KeyFile)
 		s.KeyFile = &k
 	}
-	var err error
 	if s.Group, err = keepass.NewGroup(r.Group); err != nil {
-		errs = append(errs, err)
+		errs = append( /*@ perm(1/2), @*/ errs, err)
 	}
 	if s.ProtectedTarget, err = syspath.NewTarget(r.ProtectedTarget); err != nil {
-		errs = append(errs, err)
+		errs = append( /*@ perm(1/2), @*/ errs, err)
 	}
 	u, err := url.Parse(r.AuthentikReadyURL)
 	if err != nil || u.Scheme != "http" || u.Host == "" || u.User != nil {
-		errs = append(errs, fmt.Errorf("authentikReadyUrl must be a plain http URL"))
+		errs = append( /*@ perm(1/2), @*/ errs, fmt.Errorf("authentikReadyUrl must be a plain http URL"))
 	}
 	s.AuthentikReadyURL = u
 	if !emailPattern.MatchString(r.BootstrapEmail) {
-		errs = append(errs, fmt.Errorf("bootstrapEmail is not a plain address"))
+		errs = append( /*@ perm(1/2), @*/ errs, fmt.Errorf("bootstrapEmail is not a plain address"))
 	}
 	s.BootstrapEmail = Email{s: r.BootstrapEmail}
 	if len(errs) > 0 {

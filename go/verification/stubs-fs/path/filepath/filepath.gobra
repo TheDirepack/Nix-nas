@@ -1,0 +1,28 @@
+// +gobra
+
+// Trusted declarations for the subset of path/filepath used by go/.
+// Contracts follow docs/development/gobra-requirements.md section 4.
+
+package filepath
+
+decreases _
+func Base(path string) (r0 string)
+
+decreases _
+func Clean(path string) (r0 string)
+
+decreases _
+func Dir(path string) (r0 string)
+
+decreases _
+func EvalSymlinks(path string) (r0 string, r1 error)
+
+decreases _
+func IsAbs(path string) (r0 bool)
+
+ensures r0 ==> len(path) > 0 && path[0] != '/'
+decreases _
+func IsLocal(path string) (r0 bool)
+
+decreases _
+func Join(elem_ ...string) (r0 string)

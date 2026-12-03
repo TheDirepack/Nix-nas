@@ -2,6 +2,15 @@
   "default_job_cfg": {
     "module": "github.com/TheDirepack/Nix-nas/go",
     "project_root": ".",
-    "includes": ["."]
+    "includes": [
+      "verification/stubs",
+      "verification/stubs-secret",
+      "verification/stubs-fs",
+      "verification/stubs-unlock",
+      "verification/stubs-activation",
+      "verification/stubs-exec",
+      "."
+    ],
+    "check_consistency": false
   }
 }
