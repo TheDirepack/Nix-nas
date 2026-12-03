@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "services"))
 
 import nas_doctor  # noqa: E402
 from nas_state import Authority  # noqa: E402
+from tests.go_binaries import binary, v2_snapshot  # noqa: E402
 
 
 class DoctorTests(unittest.TestCase):
@@ -22,17 +23,31 @@ class DoctorTests(unittest.TestCase):
         path.chmod(0o600)
 
     def test_managed_services_check_reports_reconciled_authority(self) -> None:
-        expected = {"schemaVersion": 3, "generation": 4, "services": {"core": {}}}
         with tempfile.TemporaryDirectory() as temporary:
-            effective = pathlib.Path(temporary) / "effective.json"
-            self.write_json(effective, expected)
+            root = pathlib.Path(temporary)
+            desired = root / "services.yaml"
+            effective = root / "effective.json"
+            desired.write_bytes(b"schemaVersion: 3\nservices: {}\n")
+            self.write_json(effective, v2_snapshot(desired.read_bytes())["effective"])
             with (
+                mock.patch.dict(os.environ, NAS_V2_GO_BIN=str(binary("nas-v2"))),
+                mock.patch.object(nas_doctor, "MANAGED_SERVICES_SPEC", desired),
+                mock.patch.object(
+                    nas_doctor, "MANAGED_SERVICES_SCHEMA", ROOT / "schemas/managed-services-v3.schema.json"
+                ),
                 mock.patch.object(nas_doctor, "MANAGED_SERVICES_EFFECTIVE", effective),
-                mock.patch.object(nas_doctor, "_compile_managed_services", return_value=expected),
+                mock.patch.object(
+                    nas_doctor, "_managed_services_platform_path", return_value=root / "missing-platform"
+                ),
             ):
                 check = nas_doctor._managed_services_check()
+                desired.write_bytes(b"schemaVersion: 999\nservices: {}\n")
+                invalid = nas_doctor._managed_services_check()
         self.assertEqual("ok", check.status)
-        self.assertIn("1 services", check.summary)
+        self.assertIn("0 services", check.summary)
+        self.assertEqual("critical", invalid.status)
+        self.assertIn("desired state is invalid", invalid.summary)
+        self.assertIn("schemaVersion", invalid.detail or "")
 
     def test_managed_services_check_detects_effective_drift(self) -> None:
         expected = {"schemaVersion": 3, "generation": 4, "services": {"core": {"enabled": True}}}
