@@ -16,10 +16,15 @@ Source checks reject malformed input, unsafe code patterns, and missing test con
 
 The local matrix `fast` command runs source and security checks only. The
 generated smart-fuzz tier is explicit (`test-matrix.py fuzz`) and should be run
-locally during pre-merge qualification. CI qualifies the full-stack QEMU
-matrix and the official-ISO installer tier on every pull-request commit;
-schedule, main pushes, and explicit `full` dispatches additionally run the installed adversarial
-qualification. A `full` dispatch requires every qualification tier, including installed-command and active ZAP checks. `all` additionally runs
+locally during pre-merge qualification. Draft pull requests run basic source,
+coverage, security, configuration, hermeticity and deterministic browser checks.
+Mark a PR ready for review to trigger both full-stack QEMU integration legs
+and both official-ISO installer legs; subsequent commits to ready PRs repeat
+merge qualification. Do not merge based on a basic-tier success alone.
+An explicit `installer` dispatch runs the VM matrices; schedule, main pushes,
+and explicit `full` dispatches additionally run installed adversarial
+qualification. A `full` dispatch requires every qualification tier, including
+installed-command and active ZAP checks. `all` additionally runs
 the smart-fuzz, Nix configuration/negative-fixture matrix, built-browser,
 native NixOS VM, and official-ISO installer tiers. Each stage has an outer
 deadline; missing heavyweight tools or reviewed frontend artifacts are reported
