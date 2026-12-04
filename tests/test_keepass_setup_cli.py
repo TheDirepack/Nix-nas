@@ -119,6 +119,36 @@ class KeePassSetupCommandTests(unittest.TestCase):
                     self.assertEqual(rejected.returncode, 1, rejected.stderr)
                     self.assertEqual(db.read_text(encoding="utf-8"), "existing")
                     self.assertFalse(any("db-create" in line for line in operations(root)))
+            verified = self.invoke(*options, "--managed-dataset", "encrypted", payload=self.password + "\n", env=env)
+            self.assertEqual(verified.returncode, 0, verified.stderr)
+            self.assertEqual(json.loads(verified.stdout)["result"], "existing")
+            self.assertEqual(db.read_text(encoding="utf-8"), "existing")
+            self.assertFalse(any("db-create" in line for line in operations(root)))
+
+    def test_database_preserves_old_file_if_creation_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = pathlib.Path(raw)
+            env = {**install_fakes(root), "FAKE_DB_CREATE_FAIL": "1"}
+            db = root / "NAS.kdbx"
+            db.write_text("recoverable contents", encoding="utf-8")
+            result = self.invoke(
+                "database",
+                "--mode",
+                "create",
+                "--database",
+                str(db),
+                "--owner",
+                getpass.getuser(),
+                "--managed-dataset",
+                "unencrypted",
+                payload=self.password + "\n",
+                env=env,
+            )
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("KeePassXC could not create", result.stderr)
+            self.assertFalse(db.exists())
+            (preserved,) = root.glob("NAS.kdbx.replaced-*")
+            self.assertEqual(preserved.read_text(encoding="utf-8"), "recoverable contents")
 
     def test_database_preserves_old_file_before_key_file_creation(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
