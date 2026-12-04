@@ -755,18 +755,31 @@ jobs:
       - name: Run ${{ matrix.vm }} NixOS VM integration
         run: nix build ".#checks.x86_64-linux.${{ matrix.check }}" --show-trace -L
 
-  # Stage 5: official-media installation reuses the prepared products.
+  # Official-media qualification needs the prepared products, not the results
+  # of the other VM or browser jobs. Both installer legs remain mandatory.
   installer:
-    name: Official-ISO install, reboot, and final-VM checks
+    name: ${{ matrix.name }}
     if: >-
       !cancelled() && needs.prepare.result == 'success' &&
-      needs.browser.result == 'success' && needs.integration.result == 'success' &&
       ((github.event_name == 'workflow_dispatch' &&
         (github.event.inputs.test-tier == 'full' || github.event.inputs.test-tier == 'installer')) ||
        github.event_name != 'workflow_dispatch')
-    needs: [prepare, browser, integration]
+    needs: [prepare]
     runs-on: ubuntu-24.04
     timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - name: Official-ISO install, reboot, and final-VM checks
+            mode: initial-install
+            package_upgrade: "0"
+            artifact: final-vm-browser-evidence
+          - name: Official-ISO package upgrade and final-VM checks
+            mode: package-upgrade
+            package_upgrade: "1"
+            artifact: final-vm-upgrade-evidence
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -822,27 +835,19 @@ jobs:
         run: npm --prefix cockpit exec -- playwright install chromium firefox webkit
       - name: Install final-VM Playwright system dependencies
         run: npm --prefix cockpit exec -- playwright install-deps chromium firefox webkit
-      - name: Install from official NixOS media and reboot-test
-        id: fresh-install
+      - name: Install from official NixOS media and qualify the selected lifecycle
+        id: lifecycle
+        env:
+          NAS_QEMU_PACKAGE_UPGRADE: ${{ matrix.package_upgrade }}
         run: nix develop .#qemu-test -c ./scripts/qemu-test.sh installer
       - name: Final VM browser, layout, accessibility, and security checks
+        if: ${{ !cancelled() && steps.lifecycle.outcome == 'success' }}
         env:
-          NAS_FINAL_VM_EVIDENCE_DIR: ${{ runner.temp }}/final-vm-evidence/initial-install
+          NAS_FINAL_VM_EVIDENCE_DIR: ${{ runner.temp }}/final-vm-evidence/${{ matrix.mode }}
         # All browser engines must resolve Authentik's canonical callback host.
         run: |
           echo '127.0.0.1 nas-test.local' | sudo tee -a /etc/hosts
           nix shell nixpkgs#qemu nixpkgs#openssh nixpkgs#curl nixpkgs#nodejs nixpkgs#python3 -c bash ./scripts/qemu-final-browser.sh
-      - name: Qualify older-to-newer NixOS package upgrade on a fresh installation
-        id: package-upgrade
-        if: ${{ !cancelled() && steps.fresh-install.outcome == 'success' }}
-        env:
-          NAS_QEMU_PACKAGE_UPGRADE: "1"
-        run: nix develop .#qemu-test -c ./scripts/qemu-test.sh installer
-      - name: Check the upgraded VM browser and security surfaces
-        if: ${{ !cancelled() && steps.package-upgrade.outcome == 'success' }}
-        env:
-          NAS_FINAL_VM_EVIDENCE_DIR: ${{ runner.temp }}/final-vm-evidence/package-upgrade
-        run: nix shell nixpkgs#qemu nixpkgs#openssh nixpkgs#curl nixpkgs#nodejs nixpkgs#python3 -c bash ./scripts/qemu-final-browser.sh
       - name: Collect final-VM console evidence
         if: always()
         run: |
@@ -854,7 +859,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: final-vm-browser-evidence
+          name: ${{ matrix.artifact }}
           if-no-files-found: ignore
           retention-days: 7
           path: ${{ runner.temp }}/final-vm-evidence
@@ -892,15 +897,16 @@ jobs:
           retention-days: 7
           path: fuzz-evidence/source-fuzz.log
 
-  # Stage 6b: provision once, then run both installed adversarial workloads.
+  # Provision an independent appliance and run both installed adversarial
+  # workloads alongside the other qualification jobs. The summary joins all.
   installed-security:
     name: Installed appliance adversarial qualification
     if: >-
-      !cancelled() && needs.installer.result == 'success' &&
+      !cancelled() && needs.prepare.result == 'success' &&
       (github.event_name == 'schedule' ||
        (github.event_name == 'workflow_dispatch' && github.event.inputs.test-tier == 'full') ||
        (github.event_name == 'push' && github.ref == 'refs/heads/main'))
-    needs: [installer, prepare]
+    needs: [prepare]
     runs-on: ubuntu-24.04
     timeout-minutes: 355
     env:
