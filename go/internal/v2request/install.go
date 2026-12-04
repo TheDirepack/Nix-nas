@@ -16,6 +16,7 @@ const (
 // @ ensures unpublished && !remove ==> operation == LinkNewProjection
 // @ ensures !unpublished && remove ==> operation == RemoveProjection
 // @ ensures !unpublished && !remove ==> operation == RenameProjection
+// @ decreases
 func SelectInstallOperation(unpublished, remove bool) (operation InstallOperation) {
 	if unpublished {
 		if remove {

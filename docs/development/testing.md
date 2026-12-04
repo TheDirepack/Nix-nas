@@ -75,16 +75,17 @@ Use Go 1.27 to run `./scripts/go-check.sh` for formatting, vet, Staticcheck, gos
 
 `./scripts/gobra-check.sh internal/v2request` runs the V2 guard proofs checked by the static-code CI job. The runner mounts source read-only and runs the pinned [Gobra](https://github.com/viperproject/gobra) image with container networking disabled. Set `NAS_GOBRA_RUNTIME` to choose Podman or Docker.
 
-`./scripts/gobra-check.sh --check-negative` also runs the CI mutation checks in a temporary copy. It requires a postcondition failure for an overlong session name, a rollback without successful persistence, and publication with a stale authority digest.
+`./scripts/gobra-check.sh --check-negative` runs the complete V2 request package with consistency and termination checks. It then requires a targeted proof failure for each deliberate violation in a temporary copy. Each production file with a postcondition must have a negative control. The pinned verifier's experimental overflow mode still rejects valid string indexing in this package. Loop bounds and counter bounds remain explicit in its proofs.
 
 Keep the proof contracts in the production package and qualify the surrounding filesystem and subprocess operations with tests. The [V2 port notes](managed-services-v2-go-port.md#verification) describe the proof scope and negative mutations.
+
+CI uses Gobra in place of a statement coverage floor for `internal/v2request`. Go tests still exercise valid managed names because the ownership contracts only constrain accepted values. Parser, publication, rollback, and other caller tests cover how the predicates are used.
 
 Run native Go fuzz searches from `go/`, one target at a time. For example:
 
 ```bash
 go test ./internal/secret -run '^$' -fuzz '^FuzzReadLine$' -fuzztime 30s
 go test ./internal/unlockapi -run '^$' -fuzz '^FuzzParseUnlockBody$' -fuzztime 30s
-go test ./internal/v2request -run '^$' -fuzz '^FuzzRequestValidators$' -fuzztime 30s
 go test ./internal/v2spec -run '^$' -fuzz '^FuzzDesiredDocument$' -fuzztime 30s
 ```
 

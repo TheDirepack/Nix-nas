@@ -11,6 +11,7 @@ const (
 // @ ensures claimed == (!recordExists || (state == RollbackArmed && commandMatches))
 // @ ensures claimed ==> next == RollbackClaimed
 // @ ensures !claimed ==> next == state
+// @ decreases
 func ClaimRollback(recordExists bool, state string, commandMatches bool) (next string, claimed bool) {
 	if recordExists && (state != RollbackArmed || !commandMatches) {
 		return state, false
@@ -21,6 +22,7 @@ func ClaimRollback(recordExists bool, state string, commandMatches bool) (next s
 // RollbackExecutionAllowed requires the claim and successful durable storage.
 //
 // @ ensures allowed == (claimed && persisted)
+// @ decreases
 func RollbackExecutionAllowed(claimed, persisted bool) (allowed bool) {
 	return claimed && persisted
 }

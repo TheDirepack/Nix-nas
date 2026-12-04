@@ -21,6 +21,7 @@ const (
 // @ ensures (decision == NodesExceeded) == (depth <= MaxYAMLDepth && remaining == 0)
 // @ ensures (decision == NodeAccepted) == (depth <= MaxYAMLDepth && remaining > 0)
 // @ ensures decision == NodeAccepted ==> next == remaining-1
+// @ ensures decision != NodeAccepted ==> next == remaining
 // @ ensures 0 <= next && next <= remaining
 // @ decreases
 func ReserveNode(remaining, depth int) (next int, decision NodeDecision) {

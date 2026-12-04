@@ -80,6 +80,7 @@ for package in "${packages[@]}"; do
 done
 
 if ((check_negative && !failed)); then
+  declare -A checked_sources=()
   check_mutation() {
     local source="$1" edit="$2" assertion="$3" log="$fixture_root/$1.log"
     local original="$fixture_root/baseline/$source.go" candidate="$source_root/internal/v2request/$source.go"
@@ -101,11 +102,29 @@ if ((check_negative && !failed)); then
       printf 'gobra-check: expected only the targeted postcondition error in %s.go\n' "$source" >&2
       failed=1
     fi
+    checked_sources["$source"]=1
     cp "$original" "$candidate"
   }
 
   check_mutation session 's/len(value) > 48/len(value) > 49/' 'valid ==> 1 <= len(value) && len(value) <= 48'
   check_mutation rollback 's/return claimed && persisted/return claimed/' 'allowed == (claimed && persisted)'
+  check_mutation rollback 's/(state != RollbackArmed || !commandMatches)/state != RollbackArmed/' 'claimed == (!recordExists || (state == RollbackArmed && commandMatches))'
   check_mutation publication 's/return compiled != "" && compiled == observed/return compiled != ""/' 'matches == (compiled != "" && compiled == observed)'
+  check_mutation limits 's/return remaining - 1, NodeAccepted/return remaining, NodeAccepted/' 'decision == NodeAccepted ==> next == remaining-1'
+  check_mutation cockpit 's/^\([[:space:]]*r.AuthMode == "identity"\) && r.Capability == "admin"$/\1/' 'permitted == (r.Service == "cockpit"'
+  check_mutation firewall "s/|| name\[2\] != '2'//" "owned ==> len(name) == 16"
+  check_mutation blueprint "s/|| slug\[2\] != '-'//" "owned ==> 4 <= len(slug)"
+  check_mutation directive 's/return true/return false/' 'value[i] != 13) ==> safe'
+  check_mutation systemd "s/ || value\[0\] == '-'//" "allowed ==> len(value) >= 1 && value[0] != '-'"
+  check_mutation install 's/return LinkNewProjection/return RenameProjection/' 'unpublished && !remove ==> operation == LinkNewProjection'
+  for file in "$fixture_root/baseline/"*.go; do
+    if grep -q '^// @ ensures' "$file"; then
+      source=${file##*/}
+      if [[ ! -v "checked_sources[${source%.go}]" ]]; then
+        printf 'gobra-check: no negative control for %s\n' "$source" >&2
+        failed=1
+      fi
+    fi
+  done
 fi
 exit "$failed"

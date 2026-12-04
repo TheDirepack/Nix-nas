@@ -92,9 +92,9 @@ FLOORS = {
     "internal/txn": 80.0,
     "internal/unlockapi": 88.0,
     "internal/v2apply": 73.0,
-    "internal/v2request": 100.0,
     "internal/v2spec": 75.0,
 }
+GOBRA_PACKAGES = {"internal/v2request"}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -155,7 +155,10 @@ def main(argv: list[str] | None = None) -> int:
         status = "ok" if value is not None and value >= floor else "FAIL"
         failed |= status == "FAIL"
         print(f"{status:4} {package:28} {value if value is not None else 0:5.1f}% (floor {floor:.0f}%)")
-    unknown = sorted(set(measured) - set(FLOORS))
+    for package in sorted(GOBRA_PACKAGES):
+        if package in measured:
+            print(f"info {package:28} {measured[package]:5.1f}% (Gobra checked in static-code)")
+    unknown = sorted(set(measured) - set(FLOORS) - GOBRA_PACKAGES)
     if unknown:
         print(f"FAIL packages without a coverage floor: {', '.join(unknown)}")
         failed = True
