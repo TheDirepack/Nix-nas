@@ -569,6 +569,9 @@ jobs:
     needs: [qualification]
     runs-on: ubuntu-24.04
     timeout-minutes: 300
+    outputs:
+      installer-iso-url: ${{ steps.installer-media.outputs.url }}
+      installer-iso-sha256: ${{ steps.installer-media.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Restore reviewed Cockpit bundle
@@ -656,6 +659,25 @@ jobs:
         with:
           path: nas-source-release
           key: ${{ env.CI_CACHE_SCHEMA }}-source-archive-${{ github.sha }}${{ steps.vm-bundle-namespace.outputs.suffix }}
+
+      - name: Resolve immutable official installer media
+        if: github.event_name != 'workflow_dispatch' || github.event.inputs.test-tier != 'fast'
+        id: installer-media
+        run: |
+          set -euo pipefail
+          checksum_file="$(mktemp)"
+          trap 'rm -f -- "$checksum_file"' EXIT
+          checksum_url="$(curl --fail --silent --show-error --location \
+            --proto '=https' --proto-redir '=https' --retry 3 --retry-all-errors \
+            --max-time 60 --output "$checksum_file" --write-out '%{url_effective}' \
+            https://channels.nixos.org/nixos-26.05/latest-nixos-minimal-x86_64-linux.iso.sha256)"
+          sha256="$(awk 'NR == 1 {print $1}' "$checksum_file")"
+          [[ "$sha256" =~ ^[0-9a-fA-F]{64}$ ]] || { echo "Invalid official installer checksum" >&2; exit 1; }
+          [[ "$checksum_url" =~ ^https://releases\.nixos\.org/[^[:space:]]+\.iso\.sha256$ ]] || {
+            echo "Installer checksum did not resolve to an immutable NixOS release URL" >&2
+            exit 1
+          }
+          printf 'url=%s\nsha256=%s\n' "${checksum_url%.sha256}" "${sha256,,}" >> "$GITHUB_OUTPUT"
 
   # Stage 4a: Playwright owns internal parallelism, so use one browser runner.
   browser:
@@ -767,6 +789,9 @@ jobs:
     needs: [prepare]
     runs-on: ubuntu-24.04
     timeout-minutes: 355
+    env:
+      NAS_NIXOS_ISO_URL: ${{ needs.prepare.outputs.installer-iso-url }}
+      NAS_NIXOS_ISO_SHA256: ${{ needs.prepare.outputs.installer-iso-sha256 }}
     strategy:
       fail-fast: false
       max-parallel: 2
@@ -796,19 +821,11 @@ jobs:
         with:
           name: vm-bundle-handoff
           path: ${{ runner.temp }}/vm-bundles
-      - name: Compute weekly installer epoch
-        id: installer-epoch
-        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
       - name: Restore immutable installer media
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ~/.cache/nixos-nas-qemu/*.iso
-            ~/.cache/nixos-nas-qemu/*.sha256.remote
-            ~/.cache/nixos-nas-qemu/iso-boot
-          key: ${{ env.CI_CACHE_SCHEMA }}-nixos-26.05-media-${{ runner.os }}-${{ steps.installer-epoch.outputs.week }}-${{ hashFiles('scripts/qemu-test.sh') }}
-          restore-keys: |
-            ${{ env.CI_CACHE_SCHEMA }}-nixos-26.05-media-${{ runner.os }}-
+          path: ~/.cache/nixos-nas-qemu/*.iso
+          key: ${{ env.CI_CACHE_SCHEMA }}-nixos-26.05-media-${{ runner.os }}-${{ needs.prepare.outputs.installer-iso-sha256 }}
       - name: Set up Nix with KVM
         uses: ./.github/actions/setup-nix-ci
         with:
@@ -910,6 +927,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 355
     env:
+      NAS_NIXOS_ISO_URL: ${{ needs.prepare.outputs.installer-iso-url }}
+      NAS_NIXOS_ISO_SHA256: ${{ needs.prepare.outputs.installer-iso-sha256 }}
       NAS_ZAP_IMAGE: ${{ vars.NAS_ZAP_IMAGE || 'ghcr.io/zaproxy/zaproxy@sha256:781a2bdaea47324e7bab583e2263f21d257b0aee61ed51521a5be45f5f5081ef' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -922,19 +941,11 @@ jobs:
         with:
           name: vm-bundle-handoff
           path: ${{ runner.temp }}/vm-bundles
-      - name: Compute weekly installer epoch
-        id: security-installer-epoch
-        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
       - name: Restore immutable installer media
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ~/.cache/nixos-nas-qemu/*.iso
-            ~/.cache/nixos-nas-qemu/*.sha256.remote
-            ~/.cache/nixos-nas-qemu/iso-boot
-          key: ${{ env.CI_CACHE_SCHEMA }}-nixos-26.05-media-${{ runner.os }}-${{ steps.security-installer-epoch.outputs.week }}-${{ hashFiles('scripts/qemu-test.sh') }}
-          restore-keys: |
-            ${{ env.CI_CACHE_SCHEMA }}-nixos-26.05-media-${{ runner.os }}-
+          path: ~/.cache/nixos-nas-qemu/*.iso
+          key: ${{ env.CI_CACHE_SCHEMA }}-nixos-26.05-media-${{ runner.os }}-${{ needs.prepare.outputs.installer-iso-sha256 }}
       - name: Set up Nix with KVM
         uses: ./.github/actions/setup-nix-ci
         with:
