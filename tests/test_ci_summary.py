@@ -107,12 +107,17 @@ class CiSummaryTests(unittest.TestCase):
         )
         self.assertEqual(
             expected,
-            set(ci_summary.BASE_JOBS) | {"integration", "installer", "source-fuzz", "installed-security"},
+            set(ci_summary.BASE_JOBS) | {"integration", "installer", "source-fuzz", "scanner-controls", "installed-security"},
         )
-        needs = self.results(expected)
-        needs["installed-security"]["result"] = "skipped"
-        _, bad = ci_summary.summarize(needs, "workflow_dispatch", "refs/heads/topic", "", "full")
-        self.assertIn("installed-security=skipped (required)", bad)
+        for name in ci_summary.INSTALLED_SECURITY_JOBS:
+            with self.subTest(job=name):
+                needs = self.results(expected)
+                needs[name]["result"] = "skipped"
+                _, bad = ci_summary.summarize(needs, "workflow_dispatch", "refs/heads/topic", "", "full")
+                self.assertIn(f"{name}=skipped (required)", bad)
+                del needs[name]
+                _, bad = ci_summary.summarize(needs, "workflow_dispatch", "refs/heads/topic", "", "full")
+                self.assertIn(f"{name}=missing (required)", bad)
         installer_dispatch = ci_summary.expected_jobs(
             "workflow_dispatch",
             "refs/heads/main",
@@ -133,6 +138,7 @@ class CiSummaryTests(unittest.TestCase):
             | {
                 "integration",
                 "installer",
+                "scanner-controls",
                 "installed-security",
             },
         )
