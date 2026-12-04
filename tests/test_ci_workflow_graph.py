@@ -394,14 +394,14 @@ class CiWorkflowGraphTests(unittest.TestCase):
                 artifact = next(
                     step
                     for step in job["steps"]
-                    if step.get("with", {}).get("name") in ("final-vm-browser-evidence", "installed-security-evidence")
+                    if step.get("with", {}).get("name") in ("${{ matrix.artifact }}", "installed-security-evidence")
                 )
                 self.assertEqual(artifact["if"], "always()")
                 paths = artifact["with"]["path"].splitlines()
                 if name == "installer":
                     self.assertTrue(all("runner.temp" in path for path in paths))
                 workloads = [step for step in job["steps"] if "qemu-final-browser.sh" in step.get("run", "")]
-                self.assertEqual(len(workloads), 2)
+                self.assertEqual(len(workloads), 1 if name == "installer" else 2)
                 roots = [step.get("env", {}).get("NAS_FINAL_VM_EVIDENCE_DIR", "") for step in workloads]
                 self.assertEqual(len(set(roots)), len(roots))
                 for root in roots:
@@ -420,20 +420,29 @@ class CiWorkflowGraphTests(unittest.TestCase):
         self.assertEqual(self.needs(integration), {"prepare"})
         self.assertIn("!cancelled()", str(integration.get("if", "")))
 
-    def test_installer_rehearses_package_upgrade_after_fresh_browser_failure(self) -> None:
-        steps = self.jobs["installer"]["steps"]
-        install = next(step for step in steps if step.get("id") == "fresh-install")
-        upgrade = next(step for step in steps if step.get("id") == "package-upgrade")
-        browser = next(
-            step for step in steps if step.get("name") == "Check the upgraded VM browser and security surfaces"
+    def test_installer_qualifies_fresh_and_upgrade_lifecycles_independently(self) -> None:
+        installer = self.jobs["installer"]
+        strategy = installer["strategy"]
+        self.assertEqual(strategy["fail-fast"], "false")
+        self.assertEqual(strategy["max-parallel"], "2")
+        legs = strategy["matrix"]["include"]
+        self.assertEqual(
+            {leg["mode"]: leg["package_upgrade"] for leg in legs},
+            {"initial-install": "0", "package-upgrade": "1"},
         )
-        self.assertLess(steps.index(install), steps.index(upgrade))
-        self.assertLess(steps.index(upgrade), steps.index(browser))
-        self.assertNotIn("continue-on-error", upgrade)
+        self.assertEqual(len(legs), 2)
+        self.assertEqual(len({leg["artifact"] for leg in legs}), 2)
+        self.assertEqual(len({leg["name"] for leg in legs}), 2)
+        steps = installer["steps"]
+        install = next(step for step in steps if step.get("id") == "lifecycle")
+        browser = next(step for step in steps if "qemu-final-browser.sh" in step.get("run", ""))
+        self.assertLess(steps.index(install), steps.index(browser))
+        self.assertNotIn("continue-on-error", install)
         self.assertNotIn("continue-on-error", browser)
-        self.assertEqual(upgrade["env"]["NAS_QEMU_PACKAGE_UPGRADE"], "1")
-        self.assertEqual(upgrade["if"], "${{ !cancelled() && steps.fresh-install.outcome == 'success' }}")
-        self.assertEqual(browser["if"], "${{ !cancelled() && steps.package-upgrade.outcome == 'success' }}")
+        self.assertEqual(install["env"]["NAS_QEMU_PACKAGE_UPGRADE"], "${{ matrix.package_upgrade }}")
+        self.assertIn("./scripts/qemu-test.sh installer", install["run"])
+        self.assertEqual(browser["if"], "${{ !cancelled() && steps.lifecycle.outcome == 'success' }}")
+        self.assertIn("matrix.mode", browser["env"]["NAS_FINAL_VM_EVIDENCE_DIR"])
 
     def test_full_stack_and_installer_qualify_every_commit(self) -> None:
         integration_if = str(self.jobs["integration"].get("if", ""))
@@ -519,7 +528,7 @@ class CiWorkflowGraphTests(unittest.TestCase):
         self.assertEqual(self.needs(self.jobs["integration"]), {"prepare"})
         self.assertEqual(
             self.needs(self.jobs["installer"]),
-            {"prepare", "browser", "integration"},
+            {"prepare"},
         )
         self.assertEqual(
             self.needs(self.jobs["source-fuzz"]),
@@ -527,8 +536,14 @@ class CiWorkflowGraphTests(unittest.TestCase):
         )
         self.assertEqual(
             self.needs(self.jobs["installed-security"]),
-            {"installer", "prepare"},
+            {"prepare"},
         )
+        for name in ("installer", "installed-security"):
+            condition = self.jobs[name]["if"]
+            self.assertIn("needs.prepare.result == 'success'", condition)
+            self.assertNotIn("needs.installer", condition)
+            self.assertNotIn("needs.browser", condition)
+            self.assertNotIn("needs.integration", condition)
         self.assertEqual(self.needs(self.jobs["summary"]), self.JOBS - {"summary", "maintenance"})
         self.assertEqual(self.needs(self.jobs["maintenance"]), {"summary"})
 
