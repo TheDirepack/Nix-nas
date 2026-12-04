@@ -20,7 +20,7 @@ The invariants are quoted from [invariants.md](invariants.md) by heading and bul
 | Secrets and privileged input: "Secrets must not appear in … command arguments … or environment variables" (argv/env part only) | `secret`, `cmdexec`, `keepass` | SEC-01..04, EXEC-01..04, KP-03 |
 | Secrets and privileged input: "Secret stdin is one bounded nonempty line." | `secret`, `lineio` | SEC-05, LINE-01..03 |
 | Secrets and privileged input: "KeePass database password is at least 16 characters, uses at least 6 distinct characters, and differs from the administrator password. Setup never deletes an existing KDBX …" | `secret`, `setupkp`, `hostfs` | SEC-06, SKP-01, FS-04 |
-| Secrets and privileged input: "Resumable setup journals bind passwords only through a per-journal salted scrypt verifier" (binding only; removal is Python) | `secret` | SEC-08 |
+| Secrets and privileged input: "Resumable setup journals bind passwords only through a per-journal salted scrypt verifier" (binding only) | `secret` | SEC-08 |
 | Secrets and privileged input: "Password files are absolute, private, regular, non-symlink files and are opened once." (Go-read key files) | `secret` | SEC-10, SEC-11 |
 | Secrets and privileged input: "Root never follows a path inside a directory that a less-privileged service owns … descriptor walks with `O_NOFOLLOW`" | `hostfs`, `secret`, `stateio` | FS-01, FS-02, SEC-11, STATE-06 |
 | Secrets and privileged input: "Long setup operations use pre-authorized, noninteractive sudo; payload stdin must never be consumed by sudo." | `cmdexec`, `setupkp`, `nassecrets` | EXEC-02, EXEC-03, SKP-02 |
@@ -46,8 +46,8 @@ The invariants are quoted from [invariants.md](invariants.md) by heading and bul
 | Secrets: per-boot Authentik key in `/run/nas-authentik` | `nas-bootstrap-runtime-select` (Nix/shell) |
 | Locked boot: Caddy routing, forward-auth, static fallback, Authentik reduced mode | Caddy/Nix configuration, QEMU suite |
 | Authorization: `nas_admin` membership, V2 capability routes, header stripping, Caddy admin socket, single hostname, Cockpit bridge routing, loopback guard, Podman network defaults | Authentik, `internal/v2spec`, `cmd/nas-v2` projections, Caddy, nftables, Nix. V2-07 proves the Cockpit admission predicate. |
-| Storage: control-plane location, homes on ZFS, snapshot-before-restore, Restic scope, backup staging confinement | Nix, Python (`nas-state`, backup tooling) |
-| Mutable appliance state: rollback bundle creation, signed manifest planning, quiesce | Python `nas-state` coordinator |
+| Storage: control-plane location, homes on ZFS, snapshot-before-restore, Restic scope, backup staging confinement | Nix, `internal/nasstate`, backup tooling |
+| Mutable appliance state: rollback bundle creation, signed manifest planning, quiesce | `internal/nasstate` coordinator |
 | Deployment boundaries; Tests | Nix, process |
 
 ## 2. Requirements
@@ -296,7 +296,7 @@ Docs: `pkg.go.dev/<path>`, or man pages at `man7.org`. "Decl" means declaration 
 | `os/user` | `stubs-fs` (G3) | `Lookup`, `LookupGroup`, `Current`, `User`, `Group` | `err == nil ==> res != nil` |
 | `io`, `io/fs` | `stubs-fs` (G3) | `Reader`, `Writer`, `ByteReader`, `EOF`, `ErrUnexpectedEOF`, `ReadFull`, `ReadAll`, `Copy`, `CopyN`, `Discard`, `WriteString`, `LimitReader`, `SeekStart`; `FileMode` (`Perm`, `IsDir`, `IsRegular`), `FileInfo`, `DirEntry`, `ValidPath`, `WalkDir`, `ErrNotExist`, `ModeSymlink`, `ModePerm` | `ReadFull`: `n == len(buf)` iff `err == nil`; `Perm() == m & ModePerm`; `ValidPath(n) ==> n != "" && n[0] != '/'` |
 | `path/filepath` | `stubs-fs` (G3) | `IsAbs`, `IsLocal`, `Clean`, `Dir`, `Base`, `Join`, `EvalSymlinks` | `IsLocal(p) ==> p != "" && p[0] != '/'` |
-| `golang.org/x/sys/unix` | `stubs-fs` (G3) | `Open`, `Openat`, `Close`, `Fstat`, `Fstatat`, `Lstat`, `Stat`, `Mkdirat`, `Fchown`, `Fchmod`, `Linkat`, `Unlinkat`, `Renameat`, `Renameat2`, `Symlinkat`, `Setrlimit`, `Prctl`, `IoctlGetTermios`, `IoctlSetTermios`, `MemfdCreate`, `Dup3`, `Exec`, `Major`, `Minor`, `Stat_t`, `Rlimit`, `Termios`, `Errno`, constants | `Open/Openat/MemfdCreate`: `err == nil ==> fd >= 0 && Fd(fd)` (open(2): "a nonnegative integer"); `Close` consumes `Fd(fd)`; `F*stat*` require and ensure `acc(st)` |
+| `golang.org/x/sys/unix` | `stubs-fs` (G3) | `Open`, `Openat`, `Close`, `Fstat`, `Fstatat`, `Lstat`, `Stat`, `Mkdirat`, `Fchown`, `Fchmod`, `Linkat`, `Unlinkat`, `Renameat`, `Renameat2`, `Symlinkat`, `Setrlimit`, `Prctl`, `IoctlGetTermios`, `IoctlSetTermios`, `MemfdCreate`, `Dup3`, `Exec`, `Major`, `Minor`, `Stat_t`, `Rlimit`, `Termios`, `Errno`, constants | `Open/Openat/MemfdCreate` yield a nonnegative owned descriptor on success. `Close` consumes `Fd(fd)`. `F*stat*` require and return `acc(st)`. Successful `Setrlimit` issues `CoreLimitZero` for `RLIMIT_CORE` with both limits zero. Successful `Prctl` issues `ProcessNotDumpable` for `PR_SET_DUMPABLE` with argument zero. These tokens model the operating system effects of the calls. |
 | `syscall`, `bufio`, `runtime` | `stubs-fs` (G3) | `Flock`, `LOCK_*`, `Stat_t`, `Umask`, `Kill`, `Exec`, `SIG*`, `Signal`, `SysProcAttr`, `WaitStatus`, `Ucred`, `GetsockoptUcred`, `SOL_SOCKET`, `SO_PEERCRED`, `RawSyscall6`, `SYS_PRCTL`, `PR_SET_PDEATHSIG`, `O_NOFOLLOW`, `O_NONBLOCK`; `NewReaderSize`, `Reader.ReadSlice`; `LockOSThread` | decl |
 | `os/signal` | `stubs-activation` (G4) | `Notify`, `NotifyContext`, `Stop` | decl |
 | `net` (override), `net/http`, `log/syslog` | `stubs-unlock` (G5) | bundled `net` plus `UnixConn` (`SyscallConn`), `Listen`; `Request{Method, URL, Host, Header, Body, ContentLength, TransferEncoding}`, `Header` (`Values`, `Get`, `Set`), `ResponseWriter`, `Handler`, `Server`, `SetKeepAlivesEnabled`, `ErrServerClosed`, `Client`, `Do`, `NewRequestWithContext`, `Method*`, `Status*`; `New`, `Writer.Notice`, `LOG_*` | `Status*` constants hold the RFC 9110 values; `Header.Values` returns a slice with read access; others decl |
@@ -359,7 +359,7 @@ Forbidden: changing error text, exit codes, argv, syscall flags, file modes, che
 - **Mutation check:** after the proof passes, make one minimal code change that violates the property, such as dropping a check, flipping a comparison or swapping a flag. Confirm Gobra reports an error at or for that requirement, then revert. Record the result in §8 under your group as `ID | mutation | reported error (file:line, message)`.
 - **Dependencies and reachability:** record the supplying contracts, the assumptions and the production effect that consumes each guarantee. A provisional supplier permits development but does not qualify a consumer. Test that valid inputs reach the effect and invalid inputs cannot reach it, including through alternate dispatch paths. Record the checked commit, verifier image digest and result, including timeouts and unsupported encodings.
 - **Automated V2 controls:** `scripts/gobra-check.sh --check-negative` verifies an untouched snapshot before checking each independent mutation using the same job and module configuration. Each mutation must fail on its expected assertion.
-- Go stays `gofmt -l`-clean, `go vet ./...` clean and `go test ./...` green. Host Go and Nix are unavailable, so run them through the VM path in [AGENTS.md](../../AGENTS.md) or CI. Run `./scripts/preflight.sh`.
+- Go stays `gofmt -l`-clean, `go vet ./...` clean and `go test ./...` green. Use the VM path in [AGENTS.md](../../AGENTS.md) or CI for Nix checks. Run `./scripts/preflight.sh`.
 - Annotations follow the comment policy: `// @` specs are machine directives. Add no narrative comments.
 - The refactors are Go behaviour-preserving code changes, so the next `VERSION` bump applies once at integration, per AGENTS.md packaging. Groups do not edit `VERSION`.
 
@@ -425,6 +425,13 @@ Coordination rules:
 Each group edits only its own subsection. Format: `ID | mutation | reported error`.
 
 ### 8.1 G1 `secret`
+
+| ID | Mutation | Reported error |
+|---|---|---|
+| GOBRA-HARD-01, core limit | Set the soft core limit to one | Cannot fold `dumpsDisabled` because `unix.CoreLimitZero()` is unavailable. |
+| GOBRA-HARD-01, dumpability | Set `PR_SET_DUMPABLE` to one | Cannot fold `dumpsDisabled` because `unix.ProcessNotDumpable()` is unavailable. |
+| GOBRA-LINE-02, trailing input | Return success for a successful byte read | The EOF-equivalence postcondition fails in `requireEOF`. |
+| GOBRA-LINE-03, nonempty result | Allow an empty line to reach the successful return | The result-length postcondition fails in `PlainLine`. |
 
 ### 8.2 G2 `exec`
 

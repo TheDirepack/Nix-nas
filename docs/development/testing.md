@@ -77,6 +77,8 @@ Use Go 1.27 to run `./scripts/go-check.sh` for formatting, vet, Staticcheck, gos
 
 `./scripts/gobra-check.sh --check-negative` runs the complete V2 request package with consistency and termination checks. It then requires a targeted proof failure for each deliberate violation in a temporary copy. Each production file with a postcondition must have a negative control. The pinned verifier's experimental overflow mode still rejects valid string indexing in this package. Loop bounds and counter bounds remain explicit in its proofs.
 
+Use `--check-negative internal/hardening` to check the process dump settings and `--check-negative internal/lineio` to check EOF and nonempty line handling. Static-code CI runs both jobs.
+
 Keep the proof contracts in the production package and qualify the surrounding filesystem and subprocess operations with tests. The [V2 port notes](managed-services-v2-go-port.md#verification) describe the proof scope and negative mutations.
 
 CI uses Gobra in place of a statement coverage floor for `internal/v2request`. Go tests still exercise valid managed names because the ownership contracts only constrain accepted values. Parser, publication, rollback, and other caller tests cover how the predicates are used.

@@ -15,16 +15,7 @@ pred DumpsDisabled() {
 }
 
 pred dumpsDisabled() {
-	true
-}
-
-ghost
-requires rlimit == nil && dumpable == nil
-ensures DumpsDisabled()
-decreases
-func produceDumpsDisabled(rlimit, dumpable error) {
-	fold dumpsDisabled()
-	fold DumpsDisabled()
+	unix.CoreLimitZero() && unix.ProcessNotDumpable()
 }
 @*/
 
@@ -36,6 +27,9 @@ func DisableDumps() (err error) {
 	rlimit := unix.Setrlimit(unix.RLIMIT_CORE, &unix.Rlimit{})
 	dumpable := unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0)
 	err = errors.Join(rlimit, dumpable)
-	// @ ghost if rlimit == nil && dumpable == nil { produceDumpsDisabled(rlimit, dumpable) }
+	// @ ghost if err == nil {
+	// @     fold dumpsDisabled()
+	// @     fold DumpsDisabled()
+	// @ }
 	return err
 }

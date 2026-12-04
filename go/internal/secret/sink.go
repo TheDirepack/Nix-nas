@@ -46,7 +46,7 @@ pure func linesView(hs seq[Holder], all seq[Secret]) seq[byte] {
 //
 // @ requires forall i int :: { &hs[i] } 0 <= i && i < len(hs) ==> acc(&hs[i], 1/2) && hs[i] != nil
 // @ requires forall s Secret :: { s elem holderSecrets(seq(hs)) } s elem holderSecrets(seq(hs)) ==> acc(s.Mem(), 1/2)
-// @ ensures forall i int :: { &hs[i] } 0 <= i && i < len(hs) ==> acc(&hs[i], 1/2)
+// @ ensures forall i int :: { &hs[i] } 0 <= i && i < len(hs) ==> acc(&hs[i], 1/2) && hs[i] != nil
 // @ ensures forall s Secret :: { s elem holderSecrets(seq(hs)) } s elem holderSecrets(seq(hs)) ==> acc(s.Mem(), 1/2)
 // @ ensures forall i int :: { hs[i] } 0 <= i && i < len(hs) ==> hs[i].Inner() elem holderSecrets(seq(hs))
 // @ ensures res.Inner().Mem() && res.Inner().View() == linesView(seq(hs), holderSecrets(seq(hs)))

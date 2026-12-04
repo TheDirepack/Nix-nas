@@ -23,11 +23,16 @@ check_negative=0
 if [[ "${1:-}" == "--check-negative" ]]; then
   check_negative=1
   shift
-  if (($#)); then
-    printf 'gobra-check: --check-negative only verifies internal/v2request\n' >&2
+  if (($# > 1)); then
+    printf 'gobra-check: --check-negative takes at most one job\n' >&2
     exit 2
   fi
-  set -- internal/v2request
+  negative_job="${1:-internal/v2request}"
+  case "$negative_job" in
+    internal/v2request|internal/hardening|internal/lineio) ;;
+    *) printf 'gobra-check: no negative controls for %s\n' "$negative_job" >&2; exit 2 ;;
+  esac
+  set -- "$negative_job"
 fi
 
 mapfile -t packages < <(find . -path ./verification -prune -o -name gobra.json -printf '%h\n' | sed 's|^\./||' | sort)
@@ -67,10 +72,13 @@ if ((check_negative)); then
   fixture_root=$(mktemp -d)
   trap 'rm -rf -- "$fixture_root"' EXIT
   source_root="$fixture_root/source"
-  cp -R internal/v2request "$fixture_root/baseline"
+  cp -R "$negative_job" "$fixture_root/baseline"
   mkdir -p "$source_root/internal"
-  cp -R "$fixture_root/baseline" "$source_root/internal/v2request"
+  cp -R "$fixture_root/baseline" "$source_root/$negative_job"
   cp -R gobra-mod.json go.mod go.sum verification "$source_root/"
+  if [[ "$negative_job" == internal/lineio ]]; then
+    cp -R internal/{hardening,secret} "$source_root/internal/"
+  fi
 fi
 
 failed=0
@@ -82,8 +90,9 @@ done
 if ((check_negative && !failed)); then
   declare -A checked_sources=()
   check_mutation() {
-    local source="$1" edit="$2" assertion="$3" log="$fixture_root/$1.log"
-    local original="$fixture_root/baseline/$source.go" candidate="$source_root/internal/v2request/$source.go"
+    local source="$1" edit="$2" assertion="$3" kind="${4:-Postcondition might not hold}"
+    local log="$fixture_root/$1.log"
+    local original="$fixture_root/baseline/$source.go" candidate="$source_root/$negative_job/$source.go"
     sed "$edit" "$original" >"$candidate"
     printf '== gobra: deliberate violation in %s.go\n' "$source"
     if cmp -s "$original" "$candidate"; then
@@ -91,20 +100,32 @@ if ((check_negative && !failed)); then
       failed=1
       return
     fi
-    if verify_job "$source_root" internal/v2request >"$log" 2>&1; then
+    if verify_job "$source_root" "$negative_job" >"$log" 2>&1; then
       printf 'gobra-check: verifier unexpectedly accepted the mutation in %s.go\n' "$source" >&2
       failed=1
     fi
     cat "$log"
-    if ! grep -Eq "/${source}\.go:[0-9]+:[0-9]+> Postcondition might not hold" "$log" ||
+    if ! grep -Eq "/${source}\.go:[0-9]+:[0-9]+> $kind" "$log" ||
       ! grep -Fq "$assertion" "$log" ||
       ! grep -Eq 'Gobra found 1 errors?\.' "$log"; then
-      printf 'gobra-check: expected only the targeted postcondition error in %s.go\n' "$source" >&2
+      printf 'gobra-check: expected only the targeted error in %s.go\n' "$source" >&2
       failed=1
     fi
     checked_sources["$source"]=1
     cp "$original" "$candidate"
   }
+
+  if [[ "$negative_job" == internal/hardening ]]; then
+    check_mutation process 's/unix.Rlimit{}/unix.Rlimit{Cur: 1}/' 'CoreLimitZero' 'Fold might fail'
+    check_mutation process 's/PR_SET_DUMPABLE, 0/PR_SET_DUMPABLE, 1/' 'ProcessNotDumpable' 'Fold might fail'
+    exit "$failed"
+  fi
+
+  if [[ "$negative_job" == internal/lineio ]]; then
+    check_mutation lineio 's/return ErrExtraInput/return nil/' '(res == nil) == errors.Is(err, eof)'
+    check_mutation lineio 's/len(out) == 0 ||/len(out) < 0 ||/' 'err == nil ==> 1 <= len(res) && len(res) <= 256'
+    exit "$failed"
+  fi
 
   check_mutation session 's/len(value) > 48/len(value) > 49/' 'valid ==> 1 <= len(value) && len(value) <= 48'
   check_mutation rollback 's/return claimed && persisted/return claimed/' 'allowed == (claimed && persisted)'

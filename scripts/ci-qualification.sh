@@ -83,6 +83,10 @@ case "$section" in
       nix develop .#test -c ./scripts/go-check.sh || failed=1
     ci_run static-code gobra-v2 "Gobra verification and negative controls for V2 request guards" \
       env NAS_GOBRA_RUNTIME=docker ./scripts/gobra-check.sh --check-negative || failed=1
+    ci_run static-code gobra-hardening "Gobra verification and negative controls for process hardening" \
+      env NAS_GOBRA_RUNTIME=docker ./scripts/gobra-check.sh --check-negative internal/hardening || failed=1
+    ci_run static-code gobra-lineio "Gobra verification and negative controls for bounded stdin" \
+      env NAS_GOBRA_RUNTIME=docker ./scripts/gobra-check.sh --check-negative internal/lineio || failed=1
     ci_run static-code go-v2-race "Go race detector for V2 reconciliation and policy" \
       nix develop .#test -c env CGO_ENABLED=1 go -C go test -race -count=2 \
       ./cmd/nas-v2 ./internal/v2apply ./internal/v2spec || failed=1

@@ -178,6 +178,7 @@ func (d *Database) base(sub string, extra ...cmdexec.Arg) (res []cmdexec.Arg) {
 // the password until Close.
 //
 // @ requires ctx != nil && acc(d, _) && d.Runner != nil && acc(d.Runner.Mem(), 1/4) && (d.KeyFile != nil ==> acc(d.KeyFile, _))
+// @ ensures acc(d, _)
 // @ ensures err == nil ==> out != nil && out.Mem() && out.DB() == d
 // @ ensures err != nil ==> acc(d.Runner.Mem(), 1/4)
 func (d *Database) Unlock(ctx context.Context, pw secret.KeePassPassword) (out *Session, err error) {

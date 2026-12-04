@@ -133,6 +133,10 @@ ensures err == nil ==> fd >= 0 && Fd(fd) && OpenFlags(fd) == flags
 decreases _
 func Openat(dirfd int, path string, flags int, mode uint32) (fd int, err error)
 
+pred CoreLimitZero()
+pred ProcessNotDumpable()
+
+ensures err == nil && option_ == PR_SET_DUMPABLE && arg2 == 0 ==> ProcessNotDumpable()
 decreases _
 func Prctl(option_ int, arg2 uintptr, arg3 uintptr, arg4 uintptr, arg5 uintptr) (err error)
 
@@ -143,6 +147,8 @@ ensures err == nil && flags == RENAME_NOREPLACE ==> NonReplacing()
 decreases _
 func Renameat2(olddirfd int, oldpath string, newdirfd int, newpath string, flags uint) (err error)
 
+preserves acc(rlim, 1/2)
+ensures r0 == nil && resource == RLIMIT_CORE && rlim.Cur == 0 && rlim.Max == 0 ==> CoreLimitZero()
 decreases _
 func Setrlimit(resource int, rlim *Rlimit) (r0 error)
 
@@ -157,6 +163,8 @@ decreases _
 func Unlinkat(dirfd int, path string, flags int) (err error)
 
 type Rlimit struct {
+	Cur uint64
+	Max uint64
 }
 
 type Stat_t struct {

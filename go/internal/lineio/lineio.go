@@ -75,7 +75,7 @@ func (s *Stdin) Line() (res secret.Secret, err error) {
 }
 
 // ErrExtraInput means bytes followed the expected lines.
-var ErrExtraInput = errors.New("unexpected extra input")
+const ErrExtraInput inputError = "unexpected extra input"
 
 // ExpectEOF rejects any further byte on stdin.
 //
@@ -83,7 +83,14 @@ var ErrExtraInput = errors.New("unexpected extra input")
 // @ decreases _
 func (s *Stdin) ExpectEOF() error {
 	_, err := s.ReadByte()
-	if errors.Is(err, io.EOF) {
+	return requireEOF(err, io.EOF)
+}
+
+// @ ensures (res == nil) == errors.Is(err, eof)
+// @ ensures !errors.Is(err, eof) && err != nil ==> res === err
+// @ decreases
+func requireEOF(err, eof error) (res error) {
+	if errors.Is(err, eof) {
 		return nil
 	}
 	if err != nil {
@@ -142,7 +149,34 @@ func (s *Stdin) Prompt(prompt string) (res secret.Secret, err error) {
 
 // ErrPlainLine rejects a non-secret line with control characters, invalid
 // UTF-8 or no terminating newline.
-var ErrPlainLine = errors.New("malformed input line")
+const ErrPlainLine inputError = "malformed input line"
+
+type inputError string
+
+/*@
+pred (e inputError) ErrorMem() { true }
+
+ghost
+requires acc(e.ErrorMem(), _)
+decreases
+pure func (e inputError) IsDuplicableMem() bool { return true }
+
+ghost
+preserves e.ErrorMem()
+ensures e.IsDuplicableMem() == old(e.IsDuplicableMem())
+ensures e.IsDuplicableMem() ==> e.ErrorMem()
+decreases
+func (e inputError) Duplicate() {
+	fold e.ErrorMem()
+}
+
+inputError implements error
+@*/
+
+// @ preserves e.ErrorMem()
+// @ ensures e.IsDuplicableMem() == old(e.IsDuplicableMem())
+// @ decreases
+func (e inputError) Error() string { return string(e) }
 
 // PlainLine reads one bounded non-secret line such as a username.
 //
@@ -154,10 +188,11 @@ func (s *Stdin) PlainLine() (res string, err error) {
 	var out []byte
 	// @ invariant s.Mem()
 	// @ invariant forall j int :: { &out[j] } 0 <= j && j < len(out) ==> acc(&out[j])
-	// @ invariant len(out) <= 257
+	// @ invariant len(out) == reads
 	// @ invariant forall j int :: { out[j] } 0 <= j && j < len(out) ==> out[j] >= 0x20 && out[j] != 0x7f
-	// @ decreases 257 - len(out)
-	for len(out) <= 256 {
+	// @ invariant 0 <= reads && reads <= 257
+	// @ decreases 257 - reads
+	for reads := 0; reads < 257; reads++ {
 		c, err := s.ReadByte()
 		if err != nil {
 			return "", ErrPlainLine
@@ -166,7 +201,9 @@ func (s *Stdin) PlainLine() (res string, err error) {
 			if len(out) == 0 || !utf8.Valid(out) {
 				return "", ErrPlainLine
 			}
-			return string(out), nil
+			line := string(out)
+			// @ assert len(line) == len(out)
+			return line, nil
 		}
 		if c < 0x20 || c == 0x7f {
 			return "", ErrPlainLine

@@ -1,3 +1,5 @@
+// +gobra
+
 // Package config loads the non-secret nas-secrets settings that Nix renders
 // into the store. Raw JSON is decoded strictly and converted into validated
 // types once; the rest of the program never sees unvalidated strings.
