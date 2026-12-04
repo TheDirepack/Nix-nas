@@ -35,17 +35,17 @@ The invariants are quoted from [invariants.md](invariants.md) by heading and bul
 | Storage: "New pool creation requires explicit destructive opt-in and exact confirmation of every unique block device. Mounted devices, swap devices, and their backing parents or active holders must be rejected before wiping or pool creation." (recheck side) | `cmd/nas-setup-storage` | STO-01..04 |
 | Storage: "Dataset mount guards must verify the exact dataset and mountpoint before protected services start." (unlock helper) | `cmd/nas-zfs` | ZFS-01, ZFS-04 |
 | Mutable appliance state: `nas-state` "guarded restore boundary" (Go file I/O, HMAC check and per-authority replace only) | `stateio` | STATE-01..06 |
-| Code map, Managed Services file transactions: staging, read-back, rollback | `v2apply` | V2-01..05 |
+| Managed Services file transactions and publication: staging, read-back, authority snapshot, rollback | `v2apply`, `v2request`, `cmd/nas-v2` | V2-01..05, V2-12, V2-14 |
 
 ### 1.2 Enforced elsewhere (out of Gobra scope)
 
 | Invariant | Enforced by |
 |---|---|
-| Sources of truth: authority split, a single JSON Schema, no second database | NixOS modules, Python control plane, schema tests |
+| Sources of truth: authority split, a single JSON Schema, no second database | NixOS modules, `internal/v2spec`, schema tests |
 | Secrets: not in the Nix store, URLs, persistent JSON, or browser storage; `EnvironmentFile=` exceptions | Nix evaluation, Python, Cockpit; the Go side covers only CFG-01 (plain `http` readiness URL) |
 | Secrets: per-boot Authentik key in `/run/nas-authentik` | `nas-bootstrap-runtime-select` (Nix/shell) |
 | Locked boot: Caddy routing, forward-auth, static fallback, Authentik reduced mode | Caddy/Nix configuration, QEMU suite |
-| Authorization: `nas_admin` membership, V2 capability routes, header stripping, Caddy admin socket, single hostname, Cockpit bridge routing, loopback guard, Podman network defaults | Authentik, V2 compiler, Caddy, nftables, Nix |
+| Authorization: `nas_admin` membership, V2 capability routes, header stripping, Caddy admin socket, single hostname, Cockpit bridge routing, loopback guard, Podman network defaults | Authentik, `internal/v2spec`, `cmd/nas-v2` projections, Caddy, nftables, Nix. V2-07 proves the Cockpit admission predicate. |
 | Storage: control-plane location, homes on ZFS, snapshot-before-restore, Restic scope, backup staging confinement | Nix, Python (`nas-state`, backup tooling) |
 | Mutable appliance state: rollback bundle creation, signed manifest planning, quiesce | Python `nas-state` coordinator |
 | Deployment boundaries; Tests | Nix, process |
@@ -53,6 +53,8 @@ The invariants are quoted from [invariants.md](invariants.md) by heading and bul
 ## 2. Requirements
 
 Each row names the protected boundary, the code, the property in Gobra terms, and what it trusts. Stub references use `pkg.Func` (§4). Assumptions `A-n` are listed in §4.3. Tiers are defined in §3. "Ghost" means spec-only state that is erased at compile time.
+
+The tiers describe required coverage. CI currently qualifies the annotated `internal/v2request` predicates. Use the [V2 verification table](managed-services-v2-go-port.md#verification) for caller and runtime evidence.
 
 ### 2.1 Path authority: `syspath` (group G2)
 
@@ -128,6 +130,7 @@ Each row names the protected boundary, the code, the property in Gobra terms, an
 | GOBRA-V2-02 | apply/verify/rollback | `run`, `rollback`, `restore`, `cleanup` | `err == nil ==>` every entry passed `verify` and every applied directory was synced (ghost per-entry flags); on error with `!Unpublished`, the applied entries are restored in reverse order; `cleanup` always runs. The `check` callback uses a closure spec, otherwise a trusted wrapper | `os.*`; closure spec | B |
 | GOBRA-V2-03 | unpublished generations never overwrite | `entry.stage`, `entry.apply` | `unpublished ==>` an existing destination is rejected during staging, and `apply` uses `os.Link` and never `os.Rename` | `os.Link/Rename/Remove/Lstat` | A |
 | GOBRA-V2-04 | storage preparation | `PrepareStorage`, `prepareStorageDir` | when `Geteuid() == 0`, any per-directory failure is returned; mode `0750`; owner `0:gid(nas-operations)` | `os.MkdirAll/Chmod/Chown`, `user.LookupGroup` | A |
+| GOBRA-V2-05 | Desired-state snapshot comparison | `v2request.MatchesDesiredSnapshot`, called from the pre-selection check in `cmd/nas-v2` | accepts exactly equal digests with a nonempty compiled digest | no stub for the comparison. The caller computes digests, reads the authority and holds the lock. | A |
 | GOBRA-V2-06 | YAML traversal budget | `v2request.ReserveNode` | admits a node precisely when the depth is within the limit and the budget is positive, then subtracts one node. Parser tests exercise that the traversal applies it before alias expansion. | none | A |
 | GOBRA-V2-07 | Cockpit route authorization | `v2request.CockpitRoute.Allowed` | only the Cockpit service, a single appliance path exactly equal to `/cockpit`, and the identity admin capability pass the gate. Tests cover socket aliases and normalized path inputs. | none for the gate | A |
 | GOBRA-V2-08 | Firewalld ownership | `v2request.OwnsFirewallObject` | accepted names have the `nv2` prefix, one permitted object identifier, and twelve lowercase hexadecimal characters. Installed command tests exercise the guard on object creation and removal. | none | A |
@@ -136,7 +139,7 @@ Each row names the protected boundary, the code, the property in Gobra terms, an
 | GOBRA-V2-11 | Session instance names | `v2request.ValidSessionInstance` | accepted instances are bounded ASCII labels that cannot introduce path separators, systemd specifiers, or options. | none | A |
 | GOBRA-V2-12 | Unpublished install selection | `v2request.SelectInstallOperation` | unpublished work selects link creation only and rejects removals. | none | A |
 | GOBRA-V2-13 | systemctl unit arguments | `v2request.SafeSystemdUnitToken` | accepted names contain only unit-name characters and cannot begin with a hyphen. | none | A |
-| GOBRA-V2-14 | Rollback claim | `v2request.ClaimRollback`, `v2request.RollbackExecutionAllowed` | A durable record permits a claim only while armed and for its exact command. The missing-record case permits the early recovery hook. | Durable claim and command comparison are handled by the Go guard. | A |
+| GOBRA-V2-14 | Rollback claim | `v2request.ClaimRollback`, `v2request.RollbackExecutionAllowed` | A present record permits a claim only while armed and when the caller supplies a successful command match. An absent record permits an initial claim. Execution requires both a claim and reported persistence. | Caller checks exact command binding and scopes the absent-record case to the recovery hook. Locking and durable I/O remain caller obligations. | A |
 
 ### 2.5 Unlock API, Cockpit dispatcher and setup (group G5)
 
@@ -210,7 +213,7 @@ Each row names the protected boundary, the code, the property in Gobra terms, an
 | `internal/hostfs` | G3 | A | none | keyword `before` |
 | `internal/txn` | G3 | B | `core.logf` (forwards a variadic `args ...any`) | `strings.SplitSeq` (range over func); variadic forwarding |
 | `internal/stateio` | G3 | B | `authorityTree` (WalkDir callback), `manifestMAC` (passes the `sha256.New` function value), `main` (reads `os.Args`) | `defer func`, keyword `exists`, range over a string, function values, imported globals |
-| `internal/v2apply` | G3 | deferred | deferred: owned by the in-progress V2 Go port; verify after it lands | keywords `apply`, `old`; `defer func` |
+| `internal/v2apply` | G3 | open (A/B targets) | no accepted package proof. C-19 tracks behavioral evidence. | Returning deferred calls can fail consistency checking (`files.go`, `defer dir.Close()`). |
 | `internal/v2request` | G3 | A | none | none |
 | `internal/unlockapi` | G5 | B | `peerUID`, `gatedConn.Close`, `Throttle.clock`, `splitGroups` (group splitter), `release` (calls a `context.CancelFunc`), `PeerListener.admit` (`select` on the gate and the release closure), `decodeFields` and `rawField` (`json.Unmarshal` into a map; the stub cannot grant access to decoded values), `zeroFields` (zeroes every slice of a map, which quantified permissions over map values cannot express) | `sync.Once`, `FieldsFunc` closure, `min`; embedded `net.Listener` and `net.Conn` (fails translation for every importer, §5.4; R10) |
 | `internal/setupkp` | G5 | B | `Database.stamp` (function field `Now`, `Time.UTC/Format`) | keyword `exists`, `for range` |
@@ -245,7 +248,7 @@ Each row names the protected boundary, the code, the property in Gobra terms, an
 | C-16 | integer overflow anywhere | `overflow` off (gobra#1132) | Go tests; re-enable when upstream is fixed |
 | C-17 | STATE-05 mode-subset clause (`Mode ⊆ 0750/0640` and the inherited `&0775\|0700`, `&0664\|0600` masks) | Gobra v26.09 has no bit-vector reasoning for `&`/`&^` on `fs.FileMode`; the branch structure of `policyFor` is verified for crash freedom only | `TestReplaceAuthorityPreservesLocalPolicy`, `tests/test_state.py` |
 | C-18 | TXN-08 exact argv literals and the `*StepError` code mapping | the argv is a literal at each call site; EXEC-01 proves `Argv` equals program plus arguments, and txn proves the `Root` preconditions and crash freedom only | `ops_test.go`, `TestDirectFSRejectsAnOccupiedDestination`, `txn_test.go` |
-| C-19 | V2-01..05 | deferred: owned by the in-progress V2 Go port; verify after it lands | `internal/v2apply` and `cmd/nas-v2` tests |
+| C-19 | V2-01..04 effect ordering and V2-05 publication caller | The CI proof proves predicates in `internal/v2request`. Bundle execution, lock lifetime, and generation validation, sealing and selection still need caller proofs. | `TestRollbackAndRetry`, `TestRollbackFailureRetainsCopyAndRestoresOtherFiles`, `TestUnpublishedCandidateCanBeDiscardedAfterCollision`, `TestPrepareStorageDir`, `TestGenerationSelectionBoundaries` |
 
 ## 4. Trusted stubs and assumptions
 
@@ -307,8 +310,8 @@ Each entry is the only allowed `assume` or semantic trust of its kind. Adding on
 | A-1 | `authorityPattern.NumSubexp() == 2` | UNL-02 | the regex literal has exactly two capture groups; `TestSameOrigin` |
 | A-2 | after a single all-digit `Content-Length` header, `r.ContentLength >= 0` | UNL-04 | net/http server: "ContentLength records the length of the associated content … Values >= 0 indicate that the given number of bytes may be read from Body"; the server rejects malformed values; `TestBodyContract` |
 | A-3 | each `surrogateEscape` match has length 2 or 6, and length 6 starts with `\u` | CKP-04 | the regex literal; `TestCLIRejectsInvalidJSON` |
-| A-4 | child exit status, captured stderr, and `keepassxc-cli` stdout listings are `low` | EXEC-04, KP-03 | wrong-password and failure outcomes are disclosed by contract (HTTP 401, operator messages) |
-| A-5 | Nix-rendered configuration, environment-selected program paths, compile-time constants and `syspath` values built from them are `low` | EXEC-03, EXEC-04, KP-03 | they are non-secret by invariant ("Secrets must not appear in Nix store paths … environment variables") |
+| A-4 | Only explicitly authorized, sanitized outcomes may be treated as `low` at the intended sink. Raw child output and diagnostics remain potentially secret. | EXEC-04, KP-03 | The unlock API intentionally discloses authentication success or failure. Information flow from captured output to logs, errors and responses remains open. |
+| A-5 | Compile-time public constants and inputs whose provenance guarantees public data may be treated as `low`. Path or argument validation alone conveys no confidentiality guarantee. | EXEC-03, EXEC-04, KP-03 | Program selection from Nix-pinned public paths is distinct from arbitrary paths or environment values supplied to a worker. |
 | A-6 | `os.Root` operations do not escape the root directory | SEC-11, FS-02, STATE-06 | pkg.go.dev/os#Root; tests in C-06 |
 | A-7 | opening `/proc/self/fd/N` reopens the directory held by fd `N` | SEC-11, FS-02 | proc(5); `TestRootFileOperationsUseTheNamedEntry` |
 | A-8 | `Sys()` of a `FileInfo` from `os.Root`/`fs.WalkDir` on Linux is a readable non-nil `*syscall.Stat_t` (`assume` plus `inhale` of read access in `capturePolicies`) | STATE-06 (crash freedom) | pkg.go.dev/os#FileInfo and pkg.go.dev/syscall#Stat_t: on Unix the underlying data source is `*syscall.Stat_t`; `TestReplaceAuthorityPreservesLocalPolicy` |
@@ -336,12 +339,13 @@ Forbidden: changing error text, exit codes, argv, syscall flags, file modes, che
 
 - Every `// @ trusted` must be a `Must*` constructor, a wrapper listed in §3.1, or a stub. Every `assume` must have an A-n row in §4.3. Proposing a new one means adding the row in the same change, and the row needs a documentation reference.
 - `inhale` statements, and any job `other` flag besides `--hyperMode`, are not allowed without a §4.3 row.
-- Hyper mode is enabled only for `internal/cmdexec` and `internal/keepass`, through `"other": ["--hyperMode", "extended"]`. *Probe:* `on` works through `other`. `extended` was not probed and must be confirmed by G2 first. A non-hyper importer accepts `low` specs without checking them, so EXEC-04 and KP-03 are established only inside those two jobs.
+- The proposed EXEC-04 and KP-03 jobs use `"other": ["--hyperMode", "extended"]`. The pinned verifier accepts the option. The `cmdexec` probe reported a control-flow obligation at the payload return and unresolved payload permissions, including in `internal/secret`. Both information-flow guarantees remain open. Qualify the supplying secret contracts and explicit disclosure policy before enabling these jobs in CI.
 
 ### 5.3 Job configuration
 
 - **Phase 0 sets the module default** `go/gobra-mod.json` `includes` to `["verification/stubs", "verification/stubs-secret", "verification/stubs-fs", "verification/stubs-unlock", "verification/stubs-activation", "verification/stubs-exec", "."]`, resolved against `go/`. The order is required by the directory rule in §4.1. Each package's `gobra.json` is then `{}`, plus `"other"` for hyper jobs. *Probe:* a job that sets only `other` inherits the module includes.
 - If a job sets `includes`, the list **replaces** the module list and resolves relative to the `gobra.json` directory. From `internal/x` or `cmd/x` it must be `["../../verification/stubs", "../../verification/stubs-secret", "../../verification/stubs-fs", "../../verification/stubs-unlock", "../../verification/stubs-activation", "../../verification/stubs-exec", "../.."]` (*probe*).
+- The CI job for `internal/v2request` explicitly enables consistency checking. Other jobs still inherit the module's compatibility setting. The pinned verifier reports a missing local for the deferred close in `internal/v2apply/files.go` with consistency enabled. The full `cmd/nas-v2` job also encounters parser errors in its `internal/v2spec` dependency. Treat both as open until the producing code and the consuming job pass.
 - `cmd/nas-unlock-api`: Gobra ignores `//go:build` (*probe:* duplicate identifier), so the job sets `"only_files_with_header": true` and `policy_blackbox.go` has no `// +gobra` header. The filter also applies to every imported package except Gobra's bundled stubs (*probe:* "No files belonging to package errors"). Every stub file and every non-test Go file in the job's transitive import closure (`cmd/nas-unlock-api`, `internal/{unlockapi,cmdexec,keepass,secret,syspath,hardening}`) therefore starts with `// +gobra`; a new file or import in that closure needs the header too (`tests/test_go_tooling.py`). gofmt keeps the header above `//go:build`. The `input_files` job key is not an alternative: it conflicts with the module `project_root`, and without one, v26.09 config mode drops it and aborts.
 
 ### 5.4 Gobra v26.09 facts (probe-verified)
@@ -353,6 +357,8 @@ Forbidden: changing error text, exit codes, argv, syscall flags, file modes, che
 ### 5.5 Evidence per requirement
 
 - **Mutation check:** after the proof passes, make one minimal code change that violates the property, such as dropping a check, flipping a comparison or swapping a flag. Confirm Gobra reports an error at or for that requirement, then revert. Record the result in §8 under your group as `ID | mutation | reported error (file:line, message)`.
+- **Dependencies and reachability:** record the supplying contracts, the assumptions and the production effect that consumes each guarantee. A provisional supplier permits development but does not qualify a consumer. Test that valid inputs reach the effect and invalid inputs cannot reach it, including through alternate dispatch paths. Record the checked commit, verifier image digest and result, including timeouts and unsupported encodings.
+- **Automated V2 controls:** `scripts/gobra-check.sh --check-negative` verifies an untouched snapshot before checking each independent mutation using the same job and module configuration. Each mutation must fail on its expected assertion.
 - Go stays `gofmt -l`-clean, `go vet ./...` clean and `go test ./...` green. Host Go and Nix are unavailable, so run them through the VM path in [AGENTS.md](../../AGENTS.md) or CI. Run `./scripts/preflight.sh`.
 - Annotations follow the comment policy: `// @` specs are machine directives. Add no narrative comments.
 - The refactors are Go behaviour-preserving code changes, so the next `VERSION` bump applies once at integration, per AGENTS.md packaging. Groups do not edit `VERSION`.
@@ -405,6 +411,15 @@ Coordination rules:
 5. `gofmt -l go` is empty; `go vet ./...` and `go test ./...` pass, including `TestTypestateRejectsMisuseAtCompileTime`; `./scripts/preflight.sh` and `python3 -m unittest discover -s tests -p 'test_*.py'` pass.
 6. [testing.md](testing.md) and [code-map.md](code-map.md) reflect the stub roots and job conventions; [dependencies.md](dependencies.md) records the hyper-mode and keyword constraints.
 
+### 7.1 Open effect-boundary work
+
+| Boundary | Required evidence |
+|---|---|
+| Subprocess execution and filesystem stubs | Bind executable, argv, stdin and authorized environment through the actual start call. Bind descriptor ownership to the live descriptor and nonreplacement to the specific source and destination. Keep process and kernel behavior under native tests. |
+| V2 policy compilation and projection | Use validated policy types to carry route capability, storage, credential and workload authority into projections. Preserve reserved Cockpit routes, trusted identity headers and Authentik-owned membership. Preserve isolated networking by default and explicit host networking when configured. |
+| Generation selection and rollback | Bind lock, revision, candidate and rollback command to the same transaction. Demonstrate candidate validation and sealing before selection, durable claim before rollback execution, and absent-record recovery only from the authorized entry point. Keep crash and sync-failure behavior under fault tests. |
+| First-start storage | Bind destructive effects to the approved plan, live device identities and operands. Revalidate before each required effect and retain recovery state when work is incomplete. |
+
 ## 8. Mutation evidence
 
 Each group edits only its own subsection. Format: `ID | mutation | reported error`.
@@ -417,6 +432,7 @@ Each group edits only its own subsection. Format: `ID | mutation | reported erro
 
 | ID | Mutation | Reported error |
 |---|---|---|
+| GOBRA-V2-05, desired-state snapshot | Accept a nonempty compiled digest when the observed digest differs | The equality postcondition fails. Checked by `--check-negative`. |
 | GOBRA-V2-06, traversal budget | Admit a node without decrementing the remaining budget | Postcondition might not hold, `decision == NodeAccepted ==> next == remaining-1`. |
 | GOBRA-V2-07, Cockpit route | Omit the admin capability comparison from the authorization gate | Postcondition might not hold at `go/internal/v2request/cockpit.go:10`. |
 | GOBRA-V2-08, firewall ownership | Include `g` in the permitted suffix alphabet | Gobra rejects the suffix loop invariant at `go/internal/v2request/firewall.go:16`. |
@@ -426,6 +442,7 @@ Each group edits only its own subsection. Format: `ID | mutation | reported erro
 | GOBRA-V2-12, unpublished install selection | Select rename for an unpublished file | Gobra rejects the unpublished install postcondition. |
 | GOBRA-V2-13, systemctl unit arguments | Remove the leading hyphen check | Gobra rejects the operand postcondition. |
 | GOBRA-V2-14, rollback claim | Accept every armed command | Gobra rejects the command-match postcondition. |
+| GOBRA-V2-14, execution after persistence | Permit execution after claiming without successful persistence | The execution admission postcondition fails. Checked by `--check-negative`. |
 
 ### 8.4 G4 `activation`
 
