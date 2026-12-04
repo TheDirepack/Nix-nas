@@ -74,7 +74,7 @@ class Alpha20CockpitContracts(unittest.TestCase):
         self.assertIn("nas-cockpit-sso", application)
         self.assertIn("--local-session", application)
         self.assertIn("cockpit-bridge", application)
-        self.assertIn("path = [ nasCockpitApi nasPythonApplication nasSecrets ];", application)
+        self.assertIn("path = [ nasCockpitApi nasSecrets ];", application)
         self.assertIn("--no-tls", application)
         self.assertIn('partOf = [ "nas-first-start.service" ];', application)
         self.assertNotIn("settings.bearer", application)
@@ -235,11 +235,11 @@ class Alpha20CockpitContracts(unittest.TestCase):
         self.assertNotIn("postPatch", block)
 
     def test_syncthing_reconcile_uses_a_durable_generation_journal(self) -> None:
-        identity = text("services/nas_identity_sync.py")
-        self.assertIn("SYNCTHING_JOURNAL_PATH", identity)
-        self.assertIn('"phase": "prepared"', identity)
-        self.assertIn("verify_syncthing_configuration", identity)
-        self.assertIn('"schemaVersion": 2', identity)
+        identity = text("go/internal/identity/syncthing.go")
+        self.assertIn("SyncthingJournalPath", identity)
+        self.assertIn('Phase: "prepared"', identity)
+        self.assertIn("VerifySyncthingConfiguration", identity)
+        self.assertIn("journalVersion", identity)
 
     def test_ci_uses_prerequisite_fanout_and_reusable_build_handoffs(self) -> None:
         workflow = text(".github/workflows/ci.yml")

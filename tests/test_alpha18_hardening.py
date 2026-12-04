@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "services"))
 
 from tests import v2_reference_spec as v2  # noqa: E402
+from tests.repo_test_utils import cockpit_sources  # noqa: E402
 
 
 def text(relative: str) -> str:
@@ -59,9 +60,9 @@ class Alpha18HardeningContracts(unittest.TestCase):
         self.assertFalse((ROOT / "modules/nas/config/managed-services-legacy-disable.nix").exists())
 
     def test_cockpit_mutations_dispatch_through_compiled_v2_owner_units(self) -> None:
-        source = text("services/nas_cockpit_api.py")
-        self.assertIn('row.get("workloadKind") != "job"', source)
-        self.assertIn('unit.get("role") == "owner"', source)
+        source = cockpit_sources()
+        self.assertIn('service.WorkloadKind != "job"', source)
+        self.assertIn('unit.Role == "owner"', source)
         self.assertNotIn("nas-zfs-manual-snapshot.service", source)
 
     def test_setup_and_account_inputs_have_closed_schemas(self) -> None:
@@ -71,16 +72,19 @@ class Alpha18HardeningContracts(unittest.TestCase):
             self.assertIn('"additionalProperties": false', schema)
             self.assertIn(relative, validation)
 
-    def test_python_is_packaged_as_one_v2_application(self) -> None:
+    def test_nas_commands_use_native_wrappers(self) -> None:
         package = text("modules/nas/internal/account-tools.nix")
         pyproject = text("pyproject.toml")
-        self.assertIn("buildPythonApplication", package)
+        self.assertNotIn("buildPythonApplication", package)
+        self.assertNotIn("nas-cockpit-api", pyproject)
         for entrypoint in (
-            "nas-cockpit-api",
+            "nas-doctor",
             "nas-identity-sync",
             "nas-setup",
+            "nas-state",
         ):
-            self.assertIn(entrypoint, pyproject)
+            self.assertIn(f'"cmd/{entrypoint}"', package)
+            self.assertNotIn(f'{entrypoint} = "', pyproject)
         tools = text("modules/nas/internal/secret-tools.nix")
         self.assertIn('name = "nas-managed-services-control";', tools)
         self.assertIn('name = "nas-managed-session";', tools)
@@ -209,14 +213,14 @@ class Alpha18HardeningContracts(unittest.TestCase):
         self.assertIn('"--web.route-prefix=/"', observability)
 
     def test_mutable_state_has_versioned_export_diff_validate_and_restore(self) -> None:
-        state = text("services/nas_state.py")
+        state = text("go/internal/nasstate/cli.go")
         schema = text("schemas/state-bundle.schema.json")
-        self.assertIn('nas-state = "nas_state:main"', text("pyproject.toml"))
+        self.assertIn("nas-state", text("modules/nas/internal/account-tools.nix"))
         for command in ("export", "validate", "diff", "restore"):
-            self.assertIn(f'add_parser("{command}"', state)
+            self.assertIn(f'"{command}":', state)
         self.assertIn('"const": 2', schema)
         self.assertIn("registryDigest", schema)
-        self.assertIn("rollbackBundle", state)
+        self.assertIn("rollbackBundle", text("go/internal/nasstate/restore.go"))
 
     def test_profiles_keep_optional_services_out_of_base_defaults(self) -> None:
         flake = text("flake.nix")

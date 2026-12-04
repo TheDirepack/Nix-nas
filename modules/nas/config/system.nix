@@ -17,7 +17,6 @@ let
     nasKeepassSetup
     nasManagedSession
     nasManagedServicesControl
-    nasPythonApplication
     nasPreflight
     nasSecrets
     nasSetup
@@ -143,7 +142,6 @@ in
 
     environment.systemPackages = with pkgs; [
       copyparty
-      (lib.lowPrio nasPythonApplication)
       nasControl
       (lib.lowPrio nasKeepass)
       keepassxc

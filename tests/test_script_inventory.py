@@ -15,7 +15,7 @@ class ScriptInventoryTests(unittest.TestCase):
     def test_every_python_console_entrypoint_targets_a_real_module_and_main(self):
         data = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
         sys.path.insert(0, str(ROOT / "services"))
-        for name, target in data["project"]["scripts"].items():
+        for name, target in data["project"].get("scripts", {}).items():
             module_name, function = target.split(":", 1)
             with self.subTest(entrypoint=name):
                 module = __import__(module_name)
@@ -23,12 +23,12 @@ class ScriptInventoryTests(unittest.TestCase):
 
     def test_safe_cli_help_surfaces_do_not_touch_system_state(self):
         commands = [
-            [sys.executable, "services/nas_doctor.py", "--help"],
+            [str(binary("nas-doctor")), "--help"],
             [str(binary("nas-v2")), "control", "--help"],
             [str(binary("nas-v2")), "--help"],
-            [sys.executable, "services/nas_identity_sync.py", "--help"],
-            [sys.executable, "services/nas_setup.py", "--help"],
-            [sys.executable, "services/nas_state.py", "--help"],
+            [str(binary("nas-identity-sync")), "--help"],
+            [str(binary("nas-setup")), "--help"],
+            [str(binary("nas-state")), "--help"],
             ["bash", "scripts/package-release.sh", "--help"],
             ["bash", "scripts/qemu-test.sh", "--help"],
             ["bash", "scripts/update-nas.sh", "--help"],

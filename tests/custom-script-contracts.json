@@ -33,12 +33,14 @@
       "sources": [
         "go/cmd/nas-cockpit-api/main.go",
         "go/cmd/nas-cockpit-api/payload.go",
+        "go/cmd/nas-cockpit-api/worker.go",
         "modules/nas/internal/account-tools.nix"
       ],
       "systemTest": "tests/vm/guest-test.sh",
       "tests": [
         "go/cmd/nas-cockpit-api/main_test.go",
-        "tests/test_cockpit_api.py",
+        "go/cmd/nas-cockpit-api/worker_test.go",
+        "go/internal/cockpitapi/server_test.go",
         "tests/test_adversarial_security.py",
         "tests/test_protected_restart_action.py"
       ]
@@ -46,24 +48,33 @@
     "nas-doctor": {
       "fuzzStrategy": "unknown-argv",
       "sources": [
-        "services/nas_doctor.py",
+        "go/cmd/nas-doctor/main.go",
         "modules/nas/internal/account-tools.nix"
       ],
       "systemTest": "tests/vm/guest-test.sh",
       "tests": [
+        "go/internal/nasdoctor/doctor_test.go",
         "tests/test_doctor.py"
       ]
     },
     "nas-identity-sync": {
       "fuzzStrategy": "unknown-argv",
       "sources": [
-        "services/nas_identity_sync.py",
+        "go/cmd/nas-identity-sync/args.go",
+        "go/cmd/nas-identity-sync/main.go",
         "modules/nas/internal/account-tools.nix"
       ],
       "systemTest": "tests/vm/guest-test.sh",
       "tests": [
-        "tests/test_identity_sync.py",
-        "tests/test_contract_identity.py"
+        "go/internal/identity/model_test.go",
+        "go/internal/identity/accounts_test.go",
+        "tests/test_contract_identity.py",
+        "go/internal/identity/authentik_test.go",
+        "go/internal/identity/syncthing_test.go",
+        "go/internal/identity/launcher_test.go",
+        "go/internal/identity/plan_test.go",
+        "tests/test_setup_application_retirement.py",
+        "tests/test_cli_surfaces.py"
       ]
     },
     "nas-keepass-setup": {
@@ -75,8 +86,10 @@
       "systemTest": "tests/vm/adversarial-installed.py",
       "tests": [
         "tests/test_go_tooling.py",
+        "tests/test_keepass_setup_cli.py",
         "tests/test_setup.py",
-        "tests/test_v2_setup_runtime_coverage.py",
+        "go/internal/setupkp/setupkp_test.go",
+        "go/internal/nassetup/runtime_test.go",
         "tests/test_secret_security_fuzz.py"
       ]
     },
@@ -119,11 +132,13 @@
     "nas-setup": {
       "fuzzStrategy": "username",
       "sources": [
-        "services/nas_setup.py",
+        "go/cmd/nas-setup/main.go",
         "modules/nas/internal/account-tools.nix"
       ],
       "systemTest": "tests/vm/guest-test.sh",
       "tests": [
+        "go/internal/nassetup/firstrun_test.go",
+        "go/internal/nassetup/cli_test.go",
         "tests/test_setup.py",
         "tests/test_adversarial_security.py",
         "tests/test_fuzz_boundaries.py"
@@ -144,11 +159,12 @@
     "nas-state": {
       "fuzzStrategy": "unknown-argv",
       "sources": [
-        "services/nas_state.py",
+        "go/cmd/nas-state/main.go",
         "modules/nas/internal/account-tools.nix"
       ],
       "systemTest": "tests/vm/guest-test.sh",
       "tests": [
+        "go/internal/nasstate/restore_test.go",
         "tests/test_state.py"
       ]
     },
@@ -484,34 +500,11 @@
     }
   },
   "pythonModules": {
-    "services/nas_backup_status.py": [
-      "tests/test_backup_status.py"
-    ],
-    "services/nas_cockpit_api.py": [
-      "tests/test_adversarial_security.py",
-      "tests/test_cockpit_api.py",
-      "tests/test_security_surface.py"
-    ],
     "services/nas_common.py": [
       "tests/test_adversarial_security.py",
       "tests/test_common.py",
       "tests/test_fuzz_boundaries.py",
       "tests/test_property_invariants.py"
-    ],
-    "services/nas_doctor.py": [
-      "tests/test_doctor.py",
-      "tests/test_fuzz_boundaries.py"
-    ],
-    "services/nas_identity_model.py": [
-      "tests/test_contract_identity.py",
-      "tests/test_fuzz_boundaries.py",
-      "tests/test_identity_sync.py",
-      "tests/test_v2_identity_model_coverage.py"
-    ],
-    "services/nas_identity_sync.py": [
-      "tests/test_contract_identity.py",
-      "tests/test_fuzz_boundaries.py",
-      "tests/test_identity_sync.py"
     ],
     "services/nas_logging.py": [
       "tests/test_fuzz_boundaries.py",
@@ -525,10 +518,6 @@
       "tests/test_fuzz_boundaries.py",
       "tests/test_operation_lock.py"
     ],
-    "services/nas_setup.py": [
-      "tests/test_adversarial_security.py",
-      "tests/test_setup.py"
-    ],
     "services/nas_setup_config.py": [
       "tests/test_adversarial_security.py",
       "tests/test_fuzz_boundaries.py",
@@ -538,11 +527,6 @@
     ],
     "services/nas_setup_first_start.py": [
       "tests/test_setup_first_start.py"
-    ],
-    "services/nas_state.py": [
-      "tests/test_fuzz_boundaries.py",
-      "tests/test_security_surface.py",
-      "tests/test_state.py"
     ],
     "services/nas_syncthing_devices.py": [
       "tests/test_fuzz_boundaries.py",

@@ -8,13 +8,6 @@ dynamic = ["version"]
 description = "NixOS NAS appliance control-plane commands"
 requires-python = ">=3.12"
 
-[project.scripts]
-nas-cockpit-api-worker = "nas_cockpit_api:worker_main"
-nas-doctor = "nas_doctor:main"
-nas-identity-sync = "nas_identity_sync:main"
-nas-setup = "nas_setup:main"
-nas-state = "nas_state:main"
-
 [tool.setuptools.dynamic]
 version = {file = ["VERSION"]}
 
@@ -22,19 +15,12 @@ version = {file = ["VERSION"]}
 package-dir = {"" = "services"}
 packages = ["nas_policy"]
 py-modules = [
-  "nas_backup_status",
   "nas_common",
-  "nas_cockpit_api",
-  "nas_doctor",
-  "nas_identity_model",
-  "nas_identity_sync",
   "nas_logging",
   "nas_operation_journal",
   "nas_operation_lock",
-  "nas_setup",
   "nas_setup_config",
   "nas_setup_first_start",
-  "nas_state",
   "nas_syncthing_devices",
 ]
 

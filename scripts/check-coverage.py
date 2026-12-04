@@ -9,33 +9,20 @@ import math
 from pathlib import Path
 
 COMBINED_FLOORS = {
-    "services/nas_cockpit_api.py": 49.0,
     "services/nas_common.py": 75.0,
-    "services/nas_doctor.py": 60.0,
-    "services/nas_identity_model.py": 79.0,
-    "services/nas_identity_sync.py": 73.0,
     "services/nas_logging.py": 75.0,
     "services/nas_operation_journal.py": 87.0,
     "services/nas_operation_lock.py": 80.0,
-    "services/nas_setup.py": 51.0,
     "services/nas_setup_config.py": 82.0,
-    "services/nas_state.py": 66.0,
     "services/nas_syncthing_devices.py": 76.0,
 }
 FLOORS = {
-    "services/nas_backup_status.py": 90.0,
-    "services/nas_cockpit_api.py": 79.0,
     "services/nas_common.py": 95.0,
-    "services/nas_doctor.py": 81.0,
-    "services/nas_identity_model.py": 93.0,
-    "services/nas_identity_sync.py": 78.0,
     "services/nas_logging.py": 89.0,
     "services/nas_operation_journal.py": 81.0,
     "services/nas_operation_lock.py": 73.0,
-    "services/nas_setup.py": 62.0,
     "services/nas_setup_config.py": 95.0,
     "services/nas_setup_first_start.py": 75.0,
-    "services/nas_state.py": 65.0,
     "services/nas_syncthing_devices.py": 84.0,
 }
 TOTAL_FLOOR = 70.0

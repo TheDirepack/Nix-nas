@@ -1,0 +1,599 @@
+package cockpitapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"os/user"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+	"unicode/utf8"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
+)
+
+// The setup API listens on a permissioned Unix socket only: no TCP listener
+// exists, and only root and the Caddy service user may connect.
+
+const (
+	routeFirstStart = "/setup/api/first-start"
+	routeStorage    = "/setup/api/storage-options"
+	routePlan       = "/setup/api/first-start/plan"
+	routeJob        = "/setup/api/first-start/job"
+	routeResume     = "/setup/api/first-start/resume"
+	routeFirstRun   = "/setup/api/first-run"
+	routeReboot     = "/setup/api/reboot"
+)
+
+// routeLabel maps a request target to a log-safe route name without paths or queries.
+func routeLabel(target string) string {
+	if i := strings.IndexAny(target, "?#"); i >= 0 {
+		target = target[:i]
+	}
+	switch target {
+	case routeFirstStart, routeStorage, routePlan, routeJob, routeResume, routeFirstRun, routeReboot:
+		return target
+	}
+	return "unknown"
+}
+
+func (a *App) caddyUID() (uint32, bool) {
+	account, err := user.Lookup(a.Cfg.CaddyUser)
+	if err != nil {
+		return 0, false
+	}
+	uid, err := strconv.ParseUint(account.Uid, 10, 32)
+	return uint32(uid), err == nil
+}
+
+func (a *App) defaultPolicy() PeerPolicy {
+	uid, ok := a.caddyUID()
+	return NewPeerPolicy(uid, ok)
+}
+
+func peerCredential(conn net.Conn) (PeerCredential, bool) {
+	unixConn, ok := conn.(*net.UnixConn)
+	if !ok {
+		return PeerCredential{}, false
+	}
+	raw, err := unixConn.SyscallConn()
+	if err != nil {
+		return PeerCredential{}, false
+	}
+	var credentials *unix.Ucred
+	var sockErr error
+	if err := raw.Control(func(fd uintptr) {
+		credentials, sockErr = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
+	}); err != nil || sockErr != nil {
+		return PeerCredential{}, false
+	}
+	return NewPeerCredential(credentials.Uid), true
+}
+
+// gatedListener drops unauthorized peers without a response, bounds the
+// number of live connections, and gives every connection one wall-clock
+// deadline for reading its request. A trickling client cannot extend it.
+type gatedListener struct {
+	net.Listener
+	app  *App
+	gate chan struct{}
+}
+
+type gatedConn struct {
+	net.Conn
+	auth    Authorized
+	release func()
+	once    sync.Once
+}
+
+func (c *gatedConn) Close() error {
+	c.once.Do(c.release)
+	return c.Conn.Close()
+}
+
+func (l *gatedListener) Accept() (net.Conn, error) {
+	for {
+		conn, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		credential, known := peerCredential(conn)
+		auth, allowed := l.app.Policy().Authorize(credential)
+		if !known || !allowed {
+			l.app.diagnostic("nas-setup-api rejected a connection from an unauthorized peer")
+			_ = conn.Close()
+			continue
+		}
+		select {
+		case l.gate <- struct{}{}:
+		default:
+			l.app.diagnostic("nas-setup-api at connection limit; rejecting connection")
+			_ = conn.Close()
+			continue
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(l.app.Cfg.SocketTimeout))
+		return &gatedConn{Conn: conn, auth: auth, release: func() { <-l.gate }}, nil
+	}
+}
+
+// Server is the bound setup API.
+type Server struct {
+	app    *App
+	http   *http.Server
+	gate   chan struct{}
+	listen net.Listener
+}
+
+type diagnosticWriter struct{ app *App }
+
+func (w diagnosticWriter) Write(p []byte) (int, error) {
+	w.app.diagnostic("nas-setup-api server: " + strings.TrimSpace(string(p)))
+	return len(p), nil
+}
+
+func (a *App) permissionSetupSocket(path string) error {
+	dir := filepath.Dir(path)
+	group, err := user.LookupGroup(a.Cfg.CaddyGroup)
+	if err != nil {
+		if err := os.Chmod(dir, 0o700); err != nil {
+			return err
+		}
+		return os.Chmod(path, 0o700)
+	}
+	gid, err := strconv.Atoi(group.Gid)
+	if err != nil {
+		return err
+	}
+	// Production runs as root and takes ownership; elsewhere (tests) the
+	// group and other bits apply without changing ownership.
+	_ = os.Chown(dir, 0, gid)
+	if err := os.Chmod(dir, 0o750); err != nil {
+		return err
+	}
+	_ = os.Chown(path, 0, gid)
+	return os.Chmod(path, 0o770)
+}
+
+// NewServer binds and permissions the setup socket.
+func (a *App) NewServer(path string) (*Server, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, err
+	}
+	if info, err := os.Lstat(path); err == nil && info.Mode().Type() == os.ModeSocket {
+		_ = os.Remove(path)
+	}
+	// Bind under a restrictive umask so the node is never briefly world-accessible.
+	previous := unix.Umask(0o177)
+	listener, err := net.Listen("unix", path)
+	unix.Umask(previous)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.permissionSetupSocket(path); err != nil {
+		_ = listener.Close()
+		return nil, err
+	}
+	limit := a.Cfg.MaxConnections
+	if limit < 1 {
+		limit = 8
+	}
+	gate := make(chan struct{}, limit)
+	server := &http.Server{
+		Handler: &setupHandler{app: a},
+		ConnContext: func(ctx context.Context, conn net.Conn) context.Context {
+			if c, ok := conn.(*gatedConn); ok {
+				return context.WithValue(ctx, authorizedKey{}, c.auth)
+			}
+			return ctx
+		},
+		MaxHeaderBytes: 64 << 10,
+		// One wall-clock deadline for the whole request; handlers clear it once
+		// the body is read so slow commands can still answer.
+		ReadTimeout: a.Cfg.SocketTimeout,
+		ErrorLog:    log.New(diagnosticWriter{a}, "", 0),
+	}
+	server.SetKeepAlivesEnabled(false)
+	return &Server{app: a, http: server, gate: gate, listen: &gatedListener{Listener: listener, app: a, gate: gate}}, nil
+}
+
+// Serve blocks until Close.
+func (s *Server) Serve() error {
+	err := s.http.Serve(s.listen)
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
+}
+
+func (s *Server) Close() error { return s.http.Close() }
+
+// Serve runs the setup API on an absolute socket path until interrupted.
+func (a *App) Serve(path string) error {
+	socket, err := syspath.NewAbsNoDotDot(path)
+	if err != nil {
+		return errors.New("serve requires an absolute socket path")
+	}
+	path = socket.String()
+	server, err := a.NewServer(path)
+	if err != nil {
+		return err
+	}
+	a.info("nas-setup-api listening on unix:" + path)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	go func() { <-ctx.Done(); _ = server.Close() }()
+	return server.Serve()
+}
+
+type authorizedKey struct{}
+
+type setupHandler struct{ app *App }
+
+type errorBody struct {
+	Error string `json:"error"`
+}
+
+func (h *setupHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	a := h.app
+	defer a.info("nas-setup-api " + r.Method + " " + routeLabel(r.RequestURI))
+	control := http.NewResponseController(w)
+	send := func(status int, payload any) {
+		data, err := marshalPlain(payload)
+		if err != nil {
+			status, data = 500, []byte(`{"error":"Internal error"}`)
+		}
+		_ = control.SetWriteDeadline(time.Now().Add(a.Cfg.SocketTimeout))
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(status)
+		_, _ = w.Write(data)
+	}
+	fail := func(err error) { send(errorStatus(err), errorBody{err.Error()}) }
+
+	auth, ok := r.Context().Value(authorizedKey{}).(Authorized)
+	if !ok {
+		send(http.StatusForbidden, errorBody{"Peer is not authorized"})
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		body, err := readBody(r)
+		if err == nil && len(body) != 0 {
+			err = apiErrorf("GET requests must not carry a message body")
+		}
+		if err == nil {
+			err = control.SetReadDeadline(time.Time{})
+		}
+		if err != nil {
+			fail(err)
+			return
+		}
+		status, payload, err := a.handleGet(auth, r)
+		if err != nil {
+			fail(err)
+			return
+		}
+		send(status, payload)
+	case http.MethodPost:
+		if !OriginPermitted(r.Host, r.Header.Values("Origin")) {
+			fail(statusError(403, "Cross-origin setup requests are not permitted"))
+			return
+		}
+		body, err := readBody(r)
+		if err != nil {
+			fail(err)
+			return
+		}
+		_ = control.SetReadDeadline(time.Time{})
+		release, err := a.submissionGuard()
+		if err != nil {
+			fail(err)
+			return
+		}
+		defer release()
+		status, payload, err := a.handlePost(auth, r, body)
+		if err != nil {
+			fail(err)
+			return
+		}
+		send(status, payload)
+	default:
+		send(http.StatusNotImplemented, errorBody{"Unsupported method"})
+	}
+}
+
+// readBody enforces the request framing. GET requests may not carry a body;
+// POST requests need exactly one Content-Length and no Transfer-Encoding.
+func readBody(r *http.Request) ([]byte, error) {
+	chunked := len(r.TransferEncoding) > 0 || r.Header.Get("Transfer-Encoding") != ""
+	if r.Method == http.MethodGet {
+		if len(r.Header.Values("Content-Length")) > 0 || chunked {
+			return nil, apiErrorf("GET requests must not carry a message body")
+		}
+		return nil, nil
+	}
+	if chunked {
+		return nil, apiErrorf("Transfer-Encoding is not supported; send a single Content-Length")
+	}
+	lengths := r.Header.Values("Content-Length")
+	if len(lengths) != 1 {
+		return nil, statusError(411, "POST requests require exactly one Content-Length header")
+	}
+	length, err := strconv.ParseUint(lengths[0], 10, 63)
+	if err != nil {
+		return nil, apiErrorf("Content-Length is malformed")
+	}
+	if length > maxJSONInputBytes {
+		return nil, statusError(413, "JSON request exceeds the input limit")
+	}
+	raw := make([]byte, length)
+	if _, err := io.ReadFull(r.Body, raw); err != nil {
+		if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {
+			return nil, apiErrorf("Request body was truncated")
+		}
+		return nil, apiErrorf("Request body could not be read within the connection deadline")
+	}
+	return raw, nil
+}
+
+// objectBody validates body as UTF-8 JSON object text; an empty body is {}.
+func objectBody(body []byte) (string, error) {
+	if len(body) == 0 {
+		return "{}", nil
+	}
+	if !utf8.Valid(body) || !json.Valid(body) || !ValidSurrogateEscapes(body) {
+		return "", apiErrorf("Invalid JSON request")
+	}
+	if !isJSONObject(body) {
+		return "", apiErrorf("JSON request must be an object")
+	}
+	return string(body), nil
+}
+
+// emptyBody requires a body-less request or an empty JSON object.
+func emptyBody(body []byte) error {
+	text, err := objectBody(body)
+	if err != nil {
+		return err
+	}
+	var none struct{}
+	if !decodeStrict([]byte(text), &none) {
+		return apiErrorf("This request takes no fields")
+	}
+	return nil
+}
+
+func capabilityFromRequest(r *http.Request) (Capability, error) {
+	token, err := NewCapability(r.Header.Get(capabilityHeader))
+	if err != nil {
+		return Capability{}, statusError(401, "Setup capability is missing, invalid, or expired")
+	}
+	return token, nil
+}
+
+func (a *App) authorizedJob(r *http.Request) (JobAuthority, error) {
+	token, err := capabilityFromRequest(r)
+	if err != nil {
+		return JobAuthority{}, err
+	}
+	authority, ok := a.LookupSetupCapability(token)
+	if !ok {
+		return JobAuthority{}, statusError(401, "Setup capability is missing, invalid, or expired")
+	}
+	return authority, nil
+}
+
+func (a *App) authorizeReboot(r *http.Request) (RebootAuthority, error) {
+	token, err := capabilityFromRequest(r)
+	if err != nil {
+		return RebootAuthority{}, err
+	}
+	if a.LookupCompletedSetupCapability(token) {
+		return completedReboot(), nil
+	}
+	authority, ok := a.LookupSetupCapability(token)
+	if !ok {
+		return RebootAuthority{}, statusError(401, "Setup capability is missing, invalid, or expired")
+	}
+	return jobReboot(authority), nil
+}
+
+func (a *App) handleGet(_ Authorized, r *http.Request) (int, any, error) {
+	switch r.RequestURI {
+	case routeFirstStart:
+		status, err := a.firstStartStatus()
+		return 200, status, err
+	case routeStorage:
+		options, err := a.commandDocument([]string{a.setupEntry(), "storage-options"}, false, seconds(60), nil)
+		return 200, options, err
+	case routeJob:
+		authority, err := a.authorizedJob(r)
+		if err != nil {
+			return 0, nil, err
+		}
+		status, err := a.firstStartJobStatus(authority.Job())
+		return 200, status, err
+	}
+	return 404, errorBody{"Not found"}, nil
+}
+
+func (a *App) startFirstStartHTTP(request FirstStartRequest) (StartOutcome, error) {
+	if a.startFirstStartFn != nil {
+		return a.startFirstStartFn(request)
+	}
+	return a.StartFirstStart(request)
+}
+
+const storageHostBusy = "A storage-host operation is still active; retry after it exits"
+
+func (a *App) handlePost(auth Authorized, r *http.Request, body []byte) (int, any, error) {
+	switch r.RequestURI {
+	case routePlan:
+		input, err := objectBody(body)
+		if err != nil {
+			return 0, nil, err
+		}
+		plan, err := a.commandDocument([]string{a.setupEntry(), "create-first-start-plan", "--config", a.Cfg.FirstRunConfig}, false, seconds(60), &input)
+		return 200, plan, err
+	case routeFirstRun:
+		request, err := DecodeFirstStartBody(body)
+		if err != nil {
+			return 0, nil, err
+		}
+		return a.handleFirstRun(auth, request)
+	case routeResume:
+		if err := emptyBody(body); err != nil {
+			return 0, nil, err
+		}
+		return a.handleResume(auth)
+	case routeReboot:
+		if err := emptyBody(body); err != nil {
+			return 0, nil, err
+		}
+		authority, err := a.authorizeReboot(r)
+		if err != nil {
+			return 0, nil, err
+		}
+		return a.handleReboot(auth, authority)
+	}
+	if _, err := objectBody(body); err != nil {
+		return 0, nil, err
+	}
+	return 404, errorBody{"Not found"}, nil
+}
+
+func (a *App) handleFirstRun(_ Authorized, request FirstStartRequest) (int, any, error) {
+	if active, ok := a.readActiveSetupJob(); ok {
+		saved, err := a.firstStartJobStatus(active)
+		if err != nil {
+			return 0, nil, err
+		}
+		if !saved.terminal() {
+			live, err := a.firstStartWorkerLive(active)
+			if err != nil {
+				return 0, nil, err
+			}
+			if live {
+				return 0, nil, statusError(409, "A first-start job is already active; resume it instead")
+			}
+		}
+	}
+	storageActive, err := a.storageHostUnitsActive()
+	if err != nil {
+		return 0, nil, err
+	}
+	if storageActive {
+		return 0, nil, statusError(409, storageHostBusy)
+	}
+	outcome, err := a.startFirstStartHTTP(request)
+	if err != nil {
+		return 0, nil, err
+	}
+	switch {
+	case outcome.submitted != nil:
+		job := *outcome.submitted
+		a.RevokeAllSetupCapabilities()
+		if err := a.recordActiveSetupJob(job); err != nil {
+			return 0, nil, err
+		}
+		capability, err := a.IssueSetupCapability(job)
+		if err != nil {
+			return 0, nil, err
+		}
+		raw, err := marshalPlain(outcome)
+		if err != nil {
+			return 0, nil, err
+		}
+		response, err := withFields(raw, field{"capability", capability.String()})
+		return 200, response, err
+	case outcome.complete != nil:
+		a.RevokeAllSetupCapabilities()
+		a.clearActiveSetupJob()
+		capability, err := a.IssueCompletedSetupCapability(*outcome.complete)
+		if err != nil {
+			return 0, nil, err
+		}
+		response, err := withFields(outcome.complete.raw, field{"capability", capability.String()})
+		return 200, response, err
+	}
+	return 0, nil, errors.New("first-start produced no outcome")
+}
+
+func (a *App) handleResume(_ Authorized) (int, any, error) {
+	job, ok := a.readActiveSetupJob()
+	if !ok {
+		status, err := a.firstStartStatus()
+		if err != nil || !status.Complete() {
+			return 404, errorBody{"No resumable setup state"}, nil
+		}
+		a.RevokeAllSetupCapabilities()
+		capability, err := a.IssueCompletedSetupCapability(status)
+		if err != nil {
+			return 0, nil, err
+		}
+		response, err := withFields(status.raw, field{"capability", capability.String()})
+		return 200, response, err
+	}
+	status, err := a.firstStartJobStatus(job)
+	if err != nil {
+		a.clearActiveSetupJob()
+		a.RevokeJobCapabilities(job)
+		return 404, errorBody{"No active setup job"}, nil
+	}
+	if !status.terminal() {
+		live, err := a.firstStartWorkerLive(job)
+		if err != nil {
+			return 0, nil, err
+		}
+		if !live {
+			storageActive, err := a.storageHostUnitsActive()
+			if err != nil {
+				return 0, nil, err
+			}
+			if storageActive {
+				return 0, nil, statusError(409, storageHostBusy)
+			}
+			// The worker's durable report and manual-recovery state stay untouched;
+			// only this response marks the stopped owner. Retry still rechecks
+			// worker, storage and journal safety.
+			status, err = status.with(
+				field{"status", "failed"}, field{"previousStatus", status.Status},
+				field{"message", "The setup worker stopped before reporting completion. " +
+					"Review the setup journal and any manual-recovery requirements before retrying."},
+			)
+			if err != nil {
+				return 0, nil, err
+			}
+		}
+	}
+	a.RevokeJobCapabilities(job)
+	capability, err := a.IssueSetupCapability(job)
+	if err != nil {
+		return 0, nil, err
+	}
+	response, err := withFields(status.raw, field{"capability", capability.String()})
+	return 200, response, err
+}
+
+func (a *App) handleReboot(_ Authorized, authority RebootAuthority) (int, any, error) {
+	result, err := a.reboot(authority)
+	if err != nil {
+		return 0, nil, err
+	}
+	a.RevokeAllSetupCapabilities()
+	a.clearActiveSetupJob()
+	return 200, result, nil
+}

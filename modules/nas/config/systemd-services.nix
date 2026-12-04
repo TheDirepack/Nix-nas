@@ -21,7 +21,6 @@ let
     nasAlert
     nasControl
     nasIdentitySync
-    nasPythonApplication
     nasSetup
     nasUpdate
     nasZfsMountCheck

@@ -1,193 +1,135 @@
+"""Black-box tests of the Go nas-doctor command; the checks are unit-tested under go/internal/nasdoctor."""
+
 from __future__ import annotations
 
 import json
 import os
 import pathlib
-import sys
+import subprocess
 import tempfile
 import unittest
-from unittest import mock
+
+from tests.go_binaries import binary, v2_snapshot
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "services"))
-
-import nas_doctor  # noqa: E402
-from nas_state import Authority  # noqa: E402
-from tests.go_binaries import binary, v2_snapshot  # noqa: E402
 
 
-class DoctorTests(unittest.TestCase):
-    def write_json(self, path: pathlib.Path, value: object) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(value) + "\n", encoding="utf-8")
-        path.chmod(0o600)
-
-    def test_managed_services_check_reports_reconciled_authority(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = pathlib.Path(temporary)
-            desired = root / "services.yaml"
-            effective = root / "effective.json"
-            desired.write_bytes(b"schemaVersion: 3\nservices: {}\n")
-            self.write_json(effective, v2_snapshot(desired.read_bytes())["effective"])
-            with (
-                mock.patch.dict(os.environ, NAS_V2_GO_BIN=str(binary("nas-v2"))),
-                mock.patch.object(nas_doctor, "MANAGED_SERVICES_SPEC", desired),
-                mock.patch.object(
-                    nas_doctor, "MANAGED_SERVICES_SCHEMA", ROOT / "schemas/managed-services-v3.schema.json"
-                ),
-                mock.patch.object(nas_doctor, "MANAGED_SERVICES_EFFECTIVE", effective),
-                mock.patch.object(
-                    nas_doctor, "_managed_services_platform_path", return_value=root / "missing-platform"
-                ),
-            ):
-                check = nas_doctor._managed_services_check()
-                desired.write_bytes(b"schemaVersion: 999\nservices: {}\n")
-                invalid = nas_doctor._managed_services_check()
-        self.assertEqual("ok", check.status)
-        self.assertIn("0 services", check.summary)
-        self.assertEqual("critical", invalid.status)
-        self.assertIn("desired state is invalid", invalid.summary)
-        self.assertIn("schemaVersion", invalid.detail or "")
-
-    def test_managed_services_check_detects_effective_drift(self) -> None:
-        expected = {"schemaVersion": 3, "generation": 4, "services": {"core": {"enabled": True}}}
-        with tempfile.TemporaryDirectory() as temporary:
-            effective = pathlib.Path(temporary) / "effective.json"
-            self.write_json(effective, {**expected, "generation": 3})
-            with (
-                mock.patch.object(nas_doctor, "MANAGED_SERVICES_EFFECTIVE", effective),
-                mock.patch.object(nas_doctor, "_compile_managed_services", return_value=expected),
-            ):
-                check = nas_doctor._managed_services_check()
-        self.assertEqual("critical", check.status)
-        self.assertIn("does not match services.yaml", check.summary)
-        self.assertIn("desiredGeneration=4", check.detail or "")
-
-    def test_managed_services_check_reports_invalid_desired_state(self) -> None:
-        with mock.patch.object(
-            nas_doctor,
-            "_compile_managed_services",
-            side_effect=nas_doctor.ManagedServicesDiagnosticError("missing platform capability: podman"),
-        ):
-            check = nas_doctor._managed_services_check()
-        self.assertEqual("critical", check.status)
-        self.assertIn("desired state is invalid", check.summary)
-        self.assertIn("missing platform capability: podman", check.detail or "")
-        self.assertIn("services.yaml", check.remediation or "")
-
-    def test_managed_services_check_reports_missing_effective_state(self) -> None:
-        expected = {"schemaVersion": 3, "generation": 7, "services": {}}
-        with tempfile.TemporaryDirectory() as temporary:
-            effective = pathlib.Path(temporary) / "missing-effective.json"
-            with (
-                mock.patch.object(nas_doctor, "MANAGED_SERVICES_EFFECTIVE", effective),
-                mock.patch.object(nas_doctor, "_compile_managed_services", return_value=expected),
-            ):
-                check = nas_doctor._managed_services_check()
-        self.assertEqual("warning", check.status)
-        self.assertIn("effective state is absent", check.summary)
-        self.assertEqual(str(effective), check.detail)
-        self.assertIn("reconcile", check.remediation or "")
-
-    def test_unified_report_is_healthy_without_legacy_migration_state(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = pathlib.Path(temporary)
-            version = root / "VERSION"
-            version.write_text("2.1.0-alpha.22\n", encoding="utf-8")
-            state_authority = root / "authority"
-            state_authority.mkdir()
-            setup_state = root / "setup-state.json"
-            setup_journal = root / "setup-journal.json"
-            first_start = root / "first-start.json"
-            digest = "a" * 64
-            self.write_json(setup_state, {"schemaVersion": 2, "status": "complete", "planDigest": digest})
-            self.write_json(setup_journal, {"schemaVersion": 1, "status": "complete"})
-            self.write_json(first_start, {"schemaVersion": 2, "status": "complete", "planDigest": digest})
-            patches = (
-                mock.patch.object(nas_doctor, "VERSION_FILE", version),
-                mock.patch.object(nas_doctor, "SETUP_STATE", setup_state),
-                mock.patch.object(nas_doctor, "SETUP_JOURNAL", setup_journal),
-                mock.patch.object(nas_doctor, "FIRST_START_STATUS", first_start),
-                mock.patch.object(
-                    nas_doctor,
-                    "_managed_services_check",
-                    return_value=nas_doctor.Check(
-                        "runtime.managed-services", "ok", "Managed Services V2 is reconciled"
-                    ),
-                ),
-                mock.patch.object(nas_doctor, "authorities", return_value=(Authority("test", str(state_authority)),)),
-                mock.patch.object(nas_doctor, "operation_state", return_value={"busyClasses": [], "active": []}),
-            )
-            with __import__("contextlib").ExitStack() as stack:
-                for patcher in patches:
-                    stack.enter_context(patcher)
-                report = nas_doctor.build_report()
-            self.assertEqual("healthy", report["status"])
-            self.assertNotIn("migrations", report)
-            self.assertTrue(any(item["id"] == "state.registry" for item in report["checks"]))
-            self.assertTrue(any(item["id"] == "runtime.managed-services" for item in report["checks"]))
-
-    def test_human_report_surfaces_summary_and_remediation(self) -> None:
-        payload = {
-            "status": "degraded",
-            "summary": {"ok": 2, "warning": 1, "critical": 0, "info": 1},
-            "checks": [
-                {
-                    "id": "setup.state",
-                    "status": "warning",
-                    "summary": "Setup needs attention",
-                    "detail": "final preflight was skipped",
-                    "remediation": "Run the complete preflight",
-                }
-            ],
-        }
-        rendered = nas_doctor._human(payload)
-        self.assertIn("Checks: 2 ok, 1 warning, 0 critical, 1 info", rendered)
-        self.assertIn("Next: Run the complete preflight", rendered)
-
-    def test_authority_lstat_errors_are_reported_and_other_authorities_continue(self) -> None:
-        authorities = (Authority("broken", "/broken"), Authority("absent", "/absent", optional=True))
-        for error in (PermissionError("denied"), NotADirectoryError("bad parent")):
-            with (
-                self.subTest(error=error),
-                mock.patch.object(nas_doctor, "authorities", return_value=authorities),
-                mock.patch.object(pathlib.Path, "lstat", side_effect=[error, FileNotFoundError()]),
-            ):
-                checks, _ = nas_doctor._authority_checks(False)
-                by_id = {check.id: check for check in checks}
-                self.assertEqual(by_id["state.authority.broken"].status, "critical")
-                self.assertEqual(by_id["state.authority.broken"].detail, str(error))
-                self.assertEqual(by_id["state.authority.absent"].status, "ok")
-
-    def test_unsafe_operation_root_is_reported_instead_of_crashing(self) -> None:
-        ok = nas_doctor.Check("test", "ok", "ok")
-        with (
-            mock.patch.object(nas_doctor, "_version_check", return_value=ok),
-            mock.patch.object(nas_doctor, "_setup_checks", return_value=[]),
-            mock.patch.object(nas_doctor, "_managed_services_check", return_value=ok),
-            mock.patch.object(nas_doctor, "_operation_hygiene_checks", return_value=[]),
-            mock.patch.object(nas_doctor, "_authority_checks", return_value=([], None)),
-            mock.patch.object(nas_doctor, "operation_state", side_effect=RuntimeError("unsafe operation root")),
-        ):
-            report = nas_doctor.build_report()
-        coordinator = next(check for check in report["checks"] if check["id"] == "operations.coordinator")
-        self.assertEqual(coordinator["status"], "warning")
-        self.assertIn("unsafe operation root", coordinator["detail"])
-        self.assertEqual(report["status"], "degraded")
-
-    def test_doctor_warns_about_coordination_environment_contamination(self) -> None:
-        with mock.patch.dict(
-            os.environ,
+class DoctorCommandTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = pathlib.Path(self.temporary.name)
+        operations = self.root / "operations"
+        operations.mkdir(mode=0o770)
+        operations.chmod(0o770)
+        authority = self.root / "authority"
+        authority.mkdir()
+        (self.root / "VERSION").write_text("2.1.0-alpha.22\n")
+        self.desired = self.root / "services.yaml"
+        self.desired.write_bytes(b"schemaVersion: 3\nservices: {}\n")
+        self.effective = self.root / "effective.json"
+        self.effective.write_text(json.dumps(v2_snapshot(self.desired.read_bytes())["effective"]))
+        digest = "a" * 64
+        (self.root / "setup-state.json").write_text(json.dumps({"status": "complete", "planDigest": digest}))
+        (self.root / "setup-journal.json").write_text(json.dumps({"status": "complete"}))
+        registry = [
             {
-                "NAS_OPERATION_COORDINATED": "1",
-                nas_doctor.COORDINATION_TOKEN_ENV: "forged-token",
-            },
-            clear=False,
-        ):
-            checks = nas_doctor._operation_hygiene_checks(deep=False)
-        by_id = {item.id: item for item in checks}
-        self.assertNotIn("operations.legacy-environment", by_id)
-        self.assertEqual("warning", by_id["operations.inherited-token"].status)
+                "name": "test",
+                "source": str(authority),
+                "kind": "path",
+                "sensitive": False,
+                "optional": False,
+                "restoreStrategy": "path-policy",
+                "owner": "root",
+                "group": "root",
+                "rootMode": "0750",
+            }
+        ]
+        self.env = {
+            **{k: v for k, v in os.environ.items() if not k.startswith("NAS_")},
+            "NAS_V2_GO_BIN": str(binary("nas-v2")),
+            "NAS_V2_SPEC": str(self.desired),
+            "NAS_V2_SCHEMA": str(ROOT / "schemas/managed-services-v3.schema.json"),
+            "NAS_V2_PLATFORM": str(self.root / "missing-platform.json"),
+            "NAS_V2_EFFECTIVE": str(self.effective),
+            "NAS_SETUP_STATE": str(self.root / "setup-state.json"),
+            "NAS_SETUP_JOURNAL": str(self.root / "setup-journal.json"),
+            "NAS_FIRST_START_STATUS": str(self.root / "first-start.json"),
+            "NAS_STATE_REGISTRY_JSON": json.dumps(registry),
+            "NAS_VERSION_FILE": str(self.root / "VERSION"),
+            "NAS_OPERATION_ROOT": str(operations),
+        }
+
+    def run_doctor(self, *args: str, env: dict[str, str] | None = None):
+        return subprocess.run(
+            [str(binary("nas-doctor")), *args],
+            env=env or self.env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+
+    def report(self, *args: str, env: dict[str, str] | None = None) -> tuple[int, dict]:
+        result = self.run_doctor("--json", *args, env=env)
+        return result.returncode, json.loads(result.stdout)
+
+    def check(self, report: dict, check_id: str) -> dict:
+        return next(item for item in report["checks"] if item["id"] == check_id)
+
+    def test_report_is_healthy_when_desired_effective_and_authorities_agree(self) -> None:
+        code, report = self.report()
+        self.assertEqual(0, code, report)
+        self.assertEqual("healthy", report["status"])
+        self.assertEqual(1, report["schemaVersion"])
+        self.assertNotIn("migrations", report)
+        self.assertIn("0 services", self.check(report, "runtime.managed-services")["summary"])
+        self.assertEqual(report["registryDigest"], self.check(report, "state.registry")["detail"])
+
+    def test_invalid_desired_state_is_critical_with_compiler_detail(self) -> None:
+        self.desired.write_bytes(b"schemaVersion: 999\nservices: {}\n")
+        code, report = self.report()
+        self.assertEqual(2, code)
+        check = self.check(report, "runtime.managed-services")
+        self.assertEqual("critical", check["status"])
+        self.assertIn("desired state is invalid", check["summary"])
+        self.assertIn("schemaVersion", check["detail"])
+
+    def test_effective_drift_and_absence_are_reported(self) -> None:
+        effective = json.loads(self.effective.read_text())
+        effective["generation"] = effective.get("generation", 0) + 1
+        self.effective.write_text(json.dumps(effective))
+        code, report = self.report()
+        self.assertEqual(2, code)
+        self.assertIn("does not match services.yaml", self.check(report, "runtime.managed-services")["summary"])
+        self.effective.unlink()
+        code, report = self.report()
+        self.assertEqual(1, code)
+        self.assertEqual("warning", self.check(report, "runtime.managed-services")["status"])
+
+    def test_missing_registry_is_critical_and_unsafe_authority_is_reported(self) -> None:
+        env = {k: v for k, v in self.env.items() if k != "NAS_STATE_REGISTRY_JSON"}
+        code, report = self.report(env=env)
+        self.assertEqual(2, code)
+        self.assertEqual("critical", self.check(report, "state.registry")["status"])
+        self.assertIsNone(report["registryDigest"])
+
+    def test_inherited_coordination_token_is_flagged(self) -> None:
+        code, report = self.report(env={**self.env, "NAS_OPERATION_COORDINATION_TOKEN": "f" * 32})
+        self.assertEqual("warning", self.check(report, "operations.inherited-token")["status"])
+        self.assertEqual(1, code)
+
+    def test_human_output_summarizes_checks(self) -> None:
+        result = self.run_doctor()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("NAS doctor: healthy", result.stdout)
+        self.assertIn("Checks:", result.stdout)
+
+    def test_deep_mode_checks_the_operation_root_policy(self) -> None:
+        code, report = self.report("--deep")
+        policy = self.check(report, "operations.root-policy")
+        self.assertIn(policy["status"], {"critical", "ok"})
+        self.assertIn(code, {0, 2})
 
 
 if __name__ == "__main__":

@@ -19,7 +19,6 @@ else:
     import nas_common as common
     import nas_logging as nas_logging
     import nas_setup_config as setup_config
-    import nas_state as nas_state
     import nas_syncthing_devices as syncthing_devices
 
 
@@ -57,20 +56,6 @@ if HAS_HYPOTHESIS:
             self.assertNotIn("/", normalized)
             self.assertNotIn("\\", normalized)
             self.assertFalse(any(ord(character) < 32 or ord(character) == 127 for character in normalized))
-
-        @settings(max_examples=350, deadline=None)
-        @given(st.text(max_size=5000))
-        def test_state_archive_member_parser_is_total_and_bounded(self, value: str) -> None:
-            try:
-                normalized = nas_state.safe_member_name(value)
-            except nas_state.StateError:
-                return
-            self.assertFalse(normalized.is_absolute())
-            self.assertNotIn("..", normalized.parts)
-            self.assertFalse(any(ord(character) < 32 or ord(character) == 127 for character in normalized.as_posix()))
-            self.assertLessEqual(len(normalized.as_posix().encode("utf-8")), nas_state.MAX_ARCHIVE_MEMBER_NAME_BYTES)
-            for part in normalized.parts:
-                self.assertLessEqual(len(part.encode("utf-8")), nas_state.MAX_ARCHIVE_COMPONENT_BYTES)
 
         @settings(max_examples=300, deadline=None)
         @given(st.text(max_size=300))

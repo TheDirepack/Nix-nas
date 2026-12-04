@@ -14,9 +14,7 @@ for path in (SERVICES, ROOT / "tests"):
         sys.path.insert(0, str(path))
 
 import adversarial_payloads as payloads
-import nas_cockpit_api as cockpit_api
 import nas_common as common
-import nas_identity_model as identity_model
 import nas_setup_config as setup_config
 import nas_syncthing_devices as syncthing_devices
 from tests.go_binaries import binary
@@ -42,12 +40,8 @@ class AdversarialInputTests(unittest.TestCase):
     def test_identifiers_reject_injection_payloads(self) -> None:
         for payload in payloads.ALL_TEXT_PAYLOADS:
             with self.subTest(payload=repr(payload)):
-                with self.assertRaises((identity_model.SyncError, syncthing_devices.DeviceError)):
-                    identity_model.validate_uid(payload)
                 with self.assertRaises(syncthing_devices.DeviceError):
                     syncthing_devices.validate_username(payload)
-                with self.assertRaises(cockpit_api.ApiError):
-                    cockpit_api.set_managed_service(payload, "always")
 
     def test_session_instance_ids_reject_hostile_payloads(self) -> None:
         for payload in payloads.PATH_PAYLOADS:

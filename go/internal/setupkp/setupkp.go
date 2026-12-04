@@ -1,5 +1,5 @@
 // Package setupkp implements the KeePass steps of first-start setup that
-// nas-setup (Python) delegates over stdin: the password strength floor, the
+// nas-setup delegates over stdin: the password strength floor, the
 // salted journal verifier and the never-replace database guard.
 package setupkp
 

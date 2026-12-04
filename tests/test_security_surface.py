@@ -13,12 +13,10 @@ from unittest import mock
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "services"))
 sys.path.insert(0, str(ROOT / "tests"))
-from adversarial_payloads import CONTROL_PAYLOADS, PATH_PAYLOADS, SHELL_PAYLOADS, SQL_PAYLOADS, XSS_PAYLOADS
+from adversarial_payloads import CONTROL_PAYLOADS, SHELL_PAYLOADS
 
 import nas_common as common
-import nas_cockpit_api as api
 import nas_setup_config as setup_config
-import nas_state as state
 
 
 class SecuritySurfaceTests(unittest.TestCase):
@@ -267,28 +265,6 @@ class SecuritySurfaceTests(unittest.TestCase):
             with self.subTest(raw=raw):
                 self.assertEqual(common.split_groups(raw), set())
                 self.assertFalse(common.application_capability_allowed(common.split_groups(raw), "demo"))
-
-    def test_injection_payloads_are_rejected_as_v2_service_ids(self):
-        for raw in SHELL_PAYLOADS + SQL_PAYLOADS + XSS_PAYLOADS + PATH_PAYLOADS:
-            with (
-                self.subTest(raw=raw),
-                mock.patch.object(api, "acquire_operation") as lock,
-                mock.patch.object(api, "run") as run,
-            ):
-                with self.assertRaises(api.ApiError):
-                    api.set_managed_service(raw, "always")
-                lock.assert_not_called()
-                run.assert_not_called()
-
-    def test_archive_traversal_payloads_cannot_escape_posix_staging_root(self):
-        for raw in PATH_PAYLOADS:
-            with self.subTest(raw=raw):
-                try:
-                    accepted = state.safe_member_name(raw)
-                except state.StateError:
-                    continue
-                self.assertFalse(accepted.is_absolute())
-                self.assertNotIn("..", accepted.parts)
 
     def test_setup_storage_does_not_accept_shellish_devices(self):
         for raw in SHELL_PAYLOADS:

@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import unittest
 
-from repo_test_utils import ROOT, keepass_sources, text
+from repo_test_utils import ROOT, go_setup_sources, keepass_sources, text
 
 
 class ContractTests(unittest.TestCase):
@@ -131,7 +131,7 @@ class ContractTests(unittest.TestCase):
     def test_identity_runtime_stays_boot_side_and_retires_only_bootstrap_credentials(self) -> None:
         applications = text("modules/nas/config/application-services.nix")
         services = text("modules/nas/config/systemd-services.nix")
-        setup = text("services/nas_setup.py")
+        setup = go_setup_sources()
         secrets = keepass_sources()
         self.assertIn("nas-bootstrap-runtime-select.service", applications)
         self.assertIn("bootstrapAuthentikDataDir", applications)
@@ -140,10 +140,9 @@ class ContractTests(unittest.TestCase):
         self.assertNotIn("operational-runtime-select", applications)
         self.assertNotIn("promote_bootstrap_runtime", setup)
         self.assertIn("identity-database-regeneration", setup)
-        self.assertIn("regenerate_boot_identity_databases", setup)
+        self.assertIn("regenerateBootIdentityDatabases", setup)
         self.assertIn("retire-bootstrap", setup)
         self.assertIn("retire-authentik-bootstrap-stdin", setup)
-        self.assertNotIn('run_root(["mv", str(source), str(destination)])', setup)
         self.assertIn("func (a *App) cmdRetire(", secrets)
         self.assertIn("hasBootToken && api.Secret().Equal(bootToken.Secret())", secrets)
         self.assertIn('ConditionPathExists = "!/var/lib/nas-setup/state.json"', services)
@@ -153,7 +152,7 @@ class ContractTests(unittest.TestCase):
         base = text("modules/nas/internal/base.nix")
         secrets = keepass_sources()
         services = text("modules/nas/config/systemd-services.nix")
-        setup = text("services/nas_setup.py")
+        setup = go_setup_sources()
         self.assertIn("nas-bootstrap-authentik-secrets", applications)
         self.assertIn("openssl rand -hex 64", applications)
         # The bootstrap password must never be embedded from the Nix
@@ -170,8 +169,7 @@ class ContractTests(unittest.TestCase):
         self.assertNotIn("EnvironmentFile = [ authentikEnvironmentFile ];", applications)
         self.assertIn("ConditionPathExists = authentikRuntimeEnvironmentFile;", services)
         self.assertNotIn('ConditionPathExists = [ "${secretRoot}/ready" authentikEnvironmentFile ];', services)
-        self.assertIn("retire_bootstrap_runtime", setup)
-        self.assertNotIn('run_root(["find", str(bootstrap_root), "-mindepth", "1", "-delete"])', setup)
+        self.assertIn("retireBootstrapRuntime", setup)
         self.assertIn('"/^AUTHENTIK_BOOTSTRAP_/d"', setup)
         blueprint = text("authentik/blueprints/nas-automation.yaml")
         self.assertIn("authentik_core.view_token", blueprint)
@@ -309,12 +307,12 @@ class ContractTests(unittest.TestCase):
     def test_managed_service_memory_policy_is_declared_without_feature_catalog(self) -> None:
         observability = text("modules/nas/config/observability.nix")
         systemd = text("modules/nas/config/systemd-services.nix")
-        identity_model = text("services/nas_identity_model.py")
+        identity_model = text("go/internal/identity/model.go")
         self.assertIn('victoriaAllowed = "96MiB";', observability)
         self.assertIn('victoriaHigh = "128M";', observability)
         self.assertIn("MemoryHigh = memoryPolicy.victoriaHigh", observability)
         self.assertIn('GOMEMLIMIT = "192MiB"', systemd)
-        self.assertIn('"numConnections": 1', identity_model)
+        self.assertIn("NumConnections: 1", identity_model)
         self.assertFalse((ROOT / "modules/nas/internal/feature-catalog.nix").exists())
 
     def test_vm_first_start_exercises_gui_and_cli_boundaries(self) -> None:

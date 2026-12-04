@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import importlib.util
 import hashlib
 import json
 import os
@@ -8,7 +7,6 @@ import pathlib
 import sys
 import tempfile
 import unittest
-from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SERVICES = ROOT / "services"
@@ -21,12 +19,6 @@ from tests.v2_reference import nas_v2_editor as editor  # noqa: E402
 from tests import v2_reference_spec as v2spec  # noqa: E402
 
 SCHEMA = ROOT / "schemas" / "managed-services-v3.schema.json"
-
-SPEC = importlib.util.spec_from_file_location("nas_cockpit_api_ws07", SERVICES / "nas_cockpit_api.py")  # noqa: E402
-assert SPEC and SPEC.loader
-api = importlib.util.module_from_spec(SPEC)
-sys.modules[SPEC.name] = api
-SPEC.loader.exec_module(api)
 
 
 def write_services_yaml(path: pathlib.Path, content: str = "") -> pathlib.Path:
@@ -238,10 +230,16 @@ class Ws07EffectiveStateTests(unittest.TestCase):
             desired.write_text(valid_desired_text(), encoding="utf-8")
             missing = root / "missing.json"
             status = editor.status(desired_path=desired, effective_path=missing, schema_path=SCHEMA)
-            # Simulate cockpit_api managed_job_rows filtering
-            with mock.patch.object(api, "managed_services_status", return_value=status):
-                rows = api.managed_job_rows()
-                self.assertEqual(rows, [], "Unverified jobs must not be launchable when effective missing")
+            # The Cockpit worker launches only rows that are managed, effective, verified and available.
+            launchable = [
+                row
+                for row in status["services"]
+                if row.get("workloadKind") == "job"
+                and row.get("effective")
+                and row.get("verified")
+                and row.get("available")
+            ]
+            self.assertEqual(launchable, [], "Unverified jobs must not be launchable when effective missing")
             result = json.loads(control_call(desired, missing, "status").stdout)
             backup_row = next(r for r in result["services"] if r["id"] == "backup")
             self.assertFalse(backup_row["effective"])
@@ -281,15 +279,12 @@ class Ws07EffectiveStateTests(unittest.TestCase):
             effective = root / "effective.json"
             effective.write_text(json.dumps(valid_effective_content()), encoding="utf-8")
             status = editor.status(desired_path=desired, effective_path=effective, schema_path=SCHEMA)
-            # Simulate cockpit_api service_states merging
-            with (
-                mock.patch.object(api, "managed_services_status", return_value=status),
-                mock.patch.object(
-                    api,
-                    "service_states",
-                    return_value={"demo.service": {"activeState": "active", "subState": "running"}},
-                ),
-            ):
-                # managed_job_rows should now include backup when verified
-                rows = api.managed_job_rows()
-                self.assertTrue(any(r["id"] == "backup" for r in rows))
+            rows = [
+                row
+                for row in status["services"]
+                if row.get("workloadKind") == "job"
+                and row.get("effective")
+                and row.get("verified")
+                and row.get("available")
+            ]
+            self.assertTrue(any(r["id"] == "backup" for r in rows))

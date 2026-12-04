@@ -62,7 +62,8 @@ class GoToolingTests(unittest.TestCase):
         for command in sorted(os.listdir(ROOT / "go/cmd")):
             self.assertIn(f'"cmd/{command}"', nix + accounts)
         self.assertIn("nasCockpitDispatch = buildNasGoModule", accounts)
-        self.assertIn("main.workerPath=${nasPythonApplication}/libexec/nas-cockpit-api-worker", accounts)
+        self.assertNotIn("main.workerPath", accounts)
+        self.assertNotIn("nas-cockpit-api-worker", accounts)
         self.assertIn('exec ${nasCockpitApiScript} "$@"', accounts)
 
     def test_nix_reconcile_runs_the_native_apply_command(self) -> None:
