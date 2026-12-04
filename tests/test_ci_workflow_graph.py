@@ -76,7 +76,10 @@ class CiWorkflowGraphTests(unittest.TestCase):
     def test_workflow_has_expected_staged_job_set_and_triggers(self) -> None:
         self.assertEqual(set(self.jobs), self.JOBS)
         triggers = self.workflow["on"]
-        self.assertIn("pull_request", triggers)
+        self.assertEqual(
+            set(triggers["pull_request"]["types"]),
+            {"opened", "synchronize", "reopened", "ready_for_review", "converted_to_draft"},
+        )
         self.assertIn("workflow_dispatch", triggers)
         self.assertIn("schedule", triggers)
         self.assertEqual(triggers["push"]["branches"], ["main"])
@@ -448,7 +451,7 @@ class CiWorkflowGraphTests(unittest.TestCase):
     def test_installer_media_is_resolved_once_and_cached_by_content(self) -> None:
         prepare = self.jobs["prepare"]
         resolver = next(step for step in prepare["steps"] if step.get("id") == "installer-media")
-        self.assertIn("test-tier != 'fast'", resolver["if"])
+        self.assertNotIn("if", resolver)
         self.assertIn("latest-nixos-minimal-x86_64-linux.iso.sha256", resolver["run"])
         self.assertEqual(prepare["outputs"]["installer-iso-url"], "${{ steps.installer-media.outputs.url }}")
         self.assertEqual(prepare["outputs"]["installer-iso-sha256"], "${{ steps.installer-media.outputs.sha256 }}")
@@ -502,13 +505,21 @@ class CiWorkflowGraphTests(unittest.TestCase):
                 expected = f"url={release}\nsha256={digest.lower()}\n" if expected_status == 0 else ""
                 self.assertEqual(output.read_text(encoding="utf-8"), expected)
 
-    def test_full_stack_and_installer_qualify_every_commit(self) -> None:
-        integration_if = str(self.jobs["integration"].get("if", ""))
-        installer_if = str(self.jobs["installer"].get("if", ""))
-        self.assertIn("github.event_name == 'pull_request'", integration_if)
-        self.assertIn("github.event_name != 'workflow_dispatch'", installer_if)
-        prepare = self.serialized(self.jobs["prepare"])
-        self.assertIn("github.event_name == 'pull_request'", prepare)
+    def test_vm_tier_is_selected_once_before_preparation(self) -> None:
+        prepare = self.jobs["prepare"]
+        condition = prepare["if"]
+        self.assertIn("github.event_name == 'pull_request' && github.event.pull_request.draft == false", condition)
+        self.assertIn("github.event_name == 'schedule'", condition)
+        self.assertIn("github.event_name == 'push'", condition)
+        self.assertIn("github.event.inputs.test-tier == 'installer'", condition)
+        self.assertIn("github.event.inputs.test-tier == 'full'", condition)
+        self.assertNotIn("github.event.inputs.test-tier == 'fast'", condition)
+        for name in ("integration", "installer"):
+            self.assertEqual(self.jobs[name]["if"], "${{ !cancelled() && needs.prepare.result == 'success' }}")
+        for step in prepare["steps"]:
+            self.assertNotIn("github.event_name", step.get("if", ""))
+        summary = next(step for step in self.jobs["summary"]["steps"] if "ci-summary.py" in step.get("run", ""))
+        self.assertEqual(summary["env"]["PR_DRAFT"], "${{ github.event.pull_request.draft }}")
 
     def test_installed_zap_has_an_immutable_default_without_repository_variables(self) -> None:
         image = self.jobs["installed-security"]["env"]["NAS_ZAP_IMAGE"]
