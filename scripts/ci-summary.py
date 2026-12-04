@@ -23,7 +23,7 @@ BASE_JOBS = {
     "browser",
 }
 SLOW_JOBS = {"source-fuzz"}
-INSTALLED_SECURITY_JOBS = {"installed-security"}
+INSTALLED_SECURITY_JOBS = {"scanner-controls", "installed-security"}
 KNOWN_JOBS = frozenset(BASE_JOBS | SLOW_JOBS | INSTALLED_SECURITY_JOBS | {"coverage-diff", "integration", "installer"})
 
 
