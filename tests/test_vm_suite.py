@@ -383,11 +383,13 @@ fail() { echo "$*" >&2; exit 1; }
         wait = source[start : source.index("\n}", start) + 2]
         phase = source.split('log "Secret stop/reactivation transaction"', 1)[1].split("\nactivate_secrets\n", 1)[0]
         before, after = phase.split("\nrun_as_admin nas-secrets stop\n", 1)
-        for unit in ("authentik", "caddy"):
-            self.assertIn(
-                f'{unit}_invocation="$(systemctl show {unit}.service --property=InvocationID --value)"', before
-            )
-            self.assertIn(f'wait_invocation_stopped {unit}.service "${unit}_invocation"', after)
+        for unit, variable in (
+            ("authentik.service", "authentik_invocation"),
+            ("caddy.service", "caddy_invocation"),
+            ("nas-zfs-mount-guard.service", "mount_guard_invocation"),
+        ):
+            self.assertIn(f'{variable}="$(systemctl show {unit} --property=InvocationID --value)"', before)
+            self.assertIn(f'wait_invocation_stopped {unit} "${variable}"', after)
         self.assertIn("! systemctl is-active --quiet nas-protected-services.target", after)
         self.assertIn("[[ ! -e /run/nas-secrets ]]", after)
         for invocation, state, expected in (("new", "active", 0), ("old", "inactive", 0), ("old", "active", 1)):

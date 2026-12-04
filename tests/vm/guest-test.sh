@@ -1814,6 +1814,7 @@ log "Secret stop/reactivation transaction"
 python3 "$CONFIG_DIR/tests/vm/oci-probe.py" create
 caddy_invocation="$(systemctl show caddy.service --property=InvocationID --value)"
 authentik_invocation="$(systemctl show authentik.service --property=InvocationID --value)"
+mount_guard_invocation="$(systemctl show nas-zfs-mount-guard.service --property=InvocationID --value)"
 run_as_admin nas-secrets stop
 wait_inactive nas-v2-vm-oci-persist.service
 python3 "$CONFIG_DIR/tests/vm/oci-probe.py" locked
@@ -1821,7 +1822,8 @@ python3 "$CONFIG_DIR/tests/vm/oci-probe.py" locked
 wait_invocation_stopped caddy.service "$caddy_invocation"
 wait_inactive copyparty.service
 wait_invocation_stopped authentik.service "$authentik_invocation"
-wait_inactive nas-zfs-mount-guard.service
+# Dependencies can check the still-mounted unencrypted dataset while locked.
+wait_invocation_stopped nas-zfs-mount-guard.service "$mount_guard_invocation"
 ! systemctl is-active --quiet nas-protected-services.target || fail "protected target remained active after secret stop"
 wait_active nas-cockpit-sso.service
 ! systemctl is-active --quiet cockpit.socket || fail "stock Cockpit socket started after setup"
