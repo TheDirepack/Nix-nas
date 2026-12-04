@@ -33,6 +33,7 @@ class CiWorkflowGraphTests(unittest.TestCase):
         "integration",
         "installer",
         "source-fuzz",
+        "scanner-controls",
         "installed-security",
         "summary",
         "maintenance",
@@ -513,19 +514,24 @@ class CiWorkflowGraphTests(unittest.TestCase):
         image = self.jobs["installed-security"]["env"]["NAS_ZAP_IMAGE"]
         self.assertRegex(image, r"vars\.NAS_ZAP_IMAGE\s*\|\|\s*'ghcr\.io/zaproxy/zaproxy@sha256:[a-f0-9]{64}'")
 
-    def test_native_scanner_controls_are_fatal_and_retain_their_evidence(self) -> None:
-        job = self.jobs["installed-security"]
+    def test_native_scanner_controls_are_independent_fatal_and_retain_evidence(self) -> None:
+        job = self.jobs["scanner-controls"]
+        installed = self.jobs["installed-security"]
+        self.assertEqual(self.needs(job), {"qualification"})
         controls = next((step for step in job["steps"] if step.get("id") == "zap-controls"), None)
         self.assertIsNotNone(controls, "source-built scanners lack native hardened and vulnerable CI controls")
         assert controls is not None
         self.assertEqual(controls["env"]["NAS_ZAP_NATIVE_TEST"], "1")
         self.assertIn("tests.slow_zap_native", controls["run"])
-        self.assertIn("NAS_ZAP_IMAGE", job["env"])
-        report = next(step for step in job["steps"] if step.get("name") == "Report all installed-security failures")
-        self.assertIn("zap-controls=${{ steps.zap-controls.outcome }}", report["run"])
-        artifact = next(step for step in job["steps"] if step.get("name") == "Retain installed security evidence")
+        self.assertNotIn("continue-on-error", controls)
+        self.assertEqual(job["env"]["NAS_ZAP_IMAGE"], installed["env"]["NAS_ZAP_IMAGE"])
+        self.assertEqual(job["if"].replace("needs.qualification", "needs.prepare"), installed["if"])
+        self.assertNotIn("vm-bundle-handoff", self.serialized(job))
+        self.assertNotIn("tests.slow_zap_native", self.serialized(installed))
+        artifact = next(step for step in job["steps"] if step.get("name") == "Retain native scanner evidence")
         self.assertEqual(artifact["if"], "always()")
         self.assertIn("zap-native-controls", artifact["with"]["path"])
+        self.assertIn("scanner-controls", self.needs(self.jobs["summary"]))
 
     def test_long_fuzz_searches_run_only_when_manually_triggered(self) -> None:
         fuzz = self.jobs["source-fuzz"]
@@ -579,9 +585,13 @@ class CiWorkflowGraphTests(unittest.TestCase):
         self.assertIn("deleted_runs < 200", text)
         self.assertIn("deleted_caches < 200", text)
 
-    def test_downstream_dependencies_preserve_stage_order(self) -> None:
+    def test_downstream_dependencies_follow_artifacts_and_qualification_policy(self) -> None:
         self.assertEqual(self.needs(self.jobs["prepare"]), {"qualification"})
-        self.assertEqual(self.needs(self.jobs["browser"]), {"prepare"})
+        self.assertEqual(self.needs(self.jobs["browser"]), {"prerequisites", "cockpit"})
+        browser_if = self.jobs["browser"]["if"]
+        self.assertIn("needs.prerequisites.result == 'success'", browser_if)
+        self.assertIn("needs.cockpit.result == 'success'", browser_if)
+        self.assertNotIn("needs.prepare", browser_if)
         self.assertEqual(self.needs(self.jobs["integration"]), {"prepare"})
         self.assertEqual(
             self.needs(self.jobs["installer"]),
