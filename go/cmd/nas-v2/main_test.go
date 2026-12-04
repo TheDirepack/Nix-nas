@@ -69,19 +69,38 @@ func TestCLIRejectsConflictingPlatformFlags(t *testing.T) {
 	}
 }
 
-func applyCLIFixture(t *testing.T) (root, desired, schema, effective string) {
+func v2TestFixturePath(t *testing.T, variable, relative string) string {
 	t.Helper()
-	root = t.TempDir()
-	repo, err := filepath.Abs("../../..")
+	if path := os.Getenv(variable); path != "" {
+		return path
+	}
+	path, err := filepath.Abs(filepath.Join("../../..", relative))
 	if err != nil {
 		t.Fatal(err)
 	}
+	return path
+}
+
+func v2TestExecutable(t *testing.T, name string) string {
+	t.Helper()
+	path, err := exec.LookPath(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func applyCLIFixture(t *testing.T) (root, desired, schema, effective string) {
+	t.Helper()
+	root = t.TempDir()
+	policy := v2TestFixturePath(t, "NAS_V2_TEST_POLICY_DIR", "services/nas_policy")
+	truePath := v2TestExecutable(t, "true")
 	runtime := filepath.Join(root, "runtime")
 	if err := os.Mkdir(runtime, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	desired = filepath.Join(root, "services.yaml")
-	schema = filepath.Join(repo, "schemas/managed-services-v3.schema.json")
+	schema = v2TestFixturePath(t, "NAS_V2_TEST_SCHEMA", "schemas/managed-services-v3.schema.json")
 	effective = filepath.Join(runtime, "selected-effective.json")
 	for key, value := range map[string]string{
 		"NAS_V2_DESIRED":                 filepath.Join(root, "inherited-services.yaml"),
@@ -100,11 +119,11 @@ func applyCLIFixture(t *testing.T) (root, desired, schema, effective string) {
 		"NAS_V2_HISTORY_REPOSITORY":      "",
 		"NAS_V2_GENERATION_READER_GROUP": "",
 		"NAS_V2_APPLY_BUDGET":            "",
-		"NAS_V2_CADDY_BIN":               "/bin/true",
-		"NAS_V2_IDENTITY_HEADERS":        filepath.Join(repo, "services/nas_policy/identity-headers.json"),
-		"NAS_V2_PROBE_POLICY":            filepath.Join(repo, "services/nas_policy/proxy-probes.caddy"),
-		"NAS_V2_SYSTEMD_ANALYZE_BIN":     "/bin/true",
-		"NAS_V2_SYSTEMCTL_BIN":           "/bin/true",
+		"NAS_V2_CADDY_BIN":               truePath,
+		"NAS_V2_IDENTITY_HEADERS":        filepath.Join(policy, "identity-headers.json"),
+		"NAS_V2_PROBE_POLICY":            filepath.Join(policy, "proxy-probes.caddy"),
+		"NAS_V2_SYSTEMD_ANALYZE_BIN":     truePath,
+		"NAS_V2_SYSTEMCTL_BIN":           truePath,
 	} {
 		t.Setenv(key, value)
 	}

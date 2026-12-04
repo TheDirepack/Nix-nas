@@ -135,7 +135,7 @@ func backupFixture(t *testing.T) backupRuntime {
 	return backupRuntime{
 		inventory: filepath.Join(root, "inventory.json"), state: filepath.Join(root, "state.json"),
 		paths: filepath.Join(root, "paths"), staging: filepath.Join(root, "staging"),
-		zfs: "/bin/false", systemctl: "/bin/true",
+		zfs: v2TestExecutable(t, "false"), systemctl: v2TestExecutable(t, "true"),
 	}
 }
 

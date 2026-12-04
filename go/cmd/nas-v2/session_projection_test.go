@@ -13,7 +13,7 @@ import (
 
 func sessionProjectionFixture(t *testing.T, scope, root, variable string) map[string]any {
 	t.Helper()
-	schema, err := loadOfflineSchema("../../../schemas/managed-services-v3.schema.json")
+	schema, err := loadOfflineSchema(v2TestFixturePath(t, "NAS_V2_TEST_SCHEMA", "schemas/managed-services-v3.schema.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
