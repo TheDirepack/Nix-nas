@@ -40,7 +40,7 @@ class CiSummaryTests(unittest.TestCase):
         )
         self.assertEqual(
             expected,
-            set(ci_summary.BASE_JOBS) | {"coverage-diff", "integration", "installer"},
+            set(ci_summary.BASE_JOBS) | ci_summary.VM_JOBS | {"coverage-diff"},
         )
         _, bad = ci_summary.summarize(
             self.results(expected),
@@ -58,7 +58,7 @@ class CiSummaryTests(unittest.TestCase):
             "fix/shared-pr-qualification-probe-contract",
             "fast",
         )
-        self.assertEqual(expected, set(ci_summary.BASE_JOBS) | {"coverage-diff", "integration", "installer"})
+        self.assertEqual(expected, set(ci_summary.BASE_JOBS) | ci_summary.VM_JOBS | {"coverage-diff"})
         needs = self.results(expected)
         needs["coverage-diff"]["result"] = "skipped"
         _, bad = ci_summary.summarize(
@@ -79,7 +79,24 @@ class CiSummaryTests(unittest.TestCase):
             "release",
             "fast",
         )
-        self.assertEqual(expected, set(ci_summary.BASE_JOBS) | {"integration", "installer"})
+        self.assertEqual(expected, set(ci_summary.BASE_JOBS) | ci_summary.VM_JOBS)
+
+    def test_draft_pr_keeps_basic_checks_and_requires_full_qualification_when_ready(self) -> None:
+        event = ("pull_request", "refs/pull/40/merge", "main", "fast")
+        basic = ci_summary.expected_jobs(*event, pr_draft=True)
+        self.assertEqual(basic, set(ci_summary.BASE_JOBS) | {"coverage-diff"})
+        self.assertTrue(ci_summary.VM_JOBS.isdisjoint(basic))
+        needs = self.results(basic)
+        summary, bad = ci_summary.summarize(needs, *event, pr_draft=True)
+        self.assertIn("Qualification tier: **basic**", summary)
+        self.assertEqual(bad, [])
+        summary, bad = ci_summary.summarize(needs, *event, pr_draft=False)
+        self.assertIn("Qualification tier: **merge preparation**", summary)
+        self.assertEqual(set(bad), {f"{name}=skipped (required)" for name in ci_summary.VM_JOBS})
+
+    def test_schedule_retains_full_release_qualification(self) -> None:
+        expected = ci_summary.expected_jobs("schedule", "refs/heads/main", "", "")
+        self.assertEqual(expected, set(ci_summary.BASE_JOBS) | ci_summary.VM_JOBS | ci_summary.INSTALLED_SECURITY_JOBS)
 
     def test_fast_dispatch_keeps_parallel_qualification_and_browser(self) -> None:
         expected = ci_summary.expected_jobs(
@@ -107,14 +124,7 @@ class CiSummaryTests(unittest.TestCase):
         )
         self.assertEqual(
             expected,
-            set(ci_summary.BASE_JOBS)
-            | {
-                "integration",
-                "installer",
-                "source-fuzz",
-                "scanner-controls",
-                "installed-security",
-            },
+            set(ci_summary.BASE_JOBS) | ci_summary.VM_JOBS | ci_summary.SLOW_JOBS | ci_summary.INSTALLED_SECURITY_JOBS,
         )
         for name in ci_summary.INSTALLED_SECURITY_JOBS:
             with self.subTest(job=name):
@@ -133,7 +143,7 @@ class CiSummaryTests(unittest.TestCase):
         )
         self.assertEqual(
             installer_dispatch,
-            set(ci_summary.BASE_JOBS) | {"integration", "installer"},
+            set(ci_summary.BASE_JOBS) | ci_summary.VM_JOBS,
         )
         self.assertNotIn("source-fuzz", installer_dispatch)
 
@@ -141,13 +151,7 @@ class CiSummaryTests(unittest.TestCase):
         expected = ci_summary.expected_jobs("push", "refs/heads/main", "", "fast")
         self.assertEqual(
             expected,
-            set(ci_summary.BASE_JOBS)
-            | {
-                "integration",
-                "installer",
-                "scanner-controls",
-                "installed-security",
-            },
+            set(ci_summary.BASE_JOBS) | ci_summary.VM_JOBS | ci_summary.INSTALLED_SECURITY_JOBS,
         )
         # Long fuzz searches are manual-only and never ride along with
         # automatic events.
