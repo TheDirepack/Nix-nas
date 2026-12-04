@@ -10,6 +10,8 @@ import subprocess
 import tempfile
 import unittest
 
+import yaml
+
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 WRAPPER = ROOT / "scripts" / "vm-pytest.sh"
@@ -783,7 +785,13 @@ fail() { echo "$*" >&2; exit 1; }
         self.assertIn('configuration="$PACKAGE_UPGRADE_FLAKE"', reconfigure)
         self.assertIn('rebuild switch --flake "path:$SOURCE#$configuration"', reconfigure)
         self.assertIn("sort -V -C", reconfigure)
-        self.assertIn('NAS_QEMU_PACKAGE_UPGRADE: "1"', workflow)
+        installer_job = yaml.load(workflow, Loader=yaml.BaseLoader)["jobs"]["installer"]
+        legs = installer_job["strategy"]["matrix"]["include"]
+        upgrade = next(leg for leg in legs if leg["mode"] == "package-upgrade")
+        self.assertEqual(upgrade["package_upgrade"], "1")
+        lifecycle = next(step for step in installer_job["steps"] if step.get("id") == "lifecycle")
+        self.assertEqual(lifecycle["env"]["NAS_QEMU_PACKAGE_UPGRADE"], "${{ matrix.package_upgrade }}")
+        self.assertIn("./scripts/qemu-test.sh installer", lifecycle["run"])
         self.assertIn("final-vm-evidence/installed-console.log", workflow)
 
     def test_upgrade_initializes_older_packages_before_mutable_application_state(self) -> None:
