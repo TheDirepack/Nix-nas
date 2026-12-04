@@ -444,6 +444,63 @@ class CiWorkflowGraphTests(unittest.TestCase):
         self.assertEqual(browser["if"], "${{ !cancelled() && steps.lifecycle.outcome == 'success' }}")
         self.assertIn("matrix.mode", browser["env"]["NAS_FINAL_VM_EVIDENCE_DIR"])
 
+    def test_installer_media_is_resolved_once_and_cached_by_content(self) -> None:
+        prepare = self.jobs["prepare"]
+        resolver = next(step for step in prepare["steps"] if step.get("id") == "installer-media")
+        self.assertIn("test-tier != 'fast'", resolver["if"])
+        self.assertIn("latest-nixos-minimal-x86_64-linux.iso.sha256", resolver["run"])
+        self.assertEqual(prepare["outputs"]["installer-iso-url"], "${{ steps.installer-media.outputs.url }}")
+        self.assertEqual(prepare["outputs"]["installer-iso-sha256"], "${{ steps.installer-media.outputs.sha256 }}")
+        for name in ("installer", "installed-security"):
+            job = self.jobs[name]
+            self.assertEqual(job["env"]["NAS_NIXOS_ISO_URL"], "${{ needs.prepare.outputs.installer-iso-url }}")
+            self.assertEqual(job["env"]["NAS_NIXOS_ISO_SHA256"], "${{ needs.prepare.outputs.installer-iso-sha256 }}")
+            cache = next(step for step in job["steps"] if step.get("name") == "Restore immutable installer media")
+            self.assertEqual(cache["with"]["path"], "~/.cache/nixos-nas-qemu/*.iso")
+            self.assertTrue(cache["with"]["key"].endswith("-${{ needs.prepare.outputs.installer-iso-sha256 }}"))
+            self.assertNotIn("restore-keys", cache["with"])
+
+    def test_installer_media_resolution_rejects_invalid_or_moving_metadata(self) -> None:
+        resolver = next(step for step in self.jobs["prepare"]["steps"] if step.get("id") == "installer-media")
+        digest = "A" * 64
+        release = "https://releases.nixos.org/nixos/26.05/revision/minimal.iso"
+        cases = (
+            (digest, release + ".sha256", 0),
+            ("invalid", release + ".sha256", 1),
+            (digest, "https://channels.nixos.org/latest.iso.sha256", 1),
+        )
+        for checksum, url, expected_status in cases:
+            with self.subTest(checksum=checksum, url=url), tempfile.TemporaryDirectory() as raw:
+                root = pathlib.Path(raw)
+                curl = root / "curl"
+                curl.write_text(
+                    "#!/usr/bin/env bash\nset -eu\n"
+                    'while (($#)); do if [[ "$1" == --output ]]; then '
+                    'printf "%s  minimal.iso\\n" "$FAKE_CHECKSUM" > "$2"; shift; fi; shift; done\n'
+                    'printf "%s" "$FAKE_URL"\n',
+                    encoding="utf-8",
+                )
+                curl.chmod(0o700)
+                output = root / "output"
+                output.touch()
+                result = subprocess.run(
+                    ["bash", "-c", resolver["run"]],
+                    env={
+                        **os.environ,
+                        "PATH": str(root) + os.pathsep + os.environ["PATH"],
+                        "FAKE_CHECKSUM": checksum,
+                        "FAKE_URL": url,
+                        "GITHUB_OUTPUT": str(output),
+                    },
+                    text=True,
+                    capture_output=True,
+                    timeout=10,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, expected_status, result.stderr)
+                expected = f"url={release}\nsha256={digest.lower()}\n" if expected_status == 0 else ""
+                self.assertEqual(output.read_text(encoding="utf-8"), expected)
+
     def test_full_stack_and_installer_qualify_every_commit(self) -> None:
         integration_if = str(self.jobs["integration"].get("if", ""))
         installer_if = str(self.jobs["installer"].get("if", ""))
