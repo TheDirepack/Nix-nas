@@ -433,15 +433,11 @@ setup_reboot_failure_diagnostics() {
       'sudo -n journalctl -b -u nas-vm-setup-reboot-e2e.service -n 120 --no-pager | tail -c 16000' >&2 || true
 }
 
-run_setup_reboot_e2e() {
+wait_for_setup_reboot_e2e() {
   local ssh_key=$1 now deadline result
   local -a ssh_args
   mapfile -t ssh_args < <(ssh_options "$ssh_key")
-  log "Verifying completed setup across two clean reboots"
-  ssh "${ssh_args[@]}" \
-    -o ServerAliveInterval=15 -o ServerAliveCountMax=20 \
-    -p "$SSH_PORT" admin@127.0.0.1 \
-    'sudo -n nas-vm-guest-test --setup-reboot-e2e --start'
+  log "Waiting for completed setup evidence across two clean reboots"
   deadline="$(( $(date +%s) + $(nas_vm_timeout_value setupRebootLifecycle) ))"
   while :; do
     now="$(date +%s)"
@@ -763,14 +759,17 @@ run_installer() {
     return 0
   fi
 
+  # Start the reboot check over the guest suite's SSH connection. The host
+  # reconnects only to poll for evidence after the guest schedules a reboot.
   timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
     "${NAS_QEMU_GUEST_TEST_TIMEOUT:-$(nas_vm_guest_watchdog_seconds)}" \
     ssh "${ssh_args[@]}" \
       -o ServerAliveInterval=15 -o ServerAliveCountMax=20 \
       -p "$SSH_PORT" admin@127.0.0.1 \
-      "sudo -n env NAS_TEST_TIMEOUT=$(nas_vm_ordinary_wait_seconds) nas-vm-guest-test /dev/vdb"
+      "sudo -n env NAS_TEST_TIMEOUT=$(nas_vm_ordinary_wait_seconds) nas-vm-guest-test /dev/vdb &&
+       sudo -n nas-vm-guest-test --setup-reboot-e2e --start"
 
-  run_setup_reboot_e2e "$ssh_key"
+  wait_for_setup_reboot_e2e "$ssh_key"
 
   log "Exercising post-install activation, failed-candidate, and rollback paths"
   timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \

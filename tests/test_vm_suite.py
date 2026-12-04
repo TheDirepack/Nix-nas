@@ -292,7 +292,6 @@ nas_vm_timeout_value() { if [[ "$OUTCOME" == timeout ]]; then echo 0; else echo 
 ssh() {
   case "$*" in
     *journalctl*) echo "REBOOT-RUNNER-JOURNAL"; return "$DIAGNOSTICS_STATUS" ;;
-    *--start*) return 0 ;;
     *setup-reboot-e2e-result.json*)
       if [[ "$OUTCOME" == ok ]]; then
         echo '{"schemaVersion":1,"ok":true,"verifiedReboots":2}'
@@ -303,7 +302,7 @@ ssh() {
   esac
 }
 timeout() { echo "DIAGNOSTICS-BOUND: $*" >&2; shift 4; "$@"; }
-run_setup_reboot_e2e unused-test-key
+wait_for_setup_reboot_e2e unused-test-key
 """,
                     ],
                     env={**os.environ, "OUTCOME": outcome, "DIAGNOSTICS_STATUS": str(diagnostics_status)},
@@ -715,9 +714,12 @@ fail() { echo "$*" >&2; exit 1; }
         self.assertIn('"$activate_path" --listen "$public_address:$public_port"', guest_test)
         self.assertNotIn('"$activate_path" --accept --listen', guest_test)
         self.assertNotIn("--exit-idle-time=300s", guest_test)
-        self.assertIn("run_setup_reboot_e2e", qemu)
+        self.assertIn("wait_for_setup_reboot_e2e", qemu)
         self.assertIn("setupRebootLifecycle", qemu)
-        self.assertIn("nas-vm-guest-test --setup-reboot-e2e --start", qemu)
+        self.assertIn(
+            "nas-vm-guest-test /dev/vdb &&\n       sudo -n nas-vm-guest-test --setup-reboot-e2e --start",
+            qemu,
+        )
 
     def test_install_ready_reference_does_not_declaratively_synthesize_a_runtime_administrator(self) -> None:
         ready = (ROOT / "tests/nixos/ready.nix").read_text(encoding="utf-8")
