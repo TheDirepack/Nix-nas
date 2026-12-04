@@ -19,12 +19,12 @@ BASE_JOBS = {
     "prerequisites",
     *PARALLEL_QUALIFICATION_JOBS,
     "qualification",
-    "prepare",
     "browser",
 }
+VM_JOBS = {"prepare", "integration", "installer"}
 SLOW_JOBS = {"source-fuzz"}
 INSTALLED_SECURITY_JOBS = {"scanner-controls", "installed-security"}
-KNOWN_JOBS = frozenset(BASE_JOBS | SLOW_JOBS | INSTALLED_SECURITY_JOBS | {"coverage-diff", "integration", "installer"})
+KNOWN_JOBS = frozenset(BASE_JOBS | VM_JOBS | SLOW_JOBS | INSTALLED_SECURITY_JOBS | {"coverage-diff"})
 
 
 def _main_or_release_ref(ref: str) -> bool:
@@ -36,11 +36,10 @@ def expected_jobs(
     ref: str,
     base_ref: str,
     test_tier: str,
+    pr_draft: bool = False,
 ) -> set[str]:
-    # Every run performs shared prerequisite validation, fans out the independent
-    # qualification branches, joins them at one gate, prepares the reviewed
-    # products, and exercises the deterministic browser suite. The explicit
-    # fast dispatch tier skips only the expensive Nix/VM work inside prepare.
+    # Every run performs shared source qualification and deterministic browser
+    # checks. Draft PRs and fast dispatches stop before expensive VM preparation.
     expected = set(BASE_JOBS)
 
     # Stacked fixes still compare against main; do not silently skip the
@@ -51,20 +50,16 @@ def expected_jobs(
     }:
         expected.add("coverage-diff")
 
-    # Full-stack QEMU and the official-ISO install tier qualify every commit.
-    # Long smart-fuzz searches run only when an operator explicitly requests
-    # the full dispatch tier after deterministic qualification has succeeded.
-    integration_run = (
-        event_name in {"pull_request", "schedule"}
-        or event_name == "push"
+    # Ready PRs qualify both VM matrices. Main and scheduled qualification
+    # retain their existing release coverage; an absent draft flag is not a
+    # reason to skip pre-merge qualification.
+    vm_required = (
+        (event_name == "pull_request" and not pr_draft)
+        or event_name in {"push", "schedule"}
         or (event_name == "workflow_dispatch" and test_tier in {"full", "installer"})
     )
-    if integration_run:
-        expected.add("integration")
-
-    installer_run = event_name != "workflow_dispatch" or test_tier in {"full", "installer"}
-    if installer_run:
-        expected.add("installer")
+    if vm_required:
+        expected.update(VM_JOBS)
 
     manual_full_dispatch = event_name == "workflow_dispatch" and test_tier == "full"
     if manual_full_dispatch:
@@ -84,9 +79,18 @@ def summarize(
     ref: str,
     base_ref: str,
     test_tier: str,
+    pr_draft: bool = False,
 ) -> tuple[str, list[str]]:
-    expected = expected_jobs(event_name, ref, base_ref, test_tier)
-    lines = ["## CI pipeline summary", "", "| Stage | Result |", "| --- | --- |"]
+    expected = expected_jobs(event_name, ref, base_ref, test_tier, pr_draft)
+    if SLOW_JOBS <= expected:
+        tier = "full (including source fuzz)"
+    elif INSTALLED_SECURITY_JOBS <= expected:
+        tier = "release"
+    elif VM_JOBS <= expected:
+        tier = "merge preparation"
+    else:
+        tier = "basic"
+    lines = ["## CI pipeline summary", "", f"Qualification tier: **{tier}**", "", "| Stage | Result |", "| --- | --- |"]
     bad: list[str] = []
 
     for name, data in sorted(needs.items()):
@@ -112,6 +116,7 @@ def main() -> int:
         os.environ.get("REF", ""),
         os.environ.get("BASE_REF", ""),
         os.environ.get("TEST_TIER", "fast"),
+        os.environ.get("PR_DRAFT", "").lower() == "true",
     )
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary_path:
