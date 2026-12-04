@@ -107,7 +107,14 @@ class CiSummaryTests(unittest.TestCase):
         )
         self.assertEqual(
             expected,
-            set(ci_summary.BASE_JOBS) | {"integration", "installer", "source-fuzz", "scanner-controls", "installed-security"},
+            set(ci_summary.BASE_JOBS)
+            | {
+                "integration",
+                "installer",
+                "source-fuzz",
+                "scanner-controls",
+                "installed-security",
+            },
         )
         for name in ci_summary.INSTALLED_SECURITY_JOBS:
             with self.subTest(job=name):
