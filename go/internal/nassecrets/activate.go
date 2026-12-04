@@ -465,6 +465,11 @@ func (a *App) activate(ctx context.Context, mode Mode, src PasswordSource) txn.E
 	if err != nil {
 		return a.finish(tx.Abort(a.report(ctx, err)))
 	}
+	// The regenerated database may still be migrating. Stopping the protected
+	// target during a non-atomic Authentik migration can leave a partial schema.
+	if _, setup := mode.(SetupMode); setup && !a.systemctl(ctx, unitArgs("start", nil, unitAuthentikMig)...) {
+		return a.finish(tx.Abort(a.report(ctx, fail(ExitServiceStart, "Authentik migration failed before setup activation; inspect authentik-migrate.service."))))
+	}
 	swapped, err := tx.Swap(ctx)
 	if err != nil {
 		return a.finish(tx.Abort(a.report(ctx, err)))
