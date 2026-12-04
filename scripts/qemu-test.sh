@@ -433,8 +433,23 @@ setup_reboot_failure_diagnostics() {
       'sudo -n journalctl -b -u nas-vm-setup-reboot-e2e.service -n 120 --no-pager | tail -c 16000' >&2 || true
 }
 
+start_installed_vm() (
+  # A daemonized VM must not inherit the installer lock.
+  exec {NAS_QEMU_SHARED_LOCK_FD}>&-
+  qemu-system-x86_64 \
+    "${accel[@]}" \
+    -m "$MEMORY_MIB" -smp "$CPUS" \
+    -drive "file=$os_disk,format=qcow2,if=virtio" \
+    -drive "file=$data_disk,format=qcow2,if=virtio" \
+    "${extra_drive_args[@]}" \
+    -device virtio-rng-pci \
+    "${network_args[@]}" \
+    -display none -chardev "file,id=nas-console,path=${boot_log//,/,,},append=on" \
+    -serial chardev:nas-console -daemonize -pidfile "$pidfile" "$@"
+)
+
 wait_for_setup_reboot_e2e() {
-  local ssh_key=$1 now deadline result
+  local ssh_key=$1 pidfile=$2 now deadline result reboots=0
   local -a ssh_args
   mapfile -t ssh_args < <(ssh_options "$ssh_key")
   log "Waiting for completed setup evidence across two clean reboots"
@@ -445,9 +460,16 @@ wait_for_setup_reboot_e2e() {
       setup_reboot_failure_diagnostics "$ssh_key"
       die "timed out waiting for the setup reboot E2E report"
     fi
+    if [[ ! -e "$pidfile" ]]; then
+      (( reboots < 2 )) || die "installed VM exited after the second setup reboot"
+      reboots=$((reboots + 1))
+      log "Booting the installed VM after setup reboot $reboots of 2"
+      start_installed_vm -no-reboot
+    fi
     if result="$(ssh "${ssh_args[@]}" -o ConnectTimeout=5 -p "$SSH_PORT" admin@127.0.0.1 \
       'sudo -n cat /var/lib/nas-test/setup-reboot-e2e-result.json' 2>/dev/null)"; then
-      if jq -e '.schemaVersion == 1 and .ok == true and .verifiedReboots == 2' <<<"$result" >/dev/null; then
+      if (( reboots == 2 )) &&
+        jq -e '.schemaVersion == 1 and .ok == true and .verifiedReboots == 2' <<<"$result" >/dev/null; then
         printf '%s\n' "$result"
         return 0
       fi
@@ -700,20 +722,12 @@ run_installer() {
   fi
   if [[ ! -s "$pidfile" ]]; then
     vm_started_by_this_run=true
-    (
-      # QEMU -daemonize must never inherit the caller's flock descriptor.
-      # The parent installer still holds it until startup is verified.
-      exec {NAS_QEMU_SHARED_LOCK_FD}>&-
-      qemu-system-x86_64 \
-        "${accel[@]}" \
-        -m "$MEMORY_MIB" -smp "$CPUS" \
-        -drive "file=$os_disk,format=qcow2,if=virtio" \
-        -drive "file=$data_disk,format=qcow2,if=virtio" \
-        "${extra_drive_args[@]}" \
-        -device virtio-rng-pci \
-        "${network_args[@]}" \
-        -display none -serial "file:$boot_log" -daemonize -pidfile "$pidfile"
-    )
+    # Discard the emulator and its forwarding state after each guest reboot.
+    local -a reboot_args=()
+    if [[ "$persistent_mode" != 1 ]]; then
+      reboot_args=(-no-reboot)
+    fi
+    start_installed_vm "${reboot_args[@]}"
   fi
 
   mapfile -t ssh_args < <(ssh_options "$ssh_key")
@@ -769,7 +783,7 @@ run_installer() {
       "sudo -n env NAS_TEST_TIMEOUT=$(nas_vm_ordinary_wait_seconds) nas-vm-guest-test /dev/vdb &&
        sudo -n nas-vm-guest-test --setup-reboot-e2e --start"
 
-  wait_for_setup_reboot_e2e "$ssh_key"
+  wait_for_setup_reboot_e2e "$ssh_key" "$pidfile"
 
   log "Exercising post-install activation, failed-candidate, and rollback paths"
   timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
@@ -795,15 +809,7 @@ run_installer() {
   boot_log="$STATE_DIR/post-switch-console.log"
   rm -f "$boot_log" "$pidfile"
   log "Rebooting the switched generation for persistence verification"
-  qemu-system-x86_64 \
-    "${accel[@]}" \
-    -m "$MEMORY_MIB" -smp "$CPUS" \
-    -drive "file=$os_disk,format=qcow2,if=virtio" \
-    -drive "file=$data_disk,format=qcow2,if=virtio" \
-    "${extra_drive_args[@]}" \
-    -device virtio-rng-pci \
-    "${network_args[@]}" \
-    -display none -serial "file:$boot_log" -daemonize -pidfile "$pidfile"
+  start_installed_vm
   trap cleanup_vm EXIT INT TERM
   if ! wait_for_ssh "$ssh_key"; then
     cat "$boot_log" >&2 || true

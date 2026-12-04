@@ -289,10 +289,24 @@ SSH_PORT=2222
 log() { :; }
 die() { echo "$*" >&2; exit 1; }
 nas_vm_timeout_value() { if [[ "$OUTCOME" == timeout ]]; then echo 0; else echo 600; fi; }
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+pidfile=$scratch/qemu.pid
+boot=0
+start_installed_vm() {
+  [[ "$*" == -no-reboot ]] || exit 99
+  boot=$((boot + 1))
+  touch "$pidfile"
+}
+sleep() { :; }
 ssh() {
   case "$*" in
     *journalctl*) echo "REBOOT-RUNNER-JOURNAL"; return "$DIAGNOSTICS_STATUS" ;;
     *setup-reboot-e2e-result.json*)
+      if (( boot == 1 )); then
+        rm "$pidfile"
+        return 255
+      fi
       if [[ "$OUTCOME" == ok ]]; then
         echo '{"schemaVersion":1,"ok":true,"verifiedReboots":2}'
       else
@@ -302,7 +316,8 @@ ssh() {
   esac
 }
 timeout() { echo "DIAGNOSTICS-BOUND: $*" >&2; shift 4; "$@"; }
-wait_for_setup_reboot_e2e unused-test-key
+wait_for_setup_reboot_e2e unused-test-key "$pidfile"
+[[ "$boot" == 2 ]]
 """,
                     ],
                     env={**os.environ, "OUTCOME": outcome, "DIAGNOSTICS_STATUS": str(diagnostics_status)},
