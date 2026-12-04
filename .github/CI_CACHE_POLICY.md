@@ -87,13 +87,22 @@ The successful main CI run's handoff is also the immutable Nix input consumed by
 
 This keeps granular caches where they are useful across runs while making a single verified artifact the source of truth inside one run. The artifact contains Nix store closures only; it does not contain mutable VM state and does not represent a passed test by itself.
 
+## Qualification tiers
+
+- Draft PR commits and explicit `fast` dispatches run source contracts, static/configuration checks, unit and coverage, security, hermeticity, Cockpit build, and the full deterministic browser suite. Main-targeting PRs also compare coverage against main. They do not prepare the Nix VM handoff or run appliance VMs.
+- Mark a draft PR ready for review to trigger merge preparation automatically. Both integration and both installer legs must pass. Further commits to ready PRs repeat that qualification; converting back to draft resumes basic checks.
+- Explicit `installer` dispatches run both VM matrices without installed-security or source fuzz.
+- Main pushes and schedules retain both VM matrices and both installed-security jobs. Only explicit `full` dispatches additionally run the long source-fuzz suite. Release eligibility still requires the successful exact main push CI run and its handoff.
+
+Basic success is not merge qualification. Require the ready-for-review run for the exact current PR revision to finish successfully before merging; repository branch-protection configuration is separate from the workflow.
+
 ## Pipeline ordering
 
 1. **Shared qualification prerequisites** — validate repository/test contracts and realize the pinned Nix test-tool closure once so later Nix qualification branches can reuse it through the shared cache.
 2. **Parallel qualification fan-out** — static/configuration, unit/coverage, security/Caddy, unprivileged hermeticity, and Cockpit qualification run independently. Each branch owns only prerequisites that do not benefit the others and reports all of its subcheck failures before failing.
 3. **PR coverage drift** — when applicable, start as soon as the unit branch finishes and compare current coverage with the exact main baseline without waiting for unrelated qualification branches.
 4. **Qualification gate** — join the shared prerequisites and every parallel qualification result. Expensive product preparation starts only after the complete inexpensive qualification layer succeeds.
-5. **Prepare reusable build handoff** — consume the already-reviewed Cockpit artifact, restore/build the reusable Nix package set once, build/export the exact installable system closures once, publish the complete Nix handoff, and produce source-archive evidence.
+5. **Prepare reusable build handoff (merge preparation and release tiers only)** — consume the already-reviewed Cockpit artifact, restore/build the reusable Nix package set once, build/export the exact installable system closures once, publish the complete Nix handoff, and produce source-archive evidence.
 6. **Independent runtime qualification** — the deterministic browser suite starts as soon as shared prerequisites and the Cockpit bundle producer pass, without waiting for Nix preparation. Both QEMU integration legs and both official-media installer legs (fresh installation and package upgrade) start after the prepared handoff, with independent runners and evidence. Each installer leg retains its own reboot, lifecycle, and final browser/security checks.
 7. **Independent adversarial qualification** — on applicable runs, native scanner controls start after the qualification gate without importing a VM handoff. Installed-command and ZAP workloads start after preparation, share one separately provisioned appliance through disposable overlays, and report independent failures together. Both the native scanner controls and installed-security job must pass.
 8. **Final qualification** — on explicit full dispatches, `scripts/run-fuzz.py` runs after deterministic integration, installer and browser qualification. The pipeline summary joins every required result; concurrency does not change event/tier selection or release eligibility.
