@@ -71,6 +71,17 @@ class V2SessionRuntimeTests(unittest.TestCase):
             *flags,
         )
 
+    def test_unknown_action_prints_session_usage(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = pathlib.Path(raw)
+            help_result = self.invoke(root, "--help")
+            rejected = self.invoke(root, "--unknown-option")
+        self.assertEqual(help_result.returncode, 0, help_result.stderr)
+        self.assertIn("usage: nas-managed-session", help_result.stdout)
+        self.assertEqual(rejected.returncode, 2)
+        self.assertEqual(rejected.stdout, "")
+        self.assertIn(help_result.stdout, rejected.stderr)
+
     def test_instance_volume_substitution_stays_shell_free(self):
         with tempfile.TemporaryDirectory() as raw:
             root = pathlib.Path(raw)

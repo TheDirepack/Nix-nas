@@ -262,12 +262,14 @@ func (ioStreams sessionCommand) perform(ctx context.Context, action string, desc
 }
 
 func runSession(ctx context.Context, args []string, input io.Reader, stdout, stderr io.Writer) int {
+	const usage = "usage: nas-managed-session {start|stop-instance|restart|stop|cleanup} [ARGS]"
 	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
-		fmt.Fprintln(stdout, "usage: nas-managed-session {start|stop-instance|restart|stop|cleanup} [ARGS]")
+		fmt.Fprintln(stdout, usage)
 		return 0
 	}
 	if len(args) == 0 || !slices.Contains([]string{"start", "stop-instance", "restart", "stop", "cleanup"}, args[0]) {
 		fmt.Fprintln(stderr, "invalid managed session action")
+		fmt.Fprintln(stderr, usage)
 		return 2
 	}
 	action := args[0]
