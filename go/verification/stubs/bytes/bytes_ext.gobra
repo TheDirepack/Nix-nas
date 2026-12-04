@@ -1,0 +1,78 @@
+// +gobra
+
+// Declarations used by go/ beyond Gobra's bundled bytes stub.
+
+package bytes
+
+pred (b *Buffer) Mem()
+
+// "The zero value for Buffer is an empty buffer ready to use."
+ghost
+requires acc(b)
+ensures b.Mem()
+decreases
+func (b *Buffer) Init()
+
+// "The slice is valid for use only until the next buffer modification": the
+// buffer's contents are handed over and the buffer is not used afterwards.
+requires b.Mem()
+ensures forall i int :: { &r0[i] } 0 <= i && i < len(r0) ==> acc(&r0[i])
+decreases _
+func (b *Buffer) Bytes() (r0 []byte)
+
+decreases _
+func (b *Buffer) Read(p []byte) (n int, err error)
+
+decreases _
+func (b *Buffer) ReadByte() (r0 byte, r1 error)
+
+decreases _
+func (b *Buffer) Write(p []byte) (n int, err error)
+
+decreases _
+func Compare(a []byte, b []byte) (r0 int)
+
+decreases _
+func Contains(b []byte, subslice []byte) (r0 bool)
+
+decreases _
+func HasPrefix(s []byte, prefix []byte) (r0 bool)
+
+decreases _
+func NewReader(b []byte) (r0 *Reader)
+
+decreases _
+func (r *Reader) Read(b []byte) (n int, err error)
+
+decreases _
+func (r *Reader) ReadByte() (r0 byte, r1 error)
+
+// The elements of r0 are disjoint subslices of s, so the read access to s
+// moves to them.
+requires forall i int :: { &s[i] } 0 <= i && i < len(s) ==> acc(&s[i], 1/1024)
+requires forall i int :: { &sep[i] } 0 <= i && i < len(sep) ==> acc(&sep[i], 1/1024)
+ensures forall i int :: { &sep[i] } 0 <= i && i < len(sep) ==> acc(&sep[i], 1/1024)
+ensures forall i int :: { &r0[i] } 0 <= i && i < len(r0) ==> acc(&r0[i])
+ensures forall i, j int :: { &r0[i][j] } 0 <= i && i < len(r0) && 0 <= j && j < len(r0[i]) ==> acc(&r0[i][j], 1/1024)
+decreases _
+func Split(s []byte, sep []byte) (r0 [][]byte)
+
+// The result is a subslice of s, so the read access to s moves to it.
+requires forall i int :: { &s[i] } 0 <= i && i < len(s) ==> acc(&s[i], 1/1024)
+ensures forall i int :: { &r0[i] } 0 <= i && i < len(r0) ==> acc(&r0[i], 1/1024)
+ensures len(r0) <= len(s)
+decreases _
+func Trim(s []byte, cutset string) (r0 []byte)
+
+// The result is a subslice of s, so the read access to s moves to it.
+requires forall i int :: { &s[i] } 0 <= i && i < len(s) ==> acc(&s[i], 1/1024)
+ensures forall i int :: { &r0[i] } 0 <= i && i < len(r0) ==> acc(&r0[i], 1/1024)
+ensures len(r0) <= len(s)
+decreases _
+func TrimSpace(s []byte) (r0 []byte)
+
+type Buffer struct {
+}
+
+type Reader struct {
+}

@@ -1,0 +1,14 @@
+// +gobra
+
+// Declarations used by go/ beyond Gobra's bundled time stub.
+
+package time
+
+decreases _
+func After(d Duration) (r0 <-chan Time)
+
+decreases _
+func (d Duration) Seconds() (r0 float64)
+
+decreases _
+func (t Time) Format(layout string) (r0 string)

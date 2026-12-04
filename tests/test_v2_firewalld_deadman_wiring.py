@@ -16,12 +16,12 @@ class V2TransactionWiringTests(unittest.TestCase):
         pre_start = managed.split("preStart = lib.mkBefore ''", 1)[1].split("    '';", 1)[0]
         post_start = managed.split("postStart = lib.mkForce ''", 1)[1].split("    '';", 1)[0]
 
-        self.assertIn("nas_guarded_apply.py", pre_start)
+        self.assertIn("nas-v2 guard", pre_start)
         self.assertIn("systemd-run", pre_start)
-        self.assertIn("nas_v2_apply_budget.py", pre_start)
+        self.assertIn("nas-v2 apply-budget", pre_start)
         self.assertIn(".transactionSeconds", pre_start)
         self.assertIn('--timeout "$guard_timeout"', pre_start)
-        self.assertLess(pre_start.index("nas_v2_apply_budget.py"), pre_start.index("nas_guarded_apply.py"))
+        self.assertLess(pre_start.index("nas-v2 apply-budget"), pre_start.index("nas-v2 guard"))
         self.assertIn("${guardUnitShell}", pre_start)
         self.assertIn("bootstrap", pre_start)
         self.assertNotIn(" record", pre_start)
@@ -60,11 +60,12 @@ class V2TransactionWiringTests(unittest.TestCase):
         self.assertNotIn("rev-parse --verify HEAD", post_start)
 
     def test_compiler_owns_git_recording_under_authority_lock(self) -> None:
-        apply_source = text("services/nas_v2_apply.py").split("def apply(", 1)[1]
-        lock_body = apply_source.split("with authority_lock(paths.desired) as lock_fd:", 1)[1]
-        lock_body = lock_body.split("return plan", 1)[0]
-        self.assertLess(lock_body.index("record_desired_locked"), lock_body.index("_compile_paths_inner"))
-        self.assertIn('plan["desiredRevision"] = desired_revision', lock_body)
+        apply_source = text("go/cmd/nas-v2/apply.go").split("func (options managedApply) run(", 1)[1]
+        body = apply_source.split("func runManagedApply", 1)[0]
+        self.assertLess(body.index("lockAuthority"), body.index("readDesiredFile"))
+        self.assertLess(body.index("compileApplySnapshot"), body.index("recordSnapshot"))
+        self.assertLess(body.index("recordSnapshot"), body.index("options.publish"))
+        self.assertIn('plan["desiredRevision"] = revision', body)
 
 
 if __name__ == "__main__":

@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import json
 import pathlib
+import subprocess
 import sys
 import tempfile
 import unittest
+
+from tests.go_binaries import binary
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SERVICES = ROOT / "services"
@@ -12,7 +15,7 @@ SCHEMA = ROOT / "schemas" / "managed-services-v3.schema.json"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_spec as v2  # noqa: E402
+from tests import v2_reference_spec as v2  # noqa: E402
 
 
 def minimal_service(*, kind: str = "daemon", runtime: dict | None = None) -> dict:
@@ -480,45 +483,11 @@ class ManagedServicesV2SpecTests(unittest.TestCase):
         elsewhere["routes"]["web"]["exposure"]["path"] = "/cockpit"
         self.compile({"schemaVersion": 3, "services": {"other": elsewhere}})
 
-    def test_seeded_root_level_routes_move_under_their_application_prefix(self) -> None:
-        copyparty = minimal_service(runtime={"type": "systemd", "unit": "copyparty.service"})
-        copyparty["authorization"] = {"capabilities": [{"id": "webdav", "title": "WebDAV"}]}
-        copyparty["routes"] = {
-            "dav": {
-                "target": {"type": "unix-http", "socket": "/run/copyparty/http.sock"},
-                "exposure": {"type": "path", "paths": ["/dav"]},
-                "auth": {"mode": "identity", "capability": "webdav"},
-                "proxy": {"stripPrefix": "/dav"},
-            }
-        }
-        legacy = {
-            "schemaVersion": 3,
-            "services": {"cockpit": self.cockpit_service(paths=["/console"]), "copyparty": copyparty},
-        }
-        migrated = v2.retire_legacy_route_paths(legacy)
-        cockpit = migrated["services"]["cockpit"]["routes"]["console"]
-        dav = migrated["services"]["copyparty"]["routes"]["dav"]
-        self.assertEqual(cockpit["exposure"]["paths"], ["/cockpit"])
-        self.assertEqual(cockpit["proxy"]["requestHeaders"]["X-Forwarded-Prefix"], "/cockpit")
-        self.assertEqual(dav["exposure"]["paths"], ["/shares/dav"])
-        self.assertEqual(dav["proxy"]["stripPrefix"], "/shares/dav")
-        self.assertEqual(legacy["services"]["copyparty"]["routes"]["dav"]["exposure"]["paths"], ["/dav"])
-        self.compile(legacy)
-
-        edited = json.loads(json.dumps(legacy))
-        edited["services"]["copyparty"]["routes"]["dav"]["exposure"]["paths"] = ["/dav", "/webdav"]
-        self.assertEqual(
-            v2.retire_legacy_route_paths(edited)["services"]["copyparty"]["routes"]["dav"]["exposure"]["paths"],
-            ["/dav", "/webdav"],
-        )
-        unstripped = json.loads(json.dumps(legacy))
-        del unstripped["services"]["copyparty"]["routes"]["dav"]["proxy"]
-        self.assertEqual(
-            v2.retire_legacy_route_paths(unstripped)["services"]["copyparty"]["routes"]["dav"]["exposure"]["paths"],
-            ["/dav"],
-        )
-        current = {"schemaVersion": 3, "services": {"cockpit": self.cockpit_service()}}
-        self.assertIs(v2.retire_legacy_route_paths(current), current)
+    def test_retired_console_path_is_rejected_by_current_cockpit_policy(self) -> None:
+        legacy = {"schemaVersion": 3, "services": {"cockpit": self.cockpit_service(paths=["/console"])}}
+        with self.assertRaises(v2.ManagedServicesV2Error) as raised:
+            self.compile(legacy)
+        self.assertEqual(raised.exception.code, "cockpit-route")
 
     def test_real_seed_overlapping_routes_compile(self):
         # Real seed uses parent/child routes: /shares with /shares/admin,
@@ -836,8 +805,8 @@ class ManagedServicesV2SpecTests(unittest.TestCase):
                 "schemaVersion: 3\nservices:\n  example:\n    name: Example\n    workload:\n      kind: daemon\n    runtime:\n      type: systemd\n      unit: example.service\n",
                 encoding="utf-8",
             )
-            from nas_v2_apply import ApplyPaths, compile_paths
-            import nas_v2_apply as apply_mod
+            from tests.v2_reference.nas_v2_apply import ApplyPaths, compile_paths
+            from tests.v2_reference import nas_v2_apply as apply_mod
 
             paths = ApplyPaths(
                 desired=spec,
@@ -864,6 +833,41 @@ class ManagedServicesV2SpecTests(unittest.TestCase):
                 pass
             self.assertEqual(effective.read_text(encoding="utf-8"), previous_eff)
             self.assertEqual(plan.read_text(encoding="utf-8"), previous_plan)
+
+
+class ManagedServicesV2GoSpecTests(ManagedServicesV2SpecTests):
+    def compile(self, document: dict, capabilities: set[str] | None = None) -> dict:
+        with tempfile.TemporaryDirectory() as raw:
+            directory = pathlib.Path(raw)
+            source = directory / "services.yaml"
+            source.write_text(json.dumps(document), encoding="utf-8")
+            arguments = ["effective", "--spec", str(source), "--schema", str(SCHEMA)]
+            if capabilities is None:
+                arguments.append("--no-platform")
+            else:
+                platform = directory / "platform.json"
+                platform.write_text(
+                    json.dumps({"schemaVersion": 1, "capabilities": dict.fromkeys(capabilities, True)}),
+                    encoding="utf-8",
+                )
+                arguments.extend(["--platform", str(platform)])
+            result = subprocess.run(
+                [binary("nas-v2"), *arguments], capture_output=True, text=True, timeout=10, check=False
+            )
+        try:
+            expected = super().compile(document, capabilities)
+        except v2.ManagedServicesV2Error as error:
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertEqual(json.loads(result.stderr)["error"]["code"], error.code, result.stderr)
+            raise
+        self.assertEqual(result.returncode, 0, result.stderr)
+        actual = json.loads(result.stdout)
+        if capabilities is not None:
+            actual["derived"].pop("accelerators", None)
+        for compiled in (expected, actual):
+            compiled["derived"]["routes"].sort(key=lambda route: (route["service"], route["route"]))
+        self.assertEqual(actual, expected)
+        return expected
 
 
 if __name__ == "__main__":

@@ -1,0 +1,26 @@
+// +gobra
+
+// Trusted declarations for the subset of encoding/hex used by go/.
+// Contracts follow docs/development/gobra-requirements.md section 4.
+
+package hex
+
+// "DecodeString returns the bytes represented by the hexadecimal string s."
+ensures r1 == nil ==> len(r0) == len(s)/2
+ensures r1 == nil ==> forall i int :: { &r0[i] } 0 <= i && i < len(r0) ==> acc(&r0[i])
+decreases _
+func DecodeString(s string) (r0 []byte, r1 error)
+
+// "Encode encodes src into EncodedLen(len(src)) bytes of dst."
+decreases _
+func Encode(dst []byte, src []byte) (r0 int)
+
+// "EncodeToString returns the hexadecimal encoding of src."
+ensures len(r0) == 2*len(src)
+decreases _
+func EncodeToString(src []byte) (r0 string)
+
+// "EncodedLen returns the length of an encoding of n source bytes. Specifically, it returns n * 2."
+ensures r0 == 2*n
+decreases _
+func EncodedLen(n int) (r0 int)

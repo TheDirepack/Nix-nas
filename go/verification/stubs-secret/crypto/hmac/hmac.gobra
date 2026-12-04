@@ -1,0 +1,20 @@
+// +gobra
+
+// Trusted declarations for the subset of crypto/hmac used by go/.
+// Contracts follow docs/development/gobra-requirements.md section 4.
+
+package hmac
+
+import (
+	"hash"
+)
+
+// "Equal compares two MACs for equality without leaking timing information."
+requires forall i int :: { &mac1[i] } 0 <= i && i < len(mac1) ==> acc(&mac1[i], _)
+requires forall i int :: { &mac2[i] } 0 <= i && i < len(mac2) ==> acc(&mac2[i], _)
+ensures r0 == (seq(mac1) == seq(mac2))
+decreases _
+pure func Equal(mac1 []byte, mac2 []byte) (r0 bool)
+
+decreases _
+func New(h any, key []byte) (r0 hash.Hash)

@@ -9,6 +9,10 @@ import (
 	"testing"
 )
 
+type checkpointFunc func(Phase, string) error
+
+func (f checkpointFunc) Check(phase Phase, path string) error { return f(phase, path) }
+
 func TestRollbackAndRetry(t *testing.T) {
 	for _, phase := range []Phase{Staging, Apply, Verification, Commit} {
 		t.Run(string(phase), func(t *testing.T) {
@@ -27,12 +31,12 @@ func TestRollbackAndRetry(t *testing.T) {
 				Changed: []string{fresh, old, stale},
 			}
 			injected := errors.New("injected failure")
-			err := run(context.Background(), req, func(at Phase, path string) error {
+			err := run(context.Background(), req, checkpointFunc(func(at Phase, path string) error {
 				if at == phase && (at != Apply || path == stale) {
 					return injected
 				}
 				return nil
-			})
+			}))
 			if !errors.Is(err, injected) || !strings.Contains(err.Error(), string(phase)) {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -80,12 +84,12 @@ func TestUnpublishedCandidateCanBeDiscardedAfterCollision(t *testing.T) {
 		Changed:     []string{first, second},
 		Unpublished: true,
 	}
-	err := run(context.Background(), req, func(phase Phase, path string) error {
+	err := run(context.Background(), req, checkpointFunc(func(phase Phase, path string) error {
 		if phase == Apply && path == second {
 			return os.WriteFile(path, []byte("collision"), 0600)
 		}
 		return nil
-	})
+	}))
 	if !errors.Is(err, os.ErrExist) {
 		t.Fatalf("expected collision: %v", err)
 	}
@@ -114,7 +118,7 @@ func TestRollbackFailureRetainsCopyAndRestoresOtherFiles(t *testing.T) {
 		Changed: []string{first, second},
 	}
 	injected := errors.New("injected restore failure")
-	err := run(context.Background(), req, func(phase Phase, path string) error {
+	err := run(context.Background(), req, checkpointFunc(func(phase Phase, path string) error {
 		if phase == Verification && path == second {
 			return os.WriteFile(path, []byte("corrupt"), 0644)
 		}
@@ -122,7 +126,7 @@ func TestRollbackFailureRetainsCopyAndRestoresOtherFiles(t *testing.T) {
 			return injected
 		}
 		return nil
-	})
+	}))
 	if !errors.Is(err, injected) || !strings.Contains(err.Error(), "read-back differs") {
 		t.Fatalf("expected verification and rollback errors: %v", err)
 	}

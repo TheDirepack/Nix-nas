@@ -1,0 +1,12 @@
+// +gobra
+
+// Trusted declarations for the subset of log/slog used by go/.
+// Contracts follow docs/development/gobra-requirements.md section 4.
+
+package slog
+
+decreases _
+pure func StringValue(value string) (r0 Value)
+
+type Value struct {
+}

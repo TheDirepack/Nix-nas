@@ -15,6 +15,7 @@ case "$1" in
   db-create)
     IFS= read -r again
     [[ "$password" == "$again" ]] || exit 9
+    [[ -z "${FAKE_DB_CREATE_FAIL:-}" ]] || exit 1
     printf '%s' "$password" > "$db.password"
     printf 'fresh' > "$db"
     ;;

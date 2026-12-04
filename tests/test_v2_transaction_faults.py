@@ -16,13 +16,16 @@ import sys
 import tempfile
 import unittest
 
+from tests.go_binaries import binary
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "services"))
-import nas_v2_history as history  # noqa: E402
+from tests.v2_reference import nas_v2_history as history  # noqa: E402
 
 
 class V2TransactionFaultTests(unittest.TestCase):
     def render(self, source, replacements):
+        source = source.replace("${nasInternal.nasV2}/bin/nas-v2 guard", "guard_command")
         for key in sorted(replacements, key=len, reverse=True):
             value = replacements[key]
             source = source.replace("${" + key + "}", value)
@@ -61,8 +64,8 @@ class V2TransactionFaultTests(unittest.TestCase):
                     plan.write_text('{"desiredRevision": "' + failed + '"}')
                     real_history = shlex.join(
                         [
-                            sys.executable,
-                            str(ROOT / "services/nas_v2_history.py"),
+                            str(binary("nas-v2")),
+                            "history",
                             "--authority",
                             str(authority),
                             "--repository",
@@ -70,8 +73,6 @@ class V2TransactionFaultTests(unittest.TestCase):
                         ]
                     )
                     replacements = {
-                        "v2Python": str(root / "python"),
-                        "v2Source": str(ROOT / "services"),
                         "lib.escapeShellArgs historyArgs": "history_command",
                         "lib.escapeShellArgs nmstateArgs": "dependency nmstate",
                         "lib.escapeShellArgs statelessFirewalldArgs": "dependency firewalld",
@@ -91,20 +92,15 @@ class V2TransactionFaultTests(unittest.TestCase):
                         'lib.escapeShellArg "${pkgs.systemd}/bin/systemctl"': shlex.quote(
                             str(root / "tools/bin/systemctl")
                         ),
-                        "lib.escapeShellArg (toString v2Source)": shlex.quote(str(ROOT / "services")),
                         "lib.escapeShellArg historyRepoPath": shlex.quote(str(repo)),
                         "lib.escapeShellArg (builtins.dirOf desiredPath)": shlex.quote(str(root)),
                     }
-                    # The Python command prefix is replaced, not a second
-                    # implementation of transaction ordering or history recovery.
                     clear_script = clear_guard.replace(
                         "${pkgs.util-linux}/bin/flock", shlex.quote(shutil.which("flock") or "flock")
                     )
                     (root / "clear-guard.sh").write_text(self.render(clear_script, replacements))
-                    post_script = self.render(post, replacements).replace(str(root / "python/bin/python") + " ", "")
-                    rollback_script = self.render(rollback, replacements).replace(
-                        str(root / "python/bin/python") + " ", ""
-                    )
+                    post_script = self.render(post, replacements)
+                    rollback_script = self.render(rollback, replacements)
                     rollback_script = rollback_script.replace(
                         '"${restore_args[@]}"', 'history_command "${restore_args[@]:1}"'
                     )
@@ -130,7 +126,7 @@ class V2TransactionFaultTests(unittest.TestCase):
                     )
                     recompile = root / "recompile.py"
                     recompile.write_text(
-                        f"import sys,json,pathlib; sys.path.insert(0,{str(ROOT / 'services')!r}); import nas_v2_history as h; result=h.record_desired(authority=pathlib.Path({str(authority)!r}),repository=pathlib.Path({str(repo)!r})); pathlib.Path({str(plan)!r}).write_text(json.dumps({{'desiredRevision':result['head']}}))\n"
+                        f"import sys,json,pathlib; sys.path[:0]=[{str(ROOT)!r},{str(ROOT / 'services')!r}]; from tests.v2_reference import nas_v2_history as h; result=h.record_desired(authority=pathlib.Path({str(authority)!r}),repository=pathlib.Path({str(repo)!r})); pathlib.Path({str(plan)!r}).write_text(json.dumps({{'desiredRevision':result['head']}}))\n"
                     )
                     executable(
                         "systemctl",
@@ -148,7 +144,7 @@ history_command() {{
 }}
 guard_command() {{ dependency cancel; }}
 """
-                    post_script = post_script.replace(str(ROOT / "services/nas_guarded_apply.py"), "guard_command")
+
                     post_path = root / "post.sh"
                     post_path.write_text("set -euo pipefail\n" + prelude + post_script)
                     rollback_path = root / "rollback.sh"

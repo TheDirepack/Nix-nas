@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import pathlib
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -13,8 +12,8 @@ SCHEMA = ROOT / "schemas" / "managed-services-v3.schema.json"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_caddy as caddy  # noqa: E402
-import nas_v2_spec as v2  # noqa: E402
+from tests.v2_reference import nas_v2_caddy as caddy  # noqa: E402
+from tests import v2_reference_spec as v2  # noqa: E402
 
 
 class CaddyCompleteContextValidationTests(unittest.TestCase):
@@ -25,73 +24,42 @@ class CaddyCompleteContextValidationTests(unittest.TestCase):
     def compile(self, services: dict) -> dict:
         return v2.compile_document({"schemaVersion": 3, "services": services}, self.schema)
 
-    def _fake_caddy_run(self, binary_has_import_check: bool = True):
-        """Return a mock for subprocess.run that validates import context."""
-
-        def _run(args, capture_output=False, text=False, timeout=None, check=False, env=None):
-            # args is [binary, "validate", "--config", wrapper, "--adapter", "caddyfile"]
-            wrapper = pathlib.Path(args[3])
-            content = wrapper.read_text(encoding="utf-8") if wrapper.is_file() else ""
-            # also read imported managed file if present
-            # wrapper contains "import <generated>"
-            generated_path = None
-            for line in content.splitlines():
-                if line.strip().startswith("import ") and "caddy-managed.conf" in line:
-                    # extract path after import
-                    parts = line.strip().split("import", 1)[1].strip()
-                    generated_path = pathlib.Path(parts)
-                    break
-            generated_content = ""
-            if generated_path and generated_path.is_file():
-                generated_content = generated_path.read_text(encoding="utf-8")
-            combined = content + "\n" + generated_content
-            # Simulate real Caddy behavior for snippet: isolated snippet with invalid directive passes,
-            # but when imported into site it fails.
-            if "audit_invalid_directive" in combined:
-                # If wrapper imports snippet, it should fail
-                if "import nas_v2_managed_paths" in content:
-                    return subprocess.CompletedProcess(args, 1, "", "unrecognized directive: audit_invalid_directive")
-                # Isolated snippet would have passed, but our wrapper always imports, so never pass
-                if binary_has_import_check:
-                    return subprocess.CompletedProcess(args, 1, "", "unrecognized directive: audit_invalid_directive")
-                return subprocess.CompletedProcess(args, 0, "Valid configuration", "")
-            if "this is not valid caddy syntax" in combined:
-                return subprocess.CompletedProcess(args, 1, "", "parsing error")
-            # Valid combined should succeed if import present
-            if "import nas_v2_managed_paths" not in content:
-                return subprocess.CompletedProcess(args, 1, "", "snippet not imported")
-            return subprocess.CompletedProcess(args, 0, "Valid configuration", "")
-
-        return _run
+    def fake_caddy(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        binary = pathlib.Path(tmp.name) / "caddy"
+        binary.write_text(
+            """#!/bin/sh
+set -eu
+test "$1" = validate
+test "$2" = --config
+test "$4" = --adapter
+test "$5" = caddyfile
+test "$XDG_DATA_HOME" = "$PWD/data"
+test "$XDG_CONFIG_HOME" = "$PWD/config"
+test -d "$XDG_DATA_HOME"
+test -d "$XDG_CONFIG_HOME"
+touch "$XDG_DATA_HOME/test" "$XDG_CONFIG_HOME/test"
+grep -q 'import nas_v2_managed_paths' "$3"
+grep -q 'import caddy-managed.conf' "$3"
+test -f caddy-managed.conf
+if grep -q 'audit_invalid_directive' caddy-managed.conf; then
+    echo 'unrecognized directive: audit_invalid_directive' >&2
+    exit 1
+fi
+""",
+            encoding="utf-8",
+        )
+        binary.chmod(0o700)
+        return str(binary)
 
     def test_validation_uses_isolated_writable_caddy_homes(self):
-        observed: dict[str, str] = {}
-
-        def inspect_environment(args, **kwargs):
-            environment = kwargs.get("env")
-            self.assertIsInstance(environment, dict)
-            assert isinstance(environment, dict)
-            for name in ("XDG_DATA_HOME", "XDG_CONFIG_HOME"):
-                path = pathlib.Path(environment[name])
-                self.assertTrue(path.is_dir())
-                observed[name] = path.name
-            return subprocess.CompletedProcess(args, 0, "Valid configuration", "")
-
-        with mock.patch.object(caddy.subprocess, "run", side_effect=inspect_environment):
-            caddy.validate_caddyfile("(nas_v2_managed_paths) {}\n", caddy_bin="/usr/bin/caddy")
-
-        self.assertEqual(observed, {"XDG_DATA_HOME": "data", "XDG_CONFIG_HOME": "config"})
+        caddy.validate_caddyfile("(nas_v2_managed_paths) {}\n", caddy_bin=self.fake_caddy())
 
     def test_invalid_path_snippet_is_rejected_before_publication(self):
-        # Craft a generated file that contains invalid directive inside path snippet
         invalid_generated = "(nas_v2_managed_paths) {\n  audit_invalid_directive\n}\n"
-        with mock.patch.object(caddy.shutil, "which", return_value="/usr/bin/caddy"):
-            with mock.patch.object(caddy.subprocess, "run", side_effect=self._fake_caddy_run()):
-                with self.assertRaisesRegex(caddy.CaddyProjectionError, "Caddy rejected"):
-                    caddy.validate_caddyfile(invalid_generated, caddy_bin="/usr/bin/caddy")
-            # Ensure wrapper was actually importing snippet (indirect check via mock)
-            # If validate had used isolated file without import, our fake would have returned 0
-            # The fact it raised proves complete-context import was attempted.
+        with self.assertRaisesRegex(caddy.CaddyProjectionError, "Caddy rejected.*audit_invalid_directive"):
+            caddy.validate_caddyfile(invalid_generated, caddy_bin=self.fake_caddy())
 
     def test_valid_path_and_hostname_routes_validate_in_complete_context(self):
         effective = self.compile(
@@ -125,10 +93,7 @@ class CaddyCompleteContextValidationTests(unittest.TestCase):
         rendered = caddy.generate_caddyfile(effective)
         self.assertIn("/demo/", rendered)
         self.assertIn("app.example.com", rendered)
-        with mock.patch.object(caddy.shutil, "which", return_value="/usr/bin/caddy"):
-            with mock.patch.object(caddy.subprocess, "run", side_effect=self._fake_caddy_run()) as mocked:
-                caddy.validate_caddyfile(rendered, caddy_bin="/usr/bin/caddy")
-                self.assertTrue(mocked.called)
+        caddy.validate_caddyfile(rendered, caddy_bin=self.fake_caddy())
 
     def test_bootstrap_transition_fixtures_rerunnable_and_fail_closed(self):
         bootstrap_nix = (ROOT / "modules/nas/config/caddy-bootstrap.nix").read_text(encoding="utf-8")
@@ -253,7 +218,7 @@ class CaddyCompleteContextValidationTests(unittest.TestCase):
 
     def test_apply_rejects_invalid_generated_snippet_before_publication(self):
         # Ensure _caddy_bytes fails closed when snippet contains invalid directive
-        from nas_v2_apply import CaddyProjection, _caddy_bytes
+        from tests.v2_reference.nas_v2_apply import CaddyProjection, _caddy_bytes
 
         effective = self.compile(
             {
@@ -277,19 +242,10 @@ class CaddyCompleteContextValidationTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             out = pathlib.Path(tmp) / "out.conf"
-            proj = CaddyProjection(output=out, caddy_bin="/usr/bin/caddy", lan_host="nas.local")
-            # Mock generate to return invalid
-            with mock.patch("nas_v2_apply.generate_caddyfile", return_value=invalid):
-                with mock.patch(
-                    "nas_v2_apply.validate_caddyfile",
-                    side_effect=lambda content, caddy_bin=None, lan_host="nas.local": caddy.validate_caddyfile(
-                        content, caddy_bin=caddy_bin, lan_host=lan_host
-                    ),
-                ):
-                    with mock.patch.object(caddy.shutil, "which", return_value="/usr/bin/caddy"):
-                        with mock.patch.object(caddy.subprocess, "run", side_effect=self._fake_caddy_run()):
-                            with self.assertRaises(caddy.CaddyProjectionError):
-                                _caddy_bytes(effective, proj)
+            proj = CaddyProjection(output=out, caddy_bin=self.fake_caddy(), lan_host="nas.local")
+            with mock.patch("tests.v2_reference.nas_v2_apply.generate_caddyfile", return_value=invalid):
+                with self.assertRaisesRegex(caddy.CaddyProjectionError, "Caddy rejected.*audit_invalid_directive"):
+                    _caddy_bytes(effective, proj)
 
 
 if __name__ == "__main__":

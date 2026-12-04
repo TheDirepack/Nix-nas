@@ -1,0 +1,27 @@
+// +gobra
+
+// Trusted declarations for the subset of log/syslog used by go/.
+// Contracts follow docs/development/gobra-requirements.md section 4.
+
+package syslog
+
+const LOG_NOTICE Priority = 5
+
+const LOG_USER Priority = 8
+
+decreases _
+func New(priority Priority, tag string) (r0 *Writer, r1 error)
+
+decreases _
+func (w *Writer) Close() (r0 error)
+
+decreases _
+func (w *Writer) Notice(m string) (r0 error)
+
+decreases _
+func (w *Writer) Write(b []byte) (r0 int, r1 error)
+
+type Priority int
+
+type Writer struct {
+}

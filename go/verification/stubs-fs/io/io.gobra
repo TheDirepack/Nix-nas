@@ -1,0 +1,59 @@
+// +gobra
+
+// Trusted declarations for the subset of io used by go/.
+// Contracts follow docs/development/gobra-requirements.md section 4.
+
+package io
+
+const SeekStart = 0
+
+decreases _
+func Copy(dst Writer, src Reader) (written int64, err error)
+
+decreases _
+func CopyN(dst Writer, src Reader, n int64) (written int64, err error)
+
+decreases _
+func LimitReader(r Reader, n int64) (r0 Reader)
+
+ensures r1 == nil ==> forall i int :: { &r0[i] } 0 <= i && i < len(r0) ==> acc(&r0[i])
+decreases _
+func ReadAll(r Reader) (r0 []byte, r1 error)
+
+ensures 0 <= n && n <= len(buf)
+decreases _
+func ReadFull(r Reader, buf []byte) (n int, err error)
+
+decreases _
+func WriteString(w Writer, s string) (n int, err error)
+
+type ByteReader interface {
+	pred Mem()
+
+	preserves Mem()
+	ReadByte() (r0 byte, r1 error)
+}
+
+type Closer interface {
+	Close() (r0 error)
+}
+
+type ReadCloser interface {
+	Close() (r0 error)
+
+	Read(p []byte) (n int, err error)
+}
+
+type Reader interface {
+	Read(p []byte) (n int, err error)
+}
+
+type Writer interface {
+	Write(p []byte) (n int, err error)
+}
+
+var Discard Writer
+
+var EOF error
+
+var ErrUnexpectedEOF error

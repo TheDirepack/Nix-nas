@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import pathlib
 import re
@@ -61,20 +62,17 @@ class GoToolingTests(unittest.TestCase):
         for command in sorted(os.listdir(ROOT / "go/cmd")):
             self.assertIn(f'"cmd/{command}"', nix + accounts)
         self.assertIn("nasCockpitDispatch = buildNasGoModule", accounts)
-        self.assertIn("main.workerPath=${nasPythonApplication}/libexec/nas-cockpit-api-worker", accounts)
+        self.assertNotIn("main.workerPath", accounts)
+        self.assertNotIn("nas-cockpit-api-worker", accounts)
         self.assertIn('exec ${nasCockpitApiScript} "$@"', accounts)
 
-    def test_apply_worker_has_a_dedicated_command_search_path(self) -> None:
+    def test_nix_reconcile_runs_the_native_apply_command(self) -> None:
         modules = ROOT / "modules/nas"
         tools = (modules / "internal/secret-tools.nix").read_text(encoding="utf-8")
-        worker_package = tools.split('nasV2ApplyWorker = pkgs.runCommand "nas-v2-apply-worker-bin"', 1)[1].split(
-            "'';", 1
-        )[0]
-        self.assertEqual(re.findall(r'"\$out/bin/([^"]+)"', worker_package), ["nas-v2-apply-worker"])
-        wrappers = (modules / "internal/account-tools.nix").read_text(encoding="utf-8")
-        self.assertIn("(lib.makeBinPath [ nasV2ApplyWorker ])", wrappers)
+        self.assertIn('subPackages = [ "cmd/nas-v2" ];', tools)
         reconcile = (modules / "config/managed-services.nix").read_text(encoding="utf-8")
-        self.assertIn("path = [ nasInternal.nasV2ApplyWorker pkgs.nvidia-container-toolkit ];", reconcile)
+        self.assertIn("exec ${nasInternal.nasV2}/bin/nas-v2 apply", reconcile)
+        self.assertNotIn("nasV2ApplyWorker", reconcile)
 
     def test_go_module_targets_the_pinned_nix_toolchain(self) -> None:
         mod = (ROOT / "go/go.mod").read_text(encoding="utf-8")
@@ -85,6 +83,27 @@ class GoToolingTests(unittest.TestCase):
         assert toolchain is not None
         pin = (ROOT / "go/toolchain.nix").read_text(encoding="utf-8")
         self.assertIn(f'version = "{toolchain.group(1)}";', pin)
+
+    def test_gobra_runs_a_digest_pinned_image_over_opted_in_packages(self) -> None:
+        script = (ROOT / "scripts/gobra-check.sh").read_text(encoding="utf-8")
+        self.assertRegex(script, r'image="ghcr\.io/viperproject/gobra:v[0-9.]+@sha256:[a-f0-9]{64}"')
+        self.assertIn("--network=none", script)
+        self.assertIn('-v "$PWD:/src:ro"', script)
+        ci = (ROOT / "scripts/ci-qualification.sh").read_text(encoding="utf-8")
+        self.assertIn("./scripts/gobra-check.sh", ci)
+
+        go = ROOT / "go"
+        module = json.loads((go / "gobra-mod.json").read_text(encoding="utf-8"))["default_job_cfg"]
+        go_module = re.search(r"(?m)^module (\S+)$", (go / "go.mod").read_text(encoding="utf-8"))
+        assert go_module is not None
+        self.assertEqual(module["module"], go_module.group(1))
+        for include in module["includes"]:
+            self.assertTrue((go / include).is_dir(), include)
+        jobs = [path.parent for path in go.rglob("gobra.json") if "verification" not in path.parts]
+        self.assertIn(go / "internal/v2request", jobs)
+        for job in jobs:
+            with self.subTest(package=job.relative_to(go).as_posix()):
+                self.assertTrue(any(job.glob("*.go")), "gobra.json must sit in a Go package directory")
 
 
 if __name__ == "__main__":

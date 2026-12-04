@@ -1,0 +1,28 @@
+// +gobra
+
+// Trusted declarations for the subset of os/user used by go/.
+// Contracts follow docs/development/gobra-requirements.md section 4.
+
+package user
+
+ensures r1 == nil ==> r0 != nil && acc(r0)
+decreases _
+func Current() (r0 *User, r1 error)
+
+ensures r1 == nil ==> r0 != nil && acc(r0)
+decreases _
+func Lookup(username string) (r0 *User, r1 error)
+
+ensures r1 == nil ==> r0 != nil && acc(r0)
+decreases _
+func LookupGroup(name string) (r0 *Group, r1 error)
+
+type Group struct {
+	Gid string
+}
+
+type User struct {
+	Uid string
+	Username string
+	HomeDir string
+}

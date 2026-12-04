@@ -1,0 +1,12 @@
+// +gobra
+
+// Trusted declarations for the subset of golang.org/x/crypto/scrypt used by go/.
+// Contracts follow docs/development/gobra-requirements.md section 4.
+
+package scrypt
+
+// "Key derives a key from the password, salt, and cost parameters, returning a byte slice of length keyLen".
+ensures r1 == nil ==> len(r0) == keyLen
+ensures r1 == nil ==> forall i int :: { &r0[i] } 0 <= i && i < len(r0) ==> acc(&r0[i])
+decreases _
+func Key(password []byte, salt []byte, N int, r int, p int, keyLen int) (r0 []byte, r1 error)

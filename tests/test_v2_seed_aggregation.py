@@ -12,8 +12,8 @@ SCHEMA = ROOT / "schemas" / "managed-services-v3.schema.json"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_bootstrap as bootstrap  # noqa: E402
-import nas_v2_spec as spec  # noqa: E402
+from tests.test_v2_bootstrap import seed_authority  # noqa: E402
+from tests import v2_reference_spec as spec  # noqa: E402
 
 
 def _seed_with_categories() -> str:
@@ -81,7 +81,7 @@ class AggregationSeedBehaviorTests(unittest.TestCase):
             desired.write_text("schemaVersion: 3\nservices: {}\n", encoding="utf-8")
             marker.touch()
             seed.write_text(_seed_with_categories(), encoding="utf-8")
-            result = bootstrap.migrate(desired=desired, seed=seed, marker=marker, schema=SCHEMA, platform=None)
+            result = seed_authority(desired=desired, seed=seed, marker=marker, schema=SCHEMA, platform=None)
             self.assertTrue(result["changed"])
             text = desired.read_text(encoding="utf-8")
             for name in ("zfs-mount-guard", "copyparty", "zfs-pool-health", "backups", "cockpit"):
@@ -102,7 +102,7 @@ class AggregationSeedBehaviorTests(unittest.TestCase):
             doc = spec.parse_yaml_text(seed.read_text(encoding="utf-8"), source=str(seed))
             spec.compile_document(doc, spec.load_schema(SCHEMA))
             # migrate succeeds
-            result = bootstrap.migrate(desired=desired, seed=seed, marker=marker, schema=SCHEMA, platform=None)
+            result = seed_authority(desired=desired, seed=seed, marker=marker, schema=SCHEMA, platform=None)
             self.assertTrue(result["changed"])
 
     def test_reboot_performs_zero_mutation(self):
@@ -115,7 +115,7 @@ class AggregationSeedBehaviorTests(unittest.TestCase):
             desired.write_text(original, encoding="utf-8")
             # no marker -> reboot should do nothing
             seed.write_text(original, encoding="utf-8")
-            result = bootstrap.migrate(desired=desired, seed=seed, marker=marker, schema=SCHEMA, platform=None)
+            result = seed_authority(desired=desired, seed=seed, marker=marker, schema=SCHEMA, platform=None)
             self.assertFalse(result["changed"])
             self.assertEqual(result["reason"], "authority-exists")
             self.assertEqual(desired.read_text(encoding="utf-8"), original)
@@ -140,7 +140,7 @@ services:
 """,
                 encoding="utf-8",
             )
-            bootstrap.migrate(desired=desired, seed=seed_v1, marker=marker, schema=SCHEMA, platform=None)
+            seed_authority(desired=desired, seed=seed_v1, marker=marker, schema=SCHEMA, platform=None)
             # administrator state before upgrade
             admin_text = desired.read_text(encoding="utf-8")
             # upgrade seed contains new built-in
@@ -159,7 +159,7 @@ services:
                 encoding="utf-8",
             )
             # no marker on upgrade, so no merge
-            result = bootstrap.migrate(desired=desired, seed=seed_v2, marker=marker, schema=SCHEMA, platform=None)
+            result = seed_authority(desired=desired, seed=seed_v2, marker=marker, schema=SCHEMA, platform=None)
             self.assertFalse(result["changed"])
             self.assertNotIn("new-built-in", desired.read_text(encoding="utf-8"))
             self.assertEqual(desired.read_text(encoding="utf-8"), admin_text)
@@ -186,7 +186,7 @@ services:
 """,
                 encoding="utf-8",
             )
-            bootstrap.migrate(desired=desired, seed=seed, marker=marker, schema=SCHEMA, platform=None)
+            seed_authority(desired=desired, seed=seed, marker=marker, schema=SCHEMA, platform=None)
             # admin deletes built-in
             admin = """schemaVersion: 3
 services:
@@ -197,7 +197,7 @@ services:
 """
             desired.write_text(admin, encoding="utf-8")
             # reboot with same seed but no marker
-            result = bootstrap.migrate(desired=desired, seed=seed, marker=marker, schema=SCHEMA, platform=None)
+            result = seed_authority(desired=desired, seed=seed, marker=marker, schema=SCHEMA, platform=None)
             self.assertFalse(result["changed"])
             self.assertEqual(desired.read_text(encoding="utf-8"), admin)
 
@@ -210,11 +210,11 @@ services:
             desired.write_text("schemaVersion: 3\nservices: {}\n", encoding="utf-8")
             marker.touch()
             seed.write_text(_seed_with_categories(), encoding="utf-8")
-            bootstrap.migrate(desired=desired, seed=seed, marker=marker, schema=SCHEMA, platform=None)
+            seed_authority(desired=desired, seed=seed, marker=marker, schema=SCHEMA, platform=None)
             edited = desired.read_text(encoding="utf-8").replace("CopyParty", "My Files")
             desired.write_text(edited, encoding="utf-8")
             # simulate reboot
-            result = bootstrap.migrate(desired=desired, seed=seed, marker=marker, schema=SCHEMA, platform=None)
+            result = seed_authority(desired=desired, seed=seed, marker=marker, schema=SCHEMA, platform=None)
             self.assertFalse(result["changed"])
             self.assertEqual(desired.read_text(encoding="utf-8"), edited)
 
@@ -231,7 +231,7 @@ services:
 
             def attempt():
                 try:
-                    r = bootstrap.migrate(desired=desired, seed=seed, marker=marker, schema=SCHEMA, platform=None)
+                    r = seed_authority(desired=desired, seed=seed, marker=marker, schema=SCHEMA, platform=None)
                     results.append(r)
                 except Exception as exc:  # noqa: BLE001
                     results.append(exc)
@@ -270,7 +270,7 @@ services:
                 encoding="utf-8",
             )
             with self.assertRaises(Exception):
-                bootstrap.migrate(desired=desired, seed=seed, marker=marker, schema=SCHEMA, platform=None)
+                seed_authority(desired=desired, seed=seed, marker=marker, schema=SCHEMA, platform=None)
             self.assertEqual(desired.read_text(encoding="utf-8"), "schemaVersion: 3\nservices: {}\n")
             self.assertTrue(marker.exists())
 

@@ -1,3 +1,5 @@
+// +gobra
+
 // Package nassecrets implements the nas-secrets command: KeePassXC-backed
 // secret initialization, activation into /run, and operator utilities.
 package nassecrets
@@ -44,11 +46,63 @@ type Fail struct {
 	Msg  string
 }
 
-func (f *Fail) Error() string { return f.Msg }
+/*@
+pred (f *Fail) ErrorMem() { acc(f, _) && f.Code != 0 }
 
-func fail(code txn.Exit, format string, args ...any) *Fail {
-	return &Fail{Code: code, Msg: fmt.Sprintf(format, args...)}
+ghost
+requires acc(f.ErrorMem(), _)
+decreases
+pure func (f *Fail) IsDuplicableMem() bool { return true }
+
+ghost
+preserves f.ErrorMem()
+ensures f.IsDuplicableMem() == old(f.IsDuplicableMem())
+ensures f.IsDuplicableMem() ==> f.ErrorMem()
+decreases
+func (f *Fail) Duplicate() {
+	unfold f.ErrorMem()
+	fold f.ErrorMem()
+	fold f.ErrorMem()
 }
+
+ghost
+requires acc(f.ErrorMem(), _)
+decreases
+pure func (f *Fail) code() txn.Exit { return unfolding acc(f.ErrorMem(), _) in f.Code }
+@*/
+
+// Error returns the operator-facing diagnostic for the requested exit status.
+//
+// @ preserves f.ErrorMem()
+// @ ensures f.IsDuplicableMem() == old(f.IsDuplicableMem())
+// @ decreases
+func (f *Fail) Error() string { return /*@ unfolding f.ErrorMem() in @*/ f.Msg }
+
+// @ requires forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)
+// @ requires code != 0
+// @ ensures res != nil && res.ErrorMem() && res.code() == code
+// @ decreases
+func fail(code txn.Exit, format string, args ...any) (res *Fail) {
+	res = &Fail{Code: code, Msg: sprintf(format, args)}
+	// @ fold res.ErrorMem()
+	return res
+}
+
+// sprintf forwards a variadic argument list to fmt.Sprintf.
+//
+// @ trusted
+// @ requires forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)
+// @ ensures forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)
+// @ decreases _
+func sprintf(format string, args []any) string { return fmt.Sprintf(format, args...) }
+
+// fprintln forwards a variadic argument list to fmt.Fprintf with a newline.
+//
+// @ trusted
+// @ requires forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)
+// @ ensures forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)
+// @ decreases _
+func fprintln(w io.Writer, format string, args []any) { _, _ = fmt.Fprintf(w, format+"\n", args...) }
 
 // App carries the process context of one nas-secrets invocation.
 type App struct {
@@ -63,15 +117,54 @@ type App struct {
 	UID, GID  int
 }
 
-func (a *App) say(format string, args ...any)  { _, _ = fmt.Fprintf(a.Out, format+"\n", args...) }
-func (a *App) warn(format string, args ...any) { _, _ = fmt.Fprintf(a.Err, format+"\n", args...) }
+/*@
+pred (a *App) Inv() {
+	acc(a, _) && acc(a.S, _) && validSettings(a.S) && (a.S.KeyFile != nil ==> acc(a.S.KeyFile, _)) &&
+	a.R != nil && acc(a.R.Mem(), _) && a.In != nil
+}
 
-func (a *App) database() *keepass.Database {
+ghost
+requires acc(s, _)
+decreases
+pure func validSettings(s *config.Settings) bool {
+	return !s.Database.IsZero() && !s.SecretRoot.IsZero() && !s.RuntimeRoot.IsZero() &&
+		!s.LockFile.IsZero() && !s.SetupState.IsZero() && !s.V2SystemdState.IsZero() &&
+		!s.BootstrapAuthentikDir.IsZero() && !s.AuthentikRuntimeEnvironmentFile.IsZero() &&
+		!s.AuthentikUnlockedEnvironmentFile.IsZero() && !s.AuthentikRuntimeOutpostTokenFile.IsZero() &&
+		!s.AuthentikAPITokenFile.IsZero() && !s.AuthentikRuntimeAPITokenFile.IsZero() &&
+		!s.OperationRunner.IsZero()
+}
+@*/
+
+// @ requires forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)
+// @ requires acc(a.Inv(), _)
+// @ decreases
+func (a *App) say(format string, args ...any) {
+	// @ unfold acc(a.Inv(), _)
+	fprintln(a.Out, format, args)
+}
+
+// @ requires forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)
+// @ requires acc(a.Inv(), _)
+// @ decreases
+func (a *App) warn(format string, args ...any) {
+	// @ unfold acc(a.Inv(), _)
+	fprintln(a.Err, format, args)
+}
+
+// @ requires acc(a.Inv(), _)
+// @ ensures acc(res)
+// @ decreases
+func (a *App) database() (res *keepass.Database) {
+	// @ unfold acc(a.Inv(), _)
 	return &keepass.Database{Path: a.S.Database, KeyFile: a.S.KeyFile, Group: a.S.Group, Runner: a.R}
 }
 
 // root runs a privileged command and converts a nonzero status to *Fail.
-func (a *App) root(ctx context.Context, c cmdexec.Privileged) error {
+//
+// @ requires ctx != nil && acc(a.Inv(), _) && acc(c.Inv(), _)
+func (a *App) root(ctx context.Context, c cmdexec.Privileged) (err error) {
+	// @ unfold acc(a.Inv(), _)
 	res, err := a.R.RunRoot(ctx, c.Stderr(cmdexec.Inherit))
 	if err != nil {
 		return fail(ExitFailure, "%s: %v", c.Argv()[0], err)
@@ -83,12 +176,17 @@ func (a *App) root(ctx context.Context, c cmdexec.Privileged) error {
 }
 
 // rootOK runs a privileged predicate such as test or systemctl is-failed.
+//
+// @ requires ctx != nil && acc(a.Inv(), _) && acc(c.Inv(), _)
 func (a *App) rootOK(ctx context.Context, c cmdexec.Privileged) bool {
+	// @ unfold acc(a.Inv(), _)
 	res, err := a.R.RunRoot(ctx, c)
 	return err == nil && res.OK()
 }
 
+// @ requires ctx != nil && acc(a.Inv(), _)
 func (a *App) rootTest(ctx context.Context, flag string, p syspath.Abs) bool {
+	// @ unfold acc(a.Inv(), _)
 	if !a.Escalates {
 		if flag == "-L" {
 			st, err := os.Lstat(p.String())
@@ -100,30 +198,47 @@ func (a *App) rootTest(ctx context.Context, flag string, p syspath.Abs) bool {
 	return a.rootOK(ctx, cmdexec.Root(cmdexec.Test, cmdexec.Word(flag), p))
 }
 
-func (a *App) removeFile(ctx context.Context, p syspath.Abs) error {
+// @ requires ctx != nil && acc(a.Inv(), _)
+func (a *App) removeFile(ctx context.Context, p syspath.Abs) (err error) {
+	// @ unfold acc(a.Inv(), _)
 	if !a.Escalates {
 		return hostfs.Unlink(p)
 	}
 	return a.root(ctx, cmdexec.Root(cmdexec.Rm, cmdexec.Word("-f"), cmdexec.Word("--"), p))
 }
 
-func (a *App) replaceLink(ctx context.Context, target, p syspath.Abs) error {
+// @ requires ctx != nil && acc(a.Inv(), _)
+func (a *App) replaceLink(ctx context.Context, target, p syspath.Abs) (err error) {
+	// @ unfold acc(a.Inv(), _)
 	if !a.Escalates {
 		return hostfs.ReplaceSymlink(target, p)
 	}
 	return a.root(ctx, cmdexec.Root(cmdexec.Ln, cmdexec.Word("-sfn"), cmdexec.Word("--"), target, p))
 }
 
-func statusOf(code int) txn.Exit {
+// @ ensures 1 <= res && res <= 255
+// @ ensures 0 < code && code <= 255 ==> int(res) == code
+// @ decreases
+func statusOf(code int) (res txn.Exit) {
 	if code <= 0 || code > 255 {
 		return ExitFailure
 	}
 	return txn.Exit(code)
 }
 
+/*@
+pred lockHeld(f *os.File)
+@*/
+
 // lock takes the non-blocking nas-secrets flock for the process lifetime.
-func (a *App) lock() (*os.File, error) {
-	f, err := os.OpenFile(a.S.LockFile.String(), os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+//
+// @ trusted
+// @ requires acc(a.Inv(), _)
+// @ ensures err == nil ==> f != nil && lockHeld(f)
+// @ ensures err != nil ==> f == nil
+// @ decreases _
+func (a *App) lock() (f *os.File, err error) {
+	f, err = os.OpenFile(a.S.LockFile.String(), os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return nil, fail(ExitFailure, "Unable to open the NAS secret lock: %v", err)
 	}
@@ -134,7 +249,9 @@ func (a *App) lock() (*os.File, error) {
 	return f, nil
 }
 
-func (a *App) requireDatabase() error {
+// @ requires acc(a.Inv(), _)
+func (a *App) requireDatabase() (err error) {
+	// @ unfold acc(a.Inv(), _)
 	if st, err := os.Stat(a.S.Database.String()); err != nil || !st.Mode().IsRegular() {
 		return fail(ExitFailure, "KeePassXC database not found: %s\nCreate or restore the KDBX database, then configure nas.secrets.keepassDatabase.", a.S.Database)
 	}
@@ -157,12 +274,14 @@ const (
 )
 
 // unlock is prompt_unlock: read, bound, then verify with db-info.
-func (a *App) unlock(ctx context.Context, src PasswordSource) (*keepass.Session, error) {
+//
+// @ requires ctx != nil && acc(a.Inv(), _)
+func (a *App) unlock(ctx context.Context, src PasswordSource) (sess *keepass.Session, err error) {
+	// @ unfold acc(a.Inv(), _)
 	if err := a.requireDatabase(); err != nil {
 		return nil, err
 	}
 	var raw secret.Secret
-	var err error
 	switch src {
 	case FromStdin:
 		raw, err = a.In.Line()
@@ -188,7 +307,7 @@ func (a *App) unlock(ctx context.Context, src PasswordSource) (*keepass.Session,
 		raw.Destroy()
 		return nil, fail(ExitFailure, "%s", err)
 	}
-	sess, err := a.database().Unlock(ctx, pw)
+	sess, err = a.database().Unlock(ctx, pw)
 	if err != nil {
 		pw.Destroy()
 		return nil, fail(ExitFailure, "%s", keepass.WrongPasswordMarker)
@@ -198,7 +317,10 @@ func (a *App) unlock(ctx context.Context, src PasswordSource) (*keepass.Session,
 
 // readStdinLine reads one further bounded line, e.g. a token after the
 // password.
-func (a *App) readStdinLine(what string) (secret.Secret, error) {
+//
+// @ requires acc(a.Inv(), _)
+func (a *App) readStdinLine(what string) (res secret.Secret, err error) {
+	// @ unfold acc(a.Inv(), _)
 	s, err := a.In.Line()
 	if err != nil {
 		return secret.Secret{}, fail(ExitFailure, "Unable to read the %s.", what)
@@ -206,7 +328,9 @@ func (a *App) readStdinLine(what string) (secret.Secret, error) {
 	return s, nil
 }
 
-func (a *App) expectEOF(context string) error {
+// @ requires acc(a.Inv(), _)
+func (a *App) expectEOF(context string) (err error) {
+	// @ unfold acc(a.Inv(), _)
 	if err := a.In.ExpectEOF(); err != nil {
 		return fail(ExitFailure, "Unexpected extra input while %s.", context)
 	}

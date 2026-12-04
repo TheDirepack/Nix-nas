@@ -29,7 +29,7 @@ func TestMutationRechecksEveryDeviceAfterWipe(t *testing.T) {
 				}
 				return nil
 			}
-			_, err := apply(p, settings{Pool: "tank", Dataset: "tank/data", Root: "/tank"}, nil, run, verify)
+			_, err := applyPlan(p, settings{Pool: "tank", Dataset: "tank/data", Root: "/tank"}, nil, run, verify)
 			if err == nil || !strings.Contains(err.Error(), change) ||
 				!slices.Equal(calls, []string{"zpool list -H -o name", "wipefs --all -- /dev/a"}) {
 				t.Fatalf("mutation continued after device change: calls=%v err=%v", calls, err)
@@ -64,7 +64,7 @@ func TestPlainPoolAndDataset(t *testing.T) {
 		calls = append(calls, command+" "+strings.Join(args, " "))
 		return nil, nil
 	}
-	res, err := apply(p, settings{"tank", "tank/nas", "/tank"}, nil, run, func([]device) error {
+	res, err := applyPlan(p, settings{"tank", "tank/nas", "/tank"}, nil, run, func([]device) error {
 		calls = append(calls, "verify")
 		return nil
 	})
@@ -99,7 +99,7 @@ func TestExistingDatasetEncryptionMustMatch(t *testing.T) {
 				return nil, nil
 			}
 		}
-		_, err := apply(plan{Encrypted: tc.selected}, settings{"tank", "tank/nas", "/tank"}, nil, run, nil)
+		_, err := applyPlan(plan{Encrypted: tc.selected}, settings{"tank", "tank/nas", "/tank"}, nil, run, nil)
 		if err == nil || !strings.Contains(err.Error(), "does not match the encryption choice") || calls != 3 {
 			t.Fatalf("unexpected encryption result: calls=%d err=%v", calls, err)
 		}
@@ -160,7 +160,7 @@ func TestEncryptedDatasetDelegatesPasswordToLifecycleHelper(t *testing.T) {
 			return nil, nil
 		}
 	}
-	res, err := apply(plan{Encrypted: true}, settings{"tank", "tank/nas", "/tank"}, &payload, run, nil)
+	res, err := applyPlan(plan{Encrypted: true}, settings{"tank", "tank/nas", "/tank"}, &payload, run, nil)
 	if err != nil || res.CreatedPool || !res.CreatedDataset || calls != 3 {
 		t.Fatalf("unexpected encrypted dataset result: %+v, %v, %d calls", res, err, calls)
 	}

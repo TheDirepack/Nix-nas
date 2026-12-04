@@ -9,6 +9,8 @@ Without a toolchain the tests skip, unless `NAS_REQUIRE_GO_BINARIES=1`.
 from __future__ import annotations
 
 import atexit
+import hashlib
+import json
 import os
 import pathlib
 import shutil
@@ -16,6 +18,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from typing import Any
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MODULE = ROOT / "go"
@@ -29,7 +32,7 @@ def _go() -> str | None:
 
 
 def binary(name: str, *, blackbox: bool = False) -> pathlib.Path:
-    """Return the path of cmd/<name>, building it on first use."""
+    """Return the path of the Go command, building it on first use."""
     global _workdir
     key = f"{name}{'-blackbox' if blackbox else ''}"
     prebuilt = os.environ.get("NAS_GO_BIN_DIR")
@@ -52,13 +55,18 @@ def binary(name: str, *, blackbox: bool = False) -> pathlib.Path:
             _workdir = pathlib.Path(tempfile.mkdtemp(prefix="nas-go-bin-"))
             atexit.register(shutil.rmtree, _workdir, True)
         output = _workdir / key
-        command = [go, "build", "-trimpath", "-o", str(output)]
+        fixture = name == "nas-v2-apply-worker"
+        command = [go, *(["test", "-c"] if fixture else ["build"]), "-trimpath", "-o", str(output)]
+        if name == "nas-v2":
+            schema = ROOT / "schemas" / "managed-services-v3.schema.json"
+            digest = hashlib.sha256(schema.read_bytes()).hexdigest()
+            command += ["-ldflags", f"-X main.managedSchemaSHA256={digest}"]
         if blackbox:
             command += ["-tags", "nasblackbox"]
-        if os.environ.get("GOCOVERDIR"):
+        if os.environ.get("GOCOVERDIR") and not fixture:
             # scripts/go-coverage.py merges these with the unit profiles.
             command += ["-cover", "-coverpkg=./..."]
-        command.append(f"./cmd/{name}")
+        command.append("./cmd/nas-v2" if fixture else f"./cmd/{name}")
         env = {
             **os.environ,
             "CGO_ENABLED": "0",
@@ -70,3 +78,15 @@ def binary(name: str, *, blackbox: bool = False) -> pathlib.Path:
             raise AssertionError(f"go build {name} failed:\n{result.stderr}")
         _built[key] = output
         return output
+
+
+def v2_snapshot(document: bytes) -> dict[str, Any]:
+    schema = ROOT / "schemas/managed-services-v3.schema.json"
+    result = subprocess.run(
+        [binary("nas-v2"), "compile-snapshot", "--schema", str(schema), "--no-platform"],
+        input=document,
+        capture_output=True,
+        check=True,
+        timeout=10,
+    )
+    return json.loads(result.stdout)

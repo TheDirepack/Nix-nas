@@ -35,17 +35,37 @@ var (
 	propertyName     = regexp.MustCompile(`^[a-z0-9_.-]+:[a-z0-9_.:-]+$`)
 )
 
+// @ decreases
 func validPath(path string) bool {
 	return filepath.IsAbs(path) && path != "/" && filepath.Clean(path) == path &&
-		strings.IndexFunc(path, unicode.IsControl) == -1
+		!hasControl(path)
 }
 
-func (s settings) validate() error {
+// hasControl hands unicode.IsControl to strings.IndexFunc, which Gobra cannot
+// encode.
+//
+// @ trusted
+// @ decreases
+func hasControl(path string) bool { return strings.IndexFunc(path, unicode.IsControl) != -1 }
+
+// @ ensures err == nil ==> len(s.Dataset) < 256
+// @ ensures err == nil ==> len(strings.SplitSpec(s.Dataset, "/")) >= 2 && strings.SplitSpec(s.Dataset, "/")[0] == s.Pool
+// @ ensures err == nil ==> forall j int :: { strings.SplitSpec(s.Dataset, "/")[j] } 1 <= j && j < len(strings.SplitSpec(s.Dataset, "/")) ==> strings.SplitSpec(s.Dataset, "/")[j] != "." && strings.SplitSpec(s.Dataset, "/")[j] != ".."
+// @ ensures err == nil ==> s.Algorithm == "aes-128-gcm" || s.Algorithm == "aes-192-gcm" || s.Algorithm == "aes-256-gcm"
+// @ decreases
+func (s settings) validate() (err error) {
+	// @ openDupPkgInv
 	parts := strings.Split(s.Dataset, "/")
 	if !poolName.MatchString(s.Pool) || len(s.Dataset) >= 256 || len(parts) < 2 || parts[0] != s.Pool {
 		return errors.New("managed dataset must be a child of a valid ZFS pool")
 	}
-	for _, part := range parts[1:] {
+	// @ assert forall j int :: { &parts[1:][j] } 0 <= j && j < len(parts[1:]) ==> &parts[1:][j] == &parts[j+1]
+	// @ invariant len(parts) >= 2 && len(parts) == len(strings.SplitSpec(s.Dataset, "/"))
+	// @ invariant forall j int :: { &parts[1:][j] } 0 <= j && j < len(parts[1:]) ==> acc(&parts[1:][j]) && parts[1:][j] == strings.SplitSpec(s.Dataset, "/")[j+1]
+	// @ invariant 0 <= pi && pi <= len(parts) - 1
+	// @ invariant forall j int :: { strings.SplitSpec(s.Dataset, "/")[j] } 1 <= j && j <= pi ==> strings.SplitSpec(s.Dataset, "/")[j] != "." && strings.SplitSpec(s.Dataset, "/")[j] != ".."
+	// @ decreases len(parts) - 1 - pi
+	for _, part := range parts[1:] /*@ with pi @*/ {
 		if !datasetComponent.MatchString(part) || part == "." || part == ".." {
 			return errors.New("invalid managed ZFS dataset name")
 		}
@@ -67,10 +87,39 @@ type app struct {
 	runner *cmdexec.OS
 }
 
+const usage = "Usage: nas-zfs {nas-zfs-lock|nas-zfs-unlock|nas-zfs-create-encrypted-dataset|nas-zfs-export-recovery-key /absolute/output-file}"
+
 type exitError int
 
+/*@
+pred (e exitError) ErrorMem() { true }
+
+ghost
+requires acc(e.ErrorMem(), _)
+decreases
+pure func (e exitError) IsDuplicableMem() bool { return true }
+
+ghost
+preserves e.ErrorMem()
+ensures e.IsDuplicableMem() == old(e.IsDuplicableMem())
+ensures e.IsDuplicableMem() ==> e.ErrorMem()
+decreases
+func (e exitError) Duplicate() {
+	unfold e.ErrorMem()
+	fold e.ErrorMem()
+	fold e.ErrorMem()
+}
+@*/
+
+// @ preserves e.ErrorMem()
+// @ ensures e.IsDuplicableMem() == old(e.IsDuplicableMem())
+// @ decreases
 func (e exitError) Error() string { return fmt.Sprintf("exit status %d", e) }
 
+// main disables dumps, sets the umask and dispatches os.Args; os.Args is a
+// global whose repeated reads Gobra cannot relate.
+//
+// @ trusted
 func main() {
 	if err := hardening.DisableDumps(); err != nil {
 		fmt.Fprintln(os.Stderr, "nas-zfs: unable to disable process dumps:", err)
@@ -80,12 +129,13 @@ func main() {
 	os.Exit(run(os.Args[1:]))
 }
 
+// @ requires forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)
 func run(args []string) int {
-	const usage = "Usage: nas-zfs {nas-zfs-lock|nas-zfs-unlock|nas-zfs-create-encrypted-dataset|nas-zfs-export-recovery-key /absolute/output-file}"
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, usage)
 		return 2
 	}
+	// @ assert forall i int :: { &args[1:][i] } 0 <= i && i < len(args[1:]) ==> &args[1:][i] == &args[i+1]
 	name, args := args[0], args[1:]
 	if name == "--publish-recovery-key" {
 		if os.Geteuid() != 0 || len(args) != 1 || !validPath(args[0]) {
@@ -126,33 +176,25 @@ func run(args []string) int {
 		return 0
 	}
 	fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
-	var status exitError
+	var status /*@@@*/ exitError
 	if errors.As(err, &status) {
 		return int(status)
 	}
 	return 1
 }
 
+// @ requires name == "nas-zfs-export-recovery-key" ==> len(args) == 1
+// @ requires forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)
 func execute(name string, args []string) error {
-	var s settings
+	var s /*@@@*/ settings
 	if err := json.Unmarshal([]byte(os.Getenv("NAS_ZFS_CONFIG")), &s); err != nil {
 		return fmt.Errorf("invalid managed ZFS configuration: %w", err)
 	}
 	if err := s.validate(); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithCancelCause(context.Background())
-	defer cancel(nil)
-	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
-	defer signal.Stop(signals)
-	go func() {
-		select {
-		case sig := <-signals:
-			cancel(exitError(128 + sig.(syscall.Signal)))
-		case <-ctx.Done():
-		}
-	}()
+	ctx, cancel, signals := watchSignals()
+	defer releaseSignals(cancel, signals)
 	a := app{settings: s, runner: cmdexec.NewOS()}
 	var err error
 	switch name {
@@ -167,7 +209,7 @@ func execute(name string, args []string) error {
 	default:
 		return exitError(2)
 	}
-	var status exitError
+	var status /*@@@*/ exitError
 	if errors.As(err, &status) && status == 125 {
 		return err
 	}
@@ -180,21 +222,54 @@ func execute(name string, args []string) error {
 	return err
 }
 
+// watchSignals cancels the returned context with exit status 128+signal on
+// SIGHUP, SIGINT or SIGTERM.
+//
+// @ trusted
+// @ ensures ctx != nil
+// @ decreases _
+func watchSignals() (ctx context.Context, cancel context.CancelCauseFunc, signals chan os.Signal) {
+	ctx, cancel = context.WithCancelCause(context.Background())
+	signals = make(chan os.Signal, 1)
+	signal.Notify(signals, syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
+	go func() {
+		select {
+		case sig := <-signals:
+			cancel(exitError(128 + sig.(syscall.Signal)))
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, cancel, signals
+}
+
+// releaseSignals stops signal delivery, then cancels the context.
+//
+// @ trusted
+// @ decreases _
+func releaseSignals(cancel context.CancelCauseFunc, signals chan os.Signal) {
+	signal.Stop(signals)
+	cancel(nil)
+}
+
+// @ requires ctx != nil
+// @ preserves acc(a.runner.Mem(), 1/16)
 func (a app) administrator(ctx context.Context) bool {
 	result, err := a.runner.Run(ctx, cmdexec.New(a.ID, cmdexec.Word("-nG")).Stdout(cmdexec.Capture))
 	return err == nil && result.OK() && slices.Contains(strings.Fields(string(result.Stdout)), "nas-administrators")
 }
 
+// @ requires ctx != nil
+// @ preserves acc(a.runner.Mem(), 1/16)
 func (a app) readKey(ctx context.Context) (secret.HexKey, error) {
 	settings, err := config.Load(os.Getenv("NAS_SECRETS_CONFIG"))
 	if err != nil {
 		return secret.HexKey{}, err
 	}
-	in := lineio.NewStdin(os.Stdin)
+	stdin := lineio.NewStdin(os.Stdin)
 	source := nassecrets.FromStdin
-	if in.IsTerminal() {
+	if stdin.IsTerminal() {
 		source = nassecrets.FromTerminal
 	}
-	reader := nassecrets.App{S: settings, R: a.runner, In: in, UID: os.Getuid(), GID: os.Getgid()}
+	reader /*@@@*/ := nassecrets.App{S: settings, R: a.runner, In: stdin, UID: os.Getuid(), GID: os.Getgid()}
 	return reader.ReadZFSKey(ctx, source)
 }

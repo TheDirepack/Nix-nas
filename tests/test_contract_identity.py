@@ -40,12 +40,16 @@ class ContractTests(unittest.TestCase):
 
     def test_authentik_token_authorities_are_separate(self) -> None:
         secrets = keepass_sources()
-        identity = text("services/nas_identity_sync.py") + text("services/nas_identity_model.py")
+        identity = (
+            text("go/internal/identity/authentik.go")
+            + text("go/internal/identity/model.go")
+            + text("go/cmd/nas-identity-sync/main.go")
+        )
         self.assertIn("authentik-bootstrap-token", secrets)
         self.assertIn("authentik-api-token", secrets)
         self.assertIn("authentik-outpost-token", secrets)
         self.assertIn("set-authentik-runtime-stdin", secrets)
-        self.assertIn("authentik_token(bootstrap=True)", identity)
+        self.assertIn("runtimeClient", identity)
 
     def test_secret_reactivation_probes_the_configured_authentik_path(self) -> None:
         # Ordering (readiness, then the proxy outpost, then commit) is
@@ -56,7 +60,11 @@ class ContractTests(unittest.TestCase):
         )
 
     def test_copyparty_is_the_only_share_authority(self) -> None:
-        identity = text("services/nas_identity_sync.py") + text("services/nas_identity_model.py")
+        identity = (
+            text("go/internal/identity/authentik.go")
+            + text("go/internal/identity/model.go")
+            + text("go/cmd/nas-identity-sync/main.go")
+        )
         system = text("modules/nas/config/system.nix")
         services = text("modules/nas/config/application-services.nix")
         self.assertNotIn("render_copyparty", identity)
@@ -166,20 +174,20 @@ class ContractTests(unittest.TestCase):
 
     def test_portal_and_service_routes_are_v2_projected(self) -> None:
         proxy = text("modules/nas/config/reverse-proxy.nix")
-        caddy = text("services/nas_v2_caddy.py")
+        caddy = text("go/cmd/nas-v2/caddy.go")
         projection = caddy
         self.assertIn("redir * ${cfg.identity.authentikPath}if/user/ 303", proxy)
         self.assertNotIn("templates", proxy)
         self.assertNotIn("file_server", proxy)
         self.assertNotIn("nasPortalStatic", proxy)
-        self.assertIn("generate_caddyfile", caddy)
-        self.assertIn("project", projection)
+        self.assertIn("runCaddyProject", caddy)
+        self.assertIn("caddy-project", projection)
         self.assertFalse((ROOT / "modules/nas/config/managed-services-migration.nix").exists())
         self.assertFalse((ROOT / "services" / "nas_portal.py").exists())
 
     def test_canonical_application_capabilities_replace_legacy_groups(self) -> None:
         common = text("services/nas_common.py")
-        caddy = text("services/nas_v2_caddy.py")
+        caddy = text("go/cmd/nas-v2/caddy.go")
         system = text("modules/nas/config/system.nix")
         self.assertIn("application_capability_group", common)
         self.assertIn("application_capability_allowed", common)
@@ -189,19 +197,23 @@ class ContractTests(unittest.TestCase):
         self.assertFalse((ROOT / "services" / "nas_v2_identity_migrate.py").exists())
 
     def test_explicit_multi_superuser_group_and_admin_bypass_are_model_owned(self) -> None:
-        identity = text("services/nas_identity_sync.py") + text("services/nas_identity_model.py")
+        identity = (
+            text("go/internal/identity/authentik.go")
+            + text("go/internal/identity/model.go")
+            + text("go/cmd/nas-identity-sync/main.go")
+        )
         common = text("services/nas_common.py")
         self.assertIn("No enabled members of", identity)
         self.assertIn("multiple fully trusted administrators", identity)
-        self.assertIn("desired_superuser = name == ADMIN_GROUP", identity)
+        self.assertIn("wantSuperuser := role == RoleAdmin()", identity)
         self.assertIn("administrator_bypass", common)
 
     def test_syncthing_reconciler_reads_authentik_attributes_and_v2_capability(self) -> None:
-        model = text("services/nas_identity_model.py")
+        model = text("go/internal/identity/model.go")
         devices = text("services/nas_syncthing_devices.py")
         self.assertIn("nasSyncthingDevices", model)
-        self.assertIn("resolve_v2_service_capability", model)
-        self.assertIn("application_capability_allowed", model)
+        self.assertIn("ResolveV2ServiceCapability", model)
+        self.assertIn("ApplicationCapabilityAllowed", model)
         self.assertIn("NAS_V2_SYNCTHING", model)
         self.assertIn("expand_attribute_values", devices)
         self.assertNotIn("atomic_write_device_state", devices)

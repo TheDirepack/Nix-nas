@@ -1,0 +1,83 @@
+// +gobra
+
+// Trusted declarations for the subset of os/exec used by go/.
+// Contracts follow docs/development/gobra-requirements.md section 4.
+
+package exec
+
+import (
+	"context"
+	"io"
+	"os"
+	"syscall"
+	"time"
+)
+
+pred (e *ExitError) ErrorMem()
+
+ghost
+requires acc(e.ErrorMem(), _)
+decreases
+pure func (e *ExitError) IsDuplicableMem() bool
+
+ghost
+preserves e.ErrorMem()
+ensures e.IsDuplicableMem() == old(e.IsDuplicableMem())
+ensures e.IsDuplicableMem() ==> e.ErrorMem()
+decreases
+func (e *ExitError) Duplicate()
+
+preserves e.ErrorMem()
+ensures e.IsDuplicableMem() == old(e.IsDuplicableMem())
+decreases
+func (e *ExitError) Error() string
+
+*ExitError implements error
+
+decreases _
+func (c *Cmd) Run() (r0 error)
+
+decreases _
+func (c *Cmd) Start() (r0 error)
+
+decreases _
+func (c *Cmd) Wait() (r0 error)
+
+decreases _
+func Command(name string, arg ...string) (r0 *Cmd)
+
+// "It sets only the Path and Args in the returned structure"; Args[0] is name.
+requires forall i int :: { &arg[i] } 0 <= i && i < len(arg) ==> acc(&arg[i], 1/1024)
+ensures forall i int :: { &arg[i] } 0 <= i && i < len(arg) ==> acc(&arg[i], 1/1024)
+ensures acc(r0) && r0.Stdin == nil && r0.Stdout == nil && r0.Stderr == nil && r0.SysProcAttr == nil
+ensures len(r0.Args) == 1 + len(arg)
+ensures forall i int :: { &r0.Args[i] } 0 <= i && i < len(r0.Args) ==> acc(&r0.Args[i])
+decreases _
+func CommandContext(ctx context.Context, name string, arg ...string) (r0 *Cmd)
+
+decreases _
+func LookPath(file string) (r0 string, r1 error)
+
+type Cmd struct {
+	Args []string
+	Stdin io.Reader
+	Stdout io.Writer
+	Stderr io.Writer
+	SysProcAttr *syscall.SysProcAttr
+	Process *os.Process
+	Cancel func() error
+	WaitDelay time.Duration
+}
+
+type ExitError struct {
+	ProcessState *os.ProcessState
+}
+
+decreases _
+func (e *ExitError) ExitCode() int
+
+// "Sys returns system-dependent exit information about the process"; on Unix
+// that is syscall.WaitStatus.
+ensures typeOf(r0) == type[syscall.WaitStatus]
+decreases _
+func (e *ExitError) Sys() (r0 any)

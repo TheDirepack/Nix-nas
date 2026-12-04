@@ -131,6 +131,8 @@ class SelectorHarness:
         )
         subprocess.run([*git, "add", "services.yaml"], check=True, env=environment)
         subprocess.run([*git, "commit", "--quiet", "-m", "desired"], check=True, env=environment)
+        # The Go history writer creates Git objects directly and never writes an index.
+        (self.root / "history.git" / "index").unlink()
         revision = subprocess.run(
             [*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True, env=environment
         ).stdout.strip()
@@ -183,6 +185,15 @@ class LockedSelectionTests(unittest.TestCase):
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertEqual(harness.active.read_text(encoding="utf-8"), "import BOOTSTRAP\n")
         self.assertFalse(any("LOCKED" in call for call in harness.calls()))
+
+    def test_edited_authority_falls_back_to_bootstrap(self) -> None:
+        harness = self.harness(reconcile_status=0)
+        harness.publish_generated_revision()
+        (harness.root / "services.yaml").write_text("# unrecorded edit\nservices: {}\n", encoding="utf-8")
+        completed = harness.run(setup_complete=True, unlocked=True)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(harness.active.read_text(encoding="utf-8"), "import BOOTSTRAP\n")
+        self.assertFalse(any("import FULL" in call for call in harness.calls()))
 
     def test_failed_locked_reload_stops_caddy(self) -> None:
         harness = self.harness(reload_status=1)

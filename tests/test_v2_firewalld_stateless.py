@@ -1,212 +1,157 @@
 from __future__ import annotations
 
 import json
+import os
 import pathlib
+import subprocess
 import sys
 import tempfile
 import unittest
-from unittest import mock
+
+from tests.go_binaries import binary
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SERVICES = ROOT / "services"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_firewalld_reconcile as firewalld  # noqa: E402
-import nas_v2_network as network  # noqa: E402
+from tests.v2_reference import nas_v2_network as network  # noqa: E402
+
+ZONE = {"kind": "zone", "name": "nv2z0123456789ab", "interface": "nv20123456789a"}
+POLICY = {
+    "kind": "policy",
+    "name": "nv2h0123456789ab",
+    "target": "DROP",
+    "priority": -50,
+    "ingress": ZONE["name"],
+    "egress": "HOST",
+    "ports": [["443", "tcp"]],
+    "forwardPorts": [],
+    "richRules": [{"family": "ipv4", "destination": "10.0.0.0/8", "port": "53", "protocol": "udp"}],
+}
 
 
 class V2NativeFirewalldTests(unittest.TestCase):
-    def fixture(self, root: pathlib.Path, *, objects: list[dict] | None = None) -> pathlib.Path:
-        projection = root / "firewalld"
-        projection.mkdir(parents=True)
-        if objects is None:
-            objects = [
-                {"kind": "zone", "name": "nv2z0123456789ab", "interface": "nv20123456789a"},
-                {
-                    "kind": "policy",
-                    "name": "nv2h0123456789ab",
-                    "target": "DROP",
-                    "priority": -50,
-                    "ingress": "nv2z0123456789ab",
-                    "egress": "HOST",
-                    "ports": [["443", "tcp"]],
-                    "forwardPorts": [],
-                    "richRules": [{"family": "ipv4", "destination": "10.0.0.0/8", "port": "53", "protocol": "udp"}],
-                },
-            ]
-        manifest = projection / "manifest.json"
-        manifest.write_text(json.dumps({"schemaVersion": 2, "objects": objects}), encoding="utf-8")
-        return manifest
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = pathlib.Path(temporary.name)
+        self.trace = self.root / "trace"
+        self.state = self.root / "state"
+        self.state.write_text(
+            json.dumps({"zones": ["nas-lan", "nv2zffffffffffff"], "policies": ["operator", "nv2hffffffffffff"]}),
+            encoding="utf-8",
+        )
+        self.cli = self.root / "firewall-cmd"
+        self.cli.write_text(
+            f"#!{sys.executable}\n"
+            + """\
+import json, os, pathlib, sys
+root = pathlib.Path(sys.argv[0]).parent
+with (root / 'trace').open('a') as log:
+    log.write(json.dumps(sys.argv[1:]) + '\\n')
+state_file = root / 'state'
+state = json.loads(state_file.read_text())
+for argument in sys.argv[1:]:
+    if argument.startswith('--get-'):
+        kind = argument.removeprefix('--get-')
+        omit = os.environ.get('OMIT_RUNTIME') and '--permanent' not in sys.argv
+        print(' '.join([] if omit else state[kind]))
+    if argument == os.environ.get('FAIL_FIREWALL_STEP'):
+        sys.exit('injected failure')
+    for kind, suffix in (('zone', 'zones'), ('policy', 'policies')):
+        if argument.startswith(f'--new-{kind}='):
+            state[suffix].append(argument.split('=', 1)[1])
+        if argument.startswith(f'--delete-{kind}='):
+            state[suffix].remove(argument.split('=', 1)[1])
+state_file.write_text(json.dumps(state))
+""",
+            encoding="utf-8",
+        )
+        self.cli.chmod(0o755)
 
-    def test_native_objects_are_applied_directly_through_permanent_api(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            desired = firewalld._read_projection(self.fixture(pathlib.Path(raw)))
-        calls = []
+    def run_reconcile(self, objects: list[dict], *, version: int = 2, **variables: str):
+        manifest = self.root / "manifest.json"
+        manifest.write_text(json.dumps({"schemaVersion": version, "objects": objects}), encoding="utf-8")
+        return subprocess.run(
+            [binary("nas-v2"), "firewalld-reconcile", "--manifest", manifest, "--firewall-cmd", self.cli],
+            capture_output=True,
+            text=True,
+            env={**os.environ, **variables},
+            check=False,
+            timeout=15,
+        )
 
-        def permanent(firewall_cmd: str, *args: str):
-            calls.append(args)
+    def commands(self) -> list[list[str]]:
+        return [json.loads(line) for line in self.trace.read_text().splitlines()]
 
-        with mock.patch.object(firewalld, "_permanent", side_effect=permanent):
-            firewalld._apply_zone("firewall-cmd", desired["nv2z0123456789ab"])
-            firewalld._apply_policy("firewall-cmd", desired["nv2h0123456789ab"])
-        self.assertIn(("--new-zone=nv2z0123456789ab",), calls)
-        self.assertIn(("--zone=nv2z0123456789ab", "--add-interface=nv20123456789a"), calls)
-        self.assertIn(("--new-policy=nv2h0123456789ab",), calls)
-        self.assertIn(("--policy=nv2h0123456789ab", "--set-priority=-50"), calls)
-        self.assertIn(("--policy=nv2h0123456789ab", "--add-port=443/tcp"), calls)
+    def test_reconcile_orders_native_objects_and_verifies_runtime(self) -> None:
+        result = self.run_reconcile([POLICY, ZONE])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(json.loads(result.stdout)["runtimeVerified"])
+        commands = self.commands()
+        self.assertLess(
+            commands.index(["--permanent", "--delete-policy=nv2hffffffffffff"]),
+            commands.index(["--permanent", "--delete-zone=nv2zffffffffffff"]),
+        )
+        self.assertLess(
+            commands.index(["--permanent", "--new-zone=nv2z0123456789ab"]),
+            commands.index(["--permanent", "--new-policy=nv2h0123456789ab"]),
+        )
+        self.assertIn(["--permanent", "--zone=nv2z0123456789ab", "--add-interface=nv20123456789a"], commands)
+        self.assertIn(["--permanent", "--policy=nv2h0123456789ab", "--set-priority=-50"], commands)
+        self.assertIn(["--permanent", "--policy=nv2h0123456789ab", "--add-port=443/tcp"], commands)
         self.assertIn(
-            (
+            [
+                "--permanent",
                 "--policy=nv2h0123456789ab",
                 '--add-rich-rule=rule family="ipv4" priority="-10" destination address="10.0.0.0/8" '
                 'port port="53" protocol="udp" accept',
-            ),
-            calls,
+            ],
+            commands,
         )
-
-    def test_reconcile_orders_zones_before_policies_and_verifies(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            manifest = self.fixture(pathlib.Path(raw))
-            executed: list[tuple[str, ...]] = []
-
-            def permanent(_cmd: str, *args: str):
-                executed.append(args)
-                return mock.Mock(returncode=0, stdout="", stderr="")
-
-            with (
-                mock.patch.object(firewalld, "_current_owned", return_value=(set(), set())),
-                mock.patch.object(firewalld, "_permanent", side_effect=permanent),
-                mock.patch.object(firewalld, "_run", return_value=mock.Mock(returncode=0, stdout="")),
-                mock.patch.object(firewalld, "_verify_runtime") as verify,
-            ):
-                result = firewalld.reconcile(manifest_path=manifest)
-        self.assertTrue(result["ok"])
-        self.assertLess(
-            executed.index(("--new-zone=nv2z0123456789ab",)),
-            executed.index(("--new-policy=nv2h0123456789ab",)),
+        self.assertEqual(
+            commands[-5:], [["--check-config"], ["--reload"], ["--state"], ["--get-zones"], ["--get-policies"]]
         )
-        verify.assert_called_once()
+        self.assertIn("nas-lan", json.loads(self.state.read_text())["zones"])
+        self.assertIn("operator", json.loads(self.state.read_text())["policies"])
 
-    def test_bad_namespace_is_rejected_before_mutation(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            manifest = self.fixture(
-                pathlib.Path(raw),
-                objects=[
-                    {"kind": "zone", "name": "nas-lan", "interface": "nv20123456789a"},
-                ],
-            )
-            with mock.patch.object(firewalld, "_current_owned") as current:
-                with self.assertRaisesRegex(firewalld.FirewalldReconcileError, "outside the V2 ownership namespace"):
-                    firewalld.reconcile(manifest_path=manifest)
-                current.assert_not_called()
+    def test_invalid_manifest_rejected_before_any_native_call(self) -> None:
+        cases = (
+            ([{**ZONE, "name": "nas-lan"}], "outside the V2 ownership namespace"),
+            ([POLICY], "missing zone"),
+            ([ZONE, ZONE], "duplicate native firewall object"),
+            ([{**POLICY, "priority": 0}], "priority"),
+            ([{**POLICY, "ports": [["443", []]]}], "cannot unmarshal"),
+            ([{**POLICY, "ports": [["65536", "tcp"]]}], "invalid native policy port"),
+            ([{**POLICY, "ingress": "--evil"}], "unsafe projected policy zone"),
+            ([{**POLICY, "richRules": [{"family": "ipv4", "destination": "invalid"}]}], "rich-rule"),
+        )
+        for objects, expected in cases:
+            with self.subTest(objects=objects):
+                result = self.run_reconcile(objects)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(expected, result.stderr)
+                self.assertFalse(self.trace.exists())
 
-    def test_missing_zone_rejected_before_mutation(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            manifest = self.fixture(
-                pathlib.Path(raw),
-                objects=[
-                    {
-                        "kind": "policy",
-                        "name": "nv2h0123456789ab",
-                        "target": "DROP",
-                        "priority": -50,
-                        "ingress": "nv2zffffffffffff",
-                        "egress": "HOST",
-                        "ports": [],
-                        "forwardPorts": [],
-                        "richRules": [],
-                    }
-                ],
-            )
-            with mock.patch.object(firewalld, "_current_owned") as current:
-                with self.assertRaisesRegex(firewalld.FirewalldReconcileError, "missing zone"):
-                    firewalld.reconcile(manifest_path=manifest)
-                current.assert_not_called()
+        result = self.run_reconcile([ZONE], version=1)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("manifest is invalid", result.stderr)
+        self.assertFalse(self.trace.exists())
 
-    def test_invalid_priority_port_and_rich_rule_rejected(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            root = pathlib.Path(raw)
-            valid = {
-                "kind": "policy",
-                "name": "nv2h0123456789ab",
-                "target": "DROP",
-                "priority": -50,
-                "ingress": "HOST",
-                "egress": "ANY",
-                "ports": [],
-                "forwardPorts": [],
-                "richRules": [],
-            }
-            cases = (
-                ("kind", []),
-                ("kind", {}),
-                ("target", []),
-                ("target", {}),
-                ("priority", 0),
-                ("ports", [["443", []]]),
-                ("ports", [["443", {}]]),
-                ("ports", [["65536", "tcp"]]),
-                ("richRules", [{"family": "ipv4", "destination": "192.0.2.0/24", "port": "443", "protocol": []}]),
-                ("richRules", [{"family": "ipv4", "destination": "invalid"}]),
-                ("ingress", "--evil"),
-            )
-            for index, (field, value) in enumerate(cases):
-                with self.subTest(field=field, value=value):
-                    manifest = self.fixture(root / str(index), objects=[{**valid, field: value}])
-                    with self.assertRaises(firewalld.FirewalldReconcileError):
-                        firewalld._read_projection(manifest)
-
-    def test_native_projection_requires_schema_version_2(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            manifest = self.fixture(pathlib.Path(raw))
-            payload = json.loads(manifest.read_text(encoding="utf-8"))
-            payload["schemaVersion"] = 1
-            manifest.write_text(json.dumps(payload), encoding="utf-8")
-            with self.assertRaisesRegex(firewalld.FirewalldReconcileError, "manifest is invalid"):
-                firewalld._read_projection(manifest)
-
-    def test_reconcile_retry_after_mid_apply_failure(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            manifest = self.fixture(pathlib.Path(raw))
-            completed = mock.Mock(returncode=0, stdout="", stderr="")
-            with (
-                mock.patch.object(firewalld, "_current_owned", return_value=(set(), set())),
-                mock.patch.object(
-                    firewalld,
-                    "_permanent",
-                    side_effect=[completed, firewalld.FirewalldReconcileError("injected failure")],
-                ),
-                mock.patch.object(firewalld, "_run") as run,
-            ):
-                with self.assertRaisesRegex(firewalld.FirewalldReconcileError, "injected failure"):
-                    firewalld.reconcile(manifest_path=manifest)
-                run.assert_not_called()
-            calls: list[tuple[str, ...]] = []
-
-            def permanent(_cmd: str, *args: str):
-                calls.append(args)
-                return completed
-
-            with (
-                mock.patch.object(firewalld, "_current_owned", return_value=({"nv2z0123456789ab"}, set())),
-                mock.patch.object(firewalld, "_permanent", side_effect=permanent),
-                mock.patch.object(firewalld, "_run", return_value=completed),
-                mock.patch.object(firewalld, "_verify_runtime"),
-            ):
-                result = firewalld.reconcile(manifest_path=manifest)
-            self.assertTrue(result["ok"])
-            self.assertIn(("--delete-zone=nv2z0123456789ab",), calls)
-            self.assertIn(("--new-policy=nv2h0123456789ab",), calls)
+    def test_retry_removes_partial_owned_state(self) -> None:
+        first = self.run_reconcile([ZONE, POLICY], FAIL_FIREWALL_STEP="--add-interface=nv20123456789a")
+        self.assertEqual(first.returncode, 1)
+        self.assertIn("injected failure", first.stderr)
+        self.assertNotIn(["--reload"], self.commands())
+        result = self.run_reconcile([ZONE, POLICY])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(["--permanent", "--delete-zone=nv2z0123456789ab"], self.commands())
 
     def test_runtime_verification_rejects_missing_objects(self) -> None:
-        desired = {"nv2z0123456789ab": {"kind": "zone", "name": "nv2z0123456789ab"}}
-        with mock.patch.object(
-            firewalld,
-            "_run",
-            side_effect=[mock.Mock(stdout="running"), mock.Mock(stdout="nas-lan"), mock.Mock(stdout="")],
-        ):
-            with self.assertRaisesRegex(firewalld.FirewalldReconcileError, "omitted projected objects"):
-                firewalld._verify_runtime(desired=desired, firewall_cmd="firewall-cmd")
+        result = self.run_reconcile([ZONE, POLICY], OMIT_RUNTIME="1")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("omitted projected objects", result.stderr)
 
     def test_projection_to_native_reconciler_contract(self) -> None:
         effective = {
@@ -226,25 +171,9 @@ class V2NativeFirewalldTests(unittest.TestCase):
             },
         }
         objects, manifest = network.compile_projection(effective, lan_zone="nas-lan")
-        self.assertEqual(
-            set(objects),
-            {
-                f"zones/{network.zone_name('worker')}",
-                *[
-                    f"policies/{name}"
-                    for name in (
-                        network.host_policy_name("worker"),
-                        network.lan_policy_name("worker"),
-                        network.world_policy_name("worker"),
-                        network.remote_admin_policy_name(),
-                    )
-                ],
-            },
-        )
-        with tempfile.TemporaryDirectory() as raw:
-            path = pathlib.Path(raw) / "manifest.json"
-            path.write_text(json.dumps(manifest), encoding="utf-8")
-            self.assertEqual(set(firewalld._read_projection(path)), {obj["name"] for obj in objects.values()})
+        result = self.run_reconcile(manifest["objects"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(set(json.loads(result.stdout)["objects"]), {obj["name"] for obj in objects.values()})
 
 
 if __name__ == "__main__":

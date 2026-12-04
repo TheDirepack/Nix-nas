@@ -7,11 +7,12 @@ import json
 import os
 import pathlib
 import subprocess
-import sys
 import tempfile
 import threading
 import unittest
 import urllib.parse
+
+from tests.go_binaries import binary
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SERVICES = ROOT / "services"
@@ -117,7 +118,7 @@ class SetupApplicationRetirementCommandTests(unittest.TestCase):
             "NAS_STATE_ALLOW_UNPRIVILEGED": "1",
         }
         return subprocess.run(
-            [sys.executable, str(SERVICES / "nas_identity_sync.py"), "retire-setup-application"],
+            [str(binary("nas-identity-sync")), "retire-setup-application"],
             env=environment,
             capture_output=True,
             text=True,

@@ -47,6 +47,18 @@
       ],
       "datasourceTemplate": "docker",
       "versioningTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "Gobra verifier image used by scripts/gobra-check.sh",
+      "managerFilePatterns": [
+        "/^scripts/gobra-check\\.sh$/"
+      ],
+      "matchStrings": [
+        "image=\"(?<depName>ghcr\\.io/viperproject/gobra):(?<currentValue>v[0-9.]+)@(?<currentDigest>sha256:[a-f0-9]{64})\""
+      ],
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)(?:\\.(?<patch>\\d+))?$"
     }
   ]
 }

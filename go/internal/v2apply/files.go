@@ -45,8 +45,12 @@ func prepare(file File) (string, error) {
 	return staged.Name(), nil
 }
 
-func writeStaged(staged *os.File, file File) (err error) {
-	defer func() { err = errors.Join(err, staged.Close()) }()
+func writeStaged(staged *os.File, file File) error {
+	err := syncStaged(staged, file)
+	return errors.Join(err, staged.Close())
+}
+
+func syncStaged(staged *os.File, file File) error {
 	if _, err := staged.Write(file.Data); err != nil {
 		return err
 	}

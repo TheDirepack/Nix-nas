@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import pathlib
 import sys
 import tempfile
@@ -14,10 +13,10 @@ SERVICES = ROOT / "services"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_compose as compose  # noqa: E402
-import nas_v2_network as firewalld  # noqa: E402
-import nas_v2_network as podman_network  # noqa: E402
-import nas_v2_spec as spec  # noqa: E402
+from tests.v2_compose_native import ComposeProjectionError, render_compose  # noqa: E402
+from tests.v2_reference import nas_v2_network as firewalld  # noqa: E402
+from tests.v2_reference import nas_v2_network as podman_network  # noqa: E402
+from tests import v2_reference_spec as spec  # noqa: E402
 
 
 class V2ComposeNetworkAuthorityTests(unittest.TestCase):
@@ -50,11 +49,8 @@ class V2ComposeNetworkAuthorityTests(unittest.TestCase):
                     "allowedEgress": [],
                 },
             }
-            with (
-                mock.patch.object(compose, "APP_ROOT", app_root),
-                self.assertRaisesRegex(compose.ComposeProjectionError, "V2-owned network fields: ports"),
-            ):
-                compose.render_compose_override(effective, "demo", service)
+            with self.assertRaisesRegex(ComposeProjectionError, "V2-owned network fields: ports"):
+                render_compose(effective, "demo", service, app_root)
 
 
 class V2ComposeFirewalldTests(unittest.TestCase):
@@ -155,14 +151,11 @@ class V2ComposeIngressProjectionTests(unittest.TestCase):
             with mock.patch.object(spec, "APP_ROOT", pathlib.PurePosixPath(app_root)):
                 effective = spec.compile_document(document, schema)
             service = effective["services"]["multi"]
-            with mock.patch.object(compose, "APP_ROOT", app_root):
-                _source, rendered = compose.render_compose_override(effective, "multi", service)
-
-        override = json.loads(rendered)
+            _source, override = render_compose(effective, "multi", service, app_root)
         self.assertEqual(override["services"]["web"]["ports"], ["127.0.0.1:8080:8080/tcp"])
         self.assertEqual(override["services"]["discovery"]["ports"], ["19000:9000/udp"])
         self.assertEqual(
-            podman_network.quadlet_network_reference(effective, "multi", service),
+            podman_network.project_podman_networks(effective)[0]["reference"],
             "nas-v2-net-multi.network",
         )
 

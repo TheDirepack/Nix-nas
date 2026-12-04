@@ -15,16 +15,29 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 )
 
-func words(args []string) []cmdexec.Arg {
+// @ requires forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)
+// @ ensures len(res) == len(args)
+// @ ensures forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i]) && res[i] != nil && res[i].ArgValid()
+// @ decreases
+func words(args []string) (res []cmdexec.Arg) {
 	argv := make([]cmdexec.Arg, len(args))
-	for i, arg := range args {
+	// @ invariant forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)
+	// @ invariant len(argv) == len(args)
+	// @ invariant forall j int :: { &argv[j] } 0 <= j && j < len(argv) ==> acc(&argv[j])
+	// @ invariant len(args) > 0 ==> 0 <= wi && wi <= len(args)
+	// @ invariant len(args) > 0 ==> forall j int :: { argv[j] } 0 <= j && j < wi ==> argv[j] != nil && argv[j].ArgValid()
+	// @ decreases len(args) - wi
+	for i, arg := range args /*@ with wi @*/ {
 		argv[i] = cmdexec.Word(arg)
 	}
 	return argv
 }
 
+// @ requires ctx != nil
+// @ preserves acc(a.runner.Mem(), 1/16)
+// @ requires forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)
 func (a app) root(ctx context.Context, program cmdexec.Program, args ...string) error {
-	result, err := a.runner.RunRoot(ctx, cmdexec.Root(program, words(args)...).Stderr(cmdexec.Inherit))
+	result, err := a.runner.RunRoot(ctx, cmdexec.Root(program, words([]string(args))...).Stderr(cmdexec.Inherit))
 	return commandError(err, result)
 }
 
@@ -38,7 +51,9 @@ func commandError(err error, result cmdexec.Result) error {
 	return nil
 }
 
-func (a app) get(ctx context.Context, property string) (string, error) {
+// @ requires ctx != nil
+// @ preserves acc(a.runner.Mem(), 1/16)
+func (a app) getProperty(ctx context.Context, property string) (string, error) {
 	result, err := a.runner.RunRoot(ctx, cmdexec.Root(a.ZFS, words([]string{
 		"get", "-H", "-o", "value", property, a.Dataset,
 	})...).Stdout(cmdexec.Capture).Stderr(cmdexec.Inherit))
@@ -48,8 +63,10 @@ func (a app) get(ctx context.Context, property string) (string, error) {
 	return strings.TrimSuffix(string(result.Stdout), "\n"), nil
 }
 
+// @ requires ctx != nil
+// @ preserves acc(a.runner.Mem(), 1/16)
 func (a app) requireProperty(ctx context.Context, property, expected string) error {
-	value, err := a.get(ctx, property)
+	value, err := a.getProperty(ctx, property)
 	if err != nil {
 		return err
 	}
@@ -59,8 +76,10 @@ func (a app) requireProperty(ctx context.Context, property, expected string) err
 	return nil
 }
 
+// @ requires ctx != nil
+// @ preserves acc(a.runner.Mem(), 1/16)
 func (a app) requireEncrypted(ctx context.Context) error {
-	encryption, err := a.get(ctx, "encryption")
+	encryption, err := a.getProperty(ctx, "encryption")
 	if err != nil {
 		return err
 	}
@@ -70,12 +89,17 @@ func (a app) requireEncrypted(ctx context.Context) error {
 	return nil
 }
 
+// @ requires ctx != nil
+// @ preserves acc(a.runner.Mem(), 1/16)
 func (a app) requireManagedRoot(ctx context.Context) error {
-	for _, property := range [][2]string{
+	properties := [][2]string{
 		{"encryptionroot", a.Dataset},
 		{"keyformat", "hex"},
 		{"keylocation", "file://" + a.KeyFile},
-	} {
+	}
+	// @ invariant acc(a.runner.Mem(), 1/16)
+	// @ invariant forall i int :: { &properties[i] } 0 <= i && i < len(properties) ==> acc(&properties[i])
+	for _, property := range properties /*@ with pk @*/ {
 		if err := a.requireProperty(ctx, property[0], property[1]); err != nil {
 			return err
 		}
@@ -83,13 +107,15 @@ func (a app) requireManagedRoot(ctx context.Context) error {
 	return nil
 }
 
+// @ requires ctx != nil
 func (a app) unlock(ctx context.Context) error {
 	// The oneshot runs as root. Direct invocations retain the caller's privileges.
 	a.runner = &cmdexec.OS{}
+	// @ fold a.runner.Mem()
 	if !a.Encryption {
 		return errors.New("nas.zfsEncryption.enable is false; no managed ZFS key is configured")
 	}
-	encryption, err := a.get(ctx, "encryption")
+	encryption, err := a.getProperty(ctx, "encryption")
 	if err != nil {
 		return err
 	}
@@ -105,14 +131,14 @@ func (a app) unlock(ctx context.Context) error {
 			return err
 		}
 		defer key.Secret().Destroy()
-		stored, err := a.get(ctx, a.FingerprintProperty)
+		stored, err := a.getProperty(ctx, a.FingerprintProperty)
 		if err != nil {
 			return err
 		}
 		if stored != key.Fingerprint() {
 			return fmt.Errorf("%s does not match the KeePassXC-staged key fingerprint", a.Dataset)
 		}
-		status, err := a.get(ctx, "keystatus")
+		status, err := a.getProperty(ctx, "keystatus")
 		if err != nil {
 			return err
 		}
@@ -122,7 +148,7 @@ func (a app) unlock(ctx context.Context) error {
 			}
 		}
 	}
-	mounted, err := a.get(ctx, "mounted")
+	mounted, err := a.getProperty(ctx, "mounted")
 	if err != nil {
 		return err
 	}
@@ -135,6 +161,8 @@ func (a app) unlock(ctx context.Context) error {
 	return commandError(err, result)
 }
 
+// @ requires ctx != nil
+// @ preserves acc(a.runner.Mem(), 1/16)
 func (a app) lock(ctx context.Context) error {
 	if err := a.requireEncrypted(ctx); err != nil {
 		return err
@@ -145,7 +173,7 @@ func (a app) lock(ctx context.Context) error {
 	if err := a.root(ctx, a.Systemctl, "stop", "nas-protected-services.target"); err != nil {
 		return err
 	}
-	mounted, err := a.get(ctx, "mounted")
+	mounted, err := a.getProperty(ctx, "mounted")
 	if err != nil {
 		return err
 	}
@@ -154,7 +182,7 @@ func (a app) lock(ctx context.Context) error {
 			return err
 		}
 	}
-	status, err := a.get(ctx, "keystatus")
+	status, err := a.getProperty(ctx, "keystatus")
 	if err != nil {
 		return err
 	}
@@ -170,8 +198,16 @@ func (a app) lock(ctx context.Context) error {
 	return nil
 }
 
+// @ requires ctx != nil
+// @ preserves acc(a.runner.Mem(), 1/16)
+// @ requires len(args) >= 1
+// @ requires forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)
 func (a app) retryZFS(ctx context.Context, args ...string) error {
-	command := cmdexec.Root(a.ZFS, words(args)...).Stderr(cmdexec.Capture).Stdout(cmdexec.Capture)
+	command := cmdexec.Root(a.ZFS, words([]string(args))...).Stderr(cmdexec.Capture).Stdout(cmdexec.Capture)
+	// @ invariant acc(a.runner.Mem(), 1/16) && acc(command.Inv(), _)
+	// @ invariant forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)
+	// @ invariant 1 <= attempt && attempt <= 120
+	// @ decreases 120 - attempt
 	for attempt := 1; ; attempt++ {
 		result, err := a.runner.RunRoot(ctx, command)
 		if err != nil || result.OK() {
@@ -181,16 +217,29 @@ func (a app) retryZFS(ctx context.Context, args ...string) error {
 			fmt.Fprint(os.Stderr, string(result.Stdout), string(result.Stderr))
 			return fmt.Errorf("timed out waiting to %s for %s after protected services stopped", args[0], a.Dataset)
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(time.Second):
+		if err := waitRetry(ctx); err != nil {
+			return err
 		}
 	}
 }
 
+// waitRetry waits one second, or returns the context error once it is done.
+//
+// @ trusted
+// @ decreases _
+func waitRetry(ctx context.Context) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(time.Second):
+	}
+	return nil
+}
+
 var fingerprintPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
+// @ requires ctx != nil
+// @ preserves acc(a.runner.Mem(), 1/16)
 func (a app) export(ctx context.Context, output string) error {
 	if !a.administrator(ctx) {
 		return errors.New("run this as the wizard-created Linux administrator")
@@ -201,7 +250,7 @@ func (a app) export(ctx context.Context, output string) error {
 	if err := a.requireManagedRoot(ctx); err != nil {
 		return err
 	}
-	stored, err := a.get(ctx, a.FingerprintProperty)
+	stored, err := a.getProperty(ctx, a.FingerprintProperty)
 	if err != nil {
 		return err
 	}

@@ -1,0 +1,45 @@
+// +gobra
+
+// Trusted declarations for the subset of unicode/utf8 used by go/.
+// Contracts follow docs/development/gobra-requirements.md section 4.
+
+package utf8
+
+const RuneError = 65533
+
+const UTFMax = 4
+
+// "AppendRune appends the UTF-8 encoding of r to the end of p"; an encoding is 1 to UTFMax bytes.
+// The result may share p's backing array, so p's permission moves to r0.
+requires forall i int :: { &p[i] } 0 <= i && i < len(p) ==> acc(&p[i])
+ensures forall i int :: { &r0[i] } 0 <= i && i < len(r0) ==> acc(&r0[i])
+ensures len(p)+1 <= len(r0) && len(r0) <= len(p)+4
+decreases _
+func AppendRune(p []byte, r rune) (r0 []byte)
+
+// "If p is empty it returns (RuneError, 0). Otherwise, if the encoding is invalid, it returns (RuneError, 1)."
+requires forall i int :: { &p[i] } 0 <= i && i < len(p) ==> acc(&p[i], 1/1024)
+ensures forall i int :: { &p[i] } 0 <= i && i < len(p) ==> acc(&p[i], 1/1024)
+ensures len(p) == 0 ==> size == 0
+ensures len(p) > 0 ==> 1 <= size && size <= 4 && size <= len(p)
+// Every invalid encoding yields size 1, so a longer result is a valid
+// multi-byte sequence whose trailing bytes are continuation bytes.
+ensures size > 1 ==> forall k int :: { p[k] } 1 <= k && k < size ==> 0x80 <= p[k] && p[k] < 0xC0
+decreases _
+func DecodeRune(p []byte) (r rune, size int)
+
+// Each rune consumes at least one byte.
+requires forall i int :: { &p[i] } 0 <= i && i < len(p) ==> acc(&p[i], _)
+ensures 0 <= r0 && r0 <= len(p)
+decreases
+pure func RuneCount(p []byte) (r0 int)
+
+decreases _
+func RuneCountInString(s string) (n int)
+
+requires forall i int :: { &p[i] } 0 <= i && i < len(p) ==> acc(&p[i], _)
+decreases
+pure func Valid(p []byte) (r0 bool)
+
+decreases _
+func ValidString(s string) (r0 bool)
