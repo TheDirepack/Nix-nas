@@ -27,6 +27,7 @@ func (w *boundedWriter) Write(p []byte) (int, error) {
 // service document, not a secret, and the compiler's message is the
 // diagnostic. A timeout is reported as exit code 124.
 func runWithInput(argv []string, input string, timeout time.Duration) (nascommon.CommandResult, error) {
+	// #nosec G204 -- diagnostics pass fixed executables and argument vectors.
 	command := exec.Command(argv[0], argv[1:]...)
 	stdout, stderr := &boundedWriter{limit: 16 << 20}, &boundedWriter{limit: 1 << 20}
 	command.Stdin, command.Stdout, command.Stderr = strings.NewReader(input), stdout, stderr

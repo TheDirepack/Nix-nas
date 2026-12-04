@@ -140,6 +140,7 @@ func ReadTokenFile(path, kind string) (Token, error) {
 
 // readBoundedText reads a regular file of at most limit bytes as UTF-8.
 func readBoundedText(path string, limit int64) (string, error) {
+	// #nosec G304 -- token mode uses configured paths; Syncthing reads run under its service account.
 	file, err := os.Open(path)
 	if err != nil {
 		return "", err

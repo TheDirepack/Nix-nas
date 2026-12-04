@@ -33,7 +33,7 @@ func canonicalBundleJSON(raw []byte, omitSignature bool) ([]byte, error) {
 	asciified := make([]byte, 0, len(raw))
 	for _, character := range string(raw) {
 		switch {
-		case character < 0x7f:
+		case 0 <= character && character < 0x7f:
 			asciified = append(asciified, byte(character))
 		case character < 0x10000:
 			asciified = fmt.Appendf(asciified, "\\u%04x", character)

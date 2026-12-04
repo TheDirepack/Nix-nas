@@ -151,12 +151,17 @@ func (m *Manager) applyExtracted(staging *Staging, manifest *Manifest, restoreAb
 			if err != nil {
 				return err
 			}
+		case StatusOmittedSensitive, StatusMissingRequired, StatusSkipped:
+			continue
+		default:
+			return stateErrorf("Unknown status in restore authority: %s", entry.Name)
 		}
 	}
 	return nil
 }
 
 func openNoFollow(path string) (*os.File, error) {
+	// #nosec G304 -- opens the operator-selected bundle without following a final symlink.
 	return os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
 }
 
@@ -304,7 +309,15 @@ func requireFreeSpace(path string, required int64) error {
 	if err := syscall.Statfs(path, &stat); err != nil {
 		return err
 	}
-	if free := int64(stat.Bavail) * int64(stat.Frsize); free < required {
+	if required <= 0 {
+		return nil
+	}
+	blockSize := int64(stat.Frsize)
+	if blockSize <= 0 {
+		return stateErrorf("Unable to determine filesystem block size under %s", path)
+	}
+	blocks := 1 + (required-1)/blockSize
+	if stat.Bavail < uint64(blocks) { // #nosec G115 -- the ceiling division is positive and bounded by required.
 		return stateErrorf("Insufficient free space under %s; need at least %d bytes", path, required)
 	}
 	return nil
@@ -338,8 +351,10 @@ func (m *Manager) requireNetworkRestoreAcknowledgement(staging *Staging, manifes
 				matches, comparisonErr = m.fn.contentMatches(authority.Source(), payload)
 				changed = !matches
 			}
-		default:
+		case StatusOmittedSensitive, StatusMissingRequired, StatusSkipped:
 			continue
+		default:
+			return false, stateErrorf("Unknown status in network authority: %s", entry.Name)
 		}
 		if comparisonErr != nil {
 			changed = true

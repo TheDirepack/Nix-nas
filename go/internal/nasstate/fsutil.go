@@ -91,6 +91,7 @@ const (
 // followed only when root or the caller controls it and its directory, and
 // its target is walked with the same rule rather than resolved by the kernel.
 func openSourceParent(path string) (int, error) {
+	// #nosec G115 -- Linux returns a uid_t from geteuid, which is an unsigned 32-bit ID.
 	trusted := map[uint32]bool{0: true, uint32(os.Geteuid()): true}
 	var pending []string
 	for _, part := range strings.Split(filepath.Dir(path), "/") {
@@ -169,6 +170,7 @@ func openSourceParent(path string) (int, error) {
 var copyListHook func(display string, names []string)
 
 func copyOpenFile(source int, metadata unix.Stat_t, target string) (err error) {
+	// #nosec G304 -- destination is inside private export staging and opened with O_EXCL and O_NOFOLLOW.
 	output, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
 	if err != nil {
 		return err
@@ -300,6 +302,7 @@ func removeTree(path string) {
 	}
 	_ = filepath.WalkDir(path, func(item string, entry fs.DirEntry, err error) error {
 		if entry != nil && entry.IsDir() {
+			// #nosec G122 G302 -- private staging holds extracted directories and never admits symlink payloads.
 			_ = os.Chmod(item, 0o700)
 		}
 		return nil

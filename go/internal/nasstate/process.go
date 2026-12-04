@@ -55,6 +55,7 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 // runToPrivateFile runs argv with stdout streamed into a new 0600 file that
 // is removed again on any failure.
 func (m *Manager) runToPrivateFile(argv []string, target string, timeout time.Duration) (code int, err error) {
+	// #nosec G304 -- capture output is created exclusively in private state staging.
 	output, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return 0, causedErrorf(err, "Unable to create private command output: %s", target)
@@ -68,6 +69,7 @@ func (m *Manager) runToPrivateFile(argv []string, target string, timeout time.Du
 		}
 	}()
 	stderr := &boundedBuffer{limit: m.cfg.CommandOutputLimit}
+	// #nosec G204 -- database tools come from fixed defaults or root-owned command configuration.
 	command := exec.Command(argv[0], argv[1:]...)
 	command.Stdout, command.Stderr = output, stderr
 	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -144,6 +146,7 @@ func (m *Manager) restoreDatabase(source string) error {
 	}
 	// pg_restore cannot read the staged payload from the runtime root by path,
 	// so the payload is streamed on stdin.
+	// #nosec G304 -- source is the verified database payload in private restore staging.
 	payload, err := os.ReadFile(source)
 	if err != nil {
 		return err
@@ -183,6 +186,7 @@ func (m *Manager) databaseComparisonDigest() (digest string, err error) {
 	if code != 0 {
 		return "", stateErrorf("Authentik database comparison export failed")
 	}
+	// #nosec G304 -- output is an exclusively created file in private comparison staging.
 	file, err := os.Open(output)
 	if err != nil {
 		return "", causedErrorf(err, "Authentik comparison dump is unavailable")

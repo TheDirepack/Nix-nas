@@ -71,10 +71,12 @@ func (a *App) submissionGuard() (func(), error) {
 		release()
 		return nil, err
 	}
+	// #nosec G302 -- root is the private submission directory.
 	if err := os.Chmod(root, 0o700); err != nil {
 		release()
 		return nil, err
 	}
+	// #nosec G304 -- the fixed lock name is inside the private submission root and opened without following links.
 	lock, err := os.OpenFile(filepath.Join(root, ".submission.lock"), os.O_RDWR|os.O_CREATE|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		release()

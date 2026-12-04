@@ -119,15 +119,6 @@ func mustUser(t testing.TB, name string) Username {
 	return user
 }
 
-func mustGroup(t testing.TB, name string) Group {
-	t.Helper()
-	group, err := NewGroup(name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return group
-}
-
 const testToken = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 // newTestSetup is a root-run Setup rooted in a temporary directory with a

@@ -118,6 +118,7 @@ func retryDelay(attempt int, retryAfter string) time.Duration {
 		}
 	}
 	base := min(0.25*float64(uint(1)<<uint(max(attempt-1, 0))), 2.0)
+	// #nosec G404 -- retry jitter does not protect any security decision.
 	jitter := rand.Float64() * min(base*0.25, 0.25)
 	return time.Duration((base + jitter) * float64(time.Second))
 }
@@ -169,6 +170,7 @@ func (d *httpDoer) JSON(rawURL, method string, body any, headers map[string]stri
 	if readOnly {
 		attempts = maxReadAttempts
 	}
+	// #nosec G404 -- the diagnostic correlation ID is neither a secret nor an authorization token.
 	reference := fmt.Sprintf("%012x", rand.Uint64()&0xffffffffffff)
 	label := endpointLabel(rawURL)
 

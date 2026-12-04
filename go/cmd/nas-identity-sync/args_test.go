@@ -2,9 +2,27 @@ package main
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestIdentityLockRejectsSymlink(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "target")
+	path := filepath.Join(root, "identity.lock")
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	if lock, err := acquireLock(path); err == nil {
+		_ = lock.Close()
+		t.Fatal("identity lock followed a symlink")
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatalf("symlink target was created or could not be checked: %v", err)
+	}
+}
 
 func TestRunRejectsInvalidCommandArguments(t *testing.T) {
 	for _, tc := range []struct {

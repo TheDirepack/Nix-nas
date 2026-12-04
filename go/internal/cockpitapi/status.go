@@ -218,7 +218,7 @@ func (a *App) firstStartStatus() (PreparedStart, error) {
 }
 
 func (a *App) firstStartJobStatus(id JobID) (JobStatus, error) {
-	data, err := os.ReadFile(a.Cfg.JobsDir + "/" + id.String() + ".json")
+	data, err := readJobStatusFile(a.Cfg.JobsDir, id)
 	if os.IsNotExist(err) {
 		return JobStatus{raw: mustMarshal(map[string]any{"schemaVersion": 1, "jobId": id.String(), "status": "pending"}), ID: id, Status: "pending"}, nil
 	}
@@ -238,7 +238,17 @@ func (a *App) firstStartJobStatus(id JobID) (JobStatus, error) {
 	return JobStatus{raw: json.RawMessage(strings.TrimSpace(string(data))), ID: id, Status: wire.Status}, nil
 }
 
+func readJobStatusFile(dir string, id JobID) ([]byte, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return root.ReadFile(id.String() + ".json")
+}
+
 func readOptionalText(path string) *string {
+	// #nosec G304 -- caller selects the configured runtime status marker.
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil

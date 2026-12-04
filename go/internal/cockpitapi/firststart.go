@@ -147,6 +147,7 @@ func (a *App) startFirstStartUnit(job JobID, requestPath, passwordPath string, d
 }
 
 func writePrivateNew(path string, content []byte) error {
+	// #nosec G304 -- caller creates a job-specific staging file exclusively, without following links.
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o600)
 	if err != nil {
 		return err
@@ -270,6 +271,7 @@ func (a *App) StartFirstStart(request FirstStartRequest) (StartOutcome, error) {
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return fail(err)
 	}
+	// #nosec G302 -- root is the private first-start request directory.
 	if err := os.Chmod(root, 0o700); err != nil {
 		return fail(err)
 	}

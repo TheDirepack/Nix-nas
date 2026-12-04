@@ -5,8 +5,6 @@ import (
 	"path/filepath"
 )
 
-func boolPtr(value bool) *bool { return &value }
-
 func (m *Manager) exportBundle(output string, includeSensitive bool, quiesce *bool) (manifest *Manifest, err error) {
 	if err := m.requireRoot(); err != nil {
 		return nil, err
@@ -173,6 +171,7 @@ func (m *Manager) captureAuthority(authority Authority, staging string, includeS
 
 func (m *Manager) publishBundle(staging, output string) (err error) {
 	temporary := filepath.Join(filepath.Dir(output), "."+filepath.Base(output)+"."+randomHex(6))
+	// #nosec G304 -- temporary is derived from the operator-selected output and created exclusively.
 	file, err := os.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err

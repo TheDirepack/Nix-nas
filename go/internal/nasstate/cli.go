@@ -124,10 +124,7 @@ func parseArgs(args []string) (*parsedArgs, error) {
 			unrecognized = append(unrecognized, arg)
 		}
 	}
-	var missing []string
-	for _, name := range spec.positional[len(result.positional):] {
-		missing = append(missing, name)
-	}
+	missing := append([]string(nil), spec.positional[len(result.positional):]...)
 	for _, name := range spec.required {
 		if _, ok := result.values[name]; !ok {
 			missing = append(missing, name)

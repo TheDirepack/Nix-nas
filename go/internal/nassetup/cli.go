@@ -366,6 +366,7 @@ func (s *Setup) createFirstStartPlan(configPath string, request planRequest) (fi
 		if _, err := s.validateStorageRequest(config.Storage, config.Storage.Devices, true); err != nil {
 			return err
 		}
+		// #nosec G301 -- the configuration directory permits traversal; the plan is published with private file mode.
 		if err := os.MkdirAll(parent, 0o755); err != nil {
 			return err
 		}

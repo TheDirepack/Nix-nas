@@ -77,10 +77,11 @@ func commandIsMutating(name string) bool {
 // acquireLock takes the local identity reconciliation flock, held until the
 // returned file is closed.
 func acquireLock(path string) (*os.File, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return nil, err
 	}
-	file, err := os.OpenFile(path, os.O_RDWR|os.O_APPEND|os.O_CREATE, 0o666)
+	// #nosec G302 G304 -- the configured lock is shared by root and wheel, and never contains data.
+	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o660)
 	if err != nil {
 		return nil, err
 	}

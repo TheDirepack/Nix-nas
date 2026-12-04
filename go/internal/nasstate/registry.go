@@ -93,13 +93,6 @@ func (a Authority) owner() string {
 	return *a.spec.Owner
 }
 
-func (a Authority) group() string {
-	if a.spec.Group == nil {
-		return ""
-	}
-	return *a.spec.Group
-}
-
 // decodeStrict decodes exactly one JSON value into target, rejecting unknown
 // fields and trailing data.
 func decodeStrict(raw []byte, target any) error {

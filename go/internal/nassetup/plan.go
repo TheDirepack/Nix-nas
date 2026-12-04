@@ -20,6 +20,7 @@ func (s *Setup) readConfigSource(source string) (*setupconfig.Config, error) {
 	if source == "-" {
 		raw, err = readAll(s.Stdin)
 	} else {
+		// #nosec G304 -- source is an operator-selected first-run configuration file.
 		raw, err = os.ReadFile(source)
 	}
 	if err != nil {

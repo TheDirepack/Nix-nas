@@ -128,6 +128,7 @@ func ensurePrivateDirectory(root, label string, chownRoot bool) error {
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return err
 	}
+	// #nosec G302 -- this is a private runtime directory.
 	if err := os.Chmod(root, 0o700); err != nil {
 		return err
 	}

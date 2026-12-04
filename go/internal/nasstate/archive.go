@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/stateio"
 )
@@ -111,6 +112,7 @@ func (c Config) streamLimit() int64 {
 }
 
 func openArchive(bundle string, cfg Config) (*tar.Reader, func(), error) {
+	// #nosec G304 -- the administrator selects the bundle to inspect or restore.
 	file, err := os.Open(bundle)
 	if err != nil {
 		return nil, nil, causedErrorf(err, "Unable to inspect state bundle: %s", bundle)
@@ -293,6 +295,11 @@ func (m *Manager) validateStagingLimits(staging string) error {
 // writeBundleArchive writes manifest and payload into a gzip tar with root
 // ownership and no mode bits above 0777.
 func writeBundleArchive(output *os.File, staging string) (err error) {
+	stage, err := os.OpenRoot(staging)
+	if err != nil {
+		return err
+	}
+	defer stage.Close()
 	compressed := gzip.NewWriter(output)
 	archive := tar.NewWriter(compressed)
 	defer func() {
@@ -332,7 +339,7 @@ func writeBundleArchive(output *os.File, staging string) (err error) {
 			if err := archive.WriteHeader(header); err != nil {
 				return err
 			}
-			file, err := os.Open(path)
+			file, err := stage.OpenFile(relative, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 			if err != nil {
 				return err
 			}

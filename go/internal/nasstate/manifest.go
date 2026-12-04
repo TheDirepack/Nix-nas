@@ -69,6 +69,7 @@ var signingKeyPattern = regexp.MustCompile(`^[0-9A-Fa-f]{64,256}$`)
 
 func (m *Manager) signingKey() ([]byte, error) {
 	path := m.cfg.SigningKeyPath
+	// #nosec G304 -- reads the backup signing key at its configured filesystem location.
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, causedErrorf(err, "State bundle signing key is unavailable: %s", path)
@@ -181,8 +182,6 @@ type Staging struct {
 	manifest *Manifest
 }
 
-func (m *Manager) hostName() (string, error) { return m.hostname() }
-
 // openBundle reads the manifest, which must be the first archive member,
 // verifies its signature, and checks it against the code-owned registry.
 func (m *Manager) openBundle(bundle string) (*VerifiedBundle, error) {
@@ -293,10 +292,14 @@ func checkEntryContract(entry Entry, authority Authority) error {
 		if authority.Kind() == KindPath && entry.ComparisonDigest != nil {
 			return stateErrorf("Path authority unexpectedly contains a comparison digest: %s", name)
 		}
-	default:
+	case StatusOmittedSensitive, StatusAbsent, StatusMissingRequired:
 		if entry.Payload != nil || entry.Digest != nil || entry.ComparisonDigest != nil {
 			return stateErrorf("Uncaptured authority contains payload metadata: %s", name)
 		}
+	case StatusSkipped:
+		return stateErrorf("Restore-only status in bundle authority: %s", name)
+	default:
+		return stateErrorf("Unknown status in bundle authority: %s", name)
 	}
 	if entry.Status == StatusAbsent && !authority.Optional() {
 		return stateErrorf("Required authority cannot be represented as absent: %s", name)

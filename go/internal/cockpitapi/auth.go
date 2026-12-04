@@ -19,11 +19,13 @@ func NewPeerPolicy(caddyUID uint32, haveCaddy bool) PeerPolicy {
 // PeerPolicy.Authorize can produce one; every route handler requires it.
 type Authorized struct{ uid uint32 }
 
+// Authorize admits a peer allowed by the policy.
+//
 // @ ensures ok ==> c.uid == 0 || (p.haveCaddy && c.uid == p.caddyUID)
 // @ decreases
 func (p PeerPolicy) Authorize(c PeerCredential) (res Authorized, ok bool) {
 	if c.uid == 0 || (p.haveCaddy && c.uid == p.caddyUID) {
-		return Authorized{c.uid}, true
+		return Authorized(c), true
 	}
 	return Authorized{}, false
 }

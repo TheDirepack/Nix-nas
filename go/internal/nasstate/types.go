@@ -243,6 +243,8 @@ func (s *Status) UnmarshalText(text []byte) error {
 	case StatusCaptured, StatusOmittedSensitive, StatusAbsent, StatusMissingRequired:
 		*s = Status(text)
 		return nil
+	case StatusSkipped:
+		return stateErrorf("invalid authority status %q", text)
 	}
 	return stateErrorf("invalid authority status %q", text)
 }

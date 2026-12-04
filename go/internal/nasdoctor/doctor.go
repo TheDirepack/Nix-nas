@@ -144,6 +144,7 @@ type setupFile struct {
 
 // readSetupFile decodes an optional JSON object; a missing file is nil.
 func readSetupFile(path string) (*setupFile, error) {
+	// #nosec G304 -- reads the configured appliance setup status file.
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil

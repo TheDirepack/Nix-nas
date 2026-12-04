@@ -62,6 +62,7 @@ func ConfigFromLookup(lookup func(string) (string, bool)) Config {
 		authority = "/var/lib/nas-control/services.yaml"
 	}
 	diagnostics, _ := lookup("NAS_DIAGNOSTICS_STDERR")
+	// #nosec G101 -- the token warning setting names a runtime marker file.
 	return Config{
 		ZFSPool:              get("NAS_ZFS_POOL", "tank"),
 		ZFSDataset:           get("NAS_ZFS_DATASET", "tank/nas"),

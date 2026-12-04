@@ -37,6 +37,8 @@ func lowerHex(s string) (res bool) {
 // JobID names one first-start worker run: 24 lowercase hex digits.
 type JobID struct{ s string }
 
+// NewJobID validates a first-start worker identifier.
+//
 // @ ensures err == nil ==> len(res.String()) == 24
 // @ decreases
 func NewJobID(s string) (res JobID, err error) {
@@ -46,6 +48,8 @@ func NewJobID(s string) (res JobID, err error) {
 	return JobID{s}, nil
 }
 
+// String returns the job identifier.
+//
 // @ pure
 // @ decreases
 func (j JobID) String() string { return j.s }
@@ -53,6 +57,8 @@ func (j JobID) String() string { return j.s }
 // PlanDigest is the SHA-256 digest of a reviewed first-start plan.
 type PlanDigest struct{ s string }
 
+// NewPlanDigest validates the encoded SHA-256 plan digest.
+//
 // @ ensures err == nil ==> len(res.String()) == 64
 // @ decreases
 func NewPlanDigest(s string) (res PlanDigest, err error) {
@@ -62,6 +68,8 @@ func NewPlanDigest(s string) (res PlanDigest, err error) {
 	return PlanDigest{s}, nil
 }
 
+// String returns the encoded plan digest.
+//
 // @ pure
 // @ decreases
 func (d PlanDigest) String() string { return d.s }
@@ -69,6 +77,8 @@ func (d PlanDigest) String() string { return d.s }
 // Capability is the bearer token for setup job polling and reboot: 48 hex digits.
 type Capability struct{ s string }
 
+// NewCapability validates an encoded setup capability.
+//
 // @ ensures err == nil ==> len(res.String()) == 48
 // @ decreases
 func NewCapability(s string) (res Capability, err error) {
@@ -78,6 +88,8 @@ func NewCapability(s string) (res Capability, err error) {
 	return Capability{s}, nil
 }
 
+// String returns the encoded setup capability.
+//
 // @ pure
 // @ decreases
 func (c Capability) String() string { return c.s }
@@ -85,6 +97,8 @@ func (c Capability) String() string { return c.s }
 // ServiceID is a Managed Services V2 identifier: [a-z][a-z0-9-]{0,63}.
 type ServiceID struct{ s string }
 
+// NewServiceID validates a Managed Services V2 identifier.
+//
 // @ ensures err == nil ==> 0 < len(res.String()) && len(res.String()) <= 64
 // @ decreases
 func NewServiceID(s string) (res ServiceID, err error) {
@@ -102,6 +116,8 @@ func NewServiceID(s string) (res ServiceID, err error) {
 	return ServiceID{s}, nil
 }
 
+// String returns the service identifier.
+//
 // @ pure
 // @ decreases
 func (s ServiceID) String() string { return s.s }
@@ -135,6 +151,8 @@ func (n ActionName) String() string {
 // ServiceMode is a Managed Services V2 policy mode.
 type ServiceMode struct{ s string }
 
+// NewServiceMode validates a Managed Services V2 policy mode.
+//
 // @ ensures err == nil ==> res.String() == "off" || res.String() == "on-demand" || res.String() == "always"
 // @ decreases
 func NewServiceMode(s string) (res ServiceMode, err error) {
@@ -144,6 +162,8 @@ func NewServiceMode(s string) (res ServiceMode, err error) {
 	return ServiceMode{s}, nil
 }
 
+// String returns the policy mode.
+//
 // @ pure
 // @ decreases
 func (m ServiceMode) String() string { return m.s }

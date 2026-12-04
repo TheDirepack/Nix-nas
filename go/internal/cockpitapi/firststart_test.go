@@ -23,15 +23,6 @@ func newRequest(t *testing.T, password string, admin json.RawMessage, digestText
 	return NewFirstStartRequest(password, admin, digestText, devices, allow, confirm, encrypt)
 }
 
-func baseRequest(t *testing.T) FirstStartRequest {
-	t.Helper()
-	request, err := newRequest(t, keepassFixture, administrator(), repeat("a", 64), nil, false, false, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return request
-}
-
 func preparedFirstStart() map[string]any {
 	return map[string]any{
 		"status": "ready", "planDigest": repeat("a", 64), "requiresDestructiveConfirmation": true,

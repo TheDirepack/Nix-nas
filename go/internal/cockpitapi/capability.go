@@ -93,6 +93,7 @@ func (a *App) capabilityGuard(fn func()) error {
 	if err := os.MkdirAll(a.Cfg.CapabilityDir, 0o700); err != nil {
 		return err
 	}
+	// #nosec G302 -- this is the private capability directory.
 	if err := os.Chmod(a.Cfg.CapabilityDir, 0o700); err != nil {
 		return err
 	}
@@ -113,9 +114,10 @@ func (a *App) capabilityGuard(fn func()) error {
 // private temporary file in the same directory.
 func writePrivateReplace(path, content string) (err error) {
 	dir := filepath.Dir(path)
-	if err = os.MkdirAll(dir, 0o755); err != nil {
+	if err = os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
+	// #nosec G302 -- this secures the directory containing capability records.
 	if err = os.Chmod(dir, 0o700); err != nil {
 		return err
 	}
@@ -203,6 +205,7 @@ func (a *App) lookup(token Capability, scope string) (capabilityRecord, bool) {
 	var found capabilityRecord
 	var valid bool
 	_ = a.capabilityGuard(func() {
+		// #nosec G304 -- capability records are read under the lock in a root-private directory.
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return
@@ -269,6 +272,7 @@ func (a *App) revoke(match func(capabilityRecord) bool) int {
 			return
 		}
 		for _, path := range paths {
+			// #nosec G304 -- capability records are read under the lock in a root-private directory.
 			data, err := os.ReadFile(path)
 			if err != nil {
 				continue

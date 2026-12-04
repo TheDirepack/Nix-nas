@@ -25,7 +25,8 @@ const (
 	// AutomationRole is the Authentik role granted to the runtime service account.
 	AutomationRole = "NAS automation"
 	// AutomationUser is the runtime service account.
-	AutomationUser            = "nas-automation"
+	AutomationUser = "nas-automation"
+	// #nosec G101 -- public Authentik token identifier.
 	automationTokenIdentifier = "nas-automation-api"
 )
 

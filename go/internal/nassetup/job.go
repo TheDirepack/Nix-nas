@@ -107,6 +107,7 @@ func ensureJobDirectory(root string) error {
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return err
 	}
+	// #nosec G302 -- this is a private job input directory.
 	return os.Chmod(root, 0o700)
 }
 

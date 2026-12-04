@@ -147,6 +147,7 @@ func majorMinor(number uint64) string {
 }
 
 func readTrimmed(path string) (string, error) {
+	// #nosec G304 -- reads kernel device metadata selected by the storage inventory.
 	raw, err := os.ReadFile(path)
 	return strings.TrimSpace(string(raw)), err
 }

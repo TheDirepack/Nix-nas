@@ -205,6 +205,7 @@ func (c *SyncthingClient) Restart() error {
 // these files with symlinks; reading them as root would turn that into a read
 // of any root-only file, sent back to the Syncthing port.
 func SyncthingReadCommand(ctx context.Context, self, path string, uid, gid uint32) *exec.Cmd {
+	// #nosec G204 -- invokes the current executable in a fixed child mode as the Syncthing account.
 	cmd := exec.CommandContext(ctx, self, ReadFileSubcommand, path)
 	cmd.Env = []string{}
 	cmd.Dir = "/"

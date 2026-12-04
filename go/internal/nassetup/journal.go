@@ -515,6 +515,7 @@ func errorDocument(message string) json.RawMessage {
 }
 
 func (s *Setup) fileDocument(path string) (json.RawMessage, error) {
+	// #nosec G304 -- path is the configured setup status or recovery journal.
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err

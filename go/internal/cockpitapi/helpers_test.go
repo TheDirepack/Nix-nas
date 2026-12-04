@@ -188,14 +188,6 @@ func jobID(c string) JobID {
 	return id
 }
 
-func digest(c string) PlanDigest {
-	d, err := NewPlanDigest(strings.Repeat(c, 64))
-	if err != nil {
-		panic(err)
-	}
-	return d
-}
-
 func decode(t testing.TB, value any) map[string]any {
 	t.Helper()
 	data, err := json.Marshal(value)

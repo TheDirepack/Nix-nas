@@ -63,7 +63,6 @@ func (m *Manager) restoreDrift(staging *Staging, manifest *Manifest) (bool, erro
 	return false, nil
 }
 
-// restoreBundle applies a verified bundle with rollback protection.
 // RestoreResult reports a finished restore.
 type RestoreResult struct {
 	OK             bool      `json:"ok"`
@@ -74,6 +73,7 @@ type RestoreResult struct {
 	Restored       string    `json:"restored,omitempty"`
 }
 
+// restoreBundle applies a verified bundle with rollback protection.
 func (m *Manager) restoreBundle(bundle string, options RestoreOptions) (RestoreResult, error) {
 	if err := m.requireRoot(); err != nil {
 		return RestoreResult{}, err

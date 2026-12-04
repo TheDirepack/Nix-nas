@@ -147,9 +147,11 @@ func (a *App) permissionSetupSocket(path string) error {
 	dir := filepath.Dir(path)
 	group, err := user.LookupGroup(a.Cfg.CaddyGroup)
 	if err != nil {
+		// #nosec G302 -- socket parent directory is owner-only without the service group.
 		if err := os.Chmod(dir, 0o700); err != nil {
 			return err
 		}
+		// #nosec G302 -- this is a Unix socket node, with owner-only access.
 		return os.Chmod(path, 0o700)
 	}
 	gid, err := strconv.Atoi(group.Gid)
@@ -159,16 +161,18 @@ func (a *App) permissionSetupSocket(path string) error {
 	// Production runs as root and takes ownership; elsewhere (tests) the
 	// group and other bits apply without changing ownership.
 	_ = os.Chown(dir, 0, gid)
+	// #nosec G302 -- the socket parent directory permits traversal by the configured proxy group.
 	if err := os.Chmod(dir, 0o750); err != nil {
 		return err
 	}
 	_ = os.Chown(path, 0, gid)
+	// #nosec G302 -- the proxy's dedicated group must be able to connect to the socket.
 	return os.Chmod(path, 0o770)
 }
 
 // NewServer binds and permissions the setup socket.
 func (a *App) NewServer(path string) (*Server, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return nil, err
 	}
 	if info, err := os.Lstat(path); err == nil && info.Mode().Type() == os.ModeSocket {

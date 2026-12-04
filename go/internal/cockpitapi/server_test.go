@@ -18,6 +18,17 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 )
 
+func socketFixture(t *testing.T) string {
+	t.Helper()
+	// Linux limits filesystem Unix socket paths to 107 bytes, regardless of TMPDIR.
+	root, err := os.MkdirTemp("/tmp", "nas-cockpit-api-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	return filepath.Join(root, "run", "setup.sock")
+}
+
 func liveServer(t *testing.T, env *testEnv) (*Server, string) {
 	t.Helper()
 	account, err := user.Current()
@@ -30,7 +41,7 @@ func liveServer(t *testing.T, env *testEnv) (*Server, string) {
 	}
 	env.app.Cfg.CaddyUser = account.Username
 	env.app.Cfg.CaddyGroup = group.Name
-	socket := filepath.Join(t.TempDir(), "run", "setup.sock")
+	socket := socketFixture(t)
 	server, err := env.app.NewServer(socket)
 	if err != nil {
 		t.Fatal(err)
@@ -135,7 +146,7 @@ func TestServerSocketIsGroupOnlyAndServesWithoutTCP(t *testing.T) {
 func TestServerSocketFallsBackToOwnerOnlyWithoutTheCaddyGroup(t *testing.T) {
 	env := newTestEnv(t)
 	env.app.Cfg.CaddyGroup = "no-such-group-for-this-test"
-	socket := filepath.Join(t.TempDir(), "run", "setup.sock")
+	socket := socketFixture(t)
 	server, err := env.app.NewServer(socket)
 	if err != nil {
 		t.Fatal(err)
@@ -150,9 +161,9 @@ func TestServerSocketFallsBackToOwnerOnlyWithoutTheCaddyGroup(t *testing.T) {
 
 func TestServerReplacesAStaleSocketButNotAFile(t *testing.T) {
 	env := newTestEnv(t)
-	dir := filepath.Join(t.TempDir(), "run")
+	stale := socketFixture(t)
+	dir := filepath.Dir(stale)
 	_ = os.MkdirAll(dir, 0o755)
-	stale := filepath.Join(dir, "setup.sock")
 	first, err := env.app.NewServer(stale)
 	if err != nil {
 		t.Fatal(err)
@@ -181,6 +192,23 @@ func TestServeRequiresAnAbsoluteSocketPath(t *testing.T) {
 		if err := env.app.Serve(path); err == nil || !strings.Contains(err.Error(), "absolute socket path") {
 			t.Errorf("%q: %v", path, err)
 		}
+	}
+}
+
+func TestJobStatusReadStaysWithinJobsDirectory(t *testing.T) {
+	id, err := NewJobID(strings.Repeat("a", 24))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, outside := t.TempDir(), filepath.Join(t.TempDir(), "status.json")
+	if err := os.WriteFile(outside, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, id.String()+".json")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readJobStatusFile(root, id); err == nil {
+		t.Fatal("job status read followed a symlink outside the jobs directory")
 	}
 }
 

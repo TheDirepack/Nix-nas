@@ -212,7 +212,7 @@ func TestAbortedReadRetriesWithoutBecomingAnAmbiguousMutation(t *testing.T) {
 }
 
 func TestTransportTimeoutsAreAmbiguousButRefusalsAreDefinitive(t *testing.T) {
-	timeout := doerWith(roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, context_deadline{} }))
+	timeout := doerWith(roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, contextDeadline{} }))
 	_, err := timeout.JSON("http://authentik.invalid/api", "POST", struct{}{}, nil)
 	if !IsAmbiguous(err) {
 		t.Fatalf("timeout not ambiguous: %v", err)
@@ -233,11 +233,11 @@ func TestTransportTimeoutsAreAmbiguousButRefusalsAreDefinitive(t *testing.T) {
 	}
 }
 
-type context_deadline struct{}
+type contextDeadline struct{}
 
-func (context_deadline) Error() string   { return "i/o timeout" }
-func (context_deadline) Timeout() bool   { return true }
-func (context_deadline) Temporary() bool { return true }
+func (contextDeadline) Error() string   { return "i/o timeout" }
+func (contextDeadline) Timeout() bool   { return true }
+func (contextDeadline) Temporary() bool { return true }
 
 func TestHTTPJSONBoundsResponseSizeAndRefusesRedirects(t *testing.T) {
 	noSleep(t)

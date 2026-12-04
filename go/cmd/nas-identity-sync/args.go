@@ -9,12 +9,11 @@ import (
 const prog = "nas-identity-sync"
 
 type commandSpec struct {
-	name        string
-	help        string
-	positional  string
-	flags       []flagSpec
-	mutating    bool
-	description string
+	name       string
+	help       string
+	positional string
+	flags      []flagSpec
+	mutating   bool
 }
 
 type flagSpec struct {
