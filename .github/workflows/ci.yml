@@ -679,11 +679,11 @@ jobs:
           }
           printf 'url=%s\nsha256=%s\n' "${checksum_url%.sha256}" "${sha256,,}" >> "$GITHUB_OUTPUT"
 
-  # Stage 4a: Playwright owns internal parallelism, so use one browser runner.
+  # Browser qualification needs the reviewed Cockpit bundle, not the Nix handoff.
   browser:
     name: Deterministic Cockpit browser qualification
-    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
-    needs: [prepare]
+    if: ${{ !cancelled() && needs.prerequisites.result == 'success' && needs.cockpit.result == 'success' }}
+    needs: [prerequisites, cockpit]
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -914,6 +914,40 @@ jobs:
           retention-days: 7
           path: fuzz-evidence/source-fuzz.log
 
+  # Native controls exercise the pinned scanner against local fixtures and do
+  # not consume an installed appliance or a Nix handoff.
+  scanner-controls:
+    name: Native scanner transport and controls
+    if: >-
+      !cancelled() && needs.qualification.result == 'success' &&
+      (github.event_name == 'schedule' ||
+       (github.event_name == 'workflow_dispatch' && github.event.inputs.test-tier == 'full') ||
+       (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+    needs: [qualification]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      NAS_ZAP_IMAGE: ${{ vars.NAS_ZAP_IMAGE || 'ghcr.io/zaproxy/zaproxy@sha256:781a2bdaea47324e7bab583e2263f21d257b0aee61ed51521a5be45f5f5081ef' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Qualify native scanner transport and controls
+        id: zap-controls
+        env:
+          NAS_ZAP_NATIVE_TEST: "1"
+          NAS_ZAP_NATIVE_OUT: zap-native-controls
+        run: |
+          mkdir -p zap-native-controls
+          set -o pipefail
+          python3 -m unittest tests.slow_zap_native -v 2>&1 | tee zap-native-controls/native-tests.log
+      - name: Retain native scanner evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-scanner-evidence
+          if-no-files-found: ignore
+          retention-days: 7
+          path: zap-native-controls
+
   # Provision an independent appliance and run both installed adversarial
   # workloads alongside the other qualification jobs. The summary joins all.
   installed-security:
@@ -959,16 +993,6 @@ jobs:
           ./scripts/vm-bundles.sh import "$RUNNER_TEMP/vm-bundles" --consume
           bash scripts/system-handoff.sh import "$RUNNER_TEMP/vm-bundles"
           df -h "$RUNNER_TEMP" /nix/store
-      - name: Qualify native scanner transport and controls
-        id: zap-controls
-        continue-on-error: true
-        env:
-          NAS_ZAP_NATIVE_TEST: "1"
-          NAS_ZAP_NATIVE_OUT: zap-native-controls
-        run: |
-          mkdir -p zap-native-controls
-          set -o pipefail
-          python3 -m unittest tests.slow_zap_native -v 2>&1 | tee zap-native-controls/native-tests.log
       - name: Provision installed appliance once
         run: nix develop .#qemu-test -c ./scripts/qemu-test.sh installer
       - name: Installed-command and HTTP adversarial checks
@@ -1005,7 +1029,6 @@ jobs:
             installed-command-fuzz.json
             http-adversarial.json
             zap-report
-            zap-native-controls
             ${{ runner.temp }}/installed-security-evidence
       - name: Report all installed-security failures
         if: always()
@@ -1013,14 +1036,13 @@ jobs:
           CI_REPORT_TITLE: Installed appliance adversarial qualification
         run: |
           python3 scripts/ci-check-report.py \
-            "zap-controls=${{ steps.zap-controls.outcome }}" \
             "installed-command=${{ steps.installed-command.outcome }}" \
             "zap=${{ steps.zap.outcome }}"
 
   summary:
     name: Pipeline summary
     if: ${{ !cancelled() }}
-    needs: [prerequisites, static-code, static-shell, static-nix, unit, security, nonroot, cockpit, coverage-diff, qualification, prepare, browser, integration, installer, source-fuzz, installed-security]
+    needs: [prerequisites, static-code, static-shell, static-nix, unit, security, nonroot, cockpit, coverage-diff, qualification, prepare, browser, integration, installer, source-fuzz, scanner-controls, installed-security]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
