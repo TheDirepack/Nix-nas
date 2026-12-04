@@ -2,6 +2,7 @@ name: CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   push:
     branches: [main]
   schedule:
@@ -9,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       test-tier:
-        description: Test scope for on-demand runs; full adds installer, source fuzz, and the installed-VM tier
+        description: Fast source/browser checks; installer adds both VM matrices; full adds installed security and source fuzz
         type: choice
         required: false
         default: fast
@@ -561,11 +562,17 @@ jobs:
             "cockpit=${{ needs.cockpit.result }}" \
             "coverage-diff=${{ needs.coverage-diff.result }}"
 
-  # Stage 3: source packaging still runs on PRs, but the expensive exact Nix
-  # handoff is produced only when a later integration/release consumer needs it.
+  # Draft PRs and fast dispatches stop after source and browser qualification.
+  # Ready PRs, main pushes, schedules, and explicit installer/full dispatches
+  # must prepare and exercise both VM matrices.
   prepare:
     name: Prepare reusable build handoff
-    if: ${{ !cancelled() && needs.qualification.result == 'success' }}
+    if: >-
+      !cancelled() && needs.qualification.result == 'success' &&
+      ((github.event_name == 'pull_request' && github.event.pull_request.draft == false) ||
+       github.event_name == 'schedule' || github.event_name == 'push' ||
+       (github.event_name == 'workflow_dispatch' &&
+        (github.event.inputs.test-tier == 'installer' || github.event.inputs.test-tier == 'full')))
     needs: [qualification]
     runs-on: ubuntu-24.04
     timeout-minutes: 300
@@ -581,15 +588,10 @@ jobs:
           path: .
       - run: git add -f cockpit/package-lock.json cockpit/dist setup/first-run-wizard/package-lock.json setup/first-run-wizard/dist
       - name: Set up Nix for packaging and reusable handoff
-        if: github.event_name != 'workflow_dispatch' || github.event.inputs.test-tier != 'fast'
         uses: ./.github/actions/setup-nix-ci
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Select VM bundle cache namespace
-        if: >-
-          github.event_name == 'pull_request' || github.event_name == 'schedule' ||
-          github.event_name == 'push' ||
-          (github.event_name == 'workflow_dispatch' && github.event.inputs.test-tier != 'fast')
         id: vm-bundle-namespace
         env:
           FORCE_CACHE_MISS: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.force-cache-miss == 'true' }}
@@ -600,16 +602,11 @@ jobs:
             printf 'suffix=\n' >> "$GITHUB_OUTPUT"
           fi
       - name: Restore/build once and publish complete Nix handoff
-        if: >-
-          github.event_name == 'pull_request' || github.event_name == 'schedule' ||
-          github.event_name == 'push' ||
-          (github.event_name == 'workflow_dispatch' && github.event.inputs.test-tier != 'fast')
         uses: ./.github/actions/prepare-vm-handoff
         with:
           cache-schema: ${{ env.CI_CACHE_SCHEMA }}
           cache-suffix: ${{ steps.vm-bundle-namespace.outputs.suffix }}
       - name: Restore verified source archive
-        if: github.event_name != 'workflow_dispatch' || github.event.inputs.test-tier != 'fast'
         id: source-archive-cache
         continue-on-error: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -617,9 +614,7 @@ jobs:
           path: nas-source-release
           key: ${{ env.CI_CACHE_SCHEMA }}-source-archive-${{ github.sha }}${{ steps.vm-bundle-namespace.outputs.suffix }}
       - name: Package and verify as an untrusted consumer
-        if: >-
-          (github.event_name != 'workflow_dispatch' || github.event.inputs.test-tier != 'fast') &&
-          steps.source-archive-cache.outputs.cache-hit != 'true'
+        if: steps.source-archive-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           out="$GITHUB_WORKSPACE/nas-source-release"
@@ -644,24 +639,19 @@ jobs:
               ./scripts/preflight.sh
           )
       - name: Verify restored source archive
-        if: >-
-          (github.event_name != 'workflow_dispatch' || github.event.inputs.test-tier != 'fast') &&
-          steps.source-archive-cache.outputs.cache-hit == 'true'
+        if: steps.source-archive-cache.outputs.cache-hit == 'true'
         run: |
           archive=$(find nas-source-release -mindepth 2 -maxdepth 2 -type f -name '*.zip' -print -quit)
           test -n "$archive"
           unzip -tq "$archive"
       - name: Save verified source archive
-        if: >-
-          (github.event_name != 'workflow_dispatch' || github.event.inputs.test-tier != 'fast') &&
-          steps.source-archive-cache.outputs.cache-hit != 'true'
+        if: steps.source-archive-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: nas-source-release
           key: ${{ env.CI_CACHE_SCHEMA }}-source-archive-${{ github.sha }}${{ steps.vm-bundle-namespace.outputs.suffix }}
 
       - name: Resolve immutable official installer media
-        if: github.event_name != 'workflow_dispatch' || github.event.inputs.test-tier != 'fast'
         id: installer-media
         run: |
           set -euo pipefail
@@ -733,11 +723,7 @@ jobs:
   # Stage 4b: only the two expensive VM variants remain job-level parallelism.
   integration:
     name: Full-stack QEMU integration (${{ matrix.vm }})
-    if: >-
-      !cancelled() && needs.prepare.result == 'success' &&
-      (github.event_name == 'pull_request' || github.event_name == 'schedule' ||
-       github.event_name == 'push' ||
-       (github.event_name == 'workflow_dispatch' && github.event.inputs.test-tier != 'fast'))
+    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
     needs: [prepare]
     runs-on: ubuntu-24.04
     timeout-minutes: 355
@@ -781,11 +767,7 @@ jobs:
   # of the other VM or browser jobs. Both installer legs remain mandatory.
   installer:
     name: ${{ matrix.name }}
-    if: >-
-      !cancelled() && needs.prepare.result == 'success' &&
-      ((github.event_name == 'workflow_dispatch' &&
-        (github.event.inputs.test-tier == 'full' || github.event.inputs.test-tier == 'installer')) ||
-       github.event_name != 'workflow_dispatch')
+    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
     needs: [prepare]
     runs-on: ubuntu-24.04
     timeout-minutes: 355
@@ -1054,6 +1036,7 @@ jobs:
           REF: ${{ github.ref }}
           BASE_REF: ${{ github.base_ref }}
           TEST_TIER: ${{ github.event.inputs.test-tier }}
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
         run: python3 scripts/ci-summary.py
 
   # Repository hygiene is part of the existing CI rather than another workflow.
