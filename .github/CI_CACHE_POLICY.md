@@ -14,7 +14,7 @@ The qualification layer is split into one shared prerequisite job followed by in
 
 The shared prerequisite job runs source preflight using the runner's existing Python, Node and shell tools. Successful preflight already validates syntax and test inventory; separate diagnostic checks run only when preflight fails. The CI helper's shell syntax is checked independently. Nix-dependent branches retain their pinned toolchain and own setup.
 
-Do not warm the complete test shell on the shared runner: that consumes a runner and hundreds of store-path transfers before fan-out, and the incremental cache can be rate-limited. Compare warm and cold qualification wall time after the change; cold cache behavior must not be inferred from warm timings.
+Do not warm the complete test shell on the shared runner: that serializes otherwise independent work. Nix-dependent branches use the native Nix binary cache for individual public packages and build only unavailable derivations. Compare qualification wall time and actual local builds; cold cache behavior must not be inferred from warm timings.
 
 ## JavaScript dependency caches
 
@@ -109,12 +109,10 @@ Actual jobs use `!cancelled()` when they must run after dependency completion, s
 
 The workflow intentionally splits jobs where parallel execution shortens the critical path or isolation matters, while keeping common prerequisites before the fan-out and branch-only preparation inside the branch that consumes it. It does not create separate runners merely to label individual lint rules, browser greps, or fuzz suites.
 
-The reusable handoff producer intentionally opts out of Magic Nix Cache's
-per-store-path uploads. It still restores/saves the granular explicit VM
-bundle caches, verifies and publishes complete per-run handoffs, and uses
-normal Nix substitutes on misses. Other runner setup retains its existing
-incremental cache. Run 47545067279 spent 17m44s in post-job cleanup after
-explicit bundle and source archive saves; the extra cache uploads ultimately
-hit GitHub's rate limit. Compare warm and cold preparation wall time and
-consumer qualification before accepting a measured improvement; disabling the
-incremental cache may increase cold-build work not covered by explicit bundles.
+## Cache transport policy
+
+Use the native signed Nix binary substituters (normally `https://cache.nixos.org`) for individual packages. Do not install a GitHub Actions per-store-path cache proxy in CI or release preparation. GitHub Actions storage is reserved for reusable multi-path closure archives, immutable installer media, coverage reports, and package-manager download caches. The exact verified VM handoff remains authoritative inside each run and for release preparation.
+
+Run 47545067279 spent 17m44s in post-job cleanup after the explicit bundle and source archive saves; the duplicate per-path cache uploads hit GitHub's rate limit. Subsequent qualification runs also reported HTTP 429 and disabled the local cache substituter. Removing the proxy eliminates this request amplification, including in runners that already import the complete handoff. Native substituters and signature verification remain enabled; uncached custom derivations still build normally.
+
+Existing legacy per-path cache entries are not read by the new workflows and are left to GitHub's normal expiration policy. Do not invalidate the existing useful bundle cache schema merely because the proxy is removed. Measure warm/cold build time, transfer size, and actual substitution/build counts before adding any additional bulk cache.
