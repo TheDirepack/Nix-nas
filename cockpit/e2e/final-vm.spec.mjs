@@ -203,6 +203,17 @@ test("upstream login boundary remains reachable at common sizes and 200 percent 
         document.documentElement.style.fontSize = `${value * 100}%`;
       }, scale);
       await expectLogin(page);
+      for (const control of [
+        page.getByRole("textbox", {name: "Email or Username", exact: true}),
+        page.locator('button[type="submit"]').filter({visible: true}).first(),
+      ]) {
+        await control.scrollIntoViewIfNeeded();
+        await expect(control).toBeInViewport();
+        const box = await control.boundingBox();
+        expect(box).not.toBeNull();
+        expect(box.x).toBeGreaterThanOrEqual(-1);
+        expect(box.x + box.width).toBeLessThanOrEqual(viewport.width + 1);
+      }
     }
   }
 });

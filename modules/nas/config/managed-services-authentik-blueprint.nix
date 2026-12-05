@@ -18,6 +18,7 @@ let
   populateNativeBlueprints = pkgs.writeShellScript "nas-authentik-blueprints-populate" ''
     set -euo pipefail
     install -d -m 0750 -o authentik -g authentik ${lib.escapeShellArg blueprintDir}
+    install -d -m 0750 -o authentik -g authentik ${lib.escapeShellArg managedBlueprintDir}
     # Retire the old discoverable generated file before starting the worker.
     rm -f -- ${lib.escapeShellArg "${blueprintDir}/${blueprintName}"}
     cp -a --no-preserve=ownership,mode ${lib.escapeShellArg "${nativeBlueprintDir}/."} ${lib.escapeShellArg blueprintDir}/
@@ -28,7 +29,6 @@ let
   reconcileScript = pkgs.writeShellScript "nas-v2-authentik-blueprint-apply" ''
     set -euo pipefail
     export PYTHONPATH=${lib.escapeShellArg (toString v2Source)}
-    ${pkgs.coreutils}/bin/install -d -m 0750 -o authentik -g authentik ${lib.escapeShellArg managedBlueprintDir}
     ${pkgs.coreutils}/bin/rm -f -- ${lib.escapeShellArg "${blueprintDir}/${blueprintName}"}
     # A bounded retry covers transient native import failures and generation changes.
     # Persist possible object ownership before the importer runs (including reboot).
@@ -102,7 +102,7 @@ in
     };
 
     # Authentik continues to discover its native and NAS setup blueprints.
-    # V2 imports its generated hidden file synchronously, not via the watcher.
+    # V2 imports its generated file outside discovery, not via the watcher.
     systemd.services.authentik.environment.AUTHENTIK_BLUEPRINTS_DIR = blueprintDir;
     systemd.services.authentik-worker.environment.AUTHENTIK_BLUEPRINTS_DIR = blueprintDir;
     systemd.services.authentik-migrate.environment.AUTHENTIK_BLUEPRINTS_DIR = blueprintDir;
@@ -113,6 +113,8 @@ in
     # provider CRUD, outpost mutation, or membership mutation is required.
     systemd.services.nas-managed-services-authentik-reconcile = {
       description = lib.mkOverride 900 "Apply Managed Services V2 Authentik blueprint";
+      requires = [ "nas-authentik-blueprints.service" ];
+      after = [ "nas-authentik-blueprints.service" ];
       unitConfig.ConditionPathExists = lib.mkOverride 900 [ effectivePath authentikEnvironment ];
       environment = {
         # mkOverride 900 matches the audited overlay priority above and keeps
@@ -124,7 +126,7 @@ in
       serviceConfig = {
         ExecStart = lib.mkOverride 900 reconcileScript;
         EnvironmentFile = [ authentikEnvironment "-${nasInternal.authentikUnlockedEnvironmentFile}" ];
-        ReadWritePaths = [ blueprintDir nasInternal.authentikDataDir "/var/lib/nas-control" "/run/nas-control" ];
+        ReadWritePaths = [ blueprintDir managedBlueprintDir "/var/lib/nas-control" "/run/nas-control" ];
         RestrictAddressFamilies = lib.mkOverride 900 [ "AF_UNIX" ];
       };
     };
