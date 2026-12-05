@@ -254,6 +254,30 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           path: coverage.json
+      # Cache an actual main measurement only after the full unit branch passes.
+      # PR cache entries are scoped to their merge refs and cannot warm other PRs.
+      - name: Prepare reusable main coverage baseline
+        id: main-coverage-candidate
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.checks.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          # Never publish uncorrected measurements when the baseline helper
+          # would apply a test-fixture adjustment.
+          python3 scripts/prepare-coverage-baseline.py . --check
+          test -s coverage.json
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          cp coverage.json main-coverage.json
+          printf '%s\n' "$GITHUB_SHA" > main-coverage-revision.txt
+      - name: Save successful main coverage baseline
+        if: steps.main-coverage-candidate.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            main-coverage.json
+            main-coverage-revision.txt
+          key: ${{ env.CI_CACHE_SCHEMA }}-coverage-main-${{ runner.os }}-${{ hashFiles('scripts/prepare-coverage-baseline.py', 'scripts/ci-qualification.sh', 'scripts/run-unit-tests.py') }}-${{ github.sha }}
       - name: Retain unit diagnostic logs on failure
         if: >-
           always() &&
@@ -477,12 +501,7 @@ jobs:
           path: |
             main-coverage.json
             main-coverage-revision.txt
-          key: ${{ env.CI_CACHE_SCHEMA }}-coverage-main-${{ runner.os }}-${{ hashFiles('scripts/prepare-coverage-baseline.py', 'scripts/ci-qualification.sh', '.github/workflows/ci.yml') }}-${{ steps.main-baseline.outputs.sha }}
-          # The SHA-less prefix only warms the workspace with an older
-          # baseline; actions/cache keeps cache-hit false for a partial restore
-          # and the compare step below rejects a revision mismatch.
-          restore-keys: |
-            ${{ env.CI_CACHE_SCHEMA }}-coverage-main-${{ runner.os }}-${{ hashFiles('scripts/prepare-coverage-baseline.py', 'scripts/ci-qualification.sh', '.github/workflows/ci.yml') }}-
+          key: ${{ env.CI_CACHE_SCHEMA }}-coverage-main-${{ runner.os }}-${{ hashFiles('scripts/prepare-coverage-baseline.py', 'scripts/ci-qualification.sh', 'scripts/run-unit-tests.py') }}-${{ steps.main-baseline.outputs.sha }}
       - name: Set up Nix for uncached baseline
         id: baseline-nix
         if: >-
@@ -500,6 +519,8 @@ jobs:
           steps.main-coverage.outputs.cache-hit != 'true' &&
           steps.baseline-nix.outcome == 'success'
         working-directory: main
+        env:
+          NAS_REQUIRE_GO_BINARIES: "1"
         run: |
           python3 ../scripts/prepare-coverage-baseline.py .
           nix develop .#test -c ./scripts/run-unit-tests.py \
