@@ -32,7 +32,7 @@ The artifact is not a pass marker. The Cockpit producer runs its own source/test
 
 ## Verified source archive reuse
 
-The prepare stage caches the source-only archive by the exact commit SHA after package assembly and manifest verification have passed. A later run for the same SHA still checks the restored ZIP before publishing source evidence. A different commit always misses and must execute the producer path.
+The prepare stage caches the source-only archive by the exact commit SHA after package assembly and manifest verification have passed. A later run for the same SHA still checks the restored ZIP before publishing source evidence. A different commit always misses and must execute the producer path. Retain exact-revision archives for seven days after their last access, rather than deleting them immediately after the producing main run.
 
 `prepare` never restores `node_modules`, because the production Cockpit bundle arrives as an artifact. This keeps generated dependencies out of the packaging checkout by construction.
 
@@ -66,7 +66,7 @@ The full QEMU system closure contains thousands of store paths. Fetching those p
 - `storage`; and
 - `vm-drivers`.
 
-The action imports restored fragments and builds/exports only missing roots with `scripts/vm-bundles.sh save-missing`. A cached driver delta depends on all four base bundles, so independently evicted application roots are realized before importing that delta. These five granular caches remain cross-run acceleration only.
+The action evaluates each of the seven bundle/driver roots once to compute the unchanged five cache keys. It imports restored fragments and builds/exports only missing roots with `scripts/vm-bundles.sh save-missing`. A cached driver delta depends on all four base bundles, so independently evicted application roots are realized before importing that delta. These five granular caches remain cross-run acceleration only.
 
 After those reusable roots are available, `scripts/system-handoff.sh save` builds the exact `nas-ci-ready` and `nas-qemu` `system.build.toplevel` outputs, enumerates their complete Nix store closure, exports the closure as `system-closures.nar.gz`, and records both a path manifest and strict SHA-256 checksum. The producer verifies the package handoff and exact system handoff before publication.
 
