@@ -8,6 +8,7 @@ TARGET="${NAS_INSTALL_TARGET:-/mnt}"
 SSH_PUBLIC_KEY="${NAS_INSTALL_SSH_PUBLIC_KEY:-}"
 FLAKE="${NAS_INSTALL_FLAKE:-nas-qemu}"
 PACKAGE_UPGRADE="${NAS_INSTALL_PACKAGE_UPGRADE:-0}"
+HOST_CACHE="${NAS_INSTALL_HOST_CACHE:-0}"
 
 [[ -b "$DISK" ]] || { echo "Installer disk is missing: $DISK" >&2; exit 2; }
 [[ -f "$SOURCE/flake.nix" ]] || { echo "NAS source flake is missing: $SOURCE" >&2; exit 2; }
@@ -38,6 +39,9 @@ fi
 swapon "$swap_file" 2>/dev/null || true
 
 export NIX_CONFIG="experimental-features = nix-command flakes"
+# shellcheck source=/dev/null
+source "$SOURCE/scripts/lib/nas-qemu-cache.sh"
+nas_qemu_guest_cache_options "$HOST_CACHE" /run/nas-qemu-cache
 install_args=(--flake "path:$SOURCE#$FLAKE")
 if [[ "$PACKAGE_UPGRADE" == 1 ]]; then
   # Initialize native databases with older packages; never downgrade migrated state.
@@ -46,6 +50,7 @@ if [[ "$PACKAGE_UPGRADE" == 1 ]]; then
   install_args=(--flake "path:$SOURCE#$PACKAGE_UPGRADE_FLAKE")
   install_args+=(--override-input nixpkgs "github:NixOS/nixpkgs/$OLDER_NIXPKGS_REV")
 fi
+install_args+=("${NAS_QEMU_GUEST_CACHE_OPTIONS[@]}")
 nixos-install \
   --root "$TARGET" \
   "${install_args[@]}" \

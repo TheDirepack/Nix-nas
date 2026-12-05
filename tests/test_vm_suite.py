@@ -831,6 +831,63 @@ fail() { echo "$*" >&2; exit 1; }
         self.assertEqual(encrypted_guest.count("env -C / HOME=/tank/homes/nasadmin"), 2)
         self.assertEqual(encrypted_guest.count("env -C / HOME=/home/admin"), 2)
 
+    def test_host_cache_guest_options_fail_closed_and_keep_signature_checks(self) -> None:
+        helper = ROOT / "scripts/lib/nas-qemu-cache.sh"
+        with tempfile.TemporaryDirectory() as raw:
+            cache = pathlib.Path(raw)
+            public_key = "nas-qemu-run:" + "A" * 43 + "="
+            for mode, key, mount_status, expected in (
+                ("0", "invalid", 99, 0),
+                ("1", public_key, 0, 0),
+                ("1", "invalid", 0, 2),
+                ("1", public_key, 17, 17),
+                ("invalid", public_key, 0, 2),
+            ):
+                with self.subTest(mode=mode, key=key, mount_status=mount_status):
+                    (cache / "public-key").write_text(key, encoding="utf-8")
+                    result = subprocess.run(
+                        [
+                            "bash",
+                            "-c",
+                            'set -euo pipefail; source "$1"; '
+                            'mount_status="$4"; '
+                            'mount() { printf "mount:%s\\n" "$*"; return "$mount_status"; }; '
+                            'nas_qemu_guest_cache_options "$2" "$3"; '
+                            'printf "arg:%s\\n" "${NAS_QEMU_GUEST_CACHE_OPTIONS[@]}"',
+                            "test",
+                            str(helper),
+                            mode,
+                            str(cache),
+                            str(mount_status),
+                        ],
+                        capture_output=True,
+                        text=True,
+                        timeout=10,
+                    )
+                    self.assertEqual(result.returncode, expected, result.stderr)
+                    self.assertNotIn("require-sigs", result.stdout)
+                    if mode == "0" or mode == "invalid":
+                        self.assertNotIn("mount:", result.stdout)
+                    if mode == "1" and expected == 0:
+                        self.assertIn("mount:-t 9p -o ro,", result.stdout)
+                        self.assertIn(f"arg:file://{cache}", result.stdout)
+                        self.assertIn(f"arg:{public_key}", result.stdout)
+                        self.assertIn("arg:extra-trusted-public-keys", result.stdout)
+
+    def test_host_cache_is_used_only_by_installer_consumers(self) -> None:
+        qemu = QEMU.read_text(encoding="utf-8")
+        self.assertIn("mount_tag=nas-nix-cache,security_model=none,readonly=on", qemu)
+        self.assertIn("NAS_TEST_HOST_CACHE=$host_cache", qemu)
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        jobs = yaml.load(workflow, Loader=yaml.BaseLoader)["jobs"]
+        for name in ("installer", "installed-security"):
+            step = next(
+                step for step in jobs[name]["steps"] if "./scripts/qemu-test.sh installer" in step.get("run", "")
+            )
+            self.assertEqual(step["env"]["NAS_QEMU_HOST_CACHE"], "1")
+        self.assertNotIn("NAS_QEMU_HOST_CACHE", yaml.dump(jobs["integration"]))
+        self.assertNotIn("NAS_QEMU_HOST_CACHE", yaml.dump(jobs["prerequisites"]))
+
     def test_installer_qualifies_pinned_old_packages_before_current_generation(self) -> None:
         qemu = QEMU.read_text(encoding="utf-8")
         reconfigure = (ROOT / "tests/vm/reconfigure-system.sh").read_text(encoding="utf-8")
