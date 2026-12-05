@@ -9,7 +9,6 @@
     "protectedRestartBrowser": 1200,
     "setupRebootLifecycle": 1800,
     "deterministicBundle": 300,
-    "encryptedGuest": 1800,
     "secretAdversarial": 900,
     "installedSmoke": 300,
     "reconfigure": 5400,
@@ -151,6 +150,56 @@
       "ordinaryWaits": 0,
       "fixedSeconds": 30,
       "timeoutKeys": []
+    }
+  ],
+  "encryptedPhases": [
+    {
+      "id": "encrypted-locked",
+      "label": "Verify encrypted fixture starts locked",
+      "ordinaryWaits": 1,
+      "fixedSeconds": 60,
+      "timeoutKeys": []
+    },
+    {
+      "id": "encrypted-first-run",
+      "label": "Run first-time setup through the encrypted-ZFS path",
+      "ordinaryWaits": 1,
+      "fixedSeconds": 120,
+      "timeoutKeys": [
+        "firstRun"
+      ]
+    },
+    {
+      "id": "encrypted-bootstrap-faults",
+      "label": "Fault-inject every encrypted dataset bootstrap transition",
+      "ordinaryWaits": 7,
+      "fixedSeconds": 60,
+      "timeoutKeys": [
+        "secretActivation"
+      ]
+    },
+    {
+      "id": "encrypted-recovery-export",
+      "label": "Export and verify the offline recovery key",
+      "ordinaryWaits": 3,
+      "fixedSeconds": 60,
+      "timeoutKeys": []
+    },
+    {
+      "id": "encrypted-contention",
+      "label": "Reject standalone ZFS mutations while another operation owns the appliance flock",
+      "ordinaryWaits": 1,
+      "fixedSeconds": 0,
+      "timeoutKeys": []
+    },
+    {
+      "id": "encrypted-reactivation",
+      "label": "Lock the dataset and prove reactivation restores it",
+      "ordinaryWaits": 2,
+      "fixedSeconds": 60,
+      "timeoutKeys": [
+        "secretActivation"
+      ]
     }
   ]
 }

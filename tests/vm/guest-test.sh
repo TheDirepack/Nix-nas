@@ -2,6 +2,7 @@
 set -Eeuo pipefail
 
 ZFS_DEVICE="${1:-${NAS_TEST_ZFS_DEVICE:-/dev/vdb}}"
+PACKAGE_UPGRADE="${NAS_TEST_PACKAGE_UPGRADE:-0}"
 KEEPASS_PASSWORD="${NAS_TEST_KEEPASS_PASSWORD:-nixos-nas-vm-test-password}"
 PUBLIC_HOST="${NAS_TEST_PUBLIC_HOST:-nas-test.local}"
 AUTHENTIK_PUBLIC_HOST="${NAS_TEST_AUTHENTIK_PUBLIC_HOST:-nas-test.local:8443}"
@@ -394,6 +395,8 @@ verify_bootstrap_authentik_proxy() {
   pass 'bootstrap Authentik portal provider, application, and outpost assignment are ready'
 }
 
+[[ "$PACKAGE_UPGRADE" == 0 || "$PACKAGE_UPGRADE" == 1 ]] || fail "invalid package upgrade setup mode"
+
 require_commands \
   curl findmnt firewall-cmd getent git ip jq keepassxc-cli nas-alert nas-cockpit-api nas-managed-services-control \
   nas-identity-sync nas-operation-run nas-preflight nas-secrets nas-setup nas-update nas-ups-init-password \
@@ -533,23 +536,25 @@ wait_http http://127.0.0.1:1021/identity/-/health/ready/
 assert_no_502_authentik_redirect / "locked base route"
 assert_no_502_authentik_redirect /cockpit "locked console route"
 start_browser_port_forward
-bootstrap_authz_secret_dir=$(mktemp -d /run/nas-bootstrap-authz-test.XXXXXX)
-cleanup_bootstrap_authz_secrets() {
-  [[ -n "${bootstrap_authz_secret_dir:-}" ]] || return 0
-  rm -rf -- "$bootstrap_authz_secret_dir"
-}
-nas_vm_cleanup_add cleanup_bootstrap_authz_secrets
-chmod 0700 "$bootstrap_authz_secret_dir"
-printf '%s\n' "$bootstrap_authentik_password" > "$bootstrap_authz_secret_dir/akadmin"
-chmod 0600 "$bootstrap_authz_secret_dir/akadmin"
-timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
-  "$(nas_vm_timeout_value browserAuthorization)" python3 /var/lib/nas-test/repo/tests/browser/authz.py \
-  --origin "https://$AUTHENTIK_PUBLIC_HOST" \
-  --bootstrap-only \
-  --bootstrap-password-file "$bootstrap_authz_secret_dir/akadmin"
-cleanup_bootstrap_authz_secrets
-bootstrap_authz_secret_dir=""
-pass "locked first boot runs isolated Authentik and routes browser access through the public Authentik host"
+if [[ "$PACKAGE_UPGRADE" == 0 ]]; then
+  bootstrap_authz_secret_dir=$(mktemp -d /run/nas-bootstrap-authz-test.XXXXXX)
+  cleanup_bootstrap_authz_secrets() {
+    [[ -n "${bootstrap_authz_secret_dir:-}" ]] || return 0
+    rm -rf -- "$bootstrap_authz_secret_dir"
+  }
+  nas_vm_cleanup_add cleanup_bootstrap_authz_secrets
+  chmod 0700 "$bootstrap_authz_secret_dir"
+  printf '%s\n' "$bootstrap_authentik_password" > "$bootstrap_authz_secret_dir/akadmin"
+  chmod 0600 "$bootstrap_authz_secret_dir/akadmin"
+  timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
+    "$(nas_vm_timeout_value browserAuthorization)" python3 /var/lib/nas-test/repo/tests/browser/authz.py \
+    --origin "https://$AUTHENTIK_PUBLIC_HOST" \
+    --bootstrap-only \
+    --bootstrap-password-file "$bootstrap_authz_secret_dir/akadmin"
+  cleanup_bootstrap_authz_secrets
+  bootstrap_authz_secret_dir=""
+  pass "locked first boot runs isolated Authentik and routes browser access through the public Authentik host"
+fi
 
 [[ -d "$CONFIG_DIR" ]] || fail "test configuration checkout is missing: $CONFIG_DIR"
 json="$(nas-update --status --json)"
@@ -639,6 +644,18 @@ if ! jq -e '
   jq . /tmp/nas-first-run-job.json >&2 || cat /tmp/nas-first-run-job.json >&2
   fail "GUI first-start job report did not contain the expected storage, account, and administrator state"
 fi
+
+# Initialize real persistent state on the older OS. Full application/OCI
+# behavior is independently qualified by the fresh installer and native VMs.
+if [[ "$PACKAGE_UPGRADE" == 1 ]]; then
+  nas-setup status | jq -e '.runtimeSecretsActive and .poolPresent and .datasetPresent and .setupState' >/dev/null
+  [[ -s /var/lib/nas-control/services.yaml ]] || fail "missing initialized desired-state authority"
+  [[ -s "$keepass_database" ]] || fail "missing initialized KeePassXC authority"
+  findmnt -n -o FSTYPE,SOURCE,TARGET /tank | grep -q '^zfs tank/nas /tank$'
+  pass "initialized core OS package-upgrade fixture"
+  exit 0
+fi
+
 wait_oneshot_completed nas-managed-services-authentik-reconcile.service
 [[ "$(systemctl show nas-managed-services-authentik-reconcile.service --property=ConditionResult --value)" == yes ]] || \
   fail "managed Authentik projection was skipped after secret activation"

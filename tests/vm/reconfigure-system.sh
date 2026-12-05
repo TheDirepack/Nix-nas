@@ -5,6 +5,7 @@ SOURCE="${NAS_TEST_SOURCE:-/var/lib/nas-test/repo}"
 SENTINEL="${NAS_TEST_INSTALL_SENTINEL:-/var/lib/nas-install-test/reinstall-sentinel}"
 TIMEOUT="${NAS_TEST_REBUILD_TIMEOUT:-1800}"
 PACKAGE_UPGRADE="${NAS_TEST_PACKAGE_UPGRADE:-0}"
+UPGRADE_STATE=/var/lib/nas-test/package-upgrade
 
 log() { printf '\n==> %s\n' "$*"; }
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
@@ -12,7 +13,9 @@ rebuild() {
   local status
   if timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
     "$TIMEOUT" nixos-rebuild "$@" --option warn-dirty false; then
-    nas-vm-guest-test --oci-probe verify --stage "rebuild $1" || return $?
+    if [[ "$PACKAGE_UPGRADE" == 0 ]]; then
+      nas-vm-guest-test --oci-probe verify --stage "rebuild $1" || return $?
+    fi
     return 0
   else
     status=$?
@@ -36,6 +39,40 @@ check_doctor() {
   fi
 }
 
+core_package_paths() {
+  local executable
+  for executable in systemctl bash ls ssh nix; do
+    [[ -x "/run/current-system/sw/bin/$executable" ]] || fail "core executable missing: $executable"
+    readlink -f "/run/current-system/sw/bin/$executable" || return
+  done
+}
+
+verify_upgrade_state() {
+  [[ -s "$UPGRADE_STATE/config.sha256" ]] || fail "missing pre-upgrade configuration manifest"
+  sha256sum --check --quiet "$UPGRADE_STATE/config.sha256" >&2 ||
+    fail "OS package upgrade changed persistent configuration or data"
+  [[ "$(cat "$SENTINEL")" == preserve-me ]] || fail "package upgrade destroyed the persistence sentinel"
+  nas-setup status | jq -e '.runtimeSecretsActive and .poolPresent and .datasetPresent and .setupState' >/dev/null
+  [[ "$(zpool get -H -o value health tank)" == ONLINE ]] || fail "upgraded storage pool is unhealthy"
+  findmnt -n -o FSTYPE,SOURCE,TARGET /tank | grep -q '^zfs tank/nas /tank$'
+  systemctl is-active --quiet sshd.service || fail "upgraded SSH service is inactive"
+}
+
+if [[ "${1:-}" == --verify-package-upgrade ]]; then
+  [[ -s "$UPGRADE_STATE/reviewed-system" && -s "$UPGRADE_STATE/reviewed-core" ]] ||
+    fail "missing reviewed upgrade generation evidence"
+  [[ "$(readlink -f /run/booted-system)" == "$(cat "$UPGRADE_STATE/reviewed-system")" ]] ||
+    fail "reboot did not load the upgraded system generation"
+  [[ "$(readlink -f /run/current-system)" == "$(cat "$UPGRADE_STATE/reviewed-system")" ]] ||
+    fail "reboot changed the active upgraded generation"
+  actual_core="$(core_package_paths)" || fail "could not identify rebooted core packages"
+  [[ "$actual_core" == "$(cat "$UPGRADE_STATE/reviewed-core")" ]] ||
+    fail "reboot changed the upgraded core packages"
+  verify_upgrade_state
+  printf '{"ok":true,"packageUpgrade":true,"configurationPreserved":true,"rebootVerified":true}\n'
+  exit 0
+fi
+
 [[ -f "$SOURCE/flake.nix" ]] || fail "reviewed source flake is missing: $SOURCE"
 [[ "$(cat "$SENTINEL" 2>/dev/null || true)" == preserve-me ]] || fail "installer persistence sentinel is missing"
 [[ "$PACKAGE_UPGRADE" == 0 || "$PACKAGE_UPGRADE" == 1 ]] || fail "invalid package upgrade test mode"
@@ -46,8 +83,10 @@ check_doctor() {
 # unrelated failed unit. Establish a real snapshot baseline rather than
 # disabling monitoring or treating Sanoid's exit 2 as success.
 log "Initialize and verify Sanoid snapshots before NixOS generation drills"
-if ! timeout --kill-after=5s 180s nas-vm-initialize-oci-snapshots; then
-  fail "could not initialize the OCI dataset's Sanoid policy snapshots"
+if [[ "$PACKAGE_UPGRADE" == 0 ]]; then
+  if ! timeout --kill-after=5s 180s nas-vm-initialize-oci-snapshots; then
+    fail "could not initialize the OCI dataset's Sanoid policy snapshots"
+  fi
 fi
 if ! timeout --kill-after=5s 180s systemctl start nas-zfs-manual-snapshot.service; then
   journalctl -u nas-zfs-manual-snapshot.service --no-pager -n 50 >&2 || true
@@ -65,28 +104,31 @@ if [[ "$PACKAGE_UPGRADE" == 1 ]]; then
   source "$SOURCE/tests/vm/package-upgrade-baseline.sh"
   configuration="$PACKAGE_UPGRADE_FLAKE"
   log "Promote the initialized older NixOS baseline to the reviewed lock"
-  older_version="$(nix eval --raw --override-input nixpkgs "github:NixOS/nixpkgs/$OLDER_NIXPKGS_REV" \
-    "path:$SOURCE#nixosConfigurations.$configuration.pkgs.syncthing.version")"
-  current_version="$(nix eval --raw "path:$SOURCE#nixosConfigurations.$configuration.pkgs.syncthing.version")"
-  [[ "$older_version" != "$current_version" ]] || fail "older and reviewed Syncthing packages are identical"
-  printf '%s\n' "$older_version" "$current_version" | sort -V -C ||
-    fail "reviewed Syncthing package is older than the baseline: $older_version -> $current_version"
-  [[ "$older_version" == 2.0.15 ]] || fail "pinned older Syncthing package changed: $older_version"
-  baseline_document="$(sha256sum /var/lib/nas-control/services.yaml | cut -d ' ' -f1)"
-  baseline_database="$(sha256sum /var/lib/nas-control-plane/nas-secrets/NAS.kdbx | cut -d ' ' -f1)"
+  install -d -m 0700 "$UPGRADE_STATE"
+  [[ ! -e "$UPGRADE_STATE/config.sha256" ]] || fail "upgrade fixture already exists; use a fresh VM"
+  # A non-semantic marker detects accidental reseeding of identical V2 defaults.
+  printf '\n# OS package upgrade preservation fixture\n' >> /var/lib/nas-control/services.yaml
+  printf 'package-upgrade-data\n' > /tank/shares/package-upgrade-sentinel
+  (
+    umask 077
+    sha256sum /var/lib/nas-control/services.yaml \
+      /var/lib/nas-control-plane/nas-secrets/NAS.kdbx \
+      /var/lib/nas-first-start/first-run.json \
+      /var/lib/nas-setup/local-administrator.json \
+      /tank/shares/package-upgrade-sentinel "$SENTINEL" > "$UPGRADE_STATE/config.sha256"
+  )
   older_system="$(readlink -f /run/current-system)"
-  systemctl show --property=ExecStart --value syncthing.service | grep -q "syncthing-$older_version" ||
-    fail "installed baseline does not contain the pinned older Syncthing package"
+  older_core="$(core_package_paths)" || fail "could not identify baseline core packages"
   rebuild switch --flake "path:$SOURCE#$configuration"
-  [[ "$(readlink -f /run/current-system)" != "$older_system" ]] || fail "upgrade did not activate a distinct generation"
-  systemctl show --property=ExecStart --value syncthing.service | grep -q "syncthing-$current_version" ||
-    fail "reviewed generation does not contain the newer Syncthing package"
-  [[ "$(sha256sum /var/lib/nas-control/services.yaml | cut -d ' ' -f1)" == "$baseline_document" ]] ||
-    fail "package upgrade changed the desired-state authority"
-  [[ "$(sha256sum /var/lib/nas-control-plane/nas-secrets/NAS.kdbx | cut -d ' ' -f1)" == "$baseline_database" ]] ||
-    fail "package upgrade changed the KeePassXC authority"
-  [[ "$(cat "$SENTINEL")" == preserve-me ]] || fail "package upgrade destroyed the persistence sentinel"
-  check_doctor /tmp/nas-post-package-upgrade-doctor.json
+  reviewed_system="$(readlink -f /run/current-system)"
+  reviewed_core="$(core_package_paths)" || fail "could not identify upgraded core packages"
+  [[ "$reviewed_system" != "$older_system" ]] || fail "upgrade did not activate a distinct generation"
+  [[ "$reviewed_core" != "$older_core" ]] || fail "upgrade did not change any tested core OS package"
+  verify_upgrade_state
+  printf '%s\n' "$reviewed_system" > "$UPGRADE_STATE/reviewed-system"
+  printf '%s\n' "$reviewed_core" > "$UPGRADE_STATE/reviewed-core"
+  # The fresh installer retains candidate rollback, OCI, and full browser drills.
+  exit 0
 fi
 
 log "Reviewed configuration dry-activate, test, and switch"

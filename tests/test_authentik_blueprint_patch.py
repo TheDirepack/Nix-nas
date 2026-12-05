@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import contextlib
 import pathlib
 import shutil
@@ -12,6 +13,7 @@ from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PATCH = ROOT / "authentik/patches/authentik-blueprint-apply-failure.patch"
+LOCK_PATCH = ROOT / "authentik/patches/authentik-blueprint-transaction-lock.patch"
 
 
 class AuthentikBlueprintPatchTests(unittest.TestCase):
@@ -80,6 +82,67 @@ class AuthentikBlueprintPatchTests(unittest.TestCase):
             command.handle(blueprints=["first.yaml", "must-not-apply.yaml"])
         self.blueprint.assert_called_once_with(path="first.yaml")
 
+    def test_blueprint_validation_and_apply_lock_before_model_access(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tree = pathlib.Path(directory)
+            importer_path = tree / "authentik/blueprints/v1/importer.py"
+            importer_path.parent.mkdir(parents=True)
+            shutil.copyfile(ROOT / "tests/fixtures/authentik-blueprint-importer.py.txt", importer_path)
+            subprocess.run(["git", "apply", str(LOCK_PATCH)], cwd=tree, check=True, capture_output=True)
+            parsed = ast.parse(importer_path.read_text())
+        # Execute the actual patched importer methods with transaction and DB stubs.
+        # No Django installation or database is required for this source contract.
+        module = ast.Module(
+            body=[
+                node
+                for node in parsed.body
+                if isinstance(node, ast.ClassDef) or (isinstance(node, ast.ImportFrom) and node.module == "__future__")
+            ],
+            type_ignores=[],
+        )
+        events = []
+
+        @contextlib.contextmanager
+        def transaction():
+            events.append("enter")
+            try:
+                yield
+            finally:
+                events.append("exit")
+
+        connection = mock.MagicMock()
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.execute.side_effect = lambda *_: events.append("lock")
+
+        def entries():
+            events.append("models")
+            return []
+
+        namespace = {
+            "connection": connection,
+            "atomic": transaction,
+            "transaction_rollback": transaction,
+            "capture_logs": lambda: contextlib.nullcontext([]),
+            "deepcopy": lambda value: value,
+            "IntegrityError": type("IntegrityError", (Exception,), {}),
+        }
+        exec(compile(module, "upstream-blueprint-importer", "exec"), namespace)
+        importer = namespace["Importer"]()
+        importer._import = types.SimpleNamespace(version=1, iter_entries=entries)
+        importer.logger = mock.Mock()
+        self.assertTrue(importer.apply())
+        self.assertEqual(importer.validate(), (True, []))
+        self.assertEqual(events, ["enter", "lock", "models", "exit"] * 2)
+        query = "SELECT pg_advisory_xact_lock(hashtextextended(%s || current_schema(), 0))"
+        self.assertEqual(cursor.execute.call_args_list, [mock.call(query, ["nixos-nas:authentik-blueprint:"])] * 2)
+
+        events.clear()
+        cursor.execute.side_effect = ValueError("lock unavailable")
+        with self.assertRaisesRegex(ValueError, "lock unavailable"):
+            importer.apply()
+        self.assertEqual(events, ["enter", "exit"])
+
     def test_canonical_package_installs_the_patch(self):
         source = (ROOT / "modules/nas/internal/account-tools.nix").read_text()
         self.assertIn("../../../authentik/patches/authentik-blueprint-apply-failure.patch", source)
+        self.assertIn("../../../authentik/patches/authentik-blueprint-transaction-lock.patch", source)
