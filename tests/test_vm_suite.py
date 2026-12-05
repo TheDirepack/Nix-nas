@@ -869,10 +869,20 @@ fail() { echo "$*" >&2; exit 1; }
                     if mode == "0" or mode == "invalid":
                         self.assertNotIn("mount:", result.stdout)
                     if mode == "1" and expected == 0:
-                        self.assertIn("mount:-t 9p -o ro,", result.stdout)
-                        self.assertIn(f"arg:file://{cache}", result.stdout)
-                        self.assertIn(f"arg:{public_key}", result.stdout)
-                        self.assertIn("arg:extra-trusted-public-keys", result.stdout)
+                        lines = result.stdout.splitlines()
+                        self.assertEqual(
+                            lines,
+                            [
+                                f"mount:-t 9p -o ro,trans=virtio,version=9p2000.L,msize=1048576 nas-nix-cache {cache}",
+                                f"Using signed read-only host Nix cache at {cache}",
+                                "arg:--option",
+                                "arg:extra-substituters",
+                                f"arg:file://{cache}",
+                                "arg:--option",
+                                "arg:extra-trusted-public-keys",
+                                f"arg:{public_key}",
+                            ],
+                        )
 
     def test_host_cache_exports_only_realized_root_and_removes_private_key(self) -> None:
         helper = ROOT / "scripts/lib/nas-qemu-cache.sh"
@@ -888,7 +898,11 @@ mock_destination="$2"
 expected_root=/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-system
 nix() {
   case "$1" in
-    eval) printf '%s' "$expected_root" ;;
+    eval)
+      [[ "$#" == 4 && "$2" == --raw && "$3" == --no-write-lock-file &&
+         "$4" == .#nixosConfigurations.nas-qemu.config.system.build.toplevel.outPath ]] || return 56
+      printf '%s' "$expected_root"
+      ;;
     copy)
       [[ "$2" == --to && "$3" == *secret-key=* && "$4" == "$expected_root" ]]
       printf 'Sig: nas-qemu-run:mock\\n' > "$mock_destination/public/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.narinfo"
@@ -927,6 +941,13 @@ nas_qemu_prepare_host_cache "$3" "$mock_destination"
         qemu = QEMU.read_text(encoding="utf-8")
         self.assertIn("mount_tag=nas-nix-cache,security_model=none,readonly=on", qemu)
         self.assertIn("NAS_TEST_HOST_CACHE=$host_cache", qemu)
+        self.assertIn('NAS_QEMU_HOST_CACHE="$host_cache" expect', qemu)
+        expect = (ROOT / "tests/vm/install.expect").read_text(encoding="utf-8")
+        installer = (ROOT / "tests/vm/install-system.sh").read_text(encoding="utf-8")
+        self.assertIn("set host_cache $env(NAS_QEMU_HOST_CACHE)", expect)
+        self.assertIn("NAS_INSTALL_HOST_CACHE=$host_cache NAS_INSTALL_SSH_PUBLIC_KEY=", expect)
+        self.assertIn('HOST_CACHE="${NAS_INSTALL_HOST_CACHE:-0}"', installer)
+        self.assertIn('nas_qemu_guest_cache_options "$HOST_CACHE" /run/nas-qemu-cache', installer)
         workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         jobs = yaml.load(workflow, Loader=yaml.BaseLoader)["jobs"]
         for name in ("installer", "installed-security"):
