@@ -1134,11 +1134,11 @@ jobs:
             cutoff="$default_cutoff"
             if [[ "$key" != "$CI_CACHE_SCHEMA"-* ]]; then
               remove=true
-            elif [[ "$key" == *-forced-* || "$key" == "$CI_CACHE_SCHEMA"-source-archive-* ]]; then
+            elif [[ "$key" == *-forced-* ]]; then
               remove=true
             else
               case "$key" in
-                "$CI_CACHE_SCHEMA"-coverage-main-*) cutoff="$coverage_cutoff" ;;
+                "$CI_CACHE_SCHEMA"-coverage-main-*|"$CI_CACHE_SCHEMA"-source-archive-*) cutoff="$coverage_cutoff" ;;
                 "$CI_CACHE_SCHEMA"-playwright-*) cutoff="$default_cutoff" ;;
                 "$CI_CACHE_SCHEMA"-nixos-*-media-*) cutoff="$media_cutoff" ;;
                 "$CI_CACHE_SCHEMA"-vm-bundle-*) cutoff="$bundle_cutoff" ;;
