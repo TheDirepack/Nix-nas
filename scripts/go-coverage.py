@@ -20,6 +20,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 MODULE = "github.com/TheDirepack/Nix-nas/go"
 BLACKBOX_SUITES = (
     "tests.test_go_tooling",
+    "tests.test_doctor_native",
     "tests.test_v2_spec",
     "tests.test_v2_exec_runner_go",
     "tests.test_v2_readiness_go",
@@ -46,6 +47,7 @@ BLACKBOX_SUITES = (
 FLOORS = {
     "cmd/nas-backup-status": 100.0,
     "cmd/nas-cockpit-api": 75.0,
+    "cmd/nas-doctor": 60.0,
     "cmd/nas-identity-sync": 50.0,
     "cmd/nas-keepass-setup": 72.0,
     "cmd/nas-operation-run": 85.0,
@@ -59,6 +61,7 @@ FLOORS = {
     "cmd/nas-zfs": 65.0,
     "internal/backupstatus": 90.0,
     "internal/cmdexec": 85.0,
+    "internal/cockpitapi": 80.0,
     "internal/config": 67.0,
     "internal/hardening": 100.0,
     "internal/hostfs": 60.0,
@@ -66,6 +69,7 @@ FLOORS = {
     "internal/keepass": 83.0,
     "internal/lineio": 80.0,
     "internal/nascommon": 80.0,
+    "internal/nasdoctor": 80.0,
     "internal/naslog": 85.0,
     "internal/nassecrets": 75.0,
     "internal/nassetup": 78.0,
