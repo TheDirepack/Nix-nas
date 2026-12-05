@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -398,6 +399,23 @@ func TestFirstStartStatusHandlesInvalidChangedDriftAndComplete(t *testing.T) {
 func TestReadyStatusReportsADestructiveStoragePlan(t *testing.T) {
 	s, runner, root := newTestSetup(t)
 	readyHost(runner, false)
+	mustOK(t, os.MkdirAll(s.Cfg.SysBlockRoot, 0o755))
+	for index, identity := range []struct{ major, minor uint32 }{{8, 16}, {8, 32}} {
+		sysDisk := filepath.Join(root, "sys/devices", "disk"+strconv.Itoa(index))
+		mustOK(t, os.MkdirAll(sysDisk, 0o755))
+		mustOK(t, os.Symlink(sysDisk, filepath.Join(s.Cfg.SysBlockRoot, majorMinor(deviceNumber(identity.major, identity.minor)))))
+		mustOK(t, os.WriteFile(filepath.Join(sysDisk, "diskseq"), []byte(strconv.Itoa(index+1)+"\n"), 0o644))
+		mustOK(t, os.WriteFile(filepath.Join(sysDisk, "size"), []byte("2048\n"), 0o644))
+	}
+	s.Stat = func(path string) (FileStat, error) {
+		switch path {
+		case "/dev/a":
+			return FileStat{IsBlock: true, Rdev: deviceNumber(8, 16)}, nil
+		case "/dev/b":
+			return FileStat{IsBlock: true, Rdev: deviceNumber(8, 32)}, nil
+		}
+		return FileStat{}, os.ErrNotExist
+	}
 	config := filepath.Join(root, "first-run.json")
 	mustOK(t, os.WriteFile(config, []byte(`{"schemaVersion":2,"storage":{"createPool":true,"devices":["/dev/a","/dev/b"],"topology":"mirror","wipeDevices":true,"ashift":13},"accounts":[{"username":"alice"}],"services":{"syncthing":"on-demand"},"runPreflight":false}`), 0o600))
 	got, err := s.firstStartStatus(config)
@@ -405,6 +423,10 @@ func TestReadyStatusReportsADestructiveStoragePlan(t *testing.T) {
 	if got.Status != "ready" || !*got.RequiresDestructiveConfirmation || got.Storage.Topology != "mirror" || got.Storage.Ashift != 13 ||
 		*got.AccountCount != 1 || *got.ServiceCount != 1 || *got.RunPreflight {
 		t.Fatalf("%+v", got)
+	}
+	if len(got.Storage.DeviceIdentities) != 2 || got.Storage.DeviceIdentities[0].MajorMinor != "8:16" ||
+		got.Storage.DeviceIdentities[0].DiskSeq != "1" || got.Storage.DeviceIdentities[1].Size != "2048" {
+		t.Fatalf("reviewed disk identities are not published: %+v", got.Storage)
 	}
 }
 
@@ -491,6 +513,26 @@ func TestStatusReportAcceptsRuntimeAuthorityJSONAndIsFeatureFree(t *testing.T) {
 	mustOK(t, err)
 	if !strings.Contains(string(report.SetupJournal), `"status":"invalid"`) {
 		t.Fatalf("%s", report.SetupJournal)
+	}
+}
+
+func TestStatusReportSummarizesJournalWithoutVerifier(t *testing.T) {
+	s, _, _ := newTestSetup(t)
+	writeJSON(t, s.Cfg.JournalPath, journalDocument("manual-recovery-required", "storage", func(document map[string]any) {
+		document["verifier"] = map[string]any{
+			"algorithm": "scrypt-sha256", "salt": strings.Repeat("a", 64), "digest": strings.Repeat("b", 128),
+		}
+	}))
+	report, err := s.statusReport()
+	mustOK(t, err)
+	journal := string(report.SetupJournal)
+	for _, forbidden := range []string{"verifier", "salt", "digest", "SECRET-BEARING"} {
+		if strings.Contains(journal, forbidden) {
+			t.Fatalf("status exposed %q: %s", forbidden, journal)
+		}
+	}
+	if !strings.Contains(journal, `"status":"manual-recovery-required"`) || !strings.Contains(journal, `"step":"storage"`) {
+		t.Fatalf("status must retain the non-secret summary: %s", journal)
 	}
 }
 

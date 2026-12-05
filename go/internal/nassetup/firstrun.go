@@ -219,7 +219,7 @@ func (s *Setup) firstRunLocked(args FirstRunArgs) (*setupReport, error) {
 	if err != nil {
 		return nil, err
 	}
-	digest, err := s.requireConfirmedPlan(config, args.ConfirmPlanDigest)
+	reviewed, digest, err := s.requireConfirmedPlan(config, args.ConfirmPlanDigest)
 	if err != nil {
 		return nil, err
 	}
@@ -244,6 +244,9 @@ func (s *Setup) firstRunLocked(args FirstRunArgs) (*setupReport, error) {
 	validatedDevices, err := s.validateStorageRequest(config.Storage, args.ConfirmStorageDevice, args.AllowDestructiveStorage)
 	if err != nil {
 		return nil, err
+	}
+	if len(validatedDevices) > 0 && !storageSnapshotMatches(reviewed.Storage.Devices, validatedDevices) {
+		return nil, setupErrorf("The storage devices changed after the plan was confirmed; refresh Cockpit and review the plan again")
 	}
 	if len(validatedDevices) > 0 && view != nil && (view.StorageMutation == "create" || view.StorageMutation == "reuse") && view.HasStorageStep {
 		return nil, setupErrorf("Recover or import the original ZFS pool %s; setup will not recreate it", s.Cfg.ZFSPool)

@@ -138,15 +138,23 @@ type firstStartStatus struct {
 	RunPreflight                    *bool            `json:"runPreflight,omitempty"`
 }
 
+type statusDeviceIdentity struct {
+	Path       string `json:"path"`
+	MajorMinor string `json:"majorMinor"`
+	DiskSeq    string `json:"diskSeq"`
+	Size       string `json:"size"`
+}
+
 type statusStorage struct {
-	Pool        PoolName    `json:"pool"`
-	Dataset     DatasetName `json:"dataset"`
-	PoolPresent bool        `json:"poolPresent"`
-	CreatePool  bool        `json:"createPool"`
-	Topology    string      `json:"topology"`
-	Devices     []string    `json:"devices"`
-	WipeDevices bool        `json:"wipeDevices"`
-	Ashift      int         `json:"ashift"`
+	Pool             PoolName               `json:"pool"`
+	Dataset          DatasetName            `json:"dataset"`
+	PoolPresent      bool                   `json:"poolPresent"`
+	CreatePool       bool                   `json:"createPool"`
+	Topology         string                 `json:"topology"`
+	Devices          []string               `json:"devices"`
+	DeviceIdentities []statusDeviceIdentity `json:"deviceIdentities,omitempty"`
+	WipeDevices      bool                   `json:"wipeDevices"`
+	Ashift           int                    `json:"ashift"`
 }
 
 // exportedAccount is the nas-identity-sync export of one Authentik account.

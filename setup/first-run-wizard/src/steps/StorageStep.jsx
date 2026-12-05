@@ -86,7 +86,15 @@ const StorageStep = ({
       <FormGroup label="Devices" fieldId="wizard-plan-devices">
         <ul id="wizard-plan-devices" className="nas-device-list">
           {Array.isArray(storage.devices) && storage.devices.length ? (
-            storage.devices.map((device) => <li key={device}>{device}</li>)
+            storage.devices.map((device) => {
+              const identity = (storage.deviceIdentities || []).find((item) => item.path === device);
+              return (
+                <li key={device}>
+                  {device}
+                  {identity ? ` (${identity.size} sectors, disk sequence ${identity.diskSeq})` : ''}
+                </li>
+              );
+            })
           ) : (
             <li>No block devices are listed in the current plan.</li>
           )}

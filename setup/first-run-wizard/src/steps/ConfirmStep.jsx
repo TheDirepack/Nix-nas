@@ -274,7 +274,17 @@ const ConfirmStep = ({
         <li>Administrator: {administrator.username || '(unset)'}</li>
         <li>Pool: {storage.pool || '(plan pending)'}</li>
         <li>ZFS encryption: {encryptStorage ? 'Enabled' : 'Disabled'}</li>
-        <li>Devices: {Array.isArray(storage.devices) ? storage.devices.join(' ') : ''}</li>
+        <li>
+          Devices:{' '}
+          {Array.isArray(storage.devices)
+            ? storage.devices
+                .map((device) => {
+                  const identity = (storage.deviceIdentities || []).find((item) => item.path === device);
+                  return identity ? `${device} (${identity.size} sectors, disk sequence ${identity.diskSeq})` : device;
+                })
+                .join(' ')
+            : ''}
+        </li>
       </ul>
       {!job && problem && <Alert variant="warning" isInline title={problem} />}
       {error && <Alert variant="danger" isInline title={error} />}

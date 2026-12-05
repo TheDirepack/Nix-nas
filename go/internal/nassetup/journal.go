@@ -303,8 +303,9 @@ func (s *Setup) firstStartStatus(configSource string) (firstStartStatus, error) 
 		err = s.validateServiceRequest(config.Services)
 	}
 	var planDigest PlanDigest
+	var reviewed canonicalPlan
 	if err == nil {
-		planDigest, err = s.setupPlanDigest(config)
+		reviewed, planDigest, err = s.setupPlan(config)
 	}
 	if err != nil {
 		return problem("configuration-invalid", err.Error())
@@ -331,7 +332,8 @@ func (s *Setup) firstStartStatus(configSource string) (firstStartStatus, error) 
 	result.RequiresDestructiveConfirmation = &destructive
 	result.Storage = &statusStorage{
 		Pool: s.Cfg.ZFSPool, Dataset: s.Cfg.ZFSDataset, PoolPresent: poolPresent, CreatePool: storage.CreatePool,
-		Topology: storage.Topology, Devices: append([]string{}, storage.Devices...), WipeDevices: storage.WipeDevices, Ashift: storage.Ashift,
+		Topology: storage.Topology, Devices: append([]string{}, storage.Devices...), DeviceIdentities: statusIdentities(reviewed.Storage.Devices),
+		WipeDevices: storage.WipeDevices, Ashift: storage.Ashift,
 	}
 	result.AccountCount, result.ServiceCount, result.RunPreflight = &accounts, &services, &preflight
 	return result, nil
@@ -383,6 +385,18 @@ func (s *Setup) completedFirstStartStatus(configSource string, config *setupconf
 		result.Message = "Initial setup completed without final preflight verification."
 	}
 	return result, nil
+}
+
+// statusIdentities is the review-time disk identity the confirmation digest
+// covers, so the operator can compare it with the devices on the host.
+func statusIdentities(devices []canonicalDevice) []statusDeviceIdentity {
+	identities := make([]statusDeviceIdentity, 0, len(devices))
+	for _, device := range devices {
+		identities = append(identities, statusDeviceIdentity{
+			Path: device.Path, MajorMinor: device.MajorMinor, DiskSeq: device.DiskSeq, Size: device.Size,
+		})
+	}
+	return identities
 }
 
 // publishFirstStartStatus writes the world-readable first-start status.
@@ -541,7 +555,7 @@ func (s *Setup) statusReport() (statusDocument, error) {
 		target  *json.RawMessage
 		path    string
 		invalid bool
-	}{{&report.FirstStart, s.Cfg.FirstStartStatusPath, true}, {&report.SetupState, s.Cfg.StatePath, false}, {&report.SetupJournal, s.Cfg.JournalPath, true}} {
+	}{{&report.FirstStart, s.Cfg.FirstStartStatusPath, true}, {&report.SetupState, s.Cfg.StatePath, false}} {
 		value, err := s.fileDocument(item.path)
 		switch {
 		case err == nil:
@@ -549,6 +563,21 @@ func (s *Setup) statusReport() (statusDocument, error) {
 		case item.invalid && !errors.Is(err, fs.ErrNotExist):
 			*item.target = json.RawMessage(`{"status":"invalid","error":` + strconv.Quote("Invalid operation journal: "+item.path) + `}`)
 		}
+	}
+	// The journal carries the salted password verifier. Browser-facing status
+	// exposes only the summary, never the raw document.
+	view, journalErr := s.loadSetupJournal()
+	switch {
+	case journalErr == nil:
+		if summary := summarize(view); summary != nil {
+			encoded, err := json.Marshal(summary)
+			if err != nil {
+				return statusDocument{}, err
+			}
+			report.SetupJournal = encoded
+		}
+	case !errors.Is(journalErr, fs.ErrNotExist):
+		report.SetupJournal = json.RawMessage(`{"status":"invalid","error":` + strconv.Quote("Invalid operation journal: "+s.Cfg.JournalPath) + `}`)
 	}
 	if !report.RuntimeSecretsActive {
 		return report, nil

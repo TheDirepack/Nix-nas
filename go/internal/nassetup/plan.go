@@ -43,16 +43,29 @@ type canonicalAccount struct {
 	PasswordInput bool                       `json:"passwordInput"`
 }
 
+// canonicalDevice binds the reviewed plan to the physical disk behind a
+// device path. The kernel can hand the same path to a different disk after a
+// reboot or hot-plug, so the confirmation digest must cover identity rather
+// than the path alone.
+type canonicalDevice struct {
+	Path       string `json:"path"`
+	MajorMinor string `json:"majorMinor"`
+	SysPath    string `json:"sysPath"`
+	DiskSeq    string `json:"diskSeq"`
+	Start      string `json:"start"`
+	Size       string `json:"size"`
+}
+
 type canonicalStorage struct {
-	Pool        PoolName    `json:"pool"`
-	Dataset     DatasetName `json:"dataset"`
-	Root        string      `json:"root"`
-	Encryption  bool        `json:"encryption"`
-	CreatePool  bool        `json:"createPool"`
-	Devices     []string    `json:"devices"`
-	Topology    string      `json:"topology"`
-	WipeDevices bool        `json:"wipeDevices"`
-	Ashift      int         `json:"ashift"`
+	Pool        PoolName          `json:"pool"`
+	Dataset     DatasetName       `json:"dataset"`
+	Root        string            `json:"root"`
+	Encryption  bool              `json:"encryption"`
+	CreatePool  bool              `json:"createPool"`
+	Devices     []canonicalDevice `json:"devices"`
+	Topology    string            `json:"topology"`
+	WipeDevices bool              `json:"wipeDevices"`
+	Ashift      int               `json:"ashift"`
 }
 
 // canonicalPlan is the reviewable, secret-free form of a plan that the
@@ -67,11 +80,19 @@ type canonicalPlan struct {
 }
 
 func (s *Setup) canonicalSetupPlan(config *setupconfig.Config) (canonicalPlan, error) {
+	devices := []canonicalDevice{}
+	if config.Storage.CreatePool {
+		captured, err := s.canonicalStorageDevices(config.Storage.Devices)
+		if err != nil {
+			return canonicalPlan{}, err
+		}
+		devices = captured
+	}
 	plan := canonicalPlan{
 		SchemaVersion: setupconfig.SchemaVersion,
 		Storage: canonicalStorage{
 			Pool: s.Cfg.ZFSPool, Dataset: s.Cfg.ZFSDataset, Root: s.Cfg.ZFSRoot, Encryption: s.Cfg.ZFSEncryption,
-			CreatePool: config.Storage.CreatePool, Devices: append([]string{}, config.Storage.Devices...),
+			CreatePool: config.Storage.CreatePool, Devices: devices,
 			Topology: config.Storage.Topology, WipeDevices: config.Storage.WipeDevices, Ashift: config.Storage.Ashift,
 		},
 		Accounts:                         []canonicalAccount{},
@@ -113,27 +134,76 @@ func sha256Hex(value any) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-func (s *Setup) setupPlanDigest(config *setupconfig.Config) (PlanDigest, error) {
+// canonicalStorageDevices captures the identity of every configured disk.
+func (s *Setup) canonicalStorageDevices(paths []string) ([]canonicalDevice, error) {
+	devices := make([]canonicalDevice, 0, len(paths))
+	for _, path := range paths {
+		info, err := s.Stat(path)
+		if err != nil {
+			return nil, setupErrorf("Unable to inspect reviewed storage device %s: %v", path, err)
+		}
+		if !info.IsBlock {
+			return nil, setupErrorf("Reviewed storage path is not a block device: %s", path)
+		}
+		identity, err := s.storageDeviceIdentity(path, info.Rdev)
+		if err != nil {
+			return nil, setupErrorf("Unable to capture reviewed storage device identity for %s: %v", path, err)
+		}
+		devices = append(devices, canonicalDevice{
+			Path: identity["path"], MajorMinor: identity["majorMinor"], SysPath: identity["sysPath"],
+			DiskSeq: identity["diskSeq"], Start: identity["start"], Size: identity["size"],
+		})
+	}
+	return devices, nil
+}
+
+func (s *Setup) setupPlan(config *setupconfig.Config) (canonicalPlan, PlanDigest, error) {
 	plan, err := s.canonicalSetupPlan(config)
 	if err != nil {
-		return PlanDigest{}, err
+		return canonicalPlan{}, PlanDigest{}, err
 	}
 	digest, err := sha256Hex(plan)
 	if err != nil {
-		return PlanDigest{}, err
+		return canonicalPlan{}, PlanDigest{}, err
 	}
-	return NewPlanDigest(digest)
+	value, err := NewPlanDigest(digest)
+	return plan, value, err
 }
 
-func (s *Setup) requireConfirmedPlan(config *setupconfig.Config, supplied PlanDigest) (PlanDigest, error) {
-	expected, err := s.setupPlanDigest(config)
+func (s *Setup) setupPlanDigest(config *setupconfig.Config) (PlanDigest, error) {
+	_, digest, err := s.setupPlan(config)
+	return digest, err
+}
+
+func (s *Setup) requireConfirmedPlan(config *setupconfig.Config, supplied PlanDigest) (canonicalPlan, PlanDigest, error) {
+	reviewed, expected, err := s.setupPlan(config)
 	if err != nil {
-		return PlanDigest{}, err
+		return canonicalPlan{}, PlanDigest{}, err
 	}
 	if !expected.Equal(supplied) {
-		return PlanDigest{}, setupErrorf("The confirmed first-start plan digest no longer matches the normalized configuration; refresh Cockpit and review it again")
+		return canonicalPlan{}, PlanDigest{}, setupErrorf("The confirmed first-start plan digest no longer matches the normalized configuration; refresh Cockpit and review it again")
 	}
-	return expected, nil
+	return reviewed, expected, nil
+}
+
+// storageSnapshotMatches reports whether the disks captured immediately before
+// a mutation are exactly the disks the confirmed plan reviewed.
+func storageSnapshotMatches(reviewed []canonicalDevice, snapshot []map[string]string) bool {
+	if len(reviewed) != len(snapshot) {
+		return false
+	}
+	byPath := make(map[string]map[string]string, len(snapshot))
+	for _, item := range snapshot {
+		byPath[item["path"]] = item
+	}
+	for _, device := range reviewed {
+		item, ok := byPath[device.Path]
+		if !ok || item["majorMinor"] != device.MajorMinor || item["sysPath"] != device.SysPath ||
+			item["diskSeq"] != device.DiskSeq || item["start"] != device.Start || item["size"] != device.Size {
+			return false
+		}
+	}
+	return true
 }
 
 // FirstRunArgs are the execution controls of a first run. They are part of
