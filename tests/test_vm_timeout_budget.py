@@ -255,9 +255,7 @@ printf '%s\n' "$(nas_vm_ci_installer_timeout_seconds)"
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 phase_id, budget = result.stdout.strip().split("\t")
-                self.assertEqual(
-                    phase_id, next(phase["id"] for phase in phases if phase["label"] == label)
-                )
+                self.assertEqual(phase_id, next(phase["id"] for phase in phases if phase["label"] == label))
                 self.assertGreater(int(budget), 0)
 
     def test_guest_error_diagnostics_identify_safe_script_location(self) -> None:
