@@ -165,6 +165,30 @@ class SharedQemuInstallStateTests(unittest.TestCase):
                 self.assertEqual(result.stdout.strip(), expected, result.stderr)
                 self.assertNotIn("unbound variable", result.stderr)
 
+    def test_cache_cleanup_does_not_stop_an_unowned_vm(self):
+        function = RUNNER.read_text(encoding="utf-8")
+        begin = function.index("  cleanup_vm() {")
+        end = function.index("\n  }\n", begin) + len("\n  }\n")
+        with tempfile.TemporaryDirectory() as raw:
+            cache = pathlib.Path(raw) / "host-cache"
+            cache.mkdir()
+            (cache / "fixture").write_text("cache")
+            script = (
+                'set -euo pipefail; STATE_DIR=/tmp/virt; NAS_QEMU_RUN_CACHE_DIR="$1"; '
+                "nas_qemu_cleanup_pidfile() { exit 77; }; "
+                + function[begin:end]
+                + "\ncleanup_vm\n"
+            )
+            result = subprocess.run(
+                ["bash", "-c", script, "cleanup-fixture", str(cache)],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=8,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(cache.exists())
+
     def test_deferred_trap_after_installer_return_still_stops_its_own_vm(self):
         function = RUNNER.read_text(encoding="utf-8")
         begin = function.index("  cleanup_vm() {")
@@ -195,7 +219,7 @@ installer
         disk_replace = source.index('rm -f "$os_disk" "$data_disk"', begin)
         self.assertLess(guard, cleanup)
         self.assertLess(guard, disk_replace)
-        self.assertIn('[[ "${vm_started_by_this_run:-false}" == true ]] || return 0', source)
+        self.assertIn('if [[ "${vm_started_by_this_run:-false}" == true ]]; then', source)
         self.assertGreaterEqual(source[begin:].count("nas_qemu_guard_shared_installer_state"), 3)
 
 
