@@ -100,6 +100,9 @@ func (r *roots) syncDir(dir string) error {
 }
 
 func PrepareStorage(ctx context.Context, paths []string) error {
+	if len(paths) == 0 {
+		return ctx.Err()
+	}
 	ancestor, err := commonAncestor(paths)
 	if err != nil {
 		return err
