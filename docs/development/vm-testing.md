@@ -100,7 +100,9 @@ than booting a test-driver machine directly. It:
 11. powers the VM off after a successful run.
 
 In parallel, CI installs the pinned older NixOS package set, initializes real
-storage and first-run configuration, then switches once to the reviewed lock.
+storage and first-run configuration, completes one locked reboot/unlock on the
+older generation to retire the first-boot Authentik key, then snapshots
+persistent state and switches once to the reviewed lock.
 The upgrade must activate a distinct system generation and change at least one
 tested core OS executable (systemd, Bash, coreutils, OpenSSH, Nix). It verifies
 SSH, storage health, the desired services document, KeePassXC database,
