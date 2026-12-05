@@ -1078,6 +1078,15 @@ nas_qemu_prepare_host_cache "$stage" "$mock_destination" 1 "$stage"
         self.assertIn("exit 0", setup_only)
         qemu = QEMU.read_text(encoding="utf-8")
         self.assertIn('if [[ "$package_upgrade" == 0 ]]; then\n    run_setup_reboot_e2e', qemu)
+        self.assertIn('run_setup_reboot_e2e "$ssh_key" upgrade-baseline', qemu)
+        self.assertLess(
+            qemu.index('run_setup_reboot_e2e "$ssh_key" upgrade-baseline'),
+            qemu.index('log "Qualifying the core OS package upgrade'),
+        )
+        self.assertLess(
+            reconfigure.index("package-upgrade baseline must complete the first post-setup unlock"),
+            reconfigure.index("sha256sum /var/lib/nas-control/services.yaml"),
+        )
 
     def test_secret_adversarial_retries_temporary_operation_conflicts(self) -> None:
         adversarial = SECRET_ADVERSARIAL.read_text(encoding="utf-8")
