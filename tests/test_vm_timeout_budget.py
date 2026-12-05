@@ -96,7 +96,9 @@ printf '%s\n' "$(nas_vm_ci_installer_timeout_seconds)"
                 check=True,
             ).stdout.strip()
         )
-        integration, encrypted, installer, full_suite, ci_integration, ci_installer = map(int, result.stdout.splitlines())
+        integration, encrypted, installer, full_suite, ci_integration, ci_installer = map(
+            int, result.stdout.splitlines()
+        )
         outer = self.manifest["outer"]
         self.assertEqual(integration, self.integration_budget())
         guest_lifecycle = (
