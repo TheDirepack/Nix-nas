@@ -43,6 +43,7 @@ let
             ../../../authentik/patches/authentik-accessibility.patch
             ../../../authentik/patches/authentik-known-device-cookie.patch
             ../../../authentik/patches/authentik-blueprint-apply-failure.patch
+            ../../../authentik/patches/authentik-blueprint-transaction-lock.patch
             ../../../authentik/patches/authentik-csp.patch
           ];
         }

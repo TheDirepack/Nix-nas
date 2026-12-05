@@ -5,7 +5,7 @@
 Every retained patch needs its repaired boundary, focused regression and removal
 condition documented here. Review these conditions on every pinned input update:
 
-- Authentik CSP, accessibility, known-device-cookie and blueprint-failure patches:
+- Authentik CSP, accessibility, known-device-cookie and blueprint patches:
   remove each only when the pinned upstream supplies its behavior and the existing
   native plus installed browser/blueprint regressions pass without the patch.
   The accessibility patch also requires the installed portal to fit its narrow
@@ -258,6 +258,14 @@ the V2 reconciler cannot commit its object manifest after a rolled-back import.
 The behavioral fixture in `test_authentik_blueprint_patch.py` covers the command
 from upstream Authentik 2025.12.6; dependency updates must preserve this contract.
 
+`authentik-blueprint-transaction-lock.patch` acquires a PostgreSQL transaction-scoped
+advisory lock per tenant before the importer writes models. Validation also writes
+models before rollback; both validation and application therefore use the same lock.
+This addresses concurrent blueprint imports deadlocking on shared default flow stages
+in native encrypted qualification. It does not change blueprint content, suppress
+errors or lock ordinary identity requests. The lock is released on transaction
+completion; actual contention and startup performance must be checked in VM CI.
+
 Authentik's [documented CSP](https://docs.goauthentik.io/security/security-hardening/#content-security-policy-csp)
 uses inline scripts and styles. `authentik-csp.patch` replaces that requirement
 with django-csp 4 per-response nonces in the canonical source package. Server
@@ -304,6 +312,6 @@ downgrading an already-migrated native database is not an upgrade rehearsal.
 
 ## KeePass Go module
 
-The KeePass package builds with the upstream Go 1.27 source pinned in `go/toolchain.nix`. It bootstraps from the Go compiler in the locked nixpkgs input. The module retains Go 1.26 language compatibility for the analyzers in the pinned test shell. Refresh the fixed output hash with `scripts/go-vendor-hash.py` after updating `go.mod` or `go.sum`. The Go libraries are pinned in those files. The KDBX format and command behavior remain owned by the packaged KeePassXC CLI.
+The NAS Go packages use the official precompiled Go 1.27 toolchain pinned in `go/toolchain.nix`, with platform-specific SHA-256 hashes from https://go.dev/dl/. No compiler bootstrap is required. The derivation verifies the compiler version, GOROOT and a native CGO-disabled smoke build. The module retains Go 1.26 language compatibility for the analyzers in the pinned test shell. Refresh the fixed output hash with `scripts/go-vendor-hash.py` after updating `go.mod` or `go.sum`. The Go libraries are pinned in those files. The KDBX format and command behavior remain owned by the packaged KeePassXC CLI.
 
 The unprivileged `nas-secrets` console path uses GNU Coreutils `mv -T --no-copy --update=none-fail` under sudo. Both options are required so a swap refuses an occupied destination or a move that would copy between filesystems.
