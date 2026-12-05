@@ -751,6 +751,11 @@ class BootstrapGapTests(unittest.TestCase):
 
 
 class ApplyGapTests(unittest.TestCase):
+    def setUp(self) -> None:
+        # Keep legacy apply-worker storage preparation inside the test fixture.
+        root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(mock.patch.object(apply_mod, "_SERVICE_APP_ROOT", root / "apps"))
+
     def test_editor_rejects_directory_authority(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)

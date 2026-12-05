@@ -6,6 +6,7 @@ import re
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SERVICES = ROOT / "services"
@@ -55,6 +56,11 @@ def _nix_bool(body: str, attribute: str) -> bool:
 
 
 class V2BackupTests(unittest.TestCase):
+    def setUp(self) -> None:
+        # Keep legacy apply-worker storage preparation inside the test fixture.
+        root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(mock.patch.object(apply_mod, "_SERVICE_APP_ROOT", root / "apps"))
+
     def effective(self) -> dict:
         return {
             "schemaVersion": 3,
