@@ -98,36 +98,20 @@ bundle_out_paths() {
   done < <(bundle_refs "$1")
 }
 
-bundle_hash() {
-  local name=$1 out src
-  local -a hashes=()
-  local -a paths=()
-  local -a sources=()
-  if [[ $name == vm-drivers ]]; then
-    # The driver archive is a delta against the union of core and every
-    # application closure, so its key must cover all of them plus the driver
-    # roots themselves; otherwise an application change leaves a stale key.
-    sources=(core identity observability storage vm-drivers)
-  elif [[ $name != core ]]; then
-    sources=(core "$name")
-  else
-    sources=(core)
+bundle_root_hash() {
+  local name=$1 out expected roots
+  local -a hashes=() paths=()
+  # Evaluate each root exactly once per key computation. Retain the exact
+  # existing key format, including the order of the underlying root hashes.
+  roots="$(bundle_out_paths "$name")" || return $?
+  [[ -n "$roots" ]] || return 1
+  mapfile -t paths <<< "${roots%$'\n'}"
+  expected="$(bundle_refs "$name" | wc -l)"
+  if (( ${#paths[@]} != expected )); then
+    die "nix eval failed to enumerate outPaths for bundle: $name"
   fi
-  local expected roots
-  for src in "${sources[@]}"; do
-    # Capture the roots instead of reading them through a process substitution:
-    # mapfile would hide a failed evaluation behind its own exit status and the
-    # key would be published from the remaining sources only.
-    roots="$(bundle_out_paths "$src")" || return $?
-    [[ -n "$roots" ]] || return 1
-    mapfile -t paths <<< "${roots%$'\n'}"
-    expected="$(bundle_refs "$src" | wc -l)"
-    if (( ${#paths[@]} != expected )); then
-      die "nix eval failed to enumerate outPaths for bundle: $src"
-    fi
-    for out in "${paths[@]}"; do
-      hashes+=("$(basename "$out" | cut -d- -f1)")
-    done
+  for out in "${paths[@]}"; do
+    hashes+=("$(basename "$out" | cut -d- -f1)")
   done
   (IFS=-; printf '%s\n' "${hashes[*]}")
 }
@@ -157,21 +141,27 @@ build_bundles() {
 }
 
 keys() {
-  local dir=${1:-} name hash index
-  local -a names=()
-  local -a hashes=()
-  # Compute every key before printing or writing any of them. A failed nix eval
-  # once produced an empty key that still published, because printf succeeded
-  # and the substitution's status was discarded.
-  while IFS= read -r name; do
-    hash="$(bundle_hash "$name")" || die "failed to compute bundle key for $name (nix eval failed or produced no output)"
+  local dir=${1:-} name hash dependency
+  local -A root_hashes=()
+  # Evaluate every root before emitting any output or writing any key file.
+  # A failed evaluation must never produce a partial cache key set.
+  for name in "${BUNDLES[@]}"; do
+    hash="$(bundle_root_hash "$name")" || die "failed to compute bundle key for $name (nix eval failed or produced no output)"
     [[ -n "$hash" ]] || die "failed to compute bundle key for $name (nix eval failed or produced no output)"
-    names+=("$name")
-    hashes+=("$hash")
-  done < <(list_bundles)
-  for index in "${!names[@]}"; do
-    name="${names[index]}"
-    hash="${hashes[index]}"
+    root_hashes["$name"]=$hash
+  done
+  for name in "${BUNDLES[@]}"; do
+    case "$name" in
+      core) hash=${root_hashes[core]} ;;
+      vm-drivers)
+        # The driver archive is a delta against every base closure.
+        hash=${root_hashes[core]}
+        for dependency in identity observability storage vm-drivers; do
+          hash+="-${root_hashes[$dependency]}"
+        done
+        ;;
+      *) hash="${root_hashes[core]}-${root_hashes[$name]}" ;;
+    esac
     printf 'key_%s=%s\n' "${name//-/_}" "$hash"
     if [[ -n "$dir" ]]; then
       mkdir -p "$dir"
