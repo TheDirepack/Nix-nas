@@ -19,12 +19,15 @@
     "nas-backup-status": {
       "fuzzStrategy": "unknown-argv",
       "sources": [
+        "go/cmd/nas-backup-status/main.go",
         "services/nas_backup_status.py",
         "modules/nas/internal/account-tools.nix"
       ],
       "systemTest": "tests/vm/guest-test.sh",
       "tests": [
-        "tests/test_backup_status.py"
+        "tests/test_backup_status.py",
+        "tests/test_backup_status_native.py",
+        "go/internal/backupstatus/backupstatus_test.go"
       ]
     },
     "nas-cockpit-api": {
@@ -156,12 +159,15 @@
     "nas-state": {
       "fuzzStrategy": "unknown-argv",
       "sources": [
+        "go/cmd/nas-state/main.go",
         "services/nas_state.py",
         "modules/nas/internal/account-tools.nix"
       ],
       "systemTest": "tests/vm/guest-test.sh",
       "tests": [
-        "tests/test_state.py"
+        "tests/test_state.py",
+        "tests/test_state_native.py",
+        "go/internal/nasstate/cli_test.go"
       ]
     },
     "nas-unlock-api": {

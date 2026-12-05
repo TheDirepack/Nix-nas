@@ -1,65 +1,50 @@
 package main
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"runtime"
 	"strconv"
 	"syscall"
-)
 
-func verifySignature(keyPath, signature string, manifest io.Reader) error {
-	raw, err := os.ReadFile(keyPath) // #nosec G304 G703 -- the installed wrapper selects the local signing key path
-	if err != nil {
-		return fmt.Errorf("state bundle signing key is unavailable: %s", keyPath)
-	}
-	key, err := decodeKey(raw)
-	if err != nil {
-		return fmt.Errorf("state bundle signing key at %s: %w", keyPath, err)
-	}
-	mac := hmac.New(sha256.New, key)
-	if _, err := io.Copy(mac, manifest); err != nil {
-		return err
-	}
-	expected, err := hex.DecodeString(signature)
-	if err != nil || !hmac.Equal(mac.Sum(nil), expected) {
-		return errors.New("State bundle signature verification failed")
-	}
-	return nil
-}
+	"github.com/TheDirepack/Nix-nas/go/internal/stateio"
+)
 
 func run(args []string, input io.Reader, output io.Writer) error {
 	if len(args) == 2 {
 		switch args[0] {
 		case "extract":
-			return extract(args[1], input)
+			return stateio.Extract(args[1], input)
 		case "digest":
-			digest, err := digestPath(args[1])
+			digest, err := stateio.DigestPath(args[1])
 			if err != nil {
 				return err
 			}
 			_, err = fmt.Fprintln(output, digest)
 			return err
 		case "remove":
-			return removeAuthority(args[1])
+			return stateio.RemoveAuthority(args[1])
 		}
 	}
 	if len(args) == 3 {
 		switch args[0] {
 		case "verify-signature":
-			return verifySignature(args[1], args[2], input)
+			return stateio.VerifySignature(args[1], args[2], input)
 		case "replace":
-			var policy pathPolicy
+			var policy struct {
+				UID       int
+				GID       int
+				Mode      fs.FileMode `json:"root_mode"`
+				Sensitive bool
+			}
 			if err := json.NewDecoder(input).Decode(&policy); err != nil {
 				return err
 			}
-			return replaceAuthority(args[1], args[2], policy)
+			return stateio.ReplaceAuthority(args[1], args[2], policy.UID, policy.GID, policy.Mode, policy.Sensitive)
 		}
 	}
 	return errors.New("invalid nas-state-io invocation")

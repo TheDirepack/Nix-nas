@@ -20,6 +20,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 MODULE = "github.com/TheDirepack/Nix-nas/go"
 BLACKBOX_SUITES = (
     "tests.test_go_tooling",
+    "tests.test_backup_status_native",
+    "tests.test_state_native",
     "tests.test_nas_secrets_blackbox",
     "tests.test_keepass_setup_cli",
     "tests.test_operation_lock",
@@ -31,6 +33,7 @@ BLACKBOX_SUITES = (
     "tests.test_v2_apply_stale_projection",
 )
 FLOORS = {
+    "cmd/nas-backup-status": 100.0,
     "cmd/nas-cockpit-api": 75.0,
     "cmd/nas-identity-sync": 50.0,
     "cmd/nas-keepass-setup": 72.0,
@@ -38,9 +41,11 @@ FLOORS = {
     "cmd/nas-secrets": 60.0,
     "cmd/nas-setup": 50.0,
     "cmd/nas-setup-storage": 32.0,
+    "cmd/nas-state": 60.0,
     "cmd/nas-unlock-api": 55.0,
     "cmd/nas-v2-apply-worker": 60.0,
     "cmd/nas-zfs": 65.0,
+    "internal/backupstatus": 90.0,
     "internal/cmdexec": 85.0,
     "internal/config": 67.0,
     "internal/hardening": 100.0,
@@ -52,12 +57,14 @@ FLOORS = {
     "internal/naslog": 85.0,
     "internal/nassecrets": 75.0,
     "internal/nassetup": 78.0,
+    "internal/nasstate": 70.0,
     "internal/opjournal": 85.0,
     "internal/oplock": 78.0,
     "internal/secret": 81.0,
     "internal/setupconfig": 90.0,
     "internal/setupkp": 68.0,
     "internal/stateio": 73.0,
+    "internal/stateio/legacycmd": 73.0,
     "internal/syncthing": 85.0,
     "internal/syspath": 80.0,
     "internal/txn": 80.0,
@@ -94,7 +101,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         state_io = pathlib.Path(raw) / "nas-state-io"
         subprocess.run(
-            [args.go, "build", "-cover", "-o", str(state_io), "./internal/stateio"],
+            [args.go, "build", "-cover", "-coverpkg=./...", "-o", str(state_io), "./internal/stateio/legacycmd"],
             cwd=ROOT / "go",
             env=env,
             check=True,
