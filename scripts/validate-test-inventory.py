@@ -21,6 +21,7 @@ INVENTORIES = (
 NON_RUNTIME_REPOSITORY_EXECUTABLES = {
     "scripts/evaluate-reference-configurations.sh",
     "scripts/go-check.sh",
+    "scripts/gobra-check.sh",
     "scripts/go-coverage.py",
     "scripts/go-vendor-hash.py",
     "scripts/lib/manifest.py",
