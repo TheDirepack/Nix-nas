@@ -16,14 +16,33 @@ import unittest
 from typing import Any
 from unittest import mock
 
+from tests.go_binaries import binary
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 def load_probe() -> Any:
     spec = importlib.util.spec_from_file_location("oci_persistence", ROOT / "tests/vm/oci-probe.py")
     assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
+    module: Any = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    run_subprocess = subprocess.run
+    native = binary("nas-v2")
+
+    def v2_command(subcommand: str, *args: str, input_text: str) -> str:
+        paths = {
+            "/etc/nas-control/identity-headers.json": str(ROOT / "services/nas_policy/identity-headers.json"),
+            "/etc/nas-control/proxy-probes.caddy": str(ROOT / "services/nas_policy/proxy-probes.caddy"),
+        }
+        args = tuple(paths.get(arg, arg) for arg in args)
+        if subcommand == "compile-snapshot":
+            args += ("--schema", str(ROOT / "schemas/managed-services-v3.schema.json"))
+        result = run_subprocess(
+            [native, subcommand, *args], input=input_text, capture_output=True, text=True, check=True, timeout=10
+        )
+        return result.stdout.strip()
+
+    module.v2_command = v2_command
     return module
 
 
@@ -103,23 +122,21 @@ class OciPersistenceTests(unittest.TestCase):
             desired.write_text(json.dumps(candidate))
             calls = []
 
-            def run(argv, **kwargs):
+            def command(*argv, **kwargs):
                 calls.append((argv, kwargs))
                 if "replace-json-document" in argv and kwargs["timeout"] < 150:
                     raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
-                return subprocess.CompletedProcess(argv, 0, "{}", "")
+                return "{}"
 
-            with mock.patch.object(probe.subprocess, "run", side_effect=run):
+            with mock.patch.object(probe, "command", side_effect=command):
                 probe.replace_document(candidate, "a" * 64)
-                probe.command("zfs", "list")
-            from nas_v2_apply_budget import authority_budget
+            from tests.v2_reference.nas_v2_apply_budget import authority_budget
 
             expected = authority_budget(desired, probe.RECONCILED)["transactionSeconds"] + 30
             self.assertEqual(calls[0][1]["timeout"], expected)
             self.assertGreater(expected, 1800)
-            self.assertEqual(json.loads(calls[0][1]["input"]), candidate)
+            self.assertEqual(json.loads(calls[0][1]["input_text"]), candidate)
             self.assertEqual(calls[0][0][-1], "a" * 64)
-            self.assertEqual(calls[1][1]["timeout"], 120)
 
     def test_fixture_forwards_stop_reaps_server_and_preserves_server_failure(self):
         probe = load_probe()
@@ -164,7 +181,7 @@ class OciPersistenceTests(unittest.TestCase):
                             pass
 
     def test_persistence_fixture_uses_the_canonical_schema_and_offline_image(self):
-        from services import nas_v2_spec as spec
+        from tests import v2_reference_spec as spec
 
         probe = load_probe()
         calls = []

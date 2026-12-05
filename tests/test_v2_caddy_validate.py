@@ -12,14 +12,16 @@ import subprocess
 import tempfile
 import time
 
+from tests.v2_caddy_fixture import caddy_state
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SERVICES = ROOT / "services"
 SCHEMA = ROOT / "schemas" / "managed-services-v3.schema.json"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_caddy as caddy  # noqa: E402
-import nas_v2_spec as v2  # noqa: E402
+from tests.v2_reference import nas_v2_caddy as caddy  # noqa: E402
+from tests import v2_reference_spec as v2  # noqa: E402
 
 
 def _caddy_binary() -> str | None:
@@ -111,16 +113,11 @@ class ManagedServicesV2RealCaddyTests(unittest.TestCase):
         port, auth_port = [listener.getsockname()[1] for listener in listeners]
         for listener in listeners:
             listener.close()
-        lines = []
-        caddy._render_identity_auth(
-            lines,
-            service_id="vm-oci-probe",
-            route_id="web",
-            required_capability="application.vm-oci-probe.access",
+        rendered = caddy.generate_caddyfile(
+            caddy_state(service="vm-oci-probe", auth_mode="identity"),
             authentik_upstream=f"127.0.0.1:{auth_port}",
-            authentik_path="/identity/",
-            indent="  ",
         )
+        identity = rendered.split("    route {\n", 1)[1].split("      reverse_proxy ", 1)[0]
         with tempfile.TemporaryDirectory() as raw:
             config = pathlib.Path(raw) / "Caddyfile"
             config.write_text(
@@ -129,7 +126,7 @@ class ManagedServicesV2RealCaddyTests(unittest.TestCase):
                 + " header X-Authentik-Username baseline\n"
                 + ' header X-Authentik-Groups "{http.request.header.X-Test-Groups}"\n respond 200\n}\n'
                 + f"http://127.0.0.1:{port} {{\n route {{\n"
-                + "\n".join(lines)
+                + identity
                 + '\n respond "application" 200\n }\n}\n'
             )
             process = subprocess.Popen(

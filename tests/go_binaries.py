@@ -32,7 +32,7 @@ def _go() -> str | None:
 
 
 def binary(name: str, *, blackbox: bool = False) -> pathlib.Path:
-    """Return the path of cmd/<name>, building it on first use."""
+    """Return the path of the Go command, building it on first use."""
     global _workdir
     key = f"{name}{'-blackbox' if blackbox else ''}"
     prebuilt = os.environ.get("NAS_GO_BIN_DIR")
@@ -55,17 +55,18 @@ def binary(name: str, *, blackbox: bool = False) -> pathlib.Path:
             _workdir = pathlib.Path(tempfile.mkdtemp(prefix="nas-go-bin-"))
             atexit.register(shutil.rmtree, _workdir, True)
         output = _workdir / key
-        command = [go, "build", "-trimpath", "-o", str(output)]
+        fixture = name == "nas-v2-apply-worker"
+        command = [go, *(["test", "-c"] if fixture else ["build"]), "-trimpath", "-o", str(output)]
         if name == "nas-v2":
             schema = ROOT / "schemas" / "managed-services-v3.schema.json"
             digest = hashlib.sha256(schema.read_bytes()).hexdigest()
             command += ["-ldflags", f"-X main.managedSchemaSHA256={digest}"]
         if blackbox:
             command += ["-tags", "nasblackbox"]
-        if os.environ.get("GOCOVERDIR"):
+        if os.environ.get("GOCOVERDIR") and not fixture:
             # scripts/go-coverage.py merges these with the unit profiles.
             command += ["-cover", "-coverpkg=./..."]
-        command.append(f"./cmd/{name}")
+        command.append("./cmd/nas-v2" if fixture else f"./cmd/{name}")
         env = {
             **os.environ,
             "CGO_ENABLED": "0",

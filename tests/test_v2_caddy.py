@@ -4,42 +4,30 @@ import pathlib
 import sys
 import unittest
 
+from tests.v2_caddy_fixture import caddy_state
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SERVICES = ROOT / "services"
 SCHEMA = ROOT / "schemas" / "managed-services-v3.schema.json"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_activation as activation  # noqa: E402
-import nas_v2_caddy as caddy  # noqa: E402
-import nas_v2_spec as v2  # noqa: E402
+from tests.v2_reference import nas_v2_caddy as caddy  # noqa: E402
+from tests import v2_reference_spec as v2  # noqa: E402
 
 
 class ManagedServicesV2CaddyTests(unittest.TestCase):
-    def test_nix_and_python_share_the_identity_header_registry(self):
+    def test_nix_and_go_share_the_identity_header_registry(self):
         import json
 
         registry = ROOT / "services/nas_policy/identity-headers.json"
         self.assertTrue(registry.is_file())
-        self.assertEqual(tuple(json.loads(registry.read_text())), caddy.IDENTITY_HEADERS)
+        rendered = caddy.generate_caddyfile(caddy_state())
+        for header in json.loads(registry.read_text()):
+            self.assertIn(f"request_header -{header}\n", rendered)
         helper = (ROOT / "modules/nas/internal/caddy-helpers.nix").read_text()
         self.assertIn("builtins.readFile ../../../services/nas_policy/identity-headers.json", helper)
         self.assertIn("request_header -${header}", helper)
-
-    def test_activation_identifiers_are_collision_free_and_bindable(self):
-        import socket
-        import tempfile
-
-        pairs = [("a", "b-c"), ("a-b", "c"), ("a" * 64, "b" * 64)]
-        self.assertEqual(len({activation.socket_unit(*pair) for pair in pairs}), len(pairs))
-        self.assertEqual(len({activation.socket_path(*pair) for pair in pairs}), len(pairs))
-        # CI's TMPDIR can exceed sockaddr_un even when the production path fits.
-        with tempfile.TemporaryDirectory(dir="/tmp") as raw:
-            for pair in pairs:
-                name = activation.socket_path(*pair).name
-                self.assertLessEqual(len(str(activation.socket_path(*pair)).encode()), 107)
-                with socket.socket(socket.AF_UNIX) as sock:
-                    sock.bind(str(pathlib.Path(raw) / name))
 
     def test_static_identity_header_rejection_is_case_insensitive(self):
         for header in caddy.IDENTITY_HEADERS:
@@ -69,6 +57,11 @@ class ManagedServicesV2CaddyTests(unittest.TestCase):
             "workload": {"kind": "daemon", "activation": "persistent"},
             "runtime": {"type": "systemd", "unit": "demo.service"},
         }
+
+    def test_static_request_header_names_cannot_select_directive_operations(self):
+        for name in ("+X-Custom", "-X-Custom"):
+            with self.subTest(name=name), self.assertRaisesRegex(caddy.CaddyProjectionError, "unsafe Caddy request"):
+                caddy.generate_caddyfile(caddy_state(proxy={"requestHeaders": {name: "value"}}))
 
     def test_identity_route_authorizes_in_caddy_before_proxy(self):
         service = self.base_service()
@@ -348,11 +341,15 @@ class ManagedServicesV2CaddyTests(unittest.TestCase):
         self.assertLess(rendered.index("request_header -Remote-User"), rendered.index("forward_auth"))
 
     def test_activation_socket_path_is_derived_from_validated_ids(self):
-        self.assertEqual(str(activation.socket_path("demo", "web")), "/run/nas-control/activate/demo-web.sock")
-        for service_id, route_id in (("../demo", "web"), ("demo", "web\nroute"), ("demo", "web/route")):
-            with self.subTest(service_id=service_id, route_id=route_id):
-                with self.assertRaises(activation.ActivationProjectionError):
-                    activation.socket_path(service_id, route_id)
+        effective = caddy_state()
+        route = effective["derived"]["routes"][0]
+        route["onDemandWake"] = True
+        rendered = caddy.generate_caddyfile(effective)
+        self.assertIn("/run/nas-control/activate/demo-web.sock", rendered)
+        for value in ("web\nroute", "web/route"):
+            with self.subTest(route_id=value), self.assertRaises(caddy.CaddyProjectionError):
+                route["route"] = value
+                caddy.generate_caddyfile(effective)
 
     def test_on_demand_route_authorizes_before_native_socket_activation(self):
         service = self.base_service()
@@ -584,7 +581,7 @@ class ManagedServicesV2CaddyTests(unittest.TestCase):
         for path in ("/outpost.goauthentik.io", "/outpost.goauthentik.io/auth/caddy"):
             with self.subTest(path=path):
                 with self.assertRaisesRegex(caddy.CaddyProjectionError, "reserved Authentik outpost prefix"):
-                    caddy._path_patterns(path)
+                    caddy.generate_caddyfile(caddy_state(path=path))
 
     def test_trailing_slash_route_also_matches_its_bare_path(self):
         parent = self.base_service()

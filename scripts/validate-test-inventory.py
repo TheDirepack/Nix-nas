@@ -8,6 +8,7 @@ import ast
 import pathlib
 import re
 import sys
+import tomllib
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 INVENTORIES = (
@@ -106,13 +107,12 @@ def require_test_cases(path: pathlib.Path) -> None:
 
 
 def pyproject_commands() -> dict[str, set[str]]:
-    text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    block = text.split("[project.scripts]", 1)[1].split("\n[", 1)[0]
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     commands: dict[str, set[str]] = {}
-    for line in block.splitlines():
-        match = re.match(r'^([A-Za-z0-9_-]+)\s*=\s*"([A-Za-z0-9_]+):main"$', line.strip())
+    for name, entrypoint in project.get("project", {}).get("scripts", {}).items():
+        match = re.fullmatch(r"([A-Za-z0-9_]+):main", entrypoint)
         if match:
-            commands.setdefault(match.group(1), set()).add(f"services/{match.group(2)}.py")
+            commands.setdefault(name, set()).add(f"services/{match.group(1)}.py")
     return commands
 
 

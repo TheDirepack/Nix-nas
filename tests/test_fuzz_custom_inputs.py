@@ -11,6 +11,8 @@ import sys
 import unittest
 from hypothesis import HealthCheck, given, settings, strategies as st
 
+from tests.v2_caddy_fixture import caddy_state
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "services"))
 
@@ -18,9 +20,8 @@ import nas_common as common  # noqa: E402
 import nas_logging  # noqa: E402
 import nas_setup_config as setup_config  # noqa: E402
 import nas_setup_first_start as first_start  # noqa: E402
-import nas_v2_caddy as caddy  # noqa: E402
-import nas_v2_spec as v2_spec  # noqa: E402
-import nas_v2_activation as activation  # noqa: E402
+from tests.v2_reference import nas_v2_caddy as caddy  # noqa: E402
+from tests import v2_reference_spec as v2_spec  # noqa: E402
 import nas_syncthing_devices as syncthing  # noqa: E402
 
 
@@ -64,15 +65,17 @@ class CustomInputSurfaceFuzzTests(unittest.TestCase):
     @given(INVALID_TEXT)
     def test_invalid_headers_and_paths_are_rejected(self, value: str) -> None:
         with self.assertRaises(caddy.CaddyProjectionError):
-            caddy._header_name(value)
+            caddy.generate_caddyfile(caddy_state(proxy={"requestHeaders": {value: "value"}}))
         with self.assertRaises(caddy.CaddyProjectionError):
-            caddy._path_patterns("/" + value)
+            caddy.generate_caddyfile(caddy_state(path="/" + value))
 
     @settings(max_examples=200, deadline=None)
     @given(INVALID_ID)
     def test_activation_rejects_invalid_identifiers(self, value: str) -> None:
-        with self.assertRaises(activation.ActivationProjectionError):
-            activation.socket_path(value, "web")
+        state = caddy_state(service=value)
+        state["derived"]["routes"][0]["onDemandWake"] = True
+        with self.assertRaises(caddy.CaddyProjectionError):
+            caddy.generate_caddyfile(state)
 
     @settings(max_examples=200, deadline=None)
     @given(INVALID_TEXT)
@@ -170,7 +173,10 @@ class CustomInputSurfaceFuzzTests(unittest.TestCase):
             BASE_V2_DOCUMENT, v2_spec.load_schema(ROOT / "schemas/managed-services-v3.schema.json")
         )
         self.assertEqual(compiled["derived"]["runtime"]["demo"]["ownerUnit"], "demo.service")
-        self.assertEqual(caddy._header_name("X-Custom"), "X-Custom")
+        self.assertIn(
+            'request_header X-Custom "value"',
+            caddy.generate_caddyfile(caddy_state(proxy={"requestHeaders": {"X-Custom": "value"}})),
+        )
         self.assertEqual(setup_config.normalize_secret_line("literal", "secret"), "literal")
 
 

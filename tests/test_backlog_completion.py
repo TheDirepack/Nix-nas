@@ -12,9 +12,11 @@ class BacklogCompletionTests(unittest.TestCase):
     def test_service_policy_uses_canonical_v2_modules_and_is_packaged(self) -> None:
         account_tools = (ROOT / "modules/nas/internal/account-tools.nix").read_text()
         pyproject = (ROOT / "pyproject.toml").read_text()
-        self.assertIn("buildPythonApplication", account_tools)
+        self.assertIn('"cmd/nas-identity-sync"', account_tools)
+        self.assertIn('"cmd/nas-v2"', (ROOT / "modules/nas/internal/secret-tools.nix").read_text())
+        self.assertNotIn('"nas_v2_', pyproject)
         self.assertFalse((ROOT / "services/nas_feature_model.py").exists())
-        for name in ("nas_v2_spec", "nas_v2_control", "nas_v2_editor", "nas_identity_model", "nas_setup_config"):
+        for name in ("nas_setup_config",):
             self.assertTrue((ROOT / "services" / f"{name}.py").is_file())
             self.assertIn(f'"{name}"', pyproject)
 

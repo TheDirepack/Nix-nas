@@ -1,7 +1,5 @@
 # Managed Services V2 Go port
 
-> Staged extraction: this document records the integration target of #285. The current split includes compiler, request guards, and projections; lifecycle/installed cutover and verification evidence are not yet qualified.
-
 Build one Linux Go executable for the Managed Services V2 control plane. V2 uses the V3 document schema. The [V2 specification](managed-services-v2-spec.md) and [invariants](invariants.md) define the behavior of the port.
 
 ## Executable and authority

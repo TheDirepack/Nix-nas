@@ -8,15 +8,16 @@ import sys
 import tempfile
 import unittest
 
+from tests.go_binaries import v2_snapshot
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SERVICES = ROOT / "services"
 SCHEMA = ROOT / "schemas/managed-services-v3.schema.json"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_caddy as caddy  # noqa: E402
-import nas_v2_plan as v2plan  # noqa: E402
-import nas_v2_spec as spec  # noqa: E402
+from tests.v2_reference import nas_v2_caddy as caddy  # noqa: E402
+from tests import v2_reference_spec as spec  # noqa: E402
 
 
 def _doc_with_all_primitives() -> dict:
@@ -120,9 +121,8 @@ class E2EV2LifecycleTests(unittest.TestCase):
 
     def test_plan_is_deterministic_and_nonempty(self) -> None:
         doc = _doc_with_all_primitives()
-        effective = spec.compile_document(doc, self.schema)
-        p1 = v2plan.build_plan(effective)
-        p2 = v2plan.build_plan(effective)
+        p1 = v2_snapshot(json.dumps(doc).encode())["plan"]
+        p2 = v2_snapshot(json.dumps(doc).encode())["plan"]
         self.assertEqual(p1, p2)
         self.assertTrue(p1["runtime"])
         self.assertIn("caddy", p1)
@@ -141,8 +141,7 @@ class E2EV2LifecycleTests(unittest.TestCase):
 
     def test_plan_declares_each_runtime_and_job_timer(self) -> None:
         doc = _doc_with_all_primitives()
-        effective = spec.compile_document(doc, self.schema)
-        plan = v2plan.build_plan(effective)
+        plan = v2_snapshot(json.dumps(doc).encode())["plan"]
         runtime_actions = plan["runtime"]
         text = json.dumps(runtime_actions)
         for sid in ("svc-systemd", "svc-exec", "svc-quadlet", "svc-compose", "svc-vm", "svc-job", "svc-session"):
@@ -151,32 +150,28 @@ class E2EV2LifecycleTests(unittest.TestCase):
 
     def test_network_and_storage_backup_are_in_plan(self) -> None:
         doc = _doc_with_all_primitives()
-        effective = spec.compile_document(doc, self.schema)
-        plan = v2plan.build_plan(effective)
+        plan = v2_snapshot(json.dumps(doc).encode())["plan"]
         self.assertIn("network", plan)
         self.assertIn("storageBackup", plan)
         self.assertTrue(any(a["resource"] == "proj" for a in plan["storageBackup"] if a.get("resource") == "proj"))
 
     def test_backup_inventory_covers_authoritative_resources(self) -> None:
         doc = _doc_with_all_primitives()
-        effective = spec.compile_document(doc, self.schema)
-        plan = v2plan.build_plan(effective)
+        plan = v2_snapshot(json.dumps(doc).encode())["plan"]
         backup_text = json.dumps(plan["storageBackup"])
         self.assertIn("proj", backup_text)
         self.assertIn("zfs-snapshot", backup_text)
 
     def test_authentik_blueprint_creates_capability_objects(self) -> None:
         doc = _doc_with_all_primitives()
-        effective = spec.compile_document(doc, self.schema)
-        plan = v2plan.build_plan(effective)
+        plan = v2_snapshot(json.dumps(doc).encode())["plan"]
         authentik = plan["authentik"]
         self.assertTrue(any("application." in a.get("canonicalName", "") for a in authentik))
         self.assertEqual(len(authentik), 7)
 
     def test_plan_covers_network_and_storage(self) -> None:
         doc = _doc_with_all_primitives()
-        effective = spec.compile_document(doc, self.schema)
-        plan = v2plan.build_plan(effective)
+        plan = v2_snapshot(json.dumps(doc).encode())["plan"]
         self.assertIn("network", plan)
         self.assertIn("storageBackup", plan)
 
@@ -195,8 +190,7 @@ class E2EV2LifecycleTests(unittest.TestCase):
     def test_disabled_service_is_marked_disabled_in_plan(self) -> None:
         doc = _doc_with_all_primitives()
         doc["services"]["svc-systemd"]["enabled"] = False
-        effective = spec.compile_document(doc, self.schema)
-        p = v2plan.build_plan(effective)
+        p = v2_snapshot(json.dumps(doc).encode())["plan"]
         svc = next(a for a in p["runtime"] if a["service"] == "svc-systemd")
         self.assertFalse(svc["enabled"])
         active = [a for a in p["runtime"] if a["service"] == "svc-exec"]

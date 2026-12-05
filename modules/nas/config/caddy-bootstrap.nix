@@ -285,14 +285,14 @@ EOCF
         '.desiredRevision | select(type == "string" and test("^[0-9a-f]{40}$"))' \
         "$planPath" 2>/dev/null)" || return 1
       head_revision="$(${pkgs.git}/bin/git --git-dir="$historyRepoPath" \
-        --work-tree="$(${pkgs.coreutils}/bin/dirname "$desiredPath")" \
         rev-parse --verify HEAD 2>/dev/null)" || return 1
       applied_revision="$(${pkgs.git}/bin/git --git-dir="$historyRepoPath" \
         rev-parse --verify refs/nas/applied 2>/dev/null)" || return 1
       [[ "$desired_revision" == "$head_revision" && "$desired_revision" == "$applied_revision" ]] || return 1
-      ${pkgs.git}/bin/git --git-dir="$historyRepoPath" \
-        --work-tree="$(${pkgs.coreutils}/bin/dirname "$desiredPath")" \
-        diff --quiet "$desired_revision" -- "$(${pkgs.coreutils}/bin/basename "$desiredPath")"
+      # The history writer builds Git objects without a working-tree index.
+      ${pkgs.git}/bin/git --no-replace-objects --git-dir="$historyRepoPath" \
+        cat-file blob "$desired_revision:$(${pkgs.coreutils}/bin/basename "$desiredPath")" \
+        | ${pkgs.diffutils}/bin/cmp -s - "$desiredPath"
     }
     managed_is_valid() {
       [[ -f "$managedPath" ]] || return 1

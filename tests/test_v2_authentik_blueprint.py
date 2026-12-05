@@ -2,16 +2,63 @@ from __future__ import annotations
 
 import json
 import pathlib
-import sys
+import subprocess
 import tempfile
 import unittest
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-SERVICES = ROOT / "services"
-if str(SERVICES) not in sys.path:
-    sys.path.insert(0, str(SERVICES))
+from tests.go_binaries import binary
 
-import nas_v2_authentik_blueprint as blueprint  # noqa: E402
+
+class BlueprintError(RuntimeError):
+    pass
+
+
+def invoke_blueprint(command: str, **options: str | pathlib.Path) -> None:
+    argv: list[str | pathlib.Path] = [binary("nas-v2"), "authentik-blueprint", command]
+    for name, value in options.items():
+        argv.extend(["--" + name.replace("_", "-"), value])
+    result = subprocess.run(argv, capture_output=True, text=True, check=False, timeout=15)
+    if result.returncode != 0:
+        raise BlueprintError(result.stderr)
+
+
+def generate(
+    *,
+    effective_path: pathlib.Path,
+    blueprint_path: pathlib.Path,
+    manifest_path: pathlib.Path,
+    next_manifest_path: pathlib.Path,
+    public_host: str,
+) -> None:
+    invoke_blueprint(
+        "generate",
+        effective=effective_path,
+        blueprint=blueprint_path,
+        manifest=manifest_path,
+        next_manifest=next_manifest_path,
+        public_host=public_host,
+    )
+
+
+def commit_manifest(*, next_manifest_path: pathlib.Path, manifest_path: pathlib.Path) -> None:
+    invoke_blueprint("commit", manifest=manifest_path, next_manifest=next_manifest_path)
+
+
+def render_blueprint(state: dict, *, public_host: str, previous: dict | None = None) -> tuple[bytes, dict]:
+    with tempfile.TemporaryDirectory() as raw:
+        root = pathlib.Path(raw)
+        source, output, manifest, staged = (root / name for name in ("effective", "blueprint", "manifest", "next"))
+        source.write_text(json.dumps(state), encoding="utf-8")
+        if previous is not None:
+            manifest.write_text(json.dumps(previous), encoding="utf-8")
+        generate(
+            effective_path=source,
+            blueprint_path=output,
+            manifest_path=manifest,
+            next_manifest_path=staged,
+            public_host=public_host,
+        )
+        return output.read_bytes(), json.loads(staged.read_bytes())
 
 
 def effective(*, hostname: bool = False) -> dict:
@@ -48,12 +95,12 @@ class V2AuthentikBlueprintTests(unittest.TestCase):
             "services": {},
             "derived": {"authorization": {}, "routes": []},
         }
-        rendered, manifest = blueprint.render_blueprint(state, public_host="nas.example.test")
+        rendered, manifest = render_blueprint(state, public_host="nas.example.test")
         self.assertIn("entries: []\n", rendered.decode())
         self.assertEqual(manifest, {"schemaVersion": 1, "groups": [], "applications": []})
 
     def test_blueprint_uses_providerless_application_and_group_bindings(self) -> None:
-        rendered, manifest = blueprint.render_blueprint(effective(), public_host="nas.example.test")
+        rendered, manifest = render_blueprint(effective(), public_host="nas.example.test")
         text = rendered.decode()
         self.assertIn("model: authentik_core.group", text)
         self.assertIn('name: "application.demo.access"', text)
@@ -71,7 +118,7 @@ class V2AuthentikBlueprintTests(unittest.TestCase):
         self.assertEqual(manifest["applications"], ["v2-demo-web"])
 
     def test_hostname_route_creates_one_launcher_application_for_route(self) -> None:
-        rendered, manifest = blueprint.render_blueprint(effective(hostname=True), public_host="nas.example.test")
+        rendered, manifest = render_blueprint(effective(hostname=True), public_host="nas.example.test")
         text = rendered.decode()
         self.assertEqual(manifest["applications"], ["v2-demo-web"])
         self.assertIn('meta_launch_url: "https://demo.example.test/ui/"', text)
@@ -83,7 +130,7 @@ class V2AuthentikBlueprintTests(unittest.TestCase):
             "groups": ["application.demo.access", "application.old.access"],
             "applications": ["v2-demo-web", "v2-old-web"],
         }
-        rendered, _manifest = blueprint.render_blueprint(effective(), public_host="nas.example.test", previous=previous)
+        rendered, _manifest = render_blueprint(effective(), public_host="nas.example.test", previous=previous)
         text = rendered.decode()
         self.assertIn('slug: "v2-old-web"', text)
         self.assertIn('name: "application.old.access"', text)
@@ -95,7 +142,7 @@ class V2AuthentikBlueprintTests(unittest.TestCase):
     def test_capability_change_updates_binding_by_target_and_order(self) -> None:
         state = effective()
         state["derived"]["routes"][0]["requiredCapability"] = "application.demo.admin"
-        rendered, _manifest = blueprint.render_blueprint(state, public_host="nas.example.test")
+        rendered, _manifest = render_blueprint(state, public_host="nas.example.test")
         text = rendered.decode()
         target = '!Find [authentik_core.application, [slug, "v2-demo-web"]]'
         self.assertEqual(text.count(target), 2)
@@ -112,7 +159,7 @@ class V2AuthentikBlueprintTests(unittest.TestCase):
             next_manifest = root / "objects.next.json"
             effective_path.write_text(json.dumps(effective()), encoding="utf-8")
 
-            blueprint.generate(
+            generate(
                 effective_path=effective_path,
                 blueprint_path=output,
                 manifest_path=manifest,
@@ -123,14 +170,19 @@ class V2AuthentikBlueprintTests(unittest.TestCase):
             self.assertTrue(next_manifest.is_file())
             self.assertFalse(manifest.exists())
 
-            blueprint.commit_manifest(next_manifest_path=next_manifest, manifest_path=manifest)
+            live = root / "live" / "nas-managed-services-v2.yaml"
+            invoke_blueprint("publish", source=output, blueprint=live)
+            self.assertEqual(live.read_bytes(), output.read_bytes())
+            self.assertFalse(manifest.exists())
+
+            commit_manifest(next_manifest_path=next_manifest, manifest_path=manifest)
             self.assertTrue(manifest.is_file())
             self.assertFalse(next_manifest.exists())
             self.assertEqual(json.loads(manifest.read_text())["applications"], ["v2-demo-web"])
 
     def test_unsafe_previous_manifest_fails_closed(self) -> None:
-        with self.assertRaisesRegex(blueprint.AuthentikBlueprintError, "unsafe identifiers"):
-            blueprint.render_blueprint(
+        with self.assertRaisesRegex(BlueprintError, "unsafe identifiers"):
+            render_blueprint(
                 effective(),
                 public_host="nas.example.test",
                 previous={"schemaVersion": 1, "groups": ["nas_admin"], "applications": []},
@@ -151,8 +203,8 @@ class V2AuthentikBlueprintTests(unittest.TestCase):
                     previous = b'{"schemaVersion":1,"groups":[],"applications":["v2-demo-web"]}\n'
                     manifest.write_bytes(previous)
                     staged.write_bytes(b"prior staged manifest\n")
-                    with self.assertRaisesRegex(blueprint.AuthentikBlueprintError, "routes must contain objects"):
-                        blueprint.generate(
+                    with self.assertRaisesRegex(BlueprintError, "routes must contain objects"):
+                        generate(
                             effective_path=source,
                             blueprint_path=output,
                             manifest_path=manifest,
@@ -168,6 +220,7 @@ class V2AuthentikBlueprintTests(unittest.TestCase):
             {"groups": ["nas_admin"], "applications": []},
             {"groups": "not-a-list", "applications": []},
             {"groups": [], "applications": ["../escape"]},
+            {"groups": [], "applications": ["operator-console"]},
             {"groups": [], "applications": None},
         ):
             with self.subTest(invalid=invalid), tempfile.TemporaryDirectory() as raw:
@@ -177,8 +230,8 @@ class V2AuthentikBlueprintTests(unittest.TestCase):
                 previous = b'{"schemaVersion":1,"groups":[],"applications":[]}\n'
                 manifest.write_bytes(previous)
                 staged.write_text(json.dumps({"schemaVersion": 1, **invalid}), encoding="utf-8")
-                with self.assertRaises(blueprint.AuthentikBlueprintError):
-                    blueprint.commit_manifest(next_manifest_path=staged, manifest_path=manifest)
+                with self.assertRaises(BlueprintError):
+                    commit_manifest(next_manifest_path=staged, manifest_path=manifest)
                 self.assertEqual(manifest.read_bytes(), previous)
                 self.assertTrue(staged.exists())
 
