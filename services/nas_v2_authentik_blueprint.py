@@ -309,12 +309,34 @@ def generate(
     effective = _json_object(effective_path)
     previous = _json_object(manifest_path, missing_ok=True)
     blueprint, manifest = render_blueprint(effective, public_host=public_host, previous=previous)
-    _atomic_write(blueprint_path, blueprint, mode=0o644)
+    # An interrupted apply may have created any objects in the staged manifest.
+    # Track their union durably until the exact desired projection commits.
+    pending = _json_object(next_manifest_path, missing_ok=True)
+    old_groups, old_apps = _previous_objects(previous)
+    pending_groups, pending_apps = _previous_objects(pending)
+    recovery_groups, recovery_apps = _previous_objects(pending.get("recovery", {}))
+    groups = old_groups | pending_groups | recovery_groups
+    apps = old_apps | pending_apps | recovery_apps
+    if pending:
+        blueprint, manifest = render_blueprint(
+            effective,
+            public_host=public_host,
+            previous={"schemaVersion": 1, "groups": sorted(groups), "applications": sorted(apps)},
+        )
+    staged = {
+        **manifest,
+        "recovery": {
+            "schemaVersion": 1,
+            "groups": sorted(groups | set(manifest["groups"])),
+            "applications": sorted(apps | set(manifest["applications"])),
+        },
+    }
     _atomic_write(
         next_manifest_path,
-        (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8"),
+        (json.dumps(staged, indent=2, sort_keys=True) + "\n").encode("utf-8"),
         mode=0o640,
     )
+    _atomic_write(blueprint_path, blueprint, mode=0o644)
     return {"ok": True, **manifest, "blueprint": str(blueprint_path), "nextManifest": str(next_manifest_path)}
 
 
@@ -323,6 +345,7 @@ def commit_manifest(*, next_manifest_path: pathlib.Path, manifest_path: pathlib.
     if next_manifest.get("schemaVersion") != 1:
         raise AuthentikBlueprintError("next Authentik manifest is invalid")
     _previous_objects(next_manifest)
+    _previous_objects(next_manifest.pop("recovery", {}))
     _atomic_write(
         manifest_path,
         (json.dumps(next_manifest, indent=2, sort_keys=True) + "\n").encode("utf-8"),

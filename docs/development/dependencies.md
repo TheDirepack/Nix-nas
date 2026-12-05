@@ -229,12 +229,15 @@ must remain ordered after this readiness boundary.
 
 Use the locked upstream `pkgs.authentik`, with no source override. NAS V2 calls
 the native importer's validation and apply methods in the packaged Django shell
-and requires success before committing its object manifest. A hidden generated
-blueprint avoids duplicate native file discovery; the previous generated file
-is retired only after successful import. Native transactions remain unchanged.
+and requires success before committing its object manifest. Generated files live
+outside native discovery; retire the old discoverable file before starting the
+worker. Persist a recovery manifest of possibly applied objects across failures
+and reboots. Retry transient errors or changed generations at most three times
+per invocation. Native transactions remain unchanged.
 
 Cookie changes are confined to Authentik proxy responses: the known-device
-cookie receives Secure and HttpOnly; session SameSite=None becomes Lax.
+cookie receives Secure and HttpOnly; preserve native session SameSite behavior
+for cross-site SAML POST callbacks.
 CSRF cookies and other application cookies are untouched. The same policy is
 used for setup, locked and normal operation. Recheck actual headers including
 renewal, deletion, multiple Set-Cookie fields, and CSRF.

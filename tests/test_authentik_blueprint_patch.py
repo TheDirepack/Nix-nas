@@ -46,7 +46,10 @@ class AuthentikBlueprintAdapterTests(unittest.TestCase):
 
     def test_commit_follows_native_import_and_generated_file_is_hidden(self):
         module = (ROOT / "modules/nas/config/managed-services-authentik-blueprint.nix").read_text()
-        self.assertIn('managedBlueprintDir = "${blueprintDir}/.nas-managed"', module)
+        self.assertIn('managedBlueprintDir = "${nasInternal.authentikDataDir}/nas-managed"', module)
+        self.assertIn('nextManifest = "/var/lib/nas-control/authentik-v2-objects.next.json"', module)
+        self.assertIn("for attempt in 1 2 3; do", module)
+        self.assertIn(' --effective "$generation/effective.json"', module)
         self.assertLess(module.index("/bin/ak shell --command"), module.index("nas_v2_authentik_blueprint.py commit"))
         self.assertIn("NAS_AUTHENTIK_BLUEPRINT_PATH=", module)
         self.assertIn(' + "\\nmain()\\n"', module)

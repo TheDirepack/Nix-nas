@@ -70,7 +70,7 @@ class SetupAdministratorGateTests(unittest.TestCase):
         auth = (
             f"http://127.0.0.1:{auth_port} {{\n route {{\n"
             " @anonymous header X-Test-Anonymous yes\n respond @anonymous 401\n"
-            ' @media path /identity/media/*\n header @media Content-Security-Policy "default-src \'none\'"\n'
+            " @media path /identity/media/*\n header @media Content-Security-Policy \"default-src 'none'\"\n"
             ' header +Set-Cookie "authentik_device=device; Path=/identity/"\n'
             ' header +Set-Cookie "authentik_session=session; Path=/identity/; Secure; HttpOnly; SameSite=None"\n'
             ' header +Set-Cookie "authentik_csrf=csrf; Path=/identity/; Secure; SameSite=Lax"\n'
@@ -128,11 +128,11 @@ class SetupAdministratorGateTests(unittest.TestCase):
                         cookies,
                         [
                             "authentik_device=device; Path=/identity/; Secure; HttpOnly",
-                            "authentik_session=session; Path=/identity/; Secure; HttpOnly; SameSite=Lax",
+                            "authentik_session=session; Path=/identity/; Secure; HttpOnly; SameSite=None",
                             "authentik_csrf=csrf; Path=/identity/; Secure; SameSite=Lax",
                         ],
                     )
-                    policy = response.getheader("Content-Security-Policy")
+                    policy = response.getheader("Content-Security-Policy", "")
                     if "/media/" in path:
                         self.assertEqual(policy, "default-src 'none'")
                     else:
