@@ -28,6 +28,7 @@ class PrepareCoverageBaselineTests(unittest.TestCase):
     def test_prepare_is_noop_when_fixture_is_already_corrected(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
+            self.write_fixture(root, "tests/test_ci_workflow_graph.py", baseline.GO_QUALIFICATION_REPLACEMENT)
             self.write_fixture(
                 root,
                 "scripts/run-unit-tests.py",
@@ -43,6 +44,7 @@ class PrepareCoverageBaselineTests(unittest.TestCase):
     def test_prepare_aligns_main_fast_coverage_exclusions(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
+            self.write_fixture(root, "tests/test_ci_workflow_graph.py", baseline.GO_QUALIFICATION_REPLACEMENT)
             self.write_fixture(
                 root,
                 "scripts/run-unit-tests.py",
@@ -57,6 +59,7 @@ class PrepareCoverageBaselineTests(unittest.TestCase):
     def test_prepare_updates_only_stale_probe_diagnostic_in_main_baseline(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
+            self.write_fixture(root, "tests/test_ci_workflow_graph.py", baseline.GO_QUALIFICATION_REPLACEMENT)
             self.write_fixture(root, "scripts/run-unit-tests.py", baseline.RUNNER_EXCLUSION_REPLACEMENT)
             self.write_fixture(
                 root,
@@ -68,10 +71,25 @@ class PrepareCoverageBaselineTests(unittest.TestCase):
             self.assertEqual(content, baseline.PROBE_DIAGNOSTIC_REPLACEMENT)
             self.assertEqual(baseline.prepare(root), 0)
 
+    def test_prepare_repairs_stale_go_qualification_fixture(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            self.write_fixture(root, "scripts/run-unit-tests.py", baseline.RUNNER_EXCLUSION_REPLACEMENT)
+            self.write_fixture(root, "tests/test_update_runtime.py", baseline.PROBE_DIAGNOSTIC_REPLACEMENT)
+            self.write_fixture(root, "tests/test_ci_workflow_graph.py", baseline.GO_QUALIFICATION_STALE)
+            self.assertEqual(baseline.prepare(root, check=True), 1)
+            self.assertEqual(baseline.prepare(root), 1)
+            self.assertEqual(
+                (root / "tests/test_ci_workflow_graph.py").read_text(encoding="utf-8"),
+                baseline.GO_QUALIFICATION_REPLACEMENT,
+            )
+            self.assertEqual(baseline.prepare(root), 0)
+
     def test_cli_applies_fix_without_traceback(self) -> None:
         stderr = io.StringIO()
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
+            self.write_fixture(root, "tests/test_ci_workflow_graph.py", baseline.GO_QUALIFICATION_REPLACEMENT)
             self.write_fixture(
                 root,
                 "scripts/run-unit-tests.py",
