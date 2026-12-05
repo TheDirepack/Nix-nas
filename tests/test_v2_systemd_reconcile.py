@@ -14,7 +14,7 @@ SERVICES = ROOT / "services"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_systemd_reconcile as reconcile  # noqa: E402
+from tests import v2_reconcile_native as reconcile  # noqa: E402
 
 
 class V2SystemdReconcileTests(unittest.TestCase):
@@ -228,6 +228,7 @@ class V2SystemdReconcileTests(unittest.TestCase):
             state = root / "state.json"
             systemctl, log = self.make_systemctl(root)
             active_marker = root / "active-marker"
+            fail_reload = root / "fail-reload"
             systemctl.write_text(
                 "#!/bin/sh\n"
                 'printf "%s\\n" "$*" >> "$NAS_V2_SYSTEMCTL_LOG"\n'
@@ -235,6 +236,7 @@ class V2SystemdReconcileTests(unittest.TestCase):
                 "  is-active)\n"
                 '    if [ -e "$NAS_V2_ACTIVE_MARKER" ]; then printf "active\\n"; else printf "inactive\\n"; exit 3; fi ;;\n'
                 '  stop) rm -f -- "$NAS_V2_ACTIVE_MARKER" ;;\n'
+                '  daemon-reload) if [ -e "$NAS_V2_FAIL_RELOAD" ]; then rm -f -- "$NAS_V2_FAIL_RELOAD"; exit 1; fi ;;\n'
                 '  start) : > "$NAS_V2_ACTIVE_MARKER" ;;\n'
                 "esac\n"
                 "exit 0\n",
@@ -267,14 +269,16 @@ class V2SystemdReconcileTests(unittest.TestCase):
                     log=log,
                 )
 
-            with mock.patch.dict(os.environ, {"NAS_V2_ACTIVE_MARKER": str(active_marker)}):
+            with mock.patch.dict(
+                os.environ, {"NAS_V2_ACTIVE_MARKER": str(active_marker), "NAS_V2_FAIL_RELOAD": str(fail_reload)}
+            ):
                 apply(old, "v1")
                 log.write_text("", encoding="utf-8")
                 active_marker.touch()
                 before = state.read_bytes()
-                with mock.patch.object(reconcile, "_atomic_json", side_effect=OSError("disk full")):
-                    with self.assertRaisesRegex(reconcile.SystemdReconcileError, "manual recovery required") as error:
-                        apply(new, "v2")
+                fail_reload.touch()
+                with self.assertRaisesRegex(reconcile.SystemdReconcileError, "manual recovery required") as error:
+                    apply(new, "v2")
             self.assertIn("transient instances may have been terminated", str(error.exception))
             commands = log.read_text(encoding="utf-8").splitlines()
             self.assertIn("stop " + unit, commands)
@@ -364,13 +368,6 @@ class V2SystemdReconcileTests(unittest.TestCase):
             self.make_systemctl(root)
             self.assertFalse(self.run_reconcile(**kwargs)["noop"])
             self.assertEqual(json.loads(state.read_text())["fingerprints"][source.name], "changed")
-
-    def test_systemctl_timeout_leaves_headroom_for_the_outer_rollback_guard(self) -> None:
-        completed = mock.Mock(returncode=0, stdout="", stderr="")
-        with mock.patch.object(reconcile.subprocess, "run", return_value=completed) as run:
-            reconcile._run_systemctl("systemctl", "restart", "nas-v2-demo.service")
-
-        self.assertEqual(run.call_args.kwargs["timeout"], 180)
 
     def make_systemctl(
         self, root: pathlib.Path, *, fail_on: set[str] | None = None

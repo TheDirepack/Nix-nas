@@ -45,7 +45,6 @@ class V1RegressionTests(unittest.TestCase):
             "tests/test_alpha18_hardening.py",
             "tests/test_cockpit_api.py",
             "tests/test_contract_identity.py",
-            "tests/test_identity_sync.py",
             "tests/test_setup.py",
             "tests/test_v2_caddy.py",
             "tests/test_v2_control.py",

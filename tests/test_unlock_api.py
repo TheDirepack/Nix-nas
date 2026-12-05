@@ -13,7 +13,6 @@ import os
 import pathlib
 import socket
 import subprocess
-import sys
 import shlex
 import tempfile
 import time
@@ -62,12 +61,11 @@ class Fixture:
             encoding="utf-8",
         )
         self.coordinator = root / "coordinated-nas-secrets"
-        runner = pathlib.Path(__file__).resolve().parents[1] / "services/nas_operation_lock.py"
+        runner = binary("nas-operation-run")
         self.coordinator.write_text(
             "#!/bin/sh\nexec "
             + shlex.join(
                 [
-                    sys.executable,
                     str(runner),
                     "--action",
                     "test unlock",

@@ -409,10 +409,12 @@ if nas-managed-services-control status >/tmp/nas-locked-v2-status.json 2>/tmp/na
   cat /tmp/nas-locked-v2-status.json >&2 || true
   fail "Managed Services V2 authority was reported before the ZFS data root was mounted"
 fi
-grep -q 'Unable to read Managed Services V2 authority' /tmp/nas-locked-v2-status.err || {
+if [[ -s /tmp/nas-locked-v2-status.json ]] ||
+  ! grep -Fq 'unable to read Managed Services V2 authority' /tmp/nas-locked-v2-status.err; then
+  cat /tmp/nas-locked-v2-status.json >&2 || true
   cat /tmp/nas-locked-v2-status.err >&2 || true
   fail "locked Managed Services V2 status did not fail closed on the missing authority"
-}
+fi
 [[ ! -e /var/lib/nas-control/services.yaml ]] || \
   fail "managed services desired state was seeded onto the boot filesystem beneath the unmounted ZFS root"
 pass "managed services authority stays absent until the ZFS data root is mounted"
@@ -1812,6 +1814,7 @@ log "Secret stop/reactivation transaction"
 python3 "$CONFIG_DIR/tests/vm/oci-probe.py" create
 caddy_invocation="$(systemctl show caddy.service --property=InvocationID --value)"
 authentik_invocation="$(systemctl show authentik.service --property=InvocationID --value)"
+mount_guard_invocation="$(systemctl show nas-zfs-mount-guard.service --property=InvocationID --value)"
 run_as_admin nas-secrets stop
 wait_inactive nas-v2-vm-oci-persist.service
 python3 "$CONFIG_DIR/tests/vm/oci-probe.py" locked
@@ -1819,7 +1822,8 @@ python3 "$CONFIG_DIR/tests/vm/oci-probe.py" locked
 wait_invocation_stopped caddy.service "$caddy_invocation"
 wait_inactive copyparty.service
 wait_invocation_stopped authentik.service "$authentik_invocation"
-wait_inactive nas-zfs-mount-guard.service
+# Dependencies can check the still-mounted unencrypted dataset while locked.
+wait_invocation_stopped nas-zfs-mount-guard.service "$mount_guard_invocation"
 ! systemctl is-active --quiet nas-protected-services.target || fail "protected target remained active after secret stop"
 wait_active nas-cockpit-sso.service
 ! systemctl is-active --quiet cockpit.socket || fail "stock Cockpit socket started after setup"

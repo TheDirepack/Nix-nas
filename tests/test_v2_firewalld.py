@@ -4,25 +4,19 @@ import pathlib
 import sys
 import tempfile
 import unittest
-from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SERVICES = ROOT / "services"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_apply as apply_mod  # noqa: E402
-import nas_v2_network as firewalld  # noqa: E402
-from nas_v2_network import requires_firewalld  # noqa: E402
-from nas_v2_systemd_native import SystemdProjectionError  # noqa: E402
+from tests.v2_reference import nas_v2_apply as apply_mod  # noqa: E402
+from tests.v2_reference import nas_v2_network as firewalld  # noqa: E402
+from tests.v2_reference.nas_v2_network import requires_firewalld  # noqa: E402
+from tests.v2_reference.nas_v2_systemd_native import SystemdProjectionError  # noqa: E402
 
 
 class V2FirewalldTests(unittest.TestCase):
-    def setUp(self) -> None:
-        # Keep legacy apply-worker storage preparation inside the test fixture.
-        root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.enterContext(mock.patch.object(apply_mod, "_SERVICE_APP_ROOT", root / "apps"))
-
     def effective(self) -> dict:
         return {
             "schemaVersion": 3,

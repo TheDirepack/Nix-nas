@@ -30,26 +30,14 @@ let
   nasKeepass = buildNasGoModule {
     pname = "nas-keepass";
     subPackages = [
-      "cmd/nas-backup-status"
-      "cmd/nas-doctor"
-      "cmd/nas-identity-sync"
       "cmd/nas-keepass-setup"
-      "cmd/nas-operation-run"
-      "cmd/nas-setup"
       "cmd/nas-secrets"
       "cmd/nas-setup-storage"
-      "cmd/nas-state"
       "cmd/nas-unlock-api"
-      "cmd/nas-v2-apply-worker"
       "cmd/nas-zfs"
     ];
     meta.mainProgram = "nas-secrets";
   };
-
-  nasV2ApplyWorker = pkgs.runCommand "nas-v2-apply-worker-bin" { } ''
-    mkdir -p "$out/bin"
-    ln -s ${nasKeepass}/bin/nas-v2-apply-worker "$out/bin/nas-v2-apply-worker"
-  '';
 
   nasV2 = buildNasGoModule {
     pname = "nas-v2";
@@ -64,6 +52,19 @@ let
       "-X main.managedSchemaSHA256=${builtins.hashFile "sha256" ../../../schemas/managed-services-v3.schema.json}"
     ];
     meta.mainProgram = "nas-v2";
+  };
+  nasManagedServicesControl = pkgs.writeShellApplication {
+    name = "nas-managed-services-control";
+    text = ''
+      export NAS_V2_SYSTEMCTL=${pkgs.systemd}/bin/systemctl
+      exec ${nasV2}/bin/nas-v2 control "$@"
+    '';
+  };
+  nasManagedSession = pkgs.writeShellApplication {
+    name = "nas-managed-session";
+    text = ''
+      exec ${nasV2}/bin/nas-v2 session "$@"
+    '';
   };
 
   # Non-secret settings only: paths, unit names and optional consumers.
@@ -123,5 +124,5 @@ let
   };
 in
 {
-  inherit buildNasGoModule nasKeepass nasKeepassSetup nasSecrets nasSecretsConfig nasV2ApplyWorker nasV2;
+  inherit buildNasGoModule nasKeepass nasKeepassSetup nasSecrets nasSecretsConfig nasV2 nasManagedSession nasManagedServicesControl;
 }

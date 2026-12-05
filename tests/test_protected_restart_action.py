@@ -24,12 +24,12 @@ SERVICES = ROOT / "services"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_cockpit_api as api  # noqa: E402
 import nas_operation_lock as locks  # noqa: E402
 from nas_common import CommandResult  # noqa: E402
+from tests.go_binaries import binary  # noqa: E402
 
 UNIT_SOURCE = ROOT / "modules" / "nas" / "config" / "systemd-services.nix"
-OPERATION_RUN = "${nasPythonApplication}/bin/nas-operation-run"
+OPERATION_RUN = "${nasControl}/bin/nas-operation-run"
 SYSTEMCTL = "${pkgs.systemd}/bin/systemctl"
 START_COMMAND = ("systemctl", "start", "nas-protected-restart.service")
 
@@ -105,7 +105,7 @@ class ProtectedRestartActionTests(unittest.TestCase):
         argv: list[str] = []
         for part in unit_exec_start():
             if part == OPERATION_RUN:
-                argv.extend([sys.executable, str(SERVICES / "nas_operation_lock.py")])
+                argv.append(str(binary("nas-operation-run")))
             elif part == SYSTEMCTL:
                 argv.extend([sys.executable, str(self.fake_systemctl)])
             else:
@@ -167,11 +167,9 @@ class ProtectedRestartActionTests(unittest.TestCase):
         holder.stdout.close()
 
     def test_worker_owns_the_lock_for_the_whole_restart(self) -> None:
-        with mock.patch.object(api, "run", side_effect=self.systemd_start), mock.patch.object(api, "diagnostic"):
-            result = api.run_action("protected-restart")
+        result = self.systemd_start(START_COMMAND, check=False)
 
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["commands"][0]["command"], list(START_COMMAND))
+        self.assertEqual(result.returncode, 0)
         self.assertEqual([item.returncode for item in self.worker_results], [0])
         calls = self.systemctl_calls()
         self.assertEqual(len(calls), 1)
@@ -185,46 +183,16 @@ class ProtectedRestartActionTests(unittest.TestCase):
         self.assertIn("conflicts with managed-service-policy", call["contender"]["stderr"])
         self.assertEqual(locks.operation_state()["busyClasses"], [])
 
-    def test_conflicting_operation_is_refused_before_the_unit_starts(self) -> None:
-        self.start_holder()
-        with (
-            mock.patch.object(api, "run", side_effect=self.systemd_start) as run,
-            mock.patch.object(api, "diagnostic"),
-        ):
-            with self.assertRaisesRegex(api.ApiError, "Another privileged operation conflicts with protected-restart"):
-                api.run_action("protected-restart")
-        run.assert_not_called()
-        self.assertEqual(self.systemctl_calls(), [])
-
     def test_operation_that_wins_the_launch_race_blocks_the_restart(self) -> None:
         holders: list[subprocess.Popen[str]] = []
         self.before_worker = lambda: holders.append(self.start_holder())
-        with (
-            mock.patch.object(api, "run", side_effect=self.systemd_start),
-            mock.patch.object(api, "diagnostic") as diagnostic,
-        ):
-            with self.assertRaisesRegex(api.ApiError, "Operation failed"):
-                api.run_action("protected-restart")
+        result = self.systemd_start(START_COMMAND, check=False)
+        self.assertEqual(result.returncode, 75)
         self.assertEqual([item.returncode for item in self.worker_results], [75])
         self.assertIn("conflicts with protected-restart", self.worker_results[0].stderr)
         self.assertEqual(self.systemctl_calls(), [])
-        self.assertIn("nas-protected-restart.service", diagnostic.call_args.args[0])
         self.assertEqual(len(holders), 1)
         self.assertEqual(locks.operation_state()["active"][0]["action"], "state-restore")
-
-    def test_api_caller_does_not_inherit_or_publish_a_coordination_token(self) -> None:
-        observed: list[dict] = []
-
-        def record_start(command, **kwargs) -> CommandResult:
-            observed.append({"state": locks.operation_state(), "token": os.environ.get(locks.COORDINATION_TOKEN_ENV)})
-            return self.systemd_start(command, **kwargs)
-
-        with mock.patch.object(api, "run", side_effect=record_start), mock.patch.object(api, "diagnostic"):
-            api.run_action("protected-restart")
-        self.assertEqual(len(observed), 1)
-        self.assertIsNone(observed[0]["token"])
-        self.assertEqual(observed[0]["state"]["busyClasses"], [])
-        self.assertEqual(observed[0]["state"]["active"], [])
 
 
 class CockpitBridgeSandboxTests(unittest.TestCase):

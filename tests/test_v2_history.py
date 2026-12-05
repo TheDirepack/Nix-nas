@@ -6,17 +6,32 @@ import subprocess
 import sys
 import tempfile
 import unittest
-import io
 import json
-from contextlib import redirect_stdout
-from unittest import mock
+import shlex
+
+from tests.go_binaries import binary
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SERVICES = ROOT / "services"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_history as history  # noqa: E402
+from tests.v2_reference import nas_v2_history as history  # noqa: E402
+
+APPLIED_REF = "refs/nas/applied"
+PREVIOUS_APPLIED_REF = "refs/nas/previous-applied"
+DESIRED_REF = "refs/heads/main"
+
+
+def _read_ref(repository, ref):
+    result = subprocess.run(
+        ["git", f"--git-dir={repository}", "rev-parse", "--verify", ref],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
+    )
+    return result.stdout.strip() if result.returncode == 0 else None
 
 
 @unittest.skipUnless(shutil.which("git"), "git is required")
@@ -114,21 +129,21 @@ class V2HistoryTests(unittest.TestCase):
             authority = self.write_authority(root, original)
             repository = root / "history.git"
             history.ensure_repository(authority=authority, repository=repository)
-            lock = repository / f"{history.APPLIED_REF}.lock"
+            lock = repository / f"{APPLIED_REF}.lock"
             lock.parent.mkdir(parents=True, exist_ok=True)
             lock.touch()
 
             with self.assertRaises(history.DesiredStateHistoryError):
                 history.ensure_bootstrap_applied(authority=authority, repository=repository)
-            for ref in (history.DESIRED_REF, history.APPLIED_REF):
-                self.assertIsNone(history._rev_parse(repository, authority, "git", ref))
+            for ref in (DESIRED_REF, APPLIED_REF):
+                self.assertIsNone(_read_ref(repository, ref))
             self.assertEqual(authority.read_text(encoding="utf-8"), original)
 
             lock.unlink()
             baseline = history.ensure_bootstrap_applied(authority=authority, repository=repository)
             self.assertTrue(baseline["created"])
-            for ref in (history.DESIRED_REF, history.APPLIED_REF):
-                self.assertEqual(history._rev_parse(repository, authority, "git", ref), baseline["applied"])
+            for ref in (DESIRED_REF, APPLIED_REF):
+                self.assertEqual(_read_ref(repository, ref), baseline["applied"])
 
     def test_bootstrap_interrupted_transaction_can_retry(self) -> None:
         for committed in (False, True):
@@ -137,38 +152,34 @@ class V2HistoryTests(unittest.TestCase):
                 authority = self.write_authority(root, "schemaVersion: 3\nservices:\n  demo: {}\n")
                 original = authority.read_bytes()
                 repository = root / "history.git"
-                run = history._run
+                real_git = shutil.which("git")
+                assert real_git is not None
+                wrapper = root / "git-fixture"
+                wrapper.write_text(
+                    "#!/bin/sh\n"
+                    'for arg in "$@"; do\n'
+                    '    if [ "$arg" = "update-ref" ]; then\n'
+                    + (
+                        f'        {shlex.quote(real_git)} "$@"\n'
+                        if committed
+                        else f"        sed '/^commit$/d' | {shlex.quote(real_git)} \"$@\"\n"
+                    )
+                    + '        echo "injected interruption" >&2\n        exit 97\n'
+                    "    fi\ndone\n"
+                    f'exec {shlex.quote(real_git)} "$@"\n'
+                )
+                wrapper.chmod(0o700)
+                with self.assertRaisesRegex(history.DesiredStateHistoryError, "injected interruption"):
+                    history.ensure_bootstrap_applied(authority=authority, repository=repository, git_bin=str(wrapper))
 
-                def interrupt(command, **kwargs):
-                    if "update-ref" in command:
-                        if "--stdin" in command:
-                            if not committed:
-                                # EOF after prepare aborts a real Git transaction.
-                                kwargs["input_text"] = kwargs["input_text"].replace("commit\n", "")
-                            run(command, **kwargs)
-                        elif history.APPLIED_REF not in command:
-                            return run(command, **kwargs)
-                        elif committed:
-                            run(command, **kwargs)
-                        raise history.DesiredStateHistoryError("injected interruption")
-                    return run(command, **kwargs)
-
-                with mock.patch.object(history, "_run", side_effect=interrupt):
-                    with self.assertRaisesRegex(history.DesiredStateHistoryError, "injected interruption"):
-                        history.ensure_bootstrap_applied(authority=authority, repository=repository)
-
-                desired = history._rev_parse(repository, authority, "git", history.DESIRED_REF)
-                applied = history._rev_parse(repository, authority, "git", history.APPLIED_REF)
+                desired = _read_ref(repository, DESIRED_REF)
+                applied = _read_ref(repository, APPLIED_REF)
                 self.assertEqual(desired, applied)
                 self.assertEqual(applied is not None, committed)
                 retry = history.ensure_bootstrap_applied(authority=authority, repository=repository)
                 self.assertEqual(retry["created"], not committed)
-                self.assertEqual(
-                    history._rev_parse(repository, authority, "git", history.DESIRED_REF), retry["applied"]
-                )
-                self.assertEqual(
-                    history._rev_parse(repository, authority, "git", history.APPLIED_REF), retry["applied"]
-                )
+                self.assertEqual(_read_ref(repository, DESIRED_REF), retry["applied"])
+                self.assertEqual(_read_ref(repository, APPLIED_REF), retry["applied"])
                 self.assertEqual(authority.read_bytes(), original)
 
     def test_bootstrap_refuses_legacy_partial_baseline_without_changing_it(self) -> None:
@@ -177,12 +188,12 @@ class V2HistoryTests(unittest.TestCase):
             authority = self.write_authority(root, "schemaVersion: 3\nservices: {}\n")
             repository = root / "history.git"
             baseline = history.ensure_bootstrap_applied(authority=authority, repository=repository)
-            history._git(repository, authority, "git", "update-ref", "-d", history.APPLIED_REF)
+            subprocess.run(["git", f"--git-dir={repository}", "update-ref", "-d", APPLIED_REF], check=True)
 
             with self.assertRaisesRegex(history.DesiredStateHistoryError, "no applied revision"):
                 history.ensure_bootstrap_applied(authority=authority, repository=repository)
-            self.assertEqual(history._rev_parse(repository, authority, "git", history.DESIRED_REF), baseline["applied"])
-            self.assertIsNone(history._rev_parse(repository, authority, "git", history.APPLIED_REF))
+            self.assertEqual(_read_ref(repository, DESIRED_REF), baseline["applied"])
+            self.assertIsNone(_read_ref(repository, APPLIED_REF))
 
     def test_bootstrap_cli_creates_the_baseline_before_reconciliation(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
@@ -192,21 +203,22 @@ class V2HistoryTests(unittest.TestCase):
                 "schemaVersion: 3\nservices:\n  demo: {}\n",
             )
             repository = root / "history.git"
-            output = io.StringIO()
-            with redirect_stdout(output):
-                self.assertEqual(
-                    history.main(
-                        [
-                            "--authority",
-                            str(authority),
-                            "--repository",
-                            str(repository),
-                            "bootstrap",
-                        ]
-                    ),
-                    0,
-                )
-            self.assertTrue(json.loads(output.getvalue())["created"])
+            result = subprocess.run(
+                [
+                    binary("nas-v2"),
+                    "history",
+                    "bootstrap",
+                    "--authority",
+                    str(authority),
+                    "--repository",
+                    str(repository),
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=10,
+            )
+            self.assertTrue(json.loads(result.stdout)["created"])
             self.assertIsNotNone(history.history_status(authority=authority, repository=repository)["applied"])
 
     def test_restore_is_idempotent_when_failure_happens_before_first_desired_record(self) -> None:
@@ -249,7 +261,7 @@ class V2HistoryTests(unittest.TestCase):
             self.assertTrue(restored["changed"])
             self.assertEqual(restored["restoredFrom"], baseline)
             self.assertEqual(status["applied"], baseline)
-            self.assertIsNone(history._rev_parse(repository, authority, "git", history.PREVIOUS_APPLIED_REF))
+            self.assertIsNone(_read_ref(repository, PREVIOUS_APPLIED_REF))
             self.assertEqual(authority.read_text(encoding="utf-8"), "schemaVersion: 3\nservices: {}\n")
 
     def test_restore_applied_preserves_failed_attempt_in_history(self) -> None:
@@ -289,6 +301,27 @@ class V2HistoryTests(unittest.TestCase):
             ).splitlines()
             self.assertEqual(log[0], "Automatic rollback to last applied Managed Services V2 state")
             self.assertIn("Attempt broken configuration", log)
+
+    def test_restore_preserves_exact_authority_bytes_and_mode(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = pathlib.Path(raw)
+            authority = root / "services.yaml"
+            repository = root / "history.git"
+            original = b"# operator comment\r\nschemaVersion: 3\r\nservices: {}\r\n"
+            authority.write_bytes(original)
+            authority.chmod(0o640)
+            current = history.record_desired(authority=authority, repository=repository)["head"]
+            history.mark_applied(authority=authority, repository=repository, commit=current)
+            authority.write_bytes(b"schemaVersion: 3\nservices:\n  attempted: {}\n")
+            failed = history.record_desired(authority=authority, repository=repository)["head"]
+            history.mark_applied(authority=authority, repository=repository, commit=failed)
+            history.mark_applied(authority=authority, repository=repository, commit=failed)
+
+            restored = history.restore_applied(authority=authority, repository=repository, failed_commit=failed)
+
+            self.assertEqual(restored["restoredFrom"], current)
+            self.assertEqual(authority.read_bytes(), original)
+            self.assertEqual(authority.stat().st_mode & 0o777, 0o640)
 
     def test_restore_does_not_overwrite_newer_uncompiled_edit(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

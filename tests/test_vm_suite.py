@@ -289,11 +289,24 @@ SSH_PORT=2222
 log() { :; }
 die() { echo "$*" >&2; exit 1; }
 nas_vm_timeout_value() { if [[ "$OUTCOME" == timeout ]]; then echo 0; else echo 600; fi; }
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+pidfile=$scratch/qemu.pid
+boot=0
+start_installed_vm() {
+  [[ "$*" == -no-reboot ]] || exit 99
+  boot=$((boot + 1))
+  touch "$pidfile"
+}
+sleep() { :; }
 ssh() {
   case "$*" in
     *journalctl*) echo "REBOOT-RUNNER-JOURNAL"; return "$DIAGNOSTICS_STATUS" ;;
-    *--start*) return 0 ;;
     *setup-reboot-e2e-result.json*)
+      if (( boot == 1 )); then
+        rm "$pidfile"
+        return 255
+      fi
       if [[ "$OUTCOME" == ok ]]; then
         echo '{"schemaVersion":1,"ok":true,"verifiedReboots":2}'
       else
@@ -303,7 +316,8 @@ ssh() {
   esac
 }
 timeout() { echo "DIAGNOSTICS-BOUND: $*" >&2; shift 4; "$@"; }
-run_setup_reboot_e2e unused-test-key
+wait_for_setup_reboot_e2e unused-test-key "$pidfile"
+[[ "$boot" == 2 ]]
 """,
                     ],
                     env={**os.environ, "OUTCOME": outcome, "DIAGNOSTICS_STATUS": str(diagnostics_status)},
@@ -383,11 +397,13 @@ fail() { echo "$*" >&2; exit 1; }
         wait = source[start : source.index("\n}", start) + 2]
         phase = source.split('log "Secret stop/reactivation transaction"', 1)[1].split("\nactivate_secrets\n", 1)[0]
         before, after = phase.split("\nrun_as_admin nas-secrets stop\n", 1)
-        for unit in ("authentik", "caddy"):
-            self.assertIn(
-                f'{unit}_invocation="$(systemctl show {unit}.service --property=InvocationID --value)"', before
-            )
-            self.assertIn(f'wait_invocation_stopped {unit}.service "${unit}_invocation"', after)
+        for unit, variable in (
+            ("authentik.service", "authentik_invocation"),
+            ("caddy.service", "caddy_invocation"),
+            ("nas-zfs-mount-guard.service", "mount_guard_invocation"),
+        ):
+            self.assertIn(f'{variable}="$(systemctl show {unit} --property=InvocationID --value)"', before)
+            self.assertIn(f'wait_invocation_stopped {unit} "${variable}"', after)
         self.assertIn("! systemctl is-active --quiet nas-protected-services.target", after)
         self.assertIn("[[ ! -e /run/nas-secrets ]]", after)
         for invocation, state, expected in (("new", "active", 0), ("old", "inactive", 0), ("old", "active", 1)):
@@ -713,9 +729,12 @@ fail() { echo "$*" >&2; exit 1; }
         self.assertIn('"$activate_path" --listen "$public_address:$public_port"', guest_test)
         self.assertNotIn('"$activate_path" --accept --listen', guest_test)
         self.assertNotIn("--exit-idle-time=300s", guest_test)
-        self.assertIn("run_setup_reboot_e2e", qemu)
+        self.assertIn("wait_for_setup_reboot_e2e", qemu)
         self.assertIn("setupRebootLifecycle", qemu)
-        self.assertIn("nas-vm-guest-test --setup-reboot-e2e --start", qemu)
+        self.assertIn(
+            "nas-vm-guest-test /dev/vdb &&\n       sudo -n nas-vm-guest-test --setup-reboot-e2e --start",
+            qemu,
+        )
 
     def test_install_ready_reference_does_not_declaratively_synthesize_a_runtime_administrator(self) -> None:
         ready = (ROOT / "tests/nixos/ready.nix").read_text(encoding="utf-8")

@@ -6,15 +6,14 @@ import re
 import sys
 import tempfile
 import unittest
-from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SERVICES = ROOT / "services"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_apply as apply_mod  # noqa: E402
-import nas_v2_backup as backup  # noqa: E402
+from tests.v2_reference import nas_v2_apply as apply_mod  # noqa: E402
+from tests.v2_reference import nas_v2_backup as backup  # noqa: E402
 
 
 def _nix_attrset(source: str, attribute: str) -> str:
@@ -56,11 +55,6 @@ def _nix_bool(body: str, attribute: str) -> bool:
 
 
 class V2BackupTests(unittest.TestCase):
-    def setUp(self) -> None:
-        # Keep legacy apply-worker storage preparation inside the test fixture.
-        root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.enterContext(mock.patch.object(apply_mod, "_SERVICE_APP_ROOT", root / "apps"))
-
     def effective(self) -> dict:
         return {
             "schemaVersion": 3,
@@ -262,11 +256,12 @@ class V2BackupTests(unittest.TestCase):
         self.assertNotIn("./config/managed-services-operations.nix", default_module)
         self.assertIn("services.restic.backups", storage)
         self.assertIn("dynamicFilesFrom", storage)
-        self.assertIn("nas_v2_backup.py prepare", storage)
+        self.assertIn("nas-v2 backup-prepare", storage)
+        self.assertIn("nas-v2 backup-cleanup", storage)
         self.assertNotIn("nas_v2_backup_runtime.py", storage)
         self.assertIn("--systemctl ${pkgs.systemd}/bin/systemctl", storage)
         self.assertIn("pg_dump --format=custom authentik", storage)
-        self.assertIn("PYSQLITEBACKUP", storage)
+        self.assertIn("${pkgs.sqlite}/bin/sqlite3 -batch -bail -readonly -nofollow", storage)
         self.assertNotIn("systemctl start backup-vaultwarden.service", storage)
         self.assertIn("timerConfig = null", storage)
         self.assertIn('operationJob "restic-backups-nas-boot-system.service"', seed)

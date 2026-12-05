@@ -25,7 +25,7 @@ SCHEMA = ROOT / "schemas" / "managed-services-v3.schema.json"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_bootstrap as bootstrap  # noqa: E402
+from tests.test_v2_bootstrap import seed_authority  # noqa: E402
 
 SEED_DOCUMENT = """schemaVersion: 3
 services:
@@ -57,7 +57,7 @@ class V2SeedOnceContractTests(unittest.TestCase):
     def test_native_seed_uses_same_one_shot_marker_and_bootstrap_helper(self) -> None:
         seed = (ROOT / "modules/nas/config/managed-services-seed-v2.nix").read_text(encoding="utf-8")
         self.assertIn('markerPath = "/var/lib/nas-control/.managed-services-native-seed-v2";', seed)
-        self.assertIn("${v2Source}/nas_v2_bootstrap.py", seed)
+        self.assertIn("nas-v2 seed", seed)
         self.assertIn("--marker ${lib.escapeShellArg markerPath}", seed)
         # Old split seed modules are gone; managed-services-seed-v2.nix is the sole authority.
         for path in (
@@ -79,7 +79,7 @@ class V2SeedOnceContractTests(unittest.TestCase):
         self.assertIn("schemaVersion = 3", seed)
 
     def test_bootstrap_contains_no_upgrade_merge_database(self) -> None:
-        bootstrap_text = (ROOT / "services/nas_v2_bootstrap.py").read_text(encoding="utf-8")
+        bootstrap_text = (ROOT / "go/cmd/nas-v2/bootstrap.go").read_text(encoding="utf-8")
         self.assertNotIn("_merge_new_keys", bootstrap_text)
         self.assertNotIn("_load_seen", bootstrap_text)
         self.assertNotIn('"seen"', bootstrap_text)
@@ -143,7 +143,7 @@ class V2SeedOnceContractTests(unittest.TestCase):
         self.run_shell("prestart.sh", prestart, mount_root=mount_root)
         marker_created = marker.exists()
         self.run_shell("seed.sh", self.seed_shell(desired, desired.parent), mount_root=mount_root)
-        migration = bootstrap.migrate(
+        migration = seed_authority(
             desired=desired,
             seed=fixture["seed"],
             marker=marker,

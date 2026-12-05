@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 import shutil
 import subprocess
 from typing import Any
-
-from tests.go_binaries import binary
 
 
 class SystemdReconcileError(RuntimeError):
@@ -26,7 +25,7 @@ def reconcile(
 ) -> dict[str, Any]:
     result = subprocess.run(
         [
-            str(binary("nas-v2")),
+            os.environ["NAS_V2_GO_BIN"],
             "systemd-reconcile",
             "--manifest",
             str(manifest_path),

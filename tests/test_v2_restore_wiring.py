@@ -1,15 +1,14 @@
 from __future__ import annotations
 
 import pathlib
+import os
 import shlex
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-SERVICES = ROOT / "services"
 ZFS_ROOT = "/tank"
 LOCAL_REPOSITORY = "/tank/backups/restic-system"
 REMOTE_REPOSITORY = "rclone:gdrive:nas-backup"
@@ -19,7 +18,8 @@ class V2RestoreWiringTests(unittest.TestCase):
     def test_restore_verification_is_resource_oriented(self):
         storage = (ROOT / "modules/nas/config/storage-monitoring.nix").read_text(encoding="utf-8")
 
-        self.assertIn("nas_v2_backup.py", storage)
+        self.assertIn("nas-v2 backup-verify", storage)
+        self.assertIn("--sqlite ${pkgs.sqlite}/bin/sqlite3", storage)
         self.assertNotIn("nas_v2_backup_verify.py", storage)
         self.assertIn("--inventory ${lib.escapeShellArg v2BackupInventory}", storage)
         self.assertIn('--restore-root "$restore_root"', storage)
@@ -67,7 +67,7 @@ class V2RestoreWiringTests(unittest.TestCase):
         self.assertNotIn("remoteEnabled", storage)
 
     def test_verifier_has_no_application_name_branches(self):
-        verifier = (ROOT / "services/nas_v2_backup.py").read_text(encoding="utf-8")
+        verifier = (ROOT / "go/cmd/nas-v2/backup_verify.go").read_text(encoding="utf-8")
         for application_name in ("authentik", "copyparty", "syncthing", "vaultwarden"):
             with self.subTest(application=application_name):
                 self.assertNotIn(application_name, verifier.lower())
@@ -135,10 +135,7 @@ class V2RestoreWiringTests(unittest.TestCase):
         tools = root / "tools"
         tools.mkdir(exist_ok=True)
         coreutils = self.link_tools(tools / "coreutils", ("cp", "df", "install", "mkdir", "rm", "tail", "tr"))
-        python_bin = tools / "python"
-        (python_bin / "bin").mkdir(parents=True, exist_ok=True)
-        (python_bin / "bin" / "python3").unlink(missing_ok=True)
-        (python_bin / "bin" / "python3").symlink_to(sys.executable)
+        sqlite = self.link_tools(tools / "sqlite", ("sqlite3",))
         postgresql = tools / "postgresql"
         (postgresql / "bin").mkdir(parents=True, exist_ok=True)
         pg_restore = postgresql / "bin" / "pg_restore"
@@ -185,7 +182,7 @@ class V2RestoreWiringTests(unittest.TestCase):
             restic=shlex.join([str(restic), "--repo", repository]),
             inventory=inventory,
             coreutils=coreutils,
-            python_bin=python_bin,
+            sqlite=sqlite,
             postgresql=postgresql,
             zfs_root=zfs_root,
         )
@@ -237,7 +234,7 @@ class V2RestoreWiringTests(unittest.TestCase):
         restic: str,
         inventory: pathlib.Path,
         coreutils: pathlib.Path,
-        python_bin: pathlib.Path,
+        sqlite: pathlib.Path,
         postgresql: pathlib.Path,
         zfs_root: str,
     ) -> str:
@@ -251,15 +248,15 @@ class V2RestoreWiringTests(unittest.TestCase):
             "lib.escapeShellArg cfg.backup.passwordFile": shlex.quote(str(password_file)),
             "resticCommand": restic,
             "lib.escapeShellArg v2BackupInventory": shlex.quote(str(inventory)),
-            "v2Source": str(SERVICES),
             "config.services.postgresql.package": shlex.quote(str(postgresql)),
             "pkgs.coreutils": str(coreutils),
-            "pkgs.python3": str(python_bin),
+            "pkgs.sqlite": str(sqlite),
             'lib.escapeShellArg "${cfg.zfsRoot}/nas-control"': shlex.quote(
                 str(pathlib.PurePosixPath(zfs_root) / "nas-control")
             ),
             "cfg.zfsRoot": zfs_root,
         }
+        body = body.replace("${nasInternal.nasV2}/bin/nas-v2", shlex.quote(os.environ["NAS_V2_GO_BIN"]))
         for key in sorted(replacements, key=len, reverse=True):
             body = body.replace("${" + key + "}", replacements[key])
         self.assertNotIn("${", body)

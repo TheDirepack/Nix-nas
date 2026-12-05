@@ -1,7 +1,7 @@
 from __future__ import annotations
 
+import base64
 import os
-import json
 import pathlib
 import socket
 import sys
@@ -9,18 +9,15 @@ import tempfile
 import unittest
 from unittest import mock
 
-from ruamel.yaml import YAML
-
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SERVICES = ROOT / "services"
 SCHEMA = ROOT / "schemas" / "managed-services-v3.schema.json"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_compose as compose  # noqa: E402
-import nas_v2_compose_import as compose_import  # noqa: E402
-import nas_v2_spec as v2  # noqa: E402
-import nas_v2_systemd_native as systemd  # noqa: E402
+from tests.v2_compose_native import compose_request  # noqa: E402
+from tests import v2_reference_spec as v2  # noqa: E402
+from tests.v2_reference import nas_v2_systemd_native as systemd  # noqa: E402
 
 
 class V2ComposeSystemdTests(unittest.TestCase):
@@ -95,7 +92,8 @@ for arg in "$@"; do
   fi
 done
 [ -n "$source_file" ] || exit 2
-cat "$source_file"
+if [ -n "${NAS_TEST_COMPOSE_PROVIDER_MARKER:-}" ]; then touch "$NAS_TEST_COMPOSE_PROVIDER_MARKER"; fi
+if [ "$source_file" = "-" ]; then cat; else cat "$source_file"; fi
 """,
             encoding="utf-8",
         )
@@ -135,15 +133,11 @@ if [ -n "${NAS_V2_PODLET_COUNT_FILE:-}" ]; then printf '1\n' >> "$NAS_V2_PODLET_
             env["NAS_V2_PODLET_COUNT_FILE"] = str(count_file)
         with (
             mock.patch.object(systemd, "APP_ROOT", root / "apps"),
-            mock.patch.object(compose, "APP_ROOT", root / "apps"),
-            mock.patch.object(compose_import, "APP_ROOT", root / "apps"),
             mock.patch.dict(os.environ, env, clear=False),
         ):
             return systemd.generate_projection(
                 effective,
                 output_dir=root / "projection",
-                python_bin="/run/current-system/sw/bin/python3",
-                source_dir=pathlib.Path("/nix/store/v2/services"),
                 systemctl_bin="/run/current-system/sw/bin/systemctl",
                 uv_bin="/nix/store/uv/bin/uv",
                 podman_bin=str(podman),
@@ -169,19 +163,20 @@ if [ -n "${NAS_V2_PODLET_COUNT_FILE:-}" ]; then printf '1\n' >> "$NAS_V2_PODLET_
             effective, _source = self.fixture(root)
             effective["derived"]["runtime"]["demo"]["ownerUnit"] = "compiled-compose-owner.service"
             podman, provider, podlet = self.fake_tools(root / "tools")
-            with (
-                mock.patch.object(compose, "APP_ROOT", root / "apps"),
-                mock.patch.object(compose_import, "APP_ROOT", root / "apps"),
-            ):
-                bundle, _manifest = compose_import.import_compose(
-                    effective,
-                    "demo",
-                    effective["services"]["demo"],
-                    podlet_bin=str(podlet),
-                    podman_bin=str(podman),
-                    compose_provider_bin=str(provider),
-                )
-        self.assertIn("PartOf=compiled-compose-owner.service", bundle["nas-v2-demo-web.container"].decode())
+            bundle = compose_request(
+                "compose-import",
+                effective,
+                "demo",
+                root / "apps",
+                "--podlet",
+                str(podlet),
+                "--podman",
+                str(podman),
+                "--provider",
+                str(provider),
+            )
+        rendered = base64.b64decode(bundle["files"]["nas-v2-demo-web.container"], validate=True)
+        self.assertIn(b"PartOf=compiled-compose-owner.service", rendered)
 
     def test_on_demand_import_uses_socket_activation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -296,20 +291,6 @@ if [ -n "${NAS_V2_PODLET_COUNT_FILE:-}" ]; then printf '1\n' >> "$NAS_V2_PODLET_
                 files, _manifest = self.generate(effective, root)
                 self.assertIn(root / "projection/quadlet/nas-v2-demo-web.container", files)
 
-    def test_canonical_network_validation_bounds_depth_and_converts_recursion(self) -> None:
-        depth = compose_import._MAX_CANONICAL_DEPTH + 10
-        nested: dict = {"leaf": "value"}
-        for _ in range(depth):
-            nested = {"nested": nested}
-        canonical = b"services:\n  one:\n    networks: [x]\n  two:\n    networks: [x]\n"
-        with self.assertRaisesRegex(compose_import.ComposeImportError, "deeper than"):
-            compose_import._validate_canonical_structure("demo", nested)
-        # ruamel can raise RecursionError while expanding alias chains; it must
-        # be reported as an import error instead of escaping the boundary.
-        with mock.patch.object(compose_import.YAML, "load", side_effect=RecursionError("alias chain")):
-            with self.assertRaisesRegex(compose_import.ComposeImportError, "invalid canonical YAML"):
-                compose_import._validate_canonical_networking("demo", canonical)
-
     def test_resolver_rejects_uri_brackets_in_numeric_ipv6_host(self) -> None:
         with self.assertRaises(socket.gaierror):
             socket.getaddrinfo("[::1]", "8080", type=socket.SOCK_STREAM, flags=socket.AI_NUMERICHOST)
@@ -337,47 +318,6 @@ if [ -n "${NAS_V2_PODLET_COUNT_FILE:-}" ]; then printf '1\n' >> "$NAS_V2_PODLET_
             manifest2["fingerprints"]["nas-v2-demo.target"],
         )
 
-    def test_compose_namespacing_rewrites_relationship_fields_only(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            generated = pathlib.Path(tmp) / "quadlet"
-            generated.mkdir()
-            (generated / "web.container").write_text(
-                """[Container]
-Image=example.invalid/web:1
-Network=default.network
-Volume=data.volume:/srv/data
-Environment=CONFIG_URL=https://example/default.network/config
-Environment=IMAGE_TAG=data.volume
-Exec=tool --path=/srv/web.container/cache
-Description=web.container is a literal value
-""",
-                encoding="utf-8",
-            )
-            (generated / "default.network").write_text(
-                """[Network]
-NetworkName=default.network
-""",
-                encoding="utf-8",
-            )
-            (generated / "data.volume").write_text(
-                """[Volume]
-VolumeName=data.volume
-""",
-                encoding="utf-8",
-            )
-
-            files, entry_units = compose_import._namespace_bundle("demo", generated, owner_unit="nas-v2-demo.target")
-
-        rendered = files["nas-v2-demo-web.container"].decode()
-        self.assertIn("Network=nas-v2-demo-default.network", rendered)
-        self.assertIn("Volume=nas-v2-demo-data.volume:/srv/data", rendered)
-        self.assertIn("CONFIG_URL=https://example/default.network/config", rendered)
-        self.assertIn("IMAGE_TAG=data.volume", rendered)
-        self.assertIn("--path=/srv/web.container/cache", rendered)
-        self.assertIn("Description=web.container is a literal value", rendered)
-        self.assertEqual(entry_units, ["nas-v2-demo-web.service"])
-        self.assertIn("NetworkName=default.network", files["nas-v2-demo-default.network"].decode())
-
     def test_nix_module_pins_podlet(self) -> None:
         module = (ROOT / "modules/nas/config/managed-services-compose-import.nix").read_text(encoding="utf-8")
         self.assertIn('"${pkgs.podlet}/bin/podlet"', module)
@@ -388,12 +328,11 @@ VolumeName=data.volume
                 root = pathlib.Path(tmp)
                 effective, source = self.fixture(root)
                 source.write_text(f'services:\n  web:\n    image: "example.invalid/web:{value}"\n', encoding="utf-8")
-                with mock.patch.object(
-                    compose_import, "_run", side_effect=AssertionError("interpolation reached provider")
-                ) as run:
+                marker = root / "provider-called"
+                with mock.patch.dict(os.environ, {"NAS_TEST_COMPOSE_PROVIDER_MARKER": str(marker)}):
                     with self.assertRaisesRegex(systemd.SystemdProjectionError, "uses interpolation"):
                         self.generate(effective, root)
-                run.assert_not_called()
+                self.assertFalse(marker.exists())
 
     def test_compose_include_is_rejected_before_provider_execution(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -403,12 +342,11 @@ VolumeName=data.volume
                 "include:\n  - included.yaml\nservices:\n  web:\n    image: example.invalid/web:1\n",
                 encoding="utf-8",
             )
-            with mock.patch.object(
-                compose_import, "_run", side_effect=AssertionError("unvalidated Compose file reached provider")
-            ) as provider:
+            marker = root / "provider-called"
+            with mock.patch.dict(os.environ, {"NAS_TEST_COMPOSE_PROVIDER_MARKER": str(marker)}):
                 with self.assertRaisesRegex(systemd.SystemdProjectionError, "include files"):
                     self.generate(effective, root)
-            provider.assert_not_called()
+            self.assertFalse(marker.exists())
 
     def test_external_compose_files_are_rejected_before_provider_execution(self) -> None:
         cases = (
@@ -420,163 +358,11 @@ VolumeName=data.volume
                 root = pathlib.Path(tmp)
                 effective, source = self.fixture(root)
                 source.write_text(source_text.replace("\\n", "\n"), encoding="utf-8")
-                with mock.patch.object(
-                    compose_import, "_run", side_effect=AssertionError("unvalidated Compose file reached provider")
-                ) as provider:
+                marker = root / "provider-called"
+                with mock.patch.dict(os.environ, {"NAS_TEST_COMPOSE_PROVIDER_MARKER": str(marker)}):
                     with self.assertRaisesRegex(systemd.SystemdProjectionError, reason):
                         self.generate(effective, root)
-                provider.assert_not_called()
-
-    def test_provider_uses_validated_source_snapshot_after_watched_file_changes(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            effective, source = self.fixture(root)
-            original = source.read_text(encoding="utf-8")
-            podman, provider, _podlet = self.fake_tools(root / "tools")
-            canonical = "services:\n  web:\n    image: example.invalid/web:1\n"
-            inspected: list[tuple[list[str], dict[str, str], str]] = []
-
-            def mutate_source(*_args, **_kwargs):
-                source.write_text("include:\n  - unvalidated.yaml\n", encoding="utf-8")
-
-            def provider_call(command, **kwargs):
-                inspected.append((list(command), kwargs["env"], kwargs["input_text"]))
-                return mock.Mock(returncode=0, stdout=canonical)
-
-            with (
-                mock.patch.object(compose, "APP_ROOT", root / "apps"),
-                mock.patch.object(compose, "_apply_sandbox_policy", side_effect=mutate_source),
-                mock.patch.object(compose_import, "_run", side_effect=provider_call) as runner,
-            ):
-                result_source, _override, result_canonical = compose_import._canonical_compose(
-                    effective,
-                    "demo",
-                    effective["services"]["demo"],
-                    podman_bin=str(podman),
-                    compose_provider_bin=str(provider),
-                )
-            runner.assert_called_once()
-            self.assertEqual(result_source, source)
-            self.assertEqual(result_canonical.decode("utf-8"), canonical)
-            command, env, input_text = inspected[0]
-            parser = YAML(typ="safe", pure=True)
-            parser.version = (1, 2)
-            self.assertEqual(parser.load(input_text), parser.load(original))
-            self.assertEqual(env["COMPOSE_PROJECT_DIR"], str(source.parent))
-            self.assertEqual(command[command.index("--file") + 1], "-")
-            self.assertIn("include:", source.read_text(encoding="utf-8"))
-
-    def test_provider_yaml_11_cannot_retype_yaml_12_service_names_or_values(self) -> None:
-        for name in ("on", "off", "yes", "no"):
-            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
-                root = pathlib.Path(tmp)
-                effective, source = self.fixture(root)
-                effective["services"]["demo"]["resources"]["pidsMax"] = 100
-                original = f"services:\n  {name}:\n    image: on\n    labels: {{yes: no}}\n"
-                source.write_text(original, encoding="utf-8")
-                podman, provider, _podlet = self.fake_tools(root / "tools")
-
-                def provider_call(command, **kwargs):
-                    parser = YAML(typ="safe", pure=True)
-                    parser.version = (1, 1)
-                    # PyYAML retains YAML 1.1 resolution even with a 1.2 directive.
-                    model = parser.load(kwargs["input_text"].replace("%YAML 1.2\n", ""))
-                    self.assertEqual(list(model["services"]), [name])
-                    self.assertEqual(model["services"][name], {"image": "on", "labels": {"yes": "no"}})
-                    override = json.loads(pathlib.Path(command[-2]).read_text(encoding="utf-8"))
-                    self.assertEqual(list(override["services"]), [name])
-                    self.assertEqual(override["services"][name]["pids_limit"], 100)
-                    return mock.Mock(returncode=0, stdout=kwargs["input_text"])
-
-                with (
-                    mock.patch.object(compose, "APP_ROOT", root / "apps"),
-                    mock.patch.object(compose_import, "_run", side_effect=provider_call) as runner,
-                ):
-                    compose_import._canonical_compose(
-                        effective,
-                        "demo",
-                        effective["services"]["demo"],
-                        podman_bin=str(podman),
-                        compose_provider_bin=str(provider),
-                    )
-                runner.assert_called_once()
-                self.assertEqual(source.read_text(encoding="utf-8"), original)
-
-    def test_decoded_yaml_interpolation_is_rejected_but_comments_are_allowed(self) -> None:
-        for source in (
-            'services:\n  web:\n    image: "image:\\u0024TAG"\n',
-            'services:\n  web:\n    labels:\n      "$BAD": literal\n',
-        ):
-            with self.subTest(source=source):
-                with self.assertRaisesRegex(compose_import.ComposeImportError, "uses interpolation"):
-                    compose_import._validate_compose_source("demo", source.encode("utf-8"))
-        compose_import._validate_compose_source(
-            "demo",
-            b"# $COMMENT\nservices:\n  web:\n    image: example.invalid/web:1\n",
-        )
-
-    def test_compose_command_normalization_cannot_introduce_interpolation(self) -> None:
-        for field in ("command", "entrypoint"):
-            source = "services:\n  web:\n    image: example.invalid/web:1\n" + f"    {field}: \"echo $'TAG'\"\n"
-            with self.subTest(field=field):
-                with self.assertRaisesRegex(compose_import.ComposeImportError, "uses interpolation"):
-                    compose_import._validate_compose_source("demo", source.encode("utf-8"))
-
-    def test_yaml_aliases_are_bounded_and_recursive_aliases_fail_closed(self) -> None:
-        recursive = "services:\n  web:\n    image: example.invalid/web:1\n    x-recursive: &cycle [*cycle]\n"
-        with self.assertRaisesRegex(compose_import.ComposeImportError, "recursive YAML alias"):
-            compose_import._validate_compose_source("demo", recursive.encode("utf-8"))
-
-        lines = ["services:", "  web:", "    image: example.invalid/web:1", "    x-a0: &a0 [safe]"]
-        for number in range(1, 26):
-            lines.append(f"    x-a{number}: &a{number} [*a{number - 1}, *a{number - 1}]")
-        snapshot = compose_import._validate_compose_source("demo", ("\n".join(lines) + "\n").encode("utf-8"))
-        self.assertLess(len(snapshot), 10000, "shared YAML aliases must not expand into an exponential snapshot")
-
-    def alias_chain(self, length: int) -> str:
-        """Alias chain whose YAML document is flat but whose expansion nests."""
-        lines = ["services:", "  web:", "    image: example.invalid/web:1", "    x-a0: &a0 {leaf: value}"]
-        for number in range(1, length + 1):
-            lines.append(f"    x-a{number}: &a{number} {{nested: *a{number - 1}}}")
-        return "\n".join(lines) + "\n"
-
-    def test_compose_alias_chain_depth_shares_the_canonical_model_budget(self) -> None:
-        # "services" and "web" put the first chain mapping three container
-        # levels below the document root, so an N-link chain expands to N + 3.
-        budget = compose_import._MAX_CANONICAL_DEPTH
-        snapshot = compose_import._validate_compose_source("demo", self.alias_chain(budget - 3).encode("utf-8"))
-        self.assertIn(b"&id", snapshot)
-        self.assertLess(len(snapshot), 20_000, "shared YAML aliases must not expand in the validated snapshot")
-        with self.assertRaisesRegex(compose_import.ComposeImportError, "deeper than"):
-            compose_import._validate_compose_source("demo", self.alias_chain(budget - 2).encode("utf-8"))
-
-    def test_deep_alias_chain_fails_reconciliation_without_reaching_the_provider(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            effective, source = self.fixture(root)
-            source.write_text(self.alias_chain(compose_import._MAX_CANONICAL_DEPTH * 8), encoding="utf-8")
-            with mock.patch.object(
-                compose_import, "_run", side_effect=AssertionError("unvalidated alias chain reached provider")
-            ) as provider:
-                with self.assertRaisesRegex(systemd.SystemdProjectionError, "deeper than"):
-                    self.generate(effective, root)
-            provider.assert_not_called()
-
-    def test_deeply_nested_source_is_a_structured_import_error(self) -> None:
-        nested = "[" * 2000 + "]" * 2000
-        source = f"services:\n  web:\n    image: example.invalid/web:1\n    x-deep: {nested}\n"
-        with self.assertRaisesRegex(compose_import.ComposeImportError, "nests too deeply"):
-            compose_import._validate_compose_source("demo", source.encode("utf-8"))
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            effective, path = self.fixture(root)
-            path.write_text(source, encoding="utf-8")
-            with mock.patch.object(
-                compose_import, "_run", side_effect=AssertionError("unvalidated nested source reached provider")
-            ) as provider:
-                with self.assertRaisesRegex(systemd.SystemdProjectionError, "nests too deeply"):
-                    self.generate(effective, root)
-            provider.assert_not_called()
+                self.assertFalse(marker.exists())
 
     def test_escaped_dollars_and_non_variable_dollars_reach_the_provider(self) -> None:
         for value in ("$${TAG}", "$$TAG", "$$$$TAG", "$5", "dollar$"):

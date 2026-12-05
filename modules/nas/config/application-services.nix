@@ -30,7 +30,6 @@ let
     siteOrigin
     nasCockpitApi
     nasKeepass
-    nasPythonApplication
     nasSecrets
     postgresqlDataDir
     secretRoot
@@ -227,7 +226,7 @@ in
 
     systemd.services.nas-cockpit-sso = {
       description = "Cockpit web service behind the Caddy Authentik gate";
-      path = [ nasCockpitApi nasPythonApplication nasSecrets ];
+      path = [ nasCockpitApi nasSecrets ];
       wantedBy = [ "multi-user.target" ];
       after = [ "nas-first-start.service" "nas-cockpit-sso.socket" ];
       requires = [ "nas-first-start.service" "nas-cockpit-sso.socket" ];

@@ -18,14 +18,13 @@ let
   firewalldProjectionPath = "/run/nas-control/firewalld";
   firewalldManifestPath = "${firewalldProjectionPath}/manifest.json";
   quadletRuntimePath = "/run/containers/systemd";
-  v2Source = nasInternal.v2Source;
-  v2Python = nasInternal.v2PythonXml;
   networkingEnabled = cfg.networking.enable;
   firewalldEnabled = cfg.networking.enable && cfg.networking.firewall.enable;
   firewalldPackage = config.services.firewalld.package;
   caddyPackage = config.services.caddy.package;
   historyArgs = [
-    "${v2Source}/nas_v2_history.py"
+    "${nasInternal.nasV2}/bin/nas-v2"
+    "history"
     "--authority"
     desiredPath
     "--repository"
@@ -34,7 +33,8 @@ let
     "${pkgs.git}/bin/git"
   ];
   nmstateArgs = [
-    "${v2Source}/nas_v2_nmstate.py"
+    "${nasInternal.nasV2}/bin/nas-v2"
+    "nmstate-reconcile"
     "--effective"
     effectivePath
     "--nmstatectl"
@@ -44,14 +44,16 @@ let
     cfg.networking.applicationVlanParent
   ];
   statelessFirewalldArgs = [
-    "${v2Source}/nas_v2_firewalld_reconcile.py"
+    "${nasInternal.nasV2}/bin/nas-v2"
+    "firewalld-reconcile"
     "--manifest"
     firewalldManifestPath
     "--firewall-cmd"
     "${firewalldPackage}/bin/firewall-cmd"
   ];
   systemdReconcileArgs = [
-    "${v2Source}/nas_v2_systemd_reconcile.py"
+    "${nasInternal.nasV2}/bin/nas-v2"
+    "systemd-reconcile"
     "--manifest"
     systemdManifestPath
     "--projection-root"
@@ -67,7 +69,6 @@ let
   ];
   rollbackToApplied = pkgs.writeShellScript "nas-v2-rollback-to-applied" ''
     set -euo pipefail
-    export PYTHONPATH=${lib.escapeShellArg (toString v2Source)}
 
     # If the timer fired because reconciliation wedged, stop the owning unit
     # first so it cannot keep mutating runtime projections during rollback.
@@ -92,7 +93,7 @@ let
       restore_args+=(--failed-commit "$failed_head")
     fi
 
-    if ${v2Python}/bin/python "''${restore_args[@]}"; then
+    if "''${restore_args[@]}"; then
       # restore-applied refuses to overwrite a newer desired edit. In either
       # case, restart once: restored state needs reprojection, while a newer
       # edit needs its own finite transaction.
@@ -129,7 +130,7 @@ let
           recovery_timeout="$observed_timeout"
         fi
       fi
-      if ${v2Python}/bin/python ${v2Source}/nas_guarded_apply.py \
+      if ${nasInternal.nasV2}/bin/nas-v2 guard \
         --state-dir ${lib.escapeShellArg guardStateDir} \
         --systemctl ${lib.escapeShellArg "${pkgs.systemd}/bin/systemctl"} \
         --unit "$guard_unit" \
@@ -203,10 +204,10 @@ in
       # Establish a real pre-mutation applied revision before the guard can
       # observe a first-boot failure. The Python entrypoint repeats this check
       # under the authority lock before committing the desired revision.
-      ${v2Python}/bin/python ${lib.escapeShellArgs historyArgs} bootstrap
+      ${lib.escapeShellArgs historyArgs} bootstrap
       ${guardUnitShell}
       ${pkgs.coreutils}/bin/mkdir -p ${lib.escapeShellArg guardStateDir}
-      ${v2Python}/bin/python ${v2Source}/nas_v2_apply_budget.py \
+      ${nasInternal.nasV2}/bin/nas-v2 apply-budget \
         --desired ${lib.escapeShellArg desiredPath} \
         --state ${lib.escapeShellArg systemdStatePath} \
         --output ${lib.escapeShellArg budgetFile}
@@ -215,7 +216,7 @@ in
         ${pkgs.util-linux}/bin/flock -x 9
         ${pkgs.coreutils}/bin/printf '%s' "$guard_unit" > ${lib.escapeShellArg guardCurrentFile}
       ) 9>${lib.escapeShellArg "${guardCurrentFile}.lock"}
-      ${v2Python}/bin/python ${v2Source}/nas_guarded_apply.py \
+      ${nasInternal.nasV2}/bin/nas-v2 guard \
         --unit "$guard_unit" \
         --systemctl ${lib.escapeShellArg "${pkgs.systemd}/bin/systemctl"} \
         --state-dir ${lib.escapeShellArg guardStateDir} \
@@ -254,12 +255,12 @@ in
       desired_head="$(${pkgs.jq}/bin/jq -er '.desiredRevision | select(type == "string" and length > 0)' ${lib.escapeShellArg planPath})"
 
       ${lib.optionalString networkingEnabled ''
-      ${v2Python}/bin/python ${lib.escapeShellArgs nmstateArgs}
+      ${lib.escapeShellArgs nmstateArgs}
       ''}
       ${lib.optionalString firewalldEnabled ''
-      ${v2Python}/bin/python ${lib.escapeShellArgs statelessFirewalldArgs}
+      ${lib.escapeShellArgs statelessFirewalldArgs}
       ''}
-      ${v2Python}/bin/python ${lib.escapeShellArgs systemdReconcileArgs}
+      ${lib.escapeShellArgs systemdReconcileArgs}
 
       # When Caddy is already running, load the complete current active config
       # directly through Caddy's native Admin API client. If Caddy has not
@@ -272,23 +273,23 @@ in
           --force
       fi
 
-      ${v2Python}/bin/python ${lib.escapeShellArgs historyArgs} mark-applied --commit "$desired_head"
+      ${lib.escapeShellArgs historyArgs} mark-applied --commit "$desired_head"
 
       # Clear the level-triggered marker only while the authority lock proves
       # the worktree still equals this exact compiled commit. A mid-apply edit
       # leaves the marker present and queues exactly one follow-up run.
-      ${v2Python}/bin/python ${lib.escapeShellArgs historyArgs} ack-pending \
+      ${lib.escapeShellArgs historyArgs} ack-pending \
         --commit "$desired_head" \
         --pending ${lib.escapeShellArg reconcilePendingPath}
 
       ${guardUnitShell}
-      ${v2Python}/bin/python ${v2Source}/nas_guarded_apply.py \
+      ${nasInternal.nasV2}/bin/nas-v2 guard \
         --unit "$guard_unit" \
         --systemctl ${lib.escapeShellArg "${pkgs.systemd}/bin/systemctl"} \
         --state-dir ${lib.escapeShellArg guardStateDir} \
         cancel
       ${clearGuardCurrent} "$guard_unit"
-      ${v2Python}/bin/python ${lib.escapeShellArgs historyArgs} clear-previous-applied
+      ${lib.escapeShellArgs historyArgs} clear-previous-applied
     '';
   };
 }

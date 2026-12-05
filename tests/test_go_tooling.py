@@ -26,7 +26,7 @@ def load_vendor_hash():
 
 class GoToolingTests(unittest.TestCase):
     def test_installed_command_help_and_unknown_option_contract(self) -> None:
-        for command in ("nas-keepass-setup", "nas-setup", "nas-unlock-api"):
+        for command in ("nas-keepass-setup", "nas-unlock-api"):
             executable = binary(command)
             for argument, status in (("--help", 0), ("--fuzz-unknown-option", 2)):
                 with self.subTest(command=command, argument=argument):
@@ -66,17 +66,13 @@ class GoToolingTests(unittest.TestCase):
         self.assertNotIn("nas-cockpit-api-worker", accounts)
         self.assertIn('exec ${nasCockpitApiScript} "$@"', accounts)
 
-    def test_apply_worker_has_a_dedicated_command_search_path(self) -> None:
+    def test_nix_reconcile_runs_the_native_apply_command(self) -> None:
         modules = ROOT / "modules/nas"
         tools = (modules / "internal/secret-tools.nix").read_text(encoding="utf-8")
-        worker_package = tools.split('nasV2ApplyWorker = pkgs.runCommand "nas-v2-apply-worker-bin"', 1)[1].split(
-            "'';", 1
-        )[0]
-        self.assertEqual(re.findall(r'"\$out/bin/([^"]+)"', worker_package), ["nas-v2-apply-worker"])
-        wrappers = (modules / "internal/account-tools.nix").read_text(encoding="utf-8")
-        self.assertIn("(lib.makeBinPath [ nasV2ApplyWorker ])", wrappers)
+        self.assertIn('subPackages = [ "cmd/nas-v2" ];', tools)
         reconcile = (modules / "config/managed-services.nix").read_text(encoding="utf-8")
-        self.assertIn("path = [ nasInternal.nasV2ApplyWorker pkgs.nvidia-container-toolkit ];", reconcile)
+        self.assertIn("exec ${nasInternal.nasV2}/bin/nas-v2 apply", reconcile)
+        self.assertNotIn("nasV2ApplyWorker", reconcile)
 
     def test_go_module_targets_the_pinned_nix_toolchain(self) -> None:
         mod = (ROOT / "go/go.mod").read_text(encoding="utf-8")
@@ -104,7 +100,7 @@ class GoToolingTests(unittest.TestCase):
         for include in module["includes"]:
             self.assertTrue((go / include).is_dir(), include)
         jobs = [path.parent for path in go.rglob("gobra.json") if "verification" not in path.parts]
-        self.assertIn(go / "internal/hardening", jobs)
+        self.assertIn(go / "internal/v2request", jobs)
         for job in jobs:
             with self.subTest(package=job.relative_to(go).as_posix()):
                 self.assertTrue(any(job.glob("*.go")), "gobra.json must sit in a Go package directory")

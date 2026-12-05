@@ -11,9 +11,10 @@ let
     lib
     nasKeepass
     nasKeepassSetup
+    nasManagedServicesControl
     nasSecrets
     nasUpdate
-    nasV2ApplyWorker
+    nasV2
     nasPreflight
     nasZfsCreateEncryptedDataset
     nasZfsMountCheck
@@ -49,41 +50,25 @@ let
       else source;
   };
 
-  nasPythonApplication = pkgs.python3Packages.buildPythonApplication {
-    pname = "nixos-nas-control";
-    version = lib.removeSuffix "\n" (builtins.readFile ../../../VERSION);
-    pyproject = true;
-    src = lib.cleanSource ../../..;
-    build-system = [ pkgs.python3Packages.setuptools ];
-    dependencies = with pkgs.python3Packages; [
-      defusedxml
-      jsonschema
-      ruamel-yaml
+  # Wrapped by the shell applications below, so the unconfigured binaries stay
+  # out of bin/ and cannot shadow the wrappers on PATH.
+  nasServiceCommands = buildNasGoModule {
+    pname = "nas-service-commands";
+    subPackages = [
+      "cmd/nas-doctor"
+      "cmd/nas-identity-sync"
+      "cmd/nas-setup"
+      "cmd/nas-state"
     ];
-    pythonImportsCheck = [
-      "nas_backup_status"
-      "nas_cockpit_api"
-      "nas_doctor"
-      "nas_identity_sync"
-      "nas_logging"
-      "nas_setup"
-      "nas_setup_first_start"
-      "nas_state"
-      "nas_v2_backup"
-      "nas_v2_control"
-      "nas_v2_editor"
-      "nas_v2_session"
-    ];
-    makeWrapperArgs = [
-      "--prefix" "PATH" ":" (lib.makeBinPath [ nasV2ApplyWorker ])
-    ];
-    doCheck = false;
+    postInstall = ''
+      mkdir -p "$out/libexec"
+      mv "$out"/bin/* "$out/libexec/"
+    '';
   };
-  nasIdentitySyncScript = "${nasPythonApplication}/bin/nas-identity-sync";
-  nasIdentityPython = pkgs.python3;
+  nasIdentitySyncScript = "${nasServiceCommands}/libexec/nas-identity-sync";
   nasIdentitySync = pkgs.writeShellApplication {
     name = "nas-identity-sync";
-    runtimeInputs = [ pkgs.coreutils pkgs.python3 pkgs.systemd ];
+    runtimeInputs = [ pkgs.coreutils pkgs.systemd ];
     text = ''
       export NAS_AUTHENTIK_URL=http://127.0.0.1:${toString authentikPort}${lib.removeSuffix "/" cfg.identity.authentikPath}
       export NAS_AUTHENTIK_TOKEN_FILE=${lib.escapeShellArg authentikApiTokenFile}
@@ -103,7 +88,7 @@ let
     exec ${nasKeepass}/bin/nas-setup-storage ${lib.escapeShellArg cfg.zfsPool} ${lib.escapeShellArg cfg.zfsDataset} ${lib.escapeShellArg cfg.zfsRoot}
   '';
 
-  nasSetupScript = "${nasPythonApplication}/bin/nas-setup";
+  nasSetupScript = "${nasServiceCommands}/libexec/nas-setup";
   nasSetup = pkgs.writeShellApplication {
     name = "nas-setup";
     runtimeInputs = [
@@ -114,7 +99,7 @@ let
       pkgs.systemd
       pkgs.util-linux
       pkgs.zfs
-      nasPythonApplication
+      nasManagedServicesControl
       nasIdentitySync
       nasPreflight
       nasSecrets
@@ -205,20 +190,11 @@ let
 
   stateRegistryFile = pkgs.writeText "nas-state-authorities.json" (builtins.toJSON stateRegistry);
 
-  nasStateIO = buildNasGoModule {
-    pname = "nas-state-io";
-    subPackages = [ "internal/stateio/legacycmd" ];
-    postInstall = ''
-      mkdir -p "$out/libexec"
-      mv "$out/bin/legacycmd" "$out/libexec/nas-state-io"
-    '';
-  };
-  nasStateScript = "${nasPythonApplication}/bin/nas-state";
+  nasStateScript = "${nasServiceCommands}/libexec/nas-state";
   nasState = pkgs.writeShellApplication {
     name = "nas-state";
     runtimeInputs = [
       pkgs.coreutils
-      pkgs.python3
       pkgs.systemd
       pkgs.util-linux
     ] ++ lib.optional cfg.networking.enable pkgs.networkmanager;
@@ -227,20 +203,19 @@ let
       export NAS_STATE_RUNTIME_ROOT=/run/nas-state
       export NAS_STATE_QUIESCE_UNITS_JSON=${lib.escapeShellArg (builtins.toJSON stateQuiesceUnits)}
       export NAS_STATE_RESTORE_UNITS_JSON=${lib.escapeShellArg (builtins.toJSON stateRestoreUnits)}
-      export NAS_STATE_SCHEMA=${../../../schemas/state-bundle.schema.json}
       export NAS_STATE_SIGNING_KEY=/run/nas-secrets/state/bundle-signing-key
-      export NAS_STATE_IO=${nasStateIO}/libexec/nas-state-io
       export NAS_VERSION=${lib.escapeShellArg (lib.removeSuffix "\n" (builtins.readFile ../../../VERSION))}
       export NAS_SOURCE_REVISION=${lib.escapeShellArg (toString ../../..)}
       exec ${nasStateScript} "$@"
     '';
   };
 
-  nasDoctorScript = "${nasPythonApplication}/bin/nas-doctor";
+  nasDoctorScript = "${nasServiceCommands}/libexec/nas-doctor";
   nasDoctor = pkgs.writeShellApplication {
     name = "nas-doctor";
-    runtimeInputs = [ pkgs.coreutils pkgs.python3 pkgs.systemd ];
+    runtimeInputs = [ pkgs.coreutils pkgs.systemd ];
     text = ''
+      export NAS_V2_GO_BIN=${nasV2}/bin/nas-v2
       export NAS_V2_SPEC=/var/lib/nas-control/services.yaml
       export NAS_V2_SCHEMA=/etc/nas-control/managed-services-v3.schema.json
       export NAS_V2_PLATFORM=/etc/nas-control/platform-capabilities.json
@@ -266,12 +241,21 @@ let
       "$out/share/authentik/blueprints/nas-setup.yaml"
   '';
 
+  nasControl = buildNasGoModule {
+    pname = "nas-control";
+    subPackages = [
+      "cmd/nas-backup-status"
+      "cmd/nas-operation-run"
+    ];
+    meta.mainProgram = "nas-operation-run";
+  };
+
   nasBackupStatus = pkgs.writeShellApplication {
     name = "nas-backup-status";
     runtimeInputs = [ pkgs.coreutils ];
     text = ''
       export NAS_BACKUP_POLICY=/etc/nas-control/backup-policy.json
-      exec ${nasPythonApplication}/bin/nas-backup-status "$@"
+      exec ${nasControl}/bin/nas-backup-status "$@"
     '';
   };
 
@@ -285,7 +269,7 @@ let
     name = "nas-cockpit-api";
     runtimeInputs = [
       pkgs.coreutils pkgs.git pkgs.hostname pkgs.python3 pkgs.sanoid pkgs.systemd pkgs.zfs
-      nasPythonApplication nasIdentitySync nasSetup nasUpdate
+      nasManagedServicesControl nasIdentitySync nasSetup nasUpdate
     ];
     text = ''
       export NAS_KEEPASS_SETUP_BIN=${nasKeepassSetup}/bin/nas-keepass-setup
@@ -307,8 +291,8 @@ in
 {
   inherit
     authentikPackage
-    nasPythonApplication nasIdentitySyncScript nasIdentityPython nasIdentitySync
+    nasIdentitySyncScript nasIdentitySync
     nasSetupScript nasSetup nasStateScript nasState nasDoctorScript nasDoctor nasAuthentikBlueprints
-    nasCockpitApiScript nasCockpitApi nasBackupStatus
+    nasCockpitApiScript nasCockpitApi nasBackupStatus nasControl
   ;
 }
