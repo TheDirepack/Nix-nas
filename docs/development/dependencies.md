@@ -5,7 +5,7 @@
 Every retained patch needs its repaired boundary, focused regression and removal
 condition documented here. Review these conditions on every pinned input update:
 
-- Authentik CSP, accessibility, known-device-cookie and blueprint-failure patches:
+- Authentik CSP, accessibility, known-device-cookie and blueprint patches:
   remove each only when the pinned upstream supplies its behavior and the existing
   native plus installed browser/blueprint regressions pass without the patch.
   The accessibility patch also requires the installed portal to fit its narrow
@@ -257,6 +257,14 @@ successful apply. Keep this patch until upstream propagates apply failures, so
 the V2 reconciler cannot commit its object manifest after a rolled-back import.
 The behavioral fixture in `test_authentik_blueprint_patch.py` covers the command
 from upstream Authentik 2025.12.6; dependency updates must preserve this contract.
+
+`authentik-blueprint-transaction-lock.patch` acquires a PostgreSQL transaction-scoped
+advisory lock per tenant before the importer writes models. Validation also writes
+models before rollback; both validation and application therefore use the same lock.
+This addresses concurrent blueprint imports deadlocking on shared default flow stages
+in native encrypted qualification. It does not change blueprint content, suppress
+errors or lock ordinary identity requests. The lock is released on transaction
+completion; actual contention and startup performance must be checked in VM CI.
 
 Authentik's [documented CSP](https://docs.goauthentik.io/security/security-hardening/#content-security-policy-csp)
 uses inline scripts and styles. `authentik-csp.patch` replaces that requirement
