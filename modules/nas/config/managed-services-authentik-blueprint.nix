@@ -44,7 +44,7 @@ let
         HOME=${lib.escapeShellArg nasInternal.authentikDataDir} \
         AUTHENTIK_BLUEPRINTS_DIR=${lib.escapeShellArg blueprintDir} \
         NAS_AUTHENTIK_BLUEPRINT_PATH=${lib.escapeShellArg blueprintPath} \
-        ${authentikPackage}/bin/ak shell --command ${lib.escapeShellArg (builtins.readFile ../../../scripts/authentik-apply-blueprint.py)}
+        ${authentikPackage}/bin/ak shell --command ${lib.escapeShellArg ((builtins.readFile ../../../scripts/authentik-apply-blueprint.py) + "\nmain()\n")}
     # Retire only the previous generated file after successful native apply.
     ${pkgs.coreutils}/bin/rm -f -- ${lib.escapeShellArg "${blueprintDir}/${blueprintName}"}
 

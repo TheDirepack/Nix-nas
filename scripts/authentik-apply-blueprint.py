@@ -36,6 +36,3 @@ def main():
         print(f"nas-authentik-blueprint: {type(exc).__name__}", file=sys.stderr)
         raise SystemExit(1) from exc
 
-
-if __name__ == "__main__":
-    main()

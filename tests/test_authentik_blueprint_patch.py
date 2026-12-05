@@ -49,6 +49,7 @@ class AuthentikBlueprintAdapterTests(unittest.TestCase):
         self.assertIn('managedBlueprintDir = "${blueprintDir}/.nas-managed"', module)
         self.assertLess(module.index("/bin/ak shell --command"), module.index("nas_v2_authentik_blueprint.py commit"))
         self.assertIn("NAS_AUTHENTIK_BLUEPRINT_PATH=", module)
+        self.assertIn(' + "\\nmain()\\n"', module)
 
 
 if __name__ == "__main__":

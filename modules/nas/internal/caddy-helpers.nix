@@ -28,7 +28,7 @@ let
   # routes use this compatibility fallback; existing upstream CSP wins.
   authentikCsp = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; frame-ancestors 'self'; base-uri 'self'; form-action 'self' ${args.lib.concatStringsSep " " cfg.identity.samlFormActionOrigins}";
   authentikCookieHeaders = ''
-    header_down Set-Cookie "(?i)^(authentik_session=[^;]*;.*SameSite=)None(;.*|$)" "''${1}Lax''${2}"
+    header_down Set-Cookie "(?i)^(authentik_session=[^;]*(;[^;]*)*;[ ]*SameSite=)None(;.*|$)" "''${1}Lax''${3}"
     header_down Set-Cookie "^authentik_device=(.*)$" "authentik_device=$1; Secure; HttpOnly"
   '';
   caddyOnDemandTransport = ''
