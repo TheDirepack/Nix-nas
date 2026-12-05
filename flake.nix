@@ -101,7 +101,10 @@
           pkgs = mkPkgs "x86_64-linux";
           # Reuse the exact patched package installed by the appliance, not the
           # upstream Authentik package with a different closure.
-          authentikBundle = import ./modules/nas/internal/authentik-package.nix { inherit pkgs; lib = pkgs.lib; };
+          authentikBundle = import ./modules/nas/internal/authentik-package.nix {
+            inherit (qemuSystem) pkgs;
+            lib = qemuSystem.pkgs.lib;
+          };
           vaultwardenBundle = pkgs.vaultwarden.override { dbBackend = "sqlite"; };
           cockpitZfsBuildPackages = pkgs.buildPackages // {
             yarn-berry = pkgs.buildPackages.yarn-berry.override {
@@ -162,10 +165,12 @@
             name = "nas-vm-bundle-core";
             paths = bundlePaths.core;
           };
-          identity = pkgs.buildEnv {
-            name = "nas-vm-bundle-identity";
-            paths = bundlePaths.identity;
-          };
+          identity =
+            assert qemuSystem.config.systemd.services.authentik.serviceConfig.ExecStart == "${authentikBundle}/bin/ak server";
+            pkgs.buildEnv {
+              name = "nas-vm-bundle-identity";
+              paths = bundlePaths.identity;
+            };
           observability = pkgs.buildEnv {
             name = "nas-vm-bundle-observability";
             paths = bundlePaths.observability;

@@ -45,6 +45,11 @@ class Alpha20CockpitContracts(unittest.TestCase):
         self.assertIn("authentikPackage = import ./authentik-package.nix", account_tools)
         self.assertIn("authentikBundle = import ./modules/nas/internal/authentik-package.nix", flake)
         self.assertIn("identity = [ authentikBundle postgresql vaultwardenBundle syncthing ];", flake)
+        self.assertIn("inherit (qemuSystem) pkgs;", flake)
+        self.assertIn(
+            'assert qemuSystem.config.systemd.services.authentik.serviceConfig.ExecStart == "${authentikBundle}/bin/ak server"',
+            flake,
+        )
         self.assertNotIn("identity = [ authentik postgresql", flake)
         self.assertIn("pkgs.applyPatches", packages)
         self.assertIn("authentik-accessibility.patch", packages)
