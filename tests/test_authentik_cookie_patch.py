@@ -62,7 +62,10 @@ class AuthentikCookiePatchTests(unittest.TestCase):
 
     def test_canonical_authentik_package_applies_cookie_patch(self):
         source = (ROOT / "modules/nas/internal/account-tools.nix").read_text()
-        self.assertIn("../../../authentik/patches/authentik-known-device-cookie.patch", source)
+        self.assertIn("authentikPackage = pkgs.authentik;", source)
+        proxy = (ROOT / "modules/nas/internal/caddy-helpers.nix").read_text()
+        self.assertIn("authentik_device=$1; Secure; HttpOnly", proxy)
+        self.assertIn("authentik_session=", proxy)
 
     def test_disabled_device_remembrance_does_not_create_a_cookie(self):
         stage = self.patched_stage()

@@ -4,6 +4,8 @@ let
   inherit (nasInternal)
     authentikOutpostPort
     authentikPort
+    authentikCsp
+    authentikCookieHeaders
     caddyForwardAuth
     cfg
     firstRunWizardStatic
@@ -70,12 +72,24 @@ ${caddySiteHeaders}
   }
   @authentikUi path ${cfg.identity.authentikPath}*
   handle @authentikUi {
-    reverse_proxy 127.0.0.1:${toString authentikPort}
+    header ?Content-Security-Policy ${builtins.toJSON authentikCsp}
+    reverse_proxy 127.0.0.1:${toString authentikPort} {
+      ${authentikCookieHeaders}
+      header_up Host {http.request.host}
+      header_up X-Forwarded-Proto https
+      header_up X-Forwarded-For {remote_host}
+    }
   }
   @authentikFlows path /flows/*
   handle @authentikFlows {
     uri replace /flows ${cfg.identity.authentikPath}flows
-    reverse_proxy 127.0.0.1:${toString authentikPort}
+    header ?Content-Security-Policy ${builtins.toJSON authentikCsp}
+    reverse_proxy 127.0.0.1:${toString authentikPort} {
+      ${authentikCookieHeaders}
+      header_up Host {http.request.host}
+      header_up X-Forwarded-Proto https
+      header_up X-Forwarded-For {remote_host}
+    }
   }
   @authentikOutpost path /outpost.goauthentik.io/*
   handle @authentikOutpost {
@@ -178,12 +192,24 @@ ${caddySiteHeaders}
   }
   @authentikUi path ${cfg.identity.authentikPath}*
   handle @authentikUi {
-    reverse_proxy 127.0.0.1:${toString authentikPort}
+    header ?Content-Security-Policy ${builtins.toJSON authentikCsp}
+    reverse_proxy 127.0.0.1:${toString authentikPort} {
+      ${authentikCookieHeaders}
+      header_up Host {http.request.host}
+      header_up X-Forwarded-Proto https
+      header_up X-Forwarded-For {remote_host}
+    }
   }
   @authentikFlows path /flows/*
   handle @authentikFlows {
     uri replace /flows ${cfg.identity.authentikPath}flows
-    reverse_proxy 127.0.0.1:${toString authentikPort}
+    header ?Content-Security-Policy ${builtins.toJSON authentikCsp}
+    reverse_proxy 127.0.0.1:${toString authentikPort} {
+      ${authentikCookieHeaders}
+      header_up Host {http.request.host}
+      header_up X-Forwarded-Proto https
+      header_up X-Forwarded-For {remote_host}
+    }
   }
   @authentikOutpost path /outpost.goauthentik.io/*
   handle @authentikOutpost {

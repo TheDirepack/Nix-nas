@@ -9,7 +9,9 @@ let
   blueprintDir = "${nasInternal.authentikDataDir}/blueprints";
   nativeBlueprintDir = "${nasInternal.nasAuthentikBlueprints}/share/authentik/blueprints";
   blueprintName = "nas-managed-services-v2.yaml";
-  blueprintPath = "${blueprintDir}/${blueprintName}";
+  # Keep NAS-synchronous imports outside native file discovery.
+  managedBlueprintDir = "${blueprintDir}/.nas-managed";
+  blueprintPath = "${managedBlueprintDir}/${blueprintName}";
   objectManifest = "/var/lib/nas-control/authentik-v2-objects.json";
   nextManifest = "/run/nas-control/authentik-v2-objects.next.json";
   authentikEnvironment = nasInternal.authentikRuntimeEnvironmentFile;
@@ -24,6 +26,7 @@ let
   reconcileScript = pkgs.writeShellScript "nas-v2-authentik-blueprint-apply" ''
     set -euo pipefail
     export PYTHONPATH=${lib.escapeShellArg (toString v2Source)}
+    ${pkgs.coreutils}/bin/install -d -m 0750 -o authentik -g authentik ${lib.escapeShellArg managedBlueprintDir}
 
     ${v2Python}/bin/python ${v2Source}/nas_v2_authentik_blueprint.py generate \
       --effective ${lib.escapeShellArg effectivePath} \
@@ -32,17 +35,18 @@ let
       --next-manifest ${lib.escapeShellArg nextManifest} \
       --public-host ${lib.escapeShellArg cfg.identity.publicHost}
 
-    # apply_blueprint resolves paths beneath AUTHENTIK_BLUEPRINTS_DIR, validates
-    # the complete blueprint first, and applies it in Authentik's atomic DB
-    # transaction. Preserve the service EnvironmentFile while dropping to the
-    # native Authentik account for database/socket access.
+    # Use upstream validate/apply directly; the stock CLI discards apply's
+    # boolean result. Keep the EnvironmentFile and native DB account.
     ${pkgs.util-linux}/bin/runuser \
       --user authentik \
       --preserve-environment \
       -- ${pkgs.coreutils}/bin/env \
         HOME=${lib.escapeShellArg nasInternal.authentikDataDir} \
         AUTHENTIK_BLUEPRINTS_DIR=${lib.escapeShellArg blueprintDir} \
-        ${authentikPackage}/bin/ak apply_blueprint ${lib.escapeShellArg blueprintName}
+        NAS_AUTHENTIK_BLUEPRINT_PATH=${lib.escapeShellArg blueprintPath} \
+        ${authentikPackage}/bin/ak shell --command ${lib.escapeShellArg (builtins.readFile ../../../scripts/authentik-apply-blueprint.py)}
+    # Retire only the previous generated file after successful native apply.
+    ${pkgs.coreutils}/bin/rm -f -- ${lib.escapeShellArg "${blueprintDir}/${blueprintName}"}
 
     ${v2Python}/bin/python ${v2Source}/nas_v2_authentik_blueprint.py commit \
       --manifest ${lib.escapeShellArg objectManifest} \
@@ -85,9 +89,8 @@ in
       after = [ "nas-authentik-blueprints.service" ];
     };
 
-    # Authentik's worker continues to watch this directory natively. The V2
-    # reconcile unit also invokes `ak apply_blueprint` synchronously, so a file
-    # watcher is convenience/recovery rather than the transaction boundary.
+    # Authentik continues to discover its native and NAS setup blueprints.
+    # V2 imports its generated hidden file synchronously, not via the watcher.
     systemd.services.authentik.environment.AUTHENTIK_BLUEPRINTS_DIR = blueprintDir;
     systemd.services.authentik-worker.environment.AUTHENTIK_BLUEPRINTS_DIR = blueprintDir;
     systemd.services.authentik-migrate.environment.AUTHENTIK_BLUEPRINTS_DIR = blueprintDir;

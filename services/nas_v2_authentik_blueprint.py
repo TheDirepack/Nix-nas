@@ -9,8 +9,8 @@ Caddy is the request-time authorization boundary. V2 therefore needs only:
 * direct application bindings to the required capability and ``nas_admin``.
 
 No Authentik REST client, proxy-provider CRUD, outpost mutation, pagination or
-resident controller is needed. ``ak apply_blueprint`` validates and applies the
-result atomically inside Authentik.
+resident controller is needed. The NAS adapter calls the native importer
+and checks validation and apply results inside Authentik.
 """
 
 from __future__ import annotations

@@ -168,8 +168,8 @@ class AuthentikCspPatchTests(unittest.TestCase):
         self.assertIn("NONCE", policy_source)
         self.assertNotIn("EXCLUDE_URL_PREFIXES", policy_source)
         packages = (ROOT / "modules/nas/internal/account-tools.nix").read_text()
-        self.assertIn("authentik-csp.patch", packages)
-        self.assertIn("django-csp", packages)
+        self.assertIn("authentikPackage = pkgs.authentik;", packages)
+        self.assertNotIn("django-csp", packages)
         proxy = (ROOT / "modules/nas/config/reverse-proxy.nix").read_text()
         self.assertNotIn("header_down Content-Security-Policy", proxy)
 
