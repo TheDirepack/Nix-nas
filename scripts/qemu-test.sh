@@ -768,11 +768,14 @@ run_installer() {
     ssh "${ssh_args[@]}" \
       -o ServerAliveInterval=15 -o ServerAliveCountMax=20 \
       -p "$SSH_PORT" admin@127.0.0.1 \
-      "sudo -n env NAS_TEST_TIMEOUT=$(nas_vm_ordinary_wait_seconds) nas-vm-guest-test /dev/vdb"
+      "sudo -n env NAS_TEST_TIMEOUT=$(nas_vm_ordinary_wait_seconds) NAS_TEST_PACKAGE_UPGRADE=$package_upgrade nas-vm-guest-test /dev/vdb"
 
-  run_setup_reboot_e2e "$ssh_key"
-
-  log "Exercising post-install activation, failed-candidate, and rollback paths"
+  if [[ "$package_upgrade" == 0 ]]; then
+    run_setup_reboot_e2e "$ssh_key"
+    log "Exercising post-install activation, failed-candidate, and rollback paths"
+  else
+    log "Qualifying the core OS package upgrade and configuration preservation"
+  fi
   timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
     "$reconfigure_timeout" \
     ssh "${ssh_args[@]}" \
@@ -810,12 +813,19 @@ run_installer() {
     cat "$boot_log" >&2 || true
     die "post-switch VM did not become reachable over SSH on port $SSH_PORT"
   fi
-  ssh "${ssh_args[@]}" -p "$SSH_PORT" admin@127.0.0.1 \
-    'set -euo pipefail; \
-     test "$(cat /var/lib/nas-install-test/reinstall-sentinel)" = preserve-me; \
-     sudo -n nas-vm-guest-test --setup-reboot-e2e --verify; \
-     sudo -n nas-doctor --json >/tmp/nas-post-switch-reboot-doctor.json; \
-     sudo -n nas-vm-guest-test --oci-probe verify --stage final-reboot'
+  if [[ "$package_upgrade" == 1 ]]; then
+    timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
+      "$(nas_vm_timeout_value setupRebootLifecycle)" \
+      ssh "${ssh_args[@]}" -p "$SSH_PORT" admin@127.0.0.1 \
+        'sudo -n nas-vm-guest-test --setup-reboot-e2e --verify-upgrade'
+  else
+    ssh "${ssh_args[@]}" -p "$SSH_PORT" admin@127.0.0.1 \
+      'set -euo pipefail; \
+       test "$(cat /var/lib/nas-install-test/reinstall-sentinel)" = preserve-me; \
+       sudo -n nas-vm-guest-test --setup-reboot-e2e --verify; \
+       sudo -n nas-doctor --json >/tmp/nas-post-switch-reboot-doctor.json; \
+       sudo -n nas-vm-guest-test --oci-probe verify --stage final-reboot'
+  fi
   ssh "${ssh_args[@]}" \
     -p "$SSH_PORT" admin@127.0.0.1 'sudo -n poweroff' >/dev/null 2>&1 || true
   if [[ -s "$pidfile" ]]; then

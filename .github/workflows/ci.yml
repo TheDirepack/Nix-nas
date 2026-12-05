@@ -783,7 +783,7 @@ jobs:
             mode: initial-install
             package_upgrade: "0"
             artifact: final-vm-browser-evidence
-          - name: Official-ISO package upgrade and final-VM checks
+          - name: Official-ISO core OS package upgrade and configuration preservation
             mode: package-upgrade
             package_upgrade: "1"
             artifact: final-vm-upgrade-evidence
@@ -822,17 +822,20 @@ jobs:
           bash scripts/system-handoff.sh import "$RUNNER_TEMP/vm-bundles"
           df -h "$RUNNER_TEMP" /nix/store
       - name: Install exact final-browser dependencies
+        if: matrix.package_upgrade == '0'
         run: npm --prefix cockpit ci --no-audit --no-fund
       - name: Restore final-VM Playwright engines
+        if: matrix.package_upgrade == '0'
         id: installer-playwright
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: ${{ env.CI_CACHE_SCHEMA }}-playwright-${{ runner.os }}-${{ hashFiles('cockpit/package-lock.json') }}
       - name: Install final-VM Playwright engines on cache miss
-        if: steps.installer-playwright.outputs.cache-hit != 'true'
+        if: matrix.package_upgrade == '0' && steps.installer-playwright.outputs.cache-hit != 'true'
         run: npm --prefix cockpit exec -- playwright install chromium firefox webkit
       - name: Install final-VM Playwright system dependencies
+        if: matrix.package_upgrade == '0'
         run: npm --prefix cockpit exec -- playwright install-deps chromium firefox webkit
       - name: Install from official NixOS media and qualify the selected lifecycle
         id: lifecycle
@@ -840,7 +843,7 @@ jobs:
           NAS_QEMU_PACKAGE_UPGRADE: ${{ matrix.package_upgrade }}
         run: nix develop .#qemu-test -c ./scripts/qemu-test.sh installer
       - name: Final VM browser, layout, accessibility, and security checks
-        if: ${{ !cancelled() && steps.lifecycle.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.package_upgrade == '0' && steps.lifecycle.outcome == 'success' }}
         env:
           NAS_FINAL_VM_EVIDENCE_DIR: ${{ runner.temp }}/final-vm-evidence/${{ matrix.mode }}
         # All browser engines must resolve Authentik's canonical callback host.
@@ -854,6 +857,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/final-vm-evidence"
           cp ~/.cache/nixos-nas-qemu/state/installed-console.log \
             "$RUNNER_TEMP/final-vm-evidence/installed-console.log" 2>/dev/null || true
+          cp ~/.cache/nixos-nas-qemu/state/post-switch-console.log \
+            "$RUNNER_TEMP/final-vm-evidence/post-switch-console.log" 2>/dev/null || true
       - name: Retain final-VM evidence including successful retries
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -445,7 +445,24 @@ class CiWorkflowGraphTests(unittest.TestCase):
         self.assertNotIn("continue-on-error", browser)
         self.assertEqual(install["env"]["NAS_QEMU_PACKAGE_UPGRADE"], "${{ matrix.package_upgrade }}")
         self.assertIn("./scripts/qemu-test.sh installer", install["run"])
-        self.assertEqual(browser["if"], "${{ !cancelled() && steps.lifecycle.outcome == 'success' }}")
+        self.assertEqual(
+            browser["if"],
+            "${{ !cancelled() && matrix.package_upgrade == '0' && steps.lifecycle.outcome == 'success' }}",
+        )
+        for step in steps:
+            if step.get("name") in {
+                "Install exact final-browser dependencies",
+                "Restore final-VM Playwright engines",
+                "Install final-VM Playwright system dependencies",
+            }:
+                self.assertEqual(step["if"], "matrix.package_upgrade == '0'")
+        engine_install = next(
+            step for step in steps if step.get("name") == "Install final-VM Playwright engines on cache miss"
+        )
+        self.assertEqual(
+            engine_install["if"],
+            "matrix.package_upgrade == '0' && steps.installer-playwright.outputs.cache-hit != 'true'",
+        )
         self.assertIn("matrix.mode", browser["env"]["NAS_FINAL_VM_EVIDENCE_DIR"])
 
     def test_installer_media_is_resolved_once_and_cached_by_content(self) -> None:

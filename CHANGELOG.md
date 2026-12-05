@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - Parallelize independent CI qualification, separate basic and merge check identities, and pin installer media per run.
+- Limit package-upgrade qualification to the core OS transition and configuration/data preservation across reboot; keep full V2 lifecycle and browser qualification on their existing fresh-install and integration paths.
 - Derive encrypted VM watchdog budgets from the phase manifest; serialize Authentik blueprint transactions and repair native scanner controls.
 
 ## 0.1.0 — 2026-08-25

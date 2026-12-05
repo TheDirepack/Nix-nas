@@ -36,7 +36,7 @@ source stage also forces complete preflight, so missing Ruff, Pyright,
 ShellCheck, Nix, or reviewed Cockpit artifacts cannot be hidden as a partial
 source pass.
 
-The CI pipeline summary applies event- and dispatch-tier requirements. A job required for that run must succeed; a skipped required job fails pipeline qualification rather than being accepted as an intentional skip. Fresh-install and package-upgrade qualification run independently in the installer matrix. Both must succeed, with separate final-VM evidence. The deterministic browser suite consumes the reviewed Cockpit bundle directly; the integration, installer, and installed-security workloads consume the prepared Nix handoff without waiting for unrelated runtime tests.
+The CI pipeline summary applies event- and dispatch-tier requirements. A job required for that run must succeed; a skipped required job fails pipeline qualification rather than being accepted as an intentional skip. Fresh-install and package-upgrade qualification run independently in the installer matrix. Both must succeed, with separate final-VM evidence. The upgrade leg checks a real older-to-reviewed core OS transition and byte-for-byte configuration/data preservation through reboot; the fresh installer and integration legs own full application lifecycle, rollback and browser checks. The deterministic browser suite consumes the reviewed Cockpit bundle directly; the integration, installer, and installed-security workloads consume the prepared Nix handoff without waiting for unrelated runtime tests.
 
 ## 1. Fast source validation
 

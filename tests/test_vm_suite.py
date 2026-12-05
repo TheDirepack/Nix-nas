@@ -838,12 +838,21 @@ fail() { echo "$*" >&2; exit 1; }
         self.assertIn("NAS_TEST_PACKAGE_UPGRADE=$package_upgrade", qemu)
         baseline = (ROOT / "tests/vm/package-upgrade-baseline.sh").read_text(encoding="utf-8")
         self.assertIn("36f2e6c0b6b6de4e7269e8996cf2dbb9cb5a29ac", baseline)
-        self.assertIn("--override-input nixpkgs", reconfigure)
-        self.assertIn("syncthing-$older_version", reconfigure)
-        self.assertIn("syncthing-$current_version", reconfigure)
+        self.assertIn("core_package_paths()", reconfigure)
+        self.assertIn('[[ "$reviewed_core" != "$older_core" ]]', reconfigure)
+        self.assertIn('[[ "$reviewed_system" != "$older_system" ]]', reconfigure)
         self.assertIn('configuration="$PACKAGE_UPGRADE_FLAKE"', reconfigure)
         self.assertIn('rebuild switch --flake "path:$SOURCE#$configuration"', reconfigure)
-        self.assertIn("sort -V -C", reconfigure)
+        self.assertIn('sha256sum --check --status "$UPGRADE_STATE/config.sha256"', reconfigure)
+        self.assertIn("services.yaml", reconfigure)
+        self.assertIn("NAS.kdbx", reconfigure)
+        self.assertIn("package-upgrade-sentinel", reconfigure)
+        self.assertIn("--verify-package-upgrade", reconfigure)
+        self.assertIn("--verify-upgrade", qemu)
+        upgrade_branch = reconfigure.split('configuration="$PACKAGE_UPGRADE_FLAKE"', 1)[1]
+        upgrade_branch = upgrade_branch.split('log "Reviewed configuration dry-activate', 1)[0]
+        self.assertEqual(upgrade_branch.count("rebuild switch"), 1)
+        self.assertIn("exit 0", upgrade_branch)
         installer_job = yaml.load(workflow, Loader=yaml.BaseLoader)["jobs"]["installer"]
         legs = installer_job["strategy"]["matrix"]["include"]
         upgrade = next(leg for leg in legs if leg["mode"] == "package-upgrade")
@@ -862,7 +871,14 @@ fail() { echo "$*" >&2; exit 1; }
         self.assertIn("install_args+=(--override-input nixpkgs", installer)
         self.assertIn('install_args=(--flake "path:$SOURCE#$PACKAGE_UPGRADE_FLAKE")', installer)
         self.assertNotIn('rebuild switch --flake "path:$SOURCE#$configuration" --override-input', reconfigure)
-        self.assertIn('fail "installed baseline does not contain the pinned older Syncthing package"', reconfigure)
+        self.assertIn('fail "upgrade did not change any tested core OS package"', reconfigure)
+        guest = GUEST_TEST.read_text(encoding="utf-8")
+        setup_only = guest.split("# Initialize real persistent state on the older OS.", 1)[1]
+        setup_only = setup_only.split("wait_oneshot_completed nas-managed-services-authentik-reconcile.service", 1)[0]
+        self.assertIn('if [[ "$PACKAGE_UPGRADE" == 1 ]]; then', setup_only)
+        self.assertIn("exit 0", setup_only)
+        qemu = QEMU.read_text(encoding="utf-8")
+        self.assertIn('if [[ "$package_upgrade" == 0 ]]; then\n    run_setup_reboot_e2e', qemu)
 
     def test_secret_adversarial_retries_temporary_operation_conflicts(self) -> None:
         adversarial = SECRET_ADVERSARIAL.read_text(encoding="utf-8")
