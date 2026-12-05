@@ -96,21 +96,16 @@ printf '%s\n' "$(nas_vm_ci_installer_timeout_seconds)"
                 check=True,
             ).stdout.strip()
         )
-        integration, encrypted, installer, full_suite, ci_integration, ci_installer = map(
-            int, result.stdout.splitlines()
-        )
+        integration, encrypted, installer, full_suite, ci_integration, ci_installer = map(int, result.stdout.splitlines())
         outer = self.manifest["outer"]
         self.assertEqual(integration, self.integration_budget())
-        self.assertEqual(
-            encrypted,
-            2 * (
-                self.encrypted_guest_budget()
-                + self.manifest["timeouts"]["killAfter"]
-                + outer["nativeBoot"]
-                + outer["nativeShutdown"]
-            )
-            + outer["slack"],
+        guest_lifecycle = (
+            self.encrypted_guest_budget()
+            + self.manifest["timeouts"]["killAfter"]
+            + outer["nativeBoot"]
+            + outer["nativeShutdown"]
         )
+        self.assertEqual(encrypted, 2 * guest_lifecycle + outer["slack"])
         self.assertEqual(
             installer,
             guest
@@ -194,15 +189,13 @@ printf '%s\n' "$(nas_vm_ci_installer_timeout_seconds)"
         self.assertIn("2 * (guestWatchdog + outerKillAfter", fixture)
         self.assertEqual(fixture.count("${toString guestWatchdog}s nas-vm-encrypted-guest-test"), 2)
         outer = self.manifest["outer"]
-        driver = (
-            2 * (
-                self.encrypted_guest_budget()
-                + self.manifest["timeouts"]["killAfter"]
-                + outer["nativeBoot"]
-                + outer["nativeShutdown"]
-            )
-            + outer["slack"]
+        guest_lifecycle = (
+            self.encrypted_guest_budget()
+            + self.manifest["timeouts"]["killAfter"]
+            + outer["nativeBoot"]
+            + outer["nativeShutdown"]
         )
+        driver = 2 * guest_lifecycle + outer["slack"]
         self.assertLessEqual(driver + outer["ciSetup"], 355 * 60)
 
     def integration_budget(self) -> int:

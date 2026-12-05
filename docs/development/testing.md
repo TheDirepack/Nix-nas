@@ -20,7 +20,10 @@ locally during pre-merge qualification. Draft pull requests run basic source,
 coverage, security, configuration, hermeticity and deterministic browser checks.
 Mark a PR ready for review to trigger both full-stack QEMU integration legs
 and both official-ISO installer legs; subsequent commits to ready PRs repeat
-merge qualification. Do not merge based on a basic-tier success alone.
+merge qualification. Draft and fast runs report `Basic pipeline summary`, while
+other manual dispatches report `Dispatch pipeline summary`. Only ready PRs and
+automatic main/scheduled runs publish `Pipeline summary`. Require that exact
+check for merging; basic or manual success alone is not merge qualification.
 An explicit `installer` dispatch runs the VM matrices; schedule, main pushes,
 and explicit `full` dispatches additionally run installed adversarial
 qualification. A `full` dispatch requires every qualification tier, including

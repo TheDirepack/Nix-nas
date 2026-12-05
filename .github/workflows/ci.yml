@@ -1022,7 +1022,12 @@ jobs:
             "zap=${{ steps.zap.outcome }}"
 
   summary:
-    name: Pipeline summary
+    # Basic/manual checks must never publish the required merge check name.
+    name: >-
+      ${{ ((github.event_name == 'pull_request' && github.event.pull_request.draft) ||
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.test-tier == 'fast')) &&
+      'Basic pipeline summary' || (github.event_name == 'workflow_dispatch' && 'Dispatch pipeline summary') ||
+      'Pipeline summary' }}
     if: ${{ !cancelled() }}
     needs: [prerequisites, static-code, static-shell, static-nix, unit, security, nonroot, cockpit, coverage-diff, qualification, prepare, browser, integration, installer, source-fuzz, scanner-controls, installed-security]
     runs-on: ubuntu-24.04

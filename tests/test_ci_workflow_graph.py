@@ -508,12 +508,21 @@ class CiWorkflowGraphTests(unittest.TestCase):
     def test_vm_tier_is_selected_once_before_preparation(self) -> None:
         prepare = self.jobs["prepare"]
         condition = prepare["if"]
-        self.assertIn("github.event_name == 'pull_request' && github.event.pull_request.draft == false", condition)
-        self.assertIn("github.event_name == 'schedule'", condition)
-        self.assertIn("github.event_name == 'push'", condition)
-        self.assertIn("github.event.inputs.test-tier == 'installer'", condition)
-        self.assertIn("github.event.inputs.test-tier == 'full'", condition)
-        self.assertNotIn("github.event.inputs.test-tier == 'fast'", condition)
+        self.assertEqual(
+            " ".join(condition.split()),
+            "!cancelled() && needs.qualification.result == 'success' && "
+            "((github.event_name == 'pull_request' && github.event.pull_request.draft == false) || "
+            "github.event_name == 'schedule' || github.event_name == 'push' || "
+            "(github.event_name == 'workflow_dispatch' && "
+            "(github.event.inputs.test-tier == 'installer' || github.event.inputs.test-tier == 'full')))",
+        )
+        self.assertEqual(
+            " ".join(self.jobs["summary"]["name"].split()),
+            "${{ ((github.event_name == 'pull_request' && github.event.pull_request.draft) || "
+            "(github.event_name == 'workflow_dispatch' && github.event.inputs.test-tier == 'fast')) && "
+            "'Basic pipeline summary' || (github.event_name == 'workflow_dispatch' && 'Dispatch pipeline summary') || "
+            "'Pipeline summary' }}",
+        )
         for name in ("integration", "installer"):
             self.assertEqual(self.jobs[name]["if"], "${{ !cancelled() && needs.prepare.result == 'success' }}")
         for step in prepare["steps"]:
@@ -536,7 +545,16 @@ class CiWorkflowGraphTests(unittest.TestCase):
         self.assertIn("tests.slow_zap_native", controls["run"])
         self.assertNotIn("continue-on-error", controls)
         self.assertEqual(job["env"]["NAS_ZAP_IMAGE"], installed["env"]["NAS_ZAP_IMAGE"])
-        self.assertEqual(job["if"].replace("needs.qualification", "needs.prepare"), installed["if"])
+        event_condition = (
+            "(github.event_name == 'schedule' || "
+            "(github.event_name == 'workflow_dispatch' && github.event.inputs.test-tier == 'full') || "
+            "(github.event_name == 'push' && github.ref == 'refs/heads/main'))"
+        )
+        for candidate, prerequisite in ((job, "qualification"), (installed, "prepare")):
+            self.assertEqual(
+                " ".join(candidate["if"].split()),
+                f"!cancelled() && needs.{prerequisite}.result == 'success' && {event_condition}",
+            )
         self.assertNotIn("vm-bundle-handoff", self.serialized(job))
         self.assertNotIn("tests.slow_zap_native", self.serialized(installed))
         artifact = next(step for step in job["steps"] if step.get("name") == "Retain native scanner evidence")

@@ -94,7 +94,7 @@ This keeps granular caches where they are useful across runs while making a sing
 - Explicit `installer` dispatches run both VM matrices without installed-security or source fuzz.
 - Main pushes and schedules retain both VM matrices and both installed-security jobs. Only explicit `full` dispatches additionally run the long source-fuzz suite. Release eligibility still requires the successful exact main push CI run and its handoff.
 
-Basic success is not merge qualification. Require the ready-for-review run for the exact current PR revision to finish successfully before merging; repository branch-protection configuration is separate from the workflow.
+Basic success is not merge qualification. Draft and fast runs publish `Basic pipeline summary`; other manual dispatches publish `Dispatch pipeline summary`. Ready PRs and automatic main/scheduled runs publish `Pipeline summary`. Require the latter exact check in branch protection and the ready-for-review run for the current PR revision before merging; repository branch-protection configuration is separate from the workflow.
 
 ## Pipeline ordering
 

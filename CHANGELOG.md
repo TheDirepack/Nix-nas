@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.1.1 — 2026-12-04
+
+### Changed
+
+- Parallelize independent CI qualification, separate basic and merge check identities, and pin installer media per run.
+- Derive encrypted VM watchdog budgets from the phase manifest; serialize Authentik blueprint transactions and repair native scanner controls.
+
 ## 0.1.0 — 2026-08-25
 
 ### Added

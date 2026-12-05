@@ -145,7 +145,7 @@ if (ext.getAllAlerts().size() !== 1) throw new Error("Native control was not reg
                                 'var af = Java.type("org.parosproxy.paros.control.Control").getSingleton()'
                                 '.getExtensionLoader().getExtension("ExtensionAutomation");\n'
                                 'var cached = af.getRunningPlans().get(0).getProgress().getJobResultData("passiveScanData2");\n'
-                                'if (cached == null || cached.getAllAlertData().size() !== 1) '
+                                "if (cached == null || cached.getAllAlertData().size() !== 1) "
                                 'throw new Error("Native passive scan result does not contain exactly one control");\n'
                                 'var nasScanOrigin = "https://localhost";\n'
                                 + "var nasAuthenticatedScan = "
