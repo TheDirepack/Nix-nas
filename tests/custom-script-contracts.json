@@ -56,13 +56,22 @@
     "nas-identity-sync": {
       "fuzzStrategy": "unknown-argv",
       "sources": [
+        "go/cmd/nas-identity-sync/args.go",
+        "go/cmd/nas-identity-sync/main.go",
         "services/nas_identity_sync.py",
         "modules/nas/internal/account-tools.nix"
       ],
       "systemTest": "tests/vm/guest-test.sh",
       "tests": [
         "tests/test_identity_sync.py",
-        "tests/test_contract_identity.py"
+        "tests/test_contract_identity.py",
+        "go/internal/identity/model_test.go",
+        "go/internal/identity/accounts_test.go",
+        "go/internal/identity/authentik_test.go",
+        "go/internal/identity/syncthing_test.go",
+        "go/internal/identity/launcher_test.go",
+        "go/internal/identity/plan_test.go",
+        "tests/test_setup_application_retirement.py"
       ]
     },
     "nas-keepass-setup": {
