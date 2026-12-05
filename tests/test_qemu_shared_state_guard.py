@@ -173,12 +173,8 @@ class SharedQemuInstallStateTests(unittest.TestCase):
             cache = pathlib.Path(raw) / "host-cache"
             cache.mkdir()
             (cache / "fixture").write_text("cache")
-            script = (
-                'set -euo pipefail; STATE_DIR=/tmp/virt; NAS_QEMU_RUN_CACHE_DIR="$1"; '
-                "nas_qemu_cleanup_pidfile() { exit 77; }; "
-                + function[begin:end]
-                + "\ncleanup_vm\n"
-            )
+            prefix = 'set -euo pipefail; STATE_DIR=/tmp/virt; NAS_QEMU_RUN_CACHE_DIR="$1"; '
+            script = prefix + "nas_qemu_cleanup_pidfile() { exit 77; }; " + function[begin:end] + "\ncleanup_vm\n"
             result = subprocess.run(
                 ["bash", "-c", script, "cleanup-fixture", str(cache)],
                 capture_output=True,
