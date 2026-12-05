@@ -40,6 +40,8 @@ The prepare stage caches the source-only archive by the exact commit SHA after p
 
 This cache contains an immutable archive input, not a remembered qualification result.
 
+The stable identity bundle uses the same patched Authentik package definition as the appliance. The upstream unpatched derivation is not a substitute for the actual runtime closure; source-only changes must not force it back into the VM-driver build.
+
 ## Main coverage baseline data
 
 The unit branch always produces current-branch coverage when its test runner reaches coverage generation. On pull requests targeting `main`, the coverage comparison job depends only on the unit branch, so it can start immediately without waiting for unrelated static, security, nonroot, or Cockpit work.

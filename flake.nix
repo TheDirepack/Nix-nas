@@ -99,6 +99,9 @@
       packages.x86_64-linux =
         let
           pkgs = mkPkgs "x86_64-linux";
+          # Reuse the exact patched package installed by the appliance, not the
+          # upstream Authentik package with a different closure.
+          authentikBundle = import ./modules/nas/internal/authentik-package.nix { inherit pkgs; lib = pkgs.lib; };
           vaultwardenBundle = pkgs.vaultwarden.override { dbBackend = "sqlite"; };
           cockpitZfsBuildPackages = pkgs.buildPackages // {
             yarn-berry = pkgs.buildPackages.yarn-berry.override {
@@ -150,7 +153,7 @@
               copypartyBundle
               chromedriver
             ];
-            identity = [ authentik postgresql vaultwardenBundle syncthing ];
+            identity = [ authentikBundle postgresql vaultwardenBundle syncthing ];
             observability = [ grafana ntfy-sh ];
             storage = [ restic cockpit-files cockpit-podman cockpitZfsBundle ];
           };

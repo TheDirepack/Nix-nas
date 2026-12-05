@@ -228,7 +228,8 @@ must remain ordered after this readiness boundary.
 
 ## Authentik login accessibility
 
-`authentikPackage` in `modules/nas/internal/account-tools.nix` applies
+The shared `modules/nas/internal/authentik-package.nix` definition, used by both
+`authentikPackage` in `account-tools.nix` and the CI identity bundle, applies
 `authentik/patches/authentik-accessibility.patch` to the upstream source before
 Nix builds its frontend and server. It removes invalid required-state ARIA from
 labels, keeps password-manager helper controls out of accessibility/tab order,
