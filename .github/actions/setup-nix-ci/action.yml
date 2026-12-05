@@ -10,6 +10,10 @@ inputs:
     description: Enable KVM access for VM consumers.
     required: false
     default: "false"
+  incremental-cache:
+    description: Enable per-store-path Magic Nix Cache; explicit bundle producers can opt out.
+    required: false
+    default: "true"
 
 runs:
   using: composite
@@ -20,6 +24,7 @@ runs:
         github_access_token: ${{ inputs.github-token }}
         enable_kvm: ${{ inputs.enable-kvm }}
     - name: Enable incremental Nix cache
+      if: inputs.incremental-cache == 'true'
       uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
       with:
         diagnostic-endpoint: ""

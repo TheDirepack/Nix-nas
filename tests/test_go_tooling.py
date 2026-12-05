@@ -85,6 +85,13 @@ class GoToolingTests(unittest.TestCase):
         assert toolchain is not None
         pin = (ROOT / "go/toolchain.nix").read_text(encoding="utf-8")
         self.assertIn(f'version = "{toolchain.group(1)}";', pin)
+        self.assertIn("dontBuild = true;", pin)
+        self.assertNotIn("GOROOT_BOOTSTRAP", pin)
+        self.assertNotIn("./make.bash", pin)
+        self.assertIn("https://go.dev/dl/go", pin)
+        self.assertRegex(pin, r'linux-amd64 = "[a-f0-9]{64}";')
+        self.assertIn("doInstallCheck = true;", pin)
+        self.assertIn("CGO_ENABLED=0", pin)
 
 
 if __name__ == "__main__":

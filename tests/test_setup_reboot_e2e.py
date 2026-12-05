@@ -73,6 +73,21 @@ class SetupRebootE2eContracts(unittest.TestCase):
             self.assertEqual(runner.main(), 0)
         self.assertEqual(calls, ["activate", ("health", "the final reboot"), ("browser", "the final reboot")])
 
+    def test_package_upgrade_reboot_uses_only_core_activation_and_preservation(self) -> None:
+        runner = self.runner()
+        with (
+            mock.patch.object(runner.sys, "argv", ["setup-reboot-e2e.py", "--verify-upgrade"]),
+            mock.patch.object(runner, "activate_after_reboot") as activate,
+            mock.patch.object(runner, "require") as require,
+            mock.patch.object(runner, "verify_services") as services,
+            mock.patch.object(runner, "browser_sign_in") as browser,
+        ):
+            self.assertEqual(runner.main(), 0)
+        activate.assert_called_once_with(core_only=True)
+        require.assert_called_once_with(("nas-vm-reconfigure-test", "--verify-package-upgrade"))
+        services.assert_not_called()
+        browser.assert_not_called()
+
     def test_post_switch_doctor_runs_only_after_canonical_reboot_verification(self) -> None:
         source = (ROOT / "scripts/qemu-test.sh").read_text(encoding="utf-8")
         final_boot = source.split('log "Rebooting the switched generation for persistence verification"', 1)[1]

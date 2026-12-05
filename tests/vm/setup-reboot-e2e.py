@@ -344,22 +344,25 @@ def authentik_started_at() -> int:
     return int(value.strip() or "0")
 
 
-def activate_after_reboot() -> None:
+def activate_after_reboot(*, core_only: bool = False) -> None:
     status = json.loads(require(("nas-setup", "status")))
     if (
         status.get("runtimeSecretsActive")
         or run("systemctl", "is-active", "--quiet", "nas-protected-services.target").returncode == 0
     ):
         raise CheckError("protected services or runtime secrets remained active across the locked reboot")
-    verify_locked_browser_surface()
-    require(("nas-vm-guest-test", "--oci-probe", "locked"))
+    if not core_only:
+        verify_locked_browser_surface()
+        require(("nas-vm-guest-test", "--oci-probe", "locked"))
     require(("zpool", "import", "-N", "tank"))
-    code, document = unlock_api(json.dumps({"password": "not-the-keepass-password"}))
-    if code != "401":
-        raise CheckError(f"nas-unlock-api accepted or mishandled a wrong password (HTTP {code}): {document}")
+    if not core_only:
+        code, document = unlock_api(json.dumps({"password": "not-the-keepass-password"}))
+        if code != "401":
+            raise CheckError(f"nas-unlock-api accepted or mishandled a wrong password (HTTP {code}): {document}")
     wait_active("authentik.service", timeout_seconds=120)
-    time.sleep(6)
-    locked_started = authentik_started_at()
+    if not core_only:
+        time.sleep(6)
+        locked_started = authentik_started_at()
     code, document = unlock_api(json.dumps({"password": KEEPASS_PASSWORD}))
     if code != "200" or document.get("unlocked") is not True:
         failed = run("systemctl", "--failed", "--no-pager", timeout=30)
@@ -369,9 +372,10 @@ def activate_after_reboot() -> None:
             f"failed units: {failed.stdout[-1200:]}\n"
             f"activation journal: {journal.stdout[-7000:]}"
         )
-    wait_active("nas-authentik-proxy-outpost.service", timeout_seconds=120)
-    if authentik_started_at() <= locked_started:
-        raise CheckError("Authentik was not restarted with the KeePassXC environment after unlock")
+    if not core_only:
+        wait_active("nas-authentik-proxy-outpost.service", timeout_seconds=120)
+        if authentik_started_at() <= locked_started:
+            raise CheckError("Authentik was not restarted with the KeePassXC environment after unlock")
     if pathlib.Path("/var/lib/nas-control-plane/authentik-credentials/environment").exists():
         raise CheckError("the plaintext first-boot Authentik environment survived unlock")
 
@@ -589,12 +593,16 @@ def main() -> int:
     group.add_argument("--start", action="store_true")
     group.add_argument("--resume", action="store_true")
     group.add_argument("--verify", action="store_true")
+    group.add_argument("--verify-upgrade", action="store_true")
     arguments = parser.parse_args()
     try:
         if arguments.start:
             start()
         elif arguments.verify:
             verify_reboot("the final reboot")
+        elif arguments.verify_upgrade:
+            activate_after_reboot(core_only=True)
+            require(("nas-vm-reconfigure-test", "--verify-package-upgrade"))
         else:
             resume()
     except Exception as error:

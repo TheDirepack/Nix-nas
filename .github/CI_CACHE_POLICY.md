@@ -10,13 +10,11 @@ The qualification layer is split into one shared prerequisite job followed by in
 
 `npm audit` always queries the current vulnerability database on applicable runs. Cached package-manager data may accelerate dependency installation, but no cached result replaces the audit.
 
-## Shared Nix test-tool preparation
+## Shared source prerequisites
 
-The shared prerequisite job installs Nix through `.github/actions/setup-nix-ci/action.yml`, enables the incremental Nix cache, and realizes `nix develop .#test -c true` before qualification fans out.
+The shared prerequisite job runs source preflight using the runner's existing Python, Node and shell tools. Successful preflight already validates syntax and test inventory; separate diagnostic checks run only when preflight fails. The CI helper's shell syntax is checked independently. Nix-dependent branches retain their pinned toolchain and own setup.
 
-That realization is intentionally sequential because the static, unit, security, and nonroot branches all use the same pinned test-tool closure. The later runners still install Nix locally, but the expensive package realization is already available through the shared Nix cache instead of being independently resolved cold in every branch.
-
-Branch-specific prerequisites remain branch-local. For example, Node setup is not performed by the shared job because only the Cockpit branch needs it at that stage.
+Do not warm the complete test shell on the shared runner: that consumes a runner and hundreds of store-path transfers before fan-out, and the incremental cache can be rate-limited. Compare warm and cold qualification wall time after the change; cold cache behavior must not be inferred from warm timings.
 
 ## JavaScript dependency caches
 
@@ -46,17 +44,13 @@ The unit branch always produces current-branch coverage when its test runner rea
 
 The comparison checks out the exact main-branch revision. Before measuring an uncached baseline, `scripts/prepare-coverage-baseline.py` targets only the documented stale test-fixture assertions or values. It alters no production source and ignores no test failures.
 
-CI caches `main-coverage.json` by the exact main revision, the baseline-preparation helper hash, runner operating system, and `CI_CACHE_SCHEMA`. On a cache hit the coverage-drift job does not install Nix merely to compare two JSON measurements. Current-branch tests and current coverage generation always run in the unit qualification branch.
+Successful main-branch unit jobs publish their existing coverage report as a reusable baseline only when the baseline-preparation helper confirms no stale fixtures. PRs restore the same exact key: main revision, coverage helper/runner/qualification source hash, runner operating system, and `CI_CACHE_SCHEMA`. Unrelated workflow-only edits do not invalidate the key. A cache miss still measures the main baseline; stale-revision partial restores are not used. Both measurements require Go binaries and the same fast-test population. Current-branch unit tests and coverage always run.
 
 ## Immutable installer media
 
-The installer media cache contains only:
+The prepare job resolves the official NixOS channel checksum to its immutable release URL once per applicable run and publishes the URL and SHA-256 as job outputs. Every installer and installed-security consumer uses those same values.
 
-- the downloaded NixOS ISO;
-- the remote checksum file; and
-- extracted ISO kernel, initrd, and boot options.
-
-Its primary key includes the week, runner operating system, `qemu-test.sh`, the media release, and `CI_CACHE_SCHEMA`. Older weekly entries may restore as download candidates. `qemu-test.sh` obtains the current upstream checksum and removes stale or corrupt media before use.
+The installer media cache contains only the downloaded ISO, keyed by its SHA-256, runner operating system, media release, and `CI_CACHE_SCHEMA`. There is no weekly rotation, script-hash invalidation, or stale-media fallback. Each consumer independently verifies the ISO against the resolved checksum and re-extracts the kernel, initrd, and boot options from the verified image. Cold-cache consumers may download the same immutable image concurrently; no cache hit substitutes for installation or runtime qualification.
 
 Never cache mutable VM runtime state, including disks, overlays, PID files, logs used as inputs, temporary users, or credentials.
 
@@ -91,17 +85,36 @@ The successful main CI run's handoff is also the immutable Nix input consumed by
 
 This keeps granular caches where they are useful across runs while making a single verified artifact the source of truth inside one run. The artifact contains Nix store closures only; it does not contain mutable VM state and does not represent a passed test by itself.
 
+## Qualification tiers
+
+- Draft PR commits and explicit `fast` dispatches run source contracts, static/configuration checks, unit and coverage, security, hermeticity, Cockpit build, and the full deterministic browser suite. Main-targeting PRs also compare coverage against main. They do not prepare the Nix VM handoff or run appliance VMs.
+- Mark a draft PR ready for review to trigger merge preparation automatically. Both integration and both installer legs must pass. Further commits to ready PRs repeat that qualification; converting back to draft resumes basic checks.
+- Explicit `installer` dispatches run both VM matrices without installed-security or source fuzz.
+- Main pushes and schedules retain both VM matrices and both installed-security jobs. Only explicit `full` dispatches additionally run the long source-fuzz suite. Release eligibility still requires the successful exact main push CI run and its handoff.
+
+Basic success is not merge qualification. Draft and fast runs publish `Basic pipeline summary`; other manual dispatches publish `Dispatch pipeline summary`. Ready PRs and automatic main/scheduled runs publish `Pipeline summary`. Require the latter exact check in branch protection and the ready-for-review run for the current PR revision before merging; repository branch-protection configuration is separate from the workflow.
+
 ## Pipeline ordering
 
-1. **Shared qualification prerequisites** — validate repository/test contracts and realize the pinned Nix test-tool closure once so later Nix qualification branches can reuse it through the shared cache.
+1. **Shared qualification prerequisites** — validate repository/test contracts without realizing a Nix test shell.
 2. **Parallel qualification fan-out** — static/configuration, unit/coverage, security/Caddy, unprivileged hermeticity, and Cockpit qualification run independently. Each branch owns only prerequisites that do not benefit the others and reports all of its subcheck failures before failing.
 3. **PR coverage drift** — when applicable, start as soon as the unit branch finishes and compare current coverage with the exact main baseline without waiting for unrelated qualification branches.
 4. **Qualification gate** — join the shared prerequisites and every parallel qualification result. Expensive product preparation starts only after the complete inexpensive qualification layer succeeds.
-5. **Prepare reusable build handoff** — consume the already-reviewed Cockpit artifact, restore/build the reusable Nix package set once, build/export the exact installable system closures once, publish the complete Nix handoff, and produce source-archive evidence.
-6. **Browser and QEMU qualification** — one browser runner executes the complete deterministic Playwright suite using Playwright's own internal workers; the two long QEMU integration legs remain separate so they can run in parallel. All three consume prepared products.
-7. **Installer qualification** — install from official NixOS media, reboot, and run final-system deterministic browser/security checks while reusing the prepared Nix/Cockpit handoffs.
-8. **Final generated/adversarial qualification** — `scripts/run-fuzz.py` owns source-fuzz parallelism inside one runner, while installed-command and ZAP workloads share one provisioned installed appliance and report their independent failures together.
+5. **Prepare reusable build handoff (merge preparation and release tiers only)** — consume the already-reviewed Cockpit artifact, restore/build the reusable Nix package set once, build/export the exact installable system closures once, publish the complete Nix handoff, and produce source-archive evidence.
+6. **Independent runtime qualification** — the deterministic browser suite starts as soon as shared prerequisites and the Cockpit bundle producer pass, without waiting for Nix preparation. Both QEMU integration legs and both official-media installer legs (fresh installation and package upgrade) start after the prepared handoff, with independent runners and evidence. The fresh installer owns the full lifecycle and final browser/security checks; the package-upgrade leg initializes real state, switches the core OS, and verifies configuration and data preservation across reboot.
+7. **Independent adversarial qualification** — on applicable runs, native scanner controls start after the qualification gate without importing a VM handoff. Installed-command and ZAP workloads start after preparation, share one separately provisioned appliance through disposable overlays, and report independent failures together. Both the native scanner controls and installed-security job must pass.
+8. **Final qualification** — on explicit full dispatches, `scripts/run-fuzz.py` runs after deterministic integration, installer and browser qualification. The pipeline summary joins every required result; concurrency does not change event/tier selection or release eligibility.
 
 Actual jobs use `!cancelled()` when they must run after dependency completion, so superseded/cancelled workflow runs terminate instead of spawning new work. `always()` is reserved for diagnostic/report/evidence steps inside an already-running job.
 
 The workflow intentionally splits jobs where parallel execution shortens the critical path or isolation matters, while keeping common prerequisites before the fan-out and branch-only preparation inside the branch that consumes it. It does not create separate runners merely to label individual lint rules, browser greps, or fuzz suites.
+
+The reusable handoff producer intentionally opts out of Magic Nix Cache's
+per-store-path uploads. It still restores/saves the granular explicit VM
+bundle caches, verifies and publishes complete per-run handoffs, and uses
+normal Nix substitutes on misses. Other runner setup retains its existing
+incremental cache. Run 47545067279 spent 17m44s in post-job cleanup after
+explicit bundle and source archive saves; the extra cache uploads ultimately
+hit GitHub's rate limit. Compare warm and cold preparation wall time and
+consumer qualification before accepting a measured improvement; disabling the
+incremental cache may increase cold-build work not covered by explicit bundles.
