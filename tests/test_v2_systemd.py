@@ -492,8 +492,8 @@ class V2SystemdProjectionTests(unittest.TestCase):
         files, _manifest = self.generate(effective, pathlib.Path("/run/nas-control/systemd"))
         unit = files[pathlib.Path("/run/nas-control/systemd/units/nas-v2-demo.service")].decode()
 
-        self.assertIn('EnvironmentFile=-"/run/nas-secrets/demo/app.env"', unit)
-        self.assertIn('LoadCredential="token:/run/nas-secrets/demo/token"', unit)
+        self.assertIn("EnvironmentFile=-/run/nas-secrets/demo/app.env", unit)
+        self.assertIn("LoadCredential=token:/run/nas-secrets/demo/token", unit)
         self.assertNotIn("super-secret-value", unit)
 
     def test_file_credential_use_projects_fixed_read_only_mount(self):
@@ -559,7 +559,7 @@ class V2SystemdProjectionTests(unittest.TestCase):
         }
         self.assertEqual(
             attachments.attachment_lines(effective, service),
-            ['LoadCredential="token:/run/nas-secrets/demo/token"'],
+            ["LoadCredential=token:/run/nas-secrets/demo/token"],
         )
 
     def test_exec_environment_emitted_via_unit_not_persisted(self):
@@ -673,7 +673,7 @@ class V2SystemdProjectionTests(unittest.TestCase):
         )
         files, _manifest = self.generate(effective, pathlib.Path("/run/nas-control/systemd"))
         unit = files[pathlib.Path("/run/nas-control/systemd/units/nas-v2-demo.service")].decode()
-        self.assertIn('EnvironmentFile="/run/nas-secrets/demo/app.env"', unit)
+        self.assertIn("EnvironmentFile=/run/nas-secrets/demo/app.env", unit)
         self.assertNotIn("super-secret-value", unit)
         for line in unit.splitlines():
             if "app.env" in line:

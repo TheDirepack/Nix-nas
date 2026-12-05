@@ -53,6 +53,19 @@ func systemdAttachmentQuote(line string) string {
 	return `"` + strings.NewReplacer("%", "%%", `\`, `\\`, `"`, `\"`).Replace(line) + `"`
 }
 
+// systemdAttachmentLiteral escapes a value for a directive whose parser does
+// not remove unit-file quotes. LoadCredential= and EnvironmentFile= are read
+// verbatim, so the value must not contain whitespace or control characters and
+// only specifier escaping is applied.
+func systemdAttachmentLiteral(value, field string) (string, error) {
+	if strings.IndexFunc(value, func(character rune) bool {
+		return unicode.IsSpace(character) || unicode.IsControl(character)
+	}) >= 0 {
+		return "", fmt.Errorf("%s may not contain whitespace or control characters", field)
+	}
+	return strings.ReplaceAll(value, "%", "%%"), nil
+}
+
 func (input systemdAttachmentInput) dynamicIdentity() bool {
 	return (input.Service.Runtime.Type == "exec" || input.Service.Runtime.Type == "python") &&
 		input.Service.Runtime.Identity.Mode == "dynamic"
@@ -124,7 +137,11 @@ func (input systemdAttachmentInput) credentialLines(lines []string) ([]string, e
 			if optional {
 				prefix = "-"
 			}
-			lines = append(lines, "EnvironmentFile="+prefix+systemdAttachmentQuote(path))
+			literal, err := systemdAttachmentLiteral(path, "environment-file credential path")
+			if err != nil {
+				return nil, err
+			}
+			lines = append(lines, "EnvironmentFile="+prefix+literal)
 		case "native-reference":
 			if optional {
 				return nil, fmt.Errorf("optional native-reference credential %q is not safely representable yet", id)
@@ -133,7 +150,11 @@ func (input systemdAttachmentInput) credentialLines(lines []string) ([]string, e
 				return nil, fmt.Errorf("invalid or duplicate native credential identifier %q", id)
 			}
 			seenIDs[id] = true
-			lines = append(lines, "LoadCredential="+systemdAttachmentQuote(id+":"+path))
+			literal, err := systemdAttachmentLiteral(id+":"+path, "native credential id and path")
+			if err != nil {
+				return nil, err
+			}
+			lines = append(lines, "LoadCredential="+literal)
 		case "file":
 			mount, err := systemdAttachmentPath(attachment.MountPath, "file credential mountPath")
 			if err != nil {
