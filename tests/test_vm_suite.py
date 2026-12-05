@@ -956,25 +956,26 @@ source "$1"
 mock_destination="$2"
 old=/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-old
 new=/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-new
+# Assertions inside nix's build command substitutions must fail explicitly.
 nix() {
   case "$1" in
     build)
-      [[ "$2" == --no-link && "$3" == --print-out-paths && "$4" == --no-write-lock-file ]]
+      [[ "$2" == --no-link && "$3" == --print-out-paths && "$4" == --no-write-lock-file ]] || return 1
       if [[ "$5" == --override-input ]]; then
-        [[ "$6" == nixpkgs && "$7" == "github:NixOS/nixpkgs/$OLDER_NIXPKGS_REV" ]]
-        [[ "$8" == "path:$stage#nixosConfigurations.$PACKAGE_UPGRADE_FLAKE.config.system.build.toplevel" ]]
+        [[ "$6" == nixpkgs && "$7" == "github:NixOS/nixpkgs/$OLDER_NIXPKGS_REV" ]] || return 1
+        [[ "$8" == "path:$stage#nixosConfigurations.$PACKAGE_UPGRADE_FLAKE.config.system.build.toplevel" ]] || return 1
         printf '%s' "$old"
       else
-        [[ "$5" == path:*/reviewed-source#nixosConfigurations."$PACKAGE_UPGRADE_FLAKE".config.system.build.toplevel ]]
+        [[ "$5" == path:*/reviewed-source#nixosConfigurations."$PACKAGE_UPGRADE_FLAKE".config.system.build.toplevel ]] || return 1
         reviewed="${5#path:}"
         reviewed="${reviewed%%#*}"
-        [[ -f "$reviewed/tests/vm/package-upgrade-baseline.sh" ]]
-        [[ ! -e "$reviewed/.nas-source-selection.json" ]]
+        [[ -f "$reviewed/tests/vm/package-upgrade-baseline.sh" ]] || return 1
+        [[ ! -e "$reviewed/.nas-source-selection.json" ]] || return 1
         printf '%s' "$new"
       fi
       ;;
     copy)
-      [[ "$#" == 5 && "$2" == --to && "$3" == *secret-key=* && "$4" == "$old" && "$5" == "$new" ]]
+      [[ "$#" == 5 && "$2" == --to && "$3" == *secret-key=* && "$4" == "$old" && "$5" == "$new" ]] || return 1
       for hash in aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb; do
         printf 'Sig: nas-qemu-run:mock\\n' > "$mock_destination/public/$hash.narinfo"
       done
