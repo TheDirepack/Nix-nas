@@ -595,9 +595,6 @@ jobs:
         uses: ./.github/actions/setup-nix-ci
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          # The producer persists complete verified bundles explicitly. Do not
-          # upload hundreds of individual store paths again during post-job cleanup.
-          incremental-cache: "false"
       - name: Select VM bundle cache namespace
         id: vm-bundle-namespace
         env:
