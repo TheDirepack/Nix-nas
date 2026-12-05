@@ -661,8 +661,8 @@ run_installer() {
   trap cleanup_vm EXIT INT TERM
   if [[ "$host_cache" == 1 ]]; then
     NAS_QEMU_RUN_CACHE_DIR="$(mktemp -d "$STATE_DIR/host-cache.XXXXXX")"
-    log "Exporting existing host system closure as a signed local cache"
-    nas_qemu_prepare_host_cache "$ROOT" "$NAS_QEMU_RUN_CACHE_DIR"
+    log "Preparing signed host system cache for the selected installer mode"
+    nas_qemu_prepare_host_cache "$ROOT" "$NAS_QEMU_RUN_CACHE_DIR" "$package_upgrade" "$source_stage"
     host_cache_args=(-virtfs "local,path=$NAS_QEMU_RUN_CACHE_DIR/public,mount_tag=nas-nix-cache,security_model=none,readonly=on")
   fi
   if [[ "$reuse_installed" != 1 && ( "$KEEP_VM" != 1 || ! -s "$os_disk" || ! -s "$ssh_key" || "$marker_id" != "$source_id" ) ]] || \

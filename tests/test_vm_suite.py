@@ -937,6 +937,77 @@ nas_qemu_prepare_host_cache "$3" "$mock_destination"
             self.assertEqual(list(destination.glob("signing.*")), [])
             self.assertEqual(list(destination.rglob("private")), [])
 
+    def test_package_upgrade_cache_builds_and_exports_both_selected_generations(self) -> None:
+        helper = ROOT / "scripts/lib/nas-qemu-cache.sh"
+        with tempfile.TemporaryDirectory() as raw:
+            root = pathlib.Path(raw)
+            stage = root / "stage"
+            destination = root / "cache"
+            (stage / "tests/vm").mkdir(parents=True)
+            baseline = ROOT / "tests/vm/package-upgrade-baseline.sh"
+            (stage / "tests/vm/package-upgrade-baseline.sh").write_bytes(baseline.read_bytes())
+            (stage / ".nas-source-selection.json").write_text("{}", encoding="utf-8")
+            result = subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    """set -euo pipefail
+source "$1"
+mock_destination="$2"
+old=/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-old
+new=/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-new
+nix() {
+  case "$1" in
+    build)
+      [[ "$2" == --no-link && "$3" == --print-out-paths && "$4" == --no-write-lock-file ]]
+      if [[ "$5" == --override-input ]]; then
+        [[ "$6" == nixpkgs && "$7" == "github:NixOS/nixpkgs/$OLDER_NIXPKGS_REV" ]]
+        [[ "$8" == "path:$stage#nixosConfigurations.$PACKAGE_UPGRADE_FLAKE.config.system.build.toplevel" ]]
+        printf '%s' "$old"
+      else
+        [[ "$5" == path:*/reviewed-source#nixosConfigurations."$PACKAGE_UPGRADE_FLAKE".config.system.build.toplevel ]]
+        reviewed="${5#path:}"
+        reviewed="${reviewed%%#*}"
+        [[ -f "$reviewed/tests/vm/package-upgrade-baseline.sh" ]]
+        [[ ! -e "$reviewed/.nas-source-selection.json" ]]
+        printf '%s' "$new"
+      fi
+      ;;
+    copy)
+      [[ "$#" == 5 && "$2" == --to && "$3" == *secret-key=* && "$4" == "$old" && "$5" == "$new" ]]
+      for hash in aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb; do
+        printf 'Sig: nas-qemu-run:mock\\n' > "$mock_destination/public/$hash.narinfo"
+      done
+      ;;
+    *) return 55 ;;
+  esac
+}
+nix-store() {
+  case "$1" in
+    --check-validity) [[ "$2" == "$old" || "$2" == "$new" ]] ;;
+    --generate-binary-cache-key)
+      printf private > "$3"
+      printf 'nas-qemu-run:%043d=' 0 > "$4"
+      ;;
+    *) return 55 ;;
+  esac
+}
+stage="$3"
+nas_qemu_prepare_host_cache "$stage" "$mock_destination" 1 "$stage"
+""",
+                    "test",
+                    str(helper),
+                    str(destination),
+                    str(stage),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(len(list((destination / "public").glob("*.narinfo"))), 2)
+            self.assertEqual(list(destination.glob("signing.*")), [])
+
     def test_host_cache_is_used_only_by_installer_consumers(self) -> None:
         qemu = QEMU.read_text(encoding="utf-8")
         self.assertIn("mount_tag=nas-nix-cache,security_model=none,readonly=on", qemu)
