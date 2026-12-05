@@ -35,4 +35,3 @@ def main():
     except Exception as exc:
         print(f"nas-authentik-blueprint: {type(exc).__name__}", file=sys.stderr)
         raise SystemExit(1) from exc
-
