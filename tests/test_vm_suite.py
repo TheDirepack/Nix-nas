@@ -128,6 +128,65 @@ systemctl() {
                 check=False,
             )
 
+    def test_encrypted_lock_drill_only_starts_reconciliation_when_needed(self) -> None:
+        source = ENCRYPTED_GUEST_TEST.read_text(encoding="utf-8")
+        guard = (
+            "wait_reconciliation_idle() {"
+            + source.split("wait_reconciliation_idle() {", 1)[1].split("\n}\n", 1)[0]
+            + "\n}\n"
+        )
+        cases = (
+            ("1", "inactive", "success", False, False),
+            ("0", "inactive", "success", False, True),
+            ("1", "inactive", "success", True, True),
+            ("1", "failed", "exit-code", False, True),
+            ("1", "activating", "success", False, True),
+        )
+        for started, state, result, pending, needs_start in cases:
+            with self.subTest(started=started, state=state, result=result, pending=pending):
+                with tempfile.TemporaryDirectory() as directory:
+                    marker = pathlib.Path(directory) / "reconcile.pending"
+                    if pending:
+                        marker.touch()
+                    script = r"""
+set -euo pipefail
+fail() { echo "$*" >&2; exit 1; }
+systemctl() {
+  case "$*" in
+    'show nas-managed-services-reconcile.service --property=ExecMainStartTimestampMonotonic --value') echo "$STARTED" ;;
+    'show nas-managed-services-reconcile.service --property=ActiveState --value') echo "$STATE" ;;
+    'show nas-managed-services-reconcile.service --property=Result --value') echo "$RESULT" ;;
+    'start nas-managed-services-reconcile.service') echo start; rm -f "$PENDING" ;;
+    *) exit 99 ;;
+  esac
+}
+wait_oneshot_completed() { echo completed; }
+wait_inactive() { echo inactive; }
+"""
+                    run = subprocess.run(
+                        [
+                            "bash",
+                            "-c",
+                            script
+                            + guard.replace("/run/nas-control/reconcile.pending", str(marker))
+                            + "\nwait_reconciliation_idle",
+                        ],
+                        env={
+                            **os.environ,
+                            "STARTED": started,
+                            "STATE": state,
+                            "RESULT": result,
+                            "PENDING": str(marker),
+                        },
+                        capture_output=True,
+                        text=True,
+                        timeout=5,
+                        check=False,
+                    )
+                    self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+                    expected = ["start", "completed", "inactive"] if needs_start else ["completed", "inactive"]
+                    self.assertEqual(run.stdout.splitlines(), expected)
+
     def test_installed_zap_runs_every_mode_and_keeps_each_failure_fatal(self) -> None:
         source = FINAL_BROWSER.read_text(encoding="utf-8")
         block = source.split("  zap-fuzz)\n", 1)[1].split("\n    ;;", 1)[0]
