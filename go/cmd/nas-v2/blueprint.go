@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 )
