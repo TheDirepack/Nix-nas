@@ -66,11 +66,11 @@ The full QEMU system closure contains thousands of store paths. Fetching those p
 - `storage`; and
 - `vm-drivers`.
 
-The action imports restored fragments and builds/exports only missing roots with `scripts/vm-bundles.sh save-missing`. These five granular caches remain cross-run acceleration only.
+The action imports restored fragments and builds/exports only missing roots with `scripts/vm-bundles.sh save-missing`. A cached driver delta depends on all four base bundles, so independently evicted application roots are realized before importing that delta. These five granular caches remain cross-run acceleration only.
 
 After those reusable roots are available, `scripts/system-handoff.sh save` builds the exact `nas-ci-ready` and `nas-qemu` `system.build.toplevel` outputs, enumerates their complete Nix store closure, exports the closure as `system-closures.nar.gz`, and records both a path manifest and strict SHA-256 checksum. The producer verifies the package handoff and exact system handoff before publication.
 
-The action then publishes one `vm-bundle-handoff` artifact for the current workflow run containing both the reusable bundle fragments and exact system closure export. Downstream integration, installer, and installed-security runners verify and import **both** layers before executing. They do not independently restore the five package caches or cold-build the full system closure again; their remaining Nix work is limited to the test/configuration delta needed by that consumer.
+The action then publishes one `vm-bundle-handoff` artifact for the current workflow run containing both the reusable bundle fragments and exact system closure export. The NAR streams are already compressed, so the artifact transport does not recompress them. Downstream integration, installer, and installed-security runners verify and import **both** layers before executing. They do not independently restore the five package caches or cold-build the full system closure again; their remaining Nix work is limited to the test/configuration delta needed by that consumer.
 
 Downstream runners use `vm-bundles.sh import <dir> --consume`: verify the full
 package checksums, import core first, and verify each bundle's promised store
