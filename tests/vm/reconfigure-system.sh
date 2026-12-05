@@ -6,13 +6,15 @@ SENTINEL="${NAS_TEST_INSTALL_SENTINEL:-/var/lib/nas-install-test/reinstall-senti
 TIMEOUT="${NAS_TEST_REBUILD_TIMEOUT:-1800}"
 PACKAGE_UPGRADE="${NAS_TEST_PACKAGE_UPGRADE:-0}"
 UPGRADE_STATE=/var/lib/nas-test/package-upgrade
+HOST_CACHE="${NAS_TEST_HOST_CACHE:-0}"
+NAS_QEMU_GUEST_CACHE_OPTIONS=()
 
 log() { printf '\n==> %s\n' "$*"; }
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 rebuild() {
   local status
   if timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
-    "$TIMEOUT" nixos-rebuild "$@" --option warn-dirty false; then
+    "$TIMEOUT" nixos-rebuild "$@" "${NAS_QEMU_GUEST_CACHE_OPTIONS[@]}" --option warn-dirty false; then
     if [[ "$PACKAGE_UPGRADE" == 0 ]]; then
       nas-vm-guest-test --oci-probe verify --stage "rebuild $1" || return $?
     fi
@@ -76,6 +78,9 @@ fi
 [[ -f "$SOURCE/flake.nix" ]] || fail "reviewed source flake is missing: $SOURCE"
 [[ "$(cat "$SENTINEL" 2>/dev/null || true)" == preserve-me ]] || fail "installer persistence sentinel is missing"
 [[ "$PACKAGE_UPGRADE" == 0 || "$PACKAGE_UPGRADE" == 1 ]] || fail "invalid package upgrade test mode"
+# shellcheck source=/dev/null
+source "$SOURCE/scripts/lib/nas-qemu-cache.sh"
+nas_qemu_guest_cache_options "$HOST_CACHE" /run/nas-qemu-cache
 
 # The official ISO test creates a fresh pool shortly before the generation
 # drills. If the real 06:00 health timer fires before Sanoid's first hourly

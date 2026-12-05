@@ -111,6 +111,14 @@ and full browser/security suites belong to the fresh-install and integration
 legs; they are not repeated on the package-upgrade leg.
 Use `NAS_QEMU_PACKAGE_UPGRADE=1 ./scripts/qemu-test.sh installer` for this path.
 
+CI can set `NAS_QEMU_HOST_CACHE=1` after importing the verified system
+handoff. The disposable QEMU runner exports the already-realized current
+system closure as a run-local signed binary cache. The official ISO and
+installed guest mount it read-only over 9p and add the public key and
+substituter only for installation/rebuild commands. Missing paths use
+ordinary Nix substitutes/builds. No host daemon, store or private signing
+key is shared. Local cold runs default to the original uncached path.
+
 Run it with:
 
 ```bash

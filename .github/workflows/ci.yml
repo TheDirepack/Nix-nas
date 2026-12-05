@@ -841,6 +841,7 @@ jobs:
         id: lifecycle
         env:
           NAS_QEMU_PACKAGE_UPGRADE: ${{ matrix.package_upgrade }}
+          NAS_QEMU_HOST_CACHE: "1"
         run: nix develop .#qemu-test -c ./scripts/qemu-test.sh installer
       - name: Final VM browser, layout, accessibility, and security checks
         if: ${{ !cancelled() && matrix.package_upgrade == '0' && steps.lifecycle.outcome == 'success' }}
@@ -981,6 +982,8 @@ jobs:
           bash scripts/system-handoff.sh import "$RUNNER_TEMP/vm-bundles"
           df -h "$RUNNER_TEMP" /nix/store
       - name: Provision installed appliance once
+        env:
+          NAS_QEMU_HOST_CACHE: "1"
         run: nix develop .#qemu-test -c ./scripts/qemu-test.sh installer
       - name: Installed-command and HTTP adversarial checks
         id: installed-command

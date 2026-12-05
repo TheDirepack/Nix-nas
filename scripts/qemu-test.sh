@@ -6,6 +6,8 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT/tests/vm/timeout-budget.sh"
 # shellcheck disable=SC1091
 source "$ROOT/scripts/lib/nas-qemu-process.sh"
+# shellcheck disable=SC1091
+source "$ROOT/scripts/lib/nas-qemu-cache.sh"
 export NAS_VM_TIMEOUT_BUDGET_FILE="${NAS_VM_TIMEOUT_BUDGET_FILE:-$ROOT/tests/vm/timeout-budget.json}"
 MODE="${1:-all}"
 DEFAULT_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/nixos-nas-qemu"
@@ -569,6 +571,9 @@ run_installer() {
   # Deliberately script-global: a deferred EXIT/TERM trap can run after
   # run_installer returns and must still know whether this run owns the VM.
   vm_started_by_this_run=false
+  NAS_QEMU_RUN_CACHE_DIR=""
+  local host_cache="${NAS_QEMU_HOST_CACHE:-0}"
+  local -a host_cache_args=()
   local ssh_key ssh_key_dir full_suite_skip_fuzz github_actions=false
   local package_upgrade="${NAS_QEMU_PACKAGE_UPGRADE:-0}" reconfigure_timeout rebuild_timeout
   local -a accel network_args ssh_args
@@ -588,16 +593,29 @@ run_installer() {
   cleanup_vm() {
     # Never terminate a VM that existed before this installer was invoked.
     # A deferred EXIT/TERM trap may run after run_installer's locals are gone.
-    [[ "${vm_started_by_this_run:-false}" == true ]] || return 0
-    local cleanup_pidfile="$STATE_DIR/qemu.pid"
-    nas_qemu_cleanup_pidfile "$cleanup_pidfile" 20 || {
-      local pid_status=$?
-      (( pid_status == 2 )) && die "refusing to clean up a pidfile owned by a non-QEMU process: $cleanup_pidfile"
-      return "$pid_status"
-    }
+    if [[ "${vm_started_by_this_run:-false}" == true ]]; then
+      local cleanup_pidfile="$STATE_DIR/qemu.pid"
+      nas_qemu_cleanup_pidfile "$cleanup_pidfile" 20 || {
+        local pid_status=$?
+        (( pid_status == 2 )) && die "refusing to clean up a pidfile owned by a non-QEMU process: $cleanup_pidfile"
+        return "$pid_status"
+      }
+    fi
+    if [[ -n "${NAS_QEMU_RUN_CACHE_DIR:-}" ]]; then
+      rm -rf -- "$NAS_QEMU_RUN_CACHE_DIR"
+      NAS_QEMU_RUN_CACHE_DIR=""
+    fi
   }
 
   [[ "$package_upgrade" == 0 || "$package_upgrade" == 1 ]] || die "NAS_QEMU_PACKAGE_UPGRADE must be 0 or 1"
+  [[ "$host_cache" == 0 || "$host_cache" == 1 ]] || die "NAS_QEMU_HOST_CACHE must be 0 or 1"
+  if [[ "$host_cache" == 1 ]]; then
+    [[ "$persistent_mode" == 0 && "$reuse_installed" == 0 && "$KEEP_VM" == 0 ]] ||
+      die "host cache requires a fresh disposable installer run"
+    [[ "$STATE_DIR" =~ ^/[A-Za-z0-9_./-]+$ ]] || die "unsupported host cache state path"
+    need nix
+    need nix-store
+  fi
   reconfigure_timeout="${NAS_QEMU_RECONFIGURE_TIMEOUT:-$(nas_vm_timeout_value reconfigure)}"
   rebuild_timeout="$(nas_vm_timeout_value reconfigureBuild)"
   if [[ "$package_upgrade" == 1 ]]; then
@@ -641,6 +659,12 @@ run_installer() {
   # Arm cleanup only after the shared-pidfile check above. A refusal that
   # protects a live persistent VM must not run the EXIT trap and stop it.
   trap cleanup_vm EXIT INT TERM
+  if [[ "$host_cache" == 1 ]]; then
+    NAS_QEMU_RUN_CACHE_DIR="$(mktemp -d "$STATE_DIR/host-cache.XXXXXX")"
+    log "Exporting existing host system closure as a signed local cache"
+    nas_qemu_prepare_host_cache "$ROOT" "$NAS_QEMU_RUN_CACHE_DIR"
+    host_cache_args=(-virtfs "local,path=$NAS_QEMU_RUN_CACHE_DIR/public,mount_tag=nas-nix-cache,security_model=none,readonly=on")
+  fi
   if [[ "$reuse_installed" != 1 && ( "$KEEP_VM" != 1 || ! -s "$os_disk" || ! -s "$ssh_key" || "$marker_id" != "$source_id" ) ]] || \
      [[ ! -s "$os_disk" || ! -s "$ssh_key" || ! -s "$install_marker" ]]; then
     iso="$(download_iso)"
@@ -659,7 +683,7 @@ run_installer() {
     options="$(cat "$boot_dir/options") console=ttyS0,115200n8 systemd.show_status=1"
     log "Installing NixOS NAS into a fresh QEMU disk"
     vm_started_by_this_run=true
-    expect "$ROOT/tests/vm/install.expect" \
+    NAS_QEMU_HOST_CACHE="$host_cache" expect "$ROOT/tests/vm/install.expect" \
       qemu-system-x86_64 \
       "${accel[@]}" \
       -m "$MEMORY_MIB" -smp "$CPUS" \
@@ -669,6 +693,7 @@ run_installer() {
       -drive "file=$data_disk,format=qcow2,if=virtio" \
       -virtfs "local,path=$source_stage,mount_tag=nas-source,security_model=none,readonly=on" \
       -virtfs "local,path=$ssh_key_dir,mount_tag=nas-ssh-key,security_model=none,readonly=on" \
+      "${host_cache_args[@]}" \
       -device virtio-rng-pci \
       "${network_args[@]}" \
       -pidfile "$pidfile" \
@@ -714,6 +739,7 @@ run_installer() {
         -drive "file=$os_disk,format=qcow2,if=virtio" \
         -drive "file=$data_disk,format=qcow2,if=virtio" \
         "${extra_drive_args[@]}" \
+        "${host_cache_args[@]}" \
         -device virtio-rng-pci \
         "${network_args[@]}" \
         -display none -serial "file:$boot_log" -daemonize -pidfile "$pidfile"
@@ -781,7 +807,7 @@ run_installer() {
     ssh "${ssh_args[@]}" \
       -o ServerAliveInterval=15 -o ServerAliveCountMax=20 \
       -p "$SSH_PORT" admin@127.0.0.1 \
-      "sudo -n env NAS_TEST_REBUILD_TIMEOUT=$rebuild_timeout NAS_TEST_PACKAGE_UPGRADE=$package_upgrade nas-vm-reconfigure-test"
+      "sudo -n env NAS_TEST_REBUILD_TIMEOUT=$rebuild_timeout NAS_TEST_PACKAGE_UPGRADE=$package_upgrade NAS_TEST_HOST_CACHE=$host_cache nas-vm-reconfigure-test"
 
   ssh "${ssh_args[@]}" \
     -p "$SSH_PORT" admin@127.0.0.1 'sudo -n poweroff' >/dev/null 2>&1 || true
