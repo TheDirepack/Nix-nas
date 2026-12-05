@@ -87,6 +87,21 @@ class PrepareCoverageBaselineTests(unittest.TestCase):
             )
         self.assertNotIn("Traceback", stderr.getvalue())
 
+    def test_check_mode_never_modifies_fixtures_and_rejects_stale_measurements(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            for relative, stale, _replacement in baseline.FIXES:
+                self.write_fixture(root, relative, stale)
+            with mock.patch.object(sys, "argv", ["prepare-coverage-baseline.py", tmp, "--check"]):
+                self.assertEqual(baseline.main(), 1)
+            for relative, stale, replacement in baseline.FIXES:
+                self.assertEqual((root / relative).read_text(encoding="utf-8"), stale)
+                self.write_fixture(root, relative, replacement)
+            with mock.patch.object(sys, "argv", ["prepare-coverage-baseline.py", tmp, "--check"]):
+                self.assertEqual(baseline.main(), 0)
+            for relative, _stale, replacement in baseline.FIXES:
+                self.assertEqual((root / relative).read_text(encoding="utf-8"), replacement)
+
     def test_cli_reports_invalid_root_without_a_traceback(self) -> None:
         stderr = io.StringIO()
         with mock.patch.object(sys, "argv", ["prepare-coverage-baseline.py", "x" * 300]):

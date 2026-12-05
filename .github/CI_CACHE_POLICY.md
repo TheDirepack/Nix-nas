@@ -44,7 +44,7 @@ The unit branch always produces current-branch coverage when its test runner rea
 
 The comparison checks out the exact main-branch revision. Before measuring an uncached baseline, `scripts/prepare-coverage-baseline.py` targets only the documented stale test-fixture assertions or values. It alters no production source and ignores no test failures.
 
-CI caches `main-coverage.json` by the exact main revision, the baseline-preparation helper hash, runner operating system, and `CI_CACHE_SCHEMA`. On a cache hit the coverage-drift job does not install Nix merely to compare two JSON measurements. Current-branch tests and current coverage generation always run in the unit qualification branch.
+Successful main-branch unit jobs publish their existing coverage report as a reusable baseline only when the baseline-preparation helper confirms no stale fixtures. PRs restore the same exact key: main revision, coverage helper/runner/qualification source hash, runner operating system, and `CI_CACHE_SCHEMA`. Unrelated workflow-only edits do not invalidate the key. A cache miss still measures the main baseline; stale-revision partial restores are not used. Both measurements require Go binaries and the same fast-test population. Current-branch unit tests and coverage always run.
 
 ## Immutable installer media
 

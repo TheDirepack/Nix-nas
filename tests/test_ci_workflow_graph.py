@@ -228,18 +228,24 @@ class CiWorkflowGraphTests(unittest.TestCase):
         self.assertNotIn("main-coverage-cache=", self.run_text(coverage))
 
     def test_coverage_baseline_cache_is_keyed_by_the_resolved_main_revision(self) -> None:
+        checkout = next(
+            step for step in self.jobs["coverage-diff"]["steps"] if step.get("with", {}).get("path") == "main"
+        )
+        self.assertEqual(
+            checkout["with"]["ref"],
+            "${{ github.base_ref == 'main' && github.event.pull_request.base.sha || 'main' }}",
+        )
         step = next(step for step in self.jobs["coverage-diff"]["steps"] if step.get("id") == "main-coverage")
         key = step["with"]["key"]
-        restore = step["with"]["restore-keys"]
         # One baseline per main revision: PRs sharing a base commit reuse it, a
         # new main commit cannot inherit an older measurement.
         self.assertTrue(key.endswith("-${{ steps.main-baseline.outputs.sha }}"), key)
         self.assertIn("${{ env.CI_CACHE_SCHEMA }}-coverage-main-", key)
-        self.assertNotIn("steps.main-baseline.outputs.sha", restore)
-        self.assertIn("${{ env.CI_CACHE_SCHEMA }}-coverage-main-", restore)
+        self.assertNotIn("restore-keys", step["with"])
         self.assertIn("main-coverage-revision.txt", step["with"]["path"])
         drift = next(step for step in self.jobs["coverage-diff"]["steps"] if step.get("id") == "drift")
         self.assertIn("main-coverage-revision.txt", str(drift))
+        self.assertIn("steps.main-baseline.outputs.sha", str(drift))
 
     def test_coverage_baseline_uses_the_same_test_population_as_current(self) -> None:
         unit_script = self.qualification_script.split("  unit)\n", 1)[1].split("    # Invoked indirectly", 1)[0]
@@ -263,7 +269,31 @@ class CiWorkflowGraphTests(unittest.TestCase):
             if step.get("id") == "main-coverage":
                 key = step["with"]["key"]
                 self.assertIn("scripts/ci-qualification.sh", key)
-                self.assertIn(".github/workflows/ci.yml", key)
+                self.assertIn("scripts/run-unit-tests.py", key)
+                self.assertNotIn(".github/workflows/ci.yml", key)
+        self.assertEqual(baseline["env"]["NAS_REQUIRE_GO_BINARIES"], "1")
+
+    def test_successful_main_unit_run_publishes_the_exact_reusable_coverage_key(self) -> None:
+        steps = self.jobs["unit"]["steps"]
+        candidate = next(step for step in steps if step.get("id") == "main-coverage-candidate")
+        producer = next(step for step in steps if step.get("name") == "Save successful main coverage baseline")
+        consumer = next(step for step in self.jobs["coverage-diff"]["steps"] if step.get("id") == "main-coverage")
+        self.assertEqual(
+            candidate["if"],
+            "github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.checks.outcome == 'success'",
+        )
+        self.assertEqual(producer["if"], "steps.main-coverage-candidate.outcome == 'success'")
+        self.assertLess(steps.index(candidate), steps.index(producer))
+        self.assertEqual(producer["with"]["path"], consumer["with"]["path"])
+        self.assertEqual(
+            producer["with"]["key"].replace("${{ github.sha }}", "${{ steps.main-baseline.outputs.sha }}"),
+            consumer["with"]["key"],
+        )
+        self.assertIn("prepare-coverage-baseline.py . --check", candidate["run"])
+        self.assertIn('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"', candidate["run"])
+        self.assertIn("cp coverage.json main-coverage.json", candidate["run"])
+        self.assertIn("printf '%s\\n' \"$GITHUB_SHA\" > main-coverage-revision.txt", candidate["run"])
+        self.assertEqual(producer["continue-on-error"], "true")
 
     def test_qualification_gate_joins_all_parallel_checks_once(self) -> None:
         gate = self.jobs["qualification"]

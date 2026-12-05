@@ -31,7 +31,7 @@ FIXES: tuple[tuple[str, str, str], ...] = (
 )
 
 
-def prepare(root: Path) -> int:
+def prepare(root: Path, *, check: bool = False) -> int:
     sources: dict[Path, str] = {}
     stale_fixes: list[tuple[Path, str, str]] = []
     for relative, stale, replacement in FIXES:
@@ -42,6 +42,8 @@ def prepare(root: Path) -> int:
             raise ValueError(f"{relative}: expected at most one stale fixture, found {count}")
         if count == 1:
             stale_fixes.append((path, stale, replacement))
+    if check:
+        return len(stale_fixes)
     for path, stale, replacement in stale_fixes:
         sources[path] = sources[path].replace(stale, replacement)
     for path in {path for path, _stale, _replacement in stale_fixes}:
@@ -52,12 +54,16 @@ def prepare(root: Path) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Correct known test-only fixtures before measuring main coverage")
     parser.add_argument("root", type=Path)
+    parser.add_argument("--check", action="store_true", help="check without modifying fixtures; exit 1 if stale")
     args = parser.parse_args()
     try:
-        changed = prepare(args.root)
+        changed = prepare(args.root, check=args.check)
     except (OSError, ValueError) as exc:
         print(f"prepare-coverage-baseline: {exc}", file=sys.stderr)
         return 2
+    if args.check:
+        print(f"Found {changed} stale main-branch coverage fixtures (no changes made)")
+        return int(changed != 0)
     print(f"Corrected {changed} stale main-branch coverage fixtures")
     return 0
 
