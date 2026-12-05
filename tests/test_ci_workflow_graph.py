@@ -132,9 +132,12 @@ class CiWorkflowGraphTests(unittest.TestCase):
         self.assertIn("bash -n .github/ci-checks.sh", independent)
 
     def test_go_checks_are_owned_by_required_qualification_branches(self) -> None:
-        self.assertIn("./scripts/go-check.sh --static-only", self.qualification_script)
-        self.assertIn("./scripts/go-coverage.py", self.qualification_script)
-        self.assertIn("./scripts/run-security-tests.py --go-covered-by-qualification", self.qualification_script)
+        static_code = self.qualification_script.split("  static-code)", 1)[1].split("  static-shell)", 1)[0]
+        unit = self.qualification_script.split("  unit)", 1)[1].split("  security)", 1)[0]
+        security = self.qualification_script.split("  security)", 1)[1].split("  nonroot)", 1)[0]
+        self.assertIn("./scripts/go-check.sh --static-only", static_code)
+        self.assertIn("nix develop .#test -c python3 scripts/go-coverage.py", unit)
+        self.assertIn("./scripts/run-security-tests.py --go-covered-by-qualification", security)
         self.assertTrue({"static-code", "unit", "security"} <= self.needs(self.jobs["qualification"]))
         go_checks = (ROOT / "scripts/go-check.sh").read_text(encoding="utf-8")
         self.assertIn("if ! $static_only; then", go_checks)
