@@ -224,12 +224,15 @@ class VmBundleScriptTests(unittest.TestCase):
         self.assertFalse(output.exists(), "a failed key evaluation must not write any .key files")
 
     def test_keys_emits_github_output_lines_and_key_files(self) -> None:
-        env, _, _ = self._fake_environment()
+        env, nix_log, _ = self._fake_environment()
         out_dir = self._root / "keys"
         result = self._run("keys", str(out_dir), env=env)
         self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
         lines = result.stdout.splitlines()
         self.assertEqual(len(lines), len(EXPECTED_BUNDLES))
+        calls = nix_log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(calls), len(DRIVER_KEY_ROOTS))
+        self.assertEqual(len(set(calls)), len(DRIVER_KEY_ROOTS))
         for name in EXPECTED_BUNDLES:
             if name == "vm-drivers":
                 expected_hash = "-".join(FAKE_HASHES[root] for root in DRIVER_KEY_ROOTS)
