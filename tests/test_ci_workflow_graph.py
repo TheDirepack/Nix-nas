@@ -115,12 +115,32 @@ class CiWorkflowGraphTests(unittest.TestCase):
     def test_shared_prerequisites_run_before_parallel_fanout(self) -> None:
         prerequisites = self.jobs["prerequisites"]
         text = self.serialized(prerequisites)
-        self.assertIn("./.github/actions/setup-nix-ci", text)
-        self.assertIn("nix develop .#test -c true", text)
+        self.assertNotIn("./.github/actions/setup-nix-ci", text)
+        self.assertNotIn("nix develop", text)
         self.assertIn("scripts/ci-qualification.sh shared", text)
         self.assertIn("qualification-shared-logs", text)
         for name in self.PARALLEL:
             self.assertEqual(self.needs(self.jobs[name]), {"prerequisites"})
+
+    def test_source_prerequisites_do_not_repeat_successful_preflight_checks(self) -> None:
+        shared = self.qualification_script.split("  shared)", 1)[1].split("  static-code)", 1)[0]
+        self.assertNotIn("nix develop", shared)
+        self.assertIn("./scripts/preflight.sh || {", shared)
+        recovery, independent = shared.split("    ci_run shared ci-shell-syntax", 1)
+        self.assertIn("./scripts/validate-python-syntax.py", recovery)
+        self.assertIn("./scripts/validate-test-inventory.py", recovery)
+        self.assertIn("bash -n .github/ci-checks.sh", independent)
+
+    def test_go_checks_are_owned_by_required_qualification_branches(self) -> None:
+        self.assertIn("./scripts/go-check.sh --static-only", self.qualification_script)
+        self.assertIn("./scripts/go-coverage.py", self.qualification_script)
+        self.assertIn("./scripts/run-security-tests.py --go-covered-by-qualification", self.qualification_script)
+        self.assertTrue({"static-code", "unit", "security"} <= self.needs(self.jobs["qualification"]))
+        go_checks = (ROOT / "scripts/go-check.sh").read_text(encoding="utf-8")
+        self.assertIn("if ! $static_only; then", go_checks)
+        self.assertIn("go test -count=1 ./...", go_checks)
+        coverage = (ROOT / "scripts/go-coverage.py").read_text(encoding="utf-8")
+        self.assertIn('"test", "-count=1", "-cover", "-coverpkg=./...", "./..."', coverage)
 
     def test_parallel_branches_have_no_cross_dependencies_and_honor_cancellation(
         self,

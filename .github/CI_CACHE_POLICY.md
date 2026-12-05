@@ -10,13 +10,11 @@ The qualification layer is split into one shared prerequisite job followed by in
 
 `npm audit` always queries the current vulnerability database on applicable runs. Cached package-manager data may accelerate dependency installation, but no cached result replaces the audit.
 
-## Shared Nix test-tool preparation
+## Shared source prerequisites
 
-The shared prerequisite job installs Nix through `.github/actions/setup-nix-ci/action.yml`, enables the incremental Nix cache, and realizes `nix develop .#test -c true` before qualification fans out.
+The shared prerequisite job runs source preflight using the runner's existing Python, Node and shell tools. Successful preflight already validates syntax and test inventory; separate diagnostic checks run only when preflight fails. The CI helper's shell syntax is checked independently. Nix-dependent branches retain their pinned toolchain and own setup.
 
-That realization is intentionally sequential because the static, unit, security, and nonroot branches all use the same pinned test-tool closure. The later runners still install Nix locally, but the expensive package realization is already available through the shared Nix cache instead of being independently resolved cold in every branch.
-
-Branch-specific prerequisites remain branch-local. For example, Node setup is not performed by the shared job because only the Cockpit branch needs it at that stage.
+Do not warm the complete test shell on the shared runner: that consumes a runner and hundreds of store-path transfers before fan-out, and the incremental cache can be rate-limited. Compare warm and cold qualification wall time after the change; cold cache behavior must not be inferred from warm timings.
 
 ## JavaScript dependency caches
 
@@ -98,7 +96,7 @@ Basic success is not merge qualification. Draft and fast runs publish `Basic pip
 
 ## Pipeline ordering
 
-1. **Shared qualification prerequisites** — validate repository/test contracts and realize the pinned Nix test-tool closure once so later Nix qualification branches can reuse it through the shared cache.
+1. **Shared qualification prerequisites** — validate repository/test contracts without realizing a Nix test shell.
 2. **Parallel qualification fan-out** — static/configuration, unit/coverage, security/Caddy, unprivileged hermeticity, and Cockpit qualification run independently. Each branch owns only prerequisites that do not benefit the others and reports all of its subcheck failures before failing.
 3. **PR coverage drift** — when applicable, start as soon as the unit branch finishes and compare current coverage with the exact main baseline without waiting for unrelated qualification branches.
 4. **Qualification gate** — join the shared prerequisites and every parallel qualification result. Expensive product preparation starts only after the complete inexpensive qualification layer succeeds.

@@ -77,7 +77,7 @@ Git, Python, and core utility commands required by the wrapper.
 
 ## KeePass Go checks
 
-Use Go 1.27 to run `./scripts/go-check.sh` for formatting, vet, Staticcheck, gosec, exhaustive switches, and unit tests. Run `python3 scripts/go-coverage.py` to merge Go unit coverage with the Python black-box suites against instrumented Go binaries. The unlock tests build a separate `nasblackbox` variant for explicit unprivileged peer fixtures and exercise the production binary's startup policy separately.
+Use Go 1.27 to run `./scripts/go-check.sh` for formatting, vet, Staticcheck, gosec, exhaustive switches, and unit tests. Run `python3 scripts/go-coverage.py` to merge Go unit coverage with the Python black-box suites against instrumented Go binaries. In aggregate CI, static analysis uses `go-check.sh --static-only`, the unit job runs the instrumented Go tests, and the security job delegates its duplicate Go gates to those required jobs. Standalone commands retain their full defaults. The unlock tests build a separate `nasblackbox` variant for explicit unprivileged peer fixtures and exercise the production binary's startup policy separately.
 
 Run native Go fuzz searches from `go/`, one target at a time. For example:
 
