@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import pathlib
 import re
@@ -25,7 +26,7 @@ def load_vendor_hash():
 
 class GoToolingTests(unittest.TestCase):
     def test_installed_command_help_and_unknown_option_contract(self) -> None:
-        for command in ("nas-keepass-setup", "nas-unlock-api"):
+        for command in ("nas-keepass-setup", "nas-setup", "nas-unlock-api"):
             executable = binary(command)
             for argument, status in (("--help", 0), ("--fuzz-unknown-option", 2)):
                 with self.subTest(command=command, argument=argument):
@@ -85,7 +86,6 @@ class GoToolingTests(unittest.TestCase):
         assert toolchain is not None
         pin = (ROOT / "go/toolchain.nix").read_text(encoding="utf-8")
         self.assertIn(f'version = "{toolchain.group(1)}";', pin)
-
 
     def test_gobra_runs_a_digest_pinned_image_over_opted_in_packages(self) -> None:
         script = (ROOT / "scripts/gobra-check.sh").read_text(encoding="utf-8")

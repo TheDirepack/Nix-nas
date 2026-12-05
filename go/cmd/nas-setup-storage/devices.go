@@ -23,6 +23,7 @@ func deviceNumber(number uint64) string {
 	return fmt.Sprintf("%d:%d", unix.Major(number), unix.Minor(number))
 }
 
+// @ trusted
 func swapDevices() (map[string]bool, error) {
 	table, err := os.ReadFile("/proc/swaps")
 	if err != nil {
@@ -52,6 +53,7 @@ func swapDevices() (map[string]bool, error) {
 	return used, nil
 }
 
+// @ trusted
 func inspectInventory(nodes []blockNode, swaps, seen, unsafe map[string]bool, parents []string, ancestorInUse bool) error {
 	for _, node := range nodes {
 		if node.ID == "" || node.Type == "" || node.ReadOnly == nil || node.Mounts == nil {
@@ -76,6 +78,9 @@ func inspectInventory(nodes []blockNode, swaps, seen, unsafe map[string]bool, pa
 	return nil
 }
 
+// verifyDevices rechecks the block inventory and every device identity.
+//
+// @ trusted
 func verifyDevices(disks []device) error {
 	output, err := run(nil, "lsblk", "--json", "--tree", "--output", "NAME,MAJ:MIN,TYPE,MOUNTPOINTS,RO")
 	if err != nil {
@@ -108,7 +113,11 @@ func verifyDevices(disks []device) error {
 
 // The CLI tools reopen device paths. Refuse aliases in directories that an
 // unprivileged user could redirect between validation and that open.
-func trustedDevicePath(path string) error {
+//
+// @ decreases
+func trustedDevicePath(path string) (err error) {
+	// @ invariant 0 <= hops && hops <= 40
+	// @ decreases 40 - hops
 	for hops := 0; hops < 40; hops++ {
 		if !strings.HasPrefix(path, "/dev/") {
 			return errors.New("device path escapes /dev")
@@ -116,9 +125,13 @@ func trustedDevicePath(path string) error {
 		current := "/"
 		parts := strings.Split(strings.TrimPrefix(path, "/"), "/")
 		redirected := false
-		for index, part := range parts {
+		// @ invariant forall i int :: { &parts[i] } 0 <= i && i < len(parts) ==> acc(&parts[i])
+		// @ invariant !redirected && strings.HasPrefix(path, "/dev/")
+		// @ invariant len(parts) > 0 ==> 0 <= pk && pk <= len(parts)
+		// @ decreases len(parts) - pk
+		for index, part := range parts /*@ with pk @*/ {
 			current = filepath.Join(current, part)
-			var st unix.Stat_t
+			var st /*@@@*/ unix.Stat_t
 			if err := unix.Lstat(current, &st); err != nil {
 				return err
 			}
@@ -131,6 +144,7 @@ func trustedDevicePath(path string) error {
 					return err
 				}
 				remaining := target
+				// @ decreases len(remaining)
 				for strings.HasPrefix(remaining, "../") {
 					remaining = strings.TrimPrefix(remaining, "../")
 				}
@@ -140,7 +154,7 @@ func trustedDevicePath(path string) error {
 				if !filepath.IsAbs(target) {
 					target = filepath.Join(filepath.Dir(current), target)
 				}
-				path = filepath.Join(append([]string{target}, parts[index+1:]...)...)
+				path = filepath.Join(append( /*@ perm(1/2), @*/ []string{target}, parts[index+1:]...)...)
 				redirected = true
 				break
 			}
@@ -155,6 +169,7 @@ func trustedDevicePath(path string) error {
 	return errors.New("too many device path redirects")
 }
 
+// @ trusted
 func verifyIdentity(disk device) error {
 	if err := trustedDevicePath(filepath.Clean(disk.Path)); err != nil {
 		return err
@@ -187,8 +202,8 @@ func verifyIdentity(disk device) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	seq, err := os.ReadFile(filepath.Join(sysPath, "diskseq"))
-	if err != nil || strings.TrimSpace(string(seq)) != disk.DiskSeq || strings.TrimSpace(string(start)) != disk.Start {
+	diskSeq, err := os.ReadFile(filepath.Join(sysPath, "diskseq"))
+	if err != nil || strings.TrimSpace(string(diskSeq)) != disk.DiskSeq || strings.TrimSpace(string(start)) != disk.Start {
 		return changed
 	}
 	return nil

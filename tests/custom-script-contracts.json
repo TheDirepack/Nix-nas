@@ -81,9 +81,14 @@
     },
     "nas-operation-run": {
       "fuzzStrategy": "unknown-argv",
-      "source": "services/nas_operation_lock.py",
+      "sources": [
+        "go/cmd/nas-operation-run/args.go",
+        "go/cmd/nas-operation-run/main.go",
+        "services/nas_operation_lock.py"
+      ],
       "systemTest": "tests/vm/guest-test.sh",
       "tests": [
+        "go/cmd/nas-operation-run/main_test.go",
         "tests/test_operation_lock.py",
         "tests/test_script_inventory.py"
       ]
@@ -114,11 +119,14 @@
     "nas-setup": {
       "fuzzStrategy": "username",
       "sources": [
+        "go/cmd/nas-setup/main.go",
         "services/nas_setup.py",
         "modules/nas/internal/account-tools.nix"
       ],
       "systemTest": "tests/vm/guest-test.sh",
       "tests": [
+        "go/internal/nassetup/firstrun_test.go",
+        "go/internal/nassetup/cli_test.go",
         "tests/test_setup.py",
         "tests/test_adversarial_security.py",
         "tests/test_fuzz_boundaries.py"
