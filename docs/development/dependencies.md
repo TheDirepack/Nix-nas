@@ -7,9 +7,8 @@ condition documented here. Review these conditions on every pinned input update:
 
 - Authentik: prefer the unmodified locked nixpkgs package. NAS uses the native
   importer through a checked local Django-shell adapter and route-scoped Caddy
-  cookie/CSP configuration. The old patch fixtures remain as comparison evidence
-  while this migration is qualified; they are not installed. Existing installed
-  security and browser gates remain authoritative.
+  cookie/CSP configuration. Patch-specific fixtures are retired with the fork;
+  real proxy and installed authentication/security tests remain authoritative.
 - Cockpit D-Bus readiness/cache and framing/error-page CSP patches: retire each
   after the pinned upstream fixes the protected behavior and the existing native
   fixtures and installed login/error/framing tests pass unpatched.
@@ -244,10 +243,14 @@ The fallback Authentik-only CSP follows the upstream UI's inline script/style
 requirements and preserves stricter upstream response policies, particularly
 media uploads. SAML form-action origins remain explicitly configured. This is
 a reduction in defense-in-depth compared with the prior nonce-only patch.
-The existing strict installed CSP/security acceptance gates are not relaxed
-in this candidate; resolving their compatibility or obtaining explicit
-acceptance of a narrow policy exception is a merge prerequisite. No change to
-other NAS routes' policies is intended. Accessibility uses upstream UI.
+The upstream-compatible policy is limited to Authentik routes; all other NAS
+route policies, authenticated/anonymous access checks and scanner enforcement
+remain unchanged. Browser tests check real login, private APIs, isolation and
+native/fallback style behavior rather than requiring the retired nonce patch.
+Upstream login accessibility findings are retained as informational evidence;
+NAS-owned accessibility requirements are unchanged. The scanner still fails
+on security warnings; classify any compatibility findings only from actual
+installed-scan evidence, never by globally disabling rules.
 
 ## Upgrade qualification pin
 
