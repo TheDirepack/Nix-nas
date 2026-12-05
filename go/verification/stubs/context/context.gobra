@@ -1,0 +1,54 @@
+// +gobra
+
+// Trusted declarations for the subset of context used by go/.
+// Contracts follow docs/development/gobra-requirements.md section 4.
+
+package context
+
+import (
+	"time"
+)
+
+// "Background returns a non-nil, empty Context."
+ensures r0 != nil
+decreases _
+func Background() (r0 Context)
+
+decreases _
+func Cause(c Context) (r0 error)
+
+// "returns a derived context"
+ensures ctx != nil
+decreases _
+func WithCancelCause(parent Context) (ctx Context, cancel CancelCauseFunc)
+
+// "returns a derived context"
+ensures r0 != nil
+decreases _
+func WithDeadline(parent Context, d time.Time) (r0 Context, r1 CancelFunc)
+
+// "returns a derived context"
+ensures r0 != nil
+decreases _
+func WithTimeout(parent Context, timeout time.Duration) (r0 Context, r1 CancelFunc)
+
+// "WithoutCancel returns a derived context that points to the parent context and is not canceled when parent is canceled."
+ensures r0 != nil
+decreases _
+func WithoutCancel(parent Context) (r0 Context)
+
+type CancelCauseFunc = func(cause error)
+
+type CancelFunc = func()
+
+type Context interface {
+	Deadline() (deadline time.Time, ok bool)
+
+	Done() (r0 <-chan struct{})
+
+	Err() (r0 error)
+
+	Value(key any) (r0 any)
+}
+
+var DeadlineExceeded error

@@ -1,0 +1,93 @@
+// +gobra
+
+// Trusted declarations for the subset of io/fs used by go/.
+// Contracts follow docs/development/gobra-requirements.md section 4.
+
+package fs
+
+import (
+	"time"
+)
+
+const ModeSymlink FileMode = 134217728
+
+pred (e *PathError) ErrorMem()
+
+ghost
+requires acc(e.ErrorMem(), _)
+decreases
+pure func (e *PathError) IsDuplicableMem() bool
+
+ghost
+preserves e.ErrorMem()
+ensures e.IsDuplicableMem() == old(e.IsDuplicableMem())
+ensures e.IsDuplicableMem() ==> e.ErrorMem()
+decreases
+func (e *PathError) Duplicate()
+
+preserves e.ErrorMem()
+ensures e.IsDuplicableMem() == old(e.IsDuplicableMem())
+decreases
+func (e *PathError) Error() string
+
+*PathError implements error
+
+decreases _
+func (m FileMode) IsRegular() (r0 bool)
+
+decreases _
+func (m FileMode) Perm() (r0 FileMode)
+
+decreases _
+func ValidPath(name string) (r0 bool)
+
+decreases _
+func WalkDir(fsys FS, root string, fn any) (r0 error)
+
+type DirEntry interface {
+	Info() (r0 FileInfo, r1 error)
+
+	IsDir() (r0 bool)
+
+	Name() (r0 string)
+
+	Type() (r0 FileMode)
+}
+
+type FS interface {
+	Open(name string) (r0 File, r1 error)
+}
+
+type File interface {
+	Close() (r0 error)
+
+	Read(p0 []byte) (r0 int, r1 error)
+
+	Stat() (r0 FileInfo, r1 error)
+}
+
+type FileInfo interface {
+	IsDir() (r0 bool)
+
+	ModTime() (r0 time.Time)
+
+	Mode() (r0 FileMode)
+
+	Name() (r0 string)
+
+	Size() (r0 int64)
+
+	Sys() (r0 any)
+}
+
+type FileMode uint32
+
+type PathError struct {
+	Op string
+	Path string
+	Err error
+}
+
+type WalkDirFunc = func(path string, d DirEntry, err error) error
+
+var ErrNotExist error

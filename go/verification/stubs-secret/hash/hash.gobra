@@ -1,0 +1,18 @@
+// +gobra
+
+// Trusted declarations for the subset of hash used by go/.
+// Contracts follow docs/development/gobra-requirements.md section 4.
+
+package hash
+
+type Hash interface {
+	BlockSize() (r0 int)
+
+	Reset()
+
+	Size() (r0 int)
+
+	Sum(b []byte) (r0 []byte)
+
+	Write(p []byte) (n int, err error)
+}
