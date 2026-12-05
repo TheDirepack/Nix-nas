@@ -83,6 +83,8 @@ case "$section" in
       nix develop .#test -c ./scripts/go-check.sh || failed=1
     ci_run static-code gobra-hardening "Gobra verification and negative controls for process hardening" \
       env NAS_GOBRA_RUNTIME=docker ./scripts/gobra-check.sh --check-negative internal/hardening || failed=1
+    ci_run static-code gobra-lineio "Gobra verification and negative controls for bounded stdin" \
+      env NAS_GOBRA_RUNTIME=docker ./scripts/gobra-check.sh --check-negative internal/lineio || failed=1
     ci_run static-code prettier "JavaScript formatting" \
       nix develop .#test -c prettier --check \
       "cockpit/src/**/*.{js,jsx,scss}" "cockpit/e2e/*.mjs" \

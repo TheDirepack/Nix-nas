@@ -1,3 +1,5 @@
+// +gobra
+
 package main
 
 import (
@@ -9,8 +11,11 @@ import (
 
 // exec runs the coordinator validation with inherited stdio except stdin,
 // which carries the KeePass password and must reach only this process.
-func exec(path string, args ...string) txn.Exit {
-	c := osexec.Command(path, args...) // #nosec -- pinned coordinator path
+//
+// @ ensures 0 <= res && res <= 255
+func exec(path string, args ...string) (res txn.Exit) {
+	var list []string = args
+	c := osexec.Command(path, list...) // #nosec -- pinned coordinator path
 	c.Stdout, c.Stderr = os.Stdout, os.Stderr
 	if err := c.Run(); err != nil {
 		if e, ok := err.(*osexec.ExitError); ok && e.ExitCode() > 0 && e.ExitCode() < 256 {

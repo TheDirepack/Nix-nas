@@ -1,3 +1,5 @@
+// +gobra
+
 package secret
 
 import (
@@ -16,33 +18,90 @@ import (
 // fed into a StdinPipe, never into argv or the environment.
 type Payload struct{ s Secret }
 
+/*@
+ghost
+decreases
+pure func (p Payload) Inner() Secret { return p.s }
+@*/
+
+// @ ensures res == p.Inner()
+// @ decreases
+// @ pure
+func (p Payload) secret() (res Secret) { return p.s }
+
+/*@
+ghost
+requires forall i int :: { hs[i] } 0 <= i && i < len(hs) && hs[i] != nil ==> hs[i].Inner() elem all
+requires forall s Secret :: { s elem all } s elem all ==> acc(s.Mem(), _)
+decreases len(hs)
+pure func linesView(hs seq[Holder], all seq[Secret]) seq[byte] {
+	return len(hs) == 0 ? seq[byte]{} :
+		(hs[len(hs)-1] == nil ? linesView(hs[:len(hs)-1], all) :
+			linesView(hs[:len(hs)-1], all) ++ hs[len(hs)-1].Inner().View() ++ seq[byte]{ '\n' })
+}
+@*/
+
 // Lines renders each holder followed by a newline, the keepassxc-cli and
 // nas-secrets stdin convention.
-func Lines(hs ...Holder) Payload {
+//
+// @ requires forall i int :: { &hs[i] } 0 <= i && i < len(hs) ==> acc(&hs[i], 1/2) && hs[i] != nil
+// @ requires forall s Secret :: { s elem holderSecrets(seq(hs)) } s elem holderSecrets(seq(hs)) ==> acc(s.Mem(), 1/2)
+// @ ensures forall i int :: { &hs[i] } 0 <= i && i < len(hs) ==> acc(&hs[i], 1/2) && hs[i] != nil
+// @ ensures forall s Secret :: { s elem holderSecrets(seq(hs)) } s elem holderSecrets(seq(hs)) ==> acc(s.Mem(), 1/2)
+// @ ensures forall i int :: { hs[i] } 0 <= i && i < len(hs) ==> hs[i].Inner() elem holderSecrets(seq(hs))
+// @ ensures res.Inner().Mem() && res.Inner().View() == linesView(seq(hs), holderSecrets(seq(hs)))
+// @ decreases
+func Lines(hs ...Holder) (res Payload) {
+	// @ holderSecretsCover(seq(hs))
+	// @ ghost all := holderSecrets(seq(hs))
 	var out []byte
-	for _, h := range hs {
+	// @ invariant 0 <= i && i <= len(hs)
+	// @ invariant forall j int :: { &hs[j] } 0 <= j && j < len(hs) ==> acc(&hs[j], 1/2) && hs[j] != nil
+	// @ invariant all == holderSecrets(seq(hs))
+	// @ invariant forall j int :: { hs[j] } 0 <= j && j < len(hs) ==> hs[j].Inner() elem all
+	// @ invariant forall s Secret :: { s elem all } s elem all ==> acc(s.Mem(), 1/2)
+	// @ invariant forall j int :: { &out[j] } 0 <= j && j < len(out) ==> acc(&out[j])
+	// @ invariant seq(out) == linesView(seq(hs)[:i], all)
+	// @ decreases len(hs) - i
+	for i := 0; i < len(hs); i++ {
+		h := hs[i]
+		// @ ghost prev := seq(out)
 		out = h.secret().appendRaw(out)
-		out = append(out, '\n')
+		out = append( /*@ perm(1/2), @*/ out, '\n')
+		// @ ghost nxt := seq(hs)[:i+1]
+		// @ assert len(nxt) == i+1 && nxt[i] === h && nxt[:i] == seq(hs)[:i]
+		// @ assert linesView(nxt, all) == prev ++ h.Inner().View() ++ seq[byte]{ '\n' }
 	}
+	// @ assert seq(hs)[:len(hs)] == seq(hs)
 	return Payload{s: FromBytes(out)}
 }
 
 // Exact renders a secret file payload without a trailing newline.
-func Exact(h Holder) Payload {
+//
+// @ requires h != nil && acc(h.Inner().Mem(), 1/16)
+// @ ensures acc(h.Inner().Mem(), 1/16)
+// @ ensures res.Inner().Mem() && res.Inner().View() == h.Inner().View()
+// @ decreases
+func Exact(h Holder) (res Payload) {
 	return Payload{s: FromBytes(h.secret().appendRaw(nil))}
 }
 
 // Destroy zeroises the rendered payload.
+//
+// @ requires p.Inner().Mem()
+// @ ensures p.Inner().Mem() && p.Inner().View() == seq[byte]{}
+// @ decreases
 func (p Payload) Destroy() { p.s.Destroy() }
-
-func (p Payload) secret() Secret { return p.s }
 
 // StdinPipe is the write end of an OS pipe whose read end becomes a child's
 // stdin. It is the only io.Writer secrets are ever written to.
 type StdinPipe struct{ w *os.File }
 
 // NewStdinPipe returns the secret write end and the read end for the child.
-func NewStdinPipe() (*StdinPipe, *os.File, error) {
+//
+// @ ensures err == nil ==> res != nil && acc(&res.w)
+// @ decreases
+func NewStdinPipe() (res *StdinPipe, rd *os.File, err error) {
 	r, w, err := os.Pipe()
 	if err != nil {
 		return nil, nil, fmt.Errorf("secret: stdin pipe: %w", err)
@@ -51,11 +110,20 @@ func NewStdinPipe() (*StdinPipe, *os.File, error) {
 }
 
 // Close closes the write end without sending anything.
-func (p *StdinPipe) Close() error { return p.w.Close() }
+//
+// @ requires acc(&p.w, 1/2)
+// @ decreases
+func (p *StdinPipe) Close() error {
+	return p.w.Close()
+}
 
 // Feed writes the payload and closes the pipe. A child that exits before
 // reading everything yields EPIPE, which is reported but not fatal to the
 // caller's interpretation of the child's own exit status.
+//
+// @ requires dst != nil && acc(&dst.w, 1/2) && acc(p.Inner().Mem(), 1/16)
+// @ ensures acc(p.Inner().Mem(), 1/16)
+// @ decreases
 func (p Payload) Feed(dst *StdinPipe) error {
 	_, werr := dst.w.Write(p.s.bytes())
 	cerr := dst.w.Close()
@@ -65,6 +133,10 @@ func (p Payload) Feed(dst *StdinPipe) error {
 // WriteNewPrivateFile creates name inside root with mode 0600, refusing an
 // existing file or a symlink, and writes the secret. os.Root confines the
 // path to the staging directory.
+//
+// @ requires h != nil && acc(h.Inner().Mem(), 1/16)
+// @ ensures acc(h.Inner().Mem(), 1/16)
+// @ decreases
 func WriteNewPrivateFile(root *os.Root, name string, h Holder) error {
 	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
@@ -79,24 +151,33 @@ func WriteNewPrivateFile(root *os.Root, name string, h Holder) error {
 // contract is to print one (show-zfs-key, show-ntfy-password,
 // show-authentik-bootstrap). It accepts no writer so it cannot be pointed at
 // a log, buffer or file.
+//
+// @ requires h != nil && acc(h.Inner().Mem(), 1/16)
+// @ ensures acc(h.Inner().Mem(), 1/16)
+// @ decreases
 func DiscloseToStdout(prefix Lit, h Holder, suffix Lit) error {
 	var out []byte
 	out = prefix.appendTo(out)
 	out = h.secret().appendRaw(out)
 	out = suffix.appendTo(out)
+	// @ assert seq(out) == strSeq(string(prefix)) ++ h.Inner().View() ++ strSeq(string(suffix))
 	_, err := os.Stdout.Write(out)
-	clear(out)
+	zero(out)
+	// @ assert forall i int :: { out[i] } 0 <= i && i < len(out) ==> out[i] == 0
 	return err
 }
 
 // InstallPrivateFile keeps descriptor ownership and secret bytes inside this
 // sink. Replacement publishes a complete owner-read-only file atomically.
+//
+// @ decreases
 func InstallPrivateFile(src *os.Root, from string, dst *os.Root, to string, uid, gid int, replace bool) error {
 	var reader io.Reader
 	if src != nil {
 		if !filepath.IsLocal(from) || filepath.Base(from) == "." {
 			return errors.New("secret input must be relative to its root")
 		}
+		// @ assert len(from) > 0 && from[0] != '/'
 		parent, err := src.Open(filepath.Dir(from))
 		if err != nil {
 			return err
@@ -108,20 +189,30 @@ func InstallPrivateFile(src *os.Root, from string, dst *os.Root, to string, uid,
 		if err != nil {
 			return err
 		}
-		in := os.NewFile(uintptr(fd), from) // #nosec G115 -- openat succeeded
-		defer in.Close()
-		st, err := in.Stat()
+		// @ assert unix.OpenFlags(fd) == unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC
+		input := os.NewFile(uintptr(fd), from) // #nosec G115 -- openat succeeded
+		defer input.Close()
+		st, err := input.Stat()
 		if err != nil {
 			return err
 		}
 		if !st.Mode().IsRegular() {
 			return errors.New("secret input must be a regular file")
 		}
-		reader = in
+		reader = input
 	}
 	return installPrivateReader(reader, dst, to, uid, gid, replace)
 }
 
+// @ requires complete != nil && acc(complete, 1/2)
+// @ decreases
+func removeIncomplete(dst *os.Root, name string, complete *bool) {
+	if !*complete {
+		_ = dst.Remove(name)
+	}
+}
+
+// @ decreases
 func installPrivateReader(reader io.Reader, dst *os.Root, to string, uid, gid int, replace bool) error {
 	name := to
 	if replace {
@@ -131,12 +222,8 @@ func installPrivateReader(reader io.Reader, dst *os.Root, to string, uid, gid in
 	if err != nil {
 		return err
 	}
-	complete := false
-	defer func() {
-		if !complete {
-			_ = dst.Remove(name)
-		}
-	}()
+	complete /*@@@*/ := false
+	defer removeIncomplete(dst, name, &complete)
 	if reader != nil {
 		_, err = io.Copy(out, reader)
 	}
@@ -159,28 +246,38 @@ func installPrivateReader(reader io.Reader, dst *os.Root, to string, uid, gid in
 }
 
 // ReadStagedZFSKey checks and reads the same staged file descriptor.
-func ReadStagedZFSKey(path string) (HexKey, error) {
+//
+// @ ensures err == nil ==> res.Inner().Mem() && len(res.Inner().View()) == 64
+// @ ensures err == nil ==> forall i int :: { res.Inner().View()[i] } 0 <= i && i < 64 ==> hexSpec(res.Inner().View()[i])
+// @ decreases
+func ReadStagedZFSKey(path string) (res HexKey, err error) {
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return HexKey{}, fmt.Errorf("open staged ZFS key: %w", err)
 	}
+	// @ assert unix.OpenFlags(fd) == unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC
 	file := os.NewFile(uintptr(fd), path) // #nosec G115 -- open succeeded
 	defer file.Close()
-	var st unix.Stat_t
+	var st /*@@@*/ unix.Stat_t
 	if err := unix.Fstat(fd, &st); err != nil {
 		return HexKey{}, err
 	}
 	if st.Mode != unix.S_IFREG|0o400 || st.Uid != 0 || st.Gid != 0 {
 		return HexKey{}, errors.New("ZFS key must be a regular file with mode 0400 and owned by root:root")
 	}
+	// @ assert st.Mode == unix.S_IFREG|0o400 && st.Uid == 0 && st.Gid == 0
 	return ReadHexZFSKey(file)
 }
 
 // ReadHexZFSKey accepts exactly the 64 bytes of a ZFS hex key.
-func ReadHexZFSKey(reader io.Reader) (HexKey, error) {
-	var buf [65]byte
+//
+// @ ensures err == nil ==> res.Inner().Mem() && len(res.Inner().View()) == 64
+// @ ensures err == nil ==> forall i int :: { res.Inner().View()[i] } 0 <= i && i < 64 ==> hexSpec(res.Inner().View()[i])
+// @ decreases
+func ReadHexZFSKey(reader io.Reader) (res HexKey, err error) {
+	var buf /*@@@*/ [65]byte
 	n, err := io.ReadFull(reader, buf[:])
-	defer clear(buf[:])
+	defer zero(buf[:])
 	if n != 64 || !errors.Is(err, io.ErrUnexpectedEOF) {
 		return HexKey{}, errors.New("invalid ZFS key length")
 	}
@@ -193,6 +290,10 @@ func ReadHexZFSKey(reader io.Reader) (HexKey, error) {
 }
 
 // PublishRecoveryKey stages a complete key before replacing the destination.
+//
+// @ requires acc(key.Inner().Mem(), 1/16)
+// @ ensures acc(key.Inner().Mem(), 1/16)
+// @ decreases
 func PublishRecoveryKey(root *os.Root, name string, key HexKey, uid, gid int) error {
 	if !filepath.IsLocal(name) || filepath.Base(name) != name || name == "." {
 		return errors.New("recovery-key destination must be a filename")
@@ -216,13 +317,14 @@ func PublishRecoveryKey(root *os.Root, name string, key HexKey, uid, gid int) er
 		return err
 	}
 	defer unix.Close(stagingFD)
-	var stat unix.Stat_t
+	var stat /*@@@*/ unix.Stat_t
 	if err := unix.Fstat(stagingFD, &stat); err != nil {
 		return err
 	}
 	if stat.Mode&0o777 != 0o700 || int(stat.Uid) != uid {
 		return errors.New("recovery-key staging directory has unsafe ownership or permissions")
 	}
+	// @ assert stat.Mode&0o777 == 0o700 && int(stat.Uid) == uid
 	private, err := os.OpenRoot(fmt.Sprintf("/proc/self/fd/%d", stagingFD))
 	if err != nil {
 		return err
