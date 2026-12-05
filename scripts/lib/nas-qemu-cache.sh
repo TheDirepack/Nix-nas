@@ -40,7 +40,8 @@ nas_qemu_guest_cache_options() {
     return 2
   }
   # Keep normal signature checks and existing public substituters enabled.
-  # shellcheck disable=SC2034 # options are consumed by the sourcing scripts
+  # Options are consumed by the sourcing scripts.
+  # shellcheck disable=SC2034
   NAS_QEMU_GUEST_CACHE_OPTIONS=(
     --option extra-substituters "file://$cache_dir"
     --option extra-trusted-public-keys "$public_key"
