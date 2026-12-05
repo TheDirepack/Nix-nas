@@ -2,6 +2,7 @@ name: CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   push:
     branches: [main]
   schedule:
@@ -9,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       test-tier:
-        description: Test scope for on-demand runs; full adds installer, source fuzz, and the installed-VM tier
+        description: Fast source/browser checks; installer adds both VM matrices; full adds installed security and source fuzz
         type: choice
         required: false
         default: fast
@@ -561,14 +562,23 @@ jobs:
             "cockpit=${{ needs.cockpit.result }}" \
             "coverage-diff=${{ needs.coverage-diff.result }}"
 
-  # Stage 3: source packaging still runs on PRs, but the expensive exact Nix
-  # handoff is produced only when a later integration/release consumer needs it.
+  # Draft PRs and fast dispatches stop after source and browser qualification.
+  # Ready PRs, main pushes, schedules, and explicit installer/full dispatches
+  # must prepare and exercise both VM matrices.
   prepare:
     name: Prepare reusable build handoff
-    if: ${{ !cancelled() && needs.qualification.result == 'success' }}
+    if: >-
+      !cancelled() && needs.qualification.result == 'success' &&
+      ((github.event_name == 'pull_request' && github.event.pull_request.draft == false) ||
+       github.event_name == 'schedule' || github.event_name == 'push' ||
+       (github.event_name == 'workflow_dispatch' &&
+        (github.event.inputs.test-tier == 'installer' || github.event.inputs.test-tier == 'full')))
     needs: [qualification]
     runs-on: ubuntu-24.04
     timeout-minutes: 300
+    outputs:
+      installer-iso-url: ${{ steps.installer-media.outputs.url }}
+      installer-iso-sha256: ${{ steps.installer-media.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Restore reviewed Cockpit bundle
@@ -578,15 +588,10 @@ jobs:
           path: .
       - run: git add -f cockpit/package-lock.json cockpit/dist setup/first-run-wizard/package-lock.json setup/first-run-wizard/dist
       - name: Set up Nix for packaging and reusable handoff
-        if: github.event_name != 'workflow_dispatch' || github.event.inputs.test-tier != 'fast'
         uses: ./.github/actions/setup-nix-ci
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Select VM bundle cache namespace
-        if: >-
-          github.event_name == 'pull_request' || github.event_name == 'schedule' ||
-          github.event_name == 'push' ||
-          (github.event_name == 'workflow_dispatch' && github.event.inputs.test-tier != 'fast')
         id: vm-bundle-namespace
         env:
           FORCE_CACHE_MISS: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.force-cache-miss == 'true' }}
@@ -597,16 +602,11 @@ jobs:
             printf 'suffix=\n' >> "$GITHUB_OUTPUT"
           fi
       - name: Restore/build once and publish complete Nix handoff
-        if: >-
-          github.event_name == 'pull_request' || github.event_name == 'schedule' ||
-          github.event_name == 'push' ||
-          (github.event_name == 'workflow_dispatch' && github.event.inputs.test-tier != 'fast')
         uses: ./.github/actions/prepare-vm-handoff
         with:
           cache-schema: ${{ env.CI_CACHE_SCHEMA }}
           cache-suffix: ${{ steps.vm-bundle-namespace.outputs.suffix }}
       - name: Restore verified source archive
-        if: github.event_name != 'workflow_dispatch' || github.event.inputs.test-tier != 'fast'
         id: source-archive-cache
         continue-on-error: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -614,9 +614,7 @@ jobs:
           path: nas-source-release
           key: ${{ env.CI_CACHE_SCHEMA }}-source-archive-${{ github.sha }}${{ steps.vm-bundle-namespace.outputs.suffix }}
       - name: Package and verify as an untrusted consumer
-        if: >-
-          (github.event_name != 'workflow_dispatch' || github.event.inputs.test-tier != 'fast') &&
-          steps.source-archive-cache.outputs.cache-hit != 'true'
+        if: steps.source-archive-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           out="$GITHUB_WORKSPACE/nas-source-release"
@@ -641,27 +639,41 @@ jobs:
               ./scripts/preflight.sh
           )
       - name: Verify restored source archive
-        if: >-
-          (github.event_name != 'workflow_dispatch' || github.event.inputs.test-tier != 'fast') &&
-          steps.source-archive-cache.outputs.cache-hit == 'true'
+        if: steps.source-archive-cache.outputs.cache-hit == 'true'
         run: |
           archive=$(find nas-source-release -mindepth 2 -maxdepth 2 -type f -name '*.zip' -print -quit)
           test -n "$archive"
           unzip -tq "$archive"
       - name: Save verified source archive
-        if: >-
-          (github.event_name != 'workflow_dispatch' || github.event.inputs.test-tier != 'fast') &&
-          steps.source-archive-cache.outputs.cache-hit != 'true'
+        if: steps.source-archive-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: nas-source-release
           key: ${{ env.CI_CACHE_SCHEMA }}-source-archive-${{ github.sha }}${{ steps.vm-bundle-namespace.outputs.suffix }}
 
-  # Stage 4a: Playwright owns internal parallelism, so use one browser runner.
+      - name: Resolve immutable official installer media
+        id: installer-media
+        run: |
+          set -euo pipefail
+          checksum_file="$(mktemp)"
+          trap 'rm -f -- "$checksum_file"' EXIT
+          checksum_url="$(curl --fail --silent --show-error --location \
+            --proto '=https' --proto-redir '=https' --retry 3 --retry-all-errors \
+            --max-time 60 --output "$checksum_file" --write-out '%{url_effective}' \
+            https://channels.nixos.org/nixos-26.05/latest-nixos-minimal-x86_64-linux.iso.sha256)"
+          sha256="$(awk 'NR == 1 {print $1}' "$checksum_file")"
+          [[ "$sha256" =~ ^[0-9a-fA-F]{64}$ ]] || { echo "Invalid official installer checksum" >&2; exit 1; }
+          [[ "$checksum_url" =~ ^https://releases\.nixos\.org/[^[:space:]]+\.iso\.sha256$ ]] || {
+            echo "Installer checksum did not resolve to an immutable NixOS release URL" >&2
+            exit 1
+          }
+          printf 'url=%s\nsha256=%s\n' "${checksum_url%.sha256}" "${sha256,,}" >> "$GITHUB_OUTPUT"
+
+  # Browser qualification needs the reviewed Cockpit bundle, not the Nix handoff.
   browser:
     name: Deterministic Cockpit browser qualification
-    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
-    needs: [prepare]
+    if: ${{ !cancelled() && needs.prerequisites.result == 'success' && needs.cockpit.result == 'success' }}
+    needs: [prerequisites, cockpit]
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -711,11 +723,7 @@ jobs:
   # Stage 4b: only the two expensive VM variants remain job-level parallelism.
   integration:
     name: Full-stack QEMU integration (${{ matrix.vm }})
-    if: >-
-      !cancelled() && needs.prepare.result == 'success' &&
-      (github.event_name == 'pull_request' || github.event_name == 'schedule' ||
-       github.event_name == 'push' ||
-       (github.event_name == 'workflow_dispatch' && github.event.inputs.test-tier != 'fast'))
+    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
     needs: [prepare]
     runs-on: ubuntu-24.04
     timeout-minutes: 355
@@ -755,18 +763,30 @@ jobs:
       - name: Run ${{ matrix.vm }} NixOS VM integration
         run: nix build ".#checks.x86_64-linux.${{ matrix.check }}" --show-trace -L
 
-  # Stage 5: official-media installation reuses the prepared products.
+  # Official-media qualification needs the prepared products, not the results
+  # of the other VM or browser jobs. Both installer legs remain mandatory.
   installer:
-    name: Official-ISO install, reboot, and final-VM checks
-    if: >-
-      !cancelled() && needs.prepare.result == 'success' &&
-      needs.browser.result == 'success' && needs.integration.result == 'success' &&
-      ((github.event_name == 'workflow_dispatch' &&
-        (github.event.inputs.test-tier == 'full' || github.event.inputs.test-tier == 'installer')) ||
-       github.event_name != 'workflow_dispatch')
-    needs: [prepare, browser, integration]
+    name: ${{ matrix.name }}
+    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
+    needs: [prepare]
     runs-on: ubuntu-24.04
     timeout-minutes: 355
+    env:
+      NAS_NIXOS_ISO_URL: ${{ needs.prepare.outputs.installer-iso-url }}
+      NAS_NIXOS_ISO_SHA256: ${{ needs.prepare.outputs.installer-iso-sha256 }}
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - name: Official-ISO install, reboot, and final-VM checks
+            mode: initial-install
+            package_upgrade: "0"
+            artifact: final-vm-browser-evidence
+          - name: Official-ISO core OS package upgrade and configuration preservation
+            mode: package-upgrade
+            package_upgrade: "1"
+            artifact: final-vm-upgrade-evidence
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -783,19 +803,11 @@ jobs:
         with:
           name: vm-bundle-handoff
           path: ${{ runner.temp }}/vm-bundles
-      - name: Compute weekly installer epoch
-        id: installer-epoch
-        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
       - name: Restore immutable installer media
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ~/.cache/nixos-nas-qemu/*.iso
-            ~/.cache/nixos-nas-qemu/*.sha256.remote
-            ~/.cache/nixos-nas-qemu/iso-boot
-          key: ${{ env.CI_CACHE_SCHEMA }}-nixos-26.05-media-${{ runner.os }}-${{ steps.installer-epoch.outputs.week }}-${{ hashFiles('scripts/qemu-test.sh') }}
-          restore-keys: |
-            ${{ env.CI_CACHE_SCHEMA }}-nixos-26.05-media-${{ runner.os }}-
+          path: ~/.cache/nixos-nas-qemu/*.iso
+          key: ${{ env.CI_CACHE_SCHEMA }}-nixos-26.05-media-${{ runner.os }}-${{ needs.prepare.outputs.installer-iso-sha256 }}
       - name: Set up Nix with KVM
         uses: ./.github/actions/setup-nix-ci
         with:
@@ -810,39 +822,34 @@ jobs:
           bash scripts/system-handoff.sh import "$RUNNER_TEMP/vm-bundles"
           df -h "$RUNNER_TEMP" /nix/store
       - name: Install exact final-browser dependencies
+        if: matrix.package_upgrade == '0'
         run: npm --prefix cockpit ci --no-audit --no-fund
       - name: Restore final-VM Playwright engines
+        if: matrix.package_upgrade == '0'
         id: installer-playwright
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: ${{ env.CI_CACHE_SCHEMA }}-playwright-${{ runner.os }}-${{ hashFiles('cockpit/package-lock.json') }}
       - name: Install final-VM Playwright engines on cache miss
-        if: steps.installer-playwright.outputs.cache-hit != 'true'
+        if: matrix.package_upgrade == '0' && steps.installer-playwright.outputs.cache-hit != 'true'
         run: npm --prefix cockpit exec -- playwright install chromium firefox webkit
       - name: Install final-VM Playwright system dependencies
+        if: matrix.package_upgrade == '0'
         run: npm --prefix cockpit exec -- playwright install-deps chromium firefox webkit
-      - name: Install from official NixOS media and reboot-test
-        id: fresh-install
+      - name: Install from official NixOS media and qualify the selected lifecycle
+        id: lifecycle
+        env:
+          NAS_QEMU_PACKAGE_UPGRADE: ${{ matrix.package_upgrade }}
         run: nix develop .#qemu-test -c ./scripts/qemu-test.sh installer
       - name: Final VM browser, layout, accessibility, and security checks
+        if: ${{ !cancelled() && matrix.package_upgrade == '0' && steps.lifecycle.outcome == 'success' }}
         env:
-          NAS_FINAL_VM_EVIDENCE_DIR: ${{ runner.temp }}/final-vm-evidence/initial-install
+          NAS_FINAL_VM_EVIDENCE_DIR: ${{ runner.temp }}/final-vm-evidence/${{ matrix.mode }}
         # All browser engines must resolve Authentik's canonical callback host.
         run: |
           echo '127.0.0.1 nas-test.local' | sudo tee -a /etc/hosts
           nix shell nixpkgs#qemu nixpkgs#openssh nixpkgs#curl nixpkgs#nodejs nixpkgs#python3 -c bash ./scripts/qemu-final-browser.sh
-      - name: Qualify older-to-newer NixOS package upgrade on a fresh installation
-        id: package-upgrade
-        if: ${{ !cancelled() && steps.fresh-install.outcome == 'success' }}
-        env:
-          NAS_QEMU_PACKAGE_UPGRADE: "1"
-        run: nix develop .#qemu-test -c ./scripts/qemu-test.sh installer
-      - name: Check the upgraded VM browser and security surfaces
-        if: ${{ !cancelled() && steps.package-upgrade.outcome == 'success' }}
-        env:
-          NAS_FINAL_VM_EVIDENCE_DIR: ${{ runner.temp }}/final-vm-evidence/package-upgrade
-        run: nix shell nixpkgs#qemu nixpkgs#openssh nixpkgs#curl nixpkgs#nodejs nixpkgs#python3 -c bash ./scripts/qemu-final-browser.sh
       - name: Collect final-VM console evidence
         if: always()
         run: |
@@ -850,11 +857,13 @@ jobs:
           mkdir -p "$RUNNER_TEMP/final-vm-evidence"
           cp ~/.cache/nixos-nas-qemu/state/installed-console.log \
             "$RUNNER_TEMP/final-vm-evidence/installed-console.log" 2>/dev/null || true
+          cp ~/.cache/nixos-nas-qemu/state/post-switch-console.log \
+            "$RUNNER_TEMP/final-vm-evidence/post-switch-console.log" 2>/dev/null || true
       - name: Retain final-VM evidence including successful retries
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: final-vm-browser-evidence
+          name: ${{ matrix.artifact }}
           if-no-files-found: ignore
           retention-days: 7
           path: ${{ runner.temp }}/final-vm-evidence
@@ -892,18 +901,55 @@ jobs:
           retention-days: 7
           path: fuzz-evidence/source-fuzz.log
 
-  # Stage 6b: provision once, then run both installed adversarial workloads.
-  installed-security:
-    name: Installed appliance adversarial qualification
+  # Native controls exercise the pinned scanner against local fixtures and do
+  # not consume an installed appliance or a Nix handoff.
+  scanner-controls:
+    name: Native scanner transport and controls
     if: >-
-      !cancelled() && needs.installer.result == 'success' &&
+      !cancelled() && needs.qualification.result == 'success' &&
       (github.event_name == 'schedule' ||
        (github.event_name == 'workflow_dispatch' && github.event.inputs.test-tier == 'full') ||
        (github.event_name == 'push' && github.ref == 'refs/heads/main'))
-    needs: [installer, prepare]
+    needs: [qualification]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      NAS_ZAP_IMAGE: ${{ vars.NAS_ZAP_IMAGE || 'ghcr.io/zaproxy/zaproxy@sha256:781a2bdaea47324e7bab583e2263f21d257b0aee61ed51521a5be45f5f5081ef' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Qualify native scanner transport and controls
+        id: zap-controls
+        env:
+          NAS_ZAP_NATIVE_TEST: "1"
+          NAS_ZAP_NATIVE_OUT: zap-native-controls
+        run: |
+          mkdir -p zap-native-controls
+          set -o pipefail
+          python3 -m unittest tests.slow_zap_native -v 2>&1 | tee zap-native-controls/native-tests.log
+      - name: Retain native scanner evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-scanner-evidence
+          if-no-files-found: ignore
+          retention-days: 7
+          path: zap-native-controls
+
+  # Provision an independent appliance and run both installed adversarial
+  # workloads alongside the other qualification jobs. The summary joins all.
+  installed-security:
+    name: Installed appliance adversarial qualification
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' &&
+      (github.event_name == 'schedule' ||
+       (github.event_name == 'workflow_dispatch' && github.event.inputs.test-tier == 'full') ||
+       (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+    needs: [prepare]
     runs-on: ubuntu-24.04
     timeout-minutes: 355
     env:
+      NAS_NIXOS_ISO_URL: ${{ needs.prepare.outputs.installer-iso-url }}
+      NAS_NIXOS_ISO_SHA256: ${{ needs.prepare.outputs.installer-iso-sha256 }}
       NAS_ZAP_IMAGE: ${{ vars.NAS_ZAP_IMAGE || 'ghcr.io/zaproxy/zaproxy@sha256:781a2bdaea47324e7bab583e2263f21d257b0aee61ed51521a5be45f5f5081ef' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -916,19 +962,11 @@ jobs:
         with:
           name: vm-bundle-handoff
           path: ${{ runner.temp }}/vm-bundles
-      - name: Compute weekly installer epoch
-        id: security-installer-epoch
-        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
       - name: Restore immutable installer media
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ~/.cache/nixos-nas-qemu/*.iso
-            ~/.cache/nixos-nas-qemu/*.sha256.remote
-            ~/.cache/nixos-nas-qemu/iso-boot
-          key: ${{ env.CI_CACHE_SCHEMA }}-nixos-26.05-media-${{ runner.os }}-${{ steps.security-installer-epoch.outputs.week }}-${{ hashFiles('scripts/qemu-test.sh') }}
-          restore-keys: |
-            ${{ env.CI_CACHE_SCHEMA }}-nixos-26.05-media-${{ runner.os }}-
+          path: ~/.cache/nixos-nas-qemu/*.iso
+          key: ${{ env.CI_CACHE_SCHEMA }}-nixos-26.05-media-${{ runner.os }}-${{ needs.prepare.outputs.installer-iso-sha256 }}
       - name: Set up Nix with KVM
         uses: ./.github/actions/setup-nix-ci
         with:
@@ -942,16 +980,6 @@ jobs:
           ./scripts/vm-bundles.sh import "$RUNNER_TEMP/vm-bundles" --consume
           bash scripts/system-handoff.sh import "$RUNNER_TEMP/vm-bundles"
           df -h "$RUNNER_TEMP" /nix/store
-      - name: Qualify native scanner transport and controls
-        id: zap-controls
-        continue-on-error: true
-        env:
-          NAS_ZAP_NATIVE_TEST: "1"
-          NAS_ZAP_NATIVE_OUT: zap-native-controls
-        run: |
-          mkdir -p zap-native-controls
-          set -o pipefail
-          python3 -m unittest tests.slow_zap_native -v 2>&1 | tee zap-native-controls/native-tests.log
       - name: Provision installed appliance once
         run: nix develop .#qemu-test -c ./scripts/qemu-test.sh installer
       - name: Installed-command and HTTP adversarial checks
@@ -988,7 +1016,6 @@ jobs:
             installed-command-fuzz.json
             http-adversarial.json
             zap-report
-            zap-native-controls
             ${{ runner.temp }}/installed-security-evidence
       - name: Report all installed-security failures
         if: always()
@@ -996,14 +1023,18 @@ jobs:
           CI_REPORT_TITLE: Installed appliance adversarial qualification
         run: |
           python3 scripts/ci-check-report.py \
-            "zap-controls=${{ steps.zap-controls.outcome }}" \
             "installed-command=${{ steps.installed-command.outcome }}" \
             "zap=${{ steps.zap.outcome }}"
 
   summary:
-    name: Pipeline summary
+    # Basic/manual checks must never publish the required merge check name.
+    name: >-
+      ${{ ((github.event_name == 'pull_request' && github.event.pull_request.draft) ||
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.test-tier == 'fast')) &&
+      'Basic pipeline summary' || (github.event_name == 'workflow_dispatch' && 'Dispatch pipeline summary') ||
+      'Pipeline summary' }}
     if: ${{ !cancelled() }}
-    needs: [prerequisites, static-code, static-shell, static-nix, unit, security, nonroot, cockpit, coverage-diff, qualification, prepare, browser, integration, installer, source-fuzz, installed-security]
+    needs: [prerequisites, static-code, static-shell, static-nix, unit, security, nonroot, cockpit, coverage-diff, qualification, prepare, browser, integration, installer, source-fuzz, scanner-controls, installed-security]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -1015,6 +1046,7 @@ jobs:
           REF: ${{ github.ref }}
           BASE_REF: ${{ github.base_ref }}
           TEST_TIER: ${{ github.event.inputs.test-tier }}
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
         run: python3 scripts/ci-summary.py
 
   # Repository hygiene is part of the existing CI rather than another workflow.

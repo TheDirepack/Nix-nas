@@ -16,10 +16,18 @@ Source checks reject malformed input, unsafe code patterns, and missing test con
 
 The local matrix `fast` command runs source and security checks only. The
 generated smart-fuzz tier is explicit (`test-matrix.py fuzz`) and should be run
-locally during pre-merge qualification. CI qualifies the full-stack QEMU
-matrix and the official-ISO installer tier on every pull-request commit;
-schedule, main pushes, and explicit `full` dispatches additionally run the installed adversarial
-qualification. A `full` dispatch requires every qualification tier, including installed-command and active ZAP checks. `all` additionally runs
+locally during pre-merge qualification. Draft pull requests run basic source,
+coverage, security, configuration, hermeticity and deterministic browser checks.
+Mark a PR ready for review to trigger both full-stack QEMU integration legs
+and both official-ISO installer legs; subsequent commits to ready PRs repeat
+merge qualification. Draft and fast runs report `Basic pipeline summary`, while
+other manual dispatches report `Dispatch pipeline summary`. Only ready PRs and
+automatic main/scheduled runs publish `Pipeline summary`. Require that exact
+check for merging; basic or manual success alone is not merge qualification.
+An explicit `installer` dispatch runs the VM matrices; schedule, main pushes,
+and explicit `full` dispatches additionally run installed adversarial
+qualification. A `full` dispatch requires every qualification tier, including
+installed-command and active ZAP checks. `all` additionally runs
 the smart-fuzz, Nix configuration/negative-fixture matrix, built-browser,
 native NixOS VM, and official-ISO installer tiers. Each stage has an outer
 deadline; missing heavyweight tools or reviewed frontend artifacts are reported
@@ -28,7 +36,7 @@ source stage also forces complete preflight, so missing Ruff, Pyright,
 ShellCheck, Nix, or reviewed Cockpit artifacts cannot be hidden as a partial
 source pass.
 
-The CI pipeline summary applies event- and dispatch-tier requirements. A job required for that run must succeed; a skipped required job fails pipeline qualification rather than being accepted as an intentional skip.
+The CI pipeline summary applies event- and dispatch-tier requirements. A job required for that run must succeed; a skipped required job fails pipeline qualification rather than being accepted as an intentional skip. Fresh-install and package-upgrade qualification run independently in the installer matrix. Both must succeed, with separate final-VM evidence. The upgrade leg checks a real older-to-reviewed core OS transition and byte-for-byte configuration/data preservation through reboot; the fresh installer and integration legs own full application lifecycle, rollback and browser checks. The deterministic browser suite consumes the reviewed Cockpit bundle directly; the integration, installer, and installed-security workloads consume the prepared Nix handoff without waiting for unrelated runtime tests.
 
 ## 1. Fast source validation
 
@@ -420,8 +428,9 @@ Browser success counters alone cannot qualify authentication. Native fixtures
 must exercise accepted and rejected credentials, reject an authenticated error
 response even when it contains the expected username, preserve cookie mutations
 on the wire and detect the deliberately vulnerable session control. The
-installed-security CI job runs these controls
-before appliance scanning and retains their evidence. A successful fixture scan
+independent scanner-controls CI job runs these controls against local fixtures
+and retains their evidence. It executes concurrently with appliance qualification;
+both jobs must pass for applicable runs to qualify. A successful fixture scan
 verifies the harness, not appliance security.
 
 The installed workload runs both packaged endpoint scans and both automation

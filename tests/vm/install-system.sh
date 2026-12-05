@@ -60,18 +60,20 @@ nixos-install \
 # assume an empty filesystem after the partitioning stage.
 install -d -m 0755 "$TARGET/var/lib/nas-install-test"
 printf '%s\n' preserve-me > "$TARGET/var/lib/nas-install-test/reinstall-sentinel"
-nixos-install \
-  --root "$TARGET" \
-  "${install_args[@]}" \
-  --no-root-passwd \
-  --option accept-flake-config true \
-  --option max-jobs 1 \
-  --option cores 2 \
-  --option warn-dirty false
-grep -qx preserve-me "$TARGET/var/lib/nas-install-test/reinstall-sentinel" || {
-  echo "Repeated nixos-install destroyed unrelated persistent state" >&2
-  exit 2
-}
+if [[ "$PACKAGE_UPGRADE" == 0 ]]; then
+  nixos-install \
+    --root "$TARGET" \
+    "${install_args[@]}" \
+    --no-root-passwd \
+    --option accept-flake-config true \
+    --option max-jobs 1 \
+    --option cores 2 \
+    --option warn-dirty false
+  grep -qx preserve-me "$TARGET/var/lib/nas-install-test/reinstall-sentinel" || {
+    echo "Repeated nixos-install destroyed unrelated persistent state" >&2
+    exit 2
+  }
+fi
 
 admin_home="$TARGET/home/admin"
 [[ -d "$admin_home" ]] || { echo "Installed admin home is missing: $admin_home" >&2; exit 2; }
