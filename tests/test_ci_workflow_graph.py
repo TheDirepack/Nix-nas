@@ -290,6 +290,22 @@ class CiWorkflowGraphTests(unittest.TestCase):
         self.assertIn("DeterminateSystems/magic-nix-cache-action@", text)
         self.assertIn("enable-kvm", text)
 
+    def test_explicit_handoff_producer_disables_redundant_incremental_uploads(self) -> None:
+        inputs = self.nix_setup["inputs"]
+        self.assertEqual(inputs["incremental-cache"]["default"], "true")
+        steps = self.nix_setup["runs"]["steps"]
+        cache = next(step for step in steps if step["name"] == "Enable incremental Nix cache")
+        self.assertEqual(cache["if"], "inputs.incremental-cache == 'true'")
+        for name, job in self.jobs.items():
+            for step in job.get("steps", []):
+                if step.get("uses") != "./.github/actions/setup-nix-ci":
+                    continue
+                with self.subTest(job=name):
+                    if name == "prepare":
+                        self.assertEqual(step["with"]["incremental-cache"], "false")
+                    else:
+                        self.assertNotIn("incremental-cache", step.get("with", {}))
+
     def test_handoff_action_keeps_granular_caches_and_exports_exact_system_closures(
         self,
     ) -> None:
