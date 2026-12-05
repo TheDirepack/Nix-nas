@@ -9,6 +9,10 @@ import (
 	"testing"
 )
 
+type checkpointFunc func(Phase, string) error
+
+func (f checkpointFunc) Check(phase Phase, path string) error { return f(phase, path) }
+
 func TestRollbackAndRetry(t *testing.T) {
 	for _, phase := range []Phase{Staging, Apply, Verification, Commit} {
 		t.Run(string(phase), func(t *testing.T) {
@@ -27,12 +31,12 @@ func TestRollbackAndRetry(t *testing.T) {
 				Changed: []string{fresh, old, stale},
 			}
 			injected := errors.New("injected failure")
-			err := run(context.Background(), req, func(at Phase, path string) error {
+			err := run(context.Background(), req, checkpointFunc(func(at Phase, path string) error {
 				if at == phase && (at != Apply || path == stale) {
 					return injected
 				}
 				return nil
-			})
+			}))
 			if !errors.Is(err, injected) || !strings.Contains(err.Error(), string(phase)) {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -80,12 +84,12 @@ func TestUnpublishedCandidateCanBeDiscardedAfterCollision(t *testing.T) {
 		Changed:     []string{first, second},
 		Unpublished: true,
 	}
-	err := run(context.Background(), req, func(phase Phase, path string) error {
+	err := run(context.Background(), req, checkpointFunc(func(phase Phase, path string) error {
 		if phase == Apply && path == second {
 			return os.WriteFile(path, []byte("collision"), 0600)
 		}
 		return nil
-	})
+	}))
 	if !errors.Is(err, os.ErrExist) {
 		t.Fatalf("expected collision: %v", err)
 	}
@@ -114,7 +118,7 @@ func TestRollbackFailureRetainsCopyAndRestoresOtherFiles(t *testing.T) {
 		Changed: []string{first, second},
 	}
 	injected := errors.New("injected restore failure")
-	err := run(context.Background(), req, func(phase Phase, path string) error {
+	err := run(context.Background(), req, checkpointFunc(func(phase Phase, path string) error {
 		if phase == Verification && path == second {
 			return os.WriteFile(path, []byte("corrupt"), 0644)
 		}
@@ -122,7 +126,7 @@ func TestRollbackFailureRetainsCopyAndRestoresOtherFiles(t *testing.T) {
 			return injected
 		}
 		return nil
-	})
+	}))
 	if !errors.Is(err, injected) || !strings.Contains(err.Error(), "read-back differs") {
 		t.Fatalf("expected verification and rollback errors: %v", err)
 	}
@@ -135,22 +139,100 @@ func TestRollbackFailureRetainsCopyAndRestoresOtherFiles(t *testing.T) {
 }
 
 func TestPrepareStorageDir(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "service", "containers")
-	if err := prepareStorageDir(path, -1); err != nil {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
 		t.Fatal(err)
 	}
+	defer root.Close()
+	if err := prepareStorageDir(root, filepath.Join("service", "containers"), -1); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "service", "containers")
 	info, err := os.Stat(path)
 	if err != nil || info.Mode().Perm() != 0750 {
 		t.Fatalf("unexpected storage permissions: %v, %v", info, err)
 	}
-	if err := prepareStorageDir(filepath.Join(path, "missing"), -1); err != nil {
+	if err := prepareStorageDir(root, filepath.Join("service", "containers", "missing"), -1); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(path, "file"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := prepareStorageDir(filepath.Join(path, "file", "invalid"), -1); err == nil {
+	if err := prepareStorageDir(root, filepath.Join("service", "containers", "file", "invalid"), -1); err == nil {
 		t.Fatal("storage preparation accepted a non-directory ancestor")
+	}
+}
+
+func TestStoragePreparationStaysBeneathItsRoot(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	inside := filepath.Join(root, "service", "data")
+	if err := PrepareStorageIn(context.Background(), root, []string{inside}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(inside); err != nil {
+		t.Fatalf("storage directory was not created: %v", err)
+	}
+	err := PrepareStorageIn(context.Background(), root, []string{filepath.Join(outside, "escape")})
+	if err == nil || !strings.Contains(err.Error(), "outside the permitted output roots") {
+		t.Fatalf("storage preparation accepted a path outside its root: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "escape")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("storage preparation touched a path outside its root: %v", err)
+	}
+}
+
+func TestBundleRejectsSymlinkedParentOutsideItsRoot(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	link := filepath.Join(root, "linked")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	destination := filepath.Join(link, "projection.conf")
+	req := Request{
+		Files:   []File{{destination, []byte("new"), 0644}},
+		Changed: []string{destination},
+		Roots:   []string{root},
+	}
+	err := Run(context.Background(), req)
+	if err == nil {
+		t.Fatal("the worker wrote through a symlinked parent")
+	}
+	if _, statErr := os.Lstat(filepath.Join(outside, "projection.conf")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("the worker escaped its output root: %v", statErr)
+	}
+}
+
+func TestBundleRejectsDestinationOutsideExplicitRoots(t *testing.T) {
+	root := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "projection.conf")
+	req := Request{
+		Files:   []File{{outside, []byte("new"), 0644}},
+		Changed: []string{outside},
+		Roots:   []string{root},
+	}
+	err := Run(context.Background(), req)
+	if err == nil || !strings.Contains(err.Error(), "outside the permitted output roots") {
+		t.Fatalf("the worker accepted a destination outside its roots: %v", err)
+	}
+	if _, statErr := os.Lstat(outside); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("the worker created a destination outside its roots: %v", statErr)
+	}
+}
+
+func TestBundleWithoutRootsFallsBackToTheCommonAncestor(t *testing.T) {
+	root := t.TempDir()
+	inside := filepath.Join(root, "projection.conf")
+	if err := Run(context.Background(), Request{
+		Files:   []File{{inside, []byte("new"), 0644}},
+		Changed: []string{inside},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	checkFile(t, inside, "new", 0644)
+	if _, err := openRoots([]string{string(filepath.Separator)}); err == nil {
+		t.Fatal("the filesystem root was accepted as an output root")
 	}
 }

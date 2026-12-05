@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import atexit
 import hashlib
+import json
 import os
 import pathlib
 import shutil
@@ -17,6 +18,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from typing import Any
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MODULE = ROOT / "go"
@@ -75,3 +77,15 @@ def binary(name: str, *, blackbox: bool = False) -> pathlib.Path:
             raise AssertionError(f"go build {name} failed:\n{result.stderr}")
         _built[key] = output
         return output
+
+
+def v2_snapshot(document: bytes) -> dict[str, Any]:
+    schema = ROOT / "schemas/managed-services-v3.schema.json"
+    result = subprocess.run(
+        [binary("nas-v2"), "compile-snapshot", "--schema", str(schema), "--no-platform"],
+        input=document,
+        capture_output=True,
+        check=True,
+        timeout=10,
+    )
+    return json.loads(result.stdout)
