@@ -220,7 +220,7 @@ v2_expected_units() {
     return 1
   }
   jq -r '
-    # Same unit-name contract as nas_v2_systemd_reconcile; callers pass units after "--".
+    # Same unit-name contract as nas-v2 systemd-reconcile; callers pass units after "--".
     def unit_name: type == "string" and test("\\A[A-Za-z0-9_.@:-]+[.](service|socket|timer|path|target)\\z");
     if type == "object" and .schemaVersion == 1 and (.startUnits | type) == "array" and all(.startUnits[]; unit_name)
       and ((.readinessUnits // []) | type) == "array" and all((.readinessUnits // [])[]; unit_name)

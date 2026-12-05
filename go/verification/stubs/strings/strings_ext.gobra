@@ -1,0 +1,23 @@
+// +gobra
+
+// Declarations used by go/ beyond Gobra's bundled strings stub.
+
+package strings
+
+decreases _
+func Cut(s string, sep string) (before_ string, after string, found bool)
+
+decreases _
+func FieldsFunc(s string, f func(rune) bool) (r0 []string)
+
+decreases _
+func IndexFunc(s string, f func(rune) bool) (r0 int)
+
+decreases _
+func NewReplacer(oldnew ...string) (r0 *Replacer)
+
+decreases _
+func (r *Replacer) Replace(s string) (r0 string)
+
+type Replacer struct {
+}

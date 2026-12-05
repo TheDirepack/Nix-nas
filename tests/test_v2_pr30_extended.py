@@ -16,12 +16,12 @@ SCHEMA = ROOT / "schemas" / "managed-services-v3.schema.json"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_backup as backup  # noqa: E402
-import nas_v2_caddy as caddy  # noqa: E402
-import nas_v2_network as net  # noqa: E402
-import nas_v2_spec as spec  # noqa: E402
-import nas_v2_systemd_reconcile as sysrec  # noqa: E402
-import nas_v2_bootstrap as bootstrap  # noqa: E402
+from tests.v2_reference import nas_v2_backup as backup  # noqa: E402
+from tests.v2_reference import nas_v2_caddy as caddy  # noqa: E402
+from tests.v2_reference import nas_v2_network as net  # noqa: E402
+from tests import v2_reference_spec as spec  # noqa: E402
+from tests import v2_reconcile_native as sysrec  # noqa: E402
+from tests.test_v2_bootstrap import seed_authority  # noqa: E402
 
 try:
     from hypothesis import HealthCheck, given, settings, strategies as st
@@ -240,7 +240,7 @@ class V2SeedGenerationTests(unittest.TestCase):
                 "schemaVersion: 3\nservices:\n  demo:\n    name: Demo\n    workload: {kind: daemon}\n    runtime: {type: systemd, unit: demo.service}\n",
                 encoding="utf-8",
             )
-            result = bootstrap.migrate(desired=desired, seed=seed, marker=marker, schema=SCHEMA, platform=None)
+            result = seed_authority(desired=desired, seed=seed, marker=marker, schema=SCHEMA, platform=None)
             self.assertTrue(result["changed"])
             self.assertEqual(result["reason"], "initial-seed")
             self.assertFalse(marker.exists())
@@ -249,7 +249,7 @@ class V2SeedGenerationTests(unittest.TestCase):
                 "schemaVersion: 3\nservices:\n  new:\n    name: New\n    workload: {kind: daemon}\n    runtime: {type: systemd, unit: new.service}\n",
                 encoding="utf-8",
             )
-            result2 = bootstrap.migrate(desired=desired, seed=seed, marker=marker, schema=SCHEMA, platform=None)
+            result2 = seed_authority(desired=desired, seed=seed, marker=marker, schema=SCHEMA, platform=None)
             self.assertFalse(result2["changed"])
             self.assertIn(result2["reason"], ("authority-exists", "authority-created-concurrently"))
             self.assertIn("demo:", desired.read_text(encoding="utf-8"))
@@ -269,7 +269,7 @@ class V2SeedGenerationTests(unittest.TestCase):
                 encoding="utf-8",
             )
             with self.assertRaises(Exception):
-                bootstrap.migrate(desired=desired, seed=seed, marker=marker, schema=SCHEMA, platform=None)
+                seed_authority(desired=desired, seed=seed, marker=marker, schema=SCHEMA, platform=None)
             self.assertEqual(desired.read_text(encoding="utf-8"), original)
             self.assertTrue(marker.exists())
 
@@ -428,79 +428,6 @@ class V2NestedRouteCaddyTests(unittest.TestCase):
 
 
 class V2BackupCleanupExtendedTests(unittest.TestCase):
-    def inventory(self, artifact: pathlib.Path) -> dict:
-        return {
-            "schemaVersion": 1,
-            "resources": [
-                {
-                    "id": "db",
-                    "path": "/var/lib/db",
-                    "consistency": "native-dump",
-                    "nativeDump": {
-                        "preparationService": "db-dump",
-                        "preparationUnit": "nas-v2-db-dump.service",
-                        "artifactResource": "db-artifact",
-                        "artifactPath": str(artifact),
-                    },
-                }
-            ],
-        }
-
-    def test_prepare_is_atomic_and_cleans_stale_even_on_empty_job(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            staging = root / "staging"
-            artifact = staging / "db-artifact"
-            staging.mkdir(parents=True, exist_ok=True)
-            artifact.mkdir(parents=True, exist_ok=True)
-            (artifact / "old.dump").write_bytes(b"old")
-            inv = root / "inv.json"
-            paths = root / "paths.txt"
-            state = root / "state.json"
-            inv.write_text(json.dumps(self.inventory(artifact)), encoding="utf-8")
-            orig = backup._run
-            orig_root = backup.BACKUP_STAGING_ROOT
-            backup.BACKUP_STAGING_ROOT = staging
-            backup._run = lambda _argv, timeout=60: ""  # type: ignore[assignment]
-            try:
-                with self.assertRaisesRegex(backup.BackupRuntimeError, "without producing data"):
-                    backup.prepare(
-                        inventory_path=inv,
-                        paths_path=paths,
-                        state_path=state,
-                        zfs_bin="/bin/zfs",
-                        systemctl_bin="/bin/systemctl",
-                    )
-            finally:
-                backup._run = orig  # type: ignore[assignment]
-                backup.BACKUP_STAGING_ROOT = orig_root
-            residue = list(staging.rglob("*")) if staging.exists() else []
-            self.assertEqual(residue, [])
-            self.assertFalse(paths.exists())
-            self.assertFalse(state.exists())
-
-    def test_cleanup_is_idempotent_when_no_state(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            state = root / "state.json"
-            paths = root / "paths.txt"
-            paths.write_text("stale\n", encoding="utf-8")
-            result = backup.cleanup(state_path=state, paths_path=paths, zfs_bin="/bin/zfs")
-            self.assertEqual(result["destroyed"], [])
-            self.assertFalse(paths.exists())
-
-    def test_cleanup_is_idempotent_when_called_twice(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            state = root / "state.json"
-            paths = root / "paths.txt"
-            state.write_text(json.dumps({"schemaVersion": 1, "snapshots": []}), encoding="utf-8")
-            paths.write_text("x\n", encoding="utf-8")
-            first = backup.cleanup(state_path=state, paths_path=paths, zfs_bin="/bin/zfs")
-            self.assertEqual(first["destroyed"], [])
-            second = backup.cleanup(state_path=state, paths_path=paths, zfs_bin="/bin/zfs")
-            self.assertEqual(second["destroyed"], [])
-
     def test_verify_rejects_symlink_in_snapshot_tree(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
@@ -546,61 +473,6 @@ class V2BackupCleanupExtendedTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(backup.BackupVerificationError, "symlink"):
                 backup.verify(inventory_path=inventory2, restore_root=restore, pg_restore_bin="/bin/false")
-
-    def test_staging_path_escapes_are_blocked(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp) / "restore"
-            root.mkdir()
-            outside = pathlib.Path(tmp) / "outside.txt"
-            outside.write_text("x", encoding="utf-8")
-            with self.assertRaisesRegex(backup.BackupVerificationError, "escapes verification root"):
-                backup._assert_within_restore_root(outside, root)
-
-    def test_zfs_prepare_cleans_snapshot_on_mountpoint_mismatch(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            inv = root / "inv.json"
-            paths = root / "paths.txt"
-            state = root / "state.json"
-            inv.write_text(
-                json.dumps(
-                    {
-                        "schemaVersion": 1,
-                        "resources": [
-                            {
-                                "id": "data",
-                                "path": "/tank/data",
-                                "dataset": "tank/data",
-                                "consistency": "zfs-snapshot",
-                            }
-                        ],
-                    }
-                ),
-                encoding="utf-8",
-            )
-            calls: list[list[str]] = []
-
-            def fake_run(argv: list[str], timeout: int = 60) -> str:
-                calls.append(argv)
-                if argv[:3] == ["/bin/zfs", "get", "-H"]:
-                    return "/tank/other"
-                return ""
-
-            orig = backup._run
-            backup._run = fake_run  # type: ignore[assignment]
-            try:
-                with self.assertRaisesRegex(backup.BackupRuntimeError, "does not match ZFS dataset.*mountpoint"):
-                    backup.prepare(
-                        inventory_path=inv,
-                        paths_path=paths,
-                        state_path=state,
-                        zfs_bin="/bin/zfs",
-                        systemctl_bin="/bin/systemctl",
-                    )
-            finally:
-                backup._run = orig  # type: ignore[assignment]
-            self.assertFalse(paths.exists())
-            self.assertFalse(state.exists())
 
 
 class V2SystemdFaultInjectionTests(unittest.TestCase):
@@ -824,66 +696,6 @@ class V2SystemdFaultInjectionTests(unittest.TestCase):
 
 
 class V2CrossComponentAndDeadmanTests(unittest.TestCase):
-    def test_zfs_partial_snapshot_is_cleaned_on_second_resource_failure(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            inv = root / "inv.json"
-            paths = root / "paths.txt"
-            state = root / "state.json"
-            inv.write_text(
-                json.dumps(
-                    {
-                        "schemaVersion": 1,
-                        "resources": [
-                            {"id": "a", "path": "/tank/a", "dataset": "tank/a", "consistency": "zfs-snapshot"},
-                            {"id": "b", "path": "/tank/b", "dataset": "tank/b", "consistency": "zfs-snapshot"},
-                        ],
-                    }
-                ),
-                encoding="utf-8",
-            )
-            created: list[str] = []
-
-            def fake_run(argv: list[str], timeout: int = 60) -> str:
-                if argv[0] == "/bin/zfs" and argv[1] == "get":
-                    dataset = argv[-1]
-                    return f"/tank/{dataset.split('/')[-1]}"
-                if argv[:2] == ["/bin/zfs", "snapshot"]:
-                    created.append(argv[2])
-                    return ""
-                if argv[:2] == ["/bin/zfs", "destroy"]:
-                    created.remove(argv[2]) if argv[2] in created else None
-                    return ""
-                raise AssertionError(f"unexpected {argv}")
-
-            call = 0
-            orig = backup._run
-
-            def failing_run(argv: list[str], timeout: int = 60) -> str:
-                nonlocal call
-                if argv[0] == "/bin/zfs" and argv[1] == "get":
-                    call += 1
-                    if call == 2:
-                        raise backup.BackupRuntimeError("simulated ZFS get failure")
-                    return fake_run(argv)
-                return fake_run(argv)
-
-            backup._run = failing_run  # type: ignore[assignment]
-            try:
-                with self.assertRaisesRegex(backup.BackupRuntimeError, "simulated ZFS get failure"):
-                    backup.prepare(
-                        inventory_path=inv,
-                        paths_path=paths,
-                        state_path=state,
-                        zfs_bin="/bin/zfs",
-                        systemctl_bin="/bin/systemctl",
-                    )
-            finally:
-                backup._run = orig  # type: ignore[assignment]
-            self.assertFalse(paths.exists())
-            self.assertFalse(state.exists())
-            self.assertEqual(created, [])
-
     def test_network_projection_rejects_unsafe_lan_zone(self):
         effective = {
             "schemaVersion": 3,
@@ -1024,15 +836,15 @@ class V2ReleaseManifestIdempotenceTests(unittest.TestCase):
         self.assertIn(f"policies/{net.remote_admin_policy_name()}", files)
 
     def test_backend_projection_has_no_application_names(self):
-        text = (ROOT / "services/nas_v2_backup.py").read_text(encoding="utf-8").lower()
+        text = (ROOT / "go/cmd/nas-v2/backup_runtime.go").read_text(encoding="utf-8").lower()
         for name in ("authentik", "copyparty", "syncthing", "vaultwarden"):
             self.assertNotIn(name, text)
-        text2 = (ROOT / "services/nas_v2_network.py").read_text(encoding="utf-8").lower()
+        text2 = (ROOT / "go/cmd/nas-v2/network_projection.go").read_text(encoding="utf-8").lower()
         for name in ("authentik", "copyparty", "vaultwarden"):
             self.assertNotIn(name, text2)
 
     def test_portal_projection_is_sorted_and_visible_only(self):
-        import nas_v2_caddy as portal  # noqa: E402
+        from tests.v2_reference import nas_v2_caddy as portal  # noqa: E402
 
         eff = spec.compile_document(
             {
@@ -1074,15 +886,6 @@ if HAS_HYPOTHESIS:
         @classmethod
         def setUpClass(cls) -> None:
             cls.schema = spec.load_schema(SCHEMA)
-
-        @settings(max_examples=50, deadline=None, suppress_health_check=[HealthCheck.too_slow])
-        @given(st.text(min_size=1, max_size=30))
-        def test_absolute_path_validation_is_total(self, raw: str):
-            result = backup._validate_absolute_path(raw)
-            if result is not None:
-                self.assertTrue(result.is_absolute())
-                self.assertNotIn("..", result.parts)
-                self.assertNotIn("\x00", str(result))
 
         @settings(max_examples=40, deadline=None, suppress_health_check=[HealthCheck.too_slow])
         @given(st.lists(st.text(min_size=1, max_size=12), min_size=1, max_size=4))

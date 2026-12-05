@@ -1,0 +1,11 @@
+// +gobra
+
+// Declarations used by go/ beyond Gobra's bundled sync stub.
+
+package sync
+
+decreases _
+func (o *Once) Do(f func())
+
+type Once struct {
+}

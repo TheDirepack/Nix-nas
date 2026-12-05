@@ -14,7 +14,6 @@ import pathlib
 import socket
 import subprocess
 import shlex
-import sys
 import tempfile
 import time
 import unittest
@@ -62,12 +61,11 @@ class Fixture:
             encoding="utf-8",
         )
         self.coordinator = root / "coordinated-nas-secrets"
-        runner = pathlib.Path(__file__).resolve().parents[1] / "services/nas_operation_lock.py"
+        runner = binary("nas-operation-run")
         self.coordinator.write_text(
             "#!/bin/sh\nexec "
             + shlex.join(
                 [
-                    sys.executable,
                     str(runner),
                     "--action",
                     "test unlock",
@@ -135,11 +133,19 @@ def start_server(
 
     test.addCleanup(stop)
     deadline = time.monotonic() + 10
-    while not socket_path.exists():
+    while True:
         if process.poll() is not None or time.monotonic() > deadline:
             raise AssertionError("nas-unlock-api did not start")
+        # Unix bind creates the path before listen and the final chmod.
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+            probe.settimeout(1)
+            try:
+                if socket_path.stat().st_mode & 0o777 == 0o660:
+                    probe.connect(str(socket_path))
+                    return process
+            except (FileNotFoundError, ConnectionRefusedError):
+                pass
         time.sleep(0.02)
-    return process
 
 
 class UnlockApiTests(unittest.TestCase):
@@ -173,10 +179,12 @@ class UnlockApiTests(unittest.TestCase):
             default.update(headers)
         payload = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
         sent = {key: value for key, value in default.items() if value is not None}
-        connection.request(method, path, body=payload, headers=sent)
-        response = connection.getresponse()
-        data = response.read()
-        connection.close()
+        try:
+            connection.request(method, path, body=payload, headers=sent)
+            response = connection.getresponse()
+            data = response.read()
+        finally:
+            connection.close()
         return response.status, json.loads(data or b"{}"), response
 
     def test_status_reports_locked_state(self) -> None:

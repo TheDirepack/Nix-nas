@@ -2,7 +2,8 @@ args:
 let
   inherit (args)
     nasIdentitySync
-    nasPythonApplication
+    nasManagedServicesControl
+    nasV2
     nasSecrets
     nasSetup
     nasState
@@ -34,8 +35,8 @@ let
     }
     emit_help nas-identity-sync ${nasIdentitySync}/bin/nas-identity-sync
     emit_help nas-setup ${nasSetup}/bin/nas-setup
-    emit_help nas-managed-services-control ${nasPythonApplication}/bin/nas-managed-services-control
-    emit_help nas-managed-services ${nasPythonApplication}/bin/nas-managed-services
+    emit_help nas-managed-services-control ${nasManagedServicesControl}/bin/nas-managed-services-control
+    emit_help nas-v2 ${nasV2}/bin/nas-v2
     emit_help nas-state ${nasState}/bin/nas-state
     emit_help nas-secrets ${nasSecrets}/bin/nas-secrets
     emit_help nas-update ${nasUpdate}/bin/nas-update

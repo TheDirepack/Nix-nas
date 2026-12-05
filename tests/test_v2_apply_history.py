@@ -17,8 +17,8 @@ SCHEMA = ROOT / "schemas" / "managed-services-v3.schema.json"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_apply as v2apply  # noqa: E402
-import nas_v2_editor as editor  # noqa: E402
+from tests.v2_reference import nas_v2_apply as v2apply  # noqa: E402
+from tests.v2_reference import nas_v2_editor as editor  # noqa: E402
 
 
 @unittest.skipUnless(shutil.which("git"), "git is required")
@@ -56,9 +56,7 @@ class V2ApplyHistoryTests(unittest.TestCase):
             )
             caddy = v2apply.CaddyProjection(candidate / "Caddyfile", "caddy")
             portal = v2apply.PortalProjection(candidate / "portal.json")
-            systemd = v2apply.SystemdProjection(
-                candidate / "systemd", "systemd-analyze", sys.executable, SERVICES, "systemctl", "uv"
-            )
+            systemd = v2apply.SystemdProjection(candidate / "systemd", "systemd-analyze", "systemctl", "uv")
             firewalld = v2apply.FirewalldProjection(candidate / "firewalld", "internal")
             with mock.patch.object(v2apply, "validate_caddyfile"):
                 plan = v2apply.apply(paths, caddy=caddy, portal=portal, systemd=systemd, firewalld=firewalld)
@@ -124,7 +122,7 @@ class V2ApplyHistoryTests(unittest.TestCase):
                 except BaseException as exc:  # pragma: no cover - surfaced below
                     apply_error.append(exc)
 
-            with mock.patch("nas_v2_apply._compile_paths_inner", side_effect=paused_compile):
+            with mock.patch("tests.v2_reference.nas_v2_apply._compile_paths_inner", side_effect=paused_compile):
                 apply_thread = threading.Thread(target=run_apply)
                 apply_thread.start()
                 try:

@@ -1,0 +1,186 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"time"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
+)
+
+const minimumActivationSeconds = 180
+
+type budgetService struct {
+	Dependencies []struct{ Service, Condition string }
+	Readiness    *struct{ TimeoutSeconds *int64 }
+	Workload     struct{ Schedules []json.RawMessage }
+}
+
+func (service budgetService) probeSeconds() int64 {
+	if service.Readiness == nil || service.Readiness.TimeoutSeconds == nil {
+		return 70
+	}
+	return *service.Readiness.TimeoutSeconds + 10
+}
+
+type budgetPrevious struct {
+	OwnedUnits               []json.RawMessage
+	ActivationTimeoutSeconds *int64
+}
+
+type applyBudget struct {
+	CommandSeconds     int64  `json:"commandSeconds"`
+	TransactionSeconds int64  `json:"transactionSeconds"`
+	DesiredSHA256      string `json:"desiredSha256,omitempty"`
+}
+
+func dependencyCost(services map[string]budgetService, root string) int64 {
+	visited := make(map[string]bool)
+	gates := make(map[string]bool)
+	pending := []string{root}
+	for len(pending) > 0 {
+		name := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		service, exists := services[name]
+		if !exists || visited[name] {
+			continue
+		}
+		visited[name] = true
+		for _, edge := range service.Dependencies {
+			if edge.Condition == "" || edge.Condition == "ready" {
+				gates[edge.Service] = true
+			}
+			pending = append(pending, edge.Service)
+		}
+	}
+	cost := minimumActivationSeconds * int64(len(visited))
+	for name := range gates {
+		if service, exists := services[name]; exists {
+			cost += service.probeSeconds()
+		}
+	}
+	return cost
+}
+
+func calculateApplyBudget(services map[string]budgetService, previous budgetPrevious) (applyBudget, error) {
+	const maxSeconds = math.MaxInt64/int64(time.Second) - 30
+	previousCommand := int64(minimumActivationSeconds)
+	if previous.ActivationTimeoutSeconds != nil {
+		previousCommand = *previous.ActivationTimeoutSeconds
+	}
+	priorUnits := int64(len(previous.OwnedUnits))
+	if previousCommand < minimumActivationSeconds || previousCommand > maxSeconds ||
+		priorUnits > maxSeconds/(previousCommand+minimumActivationSeconds) {
+		return applyBudget{}, errors.New("invalid previous activation budget")
+	}
+	var total, probes, schedules int64
+	command := int64(minimumActivationSeconds)
+	for _, service := range services {
+		if service.Readiness != nil {
+			seconds := service.probeSeconds()
+			if seconds < 11 || seconds > 3610 {
+				return applyBudget{}, errors.New("invalid service readiness timeout for apply budgeting")
+			}
+			probes += seconds
+		}
+		schedules += int64(len(service.Workload.Schedules))
+	}
+	for name := range services {
+		cost := dependencyCost(services, name)
+		total += cost
+		if total > maxSeconds/2 {
+			return applyBudget{}, errors.New("desired apply budget exceeds the supported duration")
+		}
+		command = max(command, cost)
+	}
+	transaction := int64(300) + 2*total + minimumActivationSeconds*(priorUnits+2*schedules) +
+		command + 2*probes + priorUnits*previousCommand
+	if transaction > maxSeconds {
+		return applyBudget{}, errors.New("desired apply budget exceeds the supported duration")
+	}
+	return applyBudget{CommandSeconds: max(command+probes, previousCommand), TransactionSeconds: transaction}, nil
+}
+
+func readDesiredBudget(desired, statePath string) (applyBudget, error) {
+	file, err := os.Open(desired) // #nosec G304 G703 -- explicit desired-state file selected by the caller
+	if err != nil {
+		return applyBudget{}, err
+	}
+	defer file.Close()
+	snapshot, err := v2spec.ReadYAML(file)
+	if err != nil {
+		return applyBudget{}, err
+	}
+	document, err := v2spec.Parse(snapshot)
+	if err != nil {
+		return applyBudget{}, err
+	}
+	raw, err := json.Marshal(document)
+	if err != nil {
+		return applyBudget{}, err
+	}
+	var state struct{ Services map[string]budgetService }
+	if err := json.Unmarshal(raw, &state); err != nil {
+		return applyBudget{}, fmt.Errorf("invalid desired apply budget input: %w", err)
+	}
+	var previous budgetPrevious
+	if err := readDescriptor(statePath, &previous); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return applyBudget{}, fmt.Errorf("invalid previous activation budget: %w", err)
+	}
+	budget, err := calculateApplyBudget(state.Services, previous)
+	digest := sha256.Sum256(snapshot)
+	budget.DesiredSHA256 = hex.EncodeToString(digest[:])
+	return budget, err
+}
+
+func runApplyBudget(args []string, input io.Reader, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("apply-budget", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	desired := flags.String("desired", "", "desired-state YAML file")
+	state := flags.String("state", "", "previous reconciled state")
+	output := flags.String("output", "", "publish the generated budget atomically")
+	stdin := flags.Bool("document-stdin", false, "calculate a projection budget from a JSON document packet")
+	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
+		return 2
+	}
+	var budget applyBudget
+	var err error
+	switch {
+	case *stdin && *desired == "" && *state == "":
+		var packet struct {
+			Document struct{ Services map[string]budgetService }
+			Previous budgetPrevious
+		}
+		const maxInput = 64 << 20
+		raw, readErr := io.ReadAll(io.LimitReader(input, maxInput+1))
+		if readErr != nil || len(raw) > maxInput || json.Unmarshal(raw, &packet) != nil {
+			err = errors.New("invalid apply budget input; services must be an object")
+		} else {
+			budget, err = calculateApplyBudget(packet.Document.Services, packet.Previous)
+		}
+	case !*stdin && *desired != "" && *state != "":
+		budget, err = readDesiredBudget(*desired, *state)
+	default:
+		fmt.Fprintln(stderr, "apply-budget requires --desired and --state or --document-stdin")
+		return 2
+	}
+	if err == nil {
+		if *output == "" {
+			err = json.NewEncoder(stdout).Encode(budget)
+		} else {
+			err = writeJSONFile(*output, budget, 0o600)
+		}
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	return 0
+}

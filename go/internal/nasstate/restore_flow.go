@@ -1,0 +1,320 @@
+package nasstate
+
+import (
+	"os"
+	"path/filepath"
+	"strconv"
+)
+
+func hasCapturedDatabase(manifest *Manifest) bool {
+	for _, entry := range manifest.Entries {
+		if entry.Status == StatusCaptured && entry.Kind == KindDatabase {
+			return true
+		}
+	}
+	return false
+}
+
+// restoreDrift reports whether any authority differs from the bundle. A
+// restore of identical state would otherwise capture a rollback, quiesce
+// services and reload databases for no change.
+func (m *Manager) restoreDrift(staging *Staging, manifest *Manifest) (bool, error) {
+	registry, err := m.registryByName()
+	if err != nil {
+		return false, err
+	}
+	for _, entry := range manifest.Entries {
+		authority := registry[entry.Name]
+		switch {
+		case entry.Status == StatusCaptured && authority.Kind() == KindDatabase:
+			active, err := m.unitActive("postgresql.service")
+			if err != nil || !active {
+				return true, err
+			}
+			digest, err := m.fn.databaseDigest()
+			if err != nil {
+				return false, err
+			}
+			if entry.ComparisonDigest == nil || digest != entry.ComparisonDigest.String() {
+				return true, nil
+			}
+		case entry.Status == StatusCaptured:
+			exists, err := pathExists(authority.Source())
+			if err != nil || !exists {
+				return true, err
+			}
+			payload, err := payloadPath(staging, entry)
+			if err != nil {
+				return false, err
+			}
+			// Restore keeps the destination's local ownership and mode policy,
+			// so only content counts as drift.
+			matches, err := m.fn.contentMatches(authority.Source(), payload)
+			if err != nil || !matches {
+				return true, err
+			}
+		case entry.Status == StatusAbsent && authority.Kind() == KindPath:
+			exists, err := pathExists(authority.Source())
+			if err != nil || exists {
+				return true, err
+			}
+		}
+	}
+	return false, nil
+}
+
+// RestoreResult reports a finished restore.
+type RestoreResult struct {
+	OK             bool      `json:"ok"`
+	RestoreID      RestoreID `json:"restoreId"`
+	Skipped        bool      `json:"skipped,omitempty"`
+	Reason         string    `json:"reason,omitempty"`
+	RollbackBundle string    `json:"rollbackBundle,omitempty"`
+	Restored       string    `json:"restored,omitempty"`
+}
+
+// restoreBundle applies a verified bundle with rollback protection.
+func (m *Manager) restoreBundle(bundle string, options RestoreOptions) (RestoreResult, error) {
+	if err := m.requireRoot(); err != nil {
+		return RestoreResult{}, err
+	}
+	if err := m.requireResolvedRestore(); err != nil {
+		return RestoreResult{}, err
+	}
+	if err := m.secureRollbackRoot(); err != nil {
+		return RestoreResult{}, err
+	}
+	expanded, err := m.expandedBundleSize(bundle)
+	if err != nil {
+		return RestoreResult{}, err
+	}
+	tempRoot, err := m.runtimeRoot()
+	if err != nil {
+		return RestoreResult{}, err
+	}
+	if err := requireFreeSpace(tempRoot, max(expanded*2, 64*1024*1024)); err != nil {
+		return RestoreResult{}, err
+	}
+	info, err := os.Stat(bundle)
+	if err != nil {
+		return RestoreResult{}, err
+	}
+	if err := requireFreeSpace(m.cfg.RollbackRoot, max(expanded+info.Size()*3, 128*1024*1024)); err != nil {
+		return RestoreResult{}, err
+	}
+	restoreID, err := NewRestoreID(randomHex(12))
+	if err != nil {
+		return RestoreResult{}, err
+	}
+	started := m.now().Unix()
+	if err := m.journal("preparing", func(r *journalRecord) {
+		r.RestoreID, r.Bundle, r.StartedAt, r.ExpandedBytes, r.Errors = &restoreID, &bundle, &started, &expanded, []string{}
+	}); err != nil {
+		return RestoreResult{}, err
+	}
+	directory, cleanup, err := m.stateTempDir("nas-state-restore.")
+	if err != nil {
+		return RestoreResult{}, m.failEarly(err)
+	}
+	defer cleanup()
+
+	var (
+		staging       *Staging
+		manifest      *Manifest
+		applyManifest *Manifest
+		networkChange bool
+		rollback      string
+		snapshot      UnitSnapshot
+	)
+	prepare := func() error {
+		var err error
+		if staging, err = m.stageBundle(bundle, directory); err != nil {
+			return err
+		}
+		manifest = staging.manifest
+		host, err := m.hostname()
+		if err != nil {
+			return err
+		}
+		if options.ConfirmHost != host || manifest.HostName != host {
+			return stateErrorf("Restore confirmation and bundle hostname must match this host")
+		}
+		if !manifest.Complete && !options.AllowPartial {
+			return stateErrorf("Partial bundles require --allow-partial")
+		}
+		for _, entry := range manifest.Entries {
+			if entry.Sensitive && entry.Status == StatusCaptured && !options.IncludeSensitive {
+				return stateErrorf("Sensitive bundle restore requires --include-sensitive")
+			}
+		}
+		if networkChange, err = m.fn.networkAck(staging, manifest, options.AllowNetworkDisconnect); err != nil {
+			return err
+		}
+		applyManifest = restoreManifestForNetworkPolicy(manifest, networkChange)
+		if err := m.pruneRollbacks(); err != nil {
+			return err
+		}
+		rollback = filepath.Join(m.cfg.RollbackRoot, "rollback-"+strconv.FormatInt(m.now().Unix(), 10)+"-"+randomHex(4)+".tar.gz")
+		units, err := m.restoreUnits()
+		if err != nil {
+			return err
+		}
+		selected := units[:0:0]
+		for _, unit := range units {
+			if networkChange || (unit != "NetworkManager.service" && unit != "firewalld.service") {
+				selected = append(selected, unit)
+			}
+		}
+		snapshot, err = m.fn.captureUnits(selected)
+		return err
+	}
+	if err := prepare(); err != nil {
+		return RestoreResult{}, m.failEarly(err)
+	}
+
+	// The pre-check is advisory: any failure means drift cannot be ruled out.
+	if drift, err := m.restoreDrift(staging, applyManifest); err == nil && !drift {
+		completed := m.now().Unix()
+		if err := m.journal("skipped-unchanged", func(r *journalRecord) { r.CompletedAt = &completed }); err == nil {
+			return RestoreResult{OK: true, RestoreID: restoreID, Skipped: true, Reason: "no drift"}, nil
+		}
+	}
+
+	stateMutated := false
+	original := func() error {
+		if err := m.journal("capturing-rollback", func(r *journalRecord) {
+			r.RollbackBundle, r.UnitSnapshot = &rollback, snapshot.AsMap()
+		}); err != nil {
+			return err
+		}
+		capture := false
+		if _, err := m.fn.exportBundle(rollback, true, &capture); err != nil {
+			return err
+		}
+		if err := m.journal("rollback-captured", func(r *journalRecord) { r.RollbackBundle = &rollback }); err != nil {
+			return err
+		}
+		// Reject absence conflicts while the runtime is untouched: stopping a
+		// unit with CleanupOnExit=yes already changes the live system.
+		if err := m.preflightRestoreAbsence(applyManifest, options.RestoreAbsence); err != nil {
+			return err
+		}
+		if err := m.journal("quiescing", nil); err != nil {
+			return err
+		}
+		if err := m.fn.stopUnits(snapshot); err != nil {
+			return err
+		}
+		if err := m.journal("quiesced", func(r *journalRecord) { r.UnitSnapshot = snapshot.AsMap() }); err != nil {
+			return err
+		}
+		stateMutated = true
+		// pg_restore fails against a stopped server.
+		if hasCapturedDatabase(manifest) {
+			if _, err := m.systemctl(true, "start", "postgresql.service"); err != nil {
+				return err
+			}
+		}
+		if err := m.fn.applyExtracted(staging, applyManifest, options.RestoreAbsence); err != nil {
+			return err
+		}
+		if err := m.journal("state-applied", nil); err != nil {
+			return err
+		}
+		// Verification runs before runtime consumers restart: a writer that
+		// touches a restored file first would make the commit look drifted.
+		if err := m.fn.verifyRestored(staging, applyManifest); err != nil {
+			return err
+		}
+		if err := m.fn.reapplyConsumers(snapshot); err != nil {
+			return err
+		}
+		completed := m.now().Unix()
+		return m.journal("committed", func(r *journalRecord) { r.CompletedAt = &completed })
+	}()
+	if original != nil {
+		return RestoreResult{}, m.compensate(original, stateMutated, rollback, snapshot, networkChange)
+	}
+	if err := m.pruneRollbacks(); err != nil {
+		return RestoreResult{}, err
+	}
+	return RestoreResult{OK: true, RestoreID: restoreID, RollbackBundle: rollback, Restored: bundle}, nil
+}
+
+func (m *Manager) failEarly(cause error) error {
+	text, completed := cause.Error(), m.now().Unix()
+	if err := m.journal("failed", func(r *journalRecord) { r.PrimaryError, r.CompletedAt = &text, &completed }); err != nil {
+		return err
+	}
+	return cause
+}
+
+// compensate undoes a failed restore: before any state was applied only the
+// units are recovered, afterwards the captured rollback bundle is re-applied.
+func (m *Manager) compensate(original error, stateMutated bool, rollback string, snapshot UnitSnapshot, networkChange bool) error {
+	primary := original.Error()
+	if !stateMutated {
+		if unitErr := m.fn.restoreUnits(snapshot); unitErr != nil {
+			detail, completed := "rollback capture failed before state apply; unit recovery failed: "+unitErr.Error(), m.now().Unix()
+			if err := m.journal("manual-recovery-required", func(r *journalRecord) {
+				r.PrimaryError, r.RollbackError, r.CompletedAt = &primary, &detail, &completed
+			}); err != nil {
+				return err
+			}
+			return causedErrorf(original, "Restore preparation failed: %s; service recovery also failed: %s", original, unitErr)
+		}
+		completed := m.now().Unix()
+		if err := m.journal("failed-before-apply", func(r *journalRecord) { r.PrimaryError, r.CompletedAt = &primary, &completed }); err != nil {
+			return err
+		}
+		return original
+	}
+	if err := m.journal("rolling-back", func(r *journalRecord) { r.PrimaryError = &primary }); err != nil {
+		return err
+	}
+	rollbackErr := m.applyRollback(rollback, snapshot, networkChange)
+	completed := m.now().Unix()
+	if rollbackErr != nil {
+		detail := rollbackErr.Error()
+		if err := m.journal("manual-recovery-required", func(r *journalRecord) { r.RollbackError, r.CompletedAt = &detail, &completed }); err != nil {
+			return err
+		}
+		return causedErrorf(original, "Restore failed: %s; automatic rollback also failed; recover from %s: %s", original, rollback, rollbackErr)
+	}
+	if err := m.journal("failed-rolled-back", func(r *journalRecord) { r.CompletedAt = &completed }); err != nil {
+		return err
+	}
+	return original
+}
+
+func (m *Manager) applyRollback(rollback string, snapshot UnitSnapshot, networkChange bool) error {
+	// Runtime consumers restart only after verification; re-quiesce them so
+	// rollback data cannot be overwritten mid-apply.
+	current, err := m.fn.captureUnits(snapshot.units())
+	if err != nil {
+		return err
+	}
+	if err := m.fn.stopUnits(current); err != nil {
+		return err
+	}
+	directory, cleanup, err := m.stateTempDir("nas-state-rollback.")
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	staging, err := m.stageBundle(rollback, directory)
+	if err != nil {
+		return err
+	}
+	// The rollback quiesce stopped PostgreSQL, so start it before applying a
+	// bundle that restores a database authority.
+	if hasCapturedDatabase(staging.manifest) {
+		if _, err := m.systemctl(true, "start", "postgresql.service"); err != nil {
+			return err
+		}
+	}
+	if err := m.fn.applyExtracted(staging, restoreManifestForNetworkPolicy(staging.manifest, networkChange), true); err != nil {
+		return err
+	}
+	return m.fn.reapplyConsumers(snapshot)
+}

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import importlib.util
 import hashlib
 import json
 import os
@@ -8,25 +7,18 @@ import pathlib
 import sys
 import tempfile
 import unittest
-from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SERVICES = ROOT / "services"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_control as control  # noqa: E402
-import nas_v2_apply as v2apply  # noqa: E402
-import nas_v2_editor as editor  # noqa: E402
-import nas_v2_spec as v2spec  # noqa: E402
+from tests.test_v2_control import control_call, systemctl_fixture  # noqa: E402
+from tests.v2_reference import nas_v2_apply as v2apply  # noqa: E402
+from tests.v2_reference import nas_v2_editor as editor  # noqa: E402
+from tests import v2_reference_spec as v2spec  # noqa: E402
 
 SCHEMA = ROOT / "schemas" / "managed-services-v3.schema.json"
-
-SPEC = importlib.util.spec_from_file_location("nas_cockpit_api_ws07", SERVICES / "nas_cockpit_api.py")  # noqa: E402
-assert SPEC and SPEC.loader
-api = importlib.util.module_from_spec(SPEC)
-sys.modules[SPEC.name] = api
-SPEC.loader.exec_module(api)
 
 
 def write_services_yaml(path: pathlib.Path, content: str = "") -> pathlib.Path:
@@ -76,7 +68,7 @@ class Ws07EffectiveStateTests(unittest.TestCase):
             desired = root / "services.yaml"
             desired.write_text(valid_desired_text(), encoding="utf-8")
             missing = root / "missing-effective.json"
-            status = editor.status(desired_path=desired, effective_path=missing)
+            status = editor.status(desired_path=desired, effective_path=missing, schema_path=SCHEMA)
             by_id = {row["id"]: row for row in status["services"]}
             self.assertEqual(by_id["demo"]["requestedMode"], "always")
             # Effective availability must be unknown/false, not borrowed from desired
@@ -94,7 +86,7 @@ class Ws07EffectiveStateTests(unittest.TestCase):
             desired.write_text(valid_desired_text(), encoding="utf-8")
             malformed = root / "effective.json"
             malformed.write_text("{ not json", encoding="utf-8")
-            status = editor.status(desired_path=desired, effective_path=malformed)
+            status = editor.status(desired_path=desired, effective_path=malformed, schema_path=SCHEMA)
             for row in status["services"]:
                 self.assertFalse(row["effective"])
                 self.assertFalse(row["available"])
@@ -119,7 +111,7 @@ class Ws07EffectiveStateTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            status = editor.status(desired_path=desired, effective_path=incomplete)
+            status = editor.status(desired_path=desired, effective_path=incomplete, schema_path=SCHEMA)
             by_id = {row["id"]: row for row in status["services"]}
             # demo present but backup missing -> backup not verified
             self.assertFalse(by_id["backup"]["effective"])
@@ -141,7 +133,7 @@ class Ws07EffectiveStateTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            status2 = editor.status(desired_path=desired, effective_path=incomplete2)
+            status2 = editor.status(desired_path=desired, effective_path=incomplete2, schema_path=SCHEMA)
             by_id2 = {row["id"]: row for row in status2["services"]}
             self.assertFalse(by_id2["demo"]["effective"])
 
@@ -158,7 +150,7 @@ class Ws07EffectiveStateTests(unittest.TestCase):
             stale.touch()
             os.utime(desired, (timestamp, timestamp))
             os.utime(stale, (timestamp, timestamp))
-            status = editor.status(desired_path=desired, effective_path=stale)
+            status = editor.status(desired_path=desired, effective_path=stale, schema_path=SCHEMA)
             by_id = {row["id"]: row for row in status["services"]}
             self.assertFalse(by_id["demo"]["effective"])
             self.assertIsNone(by_id["demo"]["effectiveMode"])
@@ -172,7 +164,7 @@ class Ws07EffectiveStateTests(unittest.TestCase):
             effective = root / "effective.json"
             effective.write_text(json.dumps(value), encoding="utf-8")
 
-            result = editor.status(desired_path=desired, effective_path=effective)
+            result = editor.status(desired_path=desired, effective_path=effective, schema_path=SCHEMA)
 
             self.assertTrue(all(not row["verified"] for row in result["services"]))
             self.assertTrue(all(row["units"] == [] for row in result["services"]))
@@ -190,7 +182,7 @@ class Ws07EffectiveStateTests(unittest.TestCase):
                 effective = root / "effective.json"
                 effective.write_text(json.dumps(value), encoding="utf-8")
 
-                result = editor.status(desired_path=desired, effective_path=effective)
+                result = editor.status(desired_path=desired, effective_path=effective, schema_path=SCHEMA)
                 demo = next(row for row in result["services"] if row["id"] == "demo")
 
                 self.assertFalse(demo["verified"])
@@ -205,7 +197,7 @@ class Ws07EffectiveStateTests(unittest.TestCase):
             effective = root / "effective.json"
             effective.write_text(json.dumps(value), encoding="utf-8")
 
-            result = editor.status(desired_path=desired, effective_path=effective)
+            result = editor.status(desired_path=desired, effective_path=effective, schema_path=SCHEMA)
             demo = next(row for row in result["services"] if row["id"] == "demo")
 
             self.assertFalse(demo["verified"])
@@ -237,20 +229,21 @@ class Ws07EffectiveStateTests(unittest.TestCase):
             desired = root / "services.yaml"
             desired.write_text(valid_desired_text(), encoding="utf-8")
             missing = root / "missing.json"
-            status = editor.status(desired_path=desired, effective_path=missing)
-            # Simulate cockpit_api managed_job_rows filtering
-            with mock.patch.object(api, "managed_services_status", return_value=status):
-                rows = api.managed_job_rows()
-                self.assertEqual(rows, [], "Unverified jobs must not be launchable when effective missing")
-            # Also via control status -> operations should not allow
-            with (
-                mock.patch.object(control, "desired_status", return_value=status),
-                mock.patch.object(control, "_unit_snapshot", return_value={}),
-            ):
-                result = control.status()
-                backup_row = next(r for r in result["services"] if r["id"] == "backup")
-                self.assertFalse(backup_row["effective"])
-                self.assertFalse(backup_row["available"])
+            status = editor.status(desired_path=desired, effective_path=missing, schema_path=SCHEMA)
+            # The Cockpit worker launches only rows that are managed, effective, verified and available.
+            launchable = [
+                row
+                for row in status["services"]
+                if row.get("workloadKind") == "job"
+                and row.get("effective")
+                and row.get("verified")
+                and row.get("available")
+            ]
+            self.assertEqual(launchable, [], "Unverified jobs must not be launchable when effective missing")
+            result = json.loads(control_call(desired, missing, "status").stdout)
+            backup_row = next(r for r in result["services"] if r["id"] == "backup")
+            self.assertFalse(backup_row["effective"])
+            self.assertFalse(backup_row["available"])
 
     def test_valid_compiled_availability_and_live_activity_remain_separate(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
@@ -259,49 +252,24 @@ class Ws07EffectiveStateTests(unittest.TestCase):
             desired.write_text(valid_desired_text(), encoding="utf-8")
             effective = root / "effective.json"
             effective.write_text(json.dumps(valid_effective_content()), encoding="utf-8")
-            status = editor.status(desired_path=desired, effective_path=effective)
+            status = editor.status(desired_path=desired, effective_path=effective, schema_path=SCHEMA)
             by_id = {row["id"]: row for row in status["services"]}
             self.assertTrue(by_id["demo"]["effective"])
             self.assertTrue(by_id["demo"]["available"])
             self.assertTrue(by_id["demo"]["runtimeAvailable"])
             self.assertEqual(by_id["demo"]["effectiveMode"], "always")
-            # Now via control.status with live snapshot inactive
-            with (
-                mock.patch.object(control, "desired_status", return_value=status),
-                mock.patch.object(
-                    control,
-                    "_unit_snapshot",
-                    return_value={
-                        "demo.service": {"ActiveState": "inactive", "SubState": "dead", "MemoryCurrent": "[not set]"},
-                        "backup.service": {"ActiveState": "inactive", "SubState": "dead", "MemoryCurrent": "[not set]"},
-                    },
-                ),
-            ):
-                result = control.status()
-                demo = next(r for r in result["services"] if r["id"] == "demo")
-                # Compiled availability remains true even though live is inactive
+            for activity, label in (("inactive", "Stopped"), ("active", "Running")):
+                systemctl = systemctl_fixture(
+                    root, snapshot=f"Id=demo.service\nLoadState=loaded\nActiveState={activity}\n"
+                )
+                result = control_call(desired, effective, "status", systemctl=systemctl)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                demo = next(row for row in json.loads(result.stdout)["services"] if row["id"] == "demo")
                 self.assertTrue(demo["effective"])
                 self.assertTrue(demo["available"])
-                self.assertFalse(demo["running"])
+                self.assertEqual(demo["running"], activity == "active")
                 self.assertEqual(demo["healthState"], "unknown")
-                self.assertEqual(demo["stateLabel"], "Stopped")
-                # Now active
-            with (
-                mock.patch.object(control, "desired_status", return_value=status),
-                mock.patch.object(
-                    control,
-                    "_unit_snapshot",
-                    return_value={
-                        "demo.service": {"ActiveState": "active", "SubState": "running", "MemoryCurrent": "1000"},
-                        "backup.service": {"ActiveState": "active", "SubState": "running", "MemoryCurrent": "1000"},
-                    },
-                ),
-            ):
-                result2 = control.status()
-                demo2 = next(r for r in result2["services"] if r["id"] == "demo")
-                self.assertTrue(demo2["running"])
-                self.assertEqual(demo2["healthState"], "unknown")
-                self.assertEqual(demo2["stateLabel"], "Running")
+                self.assertEqual(demo["stateLabel"], label)
 
     def test_valid_effective_continues_to_report_accurate_runtime(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
@@ -310,16 +278,13 @@ class Ws07EffectiveStateTests(unittest.TestCase):
             desired.write_text(valid_desired_text(), encoding="utf-8")
             effective = root / "effective.json"
             effective.write_text(json.dumps(valid_effective_content()), encoding="utf-8")
-            status = editor.status(desired_path=desired, effective_path=effective)
-            # Simulate cockpit_api service_states merging
-            with (
-                mock.patch.object(api, "managed_services_status", return_value=status),
-                mock.patch.object(
-                    api,
-                    "service_states",
-                    return_value={"demo.service": {"activeState": "active", "subState": "running"}},
-                ),
-            ):
-                # managed_job_rows should now include backup when verified
-                rows = api.managed_job_rows()
-                self.assertTrue(any(r["id"] == "backup" for r in rows))
+            status = editor.status(desired_path=desired, effective_path=effective, schema_path=SCHEMA)
+            rows = [
+                row
+                for row in status["services"]
+                if row.get("workloadKind") == "job"
+                and row.get("effective")
+                and row.get("verified")
+                and row.get("available")
+            ]
+            self.assertTrue(any(r["id"] == "backup" for r in rows))

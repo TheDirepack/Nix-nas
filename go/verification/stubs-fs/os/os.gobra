@@ -1,0 +1,237 @@
+// +gobra
+
+// Trusted declarations for the subset of os used by go/.
+// Contracts follow docs/development/gobra-requirements.md section 4.
+
+package os
+
+import (
+	"io/fs"
+)
+
+const ModeSocket fs.FileMode = 16777216
+
+const ModeSymlink fs.FileMode = 134217728
+
+const O_CREATE int = 64
+
+const O_EXCL int = 128
+
+const O_RDONLY int = 0
+
+const O_TRUNC int = 512
+
+const O_WRONLY int = 1
+
+decreases _
+func Chmod(name string, mode FileMode) (r0 error)
+
+decreases _
+func Chown(name string, uid int, gid int) (r0 error)
+
+ensures r1 == nil ==> r0 != nil
+decreases _
+func CreateTemp(dir string, pattern string) (r0 *File, r1 error)
+
+decreases _
+func Environ() (r0 []string)
+
+decreases _
+func Executable() (r0 string, r1 error)
+
+ensures false
+decreases _
+func Exit(code int)
+
+decreases _
+func (f *File) Chmod(mode FileMode) (r0 error)
+
+decreases _
+func (f *File) Chown(uid int, gid int) (r0 error)
+
+decreases _
+func (f *File) Close() (r0 error)
+
+decreases _
+func (f *File) Fd() (r0 uintptr)
+
+decreases _
+func (f *File) Name() (r0 string)
+
+ensures 0 <= n && n <= len(b)
+decreases _
+func (f *File) Read(b []byte) (n int, err error)
+
+decreases _
+func (f *File) Seek(offset int64, whence int) (ret int64, err error)
+
+ensures r1 == nil ==> r0 != nil
+decreases _
+func (f *File) Stat() (r0 FileInfo, r1 error)
+
+decreases _
+func (f *File) Sync() (r0 error)
+
+ensures 0 <= n && n <= len(b)
+ensures n < len(b) ==> err != nil
+decreases _
+func (f *File) Write(b []byte) (n int, err error)
+
+decreases _
+func Getenv(key string) (r0 string)
+
+decreases _
+func Geteuid() (r0 int)
+
+decreases _
+func Getgid() (r0 int)
+
+decreases _
+func Getppid() (r0 int)
+
+decreases _
+func Getuid() (r0 int)
+
+decreases _
+func Link(oldname string, newname string) (r0 error)
+
+decreases _
+func LookupEnv(key string) (r0 string, r1 bool)
+
+ensures r1 == nil ==> r0 != nil
+decreases _
+func Lstat(name string) (r0 FileInfo, r1 error)
+
+decreases _
+func MkdirAll(path string, perm_ FileMode) (r0 error)
+
+decreases _
+func MkdirTemp(dir string, pattern string) (r0 string, r1 error)
+
+decreases _
+func NewFile(fd uintptr, name string) (r0 *File)
+
+ensures r1 == nil ==> r0 != nil
+decreases _
+func Open(name string) (r0 *File, r1 error)
+
+ensures r1 == nil ==> r0 != nil
+decreases _
+func OpenFile(name string, flag int, perm_ FileMode) (r0 *File, r1 error)
+
+ensures r1 == nil ==> r0 != nil
+decreases _
+func OpenRoot(name string) (r0 *Root, r1 error)
+
+decreases _
+func Pipe() (r *File, w *File, err error)
+
+decreases _
+func (p *Process) Signal(sig Signal) (r0 error)
+
+decreases _
+func (p *ProcessState) ExitCode() (r0 int)
+
+decreases _
+func (p *ProcessState) Sys() (r0 any)
+
+ensures r1 == nil ==> forall i int :: { &r0[i] } 0 <= i && i < len(r0) ==> acc(&r0[i])
+decreases _
+func ReadFile(name string) (r0 []byte, r1 error)
+
+decreases _
+func Readlink(name string) (r0 string, r1 error)
+
+decreases _
+func Remove(name string) (r0 error)
+
+decreases _
+func RemoveAll(path string) (r0 error)
+
+decreases _
+func Rename(oldpath string, newpath string) (r0 error)
+
+decreases _
+func (r *Root) Chmod(name string, mode FileMode) (r0 error)
+
+decreases _
+func (r *Root) Close() (r0 error)
+
+decreases _
+func (r *Root) FS() (r0 fs.FS)
+
+ensures r1 == nil ==> r0 != nil
+decreases _
+func (r *Root) Lstat(name string) (r0 FileInfo, r1 error)
+
+decreases _
+func (r *Root) Mkdir(name string, perm_ FileMode) (r0 error)
+
+ensures r1 == nil ==> r0 != nil
+decreases _
+func (r *Root) Open(name string) (r0 *File, r1 error)
+
+ensures r1 == nil ==> r0 != nil
+decreases _
+func (r *Root) OpenFile(name string, flag int, perm_ FileMode) (r0 *File, r1 error)
+
+ensures r1 == nil ==> r0 != nil
+decreases _
+func (r *Root) OpenRoot(name string) (r0 *Root, r1 error)
+
+decreases _
+func (r *Root) Remove(name string) (r0 error)
+
+decreases _
+func (r *Root) RemoveAll(name string) (r0 error)
+
+decreases _
+func (r *Root) Rename(oldname string, newname string) (r0 error)
+
+ensures r1 == nil ==> r0 != nil
+decreases _
+func Stat(name string) (r0 FileInfo, r1 error)
+
+type File struct {
+}
+
+type FileInfo = fs.FileInfo
+
+type FileMode = fs.FileMode
+
+type PathError = fs.PathError
+
+type Process struct {
+	Pid int
+}
+
+type ProcessState struct {
+}
+
+type Root struct {
+}
+
+type Signal interface {
+	Signal()
+
+	String() (r0 string)
+}
+
+var Args []string
+
+// ArgsMem grants read access to the process arguments, which the runtime
+// initializes before main and the program never writes.
+ghost
+ensures forall i int :: { &Args[i] } 0 <= i && i < len(Args) ==> acc(&Args[i], _)
+decreases
+func ArgsMem()
+
+var ErrNotExist error
+
+var Interrupt Signal
+
+var Stderr *File
+
+var Stdin *File
+
+var Stdout *File

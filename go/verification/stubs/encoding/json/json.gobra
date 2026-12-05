@@ -1,0 +1,45 @@
+// +gobra
+
+// Trusted declarations for the subset of encoding/json used by go/.
+// Contracts follow docs/development/gobra-requirements.md section 4.
+
+package json
+
+import (
+	"io"
+)
+
+decreases _
+func (dec *Decoder) Decode(v any) (r0 error)
+
+decreases _
+func (dec *Decoder) DisallowUnknownFields()
+
+decreases _
+func (enc *Encoder) Encode(v any) (r0 error)
+
+decreases _
+func (enc *Encoder) SetEscapeHTML(on bool)
+
+decreases _
+func Marshal(v any) (r0 []byte, r1 error)
+
+decreases _
+func NewDecoder(r io.Reader) (r0 *Decoder)
+
+decreases _
+func NewEncoder(w io.Writer) (r0 *Encoder)
+
+decreases _
+func Unmarshal(data []byte, v any) (r0 error)
+
+decreases _
+func Valid(data []byte) (r0 bool)
+
+type Decoder struct {
+}
+
+type Encoder struct {
+}
+
+type RawMessage = []byte

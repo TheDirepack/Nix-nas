@@ -1,0 +1,277 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"os/exec"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+var desiredSHA256 = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+type managedControl struct {
+	options                                offlineOptions
+	effective, reconciled, systemctl, unit string
+}
+
+func managedControlDefaults() managedControl {
+	options := initialOfflineOptions()
+	options.platform = environmentOr("NAS_V2_PLATFORM", "/run/nas-control/platform-capabilities.json")
+	if info, err := os.Stat(options.platform); err != nil || !info.Mode().IsRegular() {
+		options.platform = ""
+	}
+	return managedControl{
+		options: options, effective: environmentOr("NAS_V2_EFFECTIVE", "/run/nas-control/effective.json"),
+		reconciled: environmentOr("NAS_V2_SYSTEMD_STATE", "/run/nas-control/systemd-reconciled.json"),
+		systemctl:  environmentOr("NAS_V2_SYSTEMCTL", "systemctl"),
+		unit:       environmentOr("NAS_V2_RECONCILE_UNIT", "nas-managed-services-reconcile.service"),
+	}
+}
+
+func (control managedControl) systemd(ctx context.Context, duration time.Duration, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, duration)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, control.systemctl, args...) // #nosec G204 G702 -- installed launcher pins systemctl and uses validated operands
+	output, err := cmd.Output()
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && len(exit.Stderr) != 0 {
+			return nil, fmt.Errorf("systemctl %s: %.2000s", args[0], strings.TrimSpace(string(exit.Stderr)))
+		}
+		return nil, fmt.Errorf("systemctl %s: %w", args[0], err)
+	}
+	return output, nil
+}
+
+func (control managedControl) reconcileTimeout() time.Duration {
+	budget, err := readDesiredBudget(control.options.spec, control.reconciled)
+	if err != nil {
+		return 330 * time.Second
+	}
+	return time.Duration(budget.TransactionSeconds+30) * time.Second
+}
+
+func parseUnitSnapshot(raw []byte) (map[string]map[string]string, error) {
+	snapshot := map[string]map[string]string{}
+	state := map[string]string{}
+	scanner := bufio.NewScanner(strings.NewReader(string(raw)))
+	record := func() {
+		if id := state["Id"]; id != "" {
+			snapshot[id] = state
+		}
+		state = map[string]string{}
+	}
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			record()
+			continue
+		}
+		if key, value, ok := strings.Cut(line, "="); ok {
+			state[key] = value
+		}
+	}
+	record()
+	return snapshot, scanner.Err()
+}
+
+func controlStateLabel(states []string, unavailable, running bool, mode, kind string) (string, string) {
+	switch {
+	case unavailable || len(states) == 0 || slices.Contains(states, "unknown"):
+		return "Status unavailable", "warning"
+	case slices.Contains(states, "failed"):
+		return "Failed", "warning"
+	case slices.Contains(states, "activating"):
+		return "Starting", "warning"
+	case slices.Contains(states, "deactivating"):
+		return "Stopping", "warning"
+	case slices.Contains(states, "reloading"):
+		return "Reloading", "warning"
+	case slices.ContainsFunc(states, func(s string) bool { return s != "active" && s != "inactive" }):
+		return "Status unavailable", "warning"
+	case running:
+		return "Running", "ok"
+	case kind == "job" && slices.Contains(states, "active"):
+		return "Scheduled", "ok"
+	case mode == "on-demand":
+		return "Sleeping", "ok"
+	default:
+		return "Stopped", "warning"
+	}
+}
+
+func enrichServiceStatus(row statusObject, states map[string]map[string]string, at string) {
+	mode := statusString(row["effectiveMode"], "")
+	kind := statusString(row["workloadKind"], "")
+	units := row["units"].([]statusObject)
+	var phases []string
+	var unavailable, running bool
+	for _, unit := range units {
+		state := states[unit["unit"].(string)]
+		load, phase, sub := state["LoadState"], state["ActiveState"], state["SubState"]
+		if load == "" {
+			load = "unknown"
+		}
+		if phase == "" {
+			phase = "unknown"
+		}
+		if sub == "" {
+			sub = "unknown"
+		}
+		loadFailed := load == "not-found" || load == "error" || load == "bad-setting"
+		active := phase == "active" && !loadFailed
+		unavailable = unavailable || loadFailed || (mode == "on-demand" && load == "masked" && phase == "inactive")
+		running = running || active && unit["role"] == "owner"
+		unit["active"], unit["loadState"], unit["activeState"], unit["subState"] = active, load, phase, sub
+		unit["memoryBytes"] = nil
+		if memory, err := strconv.ParseUint(state["MemoryCurrent"], 10, 64); err == nil && memory != math.MaxUint64 {
+			unit["memoryBytes"] = memory
+		}
+		phases = append(phases, phase)
+	}
+	row["running"], row["resident"] = running, mode == "always"
+	row["stateLabel"], row["statusLevel"] = controlStateLabel(phases, unavailable, running, mode, kind)
+	row["checkedAt"], row["healthState"], row["healthy"] = at, "unknown", nil
+}
+
+func (control managedControl) status(ctx context.Context) (map[string]any, error) {
+	result, err := compiledStatus(control.options.spec, control.options.schema, control.effective)
+	if err != nil {
+		return nil, err
+	}
+	rows := result["services"].([]statusObject)
+	var units []string
+	seen := map[string]bool{}
+	for _, row := range rows {
+		for _, unit := range row["units"].([]statusObject) {
+			name := unit["unit"].(string)
+			if !seen[name] {
+				units = append(units, name)
+				seen[name] = true
+			}
+		}
+	}
+	var states map[string]map[string]string
+	if len(units) != 0 {
+		args := []string{"show", "--property=Id,LoadState,ActiveState,SubState,MemoryCurrent", "--"}
+		output, err := control.systemd(ctx, 30*time.Second, append(args, units...)...)
+		if err != nil {
+			return nil, err
+		}
+		states, err = parseUnitSnapshot(output)
+		if err != nil {
+			return nil, err
+		}
+	}
+	checkTime := time.Now().UTC().Format(time.RFC3339Nano)
+	for _, row := range rows {
+		enrichServiceStatus(row, states, checkTime)
+	}
+	result["controller"] = "managed-services-v2"
+	return result, nil
+}
+
+func (control managedControl) complete(ctx context.Context, result map[string]any, observe bool) (map[string]any, error) {
+	if _, err := control.systemd(ctx, control.reconcileTimeout(), "start", "--", control.unit); err != nil {
+		return nil, err
+	}
+	if observe {
+		status, err := control.status(ctx)
+		result["status"] = status
+		if err != nil {
+			result["statusWarning"] = fmt.Sprintf("mutation completed but live status could not be read: %v", err)
+		}
+	}
+	return result, nil
+}
+
+func controlInput(source string, stdin io.Reader) (io.Reader, func() error, error) {
+	if source == "-" {
+		return stdin, func() error { return nil }, nil
+	}
+	file, err := os.Open(source) // #nosec G304 G703 -- operator explicitly supplies the YAML or JSON file
+	if err != nil {
+		return nil, nil, err
+	}
+	return file, file.Close, nil
+}
+
+func (control managedControl) command(ctx context.Context, args []string, stdin io.Reader) (map[string]any, error) {
+	action := args[0]
+	switch action {
+	case "status":
+		return control.status(ctx)
+	case "document":
+		return inspectDesiredDocument(control.options.spec, control.options.schema)
+	case "reconcile", "apply":
+		return control.complete(ctx, map[string]any{"ok": true}, true)
+	case "set":
+		result, err := editDesiredModes(control.options.spec, map[string]string{args[1]: args[2]}, control.options)
+		if err != nil {
+			return nil, err
+		}
+		mode := result["effectiveModes"].(map[string]string)[args[1]]
+		return control.complete(ctx, map[string]any{"ok": true, "authority": control.options.spec,
+			"service": args[1], "requestedMode": args[2], "effectiveMode": mode}, true)
+	}
+	input, closeInput, err := controlInput(args[1], stdin)
+	if err != nil {
+		return nil, err
+	}
+	defer closeInput()
+	if action == "set-many" {
+		var modes map[string]string
+		if err := decodeDescriptor(io.LimitReader(input, 16<<20), &modes); err != nil || modes == nil {
+			return nil, errors.New("service mode document must map service identifiers to string modes")
+		}
+		result, err := editDesiredModes(control.options.spec, modes, control.options)
+		if err != nil {
+			return nil, err
+		}
+		return control.complete(ctx, result, true)
+	}
+	result, err := replaceDesiredInput(input, control.options, args[2], action == "replace-json-document")
+	if err != nil {
+		return nil, err
+	}
+	return control.complete(ctx, result, false)
+}
+
+func runManagedControl(ctx context.Context, args []string, input io.Reader, stdout, stderr io.Writer) int {
+	const usage = "usage: nas-managed-services-control {status|reconcile|document|set|set-many|replace-document|replace-json-document} [ARGS]"
+	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
+		fmt.Fprintln(stdout, usage)
+		return 0
+	}
+	argc := map[string]int{"status": 1, "reconcile": 1, "apply": 1, "document": 1, "set": 3, "set-many": 2, "replace-document": 3, "replace-json-document": 3}
+	if len(args) == 0 || argc[args[0]] != len(args) {
+		fmt.Fprintln(stderr, usage)
+		return 2
+	}
+	if (args[0] == "replace-document" || args[0] == "replace-json-document") && !desiredSHA256.MatchString(args[2]) {
+		fmt.Fprintln(stderr, "revision must be a lowercase SHA-256 digest")
+		return 2
+	}
+	result, err := managedControlDefaults().command(ctx, args, input)
+	if err == nil {
+		err = json.NewEncoder(stdout).Encode(result)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "nas-managed-services-control: %v\n", err)
+		return 1
+	}
+	return 0
+}

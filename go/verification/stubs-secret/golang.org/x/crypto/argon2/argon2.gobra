@@ -1,0 +1,14 @@
+// +gobra
+
+// Trusted declarations for the subset of golang.org/x/crypto/argon2 used by go/.
+// Contracts follow docs/development/gobra-requirements.md section 4.
+
+package argon2
+
+const Version = 19
+
+// "IDKey derives a key from the password, salt, and cost parameters using Argon2id returning a byte slice of length keyLen".
+ensures len(r0) == int(keyLen)
+ensures forall i int :: { &r0[i] } 0 <= i && i < len(r0) ==> acc(&r0[i])
+decreases _
+func IDKey(password []byte, salt []byte, time uint32, memory uint32, threads uint8, keyLen uint32) (r0 []byte)

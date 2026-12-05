@@ -1,0 +1,14 @@
+// +gobra
+
+// Declarations used by go/ beyond Gobra's bundled errors stub.
+
+package errors
+
+// "Join returns nil if every value in errs is nil"; otherwise it returns a non-nil wrapping error.
+requires forall i int :: { &errs[i] } 0 <= i && i < len(errs) ==> acc(&errs[i], 1/1024)
+ensures forall i int :: { &errs[i] } 0 <= i && i < len(errs) ==> acc(&errs[i], 1/1024)
+ensures (r0 == nil) == (forall i int :: { errs[i] } 0 <= i && i < len(errs) ==> errs[i] == nil)
+ensures r0 == nil && len(errs) > 0 ==> errs[0] == nil
+ensures r0 == nil && len(errs) > 1 ==> errs[1] == nil
+decreases _
+func Join(errs ...error) (r0 error)

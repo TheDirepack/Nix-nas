@@ -5,36 +5,18 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
-
-	"golang.org/x/sys/unix"
 )
-
-// Set by the Nix build to the immutable Python worker executable.
-var workerPath string
 
 type action struct {
 	arguments []string
 	parse     func([]string, io.Reader) (payload, error)
 }
 
-var actions = map[string]action{
-	"overview":               {},
-	"operations":             {},
-	"first-start-status":     {},
-	"first-start-job-status": {[]string{"job_id"}, parseJob},
-	"first-start":            {parse: parseFirstStart},
-	"first-start-reconcile":  {parse: parseReconcile},
-	"action":                 {[]string{"name"}, parseJobAction},
-	"managed-service":        {[]string{"service", "{off,on-demand,always}"}, parseService},
-	"source-control":         {parse: parseOperation("source-control")},
-	"update-control":         {parse: parseOperation("update")},
-	"serve":                  {[]string{"[--socket-path SOCKET_PATH]"}, parseSocket},
-}
-
+// @ trusted
+// @ decreases _
 func usage(out io.Writer, name string) {
 	if name != "" {
 		fmt.Fprintf(out, "usage: nas-cockpit-api %s [-h]", name)
@@ -55,7 +37,9 @@ func usage(out io.Writer, name string) {
 
 func isHelp(arg string) bool { return arg == "-h" || arg == "--help" }
 
-func cli(args []string, uid int, stdin io.Reader, stdout, stderr io.Writer, run func(string, payload) error) int {
+// @ requires forall j int :: { &args[j] } 0 <= j && j < len(args) ==> acc(&args[j], _)
+// @ ensures res == 0 || res == 1 || res == 2
+func cli(args []string, uid int, stdin io.Reader, stdout, stderr io.Writer, run func(string, payload) error) (res int) {
 	if len(args) != 0 && isHelp(args[0]) {
 		usage(stdout, "")
 		return 0
@@ -65,12 +49,14 @@ func cli(args []string, uid int, stdin io.Reader, stdout, stderr io.Writer, run 
 	var known bool
 	if len(args) > 0 {
 		name = args[0]
-		selected, known = actions[name]
+		selected, known = lookupAction(name)
 		options := args[1:]
+		// @ assert forall j int :: { &options[j] } 0 <= j && j < len(options) ==> &options[j] == &args[j+1]
+		// @ assert forall j int :: { &options[j] } 0 <= j && j < len(options) ==> acc(&options[j], _)
 		if end := slices.Index(options, "--"); end >= 0 {
 			options = options[:end]
 		}
-		if known && slices.ContainsFunc(options, isHelp) {
+		if known && containsHelp(options) {
 			usage(stdout, name)
 			return 0
 		}
@@ -84,18 +70,20 @@ func cli(args []string, uid int, stdin io.Reader, stdout, stderr io.Writer, run 
 		fmt.Fprintln(stderr, "nas-cockpit-api: a supported command is required")
 		return 2
 	}
-	positional, err := actionArgs(name, selected, args[1:])
+	positional, err /*@, cut @*/ := actionArgs(name, selected, args[1:])
 	if err != nil {
 		usage(stderr, name)
 		fmt.Fprintln(stderr, "nas-cockpit-api: "+err.Error())
 		return 2
 	}
 	var request payload = emptyPayload{}
+	// @ assert uid == 0 && known && isAction(name)
 	if selected.parse != nil {
-		request, err = selected.parse(positional, stdin)
+		request, err = parseWith(selected, positional, stdin)
 	}
 	if err == nil {
-		err = run(name, request)
+		// @ assert uid == 0 && known && isAction(name) && request != nil
+		err = dispatch(run, name, request)
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, "nas-cockpit-api: "+err.Error())
@@ -104,72 +92,127 @@ func cli(args []string, uid int, stdin io.Reader, stdout, stderr io.Writer, run 
 	return 0
 }
 
-func actionArgs(name string, selected action, args []string) ([]string, error) {
+// @ ghost
+// @ pure
+// @ decreases
+// @ func isAction(name string) bool {
+// @ 	return name == "overview" ||
+// @ 		name == "operations" ||
+// @ 		name == "first-start-status" ||
+// @ 		name == "first-start-job-status" ||
+// @ 		name == "first-start" ||
+// @ 		name == "first-start-reconcile" ||
+// @ 		name == "action" ||
+// @ 		name == "managed-service" ||
+// @ 		name == "source-control" ||
+// @ 		name == "update-control" ||
+// @ 		name == "serve"
+// @ }
+
+// @ ghost
+// @ pure
+// @ decreases
+// @ func arity(name string) int {
+// @ 	return name == "first-start-job-status" || name == "action" || name == "serve" ? 1 : (name == "managed-service" ? 2 : 0)
+// @ }
+
+// @ trusted
+// @ ensures ok ==> isAction(name) && len(a.arguments) == arity(name)
+// @ ensures ok && (name == "first-start" || name == "first-start-job-status") ==> a.parse != nil
+// @ decreases _
+func lookupAction(name string) (a action, ok bool) {
+	a, ok = actions[name]
+	return a, ok
+}
+
+// @ trusted
+// @ requires 0 <= i && i < len(args)
+// @ requires forall j int :: { &args[j] } 0 <= j && j < len(args) ==> acc(&args[j], _)
+// @ ensures forall j int :: { &args[j] } 0 <= j && j < len(args) ==> acc(&args[j], _)
+// @ ensures len(res) == len(args) - 1
+// @ ensures forall j int :: { &res[j] } 0 <= j && j < len(res) ==> acc(&res[j])
+// @ ensures forall j int :: { res[j] } 0 <= j && j < i ==> res[j] == args[j]
+// @ ensures forall j int :: { res[j] } i <= j && j < len(res) ==> res[j] == args[j+1]
+// @ decreases _
+func withoutIndex(args []string, i int) (res []string) {
+	return append(slices.Clone(args[:i]), args[i+1:]...)
+}
+
+// @ trusted
+// @ decreases _
+func containsHelp(options []string) bool { return slices.ContainsFunc(options, isHelp) }
+
+// @ trusted
+// @ ensures err == nil ==> res != nil
+// @ ensures err != nil ==> err.ErrorMem()
+// @ decreases _
+func parseWith(selected action, positional []string, stdin io.Reader) (res payload, err error) {
+	return selected.parse(positional, stdin)
+}
+
+// @ trusted
+// @ decreases _
+// @ ensures err != nil ==> err.ErrorMem()
+func dispatch(run func(string, payload) error, name string, request payload) (err error) {
+	return run(name, request)
+}
+
+// @ requires forall j int :: { &args[j] } 0 <= j && j < len(args) ==> acc(&args[j], _)
+// @ requires len(selected.arguments) == arity(name)
+// @ ensures forall j int :: { &args[j] } 0 <= j && j < len(args) ==> acc(&args[j], _)
+// @ ensures err != nil ==> err.ErrorMem()
+// @ ensures err == nil ==> forall j int :: { &res[j] } 0 <= j && j < len(res) ==> acc(&res[j], _)
+// @ ensures err == nil && name != "serve" ==> len(res) == arity(name)
+// @ ensures err == nil && name == "managed-service" ==> res[1] == "off" || res[1] == "on-demand" || res[1] == "always"
+// @ ensures err == nil && name != "serve" ==> 0 <= cut && cut <= len(res) && forall j int :: { res[j] } 0 <= j && j < cut ==> !strings.HasPrefix(res[j], "-") || res[j] == "-"
+// @ ensures err == nil && name != "serve" ==> cut <= len(args) && forall j int :: { res[j] } 0 <= j && j < cut ==> res[j] == args[j]
+// @ ensures err == nil && name == "serve" ==> len(res) <= 1
+func actionArgs(name string, selected action, args []string) (res []string, err error /*@, ghost cut int @*/) {
 	if name == "serve" {
 		if len(args) == 1 {
 			key, value, ok := strings.Cut(args[0], "=")
 			if ok && key == "--socket-path" {
-				return []string{value}, nil
+				return []string{value}, nil /*@, 0 @*/
 			}
 		}
 		if len(args) == 2 && args[0] == "--socket-path" && !strings.HasPrefix(args[1], "-") {
-			return args[1:], nil
+			return args[1:], nil /*@, 0 @*/
 		}
 		if len(args) == 0 {
-			return nil, nil
+			return nil, nil /*@, 0 @*/
 		}
-		return nil, errors.New("expected --socket-path SOCKET_PATH")
+		return nil, errors.New("expected --socket-path SOCKET_PATH") /*@, 0 @*/
 	}
-	for i, arg := range args {
+	rest := args
+	// @ ghost c := len(args)
+	// @ invariant forall j int :: { &args[j] } 0 <= j && j < len(args) ==> acc(&args[j], _)
+	// @ invariant len(args) > 0 ==> 0 <= i0 && i0 <= len(args)
+	// @ invariant rest === args && c == len(args)
+	// @ invariant len(args) > 0 ==> forall j int :: { args[j] } 0 <= j && j < i0 ==> !strings.HasPrefix(args[j], "-") || args[j] == "-"
+	for i, arg := range args /*@ with i0 @*/ {
 		if arg == "--" {
-			args = append(slices.Clone(args[:i]), args[i+1:]...)
+			rest = withoutIndex(args, i)
+			// @ c = i
 			break
 		}
 		if strings.HasPrefix(arg, "-") && arg != "-" {
-			return nil, errors.New("unexpected option")
+			return nil, errors.New("unexpected option") /*@, 0 @*/
 		}
 	}
-	if len(args) != len(selected.arguments) {
-		return nil, errors.New("incorrect number of arguments")
+	if len(rest) != len(selected.arguments) {
+		return nil, errors.New("incorrect number of arguments") /*@, 0 @*/
 	}
-	if name == "managed-service" && args[1] != "off" && args[1] != "on-demand" && args[1] != "always" {
-		return nil, errors.New("Invalid service mode")
+	if name == "managed-service" && rest[1] != "off" && rest[1] != "on-demand" && rest[1] != "always" {
+		return nil, errors.New("Invalid service mode") /*@, 0 @*/
 	}
-	return args, nil
+	return rest, nil /*@, c @*/
 }
 
-func runWorker(name string, request payload) error {
-	if !filepath.IsAbs(workerPath) {
-		return errors.New("Cockpit action worker path is not configured")
-	}
-	args, body := request.workerInput()
-	argv := append([]string{workerPath, name}, args...)
-	if body != nil {
-		if err := replaceStdin(body); err != nil {
-			return err
-		}
-	}
-	// Preserve the worker's PID, signals and exit status for Cockpit and systemd.
-	return unix.Exec(workerPath, argv, os.Environ())
-}
-
-func replaceStdin(body []byte) error {
-	// First-start credentials travel through an anonymous memory-backed descriptor.
-	fd, err := unix.MemfdCreate("nas-cockpit-request", unix.MFD_CLOEXEC)
-	if err != nil {
-		return err
-	}
-	file := os.NewFile(uintptr(fd), "nas-cockpit-request") // #nosec G115 -- memfd_create succeeded
-	defer file.Close()
-	if _, err := file.Write(body); err != nil {
-		return err
-	}
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return err
-	}
-	return unix.Dup3(fd, unix.Stdin, 0)
-}
+// @ trusted
+// @ ensures forall j int :: { &res[j] } 0 <= j && j < len(res) ==> acc(&res[j], _)
+// @ decreases _
+func processArgs() (res []string) { return os.Args[1:] }
 
 func main() {
-	os.Exit(cli(os.Args[1:], os.Geteuid(), os.Stdin, os.Stdout, os.Stderr, runWorker))
+	os.Exit(cli(processArgs(), os.Geteuid(), os.Stdin, os.Stdout, os.Stderr, runWorker))
 }

@@ -16,9 +16,7 @@ if str(SERVICES) not in sys.path:
 import nas_common as common  # noqa: E402
 import nas_operation_journal as journal  # noqa: E402
 import nas_operation_lock as oplock  # noqa: E402
-import nas_state as state  # noqa: E402
 import nas_syncthing_devices as syncthing  # noqa: E402
-import nas_cockpit_api as cockpit  # noqa: E402
 
 
 class NonV2FunctionalCoverageTests(unittest.TestCase):
@@ -60,74 +58,6 @@ class NonV2FunctionalCoverageTests(unittest.TestCase):
         self.assertIn("foo.service", parsed)
         self.assertEqual("active", parsed["foo.service"]["ActiveState"])
         self.assertEqual({}, common.parse_systemd_show(""))
-
-    def test_state_safe_member_name_rejects_traversal(self) -> None:
-        for bad in ["", "../escape", "/absolute", "a\x00b", "a" * 5000]:
-            with self.assertRaises(state.StateError):
-                state.safe_member_name(bad)
-        self.assertEqual(pathlib.PurePosixPath("payload/public"), state.safe_member_name("payload/public"))
-
-    def test_state_hash_path_deterministic_and_sensitive(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            d = root / "data"
-            d.mkdir()
-            (d / "file.txt").write_text("hello", encoding="utf-8")
-            os.chmod(d / "file.txt", 0o600)
-            h1 = state.hash_path(d)
-            h2 = state.hash_path(d)
-            self.assertEqual(h1, h2)
-            self.assertRegex(h1, r"^[0-9a-f]{64}$")
-            link = root / "link"
-            link.symlink_to(d)
-            with self.assertRaises(state.StateError):
-                state.ensure_safe_tree(link)
-
-    def test_state_registry_validation(self) -> None:
-        valid = {
-            "name": "ok",
-            "source": "/x",
-            "kind": "path",
-            "sensitive": False,
-            "optional": False,
-            "restoreStrategy": "path-policy",
-            "owner": "root",
-            "group": "root",
-            "rootMode": "0750",
-        }
-        with mock.patch.dict(os.environ, {"NAS_STATE_REGISTRY_JSON": json.dumps([valid])}, clear=True):
-            self.assertEqual(1, len(state.authorities()))
-        with mock.patch.dict(
-            os.environ, {"NAS_STATE_REGISTRY_JSON": json.dumps([{**valid, "name": "BAD"}])}, clear=True
-        ):
-            with self.assertRaises(state.StateError):
-                state.authorities()
-
-    def test_state_export_requires_root_or_unprivileged(self) -> None:
-        with mock.patch.object(state.os, "geteuid", return_value=1000), mock.patch.dict(os.environ, {}, clear=True):
-            with self.assertRaises(state.StateError):
-                state.require_root()
-
-    def test_state_manifest_contract(self) -> None:
-        top, entry, statuses = state.manifest_contract()
-        self.assertIn("schemaVersion", top)
-        self.assertIn("captured", statuses)
-
-    def test_state_sign_and_verify(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            key = root / "key"
-            key.write_text("ab" * 32 + "\n", encoding="utf-8")
-            os.chmod(key, 0o600)
-            with mock.patch.dict(
-                os.environ, {"NAS_STATE_SIGNING_KEY": str(key), "NAS_STATE_ALLOW_UNSIGNED": "0"}, clear=False
-            ):
-                manifest = {"schemaVersion": 2, "registryVersion": 1, "entries": []}
-                sig = state.sign_manifest(manifest)
-                self.assertRegex(sig, r"^[0-9a-f]{64}$")
-                manifest["signature"] = sig
-                payload = state.canonical_manifest_payload(manifest)
-                self.assertNotIn(b"signature", payload)
 
     def test_operation_lock_reuses_inherited_coordination_for_nested_work(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -185,10 +115,6 @@ class NonV2FunctionalCoverageTests(unittest.TestCase):
     def test_syncthing_device_id_validation(self) -> None:
         with self.assertRaises(syncthing.DeviceError):
             syncthing.normalize_device({"deviceID": "not-a-device"})
-
-    def test_cockpit_api_allow_list_and_validation(self) -> None:
-        with self.assertRaises(cockpit.ApiError):
-            cockpit.run_action("not-a-real-method")
 
 
 if __name__ == "__main__":

@@ -19,37 +19,94 @@ import tempfile
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MODULE = "github.com/TheDirepack/Nix-nas/go"
 BLACKBOX_SUITES = (
+    "tests.test_backup_status",
     "tests.test_go_tooling",
+    "tests.test_guarded_apply",
+    "tests.test_keepass_setup_cli",
     "tests.test_nas_secrets_blackbox",
+    "tests.test_operation_lock",
     "tests.test_unlock_api",
     "tests.test_zfs_key_staging",
     "tests.test_setup",
-    "tests.test_v2_setup_runtime_coverage",
+    "tests.test_v2_accelerator",
+    "tests.test_v2_apply_budget",
+    "tests.test_v2_authentik_blueprint",
+    "tests.test_v2_backup",
+    "tests.test_v2_backup_verify",
+    "tests.test_v2_bootstrap",
+    "tests.test_v2_bootstrap_helpers",
+    "tests.test_v2_caddy",
+    "tests.test_v2_caddy_complete_context",
+    "tests.test_v2_cli",
+    "tests.test_v2_control",
+    "tests.test_v2_editor",
+    "tests.test_v2_systemd",
+    "tests.test_v2_systemd_reconcile",
+    "tests.test_v2_systemd_disable_reconcile",
+    "tests.test_v2_exec_runner",
+    "tests.test_v2_firewalld",
+    "tests.test_v2_firewalld_stateless",
+    "tests.test_v2_generation",
+    "tests.test_v2_history",
+    "tests.test_v2_libvirt",
+    "tests.test_v2_native_apply",
+    "tests.test_v2_nmstate",
+    "tests.test_v2_podman_network",
+    "tests.test_v2_portal",
+    "tests.test_v2_quadlet",
+    "tests.test_v2_readiness",
+    "tests.test_v2_spec",
+    "tests.test_v2_source_watch",
+    "tests.test_v2_session",
     "tests.test_v2_apply_stale_projection",
+    "tests.test_state",
+    "tests.test_doctor",
+    "tests.test_setup_application_retirement",
+    "tests.test_script_inventory",
 )
 FLOORS = {
+    "cmd/nas-backup-status": 100.0,
     "cmd/nas-cockpit-api": 75.0,
     "cmd/nas-keepass-setup": 72.0,
+    "cmd/nas-operation-run": 85.0,
     "cmd/nas-secrets": 60.0,
     "cmd/nas-setup-storage": 32.0,
+    "cmd/nas-doctor": 60.0,
+    "cmd/nas-identity-sync": 50.0,
+    "cmd/nas-setup": 50.0,
+    "cmd/nas-state": 60.0,
     "cmd/nas-unlock-api": 55.0,
-    "cmd/nas-v2-apply-worker": 60.0,
+    "cmd/nas-v2": 60.0,
     "cmd/nas-zfs": 65.0,
+    "internal/backupstatus": 90.0,
     "internal/cmdexec": 85.0,
+    "internal/cockpitapi": 80.0,
     "internal/config": 67.0,
     "internal/hardening": 100.0,
     "internal/hostfs": 60.0,
+    "internal/identity": 80.0,
     "internal/keepass": 83.0,
     "internal/lineio": 80.0,
+    "internal/nasdoctor": 80.0,
+    "internal/nasstate": 70.0,
+    "internal/nascommon": 80.0,
+    "internal/nassetup": 78.0,
+    "internal/naslog": 85.0,
     "internal/nassecrets": 75.0,
+    "internal/opjournal": 85.0,
+    "internal/oplock": 78.0,
     "internal/secret": 81.0,
+    "internal/setupconfig": 90.0,
     "internal/setupkp": 68.0,
     "internal/stateio": 73.0,
+    "internal/syncthing": 85.0,
     "internal/syspath": 80.0,
     "internal/txn": 80.0,
     "internal/unlockapi": 88.0,
     "internal/v2apply": 73.0,
+    "internal/v2spec": 75.0,
 }
+GOBRA_PACKAGES = {"internal/v2request"}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -78,19 +135,6 @@ def main(argv: list[str] | None = None) -> int:
             },
             check=True,
         )
-        state_io = pathlib.Path(raw) / "nas-state-io"
-        subprocess.run(
-            [args.go, "build", "-cover", "-o", str(state_io), "./internal/stateio"],
-            cwd=ROOT / "go",
-            env=env,
-            check=True,
-        )
-        subprocess.run(
-            [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_state*.py"],
-            cwd=ROOT,
-            env={**env, "GOCOVERDIR": str(blackbox), "NAS_STATE_IO": str(state_io)},
-            check=True,
-        )
         report = subprocess.run(
             [args.go, "tool", "covdata", "percent", f"-i={unit},{blackbox}"],
             cwd=ROOT / "go",
@@ -110,7 +154,10 @@ def main(argv: list[str] | None = None) -> int:
         status = "ok" if value is not None and value >= floor else "FAIL"
         failed |= status == "FAIL"
         print(f"{status:4} {package:28} {value if value is not None else 0:5.1f}% (floor {floor:.0f}%)")
-    unknown = sorted(set(measured) - set(FLOORS))
+    for package in sorted(GOBRA_PACKAGES):
+        if package in measured:
+            print(f"info {package:28} {measured[package]:5.1f}% (Gobra checked in static-code)")
+    unknown = sorted(set(measured) - set(FLOORS) - GOBRA_PACKAGES)
     if unknown:
         print(f"FAIL packages without a coverage floor: {', '.join(unknown)}")
         failed = True

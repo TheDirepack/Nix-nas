@@ -130,7 +130,9 @@ class SharedQemuInstallStateTests(unittest.TestCase):
             install.index("nas_qemu_acquire_shared_state_lock"),
             install.index('rm -f "$os_disk" "$data_disk"'),
         )
-        self.assertIn("exec {NAS_QEMU_SHARED_LOCK_FD}>&-", install)
+        launch = source.split("start_installed_vm() (", 1)[1].split("\n)", 1)[0]
+        self.assertLess(launch.index("exec {NAS_QEMU_SHARED_LOCK_FD}>&-"), launch.index("qemu-system-x86_64"))
+        self.assertLess(install.index("nas_qemu_acquire_shared_state_lock"), install.index("start_installed_vm"))
         self.assertIn("persistent-stop)\n    validate_state_path\n    nas_qemu_acquire_shared_state_lock", source)
         self.assertIn("cannot clean VM cache while another shared QEMU operation is active", source)
         self.assertIn("persistent reset cannot run while a shared QEMU operation is active", source)

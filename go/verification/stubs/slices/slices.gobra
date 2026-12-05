@@ -1,0 +1,38 @@
+// +gobra
+
+// Trusted declarations for the subset of slices used by go/.
+// Contracts follow docs/development/gobra-requirements.md section 4.
+
+package slices
+
+// "Clone returns a copy of the slice."
+requires forall i int :: { &s[i] } 0 <= i && i < len(s) ==> acc(&s[i], 1/1024)
+ensures forall i int :: { &s[i] } 0 <= i && i < len(s) ==> acc(&s[i], 1/1024)
+ensures len(r0) == len(s)
+ensures forall i int :: { &r0[i] } 0 <= i && i < len(r0) ==> acc(&r0[i]) && r0[i] == s[i]
+decreases _
+func Clone(s []string) (r0 []string)
+
+// "Contains reports whether v is present in s."
+requires forall i int :: { &s[i] } 0 <= i && i < len(s) ==> acc(&s[i], 1/1024)
+ensures forall i int :: { &s[i] } 0 <= i && i < len(s) ==> acc(&s[i], 1/1024)
+ensures r0 == exists i int :: { s[i] } 0 <= i && i < len(s) && s[i] == v
+decreases _
+func Contains(s []string, v string) (r0 bool)
+
+decreases _
+func ContainsFunc(s []string, f func(string) bool) (r0 bool)
+
+decreases _
+func Equal(s1 []string, s2 []string) (r0 bool)
+
+// "Index returns the index of the first occurrence of v in s, or -1 if not present."
+requires forall i int :: { &s[i] } 0 <= i && i < len(s) ==> acc(&s[i], 1/1024)
+ensures forall i int :: { &s[i] } 0 <= i && i < len(s) ==> acc(&s[i], 1/1024)
+ensures -1 <= r0 && r0 < len(s)
+ensures r0 >= 0 ==> s[r0] == v
+decreases _
+func Index(s []string, v string) (r0 int)
+
+decreases _
+func Sort(x []string)

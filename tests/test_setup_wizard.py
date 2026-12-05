@@ -7,10 +7,15 @@ import pathlib
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+
+from repo_test_utils import cockpit_sources  # noqa: E402
+
 WIZARD = ROOT / "setup/first-run-wizard"
 WIZARD_DIST_ASSETS = ("index.html", "first-run-wizard.js", "first-run-wizard.css", "build-meta.json")
 
@@ -208,7 +213,7 @@ class TestSetupApiBoundary(unittest.TestCase):
         start = self.services.index("systemd.services.nas-setup-api = {")
         end = self.services.index("};", start)
         self.unit = self.services[start:end]
-        self.backend = (ROOT / "services/nas_cockpit_api.py").read_text(encoding="utf-8")
+        self.backend = cockpit_sources()
 
     def test_unit_serves_a_permissioned_socket(self):
         self.assertIn("serve --socket-path /run/nas-setup-api/setup.sock", self.unit)
@@ -226,8 +231,8 @@ class TestSetupApiBoundary(unittest.TestCase):
     def test_backend_has_no_tcp_listener_or_url_capability(self):
         self.assertNotIn("ThreadingHTTPServer", self.backend)
         self.assertNotIn("127.0.0.1:8980", self.backend)
-        self.assertNotIn("SETUP_API_JOB_RE", self.backend)
-        self.assertIn("SetupApiUnixServer", self.backend)
+        self.assertNotIn('net.Listen("tcp', self.backend)
+        self.assertIn('net.Listen("unix"', self.backend)
         self.assertIn("X-NAS-Setup-Capability", self.backend)
         self.assertIn("/setup/api/first-start/resume", self.backend)
 

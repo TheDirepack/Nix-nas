@@ -8,51 +8,51 @@
 | Validation | `modules/nas/config/validation.nix` | Evaluation-time safety assertions. |
 | Core services | `modules/nas/config/systemd-services.nix`, `application-services.nix` | Native upstream applications and appliance units. |
 | Managed Services V2 | `managed-services.nix`, `managed-services-seed-v2.nix`, `managed-services-helpers.nix`, `managed-services-lifecycle.nix`, `managed-services-authentik-blueprint.nix`, `managed-services-backup-profile.nix`, `managed-services-compose-import.nix`, `managed-services-generations.nix`, `managed-services-network-platform.nix`, `managed-services-transactions.nix` (all under `modules/nas/config/`) | Single complete V3 seed (baseline + operations + backup + platform), seed-once bootstrap, finite reconciliation; no continuous regeneration. Shared helpers (`daemon`, `job`, `portListener`, etc.) live once in `managed-services-helpers.nix`; generations, transactions, backup, network, compose-import, and blueprint fragments are split per concern but aggregated in the seed. |
-| Proxy/auth | `modules/nas/config/reverse-proxy.nix`, `caddy-bootstrap.nix`, `modules/nas/internal/caddy-helpers.nix`, `services/nas_v2_caddy.py` | Caddy + Authentik trusted-header and request-time authorization boundary. `caddy-bootstrap.nix` selects the Authentik-gated first-start routes before setup, Authentik sign-in plus the `nas_admin`-gated `/unlock/` page after setup while secrets are inactive (falling back to a static notice when Authentik is down), and the managed configuration after activation; app routes are data in `services.yaml`, not Caddy branches. |
+| Proxy/auth | `modules/nas/config/reverse-proxy.nix`, `caddy-bootstrap.nix`, `modules/nas/internal/caddy-helpers.nix`, `go/cmd/nas-v2/caddy.go` | Caddy + Authentik trusted-header and request-time authorization boundary. `caddy-bootstrap.nix` selects the Authentik-gated first-start routes before setup, Authentik sign-in plus the `nas_admin`-gated `/unlock/` page after setup while secrets are inactive (falling back to a static notice when Authentik is down), and the managed configuration after activation; app routes are data in `services.yaml`, not Caddy branches. |
 | Storage | `modules/nas/config/storage-monitoring.nix`, `modules/nas/internal/zfs-tools.nix`, `modules/nas/internal/backup-policy.nix` | ZFS, snapshots, restore verification, replication, and Restic integration. `backup-policy.nix` is the one repository/readiness policy shared by validation, the Restic units, and `nas-backup-status`. |
 | Observability | `modules/nas/config/observability.nix`, `alertmanager-ntfy.nix`, `scripts/lib/render-alertmanager-ntfy-config.py` | VictoriaMetrics, Telegraf, vmalert, upstream Alertmanager, optional Grafana/ntfy bridge and runtime credentials. |
-| Identity/capability policy | `services/nas_v2_authentik_blueprint.py`, `schemas/managed-services-v3.schema.json` | Appliance identity capability/group contract; V2 creates `application.<service>.<capability>` objects, never assignments. |
-| Command packaging | `modules/nas/internal/account-tools.nix` | Installs Python tools (`nas-managed-services`, `nas-managed-services-control`), finite V2 control aliases, and Authentik blueprint. |
+| Identity/capability policy | `go/cmd/nas-v2/blueprint.go`, `schemas/managed-services-v3.schema.json` | Appliance identity capability/group contract. V2 creates `application.<service>.<capability>` objects while Authentik owns assignments. |
+| Command packaging | `modules/nas/internal/account-tools.nix` | Installs the Go V2 entry points, finite control wrappers, and Authentik blueprint. |
 | Documentation/UI packaging | `modules/nas/internal/documentation-tools.nix` | Builds mdBook references and the Cockpit plugin. |
 
 `modules/nas/internal/default.nix` merges internal contexts with duplicate-name detection. New helpers should stay local unless multiple configuration modules consume them.
 
 Managed Services V2 has one mutable desired-state authority: `/var/lib/nas-control/services.yaml` (revision = sha256 of exact bytes). `JSON Schema` at `/etc/nas-control/managed-services-v3.schema.json` is the structural/UI contract. The baseline, operation, backup, and platform declarations are all aggregated into `managed-services-seed-v2.nix` with shared data/helper definitions in `managed-services-helpers.nix` (imported, not duplicated); the restic timer override and native-dump services live beside the Restic service in `storage-monitoring.nix`. `features.json` is gone.
 
-## Python services
+## Appliance services
 
 | Entry point/module | Responsibility | Main tests |
 |---|---|---|
-| `nas_setup.py` | First-run orchestration, guarded storage creation, runtime account commands | `test_setup.py` |
+| `go/cmd/nas-setup`, `go/internal/nassetup` | First-run orchestration, guarded storage creation, runtime account commands, first-start job worker | `go/internal/nassetup/*_test.go` |
 | `nas_setup_config.py` | Setup schema, normalization, and secure secret-file input | `test_setup.py` |
 | `nas_setup_first_start.py` | Pure systemd first-start job request and secret-payload validation | `test_setup_first_start.py` |
-| `nas_identity_sync.py` | Authentik and Syncthing I/O/reconciliation entry point | `test_identity_sync.py` |
-| `nas_identity_model.py` | Pure identity, account-plan, and Syncthing desired-state model | `test_identity_sync.py` |
-| `nas_cockpit_api.py` | Private Cockpit action worker and first-start Unix socket, including peer and setup capability checks | `test_cockpit_api.py` |
-| `nas_backup_status.py` | `nas-backup-status`: classifies the configured Restic repository location without printing it, records unit results, and gates installation readiness; consumes the Nix policy from `modules/nas/internal/backup-policy.nix` | `test_backup_status.py`, `tests/nixos/backup-policy-eval.nix` |
-| `nas_operation_lock.py` | One cross-process mutation flock; class labels constrain nested work and active metadata is advisory | `test_operation_lock.py`, `test_cockpit_api.py` |
-| `nas_operation_journal.py` | Durable resumable-operation phases and manual-recovery stop semantics | `test_setup.py`, `test_identity_sync.py` |
-| `nas_state.py` | State export, manifest and registry policy, bounded tar decoding, drift, quiesce, and restore recovery | `test_state.py`, `test_state_archive_bounds.py`, `test_v2_state_authority.py` |
-| `nas_doctor.py` | Unified appliance diagnostics and V2 desired/effective drift detection (absorbs legacy state-authority migration checks) | `test_doctor.py` |
+| `go/cmd/nas-identity-sync`, `go/internal/identity` | Authentik identity operations, account plans, and Syncthing reconciliation | `identity/*_test.go`, `test_setup_application_retirement.py` |
+| `go/internal/cockpitapi`, `go/cmd/nas-cockpit-api` | In-process Cockpit action worker and first-start Unix socket: validated identifier types, `Authorized` peer proof, capability store, request framing | `cockpitapi/*_test.go`, `nas-cockpit-api/*_test.go`, `test_ws04_update_via_nas_update.py`, `test_setup_wizard.py` |
+| `go/cmd/nas-backup-status`, `go/internal/backupstatus` | `nas-backup-status`: classifies the configured Restic repository location without printing it, records unit results, and gates installation readiness; consumes the Nix policy from `modules/nas/internal/backup-policy.nix` | `backupstatus_test.go`, `test_backup_status.py`, `tests/nixos/backup-policy-eval.nix` |
+| `go/internal/oplock`, `go/cmd/nas-operation-run` | `nas-operation-run` and the Go side of the cross-process mutation flock; class labels constrain nested work and active metadata is advisory | `oplock_test.go`, `main_test.go`, `test_operation_lock.py` |
+| `nas_operation_lock.py` | Python flock helpers still imported by the unported services | `test_operation_lock.py` |
+| `nas_operation_journal.py` | Durable resumable-operation phases and manual-recovery stop semantics | `test_operation_journal.py` |
+| `go/cmd/nas-state`, `go/internal/nasstate` | `nas-state`: signed state export, manifest and registry policy, bounded tar decoding, drift, quiesce, restore and restore recovery. Registry, manifest, journal and archive member names decode once into validated types; a bundle is extracted only after its manifest signature verified (`VerifiedBundle` then `Staging`) | `nasstate/*_test.go`, `test_state.py`, `test_v2_state_authority.py` |
+| `go/cmd/nas-doctor`, `go/internal/nasdoctor` | `nas-doctor`: unified appliance diagnostics and V2 desired/effective drift detection through the `nas-v2` compiler | `nasdoctor/doctor_test.go`, `test_doctor.py` |
 | `nas_syncthing_devices.py` | Narrow user-attribute parser/validator | `test_syncthing_devices.py` |
 | `nas_common.py` | Shared appliance parsing and policy helpers | `test_common.py`, `test_contract_identity.py` |
 | `nas_logging.py` | Redacted bounded JSON operation records for journald | `test_logging.py` |
-| `nas_v2_spec.py` | YAML 1.2 parsing (rejects empty/null), V3 schema validation, normalization, semantic validation, and effective-state compilation | `test_v2_spec.py` |
-| `nas_v2_bootstrap.py` | Seed-once: validates one complete V3 seed and atomically creates `services.yaml` once (with flock) | `test_v2_bootstrap.py`, `test_v2_seed_aggregation.py` |
-| `nas_v2_plan.py`, `nas_v2_apply.py`, `nas_v2_apply_budget.py` | Deterministic plans, dependency-derived finite deadlines, and the Go apply worker handoff | `test_v2_plan_apply.py`, `test_v2_apply_budget.py` |
-| `nas_v2_cli.py`, `nas_v2_entry.py` | V2 offline CLI and finite reconcile entrypoint; CLI passes explicit apply options, entrypoint retains Nix environment defaults | `test_v2_cli.py`, `test_v2_entry.py`, `test_v2_boundary.py` |
-| `nas_v2_control.py`, `nas_v2_editor.py` | Finite status/document/edit/reconcile API, revision-safe CAS (sha256), comment-preserving atomic edits | `test_v2_editor.py`, `test_v2_revision.py` |
-| `nas_v2_systemd_native.py`, `nas_v2_systemd_attachments.py`, `nas_v2_systemd_reconcile.py`, `nas_v2_activation.py`, `nas_v2_generation.py` | Native systemd unit generation, Compose import lowering, attachment wiring, reconciliation, activation ordering, and generation bookkeeping | `test_v2_systemd*.py`, `test_v2_generation.py`, `test_v2_restore_wiring.py` |
-| `nas_v2_quadlet.py` | Direct OCI/Quadlet projection | `test_v2_quadlet.py` |
-| `nas_v2_compose.py`, `nas_v2_compose_import.py` | Compose override projection and legacy compose import for V2-owned cross-cutting policy | `test_v2_compose.py`, `test_v2_compose_systemd.py`, `test_v2_compose_projection.py` |
-| `nas_v2_libvirt.py` | Libvirt/QEMU projection and explicit passthrough policy | `test_v2_libvirt.py` |
-| `nas_v2_session.py` | Finite transient-session launch plus descriptor/resource/network projection; Podman is the direct systemd exec process (`ExecStopPost` cleanup, no supervisor process) | `test_v2_session.py`, `test_v2_session_projection.py` |
-| `nas_v2_accelerator.py` | Generic accelerator resolution for device nodes, CDI, Compose targets, and VM passthrough (candidate for `hardware.nvidia` + CDI) | `test_v2_accelerator.py` |
-| `nas_v2_network.py`, `nas_v2_podman_network.py`, `nas_v2_firewalld_reconcile.py`, `nas_v2_nmstate.py` | Combined V2 network policy: isolated Podman networks, firewalld policy, and NMState wiring (candidate for static `networking.firewall` absorption) | `test_v2_podman_network.py`, `test_v2_firewalld.py`, `test_v2_network_semantics.py`, `test_v2_nmstate.py` |
-| `nas_v2_authentik_blueprint.py` | Generates stable `application.<service>.<capability>` objects without owning assignments | `test_v2_authentik_blueprint.py` |
-| `nas_v2_caddy.py` | Request-time routing/auth projection (generic `proxy.*`, `requireHeaders`, `stripPrefix`, `onDemandWake`) | `test_v2_caddy.py` |
-| `nas_v2_backup.py` | Resource-oriented backup inventory and finite preparation/cleanup jobs (freshness via stale-clear); absorbs the former runtime/native-dump modules | `test_v2_backup.py`, `test_v2_backup_runtime.py`, `test_v2_native_dump.py` |
-| `nas_v2_readiness.py`, `nas_v2_exec_runner.py`, `nas_v2_source_watch.py`, `nas_v2_history.py`, `nas_v2_platform_probe.py` | Readiness probes, exec running, source watching, generation history, and platform capability probing | `test_v2_readiness.py`, `test_v2_exec_runner.py`, `test_v2_source_watch.py`, `test_v2_history.py`, `test_v2_platform_ownership.py` |
+| `go/internal/nascommon`, `naslog`, `opjournal`, `syncthing` | Go ports of the shared helpers, log redaction, operation journal and Syncthing device validation, for the services still being ported | package tests |
+| `go/internal/v2spec` | YAML 1.2 parsing (rejects empty/null), V3 schema validation, normalization, semantic validation, and effective-state compilation | `test_v2_spec.py` |
+| `go/cmd/nas-v2/bootstrap.go` | Seed-once: validates one complete V3 seed and atomically creates `services.yaml` once (with flock) | `test_v2_bootstrap.py`, `test_v2_seed_aggregation.py` |
+| `go/internal/v2spec/compile.go`, `go/cmd/nas-v2/apply_budget.go` | Deterministic plans and dependency-derived apply deadlines | `test_v2_plan_apply.py`, `test_v2_apply_budget.py` |
+| `go/cmd/nas-v2/main.go`, `apply.go`, `apply_projection.go` | Multicall dispatch, offline compilation, and locked reconciliation | `test_v2_cli.py`, `test_v2_native_apply.py`, `test_v2_boundary.py` |
+| `go/cmd/nas-v2/control.go`, `go/cmd/nas-v2/editor.go` | Finite status/document/edit/reconcile API, revision-safe CAS (sha256), comment-preserving atomic edits | `test_v2_editor.py`, `test_v2_revision.py` |
+| `go/cmd/nas-v2/systemd_projection.go`, `systemd_reconcile.go`, `activation.go`, `generation.go` | Systemd and Quadlet lifecycle, attachment wiring, activation, and generation bookkeeping | `test_v2_systemd*.py`, `test_v2_generation.py`, `test_v2_restore_wiring.py` |
+| `go/cmd/nas-v2/quadlet_projection.go` | Direct OCI/Quadlet projection | `test_v2_quadlet.py` |
+| `go/cmd/nas-v2/compose_projection.go`, `compose_import.go` | Compose overrides and isolated import of Compose workloads | `test_v2_compose.py`, `test_v2_compose_systemd.py`, `test_v2_compose_projection.py` |
+| `go/cmd/nas-v2/libvirt.go`, `native_validation.go` | Libvirt XML projection, native validation, and transient VM lifecycle | `test_v2_libvirt.py` |
+| `go/cmd/nas-v2/session.go`, `session_projection.go` | OCI session launch, descriptors, lifecycle targets, and resource and network projection | `test_v2_session.py`, `session_projection_test.go` |
+| `go/cmd/nas-v2/platform_probe.go`, `quadlet_projection.go`, `libvirt_projection.go` | Accelerator discovery and projection for device nodes, CDI, and VM passthrough | `test_v2_accelerator.py` |
+| `go/cmd/nas-v2/podman_network.go`, `firewalld.go`, `nmstate.go` | Isolated Podman networks, host networking, and firewall policy | `test_v2_podman_network.py`, `test_v2_firewalld.py`, `test_v2_firewalld_stateless.py`, `test_v2_network_semantics.py`, `test_v2_nmstate.py` |
+| `go/cmd/nas-v2/caddy.go`, `portal.go` | Caddy routing, request-time authorization, and portal metadata | `test_v2_caddy.py` |
+| `go/cmd/nas-v2/backup_projection.go`, `backup_runtime.go`, `backup_verify.go` | Backup inventory, preparation, cleanup, and restore verification | `test_v2_backup.py`, `backup_runtime_test.go`, `test_v2_backup_cleanup_recovery.py`, `test_v2_native_dump.py` |
+| `go/cmd/nas-v2/source_watch.go`, `history.go` | Source watching and desired-state history | `test_v2_source_watch.py`, `test_v2_history.py` |
 
 The local-AI control plane (llama-swap, Open WebUI, the model downloader, and the Pi coding agent) has been removed; no `nas_ai_*` implementation remains. Do not restore it from history.
 
@@ -90,43 +90,27 @@ Pure Cockpit API and view-model behavior has direct Node coverage. JSX component
 
 ## First-start storage
 
-- `services/nas_setup.py` owns plan confirmation and the durable setup journal.
+- `go/internal/nassetup` owns plan confirmation and the durable setup journal.
 - `go/cmd/nas-setup-storage/` applies the confirmed plan in a transient root unit with host device access. It rechecks disk identity and use before each destructive command and calls the installed ZFS lifecycle helpers for encrypted creation and mount verification.
 - `go/cmd/nas-zfs/` implements managed lock, unlock, encrypted creation, and recovery-key export. The wrappers in `modules/nas/internal/zfs-tools.nix` preserve the installed command names and the setup and activation call paths.
 
 ## Cockpit CLI
 
-- `go/cmd/nas-cockpit-api/` owns the installed CLI's root check, fixed action table, and typed request decoding. Nix pins the Python worker by absolute store path. The process hands JSON actions to the worker on stdin and preserves the worker's exit status and signals.
-- The worker delegates to existing appliance authorities. Caddy and Authentik authorize the browser transport, and the first-start Unix server enforces peer, origin, and capability checks.
+- `go/cmd/nas-cockpit-api/` owns the installed CLI's root check, fixed action table, and typed request decoding; `worker.go` converts each payload into `go/internal/cockpitapi` identifier types and runs the action in-process.
+- `go/internal/cockpitapi` delegates to existing appliance authorities as subprocesses (`nas-setup`, `nas-update`, `nas-managed-services-control`, `systemctl`, `zfs`). Caddy and Authentik authorize the browser transport; the first-start Unix server admits only root and the Caddy user (`Authorized`), checks origin, and requires a header capability (`JobAuthority`, `RebootAuthority`) for polling and reboot.
 
 ## Managed Services file transactions
 
-`go/cmd/nas-v2-apply-worker/` receives rendered bundles over stdin.
-`go/internal/v2apply/` owns staging, file replacement and removal, read-back
-verification, directory sync, and direct-output rollback. The reconciler
-holds the desired-state flock across both storage preparation and bundle
-application. The worker inherits the lock descriptor so its mutations stay
-serialized if the reconciler exits.
+`go/cmd/nas-v2/` provides the Go multicall binary. The installed systemd unit invokes `nas-v2 apply` by Nix store path. The command holds the desired-state flock from reading the source through storage preparation, staging, and generation publication. It calls `go/internal/v2apply/` in-process for file replacement and removal, read-back verification, directory sync, and direct-output rollback.
 
-`nas_v2_entry.py` and `nas_v2_generation.py` still own candidate disposal and
-generation publication. A failed unpublished write leaves the current
-generation selected. Direct output restores prior file contents and modes on
-handled errors. If restoration fails, the worker reports the affected path
-and any retained recovery copy. A forced kill or power loss halfway through a
-direct-output write can require reapplying the desired document.
-
-For source-tree apply tests, build the worker with
-`(cd go && go build -o /tmp/nas-v2-apply-worker ./cmd/nas-v2-apply-worker)`
-and add its directory to `PATH`. The repository test harness can also build
-it with an available Go toolchain. Nix adds the packaged worker to the CLI
-and reconcile unit's command search paths.
+The reconciler discards a failed unpublished candidate and leaves the current generation selected. Direct output restores prior file contents and modes on handled errors. If restoration fails, the error names the affected path and any retained recovery copy. Interruption during a direct-output write can require reapplying the desired document.
 
 ## KeePass control plane
 
 - `go/cmd/nas-secrets/`, `go/internal/nassecrets/` and `go/internal/txn/` own secret activation, protected-stack restart, and rollback.
-- `go/cmd/nas-keepass-setup/` and `go/internal/setupkp/` own KDBX verification and creation. The Go secret package owns strength checks and scrypt verification, including the legacy migration check called by the Python setup worker.
+- `go/cmd/nas-keepass-setup/` and `go/internal/setupkp/` own KDBX verification and creation. The Go secret package owns strength checks and scrypt verification, including the legacy migration check called by the setup worker.
 - `modules/nas/internal/secret-tools.nix` packages the three commands and generates the activation configuration from Nix options.
-- `go/internal/stateio/` implements extraction writes, HMAC and payload digest verification, and per-authority replace/remove for the installed `nas-state` wrapper. The wrapper selects its private helper by Nix store path. The source Python suite can still run without the helper. `scripts/go-coverage.py` runs the state tests with the Go helper enabled.
+- `go/internal/stateio/` is the library behind `nasstate`: extraction writes, HMAC and payload digest verification, and per-authority replace/remove, linked into `nas-state` with its Gobra job intact. Gobra fails the baseline `verify.go:19` `bytes.TrimSpace` precondition; that predates the library split.
 
 ## Validation
 
@@ -137,6 +121,7 @@ and reconcile unit's command search paths.
 - `tests/test_browser_authz.py`, `tests/browser/authz.py`, `tests/browser/first-run-wizard.py`, `tests/vm/guest-test.sh`: browser authorization, no-direct-Cockpit, GUI first-start, and locked-boot recovery checks.
 - `tests/test_v2_*.py`: V3 compiler, adapter, reconciliation, resource, session, and authority contracts.
 - `scripts/qemu-test.sh`: native NixOS tests and full ISO install/reboot test.
+- `scripts/gobra-check.sh` and `go/internal/v2request/` contain the V2 verification runner and contracts.
 
 ## Top-level data and specification directories
 

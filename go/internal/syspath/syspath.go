@@ -1,3 +1,7 @@
+// +gobra
+
+// @ dup pkgInvariant ErrNotAbsolute != nil && ErrUnsafePath != nil && ErrDotDot != nil
+
 // Package syspath holds validated, non-secret identifiers that may appear in
 // argv: absolute paths, path components, systemd unit names and account
 // names. Each type has unexported fields and a smart constructor.
@@ -21,8 +25,21 @@ var (
 	ErrDotDot      = errors.New("path must not contain .. components")
 )
 
+// ErrorsNonNil exposes the package invariant to importers.
+//
+// @ ghost
+// @ ensures ErrNotAbsolute != nil && ErrUnsafePath != nil && ErrDotDot != nil
+// @ decreases
+// @ func ErrorsNonNil() {
+// @ 	openDupPkgInv
+// @ }
+
 // NewAbs canonicalizes dot and dot-dot lexically, without following symlinks.
-func NewAbs(s string) (Abs, error) {
+//
+// @ ensures err == nil ==> !res.IsZero() && res.IsRooted()
+// @ decreases
+func NewAbs(s string) (res Abs, err error) {
+	// @ openDupPkgInv
 	if !strings.HasPrefix(s, "/") {
 		return Abs{}, fmt.Errorf("%w: %q", ErrNotAbsolute, s)
 	}
@@ -33,7 +50,11 @@ func NewAbs(s string) (Abs, error) {
 }
 
 // MustAbs is for compile-time constant paths only.
-func MustAbs(s string) Abs {
+//
+// @ trusted
+// @ ensures !res.IsZero() && res.IsRooted()
+// @ decreases _
+func MustAbs(s string) (res Abs) {
 	a, err := NewAbs(s)
 	if err != nil {
 		panic(err)
@@ -43,8 +64,20 @@ func MustAbs(s string) Abs {
 
 // NewAbsNoDotDot additionally rejects any ".." component before cleaning,
 // the socket-path rule of nas-unlock-api.
-func NewAbsNoDotDot(s string) (Abs, error) {
-	for _, part := range strings.Split(s, "/") {
+//
+// @ ensures err == nil ==> !res.IsZero() && res.IsRooted()
+// @ ensures err == nil ==> forall j int :: { strings.SplitSpec(s, "/")[j] } 0 <= j && j < len(strings.SplitSpec(s, "/")) ==> strings.SplitSpec(s, "/")[j] != ".."
+// @ decreases
+func NewAbsNoDotDot(s string) (res Abs, err error) {
+	// @ openDupPkgInv
+	parts := strings.Split(s, "/")
+	// @ invariant len(parts) > 0 ==> 0 <= pi && pi <= len(parts)
+	// @ invariant forall j int :: { &parts[j] } 0 <= j && j < len(parts) ==> acc(&parts[j])
+	// @ invariant len(parts) == len(strings.SplitSpec(s, "/"))
+	// @ invariant forall j int :: { &parts[j] } 0 <= j && j < len(parts) ==> parts[j] == strings.SplitSpec(s, "/")[j]
+	// @ invariant len(parts) > 0 ==> forall j int :: { strings.SplitSpec(s, "/")[j] } 0 <= j && j < pi ==> strings.SplitSpec(s, "/")[j] != ".."
+	// @ decreases len(parts) - pi
+	for _, part := range parts /*@ with pi @*/ {
 		if part == ".." {
 			return Abs{}, ErrDotDot
 		}
@@ -52,35 +85,96 @@ func NewAbsNoDotDot(s string) (Abs, error) {
 	return NewAbs(s)
 }
 
-func (a Abs) String() string    { return a.p }
-func (a Abs) ArgString() string { return a.p }
+// String returns the normalized absolute path.
+//
+// @ pure
+// @ decreases
+func (a Abs) String() string { return a.p }
+
+// ArgString returns the path as a single command argument.
+//
+// @ ghost
+// @ pure
+// @ decreases
+// @ func (a Abs) ArgValid() bool { return true }
+
+// @ ghost
+// @ pure
+// @ decreases
+// @ func (a Abs) ArgValue() string { return a.String() }
+
+// ArgString renders the argument for a child process.
+//
+// @ ensures res == a.String() && res == a.ArgValue()
+// @ decreases
+func (a Abs) ArgString() (res string) { return a.p }
+
+// IsRooted is the invariant of every constructed Abs: it starts with "/".
+//
+// @ ghost
+// @ pure
+// @ decreases
+// @ func (a Abs) IsRooted() bool { return strings.HasPrefix(a.p, "/") }
 
 // IsZero reports the zero value, which no constructor returns.
+//
+// @ pure
+// @ decreases
 func (a Abs) IsZero() bool { return a.p == "" }
 
 // IsRoot reports "/".
+//
+// @ pure
+// @ decreases
 func (a Abs) IsRoot() bool { return a.p == "/" }
 
 // Dir is the lexical parent.
-func (a Abs) Dir() Abs { return Abs{p: path.Dir(a.p)} }
+//
+// @ ensures !res.IsZero()
+// @ ensures a.IsRooted() ==> res.IsRooted()
+// @ decreases
+func (a Abs) Dir() (res Abs) { return Abs{p: path.Dir(a.p)} }
 
 // Base is the final component.
+// @ decreases
 func (a Abs) Base() string { return path.Base(a.p) }
 
 // Join appends one validated component.
-func (a Abs) Join(n Name) Abs { return Abs{p: path.Join(a.p, n.s)} }
+//
+// @ requires !a.IsZero()
+// @ ensures !res.IsZero()
+// @ ensures a.IsRooted() ==> res.IsRooted()
+// @ decreases
+func (a Abs) Join(n Name) (res Abs) { return Abs{p: path.Join(a.p, n.s)} }
 
 // Overlaps reports equality or ancestry in either direction.
-func (a Abs) Overlaps(b Abs) bool {
+//
+// @ pure
+// @ ensures a == b ==> res
+// @ ensures a.IsRoot() || b.IsRoot() ==> res
+// @ decreases
+func (a Abs) Overlaps(b Abs) (res bool) {
 	return a.p == b.p || strings.HasPrefix(a.p, b.p+"/") || strings.HasPrefix(b.p, a.p+"/") ||
 		a.p == "/" || b.p == "/"
 }
+
+// OverlapsSymmetric is the symmetry lemma of Overlaps.
+//
+// @ ghost
+// @ ensures a.Overlaps(b) == b.Overlaps(a)
+// @ decreases
+// @ func OverlapsSymmetric(a, b Abs) {}
 
 // Name is a single path component.
 type Name struct{ s string }
 
 // NewName rejects separators, dot entries and control characters.
-func NewName(s string) (Name, error) {
+//
+// @ ensures err == nil ==> res.String() == s
+// @ ensures err == nil ==> res.String() != "" && res.String() != "." && res.String() != ".."
+// @ ensures err == nil ==> forall i int :: { res.String()[i] } 0 <= i && i < len(res.String()) ==> res.String()[i] != '/' && res.String()[i] != 0 && res.String()[i] != '\n' && res.String()[i] != '\r'
+// @ decreases
+func NewName(s string) (res Name, err error) {
 	if s == "" || s == "." || s == ".." || strings.ContainsAny(s, "/\x00\n\r") {
 		return Name{}, fmt.Errorf("invalid path component %q", s)
 	}
@@ -88,7 +182,12 @@ func NewName(s string) (Name, error) {
 }
 
 // MustName is for compile-time constant names only.
-func MustName(s string) Name {
+//
+// @ trusted
+// @ ensures res.String() != "" && res.String() != "." && res.String() != ".."
+// @ ensures forall i int :: { res.String()[i] } 0 <= i && i < len(res.String()) ==> res.String()[i] != '/' && res.String()[i] != 0 && res.String()[i] != '\n' && res.String()[i] != '\r'
+// @ decreases _
+func MustName(s string) (res Name) {
 	n, err := NewName(s)
 	if err != nil {
 		panic(err)
@@ -96,6 +195,10 @@ func MustName(s string) Name {
 	return n
 }
 
+// String returns the validated path component.
+//
+// @ pure
+// @ decreases
 func (n Name) String() string { return n.s }
 
 var unitPattern = regexp.MustCompile(`^[A-Za-z0-9_.@:-]+\.(service|socket|timer|path|target|mount)$`)
@@ -104,7 +207,10 @@ var unitPattern = regexp.MustCompile(`^[A-Za-z0-9_.@:-]+\.(service|socket|timer|
 type Unit struct{ s string }
 
 // NewUnit validates the unit-name alphabet and suffix.
-func NewUnit(s string) (Unit, error) {
+//
+// @ ensures err == nil ==> res.String() == s && !strings.HasPrefix(s, "-")
+// @ decreases
+func NewUnit(s string) (res Unit, err error) {
 	if !unitPattern.MatchString(s) || strings.HasPrefix(s, "-") {
 		return Unit{}, fmt.Errorf("invalid systemd unit name: %q", s)
 	}
@@ -112,7 +218,11 @@ func NewUnit(s string) (Unit, error) {
 }
 
 // MustUnit is for compile-time constant names only.
-func MustUnit(s string) Unit {
+//
+// @ trusted
+// @ ensures res.String() == s && !strings.HasPrefix(s, "-")
+// @ decreases _
+func MustUnit(s string) (res Unit) {
 	u, err := NewUnit(s)
 	if err != nil {
 		panic(err)
@@ -120,14 +230,38 @@ func MustUnit(s string) Unit {
 	return u
 }
 
-func (u Unit) String() string    { return u.s }
-func (u Unit) ArgString() string { return u.s }
+// String returns the validated unit name.
+//
+// @ pure
+// @ decreases
+func (u Unit) String() string { return u.s }
+
+// ArgString returns the unit name as a single command argument.
+//
+// @ ghost
+// @ pure
+// @ decreases
+// @ func (u Unit) ArgValid() bool { return true }
+
+// @ ghost
+// @ pure
+// @ decreases
+// @ func (u Unit) ArgValue() string { return u.String() }
+
+// ArgString renders the argument for a child process.
+//
+// @ ensures res == u.String() && res == u.ArgValue()
+// @ decreases
+func (u Unit) ArgString() (res string) { return u.s }
 
 // Target is a Unit whose suffix is .target.
 type Target struct{ u Unit }
 
 // NewTarget validates a .target unit.
-func NewTarget(s string) (Target, error) {
+//
+// @ ensures err == nil ==> res.String() == s && !strings.HasPrefix(s, "-") && strings.HasSuffix(s, ".target")
+// @ decreases
+func NewTarget(s string) (res Target, err error) {
 	u, err := NewUnit(s)
 	if err != nil || !strings.HasSuffix(s, ".target") {
 		return Target{}, fmt.Errorf("invalid protected target name: %q", s)
@@ -135,11 +269,35 @@ func NewTarget(s string) (Target, error) {
 	return Target{u: u}, nil
 }
 
-func (t Target) String() string    { return t.u.s }
-func (t Target) ArgString() string { return t.u.s }
+// String returns the validated target name.
+//
+// @ pure
+// @ decreases
+func (t Target) String() string { return t.u.s }
+
+// ArgString returns the target name as a single command argument.
+//
+// @ ghost
+// @ pure
+// @ decreases
+// @ func (t Target) ArgValid() bool { return true }
+
+// @ ghost
+// @ pure
+// @ decreases
+// @ func (t Target) ArgValue() string { return t.String() }
+
+// ArgString renders the argument for a child process.
+//
+// @ ensures res == t.String() && res == t.ArgValue()
+// @ decreases
+func (t Target) ArgString() (res string) { return t.u.s }
 
 // Unit widens a target.
-func (t Target) Unit() Unit { return t.u }
+//
+// @ ensures res.String() == t.String()
+// @ decreases
+func (t Target) Unit() (res Unit) { return t.u }
 
 var accountPattern = regexp.MustCompile(`^[a-z_][a-z0-9_.-]{0,31}$`)
 
@@ -147,6 +305,7 @@ var accountPattern = regexp.MustCompile(`^[a-z_][a-z0-9_.-]{0,31}$`)
 type Account struct{ s string }
 
 // NewAccount validates a conservative POSIX name.
+// @ decreases
 func NewAccount(s string) (Account, error) {
 	if !accountPattern.MatchString(s) {
 		return Account{}, fmt.Errorf("invalid account name: %q", s)
@@ -155,6 +314,9 @@ func NewAccount(s string) (Account, error) {
 }
 
 // MustAccount is for compile-time constant names only.
+//
+// @ trusted
+// @ decreases _
 func MustAccount(s string) Account {
 	a, err := NewAccount(s)
 	if err != nil {
@@ -163,5 +325,26 @@ func MustAccount(s string) Account {
 	return a
 }
 
-func (a Account) String() string    { return a.s }
-func (a Account) ArgString() string { return a.s }
+// String returns the validated account name.
+//
+// @ pure
+// @ decreases
+func (a Account) String() string { return a.s }
+
+// ArgString returns the account name as a single command argument.
+//
+// @ ghost
+// @ pure
+// @ decreases
+// @ func (a Account) ArgValid() bool { return true }
+
+// @ ghost
+// @ pure
+// @ decreases
+// @ func (a Account) ArgValue() string { return a.String() }
+
+// ArgString renders the argument for a child process.
+//
+// @ ensures res == a.String() && res == a.ArgValue()
+// @ decreases
+func (a Account) ArgString() (res string) { return a.s }

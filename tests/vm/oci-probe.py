@@ -43,14 +43,18 @@ def command(*argv: str, input_text: str | None = None, timeout: float = 120) -> 
     return result.stdout.strip()
 
 
-def replace_document(desired: dict, revision: str) -> None:
-    services = str(pathlib.Path(__file__).resolve().parents[2] / "services")
-    if services not in sys.path:
-        sys.path.insert(0, services)
-    from nas_v2_apply_budget import state_budget
+def v2_command(*args: str, input_text: str) -> str:
+    return command(os.environ.get("NAS_V2_GO_BIN", "nas-v2"), *args, input_text=input_text)
 
+
+def replace_document(desired: dict, revision: str) -> None:
     previous = json.loads(RECONCILED.read_text()) if RECONCILED.exists() else {}
-    timeout = state_budget(desired, previous)["transactionSeconds"] + 30
+    budget = v2_command(
+        "apply-budget",
+        "--document-stdin",
+        input_text=json.dumps({"document": desired, "previous": previous}),
+    )
+    timeout = json.loads(budget)["transactionSeconds"] + 30
     command(
         "nas-managed-services-control",
         "replace-json-document",
@@ -272,19 +276,21 @@ def wait_ready(stage: str, timeout: float = 60.0) -> None:
 
 
 def expected_route(baseline: dict) -> list[str]:
-    root = pathlib.Path(__file__).resolve().parents[2]
-    if str(root / "services") not in sys.path:
-        sys.path.insert(0, str(root / "services"))
-    from nas_v2_caddy import generate_caddyfile
-    from nas_v2_spec import compile_document, load_schema
-
     desired = {
         "schemaVersion": 3,
         "services": {SERVICE: baseline["service"]},
         "storageResources": {RESOURCE: baseline["resource"]},
     }
-    effective = compile_document(desired, load_schema(root / "schemas/managed-services-v3.schema.json"))
-    lines = generate_caddyfile(effective).splitlines()
+    snapshot = v2_command("compile-snapshot", "--no-platform", input_text=json.dumps(desired))
+    effective = json.loads(snapshot)["effective"]
+    lines = v2_command(
+        "caddy-project",
+        "--identity-headers",
+        "/etc/nas-control/identity-headers.json",
+        "--probe-policy",
+        "/etc/nas-control/proxy-probes.caddy",
+        input_text=json.dumps(effective),
+    ).splitlines()
     first = next(index for index, line in enumerate(lines) if line.startswith("  @"))
     return lines[first:-1]
 
@@ -419,12 +425,26 @@ def remove() -> None:
     print("PASS: OCI removal cleaned projections and retained application data", flush=True)
 
 
+def configure_v2_binary() -> None:
+    if os.environ.get("NAS_V2_GO_BIN"):
+        return
+    environment = command("systemctl", "show", "nas-managed-services-reconcile.service", "-p", "Environment", "--value")
+    for setting in shlex.split(environment):
+        key, _, value = setting.partition("=")
+        if key == "NAS_V2_GO_BIN" and pathlib.Path(value).is_absolute():
+            os.environ[key] = value
+            return
+    raise RuntimeError("Managed services reconciler has no native binary configured")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("create", "verify", "locked", "remove"))
     parser.add_argument("--stage", default="installed lifecycle")
     args = parser.parse_args()
     try:
+        if args.mode != "locked":
+            configure_v2_binary()
         if args.mode == "verify":
             verify(args.stage)
         else:

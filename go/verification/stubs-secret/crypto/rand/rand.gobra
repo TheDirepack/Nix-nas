@@ -1,0 +1,17 @@
+// +gobra
+
+// Trusted declarations for the subset of crypto/rand used by go/.
+// Contracts follow docs/development/gobra-requirements.md section 4.
+
+package rand
+
+// "Read fills b with cryptographically secure random bytes. It never returns an error, and always fills b entirely."
+ensures err == nil && n == len(b)
+decreases _
+func Read(b []byte) (n int, err error)
+
+// "Text returns a cryptographically random string using the standard RFC 4648 base32 alphabet".
+ensures len(r0) > 0
+ensures forall i int :: { r0[i] } 0 <= i && i < len(r0) ==> r0[i] != '/'
+decreases _
+func Text() (r0 string)

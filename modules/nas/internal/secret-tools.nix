@@ -21,7 +21,7 @@ let
   buildNasGoModule = attrs: buildGoModule ({
     version = lib.removeSuffix "\n" (builtins.readFile ../../../VERSION);
     src = lib.cleanSource ../../../go;
-    vendorHash = "sha256-cO051trct9jCpF7swRL2ed1nyN1DeUwXPfgjZnq1ZBs=";
+    vendorHash = "sha256-GEhCE8PzsxU+0KmjYaox7i1iQamH/nHj7KcwJujotr0=";
     env.CGO_ENABLED = 0;
     ldflags = [ "-s" "-w" ];
     # The compile-fail probes resolve the module via the local Go module cache.
@@ -34,16 +34,38 @@ let
       "cmd/nas-secrets"
       "cmd/nas-setup-storage"
       "cmd/nas-unlock-api"
-      "cmd/nas-v2-apply-worker"
       "cmd/nas-zfs"
     ];
     meta.mainProgram = "nas-secrets";
   };
 
-  nasV2ApplyWorker = pkgs.runCommand "nas-v2-apply-worker-bin" { } ''
-    mkdir -p "$out/bin"
-    ln -s ${nasKeepass}/bin/nas-v2-apply-worker "$out/bin/nas-v2-apply-worker"
-  '';
+  nasV2 = buildNasGoModule {
+    pname = "nas-v2";
+    subPackages = [ "cmd/nas-v2" ];
+    preCheck = ''
+      export NAS_V2_TEST_SCHEMA=${../../../schemas/managed-services-v3.schema.json}
+      export NAS_V2_TEST_POLICY_DIR=${../../../services/nas_policy}
+    '';
+    ldflags = [
+      "-s"
+      "-w"
+      "-X main.managedSchemaSHA256=${builtins.hashFile "sha256" ../../../schemas/managed-services-v3.schema.json}"
+    ];
+    meta.mainProgram = "nas-v2";
+  };
+  nasManagedServicesControl = pkgs.writeShellApplication {
+    name = "nas-managed-services-control";
+    text = ''
+      export NAS_V2_SYSTEMCTL=${pkgs.systemd}/bin/systemctl
+      exec ${nasV2}/bin/nas-v2 control "$@"
+    '';
+  };
+  nasManagedSession = pkgs.writeShellApplication {
+    name = "nas-managed-session";
+    text = ''
+      exec ${nasV2}/bin/nas-v2 session "$@"
+    '';
+  };
 
   # Non-secret settings only: paths, unit names and optional consumers.
   nasSecretsConfig = pkgs.writeText "nas-secrets.json" (builtins.toJSON {
@@ -102,5 +124,5 @@ let
   };
 in
 {
-  inherit buildNasGoModule nasKeepass nasKeepassSetup nasSecrets nasSecretsConfig nasV2ApplyWorker;
+  inherit buildNasGoModule nasKeepass nasKeepassSetup nasSecrets nasSecretsConfig nasV2 nasManagedSession nasManagedServicesControl;
 }

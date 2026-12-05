@@ -1,3 +1,5 @@
+// +gobra
+
 // Command nas-secrets activates KeePassXC-backed runtime secrets.
 package main
 
@@ -21,6 +23,10 @@ import (
 // configEnv names the Nix-rendered settings file; the wrapper sets it.
 const configEnv = "NAS_SECRETS_CONFIG"
 
+/*@
+pred umaskSet() { true }
+@*/
+
 func main() {
 	if err := hardening.DisableDumps(); err != nil {
 		fmt.Fprintln(os.Stderr, "nas-secrets: unable to disable process dumps:", err)
@@ -29,47 +35,56 @@ func main() {
 	os.Exit(int(run()))
 }
 
-func run() txn.Exit {
+// @ ensures umaskSet()
+// @ decreases
+func setPrivateUmask() {
 	syscall.Umask(0o077)
+	// @ fold umaskSet()
+}
+
+// loadSettings is reached only for a known command without extra arguments.
+//
+// @ requires acc(umaskSet(), _)
+// @ requires known && argc <= 2
+func loadSettings( /*@ ghost known bool, ghost argc int @*/ ) (*config.Settings, error) {
+	return config.Load(os.Getenv(configEnv))
+}
+
+// @ requires hardening.DumpsDisabled()
+func run() txn.Exit {
+	setPrivateUmask()
+	args := os.Args
+	// @ os.ArgsMem()
 	name := ""
-	if len(os.Args) > 1 {
-		name = os.Args[1]
+	if len(args) > 1 {
+		name = args[1]
 	}
 	if name == "--help" || name == "-h" || name == "help" {
 		fmt.Println(nassecrets.Usage)
 		return nassecrets.ExitOK
 	}
 	cmd, ok := nassecrets.ParseCommand(name)
-	if !ok || len(os.Args) > 2 {
+	if !ok || len(args) > 2 {
 		fmt.Fprintln(os.Stderr, nassecrets.Usage)
 		return nassecrets.ExitUsage
 	}
-	settings, err := config.Load(os.Getenv(configEnv))
+	settings, err := loadSettings( /*@ ok, len(args) @*/ )
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return nassecrets.ExitFailure
 	}
-	if cmd.Coordinated() {
+	coordinated := cmd.Coordinated()
+	// @ ghost entered := !coordinated
+	if coordinated {
 		if code, done := enterCoordinator(settings, name); done {
 			return code
 		}
+		// @ ghost entered = true
 	}
+	// @ assert entered
 	ctx, cancel := context.WithCancelCause(context.Background())
-	defer cancel(nil)
-	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
-	go func() {
-		for s := range signals {
-			code := nassecrets.ExitTerminate
-			switch s {
-			case syscall.SIGHUP:
-				code = nassecrets.ExitHangup
-			case syscall.SIGINT:
-				code = nassecrets.ExitInterrupt
-			}
-			cancel(&nassecrets.SignalExit{Code: code})
-		}
-	}()
+	defer stopContext(cancel)
+	forwardSignals(cancel)
 	runner := cmdexec.NewOS()
 	app := &nassecrets.App{
 		S:         settings,
@@ -85,9 +100,45 @@ func run() txn.Exit {
 	return app.Run(ctx, cmd)
 }
 
+// @ trusted
+// @ decreases _
+func stopContext(cancel context.CancelCauseFunc) { cancel(nil) }
+
+// forwardSignals cancels ctx with a *SignalExit cause on HUP, INT or TERM.
+//
+// @ trusted
+// @ decreases _
+func forwardSignals(cancel context.CancelCauseFunc) {
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
+	go func() {
+		for s := range signals {
+			cancel(signalExit(s))
+		}
+	}()
+}
+
+// @ ensures res != nil && res.ErrorMem()
+// @ decreases
+func signalExit(s os.Signal) (res *nassecrets.SignalExit) {
+	code := nassecrets.ExitTerminate
+	switch s {
+	case syscall.SIGHUP:
+		code = nassecrets.ExitHangup
+	case syscall.SIGINT:
+		code = nassecrets.ExitInterrupt
+	}
+	res = &nassecrets.SignalExit{Code: code}
+	// @ fold res.ErrorMem()
+	return res
+}
+
 // enterCoordinator re-executes under nas-operation-run unless a coordinator
 // token is already present, in which case it validates the inherited lock.
-func enterCoordinator(s *config.Settings, name string) (txn.Exit, bool) {
+//
+// @ requires acc(s, _)
+// @ ensures !done ==> code == 0
+func enterCoordinator(s *config.Settings, name string) (code txn.Exit, done bool) {
 	runner := s.OperationRunner.String()
 	if v := os.Getenv("NAS_OPERATION_RUNNER"); v != "" {
 		runner = v
@@ -114,10 +165,15 @@ func enterCoordinator(s *config.Settings, name string) (txn.Exit, bool) {
 	return nassecrets.ExitFailure, true
 }
 
-func coordinatorArgs(runner, self, name string) []string {
+// @ ensures forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i])
+// @ ensures name == "activate-stdin" ==> len(res) == 11 && res[7] == "--forward-termination" && res[8] == "--"
+// @ ensures name != "activate-stdin" ==> len(res) == 10 && res[7] == "--"
+// @ ensures len(res) >= 10 && res[0] == runner && res[len(res)-2] == self && res[len(res)-1] == name
+// @ decreases
+func coordinatorArgs(runner, self, name string) (res []string) {
 	args := []string{runner, "--action", "nas-secrets:" + name, "--class", "secrets", "--class", "runtime"}
 	if name == "activate-stdin" {
-		args = append(args, "--forward-termination")
+		args = append( /*@ perm(1/2), @*/ args, "--forward-termination")
 	}
-	return append(args, "--", self, name)
+	return append( /*@ perm(1/2), @*/ args, "--", self, name)
 }
