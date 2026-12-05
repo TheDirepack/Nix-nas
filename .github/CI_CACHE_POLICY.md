@@ -110,3 +110,13 @@ Basic success is not merge qualification. Draft and fast runs publish `Basic pip
 Actual jobs use `!cancelled()` when they must run after dependency completion, so superseded/cancelled workflow runs terminate instead of spawning new work. `always()` is reserved for diagnostic/report/evidence steps inside an already-running job.
 
 The workflow intentionally splits jobs where parallel execution shortens the critical path or isolation matters, while keeping common prerequisites before the fan-out and branch-only preparation inside the branch that consumes it. It does not create separate runners merely to label individual lint rules, browser greps, or fuzz suites.
+
+The reusable handoff producer intentionally opts out of Magic Nix Cache's
+per-store-path uploads. It still restores/saves the granular explicit VM
+bundle caches, verifies and publishes complete per-run handoffs, and uses
+normal Nix substitutes on misses. Other runner setup retains its existing
+incremental cache. Run 47545067279 spent 17m44s in post-job cleanup after
+explicit bundle and source archive saves; the extra cache uploads ultimately
+hit GitHub's rate limit. Compare warm and cold preparation wall time and
+consumer qualification before accepting a measured improvement; disabling the
+incremental cache may increase cold-build work not covered by explicit bundles.
