@@ -54,7 +54,7 @@ The invariants are quoted from [invariants.md](invariants.md) by heading and bul
 
 Each row names the protected boundary, the code, the property in Gobra terms, and what it trusts. Stub references use `pkg.Func` (§4). Assumptions `A-n` are listed in §4.3. Tiers are defined in §3. "Ghost" means spec-only state that is erased at compile time.
 
-The tiers describe required coverage. This foundation stage enables the process-hardening job and its negative controls in CI. The V2 request proofs and caller/runtime evidence belong to the later V2 migration section. The remaining register describes planned obligations, not accepted proof results for this branch.
+The tiers describe required coverage. This staged migration enables the process-hardening, bounded-input and V2 request jobs and their negative controls in CI. V2 projection and compiler contracts are staged here; caller/runtime evidence remains pending the lifecycle and installed qualification sections. See the [V2 verification table](managed-services-v2-go-port.md#verification). The register describes required obligations, not accepted proof results for this branch.
 
 ### 2.1 Path authority: `syspath` (group G2)
 

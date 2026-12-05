@@ -80,7 +80,7 @@ go test ./internal/unlockapi -run '^$' -fuzz '^FuzzParseUnlockBody$' -fuzztime 3
 
 ### Gobra verification
 
-`./scripts/gobra-check.sh internal/hardening` runs the process-hardening proof using the pinned Gobra container, read-only source and disabled container networking. Set `NAS_GOBRA_RUNTIME` to select Podman or Docker. `./scripts/gobra-check.sh --check-negative internal/hardening` checks the baseline and the targeted mutations; static-code CI runs this job. Other jobs are staged during the Go migration and are not qualified merely by opting in. Keep the existing coverage floors until proofs of the corresponding production callers are accepted. See [the requirements register](gobra-requirements.md).
+`./scripts/gobra-check.sh internal/hardening` runs the process-hardening proof using the pinned Gobra container, read-only source and disabled container networking. Set `NAS_GOBRA_RUNTIME` to select Podman or Docker. `./scripts/gobra-check.sh --check-negative internal/hardening` checks the baseline and the targeted mutations; static-code CI runs this job. The V2 specification stage also runs `./scripts/gobra-check.sh --check-negative` for V2 request guards, with the existing compiler parity and Go unit tests. Other jobs are staged during the Go migration and are not qualified merely by opting in. Keep the existing coverage floors until proofs of the corresponding production callers are accepted. See [the requirements register](gobra-requirements.md).
 
 ## 2. Smart fuzzing and generated properties
 
