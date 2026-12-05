@@ -200,8 +200,13 @@ if (ext.getAllAlerts().size() !== 1) throw new Error("Native control was not reg
                     )
                     self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
                     self.assertNotIn("Script failed", result.stdout + result.stderr)
-                    self.assertNotIn("Automation plan failures:", result.stdout + result.stderr)
                     self.assertNotIn("The Context is already closed", result.stdout + result.stderr)
+                    outcome = {
+                        0: "Automation plan succeeded!",
+                        1: "An alert has been raised with a risk of at least: Medium",
+                        2: "An alert has been raised with a risk of at least: Low",
+                    }[expected]
+                    self.assertIn(outcome, result.stdout + result.stderr)
 
     def test_cookie_transport_with_real_network_sender(self) -> None:
         driver = """
