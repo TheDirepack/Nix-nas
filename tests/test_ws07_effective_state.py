@@ -70,6 +70,11 @@ def valid_effective_content(desired_text: str | None = None) -> dict:
 
 
 class Ws07EffectiveStateTests(unittest.TestCase):
+    def setUp(self) -> None:
+        # Keep legacy apply-worker storage preparation inside the test fixture.
+        root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(mock.patch.object(v2apply, "_SERVICE_APP_ROOT", root / "apps"))
+
     def test_missing_effective_leaves_desired_visible_but_reports_unknown(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             root = pathlib.Path(raw)

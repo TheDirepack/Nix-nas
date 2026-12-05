@@ -22,6 +22,11 @@ import nas_v2_editor as editor  # noqa: E402
 
 
 class ManagedServicesV2PlanApplyTests(unittest.TestCase):
+    def setUp(self) -> None:
+        # Keep legacy apply-worker storage preparation inside the test fixture.
+        root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(mock.patch.object(v2apply, "_SERVICE_APP_ROOT", root / "apps"))
+
     def test_apply_import_fails_closed_without_the_authority_lock(self):
         original_import = builtins.__import__
 

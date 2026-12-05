@@ -236,3 +236,14 @@ func TestBundleWithoutRootsFallsBackToTheCommonAncestor(t *testing.T) {
 		t.Fatal("the filesystem root was accepted as an output root")
 	}
 }
+
+func TestPrepareStorageEmptyIsNoop(t *testing.T) {
+	if err := PrepareStorage(context.Background(), nil); err != nil {
+		t.Fatalf("empty storage request: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := PrepareStorage(ctx, nil); err != context.Canceled {
+		t.Fatalf("canceled empty storage request: %v", err)
+	}
+}
