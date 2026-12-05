@@ -1,0 +1,350 @@
+package main
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"maps"
+	"net/netip"
+	"os/exec"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
+)
+
+var firewallInterface = regexp.MustCompile(`^nv2[0-9a-f]{11}$`)
+var firewallZoneName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_-]{0,16}$`)
+var firewallPort = regexp.MustCompile(`^[0-9]{1,5}(?:-[0-9]{1,5})?$`)
+
+type firewallObject struct {
+	kind, name      string
+	priority        int
+	ingress, egress string
+	commands        [][]string
+}
+
+func validPort(port, protocol string) bool {
+	if !firewallPort.MatchString(port) || (protocol != "tcp" && protocol != "udp") {
+		return false
+	}
+	first, last, found := strings.Cut(port, "-")
+	start, _ := strconv.Atoi(first)
+	if !found {
+		return 1 <= start && start <= 65535
+	}
+	end, _ := strconv.Atoi(last)
+	return 1 <= start && start <= end && end <= 65535
+}
+
+type richFirewallRule struct {
+	Family      string  `json:"family"`
+	Destination string  `json:"destination"`
+	Port        *string `json:"port"`
+	Protocol    *string `json:"protocol"`
+}
+
+func (rule richFirewallRule) argument() (string, error) {
+	prefix, err := netip.ParsePrefix(rule.Destination)
+	addr := prefix.Addr()
+	if err != nil {
+		addr, err = netip.ParseAddr(rule.Destination)
+	}
+	family := "ipv6"
+	if addr.Is4() {
+		family = "ipv4"
+	}
+	if err != nil || addr.Zone() != "" || rule.Family != family {
+		return "", errors.New("invalid native rich-rule destination or family")
+	}
+	command := fmt.Sprintf(`rule family="%s" priority="-10" destination address="%s"`, family, rule.Destination)
+	if (rule.Port == nil) != (rule.Protocol == nil) {
+		return "", errors.New("invalid native rich-rule port")
+	}
+	if rule.Port != nil {
+		if !validPort(*rule.Port, *rule.Protocol) {
+			return "", errors.New("invalid native rich-rule port")
+		}
+		command += fmt.Sprintf(` port port="%s" protocol="%s"`, *rule.Port, *rule.Protocol)
+	}
+	return command + " accept", nil
+}
+
+func strictFirewallObject(raw json.RawMessage, value any) error {
+	decoder := json.NewDecoder(strings.NewReader(string(raw)))
+	decoder.DisallowUnknownFields()
+	return decoder.Decode(value)
+}
+
+func parseFirewallObject(raw json.RawMessage) (firewallObject, error) {
+	var header struct {
+		Kind, Name string
+	}
+	if err := json.Unmarshal(raw, &header); err != nil {
+		return firewallObject{}, err
+	}
+	if !v2request.OwnsFirewallObject(header.Name) {
+		return firewallObject{}, errors.New("outside the V2 ownership namespace")
+	}
+	result := firewallObject{kind: header.Kind, name: header.Name}
+	switch header.Kind {
+	case "zone":
+		var zone struct{ Kind, Name, Interface string }
+		if err := strictFirewallObject(raw, &zone); err != nil {
+			return firewallObject{}, err
+		}
+		if header.Name[3] != 'z' || !firewallInterface.MatchString(zone.Interface) {
+			return firewallObject{}, errors.New("invalid projected native zone")
+		}
+		result.commands = [][]string{
+			{"--new-zone=" + zone.Name},
+			{"--zone=" + zone.Name, "--add-interface=" + zone.Interface},
+		}
+		return result, nil
+	case "policy":
+		if header.Name[3] == 'z' {
+			return firewallObject{}, errors.New("invalid projected native policy")
+		}
+		return parseFirewallPolicy(raw, result)
+	default:
+		return firewallObject{}, errors.New("invalid native firewall object kind")
+	}
+}
+
+func parseFirewallPolicy(raw json.RawMessage, result firewallObject) (firewallObject, error) {
+	var policy struct {
+		Kind, Name, Target, Ingress, Egress string
+		Priority                            int
+		Ports, ForwardPorts                 [][]string
+		RichRules                           []json.RawMessage
+	}
+	if err := strictFirewallObject(raw, &policy); err != nil {
+		return firewallObject{}, err
+	}
+	if policy.Priority == 0 || policy.Priority < -32767 || policy.Priority > 32767 ||
+		(policy.Target != "ACCEPT" && policy.Target != "DROP" && policy.Target != "CONTINUE") {
+		return firewallObject{}, errors.New("invalid policy target or priority")
+	}
+	if !firewallZoneName.MatchString(policy.Ingress) || !firewallZoneName.MatchString(policy.Egress) {
+		return firewallObject{}, errors.New("unsafe projected policy zone")
+	}
+	if policy.Ports == nil || policy.ForwardPorts == nil || policy.RichRules == nil {
+		return firewallObject{}, errors.New("invalid native policy collections")
+	}
+	result.priority, result.ingress, result.egress = policy.Priority, policy.Ingress, policy.Egress
+	prefix := "--policy=" + policy.Name
+	result.commands = [][]string{
+		{"--new-policy=" + policy.Name},
+		{prefix, "--set-target=" + policy.Target},
+		{prefix, "--set-priority=" + strconv.Itoa(policy.Priority)},
+		{prefix, "--add-ingress-zone=" + policy.Ingress},
+		{prefix, "--add-egress-zone=" + policy.Egress},
+	}
+	for _, item := range policy.Ports {
+		if len(item) != 2 || !validPort(item[0], item[1]) {
+			return firewallObject{}, errors.New("invalid native policy port")
+		}
+		result.commands = append(result.commands, []string{prefix, "--add-port=" + item[0] + "/" + item[1]})
+	}
+	for _, item := range policy.ForwardPorts {
+		if len(item) != 3 || !validPort(item[0], item[1]) || !validPort(item[2], item[1]) {
+			return firewallObject{}, errors.New("invalid native forward port")
+		}
+		argument := fmt.Sprintf("--add-forward-port=port=%s:proto=%s:toport=%s", item[0], item[1], item[2])
+		result.commands = append(result.commands, []string{prefix, argument})
+	}
+	for _, rawRule := range policy.RichRules {
+		var rule richFirewallRule
+		if err := strictFirewallObject(rawRule, &rule); err != nil {
+			return firewallObject{}, err
+		}
+		argument, err := rule.argument()
+		if err != nil {
+			return firewallObject{}, err
+		}
+		result.commands = append(result.commands, []string{prefix, "--add-rich-rule=" + argument})
+	}
+	return result, nil
+}
+
+func readFirewallManifest(path string) (map[string]firewallObject, error) {
+	var manifest struct {
+		SchemaVersion int               `json:"schemaVersion"`
+		Objects       []json.RawMessage `json:"objects"`
+	}
+	if err := readDescriptor(path, &manifest); err != nil {
+		return nil, err
+	}
+	if manifest.SchemaVersion != 2 || manifest.Objects == nil {
+		return nil, errors.New("native firewalld projection manifest is invalid")
+	}
+	objects := make(map[string]firewallObject)
+	for _, raw := range manifest.Objects {
+		object, err := parseFirewallObject(raw)
+		if err != nil {
+			return nil, err
+		}
+		if _, exists := objects[object.name]; exists {
+			return nil, errors.New("duplicate native firewall object")
+		}
+		objects[object.name] = object
+	}
+	for _, object := range objects {
+		for _, zone := range []string{object.ingress, object.egress} {
+			if strings.HasPrefix(zone, "nv2z") && objects[zone].kind != "zone" {
+				return nil, fmt.Errorf("projected policy references missing zone %s: INVALID_ZONE", zone)
+			}
+		}
+	}
+	return objects, nil
+}
+
+type firewallCLI struct {
+	ctx  context.Context
+	path string
+}
+
+func (cli firewallCLI) command(args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(cli.ctx, time.Minute)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, cli.path, args...).Output() // #nosec G204 -- binary pinned by Nix, object arguments validated
+	if err == nil {
+		return string(output), nil
+	}
+	detail := strings.TrimSpace(string(output))
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && len(exit.Stderr) != 0 {
+		detail = strings.TrimSpace(string(exit.Stderr))
+	}
+	return "", fmt.Errorf("firewall-cmd %s: %w: %.4000s", strings.Join(args, " "), err, detail)
+}
+
+func (cli firewallCLI) permanent(args ...string) (string, error) {
+	return cli.command(append([]string{"--permanent"}, args...)...)
+}
+
+func (cli firewallCLI) clearOwnedObjects() (bool, error) {
+	zones, err := cli.permanent("--get-zones")
+	if err != nil {
+		return false, err
+	}
+	policies, err := cli.permanent("--get-policies")
+	if err != nil {
+		return false, err
+	}
+	var changed bool
+	for _, group := range []struct{ kind, names string }{{"policy", policies}, {"zone", zones}} {
+		names := strings.Fields(group.names)
+		slices.Sort(names)
+		for _, name := range slices.Compact(names) {
+			if !v2request.OwnsFirewallObject(name) || (name[3] == 'z') != (group.kind == "zone") {
+				continue
+			}
+			if _, err := cli.permanent("--delete-" + group.kind + "=" + name); err != nil {
+				return false, err
+			}
+			changed = true
+		}
+	}
+	return changed, nil
+}
+
+func (cli firewallCLI) verify(objects []firewallObject) error {
+	if _, err := cli.command("--state"); err != nil {
+		return err
+	}
+	zones, err := cli.command("--get-zones")
+	if err != nil {
+		return err
+	}
+	policies, err := cli.command("--get-policies")
+	if err != nil {
+		return err
+	}
+	zoneNames, policyNames := strings.Fields(zones), strings.Fields(policies)
+	for _, object := range objects {
+		names := policyNames
+		if object.kind == "zone" {
+			names = zoneNames
+		}
+		if !slices.Contains(names, object.name) {
+			return fmt.Errorf("firewalld reload omitted projected objects: %s", object.name)
+		}
+	}
+	return nil
+}
+
+func reconcileFirewall(ctx context.Context, path, executable string) (map[string]any, error) {
+	objects, err := readFirewallManifest(path)
+	if err != nil {
+		return nil, err
+	}
+	ordered := slices.Collect(maps.Values(objects))
+	slices.SortFunc(ordered, func(a, b firewallObject) int {
+		if a.kind != b.kind {
+			return cmp.Compare(b.kind, a.kind)
+		}
+		if priority := cmp.Compare(a.priority, b.priority); priority != 0 {
+			return priority
+		}
+		return cmp.Compare(a.name, b.name)
+	})
+	cli := firewallCLI{ctx: ctx, path: executable}
+	deleted, err := cli.clearOwnedObjects()
+	if err != nil {
+		return nil, err
+	}
+	for _, object := range ordered {
+		for _, command := range object.commands {
+			if _, err := cli.permanent(command...); err != nil {
+				return nil, err
+			}
+		}
+	}
+	for _, args := range []string{"--check-config", "--reload"} {
+		if _, err := cli.command(args); err != nil {
+			return nil, err
+		}
+	}
+	if err := cli.verify(ordered); err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"ok": true, "changed": deleted || len(ordered) != 0,
+		"objects":         append([]string{}, slices.Sorted(maps.Keys(objects))...),
+		"runtimeVerified": true, "nativePermanentApi": true,
+	}, nil
+}
+
+func runFirewall(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("nas-v2 firewalld-reconcile", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	path := flags.String("manifest", "", "path to the generated firewalld manifest")
+	binary := flags.String("firewall-cmd", "firewall-cmd", "firewall-cmd executable")
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if *path == "" || *binary == "" || flags.NArg() != 0 {
+		fmt.Fprintln(stderr, "usage: nas-v2 firewalld-reconcile --manifest FILE [--firewall-cmd FILE]")
+		return 2
+	}
+	result, err := reconcileFirewall(ctx, *path, *binary)
+	if err == nil {
+		err = json.NewEncoder(stdout).Encode(result)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "nas-v2 firewalld-reconcile: %v\n", err)
+		return 1
+	}
+	return 0
+}
