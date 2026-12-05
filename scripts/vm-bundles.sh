@@ -29,7 +29,8 @@ set -Eeuo pipefail
 # delta without the core archive. In that case import builds/fetches the exact
 # current core root first and only then imports the restored delta; partial
 # cache state must never be allowed to feed nix-store --import with missing base
-# paths.
+# paths. Restore missing application roots before importing a cached driver
+# delta, because that delta excludes the entire application union.
 
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
@@ -438,14 +439,27 @@ verify_partial_handoff() {
 }
 
 import() {
-  local dir=$1 consume=${2:-} name path
-  local -a batch=()
+  local dir=$1 consume=${2:-} name path dependency
+  local -a batch=() missing=()
   if [[ "$consume" == --consume ]]; then
     verify_handoff "$dir"
   fi
 
   while IFS= read -r name; do
     if [[ -f "$dir/$name.nar.gz" ]]; then
+      if [[ "$consume" != --consume && "$name" == vm-drivers ]]; then
+        # The driver delta excludes all application closures, not only core.
+        # GitHub may independently evict an application cache while retaining
+        # the exact driver archive. Materialize only those absent dependencies.
+        missing=()
+        for dependency in identity observability storage; do
+          [[ -f "$dir/$dependency.nar.gz" ]] || missing+=("$dependency")
+        done
+        if ((${#missing[@]})); then
+          printf '%s: restoring missing base roots before cached driver delta: %s\n' "$PROG" "${missing[*]}" >&2
+          build_bundles "${missing[@]}"
+        fi
+      fi
       gunzip -c "$dir/$name.nar.gz" | "$NIX_STORE_CMD" --import
       if [[ "$consume" == --consume ]]; then
         # The final system import used to retain every compressed package
