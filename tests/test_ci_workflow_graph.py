@@ -208,6 +208,13 @@ class CiWorkflowGraphTests(unittest.TestCase):
         self.assertNotIn("main-coverage-cache=", self.run_text(coverage))
 
     def test_coverage_baseline_cache_is_keyed_by_the_resolved_main_revision(self) -> None:
+        checkout = next(
+            step for step in self.jobs["coverage-diff"]["steps"] if step.get("with", {}).get("path") == "main"
+        )
+        self.assertEqual(
+            checkout["with"]["ref"],
+            "${{ github.base_ref == 'main' && github.event.pull_request.base.sha || 'main' }}",
+        )
         step = next(step for step in self.jobs["coverage-diff"]["steps"] if step.get("id") == "main-coverage")
         key = step["with"]["key"]
         # One baseline per main revision: PRs sharing a base commit reuse it, a

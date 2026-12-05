@@ -482,7 +482,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.current-coverage.outcome == 'success'
         with:
-          ref: main
+          # Compare against the main commit used by this PR's merge ref, not
+          # a newer main commit that may arrive while this run is queued.
+          ref: ${{ github.base_ref == 'main' && github.event.pull_request.base.sha || 'main' }}
           path: main
       - name: Resolve main baseline revision
         id: main-baseline
@@ -541,9 +543,8 @@ jobs:
         run: |
           test -s coverage.json
           test -s main-coverage.json
-          # A restore-keys fallback can leave an older baseline in place. Refuse
-          # to compare against a baseline that was not measured on the resolved
-          # main revision.
+          # Refuse to compare against any baseline not measured on the resolved
+          # main revision, even if a cache entry exists for the expected key.
           test "$(cat main-coverage-revision.txt)" = "${{ steps.main-baseline.outputs.sha }}"
           python3 scripts/check-coverage.py \
             coverage.json --baseline main-coverage.json
