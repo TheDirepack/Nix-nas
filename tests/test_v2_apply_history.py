@@ -23,6 +23,11 @@ import nas_v2_editor as editor  # noqa: E402
 
 @unittest.skipUnless(shutil.which("git"), "git is required")
 class V2ApplyHistoryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        # Keep legacy apply-worker storage preparation inside the test fixture.
+        root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(mock.patch.object(v2apply, "_SERVICE_APP_ROOT", root / "apps"))
+
     def test_unpublished_apply_requires_history(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             root = pathlib.Path(raw)

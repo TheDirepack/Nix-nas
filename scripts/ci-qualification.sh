@@ -87,6 +87,12 @@ case "$section" in
       env NAS_GOBRA_RUNTIME=docker ./scripts/gobra-check.sh --check-negative internal/hardening || failed=1
     ci_run static-code gobra-lineio "Gobra verification and negative controls for bounded stdin" \
       env NAS_GOBRA_RUNTIME=docker ./scripts/gobra-check.sh --check-negative internal/lineio || failed=1
+    ci_run static-code go-v2-race "Go race detector for V2 reconciliation and policy" \
+      nix develop .#test -c env CGO_ENABLED=1 go -C go test -race -count=2 \
+      ./cmd/nas-v2 ./internal/v2apply ./internal/v2spec || failed=1
+    ci_run static-code go-v2-yaml-fuzz "Fuzz V2 YAML decoding" \
+      nix develop .#test -c go -C go test ./internal/v2spec \
+      -run '^$' -fuzz '^FuzzDesiredDocument$' -fuzztime 15s -parallel 2 || failed=1
     ci_run static-code prettier "JavaScript formatting" \
       nix develop .#test -c prettier --check \
       "cockpit/src/**/*.{js,jsx,scss}" "cockpit/e2e/*.mjs" \

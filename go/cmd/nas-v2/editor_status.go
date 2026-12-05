@@ -1,0 +1,210 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"reflect"
+	"slices"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
+	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
+)
+
+func inspectDesiredDocument(path, schemaPath string) (map[string]any, error) {
+	raw, _, err := readDesiredFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("desired authority must be one YAML file, a regular non-symlink file: %w", err)
+	}
+	document, err := v2spec.Parse(raw)
+	if err != nil {
+		return nil, err
+	}
+	schema, err := readInstalledSchema(schemaPath)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := v2spec.LoadSchema(bytes.NewReader(schema)); err != nil {
+		return nil, err
+	}
+	return map[string]any{"ok": true, "authority": path, "revision": desiredRevision(raw), "yaml": string(raw),
+		"document": document, "schema": json.RawMessage(schema)}, nil
+}
+
+type statusObject = map[string]any
+
+func statusMap(value any) statusObject {
+	result, _ := value.(statusObject)
+	return result
+}
+
+func statusList(value any) []any {
+	result, _ := value.([]any)
+	return result
+}
+
+func statusString(value any, fallback string) string {
+	if s, ok := value.(string); ok {
+		return s
+	}
+	return fallback
+}
+
+func desiredMode(service statusObject) string {
+	if service["enabled"] == false {
+		return "off"
+	}
+	if statusMap(service["workload"])["activation"] == "on-demand" {
+		return "on-demand"
+	}
+	return "always"
+}
+
+func allowedModes(service statusObject) []string {
+	workload := statusMap(service["workload"])
+	idle, ok := workload["idleSeconds"].(json.Number)
+	if ok && workload["kind"] == "daemon" {
+		if seconds, err := idle.Int64(); err == nil && seconds > 0 {
+			return []string{"off", "on-demand", "always"}
+		}
+	}
+	return []string{"off", "always"}
+}
+
+func subsetEqual(actual, desired any) bool {
+	if expected, ok := desired.(statusObject); ok {
+		provided := statusMap(actual)
+		if provided == nil {
+			return false
+		}
+		for key, value := range expected {
+			got, exists := provided[key]
+			if !exists || !subsetEqual(got, value) {
+				return false
+			}
+		}
+		return true
+	}
+	return reflect.DeepEqual(actual, desired)
+}
+
+func nativeOwnerUnit(id string, runtime statusObject) string {
+	switch runtime["type"] {
+	case "systemd":
+		return statusString(runtime["unit"], "")
+	case "compose":
+		return "nas-v2-" + id + ".target"
+	default:
+		return "nas-v2-" + id + ".service"
+	}
+}
+
+func serviceStatusUnits(id string, desired, active, metadata statusObject) []statusObject {
+	if active == nil || !subsetEqual(active, desired) || metadata == nil {
+		return nil
+	}
+	runtime, workload := statusMap(active["runtime"]), statusMap(active["workload"])
+	owner := nativeOwnerUnit(id, runtime)
+	if _, err := syspath.NewUnit(owner); err != nil || metadata["ownerUnit"] != owner ||
+		metadata["type"] != runtime["type"] || metadata["managed"] != active["managed"] {
+		return nil
+	}
+	units := []statusObject{{"unit": owner, "role": "owner"}}
+	if workload["kind"] == "job" {
+		for index := range statusList(workload["schedules"]) {
+			units = append(units, statusObject{"unit": fmt.Sprintf("nas-v2-timer-%s-%d.timer", id, index), "role": "schedule"})
+		}
+	}
+	return units
+}
+
+func effectiveStatus(path, revision string, desiredServices statusObject) (statusObject, statusObject) {
+	if path == "" {
+		return nil, nil
+	}
+	file, err := os.Open(path) // #nosec G304 G703 -- caller explicitly selects the generated effective state
+	if err != nil {
+		return nil, nil
+	}
+	defer file.Close()
+	var value statusObject
+	decoder := json.NewDecoder(io.LimitReader(file, 64<<20))
+	decoder.UseNumber()
+	if decoder.Decode(&value) != nil || decoder.Decode(new(any)) != io.EOF ||
+		value["schemaVersion"] != json.Number("3") || statusMap(value["provenance"])["desiredSha256"] != revision {
+		return nil, nil
+	}
+	services := statusMap(value["services"])
+	runtimes := statusMap(statusMap(value["derived"])["runtime"])
+	want := slices.Sorted(maps.Keys(desiredServices))
+	if !slices.Equal(want, slices.Sorted(maps.Keys(services))) || !slices.Equal(want, slices.Sorted(maps.Keys(runtimes))) {
+		return nil, nil
+	}
+	return services, runtimes
+}
+
+func compiledStatus(path, schemaPath, effectivePath string) (map[string]any, error) {
+	raw, _, err := readDesiredFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("unable to read Managed Services V2 authority: %w", err)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("desired authority must be one YAML file: %w", err)
+	}
+	document, err := v2spec.Parse(raw)
+	if err != nil {
+		return nil, err
+	}
+	services := statusMap(document["services"])
+	if services == nil {
+		return nil, errors.New("managed services authority is missing its services mapping")
+	}
+	schema, err := loadOfflineSchema(schemaPath)
+	if err != nil {
+		return nil, err
+	}
+	normalized, err := schema.Normalize(document)
+	if err != nil {
+		return nil, fmt.Errorf("managed services authority is structurally invalid: %w", err)
+	}
+	// Match JSON numeric representations, including the compiler's integer defaults.
+	converted, err := json.Marshal(normalized["services"])
+	if err != nil {
+		return nil, err
+	}
+	var expected statusObject
+	decoder := json.NewDecoder(bytes.NewReader(converted))
+	decoder.UseNumber()
+	if err := decoder.Decode(&expected); err != nil {
+		return nil, err
+	}
+	active, runtime := effectiveStatus(effectivePath, desiredRevision(raw), expected)
+	rows := []statusObject{}
+	for _, id := range slices.Sorted(maps.Keys(services)) {
+		service, running := statusMap(services[id]), statusMap(active[id])
+		units := serviceStatusUnits(id, statusMap(expected[id]), running, statusMap(runtime[id]))
+		verified := units != nil
+		var mode any
+		var enabled bool
+		workload := statusMap(service["workload"])
+		if verified {
+			mode = desiredMode(running)
+			enabled = running["enabled"] == true
+			workload = statusMap(running["workload"])
+		} else {
+			units = []statusObject{}
+		}
+		rows = append(rows, statusObject{
+			"id": id, "label": statusString(service["name"], id),
+			"description": statusString(service["description"], ""), "requestedMode": desiredMode(service),
+			"effectiveMode": mode, "effective": enabled, "available": verified, "runtimeAvailable": verified,
+			"verified": verified, "managed": service["managed"] != false, "workloadKind": workload["kind"],
+			"allowedModes": allowedModes(service), "idleSeconds": workload["idleSeconds"], "units": units,
+		})
+	}
+	return map[string]any{"ok": true, "schemaVersion": document["schemaVersion"], "authority": path, "services": rows}, nil
+}

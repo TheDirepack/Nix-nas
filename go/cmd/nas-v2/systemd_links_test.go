@@ -1,10 +1,13 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRuntimeProjectionTargetsAndAffectedUnits(t *testing.T) {
@@ -60,5 +63,20 @@ func TestGeneratedSourceMustBeInSelectedGeneration(t *testing.T) {
 		if got, err := resolveGeneratedFile(path, []string{root}); err == nil || !strings.Contains(err.Error(), "outside V2 systemd generation") {
 			t.Fatalf("escaped source accepted as %q: %v", got, err)
 		}
+	}
+}
+
+func TestReconcileSystemctlHonorsCommandTimeout(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "systemctl")
+	script := "#!/bin/sh\nset -eu\ntest \"$1\" = restart\ntest \"$2\" = dependent.service\nexec sleep 0.2\n"
+	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	systemctl := reconcileSystemctl(path)
+	if err := systemctl.checked(t.Context(), 20*time.Millisecond, "restart", "dependent.service"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("short timeout error = %v", err)
+	}
+	if err := systemctl.checked(t.Context(), 5*time.Second, "restart", "dependent.service"); err != nil {
+		t.Fatalf("larger budget failed: %v", err)
 	}
 }
