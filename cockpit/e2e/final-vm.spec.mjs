@@ -386,7 +386,7 @@ for (const styleMode of ["native", "fallback"]) {
     expect((await user.json()).user.username).toBe(username);
     await identityPage.goto("/identity/if/user/");
     await expect(identityPage.locator('[part="app-list"]').first()).toBeVisible();
-    const columns = await page
+    const columns = await identityPage
       .locator('[part="app-list"]')
       .first()
       .evaluate((element) => element.style.getPropertyValue("--app-list-column-count"));
