@@ -1,4 +1,4 @@
-package main
+package stateio
 
 import (
 	"errors"
@@ -23,7 +23,11 @@ type treeItem struct {
 	info     fs.FileInfo
 }
 
-func authorityTree(root *os.Root, base string) ([]treeItem, error) {
+// authorityTree hands a closure to fs.WalkDir.
+//
+// @ trusted
+// @ ensures err == nil ==> forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i]) && res[i].info != nil
+func authorityTree(root *os.Root, base string) (res []treeItem, err error) {
 	info, err := root.Lstat(base)
 	if err != nil {
 		return nil, err
@@ -53,7 +57,7 @@ func authorityTree(root *os.Root, base string) ([]treeItem, error) {
 	return items, err
 }
 
-func openRegular(root *os.Root, name string) (*os.File, error) {
+func openRegular(root *os.Root, name string) (res *os.File, err error) {
 	file, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
@@ -65,17 +69,26 @@ func openRegular(root *os.Root, name string) (*os.File, error) {
 	return file, nil
 }
 
-func capturePolicies(root *os.Root, base string, defaults pathPolicy) (map[string]pathPolicy, error) {
+// @ ensures err == nil ==> acc(res)
+func capturePolicies(root *os.Root, base string, defaults pathPolicy) (res map[string]pathPolicy, err error) {
 	policies := map[string]pathPolicy{".": defaults}
 	items, err := authorityTree(root, base)
+	// @ ghost if err == nil {
+	// @ 	assert forall i int :: { &items[i] } 0 <= i && i < len(items) ==> acc(&items[i])
+	// @ }
 	if len(items) == 0 && errors.Is(err, fs.ErrNotExist) {
 		return policies, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	// @ invariant acc(policies)
+	// @ invariant forall i int :: { &items[i] } 0 <= i && i < len(items) ==> acc(&items[i]) && items[i].info != nil
 	for _, item := range items {
-		metadata := item.info.Sys().(*syscall.Stat_t)
+		sys := item.info.Sys()
+		// @ assume typeOf(sys) == type[*syscall.Stat_t] && sys.(*syscall.Stat_t) != nil
+		// @ inhale acc(sys.(*syscall.Stat_t), _)
+		metadata := sys.(*syscall.Stat_t)
 		policies[item.relative] = pathPolicy{
 			UID: int(metadata.Uid), GID: int(metadata.Gid),
 			Mode: item.info.Mode().Perm(), Sensitive: defaults.Sensitive,
@@ -84,9 +97,12 @@ func capturePolicies(root *os.Root, base string, defaults pathPolicy) (map[strin
 	return policies, nil
 }
 
-func policyFor(item treeItem, policies map[string]pathPolicy) pathPolicy {
-	policy, exists := policies[item.relative]
-	if !exists {
+// @ requires acc(policies, _) && item.info != nil
+// @ ensures acc(policies, _)
+func policyFor(item treeItem, policies map[string]pathPolicy) (res pathPolicy) {
+	policy, found := policies[item.relative]
+	if !found {
+		// @ invariant acc(policies, _)
 		for parent := path.Dir(item.relative); ; parent = path.Dir(parent) {
 			if inherited, ok := policies[parent]; ok {
 				policy = inherited
@@ -119,7 +135,9 @@ func setPolicy(file *os.File, policy pathPolicy) error {
 	return file.Chmod(policy.Mode.Perm())
 }
 
+// @ requires item.info != nil
 func copyRegular(src, dst *os.Root, item treeItem, target string, policy pathPolicy) (err error) {
+	// @ share err
 	input, err := openRegular(src, item.name)
 	if err != nil {
 		return err
@@ -129,7 +147,7 @@ func copyRegular(src, dst *os.Root, item treeItem, target string, policy pathPol
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, output.Close()) }()
+	defer closeInto(&err, output)
 	if _, err := io.Copy(output, input); err != nil {
 		return err
 	}
@@ -139,7 +157,17 @@ func copyRegular(src, dst *os.Root, item treeItem, target string, policy pathPol
 	return output.Sync()
 }
 
+// closeInto joins the close error into the caller's named result.
+// @ preserves acc(err)
+func closeInto(err *error, file *os.File) {
+	*err = errors.Join(*err, file.Close())
+}
+
+// @ requires acc(policies, _)
+// @ requires forall i int :: { &items[i] } 0 <= i && i < len(items) ==> acc(&items[i], _) && items[i].info != nil
 func copyTree(src, dst *os.Root, items []treeItem, policies map[string]pathPolicy) error {
+	// @ invariant acc(policies, _)
+	// @ invariant forall i int :: { &items[i] } 0 <= i && i < len(items) ==> acc(&items[i], _) && items[i].info != nil
 	for _, item := range items {
 		target := path.Join("replacement", item.relative)
 		if item.info.IsDir() {
@@ -150,6 +178,8 @@ func copyTree(src, dst *os.Root, items []treeItem, policies map[string]pathPolic
 			return err
 		}
 	}
+	// @ invariant acc(policies, _) && -1 <= i && i < len(items)
+	// @ invariant forall j int :: { &items[j] } 0 <= j && j < len(items) ==> acc(&items[j], _) && items[j].info != nil
 	for i := len(items) - 1; i >= 0; i-- {
 		item := items[i]
 		if item.info.IsDir() {
