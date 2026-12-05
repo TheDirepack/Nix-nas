@@ -265,7 +265,7 @@ class CiWorkflowGraphTests(unittest.TestCase):
         self.assertIn("prepare-coverage-baseline.py . --check", candidate["run"])
         self.assertIn('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"', candidate["run"])
         self.assertIn("cp coverage.json main-coverage.json", candidate["run"])
-        self.assertIn('printf \'%s\\n\' "$GITHUB_SHA" > main-coverage-revision.txt', candidate["run"])
+        self.assertIn("printf '%s\\n' \"$GITHUB_SHA\" > main-coverage-revision.txt", candidate["run"])
         self.assertEqual(producer["continue-on-error"], "true")
 
     def test_qualification_gate_joins_all_parallel_checks_once(self) -> None:
