@@ -1,0 +1,26 @@
+// +gobra
+
+// Trusted declarations for the subset of bufio used by go/.
+// Contracts follow docs/development/gobra-requirements.md section 4.
+
+package bufio
+
+import (
+	"io"
+)
+
+decreases _
+func NewReaderSize(rd io.Reader, size int) (r0 *Reader)
+
+decreases _
+func (b *Reader) Read(p []byte) (n int, err error)
+
+decreases _
+func (b *Reader) ReadByte() (r0 byte, r1 error)
+
+ensures forall i int :: { &line[i] } 0 <= i && i < len(line) ==> acc(&line[i], _)
+decreases _
+func (b *Reader) ReadSlice(delim byte) (line []byte, err error)
+
+type Reader struct {
+}

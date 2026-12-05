@@ -1,0 +1,18 @@
+// +gobra
+
+// Trusted declarations for the subset of crypto/sha256 used by go/.
+// Contracts follow docs/development/gobra-requirements.md section 4.
+
+package sha256
+
+import (
+	"hash"
+)
+
+// "New returns a new hash.Hash computing the SHA256 checksum."
+ensures r0 != nil
+decreases _
+func New() (r0 hash.Hash)
+
+decreases _
+func Sum256(data []byte) (r0 [32]byte)

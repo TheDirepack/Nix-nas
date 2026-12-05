@@ -1,0 +1,62 @@
+// +gobra
+
+// Trusted contracts for the subset of the Go standard library package fmt
+// used by verified packages. Replaces Gobra's bundled fmt stub, which
+// declares no functions.
+
+package fmt
+
+import (
+	"io"
+)
+
+requires forall i int :: { &a[i] } 0 <= i && i < len(a) ==> acc(&a[i], 1/1024)
+ensures forall i int :: { &a[i] } 0 <= i && i < len(a) ==> acc(&a[i], 1/1024)
+ensures err != nil && err.ErrorMem()
+decreases _
+func Errorf(format string, a ...any) (err error)
+
+// The result may share b's backing array, so b's permission moves to r0.
+requires forall i int :: { &b[i] } 0 <= i && i < len(b) ==> acc(&b[i])
+requires forall i int :: { &a[i] } 0 <= i && i < len(a) ==> acc(&a[i], 1/1024)
+ensures forall i int :: { &a[i] } 0 <= i && i < len(a) ==> acc(&a[i], 1/1024)
+ensures len(r0) >= len(b) && forall i int :: { &r0[i] } 0 <= i && i < len(r0) ==> acc(&r0[i])
+decreases _
+func Appendf(b []byte, format string, a ...any) (r0 []byte)
+
+decreases _
+func Fprint(w io.Writer, a ...any) (n int, err error)
+
+decreases _
+func Fprintf(w io.Writer, format string, a ...any) (n int, err error)
+
+decreases _
+func Fprintln(w io.Writer, a ...any) (n int, err error)
+
+decreases _
+func Printf(format string, a ...any) (n int, err error)
+
+decreases _
+func Println(a ...any) (n int, err error)
+
+// Sprintf is deterministic for a single uint32 operand, which has no
+// formatting methods; SprintfUint32 names that result without describing it.
+requires forall i int :: { &a[i] } 0 <= i && i < len(a) ==> acc(&a[i], 1/1024)
+ensures forall i int :: { &a[i] } 0 <= i && i < len(a) ==> acc(&a[i], 1/1024)
+ensures len(a) == 1 && typeOf(a[0]) == type[uint32] ==> r0 == SprintfUint32(format, a[0])
+decreases _
+func Sprintf(format string, a ...any) (r0 string)
+
+ghost
+decreases
+pure func SprintfUint32(format string, v any) string
+
+type State interface {
+	Flag(c int) (r0 bool)
+
+	Precision() (prec int, ok bool)
+
+	Width() (wid int, ok bool)
+
+	Write(b []byte) (n int, err error)
+}

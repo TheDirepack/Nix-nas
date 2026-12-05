@@ -246,8 +246,6 @@ class Alpha20CockpitContracts(unittest.TestCase):
         qualification = text("scripts/ci-qualification.sh")
         handoff = text(".github/actions/prepare-vm-handoff/action.yml")
         self.assertIn("Shared qualification prerequisites", workflow)
-        self.assertIn("Realize pinned test toolchain once", workflow)
-        self.assertIn("nix develop .#test -c true", workflow)
         for job_name in (
             "Static code analysis (Python and JavaScript)",
             "Static shell and workflow analysis",

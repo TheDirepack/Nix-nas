@@ -1,0 +1,544 @@
+package oplock
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"strings"
+	"syscall"
+	"testing"
+)
+
+var tokenPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+func setup(t *testing.T) string {
+	t.Helper()
+	root := filepath.Join(t.TempDir(), "operations")
+	previous := OperationRoot
+	OperationRoot = root
+	t.Setenv("NAS_STATE_ALLOW_UNPRIVILEGED", "1")
+	t.Setenv(CoordinationTokenEnv, "")
+	_ = os.Unsetenv(CoordinationTokenEnv)
+	t.Cleanup(func() { OperationRoot = previous })
+	return root
+}
+
+func lockContents(t *testing.T, root string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(root, LockPathName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func acquire(t *testing.T, action string, classes ...string) *Operation {
+	t.Helper()
+	operation, err := Acquire(action, classes, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(operation.Release)
+	return operation
+}
+
+func busyErr(err error) *OperationBusyError {
+	var target *OperationBusyError
+	if errors.As(err, &target) {
+		return target
+	}
+	return nil
+}
+
+func mustState(t *testing.T) map[string]any {
+	t.Helper()
+	state, err := OperationState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return state.AsJSON()
+}
+
+func TestAcquireUsesOneKernelLockAndPublishesMetadata(t *testing.T) {
+	root := setup(t)
+	operation, err := Acquire("backup", []string{"storage"}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(operation.Active.Classes, []string{"storage"}) || !tokenPattern.MatchString(operation.Active.CoordinationToken) {
+		t.Fatalf("active = %+v", operation.Active)
+	}
+	var metadata map[string]any
+	if err := json.Unmarshal([]byte(lockContents(t, root)), &metadata); err != nil {
+		t.Fatal(err)
+	}
+	if metadata["token"] != operation.Active.CoordinationToken || metadata["action"] != "backup" ||
+		!reflect.DeepEqual(metadata["classes"], []any{"storage"}) || metadata["pid"] != float64(os.Getpid()) {
+		t.Fatalf("metadata = %v", metadata)
+	}
+	state := mustState(t)
+	if !reflect.DeepEqual(state["busyClasses"], []string{"storage"}) || state["snapshotSemantics"] != "advisory-single-kernel-flock" ||
+		len(state["reservations"].([]any)) != 0 {
+		t.Fatalf("state = %v", state)
+	}
+	if os.Getenv(CoordinationTokenEnv) != operation.Active.CoordinationToken {
+		t.Fatal("token env was not published")
+	}
+	operation.Release()
+	if lockContents(t, root) != "" {
+		t.Fatal("lock metadata was not cleared")
+	}
+	if _, set := os.LookupEnv(CoordinationTokenEnv); set {
+		t.Fatal("token env was not restored")
+	}
+	if got := mustState(t)["busyClasses"]; len(got.([]string)) != 0 {
+		t.Fatalf("busy = %v", got)
+	}
+}
+
+func TestDisjointMutationClassesStillSerialize(t *testing.T) {
+	setup(t)
+	acquire(t, "backup", "storage")
+	_ = os.Unsetenv(CoordinationTokenEnv)
+	_, err := Acquire("identity", []string{"identity"}, Options{})
+	if busyErr(err) == nil || !strings.Contains(err.Error(), "Another privileged operation conflicts with identity") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestNestedChildValidationUsesLiveTokenAndClassCoverage(t *testing.T) {
+	setup(t)
+	outer := acquire(t, "outer", "identity", "runtime")
+	token := outer.Active.CoordinationToken
+	if err := ValidateCoordinationToken(token, []string{"identity"}); err != nil {
+		t.Fatal(err)
+	}
+	nested, err := Acquire("nested", []string{"runtime"}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if nested.Active.CoordinationToken != token {
+		t.Fatal("nested operation did not inherit the token")
+	}
+	nested.Release()
+	if os.Getenv(CoordinationTokenEnv) != token {
+		t.Fatal("nested release altered the outer token")
+	}
+	err = ValidateCoordinationToken(token, []string{"storage"})
+	if busyErr(err) == nil || !strings.Contains(err.Error(), "does not cover") {
+		t.Fatalf("err = %v", err)
+	}
+	outer.Release()
+	if busyErr(ValidateCoordinationToken(token, []string{"identity"})) == nil {
+		t.Fatal("stale token accepted")
+	}
+}
+
+func TestApplianceClassCoversNestedClassesWithoutExpandingLockFiles(t *testing.T) {
+	root := setup(t)
+	operation := acquire(t, "first-start", "appliance")
+	if !reflect.DeepEqual(operation.Active.Classes, []string{"appliance"}) {
+		t.Fatal(operation.Active.Classes)
+	}
+	if got := mustState(t)["busyClasses"]; !reflect.DeepEqual(got, []string{"appliance"}) {
+		t.Fatal(got)
+	}
+	if err := ValidateCoordinationToken(operation.Active.CoordinationToken, []string{"storage", "identity"}); err != nil {
+		t.Fatal(err)
+	}
+	matches, _ := filepath.Glob(filepath.Join(root, "*.lock"))
+	if !reflect.DeepEqual(matches, []string{filepath.Join(root, LockPathName)}) {
+		t.Fatal(matches)
+	}
+}
+
+func TestReadMetadataTreatsUnreadableContentAsAbsent(t *testing.T) {
+	root := setup(t)
+	if err := EnsureRoot(); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, LockPathName)
+	cases := map[string][]byte{
+		"deeply nested": []byte(strings.Repeat("[", 200000) + "0" + strings.Repeat("]", 200000)),
+		"invalid utf-8": {0xff, 0xfe, '{', '}'},
+		"not an object": []byte("[1,2]"),
+		"empty":         []byte("  \n"),
+		"truncated":     []byte("{not json"),
+	}
+	for name, content := range cases {
+		t.Run(name, func(t *testing.T) {
+			if err := os.WriteFile(path, content, 0o660); err != nil {
+				t.Fatal(err)
+			}
+			file, err := os.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			if got := readMetadata(file); got != nil {
+				t.Fatalf("metadata = %v", got)
+			}
+		})
+	}
+}
+
+func TestReservationIsOnlyAnAdmissionCheck(t *testing.T) {
+	root := setup(t)
+	reservation, err := ReserveOperation("first-start", []string{"storage"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(reservation.Classes, []string{"storage"}) || !tokenPattern.MatchString(reservation.Token) {
+		t.Fatalf("reservation = %+v", reservation)
+	}
+	matches, _ := filepath.Glob(filepath.Join(root, "*.lock"))
+	if !reflect.DeepEqual(matches, []string{filepath.Join(root, LockPathName)}) {
+		t.Fatal(matches)
+	}
+	if err := CancelReservation(reservation.Token); err != nil {
+		t.Fatal(err)
+	}
+	if reservation.AsJSON()["token"] != reservation.Token {
+		t.Fatal("AsJSON token")
+	}
+}
+
+func TestReservationFailsWhileLockHeld(t *testing.T) {
+	setup(t)
+	acquire(t, "backup", "storage")
+	if _, err := ReserveOperation("first-start", []string{"storage"}); busyErr(err) == nil {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestReleaseAfterFailureFreesGlobalLock(t *testing.T) {
+	setup(t)
+	err := WithOperation("update", []string{"update", "runtime"}, Options{}, func(ActiveOperation) error {
+		return errors.New("boom")
+	})
+	if err == nil || err.Error() != "boom" {
+		t.Fatalf("err = %v", err)
+	}
+	if got := mustState(t)["busyClasses"].([]string); len(got) != 0 {
+		t.Fatal(got)
+	}
+	if err := WithOperation("after", []string{"storage"}, Options{}, func(ActiveOperation) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUnknownClassAndBadTokenFailClosed(t *testing.T) {
+	setup(t)
+	_, err := Acquire("bad", []string{"not-a-class"}, Options{})
+	var value *ValueError
+	if !errors.As(err, &value) || err.Error() != "Unknown appliance operation class: not-a-class" {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := Acquire("bad", nil, Options{}); !errors.As(err, &value) || err.Error() != "At least one operation class is required" {
+		t.Fatalf("err = %v", err)
+	}
+	for _, token := range []string{"../../bad", "", strings.Repeat("A", 32), strings.Repeat("a", 33)} {
+		err := ValidateCoordinationToken(token, []string{"storage"})
+		if busyErr(err) == nil || !strings.Contains(err.Error(), "malformed") {
+			t.Fatalf("token %q: err = %v", token, err)
+		}
+		if err := CancelReservation(token); !errors.As(err, &value) {
+			t.Fatalf("cancel %q: %v", token, err)
+		}
+	}
+}
+
+func TestDifferentLiveOwnerTokenIsRejected(t *testing.T) {
+	setup(t)
+	acquire(t, "parent", "state")
+	err := ValidateCoordinationToken(strings.Repeat("0", 32), []string{"state"})
+	if busyErr(err) == nil || !strings.Contains(err.Error(), "different operation") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestOwnerHandoffBeforeProbeRejectsOldMetadata(t *testing.T) {
+	root := setup(t)
+	parent := acquire(t, "parent", "state")
+	original := tryLock
+	defer func() { tryLock = original }()
+	tryLock = func(file *os.File, blocking bool) error {
+		replacement := Metadata(strings.Repeat("b", 32), "new-owner", []string{"state"}, os.Getpid())
+		if err := os.WriteFile(filepath.Join(root, LockPathName), []byte(replacement), 0o660); err != nil {
+			t.Fatal(err)
+		}
+		return original(file, blocking)
+	}
+	err := ValidateCoordinationToken(parent.Active.CoordinationToken, []string{"state"})
+	if busyErr(err) == nil || !strings.Contains(err.Error(), "different operation") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestMalformedHeldClassesDoNotCover(t *testing.T) {
+	root := setup(t)
+	parent := acquire(t, "parent", "state")
+	for _, classes := range []string{`"state"`, `["state",1]`, `null`} {
+		body := `{"token":"` + parent.Active.CoordinationToken + `","action":"parent","classes":` + classes + "}\n"
+		if err := os.WriteFile(filepath.Join(root, LockPathName), []byte(body), 0o660); err != nil {
+			t.Fatal(err)
+		}
+		err := ValidateCoordinationToken(parent.Active.CoordinationToken, []string{"state"})
+		if busyErr(err) == nil || !strings.Contains(err.Error(), "does not cover") {
+			t.Fatalf("classes %s: err = %v", classes, err)
+		}
+	}
+}
+
+func TestOperationStateIgnoresStaleUnlockedMetadata(t *testing.T) {
+	root := setup(t)
+	if err := EnsureRoot(); err != nil {
+		t.Fatal(err)
+	}
+	stale := filepath.Join(root, LockPathName)
+	body := `{"token":"` + strings.Repeat("a", 32) + `","action":"old","classes":["storage"]}` + "\n"
+	if err := os.WriteFile(stale, []byte(body), 0o660); err != nil {
+		t.Fatal(err)
+	}
+	state := mustState(t)
+	if len(state["busyClasses"].([]string)) != 0 || len(state["active"].([]any)) != 0 {
+		t.Fatalf("state = %v", state)
+	}
+}
+
+func TestHeldLockWithUnreadableMetadataReportsUnknownOperation(t *testing.T) {
+	root := setup(t)
+	for name, body := range map[string]string{
+		"unparseable":       "{not json",
+		"malformed classes": `{"token":"` + strings.Repeat("a", 32) + `","action":"backup","classes":"storage"}` + "\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			operation := acquire(t, "backup", "storage")
+			if err := os.WriteFile(filepath.Join(root, LockPathName), []byte(body), 0o660); err != nil {
+				t.Fatal(err)
+			}
+			state, err := OperationState()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(state.BusyClasses) != 0 || len(state.Active) != 1 {
+				t.Fatalf("state = %+v", state)
+			}
+			active := state.Active[0]
+			if active.Action != "unknown" || len(active.Classes) != 0 || active.PID != nil ||
+				!strings.Contains(active.Diagnostic, "metadata is missing or unreadable") {
+				t.Fatalf("active = %+v", active)
+			}
+			operation.Release()
+		})
+	}
+}
+
+func TestOperationStateReportsLiveMetadataVerbatim(t *testing.T) {
+	root := setup(t)
+	operation := acquire(t, "backup", "storage")
+	body := `{"token":"` + operation.Active.CoordinationToken + `","classes":["storage","runtime",3],"pid":"x"}` + "\n"
+	if err := os.WriteFile(filepath.Join(root, LockPathName), []byte(body), 0o660); err != nil {
+		t.Fatal(err)
+	}
+	state, err := OperationState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []ActiveInfo{{Action: "operation", Classes: []string{"runtime", "storage"}, PID: "x"}}
+	if !reflect.DeepEqual(state.Active, want) || !reflect.DeepEqual(state.BusyClasses, []string{"runtime", "storage"}) {
+		t.Fatalf("state = %+v", state)
+	}
+}
+
+func TestCurrentCoordinationTokenReadsEnvironmentForNestedProcess(t *testing.T) {
+	setup(t)
+	if _, err := CurrentCoordinationToken(); err == nil {
+		t.Fatal("expected error without token")
+	}
+	t.Setenv(CoordinationTokenEnv, strings.Repeat("b", 32))
+	got, err := CurrentCoordinationToken()
+	if err != nil || got != strings.Repeat("b", 32) {
+		t.Fatalf("got %q err %v", got, err)
+	}
+}
+
+func TestInProcessTokenWinsOverEnvironment(t *testing.T) {
+	setup(t)
+	operation := acquire(t, "a", "state")
+	t.Setenv(CoordinationTokenEnv, strings.Repeat("c", 32))
+	got, _ := CurrentCoordinationToken()
+	if got != operation.Active.CoordinationToken {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestEnsureRootRejectsUntrustedRoots(t *testing.T) {
+	root := setup(t)
+	target := filepath.Join(t.TempDir(), "target")
+	if err := os.Mkdir(target, 0o770); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, root); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureRoot(); err == nil || !strings.Contains(err.Error(), "not a trusted directory") {
+		t.Fatalf("symlink root: %v", err)
+	}
+	_ = os.Remove(root)
+	if err := os.WriteFile(root, nil, 0o660); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureRoot(); err == nil || !strings.Contains(err.Error(), "not a trusted directory") {
+		t.Fatalf("file root: %v", err)
+	}
+	_ = os.Remove(root)
+	if err := os.Mkdir(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureRoot(); err == nil || !strings.Contains(err.Error(), "grants access to other users") {
+		t.Fatalf("world-accessible root: %v", err)
+	}
+}
+
+func TestEnsureRootMissingRequiresUnprivilegedOptIn(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("privileged branch creates the directory")
+	}
+	root := setup(t)
+	t.Setenv("NAS_STATE_ALLOW_UNPRIVILEGED", "")
+	err := EnsureRoot()
+	if err == nil || !errors.Is(err, fs.ErrPermission) || !strings.Contains(err.Error(), "NAS operation root is missing: "+root) {
+		t.Fatalf("err = %v", err)
+	}
+	t.Setenv("NAS_STATE_ALLOW_UNPRIVILEGED", "1")
+	if err := EnsureRoot(); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(root)
+	if err != nil || info.Mode()&os.ModeSetgid == 0 || info.Mode().Perm() != 0o770 {
+		t.Fatalf("mode = %v err %v", info.Mode(), err)
+	}
+}
+
+func TestLockFileRejectsSymlinkAndWorldAccess(t *testing.T) {
+	root := setup(t)
+	if err := EnsureRoot(); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, LockPathName)
+	if err := os.Symlink("/dev/null", path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Acquire("x", []string{"state"}, Options{}); err == nil {
+		t.Fatal("symlinked lock accepted")
+	}
+	_ = os.Remove(path)
+	if err := os.WriteFile(path, nil, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Acquire("x", []string{"state"}, Options{}); err == nil || !strings.Contains(err.Error(), "grants access to other users") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestLockFileModeIsNormalized(t *testing.T) {
+	root := setup(t)
+	acquire(t, "a", "state")
+	info, err := os.Stat(filepath.Join(root, LockPathName))
+	if err != nil || info.Mode().Perm() != 0o660 {
+		t.Fatalf("mode = %v err %v", info.Mode(), err)
+	}
+}
+
+func TestBlockingAcquireWaitsForHolder(t *testing.T) {
+	setup(t)
+	first := acquire(t, "first", "state")
+	_ = os.Unsetenv(CoordinationTokenEnv)
+	done := make(chan error, 1)
+	go func() {
+		operation, err := Acquire("second", []string{"state"}, Options{Blocking: true})
+		if err == nil {
+			operation.Release()
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("blocking acquire returned early: %v", err)
+	default:
+	}
+	first.Release()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+const helperEnv = "NAS_OPLOCK_TEST_HELPER"
+
+func TestMain(m *testing.M) {
+	if os.Getenv(helperEnv) == "hold" {
+		operation, err := Acquire("backup", []string{"storage"}, Options{})
+		if err != nil {
+			os.Stderr.WriteString(err.Error())
+			os.Exit(3)
+		}
+		os.Stdout.WriteString(operation.Active.CoordinationToken + "\n")
+		buf := make([]byte, 1)
+		_, _ = os.Stdin.Read(buf)
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+func TestProcessCrashReleasesLockAndInvalidatesNestedToken(t *testing.T) {
+	root := setup(t)
+	if err := EnsureRoot(); err != nil {
+		t.Fatal(err)
+	}
+	holder := exec.Command(os.Args[0], "-test.run=^$")
+	holder.Env = append(os.Environ(), helperEnv+"=hold", "NAS_OPERATION_ROOT="+root, "NAS_STATE_ALLOW_UNPRIVILEGED=1")
+	stdin, _ := holder.StdinPipe()
+	stdout, _ := holder.StdoutPipe()
+	if err := holder.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = holder.Process.Kill(); _ = holder.Wait(); _ = stdin.Close() }()
+	token, err := bufio.NewReader(stdout).ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	token = strings.TrimSpace(token)
+	if !tokenPattern.MatchString(token) {
+		t.Fatalf("token %q", token)
+	}
+	if _, err := Acquire("identity", []string{"identity"}, Options{}); busyErr(err) == nil {
+		t.Fatalf("disjoint mutation bypassed the process-owned lock: %v", err)
+	}
+	if err := ValidateCoordinationToken(token, []string{"storage"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := holder.Process.Signal(syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	_ = holder.Wait()
+	if got := mustState(t)["busyClasses"].([]string); len(got) != 0 {
+		t.Fatal(got)
+	}
+	if busyErr(ValidateCoordinationToken(token, []string{"storage"})) == nil {
+		t.Fatal("stale token accepted after crash")
+	}
+	after := acquire(t, "after-crash", "identity")
+	if got := mustState(t)["busyClasses"]; !reflect.DeepEqual(got, []string{"identity"}) {
+		t.Fatal(got, after.Active)
+	}
+}

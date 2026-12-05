@@ -1,0 +1,24 @@
+// +gobra
+
+// Trusted declarations for the subset of net/url used by go/.
+// Contracts follow docs/development/gobra-requirements.md section 4.
+
+package url
+
+ensures r1 == nil ==> r0 != nil && acc(r0)
+decreases _
+func Parse(rawURL string) (r0 *URL, r1 error)
+
+decreases _
+func (u *URL) String() (r0 string)
+
+type URL struct {
+	Scheme string
+	User *Userinfo
+	Host string
+	Path string
+	RawQuery string
+}
+
+type Userinfo struct {
+}

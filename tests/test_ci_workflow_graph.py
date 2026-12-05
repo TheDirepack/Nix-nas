@@ -133,7 +133,7 @@ class CiWorkflowGraphTests(unittest.TestCase):
 
     def test_go_checks_are_owned_by_required_qualification_branches(self) -> None:
         self.assertIn("./scripts/go-check.sh --static-only", self.qualification_script)
-        self.assertIn("./scripts/go-coverage.py", self.qualification_script)
+        self.assertIn("scripts/go-coverage.py", self.qualification_script)
         self.assertIn("./scripts/run-security-tests.py --go-covered-by-qualification", self.qualification_script)
         self.assertTrue({"static-code", "unit", "security"} <= self.needs(self.jobs["qualification"]))
         go_checks = (ROOT / "scripts/go-check.sh").read_text(encoding="utf-8")

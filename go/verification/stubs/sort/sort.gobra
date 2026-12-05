@@ -1,0 +1,9 @@
+// +gobra
+
+// Trusted declarations for the subset of sort used by go/.
+// Contracts follow docs/development/gobra-requirements.md section 4.
+
+package sort
+
+decreases _
+func Strings(x []string)

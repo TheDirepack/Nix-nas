@@ -14,6 +14,10 @@ import (
 
 type DirectFS struct{}
 
+// @ pred (DirectFS) Mem() { true }
+
+// @ DirectFS implements FS
+
 func (DirectFS) IsDir(_ context.Context, p syspath.Abs) bool     { return fileType(p, unix.S_IFDIR) }
 func (DirectFS) IsFile(_ context.Context, p syspath.Abs) bool    { return fileType(p, unix.S_IFREG) }
 func (DirectFS) IsSymlink(_ context.Context, p syspath.Abs) bool { return fileType(p, unix.S_IFLNK) }
@@ -34,6 +38,9 @@ func (DirectFS) Realpath(_ context.Context, p syspath.Abs) (string, error) {
 	return p.String(), nil
 }
 
+// Move fails if the destination already exists.
+//
+// @ requires ctx != nil
 func (DirectFS) Move(ctx context.Context, src, dst syspath.Abs) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -48,17 +55,42 @@ func (DirectFS) RemoveAll(_ context.Context, p syspath.Abs) error { return hostf
 // administrator cannot traverse, so every observation runs as root.
 type PrivilegedFS struct{ Runner cmdexec.Runner }
 
+// @ pred (f PrivilegedFS) Mem() { f.Runner != nil && acc(f.Runner.Mem(), _) }
+
+// @ PrivilegedFS implements FS
+
+// @ requires acc(f.Mem(), _) && ctx != nil
 func (f PrivilegedFS) test(ctx context.Context, flag string, p syspath.Abs) bool {
+	// @ unfold acc(f.Mem(), _)
 	res, err := f.Runner.RunRoot(ctx, cmdexec.Root(cmdexec.Test, cmdexec.Word(flag), p))
 	return err == nil && res.OK()
 }
 
-func (f PrivilegedFS) IsDir(ctx context.Context, p syspath.Abs) bool     { return f.test(ctx, "-d", p) }
-func (f PrivilegedFS) IsFile(ctx context.Context, p syspath.Abs) bool    { return f.test(ctx, "-f", p) }
-func (f PrivilegedFS) IsSymlink(ctx context.Context, p syspath.Abs) bool { return f.test(ctx, "-L", p) }
-func (f PrivilegedFS) Exists(ctx context.Context, p syspath.Abs) bool    { return f.test(ctx, "-e", p) }
+// IsDir inspects directory membership using the same privileges as the swap.
+//
+// @ requires acc(f.Mem(), _) && ctx != nil
+func (f PrivilegedFS) IsDir(ctx context.Context, p syspath.Abs) bool { return f.test(ctx, "-d", p) }
 
+// IsFile inspects file type using the same privileges as the swap.
+//
+// @ requires acc(f.Mem(), _) && ctx != nil
+func (f PrivilegedFS) IsFile(ctx context.Context, p syspath.Abs) bool { return f.test(ctx, "-f", p) }
+
+// IsSymlink detects the link without dereferencing its destination.
+//
+// @ requires acc(f.Mem(), _) && ctx != nil
+func (f PrivilegedFS) IsSymlink(ctx context.Context, p syspath.Abs) bool { return f.test(ctx, "-L", p) }
+
+// Exists checks whether the selected path resolves under the swap privileges.
+//
+// @ requires acc(f.Mem(), _) && ctx != nil
+func (f PrivilegedFS) Exists(ctx context.Context, p syspath.Abs) bool { return f.test(ctx, "-e", p) }
+
+// Realpath resolves the path using the same privileges as the swap.
+//
+// @ requires acc(f.Mem(), _) && ctx != nil
 func (f PrivilegedFS) Realpath(ctx context.Context, p syspath.Abs) (string, error) {
+	// @ unfold acc(f.Mem(), _)
 	res, err := f.Runner.RunRoot(ctx, cmdexec.Root(cmdexec.Realpath, cmdexec.Word("-e"), cmdexec.Word("--"), p).Stdout(cmdexec.Capture))
 	if err != nil {
 		return "", err
@@ -75,10 +107,38 @@ type StepError struct {
 	Code int
 }
 
+/*@
+pred (e *StepError) ErrorMem() { acc(e, _) && forall i int :: { &e.Argv[i] } 0 <= i && i < len(e.Argv) ==> acc(&e.Argv[i], _) }
+
+ghost
+requires acc(e.ErrorMem(), _)
+decreases
+pure func (e *StepError) IsDuplicableMem() bool { return true }
+
+ghost
+preserves e.ErrorMem()
+ensures e.IsDuplicableMem() == old(e.IsDuplicableMem())
+ensures e.IsDuplicableMem() ==> e.ErrorMem()
+decreases
+func (e *StepError) Duplicate() {
+	unfold e.ErrorMem()
+	fold e.ErrorMem()
+	fold e.ErrorMem()
+}
+@*/
+
+// Error identifies the failed transaction command and its exit status.
+//
+// @ preserves e.ErrorMem()
+// @ ensures e.IsDuplicableMem() == old(e.IsDuplicableMem())
+// @ decreases
 func (e *StepError) Error() string {
+	// @ unfold e.ErrorMem()
+	// @ defer fold e.ErrorMem()
 	return fmt.Sprintf("%s exited with status %d", strings.Join(e.Argv, " "), e.Code)
 }
 
+// @ requires runner != nil && acc(runner.Mem(), _) && ctx != nil && acc(c.Inv(), _)
 func runRoot(ctx context.Context, runner cmdexec.Runner, c cmdexec.Privileged) error {
 	res, err := runner.RunRoot(ctx, c.Stderr(cmdexec.Inherit))
 	if err != nil {
@@ -90,18 +150,34 @@ func runRoot(ctx context.Context, runner cmdexec.Runner, c cmdexec.Privileged) e
 	return nil
 }
 
+// Move uses a no-replace rename under the transaction's privileged runner.
+//
+// @ requires acc(f.Mem(), _) && ctx != nil
 func (f PrivilegedFS) Move(ctx context.Context, src, dst syspath.Abs) error {
+	// @ unfold acc(f.Mem(), _)
 	return runRoot(ctx, f.Runner, cmdexec.Root(cmdexec.Mv, cmdexec.Word("-T"), cmdexec.Word("--no-copy"), cmdexec.Word("--update=none-fail"), cmdexec.Word("--"), src, dst))
 }
 
+// RemoveAll removes the transaction path with the privileged runner.
+//
+// @ requires acc(f.Mem(), _) && ctx != nil
 func (f PrivilegedFS) RemoveAll(ctx context.Context, p syspath.Abs) error {
+	// @ unfold acc(f.Mem(), _)
 	return runRoot(ctx, f.Runner, cmdexec.Root(cmdexec.Rm, cmdexec.Word("-rf"), cmdexec.Word("--"), p))
 }
 
 // PrivilegedSystemd runs systemctl as root.
 type PrivilegedSystemd struct{ Runner cmdexec.Runner }
 
+// @ pred (s PrivilegedSystemd) Mem() { s.Runner != nil && acc(s.Runner.Mem(), _) }
+
+// @ PrivilegedSystemd implements Systemd
+
+// Show observes the unit state and whether a job is queued.
+//
+// @ requires acc(s.Mem(), _) && ctx != nil
 func (s PrivilegedSystemd) Show(ctx context.Context, t syspath.Target) (string, error) {
+	// @ unfold acc(s.Mem(), _)
 	// --all makes systemctl print an explicit empty Job= when none is queued.
 	c := cmdexec.Root(cmdexec.Systemctl, cmdexec.Word("show"), cmdexec.Word("--all"),
 		cmdexec.Word("--property=LoadState"), cmdexec.Word("--property=ActiveState"), cmdexec.Word("--property=Job"), t).
@@ -116,11 +192,19 @@ func (s PrivilegedSystemd) Show(ctx context.Context, t syspath.Target) (string, 
 	return string(res.Stdout), nil
 }
 
+// Stop waits for the transaction target to stop.
+//
+// @ requires acc(s.Mem(), _) && ctx != nil
 func (s PrivilegedSystemd) Stop(ctx context.Context, t syspath.Target) error {
+	// @ unfold acc(s.Mem(), _)
 	return runRoot(ctx, s.Runner, cmdexec.Root(cmdexec.Systemctl, cmdexec.Word("stop"), t))
 }
 
+// Start asks systemd to activate the transaction target.
+//
+// @ requires acc(s.Mem(), _) && ctx != nil
 func (s PrivilegedSystemd) Start(ctx context.Context, t syspath.Target) error {
+	// @ unfold acc(s.Mem(), _)
 	c := cmdexec.Root(cmdexec.Systemctl, cmdexec.Word("start"), t)
 	res, err := s.Runner.RunRoot(ctx, c)
 	if err != nil {

@@ -1,0 +1,9 @@
+// +gobra
+
+// Trusted declarations for the subset of unicode used by go/.
+// Contracts follow docs/development/gobra-requirements.md section 4.
+
+package unicode
+
+decreases _
+func IsControl(r rune) (r0 bool)
