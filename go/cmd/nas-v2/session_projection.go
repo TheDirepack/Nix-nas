@@ -226,10 +226,11 @@ func (sandbox sessionSandbox) args() ([]string, error) {
 		args = append(args, "--cap-drop", capability)
 	}
 	for _, mount := range sandbox.Tmpfs {
-		if _, err := cleanSessionPath(mount.Path); err != nil {
+		path, err := validateSandboxPath("tmpfs path", mount.Path)
+		if err != nil {
 			return nil, err
 		}
-		value := mount.Path
+		value := path
 		if mount.SizeBytes != "" {
 			value += ":size=" + mount.SizeBytes.String()
 		}

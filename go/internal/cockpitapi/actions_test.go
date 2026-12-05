@@ -190,8 +190,18 @@ func TestSourceControlReadOperations(t *testing.T) {
 		}
 	}
 	calls := env.host.callsFor("git")
-	if len(calls) != 3 || calls[0].argv[1] != "-C" || calls[0].argv[2] != env.app.Cfg.ConfigDir {
+	hardened := []string{
+		"git", "--no-optional-locks",
+		"-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
+		"-c", "core.pager=cat", "-c", "log.showSignature=false",
+		"-C", env.app.Cfg.ConfigDir,
+	}
+	if len(calls) != 3 || !reflect.DeepEqual(calls[0].argv[:len(hardened)], hardened) {
 		t.Fatalf("calls %v", calls)
+	}
+	if calls[0].opts.Env["GIT_CONFIG_NOSYSTEM"] != "1" || calls[0].opts.Env["GIT_CONFIG_GLOBAL"] != "/dev/null" ||
+		calls[0].opts.Env["GIT_TERMINAL_PROMPT"] != "0" {
+		t.Fatalf("git environment was not hardened: %v", calls[0].opts.Env)
 	}
 	env.app.Cfg.ConfigDir = "/definitely/missing"
 	_, err := env.app.SourceControl(sourceOp(t, "status"))

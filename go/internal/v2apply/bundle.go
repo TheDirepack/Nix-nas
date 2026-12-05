@@ -35,6 +35,9 @@ type Request struct {
 	Remove      []string `json:"remove"`
 	Changed     []string `json:"changed"`
 	Unpublished bool     `json:"unpublished"`
+	// Roots lists the output directories the worker may write beneath. When
+	// empty the worker falls back to the destinations' common ancestor.
+	Roots []string `json:"roots,omitempty"`
 }
 
 type entry struct {
@@ -69,24 +72,35 @@ func run(ctx context.Context, req Request, check checkpoint) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", Staging, err)
 	}
-	phase, err := applyBundle(ctx, req, entries, check)
+	if len(entries) == 0 {
+		if len(req.Changed) != 0 {
+			return fmt.Errorf("%s: %w", Staging, errors.New("projection files changed while preparing the apply plan"))
+		}
+		return nil
+	}
+	set, err := rootsFor(req)
+	if err != nil {
+		return fmt.Errorf("%s: %w", Staging, err)
+	}
+	defer set.Close()
+	phase, err := applyBundle(ctx, req, entries, check, set)
 	if err != nil {
 		err = fmt.Errorf("%s: %w", phase, err)
 		if !req.Unpublished {
-			err = errors.Join(err, rollback(entries, check))
+			err = errors.Join(err, rollback(entries, check, set))
 		}
 	}
-	return errors.Join(err, cleanup(entries))
+	return errors.Join(err, cleanup(entries, set))
 }
 
-func applyBundle(ctx context.Context, req Request, entries []entry, check checkpoint) (Phase, error) {
+func applyBundle(ctx context.Context, req Request, entries []entry, check checkpoint, set *roots) (Phase, error) {
 	changed := make([]string, 0, len(entries))
 	for i := range entries {
 		e := &entries[i]
 		if err := check.Check(Staging, e.file.Path); err != nil {
 			return Staging, err
 		}
-		needed, err := e.stage(req.Unpublished)
+		needed, err := e.stage(req.Unpublished, set)
 		if err != nil {
 			return Staging, err
 		}
@@ -107,7 +121,7 @@ func applyBundle(ctx context.Context, req Request, entries []entry, check checkp
 		if err := check.Check(Apply, e.file.Path); err != nil {
 			return Apply, err
 		}
-		if err := e.install(req.Unpublished); err != nil {
+		if err := e.install(req.Unpublished, set); err != nil {
 			return Apply, err
 		}
 	}
@@ -116,7 +130,7 @@ func applyBundle(ctx context.Context, req Request, entries []entry, check checkp
 		if err := check.Check(Verification, e.file.Path); err != nil {
 			return Verification, err
 		}
-		if err := e.verify(); err != nil {
+		if err := e.verify(set); err != nil {
 			return Verification, err
 		}
 	}
@@ -131,7 +145,7 @@ func applyBundle(ctx context.Context, req Request, entries []entry, check checkp
 		if err := check.Check(Commit, dir); err != nil {
 			return Commit, err
 		}
-		if err := syncDir(dir); err != nil {
+		if err := set.syncDir(dir); err != nil {
 			return Commit, err
 		}
 	}
@@ -168,9 +182,9 @@ func entriesFor(req Request) ([]entry, error) {
 	return entries, nil
 }
 
-func (e *entry) stage(unpublished bool) (bool, error) {
+func (e *entry) stage(unpublished bool, set *roots) (bool, error) {
 	path := e.file.Path
-	info, err := os.Lstat(path)
+	info, err := set.lstat(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		if e.remove {
@@ -183,7 +197,7 @@ func (e *entry) stage(unpublished bool) (bool, error) {
 	case !info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0:
 		return false, fmt.Errorf("unexpected non-regular projection destination: %s", path)
 	default:
-		current, err := readFile(path)
+		current, err := set.readFile(path)
 		if info.Mode()&os.ModeSymlink != 0 && errors.Is(err, fs.ErrNotExist) {
 			current = File{Mode: os.ModeSymlink}
 			err = nil
@@ -195,16 +209,16 @@ func (e *entry) stage(unpublished bool) (bool, error) {
 			return false, nil
 		}
 		if info.Mode().IsRegular() {
-			e.backup, err = prepare(current)
+			e.backup, err = set.prepare(current)
 		} else {
-			e.backup, err = backupLink(path)
+			e.backup, err = set.backupLink(path)
 		}
 		if err != nil {
 			return false, err
 		}
 	}
 	if !e.remove {
-		e.staged, err = prepare(e.file)
+		e.staged, err = set.prepare(e.file)
 		if err != nil {
 			return false, err
 		}
@@ -212,22 +226,22 @@ func (e *entry) stage(unpublished bool) (bool, error) {
 	return true, nil
 }
 
-func (e *entry) install(unpublished bool) error {
+func (e *entry) install(unpublished bool, set *roots) error {
 	var err error
 	switch v2request.SelectInstallOperation(unpublished, e.remove) {
 	case v2request.DisallowedInstall:
 		return errors.New("unpublished generation cannot remove a projection")
 	case v2request.RemoveProjection:
-		err = os.Remove(e.file.Path)
+		err = set.remove(e.file.Path)
 	case v2request.LinkNewProjection:
 		// A candidate destination must remain unoccupied until publication.
-		if err := os.Link(e.staged, e.file.Path); err != nil {
+		if err := set.link(e.staged, e.file.Path); err != nil {
 			return err
 		}
 		e.applied = true
-		return os.Remove(e.staged)
+		return set.remove(e.staged)
 	case v2request.RenameProjection:
-		err = os.Rename(e.staged, e.file.Path)
+		err = set.rename(e.staged, e.file.Path)
 	default:
 		return errors.New("invalid projection install operation")
 	}
@@ -235,15 +249,15 @@ func (e *entry) install(unpublished bool) error {
 	return err
 }
 
-func (e entry) verify() error {
+func (e entry) verify(set *roots) error {
 	if e.remove {
-		_, err := os.Lstat(e.file.Path)
+		_, err := set.lstat(e.file.Path)
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
 		return fmt.Errorf("stale projection still present or unreadable: %s: %v", e.file.Path, err)
 	}
-	got, err := readFile(e.file.Path)
+	got, err := set.readFile(e.file.Path)
 	if err != nil {
 		return err
 	}
@@ -253,7 +267,7 @@ func (e entry) verify() error {
 	return nil
 }
 
-func rollback(entries []entry, check checkpoint) error {
+func rollback(entries []entry, check checkpoint, set *roots) error {
 	var failures error
 	for i := len(entries) - 1; i >= 0; i-- {
 		e := &entries[i]
@@ -261,40 +275,40 @@ func rollback(entries []entry, check checkpoint) error {
 			continue
 		}
 		path := e.file.Path
-		if err := restore(e, check); err != nil {
+		if err := restore(e, check, set); err != nil {
 			failures = errors.Join(failures, fmt.Errorf("%s %s (prior copy: %q): %w", Rollback, path, e.backup, err))
 			e.backup = ""
 			continue
 		}
-		if err := syncDir(filepath.Dir(path)); err != nil {
+		if err := set.syncDir(filepath.Dir(path)); err != nil {
 			failures = errors.Join(failures, fmt.Errorf("%s %s: %w", Rollback, path, err))
 		}
 	}
 	return failures
 }
 
-func restore(e *entry, check checkpoint) error {
+func restore(e *entry, check checkpoint, set *roots) error {
 	if err := check.Check(Rollback, e.file.Path); err != nil {
 		return err
 	}
 	if e.backup != "" {
-		return os.Rename(e.backup, e.file.Path)
+		return set.rename(e.backup, e.file.Path)
 	}
-	err := os.Remove(e.file.Path)
+	err := set.remove(e.file.Path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	return err
 }
 
-func cleanup(entries []entry) error {
+func cleanup(entries []entry, set *roots) error {
 	var failures error
 	for _, e := range entries {
 		for _, path := range []string{e.staged, e.backup} {
 			if path == "" {
 				continue
 			}
-			if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			if err := set.remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				failures = errors.Join(failures, fmt.Errorf("clean up staged projection: %w", err))
 			}
 		}

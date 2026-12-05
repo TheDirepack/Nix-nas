@@ -83,8 +83,10 @@ type blueprintApplication struct {
 }
 
 func quotedBlueprint(value string) (string, error) {
+	// PyYAML refuses C0, DEL and C1 controls, and a raw line/paragraph
+	// separator would break the blueprint scalar.
 	if strings.IndexFunc(value, func(character rune) bool {
-		return character < 32 || character == 127
+		return unicode.IsControl(character) || character == '\u2028' || character == '\u2029'
 	}) >= 0 {
 		return "", errors.New("Authentik blueprint string contains a control character")
 	}

@@ -121,12 +121,27 @@ func (a *App) SourceControl(operation SourceOperation) (SourceResult, error) {
 	if !isDirectory(dir) {
 		return SourceResult{}, apiErrorf("Configuration directory does not exist: %s", dir)
 	}
-	command := map[string][]string{
-		"status": {"git", "-C", dir, "status", "--short", "--branch"},
-		"diff":   {"git", "-C", dir, "diff", "--stat"},
-		"log":    {"git", "-C", dir, "log", "--oneline", "-20"},
+	subcommand := map[string][]string{
+		"status": {"status", "--short", "--branch"},
+		"diff":   {"diff", "--stat"},
+		"log":    {"log", "--oneline", "-20"},
 	}[operation.String()]
-	result, err := a.run(command, nascommon.RunOptions{Timeout: seconds(60)})
+	command := append([]string{
+		"git", "--no-optional-locks",
+		"-c", "core.fsmonitor=false",
+		"-c", "core.hooksPath=/dev/null",
+		"-c", "core.pager=cat",
+		"-c", "log.showSignature=false",
+		"-C", dir,
+	}, subcommand...)
+	result, err := a.run(command, nascommon.RunOptions{
+		Timeout: seconds(60),
+		Env: map[string]string{
+			"GIT_CONFIG_NOSYSTEM": "1",
+			"GIT_CONFIG_GLOBAL":   "/dev/null",
+			"GIT_TERMINAL_PROMPT": "0",
+		},
+	})
 	if err != nil {
 		return SourceResult{}, err
 	}

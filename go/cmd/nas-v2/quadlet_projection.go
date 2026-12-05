@@ -260,7 +260,7 @@ func quadletSandboxLines(sandbox sessionSandbox) ([]string, error) {
 		lines = append(lines, entry.key+"="+capabilities)
 	}
 	for _, mount := range sandbox.Tmpfs {
-		path, err := quadletPath(mount.Path, "tmpfs path")
+		path, err := validateSandboxPath("tmpfs path", mount.Path)
 		if err != nil {
 			return nil, err
 		}

@@ -21,6 +21,36 @@ import (
 var safeRuntimeIdentity = regexp.MustCompile(`^(?:[A-Za-z_][A-Za-z0-9_.-]{0,63}|[0-9]{1,10})$`)
 var systemdCapability = regexp.MustCompile(`^CAP_[A-Z0-9_]+$`)
 
+// sandboxProtectedPrefixes are host paths a sandbox may never make writable or
+// mask with a tmpfs.
+var sandboxProtectedPrefixes = []string{
+	"/run/nas-control",
+	"/run/nas-secrets",
+	"/var/lib/nas-control",
+	"/var/lib/nas-secrets",
+	"/etc/nixos",
+	"/nix/store",
+	"/boot",
+}
+
+// validateSandboxPath rejects mount-option injection, traversal and host
+// control-plane paths in a sandbox writable path or tmpfs mount.
+func validateSandboxPath(label, value string) (string, error) {
+	path, err := cleanSessionPath(value)
+	if err != nil {
+		return "", fmt.Errorf("%s must be absolute without parent traversal or colon", label)
+	}
+	if path == "/" {
+		return "", fmt.Errorf("%s may not be the filesystem root", label)
+	}
+	for _, prefix := range sandboxProtectedPrefixes {
+		if path == prefix || strings.HasPrefix(path, prefix+"/") {
+			return "", fmt.Errorf("%s may not include control-plane path %s", label, path)
+		}
+	}
+	return path, nil
+}
+
 type systemdSchedule struct {
 	Calendar               *string
 	IntervalSeconds        json.Number
@@ -108,19 +138,21 @@ func sandboxDirectives(sandbox sessionSandbox) ([]string, error) {
 	if sandbox.ReadOnlyRoot == nil || *sandbox.ReadOnlyRoot {
 		lines = append(lines, "ProtectSystem=strict")
 	}
-	for _, path := range sandbox.WritablePaths {
-		if !v2request.SafeDirectiveValue(path) {
-			return nil, errors.New("writable path contains a forbidden control character")
+	for _, value := range sandbox.WritablePaths {
+		path, err := validateSandboxPath("writablePaths entry", value)
+		if err != nil {
+			return nil, err
 		}
 		lines = append(lines, "ReadWritePaths="+systemdAttachmentQuote(path))
 	}
 	for _, mount := range sandbox.Tmpfs {
-		value := mount.Path
+		path, err := validateSandboxPath("tmpfs path", mount.Path)
+		if err != nil {
+			return nil, err
+		}
+		value := path
 		if mount.SizeBytes != "" {
 			value += ":size=" + mount.SizeBytes.String()
-		}
-		if !v2request.SafeDirectiveValue(value) {
-			return nil, errors.New("tmpfs contains a forbidden control character")
 		}
 		lines = append(lines, "TemporaryFileSystem="+systemdAttachmentQuote(value))
 	}

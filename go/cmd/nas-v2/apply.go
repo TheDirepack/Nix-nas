@@ -99,6 +99,23 @@ func defaultManagedApply() managedApply {
 	}
 }
 
+// applyRoots lists the directories the apply worker may write beneath. The
+// worker refuses every destination outside them.
+func (options managedApply) applyRoots() []string {
+	roots := []string{
+		options.systemd.appRoot,
+		options.output.systemd,
+		options.output.firewalld,
+	}
+	for _, path := range []string{
+		options.output.effective, options.output.plan, options.output.caddy, options.output.portal,
+		options.output.inventory, options.output.resticPaths,
+	} {
+		roots = append(roots, filepath.Dir(path))
+	}
+	return roots
+}
+
 func checkBudgetRevision(raw []byte, path string) error {
 	if path == "" {
 		return nil
@@ -314,14 +331,14 @@ func applyProjectionBundle(ctx context.Context, options managedApply, effective,
 	if err != nil {
 		return err
 	}
-	if err := v2apply.PrepareStorage(ctx, dirs); err != nil {
+	if err := v2apply.PrepareStorageIn(ctx, options.systemd.appRoot, dirs); err != nil {
 		return err
 	}
 	files, err := collectApplyFiles(ctx, options, effective)
 	if err != nil {
 		return err
 	}
-	request := v2apply.Request{Files: files, Unpublished: unpublished}
+	request := v2apply.Request{Files: files, Unpublished: unpublished, Roots: options.applyRoots()}
 	changed := reconcileSet{}
 	for _, file := range files {
 		if unpublished {
