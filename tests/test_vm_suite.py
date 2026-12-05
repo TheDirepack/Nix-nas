@@ -874,6 +874,55 @@ fail() { echo "$*" >&2; exit 1; }
                         self.assertIn(f"arg:{public_key}", result.stdout)
                         self.assertIn("arg:extra-trusted-public-keys", result.stdout)
 
+    def test_host_cache_exports_only_realized_root_and_removes_private_key(self) -> None:
+        helper = ROOT / "scripts/lib/nas-qemu-cache.sh"
+        with tempfile.TemporaryDirectory() as raw:
+            destination = pathlib.Path(raw)
+            result = subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    """set -euo pipefail
+source "$1"
+destination="$2"
+root=/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-system
+nix() {
+  case "$1" in
+    eval) printf '%s' "$root" ;;
+    copy)
+      [[ "$2" == --to && "$3" == *secret-key=* && "$4" == "$root" ]]
+      printf 'Sig: nas-qemu-run:mock\\n' > "$destination/public/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.narinfo"
+      ;;
+    *) return 55 ;;
+  esac
+}
+nix-store() {
+  case "$1" in
+    --check-validity) [[ "$2" == "$root" ]] ;;
+    --generate-binary-cache-key)
+      printf private > "$3"
+      printf 'nas-qemu-run:%043d=' 0 > "$4"
+      ;;
+    *) return 55 ;;
+  esac
+}
+nas_qemu_prepare_host_cache "$3" "$destination"
+""",
+                    "test",
+                    str(helper),
+                    str(destination),
+                    str(ROOT),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue((destination / "public/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.narinfo").is_file())
+            self.assertTrue((destination / "public/public-key").is_file())
+            self.assertEqual(list(destination.glob("signing.*")), [])
+            self.assertEqual(list(destination.rglob("private")), [])
+
     def test_host_cache_is_used_only_by_installer_consumers(self) -> None:
         qemu = QEMU.read_text(encoding="utf-8")
         self.assertIn("mount_tag=nas-nix-cache,security_model=none,readonly=on", qemu)

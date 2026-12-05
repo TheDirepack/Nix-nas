@@ -26,7 +26,6 @@ nas_qemu_prepare_host_cache() (
 
 nas_qemu_guest_cache_options() {
   local enabled=$1 cache_dir=$2 public_key
-  # shellcheck disable=SC2034
   NAS_QEMU_GUEST_CACHE_OPTIONS=()
   case "$enabled" in
     0) return 0 ;;
@@ -41,6 +40,7 @@ nas_qemu_guest_cache_options() {
     return 2
   }
   # Keep normal signature checks and existing public substituters enabled.
+  # shellcheck disable=SC2034 # options are consumed by the sourcing scripts
   NAS_QEMU_GUEST_CACHE_OPTIONS=(
     --option extra-substituters "file://$cache_dir"
     --option extra-trusted-public-keys "$public_key"
