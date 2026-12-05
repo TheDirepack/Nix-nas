@@ -843,7 +843,7 @@ fail() { echo "$*" >&2; exit 1; }
         self.assertIn('[[ "$reviewed_system" != "$older_system" ]]', reconfigure)
         self.assertIn('configuration="$PACKAGE_UPGRADE_FLAKE"', reconfigure)
         self.assertIn('rebuild switch --flake "path:$SOURCE#$configuration"', reconfigure)
-        self.assertIn('sha256sum --check --status "$UPGRADE_STATE/config.sha256"', reconfigure)
+        self.assertIn('sha256sum --check --quiet "$UPGRADE_STATE/config.sha256" >&2', reconfigure)
         self.assertIn("services.yaml", reconfigure)
         self.assertIn("NAS.kdbx", reconfigure)
         self.assertIn("package-upgrade-sentinel", reconfigure)

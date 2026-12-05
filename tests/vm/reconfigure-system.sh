@@ -49,7 +49,7 @@ core_package_paths() {
 
 verify_upgrade_state() {
   [[ -s "$UPGRADE_STATE/config.sha256" ]] || fail "missing pre-upgrade configuration manifest"
-  sha256sum --check --status "$UPGRADE_STATE/config.sha256" ||
+  sha256sum --check --quiet "$UPGRADE_STATE/config.sha256" >&2 ||
     fail "OS package upgrade changed persistent configuration or data"
   [[ "$(cat "$SENTINEL")" == preserve-me ]] || fail "package upgrade destroyed the persistence sentinel"
   nas-setup status | jq -e '.runtimeSecretsActive and .poolPresent and .datasetPresent and .setupState' >/dev/null
