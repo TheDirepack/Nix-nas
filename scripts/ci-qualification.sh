@@ -28,23 +28,26 @@ case "$section" in
       NAS_PREFLIGHT_SKIP_COCKPIT_BUNDLE=1 \
       NAS_PREFLIGHT_SKIP_TOOLING=1 \
       NAS_PREFLIGHT_SKIP_NIX=1 \
-      ./scripts/preflight.sh || failed=1
-    ci_run shared python-syntax "Python syntax inventory" \
-      ./scripts/validate-python-syntax.py || failed=1
-    ci_run shared test-inventory "Test inventory contract" \
-      nix develop .#test -c python3 scripts/validate-test-inventory.py || failed=1
-
-    # Invoked indirectly through ci_run, so ShellCheck cannot prove reachability.
-    # shellcheck disable=SC2317,SC2329
-    check_shell_syntax() {
-      local rc=0 script
-      while IFS= read -r -d '' script; do
-        bash -n "$script" || rc=1
-      done < <(find scripts tests/vm -type f -name '*.sh' -print0)
-      bash -n .github/ci-checks.sh || rc=1
-      return "$rc"
-    }
-    ci_run shared shell-syntax "Shell syntax" check_shell_syntax || failed=1
+      ./scripts/preflight.sh || {
+        failed=1
+        # Preflight stops at its first failure. Collect independent source
+        # diagnostics only on that failure path, not after a successful run.
+        ci_run shared python-syntax "Python syntax inventory" \
+          ./scripts/validate-python-syntax.py || failed=1
+        ci_run shared test-inventory "Test inventory contract" \
+          ./scripts/validate-test-inventory.py || failed=1
+        # shellcheck disable=SC2317,SC2329
+        check_shell_syntax() {
+          local rc=0 script
+          while IFS= read -r -d '' script; do
+            bash -n "$script" || rc=1
+          done < <(find scripts tests/vm -type f -name '*.sh' -print0)
+          return "$rc"
+        }
+        ci_run shared shell-syntax "Shell syntax" check_shell_syntax || failed=1
+      }
+    ci_run shared ci-shell-syntax "CI helper shell syntax" \
+      bash -n .github/ci-checks.sh || failed=1
     ;;
 
   static-code)
@@ -79,10 +82,14 @@ case "$section" in
       check_ruff_format || failed=1
     ci_run static-code pyright "Python types" \
       nix develop .#test -c pyright --project pyproject.toml || failed=1
-    ci_run static-code go-static "Go vet, staticcheck, gosec, exhaustive and unit tests" \
-      nix develop .#test -c ./scripts/go-check.sh || failed=1
+    ci_run static-code go-static "Go vet, staticcheck, gosec and exhaustive" \
+      nix develop .#test -c ./scripts/go-check.sh --static-only || failed=1
     ci_run static-code gobra-hardening "Gobra verification and negative controls for process hardening" \
       env NAS_GOBRA_RUNTIME=docker ./scripts/gobra-check.sh --check-negative internal/hardening || failed=1
+    ci_run static-code gobra-syspath "Gobra verification and negative controls for validated path/unit types" \
+      env NAS_GOBRA_RUNTIME=docker ./scripts/gobra-check.sh --check-negative internal/syspath || failed=1
+    ci_run static-code gobra-hostfs "Gobra verification and negative controls for descriptor-relative filesystem ops" \
+      env NAS_GOBRA_RUNTIME=docker ./scripts/gobra-check.sh --check-negative internal/hostfs || failed=1
     ci_run static-code gobra-lineio "Gobra verification and negative controls for bounded stdin" \
       env NAS_GOBRA_RUNTIME=docker ./scripts/gobra-check.sh --check-negative internal/lineio || failed=1
     ci_run static-code prettier "JavaScript formatting" \
@@ -159,7 +166,7 @@ case "$section" in
 
   security)
     ci_run security regressions "Deterministic security regression suite" \
-      nix develop .#test -c ./scripts/run-security-tests.py || failed=1
+      nix develop .#test -c ./scripts/run-security-tests.py --go-covered-by-qualification || failed=1
     ci_run security semgrep "Semgrep local rules" \
       nix develop .#test -c semgrep --config .semgrep.yml --error \
       services scripts cockpit/src web || failed=1

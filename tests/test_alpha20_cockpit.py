@@ -33,20 +33,15 @@ class Alpha20CockpitContracts(unittest.TestCase):
         self.assertIn('response.headers()["strict-transport-security"]', browser)
         self.assertIn('response.headers()["x-powered-by"]', browser)
 
-    def test_authentik_accessibility_backport_patches_source_for_all_consumers(self) -> None:
-        patch = text("authentik/patches/authentik-accessibility.patch")
-        self.assertIn("web/src/flow/components/ak-brand-footer.ts", patch)
-        self.assertIn("+        background-color: #151515;", patch)
-        self.assertNotIn("web/src/styles/authentik/components/Login/login.css", patch)
+    def test_authentik_uses_the_unmodified_upstream_package(self) -> None:
         packages = text("modules/nas/internal/account-tools.nix")
-        self.assertIn("authentikPackage = pkgs.authentik.override", packages)
-        self.assertIn("pkgs.applyPatches", packages)
-        self.assertIn("authentik-accessibility.patch", packages)
+        self.assertIn("authentikPackage = pkgs.authentik;", packages)
+        self.assertNotIn("pkgs.authentik.override", packages)
         application = text("modules/nas/config/application-services.nix")
-        self.assertNotIn("${pkgs.authentik}/bin/ak", application)
         self.assertIn("${authentikPackage}/bin/ak server", application)
         blueprint = text("modules/nas/config/managed-services-authentik-blueprint.nix")
-        self.assertIn("${authentikPackage}/bin/ak apply_blueprint", blueprint)
+        self.assertIn("${authentikPackage}/bin/ak shell --command", blueprint)
+        self.assertIn("scripts/authentik-apply-blueprint.py", blueprint)
 
     def test_stock_cockpit_smart_health_has_its_native_udisks_bus(self) -> None:
         application = text("modules/nas/config/application-services.nix")
@@ -245,9 +240,11 @@ class Alpha20CockpitContracts(unittest.TestCase):
         workflow = text(".github/workflows/ci.yml")
         qualification = text("scripts/ci-qualification.sh")
         handoff = text(".github/actions/prepare-vm-handoff/action.yml")
-        self.assertIn("Shared qualification prerequisites", workflow)
-        self.assertIn("Realize pinned test toolchain once", workflow)
-        self.assertIn("nix develop .#test -c true", workflow)
+        prerequisites = workflow.split("\n  prerequisites:\n", 1)[1].split("\n  static-code:\n", 1)[0]
+        self.assertIn("Shared qualification prerequisites", prerequisites)
+        self.assertIn("bash scripts/ci-qualification.sh shared", prerequisites)
+        self.assertNotIn("./.github/actions/setup-nix-ci", prerequisites)
+        self.assertNotIn("nix develop", prerequisites)
         for job_name in (
             "Static code analysis (Python and JavaScript)",
             "Static shell and workflow analysis",

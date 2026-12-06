@@ -99,13 +99,29 @@ than booting a test-driver machine directly. It:
 10. runs an in-place `nixos-rebuild test` from the staged source and checks `nas-doctor` again;
 11. powers the VM off after a successful run.
 
-CI then runs a second, fresh installation. After the installed VM completes its
-setup and reboot checks, it switches to the pinned June 2026 NixOS 26.05 package
-set, checks Syncthing 2.0.15 and the distinct system generation, and switches
-back to the reviewed lock. The check compares the desired services document,
-KeePassXC database, and installer sentinel before and after the upgrade. CI
-repeats the final browser and security checks on the updated installation.
+In parallel, CI installs the pinned older NixOS package set, initializes real
+storage and first-run configuration, completes one locked reboot/unlock on the
+older generation to retire the first-boot Authentik key, then snapshots
+persistent state and switches once to the reviewed lock.
+The upgrade must activate a distinct system generation and change at least one
+tested core OS executable (systemd, Bash, coreutils, OpenSSH, Nix). It verifies
+SSH, storage health, the desired services document, KeePassXC database,
+first-run plan, administrator configuration, and boot/data persistence
+sentinels after the switch and after rebooting and unlocking the upgraded
+generation. The V2/OCI lifecycle, repeated installation, candidate rollback,
+and full browser/security suites belong to the fresh-install and integration
+legs; they are not repeated on the package-upgrade leg.
 Use `NAS_QEMU_PACKAGE_UPGRADE=1 ./scripts/qemu-test.sh installer` for this path.
+
+CI can set `NAS_QEMU_HOST_CACHE=1` after importing the verified system
+handoff. The disposable QEMU runner exports the already-realized current
+system closure as a run-local signed binary cache. The package-upgrade leg
+instead realizes the older and reviewed `nas-qemu-package-upgrade` closures
+on its host runner and exports both with the same signature. The official ISO and
+installed guest mount it read-only over 9p and add the public key and
+substituter only for installation/rebuild commands. Missing paths use
+ordinary Nix substitutes/builds. No host daemon, store or private signing
+key is shared. Local cold runs default to the original uncached path.
 
 Run it with:
 
@@ -144,6 +160,8 @@ nix develop .#qemu-test -c ./scripts/qemu-test.sh all
 
 The full-stack paths share `tests/vm/guest-test.sh`. The native matrix also
 runs `tests/vm/encrypted-guest-test.sh`. Together they validate:
+
+The encrypted integration uses the same phase manifest with a separate workload budget. Each CLI/API guest includes first setup, the six bootstrap fault cases, recovery-key export, contention and two secret reactivations. The phase readiness allowance is shared across each phase, rather than summing every possible nested polling deadline. The driver allows both sequential guests, boot/shutdown and TERM grace; individual command timeouts remain unchanged. The phase budgets are watchdog accounting, not runtime targets.
 
 The guest watchdog is derived from [`tests/vm/timeout-budget.json`](../../tests/vm/timeout-budget.json),
 which is consumed by the native NixOS test, the installed-QEMU wrapper, and the

@@ -33,6 +33,7 @@ class CiWorkflowGraphTests(unittest.TestCase):
         "integration",
         "installer",
         "source-fuzz",
+        "scanner-controls",
         "installed-security",
         "summary",
         "maintenance",
@@ -75,7 +76,10 @@ class CiWorkflowGraphTests(unittest.TestCase):
     def test_workflow_has_expected_staged_job_set_and_triggers(self) -> None:
         self.assertEqual(set(self.jobs), self.JOBS)
         triggers = self.workflow["on"]
-        self.assertIn("pull_request", triggers)
+        self.assertEqual(
+            set(triggers["pull_request"]["types"]),
+            {"opened", "synchronize", "reopened", "ready_for_review", "converted_to_draft"},
+        )
         self.assertIn("workflow_dispatch", triggers)
         self.assertIn("schedule", triggers)
         self.assertEqual(triggers["push"]["branches"], ["main"])
@@ -111,12 +115,35 @@ class CiWorkflowGraphTests(unittest.TestCase):
     def test_shared_prerequisites_run_before_parallel_fanout(self) -> None:
         prerequisites = self.jobs["prerequisites"]
         text = self.serialized(prerequisites)
-        self.assertIn("./.github/actions/setup-nix-ci", text)
-        self.assertIn("nix develop .#test -c true", text)
+        self.assertNotIn("./.github/actions/setup-nix-ci", text)
+        self.assertNotIn("nix develop", text)
         self.assertIn("scripts/ci-qualification.sh shared", text)
         self.assertIn("qualification-shared-logs", text)
         for name in self.PARALLEL:
             self.assertEqual(self.needs(self.jobs[name]), {"prerequisites"})
+
+    def test_source_prerequisites_do_not_repeat_successful_preflight_checks(self) -> None:
+        shared = self.qualification_script.split("  shared)", 1)[1].split("  static-code)", 1)[0]
+        self.assertNotIn("nix develop", shared)
+        self.assertIn("./scripts/preflight.sh || {", shared)
+        recovery, independent = shared.split("    ci_run shared ci-shell-syntax", 1)
+        self.assertIn("./scripts/validate-python-syntax.py", recovery)
+        self.assertIn("./scripts/validate-test-inventory.py", recovery)
+        self.assertIn("bash -n .github/ci-checks.sh", independent)
+
+    def test_go_checks_are_owned_by_required_qualification_branches(self) -> None:
+        static_code = self.qualification_script.split("  static-code)", 1)[1].split("  static-shell)", 1)[0]
+        unit = self.qualification_script.split("  unit)", 1)[1].split("  security)", 1)[0]
+        security = self.qualification_script.split("  security)", 1)[1].split("  nonroot)", 1)[0]
+        self.assertIn("./scripts/go-check.sh --static-only", static_code)
+        self.assertIn("nix develop .#test -c python3 scripts/go-coverage.py", unit)
+        self.assertIn("./scripts/run-security-tests.py --go-covered-by-qualification", security)
+        self.assertTrue({"static-code", "unit", "security"} <= self.needs(self.jobs["qualification"]))
+        go_checks = (ROOT / "scripts/go-check.sh").read_text(encoding="utf-8")
+        self.assertIn("if ! $static_only; then", go_checks)
+        self.assertIn("go test -count=1 ./...", go_checks)
+        coverage = (ROOT / "scripts/go-coverage.py").read_text(encoding="utf-8")
+        self.assertIn('"test", "-count=1", "-cover", "-coverpkg=./...", "./..."', coverage)
 
     def test_parallel_branches_have_no_cross_dependencies_and_honor_cancellation(
         self,
@@ -204,18 +231,24 @@ class CiWorkflowGraphTests(unittest.TestCase):
         self.assertNotIn("main-coverage-cache=", self.run_text(coverage))
 
     def test_coverage_baseline_cache_is_keyed_by_the_resolved_main_revision(self) -> None:
+        checkout = next(
+            step for step in self.jobs["coverage-diff"]["steps"] if step.get("with", {}).get("path") == "main"
+        )
+        self.assertEqual(
+            checkout["with"]["ref"],
+            "${{ github.base_ref == 'main' && github.event.pull_request.base.sha || 'main' }}",
+        )
         step = next(step for step in self.jobs["coverage-diff"]["steps"] if step.get("id") == "main-coverage")
         key = step["with"]["key"]
-        restore = step["with"]["restore-keys"]
         # One baseline per main revision: PRs sharing a base commit reuse it, a
         # new main commit cannot inherit an older measurement.
         self.assertTrue(key.endswith("-${{ steps.main-baseline.outputs.sha }}"), key)
         self.assertIn("${{ env.CI_CACHE_SCHEMA }}-coverage-main-", key)
-        self.assertNotIn("steps.main-baseline.outputs.sha", restore)
-        self.assertIn("${{ env.CI_CACHE_SCHEMA }}-coverage-main-", restore)
+        self.assertNotIn("restore-keys", step["with"])
         self.assertIn("main-coverage-revision.txt", step["with"]["path"])
         drift = next(step for step in self.jobs["coverage-diff"]["steps"] if step.get("id") == "drift")
         self.assertIn("main-coverage-revision.txt", str(drift))
+        self.assertIn("steps.main-baseline.outputs.sha", str(drift))
 
     def test_coverage_baseline_uses_the_same_test_population_as_current(self) -> None:
         unit_script = self.qualification_script.split("  unit)\n", 1)[1].split("    # Invoked indirectly", 1)[0]
@@ -239,7 +272,31 @@ class CiWorkflowGraphTests(unittest.TestCase):
             if step.get("id") == "main-coverage":
                 key = step["with"]["key"]
                 self.assertIn("scripts/ci-qualification.sh", key)
-                self.assertIn(".github/workflows/ci.yml", key)
+                self.assertIn("scripts/run-unit-tests.py", key)
+                self.assertNotIn(".github/workflows/ci.yml", key)
+        self.assertEqual(baseline["env"]["NAS_REQUIRE_GO_BINARIES"], "1")
+
+    def test_successful_main_unit_run_publishes_the_exact_reusable_coverage_key(self) -> None:
+        steps = self.jobs["unit"]["steps"]
+        candidate = next(step for step in steps if step.get("id") == "main-coverage-candidate")
+        producer = next(step for step in steps if step.get("name") == "Save successful main coverage baseline")
+        consumer = next(step for step in self.jobs["coverage-diff"]["steps"] if step.get("id") == "main-coverage")
+        self.assertEqual(
+            candidate["if"],
+            "github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.checks.outcome == 'success'",
+        )
+        self.assertEqual(producer["if"], "steps.main-coverage-candidate.outcome == 'success'")
+        self.assertLess(steps.index(candidate), steps.index(producer))
+        self.assertEqual(producer["with"]["path"], consumer["with"]["path"])
+        self.assertEqual(
+            producer["with"]["key"].replace("${{ github.sha }}", "${{ steps.main-baseline.outputs.sha }}"),
+            consumer["with"]["key"],
+        )
+        self.assertIn("prepare-coverage-baseline.py . --check", candidate["run"])
+        self.assertIn('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"', candidate["run"])
+        self.assertIn("cp coverage.json main-coverage.json", candidate["run"])
+        self.assertIn("printf '%s\\n' \"$GITHUB_SHA\" > main-coverage-revision.txt", candidate["run"])
+        self.assertEqual(producer["continue-on-error"], "true")
 
     def test_qualification_gate_joins_all_parallel_checks_once(self) -> None:
         gate = self.jobs["qualification"]
@@ -283,8 +340,16 @@ class CiWorkflowGraphTests(unittest.TestCase):
         self.assertEqual(self.nix_setup["runs"]["using"], "composite")
         text = self.serialized(self.nix_setup)
         self.assertIn("cachix/install-nix-action@", text)
-        self.assertIn("DeterminateSystems/magic-nix-cache-action@", text)
+        self.assertNotIn("magic-nix-cache-action", text)
         self.assertIn("enable-kvm", text)
+
+    def test_nix_package_substitution_does_not_use_per_path_github_caches(self) -> None:
+        self.assertNotIn("incremental-cache", self.nix_setup["inputs"])
+        release = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        self.assertIn("cachix/install-nix-action@", release)
+        for text in (self.serialized(self.nix_setup), self.serialized(self.jobs), release):
+            self.assertNotIn("magic-nix-cache-action", text)
+            self.assertNotIn("incremental-cache", text)
 
     def test_handoff_action_keeps_granular_caches_and_exports_exact_system_closures(
         self,
@@ -300,6 +365,7 @@ class CiWorkflowGraphTests(unittest.TestCase):
         self.assertIn("verify-handoff", text)
         self.assertIn("vm-bundle-handoff", text)
         self.assertIn("retention-days': '14", text)
+        self.assertIn("compression-level': '0", text)
         self.assertIn("scripts/system-handoff.sh save", text)
         self.assertIn("scripts/system-handoff.sh verify", text)
         self.assertIn("nixosConfigurations.nas-ci-ready", self.system_handoff)
@@ -394,14 +460,14 @@ class CiWorkflowGraphTests(unittest.TestCase):
                 artifact = next(
                     step
                     for step in job["steps"]
-                    if step.get("with", {}).get("name") in ("final-vm-browser-evidence", "installed-security-evidence")
+                    if step.get("with", {}).get("name") in ("${{ matrix.artifact }}", "installed-security-evidence")
                 )
                 self.assertEqual(artifact["if"], "always()")
                 paths = artifact["with"]["path"].splitlines()
                 if name == "installer":
                     self.assertTrue(all("runner.temp" in path for path in paths))
                 workloads = [step for step in job["steps"] if "qemu-final-browser.sh" in step.get("run", "")]
-                self.assertEqual(len(workloads), 2)
+                self.assertEqual(len(workloads), 1 if name == "installer" else 2)
                 roots = [step.get("env", {}).get("NAS_FINAL_VM_EVIDENCE_DIR", "") for step in workloads]
                 self.assertEqual(len(set(roots)), len(roots))
                 for root in roots:
@@ -420,46 +486,160 @@ class CiWorkflowGraphTests(unittest.TestCase):
         self.assertEqual(self.needs(integration), {"prepare"})
         self.assertIn("!cancelled()", str(integration.get("if", "")))
 
-    def test_installer_rehearses_package_upgrade_after_fresh_browser_failure(self) -> None:
-        steps = self.jobs["installer"]["steps"]
-        install = next(step for step in steps if step.get("id") == "fresh-install")
-        upgrade = next(step for step in steps if step.get("id") == "package-upgrade")
-        browser = next(
-            step for step in steps if step.get("name") == "Check the upgraded VM browser and security surfaces"
+    def test_installer_qualifies_fresh_and_upgrade_lifecycles_independently(self) -> None:
+        installer = self.jobs["installer"]
+        strategy = installer["strategy"]
+        self.assertEqual(strategy["fail-fast"], "false")
+        self.assertEqual(strategy["max-parallel"], "2")
+        legs = strategy["matrix"]["include"]
+        self.assertEqual(
+            {leg["mode"]: leg["package_upgrade"] for leg in legs},
+            {"initial-install": "0", "package-upgrade": "1"},
         )
-        self.assertLess(steps.index(install), steps.index(upgrade))
-        self.assertLess(steps.index(upgrade), steps.index(browser))
-        self.assertNotIn("continue-on-error", upgrade)
+        self.assertEqual(len(legs), 2)
+        self.assertEqual(len({leg["artifact"] for leg in legs}), 2)
+        self.assertEqual(len({leg["name"] for leg in legs}), 2)
+        steps = installer["steps"]
+        install = next(step for step in steps if step.get("id") == "lifecycle")
+        browser = next(step for step in steps if "qemu-final-browser.sh" in step.get("run", ""))
+        self.assertLess(steps.index(install), steps.index(browser))
+        self.assertNotIn("continue-on-error", install)
         self.assertNotIn("continue-on-error", browser)
-        self.assertEqual(upgrade["env"]["NAS_QEMU_PACKAGE_UPGRADE"], "1")
-        self.assertEqual(upgrade["if"], "${{ !cancelled() && steps.fresh-install.outcome == 'success' }}")
-        self.assertEqual(browser["if"], "${{ !cancelled() && steps.package-upgrade.outcome == 'success' }}")
+        self.assertEqual(install["env"]["NAS_QEMU_PACKAGE_UPGRADE"], "${{ matrix.package_upgrade }}")
+        self.assertIn("./scripts/qemu-test.sh installer", install["run"])
+        self.assertEqual(
+            browser["if"],
+            "${{ !cancelled() && matrix.package_upgrade == '0' && steps.lifecycle.outcome == 'success' }}",
+        )
+        for step in steps:
+            if step.get("name") in {
+                "Install exact final-browser dependencies",
+                "Restore final-VM Playwright engines",
+                "Install final-VM Playwright system dependencies",
+            }:
+                self.assertEqual(step["if"], "matrix.package_upgrade == '0'")
+        engine_install = next(
+            step for step in steps if step.get("name") == "Install final-VM Playwright engines on cache miss"
+        )
+        self.assertEqual(
+            engine_install["if"],
+            "matrix.package_upgrade == '0' && steps.installer-playwright.outputs.cache-hit != 'true'",
+        )
+        self.assertIn("matrix.mode", browser["env"]["NAS_FINAL_VM_EVIDENCE_DIR"])
 
-    def test_full_stack_and_installer_qualify_every_commit(self) -> None:
-        integration_if = str(self.jobs["integration"].get("if", ""))
-        installer_if = str(self.jobs["installer"].get("if", ""))
-        self.assertIn("github.event_name == 'pull_request'", integration_if)
-        self.assertIn("github.event_name != 'workflow_dispatch'", installer_if)
-        prepare = self.serialized(self.jobs["prepare"])
-        self.assertIn("github.event_name == 'pull_request'", prepare)
+    def test_installer_media_is_resolved_once_and_cached_by_content(self) -> None:
+        prepare = self.jobs["prepare"]
+        resolver = next(step for step in prepare["steps"] if step.get("id") == "installer-media")
+        self.assertNotIn("if", resolver)
+        self.assertIn("latest-nixos-minimal-x86_64-linux.iso.sha256", resolver["run"])
+        self.assertEqual(prepare["outputs"]["installer-iso-url"], "${{ steps.installer-media.outputs.url }}")
+        self.assertEqual(prepare["outputs"]["installer-iso-sha256"], "${{ steps.installer-media.outputs.sha256 }}")
+        for name in ("installer", "installed-security"):
+            job = self.jobs[name]
+            self.assertEqual(job["env"]["NAS_NIXOS_ISO_URL"], "${{ needs.prepare.outputs.installer-iso-url }}")
+            self.assertEqual(job["env"]["NAS_NIXOS_ISO_SHA256"], "${{ needs.prepare.outputs.installer-iso-sha256 }}")
+            cache = next(step for step in job["steps"] if step.get("name") == "Restore immutable installer media")
+            self.assertEqual(cache["with"]["path"], "~/.cache/nixos-nas-qemu/*.iso")
+            self.assertTrue(cache["with"]["key"].endswith("-${{ needs.prepare.outputs.installer-iso-sha256 }}"))
+            self.assertNotIn("restore-keys", cache["with"])
+
+    def test_installer_media_resolution_rejects_invalid_or_moving_metadata(self) -> None:
+        resolver = next(step for step in self.jobs["prepare"]["steps"] if step.get("id") == "installer-media")
+        digest = "A" * 64
+        release = "https://releases.nixos.org/nixos/26.05/revision/minimal.iso"
+        cases = (
+            (digest, release + ".sha256", 0),
+            ("invalid", release + ".sha256", 1),
+            (digest, "https://channels.nixos.org/latest.iso.sha256", 1),
+        )
+        for checksum, url, expected_status in cases:
+            with self.subTest(checksum=checksum, url=url), tempfile.TemporaryDirectory() as raw:
+                root = pathlib.Path(raw)
+                curl = root / "curl"
+                curl.write_text(
+                    "#!/usr/bin/env bash\nset -eu\n"
+                    'while (($#)); do if [[ "$1" == --output ]]; then '
+                    'printf "%s  minimal.iso\\n" "$FAKE_CHECKSUM" > "$2"; shift; fi; shift; done\n'
+                    'printf "%s" "$FAKE_URL"\n',
+                    encoding="utf-8",
+                )
+                curl.chmod(0o700)
+                output = root / "output"
+                output.touch()
+                result = subprocess.run(
+                    ["bash", "-c", resolver["run"]],
+                    env={
+                        **os.environ,
+                        "PATH": str(root) + os.pathsep + os.environ["PATH"],
+                        "FAKE_CHECKSUM": checksum,
+                        "FAKE_URL": url,
+                        "GITHUB_OUTPUT": str(output),
+                    },
+                    text=True,
+                    capture_output=True,
+                    timeout=10,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, expected_status, result.stderr)
+                expected = f"url={release}\nsha256={digest.lower()}\n" if expected_status == 0 else ""
+                self.assertEqual(output.read_text(encoding="utf-8"), expected)
+
+    def test_vm_tier_is_selected_once_before_preparation(self) -> None:
+        prepare = self.jobs["prepare"]
+        condition = prepare["if"]
+        self.assertEqual(
+            " ".join(condition.split()),
+            "!cancelled() && needs.qualification.result == 'success' && "
+            "((github.event_name == 'pull_request' && github.event.pull_request.draft == false) || "
+            "github.event_name == 'schedule' || github.event_name == 'push' || "
+            "(github.event_name == 'workflow_dispatch' && "
+            "(github.event.inputs.test-tier == 'installer' || github.event.inputs.test-tier == 'full')))",
+        )
+        self.assertEqual(
+            " ".join(self.jobs["summary"]["name"].split()),
+            "${{ ((github.event_name == 'pull_request' && github.event.pull_request.draft) || "
+            "(github.event_name == 'workflow_dispatch' && github.event.inputs.test-tier == 'fast')) && "
+            "'Basic pipeline summary' || (github.event_name == 'workflow_dispatch' && 'Dispatch pipeline summary') || "
+            "'Pipeline summary' }}",
+        )
+        for name in ("integration", "installer"):
+            self.assertEqual(self.jobs[name]["if"], "${{ !cancelled() && needs.prepare.result == 'success' }}")
+        for step in prepare["steps"]:
+            self.assertNotIn("github.event_name", step.get("if", ""))
+        summary = next(step for step in self.jobs["summary"]["steps"] if "ci-summary.py" in step.get("run", ""))
+        self.assertEqual(summary["env"]["PR_DRAFT"], "${{ github.event.pull_request.draft }}")
 
     def test_installed_zap_has_an_immutable_default_without_repository_variables(self) -> None:
         image = self.jobs["installed-security"]["env"]["NAS_ZAP_IMAGE"]
         self.assertRegex(image, r"vars\.NAS_ZAP_IMAGE\s*\|\|\s*'ghcr\.io/zaproxy/zaproxy@sha256:[a-f0-9]{64}'")
 
-    def test_native_scanner_controls_are_fatal_and_retain_their_evidence(self) -> None:
-        job = self.jobs["installed-security"]
+    def test_native_scanner_controls_are_independent_fatal_and_retain_evidence(self) -> None:
+        job = self.jobs["scanner-controls"]
+        installed = self.jobs["installed-security"]
+        self.assertEqual(self.needs(job), {"qualification"})
         controls = next((step for step in job["steps"] if step.get("id") == "zap-controls"), None)
         self.assertIsNotNone(controls, "source-built scanners lack native hardened and vulnerable CI controls")
         assert controls is not None
         self.assertEqual(controls["env"]["NAS_ZAP_NATIVE_TEST"], "1")
         self.assertIn("tests.slow_zap_native", controls["run"])
-        self.assertIn("NAS_ZAP_IMAGE", job["env"])
-        report = next(step for step in job["steps"] if step.get("name") == "Report all installed-security failures")
-        self.assertIn("zap-controls=${{ steps.zap-controls.outcome }}", report["run"])
-        artifact = next(step for step in job["steps"] if step.get("name") == "Retain installed security evidence")
+        self.assertNotIn("continue-on-error", controls)
+        self.assertEqual(job["env"]["NAS_ZAP_IMAGE"], installed["env"]["NAS_ZAP_IMAGE"])
+        event_condition = (
+            "(github.event_name == 'schedule' || "
+            "(github.event_name == 'workflow_dispatch' && github.event.inputs.test-tier == 'full') || "
+            "(github.event_name == 'push' && github.ref == 'refs/heads/main'))"
+        )
+        for candidate, prerequisite in ((job, "qualification"), (installed, "prepare")):
+            self.assertEqual(
+                " ".join(candidate["if"].split()),
+                f"!cancelled() && needs.{prerequisite}.result == 'success' && {event_condition}",
+            )
+        self.assertNotIn("vm-bundle-handoff", self.serialized(job))
+        self.assertNotIn("tests.slow_zap_native", self.serialized(installed))
+        artifact = next(step for step in job["steps"] if step.get("name") == "Retain native scanner evidence")
         self.assertEqual(artifact["if"], "always()")
         self.assertIn("zap-native-controls", artifact["with"]["path"])
+        self.assertIn("scanner-controls", self.needs(self.jobs["summary"]))
 
     def test_long_fuzz_searches_run_only_when_manually_triggered(self) -> None:
         fuzz = self.jobs["source-fuzz"]
@@ -507,19 +687,24 @@ class CiWorkflowGraphTests(unittest.TestCase):
         self.assertIn('[[ "$key" == ci-* ]]', text)
         self.assertIn("$CI_CACHE_SCHEMA", text)
         self.assertIn("-forced-", text)
-        self.assertIn("-source-archive-", text)
+        self.assertIn("-source-archive-*) cutoff=", text)
+        self.assertNotIn('|| "$key" == "$CI_CACHE_SCHEMA"-source-archive-', text)
         self.assertIn("CURRENT_RUN_ID", text)
         self.assertIn("active-workflows", text)
         self.assertIn("deleted_runs < 200", text)
         self.assertIn("deleted_caches < 200", text)
 
-    def test_downstream_dependencies_preserve_stage_order(self) -> None:
+    def test_downstream_dependencies_follow_artifacts_and_qualification_policy(self) -> None:
         self.assertEqual(self.needs(self.jobs["prepare"]), {"qualification"})
-        self.assertEqual(self.needs(self.jobs["browser"]), {"prepare"})
+        self.assertEqual(self.needs(self.jobs["browser"]), {"prerequisites", "cockpit"})
+        browser_if = self.jobs["browser"]["if"]
+        self.assertIn("needs.prerequisites.result == 'success'", browser_if)
+        self.assertIn("needs.cockpit.result == 'success'", browser_if)
+        self.assertNotIn("needs.prepare", browser_if)
         self.assertEqual(self.needs(self.jobs["integration"]), {"prepare"})
         self.assertEqual(
             self.needs(self.jobs["installer"]),
-            {"prepare", "browser", "integration"},
+            {"prepare"},
         )
         self.assertEqual(
             self.needs(self.jobs["source-fuzz"]),
@@ -527,8 +712,14 @@ class CiWorkflowGraphTests(unittest.TestCase):
         )
         self.assertEqual(
             self.needs(self.jobs["installed-security"]),
-            {"installer", "prepare"},
+            {"prepare"},
         )
+        for name in ("installer", "installed-security"):
+            condition = self.jobs[name]["if"]
+            self.assertIn("needs.prepare.result == 'success'", condition)
+            self.assertNotIn("needs.installer", condition)
+            self.assertNotIn("needs.browser", condition)
+            self.assertNotIn("needs.integration", condition)
         self.assertEqual(self.needs(self.jobs["summary"]), self.JOBS - {"summary", "maintenance"})
         self.assertEqual(self.needs(self.jobs["maintenance"]), {"summary"})
 

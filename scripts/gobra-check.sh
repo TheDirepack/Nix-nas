@@ -29,7 +29,7 @@ if [[ "${1:-}" == "--check-negative" ]]; then
   fi
   negative_job="${1:-internal/v2request}"
   case "$negative_job" in
-    internal/v2request|internal/hardening|internal/lineio) ;;
+    internal/v2request|internal/hardening|internal/lineio|internal/syspath|internal/hostfs) ;;
     *) printf 'gobra-check: no negative controls for %s\n' "$negative_job" >&2; exit 2 ;;
   esac
   set -- "$negative_job"
@@ -79,6 +79,9 @@ if ((check_negative)); then
   if [[ "$negative_job" == internal/lineio ]]; then
     cp -R internal/{hardening,secret} "$source_root/internal/"
   fi
+  if [[ "$negative_job" == internal/hostfs ]]; then
+    cp -R internal/syspath "$source_root/internal/"
+  fi
 fi
 
 failed=0
@@ -124,6 +127,24 @@ if ((check_negative && !failed)); then
   if [[ "$negative_job" == internal/lineio ]]; then
     check_mutation lineio 's/return ErrExtraInput/return nil/' '(res == nil) == errors.Is(err, eof)'
     check_mutation lineio 's/len(out) == 0 ||/len(out) < 0 ||/' 'err == nil ==> 1 <= len(res) && len(res) <= 256'
+    exit "$failed"
+  fi
+
+  if [[ "$negative_job" == internal/syspath ]]; then
+    check_mutation syspath 's/if !strings\.HasPrefix(s, "\/")/if false/' 'res.IsRooted()'
+    check_mutation syspath 's/if part == "\.\."/if part == "..."/' 'strings.SplitSpec(s, "/")[j] != ".."' 'Loop invariant might not be preserved'
+    check_mutation syspath 's/s == "\.\."/s == "..."/' 'res.String() != ".."'
+    check_mutation syspath 's/ || strings\.HasPrefix(s, "-")//' '!strings.HasPrefix(s, "-")'
+    check_mutation syspath 's/ || !strings\.HasSuffix(s, "\.target")//' 'strings.HasSuffix(s, ".target")'
+    check_mutation syspath 's/strings\.HasPrefix(b\.p, a\.p+"\/")/false/' 'a.Overlaps(b) == b.Overlaps(a)'
+    exit "$failed"
+  fi
+
+  if [[ "$negative_job" == internal/hostfs ]]; then
+    check_mutation hostfs 's/child, err := unix\.Openat(fd, part, directoryFlags, 0)/child, err := unix.Openat(fd, part, unix.O_PATH, 0)/' 'unix.OpenFlags(fd) == directoryFlags' 'Loop invariant might not be preserved'
+    check_mutation hostfs '/^func openParent/,/^func / s/p\.IsZero() || p\.IsRoot()/p.IsZero()/' '!p.IsRoot()'
+    check_mutation hostfs 's/return move(src, dst, nil)/return nil/' 'unix.NonReplacing()'
+    check_mutation hostfs 's/if initial\.Mode&unix\.S_IFMT != unix\.S_IFREG/if false/' 'initial.Mode&unix.S_IFMT == unix.S_IFREG' 'Assert might fail'
     exit "$failed"
   fi
 
