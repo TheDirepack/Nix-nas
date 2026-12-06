@@ -111,6 +111,8 @@ class GoToolingTests(unittest.TestCase):
             self.assertTrue((go / include).is_dir(), include)
         jobs = [path.parent for path in go.rglob("gobra.json") if "verification" not in path.parts]
         self.assertIn(go / "internal/hardening", jobs)
+        self.assertIn(go / "internal/syspath", jobs)
+        self.assertIn(go / "internal/hostfs", jobs)
         for job in jobs:
             with self.subTest(package=job.relative_to(go).as_posix()):
                 self.assertTrue(any(job.glob("*.go")), "gobra.json must sit in a Go package directory")
