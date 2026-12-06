@@ -13,8 +13,8 @@ Nix OS NAS <display-version> source.zip
 For the current version:
 
 ```text
-VERSION:                         0.1.1
-source archive filename:        Nix OS NAS 0.1.1 source.zip
+VERSION:                         0.1.3
+source archive filename:        Nix OS NAS 0.1.3 source.zip
 ```
 
 For prereleases matching `MAJOR.MINOR.0-alpha.N`, the display version is `MAJOR.MINOR.N`. For stable SemVer versions, the display version equals `VERSION`.
@@ -22,7 +22,7 @@ For prereleases matching `MAJOR.MINOR.0-alpha.N`, the display version is `MAJOR.
 The ZIP keeps a canonical internal root directory containing the full repository version and qualification state, for example:
 
 ```text
-nixos-nas-0.1.1-source-only-unverified/
+nixos-nas-0.1.3-source-only-unverified/
 ```
 
 That internal name, `VERSION`, `README.md`, `CHANGELOG.md`, and the provenance JSON remain authoritative when exact release identity matters.

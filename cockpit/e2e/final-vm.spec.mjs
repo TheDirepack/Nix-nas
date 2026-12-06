@@ -350,16 +350,17 @@ for (const styleMode of ["native", "fallback"]) {
   test(`Authentik proxy CSP preserves login, private APIs and ${styleMode} styles`, async ({
     page,
   }) => {
+    const context = page.context();
     const violations = [];
     const errors = [];
     page.on("pageerror", (error) => errors.push(String(error)));
     if (styleMode === "fallback") {
-      await page.addInitScript(() => {
+      await context.addInitScript(() => {
         delete CSSStyleSheet.prototype.replace;
       });
     }
-    await page.exposeBinding("reportCspViolation", (_source, detail) => violations.push(detail));
-    await page.addInitScript(() => {
+    await context.exposeBinding("reportCspViolation", (_source, detail) => violations.push(detail));
+    await context.addInitScript(() => {
       document.addEventListener("securitypolicyviolation", (event) => {
         window.reportCspViolation({
           directive: event.effectiveDirective,
@@ -382,19 +383,23 @@ for (const styleMode of ["native", "fallback"]) {
       expect(headers["cross-origin-opener-policy"]).toBe("same-origin");
       expect(headers["cross-origin-resource-policy"]).toBe("same-origin");
     }
-    // Let Cockpit mount its shell before navigating away from the login destination.
+    // Keep the authenticated Cockpit tab alive while testing Authentik.
+    // Navigating it away can cancel lazy imports in Cockpit's sibling frames.
+    // Both tabs still report every page error and CSP violation.
     await openNasOverview(page);
-    const user = await page.request.get("/identity/api/v3/core/users/me/");
+    const identityPage = await context.newPage();
+    identityPage.on("pageerror", (error) => errors.push(String(error)));
+    const user = await identityPage.request.get("/identity/api/v3/core/users/me/");
     expect(user.status()).toBe(200);
     expect((await user.json()).user.username).toBe(username);
-    await page.goto("/identity/if/user/");
-    await expect(page.locator('[part="app-list"]').first()).toBeVisible();
-    const columns = await page
+    await identityPage.goto("/identity/if/user/");
+    await expect(identityPage.locator('[part="app-list"]').first()).toBeVisible();
+    const columns = await identityPage
       .locator('[part="app-list"]')
       .first()
       .evaluate((element) => element.style.getPropertyValue("--app-list-column-count"));
     expect(columns).toMatch(/^[1-3]$/);
-    const tooltipState = await page.evaluate(async () => {
+    const tooltipState = await identityPage.evaluate(async () => {
       await customElements.whenDefined("pf-tooltip");
       const tooltip = document.createElement("pf-tooltip");
       const trigger = document.createElement("button");
@@ -435,9 +440,9 @@ for (const styleMode of ["native", "fallback"]) {
       expect(state.display).toBe("contents");
       expect(state.open).toBe(true);
     }
-    await page.goto("/identity/if/admin/#/identity/users");
-    await expect(page.locator("ak-user-list")).toBeVisible();
-    const progressState = await page.evaluate(async () => {
+    await identityPage.goto("/identity/if/admin/#/identity/users");
+    await expect(identityPage.locator("ak-user-list")).toBeVisible();
+    const progressState = await identityPage.evaluate(async () => {
       const progress = document.createElement("ak-progress-bar");
       progress.style.width = "200px";
       progress.value = 25;

@@ -40,7 +40,22 @@ GO_QUALIFICATION_REPLACEMENT = """        static_code = self.qualification_scrip
 """
 
 
+# Match the current prerequisite ownership contract on older main revisions.
+# Only test assertions change; the measured workflow and services stay untouched.
+CI_PREREQUISITES_STALE = """        self.assertIn("Shared qualification prerequisites", workflow)
+        self.assertIn("Realize pinned test toolchain once", workflow)
+        self.assertIn("nix develop .#test -c true", workflow)
+"""
+CI_PREREQUISITES_REPLACEMENT = """        prerequisites = workflow.split("\\n  prerequisites:\\n", 1)[1].split("\\n  static-code:\\n", 1)[0]
+        self.assertIn("Shared qualification prerequisites", prerequisites)
+        self.assertIn("bash scripts/ci-qualification.sh shared", prerequisites)
+        self.assertNotIn("./.github/actions/setup-nix-ci", prerequisites)
+        self.assertNotIn("nix develop", prerequisites)
+"""
+
+
 FIXES: tuple[tuple[str, str, str], ...] = (
+    ("tests/test_alpha20_cockpit.py", CI_PREREQUISITES_STALE, CI_PREREQUISITES_REPLACEMENT),
     ("scripts/run-unit-tests.py", RUNNER_EXCLUSION_STALE, RUNNER_EXCLUSION_REPLACEMENT),
     ("tests/test_update_runtime.py", PROBE_DIAGNOSTIC_STALE, PROBE_DIAGNOSTIC_REPLACEMENT),
     ("tests/test_ci_workflow_graph.py", GO_QUALIFICATION_STALE, GO_QUALIFICATION_REPLACEMENT),
