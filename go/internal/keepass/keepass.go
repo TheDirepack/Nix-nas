@@ -9,10 +9,10 @@
 package keepass
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/cmdexec"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
@@ -177,10 +177,11 @@ func (d *Database) base(sub string, extra ...cmdexec.Arg) (res []cmdexec.Arg) {
 // Unlock verifies the password with db-info and returns a session that owns
 // the password until Close.
 //
-// @ requires ctx != nil && acc(d, _) && d.Runner != nil && acc(d.Runner.Mem(), 1/4) && (d.KeyFile != nil ==> acc(d.KeyFile, _))
+// @ requires ctx != nil && acc(d, _) && d.Runner != nil && acc(d.Runner.Mem(), _) && (d.KeyFile != nil ==> acc(d.KeyFile, _))
+// @ requires pw.Inner().Mem()
 // @ ensures acc(d, _)
 // @ ensures err == nil ==> out != nil && out.Mem() && out.DB() == d
-// @ ensures err != nil ==> acc(d.Runner.Mem(), 1/4)
+// @ ensures err != nil ==> pw.Inner().Mem()
 func (d *Database) Unlock(ctx context.Context, pw secret.KeePassPassword) (out *Session, err error) {
 	// @ openDupPkgInv
 	c := cmdexec.New(cmdexec.KeePassXC, d.base("db-info", d.Path)...).WithStdin(secret.Lines(pw))
@@ -204,7 +205,7 @@ type Session struct {
 }
 
 // @ pred (s *Session) Mem() {
-// @ 	acc(s) && s.db != nil && acc(s.db, _) && s.db.Runner != nil && acc(s.db.Runner.Mem(), 1/4) && (s.db.KeyFile != nil ==> acc(s.db.KeyFile, _))
+// @ 	acc(s) && s.db != nil && acc(s.db, _) && s.db.Runner != nil && acc(s.db.Runner.Mem(), _) && (s.db.KeyFile != nil ==> acc(s.db.KeyFile, _)) && s.pw.Inner().Mem()
 // @ }
 
 // @ ghost
@@ -263,8 +264,9 @@ func (s *Session) EnsureGroup(ctx context.Context) error {
 	mk := s.cli("mkdir", s.db.Path, s.db.Group).WithStdin(secret.Lines(s.pw))
 	res, err := s.db.Runner.Run(ctx, mk)
 	if err != nil || !res.OK() {
+		err = fmt.Errorf("Unable to ensure KeePassXC group: %s", s.db.Group.s)
 		// @ fold acc(s.Mem(), 1/4)
-		return fmt.Errorf("Unable to ensure KeePassXC group: %s", s.db.Group.s)
+		return err
 	}
 	// @ fold acc(s.Mem(), 1/4)
 	return nil
@@ -283,30 +285,29 @@ func (s *Session) Has(ctx context.Context, e Entry) (bool, error) {
 	// @ unfold acc(s.Mem(), 1/4)
 	c := s.cli("ls", cmdexec.Word("--flatten"), s.db.Path, s.db.Group).WithStdin(secret.Lines(s.pw)).Stdout(cmdexec.Capture)
 	res, err := s.db.Runner.Run(ctx, c)
+	// @ fold acc(s.Mem(), 1/4)
 	if err != nil || !res.OK() {
-		// @ fold acc(s.Mem(), 1/4)
 		return false, ErrListing
 	}
-	lines := bytes.Split(res.Stdout, []byte("\n"))
-	// @ invariant forall i int :: { &lines[i] } 0 <= i && i < len(lines) ==> acc(&lines[i])
-	// @ invariant forall i, j int :: { &lines[i][j] } 0 <= i && i < len(lines) && 0 <= j && j < len(lines[i]) ==> acc(&lines[i][j], _)
-	// @ invariant len(lines) > 0 ==> 0 <= li && li <= len(lines)
-	// @ invariant len(lines) > 0 ==> forall i int :: { lines[i] } 0 <= i && i < li ==> string(lines[i]) != e.KeySpec()
-	for _, line := range lines /*@ with li @*/ {
-		if string(line) == e.Key() {
-			// @ fold acc(s.Mem(), 1/4)
+	lines := strings.Split(string(res.Stdout), "\n")
+	// @ invariant acc(s.Mem(), 1/2)
+	// @ invariant forall i int :: { &lines[i] } 0 <= i && i < len(lines) ==> acc(&lines[i], 1/2)
+	// @ invariant 0 <= li && li <= len(lines)
+	// @ invariant forall i int :: { &lines[i] } 0 <= i && i < li ==> lines[i] != e.KeySpec()
+	// @ decreases len(lines) - li
+	for li := 0; li < len(lines); li++ {
+		if lines[li] == e.Key() {
 			return true, nil
 		}
 	}
-	// @ assert forall i int :: { lines[i] } 0 <= i && i < len(lines) ==> string(lines[i]) != e.KeySpec()
-	// @ fold acc(s.Mem(), 1/4)
+	// @ assert forall i int :: { &lines[i] } 0 <= i && i < len(lines) ==> lines[i] != e.KeySpec()
 	return false, nil
 }
 
 // Store adds or replaces the entry's password attribute.
 //
-// @ requires ctx != nil
-// @ preserves acc(s.Mem(), 1/2)
+// @ requires ctx != nil && value != nil
+// @ preserves acc(s.Mem(), 1/2) && acc(value.Inner().Mem(), 1/16)
 // @ requires e.Valid()
 func (s *Session) Store(ctx context.Context, e Entry, value secret.Holder) error {
 	// @ openDupPkgInv
@@ -324,6 +325,7 @@ func (s *Session) Store(ctx context.Context, e Entry, value secret.Holder) error
 	defer payload.Destroy()
 	c := s.cli(sub, cmdexec.Word("-p"), s.db.Path, s.path(e)).WithStdin(payload)
 	res, err := s.db.Runner.Run(ctx, c)
+	// @ unfold c.Inv()
 	if err != nil {
 		// @ fold acc(s.Mem(), 1/4)
 		return err
@@ -363,7 +365,8 @@ func (s *Session) Remove(ctx context.Context, e Entry) error {
 // @ requires ctx != nil
 // @ preserves acc(s.Mem(), 1/2)
 // @ requires e.Valid()
-func (s *Session) Get(ctx context.Context, e Entry) (secret.Secret, error) {
+// @ ensures resSecret.Mem()
+func (s *Session) Get(ctx context.Context, e Entry) (resSecret secret.Secret, err error) {
 	// @ openDupPkgInv
 	// @ unfold acc(s.Mem(), 1/4)
 	c := s.cli("show", cmdexec.Word("--show-protected"), cmdexec.Word("-a"), cmdexec.Word("Password"), s.db.Path, s.path(e)).
@@ -372,12 +375,12 @@ func (s *Session) Get(ctx context.Context, e Entry) (secret.Secret, error) {
 	if err != nil || !res.OK() {
 		value.Destroy()
 		// @ fold acc(s.Mem(), 1/4)
-		return secret.Secret{}, fmt.Errorf("Unable to retrieve KeePassXC entry: %s", s.path(e).ArgString())
+		return secret.Empty(), fmt.Errorf("Unable to retrieve KeePassXC entry: %s", s.path(e).ArgString())
 	}
 	value = secret.TrimTrailingNewlines(value)
 	if value.Empty() {
 		// @ fold acc(s.Mem(), 1/4)
-		return secret.Secret{}, fmt.Errorf("KeePassXC returned an empty password for: %s", s.path(e).ArgString())
+		return secret.Empty(), fmt.Errorf("KeePassXC returned an empty password for: %s", s.path(e).ArgString())
 	}
 	// @ fold acc(s.Mem(), 1/4)
 	return value, nil
@@ -388,10 +391,11 @@ func (s *Session) Get(ctx context.Context, e Entry) (secret.Secret, error) {
 // @ requires ctx != nil
 // @ preserves acc(s.Mem(), 1/2)
 // @ requires e.Valid()
-func (s *Session) GetOptional(ctx context.Context, e Entry) (secret.Secret, bool, error) {
+// @ ensures resSecret.Mem()
+func (s *Session) GetOptional(ctx context.Context, e Entry) (resSecret secret.Secret, ok bool, err error) {
 	present, err := s.Has(ctx, e)
 	if err != nil || !present {
-		return secret.Secret{}, false, err
+		return secret.Empty(), false, err
 	}
 	v, err := s.Get(ctx, e)
 	return v, err == nil, err

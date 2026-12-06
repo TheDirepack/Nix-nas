@@ -98,6 +98,7 @@ type Activator interface {
 	// @ pred Mem()
 
 	// @ requires acc(Mem(), _)
+	// @ preserves acc(pw.Inner().Mem(), 1/16)
 	// @ ensures Activated <= res.Outcome && res.Outcome <= TimedOut
 	Activate(ctx context.Context, pw secret.KeePassPassword) (res Result)
 }
@@ -144,6 +145,7 @@ func (h *Host) SetupComplete() bool {
 // Activate implements Activator. On timeout nas-secrets receives SIGTERM so
 // that it can roll back; it is killed only after TerminationGrace.
 // @ requires acc(h.Mem(), _)
+// @ preserves acc(pw.Inner().Mem(), 1/16)
 // @ ensures Activated <= res.Outcome && res.Outcome <= TimedOut
 func (h *Host) Activate(ctx context.Context, pw secret.KeePassPassword) (res Result) {
 	// @ unfold acc(h.Mem(), _)

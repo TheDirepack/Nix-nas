@@ -137,12 +137,20 @@ decreases
 pure func (v *activation) session() *keepass.Session { return unfolding acc(v.ro(), _) in v.sess }
 
 pred (v *activation) heldMem() {
-	acc(&v.held) && forall i int :: { &v.held[i] } 0 <= i && i < len(v.held) ==> acc(&v.held[i])
+	acc(&v.held) && (forall i int :: { &v.held[i] } 0 <= i && i < len(v.held) ==> acc(&v.held[i])) &&
+	(forall s secret.Secret :: { s elem secret.HolderSecrets(seq(v.held)) } s elem secret.HolderSecrets(seq(v.held)) ==> s.Mem())
+}
+
+ghost
+requires acc(v.heldMem(), _)
+decreases
+pure func (v *activation) heldSecrets() seq[secret.Secret] {
+	return unfolding acc(v.heldMem(), _) in secret.HolderSecrets(seq(v.held))
 }
 
 pred (v *activation) filesMem() {
 	acc(&v.files) && (forall i int :: { &v.files[i] } 0 <= i && i < len(v.files) ==> acc(&v.files[i])) &&
-	(forall i int :: { v.files[i] } 0 <= i && i < len(v.files) ==> inTable(v.files[i]))
+	(forall i int :: { &v.files[i] } 0 <= i && i < len(v.files) ==> inTable(v.files[i]))
 }
 
 pred (v *activation) postMem() {
@@ -161,11 +169,17 @@ decreases
 pure func (v *activation) modeOf() Mode { return unfolding acc(v.ro(), _) in v.mode }
 @*/
 
+// @ requires h != nil && h.Inner().Mem()
 // @ preserves v.heldMem()
+// @ ensures h.Inner() elem v.heldSecrets()
+// @ ensures forall s secret.Secret :: { s elem old(v.heldSecrets()) } s elem old(v.heldSecrets()) ==> s elem v.heldSecrets()
 // @ decreases
 func (v *activation) keep(h secret.Holder) {
 	// @ unfold v.heldMem()
+	// @ ghost prev := seq(v.held)
+	// @ secret.ExtendHolderSecrets(prev, h)
 	v.held = append( /*@ perm(1/2), @*/ v.held, h)
+	// @ assert seq(v.held) == prev ++ seq[secret.Holder]{ h }
 	// @ fold v.heldMem()
 }
 
@@ -173,10 +187,12 @@ func (v *activation) keep(h secret.Holder) {
 //
 // @ requires acc(v.ro(), _)
 // @ requires inTable(staged{dir: dir, name: name, owner: owner, group: group}) && validHolder(name, h)
-// @ preserves v.filesMem()
+// @ requires h != nil && acc(h.Inner().Mem(), 1/16)
+// @ preserves v.heldMem() && v.filesMem()
 func (v *activation) stage(dir, name string, h secret.Holder, owner, group syspath.Account) error {
 	// @ unfold acc(v.ro(), _)
-	if err := secret.WriteNewPrivateFile(v.local, dir+"/"+name, h); err != nil {
+	err := secret.WriteNewPrivateFile(v.local, dir+"/"+name, h)
+	if err != nil {
 		return fail(ExitFailure, "Unable to stage %s/%s: %v", dir, name, err)
 	}
 	// @ unfold v.filesMem()
@@ -185,9 +201,11 @@ func (v *activation) stage(dir, name string, h secret.Holder, owner, group syspa
 	return nil
 }
 
-// @ requires ctx != nil && acc(v.ro(), _) && e.Valid()
-// @ preserves v.heldMem() && acc(v.session().Mem(), 1/2)
-func (v *activation) fetch(ctx context.Context, e keepass.Entry) (secret.Secret, error) {
+// @ requires ctx != nil && e.Valid()
+// @ preserves acc(v.ro(), _) && v.heldMem() && acc(v.session().Mem(), 1/2)
+// @ ensures err == nil ==> res elem v.heldSecrets()
+// @ ensures forall x secret.Secret :: { x elem old(v.heldSecrets()) } x elem old(v.heldSecrets()) ==> x elem v.heldSecrets()
+func (v *activation) fetch(ctx context.Context, e keepass.Entry) (res secret.Secret, err error) {
 	// @ unfold acc(v.ro(), _)
 	s, err := v.sess.Get(ctx, e)
 	if err != nil {
@@ -197,9 +215,11 @@ func (v *activation) fetch(ctx context.Context, e keepass.Entry) (secret.Secret,
 	return s, nil
 }
 
-// @ requires ctx != nil && acc(v.ro(), _) && e.Valid()
-// @ preserves v.heldMem() && acc(v.session().Mem(), 1/2)
-func (v *activation) optional(ctx context.Context, e keepass.Entry) (secret.Secret, bool, error) {
+// @ requires ctx != nil && e.Valid()
+// @ preserves acc(v.ro(), _) && v.heldMem() && acc(v.session().Mem(), 1/2)
+// @ ensures err == nil ==> res elem v.heldSecrets()
+// @ ensures forall x secret.Secret :: { x elem old(v.heldSecrets()) } x elem old(v.heldSecrets()) ==> x elem v.heldSecrets()
+func (v *activation) optional(ctx context.Context, e keepass.Entry) (res secret.Secret, ok bool, err error) {
 	// @ unfold acc(v.ro(), _)
 	s, ok, err := v.sess.GetOptional(ctx, e)
 	if err != nil {
@@ -215,7 +235,8 @@ func formatFail(err error) (res error) { return fail(ExitFailure, "%s", err) }
 
 // Activate is command_activate. It returns the process exit status.
 //
-// @ requires ctx != nil && acc(a.Inv(), _) && validMode(mode)
+// @ requires ctx != nil && acc(a.Inv(), _) && validMode(mode) && (src == FromTerminal || src == FromStdin)
+// @ preserves a.StdinMem()
 func (a *App) Activate(ctx context.Context, mode Mode, src PasswordSource) txn.Exit {
 	return a.activate(ctx, mode, src)
 }
@@ -307,6 +328,8 @@ func (s *SignalExit) Duplicate() {
 // @ decreases
 func (s *SignalExit) Error() string { return "interrupted by signal" }
 
+// @ *SignalExit implements error
+
 // @ requires acc(a.Inv(), _)
 // @ ensures res == r.Status
 func (a *App) finish(r txn.RolledBack) (res txn.Exit) {
@@ -389,7 +412,8 @@ func (v *activation) destroyHeld() {
 	secret.DestroyAll(held...)
 }
 
-// @ requires ctx != nil && acc(a.Inv(), _) && validMode(mode)
+// @ requires ctx != nil && acc(a.Inv(), _) && validMode(mode) && (src == FromTerminal || src == FromStdin)
+// @ preserves a.StdinMem()
 func (a *App) activate(ctx context.Context, mode Mode, src PasswordSource) txn.Exit {
 	lock, err := a.lock()
 	if err != nil {
@@ -416,7 +440,12 @@ func (a *App) activate(ctx context.Context, mode Mode, src PasswordSource) txn.E
 	if err != nil {
 		return a.report(ctx, formatFail(err))
 	}
-	if st, err := os.Lstat(localDir); err != nil || st.Mode().Perm() != 0o700 {
+	st, err := os.Lstat(localDir)
+	dirModeOK := false
+	if err == nil {
+		dirModeOK = st.Mode().Perm() == 0o700
+	}
+	if !dirModeOK {
 		return a.report(ctx, fail(ExitRefused, "Refusing to stage secrets: temporary directory is not mode 0700."))
 	}
 	localRoot, err := os.OpenRoot(localDir)
@@ -491,12 +520,13 @@ func (a *App) activate(ctx context.Context, mode Mode, src PasswordSource) txn.E
 
 // prepare renders every runtime file into the private stage.
 //
-// @ requires ctx != nil && acc(v.ro(), _)
-// @ preserves v.heldMem() && v.filesMem() && v.postMem() && acc(v.session().Mem(), 1/2)
+// @ requires ctx != nil
+// @ preserves acc(v.ro(), _) && v.heldMem() && v.filesMem() && v.postMem() && acc(v.session().Mem(), 1/2)
 func (v *activation) prepare(ctx context.Context) error {
 	// @ unfold acc(v.ro(), _)
 	a := v.a
 	dirs := []string{"authentik", "vaultwarden", "zfs", "observability", "power", "state"}
+	// @ invariant acc(v.ro(), _) && v.heldMem() && v.filesMem() && v.postMem() && acc(v.session().Mem(), 1/2)
 	// @ invariant acc(&v.local, _) && v.local != nil
 	// @ invariant forall i int :: { &dirs[i] } 0 <= i && i < len(dirs) ==> acc(&dirs[i])
 	for _, d := range dirs {
@@ -538,17 +568,21 @@ func (v *activation) prepare(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// @ unfold acc(v.heldMem(), 1/8)
 	key, err := secret.NewHexKey(rawKey, 128, "Authentik secret key")
 	if err != nil {
+		// @ fold v.heldMem()
 		return formatFail(err)
 	}
 	api, err := secret.NewAtom(rawAPI, "Authentik API token", 20, 4096)
 	if err != nil {
+		// @ fold v.heldMem()
 		return formatFail(err)
 	}
 	var outpost secret.Atom
 	if hasOutpost {
 		if outpost, err = secret.NewAtom(rawOutpost, "Authentik outpost token", 20, 4096); err != nil {
+			// @ fold v.heldMem()
 			return formatFail(err)
 		}
 	}
@@ -556,9 +590,11 @@ func (v *activation) prepare(ctx context.Context) error {
 	var bootPassword secret.Atom
 	if hasBootToken || hasBootPassword {
 		if bootToken, err = secret.NewHexKey(rawBootToken, 64, "Authentik bootstrap token"); err != nil {
+			// @ fold v.heldMem()
 			return formatFail(err)
 		}
 		if bootPassword, err = secret.NewAtom(rawBootPassword, "Authentik bootstrap password", 20, 4096); err != nil {
+			// @ fold v.heldMem()
 			return formatFail(err)
 		}
 	}
@@ -569,7 +605,10 @@ func (v *activation) prepare(ctx context.Context) error {
 			secret.Lit("AUTHENTIK_BOOTSTRAP_PASSWORD="), bootPassword, secret.Lit("\n"),
 			secret.Lit("AUTHENTIK_BOOTSTRAP_EMAIL='"+a.S.BootstrapEmail.String()+"'\n"))
 	}
+	// @ assert forall i int :: { &env[i] } 0 <= i && i < len(env) ==> acc(&env[i], 1/2) && (env[i] != nil && !env[i].IsLit() ==> env[i].Inner() elem secret.HolderSecrets(seq(v.held)))
+	// @ secret.PartSecretsSubset(seq(env), secret.HolderSecrets(seq(v.held)))
 	envFile := secret.Join(env...)
+	// @ fold v.heldMem()
 	v.keep(envFile)
 	if hasOutpost {
 		// @ unfold v.postMem()
@@ -596,14 +635,22 @@ func (v *activation) prepare(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// @ unfold acc(v.heldMem(), 1/8)
 	stateKey, err := secret.NewHexKey(rawState, 64, "State bundle signing key")
+	// @ fold v.heldMem()
 	if err != nil {
 		return formatFail(err)
 	}
 	if err := v.stage("state", "bundle-signing-key", stateKey, accRoot, accRoot); err != nil {
 		return err
 	}
-	if hasBootToken && api.Secret().Equal(bootToken.Secret()) {
+	sameToken := false
+	if hasBootToken {
+		// @ unfold acc(v.heldMem(), 1/8)
+		sameToken = api.Secret().Equal(bootToken.Secret())
+		// @ fold v.heldMem()
+	}
+	if sameToken {
 		warning := secret.Join(secret.Lit("The Authentik runtime API token is still the bootstrap token. Create a scoped service-account token, store it with `nas-secrets set-authentik-token`, and activate secrets again.\n"))
 		if err := secret.WriteNewPrivateFile(v.local, "authentik-token-warning", warning); err != nil {
 			return fail(ExitFailure, "Unable to stage the token warning: %v", err)
@@ -616,8 +663,8 @@ func (v *activation) prepare(ctx context.Context) error {
 	return v.prepareOptional(ctx)
 }
 
-// @ requires ctx != nil && acc(v.ro(), _)
-// @ preserves v.heldMem() && v.filesMem() && acc(v.session().Mem(), 1/2)
+// @ requires ctx != nil
+// @ preserves acc(v.ro(), _) && v.heldMem() && v.filesMem() && acc(v.session().Mem(), 1/2)
 func (v *activation) prepareOptional(ctx context.Context) error {
 	// @ unfold acc(v.ro(), _)
 	// @ unfold acc(v.a.Inv(), _)
@@ -627,7 +674,9 @@ func (v *activation) prepareOptional(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		// @ unfold acc(v.heldMem(), 1/8)
 		key, err := secret.NewAtom(raw, "Grafana secret key", 20, 4096)
+		// @ fold v.heldMem()
 		if err != nil {
 			return formatFail(err)
 		}
@@ -644,20 +693,26 @@ func (v *activation) prepareOptional(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		// @ unfold acc(v.heldMem(), 1/8)
 		pw, err := secret.NewAtom(rawPw, "ntfy administrator password", 20, 4096)
 		if err != nil {
+			// @ fold v.heldMem()
 			return formatFail(err)
 		}
 		topic, err := secret.NewNtfyTopic(rawTopic)
 		if err != nil {
+			// @ fold v.heldMem()
 			return formatFail(err)
 		}
 		hash, err := secret.Bcrypt(pw)
+		// @ fold v.heldMem()
 		if err != nil {
 			return formatFail(err)
 		}
 		v.keep(hash)
+		// @ unfold acc(v.heldMem(), 1/8)
 		env := secret.Join(secret.Lit("NTFY_AUTH_USERS=admin:"), hash, secret.Lit(":admin\nNTFY_AUTH_DEFAULT_ACCESS=deny-all\nNTFY_ENABLE_LOGIN=true\n"))
+		// @ fold v.heldMem()
 		v.keep(env)
 		if err := v.stage("observability", "ntfy-environment", env, accRoot, accRoot); err != nil {
 			return err
@@ -674,7 +729,9 @@ func (v *activation) prepareOptional(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		// @ unfold acc(v.heldMem(), 1/8)
 		key, err := secret.NewOpaque(raw, "NUT Web GUI server key")
+		// @ fold v.heldMem()
 		if err != nil {
 			return formatFail(err)
 		}
@@ -687,7 +744,9 @@ func (v *activation) prepareOptional(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		// @ unfold acc(v.heldMem(), 1/8)
 		key, err := secret.NewOpaque(raw, "ZFS dataset key")
+		// @ fold v.heldMem()
 		if err != nil {
 			return formatFail(err)
 		}
@@ -704,20 +763,26 @@ func (v *activation) prepareOptional(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		// @ unfold acc(v.heldMem(), 1/8)
 		client, err := secret.NewAtom(rawClient, "Vaultwarden OIDC client secret", 8, 4096)
 		if err != nil {
+			// @ fold v.heldMem()
 			return formatFail(err)
 		}
 		admin, err := secret.NewAtom(rawAdmin, "Vaultwarden administrator token", 8, 4096)
 		if err != nil {
+			// @ fold v.heldMem()
 			return formatFail(err)
 		}
 		hash, err := secret.Argon2idPHC(admin)
+		// @ fold v.heldMem()
 		if err != nil {
 			return formatFail(err)
 		}
 		v.keep(hash)
+		// @ unfold acc(v.heldMem(), 1/8)
 		env := secret.Join(secret.Lit("ADMIN_TOKEN='"), hash, secret.Lit("'\nSSO_CLIENT_SECRET='"), client, secret.Lit("'\n"))
+		// @ fold v.heldMem()
 		v.keep(env)
 		if err := v.stage("vaultwarden", "environment", env, accRoot, accRoot); err != nil {
 			return err
@@ -730,8 +795,8 @@ func (v *activation) prepareOptional(ctx context.Context) error {
 // plaintext first-boot file, before that file is retired. A symlinked
 // runtime environment means this boot still uses the file.
 //
-// @ requires ctx != nil && acc(v.ro(), _)
-// @ preserves v.heldMem() && v.postMem() && acc(v.session().Mem(), 1/2)
+// @ requires ctx != nil
+// @ preserves acc(v.ro(), _) && v.heldMem() && v.postMem() && acc(v.session().Mem(), 1/2)
 // @ requires unfolding v.postMem() in v.post == post && post != nil
 // @ ensures unfolding v.postMem() in v.post == post
 func (v *activation) rotateBootKey(ctx context.Context, post *postSetup) error {
@@ -756,8 +821,11 @@ func (v *activation) rotateBootKey(ctx context.Context, post *postSetup) error {
 		return formatFail(err)
 	}
 	v.keep(key)
-	if err := v.sess.Store(ctx, keepass.AuthentikSecretKey, key); err != nil {
-		return formatFail(err)
+	// @ unfold acc(v.heldMem(), 1/8)
+	storeErr := v.sess.Store(ctx, keepass.AuthentikSecretKey, key)
+	// @ fold v.heldMem()
+	if storeErr != nil {
+		return formatFail(storeErr)
 	}
 	// KeePassXC saves by replacing the file; a root activation must not take
 	// the database away from its administrator owner.
@@ -799,11 +867,8 @@ func (a *App) mkdirStage(ctx context.Context, rootStage syspath.Abs, name string
 		cmdexec.Word("-o"), accRoot, cmdexec.Word("-g"), group, target))
 }
 
-// @ requires ctx != nil && acc(v.ro(), _) && !rootStage.IsZero()
-// @ preserves acc(v.filesMem(), 1/2)
-func (v *activation) install(ctx context.Context, rootStage syspath.Abs) error {
-	// @ unfold acc(v.ro(), _)
-	a := v.a
+// @ requires ctx != nil && acc(a.Inv(), _) && !rootStage.IsZero()
+func (a *App) prepareStageDirs(ctx context.Context, rootStage syspath.Abs) error {
 	// @ unfold acc(a.Inv(), _)
 	f := a.S.Features
 	if a.Escalates {
@@ -840,6 +905,17 @@ func (v *activation) install(ctx context.Context, rootStage syspath.Abs) error {
 			return err
 		}
 	}
+	return nil
+}
+
+// @ requires ctx != nil && acc(v.ro(), _) && acc(v.filesMem(), _) && !rootStage.IsZero()
+func (v *activation) install(ctx context.Context, rootStage syspath.Abs) error {
+	// @ unfold acc(v.ro(), _)
+	a := v.a
+	// @ unfold acc(a.Inv(), _)
+	if err := a.prepareStageDirs(ctx, rootStage); err != nil {
+		return err
+	}
 	var root *os.Root
 	if !a.Escalates {
 		var err error
@@ -849,12 +925,12 @@ func (v *activation) install(ctx context.Context, rootStage syspath.Abs) error {
 		}
 		defer root.Close()
 	}
-	// @ unfold acc(v.filesMem(), 1/2)
+	// @ unfold acc(v.filesMem(), _)
 	files := v.files
 	// @ invariant acc(&v.local, _) && v.local != nil && acc(&v.localAt, _) && !v.localAt.IsZero()
 	// @ invariant acc(a.Inv(), _) && acc(a, _) && a.R != nil
-	// @ invariant forall i int :: { &files[i] } 0 <= i && i < len(files) ==> acc(&files[i], 1/2)
-	// @ invariant forall i int :: { files[i] } 0 <= i && i < len(files) ==> inTable(files[i])
+	// @ invariant forall i int :: { &files[i] } 0 <= i && i < len(files) ==> acc(&files[i], _)
+	// @ invariant forall i int :: { &files[i] } 0 <= i && i < len(files) ==> inTable(files[i])
 	for _, file := range files /*@ with i0 @*/ {
 		// @ assert inTable(file)
 		relative := file.name
@@ -873,7 +949,11 @@ func (v *activation) install(ctx context.Context, rootStage syspath.Abs) error {
 			continue
 		}
 		st, err := v.local.Lstat(relative)
-		if err != nil || !st.Mode().IsRegular() {
+		isReg := false
+		if err == nil {
+			isReg = st.Mode().IsRegular()
+		}
+		if !isReg {
 			return fail(ExitFailure, "Refusing to install a non-regular or symlink secret source: %s/%s", v.localAt, relative)
 		}
 		src, _ := syspath.NewAbs(v.localAt.String() + "/" + relative)
@@ -883,7 +963,6 @@ func (v *activation) install(ctx context.Context, rootStage syspath.Abs) error {
 			return err
 		}
 	}
-	// @ fold acc(v.filesMem(), 1/2)
 	if root != nil {
 		return secret.InstallPrivateFile(nil, "", root, "ready", 0, 0, false)
 	}
@@ -918,22 +997,25 @@ func (a *App) v2StartUnits(ctx context.Context) (units []syspath.Unit, err error
 	if !a.rootTest(ctx, "-f", a.S.V2SystemdState) {
 		return nil, nil
 	}
-	res, err := a.R.RunRoot(ctx, cmdexec.Root(cmdexec.Cat, cmdexec.Word("--"), a.S.V2SystemdState).Stdout(cmdexec.Capture))
-	if err != nil || !res.OK() {
-		return nil, fail(ExitRefused, "Refusing to activate secrets: Managed Services V2 runtime state is malformed.")
+	runRes, runErr := a.R.RunRoot(ctx, cmdexec.Root(cmdexec.Cat, cmdexec.Word("--"), a.S.V2SystemdState).Stdout(cmdexec.Capture))
+	if runErr != nil || !runRes.OK() {
+		f := fail(ExitRefused, "Refusing to activate secrets: Managed Services V2 runtime state is malformed.")
+		return nil, f
 	}
-	schemaVersion, startUnits, decodeErr := decodeV2State(res.Stdout)
+	schemaVersion, startUnits, decodeErr := decodeV2State(runRes.Stdout)
 	if decodeErr != nil || string(schemaVersion) != "1" || startUnits == nil {
-		return nil, fail(ExitRefused, "Refusing to activate secrets: Managed Services V2 runtime state is malformed.")
+		f := fail(ExitRefused, "Refusing to activate secrets: Managed Services V2 runtime state is malformed.")
+		return nil, f
 	}
 	units = make([]syspath.Unit, 0, len(startUnits))
 	// @ invariant forall i int :: { &startUnits[i] } 0 <= i && i < len(startUnits) ==> acc(&startUnits[i])
 	// @ invariant forall i int :: { &units[i] } 0 <= i && i < len(units) ==> acc(&units[i])
 	// @ invariant forall i int :: { units[i] } 0 <= i && i < len(units) ==> !strings.HasPrefix(units[i].String(), "-")
 	for _, name := range startUnits {
-		u, err := syspath.NewUnit(name)
-		if err != nil {
-			return nil, fail(ExitRefused, "Refusing to activate secrets: invalid V2 unit name: %s", name)
+		u, uerr := syspath.NewUnit(name)
+		if uerr != nil {
+			f := fail(ExitRefused, "Refusing to activate secrets: invalid V2 unit name: %s", name)
+			return nil, f
 		}
 		units = append( /*@ perm(1/2), @*/ units, u)
 	}
@@ -978,7 +1060,8 @@ func unitArgs(verb string, flags []string, units ...syspath.Unit) (args []cmdexe
 // startServices requires *txn.Swapped: no service is restarted against the
 // previous tree.
 //
-// @ requires ctx != nil && acc(a.Inv(), _) && swapped != nil && acc(swapped.Token(), _) && runtimeMode(mode)
+// @ requires ctx != nil && acc(a.Inv(), _) && swapped != nil && runtimeMode(mode)
+// @ preserves acc(swapped.Token(), 1/2)
 func (post *postSetup) linkUnlockedEnvironment(ctx context.Context, a *App, swapped *txn.Swapped /*@, ghost mode Mode @*/) error {
 	// @ unfold acc(a.Inv(), _)
 	return a.replaceLink(ctx,

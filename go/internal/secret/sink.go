@@ -45,21 +45,21 @@ pure func linesView(hs seq[Holder], all seq[Secret]) seq[byte] {
 // nas-secrets stdin convention.
 //
 // @ requires forall i int :: { &hs[i] } 0 <= i && i < len(hs) ==> acc(&hs[i], 1/2) && hs[i] != nil
-// @ requires forall s Secret :: { s elem holderSecrets(seq(hs)) } s elem holderSecrets(seq(hs)) ==> acc(s.Mem(), 1/2)
+// @ requires forall s Secret :: { s elem HolderSecrets(seq(hs)) } s elem HolderSecrets(seq(hs)) ==> acc(s.Mem(), 1/16)
 // @ ensures forall i int :: { &hs[i] } 0 <= i && i < len(hs) ==> acc(&hs[i], 1/2) && hs[i] != nil
-// @ ensures forall s Secret :: { s elem holderSecrets(seq(hs)) } s elem holderSecrets(seq(hs)) ==> acc(s.Mem(), 1/2)
-// @ ensures forall i int :: { hs[i] } 0 <= i && i < len(hs) ==> hs[i].Inner() elem holderSecrets(seq(hs))
-// @ ensures res.Inner().Mem() && res.Inner().View() == linesView(seq(hs), holderSecrets(seq(hs)))
+// @ ensures forall s Secret :: { s elem HolderSecrets(seq(hs)) } s elem HolderSecrets(seq(hs)) ==> acc(s.Mem(), 1/16)
+// @ ensures forall i int :: { hs[i] } 0 <= i && i < len(hs) ==> hs[i].Inner() elem HolderSecrets(seq(hs))
+// @ ensures res.Inner().Mem() && res.Inner().View() == linesView(seq(hs), HolderSecrets(seq(hs)))
 // @ decreases
 func Lines(hs ...Holder) (res Payload) {
-	// @ holderSecretsCover(seq(hs))
-	// @ ghost all := holderSecrets(seq(hs))
+	// @ HolderSecretsCover(seq(hs))
+	// @ ghost all := HolderSecrets(seq(hs))
 	var out []byte
 	// @ invariant 0 <= i && i <= len(hs)
 	// @ invariant forall j int :: { &hs[j] } 0 <= j && j < len(hs) ==> acc(&hs[j], 1/2) && hs[j] != nil
-	// @ invariant all == holderSecrets(seq(hs))
+	// @ invariant all == HolderSecrets(seq(hs))
 	// @ invariant forall j int :: { hs[j] } 0 <= j && j < len(hs) ==> hs[j].Inner() elem all
-	// @ invariant forall s Secret :: { s elem all } s elem all ==> acc(s.Mem(), 1/2)
+	// @ invariant forall s Secret :: { s elem all } s elem all ==> acc(s.Mem(), 1/16)
 	// @ invariant forall j int :: { &out[j] } 0 <= j && j < len(out) ==> acc(&out[j])
 	// @ invariant seq(out) == linesView(seq(hs)[:i], all)
 	// @ decreases len(hs) - i
