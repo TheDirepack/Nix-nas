@@ -5,11 +5,10 @@
 Every retained patch needs its repaired boundary, focused regression and removal
 condition documented here. Review these conditions on every pinned input update:
 
-- Authentik CSP, accessibility, known-device-cookie and blueprint patches:
-  remove each only when the pinned upstream supplies its behavior and the existing
-  native plus installed browser/blueprint regressions pass without the patch.
-  The accessibility patch also requires the installed portal to fit its narrow
-  viewport with its application cards visible.
+- Authentik: prefer the unmodified locked nixpkgs package. NAS uses the native
+  importer through a checked local Django-shell adapter and route-scoped Caddy
+  cookie/CSP configuration. Patch-specific fixtures are retired with the fork;
+  real proxy and installed authentication/security tests remain authoritative.
 - Cockpit D-Bus readiness/cache and framing/error-page CSP patches: retire each
   after the pinned upstream fixes the protected behavior and the existing native
   fixtures and installed login/error/framing tests pass unpatched.
@@ -226,79 +225,35 @@ The upstream unit may use implicit `Type=simple`, which does not guarantee that
 acquires that name after initializing firewall state; the baseline and guards
 must remain ordered after this readiness boundary.
 
-## Authentik login accessibility
+## Authentik upstream-package migration
 
-`authentikPackage` in `modules/nas/internal/account-tools.nix` applies
-`authentik/patches/authentik-accessibility.patch` to the upstream source before
-Nix builds its frontend and server. It removes invalid required-state ARIA from
-labels, keeps password-manager helper controls out of accessibility/tab order,
-gives light footer/locale text a solid dark background, and names the locale
-selector on the native select control. Its portal CSS allows
-the application grid and fieldsets to shrink at narrow widths. All native server,
-worker, migration, and blueprint commands consume this one package. Dependency
-updates must either retain an applicable source patch or remove it after the
-unchanged installed-login accessibility test passes without it.
+Use the locked upstream `pkgs.authentik`, with no source override. NAS V2 calls
+the native importer's validation and apply methods in the packaged Django shell
+and requires success before committing its object manifest. Generated files live
+outside native discovery; retire the old discoverable file before starting the
+worker. Persist a recovery manifest of possibly applied objects across failures
+and reboots. Retry transient errors or changed generations at most three times
+per invocation. Native transactions remain unchanged.
 
-The same source package applies `authentik-known-device-cookie.patch` so the
-remembered-device cookie is HttpOnly and uses the request's secure transport
-flag. It also makes the native session middleware honor Django's
-`SESSION_COOKIE_SAMESITE` (`Lax` by default) for creation, renewal and deletion
-instead of forcing `None` over TLS. NAS browser applications share an origin;
-retain native session signing, expiry, binding and transport security. Keep
-this patch until upstream provides equivalent protection. Do not make the CSRF
-cookie HttpOnly: the native interface reads it to construct its CSRF request
-header. Dependency updates require installed login, logout and CSRF/session
-qualification, not just source-patch checks.
+Cookie changes are confined to Authentik proxy responses: the known-device
+cookie receives Secure and HttpOnly; preserve native session SameSite behavior
+for cross-site SAML POST callbacks.
+CSRF cookies and other application cookies are untouched. The same policy is
+used for setup, locked and normal operation. Recheck actual headers including
+renewal, deletion, multiple Set-Cookie fields, and CSRF.
 
-`authentik-blueprint-apply-failure.patch` makes the native `ak apply_blueprint`
-command exit nonzero when the importer's atomic apply returns false. Validation
-and apply are separate transactions; successful validation does not guarantee
-successful apply. Keep this patch until upstream propagates apply failures, so
-the V2 reconciler cannot commit its object manifest after a rolled-back import.
-The behavioral fixture in `test_authentik_blueprint_patch.py` covers the command
-from upstream Authentik 2025.12.6; dependency updates must preserve this contract.
-
-`authentik-blueprint-transaction-lock.patch` acquires a PostgreSQL transaction-scoped
-advisory lock per tenant before the importer writes models. Validation also writes
-models before rollback; both validation and application therefore use the same lock.
-This addresses concurrent blueprint imports deadlocking on shared default flow stages
-in native encrypted qualification. It does not change blueprint content, suppress
-errors or lock ordinary identity requests. The lock is released on transaction
-completion; actual contention and startup performance must be checked in VM CI.
-
-Authentik's [documented CSP](https://docs.goauthentik.io/security/security-hardening/#content-security-policy-csp)
-uses inline scripts and styles. `authentik-csp.patch` replaces that requirement
-with django-csp 4 per-response nonces in the canonical source package. Server
-templates nonce inline scripts/styles and set `window.litNonce` before loading
-Lit, including its stylesheet fallback. The policy retains
-`style-src-attr 'none'`: CSSOM property writes are permitted, but serialized
-style attributes are not. Lit 3.3.2's `styleMap` initially returns serialized CSS
-to an attribute setter and only uses CSSOM on later updates. The upstream build's
-style loader verifies the exact locked `lit-html` module SHA256 and changes that
-initial branch to fall through to its existing CSSOM property loop. This one
-correction covers Authentik and PatternFly consumers, including tooltip floating
-custom properties, without changing valid `style=${styleMap(...)}` attribute-part
-bindings. Unrecognized dependency bytes fail the build. `<style>` elements need the
-per-response nonce, the locked Web Components 2.8.0 unresolved-element
-stylesheet is authorized only by its exact SHA256, and `unsafe-hashes` stays
-forbidden. Dependency changes must requalify the stylesheet hash and the Lit
-source correction. `tests/fixtures/authentik-csp/lit-html.json` records the exact
-Authentik revision/lockfile, npm integrity and unmodified runtime fixture hashes.
-`cockpit/e2e/authentik-csp.spec.mjs` bundles those real Lit modules through the
-production patched loader and tests first render, updates, removal, custom
-properties and `!important` under an enforced HTTP CSP. Unpatched Lit and hostile
-attribute setters remain failing controls. The proxy preserves
-upstream response policies, including stricter uploaded-file CSP, and supplies
-a same-origin fallback only when no policy exists.
-
-Keep `unsafe-inline`, `unsafe-eval` and `unsafe-hashes` disabled, keep `<style>`
-elements nonce-gated and inline style attributes blocked. Both public proxy
-configurations enforce COEP `require-corp`, COOP `same-origin` and CORP
-`same-origin`; the installed avatar default uses local initials. Dependency
-updates must retain these boundaries and pass installed login, private API,
-CSRF/session, accessibility and native/fallback stylesheet checks in every
-browser engine. Source patch applicability and fixture checks alone do not
-qualify installed compatibility or clean ZAP scans.
+The fallback Authentik-only CSP follows the upstream UI's inline script/style
+requirements and preserves stricter upstream response policies, particularly
+media uploads. SAML form-action origins remain explicitly configured. This is
+a reduction in defense-in-depth compared with the prior nonce-only patch.
+The upstream-compatible policy is limited to Authentik routes; all other NAS
+route policies, authenticated/anonymous access checks and scanner enforcement
+remain unchanged. Browser tests check real login, private APIs, isolation and
+native/fallback style behavior rather than requiring the retired nonce patch.
+Upstream login accessibility findings are retained as informational evidence;
+NAS-owned accessibility requirements are unchanged. The scanner still fails
+on security warnings; classify any compatibility findings only from actual
+installed-scan evidence, never by globally disabling rules.
 
 ## Upgrade qualification pin
 

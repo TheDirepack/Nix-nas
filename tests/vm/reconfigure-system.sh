@@ -109,6 +109,10 @@ if [[ "$PACKAGE_UPGRADE" == 1 ]]; then
   source "$SOURCE/tests/vm/package-upgrade-baseline.sh"
   configuration="$PACKAGE_UPGRADE_FLAKE"
   log "Promote the initialized older NixOS baseline to the reviewed lock"
+  # The normal first post-setup unlock rotates the original Authentik key.
+  # Do not mistake that legitimate database write for an upgrade regression.
+  [[ ! -e /var/lib/nas-control-plane/authentik-credentials/environment ]] ||
+    fail "package-upgrade baseline must complete the first post-setup unlock before hashing"
   install -d -m 0700 "$UPGRADE_STATE"
   [[ ! -e "$UPGRADE_STATE/config.sha256" ]] || fail "upgrade fixture already exists; use a fresh VM"
   # A non-semantic marker detects accidental reseeding of identical V2 defaults.

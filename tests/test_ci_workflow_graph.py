@@ -132,9 +132,12 @@ class CiWorkflowGraphTests(unittest.TestCase):
         self.assertIn("bash -n .github/ci-checks.sh", independent)
 
     def test_go_checks_are_owned_by_required_qualification_branches(self) -> None:
-        self.assertIn("./scripts/go-check.sh --static-only", self.qualification_script)
-        self.assertIn("scripts/go-coverage.py", self.qualification_script)
-        self.assertIn("./scripts/run-security-tests.py --go-covered-by-qualification", self.qualification_script)
+        static_code = self.qualification_script.split("  static-code)", 1)[1].split("  static-shell)", 1)[0]
+        unit = self.qualification_script.split("  unit)", 1)[1].split("  security)", 1)[0]
+        security = self.qualification_script.split("  security)", 1)[1].split("  nonroot)", 1)[0]
+        self.assertIn("./scripts/go-check.sh --static-only", static_code)
+        self.assertIn("nix develop .#test -c python3 scripts/go-coverage.py", unit)
+        self.assertIn("./scripts/run-security-tests.py --go-covered-by-qualification", security)
         self.assertTrue({"static-code", "unit", "security"} <= self.needs(self.jobs["qualification"]))
         go_checks = (ROOT / "scripts/go-check.sh").read_text(encoding="utf-8")
         self.assertIn("if ! $static_only; then", go_checks)
@@ -337,24 +340,16 @@ class CiWorkflowGraphTests(unittest.TestCase):
         self.assertEqual(self.nix_setup["runs"]["using"], "composite")
         text = self.serialized(self.nix_setup)
         self.assertIn("cachix/install-nix-action@", text)
-        self.assertIn("DeterminateSystems/magic-nix-cache-action@", text)
+        self.assertNotIn("magic-nix-cache-action", text)
         self.assertIn("enable-kvm", text)
 
-    def test_explicit_handoff_producer_disables_redundant_incremental_uploads(self) -> None:
-        inputs = self.nix_setup["inputs"]
-        self.assertEqual(inputs["incremental-cache"]["default"], "true")
-        steps = self.nix_setup["runs"]["steps"]
-        cache = next(step for step in steps if step["name"] == "Enable incremental Nix cache")
-        self.assertEqual(cache["if"], "inputs.incremental-cache == 'true'")
-        for name, job in self.jobs.items():
-            for step in job.get("steps", []):
-                if step.get("uses") != "./.github/actions/setup-nix-ci":
-                    continue
-                with self.subTest(job=name):
-                    if name == "prepare":
-                        self.assertEqual(step["with"]["incremental-cache"], "false")
-                    else:
-                        self.assertNotIn("incremental-cache", step.get("with", {}))
+    def test_nix_package_substitution_does_not_use_per_path_github_caches(self) -> None:
+        self.assertNotIn("incremental-cache", self.nix_setup["inputs"])
+        release = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        self.assertIn("cachix/install-nix-action@", release)
+        for text in (self.serialized(self.nix_setup), self.serialized(self.jobs), release):
+            self.assertNotIn("magic-nix-cache-action", text)
+            self.assertNotIn("incremental-cache", text)
 
     def test_handoff_action_keeps_granular_caches_and_exports_exact_system_closures(
         self,
@@ -370,6 +365,7 @@ class CiWorkflowGraphTests(unittest.TestCase):
         self.assertIn("verify-handoff", text)
         self.assertIn("vm-bundle-handoff", text)
         self.assertIn("retention-days': '14", text)
+        self.assertIn("compression-level': '0", text)
         self.assertIn("scripts/system-handoff.sh save", text)
         self.assertIn("scripts/system-handoff.sh verify", text)
         self.assertIn("nixosConfigurations.nas-ci-ready", self.system_handoff)
@@ -691,7 +687,8 @@ class CiWorkflowGraphTests(unittest.TestCase):
         self.assertIn('[[ "$key" == ci-* ]]', text)
         self.assertIn("$CI_CACHE_SCHEMA", text)
         self.assertIn("-forced-", text)
-        self.assertIn("-source-archive-", text)
+        self.assertIn("-source-archive-*) cutoff=", text)
+        self.assertNotIn('|| "$key" == "$CI_CACHE_SCHEMA"-source-archive-', text)
         self.assertIn("CURRENT_RUN_ID", text)
         self.assertIn("active-workflows", text)
         self.assertIn("deleted_runs < 200", text)

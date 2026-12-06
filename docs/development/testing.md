@@ -382,16 +382,14 @@ release matrix. The pipeline summary rejects skipped or failed jobs required
 by the selected event and tier. Cache persistence warnings do not qualify
 source or runtime behavior.
 
-The build job has an exact-reuse path. A commit-keyed, manifest-verified
-source archive skips the package/re-extract/reference-evaluation round-trip on
-reruns. When all five VM bundle keys are exact cache hits, the build imports
-those archives, skips `save-missing`, skips the large handoff upload, and the
-integration matrix restores the same cache keys directly. A cache miss exports
-only the missing bundle and keeps the short-lived handoff path for the current
-run. The core bundle contains boot, recovery, unlock, primary-access, and
-deterministic-test packages. Identity, observability, and storage add-ons
-remain separate application bundles; `vm-drivers` contains only the small
-configuration-sensitive driver delta.
+The prepare job restores five content-keyed VM bundles and exports only
+missing fragments. It always publishes one verified per-run handoff containing
+the reusable package closures and the exact system-only closure delta; VM and
+release consumers import that handoff rather than independently restoring
+cross-run caches. Individual public packages use Nix's signed binary cache.
+A commit-keyed, manifest-verified source archive avoids repeating packaging
+work on eligible reruns. See [CI cache policy](../../.github/CI_CACHE_POLICY.md)
+for the authoritative cache and handoff design.
 
 Detailed VM behavior and environment overrides are in [`vm-testing.md`](vm-testing.md).
 

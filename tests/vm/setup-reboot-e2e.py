@@ -555,6 +555,14 @@ def start() -> None:
     schedule_reboot("after-first-reboot")
 
 
+def start_upgrade_baseline() -> None:
+    if STATE.exists() or RESULT.exists():
+        raise CheckError("setup reboot E2E evidence already exists; use a fresh disposable VM")
+    # Complete the intentional first-unlock key rotation on the older OS,
+    # before the package-upgrade test snapshots the initialized database.
+    schedule_reboot("after-upgrade-baseline-reboot")
+
+
 def finish(ok: bool, **extra: Any) -> None:
     payload: dict[str, Any] = {"schemaVersion": 1, "ok": ok, "completedAt": int(time.time()), **extra}
     write_json(RESULT, payload)
@@ -569,6 +577,11 @@ def verify_reboot(stage: str) -> None:
 def resume() -> None:
     try:
         phase = read_state().get("phase")
+        if phase == "after-upgrade-baseline-reboot":
+            activate_after_reboot(core_only=True)
+            finish(True, phase="upgrade-baseline-complete", verifiedReboots=1)
+            STATE.unlink()
+            return
         if phase == "after-first-reboot":
             verify_reboot("the first reboot")
             schedule_reboot("after-second-reboot")
@@ -591,6 +604,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Verify completed setup across two appliance reboots")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--start", action="store_true")
+    group.add_argument("--start-upgrade-baseline", action="store_true")
     group.add_argument("--resume", action="store_true")
     group.add_argument("--verify", action="store_true")
     group.add_argument("--verify-upgrade", action="store_true")
@@ -598,6 +612,8 @@ def main() -> int:
     try:
         if arguments.start:
             start()
+        elif arguments.start_upgrade_baseline:
+            start_upgrade_baseline()
         elif arguments.verify:
             verify_reboot("the final reboot")
         elif arguments.verify_upgrade:

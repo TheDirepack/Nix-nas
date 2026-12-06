@@ -1482,7 +1482,7 @@ case "$oci_route_code" in
 esac
 systemctl start nas-managed-services-authentik-reconcile.service
 wait_oneshot_completed nas-managed-services-authentik-reconcile.service
-grep -F 'application.vm-oci-probe.access' /var/lib/authentik/blueprints/nas-managed-services-v2.yaml >/dev/null
+grep -F 'application.vm-oci-probe.access' /var/lib/authentik/nas-managed/nas-managed-services-v2.yaml >/dev/null
 pass "unknown OCI service created with native Quadlet, route, and authorization projections"
 
 podman exec -i "$oci_container" /bin/sh -c 'umask 077; exec /bin/sqlite3 -batch -bail /state/app.db' \
@@ -1616,7 +1616,7 @@ wait_inactive nas-v2-vm-oci-probe.service
 ! grep -Fq '/vm-oci-probe/' /run/nas-control/caddy-managed.conf || fail "removed OCI route remains"
 systemctl start nas-managed-services-authentik-reconcile.service
 wait_oneshot_completed nas-managed-services-authentik-reconcile.service
-grep -B3 -F 'name: "application.vm-oci-probe.access"' /var/lib/authentik/blueprints/nas-managed-services-v2.yaml |
+grep -B3 -F 'name: "application.vm-oci-probe.access"' /var/lib/authentik/nas-managed/nas-managed-services-v2.yaml |
   grep -Fq 'state: absent' || fail "removed OCI authorization capability tombstone is missing"
 jq -e '(.groups | index("application.vm-oci-probe.access")) == null' \
   /var/lib/nas-control/authentik-v2-objects.json >/dev/null ||
