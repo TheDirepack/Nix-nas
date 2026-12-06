@@ -49,7 +49,7 @@ class DoctorCoverageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             path = pathlib.Path(raw) / "VERSION"
             with mock.patch.object(doctor, "VERSION_FILE", path):
-                for version in ((ROOT / "VERSION").read_text().strip(), "0.1.2"):
+                for version in ((ROOT / "VERSION").read_text().strip(), "0.1.3"):
                     with self.subTest(version=version):
                         path.write_text(version, encoding="utf-8")
                         self.assertEqual(doctor._version_check().status, "ok")

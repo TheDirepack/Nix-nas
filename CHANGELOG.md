@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.1.3 — 2026-12-05
+
+### Changed
+
+- Use the locked, unmodified nixpkgs Authentik package instead of a custom source build, and import managed blueprints through a small checked adapter around the native importer in the packaged `ak shell`. Blueprint validation and application failures now fail closed instead of being silently discarded, and the V2 object manifest advances only after a successful import.
+- Keep generated Authentik blueprints outside the native blueprint discovery root, retire the previously discoverable file before the worker starts, and persist a recovery manifest of possibly-applied objects across failed retries and reboots so an interrupted import cannot orphan objects. Reconciliation retries transient failures up to three times and re-checks the published generation.
+- Confine Authentik cookie handling to proxy responses: the remembered-device cookie gains `Secure` and `HttpOnly`, native session `SameSite` behavior is preserved for cross-site SAML POST callbacks, and CSRF and other application cookies are unchanged. Cookie attributes are applied by the same proxy across bootstrap, locked and normal operation.
+- Apply the upstream-compatible fallback Content-Security-Policy only to Authentik routes, and only when upstream sends no stricter policy of its own, with SAML form-action origins explicitly configured. This is a deliberate reduction in defense-in-depth relative to the previous nonce-only source patch; every other NAS route policy, authorization, CSRF and session check is unchanged, and the scanner still fails on security findings.
+- Treat upstream Authentik login accessibility findings as informational evidence rather than an appliance-owned regression, while continuing to assert that login controls and the submit button stay inside the viewport at every tested size and 200 percent text.
+
+### Removed
+
+- Retired the Authentik accessibility, CSP, known-device-cookie, blueprint-apply-failure and blueprint-transaction-lock source patches together with their patch-only fixtures; the corresponding behavioral checks now run against the unmodified upstream package.
+
 ## 0.1.2 — 2026-12-05
 
 ### Changed

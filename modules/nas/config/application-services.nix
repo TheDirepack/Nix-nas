@@ -72,9 +72,6 @@ let
   authentikEnvironment = {
     AUTHENTIK_ENV = "production";
     HOME = authentikDataDir;
-    # The CSP patch reads this list; it is empty unless the operator configures
-    # IdP origins for SAML HTTP-POST bindings.
-    AUTHENTIK_SAML_IDP_FORM_ACTION_DOMAINS = lib.concatStringsSep "," cfg.identity.samlFormActionOrigins;
   };
   authentikServiceConfig = {
     User = "authentik";
