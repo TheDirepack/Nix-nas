@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.1.2 — 2026-12-05
+
+### Changed
+
+- Use Nix's native signed binary substitution for individual packages in CI and release preparation; retain content-keyed grouped closure caches and the verified per-run/release handoff, and remove the per-store-path cache action and its GitHub API traffic.
+- Avoid invalidating the existing cache schema, avoid recompressing already gzipped NAR streams, and retain recently used source archives so a cached VM-driver delta can restore its missing application roots instead of importing an incomplete closure.
+- Complete the older generation's first locked reboot and unlock before hashing persistent state during package-upgrade qualification, and keep Authentik's rotated first-boot key and byte-for-byte KeePass verification intact.
+- Keep the authenticated Cockpit page alive while Authentik's CSP is exercised in a second tab of the same browser context, preserving every page-error and CSP assertion across both tabs.
+- Prepare the exact-main coverage baseline from a corrected, pinned revision without skipping tests, weakening the coverage threshold, or changing production behavior.
+
 ## 0.1.1 — 2026-12-04
 
 ### Changed
