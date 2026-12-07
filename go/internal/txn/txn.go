@@ -513,7 +513,7 @@ func (c *core) removeDirectory(ctx context.Context) error {
 	return c.fs.RemoveAll(ctx, *c.plan.dir)
 }
 
-// @ requires ctx != nil && acc(&c.fs, _) && acc(&c.plan, _) && acc(&c.log, _) && acc(&c.commit, 1/2)
+// @ requires ctx != nil && acc(&c.fs, _) && acc(&c.plan, _) && acc(&c.log, _)
 // @ preserves acc(&c.commit, 1/2)
 // @ requires c.fs != nil && acc(c.fs.Mem(), _) && (c.plan.dir != nil ==> acc(c.plan.dir, _))
 // @ requires !c.commit
