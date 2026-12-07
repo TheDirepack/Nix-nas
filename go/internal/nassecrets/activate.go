@@ -751,16 +751,13 @@ func (v *activation) stageAuthentikFiles(envFile secret.Secret, api secret.Atom,
 // @ preserves acc(v.ro(), _) && acc(v.heldMem(), 1/8) && v.filesMem()
 // @ requires hasBootToken ==> api.Inner() elem v.heldSecrets() && bootToken.Inner() elem v.heldSecrets()
 func (v *activation) checkBootstrapTokenWarning(hasBootToken bool, api secret.Atom, bootToken secret.HexKey) error {
-	if !hasBootToken {
-		return nil
-	}
 	// @ unfold acc(v.heldMem(), 1/8)
-	sameToken := api.Secret().Equal(bootToken.Secret())
+	sameToken := hasBootToken && api.Secret().Equal(bootToken.Secret())
 	// @ fold acc(v.heldMem(), 1/8)
-	if !sameToken {
-		return nil
+	if sameToken {
+		return v.stageTokenWarning()
 	}
-	return v.stageTokenWarning()
+	return nil
 }
 
 // prepare renders every runtime file into the private stage.
