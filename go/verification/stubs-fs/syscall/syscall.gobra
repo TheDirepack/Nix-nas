@@ -1,0 +1,105 @@
+// +gobra
+
+// Trusted declarations for the subset of syscall used by go/.
+// Contracts follow docs/development/gobra-requirements.md section 4.
+
+package syscall
+
+const LOCK_EX = 2
+
+const LOCK_NB = 4
+
+const O_NOFOLLOW = 131072
+
+const O_NONBLOCK = 2048
+
+const PR_SET_PDEATHSIG = 1
+
+const SIGHUP Signal = 1
+
+const SIGINT Signal = 2
+
+const SIGKILL Signal = 9
+
+const SIGTERM Signal = 15
+
+const SOL_SOCKET = 1
+
+const SO_PEERCRED = 17
+
+const SYS_PRCTL = 157
+
+pred (e Errno) ErrorMem()
+
+ghost
+requires acc(e.ErrorMem(), _)
+decreases
+pure func (e Errno) IsDuplicableMem() bool
+
+ghost
+preserves e.ErrorMem()
+ensures e.IsDuplicableMem() == old(e.IsDuplicableMem())
+ensures e.IsDuplicableMem() ==> e.ErrorMem()
+decreases
+func (e Errno) Duplicate()
+
+preserves e.ErrorMem()
+ensures e.IsDuplicableMem() == old(e.IsDuplicableMem())
+decreases
+func (e Errno) Error() string
+
+Errno implements error
+
+decreases _
+func Exec(argv0 string, argv []string, envv []string) (err error)
+
+decreases _
+func Flock(fd int, how int) (err error)
+
+decreases _
+func GetsockoptUcred(fd int, level int, opt int) (r0 *Ucred, r1 error)
+
+decreases _
+func Kill(pid int, sig Signal) (err error)
+
+decreases _
+func RawSyscall6(trap uintptr, a1 uintptr, a2 uintptr, a3 uintptr, a4 uintptr, a5 uintptr, a6 uintptr) (r1 uintptr, r2 uintptr, err Errno)
+
+decreases _
+func (s Signal) Signal()
+
+decreases _
+func (s Signal) String() (r0 string)
+
+decreases _
+func Umask(mask int) (oldmask int)
+
+decreases _
+func (w WaitStatus) Signal() (r0 Signal)
+
+type Errno uintptr
+
+type RawConn interface {
+	Control(f func(fd uintptr)) (r0 error)
+
+	Read(f func(fd uintptr) (done bool)) (r0 error)
+
+	Write(f func(fd uintptr) (done bool)) (r0 error)
+}
+
+type Signal int
+
+type Stat_t struct {
+	Uid uint32
+	Gid uint32
+}
+
+type SysProcAttr struct {
+	Setpgid bool
+}
+
+type Ucred struct {
+	Uid uint32
+}
+
+type WaitStatus uint32

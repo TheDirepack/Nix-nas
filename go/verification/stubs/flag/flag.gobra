@@ -1,0 +1,30 @@
+// +gobra
+
+// Trusted declarations for the subset of flag used by go/.
+// Contracts follow docs/development/gobra-requirements.md section 4.
+
+package flag
+
+const ContinueOnError ErrorHandling = 0
+
+decreases _
+func (f *FlagSet) NArg() (r0 int)
+
+decreases _
+func (f *FlagSet) Parse(arguments []string) (r0 error)
+
+// "The return value is the address of a string variable that stores the value of the flag."
+ensures r0 != nil && acc(r0)
+decreases _
+func (f *FlagSet) String(name string, value string, usage string) (r0 *string)
+
+decreases _
+func NewFlagSet(name string, errorHandling ErrorHandling) (r0 *FlagSet)
+
+type ErrorHandling int
+
+type FlagSet struct {
+	Usage func()
+}
+
+var ErrHelp error

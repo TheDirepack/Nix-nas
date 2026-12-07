@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import pathlib
 import re
@@ -92,6 +93,29 @@ class GoToolingTests(unittest.TestCase):
         self.assertRegex(pin, r'linux-amd64 = "[a-f0-9]{64}";')
         self.assertIn("doInstallCheck = true;", pin)
         self.assertIn("CGO_ENABLED=0", pin)
+
+    def test_gobra_runs_a_digest_pinned_image_over_opted_in_packages(self) -> None:
+        script = (ROOT / "scripts/gobra-check.sh").read_text(encoding="utf-8")
+        self.assertRegex(script, r'image="ghcr\.io/viperproject/gobra:v[0-9.]+@sha256:[a-f0-9]{64}"')
+        self.assertIn("--network=none", script)
+        self.assertIn('-v "$PWD:/src:ro"', script)
+        ci = (ROOT / "scripts/ci-qualification.sh").read_text(encoding="utf-8")
+        self.assertIn("./scripts/gobra-check.sh", ci)
+
+        go = ROOT / "go"
+        module = json.loads((go / "gobra-mod.json").read_text(encoding="utf-8"))["default_job_cfg"]
+        go_module = re.search(r"(?m)^module (\S+)$", (go / "go.mod").read_text(encoding="utf-8"))
+        assert go_module is not None
+        self.assertEqual(module["module"], go_module.group(1))
+        for include in module["includes"]:
+            self.assertTrue((go / include).is_dir(), include)
+        jobs = [path.parent for path in go.rglob("gobra.json") if "verification" not in path.parts]
+        self.assertIn(go / "internal/hardening", jobs)
+        self.assertIn(go / "internal/syspath", jobs)
+        self.assertIn(go / "internal/hostfs", jobs)
+        for job in jobs:
+            with self.subTest(package=job.relative_to(go).as_posix()):
+                self.assertTrue(any(job.glob("*.go")), "gobra.json must sit in a Go package directory")
 
 
 if __name__ == "__main__":

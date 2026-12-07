@@ -84,6 +84,17 @@ case "$section" in
       nix develop .#test -c pyright --project pyproject.toml || failed=1
     ci_run static-code go-static "Go vet, staticcheck, gosec and exhaustive" \
       nix develop .#test -c ./scripts/go-check.sh --static-only || failed=1
+    # Every Go package that opts in with a gobra.json must verify. This is the
+    # authoritative gate: a new job without a green proof blocks the PR, and a
+    # regression in any verified package blocks it too.
+    ci_run static-code gobra "Gobra verification of every opted-in Go package" \
+      env NAS_GOBRA_RUNTIME=docker ./scripts/gobra-check.sh || failed=1
+    ci_run static-code gobra-hardening "Gobra negative controls for process hardening" \
+      env NAS_GOBRA_RUNTIME=docker ./scripts/gobra-check.sh --check-negative internal/hardening || failed=1
+    ci_run static-code gobra-syspath "Gobra negative controls for validated path/unit types" \
+      env NAS_GOBRA_RUNTIME=docker ./scripts/gobra-check.sh --check-negative internal/syspath || failed=1
+    ci_run static-code gobra-hostfs "Gobra negative controls for descriptor-relative filesystem ops" \
+      env NAS_GOBRA_RUNTIME=docker ./scripts/gobra-check.sh --check-negative internal/hostfs || failed=1
     ci_run static-code prettier "JavaScript formatting" \
       nix develop .#test -c prettier --check \
       "cockpit/src/**/*.{js,jsx,scss}" "cockpit/e2e/*.mjs" \

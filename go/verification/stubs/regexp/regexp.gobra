@@ -1,0 +1,35 @@
+// +gobra
+
+// Trusted declarations for the subset of the Go standard library package
+// regexp used by verified packages. No matching semantics are assumed.
+
+package regexp
+
+type Regexp struct {
+	expr string
+}
+
+decreases _
+func MustCompile(str string) (res *Regexp)
+
+decreases _
+func (re *Regexp) MatchString(s string) bool
+
+// Each match is a pair of byte offsets into b.
+requires forall i int :: { &b[i] } 0 <= i && i < len(b) ==> acc(&b[i], 1/1024)
+ensures forall i int :: { &b[i] } 0 <= i && i < len(b) ==> acc(&b[i], 1/1024)
+ensures forall i int :: { &r0[i] } 0 <= i && i < len(r0) ==> acc(&r0[i]) && len(r0[i]) == 2
+ensures forall i, j int :: { &r0[i][j] } 0 <= i && i < len(r0) && 0 <= j && j < 2 ==> acc(&r0[i][j])
+ensures forall i int :: { r0[i] } 0 <= i && i < len(r0) ==> 0 <= r0[i][0] && r0[i][0] <= r0[i][1] && r0[i][1] <= len(b)
+decreases _
+func (re *Regexp) FindAllIndex(b []byte, n int) (r0 [][]int)
+
+// "A return value of nil indicates no match"; otherwise one entry for the
+// whole match and one per subexpression.
+ensures forall i int :: { &r0[i] } 0 <= i && i < len(r0) ==> acc(&r0[i])
+ensures r0 != nil ==> len(r0) == 1 + re.NumSubexp()
+decreases _
+func (re *Regexp) FindStringSubmatch(s string) (r0 []string)
+
+decreases
+pure func (re *Regexp) NumSubexp() int

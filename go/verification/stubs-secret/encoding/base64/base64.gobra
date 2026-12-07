@@ -1,0 +1,14 @@
+// +gobra
+
+// Trusted declarations for the subset of encoding/base64 used by go/.
+// Contracts follow docs/development/gobra-requirements.md section 4.
+
+package base64
+
+decreases _
+func (enc *Encoding) EncodeToString(src []byte) (r0 string)
+
+type Encoding struct {
+}
+
+var RawStdEncoding *Encoding

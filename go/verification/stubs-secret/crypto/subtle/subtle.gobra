@@ -1,0 +1,14 @@
+// +gobra
+
+// Trusted declarations for the subset of crypto/subtle used by go/.
+// Contracts follow docs/development/gobra-requirements.md section 4.
+
+package subtle
+
+// "ConstantTimeCompare returns 1 if the two slices, x and y, have equal contents and 0 otherwise."
+requires forall i int :: { &x[i] } 0 <= i && i < len(x) ==> acc(&x[i], _)
+requires forall i int :: { &y[i] } 0 <= i && i < len(y) ==> acc(&y[i], _)
+ensures r0 == 0 || r0 == 1
+ensures (r0 == 1) == (seq(x) == seq(y))
+decreases _
+pure func ConstantTimeCompare(x []byte, y []byte) (r0 int)

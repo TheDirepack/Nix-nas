@@ -1,0 +1,35 @@
+// +gobra
+
+// Trusted contracts for the subset of the Go standard library package path
+// used by verified packages. Each contract restates documented behavior of
+// https://pkg.go.dev/path and is assumed, not proven.
+
+package path
+
+import "strings"
+
+// Clean returns "." when the processed result would be empty; a rooted path
+// stays rooted (Clean rule 4). Dir and Join clean their result.
+ensures res != ""
+ensures strings.HasPrefix(p, "/") ==> strings.HasPrefix(res, "/")
+decreases _
+func Clean(p string) (res string)
+
+// Dir returns "." for an empty or separator-free path.
+ensures res != ""
+ensures strings.HasPrefix(p, "/") ==> strings.HasPrefix(res, "/")
+decreases _
+func Dir(p string) (res string)
+
+// Base returns "." for an empty path and "/" for a path of only slashes.
+ensures res != ""
+decreases _
+func Base(p string) (res string)
+
+// Join returns "" only when every element is empty; this contract covers the
+// two-argument form used here.
+preserves forall i int :: { &elems[i] } 0 <= i && i < len(elems) ==> acc(&elems[i], 1/2)
+ensures (len(elems) == 2 && elems[0] != "") ==> res != ""
+ensures (len(elems) == 2 && strings.HasPrefix(elems[0], "/")) ==> strings.HasPrefix(res, "/")
+decreases _
+func Join(elems ...string) (res string)
