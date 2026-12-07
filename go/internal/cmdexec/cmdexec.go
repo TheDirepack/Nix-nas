@@ -405,20 +405,20 @@ func (r Result) OK() bool { return r.Code == 0 }
 type Runner interface {
 	// @ pred Mem()
 
-	// @ requires ctx != nil && acc(Mem(), 1/16) && acc(c.Inv(), _)
-	// @ ensures acc(Mem(), 1/16)
+	// @ preserves acc(Mem(), _)
+	// @ requires ctx != nil && acc(c.Inv(), _)
 	// @ ensures forall i int :: { &res.Stdout[i] } 0 <= i && i < len(res.Stdout) ==> acc(&res.Stdout[i])
 	// @ ensures forall i int :: { &res.Stderr[i] } 0 <= i && i < len(res.Stderr) ==> acc(&res.Stderr[i])
 	Run(ctx context.Context, c Command) (res Result, err error)
 
-	// @ requires ctx != nil && acc(Mem(), 1/16) && acc(c.Inv(), _)
-	// @ ensures acc(Mem(), 1/16)
+	// @ preserves acc(Mem(), _)
+	// @ requires ctx != nil && acc(c.Inv(), _)
 	// @ ensures res.Stdout == nil
 	// @ ensures forall i int :: { &res.Stderr[i] } 0 <= i && i < len(res.Stderr) ==> acc(&res.Stderr[i])
 	RunSecret(ctx context.Context, c Command) (s secret.Secret, res Result, err error)
 
-	// @ requires ctx != nil && acc(Mem(), 1/16) && acc(c.Inv(), _)
-	// @ ensures acc(Mem(), 1/16)
+	// @ preserves acc(Mem(), _)
+	// @ requires ctx != nil && acc(c.Inv(), _)
 	// @ ensures forall i int :: { &res.Stdout[i] } 0 <= i && i < len(res.Stdout) ==> acc(&res.Stdout[i])
 	// @ ensures forall i int :: { &res.Stderr[i] } 0 <= i && i < len(res.Stderr) ==> acc(&res.Stderr[i])
 	RunRoot(ctx context.Context, c Privileged) (res Result, err error)
@@ -597,8 +597,8 @@ func (r *OS) run(ctx context.Context, argv []string, stdin *secret.Payload, stdo
 
 // Run executes an unprivileged command.
 //
-// @ requires ctx != nil && acc(r.Mem(), 1/16) && acc(c.Inv(), _)
-// @ ensures acc(r.Mem(), 1/16)
+// @ preserves acc(r.Mem(), _)
+// @ requires ctx != nil && acc(c.Inv(), _)
 // @ ensures forall i int :: { &res.Stdout[i] } 0 <= i && i < len(res.Stdout) ==> acc(&res.Stdout[i])
 // @ ensures forall i int :: { &res.Stderr[i] } 0 <= i && i < len(res.Stderr) ==> acc(&res.Stderr[i])
 func (r *OS) Run(ctx context.Context, c Command) (res Result, err error) {
@@ -609,8 +609,8 @@ func (r *OS) Run(ctx context.Context, c Command) (res Result, err error) {
 
 // RunSecret executes c and returns its stdout as a secret.
 //
-// @ requires ctx != nil && acc(r.Mem(), 1/16) && acc(c.Inv(), _)
-// @ ensures acc(r.Mem(), 1/16)
+// @ preserves acc(r.Mem(), _)
+// @ requires ctx != nil && acc(c.Inv(), _)
 // @ ensures res.Stdout == nil
 // @ ensures forall i int :: { &res.Stderr[i] } 0 <= i && i < len(res.Stderr) ==> acc(&res.Stderr[i])
 func (r *OS) RunSecret(ctx context.Context, c Command) (s secret.Secret, res Result, err error) {
@@ -620,12 +620,12 @@ func (r *OS) RunSecret(ctx context.Context, c Command) (s secret.Secret, res Res
 
 // RunRoot executes a privileged command with stdin bound to /dev/null.
 //
-// @ requires ctx != nil && acc(r.Mem(), 1/16) && acc(c.Inv(), _)
-// @ ensures acc(r.Mem(), 1/16)
+// @ preserves acc(r.Mem(), _)
+// @ requires ctx != nil && acc(c.Inv(), _)
 // @ ensures forall i int :: { &res.Stdout[i] } 0 <= i && i < len(res.Stdout) ==> acc(&res.Stdout[i])
 // @ ensures forall i int :: { &res.Stderr[i] } 0 <= i && i < len(res.Stderr) ==> acc(&res.Stderr[i])
 func (r *OS) RunRoot(ctx context.Context, c Privileged) (res Result, err error) {
-	// @ unfold acc(r.Mem(), 1/16)
+	// @ unfold acc(r.Mem(), _)
 	argv := c.Argv()
 	if r.Escalate {
 		prefix := []string{string(Sudo), "--"}
@@ -635,7 +635,6 @@ func (r *OS) RunRoot(ctx context.Context, c Privileged) (res Result, err error) 
 		argv = append( /*@ perm(1/2), @*/ prefix, argv...)
 	}
 	_, res, err = r.run(ctx, argv, nil, c.stdout, c.stderr, false, c.terminationGroup /*@, r.Escalate @*/)
-	// @ fold acc(r.Mem(), 1/16)
 	return res, err
 }
 

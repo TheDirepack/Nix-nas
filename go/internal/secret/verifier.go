@@ -179,27 +179,27 @@ func UnquoteJSONString(raw []byte) (Secret, error) {
 	if len(raw) < 2 || raw[0] != '"' || raw[len(raw)-1] != '"' {
 		return Secret{}, bad
 	}
-	in := raw[1 : len(raw)-1]
-	out := make([]byte, 0, len(in))
+	body := raw[1 : len(raw)-1]
+	out := make([]byte, 0, len(body))
 	fail := func() (Secret, error) { clear(out); return Secret{}, bad }
-	for i := 0; i < len(in); {
-		c := in[i]
+	for i := 0; i < len(body); {
+		c := body[i]
 		switch {
 		case c == '"' || c < 0x20:
 			return fail()
 		case c != '\\':
-			r, size := utf8.DecodeRune(in[i:])
+			r, size := utf8.DecodeRune(body[i:])
 			if r == utf8.RuneError && size <= 1 {
 				return fail()
 			}
-			out = append(out, in[i:i+size]...)
+			out = append(out, body[i:i+size]...)
 			i += size
 			continue
 		}
-		if i+1 >= len(in) {
+		if i+1 >= len(body) {
 			return fail()
 		}
-		esc := in[i+1]
+		esc := body[i+1]
 		i += 2
 		switch esc {
 		case '"', '\\', '/':
@@ -215,16 +215,16 @@ func UnquoteJSONString(raw []byte) (Secret, error) {
 		case 't':
 			out = append(out, '\t')
 		case 'u':
-			r, ok := hex4(in, i)
+			r, ok := hex4(body, i)
 			if !ok {
 				return fail()
 			}
 			i += 4
 			if utf16.IsSurrogate(r) {
-				if r >= 0xdc00 || i+6 > len(in) || in[i] != '\\' || in[i+1] != 'u' {
+				if r >= 0xdc00 || i+6 > len(body) || body[i] != '\\' || body[i+1] != 'u' {
 					return fail()
 				}
-				lo, ok := hex4(in, i+2)
+				lo, ok := hex4(body, i+2)
 				if !ok || lo < 0xdc00 || lo > 0xdfff {
 					return fail()
 				}

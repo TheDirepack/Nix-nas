@@ -108,16 +108,16 @@ func InstallPrivateFile(src *os.Root, from string, dst *os.Root, to string, uid,
 		if err != nil {
 			return err
 		}
-		in := os.NewFile(uintptr(fd), from) // #nosec G115 -- openat succeeded
-		defer in.Close()
-		st, err := in.Stat()
+		input := os.NewFile(uintptr(fd), from) // #nosec G115 -- openat succeeded
+		defer input.Close()
+		st, err := input.Stat()
 		if err != nil {
 			return err
 		}
 		if !st.Mode().IsRegular() {
 			return errors.New("secret input must be a regular file")
 		}
-		reader = in
+		reader = input
 	}
 	return installPrivateReader(reader, dst, to, uid, gid, replace)
 }
