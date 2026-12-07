@@ -180,20 +180,21 @@ func closeLock(lock *os.File) { _ = lock.Close() }
 // @ preserves a.StdinMem()
 // @ ensures err == nil ==> lock != nil && sess != nil && sess.Mem()
 func (a *App) locked(ctx context.Context, src PasswordSource, group bool) (lock *os.File, sess *keepass.Session, err error) {
+	var noSess *keepass.Session
 	lock, err = a.lock()
 	if err != nil {
-		return nil, nil, err
+		return nil, noSess, err
 	}
 	sess, err = a.unlock(ctx, src)
 	if err != nil {
 		_ = lock.Close()
-		return nil, nil, err
+		return nil, noSess, err
 	}
 	if group {
 		if err := sess.EnsureGroup(ctx); err != nil {
 			sess.Close()
 			_ = lock.Close()
-			return nil, nil, formatFail(err)
+			return nil, noSess, formatFail(err)
 		}
 	}
 	return lock, sess, nil
@@ -222,11 +223,13 @@ func (a *App) storeRandomIfMissing(ctx context.Context, s *keepass.Session, e ke
 	return nil
 }
 
-type initItem struct {
-	on    bool
-	e     keepass.Entry
-	label string
-	n     int
+// @ requires ctx != nil && acc(a.Inv(), _) && s != nil && e.Valid() && n > 0
+// @ preserves acc(s.Mem(), 1/2)
+func (a *App) storeRandomIfEnabled(ctx context.Context, s *keepass.Session, on bool, e keepass.Entry, label string, n int) error {
+	if !on {
+		return nil
+	}
+	return a.storeRandomIfMissing(ctx, s, e, label, n)
 }
 
 // @ requires ctx != nil && acc(a.Inv(), _)
@@ -239,16 +242,11 @@ func (a *App) cmdInit(ctx context.Context) error {
 	defer release(s, lock)
 	// @ unfold acc(a.Inv(), _)
 	f := a.S.Features
-	first := []initItem{
-		{true, keepass.AuthentikSecretKey, "Authentik secret key", 64},
-		{true, keepass.AuthentikBootstrapToken, "Authentik bootstrap token", 32},
+	if err := a.storeRandomIfMissing(ctx, s, keepass.AuthentikSecretKey, "Authentik secret key", 64); err != nil {
+		return err
 	}
-	// @ invariant ctx != nil && acc(a.Inv(), _) && a.StdinMem() && s != nil && s.Mem()
-	// @ invariant forall i int :: { &first[i] } 0 <= i && i < len(first) ==> acc(&first[i], _) && first[i].e.Valid() && first[i].n > 0
-	for _, it := range first {
-		if err := a.storeRandomIfMissing(ctx, s, it.e, it.label, it.n); err != nil {
-			return err
-		}
+	if err := a.storeRandomIfMissing(ctx, s, keepass.AuthentikBootstrapToken, "Authentik bootstrap token", 32); err != nil {
+		return err
 	}
 	has, err := s.Has(ctx, keepass.AuthentikAPIToken)
 	if err != nil {
@@ -270,26 +268,32 @@ func (a *App) cmdInit(ctx context.Context) error {
 		}
 		a.say("Created KeePassXC item: Authentik NAS API token (initially the bootstrap token)")
 	}
-	rest := []initItem{
-		{true, keepass.AuthentikBootstrapPassword, "Authentik bootstrap administrator password", 24},
-		{true, keepass.StateBundleSigningKey, "NAS state bundle HMAC signing key", 32},
-		{f.Observability && f.Grafana, keepass.GrafanaSecretKey, "Grafana signing and data-source secret key", 32},
-		{f.Ntfy, keepass.NtfyAdminPassword, "ntfy administrator password", 24},
-		{f.Ntfy, keepass.NtfyAlertTopic, "ntfy private alert topic", 16},
-		{f.NutWeb, keepass.NutWebguiServerKey, "NUT Web GUI session signing key", 32},
-		{f.ZFSEncryption, keepass.ZFSDatasetKey, "ZFS native encryption key", 32},
-		{f.Vaultwarden, keepass.VaultwardenOIDCClientSecret, "Vaultwarden Authentik OIDC client secret", 32},
-		{f.Vaultwarden, keepass.VaultwardenAdmin, "Vaultwarden admin token", 32},
+	if err := a.storeRandomIfMissing(ctx, s, keepass.AuthentikBootstrapPassword, "Authentik bootstrap administrator password", 24); err != nil {
+		return err
 	}
-	// @ invariant ctx != nil && acc(a.Inv(), _) && a.StdinMem() && s != nil && s.Mem()
-	// @ invariant forall i int :: { &rest[i] } 0 <= i && i < len(rest) ==> acc(&rest[i], _) && rest[i].e.Valid() && rest[i].n > 0
-	for _, it := range rest {
-		if !it.on {
-			continue
-		}
-		if err := a.storeRandomIfMissing(ctx, s, it.e, it.label, it.n); err != nil {
-			return err
-		}
+	if err := a.storeRandomIfMissing(ctx, s, keepass.StateBundleSigningKey, "NAS state bundle HMAC signing key", 32); err != nil {
+		return err
+	}
+	if err := a.storeRandomIfEnabled(ctx, s, f.Observability && f.Grafana, keepass.GrafanaSecretKey, "Grafana signing and data-source secret key", 32); err != nil {
+		return err
+	}
+	if err := a.storeRandomIfEnabled(ctx, s, f.Ntfy, keepass.NtfyAdminPassword, "ntfy administrator password", 24); err != nil {
+		return err
+	}
+	if err := a.storeRandomIfEnabled(ctx, s, f.Ntfy, keepass.NtfyAlertTopic, "ntfy private alert topic", 16); err != nil {
+		return err
+	}
+	if err := a.storeRandomIfEnabled(ctx, s, f.NutWeb, keepass.NutWebguiServerKey, "NUT Web GUI session signing key", 32); err != nil {
+		return err
+	}
+	if err := a.storeRandomIfEnabled(ctx, s, f.ZFSEncryption, keepass.ZFSDatasetKey, "ZFS native encryption key", 32); err != nil {
+		return err
+	}
+	if err := a.storeRandomIfEnabled(ctx, s, f.Vaultwarden, keepass.VaultwardenOIDCClientSecret, "Vaultwarden Authentik OIDC client secret", 32); err != nil {
+		return err
+	}
+	if err := a.storeRandomIfEnabled(ctx, s, f.Vaultwarden, keepass.VaultwardenAdmin, "Vaultwarden admin token", 32); err != nil {
+		return err
 	}
 	a.say("\nSecret initialization complete. Human identity and access policy remain in Authentik.\nRun: nas-secrets activate")
 	return nil
