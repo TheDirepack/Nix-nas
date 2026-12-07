@@ -427,6 +427,14 @@ func (c *core) validatePostSwap(ctx context.Context) error {
 	return nil
 }
 
+// @ decreases
+func priorFromState(state TargetState) priorActivity {
+	if state == TargetActive {
+		return priorActive
+	}
+	return priorInactive
+}
+
 // Swap stops the target, moves the live tree aside and installs the stage.
 // On error the transaction must still be aborted through s.Abort.
 //
@@ -457,10 +465,7 @@ func (s *Staged) Swap(ctx context.Context) (res *Swapped, err error) {
 		// @ fold s.Token()
 		return nil, err
 	}
-	c.prior = priorInactive
-	if state == TargetActive {
-		c.prior = priorActive
-	}
+	c.prior = priorFromState(state)
 	c.phase = PhaseStopping
 	if err := c.stopTarget(ctx); err != nil {
 		// @ fold c.Mem()
@@ -508,7 +513,7 @@ func (c *core) removeDirectory(ctx context.Context) error {
 	return c.fs.RemoveAll(ctx, *c.plan.dir)
 }
 
-// @ requires ctx != nil && acc(&c.fs, _) && acc(&c.plan, _) && acc(&c.log, _)
+// @ requires ctx != nil && acc(&c.fs, _) && acc(&c.plan, _) && acc(&c.log, _) && acc(&c.commit, 1/2)
 // @ preserves acc(&c.commit, 1/2)
 // @ requires c.fs != nil && acc(c.fs.Mem(), _) && (c.plan.dir != nil ==> acc(c.plan.dir, _))
 // @ requires !c.commit

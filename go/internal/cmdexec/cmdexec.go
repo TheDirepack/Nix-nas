@@ -416,14 +416,16 @@ func (r Result) OK() bool { return r.Code == 0 }
 type Runner interface {
 	// @ pred Mem()
 
-	// @ requires ctx != nil && acc(Mem(), _) && c.Inv()
+	// @ preserves acc(Mem(), _)
+	// @ requires ctx != nil && c.Inv()
 	// @ ensures c.Inv()
 	// @ ensures c.HasStdin() ==> c.Stdin() == old(c.Stdin())
 	// @ ensures forall i int :: { &res.Stdout[i] } 0 <= i && i < len(res.Stdout) ==> acc(&res.Stdout[i])
 	// @ ensures forall i int :: { &res.Stderr[i] } 0 <= i && i < len(res.Stderr) ==> acc(&res.Stderr[i])
 	Run(ctx context.Context, c Command) (res Result, err error)
 
-	// @ requires ctx != nil && acc(Mem(), _) && c.Inv()
+	// @ preserves acc(Mem(), _)
+	// @ requires ctx != nil && c.Inv()
 	// @ ensures c.Inv()
 	// @ ensures c.HasStdin() ==> c.Stdin() == old(c.Stdin())
 	// @ ensures s.Mem()
@@ -431,7 +433,8 @@ type Runner interface {
 	// @ ensures forall i int :: { &res.Stderr[i] } 0 <= i && i < len(res.Stderr) ==> acc(&res.Stderr[i])
 	RunSecret(ctx context.Context, c Command) (s secret.Secret, res Result, err error)
 
-	// @ requires ctx != nil && acc(Mem(), _) && acc(c.Inv(), _)
+	// @ preserves acc(Mem(), _)
+	// @ requires ctx != nil && acc(c.Inv(), _)
 	// @ ensures forall i int :: { &res.Stdout[i] } 0 <= i && i < len(res.Stdout) ==> acc(&res.Stdout[i])
 	// @ ensures forall i int :: { &res.Stderr[i] } 0 <= i && i < len(res.Stderr) ==> acc(&res.Stderr[i])
 	RunRoot(ctx context.Context, c Privileged) (res Result, err error)
@@ -612,7 +615,8 @@ func (r *OS) run(ctx context.Context, argv []string, stdin *secret.Payload, stdo
 
 // Run executes an unprivileged command.
 //
-// @ requires ctx != nil && acc(r.Mem(), _) && c.Inv()
+// @ preserves acc(r.Mem(), _)
+// @ requires ctx != nil && c.Inv()
 // @ ensures c.Inv()
 // @ ensures c.HasStdin() ==> c.Stdin() == old(c.Stdin())
 // @ ensures forall i int :: { &res.Stdout[i] } 0 <= i && i < len(res.Stdout) ==> acc(&res.Stdout[i])
@@ -627,7 +631,8 @@ func (r *OS) Run(ctx context.Context, c Command) (res Result, err error) {
 
 // RunSecret executes c and returns its stdout as a secret.
 //
-// @ requires ctx != nil && acc(r.Mem(), _) && c.Inv()
+// @ preserves acc(r.Mem(), _)
+// @ requires ctx != nil && c.Inv()
 // @ ensures c.Inv()
 // @ ensures c.HasStdin() ==> c.Stdin() == old(c.Stdin())
 // @ ensures s.Mem()
@@ -643,7 +648,8 @@ func (r *OS) RunSecret(ctx context.Context, c Command) (s secret.Secret, res Res
 
 // RunRoot executes a privileged command with stdin bound to /dev/null.
 //
-// @ requires ctx != nil && acc(r.Mem(), _) && acc(c.Inv(), _)
+// @ preserves acc(r.Mem(), _)
+// @ requires ctx != nil && acc(c.Inv(), _)
 // @ ensures forall i int :: { &res.Stdout[i] } 0 <= i && i < len(res.Stdout) ==> acc(&res.Stdout[i])
 // @ ensures forall i int :: { &res.Stderr[i] } 0 <= i && i < len(res.Stderr) ==> acc(&res.Stderr[i])
 func (r *OS) RunRoot(ctx context.Context, c Privileged) (res Result, err error) {
