@@ -54,7 +54,7 @@ The invariants are quoted from [invariants.md](invariants.md) by heading and bul
 
 Each row names the protected boundary, the code, the property in Gobra terms, and what it trusts. Stub references use `pkg.Func` (§4). Assumptions `A-n` are listed in §4.3. Tiers are defined in §3. "Ghost" means spec-only state that is erased at compile time.
 
-The tiers describe required coverage. This foundation stage enables the process-hardening job and its negative controls in CI. The V2 request proofs and caller/runtime evidence belong to the later V2 migration section. The remaining register describes planned obligations, not accepted proof results for this branch.
+The tiers describe required coverage. This foundation stage gates `internal/hardening`, `internal/syspath`, and `internal/hostfs` and their negative controls in CI (while `internal/{config,txn,cmdexec}` await the `internal/secret` keyword and contract extraction in #292). The V2 request proofs and caller/runtime evidence belong to the later V2 migration section. The remaining register describes planned obligations, not accepted proof results for this branch.
 
 ### 2.1 Path authority: `syspath` (group G2)
 
@@ -237,7 +237,7 @@ The tiers describe required coverage. This foundation stage enables the process-
 | C-05 | child process lifecycle (pipe EPIPE, SIGTERM then grace then SIGKILL, process group kill) | OS processes and goroutines | `TestChildExitWithUnreadPayload`, `TestCancellationWithUnreadPayload`, `TestInstallSecretPipesExactBytesUsingNoninteractiveSudo` |
 | C-06 | kernel semantics of `RENAME_NOREPLACE`, `O_NOFOLLOW`, `O_EXCL`, `link(2)`, `os.Root` confinement and `/proc/self/fd` | no filesystem state model; only the flags passed are proven | `TestMoveRefusesExistingDestination`, `TestMoveDoesNotTraverseSymlinkedParent`, `TestLinkFallbackPreservesAnExistingDestination`, `TestRootFileOperationsUseTheNamedEntry`, `TestWriteNewPrivateFileRefusesExistingAndEscapes`, `TestInstallPrivateFileRefusesSymlinksAndAtomicallyReplacesDestination`, `TestExtractRefusesExistingSymlinkAncestor`, `TestReplaceAndRemoveRefuseSymlinkAuthority` |
 | C-07 | external tool semantics (GNU `mv/rm/install/test/realpath`, `systemctl`, `keepassxc-cli`, `zfs`, `zpool`, `wipefs`, `lsblk`) | outside the program | `TestDirectFSRejectsAnOccupiedDestination`, `txn_test.go` fault injection, `tests/test_nas_secrets_blackbox.py`, `cmd/nas-zfs` and `cmd/nas-setup-storage` tests, QEMU suite |
-| C-08 | regex-defined alphabets (`syspath` Unit/Account, config email, Cockpit job/service ids, ZFS pool/dataset/property) | the `regexp` stub has no matching semantics | `TestCLIRejectsBeforeDispatch`, `TestInvalidConfigurationNeverInvokesZFS`; **gap:** `syspath` has no Go test of its regexes |
+| C-08 | regex-defined alphabets (`syspath` Unit/Account, config email, Cockpit job/service ids, ZFS pool/dataset/property) | the `regexp` stub has no matching semantics | `TestUnitAndTargetRegexValidation`, `TestAccountRegexValidation`, `TestCLIRejectsBeforeDispatch`, `TestInvalidConfigurationNeverInvokesZFS` |
 | C-09 | JSON decoder semantics (unknown fields, duplicate keys, surrogate replacement) | opaque decoder | `TestBodyContract`, `TestCLIRejectsInvalidJSON`, `TestReadPlanAcceptsOneValidatedObject`, `TestExecute` |
 | C-10 | HTTP transport policy (timeouts, keep-alive, peer credentials) | `net/http` server internals | `TestSameOrigin`, `TestGroupHeaderParsing`, `tests/test_unlock_api.py` |
 | C-11 | Authentik readiness wait and signal forwarding | `select`, timers, HTTP | `tests/test_nas_secrets_blackbox.py`, `tests/test_contract_identity.py` |
@@ -435,10 +435,23 @@ Each group edits only its own subsection. Format: `ID | mutation | reported erro
 
 ### 8.2 G2 `exec`
 
+| ID | Mutation | Reported error |
+|---|---|---|
+| GOBRA-PATH-01/03, rooted path | Replace `strings.HasPrefix(s, "/")` guard in `NewAbs` with `false` | Postcondition might not hold: `err == nil ==> !res.IsZero() && res.IsRooted()`. Checked by `--check-negative`. |
+| GOBRA-PATH-02, single component | Accept `".."` in `NewName` (`s == "..."`) | Postcondition might not hold: `res.String() != ".."`. Checked by `--check-negative`. |
+| GOBRA-PATH-03, no dot-dot | Accept `".."` components in `NewAbsNoDotDot` (`part == "..."`) | Loop invariant might not be preserved: `strings.SplitSpec(s, "/")[j] != ".."`. Checked by `--check-negative`. |
+| GOBRA-PATH-04, unit option prefix | Drop `!strings.HasPrefix(s, "-")` check in `NewUnit` | Postcondition might not hold: `!strings.HasPrefix(s, "-")`. Checked by `--check-negative`. |
+| GOBRA-PATH-04, target suffix | Drop `strings.HasSuffix(s, ".target")` check in `NewTarget` | Postcondition might not hold: `strings.HasSuffix(s, ".target")`. Checked by `--check-negative`. |
+| GOBRA-PATH-05, overlap symmetry | Drop `strings.HasPrefix(b.p, a.p+"/")` branch in `Abs.Overlaps` | Postcondition might not hold: `a.Overlaps(b) == b.Overlaps(a)`. Checked by `--check-negative`. |
+
 ### 8.3 G3 `fs`
 
 | ID | Mutation | Reported error |
 |---|---|---|
+| GOBRA-FS-01, directory walk | Omit `O_NOFOLLOW` / `O_DIRECTORY` flags on `unix.Openat` in `openDir` (`unix.O_PATH` only) | Loop invariant might not be preserved: `unix.OpenFlags(fd) == directoryFlags`. Checked by `--check-negative`. |
+| GOBRA-FS-02, parent guard | Drop `!p.IsRoot()` rejection from `openParent` | Postcondition might not hold: `!p.IsRoot()`. Checked by `--check-negative`. |
+| GOBRA-FS-03, non-replacing swap | Return `nil` directly from `MoveNoReplace` without calling `move` / `Renameat2(RENAME_NOREPLACE)` | Postcondition might not hold: permission to `unix.NonReplacing()` might not suffice. Checked by `--check-negative`. |
+| GOBRA-FS-04, KDBX move-aside | Bypass `S_IFREG` check in `linkThenUnlink` | Assert might fail: `initial.Mode&unix.S_IFMT == unix.S_IFREG`. Checked by `--check-negative`. |
 | GOBRA-V2-05, desired-state snapshot | Accept a nonempty compiled digest when the observed digest differs | The equality postcondition fails. Checked by `--check-negative`. |
 | GOBRA-V2-06, traversal budget | Admit a node without decrementing the remaining budget | Postcondition might not hold, `decision == NodeAccepted ==> next == remaining-1`. |
 | GOBRA-V2-07, Cockpit route | Omit the admin capability comparison from the authorization gate | Postcondition might not hold at `go/internal/v2request/cockpit.go:10`. |

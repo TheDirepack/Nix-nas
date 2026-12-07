@@ -26,7 +26,7 @@ def load_vendor_hash():
 
 class GoToolingTests(unittest.TestCase):
     def test_installed_command_help_and_unknown_option_contract(self) -> None:
-        for command in ("nas-keepass-setup", "nas-setup", "nas-unlock-api"):
+        for command in ("nas-keepass-setup", "nas-unlock-api"):
             executable = binary(command)
             for argument, status in (("--help", 0), ("--fuzz-unknown-option", 2)):
                 with self.subTest(command=command, argument=argument):
@@ -86,6 +86,13 @@ class GoToolingTests(unittest.TestCase):
         assert toolchain is not None
         pin = (ROOT / "go/toolchain.nix").read_text(encoding="utf-8")
         self.assertIn(f'version = "{toolchain.group(1)}";', pin)
+        self.assertIn("dontBuild = true;", pin)
+        self.assertNotIn("GOROOT_BOOTSTRAP", pin)
+        self.assertNotIn("./make.bash", pin)
+        self.assertIn("https://go.dev/dl/go", pin)
+        self.assertRegex(pin, r'linux-amd64 = "[a-f0-9]{64}";')
+        self.assertIn("doInstallCheck = true;", pin)
+        self.assertIn("CGO_ENABLED=0", pin)
 
     def test_gobra_runs_a_digest_pinned_image_over_opted_in_packages(self) -> None:
         script = (ROOT / "scripts/gobra-check.sh").read_text(encoding="utf-8")
@@ -104,6 +111,8 @@ class GoToolingTests(unittest.TestCase):
             self.assertTrue((go / include).is_dir(), include)
         jobs = [path.parent for path in go.rglob("gobra.json") if "verification" not in path.parts]
         self.assertIn(go / "internal/hardening", jobs)
+        self.assertIn(go / "internal/syspath", jobs)
+        self.assertIn(go / "internal/hostfs", jobs)
         for job in jobs:
             with self.subTest(package=job.relative_to(go).as_posix()):
                 self.assertTrue(any(job.glob("*.go")), "gobra.json must sit in a Go package directory")

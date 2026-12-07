@@ -193,6 +193,7 @@ decreases _
 func Stat(name string) (r0 FileInfo, r1 error)
 
 type File struct {
+	file int
 }
 
 type FileInfo = fs.FileInfo

@@ -71,6 +71,7 @@ type FileInfo interface {
 
 	ModTime() (r0 time.Time)
 
+	decreases
 	Mode() (r0 FileMode)
 
 	Name() (r0 string)

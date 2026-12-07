@@ -40,27 +40,46 @@ type Verifier struct {
 /*@
 ghost
 decreases len(xs)
-pure func accountSecrets(xs seq[AccountPassword]) seq[Secret] {
-	return len(xs) == 0 ? seq[Secret]{} : accountSecrets(xs[:len(xs)-1]) ++ seq[Secret]{ xs[len(xs)-1].Password }
+pure func AccountSecrets(xs seq[AccountPassword]) seq[Secret] {
+	return len(xs) == 0 ? seq[Secret]{} : AccountSecrets(xs[:len(xs)-1]) ++ seq[Secret]{ xs[len(xs)-1].Password }
 }
 
 ghost
-ensures forall i int :: { xs[i] } 0 <= i && i < len(xs) ==> xs[i].Password elem accountSecrets(xs)
+ensures forall i int :: { xs[i] } 0 <= i && i < len(xs) ==> xs[i].Password elem AccountSecrets(xs)
 decreases len(xs)
-func accountSecretsCover(xs seq[AccountPassword]) {
+func AccountSecretsCover(xs seq[AccountPassword]) {
 	if len(xs) > 0 {
-		accountSecretsCover(xs[:len(xs)-1])
+		AccountSecretsCover(xs[:len(xs)-1])
 		assert forall i int :: { xs[:len(xs)-1][i] } 0 <= i && i < len(xs)-1 ==> xs[:len(xs)-1][i] == xs[i]
 	}
+}
+
+ghost
+requires forall s Secret :: { s elem AccountSecrets(xs) } s elem AccountSecrets(xs) ==> s.Mem()
+requires a.Password.Mem() && len(a.Password.View()) > 0
+ensures forall s Secret :: { s elem AccountSecrets(xs ++ seq[AccountPassword]{ a }) } s elem AccountSecrets(xs ++ seq[AccountPassword]{ a }) ==> s.Mem()
+decreases
+func ExtendAccountSecrets(xs seq[AccountPassword], a AccountPassword) {
+	if a.Password elem AccountSecrets(xs) {
+		unfold a.Password.Mem()
+		unfold acc(a.Password.Mem(), 1/16)
+	}
+	ys := xs ++ seq[AccountPassword]{ a }
+	assert len(ys) == len(xs) + 1 && ys[len(xs)] == a
+	assert forall j int :: { ys[:len(xs)][j] } 0 <= j && j < len(xs) ==> ys[:len(xs)][j] == xs[j]
+	assert ys[:len(xs)] == xs
+	assert AccountSecrets(ys) == AccountSecrets(xs) ++ seq[Secret]{ a.Password }
 }
 @*/
 
 // @ trusted
 // @ requires forall i int :: { &accounts[i] } 0 <= i && i < len(accounts) ==> acc(&accounts[i], 1/64)
 // @ ensures forall i int :: { &accounts[i] } 0 <= i && i < len(accounts) ==> acc(&accounts[i], 1/64)
+// @ ensures seq(accounts) == old(seq(accounts))
 // @ ensures len(out) == len(accounts)
 // @ ensures forall i int :: { &out[i] } 0 <= i && i < len(out) ==> acc(&out[i])
-// @ ensures forall i int :: { out[i] } 0 <= i && i < len(out) ==> out[i] elem seq(accounts)
+// @ ensures forall i int :: { &out[i] } 0 <= i && i < len(out) ==> out[i] elem seq(accounts)
+// @ ensures forall i int :: { &out[i] } 0 <= i && i < len(out) ==> out[i].Password elem AccountSecrets(seq(accounts))
 // @ decreases _
 func sortedInputs(accounts []AccountPassword) (out []AccountPassword) {
 	out = slices.Clone(accounts)
@@ -75,6 +94,35 @@ func sortedInputs(accounts []AccountPassword) (out []AccountPassword) {
 	return out
 }
 
+// @ requires forall i int :: { &dst[i] } 0 <= i && i < len(dst) ==> acc(&dst[i])
+// @ ensures forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i])
+// @ decreases
+func appendPythonJSONRune(dst []byte, r rune) (res []byte) {
+	switch {
+	case r == '"':
+		return append( /*@ perm(1/2), @*/ dst, '\\', '"')
+	case r == '\\':
+		return append( /*@ perm(1/2), @*/ dst, '\\', '\\')
+	case r == '\n':
+		return append( /*@ perm(1/2), @*/ dst, '\\', 'n')
+	case r == '\r':
+		return append( /*@ perm(1/2), @*/ dst, '\\', 'r')
+	case r == '\t':
+		return append( /*@ perm(1/2), @*/ dst, '\\', 't')
+	case r == '\b':
+		return append( /*@ perm(1/2), @*/ dst, '\\', 'b')
+	case r == '\f':
+		return append( /*@ perm(1/2), @*/ dst, '\\', 'f')
+	case r >= 0x20 && r <= 0x7e:
+		return append( /*@ perm(1/2), @*/ dst, byte(r))
+	case r > 0xffff:
+		hi, lo := utf16.EncodeRune(r)
+		return fmt.Appendf(dst, `\u%04x\u%04x`, hi, lo)
+	default:
+		return fmt.Appendf(dst, `\u%04x`, r)
+	}
+}
+
 // appendPythonJSONString matches json.dumps(ensure_ascii=True).
 //
 // @ requires forall i int :: { &dst[i] } 0 <= i && i < len(dst) ==> acc(&dst[i])
@@ -83,41 +131,31 @@ func sortedInputs(accounts []AccountPassword) (out []AccountPassword) {
 // @ ensures forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i])
 // @ decreases
 func appendPythonJSONString(dst, s []byte) (res []byte) {
-	// @ ghost s0 := s
 	dst = append( /*@ perm(1/2), @*/ dst, '"')
-	// @ invariant forall i int :: { &dst[i] } 0 <= i && i < len(dst) ==> acc(&dst[i])
-	// @ invariant forall i int :: { &s0[i] } 0 <= i && i < len(s0) ==> acc(&s0[i], 1/64)
-	// @ invariant 0 <= len(s) && len(s) <= len(s0) && s === s0[len(s0)-len(s):]
-	// @ decreases len(s)
-	for len(s) > 0 {
-		// @ assert forall i int :: { &s[i] } 0 <= i && i < len(s) ==> &s[i] == &s0[len(s0)-len(s)+i]
-		r, size := utf8.DecodeRune(s)
-		s = s[size:]
-		switch {
-		case r == '"':
-			dst = append( /*@ perm(1/2), @*/ dst, '\\', '"')
-		case r == '\\':
-			dst = append( /*@ perm(1/2), @*/ dst, '\\', '\\')
-		case r == '\n':
-			dst = append( /*@ perm(1/2), @*/ dst, '\\', 'n')
-		case r == '\r':
-			dst = append( /*@ perm(1/2), @*/ dst, '\\', 'r')
-		case r == '\t':
-			dst = append( /*@ perm(1/2), @*/ dst, '\\', 't')
-		case r == '\b':
-			dst = append( /*@ perm(1/2), @*/ dst, '\\', 'b')
-		case r == '\f':
-			dst = append( /*@ perm(1/2), @*/ dst, '\\', 'f')
-		case r >= 0x20 && r <= 0x7e:
-			dst = append( /*@ perm(1/2), @*/ dst, byte(r))
-		case r > 0xffff:
-			hi, lo := utf16.EncodeRune(r)
-			dst = fmt.Appendf(dst, `\u%04x\u%04x`, hi, lo)
-		default:
-			dst = fmt.Appendf(dst, `\u%04x`, r)
-		}
+	// @ invariant 0 <= i && i <= len(s)
+	// @ invariant forall j int :: { &dst[j] } 0 <= j && j < len(dst) ==> acc(&dst[j])
+	// @ invariant forall j int :: { &s[j] } 0 <= j && j < len(s) ==> acc(&s[j], 1/64)
+	// @ decreases len(s) - i
+	for i := 0; i < len(s); {
+		// @ assert forall k int :: { &s[i:][k] } 0 <= k && k < len(s)-i ==> &s[i:][k] == &s[i+k]
+		r, size := utf8.DecodeRune(s[i:])
+		i += size
+		dst = appendPythonJSONRune(dst, r)
 	}
 	return append( /*@ perm(1/2), @*/ dst, '"')
+}
+
+// @ requires forall i int :: { &dst[i] } 0 <= i && i < len(dst) ==> acc(&dst[i])
+// @ requires acc(s.Mem(), 1/32)
+// @ ensures acc(s.Mem(), 1/32)
+// @ ensures forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i])
+// @ decreases
+func appendPythonJSONSecret(dst []byte, s Secret) (res []byte) {
+	pw := s.bytes()
+	// @ unfold acc(s.Mem(), 1/32)
+	res = appendPythonJSONString(dst, pw)
+	// @ fold acc(s.Mem(), 1/32)
+	return res
 }
 
 // verifierMaterial is json.dumps({"keepass": ..., "accounts": sorted(...)},
@@ -125,21 +163,20 @@ func appendPythonJSONString(dst, s []byte) (res []byte) {
 //
 // @ requires acc(keepass.Mem(), 1/16)
 // @ requires forall i int :: { &accounts[i] } 0 <= i && i < len(accounts) ==> acc(&accounts[i], 1/32)
-// @ requires forall s Secret :: { s elem accountSecrets(seq(accounts)) } s elem accountSecrets(seq(accounts)) ==> acc(s.Mem(), 1/16)
+// @ requires forall s Secret :: { s elem AccountSecrets(seq(accounts)) } s elem AccountSecrets(seq(accounts)) ==> acc(s.Mem(), 1/16)
 // @ ensures acc(keepass.Mem(), 1/16)
 // @ ensures forall i int :: { &accounts[i] } 0 <= i && i < len(accounts) ==> acc(&accounts[i], 1/32)
-// @ ensures forall s Secret :: { s elem accountSecrets(seq(accounts)) } s elem accountSecrets(seq(accounts)) ==> acc(s.Mem(), 1/16)
+// @ ensures forall s Secret :: { s elem AccountSecrets(seq(accounts)) } s elem AccountSecrets(seq(accounts)) ==> acc(s.Mem(), 1/16)
 // @ ensures forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i])
 // @ decreases
 func verifierMaterial(keepass Secret, accounts []AccountPassword) (res []byte) {
-	// @ accountSecretsCover(seq(accounts))
-	// @ ghost all := accountSecrets(seq(accounts))
+	// @ AccountSecretsCover(seq(accounts))
+	// @ ghost all := AccountSecrets(seq(accounts))
 	out := []byte(`{"accounts":[`)
 	sorted := sortedInputs(accounts)
+	// @ assert AccountSecrets(seq(accounts)) == all
 	// @ invariant forall j int :: { &sorted[j] } 0 <= j && j < len(sorted) ==> acc(&sorted[j])
-	// @ invariant forall j int :: { &accounts[j] } 0 <= j && j < len(accounts) ==> acc(&accounts[j], 1/64)
-	// @ invariant forall j int :: { sorted[j] } 0 <= j && j < len(sorted) ==> sorted[j] elem seq(accounts)
-	// @ invariant forall j int :: { accounts[j] } 0 <= j && j < len(accounts) ==> accounts[j].Password elem all
+	// @ invariant forall j int :: { &sorted[j] } 0 <= j && j < len(sorted) ==> sorted[j].Password elem all
 	// @ invariant forall s Secret :: { s elem all } s elem all ==> acc(s.Mem(), 1/16)
 	// @ invariant forall j int :: { &out[j] } 0 <= j && j < len(out) ==> acc(&out[j])
 	// @ decreases len(sorted) - i0
@@ -150,28 +187,20 @@ func verifierMaterial(keepass Secret, accounts []AccountPassword) (res []byte) {
 		out = append( /*@ perm(1/2), @*/ out, '[')
 		out = appendPythonJSONString(out, []byte(a.Username))
 		out = append( /*@ perm(1/2), @*/ out, ',')
-		// @ assert a elem seq(accounts)
-		// @ assert exists k int :: { accounts[k] } 0 <= k && k < len(accounts) && accounts[k] == a
-		pw := a.Password.bytes()
-		// @ unfold acc(a.Password.Mem(), 1/16)
-		out = appendPythonJSONString(out, pw)
-		// @ fold acc(a.Password.Mem(), 1/16)
+		out = appendPythonJSONSecret(out, a.Password)
 		out = append( /*@ perm(1/2), @*/ out, ']')
 	}
 	out = append( /*@ perm(1/2), @*/ out, []byte(`],"keepass":`)...)
-	kp := keepass.bytes()
-	// @ unfold acc(keepass.Mem(), 1/16)
-	out = appendPythonJSONString(out, kp)
-	// @ fold acc(keepass.Mem(), 1/16)
+	out = appendPythonJSONSecret(out, keepass)
 	return append( /*@ perm(1/2), @*/ out, '}')
 }
 
 // @ requires acc(keepass.Mem(), 1/16)
 // @ requires forall i int :: { &accounts[i] } 0 <= i && i < len(accounts) ==> acc(&accounts[i], 1/32)
-// @ requires forall s Secret :: { s elem accountSecrets(seq(accounts)) } s elem accountSecrets(seq(accounts)) ==> acc(s.Mem(), 1/16)
+// @ requires forall s Secret :: { s elem AccountSecrets(seq(accounts)) } s elem AccountSecrets(seq(accounts)) ==> acc(s.Mem(), 1/16)
 // @ ensures acc(keepass.Mem(), 1/16)
 // @ ensures forall i int :: { &accounts[i] } 0 <= i && i < len(accounts) ==> acc(&accounts[i], 1/32)
-// @ ensures forall s Secret :: { s elem accountSecrets(seq(accounts)) } s elem accountSecrets(seq(accounts)) ==> acc(s.Mem(), 1/16)
+// @ ensures forall s Secret :: { s elem AccountSecrets(seq(accounts)) } s elem AccountSecrets(seq(accounts)) ==> acc(s.Mem(), 1/16)
 // @ ensures err == nil ==> len(res) == 64
 // @ decreases
 func verifierDigest(keepass Secret, accounts []AccountPassword, salt []byte) (res string, err error) {
@@ -188,10 +217,10 @@ func verifierDigest(keepass Secret, accounts []AccountPassword, salt []byte) (re
 //
 // @ requires acc(keepass.Inner().Mem(), 1/16)
 // @ requires forall i int :: { &accounts[i] } 0 <= i && i < len(accounts) ==> acc(&accounts[i], 1/32)
-// @ requires forall s Secret :: { s elem accountSecrets(seq(accounts)) } s elem accountSecrets(seq(accounts)) ==> acc(s.Mem(), 1/16)
+// @ requires forall s Secret :: { s elem AccountSecrets(seq(accounts)) } s elem AccountSecrets(seq(accounts)) ==> acc(s.Mem(), 1/16)
 // @ ensures acc(keepass.Inner().Mem(), 1/16)
 // @ ensures forall i int :: { &accounts[i] } 0 <= i && i < len(accounts) ==> acc(&accounts[i], 1/32)
-// @ ensures forall s Secret :: { s elem accountSecrets(seq(accounts)) } s elem accountSecrets(seq(accounts)) ==> acc(s.Mem(), 1/16)
+// @ ensures forall s Secret :: { s elem AccountSecrets(seq(accounts)) } s elem AccountSecrets(seq(accounts)) ==> acc(s.Mem(), 1/16)
 // @ ensures err == nil ==> res.Algorithm == VerifierAlgorithm && len(res.Salt) == 32 && len(res.Digest) == 64
 // @ decreases
 func NewVerifier(keepass KeePassPassword, accounts []AccountPassword) (res Verifier, err error) {
@@ -236,10 +265,10 @@ func isLowerHex(s string, n int) (res bool) {
 //
 // @ requires acc(keepass.Inner().Mem(), 1/16)
 // @ requires forall i int :: { &accounts[i] } 0 <= i && i < len(accounts) ==> acc(&accounts[i], 1/32)
-// @ requires forall s Secret :: { s elem accountSecrets(seq(accounts)) } s elem accountSecrets(seq(accounts)) ==> acc(s.Mem(), 1/16)
+// @ requires forall s Secret :: { s elem AccountSecrets(seq(accounts)) } s elem AccountSecrets(seq(accounts)) ==> acc(s.Mem(), 1/16)
 // @ ensures acc(keepass.Inner().Mem(), 1/16)
 // @ ensures forall i int :: { &accounts[i] } 0 <= i && i < len(accounts) ==> acc(&accounts[i], 1/32)
-// @ ensures forall s Secret :: { s elem accountSecrets(seq(accounts)) } s elem accountSecrets(seq(accounts)) ==> acc(s.Mem(), 1/16)
+// @ ensures forall s Secret :: { s elem AccountSecrets(seq(accounts)) } s elem AccountSecrets(seq(accounts)) ==> acc(s.Mem(), 1/16)
 // @ ensures v.Algorithm != VerifierAlgorithm ==> !ok && err == nil
 // @ ensures len(v.Salt) != 32 ==> !ok && err == nil
 // @ ensures (exists i int :: { v.Salt[i] } 0 <= i && i < len(v.Salt) && !lowerHexSpec(v.Salt[i])) ==> !ok && err == nil
@@ -293,6 +322,26 @@ func failUnquote(out []byte, bad error) (res Secret, err error) {
 	return Secret{}, bad
 }
 
+// @ ensures ok ==> esc >= 0x20
+// @ decreases
+func simpleJSONEscape(esc byte) (b byte, ok bool) {
+	switch esc {
+	case '"', '\\', '/':
+		return esc, true
+	case 'b':
+		return '\b', true
+	case 'f':
+		return '\f', true
+	case 'n':
+		return '\n', true
+	case 'r':
+		return '\r', true
+	case 't':
+		return '\t', true
+	}
+	return 0, false
+}
+
 // UnquoteJSONString decodes one JSON string token into a secret without an
 // intermediate Go string. Invalid escapes, lone surrogates, raw control
 // characters and invalid UTF-8 are rejected.
@@ -316,6 +365,7 @@ func UnquoteJSONString(raw []byte) (res Secret, err error) {
 	out := make([]byte, 0, len(body))
 	// @ invariant forall j int :: { &raw[j] } 0 <= j && j < len(raw) ==> acc(&raw[j], 1/64)
 	// @ invariant forall j int :: { &out[j] } 0 <= j && j < len(out) ==> acc(&out[j])
+	// @ invariant len(raw) >= 2 && raw[0] == '"' && raw[len(raw)-1] == '"'
 	// @ invariant 0 <= i && i <= len(body)
 	// @ invariant len(body) == len(raw)-2 && forall j int :: { &body[j] } 0 <= j && j < len(body) ==> &body[j] == &raw[j+1]
 	// @ invariant forall j int :: { raw[j] } 1 <= j && j < i+1 ==> raw[j] >= 0x20
@@ -327,10 +377,13 @@ func UnquoteJSONString(raw []byte) (res Secret, err error) {
 		case c == '"' || c < 0x20:
 			return failUnquote(out, bad)
 		case c != '\\':
+			// @ assert forall k int :: { &body[i:][k] } 0 <= k && k < len(body)-i ==> &body[i:][k] == &body[i+k]
 			r, size := utf8.DecodeRune(body[i:])
 			if r == utf8.RuneError && size <= 1 {
 				return failUnquote(out, bad)
 			}
+			// @ assert raw[i+1] == c && raw[i+1] >= 0x20 && raw[i+1] != '"'
+			// @ assert forall j int :: { raw[j] } i+1 < j && j < i+1+size ==> raw[j] == body[i:][j-(i+1)] && 0x80 <= raw[j] && raw[j] < 0xC0
 			out = append( /*@ perm(1/128), @*/ out, body[i:i+size]...)
 			i += size
 			continue
@@ -338,26 +391,18 @@ func UnquoteJSONString(raw []byte) (res Secret, err error) {
 		if i+1 >= len(body) {
 			return failUnquote(out, bad)
 		}
+		// @ ghost escStart := i
+		// @ assert raw[escStart+1] == '\\'
 		esc := body[i+1]
 		i += 2
-		switch esc {
-		case '"', '\\', '/':
-			out = append( /*@ perm(1/2), @*/ out, esc)
-		case 'b':
-			out = append( /*@ perm(1/2), @*/ out, '\b')
-		case 'f':
-			out = append( /*@ perm(1/2), @*/ out, '\f')
-		case 'n':
-			out = append( /*@ perm(1/2), @*/ out, '\n')
-		case 'r':
-			out = append( /*@ perm(1/2), @*/ out, '\r')
-		case 't':
-			out = append( /*@ perm(1/2), @*/ out, '\t')
-		case 'u':
+		if b, ok := simpleJSONEscape(esc); ok {
+			out = append( /*@ perm(1/2), @*/ out, b)
+		} else if esc == 'u' {
 			r, ok := hex4(body, i)
 			if !ok {
 				return failUnquote(out, bad)
 			}
+			// @ assert forall j int :: { raw[j] } i+1 <= j && j < i+5 ==> raw[j] == body[j-1] && hexSpec(raw[j]) && raw[j] >= 0x20 && raw[j] != '"'
 			i += 4
 			if utf16.IsSurrogate(r) {
 				if r >= 0xdc00 || i+6 > len(body) || body[i] != '\\' || body[i+1] != 'u' {
@@ -367,13 +412,16 @@ func UnquoteJSONString(raw []byte) (res Secret, err error) {
 				if !ok || lo < 0xdc00 || lo > 0xdfff {
 					return failUnquote(out, bad)
 				}
+				// @ assert raw[i+1] == '\\' && raw[i+2] == 'u'
+				// @ assert forall j int :: { raw[j] } i+3 <= j && j < i+7 ==> raw[j] == body[j-1] && hexSpec(raw[j]) && raw[j] >= 0x20 && raw[j] != '"'
 				i += 6
 				r = utf16.DecodeRune(r, lo)
 			}
 			out = utf8.AppendRune(out, r)
-		default:
+		} else {
 			return failUnquote(out, bad)
 		}
+		// @ assert raw[escStart+1] == '\\' && raw[escStart+2] == esc && raw[escStart+2] >= 0x20
 	}
 	return FromBytes(out), nil
 }
@@ -388,12 +436,12 @@ func hex4(b []byte, at int) (v rune, ok bool) {
 	if at+4 > len(b) {
 		return 0, false
 	}
-	// @ invariant forall i int :: { &b[i] } 0 <= i && i < len(b) ==> acc(&b[i], 1/256)
-	// @ invariant forall i int :: { &b[at : at+4][i] } 0 <= i && i < 4 ==> acc(&b[at : at+4][i], 1/256)
+	// @ invariant forall i int :: { &b[i] } 0 <= i && i < len(b) ==> acc(&b[i], 1/128)
 	// @ invariant 0 <= i0 && i0 <= 4
 	// @ invariant forall k int :: { b[k] } at <= k && k < at+i0 ==> hexSpec(b[k])
 	// @ decreases 4 - i0
-	for _, c := range b[at : at+4] /*@ with i0 @*/ {
+	for i0 := 0; i0 < 4; i0++ {
+		c := b[at+i0]
 		switch {
 		case '0' <= c && c <= '9':
 			v = v<<4 | rune(c-'0')

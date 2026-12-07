@@ -58,9 +58,9 @@ decreases
 pure func (p PHC) Text() string { return "" }
 @*/
 
-// @ requires acc(p.Inner().Mem(), 1/4)
+// @ requires acc(p.Inner().Mem(), 1/32)
 // @ requires forall i int :: { &dst[i] } 0 <= i && i < len(dst) ==> acc(&dst[i])
-// @ ensures acc(p.Inner().Mem(), 1/4)
+// @ ensures acc(p.Inner().Mem(), 1/32)
 // @ ensures forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i])
 // @ ensures seq(res) == old(seq(dst)) ++ p.Inner().View()
 // @ decreases
@@ -103,9 +103,9 @@ decreases
 pure func (b BcryptHash) Text() string { return "" }
 @*/
 
-// @ requires acc(b.Inner().Mem(), 1/4)
+// @ requires acc(b.Inner().Mem(), 1/32)
 // @ requires forall i int :: { &dst[i] } 0 <= i && i < len(dst) ==> acc(&dst[i])
-// @ ensures acc(b.Inner().Mem(), 1/4)
+// @ ensures acc(b.Inner().Mem(), 1/32)
 // @ ensures forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i])
 // @ ensures seq(res) == old(seq(dst)) ++ b.Inner().View()
 // @ decreases

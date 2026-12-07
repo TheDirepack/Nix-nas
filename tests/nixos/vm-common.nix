@@ -130,8 +130,11 @@ let
     runtimeInputs = [ initializeOciSnapshots ] ++ (with pkgs; [
       coreutils
       gnugrep
+      jq
       python3
       systemd
+      util-linux
+      zfs
     ]);
     text = ''
       ${builtins.readFile ../vm/timeout-budget.sh}

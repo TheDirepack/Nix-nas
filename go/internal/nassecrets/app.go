@@ -23,6 +23,8 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/txn"
 )
 
+// @ import "github.com/TheDirepack/Nix-nas/go/internal/hardening"
+
 // Exit statuses of nas-secrets. The unlock API and setup interpret them.
 const (
 	ExitOK             txn.Exit = 0
@@ -47,7 +49,7 @@ type Fail struct {
 }
 
 /*@
-pred (f *Fail) ErrorMem() { acc(f, _) && f.Code != 0 }
+pred (f *Fail) ErrorMem() { acc(f, _) && 1 <= f.Code }
 
 ghost
 requires acc(f.ErrorMem(), _)
@@ -78,8 +80,10 @@ pure func (f *Fail) code() txn.Exit { return unfolding acc(f.ErrorMem(), _) in f
 // @ decreases
 func (f *Fail) Error() string { return /*@ unfolding f.ErrorMem() in @*/ f.Msg }
 
+// @ *Fail implements error
+
 // @ requires forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)
-// @ requires code != 0
+// @ requires 1 <= code
 // @ ensures res != nil && res.ErrorMem() && res.code() == code
 // @ decreases
 func fail(code txn.Exit, format string, args ...any) (res *Fail) {
@@ -120,7 +124,11 @@ type App struct {
 /*@
 pred (a *App) Inv() {
 	acc(a, _) && acc(a.S, _) && validSettings(a.S) && (a.S.KeyFile != nil ==> acc(a.S.KeyFile, _)) &&
-	a.R != nil && acc(a.R.Mem(), _) && a.In != nil
+	a.R != nil && acc(a.R.Mem(), _) && a.In != nil && a.Out != nil && a.Err != nil && acc(hardening.DumpsDisabled(), _)
+}
+
+pred (a *App) StdinMem() {
+	acc(&a.In, _) && a.In != nil && a.In.Mem()
 }
 
 ghost
@@ -153,7 +161,7 @@ func (a *App) warn(format string, args ...any) {
 }
 
 // @ requires acc(a.Inv(), _)
-// @ ensures acc(res)
+// @ ensures res != nil && acc(res, _) && res.Runner != nil && acc(res.Runner.Mem(), _) && (res.KeyFile != nil ==> acc(res.KeyFile, _))
 // @ decreases
 func (a *App) database() (res *keepass.Database) {
 	// @ unfold acc(a.Inv(), _)
@@ -249,14 +257,22 @@ func (a *App) lock() (f *os.File, err error) {
 	return f, nil
 }
 
+func isRegularFile(path string) bool {
+	st, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	return st.Mode().IsRegular()
+}
+
 // @ requires acc(a.Inv(), _)
 func (a *App) requireDatabase() (err error) {
 	// @ unfold acc(a.Inv(), _)
-	if st, err := os.Stat(a.S.Database.String()); err != nil || !st.Mode().IsRegular() {
+	if !isRegularFile(a.S.Database.String()) {
 		return fail(ExitFailure, "KeePassXC database not found: %s\nCreate or restore the KDBX database, then configure nas.secrets.keepassDatabase.", a.S.Database)
 	}
 	if a.S.KeyFile != nil {
-		if st, err := os.Stat(a.S.KeyFile.String()); err != nil || !st.Mode().IsRegular() {
+		if !isRegularFile(a.S.KeyFile.String()) {
 			return fail(ExitFailure, "KeePassXC key file not found: %s", *a.S.KeyFile)
 		}
 	}
@@ -275,17 +291,21 @@ const (
 
 // unlock is prompt_unlock: read, bound, then verify with db-info.
 //
-// @ requires ctx != nil && acc(a.Inv(), _)
+// @ requires ctx != nil && acc(a.Inv(), _) && (src == FromTerminal || src == FromStdin)
+// @ preserves a.StdinMem()
+// @ ensures err == nil ==> sess != nil && sess.Mem()
 func (a *App) unlock(ctx context.Context, src PasswordSource) (sess *keepass.Session, err error) {
 	// @ unfold acc(a.Inv(), _)
 	if err := a.requireDatabase(); err != nil {
 		return nil, err
 	}
 	var raw secret.Secret
+	// @ unfold a.StdinMem()
 	switch src {
 	case FromStdin:
 		raw, err = a.In.Line()
 		if errors.Is(err, secret.LineMissing) {
+			// @ fold a.StdinMem()
 			return nil, fail(ExitFailure, "Unable to read the KeePass database password from standard input.")
 		}
 	case FromTerminal:
@@ -294,6 +314,7 @@ func (a *App) unlock(ctx context.Context, src PasswordSource) (sess *keepass.Ses
 			err = secret.LineEmpty
 		}
 	}
+	// @ fold a.StdinMem()
 	switch {
 	case errors.Is(err, secret.LineEmpty):
 		return nil, fail(ExitFailure, "%s", secret.ErrPasswordEmpty)
@@ -319,9 +340,13 @@ func (a *App) unlock(ctx context.Context, src PasswordSource) (sess *keepass.Ses
 // password.
 //
 // @ requires acc(a.Inv(), _)
+// @ preserves a.StdinMem()
+// @ ensures err == nil ==> res.Mem()
 func (a *App) readStdinLine(what string) (res secret.Secret, err error) {
 	// @ unfold acc(a.Inv(), _)
+	// @ unfold a.StdinMem()
 	s, err := a.In.Line()
+	// @ fold a.StdinMem()
 	if err != nil {
 		return secret.Secret{}, fail(ExitFailure, "Unable to read the %s.", what)
 	}
@@ -329,9 +354,13 @@ func (a *App) readStdinLine(what string) (res secret.Secret, err error) {
 }
 
 // @ requires acc(a.Inv(), _)
+// @ preserves a.StdinMem()
 func (a *App) expectEOF(context string) (err error) {
 	// @ unfold acc(a.Inv(), _)
-	if err := a.In.ExpectEOF(); err != nil {
+	// @ unfold a.StdinMem()
+	err = a.In.ExpectEOF()
+	// @ fold a.StdinMem()
+	if err != nil {
 		return fail(ExitFailure, "Unexpected extra input while %s.", context)
 	}
 	return nil

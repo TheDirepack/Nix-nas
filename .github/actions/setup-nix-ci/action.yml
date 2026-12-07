@@ -1,6 +1,6 @@
 name: Setup Nix CI
 
-description: Install the pinned Nix runner environment and shared incremental cache.
+description: Install Nix with its native signed binary substituters; CI caches only reusable closure bundles.
 
 inputs:
   github-token:
@@ -19,8 +19,3 @@ runs:
       with:
         github_access_token: ${{ inputs.github-token }}
         enable_kvm: ${{ inputs.enable-kvm }}
-    - name: Enable incremental Nix cache
-      uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
-      with:
-        diagnostic-endpoint: ""
-        use-flakehub: false

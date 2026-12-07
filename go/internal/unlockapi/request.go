@@ -39,9 +39,14 @@ func (s AdminSession) User() AuthentikUser { return s.user }
 type UnlockRequest struct{ password secret.KeePassPassword }
 
 // Password hands the password to the activator.
+// @ pure
+// @ decreases
 func (r UnlockRequest) Password() secret.KeePassPassword { return r.password }
 
 // Destroy zeroises the password.
+// @ requires r.Password().Inner().Mem()
+// @ ensures r.Password().Inner().Mem() && r.Password().Inner().View() == seq[byte]{}
+// @ decreases
 func (r UnlockRequest) Destroy() { r.password.Destroy() }
 
 // apiError is a rejected request with its HTTP status.
@@ -177,7 +182,7 @@ func decodeFields(body []byte) (res map[string]json.RawMessage, err error) {
 }
 
 // @ trusted
-// @ ensures forall j int :: { &raw[j] } 0 <= j && j < len(raw) ==> acc(&raw[j], _)
+// @ ensures forall j int :: { &raw[j] } 0 <= j && j < len(raw) ==> acc(&raw[j], 1/32)
 // @ decreases _
 func rawField(fields map[string]json.RawMessage, name string) (raw json.RawMessage, ok bool) {
 	raw, ok = fields[name]
@@ -196,6 +201,7 @@ func zeroFields(fields map[string]json.RawMessage) {
 // Content-Length bytes, and never more than MaxBodyBytes.
 // @ requires acc(r, _) && r.Body != nil && session.user.name != ""
 // @ ensures rerr != nil ==> acc(rerr)
+// @ ensures rerr == nil ==> res.Password().Inner().Mem()
 func readUnlockRequest(r *http.Request /*@, ghost session AdminSession @*/) (res UnlockRequest, rerr *apiError) {
 	if len(r.TransferEncoding) > 0 || len(r.Header.Values("Transfer-Encoding")) > 0 {
 		return UnlockRequest{}, reject(http.StatusBadRequest, "Transfer-Encoding is not supported.")
@@ -224,6 +230,7 @@ func readUnlockRequest(r *http.Request /*@, ghost session AdminSession @*/) (res
 // @ requires forall j int :: { &body[j] } 0 <= j && j < len(body) ==> acc(&body[j])
 // @ ensures forall j int :: { &body[j] } 0 <= j && j < len(body) ==> acc(&body[j])
 // @ ensures rerr != nil ==> acc(rerr)
+// @ ensures rerr == nil ==> res.Password().Inner().Mem()
 func parseUnlockBody(body []byte) (res UnlockRequest, rerr *apiError) {
 	if !utf8.Valid(body) {
 		return UnlockRequest{}, reject(http.StatusBadRequest, "Unlock request is not valid JSON.")

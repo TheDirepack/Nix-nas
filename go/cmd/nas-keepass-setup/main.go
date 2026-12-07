@@ -80,13 +80,16 @@ func run(args []string) (res int) {
 		}
 		return verifier(stdin, args[1])
 	case "database":
+		// @ assert forall j int :: { &args[1:][j] } 0 <= j && j < len(args[1:]) ==> &args[1:][j] == &args[j+1]
 		return database(stdin, args[1:])
 	}
 	return die(exitUsage, errors.New(usage))
 }
 
-// @ requires acc(hardening.DumpsDisabled(), _)
-func readPassword(stdin *lineio.Stdin) (secret.KeePassPassword, error) {
+// @ requires stdin != nil && stdin.Mem() && acc(hardening.DumpsDisabled(), _)
+// @ ensures stdin.Mem()
+// @ ensures err == nil ==> res.Inner().Mem()
+func readPassword(stdin *lineio.Stdin) (res secret.KeePassPassword, err error) {
 	raw, err := stdin.Line()
 	if err != nil {
 		return secret.KeePassPassword{}, errors.New("KeePass database password must contain exactly one non-empty line without control characters")
@@ -99,8 +102,9 @@ func readPassword(stdin *lineio.Stdin) (secret.KeePassPassword, error) {
 }
 
 // readOptionalAdmin reads an administrator line when one follows.
-// @ requires acc(hardening.DumpsDisabled(), _)
-// @ ensures res != nil ==> acc(res)
+// @ requires stdin != nil && stdin.Mem() && acc(hardening.DumpsDisabled(), _)
+// @ ensures stdin.Mem()
+// @ ensures res != nil ==> acc(res) && (*res).Mem()
 func readOptionalAdmin(stdin *lineio.Stdin) (res *secret.Secret, err error) {
 	raw /*@@@*/, err := stdin.Line()
 	switch {
@@ -116,7 +120,8 @@ func readOptionalAdmin(stdin *lineio.Stdin) (res *secret.Secret, err error) {
 	return &raw, nil
 }
 
-// @ requires acc(hardening.DumpsDisabled(), _)
+// @ requires stdin != nil && stdin.Mem() && acc(hardening.DumpsDisabled(), _)
+// @ ensures stdin.Mem()
 // @ ensures res == exitOK || res == exitFailure
 func checkStrength(stdin *lineio.Stdin) (res int) {
 	pw, err := readPassword(stdin)
@@ -137,9 +142,11 @@ func checkStrength(stdin *lineio.Stdin) (res int) {
 	return exitOK
 }
 
-// @ requires acc(hardening.DumpsDisabled(), _)
+// @ requires stdin != nil && stdin.Mem() && acc(hardening.DumpsDisabled(), _)
+// @ ensures stdin.Mem()
 // @ ensures err == nil ==> 0 <= len(res) && len(res) <= 1024 && eof
 // @ ensures err == nil ==> forall j int :: { &res[j] } 0 <= j && j < len(res) ==> acc(&res[j])
+// @ ensures err == nil ==> forall s secret.Secret :: { s elem secret.AccountSecrets(seq(res)) } s elem secret.AccountSecrets(seq(res)) ==> s.Mem()
 func readAccounts(stdin *lineio.Stdin) (res []secret.AccountPassword, err error /*@, ghost eof bool @*/) {
 	countLine, err := stdin.PlainLine()
 	if err != nil {
@@ -150,8 +157,11 @@ func readAccounts(stdin *lineio.Stdin) (res []secret.AccountPassword, err error 
 		return nil, errors.New("account count is invalid") /*@, false @*/
 	}
 	out := make([]secret.AccountPassword, 0, n)
+	// @ invariant stdin.Mem()
+	// @ invariant acc(hardening.DumpsDisabled(), _)
 	// @ invariant 0 <= i && i <= n && n <= 1024 && len(out) == i
 	// @ invariant forall j int :: { &out[j] } 0 <= j && j < len(out) ==> acc(&out[j])
+	// @ invariant forall s secret.Secret :: { s elem secret.AccountSecrets(seq(out)) } s elem secret.AccountSecrets(seq(out)) ==> s.Mem()
 	// @ decreases n - i
 	for i := 0; i < n; i++ {
 		user, err := stdin.PlainLine()
@@ -162,7 +172,11 @@ func readAccounts(stdin *lineio.Stdin) (res []secret.AccountPassword, err error 
 		if err != nil {
 			return nil, errors.New("account password line is malformed") /*@, false @*/
 		}
-		out = append( /*@ perm(1/2), @*/ out, secret.AccountPassword{Username: user, Password: pw})
+		// @ ghost prev := seq(out)
+		item := secret.AccountPassword{Username: user, Password: pw}
+		// @ secret.ExtendAccountSecrets(prev, item)
+		out = append( /*@ perm(1/2), @*/ out, item)
+		// @ assert seq(out) == prev ++ seq[secret.AccountPassword]{ item }
 	}
 	eofErr := stdin.ExpectEOF()
 	if eofErr != nil {
@@ -171,15 +185,25 @@ func readAccounts(stdin *lineio.Stdin) (res []secret.AccountPassword, err error 
 	return out, nil /*@, true @*/
 }
 
-// @ requires forall j int :: { &accounts[j] } 0 <= j && j < len(accounts) ==> acc(&accounts[j], _)
+// @ requires forall j int :: { &accounts[j] } 0 <= j && j < len(accounts) ==> acc(&accounts[j], 1/32)
+// @ requires forall s secret.Secret :: { s elem secret.AccountSecrets(seq(accounts)) } s elem secret.AccountSecrets(seq(accounts)) ==> s.Mem()
+// @ ensures forall j int :: { &accounts[j] } 0 <= j && j < len(accounts) ==> acc(&accounts[j], 1/32)
+// @ ensures forall s secret.Secret :: { s elem secret.AccountSecrets(seq(accounts)) } s elem secret.AccountSecrets(seq(accounts)) ==> s.Mem()
 func destroyAccounts(accounts []secret.AccountPassword) {
-	// @ invariant forall j int :: { &accounts[j] } 0 <= j && j < len(accounts) ==> acc(&accounts[j], _)
+	// @ ghost accounts0 := seq(accounts)
+	// @ secret.AccountSecretsCover(accounts0)
+	// @ ghost all := secret.AccountSecrets(accounts0)
+	// @ invariant forall j int :: { &accounts[j] } 0 <= j && j < len(accounts) ==> acc(&accounts[j], 1/32)
+	// @ invariant seq(accounts) == accounts0
+	// @ invariant forall j int :: { &accounts[j] } 0 <= j && j < len(accounts) ==> accounts[j].Password elem all
+	// @ invariant forall s secret.Secret :: { s elem all } s elem all ==> s.Mem()
 	for _, a := range accounts {
 		a.Password.Destroy()
 	}
 }
 
-// @ requires acc(hardening.DumpsDisabled(), _)
+// @ requires stdin != nil && stdin.Mem() && acc(hardening.DumpsDisabled(), _)
+// @ ensures stdin.Mem()
 // @ ensures 0 <= res && res <= 3
 func verifier(stdin *lineio.Stdin, action string) (res int) {
 	var stored /*@@@*/ setupkp.StoredVerifier
@@ -226,7 +250,9 @@ func verifier(stdin *lineio.Stdin, action string) (res int) {
 	return exitOK
 }
 
-// @ requires acc(hardening.DumpsDisabled(), _)
+// @ requires stdin != nil && stdin.Mem() && acc(hardening.DumpsDisabled(), _)
+// @ requires forall j int :: { &args[j] } 0 <= j && j < len(args) ==> acc(&args[j], _)
+// @ ensures stdin.Mem()
 // @ ensures 0 <= code && code <= 2
 func database(stdin *lineio.Stdin, args []string) (code int) {
 	fs := flag.NewFlagSet("database", flag.ContinueOnError)

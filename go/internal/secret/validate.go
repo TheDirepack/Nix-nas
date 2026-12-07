@@ -209,9 +209,9 @@ decreases
 pure func (k HexKey) Text() string { return "" }
 @*/
 
-// @ requires acc(k.Inner().Mem(), 1/4)
+// @ requires acc(k.Inner().Mem(), 1/32)
 // @ requires forall i int :: { &dst[i] } 0 <= i && i < len(dst) ==> acc(&dst[i])
-// @ ensures acc(k.Inner().Mem(), 1/4)
+// @ ensures acc(k.Inner().Mem(), 1/32)
 // @ ensures forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i])
 // @ ensures seq(res) == old(seq(dst)) ++ k.Inner().View()
 // @ decreases
@@ -267,9 +267,9 @@ decreases
 pure func (a Atom) Text() string { return "" }
 @*/
 
-// @ requires acc(a.Inner().Mem(), 1/4)
+// @ requires acc(a.Inner().Mem(), 1/32)
 // @ requires forall i int :: { &dst[i] } 0 <= i && i < len(dst) ==> acc(&dst[i])
-// @ ensures acc(a.Inner().Mem(), 1/4)
+// @ ensures acc(a.Inner().Mem(), 1/32)
 // @ ensures forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i])
 // @ ensures seq(res) == old(seq(dst)) ++ a.Inner().View()
 // @ decreases
@@ -368,9 +368,9 @@ decreases
 pure func (t APIToken) Text() string { return "" }
 @*/
 
-// @ requires acc(t.Inner().Mem(), 1/4)
+// @ requires acc(t.Inner().Mem(), 1/32)
 // @ requires forall i int :: { &dst[i] } 0 <= i && i < len(dst) ==> acc(&dst[i])
-// @ ensures acc(t.Inner().Mem(), 1/4)
+// @ ensures acc(t.Inner().Mem(), 1/32)
 // @ ensures forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i])
 // @ ensures seq(res) == old(seq(dst)) ++ t.Inner().View()
 // @ decreases
@@ -427,9 +427,9 @@ decreases
 pure func (t NtfyTopic) Text() string { return "" }
 @*/
 
-// @ requires acc(t.Inner().Mem(), 1/4)
+// @ requires acc(t.Inner().Mem(), 1/32)
 // @ requires forall i int :: { &dst[i] } 0 <= i && i < len(dst) ==> acc(&dst[i])
-// @ ensures acc(t.Inner().Mem(), 1/4)
+// @ ensures acc(t.Inner().Mem(), 1/32)
 // @ ensures forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i])
 // @ ensures seq(res) == old(seq(dst)) ++ t.Inner().View()
 // @ decreases
