@@ -19,10 +19,36 @@ if [[ -z "$runtime" ]]; then
   exit 2
 fi
 
+jobs="${NAS_GOBRA_JOBS:-1}"
+if [[ ! "$jobs" =~ ^[1-9][0-9]*$ ]]; then
+  printf 'gobra-check: NAS_GOBRA_JOBS must be a positive integer\n' >&2
+  exit 2
+fi
+
 check_negative=0
-if [[ "${1:-}" == "--check-negative" ]]; then
-  check_negative=1
-  shift
+skip_baseline=0
+while (($#)); do
+  case "$1" in
+    --check-negative)
+      check_negative=1
+      shift
+      ;;
+    --skip-baseline)
+      skip_baseline=1
+      shift
+      ;;
+    *)
+      break
+      ;;
+  esac
+done
+
+if ((skip_baseline && !check_negative)); then
+  printf 'gobra-check: --skip-baseline requires --check-negative\n' >&2
+  exit 2
+fi
+
+if ((check_negative)); then
   if (($# > 1)); then
     printf 'gobra-check: --check-negative takes at most one job\n' >&2
     exit 2
@@ -67,10 +93,22 @@ verify_job() (
     --config "/src/$2"
 )
 
+fixture_root=""
+run_log_dir=""
+# shellcheck disable=SC2317,SC2329
+cleanup() {
+  if [[ -n "$fixture_root" ]]; then
+    rm -rf -- "$fixture_root"
+  fi
+  if [[ -n "$run_log_dir" ]]; then
+    rm -rf -- "$run_log_dir"
+  fi
+}
+trap cleanup EXIT
+
 source_root="$PWD"
 if ((check_negative)); then
   fixture_root=$(mktemp -d)
-  trap 'rm -rf -- "$fixture_root"' EXIT
   source_root="$fixture_root/source"
   cp -R "$negative_job" "$fixture_root/baseline"
   mkdir -p "$source_root/internal"
@@ -85,10 +123,41 @@ if ((check_negative)); then
 fi
 
 failed=0
-for package in "${packages[@]}"; do
-  printf '== gobra: %s\n' "$package"
-  verify_job "$source_root" "$package" || failed=1
-done
+if ((!skip_baseline)); then
+  if ((jobs == 1 || ${#packages[@]} <= 1)); then
+    for package in "${packages[@]}"; do
+      printf '== gobra: %s\n' "$package"
+      verify_job "$source_root" "$package" || failed=1
+    done
+  else
+    run_log_dir=$(mktemp -d)
+    declare -a pids=()
+    declare -a logs=()
+    running=0
+    for idx in "${!packages[@]}"; do
+      package="${packages[$idx]}"
+      log="$run_log_dir/$idx.log"
+      logs+=("$log")
+      verify_job "$source_root" "$package" >"$log" 2>&1 &
+      pids+=("$!")
+      running=$((running + 1))
+      if ((running >= jobs)); then
+        wait -n || true
+        running=$((running - 1))
+      fi
+    done
+    for idx in "${!packages[@]}"; do
+      package="${packages[$idx]}"
+      rc=0
+      wait "${pids[$idx]}" || rc=$?
+      printf '== gobra: %s\n' "$package"
+      cat "${logs[$idx]}"
+      if ((rc != 0)); then
+        failed=1
+      fi
+    done
+  fi
+fi
 
 if ((check_negative && !failed)); then
   declare -A checked_sources=()
