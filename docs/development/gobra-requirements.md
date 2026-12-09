@@ -54,7 +54,7 @@ The invariants are quoted from [invariants.md](invariants.md) by heading and bul
 
 Each row names the protected boundary, the code, the property in Gobra terms, and what it trusts. Stub references use `pkg.Func` (§4). Assumptions `A-n` are listed in §4.3. Tiers are defined in §3. "Ghost" means spec-only state that is erased at compile time.
 
-The tiers describe required coverage. This foundation stage gates `internal/hardening`, `internal/syspath`, and `internal/hostfs` and their negative controls in CI (while `internal/{config,txn,cmdexec}` await the `internal/secret` keyword and contract extraction in #292). The V2 request proofs and caller/runtime evidence belong to the later V2 migration section. The remaining register describes planned obligations, not accepted proof results for this branch.
+The tiers describe required coverage. This stage gates `internal/hardening`, `internal/syspath`, `internal/hostfs`, `internal/lineio`, `internal/secret`, `internal/unlockapi`, `internal/nassecrets`, `internal/setupkp`, `internal/txn` and `internal/config` with negative controls in CI (§8). Controls cover the listed mutations only, not every file of those packages. The V2 request proofs and caller/runtime evidence belong to the later V2 migration section. The remaining register describes planned obligations, not accepted proof results for this branch.
 
 ### 2.1 Path authority: `syspath` (group G2)
 
@@ -209,7 +209,7 @@ The tiers describe required coverage. This foundation stage gates `internal/hard
 | `internal/hardening` | G1 | A | none | none |
 | `internal/cmdexec` | G2 | B | `spawnAndWait` (exec.Cmd, goroutine, `Cancel` closure, kill) | goroutine with closure, `defer func`, `Cmd.Cancel` |
 | `internal/keepass` | G2 | A (+B hyper) | none | none |
-| `internal/config` | G2 | A | none | `abs` closure |
+| `internal/config` | G2 | B | `decode` (opaque `json.Decoder`; the contract grants no knowledge of the decoded fields. Without it the stub left `raw` at its zero value and every path after the schema check was unreachable, so the proof was vacuous) | `abs` closure |
 | `internal/hostfs` | G3 | A | none | keyword `before` |
 | `internal/txn` | G3 | B | `core.logf` (forwards a variadic `args ...any`) | `strings.SplitSeq` (range over func); variadic forwarding |
 | `internal/stateio` | G3 | B | `authorityTree` (WalkDir callback), `manifestMAC` (passes the `sha256.New` function value) | `defer func`, keyword `exists`, range over a string, function values |
@@ -347,6 +347,7 @@ Forbidden: changing error text, exit codes, argv, syscall flags, file modes, che
 - **Phase 0 sets the module default** `go/gobra-mod.json` `includes` to `["verification/stubs", "verification/stubs-secret", "verification/stubs-fs", "verification/stubs-unlock", "verification/stubs-activation", "verification/stubs-exec", "."]`, resolved against `go/`. The order is required by the directory rule in §4.1. Each package's `gobra.json` is then `{}`, plus `"other"` for hyper jobs. *Probe:* a job that sets only `other` inherits the module includes.
 - If a job sets `includes`, the list **replaces** the module list and resolves relative to the `gobra.json` directory. From `internal/x` or `cmd/x` it must be `["../../verification/stubs", "../../verification/stubs-secret", "../../verification/stubs-fs", "../../verification/stubs-unlock", "../../verification/stubs-activation", "../../verification/stubs-exec", "../.."]` (*probe*).
 - The CI job for `internal/v2request` explicitly enables consistency checking. Other jobs still inherit the module's compatibility setting. The pinned verifier reports a missing local for the deferred close in `internal/v2apply/files.go` with consistency enabled. The full `cmd/nas-v2` job also encounters parser errors in its `internal/v2spec` dependency. Treat both as open until the producing code and the consuming job pass.
+- Jobs enable consistency checking per job with `{"check_consistency": true}` (the module default stays `false`). Enabled and passing: `internal/{unlockapi,setupkp,txn,config,nassecrets}`. Not enabled: `internal/secret`, because the pinned verifier aborts translation with `Consistency error: Local variable … not found` at the deferred value-returning calls in `sink.go` (`defer file.Close()`, `defer zero(buf[:])`); fixing that needs a code change beyond §5.1 R4. `cmd/*` and the remaining jobs were not probed in this stage.
 - `cmd/nas-unlock-api`: Gobra ignores `//go:build` (*probe:* duplicate identifier), so the job sets `"only_files_with_header": true` and `policy_blackbox.go` has no `// +gobra` header. The filter also applies to every imported package except Gobra's bundled stubs (*probe:* "No files belonging to package errors"). Every stub file and every non-test Go file in the job's transitive import closure (`cmd/nas-unlock-api`, `internal/{unlockapi,cmdexec,keepass,secret,syspath,hardening}`) therefore starts with `// +gobra`; a new file or import in that closure needs the header too (`tests/test_go_tooling.py`). gofmt keeps the header above `//go:build`. The `input_files` job key is not an alternative: it conflicts with the module `project_root`, and without one, v26.09 config mode drops it and aborts.
 
 ### 5.4 Gobra v26.09 facts (probe-verified)
@@ -433,6 +434,18 @@ Each group edits only its own subsection. Format: `ID | mutation | reported erro
 | GOBRA-HARD-01, dumpability | Set `PR_SET_DUMPABLE` to one | Cannot fold `dumpsDisabled` because `unix.ProcessNotDumpable()` is unavailable. |
 | GOBRA-LINE-02, trailing input | Return success for a successful byte read | The EOF-equivalence postcondition fails in `requireEOF`. |
 | GOBRA-LINE-03, nonempty result | Allow an empty line to reach the successful return | The result-length postcondition fails in `PlainLine`. |
+| GOBRA-SEC-01, redaction | `String` returns `""` instead of `Redacted` | Postcondition might not hold: `res == Redacted`. Checked by `--check-negative`. |
+| GOBRA-SEC-02, trim | `TrimTrailingNewlines` loop tests `'x'` instead of `'\n'` | Postcondition might not hold: no trailing `\n`. Checked by `--check-negative`. |
+| GOBRA-SEC-03, atom alphabet | Accept a space in `atomByte` | Postcondition might not hold: `res == atomSpec(c)`. Checked by `--check-negative`. |
+| GOBRA-SEC-03, hex length | `len(b) > digits` instead of `!=` in `NewHexKey` | Postcondition might not hold: `len(s.View()) == digits`. Checked by `--check-negative`. |
+| GOBRA-SEC-06, strength floor | Floor lowered by one character | Postcondition might not hold: `RuneCountSpec() >= KeePassMinLength`. Checked by `--check-negative`. |
+| GOBRA-SEC-06, length bound | `RuneCount` bound raised by one | Postcondition might not hold: `RuneCountSpec() <= MaxLineRunes`. Checked by `--check-negative`. |
+| GOBRA-SEC-05, line bound | Buffer limit raised by one byte in `ReadLine` | Loop invariant might not be preserved: `len(buf) <= maxRunes*utf8.UTFMax`. Checked by `--check-negative`. |
+| GOBRA-SEC-05, NUL rejection | NUL check removed in `ReadLine` | Loop invariant might not be preserved: `buf[i] != 0`. Checked by `--check-negative`. |
+| GOBRA-SEC-07, hex digits | `hex4` accepts `g` | Loop invariant might not be preserved: `hexSpec(b[k])`. Checked by `--check-negative`. |
+| GOBRA-SEC-07, raw control bytes | `UnquoteJSONString` stops rejecting bytes below 0x20 | Assert might fail: `raw[i+1] >= 0x20`. Checked by `--check-negative`. |
+| GOBRA-SEC-08, salt length | 8-byte salt instead of 16 | Postcondition might not hold: `len(res.Salt) == 32`. Checked by `--check-negative`. |
+| GOBRA-SEC-10, staged key | `O_NOFOLLOW` dropped from `ReadStagedZFSKey` | Assert might fail: `unix.OpenFlags(fd) == …`. Checked by `--check-negative`. |
 
 ### 8.2 G2 `exec`
 
@@ -444,6 +457,9 @@ Each group edits only its own subsection. Format: `ID | mutation | reported erro
 | GOBRA-PATH-04, unit option prefix | Drop `!strings.HasPrefix(s, "-")` check in `NewUnit` | Postcondition might not hold: `!strings.HasPrefix(s, "-")`. Checked by `--check-negative`. |
 | GOBRA-PATH-04, target suffix | Drop `strings.HasSuffix(s, ".target")` check in `NewTarget` | Postcondition might not hold: `strings.HasSuffix(s, ".target")`. Checked by `--check-negative`. |
 | GOBRA-PATH-05, overlap symmetry | Drop `strings.HasPrefix(b.p, a.p+"/")` branch in `Abs.Overlaps` | Postcondition might not hold: `a.Overlaps(b) == b.Overlaps(a)`. Checked by `--check-negative`. |
+| GOBRA-CFG-01, URL userinfo | Drop the `u.User != nil` rejection | Postcondition might not hold: `User == nil`. Checked by `--check-negative`. |
+| GOBRA-CFG-01, URL scheme | Accept `https` instead of `http` | Postcondition might not hold: `Scheme == "http"`. Checked by `--check-negative`. |
+| GOBRA-CFG-01, path fields | `abs` ignores the `NewAbs` error | Postcondition might not hold: `!res.IsZero()`. Checked by `--check-negative`. |
 
 ### 8.3 G3 `fs`
 
@@ -464,7 +480,38 @@ Each group edits only its own subsection. Format: `ID | mutation | reported erro
 | GOBRA-V2-13, systemctl unit arguments | Remove the leading hyphen check | Gobra rejects the operand postcondition. |
 | GOBRA-V2-14, rollback claim | Accept every armed command | Gobra rejects the command-match postcondition. |
 | GOBRA-V2-14, execution after persistence | Permit execution after claiming without successful persistence | The execution admission postcondition fails. Checked by `--check-negative`. |
+| GOBRA-TXN-05, incomplete rollback | Report the primary status instead of 125 | Postcondition might not hold: `!res.Complete ==> res.Status == ExitManualRecovery`. Checked by `--check-negative`. |
+| GOBRA-TXN-05, success without commit | Skip the `primary == 0` branch | Postcondition might not hold: `primary == 0 ==> res.Status == ExitManualRecovery`. Checked by `--check-negative`. |
+| GOBRA-TXN-06, rollback after commit | Drop the `c.commit` refusal in `rollback` | Precondition of call `rollbackPreSwap` might not hold: `!c.commit`. Checked by `--check-negative`. |
+| GOBRA-TXN-01, disjoint plan | Accept overlapping root and stage | Postcondition might not hold: `!root.Overlaps(stage)`. Checked by `--check-negative`. |
+| GOBRA-TXN-01, non-root plan | Accept `/` as a plan path | Loop invariant might not be preserved: `!paths[j].IsRoot()`. Checked by `--check-negative`. |
 
 ### 8.4 G4 `activation`
 
+| ID | Mutation | Reported error |
+|---|---|---|
+| GOBRA-ACT-01, command set | Drop `show-zfs-key` from the non-coordinated set | Postcondition might not hold: `!res == (c == CmdStatus || …)`. Checked by `--check-negative`. |
+| GOBRA-ACT-01, closed names | `ParseCommand` returns a command for an unknown name | Postcondition might not hold: `ok ==> name == "init" || …`. Checked by `--check-negative`. |
+| GOBRA-ACT-02, status floor | `statusOf` maps 0 to `Exit(0)` | Postcondition might not hold: `1 <= res`. Checked by `--check-negative`. |
+| GOBRA-ACT-02, signal status | `report` returns 0 on cancellation | Postcondition might not hold: `1 <= res`. Checked by `--check-negative`. |
+
 ### 8.5 G5 `unlock`
+
+| ID | Mutation | Reported error |
+|---|---|---|
+| GOBRA-UNL-02, host required | Accept an empty `Host` | Postcondition might not hold: `r.Host != ""`. Checked by `--check-negative`. |
+| GOBRA-UNL-02, origin match | Accept any origin for a non-default port | Postcondition might not hold: `gOrigin == "https://"+gHost+":"+gPort`. Checked by `--check-negative`. |
+| GOBRA-UNL-03, group match | Prefix match instead of exact `nas_admin` | Postcondition might not hold: `gTrimmed == AdminGroup`. Checked by `--check-negative`. |
+| GOBRA-UNL-01, one group header | Accept several `Remote-Groups` headers | Postcondition might not hold: `nGroups == 1`. Checked by `--check-negative`. |
+| GOBRA-UNL-04, size limit | Allow `MaxBodyBytes+1` | Assert might fail: `r.ContentLength <= MaxBodyBytes`. Checked by `--check-negative`. |
+| GOBRA-UNL-04, Transfer-Encoding | Drop the `r.TransferEncoding` rejection | Postcondition might not hold: `len(r.TransferEncoding) == 0`. Checked by `--check-negative`. |
+| GOBRA-UNL-04, digits | `isDigits` accepts `:` | Loop invariant might not be preserved: `s[j] <= '9'`. Checked by `--check-negative`. |
+| GOBRA-UNL-05, control characters | Drop the `HasControl` rejection | Postcondition might not hold: `!HasControlSpec()`. Checked by `--check-negative`. |
+| GOBRA-UNL-08, status mapping | `WrongPassword` maps to 403 | Postcondition might not hold: `o == WrongPassword ==> res == http.StatusUnauthorized`. Checked by `--check-negative`. |
+| GOBRA-UNL-07, backoff | Sixth failure waits 80 s instead of 160 s | Postcondition might not hold: `res == FailureBackoffBase * pow2(failures-1)`. Checked by `--check-negative`. |
+| GOBRA-UNL-07, retry-after | Round down instead of up | Postcondition might not hold: `d > 0 ==> res >= 1`. Checked by `--check-negative`. |
+| GOBRA-UNL-07, throttle | Throttle only waits longer than 1 ns | Postcondition might not hold: `gWait > 0 ==> aerr != nil && …`. Checked by `--check-negative`. |
+| GOBRA-SKP-01, key-holding database | `holdsKey` branch disabled | Assert might fail: `dataset == DatasetUnencrypted` before `MoveDatabase`. Checked by `--check-negative`. |
+| GOBRA-SKP-01, move before create | `MoveDatabase` not called | Assert might fail: permission to `unix.NonReplacing()`. Checked by `--check-negative`. |
+| GOBRA-SKP-01, created database | Skip the post-create regular-file check | Assert might fail: `created.Mode&unix.S_IFMT == unix.S_IFREG`. Checked by `--check-negative`. |
+| GOBRA-SKP-02, owner switch | `asOwner` accepts euid 1 | Postcondition might not hold: `euid == 0`. Checked by `--check-negative`. |
