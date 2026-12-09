@@ -240,6 +240,12 @@ class OperationLockTests(unittest.TestCase):
                     holder.communicate(timeout=10)
 
     def test_sigint_keeps_kernel_lock_held_through_child_cleanup(self) -> None:
+        self.check_sigint_keeps_kernel_lock(sys.executable, str(SERVICES / "nas_operation_lock.py"))
+
+    def test_go_sigint_keeps_kernel_lock_held_through_child_cleanup(self) -> None:
+        self.check_sigint_keeps_kernel_lock(str(binary("nas-operation-run")))
+
+    def check_sigint_keeps_kernel_lock(self, *runner: str) -> None:
         script = (
             "import os, signal, sys\n"
             "signal.signal(signal.SIGINT, lambda *_: os.write(1, b'interrupted\\n'))\n"
@@ -248,7 +254,7 @@ class OperationLockTests(unittest.TestCase):
             "sys.exit(130)\n"
         )
         argv = [
-            str(binary("nas-operation-run")),
+            *runner,
             "--action",
             "create",
             "--class",

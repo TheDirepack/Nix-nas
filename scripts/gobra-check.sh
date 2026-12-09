@@ -359,8 +359,8 @@ if ((check_negative && !failed)); then
   fi
 
   if [[ "$negative_job" == cmd/nas-setup-storage ]]; then
-    check_mutation main '/^func createPool/,/^}/ { /^\tif err := target.verify(p.Devices); err != nil {$/,/^\t}$/d }' 'Permission to target.Checked(p.Devices) might not suffice' 'Precondition of call .* might not hold'
-    check_mutation main '/^func createPool/,/^}/ { /^\t\t\tif err := target.verify(p.Devices); err != nil {$/,/^\t\t\t}$/d }' 'Permission to target.Checked(p.Devices) might not suffice' 'Precondition of call .* might not hold'
+    check_mutation main '/^func createPool/,/^}/ { /^\tif err := target.verify(p.Devices); err != nil {$/,/^\t}$/d }' 'Permission to Checked(disks) might not suffice' 'Precondition of call .* might not hold'
+    check_mutation main '/^func createPool/,/^}/ { /^\t\t\tif err := target.verify(p.Devices); err != nil {$/,/^\t\t\t}$/d }' 'Permission to Checked(disks) might not suffice' 'Precondition of call .* might not hold'
     check_mutation main 's/ || p.Ashift > 16 {/ {/' 'p.Ashift <= 16'
     exit "$failed"
   fi

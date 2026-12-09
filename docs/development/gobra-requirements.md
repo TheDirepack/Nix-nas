@@ -472,8 +472,8 @@ Each group edits only its own subsection. Format: `ID | mutation | reported erro
 | GOBRA-CFG-01, URL scheme | Accept `https` instead of `http` | Postcondition might not hold: `Scheme == "http"`. Checked by `--check-negative`. |
 | GOBRA-CFG-01, path fields | `abs` ignores the `NewAbs` error | Postcondition might not hold: `!res.IsZero()`. Checked by `--check-negative`. |
 | GOBRA-STO-01, ashift bound | Drop the upper bound in `plan.validate` | Postcondition might not hold: `p.Ashift <= 16`. Checked by `--check-negative`. |
-| GOBRA-STO-02, check before create | Remove the `verify` before `zpool create` | Precondition of call might not hold: permission to `target.Checked(p.Devices)`. Checked by `--check-negative`. |
-| GOBRA-STO-02, check before wipe | Remove the `verify` before each `wipefs` | Precondition of call might not hold: permission to `target.Checked(p.Devices)`. Checked by `--check-negative`. |
+| GOBRA-STO-02, check before create | Remove the `verify` before `zpool create` | Precondition of call might not hold: permission to `Checked(disks)`. Checked by `--check-negative`. |
+| GOBRA-STO-02, check before wipe | Remove the `verify` before each `wipefs` | Precondition of call might not hold: permission to `Checked(disks)`. Checked by `--check-negative`. |
 | GOBRA-ZFS-01, dataset component | Accept `..` as a component | Loop invariant might not be preserved: `!= ".."`. Checked by `--check-negative`. |
 | GOBRA-ZFS-04, fingerprint before load | Skip the fingerprint comparison in `unlock` | Assert might fail: `stored == fingerprint`. Checked by `--check-negative`. |
 | GOBRA-ZFS-06, fingerprint before export | Skip the fingerprint comparison in `export` | Assert might fail: `fingerprint == stored`. Checked by `--check-negative`. |

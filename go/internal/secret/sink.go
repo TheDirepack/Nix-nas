@@ -66,6 +66,9 @@ func Lines(hs ...Holder) (res Payload) {
 	for i := 0; i < len(hs); i++ {
 		h := hs[i]
 		// @ ghost prev := seq(out)
+		// @ assert h === hs[i] && h.Inner() elem all
+		// @ assert acc(h.Inner().Mem(), 1/16)
+		// @ assert h.secret() == h.Inner()
 		out = h.secret().appendRaw(out)
 		out = append( /*@ perm(1/2), @*/ out, '\n')
 		// @ ghost nxt := seq(hs)[:i+1]

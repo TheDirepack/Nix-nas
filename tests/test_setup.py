@@ -21,6 +21,7 @@ if str(SERVICES) not in sys.path:
 
 import nas_setup as setup  # noqa: E402
 import nas_setup_config as setup_config  # noqa: E402
+from tests.go_binaries import binary  # noqa: E402
 from tests.keepass_setup_fakes import install_fakes, operations  # noqa: E402
 
 
@@ -1403,6 +1404,42 @@ class KeePassPasswordStrengthTests(unittest.TestCase):
 
 
 class CliTests(unittest.TestCase):
+    def test_go_port_agrees_on_plan_validation(self) -> None:
+        plans = {
+            "defaults": {"schemaVersion": 2},
+            "new pool": {
+                "schemaVersion": 2,
+                "storage": {"createPool": True, "devices": ["/dev/vdb", "/dev/vdc"], "topology": "mirror"},
+                "services": {"grafana": "off"},
+            },
+            "unknown field": {"schemaVersion": 2, "storage": {"pool": "tank"}},
+            "relative device": {"schemaVersion": 2, "storage": {"createPool": True, "devices": ["vdb"]}},
+        }
+        commands = {
+            "python": [sys.executable, str(SERVICES / "nas_setup.py")],
+            "go": [str(binary("nas-setup"))],
+        }
+        with tempfile.TemporaryDirectory() as raw:
+            path = pathlib.Path(raw) / "setup.json"
+            for name, plan in plans.items():
+                path.write_text(json.dumps(plan), encoding="utf-8")
+                results = {
+                    port: subprocess.run(
+                        [*command, "validate-config", str(path)],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                        timeout=60,
+                    )
+                    for port, command in commands.items()
+                }
+                with self.subTest(plan=name):
+                    accepted = name in ("defaults", "new pool")
+                    for port, result in results.items():
+                        self.assertEqual(result.returncode, 0 if accepted else 1, f"{port}: {result.stderr}")
+                    if accepted:
+                        self.assertEqual(json.loads(results["go"].stdout), json.loads(results["python"].stdout))
+
     def test_validate_config_cli_outputs_schema_two(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "config.json"
