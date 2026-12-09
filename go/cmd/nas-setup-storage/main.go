@@ -277,6 +277,18 @@ func listed(output []byte, name string) bool {
 	return false
 }
 
+// poolPresent reports whether the pool is imported.
+//
+// @ requires target != nil && target.Mem()
+// @ ensures target.Mem()
+func poolPresent(pool string, target host) (present bool, err error) {
+	pools, err := target.run(nil, "zpool", "list", "-H", "-o", "name")
+	if err != nil {
+		return false, err
+	}
+	return listed(pools, pool), nil
+}
+
 // applyPlan creates or adopts the pool, then the managed dataset.
 //
 // @ requires target != nil && target.Mem()
@@ -289,11 +301,11 @@ func applyPlan(p plan, cfg settings, password *secret.Payload, target host) (out
 	if err := p.validate(); err != nil {
 		return outcome, err
 	}
-	pools, err := target.run(nil, "zpool", "list", "-H", "-o", "name")
+	present, err := poolPresent(cfg.Pool, target)
 	if err != nil {
 		return outcome, err
 	}
-	if listed(pools, cfg.Pool) == (len(p.Devices) != 0) {
+	if present == (len(p.Devices) != 0) {
 		return outcome, errors.New("managed pool presence changed after validation")
 	}
 	if len(p.Devices) != 0 {
