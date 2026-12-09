@@ -19,6 +19,57 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
+// declassify states that a value derived from the KeePass database listing
+// or from the context deadline is the same in both executions of the
+// information-flow proof (A-10).
+//
+// @ ghost
+// @ ensures low(b)
+// @ decreases
+// @ func declassify(b bool)
+
+// @ ghost
+// @ ensures low(v)
+// @ decreases
+// @ func declassifyInt(v int)
+
+// runLow and runSecretLow run a command whose argv is public and report the
+// outcome as public (A-10): the Runner contract itself carries no
+// information-flow spec.
+//
+// @ preserves acc(r.Mem(), _)
+// @ requires ctx != nil && r != nil && c.Inv()
+// @ requires low(c.Prog()) && low(c.NArgs()) && low(c.HasStdin())
+// @ requires forall i int :: { c.ArgAt(i) } 0 <= i && i < c.NArgs() ==> low(c.ArgAt(i).ArgValue())
+// @ ensures c.Inv()
+// @ ensures c.HasStdin() ==> c.Stdin() == old(c.Stdin())
+// @ ensures forall i int :: { &res.Stdout[i] } 0 <= i && i < len(res.Stdout) ==> acc(&res.Stdout[i])
+// @ ensures forall i int :: { &res.Stderr[i] } 0 <= i && i < len(res.Stderr) ==> acc(&res.Stderr[i])
+// @ ensures low(err != nil) && low(res.Code)
+func runLow(ctx context.Context, r cmdexec.Runner, c cmdexec.Command) (res cmdexec.Result, err error) {
+	res, err = r.Run(ctx, c)
+	// @ declassify(err != nil)
+	// @ declassifyInt(res.Code)
+	return res, err
+}
+
+// @ preserves acc(r.Mem(), _)
+// @ requires ctx != nil && r != nil && c.Inv()
+// @ requires low(c.Prog()) && low(c.NArgs()) && low(c.HasStdin())
+// @ requires forall i int :: { c.ArgAt(i) } 0 <= i && i < c.NArgs() ==> low(c.ArgAt(i).ArgValue())
+// @ ensures c.Inv()
+// @ ensures c.HasStdin() ==> c.Stdin() == old(c.Stdin())
+// @ ensures s.Mem()
+// @ ensures res.Stdout == nil
+// @ ensures forall i int :: { &res.Stderr[i] } 0 <= i && i < len(res.Stderr) ==> acc(&res.Stderr[i])
+// @ ensures low(err != nil) && low(res.Code)
+func runSecretLow(ctx context.Context, r cmdexec.Runner, c cmdexec.Command) (s secret.Secret, res cmdexec.Result, err error) {
+	s, res, err = r.RunSecret(ctx, c)
+	// @ declassify(err != nil)
+	// @ declassifyInt(res.Code)
+	return s, res, err
+}
+
 // WrongPasswordMarker is the stderr line nas-unlock-api maps to HTTP 401.
 const WrongPasswordMarker = "Unable to unlock the KeePassXC database."
 
@@ -61,8 +112,8 @@ const (
 
 // Key is the entry title inside the managed group.
 //
-// @ requires e.Valid()
-// @ ensures res == e.KeySpec() && res != ""
+// @ requires e.Valid() && low(e)
+// @ ensures res == e.KeySpec() && res != "" && low(res)
 // @ decreases
 func (e Entry) Key() (res string) {
 	switch e {
@@ -107,9 +158,11 @@ type Group struct{ s string }
 func NewGroup(s string) (res Group, err error) {
 	n, err := syspath.NewName(s)
 	if err != nil {
-		return Group{}, fmt.Errorf("invalid KeePass group: %w", err)
+		res, err = Group{}, fmt.Errorf("invalid KeePass group: %w", err)
+	} else {
+		res = Group{s: n.String()}
 	}
-	return Group{s: n.String()}, nil
+	return res, err
 }
 
 // @ ghost
@@ -143,12 +196,14 @@ type entryPath struct {
 // @ decreases
 // @ func (p entryPath) ArgValue() string { return p.group.s + "/" + p.entry.KeySpec() }
 
-// @ requires p.ArgValid()
-// ArgString renders the argument for a child process.
+// word renders the entry address as a literal argv element.
 //
-// @ ensures res == p.ArgValue()
+// @ requires p.ArgValid() && low(p.group) && low(p.entry)
+// @ ensures res.ArgValue() == p.ArgValue() && low(res.ArgValue())
 // @ decreases
-func (p entryPath) ArgString() (res string) { return p.group.s + "/" + p.entry.Key() }
+func (p entryPath) word() (res cmdexec.Word) {
+	return cmdexec.Word(p.group.s + "/" + p.entry.Key())
+}
 
 // Database is a configured, still locked KDBX.
 type Database struct {
@@ -163,8 +218,12 @@ var ErrWrongPassword = errors.New(WrongPasswordMarker)
 
 // @ requires acc(d, _) && (d.KeyFile != nil ==> acc(d.KeyFile, _))
 // @ requires forall i int :: { &extra[i] } 0 <= i && i < len(extra) ==> acc(&extra[i], 1/2) && extra[i] != nil && extra[i].ArgValid()
+// @ requires low(sub) && low(len(extra)) && low(d.KeyFile != nil)
+// @ requires d.KeyFile != nil ==> low(*d.KeyFile)
+// @ requires forall i int :: { &extra[i] } 0 <= i && i < len(extra) ==> low(extra[i].ArgValue())
 // @ ensures forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i]) && res[i] != nil && res[i].ArgValid()
 // @ ensures len(res) >= 2
+// @ ensures low(len(res)) && forall i int :: { &res[i] } 0 <= i && i < len(res) ==> low(res[i].ArgValue())
 // @ decreases
 func (d *Database) base(sub string, extra ...cmdexec.Arg) (res []cmdexec.Arg) {
 	args := []cmdexec.Arg{cmdexec.Word(sub), cmdexec.Word("--quiet")}
@@ -179,13 +238,14 @@ func (d *Database) base(sub string, extra ...cmdexec.Arg) (res []cmdexec.Arg) {
 //
 // @ requires ctx != nil && acc(d, _) && d.Runner != nil && acc(d.Runner.Mem(), _) && (d.KeyFile != nil ==> acc(d.KeyFile, _))
 // @ requires pw.Inner().Mem()
+// @ requires low(d.Path) && low(d.KeyFile != nil) && (d.KeyFile != nil ==> low(*d.KeyFile))
 // @ ensures acc(d, _)
 // @ ensures err == nil ==> out != nil && out.Mem() && out.DB() == d
 // @ ensures err != nil ==> pw.Inner().Mem()
 func (d *Database) Unlock(ctx context.Context, pw secret.KeePassPassword) (out *Session, err error) {
 	// @ openDupPkgInv
 	c := cmdexec.New(cmdexec.KeePassXC, d.base("db-info", d.Path)...).WithStdin(secret.Lines(pw))
-	res, err := d.Runner.Run(ctx, c)
+	res, err := runLow(ctx, d.Runner, c)
 	if err != nil {
 		return nil, err
 	}
@@ -214,6 +274,30 @@ type Session struct {
 // @ decreases
 // @ func (s *Session) DB() *Database { return unfolding acc(s.Mem(), _) in s.db }
 
+// @ ghost
+// @ requires acc(s.Mem(), _)
+// @ pure
+// @ decreases
+// @ func (s *Session) DBPath() syspath.Abs { return unfolding acc(s.Mem(), _) in s.db.Path }
+
+// @ ghost
+// @ requires acc(s.Mem(), _)
+// @ pure
+// @ decreases
+// @ func (s *Session) DBGroup() Group { return unfolding acc(s.Mem(), _) in s.db.Group }
+
+// @ ghost
+// @ requires acc(s.Mem(), _)
+// @ pure
+// @ decreases
+// @ func (s *Session) KeyFilePresent() bool { return unfolding acc(s.Mem(), _) in s.db.KeyFile != nil }
+
+// @ ghost
+// @ requires acc(s.Mem(), _) && s.KeyFilePresent()
+// @ pure
+// @ decreases
+// @ func (s *Session) KeyFilePath() syspath.Abs { return unfolding acc(s.Mem(), _) in *s.db.KeyFile }
+
 // Close destroys the password.
 //
 // @ preserves s.Mem()
@@ -225,8 +309,15 @@ func (s *Session) Close() {
 
 // @ preserves acc(s.Mem(), 1/4)
 // @ requires forall i int :: { &extra[i] } 0 <= i && i < len(extra) ==> acc(&extra[i]) && extra[i] != nil && extra[i].ArgValid()
+// @ requires low(sub) && low(len(extra)) && low(s.KeyFilePresent())
+// @ requires s.KeyFilePresent() ==> low(s.KeyFilePath())
+// @ requires forall i int :: { &extra[i] } 0 <= i && i < len(extra) ==> low(extra[i].ArgValue())
 // @ ensures res.Inv() && res.Prog() == cmdexec.KeePassXC && !res.HasStdin()
 // @ ensures res.NArgs() >= 2
+// @ ensures s.DBPath() == old(s.DBPath()) && s.DBGroup() == old(s.DBGroup()) && s.KeyFilePresent() == old(s.KeyFilePresent())
+// @ ensures old(s.KeyFilePresent()) ==> s.KeyFilePath() == old(s.KeyFilePath())
+// @ ensures low(res.Prog()) && low(res.NArgs())
+// @ ensures forall i int :: { res.ArgAt(i) } 0 <= i && i < res.NArgs() ==> low(res.ArgAt(i).ArgValue())
 // @ decreases
 func (s *Session) cli(sub string, extra ...cmdexec.Arg) (res cmdexec.Command) {
 	// @ unfold acc(s.Mem(), 1/4)
@@ -237,7 +328,9 @@ func (s *Session) cli(sub string, extra ...cmdexec.Arg) (res cmdexec.Command) {
 
 // @ requires e.Valid()
 // @ preserves acc(s.Mem(), 1/4)
-// @ ensures res.ArgValid() && res.entry == e
+// @ ensures res.ArgValid() && res.entry == e && res.group == old(s.DBGroup())
+// @ ensures s.DBPath() == old(s.DBPath()) && s.DBGroup() == old(s.DBGroup()) && s.KeyFilePresent() == old(s.KeyFilePresent())
+// @ ensures old(s.KeyFilePresent()) ==> s.KeyFilePath() == old(s.KeyFilePath())
 // @ decreases
 func (s *Session) path(e Entry) (res entryPath) {
 	// @ unfold acc(s.Mem(), 1/4)
@@ -250,19 +343,25 @@ func (s *Session) path(e Entry) (res entryPath) {
 //
 // @ requires ctx != nil
 // @ preserves acc(s.Mem(), 1/2)
+// @ requires low(s.DBPath()) && low(s.DBGroup()) && low(s.KeyFilePresent())
+// @ requires s.KeyFilePresent() ==> low(s.KeyFilePath())
 func (s *Session) EnsureGroup(ctx context.Context) error {
 	// @ openDupPkgInv
 	// @ unfold acc(s.Mem(), 1/4)
 	ls := s.cli("ls", s.db.Path, s.db.Group).WithStdin(secret.Lines(s.pw))
-	if res, err := s.db.Runner.Run(ctx, ls); err == nil && res.OK() {
+	lsRes, lsErr := runLow(ctx, s.db.Runner, ls)
+	if lsErr == nil && lsRes.OK() {
 		// @ fold acc(s.Mem(), 1/4)
 		return nil
-	} else if ctx.Err() != nil {
+	}
+	cerr := ctx.Err()
+	// @ declassify(cerr != nil)
+	if cerr != nil {
 		// @ fold acc(s.Mem(), 1/4)
-		return ctx.Err()
+		return cerr
 	}
 	mk := s.cli("mkdir", s.db.Path, s.db.Group).WithStdin(secret.Lines(s.pw))
-	res, err := s.db.Runner.Run(ctx, mk)
+	res, err := runLow(ctx, s.db.Runner, mk)
 	if err != nil || !res.OK() {
 		err = fmt.Errorf("Unable to ensure KeePassXC group: %s", s.db.Group.s)
 		// @ fold acc(s.Mem(), 1/4)
@@ -280,28 +379,32 @@ var ErrListing = errors.New("Unable to inspect the KeePassXC secret group.")
 // @ requires ctx != nil
 // @ preserves acc(s.Mem(), 1/2)
 // @ requires e.Valid()
-func (s *Session) Has(ctx context.Context, e Entry) (bool, error) {
+// @ requires low(e) && low(s.DBPath()) && low(s.DBGroup()) && low(s.KeyFilePresent())
+// @ requires s.KeyFilePresent() ==> low(s.KeyFilePath())
+// @ ensures low(found) && low(err != nil)
+// @ ensures s.DBPath() == old(s.DBPath()) && s.DBGroup() == old(s.DBGroup()) && s.KeyFilePresent() == old(s.KeyFilePresent())
+// @ ensures old(s.KeyFilePresent()) ==> s.KeyFilePath() == old(s.KeyFilePath())
+func (s *Session) Has(ctx context.Context, e Entry) (found bool, err error) {
 	// @ openDupPkgInv
 	// @ unfold acc(s.Mem(), 1/4)
 	c := s.cli("ls", cmdexec.Word("--flatten"), s.db.Path, s.db.Group).WithStdin(secret.Lines(s.pw)).Stdout(cmdexec.Capture)
-	res, err := s.db.Runner.Run(ctx, c)
+	res, err := runLow(ctx, s.db.Runner, c)
 	// @ fold acc(s.Mem(), 1/4)
 	if err != nil || !res.OK() {
 		return false, ErrListing
 	}
 	lines := strings.Split(string(res.Stdout), "\n")
-	// @ invariant acc(s.Mem(), 1/2)
 	// @ invariant forall i int :: { &lines[i] } 0 <= i && i < len(lines) ==> acc(&lines[i], 1/2)
 	// @ invariant 0 <= li && li <= len(lines)
-	// @ invariant forall i int :: { &lines[i] } 0 <= i && i < li ==> lines[i] != e.KeySpec()
+	// @ invariant !found ==> forall i int :: { &lines[i] } 0 <= i && i < li ==> lines[i] != e.KeySpec()
 	// @ decreases len(lines) - li
 	for li := 0; li < len(lines); li++ {
 		if lines[li] == e.Key() {
-			return true, nil
+			found = true
 		}
 	}
-	// @ assert forall i int :: { &lines[i] } 0 <= i && i < len(lines) ==> lines[i] != e.KeySpec()
-	return false, nil
+	// @ declassify(found)
+	return found, nil
 }
 
 // Store adds or replaces the entry's password attribute.
@@ -309,6 +412,8 @@ func (s *Session) Has(ctx context.Context, e Entry) (bool, error) {
 // @ requires ctx != nil && value != nil
 // @ preserves acc(s.Mem(), 1/2) && acc(value.Inner().Mem(), 1/16)
 // @ requires e.Valid()
+// @ requires low(e) && low(s.DBPath()) && low(s.DBGroup()) && low(s.KeyFilePresent())
+// @ requires s.KeyFilePresent() ==> low(s.KeyFilePath())
 func (s *Session) Store(ctx context.Context, e Entry, value secret.Holder) error {
 	// @ openDupPkgInv
 	present, err := s.Has(ctx, e)
@@ -323,8 +428,8 @@ func (s *Session) Store(ctx context.Context, e Entry, value secret.Holder) error
 	// @ assert (sub == "edit") == present
 	payload := secret.Lines(s.pw, value)
 	defer payload.Destroy()
-	c := s.cli(sub, cmdexec.Word("-p"), s.db.Path, s.path(e)).WithStdin(payload)
-	res, err := s.db.Runner.Run(ctx, c)
+	c := s.cli(sub, cmdexec.Word("-p"), s.db.Path, s.path(e).word()).WithStdin(payload)
+	res, err := runLow(ctx, s.db.Runner, c)
 	// @ unfold c.Inv()
 	if err != nil {
 		// @ fold acc(s.Mem(), 1/4)
@@ -332,7 +437,7 @@ func (s *Session) Store(ctx context.Context, e Entry, value secret.Holder) error
 	}
 	if !res.OK() {
 		// @ fold acc(s.Mem(), 1/4)
-		return fmt.Errorf("Unable to store KeePassXC entry: %s", s.path(e).ArgString())
+		return fmt.Errorf("Unable to store KeePassXC entry: %s", s.path(e).word().ArgString())
 	}
 	// @ fold acc(s.Mem(), 1/4)
 	return nil
@@ -343,6 +448,8 @@ func (s *Session) Store(ctx context.Context, e Entry, value secret.Holder) error
 // @ requires ctx != nil
 // @ preserves acc(s.Mem(), 1/2)
 // @ requires e.Valid()
+// @ requires low(e) && low(s.DBPath()) && low(s.DBGroup()) && low(s.KeyFilePresent())
+// @ requires s.KeyFilePresent() ==> low(s.KeyFilePath())
 func (s *Session) Remove(ctx context.Context, e Entry) error {
 	// @ openDupPkgInv
 	present, err := s.Has(ctx, e)
@@ -350,11 +457,11 @@ func (s *Session) Remove(ctx context.Context, e Entry) error {
 		return err
 	}
 	// @ unfold acc(s.Mem(), 1/4)
-	c := s.cli("rm", s.db.Path, s.path(e)).WithStdin(secret.Lines(s.pw))
-	res, err := s.db.Runner.Run(ctx, c)
+	c := s.cli("rm", s.db.Path, s.path(e).word()).WithStdin(secret.Lines(s.pw))
+	res, err := runLow(ctx, s.db.Runner, c)
 	if err != nil || !res.OK() {
 		// @ fold acc(s.Mem(), 1/4)
-		return fmt.Errorf("Unable to remove KeePassXC entry: %s", s.path(e).ArgString())
+		return fmt.Errorf("Unable to remove KeePassXC entry: %s", s.path(e).word().ArgString())
 	}
 	// @ fold acc(s.Mem(), 1/4)
 	return nil
@@ -365,25 +472,30 @@ func (s *Session) Remove(ctx context.Context, e Entry) error {
 // @ requires ctx != nil
 // @ preserves acc(s.Mem(), 1/2)
 // @ requires e.Valid()
+// @ requires low(e) && low(s.DBPath()) && low(s.DBGroup()) && low(s.KeyFilePresent())
+// @ requires s.KeyFilePresent() ==> low(s.KeyFilePath())
 // @ ensures resSecret.Mem()
+// @ ensures s.DBPath() == old(s.DBPath()) && s.DBGroup() == old(s.DBGroup()) && s.KeyFilePresent() == old(s.KeyFilePresent())
+// @ ensures old(s.KeyFilePresent()) ==> s.KeyFilePath() == old(s.KeyFilePath())
 func (s *Session) Get(ctx context.Context, e Entry) (resSecret secret.Secret, err error) {
 	// @ openDupPkgInv
 	// @ unfold acc(s.Mem(), 1/4)
-	c := s.cli("show", cmdexec.Word("--show-protected"), cmdexec.Word("-a"), cmdexec.Word("Password"), s.db.Path, s.path(e)).
+	c := s.cli("show", cmdexec.Word("--show-protected"), cmdexec.Word("-a"), cmdexec.Word("Password"), s.db.Path, s.path(e).word()).
 		WithStdin(secret.Lines(s.pw))
-	value, res, err := s.db.Runner.RunSecret(ctx, c)
+	value, res, err := runSecretLow(ctx, s.db.Runner, c)
 	if err != nil || !res.OK() {
 		value.Destroy()
 		// @ fold acc(s.Mem(), 1/4)
-		return secret.Empty(), fmt.Errorf("Unable to retrieve KeePassXC entry: %s", s.path(e).ArgString())
+		return secret.Empty(), fmt.Errorf("Unable to retrieve KeePassXC entry: %s", s.path(e).word().ArgString())
 	}
 	value = secret.TrimTrailingNewlines(value)
 	if value.Empty() {
-		// @ fold acc(s.Mem(), 1/4)
-		return secret.Empty(), fmt.Errorf("KeePassXC returned an empty password for: %s", s.path(e).ArgString())
+		resSecret, err = secret.Empty(), fmt.Errorf("KeePassXC returned an empty password for: %s", s.path(e).word().ArgString())
+	} else {
+		resSecret, err = value, nil
 	}
 	// @ fold acc(s.Mem(), 1/4)
-	return value, nil
+	return resSecret, err
 }
 
 // GetOptional returns ok=false when the entry is absent.
@@ -391,6 +503,8 @@ func (s *Session) Get(ctx context.Context, e Entry) (resSecret secret.Secret, er
 // @ requires ctx != nil
 // @ preserves acc(s.Mem(), 1/2)
 // @ requires e.Valid()
+// @ requires low(e) && low(s.DBPath()) && low(s.DBGroup()) && low(s.KeyFilePresent())
+// @ requires s.KeyFilePresent() ==> low(s.KeyFilePath())
 // @ ensures resSecret.Mem()
 func (s *Session) GetOptional(ctx context.Context, e Entry) (resSecret secret.Secret, ok bool, err error) {
 	present, err := s.Has(ctx, e)

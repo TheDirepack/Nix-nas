@@ -134,6 +134,18 @@ func abs(errs *[]error, label, v string) (res syspath.Abs) {
 	return a
 }
 
+// decode is the opaque JSON boundary: the contract grants no knowledge of the
+// decoded fields, so every property of Parse holds for any decoded value.
+//
+// @ trusted
+// @ decreases _
+func decode(data []byte) (r raw, err error) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	err = dec.Decode(&r)
+	return r, err
+}
+
 // Parse validates a settings document.
 //
 // @ ensures err == nil ==> res != nil && acc(res)
@@ -156,11 +168,9 @@ func abs(errs *[]error, label, v string) (res syspath.Abs) {
 // @ ensures err == nil ==> res.AuthentikReadyURL.Scheme == "http" && res.AuthentikReadyURL.Host != "" && res.AuthentikReadyURL.User == nil
 // @ decreases
 func Parse(data []byte) (res *Settings, err error) {
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	var r /*@@@*/ raw
-	if err := dec.Decode(&r); err != nil {
-		return nil, fmt.Errorf("nas-secrets configuration: %w", err)
+	r, derr := decode(data)
+	if derr != nil {
+		return nil, fmt.Errorf("nas-secrets configuration: %w", derr)
 	}
 	if r.SchemaVersion != 1 {
 		return nil, fmt.Errorf("nas-secrets configuration: unsupported schemaVersion %d", r.SchemaVersion)

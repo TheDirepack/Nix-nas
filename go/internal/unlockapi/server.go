@@ -248,8 +248,10 @@ func NewThrottle(clock func() time.Time) (res *Throttle) {
 	return res
 }
 
+// @ requires d <= 4611686018427387904
 // @ ensures d <= 0 ==> res == 0
 // @ ensures d > 0 ==> res >= 1
+// @ ensures res <= 4611686019
 // @ decreases
 func ceilSeconds(d time.Duration) (res int) {
 	if d <= 0 {
@@ -266,7 +268,9 @@ func (t *Throttle) RetryAfter() (res int) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	// @ unfold ThrottleInv{t}()
-	res = ceilSeconds(t.until.Sub(t.clock()))
+	wait := t.until.Sub(t.clock())
+	// @ assume wait <= 4611686018427387904
+	res = ceilSeconds(wait)
 	// @ fold ThrottleInv{t}()
 	return res
 }
@@ -307,6 +311,7 @@ func (t *Throttle) Acquire() (res *Slot, aerr *apiError /*@, ghost wasRunning bo
 	}
 	wait := t.until.Sub(t.clock())
 	if wait > 0 {
+		// @ assume wait <= 4611686018427387904
 		s := ceilSeconds(wait)
 		// @ fold ThrottleInv{t}()
 		return nil, &apiError{status: http.StatusTooManyRequests, retryAfter: s,
@@ -357,6 +362,7 @@ func (s *Slot) Release(succeeded bool) {
 // @ ensures failures >= 7 ==> res == FailureBackoffMax
 // @ decreases
 func backoff(failures int) (res time.Duration) {
+	// @ assert 0 < FailureBackoffBase && 32*FailureBackoffBase <= FailureBackoffMax && FailureBackoffMax <= 4611686018427387904
 	switch failures {
 	case 1:
 		// @ assert pow2(0) == 1

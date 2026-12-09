@@ -1,9 +1,75 @@
 #!/usr/bin/env bash
 # Gobra verification of every Go package that opts in with a gobra.json job file.
 set -euo pipefail
-cd "$(dirname "$0")/../go"
+self="$(cd -- "$(dirname -- "$0")" && pwd)/$(basename -- "$0")"
+cd "$(dirname "$self")/../go"
+
+# Packages with deliberate-violation controls below; v2request is optional
+# until its migration section lands.
+negative_packages=(
+  internal/cmdexec
+  internal/config
+  internal/hardening
+  internal/hostfs
+  internal/keepass
+  internal/lineio
+  internal/nassecrets
+  internal/secret
+  internal/setupkp
+  internal/syspath
+  internal/txn
+  internal/unlockapi
+  internal/v2request
+)
 
 image="ghcr.io/viperproject/gobra:v26.09@sha256:5e96431b06c2e6209aa767df9153bb4cf8b2620598598f1d7d3f3a74c09c14f9"
+
+# A diverging proof would otherwise run until the CI job is cancelled, which
+# discards the log that names it.
+proof_timeout="${NAS_GOBRA_TIMEOUT:-1500}"
+if [[ ! "$proof_timeout" =~ ^[1-9][0-9]*$ ]]; then
+  printf 'gobra-check: NAS_GOBRA_TIMEOUT must be a positive number of seconds\n' >&2
+  exit 2
+fi
+
+# --shard I/N runs every Nth unit of work: one unit per opted-in package and
+# one per package with negative controls. --list-shard only prints them.
+if [[ "${1:-}" == --shard || "${1:-}" == --list-shard ]]; then
+  if (($# != 2)) || [[ ! "$2" =~ ^([0-9]+)/([1-9][0-9]*)$ ]] || ((BASH_REMATCH[1] >= BASH_REMATCH[2])); then
+    printf 'usage: gobra-check.sh %s INDEX/COUNT\n' "$1" >&2
+    exit 2
+  fi
+  index=${BASH_REMATCH[1]} count=${BASH_REMATCH[2]}
+  units=()
+  for package in "${negative_packages[@]}"; do
+    if [[ -f "$package/gobra.json" ]]; then
+      units+=("negative $package")
+    fi
+  done
+  while IFS= read -r package; do
+    units+=("baseline $package")
+  done < <(find . -path ./verification -prune -o -name gobra.json -printf '%h\n' | sed 's|^\./||' | sort)
+  shard_failed=0
+  for ((unit = index; unit < ${#units[@]}; unit += count)); do
+    read -r kind package <<<"${units[unit]}"
+    if [[ "$1" == --list-shard ]]; then
+      printf '%s %s\n' "$kind" "$package"
+      continue
+    fi
+    started=$SECONDS
+    arguments=("$package")
+    if [[ "$kind" == negative ]]; then
+      arguments=(--check-negative --skip-baseline "$package")
+    fi
+    rc=0
+    "$self" "${arguments[@]}" || rc=$?
+    printf 'gobra-check: %s %s exited %d after %ds\n' "$kind" "$package" "$rc" "$((SECONDS - started))"
+    if ((rc != 0)); then
+      shard_failed=1
+    fi
+  done
+  exit "$shard_failed"
+fi
 
 runtime="${NAS_GOBRA_RUNTIME:-}"
 if [[ -z "$runtime" ]]; then
@@ -19,19 +85,45 @@ if [[ -z "$runtime" ]]; then
   exit 2
 fi
 
+jobs="${NAS_GOBRA_JOBS:-1}"
+if [[ ! "$jobs" =~ ^[1-9][0-9]*$ ]]; then
+  printf 'gobra-check: NAS_GOBRA_JOBS must be a positive integer\n' >&2
+  exit 2
+fi
+
 check_negative=0
-if [[ "${1:-}" == "--check-negative" ]]; then
-  check_negative=1
-  shift
+skip_baseline=0
+while (($#)); do
+  case "$1" in
+    --check-negative)
+      check_negative=1
+      shift
+      ;;
+    --skip-baseline)
+      skip_baseline=1
+      shift
+      ;;
+    *)
+      break
+      ;;
+  esac
+done
+
+if ((skip_baseline && !check_negative)); then
+  printf 'gobra-check: --skip-baseline requires --check-negative\n' >&2
+  exit 2
+fi
+
+if ((check_negative)); then
   if (($# > 1)); then
     printf 'gobra-check: --check-negative takes at most one job\n' >&2
     exit 2
   fi
   negative_job="${1:-internal/v2request}"
-  case "$negative_job" in
-    internal/v2request|internal/hardening|internal/lineio|internal/syspath|internal/hostfs) ;;
-    *) printf 'gobra-check: no negative controls for %s\n' "$negative_job" >&2; exit 2 ;;
-  esac
+  if [[ " ${negative_packages[*]} " != *" $negative_job "* ]]; then
+    printf 'gobra-check: no negative controls for %s\n' "$negative_job" >&2
+    exit 2
+  fi
   set -- "$negative_job"
 fi
 
@@ -62,33 +154,75 @@ verify_job() (
   cd -- "$1" || exit
   # The image entrypoint resolves gobra.jar relative to /gobra; config mode
   # resolves project_root against the working directory, so run from /src.
-  "$runtime" run --rm --network=none -w /src -v "$PWD:/src:ro" \
+  rc=0
+  timeout --kill-after=30 "$proof_timeout" \
+    "$runtime" run --rm --init --network=none -w /src -v "$PWD:/src:ro" \
     --entrypoint java "$image" -Xss128m -jar /gobra/gobra.jar \
-    --config "/src/$2"
+    --config "/src/$2" || rc=$?
+  if ((rc == 124 || rc == 137)); then
+    printf 'gobra-check: %s did not finish within %ss\n' "$2" "$proof_timeout"
+  fi
+  exit "$rc"
 )
+
+fixture_root=""
+run_log_dir=""
+# shellcheck disable=SC2317,SC2329
+cleanup() {
+  if [[ -n "$fixture_root" ]]; then
+    rm -rf -- "$fixture_root"
+  fi
+  if [[ -n "$run_log_dir" ]]; then
+    rm -rf -- "$run_log_dir"
+  fi
+}
+trap cleanup EXIT
 
 source_root="$PWD"
 if ((check_negative)); then
   fixture_root=$(mktemp -d)
-  trap 'rm -rf -- "$fixture_root"' EXIT
   source_root="$fixture_root/source"
   cp -R "$negative_job" "$fixture_root/baseline"
-  mkdir -p "$source_root/internal"
-  cp -R "$fixture_root/baseline" "$source_root/$negative_job"
-  cp -R gobra-mod.json go.mod go.sum verification "$source_root/"
-  if [[ "$negative_job" == internal/lineio ]]; then
-    cp -R internal/{hardening,secret} "$source_root/internal/"
-  fi
-  if [[ "$negative_job" == internal/hostfs ]]; then
-    cp -R internal/syspath "$source_root/internal/"
-  fi
+  mkdir -p "$source_root"
+  cp -R internal gobra-mod.json go.mod go.sum verification "$source_root/"
 fi
 
 failed=0
-for package in "${packages[@]}"; do
-  printf '== gobra: %s\n' "$package"
-  verify_job "$source_root" "$package" || failed=1
-done
+if ((!skip_baseline)); then
+  if ((jobs == 1 || ${#packages[@]} <= 1)); then
+    for package in "${packages[@]}"; do
+      printf '== gobra: %s\n' "$package"
+      verify_job "$source_root" "$package" || failed=1
+    done
+  else
+    run_log_dir=$(mktemp -d)
+    declare -a pids=()
+    declare -a logs=()
+    running=0
+    for idx in "${!packages[@]}"; do
+      package="${packages[$idx]}"
+      log="$run_log_dir/$idx.log"
+      logs+=("$log")
+      verify_job "$source_root" "$package" >"$log" 2>&1 &
+      pids+=("$!")
+      running=$((running + 1))
+      if ((running >= jobs)); then
+        wait -n || true
+        running=$((running - 1))
+      fi
+    done
+    for idx in "${!packages[@]}"; do
+      package="${packages[$idx]}"
+      rc=0
+      wait "${pids[$idx]}" || rc=$?
+      printf '== gobra: %s\n' "$package"
+      cat "${logs[$idx]}"
+      if ((rc != 0)); then
+        failed=1
+      fi
+    done
+  fi
+fi
 
 if ((check_negative && !failed)); then
   declare -A checked_sources=()
@@ -145,6 +279,81 @@ if ((check_negative && !failed)); then
     check_mutation hostfs '/^func openParent/,/^func / s/p\.IsZero() || p\.IsRoot()/p.IsZero()/' '!p.IsRoot()'
     check_mutation hostfs 's/return move(src, dst, nil)/return nil/' 'unix.NonReplacing()'
     check_mutation hostfs 's/if initial\.Mode&unix\.S_IFMT != unix\.S_IFREG/if false/' 'initial.Mode&unix.S_IFMT == unix.S_IFREG' 'Assert might fail'
+    exit "$failed"
+  fi
+
+  if [[ "$negative_job" == internal/cmdexec ]]; then
+    check_mutation cmdexec '/^func (r \*OS) Run(/,/^}/ s/.*@ publicCommand(c).*//' 'low(' 'Precondition of call c.Argv\(\) might not hold'
+    check_mutation cmdexec 's/^\tif !secretOut {$/\tif true {/' 'secretOut ==> res.Stdout == nil'
+    exit "$failed"
+  fi
+
+  if [[ "$negative_job" == internal/keepass ]]; then
+    check_mutation keepass 's/s.cli("mkdir", s.db.Path,/s.cli("mkdir", cmdexec.Int(len(lsRes.Stdout)), s.db.Path,/' 'low(extra[i].ArgValue())' 'Precondition of call s.cli\(.*might not hold'
+    exit "$failed"
+  fi
+
+  if [[ "$negative_job" == internal/secret ]]; then
+    check_mutation secret 's/func (Secret) String() (res string) { return Redacted }/func (Secret) String() (res string) { return "" }/' 'res == Redacted'
+    check_mutation secret "s/b\[end-1\] == '\\\\n'/b[end-1] == 'x'/" 'len(res.View()) > 0 ==> res.View()[len(res.View())-1]'
+    check_mutation validate "s/'@', '-':/'@', '-', ' ':/" 'res == atomSpec(c)'
+    check_mutation validate 's/len(b) != digits || /len(b) > digits || /' 'len(s.View()) == digits'
+    check_mutation password 's/utf8.RuneCount(b) < KeePassMinLength/utf8.RuneCount(b) < KeePassMinLength-1/' 'p.Inner().RuneCountSpec() >= KeePassMinLength'
+    check_mutation password 's/case s.RuneCount() > MaxLineRunes:/case s.RuneCount() > MaxLineRunes+1:/' 's.RuneCountSpec() <= MaxLineRunes'
+    check_mutation password 's/if len(buf) == maxRunes\*utf8.UTFMax {/if len(buf) == maxRunes*utf8.UTFMax+1 {/' 'len(buf) <= maxRunes*utf8.UTFMax' 'Loop invariant might not be preserved'
+    check_mutation password 's/if c == 0 {/if false {/' 'buf[i] != 0' 'Loop invariant might not be preserved'
+    check_mutation verifier "s/case 'a' <= c \&\& c <= 'f':/case 'a' <= c \&\& c <= 'g':/" 'hexSpec(b[k])' 'Loop invariant might not be preserved'
+    check_mutation verifier "s/case c == '\"' || c < 0x20:/case c == '\"':/" 'raw[i+1] >= 0x20' 'Assert might fail'
+    check_mutation verifier 's/salt := make(\[\]byte, 16)/salt := make([]byte, 8)/' 'len(res.Salt) == 32'
+    check_mutation sink '/^func ReadStagedZFSKey/,/^}/ s/unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)/unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)/' 'unix.OpenFlags(fd) ==' 'Assert might fail'
+    exit "$failed"
+  fi
+
+  if [[ "$negative_job" == internal/unlockapi ]]; then
+    check_mutation request 's/len(origins) != 1 || r.Host == ""/len(origins) != 1/' 'nOrigins == 1 && r.Host != ""'
+    check_mutation request 's/if origin == expected+":"+port {/if true {/' 'gOrigin == "https://"+gHost+":"+gPort'
+    check_mutation request 's/trimmed == AdminGroup/strings.HasPrefix(trimmed, AdminGroup)/' 'gTrimmed == AdminGroup'
+    check_mutation request 's/len(groups) == 1$/len(groups) >= 1/' 'nGroups == 1'
+    check_mutation request 's/r.ContentLength > MaxBodyBytes ||/r.ContentLength > MaxBodyBytes+1 ||/' 'r.ContentLength <= MaxBodyBytes' 'Assert might fail'
+    check_mutation request 's/len(r.TransferEncoding) > 0 || //' 'len(r.TransferEncoding) == 0'
+    check_mutation request "s/s\[i\] > '9'/s[i] > ':'/" "s[j] <= '9'" 'Loop invariant might not be preserved'
+    check_mutation request 's/case value.HasControl():/case false:/' '!res.Password().Inner().HasControlSpec()'
+    check_mutation server 's/return http.StatusUnauthorized/return http.StatusForbidden/' 'o == WrongPassword ==> res == http.StatusUnauthorized'
+    check_mutation server 's/return 32 \* FailureBackoffBase/return 16 * FailureBackoffBase/' 'failures <= 6 ==> res == FailureBackoffBase * time.Duration(pow2(failures-1))'
+    check_mutation server 's/(d + time.Second - 1) \/ time.Second/d \/ time.Second/' 'd > 0 ==> res >= 1'
+    check_mutation server 's/if wait > 0 {/if wait > 1 {/' 'gWait > 0 ==> aerr != nil'
+    exit "$failed"
+  fi
+
+  if [[ "$negative_job" == internal/nassecrets ]]; then
+    check_mutation commands 's/CmdShowNtfyPassword, CmdShowZFSKey, CmdShowZFSKeyStdin, CmdShowAuthentikBootstrap:/CmdShowNtfyPassword, CmdShowZFSKeyStdin, CmdShowAuthentikBootstrap:/' '!res == (c == CmdStatus'
+    check_mutation commands '/^func ParseCommand/,/^}/ s/return 0, false/return CmdInit, true/' 'ok ==> name == "init"'
+    check_mutation app 's/if code <= 0 || code > 255 {/if code < 0 || code > 255 {/' '1 <= res'
+    check_mutation activate 's/^\t\treturn ExitTerminate$/\t\treturn 0/' '1 <= res'
+    exit "$failed"
+  fi
+
+  if [[ "$negative_job" == internal/setupkp ]]; then
+    check_mutation setupkp 's/if present \&\& dataset.holdsKey() {/if present \&\& false {/' 'dataset == DatasetUnencrypted' 'Assert might fail'
+    check_mutation setupkp 's/err = hostfs.MoveDatabase(d.Path, aside, d.Progress)/err = nil/' 'Permission to unix.NonReplacing() might not suffice' 'Assert might fail'
+    check_mutation setupkp 's/err != nil || created.Mode\&unix.S_IFMT != unix.S_IFREG/err != nil/' 'created.Mode&unix.S_IFMT == unix.S_IFREG' 'Assert might fail'
+    check_mutation setupkp 's/if uid != 0 {/if uid != 1 {/' 'euid == 0'
+    exit "$failed"
+  fi
+
+  if [[ "$negative_job" == internal/txn ]]; then
+    check_mutation txn 's/return RolledBack{Status: ExitManualRecovery}$/return RolledBack{Status: primary}/' '!res.Complete ==> res.Status == ExitManualRecovery'
+    check_mutation txn 's/if primary == 0 {/if false {/' 'primary == 0 ==> res.Status == ExitManualRecovery'
+    check_mutation txn '/^func (c \*core) rollback/,/^}/ s/if c.commit {/if false {/' '!c.commit' 'Precondition of call .* might not hold'
+    check_mutation txn 's/case root.Overlaps(stage):/case false:/' '!root.Overlaps(stage)'
+    check_mutation txn 's/if v.IsRoot() {/if false {/' '!paths[j].IsZero() && !paths[j].IsRoot()' 'Loop invariant might not be preserved'
+    exit "$failed"
+  fi
+
+  if [[ "$negative_job" == internal/config ]]; then
+    check_mutation config 's/ || u.User != nil {/ {/' 'res.AuthentikReadyURL.Scheme == "http" && res.AuthentikReadyURL.Host != "" && res.AuthentikReadyURL.User == nil'
+    check_mutation config 's/u.Scheme != "http"/u.Scheme != "https"/' 'res.AuthentikReadyURL.Scheme == "http"'
+    check_mutation config '/^func abs/,/^}/ s/if err != nil {/if false {/' 'len(*errs) == old(len(*errs)) ==> !res.IsZero()'
     exit "$failed"
   fi
 
