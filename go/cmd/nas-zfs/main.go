@@ -59,14 +59,14 @@ func (s settings) validate() (err error) {
 	if !poolName.MatchString(s.Pool) || len(s.Dataset) >= 256 || len(parts) < 2 || parts[0] != s.Pool {
 		return errors.New("managed dataset must be a child of a valid ZFS pool")
 	}
-	// @ assert forall j int :: { &parts[1:][j] } 0 <= j && j < len(parts[1:]) ==> &parts[1:][j] == &parts[j+1]
-	// @ invariant len(parts) >= 2 && len(parts) == len(strings.SplitSpec(s.Dataset, "/"))
-	// @ invariant forall j int :: { &parts[1:][j] } 0 <= j && j < len(parts[1:]) ==> acc(&parts[1:][j]) && parts[1:][j] == strings.SplitSpec(s.Dataset, "/")[j+1]
-	// @ invariant 0 <= pi && pi <= len(parts) - 1
-	// @ invariant forall j int :: { strings.SplitSpec(s.Dataset, "/")[j] } 1 <= j && j <= pi ==> strings.SplitSpec(s.Dataset, "/")[j] != "." && strings.SplitSpec(s.Dataset, "/")[j] != ".."
-	// @ decreases len(parts) - 1 - pi
-	for _, part := range parts[1:] /*@ with pi @*/ {
-		if !datasetComponent.MatchString(part) || part == "." || part == ".." {
+	// @ invariant forall j int :: { &parts[j] } 0 <= j && j < len(parts) ==> acc(&parts[j])
+	// @ invariant forall j int :: { &parts[j] } 0 <= j && j < len(parts) ==> parts[j] == strings.SplitSpec(s.Dataset, "/")[j]
+	// @ invariant len(parts) == len(strings.SplitSpec(s.Dataset, "/"))
+	// @ invariant 1 <= pi && pi <= len(parts)
+	// @ invariant forall j int :: { strings.SplitSpec(s.Dataset, "/")[j] } 1 <= j && j < pi ==> strings.SplitSpec(s.Dataset, "/")[j] != "." && strings.SplitSpec(s.Dataset, "/")[j] != ".."
+	// @ decreases len(parts) - pi
+	for pi := 1; pi < len(parts); pi++ {
+		if !datasetComponent.MatchString(parts[pi]) || parts[pi] == "." || parts[pi] == ".." {
 			return errors.New("invalid managed ZFS dataset name")
 		}
 	}
@@ -86,6 +86,12 @@ type app struct {
 	settings
 	runner *cmdexec.OS
 }
+
+/*@
+pred (a *app) RunnerMem() {
+	acc(a, _) && a.runner != nil && acc(a.runner.Mem(), _)
+}
+@*/
 
 const usage = "Usage: nas-zfs {nas-zfs-lock|nas-zfs-unlock|nas-zfs-create-encrypted-dataset|nas-zfs-export-recovery-key /absolute/output-file}"
 
@@ -130,6 +136,7 @@ func main() {
 }
 
 // @ requires forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)
+// @ requires acc(hardening.DumpsDisabled(), _)
 func run(args []string) int {
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, usage)
@@ -185,6 +192,7 @@ func run(args []string) int {
 
 // @ requires name == "nas-zfs-export-recovery-key" ==> len(args) == 1
 // @ requires forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)
+// @ requires acc(hardening.DumpsDisabled(), _)
 func execute(name string, args []string) error {
 	var s /*@@@*/ settings
 	if err := json.Unmarshal([]byte(os.Getenv("NAS_ZFS_CONFIG")), &s); err != nil {
@@ -195,7 +203,14 @@ func execute(name string, args []string) error {
 	}
 	ctx, cancel, signals := watchSignals()
 	defer releaseSignals(cancel, signals)
-	a := app{settings: s, runner: cmdexec.NewOS()}
+	runner := cmdexec.NewOS()
+	if name == "nas-zfs-unlock" {
+		// The oneshot runs as root. Direct invocations retain the caller's privileges.
+		runner = &cmdexec.OS{}
+		// @ fold runner.Mem()
+	}
+	a := &app{settings: s, runner: runner}
+	// @ fold acc(a.RunnerMem(), _)
 	var err error
 	switch name {
 	case "nas-zfs-lock":
@@ -252,15 +267,18 @@ func releaseSignals(cancel context.CancelCauseFunc, signals chan os.Signal) {
 }
 
 // @ requires ctx != nil
-// @ preserves acc(a.runner.Mem(), 1/16)
-func (a app) administrator(ctx context.Context) bool {
+// @ preserves acc(a.RunnerMem(), _)
+func (a *app) administrator(ctx context.Context) bool {
+	// @ unfold acc(a.RunnerMem(), _)
 	result, err := a.runner.Run(ctx, cmdexec.New(a.ID, cmdexec.Word("-nG")).Stdout(cmdexec.Capture))
+	// @ fold acc(a.RunnerMem(), _)
 	return err == nil && result.OK() && slices.Contains(strings.Fields(string(result.Stdout)), "nas-administrators")
 }
 
-// @ requires ctx != nil
-// @ preserves acc(a.runner.Mem(), 1/16)
-func (a app) readKey(ctx context.Context) (secret.HexKey, error) {
+// @ requires ctx != nil && acc(hardening.DumpsDisabled(), _)
+// @ preserves acc(a.RunnerMem(), _)
+// @ ensures err == nil ==> res.Inner().Mem()
+func (a *app) readKey(ctx context.Context) (res secret.HexKey, err error) {
 	settings, err := config.Load(os.Getenv("NAS_SECRETS_CONFIG"))
 	if err != nil {
 		return secret.HexKey{}, err
@@ -270,6 +288,18 @@ func (a app) readKey(ctx context.Context) (secret.HexKey, error) {
 	if stdin.IsTerminal() {
 		source = nassecrets.FromTerminal
 	}
-	reader /*@@@*/ := nassecrets.App{S: settings, R: a.runner, In: stdin, UID: os.Getuid(), GID: os.Getgid()}
+	// @ unfold acc(a.RunnerMem(), _)
+	reader := &nassecrets.App{
+		S:   settings,
+		R:   a.runner,
+		In:  stdin,
+		Out: os.Stdout,
+		Err: os.Stderr,
+		UID: os.Getuid(),
+		GID: os.Getgid(),
+	}
+	// @ fold acc(a.RunnerMem(), _)
+	// @ fold reader.Inv()
+	// @ fold reader.StdinMem()
 	return reader.ReadZFSKey(ctx, source)
 }

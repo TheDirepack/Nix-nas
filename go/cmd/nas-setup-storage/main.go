@@ -45,9 +45,11 @@ type result struct {
 	CreatedDataset bool `json:"createdDataset"`
 }
 
-type runner func(*secret.Payload, string, ...string) ([]byte, error)
+type runner = func(*secret.Payload, string, ...string) ([]byte, error)
 
-// @ requires stdin != nil ==> acc(stdin, _)
+type verifyFunc = func([]device) error
+
+// @ requires stdin != nil ==> acc(stdin, _) && (*stdin).Inner().Mem()
 // @ requires forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)
 func run(stdin *secret.Payload, name string, args ...string) ([]byte, error) {
 	words := make([]cmdexec.Arg, len(args))
@@ -79,8 +81,8 @@ func run(stdin *secret.Payload, name string, args ...string) ([]byte, error) {
 // @ ensures err == nil && len(p.Devices) == 0 ==> !p.WipeDevices && p.Topology == "" && p.Ashift == 0
 // @ ensures err == nil && len(p.Devices) > 0 ==> 9 <= p.Ashift && p.Ashift <= 16
 // @ ensures err == nil && len(p.Devices) > 0 ==> (p.Topology == "single" ==> len(p.Devices) == 1)
-// @ ensures err == nil ==> forall i int :: { p.Devices[i] } 0 <= i && i < len(p.Devices) ==> strings.HasPrefix(p.Devices[i].SysPath, "/sys/devices/") && p.Devices[i].MajorMinor != "" && p.Devices[i].DiskSeq != "" && p.Devices[i].Size != ""
-// @ ensures err == nil ==> forall i, j int :: { p.Devices[i], p.Devices[j] } 0 <= j && j < i && i < len(p.Devices) ==> p.Devices[i].MajorMinor != p.Devices[j].MajorMinor && p.Devices[i].SysPath != p.Devices[j].SysPath && !strings.HasPrefix(p.Devices[i].SysPath, p.Devices[j].SysPath+"/") && !strings.HasPrefix(p.Devices[j].SysPath, p.Devices[i].SysPath+"/")
+// @ ensures err == nil ==> forall i int :: { &p.Devices[i] } 0 <= i && i < len(p.Devices) ==> strings.HasPrefix(p.Devices[i].SysPath, "/sys/devices/") && p.Devices[i].MajorMinor != "" && p.Devices[i].DiskSeq != "" && p.Devices[i].Size != ""
+// @ ensures err == nil ==> forall i, j int :: { &p.Devices[i], &p.Devices[j] } j < i && i < len(p.Devices) ==> p.Devices[i].MajorMinor != p.Devices[j].MajorMinor && p.Devices[i].SysPath != p.Devices[j].SysPath && !strings.HasPrefix(p.Devices[i].SysPath, p.Devices[j].SysPath+"/") && !strings.HasPrefix(p.Devices[j].SysPath, p.Devices[i].SysPath+"/")
 func (p plan) validate() (err error) {
 	if len(p.Devices) == 0 {
 		if p.WipeDevices || p.Topology != "" || p.Ashift != 0 {
@@ -94,26 +96,24 @@ func (p plan) validate() (err error) {
 		return errors.New("invalid pool topology, device count, or ashift")
 	}
 	// @ invariant forall i int :: { &p.Devices[i] } 0 <= i && i < len(p.Devices) ==> acc(&p.Devices[i], _)
-	// @ invariant len(p.Devices) > 0 ==> 0 <= di && di <= len(p.Devices)
-	// @ invariant len(p.Devices) > 0 ==> forall i int :: { p.Devices[i] } 0 <= i && i < di ==> strings.HasPrefix(p.Devices[i].SysPath, "/sys/devices/") && p.Devices[i].MajorMinor != "" && p.Devices[i].DiskSeq != "" && p.Devices[i].Size != ""
-	// @ invariant len(p.Devices) > 0 ==> forall i, j int :: { p.Devices[i], p.Devices[j] } 0 <= j && j < i && i < di ==> p.Devices[i].MajorMinor != p.Devices[j].MajorMinor && p.Devices[i].SysPath != p.Devices[j].SysPath && !strings.HasPrefix(p.Devices[i].SysPath, p.Devices[j].SysPath+"/") && !strings.HasPrefix(p.Devices[j].SysPath, p.Devices[i].SysPath+"/")
+	// @ invariant 0 <= di && di <= len(p.Devices)
+	// @ invariant forall i int :: { &p.Devices[i] } 0 <= i && i < di ==> strings.HasPrefix(p.Devices[i].SysPath, "/sys/devices/") && p.Devices[i].MajorMinor != "" && p.Devices[i].DiskSeq != "" && p.Devices[i].Size != ""
+	// @ invariant forall i, j int :: { &p.Devices[i], &p.Devices[j] } j < i && i < di ==> p.Devices[i].MajorMinor != p.Devices[j].MajorMinor && p.Devices[i].SysPath != p.Devices[j].SysPath && !strings.HasPrefix(p.Devices[i].SysPath, p.Devices[j].SysPath+"/") && !strings.HasPrefix(p.Devices[j].SysPath, p.Devices[i].SysPath+"/")
 	// @ decreases len(p.Devices) - di
-	for index, disk := range p.Devices /*@ with di @*/ {
-		// @ assert index == di && disk == p.Devices[di]
+	for di := 0; di < len(p.Devices); di++ {
+		disk := p.Devices[di]
 		if !strings.HasPrefix(filepath.Clean(disk.Path), "/dev/") ||
 			strings.Contains("/"+disk.Path+"/", "/../") ||
 			!strings.HasPrefix(disk.SysPath, "/sys/devices/") ||
 			disk.MajorMinor == "" || disk.DiskSeq == "" || disk.Size == "" {
 			return fmt.Errorf("invalid device identity for %q", disk.Path)
 		}
-		// @ ghost prior := p.Devices[:index]
 		// @ invariant forall i int :: { &p.Devices[i] } 0 <= i && i < len(p.Devices) ==> acc(&p.Devices[i], _)
-		// @ invariant forall i int :: { &prior[i] } 0 <= i && i < len(prior) ==> &prior[i] == &p.Devices[i]
-		// @ invariant index > 0 ==> 0 <= pj && pj <= index
-		// @ invariant index > 0 ==> forall j int :: { p.Devices[j] } 0 <= j && j < pj ==> disk.MajorMinor != p.Devices[j].MajorMinor && disk.SysPath != p.Devices[j].SysPath && !strings.HasPrefix(disk.SysPath, p.Devices[j].SysPath+"/") && !strings.HasPrefix(p.Devices[j].SysPath, disk.SysPath+"/")
-		// @ decreases index - pj
-		for _, previous := range p.Devices[:index] /*@ with pj @*/ {
-			// @ assert previous == p.Devices[pj]
+		// @ invariant 0 <= pj && pj <= di
+		// @ invariant forall j int :: { &p.Devices[j] } j < pj ==> disk.MajorMinor != p.Devices[j].MajorMinor && disk.SysPath != p.Devices[j].SysPath && !strings.HasPrefix(disk.SysPath, p.Devices[j].SysPath+"/") && !strings.HasPrefix(p.Devices[j].SysPath, disk.SysPath+"/")
+		// @ decreases di - pj
+		for pj := 0; pj < di; pj++ {
+			previous := p.Devices[pj]
 			if disk.MajorMinor == previous.MajorMinor || disk.SysPath == previous.SysPath ||
 				strings.HasPrefix(disk.SysPath, previous.SysPath+"/") ||
 				strings.HasPrefix(previous.SysPath, disk.SysPath+"/") {
@@ -142,7 +142,7 @@ func listed(output []byte, name string) bool {
 // are function values that Gobra cannot call.
 //
 // @ trusted
-func applyPlan(p plan, cfg settings, password *secret.Payload, run runner, verify func([]device) error) (result, error) {
+func applyPlan(p plan, cfg settings, password *secret.Payload, run runner, verify verifyFunc) (result, error) {
 	var outcome result
 	if err := p.validate(); err != nil {
 		return outcome, err
@@ -248,12 +248,14 @@ func readPlan(reader io.ByteReader) (res plan, err error) {
 		return plan{}, errors.New("invalid storage plan")
 	}
 	// @ inhale forall i int :: { &p.Devices[i] } 0 <= i && i < len(p.Devices) ==> acc(&p.Devices[i], _)
-	if err := decoder.Decode(new(any)); err != io.EOF {
+	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
 		return plan{}, errors.New("unexpected data after storage plan")
 	}
 	return p, p.validate()
 }
 
+// @ requires reader != nil && reader.Mem()
+// @ requires acc(hardening.DumpsDisabled(), _)
 func execute(reader *lineio.Stdin, cfg settings) error {
 	p, err := readPlan(reader)
 	if err != nil {

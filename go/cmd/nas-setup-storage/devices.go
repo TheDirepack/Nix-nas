@@ -127,10 +127,10 @@ func trustedDevicePath(path string) (err error) {
 		redirected := false
 		// @ invariant forall i int :: { &parts[i] } 0 <= i && i < len(parts) ==> acc(&parts[i])
 		// @ invariant !redirected && strings.HasPrefix(path, "/dev/")
-		// @ invariant len(parts) > 0 ==> 0 <= pk && pk <= len(parts)
-		// @ decreases len(parts) - pk
-		for index, part := range parts /*@ with pk @*/ {
-			current = filepath.Join(current, part)
+		// @ invariant 0 <= ix && ix <= len(parts)
+		// @ decreases len(parts) - ix
+		for ix := 0; ix < len(parts); ix++ {
+			current = filepath.Join(current, parts[ix])
 			var st /*@@@*/ unix.Stat_t
 			if err := unix.Lstat(current, &st); err != nil {
 				return err
@@ -143,22 +143,39 @@ func trustedDevicePath(path string) (err error) {
 				if err != nil {
 					return err
 				}
-				remaining := target
-				// @ decreases len(remaining)
-				for strings.HasPrefix(remaining, "../") {
-					remaining = strings.TrimPrefix(remaining, "../")
+				// Trim leading "../" segments by counting them: the counted form
+				// keeps the same result as the repeated HasPrefix/TrimPrefix loop
+				// and gives the verifier a decreasing measure.
+				limit := len(target)
+				skip := 0
+				// @ invariant 0 <= skip && skip <= limit
+				// @ decreases limit - skip
+				for skip+3 <= limit && target[skip:skip+3] == "../" {
+					skip += 3
 				}
+				remaining := target[skip:]
 				if strings.Contains("/"+remaining+"/", "/../") {
 					return errors.New("device alias contains ambiguous traversal")
 				}
 				if !filepath.IsAbs(target) {
 					target = filepath.Join(filepath.Dir(current), target)
 				}
-				path = filepath.Join(append( /*@ perm(1/2), @*/ []string{target}, parts[index+1:]...)...)
+				rest := make([]string, 0, len(parts)-ix-1)
+				// @ invariant forall k int :: { &rest[k] } 0 <= k && k < len(rest) ==> acc(&rest[k])
+				// @ invariant forall i int :: { &parts[i] } 0 <= i && i < len(parts) ==> acc(&parts[i])
+				// @ invariant 0 <= jx && jx <= len(parts)
+				// @ invariant len(rest) == jx-ix-1
+				// @ decreases len(parts) - jx
+				for jx := ix + 1; jx < len(parts); jx++ {
+					// @ assert 0 <= jx && jx < len(parts)
+					rest = append( /*@ perm(1/2), @*/ rest, parts[jx])
+				}
+				// @ assert 0 <= ix+1 && ix+1 <= len(parts)
+				path = filepath.Join(append( /*@ perm(1/2), @*/ []string{target}, rest...)...)
 				redirected = true
 				break
 			}
-			if index < len(parts)-1 && (st.Mode&unix.S_IFMT != unix.S_IFDIR || st.Mode&0o022 != 0) {
+			if ix < len(parts)-1 && (st.Mode&unix.S_IFMT != unix.S_IFDIR || st.Mode&0o022 != 0) {
 				return errors.New("device path contains an untrusted directory")
 			}
 		}
