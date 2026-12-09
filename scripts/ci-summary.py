@@ -10,6 +10,7 @@ PARALLEL_QUALIFICATION_JOBS = {
     "static-code",
     "static-shell",
     "static-nix",
+    "gobra",
     "unit",
     "security",
     "nonroot",

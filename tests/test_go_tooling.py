@@ -117,17 +117,33 @@ class GoToolingTests(unittest.TestCase):
             with self.subTest(package=job.relative_to(go).as_posix()):
                 self.assertTrue(any(job.glob("*.go")), "gobra.json must sit in a Go package directory")
 
-    def test_every_negative_control_package_runs_in_ci(self) -> None:
+    def test_ci_shards_run_every_proof_and_negative_control_once(self) -> None:
+        go = ROOT / "go"
         script = (ROOT / "scripts/gobra-check.sh").read_text(encoding="utf-8")
-        ci = (ROOT / "scripts/ci-qualification.sh").read_text(encoding="utf-8")
-        allowed = re.search(r'case "\$negative_job" in\n(.*?)\n  esac', script, re.S)
-        assert allowed is not None
-        packages = set(re.findall(r"internal/[a-z0-9]+", allowed.group(1)))
-        for package in sorted(packages):
-            if not (ROOT / "go" / package / "gobra.json").exists():
-                continue
-            with self.subTest(package=package):
-                self.assertIn(f"--check-negative --skip-baseline {package} ", ci + " ")
+        declared = re.search(r"negative_packages=\((.*?)\)", script, re.S)
+        assert declared is not None
+        controls = {name for name in declared.group(1).split() if (go / name / "gobra.json").exists()}
+        jobs = {
+            path.parent.relative_to(go).as_posix()
+            for path in go.rglob("gobra.json")
+            if "verification" not in path.relative_to(go).parts
+        }
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        matrix = re.search(r"(?m)^        shard: \[([0-9, ]+)\]$", workflow)
+        assert matrix is not None
+        shards = [int(index) for index in matrix.group(1).split(",")]
+        self.assertEqual(shards, list(range(len(shards))))
+        units: list[str] = []
+        for index in shards:
+            units += subprocess.run(
+                [ROOT / "scripts/gobra-check.sh", "--list-shard", f"{index}/{len(shards)}"],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.splitlines()
+        expected = {f"baseline {job}" for job in jobs} | {f"negative {name}" for name in controls}
+        self.assertEqual(sorted(units), sorted(expected))
+        self.assertIn('timeout --kill-after=30 "$proof_timeout"', script)
 
 
 if __name__ == "__main__":

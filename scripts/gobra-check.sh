@@ -1,9 +1,73 @@
 #!/usr/bin/env bash
 # Gobra verification of every Go package that opts in with a gobra.json job file.
 set -euo pipefail
-cd "$(dirname "$0")/../go"
+self="$(cd -- "$(dirname -- "$0")" && pwd)/$(basename -- "$0")"
+cd "$(dirname "$self")/../go"
+
+# Packages with deliberate-violation controls below; v2request is optional
+# until its migration section lands.
+negative_packages=(
+  internal/config
+  internal/hardening
+  internal/hostfs
+  internal/lineio
+  internal/nassecrets
+  internal/secret
+  internal/setupkp
+  internal/syspath
+  internal/txn
+  internal/unlockapi
+  internal/v2request
+)
 
 image="ghcr.io/viperproject/gobra:v26.09@sha256:5e96431b06c2e6209aa767df9153bb4cf8b2620598598f1d7d3f3a74c09c14f9"
+
+# A diverging proof would otherwise run until the CI job is cancelled, which
+# discards the log that names it.
+proof_timeout="${NAS_GOBRA_TIMEOUT:-1500}"
+if [[ ! "$proof_timeout" =~ ^[1-9][0-9]*$ ]]; then
+  printf 'gobra-check: NAS_GOBRA_TIMEOUT must be a positive number of seconds\n' >&2
+  exit 2
+fi
+
+# --shard I/N runs every Nth unit of work: one unit per opted-in package and
+# one per package with negative controls. --list-shard only prints them.
+if [[ "${1:-}" == --shard || "${1:-}" == --list-shard ]]; then
+  if (($# != 2)) || [[ ! "$2" =~ ^([0-9]+)/([1-9][0-9]*)$ ]] || ((BASH_REMATCH[1] >= BASH_REMATCH[2])); then
+    printf 'usage: gobra-check.sh %s INDEX/COUNT\n' "$1" >&2
+    exit 2
+  fi
+  index=${BASH_REMATCH[1]} count=${BASH_REMATCH[2]}
+  units=()
+  for package in "${negative_packages[@]}"; do
+    if [[ -f "$package/gobra.json" ]]; then
+      units+=("negative $package")
+    fi
+  done
+  while IFS= read -r package; do
+    units+=("baseline $package")
+  done < <(find . -path ./verification -prune -o -name gobra.json -printf '%h\n' | sed 's|^\./||' | sort)
+  shard_failed=0
+  for ((unit = index; unit < ${#units[@]}; unit += count)); do
+    read -r kind package <<<"${units[unit]}"
+    if [[ "$1" == --list-shard ]]; then
+      printf '%s %s\n' "$kind" "$package"
+      continue
+    fi
+    started=$SECONDS
+    arguments=("$package")
+    if [[ "$kind" == negative ]]; then
+      arguments=(--check-negative --skip-baseline "$package")
+    fi
+    rc=0
+    "$self" "${arguments[@]}" || rc=$?
+    printf 'gobra-check: %s %s exited %d after %ds\n' "$kind" "$package" "$rc" "$((SECONDS - started))"
+    if ((rc != 0)); then
+      shard_failed=1
+    fi
+  done
+  exit "$shard_failed"
+fi
 
 runtime="${NAS_GOBRA_RUNTIME:-}"
 if [[ -z "$runtime" ]]; then
@@ -54,11 +118,10 @@ if ((check_negative)); then
     exit 2
   fi
   negative_job="${1:-internal/v2request}"
-  case "$negative_job" in
-    internal/v2request|internal/hardening|internal/lineio|internal/syspath|internal/hostfs) ;;
-    internal/secret|internal/unlockapi|internal/nassecrets|internal/setupkp|internal/txn|internal/config) ;;
-    *) printf 'gobra-check: no negative controls for %s\n' "$negative_job" >&2; exit 2 ;;
-  esac
+  if [[ " ${negative_packages[*]} " != *" $negative_job "* ]]; then
+    printf 'gobra-check: no negative controls for %s\n' "$negative_job" >&2
+    exit 2
+  fi
   set -- "$negative_job"
 fi
 
@@ -89,9 +152,15 @@ verify_job() (
   cd -- "$1" || exit
   # The image entrypoint resolves gobra.jar relative to /gobra; config mode
   # resolves project_root against the working directory, so run from /src.
-  "$runtime" run --rm --network=none -w /src -v "$PWD:/src:ro" \
+  rc=0
+  timeout --kill-after=30 "$proof_timeout" \
+    "$runtime" run --rm --init --network=none -w /src -v "$PWD:/src:ro" \
     --entrypoint java "$image" -Xss128m -jar /gobra/gobra.jar \
-    --config "/src/$2"
+    --config "/src/$2" || rc=$?
+  if ((rc == 124 || rc == 137)); then
+    printf 'gobra-check: %s did not finish within %ss\n' "$2" "$proof_timeout"
+  fi
+  exit "$rc"
 )
 
 fixture_root=""
@@ -112,26 +181,8 @@ if ((check_negative)); then
   fixture_root=$(mktemp -d)
   source_root="$fixture_root/source"
   cp -R "$negative_job" "$fixture_root/baseline"
-  mkdir -p "$source_root/internal"
-  cp -R "$fixture_root/baseline" "$source_root/$negative_job"
-  cp -R gobra-mod.json go.mod go.sum verification "$source_root/"
-  if [[ "$negative_job" == internal/lineio ]]; then
-    cp -R internal/{hardening,secret} "$source_root/internal/"
-  fi
-  if [[ "$negative_job" == internal/hostfs ]]; then
-    cp -R internal/syspath "$source_root/internal/"
-  fi
-  case "$negative_job" in
-    internal/unlockapi | internal/config)
-      cp -R internal/{secret,cmdexec,syspath,keepass} "$source_root/internal/"
-      ;;
-    internal/setupkp | internal/txn)
-      cp -R internal/{secret,cmdexec,syspath,hostfs} "$source_root/internal/"
-      ;;
-    internal/nassecrets)
-      cp -R internal/{secret,cmdexec,syspath,keepass,config,hostfs,lineio,txn,hardening} "$source_root/internal/"
-      ;;
-  esac
+  mkdir -p "$source_root"
+  cp -R internal gobra-mod.json go.mod go.sum verification "$source_root/"
 fi
 
 failed=0

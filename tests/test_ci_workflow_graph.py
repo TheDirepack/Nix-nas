@@ -22,7 +22,7 @@ SYSTEM_HANDOFF = ROOT / "scripts" / "system-handoff.sh"
 
 class CiWorkflowGraphTests(unittest.TestCase):
     BUNDLES = ("core", "identity", "observability", "storage", "vm-drivers")
-    PARALLEL = {"static-code", "static-shell", "static-nix", "unit", "security", "nonroot", "cockpit"}
+    PARALLEL = {"static-code", "static-shell", "static-nix", "gobra", "unit", "security", "nonroot", "cockpit"}
     JOBS = {
         "prerequisites",
         *PARALLEL,
@@ -161,7 +161,7 @@ class CiWorkflowGraphTests(unittest.TestCase):
         self.assertIn("cache': 'npm", cockpit)
         self.assertIn("npm --prefix cockpit ci", cockpit)
         self.assertNotIn("cockpit/node_modules", cockpit)
-        for name in self.PARALLEL - {"cockpit"}:
+        for name in self.PARALLEL - {"cockpit", "gobra"}:
             text = self.serialized(self.jobs[name])
             self.assertNotIn("actions/setup-node@", text, name)
             self.assertIn("./.github/actions/setup-nix-ci", text, name)
