@@ -200,8 +200,10 @@ func zeroFields(fields map[string]json.RawMessage) {
 // readUnlockRequest enforces the body contract before reading more than
 // Content-Length bytes, and never more than MaxBodyBytes.
 // @ requires acc(r, _) && r.Body != nil && session.user.name != ""
+// @ ensures acc(r, _)
 // @ ensures rerr != nil ==> acc(rerr)
 // @ ensures rerr == nil ==> res.Password().Inner().Mem()
+// @ ensures rerr == nil ==> len(r.TransferEncoding) == 0
 func readUnlockRequest(r *http.Request /*@, ghost session AdminSession @*/) (res UnlockRequest, rerr *apiError) {
 	if len(r.TransferEncoding) > 0 || len(r.Header.Values("Transfer-Encoding")) > 0 {
 		return UnlockRequest{}, reject(http.StatusBadRequest, "Transfer-Encoding is not supported.")
@@ -218,6 +220,7 @@ func readUnlockRequest(r *http.Request /*@, ghost session AdminSession @*/) (res
 		return UnlockRequest{}, reject(http.StatusRequestEntityTooLarge, "Unlock request is too large.")
 	}
 	// @ assume r.ContentLength >= 0
+	// @ assert 0 <= r.ContentLength && r.ContentLength <= MaxBodyBytes
 	body := make([]byte, int(r.ContentLength))
 	// @ assert len(body) == int(r.ContentLength) && len(body) <= MaxBodyBytes
 	defer zeroBytes(body)
@@ -231,6 +234,7 @@ func readUnlockRequest(r *http.Request /*@, ghost session AdminSession @*/) (res
 // @ ensures forall j int :: { &body[j] } 0 <= j && j < len(body) ==> acc(&body[j])
 // @ ensures rerr != nil ==> acc(rerr)
 // @ ensures rerr == nil ==> res.Password().Inner().Mem()
+// @ ensures rerr == nil ==> !res.Password().Inner().HasControlSpec() && res.Password().Inner().RuneCountSpec() <= secret.MaxLineRunes
 func parseUnlockBody(body []byte) (res UnlockRequest, rerr *apiError) {
 	if !utf8.Valid(body) {
 		return UnlockRequest{}, reject(http.StatusBadRequest, "Unlock request is not valid JSON.")

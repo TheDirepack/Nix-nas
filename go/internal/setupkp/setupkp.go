@@ -293,6 +293,7 @@ func (d *Database) VerifyOrCreate(ctx context.Context, mode Mode, pw secret.KeeP
 		preserved = &aside
 	}
 	// @ assert mode != VerifyOnly && !(present && dataset != DatasetUnencrypted) && (present ==> moved)
+	// @ assert present ==> unix.NonReplacing()
 	if err := d.create(ctx, strong); err != nil {
 		return Result{}, err
 	}

@@ -56,6 +56,7 @@ if ((check_negative)); then
   negative_job="${1:-internal/v2request}"
   case "$negative_job" in
     internal/v2request|internal/hardening|internal/lineio|internal/syspath|internal/hostfs) ;;
+    internal/secret|internal/unlockapi|internal/nassecrets|internal/setupkp|internal/txn|internal/config) ;;
     *) printf 'gobra-check: no negative controls for %s\n' "$negative_job" >&2; exit 2 ;;
   esac
   set -- "$negative_job"
@@ -120,6 +121,17 @@ if ((check_negative)); then
   if [[ "$negative_job" == internal/hostfs ]]; then
     cp -R internal/syspath "$source_root/internal/"
   fi
+  case "$negative_job" in
+    internal/unlockapi | internal/config)
+      cp -R internal/{secret,cmdexec,syspath,keepass} "$source_root/internal/"
+      ;;
+    internal/setupkp | internal/txn)
+      cp -R internal/{secret,cmdexec,syspath,hostfs} "$source_root/internal/"
+      ;;
+    internal/nassecrets)
+      cp -R internal/{secret,cmdexec,syspath,keepass,config,hostfs,lineio,txn,hardening} "$source_root/internal/"
+      ;;
+  esac
 fi
 
 failed=0
@@ -214,6 +226,70 @@ if ((check_negative && !failed)); then
     check_mutation hostfs '/^func openParent/,/^func / s/p\.IsZero() || p\.IsRoot()/p.IsZero()/' '!p.IsRoot()'
     check_mutation hostfs 's/return move(src, dst, nil)/return nil/' 'unix.NonReplacing()'
     check_mutation hostfs 's/if initial\.Mode&unix\.S_IFMT != unix\.S_IFREG/if false/' 'initial.Mode&unix.S_IFMT == unix.S_IFREG' 'Assert might fail'
+    exit "$failed"
+  fi
+
+  if [[ "$negative_job" == internal/secret ]]; then
+    check_mutation secret 's/func (Secret) String() (res string) { return Redacted }/func (Secret) String() (res string) { return "" }/' 'res == Redacted'
+    check_mutation secret "s/b\[end-1\] == '\\\\n'/b[end-1] == 'x'/" 'len(res.View()) > 0 ==> res.View()[len(res.View())-1]'
+    check_mutation validate "s/'@', '-':/'@', '-', ' ':/" 'res == atomSpec(c)'
+    check_mutation validate 's/len(b) != digits || /len(b) > digits || /' 'len(s.View()) == digits'
+    check_mutation password 's/utf8.RuneCount(b) < KeePassMinLength/utf8.RuneCount(b) < KeePassMinLength-1/' 'p.Inner().RuneCountSpec() >= KeePassMinLength'
+    check_mutation password 's/case s.RuneCount() > MaxLineRunes:/case s.RuneCount() > MaxLineRunes+1:/' 's.RuneCountSpec() <= MaxLineRunes'
+    check_mutation password 's/if len(buf) == maxRunes\*utf8.UTFMax {/if len(buf) == maxRunes*utf8.UTFMax+1 {/' 'len(buf) <= maxRunes*utf8.UTFMax' 'Loop invariant might not be preserved'
+    check_mutation password 's/if c == 0 {/if false {/' 'buf[i] != 0' 'Loop invariant might not be preserved'
+    check_mutation verifier "s/case 'a' <= c \&\& c <= 'f':/case 'a' <= c \&\& c <= 'g':/" 'hexSpec(b[k])' 'Loop invariant might not be preserved'
+    check_mutation verifier "s/case c == '\"' || c < 0x20:/case c == '\"':/" 'raw[i+1] >= 0x20' 'Assert might fail'
+    check_mutation verifier 's/salt := make(\[\]byte, 16)/salt := make([]byte, 8)/' 'len(res.Salt) == 32'
+    check_mutation sink '/^func ReadStagedZFSKey/,/^}/ s/unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)/unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)/' 'unix.OpenFlags(fd) ==' 'Assert might fail'
+    exit "$failed"
+  fi
+
+  if [[ "$negative_job" == internal/unlockapi ]]; then
+    check_mutation request 's/len(origins) != 1 || r.Host == ""/len(origins) != 1/' 'nOrigins == 1 && r.Host != ""'
+    check_mutation request 's/if origin == expected+":"+port {/if true {/' 'gOrigin == "https://"+gHost+":"+gPort'
+    check_mutation request 's/trimmed == AdminGroup/strings.HasPrefix(trimmed, AdminGroup)/' 'gTrimmed == AdminGroup'
+    check_mutation request 's/len(groups) == 1$/len(groups) >= 1/' 'nGroups == 1'
+    check_mutation request 's/r.ContentLength > MaxBodyBytes ||/r.ContentLength > MaxBodyBytes+1 ||/' 'r.ContentLength <= MaxBodyBytes' 'Assert might fail'
+    check_mutation request 's/len(r.TransferEncoding) > 0 || //' 'len(r.TransferEncoding) == 0'
+    check_mutation request "s/s\[i\] > '9'/s[i] > ':'/" "s[j] <= '9'" 'Loop invariant might not be preserved'
+    check_mutation request 's/case value.HasControl():/case false:/' '!res.Password().Inner().HasControlSpec()'
+    check_mutation server 's/return http.StatusUnauthorized/return http.StatusForbidden/' 'o == WrongPassword ==> res == http.StatusUnauthorized'
+    check_mutation server 's/return 32 \* FailureBackoffBase/return 16 * FailureBackoffBase/' 'failures <= 6 ==> res == FailureBackoffBase * time.Duration(pow2(failures-1))'
+    check_mutation server 's/(d + time.Second - 1) \/ time.Second/d \/ time.Second/' 'd > 0 ==> res >= 1'
+    check_mutation server 's/if wait > 0 {/if wait > 1 {/' 'gWait > 0 ==> aerr != nil'
+    exit "$failed"
+  fi
+
+  if [[ "$negative_job" == internal/nassecrets ]]; then
+    check_mutation commands 's/CmdShowNtfyPassword, CmdShowZFSKey, CmdShowZFSKeyStdin, CmdShowAuthentikBootstrap:/CmdShowNtfyPassword, CmdShowZFSKeyStdin, CmdShowAuthentikBootstrap:/' '!res == (c == CmdStatus'
+    check_mutation commands '/^func ParseCommand/,/^}/ s/return 0, false/return CmdInit, true/' 'ok ==> name == "init"'
+    check_mutation app 's/if code <= 0 || code > 255 {/if code < 0 || code > 255 {/' '1 <= res'
+    check_mutation activate 's/^\t\treturn ExitTerminate$/\t\treturn 0/' '1 <= res'
+    exit "$failed"
+  fi
+
+  if [[ "$negative_job" == internal/setupkp ]]; then
+    check_mutation setupkp 's/if present \&\& dataset.holdsKey() {/if present \&\& false {/' 'dataset == DatasetUnencrypted' 'Assert might fail'
+    check_mutation setupkp 's/err = hostfs.MoveDatabase(d.Path, aside, d.Progress)/err = nil/' 'Permission to unix.NonReplacing() might not suffice' 'Assert might fail'
+    check_mutation setupkp 's/err != nil || created.Mode\&unix.S_IFMT != unix.S_IFREG/err != nil/' 'created.Mode&unix.S_IFMT == unix.S_IFREG' 'Assert might fail'
+    check_mutation setupkp 's/if uid != 0 {/if uid != 1 {/' 'euid == 0'
+    exit "$failed"
+  fi
+
+  if [[ "$negative_job" == internal/txn ]]; then
+    check_mutation txn 's/return RolledBack{Status: ExitManualRecovery}$/return RolledBack{Status: primary}/' '!res.Complete ==> res.Status == ExitManualRecovery'
+    check_mutation txn 's/if primary == 0 {/if false {/' 'primary == 0 ==> res.Status == ExitManualRecovery'
+    check_mutation txn '/^func (c \*core) rollback/,/^}/ s/if c.commit {/if false {/' '!c.commit' 'Precondition of call .* might not hold'
+    check_mutation txn 's/case root.Overlaps(stage):/case false:/' '!root.Overlaps(stage)'
+    check_mutation txn 's/if v.IsRoot() {/if false {/' '!paths[j].IsZero() && !paths[j].IsRoot()' 'Loop invariant might not be preserved'
+    exit "$failed"
+  fi
+
+  if [[ "$negative_job" == internal/config ]]; then
+    check_mutation config 's/ || u.User != nil {/ {/' 'res.AuthentikReadyURL.Scheme == "http" && res.AuthentikReadyURL.Host != "" && res.AuthentikReadyURL.User == nil'
+    check_mutation config 's/u.Scheme != "http"/u.Scheme != "https"/' 'res.AuthentikReadyURL.Scheme == "http"'
+    check_mutation config '/^func abs/,/^}/ s/if err != nil {/if false {/' 'len(*errs) == old(len(*errs)) ==> !res.IsZero()'
     exit "$failed"
   fi
 

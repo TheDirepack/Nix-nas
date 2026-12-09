@@ -112,7 +112,7 @@ func failLine(buf []byte, e error) (res Secret, err error) {
 // characters. It never buffers past the newline, so later reads on r see the
 // following line. The newline is not part of the secret.
 //
-// @ requires r != nil && r.Mem() && 0 < maxRunes
+// @ requires r != nil && r.Mem() && 0 < maxRunes && maxRunes <= MaxLineRunes
 // @ ensures r.Mem() && res.Mem()
 // @ ensures err != nil ==> res.View() == seq[byte]{}
 // @ ensures err == nil ==> 0 < len(res.View()) && len(res.View()) <= maxRunes*utf8.UTFMax
@@ -149,6 +149,7 @@ func ReadLine(r io.ByteReader, maxRunes int) (res Secret, err error) {
 			}
 		}
 		if len(buf) == cap(buf) {
+			// @ assert 0 <= cap(buf) && 2*cap(buf) <= 2*MaxLineRunes*utf8.UTFMax
 			// @ ghost beforeGrow := seq(buf)
 			grown := make([]byte, len(buf), 2*cap(buf))
 			copy(grown, buf /*@, perm(1/2) @*/)

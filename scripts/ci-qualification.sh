@@ -97,6 +97,18 @@ case "$section" in
       env NAS_GOBRA_RUNTIME=docker ./scripts/gobra-check.sh --check-negative --skip-baseline internal/hostfs || failed=1
     ci_run static-code gobra-lineio "Gobra verification and negative controls for bounded stdin" \
       env NAS_GOBRA_RUNTIME=docker ./scripts/gobra-check.sh --check-negative --skip-baseline internal/lineio || failed=1
+    ci_run static-code gobra-secret "Gobra negative controls for redaction, alphabets and bounded secret input" \
+      env NAS_GOBRA_RUNTIME=docker ./scripts/gobra-check.sh --check-negative --skip-baseline internal/secret || failed=1
+    ci_run static-code gobra-unlockapi "Gobra negative controls for same-origin, admin group, bounded body and throttle" \
+      env NAS_GOBRA_RUNTIME=docker ./scripts/gobra-check.sh --check-negative --skip-baseline internal/unlockapi || failed=1
+    ci_run static-code gobra-nassecrets "Gobra negative controls for command set and exit statuses" \
+      env NAS_GOBRA_RUNTIME=docker ./scripts/gobra-check.sh --check-negative --skip-baseline internal/nassecrets || failed=1
+    ci_run static-code gobra-setupkp "Gobra negative controls for never-replace KDBX guard" \
+      env NAS_GOBRA_RUNTIME=docker ./scripts/gobra-check.sh --check-negative --skip-baseline internal/setupkp || failed=1
+    ci_run static-code gobra-txn "Gobra negative controls for plan validity and exit 125" \
+      env NAS_GOBRA_RUNTIME=docker ./scripts/gobra-check.sh --check-negative --skip-baseline internal/txn || failed=1
+    ci_run static-code gobra-config "Gobra negative controls for validated non-secret settings" \
+      env NAS_GOBRA_RUNTIME=docker ./scripts/gobra-check.sh --check-negative --skip-baseline internal/config || failed=1
     ci_run static-code prettier "JavaScript formatting" \
       nix develop .#test -c prettier --check \
       "cockpit/src/**/*.{js,jsx,scss}" "cockpit/e2e/*.mjs" \

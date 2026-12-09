@@ -117,6 +117,18 @@ class GoToolingTests(unittest.TestCase):
             with self.subTest(package=job.relative_to(go).as_posix()):
                 self.assertTrue(any(job.glob("*.go")), "gobra.json must sit in a Go package directory")
 
+    def test_every_negative_control_package_runs_in_ci(self) -> None:
+        script = (ROOT / "scripts/gobra-check.sh").read_text(encoding="utf-8")
+        ci = (ROOT / "scripts/ci-qualification.sh").read_text(encoding="utf-8")
+        allowed = re.search(r'case "\$negative_job" in\n(.*?)\n  esac', script, re.S)
+        assert allowed is not None
+        packages = set(re.findall(r"internal/[a-z0-9]+", allowed.group(1)))
+        for package in sorted(packages):
+            if not (ROOT / "go" / package / "gobra.json").exists():
+                continue
+            with self.subTest(package=package):
+                self.assertIn(f"--check-negative --skip-baseline {package} ", ci + " ")
+
 
 if __name__ == "__main__":
     unittest.main()
