@@ -107,6 +107,7 @@ class GoToolingTests(unittest.TestCase):
         go_module = re.search(r"(?m)^module (\S+)$", (go / "go.mod").read_text(encoding="utf-8"))
         assert go_module is not None
         self.assertEqual(module["module"], go_module.group(1))
+        self.assertGreater(module["assert_timeout"], 0)
         for include in module["includes"]:
             self.assertTrue((go / include).is_dir(), include)
         jobs = [path.parent for path in go.rglob("gobra.json") if "verification" not in path.parts]
