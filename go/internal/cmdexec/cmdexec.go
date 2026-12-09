@@ -515,6 +515,7 @@ var ErrStart = errors.New("cmdexec: unable to start")
 // @ decreases
 func stream(o Output, inherit *os.File, buf *bytes.Buffer) (res io.Writer) {
 	switch o {
+	case Discard:
 	case Inherit:
 		res = inherit
 	case Capture:
