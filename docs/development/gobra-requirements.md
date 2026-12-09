@@ -32,7 +32,7 @@ The invariants are quoted from [invariants.md](invariants.md) by heading and bul
 | Locked boot: "CopyParty, Cockpit, and protected services remain stopped until secret activation and storage validation succeed." (activation side) | `nassecrets`, `txn` | ACT-03, TXN-03 |
 | Authorization: "Cockpit privileged actions use a fixed allow-list and validated arguments." (Go dispatcher) | `cmd/nas-cockpit-api` | CKP-01..05 |
 | Authorization: `nas_admin` and same-origin checks (defence in depth behind Caddy) | `unlockapi` | UNL-01..03 |
-| Storage: "New pool creation requires explicit destructive opt-in and exact confirmation of every unique block device. Mounted devices, swap devices, and their backing parents or active holders must be rejected before wiping or pool creation." (recheck side) | `cmd/nas-setup-storage` | STO-01..04 |
+| Storage: "New pool creation requires explicit destructive opt-in and exact confirmation of every unique block device. Mounted devices, swap devices, and their backing parents or active holders must be rejected before wiping or pool creation." | `internal/setuprule` (approval), `cmd/nas-setup-storage` (recheck) | SET-02, STO-01..04 |
 | Storage: "Dataset mount guards must verify the exact dataset and mountpoint before protected services start." (unlock helper) | `cmd/nas-zfs` | ZFS-01, ZFS-04 |
 | Mutable appliance state: `nas-state` "guarded restore boundary" (Go file I/O, HMAC check and per-authority replace) | `nasstate`, `stateio` | STATE-01, STATE-03..06 |
 | Managed Services file transactions and publication: staging, read-back, authority snapshot, rollback | `v2apply`, `v2request`, `cmd/nas-v2` | V2-01..05, V2-12, V2-14 |
@@ -54,7 +54,7 @@ The invariants are quoted from [invariants.md](invariants.md) by heading and bul
 
 Each row names the protected boundary, the code, the property in Gobra terms, and what it trusts. Stub references use `pkg.Func` (§4). Assumptions `A-n` are listed in §4.3. Tiers are defined in §3. "Ghost" means spec-only state that is erased at compile time.
 
-The tiers describe required coverage. This stage gates `internal/hardening`, `internal/syspath`, `internal/hostfs`, `internal/lineio`, `internal/secret`, `internal/unlockapi`, `internal/nassecrets`, `internal/setupkp`, `internal/txn` and `internal/config` with negative controls in CI (§8). Controls cover the listed mutations only, not every file of those packages. The V2 request proofs and caller/runtime evidence belong to the later V2 migration section. The remaining register describes planned obligations, not accepted proof results for this branch.
+The tiers describe required coverage. This stage gates `internal/hardening`, `internal/syspath`, `internal/hostfs`, `internal/lineio`, `internal/secret`, `internal/unlockapi`, `internal/nassecrets`, `internal/setupkp`, `internal/setuprule`, `internal/txn`, `internal/config`, `cmd/nas-setup-storage` and `cmd/nas-zfs` with negative controls in CI (§8). Controls cover the listed mutations only, not every file of those packages. The V2 request proofs and caller/runtime evidence belong to the later V2 migration section. The remaining register describes planned obligations, not accepted proof results for this branch.
 
 ### 2.1 Path authority: `syspath` (group G2)
 
@@ -95,7 +95,7 @@ The tiers describe required coverage. This stage gates `internal/hardening`, `in
 | GOBRA-EXEC-01 | argv shape | `New`, `Root`, `Command.Argv`, `Privileged.Argv`, builder methods | `len(Argv()) == 1 + len(c.args)`, `Argv()[0] == string(c.prog)`, `Argv()[i+1] == c.args[i].ArgString()`; builder methods change only their own field | `Arg` interface spec (no precondition) | A |
 | GOBRA-EXEC-02 | no stdin to root commands | `OS.RunRoot`, `OS.run` | `RunRoot` passes `stdin == nil`; `run` with `stdin == nil` attaches no pipe (the `cmd.Stdin` assignment is unreachable) | stub `exec.Cmd` fields | A |
 | GOBRA-EXEC-03 | sudo never consumes a payload | `OS.run`, `RunRoot`, `InstallSecret`, `PublishZFSRecoveryKey` | `run` requires `stdin != nil && argv[0] == "sudo" ==> argv[1] == "-n"`, which is discharged at every call inside `cmdexec`. Out of scope: a caller that builds `New(Sudo, …).WithStdin(…)` itself, currently none. `nas-unlock-api`'s `NAS_SECRETS_BIN` is trusted unit configuration (A-5) | none | A |
-| GOBRA-EXEC-04 | non-interference: secrets never reach argv | `Word/Mode/Int/Program.ArgString`, `New`, `Root`, `WithStdin`, `Argv` | **Proven** (`--hyperMode extended`, `internal/cmdexec/gobra.json`). `Argv` requires `low(c.Prog())`, `low(c.NArgs())` and `low(c.ArgAt(i).ArgValue())` for every `i`, and ensures `low(len(res))` and `low(res[i])` for every `i`; `Privileged.Argv` carries the same contract. The constructors and builders carry none: their `ArgAt(i) ===` equalities already transfer it, and repeating the quantified facts there made `internal/nassecrets` diverge. `c.stdin` is never constrained, so the payload stays high. `low(res[i])` follows from the existing `Arg.ArgString` contract (`res == ArgValue()`) and `low(ArgValue())`. `low` appears only in contracts of plain functions and methods: in a predicate, a body-carrying pure function or an interface method spec (including `Arg` and `Runner` and their implementations) it makes every non-hyper importer fail with a consistency error, so `OS.Run/RunSecret/RunRoot` obtain the lowness of their command from the ghost assumption `publicCommand`/`publicPrivileged` (A-11) | A-4, A-5, A-9, A-11 | B |
+| GOBRA-EXEC-04 | non-interference: secrets never reach argv | `Word/Mode/Int/Program.ArgString`, `New`, `Root`, `WithStdin`, `Argv` | **Proven** (`--hyperMode extended`, `internal/cmdexec/gobra.json`). `Argv` requires `low(c.Prog())`, `low(c.NArgs())` and `low(c.ArgAt(i).ArgValue())` for every `i`, and ensures `low(len(res))` and `low(res[i])` for every `i`; `Privileged.Argv` carries the same contract. The constructors and builders carry none: their `ArgAt(i) ===` equalities already transfer it. `c.stdin` is never constrained, so the payload stays high. `low(res[i])` follows from the existing `Arg.ArgString` contract (`res == ArgValue()`) and `low(ArgValue())`. `low` appears only in contracts of plain functions and methods: in a predicate, a body-carrying pure function or an interface method spec (including `Arg` and `Runner` and their implementations) it makes every non-hyper importer fail with a consistency error, so `OS.Run/RunSecret/RunRoot` obtain the lowness of their command from the ghost assumption `publicCommand`/`publicPrivileged` (A-11) | A-4, A-5, A-9, A-11 | B |
 | GOBRA-EXEC-05 | outcome mapping, no secret stdout leak | `OS.run` result handling, `Result.OK`, `stream` | `secretOut ==> res.Stdout == nil`, and the capture buffer is zeroed after `FromBytes`; exit code `< 0` maps to `128 + signal`; start failure gives `Code == 127` wrapping `ErrStart`; context error is returned when `ctx.Err() != nil`. Process start, wait, the pipe-feeding goroutine and group kill live in one trusted wrapper (`spawnAndWait`) | `exec.ExitError.ExitCode` (doc: -1 if signalled); trusted wrapper | B |
 | GOBRA-KP-01 | closed entry set | `Entry.Key` | requires `0 <= e && e <= VaultwardenAdmin`, which makes the `panic` unreachable; ensures one of the 13 fixed titles; lemma: titles are pairwise distinct and contain no `/` | none | A |
 | GOBRA-KP-02 | no entry access on a locked DB | `Database.Unlock`, `Session` | `err == nil ==> res != nil && res.db == d` and the `db-info` result was `OK()` (ghost); `Session` has only unexported fields | `cmdexec.Runner.Run` interface spec | A |
@@ -165,6 +165,12 @@ The tiers describe required coverage. This stage gates `internal/hardening`, `in
 | GOBRA-SKP-02 | noninteractive escalation | `Database.root`, `asOwner`, `prepareParent` | with `Escalate`, `sudo -n -v` succeeded before `RunRoot`; `asOwner` is refused unless the current user is the owner or euid is 0; argv is `runuser -u owner -- env --chdir=H HOME=H PATH=P keepassxc-cli …` | `user.Current/Lookup`; `Now` goes through a trusted `clock()` wrapper | A |
 | GOBRA-SKP-03 | setup CLI | `cmd/nas-keepass-setup` `run`, `readAccounts`, `verifier`, `database` | dispatch only to the 4 documented forms; `0 <= n <= 1024` accounts, then EOF; `--mode` ∈ {create, verify}; `--managed-dataset` defaults to unknown (fails closed); exit codes ∈ {0, 1, 2, 3} | `flag` (opaque), `strconv.Atoi` | A |
 
+| GOBRA-SET-01 | names that reach privileged commands | `setuprule.ValidUsername/ValidGroup/ValidPool/ValidDataset/ValidDigest` | accepted names have a bounded length and use only their documented alphabet; usernames, pools and datasets start with an alphanumeric character, so never with `-` (groups may, and travel only inside JSON payloads); every dataset component is nonempty and is neither `.` nor `..`; a digest is 64 lowercase hex digits | none | A |
+| GOBRA-SET-02 | which disks may be overwritten | `setuprule.Approve`, `ApprovedDevices` | a nonempty `ApprovedDevices` is built only by `Approve`, and only when the captured disks equal the reviewed disks in order and identity, every path was confirmed, destruction was allowed and no earlier run started a storage mutation; a refusal returns no disks. `nassetup.setupStorage` accepts no other device type | the unexported field (Go type checker, C-15); `nassetup` supplies the captured identities | A |
+| GOBRA-SET-03 | bounded limits | `setuprule.Clamp`, `Expired` | the result lies within the given bounds; the retention product stays within int64 | none | A |
+| GOBRA-SET-04 | secret line | `setuprule.SecretLine` | an accepted line is nonempty, holds no control byte, and lost at most one line terminator | none | A |
+| GOBRA-SET-05 | interrupted storage work | `setuprule.JournalPosition` | a storage step left `running` always reports as interrupted and blocks; one that needs manual recovery reports as interrupted exactly when it recorded a mutation, and stops blocking only once storage was verified and no mutation was recorded | none | A |
+
 ### 2.6 Secret activation and remaining entry points (G4; ZFS/storage in G2)
 
 | ID | Protects | Code | Property | Trusts | Tier |
@@ -187,11 +193,11 @@ The tiers describe required coverage. This stage gates `internal/hardening`, `in
 | GOBRA-ZFS-05 | lock order | `app.lock`, `retryZFS` | order: stop path units, stop the protected target, unmount, unload key, remove the key file; `retryZFS` makes at most 120 attempts (`decreases 120 - attempt`); the wait is a trusted wrapper | trusted wrapper | B |
 | GOBRA-ZFS-06 | recovery key export | `app.export`, `publishRecoveryKey` | administrator check, managed root, and a stored fingerprint matching the read key before `PublishZFSRecoveryKey`; the publisher path is SEC-11 | SEC-11, EXEC-03 | A |
 | GOBRA-STO-01 | destructive plan validity | `cmd/nas-setup-storage` `plan.validate` | topology minimums; `single` has exactly 1 device; ashift ∈ `[9, 16]`; every path is under `/dev/` with no `..`; sysPath under `/sys/devices/`; identity fields nonempty; pairwise no shared MajorMinor or sysPath and no sysPath ancestry | `filepath.Clean`, `strings.*` | A |
-| GOBRA-STO-02 | recheck before destruction | `apply` | `verify(p.Devices)` returned nil immediately before each `wipefs` and before `zpool create` (closure specs on `run`/`verify` with a ghost `Verified` token); pool presence matches the plan; existing dataset encryption matches; the password travels only as a stdin payload | closure specs, else a trusted harness | B |
+| GOBRA-STO-02 | recheck before destruction | `applyPlan`, `createPool`, `ensureDataset`, `createArgs`, the `host` interface | `host.wipe` and `host.create` consume `Checked(disks)`, which only a successful `host.verify` of the same disks produces, so each `wipefs` and the `zpool create` needs its own fresh check; `host.run` cannot express `wipefs` or `zpool create`; the password travels only as a stdin payload of the encrypted-dataset helper | `verifyDevices` (trusted; C-13) decides what a check means | B |
 | GOBRA-STO-03 | device alias trust | `trustedDevicePath` | terminates (at most 40 redirects); accepts only `/dev/` paths whose every component is root-owned, with no group- or world-writable intermediate directory | `unix.Lstat`, `os.Readlink`, `filepath.*` | A |
 | GOBRA-STO-04 | input bounds and order | `readPlan`, `execute`, `main` | the plan header is `< 128 KiB` and a single object; euid 0 and argv validation, then `DisableDumps`, before any stdin read | HARD-02 | A |
 
-**Counts:** 73 tier-A and 23 tier-B requirements; 16 tier-C exclusions (§3.2).
+**Counts:** 85 tier-A and 24 tier-B requirements; 19 tier-C exclusions (§3.2).
 
 ## 3. Feasibility tiers
 
@@ -209,8 +215,6 @@ The tiers describe required coverage. This stage gates `internal/hardening`, `in
 | `internal/hardening` | G1 | A | none | none |
 | `internal/cmdexec` | G2 | B | `spawnAndWait` (exec.Cmd, goroutine, `Cancel` closure, kill) | goroutine with closure, `defer func`, `Cmd.Cancel` |
 | `internal/keepass` | G2 | A (+B hyper, proven) | none | none |
-| `internal/config` | G2 | A | none | `abs` closure |
-| `internal/keepass` | G2 | A (+B hyper) | none | none |
 | `internal/config` | G2 | B | `decode` (opaque `json.Decoder`; the contract grants no knowledge of the decoded fields. Without it the stub left `raw` at its zero value and every path after the schema check was unreachable, so the proof was vacuous) | `abs` closure |
 | `internal/hostfs` | G3 | A | none | keyword `before` |
 | `internal/txn` | G3 | B | `core.logf` (forwards a variadic `args ...any`) | `strings.SplitSeq` (range over func); variadic forwarding |
@@ -219,13 +223,14 @@ The tiers describe required coverage. This stage gates `internal/hardening`, `in
 | `internal/v2request` | G3 | A | none | none |
 | `internal/unlockapi` | G5 | B | `peerUID`, `gatedConn.Close`, `Throttle.clock`, `splitGroups` (group splitter), `release` (calls a `context.CancelFunc`), `PeerListener.admit` (`select` on the gate and the release closure), `decodeFields` and `rawField` (`json.Unmarshal` into a map; the stub cannot grant access to decoded values), `zeroFields` (zeroes every slice of a map, which quantified permissions over map values cannot express) | `sync.Once`, `FieldsFunc` closure, `min`; embedded `net.Listener` and `net.Conn` (fails translation for every importer, §5.4; R10) |
 | `internal/setupkp` | G5 | B | `Database.stamp` (function field `Now`, `Time.UTC/Format`) | keyword `exists`, `for range` |
-| `internal/nassecrets` | G4 | B | `waitReady` (select, HTTP), `lock` flock | keywords `get`, `rel`; closure slices; `select` |
+| `internal/nassecrets` | G4 | B | `waitReady` (select, HTTP), `lock` flock, `asFail`, `asSignal` and `asStep` (`errors.As` targets), `decodeV2State` (opaque decoder), `sprintf` and `fprintln` (variadic forwarding), `ownerOf` and `groupOf` (`FileInfo.Sys`) | keywords `get`, `rel`; closure slices; `select` |
+| `internal/setuprule` | G5 | A | none | none |
 | `cmd/nas-unlock-api` | G5 | B | `closeOnSignal` (signal goroutine), `usage` (`FlagSet.Usage` function field) | build-tagged duplicate declarations |
 | `cmd/nas-secrets` | G4 | B | signal goroutine, `syscall.Exec` path | `range` over a channel in a goroutine |
 | `cmd/nas-keepass-setup` | G5 | B | `processArgs` (`os.Args` read; two reads of an imported global are unrelated in Gobra) | keyword `in`, `for range n` |
 | `cmd/nas-cockpit-api` | G5 | B | `usage`, `lookupAction` (map of function values; contract restates the literal's keys and arities), `containsHelp` (`ContainsFunc` callback), `parseWith`, `dispatch` (function values), `withoutIndex` (`append`/`Clone` over a wildcard-readable slice), `runWorker` and `execute` (native worker boundary, proof pending), `encodePayload` (`json.Encoder`), `decodeObject`, `decodeString`, `decodeStrings`, `jsonObject.field` (opaque decoder; decoded `RawMessage` values are complete, hence non-empty, JSON values), `processArgs` | keywords `in`, `match`; map of function values; closures returned by `parseOperation` (R4: named functions) |
-| `cmd/nas-zfs` | G2 | B | signal goroutine in `execute`, `retryZFS` wait | keywords `get`, `in`; `select`; `defer func` |
-| `cmd/nas-setup-storage` | G2 | B | `verifyIdentity` sysfs reads, `swapDevices` | keywords `apply`, `seq`; function-typed params |
+| `cmd/nas-zfs` | G2 | B | `hasControl` (`IndexFunc` callback), `loadSettings` (opaque `json.Decoder`; grants no knowledge of the fields), `watchSignals` and `releaseSignals` (signal goroutine), `waitRetry` (`select`), `main` | keywords `get`, `in`; `select`; `defer func` |
+| `cmd/nas-setup-storage` | G2 | B | `verifyDevices`, `verifyIdentity`, `inspectInventory` and `swapDevices` (inventory recursion and sysfs reads, C-13), `decodePlan` (opaque `json.Decoder`; grants no knowledge of the fields), `main` | keywords `apply`, `seq`; function-typed params |
 | `cmd/nas-v2` | G3 | B | Worker cancellation and runtime adapter I/O | cancellation closures and readiness timer `select` |
 
 ### 3.2 Tier C exclusions
@@ -353,7 +358,7 @@ Forbidden: changing error text, exit codes, argv, syscall flags, file modes, che
 - **Phase 0 sets the module default** `go/gobra-mod.json` `includes` to `["verification/stubs", "verification/stubs-secret", "verification/stubs-fs", "verification/stubs-unlock", "verification/stubs-activation", "verification/stubs-exec", "."]`, resolved against `go/`. The order is required by the directory rule in §4.1. Each package's `gobra.json` is then `{}`, plus `"other"` for hyper jobs. *Probe:* a job that sets only `other` inherits the module includes.
 - If a job sets `includes`, the list **replaces** the module list and resolves relative to the `gobra.json` directory. From `internal/x` or `cmd/x` it must be `["../../verification/stubs", "../../verification/stubs-secret", "../../verification/stubs-fs", "../../verification/stubs-unlock", "../../verification/stubs-activation", "../../verification/stubs-exec", "../.."]` (*probe*).
 - The CI job for `internal/v2request` explicitly enables consistency checking. Other jobs still inherit the module's compatibility setting. The pinned verifier reports a missing local for the deferred close in `internal/v2apply/files.go` with consistency enabled. The full `cmd/nas-v2` job also encounters parser errors in its `internal/v2spec` dependency. Treat both as open until the producing code and the consuming job pass.
-- Jobs enable consistency checking per job with `{"check_consistency": true}` (the module default stays `false`). Enabled and passing: `internal/{unlockapi,setupkp,txn,config,nassecrets}`. Not enabled: `internal/secret`, because the pinned verifier aborts translation with `Consistency error: Local variable … not found` at the deferred value-returning calls in `sink.go` (`defer file.Close()`, `defer zero(buf[:])`); fixing that needs a code change beyond §5.1 R4. `cmd/*` and the remaining jobs were not probed in this stage.
+- Jobs enable consistency checking per job with `{"check_consistency": true}` (the module default stays `false`). Enabled and passing: `internal/{unlockapi,setupkp,setuprule,txn,config,nassecrets}`. Not enabled: `internal/secret`, because the pinned verifier aborts translation with `Consistency error: Local variable … not found` at the deferred value-returning calls in `sink.go` (`defer file.Close()`, `defer zero(buf[:])`); fixing that needs a code change beyond §5.1 R4. `cmd/*` and the remaining jobs were not probed in this stage.
 - `cmd/nas-unlock-api`: Gobra ignores `//go:build` (*probe:* duplicate identifier), so the job sets `"only_files_with_header": true` and `policy_blackbox.go` has no `// +gobra` header. The filter also applies to every imported package except Gobra's bundled stubs (*probe:* "No files belonging to package errors"). Every stub file and every non-test Go file in the job's transitive import closure (`cmd/nas-unlock-api`, `internal/{unlockapi,cmdexec,keepass,secret,syspath,hardening}`) therefore starts with `// +gobra`; a new file or import in that closure needs the header too (`tests/test_go_tooling.py`). gofmt keeps the header above `//go:build`. The `input_files` job key is not an alternative: it conflicts with the module `project_root`, and without one, v26.09 config mode drops it and aborts.
 
 ### 5.4 Gobra v26.09 facts (probe-verified)
@@ -389,7 +394,7 @@ Forbidden: changing error text, exit codes, argv, syscall flags, file modes, che
 | G2 `exec` | `internal/syspath`, `internal/cmdexec`, `internal/keepass`, `internal/config`, `cmd/nas-zfs`, `cmd/nas-setup-storage` | `go/verification/stubs/` (common) and `go/verification/stubs-exec/` | PATH-*, EXEC-*, KP-*, CFG-*, ZFS-*, STO-* |
 | G3 `fs` | `internal/hostfs`, `internal/txn`, `internal/stateio`, `internal/v2apply`, `internal/v2request`, `cmd/nas-v2` | `go/verification/stubs-fs/` | FS-*, TXN-*, STATE-*, V2-* |
 | G4 `activation` | `internal/nassecrets`, `cmd/nas-secrets` | `go/verification/stubs-activation/` | ACT-* |
-| G5 `unlock` | `internal/unlockapi`, `cmd/nas-unlock-api`, `cmd/nas-cockpit-api`, `internal/setupkp`, `cmd/nas-keepass-setup` | `go/verification/stubs-unlock/` | UNL-*, CKP-*, SKP-* |
+| G5 `unlock` | `internal/unlockapi`, `cmd/nas-unlock-api`, `cmd/nas-cockpit-api`, `internal/setupkp`, `internal/setuprule`, `cmd/nas-keepass-setup` | `go/verification/stubs-unlock/` | UNL-*, CKP-*, SKP-*, SET-* |
 
 ### 6.3 Cross-group dependencies
 
@@ -426,7 +431,7 @@ Coordination rules:
 | Subprocess execution and filesystem stubs | Bind executable, argv, stdin and authorized environment through the actual start call. Bind descriptor ownership to the live descriptor and nonreplacement to the specific source and destination. Keep process and kernel behavior under native tests. |
 | V2 policy compilation and projection | Use validated policy types to carry route capability, storage, credential and workload authority into projections. Preserve reserved Cockpit routes, trusted identity headers and Authentik-owned membership. Preserve isolated networking by default and explicit host networking when configured. |
 | Generation selection and rollback | Bind lock, revision, candidate and rollback command to the same transaction. Demonstrate candidate validation and sealing before selection, durable claim before rollback execution, and absent-record recovery only from the authorized entry point. Keep crash and sync-failure behavior under fault tests. |
-| First-start storage | Bind destructive effects to the approved plan, live device identities and operands. Revalidate before each required effect and retain recovery state when work is incomplete. |
+| First-start storage | SET-02 and STO-02 bind approval and recheck. Still open: a proof that `nassetup` passes freshly captured identities to `Approve` and keeps recovery state when work is incomplete (`storage_test.go`, `firstrun_test.go`). |
 
 ## 8. Mutation evidence
 
@@ -466,6 +471,12 @@ Each group edits only its own subsection. Format: `ID | mutation | reported erro
 | GOBRA-CFG-01, URL userinfo | Drop the `u.User != nil` rejection | Postcondition might not hold: `User == nil`. Checked by `--check-negative`. |
 | GOBRA-CFG-01, URL scheme | Accept `https` instead of `http` | Postcondition might not hold: `Scheme == "http"`. Checked by `--check-negative`. |
 | GOBRA-CFG-01, path fields | `abs` ignores the `NewAbs` error | Postcondition might not hold: `!res.IsZero()`. Checked by `--check-negative`. |
+| GOBRA-STO-01, ashift bound | Drop the upper bound in `plan.validate` | Postcondition might not hold: `p.Ashift <= 16`. Checked by `--check-negative`. |
+| GOBRA-STO-02, check before create | Remove the `verify` before `zpool create` | Precondition of call might not hold: permission to `target.Checked(p.Devices)`. Checked by `--check-negative`. |
+| GOBRA-STO-02, check before wipe | Remove the `verify` before each `wipefs` | Precondition of call might not hold: permission to `target.Checked(p.Devices)`. Checked by `--check-negative`. |
+| GOBRA-ZFS-01, dataset component | Accept `..` as a component | Loop invariant might not be preserved: `!= ".."`. Checked by `--check-negative`. |
+| GOBRA-ZFS-04, fingerprint before load | Skip the fingerprint comparison in `unlock` | Assert might fail: `stored == fingerprint`. Checked by `--check-negative`. |
+| GOBRA-ZFS-06, fingerprint before export | Skip the fingerprint comparison in `export` | Assert might fail: `fingerprint == stored`. Checked by `--check-negative`. |
 
 ### 8.3 G3 `fs`
 
@@ -521,3 +532,13 @@ Each group edits only its own subsection. Format: `ID | mutation | reported erro
 | GOBRA-SKP-01, move before create | `MoveDatabase` not called | Assert might fail: permission to `unix.NonReplacing()`. Checked by `--check-negative`. |
 | GOBRA-SKP-01, created database | Skip the post-create regular-file check | Assert might fail: `created.Mode&unix.S_IFMT == unix.S_IFREG`. Checked by `--check-negative`. |
 | GOBRA-SKP-02, owner switch | `asOwner` accepts euid 1 | Postcondition might not hold: `euid == 0`. Checked by `--check-negative`. |
+| GOBRA-SET-01, username length | Allow 65 characters | Postcondition might not hold: `len(s) <= 64`. Checked by `--check-negative`. |
+| GOBRA-SET-01, dot components | `startsComponent` accepts `.` and `..` | Postcondition might not hold: `res == componentSpec(s, i)`. Checked by `--check-negative`. |
+| GOBRA-SET-01, component after a slash | Skip the component check after `/` | Loop invariant might not be preserved: `componentSpec(s, j+1)`. Checked by `--check-negative`. |
+| GOBRA-SET-02, disk identity | Compare only the device path | Loop invariant might not be preserved: `captured[j] == reviewed[j]`. Checked by `--check-negative`. |
+| GOBRA-SET-02, confirmation | Skip the path confirmation | Loop invariant might not be preserved: `confirms(confirmed, captured[j].Path)`. Checked by `--check-negative`. |
+| GOBRA-SET-02, earlier mutation | Ignore `started` | Postcondition might not hold: `!started`. Checked by `--check-negative`. |
+| GOBRA-SET-02, destructive opt-in | Ignore `destructive` | Postcondition might not hold: `destructive`. Checked by `--check-negative`. |
+| GOBRA-SET-03, upper bound | Allow `maximum+1` in `Clamp` | Postcondition might not hold: `res <= maximum`. Checked by `--check-negative`. |
+| GOBRA-SET-04, DEL byte | Accept 0x7f in `SecretLine` | Loop invariant might not be preserved: `raw[j] != 0x7f`. Checked by `--check-negative`. |
+| GOBRA-SET-05, running mutation | Ignore the `running` status | Postcondition might not hold: `"running" ==> res`. Checked by `--check-negative`. |

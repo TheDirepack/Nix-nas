@@ -54,6 +54,7 @@ FLOORS = {
     "internal/secret": 81.0,
     "internal/setupconfig": 90.0,
     "internal/setupkp": 68.0,
+    "internal/setuprule": 100.0,
     "internal/stateio": 73.0,
     "internal/syncthing": 85.0,
     "internal/syspath": 80.0,

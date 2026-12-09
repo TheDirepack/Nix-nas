@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.1.5 — 2026-12-09
+
+### Added
+
+- Port first start, account provisioning, the operation journal and the operation lock to Go (`nas-setup`, `nas-operation-run`). The binaries are built and tested but the installed commands are still the Python ones.
+
+### Security
+
+- Require a fresh, proven device check for every `wipefs` and `zpool create` in the first-start storage helper. Gobra rejects any code path that overwrites a disk without one.
+- Verify with Gobra the Go first-start rules for accepted names, disk approval, limits, secret lines and interrupted storage work. Approved disks must match the reviewed ones by identity, not only by path.
+- Verify that the ZFS helpers compare the stored key fingerprint before loading or exporting a key.
+
 ## 0.1.4 — 2026-12-09
 
 ### Changed

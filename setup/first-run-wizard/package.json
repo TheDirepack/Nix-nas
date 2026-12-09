@@ -1,6 +1,6 @@
 {
   "name": "first-run-wizard",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Standalone React PatternFly wizard for Nix-nas first-run setup",
   "private": true,
   "scripts": {
