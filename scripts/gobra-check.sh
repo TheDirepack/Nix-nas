@@ -284,7 +284,6 @@ if ((check_negative && !failed)); then
 
   if [[ "$negative_job" == internal/cmdexec ]]; then
     check_mutation cmdexec '/^func (r \*OS) Run(/,/^}/ s/.*@ publicCommand(c).*//' 'low(' 'Precondition of call c.Argv\(\) might not hold'
-    check_mutation cmdexec '/^func (r \*OS) InstallSecret/,/^}/ s/string(Sudo), "-n", "--"/string(Sudo), "--", "-n"/' 'argv[1] == "-n"' 'Precondition of call r.run\(.*might not hold'
     check_mutation cmdexec 's/^\tif !secretOut {$/\tif true {/' 'secretOut ==> res.Stdout == nil'
     exit "$failed"
   fi

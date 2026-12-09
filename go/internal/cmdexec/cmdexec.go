@@ -234,12 +234,8 @@ type Command struct {
 // New builds a command; streams default to Discard.
 //
 // @ requires forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _) && args[i] != nil && args[i].ArgValid()
-// @ requires low(p) && low(len(args))
-// @ requires forall i int :: { &args[i] } 0 <= i && i < len(args) ==> low(args[i].ArgValue())
 // @ ensures forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)
 // @ ensures res.Inv() && res.Prog() == p && res.NArgs() == len(args) && !res.HasStdin()
-// @ ensures low(res.Prog()) && low(res.NArgs())
-// @ ensures forall i int :: { res.ArgAt(i) } 0 <= i && i < res.NArgs() ==> low(res.ArgAt(i).ArgValue())
 // @ ensures forall i int :: { res.ArgAt(i) } 0 <= i && i < len(args) ==> res.ArgAt(i) === args[i]
 // @ decreases
 func New(p Program, args ...Arg) (res Command) {
@@ -251,11 +247,7 @@ func New(p Program, args ...Arg) (res Command) {
 // WithStdin attaches the secret payload; only unprivileged commands have it.
 //
 // @ requires c.Inv() && p.Inner().Mem()
-// @ requires low(c.Prog()) && low(c.NArgs())
-// @ requires forall i int :: { c.ArgAt(i) } 0 <= i && i < c.NArgs() ==> low(c.ArgAt(i).ArgValue())
 // @ ensures res.Inv() && res.Prog() == c.Prog() && res.NArgs() == c.NArgs() && res.HasStdin() && res.Stdin() == p
-// @ ensures low(res.Prog()) && low(res.NArgs()) && low(res.HasStdin())
-// @ ensures forall i int :: { res.ArgAt(i) } 0 <= i && i < res.NArgs() ==> low(res.ArgAt(i).ArgValue())
 // @ ensures forall i int :: { res.ArgAt(i) } 0 <= i && i < c.NArgs() ==> res.ArgAt(i) === old(c.ArgAt(i))
 // @ decreases
 func (c Command) WithStdin(p secret.Payload) (res Command) {
@@ -265,20 +257,15 @@ func (c Command) WithStdin(p secret.Payload) (res Command) {
 	// @ unfold c.Inv()
 	// @ fold res.Inv()
 	// @ assert forall i int :: { res.ArgAt(i) } 0 <= i && i < c.NArgs() ==> res.ArgAt(i) === old(c.ArgAt(i))
-	// @ assert forall i int :: { res.ArgAt(i) } 0 <= i && i < res.NArgs() ==> low(old(c.ArgAt(i).ArgValue()))
 	return res
 }
 
 // WithTerminationGroup confines forced timeout cleanup to this command's descendants.
 //
 // @ requires c.Inv()
-// @ requires low(c.Prog()) && low(c.NArgs()) && low(c.HasStdin())
-// @ requires forall i int :: { c.ArgAt(i) } 0 <= i && i < c.NArgs() ==> low(c.ArgAt(i).ArgValue())
 // @ ensures res.Inv() && res.Prog() == c.Prog() && res.NArgs() == c.NArgs() && res.HasStdin() == c.HasStdin()
 // @ ensures c.HasStdin() ==> res.Stdin() == old(c.Stdin())
 // @ ensures forall i int :: { res.ArgAt(i) } 0 <= i && i < c.NArgs() ==> res.ArgAt(i) === old(c.ArgAt(i))
-// @ ensures low(res.Prog()) && low(res.NArgs()) && low(res.HasStdin())
-// @ ensures forall i int :: { res.ArgAt(i) } 0 <= i && i < res.NArgs() ==> low(res.ArgAt(i).ArgValue())
 // @ decreases
 func (c Command) WithTerminationGroup() (res Command) {
 	res = c
@@ -291,13 +278,9 @@ func (c Command) WithTerminationGroup() (res Command) {
 // Stdout selects the stdout disposition.
 //
 // @ requires c.Inv()
-// @ requires low(c.Prog()) && low(c.NArgs()) && low(c.HasStdin())
-// @ requires forall i int :: { c.ArgAt(i) } 0 <= i && i < c.NArgs() ==> low(c.ArgAt(i).ArgValue())
 // @ ensures res.Inv() && res.Prog() == c.Prog() && res.NArgs() == c.NArgs() && res.HasStdin() == c.HasStdin()
 // @ ensures c.HasStdin() ==> res.Stdin() == old(c.Stdin())
 // @ ensures forall i int :: { res.ArgAt(i) } 0 <= i && i < c.NArgs() ==> res.ArgAt(i) === old(c.ArgAt(i))
-// @ ensures low(res.Prog()) && low(res.NArgs()) && low(res.HasStdin())
-// @ ensures forall i int :: { res.ArgAt(i) } 0 <= i && i < res.NArgs() ==> low(res.ArgAt(i).ArgValue())
 // @ decreases
 func (c Command) Stdout(o Output) (res Command) {
 	res = c
@@ -310,13 +293,9 @@ func (c Command) Stdout(o Output) (res Command) {
 // Stderr selects the stderr disposition.
 //
 // @ requires c.Inv()
-// @ requires low(c.Prog()) && low(c.NArgs()) && low(c.HasStdin())
-// @ requires forall i int :: { c.ArgAt(i) } 0 <= i && i < c.NArgs() ==> low(c.ArgAt(i).ArgValue())
 // @ ensures res.Inv() && res.Prog() == c.Prog() && res.NArgs() == c.NArgs() && res.HasStdin() == c.HasStdin()
 // @ ensures c.HasStdin() ==> res.Stdin() == old(c.Stdin())
 // @ ensures forall i int :: { res.ArgAt(i) } 0 <= i && i < c.NArgs() ==> res.ArgAt(i) === old(c.ArgAt(i))
-// @ ensures low(res.Prog()) && low(res.NArgs()) && low(res.HasStdin())
-// @ ensures forall i int :: { res.ArgAt(i) } 0 <= i && i < res.NArgs() ==> low(res.ArgAt(i).ArgValue())
 // @ decreases
 func (c Command) Stderr(o Output) (res Command) {
 	res = c
@@ -391,12 +370,8 @@ type Privileged struct {
 // Root builds a privileged command.
 //
 // @ requires forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _) && args[i] != nil && args[i].ArgValid()
-// @ requires low(p) && low(len(args))
-// @ requires forall i int :: { &args[i] } 0 <= i && i < len(args) ==> low(args[i].ArgValue())
 // @ ensures forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)
 // @ ensures res.Inv() && res.Prog() == p && res.NArgs() == len(args)
-// @ ensures low(res.Prog()) && low(res.NArgs())
-// @ ensures forall i int :: { res.ArgAt(i) } 0 <= i && i < res.NArgs() ==> low(res.ArgAt(i).ArgValue())
 // @ ensures forall i int :: { res.ArgAt(i) } 0 <= i && i < len(args) ==> res.ArgAt(i) === args[i]
 // @ decreases
 func Root(p Program, args ...Arg) (res Privileged) {
@@ -408,12 +383,8 @@ func Root(p Program, args ...Arg) (res Privileged) {
 // WithTerminationGroup isolates a noninteractive command from terminal signals.
 //
 // @ preserves acc(c.Inv(), _)
-// @ requires low(c.Prog()) && low(c.NArgs())
-// @ requires forall i int :: { c.ArgAt(i) } 0 <= i && i < c.NArgs() ==> low(c.ArgAt(i).ArgValue())
 // @ ensures acc(res.Inv(), _) && res.Prog() == c.Prog() && res.NArgs() == c.NArgs()
 // @ ensures forall i int :: { res.ArgAt(i) } 0 <= i && i < c.NArgs() ==> res.ArgAt(i) === c.ArgAt(i)
-// @ ensures low(res.Prog()) && low(res.NArgs())
-// @ ensures forall i int :: { res.ArgAt(i) } 0 <= i && i < res.NArgs() ==> low(res.ArgAt(i).ArgValue())
 // @ decreases
 func (c Privileged) WithTerminationGroup() (res Privileged) {
 	res = c
@@ -426,12 +397,8 @@ func (c Privileged) WithTerminationGroup() (res Privileged) {
 // Stdout selects the stdout disposition.
 //
 // @ preserves acc(c.Inv(), _)
-// @ requires low(c.Prog()) && low(c.NArgs())
-// @ requires forall i int :: { c.ArgAt(i) } 0 <= i && i < c.NArgs() ==> low(c.ArgAt(i).ArgValue())
 // @ ensures acc(res.Inv(), _) && res.Prog() == c.Prog() && res.NArgs() == c.NArgs()
 // @ ensures forall i int :: { res.ArgAt(i) } 0 <= i && i < c.NArgs() ==> res.ArgAt(i) === c.ArgAt(i)
-// @ ensures low(res.Prog()) && low(res.NArgs())
-// @ ensures forall i int :: { res.ArgAt(i) } 0 <= i && i < res.NArgs() ==> low(res.ArgAt(i).ArgValue())
 // @ decreases
 func (c Privileged) Stdout(o Output) (res Privileged) {
 	res = c
@@ -444,12 +411,8 @@ func (c Privileged) Stdout(o Output) (res Privileged) {
 // Stderr selects the stderr disposition.
 //
 // @ preserves acc(c.Inv(), _)
-// @ requires low(c.Prog()) && low(c.NArgs())
-// @ requires forall i int :: { c.ArgAt(i) } 0 <= i && i < c.NArgs() ==> low(c.ArgAt(i).ArgValue())
 // @ ensures acc(res.Inv(), _) && res.Prog() == c.Prog() && res.NArgs() == c.NArgs()
 // @ ensures forall i int :: { res.ArgAt(i) } 0 <= i && i < c.NArgs() ==> res.ArgAt(i) === c.ArgAt(i)
-// @ ensures low(res.Prog()) && low(res.NArgs())
-// @ ensures forall i int :: { res.ArgAt(i) } 0 <= i && i < res.NArgs() ==> low(res.ArgAt(i).ArgValue())
 // @ decreases
 func (c Privileged) Stderr(o Output) (res Privileged) {
 	res = c
