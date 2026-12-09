@@ -31,6 +31,7 @@ type ByteReader interface {
 	pred Mem()
 
 	preserves Mem()
+	decreases
 	ReadByte() (r0 byte, r1 error)
 }
 

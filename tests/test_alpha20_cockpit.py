@@ -305,7 +305,8 @@ class Alpha20CockpitContracts(unittest.TestCase):
         self.assertIn("--group fast", preflight)
         self.assertNotIn("tests.test_secret_security_fuzz", security_runner)
         self.assertIn("scripts/run-fuzz.py --jobs 6", workflow)
-        self.assertNotIn("shard:", workflow)
+        source_fuzz = workflow.split("\n  source-fuzz:\n", 1)[1].split("\n    steps:\n", 1)[0]
+        self.assertNotIn("matrix:", source_fuzz)
         for shard in (
             "boundaries",
             "custom-inputs",

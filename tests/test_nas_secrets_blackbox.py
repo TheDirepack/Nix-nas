@@ -245,6 +245,9 @@ class SetupActivationTests(Base):
         joined = "\n".join(self.app.log())
         self.assertNotIn("try-restart", joined)
         self.assertNotIn("nas-authentik-proxy-outpost.service", joined)
+        migration = "systemctl start authentik-migrate.service"
+        stop = self.app.index("systemctl stop nas-protected-services.target")
+        self.assertLess(self.app.index(migration), stop)
         order = [
             "systemctl start postgresql.service",
             "systemctl start authentik-migrate.service",
@@ -252,8 +255,16 @@ class SetupActivationTests(Base):
             "systemctl start --job-mode=ignore-dependencies authentik-worker.service",
             "systemctl start --job-mode=ignore-dependencies caddy.service",
         ]
-        positions = [self.app.index(item) for item in order]
+        positions = [self.app.index(item, start=stop + 1) for item in order]
         self.assertEqual(positions, sorted(positions))
+
+    def test_setup_migration_failure_preserves_the_live_tree(self) -> None:
+        self.app.seed_live_tree()
+        result = self.app.run("activate-setup-stdin", FAKE_FAIL_START_ONCE="authentik-migrate.service")
+        self.assertEqual(result.returncode, 71, result.stderr)
+        self.assertIn("Authentik migration failed before setup activation", result.stderr)
+        self.assertTrue((self.app.secret_root / "old-marker").exists())
+        self.assertNotIn("systemctl stop nas-protected-services.target", "\n".join(self.app.log()))
 
 
 class OptionalConsumerTests(Base):

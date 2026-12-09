@@ -88,7 +88,27 @@ type Settings struct {
 }
 
 // Load reads and validates a settings file.
-func Load(path string) (*Settings, error) {
+//
+// @ ensures err == nil ==> res != nil && acc(res)
+// @ ensures err == nil ==> !res.Database.IsZero() && res.Database.IsRooted()
+// @ ensures err == nil ==> !res.SecretRoot.IsZero() && res.SecretRoot.IsRooted()
+// @ ensures err == nil ==> !res.RuntimeRoot.IsZero() && res.RuntimeRoot.IsRooted()
+// @ ensures err == nil ==> !res.LockFile.IsZero() && res.LockFile.IsRooted()
+// @ ensures err == nil ==> !res.SetupState.IsZero() && res.SetupState.IsRooted()
+// @ ensures err == nil ==> !res.V2SystemdState.IsZero() && res.V2SystemdState.IsRooted()
+// @ ensures err == nil ==> !res.BootstrapAuthentikDir.IsZero() && res.BootstrapAuthentikDir.IsRooted()
+// @ ensures err == nil ==> !res.AuthentikRuntimeEnvironmentFile.IsZero() && res.AuthentikRuntimeEnvironmentFile.IsRooted()
+// @ ensures err == nil ==> !res.AuthentikUnlockedEnvironmentFile.IsZero() && res.AuthentikUnlockedEnvironmentFile.IsRooted()
+// @ ensures err == nil ==> !res.AuthentikRuntimeOutpostTokenFile.IsZero() && res.AuthentikRuntimeOutpostTokenFile.IsRooted()
+// @ ensures err == nil ==> !res.AuthentikAPITokenFile.IsZero() && res.AuthentikAPITokenFile.IsRooted()
+// @ ensures err == nil ==> !res.AuthentikRuntimeAPITokenFile.IsZero() && res.AuthentikRuntimeAPITokenFile.IsRooted()
+// @ ensures err == nil ==> !res.OperationRunner.IsZero() && res.OperationRunner.IsRooted()
+// @ ensures err == nil && res.KeyFile != nil ==> acc(res.KeyFile) && !res.KeyFile.IsZero() && res.KeyFile.IsRooted()
+// @ ensures err == nil ==> strings.HasSuffix(res.ProtectedTarget.String(), ".target") && !strings.HasPrefix(res.ProtectedTarget.String(), "-")
+// @ ensures err == nil ==> res.AuthentikReadyURL != nil && acc(res.AuthentikReadyURL, _)
+// @ ensures err == nil ==> res.AuthentikReadyURL.Scheme == "http" && res.AuthentikReadyURL.Host != "" && res.AuthentikReadyURL.User == nil
+// @ decreases
+func Load(path string) (res *Settings, err error) {
 	data, err := os.ReadFile(path) // #nosec -- path is the Nix-pinned configuration
 	if err != nil {
 		return nil, fmt.Errorf("nas-secrets configuration: %w", err)
@@ -114,6 +134,18 @@ func abs(errs *[]error, label, v string) (res syspath.Abs) {
 	return a
 }
 
+// decode is the opaque JSON boundary: the contract grants no knowledge of the
+// decoded fields, so every property of Parse holds for any decoded value.
+//
+// @ trusted
+// @ decreases _
+func decode(data []byte) (r raw, err error) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	err = dec.Decode(&r)
+	return r, err
+}
+
 // Parse validates a settings document.
 //
 // @ ensures err == nil ==> res != nil && acc(res)
@@ -136,11 +168,9 @@ func abs(errs *[]error, label, v string) (res syspath.Abs) {
 // @ ensures err == nil ==> res.AuthentikReadyURL.Scheme == "http" && res.AuthentikReadyURL.Host != "" && res.AuthentikReadyURL.User == nil
 // @ decreases
 func Parse(data []byte) (res *Settings, err error) {
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	var r /*@@@*/ raw
-	if err := dec.Decode(&r); err != nil {
-		return nil, fmt.Errorf("nas-secrets configuration: %w", err)
+	r, derr := decode(data)
+	if derr != nil {
+		return nil, fmt.Errorf("nas-secrets configuration: %w", derr)
 	}
 	if r.SchemaVersion != 1 {
 		return nil, fmt.Errorf("nas-secrets configuration: unsupported schemaVersion %d", r.SchemaVersion)

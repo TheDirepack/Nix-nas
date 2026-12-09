@@ -391,7 +391,7 @@ func (c *core) stopTarget(ctx context.Context) (err error) {
 }
 
 // @ requires ctx != nil && acc(&c.fs, _) && acc(&c.plan, _) && acc(&c.log, _) && c.fs != nil && acc(c.fs.Mem(), _) && !c.plan.stage.IsZero()
-func (c *core) validateSwapInputs(ctx context.Context) error {
+func (c *core) validateSwapPreconditions(ctx context.Context) error {
 	fs, p := c.fs, c.plan
 	switch {
 	case !fs.IsDir(ctx, p.stage):
@@ -418,7 +418,7 @@ func (c *core) validateSwapInputs(ctx context.Context) error {
 }
 
 // @ requires ctx != nil && acc(&c.fs, _) && acc(&c.plan, _) && acc(&c.log, _) && c.fs != nil && acc(c.fs.Mem(), _) && !c.plan.root.IsZero()
-func (c *core) validateInstalledTree(ctx context.Context) error {
+func (c *core) validatePostSwap(ctx context.Context) error {
 	fs, p := c.fs, c.plan
 	ready := p.root.Join(readyName)
 	if !fs.IsDir(ctx, p.root) || fs.IsSymlink(ctx, p.root) || !fs.IsFile(ctx, ready) || fs.IsSymlink(ctx, ready) {
@@ -452,7 +452,7 @@ func (s *Staged) Swap(ctx context.Context) (res *Swapped, err error) {
 		return nil, c.logf("invalid swap phase: %s", c.phase)
 	}
 	fs, p := c.fs, c.plan
-	if err := c.validateSwapInputs(ctx); err != nil {
+	if err := c.validateSwapPreconditions(ctx); err != nil {
 		// @ fold c.Mem()
 		// @ fold s.Token()
 		return nil, err
@@ -491,7 +491,7 @@ func (s *Staged) Swap(ctx context.Context) (res *Swapped, err error) {
 	}
 	c.newIn = true
 	c.phase = PhaseNewInstalled
-	if err := c.validateInstalledTree(ctx); err != nil {
+	if err := c.validatePostSwap(ctx); err != nil {
 		// @ fold c.Mem()
 		// @ fold s.Token()
 		return nil, err
@@ -513,9 +513,31 @@ func (c *core) removeDirectory(ctx context.Context) error {
 	return c.fs.RemoveAll(ctx, *c.plan.dir)
 }
 
-// @ preserves acc(&c.prior, 1/2) && acc(&c.oldMv, 1/2) && acc(&c.newIn, 1/2) && acc(&c.commit, 1/2)
-// @ requires ctx != nil && acc(&c.fs, _) && acc(&c.sd, _) && acc(&c.log, _) && acc(&c.plan, _) && !c.commit && c.fs != nil && c.sd != nil && acc(c.fs.Mem(), _) && acc(c.sd.Mem(), _) && !c.plan.root.IsZero() && (c.plan.dir != nil ==> acc(c.plan.dir, _))
-func (c *core) rollbackSwapped(ctx context.Context) bool {
+// @ requires ctx != nil && acc(&c.fs, _) && acc(&c.plan, _) && acc(&c.log, _)
+// @ preserves acc(&c.commit, 1/2)
+// @ requires c.fs != nil && acc(c.fs.Mem(), _) && (c.plan.dir != nil ==> acc(c.plan.dir, _))
+// @ requires !c.commit
+func (c *core) rollbackPreSwap(ctx context.Context) bool {
+	fs, p := c.fs, c.plan
+	// @ assert !c.commit
+	// Deleting the transaction directory also deletes the stage; do it
+	// only after the stage is gone so a failure keeps every copy.
+	if fs.RemoveAll(ctx, p.stage) == nil && c.removeDirectory(ctx) == nil {
+		return true
+	}
+	retained := p.stage.String()
+	if p.dir != nil {
+		retained = p.dir.String()
+	}
+	_ = c.logf("pre-swap cleanup was incomplete; retained recovery tree %s; staged tree %s", retained, p.stage)
+	return false
+}
+
+// @ requires ctx != nil && acc(&c.fs, _) && acc(&c.sd, _) && acc(&c.log, _) && acc(&c.plan, _) && !c.plan.root.IsZero()
+// @ preserves acc(&c.prior, 1/2) && acc(&c.newIn, 1/2) && acc(&c.oldMv, 1/2) && acc(&c.commit, 1/2)
+// @ requires c.fs != nil && c.sd != nil && acc(c.fs.Mem(), _) && acc(c.sd.Mem(), _) && (c.plan.dir != nil ==> acc(c.plan.dir, _))
+// @ requires !c.commit
+func (c *core) rollbackPostSwap(ctx context.Context) bool {
 	fs, p := c.fs, c.plan
 	// An unknown prior state or unconfirmed stop must preserve every tree.
 	if c.prior == priorUnknown || c.stopTarget(ctx) != nil {
@@ -558,8 +580,9 @@ func (c *core) rollbackSwapped(ctx context.Context) bool {
 	return true
 }
 
-// @ requires ctx != nil && acc(&c.fs, _) && acc(&c.plan, _) && acc(&c.log, _) && c.fs != nil && acc(c.fs.Mem(), _) && (c.plan.dir != nil ==> acc(c.plan.dir, _))
-func (c *core) logRetainedRecoveryTrees(ctx context.Context) {
+// @ requires ctx != nil && acc(&c.fs, _) && acc(&c.plan, _) && acc(&c.log, _)
+// @ requires c.fs != nil && acc(c.fs.Mem(), _) && (c.plan.dir != nil ==> acc(c.plan.dir, _))
+func (c *core) logRetainedTrees(ctx context.Context) {
 	fs, p := c.fs, c.plan
 	_ = c.logf("rollback was incomplete; inspect systemd and %s", p.root)
 	candidates := []syspath.Abs{p.stage, p.previous}
@@ -580,23 +603,14 @@ func (c *core) logRetainedRecoveryTrees(ctx context.Context) {
 // @ ensures old(c.committed()) ==> !res
 func (c *core) rollback(ctx context.Context) (res bool) {
 	// @ unfold c.Mem()
-	fs, p := c.fs, c.plan
 	if c.commit {
 		_ = c.logf("refusing rollback after commit")
 		// @ fold c.Mem()
 		return false
 	}
 	if !c.swap {
-		// @ assert !c.commit
-		// Deleting the transaction directory also deletes the stage; do it
-		// only after the stage is gone so a failure keeps every copy.
-		if fs.RemoveAll(ctx, p.stage) != nil || c.removeDirectory(ctx) != nil {
+		if !c.rollbackPreSwap(ctx) {
 			c.phase = PhaseRollbackIncomplete
-			retained := p.stage.String()
-			if p.dir != nil {
-				retained = p.dir.String()
-			}
-			_ = c.logf("pre-swap cleanup was incomplete; retained recovery tree %s; staged tree %s", retained, p.stage)
 			// @ fold c.Mem()
 			return false
 		}
@@ -604,9 +618,9 @@ func (c *core) rollback(ctx context.Context) (res bool) {
 		// @ fold c.Mem()
 		return true
 	}
-	if !c.rollbackSwapped(ctx) {
+	if !c.rollbackPostSwap(ctx) {
 		c.phase = PhaseRollbackIncomplete
-		c.logRetainedRecoveryTrees(ctx)
+		c.logRetainedTrees(ctx)
 		// @ fold c.Mem()
 		return false
 	}
@@ -760,8 +774,9 @@ func (k Committed) Phase() Phase {
 // Root is the now-authoritative live tree.
 //
 // @ requires acc(k.Mem(), _)
+// @ ensures !res.IsZero()
 // @ pure
 // @ decreases
-func (k Committed) Root() syspath.Abs {
+func (k Committed) Root() (res syspath.Abs) {
 	return /*@ unfolding acc(k.Mem(), _) in unfolding acc(k.c.Mem(), _) in @*/ k.c.plan.root
 }

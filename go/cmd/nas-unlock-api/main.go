@@ -1,3 +1,5 @@
+// +gobra
+
 // Command nas-unlock-api serves Authentik-gated browser unlock on a Unix
 // socket and passes the KeePass password to nas-secrets on stdin.
 package main
@@ -35,13 +37,32 @@ func envProgram(name, fallback string) cmdexec.Program {
 	return cmdexec.Program(fallback)
 }
 
+// @ trusted
+// @ decreases _
+func usage(fs *flag.FlagSet) { fs.Usage() }
+
+// @ trusted
+// @ decreases _
+func closeOnSignal(httpServer *http.Server) {
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
+	go func() {
+		<-stop
+		_ = httpServer.Close()
+	}()
+}
+
 func main() {
 	if err := hardening.DisableDumps(); err != nil {
 		fmt.Fprintln(os.Stderr, "nas-unlock-api: unable to disable process dumps:", err)
 		os.Exit(1)
 	}
-	os.Exit(run(os.Args[1:]))
+	os.Exit(run(processArgs()))
 }
+
+// @ trusted
+// @ decreases _
+func processArgs() []string { return os.Args[1:] }
 
 func run(args []string) int {
 	fs := flag.NewFlagSet("nas-unlock-api", flag.ContinueOnError)
@@ -54,7 +75,7 @@ func run(args []string) int {
 		return 2
 	}
 	if fs.NArg() != 0 {
-		fs.Usage()
+		usage(fs)
 		return 2
 	}
 	if *socketPath == "" {
@@ -66,10 +87,12 @@ func run(args []string) int {
 		fmt.Fprintln(os.Stderr, "nas-unlock-api requires an absolute socket path")
 		return 1
 	}
-	if err := pol.requireRoot(); err != nil {
+	// @ ghost var euid int
+	if err /*@, euid @*/ = pol.requireRoot(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
+	// @ assert euid == 0
 	ready, err1 := envPath("NAS_SECRET_READY", "/run/nas-secret-runtime/live/ready")
 	state, err2 := envPath("NAS_SETUP_STATE", "/var/lib/nas-setup/state.json")
 	if err := errors.Join(err1, err2); err != nil {
@@ -88,9 +111,11 @@ func run(args []string) int {
 	}
 	server := &unlockapi.Server{Host: host, Activator: host, Throttle: unlockapi.NewThrottle(nil)}
 
-	if st, err := os.Lstat(sock.String()); err == nil && st.Mode()&os.ModeSocket != 0 {
+	st, err := os.Lstat(sock.String())
+	if err == nil && st.Mode()&os.ModeSocket != 0 {
 		_ = os.Remove(sock.String())
 	}
+	// @ assert !sock.IsZero() && euid == 0
 	ln, err := net.Listen("unix", sock.String())
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "nas-unlock-api: %v\n", err)
@@ -113,14 +138,11 @@ func run(args []string) int {
 		return 1
 	}
 	httpServer := unlockapi.NewHTTPServer(server)
-	stop := make(chan os.Signal, 1)
-	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
-	go func() {
-		<-stop
-		_ = httpServer.Close()
-	}()
+	closeOnSignal(httpServer)
 	logger.Notice("nas-unlock-api listening on unix:" + sock.String())
-	err = httpServer.Serve(unlockapi.NewPeerListener(ln, pol.allowedUIDs()))
+	allowed /*@, caddy @*/ := pol.allowedUIDs()
+	// @ assert forall k uint32 :: k elem domain(allowed) ==> k == 0 || k == caddy
+	err = httpServer.Serve(unlockapi.NewPeerListener(ln, allowed))
 	_ = os.Remove(sock.String())
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		fmt.Fprintf(os.Stderr, "nas-unlock-api: %v\n", err)

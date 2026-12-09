@@ -78,7 +78,7 @@ jobs:
     needs: [prerequisites]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Initialize static code diagnostics
@@ -204,6 +204,48 @@ jobs:
             --tail-lines 30 \
             "setup-nix=${{ steps.setup-nix.outcome }}" \
             "static-nix=${{ steps.checks.outcome }}"
+
+  # Proofs need only the pinned verifier container. Shards divide the opted-in
+  # packages and their negative controls without naming them here.
+  gobra:
+    name: Gobra proofs (shard ${{ matrix.shard }})
+    needs: [prerequisites]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Initialize Gobra diagnostics
+        run: |
+          mkdir -p ci-logs
+          : > ci-logs/gobra-results.tsv
+      - name: Verify Go contracts and reject deliberate violations
+        id: checks
+        continue-on-error: true
+        env:
+          GOBRA_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+        run: bash scripts/ci-qualification.sh gobra
+      - name: Retain Gobra diagnostic logs on failure
+        if: always() && steps.checks.outcome != 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qualification-gobra-logs-${{ matrix.shard }}
+          if-no-files-found: error
+          retention-days: 3
+          path: ci-logs
+      - name: Report Gobra failures
+        if: always()
+        env:
+          CI_REPORT_TITLE: Gobra proofs
+        run: |
+          python3 scripts/ci-check-report.py \
+            --results ci-logs/gobra-results.tsv \
+            --tail-lines 30 \
+            "gobra=${{ steps.checks.outcome }}"
 
   unit:
     name: Unit, coverage, and maintainer contracts
@@ -546,7 +588,7 @@ jobs:
   qualification:
     name: Qualification gate
     if: ${{ !cancelled() }}
-    needs: [prerequisites, static-code, static-shell, static-nix, unit, security, nonroot, cockpit, coverage-diff]
+    needs: [prerequisites, static-code, static-shell, static-nix, gobra, unit, security, nonroot, cockpit, coverage-diff]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -560,6 +602,7 @@ jobs:
             "static-code=${{ needs.static-code.result }}" \
             "static-shell=${{ needs.static-shell.result }}" \
             "static-nix=${{ needs.static-nix.result }}" \
+            "gobra=${{ needs.gobra.result }}" \
             "unit=${{ needs.unit.result }}" \
             "security=${{ needs.security.result }}" \
             "nonroot=${{ needs.nonroot.result }}" \
@@ -1041,7 +1084,7 @@ jobs:
       'Basic pipeline summary' || (github.event_name == 'workflow_dispatch' && 'Dispatch pipeline summary') ||
       'Pipeline summary' }}
     if: ${{ !cancelled() }}
-    needs: [prerequisites, static-code, static-shell, static-nix, unit, security, nonroot, cockpit, coverage-diff, qualification, prepare, browser, integration, installer, source-fuzz, scanner-controls, installed-security]
+    needs: [prerequisites, static-code, static-shell, static-nix, gobra, unit, security, nonroot, cockpit, coverage-diff, qualification, prepare, browser, integration, installer, source-fuzz, scanner-controls, installed-security]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

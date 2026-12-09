@@ -11,6 +11,7 @@
       "verification/stubs-exec",
       "."
     ],
-    "check_consistency": false
+    "check_consistency": false,
+    "assert_timeout": 10000
   }
 }

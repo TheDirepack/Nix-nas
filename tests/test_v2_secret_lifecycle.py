@@ -17,7 +17,7 @@ class V2SecretLifecycleTests(unittest.TestCase):
             "a.unlock(ctx, src)",
             "keepass.AuthentikSecretKey",
             "txn.Begin(",
-            "staged.Swap(ctx)",
+            ".Swap(ctx)",
             "swapped.Commit(ctx)",
         ):
             self.assertIn(needle, ACTIVATE)

@@ -9,7 +9,7 @@ cd "$ROOT" || exit
 
 section=${1:-}
 if [[ -z "$section" ]]; then
-  printf 'usage: bash scripts/ci-qualification.sh <shared|static-code|static-shell|static-nix|unit|security|nonroot|cockpit>\n' >&2
+  printf 'usage: bash scripts/ci-qualification.sh <shared|static-code|static-shell|static-nix|gobra|unit|security|nonroot|cockpit>\n' >&2
   exit 2
 fi
 
@@ -84,17 +84,6 @@ case "$section" in
       nix develop .#test -c pyright --project pyproject.toml || failed=1
     ci_run static-code go-static "Go vet, staticcheck, gosec and exhaustive" \
       nix develop .#test -c ./scripts/go-check.sh --static-only || failed=1
-    # Every Go package that opts in with a gobra.json must verify. This is the
-    # authoritative gate: a new job without a green proof blocks the PR, and a
-    # regression in any verified package blocks it too.
-    ci_run static-code gobra "Gobra verification of every opted-in Go package" \
-      env NAS_GOBRA_RUNTIME=docker ./scripts/gobra-check.sh || failed=1
-    ci_run static-code gobra-hardening "Gobra negative controls for process hardening" \
-      env NAS_GOBRA_RUNTIME=docker ./scripts/gobra-check.sh --check-negative internal/hardening || failed=1
-    ci_run static-code gobra-syspath "Gobra negative controls for validated path/unit types" \
-      env NAS_GOBRA_RUNTIME=docker ./scripts/gobra-check.sh --check-negative internal/syspath || failed=1
-    ci_run static-code gobra-hostfs "Gobra negative controls for descriptor-relative filesystem ops" \
-      env NAS_GOBRA_RUNTIME=docker ./scripts/gobra-check.sh --check-negative internal/hostfs || failed=1
     ci_run static-code prettier "JavaScript formatting" \
       nix develop .#test -c prettier --check \
       "cockpit/src/**/*.{js,jsx,scss}" "cockpit/e2e/*.mjs" \
@@ -131,6 +120,15 @@ case "$section" in
       ./scripts/nix-config-matrix.sh || failed=1
     ci_run static-nix reference-eval "Reference configuration evaluation" \
       ./scripts/evaluate-reference-configurations.sh || failed=1
+    ;;
+
+  gobra)
+    # Every Go package with a gobra.json must verify, and every deliberate
+    # violation must be rejected. Shards derive their work from the tree, so a
+    # new package cannot be left out of CI.
+    shard=${GOBRA_SHARD:-0/1}
+    ci_run gobra "shard-${shard/\//-of-}" "Gobra proofs and negative controls, shard $shard" \
+      env NAS_GOBRA_RUNTIME=docker ./scripts/gobra-check.sh --shard "$shard" || failed=1
     ;;
 
   unit)
