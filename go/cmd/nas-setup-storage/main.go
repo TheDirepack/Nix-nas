@@ -17,16 +17,10 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/hardening"
 	"github.com/TheDirepack/Nix-nas/go/internal/lineio"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
+	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 )
 
-type device struct {
-	Path       string `json:"path"`
-	MajorMinor string `json:"majorMinor"`
-	SysPath    string `json:"sysPath"`
-	DiskSeq    string `json:"diskSeq"`
-	Start      string `json:"start"`
-	Size       string `json:"size"`
-}
+type device = setuprule.DeviceIdentity
 
 type plan struct {
 	Devices     []device `json:"devices"`

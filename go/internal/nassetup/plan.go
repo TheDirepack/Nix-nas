@@ -11,6 +11,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
 	"github.com/TheDirepack/Nix-nas/go/internal/setupkp"
+	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 )
 
 // readConfigSource reads one setup JSON object from a file or, for "-", stdin.
@@ -43,29 +44,16 @@ type canonicalAccount struct {
 	PasswordInput bool                       `json:"passwordInput"`
 }
 
-// canonicalDevice binds the reviewed plan to the physical disk behind a
-// device path. The kernel can hand the same path to a different disk after a
-// reboot or hot-plug, so the confirmation digest must cover identity rather
-// than the path alone.
-type canonicalDevice struct {
-	Path       string `json:"path"`
-	MajorMinor string `json:"majorMinor"`
-	SysPath    string `json:"sysPath"`
-	DiskSeq    string `json:"diskSeq"`
-	Start      string `json:"start"`
-	Size       string `json:"size"`
-}
-
 type canonicalStorage struct {
-	Pool        PoolName          `json:"pool"`
-	Dataset     DatasetName       `json:"dataset"`
-	Root        string            `json:"root"`
-	Encryption  bool              `json:"encryption"`
-	CreatePool  bool              `json:"createPool"`
-	Devices     []canonicalDevice `json:"devices"`
-	Topology    string            `json:"topology"`
-	WipeDevices bool              `json:"wipeDevices"`
-	Ashift      int               `json:"ashift"`
+	Pool        PoolName                   `json:"pool"`
+	Dataset     DatasetName                `json:"dataset"`
+	Root        string                     `json:"root"`
+	Encryption  bool                       `json:"encryption"`
+	CreatePool  bool                       `json:"createPool"`
+	Devices     []setuprule.DeviceIdentity `json:"devices"`
+	Topology    string                     `json:"topology"`
+	WipeDevices bool                       `json:"wipeDevices"`
+	Ashift      int                        `json:"ashift"`
 }
 
 // canonicalPlan is the reviewable, secret-free form of a plan that the
@@ -80,7 +68,7 @@ type canonicalPlan struct {
 }
 
 func (s *Setup) canonicalSetupPlan(config *setupconfig.Config) (canonicalPlan, error) {
-	devices := []canonicalDevice{}
+	devices := []setuprule.DeviceIdentity{}
 	if config.Storage.CreatePool {
 		captured, err := s.canonicalStorageDevices(config.Storage.Devices)
 		if err != nil {
@@ -135,8 +123,8 @@ func sha256Hex(value any) (string, error) {
 }
 
 // canonicalStorageDevices captures the identity of every configured disk.
-func (s *Setup) canonicalStorageDevices(paths []string) ([]canonicalDevice, error) {
-	devices := make([]canonicalDevice, 0, len(paths))
+func (s *Setup) canonicalStorageDevices(paths []string) ([]setuprule.DeviceIdentity, error) {
+	devices := make([]setuprule.DeviceIdentity, 0, len(paths))
 	for _, path := range paths {
 		info, err := s.Stat(path)
 		if err != nil {
@@ -149,10 +137,7 @@ func (s *Setup) canonicalStorageDevices(paths []string) ([]canonicalDevice, erro
 		if err != nil {
 			return nil, setupErrorf("Unable to capture reviewed storage device identity for %s: %v", path, err)
 		}
-		devices = append(devices, canonicalDevice{
-			Path: identity["path"], MajorMinor: identity["majorMinor"], SysPath: identity["sysPath"],
-			DiskSeq: identity["diskSeq"], Start: identity["start"], Size: identity["size"],
-		})
+		devices = append(devices, identity)
 	}
 	return devices, nil
 }
@@ -186,24 +171,25 @@ func (s *Setup) requireConfirmedPlan(config *setupconfig.Config, supplied PlanDi
 	return reviewed, expected, nil
 }
 
-// storageSnapshotMatches reports whether the disks captured immediately before
-// a mutation are exactly the disks the confirmed plan reviewed.
-func storageSnapshotMatches(reviewed []canonicalDevice, snapshot []map[string]string) bool {
-	if len(reviewed) != len(snapshot) {
-		return false
+// approveStorage authorizes the disks a new pool would overwrite. Without a
+// snapshot the pool already exists and no disk is approved.
+func (s *Setup) approveStorage(reviewed, snapshot []setuprule.DeviceIdentity, args FirstRunArgs, started bool) (setuprule.ApprovedDevices, error) {
+	if len(snapshot) == 0 {
+		return setuprule.ApprovedDevices{}, nil
 	}
-	byPath := make(map[string]map[string]string, len(snapshot))
-	for _, item := range snapshot {
-		byPath[item["path"]] = item
+	approved, refusal := setuprule.Approve(reviewed, snapshot, args.ConfirmStorageDevice, args.AllowDestructiveStorage, started)
+	switch refusal {
+	case setuprule.Approved:
+		return approved, nil
+	case setuprule.Unconfirmed:
+		return setuprule.ApprovedDevices{}, setupErrorf(storageUnconfirmed)
+	case setuprule.NotDestructive:
+		return setuprule.ApprovedDevices{}, setupErrorf(storageNotDestructive)
+	case setuprule.AlreadyStarted:
+		return setuprule.ApprovedDevices{}, setupErrorf("Recover or import the original ZFS pool %s; setup will not recreate it", s.Cfg.ZFSPool)
+	case setuprule.Changed, setuprule.NothingToCreate:
 	}
-	for _, device := range reviewed {
-		item, ok := byPath[device.Path]
-		if !ok || item["majorMinor"] != device.MajorMinor || item["sysPath"] != device.SysPath ||
-			item["diskSeq"] != device.DiskSeq || item["start"] != device.Start || item["size"] != device.Size {
-			return false
-		}
-	}
-	return true
+	return setuprule.ApprovedDevices{}, setupErrorf("The storage devices changed after the plan was confirmed; refresh Cockpit and review the plan again")
 }
 
 // FirstRunArgs are the execution controls of a first run. They are part of

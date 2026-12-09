@@ -11,6 +11,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
+	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 )
 
 func blockStat(rdev uint64) func(string) (FileStat, error) {
@@ -71,8 +72,8 @@ func TestInUseStorageIsRejectedBeforeAnyDestructiveCommand(t *testing.T) {
 				}
 				return FileStat{IsBlock: true, Rdev: deviceNumber(8, 0)}, nil
 			}
-			_, err := s.setupStorage(setupconfig.Storage{CreatePool: true, Devices: []string{"/dev/sda"}, WipeDevices: true},
-				keepassPassword(t, "unused password text"), []string{"/dev/sda"}, true, false, nil)
+			_, err := s.validateStorageRequest(setupconfig.Storage{CreatePool: true, Devices: []string{"/dev/sda"}, WipeDevices: true},
+				[]string{"/dev/sda"}, true)
 			mustErr(t, err, "in use")
 			for _, call := range runner.calls {
 				if strings.Contains(call.line(), "nas-setup-storage") {
@@ -163,8 +164,12 @@ func TestPoolCreationPassesTheValidatedDiskSnapshotToAHostUnit(t *testing.T) {
 		}
 		return storageHost(false, inventory, "")(argv, opts, input)
 	}
-	result, err := s.setupStorage(setupconfig.Storage{CreatePool: true, Devices: []string{device}, Topology: "single", Ashift: 12},
-		keepassPassword(t, "unused password text"), []string{device}, true, false, nil)
+	storage := setupconfig.Storage{CreatePool: true, Devices: []string{device}, Topology: "single", Ashift: 12}
+	captured, err := s.validateStorageRequest(storage, []string{device}, true)
+	mustOK(t, err)
+	approved, err := s.approveStorage(captured, captured, FirstRunArgs{ConfirmStorageDevice: []string{device}, AllowDestructiveStorage: true}, false)
+	mustOK(t, err)
+	result, err := s.setupStorage(storage, keepassPassword(t, "unused password text"), false, approved)
 	mustOK(t, err)
 	call := runner.find("systemd-run", "--quiet")
 	var mutation *recordedCall
@@ -213,7 +218,7 @@ func TestEncryptionPasswordFollowsPlanOnStdinOnly(t *testing.T) {
 		}
 		return Completed{}, nil
 	}
-	result, err := s.setupStorage(setupconfig.Storage{}, keepassPassword(t, "database-password"), nil, false, true, nil)
+	result, err := s.setupStorage(setupconfig.Storage{}, keepassPassword(t, "database-password"), true, setuprule.ApprovedDevices{})
 	mustOK(t, err)
 	var host *recordedCall
 	for i := range runner.calls {
@@ -243,7 +248,7 @@ func TestStorageHelperResultIsValidated(t *testing.T) {
 			}
 			return Completed{}, nil
 		}
-		_, err := s.setupStorage(setupconfig.Storage{}, keepassPassword(t, "unused password text"), nil, false, false, nil)
+		_, err := s.setupStorage(setupconfig.Storage{}, keepassPassword(t, "unused password text"), false, setuprule.ApprovedDevices{})
 		if err == nil {
 			t.Fatalf("%q must be rejected", stdout)
 		}

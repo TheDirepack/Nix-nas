@@ -324,17 +324,28 @@ func (a *app) readKey(ctx context.Context) (res secret.HexKey, err error) {
 		source = nassecrets.FromTerminal
 	}
 	// @ unfold acc(a.RunnerMem(), _)
-	reader := &nassecrets.App{
+	reader := newReader(settings, a.runner, stdin)
+	// @ fold reader.StdinMem()
+	return reader.ReadZFSKey(ctx, source)
+}
+
+// newReader reads the managed key for this process's own identity.
+//
+// @ requires acc(settings, 1/2) && nassecrets.ValidSettings(settings) && (settings.KeyFile != nil ==> acc(settings.KeyFile, 1/2))
+// @ requires acc(hardening.DumpsDisabled(), _)
+// @ requires runner != nil && acc(runner.Mem(), _) && stdin != nil
+// @ ensures res != nil && res.Inv() && acc(&res.In, _) && res.In == stdin
+// @ decreases
+func newReader(settings *config.Settings, runner *cmdexec.OS, stdin *lineio.Stdin) (res *nassecrets.App) {
+	res = &nassecrets.App{
 		S:   settings,
-		R:   a.runner,
+		R:   runner,
 		In:  stdin,
 		Out: os.Stdout,
 		Err: os.Stderr,
 		UID: os.Getuid(),
 		GID: os.Getgid(),
 	}
-	// @ fold acc(a.RunnerMem(), _)
-	// @ fold reader.Inv()
-	// @ fold reader.StdinMem()
-	return reader.ReadZFSKey(ctx, source)
+	// @ fold res.Inv()
+	return res
 }

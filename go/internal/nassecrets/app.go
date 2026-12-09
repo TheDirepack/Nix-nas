@@ -123,7 +123,7 @@ type App struct {
 
 /*@
 pred (a *App) Inv() {
-	acc(a, _) && acc(a.S, _) && validSettings(a.S) && (a.S.KeyFile != nil ==> acc(a.S.KeyFile, _)) &&
+	acc(a, _) && acc(a.S, _) && ValidSettings(a.S) && (a.S.KeyFile != nil ==> acc(a.S.KeyFile, _)) &&
 	a.R != nil && acc(a.R.Mem(), _) && a.In != nil && a.Out != nil && a.Err != nil && acc(hardening.DumpsDisabled(), _)
 }
 
@@ -134,7 +134,7 @@ pred (a *App) StdinMem() {
 ghost
 requires acc(s, _)
 decreases
-pure func validSettings(s *config.Settings) bool {
+pure func ValidSettings(s *config.Settings) bool {
 	return !s.Database.IsZero() && !s.SecretRoot.IsZero() && !s.RuntimeRoot.IsZero() &&
 		!s.LockFile.IsZero() && !s.SetupState.IsZero() && !s.V2SystemdState.IsZero() &&
 		!s.BootstrapAuthentikDir.IsZero() && !s.AuthentikRuntimeEnvironmentFile.IsZero() &&

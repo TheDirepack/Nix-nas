@@ -13,6 +13,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournal"
 	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
+	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 )
 
 // RecoveryGuidance is appended to every manual-recovery message.
@@ -134,18 +135,21 @@ func (j *journalSummary) firstRun() bool {
 	return j != nil && j.SchemaVersion == 1 && j.Workflow == Workflow
 }
 
-func (j *journalSummary) atStorage() bool { return j.Step != nil && *j.Step == "storage" }
-
-func storageInterrupted(j *journalSummary) bool {
-	if !j.firstRun() || !j.atStorage() {
-		return false
+// position is the verified-rule view of j; a nil summary is no first run.
+func (j *journalSummary) position() setuprule.JournalPosition {
+	if j == nil {
+		return setuprule.JournalPosition{}
 	}
-	return j.Status == "running" || (j.Status == "manual-recovery-required" && j.StorageMutation != "")
+	position := setuprule.JournalPosition{FirstRun: j.firstRun(), Status: j.Status, Mutation: j.StorageMutation}
+	if j.Step != nil {
+		position.Step = *j.Step
+	}
+	return position
 }
 
-func storageRecoveryPending(j *journalSummary) bool {
-	return j.firstRun() && j.Status == "manual-recovery-required" && j.atStorage() && j.StorageMutation == ""
-}
+func storageInterrupted(j *journalSummary) bool { return j.position().StorageInterrupted() }
+
+func storageRecoveryPending(j *journalSummary) bool { return j.position().StorageRecoveryPending() }
 
 // setupJournalBlocker explains why a worker would refuse this journal, or
 // returns "" when submission can resume it. storageVerified nil probes the
@@ -160,19 +164,16 @@ func (s *Setup) setupJournalBlocker(summary *journalSummary, storageVerified *bo
 	if !containsString(setupJournalStatuses, summary.Status) {
 		return "The first-run journal has an unrecognized status " + strconv.Quote(summary.Status) + "."
 	}
-	if summary.Status != "manual-recovery-required" && !storageInterrupted(summary) {
-		return ""
-	}
+	verified := false
 	if storageRecoveryPending(summary) {
-		verified := false
 		if storageVerified != nil {
 			verified = *storageVerified
 		} else {
 			verified = s.storageReady(StatusStorageProbeSeconds * time.Second)
 		}
-		if verified {
-			return ""
-		}
+	}
+	if !summary.position().Blocked(verified) {
+		return ""
 	}
 	step := "final verification"
 	if summary.Step != nil && *summary.Step != "" {
@@ -389,7 +390,7 @@ func (s *Setup) completedFirstStartStatus(configSource string, config *setupconf
 
 // statusIdentities is the review-time disk identity the confirmation digest
 // covers, so the operator can compare it with the devices on the host.
-func statusIdentities(devices []canonicalDevice) []statusDeviceIdentity {
+func statusIdentities(devices []setuprule.DeviceIdentity) []statusDeviceIdentity {
 	identities := make([]statusDeviceIdentity, 0, len(devices))
 	for _, device := range devices {
 		identities = append(identities, statusDeviceIdentity{
@@ -528,6 +529,14 @@ func errorDocument(message string) json.RawMessage {
 	return encoded
 }
 
+func invalidDocument(path string) json.RawMessage {
+	encoded, _ := json.Marshal(struct {
+		Status string `json:"status"`
+		Error  string `json:"error"`
+	}{"invalid", "Invalid operation journal: " + path})
+	return encoded
+}
+
 func (s *Setup) fileDocument(path string) (json.RawMessage, error) {
 	// #nosec G304 -- path is the configured setup status or recovery journal.
 	raw, err := os.ReadFile(path)
@@ -561,7 +570,7 @@ func (s *Setup) statusReport() (statusDocument, error) {
 		case err == nil:
 			*item.target = value
 		case item.invalid && !errors.Is(err, fs.ErrNotExist):
-			*item.target = json.RawMessage(`{"status":"invalid","error":` + strconv.Quote("Invalid operation journal: "+item.path) + `}`)
+			*item.target = invalidDocument(item.path)
 		}
 	}
 	// The journal carries the salted password verifier. Browser-facing status
@@ -577,7 +586,7 @@ func (s *Setup) statusReport() (statusDocument, error) {
 			report.SetupJournal = encoded
 		}
 	case !errors.Is(journalErr, fs.ErrNotExist):
-		report.SetupJournal = json.RawMessage(`{"status":"invalid","error":` + strconv.Quote("Invalid operation journal: "+s.Cfg.JournalPath) + `}`)
+		report.SetupJournal = invalidDocument(s.Cfg.JournalPath)
 	}
 	if !report.RuntimeSecretsActive {
 		return report, nil

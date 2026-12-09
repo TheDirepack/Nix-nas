@@ -12,6 +12,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
 	"github.com/TheDirepack/Nix-nas/go/internal/setupkp"
+	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 )
 
 // stage describes how one journaled step runs and what proves it still holds.
@@ -196,16 +197,16 @@ func (s *Setup) readKeepassPassword(fromStdin bool) (secret.Secret, error) {
 // takes the handle its prerequisite returned, so the compiler enforces the
 // order of the journaled phases.
 type firstRun struct {
-	s                *Setup
-	args             FirstRunArgs
-	config           *setupconfig.Config
-	plan             *accountPlan
-	journal          *opjournal.OperationJournal
-	keepass          secret.KeePassPassword
-	admin            administrator
-	digest           PlanDigest
-	validatedDevices []map[string]string
-	started          int64
+	s        *Setup
+	args     FirstRunArgs
+	config   *setupconfig.Config
+	plan     *accountPlan
+	journal  *opjournal.OperationJournal
+	keepass  secret.KeePassPassword
+	admin    administrator
+	digest   PlanDigest
+	approved setuprule.ApprovedDevices
+	started  int64
 }
 
 func (s *Setup) firstRunLocked(args FirstRunArgs) (*setupReport, error) {
@@ -241,15 +242,14 @@ func (s *Setup) firstRunLocked(args FirstRunArgs) (*setupReport, error) {
 	if storageInterrupted(summarize(view)) {
 		return nil, setupErrorf("Setup stopped during storage mutation. %s", RecoveryGuidance)
 	}
-	validatedDevices, err := s.validateStorageRequest(config.Storage, args.ConfirmStorageDevice, args.AllowDestructiveStorage)
+	snapshot, err := s.validateStorageRequest(config.Storage, args.ConfirmStorageDevice, args.AllowDestructiveStorage)
 	if err != nil {
 		return nil, err
 	}
-	if len(validatedDevices) > 0 && !storageSnapshotMatches(reviewed.Storage.Devices, validatedDevices) {
-		return nil, setupErrorf("The storage devices changed after the plan was confirmed; refresh Cockpit and review the plan again")
-	}
-	if len(validatedDevices) > 0 && view != nil && (view.StorageMutation == "create" || view.StorageMutation == "reuse") && view.HasStorageStep {
-		return nil, setupErrorf("Recover or import the original ZFS pool %s; setup will not recreate it", s.Cfg.ZFSPool)
+	mutated := view != nil && (view.StorageMutation == "create" || view.StorageMutation == "reuse") && view.HasStorageStep
+	approved, err := s.approveStorage(reviewed.Storage.Devices, snapshot, args, mutated)
+	if err != nil {
+		return nil, err
 	}
 	if err := s.validateServiceRequest(config.Services); err != nil {
 		return nil, err
@@ -263,7 +263,7 @@ func (s *Setup) firstRunLocked(args FirstRunArgs) (*setupReport, error) {
 	defer func() { passwordSecret.Destroy() }()
 	started := s.Now().Unix()
 
-	run := &firstRun{s: s, args: args, config: config, plan: plan, digest: digest, validatedDevices: validatedDevices, started: started}
+	run := &firstRun{s: s, args: args, config: config, plan: plan, digest: digest, approved: approved, started: started}
 	if args.KeepassPassword != nil {
 		run.keepass = args.KeepassPassword.Password()
 	} else if passwordSecret, err = s.readKeepassPassword(args.KeepassPasswordStdin); err != nil {
@@ -439,10 +439,13 @@ func (r *firstRun) secrets(prev databaseReady) (secretsReady, error) {
 func (r *firstRun) storage(prev secretsReady) (storageReadyH, error) {
 	r.s.progress("creating or validating managed ZFS storage")
 	if !r.journal.StepComplete("storage") {
-		metadata, _ := r.journal.Value["metadata"].(map[string]any)
+		metadata, ok := r.journal.Value["metadata"].(map[string]any)
+		if !ok {
+			return storageReadyH{}, setupErrorf("The first-run journal has no metadata to record the storage mutation in")
+		}
 		if _, recorded := metadata["storageMutation"]; !recorded {
 			mutation := "reuse"
-			if len(r.validatedDevices) > 0 {
+			if len(r.approved.Devices()) > 0 {
 				mutation = "create"
 			}
 			metadata["storageMutation"] = mutation
@@ -453,7 +456,7 @@ func (r *firstRun) storage(prev secretsReady) (storageReadyH, error) {
 	}
 	result, err := runStage(r.journal, "storage", stage[storageResult]{manualRecovery: true, postcondition: func(storageResult) bool { return r.s.storageReady(0) }},
 		func() (storageResult, error) {
-			return r.s.setupStorage(r.config.Storage, r.keepass, r.args.ConfirmStorageDevice, r.args.AllowDestructiveStorage, r.args.EncryptStorage, r.validatedDevices)
+			return r.s.setupStorage(r.config.Storage, r.keepass, r.args.EncryptStorage, r.approved)
 		})
 	return storageReadyH{prev, result}, err
 }

@@ -7,6 +7,8 @@ cd "$(dirname "$self")/../go"
 # Packages with deliberate-violation controls below; v2request is optional
 # until its migration section lands.
 negative_packages=(
+  cmd/nas-setup-storage
+  cmd/nas-zfs
   internal/cmdexec
   internal/config
   internal/hardening
@@ -16,6 +18,7 @@ negative_packages=(
   internal/nassecrets
   internal/secret
   internal/setupkp
+  internal/setuprule
   internal/syspath
   internal/txn
   internal/unlockapi
@@ -184,7 +187,7 @@ if ((check_negative)); then
   source_root="$fixture_root/source"
   cp -R "$negative_job" "$fixture_root/baseline"
   mkdir -p "$source_root"
-  cp -R internal gobra-mod.json go.mod go.sum verification "$source_root/"
+  cp -R cmd internal gobra-mod.json go.mod go.sum verification "$source_root/"
 fi
 
 failed=0
@@ -338,6 +341,34 @@ if ((check_negative && !failed)); then
     check_mutation setupkp 's/err = hostfs.MoveDatabase(d.Path, aside, d.Progress)/err = nil/' 'Permission to unix.NonReplacing() might not suffice' 'Assert might fail'
     check_mutation setupkp 's/err != nil || created.Mode\&unix.S_IFMT != unix.S_IFREG/err != nil/' 'created.Mode&unix.S_IFMT == unix.S_IFREG' 'Assert might fail'
     check_mutation setupkp 's/if uid != 0 {/if uid != 1 {/' 'euid == 0'
+    exit "$failed"
+  fi
+
+  if [[ "$negative_job" == internal/setuprule ]]; then
+    check_mutation names 's/ len(s) > 64 || / len(s) > 65 || /' 'len(s) <= 64'
+    check_mutation names 's/return s\[i+1\] != .* (i+2 < len(s).*/return true/' 'res == componentSpec(s, i)'
+    check_mutation names 's/if !startsComponent(s, i+1) {/if false {/' 'componentSpec(s, j+1)' 'Loop invariant might not be preserved'
+    check_mutation devices 's/if captured\[i\] != reviewed\[i\] {/if captured[i].Path != reviewed[i].Path {/' 'captured[j] == reviewed[j]' 'Loop invariant might not be preserved'
+    check_mutation devices 's/if !contains(confirmed, captured\[i\].Path) {/if false {/' 'confirms(confirmed, captured[j].Path)' 'Loop invariant might not be preserved'
+    check_mutation devices 's/^\tif started {/\tif false {/' '!started'
+    check_mutation devices 's/^\tif !destructive {/\tif false {/' 'destructive'
+    check_mutation limits 's/^\tif value > maximum {/\tif value > maximum+1 {/' 'res <= maximum'
+    check_mutation line 's/ || raw\[i\] == 0x7f {/ {/' 'raw[j] != 0x7f' 'Loop invariant might not be preserved'
+    check_mutation recovery 's/return p.Status == "running" ||/return/' '"running" ==> res'
+    exit "$failed"
+  fi
+
+  if [[ "$negative_job" == cmd/nas-setup-storage ]]; then
+    check_mutation main '/^func createPool/,/^}/ { /^\tif err := target.verify(p.Devices); err != nil {$/,/^\t}$/d }' 'Permission to target.Checked(p.Devices) might not suffice' 'Precondition of call .* might not hold'
+    check_mutation main '/^func createPool/,/^}/ { /^\t\t\tif err := target.verify(p.Devices); err != nil {$/,/^\t\t\t}$/d }' 'Permission to target.Checked(p.Devices) might not suffice' 'Precondition of call .* might not hold'
+    check_mutation main 's/ || p.Ashift > 16 {/ {/' 'p.Ashift <= 16'
+    exit "$failed"
+  fi
+
+  if [[ "$negative_job" == cmd/nas-zfs ]]; then
+    check_mutation lifecycle 's/if stored != fingerprint {/if false {/' 'stored == fingerprint' 'Assert might fail'
+    check_mutation lifecycle 's/if fingerprint != stored {/if false {/' 'fingerprint == stored' 'Assert might fail'
+    check_mutation main "s/ || parts\[pi\] == \"..\" {/ {/" '!= ".."' 'Loop invariant might not be preserved'
     exit "$failed"
   fi
 

@@ -29,12 +29,12 @@ func TestSmartConstructorsRejectLooseIdentifiers(t *testing.T) {
 		}
 	}
 	pool := mustPool("tank")
-	for _, bad := range []string{"", "tank", "tank/", "tank//nas", "tank/nas/", "other/nas", "tankx/nas", "tank/na s", "tank/nas;rm"} {
+	for _, bad := range []string{"", "tank", "tank/", "tank//nas", "tank/nas/", "other/nas", "tankx/nas", "tank/na s", "tank/nas;rm", "tank/.", "tank/..", "tank/../nas", "tank/nas/.", "tank/./nas"} {
 		if _, err := NewDatasetName(bad, pool); err == nil {
 			t.Errorf("dataset %q accepted", bad)
 		}
 	}
-	for _, good := range []string{"tank/nas", "tank/a/b.c-d:e"} {
+	for _, good := range []string{"tank/nas", "tank/a/b.c-d:e", "tank/.a", "tank/..a", "tank/.../b"} {
 		if _, err := NewDatasetName(good, pool); err != nil {
 			t.Errorf("dataset %q: %v", good, err)
 		}

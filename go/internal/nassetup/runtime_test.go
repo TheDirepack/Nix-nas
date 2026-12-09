@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
+	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 )
 
 func TestRunMapsResultsTimeoutsAndFailures(t *testing.T) {
@@ -351,5 +352,32 @@ func TestConfigFromEnvAppliesLimits(t *testing.T) {
 	}
 	if cfg.StorageBin != "/nix/store/x-nas-setup-storage" {
 		t.Fatalf("storage helper %s", cfg.StorageBin)
+	}
+}
+
+func TestFailureMessagesRedactTheCoordinationToken(t *testing.T) {
+	s, runner, _ := newTestSetup(t)
+	runner.handler = func([]string, RunOpts, string) (Completed, error) {
+		return Completed{ReturnCode: 3, Stderr: "refused"}, nil
+	}
+	_, err := s.run([]string{"env", oplock.CoordinationTokenEnv + "=token-value", "nas-secrets", "init"}, RunOpts{})
+	mustErr(t, err, "nas-secrets init: refused")
+	if strings.Contains(err.Error(), "token-value") {
+		t.Fatalf("the token reached the message: %v", err)
+	}
+}
+
+func TestDurationsFromTheEnvironmentAreBounded(t *testing.T) {
+	for _, value := range []string{"inf", "1e300", "NaN", "-3"} {
+		t.Setenv("NAS_SETUP_COMMAND_TIMEOUT_SECONDS", value)
+		t.Setenv("NAS_FIRST_START_JOB_RETAIN_SECONDS", "9223372036854775807")
+		cfg, err := ConfigFromEnv()
+		mustOK(t, err)
+		if cfg.CommandTimeout < time.Second || cfg.CommandTimeout > setuprule.MaxTimeoutSeconds*time.Second {
+			t.Errorf("%s: timeout %v", value, cfg.CommandTimeout)
+		}
+		if cfg.JobRetainSeconds != setuprule.MaxRetainSeconds {
+			t.Errorf("retention %d", cfg.JobRetainSeconds)
+		}
 	}
 }

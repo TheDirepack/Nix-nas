@@ -1,36 +1,17 @@
 package nassetup
 
-import "errors"
+import "github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 
-// The validated identifier types below have unexported fields; the New
-// constructors are the only way to build a non-zero value. Their checks are
-// pure, bounded loops over bytes so they can be verified independently of
-// the orchestration code.
-
-var (
-	errUsername = errors.New("invalid user identifier")
-	errGroup    = errors.New("invalid group name")
-	errPool     = errors.New("invalid ZFS pool name")
-	errDataset  = errors.New("invalid ZFS dataset name")
-	errDigest   = errors.New("invalid plan digest")
-)
-
-func isAlnum(c byte) bool {
-	return ('0' <= c && c <= '9') || ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z')
-}
+// The identifier types below have unexported fields; the New constructors are
+// the only way to build a non-zero value. Package setuprule verifies the checks.
 
 // Username names an Authentik/Linux account.
 type Username struct{ s string }
 
 // NewUsername accepts 1-64 characters of [A-Za-z0-9_.-] starting alphanumeric.
 func NewUsername(s string) (Username, error) {
-	if len(s) == 0 || len(s) > 64 || !isAlnum(s[0]) {
-		return Username{}, errUsername
-	}
-	for i := 0; i < len(s); i++ {
-		if c := s[i]; !isAlnum(c) && c != '_' && c != '.' && c != '-' {
-			return Username{}, errUsername
-		}
+	if !setuprule.ValidUsername(s) {
+		return Username{}, setuprule.ErrUsername
 	}
 	return Username{s}, nil
 }
@@ -53,13 +34,8 @@ type Group struct{ s string }
 
 // NewGroup accepts 1-256 printable ASCII characters without spaces.
 func NewGroup(s string) (Group, error) {
-	if len(s) == 0 || len(s) > 256 {
-		return Group{}, errGroup
-	}
-	for i := 0; i < len(s); i++ {
-		if s[i] <= ' ' || s[i] >= 127 {
-			return Group{}, errGroup
-		}
+	if !setuprule.ValidGroup(s) {
+		return Group{}, setuprule.ErrGroup
 	}
 	return Group{s}, nil
 }
@@ -77,20 +53,13 @@ func (g *Group) UnmarshalText(text []byte) error {
 	return err
 }
 
-func isNameByte(c byte) bool { return isAlnum(c) || c == '_' || c == '.' || c == ':' || c == '-' }
-
 // PoolName names a ZFS pool.
 type PoolName struct{ s string }
 
 // NewPoolName accepts a letter followed by up to 127 of [A-Za-z0-9_.:-].
 func NewPoolName(s string) (PoolName, error) {
-	if len(s) == 0 || len(s) > 128 || !isAlnum(s[0]) || ('0' <= s[0] && s[0] <= '9') {
-		return PoolName{}, errPool
-	}
-	for i := 0; i < len(s); i++ {
-		if !isNameByte(s[i]) {
-			return PoolName{}, errPool
-		}
+	if !setuprule.ValidPool(s) {
+		return PoolName{}, setuprule.ErrPool
 	}
 	return PoolName{s}, nil
 }
@@ -112,28 +81,10 @@ func (p *PoolName) UnmarshalText(text []byte) error {
 type DatasetName struct{ s string }
 
 // NewDatasetName requires pool/component[/component...] with every component
-// a non-empty [A-Za-z0-9_.:-] string.
+// a non-empty [A-Za-z0-9_.:-] string other than "." and "..".
 func NewDatasetName(s string, pool PoolName) (DatasetName, error) {
-	prefix := pool.s + "/"
-	if pool.s == "" || len(s) <= len(prefix) || len(s) > 255 || s[:len(prefix)] != prefix {
-		return DatasetName{}, errDataset
-	}
-	component := 0
-	for i := len(prefix); i < len(s); i++ {
-		switch {
-		case s[i] == '/':
-			if component == 0 {
-				return DatasetName{}, errDataset
-			}
-			component = 0
-		case isNameByte(s[i]):
-			component++
-		default:
-			return DatasetName{}, errDataset
-		}
-	}
-	if component == 0 {
-		return DatasetName{}, errDataset
+	if !setuprule.ValidDataset(s, pool.s) {
+		return DatasetName{}, setuprule.ErrDataset
 	}
 	return DatasetName{s}, nil
 }
@@ -155,11 +106,11 @@ func (d *DatasetName) UnmarshalText(text []byte) error {
 		}
 	}
 	if slash <= 0 {
-		return errDataset
+		return setuprule.ErrDataset
 	}
 	pool, err := NewPoolName(string(text[:slash]))
 	if err != nil {
-		return errDataset
+		return setuprule.ErrDataset
 	}
 	value, err := NewDatasetName(string(text), pool)
 	*d = value
@@ -171,13 +122,8 @@ type PlanDigest struct{ s string }
 
 // NewPlanDigest validates the digest form.
 func NewPlanDigest(s string) (PlanDigest, error) {
-	if len(s) != 64 {
-		return PlanDigest{}, errDigest
-	}
-	for i := 0; i < len(s); i++ {
-		if c := s[i]; !('0' <= c && c <= '9') && !('a' <= c && c <= 'f') {
-			return PlanDigest{}, errDigest
-		}
+	if !setuprule.ValidDigest(s) {
+		return PlanDigest{}, setuprule.ErrDigest
 	}
 	return PlanDigest{s}, nil
 }

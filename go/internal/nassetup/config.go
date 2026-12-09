@@ -14,10 +14,13 @@ package nassetup
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
 	"time"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 )
 
 const (
@@ -107,7 +110,7 @@ func ConfigFromEnv() (Config, error) {
 	zfsRoot := envString("NAS_ZFS_ROOT", "/tank")
 	timeout := 900.0
 	if value, ok := os.LookupEnv("NAS_SETUP_COMMAND_TIMEOUT_SECONDS"); ok {
-		if f, err := strconv.ParseFloat(value, 64); err == nil {
+		if f, err := strconv.ParseFloat(value, 64); err == nil && !math.IsNaN(f) {
 			timeout = f
 		}
 	}
@@ -128,8 +131,8 @@ func ConfigFromEnv() (Config, error) {
 		ManagedServicesControl: envString("NAS_MANAGED_SERVICES_CONTROL", "nas-managed-services-control"),
 		ManagedServicesDesired: envString("NAS_V2_DESIRED", "/var/lib/nas-control/services.yaml"),
 		JobRetainCount:         max(1, envInt("NAS_FIRST_START_JOB_RETAIN_COUNT", 20)),
-		JobRetainSeconds:       int64(max(0, envInt("NAS_FIRST_START_JOB_RETAIN_SECONDS", 7*24*60*60))),
-		CommandTimeout:         time.Duration(max(1.0, timeout) * float64(time.Second)),
+		JobRetainSeconds:       setuprule.Clamp(int64(envInt("NAS_FIRST_START_JOB_RETAIN_SECONDS", 7*24*60*60)), 0, setuprule.MaxRetainSeconds),
+		CommandTimeout:         time.Duration(min(max(1.0, timeout), setuprule.MaxTimeoutSeconds) * float64(time.Second)),
 		CommandMaxOutput:       max(4096, envInt("NAS_SETUP_COMMAND_MAX_OUTPUT_BYTES", 256*1024)),
 		StorageBin:             envString("NAS_SETUP_STORAGE_BIN", "nas-setup-storage"),
 		SysBlockRoot:           "/sys/dev/block",
