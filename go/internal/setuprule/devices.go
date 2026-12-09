@@ -54,6 +54,12 @@ func contains(confirmed []string, path string) (res bool) {
 	return false
 }
 
+// sameDevice compares the whole identity, not only the path.
+//
+// @ ensures res == (a == b)
+// @ decreases
+func sameDevice(a, b DeviceIdentity) (res bool) { return a == b }
+
 // @ preserves forall i int :: { &reviewed[i] } 0 <= i && i < len(reviewed) ==> acc(&reviewed[i], 1/8)
 // @ preserves forall i int :: { &captured[i] } 0 <= i && i < len(captured) ==> acc(&captured[i], 1/8)
 // @ ensures res ==> len(reviewed) == len(captured)
@@ -69,7 +75,7 @@ func sameDevices(reviewed, captured []DeviceIdentity) (res bool) {
 	// @ invariant forall j int :: { &captured[j] } 0 <= j && j < i ==> captured[j] == reviewed[j]
 	// @ decreases len(captured) - i
 	for i := 0; i < len(captured); i++ {
-		if captured[i] != reviewed[i] {
+		if !sameDevice(captured[i], reviewed[i]) {
 			return false
 		}
 	}

@@ -535,8 +535,8 @@ Each group edits only its own subsection. Format: `ID | mutation | reported erro
 | GOBRA-SET-01, username length | Allow 65 characters | Postcondition might not hold: `len(s) <= 64`. Checked by `--check-negative`. |
 | GOBRA-SET-01, dot components | `startsComponent` accepts `.` and `..` | Postcondition might not hold: `res == componentSpec(s, i)`. Checked by `--check-negative`. |
 | GOBRA-SET-01, component after a slash | Skip the component check after `/` | Loop invariant might not be preserved: `componentSpec(s, j+1)`. Checked by `--check-negative`. |
-| GOBRA-SET-02, disk identity | Compare only the device path | Loop invariant might not be preserved: `captured[j] == reviewed[j]`. Checked by `--check-negative`. |
-| GOBRA-SET-02, confirmation | Skip the path confirmation | Loop invariant might not be preserved: `confirms(confirmed, captured[j].Path)`. Checked by `--check-negative`. |
+| GOBRA-SET-02, disk identity | Compare only the device path | Postcondition might not hold: `res == (a == b)`. Checked by `--check-negative`. |
+| GOBRA-SET-02, confirmation | Treat any first confirmed path as a match | Postcondition might not hold: `res == confirms(confirmed, path)`. Checked by `--check-negative`. |
 | GOBRA-SET-02, earlier mutation | Ignore `started` | Postcondition might not hold: `!started`. Checked by `--check-negative`. |
 | GOBRA-SET-02, destructive opt-in | Ignore `destructive` | Postcondition might not hold: `destructive`. Checked by `--check-negative`. |
 | GOBRA-SET-03, upper bound | Allow `maximum+1` in `Clamp` | Postcondition might not hold: `res <= maximum`. Checked by `--check-negative`. |
