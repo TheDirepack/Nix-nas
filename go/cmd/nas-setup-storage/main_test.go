@@ -9,6 +9,28 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 )
 
+// fakeHost records commands; check stands in for the device recheck.
+type fakeHost struct {
+	command func(stdin *secret.Payload, name string, args ...string) ([]byte, error)
+	check   func([]device) error
+}
+
+func (h fakeHost) run(stdin *secret.Payload, name string, args ...string) ([]byte, error) {
+	return h.command(stdin, name, args...)
+}
+
+func (h fakeHost) verify(disks []device) error { return h.check(disks) }
+
+func (h fakeHost) wipe(disks []device, index int) error {
+	_, err := h.command(nil, "wipefs", "--all", "--", disks[index].Path)
+	return err
+}
+
+func (h fakeHost) create(options []string, disks []device) error {
+	_, err := h.command(nil, "zpool", createArgs(options, disks)...)
+	return err
+}
+
 func TestMutationRechecksEveryDeviceAfterWipe(t *testing.T) {
 	for _, change := range []string{"replacement", "in-use"} {
 		t.Run(change, func(t *testing.T) {
@@ -29,7 +51,7 @@ func TestMutationRechecksEveryDeviceAfterWipe(t *testing.T) {
 				}
 				return nil
 			}
-			_, err := applyPlan(p, settings{Pool: "tank", Dataset: "tank/data", Root: "/tank"}, nil, run, verify)
+			_, err := applyPlan(p, settings{Pool: "tank", Dataset: "tank/data", Root: "/tank"}, nil, fakeHost{run, verify})
 			if err == nil || !strings.Contains(err.Error(), change) ||
 				!slices.Equal(calls, []string{"zpool list -H -o name", "wipefs --all -- /dev/a"}) {
 				t.Fatalf("mutation continued after device change: calls=%v err=%v", calls, err)
@@ -64,10 +86,10 @@ func TestPlainPoolAndDataset(t *testing.T) {
 		calls = append(calls, command+" "+strings.Join(args, " "))
 		return nil, nil
 	}
-	res, err := applyPlan(p, settings{"tank", "tank/nas", "/tank"}, nil, run, func([]device) error {
+	res, err := applyPlan(p, settings{"tank", "tank/nas", "/tank"}, nil, fakeHost{run, func([]device) error {
 		calls = append(calls, "verify")
 		return nil
-	})
+	}})
 	want := []string{
 		"zpool list -H -o name", "verify", "wipefs --all -- /dev/a", "verify",
 		"zpool create -o ashift=13 -O compression=zstd -O atime=off -O xattr=sa -O acltype=posixacl -O mountpoint=none -m none tank /dev/a",
@@ -99,7 +121,7 @@ func TestExistingDatasetEncryptionMustMatch(t *testing.T) {
 				return nil, nil
 			}
 		}
-		_, err := applyPlan(plan{Encrypted: tc.selected}, settings{"tank", "tank/nas", "/tank"}, nil, run, nil)
+		_, err := applyPlan(plan{Encrypted: tc.selected}, settings{"tank", "tank/nas", "/tank"}, nil, fakeHost{run, nil})
 		if err == nil || !strings.Contains(err.Error(), "does not match the encryption choice") || calls != 3 {
 			t.Fatalf("unexpected encryption result: calls=%d err=%v", calls, err)
 		}
@@ -160,7 +182,7 @@ func TestEncryptedDatasetDelegatesPasswordToLifecycleHelper(t *testing.T) {
 			return nil, nil
 		}
 	}
-	res, err := applyPlan(plan{Encrypted: true}, settings{"tank", "tank/nas", "/tank"}, &payload, run, nil)
+	res, err := applyPlan(plan{Encrypted: true}, settings{"tank", "tank/nas", "/tank"}, &payload, fakeHost{run, nil})
 	if err != nil || res.CreatedPool || !res.CreatedDataset || calls != 3 {
 		t.Fatalf("unexpected encrypted dataset result: %+v, %v, %d calls", res, err, calls)
 	}

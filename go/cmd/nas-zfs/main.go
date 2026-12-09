@@ -93,6 +93,32 @@ pred (a *app) RunnerMem() {
 }
 @*/
 
+// cfg is the validated configuration; nothing writes it after execute.
+//
+// @ requires acc(a.RunnerMem(), _)
+// @ pure
+// @ decreases
+func (a *app) cfg() settings { return /*@ unfolding acc(a.RunnerMem(), _) in @*/ a.settings }
+
+// @ requires ctx != nil && command.Inv()
+// @ preserves acc(a.RunnerMem(), _)
+// @ ensures command.Inv()
+// @ ensures forall i int :: { &res.Stdout[i] } 0 <= i && i < len(res.Stdout) ==> acc(&res.Stdout[i])
+// @ ensures forall i int :: { &res.Stderr[i] } 0 <= i && i < len(res.Stderr) ==> acc(&res.Stderr[i])
+func (a *app) run(ctx context.Context, command cmdexec.Command) (res cmdexec.Result, err error) {
+	// @ unfold acc(a.RunnerMem(), _)
+	return a.runner.Run(ctx, command)
+}
+
+// @ requires ctx != nil && acc(command.Inv(), _)
+// @ preserves acc(a.RunnerMem(), _)
+// @ ensures forall i int :: { &res.Stdout[i] } 0 <= i && i < len(res.Stdout) ==> acc(&res.Stdout[i])
+// @ ensures forall i int :: { &res.Stderr[i] } 0 <= i && i < len(res.Stderr) ==> acc(&res.Stderr[i])
+func (a *app) runRoot(ctx context.Context, command cmdexec.Privileged) (res cmdexec.Result, err error) {
+	// @ unfold acc(a.RunnerMem(), _)
+	return a.runner.RunRoot(ctx, command)
+}
+
 const usage = "Usage: nas-zfs {nas-zfs-lock|nas-zfs-unlock|nas-zfs-create-encrypted-dataset|nas-zfs-export-recovery-key /absolute/output-file}"
 
 type exitError int
@@ -194,9 +220,9 @@ func run(args []string) int {
 // @ requires forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)
 // @ requires acc(hardening.DumpsDisabled(), _)
 func execute(name string, args []string) error {
-	var s /*@@@*/ settings
-	if err := json.Unmarshal([]byte(os.Getenv("NAS_ZFS_CONFIG")), &s); err != nil {
-		return fmt.Errorf("invalid managed ZFS configuration: %w", err)
+	s, err := loadSettings()
+	if err != nil {
+		return err
 	}
 	if err := s.validate(); err != nil {
 		return err
@@ -211,7 +237,6 @@ func execute(name string, args []string) error {
 	}
 	a := &app{settings: s, runner: runner}
 	// @ fold acc(a.RunnerMem(), _)
-	var err error
 	switch name {
 	case "nas-zfs-lock":
 		err = a.lock(ctx)
@@ -235,6 +260,18 @@ func execute(name string, args []string) error {
 		fmt.Printf("Created %s as a locked ZFS encryption root. Run nas-secrets activate to stage the key, unlock it, and start the NAS services.\n", s.Dataset)
 	}
 	return err
+}
+
+// loadSettings decodes NAS_ZFS_CONFIG. The json stub cannot describe the
+// decoded fields, so the contract grants no knowledge of them.
+//
+// @ trusted
+// @ decreases _
+func loadSettings() (s settings, err error) {
+	if err := json.Unmarshal([]byte(os.Getenv("NAS_ZFS_CONFIG")), &s); err != nil {
+		return settings{}, fmt.Errorf("invalid managed ZFS configuration: %w", err)
+	}
+	return s, nil
 }
 
 // watchSignals cancels the returned context with exit status 128+signal on
@@ -269,9 +306,7 @@ func releaseSignals(cancel context.CancelCauseFunc, signals chan os.Signal) {
 // @ requires ctx != nil
 // @ preserves acc(a.RunnerMem(), _)
 func (a *app) administrator(ctx context.Context) bool {
-	// @ unfold acc(a.RunnerMem(), _)
-	result, err := a.runner.Run(ctx, cmdexec.New(a.ID, cmdexec.Word("-nG")).Stdout(cmdexec.Capture))
-	// @ fold acc(a.RunnerMem(), _)
+	result, err := a.run(ctx, cmdexec.New(a.cfg().ID, cmdexec.Word("-nG")).Stdout(cmdexec.Capture))
 	return err == nil && result.OK() && slices.Contains(strings.Fields(string(result.Stdout)), "nas-administrators")
 }
 

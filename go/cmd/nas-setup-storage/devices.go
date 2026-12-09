@@ -81,8 +81,11 @@ func inspectInventory(nodes []blockNode, swaps, seen, unsafe map[string]bool, pa
 // verifyDevices rechecks the block inventory and every device identity.
 //
 // @ trusted
-func verifyDevices(disks []device) error {
-	output, err := run(nil, "lsblk", "--json", "--tree", "--output", "NAME,MAJ:MIN,TYPE,MOUNTPOINTS,RO")
+// @ requires acc(Readable(disks), _)
+// @ ensures acc(Readable(disks), _)
+// @ ensures err == nil ==> devicesChecked(disks)
+func verifyDevices(disks []device) (err error) {
+	output, err := command(nil, "lsblk", []string{"--json", "--tree", "--output", "NAME,MAJ:MIN,TYPE,MOUNTPOINTS,RO"})
 	if err != nil {
 		return err
 	}

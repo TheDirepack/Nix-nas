@@ -39,9 +39,7 @@ func words(args []string) (res []cmdexec.Arg) {
 // @ preserves acc(a.RunnerMem(), _)
 // @ requires forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)
 func (a *app) root(ctx context.Context, program cmdexec.Program, args ...string) error {
-	// @ unfold acc(a.RunnerMem(), _)
-	result, err := a.runner.RunRoot(ctx, cmdexec.Root(program, words([]string(args))...).Stderr(cmdexec.Inherit))
-	// @ fold acc(a.RunnerMem(), _)
+	result, err := a.runRoot(ctx, cmdexec.Root(program, words([]string(args))...).Stderr(cmdexec.Inherit))
 	return commandError(err, result)
 }
 
@@ -58,11 +56,9 @@ func commandError(err error, result cmdexec.Result) error {
 // @ requires ctx != nil
 // @ preserves acc(a.RunnerMem(), _)
 func (a *app) getProperty(ctx context.Context, property string) (string, error) {
-	// @ unfold acc(a.RunnerMem(), _)
-	result, err := a.runner.RunRoot(ctx, cmdexec.Root(a.ZFS, words([]string{
-		"get", "-H", "-o", "value", property, a.Dataset,
+	result, err := a.runRoot(ctx, cmdexec.Root(a.cfg().ZFS, words([]string{
+		"get", "-H", "-o", "value", property, a.cfg().Dataset,
 	})...).Stdout(cmdexec.Capture).Stderr(cmdexec.Inherit))
-	// @ fold acc(a.RunnerMem(), _)
 	if err := commandError(err, result); err != nil {
 		return "", fmt.Errorf("read ZFS property %s: %w", property, err)
 	}
@@ -77,9 +73,7 @@ func (a *app) requireProperty(ctx context.Context, property, expected string) er
 		return err
 	}
 	if value != expected {
-		// @ unfold acc(a.RunnerMem(), _)
-		return fmt.Errorf("%s must have %s=%s", a.Dataset, property, expected)
-		// @ fold acc(a.RunnerMem(), _)
+		return fmt.Errorf("%s must have %s=%s", a.cfg().Dataset, property, expected)
 	}
 	return nil
 }
@@ -92,9 +86,7 @@ func (a *app) requireEncrypted(ctx context.Context) error {
 		return err
 	}
 	if encryption == "off" {
-		// @ unfold acc(a.RunnerMem(), _)
-		return fmt.Errorf("%s is not encrypted", a.Dataset)
-		// @ fold acc(a.RunnerMem(), _)
+		return fmt.Errorf("%s is not encrypted", a.cfg().Dataset)
 	}
 	return nil
 }
@@ -102,74 +94,54 @@ func (a *app) requireEncrypted(ctx context.Context) error {
 // @ requires ctx != nil
 // @ preserves acc(a.RunnerMem(), _)
 func (a *app) requireManagedRoot(ctx context.Context) error {
-	// @ unfold acc(a.RunnerMem(), _)
-	properties := [][2]string{
-		{"encryptionroot", a.Dataset},
-		{"keyformat", "hex"},
-		{"keylocation", "file://" + a.KeyFile},
+	if err := a.requireProperty(ctx, "encryptionroot", a.cfg().Dataset); err != nil {
+		return err
 	}
-	// @ fold acc(a.RunnerMem(), _)
-	// @ invariant acc(a.RunnerMem(), _)
-	// @ invariant forall i int :: { &properties[i] } 0 <= i && i < len(properties) ==> acc(&properties[i])
-	// @ invariant 0 <= ix && ix <= len(properties)
-	// @ decreases len(properties) - ix
-	for ix := 0; ix < len(properties); ix++ {
-		if err := a.requireProperty(ctx, properties[ix][0], properties[ix][1]); err != nil {
-			return err
-		}
+	if err := a.requireProperty(ctx, "keyformat", "hex"); err != nil {
+		return err
 	}
-	return nil
+	return a.requireProperty(ctx, "keylocation", "file://"+a.cfg().KeyFile)
 }
 
 // @ requires ctx != nil && acc(a.RunnerMem(), _)
 // @ ensures acc(a.RunnerMem(), _)
 func (a *app) unlock(ctx context.Context) error {
-	// @ unfold acc(a.RunnerMem(), _)
-	if !a.Encryption {
+	if !a.cfg().Encryption {
 		return errors.New("nas.zfsEncryption.enable is false; no managed ZFS key is configured")
 	}
-	// @ fold acc(a.RunnerMem(), _)
 	encryption, err := a.getProperty(ctx, "encryption")
 	if err != nil {
 		return err
 	}
-	// @ unfold acc(a.RunnerMem(), _)
-	if err := a.requireProperty(ctx, "mountpoint", a.Mountpoint); err != nil {
+	if err := a.requireProperty(ctx, "mountpoint", a.cfg().Mountpoint); err != nil {
 		return err
 	}
-	// @ fold acc(a.RunnerMem(), _)
 	if encryption != "off" {
 		if err := a.requireManagedRoot(ctx); err != nil {
 			return err
 		}
-		// @ unfold acc(a.RunnerMem(), _)
-		key, err := secret.ReadStagedZFSKey(a.KeyFile)
-		// @ fold acc(a.RunnerMem(), _)
+		key, err := secret.ReadStagedZFSKey(a.cfg().KeyFile)
 		if err != nil {
 			return err
 		}
 		defer key.Secret().Destroy()
-		// @ unfold acc(a.RunnerMem(), _)
-		stored, err := a.getProperty(ctx, a.FingerprintProperty)
-		// @ fold acc(a.RunnerMem(), _)
+		stored, err := a.getProperty(ctx, a.cfg().FingerprintProperty)
 		if err != nil {
 			return err
 		}
-		if stored != key.Fingerprint() {
-			// @ unfold acc(a.RunnerMem(), _)
-			return fmt.Errorf("%s does not match the KeePassXC-staged key fingerprint", a.Dataset)
-			// @ fold acc(a.RunnerMem(), _)
+		fingerprint := key.Fingerprint()
+		if stored != fingerprint {
+			return fmt.Errorf("%s does not match the KeePassXC-staged key fingerprint", a.cfg().Dataset)
 		}
 		status, err := a.getProperty(ctx, "keystatus")
 		if err != nil {
 			return err
 		}
 		if status != "available" {
-			// @ unfold acc(a.RunnerMem(), _)
-			if err := a.root(ctx, a.ZFS, "load-key", "-L", "file://"+a.KeyFile, a.Dataset); err != nil {
+			// @ assert stored == fingerprint
+			if err := a.root(ctx, a.cfg().ZFS, "load-key", "-L", "file://"+a.cfg().KeyFile, a.cfg().Dataset); err != nil {
 				return err
 			}
-			// @ fold acc(a.RunnerMem(), _)
 		}
 	}
 	mounted, err := a.getProperty(ctx, "mounted")
@@ -177,15 +149,11 @@ func (a *app) unlock(ctx context.Context) error {
 		return err
 	}
 	if mounted != "yes" {
-		// @ unfold acc(a.RunnerMem(), _)
-		if err := a.root(ctx, a.ZFS, "mount", a.Dataset); err != nil {
+		if err := a.root(ctx, a.cfg().ZFS, "mount", a.cfg().Dataset); err != nil {
 			return err
 		}
-		// @ fold acc(a.RunnerMem(), _)
 	}
-	// @ unfold acc(a.RunnerMem(), _)
-	result, err := a.runner.Run(ctx, cmdexec.New(a.MountpointTool, words([]string{"--quiet", "--", a.Mountpoint})...))
-	// @ fold acc(a.RunnerMem(), _)
+	result, err := a.run(ctx, cmdexec.New(a.cfg().MountpointTool, words([]string{"--quiet", "--", a.cfg().Mountpoint})...))
 	return commandError(err, result)
 }
 
@@ -201,10 +169,7 @@ func (a *app) lock(ctx context.Context) error {
 	if err := a.evictKey(ctx); err != nil {
 		return err
 	}
-	// @ unfold acc(a.RunnerMem(), _)
-	keyFile, remove := a.KeyFile, a.Remove
-	// @ fold acc(a.RunnerMem(), _)
-	if err := a.root(ctx, remove, "-f", "--", keyFile); err != nil {
+	if err := a.root(ctx, a.cfg().Remove, "-f", "--", a.cfg().KeyFile); err != nil {
 		return err
 	}
 	fmt.Println("ZFS dataset unmounted and key unloaded. Run nas-secrets activate to unlock it again.")
@@ -214,13 +179,10 @@ func (a *app) lock(ctx context.Context) error {
 // @ requires ctx != nil
 // @ preserves acc(a.RunnerMem(), _)
 func (a *app) stopServices(ctx context.Context) error {
-	// @ unfold acc(a.RunnerMem(), _)
-	systemctl := a.Systemctl
-	// @ fold acc(a.RunnerMem(), _)
-	if err := a.root(ctx, systemctl, "stop", "nas-managed-services-dirty.path", "nas-managed-services-reconcile.path"); err != nil {
+	if err := a.root(ctx, a.cfg().Systemctl, "stop", "nas-managed-services-dirty.path", "nas-managed-services-reconcile.path"); err != nil {
 		return err
 	}
-	return a.root(ctx, systemctl, "stop", "nas-protected-services.target")
+	return a.root(ctx, a.cfg().Systemctl, "stop", "nas-protected-services.target")
 }
 
 // @ requires ctx != nil
@@ -231,10 +193,7 @@ func (a *app) evictKey(ctx context.Context) error {
 		return err
 	}
 	if mounted == "yes" {
-		// @ unfold acc(a.RunnerMem(), _)
-		dataset := a.Dataset
-		// @ fold acc(a.RunnerMem(), _)
-		if err := a.retryZFS(ctx, "unmount", dataset); err != nil {
+		if err := a.retryZFS(ctx, "unmount", a.cfg().Dataset); err != nil {
 			return err
 		}
 	}
@@ -245,10 +204,7 @@ func (a *app) evictKey(ctx context.Context) error {
 	if status != "available" {
 		return nil
 	}
-	// @ unfold acc(a.RunnerMem(), _)
-	dataset := a.Dataset
-	// @ fold acc(a.RunnerMem(), _)
-	return a.retryZFS(ctx, "unload-key", "-r", dataset)
+	return a.retryZFS(ctx, "unload-key", "-r", a.cfg().Dataset)
 }
 
 // @ requires ctx != nil
@@ -256,25 +212,19 @@ func (a *app) evictKey(ctx context.Context) error {
 // @ requires len(args) >= 1
 // @ requires forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)
 func (a *app) retryZFS(ctx context.Context, args ...string) error {
-	// @ unfold acc(a.RunnerMem(), _)
-	command := cmdexec.Root(a.ZFS, words([]string(args))...).Stderr(cmdexec.Capture).Stdout(cmdexec.Capture)
-	// @ fold acc(a.RunnerMem(), _)
+	command := cmdexec.Root(a.cfg().ZFS, words([]string(args))...).Stderr(cmdexec.Capture).Stdout(cmdexec.Capture)
 	// @ invariant acc(a.RunnerMem(), _) && acc(command.Inv(), _)
 	// @ invariant forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)
 	// @ invariant 1 <= attempt && attempt <= 120
 	// @ decreases 120 - attempt
 	for attempt := 1; ; attempt++ {
-		// @ unfold acc(a.RunnerMem(), _)
-		result, err := a.runner.RunRoot(ctx, command)
-		// @ fold acc(a.RunnerMem(), _)
+		result, err := a.runRoot(ctx, command)
 		if err != nil || result.OK() {
 			return err
 		}
 		if attempt == 120 {
 			fmt.Fprint(os.Stderr, string(result.Stdout), string(result.Stderr))
-			// @ unfold acc(a.RunnerMem(), _)
-			return fmt.Errorf("timed out waiting to %s for %s after protected services stopped", args[0], a.Dataset)
-			// @ fold acc(a.RunnerMem(), _)
+			return fmt.Errorf("timed out waiting to %s for %s after protected services stopped", args[0], a.cfg().Dataset)
 		}
 		if err := waitRetry(ctx); err != nil {
 			return err
@@ -309,9 +259,7 @@ func (a *app) export(ctx context.Context, output string) error {
 	if err := a.requireManagedRoot(ctx); err != nil {
 		return err
 	}
-	// @ unfold acc(a.RunnerMem(), _)
-	stored, err := a.getProperty(ctx, a.FingerprintProperty)
-	// @ fold acc(a.RunnerMem(), _)
+	stored, err := a.getProperty(ctx, a.cfg().FingerprintProperty)
 	if err != nil {
 		return err
 	}
@@ -323,7 +271,8 @@ func (a *app) export(ctx context.Context, output string) error {
 		return err
 	}
 	defer key.Secret().Destroy()
-	if key.Fingerprint() != stored {
+	fingerprint := key.Fingerprint()
+	if fingerprint != stored {
 		return errors.New("the stored ZFS key does not match the configured encryption root")
 	}
 	self, err := os.Executable()
@@ -333,6 +282,7 @@ func (a *app) export(ctx context.Context, output string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	// @ assert fingerprint == stored
 	// @ unfold acc(a.RunnerMem(), _)
 	result, err := a.runner.PublishZFSRecoveryKey(context.WithoutCancel(ctx), cmdexec.Program(self), cmdexec.Word(output), key)
 	// @ fold acc(a.RunnerMem(), _)
