@@ -141,14 +141,14 @@ func (p Program) ArgString() (res string) { return string(p) }
 // spec because every importer would then fail consistency checking.
 //
 // @ ghost
-// @ requires acc(c.Inv(), _)
+// @ preserves c.Inv()
 // @ ensures low(c.Prog()) && low(c.NArgs()) && low(c.HasStdin())
 // @ ensures forall i int :: { c.ArgAt(i) } 0 <= i && i < c.NArgs() ==> low(c.ArgAt(i).ArgValue())
 // @ decreases
 // @ func publicCommand(c Command)
 
 // @ ghost
-// @ requires acc(c.Inv(), _)
+// @ preserves acc(c.Inv(), _)
 // @ ensures low(c.Prog()) && low(c.NArgs())
 // @ ensures forall i int :: { c.ArgAt(i) } 0 <= i && i < c.NArgs() ==> low(c.ArgAt(i).ArgValue())
 // @ decreases

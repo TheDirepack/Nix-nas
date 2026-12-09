@@ -38,7 +38,7 @@ import (
 // information-flow spec.
 //
 // @ preserves acc(r.Mem(), _)
-// @ requires ctx != nil && c.Inv()
+// @ requires ctx != nil && r != nil && c.Inv()
 // @ requires low(c.Prog()) && low(c.NArgs()) && low(c.HasStdin())
 // @ requires forall i int :: { c.ArgAt(i) } 0 <= i && i < c.NArgs() ==> low(c.ArgAt(i).ArgValue())
 // @ ensures c.Inv()
@@ -54,7 +54,7 @@ func runLow(ctx context.Context, r cmdexec.Runner, c cmdexec.Command) (res cmdex
 }
 
 // @ preserves acc(r.Mem(), _)
-// @ requires ctx != nil && c.Inv()
+// @ requires ctx != nil && r != nil && c.Inv()
 // @ requires low(c.Prog()) && low(c.NArgs()) && low(c.HasStdin())
 // @ requires forall i int :: { c.ArgAt(i) } 0 <= i && i < c.NArgs() ==> low(c.ArgAt(i).ArgValue())
 // @ ensures c.Inv()
