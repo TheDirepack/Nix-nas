@@ -7,22 +7,6 @@ const (
 	nanosecond        = 1000000000
 )
 
-// Clamp limits value to [minimum, maximum].
-//
-// @ requires minimum <= maximum
-// @ ensures minimum <= res && res <= maximum
-// @ ensures minimum <= value && value <= maximum ==> res == value
-// @ decreases
-func Clamp(value, minimum, maximum int64) (res int64) {
-	if value < minimum {
-		return minimum
-	}
-	if value > maximum {
-		return maximum
-	}
-	return value
-}
-
 // Expired reports whether an entry modified at modified is older than retain
 // seconds at now. Zero keeps entries of any age, and a modification time in
 // the future is never old.

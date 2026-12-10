@@ -47,7 +47,7 @@ func setPrivateUmask() {
 // @ requires acc(umaskSet(), _)
 // @ requires known && argc <= 2
 // @ ensures err == nil ==> res != nil && acc(res, _) && (res.KeyFile != nil ==> acc(res.KeyFile, _))
-// @ ensures err == nil ==> !res.Database.IsZero() && !res.SecretRoot.IsZero() && !res.RuntimeRoot.IsZero() && !res.LockFile.IsZero() && !res.SetupState.IsZero() && !res.V2SystemdState.IsZero() && !res.BootstrapAuthentikDir.IsZero() && !res.AuthentikRuntimeEnvironmentFile.IsZero() && !res.AuthentikUnlockedEnvironmentFile.IsZero() && !res.AuthentikRuntimeOutpostTokenFile.IsZero() && !res.AuthentikAPITokenFile.IsZero() && !res.AuthentikRuntimeAPITokenFile.IsZero() && !res.OperationRunner.IsZero()
+// @ ensures err == nil ==> res.Database.IsClean() && res.SecretRoot.IsClean() && res.RuntimeRoot.IsClean() && res.LockFile.IsClean() && res.SetupState.IsClean() && res.V2SystemdState.IsClean() && res.BootstrapAuthentikDir.IsClean() && res.AuthentikRuntimeEnvironmentFile.IsClean() && res.AuthentikUnlockedEnvironmentFile.IsClean() && res.AuthentikRuntimeOutpostTokenFile.IsClean() && res.AuthentikAPITokenFile.IsClean() && res.AuthentikRuntimeAPITokenFile.IsClean() && res.OperationRunner.IsClean()
 func loadSettings( /*@ ghost known bool, ghost argc int @*/ ) (res *config.Settings, err error) {
 	return config.Load(os.Getenv(configEnv))
 }

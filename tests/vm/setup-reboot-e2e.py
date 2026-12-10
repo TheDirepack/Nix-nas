@@ -250,7 +250,7 @@ def locked_request(path: str, *extra: str) -> tuple[str, str, str]:
     return code, location, body
 
 
-def unlock_api(payload: str) -> tuple[str, dict[str, Any]]:
+def unlock_api(password: str) -> tuple[str, dict[str, Any]]:
     """Call nas-unlock-api exactly as the locked Caddy route forwards a nas_admin request."""
     result = run(
         "curl",
@@ -269,13 +269,13 @@ def unlock_api(payload: str) -> tuple[str, dict[str, Any]]:
         "--header",
         "Remote-Groups: nas_admin",
         "--header",
-        "Content-Type: application/json",
+        "Content-Type: application/octet-stream",
         "--data-binary",
         "@-",
         "--write-out",
         "\n%{http_code}",
         "http://nas-test.local/unlock/api/activate",
-        input_text=payload,
+        input_text=password,
         timeout=960,
     )
     if result.returncode:
@@ -317,13 +317,13 @@ def verify_locked_browser_surface() -> None:
         "--request",
         "POST",
         "--header",
-        "Content-Type: application/json",
+        "Content-Type: application/octet-stream",
         "--header",
         "Remote-Groups: nas_admin",
         "--header",
         "Remote-User: nasadmin",
         "--data",
-        json.dumps({"password": KEEPASS_PASSWORD}),
+        KEEPASS_PASSWORD,
     )
     if code.startswith("2") or "unlocked" in body:
         raise CheckError(f"unauthenticated unlock submission reached nas-unlock-api (HTTP {code})")
@@ -356,14 +356,14 @@ def activate_after_reboot(*, core_only: bool = False) -> None:
         require(("nas-vm-guest-test", "--oci-probe", "locked"))
     require(("zpool", "import", "-N", "tank"))
     if not core_only:
-        code, document = unlock_api(json.dumps({"password": "not-the-keepass-password"}))
+        code, document = unlock_api("not-the-keepass-password")
         if code != "401":
             raise CheckError(f"nas-unlock-api accepted or mishandled a wrong password (HTTP {code}): {document}")
     wait_active("authentik.service", timeout_seconds=120)
     if not core_only:
         time.sleep(6)
         locked_started = authentik_started_at()
-    code, document = unlock_api(json.dumps({"password": KEEPASS_PASSWORD}))
+    code, document = unlock_api(KEEPASS_PASSWORD)
     if code != "200" or document.get("unlocked") is not True:
         failed = run("systemctl", "--failed", "--no-pager", timeout=30)
         journal = run("journalctl", "-b", "-n", "90", "--no-pager", timeout=30)

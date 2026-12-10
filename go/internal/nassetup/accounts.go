@@ -201,7 +201,12 @@ func newAdministrator(a setupconfig.Administrator) (administrator, error) {
 	return administrator{username, a.Name, a.Email, a.Password}, nil
 }
 
+// plan also requires a Linux account name: the administrator is the one
+// identity that id, useradd and chown receive by name.
 func (a administrator) plan() (*planAccount, error) {
+	if _, err := account(a.Username.String()); err != nil {
+		return nil, setupErrorf("Administrator username is unsafe: %v", err)
+	}
 	if a.Username.String() == BootstrapAdminUser {
 		return nil, setupErrorf("Administrator username is the reserved bootstrap identity")
 	}

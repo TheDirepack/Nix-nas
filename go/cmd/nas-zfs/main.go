@@ -9,11 +9,9 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"syscall"
-	"unicode"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/cmdexec"
 	"github.com/TheDirepack/Nix-nas/go/internal/config"
@@ -21,6 +19,8 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/lineio"
 	"github.com/TheDirepack/Nix-nas/go/internal/nassecrets"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
+	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
+	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
 type settings struct {
@@ -29,51 +29,74 @@ type settings struct {
 	ZFS, Zpool, Systemctl, MountpointTool, Mktemp, Install, Remove, ID cmdexec.Program
 }
 
-var (
-	poolName         = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.:-]*$`)
-	datasetComponent = regexp.MustCompile(`^[A-Za-z0-9_.:-]+$`)
-	propertyName     = regexp.MustCompile(`^[a-z0-9_.-]+:[a-z0-9_.:-]+$`)
-)
-
+// validPath accepts a clean absolute path other than the root.
+//
+// @ ensures res ==> syspath.CleanSpec(path)
 // @ decreases
-func validPath(path string) bool {
-	return filepath.IsAbs(path) && path != "/" && filepath.Clean(path) == path &&
-		!hasControl(path)
+func validPath(path string) (res bool) {
+	p, err := syspath.NewAbs(path)
+	return err == nil && !p.IsRoot()
 }
 
-// hasControl hands unicode.IsControl to strings.IndexFunc, which Gobra cannot
-// encode.
-//
-// @ trusted
-// @ decreases
-func hasControl(path string) bool { return strings.IndexFunc(path, unicode.IsControl) != -1 }
+/*@
+ghost
+decreases
+pure func propertyByteSpec(c byte) bool {
+	return ('a' <= c && c <= 'z') || ('0' <= c && c <= '9') || c == '_' || c == '.' || c == ':' || c == '-'
+}
+@*/
 
-// @ ensures err == nil ==> len(s.Dataset) < 256
-// @ ensures err == nil ==> len(strings.SplitSpec(s.Dataset, "/")) >= 2 && strings.SplitSpec(s.Dataset, "/")[0] == s.Pool
-// @ ensures err == nil ==> forall j int :: { strings.SplitSpec(s.Dataset, "/")[j] } 1 <= j && j < len(strings.SplitSpec(s.Dataset, "/")) ==> strings.SplitSpec(s.Dataset, "/")[j] != "." && strings.SplitSpec(s.Dataset, "/")[j] != ".."
+// @ ensures res == propertyByteSpec(c)
+// @ decreases
+func isPropertyByte(c byte) (res bool) {
+	return ('a' <= c && c <= 'z') || ('0' <= c && c <= '9') || c == '_' || c == '.' || c == ':' || c == '-'
+}
+
+// validProperty accepts a ZFS user property: [a-z][a-z0-9_.:-]* with a colon.
+// It is never an option or a native property.
+//
+// @ ensures res ==> 0 < len(s) && len(s) <= 255 && 'a' <= s[0] && s[0] <= 'z'
+// @ ensures res ==> forall i int :: { s[i] } 0 <= i && i < len(s) ==> propertyByteSpec(s[i])
+// @ ensures res ==> exists i int :: { s[i] } 0 <= i && i < len(s) && s[i] == ':'
+// @ decreases
+func validProperty(s string) (res bool) {
+	if len(s) == 0 || len(s) > 255 || s[0] < 'a' || s[0] > 'z' {
+		return false
+	}
+	colon := false
+	// @ invariant 0 <= i && i <= len(s)
+	// @ invariant forall j int :: { s[j] } 0 <= j && j < i ==> propertyByteSpec(s[j])
+	// @ invariant colon ==> exists j int :: { s[j] } 0 <= j && j < i && s[j] == ':'
+	// @ decreases len(s) - i
+	for i := 0; i < len(s); i++ {
+		if !isPropertyByte(s[i]) {
+			return false
+		}
+		if s[i] == ':' {
+			colon = true
+		}
+	}
+	return colon
+}
+
+// validate refuses any setting that a command could read differently.
+//
+// @ ensures err == nil ==> len(s.Pool) > 0 && len(s.Dataset) <= 255 && len(s.Pool)+1 < len(s.Dataset)
+// @ ensures err == nil ==> s.Dataset[:len(s.Pool)] == s.Pool && s.Dataset[len(s.Pool)] == '/'
+// @ ensures err == nil ==> forall i int :: { s.Dataset[i] } len(s.Pool) <= i && i < len(s.Dataset) && s.Dataset[i] == '/' ==> syspath.ComponentSpec(s.Dataset, i+1)
+// @ ensures err == nil ==> syspath.CleanSpec(s.Mountpoint) && syspath.CleanSpec(s.KeyFile)
+// @ ensures err == nil ==> 0 < len(s.FingerprintProperty) && s.FingerprintProperty[0] != '-'
 // @ ensures err == nil ==> s.Algorithm == "aes-128-gcm" || s.Algorithm == "aes-192-gcm" || s.Algorithm == "aes-256-gcm"
 // @ decreases
 func (s settings) validate() (err error) {
 	// @ openDupPkgInv
-	parts := strings.Split(s.Dataset, "/")
-	if !poolName.MatchString(s.Pool) || len(s.Dataset) >= 256 || len(parts) < 2 || parts[0] != s.Pool {
+	if !setuprule.ValidPool(s.Pool) || !setuprule.ValidDataset(s.Dataset, s.Pool) {
 		return errors.New("managed dataset must be a child of a valid ZFS pool")
-	}
-	// @ invariant forall j int :: { &parts[j] } 0 <= j && j < len(parts) ==> acc(&parts[j])
-	// @ invariant forall j int :: { &parts[j] } 0 <= j && j < len(parts) ==> parts[j] == strings.SplitSpec(s.Dataset, "/")[j]
-	// @ invariant len(parts) == len(strings.SplitSpec(s.Dataset, "/"))
-	// @ invariant 1 <= pi && pi <= len(parts)
-	// @ invariant forall j int :: { strings.SplitSpec(s.Dataset, "/")[j] } 1 <= j && j < pi ==> strings.SplitSpec(s.Dataset, "/")[j] != "." && strings.SplitSpec(s.Dataset, "/")[j] != ".."
-	// @ decreases len(parts) - pi
-	for pi := 1; pi < len(parts); pi++ {
-		if !datasetComponent.MatchString(parts[pi]) || parts[pi] == "." || parts[pi] == ".." {
-			return errors.New("invalid managed ZFS dataset name")
-		}
 	}
 	if !validPath(s.Mountpoint) || !validPath(s.KeyFile) {
 		return errors.New("managed mountpoint and key file must be clean absolute paths")
 	}
-	if !propertyName.MatchString(s.FingerprintProperty) {
+	if !validProperty(s.FingerprintProperty) {
 		return errors.New("invalid ZFS key fingerprint property")
 	}
 	if !slices.Contains([]string{"aes-128-gcm", "aes-192-gcm", "aes-256-gcm"}, s.Algorithm) {

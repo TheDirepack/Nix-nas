@@ -1,9 +1,6 @@
 package setuprule
 
-import (
-	"math"
-	"testing"
-)
+import "testing"
 
 func TestApproveBindsEveryIdentityField(t *testing.T) {
 	disk := DeviceIdentity{Path: "/dev/a", MajorMinor: "8:0", SysPath: "/sys/devices/a", DiskSeq: "7", Size: "8"}
@@ -26,6 +23,14 @@ func TestApproveBindsEveryIdentityField(t *testing.T) {
 			t.Errorf("%s: %v %+v", name, refusal, got)
 		}
 	}
+	captured := []DeviceIdentity{disk}
+	approved, _ = Approve(reviewed, captured, paths, true, false)
+	captured[0].Path = "/dev/swapped"
+	if approved.Devices()[0] != disk {
+		t.Fatalf("the approval changed with the caller's slice: %+v", approved)
+	}
+	alias := disk
+	alias.Path = "/dev/alias"
 	second := DeviceIdentity{Path: "/dev/b", MajorMinor: "8:16"}
 	for name, tc := range map[string]struct {
 		reviewed, captured   []DeviceIdentity
@@ -39,6 +44,7 @@ func TestApproveBindsEveryIdentityField(t *testing.T) {
 		"one repeated":      {[]DeviceIdentity{disk, second}, []DeviceIdentity{disk, second}, []string{"/dev/a", "/dev/a"}, true, false, Unconfirmed},
 		"not destructive":   {reviewed, reviewed, paths, false, false, NotDestructive},
 		"unreviewed disk":   {nil, reviewed, paths, true, false, Changed},
+		"same disk twice":   {[]DeviceIdentity{disk, alias}, []DeviceIdentity{disk, alias}, []string{"/dev/a", "/dev/alias"}, true, false, Repeated},
 		"mutation recorded": {reviewed, reviewed, paths, true, true, AlreadyStarted},
 	} {
 		if got, refusal := Approve(tc.reviewed, tc.captured, tc.confirmed, tc.destructive, tc.started); refusal != tc.want || len(got.Devices()) != 0 {
@@ -47,13 +53,7 @@ func TestApproveBindsEveryIdentityField(t *testing.T) {
 	}
 }
 
-func TestExpiredAndClampStayInRange(t *testing.T) {
-	if got := Clamp(math.MaxInt64, 0, MaxRetainSeconds); got != MaxRetainSeconds {
-		t.Fatalf("clamp %d", got)
-	}
-	if Clamp(-5, 0, 10) != 0 || Clamp(7, 0, 10) != 7 {
-		t.Fatal("clamp changed a value in range or kept one below it")
-	}
+func TestExpiredStaysInRange(t *testing.T) {
 	const now = int64(1_800_000_000) * nanosecond
 	for _, tc := range []struct {
 		modified, retain int64

@@ -41,6 +41,25 @@ class GoToolingTests(unittest.TestCase):
                     self.assertEqual(result.returncode, status, result.stdout + result.stderr)
                     self.assertIn("usage", (result.stdout + result.stderr).lower())
 
+    def test_panicking_path_constructors_take_only_valid_literals(self) -> None:
+        # A Must constructor stops the program on bad input, so input must never reach one.
+        valid = {
+            "Abs": r"/|(?:/[\w@+-][\w.@+-]*)+",
+            "Name": r"[\w@+-][\w.@+-]*",
+            "Unit": r"[\w@-][\w.@-]*\.(?:service|socket|target|timer|path|mount)",
+            "Account": r"[a-z_][a-z0-9_-]{0,31}",
+        }
+        calls = 0
+        for source in sorted((ROOT / "go").rglob("*.go")):
+            if source.name.endswith("_test.go") or source.parent.name == "syspath":
+                continue
+            for use in re.finditer(r"\bsyspath\.Must(\w+)(\(\"([^\"\\]*)\"\))?", source.read_text(encoding="utf-8")):
+                with self.subTest(source=source.name, use=use.group(0)):
+                    self.assertIsNotNone(use.group(2), "argument is not a plain string literal")
+                    self.assertRegex(use.group(3), rf"\A(?:{valid[use.group(1)]})\Z")
+                calls += 1
+        self.assertGreater(calls, 0)
+
     def test_nar_hash_matches_nix_hash_for_files_executables_symlinks_and_directories(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             tree = pathlib.Path(raw) / "tree"

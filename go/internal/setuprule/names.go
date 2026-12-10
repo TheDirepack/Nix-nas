@@ -4,7 +4,12 @@
 // and verified with Gobra; nassetup and setupconfig perform the effects.
 package setuprule
 
-import "errors"
+import (
+	"errors"
+	"strings"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
+)
 
 // Identifier validation failures.
 var (
@@ -24,19 +29,22 @@ pure func alnumSpec(c byte) bool {
 
 ghost
 decreases
+pure func letterSpec(c byte) bool { return ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') }
+
+ghost
+decreases
 pure func userSpec(c byte) bool { return alnumSpec(c) || c == '_' || c == '.' || c == '-' }
 
 ghost
 decreases
 pure func nameSpec(c byte) bool { return alnumSpec(c) || c == '_' || c == '.' || c == ':' || c == '-' }
 
-// componentSpec holds when a nonempty component other than "." and ".."
-// starts at i.
+// reservedPool holds for names zpool refuses because they also name a vdev type.
 ghost
 decreases
-pure func componentSpec(s string, i int) bool {
-	return 0 <= i && i < len(s) && s[i] != '/' &&
-		(s[i] == '.' ==> i+1 < len(s) && s[i+1] != '/' && (s[i+1] == '.' ==> i+2 < len(s) && s[i+2] != '/'))
+pure func reservedPool(s string) bool {
+	return s == "log" || strings.HasPrefix(s, "mirror") || strings.HasPrefix(s, "raidz") ||
+		strings.HasPrefix(s, "draid") || strings.HasPrefix(s, "spare")
 }
 @*/
 
@@ -46,60 +54,65 @@ func isAlnum(c byte) (res bool) {
 	return ('0' <= c && c <= '9') || ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z')
 }
 
+// @ ensures res == letterSpec(c)
+// @ decreases
+func isLetter(c byte) (res bool) { return ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') }
+
+// @ ensures res == userSpec(c)
+// @ decreases
+func isUserByte(c byte) (res bool) { return isAlnum(c) || c == '_' || c == '.' || c == '-' }
+
 // @ ensures res == nameSpec(c)
 // @ decreases
 func isNameByte(c byte) (res bool) {
 	return isAlnum(c) || c == '_' || c == '.' || c == ':' || c == '-'
 }
 
-// ValidUsername accepts 1-64 characters of [A-Za-z0-9_.-] starting alphanumeric.
+// identifier accepts 1 to limit characters of [A-Za-z0-9_.-] after a letter,
+// so a name is never an option, a numeric ID, a hidden or parent path, or a
+// list separated by "|" or ",".
 //
-// @ ensures res ==> 1 <= len(s) && len(s) <= 64 && alnumSpec(s[0])
-// @ ensures res ==> forall i int :: { s[i] } 0 <= i && i < len(s) ==> userSpec(s[i])
+// @ ensures res == (1 <= len(s) && len(s) <= limit && letterSpec(s[0]) && forall i int :: { s[i] } 0 <= i && i < len(s) ==> userSpec(s[i]))
 // @ decreases
-func ValidUsername(s string) (res bool) {
-	if len(s) == 0 || len(s) > 64 || !isAlnum(s[0]) {
+func identifier(s string, limit int) (res bool) {
+	if len(s) == 0 || len(s) > limit || !isLetter(s[0]) {
 		return false
 	}
 	// @ invariant 0 <= i && i <= len(s)
 	// @ invariant forall j int :: { s[j] } 0 <= j && j < i ==> userSpec(s[j])
 	// @ decreases len(s) - i
 	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if !isAlnum(c) && c != '_' && c != '.' && c != '-' {
+		if !isUserByte(s[i]) {
 			return false
 		}
 	}
 	return true
 }
 
-// ValidGroup accepts 1-256 printable ASCII characters without spaces.
+// ValidUsername accepts an Authentik username that can name a personal share.
+// A Linux account must also satisfy syspath.NewAccount.
 //
-// @ ensures res ==> 1 <= len(s) && len(s) <= 256
-// @ ensures res ==> forall i int :: { s[i] } 0 <= i && i < len(s) ==> ' ' < s[i] && s[i] < 127
+// @ ensures res ==> 1 <= len(s) && len(s) <= 64 && letterSpec(s[0])
+// @ ensures res ==> forall i int :: { s[i] } 0 <= i && i < len(s) ==> userSpec(s[i])
 // @ decreases
-func ValidGroup(s string) (res bool) {
-	if len(s) == 0 || len(s) > 256 {
-		return false
-	}
-	// @ invariant 0 <= i && i <= len(s)
-	// @ invariant forall j int :: { s[j] } 0 <= j && j < i ==> ' ' < s[j] && s[j] < 127
-	// @ decreases len(s) - i
-	for i := 0; i < len(s); i++ {
-		if s[i] <= ' ' || s[i] >= 127 {
-			return false
-		}
-	}
-	return true
-}
+func ValidUsername(s string) (res bool) { return identifier(s, 64) }
 
-// ValidPool accepts a letter followed by up to 127 of [A-Za-z0-9_.:-].
+// ValidGroup accepts an Authentik group name.
 //
-// @ ensures res ==> 1 <= len(s) && len(s) <= 128 && alnumSpec(s[0]) && !('0' <= s[0] && s[0] <= '9')
+// @ ensures res ==> 1 <= len(s) && len(s) <= 256 && letterSpec(s[0])
+// @ ensures res ==> forall i int :: { s[i] } 0 <= i && i < len(s) ==> userSpec(s[i])
+// @ decreases
+func ValidGroup(s string) (res bool) { return identifier(s, 256) }
+
+// ValidPool accepts a letter followed by up to 127 of [A-Za-z0-9_.:-], except
+// the names zpool reserves.
+//
+// @ ensures res ==> 1 <= len(s) && len(s) <= 128 && letterSpec(s[0]) && !reservedPool(s)
 // @ ensures res ==> forall i int :: { s[i] } 0 <= i && i < len(s) ==> nameSpec(s[i])
 // @ decreases
 func ValidPool(s string) (res bool) {
-	if len(s) == 0 || len(s) > 128 || !isAlnum(s[0]) || ('0' <= s[0] && s[0] <= '9') {
+	if len(s) == 0 || len(s) > 128 || !isLetter(s[0]) || s == "log" || strings.HasPrefix(s, "mirror") ||
+		strings.HasPrefix(s, "raidz") || strings.HasPrefix(s, "draid") || strings.HasPrefix(s, "spare") {
 		return false
 	}
 	// @ invariant 0 <= i && i <= len(s)
@@ -113,28 +126,13 @@ func ValidPool(s string) (res bool) {
 	return true
 }
 
-// @ ensures res == componentSpec(s, i)
-// @ decreases
-func startsComponent(s string, i int) (res bool) {
-	if i < 0 || i >= len(s) || s[i] == '/' {
-		return false
-	}
-	if s[i] != '.' {
-		return true
-	}
-	if i+1 >= len(s) || s[i+1] == '/' {
-		return false
-	}
-	return s[i+1] != '.' || (i+2 < len(s) && s[i+2] != '/')
-}
-
 // ValidDataset requires pool/component[/component...], where every component
 // is a nonempty [A-Za-z0-9_.:-] string other than "." and "..".
 //
 // @ ensures res ==> 0 < len(pool) && len(pool)+1 < len(s) && len(s) <= 255
 // @ ensures res ==> s[:len(pool)] == pool && s[len(pool)] == '/'
 // @ ensures res ==> forall i int :: { s[i] } len(pool) <= i && i < len(s) ==> s[i] == '/' || nameSpec(s[i])
-// @ ensures res ==> forall i int :: { s[i] } len(pool) <= i && i < len(s) && s[i] == '/' ==> componentSpec(s, i+1)
+// @ ensures res ==> forall i int :: { s[i] } len(pool) <= i && i < len(s) && s[i] == '/' ==> syspath.ComponentSpec(s, i+1)
 // @ decreases
 func ValidDataset(s, pool string) (res bool) {
 	if len(pool) == 0 || len(s) <= len(pool)+1 || len(s) > 255 || s[:len(pool)] != pool || s[len(pool)] != '/' {
@@ -142,11 +140,11 @@ func ValidDataset(s, pool string) (res bool) {
 	}
 	// @ invariant len(pool) <= i && i <= len(s)
 	// @ invariant forall j int :: { s[j] } len(pool) <= j && j < i ==> s[j] == '/' || nameSpec(s[j])
-	// @ invariant forall j int :: { s[j] } len(pool) <= j && j < i && s[j] == '/' ==> componentSpec(s, j+1)
+	// @ invariant forall j int :: { s[j] } len(pool) <= j && j < i && s[j] == '/' ==> syspath.ComponentSpec(s, j+1)
 	// @ decreases len(s) - i
 	for i := len(pool); i < len(s); i++ {
 		if s[i] == '/' {
-			if !startsComponent(s, i+1) {
+			if !syspath.StartsComponent(s, i+1) {
 				return false
 			}
 		} else if !isNameByte(s[i]) {

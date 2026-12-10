@@ -268,7 +268,7 @@ assert_blocked() {
 assert_spoof_blocked() {
   local path=$1 code
   code="$(http_code --resolve "$PUBLIC_HOST:443:127.0.0.1" \
-    -H 'Remote-User: akadmin' -H 'Remote-Groups: nas_admin,application.copyparty.files' \
+    -H 'Remote-User: akadmin' -H 'Remote-Groups: nas_admin|application.copyparty.files' \
     -H 'X-authentik-username: akadmin' -H 'X-authentik-groups: nas_admin' \
     "https://$PUBLIC_HOST$path")"
   case "$code" in
@@ -1035,7 +1035,7 @@ done
 auth_down_response="$(curl --silent --show-error --insecure --output /dev/null \
   --write-out '%{http_code} %{redirect_url}' --connect-timeout 3 --max-time 20 \
   --resolve "$PUBLIC_HOST:443:127.0.0.1" \
-  -H 'Remote-User: akadmin' -H 'Remote-Groups: nas_admin,application.copyparty.files' \
+  -H 'Remote-User: akadmin' -H 'Remote-Groups: nas_admin|application.copyparty.files' \
   "https://$PUBLIC_HOST/shares/" || true)"
 case "$auth_down_response" in
   4??|5??) : ;;

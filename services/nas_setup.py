@@ -61,7 +61,7 @@ from nas_setup_config import (
     secret_lines,
     validate_keepass_password_strength,
 )
-from nas_syncthing_devices import DeviceError, validate_username
+from nas_syncthing_devices import DeviceError, validate_linux_account, validate_username
 
 # Explicit setup application for first run. The wizard is served at /setup
 # behind Authentik forward-auth as an explicit Authentik Application
@@ -178,7 +178,7 @@ def local_administrator_username() -> str:
     if not isinstance(username, str):
         return BOOTSTRAP_ADMIN_USER
     try:
-        return validate_username(username)
+        return validate_linux_account(username)
     except DeviceError:
         return BOOTSTRAP_ADMIN_USER
 
@@ -594,7 +594,7 @@ def local_administrator_details(administrator: Mapping[str, Any]) -> dict[str, A
     if not isinstance(username, str):
         raise SetupError("Administrator username is invalid")
     try:
-        username = validate_username(username)
+        username = validate_linux_account(username)
     except DeviceError as exc:
         raise SetupError(f"Administrator username is unsafe: {exc}") from exc
     if username == BOOTSTRAP_ADMIN_USER:
@@ -680,7 +680,7 @@ def finalize_local_administrator(administrator: Mapping[str, Any]) -> dict[str, 
     if not isinstance(username, str):
         raise SetupError("Administrator username is invalid")
     try:
-        username = validate_username(username)
+        username = validate_linux_account(username)
     except DeviceError as exc:
         raise SetupError(f"Administrator username is unsafe: {exc}") from exc
     value = {"username": username}

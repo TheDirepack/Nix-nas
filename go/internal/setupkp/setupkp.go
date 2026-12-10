@@ -225,7 +225,7 @@ func (d *Database) create(ctx context.Context, pw secret.StrongKeePassPassword) 
 	return nil
 }
 
-// @ requires ctx != nil && acc(d, _) && d.Runner != nil && acc(d.Runner.Mem(), _) && (d.KeyFile != nil ==> acc(d.KeyFile, _))
+// @ requires ctx != nil && acc(d, _) && d.Runner != nil && acc(d.Runner.Mem(), _) && (d.KeyFile != nil ==> acc(d.KeyFile, _)) && d.Path.IsClean()
 func (d *Database) prepareParent(ctx context.Context) error {
 	if d.Escalate {
 		return d.root(ctx, cmdexec.Root(cmdexec.Install, cmdexec.Word("-d"), cmdexec.Word("-m"), cmdexec.Mode(0o700),
@@ -240,7 +240,7 @@ func (d *Database) prepareParent(ctx context.Context) error {
 }
 
 // VerifyOrCreate preserves any database that may hold the managed dataset key.
-// @ requires ctx != nil && acc(d, _) && d.Runner != nil && acc(d.Runner.Mem(), _) && (d.KeyFile != nil ==> acc(d.KeyFile, _))
+// @ requires ctx != nil && acc(d, _) && d.Runner != nil && acc(d.Runner.Mem(), _) && (d.KeyFile != nil ==> acc(d.KeyFile, _)) && d.Path.IsClean()
 // @ preserves acc(pw.Inner().Mem(), 1/16) && (admin != nil ==> acc(admin, 1/16) && acc((*admin).Mem(), 1/16))
 func (d *Database) VerifyOrCreate(ctx context.Context, mode Mode, pw secret.KeePassPassword, admin *secret.Secret, dataset DatasetEncryption) (Result, error) {
 	if err := d.prepareParent(ctx); err != nil {

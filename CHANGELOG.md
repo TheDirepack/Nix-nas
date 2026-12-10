@@ -10,10 +10,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Port first start, account provisioning, the operation journal and the operation lock to Go (`nas-setup`, `nas-operation-run`). The binaries are built and tested but the installed commands are still the Python ones.
 
+### Changed
+
+- The unlock page sends the KeePass password as the raw request body, and a wrong password is its own exit status. Neither is parsed out of JSON or matched in error text any more.
+- Usernames start with a letter, and first-start administrators must also be valid Linux account names. Out-of-range limits in the environment are refused instead of adjusted.
+
 ### Security
 
 - Require a fresh, proven device check for every `wipefs` and `zpool create` in the first-start storage helper. Gobra rejects any code path that overwrites a disk without one.
 - Verify with Gobra the Go first-start rules for accepted names, disk approval, limits, secret lines and interrupted storage work. Approved disks must match the reviewed ones by identity, not only by path.
+- Refuse any path that is not already clean, any name that could be read as an option, and pool names that ZFS reserves. The Go code no longer repairs paths or relies on regular expressions for these checks; Gobra proves them character by character.
+- Refuse a disk that is listed twice under different paths, and keep a private copy of the approved disks.
+- Match the unlock API's origin and administrator group exactly, and prove its connection limit.
 - Verify that the ZFS helpers compare the stored key fingerprint before loading or exporting a key.
 
 ## 0.1.4 — 2026-12-09

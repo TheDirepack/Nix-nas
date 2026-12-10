@@ -1,11 +1,13 @@
 package syspath
 
 import (
+	"path"
+	"strings"
 	"testing"
 )
 
 func TestAbs(t *testing.T) {
-	a, err := NewAbs("/var/lib//nas/../nas/state")
+	a, err := NewAbs("/var/lib/nas/state")
 	if err != nil {
 		t.Fatalf("NewAbs valid: %v", err)
 	}
@@ -22,30 +24,56 @@ func TestAbs(t *testing.T) {
 	if !root.IsRoot() || root.IsZero() {
 		t.Fatalf("root properties failed")
 	}
+	if root.Dir() != root || root.Base() != "" || MustAbs("/etc").Dir() != root || MustAbs("/etc").Base() != "etc" {
+		t.Fatalf("Dir or Base of the root and its children")
+	}
+	for _, odd := range []string{"/.a", "/..a", "/.../b", "/a.b", "/with space"} {
+		if _, err := NewAbs(odd); err != nil {
+			t.Fatalf("NewAbs(%q): %v", odd, err)
+		}
+	}
 	var zero Abs
 	if !zero.IsZero() {
 		t.Fatalf("expected zero Abs")
 	}
-	for _, bad := range []string{"", "relative/path", "/bad\x00path", "/bad\npath", "/bad\rpath"} {
+	for _, bad := range []string{"", "relative/path", "/bad\x00path", "/bad\npath", "/bad\rpath", "/tab\t", "/del\x7f",
+		"//", "/a/", "/a//b", "/.", "/..", "/a/.", "/a/..", "/a/./b", "/run/../etc/passwd"} {
 		if _, err := NewAbs(bad); err == nil {
 			t.Fatalf("NewAbs(%q) unexpectedly succeeded", bad)
 		}
 	}
 }
 
-func TestNewAbsNoDotDot(t *testing.T) {
-	a, err := NewAbsNoDotDot("/run/nas-unlock-api/unlock.sock")
-	if err != nil {
-		t.Fatalf("NewAbsNoDotDot valid: %v", err)
+// FuzzAbs compares the verified path code with package path, and so also
+// checks the byte lemmas Gobra takes from the language specification.
+func FuzzAbs(f *testing.F) {
+	for _, seed := range []string{"/", "/a", "/a/b", "/a//b", "/..", "/a/.", "/.a/b..c", "a", ""} {
+		f.Add(seed, "n")
 	}
-	if a.String() != "/run/nas-unlock-api/unlock.sock" {
-		t.Fatalf("unexpected path: %q", a.String())
-	}
-	for _, bad := range []string{"/run/../etc/passwd", "/..", "/a/..", "rel/path", "/bad\n"} {
-		if _, err := NewAbsNoDotDot(bad); err == nil {
-			t.Fatalf("NewAbsNoDotDot(%q) unexpectedly succeeded", bad)
+	f.Fuzz(func(t *testing.T, s, n string) {
+		a, err := NewAbs(s)
+		control := strings.ContainsFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f })
+		if want := path.IsAbs(s) && path.Clean(s) == s && !control; (err == nil) != want {
+			t.Fatalf("NewAbs(%q): %v", s, err)
 		}
-	}
+		if err != nil {
+			return
+		}
+		if a.String() != s || a.Dir().String() != path.Dir(s) || (!a.IsRoot() && a.Base() != path.Base(s)) {
+			t.Fatalf("%q: Dir %q, Base %q", s, a.Dir(), a.Base())
+		}
+		rebuilt, at := MustAbs("/"), 1
+		for at < len(s) {
+			part, next := a.Component(at)
+			rebuilt, at = rebuilt.Join(part), next+1
+		}
+		if rebuilt != a {
+			t.Fatalf("components of %q rebuild %q", s, rebuilt)
+		}
+		if name, err := NewName(n); err == nil && a.Join(name).String() != path.Join(s, n) {
+			t.Fatalf("Join(%q, %q) = %q", s, n, a.Join(name))
+		}
+	})
 }
 
 func TestNameAndJoin(t *testing.T) {
@@ -80,7 +108,7 @@ func TestOverlaps(t *testing.T) {
 	}
 }
 
-func TestUnitAndTargetRegexValidation(t *testing.T) {
+func TestUnitAndTargetValidation(t *testing.T) {
 	for _, valid := range []string{
 		"nas-secrets.service",
 		"nas-unlock-api.socket",
@@ -102,6 +130,8 @@ func TestUnitAndTargetRegexValidation(t *testing.T) {
 		"",
 		"-leading.service",
 		"--option.service",
+		".service",
+		strings.Repeat("a", 248) + ".service",
 		"nas-secrets",
 		"nas-secrets.exe",
 		"dir/nas-secrets.service",
@@ -129,8 +159,8 @@ func TestUnitAndTargetRegexValidation(t *testing.T) {
 	_ = MustUnit("nas-secrets.service")
 }
 
-func TestAccountRegexValidation(t *testing.T) {
-	for _, valid := range []string{"root", "_nas", "authentik", "nas-operations", "user.01_a"} {
+func TestAccountValidation(t *testing.T) {
+	for _, valid := range []string{"root", "_nas", "authentik", "nas-operations", "user01_a"} {
 		acc, err := NewAccount(valid)
 		if err != nil {
 			t.Fatalf("NewAccount(%q) failed: %v", valid, err)
@@ -142,6 +172,9 @@ func TestAccountRegexValidation(t *testing.T) {
 	for _, bad := range []string{
 		"",
 		"-root",
+		"1000",
+		"owner.group",
+		"root\n",
 		".hidden",
 		"0digitstart",
 		"Upper",

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
-	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 )
 
 func TestRunMapsResultsTimeoutsAndFailures(t *testing.T) {
@@ -340,14 +339,15 @@ func TestControlPlaneAuthoritiesAreBootSideAndNeverZFSPromoted(t *testing.T) {
 	}
 }
 
-func TestConfigFromEnvAppliesLimits(t *testing.T) {
-	t.Setenv("NAS_FIRST_START_JOB_RETAIN_COUNT", "0")
-	t.Setenv("NAS_SETUP_COMMAND_TIMEOUT_SECONDS", "0.1")
-	t.Setenv("NAS_SETUP_COMMAND_MAX_OUTPUT_BYTES", "10")
+func TestConfigFromEnvReadsLimits(t *testing.T) {
+	t.Setenv("NAS_FIRST_START_JOB_RETAIN_COUNT", "3")
+	t.Setenv("NAS_FIRST_START_JOB_RETAIN_SECONDS", "0")
+	t.Setenv("NAS_SETUP_COMMAND_TIMEOUT_SECONDS", "1")
+	t.Setenv("NAS_SETUP_COMMAND_MAX_OUTPUT_BYTES", "4096")
 	t.Setenv("NAS_SETUP_STORAGE_BIN", "/nix/store/x-nas-setup-storage")
 	cfg, err := ConfigFromEnv()
 	mustOK(t, err)
-	if cfg.JobRetainCount != 1 || cfg.CommandTimeout != time.Second || cfg.CommandMaxOutput != 4096 {
+	if cfg.JobRetainCount != 3 || cfg.JobRetainSeconds != 0 || cfg.CommandTimeout != time.Second || cfg.CommandMaxOutput != 4096 {
 		t.Fatalf("limits %+v", cfg)
 	}
 	if cfg.StorageBin != "/nix/store/x-nas-setup-storage" {
@@ -367,17 +367,19 @@ func TestFailureMessagesRedactTheCoordinationToken(t *testing.T) {
 	}
 }
 
-func TestDurationsFromTheEnvironmentAreBounded(t *testing.T) {
-	for _, value := range []string{"inf", "1e300", "NaN", "-3"} {
-		t.Setenv("NAS_SETUP_COMMAND_TIMEOUT_SECONDS", value)
-		t.Setenv("NAS_FIRST_START_JOB_RETAIN_SECONDS", "9223372036854775807")
-		cfg, err := ConfigFromEnv()
-		mustOK(t, err)
-		if cfg.CommandTimeout < time.Second || cfg.CommandTimeout > setuprule.MaxTimeoutSeconds*time.Second {
-			t.Errorf("%s: timeout %v", value, cfg.CommandTimeout)
-		}
-		if cfg.JobRetainSeconds != setuprule.MaxRetainSeconds {
-			t.Errorf("retention %d", cfg.JobRetainSeconds)
+func TestConfigFromEnvRefusesUnusableLimits(t *testing.T) {
+	for name, values := range map[string][]string{
+		"NAS_SETUP_COMMAND_TIMEOUT_SECONDS":  {"", "0", "-3", "0.5", "inf", "NaN", "1e300", "604801"},
+		"NAS_SETUP_COMMAND_MAX_OUTPUT_BYTES": {"10", "9223372036854775807"},
+		"NAS_FIRST_START_JOB_RETAIN_COUNT":   {"0", "many", "1001"},
+		"NAS_FIRST_START_JOB_RETAIN_SECONDS": {"-1", "9223372036854775807", "9223372036854775808"},
+	} {
+		for _, value := range values {
+			t.Run(name+"="+value, func(t *testing.T) {
+				t.Setenv(name, value)
+				_, err := ConfigFromEnv()
+				mustErr(t, err, name)
+			})
 		}
 	}
 }

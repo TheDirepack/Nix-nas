@@ -5,7 +5,6 @@ from __future__ import annotations
 import ast
 import importlib.util
 import io
-import json
 import pathlib
 import subprocess
 import tempfile
@@ -158,7 +157,7 @@ class SetupRebootE2eContracts(unittest.TestCase):
             self.assertIn("/run/nas-unlock/unlock.sock", command)
             self.assertIn("Remote-Groups: nas_admin", command)
             self.assertNotIn("nixos-nas-vm-test-password", " ".join(command))
-            password = json.loads(kwargs["input_text"])["password"]
+            password = kwargs["input_text"]
             if password == "nixos-nas-vm-test-password":
                 return subprocess.CompletedProcess(command, 0, '{"locked": false, "unlocked": true}\n200', "")
             return subprocess.CompletedProcess(command, 0, '{"error": "not accepted"}\n401', "")
@@ -190,7 +189,7 @@ class SetupRebootE2eContracts(unittest.TestCase):
         def run(*command, **kwargs):
             if command[0] == "systemctl":
                 return subprocess.CompletedProcess(command, 3, "", "")
-            if json.loads(kwargs["input_text"])["password"] == "nixos-nas-vm-test-password":
+            if kwargs["input_text"] == "nixos-nas-vm-test-password":
                 return subprocess.CompletedProcess(command, 0, '{"unlocked": true}\n200', "")
             return subprocess.CompletedProcess(command, 0, '{"error": "x"}\n401', "")
 

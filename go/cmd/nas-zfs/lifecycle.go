@@ -9,12 +9,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/cmdexec"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
+	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 )
 
 // @ requires forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)
@@ -245,8 +245,6 @@ func waitRetry(ctx context.Context) error {
 	return nil
 }
 
-var fingerprintPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
-
 // @ requires ctx != nil && acc(hardening.DumpsDisabled(), _)
 // @ preserves acc(a.RunnerMem(), _)
 func (a *app) export(ctx context.Context, output string) error {
@@ -263,7 +261,7 @@ func (a *app) export(ctx context.Context, output string) error {
 	if err != nil {
 		return err
 	}
-	if !fingerprintPattern.MatchString(stored) {
+	if !setuprule.ValidDigest(stored) {
 		return errors.New("the configured ZFS dataset has no valid managed-key fingerprint")
 	}
 	key, err := a.readKey(ctx)

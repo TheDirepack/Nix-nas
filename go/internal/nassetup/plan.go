@@ -187,6 +187,8 @@ func (s *Setup) approveStorage(reviewed, snapshot []setuprule.DeviceIdentity, ar
 		return setuprule.ApprovedDevices{}, setupErrorf(storageNotDestructive)
 	case setuprule.AlreadyStarted:
 		return setuprule.ApprovedDevices{}, setupErrorf("Recover or import the original ZFS pool %s; setup will not recreate it", s.Cfg.ZFSPool)
+	case setuprule.Repeated:
+		return setuprule.ApprovedDevices{}, setupErrorf("The storage plan names the same disk twice")
 	case setuprule.Changed, setuprule.NothingToCreate:
 	}
 	return setuprule.ApprovedDevices{}, setupErrorf("The storage devices changed after the plan was confirmed; refresh Cockpit and review the plan again")

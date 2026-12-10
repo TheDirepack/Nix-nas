@@ -391,6 +391,8 @@ func TestRegenerationTimers(t *testing.T) {
 func TestLocalAdministratorRejectsTheReservedBootstrapName(t *testing.T) {
 	_, err := administrator{Username: mustUser(t, "akadmin")}.plan()
 	mustErr(t, err, "reserved bootstrap")
+	_, err = administrator{Username: mustUser(t, "john.smith")}.plan()
+	mustErr(t, err, "Administrator username is unsafe")
 	_, err = newAdministrator(setupconfig.Administrator{Username: "../x"})
 	mustErr(t, err, "unsafe")
 }

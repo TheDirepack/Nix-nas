@@ -35,6 +35,7 @@ const (
 	ExitServiceFailed  txn.Exit = 72
 	ExitNotReady       txn.Exit = 73
 	ExitNotActive      txn.Exit = 74
+	ExitWrongPassword  txn.Exit = keepass.ExitWrongPassword
 	ExitManualRecovery          = txn.ExitManualRecovery
 	ExitHangup         txn.Exit = 129
 	ExitInterrupt      txn.Exit = 130
@@ -135,12 +136,12 @@ ghost
 requires acc(s, _)
 decreases
 pure func ValidSettings(s *config.Settings) bool {
-	return !s.Database.IsZero() && !s.SecretRoot.IsZero() && !s.RuntimeRoot.IsZero() &&
-		!s.LockFile.IsZero() && !s.SetupState.IsZero() && !s.V2SystemdState.IsZero() &&
-		!s.BootstrapAuthentikDir.IsZero() && !s.AuthentikRuntimeEnvironmentFile.IsZero() &&
-		!s.AuthentikUnlockedEnvironmentFile.IsZero() && !s.AuthentikRuntimeOutpostTokenFile.IsZero() &&
-		!s.AuthentikAPITokenFile.IsZero() && !s.AuthentikRuntimeAPITokenFile.IsZero() &&
-		!s.OperationRunner.IsZero()
+	return s.Database.IsClean() && s.SecretRoot.IsClean() && s.RuntimeRoot.IsClean() &&
+		s.LockFile.IsClean() && s.SetupState.IsClean() && s.V2SystemdState.IsClean() &&
+		s.BootstrapAuthentikDir.IsClean() && s.AuthentikRuntimeEnvironmentFile.IsClean() &&
+		s.AuthentikUnlockedEnvironmentFile.IsClean() && s.AuthentikRuntimeOutpostTokenFile.IsClean() &&
+		s.AuthentikAPITokenFile.IsClean() && s.AuthentikRuntimeAPITokenFile.IsClean() &&
+		s.OperationRunner.IsClean()
 }
 @*/
 
@@ -206,7 +207,7 @@ func (a *App) rootTest(ctx context.Context, flag string, p syspath.Abs) bool {
 	return a.rootOK(ctx, cmdexec.Root(cmdexec.Test, cmdexec.Word(flag), p))
 }
 
-// @ requires ctx != nil && acc(a.Inv(), _)
+// @ requires ctx != nil && acc(a.Inv(), _) && p.IsClean()
 func (a *App) removeFile(ctx context.Context, p syspath.Abs) (err error) {
 	// @ unfold acc(a.Inv(), _)
 	if !a.Escalates {
@@ -215,7 +216,7 @@ func (a *App) removeFile(ctx context.Context, p syspath.Abs) (err error) {
 	return a.root(ctx, cmdexec.Root(cmdexec.Rm, cmdexec.Word("-f"), cmdexec.Word("--"), p))
 }
 
-// @ requires ctx != nil && acc(a.Inv(), _)
+// @ requires ctx != nil && acc(a.Inv(), _) && target.IsClean() && p.IsClean()
 func (a *App) replaceLink(ctx context.Context, target, p syspath.Abs) (err error) {
 	// @ unfold acc(a.Inv(), _)
 	if !a.Escalates {
@@ -331,7 +332,10 @@ func (a *App) unlock(ctx context.Context, src PasswordSource) (sess *keepass.Ses
 	sess, err = a.database().Unlock(ctx, pw)
 	if err != nil {
 		pw.Destroy()
-		return nil, fail(ExitFailure, "%s", keepass.WrongPasswordMarker)
+		if errors.Is(err, keepass.ErrWrongPassword) {
+			return nil, fail(ExitWrongPassword, "Unable to unlock the KeePassXC database.")
+		}
+		return nil, fail(ExitFailure, "Unable to run the KeePassXC command-line client.")
 	}
 	return sess, nil
 }

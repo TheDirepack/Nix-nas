@@ -117,7 +117,7 @@ in
         route {
           ${caddyForwardAuth}
           @missingSyncthingSettingsAccess {
-            not header_regexp Remote-Groups (?i)(^|[|,][[:space:]]*)(application\.syncthing\.access|nas_admin)([[:space:]]*[|,]|$)
+            not header_regexp Remote-Groups (^|[|])(application[.]syncthing[.]access|nas_admin)([|]|$)
           }
           respond @missingSyncthingSettingsAccess 403
           redir * ${cfg.identity.authentikPath}if/flow/nas-user-settings/

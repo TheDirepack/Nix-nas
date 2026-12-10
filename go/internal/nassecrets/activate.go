@@ -129,7 +129,7 @@ pure func validHolder(name string, h secret.Holder) bool {
 
 pred (v *activation) ro() {
 	acc(&v.a, _) && acc(&v.mode, _) && acc(&v.sess, _) && acc(&v.local, _) && acc(&v.localAt, _) &&
-	v.a != nil && acc(v.a.Inv(), _) && validMode(v.mode) && v.sess != nil && v.local != nil && !v.localAt.IsZero()
+	v.a != nil && acc(v.a.Inv(), _) && validMode(v.mode) && v.sess != nil && v.local != nil && v.localAt.IsClean()
 }
 
 ghost
@@ -347,11 +347,15 @@ func (a *App) finish(r txn.RolledBack) (res txn.Exit) {
 }
 
 // @ requires ctx != nil && acc(a.Inv(), _)
-// @ ensures err == nil ==> !res.IsZero()
+// @ ensures err == nil ==> res.IsClean()
 func (a *App) privateRuntimeBase(ctx context.Context) (res syspath.Abs, err error) {
 	// @ unfold acc(a.Inv(), _)
 	stagingRoot := a.S.RuntimeRoot.Join(syspath.MustName("staging"))
-	base := stagingRoot.Join(syspath.MustName(strconv.Itoa(a.UID)))
+	user, err := syspath.NewName(strconv.Itoa(a.UID))
+	if err != nil {
+		return syspath.Abs{}, err
+	}
+	base := stagingRoot.Join(user)
 	if !a.Escalates {
 		if err := hostfs.Mkdir(stagingRoot, 0, 0, 0o711); err != nil {
 			return syspath.Abs{}, err
@@ -377,7 +381,7 @@ func (a *App) privateRuntimeBase(ctx context.Context) (res syspath.Abs, err erro
 }
 
 // @ requires ctx != nil && acc(a.Inv(), _)
-// @ ensures err == nil ==> !out.IsZero()
+// @ ensures err == nil ==> out.IsClean()
 func (a *App) transactionDir(ctx context.Context) (out syspath.Abs, err error) {
 	// @ unfold acc(a.Inv(), _)
 	txRoot := a.S.RuntimeRoot.Join(syspath.MustName("transactions"))
@@ -506,7 +510,7 @@ func (a *App) activate(ctx context.Context, mode Mode, src PasswordSource) txn.E
 	return v.execute(ctx, tx, plan.Stage())
 }
 
-// @ requires ctx != nil && tx != nil && tx.Token() && tx.Phase() == txn.PhaseInitialized && !rootStage.IsZero()
+// @ requires ctx != nil && tx != nil && tx.Token() && tx.Phase() == txn.PhaseInitialized && rootStage.IsClean()
 // @ requires v.filesMem() && v.postMem()
 // @ preserves acc(v.ro(), _) && v.heldMem() && acc(v.session().Mem(), 1/2)
 func (v *activation) execute(ctx context.Context, tx *txn.Staged, rootStage syspath.Abs) txn.Exit {
@@ -1013,13 +1017,9 @@ func (v *activation) rotateBootKey(ctx context.Context, post *postSetup) error {
 	return nil
 }
 
-// @ requires ctx != nil && acc(a.Inv(), _) && !rootStage.IsZero()
-func (a *App) mkdirStage(ctx context.Context, rootStage syspath.Abs, name string, mode cmdexec.Mode, group syspath.Account) error {
+// @ requires ctx != nil && acc(a.Inv(), _) && target.IsClean()
+func (a *App) mkdirStage(ctx context.Context, target syspath.Abs, mode cmdexec.Mode, group syspath.Account) error {
 	// @ unfold acc(a.Inv(), _)
-	target := rootStage
-	if name != "" {
-		target = rootStage.Join(syspath.MustName(name))
-	}
 	if !a.Escalates {
 		gid, err := hostfs.GroupID(group)
 		if err != nil {
@@ -1031,7 +1031,7 @@ func (a *App) mkdirStage(ctx context.Context, rootStage syspath.Abs, name string
 		cmdexec.Word("-o"), accRoot, cmdexec.Word("-g"), group, target))
 }
 
-// @ requires ctx != nil && acc(a.Inv(), _) && !rootStage.IsZero()
+// @ requires ctx != nil && acc(a.Inv(), _) && rootStage.IsClean()
 func (a *App) prepareStageDirs(ctx context.Context, rootStage syspath.Abs) error {
 	// @ unfold acc(a.Inv(), _)
 	f := a.S.Features
@@ -1040,39 +1040,39 @@ func (a *App) prepareStageDirs(ctx context.Context, rootStage syspath.Abs) error
 			return fail(ExitFailure, "sudo authorization is unavailable.")
 		}
 	}
-	if err := a.mkdirStage(ctx, rootStage, "", 0o711, accRoot); err != nil {
+	if err := a.mkdirStage(ctx, rootStage, 0o711, accRoot); err != nil {
 		return err
 	}
-	if err := a.mkdirStage(ctx, rootStage, "authentik", 0o750, accAuthentik); err != nil {
+	if err := a.mkdirStage(ctx, rootStage.Join(syspath.MustName("authentik")), 0o750, accAuthentik); err != nil {
 		return err
 	}
-	if err := a.mkdirStage(ctx, rootStage, "state", 0o700, accRoot); err != nil {
+	if err := a.mkdirStage(ctx, rootStage.Join(syspath.MustName("state")), 0o700, accRoot); err != nil {
 		return err
 	}
 	if f.Vaultwarden {
-		if err := a.mkdirStage(ctx, rootStage, "vaultwarden", 0o700, accRoot); err != nil {
+		if err := a.mkdirStage(ctx, rootStage.Join(syspath.MustName("vaultwarden")), 0o700, accRoot); err != nil {
 			return err
 		}
 	}
 	if f.ZFSEncryption {
-		if err := a.mkdirStage(ctx, rootStage, "zfs", 0o700, accRoot); err != nil {
+		if err := a.mkdirStage(ctx, rootStage.Join(syspath.MustName("zfs")), 0o700, accRoot); err != nil {
 			return err
 		}
 	}
 	if f.Observability || f.Ntfy {
-		if err := a.mkdirStage(ctx, rootStage, "observability", 0o750, accObservability); err != nil {
+		if err := a.mkdirStage(ctx, rootStage.Join(syspath.MustName("observability")), 0o750, accObservability); err != nil {
 			return err
 		}
 	}
 	if f.NutWeb {
-		if err := a.mkdirStage(ctx, rootStage, "power", 0o700, accRoot); err != nil {
+		if err := a.mkdirStage(ctx, rootStage.Join(syspath.MustName("power")), 0o700, accRoot); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// @ requires ctx != nil && acc(v.ro(), _) && !rootStage.IsZero() && file != nil && acc(file, _) && inTable(*file)
+// @ requires ctx != nil && acc(v.ro(), _) && rootStage.IsClean() && file != nil && acc(file, _) && inTable(*file)
 func (v *activation) installFile(ctx context.Context, root *os.Root, rootStage syspath.Abs, file *staged) error {
 	// @ unfold acc(v.ro(), _)
 	a := v.a
@@ -1097,13 +1097,16 @@ func (v *activation) installFile(ctx context.Context, root *os.Root, rootStage s
 	if !isReg {
 		return fail(ExitFailure, "Refusing to install a non-regular or symlink secret source: %s/%s", v.localAt, relative)
 	}
-	src, _ := syspath.NewAbs(v.localAt.String() + "/" + relative)
-	dst, _ := syspath.NewAbs(rootStage.String() + "/" + relative)
+	src, srcErr := syspath.NewAbs(v.localAt.String() + "/" + relative)
+	dst, dstErr := syspath.NewAbs(rootStage.String() + "/" + relative)
+	if err := errors.Join(srcErr, dstErr); err != nil {
+		return err
+	}
 	return a.root(ctx, cmdexec.Root(cmdexec.Install, cmdexec.Word("-m"), cmdexec.Mode(0o400),
 		cmdexec.Word("-o"), file.owner, cmdexec.Word("-g"), file.group, cmdexec.Word("--"), src, dst))
 }
 
-// @ requires ctx != nil && acc(v.ro(), _) && acc(v.filesMem(), _) && !rootStage.IsZero()
+// @ requires ctx != nil && acc(v.ro(), _) && acc(v.filesMem(), _) && rootStage.IsClean()
 func (v *activation) install(ctx context.Context, rootStage syspath.Abs) error {
 	// @ unfold acc(v.ro(), _)
 	a := v.a
@@ -1160,7 +1163,7 @@ func decodeV2State(data []byte) (schemaVersion json.RawMessage, startUnits []str
 //
 // @ requires ctx != nil && acc(a.Inv(), _)
 // @ ensures err == nil ==> forall i int :: { &units[i] } 0 <= i && i < len(units) ==> acc(&units[i])
-// @ ensures err == nil ==> forall i int :: { units[i] } 0 <= i && i < len(units) ==> !strings.HasPrefix(units[i].String(), "-")
+// @ ensures err == nil ==> forall i int :: { units[i] } 0 <= i && i < len(units) ==> units[i].IsValid()
 // @ ensures err != nil ==> typeOf(err) == type[*Fail] && err.(*Fail).ErrorMem() && err.(*Fail).code() == ExitRefused
 func (a *App) v2StartUnits(ctx context.Context) (units []syspath.Unit, err error) {
 	// @ unfold acc(a.Inv(), _)
@@ -1181,7 +1184,7 @@ func (a *App) v2StartUnits(ctx context.Context) (units []syspath.Unit, err error
 	units = make([]syspath.Unit, 0, len(startUnits))
 	// @ invariant forall i int :: { &startUnits[i] } 0 <= i && i < len(startUnits) ==> acc(&startUnits[i])
 	// @ invariant forall i int :: { &units[i] } 0 <= i && i < len(units) ==> acc(&units[i])
-	// @ invariant forall i int :: { units[i] } 0 <= i && i < len(units) ==> !strings.HasPrefix(units[i].String(), "-")
+	// @ invariant forall i int :: { units[i] } 0 <= i && i < len(units) ==> units[i].IsValid()
 	for _, name := range startUnits {
 		u, uerr := syspath.NewUnit(name)
 		if uerr != nil {
@@ -1419,7 +1422,7 @@ func (v *activation) afterCommit(ctx context.Context, done txn.Committed) error 
 	return nil
 }
 
-// @ requires ctx != nil && acc(a.Inv(), _) && !from.IsZero() && !to.IsZero()
+// @ requires ctx != nil && acc(a.Inv(), _) && from.IsClean() && to.IsClean()
 func (a *App) installOutpost(ctx context.Context, from, to syspath.Abs) error {
 	// @ unfold acc(a.Inv(), _)
 	if a.Escalates {

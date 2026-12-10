@@ -51,7 +51,8 @@ let
       install -D -m 0444 ${../../../web/unlock}/"$file" "$out/share/nas-unlock/$file"
     done
   '';
-  adminGroupPattern = "(^|[|,][[:space:]]*)nas_admin([[:space:]]*[|,]|$)";
+  # Authentik joins group names with "|" and nothing else.
+  adminGroupPattern = "(^|[|])nas_admin([|]|$)";
   # Completed setup with inactive secrets. Authentik runs on a boot-scoped key
   # so a nas_admin can sign in and submit the KeePass password to
   # nas-unlock-api. Nothing else is proxied; the user and admin interfaces are
@@ -167,7 +168,7 @@ ${caddySiteHeaders}
       ${caddyForwardAuth}
       # Setup retires its Authentik application before the final V2 transition;
       # a later bootstrap fallback must still enforce appliance administration.
-      @missingSetupApiAdmin not header_regexp Remote-Groups (^|[|,][[:space:]]*)nas_admin([[:space:]]*[|,]|$)
+      @missingSetupApiAdmin not header_regexp Remote-Groups ${adminGroupPattern}
       respond @missingSetupApiAdmin 403
       reverse_proxy unix//run/nas-setup-api/setup.sock
     }
@@ -175,7 +176,7 @@ ${caddySiteHeaders}
   handle /setup/* {
     route {
       ${caddyForwardAuth}
-      @missingSetupPageAdmin not header_regexp Remote-Groups (^|[|,][[:space:]]*)nas_admin([[:space:]]*[|,]|$)
+      @missingSetupPageAdmin not header_regexp Remote-Groups ${adminGroupPattern}
       respond @missingSetupPageAdmin 403
       @post method POST
       handle @post {
@@ -224,7 +225,7 @@ ${caddySiteHeaders}
       ${caddyForwardAuth}
       # Match V2's case-sensitive grants; similarly named Authentik groups
       # must not gain console authority during bootstrap or fallback.
-      @missingCockpitAdmin not header_regexp Remote-Groups (^|[|,][[:space:]]*)(application[.]cockpit[.]admin|nas_admin)([[:space:]]*[|,]|$)
+      @missingCockpitAdmin not header_regexp Remote-Groups (^|[|])(application[.]cockpit[.]admin|nas_admin)([|]|$)
       respond @missingCockpitAdmin 403
       reverse_proxy unix//run/nas-cockpit-sso/ws.sock {
         header_up X-Forwarded-Proto https

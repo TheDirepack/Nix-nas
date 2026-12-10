@@ -5,10 +5,10 @@ import "github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 // The identifier types below have unexported fields; the New constructors are
 // the only way to build a non-zero value. Package setuprule verifies the checks.
 
-// Username names an Authentik/Linux account.
+// Username names an Authentik account.
 type Username struct{ s string }
 
-// NewUsername accepts 1-64 characters of [A-Za-z0-9_.-] starting alphanumeric.
+// NewUsername accepts 1-64 characters of [A-Za-z0-9_.-] starting with a letter.
 func NewUsername(s string) (Username, error) {
 	if !setuprule.ValidUsername(s) {
 		return Username{}, setuprule.ErrUsername
@@ -32,7 +32,7 @@ func (u *Username) UnmarshalText(text []byte) error {
 // Group names an identity role group.
 type Group struct{ s string }
 
-// NewGroup accepts 1-256 printable ASCII characters without spaces.
+// NewGroup accepts 1-256 characters of [A-Za-z0-9_.-] starting with a letter.
 func NewGroup(s string) (Group, error) {
 	if !setuprule.ValidGroup(s) {
 		return Group{}, setuprule.ErrGroup
@@ -56,7 +56,8 @@ func (g *Group) UnmarshalText(text []byte) error {
 // PoolName names a ZFS pool.
 type PoolName struct{ s string }
 
-// NewPoolName accepts a letter followed by up to 127 of [A-Za-z0-9_.:-].
+// NewPoolName accepts a letter followed by up to 127 of [A-Za-z0-9_.:-], except
+// the names zpool reserves.
 func NewPoolName(s string) (PoolName, error) {
 	if !setuprule.ValidPool(s) {
 		return PoolName{}, setuprule.ErrPool

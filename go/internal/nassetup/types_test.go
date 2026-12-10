@@ -8,22 +8,22 @@ import (
 )
 
 func TestSmartConstructorsRejectLooseIdentifiers(t *testing.T) {
-	for _, bad := range []string{"", "-lead", ".lead", "a b", "a/b", "a:b", "ünï", strings.Repeat("a", 65), "a\n"} {
+	for _, bad := range []string{"", "-lead", ".lead", "1000", "9lives", "a|b", "a b", "a/b", "a:b", "ünï", strings.Repeat("a", 65), "a\n"} {
 		if _, err := NewUsername(bad); err == nil {
 			t.Errorf("username %q accepted", bad)
 		}
 	}
-	for _, good := range []string{"a", "nasadmin", "a.b-c_d", strings.Repeat("a", 64), "9lives"} {
+	for _, good := range []string{"a", "nasadmin", "a.b-c_d", "Alice", strings.Repeat("a", 64)} {
 		if _, err := NewUsername(good); err != nil {
 			t.Errorf("username %q: %v", good, err)
 		}
 	}
-	for _, bad := range []string{"", "has space", "tab\t", "nul\x00", "dél", strings.Repeat("g", 257)} {
+	for _, bad := range []string{"", "a|nas_admin", "a,nas_admin", "-lead", "has space", "tab\t", "nul\x00", "dél", strings.Repeat("g", 257)} {
 		if _, err := NewGroup(bad); err == nil {
 			t.Errorf("group %q accepted", bad)
 		}
 	}
-	for _, bad := range []string{"", "9tank", "-tank", "ta nk", "tank/nas", strings.Repeat("a", 129)} {
+	for _, bad := range []string{"", "log", "mirror", "mirror-1", "raidz2", "draid", "spares", "9tank", "-tank", "ta nk", "tank/nas", strings.Repeat("a", 129)} {
 		if _, err := NewPoolName(bad); err == nil {
 			t.Errorf("pool %q accepted", bad)
 		}
