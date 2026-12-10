@@ -35,6 +35,8 @@ type Completed struct {
 	Stdout     string
 	Stderr     string
 	ReturnCode int
+	// Secret is the stdout of a command run with SecretOutput.
+	Secret secret.Secret
 }
 
 // RunOpts tunes one child process. The zero value checks the exit status,
@@ -47,6 +49,8 @@ type RunOpts struct {
 	HasInputText bool
 	NoCheck      bool
 	NoCapture    bool
+	// SecretOutput returns stdout as Completed.Secret instead of text.
+	SecretOutput bool
 	Env          map[string]string
 	Timeout      time.Duration
 }

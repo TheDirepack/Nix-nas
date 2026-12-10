@@ -23,6 +23,7 @@ BLACKBOX_SUITES = (
     "tests.test_nas_secrets_blackbox",
     "tests.test_keepass_setup_cli",
     "tests.test_operation_lock",
+    "tests.test_setup_application_retirement",
     "tests.test_unlock_api",
     "tests.test_zfs_key_staging",
     "tests.test_setup",
@@ -31,6 +32,7 @@ BLACKBOX_SUITES = (
 )
 FLOORS = {
     "cmd/nas-cockpit-api": 75.0,
+    "cmd/nas-identity-sync": 50.0,
     "cmd/nas-keepass-setup": 72.0,
     "cmd/nas-operation-run": 85.0,
     "cmd/nas-secrets": 60.0,
@@ -43,6 +45,8 @@ FLOORS = {
     "internal/config": 67.0,
     "internal/hardening": 100.0,
     "internal/hostfs": 60.0,
+    "internal/identity": 80.0,
+    "internal/identityrule": 99.0,
     "internal/keepass": 83.0,
     "internal/lineio": 80.0,
     "internal/nascommon": 80.0,

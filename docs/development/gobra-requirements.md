@@ -34,6 +34,8 @@ The invariants are quoted from [invariants.md](invariants.md) by heading and bul
 | Authorization: `nas_admin` and same-origin checks (defence in depth behind Caddy) | `unlockapi` | UNL-01..03 |
 | Storage: "New pool creation requires explicit destructive opt-in and exact confirmation of every unique block device. Mounted devices, swap devices, and their backing parents or active holders must be rejected before wiping or pool creation." | `internal/setuprule` (approval), `cmd/nas-setup-storage` (recheck) | SET-02, STO-01..05 |
 | Storage: "Dataset mount guards must verify the exact dataset and mountpoint before protected services start." (unlock helper) | `cmd/nas-zfs` | ZFS-01, ZFS-04 |
+| Sources of truth: "Syncthing owns its runtime configuration; the reconciler modifies only reserved `nas-*` objects." | `identityrule` | IDN-02, IDN-06 |
+| Sources of truth: "Authentik owns human identities, passwords, MFA, groups …" (what the reconciler may change there) | `identityrule` | IDN-01, IDN-04, IDN-05, IDN-08 |
 | Mutable appliance state: `nas-state` "guarded restore boundary" (Go file I/O, HMAC check and per-authority replace) | `nasstate`, `stateio` | STATE-01, STATE-03..06 |
 | Managed Services file transactions and publication: staging, read-back, authority snapshot, rollback | `v2apply`, `v2request`, `cmd/nas-v2` | V2-01..05, V2-12, V2-14 |
 
@@ -54,7 +56,7 @@ The invariants are quoted from [invariants.md](invariants.md) by heading and bul
 
 Each row names the protected boundary, the code, the property in Gobra terms, and what it trusts. Stub references use `pkg.Func` (§4). Assumptions `A-n` are listed in §4.3. Tiers are defined in §3. "Ghost" means spec-only state that is erased at compile time.
 
-The tiers describe required coverage. This stage gates `internal/hardening`, `internal/syspath`, `internal/hostfs`, `internal/lineio`, `internal/secret`, `internal/unlockapi`, `internal/nassecrets`, `internal/setupkp`, `internal/setuprule`, `internal/txn`, `internal/config`, `cmd/nas-setup-storage` and `cmd/nas-zfs` with negative controls in CI (§8). Controls cover the listed mutations only, not every file of those packages. The V2 request proofs and caller/runtime evidence belong to the later V2 migration section. The remaining register describes planned obligations, not accepted proof results for this branch.
+The tiers describe required coverage. This stage gates `internal/hardening`, `internal/syspath`, `internal/hostfs`, `internal/lineio`, `internal/secret`, `internal/unlockapi`, `internal/nassecrets`, `internal/setupkp`, `internal/setuprule`, `internal/identityrule`, `internal/txn`, `internal/config`, `cmd/nas-setup-storage` and `cmd/nas-zfs` with negative controls in CI (§8). Controls cover the listed mutations only, not every file of those packages. The V2 request proofs and caller/runtime evidence belong to the later V2 migration section. The remaining register describes planned obligations, not accepted proof results for this branch.
 
 ### 2.1 Path authority: `syspath` (group G2)
 
@@ -73,6 +75,7 @@ The tiers describe required coverage. This stage gates `internal/hardening`, `in
 | GOBRA-SEC-01 | secrets never formatted or serialised | `Secret.String/GoString/Format/MarshalJSON/MarshalText/LogValue`; `MarshalBinary`, `Unmarshal*`, `Gob*` | formatting methods return or write only bytes derived from `Redacted` (`res == Redacted`, `GoString` and JSON forms exact); refusal methods always return a non-nil error | `fmt.State.Write`, `slog.StringValue`, `errors.New` | A |
 | GOBRA-SEC-02 | zeroisation | `FromBytes`, `Secret.bytes/Len/Empty/Destroy`, `TrimTrailingNewlines` | predicate `Mem()` over the shared `box`; `FromBytes` ensures every input byte is 0 and the new data equals `old(b)`; after `Destroy`, `Len() == 0` holds for every copy sharing the box; `TrimTrailingNewlines` result has no trailing `\n` and its input is destroyed | none (`clear` refactored, R2) | A |
 | GOBRA-SEC-12 | secret child output leaves no copies | `Collector`; `cmdexec.OS.run` | output is read straight into one fixed 64 KiB buffer that never grows; longer output is an error; `Secret` returns exactly the bytes read; after `Wipe` every byte is 0 | `io.Reader`; `os/exec` copies through `ReadFrom` (`Write` refuses) | A |
+| GOBRA-SEC-13 | secrets in HTTP requests and line pairs | `APIToken.SetHeader`, `Payload.Request`, `Secret.CutLine` | `CutLine` splits exactly at the first newline, loses no byte, and empties its input. Only a validated token reaches a header and only a `Payload` a body | `net/http` (opaque): a header value is a Go string that cannot be wiped, so callers disable dumps first (HARD-01) | A |
 | GOBRA-SEC-03 | no unvalidated KeePass value reaches an environment file | `NewHexKey`, `NewAtom`, `NewAPIToken`, `NewNtfyTopic`, `NewOpaque`, `AtomFromHex`, `isHex/atomByte/tokenByte/topicByte` | `err == nil ==>` length bounds and `forall i :: pred(b[i])` for the respective alphabet; lemma: hex alphabet ⊆ atom alphabet (justifies `AtomFromHex`) | none | A |
 | GOBRA-SEC-04 | exact stdin and file payloads | `Join`, `Lit.appendTo`, `Lines`, `Exact` | `Join` output is the concatenation of each part's bytes; `Lines` emits each holder followed by exactly one `\n`; `Exact` adds nothing; `Payload` is constructed only here (unexported field) | none | A |
 | GOBRA-SEC-05 | "one bounded nonempty line" | `ReadLine` | terminates (`decreases maxRunes*UTFMax - len(buf)`); `err == nil ==>` `0 < len <= maxRunes*UTFMax`, no `0x00`, no `\n`, non-continuation byte count `<= maxRunes`, `utf8.Valid`; reads stop at the first `\n`; every discarded buffer is zero on return | `io.ByteReader` (abstract), `utf8.Valid` | A |
@@ -110,7 +113,7 @@ The tiers describe required coverage. This stage gates `internal/hardening`, `in
 | ID | Protects | Code | Property | Trusts | Tier |
 |---|---|---|---|---|---|
 | GOBRA-FS-01 | descriptor walk without symlink traversal | `openDir`, `openParent`, `CheckDir` | rejects `IsZero`; starts at `Open("/", directoryFlags)` and opens each component of the clean path with `Openat(fd, part, directoryFlags)`, where `directoryFlags` includes `O_NOFOLLOW\|O_DIRECTORY`; each `part` contains no `/`. Fd hygiene: linear predicate `unix.Fd(fd)` from `Open/Openat`, consumed by `Close`; on success exactly one `Fd` is returned, on error none is held | `unix.Open/Openat/Close/Mkdirat`, `strings.Split/TrimPrefix` | A |
-| GOBRA-FS-02 | final-component operations stay relative to the pinned parent | `Mkdir`, `Lstat`, `Unlink`, `ReplaceSymlink`, `RestoreFileMetadata`, `OpenRoot`, `RemoveAll` | root and zero paths are rejected; every syscall on the last component uses the parent fd and `p.Base()`; `RestoreFileMetadata` calls `Fchown/Fchmod` only on an fd opened with `O_NOFOLLOW` whose `Fstat` is `S_IFREG`; `ReplaceSymlink` uses a temp name without `/` | `unix.*at`, `rand.Text` (base32 alphabet), `os.OpenRoot`; A-6, A-7 | A |
+| GOBRA-FS-02 | final-component operations stay relative to the pinned parent | `Mkdir`, `MkdirExisting`, `Lstat`, `Unlink`, `ReplaceSymlink`, `RestoreFileMetadata`, `OpenRoot`, `RemoveAll` | root and zero paths are rejected; every syscall on the last component uses the parent fd and `p.Base()`; `RestoreFileMetadata` calls `Fchown/Fchmod` only on an fd opened with `O_NOFOLLOW` whose `Fstat` is `S_IFREG`; `ReplaceSymlink` uses a temp name without `/` | `unix.*at`, `rand.Text` (base32 alphabet), `os.OpenRoot`; A-6, A-7 | A |
 | GOBRA-FS-03 | swap never replaces | `MoveNoReplace`, `move` | calls `Renameat2(…, RENAME_NOREPLACE)`; with `diagnostics == nil` the `Linkat/Unlinkat` fallback is unreachable | `unix.Renameat2` | A |
 | GOBRA-FS-04 | KDBX move-aside | `MoveDatabase`, `move`, `linkThenUnlink` | source must `Fstatat` as `S_IFREG`, else `EINVAL`; the fallback runs only on `EINVAL`/`ENOSYS`; `Unlinkat(old)` is reached only after `Linkat` succeeded and `(Dev, Ino)` are equal across `before`, `after` and `saved` | `unix.Fstatat/Linkat/Unlinkat`, `errors.Is` | A |
 | GOBRA-TXN-01 | plan validity | `NewPlan` | `err == nil ==>` root, stage and previous are non-zero, not `/`, and pairwise `!Overlaps`; with `dir != nil`: `!dir.IsRoot() && !root.Overlaps(*dir) && stage.Dir() == *dir && previous.Dir() == *dir` | PATH-01, PATH-05 | A |
@@ -171,6 +174,14 @@ The tiers describe required coverage. This stage gates `internal/hardening`, `in
 | GOBRA-SET-03 | retention | `setuprule.Expired` | the retention product stays within int64; zero keeps every entry | none. `nassetup.envInt` refuses an out-of-range limit instead of adjusting it | A |
 | GOBRA-SET-04 | secret line | `setuprule.SecretLine` | an accepted line is nonempty, holds no control byte, and lost at most one line terminator | none | A |
 | GOBRA-SET-05 | interrupted storage work | `setuprule.JournalPosition` | a storage step left `running` always reports as interrupted and blocks; one that needs manual recovery reports as interrupted exactly when it recorded a mutation, and stops blocking only once storage was verified and no mutation was recorded | none | A |
+| GOBRA-IDN-01 | names and keys that reach an Authentik or Syncthing path | `identityrule.ValidKey/ValidDevice/Reserved` | an accepted key is 1 to 128 of `[A-Za-z0-9_-]`, so it is one path segment and never `.` or `..`; a device ID is eight groups of seven base32 characters; `Reserved` covers the bootstrap account, the automation account and every `ak-` account | none | A |
+| GOBRA-IDN-02 | which Syncthing folders are managed | `identityrule.FolderFor/ManagedFolder` | an accepted folder ID is exactly `nas-` + username + `-backup`, and the returned username satisfies SET-01 | SET-01 | A |
+| GOBRA-IDN-03 | where credentials are sent | `identityrule.Endpoint`, `LocalEndpoint`, `ParseEndpoint`, `ValidPublicHost` | an `Endpoint` is always `http://127.0.0.1:` + port in `[1, 65535]` + a path without `@`, `?`, `#` or `%`; a public host has no character that ends the host part of a URL early | the unexported fields (C-15); `strconv.Itoa` | A |
+| GOBRA-IDN-04 | repeated and uncertain requests | `identityrule.Backoff/RetryAfter/Classify/Transient/MayResend` | every wait is between 250 ms and 5 s for every input; a change is never sent twice; a change counts as refused only for a 4xx other than 408, otherwise its outcome is uncertain | none | A |
+| GOBRA-IDN-05 | administrator retention and account roles | `identityrule.Effective/AnotherAdministrator/Cancellable` | an active account has a role and no disabled marker; an inactive one has only that marker and is never an administrator; retention needs an administrator other than the one leaving; only a failed operation whose steps all completed or failed can be abandoned | `identity` supplies freshly read administrators | A |
+| GOBRA-IDN-06 | Syncthing ownership | `identityrule.Foreign/MayDelete/SharedExactly/DeviceOwner` | nothing that exists without being owned is replaced; only an owned, existing, no longer desired object is deleted; a converged folder is shared with no device other than the desired ones and the local one; a device claimed by several users goes only to its current holder, and one the appliance did not create goes to nobody | `identity` supplies the observed and recorded objects | A |
+| GOBRA-IDN-07 | addresses users make the appliance connect to | `identityrule.DialAddress` | an accepted address is `dynamic`, or `tcp://`/`quic://` with a host that is an IPv4 literal outside 0/8, 127/8, 169.254/16 and 224/3, an IPv6 literal in 2000::/3 or fc00::/7, or a name whose last label starts with a letter and is not `localhost` | what DNS answers for a name is not covered | A |
+| GOBRA-IDN-08 | group names in joined headers | `identityrule.ValidGroup` | an accepted name has no `\|`, `,`, control byte or surrounding space, so it is one entry of a joined group header | the header itself is written by Authentik; its consumers are outside this package | A |
 
 ### 2.6 Secret activation and remaining entry points (G4; ZFS/storage in G2)
 
@@ -227,6 +238,7 @@ The tiers describe required coverage. This stage gates `internal/hardening`, `in
 | `internal/setupkp` | G5 | B | none | keyword `exists`, `for range` |
 | `internal/nassecrets` | G4 | B | `waitReady` (select, HTTP), `asFail`, `asSignal` and `asStep` (`errors.As` targets), `decodeV2State` (opaque decoder), `sprintf` and `fprintln` (variadic forwarding) | keywords `get`, `rel`; closure slices; `select` |
 | `internal/setuprule` | G5 | A | none | none |
+| `internal/identityrule` | G5 | A | none | none |
 | `cmd/nas-unlock-api` | G5 | B | `closeOnSignal` (signal goroutine), `usage` (`FlagSet.Usage` function field) | build-tagged duplicate declarations |
 | `cmd/nas-secrets` | G4 | B | signal goroutine, `syscall.Exec` path | `range` over a channel in a goroutine |
 | `cmd/nas-keepass-setup` | G5 | B | `processArgs` (`os.Args` read; two reads of an imported global are unrelated in Gobra) | keyword `in`, `for range n` |
@@ -360,7 +372,7 @@ Forbidden: changing error text, exit codes, argv, syscall flags, file modes, che
 - If a job sets `includes`, the list **replaces** the module list and resolves relative to the `gobra.json` directory. From `internal/x` or `cmd/x` it must be `["../../verification/stubs", "../../verification/stubs-secret", "../../verification/stubs-fs", "../../verification/stubs-unlock", "../../verification/stubs-activation", "../../verification/stubs-exec", "../.."]` (*probe*).
 - The CI job for `internal/v2request` explicitly enables consistency checking. Other jobs still inherit the module's compatibility setting. The pinned verifier reports a missing local for the deferred close in `internal/v2apply/files.go` with consistency enabled. The full `cmd/nas-v2` job also encounters parser errors in its `internal/v2spec` dependency. Treat both as open until the producing code and the consuming job pass.
 - The module default `assert_timeout` of 10 s bounds each solver query. `internal/secret` and `cmd/nas-setup-storage` use 30 s, because a slower CI runner once reported a provable permission as missing. Before raising another limit, move the failing call into a function without the surrounding quantified facts.
-- Jobs enable consistency checking per job with `{"check_consistency": true}` (the module default stays `false`). Enabled and passing: `internal/{unlockapi,setupkp,setuprule,txn,config,nassecrets}`. Not enabled: `internal/secret`, because the pinned verifier aborts translation with `Consistency error: Local variable … not found` at the deferred value-returning calls in `sink.go` (`defer file.Close()`, `defer zero(buf[:])`); fixing that needs a code change beyond §5.1 R4. `cmd/*` and the remaining jobs were not probed in this stage.
+- Jobs enable consistency checking per job with `{"check_consistency": true}` (the module default stays `false`). Enabled and passing: `internal/{unlockapi,setupkp,setuprule,identityrule,txn,config,nassecrets}`. Not enabled: `internal/secret`, because the pinned verifier aborts translation with `Consistency error: Local variable … not found` at the deferred value-returning calls in `sink.go` (`defer file.Close()`, `defer zero(buf[:])`); fixing that needs a code change beyond §5.1 R4. `cmd/*` and the remaining jobs were not probed in this stage.
 - `cmd/nas-unlock-api`: Gobra ignores `//go:build` (*probe:* duplicate identifier), so the job sets `"only_files_with_header": true` and `policy_blackbox.go` has no `// +gobra` header. The filter also applies to every imported package except Gobra's bundled stubs (*probe:* "No files belonging to package errors"). Every stub file and every non-test Go file in the job's transitive import closure (`cmd/nas-unlock-api`, `internal/{unlockapi,cmdexec,keepass,secret,syspath,hardening}`) therefore starts with `// +gobra`; a new file or import in that closure needs the header too (`tests/test_go_tooling.py`). gofmt keeps the header above `//go:build`. The `input_files` job key is not an alternative: it conflicts with the module `project_root`, and without one, v26.09 config mode drops it and aborts.
 
 ### 5.4 Gobra v26.09 facts (probe-verified)
@@ -396,7 +408,7 @@ Forbidden: changing error text, exit codes, argv, syscall flags, file modes, che
 | G2 `exec` | `internal/syspath`, `internal/cmdexec`, `internal/keepass`, `internal/config`, `cmd/nas-zfs`, `cmd/nas-setup-storage` | `go/verification/stubs/` (common) and `go/verification/stubs-exec/` | PATH-*, EXEC-*, KP-*, CFG-*, ZFS-*, STO-* |
 | G3 `fs` | `internal/hostfs`, `internal/txn`, `internal/stateio`, `internal/v2apply`, `internal/v2request`, `cmd/nas-v2` | `go/verification/stubs-fs/` | FS-*, TXN-*, STATE-*, V2-* |
 | G4 `activation` | `internal/nassecrets`, `cmd/nas-secrets` | `go/verification/stubs-activation/` | ACT-* |
-| G5 `unlock` | `internal/unlockapi`, `cmd/nas-unlock-api`, `cmd/nas-cockpit-api`, `internal/setupkp`, `internal/setuprule`, `cmd/nas-keepass-setup` | `go/verification/stubs-unlock/` | UNL-*, CKP-*, SKP-*, SET-* |
+| G5 `unlock` | `internal/unlockapi`, `cmd/nas-unlock-api`, `cmd/nas-cockpit-api`, `internal/setupkp`, `internal/setuprule`, `internal/identityrule`, `cmd/nas-keepass-setup` | `go/verification/stubs-unlock/` | UNL-*, CKP-*, SKP-*, SET-*, IDN-* |
 
 ### 6.3 Cross-group dependencies
 
@@ -434,6 +446,7 @@ Coordination rules:
 | V2 policy compilation and projection | Use validated policy types to carry route capability, storage, credential and workload authority into projections. Preserve reserved Cockpit routes, trusted identity headers and Authentik-owned membership. Preserve isolated networking by default and explicit host networking when configured. |
 | Generation selection and rollback | Bind lock, revision, candidate and rollback command to the same transaction. Demonstrate candidate validation and sealing before selection, durable claim before rollback execution, and absent-record recovery only from the authorized entry point. Keep crash and sync-failure behavior under fault tests. |
 | First-start storage | SET-02 and STO-02 bind approval and recheck. Still open: a proof that `nassetup` passes freshly captured identities to `Approve` and keeps recovery state when work is incomplete (`storage_test.go`, `firstrun_test.go`). |
+| Identity reconciliation | IDN-01..08 decide; package `identity` applies. Still open: a proof that `identity` consults them before each request with freshly read state (`accounts_test.go`, `authentik_test.go`, `syncthing_test.go`). |
 
 ## 8. Mutation evidence
 
@@ -456,6 +469,7 @@ Each group edits only its own subsection. Format: `ID | mutation | reported erro
 | GOBRA-SEC-05, line bound | Buffer limit raised by one byte in `ReadLine` | Loop invariant might not be preserved: `len(buf) <= maxRunes*utf8.UTFMax`. Checked by `--check-negative`. |
 | GOBRA-SEC-05, NUL rejection | NUL check removed in `ReadLine` | Loop invariant might not be preserved: `buf[i] != 0`. Checked by `--check-negative`. |
 | GOBRA-SEC-12, output buffer | `Collector.Wipe` leaves the bytes | Postcondition might not hold: `c.wiped()`. Checked by `--check-negative`. |
+| GOBRA-SEC-13, line split | Split at `x` instead of the newline | Precondition of call `splitLine(…)` might not hold: `v[at] == '\n'`. Checked by `--check-negative`. |
 | GOBRA-SEC-07, JSON escape | `appendEscaped` copies `"` unescaped | Assert might fail: `escaped(value0[:i+1]) == done ++ seq[byte]{ c }`. Checked by `--check-negative`. |
 | GOBRA-SEC-07, second login record | `LoginLine` accepts any password | Postcondition might not hold: `(err == nil) == password.TextSpec()`. Checked by `--check-negative`. |
 | GOBRA-SEC-08, salt length | 8-byte salt instead of 16 | Postcondition might not hold: `len(res.Salt) == 32`. Checked by `--check-negative`. |
@@ -495,6 +509,7 @@ Each group edits only its own subsection. Format: `ID | mutation | reported erro
 
 | ID | Mutation | Reported error |
 |---|---|---|
+| GOBRA-FS-02, existing directory | `O_NOFOLLOW` dropped from `MkdirExisting` | Assert might fail: `unix.OpenFlags(dir) == …`. Checked by `--check-negative`. |
 | GOBRA-FS-01, directory walk | Omit `O_NOFOLLOW` / `O_DIRECTORY` flags on `unix.Openat` in `openDir` (`unix.O_PATH` only) | Loop invariant might not be preserved: `unix.OpenFlags(fd) == directoryFlags`. Checked by `--check-negative`. |
 | GOBRA-FS-02, parent guard | Drop `!p.IsRoot()` rejection from `openParent` | Postcondition might not hold: `!p.IsRoot()`. Checked by `--check-negative`. |
 | GOBRA-FS-03, non-replacing swap | Return `nil` directly from `MoveNoReplace` without calling `move` / `Renameat2(RENAME_NOREPLACE)` | Postcondition might not hold: permission to `unix.NonReplacing()` might not suffice. Checked by `--check-negative`. |
@@ -559,3 +574,26 @@ Each group edits only its own subsection. Format: `ID | mutation | reported erro
 | GOBRA-SET-03, zero retention | Expire entries when `retain` is zero | Postcondition might not hold: `res == (retain > 0 …`. Checked by `--check-negative`. |
 | GOBRA-SET-04, DEL byte | Accept 0x7f in `SecretLine` | Loop invariant might not be preserved: `raw[j] != 0x7f`. Checked by `--check-negative`. |
 | GOBRA-SET-05, running mutation | Ignore the `running` status | Postcondition might not hold: `"running" ==> res`. Checked by `--check-negative`. |
+| GOBRA-IDN-01, reserved accounts | Leave the automation account out of `Reserved` | Postcondition might not hold: `res == (s == BootstrapUser …`. Checked by `--check-negative`. |
+| GOBRA-IDN-01, key alphabet | Accept `.` in `ValidKey` | Loop invariant might not be preserved: `keySpec(s[j])`. Checked by `--check-negative`. |
+| GOBRA-IDN-01, device groups | Accept any separator in `ValidDevice` | Loop invariant might not be preserved: `deviceSpec(j, s[j])`. Checked by `--check-negative`. |
+| GOBRA-IDN-02, folder owner | Skip the username check in `ManagedFolder` | Postcondition might not hold: `len(user) <= 64`. Checked by `--check-negative`. |
+| GOBRA-IDN-03, port overflow | Skip the port limit while reading digits | Loop invariant might not be preserved: `value <= maxPort`. Checked by `--check-negative`. |
+| GOBRA-IDN-03, port range | Skip the upper limit in `LocalEndpoint` | Postcondition might not hold: `e.Loopback()`. Checked by `--check-negative`. |
+| GOBRA-IDN-03, path alphabet | Accept `@` in an endpoint path | Loop invariant might not be preserved: `pathSpec(path[j])`. Checked by `--check-negative`. |
+| GOBRA-IDN-03, public host | Accept `/` in a public host | Loop invariant might not be preserved: `hostSpec(s[j])`. Checked by `--check-negative`. |
+| GOBRA-IDN-04, backoff | Return 0 after the third attempt | Postcondition might not hold: `minDelay <= res`. Checked by `--check-negative`. |
+| GOBRA-IDN-04, uncertain change | Count 408 as a refusal | Postcondition might not hold: `!readOnly && res == Refused ==> …`. Checked by `--check-negative`. |
+| GOBRA-IDN-04, repeated change | Ignore `readOnly` in `MayResend` | Postcondition might not hold: `res == (readOnly && …`. Checked by `--check-negative`. |
+| GOBRA-IDN-05, disabled marker | Keep the disabled marker on an active account | Postcondition might not hold: `!res.Disabled`. Checked by `--check-negative`. |
+| GOBRA-IDN-05, last administrator | Report another administrator when none is left | Postcondition might not hold: `administrators[at] != leaving`. Checked by `--check-negative`. |
+| GOBRA-IDN-05, cancellation | Ignore the operation status | Postcondition might not hold: `res == (status == "failed" && …`. Checked by `--check-negative`. |
+| GOBRA-IDN-06, foreign object | Ignore ownership in `Foreign` | Postcondition might not hold: `!(res elem seq(owned))`. Checked by `--check-negative`. |
+| GOBRA-IDN-06, deletion | Ignore ownership in `MayDelete` | Postcondition might not hold: `res == ((name elem seq(owned)) && …`. Checked by `--check-negative`. |
+| GOBRA-IDN-06, extra device | Ignore unexpected devices in `SharedExactly` | Loop invariant might not be preserved: `o[j] == local \|\| …`. Checked by `--check-negative`. |
+| GOBRA-IDN-06, foreign device | Ignore `foreign` in `DeviceOwner` | Postcondition might not hold: `ok ==> !foreign && …`. Checked by `--check-negative`. |
+| GOBRA-IDN-06, contested device | Give a contested device to the first claimant | Postcondition might not hold: `len(claimants) != 1 ==> owner == holder`. Checked by `--check-negative`. |
+| GOBRA-IDN-07, IPv4 | Accept 127/8; accept 169.254/16 | Postcondition might not hold: `v4Spec(…)`. Checked by `--check-negative`. |
+| GOBRA-IDN-07, IPv6 | Accept every first group with `c` or `d` as its second digit, or starting with `f` | Postcondition might not hold: `v6Spec(…)`. Checked by `--check-negative`. |
+| GOBRA-IDN-07, names | Accept `localhost`; accept a numeric last label | Postcondition might not hold: `dnsSpec(…)`. Checked by `--check-negative`. |
+| GOBRA-IDN-08, separator | Accept `\|` in a group name | Loop invariant might not be preserved: `plainSpec(s[j])`. Checked by `--check-negative`. |

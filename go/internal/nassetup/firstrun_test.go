@@ -39,7 +39,7 @@ func applianceRunner(t *testing.T, s *Setup, runner *fakeRunner) {
 		case strings.Contains(line, "nas-managed-services-control status"):
 			return ok(testServiceStatus), nil
 		case strings.Contains(line, "nas-identity-sync bootstrap-runtime-token"):
-			return ok(`{"token":"t1","outpostToken":"t2","username":"service"}`), nil
+			return secretOutput("runtime-token-0123456789\noutpost-token-0123456789\n"), nil
 		case strings.Contains(line, "nas-identity-sync retire-setup-application"):
 			return ok(`{"absent":true,"slug":"nas-setup"}`), nil
 		case strings.Contains(line, "nas-identity-sync apply-accounts"):

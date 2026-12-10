@@ -4,6 +4,31 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.1.6 — 2026-12-10
+
+### Added
+
+- Port Authentik and Syncthing reconciliation and account plans to Go (`nas-identity-sync`). The binary is built and tested but the installed command is still the Python one.
+
+### Changed
+
+- The Go `nas-identity-sync bootstrap-runtime-token` prints the runtime and outpost tokens as two plain lines instead of JSON, and Go setup reads them into memory that is wiped.
+- Account plans refuse the automation account and every Authentik outpost account, not only `akadmin`.
+- The Go reconciler skips and reports Syncthing settings that are invalid or claim a device in use, instead of stopping for every user.
+- Syncthing device addresses must be `dynamic` or a `tcp://` or `quic://` address of another machine. The Authentik settings form now refuses anything else, and device names with control characters.
+
+### Security
+
+- Verify with Gobra the rules for identity names and keys, credential endpoints, retries, administrator retention, group names, and Syncthing ownership and addresses.
+- Ignore and report Authentik groups whose name could pass for another group in a group header, such as `x|nas_admin`, in the Go port.
+- Withdraw Syncthing access before anything is added, so that a failed addition cannot keep it.
+- Send Authentik and Syncthing credentials only to `127.0.0.1`, never through a proxy from the environment.
+- Issue the runtime token only for a token and an enabled service account that belong to the appliance.
+- Treat every unclear answer to a change as uncertain, including redirects, so it needs recovery instead of being repeated.
+- Refuse to count disabled accounts as administrators when the base roles are repaired.
+- Remove devices that were added to a managed Syncthing folder by someone else.
+- Read the Syncthing API key in a child process that runs as the Syncthing account and returns only the key.
+
 ## 0.1.5 — 2026-12-09
 
 ### Added

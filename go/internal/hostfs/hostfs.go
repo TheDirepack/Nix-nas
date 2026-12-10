@@ -108,6 +108,34 @@ func Mkdir(p syspath.Abs, uid, gid int, mode uint32) (err error) {
 	return unix.Fchmod(dir, mode)
 }
 
+// MkdirExisting creates p inside a parent that already exists, or adopts the
+// directory that is there, and sets its ownership and permissions. No
+// component, including p itself, may be a symlink.
+//
+// @ requires p.ZeroOrClean()
+// @ ensures p.IsZero() || p.IsRoot() ==> err != nil
+func MkdirExisting(p syspath.Abs, uid, gid int, mode uint32) (err error) {
+	parent, err := openParent(p)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(parent)
+	name := p.Base()
+	if err := unix.Mkdirat(parent, name, 0o700); err != nil && !errors.Is(err, unix.EEXIST) {
+		return err
+	}
+	dir, err := unix.Openat(parent, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(dir)
+	// @ assert unix.OpenFlags(parent) == directoryFlags && unix.OpenFlags(dir) == unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC
+	if err := unix.Fchown(dir, uid, gid); err != nil {
+		return err
+	}
+	return unix.Fchmod(dir, mode)
+}
+
 // Lstat reads metadata for the directory entry itself without following symlinks.
 //
 // @ requires p.ZeroOrClean()

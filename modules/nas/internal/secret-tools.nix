@@ -30,6 +30,7 @@ let
   nasKeepass = buildNasGoModule {
     pname = "nas-keepass";
     subPackages = [
+      "cmd/nas-identity-sync"
       "cmd/nas-keepass-setup"
       "cmd/nas-operation-run"
       "cmd/nas-setup"
