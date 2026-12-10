@@ -315,7 +315,7 @@ if ((check_negative && !failed)); then
     check_mutation verifier '/^func writeInputs/,/^}/ s/writeField(h, \[\]byte(a.Username))//' 'h.Written() == prefix ++ accountFields(accounts0[:i], all)' 'Loop invariant might not be preserved'
     check_mutation password 's/if eq {/if false {/' 'bytes.EqualFoldSpec('
     check_mutation collector '/) Wipe() {/,/^}/ s/zero(c.data)//' 'c.wiped()'
-    check_mutation http "/) CutLine() /,/^}/ s/indexByte(b, '\\\\n'/indexByte(b, 'x'/" 'old(s.View()) == line.View()'
+    check_mutation http "/) CutLine() /,/^}/ s/indexByte(b, '\\\\n'/indexByte(b, 'x'/" 'seq(b) == seq(b)[0:at]' 'Assert might fail'
     check_mutation payload_builder '/^func LoginLine/,/^}/ s/if !password.isText() {/if false {/' '(err == nil) == password.TextSpec()'
     check_mutation payload_builder "s/if c == '\"' || c == /if c == /" 'escaped(value0[:i+1]) == done ++ seq[byte]{ c }' 'Assert might fail'
     check_mutation sink '/^func ReadStagedZFSKey/,/^}/ s/unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)/unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)/' 'unix.OpenFlags(fd) ==' 'Assert might fail'

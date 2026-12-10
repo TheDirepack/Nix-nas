@@ -469,7 +469,7 @@ Each group edits only its own subsection. Format: `ID | mutation | reported erro
 | GOBRA-SEC-05, line bound | Buffer limit raised by one byte in `ReadLine` | Loop invariant might not be preserved: `len(buf) <= maxRunes*utf8.UTFMax`. Checked by `--check-negative`. |
 | GOBRA-SEC-05, NUL rejection | NUL check removed in `ReadLine` | Loop invariant might not be preserved: `buf[i] != 0`. Checked by `--check-negative`. |
 | GOBRA-SEC-12, output buffer | `Collector.Wipe` leaves the bytes | Postcondition might not hold: `c.wiped()`. Checked by `--check-negative`. |
-| GOBRA-SEC-13, line split | Split at `x` instead of the newline | Postcondition might not hold: `old(s.View()) == line.View() ++ …`. Checked by `--check-negative`. |
+| GOBRA-SEC-13, line split | Split at `x` instead of the newline | Assert might fail: `seq(b) == seq(b)[0:at] ++ …`. Checked by `--check-negative`. |
 | GOBRA-SEC-07, JSON escape | `appendEscaped` copies `"` unescaped | Assert might fail: `escaped(value0[:i+1]) == done ++ seq[byte]{ c }`. Checked by `--check-negative`. |
 | GOBRA-SEC-07, second login record | `LoginLine` accepts any password | Postcondition might not hold: `(err == nil) == password.TextSpec()`. Checked by `--check-negative`. |
 | GOBRA-SEC-08, salt length | 8-byte salt instead of 16 | Postcondition might not hold: `len(res.Salt) == 32`. Checked by `--check-negative`. |
