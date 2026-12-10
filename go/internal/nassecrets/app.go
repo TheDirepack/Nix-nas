@@ -11,7 +11,8 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"syscall"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/cmdexec"
 	"github.com/TheDirepack/Nix-nas/go/internal/config"
@@ -35,6 +36,7 @@ const (
 	ExitServiceFailed  txn.Exit = 72
 	ExitNotReady       txn.Exit = 73
 	ExitNotActive      txn.Exit = 74
+	ExitWrongPassword  txn.Exit = keepass.ExitWrongPassword
 	ExitManualRecovery          = txn.ExitManualRecovery
 	ExitHangup         txn.Exit = 129
 	ExitInterrupt      txn.Exit = 130
@@ -123,7 +125,7 @@ type App struct {
 
 /*@
 pred (a *App) Inv() {
-	acc(a, _) && acc(a.S, _) && validSettings(a.S) && (a.S.KeyFile != nil ==> acc(a.S.KeyFile, _)) &&
+	acc(a, _) && acc(a.S, _) && ValidSettings(a.S) && (a.S.KeyFile != nil ==> acc(a.S.KeyFile, _)) &&
 	a.R != nil && acc(a.R.Mem(), _) && a.In != nil && a.Out != nil && a.Err != nil && acc(hardening.DumpsDisabled(), _)
 }
 
@@ -134,13 +136,13 @@ pred (a *App) StdinMem() {
 ghost
 requires acc(s, _)
 decreases
-pure func validSettings(s *config.Settings) bool {
-	return !s.Database.IsZero() && !s.SecretRoot.IsZero() && !s.RuntimeRoot.IsZero() &&
-		!s.LockFile.IsZero() && !s.SetupState.IsZero() && !s.V2SystemdState.IsZero() &&
-		!s.BootstrapAuthentikDir.IsZero() && !s.AuthentikRuntimeEnvironmentFile.IsZero() &&
-		!s.AuthentikUnlockedEnvironmentFile.IsZero() && !s.AuthentikRuntimeOutpostTokenFile.IsZero() &&
-		!s.AuthentikAPITokenFile.IsZero() && !s.AuthentikRuntimeAPITokenFile.IsZero() &&
-		!s.OperationRunner.IsZero()
+pure func ValidSettings(s *config.Settings) bool {
+	return s.Database.IsClean() && s.SecretRoot.IsClean() && s.RuntimeRoot.IsClean() &&
+		s.LockFile.IsClean() && s.SetupState.IsClean() && s.V2SystemdState.IsClean() &&
+		s.BootstrapAuthentikDir.IsClean() && s.AuthentikRuntimeEnvironmentFile.IsClean() &&
+		s.AuthentikUnlockedEnvironmentFile.IsClean() && s.AuthentikRuntimeOutpostTokenFile.IsClean() &&
+		s.AuthentikAPITokenFile.IsClean() && s.AuthentikRuntimeAPITokenFile.IsClean() &&
+		s.OperationRunner.IsClean()
 }
 @*/
 
@@ -206,7 +208,7 @@ func (a *App) rootTest(ctx context.Context, flag string, p syspath.Abs) bool {
 	return a.rootOK(ctx, cmdexec.Root(cmdexec.Test, cmdexec.Word(flag), p))
 }
 
-// @ requires ctx != nil && acc(a.Inv(), _)
+// @ requires ctx != nil && acc(a.Inv(), _) && p.IsClean()
 func (a *App) removeFile(ctx context.Context, p syspath.Abs) (err error) {
 	// @ unfold acc(a.Inv(), _)
 	if !a.Escalates {
@@ -215,7 +217,7 @@ func (a *App) removeFile(ctx context.Context, p syspath.Abs) (err error) {
 	return a.root(ctx, cmdexec.Root(cmdexec.Rm, cmdexec.Word("-f"), cmdexec.Word("--"), p))
 }
 
-// @ requires ctx != nil && acc(a.Inv(), _)
+// @ requires ctx != nil && acc(a.Inv(), _) && target.IsClean() && p.IsClean()
 func (a *App) replaceLink(ctx context.Context, target, p syspath.Abs) (err error) {
 	// @ unfold acc(a.Inv(), _)
 	if !a.Escalates {
@@ -234,27 +236,23 @@ func statusOf(code int) (res txn.Exit) {
 	return txn.Exit(code)
 }
 
-/*@
-pred lockHeld(f *os.File)
-@*/
-
 // lock takes the non-blocking nas-secrets flock for the process lifetime.
 //
-// @ trusted
 // @ requires acc(a.Inv(), _)
-// @ ensures err == nil ==> f != nil && lockHeld(f)
+// @ ensures err == nil ==> f != nil && unix.Flocked()
 // @ ensures err != nil ==> f == nil
-// @ decreases _
 func (a *App) lock() (f *os.File, err error) {
-	f, err = os.OpenFile(a.S.LockFile.String(), os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	// @ unfold acc(a.Inv(), _)
+	path := a.S.LockFile.String()
+	fd, err := unix.Open(path, unix.O_WRONLY|unix.O_CREAT|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
 	if err != nil {
 		return nil, fail(ExitFailure, "Unable to open the NAS secret lock: %v", err)
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil { // #nosec -- fd fits int
-		_ = f.Close()
+	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		_ = unix.Close(fd)
 		return nil, fail(ExitFailure, "Another NAS secret operation is already running.")
 	}
-	return f, nil
+	return os.NewFile(uintptr(fd), path), nil // #nosec G115 -- open succeeded
 }
 
 func isRegularFile(path string) bool {
@@ -331,7 +329,10 @@ func (a *App) unlock(ctx context.Context, src PasswordSource) (sess *keepass.Ses
 	sess, err = a.database().Unlock(ctx, pw)
 	if err != nil {
 		pw.Destroy()
-		return nil, fail(ExitFailure, "%s", keepass.WrongPasswordMarker)
+		if errors.Is(err, keepass.ErrWrongPassword) {
+			return nil, fail(ExitWrongPassword, "Unable to unlock the KeePassXC database.")
+		}
+		return nil, fail(ExitFailure, "Unable to run the KeePassXC command-line client.")
 	}
 	return sess, nil
 }

@@ -31,6 +31,8 @@ let
     pname = "nas-keepass";
     subPackages = [
       "cmd/nas-keepass-setup"
+      "cmd/nas-operation-run"
+      "cmd/nas-setup"
       "cmd/nas-secrets"
       "cmd/nas-setup-storage"
       "cmd/nas-unlock-api"

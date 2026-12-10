@@ -49,9 +49,9 @@ func (s *Stdin) ReadByte() (c byte, err error) {
 	// @ invariant acc(&s.f) && acc(&s.one) && s.one[0] == 0
 	for {
 		n, err := s.f.Read(s.one[:])
+		c := s.one[0]
+		s.one[0] = 0
 		if n == 1 {
-			c := s.one[0]
-			s.one[0] = 0
 			// @ fold s.Mem()
 			return c, nil
 		}
@@ -178,10 +178,13 @@ inputError implements error
 // @ decreases
 func (e inputError) Error() string { return string(e) }
 
+// MaxPlainLine bounds a non-secret line; a sysfs device path can exceed 255.
+const MaxPlainLine = 1024
+
 // PlainLine reads one bounded non-secret line such as a username.
 //
 // @ preserves s.Mem()
-// @ ensures err == nil ==> 1 <= len(res) && len(res) <= 256
+// @ ensures err == nil ==> 1 <= len(res) && len(res) <= MaxPlainLine
 // @ ensures err == nil ==> forall i int :: { res[i] } 0 <= i && i < len(res) ==> res[i] >= 0x20 && res[i] != 0x7f
 // @ decreases
 func (s *Stdin) PlainLine() (res string, err error) {
@@ -190,9 +193,9 @@ func (s *Stdin) PlainLine() (res string, err error) {
 	// @ invariant forall j int :: { &out[j] } 0 <= j && j < len(out) ==> acc(&out[j])
 	// @ invariant len(out) == reads
 	// @ invariant forall j int :: { out[j] } 0 <= j && j < len(out) ==> out[j] >= 0x20 && out[j] != 0x7f
-	// @ invariant 0 <= reads && reads <= 257
-	// @ decreases 257 - reads
-	for reads := 0; reads < 257; reads++ {
+	// @ invariant 0 <= reads && reads <= MaxPlainLine+1
+	// @ decreases MaxPlainLine + 1 - reads
+	for reads := 0; reads <= MaxPlainLine; reads++ {
 		c, err := s.ReadByte()
 		if err != nil {
 			return "", ErrPlainLine

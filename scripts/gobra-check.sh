@@ -7,6 +7,8 @@ cd "$(dirname "$self")/../go"
 # Packages with deliberate-violation controls below; v2request is optional
 # until its migration section lands.
 negative_packages=(
+  cmd/nas-setup-storage
+  cmd/nas-zfs
   internal/cmdexec
   internal/config
   internal/hardening
@@ -16,6 +18,7 @@ negative_packages=(
   internal/nassecrets
   internal/secret
   internal/setupkp
+  internal/setuprule
   internal/syspath
   internal/txn
   internal/unlockapi
@@ -184,7 +187,7 @@ if ((check_negative)); then
   source_root="$fixture_root/source"
   cp -R "$negative_job" "$fixture_root/baseline"
   mkdir -p "$source_root"
-  cp -R internal gobra-mod.json go.mod go.sum verification "$source_root/"
+  cp -R cmd internal gobra-mod.json go.mod go.sum verification "$source_root/"
 fi
 
 failed=0
@@ -260,15 +263,18 @@ if ((check_negative && !failed)); then
 
   if [[ "$negative_job" == internal/lineio ]]; then
     check_mutation lineio 's/return ErrExtraInput/return nil/' '(res == nil) == errors.Is(err, eof)'
-    check_mutation lineio 's/len(out) == 0 ||/len(out) < 0 ||/' 'err == nil ==> 1 <= len(res) && len(res) <= 256'
+    check_mutation lineio 's/len(out) == 0 ||/len(out) < 0 ||/' 'err == nil ==> 1 <= len(res) && len(res) <= MaxPlainLine'
     exit "$failed"
   fi
 
   if [[ "$negative_job" == internal/syspath ]]; then
-    check_mutation syspath 's/if !strings\.HasPrefix(s, "\/")/if false/' 'res.IsRooted()'
-    check_mutation syspath 's/if part == "\.\."/if part == "..."/' 'strings.SplitSpec(s, "/")[j] != ".."' 'Loop invariant might not be preserved'
-    check_mutation syspath 's/s == "\.\."/s == "..."/' 'res.String() != ".."'
-    check_mutation syspath 's/ || strings\.HasPrefix(s, "-")//' '!strings.HasPrefix(s, "-")'
+    check_mutation syspath "s/if len(s) == 0 || s\[0\] != '\/' {/if len(s) == 0 {/" 'res.IsClean()'
+    check_mutation syspath 's/if len(s) > 1 \&\& !cleanComponents(s) {/if false {/' 'res.IsClean()'
+    check_mutation syspath '/^func isControl/ s/ || c == 0x7f }/ }/' 'res == ControlSpec(c)'
+    check_mutation syspath "s/return s\[i+1\] != '\.' || .*/return true/" 'res == ComponentSpec(s, i)'
+    check_mutation syspath "s/if s\[i\] == '\/' || isControl(s\[i\]) {/if isControl(s[i]) {/" "s[j] != '/'" 'Loop invariant might not be preserved'
+    check_mutation syspath "s/ || s\[0\] == '-' || s\[0\] == '\.' {/ || s[0] == '.' {/" 'res == UnitSpec(s)'
+    check_mutation syspath 's/ || !isLower(s\[0\]) {/ {/' 'res == AccountSpec(s)'
     check_mutation syspath 's/ || !strings\.HasSuffix(s, "\.target")//' 'strings.HasSuffix(s, ".target")'
     check_mutation syspath 's/strings\.HasPrefix(b\.p, a\.p+"\/")/false/' 'a.Overlaps(b) == b.Overlaps(a)'
     exit "$failed"
@@ -277,6 +283,7 @@ if ((check_negative && !failed)); then
   if [[ "$negative_job" == internal/hostfs ]]; then
     check_mutation hostfs 's/child, err := unix\.Openat(fd, part, directoryFlags, 0)/child, err := unix.Openat(fd, part, unix.O_PATH, 0)/' 'unix.OpenFlags(fd) == directoryFlags' 'Loop invariant might not be preserved'
     check_mutation hostfs '/^func openParent/,/^func / s/p\.IsZero() || p\.IsRoot()/p.IsZero()/' '!p.IsRoot()'
+    check_mutation hostfs '/^func move/,/^func / s/if dst\.IsZero() || dst\.IsRoot() {/if false {/' 'a.IsClean()' 'Precondition of call dst.Dir\(\) might not hold'
     check_mutation hostfs 's/return move(src, dst, nil)/return nil/' 'unix.NonReplacing()'
     check_mutation hostfs 's/if initial\.Mode&unix\.S_IFMT != unix\.S_IFREG/if false/' 'initial.Mode&unix.S_IFMT == unix.S_IFREG' 'Assert might fail'
     exit "$failed"
@@ -302,26 +309,29 @@ if ((check_negative && !failed)); then
     check_mutation password 's/case s.RuneCount() > MaxLineRunes:/case s.RuneCount() > MaxLineRunes+1:/' 's.RuneCountSpec() <= MaxLineRunes'
     check_mutation password 's/if len(buf) == maxRunes\*utf8.UTFMax {/if len(buf) == maxRunes*utf8.UTFMax+1 {/' 'len(buf) <= maxRunes*utf8.UTFMax' 'Loop invariant might not be preserved'
     check_mutation password 's/if c == 0 {/if false {/' 'buf[i] != 0' 'Loop invariant might not be preserved'
-    check_mutation verifier "s/case 'a' <= c \&\& c <= 'f':/case 'a' <= c \&\& c <= 'g':/" 'hexSpec(b[k])' 'Loop invariant might not be preserved'
-    check_mutation verifier "s/case c == '\"' || c < 0x20:/case c == '\"':/" 'raw[i+1] >= 0x20' 'Assert might fail'
     check_mutation verifier 's/salt := make(\[\]byte, 16)/salt := make([]byte, 8)/' 'len(res.Salt) == 32'
+    check_mutation verifier '/^func writeInputs/,/^}/ s/writeField(h, \[\]byte(a.Username))//' 'h.Written() == prefix ++ accountFields(accounts0[:i], all)' 'Loop invariant might not be preserved'
+    check_mutation password 's/if eq {/if false {/' 'bytes.EqualFoldSpec('
+    check_mutation collector '/) Wipe() {/,/^}/ s/zero(c.data)//' 'c.wiped()'
+    check_mutation payload_builder '/^func LoginLine/,/^}/ s/if !password.isText() {/if false {/' '(err == nil) == password.TextSpec()'
+    check_mutation payload_builder "s/if c == '\"' || c == /if c == /" 'escaped(value0[:i+1]) == done ++ seq[byte]{ c }' 'Assert might fail'
     check_mutation sink '/^func ReadStagedZFSKey/,/^}/ s/unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)/unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)/' 'unix.OpenFlags(fd) ==' 'Assert might fail'
     exit "$failed"
   fi
 
   if [[ "$negative_job" == internal/unlockapi ]]; then
     check_mutation request 's/len(origins) != 1 || r.Host == ""/len(origins) != 1/' 'nOrigins == 1 && r.Host != ""'
-    check_mutation request 's/if origin == expected+":"+port {/if true {/' 'gOrigin == "https://"+gHost+":"+gPort'
-    check_mutation request 's/trimmed == AdminGroup/strings.HasPrefix(trimmed, AdminGroup)/' 'gTrimmed == AdminGroup'
+    check_mutation request 's/ || origins\[0\] != "https:\/\/"+r.Host {/ {/' 'origin == "https://"+r.Host'
+    check_mutation request 's/if items\[i\] == AdminGroup {/if strings.HasPrefix(items[i], AdminGroup) {/' 'strings.SplitSpec(header, "|")[i] == AdminGroup' 'Assert might fail'
     check_mutation request 's/len(groups) == 1$/len(groups) >= 1/' 'nGroups == 1'
-    check_mutation request 's/r.ContentLength > MaxBodyBytes ||/r.ContentLength > MaxBodyBytes+1 ||/' 'r.ContentLength <= MaxBodyBytes' 'Assert might fail'
-    check_mutation request 's/len(r.TransferEncoding) > 0 || //' 'len(r.TransferEncoding) == 0'
-    check_mutation request "s/s\[i\] > '9'/s[i] > ':'/" "s[j] <= '9'" 'Loop invariant might not be preserved'
-    check_mutation request 's/case value.HasControl():/case false:/' '!res.Password().Inner().HasControlSpec()'
+    check_mutation request 's/r.ContentLength > MaxBodyBytes {/r.ContentLength > MaxBodyBytes+1 {/' 'r.ContentLength <= MaxBodyBytes'
+    check_mutation request 's/if r.ContentLength <= 0 {/if r.ContentLength < 0 {/' '0 < r.ContentLength'
+    check_mutation request 's/if value.HasControl() {/if false {/' '!res.Password().Inner().HasControlSpec()'
     check_mutation server 's/return http.StatusUnauthorized/return http.StatusForbidden/' 'o == WrongPassword ==> res == http.StatusUnauthorized'
     check_mutation server 's/return 32 \* FailureBackoffBase/return 16 * FailureBackoffBase/' 'failures <= 6 ==> res == FailureBackoffBase * time.Duration(pow2(failures-1))'
-    check_mutation server 's/(d + time.Second - 1) \/ time.Second/d \/ time.Second/' 'd > 0 ==> res >= 1'
+    check_mutation server 's/(d + time.Second - 1) \/ time.Second/d \/ time.Second/' '1 <= res'
     check_mutation server 's/if wait > 0 {/if wait > 1 {/' 'gWait > 0 ==> aerr != nil'
+    check_mutation server 's/ok = c.n < MaxConnections$/ok = c.n <= MaxConnections/' 'c.n <= MaxConnections' 'Fold might fail'
     exit "$failed"
   fi
 
@@ -329,6 +339,7 @@ if ((check_negative && !failed)); then
     check_mutation commands 's/CmdShowNtfyPassword, CmdShowZFSKey, CmdShowZFSKeyStdin, CmdShowAuthentikBootstrap:/CmdShowNtfyPassword, CmdShowZFSKeyStdin, CmdShowAuthentikBootstrap:/' '!res == (c == CmdStatus'
     check_mutation commands '/^func ParseCommand/,/^}/ s/return 0, false/return CmdInit, true/' 'ok ==> name == "init"'
     check_mutation app 's/if code <= 0 || code > 255 {/if code < 0 || code > 255 {/' '1 <= res'
+    check_mutation app 's/unix.LOCK_EX|unix.LOCK_NB/unix.LOCK_NB/' 'Permission to unix.Flocked() might not suffice'
     check_mutation activate 's/^\t\treturn ExitTerminate$/\t\treturn 0/' '1 <= res'
     exit "$failed"
   fi
@@ -341,19 +352,54 @@ if ((check_negative && !failed)); then
     exit "$failed"
   fi
 
+  if [[ "$negative_job" == internal/setuprule ]]; then
+    check_mutation names 's/ || !isLetter(s\[0\]) {$/ {/' 'res == (1 <= len(s)'
+    check_mutation names 's/return identifier(s, 64) }/return identifier(s, 65) }/' 'len(s) <= 64'
+    check_mutation names 's/ || s == "log" || / || /' '!reservedPool(s)'
+    check_mutation names 's/if !syspath.StartsComponent(s, i+1) {/if false {/' 'syspath.ComponentSpec(s, j+1)' 'Loop invariant might not be preserved'
+    check_mutation devices 's/return a == b }/return a.Path == b.Path }/' 'res == (a == b)'
+    check_mutation devices 's/return a.Path == b.Path || a.MajorMinor == b.MajorMinor$/return a.Path == b.Path/' 'res == (a.Path == b.Path || a.MajorMinor == b.MajorMinor)'
+    check_mutation devices 's/if confirmed\[i\] == path {/if confirmed[i] == path || i == 0 {/' 'res == confirms(confirmed, path)'
+    check_mutation devices 's/^\tif started {/\tif false {/' '!started'
+    check_mutation devices 's/^\tif !destructive {/\tif false {/' 'destructive'
+    check_mutation limits 's/return retain > 0 \&\& /return /' 'res == (retain > 0'
+    check_mutation line 's/ || raw\[i\] == 0x7f {/ {/' 'raw[j] != 0x7f' 'Loop invariant might not be preserved'
+    check_mutation recovery 's/return p.Status == "running" ||/return/' '"running" ==> res'
+    exit "$failed"
+  fi
+
+  if [[ "$negative_job" == cmd/nas-setup-storage ]]; then
+    check_mutation main '/^func createPool/,/^}/ { /^\tif err := target.verify(p.Devices); err != nil {$/,/^\t}$/d }' 'Permission to Checked(disks) might not suffice' 'Precondition of call .* might not hold'
+    check_mutation main '/^func createPool/,/^}/ { /^\t\t\tif err := target.verify(p.Devices); err != nil {$/,/^\t\t\t}$/d }' 'Permission to Checked(disks) might not suffice' 'Precondition of call .* might not hold'
+    check_mutation main 's/ || p.Ashift > 16 {/ {/' 'p.Ashift <= 16'
+    check_mutation devices 's/unix.Open(disk.Path, unix.O_RDONLY|unix.O_EXCL|/unix.Open(disk.Path, unix.O_RDONLY|/' 'unix.OpenFlags(fd) ==' 'Precondition of call .* might not hold'
+    check_mutation devices 's/if observed != disk {/if false {/' 'observed == disk' 'Precondition of call .* might not hold'
+    check_mutation devices 's/if !writable {/if false {/' 'Assertion writable might not hold' 'Precondition of call .* might not hold'
+    exit "$failed"
+  fi
+
+  if [[ "$negative_job" == cmd/nas-zfs ]]; then
+    check_mutation lifecycle 's/if stored != fingerprint {/if false {/' 'stored == fingerprint' 'Assert might fail'
+    check_mutation lifecycle 's/if fingerprint != stored {/if false {/' 'fingerprint == stored' 'Assert might fail'
+    check_mutation main 's/if !setuprule.ValidPool(s.Pool) || !setuprule.ValidDataset(s.Dataset, s.Pool) {/if !setuprule.ValidPool(s.Pool) {/' 'len(s.Dataset) <= 255'
+    check_mutation main "s/ || s\[0\] < 'a' || s\[0\] > 'z' {/ {/" "'a' <= s[0]"
+    exit "$failed"
+  fi
+
   if [[ "$negative_job" == internal/txn ]]; then
     check_mutation txn 's/return RolledBack{Status: ExitManualRecovery}$/return RolledBack{Status: primary}/' '!res.Complete ==> res.Status == ExitManualRecovery'
     check_mutation txn 's/if primary == 0 {/if false {/' 'primary == 0 ==> res.Status == ExitManualRecovery'
     check_mutation txn '/^func (c \*core) rollback/,/^}/ s/if c.commit {/if false {/' '!c.commit' 'Precondition of call .* might not hold'
     check_mutation txn 's/case root.Overlaps(stage):/case false:/' '!root.Overlaps(stage)'
-    check_mutation txn 's/if v.IsRoot() {/if false {/' '!paths[j].IsZero() && !paths[j].IsRoot()' 'Loop invariant might not be preserved'
+    check_mutation txn 's/if v.IsRoot() {/if false {/' 'paths[j].IsClean() && !paths[j].IsRoot()' 'Loop invariant might not be preserved'
     exit "$failed"
   fi
 
   if [[ "$negative_job" == internal/config ]]; then
     check_mutation config 's/ || u.User != nil {/ {/' 'res.AuthentikReadyURL.Scheme == "http" && res.AuthentikReadyURL.Host != "" && res.AuthentikReadyURL.User == nil'
     check_mutation config 's/u.Scheme != "http"/u.Scheme != "https"/' 'res.AuthentikReadyURL.Scheme == "http"'
-    check_mutation config '/^func abs/,/^}/ s/if err != nil {/if false {/' 'len(*errs) == old(len(*errs)) ==> !res.IsZero()'
+    check_mutation config "s/ || c == '\\\\'' || c == '\"' / /" 'emailByteSpec(s[j])' 'Loop invariant might not be preserved'
+    check_mutation config '/^func abs/,/^}/ s/if err != nil {/if false {/' 'len(*errs) == old(len(*errs)) ==> res.IsClean()'
     exit "$failed"
   fi
 

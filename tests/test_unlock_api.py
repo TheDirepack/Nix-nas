@@ -24,7 +24,7 @@ from tests.go_binaries import binary
 PASSWORD = "correct horse battery staple"
 HOST = "nas.local:8443"
 ORIGIN = "https://nas.local:8443"
-MAX_BODY_BYTES = 8192
+MAX_BODY_BYTES = 16384
 
 
 class UnixHTTPConnection(http.client.HTTPConnection):
@@ -58,7 +58,7 @@ class Fixture:
             'if [ "$line" = "explode" ]; then echo "Protected service target failed to start" >&2; exit 71; fi\n'
             'if [ "$line" = "slow down" ]; then trap \'kill "$sleeper"; wait "$sleeper"; sleep 0.1; echo rolled-back >> "$FAKE_ACTIVATION_LOG"; exit 143\' TERM; sleep 30 >/dev/null 2>&1 & sleeper=$!; wait "$sleeper"; fi\n'
             'echo "Unable to unlock the KeePassXC database." >&2\n'
-            "exit 1\n",
+            "exit 75\n",
             encoding="utf-8",
         )
         self.coordinator = root / "coordinated-nas-secrets"
@@ -164,7 +164,7 @@ class UnlockApiTests(unittest.TestCase):
         self,
         method: str,
         path: str,
-        body: object | None = None,
+        password: str | None = None,
         *,
         headers: dict[str, str | None] | None = None,
         raw: bytes | None = None,
@@ -175,11 +175,11 @@ class UnlockApiTests(unittest.TestCase):
             "Origin": ORIGIN,
             "Remote-User": "alice",
             "Remote-Groups": "users|nas_admin",
-            "Content-Type": "application/json",
+            "Content-Type": "application/octet-stream",
         }
         if headers is not None:
             default.update(headers)
-        payload = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
+        payload = raw if raw is not None else (password.encode() if password is not None else None)
         sent = {key: value for key, value in default.items() if value is not None}
         try:
             connection.request(method, path, body=payload, headers=sent)
@@ -196,7 +196,7 @@ class UnlockApiTests(unittest.TestCase):
         self.assertEqual(response.getheader("Cache-Control"), "no-store")
 
     def test_correct_password_unlocks_and_travels_only_on_stdin(self) -> None:
-        status, body, _ = self.request("POST", "/unlock/api/activate", {"password": PASSWORD})
+        status, body, _ = self.request("POST", "/unlock/api/activate", PASSWORD)
         self.assertEqual(status, 200, body)
         self.assertEqual(body, {"locked": False, "unlocked": True})
         self.assertEqual(self.fixture.log(), ["nas-secrets activate-stdin"])
@@ -204,7 +204,7 @@ class UnlockApiTests(unittest.TestCase):
         self.assertTrue(self.fixture.ready.exists())
 
     def test_wrong_password_is_rejected_and_locked_identity_restarted(self) -> None:
-        status, body, _ = self.request("POST", "/unlock/api/activate", {"password": "not the password"})
+        status, body, _ = self.request("POST", "/unlock/api/activate", "not the password")
         self.assertEqual(status, 401)
         self.assertIn("not accepted", str(body["error"]))
         self.assertIn(
@@ -213,15 +213,15 @@ class UnlockApiTests(unittest.TestCase):
         )
 
     def test_activation_failure_is_reported_without_details(self) -> None:
-        status, body, _ = self.request("POST", "/unlock/api/activate", {"password": "explode"})
+        status, body, _ = self.request("POST", "/unlock/api/activate", "explode")
         self.assertEqual(status, 500)
         self.assertIn("rolled back", str(body["error"]))
         self.assertIn("status 71", str(body["error"]))
         self.assertNotIn("Protected service target", str(body["error"]))
 
     def test_failures_back_off(self) -> None:
-        self.request("POST", "/unlock/api/activate", {"password": "wrong one"})
-        status, body, response = self.request("POST", "/unlock/api/activate", {"password": PASSWORD})
+        self.request("POST", "/unlock/api/activate", "wrong one")
+        status, body, response = self.request("POST", "/unlock/api/activate", PASSWORD)
         self.assertEqual(status, 429, body)
         self.assertGreater(int(response.getheader("Retry-After") or 0), 0)
         self.assertFalse(self.fixture.ready.exists())
@@ -230,35 +230,40 @@ class UnlockApiTests(unittest.TestCase):
         self.assertGreater(int(str(body["retryAfterSeconds"])), 0)
 
     def test_requires_nas_admin_group(self) -> None:
-        for groups in ("users", "nas_administrators", "", None):
+        for groups in (
+            "users",
+            "nas_administrators",
+            "x,nas_admin",
+            "nas_admin, users",
+            "NAS_ADMIN",
+            "",
+            None,
+        ):
             with self.subTest(groups=groups):
-                status, _, _ = self.request(
-                    "POST", "/unlock/api/activate", {"password": PASSWORD}, headers={"Remote-Groups": groups}
-                )
+                status, _, _ = self.request("POST", "/unlock/api/activate", PASSWORD, headers={"Remote-Groups": groups})
                 self.assertEqual(status, 403)
-        status, _, _ = self.request("POST", "/unlock/api/activate", {"password": PASSWORD}, headers={"Remote-User": ""})
+        status, _, _ = self.request("POST", "/unlock/api/activate", PASSWORD, headers={"Remote-User": ""})
         self.assertEqual(status, 403)
         self.assertEqual(self.fixture.log(), [])
 
     def test_requires_same_origin(self) -> None:
-        for origin in (None, "https://evil.example", "http://nas.local:8443", "null"):
+        for origin in (None, "https://evil.example", "http://nas.local:8443", "https://nas.local", "null"):
             with self.subTest(origin=origin):
-                status, _, _ = self.request(
-                    "POST", "/unlock/api/activate", {"password": PASSWORD}, headers={"Origin": origin}
-                )
+                status, _, _ = self.request("POST", "/unlock/api/activate", PASSWORD, headers={"Origin": origin})
                 self.assertEqual(status, 403)
         self.assertEqual(self.fixture.log(), [])
 
     def test_rejects_malformed_requests(self) -> None:
-        cases = [
+        cases: list[tuple[dict[str, str | None], bytes, int]] = [
             ({"Content-Type": "application/x-www-form-urlencoded"}, b"password=x", 415),
-            ({}, b"{not json", 400),
-            ({}, json.dumps({"password": PASSWORD, "extra": 1}).encode(), 400),
-            ({}, json.dumps({"password": ""}).encode(), 400),
-            ({}, json.dumps({"password": "a\nb"}).encode(), 400),
-            ({}, json.dumps({"password": "x" * 5000}).encode(), 400),
-            ({}, json.dumps({"password": 7}).encode(), 400),
-            ({}, json.dumps(["password"]).encode(), 400),
+            ({"Content-Type": "text/plain"}, PASSWORD.encode(), 415),
+            ({"Content-Type": "application/json"}, json.dumps({"password": PASSWORD}).encode(), 415),
+            ({"Content-Type": None}, PASSWORD.encode(), 415),
+            ({}, b"", 411),
+            ({}, b"a\nb", 400),
+            ({}, b"a\x00b", 400),
+            ({}, b"\xff\xfe", 400),
+            ({}, b"x" * 5000, 400),
         ]
         for headers, raw, expected in cases:
             with self.subTest(expected=expected, raw=raw[:30]):
@@ -274,7 +279,7 @@ class UnlockApiTests(unittest.TestCase):
             ("Origin", ORIGIN),
             ("Remote-User", "alice"),
             ("Remote-Groups", "nas_admin"),
-            ("Content-Type", "application/json"),
+            ("Content-Type", "application/octet-stream"),
         ):
             connection.putheader(name, value)
         connection.endheaders()
@@ -301,23 +306,23 @@ class UnlockApiTests(unittest.TestCase):
 
     def test_refuses_before_setup_and_is_idempotent_when_unlocked(self) -> None:
         self.fixture.state.unlink()
-        status, _, _ = self.request("POST", "/unlock/api/activate", {"password": PASSWORD})
+        status, _, _ = self.request("POST", "/unlock/api/activate", PASSWORD)
         self.assertEqual(status, 409)
         self.fixture.state.write_text("{}", encoding="utf-8")
         self.fixture.ready.write_text("", encoding="utf-8")
-        status, body, _ = self.request("POST", "/unlock/api/activate", {"password": PASSWORD})
+        status, body, _ = self.request("POST", "/unlock/api/activate", PASSWORD)
         self.assertEqual((status, body), (200, {"locked": False, "unlocked": True}))
         self.assertEqual(self.fixture.log(), [])
 
     def test_failure_after_unlock_skips_locked_identity_restore(self) -> None:
         self.fixture.ready.write_text("", encoding="utf-8")
-        status, _, _ = self.request("POST", "/unlock/api/activate", {"password": "explode"})
+        status, _, _ = self.request("POST", "/unlock/api/activate", "explode")
         self.assertEqual(status, 200, "an unlocked appliance answers idempotently without activation")
         self.assertEqual(self.fixture.log(), [])
 
     def test_unknown_paths_are_not_found(self) -> None:
         self.assertEqual(self.request("GET", "/unlock/api/other")[0], 404)
-        self.assertEqual(self.request("POST", "/unlock/api/status", {"password": PASSWORD})[0], 404)
+        self.assertEqual(self.request("POST", "/unlock/api/status", PASSWORD)[0], 404)
         self.assertEqual(self.request("GET", "/unlock/api/activate")[0], 404)
 
     def test_socket_mode_is_group_shared(self) -> None:
@@ -329,7 +334,7 @@ class ActivationTimeoutTests(UnlockApiTests):
 
     def test_activation_timeout_is_reported_and_rollback_is_signalled(self) -> None:
         started = time.monotonic()
-        status, body, _ = self.request("POST", "/unlock/api/activate", {"password": "slow down"})
+        status, body, _ = self.request("POST", "/unlock/api/activate", "slow down")
         self.assertEqual(status, 504, body)
         self.assertLess(time.monotonic() - started, 9, "SIGTERM must reach nas-secrets so it can roll back")
         log = self.fixture.log()

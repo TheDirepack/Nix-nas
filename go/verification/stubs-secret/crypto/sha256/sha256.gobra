@@ -10,9 +10,11 @@ import (
 )
 
 // "New returns a new hash.Hash computing the SHA256 checksum."
-ensures r0 != nil
+ensures r0 != nil && r0.Mem() && r0.Written() == seq[byte]{}
 decreases _
 func New() (r0 hash.Hash)
 
+requires forall i int :: { &data[i] } 0 <= i && i < len(data) ==> acc(&data[i], 1/1024)
+ensures forall i int :: { &data[i] } 0 <= i && i < len(data) ==> acc(&data[i], 1/1024)
 decreases _
 func Sum256(data []byte) (r0 [32]byte)

@@ -524,12 +524,6 @@ func stream(o Output, inherit *os.File, buf *bytes.Buffer) (res io.Writer) {
 	return res
 }
 
-// wipeCapture zeroes the captured stdout buffer.
-//
-// @ trusted
-// @ decreases _
-func wipeCapture(buf *bytes.Buffer) { clear(buf.Bytes()) }
-
 // closeQuietly closes the child's copy of the pipe read end.
 //
 // @ decreases _
@@ -537,11 +531,16 @@ func closeQuietly(f *os.File) { _ = f.Close() }
 
 // spawnAndWait sets the cancellation signal, starts cmd, feeds the payload
 // on its own goroutine, and waits. started is false only when Start failed.
+// The child's output lands in the collector or buffers that cmd refers to.
 //
 // @ trusted
+// @ requires acc(cmd)
 // @ requires stdin == nil ==> pipe == nil && readEnd == nil
+// @ requires collector != nil ==> collector.Mem() && cmd.Stdout === collector
+// @ ensures acc(cmd)
+// @ ensures collector != nil ==> collector.Mem()
 // @ decreases _
-func spawnAndWait(cmd *exec.Cmd, stdin *secret.Payload, pipe *secret.StdinPipe, readEnd *os.File) (started bool, err error) {
+func spawnAndWait(cmd *exec.Cmd, stdin *secret.Payload, pipe *secret.StdinPipe, readEnd *os.File /*@, ghost collector *secret.Collector @*/) (started bool, err error) {
 	// SIGTERM lets nas-secrets roll back; SIGKILL follows only after Grace.
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	if err := cmd.Start(); err != nil {
@@ -600,11 +599,13 @@ func (r *OS) run(ctx context.Context, argv []string, stdin *secret.Payload, stdo
 	var errBuf /*@@@*/ bytes.Buffer
 	// @ outBuf.Init()
 	// @ errBuf.Init()
-	if secretOut {
-		stdout = Capture
-		defer wipeCapture(&outBuf)
-	}
 	cmd.Stdout = stream(stdout, os.Stdout, &outBuf)
+	var collector *secret.Collector
+	if secretOut {
+		collector = secret.NewCollector()
+		defer collector.Wipe()
+		cmd.Stdout = collector
+	}
 	cmd.Stderr = stream(stderr, os.Stderr, &errBuf)
 	cmd.WaitDelay = Grace
 	if terminationGroup {
@@ -624,7 +625,7 @@ func (r *OS) run(ctx context.Context, argv []string, stdin *secret.Payload, stdo
 		defer closeQuietly(rd)
 	}
 	// @ assert stdin == nil ==> cmd.Stdin == nil && pipe == nil
-	started, werr := spawnAndWait(cmd, stdin, pipe, readEnd)
+	started, werr := spawnAndWait(cmd, stdin, pipe, readEnd /*@, collector @*/)
 	// @ declassify(started)
 	if !started {
 		return secret.Empty(), Result{Code: 127}, fmt.Errorf("%w %s: %w", ErrStart, argv[0], werr)
@@ -663,9 +664,7 @@ func (r *OS) run(ctx context.Context, argv []string, stdin *secret.Payload, stdo
 		return secret.Empty(), res, ctxErr
 	}
 	if secretOut {
-		raw := outBuf.Bytes()
-		s := secret.FromBytes(raw)
-		return s, res, nil
+		return collector.Secret(), res, nil
 	}
 	return secret.Empty(), res, nil
 }

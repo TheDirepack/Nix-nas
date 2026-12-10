@@ -4,6 +4,7 @@ import json
 import pathlib
 import sys
 import unittest
+from typing import Any
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "services"))
@@ -13,6 +14,14 @@ DEVICE_A = "AAAAAAA-BBBBBBB-CCCCCCC-DDDDDDD-EEEEEEE-FFFFFFF-GGGGGGG-HHHHHHH"
 
 
 class SyncthingDeviceTests(unittest.TestCase):
+    def test_linux_account_names_are_never_options_or_numeric(self) -> None:
+        for name in ("nasadmin", "_svc", "a", "a" * 32, "nas-admin_1"):
+            self.assertEqual(devices.validate_linux_account(name), name)
+        refused: list[Any] = ["", "-r", "0", "1000", "Admin", "a.b", "a" * 33, "nasadmin\n", "a:b", "a/b", None]
+        for name in refused:
+            with self.subTest(name=name), self.assertRaisesRegex(devices.DeviceError, "Linux account"):
+                devices.validate_linux_account(name)
+
     def test_legacy_id_is_normalized_to_narrow_owned_shape(self):
         value = devices.normalize_device(
             {"id": DEVICE_A.lower(), "name": "Laptop", "addresses": ["dynamic", "dynamic"]}

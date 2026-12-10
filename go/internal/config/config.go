@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"regexp"
 	// @ "strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/keepass"
@@ -58,11 +57,54 @@ type Features struct {
 // Email is a bootstrap address that renders safely inside single quotes.
 type Email struct{ s string }
 
-// emailPattern is the Nix option's shape minus quotes and backslashes, so
-// the value renders safely inside single quotes.
-var emailPattern = regexp.MustCompile(`^[^\s@'"\\\x00-\x1f\x7f]+@[^\s@'"\\\x00-\x1f\x7f]+$`)
+/*@
+// emailByteSpec excludes everything that could end or escape a quoted value.
+ghost
+decreases
+pure func emailByteSpec(c byte) bool {
+	return c > 0x20 && c != 0x7f && c != '\'' && c != '"' && c != '\\'
+}
 
+ghost
+opaque
+decreases
+pure func EmailSpec(s string) bool {
+	return forall i int :: { s[i] } 0 <= i && i < len(s) ==> emailByteSpec(s[i])
+}
+@*/
+
+// String is the address.
+//
+// @ pure
+// @ decreases
 func (e Email) String() string { return e.s }
+
+// newEmail accepts local@domain without spaces, control characters, quotes or
+// backslashes.
+//
+// @ ensures ok ==> res.String() == s && EmailSpec(s)
+// @ decreases
+func newEmail(s string) (res Email, ok bool) {
+	at := -1
+	// @ invariant 0 <= i && i <= len(s)
+	// @ invariant -1 <= at && at < i
+	// @ invariant forall j int :: { s[j] } 0 <= j && j < i ==> emailByteSpec(s[j])
+	// @ decreases len(s) - i
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c <= 0x20 || c == 0x7f || c == '\'' || c == '"' || c == '\\' {
+			return Email{}, false
+		}
+		if c == '@' {
+			if at >= 0 {
+				return Email{}, false
+			}
+			at = i
+		}
+	}
+	// @ assert reveal EmailSpec(s)
+	return Email{s: s}, at > 0 && at < len(s)-1
+}
 
 // Settings is the validated configuration.
 type Settings struct {
@@ -90,21 +132,22 @@ type Settings struct {
 // Load reads and validates a settings file.
 //
 // @ ensures err == nil ==> res != nil && acc(res)
-// @ ensures err == nil ==> !res.Database.IsZero() && res.Database.IsRooted()
-// @ ensures err == nil ==> !res.SecretRoot.IsZero() && res.SecretRoot.IsRooted()
-// @ ensures err == nil ==> !res.RuntimeRoot.IsZero() && res.RuntimeRoot.IsRooted()
-// @ ensures err == nil ==> !res.LockFile.IsZero() && res.LockFile.IsRooted()
-// @ ensures err == nil ==> !res.SetupState.IsZero() && res.SetupState.IsRooted()
-// @ ensures err == nil ==> !res.V2SystemdState.IsZero() && res.V2SystemdState.IsRooted()
-// @ ensures err == nil ==> !res.BootstrapAuthentikDir.IsZero() && res.BootstrapAuthentikDir.IsRooted()
-// @ ensures err == nil ==> !res.AuthentikRuntimeEnvironmentFile.IsZero() && res.AuthentikRuntimeEnvironmentFile.IsRooted()
-// @ ensures err == nil ==> !res.AuthentikUnlockedEnvironmentFile.IsZero() && res.AuthentikUnlockedEnvironmentFile.IsRooted()
-// @ ensures err == nil ==> !res.AuthentikRuntimeOutpostTokenFile.IsZero() && res.AuthentikRuntimeOutpostTokenFile.IsRooted()
-// @ ensures err == nil ==> !res.AuthentikAPITokenFile.IsZero() && res.AuthentikAPITokenFile.IsRooted()
-// @ ensures err == nil ==> !res.AuthentikRuntimeAPITokenFile.IsZero() && res.AuthentikRuntimeAPITokenFile.IsRooted()
-// @ ensures err == nil ==> !res.OperationRunner.IsZero() && res.OperationRunner.IsRooted()
-// @ ensures err == nil && res.KeyFile != nil ==> acc(res.KeyFile) && !res.KeyFile.IsZero() && res.KeyFile.IsRooted()
-// @ ensures err == nil ==> strings.HasSuffix(res.ProtectedTarget.String(), ".target") && !strings.HasPrefix(res.ProtectedTarget.String(), "-")
+// @ ensures err == nil ==> res.Database.IsClean()
+// @ ensures err == nil ==> res.SecretRoot.IsClean()
+// @ ensures err == nil ==> res.RuntimeRoot.IsClean()
+// @ ensures err == nil ==> res.LockFile.IsClean()
+// @ ensures err == nil ==> res.SetupState.IsClean()
+// @ ensures err == nil ==> res.V2SystemdState.IsClean()
+// @ ensures err == nil ==> res.BootstrapAuthentikDir.IsClean()
+// @ ensures err == nil ==> res.AuthentikRuntimeEnvironmentFile.IsClean()
+// @ ensures err == nil ==> res.AuthentikUnlockedEnvironmentFile.IsClean()
+// @ ensures err == nil ==> res.AuthentikRuntimeOutpostTokenFile.IsClean()
+// @ ensures err == nil ==> res.AuthentikAPITokenFile.IsClean()
+// @ ensures err == nil ==> res.AuthentikRuntimeAPITokenFile.IsClean()
+// @ ensures err == nil ==> res.OperationRunner.IsClean()
+// @ ensures err == nil ==> EmailSpec(res.BootstrapEmail.String())
+// @ ensures err == nil && res.KeyFile != nil ==> acc(res.KeyFile) && res.KeyFile.IsClean()
+// @ ensures err == nil ==> strings.HasSuffix(res.ProtectedTarget.String(), ".target") && syspath.UnitSpec(res.ProtectedTarget.String())
 // @ ensures err == nil ==> res.AuthentikReadyURL != nil && acc(res.AuthentikReadyURL, _)
 // @ ensures err == nil ==> res.AuthentikReadyURL.Scheme == "http" && res.AuthentikReadyURL.Host != "" && res.AuthentikReadyURL.User == nil
 // @ decreases
@@ -124,7 +167,7 @@ func Load(path string) (res *Settings, err error) {
 // @ ensures acc(errs)
 // @ ensures forall i int :: { &(*errs)[i] } 0 <= i && i < len(*errs) ==> acc(&(*errs)[i])
 // @ ensures len(*errs) >= old(len(*errs))
-// @ ensures len(*errs) == old(len(*errs)) ==> !res.IsZero() && res.IsRooted()
+// @ ensures len(*errs) == old(len(*errs)) ==> res.IsClean()
 // @ decreases
 func abs(errs *[]error, label, v string) (res syspath.Abs) {
 	a, err := syspath.NewAbs(v)
@@ -149,21 +192,22 @@ func decode(data []byte) (r raw, err error) {
 // Parse validates a settings document.
 //
 // @ ensures err == nil ==> res != nil && acc(res)
-// @ ensures err == nil ==> !res.Database.IsZero() && res.Database.IsRooted()
-// @ ensures err == nil ==> !res.SecretRoot.IsZero() && res.SecretRoot.IsRooted()
-// @ ensures err == nil ==> !res.RuntimeRoot.IsZero() && res.RuntimeRoot.IsRooted()
-// @ ensures err == nil ==> !res.LockFile.IsZero() && res.LockFile.IsRooted()
-// @ ensures err == nil ==> !res.SetupState.IsZero() && res.SetupState.IsRooted()
-// @ ensures err == nil ==> !res.V2SystemdState.IsZero() && res.V2SystemdState.IsRooted()
-// @ ensures err == nil ==> !res.BootstrapAuthentikDir.IsZero() && res.BootstrapAuthentikDir.IsRooted()
-// @ ensures err == nil ==> !res.AuthentikRuntimeEnvironmentFile.IsZero() && res.AuthentikRuntimeEnvironmentFile.IsRooted()
-// @ ensures err == nil ==> !res.AuthentikUnlockedEnvironmentFile.IsZero() && res.AuthentikUnlockedEnvironmentFile.IsRooted()
-// @ ensures err == nil ==> !res.AuthentikRuntimeOutpostTokenFile.IsZero() && res.AuthentikRuntimeOutpostTokenFile.IsRooted()
-// @ ensures err == nil ==> !res.AuthentikAPITokenFile.IsZero() && res.AuthentikAPITokenFile.IsRooted()
-// @ ensures err == nil ==> !res.AuthentikRuntimeAPITokenFile.IsZero() && res.AuthentikRuntimeAPITokenFile.IsRooted()
-// @ ensures err == nil ==> !res.OperationRunner.IsZero() && res.OperationRunner.IsRooted()
-// @ ensures err == nil && res.KeyFile != nil ==> acc(res.KeyFile) && !res.KeyFile.IsZero() && res.KeyFile.IsRooted()
-// @ ensures err == nil ==> strings.HasSuffix(res.ProtectedTarget.String(), ".target") && !strings.HasPrefix(res.ProtectedTarget.String(), "-")
+// @ ensures err == nil ==> res.Database.IsClean()
+// @ ensures err == nil ==> res.SecretRoot.IsClean()
+// @ ensures err == nil ==> res.RuntimeRoot.IsClean()
+// @ ensures err == nil ==> res.LockFile.IsClean()
+// @ ensures err == nil ==> res.SetupState.IsClean()
+// @ ensures err == nil ==> res.V2SystemdState.IsClean()
+// @ ensures err == nil ==> res.BootstrapAuthentikDir.IsClean()
+// @ ensures err == nil ==> res.AuthentikRuntimeEnvironmentFile.IsClean()
+// @ ensures err == nil ==> res.AuthentikUnlockedEnvironmentFile.IsClean()
+// @ ensures err == nil ==> res.AuthentikRuntimeOutpostTokenFile.IsClean()
+// @ ensures err == nil ==> res.AuthentikAPITokenFile.IsClean()
+// @ ensures err == nil ==> res.AuthentikRuntimeAPITokenFile.IsClean()
+// @ ensures err == nil ==> res.OperationRunner.IsClean()
+// @ ensures err == nil ==> EmailSpec(res.BootstrapEmail.String())
+// @ ensures err == nil && res.KeyFile != nil ==> acc(res.KeyFile) && res.KeyFile.IsClean()
+// @ ensures err == nil ==> strings.HasSuffix(res.ProtectedTarget.String(), ".target") && syspath.UnitSpec(res.ProtectedTarget.String())
 // @ ensures err == nil ==> res.AuthentikReadyURL != nil && acc(res.AuthentikReadyURL, _)
 // @ ensures err == nil ==> res.AuthentikReadyURL.Scheme == "http" && res.AuthentikReadyURL.Host != "" && res.AuthentikReadyURL.User == nil
 // @ decreases
@@ -207,10 +251,11 @@ func Parse(data []byte) (res *Settings, err error) {
 		errs = append( /*@ perm(1/2), @*/ errs, fmt.Errorf("authentikReadyUrl must be a plain http URL"))
 	}
 	s.AuthentikReadyURL = u
-	if !emailPattern.MatchString(r.BootstrapEmail) {
+	email, ok := newEmail(r.BootstrapEmail)
+	if !ok {
 		errs = append( /*@ perm(1/2), @*/ errs, fmt.Errorf("bootstrapEmail is not a plain address"))
 	}
-	s.BootstrapEmail = Email{s: r.BootstrapEmail}
+	s.BootstrapEmail = email
 	if len(errs) > 0 {
 		return nil, fmt.Errorf("nas-secrets configuration: %v", errs)
 	}

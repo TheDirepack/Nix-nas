@@ -29,6 +29,8 @@ const (
 	FailureBackoffBase     = 5 * time.Second
 	FailureBackoffMax      = 300 * time.Second
 	DefaultActivationLimit = 900 * time.Second
+	// maxFailures is the count from which the backoff stays at its maximum.
+	maxFailures = 7
 	// TerminationGrace bounds how long a timed-out nas-secrets may roll back
 	// after SIGTERM before it is killed.
 	TerminationGrace = 180 * time.Second
@@ -184,7 +186,7 @@ func (h *Host) Activate(ctx context.Context, pw secret.KeePassPassword) (res Res
 			h.Log.Notice("nas-unlock-api: nas-secrets: " + string(line))
 		}
 	}
-	if bytes.Contains(out.Stderr, []byte(keepass.WrongPasswordMarker)) {
+	if err == nil && out.Code == keepass.ExitWrongPassword {
 		return Result{Outcome: WrongPassword, Code: out.Code}
 	}
 	return Result{Outcome: RolledBack, Code: out.Code}
@@ -214,7 +216,6 @@ func (h *Host) RestoreLockedIdentity(ctx context.Context) {
 // fast an authenticated session can drive guesses through root.
 type Throttle struct {
 	mu       sync.Mutex
-	now      func() time.Time
 	running  bool
 	failures int
 	until    time.Time
@@ -222,8 +223,8 @@ type Throttle struct {
 
 /*@
 pred ThrottleInv(t *Throttle) {
-	acc(&t.now) && acc(&t.failures) && acc(&t.until) && acc(&t.running, 1/2) &&
-	(!t.running ==> acc(&t.running, 1/2)) && t.failures >= 0
+	acc(&t.failures) && acc(&t.until) && acc(&t.running, 1/2) &&
+	(!t.running ==> acc(&t.running, 1/2)) && 0 <= t.failures && t.failures <= maxFailures
 }
 
 pred (t *Throttle) Ready() {
@@ -235,42 +236,49 @@ pred (s *Slot) Token() {
 }
 @*/
 
-// NewThrottle uses clock, or time.Now when nil.
+// NewThrottle starts without any recorded failure.
 // @ ensures res != nil && res.Ready()
-func NewThrottle(clock func() time.Time) (res *Throttle) {
-	if clock == nil {
-		clock = time.Now
-	}
-	res = &Throttle{now: clock}
+func NewThrottle() (res *Throttle) {
+	res = &Throttle{}
 	// @ fold ThrottleInv{res}()
 	// @ res.mu.SetInv(ThrottleInv{res})
 	// @ fold res.Ready()
 	return res
 }
 
-// @ requires d <= 4611686018427387904
-// @ ensures d <= 0 ==> res == 0
-// @ ensures d > 0 ==> res >= 1
-// @ ensures res <= 4611686019
+// remaining is the wait until a deadline in whole seconds. No backoff exceeds
+// FailureBackoffMax, so a clock that stepped back cannot extend the wait.
+//
+// @ ensures wait <= 0 ==> res == 0
+// @ ensures wait > 0 ==> 1 <= res
+// @ ensures 0 <= res && res <= 300
 // @ decreases
-func ceilSeconds(d time.Duration) (res int) {
-	if d <= 0 {
+func remaining(wait time.Duration) (res int) {
+	if wait <= 0 {
 		return 0
 	}
+	if wait > FailureBackoffMax {
+		wait = FailureBackoffMax
+	}
+	return ceilSeconds(wait)
+}
+
+// @ requires 0 < d && d <= FailureBackoffMax
+// @ ensures 1 <= res && res <= 300
+// @ decreases
+func ceilSeconds(d time.Duration) (res int) {
 	return int((d + time.Second - 1) / time.Second)
 }
 
 // RetryAfter is the remaining backoff in whole seconds.
 // @ requires acc(t.Ready(), _)
-// @ ensures res >= 0
-func (t *Throttle) RetryAfter() (res int) {
+// @ ensures 0 <= res && res <= 300
+func (t *Throttle) RetryAfter(now time.Time) (res int) {
 	// @ unfold acc(t.Ready(), _)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	// @ unfold ThrottleInv{t}()
-	wait := t.until.Sub(t.clock())
-	// @ assume wait <= 4611686018427387904
-	res = ceilSeconds(wait)
+	res = remaining(t.until.Sub(now))
 	// @ fold ThrottleInv{t}()
 	return res
 }
@@ -298,9 +306,9 @@ type Slot struct {
 // @ ensures aerr == nil ==> res != nil && res.Token()
 // @ ensures aerr != nil ==> res == nil && acc(aerr) && (aerr.status == http.StatusConflict || aerr.status == http.StatusTooManyRequests)
 // @ ensures wasRunning ==> aerr != nil && aerr.status == http.StatusConflict
-// @ ensures !wasRunning && gWait > 0 ==> aerr != nil && aerr.status == http.StatusTooManyRequests && aerr.retryAfter >= 1
+// @ ensures !wasRunning && gWait > 0 ==> aerr != nil && aerr.status == http.StatusTooManyRequests && 1 <= aerr.retryAfter && aerr.retryAfter <= 300
 // @ ensures aerr == nil ==> !wasRunning && gWait <= 0
-func (t *Throttle) Acquire() (res *Slot, aerr *apiError /*@, ghost wasRunning bool, ghost gWait time.Duration @*/) {
+func (t *Throttle) Acquire(now time.Time) (res *Slot, aerr *apiError /*@, ghost wasRunning bool, ghost gWait time.Duration @*/) {
 	// @ unfold acc(t.Ready(), _)
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -309,10 +317,9 @@ func (t *Throttle) Acquire() (res *Slot, aerr *apiError /*@, ghost wasRunning bo
 		// @ fold ThrottleInv{t}()
 		return nil, reject(http.StatusConflict, "An unlock attempt is already running.") /*@, true, 0 @*/
 	}
-	wait := t.until.Sub(t.clock())
+	wait := t.until.Sub(now)
 	if wait > 0 {
-		// @ assume wait <= 4611686018427387904
-		s := ceilSeconds(wait)
+		s := remaining(wait)
 		// @ fold ThrottleInv{t}()
 		return nil, &apiError{status: http.StatusTooManyRequests, retryAfter: s,
 			msg: fmt.Sprintf("Too many failed unlock attempts; retry in %d seconds.", s)} /*@, false, wait @*/
@@ -327,7 +334,7 @@ func (t *Throttle) Acquire() (res *Slot, aerr *apiError /*@, ghost wasRunning bo
 
 // Release ends the attempt and updates the backoff.
 // @ requires s.Token()
-func (s *Slot) Release(succeeded bool) {
+func (s *Slot) Release(succeeded bool, now time.Time) {
 	// @ unfold s.Token()
 	if s.done {
 		panic("unlockapi: slot released twice")
@@ -345,8 +352,10 @@ func (s *Slot) Release(succeeded bool) {
 		// @ fold ThrottleInv{t}()
 		return
 	}
-	t.failures++
-	t.until = t.clock().Add(backoff(t.failures))
+	if t.failures < maxFailures {
+		t.failures++
+	}
+	t.until = now.Add(backoff(t.failures))
 	// @ fold ThrottleInv{t}()
 }
 
@@ -385,11 +394,6 @@ func backoff(failures int) (res time.Duration) {
 	}
 	return FailureBackoffMax
 }
-
-// @ trusted
-// @ preserves acc(&t.now, 1/2)
-// @ decreases _
-func (t *Throttle) clock() time.Time { return t.now() }
 
 // Server is the HTTP handler.
 type Server struct {
@@ -449,7 +453,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && r.URL.Path == "/unlock/api/status" && r.URL.RawQuery == "":
 		writeJSON(w, http.StatusOK, statusDocument{
 			Busy: s.Throttle.Busy(), Locked: s.Host.Locked(),
-			RetryAfterSeconds: s.Throttle.RetryAfter(), SetupComplete: s.Host.SetupComplete(),
+			RetryAfterSeconds: s.Throttle.RetryAfter(time.Now()), SetupComplete: s.Host.SetupComplete(),
 		}, 0)
 	case r.Method == http.MethodPost && r.URL.Path == "/unlock/api/activate" && r.URL.RawQuery == "":
 		s.activate(w, r)
@@ -483,7 +487,7 @@ func (s *Server) activate(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, unlockedDocument{Locked: false, Unlocked: true}, 0)
 		return
 	}
-	slot, aerr /*@, wasRunning, wait @*/ := s.Throttle.Acquire()
+	slot, aerr /*@, wasRunning, wait @*/ := s.Throttle.Acquire(time.Now())
 	if aerr != nil {
 		writeError(w, aerr)
 		return
@@ -494,7 +498,7 @@ func (s *Server) activate(w http.ResponseWriter, r *http.Request) {
 	// The activation must finish even if the browser disconnects.
 	result := s.Activator.Activate(context.WithoutCancel(r.Context()), req.Password())
 	req.Destroy()
-	slot.Release(result.Outcome == Activated)
+	slot.Release(result.Outcome == Activated, time.Now())
 	switch result.Outcome {
 	case Activated:
 		s.Host.Log.Notice(fmt.Sprintf("nas-unlock-api: unlocked by Authentik user %q", session.User()))
@@ -505,17 +509,70 @@ func (s *Server) activate(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// connectionCount limits concurrent connections.
+type connectionCount struct {
+	mu sync.Mutex
+	n  int
+}
+
+/*@
+pred countInv(c *connectionCount) { acc(&c.n) && 0 <= c.n && c.n <= MaxConnections }
+
+pred (c *connectionCount) Ready() {
+	acc(c.mu.LockP(), _) && c.mu.LockInv() == countInv{c}
+}
+@*/
+
+// @ ensures res != nil && res.Ready()
+func newConnectionCount() (res *connectionCount) {
+	res = &connectionCount{}
+	// @ fold countInv{res}()
+	// @ res.mu.SetInv(countInv{res})
+	// @ fold res.Ready()
+	return res
+}
+
+// enter claims a place unless MaxConnections are in use.
+//
+// @ requires acc(c.Ready(), _)
+// @ ensures ok == (taken < MaxConnections)
+func (c *connectionCount) enter() (ok bool /*@, ghost taken int @*/) {
+	// @ unfold acc(c.Ready(), _)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// @ unfold countInv{c}()
+	// @ taken = c.n
+	ok = c.n < MaxConnections
+	if ok {
+		c.n++
+	}
+	// @ fold countInv{c}()
+	return ok /*@, taken @*/
+}
+
+// @ requires acc(c.Ready(), _)
+func (c *connectionCount) leave() {
+	// @ unfold acc(c.Ready(), _)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// @ unfold countInv{c}()
+	if c.n > 0 {
+		c.n--
+	}
+	// @ fold countInv{c}()
+}
+
 // PeerListener admits only Unix-socket peers whose SO_PEERCRED uid is
 // allowed, and at most MaxConnections at once; others are closed unread.
 type PeerListener struct {
 	Listener net.Listener
 	Allowed  map[uint32]bool
-	gate     chan struct{}
+	open     *connectionCount
 }
 
 /*@
 pred (l *PeerListener) Mem() {
-	acc(l) && l.Listener != nil && l.Listener.Mem() && acc(l.Allowed, _)
+	acc(l) && l.Listener != nil && l.Listener.Mem() && acc(l.Allowed, _) && l.open != nil && acc(l.open.Ready(), _)
 }
 
 (*PeerListener) implements net.Listener {
@@ -551,7 +608,7 @@ func (l PeerListener) Addr() net.Addr { return l.Listener.Addr() }
 // @ requires l != nil && l.Mem() && acc(allowed, _)
 // @ ensures res.Mem()
 func NewPeerListener(l net.Listener, allowed map[uint32]bool) (res *PeerListener) {
-	res = &PeerListener{Listener: l, Allowed: allowed, gate: make(chan struct{}, MaxConnections)}
+	res = &PeerListener{Listener: l, Allowed: allowed, open: newConnectionCount()}
 	// @ fold res.Mem()
 	return res
 }
@@ -579,14 +636,19 @@ func peerUID(c net.Conn) (uid uint32, ok bool) {
 }
 
 type gatedConn struct {
-	Conn    net.Conn
-	once    sync.Once
-	release func()
+	Conn net.Conn
+	open *connectionCount
+	// mu guards closed: net/http may close a connection more than once.
+	mu     sync.Mutex
+	closed bool
 }
 
 /*@
+pred closedInv(g *gatedConn) { acc(&g.closed) }
+
 pred (g *gatedConn) Mem() {
-	acc(&g.Conn) && g.Conn != nil && g.Conn.Mem()
+	acc(&g.Conn) && g.Conn != nil && g.Conn.Mem() && acc(&g.open, _) && g.open != nil && acc(g.open.Ready(), _) &&
+	acc(g.mu.LockP(), _) && g.mu.LockInv() == closedInv{g}
 }
 @*/
 
@@ -657,13 +719,26 @@ func (g *gatedConn) SetWriteDeadline(t time.Time) (err error) {
 	return err
 }
 
-// @ trusted
+// Close frees the connection's place on the first call only.
+//
 // @ requires g.Mem()
-// @ decreases _
 func (g *gatedConn) Close() error {
-	err := g.Conn.Close()
-	g.once.Do(g.release)
-	return err
+	// @ unfold g.Mem()
+	if g.firstClose() {
+		g.open.leave()
+	}
+	return g.Conn.Close()
+}
+
+// @ requires acc(g.mu.LockP(), _) && g.mu.LockInv() == closedInv{g}
+func (g *gatedConn) firstClose() (first bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	// @ unfold closedInv{g}()
+	first = !g.closed
+	g.closed = true
+	// @ fold closedInv{g}()
+	return first
 }
 
 // Accept returns the next admitted connection.
@@ -672,7 +747,7 @@ func (g *gatedConn) Close() error {
 // @ ensures err == nil ==> res != nil && res.Mem()
 func (l *PeerListener) Accept() (res net.Conn, err error) {
 	// @ unfold l.Mem()
-	// @ invariant acc(l) && l.Listener != nil && l.Listener.Mem() && acc(l.Allowed, _)
+	// @ invariant acc(l) && l.Listener != nil && l.Listener.Mem() && acc(l.Allowed, _) && l.open != nil && acc(l.open.Ready(), _)
 	for {
 		c, err := l.Listener.Accept()
 		if err != nil {
@@ -685,7 +760,7 @@ func (l *PeerListener) Accept() (res net.Conn, err error) {
 			continue
 		}
 		// @ assert uid elem domain(l.Allowed) && l.Allowed[uid]
-		g, ok := l.admit(c)
+		g, ok := admit(l.open, c)
 		if !ok {
 			_ = c.Close()
 			continue
@@ -695,19 +770,20 @@ func (l *PeerListener) Accept() (res net.Conn, err error) {
 	}
 }
 
-// @ trusted
-// @ preserves acc(&l.gate, 1/2)
-// @ requires c.Mem()
+// @ requires open != nil && acc(open.Ready(), _)
+// @ requires c != nil && c.Mem()
 // @ ensures ok ==> res != nil && res.Mem()
 // @ ensures !ok ==> c.Mem()
-// @ decreases _
-func (l *PeerListener) admit(c net.Conn) (res net.Conn, ok bool) {
-	select {
-	case l.gate <- struct{}{}:
-	default:
+func admit(open *connectionCount, c net.Conn) (res net.Conn, ok bool) {
+	entered /*@, taken @*/ := open.enter()
+	if !entered {
 		return nil, false
 	}
-	return &gatedConn{Conn: c, release: func() { <-l.gate }}, true
+	g := &gatedConn{Conn: c, open: open}
+	// @ fold closedInv{g}()
+	// @ g.mu.SetInv(closedInv{g})
+	// @ fold g.Mem()
+	return g, true
 }
 
 // NewHTTPServer applies the HTTP/1.0-style connection policy.

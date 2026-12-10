@@ -91,6 +91,23 @@ func zero(b []byte) {
 	}
 }
 
+// grow makes room for n more bytes, so that the append that follows cannot
+// move the buffer and leave a copy behind. A buffer it replaces is zeroised.
+//
+// @ requires 0 <= n && forall i int :: { &dst[i] } 0 <= i && i < len(dst) ==> acc(&dst[i])
+// @ ensures forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i])
+// @ ensures seq(res) == old(seq(dst)) && len(res)+n <= cap(res)
+// @ decreases
+func grow(dst []byte, n int) (res []byte) {
+	if n <= cap(dst)-len(dst) {
+		return dst
+	}
+	res = make([]byte, len(dst), 2*len(dst)+n)
+	copy(res, dst /*@, perm(1/2) @*/)
+	zero(dst)
+	return res
+}
+
 // FromBytes takes ownership of b: the bytes are copied into the secret and b
 // is zeroised.
 //
@@ -265,7 +282,7 @@ func (Secret) GobEncode() (res []byte, err error) { return nil, errors.New("secr
 func (s Secret) appendRaw(dst []byte) (res []byte) {
 	b := s.bytes()
 	// @ unfold acc(s.Mem(), 1/32)
-	res = append( /*@ perm(1/64), @*/ dst, b...)
+	res = append( /*@ perm(1/64), @*/ grow(dst, len(b)), b...)
 	// @ fold acc(s.Mem(), 1/32)
 	return res
 }
@@ -357,7 +374,7 @@ pure func (l Lit) Inner() Secret { return Secret{} }
 // @ ensures seq(res) == old(seq(dst)) ++ strSeq(string(l))
 // @ decreases
 func (l Lit) appendTo(dst []byte) (res []byte) {
-	return append( /*@ perm(1/2), @*/ dst, []byte(string(l))...)
+	return append( /*@ perm(1/2), @*/ grow(dst, len(l)), []byte(string(l))...)
 }
 
 /*@

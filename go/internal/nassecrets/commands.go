@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"syscall"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/cmdexec"
 	"github.com/TheDirepack/Nix-nas/go/internal/keepass"
@@ -14,24 +13,6 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"github.com/TheDirepack/Nix-nas/go/internal/txn"
 )
-
-// @ trusted
-// @ decreases _
-func ownerOf(st os.FileInfo) int {
-	if sys, ok := st.Sys().(*syscall.Stat_t); ok {
-		return int(sys.Uid)
-	}
-	return -1
-}
-
-// @ trusted
-// @ decreases _
-func groupOf(st os.FileInfo) int {
-	if sys, ok := st.Sys().(*syscall.Stat_t); ok {
-		return int(sys.Gid)
-	}
-	return -1
-}
 
 // Command is one nas-secrets subcommand; the set is closed.
 type Command int
@@ -365,6 +346,12 @@ func (a *App) cmdAdopt(ctx context.Context) error {
 }
 
 // @ requires ctx != nil && acc(a.Inv(), _)
+func (a *App) showActive(ctx context.Context, unit syspath.Unit) {
+	// @ unfold acc(a.Inv(), _)
+	_, _ = a.R.Run(ctx, cmdexec.New(cmdexec.Systemctl, cmdexec.Word("is-active"), unit).Stdout(cmdexec.Inherit))
+}
+
+// @ requires ctx != nil && acc(a.Inv(), _)
 func (a *App) cmdStatus(ctx context.Context) {
 	// @ unfold acc(a.Inv(), _)
 	if isRegularFile(a.S.SecretRoot.Join(syspath.MustName("ready")).String()) {
@@ -377,12 +364,8 @@ func (a *App) cmdStatus(ctx context.Context) {
 	} else {
 		a.say("KeePassXC database: missing")
 	}
-	units := []string{"authentik.service", "nas-v2-timer-identity-sync-0.timer"}
-	// @ invariant ctx != nil && acc(a.Inv(), _) && acc(a, _) && a.R != nil && acc(a.R.Mem(), _)
-	// @ invariant forall i int :: { &units[i] } 0 <= i && i < len(units) ==> acc(&units[i], _)
-	for _, u := range units {
-		_, _ = a.R.Run(ctx, cmdexec.New(cmdexec.Systemctl, cmdexec.Word("is-active"), syspath.MustUnit(u)).Stdout(cmdexec.Inherit))
-	}
+	a.showActive(ctx, unitAuthentik)
+	a.showActive(ctx, syspath.MustUnit("nas-v2-timer-identity-sync-0.timer"))
 	if _, err := os.Stat(a.S.SecretRoot.Join(syspath.MustName("authentik-token-warning")).String()); err == nil {
 		a.say("Authentik API token: WARNING — bootstrap token still in use")
 	} else {

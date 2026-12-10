@@ -70,8 +70,9 @@ func runSecretLow(ctx context.Context, r cmdexec.Runner, c cmdexec.Command) (s s
 	return s, res, err
 }
 
-// WrongPasswordMarker is the stderr line nas-unlock-api maps to HTTP 401.
-const WrongPasswordMarker = "Unable to unlock the KeePassXC database."
+// ExitWrongPassword is the nas-secrets status for a refused password, which
+// nas-unlock-api maps to HTTP 401.
+const ExitWrongPassword = 75
 
 // Entry names one managed KeePass item.
 type Entry int
@@ -152,8 +153,7 @@ type Group struct{ s string }
 
 // NewGroup rejects path separators and control characters.
 //
-// @ ensures err == nil ==> res.ArgValue() == s && s != "" && s != "." && s != ".."
-// @ ensures err == nil ==> forall i int :: { s[i] } 0 <= i && i < len(s) ==> s[i] != '/' && s[i] != 0 && s[i] != '\n' && s[i] != '\r'
+// @ ensures err == nil ==> res.ArgValue() == s && syspath.NameSpec(s)
 // @ decreases
 func NewGroup(s string) (res Group, err error) {
 	n, err := syspath.NewName(s)
@@ -214,7 +214,7 @@ type Database struct {
 }
 
 // ErrWrongPassword means keepassxc-cli refused the password (or key file).
-var ErrWrongPassword = errors.New(WrongPasswordMarker)
+var ErrWrongPassword = errors.New("Unable to unlock the KeePassXC database.")
 
 // @ requires acc(d, _) && (d.KeyFile != nil ==> acc(d.KeyFile, _))
 // @ requires forall i int :: { &extra[i] } 0 <= i && i < len(extra) ==> acc(&extra[i], 1/2) && extra[i] != nil && extra[i].ArgValid()

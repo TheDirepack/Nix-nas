@@ -5,13 +5,11 @@
 package secret
 
 import (
-	"crypto/subtle"
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
 	"unicode/utf8"
-
-	"golang.org/x/text/cases"
 )
 
 // MaxLineRunes bounds every secret line this appliance reads.
@@ -148,17 +146,8 @@ func ReadLine(r io.ByteReader, maxRunes int) (res Secret, err error) {
 				return failLine(buf, LineTooLong)
 			}
 		}
-		if len(buf) == cap(buf) {
-			// @ assert 0 <= cap(buf) && 2*cap(buf) <= 2*MaxLineRunes*utf8.UTFMax
-			// @ ghost beforeGrow := seq(buf)
-			grown := make([]byte, len(buf), 2*cap(buf))
-			copy(grown, buf /*@, perm(1/2) @*/)
-			// @ assert seq(grown) == beforeGrow
-			zero(buf)
-			buf = grown
-		}
 		// @ ghost prev := seq(buf)
-		buf = append( /*@ perm(1/2), @*/ buf, c)
+		buf = append( /*@ perm(1/2), @*/ grow(buf, 1), c)
 		// @ assert len(seq(buf)) == len(prev)+1 && seq(buf)[:len(buf)-1] == prev && seq(buf)[len(buf)-1] == c
 	}
 	if !utf8.Valid(buf) {
@@ -330,12 +319,6 @@ func (e StrengthError) Error() string {
 // StrongKeePassPassword can only be obtained from NewStrongKeePassPassword.
 type StrongKeePassPassword struct{ p KeePassPassword }
 
-/*@
-ghost
-decreases
-pure func foldEqualSpec(a, b seq[byte]) bool
-@*/
-
 // NewStrongKeePassPassword enforces the setup strength floor. administrator
 // may be nil when no administrator password is being set.
 //
@@ -345,7 +328,7 @@ pure func foldEqualSpec(a, b seq[byte]) bool
 // @ ensures administrator != nil ==> acc(administrator, 1/16) && acc((*administrator).Mem(), 1/16)
 // @ ensures err == nil ==> res.Inner() == p.Inner()
 // @ ensures err == nil ==> p.Inner().RuneCountSpec() >= KeePassMinLength
-// @ ensures err == nil && administrator != nil ==> !foldEqualSpec(p.Inner().View(), (*administrator).View())
+// @ ensures err == nil && administrator != nil ==> !bytes.EqualFoldSpec(p.Inner().View(), (*administrator).View()) && p.Inner().View() != (*administrator).View()
 // @ decreases
 func NewStrongKeePassPassword(p KeePassPassword, administrator *Secret) (res StrongKeePassPassword, err error) {
 	b := p.s.bytes()
@@ -375,7 +358,7 @@ func NewStrongKeePassPassword(p KeePassPassword, administrator *Secret) (res Str
 	if administrator != nil {
 		adminB := administrator.bytes()
 		// @ unfold acc((*administrator).Mem(), 1/16)
-		eq := foldEqual(b, adminB)
+		eq := bytes.EqualFold(b, adminB)
 		// @ fold acc((*administrator).Mem(), 1/16)
 		if eq {
 			// @ fold acc(p.s.Mem(), 1/16)
@@ -402,20 +385,3 @@ pure func (s StrongKeePassPassword) Inner() Secret { return s.p.s }
 // @ decreases
 // @ pure
 func (s StrongKeePassPassword) secret() (res Secret) { return s.p.s }
-
-// foldEqual is full Unicode case folding, matching Python's str.casefold.
-//
-// @ trusted
-// @ requires forall i int :: { &a[i] } 0 <= i && i < len(a) ==> acc(&a[i], 1/64)
-// @ requires forall i int :: { &b[i] } 0 <= i && i < len(b) ==> acc(&b[i], 1/64)
-// @ ensures forall i int :: { &a[i] } 0 <= i && i < len(a) ==> acc(&a[i], 1/64)
-// @ ensures forall i int :: { &b[i] } 0 <= i && i < len(b) ==> acc(&b[i], 1/64)
-// @ ensures res == foldEqualSpec(seq(a), seq(b))
-// @ decreases _
-func foldEqual(a, b []byte) (res bool) {
-	fa := cases.Fold().Bytes(a)
-	fb := cases.Fold().Bytes(b)
-	defer clear(fa)
-	defer clear(fb)
-	return subtle.ConstantTimeCompare(fa, fb) == 1
-}

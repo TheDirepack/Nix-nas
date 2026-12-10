@@ -5,10 +5,6 @@
 
 package syscall
 
-const LOCK_EX = 2
-
-const LOCK_NB = 4
-
 const O_NOFOLLOW = 131072
 
 const O_NONBLOCK = 2048
@@ -53,8 +49,6 @@ Errno implements error
 decreases _
 func Exec(argv0 string, argv []string, envv []string) (err error)
 
-decreases _
-func Flock(fd int, how int) (err error)
 
 decreases _
 func GetsockoptUcred(fd int, level int, opt int) (r0 *Ucred, r1 error)

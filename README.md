@@ -1,4 +1,4 @@
-# NixOS NAS 0.1.4
+# NixOS NAS 0.1.5
 
 NixOS NAS is a NixOS-based NAS appliance that keeps storage, identity, secrets, applications, and recovery paths explicit and independently understandable: each setting is owned by exactly one interface. The core stack is ZFS + CopyParty + Authentik + Cockpit + KeePassXC-backed secrets.
 
@@ -14,7 +14,7 @@ NixOS NAS is a NixOS-based NAS appliance that keeps storage, identity, secrets, 
 
 ## Release status
 
-> **Release status:** 0.1.4 is a source-only development artifact. It is not an install-ready appliance image until its exact Cockpit frontend, Nix closures, VM tests, installer path, and hardware recovery drills are qualified; see [`docs/development/release-checklist.md`](docs/development/release-checklist.md).
+> **Release status:** 0.1.5 is a source-only development artifact. It is not an install-ready appliance image until its exact Cockpit frontend, Nix closures, VM tests, installer path, and hardware recovery drills are qualified; see [`docs/development/release-checklist.md`](docs/development/release-checklist.md).
 
 Releases are **manually started** from the GitHub Actions “Merge build and release” workflow on `main`. The workflow refuses publication unless the selected main commit is the exact result of a merged pull request and has already passed its push-triggered CI run. It then reuses that CI run's handoff artifacts, creates a separate release-only commit and tag, and publishes the source-only release. Ordinary merges and CI completion do not publish releases. See [manual releases](docs/development/automated-releases.md) for the qualification, versioning, credential, rerun, and publication policy.
 

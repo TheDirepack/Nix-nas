@@ -182,6 +182,7 @@ func NewHexKey(s Secret, digits int, label string) (res HexKey, err error) {
 //
 // @ requires 0 <= n
 // @ ensures err == nil ==> res.Inner().Mem() && len(res.Inner().View()) == 2*n
+// @ ensures err == nil ==> forall i int :: { res.Inner().View()[i] } 0 <= i && i < 2*n ==> hexSpec(res.Inner().View()[i])
 // @ decreases
 func RandomHex(n int) (res HexKey, err error) {
 	raw := make([]byte, n)

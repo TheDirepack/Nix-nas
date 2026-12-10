@@ -4,6 +4,39 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.1.5 — 2026-12-09
+
+### Added
+
+- Port first start, account provisioning, the operation journal and the operation lock to Go (`nas-setup`, `nas-operation-run`). The binaries are built and tested but the installed commands are still the Python ones.
+
+### Changed
+
+- The unlock page sends the KeePass password as the raw request body, and a wrong password is its own exit status. Neither is parsed out of JSON or matched in error text any more.
+- Usernames start with a letter, and first-start administrators must also be valid Linux account names. Out-of-range limits in the environment are refused instead of adjusted.
+- The first-start journal verifier hashes length-prefixed fields instead of a JSON document. A first start that an older release left unfinished cannot be resumed, and an interrupted journal without a verifier is refused once a step has run.
+- Administrator passwords may contain a colon.
+- Setup sends the storage plan to `nas-setup-storage` as plain lines instead of JSON.
+
+### Removed
+
+- The unsalted password authenticators of older first-start journals, their migration, and `nas-keepass-setup verifier legacy`.
+
+### Security
+
+- Require a fresh, proven device check for every `wipefs` and `zpool create` in the first-start storage helper. Gobra rejects any code path that overwrites a disk without one.
+- Verify with Gobra the Go first-start rules for accepted names, disk approval, limits, secret lines and interrupted storage work. Approved disks must match the reviewed ones by identity, not only by path.
+- Refuse any path that is not already clean, any name that could be read as an option, and pool names that ZFS reserves. The Go code no longer repairs paths or relies on regular expressions for these checks; Gobra proves them character by character.
+- Refuse a disk that is listed twice under different paths, and keep a private copy of the approved disks.
+- Zeroise every buffer that a growing secret leaves behind, and refuse a password with control characters before it reaches `chpasswd` or the identity service.
+- Require write access in the Gobra contracts of every library call that fills a buffer. Proofs could otherwise treat a random salt or a received password as zeros.
+- Match the unlock API's origin and administrator group exactly, and prove its connection limit.
+- Claim each disk exclusively from the kernel during the device check instead of parsing `lsblk` and the swap table, and prove that the checked device is the reviewed one. Device mappings, software RAID devices and optical drives are refused.
+- Read secret command output into one fixed buffer that is wiped, so a growing buffer leaves no copies.
+- Open the `nas-secrets` lock without following a link or truncating the file, and refuse unknown ZFS helper settings.
+- Prove that the bootstrap email cannot leave its quotes in the environment file.
+- Verify that the ZFS helpers compare the stored key fingerprint before loading or exporting a key.
+
 ## 0.1.4 — 2026-12-09
 
 ### Changed

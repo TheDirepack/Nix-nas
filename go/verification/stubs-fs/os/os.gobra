@@ -58,6 +58,8 @@ func (f *File) Fd() (r0 uintptr)
 decreases _
 func (f *File) Name() (r0 string)
 
+requires forall i int :: { &b[i] } 0 <= i && i < len(b) ==> acc(&b[i])
+ensures forall i int :: { &b[i] } 0 <= i && i < len(b) ==> acc(&b[i])
 ensures 0 <= n && n <= len(b)
 decreases _
 func (f *File) Read(b []byte) (n int, err error)
@@ -108,6 +110,7 @@ func MkdirAll(path string, perm_ FileMode) (r0 error)
 decreases _
 func MkdirTemp(dir string, pattern string) (r0 string, r1 error)
 
+ensures fd >= 0 ==> r0 != nil
 decreases _
 func NewFile(fd uintptr, name string) (r0 *File)
 

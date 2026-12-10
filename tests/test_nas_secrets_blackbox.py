@@ -195,7 +195,7 @@ class RuntimeActivationTests(Base):
 
     def test_wrong_password_reports_the_marker_before_any_privileged_step(self) -> None:
         result = self.app.run("activate-stdin", stdin="not the password\n")
-        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.returncode, 75)
         self.assertIn(MARKER, result.stderr)
         self.assertFalse([line for line in self.app.log() if line.startswith("sudo")])
 
@@ -443,7 +443,7 @@ class LifecycleTests(Base):
 
     def test_browser_activation_requests_termination_forwarding(self) -> None:
         result = self.app.run("activate-stdin", stdin="wrong\n", NAS_OPERATION_COORDINATION_TOKEN="")
-        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.returncode, 75)
         self.assertIn(MARKER, result.stderr)
         self.assertIn(
             "runner --action nas-secrets:activate-stdin --class secrets --class runtime --forward-termination --",

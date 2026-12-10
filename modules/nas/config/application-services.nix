@@ -476,6 +476,8 @@ in
         "no-robots" = true;
         "idp-h-usr" = "Remote-User";
         "idp-h-grp" = "Remote-Groups";
+        # The default also splits on ":;+,", which are valid in group names.
+        "idp-gsep" = "|";
         "auth-ord" = "idp";
         usernames = true;
         rproxy = 1;
@@ -610,7 +612,7 @@ in
         secret_owner=${lib.escapeShellArg bootstrapUsername}
         if [[ -s /var/lib/nas-setup/local-administrator.json ]]; then
           secret_owner="$(${pkgs.jq}/bin/jq -er \
-            '.username | strings | select(test("^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"))' \
+            '.username | strings | select(test("\\A[a-z_][a-z0-9_-]{0,31}\\z"))' \
             /var/lib/nas-setup/local-administrator.json)"
         fi
         ${pkgs.coreutils}/bin/id -u "$secret_owner" >/dev/null

@@ -60,6 +60,7 @@ class SetupAdministratorGateTests(unittest.TestCase):
             "${authentikPathNoSlash}": "/identity",
             "${toString authentikPort}": str(auth_port),
             "${toString authentikOutpostPort}": str(auth_port),
+            "${adminGroupPattern}": source.split('adminGroupPattern = "', 1)[1].split('";\n', 1)[0],
             "${firstRunWizardStatic}": str(root),
             "unix//run/nas-setup-api/setup.sock": f"127.0.0.1:{backend_port}",
             "unix//run/nas-cockpit-sso/ws.sock": f"127.0.0.1:{backend_port}",
@@ -145,7 +146,14 @@ class SetupAdministratorGateTests(unittest.TestCase):
                     connection.close()
 
     def test_authenticated_nonadministrators_cannot_reauthorize_or_submit_setup(self) -> None:
-        for groups in ("nas_users", "application.cockpit.admin", "nas_admin-extra", "prefix-nas_admin"):
+        for groups in (
+            "nas_users",
+            "application.cockpit.admin",
+            "nas_admin-extra",
+            "prefix-nas_admin",
+            "x,nas_admin",
+            "x nas_admin",
+        ):
             for path, method in (
                 ("/setup/", "GET"),
                 ("/setup/api/first-start", "GET"),
@@ -165,7 +173,7 @@ class SetupAdministratorGateTests(unittest.TestCase):
                     )
 
     def test_explicit_administrators_keep_setup_access(self) -> None:
-        for groups in ("nas_admin", "nas_users|nas_admin", "nas_users, nas_admin"):
+        for groups in ("nas_admin", "nas_users|nas_admin", "nas_admin|nas_users"):
             with self.subTest(groups=groups):
                 self.assertEqual(self.request("/setup/", groups=groups), 200)
                 self.assertEqual(self.request("/setup/api/first-start/resume", groups=groups, method="POST"), 200)
@@ -185,6 +193,7 @@ class SetupAdministratorGateTests(unittest.TestCase):
             ("APPLICATION.COCKPIT.ADMIN", 403),
             ("application.Cockpit.admin", 403),
             ("application.cockpit.admin-extra", 403),
+            ("x,application.cockpit.admin", 403),
         ):
             with self.subTest(groups=groups):
                 self.assertEqual(self.request("/cockpit/", groups=groups), expected)

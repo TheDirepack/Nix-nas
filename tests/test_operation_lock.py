@@ -19,6 +19,7 @@ if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
 import nas_operation_lock as locks  # noqa: E402
+from tests.go_binaries import binary  # noqa: E402
 
 
 class OperationLockTests(unittest.TestCase):
@@ -239,16 +240,21 @@ class OperationLockTests(unittest.TestCase):
                     holder.communicate(timeout=10)
 
     def test_sigint_keeps_kernel_lock_held_through_child_cleanup(self) -> None:
+        self.check_sigint_keeps_kernel_lock(sys.executable, str(SERVICES / "nas_operation_lock.py"))
+
+    def test_go_sigint_keeps_kernel_lock_held_through_child_cleanup(self) -> None:
+        self.check_sigint_keeps_kernel_lock(str(binary("nas-operation-run")))
+
+    def check_sigint_keeps_kernel_lock(self, *runner: str) -> None:
         script = (
-            "import signal, sys\n"
-            "signal.signal(signal.SIGINT, lambda *_: print('interrupted', flush=True))\n"
-            "print('ready', flush=True)\n"
+            "import os, signal, sys\n"
+            "signal.signal(signal.SIGINT, lambda *_: os.write(1, b'interrupted\\n'))\n"
+            "os.write(1, b'ready\\n')\n"
             "sys.stdin.read(1)\n"
             "sys.exit(130)\n"
         )
         argv = [
-            sys.executable,
-            str(SERVICES / "nas_operation_lock.py"),
+            *runner,
             "--action",
             "create",
             "--class",

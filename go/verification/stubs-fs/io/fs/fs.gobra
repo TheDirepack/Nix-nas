@@ -61,6 +61,8 @@ type FS interface {
 type File interface {
 	Close() (r0 error)
 
+	requires forall i int :: { &p0[i] } 0 <= i && i < len(p0) ==> acc(&p0[i])
+	ensures forall i int :: { &p0[i] } 0 <= i && i < len(p0) ==> acc(&p0[i])
 	Read(p0 []byte) (r0 int, r1 error)
 
 	Stat() (r0 FileInfo, r1 error)
