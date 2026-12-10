@@ -28,9 +28,6 @@ const (
 	SetupApplicationSlug = "nas-setup"
 	// BootstrapAdminUser is the disposable first-boot administrator.
 	BootstrapAdminUser = "akadmin"
-	// PasswordVerifierAlgorithm is the only accepted journal verifier.
-	// #nosec G101 -- public algorithm identifier for the persisted password verifier.
-	PasswordVerifierAlgorithm = "scrypt-n32768-r8-p1"
 	// StorageMutationUnit is the fixed systemd unit of the pool/dataset mutation.
 	StorageMutationUnit = "nas-storage-host-first-start.service"
 	// Workflow names the first-run journal.

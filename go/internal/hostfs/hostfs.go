@@ -72,6 +72,8 @@ func openParent(p syspath.Abs) (res int, err error) {
 	return openDir(p.Dir(), false)
 }
 
+// CheckDir requires a directory that is reached through no symlink.
+//
 // @ requires p.ZeroOrClean()
 func CheckDir(p syspath.Abs) error {
 	fd, err := openDir(p, false)

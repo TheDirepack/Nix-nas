@@ -329,24 +329,3 @@ func result(o Outcome, preserved *syspath.Abs) (res Result) {
 	}
 	return r
 }
-
-// StoredVerifier decodes a journal verifier leniently; malformed fields
-// simply never match.
-type StoredVerifier struct {
-	Algorithm any `json:"algorithm"`
-	Salt      any `json:"salt"`
-	Digest    any `json:"digest"`
-}
-
-// Verifier converts to the typed record; non-string fields become empty.
-func (s StoredVerifier) Verifier() secret.Verifier {
-	return secret.Verifier{Algorithm: stringOrEmpty(s.Algorithm), Salt: stringOrEmpty(s.Salt), Digest: stringOrEmpty(s.Digest)}
-}
-
-// @ decreases
-func stringOrEmpty(v any) string {
-	if t, ok := v.(string); ok {
-		return t
-	}
-	return ""
-}

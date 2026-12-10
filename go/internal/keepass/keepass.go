@@ -153,8 +153,7 @@ type Group struct{ s string }
 
 // NewGroup rejects path separators and control characters.
 //
-// @ ensures err == nil ==> res.ArgValue() == s && s != "" && s != "." && s != ".."
-// @ ensures err == nil ==> forall i int :: { s[i] } 0 <= i && i < len(s) ==> s[i] != '/' && s[i] != 0 && s[i] != '\n' && s[i] != '\r'
+// @ ensures err == nil ==> res.ArgValue() == s && syspath.NameSpec(s)
 // @ decreases
 func NewGroup(s string) (res Group, err error) {
 	n, err := syspath.NewName(s)

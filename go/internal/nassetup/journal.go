@@ -12,6 +12,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournal"
+	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 )
@@ -43,7 +44,9 @@ type journalView struct {
 	StorageStepDone    bool
 	StorageCreatedPool bool
 	ConfigPath         string
-	Verifier           *journalVerifier
+	Verifier           *secret.Verifier
+	// Started means a step ran, so the passwords may already be in use.
+	Started bool
 }
 
 func viewJournal(raw map[string]any) *journalView {
@@ -71,6 +74,7 @@ func viewJournal(raw map[string]any) *journalView {
 		}
 	}
 	if steps, ok := raw["steps"].(map[string]any); ok {
+		view.Started = len(steps) > 0
 		if record, ok := steps["storage"].(map[string]any); ok {
 			view.HasStorageStep = true
 			view.StorageStepDone = record["status"] == "complete"
@@ -80,7 +84,7 @@ func viewJournal(raw map[string]any) *journalView {
 		}
 	}
 	if verifier, ok := raw["passwordVerifier"].(map[string]any); ok {
-		v := journalVerifier{}
+		v := secret.Verifier{}
 		v.Algorithm, _ = verifier["algorithm"].(string)
 		v.Salt, _ = verifier["salt"].(string)
 		v.Digest, _ = verifier["digest"].(string)

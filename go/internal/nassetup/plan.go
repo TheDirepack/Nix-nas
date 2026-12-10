@@ -10,7 +10,6 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
-	"github.com/TheDirepack/Nix-nas/go/internal/setupkp"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 )
 
@@ -245,28 +244,17 @@ func accountPasswords(plan *accountPlan) []secret.AccountPassword {
 	return inputs
 }
 
-// journalVerifier is the salted scrypt verifier recorded in the journal.
-type journalVerifier struct {
-	Algorithm string `json:"algorithm"`
-	Salt      string `json:"salt"`
-	Digest    string `json:"digest"`
-}
-
 // passwordVerifier is the salted verifier of the passwords a run started with.
-func passwordVerifier(plan *accountPlan, keepass secret.KeePassPassword) (journalVerifier, error) {
+func passwordVerifier(plan *accountPlan, keepass secret.KeePassPassword) (secret.Verifier, error) {
 	verifier, err := secret.NewVerifier(keepass, accountPasswords(plan))
 	if err != nil {
-		return journalVerifier{}, setupErrorf("Unable to derive the password verifier: %v", err)
+		return secret.Verifier{}, setupErrorf("Unable to derive the password verifier: %v", err)
 	}
-	if verifier.Algorithm != PasswordVerifierAlgorithm {
-		return journalVerifier{}, setupErrorf("The password verifier has an unexpected algorithm")
-	}
-	return journalVerifier{verifier.Algorithm, verifier.Salt, verifier.Digest}, nil
+	return verifier, nil
 }
 
-func (v journalVerifier) matches(plan *accountPlan, keepass secret.KeePassPassword) (bool, error) {
-	record := setupkp.StoredVerifier{Algorithm: v.Algorithm, Salt: v.Salt, Digest: v.Digest}
-	matched, err := record.Verifier().Matches(keepass, accountPasswords(plan))
+func verifierMatches(v secret.Verifier, plan *accountPlan, keepass secret.KeePassPassword) (bool, error) {
+	matched, err := v.Matches(keepass, accountPasswords(plan))
 	if err != nil {
 		return false, setupErrorf("Unable to check the password verifier: %v", err)
 	}

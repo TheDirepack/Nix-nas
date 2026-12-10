@@ -135,7 +135,7 @@ func identityPlan(config *setupconfig.Config) (*accountPlan, error) {
 
 // accountPayload renders the apply-accounts stdin document.
 func accountPayload(plan *accountPlan) (secret.Payload, error) {
-	builder := &secret.Builder{}
+	builder := secret.NewBuilder()
 	builder.Literal(`{"schemaVersion":1,"accounts":[`)
 	for index, account := range plan.Accounts {
 		if index > 0 {
@@ -150,7 +150,12 @@ func accountPayload(plan *accountPlan) (secret.Payload, error) {
 			builder.Literal(string(encoded))
 			continue
 		}
-		builder.Literal(string(encoded[:len(encoded)-1])).Literal(`,"password":`).JSONString(*account.Password).Literal("}")
+		builder.Literal(string(encoded[:len(encoded)-1]) + `,"password":`)
+		if err := builder.JSONString(*account.Password); err != nil {
+			builder.Wipe()
+			return secret.Payload{}, setupErrorf("The password of %s is not usable: %v", account.Username, err)
+		}
+		builder.Literal("}")
 	}
 	builder.Literal(`],"deactivateMissingManagedAccounts":` + strconv.FormatBool(plan.DeactivateMissing) + "}\n")
 	return builder.Payload(), nil
@@ -222,8 +227,9 @@ func (s *Setup) createLocalAdministrator(a administrator) (*planAccount, error) 
 		return nil, err
 	}
 	username := details.Username.String()
-	if a.Password.Contains(':') {
-		return nil, setupErrorf("Administrator password must not contain a colon")
+	login, err := account(username)
+	if err != nil {
+		return nil, err
 	}
 	expectedHome := filepath.Join(s.Cfg.LocalHomeRoot(), username)
 	existing, err := s.runRoot([]string{"id", "--user", username}, RunOpts{NoCheck: true})
@@ -248,8 +254,10 @@ func (s *Setup) createLocalAdministrator(a administrator) (*planAccount, error) 
 	if _, err := s.runRoot([]string{"install", "-d", "-m", "0700", "-o", strconv.Itoa(account.UID), "-g", strconv.Itoa(account.GID), account.Home}, RunOpts{}); err != nil {
 		return nil, err
 	}
-	builder := &secret.Builder{}
-	payload := builder.Literal(username + ":").Raw(a.Password).Literal("\n").Payload()
+	payload, err := secret.LoginLine(login, a.Password)
+	if err != nil {
+		return nil, setupErrorf("Administrator password is not usable: %v", err)
+	}
 	if _, err := s.runRoot([]string{"chpasswd"}, RunOpts{Input: &payload}); err != nil {
 		return nil, err
 	}

@@ -81,7 +81,7 @@ BOOTSTRAP_AUTHENTIK_CREDENTIALS = BOOTSTRAP_RUNTIME_ROOT / "authentik-credential
 BOOTSTRAP_AUTHENTIK_ENVIRONMENT = BOOTSTRAP_AUTHENTIK_CREDENTIALS / "environment"
 BOOTSTRAP_AUTHENTIK_TOKEN = BOOTSTRAP_AUTHENTIK_CREDENTIALS / "api-token"
 BOOTSTRAP_AUTHENTIK_OUTPOST_TOKEN = BOOTSTRAP_AUTHENTIK_CREDENTIALS / "outpost-token"
-PASSWORD_VERIFIER_ALGORITHM = "scrypt-n32768-r8-p1"
+VERIFIER_FIELDS = ("algorithm", "salt", "digest")
 SETUP_BLUEPRINT_PATH = BOOTSTRAP_RUNTIME_ROOT / "authentik/blueprints/nas-setup.yaml"
 KEEPASS_DATABASE = pathlib.Path(
     os.environ.get("NAS_KEEPASS_DATABASE", "/var/lib/nas-control-plane/nas-secrets/NAS.kdbx")
@@ -613,8 +613,6 @@ def create_local_administrator(administrator: Mapping[str, Any], password: str) 
     details = local_administrator_details(administrator)
     username = details["username"]
     password = normalize_secret_line(password, "Administrator password")
-    if ":" in password:
-        raise SetupError("Administrator password must not contain a colon")
 
     expected_home = LOCAL_HOME_ROOT / username
     existing = run_root(["id", "--user", username], check=False)
@@ -1089,20 +1087,6 @@ def _verifier_payload(account_plan: Mapping[str, Any], keepass_password: str) ->
     return lines
 
 
-def legacy_password_input_authenticators(account_plan: Mapping[str, Any], keepass_password: str) -> dict[str, str]:
-    """Recompute the unsalted v2 authenticators only to recognize older journals.
-
-    They were a SHA-256-speed oracle for the KeePass password, so new journals
-    never store them; see password_verifier.
-    """
-    completed = run_keepass_setup(
-        ["verifier", "legacy"], secret_lines(*_verifier_payload(account_plan, keepass_password))
-    )
-    if completed.returncode != 0:
-        raise SetupError(completed.stderr.strip() or "Unable to recompute legacy password authenticators")
-    return dict(json.loads(completed.stdout))
-
-
 def password_verifier(account_plan: Mapping[str, Any], keepass_password: str) -> dict[str, str]:
     """Salted scrypt journal verifier (nas-keepass-setup verifier create)."""
     completed = run_keepass_setup(
@@ -1110,17 +1094,20 @@ def password_verifier(account_plan: Mapping[str, Any], keepass_password: str) ->
     )
     if completed.returncode != 0:
         raise SetupError(completed.stderr.strip() or "Unable to derive the password verifier")
-    value = json.loads(completed.stdout)
-    if not isinstance(value, dict) or value.get("algorithm") != PASSWORD_VERIFIER_ALGORITHM:
+    fields = completed.stdout.splitlines()
+    if len(fields) != 3:
         raise SetupError("nas-keepass-setup returned an invalid verifier")
-    return {key: str(value[key]) for key in ("algorithm", "salt", "digest")}
+    return dict(zip(VERIFIER_FIELDS, fields, strict=True))
 
 
 def password_verifier_matches(verifier: Any, account_plan: Mapping[str, Any], keepass_password: str) -> bool:
     if not isinstance(verifier, Mapping):
         return False
+    fields = [verifier.get(name) for name in VERIFIER_FIELDS]
+    if not all(isinstance(field, str) and re.fullmatch(r"[a-z0-9-]{1,128}", field) for field in fields):
+        return False
     payload = _verifier_payload(account_plan, keepass_password)
-    completed = run_keepass_setup(["verifier", "verify"], secret_lines(json.dumps(dict(verifier)), *payload))
+    completed = run_keepass_setup(["verifier", "verify"], secret_lines(*map(str, fields), *payload))
     if completed.returncode in (0, 3):
         return completed.returncode == 0
     raise SetupError(completed.stderr.strip() or "Unable to check the password verifier")
@@ -1172,23 +1159,13 @@ def require_confirmed_plan(config: Mapping[str, Any], supplied: str | None) -> s
     return expected
 
 
-def setup_fingerprint(
-    config: Mapping[str, Any],
-    args: argparse.Namespace,
-    account_plan: Mapping[str, Any] | None = None,
-    keepass_password: str | None = None,
-) -> str:
-    """Fingerprint the non-secret request; with passwords, the legacy v2 form."""
+def setup_fingerprint(config: Mapping[str, Any], args: argparse.Namespace) -> str:
+    """Fingerprint the non-secret request."""
     value: dict[str, Any] = {
         "schemaVersion": SCHEMA_VERSION,
         "config": config,
         "planDigest": setup_plan_digest(config),
-    }
-    if account_plan is not None and keepass_password is not None:
-        value["passwordInputAuthenticators"] = legacy_password_input_authenticators(account_plan, keepass_password)
-    else:
-        value["fingerprintVersion"] = 3
-    value |= {
+        "fingerprintVersion": 3,
         "createDatabase": bool(args.create_database),
         "confirmedStorageDevices": sorted(str(item) for item in args.confirm_storage_device),
         "allowDestructiveStorage": bool(args.allow_destructive_storage),
@@ -1356,17 +1333,10 @@ def storage_ready(_result: Any = None, *, probe_timeout_seconds: float | None = 
         return False
 
 
-def verify_journal_password_inputs(
-    fingerprints: Sequence[str],
-    legacy_fingerprints: Sequence[str],
-    account_plan: Mapping[str, Any],
-    keepass_password: str,
-) -> None:
+def verify_journal_password_inputs(account_plan: Mapping[str, Any], keepass_password: str) -> None:
     """Bind a resumed journal to the passwords it started with.
 
-    Legacy journals carried unsalted password authenticators inside the
-    fingerprint; a matching one is rewritten to the non-secret fingerprint plus
-    a salted verifier before anything else reads it.
+    A journal may lack a usable verifier only before its first step.
     """
     existing = load_json(JOURNAL_PATH)
     if (
@@ -1376,22 +1346,17 @@ def verify_journal_password_inputs(
     ):
         return
     verifier = existing.get("passwordVerifier")
-    if verifier is not None:
-        if not password_verifier_matches(verifier, account_plan, keepass_password):
+    if not isinstance(verifier, Mapping):
+        if existing.get("steps"):
             raise JournalError(
-                "The interrupted first-run-v2 operation was started with different passwords; "
-                "enter the same administrator and KeePassXC passwords as before"
+                "The interrupted first-run-v2 operation recorded no password verifier, so it cannot be resumed safely"
             )
         return
-    stored = existing.get("fingerprint")
-    if not isinstance(stored, str):
-        return
-    for legacy, current in zip(legacy_fingerprints, fingerprints, strict=True):
-        if secrets.compare_digest(stored, legacy):
-            existing["fingerprint"] = current
-            existing["passwordVerifier"] = password_verifier(account_plan, keepass_password)
-            OperationJournal(JOURNAL_PATH, existing).save()
-            return
+    if not password_verifier_matches(verifier, account_plan, keepass_password):
+        raise JournalError(
+            "The interrupted first-run-v2 operation was started with different passwords; "
+            "enter the same administrator and KeePassXC passwords as before"
+        )
 
 
 def reconcile_verified_storage_retry(
@@ -1712,15 +1677,7 @@ def _first_run_locked(args: argparse.Namespace) -> dict[str, Any]:
             retry_args = argparse.Namespace(**vars(args))
             retry_args.allow_destructive_storage = not bool(args.allow_destructive_storage)
             compatible_fingerprints = (fingerprint, setup_fingerprint(config, retry_args))
-            verify_journal_password_inputs(
-                compatible_fingerprints,
-                (
-                    setup_fingerprint(config, args, account_plan, password),
-                    setup_fingerprint(config, retry_args, account_plan, password),
-                ),
-                account_plan,
-                password,
-            )
+            verify_journal_password_inputs(account_plan, password)
             fingerprint = (
                 reconcile_verified_storage_retry(compatible_fingerprints, config["storage"], args.encrypt_storage)
                 or fingerprint
@@ -1736,7 +1693,7 @@ def _first_run_locked(args: argparse.Namespace) -> dict[str, Any]:
                     "planDigest": confirmed_plan_digest,
                 },
             )
-            if "passwordVerifier" not in journal.value:
+            if not isinstance(journal.value.get("passwordVerifier"), Mapping):
                 journal.value["passwordVerifier"] = password_verifier(account_plan, password)
                 journal.save()
             progress("verifying or creating the KeePassXC database")

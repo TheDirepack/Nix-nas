@@ -97,16 +97,22 @@ func (s *Setup) verifyOrCreateDatabase(keepass secret.KeePassPassword, create bo
 }
 
 // verifyJournalPasswordInputs binds a resumed journal to the passwords it
-// started with. Journals that never recorded a verifier are not checked.
+// started with. A journal may lack a usable verifier only before its first step.
 func (s *Setup) verifyJournalPasswordInputs(plan *accountPlan, keepass secret.KeePassPassword) error {
 	view, _, err := s.loadJournal()
 	if err != nil {
 		return err
 	}
-	if view == nil || view.Workflow != Workflow || view.Status == "complete" || view.Status == "cancelled" || view.Verifier == nil {
+	if view == nil || view.Workflow != Workflow || view.Status == "complete" || view.Status == "cancelled" {
 		return nil
 	}
-	matched, err := view.Verifier.matches(plan, keepass)
+	if view.Verifier == nil {
+		if !view.Started {
+			return nil
+		}
+		return &opjournal.JournalError{Msg: "The interrupted first-run-v2 operation recorded no password verifier, so it cannot be resumed safely"}
+	}
+	matched, err := verifierMatches(*view.Verifier, plan, keepass)
 	if err != nil {
 		return err
 	}
@@ -322,7 +328,7 @@ func (s *Setup) firstRunLocked(args FirstRunArgs) (*setupReport, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, present := run.journal.Value["passwordVerifier"]; !present {
+	if _, present := run.journal.Value["passwordVerifier"].(map[string]any); !present {
 		verifier, err := passwordVerifier(plan, run.keepass)
 		if err != nil {
 			return nil, err

@@ -446,8 +446,8 @@ func TestSetupRecoversAMissingZFSHomeFromAPartialUseradd(t *testing.T) {
 
 func TestAdministratorPasswordAndHomeAreValidated(t *testing.T) {
 	s, _, _ := newTestSetup(t)
-	_, err := s.createLocalAdministrator(administrator{mustUser(t, "nasadmin"), "n", "e", newSecret("pass:word-long-enough")})
-	mustErr(t, err, "colon")
+	_, err := s.createLocalAdministrator(administrator{mustUser(t, "nasadmin"), "n", "e", newSecret("long-enough\nroot:other")})
+	mustErr(t, err, "not usable")
 	s.LookupUser = func(name string) (UserInfo, error) { return UserInfo{Name: name, Home: "/home/" + name}, nil }
 	_, err = s.createLocalAdministrator(administrator{mustUser(t, "nasadmin"), "n", "e", newSecret("a-long-password")})
 	mustErr(t, err, "not ZFS-backed")

@@ -70,7 +70,7 @@ func Lines(hs ...Holder) (res Payload) {
 		// @ assert acc(h.Inner().Mem(), 1/16)
 		// @ assert h.secret() == h.Inner()
 		out = h.secret().appendRaw(out)
-		out = append( /*@ perm(1/2), @*/ out, '\n')
+		out = append( /*@ perm(1/2), @*/ grow(out, 1), '\n')
 		// @ ghost nxt := seq(hs)[:i+1]
 		// @ assert len(nxt) == i+1 && nxt[i] === h && nxt[:i] == seq(hs)[:i]
 		// @ assert linesView(nxt, all) == prev ++ h.Inner().View() ++ seq[byte]{ '\n' }

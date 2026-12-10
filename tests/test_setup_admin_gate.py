@@ -60,6 +60,7 @@ class SetupAdministratorGateTests(unittest.TestCase):
             "${authentikPathNoSlash}": "/identity",
             "${toString authentikPort}": str(auth_port),
             "${toString authentikOutpostPort}": str(auth_port),
+            "${adminGroupPattern}": source.split('adminGroupPattern = "', 1)[1].split('";\n', 1)[0],
             "${firstRunWizardStatic}": str(root),
             "unix//run/nas-setup-api/setup.sock": f"127.0.0.1:{backend_port}",
             "unix//run/nas-cockpit-sso/ws.sock": f"127.0.0.1:{backend_port}",

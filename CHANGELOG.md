@@ -14,6 +14,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - The unlock page sends the KeePass password as the raw request body, and a wrong password is its own exit status. Neither is parsed out of JSON or matched in error text any more.
 - Usernames start with a letter, and first-start administrators must also be valid Linux account names. Out-of-range limits in the environment are refused instead of adjusted.
+- The first-start journal verifier hashes length-prefixed fields instead of a JSON document. A first start that an older release left unfinished cannot be resumed, and an interrupted journal without a verifier is refused once a step has run.
+- Administrator passwords may contain a colon.
+
+### Removed
+
+- The unsalted password authenticators of older first-start journals, their migration, and `nas-keepass-setup verifier legacy`.
 
 ### Security
 
@@ -21,6 +27,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Verify with Gobra the Go first-start rules for accepted names, disk approval, limits, secret lines and interrupted storage work. Approved disks must match the reviewed ones by identity, not only by path.
 - Refuse any path that is not already clean, any name that could be read as an option, and pool names that ZFS reserves. The Go code no longer repairs paths or relies on regular expressions for these checks; Gobra proves them character by character.
 - Refuse a disk that is listed twice under different paths, and keep a private copy of the approved disks.
+- Zeroise every buffer that a growing secret leaves behind, and refuse a password with control characters before it reaches `chpasswd` or the identity service.
+- Require write access in the Gobra contracts of every library call that fills a buffer. Proofs could otherwise treat a random salt or a received password as zeros.
 - Match the unlock API's origin and administrator group exactly, and prove its connection limit.
 - Verify that the ZFS helpers compare the stored key fingerprint before loading or exporting a key.
 

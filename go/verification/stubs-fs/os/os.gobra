@@ -58,6 +58,8 @@ func (f *File) Fd() (r0 uintptr)
 decreases _
 func (f *File) Name() (r0 string)
 
+requires forall i int :: { &b[i] } 0 <= i && i < len(b) ==> acc(&b[i])
+ensures forall i int :: { &b[i] } 0 <= i && i < len(b) ==> acc(&b[i])
 ensures 0 <= n && n <= len(b)
 decreases _
 func (f *File) Read(b []byte) (n int, err error)

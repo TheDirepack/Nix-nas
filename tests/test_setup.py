@@ -1323,24 +1323,25 @@ class SetupPasswordVerifierTests(unittest.TestCase):
         self.assertEqual(set(first), {"algorithm", "salt", "digest"})
         self.assertNotEqual(first["salt"], second["salt"])
         self.assertNotEqual(first["digest"], second["digest"])
-        legacy = setup.legacy_password_input_authenticators(self.PLAN, self.KEEPASS)
-        self.assertNotIn(legacy["nasadmin"], json.dumps(first))
         self.assertTrue(setup.password_verifier_matches(first, self.PLAN, self.KEEPASS))
         self.assertFalse(setup.password_verifier_matches(first, self.PLAN, "another passphrase!!"))
         changed = {"accounts": [{"username": "nasadmin", "password": "different-admin-pw"}]}
         self.assertFalse(setup.password_verifier_matches(first, changed, self.KEEPASS))
-        for broken in (None, {}, {**first, "algorithm": "sha256"}, {**first, "salt": "zz"}):
+        for broken in (
+            None,
+            {},
+            {**first, "algorithm": "sha256"},
+            {**first, "salt": "zz"},
+            {**first, "digest": "a\nb"},
+        ):
             self.assertFalse(setup.password_verifier_matches(broken, self.PLAN, self.KEEPASS))
 
-    def test_fingerprint_carries_no_password_material(self) -> None:
+    def test_fingerprint_is_deterministic(self) -> None:
         config = {"storage": {}, "accounts": [], "services": {}, "runPreflight": False}
         args = mock.Mock(create_database=True, confirm_storage_device=[], allow_destructive_storage=False)
         args.encrypt_storage = True
         args.skip_preflight = False
-        current = setup.setup_fingerprint(config, args)
-        legacy = setup.setup_fingerprint(config, args, self.PLAN, self.KEEPASS)
-        self.assertNotEqual(current, legacy)
-        self.assertEqual(current, setup.setup_fingerprint(config, args))
+        self.assertEqual(setup.setup_fingerprint(config, args), setup.setup_fingerprint(config, args))
 
     def journal(self, root: pathlib.Path, value: dict) -> pathlib.Path:
         path = root / "first-run-journal.json"
@@ -1360,24 +1361,21 @@ class SetupPasswordVerifierTests(unittest.TestCase):
                 },
             )
             with mock.patch.object(setup, "JOURNAL_PATH", path):
-                setup.verify_journal_password_inputs(("a" * 64,), ("b" * 64,), self.PLAN, self.KEEPASS)
+                setup.verify_journal_password_inputs(self.PLAN, self.KEEPASS)
                 with self.assertRaisesRegex(setup.JournalError, "different passwords") as raised:
-                    setup.verify_journal_password_inputs(("a" * 64,), ("b" * 64,), self.PLAN, "wrong passphrase!!")
+                    setup.verify_journal_password_inputs(self.PLAN, "wrong passphrase!!")
         self.assertNotIn("clear", str(raised.exception))
 
-    def test_legacy_journal_is_migrated_to_a_salted_verifier(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            path = self.journal(
-                pathlib.Path(tmp),
-                {"schemaVersion": 1, "workflow": "first-run-v2", "status": "failed", "fingerprint": "b" * 64},
-            )
-            with mock.patch.object(setup, "JOURNAL_PATH", path):
-                setup.verify_journal_password_inputs(
-                    ("a" * 64, "c" * 64), ("b" * 64, "d" * 64), self.PLAN, self.KEEPASS
-                )
-            migrated = json.loads(path.read_text(encoding="utf-8"))
-        self.assertEqual(migrated["fingerprint"], "a" * 64)
-        self.assertTrue(setup.password_verifier_matches(migrated["passwordVerifier"], self.PLAN, self.KEEPASS))
+    def test_journal_without_a_verifier_resumes_only_before_its_first_step(self) -> None:
+        base = {"schemaVersion": 1, "workflow": "first-run-v2", "status": "failed", "fingerprint": "b" * 64}
+        for extra in ({}, {"passwordVerifier": "broken"}):
+            with tempfile.TemporaryDirectory() as tmp:
+                path = self.journal(pathlib.Path(tmp), {**base, **extra, "steps": {}})
+                with mock.patch.object(setup, "JOURNAL_PATH", path):
+                    setup.verify_journal_password_inputs(self.PLAN, self.KEEPASS)
+                    self.journal(path.parent, {**base, **extra, "steps": {"keepass-database": {"status": "complete"}}})
+                    with self.assertRaisesRegex(setup.JournalError, "no password verifier"):
+                        setup.verify_journal_password_inputs(self.PLAN, self.KEEPASS)
 
     def test_completed_journal_drops_the_verifier(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
