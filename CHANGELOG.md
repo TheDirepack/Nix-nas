@@ -34,6 +34,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Claim each disk exclusively from the kernel during the device check instead of parsing `lsblk` and the swap table, and prove that the checked device is the reviewed one. Device mappings, software RAID devices and optical drives are refused.
 - Read secret command output into one fixed buffer that is wiped, so a growing buffer leaves no copies.
 - Open the `nas-secrets` lock without following a link or truncating the file, and refuse unknown ZFS helper settings.
+- Prove that the bootstrap email cannot leave its quotes in the environment file.
 - Verify that the ZFS helpers compare the stored key fingerprint before loading or exporting a key.
 
 ## 0.1.4 — 2026-12-09

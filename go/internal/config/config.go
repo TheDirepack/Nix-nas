@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"regexp"
 	// @ "strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/keepass"
@@ -58,11 +57,54 @@ type Features struct {
 // Email is a bootstrap address that renders safely inside single quotes.
 type Email struct{ s string }
 
-// emailPattern is the Nix option's shape minus quotes and backslashes, so
-// the value renders safely inside single quotes.
-var emailPattern = regexp.MustCompile(`^[^\s@'"\\\x00-\x1f\x7f]+@[^\s@'"\\\x00-\x1f\x7f]+$`)
+/*@
+// emailByteSpec excludes everything that could end or escape a quoted value.
+ghost
+decreases
+pure func emailByteSpec(c byte) bool {
+	return c > 0x20 && c != 0x7f && c != '\'' && c != '"' && c != '\\'
+}
 
+ghost
+opaque
+decreases
+pure func EmailSpec(s string) bool {
+	return forall i int :: { s[i] } 0 <= i && i < len(s) ==> emailByteSpec(s[i])
+}
+@*/
+
+// String is the address.
+//
+// @ pure
+// @ decreases
 func (e Email) String() string { return e.s }
+
+// newEmail accepts local@domain without spaces, control characters, quotes or
+// backslashes.
+//
+// @ ensures ok ==> res.String() == s && EmailSpec(s)
+// @ decreases
+func newEmail(s string) (res Email, ok bool) {
+	at := -1
+	// @ invariant 0 <= i && i <= len(s)
+	// @ invariant -1 <= at && at < i
+	// @ invariant forall j int :: { s[j] } 0 <= j && j < i ==> emailByteSpec(s[j])
+	// @ decreases len(s) - i
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c <= 0x20 || c == 0x7f || c == '\'' || c == '"' || c == '\\' {
+			return Email{}, false
+		}
+		if c == '@' {
+			if at >= 0 {
+				return Email{}, false
+			}
+			at = i
+		}
+	}
+	// @ assert reveal EmailSpec(s)
+	return Email{s: s}, at > 0 && at < len(s)-1
+}
 
 // Settings is the validated configuration.
 type Settings struct {
@@ -103,6 +145,7 @@ type Settings struct {
 // @ ensures err == nil ==> res.AuthentikAPITokenFile.IsClean()
 // @ ensures err == nil ==> res.AuthentikRuntimeAPITokenFile.IsClean()
 // @ ensures err == nil ==> res.OperationRunner.IsClean()
+// @ ensures err == nil ==> EmailSpec(res.BootstrapEmail.String())
 // @ ensures err == nil && res.KeyFile != nil ==> acc(res.KeyFile) && res.KeyFile.IsClean()
 // @ ensures err == nil ==> strings.HasSuffix(res.ProtectedTarget.String(), ".target") && syspath.UnitSpec(res.ProtectedTarget.String())
 // @ ensures err == nil ==> res.AuthentikReadyURL != nil && acc(res.AuthentikReadyURL, _)
@@ -162,6 +205,7 @@ func decode(data []byte) (r raw, err error) {
 // @ ensures err == nil ==> res.AuthentikAPITokenFile.IsClean()
 // @ ensures err == nil ==> res.AuthentikRuntimeAPITokenFile.IsClean()
 // @ ensures err == nil ==> res.OperationRunner.IsClean()
+// @ ensures err == nil ==> EmailSpec(res.BootstrapEmail.String())
 // @ ensures err == nil && res.KeyFile != nil ==> acc(res.KeyFile) && res.KeyFile.IsClean()
 // @ ensures err == nil ==> strings.HasSuffix(res.ProtectedTarget.String(), ".target") && syspath.UnitSpec(res.ProtectedTarget.String())
 // @ ensures err == nil ==> res.AuthentikReadyURL != nil && acc(res.AuthentikReadyURL, _)
@@ -207,10 +251,11 @@ func Parse(data []byte) (res *Settings, err error) {
 		errs = append( /*@ perm(1/2), @*/ errs, fmt.Errorf("authentikReadyUrl must be a plain http URL"))
 	}
 	s.AuthentikReadyURL = u
-	if !emailPattern.MatchString(r.BootstrapEmail) {
+	email, ok := newEmail(r.BootstrapEmail)
+	if !ok {
 		errs = append( /*@ perm(1/2), @*/ errs, fmt.Errorf("bootstrapEmail is not a plain address"))
 	}
-	s.BootstrapEmail = Email{s: r.BootstrapEmail}
+	s.BootstrapEmail = email
 	if len(errs) > 0 {
 		return nil, fmt.Errorf("nas-secrets configuration: %v", errs)
 	}

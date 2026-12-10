@@ -424,7 +424,7 @@ func closeRoot(root *os.Root) {
 // @ requires v.heldMem()
 func (v *activation) destroyHeld() {
 	// @ unfold v.heldMem()
-	var held []secret.Holder = v.held
+	held := v.held
 	secret.DestroyAll(held...)
 }
 
@@ -1206,7 +1206,7 @@ func (a *App) v2StartUnits(ctx context.Context) (units []syspath.Unit, err error
 // @ requires forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _) && args[i] != nil && args[i].ArgValid()
 func (a *App) systemctl(ctx context.Context, args ...cmdexec.Arg) bool {
 	// @ unfold acc(a.Inv(), _)
-	var list []cmdexec.Arg = args
+	list := []cmdexec.Arg(args)
 	res, err := a.R.RunRoot(ctx, cmdexec.Root(cmdexec.Systemctl, list...).Stderr(cmdexec.Inherit))
 	return err == nil && res.OK()
 }
