@@ -33,6 +33,30 @@ func (p Payload) Request(ctx context.Context, method, url string) (*http.Request
 	return http.NewRequestWithContext(ctx, method, url, bytes.NewReader(p.s.bytes()))
 }
 
+// copyRange copies b[from:to] into a new secret. It is separate from CutLine,
+// and copies by index, so that the prover never relates two views of one buffer.
+//
+// @ requires 0 <= from && from <= to && to <= len(b)
+// @ requires forall i int :: { &b[i] } 0 <= i && i < len(b) ==> acc(&b[i], 1/2)
+// @ ensures forall i int :: { &b[i] } 0 <= i && i < len(b) ==> acc(&b[i], 1/2)
+// @ ensures res.Mem() && res.View() == seq(b)[from:to]
+// @ decreases
+func copyRange(b []byte, from, to int) (res Secret) {
+	data := make([]byte, to-from)
+	// @ invariant 0 <= i && i <= len(data) && len(data) == to-from
+	// @ invariant forall j int :: { &data[j] } 0 <= j && j < len(data) ==> acc(&data[j])
+	// @ invariant forall j int :: { &b[j] } 0 <= j && j < len(b) ==> acc(&b[j], 1/2)
+	// @ invariant forall j int :: { data[j] } 0 <= j && j < i ==> data[j] == b[from+j]
+	// @ decreases len(data) - i
+	for i := 0; i < len(data); i++ {
+		data[i] = b[from+i]
+	}
+	// @ assert seq(data) == seq(b)[from:to]
+	res = Secret{b: &box{data: data}}
+	// @ fold res.Mem()
+	return res
+}
+
 // CutLine splits s after its first newline and destroys s. The parts share no
 // buffer with it.
 //
@@ -42,18 +66,19 @@ func (p Payload) Request(ctx context.Context, method, url string) (*http.Request
 // @ ensures ok ==> forall i int :: { line.View()[i] } 0 <= i && i < len(line.View()) ==> line.View()[i] != '\n'
 // @ decreases
 func (s Secret) CutLine() (line, rest Secret, ok bool) {
-	var first, last []byte
 	b := s.bytes()
 	// @ unfold s.Mem()
-	// @ ghost whole := seq(b)
 	at := indexByte(b, '\n' /*@, 1/2 @*/)
-	if at >= 0 {
-		first = append( /*@ perm(1/2), @*/ first, b[:at]...)
-		tail := b[at+1:]
-		// @ assert forall i int :: { &tail[i] } 0 <= i && i < len(tail) ==> &tail[i] == &b[at+1+i]
-		last = append( /*@ perm(1/2), @*/ last, tail...)
+	if at < 0 {
+		// @ fold s.Mem()
+		s.Destroy()
+		// @ fold line.Mem()
+		// @ fold rest.Mem()
+		return line, rest, false
 	}
+	line, rest = copyRange(b, 0, at), copyRange(b, at+1, len(b))
+	// @ assert seq(b) == seq(b)[0:at] ++ seq[byte]{ '\n' } ++ seq(b)[at+1:len(b)]
 	// @ fold s.Mem()
 	s.Destroy()
-	return FromBytes(first), FromBytes(last), at >= 0
+	return line, rest, true
 }
