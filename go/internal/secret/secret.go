@@ -296,7 +296,7 @@ func (s Secret) secret() (res Secret) { return s }
 // @ ensures acc(s.Mem(), 1/32)
 // @ ensures -1 <= res && res < len(s.View())
 // @ ensures res == -1 ==> forall j int :: { s.View()[j] } 0 <= j && j < len(s.View()) ==> s.View()[j] != c
-// @ ensures res >= 0 ==> s.View()[res] == c
+// @ ensures res >= 0 ==> s.View()[res] == c && forall j int :: { s.View()[j] } 0 <= j && j < res ==> s.View()[j] != c
 // @ decreases
 func (s Secret) indexByte(c byte) (res int) {
 	b := s.bytes()

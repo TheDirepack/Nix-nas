@@ -33,32 +33,41 @@ func (p Payload) Request(ctx context.Context, method, url string) (*http.Request
 	return http.NewRequestWithContext(ctx, method, url, bytes.NewReader(p.s.bytes()))
 }
 
-// copyRange copies b[from:to] into a new secret. It is separate from CutLine,
-// and copies by index, so that the prover never relates two views of one buffer.
+// copyRange copies the bytes from:to of s into a new secret.
 //
-// @ requires 0 <= from && from <= to && to <= len(b)
-// @ requires forall i int :: { &b[i] } 0 <= i && i < len(b) ==> acc(&b[i], 1/2)
-// @ ensures forall i int :: { &b[i] } 0 <= i && i < len(b) ==> acc(&b[i], 1/2)
-// @ ensures res.Mem() && res.View() == seq(b)[from:to]
+// @ requires acc(s.Mem(), 1/16) && 0 <= from && from <= to && to <= len(s.View())
+// @ ensures acc(s.Mem(), 1/16) && res.Mem() && res.View() == s.View()[from:to]
 // @ decreases
-func copyRange(b []byte, from, to int) (res Secret) {
+func (s Secret) copyRange(from, to int) (res Secret) {
+	b := s.bytes()
 	data := make([]byte, to-from)
+	// @ unfold acc(s.Mem(), 1/16)
 	// @ invariant 0 <= i && i <= len(data) && len(data) == to-from
 	// @ invariant forall j int :: { &data[j] } 0 <= j && j < len(data) ==> acc(&data[j])
-	// @ invariant forall j int :: { &b[j] } 0 <= j && j < len(b) ==> acc(&b[j], 1/2)
+	// @ invariant forall j int :: { &b[j] } 0 <= j && j < len(b) ==> acc(&b[j], 1/32)
 	// @ invariant forall j int :: { data[j] } 0 <= j && j < i ==> data[j] == b[from+j]
 	// @ decreases len(data) - i
 	for i := 0; i < len(data); i++ {
 		data[i] = b[from+i]
 	}
 	// @ assert seq(data) == seq(b)[from:to]
+	// @ fold acc(s.Mem(), 1/16)
 	res = Secret{b: &box{data: data}}
 	// @ fold res.Mem()
 	return res
 }
 
+/*@
+ghost
+requires 0 <= at && at < len(v) && v[at] == '\n'
+ensures v == v[0:at] ++ seq[byte]{ '\n' } ++ v[at+1:len(v)]
+decreases
+func splitLine(v seq[byte], at int) {}
+@*/
+
 // CutLine splits s after its first newline and destroys s. The parts share no
-// buffer with it.
+// buffer with it. The proof never unfolds s: with the buffers of all three
+// secrets open at once, the prover can run out of memory.
 //
 // @ requires s.Mem()
 // @ ensures s.Mem() && s.View() == seq[byte]{} && line.Mem() && rest.Mem()
@@ -66,19 +75,13 @@ func copyRange(b []byte, from, to int) (res Secret) {
 // @ ensures ok ==> forall i int :: { line.View()[i] } 0 <= i && i < len(line.View()) ==> line.View()[i] != '\n'
 // @ decreases
 func (s Secret) CutLine() (line, rest Secret, ok bool) {
-	b := s.bytes()
-	// @ unfold s.Mem()
-	at := indexByte(b, '\n' /*@, 1/2 @*/)
+	at := s.indexByte('\n')
 	if at < 0 {
-		// @ fold s.Mem()
 		s.Destroy()
-		// @ fold line.Mem()
-		// @ fold rest.Mem()
-		return line, rest, false
+		return Empty(), Empty(), false
 	}
-	line, rest = copyRange(b, 0, at), copyRange(b, at+1, len(b))
-	// @ assert seq(b) == seq(b)[0:at] ++ seq[byte]{ '\n' } ++ seq(b)[at+1:len(b)]
-	// @ fold s.Mem()
+	// @ splitLine(s.View(), at)
+	line, rest = s.copyRange(0, at), s.copyRange(at+1, s.Len())
 	s.Destroy()
 	return line, rest, true
 }
