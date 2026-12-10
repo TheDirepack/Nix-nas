@@ -49,9 +49,9 @@ func (s *Stdin) ReadByte() (c byte, err error) {
 	// @ invariant acc(&s.f) && acc(&s.one) && s.one[0] == 0
 	for {
 		n, err := s.f.Read(s.one[:])
+		c := s.one[0]
+		s.one[0] = 0
 		if n == 1 {
-			c := s.one[0]
-			s.one[0] = 0
 			// @ fold s.Mem()
 			return c, nil
 		}
