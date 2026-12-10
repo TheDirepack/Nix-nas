@@ -5,6 +5,7 @@ import json
 import textwrap
 import types
 import unittest
+from typing import Any
 
 from repo_test_utils import ROOT, keepass_sources, text
 
@@ -170,7 +171,7 @@ class ContractTests(unittest.TestCase):
             text("authentik/blueprints/syncthing/nas-syncthing-user-settings.yaml"), "      expression: |"
         )
         messages: list[str] = []
-        scope: dict[str, object] = {"ak_message": messages.append}
+        scope: dict[str, Any] = {"ak_message": messages.append}
         exec("def policy(request):\n" + textwrap.indent(expression, "    "), scope)
 
         def accepted(**fields: object) -> bool:
