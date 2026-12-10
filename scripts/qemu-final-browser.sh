@@ -263,7 +263,7 @@ run_http_adversarial_contracts() {
       --connect-timeout 5 --max-time 20 \
       --resolve "nas-test.local:$HTTPS_PORT:${HOST_BIND_ADDRESS:-127.0.0.1}" \
       -H 'Remote-User: akadmin' \
-      -H 'Remote-Groups: nas_admin,nas_allow_files,nas_allow_ai' \
+      -H 'Remote-Groups: nas_admin|nas_allow_files|nas_allow_ai' \
       -H 'X-authentik-username: akadmin' \
       -H 'X-authentik-groups: nas_admin' \
       "https://nas-test.local:$HTTPS_PORT$path")" || curl_status=$?

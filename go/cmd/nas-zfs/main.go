@@ -9,11 +9,9 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"syscall"
-	"unicode"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/cmdexec"
 	"github.com/TheDirepack/Nix-nas/go/internal/config"
@@ -21,6 +19,8 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/lineio"
 	"github.com/TheDirepack/Nix-nas/go/internal/nassecrets"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
+	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
+	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
 type settings struct {
@@ -29,51 +29,74 @@ type settings struct {
 	ZFS, Zpool, Systemctl, MountpointTool, Mktemp, Install, Remove, ID cmdexec.Program
 }
 
-var (
-	poolName         = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.:-]*$`)
-	datasetComponent = regexp.MustCompile(`^[A-Za-z0-9_.:-]+$`)
-	propertyName     = regexp.MustCompile(`^[a-z0-9_.-]+:[a-z0-9_.:-]+$`)
-)
-
+// validPath accepts a clean absolute path other than the root.
+//
+// @ ensures res ==> syspath.CleanSpec(path)
 // @ decreases
-func validPath(path string) bool {
-	return filepath.IsAbs(path) && path != "/" && filepath.Clean(path) == path &&
-		!hasControl(path)
+func validPath(path string) (res bool) {
+	p, err := syspath.NewAbs(path)
+	return err == nil && !p.IsRoot()
 }
 
-// hasControl hands unicode.IsControl to strings.IndexFunc, which Gobra cannot
-// encode.
-//
-// @ trusted
-// @ decreases
-func hasControl(path string) bool { return strings.IndexFunc(path, unicode.IsControl) != -1 }
+/*@
+ghost
+decreases
+pure func propertyByteSpec(c byte) bool {
+	return ('a' <= c && c <= 'z') || ('0' <= c && c <= '9') || c == '_' || c == '.' || c == ':' || c == '-'
+}
+@*/
 
-// @ ensures err == nil ==> len(s.Dataset) < 256
-// @ ensures err == nil ==> len(strings.SplitSpec(s.Dataset, "/")) >= 2 && strings.SplitSpec(s.Dataset, "/")[0] == s.Pool
-// @ ensures err == nil ==> forall j int :: { strings.SplitSpec(s.Dataset, "/")[j] } 1 <= j && j < len(strings.SplitSpec(s.Dataset, "/")) ==> strings.SplitSpec(s.Dataset, "/")[j] != "." && strings.SplitSpec(s.Dataset, "/")[j] != ".."
+// @ ensures res == propertyByteSpec(c)
+// @ decreases
+func isPropertyByte(c byte) (res bool) {
+	return ('a' <= c && c <= 'z') || ('0' <= c && c <= '9') || c == '_' || c == '.' || c == ':' || c == '-'
+}
+
+// validProperty accepts a ZFS user property: [a-z][a-z0-9_.:-]* with a colon.
+// It is never an option or a native property.
+//
+// @ ensures res ==> 0 < len(s) && len(s) <= 255 && 'a' <= s[0] && s[0] <= 'z'
+// @ ensures res ==> forall i int :: { s[i] } 0 <= i && i < len(s) ==> propertyByteSpec(s[i])
+// @ ensures res ==> exists i int :: { s[i] } 0 <= i && i < len(s) && s[i] == ':'
+// @ decreases
+func validProperty(s string) (res bool) {
+	if len(s) == 0 || len(s) > 255 || s[0] < 'a' || s[0] > 'z' {
+		return false
+	}
+	colon := false
+	// @ invariant 0 <= i && i <= len(s)
+	// @ invariant forall j int :: { s[j] } 0 <= j && j < i ==> propertyByteSpec(s[j])
+	// @ invariant colon ==> exists j int :: { s[j] } 0 <= j && j < i && s[j] == ':'
+	// @ decreases len(s) - i
+	for i := 0; i < len(s); i++ {
+		if !isPropertyByte(s[i]) {
+			return false
+		}
+		if s[i] == ':' {
+			colon = true
+		}
+	}
+	return colon
+}
+
+// validate refuses any setting that a command could read differently.
+//
+// @ ensures err == nil ==> len(s.Pool) > 0 && len(s.Dataset) <= 255 && len(s.Pool)+1 < len(s.Dataset)
+// @ ensures err == nil ==> s.Dataset[:len(s.Pool)] == s.Pool && s.Dataset[len(s.Pool)] == '/'
+// @ ensures err == nil ==> forall i int :: { s.Dataset[i] } len(s.Pool) <= i && i < len(s.Dataset) && s.Dataset[i] == '/' ==> syspath.ComponentSpec(s.Dataset, i+1)
+// @ ensures err == nil ==> syspath.CleanSpec(s.Mountpoint) && syspath.CleanSpec(s.KeyFile)
+// @ ensures err == nil ==> 0 < len(s.FingerprintProperty) && s.FingerprintProperty[0] != '-'
 // @ ensures err == nil ==> s.Algorithm == "aes-128-gcm" || s.Algorithm == "aes-192-gcm" || s.Algorithm == "aes-256-gcm"
 // @ decreases
 func (s settings) validate() (err error) {
 	// @ openDupPkgInv
-	parts := strings.Split(s.Dataset, "/")
-	if !poolName.MatchString(s.Pool) || len(s.Dataset) >= 256 || len(parts) < 2 || parts[0] != s.Pool {
+	if !setuprule.ValidPool(s.Pool) || !setuprule.ValidDataset(s.Dataset, s.Pool) {
 		return errors.New("managed dataset must be a child of a valid ZFS pool")
-	}
-	// @ assert forall j int :: { &parts[1:][j] } 0 <= j && j < len(parts[1:]) ==> &parts[1:][j] == &parts[j+1]
-	// @ invariant len(parts) >= 2 && len(parts) == len(strings.SplitSpec(s.Dataset, "/"))
-	// @ invariant forall j int :: { &parts[1:][j] } 0 <= j && j < len(parts[1:]) ==> acc(&parts[1:][j]) && parts[1:][j] == strings.SplitSpec(s.Dataset, "/")[j+1]
-	// @ invariant 0 <= pi && pi <= len(parts) - 1
-	// @ invariant forall j int :: { strings.SplitSpec(s.Dataset, "/")[j] } 1 <= j && j <= pi ==> strings.SplitSpec(s.Dataset, "/")[j] != "." && strings.SplitSpec(s.Dataset, "/")[j] != ".."
-	// @ decreases len(parts) - 1 - pi
-	for _, part := range parts[1:] /*@ with pi @*/ {
-		if !datasetComponent.MatchString(part) || part == "." || part == ".." {
-			return errors.New("invalid managed ZFS dataset name")
-		}
 	}
 	if !validPath(s.Mountpoint) || !validPath(s.KeyFile) {
 		return errors.New("managed mountpoint and key file must be clean absolute paths")
 	}
-	if !propertyName.MatchString(s.FingerprintProperty) {
+	if !validProperty(s.FingerprintProperty) {
 		return errors.New("invalid ZFS key fingerprint property")
 	}
 	if !slices.Contains([]string{"aes-128-gcm", "aes-192-gcm", "aes-256-gcm"}, s.Algorithm) {
@@ -85,6 +108,38 @@ func (s settings) validate() (err error) {
 type app struct {
 	settings
 	runner *cmdexec.OS
+}
+
+/*@
+pred (a *app) RunnerMem() {
+	acc(a, _) && a.runner != nil && acc(a.runner.Mem(), _)
+}
+@*/
+
+// cfg is the validated configuration; nothing writes it after execute.
+//
+// @ requires acc(a.RunnerMem(), _)
+// @ pure
+// @ decreases
+func (a *app) cfg() settings { return /*@ unfolding acc(a.RunnerMem(), _) in @*/ a.settings }
+
+// @ requires ctx != nil && command.Inv()
+// @ preserves acc(a.RunnerMem(), _)
+// @ ensures command.Inv()
+// @ ensures forall i int :: { &res.Stdout[i] } 0 <= i && i < len(res.Stdout) ==> acc(&res.Stdout[i])
+// @ ensures forall i int :: { &res.Stderr[i] } 0 <= i && i < len(res.Stderr) ==> acc(&res.Stderr[i])
+func (a *app) run(ctx context.Context, command cmdexec.Command) (res cmdexec.Result, err error) {
+	// @ unfold acc(a.RunnerMem(), _)
+	return a.runner.Run(ctx, command)
+}
+
+// @ requires ctx != nil && acc(command.Inv(), _)
+// @ preserves acc(a.RunnerMem(), _)
+// @ ensures forall i int :: { &res.Stdout[i] } 0 <= i && i < len(res.Stdout) ==> acc(&res.Stdout[i])
+// @ ensures forall i int :: { &res.Stderr[i] } 0 <= i && i < len(res.Stderr) ==> acc(&res.Stderr[i])
+func (a *app) runRoot(ctx context.Context, command cmdexec.Privileged) (res cmdexec.Result, err error) {
+	// @ unfold acc(a.RunnerMem(), _)
+	return a.runner.RunRoot(ctx, command)
 }
 
 const usage = "Usage: nas-zfs {nas-zfs-lock|nas-zfs-unlock|nas-zfs-create-encrypted-dataset|nas-zfs-export-recovery-key /absolute/output-file}"
@@ -116,20 +171,24 @@ func (e exitError) Duplicate() {
 // @ decreases
 func (e exitError) Error() string { return fmt.Sprintf("exit status %d", e) }
 
-// main disables dumps, sets the umask and dispatches os.Args; os.Args is a
-// global whose repeated reads Gobra cannot relate.
+// processArgs is trusted because Gobra cannot relate two reads of os.Args.
 //
 // @ trusted
+// @ ensures forall j int :: { &res[j] } 0 <= j && j < len(res) ==> acc(&res[j], _)
+// @ decreases _
+func processArgs() (res []string) { return os.Args[1:] }
+
 func main() {
 	if err := hardening.DisableDumps(); err != nil {
 		fmt.Fprintln(os.Stderr, "nas-zfs: unable to disable process dumps:", err)
 		os.Exit(1)
 	}
 	syscall.Umask(0o077)
-	os.Exit(run(os.Args[1:]))
+	os.Exit(run(processArgs()))
 }
 
 // @ requires forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)
+// @ requires acc(hardening.DumpsDisabled(), _)
 func run(args []string) int {
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, usage)
@@ -185,18 +244,25 @@ func run(args []string) int {
 
 // @ requires name == "nas-zfs-export-recovery-key" ==> len(args) == 1
 // @ requires forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)
+// @ requires acc(hardening.DumpsDisabled(), _)
 func execute(name string, args []string) error {
-	var s /*@@@*/ settings
-	if err := json.Unmarshal([]byte(os.Getenv("NAS_ZFS_CONFIG")), &s); err != nil {
-		return fmt.Errorf("invalid managed ZFS configuration: %w", err)
+	s, err := loadSettings()
+	if err != nil {
+		return err
 	}
 	if err := s.validate(); err != nil {
 		return err
 	}
 	ctx, cancel, signals := watchSignals()
 	defer releaseSignals(cancel, signals)
-	a := app{settings: s, runner: cmdexec.NewOS()}
-	var err error
+	runner := cmdexec.NewOS()
+	if name == "nas-zfs-unlock" {
+		// The oneshot runs as root. Direct invocations retain the caller's privileges.
+		runner = &cmdexec.OS{}
+		// @ fold runner.Mem()
+	}
+	a := &app{settings: s, runner: runner}
+	// @ fold acc(a.RunnerMem(), _)
 	switch name {
 	case "nas-zfs-lock":
 		err = a.lock(ctx)
@@ -220,6 +286,20 @@ func execute(name string, args []string) error {
 		fmt.Printf("Created %s as a locked ZFS encryption root. Run nas-secrets activate to stage the key, unlock it, and start the NAS services.\n", s.Dataset)
 	}
 	return err
+}
+
+// loadSettings decodes NAS_ZFS_CONFIG. The json stub cannot describe the
+// decoded fields, so the contract grants no knowledge of them.
+//
+// @ trusted
+// @ decreases _
+func loadSettings() (s settings, err error) {
+	decoder := json.NewDecoder(strings.NewReader(os.Getenv("NAS_ZFS_CONFIG")))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&s); err != nil {
+		return settings{}, fmt.Errorf("invalid managed ZFS configuration: %w", err)
+	}
+	return s, nil
 }
 
 // watchSignals cancels the returned context with exit status 128+signal on
@@ -252,15 +332,16 @@ func releaseSignals(cancel context.CancelCauseFunc, signals chan os.Signal) {
 }
 
 // @ requires ctx != nil
-// @ preserves acc(a.runner.Mem(), 1/16)
-func (a app) administrator(ctx context.Context) bool {
-	result, err := a.runner.Run(ctx, cmdexec.New(a.ID, cmdexec.Word("-nG")).Stdout(cmdexec.Capture))
+// @ preserves acc(a.RunnerMem(), _)
+func (a *app) administrator(ctx context.Context) bool {
+	result, err := a.run(ctx, cmdexec.New(a.cfg().ID, cmdexec.Word("-nG")).Stdout(cmdexec.Capture))
 	return err == nil && result.OK() && slices.Contains(strings.Fields(string(result.Stdout)), "nas-administrators")
 }
 
-// @ requires ctx != nil
-// @ preserves acc(a.runner.Mem(), 1/16)
-func (a app) readKey(ctx context.Context) (secret.HexKey, error) {
+// @ requires ctx != nil && acc(hardening.DumpsDisabled(), _)
+// @ preserves acc(a.RunnerMem(), _)
+// @ ensures err == nil ==> res.Inner().Mem()
+func (a *app) readKey(ctx context.Context) (res secret.HexKey, err error) {
 	settings, err := config.Load(os.Getenv("NAS_SECRETS_CONFIG"))
 	if err != nil {
 		return secret.HexKey{}, err
@@ -270,6 +351,29 @@ func (a app) readKey(ctx context.Context) (secret.HexKey, error) {
 	if stdin.IsTerminal() {
 		source = nassecrets.FromTerminal
 	}
-	reader /*@@@*/ := nassecrets.App{S: settings, R: a.runner, In: stdin, UID: os.Getuid(), GID: os.Getgid()}
+	// @ unfold acc(a.RunnerMem(), _)
+	reader := newReader(settings, a.runner, stdin)
+	// @ fold reader.StdinMem()
 	return reader.ReadZFSKey(ctx, source)
+}
+
+// newReader reads the managed key for this process's own identity.
+//
+// @ requires acc(settings, 1/2) && nassecrets.ValidSettings(settings) && (settings.KeyFile != nil ==> acc(settings.KeyFile, 1/2))
+// @ requires acc(hardening.DumpsDisabled(), _)
+// @ requires runner != nil && acc(runner.Mem(), _) && stdin != nil
+// @ ensures res != nil && res.Inv() && acc(&res.In, _) && res.In == stdin
+// @ decreases
+func newReader(settings *config.Settings, runner *cmdexec.OS, stdin *lineio.Stdin) (res *nassecrets.App) {
+	res = &nassecrets.App{
+		S:   settings,
+		R:   runner,
+		In:  stdin,
+		Out: os.Stdout,
+		Err: os.Stderr,
+		UID: os.Getuid(),
+		GID: os.Getgid(),
+	}
+	// @ fold res.Inv()
+	return res
 }

@@ -9,7 +9,7 @@ cd "$ROOT" || exit
 
 section=${1:-}
 if [[ -z "$section" ]]; then
-  printf 'usage: bash scripts/ci-qualification.sh <shared|static-code|static-shell|static-nix|unit|security|nonroot|cockpit>\n' >&2
+  printf 'usage: bash scripts/ci-qualification.sh <shared|static-code|static-shell|static-nix|gobra|unit|security|nonroot|cockpit>\n' >&2
   exit 2
 fi
 
@@ -28,23 +28,26 @@ case "$section" in
       NAS_PREFLIGHT_SKIP_COCKPIT_BUNDLE=1 \
       NAS_PREFLIGHT_SKIP_TOOLING=1 \
       NAS_PREFLIGHT_SKIP_NIX=1 \
-      ./scripts/preflight.sh || failed=1
-    ci_run shared python-syntax "Python syntax inventory" \
-      ./scripts/validate-python-syntax.py || failed=1
-    ci_run shared test-inventory "Test inventory contract" \
-      nix develop .#test -c python3 scripts/validate-test-inventory.py || failed=1
-
-    # Invoked indirectly through ci_run, so ShellCheck cannot prove reachability.
-    # shellcheck disable=SC2317,SC2329
-    check_shell_syntax() {
-      local rc=0 script
-      while IFS= read -r -d '' script; do
-        bash -n "$script" || rc=1
-      done < <(find scripts tests/vm -type f -name '*.sh' -print0)
-      bash -n .github/ci-checks.sh || rc=1
-      return "$rc"
-    }
-    ci_run shared shell-syntax "Shell syntax" check_shell_syntax || failed=1
+      ./scripts/preflight.sh || {
+        failed=1
+        # Preflight stops at its first failure. Collect independent source
+        # diagnostics only on that failure path, not after a successful run.
+        ci_run shared python-syntax "Python syntax inventory" \
+          ./scripts/validate-python-syntax.py || failed=1
+        ci_run shared test-inventory "Test inventory contract" \
+          ./scripts/validate-test-inventory.py || failed=1
+        # shellcheck disable=SC2317,SC2329
+        check_shell_syntax() {
+          local rc=0 script
+          while IFS= read -r -d '' script; do
+            bash -n "$script" || rc=1
+          done < <(find scripts tests/vm -type f -name '*.sh' -print0)
+          return "$rc"
+        }
+        ci_run shared shell-syntax "Shell syntax" check_shell_syntax || failed=1
+      }
+    ci_run shared ci-shell-syntax "CI helper shell syntax" \
+      bash -n .github/ci-checks.sh || failed=1
     ;;
 
   static-code)
@@ -79,12 +82,8 @@ case "$section" in
       check_ruff_format || failed=1
     ci_run static-code pyright "Python types" \
       nix develop .#test -c pyright --project pyproject.toml || failed=1
-    ci_run static-code go-static "Go vet, staticcheck, gosec, exhaustive and unit tests" \
-      nix develop .#test -c ./scripts/go-check.sh || failed=1
-    ci_run static-code gobra-hardening "Gobra verification and negative controls for process hardening" \
-      env NAS_GOBRA_RUNTIME=docker ./scripts/gobra-check.sh --check-negative internal/hardening || failed=1
-    ci_run static-code gobra-lineio "Gobra verification and negative controls for bounded stdin" \
-      env NAS_GOBRA_RUNTIME=docker ./scripts/gobra-check.sh --check-negative internal/lineio || failed=1
+    ci_run static-code go-static "Go vet, staticcheck, gosec and exhaustive" \
+      nix develop .#test -c ./scripts/go-check.sh --static-only || failed=1
     ci_run static-code prettier "JavaScript formatting" \
       nix develop .#test -c prettier --check \
       "cockpit/src/**/*.{js,jsx,scss}" "cockpit/e2e/*.mjs" \
@@ -123,6 +122,15 @@ case "$section" in
       ./scripts/evaluate-reference-configurations.sh || failed=1
     ;;
 
+  gobra)
+    # Every Go package with a gobra.json must verify, and every deliberate
+    # violation must be rejected. Shards derive their work from the tree, so a
+    # new package cannot be left out of CI.
+    shard=${GOBRA_SHARD:-0/1}
+    ci_run gobra "shard-${shard/\//-of-}" "Gobra proofs and negative controls, shard $shard" \
+      env NAS_GOBRA_RUNTIME=docker ./scripts/gobra-check.sh --shard "$shard" || failed=1
+    ;;
+
   unit)
     # KeePass black-box suites must not skip for lack of a Go toolchain.
     export NAS_REQUIRE_GO_BINARIES=1
@@ -159,7 +167,7 @@ case "$section" in
 
   security)
     ci_run security regressions "Deterministic security regression suite" \
-      nix develop .#test -c ./scripts/run-security-tests.py || failed=1
+      nix develop .#test -c ./scripts/run-security-tests.py --go-covered-by-qualification || failed=1
     ci_run security semgrep "Semgrep local rules" \
       nix develop .#test -c semgrep --config .semgrep.yml --error \
       services scripts cockpit/src web || failed=1

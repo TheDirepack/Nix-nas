@@ -6,6 +6,8 @@
 package rand
 
 // "Read fills b with cryptographically secure random bytes. It never returns an error, and always fills b entirely."
+requires forall i int :: { &b[i] } 0 <= i && i < len(b) ==> acc(&b[i])
+ensures forall i int :: { &b[i] } 0 <= i && i < len(b) ==> acc(&b[i])
 ensures err == nil && n == len(b)
 decreases _
 func Read(b []byte) (n int, err error)

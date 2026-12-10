@@ -3,6 +3,8 @@ package identity
 import (
 	"encoding/json"
 	"strings"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 )
 
 // MemberRecord is one group member: always a key, with a username when the
@@ -12,10 +14,12 @@ type MemberRecord struct {
 	Username string
 }
 
-// GroupRecord is an Authentik group.
+// GroupRecord is an Authentik group. Name is empty when the group has a name
+// that GroupName refuses; Rejected holds it then and the group grants nothing.
 type GroupRecord struct {
 	PK        PK
 	Name      GroupName
+	Rejected  string
 	Superuser bool
 	Members   []MemberRecord
 }
@@ -25,6 +29,7 @@ type UserRecord struct {
 	PK         PK
 	NumPK      *int64
 	Username   string
+	Type       string
 	Name       string
 	Email      string
 	Active     bool
@@ -51,21 +56,22 @@ type wireMember struct {
 
 type wireGroup struct {
 	PK          PK           `json:"pk"`
-	Name        GroupName    `json:"name"`
+	Name        string       `json:"name"`
 	IsSuperuser *bool        `json:"is_superuser"`
 	Users       []PK         `json:"users"`
 	UsersObj    []wireMember `json:"users_obj"`
 }
 
 type wireGroupRef struct {
-	PK   *PK        `json:"pk"`
-	Name *GroupName `json:"name"`
+	PK   *PK     `json:"pk"`
+	Name *string `json:"name"`
 }
 
 type wireUser struct {
 	PK         PK             `json:"pk"`
 	NumPK      *int64         `json:"num_pk"`
 	Username   string         `json:"username"`
+	Type       string         `json:"type"`
 	Name       string         `json:"name"`
 	Email      string         `json:"email"`
 	IsActive   *bool          `json:"is_active"`
@@ -79,10 +85,14 @@ func decodeGroup(raw json.RawMessage) (GroupRecord, error) {
 	if err := decodeLenient(raw, &wire); err != nil {
 		return GroupRecord{}, syncErrFrom(err, "Authentik returned an invalid group: %s", err)
 	}
-	if wire.PK.IsZero() || wire.Name.s == "" {
+	if wire.PK.IsZero() || wire.Name == "" {
 		return GroupRecord{}, syncErr("Authentik returned a group without a primary key or name")
 	}
-	record := GroupRecord{PK: wire.PK, Name: wire.Name, Superuser: wire.IsSuperuser != nil && *wire.IsSuperuser}
+	record := GroupRecord{PK: wire.PK, Superuser: wire.IsSuperuser != nil && *wire.IsSuperuser}
+	var err error
+	if record.Name, err = NewGroupName(wire.Name); err != nil {
+		record.Rejected = wire.Name
+	}
 	if wire.UsersObj != nil {
 		for _, member := range wire.UsersObj {
 			name := ""
@@ -108,12 +118,14 @@ func decodeUser(raw json.RawMessage) (UserRecord, error) {
 		return UserRecord{}, syncErr("Authentik returned a user without a primary key, username or is_active flag")
 	}
 	record := UserRecord{
-		PK: wire.PK, NumPK: wire.NumPK, Username: wire.Username, Name: wire.Name, Email: wire.Email,
+		PK: wire.PK, NumPK: wire.NumPK, Username: wire.Username, Type: wire.Type, Name: wire.Name, Email: wire.Email,
 		Active: *wire.IsActive, GroupPKs: wire.Groups, Attributes: wire.Attributes,
 	}
 	for _, ref := range wire.GroupsObj {
 		if ref.Name != nil {
-			record.GroupNames = append(record.GroupNames, *ref.Name)
+			if name, err := NewGroupName(*ref.Name); err == nil {
+				record.GroupNames = append(record.GroupNames, name)
+			}
 		} else if ref.PK != nil {
 			record.GroupPKs = append(record.GroupPKs, *ref.PK)
 		}
@@ -259,7 +271,7 @@ type OutpostUpdate struct {
 
 // RoleRecord is an Authentik RBAC role.
 type RoleRecord struct {
-	PK   string `json:"pk"`
+	PK   PK     `json:"pk"`
 	Name string `json:"name"`
 }
 
@@ -282,6 +294,13 @@ type UserPatch struct {
 	IsActive   *bool       `json:"is_active,omitempty"`
 	Groups     *[]PK       `json:"groups,omitempty"`
 	Attributes *Attributes `json:"attributes,omitempty"`
+}
+
+// TokenRecord is an existing Authentik token, without its key.
+type TokenRecord struct {
+	Identifier string `json:"identifier"`
+	Intent     string `json:"intent"`
+	User       PK     `json:"user"`
 }
 
 // TokenSettings creates an API token.
@@ -319,14 +338,14 @@ type Authentik interface {
 	FindUser(username string) (*UserRecord, error)
 	CreateServiceAccount(name string) (int64, error)
 	FindRole(name string) (*RoleRecord, error)
-	AddRoleUser(role string, user int64) error
-	OutpostTokenKey(outpost string) (Token, error)
-	TokenExists(identifier string) (bool, error)
+	AddRoleUser(role PK, user int64) error
+	OutpostTokenKey(outpost PK) (secret.APIToken, error)
+	FindToken(identifier string) (*TokenRecord, error)
 	CreateToken(TokenSettings) error
-	SetTokenKey(identifier string, key Token) error
+	SetTokenKey(identifier string, key secret.APIToken) error
 
 	CreateUser(NewUser) (UserRecord, error)
 	UpdateUser(user int64, patch UserPatch) error
-	SetPassword(user int64, password Password) error
+	SetPassword(user int64, password secret.Secret) error
 	DeleteUser(user int64) error
 }

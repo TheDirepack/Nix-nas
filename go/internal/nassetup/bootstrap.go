@@ -196,63 +196,58 @@ func (s *Setup) retireSetupApplication() (retirementProof, error) {
 	return proof, nil
 }
 
+type tokensInstalled struct {
+	Installed bool `json:"installed"`
+}
+
 // installRuntimeIdentityToken stores the runtime Authentik tokens: in
-// KeePass through nas-secrets and as root-only boot-side files. It returns
-// the reply without the tokens.
-func (s *Setup) installRuntimeIdentityToken(keepass secret.KeePassPassword) (json.RawMessage, error) {
+// KeePass through nas-secrets and as root-only boot-side files.
+func (s *Setup) installRuntimeIdentityToken(keepass secret.KeePassPassword) (tokensInstalled, error) {
 	command, err := s.coordinatedChild([]string{"nas-identity-sync", "bootstrap-runtime-token"})
 	if err != nil {
-		return nil, err
+		return tokensInstalled{}, err
 	}
-	completed, err := s.runRoot(command, RunOpts{})
+	completed, err := s.runRoot(command, RunOpts{SecretOutput: true})
 	if err != nil {
-		return nil, err
+		return tokensInstalled{}, err
 	}
-	var reply runtimeTokenReply
-	var fields map[string]json.RawMessage
-	if decodeLenient([]byte(completed.Stdout), &reply) != nil || decodeLenient([]byte(completed.Stdout), &fields) != nil ||
-		reply.Token == "" || reply.OutpostToken == "" {
-		return nil, setupErrorf("nas-identity-sync did not return the runtime identity tokens")
+	runtimeLine, outpostLine, _ := completed.Secret.CutLine()
+	token, tokenErr := secret.NewAPIToken(runtimeLine, "runtime token")
+	outpostLine = secret.TrimTrailingNewlines(outpostLine)
+	defer secret.DestroyAll(runtimeLine, outpostLine)
+	outpost, outpostErr := secret.NewAPIToken(outpostLine, "outpost token")
+	if tokenErr != nil || outpostErr != nil {
+		return tokensInstalled{}, setupErrorf("nas-identity-sync did not return the runtime identity tokens")
 	}
-	delete(fields, "token")
-	delete(fields, "outpostToken")
-	rest, err := json.Marshal(fields)
-	if err != nil {
-		return nil, err
-	}
-	token := secret.FromBytes([]byte(reply.Token))
-	outpost := secret.FromBytes([]byte(reply.OutpostToken))
-	defer token.Destroy()
-	defer outpost.Destroy()
 
 	set, err := s.coordinatedChild([]string{"nas-secrets", "set-authentik-runtime-stdin"})
 	if err != nil {
-		return nil, err
+		return tokensInstalled{}, err
 	}
 	payload := secret.Lines(keepass, token, outpost)
 	if _, err := s.runAdmin(set, RunOpts{Input: &payload}); err != nil {
-		return nil, err
+		return tokensInstalled{}, err
 	}
 	for _, item := range []struct {
-		value secret.Secret
+		value secret.APIToken
 		path  string
 	}{{token, s.Cfg.AuthentikToken()}, {outpost, s.Cfg.AuthentikOutpostToken()}} {
 		// Locked boots need only the least-privilege outpost token; the
 		// superuser token is retired after setup completes.
 		payload := secret.Exact(item.value)
 		if _, err := s.runRoot([]string{"install", "-m", "0400", "-o", "root", "-g", "root", "/dev/stdin", item.path}, RunOpts{Input: &payload}); err != nil {
-			return nil, err
+			return tokensInstalled{}, err
 		}
 	}
 	activate, err := s.coordinatedChild([]string{"nas-secrets", "activate-stdin"})
 	if err != nil {
-		return nil, err
+		return tokensInstalled{}, err
 	}
 	payload = secret.Lines(keepass)
 	if _, err := s.runInteractivePrivileged(activate, RunOpts{Input: &payload}); err != nil {
-		return nil, err
+		return tokensInstalled{}, err
 	}
-	return rest, nil
+	return tokensInstalled{true}, nil
 }
 
 type adopted struct {

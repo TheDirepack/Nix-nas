@@ -19,7 +19,10 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 TESTS = ROOT / "tests"
 RAN_RE = re.compile(r"Ran (\d+) tests? in")
-ALLOWLIST_ZERO = frozenset()
+# test_setup_admin_gate.py needs the real Caddy binary (its setUpClass skips the
+# whole class when absent), so generic source and non-root jobs discover no
+# test from it. The dedicated Caddy job runs it with the binary installed.
+ALLOWLIST_ZERO = frozenset({"test_setup_admin_gate.py"})
 # This file is also run by the dedicated Caddy CI job after installing the real
 # Caddy binary. Generic source/non-root jobs may lack that external executable,
 # so an all-skipped result there is allowed only for this explicit capability

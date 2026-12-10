@@ -1,12 +1,15 @@
 package identity
 
 import (
-	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 )
 
 // Waits and retry budgets; tests shorten them.
@@ -24,8 +27,6 @@ const (
 
 	// AutomationRole is the Authentik role granted to the runtime service account.
 	AutomationRole = "NAS automation"
-	// AutomationUser is the runtime service account.
-	AutomationUser = "nas-automation"
 	// #nosec G101 -- public Authentik token identifier.
 	automationTokenIdentifier = "nas-automation-api"
 )
@@ -54,10 +55,10 @@ type BootstrapResult struct {
 
 // BootstrapIdentity converges bootstrap objects after Authentik's
 // asynchronous blueprint startup.
-func BootstrapIdentity(a Authentik, host PublicHost) (BootstrapResult, error) {
+func BootstrapIdentity(a Authentik, host PublicHost, authentikPath string) (BootstrapResult, error) {
 	var lastErr error
 	for attempt := 1; attempt <= bootstrapAttempts; attempt++ {
-		result, err := bootstrapOnce(a, host)
+		result, err := bootstrapOnce(a, host, authentikPath)
 		if err == nil {
 			return result, nil
 		}
@@ -72,13 +73,13 @@ func BootstrapIdentity(a Authentik, host PublicHost) (BootstrapResult, error) {
 	return BootstrapResult{}, lastErr
 }
 
-func bootstrapOnce(a Authentik, host PublicHost) (BootstrapResult, error) {
+func bootstrapOnce(a Authentik, host PublicHost, authentikPath string) (BootstrapResult, error) {
 	var result BootstrapResult
 	var err error
 	if result.Groups, err = EnsureGroups(a); err != nil {
 		return BootstrapResult{}, err
 	}
-	if result.Portal, err = EnsurePortalProxy(a, host); err != nil {
+	if result.Portal, err = EnsurePortalProxy(a, host, authentikPath); err != nil {
 		return BootstrapResult{}, err
 	}
 	if result.Cockpit, err = EnsureCockpitLauncher(a, host); err != nil {
@@ -133,12 +134,16 @@ func EnsureGroups(a Authentik) (GroupsResult, error) {
 	if !found {
 		return GroupsResult{}, syncErr("Authentik group %s could not be loaded after bootstrap", RoleAdmin())
 	}
-	if len(admin.Members) > 0 {
-		return result, nil
-	}
 	users, err := a.Users()
 	if err != nil {
 		return GroupsResult{}, err
+	}
+	administrators, err := EnabledAdministratorNames(users, refreshed)
+	if err != nil {
+		return GroupsResult{}, err
+	}
+	if len(administrators) > 0 {
+		return result, nil
 	}
 	for _, user := range users {
 		if user.Username != bootstrapAdministrator || !user.Active {
@@ -252,25 +257,7 @@ func typeLabel(err error) string {
 }
 
 func configEqual(a, b OutpostConfig) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for key, value := range a {
-		other, ok := b[key]
-		if !ok || canonicalJSON(value) != canonicalJSON(other) {
-			return false
-		}
-	}
-	return true
-}
-
-func containsPK(list []PK, pk PK) bool {
-	for _, item := range list {
-		if item == pk {
-			return true
-		}
-	}
-	return false
+	return maps.EqualFunc(a, b, func(x, y json.RawMessage) bool { return canonicalJSON(x) == canonicalJSON(y) })
 }
 
 func copyPKs(list []PK) []PK { return append([]PK{}, list...) }
@@ -437,7 +424,7 @@ func ensureProxyApplication(a Authentik, spec proxySpec) (LauncherResult, error)
 		applicationCommitted = true
 
 		desiredProviders := providersBefore
-		if !containsPK(providersBefore, providerPK) {
+		if !slices.Contains(providersBefore, providerPK) {
 			desiredProviders = append(copyPKs(providersBefore), providerPK)
 		}
 		update := OutpostUpdate{Providers: desiredProviders}
@@ -446,7 +433,7 @@ func ensureProxyApplication(a Authentik, spec proxySpec) (LauncherResult, error)
 		if spec.outpostConfigPatch != nil {
 			update.Config, rollbackOutpost.Config = &desiredConfig, &configBefore
 		}
-		if !containsPK(providersBefore, providerPK) || configChanged {
+		if !slices.Contains(providersBefore, providerPK) || configChanged {
 			outpostRestoreNeeded = true
 			return a.UpdateOutpost(outpost.PK, update)
 		}
@@ -523,13 +510,14 @@ func rawString(s string) json.RawMessage {
 
 // EnsurePortalProxy exposes the portal behind forward auth and advertises
 // the public origin on the embedded outpost.
-func EnsurePortalProxy(a Authentik, host PublicHost) (LauncherResult, error) {
+func EnsurePortalProxy(a Authentik, host PublicHost, authentikPath string) (LauncherResult, error) {
+	browser := rawString("https://" + host.String() + authentikPath + "/")
 	return ensureProxyApplication(a, proxySpec{
 		providerName: "NAS Portal", slug: "nas-portal",
 		externalHost: "https://" + host.String(), internalHost: "http://127.0.0.1:8080",
 		outpostConfigPatch: OutpostConfig{
-			"authentik_host":         rawString("https://" + host.String() + "/identity/"),
-			"authentik_host_browser": rawString("https://" + host.String() + "/identity/"),
+			"authentik_host":         browser,
+			"authentik_host_browser": browser,
 		},
 	})
 }
@@ -586,64 +574,76 @@ func RetireSetupApplication(a Authentik) (RetireResult, error) {
 	return RetireResult{Slug: setupApplicationSlug, Removed: true, Absent: true}, nil
 }
 
-var randomToken = func() (string, error) {
-	buf := make([]byte, 48)
-	if _, err := rand.Read(buf); err != nil {
-		return "", err
-	}
-	return base64.RawURLEncoding.EncodeToString(buf), nil
+const runtimeTokenBytes = 32
+
+// RuntimeTokens are the two credentials bootstrap-runtime-token hands over.
+type RuntimeTokens struct {
+	Runtime secret.APIToken
+	Outpost secret.APIToken
 }
 
-// RuntimeTokenResult carries the issued secrets; it is printed only by the
-// bootstrap-runtime-token command, whose contract is to hand them over.
-type RuntimeTokenResult struct {
-	CreatedServiceAccount bool   `json:"createdServiceAccount"`
-	Role                  string `json:"role"`
-	Username              string `json:"username"`
-	Token                 string `json:"token"`
-	OutpostToken          string `json:"outpostToken"`
+// Disclose prints both tokens to stdout, one per line.
+func (t RuntimeTokens) Disclose() error {
+	if err := secret.DiscloseToStdout("", t.Runtime, "\n"); err != nil {
+		return err
+	}
+	return secret.DiscloseToStdout("", t.Outpost, "\n")
+}
+
+// Destroy wipes both tokens.
+func (t RuntimeTokens) Destroy() { secret.DestroyAll(t.Runtime, t.Outpost) }
+
+// automationUser returns the key of the runtime service account, creating it
+// if needed. An account of another type with that name could log in, so it is
+// refused instead of adopted.
+func automationUser(a Authentik) (int64, error) {
+	user, err := a.FindUser(identityrule.AutomationUser)
+	if err != nil {
+		return 0, err
+	}
+	if user == nil {
+		return a.CreateServiceAccount(identityrule.AutomationUser)
+	}
+	if user.Type != "service_account" || !user.Active {
+		return 0, syncErr("Authentik account %s is not an enabled service account", identityrule.AutomationUser)
+	}
+	pk, err := user.DetailPK()
+	if err != nil {
+		return 0, syncErr("Authentik automation service account has no numeric primary key")
+	}
+	return pk, nil
 }
 
 // ProvisionRuntimeToken creates the automation service account, grants it
 // the automation role, and issues a fresh runtime token.
-func ProvisionRuntimeToken(a Authentik, roleWait time.Duration) (RuntimeTokenResult, error) {
-	user, err := a.FindUser(AutomationUser)
+func ProvisionRuntimeToken(a Authentik, roleWait time.Duration) (RuntimeTokens, error) {
+	userPK, err := automationUser(a)
 	if err != nil {
-		return RuntimeTokenResult{}, err
-	}
-	created := false
-	var userPK int64
-	if user == nil {
-		if userPK, err = a.CreateServiceAccount(AutomationUser); err != nil {
-			return RuntimeTokenResult{}, err
-		}
-		created = true
-	} else if userPK, err = user.DetailPK(); err != nil {
-		return RuntimeTokenResult{}, syncErr("Authentik automation service account has no numeric primary key")
+		return RuntimeTokens{}, err
 	}
 
 	var role *RoleRecord
 	deadline := now().Add(max(roleWait, 0))
 	for attempt := 1; ; attempt++ {
 		if role, err = a.FindRole(AutomationRole); err != nil {
-			return RuntimeTokenResult{}, err
+			return RuntimeTokens{}, err
 		}
 		if role != nil {
 			break
 		}
 		remaining := deadline.Sub(now())
 		if remaining <= 0 {
-			return RuntimeTokenResult{}, syncErr("Authentik NAS automation role is missing; verify blueprint deployment")
+			return RuntimeTokens{}, syncErr("Authentik NAS automation role is missing; verify blueprint deployment")
 		}
 		sleep(min(retryDelay(attempt, ""), remaining))
 	}
 	if err := a.AddRoleUser(role.PK, userPK); err != nil {
-		return RuntimeTokenResult{}, err
+		return RuntimeTokens{}, err
 	}
 
 	outposts, err := a.Outposts()
 	if err != nil {
-		return RuntimeTokenResult{}, err
+		return RuntimeTokens{}, err
 	}
 	var embedded []OutpostRecord
 	for _, outpost := range outposts {
@@ -652,35 +652,38 @@ func ProvisionRuntimeToken(a Authentik, roleWait time.Duration) (RuntimeTokenRes
 		}
 	}
 	if len(embedded) != 1 || embedded[0].PK.IsZero() {
-		return RuntimeTokenResult{}, syncErr("Authentik must expose exactly one embedded outpost before runtime token handoff")
+		return RuntimeTokens{}, syncErr("Authentik must expose exactly one embedded outpost before runtime token handoff")
 	}
-	outpostKey, err := a.OutpostTokenKey(embedded[0].PK.String())
+	token, err := a.FindToken(automationTokenIdentifier)
 	if err != nil {
-		return RuntimeTokenResult{}, err
+		return RuntimeTokens{}, err
 	}
-	exists, err := a.TokenExists(automationTokenIdentifier)
-	if err != nil {
-		return RuntimeTokenResult{}, err
-	}
-	if !exists {
+	if token == nil {
 		if err := a.CreateToken(TokenSettings{Identifier: automationTokenIdentifier, Intent: "api", User: userPK,
 			Description: "NixOS NAS runtime identity reconciliation"}); err != nil {
-			return RuntimeTokenResult{}, err
+			return RuntimeTokens{}, err
 		}
+	} else if token.Intent != "api" || token.User != NewPKInt(userPK) {
+		return RuntimeTokens{}, syncErr("Authentik token %s does not belong to %s", automationTokenIdentifier, identityrule.AutomationUser)
 	}
-	generated, err := randomToken()
+	outpostToken, err := a.OutpostTokenKey(embedded[0].PK)
 	if err != nil {
-		return RuntimeTokenResult{}, err
+		return RuntimeTokens{}, err
 	}
-	runtimeToken, err := NewToken(generated)
+	key, err := secret.RandomHex(runtimeTokenBytes)
 	if err != nil {
-		return RuntimeTokenResult{}, err
+		outpostToken.Secret().Destroy()
+		return RuntimeTokens{}, err
 	}
-	if err := a.SetTokenKey(automationTokenIdentifier, runtimeToken); err != nil {
-		return RuntimeTokenResult{}, err
+	runtimeToken, err := secret.NewAPIToken(key.Secret(), "runtime token")
+	if err == nil {
+		err = a.SetTokenKey(automationTokenIdentifier, runtimeToken)
 	}
-	return RuntimeTokenResult{CreatedServiceAccount: created, Role: AutomationRole, Username: AutomationUser,
-		Token: runtimeToken.Reveal(), OutpostToken: outpostKey.Reveal()}, nil
+	if err != nil {
+		secret.DestroyAll(key, outpostToken)
+		return RuntimeTokens{}, err
+	}
+	return RuntimeTokens{Runtime: runtimeToken, Outpost: outpostToken}, nil
 }
 
 // VerifyResult reports what the runtime token can read.
@@ -778,8 +781,8 @@ func RetireBootstrapAdministrator(a Authentik, administrator string) (RetireBoot
 	if err != nil {
 		return RetireBootstrapResult{}, err
 	}
-	if replacementName.IsBootstrap() {
-		return RetireBootstrapResult{}, syncErr("The bootstrap administrator cannot be its own replacement")
+	if identityrule.Reserved(administrator) {
+		return RetireBootstrapResult{}, syncErr("%s is an internal account and cannot replace the bootstrap administrator", administrator)
 	}
 	users, err := a.Users()
 	if err != nil {
@@ -789,38 +792,19 @@ func RetireBootstrapAdministrator(a Authentik, administrator string) (RetireBoot
 	if err != nil {
 		return RetireBootstrapResult{}, err
 	}
-	adminGroup, found := findGroup(groups, RoleAdmin())
-	if !found {
-		return RetireBootstrapResult{}, syncErr("Authentik group %s is missing", RoleAdmin())
+	administrators, err := EnabledAdministratorNames(users, groups)
+	if err != nil {
+		return RetireBootstrapResult{}, err
 	}
-	var replacement *UserRecord
-	var bootstrap *UserRecord
-	for i := range users {
-		switch users[i].Username {
-		case replacementName.String():
-			replacement = &users[i]
-		case bootstrapAdministrator:
-			bootstrap = &users[i]
-		}
-	}
-	isMember := false
-	if replacement != nil {
-		for _, member := range adminGroup.Members {
-			isMember = isMember || member.PK == replacement.PK
-		}
-	}
-	if replacement == nil || !replacement.Active || !isMember {
+	if _, ok := administrators[replacementName]; !ok {
 		return RetireBootstrapResult{}, syncErr("Chosen administrator %q is not an enabled explicit member of %s",
 			administrator, RoleAdmin())
 	}
-	current := EnabledAdministratorNames(users, groups)
-	if len(current) == 1 {
-		if _, only := current[Username{s: bootstrapAdministrator}]; only {
-			return RetireBootstrapResult{}, syncErr("Cannot retire akadmin: it is the only enabled administrator")
+	for _, user := range users {
+		if user.Username != bootstrapAdministrator {
+			continue
 		}
-	}
-	if bootstrap != nil {
-		pk, err := bootstrap.DetailPK()
+		pk, err := user.DetailPK()
 		if err != nil {
 			return RetireBootstrapResult{}, err
 		}

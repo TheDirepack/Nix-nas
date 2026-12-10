@@ -37,21 +37,21 @@ const ExitManualRecovery Exit = 125
 type FS interface {
 	// @ pred Mem()
 
-	// @ requires acc(Mem(), _) && ctx != nil
+	// @ requires acc(Mem(), _) && ctx != nil && p.IsClean()
 	IsDir(ctx context.Context, p syspath.Abs) bool
-	// @ requires acc(Mem(), _) && ctx != nil
+	// @ requires acc(Mem(), _) && ctx != nil && p.IsClean()
 	IsFile(ctx context.Context, p syspath.Abs) bool
-	// @ requires acc(Mem(), _) && ctx != nil
+	// @ requires acc(Mem(), _) && ctx != nil && p.IsClean()
 	IsSymlink(ctx context.Context, p syspath.Abs) bool
-	// @ requires acc(Mem(), _) && ctx != nil
+	// @ requires acc(Mem(), _) && ctx != nil && p.IsClean()
 	Exists(ctx context.Context, p syspath.Abs) bool
-	// @ requires acc(Mem(), _) && ctx != nil
+	// @ requires acc(Mem(), _) && ctx != nil && p.IsClean()
 	Realpath(ctx context.Context, p syspath.Abs) (string, error)
 	// Move must refuse an existing destination.
 	//
-	// @ requires acc(Mem(), _) && ctx != nil
+	// @ requires acc(Mem(), _) && ctx != nil && src.IsClean() && dst.IsClean()
 	Move(ctx context.Context, src, dst syspath.Abs) error
-	// @ requires acc(Mem(), _) && ctx != nil
+	// @ requires acc(Mem(), _) && ctx != nil && p.IsClean()
 	RemoveAll(ctx context.Context, p syspath.Abs) error
 }
 
@@ -138,9 +138,15 @@ type Plan struct {
 	target                syspath.Target
 }
 
+// @ ghost
+// @ decreases
+// @ pure func (p Plan) clean() bool {
+// @ 	return p.root.IsClean() && p.stage.IsClean() && p.previous.IsClean()
+// @ }
+
 // @ pred (p Plan) Inv() {
-// @ 	!p.root.IsZero() && !p.stage.IsZero() && !p.previous.IsZero() &&
-// @ 	(p.dir != nil ==> acc(p.dir, _))
+// @ 	p.clean() &&
+// @ 	(p.dir != nil ==> acc(p.dir, _) && p.dir.IsClean())
 // @ }
 
 // Root is the live secret tree.
@@ -158,7 +164,8 @@ func (p Plan) Stage() syspath.Abs { return p.stage }
 // NewPlan checks absolute, non-root, pairwise-disjoint paths and an optional
 // transaction directory that directly contains stage and previous.
 //
-// @ requires dir != nil ==> acc(dir, _)
+// @ requires dir != nil ==> acc(dir, _) && dir.IsClean()
+// @ requires root.ZeroOrClean() && stage.ZeroOrClean() && previous.ZeroOrClean()
 // @ ensures dir != nil ==> acc(dir, _)
 // @ ensures err == nil ==> res.Inv() && res.Root() == root && res.Stage() == stage
 // @ ensures err == nil ==> !root.IsRoot() && !stage.IsRoot() && !previous.IsRoot()
@@ -169,7 +176,7 @@ func NewPlan(root, stage, previous syspath.Abs, dir *syspath.Abs, target syspath
 	// @ invariant len(paths) == 3 && acc(&paths[0], _) && acc(&paths[1], _) && acc(&paths[2], _)
 	// @ invariant paths[0] == root && paths[1] == stage && paths[2] == previous
 	// @ invariant 0 <= i0 && i0 <= 3
-	// @ invariant forall j int :: { paths[j] } 0 <= j && j < i0 ==> !paths[j].IsZero() && !paths[j].IsRoot()
+	// @ invariant forall j int :: { paths[j] } 0 <= j && j < i0 ==> paths[j].IsClean() && !paths[j].IsRoot()
 	for _, v := range paths /*@ with i0 @*/ {
 		if v.IsZero() {
 			return Plan{}, errors.New("nas-secret-transaction: paths must be absolute")
@@ -196,7 +203,7 @@ func NewPlan(root, stage, previous syspath.Abs, dir *syspath.Abs, target syspath
 			return Plan{}, errors.New("nas-secret-transaction: staged and previous trees must be direct children of the transaction directory")
 		}
 	}
-	// @ assert !paths[0].IsZero() && !paths[1].IsZero() && !paths[2].IsZero()
+	// @ assert paths[0].IsClean() && paths[1].IsClean() && paths[2].IsClean()
 	res = Plan{root: root, stage: stage, previous: previous, dir: dir, target: target}
 	// @ fold res.Inv()
 	return res, nil
@@ -219,8 +226,8 @@ type core struct {
 // @ 	acc(&c.fs, _) && acc(&c.sd, _) && acc(&c.log, _) && acc(&c.plan, _) && acc(&c.phase) && acc(&c.prior) &&
 // @ 	acc(&c.swap) && acc(&c.oldMv) && acc(&c.newIn) && acc(&c.commit) &&
 // @ 	c.fs != nil && c.sd != nil && acc(c.fs.Mem(), _) && acc(c.sd.Mem(), _) &&
-// @ 	!c.plan.root.IsZero() && !c.plan.stage.IsZero() && !c.plan.previous.IsZero() &&
-// @ 	(c.plan.dir != nil ==> acc(c.plan.dir, _))
+// @ 	c.plan.clean() &&
+// @ 	(c.plan.dir != nil ==> acc(c.plan.dir, _) && c.plan.dir.IsClean())
 // @ }
 
 // @ ghost
@@ -244,12 +251,10 @@ type core struct {
 // @ 	return unfolding acc(c.Mem(), _) in c.phase
 // @ }
 
-// @ trusted
 // @ requires acc(&c.log, _)
-// @ preserves forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)
 // @ ensures res != nil && res.ErrorMem()
-func (c *core) logf(format string, args ...any) (res error) {
-	msg := "nas-secret-transaction: " + fmt.Sprintf(format, args...)
+func (c *core) report(problem string) (res error) {
+	msg := "nas-secret-transaction: " + problem
 	_, _ = fmt.Fprintln(c.log, msg)
 	return errors.New(msg)
 }
@@ -301,24 +306,24 @@ func Begin(ctx context.Context, fs FS, sd Systemd, log io.Writer, p Plan) (res *
 	c := &core{fs: fs, sd: sd, log: log, plan: p, phase: PhaseInitialized}
 	parents := []syspath.Abs{p.root, p.stage, p.previous}
 	// @ invariant acc(&c.log, _) && acc(&c.plan, _) && c.plan == p && acc(fs.Mem(), _)
-	// @ invariant forall j int :: { &parents[j] } 0 <= j && j < len(parents) ==> acc(&parents[j], _)
+	// @ invariant forall j int :: { &parents[j] } 0 <= j && j < len(parents) ==> acc(&parents[j], _) && parents[j].IsClean()
 	for _, v := range parents {
 		physical, err := fs.Realpath(ctx, v.Dir())
 		if err != nil || physical != v.Dir().String() {
-			return nil, c.logf("parent path is missing or traverses a symlink: %s", v)
+			return nil, c.report("parent path is missing or traverses a symlink: " + v.String())
 		}
 	}
 	if p.dir != nil {
 		d := *p.dir
 		if !fs.IsDir(ctx, d) || fs.IsSymlink(ctx, d) {
-			return nil, c.logf("transaction directory must be a real directory: %s", d)
+			return nil, c.report("transaction directory must be a real directory: " + d.String())
 		}
 		physical, err := fs.Realpath(ctx, d)
 		if err != nil {
-			return nil, c.logf("transaction directory cannot be resolved safely: %s", d)
+			return nil, c.report("transaction directory cannot be resolved safely: " + d.String())
 		}
 		if physical != d.String() {
-			return nil, c.logf("transaction directory traverses a symlink: %s", d)
+			return nil, c.report("transaction directory traverses a symlink: " + d.String())
 		}
 	}
 	// @ fold c.Mem()
@@ -341,7 +346,7 @@ func (s *Staged) Phase() Phase {
 func (c *core) observe(ctx context.Context) (res TargetState, err error) {
 	out, err := c.sd.Show(ctx, c.plan.target)
 	if err != nil {
-		return 0, c.logf("protected target status is unavailable")
+		return 0, c.report("protected target status is unavailable")
 	}
 	load, active, job := "", "", "unavailable"
 	lines := strings.Split(out, "\n")
@@ -367,7 +372,7 @@ func (c *core) observe(ctx context.Context) (res TargetState, err error) {
 			return TargetFailed, nil
 		}
 	}
-	return 0, c.logf("protected target has no stable loaded state (load=%s, active=%s, job=%s)", load, active, job)
+	return 0, c.report(fmt.Sprintf("protected target has no stable loaded state (load=%s, active=%s, job=%s)", load, active, job))
 }
 
 // @ pred (c *core) stopConfirmed() { true }
@@ -387,7 +392,52 @@ func (c *core) stopTarget(ctx context.Context) (err error) {
 		return nil
 	case TargetActive:
 	}
-	return c.logf("protected target remains active after stop (status %v)", stopErr)
+	return c.report(fmt.Sprintf("protected target remains active after stop (status %v)", stopErr))
+}
+
+// @ requires ctx != nil && acc(&c.fs, _) && acc(&c.plan, _) && acc(&c.log, _) && c.fs != nil && acc(c.fs.Mem(), _) && c.plan.clean()
+func (c *core) validateSwapPreconditions(ctx context.Context) error {
+	fs, p := c.fs, c.plan
+	switch {
+	case !fs.IsDir(ctx, p.stage):
+		return c.report("staged tree is unavailable: " + p.stage.String())
+	case fs.IsSymlink(ctx, p.stage):
+		return c.report("staged tree must not be a symlink: " + p.stage.String())
+	case !fs.IsFile(ctx, p.stage.Join(syspath.MustName("ready"))):
+		return c.report("staged tree is missing its ready marker")
+	case fs.IsSymlink(ctx, p.stage.Join(syspath.MustName("ready"))):
+		return c.report("staged ready marker must not be a symlink")
+	}
+	if fs.Exists(ctx, p.root) {
+		if !fs.IsDir(ctx, p.root) {
+			return c.report("live secret root is not a directory: " + p.root.String())
+		}
+		if fs.IsSymlink(ctx, p.root) {
+			return c.report("live secret root must not be a symlink: " + p.root.String())
+		}
+	}
+	if fs.Exists(ctx, p.previous) {
+		return c.report("previous tree already exists: " + p.previous.String())
+	}
+	return nil
+}
+
+// @ requires ctx != nil && acc(&c.fs, _) && acc(&c.plan, _) && acc(&c.log, _) && c.fs != nil && acc(c.fs.Mem(), _) && c.plan.clean()
+func (c *core) validatePostSwap(ctx context.Context) error {
+	fs, p := c.fs, c.plan
+	ready := p.root.Join(syspath.MustName("ready"))
+	if !fs.IsDir(ctx, p.root) || fs.IsSymlink(ctx, p.root) || !fs.IsFile(ctx, ready) || fs.IsSymlink(ctx, ready) {
+		return c.report("installed secret tree failed post-swap validation")
+	}
+	return nil
+}
+
+// @ decreases
+func priorFromState(state TargetState) priorActivity {
+	if state == TargetActive {
+		return priorActive
+	}
+	return priorInactive
 }
 
 // Swap stops the target, moves the live tree aside and installs the stage.
@@ -404,43 +454,13 @@ func (s *Staged) Swap(ctx context.Context) (res *Swapped, err error) {
 	c := s.c
 	// @ unfold c.Mem()
 	if c.phase != PhaseInitialized {
-		return nil, c.logf("invalid swap phase: %s", c.phase)
+		return nil, c.report(fmt.Sprintf("invalid swap phase: %s", c.phase))
 	}
 	fs, p := c.fs, c.plan
-	switch {
-	case !fs.IsDir(ctx, p.stage):
+	if err := c.validateSwapPreconditions(ctx); err != nil {
 		// @ fold c.Mem()
 		// @ fold s.Token()
-		return nil, c.logf("staged tree is unavailable: %s", p.stage)
-	case fs.IsSymlink(ctx, p.stage):
-		// @ fold c.Mem()
-		// @ fold s.Token()
-		return nil, c.logf("staged tree must not be a symlink: %s", p.stage)
-	case !fs.IsFile(ctx, p.stage.Join(readyName)):
-		// @ fold c.Mem()
-		// @ fold s.Token()
-		return nil, c.logf("staged tree is missing its ready marker")
-	case fs.IsSymlink(ctx, p.stage.Join(readyName)):
-		// @ fold c.Mem()
-		// @ fold s.Token()
-		return nil, c.logf("staged ready marker must not be a symlink")
-	}
-	if fs.Exists(ctx, p.root) {
-		if !fs.IsDir(ctx, p.root) {
-			// @ fold c.Mem()
-			// @ fold s.Token()
-			return nil, c.logf("live secret root is not a directory: %s", p.root)
-		}
-		if fs.IsSymlink(ctx, p.root) {
-			// @ fold c.Mem()
-			// @ fold s.Token()
-			return nil, c.logf("live secret root must not be a symlink: %s", p.root)
-		}
-	}
-	if fs.Exists(ctx, p.previous) {
-		// @ fold c.Mem()
-		// @ fold s.Token()
-		return nil, c.logf("previous tree already exists: %s", p.previous)
+		return nil, err
 	}
 	c.swap = true
 	c.phase = PhaseObserving
@@ -450,10 +470,7 @@ func (s *Staged) Swap(ctx context.Context) (res *Swapped, err error) {
 		// @ fold s.Token()
 		return nil, err
 	}
-	c.prior = priorInactive
-	if state == TargetActive {
-		c.prior = priorActive
-	}
+	c.prior = priorFromState(state)
 	c.phase = PhaseStopping
 	if err := c.stopTarget(ctx); err != nil {
 		// @ fold c.Mem()
@@ -479,11 +496,10 @@ func (s *Staged) Swap(ctx context.Context) (res *Swapped, err error) {
 	}
 	c.newIn = true
 	c.phase = PhaseNewInstalled
-	ready := p.root.Join(readyName)
-	if !fs.IsDir(ctx, p.root) || fs.IsSymlink(ctx, p.root) || !fs.IsFile(ctx, ready) || fs.IsSymlink(ctx, ready) {
+	if err := c.validatePostSwap(ctx); err != nil {
 		// @ fold c.Mem()
 		// @ fold s.Token()
-		return nil, c.logf("installed secret tree failed post-swap validation")
+		return nil, err
 	}
 	s.used = true
 	// @ fold c.Mem()
@@ -492,9 +508,7 @@ func (s *Staged) Swap(ctx context.Context) (res *Swapped, err error) {
 	return res, nil
 }
 
-var readyName = syspath.MustName("ready")
-
-// @ requires ctx != nil && acc(&c.fs, _) && acc(&c.plan, _) && c.fs != nil && acc(c.fs.Mem(), _) && (c.plan.dir != nil ==> acc(c.plan.dir, _))
+// @ requires ctx != nil && acc(&c.fs, _) && acc(&c.plan, _) && c.fs != nil && acc(c.fs.Mem(), _) && (c.plan.dir != nil ==> acc(c.plan.dir, _) && c.plan.dir.IsClean())
 func (c *core) removeDirectory(ctx context.Context) error {
 	if c.plan.dir == nil {
 		return nil
@@ -502,35 +516,104 @@ func (c *core) removeDirectory(ctx context.Context) error {
 	return c.fs.RemoveAll(ctx, *c.plan.dir)
 }
 
+// @ requires ctx != nil && acc(&c.fs, _) && acc(&c.plan, _) && acc(&c.log, _) && c.plan.clean()
+// @ preserves acc(&c.commit, 1/2)
+// @ requires c.fs != nil && acc(c.fs.Mem(), _) && (c.plan.dir != nil ==> acc(c.plan.dir, _) && c.plan.dir.IsClean())
+// @ requires !c.commit
+func (c *core) rollbackPreSwap(ctx context.Context) bool {
+	fs, p := c.fs, c.plan
+	// @ assert !c.commit
+	// Deleting the transaction directory also deletes the stage; do it
+	// only after the stage is gone so a failure keeps every copy.
+	if fs.RemoveAll(ctx, p.stage) == nil && c.removeDirectory(ctx) == nil {
+		return true
+	}
+	retained := p.stage.String()
+	if p.dir != nil {
+		retained = p.dir.String()
+	}
+	_ = c.report(fmt.Sprintf("pre-swap cleanup was incomplete; retained recovery tree %s; staged tree %s", retained, p.stage))
+	return false
+}
+
+// @ requires ctx != nil && acc(&c.fs, _) && acc(&c.sd, _) && acc(&c.log, _) && acc(&c.plan, _) && c.plan.clean()
+// @ preserves acc(&c.prior, 1/2) && acc(&c.newIn, 1/2) && acc(&c.oldMv, 1/2) && acc(&c.commit, 1/2)
+// @ requires c.fs != nil && c.sd != nil && acc(c.fs.Mem(), _) && acc(c.sd.Mem(), _) && (c.plan.dir != nil ==> acc(c.plan.dir, _) && c.plan.dir.IsClean())
+// @ requires !c.commit
+func (c *core) rollbackPostSwap(ctx context.Context) bool {
+	fs, p := c.fs, c.plan
+	// An unknown prior state or unconfirmed stop must preserve every tree.
+	if c.prior == priorUnknown || c.stopTarget(ctx) != nil {
+		return false
+	}
+	// @ assert !c.commit && c.prior != priorUnknown && c.stopConfirmed()
+	if c.newIn && fs.RemoveAll(ctx, p.root) != nil {
+		return false
+	}
+	if c.oldMv {
+		if !fs.IsDir(ctx, p.previous) || fs.IsSymlink(ctx, p.previous) {
+			_ = c.report("previous secret tree disappeared or became unsafe during rollback: " + p.previous.String())
+			return false
+		}
+		// @ assert !c.commit && c.prior != priorUnknown && c.stopConfirmed()
+		if fs.Move(ctx, p.previous, p.root) != nil {
+			return false
+		}
+	}
+	// Starting before the restore is known good would run consumers
+	// against a half-rolled-back tree.
+	if c.prior == priorActive {
+		ready := p.root.Join(syspath.MustName("ready"))
+		if !fs.IsFile(ctx, ready) || fs.IsSymlink(ctx, ready) {
+			_ = c.report("restored secret tree is not ready; protected target remains stopped")
+			return false
+		}
+		// @ assert !c.commit && c.prior == priorActive && c.stopConfirmed()
+		if c.sd.Start(ctx, p.target) != nil {
+			return false
+		}
+	}
+	// @ assert !c.commit && c.prior != priorUnknown && c.stopConfirmed()
+	if fs.RemoveAll(ctx, p.stage) != nil {
+		return false
+	}
+	if c.removeDirectory(ctx) != nil {
+		return false
+	}
+	return true
+}
+
+// @ requires ctx != nil && acc(&c.fs, _) && acc(&c.plan, _) && acc(&c.log, _) && c.plan.clean()
+// @ requires c.fs != nil && acc(c.fs.Mem(), _) && (c.plan.dir != nil ==> acc(c.plan.dir, _) && c.plan.dir.IsClean())
+func (c *core) logRetainedTrees(ctx context.Context) {
+	_ = c.report("rollback was incomplete; inspect systemd and " + c.plan.root.String())
+	if c.plan.dir != nil {
+		c.logRetained(ctx, *c.plan.dir)
+	}
+	c.logRetained(ctx, c.plan.stage)
+	c.logRetained(ctx, c.plan.previous)
+}
+
+// @ requires ctx != nil && acc(&c.fs, _) && acc(&c.log, _) && c.fs != nil && acc(c.fs.Mem(), _) && tree.IsClean()
+func (c *core) logRetained(ctx context.Context, tree syspath.Abs) {
+	if c.fs.Exists(ctx, tree) || c.fs.IsSymlink(ctx, tree) {
+		_ = c.report("retained recovery tree " + tree.String())
+	}
+}
+
 // @ requires ctx != nil && c.Mem()
 // @ ensures c.Mem() && c.committed() == old(c.committed())
 // @ ensures old(c.committed()) ==> !res
 func (c *core) rollback(ctx context.Context) (res bool) {
 	// @ unfold c.Mem()
-	fs, p := c.fs, c.plan
 	if c.commit {
-		_ = c.logf("refusing rollback after commit")
+		_ = c.report("refusing rollback after commit")
 		// @ fold c.Mem()
 		return false
 	}
-	failed := false
 	if !c.swap {
-		// @ assert !c.commit
-		if fs.RemoveAll(ctx, p.stage) != nil {
-			failed = true
-		}
-		// Deleting the transaction directory also deletes the stage; do it
-		// only after the stage is gone so a failure keeps every copy.
-		if !failed && c.removeDirectory(ctx) != nil {
-			failed = true
-		}
-		if failed {
+		if !c.rollbackPreSwap(ctx) {
 			c.phase = PhaseRollbackIncomplete
-			retained := p.stage.String()
-			if p.dir != nil {
-				retained = p.dir.String()
-			}
-			_ = c.logf("pre-swap cleanup was incomplete; retained recovery tree %s; staged tree %s", retained, p.stage)
 			// @ fold c.Mem()
 			return false
 		}
@@ -538,61 +621,9 @@ func (c *core) rollback(ctx context.Context) (res bool) {
 		// @ fold c.Mem()
 		return true
 	}
-	// An unknown prior state or unconfirmed stop must preserve every tree.
-	if c.prior == priorUnknown || c.stopTarget(ctx) != nil {
-		failed = true
-	} else {
-		// @ assert !c.commit && c.prior != priorUnknown && c.stopConfirmed()
-		if c.newIn && fs.RemoveAll(ctx, p.root) != nil {
-			failed = true
-		}
-		if !failed && c.oldMv {
-			if fs.IsDir(ctx, p.previous) && !fs.IsSymlink(ctx, p.previous) {
-				// @ assert !c.commit && c.prior != priorUnknown && c.stopConfirmed()
-				if fs.Move(ctx, p.previous, p.root) != nil {
-					failed = true
-				}
-			} else {
-				_ = c.logf("previous secret tree disappeared or became unsafe during rollback: %s", p.previous)
-				failed = true
-			}
-		}
-		// Starting before the restore is known good would run consumers
-		// against a half-rolled-back tree.
-		if c.prior == priorActive && !failed {
-			ready := p.root.Join(readyName)
-			if fs.IsFile(ctx, ready) && !fs.IsSymlink(ctx, ready) {
-				// @ assert !c.commit && c.prior == priorActive && !failed && c.stopConfirmed()
-				if c.sd.Start(ctx, p.target) != nil {
-					failed = true
-				}
-			} else {
-				_ = c.logf("restored secret tree is not ready; protected target remains stopped")
-				failed = true
-			}
-		}
-		// @ assert !c.commit && c.prior != priorUnknown && c.stopConfirmed()
-		if !failed && fs.RemoveAll(ctx, p.stage) != nil {
-			failed = true
-		}
-		if !failed && c.removeDirectory(ctx) != nil {
-			failed = true
-		}
-	}
-	if failed {
+	if !c.rollbackPostSwap(ctx) {
 		c.phase = PhaseRollbackIncomplete
-		_ = c.logf("rollback was incomplete; inspect systemd and %s", p.root)
-		candidates := []syspath.Abs{p.stage, p.previous}
-		if p.dir != nil {
-			candidates = append( /*@ perm(1/2), @*/ []syspath.Abs{*p.dir}, candidates...)
-		}
-		// @ invariant acc(&c.log, _) && fs != nil && acc(fs.Mem(), _)
-		// @ invariant forall j int :: { &candidates[j] } 0 <= j && j < len(candidates) ==> acc(&candidates[j], _)
-		for _, r := range candidates {
-			if fs.Exists(ctx, r) || fs.IsSymlink(ctx, r) {
-				_ = c.logf("retained recovery tree %s", r)
-			}
-		}
+		c.logRetainedTrees(ctx)
 		// @ fold c.Mem()
 		return false
 	}
@@ -613,13 +644,13 @@ func (c *core) abort(primary Exit) (res RolledBack) {
 	ctx := context.Background()
 	if !c.rollback(ctx) {
 		// @ unfold c.Mem()
-		_ = c.logf("manual recovery required; primary status %d", primary)
+		_ = c.report(fmt.Sprintf("manual recovery required; primary status %d", primary))
 		// @ fold c.Mem()
 		return RolledBack{Status: ExitManualRecovery}
 	}
 	if primary == 0 {
 		// @ unfold c.Mem()
-		_ = c.logf("transaction exited successfully without commit; rolled back")
+		_ = c.report("transaction exited successfully without commit; rolled back")
 		// @ fold c.Mem()
 		return RolledBack{Status: ExitManualRecovery, Complete: true}
 	}
@@ -720,13 +751,13 @@ func (w *Swapped) Commit(ctx context.Context) (res Committed, cleanup *CommitCle
 		c.phase = PhaseCommitCleanupFailed
 		// @ fold c.Mem()
 		// @ fold Committed{c: c}.Mem()
-		return Committed{c: c}, &CommitCleanupError{msg: c.logf("committed new tree but could not remove previous tree").Error()}
+		return Committed{c: c}, &CommitCleanupError{msg: c.report("committed new tree but could not remove previous tree").Error()}
 	}
 	if c.removeDirectory(ctx) != nil {
 		c.phase = PhaseCommitCleanupFailed
 		// @ fold c.Mem()
 		// @ fold Committed{c: c}.Mem()
-		return Committed{c: c}, &CommitCleanupError{msg: c.logf("committed new tree but could not remove transaction directory").Error()}
+		return Committed{c: c}, &CommitCleanupError{msg: c.report("committed new tree but could not remove transaction directory").Error()}
 	}
 	c.phase = PhaseCommitted
 	// @ fold c.Mem()
@@ -746,8 +777,9 @@ func (k Committed) Phase() Phase {
 // Root is the now-authoritative live tree.
 //
 // @ requires acc(k.Mem(), _)
+// @ ensures res.IsClean()
 // @ pure
 // @ decreases
-func (k Committed) Root() syspath.Abs {
+func (k Committed) Root() (res syspath.Abs) {
 	return /*@ unfolding acc(k.Mem(), _) in unfolding acc(k.c.Mem(), _) in @*/ k.c.plan.root
 }

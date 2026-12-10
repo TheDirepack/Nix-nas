@@ -13,11 +13,14 @@
 package nassetup
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"time"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 )
 
 const (
@@ -25,9 +28,6 @@ const (
 	SetupApplicationSlug = "nas-setup"
 	// BootstrapAdminUser is the disposable first-boot administrator.
 	BootstrapAdminUser = "akadmin"
-	// PasswordVerifierAlgorithm is the only accepted journal verifier.
-	// #nosec G101 -- public algorithm identifier for the persisted password verifier.
-	PasswordVerifierAlgorithm = "scrypt-n32768-r8-p1"
 	// StorageMutationUnit is the fixed systemd unit of the pool/dataset mutation.
 	StorageMutationUnit = "nas-storage-host-first-start.service"
 	// Workflow names the first-run journal.
@@ -85,13 +85,18 @@ func envString(name, fallback string) string {
 	return fallback
 }
 
-func envInt(name string, fallback int) int {
-	if value, ok := os.LookupEnv(name); ok {
-		if n, err := strconv.Atoi(value); err == nil {
-			return n
-		}
+// envInt reads an optional number. A value outside the range is refused, not
+// replaced: a limit nobody chose must not decide what gets deleted or killed.
+func envInt(name string, fallback, minimum, maximum int64) (int64, error) {
+	value, ok := os.LookupEnv(name)
+	if !ok {
+		return fallback, nil
 	}
-	return fallback
+	n, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || n < minimum || n > maximum {
+		return 0, fmt.Errorf("%s must be a whole number from %d to %d", name, minimum, maximum)
+	}
+	return n, nil
 }
 
 // ConfigFromEnv reads the environment exported by the nas-setup wrapper.
@@ -105,11 +110,12 @@ func ConfigFromEnv() (Config, error) {
 		return Config{}, fmt.Errorf("NAS_ZFS_DATASET: %w", err)
 	}
 	zfsRoot := envString("NAS_ZFS_ROOT", "/tank")
-	timeout := 900.0
-	if value, ok := os.LookupEnv("NAS_SETUP_COMMAND_TIMEOUT_SECONDS"); ok {
-		if f, err := strconv.ParseFloat(value, 64); err == nil {
-			timeout = f
-		}
+	timeout, timeoutErr := envInt("NAS_SETUP_COMMAND_TIMEOUT_SECONDS", 900, 1, setuprule.MaxTimeoutSeconds)
+	maxOutput, outputErr := envInt("NAS_SETUP_COMMAND_MAX_OUTPUT_BYTES", 256*1024, 4096, 64*1024*1024)
+	retainCount, countErr := envInt("NAS_FIRST_START_JOB_RETAIN_COUNT", 20, 1, 1000)
+	retainSeconds, secondsErr := envInt("NAS_FIRST_START_JOB_RETAIN_SECONDS", 7*24*60*60, 0, setuprule.MaxRetainSeconds)
+	if err := errors.Join(timeoutErr, outputErr, countErr, secondsErr); err != nil {
+		return Config{}, err
 	}
 	return Config{
 		AdminStatePath:         envString("NAS_ADMIN_STATE", "/var/lib/nas-setup/local-administrator.json"),
@@ -127,10 +133,10 @@ func ConfigFromEnv() (Config, error) {
 		FirstStartStatusPath:   envString("NAS_FIRST_START_STATUS", "/var/lib/nas-first-start/status.json"),
 		ManagedServicesControl: envString("NAS_MANAGED_SERVICES_CONTROL", "nas-managed-services-control"),
 		ManagedServicesDesired: envString("NAS_V2_DESIRED", "/var/lib/nas-control/services.yaml"),
-		JobRetainCount:         max(1, envInt("NAS_FIRST_START_JOB_RETAIN_COUNT", 20)),
-		JobRetainSeconds:       int64(max(0, envInt("NAS_FIRST_START_JOB_RETAIN_SECONDS", 7*24*60*60))),
-		CommandTimeout:         time.Duration(max(1.0, timeout) * float64(time.Second)),
-		CommandMaxOutput:       max(4096, envInt("NAS_SETUP_COMMAND_MAX_OUTPUT_BYTES", 256*1024)),
+		JobRetainCount:         int(retainCount),
+		JobRetainSeconds:       retainSeconds,
+		CommandTimeout:         time.Duration(timeout) * time.Second,
+		CommandMaxOutput:       int(maxOutput),
 		StorageBin:             envString("NAS_SETUP_STORAGE_BIN", "nas-setup-storage"),
 		SysBlockRoot:           "/sys/dev/block",
 		AllowRoot:              os.Getenv("NAS_SETUP_ALLOW_ROOT") == "1",

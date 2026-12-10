@@ -91,6 +91,8 @@ Pure Cockpit API and view-model behavior has direct Node coverage. JSX component
 ## First-start storage
 
 - `services/nas_setup.py` owns plan confirmation and the durable setup journal.
+- `go/internal/nassetup/` and `go/internal/setupconfig/` are its Go port, which is not installed yet. `go/internal/setuprule/` holds the verified decisions they use: accepted names, disk approval, limits and secret lines.
+- `go/internal/identity/` and `go/cmd/nas-identity-sync/` are the Go port of the identity services, which is not installed yet. `go/internal/identityrule/` holds the verified decisions they use: names and keys, credential endpoints, retries, administrator retention, group names, and Syncthing ownership and addresses.
 - `go/cmd/nas-setup-storage/` applies the confirmed plan in a transient root unit with host device access. It rechecks disk identity and use before each destructive command and calls the installed ZFS lifecycle helpers for encrypted creation and mount verification.
 - `go/cmd/nas-zfs/` implements managed lock, unlock, encrypted creation, and recovery-key export. The wrappers in `modules/nas/internal/zfs-tools.nix` preserve the installed command names and the setup and activation call paths.
 
@@ -125,7 +127,7 @@ and reconcile unit's command search paths.
 
 - `go/cmd/nas-secrets/`, `go/internal/nassecrets/` and `go/internal/txn/` own secret activation, protected-stack restart, and rollback.
 - `go/cmd/nas-keepass-setup/` and `go/internal/setupkp/` own KDBX verification and creation. The Go secret package owns strength checks and scrypt verification, including the legacy migration check called by the Python setup worker.
-- `modules/nas/internal/secret-tools.nix` packages the three commands and generates the activation configuration from Nix options.
+- `modules/nas/internal/secret-tools.nix` packages the Go commands and generates the activation configuration from Nix options.
 - `go/internal/stateio/` implements extraction writes, HMAC and payload digest verification, and per-authority replace/remove for the installed `nas-state` wrapper. The wrapper selects its private helper by Nix store path. The source Python suite can still run without the helper. `scripts/go-coverage.py` runs the state tests with the Go helper enabled.
 
 ## Validation

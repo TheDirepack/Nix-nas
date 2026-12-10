@@ -8,13 +8,9 @@
 package nascommon
 
 import (
-	"fmt"
-	"io"
 	"os"
 	"regexp"
 	"sort"
-	"strconv"
-	"unicode/utf8"
 )
 
 func envOr(name, fallback string) string {
@@ -22,16 +18,6 @@ func envOr(name, fallback string) string {
 		return value
 	}
 	return fallback
-}
-
-func envInt(name string, fallback, floor int) int {
-	value := fallback
-	if raw, ok := os.LookupEnv(name); ok {
-		if parsed, err := strconv.Atoi(raw); err == nil {
-			value = parsed
-		}
-	}
-	return max(floor, value)
 }
 
 // Base identity roles. Each may be overridden through its NAS_IDENTITY_*_GROUP
@@ -47,17 +33,6 @@ var (
 	DisabledGroup = envOr("NAS_IDENTITY_DISABLED_GROUP", "nas_disabled")
 )
 
-// Resource bounds for proxy group headers, overridable through the
-// environment when the process starts. An unparsable value keeps the default.
-var (
-	// MaxGroupHeaderBytes bounds the raw header (NAS_MAX_GROUP_HEADER_BYTES, minimum 256).
-	MaxGroupHeaderBytes = envInt("NAS_MAX_GROUP_HEADER_BYTES", 8192, 256)
-	// MaxGroups bounds the number of groups (NAS_MAX_GROUPS, minimum 8).
-	MaxGroups = envInt("NAS_MAX_GROUPS", 256, 8)
-	// MaxGroupNameLength bounds one group name in characters (NAS_MAX_GROUP_NAME_LENGTH, minimum 16).
-	MaxGroupNameLength = envInt("NAS_MAX_GROUP_NAME_LENGTH", 256, 16)
-)
-
 // DefaultCapability is the capability checked when a caller names none.
 const DefaultCapability = "access"
 
@@ -65,9 +40,6 @@ var (
 	applicationIDRE = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
 	capabilityIDRE  = regexp.MustCompile(`^[a-z][a-z0-9.-]{0,127}$`)
 )
-
-// Stderr receives the diagnostics SplitGroups prints; tests replace it.
-var Stderr io.Writer = os.Stderr
 
 // GroupSet is an unordered set of group names.
 type GroupSet map[string]struct{}
@@ -97,45 +69,6 @@ func (g GroupSet) Sorted() []string {
 // ReservedGroups returns the four base identity roles.
 func ReservedGroups() GroupSet {
 	return NewGroupSet(AdminGroup, UserGroup, GuestGroup, DisabledGroup)
-}
-
-// SplitGroups parses a comma-separated proxy group header with explicit
-// resource bounds. A rejected header yields an empty set and a diagnostic on
-// Stderr.
-func SplitGroups(raw string) GroupSet {
-	for _, r := range raw {
-		if r < 32 || r == 127 {
-			fmt.Fprintln(Stderr, "nas-identity-policy: rejected group header containing control characters")
-			return GroupSet{}
-		}
-	}
-	if byteCount := len(raw); byteCount > MaxGroupHeaderBytes {
-		fmt.Fprintf(Stderr, "nas-identity-policy: rejected oversized group header (%d bytes; limit %d)\n", byteCount, MaxGroupHeaderBytes)
-		return GroupSet{}
-	}
-	var names []string
-	start := 0
-	for i := 0; i <= len(raw); i++ {
-		if i == len(raw) || raw[i] == ',' {
-			if name := PyStrip(raw[start:i]); name != "" {
-				names = append(names, name)
-			}
-			start = i + 1
-		}
-	}
-	if len(names) > MaxGroups {
-		fmt.Fprintf(Stderr, "nas-identity-policy: rejected group header containing %d groups; limit %d\n", len(names), MaxGroups)
-		return GroupSet{}
-	}
-	output := make(GroupSet, len(names))
-	for _, name := range names {
-		if utf8.RuneCountInString(name) > MaxGroupNameLength {
-			fmt.Fprintf(Stderr, "nas-identity-policy: rejected group header containing a name longer than %d characters\n", MaxGroupNameLength)
-			return GroupSet{}
-		}
-		output[name] = struct{}{}
-	}
-	return output
 }
 
 // AccountEnabled reports whether the groups lack the disabled marker.

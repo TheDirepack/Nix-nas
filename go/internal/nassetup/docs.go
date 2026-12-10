@@ -103,7 +103,7 @@ type setupReport struct {
 	LocalAdministrator   adminReport       `json:"localAdministrator"`
 	Storage              storageResult     `json:"storage"`
 	IdentityBootstrap    json.RawMessage   `json:"identityBootstrap"`
-	IdentityRuntimeToken json.RawMessage   `json:"identityRuntimeToken"`
+	IdentityRuntimeToken tokensInstalled   `json:"identityRuntimeToken"`
 	Accounts             json.RawMessage   `json:"accounts"`
 	ShareDirectories     []string          `json:"shareDirectories"`
 	Syncthing            json.RawMessage   `json:"syncthing"`
@@ -188,9 +188,4 @@ type retirementProof struct {
 
 func (p retirementProof) retired() bool {
 	return p.Slug == SetupApplicationSlug && (p.Absent || p.Removed)
-}
-
-type runtimeTokenReply struct {
-	Token        string `json:"token"`
-	OutpostToken string `json:"outpostToken"`
 }

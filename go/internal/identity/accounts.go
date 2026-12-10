@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournal"
 )
 
@@ -143,18 +145,13 @@ func CancelFailedAccountPlan(cfg Config, fingerprint, revision, note string) (Ca
 		return CancelResult{}, syncErr("Account journal state changed after it was inspected; " +
 			"rerun account-journal and review the current steps before cancelling")
 	}
-	if view.Status != "failed" {
-		return CancelResult{}, syncErr("Only failed account journals may be cancelled; running or uncertain work needs recovery")
-	}
+	statuses := make([]string, 0, len(view.Steps))
 	for _, step := range view.Steps {
-		if step.Status == "manual-recovery-required" {
-			return CancelResult{}, syncErr("Account journal has manual-recovery-required steps; cancellation is not allowed")
-		}
+		statuses = append(statuses, step.Status)
 	}
-	for _, step := range view.Steps {
-		if step.Status != "complete" && step.Status != "failed" {
-			return CancelResult{}, syncErr("Account journal has unverified or running steps; manual recovery required")
-		}
+	if !identityrule.Cancellable(view.Status, statuses) {
+		return CancelResult{}, syncErr("Only a failed account journal whose steps all completed or definitely failed may be cancelled; " +
+			"running or uncertain work needs manual recovery")
 	}
 
 	historyDir := filepath.Join(filepath.Dir(path), "account-plan-history")
@@ -306,7 +303,7 @@ func hasManagedMark(user UserRecord) bool {
 
 func (s *accountState) requireCompleted(username string, roles GroupSet, active bool, profile map[string]string, attributes Attributes) error {
 	current, ok := s.byName[username]
-	drift := !ok || current.Active != active || !hasManagedMark(current) || !sameGroups(s.roles(current), roles)
+	drift := !ok || current.Active != active || !hasManagedMark(current) || !maps.Equal(s.roles(current), roles)
 	if !drift {
 		drift = (profile["name"] != "" && current.Name != profile["name"]) ||
 			(profile["email"] != "" && current.Email != profile["email"]) || !current.Attributes.Includes(attributes)
@@ -316,18 +313,6 @@ func (s *accountState) requireCompleted(username string, roles GroupSet, active 
 			"reconcile Authentik state or explicitly cancel the failed plan before retrying", username)
 	}
 	return nil
-}
-
-func sameGroups(a, b GroupSet) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for g := range a {
-		if !b.Has(g) {
-			return false
-		}
-	}
-	return true
 }
 
 func sortedUsernames(set map[Username]struct{}) []string {
@@ -350,10 +335,11 @@ func runAccountPlan(a Authentik, cfg Config, journal *opjournal.OperationJournal
 	if err != nil {
 		return ApplyResult{}, err
 	}
-	state := &accountState{byName: map[string]UserRecord{}, groupByName: map[GroupName]GroupRecord{}, nameByPK: map[string]GroupName{}}
+	state := &accountState{byName: map[string]UserRecord{}, groupByName: map[GroupName]GroupRecord{}, nameByPK: groupNames(groups)}
 	for _, group := range groups {
-		state.groupByName[group.Name] = group
-		state.nameByPK[group.PK.String()] = group.Name
+		if group.Rejected == "" {
+			state.groupByName[group.Name] = group
+		}
 	}
 	var missing []string
 	for _, role := range Roles() {
@@ -417,21 +403,23 @@ func runAccountPlan(a Authentik, cfg Config, journal *opjournal.OperationJournal
 		if err != nil {
 			return nil, err
 		}
-		return EnabledAdministratorNames(liveUsers, liveGroups), nil
+		return EnabledAdministratorNames(liveUsers, liveGroups)
 	}
 	requireRetention := func(username string) error {
 		live, err := liveAdministrators()
 		if err != nil {
 			return err
 		}
-		delete(live, Username{s: username})
-		if len(live) == 0 {
+		if !identityrule.AnotherAdministrator(sortedUsernames(live), username) {
 			return syncErr("Refusing to demote or deactivate %s: no other enabled explicit %s administrator", username, RoleAdmin())
 		}
 		return nil
 	}
 
-	currentAdministrators := EnabledAdministratorNames(users, groups)
+	currentAdministrators, err := EnabledAdministratorNames(users, groups)
+	if err != nil {
+		return ApplyResult{}, err
+	}
 	resulting := map[Username]struct{}{}
 	for name := range currentAdministrators {
 		resulting[name] = struct{}{}
@@ -445,7 +433,7 @@ func runAccountPlan(a Authentik, cfg Config, journal *opjournal.OperationJournal
 	}
 	if plan.DeactivateMissing {
 		for _, username := range state.order {
-			if _, desired := desiredNames[username]; desired || username == bootstrapAdministrator {
+			if _, desired := desiredNames[username]; desired || identityrule.Reserved(username) {
 				continue
 			}
 			if hasManagedMark(state.byName[username]) {
@@ -570,7 +558,7 @@ func runAccountPlan(a Authentik, cfg Config, journal *opjournal.OperationJournal
 	if plan.DeactivateMissing {
 		for _, username := range append([]string{}, state.order...) {
 			current := state.byName[username]
-			if _, desired := desiredNames[username]; desired || username == bootstrapAdministrator || !hasManagedMark(current) {
+			if _, desired := desiredNames[username]; desired || identityrule.Reserved(username) || !hasManagedMark(current) {
 				continue
 			}
 			step := "deactivate:" + username
@@ -598,7 +586,7 @@ func runAccountPlan(a Authentik, cfg Config, journal *opjournal.OperationJournal
 	if err != nil {
 		return ApplyResult{}, err
 	}
-	if len(observed) == 0 || !sameUsernames(observed, resulting) {
+	if len(observed) == 0 || !maps.Equal(observed, resulting) {
 		return ApplyResult{}, syncErr("Account plan administrator read-back does not match the intended enabled nas_admin members")
 	}
 	managed := make([]string, 0, len(desiredNames))
@@ -613,18 +601,6 @@ func runAccountPlan(a Authentik, cfg Config, journal *opjournal.OperationJournal
 		return ApplyResult{}, err
 	}
 	return result, nil
-}
-
-func sameUsernames(a, b map[Username]struct{}) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for name := range a {
-		if _, ok := b[name]; !ok {
-			return false
-		}
-	}
-	return true
 }
 
 // runStepWithResult is runStep for steps whose result is known only after
@@ -680,7 +656,7 @@ func PreviewAccountPlan(a Authentik, plan AccountPlan) (PreviewResult, error) {
 	}
 	if plan.DeactivateMissing {
 		for name, user := range existing {
-			if _, ok := desired[name]; !ok && name != bootstrapAdministrator && hasManagedMark(user) {
+			if _, ok := desired[name]; !ok && !identityrule.Reserved(name) && hasManagedMark(user) {
 				result.Deactivate = append(result.Deactivate, name)
 			}
 		}
@@ -715,10 +691,7 @@ func ExportAccount(a Authentik, username string) (ExportResult, error) {
 	if err != nil {
 		return ExportResult{}, err
 	}
-	byPK := map[string]GroupName{}
-	for _, group := range groups {
-		byPK[group.PK.String()] = group.Name
-	}
+	byPK := groupNames(groups)
 	for _, user := range users {
 		if user.Username != name.String() {
 			continue

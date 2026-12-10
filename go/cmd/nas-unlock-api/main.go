@@ -82,7 +82,7 @@ func run(args []string) int {
 		fmt.Fprintln(os.Stderr, "nas-unlock-api: --socket-path is required")
 		return 2
 	}
-	sock, err := syspath.NewAbsNoDotDot(*socketPath)
+	sock, err := syspath.NewAbs(*socketPath)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "nas-unlock-api requires an absolute socket path")
 		return 1
@@ -109,13 +109,13 @@ func run(args []string) int {
 		Log:          logger,
 		ActivationIn: pol.activationLimit(),
 	}
-	server := &unlockapi.Server{Host: host, Activator: host, Throttle: unlockapi.NewThrottle(nil)}
+	server := &unlockapi.Server{Host: host, Activator: host, Throttle: unlockapi.NewThrottle()}
 
 	st, err := os.Lstat(sock.String())
 	if err == nil && st.Mode()&os.ModeSocket != 0 {
 		_ = os.Remove(sock.String())
 	}
-	// @ assert !sock.IsZero() && euid == 0
+	// @ assert sock.IsClean() && euid == 0
 	ln, err := net.Listen("unix", sock.String())
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "nas-unlock-api: %v\n", err)

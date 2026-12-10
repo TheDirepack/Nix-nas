@@ -4,10 +4,10 @@
 //
 // Every other package handles secrets through the opaque types defined here.
 // They redact themselves under fmt, encoding/json, encoding.TextMarshaler and
-// log/slog, and they leave the process only through the sinks in sink.go:
-// a child's stdin pipe, a new private file inside an os.Root, or an explicit
-// disclosure to this process's stdout for the commands whose contract is to
-// print a secret.
+// log/slog, and they leave the process only through the sinks in sink.go
+// and http.go: a child's stdin pipe, a new private file inside an os.Root, an
+// HTTP header or body, or an explicit disclosure to this process's stdout for
+// the commands whose contract is to print a secret.
 package secret
 
 import (
@@ -91,6 +91,23 @@ func zero(b []byte) {
 	}
 }
 
+// grow makes room for n more bytes, so that the append that follows cannot
+// move the buffer and leave a copy behind. A buffer it replaces is zeroised.
+//
+// @ requires 0 <= n && forall i int :: { &dst[i] } 0 <= i && i < len(dst) ==> acc(&dst[i])
+// @ ensures forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i])
+// @ ensures seq(res) == old(seq(dst)) && len(res)+n <= cap(res)
+// @ decreases
+func grow(dst []byte, n int) (res []byte) {
+	if n <= cap(dst)-len(dst) {
+		return dst
+	}
+	res = make([]byte, len(dst), 2*len(dst)+n)
+	copy(res, dst /*@, perm(1/2) @*/)
+	zero(dst)
+	return res
+}
+
 // FromBytes takes ownership of b: the bytes are copied into the secret and b
 // is zeroised.
 //
@@ -107,33 +124,43 @@ func FromBytes(b []byte) (res Secret) {
 	return res
 }
 
-// @ requires acc(s.Mem(), 1/16)
-// @ ensures acc(s.Mem(), 1/16) && res === s.data() && len(res) == len(s.View())
+// @ requires acc(s.Mem(), 1/64)
+// @ ensures acc(s.Mem(), 1/64) && res === s.data() && len(res) == len(s.View())
 // @ decreases
 func (s Secret) bytes() (res []byte) {
-	// @ unfold acc(s.Mem(), 1/16)
+	// @ unfold acc(s.Mem(), 1/64)
 	if s.b == nil || s.b.destroyed {
-		// @ fold acc(s.Mem(), 1/16)
+		// @ fold acc(s.Mem(), 1/64)
 		return nil
 	}
 	res = s.b.data
-	// @ fold acc(s.Mem(), 1/16)
+	// @ fold acc(s.Mem(), 1/64)
+	return res
+}
+
+// Empty constructs a zero-length secret.
+//
+// @ ensures res.Mem() && res.View() == seq[byte]{}
+// @ decreases
+func Empty() (res Secret) {
+	res = Secret{}
+	// @ fold res.Mem()
 	return res
 }
 
 // Len is the length in bytes.
 //
-// @ requires acc(s.Mem(), 1/16)
-// @ ensures acc(s.Mem(), 1/16) && res == len(s.View())
+// @ requires acc(s.Mem(), 1/32)
+// @ ensures acc(s.Mem(), 1/32) && res == len(s.View())
 // @ decreases
 func (s Secret) Len() (res int) { return len(s.bytes()) }
 
 // Empty reports whether the secret holds no bytes.
 //
-// @ requires acc(s.Mem(), 1/16)
-// @ ensures acc(s.Mem(), 1/16) && res == (len(s.View()) == 0)
+// @ requires acc(s.Mem(), 1/32)
+// @ ensures acc(s.Mem(), 1/32) && res == (len(s.View()) == 0)
 // @ decreases
-func (s Secret) Empty() (res bool) { return s.Len() == 0 }
+func (s Secret) Empty() (res bool) { return len(s.bytes()) == 0 }
 
 // Destroy zeroises the backing buffer. It is safe to call more than once.
 //
@@ -246,17 +273,17 @@ func (Secret) GobEncode() (res []byte, err error) { return nil, errors.New("secr
 
 // appendRaw is deliberately not appendTo: a raw Secret is not a Part.
 //
-// @ requires acc(s.Mem(), 1/16)
+// @ requires acc(s.Mem(), 1/32)
 // @ requires forall i int :: { &dst[i] } 0 <= i && i < len(dst) ==> acc(&dst[i])
-// @ ensures acc(s.Mem(), 1/16)
+// @ ensures acc(s.Mem(), 1/32)
 // @ ensures forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i])
 // @ ensures seq(res) == old(seq(dst)) ++ s.View()
 // @ decreases
 func (s Secret) appendRaw(dst []byte) (res []byte) {
 	b := s.bytes()
-	// @ unfold acc(s.Mem(), 1/16)
-	res = append( /*@ perm(1/32), @*/ dst, b...)
-	// @ fold acc(s.Mem(), 1/16)
+	// @ unfold acc(s.Mem(), 1/32)
+	res = append( /*@ perm(1/64), @*/ grow(dst, len(b)), b...)
+	// @ fold acc(s.Mem(), 1/32)
 	return res
 }
 
@@ -265,17 +292,17 @@ func (s Secret) appendRaw(dst []byte) (res []byte) {
 // @ pure
 func (s Secret) secret() (res Secret) { return s }
 
-// @ requires acc(s.Mem(), 1/16)
-// @ ensures acc(s.Mem(), 1/16)
+// @ requires acc(s.Mem(), 1/32)
+// @ ensures acc(s.Mem(), 1/32)
 // @ ensures -1 <= res && res < len(s.View())
 // @ ensures res == -1 ==> forall j int :: { s.View()[j] } 0 <= j && j < len(s.View()) ==> s.View()[j] != c
-// @ ensures res >= 0 ==> s.View()[res] == c
+// @ ensures res >= 0 ==> s.View()[res] == c && forall j int :: { s.View()[j] } 0 <= j && j < res ==> s.View()[j] != c
 // @ decreases
 func (s Secret) indexByte(c byte) (res int) {
 	b := s.bytes()
-	// @ unfold acc(s.Mem(), 1/16)
-	res = indexByte(b, c /*@, 1/32 @*/)
-	// @ fold acc(s.Mem(), 1/16)
+	// @ unfold acc(s.Mem(), 1/32)
+	res = indexByte(b, c /*@, 1/64 @*/)
+	// @ fold acc(s.Mem(), 1/32)
 	return res
 }
 
@@ -283,7 +310,7 @@ func (s Secret) indexByte(c byte) (res int) {
 // @ ensures forall i int :: { &b[i] } 0 <= i && i < len(b) ==> acc(&b[i], p)
 // @ ensures -1 <= res && res < len(b)
 // @ ensures res == -1 ==> forall j int :: { b[j] } 0 <= j && j < len(b) ==> b[j] != c
-// @ ensures res >= 0 ==> b[res] == c
+// @ ensures res >= 0 ==> b[res] == c && forall j int :: { b[j] } 0 <= j && j < res ==> b[j] != c
 // @ decreases
 func indexByte(b []byte, c byte /*@, ghost p perm @*/) (res int) {
 	// @ invariant forall j int :: { &b[j] } 0 <= j && j < len(b) ==> acc(&b[j], p)
@@ -314,9 +341,9 @@ type Part interface {
 	// @ decreases
 	// @ pure Inner() Secret
 
-	// @ requires !IsLit() ==> acc(Inner().Mem(), 1/4)
+	// @ requires !IsLit() ==> acc(Inner().Mem(), 1/32)
 	// @ requires forall i int :: { &dst[i] } 0 <= i && i < len(dst) ==> acc(&dst[i])
-	// @ ensures !IsLit() ==> acc(Inner().Mem(), 1/4)
+	// @ ensures !IsLit() ==> acc(Inner().Mem(), 1/32)
 	// @ ensures forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i])
 	// @ ensures seq(res) == old(seq(dst)) ++ (IsLit() ? strSeq(Text()) : Inner().View())
 	// @ decreases
@@ -347,26 +374,49 @@ pure func (l Lit) Inner() Secret { return Secret{} }
 // @ ensures seq(res) == old(seq(dst)) ++ strSeq(string(l))
 // @ decreases
 func (l Lit) appendTo(dst []byte) (res []byte) {
-	return append( /*@ perm(1/2), @*/ dst, []byte(string(l))...)
+	return append( /*@ perm(1/2), @*/ grow(dst, len(l)), []byte(string(l))...)
 }
 
 /*@
 ghost
-decreases len(ps)
-pure func partSecrets(ps seq[Part]) seq[Secret] {
-	return len(ps) == 0 ? seq[Secret]{} :
-		(ps[len(ps)-1] == nil || ps[len(ps)-1].IsLit() ? partSecrets(ps[:len(ps)-1]) :
-			partSecrets(ps[:len(ps)-1]) ++ seq[Secret]{ ps[len(ps)-1].Inner() })
+decreases
+pure func PartItem(p Part) seq[Secret] {
+	return p == nil || p.IsLit() ? seq[Secret]{} : seq[Secret]{ p.Inner() }
 }
 
 ghost
-ensures forall i int :: { ps[i] } 0 <= i && i < len(ps) && ps[i] != nil && !ps[i].IsLit() ==> ps[i].Inner() elem partSecrets(ps)
 decreases len(ps)
-func partSecretsCover(ps seq[Part]) {
-	if len(ps) > 0 {
-		partSecretsCover(ps[:len(ps)-1])
+pure func PartSecrets(ps seq[Part]) seq[Secret] {
+	return len(ps) == 0 ? seq[Secret]{} :
+		len(ps) == 1 ? PartItem(ps[0]) :
+		len(ps) == 2 ? PartItem(ps[0]) ++ PartItem(ps[1]) :
+		len(ps) == 3 ? PartItem(ps[0]) ++ PartItem(ps[1]) ++ PartItem(ps[2]) :
+		len(ps) == 4 ? PartItem(ps[0]) ++ PartItem(ps[1]) ++ PartItem(ps[2]) ++ PartItem(ps[3]) :
+		len(ps) == 5 ? PartItem(ps[0]) ++ PartItem(ps[1]) ++ PartItem(ps[2]) ++ PartItem(ps[3]) ++ PartItem(ps[4]) :
+		PartSecrets(ps[:len(ps)-1]) ++ PartItem(ps[len(ps)-1])
+}
+
+ghost
+ensures forall i int :: { ps[i] } 0 <= i && i < len(ps) && ps[i] != nil && !ps[i].IsLit() ==> ps[i].Inner() elem PartSecrets(ps)
+decreases len(ps)
+func PartSecretsCover(ps seq[Part]) {
+	if len(ps) > 5 {
+		PartSecretsCover(ps[:len(ps)-1])
 		assert forall i int :: { ps[:len(ps)-1][i] } 0 <= i && i < len(ps)-1 ==> ps[:len(ps)-1][i] === ps[i]
 	}
+}
+
+ghost
+requires forall i int :: { ps[i] } 0 <= i && i < len(ps) && ps[i] != nil && !ps[i].IsLit() ==> ps[i].Inner() elem all
+ensures forall s Secret :: { s elem PartSecrets(ps) } s elem PartSecrets(ps) ==> s elem all
+decreases len(ps)
+func PartSecretsSubset(ps seq[Part], all seq[Secret]) {
+	if len(ps) > 0 {
+		PartSecretsSubset(ps[:len(ps)-1], all)
+		assert forall i int :: { ps[i] } 0 <= i && i < len(ps) ==> ps[i] != nil && !ps[i].IsLit() ==> PartItem(ps[i]) == seq[Secret]{ ps[i].Inner() }
+		assert PartSecrets(ps) == PartSecrets(ps[:len(ps)-1]) ++ PartItem(ps[len(ps)-1])
+	}
+	assert forall s Secret :: { s elem PartSecrets(ps) } s elem PartSecrets(ps) ==> s elem all
 }
 
 ghost
@@ -384,35 +434,36 @@ pure func partsView(ps seq[Part], all seq[Secret]) seq[byte] {
 // Join renders parts into one new secret.
 //
 // @ requires forall i int :: { &parts[i] } 0 <= i && i < len(parts) ==> acc(&parts[i], 1/2) && parts[i] != nil
-// @ requires forall s Secret :: { s elem partSecrets(seq(parts)) } s elem partSecrets(seq(parts)) ==> acc(s.Mem(), 1/2)
+// @ requires forall s Secret :: { s elem PartSecrets(seq(parts)) } s elem PartSecrets(seq(parts)) ==> acc(s.Mem(), 1/16)
 // @ ensures forall i int :: { &parts[i] } 0 <= i && i < len(parts) ==> acc(&parts[i], 1/2)
-// @ ensures forall s Secret :: { s elem partSecrets(seq(parts)) } s elem partSecrets(seq(parts)) ==> acc(s.Mem(), 1/2)
-// @ ensures forall i int :: { parts[i] } 0 <= i && i < len(parts) && parts[i] != nil && !parts[i].IsLit() ==> parts[i].Inner() elem partSecrets(seq(parts))
-// @ ensures res.Mem() && res.View() == partsView(seq(parts), partSecrets(seq(parts)))
+// @ ensures forall s Secret :: { s elem PartSecrets(seq(parts)) } s elem PartSecrets(seq(parts)) ==> acc(s.Mem(), 1/16)
+// @ ensures forall i int :: { parts[i] } 0 <= i && i < len(parts) && parts[i] != nil && !parts[i].IsLit() ==> parts[i].Inner() elem PartSecrets(seq(parts))
+// @ ensures res.Mem() && res.View() == partsView(seq(parts), PartSecrets(seq(parts)))
 // @ decreases
 func Join(parts ...Part) (res Secret) {
-	// @ partSecretsCover(seq(parts))
-	// @ ghost all := partSecrets(seq(parts))
+	// @ ghost parts0 := seq(parts)
+	// @ PartSecretsCover(parts0)
+	// @ ghost all := PartSecrets(parts0)
 	var out []byte
 	// @ invariant 0 <= i && i <= len(parts)
 	// @ invariant forall j int :: { &parts[j] } 0 <= j && j < len(parts) ==> acc(&parts[j], 1/2) && parts[j] != nil
-	// @ invariant all == partSecrets(seq(parts))
-	// @ invariant forall j int :: { parts[j] } 0 <= j && j < len(parts) && parts[j] != nil && !parts[j].IsLit() ==> parts[j].Inner() elem all
-	// @ invariant forall s Secret :: { s elem all } s elem all ==> acc(s.Mem(), 1/2)
+	// @ invariant seq(parts) == parts0
+	// @ invariant forall j int :: { parts0[j] } 0 <= j && j < len(parts0) && parts0[j] != nil && !parts0[j].IsLit() ==> parts0[j].Inner() elem all
+	// @ invariant forall s Secret :: { s elem all } s elem all ==> acc(s.Mem(), 1/16)
 	// @ invariant forall j int :: { &out[j] } 0 <= j && j < len(out) ==> acc(&out[j])
-	// @ invariant seq(out) == partsView(seq(parts)[:i], all)
+	// @ invariant seq(out) == partsView(parts0[:i], all)
 	// @ decreases len(parts) - i
 	for i := 0; i < len(parts); i++ {
-		// @ assert seq(parts)[:i+1][:i] == seq(parts)[:i]
-		// @ assert seq(parts)[:i+1][i] === parts[i]
+		p := parts[i]
 		// @ ghost prev := seq(out)
-		out = parts[i].appendTo(out)
-		// @ ghost nxt := seq(parts)[:i+1]
-		// @ assert len(nxt) == i+1 && nxt[i] === parts[i] && nxt[:i] == seq(parts)[:i]
-		// @ assert parts[i].IsLit() ==> partsView(nxt, all) == prev ++ strSeq(parts[i].Text())
-		// @ assert !parts[i].IsLit() ==> partsView(nxt, all) == prev ++ parts[i].Inner().View()
+		out = p.appendTo(out)
+		// @ ghost nxt := parts0[:i+1]
+		// @ assert len(nxt) == i+1 && nxt[i] === p && nxt[:i] == parts0[:i]
+		// @ assert p.IsLit() ==> partsView(nxt, all) == prev ++ strSeq(p.Text())
+		// @ assert !p.IsLit() ==> partsView(nxt, all) == prev ++ p.Inner().View()
 	}
-	// @ assert seq(parts)[:len(parts)] == seq(parts)
+	// @ assert parts0[:len(parts)] == parts0
+	// @ assert forall j int :: { parts[j] } 0 <= j && j < len(parts) ==> parts[j] === parts0[j]
 	return FromBytes(out)
 }
 
@@ -431,20 +482,55 @@ type Holder interface {
 
 /*@
 ghost
-decreases len(hs)
-pure func holderSecrets(hs seq[Holder]) seq[Secret] {
-	return len(hs) == 0 ? seq[Secret]{} :
-		(hs[len(hs)-1] == nil ? holderSecrets(hs[:len(hs)-1]) :
-			holderSecrets(hs[:len(hs)-1]) ++ seq[Secret]{ hs[len(hs)-1].Inner() })
+decreases
+pure func HolderItem(h Holder) seq[Secret] {
+	return h == nil ? seq[Secret]{} : seq[Secret]{ h.Inner() }
 }
 
 ghost
-ensures forall i int :: { hs[i] } 0 <= i && i < len(hs) && hs[i] != nil ==> hs[i].Inner() elem holderSecrets(hs)
 decreases len(hs)
-func holderSecretsCover(hs seq[Holder]) {
-	if len(hs) > 0 {
-		holderSecretsCover(hs[:len(hs)-1])
+pure func HolderSecrets(hs seq[Holder]) seq[Secret] {
+	return len(hs) == 0 ? seq[Secret]{} :
+		len(hs) == 1 ? HolderItem(hs[0]) :
+		len(hs) == 2 ? HolderItem(hs[0]) ++ HolderItem(hs[1]) :
+		HolderSecrets(hs[:len(hs)-1]) ++ HolderItem(hs[len(hs)-1])
+}
+
+ghost
+ensures forall i int :: { hs[i] } 0 <= i && i < len(hs) && hs[i] != nil ==> hs[i].Inner() elem HolderSecrets(hs)
+decreases len(hs)
+func HolderSecretsCover(hs seq[Holder]) {
+	if len(hs) > 2 {
+		HolderSecretsCover(hs[:len(hs)-1])
 		assert forall i int :: { hs[:len(hs)-1][i] } 0 <= i && i < len(hs)-1 ==> hs[:len(hs)-1][i] === hs[i]
+	}
+}
+
+ghost
+requires forall s Secret :: { s elem HolderSecrets(xs) } s elem HolderSecrets(xs) ==> s.Mem()
+requires h != nil && h.Inner().Mem()
+ensures forall s Secret :: { s elem HolderSecrets(xs ++ seq[Holder]{ h }) } s elem HolderSecrets(xs ++ seq[Holder]{ h }) ==> s.Mem()
+ensures h.Inner() elem HolderSecrets(xs ++ seq[Holder]{ h })
+ensures forall s Secret :: { s elem HolderSecrets(xs) } s elem HolderSecrets(xs) ==> s elem HolderSecrets(xs ++ seq[Holder]{ h })
+decreases
+func ExtendHolderSecrets(xs seq[Holder], h Holder) {
+	if h.Inner() elem HolderSecrets(xs) {
+		unfold h.Inner().Mem()
+		if h.Inner().b != nil {
+			unfold acc(h.Inner().Mem(), 1/16)
+		}
+		fold h.Inner().Mem()
+	}
+	ys := xs ++ seq[Holder]{ h }
+	assert len(ys) == len(xs) + 1 && ys[len(xs)] === h
+	assert forall j int :: { ys[:len(xs)][j] } 0 <= j && j < len(xs) ==> ys[:len(xs)][j] === xs[j]
+	assert ys[:len(xs)] == xs
+	if len(xs) == 0 {
+		assert HolderSecrets(ys) == HolderItem(h)
+	} else if len(xs) == 1 {
+		assert HolderSecrets(ys) == HolderItem(xs[0]) ++ HolderItem(h)
+	} else {
+		assert HolderSecrets(ys) == HolderSecrets(xs) ++ HolderItem(h)
 	}
 }
 @*/
@@ -452,17 +538,17 @@ func holderSecretsCover(hs seq[Holder]) {
 // DestroyAll destroys every holder; nil-safe for zero values.
 //
 // @ requires forall i int :: { &hs[i] } 0 <= i && i < len(hs) ==> acc(&hs[i], 1/2)
-// @ requires forall s Secret :: { s elem holderSecrets(seq(hs)) } s elem holderSecrets(seq(hs)) ==> s.Mem()
+// @ requires forall s Secret :: { s elem HolderSecrets(seq(hs)) } s elem HolderSecrets(seq(hs)) ==> s.Mem()
 // @ ensures forall i int :: { &hs[i] } 0 <= i && i < len(hs) ==> acc(&hs[i], 1/2)
-// @ ensures forall s Secret :: { s elem holderSecrets(seq(hs)) } s elem holderSecrets(seq(hs)) ==> s.Mem()
-// @ ensures forall i int :: { hs[i] } 0 <= i && i < len(hs) && hs[i] != nil ==> hs[i].Inner() elem holderSecrets(seq(hs)) && hs[i].Inner().View() == seq[byte]{}
+// @ ensures forall s Secret :: { s elem HolderSecrets(seq(hs)) } s elem HolderSecrets(seq(hs)) ==> s.Mem()
+// @ ensures forall i int :: { hs[i] } 0 <= i && i < len(hs) && hs[i] != nil ==> hs[i].Inner() elem HolderSecrets(seq(hs)) && hs[i].Inner().View() == seq[byte]{}
 // @ decreases
 func DestroyAll(hs ...Holder) {
-	// @ holderSecretsCover(seq(hs))
-	// @ ghost all := holderSecrets(seq(hs))
+	// @ HolderSecretsCover(seq(hs))
+	// @ ghost all := HolderSecrets(seq(hs))
 	// @ invariant 0 <= i && i <= len(hs)
 	// @ invariant forall j int :: { &hs[j] } 0 <= j && j < len(hs) ==> acc(&hs[j], 1/2)
-	// @ invariant all == holderSecrets(seq(hs))
+	// @ invariant all == HolderSecrets(seq(hs))
 	// @ invariant forall j int :: { hs[j] } 0 <= j && j < len(hs) && hs[j] != nil ==> hs[j].Inner() elem all
 	// @ invariant forall s Secret :: { s elem all } s elem all ==> s.Mem()
 	// @ invariant forall j int :: { hs[j] } 0 <= j && j < i && hs[j] != nil ==> hs[j].Inner().View() == seq[byte]{}

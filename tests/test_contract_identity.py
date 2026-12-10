@@ -1,10 +1,23 @@
 from __future__ import annotations
 
 import ast
+import json
 import textwrap
+import types
 import unittest
+from typing import Any
 
 from repo_test_utils import ROOT, keepass_sources, text
+
+
+def blueprint_block(blueprint: str, marker: str) -> str:
+    lines = blueprint.splitlines()
+    block: list[str] = []
+    for line in lines[lines.index(marker) + 1 :]:
+        if line and not line.startswith("        "):
+            break
+        block.append(line)
+    return textwrap.dedent("\n".join(block)).rstrip() + "\n"
 
 
 class ContractTests(unittest.TestCase):
@@ -120,9 +133,9 @@ class ContractTests(unittest.TestCase):
         self.assertIn("if/user/", proxy)
         self.assertIn("if/flow/nas-user-settings/", proxy)
         settings_route = proxy.split("handle /settings/syncthing", 1)[1].split("handle /settings*", 1)[0]
-        self.assertIn(r"application\.syncthing\.access", settings_route)
+        self.assertIn(r"application[.]syncthing[.]access", settings_route)
         self.assertIn("nas_admin", settings_route)
-        self.assertNotIn(r"application\.syncthing\.admin", settings_route)
+        self.assertNotIn(r"application[.]syncthing[.]admin", settings_route)
         self.assertIn("handle /settings* {", proxy)
         self.assertIn("attributes.nasSyncthingDevices", blueprint)
         self.assertIn("user_creation_mode: never_create", blueprint)
@@ -150,19 +163,34 @@ class ContractTests(unittest.TestCase):
 
     def test_authentik_blueprint_expressions_are_valid_python(self) -> None:
         blueprint = text("authentik/blueprints/syncthing/nas-syncthing-user-settings.yaml")
+        ast.parse(blueprint_block(blueprint, "      initial_value: |"))
+        ast.parse(blueprint_block(blueprint, "      expression: |"))
 
-        def block_after(marker: str) -> str:
-            lines = blueprint.splitlines()
-            start = lines.index(marker) + 1
-            block: list[str] = []
-            for line in lines[start:]:
-                if line and not line.startswith("        "):
-                    break
-                block.append(line[8:] if line.startswith("        ") else line)
-            return textwrap.dedent("\n".join(block)).rstrip() + "\n"
+    def test_authentik_accepts_only_devices_the_reconciler_applies(self) -> None:
+        expression = blueprint_block(
+            text("authentik/blueprints/syncthing/nas-syncthing-user-settings.yaml"), "      expression: |"
+        )
+        messages: list[str] = []
+        scope: dict[str, Any] = {"ak_message": messages.append}
+        exec("def policy(request):\n" + textwrap.indent(expression, "    "), scope)
 
-        ast.parse(block_after("      initial_value: |"))
-        ast.parse(block_after("      expression: |"))
+        def accepted(**fields: object) -> bool:
+            device = {"deviceID": "AAAAAAA-BBBBBBB-CCCCCCC-DDDDDDD-EEEEEEE-FFFFFFF-GGGGGGG-HHHHHHH", **fields}
+            prompt = {"attributes.nasSyncthingDevices": json.dumps([device])}
+            messages.clear()
+            result = scope["policy"](types.SimpleNamespace(context={"prompt_data": prompt}))
+            self.assertEqual(not result, bool(messages))
+            return result
+
+        cases = json.loads(text("tests/fixtures/syncthing-addresses.json"))
+        for address in cases["accepted"]:
+            self.assertTrue(accepted(addresses=[address]), address)
+        for address in cases["refused"]:
+            self.assertFalse(accepted(addresses=["dynamic", address]), address)
+        for name in ("Laptop", "", None, " x ", "n" * 128):
+            self.assertTrue(accepted(name=name), name)
+        for name in ("a\x01b", "a\x7f", " ", 7, "n" * 129):
+            self.assertFalse(accepted(name=name), name)
 
     def test_portal_and_service_routes_are_v2_projected(self) -> None:
         proxy = text("modules/nas/config/reverse-proxy.nix")

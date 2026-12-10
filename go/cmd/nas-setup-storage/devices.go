@@ -1,210 +1,266 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
+	"strconv"
 	"strings"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
-type blockNode struct {
-	ID       string      `json:"maj:min"`
-	Type     string      `json:"type"`
-	ReadOnly *bool       `json:"ro"`
-	Mounts   []*string   `json:"mountpoints"`
-	Children []blockNode `json:"children"`
+/*@
+// diskChecked is evidence that disk was unclaimed, writable and unchanged.
+pred diskChecked(disk device)
+
+// attest is the only source of that evidence.
+ghost
+requires acc(unix.Fd(fd), 1/4) && unix.OpenFlags(fd) == unix.O_RDONLY|unix.O_EXCL|unix.O_NONBLOCK|unix.O_CLOEXEC
+requires unix.FileType(fd) == unix.S_IFBLK
+requires observed.MajorMinor == numberSpec(unix.FileDevice(fd))
+requires writable && observed == disk
+ensures acc(unix.Fd(fd), 1/4) && diskChecked(disk)
+decreases
+func attest(fd int, writable bool, observed, disk device)
+
+ghost
+decreases
+pure func numberSpec(number uint64) string {
+	return strconv.ItoaSpec(int(unix.Major(number))) + ":" + strconv.ItoaSpec(int(unix.Minor(number)))
 }
 
-func deviceNumber(number uint64) string {
-	return fmt.Sprintf("%d:%d", unix.Major(number), unix.Minor(number))
+ghost
+requires acc(Readable(disks), _) && 0 <= i && i < len(disks)
+decreases
+pure func diskAt(disks []device, i int) device {
+	return unfolding acc(Readable(disks), _) in disks[i]
 }
 
-// @ trusted
-func swapDevices() (map[string]bool, error) {
-	table, err := os.ReadFile("/proc/swaps")
-	if err != nil {
-		return nil, err
-	}
-	lines := strings.Split(strings.TrimSpace(string(table)), "\n")
-	if !strings.HasPrefix(lines[0], "Filename") {
-		return nil, errors.New("invalid swap table")
-	}
-	used := make(map[string]bool)
-	for _, line := range lines[1:] {
-		fields := strings.Fields(line)
-		if len(fields) != 5 {
-			return nil, errors.New("invalid swap entry")
-		}
-		path := strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`).Replace(fields[0])
-		var st unix.Stat_t
-		if err := unix.Stat(path, &st); err != nil {
-			return nil, fmt.Errorf("inspect active swap: %w", err)
-		}
-		number := st.Dev
-		if st.Mode&unix.S_IFMT == unix.S_IFBLK {
-			number = st.Rdev
-		}
-		used[deviceNumber(number)] = true
-	}
-	return used, nil
+// checkedUpTo holds the evidence for the first n disks.
+pred checkedUpTo(disks []device, n int) {
+	acc(Readable(disks), _) && 0 <= n && n <= len(disks) &&
+	(0 < n ==> checkedUpTo(disks, n-1) && diskChecked(diskAt(disks, n-1)))
 }
+@*/
 
-// @ trusted
-func inspectInventory(nodes []blockNode, swaps, seen, unsafe map[string]bool, parents []string, ancestorInUse bool) error {
-	for _, node := range nodes {
-		if node.ID == "" || node.Type == "" || node.ReadOnly == nil || node.Mounts == nil {
-			return errors.New("incomplete block device inventory")
-		}
-		seen[node.ID] = true
-		chain := append(parents, node.ID)
-		inUse := ancestorInUse || swaps[node.ID] || *node.ReadOnly ||
-			(node.Type != "disk" && node.Type != "part" && node.Type != "loop")
-		for _, mount := range node.Mounts {
-			inUse = inUse || (mount != nil && *mount != "")
-		}
-		if inUse {
-			for _, id := range chain {
-				unsafe[id] = true
-			}
-		}
-		if err := inspectInventory(node.Children, swaps, seen, unsafe, chain, inUse); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// verifyDevices rechecks the block inventory and every device identity.
+// verifyDevices rechecks every device against its reviewed identity.
 //
-// @ trusted
-func verifyDevices(disks []device) error {
-	output, err := run(nil, "lsblk", "--json", "--tree", "--output", "NAME,MAJ:MIN,TYPE,MOUNTPOINTS,RO")
-	if err != nil {
-		return err
-	}
-	var inventory struct {
-		Devices []blockNode `json:"blockdevices"`
-	}
-	if err := json.Unmarshal(output, &inventory); err != nil {
-		return fmt.Errorf("read block device inventory: %w", err)
-	}
-	swaps, err := swapDevices()
-	if err != nil {
-		return err
-	}
-	seen, unsafe := make(map[string]bool), make(map[string]bool)
-	if err := inspectInventory(inventory.Devices, swaps, seen, unsafe, nil, false); err != nil {
-		return err
-	}
-	for _, disk := range disks {
-		if !seen[disk.MajorMinor] || unsafe[disk.MajorMinor] {
-			return fmt.Errorf("storage device %s is missing, in use, or read-only", disk.Path)
-		}
-		if err := verifyIdentity(disk); err != nil {
+// @ requires acc(Readable(disks), _)
+// @ ensures acc(Readable(disks), _)
+// @ ensures err == nil ==> checkedUpTo(disks, len(disks))
+func verifyDevices(disks []device) (err error) {
+	// @ fold checkedUpTo(disks, 0)
+	// @ invariant acc(Readable(disks), _)
+	// @ invariant 0 <= i && i <= len(disks)
+	// @ invariant checkedUpTo(disks, i)
+	// @ decreases len(disks) - i
+	for i := 0; i < len(disks); i++ {
+		// @ ghost expected := diskAt(disks, i)
+		// @ unfold acc(Readable(disks), _)
+		disk := disks[i]
+		// @ assert disk == expected
+		if err := verifyDisk(disk); err != nil {
 			return fmt.Errorf("recheck storage device %s: %w", disk.Path, err)
 		}
+		// @ fold checkedUpTo(disks, i+1)
 	}
 	return nil
 }
 
-// The CLI tools reopen device paths. Refuse aliases in directories that an
-// unprivileged user could redirect between validation and that open.
+// verifyDisk reads the identity through an exclusive open. The kernel refuses
+// that open while anything claims the device: a mounted filesystem, swap, an
+// imported pool or a device mapping. A claim on a partition also blocks its
+// disk, and a claim on a disk its partitions.
 //
+// @ ensures err == nil ==> diskChecked(disk)
 // @ decreases
-func trustedDevicePath(path string) (err error) {
-	// @ invariant 0 <= hops && hops <= 40
-	// @ decreases 40 - hops
-	for hops := 0; hops < 40; hops++ {
-		if !strings.HasPrefix(path, "/dev/") {
-			return errors.New("device path escapes /dev")
-		}
-		current := "/"
-		parts := strings.Split(strings.TrimPrefix(path, "/"), "/")
-		redirected := false
-		// @ invariant forall i int :: { &parts[i] } 0 <= i && i < len(parts) ==> acc(&parts[i])
-		// @ invariant !redirected && strings.HasPrefix(path, "/dev/")
-		// @ invariant len(parts) > 0 ==> 0 <= pk && pk <= len(parts)
-		// @ decreases len(parts) - pk
-		for index, part := range parts /*@ with pk @*/ {
-			current = filepath.Join(current, part)
-			var st /*@@@*/ unix.Stat_t
-			if err := unix.Lstat(current, &st); err != nil {
-				return err
-			}
-			if st.Uid != 0 {
-				return errors.New("device path is not root-owned")
-			}
-			if st.Mode&unix.S_IFMT == unix.S_IFLNK {
-				target, err := os.Readlink(current)
-				if err != nil {
-					return err
-				}
-				remaining := target
-				// @ decreases len(remaining)
-				for strings.HasPrefix(remaining, "../") {
-					remaining = strings.TrimPrefix(remaining, "../")
-				}
-				if strings.Contains("/"+remaining+"/", "/../") {
-					return errors.New("device alias contains ambiguous traversal")
-				}
-				if !filepath.IsAbs(target) {
-					target = filepath.Join(filepath.Dir(current), target)
-				}
-				path = filepath.Join(append( /*@ perm(1/2), @*/ []string{target}, parts[index+1:]...)...)
-				redirected = true
-				break
-			}
-			if index < len(parts)-1 && (st.Mode&unix.S_IFMT != unix.S_IFDIR || st.Mode&0o022 != 0) {
-				return errors.New("device path contains an untrusted directory")
-			}
-		}
-		if !redirected {
-			return nil
-		}
-	}
-	return errors.New("too many device path redirects")
-}
-
-// @ trusted
-func verifyIdentity(disk device) error {
-	if err := trustedDevicePath(filepath.Clean(disk.Path)); err != nil {
+func verifyDisk(disk device) (err error) {
+	path, err := syspath.NewAbs(disk.Path)
+	if err != nil {
 		return err
 	}
-	// Exclusive block opens also detect kernel claims that have no mountpoint.
+	if err := trustedDevice(path); err != nil {
+		return err
+	}
 	fd, err := unix.Open(disk.Path, unix.O_RDONLY|unix.O_EXCL|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return err
 	}
 	defer unix.Close(fd)
-	var st unix.Stat_t
+	var st /*@@@*/ unix.Stat_t
 	if err := unix.Fstat(fd, &st); err != nil {
 		return err
 	}
-	changed := errors.New("device identity changed after confirmation")
-	if st.Mode&unix.S_IFMT != unix.S_IFBLK || deviceNumber(st.Rdev) != disk.MajorMinor {
-		return changed
+	if st.Mode&unix.S_IFMT != unix.S_IFBLK {
+		return errors.New("not a block device")
 	}
-	sysPath, err := filepath.EvalSymlinks(filepath.Join("/sys/dev/block", disk.MajorMinor))
-	if err != nil || sysPath != disk.SysPath {
-		return changed
-	}
-	size, err := os.ReadFile(filepath.Join(sysPath, "size"))
-	if err != nil || strings.TrimSpace(string(size)) != disk.Size {
-		return changed
-	}
-	start, err := os.ReadFile(filepath.Join(sysPath, "start"))
-	if err == nil {
-		sysPath = filepath.Dir(sysPath)
-	} else if !errors.Is(err, os.ErrNotExist) {
+	observed, writable, err := observe(disk.Path, st.Rdev)
+	if err != nil {
 		return err
 	}
-	diskSeq, err := os.ReadFile(filepath.Join(sysPath, "diskseq"))
-	if err != nil || strings.TrimSpace(string(diskSeq)) != disk.DiskSeq || strings.TrimSpace(string(start)) != disk.Start {
-		return changed
+	if !writable {
+		return errors.New("device is read-only")
+	}
+	if observed != disk {
+		return errors.New("device identity changed after confirmation")
+	}
+	// @ attest(fd, writable, observed, disk)
+	return nil
+}
+
+// observe reads the kernel's current identity of one device number.
+//
+// @ ensures err == nil ==> res.Path == path && res.MajorMinor == numberSpec(number)
+// @ decreases
+func observe(path string, number uint64) (res device, writable bool, err error) {
+	id := strconv.Itoa(int(unix.Major(number))) + ":" + strconv.Itoa(int(unix.Minor(number)))
+	link, err := os.Readlink("/sys/dev/block/" + id)
+	if err != nil {
+		return device{}, false, err
+	}
+	dir, err := syspath.NewAbs("/sys/" + strings.TrimPrefix(link, "../../"))
+	if err != nil {
+		return device{}, false, err
+	}
+	readOnly, err := attribute(dir, syspath.MustName("ro"))
+	if err != nil {
+		return device{}, false, err
+	}
+	size, err := attribute(dir, syspath.MustName("size"))
+	if err != nil {
+		return device{}, false, err
+	}
+	// Only a partition has a start, and its sequence number is the disk's.
+	whole := dir
+	start, err := attribute(dir, syspath.MustName("start"))
+	if err == nil {
+		whole = dir.Dir()
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return device{}, false, err
+	}
+	sequence, err := attribute(whole, syspath.MustName("diskseq"))
+	if err != nil {
+		return device{}, false, err
+	}
+	return device{Path: path, MajorMinor: id, SysPath: dir.String(), DiskSeq: sequence, Start: start, Size: size}, readOnly == "0", nil
+}
+
+// attribute is a one-line sysfs value, or empty with an error.
+//
+// @ requires dir.IsClean() && name.IsValid()
+// @ ensures err != nil ==> res == ""
+// @ decreases
+func attribute(dir syspath.Abs, name syspath.Name) (res string, err error) {
+	raw, err := os.ReadFile(dir.Join(name).String())
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(string(raw), "\n"), nil
+}
+
+// trustedDevice refuses a path that anyone but root could redirect before the
+// storage tools open it again. It accepts a node in /dev or one link to it.
+//
+// @ requires p.IsClean()
+// @ decreases
+func trustedDevice(p syspath.Abs) error {
+	if err := trustedParents(p); err != nil {
+		return err
+	}
+	kind, err := rootOwned(p)
+	if err != nil {
+		return err
+	}
+	if kind == unix.S_IFLNK {
+		target, err := os.Readlink(p.String())
+		if err != nil {
+			return err
+		}
+		node, err := linkedNode(p.Dir(), target)
+		if err != nil {
+			return err
+		}
+		if kind, err = rootOwned(node); err != nil {
+			return err
+		}
+	}
+	if kind != unix.S_IFBLK {
+		return errors.New("device path does not name a block device")
 	}
 	return nil
+}
+
+// trustedParents requires real directories that only root can change.
+//
+// @ requires p.IsClean()
+// @ decreases
+func trustedParents(p syspath.Abs) error {
+	dir := p.Dir()
+	// @ invariant dir.IsClean()
+	// @ decreases 8 - depth
+	for depth := 0; depth < 8; depth++ {
+		var st /*@@@*/ unix.Stat_t
+		if err := unix.Lstat(dir.String(), &st); err != nil {
+			return err
+		}
+		if st.Uid != 0 || st.Mode&unix.S_IFMT != unix.S_IFDIR || st.Mode&0o022 != 0 {
+			return errors.New("device path contains an untrusted directory")
+		}
+		if dir.IsRoot() {
+			return nil
+		}
+		dir = dir.Dir()
+	}
+	return errors.New("device path is too deep")
+}
+
+// @ requires p.IsClean()
+// @ decreases
+func rootOwned(p syspath.Abs) (kind uint32, err error) {
+	var st /*@@@*/ unix.Stat_t
+	if err := unix.Lstat(p.String(), &st); err != nil {
+		return 0, err
+	}
+	if st.Uid != 0 {
+		return 0, errors.New("device path is not root-owned")
+	}
+	return st.Mode & unix.S_IFMT, nil
+}
+
+// linkedNode resolves a udev link, such as ../../sda in /dev/disk/by-id, to
+// its node directly in /dev.
+//
+// @ requires dir.IsClean()
+// @ ensures err == nil ==> res.IsClean() && !res.IsRoot()
+// @ decreases
+func linkedNode(dir syspath.Abs, target string) (res syspath.Abs, err error) {
+	rest := target
+	// @ invariant dir.IsClean()
+	// @ decreases len(rest)
+	for strings.HasPrefix(rest, "../") && len(rest) > 3 {
+		rest = rest[3:]
+		dir = dir.Dir()
+	}
+	if dir.String() != "/dev" {
+		return syspath.Abs{}, errors.New("device link leaves /dev")
+	}
+	name, err := syspath.NewName(rest)
+	if err != nil {
+		return syspath.Abs{}, err
+	}
+	return dir.Join(name), nil
+}
+
+// virtualDisk reports a device whose contents live on another device, or an
+// optical drive. Pools belong on the device below. Loop devices back tests.
+//
+// @ pure
+// @ decreases
+func virtualDisk(disk device) bool {
+	return strings.HasPrefix(disk.MajorMinor, "11:") ||
+		strings.HasPrefix(disk.SysPath, "/sys/devices/virtual/block/") &&
+			!strings.HasPrefix(disk.SysPath, "/sys/devices/virtual/block/loop")
 }
