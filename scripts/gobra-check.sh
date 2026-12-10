@@ -13,6 +13,7 @@ negative_packages=(
   internal/config
   internal/hardening
   internal/hostfs
+  internal/identityrule
   internal/keepass
   internal/lineio
   internal/nassecrets
@@ -285,6 +286,7 @@ if ((check_negative && !failed)); then
     check_mutation hostfs '/^func openParent/,/^func / s/p\.IsZero() || p\.IsRoot()/p.IsZero()/' '!p.IsRoot()'
     check_mutation hostfs '/^func move/,/^func / s/if dst\.IsZero() || dst\.IsRoot() {/if false {/' 'a.IsClean()' 'Precondition of call dst.Dir\(\) might not hold'
     check_mutation hostfs 's/return move(src, dst, nil)/return nil/' 'unix.NonReplacing()'
+    check_mutation hostfs '/^func MkdirExisting/,/^}/ s/Openat(parent, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|/Openat(parent, name, unix.O_RDONLY|unix.O_DIRECTORY|/' 'unix.OpenFlags(dir) ==' 'Assert might fail'
     check_mutation hostfs 's/if initial\.Mode&unix\.S_IFMT != unix\.S_IFREG/if false/' 'initial.Mode&unix.S_IFMT == unix.S_IFREG' 'Assert might fail'
     exit "$failed"
   fi
@@ -313,6 +315,7 @@ if ((check_negative && !failed)); then
     check_mutation verifier '/^func writeInputs/,/^}/ s/writeField(h, \[\]byte(a.Username))//' 'h.Written() == prefix ++ accountFields(accounts0[:i], all)' 'Loop invariant might not be preserved'
     check_mutation password 's/if eq {/if false {/' 'bytes.EqualFoldSpec('
     check_mutation collector '/) Wipe() {/,/^}/ s/zero(c.data)//' 'c.wiped()'
+    check_mutation http "/) CutLine() /,/^}/ s/indexByte(b, '\\\\n'/indexByte(b, 'x'/" 'old(s.View()) == line.View()'
     check_mutation payload_builder '/^func LoginLine/,/^}/ s/if !password.isText() {/if false {/' '(err == nil) == password.TextSpec()'
     check_mutation payload_builder "s/if c == '\"' || c == /if c == /" 'escaped(value0[:i+1]) == done ++ seq[byte]{ c }' 'Assert might fail'
     check_mutation sink '/^func ReadStagedZFSKey/,/^}/ s/unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)/unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)/' 'unix.OpenFlags(fd) ==' 'Assert might fail'
@@ -349,6 +352,27 @@ if ((check_negative && !failed)); then
     check_mutation setupkp 's/err = hostfs.MoveDatabase(d.Path, aside, d.Progress)/err = nil/' 'Permission to unix.NonReplacing() might not suffice' 'Assert might fail'
     check_mutation setupkp 's/err != nil || created.Mode\&unix.S_IFMT != unix.S_IFREG/err != nil/' 'created.Mode&unix.S_IFMT == unix.S_IFREG' 'Assert might fail'
     check_mutation setupkp 's/if uid != 0 {/if uid != 1 {/' 'euid == 0'
+    exit "$failed"
+  fi
+
+  if [[ "$negative_job" == internal/identityrule ]]; then
+    check_mutation names '/^\treturn/ s/ || s == AutomationUser || / || /' 'res == (s == BootstrapUser'
+    check_mutation names "/^func ValidKey/,/^}/ s/ \&\& c != '-' {/ \&\& c != '-' \&\& c != '.' {/" 'keySpec(s[' 'Loop invariant might not be preserved'
+    check_mutation names "/^func ValidDevice/,/^}/ s/if c != '-' {/if false {/" 'deviceSpec(' 'Loop invariant might not be preserved'
+    check_mutation names 's/if !setuprule.ValidUsername(user) {/if false {/' 'len(user) <= 64'
+    check_mutation endpoint 's/if value > maxPort {/if false {/' 'value <= maxPort' 'Loop invariant might not be preserved'
+    check_mutation endpoint 's/if port < 1 || port > maxPort {/if port < 1 {/' 'e.Loopback()'
+    check_mutation endpoint "s/ \&\& c != '~' \&\& c != '-' / \&\& c != '~' \&\& c != '-' \&\& c != '@' /" 'pathSpec(path[' 'Loop invariant might not be preserved'
+    check_mutation endpoint "/^func ValidPublicHost/,/^}/ s/ \&\& c != '-' {/ \&\& c != '-' \&\& c != '\/' {/" 'hostSpec(s[' 'Loop invariant might not be preserved'
+    check_mutation retry 's/^\treturn maxDelay$/\treturn 0/' 'minDelay <= res'
+    check_mutation retry 's/ \&\& status != 408) {/) {/' '!readOnly && res == Refused'
+    check_mutation retry 's/return readOnly \&\& attempt/return attempt/' 'res == (readOnly'
+    check_mutation accounts 's/^\twanted.Disabled = false$//' '!res.Disabled'
+    check_mutation accounts 's/return false \/\*@, 0 @\*\//return true \/*@, 0 @*\//' 'administrators[at] != leaving'
+    check_mutation accounts 's/if status != "failed" {/if false {/' 'res == (status == "failed"'
+    check_mutation ownership 's/ \&\& !contains(owned, name) {/ {/' '!(res elem seq(owned))'
+    check_mutation ownership 's/return contains(owned, name) \&\& /return /' 'name elem seq(owned)'
+    check_mutation ownership 's/if observed\[i\] != local \&\& !contains(wanted, observed\[i\]) {/if false {/' 'o[j] == local' 'Loop invariant might not be preserved'
     exit "$failed"
   fi
 

@@ -80,7 +80,7 @@ func TestFixtureIsV2NativeAndExcludesDisabledUsers(t *testing.T) {
 }
 
 func TestCapabilityReportUsesCanonicalAuthentikAssignments(t *testing.T) {
-	report := CapabilityStatus(fixtureModel(t))
+	report := CapabilityStatus(fixtureModel(t), "/identity")
 	rows := map[string]UserCapabilities{}
 	for _, row := range report.Users {
 		rows[row.ID] = row
@@ -236,7 +236,7 @@ func TestCapabilityStatusMarksOnlyAdminRoleMembersAsAdministrators(t *testing.T)
 		{UID: uname("admin"), Email: "a@x", DisplayName: "Admin", Groups: GroupSet{RoleAdmin(): {}, group("application.demo.access"): {}}},
 		{UID: uname("plain"), Email: "p@x", DisplayName: "Plain", Groups: GroupSet{RoleUser(): {}}},
 	}}
-	rows := CapabilityStatus(model).Users
+	rows := CapabilityStatus(model, "/identity").Users
 	if !rows[0].Administrator || !rows[0].AdministratorBypass || rows[1].Administrator {
 		t.Fatalf("rows = %+v", rows)
 	}
@@ -283,7 +283,7 @@ func TestEnabledAdministratorNamesCombinesUserAndGroupMembership(t *testing.T) {
 		{"pk": 3, "username": "off", "is_active": false, "groups": ["admin-pk"]},
 		{"pk": 4, "username": "bad name", "is_active": true, "groups": ["admin-pk"]}]`,
 		`[{"pk": "admin-pk", "name": "nas_admin", "users_obj": [{"pk": 2}, {"pk": 3, "username": "off"}]}]`)
-	got := EnabledAdministratorNames(users, groups)
+	got := must(EnabledAdministratorNames(users, groups))
 	if len(got) != 2 {
 		t.Fatalf("got %v", got)
 	}
@@ -292,25 +292,36 @@ func TestEnabledAdministratorNamesCombinesUserAndGroupMembership(t *testing.T) {
 			t.Errorf("%s missing", name)
 		}
 	}
-	if len(EnabledAdministratorNames(users, nil)) != 0 {
+	if len(must(EnabledAdministratorNames(users, nil))) != 0 {
 		t.Fatal("administrators without an admin group")
+	}
+	users, groups = records(t, `[{"pk": 1, "username": "one", "is_active": true, "groups": ["admin-pk", "disabled-pk"]}]`,
+		`[{"pk": "admin-pk", "name": "nas_admin"}, {"pk": "disabled-pk", "name": "nas_disabled"}]`)
+	if len(must(EnabledAdministratorNames(users, groups))) != 0 {
+		t.Fatal("an account marked disabled counted as administrator")
+	}
+}
+
+func TestMembershipRefusesContradictoryRecords(t *testing.T) {
+	for name, tc := range map[string][3]string{
+		"member key names another account": {`[{"pk": 1, "username": "one", "is_active": true}, {"pk": 2, "username": "two", "is_active": true}]`,
+			`[{"pk": "a", "name": "nas_admin", "users_obj": [{"pk": 1, "username": "two"}]}]`, "does not match its key"},
+		"duplicate name": {`[{"pk": 1, "username": "one", "is_active": true}, {"pk": 2, "username": "one", "is_active": true}]`, `[]`, "twice"},
+		"duplicate key":  {`[{"pk": 1, "username": "one", "is_active": true}, {"pk": 1, "username": "two", "is_active": true}]`, `[]`, "twice"},
+	} {
+		users, groups := records(t, tc[0], tc[1])
+		if _, err := BuildModel(users, groups); err == nil || !strings.Contains(err.Error(), tc[2]) {
+			t.Errorf("%s: model err = %v", name, err)
+		}
+		if _, err := EnabledAdministratorNames(users, groups); err == nil {
+			t.Errorf("%s: administrators accepted", name)
+		}
 	}
 }
 
 func TestRolesAreTheFourBaseIdentityRoles(t *testing.T) {
 	if len(Roles()) != 4 {
 		t.Fatalf("roles = %v", Roles())
-	}
-	for _, role := range Roles() {
-		parsed, err := ParseRole(role.String())
-		if err != nil || parsed != role {
-			t.Errorf("role %s: %v", role, err)
-		}
-	}
-	for _, bad := range []string{"application.demo.access", "", "NAS_ADMIN"} {
-		if _, err := ParseRole(bad); err == nil {
-			t.Errorf("%q parsed as a role", bad)
-		}
 	}
 	if !nascommon.ReservedGroups().Has(RoleAdmin().String()) {
 		t.Fatal("roles drifted from nascommon")

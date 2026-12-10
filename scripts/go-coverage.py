@@ -46,6 +46,7 @@ FLOORS = {
     "internal/hardening": 100.0,
     "internal/hostfs": 60.0,
     "internal/identity": 80.0,
+    "internal/identityrule": 99.0,
     "internal/keepass": 83.0,
     "internal/lineio": 80.0,
     "internal/nascommon": 80.0,

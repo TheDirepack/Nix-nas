@@ -3,7 +3,7 @@ package identity
 import (
 	"bytes"
 	"encoding/json"
-	"path"
+	"slices"
 	"sort"
 	"strings"
 
@@ -29,24 +29,7 @@ func Roles() []GroupName {
 	return []GroupName{RoleAdmin(), RoleUser(), RoleGuest(), RoleDisabled()}
 }
 
-// ParseRole accepts only the base identity roles.
-func ParseRole(s string) (GroupName, error) {
-	for _, role := range Roles() {
-		if role.s == s {
-			return role, nil
-		}
-	}
-	return GroupName{}, syncErr("%q is not a base identity role", s)
-}
-
-func isRole(g GroupName) bool {
-	for _, role := range Roles() {
-		if role == g {
-			return true
-		}
-	}
-	return false
-}
+func isRole(g GroupName) bool { return slices.Contains(Roles(), g) }
 
 // ModelUser is one safe Authentik account in the identity model.
 type ModelUser struct {
@@ -105,11 +88,38 @@ func lookupGroups(user UserRecord, byPK map[string]GroupName) GroupSet {
 	return groups
 }
 
-func memberName(member MemberRecord, byPK map[string]string) string {
-	if member.Username != "" {
-		return member.Username
+// memberships maps each user key to its groups, by user-side or group-side
+// membership. A group entry that names another account than its key is refused
+// rather than guessed at, and so is a user key or name listed twice.
+func memberships(users []UserRecord, groups []GroupRecord) (map[string]GroupSet, error) {
+	byPK := make(map[string]GroupName, len(groups))
+	for _, group := range groups {
+		byPK[group.PK.String()] = group.Name
 	}
-	return byPK[member.PK.String()]
+	out := make(map[string]GroupSet, len(users))
+	names := make(map[string]string, len(users))
+	seen := make(map[string]struct{}, len(users))
+	for _, user := range users {
+		_, dupPK := out[user.PK.String()]
+		if _, dupName := seen[user.Username]; dupPK || dupName {
+			return nil, syncErr("Authentik listed the account %q twice", user.Username)
+		}
+		out[user.PK.String()], names[user.PK.String()] = lookupGroups(user, byPK), user.Username
+		seen[user.Username] = struct{}{}
+	}
+	for _, group := range groups {
+		for _, member := range group.Members {
+			held, known := out[member.PK.String()]
+			if !known {
+				continue
+			}
+			if member.Username != "" && member.Username != names[member.PK.String()] {
+				return nil, syncErr("Authentik group %s names a member that does not match its key", group.Name)
+			}
+			held[group.Name] = struct{}{}
+		}
+	}
+	return out, nil
 }
 
 func orText(value, fallback string) string {
@@ -122,28 +132,10 @@ func orText(value, fallback string) string {
 // BuildModel validates Authentik users and groups and derives the identity
 // model. At least one enabled, safe administrator is required.
 func BuildModel(users []UserRecord, groups []GroupRecord) (IdentityModel, error) {
-	groupsByPK := make(map[string]GroupName, len(groups))
-	for _, group := range groups {
-		groupsByPK[group.PK.String()] = group.Name
+	held, err := memberships(users, groups)
+	if err != nil {
+		return IdentityModel{}, err
 	}
-	usernamesByPK := make(map[string]string, len(users))
-	for _, user := range users {
-		usernamesByPK[user.PK.String()] = user.Username
-	}
-	explicit := map[string]GroupSet{}
-	for _, group := range groups {
-		for _, member := range group.Members {
-			name := memberName(member, usernamesByPK)
-			if name == "" {
-				continue
-			}
-			if explicit[name] == nil {
-				explicit[name] = GroupSet{}
-			}
-			explicit[name][group.Name] = struct{}{}
-		}
-	}
-
 	model := IdentityModel{Rejected: []string{}}
 	for _, record := range users {
 		uid, err := NewUsername(record.Username)
@@ -154,12 +146,8 @@ func BuildModel(users []UserRecord, groups []GroupRecord) (IdentityModel, error)
 		if !record.Active {
 			continue
 		}
-		userGroups := lookupGroups(record, groupsByPK)
-		for name := range explicit[record.Username] {
-			userGroups[name] = struct{}{}
-		}
 		user := ModelUser{UID: uid, Email: orText(record.Email, uid.s+"@invalid.local"),
-			DisplayName: orText(record.Name, uid.s), Groups: userGroups, Attrs: record.Attributes}
+			DisplayName: orText(record.Name, uid.s), Groups: held[record.PK.String()], Attrs: record.Attributes}
 		if user.Enabled() {
 			model.Users = append(model.Users, user)
 			if user.hasRole(RoleAdmin()) {
@@ -209,9 +197,9 @@ type CapabilityReport struct {
 }
 
 // CapabilityStatus reports assignments without re-evaluating policy.
-func CapabilityStatus(model IdentityModel) CapabilityReport {
+func CapabilityStatus(model IdentityModel, authentikPath string) CapabilityReport {
 	report := CapabilityReport{IdentityProvider: "Authentik", CapabilityModel: "managed-services-v2",
-		ManagementURL: "/identity/if/user/", Users: []UserCapabilities{}}
+		ManagementURL: authentikPath + "/if/user/", Users: []UserCapabilities{}}
 	for _, user := range model.Users {
 		assigned := []string{}
 		capabilities := map[string]UserCapability{}
@@ -339,16 +327,17 @@ func newDesiredSet() DesiredSet {
 }
 
 func sameDevice(a, b SyncthingDevice) bool {
-	if a.DeviceID != b.DeviceID || a.Name != b.Name || a.AutoAcceptFolders != b.AutoAcceptFolders ||
-		a.NumConnections != b.NumConnections || len(a.Addresses) != len(b.Addresses) {
-		return false
+	return a.DeviceID == b.DeviceID && a.Name == b.Name && a.AutoAcceptFolders == b.AutoAcceptFolders &&
+		a.NumConnections == b.NumConnections && slices.Equal(a.Addresses, b.Addresses)
+}
+
+// personalFolder is the receive folder inside the personal share of user.
+func personalFolder(shareRoot syspath.Abs, user Username) (syspath.Abs, error) {
+	name, err := syspath.NewName(user.s)
+	if err != nil {
+		return syspath.Abs{}, err
 	}
-	for i := range a.Addresses {
-		if a.Addresses[i] != b.Addresses[i] {
-			return false
-		}
-	}
-	return true
+	return shareRoot.Join(syspath.MustName("users")).Join(name).Join(syspath.MustName("syncthing")), nil
 }
 
 // DesiredSyncthing derives the managed folders and devices of model.
@@ -392,10 +381,14 @@ func DesiredSyncthing(model IdentityModel, shareRoot syspath.Abs) (DesiredSet, e
 			owners[id] = user.UID
 			refs = append(refs, FolderDevice{DeviceID: id})
 		}
+		path, err := personalFolder(shareRoot, user.UID)
+		if err != nil {
+			return DesiredSet{}, err
+		}
 		folderID := FolderIDFor(user.UID)
 		desired.Folders[folderID] = SyncthingFolder{
 			ID: folderID, Label: user.DisplayName + " Backup",
-			Path: path.Join(shareRoot.String(), "users", user.UID.s, "syncthing"), Type: "receiveonly",
+			Path: path.String(), Type: "receiveonly",
 			Devices: refs, IgnorePerms: true, FSWatcherEnabled: true, RescanIntervalS: 3600,
 			PullerMaxPendingKiB: 16384, ScanProgressIntervalS: -1,
 			Versioning: Versioning{Type: "staggered", Params: map[string]string{"cleanInterval": "3600", "maxAge": "31536000"}},
@@ -405,39 +398,18 @@ func DesiredSyncthing(model IdentityModel, shareRoot syspath.Abs) (DesiredSet, e
 }
 
 // EnabledAdministratorNames returns the enabled, safe usernames that are
-// explicit members of the administrator group, by user-side or group-side
-// membership.
-func EnabledAdministratorNames(users []UserRecord, groups []GroupRecord) map[Username]struct{} {
-	active := map[string]Username{}
-	for _, user := range users {
-		if !user.Active {
-			continue
-		}
-		if uid, err := NewUsername(user.Username); err == nil {
-			active[user.PK.String()] = uid
-		}
+// explicit members of the administrator group and not marked disabled.
+func EnabledAdministratorNames(users []UserRecord, groups []GroupRecord) (map[Username]struct{}, error) {
+	held, err := memberships(users, groups)
+	if err != nil {
+		return nil, err
 	}
 	result := map[Username]struct{}{}
-	for _, group := range groups {
-		if group.Name != RoleAdmin() {
-			continue
-		}
-		for _, user := range users {
-			uid, ok := active[user.PK.String()]
-			if !ok {
-				continue
-			}
-			for _, pk := range user.GroupPKs {
-				if pk == group.PK {
-					result[uid] = struct{}{}
-				}
-			}
-		}
-		for _, member := range group.Members {
-			if uid, ok := active[member.PK.String()]; ok && (member.Username == "" || member.Username == uid.s) {
-				result[uid] = struct{}{}
-			}
+	for _, user := range users {
+		uid, err := NewUsername(user.Username)
+		if err == nil && user.Active && held[user.PK.String()].Has(RoleAdmin()) && !held[user.PK.String()].Has(RoleDisabled()) {
+			result[uid] = struct{}{}
 		}
 	}
-	return result
+	return result, nil
 }

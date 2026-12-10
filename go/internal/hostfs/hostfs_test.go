@@ -128,3 +128,42 @@ func TestRootFileOperationsUseTheNamedEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestMkdirExistingNeedsARealParentAndDirectory(t *testing.T) {
+	dir, outside := t.TempDir(), t.TempDir()
+	make := func(parts ...string) error {
+		path := syspath.MustAbs(filepath.Join(append([]string{dir}, parts...)...))
+		return MkdirExisting(path, os.Getuid(), os.Getgid(), 0o2770)
+	}
+	if err := make("missing", "leaf"); !errors.Is(err, unix.ENOENT) {
+		t.Fatalf("missing parent: %v", err)
+	}
+	for range 2 {
+		if err := make("leaf"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	info, err := Lstat(syspath.MustAbs(filepath.Join(dir, "leaf")))
+	if err != nil || info.Mode != unix.S_IFDIR|0o2770 {
+		t.Fatalf("mode %o, %v", info.Mode, err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "file"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, parts := range [][]string{{"link"}, {"link", "leaf"}, {"file"}} {
+		if err := make(parts...); err == nil {
+			t.Errorf("%v accepted", parts)
+		}
+	}
+	after, err := os.Stat(outside)
+	if entries, _ := os.ReadDir(outside); err != nil || len(entries) != 0 || after.Mode() != before.Mode() {
+		t.Fatal("changed the target of a symlink")
+	}
+}

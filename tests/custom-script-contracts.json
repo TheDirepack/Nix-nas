@@ -65,6 +65,8 @@
       "tests": [
         "tests/test_identity_sync.py",
         "tests/test_contract_identity.py",
+        "go/cmd/nas-identity-sync/main_test.go",
+        "go/internal/identityrule/identityrule_test.go",
         "go/internal/identity/model_test.go",
         "go/internal/identity/accounts_test.go",
         "go/internal/identity/authentik_test.go",

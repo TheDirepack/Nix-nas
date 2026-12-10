@@ -369,7 +369,7 @@ type (
 	}
 	runtimeTokenReady struct {
 		identityBootstrapped
-		token json.RawMessage
+		token tokensInstalled
 	}
 	accountsApplied struct {
 		runtimeTokenReady
@@ -543,9 +543,9 @@ func (r *firstRun) identityBootstrap(prev servicesActive) (identityBootstrapped,
 
 func (r *firstRun) runtimeToken(prev identityBootstrapped) (runtimeTokenReady, error) {
 	r.s.progress("creating the chosen Authentik administrator")
-	result, err := runStage(r.journal, "identity-runtime-token", stage[json.RawMessage]{postcondition: func(json.RawMessage) bool {
+	result, err := runStage(r.journal, "identity-runtime-token", stage[tokensInstalled]{postcondition: func(tokensInstalled) bool {
 		return r.s.identityCommandReady([]string{"nas-identity-sync", "verify-token"})
-	}}, func() (json.RawMessage, error) { return r.s.installRuntimeIdentityToken(r.keepass) })
+	}}, func() (tokensInstalled, error) { return r.s.installRuntimeIdentityToken(r.keepass) })
 	return runtimeTokenReady{prev, result}, err
 }
 

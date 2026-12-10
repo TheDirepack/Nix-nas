@@ -11,7 +11,7 @@ func FuzzUsernamePreservesSafeIdentifiers(f *testing.F) {
 	for _, name := range []string{"alice", "A1", "a.b-c_d", "../escape", "alice\n", "", strings.Repeat("a", 65)} {
 		f.Add(name)
 	}
-	safe := regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
+	safe := regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$`)
 	f.Fuzz(func(t *testing.T, name string) {
 		username, err := NewUsername(name)
 		if err == nil && (username.String() != name || !safe.MatchString(username.String())) {
@@ -54,7 +54,7 @@ func TestPKAcceptsOnlyIntegersAndStrings(t *testing.T) {
 	if _, isInt := ok.Int(); isInt || ok.String() != "uuid-1" {
 		t.Fatalf("pk = %+v", ok)
 	}
-	for _, bad := range []string{`true`, `1.5`, `2.0`, `null`, `[]`, `{}`, `""`, `"a\nb"`} {
+	for _, bad := range []string{`true`, `1.5`, `2.0`, `null`, `[]`, `{}`, `""`, `"a\nb"`, `"."`, `".."`, `"a/b"`, `"a?b"`, `"a%2fb"`} {
 		var pk PK
 		if err := json.Unmarshal([]byte(bad), &pk); err == nil {
 			t.Errorf("%s accepted as %+v", bad, pk)
@@ -89,7 +89,7 @@ func TestDeviceAndFolderIDsAreValidated(t *testing.T) {
 	}
 }
 
-func TestPublicHostAndBaseURLValidation(t *testing.T) {
+func TestPublicHostValidation(t *testing.T) {
 	for _, good := range []string{"nas.local", "nas-test.local:8443", "10.0.0.1:1", "a:65535"} {
 		if _, err := NewPublicHost(good); err != nil {
 			t.Errorf("%q rejected: %v", good, err)
@@ -99,59 +99,14 @@ func TestPublicHostAndBaseURLValidation(t *testing.T) {
 		_, err := NewPublicHost(bad)
 		wantError(t, err, "NAS_PUBLIC_HOST")
 	}
-	for _, good := range []string{"http://127.0.0.1:1021/identity", "https://nas.example/"} {
-		if _, err := NewBaseURL(good); err != nil {
-			t.Errorf("%q rejected: %v", good, err)
-		}
-	}
-	for _, bad := range []string{"", "ftp://x", "http://", "http://u:p@host", "http://host?x=1", "http://host#f", "host:80", "http://host\n"} {
-		if _, err := NewBaseURL(bad); err == nil {
-			t.Errorf("%q accepted", bad)
-		}
-	}
-	base, _ := NewBaseURL("http://127.0.0.1:1021/identity///")
-	if base.String() != "http://127.0.0.1:1021/identity" {
-		t.Fatalf("base = %s", base)
-	}
 }
 
-func TestSecretsRedactUnderEveryFormattingPath(t *testing.T) {
-	token, err := NewToken("tok-1234567890")
-	noError(t, err)
-	password, err := NewPassword("pass phrase")
-	noError(t, err)
-	key, err := NewAPIKey("apikey123")
-	noError(t, err)
-	for _, secret := range []any{token, password, key, &token} {
-		for _, rendered := range []string{asJSON(t, secret), strings.TrimSpace(formatAll(secret))} {
-			if strings.Contains(rendered, "tok-1234567890") || strings.Contains(rendered, "pass phrase") || strings.Contains(rendered, "apikey123") {
-				t.Errorf("secret leaked: %s", rendered)
-			}
-		}
-	}
-	if token.Reveal() != "tok-1234567890" || password.Reveal() != "pass phrase" || key.Reveal() != "apikey123" {
-		t.Fatal("Reveal lost the value")
-	}
-}
-
-func formatAll(v any) string {
-	return strings.Join([]string{sprint("%v", v), sprint("%+v", v), sprint("%#v", v), sprint("%s", v)}, " ")
-}
-
-func TestSecretValidation(t *testing.T) {
-	for _, bad := range []string{"", "a b", "a\nb", "a\tb", strings.Repeat("a", 4097), "\xff"} {
-		if _, err := NewToken(bad); err == nil {
-			t.Errorf("token %q accepted", bad)
-		}
-		if _, err := NewAPIKey(bad); err == nil {
-			t.Errorf("key %q accepted", bad)
-		}
-	}
-	for _, bad := range []string{"", "a\nb", "a\rb", "a\x00b", strings.Repeat("p", 4097)} {
-		_, err := NewPassword(bad)
+func TestPasswordValidation(t *testing.T) {
+	for _, bad := range []string{"", "a\nb", "a\rb", "a\x00b", "a\tb", "\xff", strings.Repeat("p", 4097)} {
+		_, err := newPassword(bad)
 		wantError(t, err, "exactly one non-empty line")
 	}
-	if _, err := NewPassword("with spaces and tabs\t"); err != nil {
+	if _, err := newPassword("with spaces"); err != nil {
 		t.Errorf("a password may contain spaces: %v", err)
 	}
 }
@@ -182,6 +137,11 @@ func TestStrictDecodingRejectsUnknownFieldsAndTrailingData(t *testing.T) {
 	}
 	if err := decodeStrict([]byte(`{"a": 1} {}`), &out); err == nil {
 		t.Error("trailing data accepted")
+	}
+	for _, trailing := range []string{`{"a": 1}}`, `{"a": 1}]`, `{"a": 1} x`} {
+		if decodeStrict([]byte(trailing), &out) == nil || decodeLenient([]byte(trailing), &out) == nil {
+			t.Errorf("%s accepted", trailing)
+		}
 	}
 	if err := decodeStrict([]byte(`{"a": 1.5}`), &out); err == nil {
 		t.Error("float accepted for an integer")

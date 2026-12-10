@@ -3,6 +3,8 @@ package identity
 import (
 	"encoding/json"
 	"strings"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 )
 
 // MemberRecord is one group member: always a key, with a username when the
@@ -25,6 +27,7 @@ type UserRecord struct {
 	PK         PK
 	NumPK      *int64
 	Username   string
+	Type       string
 	Name       string
 	Email      string
 	Active     bool
@@ -66,6 +69,7 @@ type wireUser struct {
 	PK         PK             `json:"pk"`
 	NumPK      *int64         `json:"num_pk"`
 	Username   string         `json:"username"`
+	Type       string         `json:"type"`
 	Name       string         `json:"name"`
 	Email      string         `json:"email"`
 	IsActive   *bool          `json:"is_active"`
@@ -108,7 +112,7 @@ func decodeUser(raw json.RawMessage) (UserRecord, error) {
 		return UserRecord{}, syncErr("Authentik returned a user without a primary key, username or is_active flag")
 	}
 	record := UserRecord{
-		PK: wire.PK, NumPK: wire.NumPK, Username: wire.Username, Name: wire.Name, Email: wire.Email,
+		PK: wire.PK, NumPK: wire.NumPK, Username: wire.Username, Type: wire.Type, Name: wire.Name, Email: wire.Email,
 		Active: *wire.IsActive, GroupPKs: wire.Groups, Attributes: wire.Attributes,
 	}
 	for _, ref := range wire.GroupsObj {
@@ -259,7 +263,7 @@ type OutpostUpdate struct {
 
 // RoleRecord is an Authentik RBAC role.
 type RoleRecord struct {
-	PK   string `json:"pk"`
+	PK   PK     `json:"pk"`
 	Name string `json:"name"`
 }
 
@@ -282,6 +286,13 @@ type UserPatch struct {
 	IsActive   *bool       `json:"is_active,omitempty"`
 	Groups     *[]PK       `json:"groups,omitempty"`
 	Attributes *Attributes `json:"attributes,omitempty"`
+}
+
+// TokenRecord is an existing Authentik token, without its key.
+type TokenRecord struct {
+	Identifier string `json:"identifier"`
+	Intent     string `json:"intent"`
+	User       PK     `json:"user"`
 }
 
 // TokenSettings creates an API token.
@@ -319,14 +330,14 @@ type Authentik interface {
 	FindUser(username string) (*UserRecord, error)
 	CreateServiceAccount(name string) (int64, error)
 	FindRole(name string) (*RoleRecord, error)
-	AddRoleUser(role string, user int64) error
-	OutpostTokenKey(outpost string) (Token, error)
-	TokenExists(identifier string) (bool, error)
+	AddRoleUser(role PK, user int64) error
+	OutpostTokenKey(outpost PK) (secret.APIToken, error)
+	FindToken(identifier string) (*TokenRecord, error)
 	CreateToken(TokenSettings) error
-	SetTokenKey(identifier string, key Token) error
+	SetTokenKey(identifier string, key secret.APIToken) error
 
 	CreateUser(NewUser) (UserRecord, error)
 	UpdateUser(user int64, patch UserPatch) error
-	SetPassword(user int64, password Password) error
+	SetPassword(user int64, password secret.Secret) error
 	DeleteUser(user int64) error
 }

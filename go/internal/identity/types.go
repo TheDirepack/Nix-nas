@@ -18,11 +18,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
-	"regexp"
+	"io"
 	"sort"
-	"strings"
 	"unicode/utf8"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 )
 
 // SyncError is an expected configuration or reconciliation failure.
@@ -82,11 +83,9 @@ func hasControl(s string) bool {
 // Username is an Authentik username that is safe for a managed folder ID.
 type Username struct{ s string }
 
-var usernamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
-
 // NewUsername validates s.
 func NewUsername(s string) (Username, error) {
-	if !usernamePattern.MatchString(s) {
+	if !setuprule.ValidUsername(s) {
 		return Username{}, syncErr("Authentik username %q is not safe for a managed folder ID", s)
 	}
 	return Username{s: s}, nil
@@ -95,10 +94,7 @@ func NewUsername(s string) (Username, error) {
 // String returns the username.
 func (u Username) String() string { return u.s }
 
-// IsBootstrap reports whether u is the Authentik bootstrap account.
-func (u Username) IsBootstrap() bool { return u.s == bootstrapAdministrator }
-
-const bootstrapAdministrator = "akadmin"
+const bootstrapAdministrator = identityrule.BootstrapUser
 
 // GroupName is an Authentik group name: 1 to 256 printable characters.
 type GroupName struct{ s string }
@@ -164,15 +160,15 @@ type PK struct {
 // NewPKInt wraps an integer key.
 func NewPKInt(n int64) PK { return PK{s: fmt.Sprintf("%d", n), n: n, isInt: true} }
 
-// NewPKString validates a string key.
+// NewPKString validates a string key, which then is one URL path segment.
 func NewPKString(s string) (PK, error) {
-	if s == "" || utf8.RuneCountInString(s) > 128 || !utf8.ValidString(s) || hasControl(s) {
+	if !identityrule.ValidKey(s) {
 		return PK{}, syncErr("Invalid Authentik primary key %q", s)
 	}
 	return PK{s: s}, nil
 }
 
-// String returns the key as it appears in URL paths.
+// String returns the key as it appears in URL paths; it needs no escaping.
 func (p PK) String() string { return p.s }
 
 // Int returns the key when it is an integer.
@@ -218,11 +214,9 @@ func (p *PK) UnmarshalJSON(data []byte) error {
 // DeviceID is a Syncthing device identifier.
 type DeviceID struct{ s string }
 
-var deviceIDPattern = regexp.MustCompile(`^[A-Z2-7]{7}(?:-[A-Z2-7]{7}){7}$`)
-
 // NewDeviceID validates s.
 func NewDeviceID(s string) (DeviceID, error) {
-	if !deviceIDPattern.MatchString(s) {
+	if !identityrule.ValidDevice(s) {
 		return DeviceID{}, syncErr("Invalid Syncthing device ID %q", s)
 	}
 	return DeviceID{s: s}, nil
@@ -247,14 +241,12 @@ func (d *DeviceID) UnmarshalText(text []byte) error {
 // FolderID is the managed Syncthing folder ID of one personal share.
 type FolderID struct{ s string }
 
-var folderIDPattern = regexp.MustCompile(`^nas-[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}-backup$`)
-
 // FolderIDFor derives the managed folder ID of a user.
-func FolderIDFor(u Username) FolderID { return FolderID{s: "nas-" + u.s + "-backup"} }
+func FolderIDFor(u Username) FolderID { return FolderID{s: identityrule.FolderFor(u.s)} }
 
 // NewFolderID validates a managed folder ID.
 func NewFolderID(s string) (FolderID, error) {
-	if !folderIDPattern.MatchString(s) {
+	if _, ok := identityrule.ManagedFolder(s); !ok {
 		return FolderID{}, syncErr("Invalid managed Syncthing folder ID %q", s)
 	}
 	return FolderID{s: s}, nil
@@ -279,46 +271,16 @@ func (f *FolderID) UnmarshalText(text []byte) error {
 // PublicHost is the appliance's public host name with an optional port.
 type PublicHost struct{ s string }
 
-var publicHostPattern = regexp.MustCompile(`^[A-Za-z0-9.-]+(?::[0-9]{1,5})?$`)
-
 // NewPublicHost validates s.
 func NewPublicHost(s string) (PublicHost, error) {
-	if !publicHostPattern.MatchString(s) {
+	if !identityrule.ValidPublicHost(s) {
 		return PublicHost{}, syncErr("NAS_PUBLIC_HOST is missing or invalid")
-	}
-	if i := strings.LastIndexByte(s, ':'); i >= 0 {
-		port := 0
-		for _, c := range s[i+1:] {
-			port = port*10 + int(c-'0')
-		}
-		if port < 1 || port > 65535 {
-			return PublicHost{}, syncErr("NAS_PUBLIC_HOST is missing or invalid")
-		}
 	}
 	return PublicHost{s: s}, nil
 }
 
 // String returns the host.
 func (h PublicHost) String() string { return h.s }
-
-// BaseURL is an http(s) service root without credentials, query or fragment.
-type BaseURL struct{ s string }
-
-// NewBaseURL validates raw and removes trailing slashes.
-func NewBaseURL(raw string) (BaseURL, error) {
-	parsed, err := url.Parse(raw)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" ||
-		parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || hasControl(raw) {
-		return BaseURL{}, syncErr("Invalid service URL %q", raw)
-	}
-	return BaseURL{s: strings.TrimRight(raw, "/")}, nil
-}
-
-// String returns the URL.
-func (b BaseURL) String() string { return b.s }
-
-// IsZero reports whether b is unset.
-func (b BaseURL) IsZero() bool { return b.s == "" }
 
 // Attributes are the user-owned profile attributes of an Authentik object.
 // They are opaque JSON preserved verbatim; only documented keys are read.
@@ -373,32 +335,27 @@ func (a Attributes) Includes(want Attributes) bool {
 	return true
 }
 
-// decodeStrict decodes exactly one JSON value into out, rejecting unknown
-// fields and trailing data.
-func decodeStrict(data []byte, out any) error {
+func decodeOne(data []byte, out any, strict bool) error {
 	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
+	if strict {
+		decoder.DisallowUnknownFields()
+	}
 	if err := decoder.Decode(out); err != nil {
 		return err
 	}
-	if decoder.More() {
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
 		return errors.New("unexpected data after the JSON document")
 	}
 	return nil
 }
 
+// decodeStrict decodes exactly one JSON value into out, rejecting unknown
+// fields and trailing data.
+func decodeStrict(data []byte, out any) error { return decodeOne(data, out, true) }
+
 // decodeLenient decodes exactly one JSON value, ignoring unknown fields
 // (upstream APIs add fields) but still rejecting wrong types.
-func decodeLenient(data []byte, out any) error {
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	if err := decoder.Decode(out); err != nil {
-		return err
-	}
-	if decoder.More() {
-		return errors.New("unexpected data after the JSON document")
-	}
-	return nil
-}
+func decodeLenient(data []byte, out any) error { return decodeOne(data, out, false) }
 
 func sha256Hex(payload []byte) string {
 	sum := sha256.Sum256(payload)

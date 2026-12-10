@@ -11,10 +11,14 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournal"
+	"github.com/TheDirepack/Nix-nas/go/internal/secret"
+	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
 const deviceCarol = "QQQQQQQ-RRRRRRR-SSSSSSS-TTTTTTT-UUUUUUU-VVVVVVV-WWWWWWW-XXXXXXX"
@@ -110,7 +114,8 @@ func (s *fakeST) PutFolder(f SyncthingFolder) error {
 	return nil
 }
 
-func (s *fakeST) DeleteFolder(id string) error {
+func (s *fakeST) DeleteFolder(folder FolderID) error {
+	id := folder.String()
 	s.calls = append(s.calls, "DELETE folder "+id)
 	if err := s.deleteErr["folder:"+id]; err != nil {
 		if HTTPStatus(err) == 404 {
@@ -125,11 +130,16 @@ func (s *fakeST) DeleteFolder(id string) error {
 func (s *fakeST) DeleteDevice(id DeviceID) error {
 	s.calls = append(s.calls, "DELETE device "+id.String())
 	if err := s.deleteErr["device:"+id.String()]; err != nil {
+		if HTTPStatus(err) == 404 {
+			delete(s.devices, id)
+		}
 		return err
 	}
 	delete(s.devices, id)
 	return nil
 }
+
+func (s *fakeST) LocalDevice() (DeviceID, error) { return devID(deviceCarol), nil }
 
 func (s *fakeST) RestartRequired() (bool, error) { return s.restart, nil }
 
@@ -157,12 +167,12 @@ func newST(t *testing.T) *stFixture {
 	noSleep(t)
 	dir := t.TempDir()
 	stderr := &strings.Builder{}
-	cfg := Config{SyncthingEnabled: true, SyncthingURL: must(NewBaseURL("http://pinned.invalid:8384")),
+	cfg := Config{SyncthingEnabled: true, SyncthingURL: endpoint("http://127.0.0.1:8384"),
 		StatePath: abs(t, filepath.Join(dir, "state.json")), SyncthingJournalPath: abs(t, filepath.Join(dir, "journal.json")),
 		ShareRoot: abs(t, dir), Stderr: stderr}
 	api := newFakeST(t)
 	return &stFixture{t: t, api: api, cfg: cfg, err: stderr,
-		r: &SyncthingReconciler{Cfg: cfg, API: api, EnsureFolder: func(string) error { return nil }}}
+		r: &SyncthingReconciler{Cfg: cfg, API: api, EnsureFolder: func(FolderID) error { return nil }}}
 }
 
 func (f *stFixture) writeState(state ownership) {
@@ -193,10 +203,10 @@ func ownedBy(generation string, folders []string, devices []string) ownership {
 
 func TestUnresolvedSyncthingEndpointFailsBeforeReadingTheAPIKey(t *testing.T) {
 	read := false
-	client := &SyncthingClient{baseError: "effective state is malformed", http: newHTTPDoer(),
-		readFile: func(string) (string, bool, error) { read = true; return "key", true, nil }}
+	client := &SyncthingClient{http: newHTTPDoer(),
+		readKey: func() (secret.APIToken, error) { read = true; return apiToken(testToken), nil }}
 	_, err := client.Folders()
-	wantError(t, err, "endpoint is unavailable: effective state is malformed")
+	wantError(t, err, "endpoint is unavailable")
 	if read {
 		t.Fatal("the API key was read for an unresolved endpoint")
 	}
@@ -205,15 +215,15 @@ func TestUnresolvedSyncthingEndpointFailsBeforeReadingTheAPIKey(t *testing.T) {
 func TestSyncthingClientSendsTheKeyOnlyToThePinnedEndpointAndDecodesStrictly(t *testing.T) {
 	var seenURL, seenKey string
 	body := `[{"id": "f", "devices": [{"deviceID": "` + deviceAlice + `", "introducedBy": ""}], "extra": true}]`
-	client := &SyncthingClient{base: must(NewBaseURL("http://pinned.invalid:8384")),
+	client := &SyncthingClient{base: endpoint("http://127.0.0.1:8384"),
 		http: doerWith(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			seenURL, seenKey = r.URL.String(), r.Header.Get("X-API-Key")
 			return reply(200, body), nil
 		})),
-		readFile: func(string) (string, bool, error) { return "dedicated\n", true, nil }}
+		readKey: func() (secret.APIToken, error) { return apiToken(testToken), nil }}
 	folders, err := client.Folders()
 	noError(t, err)
-	if seenURL != "http://pinned.invalid:8384/rest/config/folders" || seenKey != "dedicated" || folders[0].ID != "f" {
+	if seenURL != "http://127.0.0.1:8384/rest/config/folders" || seenKey != testToken || folders[0].ID != "f" {
 		t.Fatalf("url=%q key=%q folders=%+v", seenURL, seenKey, folders)
 	}
 	client.http = doerWith(roundTripFunc(func(*http.Request) (*http.Response, error) { return reply(200, `{}`), nil }))
@@ -233,35 +243,49 @@ func TestSyncthingClientSendsTheKeyOnlyToThePinnedEndpointAndDecodesStrictly(t *
 
 func TestSyncthingAPIKeyPrefersDedicatedFileThenConfigXML(t *testing.T) {
 	dir := t.TempDir()
-	cfg := Config{SyncthingConfigDir: abs(t, dir)}
-	client := NewSyncthingClient(cfg)
-	writeFile(t, filepath.Join(dir, "apikey"), "dedicated\n")
-	if key := must(client.apiKey()); key.Reveal() != "dedicated" {
-		t.Fatalf("key = %q", key.Reveal())
+	read := func() (string, error) {
+		key, err := readSyncthingKey(abs(t, dir))
+		if err != nil {
+			return "", err
+		}
+		return secretText(key), nil
 	}
-	noError(t, os.Remove(filepath.Join(dir, "apikey")))
-	writeFile(t, filepath.Join(dir, "config.xml"), "<configuration><apikey>xml-key</apikey></configuration>")
-	if key := must(client.apiKey()); key.Reveal() != "xml-key" {
-		t.Fatalf("key = %q", key.Reveal())
+	dedicated, config := filepath.Join(dir, "apikey"), filepath.Join(dir, "config.xml")
+	writeFile(t, dedicated, "dedicated-0123456789\n")
+	if key := must(read()); key != "dedicated-0123456789" {
+		t.Fatalf("key = %q", key)
 	}
-	writeFile(t, filepath.Join(dir, "apikey"), " \n")
-	if key := must(client.apiKey()); key.Reveal() != "xml-key" {
-		t.Fatalf("a blank dedicated file must fall back, got %q", key.Reveal())
+	writeFile(t, config, "<configuration><apikey>xml-key-0123456789ab</apikey></configuration>")
+	for _, blank := range []func(){func() { writeFile(t, dedicated, " \n") }, func() { noError(t, os.Remove(dedicated)) }} {
+		blank()
+		if key := must(read()); key != "xml-key-0123456789ab" {
+			t.Fatalf("key = %q", key)
+		}
 	}
-	writeFile(t, filepath.Join(dir, "config.xml"), "<configuration></configuration>")
-	_, err := client.apiKey()
-	wantError(t, err, "does not contain an API key")
-	writeFile(t, filepath.Join(dir, "config.xml"), "<apikey>two words</apikey>")
-	if _, err = client.apiKey(); err == nil {
-		t.Fatal("a key containing whitespace was accepted")
+	for content, message := range map[string]string{
+		"<configuration></configuration>":                         "does not contain an API key",
+		"<apikey>two words that are long enough</apikey>":         "malformed",
+		"<apikey>short</apikey>":                                  "malformed",
+		"<apikey>line-0123456789\nX-Other: header-value</apikey>": "malformed",
+	} {
+		writeFile(t, config, content)
+		_, err := read()
+		wantError(t, err, message)
 	}
-	noError(t, os.Remove(filepath.Join(dir, "config.xml")))
-	_, err = client.apiKey()
-	wantError(t, err, "API key is unavailable")
+	noError(t, os.Remove(config))
+	// Opening a pipe without a writer would otherwise wait for ever.
+	noError(t, syscall.Mkfifo(dedicated, 0o600))
+	if _, err := read(); err == nil {
+		t.Fatal("a pipe was accepted as key file")
+	}
+	if os.Geteuid() != 0 {
+		_, err := syncthingKey(Config{SyncthingConfigDir: abs(t, dir), SyncthingUser: syspath.MustAccount("syncthing")})
+		wantError(t, err, "API key is unavailable")
+	}
 }
 
-func TestRootReadsSyncthingKeyFilesOnlyAsTheSyncthingAccount(t *testing.T) {
-	cmd := SyncthingReadCommand(context.Background(), "/usr/bin/nas-identity-sync", "/var/lib/syncthing/apikey", 4321, 4322)
+func TestRootReadsTheSyncthingKeyOnlyAsTheSyncthingAccount(t *testing.T) {
+	cmd := syncthingKeyCommand(context.Background(), "/usr/bin/nas-identity-sync", abs(t, "/var/lib/syncthing"), 4321, 4322)
 	credential := cmd.SysProcAttr.Credential
 	if credential.Uid != 4321 || credential.Gid != 4322 || credential.Groups == nil || len(credential.Groups) != 0 {
 		t.Fatalf("credential = %+v", credential)
@@ -269,26 +293,8 @@ func TestRootReadsSyncthingKeyFilesOnlyAsTheSyncthingAccount(t *testing.T) {
 	if len(cmd.Env) != 0 || cmd.Env == nil || cmd.Dir != "/" {
 		t.Fatalf("env=%v dir=%q", cmd.Env, cmd.Dir)
 	}
-	if !reflect.DeepEqual(cmd.Args, []string{"/usr/bin/nas-identity-sync", ReadFileSubcommand, "/var/lib/syncthing/apikey"}) {
+	if !reflect.DeepEqual(cmd.Args, []string{"/usr/bin/nas-identity-sync", ReadKeySubcommand, "/var/lib/syncthing"}) {
 		t.Fatalf("args = %v", cmd.Args)
-	}
-}
-
-func TestReadFileChildReadsUnprivilegedAndReportsMissingFiles(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("the child refuses to run privileged")
-	}
-	path := filepath.Join(t.TempDir(), "apikey")
-	writeFile(t, path, "key\n")
-	var out strings.Builder
-	if code := ReadFileChild(path, &out); code != 0 || out.String() != "key\n" {
-		t.Fatalf("code=%d out=%q", code, out.String())
-	}
-	if code := ReadFileChild(path+".missing", &out); code != childNotFoundExit {
-		t.Fatalf("missing code = %d", code)
-	}
-	if code := ReadFileChild(t.TempDir(), &out); code != 1 {
-		t.Fatalf("directory code = %d", code)
 	}
 }
 
@@ -338,10 +344,11 @@ func TestSyncthingIndexesRejectDuplicatesAndMalformedRows(t *testing.T) {
 func TestConvergenceComparesEveryManagedSetting(t *testing.T) {
 	want := testFolder("alice", deviceAlice)
 	good := observedFrom(t, want)
-	good.Devices = append(good.Devices, FolderDevice{DeviceID: devID(deviceBob)})
+	local := devID(deviceCarol)
+	good.Devices = append(good.Devices, FolderDevice{DeviceID: local})
 	good.Versioning.Params["cleanoutDays"] = "0"
-	if !folderConverged(good, want) {
-		t.Fatal("extra devices and versioning parameters must be tolerated")
+	if !folderConverged(good, want, local) {
+		t.Fatal("the local device and extra versioning parameters must be tolerated")
 	}
 	mutations := map[string]func(*ObservedFolder){
 		"label": func(f *ObservedFolder) { f.Label = "x" }, "path": func(f *ObservedFolder) { f.Path = "/x" },
@@ -351,11 +358,14 @@ func TestConvergenceComparesEveryManagedSetting(t *testing.T) {
 		"versioning": func(f *ObservedFolder) { f.Versioning.Type = "simple" },
 		"param":      func(f *ObservedFolder) { f.Versioning.Params["maxAge"] = "1" },
 		"devices":    func(f *ObservedFolder) { f.Devices = nil },
+		"foreign device": func(f *ObservedFolder) {
+			f.Devices = append(f.Devices, FolderDevice{DeviceID: devID(deviceBob)})
+		},
 	}
 	for name, mutate := range mutations {
 		observed := observedFrom(t, want)
 		mutate(&observed)
-		if folderConverged(observed, want) {
+		if folderConverged(observed, want, local) {
 			t.Errorf("%s drift not detected", name)
 		}
 	}
@@ -446,37 +456,6 @@ func TestVerifySyncthingConfigurationRejectsInvalidReadbackWithoutRetry(t *testi
 	}
 }
 
-func TestEnsureSyncthingFolderRejectsPathsOutsideTheExpectedTree(t *testing.T) {
-	root := t.TempDir()
-	for path, message := range map[string]string{
-		"/elsewhere/users/a/syncthing":            "outside the managed share root",
-		root + "/wrong/a/syncthing":               "Unexpected managed Syncthing folder",
-		root + "/users/a/syncthing/extra":         "Unexpected managed Syncthing folder",
-		root + "/users/a/other":                   "Unexpected managed Syncthing folder",
-		root + "/users/../users/a/syncthing":      "Unexpected managed Syncthing folder",
-		root + "/users/-bad/syncthing":            "Unsafe personal-share username",
-		root + "/users/a b/syncthing":             "Unsafe personal-share username",
-		"relative/users/a/syncthing":              "outside the managed share root",
-		filepath.Dir(root) + "/users/a/syncthing": "outside the managed share root",
-	} {
-		wantError(t, EnsureSyncthingFolder(root, path), message)
-	}
-}
-
-func TestEnsureSyncthingFolderRefusesMissingAndSymlinkedParents(t *testing.T) {
-	root := t.TempDir()
-	path := root + "/users/alice/syncthing"
-	wantError(t, EnsureSyncthingFolder(root, path), "does not exist or is unsafe")
-	outside := t.TempDir()
-	noError(t, os.Mkdir(filepath.Join(root, "users"), 0o755))
-	noError(t, os.Symlink(outside, filepath.Join(root, "users", "alice")))
-	wantError(t, EnsureSyncthingFolder(root, path), "does not exist or is unsafe")
-	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
-		t.Fatalf("a symlinked account directory was written through: %v", entries)
-	}
-	wantError(t, EnsureSyncthingFolder(filepath.Join(root, "missing"), filepath.Join(root, "missing/users/alice/syncthing")), "Unable to create safe Syncthing folder")
-}
-
 func TestReconcileSyncthingDisabledIsSideEffectFree(t *testing.T) {
 	f := newST(t)
 	f.r.Cfg.SyncthingEnabled = false
@@ -486,7 +465,7 @@ func TestReconcileSyncthingDisabledIsSideEffectFree(t *testing.T) {
 		t.Fatalf("result=%+v calls=%v", result, f.api.calls)
 	}
 	f.r.Cfg.SyncthingEnabled = true
-	f.r.Cfg.SyncthingURL, f.r.Cfg.SyncthingURLError = BaseURL{}, "not resolved"
+	f.r.Cfg.SyncthingURL, f.r.Cfg.SyncthingURLError = identityrule.Endpoint{}, "not resolved"
 	_, err = f.r.Reconcile(IdentityModel{})
 	wantError(t, err, "endpoint is unavailable")
 }
@@ -509,11 +488,11 @@ func TestReconcileFromAModelUsesDesiredStateAndTheFolderGuard(t *testing.T) {
 	withAbsentAuthority(t)
 	f := newST(t)
 	var guarded []string
-	f.r.EnsureFolder = func(path string) error { guarded = append(guarded, path); return nil }
+	f.r.EnsureFolder = func(id FolderID) error { guarded = append(guarded, id.String()); return nil }
 	model := IdentityModel{Users: []ModelUser{modelUser("alice", []string{"application.syncthing.access"}, deviceJSON(deviceAlice, "Alice laptop"))}}
 	result, err := f.r.Reconcile(model)
 	noError(t, err)
-	if result.Folders != 1 || result.Devices != 1 || len(guarded) != 1 || !strings.HasSuffix(guarded[0], "/users/alice/syncthing") {
+	if result.Folders != 1 || result.Devices != 1 || len(guarded) != 1 || guarded[0] != "nas-alice-backup" {
 		t.Fatalf("result=%+v guarded=%v", result, guarded)
 	}
 }
@@ -573,6 +552,18 @@ func TestReconcileSyncthingRetainsStillReferencedDevices(t *testing.T) {
 	wantError(t, err, "boom")
 }
 
+func TestReconcileForgetsADeviceThatIsAlreadyGone(t *testing.T) {
+	f := newST(t)
+	f.api.devices[devID(deviceBob)] = ObservedDevice{DeviceID: devID(deviceBob), Name: "Old"}
+	f.api.deleteErr["device:"+deviceBob] = &SyncError{Msg: "gone", Status: 404}
+	f.writeState(ownedBy("", nil, []string{deviceBob}))
+	result, err := f.r.ReconcileDesired(newDesiredSet())
+	noError(t, err)
+	if state := f.readState(); result.RemovedDevices != 1 || len(state.Devices) != 0 {
+		t.Fatalf("result=%+v state=%+v", result, state)
+	}
+}
+
 func TestReconcileSkipsDeletionOfOwnedObjectsAlreadyAbsent(t *testing.T) {
 	f := newST(t)
 	f.writeState(ownedBy("", []string{"nas-missing-backup"}, []string{deviceBob}))
@@ -594,8 +585,8 @@ func TestReconcileToleratesAlreadyRemovedFolders(t *testing.T) {
 	f.writeState(ownedBy("", []string{"nas-old-backup"}, nil))
 	_, err := f.r.ReconcileDesired(newDesiredSet())
 	noError(t, err)
-	if !strings.Contains(f.err.String(), "folder nas-old-backup already removed") {
-		t.Fatalf("stderr = %q", f.err.String())
+	if state := f.readState(); len(state.Folders) != 0 {
+		t.Fatalf("state = %+v", state)
 	}
 	f.api.folders["nas-old-backup"] = ObservedFolder{ID: "nas-old-backup"}
 	f.api.deleteErr["folder:nas-old-backup"] = &SyncError{Msg: "denied", Status: 403}
@@ -792,16 +783,16 @@ func TestReconcileResumesObjectsRecordedByInterruptedJournal(t *testing.T) {
 func TestReconcileCreatesFoldersThroughTheFolderGuard(t *testing.T) {
 	f := newST(t)
 	var guarded []string
-	f.r.EnsureFolder = func(path string) error { guarded = append(guarded, path); return nil }
+	f.r.EnsureFolder = func(id FolderID) error { guarded = append(guarded, id.String()); return nil }
 	desired := desiredOf([]SyncthingFolder{testFolder("a"), testFolder("b")}, nil)
 	_, err := f.r.ReconcileDesired(desired)
 	noError(t, err)
 	sort.Strings(guarded)
-	if !reflect.DeepEqual(guarded, []string{"/shares/users/a/syncthing", "/shares/users/b/syncthing"}) {
+	if !reflect.DeepEqual(guarded, []string{"nas-a-backup", "nas-b-backup"}) {
 		t.Fatalf("guarded = %v", guarded)
 	}
 	f2 := newST(t)
-	f2.r.EnsureFolder = func(string) error { return syncErr("unsafe folder") }
+	f2.r.EnsureFolder = func(FolderID) error { return syncErr("unsafe folder") }
 	_, err = f2.r.ReconcileDesired(desiredOf([]SyncthingFolder{testFolder("c")}, nil))
 	wantError(t, err, "unsafe folder")
 	for _, m := range f2.api.mutations() {

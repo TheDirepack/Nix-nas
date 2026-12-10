@@ -4,10 +4,10 @@
 //
 // Every other package handles secrets through the opaque types defined here.
 // They redact themselves under fmt, encoding/json, encoding.TextMarshaler and
-// log/slog, and they leave the process only through the sinks in sink.go:
-// a child's stdin pipe, a new private file inside an os.Root, or an explicit
-// disclosure to this process's stdout for the commands whose contract is to
-// print a secret.
+// log/slog, and they leave the process only through the sinks in sink.go
+// and http.go: a child's stdin pipe, a new private file inside an os.Root, an
+// HTTP header or body, or an explicit disclosure to this process's stdout for
+// the commands whose contract is to print a secret.
 package secret
 
 import (
@@ -310,7 +310,7 @@ func (s Secret) indexByte(c byte) (res int) {
 // @ ensures forall i int :: { &b[i] } 0 <= i && i < len(b) ==> acc(&b[i], p)
 // @ ensures -1 <= res && res < len(b)
 // @ ensures res == -1 ==> forall j int :: { b[j] } 0 <= j && j < len(b) ==> b[j] != c
-// @ ensures res >= 0 ==> b[res] == c
+// @ ensures res >= 0 ==> b[res] == c && forall j int :: { b[j] } 0 <= j && j < res ==> b[j] != c
 // @ decreases
 func indexByte(b []byte, c byte /*@, ghost p perm @*/) (res int) {
 	// @ invariant forall j int :: { &b[j] } 0 <= j && j < len(b) ==> acc(&b[j], p)
