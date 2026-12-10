@@ -65,8 +65,13 @@ func TestRuntimeTokensAreHandedOverAsTwoLines(t *testing.T) {
 	if err := os.WriteFile(token, []byte("bootstrap-token-0123456789\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// Nix builds may not set the setgid bit that creating this directory needs.
+	operations := filepath.Join(dir, "operations")
+	if err := os.Mkdir(operations, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	stdout, stderr, err := command(t, []string{"NAS_AUTHENTIK_URL=" + server.URL + "/identity", "NAS_AUTHENTIK_BOOTSTRAP_TOKEN_FILE=" + token,
-		"NAS_OPERATION_ROOT=" + filepath.Join(dir, "operations"), "NAS_STATE_ALLOW_UNPRIVILEGED=1", "http_proxy=http://127.0.0.1:1"}, "bootstrap-runtime-token")
+		"NAS_OPERATION_ROOT=" + operations, "NAS_STATE_ALLOW_UNPRIVILEGED=1", "http_proxy=http://127.0.0.1:1"}, "bootstrap-runtime-token")
 	if err != nil {
 		t.Fatalf("%v: %s", err, stderr)
 	}
