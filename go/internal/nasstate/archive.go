@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"compress/bzip2"
 	"compress/gzip"
-	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
@@ -16,6 +15,7 @@ import (
 	"syscall"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/stateio"
+	"github.com/TheDirepack/Nix-nas/go/internal/staterule"
 )
 
 const tarTypeReg = tar.TypeReg
@@ -36,17 +36,17 @@ type archiveGuard struct {
 	cfg   Config
 	seen  map[MemberName]bool
 	total int64
-	index int
+	index int64
 }
 
 func newArchiveGuard(cfg Config) *archiveGuard {
 	return &archiveGuard{cfg: cfg, seen: map[MemberName]bool{}}
 }
 
-func paxMetadataSize(header *tar.Header, limit int) int {
-	total := 0
+func paxMetadataSize(header *tar.Header, limit int64) int64 {
+	var total int64
 	for key, value := range header.PAXRecords {
-		total += len(key) + len(value) + 2
+		total += int64(len(key)) + int64(len(value)) + 2
 		if total > limit {
 			break
 		}
@@ -79,10 +79,11 @@ func (g *archiveGuard) check(header *tar.Header) (MemberName, error) {
 			return MemberName{}, stateErrorf("State bundle contains unsupported archive object: %s", header.Name)
 		}
 	}
-	g.total += max(0, header.Size)
-	if g.total > g.cfg.MaxArchiveBytes {
+	total, ok := staterule.Admit(g.total, header.Size, g.cfg.MaxArchiveBytes)
+	if !ok {
 		return MemberName{}, stateErrorf("State bundle exceeds the extraction size limit")
 	}
+	g.total = total
 	return name, nil
 }
 
@@ -108,7 +109,7 @@ func (l *limitedStream) Read(p []byte) (int, error) {
 }
 
 func (c Config) streamLimit() int64 {
-	return c.MaxArchiveBytes + int64(c.MaxArchiveMembers)*(1024+2*int64(c.MaxMetadataBytes)) + 1<<20
+	return staterule.StreamLimit(c.MaxArchiveMembers, c.MaxArchiveBytes, c.MaxMetadataBytes)
 }
 
 func openArchive(bundle string, cfg Config) (*tar.Reader, func(), error) {
@@ -177,29 +178,14 @@ func (m *Manager) walkBundle(bundle string, visit func(header *tar.Header, name 
 func (m *Manager) expandedBundleSize(bundle string) (int64, error) {
 	var total int64
 	err := m.walkBundle(bundle, func(header *tar.Header, _ MemberName, _ io.Reader) error {
-		total += max(0, header.Size)
+		total += header.Size
 		return nil
 	})
 	return total, err
 }
 
-// trackedWriter remembers a failed pipe write: the extractor stopped early and
-// its own error is the one to report.
-type trackedWriter struct {
-	pipe   *io.PipeWriter
-	failed error
-}
-
-func (t *trackedWriter) Write(p []byte) (int, error) {
-	count, err := t.pipe.Write(p)
-	if err != nil && t.failed == nil {
-		t.failed = err
-	}
-	return count, err
-}
-
-// extractUnverified streams validated members into the guarded extractor, which
-// removes everything it created unless the whole bundle was admitted.
+// extractUnverified writes the admitted members into destination; anything
+// it created is removed again unless the whole bundle was admitted.
 func (m *Manager) extractUnverified(bundle, destination string) error {
 	// #nosec G301 -- the caller chooses the staging directory
 	if err := os.MkdirAll(destination, 0o777); err != nil {
@@ -209,54 +195,36 @@ func (m *Manager) extractUnverified(bundle, destination string) error {
 	if err != nil || !exists || !mode.IsDir() {
 		return stateErrorf("Extraction destination is not a directory: %s", destination)
 	}
-	reader, pipe := io.Pipe()
-	done := make(chan error, 1)
-	go func() {
-		err := stateio.Extract(destination, reader)
-		_ = reader.CloseWithError(err)
-		done <- err
-	}()
-	writer := &trackedWriter{pipe: pipe}
+	extraction, err := stateio.BeginExtraction(destination)
+	if err != nil {
+		return causedErrorf(err, "%s", err.Error())
+	}
 	walkErr := m.walkBundle(bundle, func(header *tar.Header, name MemberName, data io.Reader) error {
+		dir := header.Typeflag == tar.TypeDir
 		var size int64
-		if header.Typeflag == tar.TypeReg {
+		if !dir {
 			size = header.Size
 		}
-		frame, err := json.Marshal(map[string]any{
-			"name": name.String(), "dir": header.Typeflag == tar.TypeDir, "mode": header.Mode & 0o777, "size": size,
-		})
-		if err != nil {
+		err := extraction.Member(name.String(), dir, fs.FileMode(header.Mode&0o777), size, data)
+		switch {
+		case err == nil:
+			return nil
+		case errors.Is(err, errStreamLimit):
 			return err
-		}
-		if _, err := writer.Write(append(frame, '\n')); err != nil {
-			return err
-		}
-		if _, err := io.CopyN(writer, data, size); err != nil {
-			if writer.failed != nil || errors.Is(err, errStreamLimit) {
-				return err
-			}
+		case errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF):
 			return causedErrorf(err, "State bundle member is truncated: %s", header.Name)
 		}
-		return nil
+		return causedErrorf(err, "unable to extract state member %s: %v", name, err)
 	})
-	if walkErr == nil {
-		_, walkErr = writer.Write([]byte("null\n"))
-	}
-	if walkErr != nil && writer.failed == nil {
-		_ = pipe.CloseWithError(walkErr)
-	} else {
-		_ = pipe.Close()
-	}
-	extractErr := <-done
-	switch {
-	case writer.failed != nil && extractErr != nil:
-		return causedErrorf(extractErr, "%s", extractErr.Error())
-	case walkErr != nil && errors.Is(walkErr, errStreamLimit):
-		return readFailure(walkErr)
-	case walkErr != nil:
+	if walkErr != nil {
+		extraction.Abort()
+		if errors.Is(walkErr, errStreamLimit) {
+			return readFailure(walkErr)
+		}
 		return walkErr
-	case extractErr != nil:
-		return causedErrorf(extractErr, "%s", extractErr.Error())
+	}
+	if err := extraction.Commit(); err != nil {
+		return causedErrorf(err, "%s", err.Error())
 	}
 	return nil
 }
@@ -271,7 +239,7 @@ func (m *Manager) validateStagingLimits(staging string) error {
 			return err
 		}
 		members++
-		if members > int64(m.cfg.MaxArchiveMembers) {
+		if members > m.cfg.MaxArchiveMembers {
 			return stateErrorf("State export exceeds the archive member limit")
 		}
 		if entry.Type().IsRegular() {
@@ -279,17 +247,14 @@ func (m *Manager) validateStagingLimits(staging string) error {
 			if err != nil {
 				return err
 			}
-			total += info.Size()
+			var ok bool
+			if total, ok = staterule.Admit(total, info.Size(), m.cfg.MaxArchiveBytes); !ok {
+				return stateErrorf("State export exceeds the extraction size limit")
+			}
 		}
 		return nil
 	})
-	if err != nil {
-		return err
-	}
-	if total > m.cfg.MaxArchiveBytes {
-		return stateErrorf("State export exceeds the extraction size limit")
-	}
-	return nil
+	return err
 }
 
 // writeBundleArchive writes manifest and payload into a gzip tar with root

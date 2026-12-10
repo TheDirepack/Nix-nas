@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/staterule"
 )
 
 type member struct {
@@ -113,11 +115,11 @@ func FuzzMemberName(f *testing.F) {
 			return
 		}
 		text := got.String()
-		if text != name || len(text) > maxMemberNameBytes || strings.HasPrefix(text, "/") {
+		if text != name || len(text) > staterule.MaxMemberNameBytes || strings.HasPrefix(text, "/") {
 			t.Fatalf("%q -> %q", name, text)
 		}
 		for _, part := range strings.Split(text, "/") {
-			if part == "" || part == "." || part == ".." || len(part) > maxComponentBytes {
+			if part == "" || part == "." || part == ".." || len(part) > staterule.MaxComponentBytes {
 				t.Fatalf("%q -> %q", name, text)
 			}
 		}

@@ -20,7 +20,7 @@ import (
 type commandRunner func(argv []string, timeout time.Duration) (nascommon.CommandResult, error)
 
 func (m *Manager) defaultRunner(argv []string, timeout time.Duration) (nascommon.CommandResult, error) {
-	return nascommon.RunCommand(argv, nascommon.RunOptions{Timeout: timeout, MaxOutputBytes: m.cfg.CommandOutputLimit})
+	return nascommon.RunCommand(argv, nascommon.RunOptions{Timeout: timeout, MaxOutputBytes: int(m.cfg.CommandOutputLimit)})
 }
 
 // run executes argv with the manager's runner; a timeout becomes a StateError.
@@ -68,10 +68,16 @@ func (m *Manager) runToPrivateFile(argv []string, target string, timeout time.Du
 			_ = os.Remove(target)
 		}
 	}()
-	stderr := &boundedBuffer{limit: m.cfg.CommandOutputLimit}
+	return m.runStreams(argv, nil, output, timeout)
+}
+
+// runStreams runs argv in its own session with the given stdin and stdout
+// and a bounded stderr; on timeout the whole session is terminated.
+func (m *Manager) runStreams(argv []string, stdin io.Reader, stdout io.Writer, timeout time.Duration) (int, error) {
+	stderr := &boundedBuffer{limit: int(m.cfg.CommandOutputLimit)}
 	// #nosec G204 -- database tools come from fixed defaults or root-owned command configuration.
 	command := exec.Command(argv[0], argv[1:]...)
-	command.Stdout, command.Stderr = output, stderr
+	command.Stdin, command.Stdout, command.Stderr = stdin, stdout, stderr
 	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := command.Start(); err != nil {
 		return 0, causedErrorf(err, "Unable to run command %s: %v", argv[0], err)
@@ -146,18 +152,16 @@ func (m *Manager) restoreDatabase(source string) error {
 	}
 	// pg_restore cannot read the staged payload from the runtime root by path,
 	// so the payload is streamed on stdin.
-	// #nosec G304 -- source is the verified database payload in private restore staging.
-	payload, err := os.ReadFile(source)
+	payload, err := openNoFollow(source)
 	if err != nil {
 		return err
 	}
-	result, err := nascommon.RunCommand(command, nascommon.RunOptions{
-		Timeout: 1800 * time.Second, HasInput: true, Input: string(payload), MaxOutputBytes: m.cfg.CommandOutputLimit,
-	})
+	defer payload.Close()
+	code, err := m.runStreams(command, payload, io.Discard, 1800*time.Second)
 	if err != nil {
-		return causedErrorf(err, "Unable to run command %s: %v", command[0], err)
+		return err
 	}
-	if result.ReturnCode != 0 {
+	if code != 0 {
 		return stateErrorf("Authentik database restore failed; rollback is required")
 	}
 	return nil

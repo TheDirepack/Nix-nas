@@ -9,188 +9,167 @@ import (
 	"io/fs"
 	"os"
 	"path"
-	"strings"
 	"syscall"
-	"unicode/utf8"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/staterule"
+	// @ "github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
-type member struct {
-	Name string
-	Dir  bool
-	Mode fs.FileMode
-	Size int64
-}
-
-// @ ensures res ==> name != "." && len(name) <= 4096 && fs.ValidPath(name)
-// @ ensures res ==> forall i int :: { name[i] } 0 <= i && i < len(name) ==> name[i] >= 32 && name[i] != 127
-// @ ensures res ==> forall i int :: { strings.SplitSpec(name, "/")[i] } 0 <= i && i < len(strings.SplitSpec(name, "/")) ==> len(strings.SplitSpec(name, "/")[i]) <= 255
-func validMemberName(name string) (res bool) {
-	if name == "." || !fs.ValidPath(name) || !utf8.ValidString(name) || len(name) > 4096 {
-		return false
-	}
-	components := strings.Split(name, "/")
-	// @ invariant forall j int :: { &components[j] } 0 <= j && j < len(components) ==> acc(&components[j])
-	// @ invariant len(components) == len(strings.SplitSpec(name, "/"))
-	// @ invariant forall j int :: { &components[j] } 0 <= j && j < len(components) ==> components[j] == strings.SplitSpec(name, "/")[j]
-	// @ invariant forall j int :: { strings.SplitSpec(name, "/")[j] } 0 <= j && j < pi ==> len(strings.SplitSpec(name, "/")[j]) <= 255
-	for _, component := range components /*@ with pi @*/ {
-		if len(component) > 255 {
-			return false
-		}
-	}
-	// @ invariant 0 <= i && i <= len(name)
-	// @ invariant forall j int :: { name[j] } 0 <= j && j < i ==> name[j] >= 32 && name[j] != 127
-	for i := 0; i < len(name); i++ {
-		if c := name[i]; c < 32 || c == 127 {
-			return false
-		}
-	}
-	return true
-}
-
-type extraction struct {
+// Extraction writes bundle members below a staging directory. Every path is
+// created exclusively through an os.Root, at most once, and Abort removes
+// everything the extraction created.
+type Extraction struct {
 	root         *os.Root
 	created      []string
 	dirs         map[string]fs.FileMode
+	seen         map[string]bool
 	implicitMode fs.FileMode
 }
 
-// @ pred (e *extraction) Mem() {
-// @ 	acc(&e.root, _) && acc(&e.created) && acc(&e.dirs, _) && acc(&e.implicitMode, _) && acc(e.dirs) &&
+// @ pred (e *Extraction) Mem() {
+// @ 	acc(&e.root) && acc(&e.created) && acc(&e.dirs) && acc(&e.seen) && acc(&e.implicitMode) &&
+// @ 	acc(e.dirs) && acc(e.seen) &&
 // @ 	forall i int :: { &e.created[i] } 0 <= i && i < len(e.created) ==> acc(&e.created[i])
 // @ }
 
-// @ preserves e.Mem()
-func (e *extraction) directory(name string) error {
-	// @ unfold e.Mem()
-	// @ defer fold e.Mem()
-	if name == "." {
-		return nil
-	}
-	var chain []string
-	// @ invariant acc(&e.root, _) && acc(&e.created) && acc(&e.dirs, _) && acc(&e.implicitMode, _) && acc(e.dirs) && acc(chain)
-	// @ invariant forall j int :: { &e.created[j] } 0 <= j && j < len(e.created) ==> acc(&e.created[j])
-	// @ invariant forall j int :: { &chain[j] } 0 <= j && j < len(chain) ==> acc(&chain[j])
-	for n := name; n != "." && n != "/"; n = path.Dir(n) {
-		if _, ok := e.dirs[n]; ok {
-			break
-		}
-		chain = append( /*@ perm(1/2), @*/ chain, n)
-	}
-	// @ invariant acc(&e.root, _) && acc(&e.created) && acc(&e.dirs, _) && acc(&e.implicitMode, _) && acc(e.dirs) && acc(chain) && -1 <= i && i < len(chain)
-	// @ invariant forall j int :: { &e.created[j] } 0 <= j && j < len(e.created) ==> acc(&e.created[j])
-	// @ invariant forall j int :: { &chain[j] } 0 <= j && j < len(chain) ==> acc(&chain[j])
-	for i := len(chain) - 1; i >= 0; i-- {
-		// Every ancestor below staging must have been created by this extraction.
-		if err := e.root.Mkdir(chain[i], 0o700); err != nil {
-			return err
-		}
-		e.dirs[chain[i]] = e.implicitMode
-		e.created = append( /*@ perm(1/2), @*/ e.created, chain[i])
-	}
-	return nil
-}
+// Seen reports whether a member named name was already written.
+//
+// @ ghost
+// @ requires acc(e.Mem(), _)
+// @ pure
+// @ decreases
+// @ func (e *Extraction) Seen(name string) bool { return unfolding acc(e.Mem(), _) in name elem domain(e.seen) }
 
-// @ preserves e.Mem()
-func (e *extraction) write(m member, input io.Reader) error {
-	if m.Dir {
-		if err := e.directory(m.Name); err != nil {
-			return err
-		}
-		// @ unfold e.Mem()
-		e.dirs[m.Name] = m.Mode.Perm()
-		// @ fold e.Mem()
-		return nil
-	}
-	if err := e.directory(path.Dir(m.Name)); err != nil {
-		return err
-	}
-	// @ unfold e.Mem()
-	file, err := e.root.OpenFile(m.Name, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
-	if err != nil {
-		// @ fold e.Mem()
-		return err
-	}
-	// @ assert file != nil
-	e.created = append( /*@ perm(1/2), @*/ e.created, m.Name)
-	// @ fold e.Mem()
-	return finishFile(file, input, m.Size, m.Mode.Perm())
-}
-
-func extract(destination string, input io.Reader) (err error) {
-	// @ share err
+// BeginExtraction opens destination, which must be an existing directory.
+//
+// @ ensures err == nil ==> res.Mem()
+func BeginExtraction(destination string) (res *Extraction, err error) {
 	root, err := os.OpenRoot(destination)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer root.Close()
 	mask := syscall.Umask(0)
 	syscall.Umask(mask)
 	if mask < 0 || mask > 0o777 {
-		return fmt.Errorf("invalid file creation mask: %d", mask)
+		return nil, errors.Join(fmt.Errorf("invalid file creation mask: %d", mask), root.Close())
 	}
-	e /*@@@*/ := extraction{root: root, dirs: make(map[string]fs.FileMode), implicitMode: 0o777 &^ fs.FileMode(mask)}
-	// @ fold e.Mem()
-	defer removeCreated(&err, root, &e)
+	res = &Extraction{
+		root: root, dirs: make(map[string]fs.FileMode), seen: make(map[string]bool),
+		implicitMode: 0o777 &^ fs.FileMode(mask),
+	}
+	// @ fold res.Mem()
+	return res, nil
+}
 
-	reader := bufio.NewReaderSize(input, 32*1024)
-	seen := make(map[string]bool)
-	// @ invariant acc(&err) && (&e).Mem() && acc(seen)
-	for {
-		// The caller validates raw tar/PAX headers and limits before forwarding members.
-		line, err := reader.ReadSlice('\n')
-		if err != nil {
-			return fmt.Errorf("incomplete state extraction stream: %w", err)
-		}
-		if string(line) == "null\n" {
-			break
-		}
-		var m /*@@@*/ member
-		if err := json.Unmarshal(line, &m); err != nil {
-			return err
-		}
-		if !validMemberName(m.Name) || m.Size < 0 || (m.Dir && m.Size != 0) {
-			return errors.New("invalid state extraction member")
-		}
-		if seen[m.Name] {
-			return fmt.Errorf("duplicate state extraction path: %s", m.Name)
-		}
-		// @ assert m.Size >= 0 && (m.Dir ==> m.Size == 0) && !seen[m.Name]
-		seen[m.Name] = true
-		if err := e.write(m, reader); err != nil {
-			return fmt.Errorf("unable to extract state member %s: %w", m.Name, err)
-		}
+// Member writes one member: a directory (size 0) or a regular file of exactly
+// size bytes read from data. The name must satisfy staterule.ValidMemberName
+// and must not repeat an earlier member.
+//
+// @ requires e.Mem()
+// @ ensures e.Mem()
+// @ ensures err == nil ==> syspath.RelSpec(name) && len(name) <= staterule.MaxMemberNameBytes
+// @ ensures err == nil ==> 0 <= size && (dir ==> size == 0) && !old(e.Seen(name))
+func (e *Extraction) Member(name string, dir bool, mode fs.FileMode, size int64, data io.Reader) (err error) {
+	if !staterule.ValidMemberName(name) || size < 0 || (dir && size != 0) {
+		return errors.New("invalid state extraction member")
 	}
 	// @ unfold e.Mem()
-	// @ invariant acc(&err) && acc(&e.root, _) && acc(&e.implicitMode, _) && acc(&e.created) && acc(&e.dirs, _) && acc(e.dirs) && -1 <= i && i < len(e.created)
+	if _, found := e.seen[name]; found {
+		// @ fold e.Mem()
+		return fmt.Errorf("duplicate state extraction path: %s", name)
+	}
+	e.seen[name] = true
+	// @ fold e.Mem()
+	if dir {
+		if err := e.directory(name); err != nil {
+			return err
+		}
+		// @ unfold e.Mem()
+		e.dirs[name] = mode.Perm()
+		// @ fold e.Mem()
+		return nil
+	}
+	if err := e.directory(path.Dir(name)); err != nil {
+		return err
+	}
+	// @ unfold e.Mem()
+	file, openErr := e.root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	if openErr != nil {
+		// @ fold e.Mem()
+		return openErr
+	}
+	e.created = append( /*@ perm(1/2), @*/ e.created, name)
+	// @ fold e.Mem()
+	return finishFile(file, data, size, mode.Perm())
+}
+
+// directory creates name and its missing ancestors. Every ancestor below
+// staging must have been created by this extraction.
+//
+// @ requires e.Mem()
+// @ ensures e.Mem()
+func (e *Extraction) directory(name string) error {
+	if name == "." {
+		return nil
+	}
+	// @ unfold e.Mem()
+	if _, ok := e.dirs[name]; ok {
+		// @ fold e.Mem()
+		return nil
+	}
+	// @ fold e.Mem()
+	if err := e.directory(path.Dir(name)); err != nil {
+		return err
+	}
+	// @ unfold e.Mem()
+	// @ defer fold e.Mem()
+	if err := e.root.Mkdir(name, 0o700); err != nil {
+		return err
+	}
+	e.dirs[name] = e.implicitMode
+	e.created = append( /*@ perm(1/2), @*/ e.created, name)
+	return nil
+}
+
+// Commit applies the recorded directory modes, deepest first, and closes the
+// root. On failure everything created is removed.
+//
+// @ requires e.Mem()
+func (e *Extraction) Commit() (err error) {
+	// @ unfold e.Mem()
+	// @ invariant acc(&e.root) && acc(&e.created) && acc(&e.dirs) && acc(e.dirs) && -1 <= i && i < len(e.created)
 	// @ invariant forall j int :: { &e.created[j] } 0 <= j && j < len(e.created) ==> acc(&e.created[j])
 	for i := len(e.created) - 1; i >= 0; i-- {
 		name := e.created[i]
 		if mode, ok := e.dirs[name]; ok {
-			if err := root.Chmod(name, mode); err != nil {
-				// @ fold e.Mem()
-				return err
+			if err = e.root.Chmod(name, mode); err != nil {
+				break
 			}
 		}
 	}
-	// @ fold e.Mem()
-	return nil
-}
-
-// removeCreated undoes a failed extraction in reverse creation order.
-// @ requires acc(err) && (*err != nil ==> e.Mem())
-// @ ensures acc(err)
-func removeCreated(err *error, root *os.Root, e *extraction) {
-	if *err != nil {
-		// @ unfold e.Mem()
-		// @ invariant acc(&e.created) && -1 <= i && i < len(e.created)
-		// @ invariant forall j int :: { &e.created[j] } 0 <= j && j < len(e.created) ==> acc(&e.created[j])
-		for i := len(e.created) - 1; i >= 0; i-- {
-			_ = root.Remove(e.created[i])
-		}
+	if err != nil {
+		// @ fold e.Mem()
+		e.Abort()
+		return err
 	}
+	return e.root.Close()
 }
 
+// Abort removes everything the extraction created, newest first, and closes
+// the root.
+//
+// @ requires e.Mem()
+func (e *Extraction) Abort() {
+	// @ unfold e.Mem()
+	// @ invariant acc(&e.root) && acc(&e.created) && -1 <= i && i < len(e.created)
+	// @ invariant forall j int :: { &e.created[j] } 0 <= j && j < len(e.created) ==> acc(&e.created[j])
+	for i := len(e.created) - 1; i >= 0; i-- {
+		_ = e.root.Remove(e.created[i])
+	}
+	_ = e.root.Close()
+}
+
+// @ requires file != nil && 0 <= size
 func finishFile(file *os.File, input io.Reader, size int64, mode fs.FileMode) (err error) {
 	// @ share err
 	defer closeInto(&err, file)
@@ -201,4 +180,50 @@ func finishFile(file *os.File, input io.Reader, size int64, mode fs.FileMode) (e
 		return err
 	}
 	return file.Sync()
+}
+
+type frame struct {
+	Name string
+	Dir  bool
+	Mode fs.FileMode
+	Size int64
+}
+
+// decodeFrame promises nothing about the fields: Member validates them all.
+//
+// @ trusted
+func decodeFrame(line []byte) (res frame, err error) {
+	err = json.Unmarshal(line, &res)
+	return res, err
+}
+
+// extractFrames reads the framed member stream of the Python coordinator: a
+// JSON header line per member followed by its bytes, ended by "null". It is
+// removed together with that coordinator.
+func extractFrames(destination string, input io.Reader) (err error) {
+	extraction, err := BeginExtraction(destination)
+	if err != nil {
+		return err
+	}
+	reader := bufio.NewReaderSize(input, 32*1024)
+	// @ invariant extraction.Mem()
+	for {
+		line, err := reader.ReadSlice('\n')
+		if err != nil {
+			extraction.Abort()
+			return fmt.Errorf("incomplete state extraction stream: %w", err)
+		}
+		if string(line) == "null\n" {
+			return extraction.Commit()
+		}
+		m, err := decodeFrame(line)
+		if err != nil {
+			extraction.Abort()
+			return err
+		}
+		if err := extraction.Member(m.Name, m.Dir, m.Mode, m.Size, reader); err != nil {
+			extraction.Abort()
+			return fmt.Errorf("unable to extract state member %s: %w", m.Name, err)
+		}
+	}
 }
