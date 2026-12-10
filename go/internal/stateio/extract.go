@@ -21,15 +21,19 @@ type member struct {
 	Size int64
 }
 
-// @ ensures res ==> name != "." && len(name) <= 4096
+// @ ensures res ==> name != "." && len(name) <= 4096 && fs.ValidPath(name)
 // @ ensures res ==> forall i int :: { name[i] } 0 <= i && i < len(name) ==> name[i] >= 32 && name[i] != 127
+// @ ensures res ==> forall i int :: { strings.SplitSpec(name, "/")[i] } 0 <= i && i < len(strings.SplitSpec(name, "/")) ==> len(strings.SplitSpec(name, "/")[i]) <= 255
 func validMemberName(name string) (res bool) {
 	if name == "." || !fs.ValidPath(name) || !utf8.ValidString(name) || len(name) > 4096 {
 		return false
 	}
 	components := strings.Split(name, "/")
 	// @ invariant forall j int :: { &components[j] } 0 <= j && j < len(components) ==> acc(&components[j])
-	for _, component := range components {
+	// @ invariant len(components) == len(strings.SplitSpec(name, "/"))
+	// @ invariant forall j int :: { &components[j] } 0 <= j && j < len(components) ==> components[j] == strings.SplitSpec(name, "/")[j]
+	// @ invariant forall j int :: { strings.SplitSpec(name, "/")[j] } 0 <= j && j < pi ==> len(strings.SplitSpec(name, "/")[j]) <= 255
+	for _, component := range components /*@ with pi @*/ {
 		if len(component) > 255 {
 			return false
 		}
@@ -63,21 +67,27 @@ func (e *extraction) directory(name string) error {
 	if name == "." {
 		return nil
 	}
-	if _, ok := e.dirs[name]; ok {
-		return nil
+	var chain []string
+	// @ invariant acc(&e.root, _) && acc(&e.created) && acc(&e.dirs, _) && acc(&e.implicitMode, _) && acc(e.dirs) && acc(chain)
+	// @ invariant forall j int :: { &e.created[j] } 0 <= j && j < len(e.created) ==> acc(&e.created[j])
+	// @ invariant forall j int :: { &chain[j] } 0 <= j && j < len(chain) ==> acc(&chain[j])
+	for n := name; n != "." && n != "/"; n = path.Dir(n) {
+		if _, ok := e.dirs[n]; ok {
+			break
+		}
+		chain = append( /*@ perm(1/2), @*/ chain, n)
 	}
-	// @ fold e.Mem()
-	if err := e.directory(path.Dir(name)); err != nil {
-		// @ unfold e.Mem()
-		return err
+	// @ invariant acc(&e.root, _) && acc(&e.created) && acc(&e.dirs, _) && acc(&e.implicitMode, _) && acc(e.dirs) && acc(chain) && -1 <= i && i < len(chain)
+	// @ invariant forall j int :: { &e.created[j] } 0 <= j && j < len(e.created) ==> acc(&e.created[j])
+	// @ invariant forall j int :: { &chain[j] } 0 <= j && j < len(chain) ==> acc(&chain[j])
+	for i := len(chain) - 1; i >= 0; i-- {
+		// Every ancestor below staging must have been created by this extraction.
+		if err := e.root.Mkdir(chain[i], 0o700); err != nil {
+			return err
+		}
+		e.dirs[chain[i]] = e.implicitMode
+		e.created = append( /*@ perm(1/2), @*/ e.created, chain[i])
 	}
-	// @ unfold e.Mem()
-	// Every ancestor below staging must have been created by this extraction.
-	if err := e.root.Mkdir(name, 0o700); err != nil {
-		return err
-	}
-	e.dirs[name] = e.implicitMode
-	e.created = append( /*@ perm(1/2), @*/ e.created, name)
 	return nil
 }
 

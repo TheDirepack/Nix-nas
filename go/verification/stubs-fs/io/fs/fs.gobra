@@ -38,8 +38,8 @@ func (m FileMode) IsRegular() (r0 bool)
 decreases _
 func (m FileMode) Perm() (r0 FileMode)
 
-decreases _
-func ValidPath(name string) (r0 bool)
+decreases
+pure func ValidPath(name string) (r0 bool)
 
 decreases _
 func WalkDir(fsys FS, root string, fn any) (r0 error)

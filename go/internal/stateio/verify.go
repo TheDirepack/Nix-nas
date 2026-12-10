@@ -13,8 +13,8 @@ import (
 	"unicode/utf8"
 )
 
-// @ requires forall i int :: { &raw[i] } 0 <= i && i < len(raw) ==> acc(&raw[i], _)
-// @ ensures err == nil ==> forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i], _)
+// @ requires forall i int :: { &raw[i] } 0 <= i && i < len(raw) ==> acc(&raw[i])
+// @ ensures err == nil ==> forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i])
 func decodeKey(raw []byte) (res []byte, err error) {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) < 64 || len(raw) > 256 {
