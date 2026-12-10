@@ -335,10 +335,11 @@ func runAccountPlan(a Authentik, cfg Config, journal *opjournal.OperationJournal
 	if err != nil {
 		return ApplyResult{}, err
 	}
-	state := &accountState{byName: map[string]UserRecord{}, groupByName: map[GroupName]GroupRecord{}, nameByPK: map[string]GroupName{}}
+	state := &accountState{byName: map[string]UserRecord{}, groupByName: map[GroupName]GroupRecord{}, nameByPK: groupNames(groups)}
 	for _, group := range groups {
-		state.groupByName[group.Name] = group
-		state.nameByPK[group.PK.String()] = group.Name
+		if group.Rejected == "" {
+			state.groupByName[group.Name] = group
+		}
 	}
 	var missing []string
 	for _, role := range Roles() {
@@ -690,10 +691,7 @@ func ExportAccount(a Authentik, username string) (ExportResult, error) {
 	if err != nil {
 		return ExportResult{}, err
 	}
-	byPK := map[string]GroupName{}
-	for _, group := range groups {
-		byPK[group.PK.String()] = group.Name
-	}
+	byPK := groupNames(groups)
 	for _, user := range users {
 		if user.Username != name.String() {
 			continue

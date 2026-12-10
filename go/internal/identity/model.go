@@ -3,10 +3,12 @@ package identity
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"sort"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/syncthing"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
@@ -73,6 +75,9 @@ type IdentityModel struct {
 	// Rejected lists enabled-looking accounts whose username cannot be a
 	// managed folder ID; they never count as administrators.
 	Rejected []string
+	// RejectedGroups lists groups whose name could pass for another group in a
+	// group header; membership in them is ignored.
+	RejectedGroups []string
 }
 
 func lookupGroups(user UserRecord, byPK map[string]GroupName) GroupSet {
@@ -88,14 +93,22 @@ func lookupGroups(user UserRecord, byPK map[string]GroupName) GroupSet {
 	return groups
 }
 
+// groupNames maps the key of every accepted group to its name.
+func groupNames(groups []GroupRecord) map[string]GroupName {
+	out := make(map[string]GroupName, len(groups))
+	for _, group := range groups {
+		if group.Rejected == "" {
+			out[group.PK.String()] = group.Name
+		}
+	}
+	return out
+}
+
 // memberships maps each user key to its groups, by user-side or group-side
 // membership. A group entry that names another account than its key is refused
 // rather than guessed at, and so is a user key or name listed twice.
 func memberships(users []UserRecord, groups []GroupRecord) (map[string]GroupSet, error) {
-	byPK := make(map[string]GroupName, len(groups))
-	for _, group := range groups {
-		byPK[group.PK.String()] = group.Name
-	}
+	byPK := groupNames(groups)
 	out := make(map[string]GroupSet, len(users))
 	names := make(map[string]string, len(users))
 	seen := make(map[string]struct{}, len(users))
@@ -108,6 +121,9 @@ func memberships(users []UserRecord, groups []GroupRecord) (map[string]GroupSet,
 		seen[user.Username] = struct{}{}
 	}
 	for _, group := range groups {
+		if group.Rejected != "" {
+			continue
+		}
 		for _, member := range group.Members {
 			held, known := out[member.PK.String()]
 			if !known {
@@ -136,7 +152,7 @@ func BuildModel(users []UserRecord, groups []GroupRecord) (IdentityModel, error)
 	if err != nil {
 		return IdentityModel{}, err
 	}
-	model := IdentityModel{Rejected: []string{}}
+	model := IdentityModel{Rejected: []string{}, RejectedGroups: []string{}}
 	for _, record := range users {
 		uid, err := NewUsername(record.Username)
 		if err != nil {
@@ -156,7 +172,11 @@ func BuildModel(users []UserRecord, groups []GroupRecord) (IdentityModel, error)
 		}
 	}
 	for _, group := range groups {
-		model.Groups = append(model.Groups, group.Name)
+		if group.Rejected != "" {
+			model.RejectedGroups = append(model.RejectedGroups, group.Rejected)
+		} else {
+			model.Groups = append(model.Groups, group.Name)
+		}
 	}
 	if len(model.Administrators) == 0 {
 		return IdentityModel{}, syncErr("No enabled members of %[1]s were found. Authentik superuser status "+
@@ -167,6 +187,7 @@ func BuildModel(users []UserRecord, groups []GroupRecord) (IdentityModel, error)
 	sort.Slice(model.Administrators, func(i, j int) bool { return model.Administrators[i].s < model.Administrators[j].s })
 	sort.Slice(model.Groups, func(i, j int) bool { return model.Groups[i].s < model.Groups[j].s })
 	sort.Strings(model.Rejected)
+	sort.Strings(model.RejectedGroups)
 	return model, nil
 }
 
@@ -221,34 +242,33 @@ func CapabilityStatus(model IdentityModel, authentikPath string) CapabilityRepor
 
 // StatusReport summarizes the identity model.
 type StatusReport struct {
-	IdentityProvider string   `json:"identityProvider"`
-	ShareAuthority   string   `json:"shareAuthority"`
-	CapabilityModel  string   `json:"capabilityModel"`
-	Users            []string `json:"users"`
-	Groups           []string `json:"groups"`
-	Administrators   []string `json:"administrators"`
-	SyncthingUsers   []string `json:"syncthingUsers"`
-	RejectedUsers    []string `json:"rejectedUsers"`
+	IdentityProvider string        `json:"identityProvider"`
+	ShareAuthority   string        `json:"shareAuthority"`
+	CapabilityModel  string        `json:"capabilityModel"`
+	Users            []string      `json:"users"`
+	Groups           []string      `json:"groups"`
+	Administrators   []string      `json:"administrators"`
+	SyncthingUsers   []string      `json:"syncthingUsers"`
+	RejectedUsers    []string      `json:"rejectedUsers"`
+	RejectedGroups   []string      `json:"rejectedGroups"`
+	SkippedSyncthing []SkippedSync `json:"skippedSyncthing"`
 }
 
 // ModelStatus summarizes model.
 func ModelStatus(model IdentityModel) (StatusReport, error) {
+	claims, skipped, err := syncthingClaims(model)
+	if err != nil {
+		return StatusReport{}, err
+	}
 	report := StatusReport{IdentityProvider: "Authentik", ShareAuthority: "CopyParty", CapabilityModel: "managed-services-v2",
 		Users: []string{}, Groups: []string{}, Administrators: []string{}, SyncthingUsers: []string{},
-		RejectedUsers: append([]string{}, model.Rejected...)}
+		RejectedUsers: append([]string{}, model.Rejected...), RejectedGroups: append([]string{}, model.RejectedGroups...),
+		SkippedSyncthing: skipped}
 	for _, user := range model.Users {
 		report.Users = append(report.Users, user.UID.s)
-		allowed, err := user.PersonalSync()
-		if err != nil {
-			return StatusReport{}, err
-		}
-		devices, err := userDeviceValues(user)
-		if err != nil {
-			return StatusReport{}, err
-		}
-		if allowed && len(devices) > 0 {
-			report.SyncthingUsers = append(report.SyncthingUsers, user.UID.s)
-		}
+	}
+	for _, claim := range claims {
+		report.SyncthingUsers = append(report.SyncthingUsers, claim.user.UID.s)
 	}
 	for _, group := range model.Groups {
 		report.Groups = append(report.Groups, group.s)
@@ -326,11 +346,6 @@ func newDesiredSet() DesiredSet {
 	return DesiredSet{Folders: map[FolderID]SyncthingFolder{}, Devices: map[DeviceID]SyncthingDevice{}}
 }
 
-func sameDevice(a, b SyncthingDevice) bool {
-	return a.DeviceID == b.DeviceID && a.Name == b.Name && a.AutoAcceptFolders == b.AutoAcceptFolders &&
-		a.NumConnections == b.NumConnections && slices.Equal(a.Addresses, b.Addresses)
-}
-
 // personalFolder is the receive folder inside the personal share of user.
 func personalFolder(shareRoot syspath.Abs, user Username) (syspath.Abs, error) {
 	name, err := syspath.NewName(user.s)
@@ -340,61 +355,111 @@ func personalFolder(shareRoot syspath.Abs, user Username) (syspath.Abs, error) {
 	return shareRoot.Join(syspath.MustName("users")).Join(name).Join(syspath.MustName("syncthing")), nil
 }
 
-// DesiredSyncthing derives the managed folders and devices of model.
-func DesiredSyncthing(model IdentityModel, shareRoot syspath.Abs) (DesiredSet, error) {
-	desired := newDesiredSet()
-	owners := map[DeviceID]Username{}
+// SkippedSync is one part of a user's Syncthing settings that was not applied.
+type SkippedSync struct {
+	User   string `json:"user"`
+	Reason string `json:"reason"`
+}
+
+// syncClaim is the valid Syncthing request of one entitled user.
+type syncClaim struct {
+	user    ModelUser
+	devices []SyncthingDevice
+}
+
+// syncthingClaims collects the devices each entitled user asks for. A user
+// whose settings are invalid is reported and gets nothing, so that one user
+// cannot hold up the others.
+func syncthingClaims(model IdentityModel) ([]syncClaim, []SkippedSync, error) {
+	var claims []syncClaim
+	skipped := []SkippedSync{}
 	for _, user := range model.Users {
 		allowed, err := user.PersonalSync()
 		if err != nil {
-			return DesiredSet{}, err
+			return nil, nil, err
 		}
 		if !allowed {
 			continue
 		}
-		values, err := userDeviceValues(user)
+		devices, err := claimedDevices(user)
 		if err != nil {
-			return DesiredSet{}, err
+			skipped = append(skipped, SkippedSync{User: user.UID.s, Reason: err.Error()})
+		} else if len(devices) > 0 {
+			claims = append(claims, syncClaim{user: user, devices: devices})
 		}
-		devices, err := syncthing.NormalizeDevices(values)
+	}
+	return claims, skipped, nil
+}
+
+func claimedDevices(user ModelUser) ([]SyncthingDevice, error) {
+	values, err := userDeviceValues(user)
+	if err != nil {
+		return nil, err
+	}
+	normalized, err := syncthing.NormalizeDevices(values)
+	if err != nil {
+		return nil, err
+	}
+	devices := make([]SyncthingDevice, 0, len(normalized))
+	for _, raw := range normalized {
+		id, err := NewDeviceID(raw.DeviceID)
 		if err != nil {
-			return DesiredSet{}, syncErrFrom(err, "Invalid Syncthing devices for %s: %s", user.UID, err)
+			return nil, err
 		}
-		if len(devices) == 0 {
-			continue
+		devices = append(devices, SyncthingDevice{DeviceID: id, Name: raw.Name, Addresses: raw.Addresses,
+			AutoAcceptFolders: raw.AutoAcceptFolders, NumConnections: 1})
+	}
+	return devices, nil
+}
+
+// deviceUse is what Syncthing currently does with a device.
+type deviceUse struct {
+	// holder is the only user whose managed folder is shared with the device.
+	holder string
+	// foreign marks a device that the appliance did not create.
+	foreign bool
+}
+
+// desiredSyncthing derives the managed folders and devices from the claims and
+// reports every claim on a device that another user or an administrator has.
+func desiredSyncthing(claims []syncClaim, uses map[DeviceID]deviceUse, shareRoot syspath.Abs) (DesiredSet, []SkippedSync, error) {
+	claimants := map[DeviceID][]string{}
+	for _, claim := range claims {
+		for _, device := range claim.devices {
+			claimants[device.DeviceID] = append(claimants[device.DeviceID], claim.user.UID.s)
 		}
-		refs := make([]FolderDevice, 0, len(devices))
-		for _, raw := range devices {
-			id, err := NewDeviceID(raw.DeviceID)
-			if err != nil {
-				return DesiredSet{}, err
-			}
-			device := SyncthingDevice{DeviceID: id, Name: raw.Name, Addresses: append([]string{}, raw.Addresses...),
-				AutoAcceptFolders: raw.AutoAcceptFolders, NumConnections: 1}
-			if existing, ok := desired.Devices[id]; ok {
-				if !sameDevice(existing, device) {
-					return DesiredSet{}, syncErr("Syncthing device %s has conflicting Authentik definitions", id)
-				}
-				return DesiredSet{}, syncErr("Syncthing device %s is claimed by multiple users: %s, %s", id, owners[id], user.UID)
+	}
+	desired, skipped := newDesiredSet(), []SkippedSync{}
+	for _, claim := range claims {
+		name := claim.user.UID
+		refs := make([]FolderDevice, 0, len(claim.devices))
+		for _, device := range claim.devices {
+			id := device.DeviceID
+			owner, ok := identityrule.DeviceOwner(claimants[id], uses[id].holder, uses[id].foreign)
+			if !ok || owner != name.s {
+				skipped = append(skipped, SkippedSync{User: name.s, Reason: fmt.Sprintf("device %s is already in use", id)})
+				continue
 			}
 			desired.Devices[id] = device
-			owners[id] = user.UID
 			refs = append(refs, FolderDevice{DeviceID: id})
 		}
-		path, err := personalFolder(shareRoot, user.UID)
-		if err != nil {
-			return DesiredSet{}, err
+		if len(refs) == 0 {
+			continue
 		}
-		folderID := FolderIDFor(user.UID)
+		path, err := personalFolder(shareRoot, name)
+		if err != nil {
+			return DesiredSet{}, nil, err
+		}
+		folderID := FolderIDFor(name)
 		desired.Folders[folderID] = SyncthingFolder{
-			ID: folderID, Label: user.DisplayName + " Backup",
+			ID: folderID, Label: claim.user.DisplayName + " Backup",
 			Path: path.String(), Type: "receiveonly",
 			Devices: refs, IgnorePerms: true, FSWatcherEnabled: true, RescanIntervalS: 3600,
 			PullerMaxPendingKiB: 16384, ScanProgressIntervalS: -1,
 			Versioning: Versioning{Type: "staggered", Params: map[string]string{"cleanInterval": "3600", "maxAge": "31536000"}},
 		}
 	}
-	return desired, nil
+	return desired, skipped, nil
 }
 
 // EnabledAdministratorNames returns the enabled, safe usernames that are

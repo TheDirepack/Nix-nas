@@ -175,6 +175,11 @@ func newST(t *testing.T) *stFixture {
 		r: &SyncthingReconciler{Cfg: cfg, API: api, EnsureFolder: func(FolderID) error { return nil }}}
 }
 
+// apply reconciles an explicit desired set.
+func (f *stFixture) apply(desired DesiredSet) (ReconcileResult, error) {
+	return f.r.reconcile(func(map[DeviceID]deviceUse) (DesiredSet, []SkippedSync, error) { return desired, nil, nil })
+}
+
 func (f *stFixture) writeState(state ownership) {
 	noError(f.t, opjournal.AtomicWriteJSON(f.cfg.StatePath.String(), state, 0o600))
 }
@@ -461,7 +466,7 @@ func TestReconcileSyncthingDisabledIsSideEffectFree(t *testing.T) {
 	f.r.Cfg.SyncthingEnabled = false
 	result, err := f.r.Reconcile(IdentityModel{})
 	noError(t, err)
-	if result != (ReconcileResult{}) || len(f.api.calls) != 0 {
+	if !reflect.DeepEqual(result, ReconcileResult{}) || len(f.api.calls) != 0 {
 		t.Fatalf("result=%+v calls=%v", result, f.api.calls)
 	}
 	f.r.Cfg.SyncthingEnabled = true
@@ -497,6 +502,89 @@ func TestReconcileFromAModelUsesDesiredStateAndTheFolderGuard(t *testing.T) {
 	}
 }
 
+func TestAClaimOnTheDeviceOfAnotherUserChangesNothingForThem(t *testing.T) {
+	withAbsentAuthority(t)
+	groups := []string{"application.syncthing.access"}
+	alice := modelUser("alice", groups, deviceJSON(deviceAlice, "Laptop"))
+	f := newST(t)
+	_, err := f.r.Reconcile(IdentityModel{Users: []ModelUser{alice}})
+	noError(t, err)
+	// An administrator adds a device by hand; bob claims that one and alice's.
+	f.api.devices[devID(deviceCarol)] = ObservedDevice{DeviceID: devID(deviceCarol), Name: "Manual"}
+	bob := modelUser("bob", groups, deviceJSON(deviceAlice, "Mine"), deviceJSON(deviceCarol, "Mine"))
+	result, err := f.r.Reconcile(IdentityModel{Users: []ModelUser{alice, bob}, RejectedGroups: []string{"x|nas_admin"}})
+	noError(t, err)
+	if result.Folders != 1 || len(result.Skipped) != 2 || result.Skipped[0].User != "bob" || result.Skipped[1].User != "bob" {
+		t.Fatalf("result = %+v", result)
+	}
+	if f.api.devices[devID(deviceAlice)].Name != "Laptop" || f.api.devices[devID(deviceCarol)].Name != "Manual" {
+		t.Fatalf("devices = %+v", f.api.devices)
+	}
+	for _, want := range []string{"settings of bob not applied", `ignoring Authentik group "x|nas_admin"`} {
+		if !strings.Contains(f.err.String(), want) {
+			t.Errorf("stderr %q lacks %q", f.err, want)
+		}
+	}
+	// Once alice gives it up, bob may have it.
+	result, err = f.r.Reconcile(IdentityModel{Users: []ModelUser{bob}})
+	noError(t, err)
+	if result.RemovedFolders != 1 || result.Folders != 1 || f.api.devices[devID(deviceAlice)].Name != "Mine" {
+		t.Fatalf("result=%+v devices=%+v", result, f.api.devices)
+	}
+}
+
+func TestADeviceInTwoManagedFoldersHasNoHolder(t *testing.T) {
+	ref := []FolderDevice{{DeviceID: devID(deviceAlice)}}
+	observed := observedSets{devices: map[DeviceID]ObservedDevice{devID(deviceAlice): {}}, folders: map[string]ObservedFolder{
+		"nas-alice-backup": {Devices: ref}, "nas-bob-backup": {Devices: ref}, "nas-carol-backup": {Devices: ref}, "manual": {Devices: ref}}}
+	ownedDevices := map[DeviceID]struct{}{devID(deviceAlice): {}}
+	uses := currentUses(observed, map[string]struct{}{"nas-alice-backup": {}, "nas-bob-backup": {}}, ownedDevices)
+	if uses[devID(deviceAlice)] != (deviceUse{}) {
+		t.Fatalf("uses = %+v", uses)
+	}
+	uses = currentUses(observed, map[string]struct{}{"nas-bob-backup": {}}, ownedDevices)
+	if uses[devID(deviceAlice)] != (deviceUse{holder: "bob"}) {
+		t.Fatalf("uses = %+v", uses)
+	}
+}
+
+func TestAFolderThatCannotBePreparedHoldsUpNobodyElse(t *testing.T) {
+	f := newST(t)
+	kept := testFolder("kept")
+	f.api.folders["nas-kept-backup"] = observedFrom(t, kept)
+	f.api.folders["nas-old-backup"] = ObservedFolder{ID: "nas-old-backup"}
+	f.writeState(ownedBy("", []string{"nas-kept-backup", "nas-old-backup"}, nil))
+	f.r.EnsureFolder = func(id FolderID) error {
+		if id.String() == "nas-good-backup" {
+			return nil
+		}
+		return syncErr("blocked %s", id)
+	}
+	result, err := f.apply(desiredOf([]SyncthingFolder{testFolder("bad", deviceAlice), testFolder("good", deviceBob), kept},
+		[]SyncthingDevice{testDevice(deviceAlice, "A"), testDevice(deviceBob, "B")}))
+	wantError(t, err, "blocked nas-bad-backup")
+	wantError(t, err, "blocked nas-kept-backup")
+	if result.Folders != 2 || result.Devices != 1 || result.RemovedFolders != 1 || f.journalExists() {
+		t.Fatalf("result = %+v", result)
+	}
+	if got := sortedKeys(f.api.folders); !reflect.DeepEqual(got, []string{"nas-good-backup", "nas-kept-backup"}) {
+		t.Fatalf("folders = %v", got)
+	}
+}
+
+func TestAccessIsRemovedEvenWhenAdditionsFail(t *testing.T) {
+	f := newST(t)
+	f.api.folders["nas-old-backup"] = ObservedFolder{ID: "nas-old-backup"}
+	f.api.devices[devID(deviceBob)] = ObservedDevice{DeviceID: devID(deviceBob)}
+	f.writeState(ownedBy("", []string{"nas-old-backup"}, []string{deviceBob}))
+	f.api.failPut = errors.New("refused")
+	_, err := f.apply(desiredOf([]SyncthingFolder{testFolder("alice", deviceAlice)}, []SyncthingDevice{testDevice(deviceAlice, "A")}))
+	wantError(t, err, "refused")
+	if len(f.api.folders) != 0 || len(f.api.devices) != 0 {
+		t.Fatalf("folders=%v devices=%v", f.api.folders, f.api.devices)
+	}
+}
+
 func TestReconcileSyncthingMutatesRemovesVerifiesAndRestarts(t *testing.T) {
 	f := newST(t)
 	f.api.restart = true
@@ -506,9 +594,9 @@ func TestReconcileSyncthingMutatesRemovesVerifiesAndRestarts(t *testing.T) {
 	f.api.devices[devID(deviceCarol)] = ObservedDevice{DeviceID: devID(deviceCarol), Name: "Manual"}
 	f.writeState(ownedBy("", []string{"nas-old-backup"}, []string{deviceBob}))
 	desired := desiredOf([]SyncthingFolder{testFolder("alice", deviceAlice)}, []SyncthingDevice{testDevice(deviceAlice, "Alice")})
-	result, err := f.r.ReconcileDesired(desired)
+	result, err := f.apply(desired)
 	noError(t, err)
-	if result != (ReconcileResult{Folders: 1, Devices: 1, RemovedFolders: 1, RemovedDevices: 1}) {
+	if !reflect.DeepEqual(result, ReconcileResult{Folders: 1, Devices: 1, RemovedFolders: 1, RemovedDevices: 1}) {
 		t.Fatalf("result = %+v", result)
 	}
 	if f.journalExists() {
@@ -519,7 +607,7 @@ func TestReconcileSyncthingMutatesRemovesVerifiesAndRestarts(t *testing.T) {
 		t.Fatalf("state = %+v", state)
 	}
 	mutations := f.api.mutations()
-	wantOrder := []string{"PUT device " + deviceAlice, "PUT folder nas-alice-backup", "DELETE folder nas-old-backup", "DELETE device " + deviceBob, "POST restart"}
+	wantOrder := []string{"DELETE folder nas-old-backup", "DELETE device " + deviceBob, "PUT device " + deviceAlice, "PUT folder nas-alice-backup", "POST restart"}
 	if !reflect.DeepEqual(mutations, wantOrder) {
 		t.Fatalf("mutations = %v", mutations)
 	}
@@ -536,7 +624,7 @@ func TestReconcileSyncthingRetainsStillReferencedDevices(t *testing.T) {
 	f.api.devices[devID(deviceBob)] = ObservedDevice{DeviceID: devID(deviceBob), Name: "Old"}
 	f.api.deleteErr["device:"+deviceBob] = &SyncError{Msg: "conflict", Status: 409}
 	f.writeState(ownedBy("", nil, []string{deviceBob}))
-	result, err := f.r.ReconcileDesired(newDesiredSet())
+	result, err := f.apply(newDesiredSet())
 	noError(t, err)
 	if result.RemovedDevices != 0 {
 		t.Fatalf("result = %+v", result)
@@ -548,7 +636,7 @@ func TestReconcileSyncthingRetainsStillReferencedDevices(t *testing.T) {
 		t.Fatalf("stderr = %q", f.err.String())
 	}
 	f.api.deleteErr["device:"+deviceBob] = &SyncError{Msg: "boom", Status: 500}
-	_, err = f.r.ReconcileDesired(newDesiredSet())
+	_, err = f.apply(newDesiredSet())
 	wantError(t, err, "boom")
 }
 
@@ -557,7 +645,7 @@ func TestReconcileForgetsADeviceThatIsAlreadyGone(t *testing.T) {
 	f.api.devices[devID(deviceBob)] = ObservedDevice{DeviceID: devID(deviceBob), Name: "Old"}
 	f.api.deleteErr["device:"+deviceBob] = &SyncError{Msg: "gone", Status: 404}
 	f.writeState(ownedBy("", nil, []string{deviceBob}))
-	result, err := f.r.ReconcileDesired(newDesiredSet())
+	result, err := f.apply(newDesiredSet())
 	noError(t, err)
 	if state := f.readState(); result.RemovedDevices != 1 || len(state.Devices) != 0 {
 		t.Fatalf("result=%+v state=%+v", result, state)
@@ -567,7 +655,7 @@ func TestReconcileForgetsADeviceThatIsAlreadyGone(t *testing.T) {
 func TestReconcileSkipsDeletionOfOwnedObjectsAlreadyAbsent(t *testing.T) {
 	f := newST(t)
 	f.writeState(ownedBy("", []string{"nas-missing-backup"}, []string{deviceBob}))
-	_, err := f.r.ReconcileDesired(newDesiredSet())
+	_, err := f.apply(newDesiredSet())
 	noError(t, err)
 	for _, m := range f.api.mutations() {
 		t.Errorf("unexpected mutation %s", m)
@@ -583,7 +671,7 @@ func TestReconcileToleratesAlreadyRemovedFolders(t *testing.T) {
 	f.api.folders["nas-old-backup"] = ObservedFolder{ID: "nas-old-backup"}
 	f.api.deleteErr["folder:nas-old-backup"] = &SyncError{Msg: "gone", Status: 404}
 	f.writeState(ownedBy("", []string{"nas-old-backup"}, nil))
-	_, err := f.r.ReconcileDesired(newDesiredSet())
+	_, err := f.apply(newDesiredSet())
 	noError(t, err)
 	if state := f.readState(); len(state.Folders) != 0 {
 		t.Fatalf("state = %+v", state)
@@ -591,7 +679,7 @@ func TestReconcileToleratesAlreadyRemovedFolders(t *testing.T) {
 	f.api.folders["nas-old-backup"] = ObservedFolder{ID: "nas-old-backup"}
 	f.api.deleteErr["folder:nas-old-backup"] = &SyncError{Msg: "denied", Status: 403}
 	f.writeState(ownedBy("", []string{"nas-old-backup"}, nil))
-	_, err = f.r.ReconcileDesired(newDesiredSet())
+	_, err = f.apply(newDesiredSet())
 	wantError(t, err, "denied")
 }
 
@@ -605,7 +693,7 @@ func TestReconcileRecoversAfterJournalCommitBeforeStateCommit(t *testing.T) {
 		}
 		return opjournal.AtomicWriteJSON(path, value, 0o600)
 	}
-	_, err := f.r.ReconcileDesired(newDesiredSet())
+	_, err := f.apply(newDesiredSet())
 	wantError(t, err, "interrupted state commit")
 	if _, statErr := os.Stat(f.cfg.StatePath.String()); statErr == nil {
 		t.Fatal("state written despite the interruption")
@@ -615,7 +703,7 @@ func TestReconcileRecoversAfterJournalCommitBeforeStateCommit(t *testing.T) {
 	if journal.Phase != "committed" {
 		t.Fatalf("journal = %+v", journal)
 	}
-	result, err := f.r.ReconcileDesired(newDesiredSet())
+	result, err := f.apply(newDesiredSet())
 	noError(t, err)
 	if result.Folders != 0 || f.journalExists() {
 		t.Fatalf("result=%+v", result)
@@ -637,14 +725,14 @@ func TestReconcileRecordsRepairedStateAsPreviousStateSoRetryResumes(t *testing.T
 	noError(t, opjournal.AtomicWriteJSON(f.cfg.SyncthingJournalPath.String(), reconcileJournal{
 		SchemaVersion: 1, Phase: "committed", Generation: generation, PreviousState: emptyOwnership(), Desired: desired}, 0o600))
 	f.api.failPut = errors.New("interrupted mutation")
-	_, err := f.r.ReconcileDesired(desired)
+	_, err := f.apply(desired)
 	wantError(t, err, "interrupted mutation")
 	prepared := must(loadReconcileJournal(f.cfg))
 	if prepared.Phase != "prepared" || !ownershipEqual(prepared.PreviousState, committed) {
 		t.Fatalf("journal = %+v", prepared)
 	}
 	f.api.failPut = nil
-	result, err := f.r.ReconcileDesired(desired)
+	result, err := f.apply(desired)
 	noError(t, err)
 	if result.Folders != 1 || result.Devices != 1 || f.journalExists() || !ownershipEqual(f.readState(), committed) {
 		t.Fatalf("result=%+v state=%+v", result, f.readState())
@@ -754,7 +842,7 @@ func TestReconcileRejectsUnmanagedCollisionsBeforeMutation(t *testing.T) {
 			f := newST(t)
 			setup.build(f.api)
 			f.writeState(emptyOwnership())
-			_, err := f.r.ReconcileDesired(desired)
+			_, err := f.apply(desired)
 			wantError(t, err, setup.message)
 			if len(f.api.mutations()) != 0 || f.journalExists() {
 				t.Fatalf("mutations=%v journal=%v", f.api.mutations(), f.journalExists())
@@ -770,7 +858,7 @@ func TestReconcileResumesObjectsRecordedByInterruptedJournal(t *testing.T) {
 	f.api.folders[folder.ID.String()], f.api.devices[device.DeviceID] = observedFrom(t, folder), observedDevice(t, device)
 	journal, _ := sampleJournal("mutated", emptyOwnership())
 	writeReconcileJournal(t, f, journal)
-	result, err := f.r.ReconcileDesired(desired)
+	result, err := f.apply(desired)
 	noError(t, err)
 	if result.Folders != 1 || f.journalExists() {
 		t.Fatalf("result = %+v", result)
@@ -785,7 +873,7 @@ func TestReconcileCreatesFoldersThroughTheFolderGuard(t *testing.T) {
 	var guarded []string
 	f.r.EnsureFolder = func(id FolderID) error { guarded = append(guarded, id.String()); return nil }
 	desired := desiredOf([]SyncthingFolder{testFolder("a"), testFolder("b")}, nil)
-	_, err := f.r.ReconcileDesired(desired)
+	_, err := f.apply(desired)
 	noError(t, err)
 	sort.Strings(guarded)
 	if !reflect.DeepEqual(guarded, []string{"nas-a-backup", "nas-b-backup"}) {
@@ -793,7 +881,7 @@ func TestReconcileCreatesFoldersThroughTheFolderGuard(t *testing.T) {
 	}
 	f2 := newST(t)
 	f2.r.EnsureFolder = func(FolderID) error { return syncErr("unsafe folder") }
-	_, err = f2.r.ReconcileDesired(desiredOf([]SyncthingFolder{testFolder("c")}, nil))
+	_, err = f2.apply(desiredOf([]SyncthingFolder{testFolder("c")}, nil))
 	wantError(t, err, "unsafe folder")
 	for _, m := range f2.api.mutations() {
 		if strings.Contains(m, "nas-c-backup") {

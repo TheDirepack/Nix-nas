@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
@@ -71,15 +72,6 @@ func HTTPStatus(err error) int {
 	return 0
 }
 
-func hasControl(s string) bool {
-	for _, r := range s {
-		if r < 0x20 || r == 0x7f {
-			return true
-		}
-	}
-	return false
-}
-
 // Username is an Authentik username that is safe for a managed folder ID.
 type Username struct{ s string }
 
@@ -96,12 +88,13 @@ func (u Username) String() string { return u.s }
 
 const bootstrapAdministrator = identityrule.BootstrapUser
 
-// GroupName is an Authentik group name: 1 to 256 printable characters.
+// GroupName is an Authentik group name that cannot be mistaken for several
+// groups, or for another group, in a group header.
 type GroupName struct{ s string }
 
 // NewGroupName validates s.
 func NewGroupName(s string) (GroupName, error) {
-	if s == "" || utf8.RuneCountInString(s) > 256 || !utf8.ValidString(s) || hasControl(s) {
+	if !identityrule.ValidGroup(s) || !utf8.ValidString(s) || strings.TrimSpace(s) != s {
 		return GroupName{}, syncErr("Invalid Authentik group name %q", s)
 	}
 	return GroupName{s: s}, nil
@@ -112,16 +105,6 @@ func (g GroupName) String() string { return g.s }
 
 // MarshalText makes GroupName usable as a JSON string and map key.
 func (g GroupName) MarshalText() ([]byte, error) { return []byte(g.s), nil }
-
-// UnmarshalText validates while decoding.
-func (g *GroupName) UnmarshalText(text []byte) error {
-	parsed, err := NewGroupName(string(text))
-	if err != nil {
-		return err
-	}
-	*g = parsed
-	return nil
-}
 
 // GroupSet is a set of group names.
 type GroupSet map[GroupName]struct{}

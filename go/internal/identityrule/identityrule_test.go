@@ -147,3 +147,32 @@ func TestOwnershipRules(t *testing.T) {
 		t.Error("SharedExactly is wrong")
 	}
 }
+
+func TestDialAddress(t *testing.T) {
+	expect(t, "DialAddress", DialAddress,
+		[]string{"dynamic", "tcp://laptop", "tcp://a-1.example:22000", "tcp://10.0.0.5:1", "tcp://1.22.133.255", "quic://[2001:db8::1]:22000", "tcp://[fd00::5]", "tcp://[3fff::1]"},
+		[]string{"", "Dynamic", "relay://a", "tcp://", "quic://", "tcp://:1", "tcp://Laptop", "tcp://localhost", "tcp://a.localhost:1", "tcp://a.", "tcp://a/b", "tcp://a:x",
+			"tcp://1", "tcp://1.2", "tcp://1.2.3", "tcp://127.0.0.1", "tcp://0.0.0.1", "tcp://224.0.0.1", "tcp://169.254.0.1", "tcp://1.2.3.256", "tcp://1.2.3.04", "tcp://1.2.3.1x", "tcp://1.2.3.10x",
+			"tcp://1.2.3.1234", "tcp://a.2.3.4", "tcp://1.2.3.", "tcp://[::1]", "tcp://[fe80::1]", "tcp://[ff02::1]", "tcp://[2001:db8::1", "tcp://[2001:db8::1]1", "tcp://[2001:db8::x]", "tcp://[2001:]", "tcp://[]"})
+}
+
+func TestValidGroup(t *testing.T) {
+	expect(t, "ValidGroup", ValidGroup, []string{"nas_admin", "application.demo.access", "Family & friends", "équipe", strings.Repeat("g", 1024)},
+		[]string{"", " ", "x|nas_admin", "staff, nas_admin", " nas_admin", "nas_admin ", "a\tb", "a\x7f", strings.Repeat("g", 1025)})
+}
+
+func TestDeviceOwner(t *testing.T) {
+	for _, test := range []struct {
+		claimants []string
+		holder    string
+		foreign   bool
+		owner     string
+	}{
+		{[]string{"a"}, "", false, "a"}, {[]string{"a"}, "b", false, "a"}, {[]string{"a"}, "a", true, ""},
+		{[]string{"a", "b"}, "b", false, "b"}, {[]string{"a", "b"}, "c", false, ""}, {[]string{"a", "b"}, "", false, ""}, {nil, "a", false, ""},
+	} {
+		if owner, ok := DeviceOwner(test.claimants, test.holder, test.foreign); owner != test.owner || ok != (test.owner != "") {
+			t.Errorf("DeviceOwner(%v, %q, %v) = %q, %v", test.claimants, test.holder, test.foreign, owner, ok)
+		}
+	}
+}

@@ -34,7 +34,8 @@ func TestUsernameRejectsUnsafeNames(t *testing.T) {
 }
 
 func TestGroupNameValidation(t *testing.T) {
-	for _, bad := range []string{"", "a\nb", "a\x7fb", strings.Repeat("g", 257), "\xff"} {
+	for _, bad := range []string{"", "a\nb", "a\x7fb", strings.Repeat("g", 1025), "\xff",
+		"x|nas_admin", "staff, nas_admin", " nas_admin", "nas_admin ", "\u00a0nas_admin"} {
 		if _, err := NewGroupName(bad); err == nil {
 			t.Errorf("%q accepted", bad)
 		}

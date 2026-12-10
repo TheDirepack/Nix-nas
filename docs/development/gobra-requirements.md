@@ -35,7 +35,7 @@ The invariants are quoted from [invariants.md](invariants.md) by heading and bul
 | Storage: "New pool creation requires explicit destructive opt-in and exact confirmation of every unique block device. Mounted devices, swap devices, and their backing parents or active holders must be rejected before wiping or pool creation." | `internal/setuprule` (approval), `cmd/nas-setup-storage` (recheck) | SET-02, STO-01..05 |
 | Storage: "Dataset mount guards must verify the exact dataset and mountpoint before protected services start." (unlock helper) | `cmd/nas-zfs` | ZFS-01, ZFS-04 |
 | Sources of truth: "Syncthing owns its runtime configuration; the reconciler modifies only reserved `nas-*` objects." | `identityrule` | IDN-02, IDN-06 |
-| Sources of truth: "Authentik owns human identities, passwords, MFA, groups …" (what the reconciler may change there) | `identityrule` | IDN-01, IDN-04, IDN-05 |
+| Sources of truth: "Authentik owns human identities, passwords, MFA, groups …" (what the reconciler may change there) | `identityrule` | IDN-01, IDN-04, IDN-05, IDN-08 |
 | Mutable appliance state: `nas-state` "guarded restore boundary" (Go file I/O, HMAC check and per-authority replace) | `nasstate`, `stateio` | STATE-01, STATE-03..06 |
 | Managed Services file transactions and publication: staging, read-back, authority snapshot, rollback | `v2apply`, `v2request`, `cmd/nas-v2` | V2-01..05, V2-12, V2-14 |
 
@@ -179,7 +179,9 @@ The tiers describe required coverage. This stage gates `internal/hardening`, `in
 | GOBRA-IDN-03 | where credentials are sent | `identityrule.Endpoint`, `LocalEndpoint`, `ParseEndpoint`, `ValidPublicHost` | an `Endpoint` is always `http://127.0.0.1:` + port in `[1, 65535]` + a path without `@`, `?`, `#` or `%`; a public host has no character that ends the host part of a URL early | the unexported fields (C-15); `strconv.Itoa` | A |
 | GOBRA-IDN-04 | repeated and uncertain requests | `identityrule.Backoff/RetryAfter/Classify/Transient/MayResend` | every wait is between 250 ms and 5 s for every input; a change is never sent twice; a change counts as refused only for a 4xx other than 408, otherwise its outcome is uncertain | none | A |
 | GOBRA-IDN-05 | administrator retention and account roles | `identityrule.Effective/AnotherAdministrator/Cancellable` | an active account has a role and no disabled marker; an inactive one has only that marker and is never an administrator; retention needs an administrator other than the one leaving; only a failed operation whose steps all completed or failed can be abandoned | `identity` supplies freshly read administrators | A |
-| GOBRA-IDN-06 | Syncthing ownership | `identityrule.Foreign/MayDelete/SharedExactly` | nothing that exists without being owned is replaced; only an owned, existing, no longer desired object is deleted; a converged folder is shared with no device other than the desired ones and the local one | `identity` supplies the observed and recorded objects | A |
+| GOBRA-IDN-06 | Syncthing ownership | `identityrule.Foreign/MayDelete/SharedExactly/DeviceOwner` | nothing that exists without being owned is replaced; only an owned, existing, no longer desired object is deleted; a converged folder is shared with no device other than the desired ones and the local one; a device claimed by several users goes only to its current holder, and one the appliance did not create goes to nobody | `identity` supplies the observed and recorded objects | A |
+| GOBRA-IDN-07 | addresses users make the appliance connect to | `identityrule.DialAddress` | an accepted address is `dynamic`, or `tcp://`/`quic://` with a host that is an IPv4 literal outside 0/8, 127/8, 169.254/16 and 224/3, an IPv6 literal in 2000::/3 or fc00::/7, or a name whose last label starts with a letter and is not `localhost` | what DNS answers for a name is not covered | A |
+| GOBRA-IDN-08 | group names in joined headers | `identityrule.ValidGroup` | an accepted name has no `\|`, `,`, control byte or surrounding space, so it is one entry of a joined group header | the header itself is written by Authentik; its consumers are outside this package | A |
 
 ### 2.6 Secret activation and remaining entry points (G4; ZFS/storage in G2)
 
@@ -444,7 +446,7 @@ Coordination rules:
 | V2 policy compilation and projection | Use validated policy types to carry route capability, storage, credential and workload authority into projections. Preserve reserved Cockpit routes, trusted identity headers and Authentik-owned membership. Preserve isolated networking by default and explicit host networking when configured. |
 | Generation selection and rollback | Bind lock, revision, candidate and rollback command to the same transaction. Demonstrate candidate validation and sealing before selection, durable claim before rollback execution, and absent-record recovery only from the authorized entry point. Keep crash and sync-failure behavior under fault tests. |
 | First-start storage | SET-02 and STO-02 bind approval and recheck. Still open: a proof that `nassetup` passes freshly captured identities to `Approve` and keeps recovery state when work is incomplete (`storage_test.go`, `firstrun_test.go`). |
-| Identity reconciliation | IDN-01..06 decide; package `identity` applies. Still open: a proof that `identity` consults them before each request with freshly read state (`accounts_test.go`, `authentik_test.go`, `syncthing_test.go`). |
+| Identity reconciliation | IDN-01..08 decide; package `identity` applies. Still open: a proof that `identity` consults them before each request with freshly read state (`accounts_test.go`, `authentik_test.go`, `syncthing_test.go`). |
 
 ## 8. Mutation evidence
 
@@ -589,3 +591,9 @@ Each group edits only its own subsection. Format: `ID | mutation | reported erro
 | GOBRA-IDN-06, foreign object | Ignore ownership in `Foreign` | Postcondition might not hold: `!(res elem seq(owned))`. Checked by `--check-negative`. |
 | GOBRA-IDN-06, deletion | Ignore ownership in `MayDelete` | Postcondition might not hold: `res == ((name elem seq(owned)) && …`. Checked by `--check-negative`. |
 | GOBRA-IDN-06, extra device | Ignore unexpected devices in `SharedExactly` | Loop invariant might not be preserved: `o[j] == local \|\| …`. Checked by `--check-negative`. |
+| GOBRA-IDN-06, foreign device | Ignore `foreign` in `DeviceOwner` | Postcondition might not hold: `ok ==> !foreign && …`. Checked by `--check-negative`. |
+| GOBRA-IDN-06, contested device | Give a contested device to the first claimant | Postcondition might not hold: `len(claimants) != 1 ==> owner == holder`. Checked by `--check-negative`. |
+| GOBRA-IDN-07, IPv4 | Accept 127/8; accept 169.254/16 | Postcondition might not hold: `v4Spec(…)`. Checked by `--check-negative`. |
+| GOBRA-IDN-07, IPv6 | Accept every first group with `c` or `d` as its second digit, or starting with `f` | Postcondition might not hold: `v6Spec(…)`. Checked by `--check-negative`. |
+| GOBRA-IDN-07, names | Accept `localhost`; accept a numeric last label | Postcondition might not hold: `dnsSpec(…)`. Checked by `--check-negative`. |
+| GOBRA-IDN-08, separator | Accept `\|` in a group name | Loop invariant might not be preserved: `plainSpec(s[j])`. Checked by `--check-negative`. |

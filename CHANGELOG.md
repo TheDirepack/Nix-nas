@@ -14,10 +14,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - The Go `nas-identity-sync bootstrap-runtime-token` prints the runtime and outpost tokens as two plain lines instead of JSON, and Go setup reads them into memory that is wiped.
 - Account plans refuse the automation account and every Authentik outpost account, not only `akadmin`.
+- The Go reconciler skips and reports Syncthing settings that are invalid or claim a device in use, instead of stopping for every user.
+- Syncthing device addresses must be `dynamic` or a `tcp://` or `quic://` address of another machine. The Authentik settings form now refuses anything else, and device names with control characters.
 
 ### Security
 
-- Verify with Gobra the rules for identity names and keys, credential endpoints, retries, administrator retention and Syncthing ownership.
+- Verify with Gobra the rules for identity names and keys, credential endpoints, retries, administrator retention, group names, and Syncthing ownership and addresses.
+- Ignore and report Authentik groups whose name could pass for another group in a group header, such as `x|nas_admin`, in the Go port.
+- Withdraw Syncthing access before anything is added, so that a failed addition cannot keep it.
 - Send Authentik and Syncthing credentials only to `127.0.0.1`, never through a proxy from the environment.
 - Issue the runtime token only for a token and an enabled service account that belong to the appliance.
 - Treat every unclear answer to a change as uncertain, including redirects, so it needs recovery instead of being repeated.

@@ -372,6 +372,14 @@ if ((check_negative && !failed)); then
     check_mutation accounts 's/if status != "failed" {/if false {/' 'res == (status == "failed"'
     check_mutation ownership 's/ \&\& !contains(owned, name) {/ {/' '!(res elem seq(owned))'
     check_mutation ownership 's/return contains(owned, name) \&\& /return /' 'name elem seq(owned)'
+    check_mutation ownership 's/^\tif foreign {/\tif false {/' 'ok ==> !foreign'
+    check_mutation ownership 's/^\tif len(claimants) != 1 {/\tif len(claimants) == 0 {/' 'len(claimants) != 1 ==> owner == holder'
+    check_mutation address 's/if net == 0 || net == 127 || net > 223 {/if net == 0 || net > 223 {/' 'v4Spec(s, from, to, a, b, c)'
+    check_mutation address 's/if net == 169 \&\& sub == 254 {/if false {/' 'v4Spec(s, from, to, a, b, c)'
+    check_mutation address "s/\[from\] != 'f' || (s/[from] != 'f' \&\& (s/" 'v6Spec(s, from, to)'
+    check_mutation address 's/ || s\[start:to\] == localName {/ {/' 'dnsSpec(s, from, to, label)'
+    check_mutation address "s/if start == to || !('a' <= s\[start\] \&\& s\[start\] <= 'z') || /if start == to || /" 'dnsSpec(s, from, to, label)'
+    check_mutation groups "s/ || c == '|' || c == ',' {/ || c == ',' {/" 'plainSpec(s[' 'Loop invariant might not be preserved'
     check_mutation ownership 's/if observed\[i\] != local \&\& !contains(wanted, observed\[i\]) {/if false {/' 'o[j] == local' 'Loop invariant might not be preserved'
     exit "$failed"
   fi

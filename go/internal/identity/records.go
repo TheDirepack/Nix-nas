@@ -14,10 +14,12 @@ type MemberRecord struct {
 	Username string
 }
 
-// GroupRecord is an Authentik group.
+// GroupRecord is an Authentik group. Name is empty when the group has a name
+// that GroupName refuses; Rejected holds it then and the group grants nothing.
 type GroupRecord struct {
 	PK        PK
 	Name      GroupName
+	Rejected  string
 	Superuser bool
 	Members   []MemberRecord
 }
@@ -54,15 +56,15 @@ type wireMember struct {
 
 type wireGroup struct {
 	PK          PK           `json:"pk"`
-	Name        GroupName    `json:"name"`
+	Name        string       `json:"name"`
 	IsSuperuser *bool        `json:"is_superuser"`
 	Users       []PK         `json:"users"`
 	UsersObj    []wireMember `json:"users_obj"`
 }
 
 type wireGroupRef struct {
-	PK   *PK        `json:"pk"`
-	Name *GroupName `json:"name"`
+	PK   *PK     `json:"pk"`
+	Name *string `json:"name"`
 }
 
 type wireUser struct {
@@ -83,10 +85,14 @@ func decodeGroup(raw json.RawMessage) (GroupRecord, error) {
 	if err := decodeLenient(raw, &wire); err != nil {
 		return GroupRecord{}, syncErrFrom(err, "Authentik returned an invalid group: %s", err)
 	}
-	if wire.PK.IsZero() || wire.Name.s == "" {
+	if wire.PK.IsZero() || wire.Name == "" {
 		return GroupRecord{}, syncErr("Authentik returned a group without a primary key or name")
 	}
-	record := GroupRecord{PK: wire.PK, Name: wire.Name, Superuser: wire.IsSuperuser != nil && *wire.IsSuperuser}
+	record := GroupRecord{PK: wire.PK, Superuser: wire.IsSuperuser != nil && *wire.IsSuperuser}
+	var err error
+	if record.Name, err = NewGroupName(wire.Name); err != nil {
+		record.Rejected = wire.Name
+	}
 	if wire.UsersObj != nil {
 		for _, member := range wire.UsersObj {
 			name := ""
@@ -117,7 +123,9 @@ func decodeUser(raw json.RawMessage) (UserRecord, error) {
 	}
 	for _, ref := range wire.GroupsObj {
 		if ref.Name != nil {
-			record.GroupNames = append(record.GroupNames, *ref.Name)
+			if name, err := NewGroupName(*ref.Name); err == nil {
+				record.GroupNames = append(record.GroupNames, name)
+			}
 		} else if ref.PK != nil {
 			record.GroupPKs = append(record.GroupPKs, *ref.PK)
 		}

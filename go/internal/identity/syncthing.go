@@ -664,13 +664,18 @@ func (r *SyncthingReconciler) endpointError() error {
 	return syncErr("Syncthing endpoint is unavailable: %s", reason)
 }
 
-// ReconcileResult counts the reconciled Syncthing objects.
+// ReconcileResult counts the reconciled Syncthing objects and lists the user
+// settings that were left out.
 type ReconcileResult struct {
-	Folders        int `json:"folders"`
-	Devices        int `json:"devices"`
-	RemovedFolders int `json:"removedFolders"`
-	RemovedDevices int `json:"removedDevices"`
+	Folders        int           `json:"folders"`
+	Devices        int           `json:"devices"`
+	RemovedFolders int           `json:"removedFolders"`
+	RemovedDevices int           `json:"removedDevices"`
+	Skipped        []SkippedSync `json:"skipped"`
 }
+
+// syncPlanner derives the desired configuration from the current use of devices.
+type syncPlanner func(uses map[DeviceID]deviceUse) (DesiredSet, []SkippedSync, error)
 
 // Reconcile applies the model's Syncthing desired state when Syncthing is enabled.
 func (r *SyncthingReconciler) Reconcile(model IdentityModel) (ReconcileResult, error) {
@@ -680,15 +685,74 @@ func (r *SyncthingReconciler) Reconcile(model IdentityModel) (ReconcileResult, e
 	if err := r.endpointError(); err != nil {
 		return ReconcileResult{}, err
 	}
-	desired, err := DesiredSyncthing(model, r.Cfg.ShareRoot)
+	claims, invalid, err := syncthingClaims(model)
 	if err != nil {
 		return ReconcileResult{}, err
 	}
-	return r.ReconcileDesired(desired)
+	for _, name := range model.RejectedGroups {
+		fmt.Fprintf(r.Cfg.stderr(), "nas-identity-sync: ignoring Authentik group %q: its name could pass for another group\n", name)
+	}
+	result, err := r.reconcile(func(uses map[DeviceID]deviceUse) (DesiredSet, []SkippedSync, error) {
+		desired, conflicts, err := desiredSyncthing(claims, uses, r.Cfg.ShareRoot)
+		return desired, append(invalid, conflicts...), err
+	})
+	for _, skipped := range result.Skipped {
+		fmt.Fprintf(r.Cfg.stderr(), "nas-identity-sync: Syncthing settings of %s not applied: %s\n", skipped.User, skipped.Reason)
+	}
+	return result, err
 }
 
-// ReconcileDesired reconciles an explicit desired set.
-func (r *SyncthingReconciler) ReconcileDesired(desired DesiredSet) (ReconcileResult, error) {
+// currentUses reads how the observed devices are used: a device that is not
+// owned is foreign, and one shared with a single owned folder has a holder.
+func currentUses(observed observedSets, ownedFolders map[string]struct{}, ownedDevices map[DeviceID]struct{}) map[DeviceID]deviceUse {
+	uses := map[DeviceID]deviceUse{}
+	for id := range observed.devices {
+		_, owned := ownedDevices[id]
+		uses[id] = deviceUse{foreign: !owned}
+	}
+	shared := map[DeviceID]bool{}
+	for id, folder := range observed.folders {
+		user, managed := identityrule.ManagedFolder(id)
+		if _, owned := ownedFolders[id]; !owned || !managed {
+			continue
+		}
+		for _, device := range folder.Devices {
+			use := uses[device.DeviceID]
+			use.holder = user
+			if shared[device.DeviceID] {
+				use.holder = ""
+			}
+			shared[device.DeviceID] = true
+			uses[device.DeviceID] = use
+		}
+	}
+	return uses
+}
+
+// prepareFolders creates the receive folders. A folder that cannot be prepared
+// is not added to Syncthing, but one that Syncthing already has is kept.
+func (r *SyncthingReconciler) prepareFolders(desired DesiredSet, observed observedSets) error {
+	var failures []error
+	for _, id := range sortedFolderIDs(desired.Folders) {
+		err := r.EnsureFolder(id)
+		if err == nil {
+			continue
+		}
+		failures = append(failures, err)
+		if _, exists := observed.folders[id.s]; exists {
+			continue
+		}
+		for _, device := range desired.Folders[id].Devices {
+			delete(desired.Devices, device.DeviceID)
+		}
+		delete(desired.Folders, id)
+	}
+	return errors.Join(failures...)
+}
+
+// reconcile applies the planned configuration. Removals come first, so that a
+// failure to add something never keeps access that was withdrawn.
+func (r *SyncthingReconciler) reconcile(plan syncPlanner) (ReconcileResult, error) {
 	cfg, api := r.Cfg, r.API
 	state, err := loadOwnership(cfg)
 	if err != nil {
@@ -723,6 +787,10 @@ func (r *SyncthingReconciler) ReconcileDesired(desired DesiredSet) (ReconcileRes
 	if err != nil {
 		return ReconcileResult{}, err
 	}
+	desired, skipped, err := plan(currentUses(observed, oldFolders, oldDevices))
+	if err != nil {
+		return ReconcileResult{}, err
+	}
 
 	ownedFolders, ownedDevices := sortedKeys(oldFolders), deviceNames(oldDevices)
 	seenFolders, seenDevices := sortedKeys(observed.folders), deviceNames(observed.devices)
@@ -734,6 +802,8 @@ func (r *SyncthingReconciler) ReconcileDesired(desired DesiredSet) (ReconcileRes
 		return ReconcileResult{}, syncErr("Refusing to replace unmanaged Syncthing device(s): %s", name)
 	}
 
+	unprepared := r.prepareFolders(desired, observed)
+	wantFolders, wantDevices = sortedKeys(folderKeySet(desired.Folders)), deviceNames(desired.Devices)
 	generation, err := SyncthingGeneration(desired)
 	if err != nil {
 		return ReconcileResult{}, err
@@ -742,20 +812,6 @@ func (r *SyncthingReconciler) ReconcileDesired(desired DesiredSet) (ReconcileRes
 		PreviousState: state, Desired: desired}
 	if err := r.write(cfg.SyncthingJournalPath, journal); err != nil {
 		return ReconcileResult{}, err
-	}
-	for _, id := range sortedDeviceIDs(desired.Devices) {
-		if err := api.PutDevice(desired.Devices[id]); err != nil {
-			return ReconcileResult{}, err
-		}
-	}
-	for _, id := range sortedFolderIDs(desired.Folders) {
-		folder := desired.Folders[id]
-		if err := r.EnsureFolder(id); err != nil {
-			return ReconcileResult{}, err
-		}
-		if err := api.PutFolder(folder); err != nil {
-			return ReconcileResult{}, err
-		}
 	}
 	removedFolders, removedDevices := map[string]struct{}{}, map[DeviceID]struct{}{}
 	for _, id := range ownedFolders {
@@ -782,6 +838,16 @@ func (r *SyncthingReconciler) ReconcileDesired(desired DesiredSet) (ReconcileRes
 			fmt.Fprintf(cfg.stderr(), "nas-identity-sync: retaining %s: %s\n", id, err)
 			retained = append(retained, id)
 		default:
+			return ReconcileResult{}, err
+		}
+	}
+	for _, id := range sortedDeviceIDs(desired.Devices) {
+		if err := api.PutDevice(desired.Devices[id]); err != nil {
+			return ReconcileResult{}, err
+		}
+	}
+	for _, id := range sortedFolderIDs(desired.Folders) {
+		if err := api.PutFolder(desired.Folders[id]); err != nil {
 			return ReconcileResult{}, err
 		}
 	}
@@ -813,7 +879,7 @@ func (r *SyncthingReconciler) ReconcileDesired(desired DesiredSet) (ReconcileRes
 		return ReconcileResult{}, err
 	}
 	return ReconcileResult{Folders: len(desired.Folders), Devices: len(desired.Devices),
-		RemovedFolders: len(removedFolders), RemovedDevices: len(removedDevices)}, nil
+		RemovedFolders: len(removedFolders), RemovedDevices: len(removedDevices), Skipped: skipped}, unprepared
 }
 
 func sortedKeys[V any](m map[string]V) []string { return slices.Sorted(maps.Keys(m)) }

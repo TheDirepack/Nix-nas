@@ -104,3 +104,29 @@ func SharedExactly(observed, wanted []string, local string) (res bool) {
 	}
 	return true
 }
+
+// DeviceOwner decides which of the users claiming a device gets it. A device
+// the appliance did not create goes to nobody. One claimed by several users
+// stays with the user whose folder already has it, so nobody can take or block
+// a device by claiming it as well.
+//
+// @ requires forall i int :: { &claimants[i] } 0 <= i && i < len(claimants) ==> acc(&claimants[i], 1/2)
+// @ ensures forall i int :: { &claimants[i] } 0 <= i && i < len(claimants) ==> acc(&claimants[i], 1/2)
+// @ ensures ok ==> !foreign && (owner elem seq(claimants))
+// @ ensures ok && len(claimants) != 1 ==> owner == holder
+// @ ensures !foreign && (holder elem seq(claimants)) ==> ok && owner == holder
+// @ ensures !foreign && len(claimants) == 1 ==> ok
+// @ decreases
+func DeviceOwner(claimants []string, holder string, foreign bool) (owner string, ok bool) {
+	if foreign {
+		return "", false
+	}
+	if contains(claimants, holder) {
+		return holder, true
+	}
+	if len(claimants) != 1 {
+		return "", false
+	}
+	// @ assert seq(claimants)[0] == claimants[0]
+	return claimants[0], true
+}
