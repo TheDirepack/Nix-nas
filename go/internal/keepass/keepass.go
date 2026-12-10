@@ -407,6 +407,22 @@ func (s *Session) Has(ctx context.Context, e Entry) (found bool, err error) {
 	return found, nil
 }
 
+// storeInput is the stdin of a store: the database password, then the value.
+//
+// @ requires value != nil
+// @ preserves acc(s.Mem(), 1/4) && acc(value.Inner().Mem(), 1/16)
+// @ ensures res.Inner().Mem()
+// @ decreases
+func (s *Session) storeInput(value secret.Holder) (res secret.Payload) {
+	// @ unfold acc(s.Mem(), 1/4)
+	holders := []secret.Holder{s.pw, value}
+	res = secret.Lines(holders...)
+	// @ assert holders[0].Inner() elem secret.HolderSecrets(seq(holders))
+	// @ assert holders[1].Inner() elem secret.HolderSecrets(seq(holders))
+	// @ fold acc(s.Mem(), 1/4)
+	return res
+}
+
 // Store adds or replaces the entry's password attribute.
 //
 // @ requires ctx != nil && value != nil
@@ -420,14 +436,14 @@ func (s *Session) Store(ctx context.Context, e Entry, value secret.Holder) error
 	if err != nil {
 		return err
 	}
-	// @ unfold acc(s.Mem(), 1/4)
 	sub := "add"
 	if present {
 		sub = "edit"
 	}
 	// @ assert (sub == "edit") == present
-	payload := secret.Lines(s.pw, value)
+	payload := s.storeInput(value)
 	defer payload.Destroy()
+	// @ unfold acc(s.Mem(), 1/4)
 	c := s.cli(sub, cmdexec.Word("-p"), s.db.Path, s.path(e).word()).WithStdin(payload)
 	res, err := runLow(ctx, s.db.Runner, c)
 	// @ unfold c.Inv()
