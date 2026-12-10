@@ -110,6 +110,7 @@ func MkdirAll(path string, perm_ FileMode) (r0 error)
 decreases _
 func MkdirTemp(dir string, pattern string) (r0 string, r1 error)
 
+ensures fd >= 0 ==> r0 != nil
 decreases _
 func NewFile(fd uintptr, name string) (r0 *File)
 

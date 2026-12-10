@@ -190,20 +190,10 @@ func TestPoolCreationPassesTheValidatedDiskSnapshotToAHostUnit(t *testing.T) {
 	if mutation.argv[len(mutation.argv)-1] != "nas-setup-storage" || mutation.argv[len(mutation.argv)-2] != "--" {
 		t.Fatalf("helper argv: %v", mutation.argv)
 	}
-	var plan struct {
-		Devices     []map[string]string `json:"devices"`
-		Topology    string              `json:"topology"`
-		Ashift      int                 `json:"ashift"`
-		WipeDevices bool                `json:"wipeDevices"`
-		Encrypted   bool                `json:"encrypted"`
-	}
-	mustOK(t, decodeStrict([]byte(strings.TrimSuffix(mutation.input, "\n")), &plan))
-	if len(plan.Devices) != 1 || plan.Topology != "single" || plan.Ashift != 12 || plan.WipeDevices || plan.Encrypted {
-		t.Fatalf("plan %+v", plan)
-	}
-	snapshot := plan.Devices[0]
-	if snapshot["path"] != device || snapshot["majorMinor"] != "8:16" || snapshot["diskSeq"] != "11" || snapshot["size"] != "2048" {
-		t.Fatalf("snapshot %v", snapshot)
+	want := strings.Join([]string{"unencrypted", "create", "single", "12", "keep", "1",
+		device, "8:16", sysDisk, "11", "-", "2048", ""}, "\n")
+	if mutation.input != want {
+		t.Fatalf("plan %q, want %q", mutation.input, want)
 	}
 	if !result.CreatedPool || result.Encrypted {
 		t.Fatalf("result %+v", result)
@@ -226,8 +216,7 @@ func TestEncryptionPasswordFollowsPlanOnStdinOnly(t *testing.T) {
 			host = &runner.calls[i]
 		}
 	}
-	lines := strings.Split(strings.TrimSuffix(host.input, "\n"), "\n")
-	if len(lines) != 2 || lines[0] != `{"devices":[],"encrypted":true}` || lines[1] != "database-password" {
+	if host.input != "encrypted\nexisting\ndatabase-password\n" {
 		t.Fatalf("stdin %q", host.input)
 	}
 	if strings.Contains(strings.Join(host.argv, " "), "database-password") {

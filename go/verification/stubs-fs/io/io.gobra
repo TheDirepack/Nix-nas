@@ -47,12 +47,14 @@ type ReadCloser interface {
 
 	requires forall i int :: { &p[i] } 0 <= i && i < len(p) ==> acc(&p[i])
 	ensures forall i int :: { &p[i] } 0 <= i && i < len(p) ==> acc(&p[i])
+	ensures 0 <= n && n <= len(p)
 	Read(p []byte) (n int, err error)
 }
 
 type Reader interface {
 	requires forall i int :: { &p[i] } 0 <= i && i < len(p) ==> acc(&p[i])
 	ensures forall i int :: { &p[i] } 0 <= i && i < len(p) ==> acc(&p[i])
+	ensures 0 <= n && n <= len(p)
 	Read(p []byte) (n int, err error)
 }
 

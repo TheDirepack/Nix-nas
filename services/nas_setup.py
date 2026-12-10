@@ -915,12 +915,30 @@ def setup_storage(
             "ashift": int(storage.get("ashift", 12)),
             "wipeDevices": bool(storage.get("wipeDevices")),
         }
-    plan: dict[str, Any] = {"devices": validated_devices, "encrypted": encrypt_storage}
+    # cmd/nas-setup-storage reads one plan field per line.
+    plan = ["encrypted" if encrypt_storage else "unencrypted"]
     if validated_devices and creation_request is not None:
-        plan.update({key: creation_request[key] for key in ("topology", "ashift", "wipeDevices")})
-    payload = json.dumps(plan) + "\n"
+        plan += [
+            "create",
+            creation_request["topology"],
+            str(creation_request["ashift"]),
+            "wipe" if creation_request["wipeDevices"] else "keep",
+            str(len(validated_devices)),
+        ]
+        for disk in validated_devices:
+            plan += [
+                disk["path"],
+                disk["majorMinor"],
+                disk["sysPath"],
+                disk["diskSeq"],
+                disk["start"] or "-",
+                disk["size"],
+            ]
+    else:
+        plan.append("existing")
     if encrypt_storage:
-        payload += keepass_password + "\n"
+        plan.append(keepass_password)
+    payload = "".join(line + "\n" for line in plan)
     completed = run_storage_host(
         [os.environ.get("NAS_SETUP_STORAGE_BIN", "nas-setup-storage")],
         input_text=payload,

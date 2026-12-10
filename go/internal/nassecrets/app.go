@@ -11,7 +11,8 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"syscall"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/cmdexec"
 	"github.com/TheDirepack/Nix-nas/go/internal/config"
@@ -235,27 +236,23 @@ func statusOf(code int) (res txn.Exit) {
 	return txn.Exit(code)
 }
 
-/*@
-pred lockHeld(f *os.File)
-@*/
-
 // lock takes the non-blocking nas-secrets flock for the process lifetime.
 //
-// @ trusted
 // @ requires acc(a.Inv(), _)
-// @ ensures err == nil ==> f != nil && lockHeld(f)
+// @ ensures err == nil ==> f != nil && unix.Flocked()
 // @ ensures err != nil ==> f == nil
-// @ decreases _
 func (a *App) lock() (f *os.File, err error) {
-	f, err = os.OpenFile(a.S.LockFile.String(), os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	// @ unfold acc(a.Inv(), _)
+	path := a.S.LockFile.String()
+	fd, err := unix.Open(path, unix.O_WRONLY|unix.O_CREAT|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
 	if err != nil {
 		return nil, fail(ExitFailure, "Unable to open the NAS secret lock: %v", err)
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil { // #nosec -- fd fits int
-		_ = f.Close()
+	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		_ = unix.Close(fd)
 		return nil, fail(ExitFailure, "Another NAS secret operation is already running.")
 	}
-	return f, nil
+	return os.NewFile(uintptr(fd), path), nil // #nosec G115 -- open succeeded
 }
 
 func isRegularFile(path string) bool {

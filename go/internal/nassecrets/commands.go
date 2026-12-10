@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"syscall"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/cmdexec"
 	"github.com/TheDirepack/Nix-nas/go/internal/keepass"
@@ -14,24 +13,6 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"github.com/TheDirepack/Nix-nas/go/internal/txn"
 )
-
-// @ trusted
-// @ decreases _
-func ownerOf(st os.FileInfo) int {
-	if sys, ok := st.Sys().(*syscall.Stat_t); ok {
-		return int(sys.Uid)
-	}
-	return -1
-}
-
-// @ trusted
-// @ decreases _
-func groupOf(st os.FileInfo) int {
-	if sys, ok := st.Sys().(*syscall.Stat_t); ok {
-		return int(sys.Gid)
-	}
-	return -1
-}
 
 // Command is one nas-secrets subcommand; the set is closed.
 type Command int

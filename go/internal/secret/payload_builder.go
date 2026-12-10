@@ -85,7 +85,7 @@ func (b *Builder) JSONString(s Secret) (err error) {
 	value := s.bytes()
 	// @ unfold b.Mem()
 	// @ unfold acc(s.Mem(), 1/16)
-	b.out = append( /*@ perm(1/2), @*/ appendEscaped(append( /*@ perm(1/2), @*/ grow(b.out, 1), '"'), value), '"')
+	b.out = appendQuoted(b.out, value)
 	// @ fold acc(s.Mem(), 1/16)
 	// @ fold b.Mem()
 	return nil
@@ -99,12 +99,31 @@ func errNotText() (err error) {
 	return errors.New("secret must be UTF-8 text without control characters")
 }
 
+// @ requires forall i int :: { &dst[i] } 0 <= i && i < len(dst) ==> acc(&dst[i])
+// @ requires forall i int :: { &value[i] } 0 <= i && i < len(value) ==> acc(&value[i], 1/64)
+// @ ensures forall i int :: { &value[i] } 0 <= i && i < len(value) ==> acc(&value[i], 1/64)
+// @ ensures forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i])
+// @ ensures seq(value) == old(seq(value))
+// @ ensures seq(res) == old(seq(dst)) ++ seq[byte]{ '"' } ++ escaped(seq(value)) ++ seq[byte]{ '"' }
+// @ decreases
+func appendQuoted(dst, value []byte) (res []byte) {
+	// @ ghost dst0 := seq(dst)
+	// @ ghost value0 := seq(value)
+	res = append( /*@ perm(1/2), @*/ grow(dst, 1), '"')
+	// @ assert seq(res) == dst0 ++ seq[byte]{ '"' }
+	res = appendEscaped(res, value)
+	// @ assert seq(res) == dst0 ++ seq[byte]{ '"' } ++ escaped(value0)
+	res = append( /*@ perm(1/2), @*/ res, '"')
+	return res
+}
+
 // appendEscaped leaves room for a closing quote.
 //
 // @ requires forall i int :: { &dst[i] } 0 <= i && i < len(dst) ==> acc(&dst[i])
 // @ requires forall i int :: { &value[i] } 0 <= i && i < len(value) ==> acc(&value[i], 1/64)
 // @ ensures forall i int :: { &value[i] } 0 <= i && i < len(value) ==> acc(&value[i], 1/64)
 // @ ensures forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i])
+// @ ensures seq(value) == old(seq(value))
 // @ ensures seq(res) == old(seq(dst)) ++ escaped(seq(value))
 // @ decreases
 func appendEscaped(dst, value []byte) (res []byte) {

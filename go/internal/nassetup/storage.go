@@ -3,12 +3,12 @@ package nassetup
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -356,29 +356,33 @@ func (s *Setup) managedDatasetEncrypted() bool {
 	return completed.ReturnCode != 0 || strings.TrimSpace(completed.Stdout) != "off"
 }
 
+// storagePlanLines is the plan in the line format of cmd/nas-setup-storage.
+func storagePlanLines(request *creationRequest, encrypt bool, devices []setuprule.DeviceIdentity) []string {
+	word := func(value bool, yes, no string) string {
+		if value {
+			return yes
+		}
+		return no
+	}
+	encryption := word(encrypt, "encrypted", "unencrypted")
+	if request == nil || len(devices) == 0 {
+		return []string{encryption, "existing"}
+	}
+	lines := []string{encryption, "create", request.Topology, strconv.Itoa(request.Ashift),
+		word(request.WipeDevices, "wipe", "keep"), strconv.Itoa(len(devices))}
+	for _, disk := range devices {
+		lines = append(lines, disk.Path, disk.MajorMinor, disk.SysPath, disk.DiskSeq, word(disk.Start == "", "-", disk.Start), disk.Size)
+	}
+	return lines
+}
+
 // setupStorage hands the approved disks to the host storage unit. The helper
 // refuses when the pool's presence no longer matches them. The KeePass password
 // follows the plan on stdin only when the dataset is encrypted.
 func (s *Setup) setupStorage(storage setupconfig.Storage, keepass secret.KeePassPassword, encrypt bool, approved setuprule.ApprovedDevices) (storageResult, error) {
 	request := newCreationRequest(storage)
-	plan := struct {
-		Devices     []setuprule.DeviceIdentity `json:"devices"`
-		Encrypted   bool                       `json:"encrypted"`
-		Topology    string                     `json:"topology,omitempty"`
-		Ashift      int                        `json:"ashift,omitempty"`
-		WipeDevices *bool                      `json:"wipeDevices,omitempty"`
-	}{Devices: approved.Devices(), Encrypted: encrypt}
-	if plan.Devices == nil {
-		plan.Devices = []setuprule.DeviceIdentity{}
-	}
-	if len(plan.Devices) > 0 && request != nil {
-		plan.Topology, plan.Ashift, plan.WipeDevices = request.Topology, request.Ashift, &request.WipeDevices
-	}
-	encoded, err := json.Marshal(plan)
-	if err != nil {
-		return storageResult{}, err
-	}
-	holders := []secret.Holder{secret.FromBytes(encoded)}
+	plan := storagePlanLines(request, encrypt, approved.Devices())
+	holders := []secret.Holder{secret.FromBytes([]byte(strings.Join(plan, "\n")))}
 	if encrypt {
 		holders = append(holders, keepass)
 	}

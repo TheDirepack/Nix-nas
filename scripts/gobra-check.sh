@@ -263,7 +263,7 @@ if ((check_negative && !failed)); then
 
   if [[ "$negative_job" == internal/lineio ]]; then
     check_mutation lineio 's/return ErrExtraInput/return nil/' '(res == nil) == errors.Is(err, eof)'
-    check_mutation lineio 's/len(out) == 0 ||/len(out) < 0 ||/' 'err == nil ==> 1 <= len(res) && len(res) <= 256'
+    check_mutation lineio 's/len(out) == 0 ||/len(out) < 0 ||/' 'err == nil ==> 1 <= len(res) && len(res) <= MaxPlainLine'
     exit "$failed"
   fi
 
@@ -312,6 +312,7 @@ if ((check_negative && !failed)); then
     check_mutation verifier 's/salt := make(\[\]byte, 16)/salt := make([]byte, 8)/' 'len(res.Salt) == 32'
     check_mutation verifier '/^func writeInputs/,/^}/ s/writeField(h, \[\]byte(a.Username))//' 'h.Written() == prefix ++ accountFields(accounts0[:i], all)' 'Loop invariant might not be preserved'
     check_mutation password 's/if eq {/if false {/' 'bytes.EqualFoldSpec('
+    check_mutation collector '/) Wipe() {/,/^}/ s/zero(c.data)//' 'c.wiped()'
     check_mutation payload_builder '/^func LoginLine/,/^}/ s/if !password.isText() {/if false {/' '(err == nil) == password.TextSpec()'
     check_mutation payload_builder "s/if c == '\"' || c == /if c == /" 'escaped(value0[:i+1]) == done ++ seq[byte]{ c }' 'Assert might fail'
     check_mutation sink '/^func ReadStagedZFSKey/,/^}/ s/unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)/unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)/' 'unix.OpenFlags(fd) ==' 'Assert might fail'
@@ -338,6 +339,7 @@ if ((check_negative && !failed)); then
     check_mutation commands 's/CmdShowNtfyPassword, CmdShowZFSKey, CmdShowZFSKeyStdin, CmdShowAuthentikBootstrap:/CmdShowNtfyPassword, CmdShowZFSKeyStdin, CmdShowAuthentikBootstrap:/' '!res == (c == CmdStatus'
     check_mutation commands '/^func ParseCommand/,/^}/ s/return 0, false/return CmdInit, true/' 'ok ==> name == "init"'
     check_mutation app 's/if code <= 0 || code > 255 {/if code < 0 || code > 255 {/' '1 <= res'
+    check_mutation app 's/unix.LOCK_EX|unix.LOCK_NB/unix.LOCK_NB/' 'Permission to unix.Flocked() might not suffice'
     check_mutation activate 's/^\t\treturn ExitTerminate$/\t\treturn 0/' '1 <= res'
     exit "$failed"
   fi
@@ -370,6 +372,9 @@ if ((check_negative && !failed)); then
     check_mutation main '/^func createPool/,/^}/ { /^\tif err := target.verify(p.Devices); err != nil {$/,/^\t}$/d }' 'Permission to Checked(disks) might not suffice' 'Precondition of call .* might not hold'
     check_mutation main '/^func createPool/,/^}/ { /^\t\t\tif err := target.verify(p.Devices); err != nil {$/,/^\t\t\t}$/d }' 'Permission to Checked(disks) might not suffice' 'Precondition of call .* might not hold'
     check_mutation main 's/ || p.Ashift > 16 {/ {/' 'p.Ashift <= 16'
+    check_mutation devices 's/unix.Open(disk.Path, unix.O_RDONLY|unix.O_EXCL|/unix.Open(disk.Path, unix.O_RDONLY|/' 'unix.OpenFlags(fd) ==' 'Precondition of call .* might not hold'
+    check_mutation devices 's/if observed != disk {/if false {/' 'observed == disk' 'Precondition of call .* might not hold'
+    check_mutation devices 's/if !writable {/if false {/' 'Assertion writable might not hold' 'Precondition of call .* might not hold'
     exit "$failed"
   fi
 

@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/TheDirepack/Nix-nas/go/internal/cmdexec"
 	"github.com/TheDirepack/Nix-nas/go/internal/hostfs"
 	"github.com/TheDirepack/Nix-nas/go/internal/keepass"
@@ -373,8 +375,8 @@ func (a *App) privateRuntimeBase(ctx context.Context) (res syspath.Abs, err erro
 			return syspath.Abs{}, err
 		}
 	}
-	st, err := os.Lstat(base.String())
-	if err != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 || ownerOf(st) != a.UID || st.Mode().Perm()&0o077 != 0 {
+	var st /*@@@*/ unix.Stat_t
+	if err := unix.Lstat(base.String(), &st); err != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR || int(st.Uid) != a.UID || st.Mode&0o077 != 0 {
 		return syspath.Abs{}, fail(ExitRefused, "Refusing to stage secrets: a private user runtime directory is unavailable: %s", base)
 	}
 	return base, nil
@@ -449,7 +451,7 @@ func (a *App) activate(ctx context.Context, mode Mode, src PasswordSource) txn.E
 		return a.report(ctx, err)
 	}
 	defer closeLock(lock)
-	// @ assert lockHeld(lock)
+	// @ assert unix.Flocked()
 	sess, err := a.unlock(ctx, src)
 	if err != nil {
 		return a.report(ctx, err)
@@ -976,10 +978,14 @@ func (v *activation) rotateBootKey(ctx context.Context, post *postSetup) error {
 	if !a.rootTest(ctx, "-e", bootEnv) || a.rootTest(ctx, "-L", a.S.AuthentikRuntimeEnvironmentFile) {
 		return nil
 	}
-	st, err := os.Stat(a.S.Database.String())
-	if err != nil {
+	var st /*@@@*/ unix.Stat_t
+	if err := unix.Lstat(a.S.Database.String(), &st); err != nil {
 		return fail(ExitFailure, "Unable to inspect the KeePassXC database: %v", err)
 	}
+	if st.Mode&unix.S_IFMT != unix.S_IFREG {
+		return fail(ExitFailure, "The KeePassXC database is not a regular file: %s", a.S.Database)
+	}
+	uid, gid, mode := int(st.Uid), int(st.Gid), st.Mode&0o777
 
 	if err := v.sess.EnsureGroup(ctx); err != nil {
 		return formatFail(err)
@@ -998,15 +1004,15 @@ func (v *activation) rotateBootKey(ctx context.Context, post *postSetup) error {
 	// KeePassXC saves by replacing the file; a root activation must not take
 	// the database away from its administrator owner.
 	if !a.Escalates {
-		if err := hostfs.RestoreFileMetadata(a.S.Database, ownerOf(st), groupOf(st), uint32(st.Mode().Perm())); err != nil {
+		if err := hostfs.RestoreFileMetadata(a.S.Database, uid, gid, mode); err != nil {
 			return err
 		}
 	} else {
-		owner := cmdexec.Word(strconv.Itoa(ownerOf(st)) + ":" + strconv.Itoa(groupOf(st)))
+		owner := cmdexec.Word(strconv.Itoa(uid) + ":" + strconv.Itoa(gid))
 		if err := a.root(ctx, cmdexec.Root(cmdexec.Chown, cmdexec.Word("--"), owner, a.S.Database)); err != nil {
 			return err
 		}
-		if err := a.root(ctx, cmdexec.Root(cmdexec.Chmod, cmdexec.Word("--"), cmdexec.Mode(st.Mode().Perm()), a.S.Database)); err != nil {
+		if err := a.root(ctx, cmdexec.Root(cmdexec.Chmod, cmdexec.Word("--"), cmdexec.Mode(mode), a.S.Database)); err != nil {
 			return err
 		}
 	}

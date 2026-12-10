@@ -86,7 +86,7 @@ type Database struct {
 	Runner  cmdexec.Runner
 	// Escalate reports whether root commands need sudo.
 	Escalate bool
-	Now      func() time.Time
+	Now      time.Time // zero for the current time
 	Progress io.Writer
 }
 
@@ -309,15 +309,14 @@ func (d *Database) VerifyOrCreate(ctx context.Context, mode Mode, pw secret.KeeP
 	return result(Created, preserved), nil
 }
 
-// @ trusted
 // @ requires acc(d, _)
 // @ decreases _
 func (d *Database) stamp() string {
-	now := time.Now
-	if d.Now != nil {
-		now = d.Now
+	now := d.Now
+	if now.IsZero() {
+		now = time.Now()
 	}
-	return now().UTC().Format("20060102T150405Z")
+	return now.UTC().Format("20060102T150405Z")
 }
 
 // @ requires preserved != nil ==> acc(preserved, _)

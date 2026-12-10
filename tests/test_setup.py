@@ -472,7 +472,16 @@ class StorageProvisioningTests(unittest.TestCase):
                 setup.validate_storage_request({"createPool": True, "devices": ["/dev/sda"]}, ["/dev/sda"], True)
 
     def test_pool_creation_passes_the_validated_disk_snapshot_to_a_host_unit(self) -> None:
-        snapshot = [{"path": "/dev/disk/by-id/confirmed", "majorMinor": "8:16", "diskSeq": "11"}]
+        disk = {
+            "path": "/dev/disk/by-id/confirmed",
+            "majorMinor": "8:16",
+            "sysPath": "/sys/devices/pci0/sdb",
+            "diskSeq": "11",
+            "start": "",
+            "size": "2048",
+        }
+        partition = {**disk, "path": "/dev/sdc1", "majorMinor": "8:33", "start": "64"}
+        snapshot = [disk, partition]
         with (
             mock.patch.object(setup, "validate_storage_request", return_value=snapshot),
             mock.patch.object(
@@ -497,8 +506,10 @@ class StorageProvisioningTests(unittest.TestCase):
         self.assertIn(setup.STORAGE_MUTATION_UNIT, command)
         self.assertEqual(command[command.index("--") + 1 :], ["nas-setup-storage"])
         self.assertEqual(
-            json.loads(root.call_args.kwargs["input_text"]),
-            {"devices": snapshot, "topology": "single", "ashift": 12, "wipeDevices": False, "encrypted": False},
+            root.call_args.kwargs["input_text"].splitlines(),
+            ["unencrypted", "create", "single", "12", "keep", "2"]
+            + ["/dev/disk/by-id/confirmed", "8:16", "/sys/devices/pci0/sdb", "11", "-", "2048"]
+            + ["/dev/sdc1", "8:33", "/sys/devices/pci0/sdb", "11", "64", "2048"],
         )
         self.assertTrue(result["createdPool"])
 
@@ -518,9 +529,7 @@ class StorageProvisioningTests(unittest.TestCase):
                 allow_destructive=False,
                 encrypt_storage=True,
             )
-        header, secret_line = host.call_args.kwargs["input_text"].splitlines()
-        self.assertEqual(json.loads(header), {"devices": [], "encrypted": True})
-        self.assertEqual(secret_line, "database-password")
+        self.assertEqual(host.call_args.kwargs["input_text"], "encrypted\nexisting\ndatabase-password\n")
         self.assertEqual(host.call_args.args[0], ["nas-setup-storage"])
         self.assertTrue(result["createdDataset"])
         self.assertTrue(result["encrypted"])

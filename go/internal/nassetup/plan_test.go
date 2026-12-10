@@ -80,7 +80,7 @@ func TestStorageNeverCapturesDisksAfterApproval(t *testing.T) {
 	}
 	runner.handler = func(argv []string, _ RunOpts, input string) (Completed, error) {
 		if hasInfix(argv, "nas-setup-storage") {
-			if input != "{\"devices\":[],\"encrypted\":false}\n" {
+			if input != "unencrypted\nexisting\n" {
 				t.Fatalf("plan %q", input)
 			}
 			return Completed{ReturnCode: 1, Stderr: "managed pool presence changed after validation"}, nil

@@ -2,14 +2,11 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -18,16 +15,20 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/lineio"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
+	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
 type device = setuprule.DeviceIdentity
 
+// maxDevices bounds one pool; a larger one is not a first-start layout.
+const maxDevices = 64
+
 type plan struct {
-	Devices     []device `json:"devices"`
-	Topology    string   `json:"topology"`
-	Ashift      int      `json:"ashift"`
-	WipeDevices bool     `json:"wipeDevices"`
-	Encrypted   bool     `json:"encrypted"`
+	Devices     []device
+	Topology    string
+	Ashift      int
+	WipeDevices bool
+	Encrypted   bool
 }
 
 type settings struct {
@@ -83,7 +84,7 @@ type osHost struct{}
 pred (h osHost) Mem() { true }
 
 pred (h osHost) Checked(disks []device) {
-	acc(Readable(disks), _) && devicesChecked(disks)
+	checkedUpTo(disks, len(disks))
 }
 
 // Readable is shared, read-only access to a device list.
@@ -97,9 +98,6 @@ decreases
 pure func pathAt(disks []device, i int) string {
 	return unfolding acc(Readable(disks), _) in disks[i].Path
 }
-
-// devicesChecked is produced only by verifyDevices.
-pred devicesChecked(disks []device)
 
 osHost implements host
 @*/
@@ -215,12 +213,40 @@ func command(stdin *secret.Payload, name string, args []string) (output []byte, 
 	return outcome.Stdout, nil
 }
 
+// minimumDevices is zero for an unknown topology.
+//
+// @ ensures 0 <= res && res <= 5
+// @ ensures res > 0 ==> topology == "single" || topology == "stripe" || topology == "mirror" || topology == "raidz1" || topology == "raidz2" || topology == "raidz3"
+// @ decreases
+func minimumDevices(topology string) (res int) {
+	switch topology {
+	case "single":
+		return 1
+	case "stripe", "mirror":
+		return 2
+	case "raidz1":
+		return 3
+	case "raidz2":
+		return 4
+	case "raidz3":
+		return 5
+	}
+	return 0
+}
+
+// @ ensures res ==> syspath.CleanSpec(path) && strings.HasPrefix(path, prefix)
+// @ decreases
+func cleanUnder(path, prefix string) (res bool) {
+	_, err := syspath.NewAbs(path)
+	return err == nil && strings.HasPrefix(path, prefix)
+}
+
 // @ requires forall i int :: { &p.Devices[i] } 0 <= i && i < len(p.Devices) ==> acc(&p.Devices[i], _)
 // @ ensures forall i int :: { &p.Devices[i] } 0 <= i && i < len(p.Devices) ==> acc(&p.Devices[i], _)
 // @ ensures err == nil && len(p.Devices) == 0 ==> !p.WipeDevices && p.Topology == "" && p.Ashift == 0
 // @ ensures err == nil && len(p.Devices) > 0 ==> 9 <= p.Ashift && p.Ashift <= 16
 // @ ensures err == nil && len(p.Devices) > 0 ==> (p.Topology == "single" ==> len(p.Devices) == 1)
-// @ ensures err == nil ==> forall i int :: { &p.Devices[i] } 0 <= i && i < len(p.Devices) ==> strings.HasPrefix(p.Devices[i].SysPath, "/sys/devices/") && p.Devices[i].MajorMinor != "" && p.Devices[i].DiskSeq != "" && p.Devices[i].Size != ""
+// @ ensures err == nil ==> forall i int :: { &p.Devices[i] } 0 <= i && i < len(p.Devices) ==> syspath.CleanSpec(p.Devices[i].Path) && strings.HasPrefix(p.Devices[i].Path, "/dev/") && strings.HasPrefix(p.Devices[i].SysPath, "/sys/devices/") && !virtualDisk(p.Devices[i]) && p.Devices[i].MajorMinor != "" && p.Devices[i].DiskSeq != "" && p.Devices[i].Size != ""
 // @ ensures err == nil ==> forall i, j int :: { &p.Devices[i], &p.Devices[j] } 0 <= j && j < i && i < len(p.Devices) ==> p.Devices[i].MajorMinor != p.Devices[j].MajorMinor && p.Devices[i].SysPath != p.Devices[j].SysPath && !strings.HasPrefix(p.Devices[i].SysPath, p.Devices[j].SysPath+"/") && !strings.HasPrefix(p.Devices[j].SysPath, p.Devices[i].SysPath+"/")
 func (p plan) validate() (err error) {
 	if len(p.Devices) == 0 {
@@ -229,21 +255,18 @@ func (p plan) validate() (err error) {
 		}
 		return nil
 	}
-	minimums := map[string]int{"single": 1, "stripe": 2, "mirror": 2, "raidz1": 3, "raidz2": 4, "raidz3": 5}
-	minimum, ok := minimums[p.Topology]
-	if !ok || len(p.Devices) < minimum || (p.Topology == "single" && len(p.Devices) != 1) || p.Ashift < 9 || p.Ashift > 16 {
+	minimum := minimumDevices(p.Topology)
+	if minimum == 0 || len(p.Devices) < minimum || (p.Topology == "single" && len(p.Devices) != 1) || p.Ashift < 9 || p.Ashift > 16 {
 		return errors.New("invalid pool topology, device count, or ashift")
 	}
 	// @ invariant forall i int :: { &p.Devices[i] } 0 <= i && i < len(p.Devices) ==> acc(&p.Devices[i], _)
 	// @ invariant 0 <= di && di <= len(p.Devices)
-	// @ invariant forall i int :: { &p.Devices[i] } 0 <= i && i < di ==> strings.HasPrefix(p.Devices[i].SysPath, "/sys/devices/") && p.Devices[i].MajorMinor != "" && p.Devices[i].DiskSeq != "" && p.Devices[i].Size != ""
+	// @ invariant forall i int :: { &p.Devices[i] } 0 <= i && i < di ==> syspath.CleanSpec(p.Devices[i].Path) && strings.HasPrefix(p.Devices[i].Path, "/dev/") && strings.HasPrefix(p.Devices[i].SysPath, "/sys/devices/") && !virtualDisk(p.Devices[i]) && p.Devices[i].MajorMinor != "" && p.Devices[i].DiskSeq != "" && p.Devices[i].Size != ""
 	// @ invariant forall i, j int :: { &p.Devices[i], &p.Devices[j] } 0 <= j && j < i && i < di ==> p.Devices[i].MajorMinor != p.Devices[j].MajorMinor && p.Devices[i].SysPath != p.Devices[j].SysPath && !strings.HasPrefix(p.Devices[i].SysPath, p.Devices[j].SysPath+"/") && !strings.HasPrefix(p.Devices[j].SysPath, p.Devices[i].SysPath+"/")
 	// @ decreases len(p.Devices) - di
 	for di := 0; di < len(p.Devices); di++ {
 		disk := p.Devices[di]
-		if !strings.HasPrefix(filepath.Clean(disk.Path), "/dev/") ||
-			strings.Contains("/"+disk.Path+"/", "/../") ||
-			!strings.HasPrefix(disk.SysPath, "/sys/devices/") ||
+		if !cleanUnder(disk.Path, "/dev/") || !cleanUnder(disk.SysPath, "/sys/devices/") || virtualDisk(disk) ||
 			disk.MajorMinor == "" || disk.DiskSeq == "" || disk.Size == "" {
 			return fmt.Errorf("invalid device identity for %q", disk.Path)
 		}
@@ -398,53 +421,116 @@ func createPool(p plan, pool string, target host) error {
 	return err
 }
 
+// choice reads a line that must be one of two words.
+//
 // @ requires reader != nil && reader.Mem()
 // @ ensures reader.Mem()
-// @ ensures err == nil ==> forall i int :: { &res.Devices[i] } 0 <= i && i < len(res.Devices) ==> acc(&res.Devices[i], _)
-func readPlan(reader io.ByteReader) (res plan, err error) {
-	var header []byte
-	// @ invariant reader.Mem()
-	// @ invariant forall i int :: { &header[i] } 0 <= i && i < len(header) ==> acc(&header[i])
-	// @ invariant len(header) <= 128*1024
-	for len(header) < 128*1024 {
-		next, err := reader.ReadByte()
-		if err != nil {
-			return plan{}, errors.New("expected one bounded JSON storage plan")
-		}
-		if next == '\n' {
-			break
-		}
-		header = append( /*@ perm(1/2), @*/ header, next)
+// @ decreases
+func choice(reader *lineio.Stdin, yes, no string) (res bool, err error) {
+	word, err := reader.PlainLine()
+	if err != nil {
+		return false, err
 	}
-	if len(header) == 128*1024 || !bytes.HasPrefix(bytes.TrimSpace(header), []byte("{")) {
-		return plan{}, errors.New("expected one bounded JSON storage plan")
+	if word != yes && word != no {
+		return false, fmt.Errorf("storage plan: expected %s or %s", yes, no)
 	}
+	return word == yes, nil
+}
 
-	p, err := decodePlan(header)
+// number reads the canonical decimal form of 1 to limit.
+//
+// @ requires reader != nil && reader.Mem()
+// @ ensures reader.Mem()
+// @ ensures err == nil ==> 1 <= res && res <= limit
+// @ decreases
+func number(reader *lineio.Stdin, limit int) (res int, err error) {
+	text, err := reader.PlainLine()
+	if err != nil {
+		return 0, err
+	}
+	n, err := strconv.Atoi(text)
+	if err != nil || n < 1 || n > limit || strconv.Itoa(n) != text {
+		return 0, fmt.Errorf("storage plan: invalid number %q", text)
+	}
+	return n, nil
+}
+
+// readDisk reads one identity; "-" is the start of a whole disk.
+//
+// @ requires reader != nil && reader.Mem()
+// @ ensures reader.Mem()
+// @ decreases
+func readDisk(reader *lineio.Stdin) (res device, err error) {
+	if res.Path, err = reader.PlainLine(); err != nil {
+		return device{}, err
+	}
+	if res.MajorMinor, err = reader.PlainLine(); err != nil {
+		return device{}, err
+	}
+	if res.SysPath, err = reader.PlainLine(); err != nil {
+		return device{}, err
+	}
+	if res.DiskSeq, err = reader.PlainLine(); err != nil {
+		return device{}, err
+	}
+	if res.Start, err = reader.PlainLine(); err != nil {
+		return device{}, err
+	}
+	if res.Start == "-" {
+		res.Start = ""
+	}
+	if res.Size, err = reader.PlainLine(); err != nil {
+		return device{}, err
+	}
+	return res, nil
+}
+
+// readPlan reads one field per line:
+//
+//	encrypted|unencrypted
+//	existing|create
+//
+// and for create also the topology, ashift, wipe|keep, the number of devices,
+// and the path, number, sysfs path, sequence, start and size of each.
+//
+// @ requires reader != nil && reader.Mem()
+// @ ensures reader.Mem()
+// @ ensures err == nil ==> forall i int :: { &res.Devices[i] } 0 <= i && i < len(res.Devices) ==> acc(&res.Devices[i])
+func readPlan(reader *lineio.Stdin) (res plan, err error) {
+	if res.Encrypted, err = choice(reader, "encrypted", "unencrypted"); err != nil {
+		return plan{}, err
+	}
+	create, err := choice(reader, "create", "existing")
+	if err != nil || !create {
+		return res, err
+	}
+	if res.Topology, err = reader.PlainLine(); err != nil {
+		return plan{}, err
+	}
+	if res.Ashift, err = number(reader, 16); err != nil {
+		return plan{}, err
+	}
+	if res.WipeDevices, err = choice(reader, "wipe", "keep"); err != nil {
+		return plan{}, err
+	}
+	count, err := number(reader, maxDevices)
 	if err != nil {
 		return plan{}, err
 	}
-	return p, p.validate()
-}
-
-// decodePlan decodes exactly one object. The json stub cannot describe the
-// decoded fields, so the contract grants no knowledge of them.
-//
-// @ trusted
-// @ requires forall i int :: { &header[i] } 0 <= i && i < len(header) ==> acc(&header[i], _)
-// @ ensures forall i int :: { &res.Devices[i] } 0 <= i && i < len(res.Devices) ==> acc(&res.Devices[i])
-// @ decreases _
-func decodePlan(header []byte) (res plan, err error) {
-	decoder := json.NewDecoder(bytes.NewReader(header))
-	decoder.DisallowUnknownFields()
-	var p plan
-	if err := decoder.Decode(&p); err != nil {
-		return plan{}, errors.New("invalid storage plan")
+	disks := make([]device, count)
+	// @ invariant reader.Mem()
+	// @ invariant len(disks) == count && 0 <= i && i <= count
+	// @ invariant forall j int :: { &disks[j] } 0 <= j && j < len(disks) ==> acc(&disks[j])
+	// @ decreases count - i
+	for i := 0; i < count; i++ {
+		disk, err := readDisk(reader)
+		if err != nil {
+			return plan{}, err
+		}
+		disks[i] = disk
 	}
-	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
-		return plan{}, errors.New("unexpected data after storage plan")
-	}
-	return p, nil
+	res.Devices = disks
+	return res, nil
 }
 
 // @ requires reader != nil && reader.Mem()
@@ -476,36 +562,49 @@ func execute(reader *lineio.Stdin, cfg settings) error {
 	return json.NewEncoder(os.Stdout).Encode(outcome)
 }
 
-// main validates argv and the effective uid, then disables dumps before any
-// stdin read; os.Args is a global whose repeated reads Gobra cannot relate.
-//
+const usage = "usage: nas-setup-storage POOL DATASET MOUNTPOINT (reads the validated setup plan on stdin)"
+
 // @ trusted
-func main() {
-	const usage = "usage: nas-setup-storage POOL DATASET MOUNTPOINT (reads the validated setup plan on stdin)"
-	if len(os.Args) == 2 && os.Args[1] == "--help" {
-		fmt.Println(usage)
-		return
+// @ ensures forall j int :: { &res[j] } 0 <= j && j < len(res) ==> acc(&res[j], _)
+// @ decreases _
+func processArgs() (res []string) { return os.Args[1:] }
+
+// @ ensures err == nil ==> syspath.CleanSpec(res.Root)
+// @ decreases
+func newSettings(pool, dataset, root string) (res settings, err error) {
+	mountpoint, err := syspath.NewAbs(root)
+	if err != nil || mountpoint.IsRoot() || !setuprule.ValidPool(pool) || !setuprule.ValidDataset(dataset, pool) {
+		return settings{}, errors.New("invalid managed ZFS configuration")
 	}
-	if len(os.Args) != 4 {
+	return settings{Pool: pool, Dataset: dataset, Root: root}, nil
+}
+
+// @ requires forall j int :: { &args[j] } 0 <= j && j < len(args) ==> acc(&args[j], _)
+func run(args []string) (code int) {
+	if len(args) == 1 && args[0] == "--help" {
+		fmt.Println(usage)
+		return 0
+	}
+	if len(args) != 3 {
 		fmt.Fprintln(os.Stderr, usage)
-		os.Exit(2)
+		return 2
 	}
 	if os.Geteuid() != 0 {
 		fmt.Fprintln(os.Stderr, "nas-setup-storage requires root")
-		os.Exit(1)
+		return 1
 	}
-	cfg := settings{Pool: os.Args[1], Dataset: os.Args[2], Root: os.Args[3]}
-	if strings.HasPrefix(cfg.Pool, "-") || strings.Contains(cfg.Pool, "/") || cfg.Pool == "" ||
-		!strings.HasPrefix(cfg.Dataset, cfg.Pool+"/") || !filepath.IsAbs(cfg.Root) {
-		fmt.Fprintln(os.Stderr, "invalid managed ZFS configuration")
-		os.Exit(1)
+	cfg, err := newSettings(args[0], args[1], args[2])
+	if err == nil {
+		err = hardening.DisableDumps()
 	}
-	if err := hardening.DisableDumps(); err != nil {
+	if err == nil {
+		err = execute(lineio.NewStdin(os.Stdin), cfg)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		return 1
 	}
-	if err := execute(lineio.NewStdin(os.Stdin), cfg); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
+	return 0
 }
+
+func main() { os.Exit(run(processArgs())) }

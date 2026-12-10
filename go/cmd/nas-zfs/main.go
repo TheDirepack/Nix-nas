@@ -171,17 +171,20 @@ func (e exitError) Duplicate() {
 // @ decreases
 func (e exitError) Error() string { return fmt.Sprintf("exit status %d", e) }
 
-// main disables dumps, sets the umask and dispatches os.Args; os.Args is a
-// global whose repeated reads Gobra cannot relate.
+// processArgs is trusted because Gobra cannot relate two reads of os.Args.
 //
 // @ trusted
+// @ ensures forall j int :: { &res[j] } 0 <= j && j < len(res) ==> acc(&res[j], _)
+// @ decreases _
+func processArgs() (res []string) { return os.Args[1:] }
+
 func main() {
 	if err := hardening.DisableDumps(); err != nil {
 		fmt.Fprintln(os.Stderr, "nas-zfs: unable to disable process dumps:", err)
 		os.Exit(1)
 	}
 	syscall.Umask(0o077)
-	os.Exit(run(os.Args[1:]))
+	os.Exit(run(processArgs()))
 }
 
 // @ requires forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)
@@ -291,7 +294,9 @@ func execute(name string, args []string) error {
 // @ trusted
 // @ decreases _
 func loadSettings() (s settings, err error) {
-	if err := json.Unmarshal([]byte(os.Getenv("NAS_ZFS_CONFIG")), &s); err != nil {
+	decoder := json.NewDecoder(strings.NewReader(os.Getenv("NAS_ZFS_CONFIG")))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&s); err != nil {
 		return settings{}, fmt.Errorf("invalid managed ZFS configuration: %w", err)
 	}
 	return s, nil

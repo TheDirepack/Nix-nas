@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Usernames start with a letter, and first-start administrators must also be valid Linux account names. Out-of-range limits in the environment are refused instead of adjusted.
 - The first-start journal verifier hashes length-prefixed fields instead of a JSON document. A first start that an older release left unfinished cannot be resumed, and an interrupted journal without a verifier is refused once a step has run.
 - Administrator passwords may contain a colon.
+- Setup sends the storage plan to `nas-setup-storage` as plain lines instead of JSON.
 
 ### Removed
 
@@ -30,6 +31,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Zeroise every buffer that a growing secret leaves behind, and refuse a password with control characters before it reaches `chpasswd` or the identity service.
 - Require write access in the Gobra contracts of every library call that fills a buffer. Proofs could otherwise treat a random salt or a received password as zeros.
 - Match the unlock API's origin and administrator group exactly, and prove its connection limit.
+- Claim each disk exclusively from the kernel during the device check instead of parsing `lsblk` and the swap table, and prove that the checked device is the reviewed one. Device mappings, software RAID devices and optical drives are refused.
+- Read secret command output into one fixed buffer that is wiped, so a growing buffer leaves no copies.
+- Open the `nas-secrets` lock without following a link or truncating the file, and refuse unknown ZFS helper settings.
 - Verify that the ZFS helpers compare the stored key fingerprint before loading or exporting a key.
 
 ## 0.1.4 — 2026-12-09
