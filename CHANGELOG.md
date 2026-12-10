@@ -4,6 +4,79 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.1.5 — 2026-12-09
+
+### Added
+
+- Port first start, account provisioning, the operation journal and the operation lock to Go (`nas-setup`, `nas-operation-run`). The binaries are built and tested but the installed commands are still the Python ones.
+
+### Changed
+
+- The unlock page sends the KeePass password as the raw request body, and a wrong password is its own exit status. Neither is parsed out of JSON or matched in error text any more.
+- Usernames start with a letter, and first-start administrators must also be valid Linux account names. Out-of-range limits in the environment are refused instead of adjusted.
+- The first-start journal verifier hashes length-prefixed fields instead of a JSON document. A first start that an older release left unfinished cannot be resumed, and an interrupted journal without a verifier is refused once a step has run.
+- Administrator passwords may contain a colon.
+- Setup sends the storage plan to `nas-setup-storage` as plain lines instead of JSON.
+
+### Removed
+
+- The unsalted password authenticators of older first-start journals, their migration, and `nas-keepass-setup verifier legacy`.
+
+### Security
+
+- Require a fresh, proven device check for every `wipefs` and `zpool create` in the first-start storage helper. Gobra rejects any code path that overwrites a disk without one.
+- Verify with Gobra the Go first-start rules for accepted names, disk approval, limits, secret lines and interrupted storage work. Approved disks must match the reviewed ones by identity, not only by path.
+- Refuse any path that is not already clean, any name that could be read as an option, and pool names that ZFS reserves. The Go code no longer repairs paths or relies on regular expressions for these checks; Gobra proves them character by character.
+- Refuse a disk that is listed twice under different paths, and keep a private copy of the approved disks.
+- Zeroise every buffer that a growing secret leaves behind, and refuse a password with control characters before it reaches `chpasswd` or the identity service.
+- Require write access in the Gobra contracts of every library call that fills a buffer. Proofs could otherwise treat a random salt or a received password as zeros.
+- Match the unlock API's origin and administrator group exactly, and prove its connection limit.
+- Claim each disk exclusively from the kernel during the device check instead of parsing `lsblk` and the swap table, and prove that the checked device is the reviewed one. Device mappings, software RAID devices and optical drives are refused.
+- Read secret command output into one fixed buffer that is wiped, so a growing buffer leaves no copies.
+- Open the `nas-secrets` lock without following a link or truncating the file, and refuse unknown ZFS helper settings.
+- Prove that the bootstrap email cannot leave its quotes in the environment file.
+- Verify that the ZFS helpers compare the stored key fingerprint before loading or exporting a key.
+
+## 0.1.4 — 2026-12-09
+
+### Changed
+
+- Verify the Go secrets, KeePass setup, unlock API, activation and transaction packages with Gobra. The proofs cover secret redaction and zeroisation, bounded and validated input, the unlock API's origin, group and body checks, and explicit range bounds on its length and backoff arithmetic.
+- Prove with Gobra's information-flow mode that every `keepassxc-cli` argument list is independent of the KeePass password and stored values, which reach the child only on stdin.
+- Run Gobra in a dedicated sharded CI job that discovers every opted-in package, limits the time of each proof, and checks that deliberate violations of the security contracts are rejected.
+
+## 0.1.3 — 2026-12-05
+
+### Changed
+
+- Use the locked, unmodified nixpkgs Authentik package instead of a custom source build, and import managed blueprints through a small checked adapter around the native importer in the packaged `ak shell`. Blueprint validation and application failures now fail closed instead of being silently discarded, and the V2 object manifest advances only after a successful import.
+- Keep generated Authentik blueprints outside the native blueprint discovery root, retire the previously discoverable file before the worker starts, and persist a recovery manifest of possibly-applied objects across failed retries and reboots so an interrupted import cannot orphan objects. Reconciliation retries transient failures up to three times and re-checks the published generation.
+- Confine Authentik cookie handling to proxy responses: the remembered-device cookie gains `Secure` and `HttpOnly`, native session `SameSite` behavior is preserved for cross-site SAML POST callbacks, and CSRF and other application cookies are unchanged. Cookie attributes are applied by the same proxy across bootstrap, locked and normal operation.
+- Apply the upstream-compatible fallback Content-Security-Policy only to Authentik routes, and only when upstream sends no stricter policy of its own, with SAML form-action origins explicitly configured. This is a deliberate reduction in defense-in-depth relative to the previous nonce-only source patch; every other NAS route policy, authorization, CSRF and session check is unchanged, and the scanner still fails on security findings.
+- Treat upstream Authentik login accessibility findings as informational evidence rather than an appliance-owned regression, while continuing to assert that login controls and the submit button stay inside the viewport at every tested size and 200 percent text.
+
+### Removed
+
+- Retired the Authentik accessibility, CSP, known-device-cookie, blueprint-apply-failure and blueprint-transaction-lock source patches together with their patch-only fixtures; the corresponding behavioral checks now run against the unmodified upstream package.
+
+## 0.1.2 — 2026-12-05
+
+### Changed
+
+- Use Nix's native signed binary substitution for individual packages in CI and release preparation; retain content-keyed grouped closure caches and the verified per-run/release handoff, and remove the per-store-path cache action and its GitHub API traffic.
+- Avoid invalidating the existing cache schema, avoid recompressing already gzipped NAR streams, and retain recently used source archives so a cached VM-driver delta can restore its missing application roots instead of importing an incomplete closure.
+- Complete the older generation's first locked reboot and unlock before hashing persistent state during package-upgrade qualification, and keep Authentik's rotated first-boot key and byte-for-byte KeePass verification intact.
+- Keep the authenticated Cockpit page alive while Authentik's CSP is exercised in a second tab of the same browser context, preserving every page-error and CSP assertion across both tabs.
+- Prepare the exact-main coverage baseline from a corrected, pinned revision without skipping tests, weakening the coverage threshold, or changing production behavior.
+
+## 0.1.1 — 2026-12-04
+
+### Changed
+
+- Parallelize independent CI qualification, separate basic and merge check identities, and pin installer media per run.
+- Limit package-upgrade qualification to the core OS transition and configuration/data preservation across reboot; keep full V2 lifecycle and browser qualification on their existing fresh-install and integration paths.
+- Derive encrypted VM watchdog budgets from the phase manifest; serialize Authentik blueprint transactions and repair native scanner controls.
+
 ## 0.1.0 — 2026-08-25
 
 ### Added

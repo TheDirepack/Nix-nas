@@ -188,7 +188,7 @@ func (s *Setup) run(argv []string, opts RunOpts) (Completed, error) {
 		return Completed{}, err
 	}
 	result.Command = argv
-	rendered := strings.Join(argv, " ")
+	rendered := renderCommand(argv)
 	if result.ReturnCode == 124 {
 		return result, setupErrorf("Command timed out after %s seconds: %s", formatSeconds(opts.Timeout), rendered)
 	}
@@ -203,6 +203,19 @@ func (s *Setup) run(argv []string, opts RunOpts) (Completed, error) {
 		return result, setupErrorf("Command failed: %s: %s", rendered, detail)
 	}
 	return result, nil
+}
+
+// renderCommand joins argv for messages that reach job documents and logs. The
+// coordination token would let a reader act under this operation's lock.
+func renderCommand(argv []string) string {
+	words := make([]string, len(argv))
+	for i, word := range argv {
+		if strings.HasPrefix(word, oplock.CoordinationTokenEnv+"=") {
+			word = oplock.CoordinationTokenEnv + "=" + secret.Redacted
+		}
+		words[i] = word
+	}
+	return strings.Join(words, " ")
 }
 
 func (s *Setup) currentUsername() string { return s.Username() }

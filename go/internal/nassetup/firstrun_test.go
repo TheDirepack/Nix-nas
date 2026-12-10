@@ -256,11 +256,11 @@ func TestPasswordVerifierIsSaltedAndBoundToTheInputs(t *testing.T) {
 	mustOK(t, err)
 	second, err := passwordVerifier(plan, keepass)
 	mustOK(t, err)
-	if first.Salt == second.Salt || first.Digest == second.Digest || first.Algorithm != PasswordVerifierAlgorithm {
+	if first.Salt == second.Salt || first.Digest == second.Digest || first.Algorithm != secret.VerifierAlgorithm {
 		t.Fatalf("%+v %+v", first, second)
 	}
-	check := func(v journalVerifier, plan *accountPlan, keepass secret.KeePassPassword) bool {
-		matched, err := v.matches(plan, keepass)
+	check := func(v secret.Verifier, plan *accountPlan, keepass secret.KeePassPassword) bool {
+		matched, err := verifierMatches(v, plan, keepass)
 		mustOK(t, err)
 		return matched
 	}
@@ -271,7 +271,7 @@ func TestPasswordVerifierIsSaltedAndBoundToTheInputs(t *testing.T) {
 	if check(first, changed, keepass) {
 		t.Fatal("the account passwords are bound")
 	}
-	for _, broken := range []journalVerifier{{}, {first.Algorithm, "zz", first.Digest}, {"sha256", first.Salt, first.Digest}} {
+	for _, broken := range []secret.Verifier{{}, {Algorithm: first.Algorithm, Salt: "zz", Digest: first.Digest}, {Algorithm: "sha256", Salt: first.Salt, Digest: first.Digest}} {
 		if check(broken, plan, keepass) {
 			t.Fatalf("%+v matched", broken)
 		}

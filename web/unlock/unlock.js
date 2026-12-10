@@ -57,8 +57,9 @@
         method: "POST",
         credentials: "same-origin",
         redirect: "manual",
-        headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({password}),
+        // The body is the password itself; a typed array keeps this exact type.
+        headers: {"Content-Type": "application/octet-stream"},
+        body: new TextEncoder().encode(password),
       });
       const body = await readJson(response);
       if (!body) {

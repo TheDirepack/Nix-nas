@@ -46,21 +46,21 @@ class KeePassSetupCommandTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertNotIn(self.password, result.stdout + result.stderr)
 
-    def test_verifier_round_trip_mismatch_and_legacy_emit_no_plaintext(self) -> None:
+    def test_verifier_round_trip_and_mismatch_emit_no_plaintext(self) -> None:
         payload = f"{self.password}\n1\nalice\ntest account password\n"
         created = self.invoke("verifier", "create", payload=payload)
         self.assertEqual(created.returncode, 0, created.stderr)
-        self.assertEqual(set(json.loads(created.stdout)), {"algorithm", "salt", "digest"})
+        algorithm, salt, digest = created.stdout.splitlines()
+        self.assertRegex(salt, r"\A[0-9a-f]{32}\Z")
+        self.assertRegex(digest, r"\A[0-9a-f]{64}\Z")
         verified = self.invoke("verifier", "verify", payload=created.stdout + payload)
         self.assertEqual(verified.returncode, 0, verified.stderr)
         mismatch = self.invoke("verifier", "verify", payload=created.stdout + payload.replace("alice", "bob"))
         self.assertEqual(mismatch.returncode, 3, mismatch.stderr)
-        malformed = self.invoke("verifier", "verify", payload="invalid\n" + payload)
+        malformed = self.invoke("verifier", "verify", payload=f"{algorithm}\nzz\n{digest}\n" + payload)
         self.assertEqual(malformed.returncode, 3, malformed.stderr)
-        legacy = self.invoke("verifier", "legacy", payload=payload)
-        self.assertEqual(legacy.returncode, 0, legacy.stderr)
-        self.assertEqual(set(json.loads(legacy.stdout)), {"alice"})
-        for result in (created, verified, mismatch, malformed, legacy):
+        self.assertEqual(self.invoke("verifier", "legacy", payload=payload).returncode, 2)
+        for result in (created, verified, mismatch, malformed):
             self.assertNotIn(self.password, result.stdout + result.stderr)
             self.assertNotIn("test account password", result.stdout + result.stderr)
 

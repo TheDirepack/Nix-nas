@@ -20,7 +20,10 @@ ensures r1 == nil ==> forall i int :: { &r0[i] } 0 <= i && i < len(r0) ==> acc(&
 decreases _
 func ReadAll(r Reader) (r0 []byte, r1 error)
 
+requires forall i int :: { &buf[i] } 0 <= i && i < len(buf) ==> acc(&buf[i])
+ensures forall i int :: { &buf[i] } 0 <= i && i < len(buf) ==> acc(&buf[i])
 ensures 0 <= n && n <= len(buf)
+ensures err == nil ==> n == len(buf)
 decreases _
 func ReadFull(r Reader, buf []byte) (n int, err error)
 
@@ -31,6 +34,7 @@ type ByteReader interface {
 	pred Mem()
 
 	preserves Mem()
+	decreases
 	ReadByte() (r0 byte, r1 error)
 }
 
@@ -41,10 +45,16 @@ type Closer interface {
 type ReadCloser interface {
 	Close() (r0 error)
 
+	requires forall i int :: { &p[i] } 0 <= i && i < len(p) ==> acc(&p[i])
+	ensures forall i int :: { &p[i] } 0 <= i && i < len(p) ==> acc(&p[i])
+	ensures 0 <= n && n <= len(p)
 	Read(p []byte) (n int, err error)
 }
 
 type Reader interface {
+	requires forall i int :: { &p[i] } 0 <= i && i < len(p) ==> acc(&p[i])
+	ensures forall i int :: { &p[i] } 0 <= i && i < len(p) ==> acc(&p[i])
+	ensures 0 <= n && n <= len(p)
 	Read(p []byte) (n int, err error)
 }
 

@@ -3,12 +3,12 @@ package nassetup
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,9 +16,15 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
+	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 )
 
-const defaultProbe = 30 * time.Second
+const (
+	defaultProbe = 30 * time.Second
+
+	storageUnconfirmed    = "Refusing to create the pool: repeat --confirm-storage-device once for every configured storage.devices path"
+	storageNotDestructive = "Creating a new ZFS pool requires --allow-destructive-storage"
+)
 
 func (s *Setup) listExists(program, name string, timeout time.Duration) (bool, error) {
 	result, err := s.run([]string{program, "list", "-H", name}, RunOpts{NoCheck: true, Timeout: timeout})
@@ -75,7 +81,7 @@ func newCreationRequest(storage setupconfig.Storage) *creationRequest {
 
 // validateStorageRequest returns the identity snapshot of the devices a new
 // pool would be created on, or nil when the pool already exists.
-func (s *Setup) validateStorageRequest(storage setupconfig.Storage, confirmed []string, allowDestructive bool) ([]map[string]string, error) {
+func (s *Setup) validateStorageRequest(storage setupconfig.Storage, confirmed []string, allowDestructive bool) ([]setuprule.DeviceIdentity, error) {
 	exists, err := s.poolExists(defaultProbe)
 	if err != nil {
 		return nil, err
@@ -92,10 +98,10 @@ func (s *Setup) validateStorageRequest(storage setupconfig.Storage, confirmed []
 	sort.Strings(sortedConfirmed)
 	sort.Strings(sortedDevices)
 	if len(confirmed) != len(devices) || strings.Join(sortedConfirmed, "\x00") != strings.Join(sortedDevices, "\x00") {
-		return nil, setupErrorf("Refusing to create the pool: repeat --confirm-storage-device once for every configured storage.devices path")
+		return nil, setupErrorf(storageUnconfirmed)
 	}
 	if !allowDestructive {
-		return nil, setupErrorf("Creating a new ZFS pool requires --allow-destructive-storage")
+		return nil, setupErrorf(storageNotDestructive)
 	}
 	var missing, notBlock, aliases []string
 	underlying := map[uint64]string{}
@@ -131,7 +137,7 @@ func (s *Setup) validateStorageRequest(storage setupconfig.Storage, confirmed []
 	if err := s.validateUnusedDevices(underlying, order); err != nil {
 		return nil, err
 	}
-	snapshot := make([]map[string]string, 0, len(order))
+	snapshot := make([]setuprule.DeviceIdentity, 0, len(order))
 	for _, number := range order {
 		identity, err := s.storageDeviceIdentity(underlying[number], number)
 		if err != nil {
@@ -152,30 +158,30 @@ func readTrimmed(path string) (string, error) {
 	return strings.TrimSpace(string(raw)), err
 }
 
-func (s *Setup) storageDeviceIdentity(device string, number uint64) (map[string]string, error) {
+func (s *Setup) storageDeviceIdentity(device string, number uint64) (setuprule.DeviceIdentity, error) {
 	identity := majorMinor(number)
 	sysPath, err := filepath.EvalSymlinks(filepath.Join(s.Cfg.SysBlockRoot, identity))
 	if err != nil {
-		return nil, err
+		return setuprule.DeviceIdentity{}, err
 	}
 	start, disk := "", sysPath
 	if _, err := os.Stat(filepath.Join(sysPath, "partition")); err == nil {
 		if start, err = readTrimmed(filepath.Join(sysPath, "start")); err != nil {
-			return nil, err
+			return setuprule.DeviceIdentity{}, err
 		}
 		disk = filepath.Dir(sysPath)
 	}
 	diskSeq, err := readTrimmed(filepath.Join(disk, "diskseq"))
 	if err != nil {
-		return nil, err
+		return setuprule.DeviceIdentity{}, err
 	}
 	size, err := readTrimmed(filepath.Join(sysPath, "size"))
 	if err != nil {
-		return nil, err
+		return setuprule.DeviceIdentity{}, err
 	}
-	return map[string]string{
-		"path": device, "majorMinor": identity, "sysPath": sysPath,
-		"diskSeq": diskSeq, "start": start, "size": size,
+	return setuprule.DeviceIdentity{
+		Path: device, MajorMinor: identity, SysPath: sysPath,
+		DiskSeq: diskSeq, Start: start, Size: size,
 	}, nil
 }
 
@@ -350,34 +356,33 @@ func (s *Setup) managedDatasetEncrypted() bool {
 	return completed.ReturnCode != 0 || strings.TrimSpace(completed.Stdout) != "off"
 }
 
-// setupStorage hands the validated disk snapshot to the host storage unit.
-// The KeePass password follows the plan on stdin only when the dataset is encrypted.
-func (s *Setup) setupStorage(storage setupconfig.Storage, keepass secret.KeePassPassword, confirmed []string, allowDestructive, encrypt bool, validated []map[string]string) (storageResult, error) {
-	if validated == nil {
-		var err error
-		if validated, err = s.validateStorageRequest(storage, confirmed, allowDestructive); err != nil {
-			return storageResult{}, err
+// storagePlanLines is the plan in the line format of cmd/nas-setup-storage.
+func storagePlanLines(request *creationRequest, encrypt bool, devices []setuprule.DeviceIdentity) []string {
+	word := func(value bool, yes, no string) string {
+		if value {
+			return yes
 		}
+		return no
 	}
+	encryption := word(encrypt, "encrypted", "unencrypted")
+	if request == nil || len(devices) == 0 {
+		return []string{encryption, "existing"}
+	}
+	lines := []string{encryption, "create", request.Topology, strconv.Itoa(request.Ashift),
+		word(request.WipeDevices, "wipe", "keep"), strconv.Itoa(len(devices))}
+	for _, disk := range devices {
+		lines = append(lines, disk.Path, disk.MajorMinor, disk.SysPath, disk.DiskSeq, word(disk.Start == "", "-", disk.Start), disk.Size)
+	}
+	return lines
+}
+
+// setupStorage hands the approved disks to the host storage unit. The helper
+// refuses when the pool's presence no longer matches them. The KeePass password
+// follows the plan on stdin only when the dataset is encrypted.
+func (s *Setup) setupStorage(storage setupconfig.Storage, keepass secret.KeePassPassword, encrypt bool, approved setuprule.ApprovedDevices) (storageResult, error) {
 	request := newCreationRequest(storage)
-	plan := struct {
-		Devices     []map[string]string `json:"devices"`
-		Encrypted   bool                `json:"encrypted"`
-		Topology    string              `json:"topology,omitempty"`
-		Ashift      int                 `json:"ashift,omitempty"`
-		WipeDevices *bool               `json:"wipeDevices,omitempty"`
-	}{Devices: validated, Encrypted: encrypt}
-	if plan.Devices == nil {
-		plan.Devices = []map[string]string{}
-	}
-	if len(validated) > 0 && request != nil {
-		plan.Topology, plan.Ashift, plan.WipeDevices = request.Topology, request.Ashift, &request.WipeDevices
-	}
-	encoded, err := json.Marshal(plan)
-	if err != nil {
-		return storageResult{}, err
-	}
-	holders := []secret.Holder{secret.FromBytes(encoded)}
+	plan := storagePlanLines(request, encrypt, approved.Devices())
+	holders := []secret.Holder{secret.FromBytes([]byte(strings.Join(plan, "\n")))}
 	if encrypt {
 		holders = append(holders, keepass)
 	}

@@ -8,12 +8,22 @@
       description = "Mount point of the dedicated ZFS dataset containing NAS shares.";
     };
     zfsPool = lib.mkOption {
-      type = lib.types.strMatching "^[A-Za-z0-9][A-Za-z0-9_.:-]*$";
+      # zpool reserves names that also name a vdev type.
+      type = lib.types.addCheck (lib.types.strMatching "^[A-Za-z][A-Za-z0-9_.:-]{0,127}$") (
+        name:
+        name != "log"
+        && !(lib.any (prefix: lib.hasPrefix prefix name) [
+          "mirror"
+          "raidz"
+          "draid"
+          "spare"
+        ])
+      );
       default = "tank";
       description = "ZFS pool imported for the NAS.";
     };
     zfsDataset = lib.mkOption {
-      type = lib.types.strMatching "^[A-Za-z0-9][A-Za-z0-9_.:-]*(/[A-Za-z0-9][A-Za-z0-9_.:-]*)+$";
+      type = lib.types.strMatching "^[A-Za-z][A-Za-z0-9_.:-]*(/[A-Za-z0-9][A-Za-z0-9_.:-]*)+$";
       default = "tank/nas";
       description = "Child ZFS dataset recursively managed by Sanoid and mounted at nas.zfsRoot.";
     };

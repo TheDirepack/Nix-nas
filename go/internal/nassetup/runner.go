@@ -89,9 +89,11 @@ func promptNoEcho(label string) (secret.Secret, error) {
 }
 
 func readLine(file *os.File) []byte {
-	buffer := make([]byte, 0, 256)
+	// Growing would leave partial copies of the secret behind.
+	buffer := make([]byte, 0, 4*4099)
 	one := make([]byte, 1)
-	for len(buffer) < 4*4099 {
+	defer clear(one)
+	for len(buffer) < cap(buffer) {
 		n, err := file.Read(one)
 		if n == 1 {
 			if one[0] == '\n' {

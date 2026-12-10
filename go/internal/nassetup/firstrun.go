@@ -12,6 +12,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
 	"github.com/TheDirepack/Nix-nas/go/internal/setupkp"
+	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 )
 
 // stage describes how one journaled step runs and what proves it still holds.
@@ -96,16 +97,22 @@ func (s *Setup) verifyOrCreateDatabase(keepass secret.KeePassPassword, create bo
 }
 
 // verifyJournalPasswordInputs binds a resumed journal to the passwords it
-// started with. Journals that never recorded a verifier are not checked.
+// started with. A journal may lack a usable verifier only before its first step.
 func (s *Setup) verifyJournalPasswordInputs(plan *accountPlan, keepass secret.KeePassPassword) error {
 	view, _, err := s.loadJournal()
 	if err != nil {
 		return err
 	}
-	if view == nil || view.Workflow != Workflow || view.Status == "complete" || view.Status == "cancelled" || view.Verifier == nil {
+	if view == nil || view.Workflow != Workflow || view.Status == "complete" || view.Status == "cancelled" {
 		return nil
 	}
-	matched, err := view.Verifier.matches(plan, keepass)
+	if view.Verifier == nil {
+		if !view.Started {
+			return nil
+		}
+		return &opjournal.JournalError{Msg: "The interrupted first-run-v2 operation recorded no password verifier, so it cannot be resumed safely"}
+	}
+	matched, err := verifierMatches(*view.Verifier, plan, keepass)
 	if err != nil {
 		return err
 	}
@@ -196,16 +203,16 @@ func (s *Setup) readKeepassPassword(fromStdin bool) (secret.Secret, error) {
 // takes the handle its prerequisite returned, so the compiler enforces the
 // order of the journaled phases.
 type firstRun struct {
-	s                *Setup
-	args             FirstRunArgs
-	config           *setupconfig.Config
-	plan             *accountPlan
-	journal          *opjournal.OperationJournal
-	keepass          secret.KeePassPassword
-	admin            administrator
-	digest           PlanDigest
-	validatedDevices []map[string]string
-	started          int64
+	s        *Setup
+	args     FirstRunArgs
+	config   *setupconfig.Config
+	plan     *accountPlan
+	journal  *opjournal.OperationJournal
+	keepass  secret.KeePassPassword
+	admin    administrator
+	digest   PlanDigest
+	approved setuprule.ApprovedDevices
+	started  int64
 }
 
 func (s *Setup) firstRunLocked(args FirstRunArgs) (*setupReport, error) {
@@ -241,15 +248,14 @@ func (s *Setup) firstRunLocked(args FirstRunArgs) (*setupReport, error) {
 	if storageInterrupted(summarize(view)) {
 		return nil, setupErrorf("Setup stopped during storage mutation. %s", RecoveryGuidance)
 	}
-	validatedDevices, err := s.validateStorageRequest(config.Storage, args.ConfirmStorageDevice, args.AllowDestructiveStorage)
+	snapshot, err := s.validateStorageRequest(config.Storage, args.ConfirmStorageDevice, args.AllowDestructiveStorage)
 	if err != nil {
 		return nil, err
 	}
-	if len(validatedDevices) > 0 && !storageSnapshotMatches(reviewed.Storage.Devices, validatedDevices) {
-		return nil, setupErrorf("The storage devices changed after the plan was confirmed; refresh Cockpit and review the plan again")
-	}
-	if len(validatedDevices) > 0 && view != nil && (view.StorageMutation == "create" || view.StorageMutation == "reuse") && view.HasStorageStep {
-		return nil, setupErrorf("Recover or import the original ZFS pool %s; setup will not recreate it", s.Cfg.ZFSPool)
+	mutated := view != nil && (view.StorageMutation == "create" || view.StorageMutation == "reuse") && view.HasStorageStep
+	approved, err := s.approveStorage(reviewed.Storage.Devices, snapshot, args, mutated)
+	if err != nil {
+		return nil, err
 	}
 	if err := s.validateServiceRequest(config.Services); err != nil {
 		return nil, err
@@ -263,7 +269,7 @@ func (s *Setup) firstRunLocked(args FirstRunArgs) (*setupReport, error) {
 	defer func() { passwordSecret.Destroy() }()
 	started := s.Now().Unix()
 
-	run := &firstRun{s: s, args: args, config: config, plan: plan, digest: digest, validatedDevices: validatedDevices, started: started}
+	run := &firstRun{s: s, args: args, config: config, plan: plan, digest: digest, approved: approved, started: started}
 	if args.KeepassPassword != nil {
 		run.keepass = args.KeepassPassword.Password()
 	} else if passwordSecret, err = s.readKeepassPassword(args.KeepassPasswordStdin); err != nil {
@@ -322,7 +328,7 @@ func (s *Setup) firstRunLocked(args FirstRunArgs) (*setupReport, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, present := run.journal.Value["passwordVerifier"]; !present {
+	if _, present := run.journal.Value["passwordVerifier"].(map[string]any); !present {
 		verifier, err := passwordVerifier(plan, run.keepass)
 		if err != nil {
 			return nil, err
@@ -439,10 +445,13 @@ func (r *firstRun) secrets(prev databaseReady) (secretsReady, error) {
 func (r *firstRun) storage(prev secretsReady) (storageReadyH, error) {
 	r.s.progress("creating or validating managed ZFS storage")
 	if !r.journal.StepComplete("storage") {
-		metadata, _ := r.journal.Value["metadata"].(map[string]any)
+		metadata, ok := r.journal.Value["metadata"].(map[string]any)
+		if !ok {
+			return storageReadyH{}, setupErrorf("The first-run journal has no metadata to record the storage mutation in")
+		}
 		if _, recorded := metadata["storageMutation"]; !recorded {
 			mutation := "reuse"
-			if len(r.validatedDevices) > 0 {
+			if len(r.approved.Devices()) > 0 {
 				mutation = "create"
 			}
 			metadata["storageMutation"] = mutation
@@ -453,7 +462,7 @@ func (r *firstRun) storage(prev secretsReady) (storageReadyH, error) {
 	}
 	result, err := runStage(r.journal, "storage", stage[storageResult]{manualRecovery: true, postcondition: func(storageResult) bool { return r.s.storageReady(0) }},
 		func() (storageResult, error) {
-			return r.s.setupStorage(r.config.Storage, r.keepass, r.args.ConfirmStorageDevice, r.args.AllowDestructiveStorage, r.args.EncryptStorage, r.validatedDevices)
+			return r.s.setupStorage(r.config.Storage, r.keepass, r.args.EncryptStorage, r.approved)
 		})
 	return storageReadyH{prev, result}, err
 }

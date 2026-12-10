@@ -13,6 +13,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournal"
 	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
+	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 )
 
 var (
@@ -94,9 +95,9 @@ func (s *Setup) pruneFirstStartJobResults(root, keep string) {
 		slots--
 	}
 	slots = max(0, slots)
-	now := s.Now().UnixNano()
+	now := max(0, s.Now().UnixNano())
 	for index, item := range candidates {
-		tooOld := s.Cfg.JobRetainSeconds > 0 && now-item.modTime > s.Cfg.JobRetainSeconds*1_000_000_000
+		tooOld := setuprule.Expired(now, max(0, item.modTime), s.Cfg.JobRetainSeconds)
 		if index >= slots || tooOld {
 			_ = os.Remove(item.path)
 		}

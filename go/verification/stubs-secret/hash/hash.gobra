@@ -6,13 +6,34 @@
 package hash
 
 type Hash interface {
+	pred Mem()
+
+	// Written is everything hashed since the state was created.
+	ghost
+	requires acc(Mem(), _)
+	decreases
+	pure Written() (ghost res seq[byte])
+
 	BlockSize() (r0 int)
 
 	Reset()
 
 	Size() (r0 int)
 
+	// "Sum appends the current hash to b and returns the resulting slice."
+	requires acc(Mem(), 1/2)
+	requires forall i int :: { &b[i] } 0 <= i && i < len(b) ==> acc(&b[i])
+	ensures acc(Mem(), 1/2)
+	ensures forall i int :: { &r0[i] } 0 <= i && i < len(r0) ==> acc(&r0[i])
+	decreases
 	Sum(b []byte) (r0 []byte)
 
+	// "Write (via the embedded io.Writer interface) adds more data to the running hash. It never returns an error."
+	requires Mem()
+	requires forall i int :: { &p[i] } 0 <= i && i < len(p) ==> acc(&p[i], 1/1024)
+	ensures forall i int :: { &p[i] } 0 <= i && i < len(p) ==> acc(&p[i], 1/1024)
+	ensures Mem() && Written() == old(Written()) ++ seq(p)
+	ensures err == nil && n == len(p)
+	decreases
 	Write(p []byte) (n int, err error)
 }

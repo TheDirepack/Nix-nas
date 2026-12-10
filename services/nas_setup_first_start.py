@@ -12,6 +12,7 @@ import re
 from typing import Any
 
 from nas_setup_config import SetupError, normalize_secret_line, validate_keepass_password_strength
+from nas_syncthing_devices import LINUX_ACCOUNT_RE
 
 
 _REQUEST_KEYS = {
@@ -75,7 +76,7 @@ def validate_first_start_administrator(administrator: Any) -> dict[str, str]:
         ):
             raise SetupError(f"Administrator {field} must be a bounded nonempty single-line value")
     username = administrator["username"]
-    if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}", username):
+    if not LINUX_ACCOUNT_RE.fullmatch(username):
         raise SetupError("Administrator username is invalid")
     if username == "akadmin":
         raise SetupError("Administrator username is the reserved bootstrap identity")
