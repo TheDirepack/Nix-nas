@@ -652,3 +652,42 @@ func (a Account) String() string { return a.s }
 // @ ensures res == a.String() && res == a.ArgValue()
 // @ decreases
 func (a Account) ArgString() (res string) { return a.s }
+
+// Rel is a clean relative path: one or more components joined by single
+// slashes, none of them empty, "." or "..", and no control characters.
+type Rel struct{ s string }
+
+/*@
+// RelSpec holds for a clean relative path, so joining it below a directory
+// never names the directory itself or anything outside it.
+ghost
+opaque
+decreases
+pure func RelSpec(s string) bool {
+	return ComponentSpec(s, 0) && PrintableSpec(s) && ComponentsSpec(s)
+}
+
+// IsValid is the invariant of every constructed Rel.
+ghost
+decreases
+pure func (r Rel) IsValid() bool { return RelSpec(r.String()) }
+@*/
+
+// NewRel accepts only a path that is already a clean relative path.
+//
+// @ ensures err == nil ==> res.String() == s && res.IsValid()
+// @ ensures (err == nil) == RelSpec(s)
+// @ decreases
+func NewRel(s string) (res Rel, err error) {
+	// @ ghost valid := reveal RelSpec(s)
+	if !StartsComponent(s, 0) || !printable(s) || !cleanComponents(s) {
+		return Rel{}, fmt.Errorf("unsafe relative path %q", s)
+	}
+	return Rel{s: s}, nil
+}
+
+// String returns the relative path.
+//
+// @ pure
+// @ decreases
+func (r Rel) String() string { return r.s }

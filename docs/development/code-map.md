@@ -29,7 +29,7 @@ Managed Services V2 has one mutable desired-state authority: `/var/lib/nas-contr
 | `nas_identity_sync.py` | Authentik and Syncthing I/O/reconciliation entry point | `test_identity_sync.py` |
 | `nas_identity_model.py` | Pure identity, account-plan, and Syncthing desired-state model | `test_identity_sync.py` |
 | `nas_cockpit_api.py` | Private Cockpit action worker and first-start Unix socket, including peer and setup capability checks | `test_cockpit_api.py` |
-| `nas_backup_status.py` | `nas-backup-status`: classifies the configured Restic repository location without printing it, records unit results, and gates installation readiness; consumes the Nix policy from `modules/nas/internal/backup-policy.nix` | `test_backup_status.py`, `tests/nixos/backup-policy-eval.nix` |
+| `nas_backup_status.py` | `nas-backup-status`: classifies the configured Restic repository location without printing it, records unit results, and gates installation readiness; consumes the Nix policy from `modules/nas/internal/backup-policy.nix`. The Go port is `go/internal/backupstatus/`, with the verified location rules in `go/internal/backuprule/` | `test_backup_status.py`, `tests/nixos/backup-policy-eval.nix` |
 | `nas_operation_lock.py` | One cross-process mutation flock; class labels constrain nested work and active metadata is advisory | `test_operation_lock.py`, `test_cockpit_api.py` |
 | `nas_operation_journal.py` | Durable resumable-operation phases and manual-recovery stop semantics | `test_setup.py`, `test_identity_sync.py` |
 | `nas_state.py` | State export, manifest and registry policy, bounded tar decoding, drift, quiesce, and restore recovery | `test_state.py`, `test_state_archive_bounds.py`, `test_v2_state_authority.py` |
@@ -129,6 +129,7 @@ and reconcile unit's command search paths.
 - `go/cmd/nas-keepass-setup/` and `go/internal/setupkp/` own KDBX verification and creation. The Go secret package owns strength checks and scrypt verification, including the legacy migration check called by the Python setup worker.
 - `modules/nas/internal/secret-tools.nix` packages the Go commands and generates the activation configuration from Nix options.
 - `go/internal/stateio/` implements extraction writes, HMAC and payload digest verification, and per-authority replace/remove for the installed `nas-state` wrapper. The wrapper selects its private helper by Nix store path. The source Python suite can still run without the helper. `scripts/go-coverage.py` runs the state tests with the Go helper enabled.
+- `go/internal/nasstate/` is the Go port of `nas-state`, not installed yet. It extracts in process through `stateio.Extraction`. `go/internal/staterule/` holds its verified member-name, identifier and size rules.
 
 ## Validation
 

@@ -211,3 +211,16 @@ func TestMustConstructorsPanicOnInvalidInput(t *testing.T) {
 		})
 	}
 }
+
+func TestNewRel(t *testing.T) {
+	for _, good := range []string{"a", "payload/x", "a/.b/..c/...", "a b/c"} {
+		if r, err := NewRel(good); err != nil || r.String() != good {
+			t.Fatalf("NewRel(%q) = %v, %v", good, r, err)
+		}
+	}
+	for _, bad := range []string{"", "/a", "a/", "a//b", ".", "..", "./a", "a/..", "a/./b", "a\x00b", "a\nb", "a\x7f"} {
+		if _, err := NewRel(bad); err == nil {
+			t.Fatalf("NewRel(%q) unexpectedly succeeded", bad)
+		}
+	}
+}

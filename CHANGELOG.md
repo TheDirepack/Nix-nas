@@ -4,6 +4,24 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.1.7 — 2026-12-10
+
+### Added
+
+- Port `nas-state` bundles and `nas-backup-status` to Go (`go/internal/nasstate`, `go/internal/backupstatus`). The binaries are built and tested but the installed commands are still the Python ones.
+
+### Changed
+
+- The Go `nas-state` extracts a bundle in process and streams database dumps to the restore command instead of reading them into memory.
+- The Go `nas-backup-status` accepts only `schemaVersion` 1 as an integer, refuses unknown policy and record fields and option abbreviations, and writes UTC timestamps.
+
+### Security
+
+- Verify with Gobra the bundle member names, digests and authority names, the size and free-space arithmetic, extraction (one write per clean relative name), the bundle signature, and the backup repository location and readiness rules.
+- Refuse out-of-range `nas-state` limits instead of clamping them, so a negative or oversized value cannot overflow a size total or the rollback retention time.
+- Refuse quiesce owner units from the effective configuration that are not valid unit names before they reach `systemctl`.
+- Decode `\ooo` escapes in the mount table as one byte, as the kernel writes them.
+
 ## 0.1.6 — 2026-12-10
 
 ### Added

@@ -1,4 +1,4 @@
-package main
+package stateio
 
 import (
 	"bytes"
@@ -13,7 +13,9 @@ import (
 	"unicode/utf8"
 )
 
-func decodeKey(raw []byte) ([]byte, error) {
+// @ requires forall i int :: { &raw[i] } 0 <= i && i < len(raw) ==> acc(&raw[i], 1/2)
+// @ ensures err == nil ==> forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i], 1/2)
+func decodeKey(raw []byte) (res []byte, err error) {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) < 64 || len(raw) > 256 {
 		return nil, errors.New("invalid format: must be 64-256 hex digits")
@@ -25,6 +27,7 @@ func decodeKey(raw []byte) ([]byte, error) {
 	if len(bytes.Trim(key, "\x00")) == 0 {
 		return nil, errors.New("must not be all zeros")
 	}
+	// @ assert 64 <= len(raw) && len(raw) <= 256
 	return key, nil
 }
 
@@ -40,6 +43,7 @@ func digestPath(filename string) (string, error) {
 		return "", err
 	}
 	digest := sha256.New()
+	// @ invariant forall i int :: { &items[i] } 0 <= i && i < len(items) ==> acc(&items[i]) && items[i].info != nil
 	for _, item := range items {
 		if !utf8.ValidString(item.relative) {
 			return "", errors.New("invalid UTF-8 in state authority")
