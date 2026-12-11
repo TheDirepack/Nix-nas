@@ -207,8 +207,8 @@ func (m *Manager) exportQuiesceUnits() ([]string, error) {
 	if m.cfg.QuiesceUnitsJSON != nil {
 		return parseUnitList(*m.cfg.QuiesceUnitsJSON, "NAS_STATE_QUIESCE_UNITS_JSON")
 	}
-	if units, ok := m.effectiveQuiesceUnits(); ok {
-		return units, nil
+	if units, ok, err := m.effectiveQuiesceUnits(); err != nil || ok {
+		return units, err
 	}
 	return append([]string(nil), defaultQuiesceUnits...), nil
 }
@@ -240,22 +240,25 @@ func orderedObject(raw json.RawMessage) ([]orderedKey, bool) {
 	return result, true
 }
 
-func (m *Manager) effectiveQuiesceUnits() ([]string, bool) {
+// effectiveQuiesceUnits adds the owner unit of every managed service in the
+// effective configuration. Each name reaches systemctl, so an invalid one
+// fails the export instead of being skipped.
+func (m *Manager) effectiveQuiesceUnits() ([]string, bool, error) {
 	raw, err := os.ReadFile(m.cfg.EffectivePath)
 	if err != nil {
-		return nil, false
+		return nil, false, nil
 	}
 	var data struct {
 		Services json.RawMessage `json:"services"`
 		Derived  json.RawMessage `json:"derived"`
 	}
 	if err := json.Unmarshal(raw, &data); err != nil {
-		return nil, false
+		return nil, false, nil
 	}
 	services, servicesOK := orderedObject(data.Services)
 	derived, derivedOK := orderedObject(data.Derived)
 	if !servicesOK || !derivedOK {
-		return nil, false
+		return nil, false, nil
 	}
 	managed := map[string]bool{}
 	for _, service := range services {
@@ -276,15 +279,19 @@ func (m *Manager) effectiveQuiesceUnits() ([]string, bool) {
 		}
 		runtime, ok := orderedObject(section.value)
 		if !ok {
-			return nil, false
+			return nil, false, nil
 		}
 		for _, item := range runtime {
 			var owner struct {
 				OwnerUnit string `json:"ownerUnit"`
 			}
-			if json.Unmarshal(item.value, &owner) == nil && owner.OwnerUnit != "" && managed[item.key] {
-				units = append(units, owner.OwnerUnit)
+			if json.Unmarshal(item.value, &owner) != nil || owner.OwnerUnit == "" || !managed[item.key] {
+				continue
 			}
+			if _, err := NewUnitName(owner.OwnerUnit); err != nil {
+				return nil, false, causedErrorf(err, "Effective configuration names an invalid owner unit for %s", item.key)
+			}
+			units = append(units, owner.OwnerUnit)
 		}
 	}
 	seen := map[string]bool{}
@@ -295,7 +302,7 @@ func (m *Manager) effectiveQuiesceUnits() ([]string, bool) {
 			unique = append(unique, unit)
 		}
 	}
-	return unique, true
+	return unique, true, nil
 }
 
 func (m *Manager) shouldQuiesceExport() bool {

@@ -173,7 +173,7 @@ func TestConfigFromEnv(t *testing.T) {
 		"NAS_STATE_ALLOW_UNPRIVILEGED": "1", "NAS_STATE_EXPORT_QUIESCE": "0", "NAS_STATE_QUIESCE_UNITS_JSON": "[]",
 		"NAS_STATE_RESTORE_UNITS_JSON": `["a"]`, "NAS_V2_EFFECTIVE": "/e", "NAS_STATE_PG_DUMP_COMMAND": `["x"]`,
 		"NAS_STATE_MAX_ARCHIVE_MEMBERS": "7", "NAS_STATE_MAX_ARCHIVE_BYTES": "99", "NAS_STATE_MAX_ARCHIVE_METADATA_BYTES": "5",
-		"NAS_STATE_ROLLBACK_RETAIN_COUNT": "0", "NAS_STATE_ROLLBACK_RETAIN_SECONDS": "-4", "NAS_STATE_COMMAND_OUTPUT_BYTES": "1",
+		"NAS_STATE_ROLLBACK_RETAIN_COUNT": "1", "NAS_STATE_ROLLBACK_RETAIN_SECONDS": "0", "NAS_STATE_COMMAND_OUTPUT_BYTES": "4096",
 	}
 	lookup := func(key string) (string, bool) { value, ok := env[key]; return value, ok }
 	cfg, err := ConfigFromEnv(lookup)
@@ -193,6 +193,19 @@ func TestConfigFromEnv(t *testing.T) {
 	env["NAS_STATE_MAX_ARCHIVE_BYTES"] = "lots"
 	_, err = ConfigFromEnv(lookup)
 	mustFail(t, err, "NAS_STATE_MAX_ARCHIVE_BYTES")
+	env["NAS_STATE_MAX_ARCHIVE_BYTES"] = "99"
+	// Out-of-range limits are refused rather than clamped.
+	for key, value := range map[string]string{
+		"NAS_STATE_MAX_ARCHIVE_MEMBERS": "0", "NAS_STATE_MAX_ARCHIVE_BYTES": "17592186044417",
+		"NAS_STATE_MAX_ARCHIVE_METADATA_BYTES": "-1", "NAS_STATE_ROLLBACK_RETAIN_COUNT": "0",
+		"NAS_STATE_ROLLBACK_RETAIN_SECONDS": "9223372036854775807", "NAS_STATE_COMMAND_OUTPUT_BYTES": "1",
+	} {
+		previous := env[key]
+		env[key] = value
+		_, err = ConfigFromEnv(lookup)
+		mustFail(t, err, key)
+		env[key] = previous
+	}
 }
 
 func TestMissingSigningKeyCannotEnableUnsignedBundles(t *testing.T) {

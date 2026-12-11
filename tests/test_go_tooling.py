@@ -26,7 +26,7 @@ def load_vendor_hash():
 
 class GoToolingTests(unittest.TestCase):
     def test_installed_command_help_and_unknown_option_contract(self) -> None:
-        for command in ("nas-keepass-setup", "nas-setup", "nas-unlock-api"):
+        for command in ("nas-keepass-setup", "nas-unlock-api"):
             executable = binary(command)
             for argument, status in (("--help", 0), ("--fuzz-unknown-option", 2)):
                 with self.subTest(command=command, argument=argument):
@@ -40,6 +40,25 @@ class GoToolingTests(unittest.TestCase):
                     )
                     self.assertEqual(result.returncode, status, result.stdout + result.stderr)
                     self.assertIn("usage", (result.stdout + result.stderr).lower())
+
+    def test_panicking_path_constructors_take_only_valid_literals(self) -> None:
+        # A Must constructor stops the program on bad input, so input must never reach one.
+        valid = {
+            "Abs": r"/|(?:/[\w@+-][\w.@+-]*)+",
+            "Name": r"[\w@+-][\w.@+-]*",
+            "Unit": r"[\w@-][\w.@-]*\.(?:service|socket|target|timer|path|mount)",
+            "Account": r"[a-z_][a-z0-9_-]{0,31}",
+        }
+        calls = 0
+        for source in sorted((ROOT / "go").rglob("*.go")):
+            if source.name.endswith("_test.go") or source.parent.name == "syspath":
+                continue
+            for use in re.finditer(r"\bsyspath\.Must(\w+)(\(\"([^\"\\]*)\"\))?", source.read_text(encoding="utf-8")):
+                with self.subTest(source=source.name, use=use.group(0)):
+                    self.assertIsNotNone(use.group(2), "argument is not a plain string literal")
+                    self.assertRegex(use.group(3), rf"\A(?:{valid[use.group(1)]})\Z")
+                calls += 1
+        self.assertGreater(calls, 0)
 
     def test_nar_hash_matches_nix_hash_for_files_executables_symlinks_and_directories(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
@@ -86,6 +105,13 @@ class GoToolingTests(unittest.TestCase):
         assert toolchain is not None
         pin = (ROOT / "go/toolchain.nix").read_text(encoding="utf-8")
         self.assertIn(f'version = "{toolchain.group(1)}";', pin)
+        self.assertIn("dontBuild = true;", pin)
+        self.assertNotIn("GOROOT_BOOTSTRAP", pin)
+        self.assertNotIn("./make.bash", pin)
+        self.assertIn("https://go.dev/dl/go", pin)
+        self.assertRegex(pin, r'linux-amd64 = "[a-f0-9]{64}";')
+        self.assertIn("doInstallCheck = true;", pin)
+        self.assertIn("CGO_ENABLED=0", pin)
 
     def test_gobra_runs_a_digest_pinned_image_over_opted_in_packages(self) -> None:
         script = (ROOT / "scripts/gobra-check.sh").read_text(encoding="utf-8")
@@ -100,13 +126,44 @@ class GoToolingTests(unittest.TestCase):
         go_module = re.search(r"(?m)^module (\S+)$", (go / "go.mod").read_text(encoding="utf-8"))
         assert go_module is not None
         self.assertEqual(module["module"], go_module.group(1))
+        self.assertGreater(module["assert_timeout"], 0)
         for include in module["includes"]:
             self.assertTrue((go / include).is_dir(), include)
         jobs = [path.parent for path in go.rglob("gobra.json") if "verification" not in path.parts]
         self.assertIn(go / "internal/hardening", jobs)
+        self.assertIn(go / "internal/syspath", jobs)
+        self.assertIn(go / "internal/hostfs", jobs)
         for job in jobs:
             with self.subTest(package=job.relative_to(go).as_posix()):
                 self.assertTrue(any(job.glob("*.go")), "gobra.json must sit in a Go package directory")
+
+    def test_ci_shards_run_every_proof_and_negative_control_once(self) -> None:
+        go = ROOT / "go"
+        script = (ROOT / "scripts/gobra-check.sh").read_text(encoding="utf-8")
+        declared = re.search(r"negative_packages=\((.*?)\)", script, re.S)
+        assert declared is not None
+        controls = {name for name in declared.group(1).split() if (go / name / "gobra.json").exists()}
+        jobs = {
+            path.parent.relative_to(go).as_posix()
+            for path in go.rglob("gobra.json")
+            if "verification" not in path.relative_to(go).parts
+        }
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        matrix = re.search(r"(?m)^        shard: \[([0-9, ]+)\]$", workflow)
+        assert matrix is not None
+        shards = [int(index) for index in matrix.group(1).split(",")]
+        self.assertEqual(shards, list(range(len(shards))))
+        units: list[str] = []
+        for index in shards:
+            units += subprocess.run(
+                [ROOT / "scripts/gobra-check.sh", "--list-shard", f"{index}/{len(shards)}"],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.splitlines()
+        expected = {f"baseline {job}" for job in jobs} | {f"negative {name}" for name in controls}
+        self.assertEqual(sorted(units), sorted(expected))
+        self.assertIn('timeout --kill-after=30 "$proof_timeout"', script)
 
 
 if __name__ == "__main__":

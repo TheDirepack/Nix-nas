@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
+	"github.com/TheDirepack/Nix-nas/go/internal/staterule"
 )
 
 // StateError is an expected appliance-state operation failure.
@@ -31,9 +34,7 @@ const (
 	BundleManifest  = "manifest.json"
 	PayloadRoot     = "payload"
 
-	maxMemberNameBytes = 4096
-	maxComponentBytes  = 255
-	copyChunk          = 1024 * 1024
+	copyChunk = 1024 * 1024
 )
 
 // Config carries every environment-selected path and limit.
@@ -41,12 +42,12 @@ type Config struct {
 	RollbackRoot          string
 	RuntimeRoot           string
 	RestoreJournal        string
-	MaxArchiveMembers     int
+	MaxArchiveMembers     int64
 	MaxArchiveBytes       int64
-	MaxMetadataBytes      int
-	RollbackRetainCount   int
+	MaxMetadataBytes      int64
+	RollbackRetainCount   int64
 	RollbackRetainSeconds int64
-	CommandOutputLimit    int
+	CommandOutputLimit    int64
 	ProducerVersion       string
 	SourceRevision        string
 	SigningKeyPath        string
@@ -101,16 +102,18 @@ func ConfigFromEnv(getenv Getenv) (Config, error) {
 		}
 		return nil
 	}
-	integer := func(key string, target *int64, floor int64) error {
+	// Out-of-range limits are refused, never clamped: staterule's overflow
+	// proofs assume these ranges.
+	integer := func(key string, target *int64, lo, hi int64) error {
 		value, ok := getenv(key)
 		if !ok {
 			return nil
 		}
 		parsed, err := strconv.ParseInt(value, 10, 64)
-		if err != nil {
-			return stateErrorf("%s must be an integer", key)
+		if err != nil || parsed < lo || parsed > hi {
+			return stateErrorf("%s must be an integer from %d to %d", key, lo, hi)
 		}
-		*target = max(floor, parsed)
+		*target = parsed
 		return nil
 	}
 	text("NAS_STATE_ROLLBACK_ROOT", &cfg.RollbackRoot)
@@ -136,25 +139,21 @@ func ConfigFromEnv(getenv Getenv) (Config, error) {
 		cfg.ExportQuiesce = value == "1"
 	}
 
-	members, archiveBytes, metadata := int64(cfg.MaxArchiveMembers), cfg.MaxArchiveBytes, int64(cfg.MaxMetadataBytes)
-	retainCount, retainSeconds, output := int64(cfg.RollbackRetainCount), cfg.RollbackRetainSeconds, int64(cfg.CommandOutputLimit)
 	for _, field := range []struct {
 		key    string
 		target *int64
-		floor  int64
+		lo, hi int64
 	}{
-		{"NAS_STATE_MAX_ARCHIVE_MEMBERS", &members, -1 << 62},
-		{"NAS_STATE_MAX_ARCHIVE_BYTES", &archiveBytes, -1 << 62},
-		{"NAS_STATE_MAX_ARCHIVE_METADATA_BYTES", &metadata, -1 << 62},
-		{"NAS_STATE_ROLLBACK_RETAIN_COUNT", &retainCount, 1},
-		{"NAS_STATE_ROLLBACK_RETAIN_SECONDS", &retainSeconds, 0},
-		{"NAS_STATE_COMMAND_OUTPUT_BYTES", &output, 4096},
+		{"NAS_STATE_MAX_ARCHIVE_MEMBERS", &cfg.MaxArchiveMembers, 1, staterule.MaxArchiveMembers},
+		{"NAS_STATE_MAX_ARCHIVE_BYTES", &cfg.MaxArchiveBytes, 1, staterule.MaxArchiveBytes},
+		{"NAS_STATE_MAX_ARCHIVE_METADATA_BYTES", &cfg.MaxMetadataBytes, 0, staterule.MaxMetadataBytes},
+		{"NAS_STATE_ROLLBACK_RETAIN_COUNT", &cfg.RollbackRetainCount, 1, staterule.MaxRetainCount},
+		{"NAS_STATE_ROLLBACK_RETAIN_SECONDS", &cfg.RollbackRetainSeconds, 0, setuprule.MaxRetainSeconds},
+		{"NAS_STATE_COMMAND_OUTPUT_BYTES", &cfg.CommandOutputLimit, staterule.MinOutputBytes, staterule.MaxOutputBytes},
 	} {
-		if err := integer(field.key, field.target, field.floor); err != nil {
+		if err := integer(field.key, field.target, field.lo, field.hi); err != nil {
 			return Config{}, err
 		}
 	}
-	cfg.MaxArchiveMembers, cfg.MaxArchiveBytes, cfg.MaxMetadataBytes = int(members), archiveBytes, int(metadata)
-	cfg.RollbackRetainCount, cfg.RollbackRetainSeconds, cfg.CommandOutputLimit = int(retainCount), retainSeconds, int(output)
 	return cfg, nil
 }

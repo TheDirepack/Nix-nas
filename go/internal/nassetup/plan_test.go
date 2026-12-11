@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
+	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 )
 
 // reviewedDisk installs a fake sysfs block device and answers Stat for path.
@@ -51,14 +52,14 @@ func TestReviewedStorageIdentityIsBoundToThePlanDigest(t *testing.T) {
 	if replacement.Equal(digest) {
 		t.Fatal("replacement identity produced the old digest")
 	}
-	snapshot := []map[string]string{{"path": "/dev/vdb", "majorMinor": "8:16", "sysPath": current.Storage.Devices[0].SysPath,
-		"diskSeq": "41", "start": "", "size": "2048"}}
-	if storageSnapshotMatches(current.Storage.Devices, snapshot) {
+	args := FirstRunArgs{ConfirmStorageDevice: []string{"/dev/vdb"}, AllowDestructiveStorage: true}
+	if _, err := s.approveStorage(current.Storage.Devices, confirmed.Storage.Devices, args, false); err == nil {
 		t.Fatal("a stale snapshot matched the replacement review")
 	}
-	snapshot[0]["diskSeq"], snapshot[0]["size"] = "99", "4096"
-	if !storageSnapshotMatches(current.Storage.Devices, snapshot) {
-		t.Fatal("the current snapshot did not match the reviewed identity")
+	approved, err := s.approveStorage(current.Storage.Devices, current.Storage.Devices, args, false)
+	mustOK(t, err)
+	if len(approved.Devices()) != 1 || approved.Devices()[0].DiskSeq != "99" {
+		t.Fatalf("approved %+v", approved.Devices())
 	}
 }
 
@@ -69,30 +70,24 @@ func planDigestFor(t *testing.T, config *setupconfig.Config, s *Setup) PlanDiges
 	return digest
 }
 
-func TestStorageSnapshotRejectsDifferentDeviceSetsAndFields(t *testing.T) {
-	device := canonicalDevice{Path: "/dev/a", MajorMinor: "8:0", SysPath: "/sys/devices/a", DiskSeq: "7", Start: "", Size: "8"}
-	base := map[string]string{"path": "/dev/a", "majorMinor": "8:0", "sysPath": "/sys/devices/a", "diskSeq": "7", "start": "", "size": "8"}
-	if !storageSnapshotMatches([]canonicalDevice{device}, []map[string]string{base}) {
-		t.Fatal("identical identity did not match")
+// The pool can disappear between validation and the mutation. The helper then
+// receives no devices and refuses, instead of setup capturing unreviewed disks.
+func TestStorageNeverCapturesDisksAfterApproval(t *testing.T) {
+	s, runner, _ := newTestSetup(t)
+	s.Stat = func(path string) (FileStat, error) {
+		t.Fatalf("inspected %s after approval", path)
+		return FileStat{}, nil
 	}
-	for name, mutate := range map[string]func(map[string]string){
-		"path":       func(item map[string]string) { item["path"] = "/dev/b" },
-		"majorMinor": func(item map[string]string) { item["majorMinor"] = "8:1" },
-		"sysPath":    func(item map[string]string) { item["sysPath"] = "/sys/devices/b" },
-		"diskSeq":    func(item map[string]string) { item["diskSeq"] = "8" },
-		"start":      func(item map[string]string) { item["start"] = "2048" },
-		"size":       func(item map[string]string) { item["size"] = "16" },
-	} {
-		item := map[string]string{}
-		for key, value := range base {
-			item[key] = value
+	runner.handler = func(argv []string, _ RunOpts, input string) (Completed, error) {
+		if hasInfix(argv, "nas-setup-storage") {
+			if input != "unencrypted\nexisting\n" {
+				t.Fatalf("plan %q", input)
+			}
+			return Completed{ReturnCode: 1, Stderr: "managed pool presence changed after validation"}, nil
 		}
-		mutate(item)
-		if storageSnapshotMatches([]canonicalDevice{device}, []map[string]string{item}) {
-			t.Errorf("%s change matched the reviewed identity", name)
-		}
+		return Completed{ReturnCode: 1}, nil
 	}
-	if storageSnapshotMatches([]canonicalDevice{device}, nil) {
-		t.Error("an empty snapshot matched a reviewed disk")
-	}
+	_, err := s.setupStorage(setupconfig.Storage{CreatePool: true, Devices: []string{"/dev/vdb"}, Topology: "single", Ashift: 12, WipeDevices: true},
+		keepassPassword(t, "unused password text"), false, setuprule.ApprovedDevices{})
+	mustErr(t, err, "presence changed")
 }

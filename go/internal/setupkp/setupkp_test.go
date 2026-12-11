@@ -48,7 +48,7 @@ func TestMoveAsideCollisionKeepsBothDatabases(t *testing.T) {
 	}
 	db := Database{
 		Path: path, Owner: usersGroup, Runner: prepareOnlyRunner{t: t}, Escalate: true,
-		Now: func() time.Time { return timeOfCollision },
+		Now: timeOfCollision,
 	}
 	pw, err := secret.NewKeePassPassword(secret.FromBytes([]byte("example fixture password")))
 	if err != nil {

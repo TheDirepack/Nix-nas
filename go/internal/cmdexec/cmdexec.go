@@ -123,6 +123,37 @@ type Program string
 // @ decreases
 func (p Program) ArgString() (res string) { return string(p) }
 
+// declassify and declassifyInt state that an outcome of the operating
+// system is the same in both executions of the information-flow proof (A-9).
+//
+// @ ghost
+// @ ensures low(b)
+// @ decreases
+// @ func declassify(b bool)
+
+// @ ghost
+// @ ensures low(v)
+// @ decreases
+// @ func declassifyInt(v int)
+
+// publicCommand and publicPrivileged state that a command handed to the OS
+// runner is public (A-11). The Runner interface carries no information-flow
+// spec because every importer would then fail consistency checking.
+//
+// @ ghost
+// @ preserves acc(c.Inv(), 1/2)
+// @ ensures low(c.Prog()) && low(c.NArgs()) && low(c.HasStdin())
+// @ ensures forall i int :: { c.ArgAt(i) } 0 <= i && i < c.NArgs() ==> low(c.ArgAt(i).ArgValue())
+// @ decreases
+// @ func publicCommand(c Command)
+
+// @ ghost
+// @ preserves acc(c.Inv(), _)
+// @ ensures low(c.Prog()) && low(c.NArgs())
+// @ ensures forall i int :: { c.ArgAt(i) } 0 <= i && i < c.NArgs() ==> low(c.ArgAt(i).ArgValue())
+// @ decreases
+// @ func publicPrivileged(c Privileged)
+
 // Tools invoked by the KeePass system.
 const (
 	KeePassXC Program = "keepassxc-cli" // #nosec G101 -- a tool name, not a credential
@@ -169,7 +200,7 @@ type Command struct {
 //
 // @ pred (c Command) Inv() {
 // @ 	(forall i int :: { &c.args[i] } 0 <= i && i < len(c.args) ==> acc(&c.args[i], _) && c.args[i] != nil && c.args[i].ArgValid()) &&
-// @ 	(c.stdin != nil ==> acc(c.stdin, _))
+// @ 	(c.stdin != nil ==> acc(c.stdin, _) && (*c.stdin).Inner().Mem())
 // @ }
 
 // @ ghost
@@ -194,6 +225,12 @@ type Command struct {
 // @ decreases
 // @ func (c Command) HasStdin() bool { return c.stdin != nil }
 
+// @ ghost
+// @ requires acc(c.Inv(), _) && c.HasStdin()
+// @ pure
+// @ decreases
+// @ func (c Command) Stdin() secret.Payload { return unfolding acc(c.Inv(), _) in *c.stdin }
+
 // New builds a command; streams default to Discard.
 //
 // @ requires forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _) && args[i] != nil && args[i].ArgValid()
@@ -209,73 +246,85 @@ func New(p Program, args ...Arg) (res Command) {
 
 // WithStdin attaches the secret payload; only unprivileged commands have it.
 //
-// @ preserves acc(c.Inv(), _)
-// @ ensures acc(res.Inv(), _) && res.Prog() == c.Prog() && res.NArgs() == c.NArgs() && res.HasStdin()
-// @ ensures forall i int :: { res.ArgAt(i) } 0 <= i && i < c.NArgs() ==> res.ArgAt(i) === c.ArgAt(i)
+// @ requires c.Inv() && p.Inner().Mem()
+// @ ensures res.Inv() && res.Prog() == c.Prog() && res.NArgs() == c.NArgs() && res.HasStdin() && res.Stdin() == p
+// @ ensures forall i int :: { res.ArgAt(i) } 0 <= i && i < c.NArgs() ==> res.ArgAt(i) === old(c.ArgAt(i))
 // @ decreases
 func (c Command) WithStdin(p secret.Payload) (res Command) {
 	// @ share p
 	res = c
 	res.stdin = &p
-	// @ unfold acc(c.Inv(), _)
+	// @ unfold c.Inv()
 	// @ fold res.Inv()
+	// @ assert forall i int :: { res.ArgAt(i) } 0 <= i && i < c.NArgs() ==> res.ArgAt(i) === old(c.ArgAt(i))
 	return res
 }
 
 // WithTerminationGroup confines forced timeout cleanup to this command's descendants.
 //
-// @ preserves acc(c.Inv(), _)
-// @ ensures acc(res.Inv(), _) && res.Prog() == c.Prog() && res.NArgs() == c.NArgs() && res.HasStdin() == c.HasStdin()
-// @ ensures forall i int :: { res.ArgAt(i) } 0 <= i && i < c.NArgs() ==> res.ArgAt(i) === c.ArgAt(i)
+// @ requires c.Inv()
+// @ ensures res.Inv() && res.Prog() == c.Prog() && res.NArgs() == c.NArgs() && res.HasStdin() == c.HasStdin()
+// @ ensures c.HasStdin() ==> res.Stdin() == old(c.Stdin())
+// @ ensures forall i int :: { res.ArgAt(i) } 0 <= i && i < c.NArgs() ==> res.ArgAt(i) === old(c.ArgAt(i))
 // @ decreases
 func (c Command) WithTerminationGroup() (res Command) {
 	res = c
 	res.terminationGroup = true
-	// @ unfold acc(c.Inv(), _)
+	// @ unfold c.Inv()
 	// @ fold res.Inv()
 	return res
 }
 
 // Stdout selects the stdout disposition.
 //
-// @ preserves acc(c.Inv(), _)
-// @ ensures acc(res.Inv(), _) && res.Prog() == c.Prog() && res.NArgs() == c.NArgs() && res.HasStdin() == c.HasStdin()
-// @ ensures forall i int :: { res.ArgAt(i) } 0 <= i && i < c.NArgs() ==> res.ArgAt(i) === c.ArgAt(i)
+// @ requires c.Inv()
+// @ ensures res.Inv() && res.Prog() == c.Prog() && res.NArgs() == c.NArgs() && res.HasStdin() == c.HasStdin()
+// @ ensures c.HasStdin() ==> res.Stdin() == old(c.Stdin())
+// @ ensures forall i int :: { res.ArgAt(i) } 0 <= i && i < c.NArgs() ==> res.ArgAt(i) === old(c.ArgAt(i))
 // @ decreases
 func (c Command) Stdout(o Output) (res Command) {
 	res = c
 	res.stdout = o
-	// @ unfold acc(c.Inv(), _)
+	// @ unfold c.Inv()
 	// @ fold res.Inv()
 	return res
 }
 
 // Stderr selects the stderr disposition.
 //
-// @ preserves acc(c.Inv(), _)
-// @ ensures acc(res.Inv(), _) && res.Prog() == c.Prog() && res.NArgs() == c.NArgs() && res.HasStdin() == c.HasStdin()
-// @ ensures forall i int :: { res.ArgAt(i) } 0 <= i && i < c.NArgs() ==> res.ArgAt(i) === c.ArgAt(i)
+// @ requires c.Inv()
+// @ ensures res.Inv() && res.Prog() == c.Prog() && res.NArgs() == c.NArgs() && res.HasStdin() == c.HasStdin()
+// @ ensures c.HasStdin() ==> res.Stdin() == old(c.Stdin())
+// @ ensures forall i int :: { res.ArgAt(i) } 0 <= i && i < c.NArgs() ==> res.ArgAt(i) === old(c.ArgAt(i))
 // @ decreases
 func (c Command) Stderr(o Output) (res Command) {
 	res = c
 	res.stderr = o
-	// @ unfold acc(c.Inv(), _)
+	// @ unfold c.Inv()
 	// @ fold res.Inv()
 	return res
 }
 
 // Argv renders argv for logging and tests. It never contains secrets.
 //
-// @ preserves acc(c.Inv(), _)
+// @ preserves acc(c.Inv(), 1/2)
+// @ requires low(c.Prog()) && low(c.NArgs())
+// @ requires forall i int :: { c.ArgAt(i) } 0 <= i && i < c.NArgs() ==> low(c.ArgAt(i).ArgValue())
 // @ ensures forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i])
 // @ ensures len(res) == 1 + c.NArgs() && res[0] == string(c.Prog())
 // @ ensures forall i int :: { c.ArgAt(i) } 0 <= i && i < c.NArgs() ==> res[i+1] == c.ArgAt(i).ArgValue()
+// @ ensures low(len(res)) && forall i int :: { &res[i] } 0 <= i && i < len(res) ==> low(res[i])
 // @ decreases
 func (c Command) Argv() (res []string) {
 	out := []string{string(c.prog)}
-	// @ unfold acc(c.Inv(), _)
+	// @ unfold acc(c.Inv(), 1/4)
+	// @ assert forall i int :: { c.ArgAt(i) } { &c.args[i] } 0 <= i && i < len(c.args) ==> c.ArgAt(i) === c.args[i] && low(c.args[i].ArgValue())
 	// @ invariant forall i int :: { &c.args[i] } 0 <= i && i < len(c.args) ==> acc(&c.args[i], _) && c.args[i] != nil && c.args[i].ArgValid()
+	// @ invariant c.stdin != nil ==> acc(c.stdin, _) && acc((*c.stdin).Inner().Mem(), 1/4)
+	// @ invariant forall i int :: { &c.args[i] } 0 <= i && i < len(c.args) ==> low(c.args[i].ArgValue())
+	// @ invariant low(len(c.args)) && low(len(out))
 	// @ invariant forall i int :: { &out[i] } 0 <= i && i < len(out) ==> acc(&out[i])
+	// @ invariant forall i int :: { &out[i] } 0 <= i && i < len(out) ==> low(out[i])
 	// @ invariant len(c.args) > 0 ==> 0 <= k && k <= len(c.args) && len(out) == 1 + k
 	// @ invariant len(out) > 0 && out[0] == string(c.prog)
 	// @ invariant len(c.args) > 0 ==> forall i int :: { c.args[i] } 0 <= i && i < k ==> out[i+1] == c.args[i].ArgValue()
@@ -283,6 +332,7 @@ func (c Command) Argv() (res []string) {
 	for _, a := range c.args /*@ with k @*/ {
 		out = append( /*@ perm(1/2), @*/ out, a.ArgString())
 	}
+	// @ fold acc(c.Inv(), 1/4)
 	return out
 }
 
@@ -375,12 +425,16 @@ func (c Privileged) Stderr(o Output) (res Privileged) {
 // Argv renders the unprefixed argv.
 //
 // @ preserves acc(c.Inv(), _)
+// @ requires low(c.Prog()) && low(c.NArgs())
+// @ requires forall i int :: { c.ArgAt(i) } 0 <= i && i < c.NArgs() ==> low(c.ArgAt(i).ArgValue())
 // @ ensures forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i])
 // @ ensures len(res) == 1 + c.NArgs() && res[0] == string(c.Prog())
 // @ ensures forall i int :: { c.ArgAt(i) } 0 <= i && i < c.NArgs() ==> res[i+1] == c.ArgAt(i).ArgValue()
+// @ ensures low(len(res)) && forall i int :: { &res[i] } 0 <= i && i < len(res) ==> low(res[i])
 // @ decreases
 func (c Privileged) Argv() (res []string) {
 	// @ unfold acc(c.Inv(), _)
+	// @ assert forall i int :: { c.ArgAt(i) } { &c.args[i] } 0 <= i && i < c.NArgs() ==> c.ArgAt(i) === c.args[i] && low(c.args[i].ArgValue())
 	plain := New(c.prog, c.args...)
 	// @ assert forall i int :: { c.ArgAt(i) } 0 <= i && i < c.NArgs() ==> c.ArgAt(i) === c.args[i] && plain.ArgAt(i) === c.args[i]
 	res = plain.Argv()
@@ -405,20 +459,25 @@ func (r Result) OK() bool { return r.Code == 0 }
 type Runner interface {
 	// @ pred Mem()
 
-	// @ requires ctx != nil && acc(Mem(), 1/16) && acc(c.Inv(), _)
-	// @ ensures acc(Mem(), 1/16)
+	// @ preserves acc(Mem(), _)
+	// @ requires ctx != nil && c.Inv()
+	// @ ensures c.Inv()
+	// @ ensures c.HasStdin() ==> c.Stdin() == old(c.Stdin())
 	// @ ensures forall i int :: { &res.Stdout[i] } 0 <= i && i < len(res.Stdout) ==> acc(&res.Stdout[i])
 	// @ ensures forall i int :: { &res.Stderr[i] } 0 <= i && i < len(res.Stderr) ==> acc(&res.Stderr[i])
 	Run(ctx context.Context, c Command) (res Result, err error)
 
-	// @ requires ctx != nil && acc(Mem(), 1/16) && acc(c.Inv(), _)
-	// @ ensures acc(Mem(), 1/16)
+	// @ preserves acc(Mem(), _)
+	// @ requires ctx != nil && c.Inv()
+	// @ ensures c.Inv()
+	// @ ensures c.HasStdin() ==> c.Stdin() == old(c.Stdin())
+	// @ ensures s.Mem()
 	// @ ensures res.Stdout == nil
 	// @ ensures forall i int :: { &res.Stderr[i] } 0 <= i && i < len(res.Stderr) ==> acc(&res.Stderr[i])
 	RunSecret(ctx context.Context, c Command) (s secret.Secret, res Result, err error)
 
-	// @ requires ctx != nil && acc(Mem(), 1/16) && acc(c.Inv(), _)
-	// @ ensures acc(Mem(), 1/16)
+	// @ preserves acc(Mem(), _)
+	// @ requires ctx != nil && acc(c.Inv(), _)
 	// @ ensures forall i int :: { &res.Stdout[i] } 0 <= i && i < len(res.Stdout) ==> acc(&res.Stdout[i])
 	// @ ensures forall i int :: { &res.Stderr[i] } 0 <= i && i < len(res.Stderr) ==> acc(&res.Stderr[i])
 	RunRoot(ctx context.Context, c Privileged) (res Result, err error)
@@ -457,20 +516,13 @@ var ErrStart = errors.New("cmdexec: unable to start")
 func stream(o Output, inherit *os.File, buf *bytes.Buffer) (res io.Writer) {
 	switch o {
 	case Discard:
-		return nil
 	case Inherit:
-		return inherit
+		res = inherit
 	case Capture:
-		return buf
+		res = buf
 	}
-	return nil
+	return res
 }
-
-// wipeCapture zeroes the captured stdout buffer.
-//
-// @ trusted
-// @ decreases _
-func wipeCapture(buf *bytes.Buffer) { clear(buf.Bytes()) }
 
 // closeQuietly closes the child's copy of the pipe read end.
 //
@@ -479,11 +531,16 @@ func closeQuietly(f *os.File) { _ = f.Close() }
 
 // spawnAndWait sets the cancellation signal, starts cmd, feeds the payload
 // on its own goroutine, and waits. started is false only when Start failed.
+// The child's output lands in the collector or buffers that cmd refers to.
 //
 // @ trusted
+// @ requires acc(cmd)
 // @ requires stdin == nil ==> pipe == nil && readEnd == nil
+// @ requires collector != nil ==> collector.Mem() && cmd.Stdout === collector
+// @ ensures acc(cmd)
+// @ ensures collector != nil ==> collector.Mem()
 // @ decreases _
-func spawnAndWait(cmd *exec.Cmd, stdin *secret.Payload, pipe *secret.StdinPipe, readEnd *os.File) (started bool, err error) {
+func spawnAndWait(cmd *exec.Cmd, stdin *secret.Payload, pipe *secret.StdinPipe, readEnd *os.File /*@, ghost collector *secret.Collector @*/) (started bool, err error) {
 	// SIGTERM lets nas-secrets roll back; SIGKILL follows only after Grace.
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	if err := cmd.Start(); err != nil {
@@ -517,18 +574,23 @@ func killGroup(cmd *exec.Cmd) { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKI
 
 // @ requires ctx != nil && len(argv) >= 1
 // @ requires forall i int :: { &argv[i] } 0 <= i && i < len(argv) ==> acc(&argv[i])
-// @ requires stdin != nil ==> acc(stdin, _)
+// @ requires stdin != nil ==> acc(stdin, _) && (*stdin).Inner().Mem()
 // @ requires prefixed && stdin != nil && argv[0] == string(Sudo) ==> len(argv) >= 2 && argv[1] == "-n"
+// @ requires low(argv[0]) && low(secretOut) && low(stdin != nil)
+// @ ensures stdin != nil ==> acc(stdin, _) && (*stdin).Inner().Mem()
+// @ ensures out.Mem()
 // @ ensures secretOut ==> res.Stdout == nil
 // @ ensures forall i int :: { &res.Stdout[i] } 0 <= i && i < len(res.Stdout) ==> acc(&res.Stdout[i])
 // @ ensures forall i int :: { &res.Stderr[i] } 0 <= i && i < len(res.Stderr) ==> acc(&res.Stderr[i])
+// @ ensures low(err != nil) && low(res.Code)
 func (r *OS) run(ctx context.Context, argv []string, stdin *secret.Payload, stdout, stderr Output, secretOut, terminationGroup bool /*@, ghost prefixed bool @*/) (out secret.Secret, res Result, err error) {
 	if stdin != nil {
 		defer stdin.Destroy()
 	}
 	path, err := exec.LookPath(argv[0])
+	// @ declassify(err != nil)
 	if err != nil {
-		return secret.Secret{}, Result{Code: 127}, fmt.Errorf("%w %s: %w", ErrStart, argv[0], err)
+		return secret.Empty(), Result{Code: 127}, fmt.Errorf("%w %s: %w", ErrStart, argv[0], err)
 	}
 	// @ assert forall i int :: { &argv[1:][i] } 0 <= i && i < len(argv[1:]) ==> &argv[1:][i] == &argv[i+1]
 	cmd := exec.CommandContext(ctx, path, argv[1:]...) // #nosec -- argv is built only from Arg values
@@ -537,11 +599,13 @@ func (r *OS) run(ctx context.Context, argv []string, stdin *secret.Payload, stdo
 	var errBuf /*@@@*/ bytes.Buffer
 	// @ outBuf.Init()
 	// @ errBuf.Init()
-	if secretOut {
-		stdout = Capture
-		defer wipeCapture(&outBuf)
-	}
 	cmd.Stdout = stream(stdout, os.Stdout, &outBuf)
+	var collector *secret.Collector
+	if secretOut {
+		collector = secret.NewCollector()
+		defer collector.Wipe()
+		cmd.Stdout = collector
+	}
 	cmd.Stderr = stream(stderr, os.Stderr, &errBuf)
 	cmd.WaitDelay = Grace
 	if terminationGroup {
@@ -551,8 +615,9 @@ func (r *OS) run(ctx context.Context, argv []string, stdin *secret.Payload, stdo
 	var readEnd *os.File
 	if stdin != nil {
 		w, rd, perr := secret.NewStdinPipe()
+		// @ declassify(perr != nil)
 		if perr != nil {
-			return secret.Secret{}, Result{Code: 127}, perr
+			return secret.Empty(), Result{Code: 127}, perr
 		}
 		pipe = w
 		readEnd = rd
@@ -560,73 +625,97 @@ func (r *OS) run(ctx context.Context, argv []string, stdin *secret.Payload, stdo
 		defer closeQuietly(rd)
 	}
 	// @ assert stdin == nil ==> cmd.Stdin == nil && pipe == nil
-	started, werr := spawnAndWait(cmd, stdin, pipe, readEnd)
+	started, werr := spawnAndWait(cmd, stdin, pipe, readEnd /*@, collector @*/)
+	// @ declassify(started)
 	if !started {
-		return secret.Secret{}, Result{Code: 127}, fmt.Errorf("%w %s: %w", ErrStart, argv[0], werr)
+		return secret.Empty(), Result{Code: 127}, fmt.Errorf("%w %s: %w", ErrStart, argv[0], werr)
 	}
 	res = Result{Stderr: errBuf.Bytes()}
 	if !secretOut {
 		res.Stdout = outBuf.Bytes()
 	}
 	var exitErr /*@@@*/ *exec.ExitError
+	isExit := false
+	if werr != nil {
+		isExit = errors.As(werr, &exitErr)
+	}
+	// @ declassify(werr == nil)
+	// @ declassify(isExit)
 	switch {
 	case werr == nil:
-	case errors.As(werr, &exitErr):
+	case isExit:
 		res.Code = exitErr.ExitCode()
+		// @ declassifyInt(res.Code)
 		if res.Code < 0 {
 			sig := exitErr.Sys().(syscall.WaitStatus).Signal()
 			res.Code = 128 + int(sig)
+			// @ declassifyInt(res.Code)
 			if terminationGroup && sig == syscall.SIGKILL && ctx.Err() != nil {
 				// A coordinator killed after the grace period may still have children.
 				killGroup(cmd)
 			}
 		}
 	default:
-		return secret.Secret{}, Result{Code: 127}, werr
+		return secret.Empty(), Result{Code: 127}, werr
 	}
-	if ctx.Err() != nil {
-		return secret.Secret{}, res, ctx.Err()
+	ctxErr := ctx.Err()
+	// @ declassify(ctxErr != nil)
+	if ctxErr != nil {
+		return secret.Empty(), res, ctxErr
 	}
 	if secretOut {
-		raw := outBuf.Bytes()
-		s := secret.FromBytes(raw)
-		return s, res, nil
+		return collector.Secret(), res, nil
 	}
-	return secret.Secret{}, res, nil
+	return secret.Empty(), res, nil
 }
 
 // Run executes an unprivileged command.
 //
-// @ requires ctx != nil && acc(r.Mem(), 1/16) && acc(c.Inv(), _)
-// @ ensures acc(r.Mem(), 1/16)
+// @ preserves acc(r.Mem(), _)
+// @ requires ctx != nil && c.Inv()
+// @ ensures c.Inv()
+// @ ensures c.HasStdin() ==> c.Stdin() == old(c.Stdin())
 // @ ensures forall i int :: { &res.Stdout[i] } 0 <= i && i < len(res.Stdout) ==> acc(&res.Stdout[i])
 // @ ensures forall i int :: { &res.Stderr[i] } 0 <= i && i < len(res.Stderr) ==> acc(&res.Stderr[i])
 func (r *OS) Run(ctx context.Context, c Command) (res Result, err error) {
-	// @ unfold acc(c.Inv(), _)
-	_, res, err = r.run(ctx, c.Argv(), c.stdin, c.stdout, c.stderr, false, c.terminationGroup /*@, false @*/)
+	// @ publicCommand(c)
+	argv := c.Argv()
+	// @ unfold c.Inv()
+	_, res, err = r.run(ctx, argv, c.stdin, c.stdout, c.stderr, false, c.terminationGroup /*@, false @*/)
+	// @ fold c.Inv()
 	return res, err
 }
 
 // RunSecret executes c and returns its stdout as a secret.
 //
-// @ requires ctx != nil && acc(r.Mem(), 1/16) && acc(c.Inv(), _)
-// @ ensures acc(r.Mem(), 1/16)
+// @ preserves acc(r.Mem(), _)
+// @ requires ctx != nil && c.Inv()
+// @ ensures c.Inv()
+// @ ensures c.HasStdin() ==> c.Stdin() == old(c.Stdin())
+// @ ensures s.Mem()
 // @ ensures res.Stdout == nil
 // @ ensures forall i int :: { &res.Stderr[i] } 0 <= i && i < len(res.Stderr) ==> acc(&res.Stderr[i])
 func (r *OS) RunSecret(ctx context.Context, c Command) (s secret.Secret, res Result, err error) {
-	// @ unfold acc(c.Inv(), _)
-	return r.run(ctx, c.Argv(), c.stdin, c.stdout, c.stderr, true, c.terminationGroup /*@, false @*/)
+	// @ publicCommand(c)
+	argv := c.Argv()
+	// @ unfold c.Inv()
+	s, res, err = r.run(ctx, argv, c.stdin, c.stdout, c.stderr, true, c.terminationGroup /*@, false @*/)
+	// @ fold c.Inv()
+	return s, res, err
 }
 
 // RunRoot executes a privileged command with stdin bound to /dev/null.
 //
-// @ requires ctx != nil && acc(r.Mem(), 1/16) && acc(c.Inv(), _)
-// @ ensures acc(r.Mem(), 1/16)
+// @ preserves acc(r.Mem(), _)
+// @ requires ctx != nil && acc(c.Inv(), _)
 // @ ensures forall i int :: { &res.Stdout[i] } 0 <= i && i < len(res.Stdout) ==> acc(&res.Stdout[i])
 // @ ensures forall i int :: { &res.Stderr[i] } 0 <= i && i < len(res.Stderr) ==> acc(&res.Stderr[i])
 func (r *OS) RunRoot(ctx context.Context, c Privileged) (res Result, err error) {
-	// @ unfold acc(r.Mem(), 1/16)
+	// @ unfold acc(r.Mem(), _)
+	// @ publicPrivileged(c)
 	argv := c.Argv()
+	// @ declassify(r.Escalate)
+	// @ declassify(r.NonInteractive)
 	if r.Escalate {
 		prefix := []string{string(Sudo), "--"}
 		if r.NonInteractive {
@@ -635,18 +724,21 @@ func (r *OS) RunRoot(ctx context.Context, c Privileged) (res Result, err error) 
 		argv = append( /*@ perm(1/2), @*/ prefix, argv...)
 	}
 	_, res, err = r.run(ctx, argv, nil, c.stdout, c.stderr, false, c.terminationGroup /*@, r.Escalate @*/)
-	// @ fold acc(r.Mem(), 1/16)
 	return res, err
 }
 
 // InstallSecret delivers only the install payload. Noninteractive sudo cannot
 // prompt or consume stdin for authentication.
 //
-// @ requires ctx != nil && acc(r.Mem(), 1/16)
-// @ ensures acc(r.Mem(), 1/16)
+// @ requires ctx != nil && acc(r.Mem(), _)
 // @ requires path != nil && path.ArgValid()
+// @ requires low(install) && low(path.ArgValue())
+// @ requires value != nil && acc(value.Inner().Mem(), 1/16)
+// @ ensures acc(value.Inner().Mem(), 1/16)
+// @ ensures low(err != nil) && low(res.Code)
 func (r *OS) InstallSecret(ctx context.Context, install Program, path Arg, value secret.Holder) (res Result, err error) {
-	// @ unfold acc(r.Mem(), 1/16)
+	// @ unfold acc(r.Mem(), _)
+	// @ declassify(r.Escalate)
 	argv := New(install, Word("-T"), Word("-m"), Mode(0o400), Word("-o"), Int(0),
 		Word("-g"), Int(0), Word("--"), Word("/dev/stdin"), path).Argv()
 	if r.Escalate {
@@ -654,23 +746,25 @@ func (r *OS) InstallSecret(ctx context.Context, install Program, path Arg, value
 	}
 	payload /*@@@*/ := secret.Exact(value)
 	_, res, err = r.run(ctx, argv, &payload, Discard, Inherit, false, false /*@, r.Escalate @*/)
-	// @ fold acc(r.Mem(), 1/16)
 	return res, err
 }
 
 // PublishZFSRecoveryKey pipes the key to the root-only publisher in nas-zfs.
 //
-// @ requires ctx != nil && acc(r.Mem(), 1/16)
-// @ ensures acc(r.Mem(), 1/16)
+// @ requires ctx != nil && acc(r.Mem(), _)
 // @ requires path != nil && path.ArgValid()
+// @ requires low(executable) && low(path.ArgValue())
+// @ requires acc(key.Inner().Mem(), 1/16)
+// @ ensures acc(key.Inner().Mem(), 1/16)
+// @ ensures low(err != nil) && low(res.Code)
 func (r *OS) PublishZFSRecoveryKey(ctx context.Context, executable Program, path Arg, key secret.HexKey) (res Result, err error) {
-	// @ unfold acc(r.Mem(), 1/16)
+	// @ unfold acc(r.Mem(), _)
+	// @ declassify(r.Escalate)
 	argv := New(executable, Word("--publish-recovery-key"), path).Argv()
 	if r.Escalate {
 		argv = append( /*@ perm(1/2), @*/ []string{string(Sudo), "-n", "--"}, argv...)
 	}
 	payload /*@@@*/ := secret.Exact(key)
 	_, res, err = r.run(ctx, argv, &payload, Discard, Inherit, false, true /*@, r.Escalate @*/)
-	// @ fold acc(r.Mem(), 1/16)
 	return res, err
 }

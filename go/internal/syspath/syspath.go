@@ -1,91 +1,189 @@
 // +gobra
 
-// @ dup pkgInvariant ErrNotAbsolute != nil && ErrUnsafePath != nil && ErrDotDot != nil
+// @ dup pkgInvariant ErrNotAbsolute != nil && ErrUnsafePath != nil && ErrUnclean != nil
 
 // Package syspath holds validated, non-secret identifiers that may appear in
 // argv: absolute paths, path components, systemd unit names and account
-// names. Each type has unexported fields and a smart constructor.
+// names. Each type has unexported fields and a smart constructor. Invalid
+// input is refused, never repaired.
 package syspath
 
 import (
 	"errors"
 	"fmt"
-	"path"
-	"regexp"
 	"strings"
 )
 
-// Abs is a lexically clean absolute path without NUL or newline.
+// Abs is a lexically clean absolute path without control characters.
 type Abs struct{ p string }
 
 // ErrNotAbsolute and friends classify rejected paths.
 var (
 	ErrNotAbsolute = errors.New("path must be absolute")
-	ErrUnsafePath  = errors.New("path contains NUL or a line break")
-	ErrDotDot      = errors.New("path must not contain .. components")
+	ErrUnsafePath  = errors.New("path contains a control character")
+	ErrUnclean     = errors.New("path must not contain empty, . or .. components")
 )
 
 // ErrorsNonNil exposes the package invariant to importers.
 //
 // @ ghost
-// @ ensures ErrNotAbsolute != nil && ErrUnsafePath != nil && ErrDotDot != nil
+// @ ensures ErrNotAbsolute != nil && ErrUnsafePath != nil && ErrUnclean != nil
 // @ decreases
 // @ func ErrorsNonNil() {
 // @ 	openDupPkgInv
 // @ }
 
-// NewAbs canonicalizes dot and dot-dot lexically, without following symlinks.
+/*@
+// ControlSpec holds for C0 control characters and DEL.
+ghost
+decreases
+pure func ControlSpec(c byte) bool { return c < 0x20 || c == 0x7f }
+
+// ComponentSpec holds when a nonempty component other than "." and ".."
+// starts at i.
+ghost
+decreases
+pure func ComponentSpec(s string, i int) bool {
+	return 0 <= i && i < len(s) && s[i] != '/' &&
+		(s[i] == '.' ==> i+1 < len(s) && s[i+1] != '/' && (s[i+1] == '.' ==> i+2 < len(s) && s[i+2] != '/'))
+}
+
+// ComponentsSpec holds when every slash of s starts a component.
+ghost
+decreases
+pure func ComponentsSpec(s string) bool {
+	return forall i int :: { s[i] } 0 <= i && i < len(s) && s[i] == '/' ==> ComponentSpec(s, i+1)
+}
+
+ghost
+decreases
+pure func PrintableSpec(s string) bool {
+	return forall i int :: { s[i] } 0 <= i && i < len(s) ==> !ControlSpec(s[i])
+}
+
+// CleanSpec is the invariant of every constructed Abs.
+ghost
+opaque
+decreases
+pure func CleanSpec(s string) bool {
+	return 0 < len(s) && s[0] == '/' && PrintableSpec(s) && (len(s) == 1 || ComponentsSpec(s))
+}
+
+// The next three lemmas state what the Go specification says about the bytes
+// of a slice, a concatenation and a literal. Gobra only knows their lengths.
+
+ghost
+trusted
+requires 0 <= lo && lo <= hi && hi <= len(s)
+ensures forall i int :: { s[lo:hi][i] } 0 <= i && i < hi-lo ==> s[lo:hi][i] == s[lo+i]
+decreases
+func sliceBytes(s string, lo, hi int)
+
+ghost
+trusted
+ensures forall i int :: { (a+b)[i] } 0 <= i && i < len(a) ==> (a+b)[i] == a[i]
+ensures forall i int :: { (a+b)[i] } len(a) <= i && i < len(a)+len(b) ==> (a+b)[i] == b[i-len(a)]
+decreases
+func concatBytes(a, b string)
+
+ghost
+trusted
+ensures "/"[0] == '/'
+decreases
+func slashByte()
+@*/
+
+// @ ensures res == ControlSpec(c)
+// @ decreases
+func isControl(c byte) (res bool) { return c < 0x20 || c == 0x7f }
+
+// @ ensures res == PrintableSpec(s)
+// @ decreases
+func printable(s string) (res bool) {
+	// @ invariant 0 <= i && i <= len(s)
+	// @ invariant forall j int :: { s[j] } 0 <= j && j < i ==> !ControlSpec(s[j])
+	// @ decreases len(s) - i
+	for i := 0; i < len(s); i++ {
+		if isControl(s[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// StartsComponent reports whether a nonempty component other than "." and
+// ".." starts at i.
 //
-// @ ensures err == nil ==> !res.IsZero() && res.IsRooted()
+// @ ensures res == ComponentSpec(s, i)
+// @ decreases
+func StartsComponent(s string, i int) (res bool) {
+	if i < 0 || i >= len(s) || s[i] == '/' {
+		return false
+	}
+	if s[i] != '.' {
+		return true
+	}
+	if i+1 >= len(s) || s[i+1] == '/' {
+		return false
+	}
+	return s[i+1] != '.' || (i+2 < len(s) && s[i+2] != '/')
+}
+
+// @ ensures res == ComponentsSpec(s)
+// @ decreases
+func cleanComponents(s string) (res bool) {
+	// @ invariant 0 <= i && i <= len(s)
+	// @ invariant forall j int :: { s[j] } 0 <= j && j < i && s[j] == '/' ==> ComponentSpec(s, j+1)
+	// @ decreases len(s) - i
+	for i := 0; i < len(s); i++ {
+		if s[i] == '/' && !StartsComponent(s, i+1) {
+			return false
+		}
+	}
+	return true
+}
+
+// NewAbs accepts only a path that is already clean.
+//
+// @ ensures err == nil ==> res.String() == s && res.IsClean()
+// @ ensures (err == nil) == CleanSpec(s)
 // @ decreases
 func NewAbs(s string) (res Abs, err error) {
 	// @ openDupPkgInv
-	if !strings.HasPrefix(s, "/") {
-		return Abs{}, fmt.Errorf("%w: %q", ErrNotAbsolute, s)
+	// @ ghost clean := reveal CleanSpec(s)
+	if len(s) == 0 || s[0] != '/' {
+		return Abs{}, ErrNotAbsolute
 	}
-	if strings.ContainsAny(s, "\x00\n\r") {
+	if !printable(s) {
 		return Abs{}, ErrUnsafePath
 	}
-	return Abs{p: path.Clean(s)}, nil
+	if len(s) > 1 && !cleanComponents(s) {
+		return Abs{}, ErrUnclean
+	}
+	return Abs{p: s}, nil
 }
 
-// MustAbs is for compile-time constant paths only.
+// refuse stops the program on an invalid constant.
 //
 // @ trusted
-// @ ensures !res.IsZero() && res.IsRooted()
+// @ ensures false
 // @ decreases _
+func refuse(err error) { panic(err) }
+
+// MustAbs is for literals only; tests/test_go_tooling.py enforces that for
+// every Must constructor.
+//
+// @ ensures res.String() == s && res.IsClean()
+// @ decreases
 func MustAbs(s string) (res Abs) {
 	a, err := NewAbs(s)
 	if err != nil {
-		panic(err)
+		refuse(err)
 	}
 	return a
 }
 
-// NewAbsNoDotDot additionally rejects any ".." component before cleaning,
-// the socket-path rule of nas-unlock-api.
-//
-// @ ensures err == nil ==> !res.IsZero() && res.IsRooted()
-// @ ensures err == nil ==> forall j int :: { strings.SplitSpec(s, "/")[j] } 0 <= j && j < len(strings.SplitSpec(s, "/")) ==> strings.SplitSpec(s, "/")[j] != ".."
-// @ decreases
-func NewAbsNoDotDot(s string) (res Abs, err error) {
-	// @ openDupPkgInv
-	parts := strings.Split(s, "/")
-	// @ invariant len(parts) > 0 ==> 0 <= pi && pi <= len(parts)
-	// @ invariant forall j int :: { &parts[j] } 0 <= j && j < len(parts) ==> acc(&parts[j])
-	// @ invariant len(parts) == len(strings.SplitSpec(s, "/"))
-	// @ invariant forall j int :: { &parts[j] } 0 <= j && j < len(parts) ==> parts[j] == strings.SplitSpec(s, "/")[j]
-	// @ invariant len(parts) > 0 ==> forall j int :: { strings.SplitSpec(s, "/")[j] } 0 <= j && j < pi ==> strings.SplitSpec(s, "/")[j] != ".."
-	// @ decreases len(parts) - pi
-	for _, part := range parts /*@ with pi @*/ {
-		if part == ".." {
-			return Abs{}, ErrDotDot
-		}
-	}
-	return NewAbs(s)
-}
-
-// String returns the normalized absolute path.
+// String returns the absolute path.
 //
 // @ pure
 // @ decreases
@@ -109,12 +207,19 @@ func (a Abs) String() string { return a.p }
 // @ decreases
 func (a Abs) ArgString() (res string) { return a.p }
 
-// IsRooted is the invariant of every constructed Abs: it starts with "/".
+// IsClean is the invariant of every constructed Abs.
 //
 // @ ghost
 // @ pure
 // @ decreases
-// @ func (a Abs) IsRooted() bool { return strings.HasPrefix(a.p, "/") }
+// @ func (a Abs) IsClean() bool { return CleanSpec(a.String()) }
+
+// ZeroOrClean holds for every Abs another package can hold.
+//
+// @ ghost
+// @ pure
+// @ decreases
+// @ func (a Abs) ZeroOrClean() bool { return a.IsZero() || a.IsClean() }
 
 // IsZero reports the zero value, which no constructor returns.
 //
@@ -122,30 +227,82 @@ func (a Abs) ArgString() (res string) { return a.p }
 // @ decreases
 func (a Abs) IsZero() bool { return a.p == "" }
 
-// IsRoot reports "/".
+// IsRoot reports "/", the only clean path of one byte.
 //
 // @ pure
 // @ decreases
-func (a Abs) IsRoot() bool { return a.p == "/" }
+func (a Abs) IsRoot() bool { return len(a.p) == 1 }
 
-// Dir is the lexical parent.
+// lastSlash is the index of the last slash, which a clean path always has.
 //
-// @ ensures !res.IsZero()
-// @ ensures a.IsRooted() ==> res.IsRooted()
+// @ requires CleanSpec(s)
+// @ ensures 0 <= res && res < len(s) && s[res] == '/'
+// @ ensures forall i int :: { s[i] } res < i && i < len(s) ==> s[i] != '/'
 // @ decreases
-func (a Abs) Dir() (res Abs) { return Abs{p: path.Dir(a.p)} }
+func lastSlash(s string) (res int) {
+	// @ assert reveal CleanSpec(s)
+	res = len(s) - 1
+	// @ invariant 0 <= res && res < len(s)
+	// @ invariant forall i int :: { s[i] } res < i && i < len(s) ==> s[i] != '/'
+	// @ decreases res
+	for res > 0 && s[res] != '/' {
+		res--
+	}
+	return res
+}
 
-// Base is the final component.
+// Dir is the lexical parent; the parent of the root is the root.
+//
+// @ requires a.IsClean()
+// @ ensures res.IsClean()
 // @ decreases
-func (a Abs) Base() string { return path.Base(a.p) }
+func (a Abs) Dir() (res Abs) {
+	// @ assert reveal CleanSpec(a.p)
+	n := lastSlash(a.p)
+	if n == 0 {
+		n = 1
+	}
+	parent := a.p[:n]
+	// @ sliceBytes(a.p, 0, n)
+	// @ assert forall i int :: { parent[i] } 0 <= i && i < n ==> parent[i] == a.p[i]
+	// @ assert n > 1 ==> forall i int :: { parent[i] } 0 <= i && i < n && parent[i] == '/' ==> ComponentSpec(a.p, i+1) && ComponentSpec(parent, i+1)
+	// @ assert reveal CleanSpec(parent)
+	return Abs{p: parent}
+}
+
+// Base is the final component, or nothing for the root.
+//
+// @ requires a.IsClean()
+// @ ensures !a.IsRoot() ==> NameSpec(res)
+// @ decreases
+func (a Abs) Base() (res string) {
+	// @ assert reveal CleanSpec(a.p)
+	n := lastSlash(a.p)
+	res = a.p[n+1:]
+	// @ sliceBytes(a.p, n+1, len(a.p))
+	// @ assert a.p[n] == '/' && (!a.IsRoot() ==> ComponentSpec(a.p, n+1))
+	// @ assert !a.IsRoot() ==> reveal NameSpec(res)
+	return res
+}
 
 // Join appends one validated component.
 //
-// @ requires !a.IsZero()
-// @ ensures !res.IsZero()
-// @ ensures a.IsRooted() ==> res.IsRooted()
+// @ requires a.IsClean() && n.IsValid()
+// @ ensures res.IsClean() && !res.IsRoot()
 // @ decreases
-func (a Abs) Join(n Name) (res Abs) { return Abs{p: path.Join(a.p, n.s)} }
+func (a Abs) Join(n Name) (res Abs) {
+	// @ assert reveal CleanSpec(a.p) && reveal NameSpec(n.s)
+	dir := a.p
+	if len(dir) > 1 {
+		dir += "/"
+		// @ slashByte()
+		// @ concatBytes(a.p, "/")
+	}
+	joined := dir + n.s
+	// @ concatBytes(dir, n.s)
+	// @ assert reveal CleanSpec(joined)
+	return Abs{p: joined}
+}
 
 // Overlaps reports equality or ancestry in either direction.
 //
@@ -155,7 +312,7 @@ func (a Abs) Join(n Name) (res Abs) { return Abs{p: path.Join(a.p, n.s)} }
 // @ decreases
 func (a Abs) Overlaps(b Abs) (res bool) {
 	return a.p == b.p || strings.HasPrefix(a.p, b.p+"/") || strings.HasPrefix(b.p, a.p+"/") ||
-		a.p == "/" || b.p == "/"
+		a.IsRoot() || b.IsRoot()
 }
 
 // OverlapsSymmetric is the symmetry lemma of Overlaps.
@@ -168,31 +325,75 @@ func (a Abs) Overlaps(b Abs) (res bool) {
 // Name is a single path component.
 type Name struct{ s string }
 
+/*@
+// NameSpec holds for one printable path component.
+ghost
+opaque
+decreases
+pure func NameSpec(s string) bool {
+	return ComponentSpec(s, 0) && forall i int :: { s[i] } 0 <= i && i < len(s) ==> s[i] != '/' && !ControlSpec(s[i])
+}
+
+// IsValid is the invariant of every constructed Name.
+ghost
+decreases
+pure func (n Name) IsValid() bool { return NameSpec(n.String()) }
+@*/
+
 // NewName rejects separators, dot entries and control characters.
 //
-// @ ensures err == nil ==> res.String() == s
-// @ ensures err == nil ==> res.String() != "" && res.String() != "." && res.String() != ".."
-// @ ensures err == nil ==> forall i int :: { res.String()[i] } 0 <= i && i < len(res.String()) ==> res.String()[i] != '/' && res.String()[i] != 0 && res.String()[i] != '\n' && res.String()[i] != '\r'
+// @ ensures err == nil ==> res.String() == s && res.IsValid()
+// @ ensures (err == nil) == NameSpec(s)
 // @ decreases
 func NewName(s string) (res Name, err error) {
-	if s == "" || s == "." || s == ".." || strings.ContainsAny(s, "/\x00\n\r") {
+	// @ ghost valid := reveal NameSpec(s)
+	ok := StartsComponent(s, 0)
+	// @ invariant 0 <= i && i <= len(s)
+	// @ invariant ok ==> ComponentSpec(s, 0) && forall j int :: { s[j] } 0 <= j && j < i ==> s[j] != '/' && !ControlSpec(s[j])
+	// @ invariant !ok ==> !valid
+	// @ decreases len(s) - i
+	for i := 0; i < len(s); i++ {
+		if s[i] == '/' || isControl(s[i]) {
+			ok = false
+		}
+	}
+	if !ok {
 		return Name{}, fmt.Errorf("invalid path component %q", s)
 	}
 	return Name{s: s}, nil
 }
 
-// MustName is for compile-time constant names only.
+// MustName is for literals only.
 //
-// @ trusted
-// @ ensures res.String() != "" && res.String() != "." && res.String() != ".."
-// @ ensures forall i int :: { res.String()[i] } 0 <= i && i < len(res.String()) ==> res.String()[i] != '/' && res.String()[i] != 0 && res.String()[i] != '\n' && res.String()[i] != '\r'
-// @ decreases _
+// @ ensures res.String() == s && res.IsValid()
+// @ decreases
 func MustName(s string) (res Name) {
 	n, err := NewName(s)
 	if err != nil {
-		panic(err)
+		refuse(err)
 	}
 	return n
+}
+
+// Component is the component that starts at start, and the index after it.
+//
+// @ requires a.IsClean() && 0 < start && start < len(a.String()) && a.String()[start-1] == '/'
+// @ ensures res.IsValid() && start < next && next <= len(a.String())
+// @ ensures next < len(a.String()) ==> a.String()[next] == '/'
+// @ decreases
+func (a Abs) Component(start int) (res Name, next int) {
+	next = start
+	// @ assert reveal CleanSpec(a.p) && ComponentSpec(a.p, start)
+	// @ invariant start <= next && next <= len(a.p)
+	// @ invariant forall i int :: { a.p[i] } start <= i && i < next ==> a.p[i] != '/'
+	// @ decreases len(a.p) - next
+	for next < len(a.p) && a.p[next] != '/' {
+		next++
+	}
+	name := a.p[start:next]
+	// @ sliceBytes(a.p, start, next)
+	// @ assert reveal NameSpec(name)
+	return Name{s: name}, next
 }
 
 // String returns the validated path component.
@@ -201,31 +402,86 @@ func MustName(s string) (res Name) {
 // @ decreases
 func (n Name) String() string { return n.s }
 
-var unitPattern = regexp.MustCompile(`^[A-Za-z0-9_.@:-]+\.(service|socket|timer|path|target|mount)$`)
+// maxUnitLength is systemd's UNIT_NAME_MAX without the terminator.
+const maxUnitLength = 255
 
 // Unit is a systemd unit name that cannot be mistaken for an option.
 type Unit struct{ s string }
 
+/*@
+ghost
+decreases
+pure func unitByteSpec(c byte) bool {
+	return ('0' <= c && c <= '9') || ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') ||
+		c == '_' || c == '.' || c == '@' || c == ':' || c == '-'
+}
+
+// UnitSpec holds for a name of [A-Za-z0-9_.@:-] that starts with neither a
+// dash nor a dot, so it is never an option or a bare suffix.
+ghost
+opaque
+decreases
+pure func UnitSpec(s string) bool {
+	return 0 < len(s) && len(s) <= maxUnitLength && s[0] != '-' && s[0] != '.' &&
+		forall i int :: { s[i] } 0 <= i && i < len(s) ==> unitByteSpec(s[i])
+}
+
+// IsValid is the invariant of every constructed Unit.
+ghost
+decreases
+pure func (u Unit) IsValid() bool { return UnitSpec(u.String()) }
+@*/
+
+// @ ensures res == unitByteSpec(c)
+// @ decreases
+func isUnitByte(c byte) (res bool) {
+	return ('0' <= c && c <= '9') || ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') ||
+		c == '_' || c == '.' || c == '@' || c == ':' || c == '-'
+}
+
+// @ ensures res == UnitSpec(s)
+// @ decreases
+func validUnitName(s string) (res bool) {
+	// @ ghost valid := reveal UnitSpec(s)
+	if len(s) == 0 || len(s) > maxUnitLength || s[0] == '-' || s[0] == '.' {
+		return false
+	}
+	// @ invariant 0 <= i && i <= len(s)
+	// @ invariant forall j int :: { s[j] } 0 <= j && j < i ==> unitByteSpec(s[j])
+	// @ decreases len(s) - i
+	for i := 0; i < len(s); i++ {
+		if !isUnitByte(s[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// @ decreases
+func hasUnitSuffix(s string) bool {
+	return strings.HasSuffix(s, ".service") || strings.HasSuffix(s, ".socket") || strings.HasSuffix(s, ".timer") ||
+		strings.HasSuffix(s, ".path") || strings.HasSuffix(s, ".target") || strings.HasSuffix(s, ".mount")
+}
+
 // NewUnit validates the unit-name alphabet and suffix.
 //
-// @ ensures err == nil ==> res.String() == s && !strings.HasPrefix(s, "-")
+// @ ensures err == nil ==> res.String() == s && res.IsValid()
 // @ decreases
 func NewUnit(s string) (res Unit, err error) {
-	if !unitPattern.MatchString(s) || strings.HasPrefix(s, "-") {
+	if !validUnitName(s) || !hasUnitSuffix(s) {
 		return Unit{}, fmt.Errorf("invalid systemd unit name: %q", s)
 	}
 	return Unit{s: s}, nil
 }
 
-// MustUnit is for compile-time constant names only.
+// MustUnit is for literals only.
 //
-// @ trusted
-// @ ensures res.String() == s && !strings.HasPrefix(s, "-")
-// @ decreases _
+// @ ensures res.String() == s && res.IsValid()
+// @ decreases
 func MustUnit(s string) (res Unit) {
 	u, err := NewUnit(s)
 	if err != nil {
-		panic(err)
+		refuse(err)
 	}
 	return u
 }
@@ -259,7 +515,7 @@ type Target struct{ u Unit }
 
 // NewTarget validates a .target unit.
 //
-// @ ensures err == nil ==> res.String() == s && !strings.HasPrefix(s, "-") && strings.HasSuffix(s, ".target")
+// @ ensures err == nil ==> res.String() == s && UnitSpec(s) && strings.HasSuffix(s, ".target")
 // @ decreases
 func NewTarget(s string) (res Target, err error) {
 	u, err := NewUnit(s)
@@ -299,28 +555,76 @@ func (t Target) ArgString() (res string) { return t.u.s }
 // @ decreases
 func (t Target) Unit() (res Unit) { return t.u }
 
-var accountPattern = regexp.MustCompile(`^[a-z_][a-z0-9_.-]{0,31}$`)
+// maxAccountLength is the longest name useradd accepts.
+const maxAccountLength = 32
 
 // Account is a POSIX user or group name.
 type Account struct{ s string }
 
-// NewAccount validates a conservative POSIX name.
+/*@
+ghost
+decreases
+pure func lowerSpec(c byte) bool { return ('a' <= c && c <= 'z') || c == '_' }
+
+// AccountSpec holds for [a-z_][a-z0-9_-]{0,31}. Such a name is never an
+// option, a numeric ID, or a chown "owner.group" pair.
+ghost
+opaque
+decreases
+pure func AccountSpec(s string) bool {
+	return 0 < len(s) && len(s) <= maxAccountLength && lowerSpec(s[0]) &&
+		forall i int :: { s[i] } 0 <= i && i < len(s) ==> lowerSpec(s[i]) || ('0' <= s[i] && s[i] <= '9') || s[i] == '-'
+}
+
+// IsValid is the invariant of every constructed Account.
+ghost
+decreases
+pure func (a Account) IsValid() bool { return AccountSpec(a.String()) }
+@*/
+
+// @ ensures res == lowerSpec(c)
 // @ decreases
-func NewAccount(s string) (Account, error) {
-	if !accountPattern.MatchString(s) {
+func isLower(c byte) (res bool) { return ('a' <= c && c <= 'z') || c == '_' }
+
+// @ ensures res == AccountSpec(s)
+// @ decreases
+func validAccountName(s string) (res bool) {
+	// @ ghost valid := reveal AccountSpec(s)
+	if len(s) == 0 || len(s) > maxAccountLength || !isLower(s[0]) {
+		return false
+	}
+	// @ invariant 0 <= i && i <= len(s)
+	// @ invariant forall j int :: { s[j] } 0 <= j && j < i ==> lowerSpec(s[j]) || ('0' <= s[j] && s[j] <= '9') || s[j] == '-'
+	// @ decreases len(s) - i
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !isLower(c) && !('0' <= c && c <= '9') && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+// NewAccount validates a conservative POSIX name.
+//
+// @ ensures err == nil ==> res.String() == s && res.IsValid()
+// @ ensures (err == nil) == AccountSpec(s)
+// @ decreases
+func NewAccount(s string) (res Account, err error) {
+	if !validAccountName(s) {
 		return Account{}, fmt.Errorf("invalid account name: %q", s)
 	}
 	return Account{s: s}, nil
 }
 
-// MustAccount is for compile-time constant names only.
+// MustAccount is for literals only.
 //
-// @ trusted
-// @ decreases _
-func MustAccount(s string) Account {
+// @ ensures res.String() == s && res.IsValid()
+// @ decreases
+func MustAccount(s string) (res Account) {
 	a, err := NewAccount(s)
 	if err != nil {
-		panic(err)
+		refuse(err)
 	}
 	return a
 }
@@ -348,3 +652,42 @@ func (a Account) String() string { return a.s }
 // @ ensures res == a.String() && res == a.ArgValue()
 // @ decreases
 func (a Account) ArgString() (res string) { return a.s }
+
+// Rel is a clean relative path: one or more components joined by single
+// slashes, none of them empty, "." or "..", and no control characters.
+type Rel struct{ s string }
+
+/*@
+// RelSpec holds for a clean relative path, so joining it below a directory
+// never names the directory itself or anything outside it.
+ghost
+opaque
+decreases
+pure func RelSpec(s string) bool {
+	return ComponentSpec(s, 0) && PrintableSpec(s) && ComponentsSpec(s)
+}
+
+// IsValid is the invariant of every constructed Rel.
+ghost
+decreases
+pure func (r Rel) IsValid() bool { return RelSpec(r.String()) }
+@*/
+
+// NewRel accepts only a path that is already a clean relative path.
+//
+// @ ensures err == nil ==> res.String() == s && res.IsValid()
+// @ ensures (err == nil) == RelSpec(s)
+// @ decreases
+func NewRel(s string) (res Rel, err error) {
+	// @ ghost valid := reveal RelSpec(s)
+	if !StartsComponent(s, 0) || !printable(s) || !cleanComponents(s) {
+		return Rel{}, fmt.Errorf("unsafe relative path %q", s)
+	}
+	return Rel{s: s}, nil
+}
+
+// String returns the relative path.
+//
+// @ pure
+// @ decreases
+func (r Rel) String() string { return r.s }

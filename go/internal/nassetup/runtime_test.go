@@ -339,17 +339,47 @@ func TestControlPlaneAuthoritiesAreBootSideAndNeverZFSPromoted(t *testing.T) {
 	}
 }
 
-func TestConfigFromEnvAppliesLimits(t *testing.T) {
-	t.Setenv("NAS_FIRST_START_JOB_RETAIN_COUNT", "0")
-	t.Setenv("NAS_SETUP_COMMAND_TIMEOUT_SECONDS", "0.1")
-	t.Setenv("NAS_SETUP_COMMAND_MAX_OUTPUT_BYTES", "10")
+func TestConfigFromEnvReadsLimits(t *testing.T) {
+	t.Setenv("NAS_FIRST_START_JOB_RETAIN_COUNT", "3")
+	t.Setenv("NAS_FIRST_START_JOB_RETAIN_SECONDS", "0")
+	t.Setenv("NAS_SETUP_COMMAND_TIMEOUT_SECONDS", "1")
+	t.Setenv("NAS_SETUP_COMMAND_MAX_OUTPUT_BYTES", "4096")
 	t.Setenv("NAS_SETUP_STORAGE_BIN", "/nix/store/x-nas-setup-storage")
 	cfg, err := ConfigFromEnv()
 	mustOK(t, err)
-	if cfg.JobRetainCount != 1 || cfg.CommandTimeout != time.Second || cfg.CommandMaxOutput != 4096 {
+	if cfg.JobRetainCount != 3 || cfg.JobRetainSeconds != 0 || cfg.CommandTimeout != time.Second || cfg.CommandMaxOutput != 4096 {
 		t.Fatalf("limits %+v", cfg)
 	}
 	if cfg.StorageBin != "/nix/store/x-nas-setup-storage" {
 		t.Fatalf("storage helper %s", cfg.StorageBin)
+	}
+}
+
+func TestFailureMessagesRedactTheCoordinationToken(t *testing.T) {
+	s, runner, _ := newTestSetup(t)
+	runner.handler = func([]string, RunOpts, string) (Completed, error) {
+		return Completed{ReturnCode: 3, Stderr: "refused"}, nil
+	}
+	_, err := s.run([]string{"env", oplock.CoordinationTokenEnv + "=token-value", "nas-secrets", "init"}, RunOpts{})
+	mustErr(t, err, "nas-secrets init: refused")
+	if strings.Contains(err.Error(), "token-value") {
+		t.Fatalf("the token reached the message: %v", err)
+	}
+}
+
+func TestConfigFromEnvRefusesUnusableLimits(t *testing.T) {
+	for name, values := range map[string][]string{
+		"NAS_SETUP_COMMAND_TIMEOUT_SECONDS":  {"", "0", "-3", "0.5", "inf", "NaN", "1e300", "604801"},
+		"NAS_SETUP_COMMAND_MAX_OUTPUT_BYTES": {"10", "9223372036854775807"},
+		"NAS_FIRST_START_JOB_RETAIN_COUNT":   {"0", "many", "1001"},
+		"NAS_FIRST_START_JOB_RETAIN_SECONDS": {"-1", "9223372036854775807", "9223372036854775808"},
+	} {
+		for _, value := range values {
+			t.Run(name+"="+value, func(t *testing.T) {
+				t.Setenv(name, value)
+				_, err := ConfigFromEnv()
+				mustErr(t, err, name)
+			})
+		}
 	}
 }

@@ -230,6 +230,9 @@ func newSecret(value string) secret.Secret { return secret.FromBytes([]byte(valu
 
 var _ = oplock.CoordinationTokenEnv
 
+func secretOutput(stdout string) Completed {
+	return Completed{Secret: secret.FromBytes([]byte(stdout))}
+}
 func ok(stdout string) Completed             { return Completed{Stdout: stdout} }
 func exit(code int, stderr string) Completed { return Completed{ReturnCode: code, Stderr: stderr} }
 

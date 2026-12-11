@@ -40,6 +40,16 @@ func modelUser(uid string, groups []string, devices ...string) ModelUser {
 
 func deviceJSON(id, name string) string { return fmt.Sprintf(`{"id": %q, "name": %q}`, id, name) }
 
+// plan derives the desired set from model and the current use of devices.
+func plan(t *testing.T, model IdentityModel, root string, uses map[DeviceID]deviceUse) (DesiredSet, []SkippedSync) {
+	t.Helper()
+	claims, invalid, err := syncthingClaims(model)
+	noError(t, err)
+	desired, conflicts, err := desiredSyncthing(claims, uses, abs(t, root))
+	noError(t, err)
+	return desired, append(invalid, conflicts...)
+}
+
 func usernames(users []ModelUser) []string {
 	out := []string{}
 	for _, u := range users {
@@ -80,7 +90,7 @@ func TestFixtureIsV2NativeAndExcludesDisabledUsers(t *testing.T) {
 }
 
 func TestCapabilityReportUsesCanonicalAuthentikAssignments(t *testing.T) {
-	report := CapabilityStatus(fixtureModel(t))
+	report := CapabilityStatus(fixtureModel(t), "/identity")
 	rows := map[string]UserCapabilities{}
 	for _, row := range report.Users {
 		rows[row.ID] = row
@@ -112,7 +122,7 @@ func TestCapabilityReportUsesCanonicalAuthentikAssignments(t *testing.T) {
 func TestSyncthingDevicesAreAuthentikAttributesPlusV2Capability(t *testing.T) {
 	withAbsentAuthority(t)
 	root := t.TempDir()
-	desired := must(DesiredSyncthing(fixtureModel(t), abs(t, root)))
+	desired, _ := plan(t, fixtureModel(t), root, nil)
 	if len(desired.Folders) != 2 || len(desired.Devices) != 2 {
 		t.Fatalf("desired = %+v", desired)
 	}
@@ -134,22 +144,56 @@ func TestSyncthingAccessIsNotInferredFromOldGroups(t *testing.T) {
 	}
 }
 
-func TestConflictingSyncthingDeviceDefinitionsFailClosed(t *testing.T) {
+func TestAnInvalidUserIsReportedWithoutStoppingOthers(t *testing.T) {
 	withAbsentAuthority(t)
 	groups := []string{"application.syncthing.access"}
-	model := IdentityModel{Users: []ModelUser{
-		modelUser("a", groups, deviceJSON(deviceAlice, "A")), modelUser("b", groups, deviceJSON(deviceAlice, "B"))}}
-	_, err := DesiredSyncthing(model, abs(t, t.TempDir()))
-	wantError(t, err, "conflicting Authentik definitions")
+	model := IdentityModel{Users: []ModelUser{modelUser("alice", groups, deviceJSON(deviceAlice, "Alice\x01")),
+		modelUser("bob", groups, deviceJSON(deviceBob, "Bob")), modelUser("carol", groups, "not-a-device")}}
+	desired, skipped := plan(t, model, "/shares", nil)
+	if len(desired.Folders) != 1 || len(desired.Devices) != 1 || desired.Devices[devID(deviceBob)].Name != "Bob" {
+		t.Fatalf("desired = %+v", desired)
+	}
+	if len(skipped) != 2 || skipped[0].User != "alice" || skipped[1].User != "carol" {
+		t.Fatalf("skipped = %+v", skipped)
+	}
+	status := must(ModelStatus(model))
+	wantJSON(t, status.SyncthingUsers, `["bob"]`)
+	if !reflect.DeepEqual(status.SkippedSyncthing, skipped) {
+		t.Fatalf("status = %+v", status.SkippedSyncthing)
+	}
 }
 
-func TestSyncthingDeviceCannotBeClaimedByMultipleUsers(t *testing.T) {
+func TestAContestedDeviceStaysWithItsHolder(t *testing.T) {
 	withAbsentAuthority(t)
 	groups := []string{"application.syncthing.access"}
-	shared := deviceJSON(deviceAlice, "Shared")
-	model := IdentityModel{Users: []ModelUser{modelUser("alice", groups, shared), modelUser("bob", groups, shared)}}
-	_, err := DesiredSyncthing(model, abs(t, t.TempDir()))
-	wantError(t, err, "claimed by multiple users: alice, bob")
+	model := IdentityModel{Users: []ModelUser{modelUser("alice", groups, deviceJSON(deviceAlice, "A")),
+		modelUser("bob", groups, deviceJSON(deviceAlice, "B"), deviceJSON(deviceBob, "Bob"))}}
+	for name, test := range map[string]struct {
+		use   deviceUse
+		owner string
+		lost  []string
+	}{
+		"nobody has it":          {deviceUse{}, "", []string{"alice", "bob"}},
+		"alice has it":           {deviceUse{holder: "alice"}, "A", []string{"bob"}},
+		"bob has it":             {deviceUse{holder: "bob"}, "B", []string{"alice"}},
+		"a former user has it":   {deviceUse{holder: "carol"}, "", []string{"alice", "bob"}},
+		"an administrator added": {deviceUse{holder: "alice", foreign: true}, "", []string{"alice", "bob"}},
+	} {
+		desired, skipped := plan(t, model, "/shares", map[DeviceID]deviceUse{devID(deviceAlice): test.use})
+		lost := []string{}
+		for _, entry := range skipped {
+			lost = append(lost, entry.User)
+		}
+		if desired.Devices[devID(deviceAlice)].Name != test.owner || !reflect.DeepEqual(lost, test.lost) {
+			t.Errorf("%s: devices=%+v skipped=%+v", name, desired.Devices, skipped)
+		}
+		if _, ok := desired.Folders[FolderIDFor(uname("bob"))]; !ok {
+			t.Errorf("%s: bob lost the folder of an uncontested device", name)
+		}
+		if _, ok := desired.Folders[FolderIDFor(uname("alice"))]; ok != (test.owner == "A") {
+			t.Errorf("%s: alice's folder present = %v", name, ok)
+		}
+	}
 }
 
 func TestSyncthingPersonalFoldersAndDevicesAreDisjoint(t *testing.T) {
@@ -158,7 +202,7 @@ func TestSyncthingPersonalFoldersAndDevicesAreDisjoint(t *testing.T) {
 	model := IdentityModel{Users: []ModelUser{
 		modelUser("alice", groups, deviceJSON(deviceAlice, "Alice laptop")), modelUser("bob", groups, deviceJSON(deviceBob, "Bob laptop"))}}
 	root := t.TempDir()
-	desired := must(DesiredSyncthing(model, abs(t, root)))
+	desired, _ := plan(t, model, root, nil)
 	alice, bob := desired.Folders[FolderIDFor(uname("alice"))], desired.Folders[FolderIDFor(uname("bob"))]
 	wantJSON(t, alice.Devices, fmt.Sprintf(`[{"deviceID": %q}]`, deviceAlice))
 	wantJSON(t, bob.Devices, fmt.Sprintf(`[{"deviceID": %q}]`, deviceBob))
@@ -172,7 +216,7 @@ func TestUnreadableAuthorityAbortsDesiredState(t *testing.T) {
 	writeFile(t, effective, "{not json")
 	t.Setenv("NAS_V2_EFFECTIVE", effective)
 	model := IdentityModel{Users: []ModelUser{modelUser("alice", []string{"application.syncthing.access"}, "bad-device-payload")}}
-	if _, err := DesiredSyncthing(model, abs(t, t.TempDir())); err == nil {
+	if _, _, err := syncthingClaims(model); err == nil {
 		t.Fatal("unreadable authority produced a desired set")
 	}
 }
@@ -236,7 +280,7 @@ func TestCapabilityStatusMarksOnlyAdminRoleMembersAsAdministrators(t *testing.T)
 		{UID: uname("admin"), Email: "a@x", DisplayName: "Admin", Groups: GroupSet{RoleAdmin(): {}, group("application.demo.access"): {}}},
 		{UID: uname("plain"), Email: "p@x", DisplayName: "Plain", Groups: GroupSet{RoleUser(): {}}},
 	}}
-	rows := CapabilityStatus(model).Users
+	rows := CapabilityStatus(model, "/identity").Users
 	if !rows[0].Administrator || !rows[0].AdministratorBypass || rows[1].Administrator {
 		t.Fatalf("rows = %+v", rows)
 	}
@@ -263,17 +307,22 @@ func TestUserDeviceValuesAcceptStringsObjectsAndArrays(t *testing.T) {
 func TestDesiredSyncthingSkipsUsersWithoutCapabilityOrDevices(t *testing.T) {
 	withAbsentAuthority(t)
 	model := IdentityModel{Users: []ModelUser{modelUser("a", []string{"nas_users"}, "bad"), modelUser("b", []string{"application.syncthing.access"})}}
-	desired := must(DesiredSyncthing(model, abs(t, "/shares")))
+	desired, _ := plan(t, model, "/shares", nil)
 	if len(desired.Folders) != 0 || len(desired.Devices) != 0 {
 		t.Fatalf("desired = %+v", desired)
 	}
 }
 
-func TestDesiredSyncthingRejectsInvalidDevices(t *testing.T) {
-	withAbsentAuthority(t)
-	model := IdentityModel{Users: []ModelUser{modelUser("alice", []string{"application.syncthing.access"}, "not-a-device")}}
-	_, err := DesiredSyncthing(model, abs(t, "/shares"))
-	wantError(t, err, "Invalid Syncthing devices")
+func TestAmbiguousGroupNamesGrantNothingAndAreReported(t *testing.T) {
+	users, groups := records(t, `[
+		{"pk": 1, "username": "admin", "is_active": true, "groups": ["a"]},
+		{"pk": 2, "username": "mallory", "is_active": true, "groups": ["x"], "groups_obj": [{"pk": "x", "name": "x|nas_admin"}, {"pk": "y", "name": "nas_admin "}]}]`,
+		`[{"pk": "a", "name": "nas_admin"}, {"pk": "x", "name": "x|nas_admin", "users": [2]}, {"pk": "y", "name": "nas_admin ", "users": [2]}]`)
+	model := must(BuildModel(users, groups))
+	if len(model.Users) != 2 || len(model.Users[1].Groups) != 0 || len(model.Groups) != 1 {
+		t.Fatalf("model = %+v", model)
+	}
+	wantJSON(t, must(ModelStatus(model)).RejectedGroups, `["nas_admin ", "x|nas_admin"]`)
 }
 
 func TestEnabledAdministratorNamesCombinesUserAndGroupMembership(t *testing.T) {
@@ -283,7 +332,7 @@ func TestEnabledAdministratorNamesCombinesUserAndGroupMembership(t *testing.T) {
 		{"pk": 3, "username": "off", "is_active": false, "groups": ["admin-pk"]},
 		{"pk": 4, "username": "bad name", "is_active": true, "groups": ["admin-pk"]}]`,
 		`[{"pk": "admin-pk", "name": "nas_admin", "users_obj": [{"pk": 2}, {"pk": 3, "username": "off"}]}]`)
-	got := EnabledAdministratorNames(users, groups)
+	got := must(EnabledAdministratorNames(users, groups))
 	if len(got) != 2 {
 		t.Fatalf("got %v", got)
 	}
@@ -292,25 +341,36 @@ func TestEnabledAdministratorNamesCombinesUserAndGroupMembership(t *testing.T) {
 			t.Errorf("%s missing", name)
 		}
 	}
-	if len(EnabledAdministratorNames(users, nil)) != 0 {
+	if len(must(EnabledAdministratorNames(users, nil))) != 0 {
 		t.Fatal("administrators without an admin group")
+	}
+	users, groups = records(t, `[{"pk": 1, "username": "one", "is_active": true, "groups": ["admin-pk", "disabled-pk"]}]`,
+		`[{"pk": "admin-pk", "name": "nas_admin"}, {"pk": "disabled-pk", "name": "nas_disabled"}]`)
+	if len(must(EnabledAdministratorNames(users, groups))) != 0 {
+		t.Fatal("an account marked disabled counted as administrator")
+	}
+}
+
+func TestMembershipRefusesContradictoryRecords(t *testing.T) {
+	for name, tc := range map[string][3]string{
+		"member key names another account": {`[{"pk": 1, "username": "one", "is_active": true}, {"pk": 2, "username": "two", "is_active": true}]`,
+			`[{"pk": "a", "name": "nas_admin", "users_obj": [{"pk": 1, "username": "two"}]}]`, "does not match its key"},
+		"duplicate name": {`[{"pk": 1, "username": "one", "is_active": true}, {"pk": 2, "username": "one", "is_active": true}]`, `[]`, "twice"},
+		"duplicate key":  {`[{"pk": 1, "username": "one", "is_active": true}, {"pk": 1, "username": "two", "is_active": true}]`, `[]`, "twice"},
+	} {
+		users, groups := records(t, tc[0], tc[1])
+		if _, err := BuildModel(users, groups); err == nil || !strings.Contains(err.Error(), tc[2]) {
+			t.Errorf("%s: model err = %v", name, err)
+		}
+		if _, err := EnabledAdministratorNames(users, groups); err == nil {
+			t.Errorf("%s: administrators accepted", name)
+		}
 	}
 }
 
 func TestRolesAreTheFourBaseIdentityRoles(t *testing.T) {
 	if len(Roles()) != 4 {
 		t.Fatalf("roles = %v", Roles())
-	}
-	for _, role := range Roles() {
-		parsed, err := ParseRole(role.String())
-		if err != nil || parsed != role {
-			t.Errorf("role %s: %v", role, err)
-		}
-	}
-	for _, bad := range []string{"application.demo.access", "", "NAS_ADMIN"} {
-		if _, err := ParseRole(bad); err == nil {
-			t.Errorf("%q parsed as a role", bad)
-		}
 	}
 	if !nascommon.ReservedGroups().Has(RoleAdmin().String()) {
 		t.Fatal("roles drifted from nascommon")

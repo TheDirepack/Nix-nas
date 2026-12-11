@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -93,7 +94,7 @@ func TestApplyAccountPlanUpdatesUserAndPreservesApplicationAssignment(t *testing
 	noError(t, err)
 	wantJSON(t, result.Updated, `["alice"]`)
 	alice := f.users[1]
-	if !containsPK(alice.GroupPKs, spk("app")) || !containsPK(alice.GroupPKs, spk("nas_users")) || alice.Name != "Alice" {
+	if !slices.Contains(alice.GroupPKs, spk("app")) || !slices.Contains(alice.GroupPKs, spk("nas_users")) || alice.Name != "Alice" {
 		t.Fatalf("alice = %+v", alice)
 	}
 	if !alice.Attributes.Equal(attrs(t, `{"existing": "kept", "new": "value", "nasManagedBySetup": true}`)) {
@@ -114,8 +115,8 @@ func TestApplyAccountPlanDeactivatesOnlySetupManagedMissingUsers(t *testing.T) {
 	noError(t, err)
 	wantJSON(t, result.Deactivated, `["old-managed"]`)
 	managed := f.users[1]
-	if managed.Active || !containsPK(managed.GroupPKs, spk("nas_disabled")) || !containsPK(managed.GroupPKs, spk("app")) ||
-		containsPK(managed.GroupPKs, spk("nas_users")) {
+	if managed.Active || !slices.Contains(managed.GroupPKs, spk("nas_disabled")) || !slices.Contains(managed.GroupPKs, spk("app")) ||
+		slices.Contains(managed.GroupPKs, spk("nas_users")) {
 		t.Fatalf("managed = %+v", managed)
 	}
 	if !f.users[2].Active {
@@ -227,7 +228,7 @@ func (r *resume) apply(plan AccountPlan, confirm bool) (ApplyResult, error) {
 func (r *resume) administrators() []string {
 	var out []string
 	for _, u := range r.f.users {
-		if u.Active && containsPK(u.GroupPKs, spk("nas_admin")) {
+		if u.Active && slices.Contains(u.GroupPKs, spk("nas_admin")) {
 			out = append(out, u.Username)
 		}
 	}
@@ -281,7 +282,7 @@ func TestResumeRevalidatesCompletedReplacementBeforeDemotionOrDeactivation(t *te
 				if len(r.f.mutations()) != 0 || !containsString(r.administrators(), "alice") {
 					t.Fatalf("mutations=%v administrators=%v", r.f.mutations(), r.administrators())
 				}
-				if journalStatus(t, r.cfg) != "failed" || !containsPK(bob.GroupPKs, spk("app")) {
+				if journalStatus(t, r.cfg) != "failed" || !slices.Contains(bob.GroupPKs, spk("app")) {
 					t.Fatalf("journal = %v", readJournal(t, r.cfg.AccountJournalPath.String()))
 				}
 			})
@@ -319,11 +320,11 @@ func TestNoDriftResumeSkipsStructuralWriteAndReportsLiveAdmins(t *testing.T) {
 				t.Errorf("structural write repeated: %s", call)
 			}
 			for _, name := range []string{"alice", "bob"} {
-				if !containsPK(r.user(name).GroupPKs, spk("app")) {
+				if !slices.Contains(r.user(name).GroupPKs, spk("app")) {
 					t.Errorf("%s lost its application assignment", name)
 				}
 			}
-			if !containsPK(bob.GroupPKs, spk("operator-application-grant")) || journalStatus(t, r.cfg) != "complete" {
+			if !slices.Contains(bob.GroupPKs, spk("operator-application-grant")) || journalStatus(t, r.cfg) != "complete" {
 				t.Fatalf("bob = %+v", bob)
 			}
 		})
@@ -495,7 +496,7 @@ func TestAmbiguousMutationIsRecordedAsManualRecovery(t *testing.T) {
 	}
 	revision, _ := journalRevision(journal)
 	_, err = CancelFailedAccountPlan(cfg, journal["fingerprint"].(string), revision, "reviewed")
-	wantError(t, err, "Only failed account journals")
+	wantError(t, err, "Only a failed account journal")
 	_, err = ApplyAccountPlan(f, cfg, plan, false)
 	wantError(t, err, "requires explicit recovery acknowledgement")
 }

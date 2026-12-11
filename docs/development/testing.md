@@ -16,10 +16,18 @@ Source checks reject malformed input, unsafe code patterns, and missing test con
 
 The local matrix `fast` command runs source and security checks only. The
 generated smart-fuzz tier is explicit (`test-matrix.py fuzz`) and should be run
-locally during pre-merge qualification. CI qualifies the full-stack QEMU
-matrix and the official-ISO installer tier on every pull-request commit;
-schedule, main pushes, and explicit `full` dispatches additionally run the installed adversarial
-qualification. A `full` dispatch requires every qualification tier, including installed-command and active ZAP checks. `all` additionally runs
+locally during pre-merge qualification. Draft pull requests run basic source,
+coverage, security, configuration, hermeticity and deterministic browser checks.
+Mark a PR ready for review to trigger both full-stack QEMU integration legs
+and both official-ISO installer legs; subsequent commits to ready PRs repeat
+merge qualification. Draft and fast runs report `Basic pipeline summary`, while
+other manual dispatches report `Dispatch pipeline summary`. Only ready PRs and
+automatic main/scheduled runs publish `Pipeline summary`. Require that exact
+check for merging; basic or manual success alone is not merge qualification.
+An explicit `installer` dispatch runs the VM matrices; schedule, main pushes,
+and explicit `full` dispatches additionally run installed adversarial
+qualification. A `full` dispatch requires every qualification tier, including
+installed-command and active ZAP checks. `all` additionally runs
 the smart-fuzz, Nix configuration/negative-fixture matrix, built-browser,
 native NixOS VM, and official-ISO installer tiers. Each stage has an outer
 deadline; missing heavyweight tools or reviewed frontend artifacts are reported
@@ -28,7 +36,7 @@ source stage also forces complete preflight, so missing Ruff, Pyright,
 ShellCheck, Nix, or reviewed Cockpit artifacts cannot be hidden as a partial
 source pass.
 
-The CI pipeline summary applies event- and dispatch-tier requirements. A job required for that run must succeed; a skipped required job fails pipeline qualification rather than being accepted as an intentional skip.
+The CI pipeline summary applies event- and dispatch-tier requirements. A job required for that run must succeed; a skipped required job fails pipeline qualification rather than being accepted as an intentional skip. Fresh-install and package-upgrade qualification run independently in the installer matrix. Both must succeed, with separate final-VM evidence. The upgrade leg checks a real older-to-reviewed core OS transition and byte-for-byte configuration/data preservation through reboot; the fresh installer and integration legs own full application lifecycle, rollback and browser checks. The deterministic browser suite consumes the reviewed Cockpit bundle directly; the integration, installer, and installed-security workloads consume the prepared Nix handoff without waiting for unrelated runtime tests.
 
 ## 1. Fast source validation
 
@@ -69,7 +77,7 @@ Git, Python, and core utility commands required by the wrapper.
 
 ## KeePass Go checks
 
-Use Go 1.27 to run `./scripts/go-check.sh` for formatting, vet, Staticcheck, gosec, exhaustive switches, and unit tests. Run `python3 scripts/go-coverage.py` to merge Go unit coverage with the Python black-box suites against instrumented Go binaries. The unlock tests build a separate `nasblackbox` variant for explicit unprivileged peer fixtures and exercise the production binary's startup policy separately.
+Use Go 1.27 to run `./scripts/go-check.sh` for formatting, vet, Staticcheck, gosec, exhaustive switches, and unit tests. Run `python3 scripts/go-coverage.py` to merge Go unit coverage with the Python black-box suites against instrumented Go binaries. In aggregate CI, static analysis uses `go-check.sh --static-only`, the unit job runs the instrumented Go tests, and the security job delegates its duplicate Go gates to those required jobs. Standalone commands retain their full defaults. The unlock tests build a separate `nasblackbox` variant for explicit unprivileged peer fixtures and exercise the production binary's startup policy separately.
 
 Run native Go fuzz searches from `go/`, one target at a time. For example:
 
@@ -80,7 +88,7 @@ go test ./internal/unlockapi -run '^$' -fuzz '^FuzzParseUnlockBody$' -fuzztime 3
 
 ### Gobra verification
 
-`./scripts/gobra-check.sh internal/hardening` runs the process-hardening proof using the pinned Gobra container, read-only source and disabled container networking. Set `NAS_GOBRA_RUNTIME` to select Podman or Docker. `./scripts/gobra-check.sh --check-negative internal/hardening` checks the baseline and the targeted mutations; static-code CI runs this job. The V2 specification stage also runs `./scripts/gobra-check.sh --check-negative` for V2 request guards, with the existing compiler parity and Go unit tests. Other jobs are staged during the Go migration and are not qualified merely by opting in. Keep the existing coverage floors until proofs of the corresponding production callers are accepted. See [the requirements register](gobra-requirements.md).
+`./scripts/gobra-check.sh internal/hardening` runs the process-hardening proof using the pinned Gobra container, read-only source and disabled container networking. Set `NAS_GOBRA_RUNTIME` to select Podman or Docker. `./scripts/gobra-check.sh --check-negative internal/hardening` checks the baseline and the targeted mutations. The `negative_packages` array in the script lists the packages with controls; add a `check_mutation` per security property there. The CI `gobra` job runs every opted-in package and every listed control in shards (`--shard INDEX/COUNT`; `--list-shard` prints the assignment), so neither needs a CI line. One proof may take `NAS_GOBRA_TIMEOUT` seconds (default 1500) before it fails by name. `assert_timeout` in `go/gobra-mod.json` limits each solver query to 10 seconds, because single queries in large packages diverge at random; a query that times out counts as unproven, so the limit cannot make a false proof pass. A job enables consistency checking with `{"check_consistency": true}` in its `gobra.json`. Other jobs are staged during the Go migration and are not qualified merely by opting in. Keep the existing coverage floors until proofs of the corresponding production callers are accepted. See [the requirements register](gobra-requirements.md).
 
 ## 2. Smart fuzzing and generated properties
 
@@ -374,16 +382,14 @@ release matrix. The pipeline summary rejects skipped or failed jobs required
 by the selected event and tier. Cache persistence warnings do not qualify
 source or runtime behavior.
 
-The build job has an exact-reuse path. A commit-keyed, manifest-verified
-source archive skips the package/re-extract/reference-evaluation round-trip on
-reruns. When all five VM bundle keys are exact cache hits, the build imports
-those archives, skips `save-missing`, skips the large handoff upload, and the
-integration matrix restores the same cache keys directly. A cache miss exports
-only the missing bundle and keeps the short-lived handoff path for the current
-run. The core bundle contains boot, recovery, unlock, primary-access, and
-deterministic-test packages. Identity, observability, and storage add-ons
-remain separate application bundles; `vm-drivers` contains only the small
-configuration-sensitive driver delta.
+The prepare job restores five content-keyed VM bundles and exports only
+missing fragments. It always publishes one verified per-run handoff containing
+the reusable package closures and the exact system-only closure delta; VM and
+release consumers import that handoff rather than independently restoring
+cross-run caches. Individual public packages use Nix's signed binary cache.
+A commit-keyed, manifest-verified source archive avoids repeating packaging
+work on eligible reruns. See [CI cache policy](../../.github/CI_CACHE_POLICY.md)
+for the authoritative cache and handoff design.
 
 Detailed VM behavior and environment overrides are in [`vm-testing.md`](vm-testing.md).
 
@@ -424,8 +430,9 @@ Browser success counters alone cannot qualify authentication. Native fixtures
 must exercise accepted and rejected credentials, reject an authenticated error
 response even when it contains the expected username, preserve cookie mutations
 on the wire and detect the deliberately vulnerable session control. The
-installed-security CI job runs these controls
-before appliance scanning and retains their evidence. A successful fixture scan
+independent scanner-controls CI job runs these controls against local fixtures
+and retains their evidence. It executes concurrently with appliance qualification;
+both jobs must pass for applicable runs to qualify. A successful fixture scan
 verifies the harness, not appliance security.
 
 The installed workload runs both packaged endpoint scans and both automation

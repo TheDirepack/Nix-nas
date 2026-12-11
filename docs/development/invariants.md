@@ -21,7 +21,7 @@ Local console, SSH, or hardware KVM and a local PAM administrator are the recove
 
 After setup, a locked boot runs Authentik in a reduced mode as the first layer in front of unlock. Its secret key is generated per boot under `/run/nas-authentik` and never written to disk. Its only boot-side credential is the least-privilege embedded-outpost token. Caddy serves only Authentik sign-in and the `/unlock/` page and API; both sit behind forward-auth and an explicit `nas_admin` check. The Authentik user and admin interfaces redirect to `/unlock/`, and no other route is proxied.
 
-`nas-unlock-api` accepts one bounded password over JSON, requires a same-origin request, serializes attempts, backs off after failures, and passes the password to `nas-secrets activate-stdin` on stdin. Activation layers the KeePass environment over the boot key and restarts Authentik, which ends every pre-unlock session. If Authentik or the outpost is unavailable, Caddy falls back to the static notice that points to the recovery console.
+`nas-unlock-api` accepts one bounded password as the raw request body, requires a same-origin request, serializes attempts, backs off after failures, and passes the password to `nas-secrets activate-stdin` on stdin. Activation layers the KeePass environment over the boot key and restarts Authentik, which ends every pre-unlock session. If Authentik or the outpost is unavailable, Caddy falls back to the static notice that points to the recovery console.
 
 An Authentik administrator is not automatically a Linux/PAM administrator. Browser unlock lets `nas_admin` members supply the KeePass password; it grants no PAM or shell authority.
 

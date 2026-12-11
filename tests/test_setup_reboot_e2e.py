@@ -5,7 +5,6 @@ from __future__ import annotations
 import ast
 import importlib.util
 import io
-import json
 import pathlib
 import subprocess
 import tempfile
@@ -73,6 +72,53 @@ class SetupRebootE2eContracts(unittest.TestCase):
             self.assertEqual(runner.main(), 0)
         self.assertEqual(calls, ["activate", ("health", "the final reboot"), ("browser", "the final reboot")])
 
+    def test_package_upgrade_reboot_uses_only_core_activation_and_preservation(self) -> None:
+        runner = self.runner()
+        with (
+            mock.patch.object(runner.sys, "argv", ["setup-reboot-e2e.py", "--verify-upgrade"]),
+            mock.patch.object(runner, "activate_after_reboot") as activate,
+            mock.patch.object(runner, "require") as require,
+            mock.patch.object(runner, "verify_services") as services,
+            mock.patch.object(runner, "browser_sign_in") as browser,
+        ):
+            self.assertEqual(runner.main(), 0)
+        activate.assert_called_once_with(core_only=True)
+        require.assert_called_once_with(("nas-vm-reconfigure-test", "--verify-package-upgrade"))
+        services.assert_not_called()
+        browser.assert_not_called()
+
+    def test_upgrade_baseline_reboots_and_unlocks_before_upgrade_measurement(self) -> None:
+        runner = self.runner()
+        with (
+            tempfile.TemporaryDirectory() as raw,
+            mock.patch.object(runner, "schedule_reboot") as schedule,
+        ):
+            root = pathlib.Path(raw)
+            with (
+                mock.patch.object(runner, "STATE", root / "state.json"),
+                mock.patch.object(runner, "RESULT", root / "result.json"),
+                mock.patch.object(runner.sys, "argv", ["setup-reboot-e2e.py", "--start-upgrade-baseline"]),
+            ):
+                self.assertEqual(runner.main(), 0)
+            schedule.assert_called_once_with("after-upgrade-baseline-reboot")
+
+    def test_upgrade_baseline_resume_uses_core_unlock_and_records_one_reboot(self) -> None:
+        runner = self.runner()
+        with (
+            mock.patch.object(runner, "read_state", return_value={"phase": "after-upgrade-baseline-reboot"}),
+            mock.patch.object(runner, "activate_after_reboot") as activate,
+            mock.patch.object(runner, "finish") as finish,
+            mock.patch.object(runner, "STATE") as state,
+            mock.patch.object(runner, "verify_services") as services,
+            mock.patch.object(runner, "browser_sign_in") as browser,
+        ):
+            runner.resume()
+        activate.assert_called_once_with(core_only=True)
+        finish.assert_called_once_with(True, phase="upgrade-baseline-complete", verifiedReboots=1)
+        state.unlink.assert_called_once_with()
+        services.assert_not_called()
+        browser.assert_not_called()
+
     def test_post_switch_doctor_runs_only_after_canonical_reboot_verification(self) -> None:
         source = (ROOT / "scripts/qemu-test.sh").read_text(encoding="utf-8")
         final_boot = source.split('log "Rebooting the switched generation for persistence verification"', 1)[1]
@@ -111,7 +157,7 @@ class SetupRebootE2eContracts(unittest.TestCase):
             self.assertIn("/run/nas-unlock/unlock.sock", command)
             self.assertIn("Remote-Groups: nas_admin", command)
             self.assertNotIn("nixos-nas-vm-test-password", " ".join(command))
-            password = json.loads(kwargs["input_text"])["password"]
+            password = kwargs["input_text"]
             if password == "nixos-nas-vm-test-password":
                 return subprocess.CompletedProcess(command, 0, '{"locked": false, "unlocked": true}\n200', "")
             return subprocess.CompletedProcess(command, 0, '{"error": "not accepted"}\n401', "")
@@ -143,7 +189,7 @@ class SetupRebootE2eContracts(unittest.TestCase):
         def run(*command, **kwargs):
             if command[0] == "systemctl":
                 return subprocess.CompletedProcess(command, 3, "", "")
-            if json.loads(kwargs["input_text"])["password"] == "nixos-nas-vm-test-password":
+            if kwargs["input_text"] == "nixos-nas-vm-test-password":
                 return subprocess.CompletedProcess(command, 0, '{"unlocked": true}\n200', "")
             return subprocess.CompletedProcess(command, 0, '{"error": "x"}\n401', "")
 

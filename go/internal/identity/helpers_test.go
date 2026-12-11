@@ -1,14 +1,19 @@
 package identity
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
@@ -104,6 +109,24 @@ func must[T any](value T, err error) T {
 	return value
 }
 
+func endpoint(raw string) identityrule.Endpoint {
+	value, ok := identityrule.ParseEndpoint(raw)
+	if !ok {
+		panic("invalid endpoint " + raw)
+	}
+	return value
+}
+
+func apiToken(text string) secret.APIToken {
+	return must(secret.NewAPIToken(secret.FromBytes([]byte(text)), "token"))
+}
+
+// secretText reads a secret the only way the package allows: as a request body.
+func secretText(holder secret.Holder) string {
+	request := must(secret.Exact(holder).Request(context.Background(), "POST", "http://127.0.0.1"))
+	return string(must(io.ReadAll(request.Body)))
+}
+
 func pk(n int64) PK { return NewPKInt(n) }
 
 func spk(s string) PK {
@@ -161,7 +184,7 @@ type fakeAK struct {
 	apps             []ApplicationRecord
 	outposts         []OutpostRecord
 	roles            []RoleRecord
-	tokens           map[string]bool
+	tokens           map[string]TokenRecord
 	calls            []string
 	nextPK           int64
 	fail             func(op string, arg string) error
@@ -182,7 +205,7 @@ const (
 )
 
 func newFakeAK(t *testing.T) *fakeAK {
-	f := &fakeAK{t: t, tokens: map[string]bool{}, nextPK: 11, serviceAccountPK: 42, outpostKey: "outpost-secret-key-value"}
+	f := &fakeAK{t: t, tokens: map[string]TokenRecord{}, nextPK: 11, serviceAccountPK: 42, outpostKey: "outpost-secret-key-value"}
 	noError(t, json.Unmarshal([]byte(defaultFlows), &f.flows))
 	noError(t, json.Unmarshal([]byte(defaultMappings), &f.mappings))
 	managed := embeddedOutpostManaged
@@ -223,7 +246,7 @@ func (f *fakeAK) Groups() ([]GroupRecord, error) {
 	for i, g := range f.groups {
 		g.Members = nil
 		for _, u := range f.users {
-			if containsPK(u.GroupPKs, g.PK) {
+			if slices.Contains(u.GroupPKs, g.PK) {
 				g.Members = append(g.Members, MemberRecord{PK: u.PK})
 			}
 		}
@@ -430,7 +453,7 @@ func (f *fakeAK) CreateServiceAccount(name string) (int64, error) {
 		return 0, err
 	}
 	n := f.serviceAccountPK
-	f.users = append(f.users, UserRecord{PK: pk(n), Username: name, Active: true})
+	f.users = append(f.users, UserRecord{PK: pk(n), Username: name, Type: "service_account", Active: true})
 	return n, after()
 }
 
@@ -443,7 +466,7 @@ func (f *fakeAK) FindRole(name string) (*RoleRecord, error) {
 	return nil, nil
 }
 
-func (f *fakeAK) AddRoleUser(role string, user int64) error {
+func (f *fakeAK) AddRoleUser(role PK, user int64) error {
 	_, after, err := f.hook("AddRoleUser", fmt.Sprintf("%s %d", role, user))
 	if err != nil {
 		return err
@@ -451,23 +474,28 @@ func (f *fakeAK) AddRoleUser(role string, user int64) error {
 	return after()
 }
 
-func (f *fakeAK) OutpostTokenKey(outpost string) (Token, error) {
-	f.calls = append(f.calls, "OutpostTokenKey "+outpost)
-	return NewToken(f.outpostKey)
+func (f *fakeAK) OutpostTokenKey(outpost PK) (secret.APIToken, error) {
+	f.calls = append(f.calls, "OutpostTokenKey "+outpost.String())
+	return secret.NewAPIToken(secret.FromBytes([]byte(f.outpostKey)), "outpost token")
 }
 
-func (f *fakeAK) TokenExists(identifier string) (bool, error) { return f.tokens[identifier], nil }
+func (f *fakeAK) FindToken(identifier string) (*TokenRecord, error) {
+	if token, ok := f.tokens[identifier]; ok {
+		return &token, nil
+	}
+	return nil, nil
+}
 
 func (f *fakeAK) CreateToken(s TokenSettings) error {
 	_, after, err := f.hook("CreateToken", asJSON(f.t, s))
 	if err != nil {
 		return err
 	}
-	f.tokens[s.Identifier] = true
+	f.tokens[s.Identifier] = TokenRecord{Identifier: s.Identifier, Intent: s.Intent, User: pk(s.User)}
 	return after()
 }
 
-func (f *fakeAK) SetTokenKey(identifier string, key Token) error {
+func (f *fakeAK) SetTokenKey(identifier string, key secret.APIToken) error {
 	_, after, err := f.hook("SetTokenKey", identifier)
 	if err != nil {
 		return err
@@ -518,12 +546,12 @@ func (f *fakeAK) UpdateUser(target int64, patch UserPatch) error {
 	return after()
 }
 
-func (f *fakeAK) SetPassword(target int64, password Password) error {
+func (f *fakeAK) SetPassword(target int64, password secret.Secret) error {
 	_, after, err := f.hook("SetPassword", target)
 	if err != nil {
 		return err
 	}
-	f.calls = append(f.calls, "PasswordValue "+password.Reveal())
+	f.calls = append(f.calls, "PasswordValue "+secretText(password))
 	return after()
 }
 
@@ -563,5 +591,3 @@ func (f *fakeAK) mutations() []string {
 	}
 	return out
 }
-
-func sprint(format string, v any) string { return fmt.Sprintf(format, v) }

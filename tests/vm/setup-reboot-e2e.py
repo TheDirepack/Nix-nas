@@ -250,7 +250,7 @@ def locked_request(path: str, *extra: str) -> tuple[str, str, str]:
     return code, location, body
 
 
-def unlock_api(payload: str) -> tuple[str, dict[str, Any]]:
+def unlock_api(password: str) -> tuple[str, dict[str, Any]]:
     """Call nas-unlock-api exactly as the locked Caddy route forwards a nas_admin request."""
     result = run(
         "curl",
@@ -269,13 +269,13 @@ def unlock_api(payload: str) -> tuple[str, dict[str, Any]]:
         "--header",
         "Remote-Groups: nas_admin",
         "--header",
-        "Content-Type: application/json",
+        "Content-Type: application/octet-stream",
         "--data-binary",
         "@-",
         "--write-out",
         "\n%{http_code}",
         "http://nas-test.local/unlock/api/activate",
-        input_text=payload,
+        input_text=password,
         timeout=960,
     )
     if result.returncode:
@@ -317,13 +317,13 @@ def verify_locked_browser_surface() -> None:
         "--request",
         "POST",
         "--header",
-        "Content-Type: application/json",
+        "Content-Type: application/octet-stream",
         "--header",
         "Remote-Groups: nas_admin",
         "--header",
         "Remote-User: nasadmin",
         "--data",
-        json.dumps({"password": KEEPASS_PASSWORD}),
+        KEEPASS_PASSWORD,
     )
     if code.startswith("2") or "unlocked" in body:
         raise CheckError(f"unauthenticated unlock submission reached nas-unlock-api (HTTP {code})")
@@ -344,23 +344,26 @@ def authentik_started_at() -> int:
     return int(value.strip() or "0")
 
 
-def activate_after_reboot() -> None:
+def activate_after_reboot(*, core_only: bool = False) -> None:
     status = json.loads(require(("nas-setup", "status")))
     if (
         status.get("runtimeSecretsActive")
         or run("systemctl", "is-active", "--quiet", "nas-protected-services.target").returncode == 0
     ):
         raise CheckError("protected services or runtime secrets remained active across the locked reboot")
-    verify_locked_browser_surface()
-    require(("nas-vm-guest-test", "--oci-probe", "locked"))
+    if not core_only:
+        verify_locked_browser_surface()
+        require(("nas-vm-guest-test", "--oci-probe", "locked"))
     require(("zpool", "import", "-N", "tank"))
-    code, document = unlock_api(json.dumps({"password": "not-the-keepass-password"}))
-    if code != "401":
-        raise CheckError(f"nas-unlock-api accepted or mishandled a wrong password (HTTP {code}): {document}")
+    if not core_only:
+        code, document = unlock_api("not-the-keepass-password")
+        if code != "401":
+            raise CheckError(f"nas-unlock-api accepted or mishandled a wrong password (HTTP {code}): {document}")
     wait_active("authentik.service", timeout_seconds=120)
-    time.sleep(6)
-    locked_started = authentik_started_at()
-    code, document = unlock_api(json.dumps({"password": KEEPASS_PASSWORD}))
+    if not core_only:
+        time.sleep(6)
+        locked_started = authentik_started_at()
+    code, document = unlock_api(KEEPASS_PASSWORD)
     if code != "200" or document.get("unlocked") is not True:
         failed = run("systemctl", "--failed", "--no-pager", timeout=30)
         journal = run("journalctl", "-b", "-n", "90", "--no-pager", timeout=30)
@@ -369,9 +372,10 @@ def activate_after_reboot() -> None:
             f"failed units: {failed.stdout[-1200:]}\n"
             f"activation journal: {journal.stdout[-7000:]}"
         )
-    wait_active("nas-authentik-proxy-outpost.service", timeout_seconds=120)
-    if authentik_started_at() <= locked_started:
-        raise CheckError("Authentik was not restarted with the KeePassXC environment after unlock")
+    if not core_only:
+        wait_active("nas-authentik-proxy-outpost.service", timeout_seconds=120)
+        if authentik_started_at() <= locked_started:
+            raise CheckError("Authentik was not restarted with the KeePassXC environment after unlock")
     if pathlib.Path("/var/lib/nas-control-plane/authentik-credentials/environment").exists():
         raise CheckError("the plaintext first-boot Authentik environment survived unlock")
 
@@ -551,6 +555,14 @@ def start() -> None:
     schedule_reboot("after-first-reboot")
 
 
+def start_upgrade_baseline() -> None:
+    if STATE.exists() or RESULT.exists():
+        raise CheckError("setup reboot E2E evidence already exists; use a fresh disposable VM")
+    # Complete the intentional first-unlock key rotation on the older OS,
+    # before the package-upgrade test snapshots the initialized database.
+    schedule_reboot("after-upgrade-baseline-reboot")
+
+
 def finish(ok: bool, **extra: Any) -> None:
     payload: dict[str, Any] = {"schemaVersion": 1, "ok": ok, "completedAt": int(time.time()), **extra}
     write_json(RESULT, payload)
@@ -565,6 +577,11 @@ def verify_reboot(stage: str) -> None:
 def resume() -> None:
     try:
         phase = read_state().get("phase")
+        if phase == "after-upgrade-baseline-reboot":
+            activate_after_reboot(core_only=True)
+            finish(True, phase="upgrade-baseline-complete", verifiedReboots=1)
+            STATE.unlink()
+            return
         if phase == "after-first-reboot":
             verify_reboot("the first reboot")
             schedule_reboot("after-second-reboot")
@@ -587,14 +604,21 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Verify completed setup across two appliance reboots")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--start", action="store_true")
+    group.add_argument("--start-upgrade-baseline", action="store_true")
     group.add_argument("--resume", action="store_true")
     group.add_argument("--verify", action="store_true")
+    group.add_argument("--verify-upgrade", action="store_true")
     arguments = parser.parse_args()
     try:
         if arguments.start:
             start()
+        elif arguments.start_upgrade_baseline:
+            start_upgrade_baseline()
         elif arguments.verify:
             verify_reboot("the final reboot")
+        elif arguments.verify_upgrade:
+            activate_after_reboot(core_only=True)
+            require(("nas-vm-reconfigure-test", "--verify-package-upgrade"))
         else:
             resume()
     except Exception as error:

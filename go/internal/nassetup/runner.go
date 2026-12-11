@@ -15,16 +15,17 @@ import (
 )
 
 const (
-	protectedInputFailure = "Command failed after receiving protected standard input"
-	protectedInputTimeout = "Command timed out after receiving protected standard input"
+	protectedFailure = "Command failed while handling protected input or output"
+	protectedTimeout = "Command timed out while handling protected input or output"
 )
 
-// osRunner executes real processes. Secret stdin goes through cmdexec, which
-// moves it over a pipe and wipes it; everything else uses nascommon.RunCommand.
+// osRunner executes real processes. Secret stdin and stdout go through cmdexec,
+// which moves them over pipes and wipes them; everything else uses
+// nascommon.RunCommand.
 type osRunner struct{ maxOutput int }
 
 func (r osRunner) Exec(argv []string, opts RunOpts) (Completed, error) {
-	if opts.Input == nil {
+	if opts.Input == nil && !opts.SecretOutput {
 		result, err := nascommon.RunCommand(argv, nascommon.RunOptions{
 			Timeout:        opts.Timeout,
 			HasInput:       opts.HasInputText,
@@ -42,24 +43,42 @@ func (r osRunner) Exec(argv []string, opts RunOpts) (Completed, error) {
 	for _, word := range argv[1:] {
 		words = append(words, cmdexec.Word(word))
 	}
-	command := cmdexec.New(cmdexec.Program(argv[0]), words...).WithStdin(*opts.Input).WithTerminationGroup().
+	command := cmdexec.New(cmdexec.Program(argv[0]), words...).WithTerminationGroup().
 		Stdout(cmdexec.Capture).Stderr(cmdexec.Discard)
+	if opts.Input != nil {
+		command = command.WithStdin(*opts.Input)
+	} else {
+		// Without secret input there is nothing on stderr to protect.
+		command = command.Stderr(cmdexec.Capture)
+	}
 	timeout := opts.Timeout
 	if timeout <= 0 {
 		timeout = 120 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	result, err := cmdexec.NewOS().Run(ctx, command)
+	var output secret.Secret
+	var result cmdexec.Result
+	var err error
+	if opts.SecretOutput {
+		output, result, err = cmdexec.NewOS().RunSecret(ctx, command)
+	} else {
+		result, err = cmdexec.NewOS().Run(ctx, command)
+	}
+	if err != nil || result.Code != 0 {
+		output.Destroy()
+	}
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
-		return Completed{Stderr: protectedInputTimeout, ReturnCode: 124}, nil
+		return Completed{Stderr: protectedTimeout, ReturnCode: 124}, nil
 	case err != nil:
 		return Completed{}, err
+	case result.Code != 0 && opts.Input == nil:
+		return Completed{Stderr: string(result.Stderr), ReturnCode: result.Code}, nil
 	case result.Code != 0:
-		return Completed{Stderr: protectedInputFailure, ReturnCode: result.Code}, nil
+		return Completed{Stderr: protectedFailure, ReturnCode: result.Code}, nil
 	}
-	return Completed{Stdout: string(result.Stdout)}, nil
+	return Completed{Stdout: string(result.Stdout), Secret: output}, nil
 }
 
 // promptNoEcho reads one secret line from the controlling terminal with
@@ -89,9 +108,11 @@ func promptNoEcho(label string) (secret.Secret, error) {
 }
 
 func readLine(file *os.File) []byte {
-	buffer := make([]byte, 0, 256)
+	// Growing would leave partial copies of the secret behind.
+	buffer := make([]byte, 0, 4*4099)
 	one := make([]byte, 1)
-	for len(buffer) < 4*4099 {
+	defer clear(one)
+	for len(buffer) < cap(buffer) {
 		n, err := file.Read(one)
 		if n == 1 {
 			if one[0] == '\n' {

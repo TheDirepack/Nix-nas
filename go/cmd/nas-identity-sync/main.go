@@ -3,13 +3,11 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
-	"syscall"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/hardening"
 	"github.com/TheDirepack/Nix-nas/go/internal/identity"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
@@ -17,14 +15,17 @@ import (
 )
 
 func main() {
+	if err := hardening.DisableDumps(); err != nil {
+		os.Exit(report(fmt.Errorf("unable to disable process dumps: %w", err), os.Stderr))
+	}
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
 var identityClasses = []string{"identity", "runtime"}
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	if len(args) == 2 && args[0] == identity.ReadFileSubcommand {
-		return identity.ReadFileChild(args[1], stdout)
+	if len(args) == 2 && args[0] == identity.ReadKeySubcommand {
+		return report(identity.PrintSyncthingKey(args[1]), stderr)
 	}
 	cmd, usage := parseArgs(args)
 	if usage != nil {
@@ -42,11 +43,25 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	result, err := runCommand(cmd, stdin, stderr)
 	if err == nil {
-		var encoded []byte
-		if encoded, err = nascommon.MarshalIndentJSON(result); err == nil {
-			_, err = stdout.Write(encoded)
-		}
+		err = emit(result, stdout)
 	}
+	return report(err, stderr)
+}
+
+func emit(result any, stdout io.Writer) error {
+	if tokens, ok := result.(identity.RuntimeTokens); ok {
+		defer tokens.Destroy()
+		return tokens.Disclose()
+	}
+	encoded, err := nascommon.MarshalIndentJSON(result)
+	if err != nil {
+		return err
+	}
+	_, err = stdout.Write(encoded)
+	return err
+}
+
+func report(err error, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: %s\n", prog, err)
 		return 1
@@ -74,27 +89,6 @@ func commandIsMutating(name string) bool {
 	return false
 }
 
-// acquireLock takes the local identity reconciliation flock, held until the
-// returned file is closed.
-func acquireLock(path string) (*os.File, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return nil, err
-	}
-	// #nosec G302 G304 -- the configured lock is shared by root and wheel, and never contains data.
-	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o660)
-	if err != nil {
-		return nil, err
-	}
-	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		_ = file.Close()
-		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, errors.New("Another identity reconciliation is already running")
-		}
-		return nil, err
-	}
-	return file, nil
-}
-
 func execute(cmd *parsed, cfg identity.Config, stdin io.Reader) (any, error) {
 	if commandIsMutating(cmd.command) {
 		operation, err := oplock.Acquire("identity-"+cmd.command, identityClasses, oplock.Options{})
@@ -102,11 +96,6 @@ func execute(cmd *parsed, cfg identity.Config, stdin io.Reader) (any, error) {
 			return nil, err
 		}
 		defer operation.Release()
-		lock, err := acquireLock(cfg.LockPath.String())
-		if err != nil {
-			return nil, err
-		}
-		defer lock.Close()
 	}
 
 	client := func(file syspath.Abs, kind string) (identity.Authentik, error) {
@@ -129,7 +118,7 @@ func execute(cmd *parsed, cfg identity.Config, stdin io.Reader) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return identity.BootstrapIdentity(a, host)
+		return identity.BootstrapIdentity(a, host, cfg.AuthentikURL.Path())
 	case "bootstrap-runtime-token":
 		a, err := bootstrapClient()
 		if err != nil {
@@ -198,7 +187,7 @@ func execute(cmd *parsed, cfg identity.Config, stdin io.Reader) (any, error) {
 	case "sync", "sync-syncthing":
 		return identity.NewSyncthingReconciler(cfg).Reconcile(model)
 	case "capabilities":
-		return identity.CapabilityStatus(model), nil
+		return identity.CapabilityStatus(model, cfg.AuthentikURL.Path()), nil
 	default:
 		return identity.ModelStatus(model)
 	}
