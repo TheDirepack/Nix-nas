@@ -9,6 +9,7 @@ cd "$(dirname "$self")/../go"
 negative_packages=(
   cmd/nas-setup-storage
   cmd/nas-zfs
+  internal/backuprule
   internal/cmdexec
   internal/config
   internal/hardening
@@ -20,6 +21,8 @@ negative_packages=(
   internal/secret
   internal/setupkp
   internal/setuprule
+  internal/stateio
+  internal/staterule
   internal/syspath
   internal/txn
   internal/unlockapi
@@ -278,6 +281,7 @@ if ((check_negative && !failed)); then
     check_mutation syspath 's/ || !isLower(s\[0\]) {/ {/' 'res == AccountSpec(s)'
     check_mutation syspath 's/ || !strings\.HasSuffix(s, "\.target")//' 'strings.HasSuffix(s, ".target")'
     check_mutation syspath 's/strings\.HasPrefix(b\.p, a\.p+"\/")/false/' 'a.Overlaps(b) == b.Overlaps(a)'
+    check_mutation syspath 's/if !StartsComponent(s, 0) || !printable(s) /if !printable(s) /' 'res.String() == s && res.IsValid()'
     exit "$failed"
   fi
 
@@ -397,6 +401,35 @@ if ((check_negative && !failed)); then
     check_mutation limits 's/return retain > 0 \&\& /return /' 'res == (retain > 0'
     check_mutation line 's/ || raw\[i\] == 0x7f {/ {/' 'raw[j] != 0x7f' 'Loop invariant might not be preserved'
     check_mutation recovery 's/return p.Status == "running" ||/return/' '"running" ==> res'
+    exit "$failed"
+  fi
+
+  if [[ "$negative_job" == internal/staterule ]]; then
+    check_mutation names 's/if len(s) > MaxMemberNameBytes {/if false {/' 'len(s) <= MaxMemberNameBytes'
+    check_mutation names 's/if _, err := syspath.NewRel(s); err != nil {/if false {/' 'syspath.RelSpec(s)'
+    check_mutation names "s/ \&\& (c < 'a' || c > 'f') {/ {/" 'res == (len(s) == n'
+    check_mutation names "s/ || s\[0\] < 'a' || s\[0\] > 'z' {/ {/" "'a' <= s[0]"
+    check_mutation limits 's/if size < 0 || size > limit-total {/if size < 0 {/' 'ok == (0 <= size'
+    check_mutation limits 's/if bundle > MaxArchiveBytes {/if bundle > 4*MaxArchiveBytes {/' 'expanded+3*bundle <= 4*MaxArchiveBytes' 'Assert might fail'
+    check_mutation limits 's/res = 1 + (required-1)\/blockSize/res = (required-1)\/blockSize/' 'res*blockSize >= required'
+    exit "$failed"
+  fi
+
+  if [[ "$negative_job" == internal/stateio ]]; then
+    check_mutation extract 's/if !staterule.ValidMemberName(name) || size < 0 /if size < 0 /' 'syspath.RelSpec(name)'
+    check_mutation extract 's/if _, found := e.seen\[name\]; found {/if false {/' '!old(e.Seen(name))'
+    check_mutation extract 's/if !staterule.ValidMemberName(name) || size < 0 || /if !staterule.ValidMemberName(name) || /' '0 <= size' 'Precondition of call finishFile\(.*might not hold'
+    check_mutation signature 's/if err != nil || !hmac.Equal(sum, expected) {/if err != nil {/' 'hmac.Equal(sum, expected)' 'Assert might fail'
+    check_mutation verify 's/if len(raw) < 64 || len(raw) > 256 {/if len(raw) > 256 {/' '64 <= len(raw)' 'Assert might fail'
+    exit "$failed"
+  fi
+
+  if [[ "$negative_job" == internal/backuprule ]]; then
+    check_mutation backuprule 's/^\tcase underPool:/\tcase false:/' 'underPool ==> res == SamePool'
+    check_mutation backuprule 's/^\tcase zfsOnPool:/\tcase false:/' 'zfsOnPool ==> res == SamePool'
+    check_mutation backuprule 's/return l == Network || l == OffPool || l == SystemDisk }/return l != Invalid }/' 'res == (l == Network || l == OffPool || l == SystemDisk)'
+    check_mutation backuprule "/^func Under/,/^}/ s/ \&\& p\[len(root)\] == '\/')/)/" 'res == UnderSpec(p, root)'
+    check_mutation backuprule 's/ \&\& i+3 < len(field) \&\& / \&\& i+2 < len(field) \&\& /' 'Assertion unknown might not hold' 'Precondition of call might not hold'
     exit "$failed"
   fi
 

@@ -5,181 +5,188 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/backuprule"
 )
 
 type locationText struct{ state, summary, detail string }
 
-var locationTexts = map[string]locationText{
-	"network":  {"ok", "Off-pool", "Network {backend} repository named by nas.backup.repositoryFile."},
-	"off-pool": {"ok", "Off-pool", "Local repository on a filesystem outside the managed pool."},
-	"same-pool": {
+var locationTexts = map[backuprule.Location]locationText{
+	backuprule.Network: {"ok", "Off-pool", "Network {backend} repository named by nas.backup.repositoryFile."},
+	backuprule.OffPool: {"ok", "Off-pool", "Local repository on a filesystem outside the managed pool."},
+	backuprule.SamePool: {
 		"attention", "Same pool",
 		"The repository is on the managed ZFS pool. It is rollback storage, not an independent backup.",
 	},
-	"system-disk": {
+	backuprule.SystemDisk: {
 		"attention", "System disk",
 		"The repository is on the root filesystem. It survives pool loss but not boot-device loss; " +
 			"check that its intended disk is mounted.",
 	},
-	"volatile": {
+	backuprule.Volatile: {
 		"attention", "Volatile",
 		"The repository is on a memory-backed or pseudo filesystem and is lost at reboot.",
 	},
-	"unverified": {
+	backuprule.Unverified: {
 		"attention", "Unverified",
 		"The repository is a local path whose filesystem could not be determined.",
 	},
-	"invalid": {
+	backuprule.Invalid: {
 		"attention", "Invalid",
 		"The repository is a relative path, an unknown Restic backend, or a backend without a destination.",
 	},
-	"unavailable": {"unavailable", "Unavailable", "{error}"},
+	backuprule.Unavailable: {"unavailable", "Unavailable", "{error}"},
 }
 
-func row(id, label, state, summary, detail string) map[string]string {
-	return map[string]string{"id": id, "label": label, "state": state, "summary": summary, "detail": detail}
+// Row is one observation of the Cockpit backup card.
+type Row struct {
+	ID      string `json:"id"`
+	Label   string `json:"label"`
+	State   string `json:"state"`
+	Summary string `json:"summary"`
+	Detail  string `json:"detail"`
 }
 
-// parseTimestamp ports datetime.fromisoformat for timezone-aware values;
-// naive or malformed timestamps report false.
-func parseTimestamp(record map[string]any, key string) (time.Time, bool) {
-	text, ok := record[key].(string)
-	if !ok {
-		return time.Time{}, false
-	}
-	for _, separator := range []string{"T", " "} {
-		for _, clock := range []string{"15:04:05", "15:04"} {
-			for _, zone := range []string{"Z07:00", "Z0700", "Z07", "Z07:00:00"} {
-				if parsed, err := time.Parse("2006-01-02"+separator+clock+zone, text); err == nil {
-					return parsed, true
-				}
-			}
-		}
-	}
-	return time.Time{}, false
+// RepositoryReport is the repository classification without its string.
+type RepositoryReport struct {
+	Source   string `json:"source"`
+	Backend  string `json:"backend"`
+	Location string `json:"location"`
+	Error    string `json:"error,omitempty"`
 }
 
-func unrecordedAttempt(attempt, record map[string]any) map[string]any {
+// Status is the backup status report.
+type Status struct {
+	OK                        bool              `json:"ok"`
+	Error                     string            `json:"error,omitempty"`
+	Enabled                   bool              `json:"enabled"`
+	IndependentCopyConfigured bool              `json:"independentCopyConfigured"`
+	Repository                *RepositoryReport `json:"repository"`
+	LastBackup                *Record           `json:"lastBackup"`
+	LastRestoreVerification   *Record           `json:"lastRestoreVerification"`
+	IndependentRestoreProven  bool              `json:"independentRestoreProven"`
+	Rows                      []Row             `json:"rows"`
+}
+
+func finishedAt(record *Record) (time.Time, bool) {
+	parsed, err := time.Parse(time.RFC3339, record.FinishedAt)
+	return parsed, err == nil
+}
+
+func unrecordedAttempt(attempt *Attempt, record *Record) *Attempt {
 	if attempt == nil {
 		return nil
 	}
-	runID, _ := attempt["runId"].(string)
-	fingerprint, _ := attempt["repository"].(string)
 	// A matching durable result also covers a crash before attempt removal.
-	// Clock order cannot correlate runs, and legacy attempts have no unique ID.
-	if record != nil && runID != "" && record["runId"] == runID && fingerprint != "" && record["repository"] == fingerprint {
+	// Clock order cannot correlate runs, and an attempt without a run ID or
+	// repository cannot be matched.
+	if record != nil && attempt.RunID != "" && record.RunID == attempt.RunID && attempt.Repository != nil &&
+		record.Repository != nil && *record.Repository == *attempt.Repository {
 		return nil
 	}
 	return attempt
 }
 
-func runStatus(policy *Policy, name, fingerprint string, haveFingerprint bool) (record, pending map[string]any) {
+func runStatus(policy *Policy, name, fingerprint string, haveFingerprint bool) (*Record, *Attempt) {
 	// The writer publishes the result before removing the attempt. Read in the
 	// opposite order and use the same result for correlation and reporting.
 	attempt, _ := readAttemptFunc(policy, name)
-	record, _ = ReadRecord(policy, name)
-	pending = unrecordedAttempt(attempt, record)
-	if record == nil || !haveFingerprint || record["repository"] != fingerprint {
+	record, _ := ReadRecord(policy, name)
+	pending := unrecordedAttempt(attempt, record)
+	if record == nil || !haveFingerprint || record.Repository == nil || *record.Repository != fingerprint {
 		return nil, pending
 	}
 	return record, pending
 }
 
-func runRow(id, label string, record map[string]any, successText, caveat string, pending map[string]any) map[string]string {
+func runRow(id, label string, record *Record, successText, caveat string, pending *Attempt) Row {
 	if pending != nil {
-		return row(id, label, "unavailable", "Not recorded",
+		return Row{id, label, "unavailable", "Not recorded",
 			fmt.Sprintf("A run started at %s has no recorded result. It is still running, or its "+
-				"result could not be recorded; check the unit status and journal.", pending["startedAt"]))
+				"result could not be recorded; check the unit status and journal.", pending.StartedAt)}
 	}
 	if record == nil {
-		return row(id, label, "unavailable", "No run recorded",
-			"No completed run has been recorded for the current repository.")
+		return Row{id, label, "unavailable", "No run recorded",
+			"No completed run has been recorded for the current repository."}
 	}
-	finished := record["finishedAt"]
-	if record["result"] == "success" {
-		return row(id, label, "ok", "Succeeded", fmt.Sprintf("%s %s.%s", successText, finished, caveat))
+	if record.Result == "success" {
+		return Row{id, label, "ok", "Succeeded", fmt.Sprintf("%s %s.%s", successText, record.FinishedAt, caveat)}
 	}
-	return row(id, label, "attention", "Failed",
-		fmt.Sprintf("The last run ended with result %s at %s. Inspect the unit journal.", record["result"], finished))
+	return Row{id, label, "attention", "Failed",
+		fmt.Sprintf("The last run ended with result %s at %s. Inspect the unit journal.", record.Result, record.FinishedAt)}
 }
 
 // BackupStatus returns separate configured, completed and restore-verified
-// observations. The JSON shape matches the Python implementation key for key.
-func BackupStatus(policy *Policy, mountinfo *string) map[string]any {
-	rows := []map[string]string{}
-	var repository map[string]string
+// observations.
+func BackupStatus(policy *Policy, mounts []Mount) Status {
+	status := Status{Enabled: policy.Enabled}
+	resticIndependent := false
 	if policy.Enabled {
-		repository = ConfiguredRepository(policy, mountinfo)
-		text := locationTexts[repository["location"]]
-		detail := strings.NewReplacer("{backend}", repository["backend"], "{error}", repository["error"]).Replace(text.detail)
-		rows = append(rows, row("repository", "Restic repository", text.state, text.summary, detail))
+		repository := ConfiguredRepository(policy, mounts)
+		text := locationTexts[repository.Location]
+		detail := strings.NewReplacer("{backend}", repository.Backend, "{error}", repository.Error).Replace(text.detail)
+		status.Rows = append(status.Rows, Row{"repository", "Restic repository", text.state, text.summary, detail})
+		status.Repository = &RepositoryReport{repository.Source, repository.Backend, locationNames[repository.Location], repository.Error}
+		resticIndependent = backuprule.Independent(repository.Location)
 	} else {
-		rows = append(rows, row("repository", "Restic repository", "attention", "Not configured",
-			"Restic recovery backup is disabled (nas.backup.enable = false)."))
+		status.Rows = append(status.Rows, Row{"repository", "Restic repository", "attention", "Not configured",
+			"Restic recovery backup is disabled (nas.backup.enable = false)."})
 	}
-	resticIndependent := repository != nil && (repository["location"] == "network" || repository["location"] == "off-pool")
-	independent := resticIndependent || policy.Replication
+	status.IndependentCopyConfigured = resticIndependent || policy.Replication
 	if policy.Replication {
-		rows = append(rows, row("replication", "ZFS replication", "ok", "Configured",
-			"nas.zfsReplication copies the managed dataset to another ZFS target."))
+		status.Rows = append(status.Rows, Row{"replication", "ZFS replication", "ok", "Configured",
+			"nas.zfsReplication copies the managed dataset to another ZFS target."})
 	}
 	var fingerprint string
 	var haveFingerprint bool
+	var backupPending *Attempt
 	if policy.Enabled {
 		fingerprint, haveFingerprint = RepositoryFingerprint(policy)
+		status.LastBackup, backupPending = runStatus(policy, "backup", fingerprint, haveFingerprint)
+		status.Rows = append(status.Rows, runRow("last-backup", "Last backup", status.LastBackup, "The last backup completed at", "", backupPending))
 	}
-	var lastBackup, backupPending map[string]any
-	if policy.Enabled {
-		lastBackup, backupPending = runStatus(policy, "backup", fingerprint, haveFingerprint)
-		rows = append(rows, runRow("last-backup", "Last backup", lastBackup, "The last backup completed at", "", backupPending))
-	}
-	var lastVerify map[string]any
 	if policy.RestoreVerification {
-		var verifyPending map[string]any
-		lastVerify, verifyPending = runStatus(policy, "restore-verify", fingerprint, haveFingerprint)
+		var verifyPending *Attempt
+		status.LastRestoreVerification, verifyPending = runStatus(policy, "restore-verify", fingerprint, haveFingerprint)
 		caveat := ""
-		if lastVerify != nil && lastBackup != nil && lastBackup["result"] == "success" {
-			backupTime, backupOK := parseTimestamp(lastBackup, "finishedAt")
-			verifyTime, verifyOK := parseTimestamp(lastVerify, "finishedAt")
+		if verify, backup := status.LastRestoreVerification, status.LastBackup; verify != nil && backup != nil && backup.Result == "success" {
+			backupTime, backupOK := finishedAt(backup)
+			verifyTime, verifyOK := finishedAt(verify)
 			if backupOK && verifyOK && backupTime.After(verifyTime) {
 				caveat = " Snapshots from later backups have not been restore-verified yet."
 			}
 		}
-		rows = append(rows, runRow("restore-verification", "Restore verification", lastVerify,
+		status.Rows = append(status.Rows, runRow("restore-verification", "Restore verification", status.LastRestoreVerification,
 			"The snapshot that was latest when verification started was restored and validated in "+
 				"scratch storage on this host; verification finished at", caveat, verifyPending))
 	} else if policy.Enabled {
-		rows = append(rows, row("restore-verification", "Restore verification", "attention", "Disabled",
-			"Scheduled restore verification is disabled (nas.backup.restoreVerification.enable = false)."))
+		status.Rows = append(status.Rows, Row{"restore-verification", "Restore verification", "attention", "Disabled",
+			"Scheduled restore verification is disabled (nas.backup.restoreVerification.enable = false)."})
 	}
-	rows = append(rows, row("independent-restore", "Independent restore", "unavailable", "Not proven",
-		"The appliance cannot prove disaster recovery. Run the boot-device replacement drill with "+
-			"independently stored KeePass material."))
-	return map[string]any{
-		"ok":                        independent && backupPending == nil && lastBackup != nil && lastBackup["result"] == "success",
-		"enabled":                   policy.Enabled,
-		"independentCopyConfigured": independent,
-		"repository":                repository,
-		"lastBackup":                lastBackup,
-		"lastRestoreVerification":   lastVerify,
-		"independentRestoreProven":  false,
-		"rows":                      rows,
+	status.Rows = append(status.Rows, Row{"independent-restore", "Independent restore", "unavailable", "Not proven",
+		"The appliance cannot prove disaster recovery. Run the boot-device replacement drill with " +
+			"independently stored KeePass material."})
+	status.OK = status.IndependentCopyConfigured && backupPending == nil && status.LastBackup != nil && status.LastBackup.Result == "success"
+	return status
+}
+
+// ReadMountinfo parses the mount table at path; nil when it is unreadable.
+func ReadMountinfo(path string) []Mount {
+	raw, ok := readBounded(path, maxMountinfoBytes)
+	if !ok {
+		return nil
 	}
+	return ParseMountinfo(string(raw))
 }
 
 // StatusFromEnvironment is the Cockpit overview status, with an explicit
 // unavailable result when the policy cannot be loaded.
-func StatusFromEnvironment() map[string]any {
-	lookup := os.LookupEnv
-	policy, err := LoadPolicy(environmentPath(lookup, PolicyEnv, DefaultPolicyPath))
+func StatusFromEnvironment() Status {
+	policy, err := LoadPolicy(environmentPath(os.LookupEnv, PolicyEnv, DefaultPolicyPath))
 	if err != nil {
-		return map[string]any{"ok": false, "error": err.Error(), "rows": []any{}}
+		return Status{Error: err.Error(), Rows: []Row{}}
 	}
-	var mountinfo *string
-	if text, ok := ReadOptionalText(environmentPath(lookup, MountinfoEnv, DefaultMountinfoPath)); ok {
-		mountinfo = &text
-	}
-	return BackupStatus(policy, mountinfo)
+	return BackupStatus(policy, ReadMountinfo(environmentPath(os.LookupEnv, MountinfoEnv, DefaultMountinfoPath)))
 }
 
 func environmentPath(lookup func(string) (string, bool), key, fallback string) string {

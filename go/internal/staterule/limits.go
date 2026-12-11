@@ -14,12 +14,6 @@ const (
 	trailerAllowance  = 1 << 20
 )
 
-// InRange reports lo <= v <= hi.
-//
-// @ ensures res == (lo <= v && v <= hi)
-// @ decreases
-func InRange(v, lo, hi int64) (res bool) { return lo <= v && v <= hi }
-
 // StreamLimit bounds the decompressed tar stream of a bundle: the member
 // bytes, a header and twice the PAX allowance per member, and the end blocks.
 //

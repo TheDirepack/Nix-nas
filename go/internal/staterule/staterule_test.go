@@ -55,6 +55,9 @@ func TestArithmetic(t *testing.T) {
 	if got := RestoreSpace(10, 2, 100); got != 100 {
 		t.Fatalf("RestoreSpace floor: %d", got)
 	}
+	if got := RestoreSpace(10, -5, 0); got != 10 {
+		t.Fatalf("RestoreSpace negative bundle: %d", got)
+	}
 	if got := RestoreSpace(10, 2, 0); got != 16 {
 		t.Fatalf("RestoreSpace sum: %d", got)
 	}

@@ -62,7 +62,8 @@ including `rclone:`. Do not add a provider list, an rclone wrapper or a second
 destination setting. `nas-backup-status` reads the repository file the way Restic
 does: one trimmed line, a Restic backend scheme, or an absolute or `local:` path.
 It classifies only the location and never prints the string. When Restic adds a
-backend scheme, add it to `NETWORK_BACKENDS` with a classification test.
+backend scheme, add it to `NETWORK_BACKENDS` and to `networkBackends` in
+`go/internal/backupstatus/classify.go`, each with a classification test.
 
 ## Python runtime validation
 

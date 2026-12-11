@@ -7,13 +7,18 @@
 package backupstatus
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"io"
-	"math/big"
 	"os"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
+	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
 const (
@@ -23,6 +28,9 @@ const (
 	MountinfoEnv         = "NAS_BACKUP_MOUNTINFO"
 
 	maxRepositoryBytes = 4096
+	maxPolicyBytes     = 64 * 1024
+	maxMountinfoBytes  = 16 << 20
+	maxRecordBytes     = 64 * 1024
 )
 
 // RecordNames are the backup units whose runs are recorded.
@@ -41,96 +49,132 @@ type Policy struct {
 	AllowSamePoolRepository bool
 	Replication             bool
 	RestoreVerification     bool
-	RepositorySource        string
-	ZFSPool                 string
-	ZFSRoot                 string
-	LocalRepository         string
-	RecordDirectory         string
-	RepositoryFile          string
+	// RepositoryFile is the zero Abs when the repository is the local one.
+	RepositoryFile  syspath.Abs
+	ZFSPool         string
+	ZFSRoot         syspath.Abs
+	LocalRepository syspath.Abs
+	RecordDirectory syspath.Abs
+}
+
+// policyFile is the wire form: every field is required and has one type.
+type policyFile struct {
+	SchemaVersion           *int    `json:"schemaVersion"`
+	Enabled                 *bool   `json:"enabled"`
+	AllowSamePoolRepository *bool   `json:"allowSamePoolRepository"`
+	Replication             *bool   `json:"replication"`
+	RestoreVerification     *bool   `json:"restoreVerification"`
+	RepositorySource        *string `json:"repositorySource"`
+	RepositoryFile          *string `json:"repositoryFile"`
+	ZFSPool                 *string `json:"zfsPool"`
+	ZFSRoot                 *string `json:"zfsRoot"`
+	LocalRepository         *string `json:"localRepository"`
+	RecordDirectory         *string `json:"recordDirectory"`
+}
+
+// readBounded reads at most limit bytes of valid UTF-8 from path.
+func readBounded(path string, limit int64) ([]byte, bool) {
+	file, err := os.Open(path) // #nosec G304 -- the policy, mount table or record path is root-selected
+	if err != nil {
+		return nil, false
+	}
+	defer file.Close()
+	raw, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil || int64(len(raw)) > limit || !utf8.Valid(raw) {
+		return nil, false
+	}
+	return raw, true
+}
+
+// decodeStrict decodes exactly one JSON value, rejecting unknown fields.
+func decodeStrict(raw []byte, target any) error {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		return err
+	}
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("trailing data after JSON document")
+	}
+	return nil
 }
 
 // LoadPolicy reads and validates the policy file at path.
 func LoadPolicy(path string) (*Policy, error) {
-	display := pathString(path)
-	text, ok := readOptionalText(display)
+	raw, ok := readBounded(path, maxPolicyBytes)
 	if !ok {
-		return nil, fail("Backup policy is unavailable: " + display)
+		return nil, fail("Backup policy is unavailable: " + path)
 	}
-	parsed, err := parseJSON(text)
-	if err != nil {
-		return nil, fail("Backup policy is unavailable: " + display)
+	var file policyFile
+	if decodeStrict(raw, &file) != nil {
+		return nil, fail("Backup policy has an unsupported shape: " + path)
 	}
-	value, isObject := parsed.(map[string]any)
-	if !isObject || !equalsOne(value["schemaVersion"]) {
-		return nil, fail("Backup policy has an unsupported shape: " + display)
+	if file.SchemaVersion == nil || *file.SchemaVersion != 1 {
+		return nil, fail("Backup policy has an unsupported shape: " + path)
 	}
 	policy := &Policy{}
-	for key, target := range map[string]*bool{
-		"enabled":                 &policy.Enabled,
-		"allowSamePoolRepository": &policy.AllowSamePoolRepository,
-		"replication":             &policy.Replication,
-		"restoreVerification":     &policy.RestoreVerification,
+	for key, field := range map[string]struct {
+		value  *bool
+		target *bool
+	}{
+		"enabled":                 {file.Enabled, &policy.Enabled},
+		"allowSamePoolRepository": {file.AllowSamePoolRepository, &policy.AllowSamePoolRepository},
+		"replication":             {file.Replication, &policy.Replication},
+		"restoreVerification":     {file.RestoreVerification, &policy.RestoreVerification},
 	} {
-		flag, isBool := value[key].(bool)
-		if !isBool {
+		if field.value == nil {
 			return nil, fail("Backup policy field " + key + " must be a boolean")
 		}
-		*target = flag
+		*field.target = *field.value
 	}
-	source, _ := value["repositorySource"].(string)
-	if source != "local" && source != "repository-file" {
-		return nil, fail("Backup policy repositorySource must be local or repository-file")
+	if file.ZFSPool == nil || !setuprule.ValidPool(*file.ZFSPool) {
+		return nil, fail("Backup policy field zfsPool must be a ZFS pool name")
 	}
-	policy.RepositorySource = source
-	for _, field := range []struct {
-		key    string
-		target *string
+	policy.ZFSPool = *file.ZFSPool
+	for key, field := range map[string]struct {
+		value  *string
+		target *syspath.Abs
 	}{
-		{"zfsPool", &policy.ZFSPool},
-		{"zfsRoot", &policy.ZFSRoot},
-		{"localRepository", &policy.LocalRepository},
-		{"recordDirectory", &policy.RecordDirectory},
+		"zfsRoot":         {file.ZFSRoot, &policy.ZFSRoot},
+		"localRepository": {file.LocalRepository, &policy.LocalRepository},
+		"recordDirectory": {file.RecordDirectory, &policy.RecordDirectory},
 	} {
-		text, isString := value[field.key].(string)
-		if !isString || text == "" {
-			return nil, fail("Backup policy field " + field.key + " must be a non-empty string")
+		if field.value == nil {
+			return nil, fail("Backup policy field " + key + " must be a clean absolute path")
 		}
-		*field.target = text
-	}
-	for _, field := range []struct{ key, text string }{
-		{"zfsRoot", policy.ZFSRoot},
-		{"localRepository", policy.LocalRepository},
-		{"recordDirectory", policy.RecordDirectory},
-	} {
-		if !strings.HasPrefix(field.text, "/") {
-			return nil, fail("Backup policy field " + field.key + " must be absolute")
+		path, err := syspath.NewAbs(*field.value)
+		if err != nil {
+			return nil, fail("Backup policy field " + key + " must be a clean absolute path")
 		}
+		*field.target = path
 	}
-	if source == "repository-file" {
-		file, isString := value["repositoryFile"].(string)
-		if !isString || !strings.HasPrefix(file, "/") {
-			return nil, fail("Backup policy repositoryFile must be an absolute path")
+	switch {
+	case file.RepositorySource == nil:
+	case *file.RepositorySource == "local" && file.RepositoryFile == nil:
+		return policy, nil
+	case *file.RepositorySource == "repository-file" && file.RepositoryFile != nil:
+		path, err := syspath.NewAbs(*file.RepositoryFile)
+		if err != nil {
+			return nil, fail("Backup policy repositoryFile must be a clean absolute path")
 		}
-		policy.RepositoryFile = file
+		policy.RepositoryFile = path
+		return policy, nil
 	}
-	return policy, nil
+	return nil, fail("Backup policy repositorySource must be local without a repositoryFile or repository-file with one")
 }
 
-// equalsOne reports whether a decoded JSON value equals 1 under Python's
-// comparison (True and 1.0 also equal 1).
-func equalsOne(value any) bool {
-	switch typed := value.(type) {
-	case bool:
-		return typed
-	case interface{ String() string }:
-		rational, ok := new(big.Rat).SetString(typed.String())
-		return ok && rational.Cmp(big.NewRat(1, 1)) == 0
+// UsesRepositoryFile reports whether the repository is named by a private file.
+func (p *Policy) UsesRepositoryFile() bool { return !p.RepositoryFile.IsZero() }
+
+func (p *Policy) source() string {
+	if p.UsesRepositoryFile() {
+		return "repository-file"
 	}
-	return false
+	return "local"
 }
 
 // ReadRepositoryReference reads the repository string the way Restic's
-// --repository-file does.
+// --repository-file does: the whole file with surrounding white space removed.
 func ReadRepositoryReference(path string) (string, error) {
 	file, err := os.Open(path) // #nosec G304 -- repository file path comes from the backup policy
 	if err != nil {
@@ -147,62 +191,27 @@ func ReadRepositoryReference(path string) (string, error) {
 	if !utf8.Valid(raw) {
 		return "", fail("The Restic repository file is not UTF-8 text")
 	}
-	value := pyStrip(string(raw), "")
+	value := strings.TrimSpace(string(raw))
 	if value == "" || strings.ContainsAny(value, "\n\r") {
 		return "", fail("The Restic repository file must contain exactly one repository")
 	}
 	return value, nil
 }
 
-// pyIsSpace matches str.isspace for the characters str.split and str.strip use.
-func pyIsSpace(r rune) bool {
-	switch r {
-	case ' ', '\t', '\n', '\v', '\f', '\r', 0x1c, 0x1d, 0x1e, 0x1f, 0x85, 0xa0, 0x1680, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000:
-		return true
+func (p *Policy) repositoryReference() (string, error) {
+	if p.UsesRepositoryFile() {
+		return ReadRepositoryReference(p.RepositoryFile.String())
 	}
-	return r >= 0x2000 && r <= 0x200a
-}
-
-func pyStrip(text, cutset string) string {
-	if cutset == "" {
-		return strings.TrimFunc(text, pyIsSpace)
-	}
-	return strings.Trim(text, cutset)
-}
-
-func readOptionalText(path string) (string, bool) {
-	raw, err := os.ReadFile(path) // #nosec G304 -- caller supplies the mount inventory path
-	if err != nil || !utf8.Valid(raw) {
-		return "", false
-	}
-	return string(raw), true
-}
-
-// ReadOptionalText returns the file's text, or false when it is missing,
-// unreadable or not UTF-8. It is how callers obtain the mountinfo argument.
-func ReadOptionalText(path string) (string, bool) {
-	return readOptionalText(pathString(path))
-}
-
-func repositoryReference(policy *Policy) (source, reference string, err error) {
-	if policy.RepositorySource == "repository-file" {
-		reference, err = ReadRepositoryReference(pathString(policy.RepositoryFile))
-		return "repository-file", reference, err
-	}
-	return "local", policy.LocalRepository, nil
-}
-
-func fingerprint(source, reference string) string {
-	sum := sha256.Sum256([]byte("nas-backup-repository\x00" + source + "\x00" + reference))
-	return hex.EncodeToString(sum[:])
+	return p.LocalRepository.String(), nil
 }
 
 // RepositoryFingerprint identifies the destination a run used without storing
 // the secret string; ok is false when the reference is unusable.
 func RepositoryFingerprint(policy *Policy) (string, bool) {
-	source, reference, err := repositoryReference(policy)
+	reference, err := policy.repositoryReference()
 	if err != nil {
 		return "", false
 	}
-	return fingerprint(source, reference), true
+	sum := sha256.Sum256([]byte("nas-backup-repository\x00" + policy.source() + "\x00" + reference))
+	return hex.EncodeToString(sum[:]), true
 }

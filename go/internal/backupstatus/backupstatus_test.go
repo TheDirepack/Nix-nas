@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/backuprule"
 )
 
 var mountinfoFixture = strings.Join([]string{
@@ -33,7 +35,11 @@ func classify(reference string, mountinfo *string, resolve func(string) string) 
 	if resolve == nil {
 		resolve = identity
 	}
-	return Classify(reference, "tank", "/tank", mountinfo, resolve)["location"]
+	var mounts []Mount
+	if mountinfo != nil {
+		mounts = ParseMountinfo(*mountinfo)
+	}
+	return locationNames[Classify(reference, "tank", "/tank", mounts, resolve).Location]
 }
 
 func ptr(value string) *string { return &value }
@@ -50,7 +56,7 @@ func TestNetworkBackendsAreOffPoolAndNamedOnlyByBackend(t *testing.T) {
 		"swift:container:/nas":           "swift",
 	} {
 		got := Classify(reference, "tank", "/tank", nil, identity)
-		if got["backend"] != backend || got["location"] != "network" || len(got) != 2 {
+		if got.Backend != backend || got.Location != backuprule.Network {
 			t.Errorf("%q = %v", reference, got)
 		}
 	}
@@ -332,7 +338,7 @@ func TestAStartedRunWithoutAResultHidesThePreviousSuccess(t *testing.T) {
 	mustAttempt(t, policy, "backup", late)
 	value := f.status()
 	row := rowsOf(value)["last-backup"]
-	if value["ok"] != false || row["state"] != "unavailable" || row["summary"] != "Not recorded" || !strings.Contains(row["detail"].(string), "2026-11-09T03:00:00+00:00") {
+	if value["ok"] != false || row["state"] != "unavailable" || row["summary"] != "Not recorded" || !strings.Contains(row["detail"].(string), "2026-11-09T03:00:00Z") {
 		t.Fatalf("row: %v", row)
 	}
 	mustRecord(t, policy, "backup", map[string]string{"SERVICE_RESULT": "exit-code"}, late)
@@ -350,7 +356,7 @@ func TestAStartedRunWithoutAResultHidesThePreviousSuccess(t *testing.T) {
 	}
 }
 
-func mustAttempt(t *testing.T, policy *Policy, name string, now time.Time) map[string]any {
+func mustAttempt(t *testing.T, policy *Policy, name string, now time.Time) *Attempt {
 	t.Helper()
 	attempt, err := WriteAttempt(policy, name, now)
 	if err != nil {
@@ -359,7 +365,7 @@ func mustAttempt(t *testing.T, policy *Policy, name string, now time.Time) map[s
 	return attempt
 }
 
-func mustRecord(t *testing.T, policy *Policy, name string, env map[string]string, now time.Time) map[string]any {
+func mustRecord(t *testing.T, policy *Policy, name string, env map[string]string, now time.Time) *Record {
 	t.Helper()
 	record, err := WriteRecord(policy, name, env, now)
 	if err != nil {
@@ -385,11 +391,11 @@ func TestRetryWithoutResultCannotReuseSuccessWhenClocksOverlap(t *testing.T) {
 				if rowsOf(value)[rowID]["summary"] != "Not recorded" || (name == "backup" && value["ok"] != false) {
 					t.Fatalf("status: %v", value)
 				}
-				if first["runId"] == "" || first["runId"] == retry["runId"] {
+				if first.RunID == "" || first.RunID == retry.RunID {
 					t.Fatal("run IDs must be unique")
 				}
 				record := mustRecord(t, policy, name, map[string]string{"SERVICE_RESULT": "exit-code"}, retryStart)
-				if record["runId"] != retry["runId"] || rowsOf(f.status())[rowID]["summary"] != "Failed" {
+				if record.RunID != retry.RunID || rowsOf(f.status())[rowID]["summary"] != "Failed" {
 					t.Fatalf("record: %v", record)
 				}
 			})
@@ -422,7 +428,7 @@ func TestCompletedAttemptSurvivesResultWriteBeforeUnlinkWithBackwardClock(t *tes
 				t.Fatal("attempt should remain")
 			}
 			record, _ := ReadRecord(policy, name)
-			if record == nil || record["runId"] != attempt["runId"] {
+			if record == nil || record.RunID != attempt.RunID {
 				t.Fatalf("record not persisted: %v", record)
 			}
 			value := f.status()
@@ -447,17 +453,12 @@ func TestStatusReportsTheSameResultItCorrelatesWithTheAttempt(t *testing.T) {
 			previous := mustRecord(t, policy, name, success(), time.Time{})
 			original := readAttemptFunc
 			defer func() { readAttemptFunc = original }()
-			readAttemptFunc = func(p *Policy, recordName string) (map[string]any, error) {
+			readAttemptFunc = func(p *Policy, recordName string) (*Attempt, error) {
 				if recordName == name {
 					attempt := mustAttempt(t, p, recordName, time.Time{})
-					merged := map[string]any{}
-					for k, v := range previous {
-						merged[k] = v
-					}
-					for k, v := range attempt {
-						merged[k] = v
-					}
-					merged["result"] = "exit-code"
+					merged := *previous
+					merged.RunID, merged.StartedAt, merged.Repository = attempt.RunID, &attempt.StartedAt, attempt.Repository
+					merged.Result = "exit-code"
 					if err := writePrivateJSON(filepath.Join(f.root, "records", name+".json"), merged); err != nil {
 						t.Fatal(err)
 					}
@@ -479,14 +480,14 @@ func TestMatchingRunIDAlsoRequiresMatchingRepositoryFingerprint(t *testing.T) {
 	attempt := mustAttempt(t, policy, "backup", time.Time{})
 	f.setRepository("b2:bucket:new")
 	record := mustRecord(t, policy, "backup", success(), time.Time{})
-	if record["repository"] != attempt["repository"] {
+	if record.Repository == nil || attempt.Repository == nil || *record.Repository != *attempt.Repository {
 		t.Fatal("record must carry the fingerprint captured at start")
 	}
 	if f.status()["lastBackup"] != nil {
 		t.Fatal("old repository result must not be reported")
 	}
 	current, _ := RepositoryFingerprint(policy)
-	attempt["repository"] = current
+	attempt.Repository = &current
 	if err := writePrivateJSON(filepath.Join(f.root, "records", "backup.attempt.json"), attempt); err != nil {
 		t.Fatal(err)
 	}
@@ -565,7 +566,7 @@ func TestInvalidUTF8PolicyMountinfoAndRecordsDoNotCrash(t *testing.T) {
 		t.Fatalf("%d %q %q", code, out, errText)
 	}
 	t.Setenv(PolicyEnv, f.policyPath)
-	if StatusFromEnvironment()["ok"] != false {
+	if StatusFromEnvironment().OK {
 		t.Fatal("overview must report unavailable")
 	}
 }
@@ -700,6 +701,11 @@ func TestPolicyErrorsFailClosed(t *testing.T) {
 		"relative local":      with("localRepository", "x"),
 		"relative file":       with("repositoryFile", "relative/file"),
 		"missing file":        with("repositoryFile", missing),
+		"unknown field":       with("extra", true),
+		"missing flag":        with("replication", missing),
+		"unclean root":        with("zfsRoot", "/tank/../srv"),
+		"option-like pool":    with("zfsPool", "-tank"),
+		"file with local":     with("repositorySource", "local"),
 	}
 	for name, content := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -719,12 +725,12 @@ type missingValue struct{}
 
 var missing any = missingValue{}
 
-func TestSchemaVersionAcceptsPythonEquivalentsOfOne(t *testing.T) {
-	for _, version := range []string{"1", "1.0", "true"} {
+func TestSchemaVersionIsExactlyTheInteger1(t *testing.T) {
+	for _, version := range []string{"1.0", "true", `"1"`, "2"} {
 		f := newFixture(t, "", nil)
 		f.write(f.policyPath, strings.Replace(mustMarshal(f.policy), `"schemaVersion":1`, `"schemaVersion":`+version, 1))
-		if _, err := LoadPolicy(f.policyPath); err != nil {
-			t.Errorf("%s: %v", version, err)
+		if _, err := LoadPolicy(f.policyPath); err == nil {
+			t.Errorf("%s accepted", version)
 		}
 	}
 }
@@ -737,11 +743,8 @@ func mustMarshal(value any) string {
 func TestOverviewStatusReportsAMissingPolicyExplicitly(t *testing.T) {
 	t.Setenv(PolicyEnv, filepath.Join(t.TempDir(), "absent.json"))
 	value := StatusFromEnvironment()
-	if value["ok"] != false || !strings.Contains(value["error"].(string), "unavailable") {
+	if value.OK || !strings.Contains(value.Error, "unavailable") || value.Rows == nil || len(value.Rows) != 0 {
 		t.Fatalf("%v", value)
-	}
-	if rows, ok := value["rows"].([]any); !ok || len(rows) != 0 {
-		t.Fatalf("rows = %#v", value["rows"])
 	}
 	if raw := mustMarshal(value); !strings.Contains(raw, `"rows":[]`) {
 		t.Fatal(raw)
@@ -753,7 +756,7 @@ func TestStatusFromEnvironmentUsesMountinfoEnvironment(t *testing.T) {
 	f.setRepository("/mnt/usb disk/restic")
 	t.Setenv(PolicyEnv, f.policyPath)
 	t.Setenv(MountinfoEnv, f.mountinfo)
-	if got := StatusFromEnvironment()["repository"].(map[string]string)["location"]; got != "off-pool" {
+	if got := StatusFromEnvironment().Repository.Location; got != "off-pool" {
 		t.Fatal(got)
 	}
 }
@@ -822,7 +825,7 @@ func TestRecordRequiresSystemdResultAndWritesAReadableRecord(t *testing.T) {
 	record := mustRecord(t, f.loaded(), "backup", map[string]string{"SERVICE_RESULT": "timeout", "EXIT_CODE": strings.Repeat("é", 70)}, utc(2026, 11, 9, 3, 0, 0, 0))
 	raw, _ := os.ReadFile(path)
 	var onDisk map[string]any
-	if err := json.Unmarshal(raw, &onDisk); err != nil || onDisk["finishedAt"] != "2026-11-09T03:00:00+00:00" || record["finishedAt"] != onDisk["finishedAt"] || onDisk["runId"] != record["runId"] {
+	if err := json.Unmarshal(raw, &onDisk); err != nil || onDisk["finishedAt"] != "2026-11-09T03:00:00Z" || record.FinishedAt != onDisk["finishedAt"] || onDisk["runId"] != record.RunID {
 		t.Fatalf("%v %v", onDisk, err)
 	}
 	if len([]rune(onDisk["exitCode"].(string))) != 64 {
@@ -888,8 +891,12 @@ func TestCommandLineParsing(t *testing.T) {
 		})
 	}
 	var stdout, stderr bytes.Buffer
-	if code := Run([]string{"--pol=" + f.policyPath, "--mount", f.mountinfo, "status"}, nil, &stdout, &stderr); code != 0 {
-		t.Fatalf("prefix/equals options: %d %s", code, stderr.String())
+	if code := Run([]string{"--policy=" + f.policyPath, "--mountinfo", f.mountinfo, "status"}, nil, &stdout, &stderr); code != 0 {
+		t.Fatalf("equals and separate options: %d %s", code, stderr.String())
+	}
+	// Abbreviated options are not options.
+	if code := Run([]string{"--pol=" + f.policyPath, "status"}, nil, &stdout, &stderr); code != 2 {
+		t.Fatalf("abbreviated option exit %d", code)
 	}
 	if code := Run([]string{"-h"}, nil, &stdout, &stderr); code != 0 {
 		t.Fatalf("help exit %d", code)
@@ -904,8 +911,8 @@ func TestEnvironmentSelectsPolicyAndMountinfo(t *testing.T) {
 	if code != 0 || !strings.Contains(stdout.String(), `"location": "off-pool"`) {
 		t.Fatalf("%d %s %s", code, stdout.String(), stderr.String())
 	}
-	if !strings.HasPrefix(stdout.String(), "{\n  \"enabled\": true,") || !strings.HasSuffix(stdout.String(), "}\n") {
-		t.Fatalf("output is not indented sorted JSON: %q", stdout.String())
+	if !strings.HasPrefix(stdout.String(), "{\n  \"ok\": ") || !strings.HasSuffix(stdout.String(), "}\n") {
+		t.Fatalf("output is not indented JSON: %q", stdout.String())
 	}
 }
 
@@ -916,16 +923,5 @@ func TestParseMountinfoUnescapesFieldsAndSkipsMalformedRows(t *testing.T) {
 	}
 	if mounts[3] != (Mount{Point: "/mnt/usb disk", Filesystem: "ext4", Source: "/dev/sdb1"}) {
 		t.Fatalf("%v", mounts[3])
-	}
-}
-
-func TestDumpsSortsKeysAndNilMapsAreNull(t *testing.T) {
-	var none map[string]string
-	got := dumps(map[string]any{"b": none, "a": []any{}, "c": "<é>"}, 2)
-	if got != "{\n  \"a\": [],\n  \"b\": null,\n  \"c\": \"<é>\"\n}" {
-		t.Fatal(got)
-	}
-	if got := dumps(map[string]any{"b": 1, "a": "x"}, -1); got != `{"a":"x","b":1}` {
-		t.Fatal(got)
 	}
 }

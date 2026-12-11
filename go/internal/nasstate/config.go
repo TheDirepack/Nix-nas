@@ -110,7 +110,7 @@ func ConfigFromEnv(getenv Getenv) (Config, error) {
 			return nil
 		}
 		parsed, err := strconv.ParseInt(value, 10, 64)
-		if err != nil || !staterule.InRange(parsed, lo, hi) {
+		if err != nil || parsed < lo || parsed > hi {
 			return stateErrorf("%s must be an integer from %d to %d", key, lo, hi)
 		}
 		*target = parsed
