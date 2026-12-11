@@ -21,9 +21,10 @@ import (
 var capabilityGroup = regexp.MustCompile(`^application\.[a-z][a-z0-9-]{0,63}\.[a-z][a-z0-9.-]{0,127}$`)
 
 type blueprintManifest struct {
-	SchemaVersion int      `json:"schemaVersion"`
-	Groups        []string `json:"groups"`
-	Applications  []string `json:"applications"`
+	SchemaVersion int                `json:"schemaVersion"`
+	Groups        []string           `json:"groups"`
+	Applications  []string           `json:"applications"`
+	Recovery      *blueprintManifest `json:"recovery,omitempty"`
 }
 
 func readBlueprintManifest(path string, optional bool) (blueprintManifest, error) {
@@ -38,21 +39,67 @@ func readBlueprintManifest(path string, optional bool) (blueprintManifest, error
 	if manifest.SchemaVersion != 1 || manifest.Groups == nil || manifest.Applications == nil {
 		return blueprintManifest{}, errors.New("invalid Authentik object manifest")
 	}
-	for _, list := range []struct {
-		values []string
-		valid  func(string) bool
-	}{{manifest.Groups, capabilityGroup.MatchString}, {manifest.Applications, v2request.OwnsBlueprintApplication}} {
-		seen := make(map[string]bool)
-		for _, value := range list.values {
-			if !list.valid(value) || seen[value] {
-				return blueprintManifest{}, errors.New("Authentik object manifest contains unsafe identifiers")
-			}
-			seen[value] = true
+	if err := validateBlueprintObjects(manifest.Groups, manifest.Applications); err != nil {
+		return blueprintManifest{}, err
+	}
+	if recovery := manifest.Recovery; recovery != nil {
+		if recovery.SchemaVersion != 1 || recovery.Recovery != nil {
+			return blueprintManifest{}, errors.New("invalid Authentik object manifest")
 		}
+		if err := validateBlueprintObjects(recovery.Groups, recovery.Applications); err != nil {
+			return blueprintManifest{}, err
+		}
+		slices.Sort(recovery.Groups)
+		slices.Sort(recovery.Applications)
 	}
 	slices.Sort(manifest.Groups)
 	slices.Sort(manifest.Applications)
 	return manifest, nil
+}
+
+func validateBlueprintObjects(groups, applications []string) error {
+	for _, list := range []struct {
+		values []string
+		valid  func(string) bool
+	}{{groups, capabilityGroup.MatchString}, {applications, v2request.OwnsBlueprintApplication}} {
+		seen := make(map[string]bool)
+		for _, value := range list.values {
+			if !list.valid(value) || seen[value] {
+				return errors.New("Authentik object manifest contains unsafe identifiers")
+			}
+			seen[value] = true
+		}
+	}
+	return nil
+}
+
+// stagedBlueprintManifest reads the manifest of a staged apply and reports
+// whether one exists; an interrupted apply leaves one behind until it commits.
+func stagedBlueprintManifest(path string) (blueprintManifest, bool, error) {
+	if _, err := os.Stat(path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return blueprintManifest{}, false, nil
+		}
+		return blueprintManifest{}, false, err
+	}
+	manifest, err := readBlueprintManifest(path, false)
+	return manifest, true, err
+}
+
+func unionBlueprintObjects(sets ...[]string) []string {
+	union := make([]string, 0)
+	seen := make(map[string]bool)
+	for _, set := range sets {
+		for _, value := range set {
+			if seen[value] {
+				continue
+			}
+			seen[value] = true
+			union = append(union, value)
+		}
+	}
+	slices.Sort(union)
+	return union
 }
 
 type blueprintEffective struct {
@@ -275,24 +322,49 @@ func generateBlueprint(effectivePath, blueprint, manifestPath, next, host string
 	if err != nil {
 		return err
 	}
-	raw, manifest, err := renderBlueprint(effective, host, environmentOr("NAS_IDENTITY_ADMIN_GROUP", "nas_admin"), previous)
+	adminGroup := environmentOr("NAS_IDENTITY_ADMIN_GROUP", "nas_admin")
+	raw, manifest, err := renderBlueprint(effective, host, adminGroup, previous)
 	if err != nil {
 		return err
 	}
-	if err := writeArtifact(blueprint, 0o644, func(writer io.Writer) error {
-		_, err := writer.Write(raw)
-		return err
-	}); err != nil {
+	// An interrupted apply may have created any object in the staged manifest.
+	// Track their union durably until the exact desired projection commits.
+	pending, found, err := stagedBlueprintManifest(next)
+	if err != nil {
 		return err
 	}
-	return writeJSONFile(next, manifest, 0o640)
+	recovered := blueprintManifest{SchemaVersion: 1, Groups: previous.Groups, Applications: previous.Applications}
+	if found {
+		recovery := blueprintManifest{}
+		if pending.Recovery != nil {
+			recovery = *pending.Recovery
+		}
+		recovered.Groups = unionBlueprintObjects(previous.Groups, pending.Groups, recovery.Groups)
+		recovered.Applications = unionBlueprintObjects(previous.Applications, pending.Applications, recovery.Applications)
+		if raw, manifest, err = renderBlueprint(effective, host, adminGroup, recovered); err != nil {
+			return err
+		}
+	}
+	manifest.Recovery = &blueprintManifest{
+		SchemaVersion: 1,
+		Groups:        unionBlueprintObjects(recovered.Groups, manifest.Groups),
+		Applications:  unionBlueprintObjects(recovered.Applications, manifest.Applications),
+	}
+	if err := writeJSONFile(next, manifest, 0o640); err != nil {
+		return err
+	}
+	return writeArtifact(blueprint, 0o644, func(writer io.Writer) error {
+		_, err := writer.Write(raw)
+		return err
+	})
 }
 
 func commitBlueprint(next, manifestPath string) error {
-	manifest, err := readBlueprintManifest(next, false)
+	manifest, _, err := stagedBlueprintManifest(next)
 	if err != nil {
 		return err
 	}
+	manifest.Recovery = nil
 	if err := writeJSONFile(manifestPath, manifest, 0o640); err != nil {
 		return err
 	}
