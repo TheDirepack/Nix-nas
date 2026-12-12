@@ -10,6 +10,7 @@ import os
 import pathlib
 import stat
 import subprocess
+import tempfile
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -32,13 +33,9 @@ from .nas_v2_systemd_native import SystemdProjectionError
 from .nas_v2_systemd_native import generate_projection as generate_systemd_projection
 from .nas_v2_systemd_native import validate_projection as validate_systemd_projection
 
-# Base prefixes for per-service ZFS storage. On NixOS these are symlinks
-# from /var/lib/nas-control into ${zfsRoot}/nas-control (see
-# managed-services.nix and system.nix). Creating them under the
-# compatibility symlink still lands on ZFS. NAS_V2_APP_ROOT is the native
-# reconciler's override; the test harness uses it to keep storage preparation
-# inside a writable fixture on hosts that are not the appliance.
-_SERVICE_APP_ROOT = pathlib.Path(os.environ.get("NAS_V2_APP_ROOT") or "/var/lib/nas-control/apps")
+# The reference worker creates real directories, even during a failed apply.
+_app_fixture = tempfile.TemporaryDirectory(prefix="nas-v2-apps-")
+_SERVICE_APP_ROOT = pathlib.Path(_app_fixture.name)
 
 
 @dataclass(frozen=True)
