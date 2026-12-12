@@ -66,7 +66,7 @@ func openRoots(candidates []string) (*roots, error) {
 		if errors.Is(err, fs.ErrNotExist) {
 			// The root itself is configured by the unit, so creating it is
 			// safe; every write beneath it still goes through the root.
-			if mkErr := os.MkdirAll(candidate, 0o755); mkErr == nil {
+			if err = os.MkdirAll(candidate, 0o750); err == nil {
 				root, err = os.OpenRoot(candidate)
 			}
 		}
@@ -151,16 +151,6 @@ func (r *roots) locate(path string) (*os.Root, string, error) {
 		return entry.root, rel, nil
 	}
 	return nil, "", fmt.Errorf("projection destination is outside the permitted output roots: %s", path)
-}
-
-func (r *roots) absolute(path string) (string, error) {
-	for _, entry := range r.entries {
-		rel, err := filepath.Rel(entry.path, filepath.Clean(path))
-		if err == nil && filepath.IsLocal(rel) {
-			return filepath.Join(entry.path, rel), nil
-		}
-	}
-	return "", fmt.Errorf("projection destination is outside the permitted output roots: %s", path)
 }
 
 func (r *roots) lstat(path string) (os.FileInfo, error) {
