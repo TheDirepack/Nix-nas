@@ -20,6 +20,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 MODULE = "github.com/TheDirepack/Nix-nas/go"
 BLACKBOX_SUITES = (
     "tests.test_go_tooling",
+    "tests.test_v2_spec",
     "tests.test_backup_status_native",
     "tests.test_state_native",
     "tests.test_nas_secrets_blackbox",
@@ -43,6 +44,7 @@ FLOORS = {
     "cmd/nas-setup-storage": 60.0,
     "cmd/nas-state": 60.0,
     "cmd/nas-unlock-api": 55.0,
+    "cmd/nas-v2": 60.0,
     "cmd/nas-v2-apply-worker": 60.0,
     "cmd/nas-zfs": 65.0,
     "internal/backuprule": 100.0,
@@ -74,7 +76,9 @@ FLOORS = {
     "internal/txn": 80.0,
     "internal/unlockapi": 88.0,
     "internal/v2apply": 73.0,
+    "internal/v2spec": 75.0,
 }
+GOBRA_PACKAGES = {"internal/v2request"}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -135,7 +139,10 @@ def main(argv: list[str] | None = None) -> int:
         status = "ok" if value is not None and value >= floor else "FAIL"
         failed |= status == "FAIL"
         print(f"{status:4} {package:28} {value if value is not None else 0:5.1f}% (floor {floor:.0f}%)")
-    unknown = sorted(set(measured) - set(FLOORS))
+    for package in sorted(GOBRA_PACKAGES):
+        if package in measured:
+            print(f"info {package:28} {measured[package]:5.1f}% (Gobra checked in static-code)")
+    unknown = sorted(set(measured) - set(FLOORS) - GOBRA_PACKAGES)
     if unknown:
         print(f"FAIL packages without a coverage floor: {', '.join(unknown)}")
         failed = True
