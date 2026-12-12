@@ -72,3 +72,17 @@ func TestSessionProjectionCLI(t *testing.T) {
 		t.Fatal(raw, err)
 	}
 }
+
+func TestProjectionCommandsRejectTrailingDocuments(t *testing.T) {
+	for _, args := range [][]string{
+		{"activation-project"}, {"backup-project"}, {"compose-project", "--service", "demo"},
+		{"firewall-project"}, {"podman-networks"}, {"portal-project"}, {"quadlet-project", "--service", "demo"},
+		{"session-project"}, {"source-watches"}, {"systemd-attachments"}, {"systemd-project", "--output-dir", t.TempDir()},
+		{"systemd-validate"}, {"apply-budget", "--document-stdin"},
+	} {
+		t.Run(args[0], func(t *testing.T) {
+			projectionOutput(t, 1, `{"services":{}} {}`, args...)
+		})
+	}
+	projectionOutput(t, 2, `{"services":{}} {}`, "vm-project", "--service", "demo")
+}

@@ -230,7 +230,11 @@ func runSystemdAttachments(args []string, input io.Reader, stdout, stderr io.Wri
 		return 2
 	}
 	var state systemdAttachmentInput
-	err := decodeDescriptor(io.LimitReader(input, 16<<20), &state)
+	limited := &io.LimitedReader{R: input, N: (16 << 20) + 1}
+	err := decodeDescriptor(limited, &state)
+	if limited.N == 0 {
+		err = errors.New("systemd attachment descriptor exceeds 16 MiB")
+	}
 	var lines []string
 	if err == nil {
 		lines, err = state.directives()

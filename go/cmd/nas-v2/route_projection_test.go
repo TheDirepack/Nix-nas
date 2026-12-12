@@ -98,3 +98,50 @@ func TestApplyBudgetSnapshotCLI(t *testing.T) {
 	projectionOutput(t, 1, strings.Replace(packet, "500", "-1", 1), "apply-budget", "--document-stdin")
 	projectionOutput(t, 1, strings.Replace(packet, "20", "3601", 1), "apply-budget", "--document-stdin")
 }
+
+func TestCompiledExamplesShareActivationAndNetworkTargets(t *testing.T) {
+	schema := v2TestFixturePath(t, "NAS_V2_TEST_SCHEMA", "schemas/managed-services-v3.schema.json")
+	examples := v2TestFixturePath(t, "NAS_V2_TEST_EXAMPLES", "spec/managed-services/examples")
+	policy := v2TestFixturePath(t, "NAS_V2_TEST_POLICY_DIR", "services/nas_policy")
+	effective := projectionOutput(t, 0, "", "effective", "--spec", examples, "--schema", schema, "--no-platform")
+	root := t.TempDir()
+	raw := projectionOutput(t, 0, effective, "systemd-project", "--output-dir", root,
+		"--systemctl", "/usr/bin/systemctl", "--runner", "/usr/bin/nas-v2")
+	var system systemdProjection
+	if err := json.Unmarshal([]byte(raw), &system); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"example.service", "nas-v2-activate-web-main.socket", "nas-v2-timer-nightly-job-0.timer"}
+	if !slices.Equal(system.Manifest.StartUnits, want) {
+		t.Fatalf("unexpected boot units %v", system.Manifest.StartUnits)
+	}
+	socket := string(system.Files[filepath.Join(root, "units", want[1])])
+	caddy := projectionOutput(t, 0, effective, "caddy-project", "--identity-headers", filepath.Join(policy, "identity-headers.json"),
+		"--probe-policy", filepath.Join(policy, "proxy-probes.caddy"))
+	const path = "/run/nas-control/activate/web-main.sock"
+	if !strings.Contains(socket, "ListenStream="+path+"\n") || !strings.Contains(caddy, "reverse_proxy unix/"+path+" {") {
+		t.Fatalf("activation socket and Caddy disagree:\n%s\n%s", socket, caddy)
+	}
+	var networks []podmanNetworkProjection
+	raw = projectionOutput(t, 0, effective, "podman-networks")
+	if err := json.Unmarshal([]byte(raw), &networks); err != nil || len(networks) != 1 {
+		t.Fatal(raw, err)
+	}
+	container := string(system.Files[filepath.Join(root, "quadlet", "nas-v2-web.container")])
+	if !strings.Contains(container, "Network="+networks[0].Reference+"\n") || !strings.Contains(container, `PublishPort="127.0.0.1:8080:8080/tcp"`) {
+		t.Fatal(container)
+	}
+	raw = projectionOutput(t, 0, effective, "firewall-project", "--scope", "applications")
+	var firewall struct {
+		Objects []struct{ Kind, Interface string }
+	}
+	if err := json.Unmarshal([]byte(raw), &firewall); err != nil {
+		t.Fatal(err)
+	}
+	for _, obj := range firewall.Objects {
+		if obj.Kind == "zone" && obj.Interface != "" && strings.Contains(networks[0].Source, "InterfaceName="+obj.Interface+"\n") {
+			return
+		}
+	}
+	t.Fatalf("no firewall zone for %s in %s", networks[0].Source, raw)
+}
