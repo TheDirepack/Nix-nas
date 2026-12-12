@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -69,15 +68,6 @@ func v2TestFixturePath(t *testing.T, variable, relative string) string {
 		return path
 	}
 	path, err := filepath.Abs(filepath.Join("../../..", relative))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return path
-}
-
-func v2TestExecutable(t *testing.T, name string) string {
-	t.Helper()
-	path, err := exec.LookPath(name)
 	if err != nil {
 		t.Fatal(err)
 	}

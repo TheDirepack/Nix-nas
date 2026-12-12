@@ -173,6 +173,8 @@ func TestStagedManifestRejectsUnsafeRecoveryBlocks(t *testing.T) {
 	effectivePath, blueprintPath, manifestPath, stagedPath := blueprintFixture(t)
 	writeBlueprintSource(t, effectivePath, blueprintEffectiveSource())
 	for name, staged := range map[string]string{
+		"missing groups":    `{"schemaVersion":1,"groups":[],"applications":[],"recovery":{"schemaVersion":1,"applications":[]}}`,
+		"null applications": `{"schemaVersion":1,"groups":[],"applications":[],"recovery":{"schemaVersion":1,"groups":[],"applications":null}}`,
 		"unsafe identifier": `{"schemaVersion":1,"groups":[],"applications":[],"recovery":{"schemaVersion":1,"groups":["nas_admin"],"applications":[]}}`,
 		"unsafe version":    `{"schemaVersion":1,"groups":[],"applications":[],"recovery":{"schemaVersion":2,"groups":[],"applications":[]}}`,
 		"nested manifests":  `{"schemaVersion":1,"groups":[],"applications":[],"recovery":{"schemaVersion":1,"groups":[],"applications":[],"recovery":{"schemaVersion":1,"groups":[],"applications":[]}}}`,

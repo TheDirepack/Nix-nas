@@ -1,27 +1,16 @@
 package main
 
 import (
-	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
-	"flag"
-	"fmt"
-	"io"
 	"maps"
-	"os/exec"
 	"regexp"
 	"slices"
 	"strconv"
-	"strings"
-	"time"
 )
 
 var vlanParentName = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,15}$`)
-var v2VRFName = regexp.MustCompile(`^nv2vrf[0-9a-f]{7}$`)
-var v2VLANName = regexp.MustCompile(`^nv2vl[0-9a-f]{8}$`)
 
 type vlanPolicy struct {
 	VLANID     *int   `json:"vlanId"`
@@ -132,104 +121,4 @@ func compileVLANs(effective vlanEffective, defaultParent string) (nmstateInterfa
 			})
 	}
 	return result, nil
-}
-
-func staleVLANs(desired, current nmstateInterfaces) []string {
-	wanted := make(map[string]bool)
-	for _, entry := range desired.Interfaces {
-		wanted[entry.Name] = true
-	}
-	stale := make(map[string]bool)
-	for _, entry := range current.Interfaces {
-		if !wanted[entry.Name] && (v2VRFName.MatchString(entry.Name) || v2VLANName.MatchString(entry.Name)) {
-			stale[entry.Name] = true
-		}
-	}
-	return append([]string{}, slices.Sorted(maps.Keys(stale))...)
-}
-
-func nmstateCommand(parent context.Context, seconds int, executable string, input io.Reader, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(parent, time.Duration(seconds)*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, executable, args...) // #nosec G204 -- pinned nmstatectl with fixed arguments
-	cmd.Stdin = input
-	result, err := cmd.Output()
-	if err != nil {
-		detail := strings.TrimSpace(string(result))
-		var exit *exec.ExitError
-		if errors.As(err, &exit) && len(exit.Stderr) != 0 {
-			detail = strings.TrimSpace(string(exit.Stderr))
-		}
-		return nil, fmt.Errorf("nmstatectl %s: %w: %.4000s", args[0], err, detail)
-	}
-	return result, nil
-}
-
-func reconcileVLANs(ctx context.Context, effective vlanEffective, parent, executable string) (map[string]any, error) {
-	desired, err := compileVLANs(effective, parent)
-	if err != nil {
-		return nil, err
-	}
-	reported, err := nmstateCommand(ctx, 30, executable, nil, "show", "--json")
-	if err != nil {
-		return nil, err
-	}
-	var current nmstateInterfaces
-	if err := json.Unmarshal(reported, &current); err != nil || current.Interfaces == nil {
-		return nil, errors.New("nmstatectl show returned an invalid interface list")
-	}
-	stale := staleVLANs(desired, current)
-	names := make([]string, 0, len(desired.Interfaces))
-	for _, entry := range desired.Interfaces {
-		names = append(names, entry.Name)
-	}
-	// VRFs reference the VLAN as a port, so delete the VRFs first.
-	for _, prefix := range []string{"nv2vrf", "nv2vl"} {
-		for _, name := range stale {
-			if strings.HasPrefix(name, prefix) {
-				desired.Interfaces = append(desired.Interfaces, nmstateInterface{Name: name, State: "absent"})
-			}
-		}
-	}
-	data, err := json.Marshal(desired)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := nmstateCommand(ctx, 90, executable, bytes.NewReader(data), "apply", "-"); err != nil {
-		return nil, err
-	}
-	slices.Sort(names)
-	return map[string]any{"ok": true, "desiredInterfaces": names, "removedInterfaces": stale}, nil
-}
-
-func runNMState(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	flags := flag.NewFlagSet("nas-v2 nmstate-reconcile", flag.ContinueOnError)
-	flags.SetOutput(stderr)
-	path := flags.String("effective", "", "path to the compiled effective state")
-	binary := flags.String("nmstatectl", "nmstatectl", "nmstatectl executable")
-	parent := flags.String("vlan-parent", "", "host VLAN interface")
-	if err := flags.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return 0
-		}
-		return 2
-	}
-	if *path == "" || *binary == "" || flags.NArg() != 0 {
-		fmt.Fprintln(stderr, "usage: nas-v2 nmstate-reconcile --effective FILE [--nmstatectl FILE] [--vlan-parent NAME]")
-		return 2
-	}
-	var effective vlanEffective
-	err := readDescriptor(*path, &effective)
-	if err == nil {
-		var result map[string]any
-		result, err = reconcileVLANs(ctx, effective, *parent, *binary)
-		if err == nil {
-			err = json.NewEncoder(stdout).Encode(result)
-		}
-	}
-	if err != nil {
-		fmt.Fprintf(stderr, "nas-v2 nmstate-reconcile: %v\n", err)
-		return 1
-	}
-	return 0
 }

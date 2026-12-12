@@ -102,7 +102,7 @@ func systemdDescription(value, label string) (string, error) {
 }
 
 func systemdExecutable(value, label string) (string, error) {
-	path, err := syspath.NewAbsNoDotDot(value)
+	path, err := syspath.NewAbs(value)
 	if err != nil {
 		return "", fmt.Errorf("%s must be an absolute safe path", label)
 	}

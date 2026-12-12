@@ -63,7 +63,7 @@ func activationBackend(route caddyRoute) (string, error) {
 		// systemd-socket-proxyd splits at the last colon before calling getaddrinfo.
 		return host + ":" + strconv.Itoa(route.Target.Port), nil
 	case "unix-http":
-		path, err := syspath.NewAbsNoDotDot(route.Target.Socket)
+		path, err := syspath.NewAbs(route.Target.Socket)
 		if err != nil {
 			return "", errors.New("on-demand Unix upstream socket must be an absolute safe path")
 		}
@@ -150,7 +150,7 @@ func projectActivation(input activationInput, systemctl string) ([]activationUni
 	if input.IdleSeconds < 1 {
 		return nil, errors.New("on-demand idleSeconds must be positive")
 	}
-	binary, err := syspath.NewAbsNoDotDot(systemctl)
+	binary, err := syspath.NewAbs(systemctl)
 	if err != nil {
 		return nil, fmt.Errorf("systemctl binary must be an absolute safe path: %w", err)
 	}

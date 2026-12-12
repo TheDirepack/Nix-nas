@@ -2,9 +2,7 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
-	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,44 +14,6 @@ func projectionJSON(value any) ([]byte, error) {
 		return nil, err
 	}
 	return append(raw, '\n'), nil
-}
-
-func bindVLANParent(state map[string]any, parent string) ([]byte, error) {
-	services, _ := state["services"].(map[string]any)
-	profiles, _ := state["networkProfiles"].(map[string]any)
-	modified := maps.Clone(state)
-	modifiedServices, modifiedProfiles := maps.Clone(services), maps.Clone(profiles)
-	modified["services"], modified["networkProfiles"] = modifiedServices, modifiedProfiles
-	for id, value := range services {
-		service, _ := value.(map[string]any)
-		if service["enabled"] == false || service["managed"] == false {
-			continue
-		}
-		profileID, fromProfile := service["networkProfile"].(string)
-		policy, _ := service["network"].(map[string]any)
-		if fromProfile {
-			policy, _ = profiles[profileID].(map[string]any)
-		}
-		if _, tagged := policy["vlanId"]; !tagged {
-			continue
-		}
-		if parent == "" {
-			return nil, errors.New("network.vlanId requires host platform configuration nas.networking.applicationVlanParent")
-		}
-		if !vlanParentName.MatchString(parent) {
-			return nil, errors.New("network vlanParent is not a safe interface name")
-		}
-		native := maps.Clone(policy)
-		native["vlanParent"] = parent
-		if fromProfile {
-			modifiedProfiles[profileID] = native
-		} else {
-			nativeService := maps.Clone(service)
-			nativeService["network"] = native
-			modifiedServices[id] = nativeService
-		}
-	}
-	return json.Marshal(modified)
 }
 
 func augmentV2Networks(projection *systemdProjection, network networkEffective, output string, firewall bool) error {

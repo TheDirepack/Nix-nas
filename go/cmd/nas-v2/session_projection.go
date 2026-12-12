@@ -284,7 +284,7 @@ func projectSession(state sessionProjectionInput, network networkEffective, proj
 		return fmt.Errorf("session service %q may not declare schedules", id)
 	}
 	for _, binary := range []string{podman, systemctl} {
-		if _, err := syspath.NewAbsNoDotDot(binary); err != nil || !sessionBinary.MatchString(binary) {
+		if _, err := syspath.NewAbs(binary); err != nil || !sessionBinary.MatchString(binary) {
 			return errors.New("session Podman and systemctl binaries must be absolute safe paths")
 		}
 	}

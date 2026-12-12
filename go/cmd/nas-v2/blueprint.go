@@ -43,7 +43,7 @@ func readBlueprintManifest(path string, optional bool) (blueprintManifest, error
 		return blueprintManifest{}, err
 	}
 	if recovery := manifest.Recovery; recovery != nil {
-		if recovery.SchemaVersion != 1 || recovery.Recovery != nil {
+		if recovery.SchemaVersion != 1 || recovery.Groups == nil || recovery.Applications == nil || recovery.Recovery != nil {
 			return blueprintManifest{}, errors.New("invalid Authentik object manifest")
 		}
 		if err := validateBlueprintObjects(recovery.Groups, recovery.Applications); err != nil {
@@ -71,19 +71,6 @@ func validateBlueprintObjects(groups, applications []string) error {
 		}
 	}
 	return nil
-}
-
-// stagedBlueprintManifest reads the manifest of a staged apply and reports
-// whether one exists; an interrupted apply leaves one behind until it commits.
-func stagedBlueprintManifest(path string) (blueprintManifest, bool, error) {
-	if _, err := os.Stat(path); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return blueprintManifest{}, false, nil
-		}
-		return blueprintManifest{}, false, err
-	}
-	manifest, err := readBlueprintManifest(path, false)
-	return manifest, true, err
 }
 
 func unionBlueprintObjects(sets ...[]string) []string {
@@ -329,12 +316,12 @@ func generateBlueprint(effectivePath, blueprint, manifestPath, next, host string
 	}
 	// An interrupted apply may have created any object in the staged manifest.
 	// Track their union durably until the exact desired projection commits.
-	pending, found, err := stagedBlueprintManifest(next)
+	pending, err := readBlueprintManifest(next, true)
 	if err != nil {
 		return err
 	}
 	recovered := blueprintManifest{SchemaVersion: 1, Groups: previous.Groups, Applications: previous.Applications}
-	if found {
+	if pending.SchemaVersion == 1 {
 		recovery := blueprintManifest{}
 		if pending.Recovery != nil {
 			recovery = *pending.Recovery
@@ -360,7 +347,7 @@ func generateBlueprint(effectivePath, blueprint, manifestPath, next, host string
 }
 
 func commitBlueprint(next, manifestPath string) error {
-	manifest, _, err := stagedBlueprintManifest(next)
+	manifest, err := readBlueprintManifest(next, false)
 	if err != nil {
 		return err
 	}

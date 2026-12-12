@@ -40,7 +40,7 @@ func composeSourceFixture(t *testing.T, source string) (appRoot, path string, st
 	return appRoot, path, state, raw
 }
 
-func writeComposeTestTool(t *testing.T, body string) string {
+func writeProjectionTestTool(t *testing.T, body string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "tool")
 	if err := os.WriteFile(path, []byte("#!/bin/sh\nset -eu\n"+body), 0o700); err != nil {
@@ -101,7 +101,7 @@ func TestComposeProviderReceivesOnlyValidatedSnapshot(t *testing.T) {
 			overridePath := filepath.Join(t.TempDir(), "override.json")
 			t.Setenv("NAS_TEST_COMPOSE_OVERRIDE", overridePath)
 			t.Setenv("NAS_TEST_COMPOSE_DIRECTORY", filepath.Dir(source))
-			tool := writeComposeTestTool(t, `
+			tool := writeProjectionTestTool(t, `
 test "$COMPOSE_PROJECT_DIR" = "$NAS_TEST_COMPOSE_DIRECTORY"
 test "$4" = "--file"
 test "$5" = "-"
@@ -172,7 +172,7 @@ func TestComposeRejectsUnsafeSourceBeforeProvider(t *testing.T) {
 			appRoot, _, _, request := composeSourceFixture(t, tc.source)
 			marker := filepath.Join(appRoot, "provider-called")
 			t.Setenv("NAS_TEST_PROVIDER_MARKER", marker)
-			tool := writeComposeTestTool(t, "touch \"$NAS_TEST_PROVIDER_MARKER\"\nexit 1\n")
+			tool := writeProjectionTestTool(t, "touch \"$NAS_TEST_PROVIDER_MARKER\"\nexit 1\n")
 			tools := composeNativeTools{podman: tool, provider: tool, podlet: tool}
 			err := runComposeRequest(t.Context(), "compose-import", "demo", appRoot, tools, bytes.NewReader(request), io.Discard)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -197,5 +197,40 @@ func TestComposeAliasDepthAndCanonicalYAMLLimits(t *testing.T) {
 		if err := validateCanonicalCompose("demo", []byte(tc.data)); err == nil || !strings.Contains(err.Error(), "invalid canonical YAML") || !strings.Contains(err.Error(), tc.want) {
 			t.Fatalf("canonical diagnostic = %v, want %q", err, tc.want)
 		}
+	}
+}
+
+func TestComposeImportReusesOnlyIntactBundles(t *testing.T) {
+	root, _, _, request := composeSourceFixture(t, simpleComposeSource)
+	packet := strings.Replace(string(request), `{"services":`, `{"derived":{"runtime":{"demo":{"ownerUnit":"nas-v2-demo.target"}}},"services":`, 1)
+	provider := writeProjectionTestTool(t, "cat\n")
+	podlet := writeProjectionTestTool(t, `
+test "$1" = "--file"
+test -s "$4"
+test -z "$NAS_TEST_FAIL_PODLET" || exit 1
+printf '[Container]\nImage=example.invalid/web:1\n' > "$2/web.container"
+`)
+	args := []string{"compose-import", "--service", "demo", "--app-root", root, "--podman", provider, "--provider", provider, "--podlet", podlet}
+	t.Setenv("NAS_TEST_FAIL_PODLET", "")
+	first := projectionOutput(t, 0, packet, args...)
+	var bundle composeNativeBundle
+	const name = "nas-v2-demo-web.container"
+	if err := json.Unmarshal([]byte(first), &bundle); err != nil || !bytes.Contains(bundle.Files[name], []byte("PartOf=nas-v2-demo.target")) {
+		t.Fatal(first, err)
+	}
+	t.Setenv("NAS_TEST_FAIL_PODLET", "yes")
+	if cached := projectionOutput(t, 0, packet, args...); cached != first {
+		t.Fatalf("cached import differs: %s", cached)
+	}
+	path := filepath.Join(root, "demo", composeCacheDirectory, name)
+	if err := os.WriteFile(path, []byte("corrupt"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if diag := projectionOutput(t, 1, packet, args...); !strings.Contains(diag, "Compose import command failed") {
+		t.Fatal(diag)
+	}
+	t.Setenv("NAS_TEST_FAIL_PODLET", "")
+	if rebuilt := projectionOutput(t, 0, packet, args...); rebuilt != first {
+		t.Fatalf("rebuilt import differs: %s", rebuilt)
 	}
 }

@@ -6,6 +6,10 @@ import (
 )
 
 func (s *Schema) Compile(document map[string]any, capabilities map[string]bool) (map[string]any, error) {
+	document, err := retireBackupRemote(document)
+	if err != nil {
+		return nil, err
+	}
 	effective, err := s.Normalize(retireLegacyRoutePaths(document))
 	if err != nil {
 		return nil, err

@@ -27,7 +27,7 @@ func absolutePath(value, location string) (string, error) {
 	}) >= 0 {
 		return "", policyError("unsafe-path", location, "path contains a forbidden control character")
 	}
-	clean, err := syspath.NewAbsNoDotDot(value)
+	clean, err := syspath.NewAbs(value)
 	if err != nil {
 		return "", documentError("unsafe-path", location, err)
 	}

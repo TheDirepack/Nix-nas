@@ -131,7 +131,7 @@ func parseVMDomain(raw []byte) (*domainElement, error) {
 }
 
 func readVMDomain(appRoot, serviceID, path string) (string, []byte, error) {
-	source, err := syspath.NewAbsNoDotDot(path)
+	source, err := syspath.NewAbs(path)
 	if err != nil || strings.ToLower(filepath.Ext(path)) != ".xml" {
 		return "", nil, errors.New("VM source must be an absolute safe XML path")
 	}
@@ -190,7 +190,7 @@ func addVMStorage(additions *bytes.Buffer, effective vmProjectEffective, service
 		if !ok {
 			return errors.New("compiled VM storage resource is missing")
 		}
-		if path, err := syspath.NewAbsNoDotDot(resource.Path); err != nil || path.IsRoot() {
+		if path, err := syspath.NewAbs(resource.Path); err != nil || path.IsRoot() {
 			return errors.New("VM storage source must be an absolute safe path")
 		}
 		tag := attachment.MountTag

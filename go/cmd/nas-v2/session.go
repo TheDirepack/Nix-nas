@@ -38,7 +38,7 @@ type sessionDescriptor struct {
 }
 
 func cleanSessionPath(value string) (string, error) {
-	path, err := syspath.NewAbsNoDotDot(value)
+	path, err := syspath.NewAbs(value)
 	if err != nil || strings.ContainsRune(value, ':') || !v2request.SafeDirectiveValue(value) {
 		return "", errors.New("session volume paths must be absolute without parent traversal or colon")
 	}

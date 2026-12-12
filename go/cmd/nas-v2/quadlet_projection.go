@@ -128,7 +128,7 @@ func quadletPath(value, field string) (string, error) {
 	if !v2request.SafeDirectiveValue(value) {
 		return "", fmt.Errorf("%s contains a forbidden control character", field)
 	}
-	path, err := syspath.NewAbsNoDotDot(value)
+	path, err := syspath.NewAbs(value)
 	if err != nil {
 		return "", fmt.Errorf("%s must be an absolute safe path", field)
 	}
@@ -382,7 +382,7 @@ func readQuadletSource(appRoot, id, source string) (string, error) {
 	if filepath.Ext(source) != ".container" {
 		return "", errors.New("V2 quadlet runtime currently supports .container sources only")
 	}
-	absolute, err := syspath.NewAbsNoDotDot(source)
+	absolute, err := syspath.NewAbs(source)
 	if err != nil {
 		return "", fmt.Errorf("Quadlet source must be an absolute safe path: %w", err)
 	}
@@ -495,7 +495,7 @@ func runQuadletProjection(args []string, input io.Reader, stdout, stderr io.Writ
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
 		return 2
 	}
-	root, err := syspath.NewAbsNoDotDot(*appRoot)
+	root, err := syspath.NewAbs(*appRoot)
 	var raw []byte
 	if err == nil {
 		raw, err = io.ReadAll(io.LimitReader(input, maxEffectiveBytes+1))
