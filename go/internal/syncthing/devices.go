@@ -287,15 +287,15 @@ func NormalizeDevices(values []any) ([]Device, error) {
 		if err != nil {
 			return nil, err
 		}
-		if _, dup := seen[device.DeviceID]; dup {
+		if _, repeated := seen[device.DeviceID]; repeated {
 			return nil, deviceErrorf("Device %s is listed more than once", device.DeviceID)
 		}
 		seen[device.DeviceID] = struct{}{}
 		output = append(output, device)
 	}
-	fold := cases.Fold()
+	caser := cases.Fold()
 	sort.SliceStable(output, func(i, j int) bool {
-		a, b := fold.String(output[i].Name), fold.String(output[j].Name)
+		a, b := caser.String(output[i].Name), caser.String(output[j].Name)
 		if a != b {
 			return a < b
 		}

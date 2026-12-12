@@ -80,7 +80,7 @@ type Config struct {
 // object is a decoded JSON object. Inputs come from nascommon.JSONLoads.
 type object = map[string]any
 
-func get(m object, key string, fallback any) any {
+func field(m object, key string, fallback any) any {
 	if v, ok := m[key]; ok {
 		return v
 	}
@@ -188,16 +188,16 @@ func NormalizeAccount(raw any, index int) (Account, error) {
 	if err != nil {
 		return fail(err)
 	}
-	name, err := nonEmptyString(get(m, "name", username), fmt.Sprintf("accounts[%d].name", index))
+	name, err := nonEmptyString(field(m, "name", username), fmt.Sprintf("accounts[%d].name", index))
 	if err != nil {
 		return fail(err)
 	}
-	email, err := nonEmptyString(get(m, "email", username+"@invalid.local"), fmt.Sprintf("accounts[%d].email", index))
+	email, err := nonEmptyString(field(m, "email", username+"@invalid.local"), fmt.Sprintf("accounts[%d].email", index))
 	if err != nil {
 		return fail(err)
 	}
 
-	groupsRaw := get(m, "groups", []any{nascommon.UserGroup})
+	groupsRaw := field(m, "groups", []any{nascommon.UserGroup})
 	list, ok := groupsRaw.([]any)
 	if !ok {
 		return fail(setupErrorf("accounts[%d].groups must be a list of base identity role names", index))
@@ -300,7 +300,7 @@ func normalizeStorage(raw any) (Storage, error) {
 		return Storage{}, err
 	}
 	const devicesMessage = "storage.devices must be a list of absolute /dev paths"
-	list, ok := get(m, "devices", []any{}).([]any)
+	list, ok := field(m, "devices", []any{}).([]any)
 	if !ok {
 		return Storage{}, setupErrorf(devicesMessage)
 	}
@@ -327,11 +327,11 @@ func normalizeStorage(raw any) (Storage, error) {
 			return Storage{}, setupErrorf("storage.devices must not contain parent-directory traversal")
 		}
 	}
-	if dup := duplicates(devices); len(dup) > 0 {
-		return Storage{}, setupErrorf("Duplicate storage devices: %s", strings.Join(dup, ", "))
+	if repeated := duplicates(devices); len(repeated) > 0 {
+		return Storage{}, setupErrorf("Duplicate storage devices: %s", strings.Join(repeated, ", "))
 	}
 
-	topology, err := nonEmptyString(get(m, "topology", "single"), "storage.topology")
+	topology, err := nonEmptyString(field(m, "topology", "single"), "storage.topology")
 	if err != nil {
 		return Storage{}, err
 	}
@@ -379,12 +379,12 @@ func NormalizeConfig(raw map[string]any) (*Config, error) {
 	if err := rejectUnknownFields(raw, []string{"schemaVersion", "storage", "accounts", "services", "deactivateMissingManagedAccounts", "runPreflight"}, "setup configuration"); err != nil {
 		return nil, err
 	}
-	schema := get(raw, "schemaVersion", SchemaVersion)
+	schema := field(raw, "schemaVersion", SchemaVersion)
 	if !nascommon.EqualsInt(schema, SchemaVersion) {
 		return nil, setupErrorf("Unsupported setup schemaVersion %s; expected %d", nascommon.Repr(schema), SchemaVersion)
 	}
 
-	rawAccounts, ok := get(raw, "accounts", []any{}).([]any)
+	rawAccounts, ok := field(raw, "accounts", []any{}).([]any)
 	if !ok {
 		return nil, setupErrorf("accounts must be a list")
 	}
@@ -398,16 +398,16 @@ func NormalizeConfig(raw map[string]any) (*Config, error) {
 		accounts = append(accounts, account)
 		usernames = append(usernames, account.Username)
 	}
-	if dup := duplicates(usernames); len(dup) > 0 {
-		return nil, setupErrorf("Duplicate setup accounts: %s", strings.Join(dup, ", "))
+	if repeated := duplicates(usernames); len(repeated) > 0 {
+		return nil, setupErrorf("Duplicate setup accounts: %s", strings.Join(repeated, ", "))
 	}
 
-	storage, err := normalizeStorage(get(raw, "storage", object{}))
+	storage, err := normalizeStorage(field(raw, "storage", object{}))
 	if err != nil {
 		return nil, err
 	}
 
-	servicesRaw, ok := get(raw, "services", object{}).(object)
+	servicesRaw, ok := field(raw, "services", object{}).(object)
 	if !ok {
 		return nil, setupErrorf("services must be an object mapping V2 service IDs to lifecycle modes")
 	}

@@ -22,8 +22,8 @@ var (
 type Mount struct{ Point, Filesystem, Source string }
 
 func unescapeMountField(value string) string {
-	return octalEscape.ReplaceAllStringFunc(value, func(match string) string {
-		code, _ := strconv.ParseInt(match[1:], 8, 32)
+	return octalEscape.ReplaceAllStringFunc(value, func(escaped string) string {
+		code, _ := strconv.ParseInt(escaped[1:], 8, 32)
 		return string(rune(code))
 	})
 }
@@ -100,8 +100,8 @@ func Classify(reference, zfsPool, zfsRoot string, mountinfo *string, resolve fun
 		return map[string]string{"backend": backend, "location": location}
 	}
 	scheme := ""
-	if match := schemePattern.FindStringSubmatch(reference); match != nil {
-		scheme = match[1]
+	if submatch := schemePattern.FindStringSubmatch(reference); submatch != nil {
+		scheme = submatch[1]
 	}
 	if networkBackends[scheme] {
 		if strings.Trim(reference[len(scheme)+1:], ":/ \t") == "" {

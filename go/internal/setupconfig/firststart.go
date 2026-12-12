@@ -81,7 +81,7 @@ func ParseFirstStartRequest(text string) (*FirstStartRequest, error) {
 	seen := map[string]struct{}{}
 	for _, item := range devices {
 		device, ok := item.(string)
-		if _, dup := seen[device]; !ok || device == "" || dup {
+		if _, repeated := seen[device]; !ok || device == "" || repeated {
 			return nil, setupErrorf("First-start job devices are invalid")
 		}
 		seen[device] = struct{}{}
@@ -131,11 +131,11 @@ func validEmail(email string) bool {
 	if strings.IndexFunc(email, nascommon.IsPySpace) >= 0 || strings.Count(email, "@") != 1 {
 		return false
 	}
-	local, domain, _ := strings.Cut(email, "@")
+	local, host, _ := strings.Cut(email, "@")
 	if local == "" {
 		return false
 	}
-	runes := []rune(domain)
+	runes := []rune(host)
 	for i := 1; i < len(runes)-1; i++ {
 		if runes[i] == '.' {
 			return true

@@ -282,15 +282,15 @@ func bootID() string {
 }
 
 func classesCover(held, requested []string) bool {
-	set := map[string]struct{}{}
+	members := map[string]struct{}{}
 	for _, name := range held {
-		set[name] = struct{}{}
+		members[name] = struct{}{}
 	}
-	if _, ok := set["appliance"]; ok {
+	if _, ok := members["appliance"]; ok {
 		return true
 	}
 	for _, name := range requested {
-		if _, ok := set[name]; !ok {
+		if _, ok := members[name]; !ok {
 			return false
 		}
 	}

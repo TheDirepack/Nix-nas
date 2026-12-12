@@ -264,7 +264,7 @@ func (a *App) LookupCompletedSetupCapability(token Capability) bool {
 	return ok
 }
 
-func (a *App) revoke(match func(capabilityRecord) bool) int {
+func (a *App) revoke(selected func(capabilityRecord) bool) int {
 	revoked := 0
 	_ = a.capabilityGuard(func() {
 		paths, err := filepath.Glob(filepath.Join(a.Cfg.CapabilityDir, "*.json"))
@@ -278,7 +278,7 @@ func (a *App) revoke(match func(capabilityRecord) bool) int {
 				continue
 			}
 			var record capabilityRecord
-			if !decodeStrict(data, &record) || match(record) {
+			if !decodeStrict(data, &record) || selected(record) {
 				if os.Remove(path) == nil {
 					revoked++
 				}
