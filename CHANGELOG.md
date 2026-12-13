@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.1.8 — 2026-12-12
+
+### Added
+
+- Add the Go Managed Services compiler and projections for Caddy, Authentik, systemd, containers, virtual machines, networking and backups. The installed lifecycle commands still use Python.
+- Preserve legacy seeded routes and track pending Authentik objects across interrupted blueprint applications in the Go implementation.
+- Verify request header placeholders with Gobra and test generated configurations through the Go command interface.
+
 ## 0.1.7 — 2026-12-10
 
 ### Added

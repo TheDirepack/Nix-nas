@@ -1,0 +1,251 @@
+package v2spec
+
+import (
+	"cmp"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+const NVIDIASelectorPrefix = "nvidia.com/gpu="
+
+type GPUSelector struct {
+	Type   string   `json:"type"`
+	Value  string   `json:"value,omitempty"`
+	Values []string `json:"values,omitempty"`
+}
+
+type GPUInventory struct {
+	Configured  bool           `json:"configured"`
+	Selectors   []GPUSelector  `json:"selectors"`
+	MinorByUUID map[string]int `json:"minorByUuid,omitempty"`
+	AllSelector *GPUSelector   `json:"allSelector,omitempty"`
+}
+
+type Platform struct {
+	SchemaVersion int                      `json:"schemaVersion"`
+	Capabilities  map[string]bool          `json:"capabilities"`
+	Accelerators  map[string]*GPUInventory `json:"accelerators"`
+}
+
+var cdiName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*=[A-Za-z0-9][A-Za-z0-9_.:-]*$`)
+var nvidiaDevice = regexp.MustCompile(`^/dev/nvidia([0-9]+)$`)
+var gpuIndex = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*/gpu=([0-9]+)$`)
+var nvidiaCDIUUID = regexp.MustCompile(`^nvidia\.com/gpu=(GPU-[0-9a-fA-F-]+)$`)
+
+// IsCDISelector reports whether a value is a fully qualified CDI device name.
+func IsCDISelector(value string) bool {
+	return cdiName.MatchString(value)
+}
+
+func cleanSelector(selector GPUSelector, cdiAllowed bool) (GPUSelector, bool) {
+	switch selector.Type {
+	case "cdi":
+		return GPUSelector{Type: "cdi", Value: selector.Value}, cdiAllowed && IsCDISelector(selector.Value)
+	case "device":
+		selector.Values = []string{selector.Value}
+	case "devices":
+	default:
+		return GPUSelector{}, false
+	}
+	paths := make([]string, 0, len(selector.Values))
+	for _, raw := range selector.Values {
+		path, err := absolutePath(raw, "$.accelerators.selectors")
+		if err != nil || !strings.HasPrefix(path, "/dev/") {
+			return GPUSelector{}, false
+		}
+		if !slices.Contains(paths, path) {
+			paths = append(paths, path)
+		}
+	}
+	return GPUSelector{Type: "devices", Values: paths}, len(paths) != 0
+}
+
+func (selector GPUSelector) key() string {
+	if selector.Type == "cdi" {
+		return "cdi:" + selector.Value
+	}
+	return "devices:" + strings.Join(selector.Values, "\x00")
+}
+
+func (selector GPUSelector) identity(minors map[string]int) (string, error) {
+	if selector.Type == "cdi" {
+		if match := nvidiaCDIUUID.FindStringSubmatch(selector.Value); match != nil {
+			minor, exists := minors[match[1]]
+			if !exists || minor < 0 || minor > 254 {
+				return "", fmt.Errorf("UUID CDI selector %q has no valid minorByUuid entry", selector.Value)
+			}
+			return "gpu:" + strconv.Itoa(minor), nil
+		}
+		if match := gpuIndex.FindStringSubmatch(selector.Value); match != nil {
+			return "gpu:" + match[1], nil
+		}
+	} else {
+		for _, path := range selector.Values {
+			if match := nvidiaDevice.FindStringSubmatch(path); match != nil {
+				return "gpu:" + match[1], nil
+			}
+		}
+	}
+	return selector.key(), nil
+}
+
+func selectVendor(inventory Platform, requested string, cdiAllowed bool) (string, []GPUSelector, *GPUSelector, error) {
+	vendors := []string{requested}
+	if requested == "any" {
+		vendors = []string{"NVIDIA", "AMD", "Intel"}
+	}
+	for _, vendor := range vendors {
+		raw := inventory.Accelerators[vendor]
+		if raw == nil {
+			continue
+		}
+		var candidates []GPUSelector
+		for _, selector := range raw.Selectors {
+			if cleaned, ok := cleanSelector(selector, cdiAllowed); ok {
+				candidates = append(candidates, cleaned)
+			}
+		}
+		slices.SortFunc(candidates, func(a, b GPUSelector) int { return cmp.Compare(a.key(), b.key()) })
+		var selected []GPUSelector
+		seen := make(map[string]bool)
+		for _, candidate := range candidates {
+			id, err := candidate.identity(raw.MinorByUUID)
+			if err != nil {
+				return "", nil, nil, err
+			}
+			if !seen[id] {
+				selected = append(selected, candidate)
+				seen[id] = true
+			}
+		}
+		if len(selected) != 0 {
+			var all *GPUSelector
+			if raw.AllSelector != nil {
+				if cleaned, ok := cleanSelector(*raw.AllSelector, cdiAllowed); ok {
+					all = &cleaned
+				}
+			}
+			return vendor, selected, all, nil
+		}
+	}
+	return requested, nil, nil, nil
+}
+
+func gpuQuantity(raw any) int {
+	switch value := raw.(type) {
+	case int:
+		return value
+	case json.Number:
+		quantity, err := strconv.ParseUint(string(value), 10, 31)
+		if err == nil {
+			return int(quantity)
+		}
+		return 1<<31 - 1
+	default:
+		return 0
+	}
+}
+
+func resolveGPU(service object, request object, inventory Platform) (object, []GPUSelector, error) {
+	kind := service["runtime"].(object)["type"]
+	if kind == "vm" {
+		return cloneValue(request).(object), nil, nil
+	}
+	cdiAllowed := kind == "compose" || kind == "quadlet" ||
+		(kind == "oci" && service["workload"].(object)["kind"] != "session")
+	vendor := request["vendor"].(string)
+	all := request["quantity"] == "all"
+	quantity := gpuQuantity(request["quantity"])
+	var selectors []GPUSelector
+	if explicit, ok := request["device"].(string); ok {
+		if quantity != 1 {
+			return nil, nil, fmt.Errorf("explicit GPU devices require quantity=1")
+		}
+		kind := "cdi"
+		if strings.HasPrefix(explicit, "/dev/") {
+			kind = "device"
+		}
+		parsed, ok := cleanSelector(GPUSelector{Type: kind, Value: explicit}, cdiAllowed)
+		if !ok {
+			return nil, nil, fmt.Errorf("GPU selector is invalid for this runtime")
+		}
+		selectors = []GPUSelector{parsed}
+	} else {
+		var allSelector *GPUSelector
+		var err error
+		vendor, selectors, allSelector, err = selectVendor(inventory, vendor, cdiAllowed)
+		if err != nil {
+			return nil, nil, err
+		}
+		if all && allSelector != nil {
+			selectors = []GPUSelector{*allSelector}
+		} else if !all && len(selectors) > quantity {
+			selectors = selectors[:quantity]
+		}
+	}
+	if len(selectors) == 0 || (!all && len(selectors) < quantity) {
+		if request["required"] == true {
+			return nil, nil, fmt.Errorf("requires unavailable GPU request")
+		}
+		return nil, nil, nil
+	}
+	result := object{
+		"kind": "gpu", "vendor": vendor, "required": request["required"], "mode": "shared", "selectors": selectors,
+	}
+	if target := request["target"]; target != nil {
+		result["target"] = target
+	}
+	return result, selectors, nil
+}
+
+func ResolveAccelerators(effective map[string]any, inventory Platform) error {
+	services := effective["services"].(object)
+	resolved := make(object, len(services))
+	type selection struct{ resolved, resources []any }
+	results := make(map[string]selection, len(services))
+	for _, id := range slices.Sorted(maps.Keys(services)) {
+		service := services[id].(object)
+		requests := service["resources"].(object)
+		gpus, materialized := make([]any, 0), make([]any, 0)
+		for index, value := range items(requests, "accelerators") {
+			result, selectors, err := resolveGPU(service, value.(object), inventory)
+			if err != nil {
+				path := fmt.Sprintf("$.services.%s.resources.accelerators[%d]", id, index)
+				return documentError("accelerator", path, err)
+			}
+			if result == nil {
+				continue
+			}
+			gpus = append(gpus, result)
+			if result["mode"] == "passthrough" {
+				materialized = append(materialized, cloneValue(result))
+				continue
+			}
+			for _, selector := range selectors {
+				values := selector.Values
+				if selector.Type == "cdi" {
+					values = []string{selector.Value}
+				}
+				for _, device := range values {
+					entry := object{"kind": "gpu", "vendor": result["vendor"], "quantity": 1, "required": true, "mode": "shared", "device": device}
+					if target := result["target"]; target != nil {
+						entry["target"] = target
+					}
+					materialized = append(materialized, entry)
+				}
+			}
+		}
+		results[id] = selection{resolved: gpus, resources: materialized}
+	}
+	for id, result := range results {
+		services[id].(object)["resources"].(object)["accelerators"] = result.resources
+		resolved[id] = result.resolved
+	}
+	effective["derived"].(object)["accelerators"] = resolved
+	return nil
+}

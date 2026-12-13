@@ -9,6 +9,7 @@ Without a toolchain the tests skip, unless `NAS_REQUIRE_GO_BINARIES=1`.
 from __future__ import annotations
 
 import atexit
+import hashlib
 import os
 import pathlib
 import shutil
@@ -53,6 +54,10 @@ def binary(name: str, *, blackbox: bool = False) -> pathlib.Path:
             atexit.register(shutil.rmtree, _workdir, True)
         output = _workdir / key
         command = [go, "build", "-trimpath", "-o", str(output)]
+        if name == "nas-v2":
+            schema = ROOT / "schemas" / "managed-services-v3.schema.json"
+            digest = hashlib.sha256(schema.read_bytes()).hexdigest()
+            command += ["-ldflags", f"-X main.managedSchemaSHA256={digest}"]
         if blackbox:
             command += ["-tags", "nasblackbox"]
         if os.environ.get("GOCOVERDIR"):

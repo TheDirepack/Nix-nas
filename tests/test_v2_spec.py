@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import json
 import pathlib
+import subprocess
 import sys
 import tempfile
 import unittest
+
+from tests.go_binaries import binary
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SERVICES = ROOT / "services"
@@ -864,6 +867,41 @@ class ManagedServicesV2SpecTests(unittest.TestCase):
                 pass
             self.assertEqual(effective.read_text(encoding="utf-8"), previous_eff)
             self.assertEqual(plan.read_text(encoding="utf-8"), previous_plan)
+
+
+class ManagedServicesV2GoSpecTests(ManagedServicesV2SpecTests):
+    def compile(self, document: dict, capabilities: set[str] | None = None) -> dict:
+        with tempfile.TemporaryDirectory() as raw:
+            directory = pathlib.Path(raw)
+            source = directory / "services.yaml"
+            source.write_text(json.dumps(document), encoding="utf-8")
+            arguments = ["effective", "--spec", str(source), "--schema", str(SCHEMA)]
+            if capabilities is None:
+                arguments.append("--no-platform")
+            else:
+                platform = directory / "platform.json"
+                platform.write_text(
+                    json.dumps({"schemaVersion": 1, "capabilities": dict.fromkeys(capabilities, True)}),
+                    encoding="utf-8",
+                )
+                arguments.extend(["--platform", str(platform)])
+            result = subprocess.run(
+                [binary("nas-v2"), *arguments], capture_output=True, text=True, timeout=10, check=False
+            )
+        try:
+            expected = super().compile(document, capabilities)
+        except v2.ManagedServicesV2Error as error:
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertEqual(json.loads(result.stderr)["error"]["code"], error.code, result.stderr)
+            raise
+        self.assertEqual(result.returncode, 0, result.stderr)
+        actual = json.loads(result.stdout)
+        if capabilities is not None:
+            actual["derived"].pop("accelerators", None)
+        for compiled in (expected, actual):
+            compiled["derived"]["routes"].sort(key=lambda route: (route["service"], route["route"]))
+        self.assertEqual(actual, expected)
+        return expected
 
 
 if __name__ == "__main__":

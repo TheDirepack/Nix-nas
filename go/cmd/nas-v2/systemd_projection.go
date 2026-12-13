@@ -1,0 +1,560 @@
+package main
+
+import (
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"maps"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+type systemdProjectionOptions struct {
+	output, appRoot, runner, systemctl, uv, virsh string
+	compose                                       composeNativeTools
+}
+
+type systemdProjection struct {
+	Files    map[string][]byte `json:"files"`
+	Manifest reconcileManifest `json:"manifest"`
+}
+
+type systemdProjectionEffective struct {
+	Services map[string]json.RawMessage
+	Derived  struct {
+		Runtime map[string]struct{ OwnerUnit string }
+		Routes  []caddyRoute
+	}
+}
+
+type systemdProjector struct {
+	options                                      systemdProjectionOptions
+	effective                                    systemdProjectionEffective
+	files                                        map[string][]byte
+	links, quadletLinks, readiness, fingerprints map[string]string
+	owned, start, stop, protected                reconcileSet
+	vm                                           vmProjectEffective
+	network                                      networkEffective
+	quadlet                                      quadletProjectionInput
+	compose                                      composeProjectionInput
+	attachments                                  systemdAttachmentInput
+}
+
+func (projector *systemdProjector) owner(id string) (string, error) {
+	owner := projector.effective.Derived.Runtime[id].OwnerUnit
+	if !activationOwnerUnit.MatchString(owner) || !safeReconcileUnit(owner) {
+		return "", fmt.Errorf("invalid owner unit for %q: %q", id, owner)
+	}
+	return owner, nil
+}
+
+func (projector *systemdProjector) store(path string, data []byte) error {
+	if _, exists := projector.files[path]; exists {
+		return fmt.Errorf("duplicate generated systemd path %s", path)
+	}
+	projector.files[path] = data
+	return nil
+}
+
+func (projector *systemdProjector) link(target string, data []byte, quadlet bool) error {
+	directory := "units"
+	links := projector.links
+	if quadlet {
+		directory, links = "quadlet", projector.quadletLinks
+	}
+	path := filepath.Join(projector.options.output, directory, target)
+	if err := projector.store(path, data); err != nil {
+		return err
+	}
+	links[target] = path
+	return nil
+}
+
+func (projector *systemdProjector) descriptor(name string, value any) (string, error) {
+	path := filepath.Join(projector.options.output, "descriptors", name)
+	data, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	return path, projector.store(path, append(data, '\n'))
+}
+
+func projectionFingerprint(value any) (string, error) {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(raw)), nil
+}
+
+func (projector *systemdProjector) dependencies(service systemdService, entries ...string) ([]string, error) {
+	requires, after := reconcileSet{}, reconcileSet{}
+	for _, entry := range entries {
+		requires[entry], after[entry] = true, true
+	}
+	for _, dep := range service.Dependencies {
+		owner, err := projector.owner(dep.Service)
+		if err != nil {
+			return nil, err
+		}
+		requires[owner] = true
+		if service.Runtime.Type == "compose" {
+			after[owner] = true
+		}
+		if dep.Condition == "ready" {
+			if !v2ServiceID.MatchString(dep.Service) {
+				return nil, errors.New("invalid dependency service identifier")
+			}
+			gate := "nas-v2-ready-" + dep.Service + ".service"
+			requires[gate], after[gate] = true, true
+		} else {
+			after[owner] = true
+		}
+	}
+	var result []string
+	if service.onDemand() {
+		result = append(result, "StopWhenUnneeded=yes")
+	}
+	if len(requires) != 0 {
+		result = append(result, "Requires="+strings.Join(requires.sorted(), " "))
+	}
+	if len(after) != 0 {
+		result = append(result, "After="+strings.Join(after.sorted(), " "))
+	}
+	return result, nil
+}
+
+func (projector *systemdProjector) serviceAttachments(raw json.RawMessage) ([]string, error) {
+	input := projector.attachments
+	if err := json.Unmarshal(raw, &input.Service); err != nil {
+		return nil, err
+	}
+	return input.directives()
+}
+
+func (projector *systemdProjector) vmUnit(id, owner, description string, dependencies []string) (string, error) {
+	options := projector.options
+	runner, err := systemdExecutable(options.runner, "V2 VM lifecycle binary")
+	if err != nil {
+		return "", err
+	}
+	virsh, err := systemdExecutable(options.virsh, fmt.Sprintf("VM service %q virsh binary", id))
+	if err != nil {
+		return "", err
+	}
+	vm, err := projectVM(projector.vm, id, options.appRoot)
+	if err != nil {
+		return "", err
+	}
+	xmlPath := filepath.Join(options.output, "vm", id+".xml")
+	if err := projector.store(xmlPath, vm.XML); err != nil {
+		return "", err
+	}
+	descriptor, err := projector.descriptor(id+".vm.json", map[string]any{
+		"virsh": virsh, "domain": vm.Domain, "xml": xmlPath, "shutdownTimeoutSeconds": 180,
+	})
+	if err != nil {
+		return "", err
+	}
+	libvirt := "libvirtd.service"
+	if raw := projector.effective.Services["virtualization"]; raw != nil {
+		var service systemdService
+		if err := json.Unmarshal(raw, &service); err != nil {
+			return "", err
+		}
+		if unit := service.Runtime.Unit; strings.HasSuffix(unit, ".service") && safeReconcileUnit(unit) {
+			libvirt = unit
+		}
+	}
+	unit := slices.Concat([]string{description, "Requires=" + libvirt, "After=" + libvirt}, dependencies)
+	commands := []string{"Type=oneshot", "RemainAfterExit=yes",
+		"ExecStart=" + systemdExecQuote(runner) + " vm-start --config " + systemdExecQuote(descriptor),
+		"ExecStop=" + systemdExecQuote(runner) + " vm-stop --config " + systemdExecQuote(descriptor),
+		"TimeoutStartSec=0", "TimeoutStopSec=240", "NoNewPrivileges=yes", "PrivateTmp=yes", "ProtectHome=yes", "ProtectSystem=strict"}
+	if err := projector.link(owner, renderSystemdSections(unit, commands), false); err != nil {
+		return "", err
+	}
+	return projectionFileHash(vm.Source)
+}
+
+func (projector *systemdProjector) composeFiles(ctx context.Context, id, owner string, service systemdService) (map[string]any, error) {
+	options := projector.options
+	projected, err := projectCompose(projector.compose, projector.network, id, options.appRoot)
+	if err != nil {
+		return nil, err
+	}
+	bundle, err := importCompose(ctx, id, options.appRoot, owner, options.compose, projected)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range slices.Sorted(maps.Keys(bundle.Files)) {
+		if err := projector.link(name, bundle.Files[name], true); err != nil {
+			return nil, err
+		}
+	}
+	entries := bundle.Manifest.EntryUnits
+	for _, entry := range entries {
+		projector.owned[entry] = true
+		if !networkEnabled(service.Enabled) {
+			projector.stop[entry] = true
+		}
+	}
+	name, err := systemdDescription(service.Name, "Compose service name")
+	if err != nil {
+		return nil, err
+	}
+	dependencies, err := projector.dependencies(service, entries...)
+	if err != nil {
+		return nil, err
+	}
+	header := append([]string{"Description=" + name}, dependencies...)
+	oneshot := []string{"Type=oneshot", "ExecStart=/run/current-system/sw/bin/true", "RemainAfterExit=yes"}
+	if err := projector.link(owner, renderSystemdSections(header, oneshot), false); err != nil {
+		return nil, err
+	}
+	return map[string]any{"composeImport": bundle.Manifest.Fingerprint}, nil
+}
+
+func (projector *systemdProjector) runtimeFiles(ctx context.Context, id, owner string, service systemdService, raw json.RawMessage) (map[string]any, error) {
+	extra := map[string]any{}
+	if service.Runtime.Type == "compose" {
+		return projector.composeFiles(ctx, id, owner, service)
+	}
+	dependencies, err := projector.dependencies(service)
+	if err != nil {
+		return nil, err
+	}
+	name, err := systemdDescription(service.Name, "service name")
+	if err != nil {
+		return nil, err
+	}
+	description := "Description=" + name
+	header := slices.Concat([]string{description}, dependencies)
+	switch service.Runtime.Type {
+	case "exec", "python", "systemd":
+		attachments, err := projector.serviceAttachments(raw)
+		if err != nil {
+			return nil, err
+		}
+		if service.Runtime.Type == "systemd" {
+			lines := slices.Concat(resourceDirectives(service.Resources), attachments)
+			if service.Sandbox.Mode == "strict" {
+				sandbox, err := sandboxDirectives(service.Sandbox)
+				if err != nil {
+					return nil, err
+				}
+				lines = append(lines, sandbox...)
+			}
+			if len(dependencies) != 0 || len(lines) != 0 {
+				return extra, projector.link(owner+".d/50-nas-v2.conf", renderSystemdSections(dependencies, lines), false)
+			}
+			return extra, nil
+		}
+		descriptor := ""
+		if service.Runtime.Type == "exec" {
+			descriptor, err = projector.descriptor(id+".exec.json", execDescriptor{Command: service.Runtime.Command, WorkingDirectory: service.Runtime.WorkingDirectory})
+			if err != nil {
+				return nil, err
+			}
+			extra["runner"] = projector.options.runner
+		}
+		rendered, hash, err := renderProcessUnit(id, service, header, attachments, projector.options, descriptor)
+		if err != nil {
+			return nil, err
+		}
+		if hash != "" {
+			extra["requirementsSha256"] = hash
+		}
+		return extra, projector.link(owner, rendered, false)
+	case "oci", "quadlet":
+		quadlet := projector.quadlet
+		quadlet.UnitLines = slices.Concat([]string{description, "PartOf=nas-protected-services.target", "ConditionPathExists=/run/nas-secrets/ready"}, dependencies)
+		quadlet.ServiceLines = resourceDirectives(service.Resources)
+		if service.Workload.Kind == "job" {
+			quadlet.ServiceLines = append([]string{"Type=oneshot"}, quadlet.ServiceLines...)
+		}
+		content, err := projectQuadlet(quadlet, projector.network, projector.options.appRoot, id)
+		if err != nil {
+			return nil, err
+		}
+		return extra, projector.link("nas-v2-"+id+".container", []byte(content), true)
+	case "vm":
+		hash, err := projector.vmUnit(id, owner, description, dependencies)
+		extra["runtimeSourceSha256"], extra["runner"] = hash, projector.options.runner
+		return extra, err
+	default:
+		return nil, fmt.Errorf("runtime %q for service %q has no native adapter", service.Runtime.Type, id)
+	}
+}
+
+func (projector *systemdProjector) readinessUnit(id, owner string, service systemdService) (string, error) {
+	if service.Readiness == nil {
+		return "", nil
+	}
+	options := projector.options
+	timeout := cmp.Or(service.Readiness.TimeoutSeconds, 60)
+	if service.Workload.Kind == "daemon" && service.Workload.Activation == "persistent" && timeout > 150 {
+		return "", fmt.Errorf("%s: persistent readiness timeoutSeconds must be at most 150 within the apply budget", id)
+	}
+	if timeout < 1 || timeout > 3600 {
+		return "", errors.New("readiness timeout is outside its supported range")
+	}
+	probe := *service.Readiness
+	probe.Probes = slices.Clone(probe.Probes)
+	probe.TimeoutSeconds = timeout
+	probe.IntervalMilliseconds = cmp.Or(probe.IntervalMilliseconds, 500)
+	for i := range probe.Probes {
+		if probe.Probes[i].Type == "systemd" && probe.Probes[i].Unit == "" {
+			probe.Probes[i].Unit = owner
+		}
+	}
+	runner, err := systemdExecutable(options.runner, "V2 readiness binary")
+	if err != nil {
+		return "", err
+	}
+	control, err := systemdExecutable(options.systemctl, "systemctl binary")
+	if err != nil {
+		return "", err
+	}
+	descriptor, err := projector.descriptor(id+".readiness.json", probe)
+	if err != nil {
+		return "", err
+	}
+	ready := "nas-v2-ready-" + id + ".service"
+	unit := []string{"Description=Managed Services V2 readiness gate for " + id, "Requires=" + owner, "After=" + owner, "PartOf=" + owner}
+	process := []string{"Type=oneshot", fmt.Sprintf("TimeoutStartSec=%d", timeout+10),
+		"ExecStart=" + systemdExecQuote(runner) + " readiness --config " + systemdExecQuote(descriptor) + " --systemctl " + systemdExecQuote(control),
+		"NoNewPrivileges=yes", "PrivateTmp=yes", "ProtectHome=yes", "ProtectSystem=strict"}
+	if err := projector.link(ready, renderSystemdSections(unit, process), false); err != nil {
+		return "", err
+	}
+	projector.fingerprints[ready], err = projectionFingerprint(map[string]any{"probe": probe, "runner": runner, "systemctl": control})
+	if networkEnabled(service.Managed) {
+		projector.owned[ready] = true
+	}
+	return ready, err
+}
+
+func (projector *systemdProjector) activationUnits(id, owner string, service systemdService, ready string) error {
+	if !service.onDemand() {
+		return nil
+	}
+	request := activationInput{
+		Owner: owner, Service: id, IdleSeconds: service.Workload.IdleSeconds, RouteIDs: service.Routes,
+		HasReadiness: ready != "", DerivedRoutes: projector.effective.Derived.Routes,
+	}
+	units, err := projectActivation(request, projector.options.systemctl)
+	if err != nil {
+		return err
+	}
+	for _, entry := range units {
+		if err := projector.link(entry.SocketName, []byte(entry.Socket), false); err != nil {
+			return err
+		}
+		if err := projector.link(entry.ProxyName, []byte(entry.Proxy), false); err != nil {
+			return err
+		}
+		projector.owned[entry.SocketName], projector.owned[entry.ProxyName] = true, true
+		if networkEnabled(service.Enabled) {
+			projector.start[entry.SocketName] = true
+		} else {
+			projector.stop[entry.SocketName], projector.stop[entry.ProxyName] = true, true
+		}
+	}
+	return nil
+}
+
+func (projector *systemdProjector) addService(ctx context.Context, id string, raw json.RawMessage) error {
+	if !v2ServiceID.MatchString(id) {
+		return fmt.Errorf("invalid V2 systemd service identifier %q", id)
+	}
+	var service systemdService
+	if err := json.Unmarshal(raw, &service); err != nil {
+		return err
+	}
+	owner, err := projector.owner(id)
+	if err != nil {
+		return err
+	}
+	extra, err := projector.runtimeFiles(ctx, id, owner, service, raw)
+	if err != nil {
+		return err
+	}
+	ready, err := projector.readinessUnit(id, owner, service)
+	if err != nil {
+		return err
+	}
+	if err := projector.activationUnits(id, owner, service, ready); err != nil {
+		return err
+	}
+	managed, enabled := networkEnabled(service.Managed), networkEnabled(service.Enabled)
+	if service.Workload.Kind == "job" {
+		for index, schedule := range service.Workload.Schedules {
+			name, content, err := renderProjectionTimer(id, owner, index, schedule)
+			if err != nil {
+				return err
+			}
+			if err := projector.link(name, content, false); err != nil {
+				return err
+			}
+			if managed {
+				projector.owned[name] = true
+				if enabled {
+					projector.start[name] = true
+				} else {
+					projector.stop[name] = true
+				}
+			}
+		}
+	}
+	if managed {
+		projector.recordLifecycle(owner, ready, service, enabled)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	for _, key := range []string{"runtime", "dependencies", "resources", "sandbox", "workload", "storage", "credentials", "network", "networkProfile"} {
+		if field, exists := fields[key]; exists {
+			extra[key] = field
+		}
+	}
+	projector.fingerprints[owner], err = projectionFingerprint(extra)
+	return err
+}
+
+func (projector *systemdProjector) recordLifecycle(owner, ready string, service systemdService, enabled bool) {
+	projector.owned[owner] = true
+	if !enabled {
+		projector.stop[owner] = true
+		if ready != "" {
+			projector.stop[ready] = true
+		}
+		return
+	}
+	if service.Workload.Kind != "daemon" || service.Workload.Activation != "persistent" {
+		return
+	}
+	projector.start[owner] = true
+	if ready != "" {
+		projector.start[ready], projector.readiness[ready] = true, owner
+	}
+	if service.Runtime.Type == "oci" || service.Runtime.Type == "quadlet" {
+		projector.protected[owner] = true
+		if ready != "" {
+			projector.protected[ready] = true
+		}
+	}
+}
+
+func orderedProjectionLinks(links map[string]string) []reconcileLink {
+	out := make([]reconcileLink, 0, len(links))
+	for _, name := range slices.Sorted(maps.Keys(links)) {
+		out = append(out, reconcileLink{Target: name, Source: links[name]})
+	}
+	return out
+}
+
+func projectSystemd(ctx context.Context, raw []byte, options systemdProjectionOptions) (systemdProjection, error) {
+	var result systemdProjection
+	projector := systemdProjector{
+		options: options, files: map[string][]byte{}, links: map[string]string{}, quadletLinks: map[string]string{},
+		readiness: map[string]string{}, fingerprints: map[string]string{},
+		owned: reconcileSet{}, start: reconcileSet{}, stop: reconcileSet{}, protected: reconcileSet{},
+	}
+	var budget struct{ Services map[string]budgetService }
+	for _, destination := range []any{
+		&projector.effective, &projector.network, &projector.quadlet, &projector.vm, &projector.attachments, &projector.compose, &budget,
+	} {
+		if err := json.Unmarshal(raw, destination); err != nil {
+			return result, err
+		}
+	}
+	if projector.effective.Services == nil {
+		return result, errors.New("effective systemd state is missing services")
+	}
+	sessions, err := projectSessions(projector.quadlet.sessionProjectionInput, projector.network, options.systemctl, options.compose.podman)
+	if err != nil {
+		return result, err
+	}
+	for _, id := range slices.Sorted(maps.Keys(projector.effective.Services)) {
+		if projector.quadlet.Services[id].Workload.Kind == "session" {
+			continue
+		}
+		if err := projector.addService(ctx, id, projector.effective.Services[id]); err != nil {
+			return result, err
+		}
+	}
+	if len(projector.protected) != 0 {
+		content := "[Unit]\nWants=" + strings.Join(projector.protected.sorted(), " ") + "\n"
+		if err := projector.link("nas-protected-services.target.d/50-nas-v2.conf", []byte(content), false); err != nil {
+			return result, err
+		}
+	}
+	timeout, err := calculateApplyBudget(budget.Services, budgetPrevious{})
+	if err != nil {
+		return result, err
+	}
+	seconds := int(timeout.CommandSeconds)
+	ready := make([]string, 0, len(projector.readiness))
+	ready = append(ready, slices.Sorted(maps.Keys(projector.readiness))...)
+	manifest := reconcileManifest{
+		reconcileLifecycle: reconcileLifecycle{SchemaVersion: 1, ActivationTimeoutSeconds: &seconds,
+			StartUnits: projector.start.sorted(), StopUnits: projector.stop.sorted(), OwnedUnits: projector.owned.sorted(),
+			ReadinessUnits: ready, ReadinessOwners: projector.readiness, Fingerprints: projector.fingerprints},
+		Links: orderedProjectionLinks(projector.links), QuadletLinks: orderedProjectionLinks(projector.quadletLinks),
+	}
+	result = systemdProjection{Files: projector.files, Manifest: manifest}
+	if err := appendSessionProjection(&result, sessions, options.output); err != nil {
+		return result, err
+	}
+	return result, nil
+}
+
+func runSystemdProjection(ctx context.Context, args []string, input io.Reader, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("systemd-project", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	var options systemdProjectionOptions
+	flags.StringVar(&options.output, "output-dir", "", "root for generated systemd file destinations")
+	flags.StringVar(&options.appRoot, "app-root", "/var/lib/nas-control/apps", "root of managed application sources")
+	flags.StringVar(&options.runner, "runner", "", "pinned V2 executable inside generated units")
+	flags.StringVar(&options.systemctl, "systemctl", "", "pinned systemctl executable")
+	flags.StringVar(&options.uv, "uv", "", "pinned uv executable")
+	flags.StringVar(&options.virsh, "virsh", "", "pinned virsh executable")
+	flags.StringVar(&options.compose.podman, "podman", "", "pinned Podman executable")
+	flags.StringVar(&options.compose.provider, "compose-provider", "", "pinned Compose provider executable")
+	flags.StringVar(&options.compose.podlet, "podlet", "", "pinned Podlet executable")
+	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
+		return 2
+	}
+	for _, directory := range []*string{&options.output, &options.appRoot} {
+		path, err := systemdExecutable(*directory, "systemd projection directory")
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		*directory = path
+	}
+	raw, err := io.ReadAll(io.LimitReader(input, maxEffectiveBytes+1))
+	if err == nil && len(raw) > maxEffectiveBytes {
+		err = errors.New("effective systemd state exceeds its size limit")
+	}
+	if err == nil {
+		var projection systemdProjection
+		projection, err = projectSystemd(ctx, raw, options)
+		if err == nil {
+			err = json.NewEncoder(stdout).Encode(projection)
+		}
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	return 0
+}
