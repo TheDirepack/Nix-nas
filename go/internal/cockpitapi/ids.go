@@ -252,6 +252,8 @@ var errDevices = errors.New("devices must be a bounded list of non-empty strings
 // Devices is a bounded duplicate-free device list.
 type Devices struct{ list []Device }
 
+// NewDevices validates a bounded, duplicate-free device list.
+//
 // @ preserves forall j int :: { &items[j] } 0 <= j && j < len(items) ==> acc(&items[j], _)
 // @ ensures err == nil ==> len(res.list) == len(items) && len(res.list) <= 256
 // @ ensures err == nil ==> forall j int :: { &res.list[j] } 0 <= j && j < len(res.list) ==> acc(&res.list[j])
@@ -281,6 +283,8 @@ func NewDevices(items []string) (res Devices, err error) {
 	return Devices{list}, nil
 }
 
+// Strings returns the validated device paths as a fresh string slice.
+//
 // @ preserves forall j int :: { &d.list[j] } 0 <= j && j < len(d.list) ==> acc(&d.list[j], _)
 // @ ensures len(out) == len(d.list)
 // @ ensures forall j int :: { &out[j] } 0 <= j && j < len(out) ==> acc(&out[j])
