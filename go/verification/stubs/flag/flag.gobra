@@ -5,6 +5,8 @@
 
 package flag
 
+import "io"
+
 const ContinueOnError ErrorHandling = 0
 
 decreases _
@@ -28,3 +30,38 @@ type FlagSet struct {
 }
 
 var ErrHelp error
+
+type Flag struct {
+    Name string
+}
+
+decreases _
+func (f *FlagSet) Visit(fn func(*Flag))
+
+decreases _
+func (f *FlagSet) SetOutput(w io.Writer)
+
+decreases _
+func (f *FlagSet) PrintDefaults()
+
+decreases _
+func (f *FlagSet) Arg(i int) string
+
+decreases _
+func (f *FlagSet) Args() []string
+
+ensures p != nil && acc(p)
+decreases _
+func (f *FlagSet) Bool(name string, value bool, usage string) (p *bool)
+
+ensures p != nil && acc(p)
+decreases _
+func (f *FlagSet) Int(name string, value int, usage string) (p *int)
+
+preserves acc(p)
+decreases _
+func (f *FlagSet) IntVar(p *int, name string, value int, usage string)
+
+preserves acc(p)
+decreases _
+func (f *FlagSet) StringVar(p *string, name string, value string, usage string)
