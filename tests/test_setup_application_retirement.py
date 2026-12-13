@@ -16,7 +16,7 @@ from tests.go_binaries import binary
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SERVICES = ROOT / "services"
-TOKEN = "bootstrap-authority"
+TOKEN = "bootstrap-authority-token"
 
 
 class FakeAuthentik(http.server.ThreadingHTTPServer):

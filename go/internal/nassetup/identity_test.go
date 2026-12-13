@@ -200,32 +200,36 @@ func TestBootstrapRetirementScrubsTheEnvironmentBeforeRestart(t *testing.T) {
 
 func TestRuntimeIdentityTokenIsValidatedAndInstalled(t *testing.T) {
 	s, runner, _ := newTestSetup(t)
-	runner.handler = func(argv []string, _ RunOpts, _ string) (Completed, error) {
+	runner.handler = func(argv []string, opts RunOpts, _ string) (Completed, error) {
 		if hasInfix(argv, "bootstrap-runtime-token") {
-			return ok(`{"token":"runtime-token","outpostToken":"outpost-token","username":"service"}`), nil
+			if !opts.SecretOutput {
+				t.Error("the tokens were requested as plain text")
+			}
+			return secretOutput("runtime-token-0123456789\noutpost-token-0123456789\n"), nil
 		}
 		return Completed{}, nil
 	}
-	rest, err := s.installRuntimeIdentityToken(keepassPassword(t, "keepass password!"))
+	_, err := s.installRuntimeIdentityToken(keepassPassword(t, "keepass password!"))
 	mustOK(t, err)
-	if string(rest) != `{"username":"service"}` {
-		t.Fatalf("tokens must not remain: %s", rest)
-	}
 	set := runner.findLine("set-authentik-runtime-stdin")
-	if set == nil || set.input != "keepass password!\nruntime-token\noutpost-token\n" {
+	if set == nil || set.input != "keepass password!\nruntime-token-0123456789\noutpost-token-0123456789\n" {
 		t.Fatalf("%+v", set)
 	}
-	if install := runner.findLine("install -m 0400 -o root -g root /dev/stdin " + s.Cfg.AuthentikToken()); install == nil || install.input != "runtime-token" {
+	if install := runner.findLine("install -m 0400 -o root -g root /dev/stdin " + s.Cfg.AuthentikToken()); install == nil || install.input != "runtime-token-0123456789" {
 		t.Fatalf("token file: %v", runner.lines())
 	}
-	if install := runner.findLine(s.Cfg.AuthentikOutpostToken()); install == nil || install.input != "outpost-token" {
+	if install := runner.findLine(s.Cfg.AuthentikOutpostToken()); install == nil || install.input != "outpost-token-0123456789" {
 		t.Fatal("outpost token file")
 	}
-	for _, stdout := range []string{"{", "{}", "[]", `{"token":"runtime-token"}`, `{"token":"a","outpostToken":""}`} {
+	for _, stdout := range []string{"", "\n", "runtime-token-0123456789", "runtime-token-0123456789\n", "\noutpost-token-0123456789\n",
+		"short\noutpost-token-0123456789\n", "runtime-token-0123456789\noutpost-token-0123456789\nextra\n"} {
 		s, runner, _ := newTestSetup(t)
-		runner.handler = func([]string, RunOpts, string) (Completed, error) { return ok(stdout), nil }
+		runner.handler = func([]string, RunOpts, string) (Completed, error) { return secretOutput(stdout), nil }
 		if _, err := s.installRuntimeIdentityToken(keepassPassword(t, "keepass password!")); err == nil {
 			t.Errorf("%s accepted", stdout)
+		}
+		if len(runner.calls) != 1 {
+			t.Errorf("%q was installed: %v", stdout, runner.lines())
 		}
 	}
 }
@@ -391,6 +395,8 @@ func TestRegenerationTimers(t *testing.T) {
 func TestLocalAdministratorRejectsTheReservedBootstrapName(t *testing.T) {
 	_, err := administrator{Username: mustUser(t, "akadmin")}.plan()
 	mustErr(t, err, "reserved bootstrap")
+	_, err = administrator{Username: mustUser(t, "john.smith")}.plan()
+	mustErr(t, err, "Administrator username is unsafe")
 	_, err = newAdministrator(setupconfig.Administrator{Username: "../x"})
 	mustErr(t, err, "unsafe")
 }
@@ -444,8 +450,8 @@ func TestSetupRecoversAMissingZFSHomeFromAPartialUseradd(t *testing.T) {
 
 func TestAdministratorPasswordAndHomeAreValidated(t *testing.T) {
 	s, _, _ := newTestSetup(t)
-	_, err := s.createLocalAdministrator(administrator{mustUser(t, "nasadmin"), "n", "e", newSecret("pass:word-long-enough")})
-	mustErr(t, err, "colon")
+	_, err := s.createLocalAdministrator(administrator{mustUser(t, "nasadmin"), "n", "e", newSecret("long-enough\nroot:other")})
+	mustErr(t, err, "not usable")
 	s.LookupUser = func(name string) (UserInfo, error) { return UserInfo{Name: name, Home: "/home/" + name}, nil }
 	_, err = s.createLocalAdministrator(administrator{mustUser(t, "nasadmin"), "n", "e", newSecret("a-long-password")})
 	mustErr(t, err, "not ZFS-backed")

@@ -29,13 +29,13 @@ func inputPipe(t *testing.T, input string) *os.File {
 }
 
 func TestPlainLineBoundsAndEOF(t *testing.T) {
-	for _, input := range []string{"\n", "unterminated", "bad\tline\n", "bad\x7fline\n", "bad\xffline\n", strings.Repeat("x", 257) + "\n"} {
+	for _, input := range []string{"\n", "unterminated", "bad\tline\n", "bad\x7fline\n", "bad\xffline\n", strings.Repeat("x", MaxPlainLine+1) + "\n"} {
 		s := NewStdin(inputPipe(t, input))
 		if _, err := s.PlainLine(); !errors.Is(err, ErrPlainLine) {
 			t.Errorf("PlainLine(%q) error = %v", input, err)
 		}
 	}
-	line := strings.Repeat("x", 256)
+	line := strings.Repeat("x", MaxPlainLine)
 	s := NewStdin(inputPipe(t, line+"\nnext\n"))
 	if got, err := s.PlainLine(); err != nil || got != line {
 		t.Fatalf("bounded line = %q (%v)", got, err)

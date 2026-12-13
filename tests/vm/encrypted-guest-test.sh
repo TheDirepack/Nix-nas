@@ -58,7 +58,15 @@ wait_oneshot_completed() {
 }
 
 wait_reconciliation_idle() {
-  systemctl start nas-managed-services-reconcile.service
+  local started state result
+  started="$(systemctl show nas-managed-services-reconcile.service --property=ExecMainStartTimestampMonotonic --value)"
+  state="$(systemctl show nas-managed-services-reconcile.service --property=ActiveState --value)"
+  result="$(systemctl show nas-managed-services-reconcile.service --property=Result --value)"
+  # The lock drill needs an idle, successful reconciliation, not a new compile
+  # when the already-applied generation is clean. Never skip pending or failed work.
+  if [[ -e /run/nas-control/reconcile.pending || "$state" != inactive || "$result" != success || ! "$started" =~ ^[1-9][0-9]*$ ]]; then
+    systemctl start nas-managed-services-reconcile.service
+  fi
   wait_oneshot_completed nas-managed-services-reconcile.service
   wait_inactive nas-managed-services-reconcile.service
   [[ ! -e /run/nas-control/reconcile.pending ]] || fail "managed-services reconciliation remains pending"

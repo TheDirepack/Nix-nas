@@ -121,7 +121,7 @@ func caddyRouteUpstream(route caddyRoute) (string, error) {
 		}
 		return net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(route.Target.Port)), nil
 	case "unix-http":
-		socket, err := syspath.NewAbsNoDotDot(route.Target.Socket)
+		socket, err := syspath.NewAbs(route.Target.Socket)
 		if err == nil && safeCaddyAddress(socket.String()) {
 			return "unix/" + socket.String(), nil
 		}

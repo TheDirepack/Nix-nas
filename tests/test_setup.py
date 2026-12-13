@@ -21,6 +21,7 @@ if str(SERVICES) not in sys.path:
 
 import nas_setup as setup  # noqa: E402
 import nas_setup_config as setup_config  # noqa: E402
+from tests.go_binaries import binary  # noqa: E402
 from tests.keepass_setup_fakes import install_fakes, operations  # noqa: E402
 
 
@@ -471,7 +472,16 @@ class StorageProvisioningTests(unittest.TestCase):
                 setup.validate_storage_request({"createPool": True, "devices": ["/dev/sda"]}, ["/dev/sda"], True)
 
     def test_pool_creation_passes_the_validated_disk_snapshot_to_a_host_unit(self) -> None:
-        snapshot = [{"path": "/dev/disk/by-id/confirmed", "majorMinor": "8:16", "diskSeq": "11"}]
+        disk = {
+            "path": "/dev/disk/by-id/confirmed",
+            "majorMinor": "8:16",
+            "sysPath": "/sys/devices/pci0/sdb",
+            "diskSeq": "11",
+            "start": "",
+            "size": "2048",
+        }
+        partition = {**disk, "path": "/dev/sdc1", "majorMinor": "8:33", "start": "64"}
+        snapshot = [disk, partition]
         with (
             mock.patch.object(setup, "validate_storage_request", return_value=snapshot),
             mock.patch.object(
@@ -496,8 +506,10 @@ class StorageProvisioningTests(unittest.TestCase):
         self.assertIn(setup.STORAGE_MUTATION_UNIT, command)
         self.assertEqual(command[command.index("--") + 1 :], ["nas-setup-storage"])
         self.assertEqual(
-            json.loads(root.call_args.kwargs["input_text"]),
-            {"devices": snapshot, "topology": "single", "ashift": 12, "wipeDevices": False, "encrypted": False},
+            root.call_args.kwargs["input_text"].splitlines(),
+            ["unencrypted", "create", "single", "12", "keep", "2"]
+            + ["/dev/disk/by-id/confirmed", "8:16", "/sys/devices/pci0/sdb", "11", "-", "2048"]
+            + ["/dev/sdc1", "8:33", "/sys/devices/pci0/sdb", "11", "64", "2048"],
         )
         self.assertTrue(result["createdPool"])
 
@@ -517,9 +529,7 @@ class StorageProvisioningTests(unittest.TestCase):
                 allow_destructive=False,
                 encrypt_storage=True,
             )
-        header, secret_line = host.call_args.kwargs["input_text"].splitlines()
-        self.assertEqual(json.loads(header), {"devices": [], "encrypted": True})
-        self.assertEqual(secret_line, "database-password")
+        self.assertEqual(host.call_args.kwargs["input_text"], "encrypted\nexisting\ndatabase-password\n")
         self.assertEqual(host.call_args.args[0], ["nas-setup-storage"])
         self.assertTrue(result["createdDataset"])
         self.assertTrue(result["encrypted"])
@@ -1322,24 +1332,25 @@ class SetupPasswordVerifierTests(unittest.TestCase):
         self.assertEqual(set(first), {"algorithm", "salt", "digest"})
         self.assertNotEqual(first["salt"], second["salt"])
         self.assertNotEqual(first["digest"], second["digest"])
-        legacy = setup.legacy_password_input_authenticators(self.PLAN, self.KEEPASS)
-        self.assertNotIn(legacy["nasadmin"], json.dumps(first))
         self.assertTrue(setup.password_verifier_matches(first, self.PLAN, self.KEEPASS))
         self.assertFalse(setup.password_verifier_matches(first, self.PLAN, "another passphrase!!"))
         changed = {"accounts": [{"username": "nasadmin", "password": "different-admin-pw"}]}
         self.assertFalse(setup.password_verifier_matches(first, changed, self.KEEPASS))
-        for broken in (None, {}, {**first, "algorithm": "sha256"}, {**first, "salt": "zz"}):
+        for broken in (
+            None,
+            {},
+            {**first, "algorithm": "sha256"},
+            {**first, "salt": "zz"},
+            {**first, "digest": "a\nb"},
+        ):
             self.assertFalse(setup.password_verifier_matches(broken, self.PLAN, self.KEEPASS))
 
-    def test_fingerprint_carries_no_password_material(self) -> None:
+    def test_fingerprint_is_deterministic(self) -> None:
         config = {"storage": {}, "accounts": [], "services": {}, "runPreflight": False}
         args = mock.Mock(create_database=True, confirm_storage_device=[], allow_destructive_storage=False)
         args.encrypt_storage = True
         args.skip_preflight = False
-        current = setup.setup_fingerprint(config, args)
-        legacy = setup.setup_fingerprint(config, args, self.PLAN, self.KEEPASS)
-        self.assertNotEqual(current, legacy)
-        self.assertEqual(current, setup.setup_fingerprint(config, args))
+        self.assertEqual(setup.setup_fingerprint(config, args), setup.setup_fingerprint(config, args))
 
     def journal(self, root: pathlib.Path, value: dict) -> pathlib.Path:
         path = root / "first-run-journal.json"
@@ -1359,24 +1370,21 @@ class SetupPasswordVerifierTests(unittest.TestCase):
                 },
             )
             with mock.patch.object(setup, "JOURNAL_PATH", path):
-                setup.verify_journal_password_inputs(("a" * 64,), ("b" * 64,), self.PLAN, self.KEEPASS)
+                setup.verify_journal_password_inputs(self.PLAN, self.KEEPASS)
                 with self.assertRaisesRegex(setup.JournalError, "different passwords") as raised:
-                    setup.verify_journal_password_inputs(("a" * 64,), ("b" * 64,), self.PLAN, "wrong passphrase!!")
+                    setup.verify_journal_password_inputs(self.PLAN, "wrong passphrase!!")
         self.assertNotIn("clear", str(raised.exception))
 
-    def test_legacy_journal_is_migrated_to_a_salted_verifier(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            path = self.journal(
-                pathlib.Path(tmp),
-                {"schemaVersion": 1, "workflow": "first-run-v2", "status": "failed", "fingerprint": "b" * 64},
-            )
-            with mock.patch.object(setup, "JOURNAL_PATH", path):
-                setup.verify_journal_password_inputs(
-                    ("a" * 64, "c" * 64), ("b" * 64, "d" * 64), self.PLAN, self.KEEPASS
-                )
-            migrated = json.loads(path.read_text(encoding="utf-8"))
-        self.assertEqual(migrated["fingerprint"], "a" * 64)
-        self.assertTrue(setup.password_verifier_matches(migrated["passwordVerifier"], self.PLAN, self.KEEPASS))
+    def test_journal_without_a_verifier_resumes_only_before_its_first_step(self) -> None:
+        base = {"schemaVersion": 1, "workflow": "first-run-v2", "status": "failed", "fingerprint": "b" * 64}
+        for extra in ({}, {"passwordVerifier": "broken"}):
+            with tempfile.TemporaryDirectory() as tmp:
+                path = self.journal(pathlib.Path(tmp), {**base, **extra, "steps": {}})
+                with mock.patch.object(setup, "JOURNAL_PATH", path):
+                    setup.verify_journal_password_inputs(self.PLAN, self.KEEPASS)
+                    self.journal(path.parent, {**base, **extra, "steps": {"keepass-database": {"status": "complete"}}})
+                    with self.assertRaisesRegex(setup.JournalError, "no password verifier"):
+                        setup.verify_journal_password_inputs(self.PLAN, self.KEEPASS)
 
     def test_completed_journal_drops_the_verifier(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1403,6 +1411,42 @@ class KeePassPasswordStrengthTests(unittest.TestCase):
 
 
 class CliTests(unittest.TestCase):
+    def test_go_port_agrees_on_plan_validation(self) -> None:
+        plans = {
+            "defaults": {"schemaVersion": 2},
+            "new pool": {
+                "schemaVersion": 2,
+                "storage": {"createPool": True, "devices": ["/dev/vdb", "/dev/vdc"], "topology": "mirror"},
+                "services": {"grafana": "off"},
+            },
+            "unknown field": {"schemaVersion": 2, "storage": {"pool": "tank"}},
+            "relative device": {"schemaVersion": 2, "storage": {"createPool": True, "devices": ["vdb"]}},
+        }
+        commands = {
+            "python": [sys.executable, str(SERVICES / "nas_setup.py")],
+            "go": [str(binary("nas-setup"))],
+        }
+        with tempfile.TemporaryDirectory() as raw:
+            path = pathlib.Path(raw) / "setup.json"
+            for name, plan in plans.items():
+                path.write_text(json.dumps(plan), encoding="utf-8")
+                results = {
+                    port: subprocess.run(
+                        [*command, "validate-config", str(path)],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                        timeout=60,
+                    )
+                    for port, command in commands.items()
+                }
+                with self.subTest(plan=name):
+                    accepted = name in ("defaults", "new pool")
+                    for port, result in results.items():
+                        self.assertEqual(result.returncode, 0 if accepted else 1, f"{port}: {result.stderr}")
+                    if accepted:
+                        self.assertEqual(json.loads(results["go"].stdout), json.loads(results["python"].stdout))
+
     def test_validate_config_cli_outputs_schema_two(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "config.json"

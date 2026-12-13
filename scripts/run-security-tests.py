@@ -86,12 +86,22 @@ def print_output_tails(stdout: str | bytes | None, stderr: str | bytes | None) -
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--timeout", type=int, default=180, help="deadline for each security check")
+    parser.add_argument(
+        "--go-covered-by-qualification",
+        action="store_true",
+        help="CI aggregate only: Go static checks and unit coverage run in other required branches",
+    )
     args = parser.parse_args()
     if not 1 <= args.timeout <= 3600:
         parser.error("--timeout must be from 1 through 3600 seconds")
 
     started = time.monotonic()
-    for check in CHECKS:
+    checks = tuple(
+        check for check in CHECKS if not (args.go_covered_by_qualification and check.name == "go-security-gates")
+    )
+    if args.go_covered_by_qualification:
+        print("Go security gates delegated to required static-code and unit qualification branches")
+    for check in checks:
         missing = [name for name in check.requires if shutil.which(name) is None]
         if missing:
             print(f"security check unavailable: {check.name}: missing {', '.join(missing)}", file=sys.stderr)
@@ -108,7 +118,7 @@ def main() -> int:
             return 1
         print(f"security check ok: {check.name}")
 
-    print(f"security tier ok: {len(CHECKS)} checks in {time.monotonic() - started:.2f}s")
+    print(f"security tier ok: {len(checks)} checks in {time.monotonic() - started:.2f}s")
     return 0
 
 

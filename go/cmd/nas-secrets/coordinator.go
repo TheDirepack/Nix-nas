@@ -12,6 +12,7 @@ import (
 // exec runs the coordinator validation with inherited stdio except stdin,
 // which carries the KeePass password and must reach only this process.
 //
+// @ requires forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], 1/1024)
 // @ ensures 0 <= res && res <= 255
 func exec(path string, args ...string) (res txn.Exit) {
 	var list []string = args

@@ -177,17 +177,17 @@ func rewriteQuadletRelationships(text string, mapping map[string]string) string 
 		if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
 			section = trimmed[1 : len(trimmed)-1]
 		}
-		match := quadletRelationship.FindStringSubmatch(line)
-		if !quadletRelationshipSection(section) || match == nil {
+		submatch := quadletRelationship.FindStringSubmatch(line)
+		if !quadletRelationshipSection(section) || submatch == nil {
 			output.WriteString(line)
 			continue
 		}
-		key := strings.TrimSuffix(strings.TrimSpace(match[1]), "+")
+		key := strings.TrimSuffix(strings.TrimSpace(submatch[1]), "+")
 		if !quadletRelationshipKey(key) {
 			output.WriteString(line)
 			continue
 		}
-		value := quadletWord.ReplaceAllStringFunc(match[2], func(word string) string {
+		value := quadletWord.ReplaceAllStringFunc(submatch[2], func(word string) string {
 			reference, suffix := word, ""
 			if key == "Volume" {
 				if i := strings.IndexByte(word, ':'); i >= 0 {
@@ -199,13 +199,26 @@ func rewriteQuadletRelationships(text string, mapping map[string]string) string 
 			}
 			return word
 		})
-		fmt.Fprintf(&output, "%s=%s%s", match[1], value, match[3])
+		fmt.Fprintf(&output, "%s=%s%s", submatch[1], value, submatch[3])
 	}
 	return output.String()
 }
 
-func composePartOf(text, owner string) string {
-	directive := "PartOf=" + owner + "\n"
+func injectUnitLines(text string, directives []string) string {
+	listed := map[string]bool{}
+	for line := range strings.SplitSeq(text, "\n") {
+		listed[line] = true
+	}
+	var missing []string
+	for _, directive := range directives {
+		if !listed[directive] {
+			missing = append(missing, directive)
+		}
+	}
+	if len(missing) == 0 {
+		return text
+	}
+	block := "\n" + strings.Join(missing, "\n") + "\n"
 	var index int
 	for line := range strings.SplitAfterSeq(text, "\n") {
 		trimmed := strings.TrimSpace(line)
@@ -215,14 +228,14 @@ func composePartOf(text, owner string) string {
 			if !strings.HasSuffix(prefix, "\n") {
 				prefix += "\n"
 			}
-			return prefix + directive + text[offset:]
+			return prefix + block + text[offset:]
 		}
 		index += len(line)
 	}
-	return "[Unit]\n" + directive + "\n" + text
+	return "[Unit]\n" + strings.Join(missing, "\n") + "\n\n" + text
 }
 
-func namespaceComposeBundle(id, owner string, raw map[string]string) (map[string][]byte, []string, error) {
+func namespaceComposeBundle(id, owner string, unitLines []string, raw map[string]string) (map[string][]byte, []string, error) {
 	if len(raw) == 0 {
 		return nil, nil, errors.New("Podlet emitted no Quadlet files")
 	}
@@ -252,9 +265,9 @@ func namespaceComposeBundle(id, owner string, raw map[string]string) (map[string
 		switch filepath.Ext(namespaced) {
 		case ".container":
 			units = append(units, strings.TrimSuffix(namespaced, ".container")+".service")
-			text = composePartOf(text, owner)
+			text = injectUnitLines(text, slices.Concat([]string{"PartOf=" + owner}, unitLines))
 		case ".pod", ".kube":
-			text = composePartOf(text, owner)
+			text = injectUnitLines(text, slices.Concat([]string{"PartOf=" + owner}, unitLines))
 		}
 		if !strings.HasSuffix(text, "\n") {
 			text += "\n"
@@ -272,8 +285,10 @@ func checksumCompose(raw []byte) string {
 	return fmt.Sprintf("%x", sha256.Sum256(raw))
 }
 
-func composeInputFingerprint(projected composeSourceProjection, canonical []byte, tools composeNativeTools) string {
-	return checksumCompose(bytes.Join([][]byte{[]byte("nas-v2-compose-import-v2"), []byte(projected.Source),
+func composeInputFingerprint(projected composeSourceProjection, canonical []byte, tools composeNativeTools, owner string, unitLines []string) string {
+	// The injected policy changes the rendered bundle, so it must join the key.
+	return checksumCompose(bytes.Join([][]byte{[]byte("nas-v2-compose-import-v2"), []byte(owner),
+		[]byte(strings.Join(unitLines, "\n")), []byte(projected.Source),
 		projected.Override, canonical, []byte(tools.podlet), []byte(tools.podman), []byte(tools.provider)}, []byte{0}))
 }
 
@@ -385,7 +400,7 @@ func commitComposeCache(parent *os.Root, bundle composeNativeBundle) (err error)
 	return parent.Rename(name, composeCacheDirectory)
 }
 
-func runPodletCompose(ctx context.Context, tools composeNativeTools, id, owner string, canonical []byte) (files map[string][]byte, units []string, err error) {
+func runPodletCompose(ctx context.Context, tools composeNativeTools, id, owner string, unitLines []string, canonical []byte) (files map[string][]byte, units []string, err error) {
 	stage, err := os.MkdirTemp("", "nas-v2-podlet-")
 	if err != nil {
 		return nil, nil, err
@@ -428,17 +443,17 @@ func runPodletCompose(ctx context.Context, tools composeNativeTools, id, owner s
 		raw[entry.Name()] = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(string(data))
 		remaining -= int64(len(data))
 	}
-	return namespaceComposeBundle(id, owner, raw)
+	return namespaceComposeBundle(id, owner, unitLines, raw)
 }
 
-func importCompose(ctx context.Context, id, appRoot, owner string, tools composeNativeTools, projected composeSourceProjection) (composeNativeBundle, error) {
+func importCompose(ctx context.Context, id, appRoot, owner string, unitLines []string, tools composeNativeTools, projected composeSourceProjection) (composeNativeBundle, error) {
 	var result composeNativeBundle
 	canonical, err := canonicalCompose(ctx, id, projected, tools)
 	if err != nil {
 		return result, err
 	}
 	manifest := composeCacheManifest{SchemaVersion: 1, Source: projected.Source,
-		Fingerprint: composeInputFingerprint(projected, canonical, tools)}
+		Fingerprint: composeInputFingerprint(projected, canonical, tools, owner, unitLines)}
 	resolved, err := filepath.EvalSymlinks(filepath.Join(appRoot, id))
 	if err != nil {
 		return result, err
@@ -451,7 +466,7 @@ func importCompose(ctx context.Context, id, appRoot, owner string, tools compose
 	if cached, valid := readComposeCache(parent, id, manifest); valid {
 		return cached, nil
 	}
-	files, units, err := runPodletCompose(ctx, tools, id, owner, canonical)
+	files, units, err := runPodletCompose(ctx, tools, id, owner, unitLines, canonical)
 	if err != nil {
 		return result, err
 	}
@@ -512,7 +527,7 @@ func runComposeRequest(ctx context.Context, command, id, appRoot string, tools c
 	if command == "compose-project" {
 		return json.NewEncoder(stdout).Encode(projected)
 	}
-	bundle, err := importCompose(ctx, id, appRoot, network.Derived.Runtime[id].OwnerUnit, tools, projected)
+	bundle, err := importCompose(ctx, id, appRoot, network.Derived.Runtime[id].OwnerUnit, protectedStackLines, tools, projected)
 	if err != nil {
 		return err
 	}

@@ -26,11 +26,11 @@ type seedResult struct {
 }
 
 func readDesiredFile(path string) ([]byte, os.FileInfo, error) {
-	before, err := os.Lstat(path)
+	original, err := os.Lstat(path)
 	if err != nil {
 		return nil, nil, err
 	}
-	if !before.Mode().IsRegular() {
+	if !original.Mode().IsRegular() {
 		return nil, nil, errors.New("desired authority must be a regular non-symlink file")
 	}
 	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) // #nosec G304 G703 -- caller selects seed/authority; no symlinks at the selected entry
@@ -42,7 +42,7 @@ func readDesiredFile(path string) ([]byte, os.FileInfo, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if !info.Mode().IsRegular() || !os.SameFile(before, info) {
+	if !info.Mode().IsRegular() || !os.SameFile(original, info) {
 		return nil, nil, errors.New("desired authority changed while it was opened")
 	}
 	data, err := v2spec.ReadYAML(file)
@@ -181,7 +181,7 @@ func runSeed(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	for _, value := range []string{options.Desired, options.Source, options.Marker, options.Schema} {
-		if _, err := syspath.NewAbsNoDotDot(value); err != nil {
+		if _, err := syspath.NewAbs(value); err != nil {
 			fmt.Fprintf(stderr, "nas-v2 seed: %v\n", err)
 			return 2
 		}

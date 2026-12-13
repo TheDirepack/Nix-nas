@@ -68,8 +68,8 @@ class ContractTests(unittest.TestCase):
         core = text("modules/nas/options/core.nix")
         self.assertIn("samlFormActionOrigins = lib.mkOption", core)
         self.assertIn(
-            "AUTHENTIK_SAML_IDP_FORM_ACTION_DOMAINS",
-            text("modules/nas/config/application-services.nix"),
+            "cfg.identity.samlFormActionOrigins",
+            text("modules/nas/internal/caddy-helpers.nix"),
         )
         # The UPS monitor password is read by the container at runtime; the Nix
         # store must never contain its value.

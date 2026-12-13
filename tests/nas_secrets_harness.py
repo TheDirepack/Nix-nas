@@ -91,10 +91,38 @@ printf 'systemctl %s\\n' "$*" >> "$FAKE_LOG"
 state="$FAKE_STATE_DIR"
 case "$1" in
   show)
+    value=0
+    property=""
+    for arg in "$@"; do
+      case "$arg" in
+        --value) value=1 ;;
+        --property=*) property="${arg#--property=}" ;;
+      esac
+    done
+    if ((value)); then
+      case "$property" in
+        ConsistsOf) echo "${FAKE_MEMBERS:-}" ;;
+        ActiveState)
+          unit="${@: -1}"
+          if [[ -e "$state/stopped-$unit" ]]; then echo inactive; else echo active; fi
+          ;;
+        *) echo "" ;;
+      esac
+      exit 0
+    fi
     printf 'LoadState=loaded\\nJob=\\n'
     if [[ -e "$state/target-active" ]]; then echo ActiveState=active; else echo ActiveState=inactive; fi
     ;;
-  stop) rm -f "$state/target-active" ;;
+  stop)
+    shift
+    while [[ "$1" == --* ]]; do shift; done
+    [[ "$1" == -- ]] && shift
+    for unit in "$@"; do
+      touch "$state/stopped-$unit"
+      [[ "$unit" == *.target ]] && rm -f "$state/target-active"
+    done
+    if [[ "${FAKE_FAIL_MEMBER_STOP:-}" == 1 ]]; then exit 1; fi
+    ;;
   start)
     for unit in "${@:2}"; do
       [[ "$unit" == --* ]] && continue
@@ -102,6 +130,7 @@ case "$1" in
       if [[ "${FAKE_FAIL_START_ONCE:-}" == "$unit" && ! -e "$state/failed-once" ]]; then
         touch "$state/failed-once"; exit 1
       fi
+      rm -f "$state/stopped-$unit"
       if [[ "$unit" == *.target ]]; then touch "$state/target-active"; fi
     done
     exit 0

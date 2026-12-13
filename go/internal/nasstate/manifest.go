@@ -2,9 +2,6 @@ package nasstate
 
 import (
 	"bytes"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"io/fs"
 	"os"
@@ -65,41 +62,16 @@ func macPayload(manifest Manifest) ([]byte, error) {
 	return canonicalBundleJSON(encoded, true)
 }
 
-var signingKeyPattern = regexp.MustCompile(`^[0-9A-Fa-f]{64,256}$`)
-
-func (m *Manager) signingKey() ([]byte, error) {
-	path := m.cfg.SigningKeyPath
-	// #nosec G304 -- reads the backup signing key at its configured filesystem location.
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return nil, causedErrorf(err, "State bundle signing key is unavailable: %s", path)
-	}
-	text := string(bytes.TrimSpace(raw))
-	if !signingKeyPattern.MatchString(text) {
-		return nil, stateErrorf("State bundle signing key at %s has an invalid format: must be 64-256 hex digits", path)
-	}
-	if len(bytes.Trim([]byte(text), "0")) == 0 {
-		return nil, stateErrorf("State bundle signing key at %s must not be all zeros", path)
-	}
-	key, err := hex.DecodeString(text)
-	if err != nil {
-		return nil, stateErrorf("State bundle signing key at %s has an invalid format: must be 64-256 hex digits", path)
-	}
-	return key, nil
-}
-
 func (m *Manager) sign(manifest Manifest) (Signature, error) {
-	key, err := m.signingKey()
-	if err != nil {
-		return Signature{}, err
-	}
 	payload, err := macPayload(manifest)
 	if err != nil {
 		return Signature{}, err
 	}
-	mac := hmac.New(sha256.New, key)
-	mac.Write(payload)
-	return NewSignature(hex.EncodeToString(mac.Sum(nil)))
+	signature, err := stateio.Sign(m.cfg.SigningKeyPath, bytes.NewReader(payload))
+	if err != nil {
+		return Signature{}, &StateError{Msg: err.Error(), Cause: err}
+	}
+	return NewSignature(signature)
 }
 
 func (m *Manager) verifySignature(manifest Manifest) error {

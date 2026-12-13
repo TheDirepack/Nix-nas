@@ -172,7 +172,7 @@ func (projector *systemdProjector) vmUnit(id, owner, description string, depende
 			libvirt = unit
 		}
 	}
-	unit := slices.Concat([]string{description, "Requires=" + libvirt, "After=" + libvirt}, dependencies)
+	unit := slices.Concat([]string{description}, protectedStackLines, []string{"Requires=" + libvirt, "After=" + libvirt}, dependencies)
 	commands := []string{"Type=oneshot", "RemainAfterExit=yes",
 		"ExecStart=" + systemdExecQuote(runner) + " vm-start --config " + systemdExecQuote(descriptor),
 		"ExecStop=" + systemdExecQuote(runner) + " vm-stop --config " + systemdExecQuote(descriptor),
@@ -189,7 +189,7 @@ func (projector *systemdProjector) composeFiles(ctx context.Context, id, owner s
 	if err != nil {
 		return nil, err
 	}
-	bundle, err := importCompose(ctx, id, options.appRoot, owner, options.compose, projected)
+	bundle, err := importCompose(ctx, id, options.appRoot, owner, protectedStackLines, options.compose, projected)
 	if err != nil {
 		return nil, err
 	}
@@ -213,7 +213,7 @@ func (projector *systemdProjector) composeFiles(ctx context.Context, id, owner s
 	if err != nil {
 		return nil, err
 	}
-	header := append([]string{"Description=" + name}, dependencies...)
+	header := slices.Concat([]string{"Description=" + name}, protectedStackLines, dependencies)
 	oneshot := []string{"Type=oneshot", "ExecStart=/run/current-system/sw/bin/true", "RemainAfterExit=yes"}
 	if err := projector.link(owner, renderSystemdSections(header, oneshot), false); err != nil {
 		return nil, err
@@ -235,7 +235,7 @@ func (projector *systemdProjector) runtimeFiles(ctx context.Context, id, owner s
 		return nil, err
 	}
 	description := "Description=" + name
-	header := slices.Concat([]string{description}, dependencies)
+	header := slices.Concat([]string{description}, protectedStackLines, dependencies)
 	switch service.Runtime.Type {
 	case "exec", "python", "systemd":
 		attachments, err := projector.serviceAttachments(raw)
@@ -274,7 +274,7 @@ func (projector *systemdProjector) runtimeFiles(ctx context.Context, id, owner s
 		return extra, projector.link(owner, rendered, false)
 	case "oci", "quadlet":
 		quadlet := projector.quadlet
-		quadlet.UnitLines = slices.Concat([]string{description, "PartOf=nas-protected-services.target", "ConditionPathExists=/run/nas-secrets/ready"}, dependencies)
+		quadlet.UnitLines = slices.Concat([]string{description}, protectedStackLines, dependencies)
 		quadlet.ServiceLines = resourceDirectives(service.Resources)
 		if service.Workload.Kind == "job" {
 			quadlet.ServiceLines = append([]string{"Type=oneshot"}, quadlet.ServiceLines...)
@@ -396,7 +396,7 @@ func (projector *systemdProjector) addService(ctx context.Context, id string, ra
 	managed, enabled := networkEnabled(service.Managed), networkEnabled(service.Enabled)
 	if service.Workload.Kind == "job" {
 		for index, schedule := range service.Workload.Schedules {
-			name, content, err := renderProjectionTimer(id, owner, index, schedule)
+			name, content, err := renderProjectionTimer(id, owner, index, schedule, managed)
 			if err != nil {
 				return err
 			}

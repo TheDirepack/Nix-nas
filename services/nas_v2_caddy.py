@@ -130,7 +130,7 @@ def _render_identity_auth(
         if group != ADMIN_GROUP and not group.startswith("application."):
             raise CaddyProjectionError(f"Invalid service capability name {group!r}")
     group_patterns = (re.escape(group).replace(r"\.", "[.]").replace(r"\-", "[-]") for group in groups)
-    allowed_groups = rf"(^|[|,][[:space:]]*)({'|'.join(group_patterns)})([[:space:]]*[|,]|$)"
+    allowed_groups = f"(^|[|])({'|'.join(group_patterns)})([|]|$)"
     lines.extend(
         [
             f"{indent}@{missing_identity} not header X-Authentik-Username *",

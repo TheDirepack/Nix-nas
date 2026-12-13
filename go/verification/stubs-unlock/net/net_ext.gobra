@@ -22,6 +22,8 @@ func (c *conn) Close() (r0 error)
 decreases _
 func (c *conn) LocalAddr() (r0 Addr)
 
+requires forall i int :: { &b[i] } 0 <= i && i < len(b) ==> acc(&b[i])
+ensures forall i int :: { &b[i] } 0 <= i && i < len(b) ==> acc(&b[i])
 decreases _
 func (c *conn) Read(b []byte) (r0 int, r1 error)
 

@@ -102,7 +102,7 @@ func systemdDescription(value, label string) (string, error) {
 }
 
 func systemdExecutable(value, label string) (string, error) {
-	path, err := syspath.NewAbsNoDotDot(value)
+	path, err := syspath.NewAbs(value)
 	if err != nil {
 		return "", fmt.Errorf("%s must be an absolute safe path", label)
 	}
@@ -333,14 +333,22 @@ func renderProcessUnit(id string, service systemdService, unit, attachments []st
 	if service.Workload.Kind == "job" {
 		unitType = "Type=oneshot"
 	}
-	var command, pythonParams []string
+	var command, pythonParams, credentials []string
 	switch runtime.Type {
 	case "exec":
 		runner, err := systemdExecutable(options.runner, "V2 exec runner binary")
 		if err != nil {
 			return nil, "", err
 		}
-		command = []string{runner, "exec-runner", "--config", descriptor}
+		// Sealed generations are unreadable to the workload identity; systemd
+		// loads the descriptor as root into the unit's private credentials.
+		// LoadCredential= takes its path verbatim and does not unquote it.
+		command = []string{runner, "exec-runner", "--config", "%d/" + execDescriptorID}
+		credential, err := systemdAttachmentLiteral(execDescriptorID+":"+descriptor, "exec descriptor credential")
+		if err != nil {
+			return nil, "", err
+		}
+		credentials = []string{"LoadCredential=" + credential}
 	case "python":
 		var working string
 		command, working, requirementsHash, err = pinnedPythonCommand(id, options.appRoot, options.uv, runtime)
@@ -358,13 +366,16 @@ func renderProcessUnit(id string, service systemdService, unit, attachments []st
 		if !v2request.SafeDirectiveValue(arg) {
 			return nil, "", errors.New("systemd argument contains a forbidden control character")
 		}
-		if runtime.Type == "exec" && i > 0 && i <= 2 {
+		// The credential reference is an ExecStart specifier, so quoting it would
+		// turn %d into a literal percent the descriptor runner cannot read.
+		if runtime.Type == "exec" && i > 0 {
 			quoted[i] = arg
 		} else {
 			quoted[i] = systemdExecQuote(arg)
 		}
 	}
-	lines := slices.Concat([]string{unitType, "ExecStart=" + strings.Join(quoted, " ")}, pythonParams, identity, env)
+	lines := slices.Concat([]string{unitType}, credentials, []string{"ExecStart=" + strings.Join(quoted, " ")},
+		pythonParams, identity, env)
 	if runtime.Type == "python" {
 		lines = append(lines, "CacheDirectory=nas-v2-uv/"+id, "CacheDirectoryMode=0750",
 			"Environment="+systemdAttachmentQuote("UV_CACHE_DIR=/var/cache/nas-v2-uv/"+id))
@@ -376,10 +387,28 @@ func renderProcessUnit(id string, service systemdService, unit, attachments []st
 	return renderSystemdSections(unit, lines), requirementsHash, nil
 }
 
-func renderProjectionTimer(id, owner string, index int, schedule systemdSchedule) (string, []byte, error) {
+// Generate workload owners, their managed timers, activation sockets and Compose
+// runtime units are protected services: they stop with the protected target when
+// secrets are swapped and are skipped while locked. A trigger outside the target
+// could otherwise start its workload, and the workload's dependencies, after a
+// transaction's member stops completed. The target-wanted reconcile restores the
+// expected ones after activation.
+var protectedStackLines = []string{
+	"PartOf=nas-protected-services.target",
+	"ConditionPathExists=/run/nas-secrets/ready",
+}
+
+// EXEC_DESCRIPTOR_CREDENTIAL carries the exec descriptor as a unit credential.
+// "@" is outside the attachment credential-id alphabet, so it cannot collide.
+const execDescriptorID = "nas-v2@exec-descriptor"
+
+func renderProjectionTimer(id, owner string, index int, schedule systemdSchedule, managed bool) (string, []byte, error) {
 	name := fmt.Sprintf("nas-v2-timer-%s-%d.timer", id, index)
-	lines := []string{"[Unit]", fmt.Sprintf("Description=Managed Services V2 schedule %d for %s", index, id), "",
-		"[Timer]", "Unit=" + owner}
+	header := []string{"[Unit]", fmt.Sprintf("Description=Managed Services V2 schedule %d for %s", index, id)}
+	if managed {
+		header = append(header, protectedStackLines...)
+	}
+	lines := append(header, "", "[Timer]", "Unit="+owner)
 	if schedule.Calendar != nil {
 		calendar, err := systemdDescription(*schedule.Calendar, "calendar schedule")
 		if err != nil {

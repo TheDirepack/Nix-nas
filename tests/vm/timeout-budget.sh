@@ -32,7 +32,7 @@ nas_vm_phase_metadata() {
   local label=$1
   jq -er --arg label "$label" '
     . as $manifest
-    | $manifest.phases[]
+    | ($manifest.phases + $manifest.encryptedPhases)[]
     | select(.label == $label)
     | [
         .id,
@@ -44,12 +44,14 @@ nas_vm_phase_metadata() {
   ' "$(nas_vm_timeout_manifest_path)"
 }
 
-nas_vm_guest_watchdog_seconds() {
-  jq -er '
+# The two suites share the phase schema but have independent workloads.
+nas_vm_phase_watchdog_seconds() {
+  local suite=$1
+  jq -er --arg suite "$suite" '
     . as $manifest
     | (
         [
-          $manifest.phases[]
+          $manifest[$suite][]
           | (.fixedSeconds
             + (.ordinaryWaits * $manifest.ordinaryWaitSeconds)
             + ([.timeoutKeys[] | $manifest.timeouts[.]] | add // 0))
@@ -59,6 +61,14 @@ nas_vm_guest_watchdog_seconds() {
   ' "$(nas_vm_timeout_manifest_path)"
 }
 
+nas_vm_guest_watchdog_seconds() {
+  nas_vm_phase_watchdog_seconds phases
+}
+
+nas_vm_encrypted_guest_watchdog_seconds() {
+  nas_vm_phase_watchdog_seconds encryptedPhases
+}
+
 nas_vm_integration_timeout_seconds() {
   local guest
   guest=$(nas_vm_guest_watchdog_seconds)
@@ -66,7 +76,10 @@ nas_vm_integration_timeout_seconds() {
 }
 
 nas_vm_encrypted_timeout_seconds() {
-  printf '%s\n' "$(( $(nas_vm_timeout_value encryptedGuest) + $(nas_vm_outer_value nativeBoot) + $(nas_vm_outer_value nativeShutdown) + $(nas_vm_outer_value slack) ))"
+  local guest
+  guest=$(nas_vm_encrypted_guest_watchdog_seconds)
+  # Both CLI and API guests execute sequentially in the native test driver.
+  printf '%s\n' "$((2 * (guest + $(nas_vm_kill_after_seconds) + $(nas_vm_outer_value nativeBoot) + $(nas_vm_outer_value nativeShutdown)) + $(nas_vm_outer_value slack)))"
 }
 
 nas_vm_installer_timeout_seconds() {

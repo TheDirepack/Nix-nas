@@ -1,6 +1,16 @@
 #!/usr/bin/env bash
 # Static and unit gates for the Go KeePass module (go/).
 set -euo pipefail
+static_only=false
+case "${1:-}" in
+  "") ;;
+  --static-only) static_only=true; shift ;;
+  *) echo "usage: $0 [--static-only]" >&2; exit 2 ;;
+esac
+if (($#)); then
+  echo "usage: $0 [--static-only]" >&2
+  exit 2
+fi
 cd "$(dirname "$0")/../go"
 export GOFLAGS="${GOFLAGS:--mod=mod}"
 # Use the pinned (Nix) toolchain; go.mod's toolchain line names the newest tested.
@@ -17,4 +27,6 @@ for tags in "" nasblackbox; do
   gosec -quiet -tags "$tags" ./...
 done
 exhaustive ./...
-go test -count=1 ./...
+if ! $static_only; then
+  go test -count=1 ./...
+fi

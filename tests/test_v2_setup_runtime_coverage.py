@@ -450,14 +450,8 @@ class SetupRuntimeCoverageTests(unittest.TestCase):
         self.assertEqual(result, {"demo": "always"})
         self.assertIn(setup.MANAGED_SERVICES_CONTROL, root.call_args.args[0])
 
-    def test_legacy_password_input_authenticators_are_secret_independent_in_output(self) -> None:
-        plan = {"accounts": [{"username": "alice", "password": "secret"}, {"username": "bob"}]}
-        value = setup.legacy_password_input_authenticators(plan, "keepass")
-        self.assertEqual(set(value), {"alice"})
-        self.assertNotIn("secret", json.dumps(value))
+    def test_password_verifier_rejects_an_invalid_account_plan(self) -> None:
         for broken in ({"accounts": 1}, {"accounts": [1]}):
-            with self.assertRaisesRegex(setup.SetupError, "Account plan is invalid"):
-                setup.legacy_password_input_authenticators(broken, "pw")
             with self.assertRaisesRegex(setup.SetupError, "Account plan is invalid"):
                 setup.password_verifier(broken, "pw")
 

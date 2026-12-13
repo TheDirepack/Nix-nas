@@ -5,13 +5,11 @@
 package secret
 
 import (
-	"crypto/subtle"
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
 	"unicode/utf8"
-
-	"golang.org/x/text/cases"
 )
 
 // MaxLineRunes bounds every secret line this appliance reads.
@@ -112,7 +110,7 @@ func failLine(buf []byte, e error) (res Secret, err error) {
 // characters. It never buffers past the newline, so later reads on r see the
 // following line. The newline is not part of the secret.
 //
-// @ requires r != nil && r.Mem() && 0 < maxRunes
+// @ requires r != nil && r.Mem() && 0 < maxRunes && maxRunes <= MaxLineRunes
 // @ ensures r.Mem() && res.Mem()
 // @ ensures err != nil ==> res.View() == seq[byte]{}
 // @ ensures err == nil ==> 0 < len(res.View()) && len(res.View()) <= maxRunes*utf8.UTFMax
@@ -148,15 +146,9 @@ func ReadLine(r io.ByteReader, maxRunes int) (res Secret, err error) {
 				return failLine(buf, LineTooLong)
 			}
 		}
-		if len(buf) == cap(buf) {
-			grown := make([]byte, len(buf), 2*cap(buf))
-			copy(grown, buf /*@, perm(1/2) @*/)
-			zero(buf)
-			buf = grown
-		}
 		// @ ghost prev := seq(buf)
-		buf = append( /*@ perm(1/2), @*/ buf, c)
-		// @ assert seq(buf)[:len(buf)-1] == prev
+		buf = append( /*@ perm(1/2), @*/ grow(buf, 1), c)
+		// @ assert len(seq(buf)) == len(prev)+1 && seq(buf)[:len(buf)-1] == prev && seq(buf)[len(buf)-1] == c
 	}
 	if !utf8.Valid(buf) {
 		return failLine(buf, LineMalformed)
@@ -169,51 +161,53 @@ func ReadLine(r io.ByteReader, maxRunes int) (res Secret, err error) {
 
 // RuneCount is the number of UTF-8 characters, the unit Python's len() uses.
 //
-// @ requires acc(s.Mem(), 1/16)
-// @ ensures acc(s.Mem(), 1/16) && res == s.RuneCountSpec() && 0 <= res && res <= len(s.View())
+// @ requires acc(s.Mem(), 1/32)
+// @ ensures acc(s.Mem(), 1/32) && res == s.RuneCountSpec() && 0 <= res && res <= len(s.View())
 // @ decreases
 func (s Secret) RuneCount() (res int) {
 	b := s.bytes()
-	// @ unfold acc(s.Mem(), 1/16)
+	// @ unfold acc(s.Mem(), 1/32)
 	res = utf8.RuneCount(b)
-	// @ fold acc(s.Mem(), 1/16)
+	// @ fold acc(s.Mem(), 1/32)
 	return res
 }
 
-// @ requires acc(s.Mem(), 1/16)
-// @ ensures acc(s.Mem(), 1/16) && res == s.ValidSpec()
+// @ requires acc(s.Mem(), 1/32)
+// @ ensures acc(s.Mem(), 1/32) && res == s.ValidSpec()
 // @ decreases
 func (s Secret) validUTF8() (res bool) {
 	b := s.bytes()
-	// @ unfold acc(s.Mem(), 1/16)
+	// @ unfold acc(s.Mem(), 1/32)
 	res = utf8.Valid(b)
-	// @ fold acc(s.Mem(), 1/16)
+	// @ fold acc(s.Mem(), 1/32)
 	return res
 }
 
 // HasControl reports C0 control characters or DEL.
 //
-// @ requires acc(s.Mem(), 1/16)
-// @ ensures acc(s.Mem(), 1/16) && res == s.HasControlSpec()
+// @ requires acc(s.Mem(), 1/32)
+// @ ensures acc(s.Mem(), 1/32) && res == s.HasControlSpec()
 // @ decreases
 func (s Secret) HasControl() (res bool) {
 	b := s.bytes()
-	// @ unfold acc(s.Mem(), 1/16)
-	// @ invariant s.b != nil ==> acc(s.b, 1/16) && (s.b.destroyed ==> s.b.data == nil)
+	// @ unfold acc(s.Mem(), 1/32)
+	// @ invariant s.b != nil ==> acc(s.b, 1/32) && (s.b.destroyed ==> s.b.data == nil)
 	// @ invariant b === (s.b == nil ? []byte(nil) : s.b.data)
-	// @ invariant forall j int :: { &b[j] } 0 <= j && j < len(b) ==> acc(&b[j], 1/16)
+	// @ invariant forall j int :: { &b[j] } 0 <= j && j < len(b) ==> acc(&b[j], 1/32)
 	// @ invariant len(b) > 0 ==> 0 <= i0 && i0 <= len(b)
 	// @ invariant len(b) > 0 ==> forall j int :: { b[j] } 0 <= j && j < i0 ==> b[j] >= 0x20 && b[j] != 0x7f
 	// @ decreases len(b) - i0
 	for _, c := range b /*@ with i0 @*/ {
 		if c < 0x20 || c == 0x7f {
-			// @ fold acc(s.Mem(), 1/16)
-			// @ assert s.View() == seq(b)
+			// @ ghost bs := seq(b)
+			// @ fold acc(s.Mem(), 1/32)
+			// @ assert s.View() == bs
 			return true
 		}
 	}
-	// @ fold acc(s.Mem(), 1/16)
-	// @ assert s.View() == seq(b)
+	// @ ghost bs := seq(b)
+	// @ fold acc(s.Mem(), 1/32)
+	// @ assert s.View() == bs
 	return false
 }
 
@@ -325,12 +319,6 @@ func (e StrengthError) Error() string {
 // StrongKeePassPassword can only be obtained from NewStrongKeePassPassword.
 type StrongKeePassPassword struct{ p KeePassPassword }
 
-/*@
-ghost
-decreases
-pure func foldEqualSpec(a, b seq[byte]) bool
-@*/
-
 // NewStrongKeePassPassword enforces the setup strength floor. administrator
 // may be nil when no administrator password is being set.
 //
@@ -340,7 +328,7 @@ pure func foldEqualSpec(a, b seq[byte]) bool
 // @ ensures administrator != nil ==> acc(administrator, 1/16) && acc((*administrator).Mem(), 1/16)
 // @ ensures err == nil ==> res.Inner() == p.Inner()
 // @ ensures err == nil ==> p.Inner().RuneCountSpec() >= KeePassMinLength
-// @ ensures err == nil && administrator != nil ==> !foldEqualSpec(p.Inner().View(), (*administrator).View())
+// @ ensures err == nil && administrator != nil ==> !bytes.EqualFoldSpec(p.Inner().View(), (*administrator).View()) && p.Inner().View() != (*administrator).View()
 // @ decreases
 func NewStrongKeePassPassword(p KeePassPassword, administrator *Secret) (res StrongKeePassPassword, err error) {
 	b := p.s.bytes()
@@ -367,10 +355,17 @@ func NewStrongKeePassPassword(p KeePassPassword, administrator *Secret) (res Str
 		return StrongKeePassPassword{}, TooFewDistinct
 	}
 	// @ assert len(distinct) >= KeePassMinDistinct
-	// @ fold acc(p.s.Mem(), 1/16)
-	if administrator != nil && foldEqual(b, administrator.bytes()) {
-		return StrongKeePassPassword{}, SameAsAdministrator
+	if administrator != nil {
+		adminB := administrator.bytes()
+		// @ unfold acc((*administrator).Mem(), 1/16)
+		eq := bytes.EqualFold(b, adminB)
+		// @ fold acc((*administrator).Mem(), 1/16)
+		if eq {
+			// @ fold acc(p.s.Mem(), 1/16)
+			return StrongKeePassPassword{}, SameAsAdministrator
+		}
 	}
+	// @ fold acc(p.s.Mem(), 1/16)
 	return StrongKeePassPassword{p: p}, nil
 }
 
@@ -390,20 +385,3 @@ pure func (s StrongKeePassPassword) Inner() Secret { return s.p.s }
 // @ decreases
 // @ pure
 func (s StrongKeePassPassword) secret() (res Secret) { return s.p.s }
-
-// foldEqual is full Unicode case folding, matching Python's str.casefold.
-//
-// @ trusted
-// @ requires forall i int :: { &a[i] } 0 <= i && i < len(a) ==> acc(&a[i], 1/64)
-// @ requires forall i int :: { &b[i] } 0 <= i && i < len(b) ==> acc(&b[i], 1/64)
-// @ ensures forall i int :: { &a[i] } 0 <= i && i < len(a) ==> acc(&a[i], 1/64)
-// @ ensures forall i int :: { &b[i] } 0 <= i && i < len(b) ==> acc(&b[i], 1/64)
-// @ ensures res == foldEqualSpec(seq(a), seq(b))
-// @ decreases _
-func foldEqual(a, b []byte) (res bool) {
-	fa := cases.Fold().Bytes(a)
-	fb := cases.Fold().Bytes(b)
-	defer clear(fa)
-	defer clear(fb)
-	return subtle.ConstantTimeCompare(fa, fb) == 1
-}

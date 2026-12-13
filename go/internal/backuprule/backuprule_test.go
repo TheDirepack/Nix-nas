@@ -1,0 +1,41 @@
+package backuprule
+
+import "testing"
+
+func TestUnescapeMountField(t *testing.T) {
+	for in, want := range map[string]string{
+		`/mnt/usb\040disk`: "/mnt/usb disk", `a\011b\012c\134d`: "a\tb\nc\\d", `\351`: "\xe9",
+		`\400`: `\400`, `\04`: `\04`, `\`: `\`, `\08x`: `\08x`, "plain": "plain",
+	} {
+		if got := UnescapeMountField(in); got != want {
+			t.Errorf("UnescapeMountField(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestUnderAndOnPool(t *testing.T) {
+	for _, c := range []struct {
+		p, root string
+		want    bool
+	}{{"/tank", "/tank", true}, {"/tank/x", "/tank", true}, {"/tankfoo", "/tank", false}, {"/x", "/", true}, {"/", "/tank", false}} {
+		if Under(c.p, c.root) != c.want {
+			t.Errorf("Under(%q, %q) != %v", c.p, c.root, c.want)
+		}
+	}
+	if !OnPool("tank", "tank") || !OnPool("tank/a", "tank") || OnPool("tankfoo/a", "tank") || OnPool("vault/x", "tank") {
+		t.Error("OnPool")
+	}
+}
+
+func TestDecisions(t *testing.T) {
+	if LocalLocation(true, false, false, true, true) != SamePool || LocalLocation(false, false, true, true, true) != Unverified ||
+		LocalLocation(false, true, true, true, true) != SamePool || LocalLocation(false, true, false, true, true) != Volatile ||
+		LocalLocation(false, true, false, false, true) != SystemDisk || LocalLocation(false, true, false, false, false) != OffPool {
+		t.Error("LocalLocation")
+	}
+	for l := Unavailable; l <= Network; l++ {
+		if Independent(l) != (l == Network || l == OffPool) || Ready(l) != (l == Network || l == OffPool || l == SystemDisk) {
+			t.Errorf("location %d", l)
+		}
+	}
+}

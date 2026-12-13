@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"sort"
 	"strings"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 )
 
 // accountEntry is the wire form of one account of a plan. Every field but
@@ -32,7 +35,20 @@ type Account struct {
 	Active     bool
 	Roles      GroupSet
 	Attributes Attributes
-	Password   *Password
+	Password   *secret.Secret
+}
+
+func roleSet(roles identityrule.Roles) GroupSet {
+	set := GroupSet{}
+	for _, role := range []struct {
+		granted bool
+		name    GroupName
+	}{{roles.Admin, RoleAdmin()}, {roles.User, RoleUser()}, {roles.Guest, RoleGuest()}, {roles.Disabled, RoleDisabled()}} {
+		if role.granted {
+			set[role.name] = struct{}{}
+		}
+	}
+	return set
 }
 
 // AccountPlan is a validated, duplicate-free account plan.
@@ -41,7 +57,7 @@ type AccountPlan struct {
 	DeactivateMissing bool
 }
 
-// NewAccount validates the index-th entry of a plan.
+// newAccount validates the index-th entry of a plan.
 func newAccount(entry accountEntry, index int) (Account, error) {
 	if entry.Username == nil || entry.Name == nil || entry.Email == nil || entry.Active == nil ||
 		entry.Groups == nil || entry.Attributes == nil {
@@ -51,8 +67,8 @@ func newAccount(entry accountEntry, index int) (Account, error) {
 	if err != nil {
 		return Account{}, err
 	}
-	if username.IsBootstrap() {
-		return Account{}, syncErr("akadmin is the Authentik bootstrap account and cannot be managed by account plans")
+	if identityrule.Reserved(username.String()) {
+		return Account{}, syncErr("%s is reserved: the Authentik bootstrap account and service accounts cannot be managed by account plans", username)
 	}
 	name, email := strings.TrimSpace(*entry.Name), strings.TrimSpace(*entry.Email)
 	if name == "" {
@@ -61,40 +77,39 @@ func newAccount(entry accountEntry, index int) (Account, error) {
 	if email == "" {
 		return Account{}, syncErr("accounts[%d].email must be a non-empty string", index)
 	}
-	roles := GroupSet{}
+	var wanted identityrule.Roles
 	var extra []string
 	for _, raw := range *entry.Groups {
 		group := strings.TrimSpace(raw)
 		if group == "" {
 			continue
 		}
-		role, err := ParseRole(group)
-		if err != nil {
+		switch group {
+		case RoleAdmin().s:
+			wanted.Admin = true
+		case RoleUser().s:
+			wanted.User = true
+		case RoleGuest().s:
+			wanted.Guest = true
+		case RoleDisabled().s:
+			wanted.Disabled = true
+		default:
 			extra = append(extra, group)
-			continue
 		}
-		roles[role] = struct{}{}
 	}
 	if len(extra) > 0 {
 		sort.Strings(extra)
 		return Account{}, syncErr("accounts[%d] contains non-role group(s): %s; "+
 			"application capability assignments are Authentik-owned", index, strings.Join(extra, ", "))
 	}
-	if *entry.Active {
-		delete(roles, RoleDisabled())
-		if !roles.Has(RoleAdmin()) && !roles.Has(RoleGuest()) {
-			roles[RoleUser()] = struct{}{}
-		}
-	} else {
-		if roles.Has(RoleAdmin()) {
-			return Account{}, syncErr("accounts[%d] cannot disable an account while granting %s", index, RoleAdmin())
-		}
-		roles = GroupSet{RoleDisabled(): {}}
+	granted, ok := identityrule.Effective(*entry.Active, wanted)
+	if !ok {
+		return Account{}, syncErr("accounts[%d] cannot disable an account while granting %s", index, RoleAdmin())
 	}
-	account := Account{Username: username, Name: name, Email: email, Active: *entry.Active, Roles: roles,
+	account := Account{Username: username, Name: name, Email: email, Active: *entry.Active, Roles: roleSet(granted),
 		Attributes: entry.Attributes.Clone()}
 	if entry.Password != nil {
-		password, err := NewPassword(*entry.Password)
+		password, err := newPassword(*entry.Password)
 		if err != nil {
 			return Account{}, syncErr("accounts[%d].password must contain exactly one non-empty line", index)
 		}

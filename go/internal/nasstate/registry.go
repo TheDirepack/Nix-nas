@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
 // AuthoritySpec is the wire form of one registry entry. Every field must be
@@ -32,15 +34,8 @@ var authorityKeys = []string{"name", "source", "kind", "sensitive", "optional", 
 type Authority struct{ spec AuthoritySpec }
 
 func validAccount(text string) bool {
-	if text == "" || len(text) > 256 {
-		return false
-	}
-	for index := 0; index < len(text); index++ {
-		if c := text[index]; c <= ' ' || c == 127 || c == ':' || c == '/' {
-			return false
-		}
-	}
-	return true
+	_, err := syspath.NewAccount(text)
+	return err == nil
 }
 
 // NewAuthority validates the cross-field rules of a registry entry.

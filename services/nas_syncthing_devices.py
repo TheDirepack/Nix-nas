@@ -13,7 +13,9 @@ import re
 from typing import Any, Iterable, Mapping
 
 DEVICE_ID_RE = re.compile(r"^[A-Z2-7]{7}(?:-[A-Z2-7]{7}){7}$")
-USERNAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$")
+USERNAME_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9_.-]{0,63}")
+# The administrator reaches id, useradd and chown by name.
+LINUX_ACCOUNT_RE = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
 MAX_DEVICES_PER_USER = max(1, int(os.environ.get("NAS_MAX_SYNCTHING_DEVICES_PER_USER", "32")))
 MAX_DEVICE_NAME = 128
 MAX_ADDRESSES = 32
@@ -38,6 +40,12 @@ def _text(value: Any, label: str, *, maximum: int) -> str:
 def validate_username(value: str) -> str:
     if not isinstance(value, str) or not USERNAME_RE.fullmatch(value):
         raise DeviceError("Invalid user identifier")
+    return value
+
+
+def validate_linux_account(value: str) -> str:
+    if not isinstance(value, str) or not LINUX_ACCOUNT_RE.fullmatch(value):
+        raise DeviceError("Invalid Linux account name")
     return value
 
 

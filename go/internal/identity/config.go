@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
@@ -16,18 +17,17 @@ import (
 // Config carries the validated environment-derived settings of
 // nas-identity-sync.
 type Config struct {
-	AuthentikURL         BaseURL
+	AuthentikURL         identityrule.Endpoint
 	TokenFile            syspath.Abs
 	BootstrapTokenFile   syspath.Abs
 	ShareRoot            syspath.Abs
 	StatePath            syspath.Abs
 	SyncthingJournalPath syspath.Abs
-	LockPath             syspath.Abs
 	AccountJournalPath   syspath.Abs
 	SyncthingEnabled     bool
 	// PublicHost is validated when a command needs it.
 	PublicHost         string
-	SyncthingURL       BaseURL
+	SyncthingURL       identityrule.Endpoint
 	SyncthingURLError  string
 	SyncthingConfigDir syspath.Abs
 	SyncthingUser      syspath.Account
@@ -54,10 +54,11 @@ func envPath(name, fallback string) (syspath.Abs, error) {
 func ConfigFromEnv() (Config, error) {
 	cfg := Config{Stderr: os.Stderr, PublicHost: strings.TrimSpace(envOr("NAS_PUBLIC_HOST", "")),
 		AutomationRoleWait: 600 * time.Second}
-	var err error
-	if cfg.AuthentikURL, err = NewBaseURL(envOr("NAS_AUTHENTIK_URL", "http://127.0.0.1:1021/identity")); err != nil {
-		return Config{}, syncErrFrom(err, "NAS_AUTHENTIK_URL is invalid: %s", err)
+	var ok bool
+	if cfg.AuthentikURL, ok = identityrule.ParseEndpoint(envOr("NAS_AUTHENTIK_URL", "http://127.0.0.1:1021/identity")); !ok {
+		return Config{}, syncErr("NAS_AUTHENTIK_URL must be http://127.0.0.1:PORT with an optional path")
 	}
+	var err error
 	for _, field := range []struct {
 		dest     *syspath.Abs
 		env, def string
@@ -67,7 +68,6 @@ func ConfigFromEnv() (Config, error) {
 		{&cfg.ShareRoot, "NAS_SHARE_ROOT", "/tank/shares"},
 		{&cfg.StatePath, "NAS_IDENTITY_STATE", "/var/lib/nas-identity-sync/state.json"},
 		{&cfg.SyncthingJournalPath, "NAS_SYNCTHING_JOURNAL", "/var/lib/nas-identity-sync/syncthing-reconcile-journal.json"},
-		{&cfg.LockPath, "NAS_IDENTITY_LOCK", "/run/lock/nas-identity-sync.lock"},
 		{&cfg.AccountJournalPath, "NAS_ACCOUNT_JOURNAL", "/var/lib/nas-identity-sync/account-plan-journal.json"},
 		{&cfg.SyncthingConfigDir, "NAS_SYNCTHING_CONFIG_DIR", "/var/lib/syncthing/.config/syncthing"},
 	} {
@@ -99,28 +99,30 @@ func ConfigFromEnv() (Config, error) {
 // resolveSyncthingURL prefers NAS_SYNCTHING_URL, then the effective V2 state.
 // A failure is deferred to the call site so the endpoint can never fall back
 // to an address that would receive the API key.
-func resolveSyncthingURL() (BaseURL, string) {
+func resolveSyncthingURL() (identityrule.Endpoint, string) {
 	if explicit := os.Getenv("NAS_SYNCTHING_URL"); explicit != "" {
-		base, err := NewBaseURL(explicit)
-		if err != nil {
-			return BaseURL{}, "NAS_SYNCTHING_URL is invalid"
+		endpoint, ok := identityrule.ParseEndpoint(explicit)
+		if !ok {
+			return identityrule.Endpoint{}, "NAS_SYNCTHING_URL is invalid"
 		}
-		return base, ""
+		return endpoint, ""
 	}
 	data, err := nascommon.LoadEffectiveAuthority("")
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			// Effective state is absent before the first compile; systemd
 			// conditions gate real execution until it exists.
-			return BaseURL{s: "http://127.0.0.1:8384"}, ""
+			endpoint, _ := identityrule.LocalEndpoint(8384)
+			return endpoint, ""
 		}
-		return BaseURL{}, "unable to resolve syncthing URL from effective state: " + err.Error()
+		return identityrule.Endpoint{}, "unable to resolve syncthing URL from effective state: " + err.Error()
 	}
-	port, ok := syncthingWebPort(data)
-	if !ok {
-		return BaseURL{}, "unable to resolve syncthing URL from effective state: syncthing web target port missing in effective state"
+	port, found := syncthingWebPort(data)
+	endpoint, ok := identityrule.LocalEndpoint(port)
+	if !found || !ok {
+		return identityrule.Endpoint{}, "unable to resolve syncthing URL from effective state: syncthing web target port missing in effective state"
 	}
-	return BaseURL{s: "http://127.0.0.1:" + strconv.Itoa(port)}, ""
+	return endpoint, ""
 }
 
 // syncthingWebPort reads services.syncthing.routes.web.target.port from the
@@ -132,7 +134,7 @@ func syncthingWebPort(effective map[string]any) (int, bool) {
 	web, _ := routes["web"].(map[string]any)
 	target, _ := web["target"].(map[string]any)
 	number, ok := nascommon.Number(target["port"])
-	if !ok || !nascommon.EqualsInt(target["port"], int(number)) || number < 1 || number > 65535 {
+	if !ok || !nascommon.EqualsInt(target["port"], int(number)) {
 		return 0, false
 	}
 	return int(number), true

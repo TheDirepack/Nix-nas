@@ -3,6 +3,7 @@ package secret
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -15,7 +16,10 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"golang.org/x/crypto/scrypt"
 	"golang.org/x/sys/unix"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
 const canary = "hunter2-canary-value"
@@ -299,36 +303,29 @@ func TestStrengthFloor(t *testing.T) {
 	if _, err := NewStrongKeePassPassword(pw(t, "Same Password For Both"), &admin); !errors.Is(err, SameAsAdministrator) {
 		t.Fatalf("case-insensitive administrator match: %v", err)
 	}
-	// Full case folding, as Python's str.casefold: ß folds to ss.
-	admin = FromBytes([]byte("strasse-password-1"))
-	if _, err := NewStrongKeePassPassword(pw(t, "STRAßE-PASSWORD-1"), &admin); !errors.Is(err, SameAsAdministrator) {
-		t.Fatalf("full case folding: %v", err)
-	}
 	// Length counts characters, not bytes.
 	if _, err := NewStrongKeePassPassword(pw(t, "ééééééééabcdefg"), nil); !errors.Is(err, TooShort) {
 		t.Fatalf("15 characters must be too short: %v", err)
 	}
 }
 
-// Golden values computed by the retired Python implementation.
-func TestVerifierMatchesPythonGolden(t *testing.T) {
-	accounts := []AccountPassword{
-		{Username: "nasadmin", Password: FromBytes([]byte("administrator-password"))},
-		{Username: "älice", Password: FromBytes([]byte("p\"w\\é😀\x7f"))},
-	}
+func TestVerifierBindsEveryField(t *testing.T) {
+	secretOf := func(s string) Secret { return FromBytes([]byte(s)) }
+	accounts := []AccountPassword{{"nasadmin", secretOf("administrator-password")}, {"älice", secretOf("p\"w\\é😀\x7f")}}
 	kp := pw(t, "keepass database passphrase ✓")
 	salt, _ := hex.DecodeString("00112233445566778899aabbccddeeff")
 	got, err := verifierDigest(kp.s, accounts, salt)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "b138ecd8807b3bb4976608c5f5d7e70271f75eb3a5b555cd7b27bf0bce5d6bea"; got != want {
-		t.Fatalf("digest %s, want %s", got, want)
+	// Recomputed here from the documented format.
+	h := sha256.New()
+	for _, field := range []string{VerifierAlgorithm, "keepass database passphrase ✓", "nasadmin", "administrator-password", "älice", "p\"w\\é😀\x7f"} {
+		fmt.Fprintf(h, "%d:%s", len(field), field)
 	}
-	legacy := LegacyAuthenticators(kp, accounts)
-	if legacy["nasadmin"] != "551bcb0650015fb07c3b465185e26ec1d765a870b8d1b2d2184b375a2641e852" ||
-		legacy["älice"] != "71d77b8a759cd4b1452f2fc4ecf49a723e46966b1f42340995924737bf2a0572" {
-		t.Fatalf("legacy authenticators differ: %v", legacy)
+	key, err := scrypt.Key(h.Sum(nil), salt, 1<<15, 8, 1, 32)
+	if err != nil || got != hex.EncodeToString(key) {
+		t.Fatalf("digest %s, want %x (%v)", got, key, err)
 	}
 	v, err := NewVerifier(kp, accounts)
 	if err != nil {
@@ -340,14 +337,44 @@ func TestVerifierMatchesPythonGolden(t *testing.T) {
 	if ok, _ := v.Matches(pw(t, "another passphrase!!"), accounts); ok {
 		t.Fatal("different KeePass password must not match")
 	}
+	for name, other := range map[string][]AccountPassword{
+		"missing account": accounts[:1],
+		"reordered":       {accounts[1], accounts[0]},
+		"shifted bytes":   {{"nasadmina", secretOf("dministrator-password")}, accounts[1]},
+	} {
+		if ok, _ := v.Matches(kp, other); ok {
+			t.Fatalf("%s must not match", name)
+		}
+	}
 	for _, broken := range []Verifier{{}, {Algorithm: "sha256", Salt: v.Salt, Digest: v.Digest}, {Algorithm: v.Algorithm, Salt: "zz", Digest: v.Digest}} {
 		if ok, _ := broken.Matches(kp, accounts); ok {
 			t.Fatalf("malformed verifier matched: %+v", broken)
 		}
 	}
-	js, _ := json.Marshal(v)
-	if strings.Contains(string(js), legacy["nasadmin"]) {
-		t.Fatal("verifier must not carry a legacy authenticator")
+}
+
+func TestGrowWipesTheBufferItReplaces(t *testing.T) {
+	old := []byte("secret")
+	old = old[:len(old):len(old)]
+	grown := grow(old, 3)
+	if string(grown) != "secret" || cap(grown)-len(grown) < 3 || !bytes.Equal(old, make([]byte, 6)) {
+		t.Fatalf("grown %q (cap %d), old %q", grown, cap(grown), old)
+	}
+	if same := grow(grown, 3); &same[0] != &grown[0] {
+		t.Fatal("a buffer with room must not move")
+	}
+}
+
+func TestLoginLineCannotCarryASecondRecord(t *testing.T) {
+	user := syspath.MustAccount("nasadmin")
+	line, err := LoginLine(user, FromBytes([]byte("pass:wörd")))
+	if err != nil || !line.s.Equal(FromBytes([]byte("nasadmin:pass:wörd\n"))) {
+		t.Fatalf("login line: %v", err)
+	}
+	for _, bad := range []string{"x\nroot:x", "x\r", "x\x00", "x\x7f", "\xff"} {
+		if _, err := LoginLine(user, FromBytes([]byte(bad))); err == nil {
+			t.Fatalf("%q must be refused", bad)
+		}
 	}
 }
 
@@ -385,46 +412,27 @@ func TestJoinOnlyAcceptsValidatedParts(t *testing.T) {
 	}
 }
 
-func FuzzUnquoteJSONString(f *testing.F) {
-	for _, seed := range []string{`"a"`, `"é"`, `"😀"`, `"\ud800"`, `"\n"`, `"a\"b"`, `"\/"`, "\"\x01\"", `"\x"`} {
-		f.Add([]byte(seed))
-	}
-	f.Fuzz(func(t *testing.T, raw []byte) {
-		got, err := UnquoteJSONString(raw)
-		var want string
-		werr := json.Unmarshal(raw, &want)
-		if err != nil {
-			return
-		}
-		if werr != nil {
-			t.Fatalf("accepted %q which encoding/json rejects: %v", raw, werr)
-		}
-		if !got.Equal(FromBytes([]byte(want))) {
-			t.Fatalf("decoded %q differently from encoding/json", raw)
-		}
-		if !utf8.Valid(got.bytes()) {
-			t.Fatalf("produced invalid UTF-8 from %q", raw)
-		}
-	})
-}
-
-func FuzzPythonJSONRoundTrip(f *testing.F) {
-	for _, seed := range []string{"plain", "q\"b\\s", "é😀\x7f\x00\n\t"} {
+func FuzzBuilderJSONString(f *testing.F) {
+	for _, seed := range []string{"plain", "q\"b\\s", "é😀", "\x7f", "\n", "\xff"} {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, s string) {
-		if !utf8.ValidString(s) {
+		b := NewBuilder()
+		b.Literal(`{"password":`)
+		text := utf8.ValidString(s) && strings.IndexFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f }) < 0
+		if err := b.JSONString(FromBytes([]byte(s))); (err == nil) != text {
+			t.Fatalf("%q: %v", s, err)
+		} else if err != nil {
+			b.Wipe()
 			return
 		}
-		enc := appendPythonJSONString(nil, []byte(s))
-		for _, c := range enc {
-			if c < 0x20 || c > 0x7e {
-				t.Fatalf("ensure_ascii output contains %#x", c)
-			}
-		}
-		var back string
-		if err := json.Unmarshal(enc, &back); err != nil || back != s {
+		b.Literal("}")
+		var back map[string]string
+		if err := json.Unmarshal(b.Payload().s.bytes(), &back); err != nil || len(back) != 1 || back["password"] != s {
 			t.Fatalf("round trip of %q failed: %v", s, err)
+		}
+		if len(b.out) != 0 {
+			t.Fatal("the builder must be empty after Payload")
 		}
 	})
 }

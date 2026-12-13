@@ -70,7 +70,7 @@ func (failure *backupCommandFailure) Error() string {
 func (failure *backupCommandFailure) Unwrap() error { return failure.err }
 
 func runBackupCommand(ctx context.Context, binary string, args ...string) (string, error) {
-	tool, err := syspath.NewAbsNoDotDot(binary)
+	tool, err := syspath.NewAbs(binary)
 	if err != nil {
 		return "", fmt.Errorf("native backup command must use a pinned executable: %w", err)
 	}

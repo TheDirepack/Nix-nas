@@ -63,7 +63,7 @@ func activationBackend(route caddyRoute) (string, error) {
 		// systemd-socket-proxyd splits at the last colon before calling getaddrinfo.
 		return host + ":" + strconv.Itoa(route.Target.Port), nil
 	case "unix-http":
-		path, err := syspath.NewAbsNoDotDot(route.Target.Socket)
+		path, err := syspath.NewAbs(route.Target.Socket)
 		if err != nil {
 			return "", errors.New("on-demand Unix upstream socket must be an absolute safe path")
 		}
@@ -108,8 +108,12 @@ func renderActivationRoute(input activationInput, proxyd string, route caddyRout
 	}
 	out.SocketName = "nas-v2-activate-" + name + ".socket"
 	out.ProxyName = "nas-v2-activate-" + name + ".service"
+	// A listening socket would otherwise accept requests and start the owner's
+	// dependencies while locked; it stops and gates like its owner.
 	out.Socket = fmt.Sprintf(`[Unit]
 Description=Managed Services V2 activation socket for %s.%s
+PartOf=nas-protected-services.target
+ConditionPathExists=/run/nas-secrets/ready
 
 [Socket]
 ListenStream=%s
@@ -150,7 +154,7 @@ func projectActivation(input activationInput, systemctl string) ([]activationUni
 	if input.IdleSeconds < 1 {
 		return nil, errors.New("on-demand idleSeconds must be positive")
 	}
-	binary, err := syspath.NewAbsNoDotDot(systemctl)
+	binary, err := syspath.NewAbs(systemctl)
 	if err != nil {
 		return nil, fmt.Errorf("systemctl binary must be an absolute safe path: %w", err)
 	}

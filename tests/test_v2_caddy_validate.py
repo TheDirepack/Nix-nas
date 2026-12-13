@@ -149,6 +149,8 @@ class ManagedServicesV2RealCaddyTests(unittest.TestCase):
                     ("application.vm-oci-probe.access", 200),
                     ("nas_user|application.vm-oci-probe.access", 200),
                     ("application.vm-oci-probe.access-extra", 403),
+                    ("nas_user,application.vm-oci-probe.access", 403),
+                    ("x, nas_admin", 403),
                     ("nas_admin", 200),
                 ):
                     with self.subTest(groups=groups):

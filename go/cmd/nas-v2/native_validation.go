@@ -77,7 +77,7 @@ func validateNativeArtifact(ctx context.Context, binary, command, hostname strin
 }
 
 func runPinnedValidator(ctx context.Context, binary, label, dir string, env []string, args ...string) error {
-	pinned, err := syspath.NewAbsNoDotDot(binary)
+	pinned, err := syspath.NewAbs(binary)
 	if err != nil {
 		return fmt.Errorf("native validator must be an absolute safe path: %w", err)
 	}

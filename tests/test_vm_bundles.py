@@ -224,12 +224,15 @@ class VmBundleScriptTests(unittest.TestCase):
         self.assertFalse(output.exists(), "a failed key evaluation must not write any .key files")
 
     def test_keys_emits_github_output_lines_and_key_files(self) -> None:
-        env, _, _ = self._fake_environment()
+        env, nix_log, _ = self._fake_environment()
         out_dir = self._root / "keys"
         result = self._run("keys", str(out_dir), env=env)
         self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
         lines = result.stdout.splitlines()
         self.assertEqual(len(lines), len(EXPECTED_BUNDLES))
+        calls = nix_log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(calls), len(DRIVER_KEY_ROOTS))
+        self.assertEqual(len(set(calls)), len(DRIVER_KEY_ROOTS))
         for name in EXPECTED_BUNDLES:
             if name == "vm-drivers":
                 expected_hash = "-".join(FAKE_HASHES[root] for root in DRIVER_KEY_ROOTS)
@@ -461,6 +464,33 @@ class VmBundleScriptTests(unittest.TestCase):
             if line.startswith("import:")
         ]
         self.assertEqual(imports, [f"NAR:{fake_path('identity')}"])
+
+    def test_import_restores_missing_application_roots_before_cached_driver_delta(self) -> None:
+        env, nix_log, nix_store_log = self._fake_environment()
+        in_dir = self._root / "bundles"
+        in_dir.mkdir()
+        for name in ("core", "observability", "vm-drivers"):
+            with gzip.open(in_dir / f"{name}.nar.gz", "wb") as stream:
+                stream.write(f"NAR:{fake_path(name)}\n".encode())
+        # The fake import explicitly rejects a driver delta whose missing base
+        # roots have not been built yet, rather than checking only the end log.
+        store = self._root / "nix-store"
+        source = store.read_text(encoding="utf-8")
+        source = source.replace(
+            '    payload="$(cat)"',
+            """    payload="$(cat)"
+    if [[ "$payload" == *-vm-drivers* ]]; then
+      grep -Fq 'build --no-link -L .#packages.x86_64-linux.identity .#packages.x86_64-linux.storage' "$NAS_TEST_NIX_LOG"
+    fi""",
+        )
+        store.write_text(source, encoding="utf-8")
+        result = self._run("import", str(in_dir), env=env)
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+        self.assertEqual(
+            nix_log.read_text(encoding="utf-8").splitlines(),
+            ["build --no-link -L .#packages.x86_64-linux.identity .#packages.x86_64-linux.storage"],
+        )
+        self.assertIn(f"import:NAR:{fake_path('vm-drivers')}", nix_store_log.read_text(encoding="utf-8"))
 
     def test_consuming_import_releases_each_verified_bundle_before_the_next(self) -> None:
         env, nix_log, _ = self._fake_environment()

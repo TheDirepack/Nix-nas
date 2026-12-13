@@ -8,6 +8,10 @@ package argon2
 const Version = 19
 
 // "IDKey derives a key from the password, salt, and cost parameters using Argon2id returning a byte slice of length keyLen".
+requires forall i int :: { &password[i] } 0 <= i && i < len(password) ==> acc(&password[i], 1/1024)
+ensures forall i int :: { &password[i] } 0 <= i && i < len(password) ==> acc(&password[i], 1/1024)
+requires forall i int :: { &salt[i] } 0 <= i && i < len(salt) ==> acc(&salt[i], 1/1024)
+ensures forall i int :: { &salt[i] } 0 <= i && i < len(salt) ==> acc(&salt[i], 1/1024)
 ensures len(r0) == int(keyLen)
 ensures forall i int :: { &r0[i] } 0 <= i && i < len(r0) ==> acc(&r0[i])
 decreases _

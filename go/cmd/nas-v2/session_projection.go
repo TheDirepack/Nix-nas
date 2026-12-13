@@ -164,7 +164,7 @@ func (resources sessionResources) args() ([]string, error) {
 	if resources.CPUQuotaPercent != nil {
 		args = append(args, "--cpus", strconv.FormatFloat(*resources.CPUQuotaPercent/100, 'g', 12, 64))
 	}
-	for _, option := range []struct {
+	for _, resourceFlag := range []struct {
 		flag, suffix string
 		value        json.Number
 	}{
@@ -172,8 +172,8 @@ func (resources sessionResources) args() ([]string, error) {
 		{"--memory", "b", resources.MemoryMaxBytes},
 		{"--pids-limit", "", resources.PidsMax},
 	} {
-		if option.value != "" {
-			args = append(args, option.flag, option.value.String()+option.suffix)
+		if resourceFlag.value != "" {
+			args = append(args, resourceFlag.flag, resourceFlag.value.String()+resourceFlag.suffix)
 		}
 	}
 	for _, accelerator := range resources.Accelerators {
@@ -284,7 +284,7 @@ func projectSession(state sessionProjectionInput, network networkEffective, proj
 		return fmt.Errorf("session service %q may not declare schedules", id)
 	}
 	for _, binary := range []string{podman, systemctl} {
-		if _, err := syspath.NewAbsNoDotDot(binary); err != nil || !sessionBinary.MatchString(binary) {
+		if _, err := syspath.NewAbs(binary); err != nil || !sessionBinary.MatchString(binary) {
 			return errors.New("session Podman and systemctl binaries must be absolute safe paths")
 		}
 	}

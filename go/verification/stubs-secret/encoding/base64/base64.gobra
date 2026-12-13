@@ -5,6 +5,8 @@
 
 package base64
 
+requires forall i int :: { &src[i] } 0 <= i && i < len(src) ==> acc(&src[i], 1/1024)
+ensures forall i int :: { &src[i] } 0 <= i && i < len(src) ==> acc(&src[i], 1/1024)
 decreases _
 func (enc *Encoding) EncodeToString(src []byte) (r0 string)
 

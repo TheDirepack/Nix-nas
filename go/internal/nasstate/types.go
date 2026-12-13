@@ -3,30 +3,20 @@ package nasstate
 import (
 	"fmt"
 	"strconv"
-	"unicode/utf8"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/staterule"
+	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
 // The types below carry validated values: each is constructed only by a
 // function (or by decoding JSON, which calls it), so a value of the type is
 // known to satisfy its format.
 
-func isLowerHex(text string, length int) bool {
-	if len(text) != length {
-		return false
-	}
-	for index := 0; index < len(text); index++ {
-		if c := text[index]; (c < '0' || c > '9') && (c < 'a' || c > 'f') {
-			return false
-		}
-	}
-	return true
-}
-
 // Digest is a lowercase hex SHA-256 value.
 type Digest struct{ hex string }
 
 func NewDigest(text string) (Digest, error) {
-	if !isLowerHex(text, 64) {
+	if !staterule.LowerHex(text, 64) {
 		return Digest{}, stateErrorf("invalid digest %q", text)
 	}
 	return Digest{text}, nil
@@ -42,7 +32,7 @@ func (d *Digest) UnmarshalText(text []byte) (err error) {
 type Signature struct{ hex string }
 
 func NewSignature(text string) (Signature, error) {
-	if !isLowerHex(text, 64) {
+	if !staterule.LowerHex(text, 64) {
 		return Signature{}, stateErrorf("State bundle signature metadata is invalid")
 	}
 	return Signature{text}, nil
@@ -58,7 +48,7 @@ func (s *Signature) UnmarshalText(text []byte) (err error) {
 type SnapshotEpoch struct{ hex string }
 
 func NewSnapshotEpoch(text string) (SnapshotEpoch, error) {
-	if !isLowerHex(text, 32) {
+	if !staterule.LowerHex(text, 32) {
 		return SnapshotEpoch{}, stateErrorf("State bundle snapshot epoch is invalid")
 	}
 	return SnapshotEpoch{text}, nil
@@ -74,7 +64,7 @@ func (e *SnapshotEpoch) UnmarshalText(text []byte) (err error) {
 type RestoreID struct{ hex string }
 
 func NewRestoreID(text string) (RestoreID, error) {
-	if !isLowerHex(text, 24) {
+	if !staterule.LowerHex(text, 24) {
 		return RestoreID{}, stateErrorf("Invalid restore ID; preserve and inspect the journal manually")
 	}
 	return RestoreID{text}, nil
@@ -90,12 +80,7 @@ func (r *RestoreID) UnmarshalText(text []byte) (err error) {
 type AuthorityName struct{ name string }
 
 func NewAuthorityName(text string) (AuthorityName, error) {
-	valid := len(text) >= 1 && len(text) <= 64 && text[0] >= 'a' && text[0] <= 'z'
-	for index := 1; valid && index < len(text); index++ {
-		c := text[index]
-		valid = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'
-	}
-	if !valid {
+	if !staterule.ValidAuthorityName(text) {
 		return AuthorityName{}, stateErrorf("State authority name is invalid")
 	}
 	return AuthorityName{text}, nil
@@ -107,62 +92,32 @@ func (n *AuthorityName) UnmarshalText(text []byte) (err error) {
 	return err
 }
 
-// UnitName is a systemd unit name as used on a command line: non-empty, at
-// most 256 bytes, no whitespace, control characters or slashes, and not an
-// option.
-type UnitName struct{ name string }
+// UnitName is a systemd unit name that cannot be mistaken for an option.
+type UnitName struct{ unit syspath.Unit }
 
 func NewUnitName(text string) (UnitName, error) {
-	valid := len(text) >= 1 && len(text) <= 256 && text[0] != '-'
-	for index := 0; valid && index < len(text); index++ {
-		c := text[index]
-		valid = c > ' ' && c != 127 && c != '/'
-	}
-	if !valid {
+	unit, err := syspath.NewUnit(text)
+	if err != nil {
 		return UnitName{}, stateErrorf("invalid unit name %q", text)
 	}
-	return UnitName{text}, nil
+	return UnitName{unit}, nil
 }
-func (u UnitName) String() string               { return u.name }
-func (u UnitName) MarshalText() ([]byte, error) { return []byte(u.name), nil }
+func (u UnitName) String() string               { return u.unit.String() }
+func (u UnitName) MarshalText() ([]byte, error) { return []byte(u.unit.String()), nil }
 func (u *UnitName) UnmarshalText(text []byte) (err error) {
 	*u, err = NewUnitName(string(text))
 	return err
 }
 
-// MemberName is a clean relative archive path: no empty, "." or ".." parts,
-// no leading, trailing or doubled slashes, no control characters, valid UTF-8,
-// at most 4096 bytes overall and 255 per component.
+// MemberName is a clean relative archive path (staterule.ValidMemberName).
 type MemberName struct{ path string }
 
 func NewMemberName(text string) (MemberName, error) {
-	if text == "" {
-		return MemberName{}, stateErrorf("Unsafe bundle path: empty name")
-	}
-	if len(text) > maxMemberNameBytes {
+	if len(text) > staterule.MaxMemberNameBytes {
 		return MemberName{}, stateErrorf("Unsafe bundle path: member name is too long")
 	}
-	start := 0
-	for index := 0; index <= len(text); index++ {
-		if index < len(text) {
-			if c := text[index]; c < 32 || c == 127 {
-				return MemberName{}, stateErrorf("Unsafe bundle path: control character in member name")
-			}
-			if text[index] != '/' {
-				continue
-			}
-		}
-		part := text[start:index]
-		if part == "" || part == "." || part == ".." {
-			return MemberName{}, stateErrorf("Unsafe bundle path: %s", text)
-		}
-		if len(part) > maxComponentBytes {
-			return MemberName{}, stateErrorf("Unsafe bundle path: path component is too long")
-		}
-		start = index + 1
-	}
-	if !utf8.ValidString(text) {
-		return MemberName{}, stateErrorf("Unsafe bundle path: member name is not valid UTF-8")
+	if !staterule.ValidMemberName(text) {
+		return MemberName{}, stateErrorf("Unsafe bundle path: %q", text)
 	}
 	return MemberName{text}, nil
 }

@@ -44,7 +44,7 @@ func beneathPath(root, path string) bool {
 
 func managedSource(root, serviceID, value string) (string, error) {
 	unavailable := fmt.Errorf("managed source for service %q must exist beneath its managed app root", serviceID)
-	safe, err := syspath.NewAbsNoDotDot(value)
+	safe, err := syspath.NewAbs(value)
 	if err != nil || !beneathPath(root, safe.String()) {
 		return "", unavailable
 	}
@@ -227,7 +227,7 @@ func runSourceWatch(ctx context.Context, args []string, input io.Reader, stdout,
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
 		return 2
 	}
-	rootPath, err := syspath.NewAbsNoDotDot(*root)
+	rootPath, err := syspath.NewAbs(*root)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 2

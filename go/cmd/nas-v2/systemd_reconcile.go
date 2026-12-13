@@ -24,6 +24,14 @@ import (
 
 const systemctlReconcileTimeout = 180 * time.Second
 
+const (
+	// Recovery only observes and enqueues; it must not consume the guarded
+	// apply's rollback budget waiting on a slow manager. Units left unprobed
+	// are reported, not queued.
+	recoveryCallTimeout = 15 * time.Second
+	recoveryDeadline    = 90 * time.Second
+)
+
 var reconcileSessionTarget = regexp.MustCompile(`^nas-v2-session-[a-z][a-z0-9-]*\.target$`)
 
 type reconcileLifecycle struct {
@@ -55,11 +63,17 @@ type reconcileArgs struct {
 	manifest, state, projection, systemd, quadlet, systemctl string
 }
 
+type reconcileRecovery struct {
+	Queued      []string `json:"queued"`
+	Diagnostics []string `json:"diagnostics"`
+}
+
 type reconcileResult struct {
-	Stopped []string `json:"stopped"`
-	Changed []string `json:"changed"`
-	Started []string `json:"started"`
-	Noop    bool     `json:"noop"`
+	Stopped  []string          `json:"stopped"`
+	Changed  []string          `json:"changed"`
+	Started  []string          `json:"started"`
+	Noop     bool              `json:"noop"`
+	Recovery reconcileRecovery `json:"recovery"`
 }
 
 type reconcileSet map[string]bool
@@ -421,8 +435,8 @@ func (systemctl reconcileSystemctl) checked(ctx context.Context, timeout time.Du
 	return nil
 }
 
-func (systemctl reconcileSystemctl) state(ctx context.Context, unit string) string {
-	state, _, code, err := systemctl.run(ctx, systemctlReconcileTimeout, "is-active", unit)
+func (systemctl reconcileSystemctl) stateWithin(ctx context.Context, unit string, timeout time.Duration) string {
+	state, _, code, err := systemctl.run(ctx, timeout, "is-active", unit)
 	if err != nil {
 		return ""
 	}
@@ -443,6 +457,69 @@ func (systemctl reconcileSystemctl) state(ctx context.Context, unit string) stri
 	return ""
 }
 
+func (systemctl reconcileSystemctl) state(ctx context.Context, unit string) string {
+	return systemctl.stateWithin(ctx, unit, systemctlReconcileTimeout)
+}
+
+// queueExpectedUnits queues starts for expected units that are cleanly inactive.
+// Queueing is recovery only: it never waits, resets, rolls back or rejects the
+// apply. Failed, transitional and unqueryable units keep their state and are
+// reported as diagnostics. A gate is queued only with an owner observed
+// stopped, even if the gate failed for the owner's previous instance; an owner
+// observed running never has its gate rerun here.
+func queueExpectedUnits(ctx context.Context, systemctl reconcileSystemctl, start []string, readinessOwners map[string]string, exclude reconcileSet, deadline time.Duration) reconcileRecovery {
+	recovery := reconcileRecovery{Queued: []string{}, Diagnostics: []string{}}
+	gates := map[string][]string{}
+	for gate, owner := range readinessOwners {
+		gates[owner] = append(gates[owner], gate)
+	}
+	for owner := range gates {
+		slices.Sort(gates[owner])
+	}
+	isGate := reconcileSet{}
+	for gate := range readinessOwners {
+		isGate[gate] = true
+	}
+	stop := time.Now().Add(deadline)
+	for _, unit := range start {
+		if isGate[unit] || exclude[unit] {
+			continue
+		}
+		if !time.Now().Before(stop) {
+			recovery.Diagnostics = append(recovery.Diagnostics, unit+": recovery time budget exhausted; not queued")
+			continue
+		}
+		state := systemctl.stateWithin(ctx, unit, recoveryCallTimeout)
+		if state == "" {
+			recovery.Diagnostics = append(recovery.Diagnostics, unit+": state unavailable; not queued")
+			continue
+		}
+		if state != "inactive" {
+			if state != "active" && state != "reloading" && state != "refreshing" {
+				recovery.Diagnostics = append(recovery.Diagnostics, unit+": "+state+"; not queued")
+			}
+			continue
+		}
+		batch := append([]string{unit}, gates[unit]...)
+		args := append([]string{"--no-block", "start"}, batch...)
+		_, detail, code, err := systemctl.run(ctx, recoveryCallTimeout, args...)
+		if err != nil {
+			recovery.Diagnostics = append(recovery.Diagnostics, unit+": "+err.Error())
+			continue
+		}
+		if code != 0 {
+			detail = strings.TrimSpace(detail)
+			if len(detail) > 500 {
+				detail = detail[:500]
+			}
+			recovery.Diagnostics = append(recovery.Diagnostics, unit+": start could not be queued: "+detail)
+			continue
+		}
+		recovery.Queued = append(recovery.Queued, batch...)
+	}
+	return recovery
+}
+
 func stableUnitState(state string) bool {
 	switch state {
 	case "", "activating", "deactivating", "reloading", "refreshing":
@@ -459,7 +536,7 @@ func activeUnitState(state string) bool {
 type systemdTransaction struct {
 	reconcilePlan
 	systemctl                                reconcileSystemctl
-	before, observed                         map[string]string
+	initial, observed                        map[string]string
 	liveSystemd, liveQuadlet                 map[string]string
 	activated, disrupted, attemptedReadiness reconcileSet
 	activeUnlinked                           reconcileSet
@@ -476,7 +553,7 @@ func (tx *systemdTransaction) snapshot(ctx context.Context) error {
 	var unstable []string
 	for _, unit := range all.sorted() {
 		state := tx.systemctl.state(ctx, unit)
-		tx.before[unit] = state
+		tx.initial[unit] = state
 		if !stableUnitState(state) {
 			unstable = append(unstable, unit)
 		}
@@ -484,7 +561,7 @@ func (tx *systemdTransaction) snapshot(ctx context.Context) error {
 	if len(unstable) != 0 {
 		return fmt.Errorf("unable to snapshot stable systemd state: %s", strings.Join(unstable, ", "))
 	}
-	maps.Copy(tx.observed, tx.before)
+	maps.Copy(tx.observed, tx.initial)
 	for _, unit := range plan.units.owned.sorted() {
 		if _, checked := tx.observed[unit]; !checked {
 			tx.observed[unit] = tx.systemctl.state(ctx, unit)
@@ -492,7 +569,7 @@ func (tx *systemdTransaction) snapshot(ctx context.Context) error {
 	}
 	for unit := range plan.changed {
 		if reconcileSessionTarget.MatchString(unit) && plan.previous.Links[unit] == "" &&
-			plan.next.Links[unit] != "" && activeUnitState(tx.before[unit]) {
+			plan.next.Links[unit] != "" && activeUnitState(tx.initial[unit]) {
 			tx.activeUnlinked[unit], tx.changedSessions[unit], tx.stop[unit] = true, true, true
 		}
 	}
@@ -505,8 +582,8 @@ func (tx *systemdTransaction) snapshot(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for _, unit := range slices.Sorted(maps.Keys(tx.before)) {
-		if tx.systemctl.state(ctx, unit) != tx.before[unit] {
+	for _, unit := range slices.Sorted(maps.Keys(tx.initial)) {
+		if tx.systemctl.state(ctx, unit) != tx.initial[unit] {
 			return fmt.Errorf("systemd state changed before mutation: %s; retry after it settles", unit)
 		}
 	}
@@ -546,19 +623,19 @@ func (tx *systemdTransaction) stopUnits(ctx context.Context) error {
 
 func (tx *systemdTransaction) detectDependencyStarts(ctx context.Context, includeReadiness bool) error {
 	for _, owner := range tx.units.owned.without(tx.units.readiness, tx.activated).sorted() {
-		before := tx.observed[owner]
-		if before != "inactive" && before != "failed" && before != "unknown" {
+		initial := tx.observed[owner]
+		if initial != "inactive" && initial != "failed" && initial != "unknown" {
 			continue
 		}
 		now := tx.systemctl.state(ctx, owner)
 		if now == "" {
-			tx.before[owner] = before
+			tx.initial[owner] = initial
 			return fmt.Errorf("unable to inspect dependency activation: %s", owner)
 		}
 		if !activeUnitState(now) && now != "activating" {
 			continue
 		}
-		tx.activated[owner], tx.before[owner] = true, before
+		tx.activated[owner], tx.initial[owner] = true, initial
 		if !includeReadiness {
 			continue
 		}
@@ -570,7 +647,7 @@ func (tx *systemdTransaction) detectDependencyStarts(ctx context.Context, includ
 			if !stableUnitState(prior) {
 				return fmt.Errorf("unable to snapshot dependency readiness: %s", gate)
 			}
-			tx.before[gate], tx.runReadiness[gate] = prior, true
+			tx.initial[gate], tx.runReadiness[gate] = prior, true
 		}
 	}
 	return nil
@@ -632,7 +709,14 @@ func (tx *systemdTransaction) apply(ctx context.Context, statePath string, commi
 		return result, err
 	}
 	start.add(restarted)
-	return reconcileResult{Stopped: tx.stop.sorted(), Changed: tx.changed.sorted(), Started: start.sorted()}, nil
+	// The apply committed. Expected units that are merely stopped (for example
+	// by a protected-target stop or a locked-boot condition skip) are queued
+	// outside the transaction; their outcome is reported by V2 status, never
+	// by this apply's success or rollback.
+	exclude := maps.Clone(tx.stop)
+	exclude.add(start, restarted, tx.activated)
+	recovery := queueExpectedUnits(ctx, tx.systemctl, tx.units.start.sorted(), tx.next.ReadinessOwners, exclude, recoveryDeadline)
+	return reconcileResult{Stopped: tx.stop.sorted(), Changed: tx.changed.sorted(), Started: start.sorted(), Recovery: recovery}, nil
 }
 
 func writeReconcileState(path string, raw []byte) error {
@@ -659,15 +743,15 @@ func writeV2StateFile(path string, raw []byte, mode os.FileMode) error {
 	return syncArtifactDirectory(dir)
 }
 
-func restoreReconcileState(path string, before []byte) error {
+func restoreReconcileState(path string, initial []byte) error {
 	current, err := readReconcileFile(path, false)
-	if err != nil || bytes.Equal(current, before) {
+	if err != nil || bytes.Equal(current, initial) {
 		return err
 	}
-	if before == nil {
+	if initial == nil {
 		return removeDurableMarker(path)
 	}
-	return writeReconcileState(path, before)
+	return writeReconcileState(path, initial)
 }
 
 func (tx *systemdTransaction) restoreLinks(ctx context.Context) error {
@@ -694,16 +778,16 @@ func (tx *systemdTransaction) rollback(ctx context.Context, args reconcileArgs, 
 	record(linksErr)
 	if linksErr == nil {
 		for _, unit := range tx.activated.without(tx.disrupted).sorted() {
-			if activeUnitState(tx.before[unit]) {
+			if activeUnitState(tx.initial[unit]) {
 				record(tx.systemctl.checked(ctx, tx.timeout, "restart", unit))
 			}
 		}
 	}
-	for _, unit := range slices.Sorted(maps.Keys(tx.before)) {
+	for _, unit := range slices.Sorted(maps.Keys(tx.initial)) {
 		if tx.disrupted[unit] {
 			continue
 		}
-		wasActive := activeUnitState(tx.before[unit])
+		wasActive := activeUnitState(tx.initial[unit])
 		now := tx.systemctl.state(ctx, unit)
 		activating := !wasActive && tx.activated[unit] && now == "activating"
 		if !stableUnitState(now) && !activating {
@@ -725,11 +809,11 @@ func (tx *systemdTransaction) rollback(ctx context.Context, args reconcileArgs, 
 	}
 	var priorFailures []string
 	for _, gate := range tx.attemptedReadiness.sorted() {
-		if tx.before[gate] == "failed" {
+		if tx.initial[gate] == "failed" {
 			priorFailures = append(priorFailures, gate)
 			continue
 		}
-		if len(failures) != 0 || activeUnitState(tx.before[gate]) {
+		if len(failures) != 0 || activeUnitState(tx.initial[gate]) {
 			continue
 		}
 		switch state := tx.systemctl.state(ctx, gate); state {
@@ -772,10 +856,12 @@ func reconcileSystemd(ctx context.Context, args reconcileArgs, commit func(strin
 		return reconcileResult{}, err
 	}
 	if plan.noop {
-		return reconcileResult{Stopped: []string{}, Changed: []string{}, Started: []string{}, Noop: true}, nil
+		systemctl := reconcileSystemctl(args.systemctl)
+		recovery := queueExpectedUnits(ctx, systemctl, plan.units.start.sorted(), plan.next.ReadinessOwners, reconcileSet{}, recoveryDeadline)
+		return reconcileResult{Stopped: []string{}, Changed: []string{}, Started: []string{}, Noop: true, Recovery: recovery}, nil
 	}
 	tx := systemdTransaction{reconcilePlan: plan, systemctl: reconcileSystemctl(args.systemctl),
-		before: map[string]string{}, observed: map[string]string{}, activated: reconcileSet{},
+		initial: map[string]string{}, observed: map[string]string{}, activated: reconcileSet{},
 		disrupted: reconcileSet{}, attemptedReadiness: reconcileSet{}, activeUnlinked: reconcileSet{}}
 	if err := tx.snapshot(ctx); err != nil {
 		return reconcileResult{}, err
@@ -801,7 +887,7 @@ func runSystemdReconcile(ctx context.Context, argv []string, stdout, stderr io.W
 		return 2
 	}
 	for _, path := range []*string{&args.manifest, &args.state, &args.projection, &args.systemd, &args.quadlet, &args.systemctl} {
-		safe, err := syspath.NewAbsNoDotDot(*path)
+		safe, err := syspath.NewAbs(*path)
 		if err != nil {
 			fmt.Fprintf(stderr, "systemd reconcile requires absolute safe paths: %v\n", err)
 			return 2
