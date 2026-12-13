@@ -72,7 +72,7 @@ func composeCommand(ctx context.Context, binary string, args, environment []stri
 		return nil, err
 	}
 	deadline, cancel := context.WithTimeout(ctx, 120*time.Second)
-	defer cancel()
+	defer cancel()                                      /*@ as context.CancelSpec @*/
 	cmd := exec.CommandContext(deadline, tool, args...) // #nosec G204 G702 -- pinned import tool, fixed flags, private staged files
 	cmd.WaitDelay = time.Second
 	cmd.Env = append( /*@ perm(1/2), @*/ cmd.Environ(), environment...)
@@ -173,6 +173,7 @@ func quadletRelationshipKey(key string) bool {
 }
 
 func rewriteQuadletRelationships(text string, mapping map[string]string) string {
+	// @ share mapping
 	var output /*@@@*/ strings.Builder
 	section := ""
 	for _, line := range strings.SplitAfter(text, "\n") {
@@ -185,7 +186,7 @@ func rewriteQuadletRelationships(text string, mapping map[string]string) string 
 			output.WriteString(line)
 			continue
 		}
-		key := strings.TrimSuffix(strings.TrimSpace(submatch[1]), "+")
+		key /*@@@*/ := strings.TrimSuffix(strings.TrimSpace(submatch[1]), "+")
 		if !quadletRelationshipKey(key) {
 			output.WriteString(line)
 			continue

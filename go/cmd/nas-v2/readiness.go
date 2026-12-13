@@ -89,14 +89,14 @@ func (p readinessProbe) ready(ctx context.Context, systemctl string, client *htt
 	switch p.Type {
 	case "systemd":
 		call, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
+		defer cancel()                                                                                 /*@ as context.CancelSpec @*/
 		return exec.CommandContext(call, systemctl, "is-active", "--quiet", "--", p.Unit).Run() == nil // #nosec G204 -- systemctl is pinned by Nix; unit is validated
 	case "tcp":
 		host := "127.0.0.1"
 		if p.Host != nil {
 			host = *p.Host
 		}
-		dialer := net.Dialer{Timeout: 2 * time.Second}
+		dialer /*@@@*/ := net.Dialer{Timeout: 2 * time.Second}
 		conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(p.Port)))
 		if err != nil {
 			return false
@@ -140,7 +140,7 @@ func (d readinessDescriptor) wait(parent context.Context, systemctl string) erro
 	}
 
 	ctx, cancel := context.WithTimeout(parent, time.Duration(d.TimeoutSeconds)*time.Second)
-	defer cancel()
+	defer cancel() /*@ as context.CancelSpec @*/
 	interval := time.Duration(d.IntervalMilliseconds) * time.Millisecond
 	client := &http.Client{
 		Transport: &http.Transport{DisableKeepAlives: true},

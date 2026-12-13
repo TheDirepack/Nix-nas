@@ -354,7 +354,7 @@ func runVMProject(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 		return 2
 	}
 	if *id == "" || flags.NArg() != 0 {
-		flags.Usage()
+		flags.Usage() /*@ as flag.UsageSpec @*/
 		return 2
 	}
 	var effective /*@@@*/ vmProjectEffective

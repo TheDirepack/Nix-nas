@@ -5,6 +5,8 @@
 
 package filepath
 
+import "io/fs"
+
 decreases _
 func Base(path string) (r0 string)
 
@@ -37,3 +39,6 @@ decreases _
 func Abs(path string) (string, error)
 
 const Separator = '/'
+
+decreases _
+func WalkDir(root string, fn fs.WalkDirFunc) error

@@ -69,3 +69,10 @@ func (dec *Decoder) UseNumber()
 
 decreases _
 func (enc *Encoder) SetIndent(prefix string, indent string)
+
+type UnmarshalTypeError struct {
+	Field string
+}
+
+decreases _
+func (e *UnmarshalTypeError) Error() string

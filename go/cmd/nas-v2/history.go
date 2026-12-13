@@ -32,7 +32,7 @@ type desiredHistory struct {
 
 func (history desiredHistory) gitCommand(ctx context.Context, repository bool, input []byte, args ...string) (out []byte, status int, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
+	defer cancel() /*@ as context.CancelSpec @*/
 	options := []string{
 		"--no-replace-objects",
 		"-c", "core.hooksPath=/dev/null",
@@ -388,7 +388,7 @@ func (history desiredHistory) restore(ctx context.Context, failed, message strin
 		if err := history.update(ctx, edits...); err != nil {
 			// Git can commit the transaction before the coordinator sees its exit.
 			check, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			defer cancel()
+			defer cancel() /*@ as context.CancelSpec @*/
 			refs, inspectErr := history.readRefs(check)
 			switch {
 			case inspectErr != nil:

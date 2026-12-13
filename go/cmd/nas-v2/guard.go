@@ -21,8 +21,6 @@ import (
 )
 
 const (
-	guardArmed             = v2request.RollbackArmed
-	guardClaimed           = v2request.RollbackClaimed
 	guardCompleted         = "completed"
 	guardFailed            = "failed"
 	guardCancelled         = "cancelled"
@@ -176,7 +174,7 @@ func (guard rollbackGuard) describe(ctx context.Context, unit string) (guardLive
 
 func (guard rollbackGuard) terminalError(state string) error {
 	switch state {
-	case guardClaimed:
+	case v2request.RollbackClaimed:
 		return fmt.Errorf("rollback already claimed/running for guard: %s", guard.unit)
 	case guardCompleted, guardFailed:
 		return fmt.Errorf("rollback already %s for guard: %s", state, guard.unit)
@@ -220,15 +218,15 @@ func (guard rollbackGuard) firedArguments(executable string, seconds int, rollba
 
 func (guard rollbackGuard) arm(ctx context.Context, seconds int, systemdRun, executable string, command []string) (map[string]any, error) {
 	// @ share command, ctx, executable, guard, seconds, systemdRun
-	if seconds <= 0 || seconds > int(math.MaxInt64/int64(time.Second))-30 {
+	if seconds <= 0 || int64(seconds) > math.MaxInt64/int64(time.Second)-30 {
 		return nil, errors.New("guard timeout must be a positive integer within the supported duration")
 	}
 	record /*@@@*/ := guard.startedRecord(command)
-	record.State, record.TimeoutSeconds = guardArmed, seconds
+	record.State, record.TimeoutSeconds = v2request.RollbackArmed, seconds
 	err := guard.transaction(func(prior *guardRecord) error {
 		if prior != nil {
 			switch prior.State {
-			case guardArmed, guardClaimed:
+			case v2request.RollbackArmed, v2request.RollbackClaimed:
 				return fmt.Errorf("guard already active (state=%s): %s", prior.State, guard.unit)
 			case guardCompleted, guardFailed:
 				return fmt.Errorf("unresolved prior guard outcome (state=%s): %s; collect it first", prior.State, guard.unit)
@@ -273,16 +271,17 @@ func (guard rollbackGuard) arm(ctx context.Context, seconds int, systemdRun, exe
 		return nil, err
 	}
 	return map[string]any{"ok": true, "armed": true, "unit": guard.unit, "timer": guard.timer(),
-		"state": guardArmed, "stateDir": guard.directory, "timeoutSeconds": seconds, "rollbackCommand": command}, nil
+		"state": v2request.RollbackArmed, "stateDir": guard.directory, "timeoutSeconds": seconds, "rollbackCommand": command}, nil
 }
 
 func (guard rollbackGuard) cancel(ctx context.Context) (map[string]any, error) {
 	// @ share ctx, guard
 	err := guard.transaction(func(record *guardRecord) error {
+		// @ share record
 		if record == nil {
 			return fmt.Errorf("no durable guard state for %s; refusing to report success from unit activity alone", guard.unit)
 		}
-		if record.State != guardArmed {
+		if record.State != v2request.RollbackArmed {
 			return guard.terminalError(record.State)
 		}
 		check := func() error {
@@ -334,7 +333,7 @@ func guardCommand(ctx context.Context, duration time.Duration, executable string
 		return "", 127, err
 	}
 	deadline, cancel := context.WithTimeout(ctx, duration)
-	defer cancel()
+	defer cancel()                                                           /*@ as context.CancelSpec @*/
 	cmd := exec.CommandContext(deadline, binary.String(), []string(args)...) // #nosec G204 G702 -- pinned timer tool or armed rollback argv
 	cmd.WaitDelay = time.Second
 	var output /*@@@*/ validatorDiagnostic
@@ -360,7 +359,7 @@ func (guard rollbackGuard) fire(ctx context.Context, seconds int, command []stri
 
 func (guard rollbackGuard) fireWithClaimWriter(ctx context.Context, seconds int, command []string, persistClaim func(*guardRecord) error) (map[string]any, error) {
 	// @ share guard
-	if seconds < minimumRollbackSeconds || seconds > int(math.MaxInt64/int64(time.Second)) {
+	if seconds < minimumRollbackSeconds || int64(seconds) > math.MaxInt64/int64(time.Second) {
 		return nil, errors.New("rollback timeout must be at least 600 seconds and within the supported duration")
 	}
 	var claimed bool
@@ -376,7 +375,7 @@ func (guard rollbackGuard) fireWithClaimWriter(ctx context.Context, seconds int,
 			switch outcome {
 			case guardCancelled, guardCompleted, guardFailed, guardCollected:
 				return nil
-			case guardArmed:
+			case v2request.RollbackArmed:
 				return errors.New("rollback command differs from the armed guard")
 			default:
 				return guard.terminalError(outcome)
@@ -387,7 +386,7 @@ func (guard rollbackGuard) fireWithClaimWriter(ctx context.Context, seconds int,
 			record = guard.startedRecord(command)
 			record.Detail = "timer fired without prior armed record"
 		} else {
-			if record.TimeoutSeconds < 0 || record.TimeoutSeconds > int(math.MaxInt64/int64(time.Second))-30 {
+			if record.TimeoutSeconds < 0 || int64(record.TimeoutSeconds) > math.MaxInt64/int64(time.Second)-30 {
 				return errors.New("invalid armed transaction timeout")
 			}
 			if record.TimeoutSeconds+30 > seconds {
@@ -417,7 +416,7 @@ func (guard rollbackGuard) fireWithClaimWriter(ctx context.Context, seconds int,
 		outcome = guardFailed
 	}
 	err = guard.transaction(func(record *guardRecord) error {
-		if record == nil || record.State != guardClaimed || record.PID != os.Getpid() {
+		if record == nil || record.State != v2request.RollbackClaimed || record.PID != os.Getpid() {
 			return errors.New("durable rollback claim changed before recording its outcome")
 		}
 		record.State, record.ExitCode, record.OutputTail = outcome, &exitCode, &output
@@ -438,7 +437,7 @@ func (guard rollbackGuard) collect(ctx context.Context) (map[string]any, error) 
 		}
 		prior = record.State
 		switch prior {
-		case guardArmed, guardClaimed:
+		case v2request.RollbackArmed, v2request.RollbackClaimed:
 			return fmt.Errorf("cannot collect active guard (state=%s): %s", prior, guard.unit)
 		case guardCollected:
 			return guard.terminalError(prior)

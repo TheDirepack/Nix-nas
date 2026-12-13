@@ -74,7 +74,7 @@ func runBackupCommand(ctx context.Context, binary string, args ...string) (strin
 		return "", fmt.Errorf("native backup command must use a pinned executable: %w", err)
 	}
 	deadline, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
+	defer cancel()                                                         /*@ as context.CancelSpec @*/
 	cmd := exec.CommandContext(deadline, tool.String(), []string(args)...) // #nosec G204 G702 -- pinned executable and fixed operands validated by the backup workflow
 	cmd.WaitDelay = time.Second
 	var output /*@@@*/, diagnostic /*@@@*/ validatorDiagnostic

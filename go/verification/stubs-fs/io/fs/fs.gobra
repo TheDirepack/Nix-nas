@@ -42,7 +42,7 @@ decreases _
 func ValidPath(name string) (r0 bool)
 
 decreases _
-func WalkDir(fsys FS, root string, fn any) (r0 error)
+func WalkDir(fsys FS, root string, fn WalkDirFunc) (r0 error)
 
 type DirEntry interface {
 	Info() (r0 FileInfo, r1 error)
