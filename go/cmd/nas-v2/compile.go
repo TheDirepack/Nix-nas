@@ -122,8 +122,8 @@ func runOffline(command string, args []string, input io.Reader, stdout, stderr i
 	}
 	conflicting := false
 	if *noPlatform {
-		flags.Visit(func(flag *flag.Flag) {
-			conflicting = conflicting || flag.Name == "platform"
+		flags.Visit(func(parsed *flag.Flag) {
+			conflicting = conflicting || parsed.Name == "platform"
 		})
 		options.platform = ""
 	}
