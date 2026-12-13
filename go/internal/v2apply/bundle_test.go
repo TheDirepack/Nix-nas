@@ -284,3 +284,27 @@ func TestOpenRootsKeepsParentAndDistinctSibling(t *testing.T) {
 		t.Fatalf("opening roots should leave nested directory absent, got %v", err)
 	}
 }
+
+func TestBundleSharesDataAcrossDestinationsWithStaleRemoval(t *testing.T) {
+	root := t.TempDir()
+	first := filepath.Join(root, "first")
+	second := filepath.Join(root, "second")
+	stale := filepath.Join(root, "stale")
+	if err := os.WriteFile(stale, []byte("obsolete"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	data := []byte("shared")
+	req := Request{
+		Files:   []File{{first, data, 0600}, {second, data, 0640}},
+		Remove:  []string{stale},
+		Changed: []string{first, second, stale},
+	}
+	if err := Run(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	checkFile(t, first, "shared", 0600)
+	checkFile(t, second, "shared", 0640)
+	if _, err := os.Lstat(stale); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stale destination still present or inaccessible: %v", err)
+	}
+}
