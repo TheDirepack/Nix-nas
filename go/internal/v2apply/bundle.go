@@ -66,10 +66,18 @@ func (c contextCheckpoint) Check(phase Phase, _ string) error {
 	return c.ctx.Err()
 }
 
+// Two destinations can share the same backing bytes. Index each read
+// permission by entry so the quantified predicate remains injective.
+/*@
+pred dataAt(index int, data []byte) {
+    forall k int :: { &data[k] } 0 <= k && k < len(data) ==> acc(&data[k], _)
+}
+@*/
+
 // Run stages and verifies the requested projection before committing it.
 // @ requires ctx != nil
 // @ requires forall j int :: { &req.Files[j] } 0 <= j && j < len(req.Files) ==> acc(&req.Files[j], _)
-// @ requires forall j int :: { &req.Files[j] } 0 <= j && j < len(req.Files) ==> forall k int :: { &req.Files[j].Data[k] } 0 <= k && k < len(req.Files[j].Data) ==> acc(&req.Files[j].Data[k], _)
+// @ requires forall j int :: { &req.Files[j] } 0 <= j && j < len(req.Files) ==> acc(dataAt(j, req.Files[j].Data), _)
 // @ requires forall j int :: { &req.Remove[j] } 0 <= j && j < len(req.Remove) ==> acc(&req.Remove[j])
 // @ requires forall j int :: { &req.Roots[j] } 0 <= j && j < len(req.Roots) ==> acc(&req.Roots[j], _)
 func Run(ctx context.Context, req Request) error {
@@ -78,7 +86,7 @@ func Run(ctx context.Context, req Request) error {
 
 // @ requires ctx != nil && check != nil
 // @ requires forall j int :: { &req.Files[j] } 0 <= j && j < len(req.Files) ==> acc(&req.Files[j], _)
-// @ requires forall j int :: { &req.Files[j] } 0 <= j && j < len(req.Files) ==> forall k int :: { &req.Files[j].Data[k] } 0 <= k && k < len(req.Files[j].Data) ==> acc(&req.Files[j].Data[k], _)
+// @ requires forall j int :: { &req.Files[j] } 0 <= j && j < len(req.Files) ==> acc(dataAt(j, req.Files[j].Data), _)
 // @ requires forall j int :: { &req.Remove[j] } 0 <= j && j < len(req.Remove) ==> acc(&req.Remove[j])
 // @ requires forall j int :: { &req.Roots[j] } 0 <= j && j < len(req.Roots) ==> acc(&req.Roots[j], _)
 func run(ctx context.Context, req Request, check checkpoint) error {
@@ -112,12 +120,12 @@ func run(ctx context.Context, req Request, check checkpoint) error {
 // @ requires check != nil
 // @ requires ctx != nil
 // @ preserves forall j int :: { &entries[j] } 0 <= j && j < len(entries) ==> acc(&entries[j])
-// @ requires forall j int :: { &entries[j] } 0 <= j && j < len(entries) ==> forall k int :: { &entries[j].file.Data[k] } 0 <= k && k < len(entries[j].file.Data) ==> acc(&entries[j].file.Data[k], _)
+// @ requires forall j int :: { &entries[j] } 0 <= j && j < len(entries) ==> acc(dataAt(j, entries[j].file.Data), _)
 func applyBundle(ctx context.Context, req Request, entries []entry, check checkpoint, rootSet *roots) (Phase, error) {
 	changed := make([]string, 0, len(entries))
 	// @ invariant forall j int :: { &changed[j] } 0 <= j && j < len(changed) ==> acc(&changed[j])
 	// @ invariant forall j int :: { &entries[j] } 0 <= j && j < len(entries) ==> acc(&entries[j])
-	// @ invariant forall j int :: { &entries[j] } 0 <= j && j < len(entries) ==> forall k int :: { &entries[j].file.Data[k] } 0 <= k && k < len(entries[j].file.Data) ==> acc(&entries[j].file.Data[k], _)
+	// @ invariant forall j int :: { &entries[j] } 0 <= j && j < len(entries) ==> acc(dataAt(j, entries[j].file.Data), _)
 	// @ invariant acc(&rootSet.entries, _)
 	// @ invariant forall j int :: { &rootSet.entries[j] } 0 <= j && j < len(rootSet.entries) ==> acc(&rootSet.entries[j], _)
 	for i := range entries {
@@ -125,6 +133,7 @@ func applyBundle(ctx context.Context, req Request, entries []entry, check checkp
 		if err := check.Check(Staging, e.file.Path); err != nil {
 			return Staging, err
 		}
+		// @ unfold acc(dataAt(i, e.file.Data), _)
 		needed, err := e.stage(req.Unpublished, rootSet)
 		if err != nil {
 			return Staging, err
@@ -139,7 +148,7 @@ func applyBundle(ctx context.Context, req Request, entries []entry, check checkp
 	}
 
 	// @ invariant forall j int :: { &entries[j] } 0 <= j && j < len(entries) ==> acc(&entries[j])
-	// @ invariant forall j int :: { &entries[j] } 0 <= j && j < len(entries) ==> forall k int :: { &entries[j].file.Data[k] } 0 <= k && k < len(entries[j].file.Data) ==> acc(&entries[j].file.Data[k], _)
+	// @ invariant forall j int :: { &entries[j] } 0 <= j && j < len(entries) ==> acc(dataAt(j, entries[j].file.Data), _)
 	// @ invariant acc(&rootSet.entries, _)
 	// @ invariant forall j int :: { &rootSet.entries[j] } 0 <= j && j < len(rootSet.entries) ==> acc(&rootSet.entries[j], _)
 	for i := range entries {
@@ -156,13 +165,15 @@ func applyBundle(ctx context.Context, req Request, entries []entry, check checkp
 	}
 
 	// @ invariant forall j int :: { &entries[j] } 0 <= j && j < len(entries) ==> acc(&entries[j])
-	// @ invariant forall j int :: { &entries[j] } 0 <= j && j < len(entries) ==> forall k int :: { &entries[j].file.Data[k] } 0 <= k && k < len(entries[j].file.Data) ==> acc(&entries[j].file.Data[k], _)
+	// @ invariant forall j int :: { &entries[j] } 0 <= j && j < len(entries) ==> acc(dataAt(j, entries[j].file.Data), _)
 	// @ invariant acc(&rootSet.entries, _)
 	// @ invariant forall j int :: { &rootSet.entries[j] } 0 <= j && j < len(rootSet.entries) ==> acc(&rootSet.entries[j], _)
-	for _, e := range entries {
+	for i := range entries {
+		e := entries[i]
 		if err := check.Check(Verification, e.file.Path); err != nil {
 			return Verification, err
 		}
+		// @ unfold acc(dataAt(i, e.file.Data), _)
 		if err := e.verify(rootSet); err != nil {
 			return Verification, err
 		}
@@ -193,19 +204,21 @@ func applyBundle(ctx context.Context, req Request, entries []entry, check checkp
 }
 
 // @ requires forall j int :: { &req.Files[j] } 0 <= j && j < len(req.Files) ==> acc(&req.Files[j], _)
-// @ requires forall j int :: { &req.Files[j] } 0 <= j && j < len(req.Files) ==> forall k int :: { &req.Files[j].Data[k] } 0 <= k && k < len(req.Files[j].Data) ==> acc(&req.Files[j].Data[k], _)
-// @ requires forall j int :: { &req.Remove[j] } 0 <= j && j < len(req.Remove) ==> acc(&req.Remove[j], _)
+// @ requires forall j int :: { &req.Files[j] } 0 <= j && j < len(req.Files) ==> acc(dataAt(j, req.Files[j].Data), _)
+// @ preserves forall j int :: { &req.Remove[j] } 0 <= j && j < len(req.Remove) ==> acc(&req.Remove[j])
 // @ ensures forall j int :: { &result[j] } 0 <= j && j < len(result) ==> acc(&result[j])
-// @ ensures forall j int :: { &result[j] } 0 <= j && j < len(result) ==> forall k int :: { &result[j].file.Data[k] } 0 <= k && k < len(result[j].file.Data) ==> acc(&result[j].file.Data[k], _)
+// @ ensures forall j int :: { &result[j] } 0 <= j && j < len(result) ==> acc(dataAt(j, result[j].file.Data), _)
 func entriesFor(req Request) (result []entry, err error) {
 	entries := make([]entry, 0, len(req.Files)+len(req.Remove))
 	paths := make(map[string]bool)
 	// @ invariant forall j int :: { &req.Files[j] } 0 <= j && j < len(req.Files) ==> acc(&req.Files[j], _)
-	// @ invariant forall j int :: { &req.Files[j] } 0 <= j && j < len(req.Files) ==> forall k int :: { &req.Files[j].Data[k] } 0 <= k && k < len(req.Files[j].Data) ==> acc(&req.Files[j].Data[k], _)
+	// @ invariant forall j int :: { &req.Files[j] } 0 <= j && j < len(req.Files) ==> acc(dataAt(j, req.Files[j].Data), _)
 	// @ invariant forall j int :: { &entries[j] } 0 <= j && j < len(entries) ==> acc(&entries[j])
-	// @ invariant forall j int :: { &entries[j] } 0 <= j && j < len(entries) ==> forall k int :: { &entries[j].file.Data[k] } 0 <= k && k < len(entries[j].file.Data) ==> acc(&entries[j].file.Data[k], _)
+	// @ invariant forall j int :: { &entries[j] } 0 <= j && j < len(entries) ==> acc(dataAt(j, entries[j].file.Data), _)
 	// @ invariant acc(paths)
-	for _, file := range req.Files {
+	// @ invariant len(entries) == i
+	for i := 0; i < len(req.Files); i++ {
+		file := req.Files[i]
 		if file.Path == "" || file.Mode != file.Mode.Perm() {
 			return nil, fmt.Errorf("invalid projection destination or mode: %q", file.Path)
 		}
@@ -219,9 +232,9 @@ func entriesFor(req Request) (result []entry, err error) {
 	if req.Unpublished && len(req.Remove) > 0 {
 		return nil, errors.New("unpublished generation unexpectedly contains stale files")
 	}
-	// @ invariant forall j int :: { &req.Remove[j] } 0 <= j && j < len(req.Remove) ==> acc(&req.Remove[j], _)
+	// @ invariant forall j int :: { &req.Remove[j] } 0 <= j && j < len(req.Remove) ==> acc(&req.Remove[j])
 	// @ invariant forall j int :: { &entries[j] } 0 <= j && j < len(entries) ==> acc(&entries[j])
-	// @ invariant forall j int :: { &entries[j] } 0 <= j && j < len(entries) ==> forall k int :: { &entries[j].file.Data[k] } 0 <= k && k < len(entries[j].file.Data) ==> acc(&entries[j].file.Data[k], _)
+	// @ invariant forall j int :: { &entries[j] } 0 <= j && j < len(entries) ==> acc(dataAt(j, entries[j].file.Data), _)
 	// @ invariant acc(paths)
 	for _, path := range req.Remove {
 		if path == "" {
@@ -230,6 +243,7 @@ func entriesFor(req Request) (result []entry, err error) {
 		key := filepath.Clean(path)
 		if !paths[key] {
 			paths[key] = true
+			// @ fold dataAt(len(entries), ([]byte)(nil))
 			entries = append( /*@ perm(1/2), @*/ entries, entry{file: File{Path: path}, remove: true})
 		}
 	}
