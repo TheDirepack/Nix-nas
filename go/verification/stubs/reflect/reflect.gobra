@@ -1,0 +1,89 @@
+// +gobra
+
+// Trusted declarations for the subset of reflect used by go/.
+// Contracts follow docs/development/gobra-requirements.md section 4.
+
+package reflect
+
+type Kind uint
+
+const Invalid Kind = 0
+const Bool Kind = 1
+const Int Kind = 2
+const Int8 Kind = 3
+const Int16 Kind = 4
+const Int32 Kind = 5
+const Int64 Kind = 6
+const Uint Kind = 7
+const Uint8 Kind = 8
+const Uint16 Kind = 9
+const Uint32 Kind = 10
+const Uint64 Kind = 11
+const Uintptr Kind = 12
+const Float32 Kind = 13
+const Float64 Kind = 14
+const Complex64 Kind = 15
+const Complex128 Kind = 16
+const Array Kind = 17
+const Chan Kind = 18
+const Func Kind = 19
+const Interface Kind = 20
+const Map Kind = 21
+const Pointer Kind = 22
+const Slice Kind = 23
+const String Kind = 24
+const Struct Kind = 25
+const UnsafePointer Kind = 26
+
+type Type struct {
+}
+
+func (Type) Kind() (k Kind)
+
+func (Type) Elem() (t Type)
+
+func (Type) Key() (t Type)
+
+func (Type) NumField() (n int)
+
+func (Type) String() (s string)
+
+type Value struct {
+}
+
+func TypeOf(x any) (t Type)
+
+func ValueOf(x any) (v Value)
+
+func DeepEqual(x any, y any) (b bool)
+
+func (Value) Kind() (k Kind)
+
+func (Value) Type() (t Type)
+
+func (Value) IsNil() (b bool)
+
+func (Value) Elem() (v Value)
+
+func (Value) Interface() (x any)
+
+func (Value) Float() (f float64)
+
+func (Value) String() (s string)
+
+func (Value) Bytes() (b []byte)
+
+func (Value) Len() (n int)
+
+func (Value) Index(i int) (v Value)
+
+func (Value) MapRange() (it MapIter)
+
+type MapIter struct {
+}
+
+func (MapIter) Next() (b bool)
+
+func (MapIter) Key() (v Value)
+
+func (MapIter) Value() (v Value)

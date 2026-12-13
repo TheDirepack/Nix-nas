@@ -179,7 +179,8 @@ func actionArgs(name string, selected action, args []string) (res []string, err 
 			return args[1:], nil /*@, 0 @*/
 		}
 		if len(args) == 0 {
-			return nil, nil /*@, 0 @*/
+			// Typed nils: an untyped nil pair defeats the ghost-return encoding.
+			return []string(nil), error(nil) /*@, 0 @*/
 		}
 		return nil, errors.New("expected --socket-path SOCKET_PATH") /*@, 0 @*/
 	}

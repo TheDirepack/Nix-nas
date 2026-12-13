@@ -31,14 +31,18 @@ const (
 
 // MaxDevicesPerUser bounds devices per user (NAS_MAX_SYNCTHING_DEVICES_PER_USER,
 // minimum 1, default 32), read when the process starts.
-var MaxDevicesPerUser = func() int {
+//
+// @ mayInit
+func maxDevicesPerUser() int {
 	if raw, ok := os.LookupEnv("NAS_MAX_SYNCTHING_DEVICES_PER_USER"); ok {
 		if n, err := strconv.Atoi(raw); err == nil {
 			return max(1, n)
 		}
 	}
 	return 32
-}()
+}
+
+var MaxDevicesPerUser = maxDevicesPerUser()
 
 var (
 	deviceIDRE = regexp.MustCompile(`^[A-Z2-7]{7}(?:-[A-Z2-7]{7}){7}$`)

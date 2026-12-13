@@ -39,14 +39,18 @@ var sensitiveKeys = map[string]struct{}{
 
 // Compound names (providerAuthorization, peer.credentials) are sensitive when
 // they end at a normalized component boundary; authorizationMethod is not.
-var sensitiveSuffixes = func() []string {
+//
+// @ mayInit
+func sensitiveSuffixesI() []string {
 	out := make([]string, 0, len(sensitiveKeys))
 	for key := range sensitiveKeys {
 		out = append(out, "_"+key)
 	}
 	sort.Strings(out)
 	return out
-}()
+}
+
+var sensitiveSuffixes = sensitiveSuffixesI()
 
 // NormalizedKey lowercases key and maps camelCase, kebab-case and dotted
 // names to snake_case so naming style cannot bypass redaction.

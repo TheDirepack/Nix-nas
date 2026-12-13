@@ -43,3 +43,14 @@ type Encoder struct {
 }
 
 type RawMessage = []byte
+
+type Number string
+
+decreases _
+func (n Number) String() (s string)
+
+decreases _
+func (n Number) Float64() (f float64, err error)
+
+decreases _
+func (n Number) Int64() (i int64, err error)

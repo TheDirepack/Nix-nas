@@ -52,7 +52,7 @@ func ParseFirstStartRequest(text string) (*FirstStartRequest, error) {
 			return nil, setupErrorf("First-start job request contract is invalid")
 		}
 	}
-	if n, ok := integer(m["schemaVersion"]); !ok || n != 1 {
+	if n, ok := integerValue(m["schemaVersion"]); !ok || n != 1 {
 		return nil, setupErrorf("First-start job request contract is invalid")
 	}
 	request := &FirstStartRequest{}

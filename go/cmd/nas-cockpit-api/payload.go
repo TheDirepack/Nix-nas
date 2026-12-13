@@ -159,6 +159,7 @@ func lowerHex(s string) (res bool) {
 // encoding/json replaces unpaired UTF-16 escapes. Reject them before decoding
 // so an invalid password cannot silently become a different credential.
 //
+// @ requires forall j int :: { &data[j] } 0 <= j && j < len(data) ==> acc(&data[j], _)
 // @ preserves forall j int :: { &data[j] } 0 <= j && j < len(data) ==> acc(&data[j], _)
 func validSurrogates(data []byte) bool {
 	pendingLow := -1

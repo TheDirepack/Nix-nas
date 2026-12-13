@@ -81,7 +81,7 @@ type testEnv struct {
 	app  *App
 	host *fakeHost
 	root string
-	now  float64
+	now  int64
 }
 
 func newTestEnv(t *testing.T) *testEnv {
@@ -118,7 +118,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		env.host.mu.Unlock()
 		return nil
 	}
-	app.Now = func() float64 { return env.now }
+	app.Now = func() int64 { return env.now }
 	app.OperationState = func() (oplock.State, error) {
 		return oplock.State{BusyClasses: []string{}, Active: []oplock.ActiveInfo{}}, nil
 	}

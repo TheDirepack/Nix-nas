@@ -33,6 +33,7 @@ const (
 // OperationRoot is the lock directory; NAS_OPERATION_ROOT overrides it.
 var OperationRoot = defaultRoot()
 
+// @ mayInit
 func defaultRoot() string {
 	if value, ok := os.LookupEnv("NAS_OPERATION_ROOT"); ok {
 		if value == "" {
@@ -221,7 +222,11 @@ func statUID(info fs.FileInfo) int {
 }
 
 // tryLock is replaceable so tests can interleave an owner handoff.
-var tryLock = func(file *os.File, blocking bool) error {
+// It is a named reference rather than a function literal because the
+// Gobra frontend crashes on function literals in package-level initializers.
+var tryLock = flock
+
+func flock(file *os.File, blocking bool) error {
 	flags := syscall.LOCK_EX
 	if !blocking {
 		flags |= syscall.LOCK_NB

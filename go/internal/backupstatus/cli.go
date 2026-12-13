@@ -11,8 +11,7 @@ import (
 
 const (
 	prog  = "nas-backup-status"
-	usage = "usage: " + prog + " [-h] [--policy POLICY] [--mountinfo MOUNTINFO]\n" +
-		"                         {status,check-readiness,start,record} ...\n"
+	usage = "usage: nas-backup-status [-h] [--policy POLICY] [--mountinfo MOUNTINFO]\n                         {status,check-readiness,start,record} ...\n"
 )
 
 type usageError struct{ message string }

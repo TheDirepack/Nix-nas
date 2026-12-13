@@ -1,0 +1,19 @@
+// +gobra
+
+// Trusted declarations for the subset of math used by go/.
+// Contracts follow docs/development/gobra-requirements.md section 4.
+
+package math
+
+const MaxInt64 = 9223372036854775807
+const MaxUint64 = 18446744073709551615
+
+func NaN() (f float64)
+
+func Inf(sign int) (f float64)
+
+func IsNaN(f float64) (b bool)
+
+func IsInf(f float64, sign int) (b bool)
+
+func Signbit(x float64) (b bool)

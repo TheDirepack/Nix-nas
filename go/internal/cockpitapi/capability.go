@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -26,21 +27,34 @@ const (
 	scopeCompleted = "completed-reboot"
 )
 
-func monotonicSeconds() float64 {
+func monotonicSeconds() int64 {
 	var ts unix.Timespec
 	_ = unix.ClockGettime(unix.CLOCK_MONOTONIC, &ts)
-	return float64(ts.Sec) + float64(ts.Nsec)/1e9
+	return int64(ts.Sec)
+}
+
+func numberSeconds(v int64) json.Number {
+	return json.Number(strconv.FormatInt(v, 10))
+}
+
+func epochSeconds(v json.Number) int64 {
+	if n, err := v.Int64(); err == nil {
+		return n
+	}
+	f, _ := v.Float64()
+	return int64(f)
 }
 
 // capabilityRecord is the persisted, hash-named capability state.
 type capabilityRecord struct {
-	SchemaVersion int     `json:"schemaVersion"`
-	Scope         string  `json:"scope"`
-	JobID         string  `json:"jobId,omitempty"`
-	PlanDigest    string  `json:"planDigest,omitempty"`
-	CompletedAt   *int64  `json:"completedAt,omitempty"`
-	IssuedAt      float64 `json:"issuedAt"`
-	LastUsedAt    float64 `json:"lastUsedAt"`
+	SchemaVersion int    `json:"schemaVersion"`
+	Scope         string `json:"scope"`
+	JobID         string `json:"jobId,omitempty"`
+	PlanDigest    string `json:"planDigest,omitempty"`
+	CompletedAt   *int64 `json:"completedAt,omitempty"`
+	// Seconds are stored as raw JSON numbers so the on-disk format is unchanged.
+	IssuedAt   json.Number `json:"issuedAt"`
+	LastUsedAt json.Number `json:"lastUsedAt"`
 }
 
 func decodeStrict(data []byte, into any) bool {
@@ -177,7 +191,7 @@ func (a *App) issue(record capabilityRecord) (Capability, error) {
 // hash names the persisted record.
 func (a *App) IssueSetupCapability(job JobID) (Capability, error) {
 	moment := a.Now()
-	return a.issue(capabilityRecord{SchemaVersion: 2, Scope: scopeJob, JobID: job.String(), IssuedAt: moment, LastUsedAt: moment})
+	return a.issue(capabilityRecord{SchemaVersion: 2, Scope: scopeJob, JobID: job.String(), IssuedAt: numberSeconds(moment), LastUsedAt: numberSeconds(moment)})
 }
 
 // IssueCompletedSetupCapability mints reboot-only authority bound to the
@@ -191,7 +205,7 @@ func (a *App) IssueCompletedSetupCapability(status PreparedStart) (Capability, e
 	completedAt := identity.completedAt
 	return a.issue(capabilityRecord{
 		SchemaVersion: 2, Scope: scopeCompleted, PlanDigest: identity.digest.String(), CompletedAt: &completedAt,
-		IssuedAt: moment, LastUsedAt: moment,
+		IssuedAt: numberSeconds(moment), LastUsedAt: numberSeconds(moment),
 	})
 }
 
@@ -215,7 +229,7 @@ func (a *App) lookup(token Capability, scope string) (capabilityRecord, bool) {
 			_ = os.Remove(path)
 			return
 		}
-		if record.Scope != scope || moment-record.IssuedAt > capabilityLifetimeSeconds || moment-record.LastUsedAt > capabilityInactivitySeconds {
+		if record.Scope != scope || moment-epochSeconds(record.IssuedAt) > capabilityLifetimeSeconds || moment-epochSeconds(record.LastUsedAt) > capabilityInactivitySeconds {
 			if record.Scope == scope {
 				_ = os.Remove(path)
 			}
@@ -240,7 +254,7 @@ func (a *App) lookup(token Capability, scope string) (capabilityRecord, bool) {
 				return
 			}
 		}
-		record.LastUsedAt = moment
+		record.LastUsedAt = numberSeconds(moment)
 		if a.writeRecord(path, record) != nil {
 			return
 		}

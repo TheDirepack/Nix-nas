@@ -60,8 +60,10 @@ func errorStatus(err error) int {
 	return 400
 }
 
-// Runner executes argv without a shell.
-type Runner func(argv []string, opts nascommon.RunOptions) (nascommon.CommandResult, error)
+// Runner executes argv without a shell. A type alias, not a defined type:
+// Gobra cannot encode a struct field whose type is a defined type with a
+// function underlying type.
+type Runner = func(argv []string, opts nascommon.RunOptions) (nascommon.CommandResult, error)
 
 // App is the Cockpit worker. Its function fields are the process-level
 // seams; New installs the production implementations.
@@ -77,8 +79,8 @@ type App struct {
 	CancelReservation func(token string) error
 	WithOperation     func(action string, classes []string, fn func(oplock.ActiveOperation) error) error
 	Hostname          func() (string, error)
-	// Now is a monotonic clock in seconds; capability records store it.
-	Now func() float64
+	// Now is a monotonic clock in whole seconds; capability records store it.
+	Now func() int64
 	// Policy returns the current peer policy for the setup socket.
 	Policy func() PeerPolicy
 	// ProbeTimeout bounds each overview probe.

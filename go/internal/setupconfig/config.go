@@ -106,7 +106,7 @@ func nonEmptyString(value any, label string) (string, error) {
 	return nascommon.PyStrip(s), nil
 }
 
-func integer(value any) (int, bool) {
+func integerValue(value any) (int, bool) {
 	switch t := value.(type) {
 	case int:
 		return t, true
@@ -346,7 +346,7 @@ func normalizeStorage(raw any) (Storage, error) {
 	}
 	ashift := 12
 	if v, present := m["ashift"]; present {
-		n, ok := integer(v)
+		n, ok := integerValue(v)
 		if !ok || n < 9 || n > 16 {
 			return Storage{}, setupErrorf("storage.ashift must be an integer from 9 through 16")
 		}
