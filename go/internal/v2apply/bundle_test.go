@@ -260,3 +260,27 @@ func TestMissingProjectionRootIsPrivate(t *testing.T) {
 		t.Fatalf("unexpected projection root permissions: %v, %v", info, err)
 	}
 }
+
+func TestOpenRootsKeepsParentAndDistinctSibling(t *testing.T) {
+	base := t.TempDir()
+	parent := filepath.Join(base, "app")
+	child := filepath.Join(parent, "nested")
+	sibling := filepath.Join(base, "app-other")
+	opened, err := openRoots([]string{child, sibling, parent, parent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close()
+	if len(opened.entries) != 2 {
+		t.Fatalf("got %d roots, want two disjoint roots", len(opened.entries))
+	}
+	for path, want := range map[string]string{child: parent, sibling: sibling} {
+		root, _, err := opened.locate(filepath.Join(path, "unit"))
+		if err != nil || root.Name() != want {
+			t.Fatalf("locate under %q returned %v, %v, want %q", path, root, err, want)
+		}
+	}
+	if _, err := os.Stat(child); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("opening roots should leave nested directory absent, got %v", err)
+	}
+}
