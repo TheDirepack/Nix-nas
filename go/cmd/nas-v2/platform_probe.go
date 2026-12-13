@@ -218,10 +218,16 @@ func writeJSONFile(path string, value any, mode os.FileMode) error {
 	})
 }
 
+// @ func writeStreamSpec(writer io.Writer) error
+// @ func writeFileSpec(file *os.File) error
+
+// @ requires write != nil && write implements writeStreamSpec
 func writeArtifact(path string, mode os.FileMode, write func(io.Writer) error) error {
-	return publishArtifact(path, mode, func(file *os.File) error { return write(file) })
+	// @ share write
+	return publishArtifact(path, mode, func(file *os.File) error { return write(file) /*@ as writeStreamSpec @*/ })
 }
 
+// @ requires write != nil && write implements writeFileSpec
 func publishArtifact(path string, mode os.FileMode, write func(*os.File) error) error {
 	parent := filepath.Dir(path)
 	if err := os.MkdirAll(parent, 0o755); err != nil { // #nosec G301 -- the runtime inventory is public
@@ -233,7 +239,8 @@ func publishArtifact(path string, mode os.FileMode, write func(*os.File) error) 
 	}
 	defer file.Close()
 	defer os.Remove(file.Name())
-	if err := write(file); err != nil {
+	err = write(file) /*@ as writeFileSpec @*/
+	if err != nil {
 		return err
 	}
 	if err := file.Chmod(mode); err != nil { // #nosec G302 -- caller selects the output policy

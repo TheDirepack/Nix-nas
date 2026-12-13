@@ -74,8 +74,8 @@ func compareCaddyPlacement(a, b caddyPlacement) int {
 	trimmedB := strings.Trim(b.path, "/")
 	// More specific paths must run first to keep parent routes from shadowing them.
 	return firstComparison(cmp.Compare(strings.ToLower(a.hostname), strings.ToLower(b.hostname)),
-		cmp.Compare(caddyPathDepth(trimmedB), caddyPathDepth(trimmedA)),
-		cmp.Compare(utf8.RuneCountInString(trimmedB), utf8.RuneCountInString(trimmedA)),
+		compareInt(caddyPathDepth(trimmedB), caddyPathDepth(trimmedA)),
+		compareInt(utf8.RuneCountInString(trimmedB), utf8.RuneCountInString(trimmedA)),
 		cmp.Compare(a.path, b.path), cmp.Compare(a.route.Service, b.route.Service), cmp.Compare(a.route.Route, b.route.Route))
 }
 
@@ -292,7 +292,10 @@ func (policy caddyPolicy) writeHostnameSite(out *strings.Builder, placements []c
 	for _, line := range policy.probes {
 		fmt.Fprintf(out, "  %s\n", line)
 	}
-	if slices.ContainsFunc(placements, func(p caddyPlacement) bool { return p.route.AuthMode == "identity" }) {
+	for _, placement := range placements {
+		if placement.route.AuthMode != "identity" {
+			continue
+		}
 		fmt.Fprintf(out, `  @authentik_outpost path "/outpost.goauthentik.io/*"
   handle @authentik_outpost {
     reverse_proxy %s {
@@ -302,6 +305,7 @@ func (policy caddyPolicy) writeHostnameSite(out *strings.Builder, placements []c
     }
   }
 `, policy.upstream)
+		break
 	}
 	for i, placement := range placements {
 		if err := policy.writeRoute(out, placement, "hostpath_"+strconv.Itoa(start+i)); err != nil {

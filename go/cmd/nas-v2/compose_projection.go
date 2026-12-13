@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
 )
@@ -104,7 +105,7 @@ func composeSourceServices(model map[string]any, id string) (map[string]map[stri
 
 func rejectInheritedEnvironment(id, container string, env any) error {
 	// @ share container, id
-	inherit := func(name string) error {
+	inherit := func /*@ inheritedEntry @*/ (name string) error {
 		return fmt.Errorf("Compose service %q source service %q has a valueless environment entry %q; an explicit value is required because the Compose provider would inherit it from the reconciler host environment", id, container, name)
 	}
 	switch env := env.(type) {
@@ -112,7 +113,7 @@ func rejectInheritedEnvironment(id, container string, env any) error {
 	case map[string]any:
 		for key, value := range env {
 			if value == nil {
-				return inherit(key)
+				return inherit(key) /*@ as inheritedEntry @*/
 			}
 		}
 	case []any:
@@ -123,7 +124,7 @@ func rejectInheritedEnvironment(id, container string, env any) error {
 			}
 			name, _, explicit := strings.Cut(entry, "=")
 			if !explicit || strings.TrimSpace(name) == "" {
-				return inherit(entry)
+				return inherit(entry) /*@ as inheritedEntry @*/
 			}
 		}
 	default:
@@ -141,7 +142,11 @@ func interpolationInCompose(value any) bool {
 	case string:
 		return interpolationIn(value)
 	case []any:
-		return slices.ContainsFunc(value, interpolationInCompose)
+		for _, item := range value {
+			if interpolationInCompose(item) {
+				return true
+			}
+		}
 	case map[string]any:
 		for key, item := range value {
 			if interpolationIn(key) || interpolationInCompose(item) {
@@ -156,7 +161,9 @@ func inspectComposeCommand(value string) (bool, error) {
 	var word /*@@@*/ strings.Builder
 	var quote rune
 	escaped, found := false, false
-	for _, char := range value {
+	for len(value) > 0 {
+		char, size := utf8.DecodeRuneInString(value)
+		value = value[size:]
 		switch {
 		case escaped:
 			word.WriteRune(char)

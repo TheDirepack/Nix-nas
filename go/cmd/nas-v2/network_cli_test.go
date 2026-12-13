@@ -1037,3 +1037,22 @@ func TestPodmanNetworkUnitsAndVRF(t *testing.T) {
 		}
 	}
 }
+
+func TestUniquePortsPreservesInput(t *testing.T) {
+	for _, ports := range [][]int{nil, {}, {443, 80, 443, 80, 65535}, {7, 7, 7}, {443, 80}} {
+		original := slices.Clone(ports)
+		want := slices.Clone(ports)
+		slices.Sort(want)
+		want = slices.Compact(want)
+		got := uniquePorts(ports)
+		if !slices.Equal(got, want) || (got == nil) != (want == nil) {
+			t.Fatalf("uniquePorts(%v) = %#v, want %#v", ports, got, want)
+		}
+		if len(got) > 0 {
+			got[0] = -1
+		}
+		if !slices.Equal(ports, original) {
+			t.Fatal("uniquePorts changed its input or returned shared storage")
+		}
+	}
+}

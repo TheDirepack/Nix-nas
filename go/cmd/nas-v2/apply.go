@@ -400,7 +400,7 @@ func applyProjectionBundle(ctx context.Context, options managedApply, effective,
 			if differs {
 				publishedPlan = withPlan
 			} else {
-				plan["changedFiles"] = slices.DeleteFunc(changed.sorted(), func(path string) bool { return path == options.output.plan })
+				plan["changedFiles"] = changed.without(reconcileSet{options.output.plan: true}).sorted()
 			}
 		}
 	}
@@ -429,13 +429,13 @@ func (options managedApply) publish(ctx context.Context, effective, plan map[str
 		return err
 	}
 	published /*@@@*/ := false
-	defer func() {
+	defer func /*@ discardUnpublished @*/ () {
 		if !published {
 			if selected, _ := selectedGeneration(current, false); selected != allocated {
 				err = errors.Join(err, discardGeneration(allocated, current))
 			}
 		}
-	}()
+	}() /*@ as discardUnpublished @*/
 	for _, target := range options.output.paths() {
 		*target = filepath.Join(allocated, compatibility[*target])
 	}

@@ -164,6 +164,10 @@ func sealGeneration(path string, gid int) error {
 	return nil
 }
 
+// @ func syncDirectorySpec(path string) error
+// @ func checkAuthoritySpec() error
+
+// @ requires syncDirectory != nil && syncDirectory implements syncDirectorySpec
 func replaceGenerationLink(path, target string, syncDirectory func(string) error) error {
 	parent := filepath.Dir(path)
 	staging, err := os.MkdirTemp(parent, ".nas-v2-link-")
@@ -194,7 +198,8 @@ func replaceGenerationLink(path, target string, syncDirectory func(string) error
 		}
 		return err
 	}
-	if err := syncDirectory(parent); err != nil {
+	err = syncDirectory(parent) /*@ as syncDirectorySpec @*/
+	if err != nil {
 		return fmt.Errorf("generation link %s was replaced but its directory sync failed: %w", path, err)
 	}
 	if info != nil && info.IsDir() {
@@ -208,10 +213,13 @@ type generationPublication struct {
 	Compatibility                                                             map[string]string
 }
 
+// @ requires syncDirectory != nil && syncDirectory implements syncDirectorySpec
 func (publication generationPublication) publish(syncDirectory func(string) error) (string, error) {
 	return publication.publishChecked(syncDirectory, nil)
 }
 
+// @ requires syncDirectory != nil && syncDirectory implements syncDirectorySpec
+// @ requires checkAuthority != nil ==> checkAuthority implements checkAuthoritySpec
 func (publication generationPublication) publishChecked(syncDirectory func(string) error, checkAuthority func() error) (string, error) {
 	if publication.Root == "" || publication.Generation == "" || publication.Current == "" {
 		return "", errors.New("generation publication requires its root, candidate, and current link")
@@ -263,7 +271,8 @@ func (publication generationPublication) publishChecked(syncDirectory func(strin
 			return "", err
 		}
 	}
-	if err := syncDirectory(root); err != nil {
+	err = syncDirectory(root) /*@ as syncDirectorySpec @*/
+	if err != nil {
 		return "", err
 	}
 	if info, err := os.Lstat(current); err == nil && info.Mode()&os.ModeSymlink == 0 {
@@ -283,7 +292,8 @@ func (publication generationPublication) publishChecked(syncDirectory func(strin
 		return "", err
 	}
 	if checkAuthority != nil {
-		if err := checkAuthority(); err != nil {
+		err = checkAuthority() /*@ as checkAuthoritySpec @*/
+		if err != nil {
 			return "", err
 		}
 	}
@@ -330,14 +340,15 @@ func discardGeneration(path, current string) error {
 	if err != nil {
 		return err
 	}
-	verify := func() error {
+	verify := func /*@ verifySelection @*/ () error {
 		selected, err := selectedGeneration(current, false)
 		if err == nil && selected == resolved {
 			return fmt.Errorf("refusing to discard current generation %s", path)
 		}
 		return err
 	}
-	if err := verify(); err != nil {
+	err = verify() /*@ as verifySelection @*/
+	if err != nil {
 		return err
 	}
 	root /*@@@*/, err := os.OpenRoot(path)
@@ -354,7 +365,8 @@ func discardGeneration(path, current string) error {
 	}); err != nil {
 		return err
 	}
-	if err := verify(); err != nil {
+	err = verify() /*@ as verifySelection @*/
+	if err != nil {
 		return err
 	}
 	return os.RemoveAll(path)

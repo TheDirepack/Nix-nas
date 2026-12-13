@@ -2,6 +2,17 @@ package main
 
 import "slices"
 
+// @ ensures (a < b ==> result == -1) && (a == b ==> result == 0) && (a > b ==> result == 1)
+func compareInt(a, b int) (result int) {
+	if a < b {
+		return -1
+	}
+	if a > b {
+		return 1
+	}
+	return 0
+}
+
 // @ preserves forall i int :: { &order[i] } 0 <= i && i < len(order) ==> acc(&order[i], 1/1024)
 // @ ensures result == 0 ==> forall i int :: { order[i] } 0 <= i && i < len(order) ==> order[i] == 0
 func firstComparison(order ...int) (result int) {

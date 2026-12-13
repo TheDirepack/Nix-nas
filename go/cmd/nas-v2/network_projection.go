@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/netip"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -250,9 +251,20 @@ func egressRules(policy networkPolicy) ([]map[string]string, error) {
 }
 
 func uniquePorts(ports []int) []int {
-	unique := slices.Clone(ports)
-	slices.Sort(unique)
-	return slices.Compact(unique)
+	if ports == nil {
+		return nil
+	}
+	unique := make([]int, len(ports))
+	copy(unique, ports /*@, perm(1/2) @*/)
+	sort.Ints(unique)
+	n := 0
+	for _, port := range unique {
+		if n == 0 || unique[n-1] != port {
+			unique[n] = port
+			n++
+		}
+	}
+	return unique[:n]
 }
 
 func (listener networkListener) port() (string, error) {
