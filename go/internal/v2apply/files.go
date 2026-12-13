@@ -13,11 +13,11 @@ import (
 )
 
 func (r *roots) readFile(path string) (File, error) {
-	root, rel, err := r.locate(path)
+	root, relative, err := r.locate(path)
 	if err != nil {
 		return File{}, err
 	}
-	fd, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0) // #nosec G304 -- the path is resolved beneath an output root
+	fd, err := root.OpenFile(relative, os.O_RDONLY|syscall.O_NONBLOCK, 0) // #nosec G304 -- the path is resolved beneath an output root
 	if err != nil {
 		return File{}, err
 	}
@@ -34,15 +34,15 @@ func (r *roots) readFile(path string) (File, error) {
 }
 
 func (r *roots) prepare(file File) (string, error) {
-	root, rel, err := r.locate(file.Path)
+	root, relative, err := r.locate(file.Path)
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Dir(rel)
+	dir := filepath.Dir(relative)
 	if err := root.MkdirAll(dir, 0o777); err != nil { // #nosec G301 -- keep inherited umask for projection parents
 		return "", err
 	}
-	staged, name, err := createTemp(root, dir, "."+filepath.Base(rel)+".")
+	staged, name, err := createTemp(root, dir, "."+filepath.Base(relative)+".")
 	if err != nil {
 		return "", err
 	}
@@ -68,12 +68,12 @@ func syncStaged(staged *os.File, file File) error {
 }
 
 func (r *roots) backupLink(path string) (string, error) {
-	root, rel, err := r.locate(path)
+	root, relative, err := r.locate(path)
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Dir(rel)
-	staged, name, err := createTemp(root, dir, "."+filepath.Base(rel)+".")
+	dir := filepath.Dir(relative)
+	staged, name, err := createTemp(root, dir, "."+filepath.Base(relative)+".")
 	if err != nil {
 		return "", err
 	}
@@ -81,18 +81,18 @@ func (r *roots) backupLink(path string) (string, error) {
 		return "", err
 	}
 	// link(2) preserves the symlink itself, including a dangling destination.
-	if err := root.Link(rel, name); err != nil {
+	if err := root.Link(relative, name); err != nil {
 		return "", err
 	}
 	return filepath.Join(root.Name(), name), nil
 }
 
 func (r *roots) syncDir(dir string) error {
-	root, rel, err := r.locate(dir)
+	root, relative, err := r.locate(dir)
 	if err != nil {
 		return err
 	}
-	fd, err := root.Open(rel)
+	fd, err := root.Open(relative)
 	if err != nil {
 		return err
 	}
@@ -116,11 +116,11 @@ func PrepareStorageIn(ctx context.Context, root string, paths []string) error {
 	if root == "" {
 		return PrepareStorage(ctx, paths)
 	}
-	set, err := openRoots([]string{root})
+	rootSet, err := openRoots([]string{root})
 	if err != nil {
 		return err
 	}
-	defer set.Close()
+	defer rootSet.Close()
 	strict := os.Geteuid() == 0
 	gid := -1
 	if strict {
@@ -137,26 +137,26 @@ func PrepareStorageIn(ctx context.Context, root string, paths []string) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		entry, rel, err := set.locate(path)
+		entry, relative, err := rootSet.locate(path)
 		if err != nil {
 			return err
 		}
-		if err := prepareStorageDir(entry, rel, gid); err != nil && strict {
+		if err := prepareStorageDir(entry, relative, gid); err != nil && strict {
 			return fmt.Errorf("unable to prepare service storage directory %s: %w", path, err)
 		}
 	}
 	return nil
 }
 
-func prepareStorageDir(root *os.Root, rel string, gid int) error {
-	if err := root.MkdirAll(rel, 0o777); err != nil { // #nosec G301 -- keep inherited umask for intermediate storage parents
+func prepareStorageDir(root *os.Root, relative string, gid int) error {
+	if err := root.MkdirAll(relative, 0o777); err != nil { // #nosec G301 -- keep inherited umask for intermediate storage parents
 		return err
 	}
-	if err := root.Chmod(rel, 0o750); err != nil { // #nosec G302 -- service storage is shared with nas-operations.
+	if err := root.Chmod(relative, 0o750); err != nil { // #nosec G302 -- service storage is shared with nas-operations.
 		return err
 	}
 	if gid >= 0 {
-		return root.Chown(rel, 0, gid)
+		return root.Chown(relative, 0, gid)
 	}
 	return nil
 }
