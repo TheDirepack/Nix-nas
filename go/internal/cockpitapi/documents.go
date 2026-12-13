@@ -196,7 +196,7 @@ func isCompleteStatus(status string) bool {
 	return status == "complete" || status == "complete-unverified"
 }
 
-func (j JobStatus) with(fields ...field) (JobStatus, error) {
+func (j JobStatus) merge(fields ...field) (JobStatus, error) {
 	raw, err := withFields(j.raw, fields...)
 	if err != nil {
 		return JobStatus{}, err

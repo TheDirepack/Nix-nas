@@ -86,13 +86,17 @@ func peerCredential(conn net.Conn) (PeerCredential, bool) {
 // number of live connections, and gives every connection one wall-clock
 // deadline for reading its request. A trickling client cannot extend it.
 type gatedListener struct {
-	net.Listener
-	app  *App
-	gate chan struct{}
+	Listener net.Listener
+	app      *App
+	gate     chan struct{}
 }
 
+func (l *gatedListener) Close() error { return l.Listener.Close() }
+
+func (l *gatedListener) Addr() net.Addr { return l.Listener.Addr() }
+
 type gatedConn struct {
-	net.Conn
+	Conn    net.Conn
 	auth    Authorized
 	release func()
 	once    sync.Once
@@ -102,6 +106,20 @@ func (c *gatedConn) Close() error {
 	c.once.Do(c.release)
 	return c.Conn.Close()
 }
+
+func (c *gatedConn) Read(b []byte) (int, error) { return c.Conn.Read(b) }
+
+func (c *gatedConn) Write(b []byte) (int, error) { return c.Conn.Write(b) }
+
+func (c *gatedConn) LocalAddr() net.Addr { return c.Conn.LocalAddr() }
+
+func (c *gatedConn) RemoteAddr() net.Addr { return c.Conn.RemoteAddr() }
+
+func (c *gatedConn) SetDeadline(t time.Time) error { return c.Conn.SetDeadline(t) }
+
+func (c *gatedConn) SetReadDeadline(t time.Time) error { return c.Conn.SetReadDeadline(t) }
+
+func (c *gatedConn) SetWriteDeadline(t time.Time) error { return c.Conn.SetWriteDeadline(t) }
 
 func (l *gatedListener) Accept() (net.Conn, error) {
 	for {
@@ -373,8 +391,8 @@ func emptyBody(body []byte) error {
 	if err != nil {
 		return err
 	}
-	var none struct{}
-	if !decodeStrict([]byte(text), &none) {
+	var ignored struct{}
+	if !decodeStrict([]byte(text), &ignored) {
 		return apiErrorf("This request takes no fields")
 	}
 	return nil
@@ -573,7 +591,7 @@ func (a *App) handleResume(_ Authorized) (int, any, error) {
 			// The worker's durable report and manual-recovery state stay untouched;
 			// only this response marks the stopped owner. Retry still rechecks
 			// worker, storage and journal safety.
-			status, err = status.with(
+			status, err = status.merge(
 				field{"status", "failed"}, field{"previousStatus", status.Status},
 				field{"message", "The setup worker stopped before reporting completion. " +
 					"Review the setup journal and any manual-recovery requirements before retrying."},

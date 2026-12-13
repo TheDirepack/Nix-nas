@@ -1,0 +1,16 @@
+// +gobra
+
+// Trusted declarations for the subset of log used by go/.
+// Contracts follow docs/development/gobra-requirements.md section 4.
+
+package log
+
+import (
+	"io"
+)
+
+decreases _
+func New(out io.Writer, prefix string, flag int) (r0 *Logger)
+
+type Logger struct {
+}

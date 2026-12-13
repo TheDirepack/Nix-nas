@@ -11,8 +11,7 @@ import (
 
 const (
 	prog  = "nas-backup-status"
-	usage = "usage: " + prog + " [-h] [--policy POLICY] [--mountinfo MOUNTINFO]\n" +
-		"                         {status,check-readiness,start,record} ...\n"
+	usage = "usage: nas-backup-status [-h] [--policy POLICY] [--mountinfo MOUNTINFO]\n                         {status,check-readiness,start,record} ...\n"
 )
 
 type usageError struct{ message string }
@@ -39,8 +38,8 @@ func parseArguments(argv []string, policy, mountinfo string) (arguments, error) 
 		}
 		name, value, hasValue := strings.Cut(arg, "=")
 		var target *string
-		for option, candidate := range options {
-			if name == option || (strings.HasPrefix(name, "--") && len(name) > 2 && strings.HasPrefix(option, name)) {
+		for flag, candidate := range options {
+			if name == flag || (strings.HasPrefix(name, "--") && len(name) > 2 && strings.HasPrefix(flag, name)) {
 				target = candidate
 			}
 		}

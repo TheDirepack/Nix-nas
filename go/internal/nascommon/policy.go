@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 )
 
+// @ mayInit
 func envOr(name, fallback string) string {
 	if value, ok := os.LookupEnv(name); ok {
 		return value
@@ -24,6 +25,7 @@ func envOr(name, fallback string) string {
 	return fallback
 }
 
+// @ mayInit
 func envInt(name string, fallback, floor int) int {
 	value := fallback
 	if raw, ok := os.LookupEnv(name); ok {
@@ -74,11 +76,11 @@ type GroupSet map[string]struct{}
 
 // NewGroupSet builds a set from names.
 func NewGroupSet(names ...string) GroupSet {
-	set := make(GroupSet, len(names))
+	members := make(GroupSet, len(names))
 	for _, name := range names {
-		set[name] = struct{}{}
+		members[name] = struct{}{}
 	}
-	return set
+	return members
 }
 
 // Has reports membership.

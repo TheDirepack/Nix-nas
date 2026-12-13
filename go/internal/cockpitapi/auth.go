@@ -167,8 +167,8 @@ func ValidSurrogateEscapes(data []byte) bool {
 			if i+12 > len(data) || data[i+6] != '\\' || data[i+7] != 'u' {
 				return false
 			}
-			low, ok := hex4(data, i+8)
-			if !ok || low < 0xDC00 || low > 0xDFFF {
+			lowSurrogate, ok := hex4(data, i+8)
+			if !ok || lowSurrogate < 0xDC00 || lowSurrogate > 0xDFFF {
 				return false
 			}
 			i += 12
