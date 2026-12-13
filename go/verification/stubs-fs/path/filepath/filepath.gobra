@@ -42,3 +42,6 @@ const Separator = '/'
 
 decreases _
 func WalkDir(root string, fn fs.WalkDirFunc) error
+
+decreases _
+func ToSlash(path string) string

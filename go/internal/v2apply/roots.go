@@ -25,20 +25,33 @@ type rootEntry struct {
 	root *os.Root
 }
 
+// @ ensures err == nil ==> res != "/"
+func checkRootCandidate(candidate string) (res string, err error) {
+	if !filepath.IsAbs(candidate) {
+		return "", fmt.Errorf("projection root is not absolute: %q", candidate)
+	}
+	clean := filepath.Clean(candidate)
+	if clean == "/" {
+		return "", errors.New("projection root may not be the filesystem root")
+	}
+	return clean, nil
+}
+
 // openRoots opens each configured output root. The shallowest roots win so a
 // nested root cannot widen the permitted tree.
 // @ requires forall j int :: { &candidates[j] } 0 <= j && j < len(candidates) ==> acc(&candidates[j], _)
-// @ ensures err == nil ==> acc(&res.entries)
+// @ ensures err == nil ==> res != nil && acc(&res.entries)
 // @ ensures err == nil ==> forall j int :: { &res.entries[j] } 0 <= j && j < len(res.entries) ==> acc(&res.entries[j])
 func openRoots(candidates []string) (res *roots, err error) {
 	cleaned := make([]string, 0, len(candidates))
 	// @ invariant forall j int :: { &candidates[j] } 0 <= j && j < len(candidates) ==> acc(&candidates[j], _)
 	// @ invariant forall j int :: { &cleaned[j] } 0 <= j && j < len(cleaned) ==> acc(&cleaned[j])
 	for _, candidate := range candidates {
-		if !filepath.IsAbs(candidate) {
-			return nil, fmt.Errorf("projection root is not absolute: %q", candidate)
+		clean, err := checkRootCandidate(candidate)
+		if err != nil {
+			return nil, err
 		}
-		cleaned = append( /*@ perm(1/2), @*/ cleaned, filepath.Clean(candidate))
+		cleaned = append( /*@ perm(1/2), @*/ cleaned, clean)
 	}
 	// A cleaned parent path sorts before every descendant. Once opened,
 	// it excludes all nested candidates, so the retained roots are disjoint.
@@ -48,10 +61,6 @@ func openRoots(candidates []string) (res *roots, err error) {
 	// @ invariant acc(&rootSet.entries)
 	// @ invariant forall j int :: { &rootSet.entries[j] } 0 <= j && j < len(rootSet.entries) ==> acc(&rootSet.entries[j])
 	for _, candidate := range cleaned {
-		if candidate == "/" {
-			_ = rootSet.Close()
-			return nil, errors.New("projection root may not be the filesystem root")
-		}
 		covered := false
 		opened := rootSet.entries
 		// @ invariant 0 <= i && i <= len(opened)
@@ -158,7 +167,8 @@ func commonAncestor(paths []string) (string, error) {
 // locate maps an absolute destination onto its root and a root-relative name.
 // @ requires acc(&r.entries, _)
 // @ requires forall j int :: { &r.entries[j] } 0 <= j && j < len(r.entries) ==> acc(&r.entries[j], _)
-func (r *roots) locate(path string) (*os.Root, string, error) {
+// @ ensures err == nil ==> len(relative) > 0 && relative[0] != '/'
+func (r *roots) locate(path string) (root *os.Root, relative string, err error) {
 	if !filepath.IsAbs(path) {
 		return nil, "", fmt.Errorf("projection destination is not absolute: %q", path)
 	}
@@ -168,11 +178,11 @@ func (r *roots) locate(path string) (*os.Root, string, error) {
 	// @ invariant forall j int :: { &opened[j] } 0 <= j && j < len(opened) ==> acc(&opened[j], _)
 	for i := 0; i < len(opened); i++ {
 		entry := opened[i]
-		relative, err := filepath.Rel(entry.path, clean)
-		if err != nil || !filepath.IsLocal(relative) {
+		candidateRel, relErr := filepath.Rel(entry.path, clean)
+		if relErr != nil || !filepath.IsLocal(candidateRel) {
 			continue
 		}
-		return entry.root, relative, nil
+		return entry.root, candidateRel, nil
 	}
 	return nil, "", fmt.Errorf("projection destination is outside the permitted output roots: %s", path)
 }
@@ -201,8 +211,9 @@ func (r *roots) remove(path string) error {
 // pair resolves two names and refuses to link or rename across roots.
 // @ requires acc(&r.entries, _)
 // @ requires forall j int :: { &r.entries[j] } 0 <= j && j < len(r.entries) ==> acc(&r.entries[j], _)
-func (r *roots) pair(oldPath, newPath string) (*os.Root, string, string, error) {
-	root, oldRel, err := r.locate(oldPath)
+// @ ensures err == nil ==> len(oldRel) > 0 && oldRel[0] != '/' && len(newRel) > 0 && newRel[0] != '/'
+func (r *roots) pair(oldPath, newPath string) (root *os.Root, oldRel, newRel string, err error) {
+	root, oldRel, err = r.locate(oldPath)
 	if err != nil {
 		return nil, "", "", err
 	}

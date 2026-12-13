@@ -92,12 +92,7 @@ func (vm vmDescriptor) stop(ctx context.Context) error {
 		if err != nil && deadline.Err() == nil {
 			return err
 		}
-		timer := time.NewTimer(500 * time.Millisecond)
-		select {
-		case <-timer.C:
-		case <-deadline.Done():
-			timer.Stop()
-		}
+		waitForPoll(deadline, 500*time.Millisecond)
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()

@@ -1,3 +1,5 @@
+// +gobra
+
 package cockpitapi
 
 // PeerCredential is the kernel-reported identity of a connected socket peer.
@@ -51,6 +53,7 @@ func completedReboot() RebootAuthority { return RebootAuthority{completed: true}
 // origins omit the default HTTPS port even when Host includes it. No Origin
 // header means a non-browser client.
 //
+// @ requires forall j int :: { &origins[j] } 0 <= j && j < len(origins) ==> acc(&origins[j], _)
 // @ decreases
 func OriginPermitted(host string, origins []string) bool {
 	if len(origins) == 0 {
@@ -75,6 +78,7 @@ func OriginPermitted(host string, origins []string) bool {
 func lowerASCII(s string) string {
 	b := []byte(s)
 	// @ invariant 0 <= i && i <= len(b)
+	// @ invariant forall j int :: { &b[j] } 0 <= j && j < len(b) ==> acc(&b[j])
 	// @ decreases len(b) - i
 	for i := 0; i < len(b); i++ {
 		if 'A' <= b[i] && b[i] <= 'Z' {
@@ -141,10 +145,12 @@ func isHex(c byte) bool { return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' }
 // unpaired escape with U+FFFD and silently turn a password into a different
 // credential.
 //
+// @ preserves forall j int :: { &data[j] } 0 <= j && j < len(data) ==> acc(&data[j], _)
 // @ decreases
 func ValidSurrogateEscapes(data []byte) bool {
 	i := 0
 	// @ invariant 0 <= i
+	// @ invariant forall j int :: { &data[j] } 0 <= j && j < len(data) ==> acc(&data[j], _)
 	// @ decreases len(data) - i
 	for i < len(data) {
 		if data[i] != '\\' {
@@ -181,12 +187,15 @@ func ValidSurrogateEscapes(data []byte) bool {
 	return true
 }
 
+// @ requires at >= 0
+// @ preserves forall j int :: { &data[j] } 0 <= j && j < len(data) ==> acc(&data[j], _)
 // @ decreases
 func hex4(data []byte, at int) (value int, ok bool) {
 	if at+4 > len(data) {
 		return 0, false
 	}
 	// @ invariant 0 <= k && k <= 4
+	// @ invariant forall j int :: { &data[j] } 0 <= j && j < len(data) ==> acc(&data[j], _)
 	// @ decreases 4 - k
 	for k := 0; k < 4; k++ {
 		c := data[at+k]

@@ -146,7 +146,11 @@ func PrepareStorageIn(ctx context.Context, root string, paths []string) error {
 		if err != nil {
 			return fmt.Errorf("unable to prepare service storage directory: %w", err)
 		}
+		if gid < 0 {
+			return errors.New("unable to prepare service storage directory: invalid group ID")
+		}
 	}
+	// @ assert !strict || gid >= 0
 	// @ invariant forall j int :: { &paths[j] } 0 <= j && j < len(paths) ==> acc(&paths[j], _)
 	// @ invariant acc(&rootSet.entries, _)
 	// @ invariant forall j int :: { &rootSet.entries[j] } 0 <= j && j < len(rootSet.entries) ==> acc(&rootSet.entries[j], _)

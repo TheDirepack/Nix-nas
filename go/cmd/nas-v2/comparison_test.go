@@ -108,3 +108,17 @@ func TestReconcileSetWithoutPreservesMembership(t *testing.T) {
 		t.Fatal("nil and empty sets must remain distinct")
 	}
 }
+
+func TestSortedIndicesKeepsEqualKeysInInputOrder(t *testing.T) {
+	for _, keys := range [][]string{nil, {"a"}, {"z", "a", "z", "b", "a"}, {"a", "a", "a"}} {
+		order := sortedIndices(len(keys), func(i, j int) int { return cmp.Compare(keys[i], keys[j]) })
+		want := make([]int, len(keys))
+		for i := range want {
+			want[i] = i
+		}
+		slices.SortFunc(want, func(i, j int) int { return cmp.Or(cmp.Compare(keys[i], keys[j]), cmp.Compare(i, j)) })
+		if !slices.Equal(order, want) {
+			t.Fatalf("sortedIndices(%v) = %v, want %v", keys, order, want)
+		}
+	}
+}

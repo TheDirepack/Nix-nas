@@ -1,3 +1,5 @@
+// +gobra
+
 package main
 
 import (
@@ -18,6 +20,8 @@ type execDescriptor struct {
 	WorkingDirectory *string  `json:"workingDirectory"`
 }
 
+// @ trusted
+// @ decreases _
 func readDescriptor(path string, descriptor any) error {
 	file, err := os.Open(path) // #nosec G304 G703 -- the caller explicitly selects its descriptor or inventory path
 	if err != nil {
@@ -27,6 +31,8 @@ func readDescriptor(path string, descriptor any) error {
 	return decodeDescriptor(file, descriptor)
 }
 
+// @ trusted
+// @ decreases _
 func decodeDescriptor(input io.Reader, descriptor any) error {
 	decoder := json.NewDecoder(input)
 	if err := decoder.Decode(descriptor); err != nil {
@@ -38,11 +44,33 @@ func decodeDescriptor(input io.Reader, descriptor any) error {
 	return nil
 }
 
-func (d execDescriptor) validate() error {
+// @ trusted
+// @ ensures err == nil && res != nil ==> acc(res, 1/2) && forall j int :: { &res.Command[j] } 0 <= j && j < len(res.Command) ==> acc(&res.Command[j], _)
+// @ ensures err == nil && res != nil && res.WorkingDirectory != nil ==> acc(res.WorkingDirectory, _)
+// @ decreases _
+func readExecDescriptor(path string) (res *execDescriptor, err error) {
+	var descriptor *execDescriptor
+	if err := readDescriptor(path, &descriptor); err != nil {
+		return nil, err
+	}
+	return descriptor, nil
+}
+
+// @ preserves forall j int :: { &d.Command[j] } 0 <= j && j < len(d.Command) ==> acc(&d.Command[j], _)
+// @ preserves d.WorkingDirectory != nil ==> acc(d.WorkingDirectory, _)
+// @ ensures err == nil ==> len(d.Command) > 0 && d.Command[0] != "/" && syspath.CleanSpec(d.Command[0])
+// @ ensures err == nil ==> forall j int :: { d.Command[j] } 0 <= j && j < len(d.Command) ==> d.Command[j] != ""
+// @ ensures err == nil && d.WorkingDirectory != nil ==> syspath.CleanSpec(*d.WorkingDirectory)
+// @ decreases _
+func (d execDescriptor) validate() (err error) {
 	if len(d.Command) == 0 {
 		return errors.New("exec descriptor command must be a non-empty string array")
 	}
-	for _, argument := range d.Command {
+	// @ invariant 0 <= i && i <= len(d.Command)
+	// @ invariant forall j int :: { &d.Command[j] } 0 <= j && j < len(d.Command) ==> acc(&d.Command[j], _)
+	// @ invariant forall j int :: { d.Command[j] } 0 <= j && j < i ==> d.Command[j] != ""
+	for i := 0; i < len(d.Command); i++ {
+		argument := d.Command[i]
 		if argument == "" || strings.ContainsRune(argument, 0) {
 			return errors.New("exec descriptor command contains an empty or NUL argument")
 		}
@@ -60,8 +88,8 @@ func (d execDescriptor) validate() error {
 }
 
 func executeDescriptor(path string) error {
-	var descriptor /*@@@*/ *execDescriptor
-	if err := readDescriptor(path, &descriptor); err != nil {
+	descriptor, err := readExecDescriptor(path)
+	if err != nil {
 		return fmt.Errorf("unable to read exec descriptor: %w", err)
 	}
 	if descriptor == nil {
@@ -70,7 +98,9 @@ func executeDescriptor(path string) error {
 	if err := descriptor.validate(); err != nil {
 		return err
 	}
+	// @ assert len(descriptor.Command) > 0 && descriptor.Command[0] != "/" && syspath.CleanSpec(descriptor.Command[0])
 	if descriptor.WorkingDirectory != nil {
+		// @ assert syspath.CleanSpec(*descriptor.WorkingDirectory)
 		if err := os.Chdir(*descriptor.WorkingDirectory); err != nil {
 			return err
 		}
@@ -78,7 +108,9 @@ func executeDescriptor(path string) error {
 	return syscall.Exec(descriptor.Command[0], descriptor.Command, os.Environ()) // #nosec G204 G702 -- validated argv, no shell
 }
 
-func runExecRunner(args []string, stdout, stderr io.Writer) int {
+// @ requires forall j int :: { &args[j] } 0 <= j && j < len(args) ==> acc(&args[j], _)
+// @ ensures res == 0 || res == 2
+func runExecRunner(args []string, stdout, stderr io.Writer) (res int) {
 	flags := flag.NewFlagSet("nas-v2 exec-runner", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	path := flags.String("config", "", "path to the generated exec descriptor")

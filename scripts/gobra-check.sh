@@ -7,10 +7,13 @@ cd "$(dirname "$self")/../go"
 # Packages with deliberate-violation controls below; v2request is optional
 # until its migration section lands.
 negative_packages=(
+  cmd/nas-cockpit-api
   cmd/nas-setup-storage
+  cmd/nas-v2
   cmd/nas-zfs
   internal/backuprule
   internal/cmdexec
+  internal/cockpitapi
   internal/config
   internal/hardening
   internal/hostfs
@@ -26,6 +29,7 @@ negative_packages=(
   internal/syspath
   internal/txn
   internal/unlockapi
+  internal/v2apply
   internal/v2request
 )
 
@@ -301,6 +305,15 @@ if ((check_negative && !failed)); then
     exit "$failed"
   fi
 
+  if [[ "$negative_job" == internal/cockpitapi ]]; then
+    check_mutation auth '/^func (p PeerPolicy) Authorize/,/^}/ s/p\.haveCaddy && c\.uid == p\.caddyUID/c.uid == p.caddyUID/' 'c.uid == 0 || (p.haveCaddy && c.uid == p.caddyUID)'
+    check_mutation ids 's/if len(s) != 24 ||/if len(s) > 24 ||/' 'len(res.String()) == 24'
+    check_mutation ids 's/if len(s) != 64 ||/if len(s) > 64 ||/' 'len(res.String()) == 64'
+    check_mutation ids 's/if s != "off" && s != "on-demand" && s != "always" {/if false {/' 'res.String() == "off" || res.String() == "on-demand" || res.String() == "always"'
+    check_mutation ids 's/if len(items) > 256 {/if len(items) > 257 {/' 'len(res.list) <= 256'
+    exit "$failed"
+  fi
+
   if [[ "$negative_job" == internal/keepass ]]; then
     check_mutation keepass 's/s.cli("mkdir", s.db.Path,/s.cli("mkdir", cmdexec.Int(len(lsRes.Stdout)), s.db.Path,/' 'low(extra[i].ArgValue())' 'Precondition of call s.cli\(.*might not hold'
     exit "$failed"
@@ -433,6 +446,28 @@ if ((check_negative && !failed)); then
     exit "$failed"
   fi
 
+  if [[ "$negative_job" == cmd/nas-cockpit-api ]]; then
+    check_mutation main 's/rest\[1\] != "always"/false/' 'res[1] == "off" || res[1] == "on-demand" || res[1] == "always"'
+    check_mutation main 's/if strings\.HasPrefix(arg, "-") && arg != "-" {/if false {/' '!strings.HasPrefix(args[j], "-") || args[j] == "-"' 'Loop invariant might not be preserved'
+    check_mutation main '/^func actionArgs/,/^}/ s/if len(rest) != len(selected\.arguments) {/if len(rest) < len(selected.arguments) {/' 'len(res) == arity(name)'
+    check_mutation payload 's/if len(data) > maxJSONInput {/if len(data) > maxJSONInput+1 {/' 'len(data) <= maxJSONInput' 'Assert might fail'
+    check_mutation payload "s/'a' <= s\[i\] && s\[i\] <= 'f'/'a' <= s[i] \\&\\& s[i] <= 'z'/" "'a' <= s[j] && s[j] <= 'f'" 'Loop invariant might not be preserved'
+    check_mutation payload '/^func parseFirstStart/,/^}/ s/hardening\.DisableDumps()/error(nil)/' 'acc(hardening.DumpsDisabled(), _)' 'Precondition of call readObject(.*) might not hold'
+    check_mutation payload 's/len(p\.PlanDigest) != 64 ||/len(p.PlanDigest) > 64 ||/' 'len(p.PlanDigest) == 64' 'Assert might fail'
+    check_mutation payload 's/string(raw) != "true" && string(raw) != "false"/false/' 'gRaw == "true" || gRaw == "false"'
+    exit "$failed"
+  fi
+
+  if [[ "$negative_job" == cmd/nas-v2 ]]; then
+    check_mutation comparison '/^func compareInt/,/^}/ s/return -1/return 0/' 'a < b ==> result == -1'
+    check_mutation comparison '/^func firstComparison/,/^}/ s/if order\[i\] != 0 {/if order[i] < 0 {/' 'order[j] == 0' 'Loop invariant might not be preserved'
+    check_mutation comparison '/^func outputPrefix/,/^}/ s/return available/return size/' '0 < available && available < size ==> n == available'
+    check_mutation cleanup '/^func closeInto/,/^}/ s/\*result, //' '*result == nil ==> old(*result) == nil'
+    check_mutation exec_runner 's/if err != nil || binary\.IsRoot() {/if err != nil {/' 'd.Command[0] != "/"'
+    check_mutation exec_runner '/^func (d execDescriptor) validate/,/^}/ s/if d\.WorkingDirectory != nil {/if false {/' 'syspath.CleanSpec(*d.WorkingDirectory)'
+    exit "$failed"
+  fi
+
   if [[ "$negative_job" == cmd/nas-setup-storage ]]; then
     check_mutation main '/^func createPool/,/^}/ { /^\tif err := target.verify(p.Devices); err != nil {$/,/^\t}$/d }' 'Permission to Checked(disks) might not suffice' 'Precondition of call .* might not hold'
     check_mutation main '/^func createPool/,/^}/ { /^\t\t\tif err := target.verify(p.Devices); err != nil {$/,/^\t\t\t}$/d }' 'Permission to Checked(disks) might not suffice' 'Precondition of call .* might not hold'
@@ -448,6 +483,17 @@ if ((check_negative && !failed)); then
     check_mutation lifecycle 's/if fingerprint != stored {/if false {/' 'fingerprint == stored' 'Assert might fail'
     check_mutation main 's/if !setuprule.ValidPool(s.Pool) || !setuprule.ValidDataset(s.Dataset, s.Pool) {/if !setuprule.ValidPool(s.Pool) {/' 'len(s.Dataset) <= 255'
     check_mutation main "s/ || s\[0\] < 'a' || s\[0\] > 'z' {/ {/" "'a' <= s[0]"
+    exit "$failed"
+  fi
+
+  if [[ "$negative_job" == internal/v2apply ]]; then
+    check_mutation bundle 's/if req\.Unpublished && len(req\.Remove) > 0 {/if false {/' '!(req.Unpublished && len(req.Remove) > 0)'
+    check_mutation bundle 's/if file\.Path == "" || file\.Mode != file\.Mode\.Perm() {/if file.Path == "" {/' 'file.Mode == file.Mode.Perm()'
+    check_mutation bundle '/^func (e \*entry) stage/,/^}/ s/if unpublished {/if false {/' '!unpublished' 'Assert might fail'
+    check_mutation bundle '/^func (e \*entry) install/,/^}/ s/SelectInstallOperation(unpublished, e\.remove)/SelectInstallOperation(unpublished, false)/' '!(unpublished && e.remove)'
+    check_mutation roots 's/if clean == "\/" {/if false {/' 'res != "/"'
+    check_mutation roots '/^func (r \*roots) locate/,/^}/ s/!filepath\.IsLocal(candidateRel)/false/' "relative[0] != '/'"
+    check_mutation files 's/if gid < 0 {/if gid < -1 {/' '!strict || gid >= 0' 'Assert might fail'
     exit "$failed"
   fi
 

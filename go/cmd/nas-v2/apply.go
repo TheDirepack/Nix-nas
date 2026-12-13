@@ -268,7 +268,7 @@ func collectApplyFiles(ctx context.Context, options managedApply, effective map[
 }
 
 func staleProjectionName(relative string) bool {
-	path := strings.Split(relative, string(filepath.Separator))
+	path := strings.Split(filepath.ToSlash(relative), "/")
 	for _, parent := range path[:len(path)-1] {
 		switch parent {
 		case "units", "descriptors", "networks", "policies", "zones", "quadlet", "compose", "vm":
