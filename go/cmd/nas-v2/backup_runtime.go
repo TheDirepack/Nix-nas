@@ -78,7 +78,7 @@ func runBackupCommand(ctx context.Context, binary string, args ...string) (strin
 	defer cancel()
 	cmd := exec.CommandContext(deadline, tool.String(), args...) // #nosec G204 G702 -- pinned executable and fixed operands validated by the backup workflow
 	cmd.WaitDelay = time.Second
-	var output, diagnostic validatorDiagnostic
+	var output /*@@@*/, diagnostic /*@@@*/ validatorDiagnostic
 	cmd.Stdout, cmd.Stderr = &output, &diagnostic
 	err = cmd.Run()
 	value := strings.TrimSpace(output.String())
@@ -100,11 +100,11 @@ func (runtime backupRuntime) persist(state backupRuntimeState) error {
 	if err != nil {
 		return err
 	}
-	return writeReconcileState(runtime.state, append(raw, '\n'))
+	return writeReconcileState(runtime.state, append( /*@ perm(1/2), @*/ raw, '\n'))
 }
 
 func (runtime backupRuntime) readState() (backupRuntimeState, bool, error) {
-	var state backupRuntimeState
+	var state /*@@@*/ backupRuntimeState
 	raw, err := readReconcileFile(runtime.state, false)
 	if err != nil || raw == nil {
 		return state, false, err
@@ -153,6 +153,7 @@ func nativeDumpUnit(unit string) bool {
 }
 
 func (runtime backupRuntime) prepareDump(ctx context.Context, resource backupResource, state *backupRuntimeState) (err error) {
+	// @ share err
 	mapping := resource.NativeDump
 	if mapping == nil {
 		return fmt.Errorf("backup resource %q is missing its compiled native-dump job mapping", resource.ID)
@@ -189,7 +190,7 @@ func (runtime backupRuntime) prepareDump(ctx context.Context, resource backupRes
 	if err := staging.Mkdir(name, 0o700); err != nil {
 		return err
 	}
-	state.NativeDumps = append(state.NativeDumps, stagedNativeDump{nativeDump: *mapping, Source: resource.ID})
+	state.NativeDumps = append( /*@ perm(1/2), @*/ state.NativeDumps, stagedNativeDump{nativeDump: *mapping, Source: resource.ID})
 	if err := runtime.persist(*state); err != nil {
 		return err
 	}
@@ -222,8 +223,8 @@ func (runtime backupRuntime) destroySnapshot(ctx context.Context, reference stri
 	if probe == nil {
 		return fmt.Errorf("%s: %w", reference, err)
 	}
-	var failure *backupCommandFailure
-	var status *exec.ExitError
+	var failure /*@@@*/ *backupCommandFailure
+	var status /*@@@*/ *exec.ExitError
 	if errors.As(probe, &failure) && errors.As(probe, &status) {
 		detail := strings.ToLower(failure.detail)
 		for _, absent := range []string{"does not exist", "no such", "not found", "no dataset"} {
@@ -236,6 +237,7 @@ func (runtime backupRuntime) destroySnapshot(ctx context.Context, reference stri
 }
 
 func (runtime backupRuntime) removeDump(ctx context.Context, dump stagedNativeDump) (err error) {
+	// @ share err
 	name, err := runtime.artifactName(dump.ArtifactPath)
 	if err != nil {
 		return err
@@ -267,31 +269,31 @@ func (runtime backupRuntime) cleanObligations(ctx context.Context, state *backup
 			err = runtime.destroySnapshot(ctx, reference)
 		}
 		if err != nil {
-			failures = append(failures, err)
+			failures = append( /*@ perm(1/2), @*/ failures, err)
 			continue
 		}
-		destroyed = append(destroyed, reference)
+		destroyed = append( /*@ perm(1/2), @*/ destroyed, reference)
 		state.Snapshots = slices.Delete(state.Snapshots, i, i+1)
 		if err := runtime.persist(*state); err != nil {
-			failures = append(failures, err)
+			failures = append( /*@ perm(1/2), @*/ failures, err)
 		}
 	}
 	for i := len(state.NativeDumps) - 1; i >= 0; i-- {
 		dump := state.NativeDumps[i]
 		if err := runtime.removeDump(ctx, dump); err != nil {
-			failures = append(failures, fmt.Errorf("artifact %q: %w", dump.ArtifactPath, err))
+			failures = append( /*@ perm(1/2), @*/ failures, fmt.Errorf("artifact %q: %w", dump.ArtifactPath, err))
 			continue
 		}
 		state.NativeDumps = slices.Delete(state.NativeDumps, i, i+1)
 		if err := runtime.persist(*state); err != nil {
-			failures = append(failures, err)
+			failures = append( /*@ perm(1/2), @*/ failures, err)
 		}
 	}
 	return destroyed, errors.Join(failures...)
 }
 
 func (runtime backupRuntime) clean(ctx context.Context) (map[string][]string, error) {
-	state, present, err := runtime.readState()
+	state /*@@@*/, present, err := runtime.readState()
 	if err != nil {
 		return nil, err
 	}
@@ -328,7 +330,7 @@ func (runtime backupRuntime) snapshotPath(ctx context.Context, resource backupRe
 	}
 	name := fmt.Sprintf("nas-v2-restic-%d-%d", time.Now().UnixNano(), os.Getpid())
 	snapshot := backupSnapshot{Dataset: dataset, Name: name}
-	state.Snapshots = append(state.Snapshots, snapshot)
+	state.Snapshots = append( /*@ perm(1/2), @*/ state.Snapshots, snapshot)
 	if err := runtime.persist(*state); err != nil {
 		return "", err
 	}
@@ -398,7 +400,7 @@ func (runtime backupRuntime) prepare(ctx context.Context) (backupPreparation, er
 	if len(prior.Snapshots) != 0 || len(prior.NativeDumps) != 0 {
 		return backupPreparation{}, errors.New("V2 backup cleanup is required before preparing another backup")
 	}
-	state := backupRuntimeState{SchemaVersion: 1, Snapshots: []backupSnapshot{}, NativeDumps: []stagedNativeDump{}}
+	state /*@@@*/ := backupRuntimeState{SchemaVersion: 1, Snapshots: []backupSnapshot{}, NativeDumps: []stagedNativeDump{}}
 	result, err := runtime.prepareResources(ctx, inventory, &state)
 	if err == nil {
 		return result, nil
@@ -415,7 +417,7 @@ func (runtime backupRuntime) prepare(ctx context.Context) (backupPreparation, er
 func runBackupRuntime(ctx context.Context, command string, argv []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	var runtime backupRuntime
+	var runtime /*@@@*/ backupRuntime
 	flags.StringVar(&runtime.inventory, "inventory", "/run/nas-control/backup-resources.json", "compiled backup inventory")
 	flags.StringVar(&runtime.paths, "paths", "/run/nas-control/restic-v2-runtime-paths", "prepared Restic list")
 	flags.StringVar(&runtime.state, "state", "/run/nas-control/backup-runtime-state.json", "pending backup operations")
@@ -445,6 +447,7 @@ func runBackupRuntime(ctx context.Context, command string, argv []string, stdout
 }
 
 func (runtime backupRuntime) withLock(ctx context.Context, command string, stdout io.Writer) (err error) {
+	// @ share err
 	lock, err := lockAuthority(runtime.state, -1)
 	if err != nil {
 		return err

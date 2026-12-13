@@ -102,7 +102,7 @@ func driverIdentities(dir string) (map[int]string, map[string]int, error) {
 }
 
 func loadBasePlatform(path string) (platformInventory, error) {
-	var raw struct {
+	var raw /*@@@*/ struct {
 		SchemaVersion int              `json:"schemaVersion"`
 		Capabilities  map[string]*bool `json:"capabilities"`
 	}
@@ -148,7 +148,7 @@ func probePlatform(ctx context.Context, base platformInventory, drmRoot, devRoot
 		device := filepath.Join(devRoot, "dri", name)
 		gpu := base.Accelerators[vendor]
 		if _, err := os.Stat(device); err == nil && gpu != nil {
-			gpu.Selectors = append(gpu.Selectors, gpuSelector{Type: "devices", Values: []string{device}})
+			gpu.Selectors = append( /*@ perm(1/2), @*/ gpu.Selectors, gpuSelector{Type: "devices", Values: []string{device}})
 		}
 	}
 
@@ -179,7 +179,7 @@ func probePlatform(ctx context.Context, base platformInventory, drmRoot, devRoot
 	for _, name := range []string{"nvidiactl", "nvidia-uvm", "nvidia-uvm-tools", "nvidia-modeset"} {
 		path := filepath.Join(devRoot, name)
 		if _, err := os.Stat(path); err == nil {
-			sharedPaths = append(sharedPaths, path)
+			sharedPaths = append( /*@ perm(1/2), @*/ sharedPaths, path)
 		}
 	}
 	cdiEnabled := base.Capabilities["gpu-nvidia-cdi"]
@@ -197,10 +197,10 @@ func probePlatform(ctx context.Context, base platformInventory, drmRoot, devRoot
 	}
 	for _, minor := range slices.Sorted(maps.Keys(minors)) {
 		device := filepath.Join(devRoot, "nvidia"+strconv.Itoa(minor))
-		nvidia.Selectors = append(nvidia.Selectors, gpuSelector{Type: "devices", Values: append([]string{device}, sharedPaths...)})
+		nvidia.Selectors = append( /*@ perm(1/2), @*/ nvidia.Selectors, gpuSelector{Type: "devices", Values: append( /*@ perm(1/2), @*/ []string{device}, sharedPaths...)})
 		if cdiEnabled {
 			if name := preferredCDI(minor, byMinor[minor], listed); name != "" {
-				nvidia.Selectors = append(nvidia.Selectors, gpuSelector{Type: "cdi", Value: name})
+				nvidia.Selectors = append( /*@ perm(1/2), @*/ nvidia.Selectors, gpuSelector{Type: "cdi", Value: name})
 			}
 		}
 	}

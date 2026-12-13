@@ -57,7 +57,7 @@ func dependencyCost(services map[string]budgetService, root string) int64 {
 			if edge.Condition == "" || edge.Condition == "ready" {
 				gates[edge.Service] = true
 			}
-			pending = append(pending, edge.Service)
+			pending = append( /*@ perm(1/2), @*/ pending, edge.Service)
 		}
 	}
 	cost := minimumActivationSeconds * int64(len(visited))
@@ -126,11 +126,11 @@ func readDesiredBudget(desired, statePath string) (applyBudget, error) {
 	if err != nil {
 		return applyBudget{}, err
 	}
-	var state struct{ Services map[string]budgetService }
+	var state /*@@@*/ struct{ Services map[string]budgetService }
 	if err := json.Unmarshal(raw, &state); err != nil {
 		return applyBudget{}, fmt.Errorf("invalid desired apply budget input: %w", err)
 	}
-	var previous budgetPrevious
+	var previous /*@@@*/ budgetPrevious
 	if err := readDescriptor(statePath, &previous); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return applyBudget{}, fmt.Errorf("invalid previous activation budget: %w", err)
 	}
@@ -154,7 +154,7 @@ func runApplyBudget(args []string, input io.Reader, stdout, stderr io.Writer) in
 	var err error
 	switch {
 	case *stdin && *desired == "" && *state == "":
-		var packet struct {
+		var packet /*@@@*/ struct {
 			Document struct{ Services map[string]budgetService }
 			Previous budgetPrevious
 		}

@@ -76,7 +76,7 @@ func podmanNetworkRef(id string, service networkService, policy networkPolicy, v
 }
 
 func podmanNetworkUnit(id, owner, name, vrf string, internal bool) string {
-	var unit strings.Builder
+	var unit /*@@@*/ strings.Builder
 	fmt.Fprintf(&unit, "[Unit]\nDescription=Managed Services V2 isolated network for %s\nPartOf=%s\n\n", id, owner)
 	fmt.Fprintf(&unit, "[Network]\nNetworkName=%s\nInterfaceName=%s\nDriver=bridge\nInternal=%t\nOptions=isolate=strict\n",
 		name, bridgeName(id), internal)
@@ -128,7 +128,7 @@ func projectPodmanNetworks(effective networkEffective, firewalld bool) ([]podman
 		if service.Runtime.Type == "compose" {
 			entry.Dependency = strings.TrimSuffix(reference, ".network") + "-network.service"
 		}
-		networks = append(networks, entry)
+		networks = append( /*@ perm(1/2), @*/ networks, entry)
 	}
 	return networks, nil
 }

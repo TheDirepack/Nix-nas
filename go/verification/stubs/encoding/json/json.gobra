@@ -60,3 +60,12 @@ func (n Number) Float64() (f float64, err error)
 
 decreases _
 func (n Number) Int64() (i int64, err error)
+
+decreases _
+func MarshalIndent(v any, prefix string, indent string) ([]byte, error)
+
+decreases _
+func (dec *Decoder) UseNumber()
+
+decreases _
+func (enc *Encoder) SetIndent(prefix string, indent string)

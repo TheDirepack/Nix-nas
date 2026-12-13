@@ -116,7 +116,7 @@ func serviceStatusUnits(id string, desired, active, metadata statusObject) []sta
 	units := []statusObject{{"unit": owner, "role": "owner"}}
 	if workload["kind"] == "job" {
 		for index := range statusList(workload["schedules"]) {
-			units = append(units, statusObject{"unit": fmt.Sprintf("nas-v2-timer-%s-%d.timer", id, index), "role": "schedule"})
+			units = append( /*@ perm(1/2), @*/ units, statusObject{"unit": fmt.Sprintf("nas-v2-timer-%s-%d.timer", id, index), "role": "schedule"})
 		}
 	}
 	return units
@@ -131,7 +131,7 @@ func effectiveStatus(path, revision string, desiredServices statusObject) (statu
 		return nil, nil
 	}
 	defer file.Close()
-	var value statusObject
+	var value /*@@@*/ statusObject
 	decoder := json.NewDecoder(io.LimitReader(file, 64<<20))
 	decoder.UseNumber()
 	if decoder.Decode(&value) != nil || decoder.Decode(new(any)) != io.EOF ||
@@ -176,7 +176,7 @@ func compiledStatus(path, schemaPath, effectivePath string) (map[string]any, err
 	if err != nil {
 		return nil, err
 	}
-	var expected statusObject
+	var expected /*@@@*/ statusObject
 	decoder := json.NewDecoder(bytes.NewReader(converted))
 	decoder.UseNumber()
 	if err := decoder.Decode(&expected); err != nil {
@@ -198,7 +198,7 @@ func compiledStatus(path, schemaPath, effectivePath string) (map[string]any, err
 		} else {
 			units = []statusObject{}
 		}
-		rows = append(rows, statusObject{
+		rows = append( /*@ perm(1/2), @*/ rows, statusObject{
 			"id": id, "label": statusString(service["name"], id),
 			"description": statusString(service["description"], ""), "requestedMode": desiredMode(service),
 			"effectiveMode": mode, "effective": enabled, "available": verified, "runtimeAvailable": verified,

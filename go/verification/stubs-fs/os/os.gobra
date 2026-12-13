@@ -231,6 +231,7 @@ decreases
 func ArgsMem()
 
 var ErrNotExist error
+var ErrExist error
 
 var Interrupt Signal
 
@@ -254,3 +255,21 @@ func (r *Root) Name() string
 
 decreases _
 func Getpid() int
+
+decreases _
+func ReadDir(name string) ([]fs.DirEntry, error)
+
+decreases _
+func (f *File) ReadDir(n int) ([]fs.DirEntry, error)
+
+decreases _
+func (r *Root) WriteFile(name string, data []byte, mode FileMode) error
+
+decreases _
+func (r *Root) ReadFile(name string) ([]byte, error)
+
+decreases _
+func SameFile(a FileInfo, b FileInfo) bool
+
+decreases _
+func WriteFile(name string, data []byte, mode FileMode) error

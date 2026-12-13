@@ -111,7 +111,7 @@ func (options managedApply) applyRoots() []string {
 		options.output.effective, options.output.plan, options.output.caddy, options.output.portal,
 		options.output.inventory, options.output.resticPaths,
 	} {
-		roots = append(roots, filepath.Dir(path))
+		roots = append( /*@ perm(1/2), @*/ roots, filepath.Dir(path))
 	}
 	return roots
 }
@@ -120,7 +120,7 @@ func checkBudgetRevision(raw []byte, path string) error {
 	if path == "" {
 		return nil
 	}
-	var budget applyBudget
+	var budget /*@@@*/ applyBudget
 	if err := readDescriptor(path, &budget); err != nil {
 		return err
 	}
@@ -159,7 +159,7 @@ func serviceStorageDirectories(effective map[string]any, root string) ([]string,
 	if err != nil {
 		return nil, err
 	}
-	var services map[string]storagePreparationService
+	var services /*@@@*/ map[string]storagePreparationService
 	if err := json.Unmarshal(raw, &services); err != nil {
 		return nil, err
 	}
@@ -167,7 +167,7 @@ func serviceStorageDirectories(effective map[string]any, root string) ([]string,
 	var directories []string
 	add := func(path string) {
 		if !seen[path] {
-			directories = append(directories, path)
+			directories = append( /*@ perm(1/2), @*/ directories, path)
 			seen[path] = true
 		}
 	}
@@ -206,7 +206,7 @@ func collectApplyFiles(ctx context.Context, options managedApply, effective map[
 		return nil, err
 	}
 	files := []v2apply.File{file}
-	var network networkEffective
+	var network /*@@@*/ networkEffective
 	if err := json.Unmarshal(file.Data, &network); err != nil {
 		return nil, err
 	}
@@ -230,13 +230,13 @@ func collectApplyFiles(ctx context.Context, options managedApply, effective map[
 	if err != nil {
 		return nil, err
 	}
-	files = append(files, caddy, portal)
+	files = append( /*@ perm(1/2), @*/ files, caddy, portal)
 
 	bound, err := bindVLANParent(effective, options.vlanParent)
 	if err != nil {
 		return nil, err
 	}
-	var boundNetwork networkEffective
+	var boundNetwork /*@@@*/ networkEffective
 	if err := json.Unmarshal(bound, &boundNetwork); err != nil {
 		return nil, err
 	}
@@ -246,18 +246,18 @@ func collectApplyFiles(ctx context.Context, options managedApply, effective map[
 	if err != nil {
 		return nil, err
 	}
-	files = append(files, systemd...)
+	files = append( /*@ perm(1/2), @*/ files, systemd...)
 	backup, err := applyBackupProjection(file.Data, options.output.inventory, options.output.resticPaths)
 	if err != nil {
 		return nil, err
 	}
-	files = append(files, backup...)
+	files = append( /*@ perm(1/2), @*/ files, backup...)
 	if options.firewalld {
 		firewall, err := applyFirewalldProjection(network, options.output.firewalld, options.lanZone)
 		if err != nil {
 			return nil, err
 		}
-		files = append(files, firewall...)
+		files = append( /*@ perm(1/2), @*/ files, firewall...)
 	}
 	return files, nil
 }
@@ -301,7 +301,7 @@ func applyStaleProjection(root string, current map[string]bool) ([]string, error
 			return err
 		}
 		if !current[path] && staleProjectionName(relative) {
-			stale = append(stale, path)
+			stale = append( /*@ perm(1/2), @*/ stale, path)
 		}
 		return nil
 	})
@@ -397,12 +397,13 @@ func applyProjectionBundle(ctx context.Context, options managedApply, effective,
 			}
 		}
 	}
-	request.Files = append(request.Files, publishedPlan)
+	request.Files = append( /*@ perm(1/2), @*/ request.Files, publishedPlan)
 	request.Changed = changed.sorted()
 	return v2apply.Run(ctx, request)
 }
 
 func (options managedApply) publish(ctx context.Context, effective, plan map[string]any, revision, snapshotDigest string, stderr io.Writer) (err error) {
+	// @ share err
 	root := filepath.Dir(options.output.effective)
 	compatibility := map[string]string{}
 	for _, path := range options.output.paths() {
@@ -463,6 +464,7 @@ func (options managedApply) publish(ctx context.Context, effective, plan map[str
 }
 
 func (options managedApply) run(ctx context.Context, stderr io.Writer) (err error) {
+	// @ share err
 	lock, err := lockAuthority(options.spec, -1)
 	if err != nil {
 		return err
@@ -503,7 +505,7 @@ func (options managedApply) run(ctx context.Context, stderr io.Writer) (err erro
 }
 
 func runManagedApply(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	options := defaultManagedApply()
+	options /*@@@*/ := defaultManagedApply()
 	flags := flag.NewFlagSet("apply", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.StringVar(&options.spec, "spec", options.spec, "desired V2 authority YAML")
@@ -532,9 +534,9 @@ func runManagedApply(ctx context.Context, args []string, stdout, stderr io.Write
 		}
 		options.platform = ""
 	}
-	paths := append(options.output.paths(), &options.spec, &options.schema, &options.systemd.appRoot)
+	paths := append( /*@ perm(1/2), @*/ options.output.paths(), &options.spec, &options.schema, &options.systemd.appRoot)
 	if options.history != "" {
-		paths = append(paths, &options.history)
+		paths = append( /*@ perm(1/2), @*/ paths, &options.history)
 	}
 	for _, path := range paths {
 		absolute, err := filepath.Abs(*path)

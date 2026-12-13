@@ -150,7 +150,7 @@ func projectPortal(state portalEffective, adminGroup string) (portalProjection, 
 		if err != nil {
 			return portalProjection{}, fmt.Errorf("route %s: %w", id, err)
 		}
-		result.Entries = append(result.Entries, portalEntry{
+		result.Entries = append( /*@ perm(1/2), @*/ result.Entries, portalEntry{
 			ID: id, Service: route.Service, Route: route.Route,
 			Label:       cmp.Or(route.Portal.Title, service.Name, route.Service),
 			Description: cmp.Or(route.Portal.Description, service.Description),
@@ -172,7 +172,7 @@ func runPortal(args []string, input io.Reader, stdout, stderr io.Writer) int {
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
 		return 2
 	}
-	var state portalEffective
+	var state /*@@@*/ portalEffective
 	raw, err := io.ReadAll(io.LimitReader(input, maxEffectiveBytes+1))
 	if err != nil || len(raw) > maxEffectiveBytes || json.Unmarshal(raw, &state) != nil {
 		fmt.Fprintln(stderr, "invalid portal projection input")

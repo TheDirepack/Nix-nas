@@ -65,7 +65,7 @@ func ownedProjectionRoots(projection string) ([]string, error) {
 		}
 		path := filepath.Join(generations, entry.Name(), "systemd")
 		if path != current && ensureRealDirectory(path) == nil {
-			roots = append(roots, path)
+			roots = append( /*@ perm(1/2), @*/ roots, path)
 		}
 	}
 	return roots, nil
@@ -220,6 +220,7 @@ func (runtime runtimeProjection) updateLinks(links map[string]string) error {
 }
 
 func projectionFileHash(path string) (sum string, err error) {
+	// @ share err
 	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) // #nosec G304 G703 -- validated immutable generation file
 	if err != nil {
 		return "", err
