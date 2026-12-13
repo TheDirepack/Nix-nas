@@ -247,3 +247,16 @@ func TestPrepareStorageEmptyIsNoop(t *testing.T) {
 		t.Fatalf("canceled empty storage request: %v", err)
 	}
 }
+
+func TestMissingProjectionRootIsPrivate(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "apps")
+	set, err := openRoots([]string{path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer set.Close()
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm()&0o027 != 0 {
+		t.Fatalf("unexpected projection root permissions: %v, %v", info, err)
+	}
+}
