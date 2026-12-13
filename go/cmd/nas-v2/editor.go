@@ -77,7 +77,7 @@ func yamlValueNode(value any) (*yaml.Node, error) {
 			if err != nil {
 				return nil, err
 			}
-			node.Content = append(node.Content, keyNode, valueNode)
+			node.Content = append( /*@ perm(1/2), @*/ node.Content, keyNode, valueNode)
 		}
 		return node, nil
 	case []any:
@@ -87,7 +87,7 @@ func yamlValueNode(value any) (*yaml.Node, error) {
 			if err != nil {
 				return nil, err
 			}
-			node.Content = append(node.Content, child)
+			node.Content = append( /*@ perm(1/2), @*/ node.Content, child)
 		}
 		return node, nil
 	case json.Number:
@@ -97,13 +97,13 @@ func yamlValueNode(value any) (*yaml.Node, error) {
 		}
 		return &yaml.Node{Kind: yaml.ScalarNode, Tag: tag, Value: value.String()}, nil
 	default:
-		var node yaml.Node
+		var node /*@@@*/ yaml.Node
 		return &node, node.Encode(value)
 	}
 }
 
 func yamlEditBytes(node *yaml.Node) ([]byte, error) {
-	var buffer bytes.Buffer
+	var buffer /*@@@*/ bytes.Buffer
 	encoder := yaml.NewEncoder(&buffer)
 	encoder.SetIndent(2)
 	err := encoder.Encode(node)
@@ -132,7 +132,7 @@ func setYAMLMapEntry(node *yaml.Node, key string, value *yaml.Node) {
 		*current = *value
 		return
 	}
-	node.Content = append(node.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, value)
+	node.Content = append( /*@ perm(1/2), @*/ node.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, value)
 }
 
 func editableYAMLMap(parent *yaml.Node, key string, semantic map[string]any) (*yaml.Node, error) {
@@ -253,7 +253,7 @@ func replaceDesiredInput(input io.Reader, options offlineOptions, expected strin
 		return nil, err
 	}
 	if jsonInput {
-		var value map[string]any
+		var value /*@@@*/ map[string]any
 		decoder := json.NewDecoder(bytes.NewReader(raw))
 		decoder.UseNumber()
 		if err := decoder.Decode(&value); err != nil {
@@ -270,7 +270,7 @@ func replaceDesiredInput(input io.Reader, options offlineOptions, expected strin
 		if err != nil {
 			return nil, err
 		}
-		raw = append([]byte(editorPreamble), raw...)
+		raw = append( /*@ perm(1/2), @*/ []byte(editorPreamble), raw...)
 	}
 	document, err := v2spec.Parse(raw)
 	if err != nil {
@@ -286,7 +286,7 @@ func replaceDesiredInput(input io.Reader, options offlineOptions, expected strin
 func runEditor(args []string, input io.Reader, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("editor", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	var options offlineOptions
+	var options /*@@@*/ offlineOptions
 	flags.StringVar(&options.spec, "authority", "/var/lib/nas-control/services.yaml", "desired-state authority file")
 	flags.StringVar(&options.schema, "schema", "/etc/nas-control/managed-services-v3.schema.json", "V3 schema path")
 	flags.StringVar(&options.platform, "platform", "", "platform capability file")
@@ -303,7 +303,7 @@ func runEditor(args []string, input io.Reader, stdout, stderr io.Writer) int {
 	case "status":
 		result, err = compiledStatus(options.spec, options.schema, *effectivePath)
 	case "set-modes":
-		var modes map[string]string
+		var modes /*@@@*/ map[string]string
 		if err = decodeDescriptor(io.LimitReader(input, 16<<20), &modes); err == nil && modes != nil {
 			result, err = editDesiredModes(options.spec, modes, options)
 		} else if err == nil {

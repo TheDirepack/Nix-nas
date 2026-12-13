@@ -116,7 +116,7 @@ type reconcileUnits struct {
 }
 
 func (lifecycle reconcileLifecycle) units() (reconcileUnits, error) {
-	var sets reconcileUnits
+	var sets /*@@@*/ reconcileUnits
 	fields := []struct {
 		name    string
 		values  []string
@@ -160,6 +160,7 @@ func (lifecycle reconcileLifecycle) timeout() (time.Duration, error) {
 }
 
 func readReconcileFile(path string, required bool) (raw []byte, err error) {
+	// @ share err
 	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) // #nosec G304 G703 -- selected reconcile manifest or state
 	if !required && errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -187,7 +188,7 @@ func decodeReconcileFile(path string, required bool, state any) ([]byte, error) 
 	if err != nil || raw == nil {
 		return raw, err
 	}
-	var fields map[string]json.RawMessage
+	var fields /*@@@*/ map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
 		return nil, fmt.Errorf("state file %s must contain an object", path)
 	}
@@ -276,8 +277,8 @@ type reconcilePlan struct {
 }
 
 func planSystemdReconcile(args reconcileArgs) (reconcilePlan, error) {
-	var plan reconcilePlan
-	var manifest reconcileManifest
+	var plan /*@@@*/ reconcilePlan
+	var manifest /*@@@*/ reconcileManifest
 	if _, err := decodeReconcileFile(args.manifest, true, &manifest); err != nil {
 		return plan, err
 	}
@@ -334,7 +335,7 @@ func planSystemdReconcile(args reconcileArgs) (reconcilePlan, error) {
 	plan.next = reconcileState{reconcileLifecycle: manifest.reconcileLifecycle,
 		Links: systemd.sources, LinkHashes: systemd.hashes, QuadletLinks: quadlet.sources, QuadletHashes: quadlet.hashes}
 	if plan.next.ActivationTimeoutSeconds == nil {
-		seconds := int(systemctlReconcileTimeout / time.Second)
+		seconds /*@@@*/ := int(systemctlReconcileTimeout / time.Second)
 		plan.next.ActivationTimeoutSeconds = &seconds
 	}
 	plan.next.OwnedUnits, plan.next.StartUnits = plan.units.owned.sorted(), plan.units.start.sorted()
@@ -403,7 +404,7 @@ func (systemctl reconcileSystemctl) run(ctx context.Context, timeout time.Durati
 	defer cancel()
 	cmd := exec.CommandContext(deadline, string(systemctl), args...) // #nosec G204 G702 -- pinned systemctl with validated verbs and unit names
 	cmd.WaitDelay = time.Second
-	var output, diagnostic validatorDiagnostic
+	var output /*@@@*/, diagnostic /*@@@*/ validatorDiagnostic
 	cmd.Stdout, cmd.Stderr = &output, &diagnostic
 	err = cmd.Run()
 	stdout, detail = strings.TrimSpace(output.String()), strings.TrimSpace(diagnostic.String())
@@ -413,7 +414,7 @@ func (systemctl reconcileSystemctl) run(ctx context.Context, timeout time.Durati
 	if deadline.Err() != nil {
 		return stdout, detail, -1, fmt.Errorf("unable to execute systemctl %s: %w", strings.Join(args, " "), deadline.Err())
 	}
-	var exit *exec.ExitError
+	var exit /*@@@*/ *exec.ExitError
 	switch {
 	case err == nil:
 		return stdout, detail, 0, nil
@@ -471,7 +472,7 @@ func queueExpectedUnits(ctx context.Context, systemctl reconcileSystemctl, start
 	recovery := reconcileRecovery{Queued: []string{}, Diagnostics: []string{}}
 	gates := map[string][]string{}
 	for gate, owner := range readinessOwners {
-		gates[owner] = append(gates[owner], gate)
+		gates[owner] = append( /*@ perm(1/2), @*/ gates[owner], gate)
 	}
 	for owner := range gates {
 		slices.Sort(gates[owner])
@@ -486,25 +487,25 @@ func queueExpectedUnits(ctx context.Context, systemctl reconcileSystemctl, start
 			continue
 		}
 		if !time.Now().Before(stop) {
-			recovery.Diagnostics = append(recovery.Diagnostics, unit+": recovery time budget exhausted; not queued")
+			recovery.Diagnostics = append( /*@ perm(1/2), @*/ recovery.Diagnostics, unit+": recovery time budget exhausted; not queued")
 			continue
 		}
 		state := systemctl.stateWithin(ctx, unit, recoveryCallTimeout)
 		if state == "" {
-			recovery.Diagnostics = append(recovery.Diagnostics, unit+": state unavailable; not queued")
+			recovery.Diagnostics = append( /*@ perm(1/2), @*/ recovery.Diagnostics, unit+": state unavailable; not queued")
 			continue
 		}
 		if state != "inactive" {
 			if state != "active" && state != "reloading" && state != "refreshing" {
-				recovery.Diagnostics = append(recovery.Diagnostics, unit+": "+state+"; not queued")
+				recovery.Diagnostics = append( /*@ perm(1/2), @*/ recovery.Diagnostics, unit+": "+state+"; not queued")
 			}
 			continue
 		}
-		batch := append([]string{unit}, gates[unit]...)
-		args := append([]string{"--no-block", "start"}, batch...)
+		batch := append( /*@ perm(1/2), @*/ []string{unit}, gates[unit]...)
+		args := append( /*@ perm(1/2), @*/ []string{"--no-block", "start"}, batch...)
 		_, detail, code, err := systemctl.run(ctx, recoveryCallTimeout, args...)
 		if err != nil {
-			recovery.Diagnostics = append(recovery.Diagnostics, unit+": "+err.Error())
+			recovery.Diagnostics = append( /*@ perm(1/2), @*/ recovery.Diagnostics, unit+": "+err.Error())
 			continue
 		}
 		if code != 0 {
@@ -512,10 +513,10 @@ func queueExpectedUnits(ctx context.Context, systemctl reconcileSystemctl, start
 			if len(detail) > 500 {
 				detail = detail[:500]
 			}
-			recovery.Diagnostics = append(recovery.Diagnostics, unit+": start could not be queued: "+detail)
+			recovery.Diagnostics = append( /*@ perm(1/2), @*/ recovery.Diagnostics, unit+": start could not be queued: "+detail)
 			continue
 		}
-		recovery.Queued = append(recovery.Queued, batch...)
+		recovery.Queued = append( /*@ perm(1/2), @*/ recovery.Queued, batch...)
 	}
 	return recovery
 }
@@ -555,7 +556,7 @@ func (tx *systemdTransaction) snapshot(ctx context.Context) error {
 		state := tx.systemctl.state(ctx, unit)
 		tx.initial[unit] = state
 		if !stableUnitState(state) {
-			unstable = append(unstable, unit)
+			unstable = append( /*@ perm(1/2), @*/ unstable, unit)
 		}
 	}
 	if len(unstable) != 0 {
@@ -695,7 +696,7 @@ func (tx *systemdTransaction) applyChanges(ctx context.Context, statePath string
 	}
 	if len(tx.runReadiness) != 0 {
 		tx.attemptedReadiness.add(tx.runReadiness)
-		if err := tx.systemctl.checked(ctx, tx.timeout, append([]string{"restart"}, tx.runReadiness.sorted()...)...); err != nil {
+		if err := tx.systemctl.checked(ctx, tx.timeout, append( /*@ perm(1/2), @*/ []string{"restart"}, tx.runReadiness.sorted()...)...); err != nil {
 			return result, err
 		}
 		restarted.add(tx.runReadiness)
@@ -705,7 +706,7 @@ func (tx *systemdTransaction) applyChanges(ctx context.Context, statePath string
 		return result, err
 	}
 	tx.stateCommitAttempted = true
-	if err := commit(statePath, append(raw, '\n')); err != nil {
+	if err := commit(statePath, append( /*@ perm(1/2), @*/ raw, '\n')); err != nil {
 		return result, err
 	}
 	start.add(restarted)
@@ -768,7 +769,7 @@ func (tx *systemdTransaction) rollback(ctx context.Context, args reconcileArgs, 
 	var failures []error
 	record := func(err error) {
 		if err != nil {
-			failures = append(failures, err)
+			failures = append( /*@ perm(1/2), @*/ failures, err)
 		}
 	}
 	if len(tx.activated) != 0 {
@@ -810,7 +811,7 @@ func (tx *systemdTransaction) rollback(ctx context.Context, args reconcileArgs, 
 	var priorFailures []string
 	for _, gate := range tx.attemptedReadiness.sorted() {
 		if tx.initial[gate] == "failed" {
-			priorFailures = append(priorFailures, gate)
+			priorFailures = append( /*@ perm(1/2), @*/ priorFailures, gate)
 			continue
 		}
 		if len(failures) != 0 || activeUnitState(tx.initial[gate]) {
@@ -836,7 +837,7 @@ func (tx *systemdTransaction) rollback(ctx context.Context, args reconcileArgs, 
 	if len(failures) != 0 {
 		messages := make([]string, 0, len(failures))
 		for _, err := range failures {
-			messages = append(messages, err.Error())
+			messages = append( /*@ perm(1/2), @*/ messages, err.Error())
 		}
 		detail += "; rollback failed: " + strings.Join(messages, "; ")
 	}
@@ -876,7 +877,7 @@ func reconcileSystemd(ctx context.Context, args reconcileArgs, commit func(strin
 func runSystemdReconcile(ctx context.Context, argv []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("systemd-reconcile", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	var args reconcileArgs
+	var args /*@@@*/ reconcileArgs
 	flags.StringVar(&args.manifest, "manifest", "", "generated systemd manifest")
 	flags.StringVar(&args.state, "state", "/run/nas-control/systemd-reconciled.json", "reconciled state file")
 	flags.StringVar(&args.projection, "projection-root", "", "selected systemd generation")

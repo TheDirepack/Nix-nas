@@ -44,14 +44,14 @@ func (vm vmDescriptor) command(parent context.Context, args ...string) (string, 
 	ctx, cancel := context.WithTimeout(parent, time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, vm.Virsh, args...) // #nosec G204 G702 -- pinned virsh and a validated domain or XML path
-	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	cmd.Env = append( /*@ perm(1/2), @*/ os.Environ(), "LC_ALL=C")
 	output, err := cmd.Output()
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
 	if err != nil {
 		detail := strings.TrimSpace(string(output))
-		var exit *exec.ExitError
+		var exit /*@@@*/ *exec.ExitError
 		if errors.As(err, &exit) && len(exit.Stderr) != 0 {
 			detail = strings.TrimSpace(string(exit.Stderr))
 		}
@@ -62,7 +62,7 @@ func (vm vmDescriptor) command(parent context.Context, args ...string) (string, 
 
 func (vm vmDescriptor) stopped(ctx context.Context) (bool, error) {
 	state, err := vm.command(ctx, "domstate", vm.Domain)
-	var status *exec.ExitError
+	var status /*@@@*/ *exec.ExitError
 	switch {
 	case errors.As(err, &status):
 		return true, nil
@@ -123,7 +123,7 @@ func runVM(ctx context.Context, args []string, stderr io.Writer) int {
 		flags.Usage()
 		return 2
 	}
-	vm := vmDescriptor{ShutdownTimeoutSeconds: 180}
+	vm /*@@@*/ := vmDescriptor{ShutdownTimeoutSeconds: 180}
 	err := readDescriptor(*path, &vm)
 	if err == nil {
 		err = vm.validate()

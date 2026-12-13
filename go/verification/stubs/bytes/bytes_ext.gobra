@@ -97,3 +97,17 @@ type Buffer struct {
 
 type Reader struct {
 }
+
+preserves acc(b.Mem(), _)
+decreases _
+func (b *Buffer) String() string
+
+preserves acc(b.Mem(), _)
+ensures n >= 0
+decreases _
+func (b *Buffer) Len() (n int)
+
+preserves b.Mem()
+ensures n == len(s) && err == nil
+decreases _
+func (b *Buffer) WriteString(s string) (n int, err error)

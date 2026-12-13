@@ -39,7 +39,7 @@ type restoreVerification struct {
 }
 
 func loadBackupInventory(path string) (backupInventory, error) {
-	var inventory backupInventory
+	var inventory /*@@@*/ backupInventory
 	// The installed compatibility path is a symlink into an immutable generation.
 	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil {
@@ -141,7 +141,7 @@ func (verifier backupRestoreVerifier) nonemptySnapshots(path, id string) ([]stri
 			return nil, fmt.Errorf("unable to inspect restored ZFS snapshot %s for %q: %w", candidate, id, err)
 		}
 		if len(children) != 0 {
-			candidates = append(candidates, candidate)
+			candidates = append( /*@ perm(1/2), @*/ candidates, candidate)
 		}
 	}
 	return candidates, nil
@@ -172,7 +172,7 @@ func (verifier backupRestoreVerifier) dumpFiles(path string) ([]string, bool, er
 			return err
 		}
 		nonempty = nonempty || info.Size() != 0
-		files = append(files, relative)
+		files = append( /*@ perm(1/2), @*/ files, relative)
 		return nil
 	})
 	return files, nonempty, err
@@ -181,6 +181,7 @@ func (verifier backupRestoreVerifier) dumpFiles(path string) ([]string, bool, er
 const sqliteHeader = "SQLite format 3\x00"
 
 func (verifier backupRestoreVerifier) header(path string) (raw []byte, err error) {
+	// @ share err
 	file, err := verifier.root.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
@@ -210,7 +211,7 @@ func verifyBackupTool(ctx context.Context, binary, description, path string, exa
 	defer cancel()
 	cmd := exec.CommandContext(deadline, tool.String(), argv...) // #nosec G204 G702 -- pinned verifier, fixed options, and a confined restore path
 	cmd.WaitDelay = time.Second
-	var stdout, stderr validatorDiagnostic
+	var stdout /*@@@*/, stderr /*@@@*/ validatorDiagnostic
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err = cmd.Run()
 	if deadline.Err() != nil {
@@ -270,7 +271,7 @@ func (verifier backupRestoreVerifier) checkNativeDump(ctx context.Context, path 
 }
 
 func (verifier backupRestoreVerifier) verifyResource(ctx context.Context, resource backupResource) (restoredResource, error) {
-	result := restoredResource{ID: resource.ID, Consistency: resource.Consistency, Sources: []string{}}
+	result /*@@@*/ := restoredResource{ID: resource.ID, Consistency: resource.Consistency, Sources: []string{}}
 	if resource.ID == "" || resource.Consistency == "" {
 		return result, errors.New("compiled V2 backup inventory contains an invalid resource")
 	}
@@ -285,7 +286,7 @@ func (verifier backupRestoreVerifier) verifyResource(ctx context.Context, resour
 		if _, err := verifier.root.Stat(path); err != nil {
 			return result, fmt.Errorf("restored backup resource %q is missing at %s: %w", resource.ID, path, err)
 		}
-		result.Sources = append(result.Sources, filepath.Join(verifier.root.Name(), path))
+		result.Sources = append( /*@ perm(1/2), @*/ result.Sources, filepath.Join(verifier.root.Name(), path))
 		if resource.Consistency != "native-dump" {
 			continue
 		}
@@ -307,6 +308,7 @@ func (verifier backupRestoreVerifier) verifyResource(ctx context.Context, resour
 }
 
 func verifyBackup(ctx context.Context, inventoryPath, restoreRoot, sqlite, pgRestore string) (result restoreVerification, err error) {
+	// @ share err
 	inventory, err := loadBackupInventory(inventoryPath)
 	if err != nil {
 		return result, err
@@ -327,7 +329,7 @@ func verifyBackup(ctx context.Context, inventoryPath, restoreRoot, sqlite, pgRes
 		if err != nil {
 			return result, err
 		}
-		result.Resources = append(result.Resources, entry)
+		result.Resources = append( /*@ perm(1/2), @*/ result.Resources, entry)
 	}
 	return result, nil
 }

@@ -7,3 +7,6 @@ package unicode
 
 decreases _
 func IsControl(r rune) (r0 bool)
+
+decreases _
+func IsSpace(r rune) bool

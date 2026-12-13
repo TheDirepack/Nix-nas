@@ -190,7 +190,7 @@ func runReadiness(ctx context.Context, args []string, stdout, stderr io.Writer) 
 		fmt.Fprintln(stderr, "usage: nas-v2 readiness --config FILE [--systemctl FILE]")
 		return 2
 	}
-	descriptor := &readinessDescriptor{TimeoutSeconds: 60, IntervalMilliseconds: 500}
+	descriptor /*@@@*/ := &readinessDescriptor{TimeoutSeconds: 60, IntervalMilliseconds: 500}
 	err := readDescriptor(*path, &descriptor)
 	switch {
 	case err != nil:

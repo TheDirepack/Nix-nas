@@ -50,7 +50,7 @@ func compileDocument(document map[string]any, options offlineOptions, resolveDev
 	if err != nil {
 		return nil, err
 	}
-	var inventory v2spec.Platform
+	var inventory /*@@@*/ v2spec.Platform
 	if options.platform != "" {
 		if err := readDescriptor(options.platform, &inventory); err != nil {
 			return nil, fmt.Errorf("unable to read platform capability inventory: %w", err)
@@ -103,7 +103,7 @@ func readInstalledSchema(path string) ([]byte, error) {
 }
 
 func runOffline(command string, args []string, input io.Reader, stdout, stderr io.Writer) int {
-	options := initialOfflineOptions()
+	options /*@@@*/ := initialOfflineOptions()
 	flags := flag.NewFlagSet("nas-v2 "+command, flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	fromStdin := command == "compile-snapshot" || command == "validate-snapshot"
@@ -171,7 +171,7 @@ func runOffline(command string, args []string, input io.Reader, stdout, stderr i
 	}
 	if err != nil {
 		details := map[string]any{"message": err.Error()}
-		var documentErr *v2spec.DocumentError
+		var documentErr /*@@@*/ *v2spec.DocumentError
 		if errors.As(err, &documentErr) {
 			details["type"] = "ManagedServicesV2Error"
 			details["code"] = documentErr.Code

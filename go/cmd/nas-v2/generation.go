@@ -129,7 +129,7 @@ func sealGeneration(path string, gid int) error {
 			return err
 		}
 		if d.IsDir() {
-			dirs = append(dirs, name)
+			dirs = append( /*@ perm(1/2), @*/ dirs, name)
 		} else if d.Type().IsRegular() {
 			info, err := d.Info()
 			if err != nil {
@@ -138,7 +138,7 @@ func sealGeneration(path string, gid int) error {
 			if stat, ok := info.Sys().(*syscall.Stat_t); !ok || stat.Nlink != 1 {
 				return fmt.Errorf("generation entry %s must not share its inode", name)
 			}
-			files = append(files, name)
+			files = append( /*@ perm(1/2), @*/ files, name)
 		} else {
 			return fmt.Errorf("generation entry %s must be a regular file or directory", name)
 		}
@@ -401,7 +401,7 @@ func pruneGenerations(root, current string, retain int) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		candidates = append(candidates, candidate{entry.Name(), info.ModTime()})
+		candidates = append( /*@ perm(1/2), @*/ candidates, candidate{entry.Name(), info.ModTime()})
 	}
 	slices.SortFunc(candidates, func(a, b candidate) int {
 		return cmp.Or(b.modified.Compare(a.modified), cmp.Compare(b.name, a.name))
@@ -412,7 +412,7 @@ func pruneGenerations(root, current string, retain int) ([]string, error) {
 		if err := discardGeneration(path, current); err != nil {
 			return nil, fmt.Errorf("unable to prune old generation %s: %w", path, err)
 		}
-		removed = append(removed, path)
+		removed = append( /*@ perm(1/2), @*/ removed, path)
 	}
 	return removed, nil
 }
@@ -442,7 +442,7 @@ func runGeneration(args []string, input io.Reader, stdout, stderr io.Writer) int
 	case "allocate":
 		result, err = reserveGeneration(*root, *revision)
 	case "publish":
-		var publication generationPublication
+		var publication /*@@@*/ generationPublication
 		err = decodeDescriptor(io.LimitReader(input, 1<<20), &publication)
 		if err == nil {
 			result, err = publication.publish(syncArtifactDirectory)
