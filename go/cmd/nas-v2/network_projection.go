@@ -167,7 +167,7 @@ type nativeFirewallProjection struct {
 }
 
 func (projection *nativeFirewallProjection) add(owner, target string, object any) error {
-	if _, exists := projection.objects[target]; exists {
+	if _, present := projection.objects[target]; present {
 		return fmt.Errorf("duplicate generated firewalld target %q", target)
 	}
 	projection.objects[target] = object

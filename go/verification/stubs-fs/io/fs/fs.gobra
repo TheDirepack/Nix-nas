@@ -94,3 +94,5 @@ type PathError struct {
 type WalkDirFunc = func(path string, d DirEntry, err error) error
 
 var ErrNotExist error
+
+var ErrExist error

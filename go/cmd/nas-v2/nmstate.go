@@ -103,8 +103,8 @@ func compileVLANs(effective vlanEffective, defaultParent string) (nmstateInterfa
 		if err != nil {
 			return nmstateInterfaces{}, err
 		}
-		value := binding{id: id, parent: parent, table: 1_000_000_000 + number%3_000_000_000}
-		if other, exists := bindings[key]; exists && other != value {
+		value := binding{id: id, parent: parent, table: 1000000000 + number%3000000000}
+		if other, present := bindings[key]; present && other != value {
 			return nmstateInterfaces{}, errors.New("network VLAN binding collision")
 		}
 		bindings[key] = value

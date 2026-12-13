@@ -38,8 +38,8 @@ func sourceWatchPathValue(path string) (string, error) {
 }
 
 func beneathPath(root, path string) bool {
-	rel, err := filepath.Rel(root, path)
-	return err == nil && filepath.IsLocal(rel)
+	relativePath, err := filepath.Rel(root, path)
+	return err == nil && filepath.IsLocal(relativePath)
 }
 
 func managedSource(root, serviceID, value string) (string, error) {

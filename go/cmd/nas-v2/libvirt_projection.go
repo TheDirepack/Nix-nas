@@ -302,11 +302,11 @@ func projectVM(effective vmProjectEffective, id, appRoot string) (vmProjectResul
 	if err != nil {
 		return vmProjectResult{}, err
 	}
-	domain, err := parseVMDomain(raw)
+	vmDomain, err := parseVMDomain(raw)
 	if err != nil {
 		return vmProjectResult{}, err
 	}
-	names := domain.named("name")
+	names := vmDomain.named("name")
 	if len(names) != 1 {
 		return vmProjectResult{}, errors.New("VM domain XML must contain exactly one non-empty <name>")
 	}
@@ -314,7 +314,7 @@ func projectVM(effective vmProjectEffective, id, appRoot string) (vmProjectResul
 	if name == "" || strings.HasPrefix(name, "-") || strings.ContainsAny(name, "\x00\r\n") {
 		return vmProjectResult{}, errors.New("VM domain name is unsafe")
 	}
-	deviceElements := domain.named("devices")
+	deviceElements := vmDomain.named("devices")
 	if len(deviceElements) > 1 {
 		return vmProjectResult{}, errors.New("VM domain XML may contain only one <devices> element")
 	}
@@ -324,7 +324,7 @@ func projectVM(effective vmProjectEffective, id, appRoot string) (vmProjectResul
 	}
 	var backing string
 	if len(service.Storage) != 0 {
-		existing := domain.first("memoryBacking")
+		existing := vmDomain.first("memoryBacking")
 		if existing == nil {
 			backing = "<memoryBacking><source type=\"memfd\"/><access mode=\"shared\"/></memoryBacking>\n"
 		} else if existing.first("source").attribute("type") != "memfd" || existing.first("access").attribute("mode") != "shared" {
@@ -338,7 +338,7 @@ func projectVM(effective vmProjectEffective, id, appRoot string) (vmProjectResul
 	if err := addVMAccelerators(&additions, service, devices); err != nil {
 		return vmProjectResult{}, err
 	}
-	rendered := vmXMLWithAdditions(raw, domain, devices, backing, additions.Bytes())
+	rendered := vmXMLWithAdditions(raw, vmDomain, devices, backing, additions.Bytes())
 	return vmProjectResult{Source: source, Domain: name, XML: rendered}, nil
 }
 

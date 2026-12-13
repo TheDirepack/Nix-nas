@@ -84,8 +84,8 @@ func (input systemdAttachmentInput) protectedHome(destination, label string) err
 
 func (input systemdAttachmentInput) storageLines(lines []string) ([]string, error) {
 	for _, attachment := range input.Service.Storage {
-		resource, exists := input.StorageResources[attachment.Resource]
-		if !exists {
+		resource, present := input.StorageResources[attachment.Resource]
+		if !present {
 			return nil, fmt.Errorf("storage resource %q is missing from effective state", attachment.Resource)
 		}
 		source, err := systemdAttachmentPath(resource.Path, "storage resource path")
@@ -122,8 +122,8 @@ func (input systemdAttachmentInput) credentialLines(lines []string) ([]string, e
 	seenIDs, seenMounts := map[string]bool{}, map[string]bool{}
 	for _, attachment := range input.Service.Credentials {
 		id := attachment.Credential
-		credential, exists := input.Credentials[id]
-		if !exists {
+		credential, present := input.Credentials[id]
+		if !present {
 			return nil, fmt.Errorf("credential %q is missing from effective state", id)
 		}
 		path, err := systemdAttachmentPath(credential.Path, "credential path")

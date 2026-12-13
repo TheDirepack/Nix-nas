@@ -357,12 +357,12 @@ func (guard rollbackGuard) fireWithClaimWriter(ctx context.Context, seconds int,
 	var claimed bool
 	outcome := ""
 	err := guard.transaction(func(record *guardRecord) error {
-		exists, matches := record != nil, false
-		if exists {
+		present, matches := record != nil, false
+		if present {
 			outcome = record.State
 			matches = slices.Equal(record.RollbackCommand, command)
 		}
-		next, selected := v2request.ClaimRollback(exists, outcome, matches)
+		next, selected := v2request.ClaimRollback(present, outcome, matches)
 		if !selected {
 			switch outcome {
 			case guardCancelled, guardCompleted, guardFailed, guardCollected:

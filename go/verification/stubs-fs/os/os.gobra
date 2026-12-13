@@ -239,3 +239,18 @@ var Stderr *File
 var Stdin *File
 
 var Stdout *File
+
+decreases _
+func (r *Root) MkdirAll(name string, mode FileMode) error
+
+decreases _
+func (r *Root) Chown(name string, uid int, gid int) error
+
+decreases _
+func (r *Root) Link(oldname string, newname string) error
+
+decreases _
+func (r *Root) Name() string
+
+decreases _
+func Getpid() int

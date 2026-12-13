@@ -78,15 +78,15 @@ type reconcileResult struct {
 
 type reconcileSet map[string]bool
 
-func (set reconcileSet) sorted() []string {
-	if len(set) == 0 {
+func (members reconcileSet) sorted() []string {
+	if len(members) == 0 {
 		return []string{}
 	}
-	return slices.Sorted(maps.Keys(set))
+	return slices.Sorted(maps.Keys(members))
 }
 
-func (set reconcileSet) without(others ...reconcileSet) reconcileSet {
-	result := maps.Clone(set)
+func (members reconcileSet) without(others ...reconcileSet) reconcileSet {
+	result := maps.Clone(members)
 	for _, other := range others {
 		for unit := range other {
 			delete(result, unit)
@@ -95,9 +95,9 @@ func (set reconcileSet) without(others ...reconcileSet) reconcileSet {
 	return result
 }
 
-func (set reconcileSet) intersect(other reconcileSet) reconcileSet {
+func (members reconcileSet) intersect(other reconcileSet) reconcileSet {
 	result := reconcileSet{}
-	for unit := range set {
+	for unit := range members {
 		if other[unit] {
 			result[unit] = true
 		}
@@ -105,9 +105,9 @@ func (set reconcileSet) intersect(other reconcileSet) reconcileSet {
 	return result
 }
 
-func (set reconcileSet) add(others ...reconcileSet) {
+func (members reconcileSet) add(others ...reconcileSet) {
 	for _, other := range others {
-		maps.Copy(set, other)
+		maps.Copy(members, other)
 	}
 }
 
@@ -118,22 +118,22 @@ type reconcileUnits struct {
 func (lifecycle reconcileLifecycle) units() (reconcileUnits, error) {
 	var sets reconcileUnits
 	fields := []struct {
-		name   string
-		values []string
-		set    *reconcileSet
+		name    string
+		values  []string
+		members *reconcileSet
 	}{
 		{"ownedUnits", lifecycle.OwnedUnits, &sets.owned}, {"startUnits", lifecycle.StartUnits, &sets.start},
 		{"stopUnits", lifecycle.StopUnits, &sets.stop}, {"readinessUnits", lifecycle.ReadinessUnits, &sets.readiness},
 	}
 	for _, field := range fields {
-		set := reconcileSet{}
+		members := reconcileSet{}
 		for _, unit := range field.values {
 			if !safeReconcileUnit(unit) {
 				return sets, fmt.Errorf("manifest field %s must contain safe unit names", field.name)
 			}
-			set[unit] = true
+			members[unit] = true
 		}
-		*field.set = set
+		*field.members = members
 	}
 	for unit := range lifecycle.Fingerprints {
 		if !safeReconcileUnit(unit) {
@@ -375,7 +375,7 @@ func (plan *reconcilePlan) classifyChanges(systemd, quadlet projectedLinks) {
 		}
 	}
 	for unit, digest := range next.Fingerprints {
-		if priorDigest, exists := previous.Fingerprints[unit]; !exists || digest != priorDigest {
+		if priorDigest, present := previous.Fingerprints[unit]; !present || digest != priorDigest {
 			plan.changed[unit] = true
 		}
 	}
@@ -653,7 +653,7 @@ func (tx *systemdTransaction) detectDependencyStarts(ctx context.Context, includ
 	return nil
 }
 
-func (tx *systemdTransaction) apply(ctx context.Context, statePath string, commit func(string, []byte) error) (reconcileResult, error) {
+func (tx *systemdTransaction) applyChanges(ctx context.Context, statePath string, commit func(string, []byte) error) (reconcileResult, error) {
 	var result reconcileResult
 	if err := tx.stopUnits(ctx); err != nil {
 		return result, err
@@ -866,7 +866,7 @@ func reconcileSystemd(ctx context.Context, args reconcileArgs, commit func(strin
 	if err := tx.snapshot(ctx); err != nil {
 		return reconcileResult{}, err
 	}
-	result, err := tx.apply(ctx, args.state, commit)
+	result, err := tx.applyChanges(ctx, args.state, commit)
 	if err != nil {
 		return result, tx.rollback(ctx, args, err)
 	}

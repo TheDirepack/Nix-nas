@@ -32,10 +32,11 @@ func prepareCaddyValidation(dir *os.Root, hostname string, probes, content []byt
 	return dir.WriteFile("Caddyfile", []byte(wrapper), 0o600)
 }
 
-type validatorDiagnostic struct{ bytes.Buffer }
+type validatorDiagnostic struct{ Buffer bytes.Buffer }
 
+func (out *validatorDiagnostic) String() string { return out.Buffer.String() }
 func (out *validatorDiagnostic) Write(data []byte) (int, error) {
-	remaining := max(0, 4000-out.Len())
+	remaining := max(0, 4000-out.Buffer.Len())
 	_, _ = out.Buffer.Write(data[:min(len(data), remaining)])
 	return len(data), nil
 }
@@ -61,11 +62,11 @@ func validateNativeArtifact(ctx context.Context, binary, command, hostname strin
 		args = []string{"validate", "--config", filepath.Join(dir, "Caddyfile"), "--adapter", "caddyfile"}
 		label = "Caddy rejected generated V2 configuration"
 	} else {
-		domain := filepath.Join(dir, "domain.xml")
+		vmDomain := filepath.Join(dir, "domain.xml")
 		if err := root.WriteFile("domain.xml", content, 0o600); err != nil {
 			return err
 		}
-		args = []string{domain}
+		args = []string{vmDomain}
 		label = "virt-xml-validate rejected derived domain XML"
 	}
 

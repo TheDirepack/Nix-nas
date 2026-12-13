@@ -1,0 +1,17 @@
+// +gobra
+
+package netip
+
+type Addr struct {}
+type Prefix struct {}
+
+func ParseAddr(s string) (Addr, error)
+func ParsePrefix(s string) (Prefix, error)
+func PrefixFrom(a Addr, bits int) Prefix
+func (a Addr) As4() [4]byte
+func (a Addr) BitLen() int
+func (a Addr) Is4() bool
+func (a Addr) Zone() string
+func (p Prefix) Masked() Prefix
+func (p Prefix) Addr() Addr
+func (p Prefix) String() string
