@@ -280,8 +280,15 @@ func (listener networkListener) port() (string, error) {
 	return port, nil
 }
 
-func comparePorts(a, b [2]string) int {
-	return firstComparison(cmp.Compare(a[0], b[0]), cmp.Compare(a[1], b[1]))
+func uniquePortPairs(ports [][2]string) [][2]string {
+	if len(ports) < 2 {
+		return ports
+	}
+	result := slices.Clone(ports)
+	slices.SortFunc(result, func(a, b [2]string) int {
+		return firstComparison(cmp.Compare(a[0], b[0]), cmp.Compare(a[1], b[1]))
+	})
+	return slices.Compact(result)
 }
 
 func (service networkService) firewallListeners(host bool) ([][2]string, [][3]string, error) {
@@ -309,8 +316,7 @@ func (service networkService) firewallListeners(host bool) ([][2]string, [][3]st
 		}
 		ports = append( /*@ perm(1/2), @*/ ports, [2]string{port, listener.Protocol})
 	}
-	slices.SortFunc(ports, comparePorts)
-	return slices.Compact(ports), forwards, nil
+	return uniquePortPairs(ports), forwards, nil
 }
 
 func (service networkService) firewallRoutes() ([][2]string, error) {
@@ -336,8 +342,7 @@ func (service networkService) firewallRoutes() ([][2]string, error) {
 		}
 		ports = append( /*@ perm(1/2), @*/ ports, [2]string{strconv.Itoa(port), "tcp"})
 	}
-	slices.SortFunc(ports, comparePorts)
-	return slices.Compact(ports), nil
+	return uniquePortPairs(ports), nil
 }
 
 func (projection *nativeFirewallProjection) serveIsolated(id, lanZone string, service networkService, policy networkPolicy) error {
@@ -440,8 +445,7 @@ func (projection *nativeFirewallProjection) serveApplications(effective networkE
 	if len(owners) == 0 {
 		return nil
 	}
-	slices.SortFunc(host.Ports, comparePorts)
-	host.Ports = slices.Compact(host.Ports)
+	host.Ports = uniquePortPairs(host.Ports)
 	slices.SortFunc(host.ForwardPorts, func(a, b [3]string) int {
 		return firstComparison(cmp.Compare(a[0], b[0]), cmp.Compare(a[1], b[1]), cmp.Compare(a[2], b[2]))
 	})
@@ -457,7 +461,7 @@ func (projection *nativeFirewallProjection) serveApplications(effective networkE
 }
 
 func readNetworkEffective(input io.Reader) (networkEffective, error) {
-	var state /*@@@*/ networkEffective
+	var state networkEffective
 	const maxBytes = 64 << 20
 	raw, err := io.ReadAll(io.LimitReader(input, maxBytes+1))
 	if err != nil || len(raw) > maxBytes || json.Unmarshal(raw, &state) != nil || state.Services == nil {

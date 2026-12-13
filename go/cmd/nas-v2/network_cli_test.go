@@ -1056,3 +1056,14 @@ func TestUniquePortsPreservesInput(t *testing.T) {
 		}
 	}
 }
+
+func TestUniquePortPairsUsesLexicalPortThenProtocol(t *testing.T) {
+	input := [][2]string{{"80", "udp"}, {"443", "tcp"}, {"80", "tcp"}, {"80", "udp"}, {"443", "tcp"}}
+	want := [][2]string{{"443", "tcp"}, {"80", "tcp"}, {"80", "udp"}}
+	if got := uniquePortPairs(input); !slices.Equal(got, want) {
+		t.Fatalf("port pairs = %v, want %v", got, want)
+	}
+	if uniquePortPairs(nil) != nil || uniquePortPairs([][2]string{}) == nil {
+		t.Fatal("empty port pairs changed JSON representation")
+	}
+}

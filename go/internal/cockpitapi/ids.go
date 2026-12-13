@@ -1,3 +1,7 @@
+// +gobra
+
+// @ dup pkgInvariant errJobID != nil && errPlanDigest != nil && errCapability != nil && errServiceID != nil && errActionName != nil && errServiceMode != nil && errDevices != nil
+
 package cockpitapi
 
 import (
@@ -42,6 +46,7 @@ type JobID struct{ s string }
 // @ ensures err == nil ==> len(res.String()) == 24
 // @ decreases
 func NewJobID(s string) (res JobID, err error) {
+	// @ openDupPkgInv
 	if len(s) != 24 || !lowerHex(s) {
 		return JobID{}, errJobID
 	}
@@ -62,6 +67,7 @@ type PlanDigest struct{ s string }
 // @ ensures err == nil ==> len(res.String()) == 64
 // @ decreases
 func NewPlanDigest(s string) (res PlanDigest, err error) {
+	// @ openDupPkgInv
 	if len(s) != 64 || !lowerHex(s) {
 		return PlanDigest{}, errPlanDigest
 	}
@@ -82,6 +88,7 @@ type Capability struct{ s string }
 // @ ensures err == nil ==> len(res.String()) == 48
 // @ decreases
 func NewCapability(s string) (res Capability, err error) {
+	// @ openDupPkgInv
 	if len(s) != 48 || !lowerHex(s) {
 		return Capability{}, errCapability
 	}
@@ -102,6 +109,7 @@ type ServiceID struct{ s string }
 // @ ensures err == nil ==> 0 < len(res.String()) && len(res.String()) <= 64
 // @ decreases
 func NewServiceID(s string) (res ServiceID, err error) {
+	// @ openDupPkgInv
 	if len(s) == 0 || len(s) > 64 || s[0] < 'a' || s[0] > 'z' {
 		return ServiceID{}, errServiceID
 	}
@@ -156,6 +164,7 @@ type ServiceMode struct{ s string }
 // @ ensures err == nil ==> res.String() == "off" || res.String() == "on-demand" || res.String() == "always"
 // @ decreases
 func NewServiceMode(s string) (res ServiceMode, err error) {
+	// @ openDupPkgInv
 	if s != "off" && s != "on-demand" && s != "always" {
 		return ServiceMode{}, errServiceMode
 	}
@@ -243,30 +252,45 @@ var errDevices = errors.New("devices must be a bounded list of non-empty strings
 // Devices is a bounded duplicate-free device list.
 type Devices struct{ list []Device }
 
-func NewDevices(items []string) (Devices, error) {
+// @ preserves forall j int :: { &items[j] } 0 <= j && j < len(items) ==> acc(&items[j], _)
+// @ ensures err == nil ==> len(res.list) == len(items) && len(res.list) <= 256
+// @ ensures err == nil ==> forall j int :: { &res.list[j] } 0 <= j && j < len(res.list) ==> acc(&res.list[j])
+func NewDevices(items []string) (res Devices, err error) {
+	// @ openDupPkgInv
 	if len(items) > 256 {
 		return Devices{}, errDevices
 	}
 	list := make([]Device, 0, len(items))
 	seen := make(map[string]bool, len(items))
-	for _, item := range items {
-		device, err := NewDevice(item)
-		if err != nil {
-			return Devices{}, err
+	// @ invariant 0 <= i && i <= len(items) && len(list) == i
+	// @ invariant acc(seen)
+	// @ invariant forall j int :: { &items[j] } 0 <= j && j < len(items) ==> acc(&items[j], _)
+	// @ invariant forall j int :: { &list[j] } 0 <= j && j < len(list) ==> acc(&list[j])
+	for i := 0; i < len(items); i++ {
+		item := items[i]
+		device, devErr := NewDevice(item)
+		if devErr != nil {
+			return Devices{}, devErr
 		}
 		if seen[item] {
 			return Devices{}, errors.New("First-start devices contain duplicates")
 		}
 		seen[item] = true
-		list = append(list, device)
+		list = append( /*@ perm(1/2), @*/ list, device)
 	}
 	return Devices{list}, nil
 }
 
-func (d Devices) Strings() []string {
-	out := make([]string, len(d.list))
-	for i, device := range d.list {
-		out[i] = device.s
+// @ preserves forall j int :: { &d.list[j] } 0 <= j && j < len(d.list) ==> acc(&d.list[j], _)
+// @ ensures len(out) == len(d.list)
+// @ ensures forall j int :: { &out[j] } 0 <= j && j < len(out) ==> acc(&out[j])
+func (d Devices) Strings() (out []string) {
+	out = make([]string, len(d.list))
+	// @ invariant 0 <= i && i <= len(d.list) && len(out) == len(d.list)
+	// @ invariant forall j int :: { &d.list[j] } 0 <= j && j < len(d.list) ==> acc(&d.list[j], _)
+	// @ invariant forall j int :: { &out[j] } 0 <= j && j < len(out) ==> acc(&out[j])
+	for i := 0; i < len(d.list); i++ {
+		out[i] = d.list[i].s
 	}
 	return out
 }

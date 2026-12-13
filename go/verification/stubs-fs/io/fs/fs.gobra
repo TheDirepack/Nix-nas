@@ -35,7 +35,8 @@ func (e *PathError) Error() string
 decreases _
 func (m FileMode) IsRegular() (r0 bool)
 
-decreases _
+pure
+decreases
 func (m FileMode) Perm() (r0 FileMode)
 
 decreases _
