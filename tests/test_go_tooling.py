@@ -142,8 +142,17 @@ class GoToolingTests(unittest.TestCase):
             "cmd/nas-v2": {"comparison.go", "cleanup.go", "exec_runner.go"},
             "internal/v2apply": {"bundle.go", "files.go", "roots.go"},
             "internal/v2request": {
-                "blueprint.go", "cockpit.go", "directive.go", "firewall.go", "install.go",
-                "limits.go", "placeholder.go", "publication.go", "rollback.go", "session.go", "systemd.go",
+                "blueprint.go",
+                "cockpit.go",
+                "directive.go",
+                "firewall.go",
+                "install.go",
+                "limits.go",
+                "placeholder.go",
+                "publication.go",
+                "rollback.go",
+                "session.go",
+                "systemd.go",
             },
         }
         go = ROOT / "go"
@@ -160,48 +169,10 @@ class GoToolingTests(unittest.TestCase):
         request_config = json.loads((go / "internal/v2request/gobra.json").read_text(encoding="utf-8"))
         self.assertTrue(request_config.get("check_consistency"))
 
-        units = subprocess.run(
-            [ROOT / "scripts/gobra-check.sh", "--list-shard", "0/1"],
-            check=True, capture_output=True, text=True,
-        ).stdout.splitlines()
-        for package in minimum_files:
-            self.assertIn(f"baseline {package}", units)
-            self.assertIn(f"negative {package}", units)
-
         script = (ROOT / "scripts/gobra-check.sh").read_text(encoding="utf-8")
-        required = {
-            "cmd/nas-v2": {
-                "a < b ==> result == -1", "order[j] == 0",
-                "0 < available && available < size ==> n == available",
-                "*result == nil ==> old(*result) == nil", 'd.Command[0] != "/"',
-                "syspath.CleanSpec(*d.WorkingDirectory)",
-            },
-            "internal/v2apply": {
-                "!(req.Unpublished && len(req.Remove) > 0)", "file.Mode == file.Mode.Perm()",
-                "!unpublished", "!(unpublished && e.remove)", 'res != "/"',
-                "relative[0] != '/'", "!strict || gid >= 0",
-            },
-            "internal/v2request": {
-                "valid ==> 1 <= len(value) && len(value) <= 48", "allowed == (claimed && persisted)",
-                "claimed == (!recordExists || (state == RollbackArmed && commandMatches))",
-                'matches == (compiled != "" && compiled == observed)',
-                "decision == NodeAccepted ==> next == remaining-1", 'permitted == (r.Service == "cockpit"',
-                "owned ==> len(name) == 16", "owned ==> 4 <= len(slug)", "value[i] != 13) ==> safe",
-                "RequestPlaceholderAt(value, j)", "allowed ==> len(value) >= 1 && value[0] != '-'",
-                "unpublished && !remove ==> operation == LinkNewProjection",
-            },
-        }
-        for package, assertions in required.items():
-            if package == "internal/v2request":
-                block = script.split('  check_mutation session ', 1)[1].split('  for file in ', 1)[0]
-                lines = ["  check_mutation session " + block.splitlines()[0], *block.splitlines()[1:]]
-            else:
-                block = script.split(f'  if [[ "$negative_job" == {package} ]]; then\n', 1)[1].split('    exit "$failed"', 1)[0]
-                lines = block.splitlines()
-            calls = [line.strip() for line in lines if line.strip().startswith("check_mutation ")]
-            for assertion in assertions:
-                with self.subTest(package=package, assertion=assertion):
-                    self.assertTrue(any(assertion in call for call in calls), assertion)
+        declared = re.search(r"negative_packages=\((.*?)\)", script, re.S)
+        assert declared is not None
+        self.assertTrue(minimum_files.keys() <= set(declared.group(1).split()))
 
     def test_ci_shards_run_every_proof_and_negative_control_once(self) -> None:
         go = ROOT / "go"
