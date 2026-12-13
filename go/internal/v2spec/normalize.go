@@ -59,15 +59,15 @@ func cloneValue(value any) any {
 
 func setDefaults(target, defaults object) {
 	for key, value := range defaults {
-		if _, exists := target[key]; !exists {
+		if _, present := target[key]; !present {
 			target[key] = value
 		}
 	}
 }
 
 func child(parent object, key string) object {
-	value, exists := parent[key]
-	if !exists {
+	value, present := parent[key]
+	if !present {
 		value = object{}
 		parent[key] = value
 	}
@@ -166,7 +166,7 @@ func normalizeService(service object) {
 		}
 	}
 
-	if value, exists := service["readiness"]; exists {
+	if value, present := service["readiness"]; present {
 		readiness := value.(object)
 		setDefaults(readiness, object{"timeoutSeconds": 60, "intervalMilliseconds": 500})
 		for _, value := range items(readiness, "probes") {
@@ -221,12 +221,12 @@ func normalizeServiceNetwork(service object, container, session bool) {
 
 func normalizeRuntime(runtime object, kind string) {
 	switch kind {
-	case "python":
-		setDefaults(runtime, object{"interpreter": "/run/current-system/sw/bin/python3"})
-		setDefaults(child(runtime, "dependencies"), object{"requireHashes": true})
-		setDefaults(runtime["entrypoint"].(object), object{"args": []any{}})
-		fallthrough
-	case "exec":
+	case "python", "exec":
+		if kind == "python" {
+			setDefaults(runtime, object{"interpreter": "/run/current-system/sw/bin/python3"})
+			setDefaults(child(runtime, "dependencies"), object{"requireHashes": true})
+			setDefaults(runtime["entrypoint"].(object), object{"args": []any{}})
+		}
 		setDefaults(runtime, object{"environment": object{}, "restart": "on-failure"})
 		setDefaults(child(runtime, "identity"), object{"mode": "dynamic"})
 	case "oci":

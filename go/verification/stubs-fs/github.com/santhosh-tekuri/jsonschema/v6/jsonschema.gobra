@@ -1,0 +1,22 @@
+// +gobra
+
+package jsonschema
+
+import "io"
+
+type Schema struct {}
+type Compiler struct {}
+type Draft struct {}
+type URLLoader interface {
+    Load(url string) (any, error)
+}
+
+var Draft2020 *Draft
+
+func UnmarshalJSON(r io.Reader) (any, error)
+func NewCompiler() *Compiler
+func (c *Compiler) DefaultDraft(d *Draft)
+func (c *Compiler) UseLoader(l URLLoader)
+func (c *Compiler) AddResource(url string, doc any) error
+func (c *Compiler) Compile(url string) (*Schema, error)
+func (s *Schema) Validate(v any) error

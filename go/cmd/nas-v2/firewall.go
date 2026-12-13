@@ -191,7 +191,7 @@ func readFirewallManifest(path string) (map[string]firewallObject, error) {
 		if err != nil {
 			return nil, err
 		}
-		if _, exists := objects[object.name]; exists {
+		if _, present := objects[object.name]; present {
 			return nil, errors.New("duplicate native firewall object")
 		}
 		objects[object.name] = object

@@ -167,15 +167,15 @@ func projectActivation(input activationInput, systemctl string) ([]activationUni
 		if route.Service != input.Service {
 			continue
 		}
-		if _, exists := routes[route.Route]; exists {
+		if _, present := routes[route.Route]; present {
 			return nil, fmt.Errorf("compiled route %s.%s is duplicated", input.Service, route.Route)
 		}
 		routes[route.Route] = route
 	}
 	out := make([]activationUnits, 0, len(input.RouteIDs))
 	for _, id := range slices.Sorted(maps.Keys(input.RouteIDs)) {
-		route, exists := routes[id]
-		if !exists {
+		route, present := routes[id]
+		if !present {
 			return nil, fmt.Errorf("compiled route %s.%s is missing", input.Service, id)
 		}
 		entry, err := renderActivationRoute(input, proxyd, route)

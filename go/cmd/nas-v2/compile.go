@@ -31,8 +31,8 @@ func environmentOr(key, fallback string) string {
 }
 
 func initialOfflineOptions() offlineOptions {
-	platform, exists := os.LookupEnv("NAS_V2_PLATFORM")
-	if !exists {
+	platform, present := os.LookupEnv("NAS_V2_PLATFORM")
+	if !present {
 		platform = "/etc/nas-control/platform-capabilities.json"
 	}
 	if info, err := os.Stat(platform); err != nil || !info.Mode().IsRegular() {

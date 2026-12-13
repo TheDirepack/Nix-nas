@@ -55,7 +55,7 @@ func (projector *systemdProjector) owner(id string) (string, error) {
 }
 
 func (projector *systemdProjector) store(path string, data []byte) error {
-	if _, exists := projector.files[path]; exists {
+	if _, present := projector.files[path]; present {
 		return fmt.Errorf("duplicate generated systemd path %s", path)
 	}
 	projector.files[path] = data
@@ -94,16 +94,16 @@ func projectionFingerprint(value any) (string, error) {
 }
 
 func (projector *systemdProjector) dependencies(service systemdService, entries ...string) ([]string, error) {
-	requires, after := reconcileSet{}, reconcileSet{}
+	requiredUnits, after := reconcileSet{}, reconcileSet{}
 	for _, entry := range entries {
-		requires[entry], after[entry] = true, true
+		requiredUnits[entry], after[entry] = true, true
 	}
 	for _, dep := range service.Dependencies {
 		owner, err := projector.owner(dep.Service)
 		if err != nil {
 			return nil, err
 		}
-		requires[owner] = true
+		requiredUnits[owner] = true
 		if service.Runtime.Type == "compose" {
 			after[owner] = true
 		}
@@ -112,7 +112,7 @@ func (projector *systemdProjector) dependencies(service systemdService, entries 
 				return nil, errors.New("invalid dependency service identifier")
 			}
 			gate := "nas-v2-ready-" + dep.Service + ".service"
-			requires[gate], after[gate] = true, true
+			requiredUnits[gate], after[gate] = true, true
 		} else {
 			after[owner] = true
 		}
@@ -121,8 +121,8 @@ func (projector *systemdProjector) dependencies(service systemdService, entries 
 	if service.onDemand() {
 		result = append(result, "StopWhenUnneeded=yes")
 	}
-	if len(requires) != 0 {
-		result = append(result, "Requires="+strings.Join(requires.sorted(), " "))
+	if len(requiredUnits) != 0 {
+		result = append(result, "Requires="+strings.Join(requiredUnits.sorted(), " "))
 	}
 	if len(after) != 0 {
 		result = append(result, "After="+strings.Join(after.sorted(), " "))
@@ -421,7 +421,7 @@ func (projector *systemdProjector) addService(ctx context.Context, id string, ra
 		return err
 	}
 	for _, key := range []string{"runtime", "dependencies", "resources", "sandbox", "workload", "storage", "credentials", "network", "networkProfile"} {
-		if field, exists := fields[key]; exists {
+		if field, present := fields[key]; present {
 			extra[key] = field
 		}
 	}

@@ -211,8 +211,8 @@ func (policy caddyPolicy) writeProxy(out *strings.Builder, route caddyRoute) err
 		if strings.ContainsRune("+-?", rune(name[0])) {
 			return fmt.Errorf("unsafe Caddy request header name %q", name)
 		}
-		for _, trusted := range policy.identityHeaders {
-			if strings.EqualFold(name, trusted) {
+		for _, trustedHeader := range policy.identityHeaders {
+			if strings.EqualFold(name, trustedHeader) {
 				return fmt.Errorf("static request header may not overwrite trusted identity header %s", name)
 			}
 		}

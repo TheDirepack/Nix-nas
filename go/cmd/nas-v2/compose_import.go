@@ -55,12 +55,12 @@ type composeCacheManifest struct {
 }
 
 type composeCommandOutput struct {
-	bytes.Buffer
+	Buffer    bytes.Buffer
 	truncated bool
 }
 
 func (output *composeCommandOutput) Write(raw []byte) (int, error) {
-	remaining := max(0, maxEffectiveBytes-output.Len())
+	remaining := max(0, maxEffectiveBytes-output.Buffer.Len())
 	output.truncated = output.truncated || len(raw) > remaining
 	_, _ = output.Buffer.Write(raw[:min(len(raw), remaining)])
 	return len(raw), nil
@@ -88,7 +88,7 @@ func composeCommand(ctx context.Context, binary string, args, environment []stri
 		}
 		detail := strings.TrimSpace(diagnostic.String())
 		if detail == "" {
-			raw := output.Bytes()
+			raw := output.Buffer.Bytes()
 			detail = strings.TrimSpace(string(raw[:min(len(raw), 4000)]))
 		}
 		return nil, fmt.Errorf("Compose import command failed: %s: %w: %s", filepath.Base(binary), err, detail)
@@ -96,7 +96,7 @@ func composeCommand(ctx context.Context, binary string, args, environment []stri
 	if output.truncated {
 		return nil, errors.New("Compose import command output exceeds its size limit")
 	}
-	return output.Bytes(), nil
+	return output.Buffer.Bytes(), nil
 }
 
 func validateCanonicalCompose(id string, raw []byte) error {
@@ -194,7 +194,7 @@ func rewriteQuadletRelationships(text string, mapping map[string]string) string 
 					reference, suffix = word[:i], word[i:]
 				}
 			}
-			if namespaced, exists := mapping[reference]; exists {
+			if namespaced, present := mapping[reference]; present {
 				return namespaced + suffix
 			}
 			return word

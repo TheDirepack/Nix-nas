@@ -1,0 +1,5 @@
+// +gobra
+
+package cmp
+
+func Compare(x string, y string) int

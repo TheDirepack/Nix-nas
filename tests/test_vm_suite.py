@@ -1152,6 +1152,7 @@ nas_qemu_prepare_host_cache "$stage" "$mock_destination" 1 "$stage"
             "set -Eeuo pipefail\n"
             "trap 'exit 99' ERR\n"
             'TEST_TIMEOUT="$1"; mode="$2"; calls="$3"\n'
+            "unset SECONDS; SECONDS=0\n"
             "wait_operation_lock_idle() { SECONDS=$((SECONDS + 1)); }\n" + helper.group(0) + "launch() {\n"
             '  local n=$(( $(cat "$calls") + 1 )); echo "$n" >"$calls"\n'
             '  case "$mode:$n" in\n'

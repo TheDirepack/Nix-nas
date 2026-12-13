@@ -74,19 +74,19 @@ func validateBlueprintObjects(groups, applications []string) error {
 }
 
 func unionBlueprintObjects(sets ...[]string) []string {
-	union := make([]string, 0)
+	combined := make([]string, 0)
 	seen := make(map[string]bool)
-	for _, set := range sets {
-		for _, value := range set {
+	for _, members := range sets {
+		for _, value := range members {
 			if seen[value] {
 				continue
 			}
 			seen[value] = true
-			union = append(union, value)
+			combined = append(combined, value)
 		}
 	}
-	slices.Sort(union)
-	return union
+	slices.Sort(combined)
+	return combined
 }
 
 type blueprintEffective struct {
@@ -284,12 +284,12 @@ func renderBlueprint(effective blueprintEffective, publicHost, adminGroup string
 		}
 	}
 	for _, slug := range previous.Applications {
-		if _, exists := applications[slug]; !exists {
+		if _, present := applications[slug]; !present {
 			fmt.Fprintf(&rendered, "  - model: authentik_core.application\n    state: absent\n    identifiers:\n      slug: %q\n", slug)
 		}
 	}
 	for _, group := range previous.Groups {
-		if _, exists := groups[group]; !exists {
+		if _, present := groups[group]; !present {
 			fmt.Fprintf(&rendered, "  - model: authentik_core.group\n    state: absent\n    identifiers:\n      name: %q\n", group)
 		}
 	}
@@ -383,12 +383,12 @@ func runBlueprint(args []string, stdout, stderr io.Writer) int {
 	flags.SetOutput(stderr)
 	var effective, blueprint, manifest, next, host, source string
 	switch command {
-	case "generate":
-		flags.StringVar(&effective, "effective", "", "compiled effective state")
-		flags.StringVar(&blueprint, "blueprint", "", "staged blueprint output")
-		flags.StringVar(&host, "public-host", "", "appliance hostname")
-		fallthrough
-	case "commit":
+	case "generate", "commit":
+		if command == "generate" {
+			flags.StringVar(&effective, "effective", "", "compiled effective state")
+			flags.StringVar(&blueprint, "blueprint", "", "staged blueprint output")
+			flags.StringVar(&host, "public-host", "", "appliance hostname")
+		}
 		flags.StringVar(&manifest, "manifest", "", "applied object manifest")
 		flags.StringVar(&next, "next-manifest", "", "staged object manifest")
 	case "publish":

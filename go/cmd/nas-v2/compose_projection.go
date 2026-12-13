@@ -231,7 +231,7 @@ func (builder composeOverride) ensure(name string) map[string]any {
 }
 
 func (builder composeOverride) target(name string) (map[string]any, error) {
-	if _, exists := builder.source[name]; !exists {
+	if _, present := builder.source[name]; !present {
 		return nil, fmt.Errorf("Compose attachment target %q does not exist in the Compose source", name)
 	}
 	return builder.ensure(name), nil
@@ -345,8 +345,8 @@ func (builder composeOverride) sandbox(policy sessionSandbox) error {
 				continue
 			}
 			formatted := make([]string, 0, len(caps))
-			for _, cap := range caps {
-				formatted = append(formatted, strings.TrimPrefix(cap, "CAP_"))
+			for _, capability := range caps {
+				formatted = append(formatted, strings.TrimPrefix(capability, "CAP_"))
 			}
 			dest[key] = formatted
 		}
@@ -495,7 +495,7 @@ func composePublishListener(id string, listener networkListener, dest map[string
 		}
 		key := quadletPort{protocol, *host.Port}
 		mapping := composePortMapping{listener.RuntimeTarget, target}
-		if previous, exists := published[key]; exists {
+		if previous, present := published[key]; present {
 			if previous != mapping {
 				return fmt.Errorf("isolated Compose listener %q conflicts with an existing %s/%d publication", id, protocol, key.port)
 			}
@@ -512,7 +512,7 @@ func composePublishListener(id string, listener networkListener, dest map[string
 	for port := *host.Start; port <= *host.End; port++ {
 		key := quadletPort{protocol, port}
 		mapping := composePortMapping{listener.RuntimeTarget, port}
-		if previous, exists := published[key]; exists {
+		if previous, present := published[key]; present {
 			if previous != mapping {
 				return fmt.Errorf("isolated Compose listener %q conflicts with an existing %s/%d publication", id, protocol, port)
 			}
@@ -558,7 +558,7 @@ func (builder composeOverride) isolatedIngress(service networkService) error {
 		}
 		key := quadletPort{"tcp", port}
 		mapping := composePortMapping{route.RuntimeTarget, port}
-		if previous, exists := published[key]; exists {
+		if previous, present := published[key]; present {
 			if previous != mapping {
 				return fmt.Errorf("isolated Compose route %q conflicts with an existing tcp/%d publication", id, port)
 			}

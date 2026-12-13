@@ -170,7 +170,7 @@ func augmentV2Networks(projection *systemdProjection, network networkEffective, 
 	}
 	for _, entry := range entries {
 		path := filepath.Join(output, "quadlet", entry.Reference)
-		if _, exists := projection.Files[path]; exists {
+		if _, present := projection.Files[path]; present {
 			return fmt.Errorf("duplicate Quadlet network target %q", entry.Reference)
 		}
 		projection.Files[path] = []byte(entry.Source)
@@ -208,7 +208,7 @@ func applySourceWatches(ctx context.Context, projection *systemdProjection, netw
 	}
 	for _, name := range slices.Sorted(maps.Keys(watches)) {
 		path := filepath.Join(options.output, "units", name)
-		if _, exists := projection.Files[path]; exists {
+		if _, present := projection.Files[path]; present {
 			return fmt.Errorf("duplicate systemd source watch target %q", name)
 		}
 		projection.Files[path] = []byte(watches[name])
@@ -236,7 +236,7 @@ func appendSessionProjection(projection *systemdProjection, sessions []projected
 		target := filepath.Join(output, "units", entry.Target)
 		descriptor := filepath.Join(output, "descriptors", entry.ServiceID+".session.json")
 		for _, path := range []string{target, descriptor} {
-			if _, exists := projection.Files[path]; exists {
+			if _, present := projection.Files[path]; present {
 				return fmt.Errorf("duplicate generated session path %s", path)
 			}
 		}
