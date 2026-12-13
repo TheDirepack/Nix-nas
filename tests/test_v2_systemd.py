@@ -118,12 +118,21 @@ class V2SystemdProjectionTests(unittest.TestCase):
         unit = files[pathlib.Path("/run/nas-control/systemd/units/nas-v2-demo.service")].decode()
         descriptor = json.loads(files[pathlib.Path("/run/nas-control/systemd/descriptors/demo.exec.json")])
 
+        self.assertIn("PartOf=nas-protected-services.target", unit.splitlines())
+        self.assertIn("ConditionPathExists=/run/nas-secrets/ready", unit.splitlines())
         self.assertIn("DynamicUser=yes", unit)
         self.assertIn("ProtectSystem=strict", unit)
         self.assertIn("CPUQuota=75%", unit)
         self.assertIn("MemoryMax=1048576", unit)
         self.assertIn("TasksMax=32", unit)
         self.assertIn(" exec-runner --config ", unit)
+        self.assertIn(
+            "LoadCredential=nas-v2@exec-descriptor:/run/nas-control/systemd/descriptors/demo.exec.json",
+            unit.splitlines(),
+        )
+        exec_start = next(line for line in unit.splitlines() if line.startswith("ExecStart="))
+        self.assertTrue(exec_start.endswith(" --config %d/nas-v2@exec-descriptor"))
+        self.assertNotIn("/run/nas-control/systemd/descriptors", exec_start)
         self.assertNotIn("hello; not-a-shell", unit)
         self.assertEqual(descriptor["command"][1], "hello; not-a-shell")
         self.assertEqual(manifest["startUnits"], ["nas-v2-demo.service"])
@@ -164,6 +173,8 @@ class V2SystemdProjectionTests(unittest.TestCase):
         self.assertIn('"--with-requirements"', unit)
         self.assertIn(f'"{requirements}"', unit)
         self.assertIn('"-m" "demo.server" "--serve"', unit)
+        self.assertIn("PartOf=nas-protected-services.target", unit.splitlines())
+        self.assertIn("ConditionPathExists=/run/nas-secrets/ready", unit.splitlines())
         self.assertIn("DynamicUser=yes", unit)
         self.assertIn("CacheDirectory=nas-v2-uv/demo", unit)
         self.assertIn('Environment="UV_CACHE_DIR=/var/cache/nas-v2-uv/demo"', unit)
@@ -245,6 +256,8 @@ class V2SystemdProjectionTests(unittest.TestCase):
 
         self.assertIn("StopWhenUnneeded=yes", owner)
         self.assertIn("ListenStream=/run/nas-control/activate/demo-web.sock", socket)
+        self.assertIn("PartOf=nas-protected-services.target", socket.splitlines())
+        self.assertIn("ConditionPathExists=/run/nas-secrets/ready", socket.splitlines())
         self.assertIn("SocketUser=caddy", socket)
         self.assertIn("Requires=nas-v2-demo.service nas-v2-activate-demo-web.socket nas-v2-ready-demo.service", proxy)
         self.assertIn("--exit-idle-time=90s", proxy)
@@ -380,6 +393,8 @@ class V2SystemdProjectionTests(unittest.TestCase):
         files, manifest = self.generate(effective, pathlib.Path("/run/nas-control/systemd"))
         timer = files[pathlib.Path("/run/nas-control/systemd/units/nas-v2-timer-verify-0.timer")].decode()
 
+        self.assertIn("PartOf=nas-protected-services.target", timer.splitlines())
+        self.assertIn("ConditionPathExists=/run/nas-secrets/ready", timer.splitlines())
         self.assertIn("OnCalendar=daily", timer)
         self.assertIn("RandomizedDelaySec=900s", timer)
         self.assertIn("Persistent=true", timer)
