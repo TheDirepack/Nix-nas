@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.1.11 — 2026-12-13
+
+### Changed
+
+- Complete the installed runtime cutover to the Go control plane (`nas-v2`, `nas-cockpit-api`, `nas-doctor`, `nas-setup`, `nas-secrets`, `nas-unlock-api`, `nas-zfs`, `nas-identity-sync`, `nas-operation-run`, and `nas-state`) and remove legacy Python runtime/apply workers.
+- Enforce per-package Go statement coverage floors across all 45 Go packages alongside full VM and Gobra verification.
+
 ## 0.1.10 — 2026-12-13
 
 ### Added
