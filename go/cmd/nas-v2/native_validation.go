@@ -32,27 +32,42 @@ func prepareCaddyValidation(dir *os.Root, hostname string, probes, content []byt
 	return dir.WriteFile("Caddyfile", []byte(wrapper), 0o600)
 }
 
+// @ requires size >= 0
+// @ ensures 0 <= n && n <= size
+// @ ensures available <= 0 ==> n == 0
+// @ ensures 0 < available && available < size ==> n == available
+// @ ensures size <= available ==> n == size
+func outputPrefix(size, available int) (n int) {
+	if available <= 0 {
+		return 0
+	}
+	if available < size {
+		return available
+	}
+	return size
+}
+
 type validatorDiagnostic struct{ Buffer bytes.Buffer }
 
 func (out *validatorDiagnostic) String() string { return out.Buffer.String() }
 func (out *validatorDiagnostic) Write(data []byte) (int, error) {
-	remaining := max(0, 4000-out.Buffer.Len())
-	_, _ = out.Buffer.Write(data[:min(len(data), remaining)])
+	n := outputPrefix(len(data), 4000-out.Buffer.Len())
+	_, _ = out.Buffer.Write(data[:n])
 	return len(data), nil
 }
 
 func validateNativeArtifact(ctx context.Context, binary, command, hostname string, probes, content []byte) (err error) {
 	// @ share err
-	dir, err := os.MkdirTemp("", "nas-v2-validate-")
+	dir /*@@@*/, err := os.MkdirTemp("", "nas-v2-validate-")
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
-	root, err := os.OpenRoot(dir)
+	defer removeTreeInto(&err, dir)
+	root /*@@@*/, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, root.Close()) }()
+	defer closeInto(&err, root)
 
 	var args []string
 	var label string
@@ -85,7 +100,7 @@ func runPinnedValidator(ctx context.Context, binary, label, dir string, env []st
 	}
 	deadline, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(deadline, pinned.String(), args...) // #nosec G204 G702 -- pinned validator and private staged file paths
+	cmd := exec.CommandContext(deadline, pinned.String(), []string(args)...) // #nosec G204 G702 -- pinned validator and private staged file paths
 	cmd.Dir = dir
 	cmd.Env = append( /*@ perm(1/2), @*/ cmd.Environ(), env...)
 	cmd.WaitDelay = time.Second

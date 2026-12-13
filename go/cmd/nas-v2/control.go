@@ -41,7 +41,7 @@ func managedControlDefaults() managedControl {
 func (control managedControl) systemd(ctx context.Context, duration time.Duration, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, duration)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, control.systemctl, args...) // #nosec G204 G702 -- installed launcher pins systemctl and uses validated operands
+	cmd := exec.CommandContext(ctx, control.systemctl, []string(args)...) // #nosec G204 G702 -- installed launcher pins systemctl and uses validated operands
 	output, err := cmd.Output()
 	if err != nil {
 		if ctx.Err() != nil {
@@ -65,8 +65,8 @@ func (control managedControl) reconcileTimeout() time.Duration {
 }
 
 func parseUnitSnapshot(raw []byte) (map[string]map[string]string, error) {
-	snapshot := map[string]map[string]string{}
-	state := map[string]string{}
+	snapshot /*@@@*/ := map[string]map[string]string{}
+	state /*@@@*/ := map[string]string{}
 	scanner := bufio.NewScanner(strings.NewReader(string(raw)))
 	record := func() {
 		if id := state["Id"]; id != "" {
@@ -116,11 +116,13 @@ func controlStateLabel(states []string, unavailable, running bool, mode, kind st
 func enrichServiceStatus(row statusObject, states map[string]map[string]string, at string) {
 	mode := statusString(row["effectiveMode"], "")
 	kind := statusString(row["workloadKind"], "")
-	units := row["units"].([]statusObject)
+	unitsValue := row["units"]
+	units := unitsValue.([]statusObject)
 	var phases []string
 	var unavailable, running bool
 	for _, unit := range units {
-		state := states[unit["unit"].(string)]
+		unitValue := unit["unit"]
+		state := states[unitValue.(string)]
 		load, phase, sub := state["LoadState"], state["ActiveState"], state["SubState"]
 		if load == "" {
 			load = "unknown"
@@ -152,12 +154,14 @@ func (control managedControl) status(ctx context.Context) (map[string]any, error
 	if err != nil {
 		return nil, err
 	}
-	rows := result["services"].([]statusObject)
+	servicesValue := result["services"]
+	rows := servicesValue.([]statusObject)
 	var units []string
 	seen := map[string]bool{}
 	for _, row := range rows {
 		for _, unit := range row["units"].([]statusObject) {
-			name := unit["unit"].(string)
+			unitValue := unit["unit"]
+			name := unitValue.(string)
 			if !seen[name] {
 				units = append( /*@ perm(1/2), @*/ units, name)
 				seen[name] = true
@@ -223,7 +227,8 @@ func (control managedControl) command(ctx context.Context, args []string, stdin 
 		if err != nil {
 			return nil, err
 		}
-		mode := result["effectiveModes"].(map[string]string)[args[1]]
+		effectiveModesValue := result["effectiveModes"]
+		mode := effectiveModesValue.(map[string]string)[args[1]]
 		return control.complete(ctx, map[string]any{"ok": true, "authority": control.options.spec,
 			"service": args[1], "requestedMode": args[2], "effectiveMode": mode}, true)
 	}

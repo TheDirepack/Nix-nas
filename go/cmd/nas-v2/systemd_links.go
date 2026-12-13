@@ -221,11 +221,11 @@ func (runtime runtimeProjection) updateLinks(links map[string]string) error {
 
 func projectionFileHash(path string) (sum string, err error) {
 	// @ share err
-	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) // #nosec G304 G703 -- validated immutable generation file
+	file /*@@@*/, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) // #nosec G304 G703 -- validated immutable generation file
 	if err != nil {
 		return "", err
 	}
-	defer func() { err = errors.Join(err, file.Close()) }()
+	defer closeInto(&err, file)
 	hash := sha256.New()
 	if _, err := io.Copy(hash, file); err != nil {
 		return "", err

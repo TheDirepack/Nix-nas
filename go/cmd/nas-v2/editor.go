@@ -63,8 +63,9 @@ func writeDesiredState(path, expected string, raw []byte, effective map[string]a
 	if err != nil {
 		return nil, err
 	}
+	servicesValue := effective["services"]
 	return map[string]any{"ok": true, "authority": path, "revision": desiredRevision(raw),
-		"schemaVersion": effective["schemaVersion"], "services": len(effective["services"].(map[string]any))}, nil
+		"schemaVersion": effective["schemaVersion"], "services": len(servicesValue.(map[string]any))}, nil
 }
 
 func yamlValueNode(value any) (*yaml.Node, error) {
@@ -148,7 +149,8 @@ func editableYAMLMap(parent *yaml.Node, key string, semantic map[string]any) (*y
 }
 
 func applyModeToYAML(services *yaml.Node, id string, service map[string]any, mode string) error {
-	workload, ok := service["workload"].(map[string]any)
+	workloadValue := service["workload"]
+	workload, ok := workloadValue.(map[string]any)
 	if !ok {
 		return fmt.Errorf("service %q is missing its workload policy", id)
 	}
@@ -163,7 +165,8 @@ func applyModeToYAML(services *yaml.Node, id string, service map[string]any, mod
 		if workload["kind"] != "daemon" {
 			return errors.New("only daemon workloads can use on-demand activation")
 		}
-		idle, ok := workload["idleSeconds"].(json.Number)
+		idleSecondsValue := workload["idleSeconds"]
+		idle, ok := idleSecondsValue.(json.Number)
 		if !ok || strings.HasPrefix(idle.String(), "-") || idle.String() == "0" {
 			return errors.New("on-demand activation requires an explicit positive workload.idleSeconds value")
 		}
@@ -208,7 +211,8 @@ func editDesiredModes(path string, modes map[string]string, options offlineOptio
 	if err != nil {
 		return nil, err
 	}
-	services, ok := semantic["services"].(map[string]any)
+	servicesValue := semantic["services"]
+	services, ok := servicesValue.(map[string]any)
 	if !ok {
 		return nil, errors.New("managed services authority is missing its services mapping")
 	}

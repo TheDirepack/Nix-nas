@@ -73,7 +73,7 @@ func compareCaddyPlacement(a, b caddyPlacement) int {
 		return strings.Count(path, "/") + 1
 	}
 	// More specific paths must run first to keep parent routes from shadowing them.
-	return cmp.Or(cmp.Compare(strings.ToLower(a.hostname), strings.ToLower(b.hostname)),
+	return firstComparison(cmp.Compare(strings.ToLower(a.hostname), strings.ToLower(b.hostname)),
 		cmp.Compare(depth(trimmedB), depth(trimmedA)),
 		cmp.Compare(utf8.RuneCountInString(trimmedB), utf8.RuneCountInString(trimmedA)),
 		cmp.Compare(a.path, b.path), cmp.Compare(a.route.Service, b.route.Service), cmp.Compare(a.route.Route, b.route.Route))

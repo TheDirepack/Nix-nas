@@ -54,7 +54,7 @@ type nmstateInterfaces struct {
 }
 
 func vlanKey(parent string, id int) string {
-	hash := sha256.Sum256([]byte(parent + "\x00" + strconv.Itoa(id)))
+	hash /*@@@*/ := sha256.Sum256([]byte(parent + "\x00" + strconv.Itoa(id)))
 	return hex.EncodeToString(hash[:5])
 }
 
@@ -151,7 +151,7 @@ func staleVLANs(desired, current nmstateInterfaces) []string {
 func nmstateCommand(parent context.Context, seconds int, executable string, input io.Reader, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(parent, time.Duration(seconds)*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, executable, args...) // #nosec G204 -- pinned nmstatectl with fixed arguments
+	cmd := exec.CommandContext(ctx, executable, []string(args)...) // #nosec G204 -- pinned nmstatectl with fixed arguments
 	cmd.Stdin = input
 	result, err := cmd.Output()
 	if err != nil {

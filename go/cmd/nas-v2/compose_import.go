@@ -60,9 +60,9 @@ type composeCommandOutput struct {
 }
 
 func (output *composeCommandOutput) Write(raw []byte) (int, error) {
-	remaining := max(0, maxEffectiveBytes-output.Buffer.Len())
-	output.truncated = output.truncated || len(raw) > remaining
-	_, _ = output.Buffer.Write(raw[:min(len(raw), remaining)])
+	n := outputPrefix(len(raw), maxEffectiveBytes-output.Buffer.Len())
+	output.truncated = output.truncated || len(raw) > n
+	_, _ = output.Buffer.Write(raw[:n])
 	return len(raw), nil
 }
 
@@ -89,7 +89,7 @@ func composeCommand(ctx context.Context, binary string, args, environment []stri
 		detail := strings.TrimSpace(diagnostic.String())
 		if detail == "" {
 			raw := output.Buffer.Bytes()
-			detail = strings.TrimSpace(string(raw[:min(len(raw), 4000)]))
+			detail = strings.TrimSpace(string(raw[:outputPrefix(len(raw), 4000)]))
 		}
 		return nil, fmt.Errorf("Compose import command failed: %s: %w: %s", filepath.Base(binary), err, detail)
 	}
@@ -104,7 +104,8 @@ func validateCanonicalCompose(id string, raw []byte) error {
 	if err != nil {
 		return fmt.Errorf("Compose provider returned invalid canonical YAML for %q: %w", id, err)
 	}
-	services, _ := value["services"].(map[string]any)
+	servicesValue := value["services"]
+	services, _ := servicesValue.(map[string]any)
 	if len(services) == 0 {
 		return fmt.Errorf("Compose provider returned no services for %q", id)
 	}
@@ -132,11 +133,11 @@ func canonicalCompose(ctx context.Context, id string, projected composeSourcePro
 	if err != nil {
 		return nil, err
 	}
-	directory, err := os.MkdirTemp("", "nas-v2-compose-config-")
+	directory /*@@@*/, err := os.MkdirTemp("", "nas-v2-compose-config-")
 	if err != nil {
 		return nil, err
 	}
-	defer func() { err = errors.Join(err, os.RemoveAll(directory)) }()
+	defer removeTreeInto(&err, directory)
 	override := filepath.Join(directory, "v2.override.yaml")
 	if err := os.WriteFile(override, projected.Override, 0o600); err != nil {
 		return nil, err
@@ -371,18 +372,18 @@ func readComposeCache(parent *os.Root, id string, wanted composeCacheManifest) (
 }
 
 func commitComposeCache(parent *os.Root, bundle composeNativeBundle) (err error) {
-	// @ share err
+	// @ share parent, err
 	cache, err := os.MkdirTemp(parent.Name(), "."+composeCacheDirectory+"-")
 	if err != nil {
 		return err
 	}
-	name := filepath.Base(cache)
-	defer func() { err = errors.Join(err, parent.RemoveAll(name)) }()
-	stage, err := parent.OpenRoot(name)
+	name /*@@@*/ := filepath.Base(cache)
+	defer removeRootedTreeInto(&err, parent, name)
+	stage /*@@@*/, err := parent.OpenRoot(name)
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, stage.Close()) }()
+	defer closeInto(&err, stage)
 	for name, content := range bundle.Files {
 		if err := stage.WriteFile(name, content, 0o640); err != nil { // #nosec G306 -- files are inside the private cache directory
 			return err
@@ -404,16 +405,16 @@ func commitComposeCache(parent *os.Root, bundle composeNativeBundle) (err error)
 
 func runPodletCompose(ctx context.Context, tools composeNativeTools, id, owner string, unitLines []string, canonical []byte) (files map[string][]byte, units []string, err error) {
 	// @ share err
-	stage, err := os.MkdirTemp("", "nas-v2-podlet-")
+	stage /*@@@*/, err := os.MkdirTemp("", "nas-v2-podlet-")
 	if err != nil {
 		return nil, nil, err
 	}
-	defer func() { err = errors.Join(err, os.RemoveAll(stage)) }()
-	root, err := os.OpenRoot(stage)
+	defer removeTreeInto(&err, stage)
+	root /*@@@*/, err := os.OpenRoot(stage)
 	if err != nil {
 		return nil, nil, err
 	}
-	defer func() { err = errors.Join(err, root.Close()) }()
+	defer closeInto(&err, root)
 	merged, output := filepath.Join(stage, "compose.yaml"), filepath.Join(stage, "quadlet")
 	if err := root.Mkdir("quadlet", 0o700); err != nil {
 		return nil, nil, err
@@ -424,11 +425,11 @@ func runPodletCompose(ctx context.Context, tools composeNativeTools, id, owner s
 	if _, err := composeCommand(ctx, tools.podlet, []string{"--file", output, "compose", merged}, nil, nil); err != nil {
 		return nil, nil, err
 	}
-	directory, err := root.OpenRoot("quadlet")
+	directory /*@@@*/, err := root.OpenRoot("quadlet")
 	if err != nil {
 		return nil, nil, err
 	}
-	defer func() { err = errors.Join(err, directory.Close()) }()
+	defer closeInto(&err, directory)
 	entries, err := fs.ReadDir(directory.FS(), ".")
 	if err != nil {
 		return nil, nil, err

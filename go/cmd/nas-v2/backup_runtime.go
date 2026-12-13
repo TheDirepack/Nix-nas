@@ -76,7 +76,7 @@ func runBackupCommand(ctx context.Context, binary string, args ...string) (strin
 	}
 	deadline, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(deadline, tool.String(), args...) // #nosec G204 G702 -- pinned executable and fixed operands validated by the backup workflow
+	cmd := exec.CommandContext(deadline, tool.String(), []string(args)...) // #nosec G204 G702 -- pinned executable and fixed operands validated by the backup workflow
 	cmd.WaitDelay = time.Second
 	var output /*@@@*/, diagnostic /*@@@*/ validatorDiagnostic
 	cmd.Stdout, cmd.Stderr = &output, &diagnostic
@@ -169,11 +169,11 @@ func (runtime backupRuntime) prepareDump(ctx context.Context, resource backupRes
 	if name != mapping.ArtifactResource && name != resource.ID {
 		return fmt.Errorf("native-dump artifact path %q must be derived from %q", mapping.ArtifactPath, resource.ID)
 	}
-	staging, err := runtime.openStaging(true)
+	staging /*@@@*/, err := runtime.openStaging(true)
 	if err != nil {
 		return fmt.Errorf("unable to prepare backup staging root: %w", err)
 	}
-	defer func() { err = errors.Join(err, staging.Close()) }()
+	defer closeInto(&err, staging)
 	if err := staging.Chmod(".", 0o700); err != nil {
 		return err
 	}
@@ -249,14 +249,14 @@ func (runtime backupRuntime) removeDump(ctx context.Context, dump stagedNativeDu
 	if _, err := runBackupCommand(ctx, runtime.systemctl, "stop", dump.PreparationUnit); err != nil {
 		return err
 	}
-	staging, err := runtime.openStaging(false)
+	staging /*@@@*/, err := runtime.openStaging(false)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, staging.Close()) }()
+	defer closeInto(&err, staging)
 	return staging.RemoveAll(name)
 }
 
@@ -448,11 +448,11 @@ func runBackupRuntime(ctx context.Context, command string, argv []string, stdout
 
 func (runtime backupRuntime) withLock(ctx context.Context, command string, stdout io.Writer) (err error) {
 	// @ share err
-	lock, err := lockAuthority(runtime.state, -1)
+	lock /*@@@*/, err := lockAuthority(runtime.state, -1)
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, lock.Close()) }()
+	defer closeInto(&err, lock)
 	var result any
 	if command == "backup-prepare" {
 		result, err = runtime.prepare(ctx)

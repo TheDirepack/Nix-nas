@@ -163,8 +163,8 @@ func serviceStorageDirectories(effective map[string]any, root string) ([]string,
 	if err := json.Unmarshal(raw, &services); err != nil {
 		return nil, err
 	}
-	seen := map[string]bool{}
-	var directories []string
+	seen /*@@@*/ := map[string]bool{}
+	var directories /*@@@*/ []string
 	add := func(path string) {
 		if !seen[path] {
 			directories = append( /*@ perm(1/2), @*/ directories, path)
@@ -282,7 +282,8 @@ func staleProjectionName(relative string) bool {
 }
 
 func applyStaleProjection(root string, current map[string]bool) ([]string, error) {
-	var stale []string
+	// @ share current, root
+	var stale /*@@@*/ []string
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
@@ -327,6 +328,7 @@ func projectionFileChanged(candidate v2apply.File) (bool, error) {
 }
 
 func applyProjectionBundle(ctx context.Context, options managedApply, effective, plan map[string]any, unpublished bool) error {
+	// @ share options
 	dirs, err := serviceStorageDirectories(effective, options.systemd.appRoot)
 	if err != nil {
 		return err
@@ -403,7 +405,7 @@ func applyProjectionBundle(ctx context.Context, options managedApply, effective,
 }
 
 func (options managedApply) publish(ctx context.Context, effective, plan map[string]any, revision, snapshotDigest string, stderr io.Writer) (err error) {
-	// @ share err
+	// @ share ctx, options, snapshotDigest, err
 	root := filepath.Dir(options.output.effective)
 	compatibility := map[string]string{}
 	for _, path := range options.output.paths() {
@@ -416,12 +418,12 @@ func (options managedApply) publish(ctx context.Context, effective, plan map[str
 	if !options.projections {
 		return errors.New("history publication requires complete runtime projections")
 	}
-	generations, current := filepath.Join(root, "generations"), filepath.Join(root, "current")
-	allocated, err := reserveGeneration(generations, revision)
+	generations, current /*@@@*/ := filepath.Join(root, "generations"), filepath.Join(root, "current")
+	allocated /*@@@*/, err := reserveGeneration(generations, revision)
 	if err != nil {
 		return err
 	}
-	published := false
+	published /*@@@*/ := false
 	defer func() {
 		if !published {
 			if selected, _ := selectedGeneration(current, false); selected != allocated {
@@ -465,11 +467,11 @@ func (options managedApply) publish(ctx context.Context, effective, plan map[str
 
 func (options managedApply) run(ctx context.Context, stderr io.Writer) (err error) {
 	// @ share err
-	lock, err := lockAuthority(options.spec, -1)
+	lock /*@@@*/, err := lockAuthority(options.spec, -1)
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, lock.Close()) }()
+	defer closeInto(&err, lock)
 	raw, _, err := readDesiredFile(options.spec)
 	if err != nil {
 		return err
@@ -496,7 +498,8 @@ func (options managedApply) run(ctx context.Context, stderr io.Writer) (err erro
 	if err != nil {
 		return err
 	}
-	revision, ok := record["head"].(string)
+	headValue := record["head"]
+	revision, ok := headValue.(string)
 	if !ok || !generationRevision.MatchString(revision) {
 		return errors.New("Git history returned an invalid V2 desired revision")
 	}
@@ -526,7 +529,7 @@ func runManagedApply(ctx context.Context, args []string, stdout, stderr io.Write
 		return 2
 	}
 	if *noPlatform {
-		conflict := false
+		conflict /*@@@*/ := false
 		flags.Visit(func(value *flag.Flag) { conflict = conflict || value.Name == "platform" })
 		if conflict {
 			fmt.Fprintln(stderr, "--platform and --no-platform are mutually exclusive")

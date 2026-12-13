@@ -139,7 +139,7 @@ func (instance sessionInstance) names() (unit, container string) {
 	prefix := "nas-v2-session-" + instance.Service
 	user := ""
 	if instance.User != "" {
-		digest := sha256.Sum256([]byte(instance.User))
+		digest /*@@@*/ := sha256.Sum256([]byte(instance.User))
 		user = fmt.Sprintf("-u%x", digest[:6])
 	}
 	return prefix + user + "@" + instance.Instance + ".service", prefix + user + "-" + instance.Instance
@@ -214,7 +214,7 @@ type sessionCommand struct {
 func (ioStreams sessionCommand) run(ctx context.Context, timeout time.Duration, executable string, args ...string) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, executable, args...) // #nosec G204 G702 -- the generated descriptor selects the native tools and preset argv
+	cmd := exec.CommandContext(ctx, executable, []string(args)...) // #nosec G204 G702 -- the generated descriptor selects the native tools and preset argv
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = ioStreams.input, ioStreams.output, ioStreams.errors
 	err := cmd.Run()
 	if ctx.Err() != nil {
@@ -298,7 +298,7 @@ func runSession(ctx context.Context, args []string, input io.Reader, stdout, std
 		fmt.Fprintln(stderr, "unexpected session arguments")
 		return 2
 	}
-	var explicitUser bool
+	var explicitUser /*@@@*/ bool
 	flags.Visit(func(key *flag.Flag) { explicitUser = explicitUser || key.Name == "user" })
 	if explicitUser && !sessionUserID.MatchString(instance.User) {
 		fmt.Fprintln(stderr, "invalid session user identifier")

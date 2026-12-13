@@ -247,7 +247,7 @@ func pinnedPythonCommand(id, appRoot, uvBin string, runtime systemdRuntime) (arg
 	if err != nil {
 		return nil, "", "", err
 	}
-	workingPath, err := systemdExecutable(working, "Python workingDirectory")
+	workingPath /*@@@*/, err := systemdExecutable(working, "Python workingDirectory")
 	if err != nil {
 		return nil, "", "", err
 	}

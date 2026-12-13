@@ -214,7 +214,7 @@ type firewallCLI struct {
 func (cli firewallCLI) command(args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(cli.ctx, time.Minute)
 	defer cancel()
-	output, err := exec.CommandContext(ctx, cli.path, args...).Output() // #nosec G204 -- binary pinned by Nix, object arguments validated
+	output, err := exec.CommandContext(ctx, cli.path, []string(args)...).Output() // #nosec G204 -- binary pinned by Nix, object arguments validated
 	if err == nil {
 		return string(output), nil
 	}
@@ -227,7 +227,7 @@ func (cli firewallCLI) command(args ...string) (string, error) {
 }
 
 func (cli firewallCLI) permanent(args ...string) (string, error) {
-	return cli.command(append( /*@ perm(1/2), @*/ []string{"--permanent"}, args...)...)
+	return cli.command(append( /*@ perm(1/2), @*/ []string{"--permanent"}, []string(args)...)...)
 }
 
 func (cli firewallCLI) clearOwnedObjects() (bool, error) {

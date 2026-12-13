@@ -66,7 +66,8 @@ func desiredMode(service statusObject) string {
 
 func allowedModes(service statusObject) []string {
 	workload := statusMap(service["workload"])
-	idle, ok := workload["idleSeconds"].(json.Number)
+	idleSecondsValue := workload["idleSeconds"]
+	idle, ok := idleSecondsValue.(json.Number)
 	if ok && workload["kind"] == "daemon" {
 		if seconds, err := idle.Int64(); err == nil && seconds > 0 {
 			return []string{"off", "on-demand", "always"}

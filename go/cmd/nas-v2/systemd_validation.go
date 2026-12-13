@@ -63,16 +63,16 @@ func validateQuadletSources(ctx context.Context, binary string, sources map[stri
 	if binary == "" {
 		return errors.New("Quadlet projection requires a Podman system generator binary")
 	}
-	dir, err := os.MkdirTemp("", "nas-v2-quadlet-verify-")
+	dir /*@@@*/, err := os.MkdirTemp("", "nas-v2-quadlet-verify-")
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
-	root, err := os.OpenRoot(dir)
+	defer removeTreeInto(&err, dir)
+	root /*@@@*/, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, root.Close()) }()
+	defer closeInto(&err, root)
 	if err := stageValidatorFiles(root, sources); err != nil {
 		return err
 	}
@@ -88,16 +88,16 @@ func verifyStagedUnits(ctx context.Context, tools systemdValidationTools, units,
 	if len(units) == 0 && len(quadlets) == 0 {
 		return nil
 	}
-	dir, err := os.MkdirTemp("", "nas-v2-systemd-verify-")
+	dir /*@@@*/, err := os.MkdirTemp("", "nas-v2-systemd-verify-")
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
-	root, err := os.OpenRoot(dir)
+	defer removeTreeInto(&err, dir)
+	root /*@@@*/, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, root.Close()) }()
+	defer closeInto(&err, root)
 
 	// Verify readiness and activation against the units emitted by the real generator.
 	if err := validateQuadletSources(ctx, tools.quadlet, quadlets, dir); err != nil {

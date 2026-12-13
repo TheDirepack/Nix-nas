@@ -84,7 +84,8 @@ func readComposeSource(appRoot, id, rawPath string) (composeSource, error) {
 }
 
 func composeSourceServices(model map[string]any, id string) (map[string]map[string]any, error) {
-	raw, ok := model["services"].(map[string]any)
+	servicesValue := model["services"]
+	raw, ok := servicesValue.(map[string]any)
 	if !ok || len(raw) == 0 {
 		return nil, fmt.Errorf("Compose service %q source must define a non-empty services mapping", id)
 	}
@@ -103,6 +104,7 @@ func composeSourceServices(model map[string]any, id string) (map[string]map[stri
 }
 
 func rejectInheritedEnvironment(id, container string, env any) error {
+	// @ share container, id
 	inherit := func(name string) error {
 		return fmt.Errorf("Compose service %q source service %q has a valueless environment entry %q; an explicit value is required because the Compose provider would inherit it from the reconciler host environment", id, container, name)
 	}
@@ -195,13 +197,15 @@ func validateComposeSource(id string, model map[string]any, services map[string]
 		if _, envFile := definition["env_file"]; envFile {
 			return fmt.Errorf("Compose service %q uses an external env_file which cannot be validated before provider invocation; use V2 environment-file attachments", id)
 		}
-		if extends, ok := definition["extends"].(map[string]any); ok {
+		extendsValue := definition["extends"]
+		if extends, ok := extendsValue.(map[string]any); ok {
 			if _, file := extends["file"]; file {
 				return fmt.Errorf("Compose service %q uses an external extends file which cannot be validated before provider invocation", id)
 			}
 		}
 		for _, field := range []string{"command", "entrypoint"} {
-			if value, ok := definition[field].(string); ok {
+			definitionValue := definition[field]
+			if value, ok := definitionValue.(string); ok {
 				contains, err := inspectComposeCommand(value)
 				if err != nil {
 					return fmt.Errorf("Compose service %q has malformed %s quoting: %w", id, field, err)
@@ -238,7 +242,8 @@ func (builder composeOverride) target(name string) (map[string]any, error) {
 }
 
 func composeAppend(dest map[string]any, key string, value any) {
-	list, _ := dest[key].([]any)
+	listValue := dest[key]
+	list, _ := listValue.([]any)
 	dest[key] = append( /*@ perm(1/2), @*/ list, value)
 }
 
@@ -283,8 +288,10 @@ func composeVolumeTarget(value any) string {
 		target, _, _ = strings.Cut(target, ":")
 		return strings.TrimSpace(target)
 	case map[string]any:
-		target, _ := volume["target"].(string)
-		destination, _ := volume["destination"].(string)
+		targetValue := volume["target"]
+		target, _ := targetValue.(string)
+		destinationValue := volume["destination"]
+		destination, _ := destinationValue.(string)
 		return cmp.Or(target, destination)
 	default:
 		return ""
@@ -298,7 +305,8 @@ func composeHostVolume(value any) bool {
 		return separate && strings.HasPrefix(source, "/") || separate &&
 			(strings.HasPrefix(source, "./") || strings.HasPrefix(source, "../") || strings.HasPrefix(source, "~/"))
 	case map[string]any:
-		source, _ := volume["source"].(string)
+		sourceValue := volume["source"]
+		source, _ := sourceValue.(string)
 		return volume["type"] == "bind" || strings.HasPrefix(source, "/")
 	default:
 		return false
@@ -328,7 +336,8 @@ func (builder composeOverride) sandbox(policy sessionSandbox) error {
 		if conflicts := composeConflict(source, composeStrictFields); len(conflicts) != 0 {
 			return fmt.Errorf("Compose service %q source service %q declares security fields that conflict with V2 strict sandboxing: %s", builder.id, name, strings.Join(conflicts, ", "))
 		}
-		volumes, _ := source["volumes"].([]any)
+		volumesValue := source["volumes"]
+		volumes, _ := volumesValue.([]any)
 		for _, volume := range volumes {
 			if composeHostVolume(volume) {
 				return fmt.Errorf("Compose service %q source service %q declares host volume %v that conflicts with V2 strict sandboxing", builder.id, name, volume)
@@ -426,7 +435,8 @@ func (builder composeOverride) requireUniqueMounts() error {
 	for name, source := range builder.source {
 		seen := map[string]bool{}
 		for _, services := range []map[string]any{source, builder.overrides[name]} {
-			volumes, _ := services["volumes"].([]any)
+			volumesValue := services["volumes"]
+			volumes, _ := volumesValue.([]any)
 			for _, volume := range volumes {
 				target := composeVolumeTarget(volume)
 				if target == "" {

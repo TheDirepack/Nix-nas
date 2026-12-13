@@ -43,7 +43,7 @@ func (history desiredHistory) gitCommand(ctx context.Context, repository bool, i
 	if repository {
 		options = append( /*@ perm(1/2), @*/ options, "--git-dir="+history.repository)
 	}
-	command := exec.CommandContext(ctx, history.git, append( /*@ perm(1/2), @*/ options, args...)...) // #nosec G204 G702 -- Nix pins Git; commands use fixed refs and validated revisions
+	command := exec.CommandContext(ctx, history.git, append( /*@ perm(1/2), @*/ options, []string(args)...)...) // #nosec G204 G702 -- Nix pins Git; commands use fixed refs and validated revisions
 	for _, entry := range os.Environ() {
 		if !strings.HasPrefix(entry, "GIT_") {
 			command.Env = append( /*@ perm(1/2), @*/ command.Env, entry)
@@ -65,7 +65,7 @@ func (history desiredHistory) gitCommand(ctx context.Context, repository bool, i
 }
 
 func (history desiredHistory) execute(ctx context.Context, input []byte, args ...string) ([]byte, error) {
-	out, _, err := history.gitCommand(ctx, true, input, args...)
+	out, _, err := history.gitCommand(ctx, true, input, []string(args)...)
 	return out, err
 }
 
@@ -114,6 +114,7 @@ func (history desiredHistory) revision(ctx context.Context, ref string) (string,
 }
 
 func nullRevision(value string) *string {
+	// @ share value
 	if value == "" {
 		return nil
 	}
