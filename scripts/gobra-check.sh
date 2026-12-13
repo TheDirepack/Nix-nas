@@ -96,6 +96,15 @@ if [[ -z "$runtime" ]]; then
   printf 'gobra-check: gobra, podman or docker is required\n' >&2
   exit 2
 fi
+case "$runtime" in
+  native) executable=gobra ;;
+  podman|docker) executable="$runtime" ;;
+  *) printf 'gobra-check: invalid NAS_GOBRA_RUNTIME: %s\n' "$runtime" >&2; exit 2 ;;
+esac
+if ! command -v "$executable" >/dev/null 2>&1; then
+  printf 'gobra-check: %s is not available\n' "$executable" >&2
+  exit 2
+fi
 
 jobs="${NAS_GOBRA_JOBS:-1}"
 if [[ ! "$jobs" =~ ^[1-9][0-9]*$ ]]; then
@@ -166,7 +175,8 @@ verify_job() (
   cd -- "$1" || exit
   rc=0
   if [[ "$runtime" == native ]]; then
-    timeout --kill-after=30 "$proof_timeout" gobra --config "$PWD/$2" || rc=$?
+    JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }-Xss128m" \
+      timeout --kill-after=30 "$proof_timeout" gobra --config "$PWD/$2" || rc=$?
   else
     timeout --kill-after=30 "$proof_timeout" \
       "$runtime" run --rm --init --network=none -w /src -v "$PWD:/src:ro" \
