@@ -17,7 +17,104 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 )
 
-const cockpitSocket = "/run/nas-cockpit-sso"
+const (
+	cockpitService = "cockpit"
+	cockpitSocket  = "/run/nas-cockpit-sso"
+)
+
+// A route the seed once placed outside its per-application prefix. Only the
+// exact seeded shape is moved; an administrator's own edits stay for validation.
+type legacyRoutePath struct {
+	service, route, from, to string
+	strips                   bool
+}
+
+var legacyRoutePaths = []legacyRoutePath{
+	{service: cockpitService, route: "console", from: "/console", to: v2request.CockpitPath},
+	{route: "dav", from: "/dav", to: "/shares/dav", strips: true},
+}
+
+// retireLegacyRoutePaths moves seeded root-level routes under their application
+// prefix. The declared document is returned unchanged when nothing is seeded.
+func retireLegacyRoutePaths(document map[string]any) map[string]any {
+	services, ok := document["services"].(object)
+	if !ok {
+		return document
+	}
+	migrations := legacyRouteMigrations(services)
+	if len(migrations) == 0 {
+		return document
+	}
+	migrated := cloneValue(document).(object)
+	for _, migration := range migrations {
+		service, ok := migrated["services"].(object)[migration.service].(object)
+		if !ok {
+			continue
+		}
+		route, ok := service["routes"].(object)[migration.route].(object)
+		if !ok {
+			continue
+		}
+		moveLegacyRoute(route, migration.path)
+	}
+	return migrated
+}
+
+type legacyRouteMigration struct {
+	service, route string
+	path           legacyRoutePath
+}
+
+func legacyRouteMigrations(services object) []legacyRouteMigration {
+	var migrations []legacyRouteMigration
+	for serviceID, value := range services {
+		service, ok := value.(object)
+		if !ok {
+			continue
+		}
+		routes, ok := service["routes"].(object)
+		if !ok {
+			continue
+		}
+		for _, path := range legacyRoutePaths {
+			if path.service != "" && path.service != serviceID {
+				continue
+			}
+			if route, ok := routes[path.route].(object); ok && seededLegacyRouteShape(route, path) {
+				migrations = append(migrations, legacyRouteMigration{service: serviceID, route: path.route, path: path})
+			}
+		}
+	}
+	return migrations
+}
+
+func moveLegacyRoute(route object, path legacyRoutePath) {
+	route["exposure"].(object)["paths"] = []any{path.to}
+	if proxy, ok := route["proxy"].(object); ok {
+		if proxy["stripPrefix"] == path.from {
+			proxy["stripPrefix"] = path.to
+		}
+		if headers, ok := proxy["requestHeaders"].(object); ok && headers["X-Forwarded-Prefix"] == path.from {
+			headers["X-Forwarded-Prefix"] = path.to
+		}
+	}
+}
+
+func seededLegacyRouteShape(route object, path legacyRoutePath) bool {
+	exposure, ok := route["exposure"].(object)
+	if !ok || exposure["type"] != "path" {
+		return false
+	}
+	paths, ok := exposure["paths"].([]any)
+	if !ok || len(paths) != 1 || paths[0] != path.from {
+		return false
+	}
+	if !path.strips {
+		return true
+	}
+	proxy, ok := route["proxy"].(object)
+	return ok && proxy["stripPrefix"] == path.from
+}
 
 func canonicalRoute(value, location string) (string, error) {
 	if !strings.HasPrefix(value, "/") {
