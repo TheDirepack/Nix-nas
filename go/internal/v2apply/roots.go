@@ -27,33 +27,37 @@ type rootEntry struct {
 
 // openRoots opens each configured output root. The shallowest roots win so a
 // nested root cannot widen the permitted tree.
-func openRoots(candidates []string) (*roots, error) {
+// @ requires forall j int :: { &candidates[j] } 0 <= j && j < len(candidates) ==> acc(&candidates[j], _)
+// @ ensures err == nil ==> acc(&res.entries)
+// @ ensures err == nil ==> forall j int :: { &res.entries[j] } 0 <= j && j < len(res.entries) ==> acc(&res.entries[j])
+func openRoots(candidates []string) (res *roots, err error) {
 	cleaned := make([]string, 0, len(candidates))
+	// @ invariant forall j int :: { &candidates[j] } 0 <= j && j < len(candidates) ==> acc(&candidates[j], _)
+	// @ invariant forall j int :: { &cleaned[j] } 0 <= j && j < len(cleaned) ==> acc(&cleaned[j])
 	for _, candidate := range candidates {
 		if !filepath.IsAbs(candidate) {
 			return nil, fmt.Errorf("projection root is not absolute: %q", candidate)
 		}
-		cleaned = append(cleaned, filepath.Clean(candidate))
+		cleaned = append( /*@ perm(1/2), @*/ cleaned, filepath.Clean(candidate))
 	}
-	sort.Slice(cleaned, func(i, j int) bool {
-		if len(cleaned[i]) != len(cleaned[j]) {
-			return len(cleaned[i]) < len(cleaned[j])
-		}
-		return cleaned[i] < cleaned[j]
-	})
+	// A cleaned parent path sorts before every descendant. Once opened,
+	// it excludes all nested candidates, so the retained roots are disjoint.
+	sort.Strings(cleaned)
 	rootSet := &roots{}
-	closeAll := func() {
-		for _, entry := range rootSet.entries {
-			_ = entry.root.Close()
-		}
-	}
+	// @ invariant forall j int :: { &cleaned[j] } 0 <= j && j < len(cleaned) ==> acc(&cleaned[j], _)
+	// @ invariant acc(&rootSet.entries)
+	// @ invariant forall j int :: { &rootSet.entries[j] } 0 <= j && j < len(rootSet.entries) ==> acc(&rootSet.entries[j])
 	for _, candidate := range cleaned {
-		if candidate == string(filepath.Separator) {
-			closeAll()
+		if candidate == "/" {
+			_ = rootSet.Close()
 			return nil, errors.New("projection root may not be the filesystem root")
 		}
 		covered := false
-		for _, entry := range rootSet.entries {
+		opened := rootSet.entries
+		// @ invariant 0 <= i && i <= len(opened)
+		// @ invariant forall j int :: { &opened[j] } 0 <= j && j < len(opened) ==> acc(&opened[j])
+		for i := 0; i < len(opened); i++ {
+			entry := opened[i]
 			if relative, err := filepath.Rel(entry.path, candidate); err == nil && filepath.IsLocal(relative) {
 				covered = true
 				break
@@ -71,13 +75,11 @@ func openRoots(candidates []string) (*roots, error) {
 			}
 		}
 		if err != nil {
-			closeAll()
+			_ = rootSet.Close()
 			return nil, fmt.Errorf("unable to open projection root %s: %w", candidate, err)
 		}
-		rootSet.entries = append(rootSet.entries, rootEntry{path: candidate, root: root})
+		rootSet.entries = append( /*@ perm(1/2), @*/ rootSet.entries, rootEntry{path: candidate, root: root})
 	}
-	// Longest path first so locate picks the most specific root.
-	sort.SliceStable(rootSet.entries, func(i, j int) bool { return len(rootSet.entries[i].path) > len(rootSet.entries[j].path) })
 	return rootSet, nil
 }
 
@@ -85,14 +87,21 @@ func openRoots(candidates []string) (*roots, error) {
 // common ancestor of every destination. The fallback keeps the JSON worker
 // contract compatible while still refusing to touch anything outside the
 // bundle's own tree.
-func rootsFor(req Request) (*roots, error) {
+// @ requires forall j int :: { &req.Files[j] } 0 <= j && j < len(req.Files) ==> acc(&req.Files[j], _)
+// @ requires forall j int :: { &req.Remove[j] } 0 <= j && j < len(req.Remove) ==> acc(&req.Remove[j])
+// @ requires forall j int :: { &req.Roots[j] } 0 <= j && j < len(req.Roots) ==> acc(&req.Roots[j], _)
+// @ ensures err == nil ==> acc(&res.entries)
+// @ ensures err == nil ==> forall j int :: { &res.entries[j] } 0 <= j && j < len(res.entries) ==> acc(&res.entries[j])
+func rootsFor(req Request) (res *roots, err error) {
 	candidates := req.Roots
 	if len(candidates) == 0 {
 		paths := make([]string, 0, len(req.Files)+len(req.Remove))
+		// @ invariant forall j int :: { &req.Files[j] } 0 <= j && j < len(req.Files) ==> acc(&req.Files[j], _)
+		// @ invariant forall j int :: { &paths[j] } 0 <= j && j < len(paths) ==> acc(&paths[j])
 		for _, file := range req.Files {
-			paths = append(paths, file.Path)
+			paths = append( /*@ perm(1/2), @*/ paths, file.Path)
 		}
-		paths = append(paths, req.Remove...)
+		paths = append( /*@ perm(1/2), @*/ paths, req.Remove...)
 		ancestor, err := commonAncestor(paths)
 		if err != nil {
 			return nil, err
@@ -103,47 +112,62 @@ func rootsFor(req Request) (*roots, error) {
 }
 
 // commonAncestor returns the deepest directory shared by every path.
+// @ requires forall j int :: { &paths[j] } 0 <= j && j < len(paths) ==> acc(&paths[j], _)
 func commonAncestor(paths []string) (string, error) {
 	if len(paths) == 0 {
 		return "", errors.New("projection bundle has no destinations")
 	}
-	var shared []string
+	var commonParts []string
+	// @ invariant forall j int :: { &paths[j] } 0 <= j && j < len(paths) ==> acc(&paths[j], _)
+	// @ invariant forall j int :: { &commonParts[j] } 0 <= j && j < len(commonParts) ==> acc(&commonParts[j], _)
 	for i, path := range paths {
 		if !filepath.IsAbs(path) {
 			return "", fmt.Errorf("projection destination is not absolute: %q", path)
 		}
-		parts := strings.Split(filepath.Clean(filepath.Dir(path)), string(filepath.Separator))
+		parts := strings.Split(filepath.Clean(filepath.Dir(path)), "/")
 		if i == 0 {
-			shared = parts
+			commonParts = parts
 			continue
 		}
-		limit := min(len(shared), len(parts))
+		limit := len(commonParts)
+		if len(parts) < limit {
+			limit = len(parts)
+		}
 		at := 0
-		for at < limit && shared[at] == parts[at] {
+		// @ invariant 0 <= at && at <= limit && limit <= len(commonParts) && limit <= len(parts)
+		// @ invariant forall j int :: { &parts[j] } 0 <= j && j < len(parts) ==> acc(&parts[j], _)
+		// @ invariant forall j int :: { &commonParts[j] } 0 <= j && j < len(commonParts) ==> acc(&commonParts[j], _)
+		for at < limit && commonParts[at] == parts[at] {
 			at++
 		}
-		shared = shared[:at]
+		commonParts = commonParts[:at]
 	}
-	if len(shared) < 2 {
+	if len(commonParts) < 2 {
 		return "", errors.New("projection destinations do not share an output root")
 	}
-	ancestor := strings.Join(shared, string(filepath.Separator))
+	ancestor := strings.Join(commonParts, "/")
 	if ancestor == "" {
-		ancestor = string(filepath.Separator)
+		ancestor = "/"
 	}
 	if !filepath.IsAbs(ancestor) {
-		ancestor = string(filepath.Separator) + ancestor
+		ancestor = "/" + ancestor
 	}
 	return filepath.Clean(ancestor), nil
 }
 
 // locate maps an absolute destination onto its root and a root-relative name.
+// @ requires acc(&r.entries, _)
+// @ requires forall j int :: { &r.entries[j] } 0 <= j && j < len(r.entries) ==> acc(&r.entries[j], _)
 func (r *roots) locate(path string) (*os.Root, string, error) {
 	if !filepath.IsAbs(path) {
 		return nil, "", fmt.Errorf("projection destination is not absolute: %q", path)
 	}
 	clean := filepath.Clean(path)
-	for _, entry := range r.entries {
+	opened := r.entries
+	// @ invariant 0 <= i && i <= len(opened)
+	// @ invariant forall j int :: { &opened[j] } 0 <= j && j < len(opened) ==> acc(&opened[j], _)
+	for i := 0; i < len(opened); i++ {
+		entry := opened[i]
 		relative, err := filepath.Rel(entry.path, clean)
 		if err != nil || !filepath.IsLocal(relative) {
 			continue
@@ -153,7 +177,10 @@ func (r *roots) locate(path string) (*os.Root, string, error) {
 	return nil, "", fmt.Errorf("projection destination is outside the permitted output roots: %s", path)
 }
 
-func (r *roots) lstat(path string) (os.FileInfo, error) {
+// @ requires acc(&r.entries, _)
+// @ requires forall j int :: { &r.entries[j] } 0 <= j && j < len(r.entries) ==> acc(&r.entries[j], _)
+// @ ensures err == nil ==> info != nil
+func (r *roots) lstat(path string) (info os.FileInfo, err error) {
 	root, relative, err := r.locate(path)
 	if err != nil {
 		return nil, err
@@ -161,6 +188,8 @@ func (r *roots) lstat(path string) (os.FileInfo, error) {
 	return root.Lstat(relative)
 }
 
+// @ requires acc(&r.entries, _)
+// @ requires forall j int :: { &r.entries[j] } 0 <= j && j < len(r.entries) ==> acc(&r.entries[j], _)
 func (r *roots) remove(path string) error {
 	root, relative, err := r.locate(path)
 	if err != nil {
@@ -170,6 +199,8 @@ func (r *roots) remove(path string) error {
 }
 
 // pair resolves two names and refuses to link or rename across roots.
+// @ requires acc(&r.entries, _)
+// @ requires forall j int :: { &r.entries[j] } 0 <= j && j < len(r.entries) ==> acc(&r.entries[j], _)
 func (r *roots) pair(oldPath, newPath string) (*os.Root, string, string, error) {
 	root, oldRel, err := r.locate(oldPath)
 	if err != nil {
@@ -185,6 +216,8 @@ func (r *roots) pair(oldPath, newPath string) (*os.Root, string, string, error) 
 	return root, oldRel, newRel, nil
 }
 
+// @ requires acc(&r.entries, _)
+// @ requires forall j int :: { &r.entries[j] } 0 <= j && j < len(r.entries) ==> acc(&r.entries[j], _)
 func (r *roots) rename(oldPath, newPath string) error {
 	root, oldRel, newRel, err := r.pair(oldPath, newPath)
 	if err != nil {
@@ -193,6 +226,8 @@ func (r *roots) rename(oldPath, newPath string) error {
 	return root.Rename(oldRel, newRel)
 }
 
+// @ requires acc(&r.entries, _)
+// @ requires forall j int :: { &r.entries[j] } 0 <= j && j < len(r.entries) ==> acc(&r.entries[j], _)
 func (r *roots) link(oldPath, newPath string) error {
 	root, oldRel, newRel, err := r.pair(oldPath, newPath)
 	if err != nil {
@@ -201,9 +236,15 @@ func (r *roots) link(oldPath, newPath string) error {
 	return root.Link(oldRel, newRel)
 }
 
+// @ requires acc(&r.entries, _)
+// @ requires forall j int :: { &r.entries[j] } 0 <= j && j < len(r.entries) ==> acc(&r.entries[j], _)
 func (r *roots) Close() error {
 	var failures error
-	for _, entry := range r.entries {
+	opened := r.entries
+	// @ invariant 0 <= i && i <= len(opened)
+	// @ invariant forall j int :: { &opened[j] } 0 <= j && j < len(opened) ==> acc(&opened[j], _)
+	for i := 0; i < len(opened); i++ {
+		entry := opened[i]
 		failures = errors.Join(failures, entry.root.Close())
 	}
 	return failures
@@ -211,7 +252,7 @@ func (r *roots) Close() error {
 
 // createTemp creates an exclusively owned staging file beneath dir.
 func createTemp(root *os.Root, dir, pattern string) (*os.File, string, error) {
-	for range 10_000 {
+	for attempt := 0; attempt < 10000; attempt++ {
 		name := filepath.Join(dir, pattern+randomHex(8))
 		file, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
 		if errors.Is(err, fs.ErrExist) {
@@ -225,6 +266,7 @@ func createTemp(root *os.Root, dir, pattern string) (*os.File, string, error) {
 	return nil, "", errors.New("unable to allocate a unique staging file")
 }
 
+// @ requires size >= 0
 func randomHex(size int) string {
 	buffer := make([]byte, size)
 	if _, err := rand.Read(buffer); err != nil {

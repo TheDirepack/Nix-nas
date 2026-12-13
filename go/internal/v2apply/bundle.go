@@ -60,13 +60,27 @@ func (c contextCheckpoint) Check(phase Phase, _ string) error {
 	if phase == Rollback {
 		return nil
 	}
+	if c.ctx == nil {
+		return errors.New("projection checkpoint has no context")
+	}
 	return c.ctx.Err()
 }
 
+// Run stages and verifies the requested projection before committing it.
+// @ requires ctx != nil
+// @ requires forall j int :: { &req.Files[j] } 0 <= j && j < len(req.Files) ==> acc(&req.Files[j], _)
+// @ requires forall j int :: { &req.Files[j] } 0 <= j && j < len(req.Files) ==> forall k int :: { &req.Files[j].Data[k] } 0 <= k && k < len(req.Files[j].Data) ==> acc(&req.Files[j].Data[k], _)
+// @ requires forall j int :: { &req.Remove[j] } 0 <= j && j < len(req.Remove) ==> acc(&req.Remove[j])
+// @ requires forall j int :: { &req.Roots[j] } 0 <= j && j < len(req.Roots) ==> acc(&req.Roots[j], _)
 func Run(ctx context.Context, req Request) error {
 	return run(ctx, req, contextCheckpoint{ctx: ctx})
 }
 
+// @ requires ctx != nil && check != nil
+// @ requires forall j int :: { &req.Files[j] } 0 <= j && j < len(req.Files) ==> acc(&req.Files[j], _)
+// @ requires forall j int :: { &req.Files[j] } 0 <= j && j < len(req.Files) ==> forall k int :: { &req.Files[j].Data[k] } 0 <= k && k < len(req.Files[j].Data) ==> acc(&req.Files[j].Data[k], _)
+// @ requires forall j int :: { &req.Remove[j] } 0 <= j && j < len(req.Remove) ==> acc(&req.Remove[j])
+// @ requires forall j int :: { &req.Roots[j] } 0 <= j && j < len(req.Roots) ==> acc(&req.Roots[j], _)
 func run(ctx context.Context, req Request, check checkpoint) error {
 	entries, err := entriesFor(req)
 	if err != nil {
@@ -93,8 +107,19 @@ func run(ctx context.Context, req Request, check checkpoint) error {
 	return errors.Join(err, cleanup(entries, rootSet))
 }
 
+// @ requires acc(&rootSet.entries, _)
+// @ requires forall j int :: { &rootSet.entries[j] } 0 <= j && j < len(rootSet.entries) ==> acc(&rootSet.entries[j], _)
+// @ requires check != nil
+// @ requires ctx != nil
+// @ preserves forall j int :: { &entries[j] } 0 <= j && j < len(entries) ==> acc(&entries[j])
+// @ requires forall j int :: { &entries[j] } 0 <= j && j < len(entries) ==> forall k int :: { &entries[j].file.Data[k] } 0 <= k && k < len(entries[j].file.Data) ==> acc(&entries[j].file.Data[k], _)
 func applyBundle(ctx context.Context, req Request, entries []entry, check checkpoint, rootSet *roots) (Phase, error) {
 	changed := make([]string, 0, len(entries))
+	// @ invariant forall j int :: { &changed[j] } 0 <= j && j < len(changed) ==> acc(&changed[j])
+	// @ invariant forall j int :: { &entries[j] } 0 <= j && j < len(entries) ==> acc(&entries[j])
+	// @ invariant forall j int :: { &entries[j] } 0 <= j && j < len(entries) ==> forall k int :: { &entries[j].file.Data[k] } 0 <= k && k < len(entries[j].file.Data) ==> acc(&entries[j].file.Data[k], _)
+	// @ invariant acc(&rootSet.entries, _)
+	// @ invariant forall j int :: { &rootSet.entries[j] } 0 <= j && j < len(rootSet.entries) ==> acc(&rootSet.entries[j], _)
 	for i := range entries {
 		e := &entries[i]
 		if err := check.Check(Staging, e.file.Path); err != nil {
@@ -113,6 +138,10 @@ func applyBundle(ctx context.Context, req Request, entries []entry, check checkp
 		return Staging, errors.New("projection files changed while preparing the apply plan")
 	}
 
+	// @ invariant forall j int :: { &entries[j] } 0 <= j && j < len(entries) ==> acc(&entries[j])
+	// @ invariant forall j int :: { &entries[j] } 0 <= j && j < len(entries) ==> forall k int :: { &entries[j].file.Data[k] } 0 <= k && k < len(entries[j].file.Data) ==> acc(&entries[j].file.Data[k], _)
+	// @ invariant acc(&rootSet.entries, _)
+	// @ invariant forall j int :: { &rootSet.entries[j] } 0 <= j && j < len(rootSet.entries) ==> acc(&rootSet.entries[j], _)
 	for i := range entries {
 		e := &entries[i]
 		if e.staged == "" && !(e.remove && e.backup != "") {
@@ -126,6 +155,10 @@ func applyBundle(ctx context.Context, req Request, entries []entry, check checkp
 		}
 	}
 
+	// @ invariant forall j int :: { &entries[j] } 0 <= j && j < len(entries) ==> acc(&entries[j])
+	// @ invariant forall j int :: { &entries[j] } 0 <= j && j < len(entries) ==> forall k int :: { &entries[j].file.Data[k] } 0 <= k && k < len(entries[j].file.Data) ==> acc(&entries[j].file.Data[k], _)
+	// @ invariant acc(&rootSet.entries, _)
+	// @ invariant forall j int :: { &rootSet.entries[j] } 0 <= j && j < len(rootSet.entries) ==> acc(&rootSet.entries[j], _)
 	for _, e := range entries {
 		if err := check.Check(Verification, e.file.Path); err != nil {
 			return Verification, err
@@ -136,11 +169,18 @@ func applyBundle(ctx context.Context, req Request, entries []entry, check checkp
 	}
 
 	dirs := make(map[string]bool)
+	// @ invariant acc(dirs)
+	// @ invariant forall j int :: { &entries[j] } 0 <= j && j < len(entries) ==> acc(&entries[j])
+	// @ invariant acc(&rootSet.entries, _)
+	// @ invariant forall j int :: { &rootSet.entries[j] } 0 <= j && j < len(rootSet.entries) ==> acc(&rootSet.entries[j], _)
 	for _, e := range entries {
 		if e.applied {
 			dirs[filepath.Dir(e.file.Path)] = true
 		}
 	}
+	// @ invariant acc(dirs)
+	// @ invariant acc(&rootSet.entries, _)
+	// @ invariant forall j int :: { &rootSet.entries[j] } 0 <= j && j < len(rootSet.entries) ==> acc(&rootSet.entries[j], _)
 	for dir := range dirs {
 		if err := check.Check(Commit, dir); err != nil {
 			return Commit, err
@@ -152,9 +192,19 @@ func applyBundle(ctx context.Context, req Request, entries []entry, check checkp
 	return Commit, ctx.Err()
 }
 
-func entriesFor(req Request) ([]entry, error) {
+// @ requires forall j int :: { &req.Files[j] } 0 <= j && j < len(req.Files) ==> acc(&req.Files[j], _)
+// @ requires forall j int :: { &req.Files[j] } 0 <= j && j < len(req.Files) ==> forall k int :: { &req.Files[j].Data[k] } 0 <= k && k < len(req.Files[j].Data) ==> acc(&req.Files[j].Data[k], _)
+// @ requires forall j int :: { &req.Remove[j] } 0 <= j && j < len(req.Remove) ==> acc(&req.Remove[j], _)
+// @ ensures forall j int :: { &result[j] } 0 <= j && j < len(result) ==> acc(&result[j])
+// @ ensures forall j int :: { &result[j] } 0 <= j && j < len(result) ==> forall k int :: { &result[j].file.Data[k] } 0 <= k && k < len(result[j].file.Data) ==> acc(&result[j].file.Data[k], _)
+func entriesFor(req Request) (result []entry, err error) {
 	entries := make([]entry, 0, len(req.Files)+len(req.Remove))
 	paths := make(map[string]bool)
+	// @ invariant forall j int :: { &req.Files[j] } 0 <= j && j < len(req.Files) ==> acc(&req.Files[j], _)
+	// @ invariant forall j int :: { &req.Files[j] } 0 <= j && j < len(req.Files) ==> forall k int :: { &req.Files[j].Data[k] } 0 <= k && k < len(req.Files[j].Data) ==> acc(&req.Files[j].Data[k], _)
+	// @ invariant forall j int :: { &entries[j] } 0 <= j && j < len(entries) ==> acc(&entries[j])
+	// @ invariant forall j int :: { &entries[j] } 0 <= j && j < len(entries) ==> forall k int :: { &entries[j].file.Data[k] } 0 <= k && k < len(entries[j].file.Data) ==> acc(&entries[j].file.Data[k], _)
+	// @ invariant acc(paths)
 	for _, file := range req.Files {
 		if file.Path == "" || file.Mode != file.Mode.Perm() {
 			return nil, fmt.Errorf("invalid projection destination or mode: %q", file.Path)
@@ -169,6 +219,10 @@ func entriesFor(req Request) ([]entry, error) {
 	if req.Unpublished && len(req.Remove) > 0 {
 		return nil, errors.New("unpublished generation unexpectedly contains stale files")
 	}
+	// @ invariant forall j int :: { &req.Remove[j] } 0 <= j && j < len(req.Remove) ==> acc(&req.Remove[j], _)
+	// @ invariant forall j int :: { &entries[j] } 0 <= j && j < len(entries) ==> acc(&entries[j])
+	// @ invariant forall j int :: { &entries[j] } 0 <= j && j < len(entries) ==> forall k int :: { &entries[j].file.Data[k] } 0 <= k && k < len(entries[j].file.Data) ==> acc(&entries[j].file.Data[k], _)
+	// @ invariant acc(paths)
 	for _, path := range req.Remove {
 		if path == "" {
 			return nil, errors.New("empty stale projection path")
@@ -182,21 +236,28 @@ func entriesFor(req Request) ([]entry, error) {
 	return entries, nil
 }
 
+// @ requires acc(&rootSet.entries, _)
+// @ requires forall j int :: { &rootSet.entries[j] } 0 <= j && j < len(rootSet.entries) ==> acc(&rootSet.entries[j], _)
+// @ preserves acc(e)
+// @ requires forall j int :: { &e.file.Data[j] } 0 <= j && j < len(e.file.Data) ==> acc(&e.file.Data[j], _)
+// @ ensures e.file.Data === old(e.file.Data)
 func (e *entry) stage(unpublished bool, rootSet *roots) (bool, error) {
 	path := e.file.Path
 	info, err := rootSet.lstat(path)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
+	if errors.Is(err, fs.ErrNotExist) {
 		if e.remove {
 			return false, nil
 		}
-	case err != nil:
-		return false, err
-	case unpublished:
-		return false, fmt.Errorf("unpublished generation destination already exists: %s", path)
-	case !info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0:
-		return false, fmt.Errorf("unexpected non-regular projection destination: %s", path)
-	default:
+	} else {
+		if err != nil {
+			return false, err
+		}
+		if unpublished {
+			return false, fmt.Errorf("unpublished generation destination already exists: %s", path)
+		}
+		if !info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 {
+			return false, fmt.Errorf("unexpected non-regular projection destination: %s", path)
+		}
 		current, err := rootSet.readFile(path)
 		if info.Mode()&os.ModeSymlink != 0 && errors.Is(err, fs.ErrNotExist) {
 			current = File{Mode: os.ModeSymlink}
@@ -226,6 +287,10 @@ func (e *entry) stage(unpublished bool, rootSet *roots) (bool, error) {
 	return true, nil
 }
 
+// @ requires acc(&rootSet.entries, _)
+// @ requires forall j int :: { &rootSet.entries[j] } 0 <= j && j < len(rootSet.entries) ==> acc(&rootSet.entries[j], _)
+// @ preserves acc(e)
+// @ ensures e.file.Data === old(e.file.Data)
 func (e *entry) install(unpublished bool, rootSet *roots) error {
 	var err error
 	switch v2request.SelectInstallOperation(unpublished, e.remove) {
@@ -249,6 +314,9 @@ func (e *entry) install(unpublished bool, rootSet *roots) error {
 	return err
 }
 
+// @ requires acc(&rootSet.entries, _)
+// @ requires forall j int :: { &rootSet.entries[j] } 0 <= j && j < len(rootSet.entries) ==> acc(&rootSet.entries[j], _)
+// @ requires forall j int :: { &e.file.Data[j] } 0 <= j && j < len(e.file.Data) ==> acc(&e.file.Data[j], _)
 func (e entry) verify(rootSet *roots) error {
 	if e.remove {
 		_, err := rootSet.lstat(e.file.Path)
@@ -267,8 +335,16 @@ func (e entry) verify(rootSet *roots) error {
 	return nil
 }
 
+// @ requires acc(&rootSet.entries, _)
+// @ requires forall j int :: { &rootSet.entries[j] } 0 <= j && j < len(rootSet.entries) ==> acc(&rootSet.entries[j], _)
+// @ requires check != nil
+// @ preserves forall j int :: { &entries[j] } 0 <= j && j < len(entries) ==> acc(&entries[j])
 func rollback(entries []entry, check checkpoint, rootSet *roots) error {
 	var failures error
+	// @ invariant -1 <= i && i < len(entries)
+	// @ invariant forall j int :: { &entries[j] } 0 <= j && j < len(entries) ==> acc(&entries[j])
+	// @ invariant acc(&rootSet.entries, _)
+	// @ invariant forall j int :: { &rootSet.entries[j] } 0 <= j && j < len(rootSet.entries) ==> acc(&rootSet.entries[j], _)
 	for i := len(entries) - 1; i >= 0; i-- {
 		e := &entries[i]
 		if !e.applied {
@@ -287,6 +363,10 @@ func rollback(entries []entry, check checkpoint, rootSet *roots) error {
 	return failures
 }
 
+// @ requires acc(&rootSet.entries, _)
+// @ requires forall j int :: { &rootSet.entries[j] } 0 <= j && j < len(rootSet.entries) ==> acc(&rootSet.entries[j], _)
+// @ requires check != nil
+// @ preserves acc(e)
 func restore(e *entry, check checkpoint, rootSet *roots) error {
 	if err := check.Check(Rollback, e.file.Path); err != nil {
 		return err
@@ -301,10 +381,20 @@ func restore(e *entry, check checkpoint, rootSet *roots) error {
 	return err
 }
 
+// @ requires acc(&rootSet.entries, _)
+// @ requires forall j int :: { &rootSet.entries[j] } 0 <= j && j < len(rootSet.entries) ==> acc(&rootSet.entries[j], _)
+// @ preserves forall j int :: { &entries[j] } 0 <= j && j < len(entries) ==> acc(&entries[j])
 func cleanup(entries []entry, rootSet *roots) error {
 	var failures error
+	// @ invariant forall j int :: { &entries[j] } 0 <= j && j < len(entries) ==> acc(&entries[j])
+	// @ invariant acc(&rootSet.entries, _)
+	// @ invariant forall j int :: { &rootSet.entries[j] } 0 <= j && j < len(rootSet.entries) ==> acc(&rootSet.entries[j], _)
 	for _, e := range entries {
-		for _, path := range []string{e.staged, e.backup} {
+		paths := []string{e.staged, e.backup}
+		// @ invariant forall j int :: { &paths[j] } 0 <= j && j < len(paths) ==> acc(&paths[j], _)
+		// @ invariant acc(&rootSet.entries, _)
+		// @ invariant forall j int :: { &rootSet.entries[j] } 0 <= j && j < len(rootSet.entries) ==> acc(&rootSet.entries[j], _)
+		for _, path := range paths {
 			if path == "" {
 				continue
 			}

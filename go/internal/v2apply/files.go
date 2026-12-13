@@ -12,7 +12,10 @@ import (
 	"syscall"
 )
 
-func (r *roots) readFile(path string) (File, error) {
+// @ requires acc(&r.entries, _)
+// @ requires forall j int :: { &r.entries[j] } 0 <= j && j < len(r.entries) ==> acc(&r.entries[j], _)
+// @ ensures err == nil ==> forall j int :: { &res.Data[j] } 0 <= j && j < len(res.Data) ==> acc(&res.Data[j])
+func (r *roots) readFile(path string) (res File, err error) {
 	root, relative, err := r.locate(path)
 	if err != nil {
 		return File{}, err
@@ -33,6 +36,8 @@ func (r *roots) readFile(path string) (File, error) {
 	return File{Path: path, Data: data, Mode: info.Mode().Perm()}, err
 }
 
+// @ requires acc(&r.entries, _)
+// @ requires forall j int :: { &r.entries[j] } 0 <= j && j < len(r.entries) ==> acc(&r.entries[j], _)
 func (r *roots) prepare(file File) (string, error) {
 	root, relative, err := r.locate(file.Path)
 	if err != nil {
@@ -67,6 +72,8 @@ func syncStaged(staged *os.File, file File) error {
 	return staged.Sync()
 }
 
+// @ requires acc(&r.entries, _)
+// @ requires forall j int :: { &r.entries[j] } 0 <= j && j < len(r.entries) ==> acc(&r.entries[j], _)
 func (r *roots) backupLink(path string) (string, error) {
 	root, relative, err := r.locate(path)
 	if err != nil {
@@ -87,6 +94,8 @@ func (r *roots) backupLink(path string) (string, error) {
 	return filepath.Join(root.Name(), name), nil
 }
 
+// @ requires acc(&r.entries, _)
+// @ requires forall j int :: { &r.entries[j] } 0 <= j && j < len(r.entries) ==> acc(&r.entries[j], _)
 func (r *roots) syncDir(dir string) error {
 	root, relative, err := r.locate(dir)
 	if err != nil {
@@ -99,6 +108,9 @@ func (r *roots) syncDir(dir string) error {
 	return errors.Join(fd.Sync(), fd.Close())
 }
 
+// PrepareStorage confines storage preparation to the common ancestor of the requested paths.
+// @ requires ctx != nil
+// @ requires forall j int :: { &paths[j] } 0 <= j && j < len(paths) ==> acc(&paths[j], _)
 func PrepareStorage(ctx context.Context, paths []string) error {
 	if len(paths) == 0 {
 		return ctx.Err()
@@ -112,6 +124,8 @@ func PrepareStorage(ctx context.Context, paths []string) error {
 
 // PrepareStorageIn creates and chowns service storage directories, but only
 // when every path stays beneath root.
+// @ requires ctx != nil
+// @ requires forall j int :: { &paths[j] } 0 <= j && j < len(paths) ==> acc(&paths[j], _)
 func PrepareStorageIn(ctx context.Context, root string, paths []string) error {
 	if root == "" {
 		return PrepareStorage(ctx, paths)
@@ -133,6 +147,9 @@ func PrepareStorageIn(ctx context.Context, root string, paths []string) error {
 			return fmt.Errorf("unable to prepare service storage directory: %w", err)
 		}
 	}
+	// @ invariant forall j int :: { &paths[j] } 0 <= j && j < len(paths) ==> acc(&paths[j], _)
+	// @ invariant acc(&rootSet.entries, _)
+	// @ invariant forall j int :: { &rootSet.entries[j] } 0 <= j && j < len(rootSet.entries) ==> acc(&rootSet.entries[j], _)
 	for _, path := range paths {
 		if err := ctx.Err(); err != nil {
 			return err
