@@ -382,7 +382,7 @@ func (a *App) stopProtectedTarget(ctx context.Context) error {
 	// @ unfold acc(a.Inv(), _)
 	// @ fold txn.PrivilegedSystemd{Runner: a.R}.Mem()
 	_, err := txn.StopProtectedTarget(ctx, txn.PrivilegedSystemd{Runner: a.R}, a.S.ProtectedTarget, a.Err)
-	// @ unfold txn.PrivilegedSystemd{Runner: a.R}.Mem()
+	// @ unfold acc(txn.PrivilegedSystemd{Runner: a.R}.Mem(), _)
 	// @ fold acc(a.Inv(), _)
 	return err
 }

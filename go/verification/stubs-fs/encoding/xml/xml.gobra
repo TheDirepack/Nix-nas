@@ -21,11 +21,10 @@ type EndElement struct {
 }
 type CharData []byte
 type Directive []byte
-type Token interface {}
 type Decoder struct {}
 
 func (s StartElement) Copy() StartElement
 func NewDecoder(r io.Reader) *Decoder
 func (d *Decoder) InputOffset() int64
-func (d *Decoder) Token() (Token, error)
+func (d *Decoder) Token() (any, error)
 func EscapeText(w io.Writer, s []byte) error
