@@ -624,6 +624,16 @@ COCKPIT_SOCKET_DIR = "/run/nas-cockpit-sso"
 COCKPIT_ROUTE_AUTH = {"mode": "identity", "capability": "admin"}
 
 
+# Routes the seed once placed outside a per-application prefix. Only the exact
+# seeded shape is moved; an administrator's own edits are left to validation.
+# Entries: (service id or None for any service, route id, old path, new path,
+# whether the route must also strip the old path).
+_LEGACY_ROUTE_PATHS: tuple[tuple[str | None, str, str, str, bool], ...] = (
+    (COCKPIT_SERVICE_ID, "console", "/console", COCKPIT_ROUTE_PATH, False),
+    (None, "dav", "/dav", "/shares/dav", True),
+)
+
+
 def _socket_paths(socket: str) -> set[str]:
     lexical = os.path.normpath("/" + socket.lstrip("/"))
     # /var/run and similar aliases resolve here; the socket itself is Caddy-only.
@@ -661,6 +671,43 @@ def _validate_cockpit_route(service_id: str, route_id: str, route: Mapping[str, 
             path=f"{location}.auth",
             code="cockpit-route",
         )
+
+
+def retire_legacy_route_paths(document: dict[str, Any]) -> dict[str, Any]:
+    """Move seeded root-level routes under their application prefix."""
+    services = document.get("services")
+    if not isinstance(services, dict):
+        return document
+    result: dict[str, Any] | None = None
+    for service_id, service in services.items():
+        routes = service.get("routes") if isinstance(service, dict) else None
+        if not isinstance(routes, dict):
+            continue
+        for owner, route_id, old, new, strips in _LEGACY_ROUTE_PATHS:
+            route = routes.get(route_id)
+            if (owner is not None and service_id != owner) or not isinstance(route, dict):
+                continue
+            exposure = route.get("exposure")
+            proxy = route.get("proxy")
+            if (
+                not isinstance(exposure, dict)
+                or exposure.get("type") != "path"
+                or exposure.get("paths") != [old]
+                or (strips and not (isinstance(proxy, dict) and proxy.get("stripPrefix") == old))
+            ):
+                continue
+            if result is None:
+                result = copy.deepcopy(document)
+            moved = result["services"][service_id]["routes"][route_id]
+            moved["exposure"]["paths"] = [new]
+            proxy = moved.get("proxy")
+            if isinstance(proxy, dict):
+                if proxy.get("stripPrefix") == old:
+                    proxy["stripPrefix"] = new
+                headers = proxy.get("requestHeaders")
+                if isinstance(headers, dict) and headers.get("X-Forwarded-Prefix") == old:
+                    headers["X-Forwarded-Prefix"] = new
+    return document if result is None else result
 
 
 def _route_path_is_unsafe(value: str) -> bool:
@@ -1317,6 +1364,7 @@ def compile_document(
     *,
     platform_capabilities: set[str] | None = None,
 ) -> dict[str, Any]:
+    document = retire_legacy_route_paths(document)
     validate_schema(document, schema)
     normalized = normalize(document)
     validate_schema(normalized, schema)

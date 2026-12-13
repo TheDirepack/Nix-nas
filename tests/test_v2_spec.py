@@ -483,8 +483,48 @@ class ManagedServicesV2SpecTests(unittest.TestCase):
         elsewhere["routes"]["web"]["exposure"]["path"] = "/cockpit"
         self.compile({"schemaVersion": 3, "services": {"other": elsewhere}})
 
-    def test_retired_console_path_is_rejected_by_current_cockpit_policy(self) -> None:
-        legacy = {"schemaVersion": 3, "services": {"cockpit": self.cockpit_service(paths=["/console"])}}
+    def test_seeded_root_level_routes_move_under_their_application_prefix(self) -> None:
+        copyparty = minimal_service(runtime={"type": "systemd", "unit": "copyparty.service"})
+        copyparty["authorization"] = {"capabilities": [{"id": "webdav", "title": "WebDAV"}]}
+        copyparty["routes"] = {
+            "dav": {
+                "target": {"type": "unix-http", "socket": "/run/copyparty/http.sock"},
+                "exposure": {"type": "path", "paths": ["/dav"]},
+                "auth": {"mode": "identity", "capability": "webdav"},
+                "proxy": {"stripPrefix": "/dav"},
+            }
+        }
+        legacy = {
+            "schemaVersion": 3,
+            "services": {"cockpit": self.cockpit_service(paths=["/console"]), "copyparty": copyparty},
+        }
+        migrated = v2.retire_legacy_route_paths(legacy)
+        cockpit = migrated["services"]["cockpit"]["routes"]["console"]
+        dav = migrated["services"]["copyparty"]["routes"]["dav"]
+        self.assertEqual(cockpit["exposure"]["paths"], ["/cockpit"])
+        self.assertEqual(cockpit["proxy"]["requestHeaders"]["X-Forwarded-Prefix"], "/cockpit")
+        self.assertEqual(dav["exposure"]["paths"], ["/shares/dav"])
+        self.assertEqual(dav["proxy"]["stripPrefix"], "/shares/dav")
+        self.assertEqual(legacy["services"]["copyparty"]["routes"]["dav"]["exposure"]["paths"], ["/dav"])
+        self.compile(legacy)
+
+        edited = json.loads(json.dumps(legacy))
+        edited["services"]["copyparty"]["routes"]["dav"]["exposure"]["paths"] = ["/dav", "/webdav"]
+        self.assertEqual(
+            v2.retire_legacy_route_paths(edited)["services"]["copyparty"]["routes"]["dav"]["exposure"]["paths"],
+            ["/dav", "/webdav"],
+        )
+        unstripped = json.loads(json.dumps(legacy))
+        del unstripped["services"]["copyparty"]["routes"]["dav"]["proxy"]
+        self.assertEqual(
+            v2.retire_legacy_route_paths(unstripped)["services"]["copyparty"]["routes"]["dav"]["exposure"]["paths"],
+            ["/dav"],
+        )
+        current = {"schemaVersion": 3, "services": {"cockpit": self.cockpit_service()}}
+        self.assertIs(v2.retire_legacy_route_paths(current), current)
+
+    def test_edited_console_path_is_rejected_by_current_cockpit_policy(self) -> None:
+        legacy = {"schemaVersion": 3, "services": {"cockpit": self.cockpit_service(paths=["/console/custom"])}}
         with self.assertRaises(v2.ManagedServicesV2Error) as raised:
             self.compile(legacy)
         self.assertEqual(raised.exception.code, "cockpit-route")
