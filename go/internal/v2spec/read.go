@@ -62,11 +62,11 @@ func Read(path string) (map[string]any, error) {
 			return nil, err
 		}
 		for key, value := range document {
-			old, oldObject := result[key].(object)
-			new, newObject := value.(object)
+			previousValue, oldObject := result[key].(object)
+			incoming, newObject := value.(object)
 			if oldObject && newObject {
-				for name, item := range new {
-					old[name] = item
+				for name, item := range incoming {
+					previousValue[name] = item
 				}
 			} else {
 				result[key] = value

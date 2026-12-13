@@ -26,3 +26,6 @@ func IsLocal(path string) (r0 bool)
 
 decreases _
 func Join(elem_ ...string) (r0 string)
+
+decreases _
+func Rel(basepath string, target string) (string, error)

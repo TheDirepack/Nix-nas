@@ -240,10 +240,10 @@ func (sandbox sessionSandbox) args() ([]string, error) {
 }
 
 func sessionDependencyUnits(state sessionProjectionInput, network networkEffective, id, target, networkUnit string) ([]string, []string, error) {
-	requires := map[string]bool{target: true}
+	requiredUnits := map[string]bool{target: true}
 	after := map[string]bool{target: true}
 	if networkUnit != "" {
-		requires[networkUnit], after[networkUnit] = true, true
+		requiredUnits[networkUnit], after[networkUnit] = true, true
 	}
 	for _, dependency := range state.Services[id].Dependencies {
 		if state.Services[dependency.Service].Workload.Kind == "session" {
@@ -253,18 +253,18 @@ func sessionDependencyUnits(state sessionProjectionInput, network networkEffecti
 		if !sessionUnit.MatchString(owner) || strings.HasPrefix(owner, "-") {
 			return nil, nil, fmt.Errorf("invalid dependency owner for %q", dependency.Service)
 		}
-		requires[owner] = true
+		requiredUnits[owner] = true
 		if dependency.Condition == "ready" {
 			if !v2ServiceID.MatchString(dependency.Service) {
 				return nil, nil, fmt.Errorf("invalid readiness dependency for %q", id)
 			}
 			ready := "nas-v2-ready-" + dependency.Service + ".service"
-			requires[ready], after[ready] = true, true
+			requiredUnits[ready], after[ready] = true, true
 		} else {
 			after[owner] = true
 		}
 	}
-	return slices.Sorted(maps.Keys(requires)), slices.Sorted(maps.Keys(after)), nil
+	return slices.Sorted(maps.Keys(requiredUnits)), slices.Sorted(maps.Keys(after)), nil
 }
 
 func projectSession(state sessionProjectionInput, network networkEffective, projection *projectedSession, systemctl, podman string) error {
@@ -326,7 +326,7 @@ func projectSession(state sessionProjectionInput, network networkEffective, proj
 	if err != nil {
 		return err
 	}
-	requires, after, err := sessionDependencyUnits(state, network, id, projection.Target, networkUnit)
+	requiredUnits, after, err := sessionDependencyUnits(state, network, id, projection.Target, networkUnit)
 	if err != nil {
 		return err
 	}
@@ -337,7 +337,7 @@ func projectSession(state sessionProjectionInput, network networkEffective, proj
 	description := &sessionDescriptor{
 		SchemaVersion: 3, ServiceID: id, Podman: podman, Systemctl: systemctl,
 		SystemdRun: filepath.Join(filepath.Dir(systemctl), "systemd-run"), TargetUnit: projection.Target,
-		Image: service.Runtime.Image, RequiresUser: &requiresUser, Requires: requires, After: after,
+		Image: service.Runtime.Image, RequiresUser: &requiresUser, Requires: requiredUnits, After: after,
 		Command: slices.Clone(service.Runtime.Command), VolumeTemplates: volumes,
 		RunArgs: slices.Concat([]string{"--pull=" + pull, "--network=" + networkName}, storage, credentials, resources, sandbox),
 	}

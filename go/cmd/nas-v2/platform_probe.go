@@ -175,11 +175,11 @@ func probePlatform(ctx context.Context, base platformInventory, drmRoot, devRoot
 	}
 	nvidia := base.Accelerators["NVIDIA"]
 	nvidia.Selectors = []gpuSelector{}
-	var shared []string
+	var sharedPaths []string
 	for _, name := range []string{"nvidiactl", "nvidia-uvm", "nvidia-uvm-tools", "nvidia-modeset"} {
 		path := filepath.Join(devRoot, name)
 		if _, err := os.Stat(path); err == nil {
-			shared = append(shared, path)
+			sharedPaths = append(sharedPaths, path)
 		}
 	}
 	cdiEnabled := base.Capabilities["gpu-nvidia-cdi"]
@@ -197,7 +197,7 @@ func probePlatform(ctx context.Context, base platformInventory, drmRoot, devRoot
 	}
 	for _, minor := range slices.Sorted(maps.Keys(minors)) {
 		device := filepath.Join(devRoot, "nvidia"+strconv.Itoa(minor))
-		nvidia.Selectors = append(nvidia.Selectors, gpuSelector{Type: "devices", Values: append([]string{device}, shared...)})
+		nvidia.Selectors = append(nvidia.Selectors, gpuSelector{Type: "devices", Values: append([]string{device}, sharedPaths...)})
 		if cdiEnabled {
 			if name := preferredCDI(minor, byMinor[minor], listed); name != "" {
 				nvidia.Selectors = append(nvidia.Selectors, gpuSelector{Type: "cdi", Value: name})

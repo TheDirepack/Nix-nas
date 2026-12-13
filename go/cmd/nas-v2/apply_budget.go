@@ -48,8 +48,8 @@ func dependencyCost(services map[string]budgetService, root string) int64 {
 	for len(pending) > 0 {
 		name := pending[len(pending)-1]
 		pending = pending[:len(pending)-1]
-		service, exists := services[name]
-		if !exists || visited[name] {
+		service, present := services[name]
+		if !present || visited[name] {
 			continue
 		}
 		visited[name] = true
@@ -62,7 +62,7 @@ func dependencyCost(services map[string]budgetService, root string) int64 {
 	}
 	cost := minimumActivationSeconds * int64(len(visited))
 	for name := range gates {
-		if service, exists := services[name]; exists {
+		if service, present := services[name]; present {
 			cost += service.probeSeconds()
 		}
 	}

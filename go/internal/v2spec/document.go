@@ -200,7 +200,7 @@ func (t *traversal) expandMap(node *yaml.Node, location string, depth int) (map[
 			return nil, documentError("yaml-type", location, errors.New("YAML mapping keys must be strings"))
 		}
 		childLocation := location + "." + key.Value
-		if _, exists := values[key.Value]; exists {
+		if _, present := values[key.Value]; present {
 			return nil, documentError("yaml-parse", childLocation, errors.New("duplicate YAML mapping key"))
 		}
 		value, err := t.expand(child, childLocation, depth+1)
@@ -228,7 +228,7 @@ func mergeMappings(destination map[string]any, merged any) error {
 			return errors.New("YAML merge requires a mapping or a sequence of mappings")
 		}
 		for key, value := range mapping {
-			if _, exists := destination[key]; !exists {
+			if _, present := destination[key]; !present {
 				destination[key] = value
 			}
 		}

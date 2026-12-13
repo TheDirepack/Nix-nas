@@ -82,8 +82,8 @@ func subsetEqual(actual, desired any) bool {
 			return false
 		}
 		for key, value := range expected {
-			got, exists := provided[key]
-			if !exists || !subsetEqual(got, value) {
+			got, present := provided[key]
+			if !present || !subsetEqual(got, value) {
 				return false
 			}
 		}
