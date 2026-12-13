@@ -41,9 +41,9 @@ func openRoots(candidates []string) (*roots, error) {
 		}
 		return cleaned[i] < cleaned[j]
 	})
-	set := &roots{}
+	rootSet := &roots{}
 	closeAll := func() {
-		for _, entry := range set.entries {
+		for _, entry := range rootSet.entries {
 			_ = entry.root.Close()
 		}
 	}
@@ -53,8 +53,8 @@ func openRoots(candidates []string) (*roots, error) {
 			return nil, errors.New("projection root may not be the filesystem root")
 		}
 		covered := false
-		for _, entry := range set.entries {
-			if rel, err := filepath.Rel(entry.path, candidate); err == nil && filepath.IsLocal(rel) {
+		for _, entry := range rootSet.entries {
+			if relative, err := filepath.Rel(entry.path, candidate); err == nil && filepath.IsLocal(relative) {
 				covered = true
 				break
 			}
@@ -74,11 +74,11 @@ func openRoots(candidates []string) (*roots, error) {
 			closeAll()
 			return nil, fmt.Errorf("unable to open projection root %s: %w", candidate, err)
 		}
-		set.entries = append(set.entries, rootEntry{path: candidate, root: root})
+		rootSet.entries = append(rootSet.entries, rootEntry{path: candidate, root: root})
 	}
 	// Longest path first so locate picks the most specific root.
-	sort.SliceStable(set.entries, func(i, j int) bool { return len(set.entries[i].path) > len(set.entries[j].path) })
-	return set, nil
+	sort.SliceStable(rootSet.entries, func(i, j int) bool { return len(rootSet.entries[i].path) > len(rootSet.entries[j].path) })
+	return rootSet, nil
 }
 
 // rootsFor prefers the caller's explicit roots and otherwise falls back to the
@@ -144,29 +144,29 @@ func (r *roots) locate(path string) (*os.Root, string, error) {
 	}
 	clean := filepath.Clean(path)
 	for _, entry := range r.entries {
-		rel, err := filepath.Rel(entry.path, clean)
-		if err != nil || !filepath.IsLocal(rel) {
+		relative, err := filepath.Rel(entry.path, clean)
+		if err != nil || !filepath.IsLocal(relative) {
 			continue
 		}
-		return entry.root, rel, nil
+		return entry.root, relative, nil
 	}
 	return nil, "", fmt.Errorf("projection destination is outside the permitted output roots: %s", path)
 }
 
 func (r *roots) lstat(path string) (os.FileInfo, error) {
-	root, rel, err := r.locate(path)
+	root, relative, err := r.locate(path)
 	if err != nil {
 		return nil, err
 	}
-	return root.Lstat(rel)
+	return root.Lstat(relative)
 }
 
 func (r *roots) remove(path string) error {
-	root, rel, err := r.locate(path)
+	root, relative, err := r.locate(path)
 	if err != nil {
 		return err
 	}
-	return root.Remove(rel)
+	return root.Remove(relative)
 }
 
 // pair resolves two names and refuses to link or rename across roots.
