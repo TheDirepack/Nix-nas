@@ -50,7 +50,8 @@ func readDesiredFile(path string) ([]byte, os.FileInfo, error) {
 }
 
 func isSeedStub(document map[string]any) bool {
-	services, ok := document["services"].(map[string]any)
+	servicesValue := document["services"]
+	services, ok := servicesValue.(map[string]any)
 	return len(document) == 2 && document["schemaVersion"] == json.Number("3") && ok && len(services) == 0
 }
 
@@ -104,6 +105,7 @@ func lockAuthority(path string, inheritedFD int) (*os.File, error) {
 }
 
 func replaceDesiredFile(path string, oldInfo os.FileInfo, current, next []byte) error {
+	// @ share next, oldInfo
 	verified, found, err := readDesiredFile(path)
 	if err != nil || !os.SameFile(oldInfo, found) || !bytes.Equal(current, verified) {
 		return errors.New("desired authority changed before replacement")
@@ -164,7 +166,8 @@ func seedAuthority(options seedOptions) (seedResult, error) {
 	if err := removeDurableMarker(options.Marker); err != nil {
 		return seedResult{}, err
 	}
-	services /*@@@*/ := len(effective["services"].(map[string]any))
+	servicesValue := effective["services"]
+	services /*@@@*/ := len(servicesValue.(map[string]any))
 	return seedResult{Changed: true, Reason: "initial-seed", Services: &services}, nil
 }
 

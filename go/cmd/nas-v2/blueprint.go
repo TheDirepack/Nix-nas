@@ -310,7 +310,7 @@ func generateBlueprint(effectivePath, blueprint, manifestPath, next, host string
 		return err
 	}
 	adminGroup := environmentOr("NAS_IDENTITY_ADMIN_GROUP", "nas_admin")
-	raw, manifest, err := renderBlueprint(effective, host, adminGroup, previous)
+	raw /*@@@*/, manifest, err := renderBlueprint(effective, host, adminGroup, previous)
 	if err != nil {
 		return err
 	}
@@ -362,7 +362,7 @@ func commitBlueprint(next, manifestPath string) error {
 }
 
 func publishBlueprint(source, destination string) error {
-	file, err := os.Open(source) // #nosec G304 -- immutable input path given to the Authentik user
+	file /*@@@*/, err := os.Open(source) // #nosec G304 -- immutable input path given to the Authentik user
 	if err != nil {
 		return err
 	}

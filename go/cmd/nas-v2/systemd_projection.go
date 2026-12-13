@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -298,7 +297,10 @@ func (projector *systemdProjector) readinessUnit(id, owner string, service syste
 		return "", nil
 	}
 	options := projector.options
-	timeout := cmp.Or(service.Readiness.TimeoutSeconds, 60)
+	timeout := service.Readiness.TimeoutSeconds
+	if timeout == 0 {
+		timeout = 60
+	}
 	if service.Workload.Kind == "daemon" && service.Workload.Activation == "persistent" && timeout > 150 {
 		return "", fmt.Errorf("%s: persistent readiness timeoutSeconds must be at most 150 within the apply budget", id)
 	}
@@ -308,7 +310,9 @@ func (projector *systemdProjector) readinessUnit(id, owner string, service syste
 	probe := *service.Readiness
 	probe.Probes = slices.Clone(probe.Probes)
 	probe.TimeoutSeconds = timeout
-	probe.IntervalMilliseconds = cmp.Or(probe.IntervalMilliseconds, 500)
+	if probe.IntervalMilliseconds == 0 {
+		probe.IntervalMilliseconds = 500
+	}
 	for i := range probe.Probes {
 		if probe.Probes[i].Type == "systemd" && probe.Probes[i].Unit == "" {
 			probe.Probes[i].Unit = owner

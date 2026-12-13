@@ -98,14 +98,20 @@ func calculateApplyBudget(services map[string]budgetService, previous budgetPrev
 		if total > maxSeconds/2 {
 			return applyBudget{}, errors.New("desired apply budget exceeds the supported duration")
 		}
-		command = max(command, cost)
+		if cost > command {
+			command = cost
+		}
 	}
 	transaction := int64(300) + 2*total + minimumActivationSeconds*(priorUnits+2*schedules) +
 		command + 2*probes + priorUnits*previousCommand
 	if transaction > maxSeconds {
 		return applyBudget{}, errors.New("desired apply budget exceeds the supported duration")
 	}
-	return applyBudget{CommandSeconds: max(command+probes, previousCommand), TransactionSeconds: transaction}, nil
+	command += probes
+	if previousCommand > command {
+		command = previousCommand
+	}
+	return applyBudget{CommandSeconds: command, TransactionSeconds: transaction}, nil
 }
 
 func readDesiredBudget(desired, statePath string) (applyBudget, error) {
@@ -135,7 +141,7 @@ func readDesiredBudget(desired, statePath string) (applyBudget, error) {
 		return applyBudget{}, fmt.Errorf("invalid previous activation budget: %w", err)
 	}
 	budget, err := calculateApplyBudget(state.Services, previous)
-	digest := sha256.Sum256(snapshot)
+	digest /*@@@*/ := sha256.Sum256(snapshot)
 	budget.DesiredSHA256 = hex.EncodeToString(digest[:])
 	return budget, err
 }

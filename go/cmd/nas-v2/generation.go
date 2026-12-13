@@ -313,6 +313,7 @@ func selectedGeneration(current string, required bool) (string, error) {
 }
 
 func discardGeneration(path, current string) error {
+	// @ share current, path
 	if _, _, ok := parseGenerationName(filepath.Base(path)); !ok {
 		return fmt.Errorf("invalid generation to discard %s", path)
 	}
@@ -322,7 +323,7 @@ func discardGeneration(path, current string) error {
 		}
 		return err
 	}
-	resolved, err := filepath.EvalSymlinks(path)
+	resolved /*@@@*/, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return err
 	}
@@ -340,7 +341,7 @@ func discardGeneration(path, current string) error {
 	if err := verify(); err != nil {
 		return err
 	}
-	root, err := os.OpenRoot(path)
+	root /*@@@*/, err := os.OpenRoot(path)
 	if err != nil {
 		return err
 	}
@@ -404,10 +405,14 @@ func pruneGenerations(root, current string, retain int) ([]string, error) {
 		candidates = append( /*@ perm(1/2), @*/ candidates, candidate{entry.Name(), info.ModTime()})
 	}
 	slices.SortFunc(candidates, func(a, b candidate) int {
-		return cmp.Or(b.modified.Compare(a.modified), cmp.Compare(b.name, a.name))
+		return firstComparison(b.modified.Compare(a.modified), cmp.Compare(b.name, a.name))
 	})
 	removed := []string{}
-	for _, candidate := range candidates[min(retain-1, len(candidates)):] {
+	keep := retain - 1
+	if keep >= len(candidates) {
+		return removed, nil
+	}
+	for _, candidate := range candidates[keep:] {
 		path := filepath.Join(root, candidate.name)
 		if err := discardGeneration(path, current); err != nil {
 			return nil, fmt.Errorf("unable to prune old generation %s: %w", path, err)

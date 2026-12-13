@@ -43,7 +43,7 @@ func (vm vmDescriptor) validate() error {
 func (vm vmDescriptor) command(parent context.Context, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(parent, time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, vm.Virsh, args...) // #nosec G204 G702 -- pinned virsh and a validated domain or XML path
+	cmd := exec.CommandContext(ctx, vm.Virsh, []string(args)...) // #nosec G204 G702 -- pinned virsh and a validated domain or XML path
 	cmd.Env = append( /*@ perm(1/2), @*/ os.Environ(), "LC_ALL=C")
 	output, err := cmd.Output()
 	if ctx.Err() != nil {

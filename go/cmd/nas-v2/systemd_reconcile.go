@@ -161,14 +161,14 @@ func (lifecycle reconcileLifecycle) timeout() (time.Duration, error) {
 
 func readReconcileFile(path string, required bool) (raw []byte, err error) {
 	// @ share err
-	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) // #nosec G304 G703 -- selected reconcile manifest or state
+	file /*@@@*/, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) // #nosec G304 G703 -- selected reconcile manifest or state
 	if !required && errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	defer func() { err = errors.Join(err, file.Close()) }()
+	defer closeInto(&err, file)
 	info, err := file.Stat()
 	if err != nil {
 		return nil, err
@@ -298,7 +298,9 @@ func planSystemdReconcile(args reconcileArgs) (reconcilePlan, error) {
 	if err != nil {
 		return plan, fmt.Errorf("previous reconcile state: %w", err)
 	}
-	plan.timeout = max(plan.timeout, priorTimeout)
+	if priorTimeout > plan.timeout {
+		plan.timeout = priorTimeout
+	}
 	plan.units, err = manifest.units()
 	if err != nil {
 		return plan, err
@@ -402,7 +404,7 @@ type reconcileSystemctl string
 func (systemctl reconcileSystemctl) run(ctx context.Context, timeout time.Duration, args ...string) (stdout, detail string, status int, err error) {
 	deadline, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := exec.CommandContext(deadline, string(systemctl), args...) // #nosec G204 G702 -- pinned systemctl with validated verbs and unit names
+	cmd := exec.CommandContext(deadline, string(systemctl), []string(args)...) // #nosec G204 G702 -- pinned systemctl with validated verbs and unit names
 	cmd.WaitDelay = time.Second
 	var output /*@@@*/, diagnostic /*@@@*/ validatorDiagnostic
 	cmd.Stdout, cmd.Stderr = &output, &diagnostic
@@ -426,7 +428,7 @@ func (systemctl reconcileSystemctl) run(ctx context.Context, timeout time.Durati
 }
 
 func (systemctl reconcileSystemctl) checked(ctx context.Context, timeout time.Duration, args ...string) error {
-	_, output, code, err := systemctl.run(ctx, timeout, args...)
+	_, output, code, err := systemctl.run(ctx, timeout, []string(args)...)
 	if err != nil {
 		return err
 	}
@@ -472,7 +474,8 @@ func queueExpectedUnits(ctx context.Context, systemctl reconcileSystemctl, start
 	recovery := reconcileRecovery{Queued: []string{}, Diagnostics: []string{}}
 	gates := map[string][]string{}
 	for gate, owner := range readinessOwners {
-		gates[owner] = append( /*@ perm(1/2), @*/ gates[owner], gate)
+		ownerGates := gates[owner]
+		gates[owner] = append( /*@ perm(1/2), @*/ ownerGates, gate)
 	}
 	for owner := range gates {
 		slices.Sort(gates[owner])
@@ -501,7 +504,8 @@ func queueExpectedUnits(ctx context.Context, systemctl reconcileSystemctl, start
 			}
 			continue
 		}
-		batch := append( /*@ perm(1/2), @*/ []string{unit}, gates[unit]...)
+		unitGates := gates[unit]
+		batch := append( /*@ perm(1/2), @*/ []string{unit}, unitGates...)
 		args := append( /*@ perm(1/2), @*/ []string{"--no-block", "start"}, batch...)
 		_, detail, code, err := systemctl.run(ctx, recoveryCallTimeout, args...)
 		if err != nil {
@@ -766,7 +770,7 @@ func (tx *systemdTransaction) restoreLinks(ctx context.Context) error {
 func (tx *systemdTransaction) rollback(ctx context.Context, args reconcileArgs, original error) error {
 	// A signaled reconcile still restores its snapshot before it exits.
 	ctx = context.WithoutCancel(ctx)
-	var failures []error
+	var failures /*@@@*/ []error
 	record := func(err error) {
 		if err != nil {
 			failures = append( /*@ perm(1/2), @*/ failures, err)

@@ -155,8 +155,8 @@ func (verifier backupRestoreVerifier) dumpFiles(path string) ([]string, bool, er
 	if info.Mode()&os.ModeSymlink != 0 {
 		return nil, false, fmt.Errorf("native-dump artifact must not be a symlink: %s", path)
 	}
-	var files []string
-	nonempty := false
+	var files /*@@@*/ []string
+	nonempty /*@@@*/ := false
 	err = fs.WalkDir(verifier.root.FS(), path, func(relative string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -182,11 +182,11 @@ const sqliteHeader = "SQLite format 3\x00"
 
 func (verifier backupRestoreVerifier) header(path string) (raw []byte, err error) {
 	// @ share err
-	file, err := verifier.root.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	file /*@@@*/, err := verifier.root.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { err = errors.Join(err, file.Close()) }()
+	defer closeInto(&err, file)
 	info, err := file.Stat()
 	if err != nil {
 		return nil, err
@@ -209,7 +209,7 @@ func verifyBackupTool(ctx context.Context, binary, description, path string, exa
 	}
 	deadline, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(deadline, tool.String(), argv...) // #nosec G204 G702 -- pinned verifier, fixed options, and a confined restore path
+	cmd := exec.CommandContext(deadline, tool.String(), []string(argv)...) // #nosec G204 G702 -- pinned verifier, fixed options, and a confined restore path
 	cmd.WaitDelay = time.Second
 	var stdout /*@@@*/, stderr /*@@@*/ validatorDiagnostic
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -313,11 +313,11 @@ func verifyBackup(ctx context.Context, inventoryPath, restoreRoot, sqlite, pgRes
 	if err != nil {
 		return result, err
 	}
-	root, err := os.OpenRoot(restoreRoot)
+	root /*@@@*/, err := os.OpenRoot(restoreRoot)
 	if err != nil {
 		return result, fmt.Errorf("restore root does not exist or is not a directory: %s: %w", restoreRoot, err)
 	}
-	defer func() { err = errors.Join(err, root.Close()) }()
+	defer closeInto(&err, root)
 	resolved, err := filepath.EvalSymlinks(restoreRoot)
 	if err != nil {
 		return result, err

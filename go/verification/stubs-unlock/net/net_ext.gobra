@@ -48,3 +48,6 @@ type UnixConn struct {
 
 type conn struct {
 }
+
+decreases _
+func JoinHostPort(host string, port string) string

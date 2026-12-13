@@ -185,7 +185,7 @@ func (projection *nativeFirewallProjection) output() nativeFirewallManifest {
 		result.Objects = append( /*@ perm(1/2), @*/ result.Objects, projection.objects[name])
 	}
 	slices.SortFunc(result.Owners, func(a, b nativeOwner) int {
-		return cmp.Or(cmp.Compare(a.Service, b.Service), cmp.Compare(a.Target, b.Target))
+		return firstComparison(cmp.Compare(a.Service, b.Service), cmp.Compare(a.Target, b.Target))
 	})
 	return result
 }
@@ -199,7 +199,7 @@ func parseNetworkCIDR(raw string) (netip.Prefix, error) {
 		address, addressErr := netip.ParseAddr(ip)
 		parsed, maskErr := netip.ParseAddr(mask)
 		if addressErr == nil && maskErr == nil && address.Is4() && parsed.Is4() {
-			octets := parsed.As4()
+			octets /*@@@*/ := parsed.As4()
 			ones, bits := net.IPMask(octets[:]).Size()
 			if bits == 0 {
 				// IPv4 policies can express the prefix as a contiguous wildcard mask.
@@ -269,7 +269,7 @@ func (listener networkListener) port() (string, error) {
 }
 
 func comparePorts(a, b [2]string) int {
-	return cmp.Or(cmp.Compare(a[0], b[0]), cmp.Compare(a[1], b[1]))
+	return firstComparison(cmp.Compare(a[0], b[0]), cmp.Compare(a[1], b[1]))
 }
 
 func (service networkService) firewallListeners(host bool) ([][2]string, [][3]string, error) {
@@ -431,7 +431,7 @@ func (projection *nativeFirewallProjection) serveApplications(effective networkE
 	slices.SortFunc(host.Ports, comparePorts)
 	host.Ports = slices.Compact(host.Ports)
 	slices.SortFunc(host.ForwardPorts, func(a, b [3]string) int {
-		return cmp.Or(cmp.Compare(a[0], b[0]), cmp.Compare(a[1], b[1]), cmp.Compare(a[2], b[2]))
+		return firstComparison(cmp.Compare(a[0], b[0]), cmp.Compare(a[1], b[1]), cmp.Compare(a[2], b[2]))
 	})
 	host.ForwardPorts = slices.Compact(host.ForwardPorts)
 	target := "policies/" + host.Name

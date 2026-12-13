@@ -208,6 +208,7 @@ func probePlatform(ctx context.Context, base platformInventory, drmRoot, devRoot
 }
 
 func writeJSONFile(path string, value any, mode os.FileMode) error {
+	// @ share value
 	return writeArtifact(path, mode, func(writer io.Writer) error {
 		encoder := json.NewEncoder(writer)
 		encoder.SetIndent("", "  ")

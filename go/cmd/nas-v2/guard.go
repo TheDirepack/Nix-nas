@@ -123,11 +123,11 @@ func (guard rollbackGuard) write(record *guardRecord) error {
 
 func (guard rollbackGuard) transaction(fn func(*guardRecord) error) (err error) {
 	// @ share err
-	lock, err := lockAuthority(guard.path(), -1)
+	lock /*@@@*/, err := lockAuthority(guard.path(), -1)
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, lock.Close()) }()
+	defer closeInto(&err, lock)
 	record, err := guard.read()
 	if err != nil {
 		return err
@@ -209,15 +209,20 @@ func (guard rollbackGuard) startedRecord(command []string) *guardRecord {
 }
 
 func (guard rollbackGuard) firedArguments(executable string, seconds int, rollback []string) []string {
+	timeout := seconds + 30
+	if timeout < minimumRollbackSeconds {
+		timeout = minimumRollbackSeconds
+	}
 	return append( /*@ perm(1/2), @*/ []string{executable, "guard", "--state-dir", guard.directory, "--systemctl", guard.systemctl,
-		"--unit", guard.unit, "fired", "--rollback-timeout", strconv.Itoa(max(minimumRollbackSeconds, seconds+30)), "--"}, rollback...)
+		"--unit", guard.unit, "fired", "--rollback-timeout", strconv.Itoa(timeout), "--"}, rollback...)
 }
 
 func (guard rollbackGuard) arm(ctx context.Context, seconds int, systemdRun, executable string, command []string) (map[string]any, error) {
+	// @ share command, ctx, executable, guard, seconds, systemdRun
 	if seconds <= 0 || seconds > int((1<<63-1)/time.Second)-30 {
 		return nil, errors.New("guard timeout must be a positive integer within the supported duration")
 	}
-	record := guard.startedRecord(command)
+	record /*@@@*/ := guard.startedRecord(command)
 	record.State, record.TimeoutSeconds = guardArmed, seconds
 	err := guard.transaction(func(prior *guardRecord) error {
 		if prior != nil {
@@ -271,6 +276,7 @@ func (guard rollbackGuard) arm(ctx context.Context, seconds int, systemdRun, exe
 }
 
 func (guard rollbackGuard) cancel(ctx context.Context) (map[string]any, error) {
+	// @ share ctx, guard
 	err := guard.transaction(func(record *guardRecord) error {
 		if record == nil {
 			return fmt.Errorf("no durable guard state for %s; refusing to report success from unit activity alone", guard.unit)
@@ -328,7 +334,7 @@ func guardCommand(ctx context.Context, duration time.Duration, executable string
 	}
 	deadline, cancel := context.WithTimeout(ctx, duration)
 	defer cancel()
-	cmd := exec.CommandContext(deadline, binary.String(), args...) // #nosec G204 G702 -- pinned timer tool or armed rollback argv
+	cmd := exec.CommandContext(deadline, binary.String(), []string(args)...) // #nosec G204 G702 -- pinned timer tool or armed rollback argv
 	cmd.WaitDelay = time.Second
 	var output /*@@@*/ validatorDiagnostic
 	cmd.Stderr, cmd.Stdout = &output, &output
@@ -352,11 +358,12 @@ func (guard rollbackGuard) fire(ctx context.Context, seconds int, command []stri
 }
 
 func (guard rollbackGuard) fireWithClaimWriter(ctx context.Context, seconds int, command []string, persistClaim func(*guardRecord) error) (map[string]any, error) {
+	// @ share guard
 	if seconds < minimumRollbackSeconds || seconds > int((1<<63-1)/time.Second) {
 		return nil, errors.New("rollback timeout must be at least 600 seconds and within the supported duration")
 	}
 	var claimed bool
-	outcome := ""
+	outcome /*@@@*/ := ""
 	err := guard.transaction(func(record *guardRecord) error {
 		present, matches := record != nil, false
 		if present {
@@ -382,7 +389,9 @@ func (guard rollbackGuard) fireWithClaimWriter(ctx context.Context, seconds int,
 			if record.TimeoutSeconds < 0 || record.TimeoutSeconds > int((1<<63-1)/time.Second)-30 {
 				return errors.New("invalid armed transaction timeout")
 			}
-			seconds = max(seconds, record.TimeoutSeconds+30)
+			if record.TimeoutSeconds+30 > seconds {
+				seconds = record.TimeoutSeconds + 30
+			}
 		}
 		record.State, record.PID, record.RollbackTimeoutSeconds = next, os.Getpid(), seconds
 		claimed = true
@@ -420,7 +429,8 @@ func (guard rollbackGuard) fireWithClaimWriter(ctx context.Context, seconds int,
 }
 
 func (guard rollbackGuard) collect(ctx context.Context) (map[string]any, error) {
-	prior := ""
+	// @ share ctx, guard
+	prior /*@@@*/ := ""
 	err := guard.transaction(func(record *guardRecord) error {
 		if record == nil {
 			return fmt.Errorf("no durable guard state for %s", guard.unit)
@@ -446,7 +456,7 @@ func (guard rollbackGuard) collect(ctx context.Context) (map[string]any, error) 
 }
 
 func (guard rollbackGuard) status(ctx context.Context) (any, error) {
-	var snapshot *guardRecord
+	var snapshot /*@@@*/ *guardRecord
 	if err := guard.transaction(func(record *guardRecord) error {
 		snapshot = record
 		return nil

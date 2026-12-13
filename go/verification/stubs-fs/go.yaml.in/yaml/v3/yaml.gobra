@@ -22,6 +22,9 @@ type Node struct {
     Content []*Node
     Line int
     Column int
+    HeadComment string
+    LineComment string
+    FootComment string
 }
 
 func (n *Node) ShortTag() string
