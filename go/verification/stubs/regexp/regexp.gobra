@@ -33,3 +33,9 @@ func (re *Regexp) FindStringSubmatch(s string) (r0 []string)
 
 decreases
 pure func (re *Regexp) NumSubexp() int
+
+decreases _
+func QuoteMeta(s string) string
+
+decreases _
+func (r *Regexp) ReplaceAllStringFunc(src string, repl func(string) string) string

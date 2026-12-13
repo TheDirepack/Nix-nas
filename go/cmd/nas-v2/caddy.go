@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"maps"
 	"net"
 	"os"
 	"regexp"
@@ -63,18 +62,19 @@ func (p caddyPlacement) matcher(suffix string) string {
 	return strings.ReplaceAll(base, "-", "_")
 }
 
+func caddyPathDepth(path string) int {
+	if path == "" {
+		return 0
+	}
+	return strings.Count(path, "/") + 1
+}
+
 func compareCaddyPlacement(a, b caddyPlacement) int {
 	trimmedA := strings.Trim(a.path, "/")
 	trimmedB := strings.Trim(b.path, "/")
-	depth := func(path string) int {
-		if path == "" {
-			return 0
-		}
-		return strings.Count(path, "/") + 1
-	}
 	// More specific paths must run first to keep parent routes from shadowing them.
 	return firstComparison(cmp.Compare(strings.ToLower(a.hostname), strings.ToLower(b.hostname)),
-		cmp.Compare(depth(trimmedB), depth(trimmedA)),
+		cmp.Compare(caddyPathDepth(trimmedB), caddyPathDepth(trimmedA)),
 		cmp.Compare(utf8.RuneCountInString(trimmedB), utf8.RuneCountInString(trimmedA)),
 		cmp.Compare(a.path, b.path), cmp.Compare(a.route.Service, b.route.Service), cmp.Compare(a.route.Route, b.route.Route))
 }
@@ -140,7 +140,8 @@ func caddyGroupPattern(group string) string {
 // "|", so a group named "x, nas_admin" never passes for nas_admin.
 func caddyGroupsPattern(groups ...string) string {
 	patterns := make([]string, len(groups))
-	for i, group := range groups {
+	for i := 0; i < len(groups); i++ {
+		group := groups[i]
 		patterns[i] = caddyGroupPattern(group)
 	}
 	return "(^|[|])(" + strings.Join(patterns, "|") + ")([|]|$)"
@@ -182,7 +183,7 @@ func (policy caddyPolicy) writeIdentity(out *strings.Builder, placement caddyPla
 }
 
 func validateCaddyHeaders(values map[string]string) error {
-	for _, name := range slices.Sorted(maps.Keys(values)) {
+	for _, name := range sortedStringKeys(values) {
 		if !caddyHeaderName.MatchString(name) {
 			return fmt.Errorf("unsafe HTTP header name %q", name)
 		}
@@ -207,7 +208,7 @@ func (policy caddyPolicy) writeProxy(out *strings.Builder, route caddyRoute) err
 		}
 		fmt.Fprintf(out, "      request_header -%s\n", name)
 	}
-	for _, name := range slices.Sorted(maps.Keys(proxy.RequestHeaders)) {
+	for _, name := range sortedStringKeys(proxy.RequestHeaders) {
 		if strings.ContainsRune("+-?", rune(name[0])) {
 			return fmt.Errorf("unsafe Caddy request header name %q", name)
 		}
@@ -237,7 +238,7 @@ func (policy caddyPolicy) writeProxy(out *strings.Builder, route caddyRoute) err
 		return err
 	}
 	fmt.Fprintf(out, "      reverse_proxy %s {\n", upstream)
-	for _, name := range slices.Sorted(maps.Keys(proxy.ResponseHeaders)) {
+	for _, name := range sortedStringKeys(proxy.ResponseHeaders) {
 		fmt.Fprintf(out, "        header_down %s %q\n", name, proxy.ResponseHeaders[name])
 	}
 	if route.Target.Type == "https" {
@@ -265,7 +266,7 @@ func (policy caddyPolicy) writeRoute(out *strings.Builder, placement caddyPlacem
 	if err := validateCaddyHeaders(route.Proxy.RequireHeaders); err != nil {
 		return err
 	}
-	for i, name := range slices.Sorted(maps.Keys(route.Proxy.RequireHeaders)) {
+	for i, name := range sortedStringKeys(route.Proxy.RequireHeaders) {
 		gate := placement.matcher("missing_required_" + strconv.Itoa(i))
 		fmt.Fprintf(out, "      @%s {\n        not header %s %q\n      }\n      respond @%s 403\n",
 			gate, name, route.Proxy.RequireHeaders[name], gate)

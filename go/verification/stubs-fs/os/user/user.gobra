@@ -26,3 +26,6 @@ type User struct {
 	Username string
 	HomeDir string
 }
+
+decreases _
+func LookupGroupId(gid string) (*Group, error)

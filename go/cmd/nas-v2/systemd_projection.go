@@ -8,7 +8,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -94,7 +93,8 @@ func projectionFingerprint(value any) (string, error) {
 
 func (projector *systemdProjector) dependencies(service systemdService, entries ...string) ([]string, error) {
 	requiredUnits, after := reconcileSet{}, reconcileSet{}
-	for _, entry := range entries {
+	for i := 0; i < len(entries); i++ {
+		entry := entries[i]
 		requiredUnits[entry], after[entry] = true, true
 	}
 	for _, dep := range service.Dependencies {
@@ -192,13 +192,14 @@ func (projector *systemdProjector) composeFiles(ctx context.Context, id, owner s
 	if err != nil {
 		return nil, err
 	}
-	for _, name := range slices.Sorted(maps.Keys(bundle.Files)) {
+	for _, name := range sortedFileNames(bundle.Files) {
 		if err := projector.link(name, bundle.Files[name], true); err != nil {
 			return nil, err
 		}
 	}
 	entries := bundle.Manifest.EntryUnits
-	for _, entry := range entries {
+	for i := 0; i < len(entries); i++ {
+		entry := entries[i]
 		projector.owned[entry] = true
 		if !networkEnabled(service.Enabled) {
 			projector.stop[entry] = true
@@ -459,7 +460,7 @@ func (projector *systemdProjector) recordLifecycle(owner, ready string, service 
 
 func orderedProjectionLinks(links map[string]string) []reconcileLink {
 	out := make([]reconcileLink, 0, len(links))
-	for _, name := range slices.Sorted(maps.Keys(links)) {
+	for _, name := range sortedStringKeys(links) {
 		out = append( /*@ perm(1/2), @*/ out, reconcileLink{Target: name, Source: links[name]})
 	}
 	return out
@@ -487,7 +488,7 @@ func projectSystemd(ctx context.Context, raw []byte, options systemdProjectionOp
 	if err != nil {
 		return result, err
 	}
-	for _, id := range slices.Sorted(maps.Keys(projector.effective.Services)) {
+	for _, id := range sortedRawKeys(projector.effective.Services) {
 		if projector.quadlet.Services[id].Workload.Kind == "session" {
 			continue
 		}
@@ -507,7 +508,7 @@ func projectSystemd(ctx context.Context, raw []byte, options systemdProjectionOp
 	}
 	seconds /*@@@*/ := int(timeout.CommandSeconds)
 	ready := make([]string, 0, len(projector.readiness))
-	ready = append( /*@ perm(1/2), @*/ ready, slices.Sorted(maps.Keys(projector.readiness))...)
+	ready = append( /*@ perm(1/2), @*/ ready, sortedStringKeys(projector.readiness)...)
 	manifest := reconcileManifest{
 		reconcileLifecycle: reconcileLifecycle{SchemaVersion: 1, ActivationTimeoutSeconds: &seconds,
 			StartUnits: projector.start.sorted(), StopUnits: projector.stop.sorted(), OwnedUnits: projector.owned.sorted(),

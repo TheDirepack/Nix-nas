@@ -98,7 +98,7 @@ func containerNetworkRuntime(runtime string) bool {
 }
 
 func (effective networkEffective) requiresFirewall() (bool, error) {
-	for _, id := range slices.Sorted(maps.Keys(effective.Services)) {
+	for _, id := range effective.serviceIDs() {
 		service := effective.Services[id]
 		if !networkEnabled(service.Enabled) {
 			continue
@@ -303,8 +303,8 @@ func (service networkService) firewallListeners(host bool) ([][2]string, [][3]st
 
 func (service networkService) firewallRoutes() ([][2]string, error) {
 	ports := [][2]string{}
-	listeners := slices.Sorted(maps.Keys(service.Listeners))
-	for _, id := range slices.Sorted(maps.Keys(service.Routes)) {
+	listeners := service.listenerIDs()
+	for _, id := range service.routeIDs() {
 		target := service.Routes[id].Target
 		if target.Type == "unix-http" {
 			return nil, fmt.Errorf("isolated container route %q cannot use a host Unix-socket target", id)
@@ -389,7 +389,7 @@ func (projection *nativeFirewallProjection) serveIsolated(id, lanZone string, se
 func (projection *nativeFirewallProjection) serveApplications(effective networkEffective, lanZone string) error {
 	host := projectedPolicy(firewallName("i", ":host-listeners"), "DROP", -50, lanZone, "HOST")
 	var owners []string
-	for _, id := range slices.Sorted(maps.Keys(effective.Services)) {
+	for _, id := range effective.serviceIDs() {
 		service := effective.Services[id]
 		if !networkEnabled(service.Enabled) {
 			continue
@@ -476,7 +476,7 @@ func runFirewallProject(args []string, input io.Reader, stdout, stderr io.Writer
 			result, err = state.requiresFirewall()
 		}
 	case "all", "remote", "applications":
-		projection := nativeFirewallProjection{objects: map[string]any{}, owners: []nativeOwner{}}
+		projection /*@@@*/ := nativeFirewallProjection{objects: map[string]any{}, owners: []nativeOwner{}}
 		if *scope != "applications" {
 			remote := projectedPolicy(firewallName("m", "remote-admin"), "CONTINUE", -300, *lan, "HOST")
 			remote.Ports = [][2]string{{"22", "tcp"}, {"443", "tcp"}}
@@ -501,4 +501,40 @@ func runFirewallProject(args []string, input io.Reader, stdout, stderr io.Writer
 		return 1
 	}
 	return 0
+}
+
+// @ requires acc(effective.Services, _)
+// @ ensures forall i int :: { &keys[i] } 0 <= i && i < len(keys) ==> acc(&keys[i])
+func (effective networkEffective) serviceIDs() (keys []string) {
+	// @ invariant acc(effective.Services, _)
+	// @ invariant forall i int :: { &keys[i] } 0 <= i && i < len(keys) ==> acc(&keys[i])
+	for key := range effective.Services {
+		keys = append( /*@ perm(1/2), @*/ keys, key)
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+// @ requires acc(service.Listeners, _)
+// @ ensures forall i int :: { &keys[i] } 0 <= i && i < len(keys) ==> acc(&keys[i])
+func (service networkService) listenerIDs() (keys []string) {
+	// @ invariant acc(service.Listeners, _)
+	// @ invariant forall i int :: { &keys[i] } 0 <= i && i < len(keys) ==> acc(&keys[i])
+	for key := range service.Listeners {
+		keys = append( /*@ perm(1/2), @*/ keys, key)
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+// @ requires acc(service.Routes, _)
+// @ ensures forall i int :: { &keys[i] } 0 <= i && i < len(keys) ==> acc(&keys[i])
+func (service networkService) routeIDs() (keys []string) {
+	// @ invariant acc(service.Routes, _)
+	// @ invariant forall i int :: { &keys[i] } 0 <= i && i < len(keys) ==> acc(&keys[i])
+	for key := range service.Routes {
+		keys = append( /*@ perm(1/2), @*/ keys, key)
+	}
+	slices.Sort(keys)
+	return keys
 }

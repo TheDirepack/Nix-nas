@@ -278,3 +278,14 @@ type DirEntry = fs.DirEntry
 
 decreases _
 func (r *Root) Stat(name string) (FileInfo, error)
+
+const O_RDWR int = 2
+
+decreases _
+func Mkdir(name string, mode FileMode) error
+
+decreases _
+func Chdir(dir string) error
+
+decreases _
+func Symlink(oldname string, newname string) error

@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"syscall"
 
@@ -211,7 +210,7 @@ func (runtime runtimeProjection) setLink(relative, source string) error {
 }
 
 func (runtime runtimeProjection) updateLinks(links map[string]string) error {
-	for _, name := range slices.Sorted(maps.Keys(links)) {
+	for _, name := range sortedStringKeys(links) {
 		if err := runtime.setLink(name, links[name]); err != nil {
 			return err
 		}
@@ -304,7 +303,7 @@ func (runtime runtimeProjection) staleLinks(previous, requested map[string]strin
 func (runtime runtimeProjection) snapshot(current, stale map[string]string) (map[string]string, error) {
 	names := maps.Clone(current)
 	maps.Copy(names, stale)
-	for _, name := range slices.Sorted(maps.Keys(names)) {
+	for _, name := range sortedStringKeys(names) {
 		source, _, err := runtime.ownedTarget(name)
 		if err != nil {
 			return nil, err

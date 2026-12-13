@@ -7,12 +7,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -195,7 +194,12 @@ func probePlatform(ctx context.Context, base platformInventory, drmRoot, devRoot
 			nvidia.AllSelector = &gpuSelector{Type: "cdi", Value: cdiPrefix + "all"}
 		}
 	}
-	for _, minor := range slices.Sorted(maps.Keys(minors)) {
+	var minorIDs []int
+	for id := range minors {
+		minorIDs = append( /*@ perm(1/2), @*/ minorIDs, id)
+	}
+	sort.Ints(minorIDs)
+	for _, minor := range minorIDs {
 		device := filepath.Join(devRoot, "nvidia"+strconv.Itoa(minor))
 		nvidia.Selectors = append( /*@ perm(1/2), @*/ nvidia.Selectors, gpuSelector{Type: "devices", Values: append( /*@ perm(1/2), @*/ []string{device}, sharedPaths...)})
 		if cdiEnabled {

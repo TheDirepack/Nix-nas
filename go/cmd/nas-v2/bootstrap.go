@@ -167,7 +167,8 @@ func seedAuthority(options seedOptions) (seedResult, error) {
 		return seedResult{}, err
 	}
 	servicesValue := effective["services"]
-	services /*@@@*/ := len(servicesValue.(map[string]any))
+	effectiveServices := servicesValue.(map[string]any)
+	services /*@@@*/ := len(effectiveServices)
 	return seedResult{Changed: true, Reason: "initial-seed", Services: &services}, nil
 }
 

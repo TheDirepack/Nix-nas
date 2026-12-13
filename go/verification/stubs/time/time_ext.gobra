@@ -24,3 +24,6 @@ func NewTimer(d Duration) *Timer
 
 decreases _
 func (t *Timer) Stop() bool
+
+decreases _
+func (t Time) Compare(u Time) int
