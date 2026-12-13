@@ -213,7 +213,7 @@ type sessionCommand struct {
 
 func (ioStreams sessionCommand) run(ctx context.Context, timeout time.Duration, executable string, args ...string) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
+	defer cancel()                                                 /*@ as context.CancelSpec @*/
 	cmd := exec.CommandContext(ctx, executable, []string(args)...) // #nosec G204 G702 -- the generated descriptor selects the native tools and preset argv
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = ioStreams.input, ioStreams.output, ioStreams.errors
 	err := cmd.Run()

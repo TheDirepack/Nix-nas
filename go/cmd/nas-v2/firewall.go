@@ -212,7 +212,7 @@ type firewallCLI struct {
 
 func (cli firewallCLI) command(args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(cli.ctx, time.Minute)
-	defer cancel()
+	defer cancel()                                                                /*@ as context.CancelSpec @*/
 	output, err := exec.CommandContext(ctx, cli.path, []string(args)...).Output() // #nosec G204 -- binary pinned by Nix, object arguments validated
 	if err == nil {
 		return string(output), nil

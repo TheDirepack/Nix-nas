@@ -42,7 +42,7 @@ func (vm vmDescriptor) validate() error {
 
 func (vm vmDescriptor) command(parent context.Context, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(parent, time.Minute)
-	defer cancel()
+	defer cancel()                                               /*@ as context.CancelSpec @*/
 	cmd := exec.CommandContext(ctx, vm.Virsh, []string(args)...) // #nosec G204 G702 -- pinned virsh and a validated domain or XML path
 	cmd.Env = append( /*@ perm(1/2), @*/ os.Environ(), "LC_ALL=C")
 	output, err := cmd.Output()
@@ -83,7 +83,7 @@ func (vm vmDescriptor) stop(ctx context.Context) error {
 		return err
 	}
 	deadline, cancel := context.WithTimeout(ctx, time.Duration(vm.ShutdownTimeoutSeconds)*time.Second)
-	defer cancel()
+	defer cancel() /*@ as context.CancelSpec @*/
 	for deadline.Err() == nil {
 		stopped, err := vm.stopped(deadline)
 		if stopped {
@@ -120,7 +120,7 @@ func runVM(ctx context.Context, args []string, stderr io.Writer) int {
 		return 2
 	}
 	if *path == "" || flags.NArg() != 0 {
-		flags.Usage()
+		flags.Usage() /*@ as flag.UsageSpec @*/
 		return 2
 	}
 	vm /*@@@*/ := vmDescriptor{ShutdownTimeoutSeconds: 180}

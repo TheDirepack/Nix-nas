@@ -413,7 +413,7 @@ func runBlueprint(args []string, stdout, stderr io.Writer) int {
 		command != "publish" && (manifest == "" || next == "" || manifest == next) ||
 		command == "publish" && (source == "" || blueprint == "")
 	if missing || flags.NArg() != 0 {
-		flags.Usage()
+		flags.Usage() /*@ as flag.UsageSpec @*/
 		return 2
 	}
 	var err error

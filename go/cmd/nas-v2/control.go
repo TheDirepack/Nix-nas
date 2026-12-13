@@ -40,7 +40,7 @@ func managedControlDefaults() managedControl {
 
 func (control managedControl) systemd(ctx context.Context, duration time.Duration, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, duration)
-	defer cancel()
+	defer cancel()                                                        /*@ as context.CancelSpec @*/
 	cmd := exec.CommandContext(ctx, control.systemctl, []string(args)...) // #nosec G204 G702 -- installed launcher pins systemctl and uses validated operands
 	output, err := cmd.Output()
 	if err != nil {

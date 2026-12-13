@@ -71,7 +71,22 @@ func (s *Server) Serve(l net.Listener) (r0 error)
 decreases _
 func (s *Server) SetKeepAlivesEnabled(v bool)
 
+var ErrUseLastResponse error
+
+type RoundTripper interface {
+	RoundTrip(req *Request) (*Response, error)
+}
+
+type Transport struct {
+	DisableKeepAlives bool
+}
+
+decreases _
+func (t *Transport) RoundTrip(req *Request) (*Response, error)
+
 type Client struct {
+	Transport RoundTripper
+	CheckRedirect func(req *Request, via []*Request) error
 	Timeout time.Duration
 }
 

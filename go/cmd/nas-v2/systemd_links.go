@@ -301,7 +301,11 @@ func (runtime runtimeProjection) staleLinks(previous, requested map[string]strin
 }
 
 func (runtime runtimeProjection) snapshot(current, stale map[string]string) (map[string]string, error) {
-	names := maps.Clone(current)
+	var names map[string]string
+	if current != nil {
+		names = make(map[string]string, len(current))
+		maps.Copy(names, current)
+	}
 	maps.Copy(names, stale)
 	for _, name := range sortedStringKeys(names) {
 		source, _, err := runtime.ownedTarget(name)

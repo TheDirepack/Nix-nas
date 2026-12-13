@@ -99,7 +99,7 @@ func runPinnedValidator(ctx context.Context, binary, label, dir string, env []st
 		return fmt.Errorf("native validator must be an absolute safe path: %w", err)
 	}
 	deadline, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
+	defer cancel()                                                           /*@ as context.CancelSpec @*/
 	cmd := exec.CommandContext(deadline, pinned.String(), []string(args)...) // #nosec G204 G702 -- pinned validator and private staged file paths
 	cmd.Dir = dir
 	cmd.Env = append( /*@ perm(1/2), @*/ cmd.Environ(), env...)

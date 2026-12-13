@@ -159,7 +159,7 @@ func staleVLANs(desired, current nmstateInterfaces) []string {
 
 func nmstateCommand(parent context.Context, seconds int, executable string, input io.Reader, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(parent, time.Duration(seconds)*time.Second)
-	defer cancel()
+	defer cancel()                                                 /*@ as context.CancelSpec @*/
 	cmd := exec.CommandContext(ctx, executable, []string(args)...) // #nosec G204 -- pinned nmstatectl with fixed arguments
 	cmd.Stdin = input
 	result, err := cmd.Output()

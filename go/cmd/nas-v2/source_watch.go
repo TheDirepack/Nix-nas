@@ -209,7 +209,7 @@ func verifySourceWatchUnits(ctx context.Context, analyzer string, units map[stri
 	}
 	slices.Sort(paths)
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
+	defer cancel() /*@ as context.CancelSpec @*/
 	args := append( /*@ perm(1/2), @*/ []string{"verify", "--recursive-errors=one"}, paths...)
 	// #nosec G204 G702 -- The analyzer is provided by the installed reconcile wrapper.
 	output, err := exec.CommandContext(ctx, analyzer, args...).CombinedOutput()

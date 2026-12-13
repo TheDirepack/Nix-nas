@@ -428,7 +428,7 @@ type reconcileSystemctl string
 
 func (systemctl reconcileSystemctl) run(ctx context.Context, timeout time.Duration, args ...string) (stdout, detail string, status int, err error) {
 	deadline, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
+	defer cancel()                                                             /*@ as context.CancelSpec @*/
 	cmd := exec.CommandContext(deadline, string(systemctl), []string(args)...) // #nosec G204 G702 -- pinned systemctl with validated verbs and unit names
 	cmd.WaitDelay = time.Second
 	var output /*@@@*/, diagnostic /*@@@*/ validatorDiagnostic

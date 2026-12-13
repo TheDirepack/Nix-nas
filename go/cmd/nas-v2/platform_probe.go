@@ -19,8 +19,6 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
 )
 
-const cdiPrefix = v2spec.NVIDIASelectorPrefix
-
 var nvidiaNode = regexp.MustCompile(`^nvidia([0-9]+)$`)
 var nvidiaUUID = regexp.MustCompile(`^GPU-[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
 var driverMinor = regexp.MustCompile(`^[0-9]+$`)
@@ -31,14 +29,14 @@ type platformInventory = v2spec.Platform
 
 func listedCDIDevices(ctx context.Context, binary string) map[string]bool {
 	call, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
+	defer cancel()                                                           /*@ as context.CancelSpec @*/
 	output, err := exec.CommandContext(call, binary, "cdi", "list").Output() // #nosec G204 G702 -- toolkit path is pinned by Nix
 	if err != nil {
 		return nil
 	}
 	listed := make(map[string]bool)
 	for _, line := range strings.Split(string(output), "\n") {
-		if name := strings.TrimSpace(line); strings.HasPrefix(name, cdiPrefix) {
+		if name := strings.TrimSpace(line); strings.HasPrefix(name, v2spec.NVIDIASelectorPrefix) {
 			listed[name] = true
 		}
 	}
@@ -47,11 +45,11 @@ func listedCDIDevices(ctx context.Context, binary string) map[string]bool {
 
 func preferredCDI(minor int, uuid string, listed map[string]bool) string {
 	if uuid != "" {
-		if name := cdiPrefix + uuid; len(listed) == 0 || listed[name] {
+		if name := v2spec.NVIDIASelectorPrefix + uuid; len(listed) == 0 || listed[name] {
 			return name
 		}
 	}
-	if name := cdiPrefix + strconv.Itoa(minor); len(listed) == 0 || listed[name] {
+	if name := v2spec.NVIDIASelectorPrefix + strconv.Itoa(minor); len(listed) == 0 || listed[name] {
 		return name
 	}
 	return ""
@@ -190,8 +188,8 @@ func probePlatform(ctx context.Context, base platformInventory, drmRoot, devRoot
 			return platformInventory{}, err
 		}
 		listed = listedCDIDevices(ctx, toolkit)
-		if len(listed) == 0 || listed[cdiPrefix+"all"] {
-			nvidia.AllSelector = &gpuSelector{Type: "cdi", Value: cdiPrefix + "all"}
+		if len(listed) == 0 || listed[v2spec.NVIDIASelectorPrefix+"all"] {
+			nvidia.AllSelector = &gpuSelector{Type: "cdi", Value: v2spec.NVIDIASelectorPrefix + "all"}
 		}
 	}
 	var minorIDs []int
