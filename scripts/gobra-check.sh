@@ -84,15 +84,16 @@ fi
 
 runtime="${NAS_GOBRA_RUNTIME:-}"
 if [[ -z "$runtime" ]]; then
-  for candidate in podman docker; do
+  for candidate in gobra podman docker; do
     if command -v "$candidate" >/dev/null 2>&1; then
       runtime="$candidate"
+      [[ "$candidate" != gobra ]] || runtime=native
       break
     fi
   done
 fi
 if [[ -z "$runtime" ]]; then
-  printf 'gobra-check: podman or docker is required\n' >&2
+  printf 'gobra-check: gobra, podman or docker is required\n' >&2
   exit 2
 fi
 
@@ -163,13 +164,15 @@ fi
 
 verify_job() (
   cd -- "$1" || exit
-  # The image entrypoint resolves gobra.jar relative to /gobra; config mode
-  # resolves project_root against the working directory, so run from /src.
   rc=0
-  timeout --kill-after=30 "$proof_timeout" \
-    "$runtime" run --rm --init --network=none -w /src -v "$PWD:/src:ro" \
-    --entrypoint java "$image" -Xss128m -jar /gobra/gobra.jar \
-    --config "/src/$2" || rc=$?
+  if [[ "$runtime" == native ]]; then
+    timeout --kill-after=30 "$proof_timeout" gobra --config "$PWD/$2" || rc=$?
+  else
+    timeout --kill-after=30 "$proof_timeout" \
+      "$runtime" run --rm --init --network=none -w /src -v "$PWD:/src:ro" \
+      --entrypoint java "$image" -Xss128m -jar /gobra/gobra.jar \
+      --config "/src/$2" || rc=$?
+  fi
   if ((rc == 124 || rc == 137)); then
     printf 'gobra-check: %s did not finish within %ss\n' "$2" "$proof_timeout"
   fi

@@ -268,7 +268,7 @@ downgrading an already-migrated native database is not an upgrade rehearsal.
 
 ## Gobra verifier
 
-`scripts/gobra-check.sh` pins `ghcr.io/viperproject/gobra` by tag and digest. The V2 guard proofs run inside that image and use its JVM and solver. Renovate tracks the image pin.
+`scripts/gobra-check.sh` pins `ghcr.io/viperproject/gobra` by tag and digest. The container fallback uses that image’s JVM and solver. Native `gobra` installations must match its version and provide compatible solver dependencies. Renovate tracks the image pin.
 
 ## KeePass Go module
 

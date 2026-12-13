@@ -135,6 +135,32 @@ class GoToolingTests(unittest.TestCase):
             with self.subTest(package=job.relative_to(go).as_posix()):
                 self.assertTrue(any(job.glob("*.go")), "gobra.json must sit in a Go package directory")
 
+    def test_gobra_runtime_selection_and_config(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            directory = pathlib.Path(raw)
+            log = directory / "calls"
+            for name in ("gobra", "docker"):
+                executable = directory / name
+                executable.write_text(
+                    '#!/bin/sh\nprintf "%s\\n" "$(basename "$0") $*" >> "$GOBRA_TEST_LOG"\n',
+                    encoding="utf-8",
+                )
+                executable.chmod(0o755)
+            env = {**os.environ, "PATH": f"{directory}:{os.defpath}", "GOBRA_TEST_LOG": str(log)}
+            env.pop("NAS_GOBRA_RUNTIME", None)
+            command = [ROOT / "scripts/gobra-check.sh", "internal/hardening"]
+            subprocess.run(command, env=env, check=True, capture_output=True, text=True)
+            self.assertEqual(log.read_text().strip(), f"gobra --config {ROOT}/go/internal/hardening")
+            log.unlink()
+            subprocess.run(command, env={**env, "NAS_GOBRA_RUNTIME": "docker"}, check=True, capture_output=True, text=True)
+            call = log.read_text().strip()
+            self.assertTrue(call.startswith("docker run "), call)
+            self.assertIn("--network=none", call)
+            self.assertIn("--config /src/internal/hardening", call)
+            log.unlink()
+            subprocess.run(command, env={**env, "NAS_GOBRA_RUNTIME": "native"}, check=True, capture_output=True, text=True)
+            self.assertTrue(log.read_text().startswith("gobra --config "))
+
     def test_ci_shards_run_every_proof_and_negative_control_once(self) -> None:
         go = ROOT / "go"
         script = (ROOT / "scripts/gobra-check.sh").read_text(encoding="utf-8")
