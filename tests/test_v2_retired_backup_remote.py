@@ -44,6 +44,11 @@ REQUESTING_BLOCKS = (
 )
 
 
+def compile_with(block: object) -> dict:
+    data = json.dumps({**DOCUMENT, "backup": block}).encode()
+    return compile_snapshot(data, schema_path=SCHEMA, platform_path=None)
+
+
 class RetiredBackupRemoteTests(unittest.TestCase):
     def test_schema_no_longer_offers_a_backup_destination(self) -> None:
         schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
@@ -51,14 +56,21 @@ class RetiredBackupRemoteTests(unittest.TestCase):
         effective = compile_snapshot(json.dumps(DOCUMENT).encode(), schema_path=SCHEMA, platform_path=None)
         self.assertNotIn("backup", effective)
 
-    def test_native_compiler_rejects_retired_backup_blocks(self) -> None:
-        for block in (*INERT_BLOCKS, *REQUESTING_BLOCKS):
+    def test_inert_legacy_block_is_dropped(self) -> None:
+        for block in INERT_BLOCKS:
             with self.subTest(block=block):
-                data = json.dumps({**DOCUMENT, "backup": block}).encode()
+                effective = compile_with(block)
+                self.assertNotIn("backup", effective)
+                self.assertIn("demo", effective["services"])
+
+    def test_requesting_a_remote_or_scope_is_rejected_with_the_migration(self) -> None:
+        for block in REQUESTING_BLOCKS:
+            with self.subTest(block=block):
                 with self.assertRaises(v2.ManagedServicesV2Error) as raised:
-                    compile_snapshot(data, schema_path=SCHEMA, platform_path=None)
-                self.assertEqual(raised.exception.code, "schema-validation")
-                self.assertIn("backup", str(raised.exception))
+                    compile_with(block)
+                self.assertEqual(raised.exception.path, "$.backup")
+                self.assertEqual(raised.exception.code, "retired-field")
+                self.assertIn("nas.backup.repositoryFile", str(raised.exception))
 
     def write(self, root: pathlib.Path, backup_yaml: str) -> pathlib.Path:
         path = root / "services.yaml"
@@ -74,18 +86,29 @@ class RetiredBackupRemoteTests(unittest.TestCase):
         )
         return path
 
-    def test_gui_can_read_and_remove_the_retired_block(self) -> None:
+    def test_gui_form_omits_an_inert_block_and_saving_removes_it(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             desired = self.write(pathlib.Path(raw), "backup:\n  remote: {provider: local, scope: config-only}\n")
-            before = desired.read_bytes()
             document = editor.read_document(desired_path=desired, schema_path=SCHEMA)["document"]
-            self.assertIn("backup", document)
-            with self.assertRaisesRegex(editor.ManagedServicesEditorError, "backup"):
-                editor.set_service_mode("demo", "off", desired_path=desired, schema_path=SCHEMA, platform_path=None)
-            self.assertEqual(before, desired.read_bytes())
-            del document["backup"]
+            self.assertNotIn("backup", document)
             editor.replace_document_value(document, desired_path=desired, schema_path=SCHEMA, platform_path=None)
             self.assertNotIn("backup", desired.read_text(encoding="utf-8"))
+
+    def test_existing_inert_authority_still_accepts_mode_changes(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            desired = self.write(pathlib.Path(raw), "backup:\n  remote: {provider: local}\n")
+            editor.set_service_mode("demo", "off", desired_path=desired, schema_path=SCHEMA, platform_path=None)
+            self.assertIn("enabled: false", desired.read_text(encoding="utf-8"))
+
+    def test_requesting_block_stays_visible_and_blocks_saving(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            desired = self.write(pathlib.Path(raw), "backup:\n  remote: {provider: gdrive, scope: all}\n")
+            before = desired.read_text(encoding="utf-8")
+            document = editor.read_document(desired_path=desired, schema_path=SCHEMA)["document"]
+            self.assertEqual(document["backup"]["remote"]["provider"], "gdrive")
+            with self.assertRaisesRegex(editor.ManagedServicesEditorError, r"\$\.backup.*repositoryFile"):
+                editor.replace_document_value(document, desired_path=desired, schema_path=SCHEMA, platform_path=None)
+            self.assertEqual(desired.read_text(encoding="utf-8"), before)
 
 
 if __name__ == "__main__":

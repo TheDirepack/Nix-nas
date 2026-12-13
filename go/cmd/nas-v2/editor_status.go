@@ -24,6 +24,10 @@ func inspectDesiredDocument(path, schemaPath string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Keep non-default retired settings visible so an operator can correct them.
+	if migrated, migrationErr := v2spec.RetireBackupRemote(document); migrationErr == nil {
+		document = migrated
+	}
 	schema, err := readInstalledSchema(schemaPath)
 	if err != nil {
 		return nil, err
@@ -164,6 +168,10 @@ func compiledStatus(path, schemaPath, effectivePath string) (map[string]any, err
 		return nil, errors.New("managed services authority is missing its services mapping")
 	}
 	schema, err := loadOfflineSchema(schemaPath)
+	if err != nil {
+		return nil, err
+	}
+	document, err = v2spec.RetireBackupRemote(document)
 	if err != nil {
 		return nil, err
 	}
