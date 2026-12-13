@@ -124,13 +124,16 @@ class RuntimeActivationTests(Base):
         self.assertFalse((self.app.authentik_run / "unlocked-environment").exists())
         self.assertFalse([line for line in self.app.log() if line.startswith("keepassxc-cli edit")])
 
-    def test_v2_units_start_after_the_target_and_malformed_state_is_refused(self) -> None:
-        self.app.v2_state.write_text(json.dumps({"schemaVersion": 1, "startUnits": ["app-one.service"]}))
+    def test_activation_keeps_no_start_list_of_its_own(self) -> None:
+        # The protected target wants the V2 reconcile, which is the only start
+        # authority for expected units; activation keeps no list of its own, so
+        # a workload that fails to start is a V2 status failure, not a
+        # secret-activation failure.
         self.assert_ok(self.app.run("activate-stdin"))
-        self.assertLess(
-            self.app.index("systemctl start nas-protected-services.target"),
-            self.app.index("systemctl start app-one.service"),
-        )
+        joined = "\n".join(self.app.log())
+        self.assertIn("systemctl start nas-protected-services.target", joined)
+        started = [line.split()[-1] for line in self.app.log() if line.startswith("systemctl start")]
+        self.assertNotIn("app-one.service", started)
         for document in (
             {"schemaVersion": 2, "startUnits": []},
             {"schemaVersion": 1, "startUnits": "x.service"},
@@ -140,8 +143,7 @@ class RuntimeActivationTests(Base):
             with self.subTest(document=document):
                 self.app.v2_state.write_text(json.dumps(document))
                 result = self.app.run("activate-stdin")
-                self.assertEqual(result.returncode, 70, result.stderr)
-                self.assertIn("Refusing to activate secrets", result.stderr)
+                self.assert_ok(result)
 
     def test_failed_target_start_rolls_back_to_the_previous_tree(self) -> None:
         self.app.seed_live_tree()
@@ -246,8 +248,10 @@ class SetupActivationTests(Base):
         self.assertNotIn("try-restart", joined)
         self.assertNotIn("nas-authentik-proxy-outpost.service", joined)
         migration = "systemctl start authentik-migrate.service"
-        stop = self.app.index("systemctl stop nas-protected-services.target")
+        stop = self.app.index("systemctl stop --job-mode=replace-irreversibly nas-protected-services.target")
         self.assertLess(self.app.index(migration), stop)
+        # The swap stops the target and its members; setup then starts identity
+        # explicitly, and the target's Wants pull in the V2 reconcile.
         order = [
             "systemctl start postgresql.service",
             "systemctl start authentik-migrate.service",
@@ -418,10 +422,26 @@ class SecretStoreTests(Base):
 class LifecycleTests(Base):
     def test_stop_revokes_readiness_before_systemd_can_reactivate_dependencies(self) -> None:
         self.app.seed_live_tree()
-        self.assert_ok(self.app.run("stop", stdin=""))
+        self.assert_ok(
+            self.app.run(
+                "stop",
+                stdin="",
+                FAKE_MEMBERS="nas-v2-app.service copyparty.service",
+            )
+        )
+        # The ready marker goes first, then the target's stop is irreversible,
+        # and every ConsistsOf member is stopped and observed before the tree
+        # is removed.
         self.assertLess(
             self.app.index(f"rm -f -- {self.app.secret_root}/ready"),
-            self.app.index("systemctl stop nas-protected-services.target"),
+            self.app.index("systemctl stop --job-mode=replace-irreversibly nas-protected-services.target"),
+        )
+        self.assertIn("systemctl stop --job-mode=replace-irreversibly -- nas-v2-app.service", self.app.log())
+        self.assertIn("systemctl stop --job-mode=replace-irreversibly -- copyparty.service", self.app.log())
+        self.assertIn("systemctl show --property=ActiveState --value -- nas-v2-app.service", self.app.log())
+        self.assertLess(
+            self.app.index("systemctl show --property=ActiveState --value -- nas-v2-app.service"),
+            self.app.index(f"rm -rf -- {self.app.secret_root}"),
         )
         self.assertFalse(self.app.secret_root.exists())
 

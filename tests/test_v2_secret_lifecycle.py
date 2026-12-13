@@ -26,7 +26,10 @@ class V2SecretLifecycleTests(unittest.TestCase):
         self.assertIn("identityUnits       = []syspath.Unit{unitAuthentik, unitAuthentikWorker, unitCaddy}", ACTIVATE)
         self.assertNotIn("copyparty", ACTIVATE)
         self.assertIn('v2SystemdState = "/run/nas-control/systemd-reconciled.json";', keepass_sources())
-        self.assertIn('StartUnits    []string        `json:"startUnits"`', ACTIVATE)
+        # The protected target wants the V2 reconcile, which is the only start
+        # authority for expected units; activation keeps no start list of its own.
+        self.assertNotIn("v2StartUnits", ACTIVATE)
+        self.assertNotIn('json:"startUnits"', ACTIVATE)
 
     def test_discarded_generation_helpers_do_not_return(self) -> None:
         source = keepass_sources()

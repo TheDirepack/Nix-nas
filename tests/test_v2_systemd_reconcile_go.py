@@ -500,8 +500,14 @@ class V2SystemdReconcileTests(unittest.TestCase):
             self.assertLess(commands.index("restart " + owner), commands.index("restart " + ready))
             previous = state.read_bytes()
             log.write_text("")
-            self.assertTrue(self.run_reconcile(**kwargs)["noop"])
-            self.assertEqual(log.read_text(), "")
+            noop = self.run_reconcile(**kwargs)
+            self.assertTrue(noop["noop"])
+            # An unchanged reconcile still queues cleanly inactive expected units.
+            self.assertEqual(
+                noop["recovery"],
+                {"queued": [owner, ready], "diagnostics": []},
+            )
+            log.write_text("")
             state.write_text(json.dumps({**json.loads(previous), "readinessOwners": {ready: None}}))
             with self.assertRaisesRegex(reconcile.SystemdReconcileError, "previous.*readinessOwners"):
                 self.run_reconcile(**kwargs)
@@ -620,7 +626,14 @@ class V2SystemdReconcileTests(unittest.TestCase):
             self.assertEqual(result["changed"], [])
             self.assertEqual(result["started"], [])
             self.assertEqual(result["stopped"], [])
-            self.assertEqual(log.read_text(encoding="utf-8"), "")
+            self.assertEqual(
+                result["recovery"],
+                {"queued": ["nas-v2-demo.service"], "diagnostics": []},
+            )
+            self.assertEqual(
+                log.read_text(encoding="utf-8").splitlines(),
+                ["is-active nas-v2-demo.service", "--no-block start nas-v2-demo.service"],
+            )
 
     def test_runtime_fingerprint_change_restarts_without_daemon_reload(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -24,6 +24,14 @@ import (
 
 const systemctlReconcileTimeout = 180 * time.Second
 
+const (
+	// Recovery only observes and enqueues; it must not consume the guarded
+	// apply's rollback budget waiting on a slow manager. Units left unprobed
+	// are reported, not queued.
+	recoveryCallTimeout = 15 * time.Second
+	recoveryDeadline    = 90 * time.Second
+)
+
 var reconcileSessionTarget = regexp.MustCompile(`^nas-v2-session-[a-z][a-z0-9-]*\.target$`)
 
 type reconcileLifecycle struct {
@@ -55,11 +63,17 @@ type reconcileArgs struct {
 	manifest, state, projection, systemd, quadlet, systemctl string
 }
 
+type reconcileRecovery struct {
+	Queued      []string `json:"queued"`
+	Diagnostics []string `json:"diagnostics"`
+}
+
 type reconcileResult struct {
-	Stopped []string `json:"stopped"`
-	Changed []string `json:"changed"`
-	Started []string `json:"started"`
-	Noop    bool     `json:"noop"`
+	Stopped  []string          `json:"stopped"`
+	Changed  []string          `json:"changed"`
+	Started  []string          `json:"started"`
+	Noop     bool              `json:"noop"`
+	Recovery reconcileRecovery `json:"recovery"`
 }
 
 type reconcileSet map[string]bool
@@ -421,8 +435,8 @@ func (systemctl reconcileSystemctl) checked(ctx context.Context, timeout time.Du
 	return nil
 }
 
-func (systemctl reconcileSystemctl) state(ctx context.Context, unit string) string {
-	state, _, code, err := systemctl.run(ctx, systemctlReconcileTimeout, "is-active", unit)
+func (systemctl reconcileSystemctl) stateWithin(ctx context.Context, unit string, timeout time.Duration) string {
+	state, _, code, err := systemctl.run(ctx, timeout, "is-active", unit)
 	if err != nil {
 		return ""
 	}
@@ -441,6 +455,69 @@ func (systemctl reconcileSystemctl) state(ctx context.Context, unit string) stri
 		}
 	}
 	return ""
+}
+
+func (systemctl reconcileSystemctl) state(ctx context.Context, unit string) string {
+	return systemctl.stateWithin(ctx, unit, systemctlReconcileTimeout)
+}
+
+// queueExpectedUnits queues starts for expected units that are cleanly inactive.
+// Queueing is recovery only: it never waits, resets, rolls back or rejects the
+// apply. Failed, transitional and unqueryable units keep their state and are
+// reported as diagnostics. A gate is queued only with an owner observed
+// stopped, even if the gate failed for the owner's previous instance; an owner
+// observed running never has its gate rerun here.
+func queueExpectedUnits(ctx context.Context, systemctl reconcileSystemctl, start []string, readinessOwners map[string]string, exclude reconcileSet, deadline time.Duration) reconcileRecovery {
+	recovery := reconcileRecovery{Queued: []string{}, Diagnostics: []string{}}
+	gates := map[string][]string{}
+	for gate, owner := range readinessOwners {
+		gates[owner] = append(gates[owner], gate)
+	}
+	for owner := range gates {
+		slices.Sort(gates[owner])
+	}
+	isGate := reconcileSet{}
+	for gate := range readinessOwners {
+		isGate[gate] = true
+	}
+	stop := time.Now().Add(deadline)
+	for _, unit := range start {
+		if isGate[unit] || exclude[unit] {
+			continue
+		}
+		if !time.Now().Before(stop) {
+			recovery.Diagnostics = append(recovery.Diagnostics, unit+": recovery time budget exhausted; not queued")
+			continue
+		}
+		state := systemctl.stateWithin(ctx, unit, recoveryCallTimeout)
+		if state == "" {
+			recovery.Diagnostics = append(recovery.Diagnostics, unit+": state unavailable; not queued")
+			continue
+		}
+		if state != "inactive" {
+			if state != "active" && state != "reloading" && state != "refreshing" {
+				recovery.Diagnostics = append(recovery.Diagnostics, unit+": "+state+"; not queued")
+			}
+			continue
+		}
+		batch := append([]string{unit}, gates[unit]...)
+		args := append([]string{"--no-block", "start"}, batch...)
+		_, detail, code, err := systemctl.run(ctx, recoveryCallTimeout, args...)
+		if err != nil {
+			recovery.Diagnostics = append(recovery.Diagnostics, unit+": "+err.Error())
+			continue
+		}
+		if code != 0 {
+			detail = strings.TrimSpace(detail)
+			if len(detail) > 500 {
+				detail = detail[:500]
+			}
+			recovery.Diagnostics = append(recovery.Diagnostics, unit+": start could not be queued: "+detail)
+			continue
+		}
+		recovery.Queued = append(recovery.Queued, batch...)
+	}
+	return recovery
 }
 
 func stableUnitState(state string) bool {
@@ -632,7 +709,14 @@ func (tx *systemdTransaction) apply(ctx context.Context, statePath string, commi
 		return result, err
 	}
 	start.add(restarted)
-	return reconcileResult{Stopped: tx.stop.sorted(), Changed: tx.changed.sorted(), Started: start.sorted()}, nil
+	// The apply committed. Expected units that are merely stopped (for example
+	// by a protected-target stop or a locked-boot condition skip) are queued
+	// outside the transaction; their outcome is reported by V2 status, never
+	// by this apply's success or rollback.
+	exclude := maps.Clone(tx.stop)
+	exclude.add(start, restarted, tx.activated)
+	recovery := queueExpectedUnits(ctx, tx.systemctl, tx.units.start.sorted(), tx.next.ReadinessOwners, exclude, recoveryDeadline)
+	return reconcileResult{Stopped: tx.stop.sorted(), Changed: tx.changed.sorted(), Started: start.sorted(), Recovery: recovery}, nil
 }
 
 func writeReconcileState(path string, raw []byte) error {
@@ -772,7 +856,9 @@ func reconcileSystemd(ctx context.Context, args reconcileArgs, commit func(strin
 		return reconcileResult{}, err
 	}
 	if plan.noop {
-		return reconcileResult{Stopped: []string{}, Changed: []string{}, Started: []string{}, Noop: true}, nil
+		systemctl := reconcileSystemctl(args.systemctl)
+		recovery := queueExpectedUnits(ctx, systemctl, plan.units.start.sorted(), plan.next.ReadinessOwners, reconcileSet{}, recoveryDeadline)
+		return reconcileResult{Stopped: []string{}, Changed: []string{}, Started: []string{}, Noop: true, Recovery: recovery}, nil
 	}
 	tx := systemdTransaction{reconcilePlan: plan, systemctl: reconcileSystemctl(args.systemctl),
 		before: map[string]string{}, observed: map[string]string{}, activated: reconcileSet{},

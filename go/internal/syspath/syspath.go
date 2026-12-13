@@ -254,6 +254,49 @@ func (u Unit) String() string { return u.s }
 // @ decreases
 func (u Unit) ArgString() (res string) { return u.s }
 
+// memberPattern accepts the alphabet systemd uses for escaped units,
+// such as \x2d in escaped paths, and rejects a leading dash.
+var memberPattern = regexp.MustCompile(`^[A-Za-z0-9_.@:\\-]+$`)
+
+// Member is a validated systemd unit name suitable for ConsistsOf member
+// lists, including systemd-escaped unit names.
+type Member struct{ s string }
+
+// NewMember validates a ConsistsOf member unit name.
+//
+// @ ensures err == nil ==> res.String() == s && !strings.HasPrefix(s, "-")
+// @ decreases
+func NewMember(s string) (res Member, err error) {
+	if !memberPattern.MatchString(s) || strings.HasPrefix(s, "-") {
+		return Member{}, fmt.Errorf("invalid protected member unit: %q", s)
+	}
+	return Member{s: s}, nil
+}
+
+// String returns the validated unit name.
+//
+// @ pure
+// @ decreases
+func (m Member) String() string { return m.s }
+
+// ArgString returns the unit name as a single command argument.
+//
+// @ ghost
+// @ pure
+// @ decreases
+// @ func (m Member) ArgValid() bool { return true }
+
+// @ ghost
+// @ pure
+// @ decreases
+// @ func (m Member) ArgValue() string { return m.String() }
+
+// ArgString renders the argument for a child process.
+//
+// @ ensures res == m.String() && res == m.ArgValue()
+// @ decreases
+func (m Member) ArgString() (res string) { return m.s }
+
 // Target is a Unit whose suffix is .target.
 type Target struct{ u Unit }
 

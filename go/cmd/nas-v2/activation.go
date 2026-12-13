@@ -108,8 +108,12 @@ func renderActivationRoute(input activationInput, proxyd string, route caddyRout
 	}
 	out.SocketName = "nas-v2-activate-" + name + ".socket"
 	out.ProxyName = "nas-v2-activate-" + name + ".service"
+	// A listening socket would otherwise accept requests and start the owner's
+	// dependencies while locked; it stops and gates like its owner.
 	out.Socket = fmt.Sprintf(`[Unit]
 Description=Managed Services V2 activation socket for %s.%s
+PartOf=nas-protected-services.target
+ConditionPathExists=/run/nas-secrets/ready
 
 [Socket]
 ListenStream=%s

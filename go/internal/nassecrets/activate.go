@@ -6,7 +6,6 @@ package nassecrets
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
@@ -461,10 +460,6 @@ func (a *App) activate(ctx context.Context, mode Mode, src PasswordSource) txn.E
 	if err := v.install(ctx, plan.Stage()); err != nil {
 		return a.finish(tx.Abort(a.report(ctx, err)))
 	}
-	v2Units, err := a.v2StartUnits(ctx)
-	if err != nil {
-		return a.finish(tx.Abort(a.report(ctx, err)))
-	}
 	// The regenerated database may still be migrating. Stopping the protected
 	// target during a non-atomic Authentik migration can leave a partial schema.
 	if _, setup := mode.(SetupMode); setup && !a.systemctl(ctx, unitArgs("start", nil, unitAuthentikMig)...) {
@@ -474,7 +469,7 @@ func (a *App) activate(ctx context.Context, mode Mode, src PasswordSource) txn.E
 	if err != nil {
 		return a.finish(tx.Abort(a.report(ctx, err)))
 	}
-	if err := v.startServices(ctx, swapped, v2Units); err != nil {
+	if err := v.startServices(ctx, swapped); err != nil {
 		return a.finish(swapped.Abort(a.report(ctx, err)))
 	}
 	committed, cleanupErr := swapped.Commit(ctx)
@@ -891,55 +886,6 @@ func (v *activation) install(ctx context.Context, rootStage syspath.Abs) error {
 		cmdexec.Word("-g"), accRoot, syspath.MustAbs("/dev/null"), rootStage.Join(syspath.MustName("ready"))))
 }
 
-// decodeV2State is the opaque JSON decoding step of v2StartUnits.
-//
-// @ trusted
-// @ requires forall i int :: { &data[i] } 0 <= i && i < len(data) ==> acc(&data[i], _)
-// @ ensures forall i int :: { &schemaVersion[i] } 0 <= i && i < len(schemaVersion) ==> acc(&schemaVersion[i])
-// @ ensures forall i int :: { &startUnits[i] } 0 <= i && i < len(startUnits) ==> acc(&startUnits[i])
-// @ decreases _
-func decodeV2State(data []byte) (schemaVersion json.RawMessage, startUnits []string, err error) {
-	var doc struct {
-		SchemaVersion json.RawMessage `json:"schemaVersion"`
-		StartUnits    []string        `json:"startUnits"`
-	}
-	err = json.Unmarshal(data, &doc)
-	return doc.SchemaVersion, doc.StartUnits, err
-}
-
-// v2StartUnits reads the Managed Services V2 projection.
-//
-// @ requires ctx != nil && acc(a.Inv(), _)
-// @ ensures err == nil ==> forall i int :: { &units[i] } 0 <= i && i < len(units) ==> acc(&units[i])
-// @ ensures err == nil ==> forall i int :: { units[i] } 0 <= i && i < len(units) ==> !strings.HasPrefix(units[i].String(), "-")
-// @ ensures err != nil ==> typeOf(err) == type[*Fail] && err.(*Fail).ErrorMem() && err.(*Fail).code() == ExitRefused
-func (a *App) v2StartUnits(ctx context.Context) (units []syspath.Unit, err error) {
-	// @ unfold acc(a.Inv(), _)
-	if !a.rootTest(ctx, "-f", a.S.V2SystemdState) {
-		return nil, nil
-	}
-	res, err := a.R.RunRoot(ctx, cmdexec.Root(cmdexec.Cat, cmdexec.Word("--"), a.S.V2SystemdState).Stdout(cmdexec.Capture))
-	if err != nil || !res.OK() {
-		return nil, fail(ExitRefused, "Refusing to activate secrets: Managed Services V2 runtime state is malformed.")
-	}
-	schemaVersion, startUnits, decodeErr := decodeV2State(res.Stdout)
-	if decodeErr != nil || string(schemaVersion) != "1" || startUnits == nil {
-		return nil, fail(ExitRefused, "Refusing to activate secrets: Managed Services V2 runtime state is malformed.")
-	}
-	units = make([]syspath.Unit, 0, len(startUnits))
-	// @ invariant forall i int :: { &startUnits[i] } 0 <= i && i < len(startUnits) ==> acc(&startUnits[i])
-	// @ invariant forall i int :: { &units[i] } 0 <= i && i < len(units) ==> acc(&units[i])
-	// @ invariant forall i int :: { units[i] } 0 <= i && i < len(units) ==> !strings.HasPrefix(units[i].String(), "-")
-	for _, name := range startUnits {
-		u, err := syspath.NewUnit(name)
-		if err != nil {
-			return nil, fail(ExitRefused, "Refusing to activate secrets: invalid V2 unit name: %s", name)
-		}
-		units = append( /*@ perm(1/2), @*/ units, u)
-	}
-	return units, nil
-}
-
 // @ requires ctx != nil && acc(a.Inv(), _)
 // @ requires forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _) && args[i] != nil && args[i].ArgValid()
 func (a *App) systemctl(ctx context.Context, args ...cmdexec.Arg) bool {
@@ -987,9 +933,8 @@ func (post *postSetup) linkUnlockedEnvironment(ctx context.Context, a *App, swap
 }
 
 // @ requires ctx != nil && acc(v.ro(), _) && acc(v.postMem(), _) && swapped != nil
-// @ requires forall i int :: { &v2[i] } 0 <= i && i < len(v2) ==> acc(&v2[i], _)
 // @ preserves swapped.Token()
-func (v *activation) startServices(ctx context.Context, swapped *txn.Swapped, v2 []syspath.Unit) error {
+func (v *activation) startServices(ctx context.Context, swapped *txn.Swapped) error {
 	// @ unfold acc(v.ro(), _)
 	// @ unfold acc(v.postMem(), _)
 	// @ openDupPkgInv
@@ -1003,6 +948,9 @@ func (v *activation) startServices(ctx context.Context, swapped *txn.Swapped, v2
 	if !a.systemctl(ctx, unitArgs("reset-failed", nil, unitPostgres, unitPostgresSetup, unitAuthentikMig, unitAuthentikWorker, unitAuthentik, unitCaddy)...) {
 		return fail(ExitFailure, "systemctl reset-failed failed.")
 	}
+	// The protected target wants the V2 reconcile, which queues every
+	// expected V2 unit; workload outcomes belong to V2 status, not this
+	// transaction.
 	switch v.mode.(type) {
 	case SetupMode:
 		ignore := []string{"--job-mode=ignore-dependencies"}
@@ -1017,17 +965,9 @@ func (v *activation) startServices(ctx context.Context, swapped *txn.Swapped, v2
 		if !a.systemctl(ctx, unitArgs("try-restart", nil, unitAuthentikWorker, unitAuthentik)...) {
 			return fail(ExitServiceStart, "Authentik failed to restart with the KeePassXC environment; inspect systemctl --failed.")
 		}
+		// The target wants the outpost; confirm it is running before commit.
 		if !a.systemctl(ctx, cmdexec.Word("start"), a.S.ProtectedTarget) {
 			return fail(ExitServiceStart, "Protected service target failed to start; inspect systemctl --failed.")
-		}
-		// Target activation does not pull V2-owned units; start only the
-		// current projection once the secret gates hold.
-		// @ invariant acc(a.Inv(), _)
-		// @ invariant forall i int :: { &v2[i] } 0 <= i && i < len(v2) ==> acc(&v2[i], _)
-		for _, u := range v2 {
-			if !a.systemctl(ctx, cmdexec.Word("start"), u) {
-				return fail(ExitServiceStart, "Managed Services V2 unit failed to start: %s", u)
-			}
 		}
 	}
 	// @ invariant acc(a.Inv(), _)
