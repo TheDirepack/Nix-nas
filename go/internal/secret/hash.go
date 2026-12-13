@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 
 	"golang.org/x/crypto/argon2"
@@ -35,7 +36,10 @@ func Argon2idPHC(a Atom) (res PHC, err error) {
 	if _, err := rand.Read(salt); err != nil {
 		return PHC{}, fmt.Errorf("secret: random source: %w", err)
 	}
-	key := argon2.IDKey(a.s.bytes(), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
+	value := a.s.bytes()
+	// @ unfold acc(a.s.Mem(), 1/16)
+	key := argon2.IDKey(value, salt, argonTime, argonMemory, argonThreads, argonKeyLen)
+	// @ fold acc(a.s.Mem(), 1/16)
 	enc := base64.RawStdEncoding
 	out := fmt.Appendf(nil, "$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s",
 		argon2.Version, argonMemory, argonTime, argonThreads, enc.EncodeToString(salt), enc.EncodeToString(key))
@@ -58,9 +62,9 @@ decreases
 pure func (p PHC) Text() string { return "" }
 @*/
 
-// @ requires acc(p.Inner().Mem(), 1/4)
+// @ requires acc(p.Inner().Mem(), 1/32)
 // @ requires forall i int :: { &dst[i] } 0 <= i && i < len(dst) ==> acc(&dst[i])
-// @ ensures acc(p.Inner().Mem(), 1/4)
+// @ ensures acc(p.Inner().Mem(), 1/32)
 // @ ensures forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i])
 // @ ensures seq(res) == old(seq(dst)) ++ p.Inner().View()
 // @ decreases
@@ -81,7 +85,10 @@ type BcryptHash struct{ s Secret }
 // @ ensures err == nil ==> res.Inner().Mem()
 // @ decreases
 func Bcrypt(a Atom) (res BcryptHash, err error) {
-	out, err := bcrypt.GenerateFromPassword(a.s.bytes(), bcryptCost)
+	value := a.s.bytes()
+	// @ unfold acc(a.s.Mem(), 1/16)
+	out, err := bcrypt.GenerateFromPassword(value, bcryptCost)
+	// @ fold acc(a.s.Mem(), 1/16)
 	if err != nil {
 		return BcryptHash{}, fmt.Errorf("secret: bcrypt: %w", err)
 	}
@@ -103,9 +110,9 @@ decreases
 pure func (b BcryptHash) Text() string { return "" }
 @*/
 
-// @ requires acc(b.Inner().Mem(), 1/4)
+// @ requires acc(b.Inner().Mem(), 1/32)
 // @ requires forall i int :: { &dst[i] } 0 <= i && i < len(dst) ==> acc(&dst[i])
-// @ ensures acc(b.Inner().Mem(), 1/4)
+// @ ensures acc(b.Inner().Mem(), 1/32)
 // @ ensures forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i])
 // @ ensures seq(res) == old(seq(dst)) ++ b.Inner().View()
 // @ decreases
@@ -120,7 +127,12 @@ func (b BcryptHash) secret() (res Secret) { return b.s }
 //
 // @ requires acc(k.Inner().Mem(), 1/16)
 // @ ensures acc(k.Inner().Mem(), 1/16)
+// @ ensures len(res) == 64 && forall i int :: { res[i] } 0 <= i && i < 64 ==> hex.Digit(res[i])
 // @ decreases
-func (k HexKey) Fingerprint() string {
-	return fmt.Sprintf("%x", sha256.Sum256(k.s.bytes()))
+func (k HexKey) Fingerprint() (res string) {
+	value := k.s.bytes()
+	// @ unfold acc(k.s.Mem(), 1/16)
+	sum /*@@@*/ := sha256.Sum256(value)
+	// @ fold acc(k.s.Mem(), 1/16)
+	return hex.EncodeToString(sum[:])
 }

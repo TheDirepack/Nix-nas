@@ -86,7 +86,7 @@ func parseVMDomain(raw []byte) (*domainElement, error) {
 	var root *domainElement
 	var stack []*domainElement
 	for {
-		before := int(decoder.InputOffset())
+		tokenStart := int(decoder.InputOffset())
 		token, err := decoder.Token()
 		if errors.Is(err, io.EOF) {
 			break
@@ -101,7 +101,7 @@ func parseVMDomain(raw []byte) (*domainElement, error) {
 			if len(stack) >= 200 {
 				return nil, errors.New("VM domain XML is too deeply nested")
 			}
-			element := &domainElement{tag: token.Copy(), start: before, openEnd: int(decoder.InputOffset())}
+			element := &domainElement{tag: token.Copy(), start: tokenStart, openEnd: int(decoder.InputOffset())}
 			if len(stack) == 0 {
 				if root != nil || token.Name.Local != "domain" || token.Name.Space != "" {
 					return nil, errors.New("VM domain XML root must be <domain>")
@@ -113,7 +113,7 @@ func parseVMDomain(raw []byte) (*domainElement, error) {
 			}
 			stack = append(stack, element)
 		case xml.EndElement:
-			stack[len(stack)-1].end = before
+			stack[len(stack)-1].end = tokenStart
 			stack = stack[:len(stack)-1]
 		case xml.CharData:
 			if len(stack) == 0 && len(bytes.TrimSpace(token)) != 0 {
@@ -131,7 +131,7 @@ func parseVMDomain(raw []byte) (*domainElement, error) {
 }
 
 func readVMDomain(appRoot, serviceID, path string) (string, []byte, error) {
-	source, err := syspath.NewAbsNoDotDot(path)
+	source, err := syspath.NewAbs(path)
 	if err != nil || strings.ToLower(filepath.Ext(path)) != ".xml" {
 		return "", nil, errors.New("VM source must be an absolute safe XML path")
 	}
@@ -190,7 +190,7 @@ func addVMStorage(additions *bytes.Buffer, effective vmProjectEffective, service
 		if !ok {
 			return errors.New("compiled VM storage resource is missing")
 		}
-		if path, err := syspath.NewAbsNoDotDot(resource.Path); err != nil || path.IsRoot() {
+		if path, err := syspath.NewAbs(resource.Path); err != nil || path.IsRoot() {
 			return errors.New("VM storage source must be an absolute safe path")
 		}
 		tag := attachment.MountTag
@@ -233,12 +233,12 @@ func addVMAccelerators(additions *bytes.Buffer, service vmProjectService, device
 		}
 	}
 	for _, accelerator := range accelerators {
-		match := vmPCI.FindStringSubmatch(accelerator.Device)
-		if accelerator.Mode != "passthrough" || match == nil {
+		submatch := vmPCI.FindStringSubmatch(accelerator.Device)
+		if accelerator.Mode != "passthrough" || submatch == nil {
 			return errors.New("VM accelerators require passthrough mode and an explicit PCI selector")
 		}
 		var key [4]string
-		for i, field := range match[1:] {
+		for i, field := range submatch[1:] {
 			value, _ := strconv.ParseUint(field, 16, 32)
 			key[i] = strconv.FormatUint(value, 16)
 		}
@@ -247,7 +247,7 @@ func addVMAccelerators(additions *bytes.Buffer, service vmProjectService, device
 		}
 		used[key] = true
 		fmt.Fprintf(additions, `<hostdev mode="subsystem" type="pci" managed="yes"><source><address domain="0x%s" bus="0x%s" slot="0x%s" function="0x%s"/></source></hostdev>`+"\n",
-			strings.ToLower(match[1]), strings.ToLower(match[2]), strings.ToLower(match[3]), match[4])
+			strings.ToLower(submatch[1]), strings.ToLower(submatch[2]), strings.ToLower(submatch[3]), submatch[4])
 	}
 	return nil
 }

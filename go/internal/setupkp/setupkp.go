@@ -86,7 +86,7 @@ type Database struct {
 	Runner  cmdexec.Runner
 	// Escalate reports whether root commands need sudo.
 	Escalate bool
-	Now      func() time.Time
+	Now      time.Time // zero for the current time
 	Progress io.Writer
 }
 
@@ -136,7 +136,7 @@ func (d *Database) root(ctx context.Context, c cmdexec.Privileged) error {
 // @ ensures err == nil ==> res.Inv()
 // @ ensures err == nil && direct ==> res.Prog() == cmdexec.KeePassXC && res.NArgs() == len(args)
 // @ ensures err == nil && !direct ==> euid == 0 && res.Prog() == cmdexec.Runuser && res.NArgs() == 8 + len(args)
-// @ ensures err == nil && !direct ==> res.ArgAt(0) == cmdexec.Word("-u") && res.ArgAt(1) == d.Owner && res.ArgAt(2) == cmdexec.Word("--") && res.ArgAt(3) == cmdexec.Env && res.ArgAt(7) == cmdexec.KeePassXC
+// @ ensures err == nil && !direct ==> res.ArgAt(0) == cmdexec.Word("-u") && res.ArgAt(1) == d.Owner && res.ArgAt(2) == cmdexec.Word("--") && res.ArgAt(3) == cmdexec.Program(cmdexec.Env) && res.ArgAt(7) == cmdexec.Program(cmdexec.KeePassXC)
 func (d *Database) asOwner(args []cmdexec.Arg) (res cmdexec.Command, err error /*@, ghost direct bool, ghost euid int @*/) {
 	current, err := user.Current()
 	if err != nil {
@@ -165,9 +165,12 @@ func (d *Database) asOwner(args []cmdexec.Arg) (res cmdexec.Command, err error /
 	argv := append( /*@ perm(1/2), @*/ prefix, args...)
 	// @ assert argv[0].ArgValid() && argv[1].ArgValid() && argv[2].ArgValid() && argv[3].ArgValid()
 	// @ assert argv[4].ArgValid() && argv[5].ArgValid() && argv[6].ArgValid() && argv[7].ArgValid()
+	// @ assert argv[0] === cmdexec.Word("-u") && argv[1] === d.Owner && argv[2] === cmdexec.Word("--") && argv[3] === cmdexec.Program(cmdexec.Env) && argv[7] === cmdexec.Program(cmdexec.KeePassXC)
 	// @ assert forall i int :: { &argv[i] } 8 <= i && i < len(argv) ==> argv[i] === args[i-8]
 	// @ assert forall i int :: { &argv[i] } 0 <= i && i < 8 ==> i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6 || i == 7
-	return cmdexec.New(cmdexec.Runuser, argv...), nil /*@, false, uid @*/
+	res = cmdexec.New(cmdexec.Runuser, argv...)
+	// @ assert res.ArgAt(0) === argv[0] && res.ArgAt(1) === argv[1] && res.ArgAt(2) === argv[2] && res.ArgAt(3) === argv[3] && res.ArgAt(7) === argv[7]
+	return res, nil /*@, false, uid @*/
 }
 
 // @ requires acc(d, _) && (d.KeyFile != nil ==> acc(d.KeyFile, _))
@@ -180,6 +183,7 @@ func (d *Database) keyArgs(flag string) (res []cmdexec.Arg) {
 }
 
 // @ requires ctx != nil && acc(d, _) && d.Runner != nil && acc(d.Runner.Mem(), _) && (d.KeyFile != nil ==> acc(d.KeyFile, _))
+// @ preserves acc(pw.Inner().Mem(), 1/16)
 func (d *Database) opens(ctx context.Context, pw secret.KeePassPassword) error {
 	args := append( /*@ perm(1/2), @*/ []cmdexec.Arg{cmdexec.Word("db-info"), cmdexec.Word("--quiet")}, d.keyArgs("--key-file")...)
 	c, err /*@, direct, euid @*/ := d.asOwner(append( /*@ perm(1/2), @*/ args, d.Path))
@@ -198,6 +202,7 @@ func (d *Database) opens(ctx context.Context, pw secret.KeePassPassword) error {
 
 // create is reachable only with a password that passed the strength floor.
 // @ requires ctx != nil && acc(d, _) && d.Runner != nil && acc(d.Runner.Mem(), _) && (d.KeyFile != nil ==> acc(d.KeyFile, _))
+// @ preserves acc(pw.Inner().Mem(), 1/16)
 func (d *Database) create(ctx context.Context, pw secret.StrongKeePassPassword) error {
 	args := []cmdexec.Arg{cmdexec.Word("db-create"), cmdexec.Word("--quiet"), cmdexec.Word("--set-password"),
 		cmdexec.Word("--decryption-time"), cmdexec.Int(DecryptionTimeMS)}
@@ -208,7 +213,9 @@ func (d *Database) create(ctx context.Context, pw secret.StrongKeePassPassword) 
 	}
 	payload := secret.Lines(pw, pw)
 	defer payload.Destroy()
-	res, err := d.Runner.Run(ctx, c.WithStdin(payload))
+	cmd := c.WithStdin(payload)
+	res, err := d.Runner.Run(ctx, cmd)
+	// @ unfold cmd.Inv()
 	if err != nil {
 		return err
 	}
@@ -218,7 +225,7 @@ func (d *Database) create(ctx context.Context, pw secret.StrongKeePassPassword) 
 	return nil
 }
 
-// @ requires ctx != nil && acc(d, _) && d.Runner != nil && acc(d.Runner.Mem(), _) && (d.KeyFile != nil ==> acc(d.KeyFile, _))
+// @ requires ctx != nil && acc(d, _) && d.Runner != nil && acc(d.Runner.Mem(), _) && (d.KeyFile != nil ==> acc(d.KeyFile, _)) && d.Path.IsClean()
 func (d *Database) prepareParent(ctx context.Context) error {
 	if d.Escalate {
 		return d.root(ctx, cmdexec.Root(cmdexec.Install, cmdexec.Word("-d"), cmdexec.Word("-m"), cmdexec.Mode(0o700),
@@ -233,7 +240,8 @@ func (d *Database) prepareParent(ctx context.Context) error {
 }
 
 // VerifyOrCreate preserves any database that may hold the managed dataset key.
-// @ requires ctx != nil && acc(d, _) && d.Runner != nil && acc(d.Runner.Mem(), _) && (d.KeyFile != nil ==> acc(d.KeyFile, _))
+// @ requires ctx != nil && acc(d, _) && d.Runner != nil && acc(d.Runner.Mem(), _) && (d.KeyFile != nil ==> acc(d.KeyFile, _)) && d.Path.IsClean()
+// @ preserves acc(pw.Inner().Mem(), 1/16) && (admin != nil ==> acc(admin, 1/16) && acc((*admin).Mem(), 1/16))
 func (d *Database) VerifyOrCreate(ctx context.Context, mode Mode, pw secret.KeePassPassword, admin *secret.Secret, dataset DatasetEncryption) (Result, error) {
 	if err := d.prepareParent(ctx); err != nil {
 		return Result{}, err
@@ -285,6 +293,7 @@ func (d *Database) VerifyOrCreate(ctx context.Context, mode Mode, pw secret.KeeP
 		preserved = &aside
 	}
 	// @ assert mode != VerifyOnly && !(present && dataset != DatasetUnencrypted) && (present ==> moved)
+	// @ assert present ==> unix.NonReplacing()
 	if err := d.create(ctx, strong); err != nil {
 		return Result{}, err
 	}
@@ -300,15 +309,14 @@ func (d *Database) VerifyOrCreate(ctx context.Context, mode Mode, pw secret.KeeP
 	return result(Created, preserved), nil
 }
 
-// @ trusted
 // @ requires acc(d, _)
 // @ decreases _
 func (d *Database) stamp() string {
-	now := time.Now
-	if d.Now != nil {
-		now = d.Now
+	now := d.Now
+	if now.IsZero() {
+		now = time.Now()
 	}
-	return now().UTC().Format("20060102T150405Z")
+	return now.UTC().Format("20060102T150405Z")
 }
 
 // @ requires preserved != nil ==> acc(preserved, _)
@@ -319,25 +327,4 @@ func result(o Outcome, preserved *syspath.Abs) (res Result) {
 		r.Kept = preserved.String()
 	}
 	return r
-}
-
-// StoredVerifier decodes a journal verifier leniently; malformed fields
-// simply never match.
-type StoredVerifier struct {
-	Algorithm any `json:"algorithm"`
-	Salt      any `json:"salt"`
-	Digest    any `json:"digest"`
-}
-
-// Verifier converts to the typed record; non-string fields become empty.
-func (s StoredVerifier) Verifier() secret.Verifier {
-	return secret.Verifier{Algorithm: stringOrEmpty(s.Algorithm), Salt: stringOrEmpty(s.Salt), Digest: stringOrEmpty(s.Digest)}
-}
-
-// @ decreases
-func stringOrEmpty(v any) string {
-	if t, ok := v.(string); ok {
-		return t
-	}
-	return ""
 }

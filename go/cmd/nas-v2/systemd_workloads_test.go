@@ -82,7 +82,7 @@ func TestExecDescriptorLoadsAsACredential(t *testing.T) {
 	text := string(rendered)
 	// Sealed generations are unreadable to the workload identity, so systemd
 	// loads the descriptor as root; LoadCredential= does not unquote its value.
-	credential := "LoadCredential=" + execDescriptorCredential + ":/run/nas-control/systemd/descriptors/demo.exec.json"
+	credential := "LoadCredential=" + execDescriptorID + ":/run/nas-control/systemd/descriptors/demo.exec.json"
 	if !slices.Contains(strings.Split(text, "\n"), credential) {
 		t.Errorf("exec unit omitted %q:\n%s", credential, text)
 	}
@@ -92,7 +92,7 @@ func TestExecDescriptorLoadsAsACredential(t *testing.T) {
 			execStart = line
 		}
 	}
-	if !strings.HasSuffix(execStart, " --config %d/"+execDescriptorCredential) {
+	if !strings.HasSuffix(execStart, " --config %d/"+execDescriptorID) {
 		t.Errorf("ExecStart did not point at the credential: %q", execStart)
 	}
 	if strings.Contains(execStart, "descriptors/demo.exec.json") {

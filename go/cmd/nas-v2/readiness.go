@@ -77,7 +77,7 @@ func (p readinessProbe) validate() error {
 			return errors.New("invalid HTTP readiness status range")
 		}
 	case "path":
-		_, err := syspath.NewAbsNoDotDot(p.Path)
+		_, err := syspath.NewAbs(p.Path)
 		return err
 	default:
 		return errors.New("unsupported readiness probe type")

@@ -177,17 +177,17 @@ func rewriteQuadletRelationships(text string, mapping map[string]string) string 
 		if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
 			section = trimmed[1 : len(trimmed)-1]
 		}
-		match := quadletRelationship.FindStringSubmatch(line)
-		if !quadletRelationshipSection(section) || match == nil {
+		submatch := quadletRelationship.FindStringSubmatch(line)
+		if !quadletRelationshipSection(section) || submatch == nil {
 			output.WriteString(line)
 			continue
 		}
-		key := strings.TrimSuffix(strings.TrimSpace(match[1]), "+")
+		key := strings.TrimSuffix(strings.TrimSpace(submatch[1]), "+")
 		if !quadletRelationshipKey(key) {
 			output.WriteString(line)
 			continue
 		}
-		value := quadletWord.ReplaceAllStringFunc(match[2], func(word string) string {
+		value := quadletWord.ReplaceAllStringFunc(submatch[2], func(word string) string {
 			reference, suffix := word, ""
 			if key == "Volume" {
 				if i := strings.IndexByte(word, ':'); i >= 0 {
@@ -199,7 +199,7 @@ func rewriteQuadletRelationships(text string, mapping map[string]string) string 
 			}
 			return word
 		})
-		fmt.Fprintf(&output, "%s=%s%s", match[1], value, match[3])
+		fmt.Fprintf(&output, "%s=%s%s", submatch[1], value, submatch[3])
 	}
 	return output.String()
 }
@@ -233,10 +233,6 @@ func injectUnitLines(text string, directives []string) string {
 		index += len(line)
 	}
 	return "[Unit]\n" + strings.Join(missing, "\n") + "\n\n" + text
-}
-
-func composePartOf(text, owner string) string {
-	return injectUnitLines(text, []string{"PartOf=" + owner})
 }
 
 func namespaceComposeBundle(id, owner string, unitLines []string, raw map[string]string) (map[string][]byte, []string, error) {

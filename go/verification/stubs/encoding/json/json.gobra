@@ -9,6 +9,9 @@ import (
 	"io"
 )
 
+// The decoder writes through v, which no contract here can describe. Verified
+// code must not call it: a trusted wrapper states what the result may hold.
+requires false
 decreases _
 func (dec *Decoder) Decode(v any) (r0 error)
 
@@ -30,6 +33,9 @@ func NewDecoder(r io.Reader) (r0 *Decoder)
 decreases _
 func NewEncoder(w io.Writer) (r0 *Encoder)
 
+// The decoder writes through v, which no contract here can describe. Verified
+// code must not call it: a trusted wrapper states what the result may hold.
+requires false
 decreases _
 func Unmarshal(data []byte, v any) (r0 error)
 

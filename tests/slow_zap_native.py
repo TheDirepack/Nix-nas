@@ -49,15 +49,11 @@ alert.setUri("https://localhost/cockpit/cockpit/socket");
 alert.setEvidence(__EVIDENCE__);
 alert.setOtherInfo(__FRAME__);
 alert.setMessage(msg);
+alert.setSource(Java.type("org.parosproxy.paros.core.scanner.Alert$Source").PASSIVE);
 ext.alertFound(alert, null);
 if (ext.getAllAlerts().size() !== 1) throw new Error("Native control was not registered");
-var fixtureAlerts = ext.getAllAlerts();
-var Data = Java.extend(Java.type("org.zaproxy.addon.automation.JobResultData"), {
-    getKey: function() { return "native-context"; },
-    getAllAlertData: function() { return fixtureAlerts; }
-});
-var af = Java.type("org.parosproxy.paros.control.Control").getSingleton().getExtensionLoader().getExtension("ExtensionAutomation");
-af.getRunningPlans().get(0).getProgress().addJobResultData(new Data("native-context"));
+// Use the pinned passive-scan add-on's real result object. A Java.extend
+// adapter would retain callbacks into this script's disposable Graal context.
 """
         with tempfile.TemporaryDirectory() as raw:
             directory = pathlib.Path(raw)
@@ -142,9 +138,15 @@ af.getRunningPlans().get(0).getProgress().addJobResultData(new Data("native-cont
                         "jobs": [
                             script("add", "seed", setup),
                             script("run", "seed"),
+                            {"type": "passiveScan-wait", "parameters": {"maxDuration": 1}},
                             script(
                                 "add",
                                 "classify",
+                                'var af = Java.type("org.parosproxy.paros.control.Control").getSingleton()'
+                                '.getExtensionLoader().getExtension("ExtensionAutomation");\n'
+                                'var cached = af.getRunningPlans().get(0).getProgress().getJobResultData("passiveScanData2");\n'
+                                "if (cached == null || cached.getAllAlertData().size() !== 1) "
+                                'throw new Error("Native passive scan result does not contain exactly one control");\n'
                                 'var nasScanOrigin = "https://localhost";\n'
                                 + "var nasAuthenticatedScan = "
                                 + json.dumps(authenticated)
@@ -198,6 +200,13 @@ af.getRunningPlans().get(0).getProgress().addJobResultData(new Data("native-cont
                     )
                     self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
                     self.assertNotIn("Script failed", result.stdout + result.stderr)
+                    self.assertNotIn("The Context is already closed", result.stdout + result.stderr)
+                    outcome = {
+                        0: "Automation plan succeeded!",
+                        1: "An alert has been raised with a risk of at least: Medium",
+                        2: "An alert has been raised with a risk of at least: Low",
+                    }[expected]
+                    self.assertIn(outcome, result.stdout + result.stderr)
 
     def test_cookie_transport_with_real_network_sender(self) -> None:
         driver = """

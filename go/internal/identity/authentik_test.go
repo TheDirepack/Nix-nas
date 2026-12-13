@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
 )
 
 var testHost = must(NewPublicHost("nas.local"))
@@ -52,7 +54,7 @@ func TestRetireBootstrapAdministratorRequiresAVerifiedReplacementThenDeletesAkad
 
 func TestBootstrapCannotBeItsOwnReplacementOrUnsafe(t *testing.T) {
 	f := newFakeAK(t)
-	for name, want := range map[string]string{"akadmin": "replacement", "../bad": "not safe", "": "not safe"} {
+	for name, want := range map[string]string{"akadmin": "cannot replace", "nas-automation": "cannot replace", "../bad": "not safe", "": "not safe"} {
 		_, err := RetireBootstrapAdministrator(f, name)
 		wantError(t, err, want)
 	}
@@ -129,6 +131,17 @@ func TestEnsureGroupsBootstrapsAkadminAndFailsWithoutIt(t *testing.T) {
 		t.Fatalf("mutations = %v", f.mutations())
 	}
 
+	// A disabled member leaves the group without a usable administrator.
+	f = newFakeAK(t)
+	baseRoleGroups(f)
+	addUser(f, 1, "akadmin", true)
+	addUser(f, 2, "former", false, "nas_admin")
+	result, err = EnsureGroups(f)
+	noError(t, err)
+	if result.BootstrappedAdministrator == nil {
+		t.Fatal("a disabled administrator counted as enabled")
+	}
+
 	for name, build := range map[string]func(*fakeAK){
 		"absent":   func(f *fakeAK) {},
 		"inactive": func(f *fakeAK) { addUser(f, 1, "akadmin", false) },
@@ -167,7 +180,7 @@ func TestPortalProxyReconcilesProviderApplicationAndEmbeddedOutpostForPublicHost
 			host := must(NewPublicHost(hostText))
 			f := newFakeAK(t)
 			f.outposts[0].Config = OutpostConfig{"existing": rawString("value")}
-			result, err := EnsurePortalProxy(f, host)
+			result, err := EnsurePortalProxy(f, host, "/identity")
 			noError(t, err)
 			if result != (LauncherResult{Provider: "NAS Portal", Application: "nas-portal"}) {
 				t.Fatalf("result = %+v", result)
@@ -195,7 +208,7 @@ func TestPortalProxyWaitsForAuthentikDefaultFlows(t *testing.T) {
 	f := newFakeAK(t)
 	calls := 0
 	waiting := &flowWaiter{fakeAK: f, empty: 1, calls: &calls}
-	_, err := EnsurePortalProxy(waiting, testHost)
+	_, err := EnsurePortalProxy(waiting, testHost, "/identity")
 	noError(t, err)
 	if !reflect.DeepEqual(record.durations, []time.Duration{time.Second}) {
 		t.Fatalf("sleeps = %v", record.durations)
@@ -305,7 +318,7 @@ func TestBootstrapIdentityRetriesBlueprintStartupRaces(t *testing.T) {
 	attempts := 0
 	f.fail = func(op, arg string) error { return nil }
 	racing := &groupRacer{fakeAK: f, failures: 1, attempts: &attempts}
-	result, err := BootstrapIdentity(racing, testHost)
+	result, err := BootstrapIdentity(racing, testHost, "/identity")
 	noError(t, err)
 	if len(record.durations) != 1 {
 		t.Fatalf("attempts=%d sleeps=%v", attempts, record.durations)
@@ -334,7 +347,7 @@ func TestBootstrapIdentityKeepsPermanentFailuresBounded(t *testing.T) {
 	record := noSleep(t)
 	attempts := 0
 	racer := &groupRacer{fakeAK: newFakeAK(t), failures: 100, attempts: &attempts}
-	_, err := BootstrapIdentity(racer, testHost)
+	_, err := BootstrapIdentity(racer, testHost, "/identity")
 	wantError(t, err, "race")
 	if attempts != bootstrapAttempts || len(record.durations) != bootstrapAttempts-1 { // one Groups call per failed attempt
 		t.Fatalf("attempts=%d sleeps=%d", attempts, len(record.durations))
@@ -354,7 +367,7 @@ func (b *brokenGroups) Groups() ([]GroupRecord, error) {
 func TestBootstrapIdentityDoesNotRetryNonSyncErrors(t *testing.T) {
 	noSleep(t)
 	broken := &brokenGroups{fakeAK: newFakeAK(t)}
-	_, err := BootstrapIdentity(broken, testHost)
+	_, err := BootstrapIdentity(broken, testHost, "/identity")
 	wantError(t, err, "disk exploded")
 	if broken.calls != 1 {
 		t.Fatalf("calls = %d", broken.calls)
@@ -364,23 +377,20 @@ func TestBootstrapIdentityDoesNotRetryNonSyncErrors(t *testing.T) {
 func provisionAK(t *testing.T, existing bool) *fakeAK {
 	f := newFakeAK(t)
 	f.outposts[0].PK = spk("embedded-outpost")
-	f.roles = []RoleRecord{{PK: "role", Name: AutomationRole}}
+	f.roles = []RoleRecord{{PK: spk("role"), Name: AutomationRole}}
 	if existing {
-		addUser(f, 42, AutomationUser, true)
+		addUser(f, 42, identityrule.AutomationUser, true)
+		f.users[0].Type = "service_account"
 	}
 	return f
 }
 
 func TestProvisionRuntimeTokenCreatesServiceAccountBindingAndToken(t *testing.T) {
-	previous := randomToken
-	randomToken = func() (string, error) { return "runtime-token-value", nil }
-	defer func() { randomToken = previous }()
 	f := provisionAK(t, false)
-	result, err := ProvisionRuntimeToken(f, 0)
+	first, err := ProvisionRuntimeToken(f, 0)
 	noError(t, err)
-	if !result.CreatedServiceAccount || result.Token != "runtime-token-value" || result.OutpostToken != "outpost-secret-key-value" ||
-		result.Role != AutomationRole || result.Username != AutomationUser {
-		t.Fatalf("result = %+v", result)
+	if runtime := secretText(first.Runtime); len(runtime) < 43 || secretText(first.Outpost) != f.outpostKey {
+		t.Fatal("unexpected runtime tokens")
 	}
 	want := []string{"CreateServiceAccount nas-automation", "AddRoleUser role 42"}
 	if got := f.mutations()[:2]; !reflect.DeepEqual(got, want) {
@@ -390,21 +400,41 @@ func TestProvisionRuntimeTokenCreatesServiceAccountBindingAndToken(t *testing.T)
 		t.Fatalf("calls = %v", f.calls)
 	}
 	f = provisionAK(t, true)
-	f.tokens[automationTokenIdentifier] = true
-	result, err = ProvisionRuntimeToken(f, 0)
+	f.tokens[automationTokenIdentifier] = TokenRecord{Identifier: automationTokenIdentifier, Intent: "api", User: pk(42)}
+	second, err := ProvisionRuntimeToken(f, 0)
 	noError(t, err)
-	if result.CreatedServiceAccount || len(f.called("CreateToken")) != 0 || len(f.called("CreateServiceAccount")) != 0 {
+	if len(f.called("CreateToken")) != 0 || len(f.called("CreateServiceAccount")) != 0 {
 		t.Fatalf("existing account/token must be reused: %v", f.calls)
+	}
+	if secretText(first.Runtime) == secretText(second.Runtime) {
+		t.Fatal("the runtime token was reused")
 	}
 }
 
-func TestRuntimeTokensAreURLSafeAndFresh(t *testing.T) {
-	first, err := randomToken()
-	noError(t, err)
-	second, err := randomToken()
-	noError(t, err)
-	if len(first) != 64 || first == second || strings.ContainsAny(first, "+/=") {
-		t.Fatalf("tokens %q %q", first, second)
+func TestProvisionRuntimeTokenNeverKeysAForeignTokenOrAccount(t *testing.T) {
+	for name, token := range map[string]TokenRecord{
+		"other owner":  {Identifier: automationTokenIdentifier, Intent: "api", User: pk(1)},
+		"other intent": {Identifier: automationTokenIdentifier, Intent: "recovery", User: pk(42)},
+	} {
+		f := provisionAK(t, true)
+		f.tokens[automationTokenIdentifier] = token
+		_, err := ProvisionRuntimeToken(f, 0)
+		wantError(t, err, "does not belong")
+		if len(f.called("SetTokenKey")) != 0 {
+			t.Errorf("%s: key set on a foreign token", name)
+		}
+	}
+	for name, change := range map[string]func(*UserRecord){
+		"login account": func(u *UserRecord) { u.Type = "internal" },
+		"disabled":      func(u *UserRecord) { u.Active = false },
+	} {
+		f := provisionAK(t, true)
+		change(&f.users[0])
+		_, err := ProvisionRuntimeToken(f, 0)
+		wantError(t, err, "not an enabled service account")
+		if len(f.mutations()) != 0 {
+			t.Errorf("%s: mutations %v", name, f.mutations())
+		}
 	}
 }
 
@@ -431,7 +461,7 @@ func TestProvisionRuntimeTokenRejectsMissingRoleAndBadAccounts(t *testing.T) {
 	wantError(t, err, "automation role is missing")
 
 	f = provisionAK(t, false)
-	f.users = []UserRecord{{PK: spk("uuid"), Username: AutomationUser, Active: true}}
+	f.users = []UserRecord{{PK: spk("uuid"), Username: identityrule.AutomationUser, Type: "service_account", Active: true}}
 	_, err = ProvisionRuntimeToken(f, 0)
 	wantError(t, err, "no numeric primary key")
 }

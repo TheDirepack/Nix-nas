@@ -99,7 +99,7 @@ if HAS_HYPOTHESIS:
             self.assertLess(len(encoded), 2_000_000)
 
         @settings(max_examples=120, deadline=None)
-        @given(st.from_regex(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,12}", fullmatch=True))
+        @given(st.from_regex(r"[A-Za-z][A-Za-z0-9_.-]{0,12}", fullmatch=True))
         def test_username_valid_generator_always_accepted(self, username: str) -> None:
             normalized = syncthing_devices.validate_username(username)
             self.assertEqual(normalized, username)

@@ -39,7 +39,7 @@ func systemdAttachmentPath(value, field string) (string, error) {
 	if !v2request.SafeDirectiveValue(value) {
 		return "", errors.New("systemd attachment path contains a forbidden control character")
 	}
-	path, err := syspath.NewAbsNoDotDot(value)
+	path, err := syspath.NewAbs(value)
 	if err != nil {
 		return "", fmt.Errorf("%s must be an absolute safe path", field)
 	}
@@ -230,7 +230,11 @@ func runSystemdAttachments(args []string, input io.Reader, stdout, stderr io.Wri
 		return 2
 	}
 	var state systemdAttachmentInput
-	err := decodeDescriptor(io.LimitReader(input, 16<<20), &state)
+	limited := &io.LimitedReader{R: input, N: (16 << 20) + 1}
+	err := decodeDescriptor(limited, &state)
+	if limited.N == 0 {
+		err = errors.New("systemd attachment descriptor exceeds 16 MiB")
+	}
 	var lines []string
 	if err == nil {
 		lines, err = state.directives()

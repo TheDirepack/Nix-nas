@@ -11,6 +11,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -18,6 +19,7 @@ import (
 
 	"golang.org/x/text/cases"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 )
 
@@ -40,10 +42,7 @@ var MaxDevicesPerUser = func() int {
 	return 32
 }()
 
-var (
-	deviceIDRE = regexp.MustCompile(`^[A-Z2-7]{7}(?:-[A-Z2-7]{7}){7}$`)
-	usernameRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
-)
+var usernameRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
 
 // DeviceError reports an invalid user-supplied Syncthing device record.
 type DeviceError struct{ Msg string }
@@ -149,7 +148,7 @@ func NormalizeDevice(raw any) (Device, error) {
 		return Device{}, err
 	}
 	deviceID = strings.ToUpper(deviceID)
-	if !deviceIDRE.MatchString(deviceID) {
+	if !identityrule.ValidDevice(deviceID) {
 		return Device{}, deviceErrorf("Device ID is not a valid Syncthing device ID")
 	}
 	rawName := object["name"]
@@ -176,20 +175,15 @@ func NormalizeDevice(raw any) (Device, error) {
 		if err != nil {
 			return Device{}, err
 		}
-		if !contains(addresses, address) {
+		address = strings.ToLower(address)
+		if !identityrule.DialAddress(address) {
+			return Device{}, deviceErrorf("Device address must be \"dynamic\" or a tcp:// or quic:// address of another machine")
+		}
+		if !slices.Contains(addresses, address) {
 			addresses = append(addresses, address)
 		}
 	}
 	return Device{DeviceID: deviceID, Name: name, Addresses: addresses}, nil
-}
-
-func contains(list []string, item string) bool {
-	for _, candidate := range list {
-		if candidate == item {
-			return true
-		}
-	}
-	return false
 }
 
 // ExpandAttributeValues expands Authentik prompt values into individual

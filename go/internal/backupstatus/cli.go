@@ -1,6 +1,7 @@
 package backupstatus
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -38,12 +39,7 @@ func parseArguments(argv []string, policy, mountinfo string) (arguments, error) 
 			break
 		}
 		name, value, hasValue := strings.Cut(arg, "=")
-		var target *string
-		for option, candidate := range options {
-			if name == option || (strings.HasPrefix(name, "--") && len(name) > 2 && strings.HasPrefix(option, name)) {
-				target = candidate
-			}
-		}
+		target := options[name]
 		if target == nil {
 			return args, usageError{"unrecognized arguments: " + strings.Join(argv[i:], " ")}
 		}
@@ -123,12 +119,9 @@ func execute(args arguments, env map[string]string, stdout, stderr io.Writer) (i
 		_, err = WriteRecord(policy, args.name, env, time.Time{})
 		return 0, err
 	}
-	var mountinfo *string
-	if text, ok := ReadOptionalText(args.mountinfo); ok {
-		mountinfo = &text
-	}
+	mounts := ReadMountinfo(args.mountinfo)
 	if args.command == "check-readiness" {
-		failures := CheckReadiness(policy, mountinfo)
+		failures := CheckReadiness(policy, mounts)
 		for _, failure := range failures {
 			fmt.Fprintln(stderr, failure)
 		}
@@ -137,6 +130,21 @@ func execute(args arguments, env map[string]string, stdout, stderr io.Writer) (i
 		}
 		return 0, nil
 	}
-	fmt.Fprintln(stdout, dumps(BackupStatus(policy, mountinfo), 2))
-	return 0, nil
+	encoded, err := json.MarshalIndent(BackupStatus(policy, mounts), "", "  ")
+	if err != nil {
+		return 0, err
+	}
+	_, err = fmt.Fprintf(stdout, "%s\n", encoded)
+	return 0, err
+}
+
+// EnvironmentMap converts KEY=VALUE entries as returned by os.Environ.
+func EnvironmentMap(environ []string) map[string]string {
+	values := make(map[string]string, len(environ))
+	for _, entry := range environ {
+		if key, value, found := strings.Cut(entry, "="); found && key != "" {
+			values[key] = value
+		}
+	}
+	return values
 }

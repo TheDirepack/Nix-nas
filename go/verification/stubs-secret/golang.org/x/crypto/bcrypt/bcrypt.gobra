@@ -6,6 +6,8 @@
 package bcrypt
 
 // "GenerateFromPassword returns the bcrypt hash of the password at the given cost."
+requires forall i int :: { &password[i] } 0 <= i && i < len(password) ==> acc(&password[i], 1/1024)
+ensures forall i int :: { &password[i] } 0 <= i && i < len(password) ==> acc(&password[i], 1/1024)
 ensures r1 == nil ==> forall i int :: { &r0[i] } 0 <= i && i < len(r0) ==> acc(&r0[i])
 decreases _
 func GenerateFromPassword(password []byte, cost int) (r0 []byte, r1 error)

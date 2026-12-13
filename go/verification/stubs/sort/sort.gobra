@@ -5,5 +5,7 @@
 
 package sort
 
+requires forall i int :: { &x[i] } 0 <= i && i < len(x) ==> acc(&x[i])
+ensures forall i int :: { &x[i] } 0 <= i && i < len(x) ==> acc(&x[i])
 decreases _
 func Strings(x []string)

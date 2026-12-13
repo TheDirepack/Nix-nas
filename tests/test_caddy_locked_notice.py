@@ -228,7 +228,7 @@ class LockedNoticeContentTests(unittest.TestCase):
         self.assertNotIn("style", parser.tags, "the unlock page CSP forbids inline styles")
         script = UNLOCK_SCRIPT.read_text(encoding="utf-8")
         self.assertEqual(re.findall(r'fetch\("([^"]+)"', script), ["/unlock/api/status", "/unlock/api/activate"])
-        self.assertIn("JSON.stringify({password})", script)
+        self.assertIn("body: new TextEncoder().encode(password)", script)
         self.assertIn('input.value = "";', script)
         for forbidden in ("localStorage", "sessionStorage", "innerHTML", "eval(", "document.cookie"):
             self.assertNotIn(forbidden, script)
@@ -261,7 +261,7 @@ class LockedNoticeContentTests(unittest.TestCase):
                 served = block.index("reverse_proxy") if "reverse_proxy" in block else block.index("file_server")
                 self.assertLess(gate, served)
         source = BOOTSTRAP_NIX.read_text(encoding="utf-8")
-        self.assertIn('adminGroupPattern = "(^|[|,][[:space:]]*)nas_admin([[:space:]]*[|,]|$)";', source)
+        self.assertIn('adminGroupPattern = "(^|[|])nas_admin([|]|$)";', source)
 
     def test_authentik_interfaces_are_withheld_until_unlock(self) -> None:
         locked = self.locked()

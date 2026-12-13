@@ -1,9 +1,12 @@
 package backupstatus
 
 import (
+	"os"
+	"path"
 	"regexp"
-	"strconv"
 	"strings"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/backuprule"
 )
 
 var (
@@ -15,180 +18,185 @@ var (
 		"configfs": true, "pstore": true, "bpf": true, "efivarfs": true, "mqueue": true, "hugetlbfs": true,
 	}
 	schemePattern = regexp.MustCompile(`^([a-z][a-z0-9]*):`)
-	octalEscape   = regexp.MustCompile(`\\([0-7]{3})`)
+
+	locationNames = map[backuprule.Location]string{
+		backuprule.Unavailable: "unavailable", backuprule.Invalid: "invalid", backuprule.Unverified: "unverified",
+		backuprule.Volatile: "volatile", backuprule.SamePool: "same-pool", backuprule.SystemDisk: "system-disk",
+		backuprule.OffPool: "off-pool", backuprule.Network: "network",
+	}
 )
 
 // Mount is one mountinfo row.
 type Mount struct{ Point, Filesystem, Source string }
 
-func unescapeMountField(value string) string {
-	return octalEscape.ReplaceAllStringFunc(value, func(match string) string {
-		code, _ := strconv.ParseInt(match[1:], 8, 32)
-		return string(rune(code))
-	})
-}
-
-// pySplitlines ports str.splitlines for the line boundaries it recognises.
-func pySplitlines(text string) []string {
-	var lines []string
-	start := 0
-	runes := []rune(text)
-	offsets := make([]int, len(runes)+1)
-	position := 0
-	for i, r := range runes {
-		offsets[i] = position
-		position += len(string(r))
-	}
-	offsets[len(runes)] = position
-	for i := 0; i < len(runes); i++ {
-		switch runes[i] {
-		case '\n', '\v', '\f', '\r', 0x1c, 0x1d, 0x1e, 0x85, 0x2028, 0x2029:
-			end := i
-			if runes[i] == '\r' && i+1 < len(runes) && runes[i+1] == '\n' {
-				i++
-			}
-			lines = append(lines, text[start:offsets[end]])
-			start = offsets[i+1]
-		}
-	}
-	if start < len(text) {
-		lines = append(lines, text[start:])
-	}
-	return lines
-}
-
 // ParseMountinfo returns the mount point, filesystem type and source of each
-// well-formed mountinfo row.
+// well-formed row of /proc/self/mountinfo (proc(5)): fields are separated by
+// single spaces, the optional fields end at "-", and the kernel escapes
+// space, tab, newline and backslash as \ooo.
 func ParseMountinfo(text string) []Mount {
 	var mounts []Mount
-	for _, line := range pySplitlines(text) {
+	for _, line := range strings.Split(text, "\n") {
 		left, right, found := strings.Cut(line, " - ")
-		fields := strings.FieldsFunc(left, pyIsSpace)
-		tail := strings.FieldsFunc(right, pyIsSpace)
-		if !found || len(fields) < 5 || len(tail) < 2 {
+		fields, tail := strings.Split(left, " "), strings.Split(right, " ")
+		if !found || len(fields) < 6 || len(tail) < 2 {
 			continue
 		}
-		mounts = append(mounts, Mount{unescapeMountField(fields[4]), tail[0], unescapeMountField(tail[1])})
+		mounts = append(mounts, Mount{
+			Point:      backuprule.UnescapeMountField(fields[4]),
+			Filesystem: tail[0],
+			Source:     backuprule.UnescapeMountField(tail[1]),
+		})
 	}
 	return mounts
 }
 
-func containingMount(path purePath, mounts []Mount) *Mount {
+func containingMount(p string, mounts []Mount) *Mount {
 	var best *Mount
 	for i := range mounts {
-		if path.under(parsePure(mounts[i].Point)) && (best == nil || len(mounts[i].Point) >= len(best.Point)) {
+		if backuprule.Under(p, mounts[i].Point) && (best == nil || len(mounts[i].Point) >= len(best.Point)) {
 			best = &mounts[i]
 		}
 	}
 	return best
 }
 
-func onPool(source, pool string) bool {
-	return source == pool || strings.HasPrefix(source, pool+"/")
+// Classification is where a repository lives, without the repository string.
+type Classification struct {
+	Backend  string
+	Location backuprule.Location
 }
 
-// Classify classifies a Restic repository string without returning the string.
-//
-// Location is "network" for a Restic network backend, "same-pool" for a local
-// path on the managed pool, "system-disk" for a path on the root filesystem,
-// "volatile" for a memory-backed or pseudo filesystem, "off-pool" for a local
-// path mounted from another filesystem, "unverified" when the mount cannot be
-// determined (mountinfo nil or no containing mount), and "invalid" for a
-// relative path, an unknown scheme, or a backend without a destination.
-func Classify(reference, zfsPool, zfsRoot string, mountinfo *string, resolve func(string) string) map[string]string {
-	result := func(backend, location string) map[string]string {
-		return map[string]string{"backend": backend, "location": location}
-	}
+// Classify classifies a Restic repository string. mounts is nil when the
+// mount table is unavailable; resolve follows symlinks of a local path.
+func Classify(reference, zfsPool, zfsRoot string, mounts []Mount, resolve func(string) string) Classification {
 	scheme := ""
 	if match := schemePattern.FindStringSubmatch(reference); match != nil {
 		scheme = match[1]
 	}
 	if networkBackends[scheme] {
 		if strings.Trim(reference[len(scheme)+1:], ":/ \t") == "" {
-			return result(scheme, "invalid")
+			return Classification{scheme, backuprule.Invalid}
 		}
-		return result(scheme, "network")
+		return Classification{scheme, backuprule.Network}
 	}
-	var candidate string
+	candidate := reference
 	switch {
 	case scheme == "local":
 		candidate = reference[len("local:"):]
-	case strings.HasPrefix(reference, "/"):
-		candidate = reference
-	default:
-		backend := scheme
-		if backend == "" {
-			backend = "local"
-		}
-		return result(backend, "invalid")
+	case scheme != "":
+		return Classification{scheme, backuprule.Invalid}
 	}
 	if !strings.HasPrefix(candidate, "/") {
-		return result("local", "invalid")
+		return Classification{"local", backuprule.Invalid}
 	}
 	if resolve == nil {
 		resolve = realpath
 	}
-	root := parsePure(normpath(zfsRoot))
-	lexical := parsePure(normpath(candidate))
-	resolved := parsePure(resolve(candidate))
-	if lexical.under(root) || resolved.under(root) {
-		return result("local", "same-pool")
+	lexical, resolved := path.Clean(candidate), path.Clean(resolve(candidate))
+	underPool := backuprule.Under(lexical, zfsRoot) || backuprule.Under(resolved, zfsRoot)
+	mount := containingMount(resolved, mounts)
+	found := mount != nil
+	if !found {
+		mount = &Mount{}
 	}
-	if mountinfo == nil {
-		return result("local", "unverified")
-	}
-	mount := containingMount(resolved, ParseMountinfo(*mountinfo))
-	switch {
-	case mount == nil:
-		return result("local", "unverified")
-	case mount.Filesystem == "zfs" && onPool(mount.Source, zfsPool):
-		return result("local", "same-pool")
-	case volatileFilesystems[mount.Filesystem]:
-		return result("local", "volatile")
-	case mount.Point == "/":
-		return result("local", "system-disk")
-	}
-	return result("local", "off-pool")
+	location := backuprule.LocalLocation(underPool, found, mount.Filesystem == "zfs" && backuprule.OnPool(mount.Source, zfsPool),
+		volatileFilesystems[mount.Filesystem], mount.Point == "/")
+	return Classification{"local", location}
+}
+
+// Repository is the classified configured repository.
+type Repository struct {
+	Source   string
+	Backend  string
+	Location backuprule.Location
+	Error    string
 }
 
 // ConfiguredRepository classifies the repository the Restic units use under policy.
-func ConfiguredRepository(policy *Policy, mountinfo *string) map[string]string {
-	source, reference, err := repositoryReference(policy)
+func ConfiguredRepository(policy *Policy, mounts []Mount) Repository {
+	reference, err := policy.repositoryReference()
 	if err != nil {
-		return map[string]string{"source": "repository-file", "backend": "unknown", "location": "unavailable", "error": err.Error()}
+		return Repository{Source: policy.source(), Backend: "unknown", Location: backuprule.Unavailable, Error: err.Error()}
 	}
-	classified := Classify(reference, policy.ZFSPool, policy.ZFSRoot, mountinfo, nil)
-	classified["source"] = source
-	return classified
+	classified := Classify(reference, policy.ZFSPool, policy.ZFSRoot.String(), mounts, nil)
+	return Repository{Source: policy.source(), Backend: classified.Backend, Location: classified.Location}
 }
 
 // CheckReadiness returns the reasons the configuration cannot claim an
-// off-pool copy.
-//
-// ZFS replication satisfies the requirement on its own. Otherwise the Restic
-// repository must be readable and must not name a path on the managed pool.
-// A path that currently resolves to the root filesystem is not rejected here:
-// at boot its intended disk may not be mounted yet, so status reports it.
-// Every other location that is not demonstrably off-pool fails closed.
-func CheckReadiness(policy *Policy, mountinfo *string) []string {
+// off-pool copy. ZFS replication satisfies the requirement on its own;
+// otherwise the Restic repository must be backuprule.Ready.
+func CheckReadiness(policy *Policy, mounts []Mount) []string {
 	if policy.Replication {
 		return nil
 	}
-	if !policy.Enabled || policy.RepositorySource != "repository-file" {
+	if !policy.Enabled || !policy.UsesRepositoryFile() {
 		return []string{"installationReady requires an off-pool Restic repository or enabled ZFS replication."}
 	}
-	repository := ConfiguredRepository(policy, mountinfo)
-	switch repository["location"] {
-	case "unavailable":
-		return []string{repository["error"]}
-	case "same-pool":
-		return []string{"nas.backup.repositoryFile names a path on the managed ZFS pool; it is not an independent backup."}
-	case "invalid":
-		return []string{"nas.backup.repositoryFile must name an absolute local path or a supported Restic backend with a destination."}
-	case "volatile":
-		return []string{"nas.backup.repositoryFile names a memory-backed or pseudo filesystem that is lost at reboot."}
-	case "unverified":
-		return []string{"nas.backup.repositoryFile names a local path whose filesystem could not be determined."}
+	repository := ConfiguredRepository(policy, mounts)
+	if backuprule.Ready(repository.Location) {
+		return nil
 	}
-	return nil
+	switch repository.Location {
+	case backuprule.Unavailable:
+		return []string{repository.Error}
+	case backuprule.SamePool:
+		return []string{"nas.backup.repositoryFile names a path on the managed ZFS pool; it is not an independent backup."}
+	case backuprule.Volatile:
+		return []string{"nas.backup.repositoryFile names a memory-backed or pseudo filesystem that is lost at reboot."}
+	case backuprule.Unverified:
+		return []string{"nas.backup.repositoryFile names a local path whose filesystem could not be determined."}
+	case backuprule.Invalid, backuprule.SystemDisk, backuprule.OffPool, backuprule.Network:
+	}
+	return []string{"nas.backup.repositoryFile must name an absolute local path or a supported Restic backend with a destination."}
+}
+
+const maxSymlinkDepth = 40
+
+// realpath resolves symlinks like os.path.realpath(strict=False): components
+// that do not exist are kept verbatim and loops are left unresolved.
+func realpath(raw string) string {
+	pending := reverseComponents(raw)
+	resolved := []string{}
+	links := 0
+	for len(pending) > 0 {
+		name := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		switch name {
+		case "", ".":
+			continue
+		case "..":
+			if len(resolved) > 0 {
+				resolved = resolved[:len(resolved)-1]
+			}
+			continue
+		}
+		candidate := "/" + strings.Join(append(append([]string{}, resolved...), name), "/")
+		info, err := os.Lstat(candidate)
+		if err != nil || info.Mode()&os.ModeSymlink == 0 {
+			resolved = append(resolved, name)
+			continue
+		}
+		links++
+		target, err := os.Readlink(candidate)
+		if links > maxSymlinkDepth || err != nil {
+			resolved = append(resolved, name)
+			for i := len(pending) - 1; i >= 0; i-- {
+				resolved = append(resolved, pending[i])
+			}
+			return "/" + strings.Join(resolved, "/")
+		}
+		if strings.HasPrefix(target, "/") {
+			resolved = resolved[:0]
+		}
+		pending = append(pending, reverseComponents(target)...)
+	}
+	return "/" + strings.Join(resolved, "/")
+}
+
+func reverseComponents(raw string) []string {
+	parts := strings.Split(raw, "/")
+	for i, j := 0, len(parts)-1; i < j; i, j = i+1, j-1 {
+		parts[i], parts[j] = parts[j], parts[i]
+	}
+	return parts
 }

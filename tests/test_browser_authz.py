@@ -792,6 +792,40 @@ class BrowserAuthzInputTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "horizontal-overflow"):
                 self.authz.verify_rendering_quality(driver, "Authentik portal")
 
+    def test_upstream_portal_layout_is_diagnostic_but_other_failures_are_fatal(self) -> None:
+        driver = mock.Mock()
+        driver.current_url = "https://nas-test.local/identity/if/user/"
+        metrics = {
+            "viewport": 305,
+            "documentWidth": 325,
+            "bodyWidth": 325,
+            "overflow": [],
+            "visibleOverflow": [{"tag": "FIELDSET", "left": 0, "right": 325}],
+            "duplicates": [],
+        }
+        driver.execute_script.return_value = metrics
+        driver.get_log.return_value = []
+        output = StringIO()
+        with mock.patch.object(self.authz, "WebDriverWait"), redirect_stderr(output):
+            self.authz.verify_rendering_quality(driver, "Authentik portal", upstream_portal=True)
+            self.assertIn("UPSTREAM-AUTHENTIK-LAYOUT", output.getvalue())
+            for key, value, reason in (
+                ("overflow", [{"tag": "BUTTON"}], "interactive-control-overflow"),
+                ("duplicates", ["duplicate"], "duplicate-dom-ids"),
+            ):
+                with self.subTest(key=key):
+                    driver.execute_script.return_value = {**metrics, key: value}
+                    with self.assertRaisesRegex(RuntimeError, reason):
+                        self.authz.verify_rendering_quality(driver, "Authentik portal", upstream_portal=True)
+            driver.execute_script.return_value = metrics
+            driver.get_log.return_value = [{"level": "SEVERE", "message": "unexpected error"}]
+            with self.assertRaisesRegex(RuntimeError, "browser-console-errors"):
+                self.authz.verify_rendering_quality(driver, "Authentik portal", upstream_portal=True)
+            driver.get_log.return_value = []
+            driver.current_url = "https://nas-test.local/cockpit/"
+            with self.assertRaisesRegex(RuntimeError, "horizontal-overflow"):
+                self.authz.verify_rendering_quality(driver, "Cockpit", upstream_portal=True)
+
     def test_browser_stage_reports_the_failed_stage_and_diagnostics(self) -> None:
         output = StringIO()
 

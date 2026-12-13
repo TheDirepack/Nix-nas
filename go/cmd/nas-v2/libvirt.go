@@ -23,11 +23,11 @@ type vmDescriptor struct {
 }
 
 func (vm vmDescriptor) validate() error {
-	virsh, err := syspath.NewAbsNoDotDot(vm.Virsh)
+	virsh, err := syspath.NewAbs(vm.Virsh)
 	if err != nil || virsh.IsRoot() {
 		return errors.New("virsh must be an absolute safe path")
 	}
-	xml, err := syspath.NewAbsNoDotDot(vm.XML)
+	xml, err := syspath.NewAbs(vm.XML)
 	if err != nil || xml.IsRoot() {
 		return errors.New("VM XML path must be an absolute safe path")
 	}

@@ -4,6 +4,8 @@ let
   inherit (nasInternal)
     authentikPort
     authentikOutpostPort
+    authentikCsp
+    authentikCookieHeaders
     caddyAdminAddress
     caddyForwardAuth
     caddyOnDemandTransport
@@ -12,8 +14,6 @@ let
     siteOrigin
   ;
   authentikPathNoSlash = lib.removeSuffix "/" cfg.identity.authentikPath;
-  # Dynamic Authentik pages supply their own nonce CSP; never replace it.
-  authentikCsp = "default-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'";
 in
 {
   config.services.caddy = {
@@ -82,6 +82,7 @@ in
       handle @authentikUi {
         header ?Content-Security-Policy ${builtins.toJSON authentikCsp}
         reverse_proxy 127.0.0.1:${toString authentikPort} {
+          ${authentikCookieHeaders}
           header_up Host {http.request.host}
           header_up X-Forwarded-Proto https
           header_up X-Forwarded-For {remote_host}
@@ -92,6 +93,7 @@ in
         header ?Content-Security-Policy ${builtins.toJSON authentikCsp}
         uri replace /flows ${cfg.identity.authentikPath}flows
         reverse_proxy 127.0.0.1:${toString authentikPort} {
+          ${authentikCookieHeaders}
           header_up Host {http.request.host}
           header_up X-Forwarded-Proto https
           header_up X-Forwarded-For {remote_host}
@@ -115,7 +117,7 @@ in
         route {
           ${caddyForwardAuth}
           @missingSyncthingSettingsAccess {
-            not header_regexp Remote-Groups (?i)(^|[|,][[:space:]]*)(application\.syncthing\.access|nas_admin)([[:space:]]*[|,]|$)
+            not header_regexp Remote-Groups (^|[|])(application[.]syncthing[.]access|nas_admin)([|]|$)
           }
           respond @missingSyncthingSettingsAccess 403
           redir * ${cfg.identity.authentikPath}if/flow/nas-user-settings/

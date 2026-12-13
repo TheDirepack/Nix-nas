@@ -50,7 +50,7 @@ type sessionDescriptor struct {
 }
 
 func cleanSessionPath(value string) (string, error) {
-	path, err := syspath.NewAbsNoDotDot(value)
+	path, err := syspath.NewAbs(value)
 	if err != nil || strings.ContainsRune(value, ':') || !v2request.SafeDirectiveValue(value) {
 		return "", errors.New("session volume paths must be absolute without parent traversal or colon")
 	}
@@ -112,7 +112,7 @@ func readSessionDescriptor(path string) (sessionDescriptor, error) {
 		return sessionDescriptor{}, errors.New("session descriptor fields are invalid")
 	}
 	for _, binary := range []string{descriptor.Podman, descriptor.Systemctl, descriptor.SystemdRun} {
-		if _, err := syspath.NewAbsNoDotDot(binary); err != nil || !sessionBinary.MatchString(binary) {
+		if _, err := syspath.NewAbs(binary); err != nil || !sessionBinary.MatchString(binary) {
 			return sessionDescriptor{}, errors.New("session descriptor binary path is invalid")
 		}
 	}

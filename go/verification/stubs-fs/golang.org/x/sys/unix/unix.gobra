@@ -25,6 +25,12 @@ const ENOTTY syscall.Errno = 25
 
 const MFD_CLOEXEC = 1
 
+const LOCK_EX = 2
+
+const LOCK_NB = 4
+
+const O_CREAT = 64
+
 const O_CLOEXEC = 524288
 
 const O_DIRECTORY = 65536
@@ -38,6 +44,8 @@ const O_NONBLOCK = 2048
 const O_PATH = 2097152
 
 const O_RDONLY = 0
+
+const O_WRONLY = 1
 
 const PR_SET_DUMPABLE = 4
 
@@ -68,6 +76,18 @@ requires acc(Fd(fd), _)
 decreases
 pure func OpenFlags(fd int) int
 
+// FileType and FileDevice are the S_IFMT bits and st_rdev of the open file.
+// Neither changes while the descriptor is open.
+ghost
+requires acc(Fd(fd), _)
+decreases
+pure func FileType(fd int) uint32
+
+ghost
+requires acc(Fd(fd), _)
+decreases
+pure func FileDevice(fd int) uint64
+
 // NonReplacing records a successful link(2) or renameat2(2) with
 // RENAME_NOREPLACE: "newpath will not be overwritten" / "Don't overwrite
 // newpath of the rename".
@@ -89,7 +109,17 @@ func Fchmod(fd int, mode uint32) (err error)
 decreases _
 func Fchown(fd int, uid int, gid int) (err error)
 
+// Flocked records a successful exclusive, non-blocking flock(2).
+pred Flocked()
+
+preserves acc(Fd(fd), 1/4)
+ensures err == nil && how == LOCK_EX|LOCK_NB ==> Flocked()
+decreases _
+func Flock(fd int, how int) (err error)
+
 preserves acc(stat)
+preserves acc(Fd(fd), 1/4)
+ensures err == nil ==> stat.Mode&S_IFMT == FileType(fd) && stat.Rdev == FileDevice(fd)
 decreases _
 func Fstat(fd int, stat *Stat_t) (err error)
 
@@ -112,14 +142,16 @@ preserves acc(stat)
 decreases _
 func Lstat(path string, stat *Stat_t) (err error)
 
-decreases _
+pure
+decreases
 func Major(dev uint64) (r0 uint32)
 
 ensures err == nil ==> fd >= 0 && Fd(fd)
 decreases _
 func MemfdCreate(name string, flags int) (fd int, err error)
 
-decreases _
+pure
+decreases
 func Minor(dev uint64) (r0 uint32)
 
 decreases _

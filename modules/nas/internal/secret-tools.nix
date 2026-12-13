@@ -56,6 +56,7 @@ let
     preCheck = ''
       export NAS_V2_TEST_SCHEMA=${../../../schemas/managed-services-v3.schema.json}
       export NAS_V2_TEST_POLICY_DIR=${../../../services/nas_policy}
+      export NAS_V2_TEST_EXAMPLES=${../../../spec/managed-services/examples}
     '';
     ldflags = [
       "-s"

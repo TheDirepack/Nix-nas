@@ -72,7 +72,7 @@ func ownedProjectionRoots(projection string) ([]string, error) {
 }
 
 func resolveGeneratedFile(source string, roots []string) (string, error) {
-	path, err := syspath.NewAbsNoDotDot(source)
+	path, err := syspath.NewAbs(source)
 	if err != nil {
 		return "", fmt.Errorf("generated source is not an absolute safe path: %s", source)
 	}
@@ -101,19 +101,19 @@ func (runtime runtimeProjection) unit(relative string) (string, error) {
 		if safeReconcileUnit(relative) {
 			return relative, nil
 		}
-		if match := reconcileDropIn.FindStringSubmatch(relative); match != nil && safeReconcileUnit(match[1]) {
-			return match[1], nil
+		if submatch := reconcileDropIn.FindStringSubmatch(relative); submatch != nil && safeReconcileUnit(submatch[1]) {
+			return submatch[1], nil
 		}
 		return "", fmt.Errorf("unsafe generated systemd target %q", relative)
 	}
-	if match := reconcileContainer.FindStringSubmatch(relative); match != nil {
-		return "nas-v2-" + match[1] + ".service", nil
+	if submatch := reconcileContainer.FindStringSubmatch(relative); submatch != nil {
+		return "nas-v2-" + submatch[1] + ".service", nil
 	}
-	if match := reconcileDirectNetwork.FindStringSubmatch(relative); match != nil {
-		return "nas-v2-" + match[1] + ".service", nil
+	if submatch := reconcileDirectNetwork.FindStringSubmatch(relative); submatch != nil {
+		return "nas-v2-" + submatch[1] + ".service", nil
 	}
-	if match := reconcileSessionNetwork.FindStringSubmatch(relative); match != nil {
-		return "nas-v2-session-" + match[1] + ".target", nil
+	if submatch := reconcileSessionNetwork.FindStringSubmatch(relative); submatch != nil {
+		return "nas-v2-session-" + submatch[1] + ".target", nil
 	}
 	if !reconcileQuadlet.MatchString(relative) {
 		return "", fmt.Errorf("unsafe generated Quadlet target %q", relative)

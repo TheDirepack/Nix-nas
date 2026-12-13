@@ -10,6 +10,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
+	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 )
 
 const (
@@ -33,22 +34,11 @@ func NormalizeSecretLine(raw []byte, label string) (secret.Secret, error) {
 			return secret.Secret{}, setupErrorf("%s is too long or malformed", label)
 		}
 	}
-	value := raw
-	switch n := len(value); {
-	case n >= 2 && value[n-2] == '\r' && value[n-1] == '\n':
-		value = value[:n-2]
-	case n >= 1 && (value[n-1] == '\n' || value[n-1] == '\r'):
-		value = value[:n-1]
-	}
-	if len(value) == 0 || utf8.RuneCount(value) > maxSecretLineRunes {
+	n, ok := setuprule.SecretLine(raw)
+	if !ok || utf8.RuneCount(raw[:n]) > maxSecretLineRunes {
 		return secret.Secret{}, setupErrorf("%s must contain exactly one non-empty line without control characters", label)
 	}
-	for _, r := range string(value) {
-		if isControl(r) {
-			return secret.Secret{}, setupErrorf("%s must contain exactly one non-empty line without control characters", label)
-		}
-	}
-	return secret.FromBytes(append([]byte(nil), value...)), nil
+	return secret.FromBytes(append([]byte(nil), raw[:n]...)), nil
 }
 
 // readBounded reads at most maxSecretInputRunes characters or to EOF and

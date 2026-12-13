@@ -121,7 +121,7 @@ func caddyRouteUpstream(route caddyRoute) (string, error) {
 		}
 		return net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(route.Target.Port)), nil
 	case "unix-http":
-		socket, err := syspath.NewAbsNoDotDot(route.Target.Socket)
+		socket, err := syspath.NewAbs(route.Target.Socket)
 		if err == nil && safeCaddyAddress(socket.String()) {
 			return "unix/" + socket.String(), nil
 		}
@@ -133,6 +133,17 @@ func caddyRouteUpstream(route caddyRoute) (string, error) {
 
 func caddyGroupPattern(group string) string {
 	return strings.NewReplacer(`\.`, "[.]", "-", "[-]").Replace(regexp.QuoteMeta(group))
+}
+
+// caddyGroupsPattern matches an X-Authentik-Groups value that names one of
+// groups as a whole "|"-separated entry. Authentik separates groups only with
+// "|", so a group named "x, nas_admin" never passes for nas_admin.
+func caddyGroupsPattern(groups ...string) string {
+	patterns := make([]string, len(groups))
+	for i, group := range groups {
+		patterns[i] = caddyGroupPattern(group)
+	}
+	return "(^|[|])(" + strings.Join(patterns, "|") + ")([|]|$)"
 }
 
 func (policy caddyPolicy) writeIdentity(out *strings.Builder, placement caddyPlacement) error {
@@ -155,8 +166,6 @@ func (policy caddyPolicy) writeIdentity(out *strings.Builder, placement caddyPla
 `, policy.upstream)
 	missingIdentity := placement.matcher("missing_identity")
 	missingCapability := placement.matcher("missing_capability")
-	groupPattern := "(^|[|,][[:space:]]*)(" + caddyGroupPattern(route.RequiredCapability) +
-		"|" + caddyGroupPattern(policy.adminGroup) + ")([[:space:]]*[|,]|$)"
 	fmt.Fprintf(out, `      @%s not header X-Authentik-Username *
       respond @%s 403
       @%s {
@@ -168,7 +177,7 @@ func (policy caddyPolicy) writeIdentity(out *strings.Builder, placement caddyPla
       request_header Remote-Name {http.request.header.X-Authentik-Name}
       request_header Remote-Email {http.request.header.X-Authentik-Email}
       request_header Remote-UID {http.request.header.X-Authentik-Uid}
-`, missingIdentity, missingIdentity, missingCapability, groupPattern, missingCapability)
+`, missingIdentity, missingIdentity, missingCapability, caddyGroupsPattern(route.RequiredCapability, policy.adminGroup), missingCapability)
 	return nil
 }
 
@@ -177,8 +186,8 @@ func validateCaddyHeaders(values map[string]string) error {
 		if !caddyHeaderName.MatchString(name) {
 			return fmt.Errorf("unsafe HTTP header name %q", name)
 		}
-		if !v2request.SafeDirectiveValue(values[name]) {
-			return errors.New("Caddy value contains a forbidden control character")
+		if !v2request.SafeHeaderValue(values[name]) {
+			return fmt.Errorf("HTTP header %s may contain only %s placeholders and no control characters", name, v2request.RequestPlaceholder+"*}")
 		}
 	}
 	return nil
@@ -218,8 +227,8 @@ func (policy caddyPolicy) writeProxy(out *strings.Builder, route caddyRoute) err
 		}
 	}
 	if proxy.StripPrefix != "" {
-		if !v2request.SafeDirectiveValue(proxy.StripPrefix) {
-			return errors.New("Caddy value contains a forbidden control character")
+		if !v2request.SafeDirectiveValue(proxy.StripPrefix) || strings.ContainsAny(proxy.StripPrefix, "{}") {
+			return errors.New("stripPrefix may not contain control characters or Caddy placeholders")
 		}
 		fmt.Fprintf(out, "      uri strip_prefix %q\n", proxy.StripPrefix)
 	}

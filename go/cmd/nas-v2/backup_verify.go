@@ -202,7 +202,7 @@ func (verifier backupRestoreVerifier) header(path string) (raw []byte, err error
 }
 
 func verifyBackupTool(ctx context.Context, binary, description, path string, exact string, argv ...string) error {
-	tool, err := syspath.NewAbsNoDotDot(binary)
+	tool, err := syspath.NewAbs(binary)
 	if err != nil {
 		return fmt.Errorf("%s verification requires a pinned executable: %w", description, err)
 	}

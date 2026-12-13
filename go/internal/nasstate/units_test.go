@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -460,6 +461,15 @@ func TestExportQuiesceUnitPolicy(t *testing.T) {
 	units, _ = f.m.exportQuiesceUnits()
 	if len(units) != len(defaultQuiesceUnits) || !contains(units, "vaultwarden.service") {
 		t.Fatalf("fallback units = %v", units)
+	}
+	// An owner unit reaches systemctl as an argument, so an option-like or
+	// malformed name fails the export.
+	for _, owner := range []string{"--now", "one", "a b.service", "../x.service"} {
+		hostile := `{"services":{"m":{"managed":true}},"derived":{"runtime":{"m":{"ownerUnit":` + strconv.Quote(owner) + `}}}}`
+		mustNotFail(t, os.WriteFile(f.cfg.EffectivePath, []byte(hostile), 0o600))
+		if units, err := f.m.exportQuiesceUnits(); !isStateError(err) {
+			t.Fatalf("owner unit %q accepted: %v, %v", owner, units, err)
+		}
 	}
 	bad := "not-json"
 	f.m.cfg.QuiesceUnitsJSON = &bad

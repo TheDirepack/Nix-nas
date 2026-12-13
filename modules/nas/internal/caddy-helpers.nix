@@ -24,6 +24,13 @@ let
     request_header Remote-Email {http.request.header.X-Authentik-Email}
     request_header Remote-UID {http.request.header.X-Authentik-Uid}
   '';
+  # Authentik's native UI needs inline script/style support. Only its own
+  # routes use this compatibility fallback; existing upstream CSP wins.
+  authentikCsp = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; frame-ancestors 'self'; base-uri 'self'; form-action 'self' ${args.lib.concatStringsSep " " cfg.identity.samlFormActionOrigins}";
+  authentikCookieHeaders = ''
+    # Preserve the native session cookie for cross-site SAML POST callbacks.
+    header_down Set-Cookie "^authentik_device=(.*)$" "authentik_device=$1; Secure; HttpOnly"
+  '';
   caddyOnDemandTransport = ''
     transport http {
       # Allow idle on-demand backends to stop promptly.
@@ -43,6 +50,8 @@ in
 {
   inherit
     caddyForwardAuth
+    authentikCsp
+    authentikCookieHeaders
     caddyOnDemandTransport
     copypartySsoProxy
     vaultwardenProxy

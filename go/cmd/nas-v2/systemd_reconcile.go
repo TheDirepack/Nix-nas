@@ -536,7 +536,7 @@ func activeUnitState(state string) bool {
 type systemdTransaction struct {
 	reconcilePlan
 	systemctl                                reconcileSystemctl
-	before, observed                         map[string]string
+	initial, observed                        map[string]string
 	liveSystemd, liveQuadlet                 map[string]string
 	activated, disrupted, attemptedReadiness reconcileSet
 	activeUnlinked                           reconcileSet
@@ -553,7 +553,7 @@ func (tx *systemdTransaction) snapshot(ctx context.Context) error {
 	var unstable []string
 	for _, unit := range all.sorted() {
 		state := tx.systemctl.state(ctx, unit)
-		tx.before[unit] = state
+		tx.initial[unit] = state
 		if !stableUnitState(state) {
 			unstable = append(unstable, unit)
 		}
@@ -561,7 +561,7 @@ func (tx *systemdTransaction) snapshot(ctx context.Context) error {
 	if len(unstable) != 0 {
 		return fmt.Errorf("unable to snapshot stable systemd state: %s", strings.Join(unstable, ", "))
 	}
-	maps.Copy(tx.observed, tx.before)
+	maps.Copy(tx.observed, tx.initial)
 	for _, unit := range plan.units.owned.sorted() {
 		if _, checked := tx.observed[unit]; !checked {
 			tx.observed[unit] = tx.systemctl.state(ctx, unit)
@@ -569,7 +569,7 @@ func (tx *systemdTransaction) snapshot(ctx context.Context) error {
 	}
 	for unit := range plan.changed {
 		if reconcileSessionTarget.MatchString(unit) && plan.previous.Links[unit] == "" &&
-			plan.next.Links[unit] != "" && activeUnitState(tx.before[unit]) {
+			plan.next.Links[unit] != "" && activeUnitState(tx.initial[unit]) {
 			tx.activeUnlinked[unit], tx.changedSessions[unit], tx.stop[unit] = true, true, true
 		}
 	}
@@ -582,8 +582,8 @@ func (tx *systemdTransaction) snapshot(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for _, unit := range slices.Sorted(maps.Keys(tx.before)) {
-		if tx.systemctl.state(ctx, unit) != tx.before[unit] {
+	for _, unit := range slices.Sorted(maps.Keys(tx.initial)) {
+		if tx.systemctl.state(ctx, unit) != tx.initial[unit] {
 			return fmt.Errorf("systemd state changed before mutation: %s; retry after it settles", unit)
 		}
 	}
@@ -623,19 +623,19 @@ func (tx *systemdTransaction) stopUnits(ctx context.Context) error {
 
 func (tx *systemdTransaction) detectDependencyStarts(ctx context.Context, includeReadiness bool) error {
 	for _, owner := range tx.units.owned.without(tx.units.readiness, tx.activated).sorted() {
-		before := tx.observed[owner]
-		if before != "inactive" && before != "failed" && before != "unknown" {
+		initial := tx.observed[owner]
+		if initial != "inactive" && initial != "failed" && initial != "unknown" {
 			continue
 		}
 		now := tx.systemctl.state(ctx, owner)
 		if now == "" {
-			tx.before[owner] = before
+			tx.initial[owner] = initial
 			return fmt.Errorf("unable to inspect dependency activation: %s", owner)
 		}
 		if !activeUnitState(now) && now != "activating" {
 			continue
 		}
-		tx.activated[owner], tx.before[owner] = true, before
+		tx.activated[owner], tx.initial[owner] = true, initial
 		if !includeReadiness {
 			continue
 		}
@@ -647,7 +647,7 @@ func (tx *systemdTransaction) detectDependencyStarts(ctx context.Context, includ
 			if !stableUnitState(prior) {
 				return fmt.Errorf("unable to snapshot dependency readiness: %s", gate)
 			}
-			tx.before[gate], tx.runReadiness[gate] = prior, true
+			tx.initial[gate], tx.runReadiness[gate] = prior, true
 		}
 	}
 	return nil
@@ -743,15 +743,15 @@ func writeV2StateFile(path string, raw []byte, mode os.FileMode) error {
 	return syncArtifactDirectory(dir)
 }
 
-func restoreReconcileState(path string, before []byte) error {
+func restoreReconcileState(path string, initial []byte) error {
 	current, err := readReconcileFile(path, false)
-	if err != nil || bytes.Equal(current, before) {
+	if err != nil || bytes.Equal(current, initial) {
 		return err
 	}
-	if before == nil {
+	if initial == nil {
 		return removeDurableMarker(path)
 	}
-	return writeReconcileState(path, before)
+	return writeReconcileState(path, initial)
 }
 
 func (tx *systemdTransaction) restoreLinks(ctx context.Context) error {
@@ -778,16 +778,16 @@ func (tx *systemdTransaction) rollback(ctx context.Context, args reconcileArgs, 
 	record(linksErr)
 	if linksErr == nil {
 		for _, unit := range tx.activated.without(tx.disrupted).sorted() {
-			if activeUnitState(tx.before[unit]) {
+			if activeUnitState(tx.initial[unit]) {
 				record(tx.systemctl.checked(ctx, tx.timeout, "restart", unit))
 			}
 		}
 	}
-	for _, unit := range slices.Sorted(maps.Keys(tx.before)) {
+	for _, unit := range slices.Sorted(maps.Keys(tx.initial)) {
 		if tx.disrupted[unit] {
 			continue
 		}
-		wasActive := activeUnitState(tx.before[unit])
+		wasActive := activeUnitState(tx.initial[unit])
 		now := tx.systemctl.state(ctx, unit)
 		activating := !wasActive && tx.activated[unit] && now == "activating"
 		if !stableUnitState(now) && !activating {
@@ -809,11 +809,11 @@ func (tx *systemdTransaction) rollback(ctx context.Context, args reconcileArgs, 
 	}
 	var priorFailures []string
 	for _, gate := range tx.attemptedReadiness.sorted() {
-		if tx.before[gate] == "failed" {
+		if tx.initial[gate] == "failed" {
 			priorFailures = append(priorFailures, gate)
 			continue
 		}
-		if len(failures) != 0 || activeUnitState(tx.before[gate]) {
+		if len(failures) != 0 || activeUnitState(tx.initial[gate]) {
 			continue
 		}
 		switch state := tx.systemctl.state(ctx, gate); state {
@@ -861,7 +861,7 @@ func reconcileSystemd(ctx context.Context, args reconcileArgs, commit func(strin
 		return reconcileResult{Stopped: []string{}, Changed: []string{}, Started: []string{}, Noop: true, Recovery: recovery}, nil
 	}
 	tx := systemdTransaction{reconcilePlan: plan, systemctl: reconcileSystemctl(args.systemctl),
-		before: map[string]string{}, observed: map[string]string{}, activated: reconcileSet{},
+		initial: map[string]string{}, observed: map[string]string{}, activated: reconcileSet{},
 		disrupted: reconcileSet{}, attemptedReadiness: reconcileSet{}, activeUnlinked: reconcileSet{}}
 	if err := tx.snapshot(ctx); err != nil {
 		return reconcileResult{}, err
@@ -887,7 +887,7 @@ func runSystemdReconcile(ctx context.Context, argv []string, stdout, stderr io.W
 		return 2
 	}
 	for _, path := range []*string{&args.manifest, &args.state, &args.projection, &args.systemd, &args.quadlet, &args.systemctl} {
-		safe, err := syspath.NewAbsNoDotDot(*path)
+		safe, err := syspath.NewAbs(*path)
 		if err != nil {
 			fmt.Fprintf(stderr, "systemd reconcile requires absolute safe paths: %v\n", err)
 			return 2

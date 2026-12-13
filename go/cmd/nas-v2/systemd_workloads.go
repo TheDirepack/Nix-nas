@@ -102,7 +102,7 @@ func systemdDescription(value, label string) (string, error) {
 }
 
 func systemdExecutable(value, label string) (string, error) {
-	path, err := syspath.NewAbsNoDotDot(value)
+	path, err := syspath.NewAbs(value)
 	if err != nil {
 		return "", fmt.Errorf("%s must be an absolute safe path", label)
 	}
@@ -343,8 +343,8 @@ func renderProcessUnit(id string, service systemdService, unit, attachments []st
 		// Sealed generations are unreadable to the workload identity; systemd
 		// loads the descriptor as root into the unit's private credentials.
 		// LoadCredential= takes its path verbatim and does not unquote it.
-		command = []string{runner, "exec-runner", "--config", "%d/" + execDescriptorCredential}
-		credential, err := systemdAttachmentLiteral(execDescriptorCredential+":"+descriptor, "exec descriptor credential")
+		command = []string{runner, "exec-runner", "--config", "%d/" + execDescriptorID}
+		credential, err := systemdAttachmentLiteral(execDescriptorID+":"+descriptor, "exec descriptor credential")
 		if err != nil {
 			return nil, "", err
 		}
@@ -400,7 +400,7 @@ var protectedStackLines = []string{
 
 // EXEC_DESCRIPTOR_CREDENTIAL carries the exec descriptor as a unit credential.
 // "@" is outside the attachment credential-id alphabet, so it cannot collide.
-const execDescriptorCredential = "nas-v2@exec-descriptor"
+const execDescriptorID = "nas-v2@exec-descriptor"
 
 func renderProjectionTimer(id, owner string, index int, schedule systemdSchedule, managed bool) (string, []byte, error) {
 	name := fmt.Sprintf("nas-v2-timer-%s-%d.timer", id, index)

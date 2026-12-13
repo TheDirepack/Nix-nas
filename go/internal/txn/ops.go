@@ -18,19 +18,38 @@ type DirectFS struct{}
 
 // @ DirectFS implements FS
 
-func (DirectFS) IsDir(_ context.Context, p syspath.Abs) bool     { return fileType(p, unix.S_IFDIR) }
-func (DirectFS) IsFile(_ context.Context, p syspath.Abs) bool    { return fileType(p, unix.S_IFREG) }
+// IsDir reports a directory, not a link to one.
+//
+// @ requires p.IsClean()
+func (DirectFS) IsDir(_ context.Context, p syspath.Abs) bool { return fileType(p, unix.S_IFDIR) }
+
+// IsFile reports a regular file, not a link to one.
+//
+// @ requires p.IsClean()
+func (DirectFS) IsFile(_ context.Context, p syspath.Abs) bool { return fileType(p, unix.S_IFREG) }
+
+// IsSymlink reports a symlink.
+//
+// @ requires p.IsClean()
 func (DirectFS) IsSymlink(_ context.Context, p syspath.Abs) bool { return fileType(p, unix.S_IFLNK) }
+
+// Exists reports any entry, including a dangling symlink.
+//
+// @ requires p.IsClean()
 func (DirectFS) Exists(_ context.Context, p syspath.Abs) bool {
 	_, err := hostfs.Lstat(p)
 	return err == nil
 }
 
+// @ requires p.IsClean()
 func fileType(p syspath.Abs, want uint32) bool {
 	st, err := hostfs.Lstat(p)
 	return err == nil && uint32(st.Mode)&unix.S_IFMT == want
 }
 
+// Realpath returns p once no component of it is a symlink.
+//
+// @ requires p.IsClean()
 func (DirectFS) Realpath(_ context.Context, p syspath.Abs) (string, error) {
 	if err := hostfs.CheckDir(p); err != nil {
 		return "", err
@@ -40,7 +59,7 @@ func (DirectFS) Realpath(_ context.Context, p syspath.Abs) (string, error) {
 
 // Move fails if the destination already exists.
 //
-// @ requires ctx != nil
+// @ requires ctx != nil && src.IsClean() && dst.IsClean()
 func (DirectFS) Move(ctx context.Context, src, dst syspath.Abs) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -48,6 +67,9 @@ func (DirectFS) Move(ctx context.Context, src, dst syspath.Abs) error {
 	return hostfs.MoveNoReplace(src, dst)
 }
 
+// RemoveAll removes the tree without following symlinks.
+//
+// @ requires p.IsClean()
 func (DirectFS) RemoveAll(_ context.Context, p syspath.Abs) error { return hostfs.RemoveAll(p) }
 
 // PrivilegedFS observes the filesystem the privileged swap operates on.

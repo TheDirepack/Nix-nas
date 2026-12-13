@@ -39,7 +39,7 @@ func applianceRunner(t *testing.T, s *Setup, runner *fakeRunner) {
 		case strings.Contains(line, "nas-managed-services-control status"):
 			return ok(testServiceStatus), nil
 		case strings.Contains(line, "nas-identity-sync bootstrap-runtime-token"):
-			return ok(`{"token":"t1","outpostToken":"t2","username":"service"}`), nil
+			return secretOutput("runtime-token-0123456789\noutpost-token-0123456789\n"), nil
 		case strings.Contains(line, "nas-identity-sync retire-setup-application"):
 			return ok(`{"absent":true,"slug":"nas-setup"}`), nil
 		case strings.Contains(line, "nas-identity-sync apply-accounts"):
@@ -256,11 +256,11 @@ func TestPasswordVerifierIsSaltedAndBoundToTheInputs(t *testing.T) {
 	mustOK(t, err)
 	second, err := passwordVerifier(plan, keepass)
 	mustOK(t, err)
-	if first.Salt == second.Salt || first.Digest == second.Digest || first.Algorithm != PasswordVerifierAlgorithm {
+	if first.Salt == second.Salt || first.Digest == second.Digest || first.Algorithm != secret.VerifierAlgorithm {
 		t.Fatalf("%+v %+v", first, second)
 	}
-	check := func(v journalVerifier, plan *accountPlan, keepass secret.KeePassPassword) bool {
-		matched, err := v.matches(plan, keepass)
+	check := func(v secret.Verifier, plan *accountPlan, keepass secret.KeePassPassword) bool {
+		matched, err := verifierMatches(v, plan, keepass)
 		mustOK(t, err)
 		return matched
 	}
@@ -271,7 +271,7 @@ func TestPasswordVerifierIsSaltedAndBoundToTheInputs(t *testing.T) {
 	if check(first, changed, keepass) {
 		t.Fatal("the account passwords are bound")
 	}
-	for _, broken := range []journalVerifier{{}, {first.Algorithm, "zz", first.Digest}, {"sha256", first.Salt, first.Digest}} {
+	for _, broken := range []secret.Verifier{{}, {Algorithm: first.Algorithm, Salt: "zz", Digest: first.Digest}, {Algorithm: "sha256", Salt: first.Salt, Digest: first.Digest}} {
 		if check(broken, plan, keepass) {
 			t.Fatalf("%+v matched", broken)
 		}

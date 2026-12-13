@@ -12,6 +12,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "tests" / "vm" / "timeout-budget.json"
 TIMEOUT_HELPER = ROOT / "tests" / "vm" / "timeout-budget.sh"
 INTEGRATION = ROOT / "tests" / "nixos" / "integration.nix"
+ENCRYPTED = ROOT / "tests" / "nixos" / "encrypted.nix"
+ENCRYPTED_GUEST = ROOT / "tests" / "vm" / "encrypted-guest-test.sh"
 GUEST_TEST = ROOT / "tests" / "vm" / "guest-test.sh"
 QEMU = ROOT / "scripts" / "qemu-test.sh"
 
@@ -99,13 +101,13 @@ printf '%s\n' "$(nas_vm_ci_installer_timeout_seconds)"
         )
         outer = self.manifest["outer"]
         self.assertEqual(integration, self.integration_budget())
-        self.assertEqual(
-            encrypted,
-            self.manifest["timeouts"]["encryptedGuest"]
+        guest_lifecycle = (
+            self.encrypted_guest_budget()
+            + self.manifest["timeouts"]["killAfter"]
             + outer["nativeBoot"]
             + outer["nativeShutdown"]
-            + outer["slack"],
         )
+        self.assertEqual(encrypted, 2 * guest_lifecycle + outer["slack"])
         self.assertEqual(
             installer,
             guest
@@ -151,6 +153,53 @@ printf '%s\n' "$(nas_vm_ci_installer_timeout_seconds)"
             qemu,
         )
 
+    def encrypted_guest_budget(self) -> int:
+        return (
+            sum(
+                phase["fixedSeconds"]
+                + phase["ordinaryWaits"] * self.manifest["ordinaryWaitSeconds"]
+                + sum(self.manifest["timeouts"][key] for key in phase["timeoutKeys"])
+                for phase in self.manifest["encryptedPhases"]
+            )
+            + self.manifest["slackSeconds"]
+        )
+
+    def test_encrypted_budget_accounts_for_both_guests_and_all_phases(self) -> None:
+        labels = [
+            line[5:-1]
+            for line in ENCRYPTED_GUEST.read_text(encoding="utf-8").splitlines()
+            if line.startswith('log "') and line.endswith('"')
+        ]
+        phases = self.manifest["encryptedPhases"]
+        self.assertEqual(labels, [phase["label"] for phase in phases])
+        self.assertEqual(
+            [key for phase in phases for key in phase["timeoutKeys"]].count("secretActivation"),
+            2,
+        )
+        self.assertEqual([key for phase in phases for key in phase["timeoutKeys"]].count("firstRun"), 1)
+        result = subprocess.run(
+            ["bash", "-c", 'source "$1"; nas_vm_encrypted_guest_watchdog_seconds', "budget", str(TIMEOUT_HELPER)],
+            cwd=ROOT,
+            env={**os.environ, "NAS_VM_TIMEOUT_BUDGET_FILE": str(MANIFEST)},
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        self.assertEqual(int(result.stdout.strip()), self.encrypted_guest_budget())
+        fixture = ENCRYPTED.read_text(encoding="utf-8")
+        self.assertIn("timeoutBudget.encryptedPhases", fixture)
+        self.assertIn("2 * (guestWatchdog + outerKillAfter", fixture)
+        self.assertEqual(fixture.count("${toString guestWatchdog}s nas-vm-encrypted-guest-test"), 2)
+        outer = self.manifest["outer"]
+        guest_lifecycle = (
+            self.encrypted_guest_budget()
+            + self.manifest["timeouts"]["killAfter"]
+            + outer["nativeBoot"]
+            + outer["nativeShutdown"]
+        )
+        driver = 2 * guest_lifecycle + outer["slack"]
+        self.assertLessEqual(driver + outer["ciSetup"], 355 * 60)
+
     def integration_budget(self) -> int:
         guest = (
             sum(
@@ -180,7 +229,8 @@ printf '%s\n' "$(nas_vm_ci_installer_timeout_seconds)"
         self.assertEqual(guest_labels, manifest_labels)
 
     def test_every_guest_phase_label_has_a_manifest_budget(self) -> None:
-        manifest_labels = [phase["label"] for phase in self.manifest["phases"]]
+        phases = self.manifest["phases"] + self.manifest["encryptedPhases"]
+        manifest_labels = [phase["label"] for phase in phases]
         for label in manifest_labels:
             with self.subTest(label=label):
                 result = subprocess.run(
@@ -200,9 +250,7 @@ printf '%s\n' "$(nas_vm_ci_installer_timeout_seconds)"
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 phase_id, budget = result.stdout.strip().split("\t")
-                self.assertEqual(
-                    phase_id, next(phase["id"] for phase in self.manifest["phases"] if phase["label"] == label)
-                )
+                self.assertEqual(phase_id, next(phase["id"] for phase in phases if phase["label"] == label))
                 self.assertGreater(int(budget), 0)
 
     def test_guest_error_diagnostics_identify_safe_script_location(self) -> None:
