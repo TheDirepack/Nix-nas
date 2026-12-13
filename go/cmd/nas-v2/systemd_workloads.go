@@ -270,11 +270,11 @@ func pinnedPythonCommand(id, appRoot, uvBin string, runtime systemdRuntime) (arg
 		}
 		argv = append( /*@ perm(1/2), @*/ argv, "--no-project", "--with-requirements", resolved)
 	} else {
-		file := func(name string) bool {
+		file := func /*@ regularFile @*/ (name string) bool {
 			info, err := os.Stat(filepath.Join(workingPath, name))
 			return err == nil && info.Mode().IsRegular()
 		}
-		project, lockfile := file("pyproject.toml"), file("uv.lock")
+		project, lockfile := file("pyproject.toml") /*@ as regularFile @*/, file("uv.lock") /*@ as regularFile @*/
 		switch {
 		case project && lockfile:
 			argv = append( /*@ perm(1/2), @*/ argv, "--project", working, "--locked")

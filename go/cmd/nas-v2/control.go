@@ -205,15 +205,15 @@ func (control managedControl) complete(ctx context.Context, result map[string]an
 	return result, nil
 }
 
-func controlInput(source string, stdin io.Reader) (io.Reader, func() error, error) {
+func controlInput(source string, stdin io.Reader) (io.Reader, *os.File, error) {
 	if source == "-" {
-		return stdin, func() error { return nil }, nil
+		return stdin, nil, nil
 	}
 	file, err := os.Open(source) // #nosec G304 G703 -- operator explicitly supplies the YAML or JSON file
 	if err != nil {
 		return nil, nil, err
 	}
-	return file, file.Close, nil
+	return file, file, nil
 }
 
 func (control managedControl) command(ctx context.Context, args []string, stdin io.Reader) (map[string]any, error) {
@@ -235,11 +235,13 @@ func (control managedControl) command(ctx context.Context, args []string, stdin 
 		return control.complete(ctx, map[string]any{"ok": true, "authority": control.options.spec,
 			"service": args[1], "requestedMode": args[2], "effectiveMode": mode}, true)
 	}
-	input, closeInput, err := controlInput(args[1], stdin)
+	input, inputFile, err := controlInput(args[1], stdin)
 	if err != nil {
 		return nil, err
 	}
-	defer closeInput()
+	if inputFile != nil {
+		defer inputFile.Close()
+	}
 	if action == "set-many" {
 		var modes /*@@@*/ map[string]string
 		if err := decodeDescriptor(io.LimitReader(input, 16<<20), &modes); err != nil || modes == nil {

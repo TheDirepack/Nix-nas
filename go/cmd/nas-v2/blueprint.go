@@ -57,17 +57,19 @@ func readBlueprintManifest(path string, optional bool) (blueprintManifest, error
 }
 
 func validateBlueprintObjects(groups, applications []string) error {
-	for _, list := range []struct {
-		values []string
-		valid  func(string) bool
-	}{{groups, capabilityGroup.MatchString}, {applications, v2request.OwnsBlueprintApplication}} {
-		seen := make(map[string]bool)
-		for _, value := range list.values {
-			if !list.valid(value) || seen[value] {
-				return errors.New("Authentik object manifest contains unsafe identifiers")
-			}
-			seen[value] = true
+	seenGroups := make(map[string]bool)
+	for _, group := range groups {
+		if !capabilityGroup.MatchString(group) || seenGroups[group] {
+			return errors.New("Authentik object manifest contains unsafe identifiers")
 		}
+		seenGroups[group] = true
+	}
+	seenApplications := make(map[string]bool)
+	for _, app := range applications {
+		if !v2request.OwnsBlueprintApplication(app) || seenApplications[app] {
+			return errors.New("Authentik object manifest contains unsafe identifiers")
+		}
+		seenApplications[app] = true
 	}
 	return nil
 }

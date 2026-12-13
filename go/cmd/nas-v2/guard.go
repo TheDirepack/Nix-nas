@@ -120,6 +120,9 @@ func (guard rollbackGuard) write(record *guardRecord) error {
 	return nil
 }
 
+// @ func recordAction(record *guardRecord) error
+
+// @ requires fn != nil && fn implements recordAction
 func (guard rollbackGuard) transaction(fn func(*guardRecord) error) (err error) {
 	// @ share err
 	lock /*@@@*/, err := lockAuthority(guard.path(), -1)
@@ -131,7 +134,7 @@ func (guard rollbackGuard) transaction(fn func(*guardRecord) error) (err error) 
 	if err != nil {
 		return err
 	}
-	return fn(record)
+	return fn(record) /*@ as recordAction @*/
 }
 
 func (guard rollbackGuard) describe(ctx context.Context, unit string) (guardLive, error) {
@@ -284,7 +287,7 @@ func (guard rollbackGuard) cancel(ctx context.Context) (map[string]any, error) {
 		if record.State != v2request.RollbackArmed {
 			return guard.terminalError(record.State)
 		}
-		check := func() error {
+		check := func /*@ checkLiveState @*/ () error {
 			live /*@@@*/, err := guard.describe(ctx, guard.service())
 			if err != nil {
 				return err
@@ -298,7 +301,8 @@ func (guard rollbackGuard) cancel(ctx context.Context) (map[string]any, error) {
 			}
 			return nil
 		}
-		if err := check(); err != nil {
+		err := check() /*@ as checkLiveState @*/
+		if err != nil {
 			return err
 		}
 		_, detail, code, err := reconcileSystemctl(guard.systemctl).run(ctx, 30*time.Second, "stop", guard.timer())
@@ -315,7 +319,8 @@ func (guard rollbackGuard) cancel(ctx context.Context) (map[string]any, error) {
 			}
 		}
 		// Stop can collect the transient timer, but a started service must still win.
-		if err := check(); err != nil {
+		err = check() /*@ as checkLiveState @*/
+		if err != nil {
 			return err
 		}
 		record.State = guardCancelled
@@ -357,12 +362,13 @@ func (guard rollbackGuard) fire(ctx context.Context, seconds int, command []stri
 	return guard.fireWithClaimWriter(ctx, seconds, command, guard.write)
 }
 
+// @ requires persistClaim != nil && persistClaim implements recordAction
 func (guard rollbackGuard) fireWithClaimWriter(ctx context.Context, seconds int, command []string, persistClaim func(*guardRecord) error) (map[string]any, error) {
-	// @ share guard
+	// @ share guard, command, seconds, persistClaim
 	if seconds < minimumRollbackSeconds || int64(seconds) > math.MaxInt64/int64(time.Second) {
 		return nil, errors.New("rollback timeout must be at least 600 seconds and within the supported duration")
 	}
-	var claimed bool
+	var claimed /*@@@*/ bool
 	outcome /*@@@*/ := ""
 	err := guard.transaction(func(record *guardRecord) error {
 		present, matches := record != nil, false
@@ -395,7 +401,7 @@ func (guard rollbackGuard) fireWithClaimWriter(ctx context.Context, seconds int,
 		}
 		record.State, record.PID, record.RollbackTimeoutSeconds = next, os.Getpid(), seconds
 		claimed = true
-		return persistClaim(record)
+		return persistClaim(record) /*@ as recordAction @*/
 	})
 	if !v2request.RollbackExecutionAllowed(claimed, err == nil) {
 		if err != nil {

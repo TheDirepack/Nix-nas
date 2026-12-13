@@ -103,7 +103,7 @@ func run(ctx context.Context, name string, args []string, input io.Reader, stdou
 
 func main() {
 	ctx := context.Background()
-	stop := func() {}
+	var stop context.CancelFunc
 	needsCancellation := false
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
@@ -115,6 +115,8 @@ func main() {
 		ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	}
 	status := run(ctx, os.Args[0], os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
-	stop()
+	if stop != nil {
+		stop() /*@ as context.CancelSpec @*/
+	}
 	os.Exit(status)
 }

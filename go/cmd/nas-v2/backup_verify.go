@@ -194,8 +194,8 @@ func (verifier backupRestoreVerifier) header(path string) (raw []byte, err error
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("restored artifact is not a regular file: %s", path)
 	}
-	var header [len(sqliteHeader)]byte
-	n, err := io.ReadFull(file, header[:])
+	header := make([]byte, len(sqliteHeader))
+	n, err := io.ReadFull(file, header)
 	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 		err = nil
 	}

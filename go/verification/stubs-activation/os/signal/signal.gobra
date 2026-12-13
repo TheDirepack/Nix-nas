@@ -14,6 +14,7 @@ decreases _
 func Notify(c chan<- os.Signal, sig ...os.Signal)
 
 decreases _
+ensures stop != nil && stop implements context.CancelSpec
 func NotifyContext(parent context.Context, signals ...os.Signal) (ctx context.Context, stop context.CancelFunc)
 
 decreases _

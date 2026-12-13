@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"math"
 	"slices"
 	"testing"
 )
@@ -83,5 +84,27 @@ func TestReconcileSetCloneAndEquality(t *testing.T) {
 				t.Fatal("clone shares original map")
 			}
 		}
+	}
+}
+
+func TestCompareIntMatchesStandardOrder(t *testing.T) {
+	values := []int{math.MinInt, -1, 0, 1, math.MaxInt}
+	for _, a := range values {
+		for _, b := range values {
+			if got, want := compareInt(a, b), cmp.Compare(a, b); got != want {
+				t.Fatalf("compareInt(%d,%d) = %d, want %d", a, b, got, want)
+			}
+		}
+	}
+}
+
+func TestReconcileSetWithoutPreservesMembership(t *testing.T) {
+	original := reconcileSet{"keep": false, "first": true, "second": false}
+	result := original.without(reconcileSet{"first": false}, nil, reconcileSet{"second": true})
+	if !maps.Equal(result, reconcileSet{"keep": false}) || len(original) != 3 {
+		t.Fatalf("result %v, original %v", result, original)
+	}
+	if reconcileSet(nil).without(original) != nil || (reconcileSet{}).without(original) == nil {
+		t.Fatal("nil and empty sets must remain distinct")
 	}
 }

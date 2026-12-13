@@ -296,7 +296,7 @@ func reconcileFirewall(ctx context.Context, path, executable string) (map[string
 		if a.kind != b.kind {
 			return cmp.Compare(b.kind, a.kind)
 		}
-		if priority := cmp.Compare(a.priority, b.priority); priority != 0 {
+		if priority := compareInt(a.priority, b.priority); priority != 0 {
 			return priority
 		}
 		return cmp.Compare(a.name, b.name)

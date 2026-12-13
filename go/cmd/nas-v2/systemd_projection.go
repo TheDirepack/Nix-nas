@@ -309,7 +309,11 @@ func (projector *systemdProjector) readinessUnit(id, owner string, service syste
 		return "", errors.New("readiness timeout is outside its supported range")
 	}
 	probe := *service.Readiness
-	probe.Probes = slices.Clone(probe.Probes)
+	if probe.Probes != nil {
+		probes := make([]readinessProbe, len(probe.Probes))
+		copy(probes, probe.Probes /*@, perm(1/2) @*/)
+		probe.Probes = probes
+	}
 	probe.TimeoutSeconds = timeout
 	if probe.IntervalMilliseconds == 0 {
 		probe.IntervalMilliseconds = 500

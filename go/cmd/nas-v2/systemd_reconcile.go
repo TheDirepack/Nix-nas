@@ -107,11 +107,20 @@ func (members reconcileSet) equal(other reconcileSet) bool {
 }
 
 func (members reconcileSet) without(others ...reconcileSet) reconcileSet {
-	result := members.clone()
-	for i := 0; i < len(others); i++ {
-		other := others[i]
-		for unit := range other {
-			delete(result, unit)
+	if members == nil {
+		return nil
+	}
+	result := make(reconcileSet, len(members))
+	for unit, enabled := range members {
+		excluded := false
+		for i := 0; i < len(others); i++ {
+			if _, present := others[i][unit]; present {
+				excluded = true
+				break
+			}
+		}
+		if !excluded {
+			result[unit] = enabled
 		}
 	}
 	return result
@@ -683,6 +692,9 @@ func (tx *systemdTransaction) detectDependencyStarts(ctx context.Context, includ
 	return nil
 }
 
+// @ func commitSpec(path string, data []byte) error
+
+// @ requires commit != nil && commit implements commitSpec
 func (tx *systemdTransaction) applyChanges(ctx context.Context, statePath string, commit func(string, []byte) error) (reconcileResult, error) {
 	var result reconcileResult
 	if err := tx.stopUnits(ctx); err != nil {
@@ -735,7 +747,8 @@ func (tx *systemdTransaction) applyChanges(ctx context.Context, statePath string
 		return result, err
 	}
 	tx.stateCommitAttempted = true
-	if err := commit(statePath, append( /*@ perm(1/2), @*/ raw, '\n')); err != nil {
+	err = commit(statePath, append( /*@ perm(1/2), @*/ raw, '\n')) /*@ as commitSpec @*/
+	if err != nil {
 		return result, err
 	}
 	start.add(restarted)
@@ -881,6 +894,7 @@ func (tx *systemdTransaction) rollback(ctx context.Context, args reconcileArgs, 
 	return errors.New(detail)
 }
 
+// @ requires commit != nil && commit implements commitSpec
 func reconcileSystemd(ctx context.Context, args reconcileArgs, commit func(string, []byte) error) (reconcileResult, error) {
 	plan, err := planSystemdReconcile(args)
 	if err != nil {
