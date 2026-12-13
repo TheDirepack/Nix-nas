@@ -64,8 +64,9 @@ func writeDesiredState(path, expected string, raw []byte, effective map[string]a
 		return nil, err
 	}
 	servicesValue := effective["services"]
+	effectiveServices := servicesValue.(map[string]any)
 	return map[string]any{"ok": true, "authority": path, "revision": desiredRevision(raw),
-		"schemaVersion": effective["schemaVersion"], "services": len(servicesValue.(map[string]any))}, nil
+		"schemaVersion": effective["schemaVersion"], "services": len(effectiveServices)}, nil
 }
 
 func yamlValueNode(value any) (*yaml.Node, error) {
@@ -193,7 +194,7 @@ func applyModeToYAML(services *yaml.Node, id string, service map[string]any, mod
 }
 
 func editDesiredModes(path string, modes map[string]string, options offlineOptions) (map[string]any, error) {
-	ids := slices.Sorted(maps.Keys(modes))
+	ids := sortedStringKeys(modes)
 	result := map[string]any{"ok": true, "authority": path, "changed": ids}
 	if len(ids) == 0 {
 		return result, nil
@@ -221,7 +222,8 @@ func editDesiredModes(path string, modes map[string]string, options offlineOptio
 		return nil, err
 	}
 	for _, id := range ids {
-		service, known := services[id].(map[string]any)
+		serviceValue := services[id]
+		service, known := serviceValue.(map[string]any)
 		if !known || !v2ServiceID.MatchString(id) {
 			return nil, fmt.Errorf("unknown Managed Services V2 service %q", id)
 		}

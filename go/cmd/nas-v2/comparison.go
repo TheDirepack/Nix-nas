@@ -1,5 +1,7 @@
 package main
 
+import "slices"
+
 // @ preserves forall i int :: { &order[i] } 0 <= i && i < len(order) ==> acc(&order[i], 1/1024)
 // @ ensures result == 0 ==> forall i int :: { order[i] } 0 <= i && i < len(order) ==> order[i] == 0
 func firstComparison(order ...int) (result int) {
@@ -12,4 +14,40 @@ func firstComparison(order ...int) (result int) {
 		}
 	}
 	return 0
+}
+
+// @ requires acc(values, _)
+// @ ensures forall i int :: { &keys[i] } 0 <= i && i < len(keys) ==> acc(&keys[i])
+func sortedStringKeys(values map[string]string) (keys []string) {
+	// @ invariant acc(values, _)
+	// @ invariant forall i int :: { &keys[i] } 0 <= i && i < len(keys) ==> acc(&keys[i])
+	for key := range values {
+		keys = append( /*@ perm(1/2), @*/ keys, key)
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+// @ requires acc(files, _)
+// @ ensures forall i int :: { &keys[i] } 0 <= i && i < len(keys) ==> acc(&keys[i])
+func sortedFileNames(files map[string][]byte) (keys []string) {
+	// @ invariant acc(files, _)
+	// @ invariant forall i int :: { &keys[i] } 0 <= i && i < len(keys) ==> acc(&keys[i])
+	for key := range files {
+		keys = append( /*@ perm(1/2), @*/ keys, key)
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+// @ requires acc(members, _)
+// @ ensures forall i int :: { &keys[i] } 0 <= i && i < len(keys) ==> acc(&keys[i])
+func sortedSetKeys(members map[string]bool) (keys []string) {
+	// @ invariant acc(members, _)
+	// @ invariant forall i int :: { &keys[i] } 0 <= i && i < len(keys) ==> acc(&keys[i])
+	for key := range members {
+		keys = append( /*@ perm(1/2), @*/ keys, key)
+	}
+	slices.Sort(keys)
+	return keys
 }

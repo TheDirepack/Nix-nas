@@ -8,7 +8,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"maps"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -172,7 +171,7 @@ func (resources sessionResources) args() ([]string, error) {
 		{"--memory", "b", resources.MemoryMaxBytes},
 		{"--pids-limit", "", resources.PidsMax},
 	} {
-		if resourceFlag.value != "" {
+		if resourceFlag.value.String() != "" {
 			args = append( /*@ perm(1/2), @*/ args, resourceFlag.flag, resourceFlag.value.String()+resourceFlag.suffix)
 		}
 	}
@@ -231,7 +230,7 @@ func (sandbox sessionSandbox) args() ([]string, error) {
 			return nil, err
 		}
 		value := path
-		if mount.SizeBytes != "" {
+		if mount.SizeBytes.String() != "" {
 			value += ":size=" + mount.SizeBytes.String()
 		}
 		args = append( /*@ perm(1/2), @*/ args, "--tmpfs", value)
@@ -264,7 +263,7 @@ func sessionDependencyUnits(state sessionProjectionInput, network networkEffecti
 			after[owner] = true
 		}
 	}
-	return slices.Sorted(maps.Keys(requiredUnits)), slices.Sorted(maps.Keys(after)), nil
+	return sortedSetKeys(requiredUnits), sortedSetKeys(after), nil
 }
 
 func projectSession(state sessionProjectionInput, network networkEffective, projection *projectedSession, systemctl, podman string) error {
@@ -362,7 +361,12 @@ func projectSession(state sessionProjectionInput, network networkEffective, proj
 
 func projectSessions(state sessionProjectionInput, network networkEffective, systemctl, podman string) ([]projectedSession, error) {
 	out := []projectedSession{}
-	for _, id := range slices.Sorted(maps.Keys(state.Services)) {
+	var serviceIDs []string
+	for id := range state.Services {
+		serviceIDs = append( /*@ perm(1/2), @*/ serviceIDs, id)
+	}
+	slices.Sort(serviceIDs)
+	for _, id := range serviceIDs {
 		service := state.Services[id]
 		if service.Workload.Kind != "session" {
 			for _, dependency := range service.Dependencies {

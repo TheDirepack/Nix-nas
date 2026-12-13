@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -372,7 +371,7 @@ func (runtime backupRuntime) prepareResources(ctx context.Context, inventory bac
 		}
 		uniquePaths[path] = true
 	}
-	paths := slices.Sorted(maps.Keys(uniquePaths))
+	paths := sortedSetKeys(uniquePaths)
 	var list string
 	if len(paths) == 0 {
 		paths = []string{}

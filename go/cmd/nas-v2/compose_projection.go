@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -262,18 +261,21 @@ func (builder composeOverride) resources(resources sessionResources) {
 	if resources.CPUQuotaPercent != nil {
 		directives["cpus"] = *resources.CPUQuotaPercent / 100
 	}
-	if resources.MemoryHighBytes != "" {
+	if resources.MemoryHighBytes.String() != "" {
 		directives["mem_reservation"] = resources.MemoryHighBytes.String()
 	}
-	if resources.MemoryMaxBytes != "" {
+	if resources.MemoryMaxBytes.String() != "" {
 		directives["mem_limit"] = resources.MemoryMaxBytes.String()
 	}
-	if resources.PidsMax != "" {
+	if resources.PidsMax.String() != "" {
 		directives["pids_limit"] = resources.PidsMax
 	}
 	if len(directives) != 0 {
 		for name := range builder.source {
-			maps.Copy(builder.ensure(name), directives)
+			dest := builder.ensure(name)
+			for key, value := range directives {
+				dest[key] = value
+			}
 		}
 	}
 }
@@ -326,12 +328,12 @@ func (builder composeOverride) sandbox(policy sessionSandbox) error {
 			return err
 		}
 		mount := map[string]any{"type": "tmpfs", "target": item.Path}
-		if item.SizeBytes != "" {
+		if item.SizeBytes.String() != "" {
 			mount["tmpfs"] = map[string]any{"size": item.SizeBytes}
 		}
 		tmpfs = append( /*@ perm(1/2), @*/ tmpfs, mount)
 	}
-	for _, name := range slices.Sorted(maps.Keys(builder.source)) {
+	for _, name := range builder.serviceNames() {
 		source := builder.source[name]
 		if conflicts := composeConflict(source, composeStrictFields); len(conflicts) != 0 {
 			return fmt.Errorf("Compose service %q source service %q declares security fields that conflict with V2 strict sandboxing: %s", builder.id, name, strings.Join(conflicts, ", "))
@@ -539,7 +541,7 @@ func composePublishListener(id string, listener networkListener, dest map[string
 
 func (builder composeOverride) isolatedIngress(service networkService) error {
 	published := map[quadletPort]composePortMapping{}
-	for _, id := range slices.Sorted(maps.Keys(service.Listeners)) {
+	for _, id := range service.listenerIDs() {
 		listener := service.Listeners[id]
 		dest, err := builder.ingressTarget(listener.RuntimeTarget, "listener", id)
 		if err != nil {
@@ -549,7 +551,7 @@ func (builder composeOverride) isolatedIngress(service networkService) error {
 			return err
 		}
 	}
-	for _, id := range slices.Sorted(maps.Keys(service.Routes)) {
+	for _, id := range service.routeIDs() {
 		route := service.Routes[id]
 		dest, err := builder.ingressTarget(route.RuntimeTarget, "route", id)
 		if err != nil {
@@ -581,7 +583,7 @@ func (builder composeOverride) isolatedIngress(service networkService) error {
 }
 
 func (builder composeOverride) applyNetwork(document map[string]any, service networkService, policy networkPolicy) error {
-	for _, name := range slices.Sorted(maps.Keys(builder.source)) {
+	for _, name := range builder.serviceNames() {
 		source := builder.source[name]
 		if conflicts := composeConflict(source, []string{"network_mode", "networks", "ports"}); len(conflicts) != 0 {
 			return fmt.Errorf("Compose service %q source service %q declares V2-owned network fields: %s", builder.id, name, strings.Join(conflicts, ", "))
@@ -593,7 +595,8 @@ func (builder composeOverride) applyNetwork(document map[string]any, service net
 			return err
 		}
 		for name := range builder.source {
-			builder.ensure(name)["networks"] = []string{composeNetworkKey}
+			serviceConfig := builder.ensure(name)
+			serviceConfig["networks"] = []string{composeNetworkKey}
 		}
 		document["networks"] = map[string]any{composeNetworkKey: map[string]any{"external": true, "name": "nas-v2-" + builder.id}}
 	case "host":
@@ -601,7 +604,8 @@ func (builder composeOverride) applyNetwork(document map[string]any, service net
 			return fmt.Errorf("Compose service %q host networking cannot enforce the requested restrictions", builder.id)
 		}
 		for name := range builder.source {
-			builder.ensure(name)["network_mode"] = "host"
+			serviceConfig := builder.ensure(name)
+			serviceConfig["network_mode"] = "host"
 		}
 	case "none":
 		if len(policy.AllowedEgress) != 0 || len(policy.AllowedHostPorts) != 0 || policy.LanAccess {
@@ -611,7 +615,8 @@ func (builder composeOverride) applyNetwork(document map[string]any, service net
 			return fmt.Errorf("Compose service %q network mode none cannot expose routes/listeners", builder.id)
 		}
 		for name := range builder.source {
-			builder.ensure(name)["network_mode"] = "none"
+			serviceConfig := builder.ensure(name)
+			serviceConfig["network_mode"] = "none"
 		}
 	default:
 		return fmt.Errorf("Compose service %q has unsupported network mode %q", builder.id, policy.mode())
@@ -676,4 +681,13 @@ func projectCompose(state composeProjectionInput, network networkEffective, id, 
 		return result, err
 	}
 	return composeSourceProjection{Source: source.path, Model: model, Override: append( /*@ perm(1/2), @*/ override, '\n')}, nil
+}
+
+func (builder composeOverride) serviceNames() []string {
+	var names []string
+	for name := range builder.source {
+		names = append( /*@ perm(1/2), @*/ names, name)
+	}
+	slices.Sort(names)
+	return names
 }

@@ -50,3 +50,8 @@ ensures forall i int :: { &s[i] } 0 <= i && i < len(s) ==> acc(&s[i])
 ensures len(res) <= len(s)
 decreases _
 func Compact(s []string) (res []string)
+
+requires forall i int :: { &x[i] } 0 <= i && i < len(x) ==> acc(&x[i])
+ensures forall i int :: { &x[i] } 0 <= i && i < len(x) ==> acc(&x[i])
+decreases _
+func Reverse(x []string)

@@ -95,3 +95,6 @@ func (c *Cmd) Output() ([]byte, error)
 
 decreases _
 func (c *Cmd) Environ() []string
+
+decreases _
+func (c *Cmd) CombinedOutput() ([]byte, error)

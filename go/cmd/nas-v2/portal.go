@@ -145,7 +145,10 @@ func projectPortal(state portalEffective, adminGroup string) (portalProjection, 
 		if err != nil {
 			return portalProjection{}, fmt.Errorf("route %s: %w", id, err)
 		}
-		order := cmp.Or(route.Portal.Order, "0")
+		order := route.Portal.Order
+		if order.String() == "" {
+			order = json.Number("0")
+		}
 		priority, err := portalOrder(order)
 		if err != nil {
 			return portalProjection{}, fmt.Errorf("route %s: %w", id, err)

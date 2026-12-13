@@ -35,3 +35,5 @@ func Ext(path string) string
 
 decreases _
 func Abs(path string) (string, error)
+
+const Separator = '/'

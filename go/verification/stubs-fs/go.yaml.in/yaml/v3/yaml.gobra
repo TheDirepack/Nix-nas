@@ -38,3 +38,6 @@ func NewEncoder(w io.Writer) *Encoder
 func (e *Encoder) SetIndent(n int)
 func (e *Encoder) Encode(v any) error
 func (e *Encoder) Close() error
+
+decreases _
+func (n *Node) Encode(v any) error

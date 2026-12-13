@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -154,6 +153,13 @@ type storagePreparationService struct {
 	}
 }
 
+func addStorageDirectory(directories *[]string, seen map[string]bool, path string) {
+	if !seen[path] {
+		*directories = append( /*@ perm(1/2), @*/ *directories, path)
+		seen[path] = true
+	}
+}
+
 func serviceStorageDirectories(effective map[string]any, root string) ([]string, error) {
 	raw, err := json.Marshal(effective["services"])
 	if err != nil {
@@ -163,38 +169,37 @@ func serviceStorageDirectories(effective map[string]any, root string) ([]string,
 	if err := json.Unmarshal(raw, &services); err != nil {
 		return nil, err
 	}
-	seen /*@@@*/ := map[string]bool{}
+	seen := map[string]bool{}
 	var directories /*@@@*/ []string
-	add := func(path string) {
-		if !seen[path] {
-			directories = append( /*@ perm(1/2), @*/ directories, path)
-			seen[path] = true
-		}
+	var serviceIDs []string
+	for id := range services {
+		serviceIDs = append( /*@ perm(1/2), @*/ serviceIDs, id)
 	}
-	for _, id := range slices.Sorted(maps.Keys(services)) {
+	slices.Sort(serviceIDs)
+	for _, id := range serviceIDs {
 		if !v2ServiceID.MatchString(id) {
 			return nil, fmt.Errorf("invalid service storage directory identity %q", id)
 		}
 		service := services[id]
 		app := filepath.Join(root, id)
-		add(app)
+		addStorageDirectory(&directories, seen, app)
 		switch service.Runtime.Type {
 		case "quadlet", "compose", "vm":
 			if parent := filepath.Dir(service.Runtime.Source); beneathPath(app, parent) {
-				add(parent)
+				addStorageDirectory(&directories, seen, parent)
 			}
 		case "python":
 			for _, source := range []string{service.Runtime.Dependencies.RequirementsFile, service.Runtime.Entrypoint.Script} {
 				if parent := filepath.Dir(source); beneathPath(app, parent) {
-					add(parent)
+					addStorageDirectory(&directories, seen, parent)
 				}
 			}
 		}
 		switch service.Runtime.Type {
 		case "oci", "quadlet", "compose":
-			add(filepath.Join(app, "containers"))
+			addStorageDirectory(&directories, seen, filepath.Join(app, "containers"))
 		case "vm":
-			add(filepath.Join(app, "vms"))
+			addStorageDirectory(&directories, seen, filepath.Join(app, "vms"))
 		}
 	}
 	return directories, nil

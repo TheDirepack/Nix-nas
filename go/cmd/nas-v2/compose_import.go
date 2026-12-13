@@ -113,7 +113,8 @@ func validateCanonicalCompose(id string, raw []byte) error {
 		return nil
 	}
 	for _, name := range slices.Sorted(maps.Keys(services)) {
-		definition, ok := services[name].(map[string]any)
+		definitionValue := services[name]
+		definition, ok := definitionValue.(map[string]any)
 		if !ok {
 			return fmt.Errorf("canonical Compose service %q is invalid", name)
 		}
@@ -174,7 +175,7 @@ func quadletRelationshipKey(key string) bool {
 func rewriteQuadletRelationships(text string, mapping map[string]string) string {
 	var output /*@@@*/ strings.Builder
 	section := ""
-	for line := range strings.SplitAfterSeq(text, "\n") {
+	for _, line := range strings.SplitAfter(text, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
 			section = trimmed[1 : len(trimmed)-1]
@@ -208,7 +209,7 @@ func rewriteQuadletRelationships(text string, mapping map[string]string) string 
 
 func injectUnitLines(text string, directives []string) string {
 	listed := map[string]bool{}
-	for line := range strings.SplitSeq(text, "\n") {
+	for _, line := range strings.Split(text, "\n") {
 		listed[line] = true
 	}
 	var missing []string
@@ -222,7 +223,7 @@ func injectUnitLines(text string, directives []string) string {
 	}
 	block := "\n" + strings.Join(missing, "\n") + "\n"
 	var index int
-	for line := range strings.SplitAfterSeq(text, "\n") {
+	for _, line := range strings.SplitAfter(text, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if strings.EqualFold(trimmed, "[Unit]") {
 			offset := index + len(line)
@@ -254,7 +255,7 @@ func namespaceComposeBundle(id, owner string, unitLines []string, raw map[string
 	}
 	out := make(map[string][]byte, len(raw))
 	var units []string
-	for _, name := range slices.Sorted(maps.Keys(raw)) {
+	for _, name := range sortedStringKeys(raw) {
 		text := raw[name]
 		if composeServiceName.MatchString(text) {
 			return nil, nil, fmt.Errorf("Podlet output %q overrides ServiceName=; managed Compose imports require namespaced native units", name)
@@ -436,7 +437,8 @@ func runPodletCompose(ctx context.Context, tools composeNativeTools, id, owner s
 	}
 	raw := make(map[string]string, len(entries))
 	remaining := int64(maxEffectiveBytes)
-	for _, entry := range entries {
+	for i := 0; i < len(entries); i++ {
+		entry := entries[i]
 		if !entry.Type().IsRegular() {
 			return nil, nil, fmt.Errorf("Podlet output must contain regular files only: %s", entry.Name())
 		}
@@ -475,7 +477,7 @@ func importCompose(ctx context.Context, id, appRoot, owner string, unitLines []s
 		return result, err
 	}
 	manifest.EntryUnits = units
-	for _, name := range slices.Sorted(maps.Keys(files)) {
+	for _, name := range sortedFileNames(files) {
 		manifest.Files = append( /*@ perm(1/2), @*/ manifest.Files, composeCacheFile{Name: name, SHA256: checksumCompose(files[name])})
 	}
 	result = composeNativeBundle{Files: files, Manifest: manifest}

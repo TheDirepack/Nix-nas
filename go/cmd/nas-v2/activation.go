@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"maps"
 	"net/netip"
 	"path/filepath"
 	"regexp"
@@ -173,7 +172,7 @@ func projectActivation(input activationInput, systemctl string) ([]activationUni
 		routes[route.Route] = route
 	}
 	out := make([]activationUnits, 0, len(input.RouteIDs))
-	for _, id := range slices.Sorted(maps.Keys(input.RouteIDs)) {
+	for _, id := range sortedRawKeys(input.RouteIDs) {
 		route, present := routes[id]
 		if !present {
 			return nil, fmt.Errorf("compiled route %s.%s is missing", input.Service, id)
@@ -214,4 +213,13 @@ func runActivationProjection(args []string, input io.Reader, stdout, stderr io.W
 		return 1
 	}
 	return 0
+}
+
+func sortedRawKeys(values map[string]json.RawMessage) []string {
+	var keys []string
+	for key := range values {
+		keys = append( /*@ perm(1/2), @*/ keys, key)
+	}
+	slices.Sort(keys)
+	return keys
 }

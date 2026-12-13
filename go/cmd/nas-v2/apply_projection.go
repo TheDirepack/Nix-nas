@@ -110,7 +110,7 @@ func applyFirewalldProjection(network networkEffective, path, zone string) ([]v2
 	if !firewallZoneName.MatchString(zone) {
 		return nil, fmt.Errorf("unsafe firewalld LAN zone name %q", zone)
 	}
-	projection := nativeFirewallProjection{objects: map[string]any{}, owners: []nativeOwner{}}
+	projection /*@@@*/ := nativeFirewallProjection{objects: map[string]any{}, owners: []nativeOwner{}}
 	if err := projection.serveApplications(network, zone); err != nil {
 		return nil, err
 	}
@@ -139,7 +139,8 @@ func bindVLANParent(state map[string]any, parent string) ([]byte, error) {
 		networkValue := service["network"]
 		policy, _ := networkValue.(map[string]any)
 		if fromProfile {
-			policy, _ = profiles[profileID].(map[string]any)
+			profileValue := profiles[profileID]
+			policy, _ = profileValue.(map[string]any)
 		}
 		if _, tagged := policy["vlanId"]; !tagged {
 			continue
@@ -172,7 +173,8 @@ func augmentV2Networks(projection *systemdProjection, network networkEffective, 
 	for _, link := range projection.Manifest.Links {
 		links[link.Target] = link.Source
 	}
-	for _, entry := range entries {
+	for i := 0; i < len(entries); i++ {
+		entry := entries[i]
 		path := filepath.Join(output, "quadlet", entry.Reference)
 		if _, present := projection.Files[path]; present {
 			return fmt.Errorf("duplicate Quadlet network target %q", entry.Reference)
@@ -210,7 +212,7 @@ func applySourceWatches(ctx context.Context, projection *systemdProjection, netw
 			return err
 		}
 	}
-	for _, name := range slices.Sorted(maps.Keys(watches)) {
+	for _, name := range sortedStringKeys(watches) {
 		path := filepath.Join(options.output, "units", name)
 		if _, present := projection.Files[path]; present {
 			return fmt.Errorf("duplicate systemd source watch target %q", name)
@@ -274,7 +276,7 @@ func applySystemdProjection(ctx context.Context, raw []byte, network networkEffe
 		return nil, err
 	}
 	files := make([]v2apply.File, 0, len(projection.Files)+1)
-	for _, path := range slices.Sorted(maps.Keys(projection.Files)) {
+	for _, path := range sortedFileNames(projection.Files) {
 		files = append( /*@ perm(1/2), @*/ files, v2apply.File{Path: path, Data: projection.Files[path], Mode: 0o644})
 	}
 	manifest, err := projectionJSONFile(filepath.Join(options.output, "manifest.json"), 0o644, projection.Manifest)
