@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -157,7 +158,7 @@ func (guard rollbackGuard) describe(ctx context.Context, unit string) (guardLive
 		details.LoadState = "not-found"
 		return details, nil
 	}
-	for line := range strings.SplitSeq(raw, "\n") {
+	for _, line := range strings.Split(raw, "\n") {
 		key, value, _ := strings.Cut(line, "=")
 		switch strings.TrimSpace(key) {
 		case "LoadState":
@@ -219,7 +220,7 @@ func (guard rollbackGuard) firedArguments(executable string, seconds int, rollba
 
 func (guard rollbackGuard) arm(ctx context.Context, seconds int, systemdRun, executable string, command []string) (map[string]any, error) {
 	// @ share command, ctx, executable, guard, seconds, systemdRun
-	if seconds <= 0 || seconds > int((1<<63-1)/time.Second)-30 {
+	if seconds <= 0 || seconds > int(math.MaxInt64/int64(time.Second))-30 {
 		return nil, errors.New("guard timeout must be a positive integer within the supported duration")
 	}
 	record /*@@@*/ := guard.startedRecord(command)
@@ -359,7 +360,7 @@ func (guard rollbackGuard) fire(ctx context.Context, seconds int, command []stri
 
 func (guard rollbackGuard) fireWithClaimWriter(ctx context.Context, seconds int, command []string, persistClaim func(*guardRecord) error) (map[string]any, error) {
 	// @ share guard
-	if seconds < minimumRollbackSeconds || seconds > int((1<<63-1)/time.Second) {
+	if seconds < minimumRollbackSeconds || seconds > int(math.MaxInt64/int64(time.Second)) {
 		return nil, errors.New("rollback timeout must be at least 600 seconds and within the supported duration")
 	}
 	var claimed bool
@@ -386,7 +387,7 @@ func (guard rollbackGuard) fireWithClaimWriter(ctx context.Context, seconds int,
 			record = guard.startedRecord(command)
 			record.Detail = "timer fired without prior armed record"
 		} else {
-			if record.TimeoutSeconds < 0 || record.TimeoutSeconds > int((1<<63-1)/time.Second)-30 {
+			if record.TimeoutSeconds < 0 || record.TimeoutSeconds > int(math.MaxInt64/int64(time.Second))-30 {
 				return errors.New("invalid armed transaction timeout")
 			}
 			if record.TimeoutSeconds+30 > seconds {
@@ -485,7 +486,7 @@ func (guard rollbackGuard) command(ctx context.Context, args []string, stderr io
 	case "arm", "fired":
 		flags := flag.NewFlagSet(verb, flag.ContinueOnError)
 		flags.SetOutput(stderr)
-		seconds /*@@@*/, launcher /*@@@*/ := minimumRollbackSeconds, ""
+		seconds /*@@@*/, launcher /*@@@*/ := int(minimumRollbackSeconds), ""
 		if verb == "arm" {
 			flags.IntVar(&seconds, "timeout", 60, "guard timer in seconds")
 			flags.StringVar(&launcher, "systemd-run", "", "pinned systemd-run executable")

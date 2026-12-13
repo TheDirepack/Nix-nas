@@ -64,27 +64,28 @@ func (control managedControl) reconcileTimeout() time.Duration {
 	return time.Duration(budget.TransactionSeconds+30) * time.Second
 }
 
-func parseUnitSnapshot(raw []byte) (map[string]map[string]string, error) {
-	snapshot /*@@@*/ := map[string]map[string]string{}
-	state /*@@@*/ := map[string]string{}
-	scanner := bufio.NewScanner(strings.NewReader(string(raw)))
-	record := func() {
-		if id := state["Id"]; id != "" {
-			snapshot[id] = state
-		}
-		state = map[string]string{}
+func recordUnitState(snapshot map[string]map[string]string, state map[string]string) {
+	if id := state["Id"]; id != "" {
+		snapshot[id] = state
 	}
+}
+
+func parseUnitSnapshot(raw []byte) (map[string]map[string]string, error) {
+	snapshot := map[string]map[string]string{}
+	state := map[string]string{}
+	scanner := bufio.NewScanner(strings.NewReader(string(raw)))
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" {
-			record()
+			recordUnitState(snapshot, state)
+			state = map[string]string{}
 			continue
 		}
 		if key, value, ok := strings.Cut(line, "="); ok {
 			state[key] = value
 		}
 	}
-	record()
+	recordUnitState(snapshot, state)
 	return snapshot, scanner.Err()
 }
 
@@ -159,7 +160,9 @@ func (control managedControl) status(ctx context.Context) (map[string]any, error
 	var units []string
 	seen := map[string]bool{}
 	for _, row := range rows {
-		for _, unit := range row["units"].([]statusObject) {
+		unitsValue := row["units"]
+		rowUnits := unitsValue.([]statusObject)
+		for _, unit := range rowUnits {
 			unitValue := unit["unit"]
 			name := unitValue.(string)
 			if !seen[name] {

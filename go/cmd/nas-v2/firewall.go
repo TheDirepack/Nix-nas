@@ -8,7 +8,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"maps"
 	"net/netip"
 	"os/exec"
 	"regexp"
@@ -286,7 +285,13 @@ func reconcileFirewall(ctx context.Context, path, executable string) (map[string
 	if err != nil {
 		return nil, err
 	}
-	ordered := slices.Collect(maps.Values(objects))
+	ordered := make([]firewallObject, 0, len(objects))
+	names := make([]string, 0, len(objects))
+	for name, object := range objects {
+		ordered = append( /*@ perm(1/2), @*/ ordered, object)
+		names = append( /*@ perm(1/2), @*/ names, name)
+	}
+	slices.Sort(names)
 	slices.SortFunc(ordered, func(a, b firewallObject) int {
 		if a.kind != b.kind {
 			return cmp.Compare(b.kind, a.kind)
@@ -318,7 +323,7 @@ func reconcileFirewall(ctx context.Context, path, executable string) (map[string
 	}
 	return map[string]any{
 		"ok": true, "changed": deleted || len(ordered) != 0,
-		"objects":         append( /*@ perm(1/2), @*/ []string{}, slices.Sorted(maps.Keys(objects))...),
+		"objects":         names,
 		"runtimeVerified": true, "nativePermanentApi": true,
 	}, nil
 }

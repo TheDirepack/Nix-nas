@@ -10,7 +10,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"maps"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -68,7 +67,12 @@ func compileVLANs(effective vlanEffective, defaultParent string) (nmstateInterfa
 		table  uint64
 	}
 	bindings := make(map[string]binding)
-	for _, key := range slices.Sorted(maps.Keys(effective.Services)) {
+	var serviceIDs []string
+	for id := range effective.Services {
+		serviceIDs = append( /*@ perm(1/2), @*/ serviceIDs, id)
+	}
+	slices.Sort(serviceIDs)
+	for _, key := range serviceIDs {
 		service := effective.Services[key]
 		if (service.Enabled != nil && !*service.Enabled) || (service.Managed != nil && !*service.Managed) {
 			continue
@@ -111,7 +115,12 @@ func compileVLANs(effective vlanEffective, defaultParent string) (nmstateInterfa
 	}
 	result := nmstateInterfaces{Interfaces: make([]nmstateInterface, 0, 2*len(bindings))}
 	names := make(map[string]bool)
-	for _, key := range slices.Sorted(maps.Keys(bindings)) {
+	var bindingIDs []string
+	for id := range bindings {
+		bindingIDs = append( /*@ perm(1/2), @*/ bindingIDs, id)
+	}
+	slices.Sort(bindingIDs)
+	for _, key := range bindingIDs {
 		value := bindings[key]
 		vlanInterface, vrfInterface := "nv2vl"+key[:8], "nv2vrf"+key[:7]
 		if names[vlanInterface] || names[vrfInterface] {
@@ -145,7 +154,7 @@ func staleVLANs(desired, current nmstateInterfaces) []string {
 			stale[entry.Name] = true
 		}
 	}
-	return append( /*@ perm(1/2), @*/ []string{}, slices.Sorted(maps.Keys(stale))...)
+	return append( /*@ perm(1/2), @*/ []string{}, sortedSetKeys(stale)...)
 }
 
 func nmstateCommand(parent context.Context, seconds int, executable string, input io.Reader, args ...string) ([]byte, error) {

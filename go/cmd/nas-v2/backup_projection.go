@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -99,7 +98,12 @@ func (state backupEffective) resolveNativeDump(sourceID string) (*nativeDump, er
 	type preparation struct{ service, artifact string }
 	var candidates []preparation
 	var malformed []string
-	for _, id := range slices.Sorted(maps.Keys(state.Services)) {
+	var serviceIDs []string
+	for id := range state.Services {
+		serviceIDs = append( /*@ perm(1/2), @*/ serviceIDs, id)
+	}
+	slices.Sort(serviceIDs)
+	for _, id := range serviceIDs {
 		service := state.Services[id]
 		if !networkEnabled(service.Managed) || !networkEnabled(service.Enabled) {
 			continue

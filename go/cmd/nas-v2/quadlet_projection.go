@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -83,8 +82,8 @@ func quadletPublishLines(service networkService, policy networkPolicy) ([]string
 	if policy.mode() != "isolated" {
 		return nil, nil
 	}
-	p := quadletPublication{bindHost: map[quadletPort]string{}, published: map[quadletPort]bool{}}
-	routeIDs := slices.Sorted(maps.Keys(service.Routes))
+	p /*@@@*/ := quadletPublication{bindHost: map[quadletPort]string{}, published: map[quadletPort]bool{}}
+	routeIDs := service.routeIDs()
 	for _, id := range routeIDs {
 		target := service.Routes[id].Target
 		if target.Type == "unix-http" {
@@ -99,7 +98,7 @@ func quadletPublishLines(service networkService, policy networkPolicy) ([]string
 		}
 		p.bindHost[quadletPort{"tcp", target.Port}] = bind
 	}
-	for _, id := range slices.Sorted(maps.Keys(service.Listeners)) {
+	for _, id := range service.listenerIDs() {
 		if err := p.addListener(id, service.Listeners[id]); err != nil {
 			return nil, err
 		}
@@ -220,13 +219,13 @@ func quadletResourceLines(resources sessionResources) []string {
 	if resources.CPUQuotaPercent != nil {
 		lines = append( /*@ perm(1/2), @*/ lines, "PodmanArgs=--cpus="+strconv.FormatFloat(*resources.CPUQuotaPercent/100, 'g', 12, 64))
 	}
-	if resources.MemoryHighBytes != "" {
+	if resources.MemoryHighBytes.String() != "" {
 		lines = append( /*@ perm(1/2), @*/ lines, "PodmanArgs=--memory-reservation="+resources.MemoryHighBytes.String()+"b")
 	}
-	if resources.MemoryMaxBytes != "" {
+	if resources.MemoryMaxBytes.String() != "" {
 		lines = append( /*@ perm(1/2), @*/ lines, "Memory="+resources.MemoryMaxBytes.String()+"b")
 	}
-	if resources.PidsMax != "" {
+	if resources.PidsMax.String() != "" {
 		lines = append( /*@ perm(1/2), @*/ lines, "PidsLimit="+resources.PidsMax.String())
 	}
 	return lines
@@ -264,7 +263,7 @@ func quadletSandboxLines(sandbox sessionSandbox) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		if mount.SizeBytes != "" {
+		if mount.SizeBytes.String() != "" {
 			path += ":size=" + mount.SizeBytes.String()
 		}
 		value, err := quadletValue(path, "tmpfs")

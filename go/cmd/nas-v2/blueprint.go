@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"maps"
 	"net/url"
 	"os"
 	"regexp"
@@ -76,7 +75,8 @@ func validateBlueprintObjects(groups, applications []string) error {
 func unionBlueprintObjects(sets ...[]string) []string {
 	combined := make([]string, 0)
 	seen := make(map[string]bool)
-	for _, members := range sets {
+	for i := 0; i < len(sets); i++ {
+		members := sets[i]
 		for _, value := range members {
 			if seen[value] {
 				continue
@@ -222,10 +222,15 @@ func renderBlueprint(effective blueprintEffective, publicHost, adminGroup string
 	if err != nil {
 		return nil, blueprintManifest{}, err
 	}
+	slugs := make([]string, 0, len(applications))
+	for slug := range applications {
+		slugs = append( /*@ perm(1/2), @*/ slugs, slug)
+	}
+	slices.Sort(slugs)
 	manifest := blueprintManifest{
 		SchemaVersion: 1,
-		Groups:        append( /*@ perm(1/2), @*/ []string{}, slices.Sorted(maps.Keys(groups))...),
-		Applications:  append( /*@ perm(1/2), @*/ []string{}, slices.Sorted(maps.Keys(applications))...),
+		Groups:        append( /*@ perm(1/2), @*/ []string{}, sortedStringKeys(groups)...),
+		Applications:  slugs,
 	}
 	var rendered /*@@@*/ bytes.Buffer
 	rendered.WriteString("# yaml-language-server: $schema=https://goauthentik.io/blueprints/schema.json\n")

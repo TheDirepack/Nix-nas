@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -38,7 +37,7 @@ func projectionQuadlet(name string) bool {
 }
 
 func stageValidatorFiles(dir *os.Root, files map[string][]byte) error {
-	for _, path := range slices.Sorted(maps.Keys(files)) {
+	for _, path := range sortedFileNames(files) {
 		name := filepath.Base(path)
 		file, err := dir.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if errors.Is(err, os.ErrExist) {

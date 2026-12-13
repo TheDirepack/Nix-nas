@@ -84,6 +84,7 @@ type RawConn interface {
 type Signal int
 
 type Stat_t struct {
+	Nlink uint64
 	Uid uint32
 	Gid uint32
 }
@@ -97,3 +98,15 @@ type Ucred struct {
 }
 
 type WaitStatus uint32
+
+const LOCK_EX int = 2
+
+const LOCK_NB int = 4
+
+const EINTR Errno = 4
+
+decreases _
+func Flock(fd int, how int) error
+
+decreases _
+func CloseOnExec(fd int)

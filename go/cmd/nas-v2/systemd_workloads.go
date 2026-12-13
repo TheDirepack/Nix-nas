@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -114,13 +113,13 @@ func resourceDirectives(resources sessionResources) []string {
 	if resources.CPUQuotaPercent != nil {
 		lines = append( /*@ perm(1/2), @*/ lines, "CPUQuota="+strconv.FormatFloat(*resources.CPUQuotaPercent, 'f', -1, 64)+"%")
 	}
-	if resources.MemoryHighBytes != "" {
+	if resources.MemoryHighBytes.String() != "" {
 		lines = append( /*@ perm(1/2), @*/ lines, "MemoryHigh="+resources.MemoryHighBytes.String())
 	}
-	if resources.MemoryMaxBytes != "" {
+	if resources.MemoryMaxBytes.String() != "" {
 		lines = append( /*@ perm(1/2), @*/ lines, "MemoryMax="+resources.MemoryMaxBytes.String())
 	}
-	if resources.PidsMax != "" {
+	if resources.PidsMax.String() != "" {
 		lines = append( /*@ perm(1/2), @*/ lines, "TasksMax="+resources.PidsMax.String())
 	}
 	return lines
@@ -151,7 +150,7 @@ func sandboxDirectives(sandbox sessionSandbox) ([]string, error) {
 			return nil, err
 		}
 		value := path
-		if mount.SizeBytes != "" {
+		if mount.SizeBytes.String() != "" {
 			value += ":size=" + mount.SizeBytes.String()
 		}
 		lines = append( /*@ perm(1/2), @*/ lines, "TemporaryFileSystem="+systemdAttachmentQuote(value))
@@ -202,7 +201,7 @@ func runtimeIdentityDirectives(runtime systemdRuntime) ([]string, error) {
 
 func runtimeEnvironmentDirectives(runtime systemdRuntime) ([]string, error) {
 	var lines []string
-	for _, name := range slices.Sorted(maps.Keys(runtime.Environment)) {
+	for _, name := range sortedStringKeys(runtime.Environment) {
 		if name == "" || strings.ContainsRune(name, '=') || !v2request.SafeDirectiveValue(name) {
 			return nil, fmt.Errorf("invalid environment variable name %q", name)
 		}

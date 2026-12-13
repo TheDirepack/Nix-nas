@@ -6,8 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"maps"
-	"slices"
 	"strings"
 )
 
@@ -90,7 +88,7 @@ func podmanNetworkUnit(id, owner, name, vrf string, internal bool) string {
 
 func projectPodmanNetworks(effective networkEffective, firewalld bool) ([]podmanNetworkProjection, error) {
 	networks := []podmanNetworkProjection{}
-	for _, id := range slices.Sorted(maps.Keys(effective.Services)) {
+	for _, id := range effective.serviceIDs() {
 		service := effective.Services[id]
 		if !networkEnabled(service.Enabled) || !networkEnabled(service.Managed) || !containerNetworkRuntime(service.Runtime.Type) {
 			continue

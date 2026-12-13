@@ -111,3 +111,13 @@ preserves b.Mem()
 ensures n == len(s) && err == nil
 decreases _
 func (b *Buffer) WriteString(s string) (n int, err error)
+
+decreases _
+func HasSuffix(s []byte, suffix []byte) bool
+
+decreases _
+func Join(s [][]byte, sep []byte) []byte
+
+preserves b.Mem()
+decreases _
+func (b *Buffer) WriteByte(c byte) error

@@ -2,7 +2,10 @@ package main
 
 import (
 	"cmp"
+	"encoding/json"
 	"errors"
+	"maps"
+	"slices"
 	"testing"
 )
 
@@ -36,6 +39,48 @@ func TestCloseIntoRetainsBothErrors(t *testing.T) {
 			closeInto(&got, cleanupFailure{failure})
 			if errors.Is(got, operation) != (initial != nil) || errors.Is(got, closeErr) != (failure != nil) {
 				t.Fatalf("closeInto(%v, %v) returned %v", initial, failure, got)
+			}
+		}
+	}
+}
+
+func TestSortedKeysPreserveEmptyResultsAndOrder(t *testing.T) {
+	if sortedStringKeys(nil) != nil || sortedFileNames(map[string][]byte{}) != nil ||
+		sortedSetKeys(nil) != nil || sortedRawKeys(nil) != nil {
+		t.Fatal("empty key collection must retain the nil slice returned by slices.Sorted")
+	}
+	if (reconcileSet{}).sorted() == nil {
+		t.Fatal("empty reconcile lists must serialize as arrays")
+	}
+	want := []string{"a", "aa", "z"}
+	for name, keys := range map[string][]string{
+		"strings": sortedStringKeys(map[string]string{"z": "", "aa": "a", "a": "z"}),
+		"files":   sortedFileNames(map[string][]byte{"z": nil, "aa": nil, "a": nil}),
+		"set":     sortedSetKeys(map[string]bool{"z": false, "aa": true, "a": false}),
+		"raw":     sortedRawKeys(map[string]json.RawMessage{"z": nil, "aa": nil, "a": nil}),
+	} {
+		if !slices.Equal(keys, want) {
+			t.Errorf("%s: got %v, want %v", name, keys, want)
+		}
+	}
+}
+
+func TestReconcileSetCloneAndEquality(t *testing.T) {
+	cases := []reconcileSet{nil, {}, {"a": false}, {"b": false}, {"a": true}, {"a": true, "b": false}}
+	for _, a := range cases {
+		for _, b := range cases {
+			if a.equal(b) != maps.Equal(a, b) {
+				t.Errorf("equality differs for %v and %v", a, b)
+			}
+		}
+		clone := a.clone()
+		if (clone == nil) != (a == nil) || !maps.Equal(a, clone) {
+			t.Fatalf("clone of %#v: %#v", a, clone)
+		}
+		if clone != nil {
+			clone["extra"] = true
+			if a["extra"] {
+				t.Fatal("clone shares original map")
 			}
 		}
 	}

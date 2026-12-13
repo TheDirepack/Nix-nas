@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"maps"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -123,7 +122,7 @@ func sealGeneration(path string, gid int) error {
 		return err
 	}
 	defer root.Close()
-	var files, dirs []string
+	var files /*@@@*/, dirs /*@@@*/ []string
 	if err := fs.WalkDir(root.FS(), ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -234,7 +233,7 @@ func (publication generationPublication) publishChecked(syncDirectory func(strin
 		return "", err
 	}
 	parent := filepath.Dir(current)
-	links := slices.Sorted(maps.Keys(publication.Compatibility))
+	links := sortedStringKeys(publication.Compatibility)
 	for _, stable := range links {
 		relative := publication.Compatibility[stable]
 		if !v2request.SafeDirectiveValue(relative) || !filepath.IsLocal(relative) || filepath.Clean(relative) != relative || relative == "." {
