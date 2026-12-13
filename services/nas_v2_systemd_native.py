@@ -29,7 +29,7 @@ from nas_v2_apply_budget import document_budget
 from nas_v2_compose_import import ComposeImportError, import_compose
 from nas_v2_libvirt import LibvirtProjectionError, render_domain_xml, validate_domain_xml
 from nas_v2_quadlet import QuadletProjectionError, render_quadlet, validate_quadlets
-from nas_v2_systemd_attachments import SystemdAttachmentError, attachment_lines
+from nas_v2_systemd_attachments import EXEC_DESCRIPTOR_CREDENTIAL, SystemdAttachmentError, attachment_lines
 
 
 class SystemdProjectionError(RuntimeError):
@@ -41,6 +41,10 @@ APP_ROOT = pathlib.Path("/var/lib/nas-control/apps")
 # Individual probes stay bounded; activation budgets also cover dependencies.
 PERSISTENT_READINESS_TIMEOUT_MAX = 150
 _CTRL = ("\x00", "\r", "\n")
+_PROTECTED_STACK = (
+    "PartOf=nas-protected-services.target",
+    "ConditionPathExists=/run/nas-secrets/ready",
+)
 
 
 def _has_ctrl(value: str) -> bool:
@@ -212,6 +216,7 @@ def _restart_lines(service: dict[str, Any], runtime: dict[str, Any]) -> list[str
 def _unit_header(effective: dict[str, Any], service: dict[str, Any]) -> list[str]:
     return [
         "Description=" + _single_line(service["name"], field="service name"),
+        *_PROTECTED_STACK,
         *(["StopWhenUnneeded=yes"] if _is_on_demand(service) else []),
         *_dependency_lines(effective, service),
     ]
@@ -227,13 +232,18 @@ def _exec_unit(
 ) -> bytes:
     runtime = service["runtime"]
     kind = service["workload"]["kind"]
+    # The workload identity cannot traverse sealed generations. The manager
+    # reads the descriptor and delivers it in the unit's private credentials.
+    credential_source = _single_line(str(descriptor_path), field="exec descriptor path")
     lines = [
         "[Unit]",
         *_unit_header(effective, service),
         "",
         "[Service]",
         "Type=oneshot" if kind == "job" else "Type=simple",
-        f"ExecStart={_exec_quote(python_bin)} {_exec_quote(str(source_dir / 'nas_v2_exec_runner.py'))} --config {_exec_quote(str(descriptor_path))}",
+        f"LoadCredential={EXEC_DESCRIPTOR_CREDENTIAL}:{credential_source}",
+        f"ExecStart={_exec_quote(python_bin)} {_exec_quote(str(source_dir / 'nas_v2_exec_runner.py'))}"
+        f" --config %d/{EXEC_DESCRIPTOR_CREDENTIAL}",
         *_identity_lines(runtime),
         *_environment_lines(runtime),
         *_resource_lines(service),
@@ -343,8 +353,7 @@ def _existing_dropin(effective: dict[str, Any], service: dict[str, Any]) -> byte
 def _quadlet_source(effective: dict[str, Any], service_id: str, service: dict[str, Any]) -> bytes:
     unit_lines = [
         "Description=" + _single_line(service["name"], field="service name"),
-        "PartOf=nas-protected-services.target",
-        "ConditionPathExists=/run/nas-secrets/ready",
+        *_PROTECTED_STACK,
         *(["StopWhenUnneeded=yes"] if _is_on_demand(service) else []),
         *_dependency_lines(effective, service),
     ]
@@ -379,6 +388,7 @@ def _vm_unit(
             [
                 "[Unit]",
                 "Description=" + _single_line(service["name"], field="service name"),
+                *_PROTECTED_STACK,
                 f"Requires={libvirt_unit}",
                 f"After={libvirt_unit}",
                 *(["StopWhenUnneeded=yes"] if _is_on_demand(service) else []),
@@ -477,6 +487,7 @@ def _activation_units(
                 [
                     "[Unit]",
                     f"Description=Managed Services V2 activation socket for {service_id}.{route_id}",
+                    *_PROTECTED_STACK,
                     "",
                     "[Socket]",
                     f"ListenStream={spath}",
@@ -526,11 +537,14 @@ def _activation_units(
     return result
 
 
-def _timer_unit(service_id: str, owner: str, index: int, schedule: dict[str, Any]) -> tuple[str, bytes]:
+def _timer_unit(
+    service_id: str, owner: str, index: int, schedule: dict[str, Any], *, managed: bool
+) -> tuple[str, bytes]:
     unit = f"nas-v2-timer-{service_id}-{index}.timer"
     lines = [
         "[Unit]",
         f"Description=Managed Services V2 schedule {index} for {service_id}",
+        *(_PROTECTED_STACK if managed else ()),
         "",
         "[Timer]",
         f"Unit={owner}",
@@ -604,6 +618,7 @@ def _aggregate_unit(
     lines = [
         "[Unit]",
         "Description=" + _unit_value(service["name"], label="Compose service name"),
+        *_PROTECTED_STACK,
     ]
     workload = service["workload"]
     if service["managed"] and workload["kind"] == "daemon" and workload.get("activation") == "on-demand":
@@ -828,7 +843,7 @@ def generate_projection(
 
         if service["workload"]["kind"] == "job":
             for index, schedule in enumerate(service["workload"]["schedules"]):
-                timer, content = _timer_unit(service_id, owner, index, schedule)
+                timer, content = _timer_unit(service_id, owner, index, schedule, managed=managed)
                 tpath = unit_dir / timer
                 files[tpath] = content
                 links[timer] = str(tpath)

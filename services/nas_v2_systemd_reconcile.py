@@ -25,6 +25,7 @@ import time
 from typing import Any, Mapping
 
 from nas_common import fsync_directory as _fsync_directory
+from nas_v2_systemd_attachments import EXEC_DESCRIPTOR_CREDENTIAL
 
 
 class SystemdReconcileError(RuntimeError):
@@ -32,6 +33,7 @@ class SystemdReconcileError(RuntimeError):
 
 
 _UNIT = re.compile(r"^[A-Za-z0-9_.@:-]+\.(?:service|timer|target|path|socket)$")
+_GENERATED_OWNER = re.compile(r"nas-v2-([a-z][a-z0-9-]{0,63})\.service")
 _DROPIN = re.compile(r"^([A-Za-z0-9_.@:-]+\.(?:service|timer|target))\.d/50-nas-v2\.conf$")
 _QUADLET_DIRECT_CONTAINER = re.compile(r"^nas-v2-([a-z][a-z0-9-]{0,63})\.container$")
 _QUADLET_DIRECT_NETWORK = re.compile(r"^nas-v2-net-([a-z][a-z0-9-]{0,63})\.network$")
@@ -115,6 +117,24 @@ def _hash_file(path: pathlib.Path) -> str:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _projection_hash(source: pathlib.Path, target: str, projection_root: pathlib.Path) -> str:
+    owner = _GENERATED_OWNER.fullmatch(target)
+    if owner is None or source.name != target:
+        return _hash_file(source)
+
+    # A new generation changes the descriptor's absolute path even on an
+    # unchanged apply. Only the reserved credential directive can elide it.
+    descriptor = source.parent.parent / "descriptors" / f"{owner[1]}.exec.json"
+    escaped_path = str(descriptor).replace("%", "%%")
+    directive = f"\nLoadCredential={EXEC_DESCRIPTOR_CREDENTIAL}:{escaped_path}\n".encode()
+    data = source.read_bytes()
+    if directive in data:
+        descriptor = _source_under_current(projection_root, str(descriptor))
+        digest = _hash_file(descriptor)
+        data = data.replace(directive, f"\nLoadCredential={EXEC_DESCRIPTOR_CREDENTIAL}:{digest}\n".encode(), 1)
+    return hashlib.sha256(data).hexdigest()
 
 
 def _atomic_bytes(path: pathlib.Path, value: bytes) -> None:
@@ -274,7 +294,7 @@ def _parse_links(
             raise SystemdReconcileError(f"duplicate generated target {target_rel!r}")
         links[target_rel] = source
         affected_units[target_rel] = affected
-        hashes[target_rel] = _hash_file(source)
+        hashes[target_rel] = _projection_hash(source, target_rel, projection_root)
         if _read_owned_link(target_path, roots) != source:
             drift = True
     return links, affected_units, hashes, drift
