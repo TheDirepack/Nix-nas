@@ -1,0 +1,147 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func projectionOutput(t *testing.T, status int, input string, args ...string) string {
+	t.Helper()
+	var out, diag bytes.Buffer
+	got := run(t.Context(), "nas-v2", args, strings.NewReader(input), &out, &diag)
+	if got != status || (status != 0 && (diag.Len() == 0 || out.Len() != 0)) {
+		t.Fatalf("%v returned %d, want %d, stdout %q, stderr %q", args, got, status, &out, &diag)
+	}
+	if status != 0 {
+		return diag.String()
+	}
+	return out.String()
+}
+
+const routeFixture = `{
+ "schemaVersion":3,"services":{"demo":{"enabled":true,"name":"Demo"},"off":{"enabled":false}},
+ "derived":{"routes":[
+ {"service":"demo","route":"web","authMode":"identity","requiredCapability":"application.demo.access",
+ "exposure":{"type":"path","paths":["/demo","/demo/admin/"]},"target":{"type":"https","host":"::1","port":8443},
+ "proxy":{"requestHeaders":{"X-Origin":"{http.request.host}"},"responseHeaders":{"X-Frame-Options":"DENY"},
+ "requireHeaders":{"X-Test":"yes"},"removeRequestHeaders":["X-Untrusted"],"trustedIdentityHeaders":["Remote-User"],"stripPrefix":"/demo"},
+ "portal":{"visible":true,"order":2}},
+ {"service":"demo","route":"ui","authMode":"identity","requiredCapability":"application.demo.access",
+ "exposure":{"type":"hostname","hostnames":["ui.example.test"],"path":"/"},"target":{"type":"unix-http","socket":"/run/demo.sock"},
+ "portal":{"visible":true,"order":1,"title":"UI"}},
+ {"service":"off","route":"unused","portal":{"visible":true}}
+ ]}}`
+
+func TestRouteProjections(t *testing.T) {
+	dir := v2TestFixturePath(t, "NAS_V2_TEST_POLICY_DIR", "services/nas_policy")
+	args := []string{"caddy-project", "--identity-headers", filepath.Join(dir, "identity-headers.json"), "--probe-policy", filepath.Join(dir, "proxy-probes.caddy"), "--admin-group", "nas_admin"}
+	rendered := projectionOutput(t, 0, routeFixture, args...)
+	for _, part := range []string{`path "/demo/admin/" "/demo/admin" "/demo/admin/*"`, "request_header -Remote-User", "forward_auth 127.0.0.1:1022", "not header_regexp X-Authentik-Groups", "reverse_proxy [::1]:8443", "transport http", "https://ui.example.test", "reverse_proxy unix//run/demo.sock", "request_header -X-Untrusted", `header_down X-Frame-Options "DENY"`, `not header X-Test "yes"`} {
+		if !strings.Contains(rendered, part) {
+			t.Errorf("missing %q in %s", part, rendered)
+		}
+	}
+	if strings.Index(rendered, `path "/demo/admin/"`) >= strings.Index(rendered, `path "/demo"`) || strings.Index(rendered, "request_header -Remote-User") >= strings.Index(rendered, "forward_auth") || strings.Contains(rendered, "unused") {
+		t.Fatal(rendered)
+	}
+	for before, after := range map[string]string{"{http.request.host}": "{env.SECRET}", "X-Origin": "remote-user", "/run/demo.sock": "/run/../demo.sock", "ui.example.test": "NAS.local", "/demo/admin/": "/Outpost.goauthentik.io/auth", "application.demo.access": "application.other.access", `"stripPrefix":"/demo"`: `"stripPrefix":"/{file.foo}"`} {
+		t.Run(before, func(t *testing.T) { projectionOutput(t, 1, strings.Replace(routeFixture, before, after, 1), args...) })
+	}
+	var portal portalProjection
+	raw := projectionOutput(t, 0, routeFixture, "portal-project", "--admin-group", "nas_admin")
+	if err := json.Unmarshal([]byte(raw), &portal); err != nil || len(portal.Entries) != 2 || portal.Entries[0].URL != "https://ui.example.test/" || portal.Entries[1].URL != "/demo" || !slices.Equal(portal.Entries[1].Access.Groups, []string{"application.demo.access", "nas_admin"}) {
+		t.Fatal(raw, err)
+	}
+	for before, after := range map[string]string{`"order":2`: `"order":2.5`, `"/demo"`: `"//evil.test"`, "application.demo.access": ""} {
+		projectionOutput(t, 1, strings.Replace(routeFixture, before, after, 1), "portal-project")
+	}
+}
+
+func TestActivationProjectionCLI(t *testing.T) {
+	const packet = `{"owner":"demo.service","service":"demo","idleSeconds":60,"hasReadiness":true,"routeIDs":{"web":{}},"derivedRoutes":[{"service":"demo","route":"web","authMode":"identity","target":{"type":"http","host":"127.0.0.1","port":8080}}]}`
+	args := []string{"activation-project", "--systemctl", "/usr/bin/systemctl"}
+	var units []activationUnits
+	raw := projectionOutput(t, 0, packet, args...)
+	if err := json.Unmarshal([]byte(raw), &units); err != nil || len(units) != 1 || !strings.Contains(units[0].Socket, "ListenStream=/run/nas-control/activate/demo-web.sock") || !strings.Contains(units[0].Proxy, "Requires=demo.service nas-v2-activate-demo-web.socket nas-v2-ready-demo.service") || !strings.Contains(units[0].Proxy, "--exit-idle-time=60s") {
+		t.Fatal(raw, err)
+	}
+	for before, after := range map[string]string{"demo.service": "-bad.service", "identity": "upstream", "60": "0", `"web":{}`: `"missing":{}`} {
+		projectionOutput(t, 1, strings.Replace(packet, before, after, 1), args...)
+	}
+}
+
+func TestApplyBudgetSnapshotCLI(t *testing.T) {
+	const document = `{"services":{"web":{"dependencies":[{"service":"db","condition":"ready"}]},"db":{"readiness":{"timeoutSeconds":20}}}}`
+	root := t.TempDir()
+	desired, state := filepath.Join(root, "services.yaml"), filepath.Join(root, "state.json")
+	if err := os.WriteFile(desired, []byte(document), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var budget applyBudget
+	raw := projectionOutput(t, 0, "", "apply-budget", "--desired", desired, "--state", state)
+	if err := json.Unmarshal([]byte(raw), &budget); err != nil || budget.DesiredSHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(document))) || budget.CommandSeconds != 420 || budget.TransactionSeconds != 1890 {
+		t.Fatal(raw, err)
+	}
+	packet := `{"document":` + document + `,"previous":{"ownedUnits":["old.service"],"activationTimeoutSeconds":500}}`
+	raw = projectionOutput(t, 0, packet, "apply-budget", "--document-stdin")
+	var next applyBudget
+	if err := json.Unmarshal([]byte(raw), &next); err != nil || next.CommandSeconds != 500 || next.TransactionSeconds != budget.TransactionSeconds+680 || next.DesiredSHA256 != "" {
+		t.Fatal(raw, err)
+	}
+	projectionOutput(t, 1, strings.Replace(packet, "500", "-1", 1), "apply-budget", "--document-stdin")
+	projectionOutput(t, 1, strings.Replace(packet, "20", "3601", 1), "apply-budget", "--document-stdin")
+}
+
+func TestCompiledExamplesShareActivationAndNetworkTargets(t *testing.T) {
+	schema := v2TestFixturePath(t, "NAS_V2_TEST_SCHEMA", "schemas/managed-services-v3.schema.json")
+	examples := v2TestFixturePath(t, "NAS_V2_TEST_EXAMPLES", "spec/managed-services/examples")
+	policy := v2TestFixturePath(t, "NAS_V2_TEST_POLICY_DIR", "services/nas_policy")
+	effective := projectionOutput(t, 0, "", "effective", "--spec", examples, "--schema", schema, "--no-platform")
+	root := t.TempDir()
+	raw := projectionOutput(t, 0, effective, "systemd-project", "--output-dir", root,
+		"--systemctl", "/usr/bin/systemctl", "--runner", "/usr/bin/nas-v2")
+	var system systemdProjection
+	if err := json.Unmarshal([]byte(raw), &system); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"example.service", "nas-v2-activate-web-main.socket", "nas-v2-timer-nightly-job-0.timer"}
+	if !slices.Equal(system.Manifest.StartUnits, want) {
+		t.Fatalf("unexpected boot units %v", system.Manifest.StartUnits)
+	}
+	socket := string(system.Files[filepath.Join(root, "units", want[1])])
+	caddy := projectionOutput(t, 0, effective, "caddy-project", "--identity-headers", filepath.Join(policy, "identity-headers.json"),
+		"--probe-policy", filepath.Join(policy, "proxy-probes.caddy"))
+	const path = "/run/nas-control/activate/web-main.sock"
+	if !strings.Contains(socket, "ListenStream="+path+"\n") || !strings.Contains(caddy, "reverse_proxy unix/"+path+" {") {
+		t.Fatalf("activation socket and Caddy disagree:\n%s\n%s", socket, caddy)
+	}
+	var networks []podmanNetworkProjection
+	raw = projectionOutput(t, 0, effective, "podman-networks")
+	if err := json.Unmarshal([]byte(raw), &networks); err != nil || len(networks) != 1 {
+		t.Fatal(raw, err)
+	}
+	container := string(system.Files[filepath.Join(root, "quadlet", "nas-v2-web.container")])
+	if !strings.Contains(container, "Network="+networks[0].Reference+"\n") || !strings.Contains(container, `PublishPort="127.0.0.1:8080:8080/tcp"`) {
+		t.Fatal(container)
+	}
+	raw = projectionOutput(t, 0, effective, "firewall-project", "--scope", "applications")
+	var firewall struct {
+		Objects []struct{ Kind, Interface string }
+	}
+	if err := json.Unmarshal([]byte(raw), &firewall); err != nil {
+		t.Fatal(err)
+	}
+	for _, obj := range firewall.Objects {
+		if obj.Kind == "zone" && obj.Interface != "" && strings.Contains(networks[0].Source, "InterfaceName="+obj.Interface+"\n") {
+			return
+		}
+	}
+	t.Fatalf("no firewall zone for %s in %s", networks[0].Source, raw)
+}
