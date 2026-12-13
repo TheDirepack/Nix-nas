@@ -42,6 +42,7 @@ func (out *validatorDiagnostic) Write(data []byte) (int, error) {
 }
 
 func validateNativeArtifact(ctx context.Context, binary, command, hostname string, probes, content []byte) (err error) {
+	// @ share err
 	dir, err := os.MkdirTemp("", "nas-v2-validate-")
 	if err != nil {
 		return err
@@ -86,9 +87,9 @@ func runPinnedValidator(ctx context.Context, binary, label, dir string, env []st
 	defer cancel()
 	cmd := exec.CommandContext(deadline, pinned.String(), args...) // #nosec G204 G702 -- pinned validator and private staged file paths
 	cmd.Dir = dir
-	cmd.Env = append(cmd.Environ(), env...)
+	cmd.Env = append( /*@ perm(1/2), @*/ cmd.Environ(), env...)
 	cmd.WaitDelay = time.Second
-	var diagnostic validatorDiagnostic
+	var diagnostic /*@@@*/ validatorDiagnostic
 	cmd.Stdout, cmd.Stderr = &diagnostic, &diagnostic
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("%s: %w: %s", label, err, strings.TrimSpace(diagnostic.String()))

@@ -29,3 +29,9 @@ func Join(elem_ ...string) (r0 string)
 
 decreases _
 func Rel(basepath string, target string) (string, error)
+
+decreases _
+func Ext(path string) string
+
+decreases _
+func Abs(path string) (string, error)

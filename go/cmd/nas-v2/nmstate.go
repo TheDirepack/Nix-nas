@@ -118,7 +118,7 @@ func compileVLANs(effective vlanEffective, defaultParent string) (nmstateInterfa
 			return nmstateInterfaces{}, errors.New("network VLAN interface name collision")
 		}
 		names[vlanInterface], names[vrfInterface] = true, true
-		result.Interfaces = append(result.Interfaces,
+		result.Interfaces = append( /*@ perm(1/2), @*/ result.Interfaces,
 			nmstateInterface{
 				Name: vlanInterface, Type: "vlan", State: "up",
 				VLAN: map[string]any{"base-iface": value.parent, "id": value.id},
@@ -145,7 +145,7 @@ func staleVLANs(desired, current nmstateInterfaces) []string {
 			stale[entry.Name] = true
 		}
 	}
-	return append([]string{}, slices.Sorted(maps.Keys(stale))...)
+	return append( /*@ perm(1/2), @*/ []string{}, slices.Sorted(maps.Keys(stale))...)
 }
 
 func nmstateCommand(parent context.Context, seconds int, executable string, input io.Reader, args ...string) ([]byte, error) {
@@ -156,7 +156,7 @@ func nmstateCommand(parent context.Context, seconds int, executable string, inpu
 	result, err := cmd.Output()
 	if err != nil {
 		detail := strings.TrimSpace(string(result))
-		var exit *exec.ExitError
+		var exit /*@@@*/ *exec.ExitError
 		if errors.As(err, &exit) && len(exit.Stderr) != 0 {
 			detail = strings.TrimSpace(string(exit.Stderr))
 		}
@@ -174,20 +174,20 @@ func reconcileVLANs(ctx context.Context, effective vlanEffective, parent, execut
 	if err != nil {
 		return nil, err
 	}
-	var current nmstateInterfaces
+	var current /*@@@*/ nmstateInterfaces
 	if err := json.Unmarshal(reported, &current); err != nil || current.Interfaces == nil {
 		return nil, errors.New("nmstatectl show returned an invalid interface list")
 	}
 	stale := staleVLANs(desired, current)
 	names := make([]string, 0, len(desired.Interfaces))
 	for _, entry := range desired.Interfaces {
-		names = append(names, entry.Name)
+		names = append( /*@ perm(1/2), @*/ names, entry.Name)
 	}
 	// VRFs reference the VLAN as a port, so delete the VRFs first.
 	for _, prefix := range []string{"nv2vrf", "nv2vl"} {
 		for _, name := range stale {
 			if strings.HasPrefix(name, prefix) {
-				desired.Interfaces = append(desired.Interfaces, nmstateInterface{Name: name, State: "absent"})
+				desired.Interfaces = append( /*@ perm(1/2), @*/ desired.Interfaces, nmstateInterface{Name: name, State: "absent"})
 			}
 		}
 	}
@@ -218,7 +218,7 @@ func runNMState(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		fmt.Fprintln(stderr, "usage: nas-v2 nmstate-reconcile --effective FILE [--nmstatectl FILE] [--vlan-parent NAME]")
 		return 2
 	}
-	var effective vlanEffective
+	var effective /*@@@*/ vlanEffective
 	err := readDescriptor(*path, &effective)
 	if err == nil {
 		var result map[string]any

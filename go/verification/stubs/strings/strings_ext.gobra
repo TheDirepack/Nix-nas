@@ -21,3 +21,29 @@ func (r *Replacer) Replace(s string) (r0 string)
 
 type Replacer struct {
 }
+
+type Builder struct {}
+
+decreases _
+func (b *Builder) WriteString(s string) (int, error)
+
+decreases _
+func (b *Builder) WriteByte(c byte) error
+
+decreases _
+func (b *Builder) Write(p []byte) (int, error)
+
+decreases _
+func (b *Builder) String() string
+
+decreases _
+func (b *Builder) Len() int
+
+decreases _
+func (b *Builder) Grow(n int)
+
+decreases _
+func (b *Builder) WriteRune(r rune) (int, error)
+
+decreases _
+func (b *Builder) Reset()

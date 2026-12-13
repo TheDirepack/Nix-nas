@@ -108,9 +108,9 @@ func sessionStorage(state sessionProjectionInput, service sessionService) ([]str
 		if attachment.Access == "write" {
 			access = "rw"
 		}
-		bindings = append(bindings, sessionFingerprintBinding{attachment.Resource, resource.Path, resource.PathTemplate, resource.Scope})
+		bindings = append( /*@ perm(1/2), @*/ bindings, sessionFingerprintBinding{attachment.Resource, resource.Path, resource.PathTemplate, resource.Scope})
 		if resource.Scope == "" || resource.Scope == "system" {
-			args = append(args, "--volume", resource.Path+":"+attachment.MountPath+":"+access)
+			args = append( /*@ perm(1/2), @*/ args, "--volume", resource.Path+":"+attachment.MountPath+":"+access)
 			continue
 		}
 		volume := sessionVolume{
@@ -120,7 +120,7 @@ func sessionStorage(state sessionProjectionInput, service sessionService) ([]str
 		if err := volume.validate(); err != nil {
 			return nil, nil, nil, false, err
 		}
-		volumes = append(volumes, volume)
+		volumes = append( /*@ perm(1/2), @*/ volumes, volume)
 		requiresUser = requiresUser || resource.Scope == "user"
 	}
 	return args, volumes, bindings, requiresUser, nil
@@ -140,10 +140,10 @@ func sessionCredentials(state sessionProjectionInput, service sessionService) ([
 		if _, err := cleanSessionPath(credential.Path); err != nil {
 			return nil, nil, err
 		}
-		bindings = append(bindings, sessionFingerprintBinding{Name: attachment.Credential, Path: credential.Path})
+		bindings = append( /*@ perm(1/2), @*/ bindings, sessionFingerprintBinding{Name: attachment.Credential, Path: credential.Path})
 		switch attachment.Use {
 		case "environment-file":
-			args = append(args, "--env-file", credential.Path)
+			args = append( /*@ perm(1/2), @*/ args, "--env-file", credential.Path)
 		case "file":
 			if attachment.MountPath == "" {
 				return nil, nil, errors.New("session file credential requires mountPath")
@@ -151,7 +151,7 @@ func sessionCredentials(state sessionProjectionInput, service sessionService) ([
 			if _, err := cleanSessionPath(attachment.MountPath); err != nil {
 				return nil, nil, err
 			}
-			args = append(args, "--volume", credential.Path+":"+attachment.MountPath+":ro")
+			args = append( /*@ perm(1/2), @*/ args, "--volume", credential.Path+":"+attachment.MountPath+":ro")
 		default:
 			return nil, nil, errors.New("direct-OCI session native-reference credentials require Podman secret reconciliation")
 		}
@@ -162,7 +162,7 @@ func sessionCredentials(state sessionProjectionInput, service sessionService) ([
 func (resources sessionResources) args() ([]string, error) {
 	var args []string
 	if resources.CPUQuotaPercent != nil {
-		args = append(args, "--cpus", strconv.FormatFloat(*resources.CPUQuotaPercent/100, 'g', 12, 64))
+		args = append( /*@ perm(1/2), @*/ args, "--cpus", strconv.FormatFloat(*resources.CPUQuotaPercent/100, 'g', 12, 64))
 	}
 	for _, resourceFlag := range []struct {
 		flag, suffix string
@@ -173,7 +173,7 @@ func (resources sessionResources) args() ([]string, error) {
 		{"--pids-limit", "", resources.PidsMax},
 	} {
 		if resourceFlag.value != "" {
-			args = append(args, resourceFlag.flag, resourceFlag.value.String()+resourceFlag.suffix)
+			args = append( /*@ perm(1/2), @*/ args, resourceFlag.flag, resourceFlag.value.String()+resourceFlag.suffix)
 		}
 	}
 	for _, accelerator := range resources.Accelerators {
@@ -184,7 +184,7 @@ func (resources sessionResources) args() ([]string, error) {
 			if accelerator.Target != nil {
 				return nil, errors.New("CDI accelerator selectors may not declare a device-path target")
 			}
-			args = append(args, "--device", accelerator.Device)
+			args = append( /*@ perm(1/2), @*/ args, "--device", accelerator.Device)
 			continue
 		}
 		if !strings.HasPrefix(accelerator.Device, "/dev/") {
@@ -200,7 +200,7 @@ func (resources sessionResources) args() ([]string, error) {
 			}
 			destination = *accelerator.Target
 		}
-		args = append(args, "--device", accelerator.Device+":"+destination+":rw")
+		args = append( /*@ perm(1/2), @*/ args, "--device", accelerator.Device+":"+destination+":rw")
 	}
 	return args, nil
 }
@@ -214,16 +214,16 @@ func (sandbox sessionSandbox) args() ([]string, error) {
 	}
 	var args []string
 	if sandbox.ReadOnlyRoot != nil && *sandbox.ReadOnlyRoot {
-		args = append(args, "--read-only")
+		args = append( /*@ perm(1/2), @*/ args, "--read-only")
 	}
 	if sandbox.NoNewPrivileges != nil && *sandbox.NoNewPrivileges {
-		args = append(args, "--security-opt", "no-new-privileges")
+		args = append( /*@ perm(1/2), @*/ args, "--security-opt", "no-new-privileges")
 	}
 	for _, capability := range sandbox.AddCapabilities {
-		args = append(args, "--cap-add", capability)
+		args = append( /*@ perm(1/2), @*/ args, "--cap-add", capability)
 	}
 	for _, capability := range sandbox.DropCapabilities {
-		args = append(args, "--cap-drop", capability)
+		args = append( /*@ perm(1/2), @*/ args, "--cap-drop", capability)
 	}
 	for _, mount := range sandbox.Tmpfs {
 		path, err := validateSandboxPath("tmpfs path", mount.Path)
@@ -234,7 +234,7 @@ func (sandbox sessionSandbox) args() ([]string, error) {
 		if mount.SizeBytes != "" {
 			value += ":size=" + mount.SizeBytes.String()
 		}
-		args = append(args, "--tmpfs", value)
+		args = append( /*@ perm(1/2), @*/ args, "--tmpfs", value)
 	}
 	return args, nil
 }
@@ -310,7 +310,7 @@ func projectSession(state sessionProjectionInput, network networkEffective, proj
 		networkUnit = strings.TrimSuffix(reference, ".network") + "-network.service"
 	}
 
-	storage, volumes, storageBindings, requiresUser, err := sessionStorage(state, service)
+	storage, volumes, storageBindings, requiresUser /*@@@*/, err := sessionStorage(state, service)
 	if err != nil {
 		return err
 	}
@@ -379,13 +379,13 @@ func projectSessions(state sessionProjectionInput, network networkEffective, sys
 		if !v2ServiceID.MatchString(id) {
 			return nil, fmt.Errorf("invalid V2 session service ID %q", id)
 		}
-		projection := projectedSession{ServiceID: id, Target: "nas-v2-session-" + id + ".target"}
+		projection /*@@@*/ := projectedSession{ServiceID: id, Target: "nas-v2-session-" + id + ".target"}
 		if networkEnabled(policy.Enabled) {
 			if err := projectSession(state, network, &projection, systemctl, podman); err != nil {
 				return nil, err
 			}
 		}
-		out = append(out, projection)
+		out = append( /*@ perm(1/2), @*/ out, projection)
 	}
 	return out, nil
 }
@@ -402,11 +402,11 @@ func runSessionProjection(args []string, input io.Reader, stdout, stderr io.Writ
 	if err == nil && len(raw) > maxEffectiveBytes {
 		err = errors.New("effective session state exceeds its size limit")
 	}
-	var state sessionProjectionInput
+	var state /*@@@*/ sessionProjectionInput
 	if err == nil {
 		err = json.Unmarshal(raw, &state)
 	}
-	var network networkEffective
+	var network /*@@@*/ networkEffective
 	if err == nil {
 		err = json.Unmarshal(raw, &network)
 	}

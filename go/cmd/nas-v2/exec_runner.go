@@ -60,7 +60,7 @@ func (d execDescriptor) validate() error {
 }
 
 func executeDescriptor(path string) error {
-	var descriptor *execDescriptor
+	var descriptor /*@@@*/ *execDescriptor
 	if err := readDescriptor(path, &descriptor); err != nil {
 		return fmt.Errorf("unable to read exec descriptor: %w", err)
 	}

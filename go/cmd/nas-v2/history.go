@@ -41,21 +41,21 @@ func (history desiredHistory) gitCommand(ctx context.Context, repository bool, i
 		"-c", "commit.gpgSign=false",
 	}
 	if repository {
-		options = append(options, "--git-dir="+history.repository)
+		options = append( /*@ perm(1/2), @*/ options, "--git-dir="+history.repository)
 	}
-	command := exec.CommandContext(ctx, history.git, append(options, args...)...) // #nosec G204 G702 -- Nix pins Git; commands use fixed refs and validated revisions
+	command := exec.CommandContext(ctx, history.git, append( /*@ perm(1/2), @*/ options, args...)...) // #nosec G204 G702 -- Nix pins Git; commands use fixed refs and validated revisions
 	for _, entry := range os.Environ() {
 		if !strings.HasPrefix(entry, "GIT_") {
-			command.Env = append(command.Env, entry)
+			command.Env = append( /*@ perm(1/2), @*/ command.Env, entry)
 		}
 	}
-	command.Env = append(command.Env, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0")
+	command.Env = append( /*@ perm(1/2), @*/ command.Env, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0")
 	command.Stdin = bytes.NewReader(input)
-	var stdout, stderr bytes.Buffer
+	var stdout /*@@@*/, stderr /*@@@*/ bytes.Buffer
 	command.Stdout, command.Stderr = &stdout, &stderr
 	err = command.Run()
 	if err != nil {
-		var exit *exec.ExitError
+		var exit /*@@@*/ *exec.ExitError
 		if ctx.Err() == nil && errors.As(err, &exit) && exit.ExitCode() >= 0 {
 			return nil, exit.ExitCode(), fmt.Errorf("Git %s failed: %.4000s", args[0], strings.TrimSpace(stderr.String()))
 		}
@@ -150,7 +150,7 @@ func (history desiredHistory) commit(ctx context.Context, tree, parent, message 
 	}
 	args := []string{"commit-tree", tree, "-m", message}
 	if parent != "" {
-		args = append(args, "-p", parent)
+		args = append( /*@ perm(1/2), @*/ args, "-p", parent)
 	}
 	made, err := history.execute(ctx, nil, args...)
 	if err != nil {
@@ -266,7 +266,7 @@ func (history desiredHistory) mark(ctx context.Context, requested string) (map[s
 	}
 	edits := []string{updateHistoryRef(appliedRef, verified, applied)}
 	if applied != "" || previous != "" {
-		edits = append(edits, updateHistoryRef(previousAppliedRef, applied, previous))
+		edits = append( /*@ perm(1/2), @*/ edits, updateHistoryRef(previousAppliedRef, applied, previous))
 	}
 	if err := history.update(ctx, edits...); err != nil {
 		return nil, err
@@ -375,13 +375,13 @@ func (history desiredHistory) restore(ctx context.Context, failed, message strin
 	}
 	var edits []string
 	if next != head {
-		edits = append(edits, updateHistoryRef(desiredRef, next, head))
+		edits = append( /*@ perm(1/2), @*/ edits, updateHistoryRef(desiredRef, next, head))
 	}
 	if target != applied {
-		edits = append(edits, updateHistoryRef(appliedRef, target, applied))
+		edits = append( /*@ perm(1/2), @*/ edits, updateHistoryRef(appliedRef, target, applied))
 	}
 	if previous != "" {
-		edits = append(edits, updateHistoryRef(previousAppliedRef, "", previous))
+		edits = append( /*@ perm(1/2), @*/ edits, updateHistoryRef(previousAppliedRef, "", previous))
 	}
 	if len(edits) != 0 {
 		if err := history.update(ctx, edits...); err != nil {
@@ -425,7 +425,7 @@ func (history desiredHistory) status(ctx context.Context) (map[string]any, error
 }
 
 func runHistory(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	var history desiredHistory
+	var history /*@@@*/ desiredHistory
 	flags := flag.NewFlagSet("history", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.StringVar(&history.authority, "authority", "/var/lib/nas-control/services.yaml", "desired-state authority file")

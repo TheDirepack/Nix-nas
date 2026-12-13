@@ -20,7 +20,7 @@ func projectionJSON(value any) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append(raw, '\n'), nil
+	return append( /*@ perm(1/2), @*/ raw, '\n'), nil
 }
 
 func projectionJSONFile(path string, mode fs.FileMode, value any) (v2apply.File, error) {
@@ -34,7 +34,7 @@ type caddyApplyOptions struct {
 }
 
 func readCaddyProjectionPolicy(options caddyApplyOptions) (caddyPolicy, []byte, error) {
-	policy := caddyPolicy{upstream: options.upstream, adminGroup: options.adminGroup}
+	policy /*@@@*/ := caddyPolicy{upstream: options.upstream, adminGroup: options.adminGroup}
 	if !caddyHostname.MatchString(options.lanHost) || !safeCaddyAddress(options.upstream) ||
 		!strings.HasPrefix(options.authentikPath, "/") || !v2request.SafeDirectiveValue(options.authentikPath) {
 		return policy, nil, errors.New("invalid appliance hostname, Authentik upstream or Authentik path")
@@ -59,7 +59,7 @@ func readCaddyProjectionPolicy(options caddyApplyOptions) (caddyPolicy, []byte, 
 }
 
 func applyCaddyProjection(ctx context.Context, raw []byte, config caddyApplyOptions) (v2apply.File, error) {
-	var state caddyEffective
+	var state /*@@@*/ caddyEffective
 	if err := json.Unmarshal(raw, &state); err != nil {
 		return v2apply.File{}, err
 	}
@@ -79,7 +79,7 @@ func applyCaddyProjection(ctx context.Context, raw []byte, config caddyApplyOpti
 }
 
 func applyPortalProjection(raw []byte, path, adminGroup string) (v2apply.File, error) {
-	var state portalEffective
+	var state /*@@@*/ portalEffective
 	if err := json.Unmarshal(raw, &state); err != nil {
 		return v2apply.File{}, err
 	}
@@ -91,7 +91,7 @@ func applyPortalProjection(raw []byte, path, adminGroup string) (v2apply.File, e
 }
 
 func applyBackupProjection(raw []byte, inventory, paths string) ([]v2apply.File, error) {
-	var effective backupEffective
+	var effective /*@@@*/ backupEffective
 	if err := json.Unmarshal(raw, &effective); err != nil {
 		return nil, err
 	}
@@ -174,7 +174,7 @@ func augmentV2Networks(projection *systemdProjection, network networkEffective, 
 			return fmt.Errorf("duplicate Quadlet network target %q", entry.Reference)
 		}
 		projection.Files[path] = []byte(entry.Source)
-		projection.Manifest.QuadletLinks = append(projection.Manifest.QuadletLinks, reconcileLink{Target: entry.Reference, Source: path})
+		projection.Manifest.QuadletLinks = append( /*@ perm(1/2), @*/ projection.Manifest.QuadletLinks, reconcileLink{Target: entry.Reference, Source: path})
 		if entry.Dependency == "" {
 			continue
 		}
@@ -182,7 +182,7 @@ func augmentV2Networks(projection *systemdProjection, network networkEffective, 
 		if !ok {
 			return fmt.Errorf("isolated Compose owner %q is missing its generated systemd source", entry.Owner)
 		}
-		projection.Files[links[entry.Owner]] = append(owner, fmt.Appendf(nil, "\n[Unit]\nRequires=%s\nAfter=%s\n", entry.Dependency, entry.Dependency)...)
+		projection.Files[links[entry.Owner]] = append( /*@ perm(1/2), @*/ owner, fmt.Appendf(nil, "\n[Unit]\nRequires=%s\nAfter=%s\n", entry.Dependency, entry.Dependency)...)
 	}
 	sortProjectionLinks(projection.Manifest.QuadletLinks)
 	return nil
@@ -193,7 +193,7 @@ func sortProjectionLinks(links []reconcileLink) {
 }
 
 func applySourceWatches(ctx context.Context, projection *systemdProjection, networkRaw []byte, options systemdProjectionOptions, analyzer string) error {
-	var state struct{ Services map[string]sourceWatchService }
+	var state /*@@@*/ struct{ Services map[string]sourceWatchService }
 	if err := json.Unmarshal(networkRaw, &state); err != nil {
 		return err
 	}
@@ -213,9 +213,9 @@ func applySourceWatches(ctx context.Context, projection *systemdProjection, netw
 		}
 		projection.Files[path] = []byte(watches[name])
 		manifest := &projection.Manifest
-		manifest.Links = append(manifest.Links, reconcileLink{Target: name, Source: path})
-		manifest.OwnedUnits = append(manifest.OwnedUnits, name)
-		manifest.StartUnits = append(manifest.StartUnits, name)
+		manifest.Links = append( /*@ perm(1/2), @*/ manifest.Links, reconcileLink{Target: name, Source: path})
+		manifest.OwnedUnits = append( /*@ perm(1/2), @*/ manifest.OwnedUnits, name)
+		manifest.StartUnits = append( /*@ perm(1/2), @*/ manifest.StartUnits, name)
 	}
 	sortProjectionLinks(projection.Manifest.Links)
 	slices.Sort(projection.Manifest.OwnedUnits)
@@ -228,9 +228,9 @@ func applySourceWatches(ctx context.Context, projection *systemdProjection, netw
 func appendSessionProjection(projection *systemdProjection, sessions []projectedSession, output string) error {
 	manifest := &projection.Manifest
 	for _, entry := range sessions {
-		manifest.OwnedUnits = append(manifest.OwnedUnits, entry.Target)
+		manifest.OwnedUnits = append( /*@ perm(1/2), @*/ manifest.OwnedUnits, entry.Target)
 		if entry.Descriptor == nil {
-			manifest.StopUnits = append(manifest.StopUnits, entry.Target)
+			manifest.StopUnits = append( /*@ perm(1/2), @*/ manifest.StopUnits, entry.Target)
 			continue
 		}
 		target := filepath.Join(output, "units", entry.Target)
@@ -245,7 +245,7 @@ func appendSessionProjection(projection *systemdProjection, sessions []projected
 			return err
 		}
 		projection.Files[target], projection.Files[descriptor] = []byte(entry.Unit), data
-		manifest.Links = append(manifest.Links, reconcileLink{Target: entry.Target, Source: target})
+		manifest.Links = append( /*@ perm(1/2), @*/ manifest.Links, reconcileLink{Target: entry.Target, Source: target})
 		manifest.Fingerprints[entry.Target] = entry.Fingerprint
 	}
 	sortProjectionLinks(manifest.Links)
@@ -256,7 +256,7 @@ func appendSessionProjection(projection *systemdProjection, sessions []projected
 
 func applySystemdProjection(ctx context.Context, raw []byte, network networkEffective, options systemdProjectionOptions,
 	tools systemdValidationTools, firewalld bool) ([]v2apply.File, error) {
-	projection, err := projectSystemd(ctx, raw, options)
+	projection /*@@@*/, err := projectSystemd(ctx, raw, options)
 	if err != nil {
 		return nil, err
 	}
@@ -271,11 +271,11 @@ func applySystemdProjection(ctx context.Context, raw []byte, network networkEffe
 	}
 	files := make([]v2apply.File, 0, len(projection.Files)+1)
 	for _, path := range slices.Sorted(maps.Keys(projection.Files)) {
-		files = append(files, v2apply.File{Path: path, Data: projection.Files[path], Mode: 0o644})
+		files = append( /*@ perm(1/2), @*/ files, v2apply.File{Path: path, Data: projection.Files[path], Mode: 0o644})
 	}
 	manifest, err := projectionJSONFile(filepath.Join(options.output, "manifest.json"), 0o644, projection.Manifest)
 	if err != nil {
 		return nil, err
 	}
-	return append(files, manifest), nil
+	return append( /*@ perm(1/2), @*/ files, manifest), nil
 }

@@ -164,12 +164,12 @@ func seedAuthority(options seedOptions) (seedResult, error) {
 	if err := removeDurableMarker(options.Marker); err != nil {
 		return seedResult{}, err
 	}
-	services := len(effective["services"].(map[string]any))
+	services /*@@@*/ := len(effective["services"].(map[string]any))
 	return seedResult{Changed: true, Reason: "initial-seed", Services: &services}, nil
 }
 
 func runSeed(args []string, stdout, stderr io.Writer) int {
-	var options seedOptions
+	var options /*@@@*/ seedOptions
 	flags := flag.NewFlagSet("seed", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.StringVar(&options.Desired, "desired", "", "desired authority YAML file")

@@ -22,3 +22,9 @@ type URL struct {
 
 type Userinfo struct {
 }
+
+decreases _
+func (u *URL) Port() string
+
+decreases _
+func (u *URL) Hostname() string

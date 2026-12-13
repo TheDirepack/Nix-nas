@@ -152,7 +152,7 @@ func interpolationInCompose(value any) bool {
 }
 
 func inspectComposeCommand(value string) (bool, error) {
-	var word strings.Builder
+	var word /*@@@*/ strings.Builder
 	var quote rune
 	escaped, found := false, false
 	for _, char := range value {
@@ -239,14 +239,14 @@ func (builder composeOverride) target(name string) (map[string]any, error) {
 
 func composeAppend(dest map[string]any, key string, value any) {
 	list, _ := dest[key].([]any)
-	dest[key] = append(list, value)
+	dest[key] = append( /*@ perm(1/2), @*/ list, value)
 }
 
 func composeConflict(source map[string]any, fields []string) []string {
 	var conflicts []string
 	for _, key := range fields {
 		if _, found := source[key]; found {
-			conflicts = append(conflicts, key)
+			conflicts = append( /*@ perm(1/2), @*/ conflicts, key)
 		}
 	}
 	return conflicts
@@ -321,7 +321,7 @@ func (builder composeOverride) sandbox(policy sessionSandbox) error {
 		if item.SizeBytes != "" {
 			mount["tmpfs"] = map[string]any{"size": item.SizeBytes}
 		}
-		tmpfs = append(tmpfs, mount)
+		tmpfs = append( /*@ perm(1/2), @*/ tmpfs, mount)
 	}
 	for _, name := range slices.Sorted(maps.Keys(builder.source)) {
 		source := builder.source[name]
@@ -346,7 +346,7 @@ func (builder composeOverride) sandbox(policy sessionSandbox) error {
 			}
 			formatted := make([]string, 0, len(caps))
 			for _, capability := range caps {
-				formatted = append(formatted, strings.TrimPrefix(capability, "CAP_"))
+				formatted = append( /*@ perm(1/2), @*/ formatted, strings.TrimPrefix(capability, "CAP_"))
 			}
 			dest[key] = formatted
 		}
@@ -665,5 +665,5 @@ func projectCompose(state composeProjectionInput, network networkEffective, id, 
 	if err != nil {
 		return result, err
 	}
-	return composeSourceProjection{Source: source.path, Model: model, Override: append(override, '\n')}, nil
+	return composeSourceProjection{Source: source.path, Model: model, Override: append( /*@ perm(1/2), @*/ override, '\n')}, nil
 }

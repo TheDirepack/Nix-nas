@@ -182,7 +182,7 @@ func projectActivation(input activationInput, systemctl string) ([]activationUni
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, entry)
+		out = append( /*@ perm(1/2), @*/ out, entry)
 	}
 	return out, nil
 }
@@ -198,7 +198,7 @@ func runActivationProjection(args []string, input io.Reader, stdout, stderr io.W
 	if err == nil && len(raw) > maxEffectiveBytes {
 		err = errors.New("activation input exceeds its size limit")
 	}
-	var state activationInput
+	var state /*@@@*/ activationInput
 	if err == nil {
 		err = json.Unmarshal(raw, &state)
 	}
