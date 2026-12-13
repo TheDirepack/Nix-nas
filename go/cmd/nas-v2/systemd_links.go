@@ -232,6 +232,52 @@ func projectionFileHash(path string) (sum string, err error) {
 	return fmt.Sprintf("%x", hash.Sum(nil)), nil
 }
 
+func (runtime runtimeProjection) projectionLinkHash(source, target string) (sum string, err error) {
+	// @ share err
+	const ownerPrefix, ownerSuffix = "nas-v2-", ".service"
+	owner := strings.TrimSuffix(strings.TrimPrefix(target, ownerPrefix), ownerSuffix)
+	if !strings.HasPrefix(target, ownerPrefix) || !strings.HasSuffix(target, ownerSuffix) ||
+		!v2ServiceID.MatchString(owner) || filepath.Base(source) != target {
+		return projectionFileHash(source)
+	}
+
+	descriptor := filepath.Join(filepath.Dir(filepath.Dir(source)), "descriptors", owner+".exec.json")
+	credential, err := systemdAttachmentLiteral(execDescriptorID+":"+descriptor, "exec descriptor credential")
+	if err != nil {
+		return projectionFileHash(source)
+	}
+	file /*@@@*/, err := os.OpenFile(source, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) // #nosec G304 G703 -- validated immutable generation file
+	if err != nil {
+		return "", err
+	}
+	defer closeInto(&err, file)
+	raw, err := io.ReadAll(io.LimitReader(file, maxEffectiveBytes+1))
+	if err != nil {
+		return "", err
+	}
+	if len(raw) > maxEffectiveBytes {
+		return "", errors.New("generated unit exceeds its size limit")
+	}
+
+	// Only the reserved credential directive has a generation-local path
+	// whose rotation should leave an unchanged workload in recovery.
+	directive := "\nLoadCredential=" + credential + "\n"
+	contents := string(raw)
+	if strings.Contains(contents, directive) {
+		descriptor, err = resolveGeneratedFile(descriptor, runtime.generationRoots[:1])
+		if err != nil {
+			return "", err
+		}
+		digest, err := projectionFileHash(descriptor)
+		if err != nil {
+			return "", err
+		}
+		contents = strings.Replace(contents, directive, "\nLoadCredential="+execDescriptorID+":"+digest+"\n", 1)
+	}
+	digest /*@@@*/ := sha256.Sum256([]byte(contents))
+	return fmt.Sprintf("%x", digest), nil
+}
+
 func (runtime runtimeProjection) parseLinks(links []reconcileLink) (projectedLinks, error) {
 	data := projectedLinks{sources: map[string]string{}, hashes: map[string]string{}, affected: map[string]string{}}
 	for _, entry := range links {
@@ -246,7 +292,7 @@ func (runtime runtimeProjection) parseLinks(links []reconcileLink) (projectedLin
 		if err != nil {
 			return data, err
 		}
-		digest, err := projectionFileHash(source)
+		digest, err := runtime.projectionLinkHash(source, entry.Target)
 		if err != nil {
 			return data, err
 		}

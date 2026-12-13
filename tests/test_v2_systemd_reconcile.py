@@ -325,7 +325,9 @@ class V2SystemdReconcileTests(unittest.TestCase):
 
                 commands = log.read_text(encoding="utf-8").splitlines()
                 self.assertEqual(f"restart {unit}" in commands, changed)
-                self.assertEqual(result["recovery"]["queued"], [] if changed else [unit])
+                recovery = result["recovery"]
+                assert isinstance(recovery, dict)
+                self.assertEqual(recovery["queued"], [] if changed else [unit])
                 self.assertEqual((runtime / unit).resolve(strict=True), source)
 
     def test_restart_failure_restores_both_link_types_and_cleans_new_dropin(self):

@@ -271,6 +271,73 @@ esac
 	}
 }
 
+func TestExecDescriptorGenerationRolloverRecoversWithoutRestart(t *testing.T) {
+	args := systemdReconcileFixture(t, `
+if [ "$1" = is-active ]; then
+    echo inactive
+    exit 3
+fi
+`)
+	root := filepath.Dir(args.state)
+	args.projection = filepath.Join(root, "systemd")
+	const unit = "nas-v2-demo.service"
+	for index, step := range []struct {
+		command string
+		changed bool
+	}{
+		{"/bin/true", true},
+		{"/bin/true", false},
+		{"/bin/false", true},
+	} {
+		generation := filepath.Join(root, "generations", fmt.Sprintf("%040x", index+1), "systemd")
+		descriptor := filepath.Join(generation, "descriptors", "demo.exec.json")
+		source := filepath.Join(generation, "units", unit)
+		for _, directory := range []string{filepath.Dir(descriptor), filepath.Dir(source)} {
+			if err := os.MkdirAll(directory, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(descriptor, fmt.Appendf(nil, `{"command":[%q]}`, step.command), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		body := fmt.Appendf(nil, "[Service]\nLoadCredential=%s:%s\nExecStart=/bin/true --config %%d/%s\n",
+			execDescriptorID, descriptor, execDescriptorID)
+		if err := os.WriteFile(source, body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := replaceGenerationLink(args.projection, generation, syncArtifactDirectory); err != nil {
+			t.Fatal(err)
+		}
+		manifest := reconcileManifest{
+			reconcileLifecycle: reconcileLifecycle{
+				SchemaVersion: 1, OwnedUnits: []string{unit}, StartUnits: []string{unit},
+				StopUnits: []string{}, ReadinessUnits: []string{}, ReadinessOwners: map[string]string{},
+				Fingerprints: map[string]string{unit: "same-fingerprint"},
+			},
+			Links: []reconcileLink{{Target: unit, Source: source}}, QuadletLinks: []reconcileLink{},
+		}
+		raw, err := json.Marshal(manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(args.manifest, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		result, err := reconcileSystemd(t.Context(), args, writeReconcileState)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if slices.Contains(result.Started, unit) != step.changed || slices.Contains(result.Recovery.Queued, unit) == step.changed {
+			t.Fatalf("generation %d activated incorrectly: %+v", index+1, result)
+		}
+		link, err := os.Readlink(filepath.Join(args.systemd, unit))
+		if err != nil || link != source {
+			t.Fatalf("generation %d runtime link = %q (%v), want %q", index+1, link, err, source)
+		}
+	}
+}
+
 func TestUnchangedReconcileQueuesStoppedExpectedUnits(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "running")
 	t.Setenv("NAS_TEST_SYSTEMD_RUNNING", marker)
