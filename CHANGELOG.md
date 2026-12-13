@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.1.10 — 2026-12-13
+
+### Added
+
+- Add the Go `internal/cockpitapi` HTTP API and `internal/nasdoctor` / `nas-doctor` diagnostics implementation with reworked `cmd/nas-cockpit-api` worker dispatch.
+- Verify `cmd/nas-cockpit-api` and `internal/cockpitapi` (`auth.go` and `ids.go`) with Gobra and enforce all 13 CI negative controls.
+
+## 0.1.9 — 2026-12-13
+
+### Added
+
+- Add the Go `nas-v2` apply, lifecycle, systemd, network, backup, and storage execution paths along with `internal/v2apply` and `internal/v2request` Gobra verification and negative controls.
+- Scope `cmd/nas-v2` Gobra verification (`comparison.go`, `cleanup.go`, and `exec_runner.go`) and enforce all `cmd/nas-v2` and `internal/v2apply` negative controls in CI.
+
 ## 0.1.8 — 2026-12-12
 
 ### Added
