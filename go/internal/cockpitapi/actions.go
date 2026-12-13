@@ -173,7 +173,10 @@ func (a *App) UpdateControl(operation UpdateOperation) (UpdateResult, error) {
 			return UpdateResult{}, err
 		}
 	}
-	unit := operation.unit()
+	unit, err := operation.unit()
+	if err != nil {
+		return UpdateResult{}, err
+	}
 	command := []string{"systemctl", "start", "--no-block", unit.String()}
 	result, err := a.runChecked(command, nascommon.RunOptions{Timeout: seconds(60)})
 	if err != nil {

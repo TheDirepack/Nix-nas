@@ -194,8 +194,8 @@ func (o UpdateOperation) String() string { return o.s }
 
 func (o UpdateOperation) isApply() bool { return o.s == "apply" }
 
-func (o UpdateOperation) unit() syspath.Unit {
-	return syspath.MustUnit("nas-update-" + o.s + ".service")
+func (o UpdateOperation) unit() (syspath.Unit, error) {
+	return syspath.NewUnit("nas-update-" + o.s + ".service")
 }
 
 // Note is an operator's manual-recovery note: nonempty, at most 2048
