@@ -243,7 +243,7 @@ func (s *Server) Close() error { return s.http.Close() }
 
 // Serve runs the setup API on an absolute socket path until interrupted.
 func (a *App) Serve(path string) error {
-	socket, err := syspath.NewAbsNoDotDot(path)
+	socket, err := syspath.NewAbs(path)
 	if err != nil {
 		return errors.New("serve requires an absolute socket path")
 	}

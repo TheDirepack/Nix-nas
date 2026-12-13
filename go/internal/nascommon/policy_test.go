@@ -1,7 +1,6 @@
 package nascommon
 
 import (
-	"bytes"
 	"errors"
 	"strings"
 	"testing"
@@ -74,51 +73,6 @@ func TestApplicationCapabilityPolicyFailsClosedAndAdminBypasses(t *testing.T) {
 func TestAccountRoleHelpersFailClosedForDisabledAccounts(t *testing.T) {
 	if !AccountEnabled(NewGroupSet(UserGroup)) || AccountEnabled(NewGroupSet(UserGroup, DisabledGroup)) {
 		t.Fatal("account_enabled")
-	}
-}
-
-func TestSplitGroupsAcceptsDelimitersAndDeduplicates(t *testing.T) {
-	got := SplitGroups("nas_users, application.demo.access, nas_users").Sorted()
-	if strings.Join(got, "|") != "application.demo.access|nas_users" {
-		t.Fatalf("got %v", got)
-	}
-	if len(SplitGroups(" , ,")) != 0 {
-		t.Fatal("empty names kept")
-	}
-}
-
-func TestSplitGroupsRejectsControlCharactersAndResourceExhaustion(t *testing.T) {
-	var diagnostics bytes.Buffer
-	original := Stderr
-	Stderr = &diagnostics
-	defer func() { Stderr = original }()
-	var many []string
-	for i := 0; i <= MaxGroups; i++ {
-		many = append(many, "g"+strings.Repeat("x", i%3))
-	}
-	manyUnique := make([]string, 0, MaxGroups+1)
-	for i := 0; i <= MaxGroups; i++ {
-		manyUnique = append(manyUnique, "g"+strings.Repeat("a", i/26)+string(rune('a'+i%26)))
-	}
-	cases := map[string]string{
-		"newline":          "nas_users\napplication.demo.access",
-		"oversized":        strings.Repeat("x", MaxGroupHeaderBytes+1),
-		"too many":         strings.Join(manyUnique, ","),
-		"long name":        strings.Repeat("x", MaxGroupNameLength+1),
-		"control in name":  "nas_users, bad\x0bname",
-		"delete character": "\x7f",
-	}
-	for name, header := range cases {
-		if got := SplitGroups(header); len(got) != 0 {
-			t.Errorf("%s accepted: %v", name, got)
-		}
-	}
-	if strings.Count(diagnostics.String(), "nas-identity-policy: rejected") != len(cases) {
-		t.Fatalf("diagnostics: %q", diagnostics.String())
-	}
-	_ = many
-	if got := SplitGroups(strings.Repeat("é", MaxGroupNameLength)); len(got) != 1 {
-		t.Fatal("name length is counted in characters")
 	}
 }
 

@@ -10,14 +10,37 @@ import (
 	"os"
 )
 
-func verifySignature(keyPath, signature string, manifest io.Reader) error {
-	raw, err := os.ReadFile(keyPath) // #nosec G304 G703 -- the installed wrapper selects the local signing key path
+// @ ensures err == nil ==> forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i], 1/2)
+func readKey(keyPath string) (res []byte, err error) {
+	raw, err := os.ReadFile(keyPath) // #nosec G304 G703 -- the configuration selects the local signing key path
 	if err != nil {
-		return fmt.Errorf("state bundle signing key is unavailable: %s", keyPath)
+		return nil, fmt.Errorf("State bundle signing key is unavailable: %s", keyPath)
 	}
 	key, err := decodeKey(raw)
 	if err != nil {
-		return fmt.Errorf("state bundle signing key at %s: %w", keyPath, err)
+		return nil, fmt.Errorf("State bundle signing key at %s: %w", keyPath, err)
+	}
+	return key, nil
+}
+
+// sign returns the hex HMAC-SHA256 of the manifest bytes under the key at
+// keyPath, the value verifySignature accepts.
+func sign(keyPath string, manifest io.Reader) (string, error) {
+	key, err := readKey(keyPath)
+	if err != nil {
+		return "", err
+	}
+	sum, err := manifestMAC(key, manifest)
+	if err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(sum), nil
+}
+
+func verifySignature(keyPath, signature string, manifest io.Reader) error {
+	key, err := readKey(keyPath)
+	if err != nil {
+		return err
 	}
 	sum, err := manifestMAC(key, manifest)
 	if err != nil {

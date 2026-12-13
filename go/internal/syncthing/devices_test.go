@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -227,4 +228,27 @@ func TestDecodedNumbersKeepIntegerAndFloatDistinct(t *testing.T) {
 	wantDeviceError(t, err, "got int")
 	_, err = NormalizeDevices([]any{decode(t, "1.5")})
 	wantDeviceError(t, err, "got float")
+}
+
+// The same list is checked against the Authentik policy, which must agree.
+func TestDeviceAddressesNameAnotherMachine(t *testing.T) {
+	raw, err := os.ReadFile("../../../tests/fixtures/syncthing-addresses.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases struct{ Accepted, Refused []string }
+	if err := json.Unmarshal(raw, &cases); err != nil || len(cases.Accepted) == 0 || len(cases.Refused) == 0 {
+		t.Fatalf("cases = %+v, %v", cases, err)
+	}
+	for _, address := range cases.Accepted {
+		device, err := NormalizeDevice(obj{"deviceID": deviceA, "addresses": []any{address}})
+		if err != nil || device.Addresses[0] != strings.ToLower(strings.TrimSpace(address)) {
+			t.Errorf("%q: %+v, %v", address, device, err)
+		}
+	}
+	for _, address := range cases.Refused {
+		if device, err := NormalizeDevice(obj{"deviceID": deviceA, "addresses": []any{address}}); err == nil {
+			t.Errorf("%q accepted as %q", address, device.Addresses)
+		}
+	}
 }

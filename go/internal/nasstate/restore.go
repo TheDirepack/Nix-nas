@@ -13,7 +13,9 @@ import (
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournal"
+	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 	"github.com/TheDirepack/Nix-nas/go/internal/stateio"
+	"github.com/TheDirepack/Nix-nas/go/internal/staterule"
 )
 
 // RestoreOptions selects the policy checks and absence handling of a restore.
@@ -316,8 +318,7 @@ func requireFreeSpace(path string, required int64) error {
 	if blockSize <= 0 {
 		return stateErrorf("Unable to determine filesystem block size under %s", path)
 	}
-	blocks := 1 + (required-1)/blockSize
-	if stat.Bavail < uint64(blocks) { // #nosec G115 -- the ceiling division is positive and bounded by required.
+	if stat.Bavail < uint64(staterule.Blocks(required, blockSize)) { // #nosec G115 -- Blocks is nonnegative.
 		return stateErrorf("Insufficient free space under %s; need at least %d bytes", path, required)
 	}
 	return nil
@@ -578,8 +579,8 @@ func (m *Manager) pruneRollbacks() error {
 		if pinned != "" && resolved(item.path) == pinned {
 			continue
 		}
-		tooOld := m.cfg.RollbackRetainSeconds != 0 && now.Sub(item.modified) > time.Duration(m.cfg.RollbackRetainSeconds)*time.Second
-		if index >= m.cfg.RollbackRetainCount || tooOld {
+		tooOld := setuprule.Expired(max(0, now.UnixNano()), max(0, item.modified.UnixNano()), m.cfg.RollbackRetainSeconds)
+		if int64(index) >= m.cfg.RollbackRetainCount || tooOld {
 			if err := os.Remove(item.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return err
 			}
@@ -598,7 +599,7 @@ type RollbackInfo struct {
 // RollbackInventory lists the retained rollback bundles and the policy.
 type RollbackInventory struct {
 	Root             string         `json:"root"`
-	RetentionCount   int            `json:"retentionCount"`
+	RetentionCount   int64          `json:"retentionCount"`
 	RetentionSeconds int64          `json:"retentionSeconds"`
 	Bundles          []RollbackInfo `json:"bundles"`
 }

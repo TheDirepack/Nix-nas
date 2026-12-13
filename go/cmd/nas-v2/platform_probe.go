@@ -158,11 +158,11 @@ func probePlatform(ctx context.Context, base platformInventory, drmRoot, devRoot
 	}
 	minors := make(map[int]bool)
 	for _, entry := range entries {
-		match := nvidiaNode.FindStringSubmatch(entry.Name())
-		if match == nil {
+		submatch := nvidiaNode.FindStringSubmatch(entry.Name())
+		if submatch == nil {
 			continue
 		}
-		minor, err := strconv.Atoi(match[1])
+		minor, err := strconv.Atoi(submatch[1])
 		if err != nil {
 			continue
 		}

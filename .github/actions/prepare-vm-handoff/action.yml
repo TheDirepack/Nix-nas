@@ -118,4 +118,6 @@ runs:
         name: vm-bundle-handoff
         if-no-files-found: error
         retention-days: 14
+        # NAR streams already use gzip; recompressing them wastes runner CPU.
+        compression-level: 0
         path: ${{ runner.temp }}/vm-bundles

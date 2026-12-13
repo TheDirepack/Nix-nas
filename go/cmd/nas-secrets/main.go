@@ -46,7 +46,9 @@ func setPrivateUmask() {
 //
 // @ requires acc(umaskSet(), _)
 // @ requires known && argc <= 2
-func loadSettings( /*@ ghost known bool, ghost argc int @*/ ) (*config.Settings, error) {
+// @ ensures err == nil ==> res != nil && acc(res, _) && (res.KeyFile != nil ==> acc(res.KeyFile, _))
+// @ ensures err == nil ==> res.Database.IsClean() && res.SecretRoot.IsClean() && res.RuntimeRoot.IsClean() && res.LockFile.IsClean() && res.SetupState.IsClean() && res.V2SystemdState.IsClean() && res.BootstrapAuthentikDir.IsClean() && res.AuthentikRuntimeEnvironmentFile.IsClean() && res.AuthentikUnlockedEnvironmentFile.IsClean() && res.AuthentikRuntimeOutpostTokenFile.IsClean() && res.AuthentikAPITokenFile.IsClean() && res.AuthentikRuntimeAPITokenFile.IsClean() && res.OperationRunner.IsClean()
+func loadSettings( /*@ ghost known bool, ghost argc int @*/ ) (res *config.Settings, err error) {
 	return config.Load(os.Getenv(configEnv))
 }
 
@@ -86,6 +88,7 @@ func run() txn.Exit {
 	defer stopContext(cancel)
 	forwardSignals(cancel)
 	runner := cmdexec.NewOS()
+	// @ unfold acc(runner.Mem(), _)
 	app := &nassecrets.App{
 		S:         settings,
 		R:         runner,
@@ -97,6 +100,8 @@ func run() txn.Exit {
 		UID:       os.Getuid(),
 		GID:       os.Getgid(),
 	}
+	// @ fold app.Inv()
+	// @ fold app.StdinMem()
 	return app.Run(ctx, cmd)
 }
 
@@ -143,7 +148,12 @@ func enterCoordinator(s *config.Settings, name string) (code txn.Exit, done bool
 	if v := os.Getenv("NAS_OPERATION_RUNNER"); v != "" {
 		runner = v
 	}
-	if st, err := os.Stat(runner); err != nil || st.Mode()&0o111 == 0 { // #nosec G703 -- the coordinator path is operator configuration, executed only if executable
+	st, err := os.Stat(runner) // #nosec G703 -- the coordinator path is operator configuration, executed only if executable
+	executable := false
+	if err == nil {
+		executable = st.Mode()&0o111 != 0
+	}
+	if !executable {
 		fmt.Fprintf(os.Stderr, "NAS operation coordinator is unavailable: %s\n", runner)
 		return nassecrets.ExitFailure, true
 	}

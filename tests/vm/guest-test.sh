@@ -2,6 +2,7 @@
 set -Eeuo pipefail
 
 ZFS_DEVICE="${1:-${NAS_TEST_ZFS_DEVICE:-/dev/vdb}}"
+PACKAGE_UPGRADE="${NAS_TEST_PACKAGE_UPGRADE:-0}"
 KEEPASS_PASSWORD="${NAS_TEST_KEEPASS_PASSWORD:-nixos-nas-vm-test-password}"
 PUBLIC_HOST="${NAS_TEST_PUBLIC_HOST:-nas-test.local}"
 AUTHENTIK_PUBLIC_HOST="${NAS_TEST_AUTHENTIK_PUBLIC_HOST:-nas-test.local:8443}"
@@ -267,7 +268,7 @@ assert_blocked() {
 assert_spoof_blocked() {
   local path=$1 code
   code="$(http_code --resolve "$PUBLIC_HOST:443:127.0.0.1" \
-    -H 'Remote-User: akadmin' -H 'Remote-Groups: nas_admin,application.copyparty.files' \
+    -H 'Remote-User: akadmin' -H 'Remote-Groups: nas_admin|application.copyparty.files' \
     -H 'X-authentik-username: akadmin' -H 'X-authentik-groups: nas_admin' \
     "https://$PUBLIC_HOST$path")"
   case "$code" in
@@ -393,6 +394,8 @@ verify_bootstrap_authentik_proxy() {
   [[ "$code" == 204 ]] || fail "Authentik bootstrap proxy outpost did not become reachable (HTTP ${code:-none})"
   pass 'bootstrap Authentik portal provider, application, and outpost assignment are ready'
 }
+
+[[ "$PACKAGE_UPGRADE" == 0 || "$PACKAGE_UPGRADE" == 1 ]] || fail "invalid package upgrade setup mode"
 
 require_commands \
   curl findmnt firewall-cmd getent git ip jq keepassxc-cli nas-alert nas-cockpit-api nas-managed-services-control \
@@ -535,23 +538,25 @@ wait_http http://127.0.0.1:1021/identity/-/health/ready/
 assert_no_502_authentik_redirect / "locked base route"
 assert_no_502_authentik_redirect /cockpit "locked console route"
 start_browser_port_forward
-bootstrap_authz_secret_dir=$(mktemp -d /run/nas-bootstrap-authz-test.XXXXXX)
-cleanup_bootstrap_authz_secrets() {
-  [[ -n "${bootstrap_authz_secret_dir:-}" ]] || return 0
-  rm -rf -- "$bootstrap_authz_secret_dir"
-}
-nas_vm_cleanup_add cleanup_bootstrap_authz_secrets
-chmod 0700 "$bootstrap_authz_secret_dir"
-printf '%s\n' "$bootstrap_authentik_password" > "$bootstrap_authz_secret_dir/akadmin"
-chmod 0600 "$bootstrap_authz_secret_dir/akadmin"
-timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
-  "$(nas_vm_timeout_value browserAuthorization)" python3 /var/lib/nas-test/repo/tests/browser/authz.py \
-  --origin "https://$AUTHENTIK_PUBLIC_HOST" \
-  --bootstrap-only \
-  --bootstrap-password-file "$bootstrap_authz_secret_dir/akadmin"
-cleanup_bootstrap_authz_secrets
-bootstrap_authz_secret_dir=""
-pass "locked first boot runs isolated Authentik and routes browser access through the public Authentik host"
+if [[ "$PACKAGE_UPGRADE" == 0 ]]; then
+  bootstrap_authz_secret_dir=$(mktemp -d /run/nas-bootstrap-authz-test.XXXXXX)
+  cleanup_bootstrap_authz_secrets() {
+    [[ -n "${bootstrap_authz_secret_dir:-}" ]] || return 0
+    rm -rf -- "$bootstrap_authz_secret_dir"
+  }
+  nas_vm_cleanup_add cleanup_bootstrap_authz_secrets
+  chmod 0700 "$bootstrap_authz_secret_dir"
+  printf '%s\n' "$bootstrap_authentik_password" > "$bootstrap_authz_secret_dir/akadmin"
+  chmod 0600 "$bootstrap_authz_secret_dir/akadmin"
+  timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
+    "$(nas_vm_timeout_value browserAuthorization)" python3 /var/lib/nas-test/repo/tests/browser/authz.py \
+    --origin "https://$AUTHENTIK_PUBLIC_HOST" \
+    --bootstrap-only \
+    --bootstrap-password-file "$bootstrap_authz_secret_dir/akadmin"
+  cleanup_bootstrap_authz_secrets
+  bootstrap_authz_secret_dir=""
+  pass "locked first boot runs isolated Authentik and routes browser access through the public Authentik host"
+fi
 
 [[ -d "$CONFIG_DIR" ]] || fail "test configuration checkout is missing: $CONFIG_DIR"
 json="$(nas-update --status --json)"
@@ -641,6 +646,18 @@ if ! jq -e '
   jq . /tmp/nas-first-run-job.json >&2 || cat /tmp/nas-first-run-job.json >&2
   fail "GUI first-start job report did not contain the expected storage, account, and administrator state"
 fi
+
+# Initialize real persistent state on the older OS. Full application/OCI
+# behavior is independently qualified by the fresh installer and native VMs.
+if [[ "$PACKAGE_UPGRADE" == 1 ]]; then
+  nas-setup status | jq -e '.runtimeSecretsActive and .poolPresent and .datasetPresent and .setupState' >/dev/null
+  [[ -s /var/lib/nas-control/services.yaml ]] || fail "missing initialized desired-state authority"
+  [[ -s "$keepass_database" ]] || fail "missing initialized KeePassXC authority"
+  findmnt -n -o FSTYPE,SOURCE,TARGET /tank | grep -q '^zfs tank/nas /tank$'
+  pass "initialized core OS package-upgrade fixture"
+  exit 0
+fi
+
 wait_oneshot_completed nas-managed-services-authentik-reconcile.service
 [[ "$(systemctl show nas-managed-services-authentik-reconcile.service --property=ConditionResult --value)" == yes ]] || \
   fail "managed Authentik projection was skipped after secret activation"
@@ -1020,7 +1037,7 @@ done
 auth_down_response="$(curl --silent --show-error --insecure --output /dev/null \
   --write-out '%{http_code} %{redirect_url}' --connect-timeout 3 --max-time 20 \
   --resolve "$PUBLIC_HOST:443:127.0.0.1" \
-  -H 'Remote-User: akadmin' -H 'Remote-Groups: nas_admin,application.copyparty.files' \
+  -H 'Remote-User: akadmin' -H 'Remote-Groups: nas_admin|application.copyparty.files' \
   "https://$PUBLIC_HOST/shares/" || true)"
 case "$auth_down_response" in
   4??|5??) : ;;
@@ -1467,7 +1484,7 @@ case "$oci_route_code" in
 esac
 systemctl start nas-managed-services-authentik-reconcile.service
 wait_oneshot_completed nas-managed-services-authentik-reconcile.service
-grep -F 'application.vm-oci-probe.access' /var/lib/authentik/blueprints/nas-managed-services-v2.yaml >/dev/null
+grep -F 'application.vm-oci-probe.access' /var/lib/authentik/nas-managed/nas-managed-services-v2.yaml >/dev/null
 pass "unknown OCI service created with native Quadlet, route, and authorization projections"
 
 podman exec -i "$oci_container" /bin/sh -c 'umask 077; exec /bin/sqlite3 -batch -bail /state/app.db' \
@@ -1601,7 +1618,7 @@ wait_inactive nas-v2-vm-oci-probe.service
 ! grep -Fq '/vm-oci-probe/' /run/nas-control/caddy-managed.conf || fail "removed OCI route remains"
 systemctl start nas-managed-services-authentik-reconcile.service
 wait_oneshot_completed nas-managed-services-authentik-reconcile.service
-grep -B3 -F 'name: "application.vm-oci-probe.access"' /var/lib/authentik/blueprints/nas-managed-services-v2.yaml |
+grep -B3 -F 'name: "application.vm-oci-probe.access"' /var/lib/authentik/nas-managed/nas-managed-services-v2.yaml |
   grep -Fq 'state: absent' || fail "removed OCI authorization capability tombstone is missing"
 jq -e '(.groups | index("application.vm-oci-probe.access")) == null' \
   /var/lib/nas-control/authentik-v2-objects.json >/dev/null ||
@@ -1739,6 +1756,27 @@ wait_operation_lock_idle() {
     sleep 2
   done
 }
+# Privileged operations refuse a held lock with exit 75 instead of queueing, and
+# recovered sync timers can take it between an idle check and the launch. The
+# refusal happens before the operation starts, so relaunching is safe.
+retry_when_operation_busy() {
+  local output=$1 status deadline=$((SECONDS + TEST_TIMEOUT))
+  shift
+  while :; do
+    wait_operation_lock_idle
+    status=0
+    "$@" >"$output" 2>&1 || status=$?
+    if ((status != 75)) || ! grep -qF 'Another privileged operation conflicts' "$output" || ((SECONDS >= deadline)); then
+      break
+    fi
+    printf 'Relaunching after an operation-lock conflict: %s\n' "$*" >&2
+  done
+  cat "$output"
+  return "$status"
+}
+activate_wrong_password() {
+  printf '%s\n' wrong-password | run_as_admin nas-secrets activate-stdin
+}
 stop_protected_restart_holder() {
   rm -f /run/nas-vm-protected-restart-lock-held
   [[ -n "${protected_restart_holder:-}" ]] || return 0
@@ -1811,13 +1849,16 @@ protected_restart_ready
 pass "Cockpit GUI protected restart completes and Cockpit recovers with protected services ready"
 
 log "Secret stop/reactivation transaction"
+# Declared before the OCI baseline so that baseline's revision stays exact.
+python3 "$CONFIG_DIR/tests/vm/lifecycle-probe.py" create
 python3 "$CONFIG_DIR/tests/vm/oci-probe.py" create
 caddy_invocation="$(systemctl show caddy.service --property=InvocationID --value)"
 authentik_invocation="$(systemctl show authentik.service --property=InvocationID --value)"
 mount_guard_invocation="$(systemctl show nas-zfs-mount-guard.service --property=InvocationID --value)"
-run_as_admin nas-secrets stop
+retry_when_operation_busy /tmp/nas-secrets-stop.log run_as_admin nas-secrets stop
 wait_inactive nas-v2-vm-oci-persist.service
 python3 "$CONFIG_DIR/tests/vm/oci-probe.py" locked
+python3 "$CONFIG_DIR/tests/vm/lifecycle-probe.py" locked
 # A boot-mode identity or proxy start can follow the protected target stop.
 wait_invocation_stopped caddy.service "$caddy_invocation"
 wait_inactive copyparty.service
@@ -1831,17 +1872,43 @@ wait_active nas-cockpit-sso.service
 ! ss -ltnp | grep -F 'cockpit-ws' || fail "Unauthenticated Cockpit root bridge opened a TCP listener"
 [[ ! -e /run/nas-secrets ]] || fail "runtime secret tree survived nas-secrets stop"
 
-activate_secrets
+retry_when_operation_busy /tmp/nas-secrets-activate.log activate_secrets
 wait_active caddy.service
 wait_active copyparty.service
 wait_active authentik.service
+python3 "$CONFIG_DIR/tests/vm/lifecycle-probe.py" recovered
 
-! printf '%s\n' wrong-password | run_as_admin nas-secrets activate-stdin \
-  >/tmp/nas-secrets-wrong-active.log 2>&1 || fail "wrong password was accepted while active"
+! retry_when_operation_busy /tmp/nas-secrets-wrong-active.log activate_wrong_password ||
+  fail "wrong password was accepted while active"
+! grep -F 'Another privileged operation conflicts' /tmp/nas-secrets-wrong-active.log >/dev/null ||
+  fail "wrong-password activation was refused by operation coordination instead of being checked"
 systemctl is-active --quiet nas-protected-services.target
 [[ -f /run/nas-secrets/ready ]]
 wait_syncthing_sync_success
 pass "secret stop, reactivation, and wrong-password rollback behavior passed"
+
+log "Managed Services recovery across secret activation and rollback"
+python3 "$CONFIG_DIR/tests/vm/lifecycle-probe.py" break
+retry_when_operation_busy /tmp/nas-secrets-stop.log run_as_admin nas-secrets stop
+retry_when_operation_busy /tmp/nas-secrets-activate.log activate_secrets ||
+  fail "an unhealthy V2 application made secret activation fail"
+python3 "$CONFIG_DIR/tests/vm/lifecycle-probe.py" recovered-failed
+python3 "$CONFIG_DIR/tests/vm/lifecycle-probe.py" fail-outpost
+post_swap_status=0
+# Swap and rollback rename whole trees, so a restored tree keeps its identity.
+previous_secret_tree="$(stat -c '%d:%i' /run/nas-secrets)"
+# set +e does not suppress the ERR trap; an || list does.
+retry_when_operation_busy /tmp/nas-secrets-post-swap-failure.log activate_secrets || post_swap_status=$?
+[[ "$post_swap_status" -eq 71 ]] || { cat /tmp/nas-secrets-post-swap-failure.log >&2; fail "post-swap activation failure returned $post_swap_status"; }
+grep -q 'outpost failed to restart' /tmp/nas-secrets-post-swap-failure.log || fail "post-swap failure was not the injected outpost failure"
+[[ -f /run/nas-secrets/ready ]] || fail "rollback did not restore the previous secret tree"
+[[ "$(stat -c '%d:%i' /run/nas-secrets)" == "$previous_secret_tree" ]] ||
+  fail "rollback left a different secret tree in place of the previous one"
+systemctl is-active --quiet nas-protected-services.target || fail "rollback left the protected target stopped"
+python3 "$CONFIG_DIR/tests/vm/lifecycle-probe.py" recovered-failed
+python3 "$CONFIG_DIR/tests/vm/lifecycle-probe.py" repair
+wait_active nas-authentik-proxy-outpost.service
+pass "V2 applications recover after same-boot activation and activation rollback; workload failure stays in V2 status"
 
 log "Final state"
 python3 "$CONFIG_DIR/tests/vm/oci-probe.py" verify --stage secret-reactivation

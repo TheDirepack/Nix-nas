@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/staterule"
 )
 
 func hasCapturedDatabase(manifest *Manifest) bool {
@@ -99,7 +101,7 @@ func (m *Manager) restoreBundle(bundle string, options RestoreOptions) (RestoreR
 	if err != nil {
 		return RestoreResult{}, err
 	}
-	if err := requireFreeSpace(m.cfg.RollbackRoot, max(expanded+info.Size()*3, 128*1024*1024)); err != nil {
+	if err := requireFreeSpace(m.cfg.RollbackRoot, staterule.RestoreSpace(expanded, info.Size(), 128*1024*1024)); err != nil {
 		return RestoreResult{}, err
 	}
 	restoreID, err := NewRestoreID(randomHex(12))

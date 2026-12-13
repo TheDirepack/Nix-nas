@@ -37,6 +37,7 @@ func Count(s, substr string) int /*{
 }*/
 
 // Contains reports whether substr is within s.
+decreases _
 func Contains(s, substr string) bool {
 	return Index(s, substr) >= 0
 }

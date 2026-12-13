@@ -20,6 +20,7 @@ type fakeFS struct {
 	failMove  int
 	failRm    func(p string) bool
 	realpathE func(p string) error
+	onMove    func(src, dst syspath.Abs)
 }
 
 func (f *fakeFS) stat(p syspath.Abs) (os.FileInfo, error) { return os.Stat(p.String()) }
@@ -52,7 +53,13 @@ func (f *fakeFS) Move(_ context.Context, src, dst syspath.Abs) error {
 	if f.moves == f.failMove {
 		return &StepError{Argv: []string{"mv"}, Code: 74}
 	}
-	return os.Rename(src.String(), dst.String())
+	if err := os.Rename(src.String(), dst.String()); err != nil {
+		return err
+	}
+	if f.onMove != nil {
+		f.onMove(src, dst)
+	}
+	return nil
 }
 func (f *fakeFS) RemoveAll(_ context.Context, p syspath.Abs) error {
 	if f.failRm != nil && f.failRm(p.String()) {
@@ -63,18 +70,23 @@ func (f *fakeFS) RemoveAll(_ context.Context, p syspath.Abs) error {
 
 // fakeSystemd models systemctl show/stop/start.
 type fakeSystemd struct {
-	log         []string
-	unavailable bool
-	showFail    bool
-	load        string
-	state       string // forced ActiveState when set
-	active      bool
-	job         string
-	jobMissing  bool
-	stopFail    bool
-	stopLeaves  bool // a failed stop still left the target inactive
-	startFail   bool
-	onStop      func(*fakeSystemd)
+	log              []string
+	unavailable      bool
+	showFail         bool
+	load             string
+	state            string // forced ActiveState when set
+	active           bool
+	job              string
+	jobMissing       bool
+	stopFail         bool
+	stopLeaves       bool // a failed stop still left the target inactive
+	startFail        bool
+	onStop           func(*fakeSystemd)
+	members          []string
+	memberStates     map[string]string
+	memberStopErr    error
+	membersErr       error
+	onMembersStopped func(*fakeSystemd)
 }
 
 func newSystemd() *fakeSystemd { return &fakeSystemd{load: "loaded", active: true} }
@@ -100,7 +112,7 @@ func (s *fakeSystemd) Show(_ context.Context, t syspath.Target) (string, error) 
 }
 
 func (s *fakeSystemd) Stop(_ context.Context, t syspath.Target) error {
-	s.log = append(s.log, "stop "+t.String())
+	s.log = append(s.log, "stop --job-mode=replace-irreversibly "+t.String())
 	if s.unavailable {
 		return errors.New("bus")
 	}
@@ -124,6 +136,51 @@ func (s *fakeSystemd) Start(_ context.Context, t syspath.Target) error {
 	}
 	s.active = true
 	return nil
+}
+
+func (s *fakeSystemd) Members(_ context.Context, t syspath.Target) ([]syspath.Member, error) {
+	s.log = append(s.log, "members "+t.String())
+	if s.membersErr != nil {
+		return nil, s.membersErr
+	}
+	out := make([]syspath.Member, 0, len(s.members))
+	for _, name := range s.members {
+		member, err := syspath.NewMember(name)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, member)
+	}
+	return out, nil
+}
+
+func (s *fakeSystemd) StopUnit(_ context.Context, m syspath.Member) error {
+	s.log = append(s.log, "stop --job-mode=replace-irreversibly -- "+m.String())
+	if s.memberStopErr != nil {
+		return s.memberStopErr
+	}
+	if s.memberStates == nil {
+		s.memberStates = map[string]string{}
+	}
+	s.memberStates[m.String()] = "inactive"
+	if s.onMembersStopped != nil {
+		s.onMembersStopped(s)
+	}
+	return nil
+}
+
+func (s *fakeSystemd) MemberActiveState(_ context.Context, m syspath.Member) (string, error) {
+	if s.unavailable {
+		return "", errors.New("bus")
+	}
+	if s.memberStates == nil {
+		return "active", nil
+	}
+	state, ok := s.memberStates[m.String()]
+	if !ok {
+		return "active", nil
+	}
+	return state, nil
 }
 
 func (s *fakeSystemd) started() bool {
@@ -752,5 +809,130 @@ func TestUncommittedSuccessIsNotSuccess(t *testing.T) {
 	}
 	if !w.logged("transaction exited successfully without commit; rolled back") {
 		t.Fatal("the programming error must be visible")
+	}
+}
+
+func TestMembersAreStoppedWithTheTargetBeforeSwap(t *testing.T) {
+	w := newWorld(t)
+	w.sd.members = []string{"nas-v2-app.service", `tank-vm\x2doci\x2dpersist.mount`}
+	w.sd.onMembersStopped = func(*fakeSystemd) {
+		if !w.exists("root/old") || w.exists("previous") {
+			t.Error("a member was stopped after the live tree moved")
+		}
+	}
+	sw, err := w.simple().Swap(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := w.sd.log
+	stopTarget := -1
+	firstMember := -1
+	for i, line := range log {
+		if strings.HasPrefix(line, "stop --job-mode=replace-irreversibly nas-protected-services.target") && stopTarget == -1 {
+			stopTarget = i
+		}
+		if strings.HasPrefix(line, "stop --job-mode=replace-irreversibly -- ") && firstMember == -1 {
+			firstMember = i
+		}
+	}
+	if stopTarget == -1 || firstMember == -1 || stopTarget >= firstMember {
+		t.Fatalf("target must stop before members: %q", log)
+	}
+	for _, member := range w.sd.members {
+		want := "stop --job-mode=replace-irreversibly -- " + member
+		if !strings.Contains(strings.Join(log, "\n"), want) {
+			t.Fatalf("member %q was not stopped irreversibly: %q", member, log)
+		}
+	}
+	if _, err := sw.Commit(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	w.must("root/new", "!previous", "!stage")
+}
+
+func TestMemberThatFailsToStopBlocksTheSwap(t *testing.T) {
+	w := newWorld(t)
+	w.sd.members = []string{"nas-v2-app.service"}
+	w.sd.memberStopErr = errors.New("operation refused")
+	s := w.simple()
+	if _, err := s.Swap(context.Background()); err == nil {
+		t.Fatal("swap must fail when a member does not stop")
+	}
+	w.must("root/old", "stage/new", "!previous")
+	if !w.logged("members did not reach a stopped state") {
+		t.Fatalf("log: %s", w.log.String())
+	}
+	r := s.Abort(71)
+	if r.Status != ExitManualRecovery {
+		t.Fatalf("%+v", r)
+	}
+	w.must("root/old", "stage/new", "!previous")
+}
+
+func TestMemberThatReportsActiveBlocksTheSwap(t *testing.T) {
+	w := newWorld(t)
+	w.sd.members = []string{"nas-v2-app.service"}
+	// The member accepts the stop job but is observed still running.
+	w.sd.onMembersStopped = func(s *fakeSystemd) { s.memberStates["nas-v2-app.service"] = "activating" }
+	s := w.simple()
+	if _, err := s.Swap(context.Background()); err == nil {
+		t.Fatal("swap must fail when a member is not exactly inactive or failed")
+	}
+	w.must("root/old", "stage/new", "!previous")
+}
+
+func TestMemberStartedBeforeThePreviousTreeMovesAsideAbortsSwap(t *testing.T) {
+	w := newWorld(t)
+	w.sd.members = []string{"nas-v2-app.service"}
+	member := "nas-v2-app.service"
+	w.fs.onMove = func(src, dst syspath.Abs) {
+		// The old tree has just been moved aside; a member starting now must
+		// fail the swap instead of running over it.
+		if strings.HasSuffix(dst.String(), "previous") {
+			w.sd.memberStates[member] = "activating"
+		}
+	}
+	s := w.simple()
+	if _, err := s.Swap(context.Background()); err == nil {
+		t.Fatal("swap must fail when a member starts between the move and the install")
+	}
+	if !w.logged("nas-v2-app.service") {
+		t.Fatalf("log: %s", w.log.String())
+	}
+	r := s.Abort(72)
+	if r.Status != 72 || !r.Complete {
+		t.Fatalf("%+v", r)
+	}
+	w.must("root/old", "!previous", "!stage")
+}
+
+func TestConsistOfParsingAndValidation(t *testing.T) {
+	got, err := parseConsistsOf(`tank-vm\x2doci\x2dpersist.mount nas-v2-app.service getty@tty1.service`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || got[0].String() != `tank-vm\x2doci\x2dpersist.mount` || got[1].String() != "nas-v2-app.service" {
+		t.Fatalf("%q", got)
+	}
+	got, err = parseConsistsOf("\"tank-vm\\\\x2doci\\\\x2dpersist.mount\" nas-v2-app.service")
+	if err != nil {
+		t.Fatalf("quoted escaped member rejected: %v", err)
+	}
+	if len(got) != 2 || got[0].String() != `tank-vm\x2doci\x2dpersist.mount` {
+		t.Fatalf("%q", got)
+	}
+	for _, bad := range []string{
+		`"a b.service"`,
+		`"--now.service"`,
+		`"x\"y.service"`,
+		`evil;unit`,
+	} {
+		if _, err := parseConsistsOf(bad); err == nil {
+			t.Fatalf("member %q must be rejected", bad)
+		}
+	}
+	got, err = parseConsistsOf("")
+	if err != nil || len(got) != 0 {
+		t.Fatalf("empty member list must be valid and empty: %v %q", err, got)
 	}
 }

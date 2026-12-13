@@ -328,12 +328,14 @@ func (a *App) collect(fn func() (any, error)) (any, error) {
 // concurrently; a failing probe contributes an error row, never an error.
 func (a *App) overview() (Overview, error) {
 	managed := a.managedServicesStatus()
-	units := []syspath.Unit{}
-	for _, name := range []string{
-		"nas-protected-services.target", "postgresql.service", "authentik.service", "authentik-worker.service",
-		"cockpit.socket", "caddy.service", "sanoid.service",
-	} {
-		units = append(units, syspath.MustUnit(name))
+	units := []syspath.Unit{
+		syspath.MustUnit("nas-protected-services.target"),
+		syspath.MustUnit("postgresql.service"),
+		syspath.MustUnit("authentik.service"),
+		syspath.MustUnit("authentik-worker.service"),
+		syspath.MustUnit("cockpit.socket"),
+		syspath.MustUnit("caddy.service"),
+		syspath.MustUnit("sanoid.service"),
 	}
 	seen := map[string]bool{}
 	for _, unit := range units {

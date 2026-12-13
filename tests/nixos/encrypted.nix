@@ -3,6 +3,12 @@
 let
   timeoutBudget = builtins.fromJSON (builtins.readFile ../vm/timeout-budget.json);
   outerKillAfter = timeoutBudget.timeouts.killAfter;
+  phaseBudget = phase:
+    phase.fixedSeconds
+    + phase.ordinaryWaits * timeoutBudget.ordinaryWaitSeconds
+    + pkgs.lib.foldl' (total: key: total + (builtins.getAttr key timeoutBudget.timeouts)) 0 phase.timeoutKeys;
+  guestWatchdog = pkgs.lib.foldl' (total: phase: total + phaseBudget phase) 0 timeoutBudget.encryptedPhases
+    + timeoutBudget.slackSeconds;
   encryptedNode = { lib, ... }: {
     imports = [
       copyparty.nixosModules.default
@@ -37,7 +43,7 @@ pkgs.testers.runNixOSTest {
 
   # The driver covers both sequential guests, including boot, shutdown, and TERM grace.
   globalTimeout =
-    2 * (timeoutBudget.timeouts.encryptedGuest + outerKillAfter
+    2 * (guestWatchdog + outerKillAfter
       + timeoutBudget.outer.nativeBoot + timeoutBudget.outer.nativeShutdown)
     + timeoutBudget.outer.slack;
 
@@ -49,11 +55,11 @@ pkgs.testers.runNixOSTest {
   testScript = ''
     machine.wait_for_unit("multi-user.target")
     machine.succeed("test $(systemctl show -p Result --value nas-vm-test-repository.service) = success")
-    machine.succeed("timeout --signal=TERM --kill-after=${toString outerKillAfter}s ${toString timeoutBudget.timeouts.encryptedGuest}s nas-vm-encrypted-guest-test /dev/vdb")
+    machine.succeed("timeout --verbose --signal=TERM --kill-after=${toString outerKillAfter}s ${toString guestWatchdog}s nas-vm-encrypted-guest-test /dev/vdb")
     # Keep the two fresh encrypted guests within one VM's memory budget.
     machine.shutdown()
     api.wait_for_unit("multi-user.target")
     api.succeed("test $(systemctl show -p Result --value nas-vm-test-repository.service) = success")
-    api.succeed("timeout --signal=TERM --kill-after=${toString outerKillAfter}s ${toString timeoutBudget.timeouts.encryptedGuest}s nas-vm-encrypted-guest-test /dev/vdb api")
+    api.succeed("timeout --verbose --signal=TERM --kill-after=${toString outerKillAfter}s ${toString guestWatchdog}s nas-vm-encrypted-guest-test /dev/vdb api")
   '';
 }

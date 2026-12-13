@@ -189,7 +189,7 @@ func normalizedRollbackCommand(command []string) ([]string, error) {
 	if len(command) == 0 {
 		return nil, errors.New("rollback command must not be empty")
 	}
-	pinned, err := syspath.NewAbsNoDotDot(command[0])
+	pinned, err := syspath.NewAbs(command[0])
 	if err != nil {
 		return nil, fmt.Errorf("rollback executable must be an absolute safe path: %w", err)
 	}
@@ -321,7 +321,7 @@ func (guard rollbackGuard) cancel(ctx context.Context) (map[string]any, error) {
 }
 
 func guardCommand(ctx context.Context, duration time.Duration, executable string, args ...string) (string, int, error) {
-	binary, err := syspath.NewAbsNoDotDot(executable)
+	binary, err := syspath.NewAbs(executable)
 	if err != nil {
 		return "", 127, err
 	}

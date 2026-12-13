@@ -47,12 +47,12 @@ func (d execDescriptor) validate() error {
 			return errors.New("exec descriptor command contains an empty or NUL argument")
 		}
 	}
-	binary, err := syspath.NewAbsNoDotDot(d.Command[0])
+	binary, err := syspath.NewAbs(d.Command[0])
 	if err != nil || binary.IsRoot() {
 		return errors.New("exec descriptor executable must be an absolute safe path")
 	}
 	if d.WorkingDirectory != nil {
-		if _, err := syspath.NewAbsNoDotDot(*d.WorkingDirectory); err != nil {
+		if _, err := syspath.NewAbs(*d.WorkingDirectory); err != nil {
 			return errors.New("workingDirectory must be an absolute safe path")
 		}
 	}

@@ -117,7 +117,7 @@ func TestPortalOutpostFailureRestoresConfigApplicationAndProvider(t *testing.T) 
 	oldConfig := OutpostConfig{"existing": rawString("value"), "authentik_host": rawString("https://old.local/identity/")}
 	f.outposts[0].Providers, f.outposts[0].Config = []PK{pk(4)}, oldConfig
 	f.fail = failOnce("UpdateOutpost", syncErr("injected portal outpost failure"))
-	_, err := EnsurePortalProxy(f, testHost)
+	_, err := EnsurePortalProxy(f, testHost, "/identity")
 	wantError(t, err, "injected portal outpost failure")
 	if !reflect.DeepEqual(f.apps[0], app) {
 		t.Fatalf("application = %+v", f.apps[0])

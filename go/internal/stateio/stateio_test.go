@@ -15,7 +15,7 @@ func TestExtractDropsUncommittedFiles(t *testing.T) {
 	root := t.TempDir()
 	input := "{\"name\":\"payload/saved\",\"size\":3,\"mode\":416}\nabc" +
 		"{\"name\":\"payload/truncated\",\"size\":5}\nxyz"
-	if err := extract(root, strings.NewReader(input)); err == nil {
+	if err := extractFrames(root, strings.NewReader(input)); err == nil {
 		t.Fatal("accepted truncated extraction stream")
 	}
 	if entries, err := os.ReadDir(root); err != nil || len(entries) != 0 {
@@ -29,7 +29,7 @@ func TestExtractRefusesExistingSymlinkAncestor(t *testing.T) {
 		t.Fatal(err)
 	}
 	input := "{\"name\":\"payload/new\",\"size\":3,\"mode\":416}\nabcnull\n"
-	if err := extract(root, strings.NewReader(input)); err == nil {
+	if err := extractFrames(root, strings.NewReader(input)); err == nil {
 		t.Fatal("extracted through a symlink")
 	}
 	if entries, err := os.ReadDir(outside); err != nil || len(entries) != 0 {

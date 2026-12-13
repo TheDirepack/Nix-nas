@@ -66,6 +66,8 @@ func TestParseAccountPlanRejectsLooseInput(t *testing.T) {
 		"numeric username":         planWith(accountJSON(`username=1`)),
 		"unsafe username":          planWith(accountJSON(`username="../x"`)),
 		"bootstrap account":        planWith(accountJSON(`username="akadmin"`)),
+		"automation account":       planWith(accountJSON(`username="nas-automation"`)),
+		"outpost account":          planWith(accountJSON(`username="ak-outpost-1"`)),
 		"empty name":               planWith(accountJSON(`name="  "`)),
 		"null name":                planWith(accountJSON(`name=null`)),
 		"empty email":              planWith(accountJSON(`email=""`)),

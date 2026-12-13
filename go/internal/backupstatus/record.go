@@ -3,13 +3,13 @@ package backupstatus
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strings"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -19,10 +19,27 @@ var (
 	serviceResultPattern = regexp.MustCompile(`\A[a-z][a-z-]{0,63}\z`)
 
 	// Replaced by tests to interrupt WriteRecord and the status read ordering.
-	removeFile       = os.Remove
-	readAttemptFunc  = ReadAttempt
-	isoSecondsLayout = "2006-01-02T15:04:05-07:00"
+	removeFile      = os.Remove
+	readAttemptFunc = ReadAttempt
 )
+
+// Attempt is the start marker of a run (ExecStartPre).
+type Attempt struct {
+	RunID      string  `json:"runId"`
+	StartedAt  string  `json:"startedAt"`
+	Repository *string `json:"repository"`
+}
+
+// Record is the durable result of a finished run (ExecStopPost).
+type Record struct {
+	RunID      string  `json:"runId"`
+	Result     string  `json:"result"`
+	ExitCode   string  `json:"exitCode"`
+	ExitStatus string  `json:"exitStatus"`
+	StartedAt  *string `json:"startedAt"`
+	FinishedAt string  `json:"finishedAt"`
+	Repository *string `json:"repository"`
+}
 
 func recordPath(policy *Policy, name string, attempt bool) (string, error) {
 	if !slices.Contains(RecordNames, name) {
@@ -32,52 +49,41 @@ func recordPath(policy *Policy, name string, attempt bool) (string, error) {
 	if attempt {
 		file = name + ".attempt.json"
 	}
-	return joinPath(pathString(policy.RecordDirectory), file), nil
+	return filepath.Join(policy.RecordDirectory.String(), file), nil
 }
 
-func readJSONObject(path, timestamp string) map[string]any {
-	text, ok := readOptionalText(path)
-	if !ok {
-		return nil
-	}
-	parsed, err := parseJSON(text)
-	if err != nil {
-		return nil
-	}
-	value, isObject := parsed.(map[string]any)
-	if !isObject {
-		return nil
-	}
-	if _, isString := value[timestamp].(string); !isString {
-		return nil
-	}
-	return value
+// readRecordFile decodes a record file strictly; a missing, oversized or
+// malformed file is reported as absent.
+func readRecordFile(path string, target any) bool {
+	raw, ok := readBounded(path, maxRecordBytes)
+	return ok && decodeStrict(raw, target) == nil
 }
 
 // ReadRecord returns the durable result of the last finished run, or nil when
 // it is missing or malformed.
-func ReadRecord(policy *Policy, name string) (map[string]any, error) {
+func ReadRecord(policy *Policy, name string) (*Record, error) {
 	path, err := recordPath(policy, name, false)
 	if err != nil {
 		return nil, err
 	}
-	value := readJSONObject(path, "finishedAt")
-	if value == nil {
+	var record Record
+	if !readRecordFile(path, &record) || record.Result == "" || record.FinishedAt == "" {
 		return nil, nil
 	}
-	if _, isString := value["result"].(string); !isString {
-		return nil, nil
-	}
-	return value, nil
+	return &record, nil
 }
 
 // ReadAttempt returns the start marker of the current or last run, or nil.
-func ReadAttempt(policy *Policy, name string) (map[string]any, error) {
+func ReadAttempt(policy *Policy, name string) (*Attempt, error) {
 	path, err := recordPath(policy, name, true)
 	if err != nil {
 		return nil, err
 	}
-	return readJSONObject(path, "startedAt"), nil
+	var attempt Attempt
+	if !readRecordFile(path, &attempt) || attempt.StartedAt == "" {
+		return nil, nil
+	}
+	return &attempt, nil
 }
 
 func fsyncDirectory(path string) error {
@@ -97,7 +103,7 @@ func ensureRecordDirectory(directory string) error {
 		}
 	}
 	if errors.Is(err, fs.ErrExist) {
-		if info, statErr := os.Stat(directory); statErr == nil && info.IsDir() {
+		if info, statErr := os.Lstat(directory); statErr == nil && info.IsDir() {
 			return nil
 		}
 	}
@@ -105,6 +111,10 @@ func ensureRecordDirectory(directory string) error {
 }
 
 func writePrivateJSON(path string, value any) (err error) {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
 	directory := filepath.Dir(path)
 	if err = ensureRecordDirectory(directory); err != nil {
 		return err
@@ -115,7 +125,7 @@ func writePrivateJSON(path string, value any) (err error) {
 	}
 	temporary := file.Name()
 	defer func() { _ = os.Remove(temporary) }()
-	if _, err = file.WriteString(dumps(value, -1) + "\n"); err == nil {
+	if _, err = file.Write(append(encoded, '\n')); err == nil {
 		err = file.Sync()
 	}
 	if closeErr := file.Close(); err == nil {
@@ -124,70 +134,58 @@ func writePrivateJSON(path string, value any) (err error) {
 	if err != nil {
 		return err
 	}
-	if err = os.Chmod(temporary, 0o600); err != nil {
-		return err
-	}
 	if err = os.Rename(temporary, path); err != nil {
 		return err
 	}
 	return fsyncDirectory(directory)
 }
 
-func uuid4Hex() (string, error) {
+func newRunID() (string, error) {
 	var raw [16]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		return "", err
 	}
-	raw[6] = raw[6]&0x0f | 0x40
-	raw[8] = raw[8]&0x3f | 0x80
 	return hex.EncodeToString(raw[:]), nil
 }
 
-func isoSeconds(now time.Time) string {
+func timestamp(now time.Time) string {
 	if now.IsZero() {
-		now = time.Now().UTC()
+		now = time.Now()
 	}
-	return now.Format(isoSecondsLayout)
+	return now.UTC().Format(time.RFC3339)
 }
 
-func nullable(value string, ok bool) any {
+func optional(value string, ok bool) *string {
 	if ok {
-		return value
+		return &value
 	}
 	return nil
 }
 
 // WriteAttempt records a starting run and the repository it is about to use
 // (ExecStartPre). A zero now means the current time.
-func WriteAttempt(policy *Policy, name string, now time.Time) (map[string]any, error) {
+func WriteAttempt(policy *Policy, name string, now time.Time) (*Attempt, error) {
 	path, err := recordPath(policy, name, true)
 	if err != nil {
 		return nil, err
 	}
-	runID, err := uuid4Hex()
+	runID, err := newRunID()
 	if err != nil {
 		return nil, err
 	}
-	fingerprint, ok := RepositoryFingerprint(policy)
-	attempt := map[string]any{
-		"runId":      runID,
-		"startedAt":  isoSeconds(now),
-		"repository": nullable(fingerprint, ok),
-	}
+	attempt := &Attempt{RunID: runID, StartedAt: timestamp(now), Repository: optional(RepositoryFingerprint(policy))}
 	if err := writePrivateJSON(path, attempt); err != nil {
 		return nil, err
 	}
 	return attempt, nil
 }
 
-func truncateCharacters(text string, limit int) string {
+func truncateRunes(text string, limit int) string {
 	count := 0
-	for i := 0; i < len(text); {
+	for i := range text {
 		if count == limit {
 			return text[:i]
 		}
-		_, size := utf8.DecodeRuneInString(text[i:])
-		i += size
 		count++
 	}
 	return text
@@ -198,7 +196,7 @@ func truncateCharacters(text string, limit int) string {
 // The repository fingerprint comes from the attempt captured at start, so a
 // repository file replaced during the run does not relabel its result. A zero
 // now means the current time.
-func WriteRecord(policy *Policy, name string, environment map[string]string, now time.Time) (map[string]any, error) {
+func WriteRecord(policy *Policy, name string, environment map[string]string, now time.Time) (*Record, error) {
 	path, err := recordPath(policy, name, false)
 	if err != nil {
 		return nil, err
@@ -207,31 +205,22 @@ func WriteRecord(policy *Policy, name string, environment map[string]string, now
 	if !serviceResultPattern.MatchString(result) {
 		return nil, fail("SERVICE_RESULT is missing; run this from ExecStopPost")
 	}
-	attempt, _ := readAttemptFunc(policy, name)
-	var fingerprint, startedAt, runID any
-	if attempt != nil {
-		fingerprint, runID, startedAt = attempt["repository"], attempt["runId"], attempt["startedAt"]
-	} else if value, ok := RepositoryFingerprint(policy); ok {
-		fingerprint = value
+	record := &Record{
+		Result:     result,
+		ExitCode:   truncateRunes(validText(environment["EXIT_CODE"]), 64),
+		ExitStatus: truncateRunes(validText(environment["EXIT_STATUS"]), 64),
+		FinishedAt: timestamp(now),
 	}
-	if id, isString := runID.(string); !isString || id == "" {
-		generated, err := uuid4Hex()
-		if err != nil {
+	attempt, _ := readAttemptFunc(policy, name)
+	if attempt != nil {
+		record.RunID, record.StartedAt, record.Repository = attempt.RunID, &attempt.StartedAt, attempt.Repository
+	} else {
+		record.Repository = optional(RepositoryFingerprint(policy))
+	}
+	if record.RunID == "" {
+		if record.RunID, err = newRunID(); err != nil {
 			return nil, err
 		}
-		runID = generated
-	}
-	if _, isString := fingerprint.(string); !isString {
-		fingerprint = nil
-	}
-	record := map[string]any{
-		"runId":      runID,
-		"result":     result,
-		"exitCode":   truncateCharacters(environment["EXIT_CODE"], 64),
-		"exitStatus": truncateCharacters(environment["EXIT_STATUS"], 64),
-		"startedAt":  startedAt,
-		"finishedAt": isoSeconds(now),
-		"repository": fingerprint,
 	}
 	if err := writePrivateJSON(path, record); err != nil {
 		return nil, err
@@ -246,13 +235,9 @@ func WriteRecord(policy *Policy, name string, environment map[string]string, now
 	return record, nil
 }
 
-// EnvironmentMap converts KEY=VALUE entries as returned by os.Environ.
-func EnvironmentMap(environ []string) map[string]string {
-	values := make(map[string]string, len(environ))
-	for _, entry := range environ {
-		if key, value, found := strings.Cut(entry, "="); found && key != "" {
-			values[key] = value
-		}
+func validText(text string) string {
+	if utf8.ValidString(text) {
+		return text
 	}
-	return values
+	return ""
 }

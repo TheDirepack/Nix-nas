@@ -43,6 +43,11 @@ func (c *Cmd) Start() (r0 error)
 decreases _
 func (c *Cmd) Wait() (r0 error)
 
+requires forall i int :: { &arg[i] } 0 <= i && i < len(arg) ==> acc(&arg[i], 1/1024)
+ensures forall i int :: { &arg[i] } 0 <= i && i < len(arg) ==> acc(&arg[i], 1/1024)
+ensures acc(r0) && r0.Stdin == nil && r0.Stdout == nil && r0.Stderr == nil && r0.SysProcAttr == nil
+ensures len(r0.Args) == 1 + len(arg)
+ensures forall i int :: { &r0.Args[i] } 0 <= i && i < len(r0.Args) ==> acc(&r0.Args[i])
 decreases _
 func Command(name string, arg ...string) (r0 *Cmd)
 

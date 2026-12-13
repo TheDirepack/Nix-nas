@@ -50,7 +50,7 @@ func writeProjectionTestTool(t *testing.T, body string) string {
 }
 
 func TestComposeNamespaceRewritesOnlyRelationships(t *testing.T) {
-	files, entries, err := namespaceComposeBundle("demo", "nas-v2-demo.target", map[string]string{
+	files, entries, err := namespaceComposeBundle("demo", "nas-v2-demo.target", nil, map[string]string{
 		"web.container": `[Container]
 Image=example.invalid/web:1
 Network=default.network
@@ -82,6 +82,88 @@ Description=web.container is a literal value
 	}
 	if !bytes.Contains(files["nas-v2-demo-default.network"], []byte("NetworkName=default.network\n")) {
 		t.Fatalf("network literal changed: %s", files["nas-v2-demo-default.network"])
+	}
+}
+
+func TestComposeChildrenCarryTheProtectedScope(t *testing.T) {
+	// PartOf is not transitive and the aggregate's condition is checked only
+	// after its required entries start: each runtime unit carries the caller's
+	// lifecycle policy itself.
+	files, entries, err := namespaceComposeBundle("demo", "nas-v2-demo.target", []string{
+		"PartOf=nas-protected-services.target", "ConditionPathExists=/run/nas-secrets/ready",
+	}, map[string]string{
+		"web.container":   "[Container]\nImage=example.invalid/web:1\n",
+		"web.pod":         "[Pod]\n",
+		"worker.kube":     "[Kube]\n",
+		"default.network": "[Network]\nNetworkName=default.network\n",
+		"data.volume":     "[Volume]\nVolumeName=data.volume\n",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(entries, []string{"nas-v2-demo-web.service"}) {
+		t.Fatalf("entry units = %q", entries)
+	}
+	for _, name := range []string{"nas-v2-demo-web.container", "nas-v2-demo-web.pod", "nas-v2-demo-worker.kube"} {
+		rendered := string(files[name])
+		unit := rendered
+		if section := strings.Index(rendered, "\n[Container]"); section >= 0 {
+			unit = rendered[:section]
+		} else if section := strings.Index(rendered, "\n[Pod]"); section >= 0 {
+			unit = rendered[:section]
+		} else if section := strings.Index(rendered, "\n[Kube]"); section >= 0 {
+			unit = rendered[:section]
+		}
+		for _, line := range append([]string{"PartOf=nas-v2-demo.target"}, protectedStackLines...) {
+			if !slices.Contains(strings.Split(unit, "\n"), line) {
+				t.Errorf("%s omitted %q:\n%s", name, line, rendered)
+			}
+		}
+	}
+	for _, name := range []string{"nas-v2-demo-default.network", "nas-v2-demo-data.volume"} {
+		rendered := string(files[name])
+		for _, line := range protectedStackLines {
+			if strings.Contains(rendered, line) {
+				t.Errorf("%s carried the protected policy:\n%s", name, rendered)
+			}
+		}
+		if strings.Contains(rendered, "PartOf=") {
+			t.Errorf("%s gained a PartOf directive:\n%s", name, rendered)
+		}
+	}
+}
+
+func TestComposeInjectedScopeAlreadyPresent(t *testing.T) {
+	// A repeated policy line must not be duplicated when the caller asks for it.
+	raw := map[string]string{
+		"web.container": "[Unit]\nPartOf=nas-v2-demo.target\nConditionPathExists=/run/nas-secrets/ready\n\n[Container]\nImage=x\n",
+	}
+	files, _, err := namespaceComposeBundle("demo", "nas-v2-demo.target", protectedStackLines, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rendered := string(files["nas-v2-demo-web.container"])
+	if got := strings.Count(rendered, "PartOf=nas-v2-demo.target"); got != 1 {
+		t.Fatalf("PartOf count = %d:\n%s", got, rendered)
+	}
+	if got := strings.Count(rendered, "ConditionPathExists=/run/nas-secrets/ready"); got != 1 {
+		t.Fatalf("ConditionPathExists count = %d:\n%s", got, rendered)
+	}
+}
+
+func TestComposeImportCacheKeyCoversTheInjectedPolicy(t *testing.T) {
+	projected := composeSourceProjection{Source: "/apps/demo/compose.yaml", Override: []byte("{}")}
+	tools := composeNativeTools{podman: "/usr/bin/podman", provider: "/usr/bin/podman-compose", podlet: "/usr/bin/podlet"}
+	base := composeInputFingerprint(projected, []byte("{}"), tools, "nas-v2-demo.target", nil)
+	gated := composeInputFingerprint(projected, []byte("{}"), tools, "nas-v2-demo.target", protectedStackLines)
+	if base == gated {
+		t.Fatal("the injected policy must change the import cache key")
+	}
+	if other := composeInputFingerprint(projected, []byte("{}"), tools, "nas-v2-demo.target", protectedStackLines); other != gated {
+		t.Fatal("the same policy must produce the same key")
+	}
+	if otherOwner := composeInputFingerprint(projected, []byte("{}"), tools, "nas-v2-other.target", nil); otherOwner == base {
+		t.Fatal("a different owner unit must change the import cache key")
 	}
 }
 

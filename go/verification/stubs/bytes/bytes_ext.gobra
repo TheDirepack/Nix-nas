@@ -20,6 +20,9 @@ ensures forall i int :: { &r0[i] } 0 <= i && i < len(r0) ==> acc(&r0[i])
 decreases _
 func (b *Buffer) Bytes() (r0 []byte)
 
+requires forall i int :: { &p[i] } 0 <= i && i < len(p) ==> acc(&p[i])
+ensures forall i int :: { &p[i] } 0 <= i && i < len(p) ==> acc(&p[i])
+ensures 0 <= n && n <= len(p)
 decreases _
 func (b *Buffer) Read(p []byte) (n int, err error)
 
@@ -35,12 +38,30 @@ func Compare(a []byte, b []byte) (r0 int)
 decreases _
 func Contains(b []byte, subslice []byte) (r0 bool)
 
+ghost
+decreases
+pure func EqualFoldSpec(s, t seq[byte]) bool
+
+// "EqualFold reports whether s and t, interpreted as UTF-8 strings, are equal
+// under simple Unicode case-folding".
+requires forall i int :: { &s[i] } 0 <= i && i < len(s) ==> acc(&s[i], 1/1024)
+ensures forall i int :: { &s[i] } 0 <= i && i < len(s) ==> acc(&s[i], 1/1024)
+requires forall i int :: { &t[i] } 0 <= i && i < len(t) ==> acc(&t[i], 1/1024)
+ensures forall i int :: { &t[i] } 0 <= i && i < len(t) ==> acc(&t[i], 1/1024)
+ensures r0 == EqualFoldSpec(seq(s), seq(t))
+ensures seq(s) == seq(t) ==> r0
+decreases _
+func EqualFold(s []byte, t []byte) (r0 bool)
+
 decreases _
 func HasPrefix(s []byte, prefix []byte) (r0 bool)
 
 decreases _
 func NewReader(b []byte) (r0 *Reader)
 
+requires forall i int :: { &b[i] } 0 <= i && i < len(b) ==> acc(&b[i])
+ensures forall i int :: { &b[i] } 0 <= i && i < len(b) ==> acc(&b[i])
+ensures 0 <= n && n <= len(b)
 decreases _
 func (r *Reader) Read(b []byte) (n int, err error)
 

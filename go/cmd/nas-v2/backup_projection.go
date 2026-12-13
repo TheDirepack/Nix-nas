@@ -71,7 +71,7 @@ type backupProjection struct {
 }
 
 func backupPath(value, label string) (string, error) {
-	path, err := syspath.NewAbsNoDotDot(value)
+	path, err := syspath.NewAbs(value)
 	if err != nil {
 		return "", fmt.Errorf("%s is not a safe absolute path", label)
 	}

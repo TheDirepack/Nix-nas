@@ -39,7 +39,7 @@ func applianceRunner(t *testing.T, s *Setup, runner *fakeRunner) {
 		case strings.Contains(line, "nas-managed-services-control status"):
 			return ok(testServiceStatus), nil
 		case strings.Contains(line, "nas-identity-sync bootstrap-runtime-token"):
-			return ok(`{"token":"t1","outpostToken":"t2","username":"service"}`), nil
+			return secretOutput("runtime-token-0123456789\noutpost-token-0123456789\n"), nil
 		case strings.Contains(line, "nas-identity-sync retire-setup-application"):
 			return ok(`{"absent":true,"slug":"nas-setup"}`), nil
 		case strings.Contains(line, "nas-identity-sync apply-accounts"):
@@ -256,11 +256,11 @@ func TestPasswordVerifierIsSaltedAndBoundToTheInputs(t *testing.T) {
 	mustOK(t, err)
 	second, err := passwordVerifier(plan, keepass)
 	mustOK(t, err)
-	if first.Salt == second.Salt || first.Digest == second.Digest || first.Algorithm != PasswordVerifierAlgorithm {
+	if first.Salt == second.Salt || first.Digest == second.Digest || first.Algorithm != secret.VerifierAlgorithm {
 		t.Fatalf("%+v %+v", first, second)
 	}
-	check := func(v journalVerifier, plan *accountPlan, keepass secret.KeePassPassword) bool {
-		matched, err := v.matches(plan, keepass)
+	check := func(v secret.Verifier, plan *accountPlan, keepass secret.KeePassPassword) bool {
+		matched, err := verifierMatches(v, plan, keepass)
 		mustOK(t, err)
 		return matched
 	}
@@ -271,7 +271,7 @@ func TestPasswordVerifierIsSaltedAndBoundToTheInputs(t *testing.T) {
 	if check(first, changed, keepass) {
 		t.Fatal("the account passwords are bound")
 	}
-	for _, broken := range []journalVerifier{{}, {first.Algorithm, "zz", first.Digest}, {"sha256", first.Salt, first.Digest}} {
+	for _, broken := range []secret.Verifier{{}, {Algorithm: first.Algorithm, Salt: "zz", Digest: first.Digest}, {Algorithm: "sha256", Salt: first.Salt, Digest: first.Digest}} {
 		if check(broken, plan, keepass) {
 			t.Fatalf("%+v matched", broken)
 		}
@@ -389,4 +389,33 @@ func mustDigest(char string) PlanDigest {
 		panic(err)
 	}
 	return digest
+}
+
+func TestFirstRunLeavesApplicationStartToTheProtectedTarget(t *testing.T) {
+	// The protected target wants the V2 reconcile, which is the only start
+	// authority for expected units; first run keeps no application list of its
+	// own, so a reviewed "off" application is never overridden.
+	f := newFirstRunFixture(t)
+	report, err := f.s.FirstRun(f.args)
+	mustOK(t, err)
+	if report.Status != "complete" {
+		t.Fatalf("%+v", report)
+	}
+	var applications []string
+	for _, call := range f.runner.calls {
+		if !hasPrefix(call.argv, []string{"systemctl", "start"}) {
+			continue
+		}
+		// The setup bootstrap and the protected target are the appliance's own
+		// units; no application, notifier or readiness gate is started here.
+		switch call.argv[2] {
+		case "nas-bootstrap-authentik-secrets.service", "nas-bootstrap-runtime-select.service",
+			"nas-protected-services.target":
+		default:
+			applications = append(applications, call.line())
+		}
+	}
+	if len(applications) != 0 {
+		t.Fatalf("first run started applications itself: %v", applications)
+	}
 }

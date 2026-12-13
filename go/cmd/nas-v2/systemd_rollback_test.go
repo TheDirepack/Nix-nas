@@ -303,11 +303,25 @@ func TestSystemdReconcileRollsBackFailedCandidate(t *testing.T) {
 					log := filepath.Join(f.root, "log")
 					writeRollbackFixtureFile(t, log, nil)
 					f.selectGeneration(t, healthy)
-					if result, err := reconcileSystemd(t.Context(), f.args, writeReconcileState); err != nil || !result.Noop {
+					result, err := reconcileSystemd(t.Context(), f.args, writeReconcileState)
+					if err != nil || !result.Noop {
 						t.Fatalf("previous generation reconcile = %+v (%v)", result, err)
 					}
-					if got := readRollbackFixtureFile(t, log); len(got) != 0 {
-						t.Fatalf("no-op reconcile called systemctl: %s", got)
+					// Recovery observes every expected unit, so an active owner is only probed and
+					// an inactive one is queued; no verb that mutates may appear.
+					for _, verb := range []string{"restart", "stop", "reset-failed", "try-restart", "daemon-reload"} {
+						if strings.Contains(string(readRollbackFixtureFile(t, log)), verb) {
+							t.Fatalf("no-op reconcile ran %q: %s", verb, readRollbackFixtureFile(t, log))
+						}
+					}
+					if !strings.Contains(string(readRollbackFixtureFile(t, log)), "is-active "+rollbackOwner) {
+						t.Fatalf("no-op reconcile must observe the expected unit: %s", readRollbackFixtureFile(t, log))
+					}
+					if initiallyActive && strings.Contains(string(readRollbackFixtureFile(t, log)), "--no-block start") {
+						t.Fatalf("no-op reconcile queued an active unit: %s", readRollbackFixtureFile(t, log))
+					}
+					if !initiallyActive && !strings.Contains(string(readRollbackFixtureFile(t, log)), "--no-block start") {
+						t.Fatalf("no-op reconcile must queue the stopped expected unit: %s", readRollbackFixtureFile(t, log))
 					}
 					t.Setenv("NAS_TEST_RECONCILE_STAGE", "")
 					if stage == "probe-only" {

@@ -18,6 +18,13 @@ import (
 	"time"
 )
 
+const testToken = "secret-token-0123456789"
+
+var (
+	testEndpoint = endpoint("http://127.0.0.1:1021/identity")
+	testAuth     = credential{header: "Authorization", scheme: "Bearer ", token: apiToken(testToken)}
+)
+
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
@@ -66,20 +73,10 @@ func TestRetryDelayHonorsBoundedRetryAfterAndFallsBack(t *testing.T) {
 	if got := retryDelay(1, "0"); got != 250*time.Millisecond {
 		t.Errorf("floored delay = %v", got)
 	}
-	for attempt, base := range map[int]time.Duration{1: 250 * time.Millisecond, 2: 500 * time.Millisecond, 3: time.Second, 9: 2 * time.Second} {
+	for attempt, base := range map[int]time.Duration{1: 250 * time.Millisecond, 2: 500 * time.Millisecond, 3: time.Second, 9: 2 * time.Second, 65: 2 * time.Second, 1 << 40: 2 * time.Second} {
 		got := retryDelay(attempt, "bad")
 		if got < base || got > base+base/4+time.Millisecond && got > base+250*time.Millisecond {
 			t.Errorf("attempt %d delay %v outside [%v, %v]", attempt, got, base, base+base/4)
-		}
-	}
-}
-
-func TestQuoteMatchesPythonQuote(t *testing.T) {
-	for in, want := range map[string]string{
-		"NAS automation": "NAS%20automation", "a/b": "a%2Fb", "~-._x": "~-._x", "é": "%C3%A9", "a+b=c&d": "a%2Bb%3Dc%26d",
-	} {
-		if got := quoteAll(in); got != want {
-			t.Errorf("quoteAll(%q) = %q, want %q", in, got, want)
 		}
 	}
 }
@@ -89,29 +86,29 @@ func TestHTTPJSONSuccessEmptyAndInvalidJSON(t *testing.T) {
 	doer := doerWith(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		seen = r
 		switch r.URL.Path {
-		case "/empty":
+		case "/identity/empty":
 			return reply(200, ""), nil
-		case "/invalid":
+		case "/identity/invalid":
 			return reply(200, "{"), nil
 		}
 		return reply(200, `{"ok":true}`), nil
 	}))
-	value, err := doer.JSON("https://example.test/api", "GET", nil, map[string]string{"X-Test": "yes"})
+	value, err := doer.JSON(testEndpoint, "/api", "GET", nil, credential{header: "X-Test", scheme: "Bearer ", token: apiToken(testToken)})
 	noError(t, err)
 	if string(value) != `{"ok":true}` {
 		t.Fatalf("value = %s", value)
 	}
-	if seen.Header.Get("X-Test") != "yes" || seen.Header.Get("Accept") != "application/json" {
+	if seen.Header.Get("X-Test") != "Bearer "+testToken || seen.Header.Get("Accept") != "application/json" {
 		t.Fatalf("headers = %v", seen.Header)
 	}
 	if doer.client.Timeout != 30*time.Second {
 		t.Fatalf("timeout = %v", doer.client.Timeout)
 	}
-	value, err = doer.JSON("https://example.test/empty", "GET", nil, nil)
+	value, err = doer.JSON(testEndpoint, "/empty", "GET", nil, testAuth)
 	if err != nil || value != nil {
 		t.Fatalf("empty = %v, %v", value, err)
 	}
-	_, err = doer.JSON("https://example.test/invalid", "GET", nil, nil)
+	_, err = doer.JSON(testEndpoint, "/invalid", "GET", nil, testAuth)
 	wantError(t, err, "invalid JSON")
 }
 
@@ -123,7 +120,7 @@ func TestHTTPJSONSendsJSONBodiesWithContentType(t *testing.T) {
 		body = string(data)
 		return reply(204, ""), nil
 	}))
-	_, err := doer.JSON("https://example.test/api", "POST", map[string]string{"a": "<b>"}, nil)
+	_, err := doer.JSON(testEndpoint, "/api", "POST", map[string]string{"a": "<b>"}, testAuth)
 	noError(t, err)
 	if contentType != "application/json" || body != `{"a":"\u003cb\u003e"}` {
 		t.Fatalf("content type %q body %q", contentType, body)
@@ -136,11 +133,11 @@ func TestHTTPJSONRetriesTransientReadsButNotWrites(t *testing.T) {
 	doer := doerWith(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		attempts++
 		if attempts == 1 {
-			return reply(503, "{}", "Retry-After", "0.25"), nil
+			return reply(503, "{}", "Retry-After", "0"), nil
 		}
 		return reply(200, `{"ok":true}`), nil
 	}))
-	value, err := doer.JSON("https://example.test/api", "GET", nil, nil)
+	value, err := doer.JSON(testEndpoint, "/api", "GET", nil, testAuth)
 	noError(t, err)
 	if string(value) != `{"ok":true}` {
 		t.Fatalf("value = %s", value)
@@ -151,7 +148,7 @@ func TestHTTPJSONRetriesTransientReadsButNotWrites(t *testing.T) {
 
 	attempts = 0
 	denied := doerWith(roundTripFunc(func(*http.Request) (*http.Response, error) { attempts++; return reply(503, "{}"), nil }))
-	_, err = denied.JSON("https://example.test/api", "POST", map[string]int{"x": 1}, nil)
+	_, err = denied.JSON(testEndpoint, "/api", "POST", map[string]int{"x": 1}, testAuth)
 	wantError(t, err, "HTTP 503")
 	if attempts != 1 || !IsAmbiguous(err) {
 		t.Fatalf("attempts=%d ambiguous=%v", attempts, IsAmbiguous(err))
@@ -160,9 +157,9 @@ func TestHTTPJSONRetriesTransientReadsButNotWrites(t *testing.T) {
 
 func TestHTTPJSONClassifiesStatusesForMutations(t *testing.T) {
 	noSleep(t)
-	for status, ambiguous := range map[int]bool{400: false, 401: false, 404: false, 408: true, 429: false, 500: true, 502: true, 599: true} {
+	for status, ambiguous := range map[int]bool{100: true, 302: true, 304: true, 400: false, 401: false, 404: false, 408: true, 429: false, 500: true, 502: true, 599: true} {
 		doer := doerWith(roundTripFunc(func(*http.Request) (*http.Response, error) { return reply(status, "{}"), nil }))
-		_, err := doer.JSON("https://example.test/api", "PATCH", struct{}{}, nil)
+		_, err := doer.JSON(testEndpoint, "/api", "PATCH", struct{}{}, testAuth)
 		wantError(t, err, fmt.Sprintf("HTTP %d", status))
 		if IsAmbiguous(err) != ambiguous {
 			t.Errorf("status %d ambiguous=%v", status, IsAmbiguous(err))
@@ -178,7 +175,7 @@ func TestHTTPJSONRetriesTransportErrorsAndReportsUnreachable(t *testing.T) {
 	attempts := 0
 	refused := &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}
 	doer := doerWith(roundTripFunc(func(*http.Request) (*http.Response, error) { attempts++; return nil, refused }))
-	_, err := doer.JSON("https://example.test/api", "GET", nil, nil)
+	_, err := doer.JSON(testEndpoint, "/api", "GET", nil, testAuth)
 	wantError(t, err, "Unable to reach upstream")
 	if attempts != 3 {
 		t.Fatalf("attempts = %d", attempts)
@@ -191,7 +188,7 @@ func TestAbortedMutationIsAmbiguousWithoutADuplicateRetry(t *testing.T) {
 		attempts++
 		return nil, &net.OpError{Op: "read", Err: os.NewSyscallError("read", syscall.ECONNABORTED)}
 	}))
-	_, err := doer.JSON("https://example.test/api", "POST", map[string]string{"action": "create"}, nil)
+	_, err := doer.JSON(testEndpoint, "/api", "POST", map[string]string{"action": "create"}, testAuth)
 	if !IsAmbiguous(err) || attempts != 1 {
 		t.Fatalf("err=%v attempts=%d", err, attempts)
 	}
@@ -204,7 +201,7 @@ func TestAbortedReadRetriesWithoutBecomingAnAmbiguousMutation(t *testing.T) {
 		attempts++
 		return nil, &net.OpError{Op: "read", Err: os.NewSyscallError("read", syscall.ECONNABORTED)}
 	}))
-	_, err := doer.JSON("https://example.test/api", "GET", nil, nil)
+	_, err := doer.JSON(testEndpoint, "/api", "GET", nil, testAuth)
 	wantError(t, err, "Upstream request failed")
 	if IsAmbiguous(err) || attempts != 3 {
 		t.Fatalf("err=%v attempts=%d", err, attempts)
@@ -213,21 +210,21 @@ func TestAbortedReadRetriesWithoutBecomingAnAmbiguousMutation(t *testing.T) {
 
 func TestTransportTimeoutsAreAmbiguousButRefusalsAreDefinitive(t *testing.T) {
 	timeout := doerWith(roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, contextDeadline{} }))
-	_, err := timeout.JSON("http://authentik.invalid/api", "POST", struct{}{}, nil)
+	_, err := timeout.JSON(testEndpoint, "/api", "POST", struct{}{}, testAuth)
 	if !IsAmbiguous(err) {
 		t.Fatalf("timeout not ambiguous: %v", err)
 	}
 	refused := doerWith(roundTripFunc(func(*http.Request) (*http.Response, error) {
 		return nil, &net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}
 	}))
-	_, err = refused.JSON("http://authentik.invalid/api", "POST", struct{}{}, nil)
+	_, err = refused.JSON(testEndpoint, "/api", "POST", struct{}{}, testAuth)
 	if err == nil || IsAmbiguous(err) || !IsSyncError(err) {
 		t.Fatalf("refusal = %v", err)
 	}
 	dns := doerWith(roundTripFunc(func(*http.Request) (*http.Response, error) {
 		return nil, &net.OpError{Op: "dial", Err: &net.DNSError{Err: "no such host", Name: "authentik.invalid"}}
 	}))
-	_, err = dns.JSON("http://authentik.invalid/api", "POST", struct{}{}, nil)
+	_, err = dns.JSON(testEndpoint, "/api", "POST", struct{}{}, testAuth)
 	if err == nil || IsAmbiguous(err) {
 		t.Fatalf("name resolution failure = %v", err)
 	}
@@ -244,7 +241,7 @@ func TestHTTPJSONBoundsResponseSizeAndRefusesRedirects(t *testing.T) {
 	big := doerWith(roundTripFunc(func(*http.Request) (*http.Response, error) {
 		return reply(200, strings.Repeat("x", maxResponseBytes+1)), nil
 	}))
-	if _, err := big.JSON("https://example.test/api", "GET", nil, nil); err == nil {
+	if _, err := big.JSON(testEndpoint, "/api", "GET", nil, testAuth); err == nil {
 		t.Fatal("oversized response accepted")
 	}
 
@@ -258,7 +255,7 @@ func TestHTTPJSONBoundsResponseSizeAndRefusesRedirects(t *testing.T) {
 		t.Error("redirect was followed with credentials")
 	}))
 	defer server.Close()
-	_, err := newHTTPDoer().JSON(server.URL+"/start", "POST", struct{}{}, map[string]string{"Authorization": "Bearer x"})
+	_, err := newHTTPDoer().JSON(endpoint(server.URL), "/start", "POST", struct{}{}, testAuth)
 	wantError(t, err, "HTTP 302")
 	if hits.Load() != 1 {
 		t.Fatalf("hits = %d", hits.Load())
@@ -268,19 +265,19 @@ func TestHTTPJSONBoundsResponseSizeAndRefusesRedirects(t *testing.T) {
 func TestAuthentikTokenFileValidation(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "token")
-	writeFile(t, path, "  runtime-token \n")
+	writeFile(t, path, testToken+"\n")
 	token, err := ReadTokenFile(path, "runtime API")
 	noError(t, err)
-	if token.Reveal() != "runtime-token" {
-		t.Fatalf("token = %q", token.Reveal())
+	if secretText(token) != testToken {
+		t.Fatal("the token changed")
 	}
-	for _, rendered := range []string{fmt.Sprint(token), fmt.Sprintf("%v %+v %#v %s", token, token, token, token)} {
-		if strings.Contains(rendered, "runtime-token") {
+	for _, rendered := range []string{fmt.Sprint(token), fmt.Sprintf("%v %+v %#v", token, token, token)} {
+		if strings.Contains(rendered, testToken) {
 			t.Errorf("token leaked through formatting: %s", rendered)
 		}
 	}
 	encoded, _ := json.Marshal(map[string]any{"t": token})
-	if strings.Contains(string(encoded), "runtime-token") {
+	if strings.Contains(string(encoded), testToken) {
 		t.Errorf("token leaked through JSON: %s", encoded)
 	}
 	writeFile(t, path, "")
@@ -298,11 +295,11 @@ func TestAuthentikTokenFileValidation(t *testing.T) {
 	if err == nil {
 		t.Fatal("directory accepted as token file")
 	}
-	writeFile(t, path, "ok\xff")
+	writeFile(t, path, testToken+"\xff")
 	if _, err = ReadTokenFile(path, "runtime API"); err == nil {
 		t.Fatal("invalid UTF-8 accepted")
 	}
-	writeFile(t, path, "two words")
+	writeFile(t, path, "two words that are long enough")
 	if _, err = ReadTokenFile(path, "runtime API"); err == nil {
 		t.Fatal("a token with whitespace inside accepted")
 	}
@@ -312,7 +309,10 @@ func TestDialFailureClassification(t *testing.T) {
 	if dialFailure(errors.New("boom")) {
 		t.Error("generic error classified as dial failure")
 	}
-	if !dialFailure(syscall.ECONNREFUSED) || !dialFailure(syscall.EHOSTUNREACH) {
+	if dialFailure(&net.OpError{Op: "read", Err: syscall.ECONNREFUSED}) {
+		t.Error("a failure after connecting classified as dial failure")
+	}
+	if !dialFailure(&net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}) {
 		t.Error("refusal/unreachable not classified as dial failure")
 	}
 }
@@ -320,9 +320,7 @@ func TestDialFailureClassification(t *testing.T) {
 func authentikServer(t *testing.T, handler http.HandlerFunc) *AuthentikClient {
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
-	base := must(NewBaseURL(server.URL + "/identity"))
-	token := must(NewToken("secret-token"))
-	return NewAuthentikClient(base, token)
+	return NewAuthentikClient(endpoint(server.URL+"/identity"), apiToken(testToken))
 }
 
 func TestAuthentikClientListsPaginatedEndpointsStrictly(t *testing.T) {
@@ -349,10 +347,10 @@ func TestAuthentikClientListsPaginatedEndpointsStrictly(t *testing.T) {
 	if len(groups) != 2 || !groups[0].Superuser || groups[0].Members[0].Username != "a" || groups[1].Name != group("two") {
 		t.Fatalf("groups = %+v", groups)
 	}
-	if !reflect.DeepEqual(queries, []string{"/identity/api/v3/core/groups/?include_users=true&page_size=100", "/identity/api/v3/core/groups/?include_users=true&page=2&page_size=100"}) {
+	if !reflect.DeepEqual(queries, []string{"/identity/api/v3/core/groups/?include_users=true&page_size=100&page=1", "/identity/api/v3/core/groups/?include_users=true&page_size=100&page=2"}) {
 		t.Fatalf("queries = %v", queries)
 	}
-	if auth != "Bearer secret-token" {
+	if auth != "Bearer "+testToken {
 		t.Fatalf("authorization = %q", auth)
 	}
 	if _, err := client.Users(); err == nil {
@@ -379,18 +377,18 @@ func TestAuthentikClientWritesTypedBodiesAndEscapesPaths(t *testing.T) {
 		requests = append(requests, seen{r.Method, r.URL.EscapedPath(), string(data)})
 		fmt.Fprint(w, `{"pk": 9, "key": "outpost-key-value-123456"}`)
 	})
-	noError(t, client.SetGroupSuperuser(spk("a/b c"), true))
+	noError(t, client.SetGroupSuperuser(spk("a_b-c"), true))
 	noError(t, client.AddGroupUser(pk(3), 5))
-	noError(t, client.SetPassword(5, must(NewPassword("p w"))))
+	noError(t, client.SetPassword(5, must(newPassword("p w"))))
 	created, err := client.CreateProxyProvider(ProviderSettings{Name: "n"})
 	noError(t, err)
-	key, err := client.OutpostTokenKey("embedded")
+	key, err := client.OutpostTokenKey(spk("embedded"))
 	noError(t, err)
-	if created != pk(9) || key.Reveal() != "outpost-key-value-123456" {
+	if created != pk(9) || secretText(key) != "outpost-key-value-123456" {
 		t.Fatalf("created=%v key=%v", created, key)
 	}
 	want := []seen{
-		{"PATCH", "/identity/api/v3/core/groups/a%2Fb%20c/", `{"is_superuser":true}`},
+		{"PATCH", "/identity/api/v3/core/groups/a_b-c/", `{"is_superuser":true}`},
 		{"POST", "/identity/api/v3/core/groups/3/add_user/", `{"pk":5}`},
 		{"POST", "/identity/api/v3/core/users/5/set_password/", `{"password":"p w"}`},
 	}

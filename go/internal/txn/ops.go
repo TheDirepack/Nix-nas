@@ -18,19 +18,38 @@ type DirectFS struct{}
 
 // @ DirectFS implements FS
 
-func (DirectFS) IsDir(_ context.Context, p syspath.Abs) bool     { return fileType(p, unix.S_IFDIR) }
-func (DirectFS) IsFile(_ context.Context, p syspath.Abs) bool    { return fileType(p, unix.S_IFREG) }
+// IsDir reports a directory, not a link to one.
+//
+// @ requires p.IsClean()
+func (DirectFS) IsDir(_ context.Context, p syspath.Abs) bool { return fileType(p, unix.S_IFDIR) }
+
+// IsFile reports a regular file, not a link to one.
+//
+// @ requires p.IsClean()
+func (DirectFS) IsFile(_ context.Context, p syspath.Abs) bool { return fileType(p, unix.S_IFREG) }
+
+// IsSymlink reports a symlink.
+//
+// @ requires p.IsClean()
 func (DirectFS) IsSymlink(_ context.Context, p syspath.Abs) bool { return fileType(p, unix.S_IFLNK) }
+
+// Exists reports any entry, including a dangling symlink.
+//
+// @ requires p.IsClean()
 func (DirectFS) Exists(_ context.Context, p syspath.Abs) bool {
 	_, err := hostfs.Lstat(p)
 	return err == nil
 }
 
+// @ requires p.IsClean()
 func fileType(p syspath.Abs, want uint32) bool {
 	st, err := hostfs.Lstat(p)
 	return err == nil && uint32(st.Mode)&unix.S_IFMT == want
 }
 
+// Realpath returns p once no component of it is a symlink.
+//
+// @ requires p.IsClean()
 func (DirectFS) Realpath(_ context.Context, p syspath.Abs) (string, error) {
 	if err := hostfs.CheckDir(p); err != nil {
 		return "", err
@@ -40,7 +59,7 @@ func (DirectFS) Realpath(_ context.Context, p syspath.Abs) (string, error) {
 
 // Move fails if the destination already exists.
 //
-// @ requires ctx != nil
+// @ requires ctx != nil && src.IsClean() && dst.IsClean()
 func (DirectFS) Move(ctx context.Context, src, dst syspath.Abs) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -48,6 +67,9 @@ func (DirectFS) Move(ctx context.Context, src, dst syspath.Abs) error {
 	return hostfs.MoveNoReplace(src, dst)
 }
 
+// RemoveAll removes the tree without following symlinks.
+//
+// @ requires p.IsClean()
 func (DirectFS) RemoveAll(_ context.Context, p syspath.Abs) error { return hostfs.RemoveAll(p) }
 
 // PrivilegedFS observes the filesystem the privileged swap operates on.
@@ -173,6 +195,33 @@ type PrivilegedSystemd struct{ Runner cmdexec.Runner }
 
 // @ PrivilegedSystemd implements Systemd
 
+// parseConsistsOf validates and decodes the ConsistsOf list printed by
+// systemctl. Entries containing a backslash are shell-quoted by systemctl, so
+// quoted entries are unwrapped and doubled backslashes collapsed before
+// validation. Unit names cannot contain whitespace or quotes.
+//
+// @ ensures err == nil ==> forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i])
+// @ ensures err != nil ==> res == nil
+func parseConsistsOf(output string) (res []syspath.Member, err error) {
+	tokens := strings.Fields(output)
+	res = []syspath.Member{}
+	// @ invariant 0 <= i && i <= len(tokens)
+	// @ invariant forall j int :: { &tokens[j] } 0 <= j && j < len(tokens) ==> acc(&tokens[j], _)
+	// @ invariant forall j int :: { &res[j] } 0 <= j && j < len(res) ==> acc(&res[j])
+	for i := 0; i < len(tokens); i++ {
+		token := tokens[i]
+		if len(token) >= 2 && token[0] == '"' && token[len(token)-1] == '"' {
+			token = strings.ReplaceAll(token[1:len(token)-1], `\\`, `\`)
+		}
+		member, err := syspath.NewMember(token)
+		if err != nil {
+			return nil, err
+		}
+		res = append( /*@ perm(1/2), @*/ res, member)
+	}
+	return res, nil
+}
+
 // Show observes the unit state and whether a job is queued.
 //
 // @ requires acc(s.Mem(), _) && ctx != nil
@@ -192,12 +241,56 @@ func (s PrivilegedSystemd) Show(ctx context.Context, t syspath.Target) (string, 
 	return string(res.Stdout), nil
 }
 
-// Stop waits for the transaction target to stop.
+// Stop waits for the transaction target to stop. The stop job is
+// irreversible so a start queued while it is pending is refused instead of
+// restarting members over secrets being swapped.
 //
 // @ requires acc(s.Mem(), _) && ctx != nil
 func (s PrivilegedSystemd) Stop(ctx context.Context, t syspath.Target) error {
 	// @ unfold acc(s.Mem(), _)
-	return runRoot(ctx, s.Runner, cmdexec.Root(cmdexec.Systemctl, cmdexec.Word("stop"), t))
+	return runRoot(ctx, s.Runner, cmdexec.Root(cmdexec.Systemctl, cmdexec.Word("stop"), cmdexec.Word("--job-mode=replace-irreversibly"), t))
+}
+
+// Members lists the ConsistsOf members of the protected target.
+//
+// @ requires acc(s.Mem(), _) && ctx != nil
+// @ ensures err == nil ==> forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i])
+func (s PrivilegedSystemd) Members(ctx context.Context, t syspath.Target) (res []syspath.Member, err error) {
+	// @ unfold acc(s.Mem(), _)
+	c := cmdexec.Root(cmdexec.Systemctl, cmdexec.Word("show"), cmdexec.Word("--property=ConsistsOf"), cmdexec.Word("--value"), cmdexec.Word("--"), t).Stdout(cmdexec.Capture)
+	output, err := s.Runner.RunRoot(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	if !output.OK() {
+		return nil, &StepError{Argv: c.Argv(), Code: output.Code}
+	}
+	return parseConsistsOf(string(output.Stdout))
+}
+
+// StopUnit enqueues an irreversible stop for one member.
+//
+// @ requires acc(s.Mem(), _) && ctx != nil
+func (s PrivilegedSystemd) StopUnit(ctx context.Context, m syspath.Member) error {
+	// @ unfold acc(s.Mem(), _)
+	return runRoot(ctx, s.Runner, cmdexec.Root(cmdexec.Systemctl, cmdexec.Word("stop"), cmdexec.Word("--job-mode=replace-irreversibly"), cmdexec.Word("--"), m))
+}
+
+// MemberActiveState reports ActiveState for a member; only the exact states
+// "inactive" and "failed" prove it released its secrets.
+//
+// @ requires acc(s.Mem(), _) && ctx != nil
+func (s PrivilegedSystemd) MemberActiveState(ctx context.Context, m syspath.Member) (string, error) {
+	// @ unfold acc(s.Mem(), _)
+	c := cmdexec.Root(cmdexec.Systemctl, cmdexec.Word("show"), cmdexec.Word("--property=ActiveState"), cmdexec.Word("--value"), cmdexec.Word("--"), m).Stdout(cmdexec.Capture)
+	output, err := s.Runner.RunRoot(ctx, c)
+	if err != nil {
+		return "", err
+	}
+	if !output.OK() {
+		return "", &StepError{Argv: c.Argv(), Code: output.Code}
+	}
+	return strings.TrimSpace(string(output.Stdout)), nil
 }
 
 // Start asks systemd to activate the transaction target.

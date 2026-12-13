@@ -5,6 +5,11 @@
 
 package hex
 
+// The encoder writes the digits "0123456789abcdef".
+ghost
+decreases
+pure func Digit(c byte) bool { return ('0' <= c && c <= '9') || ('a' <= c && c <= 'f') }
+
 // "DecodeString returns the bytes represented by the hexadecimal string s."
 ensures r1 == nil ==> len(r0) == len(s)/2
 ensures r1 == nil ==> forall i int :: { &r0[i] } 0 <= i && i < len(r0) ==> acc(&r0[i])
@@ -12,11 +17,20 @@ decreases _
 func DecodeString(s string) (r0 []byte, r1 error)
 
 // "Encode encodes src into EncodedLen(len(src)) bytes of dst."
+requires len(dst) == 2*len(src)
+requires forall i int :: { &dst[i] } 0 <= i && i < len(dst) ==> acc(&dst[i])
+ensures forall i int :: { &dst[i] } 0 <= i && i < len(dst) ==> acc(&dst[i])
+requires forall i int :: { &src[i] } 0 <= i && i < len(src) ==> acc(&src[i], 1/1024)
+ensures forall i int :: { &src[i] } 0 <= i && i < len(src) ==> acc(&src[i], 1/1024)
+ensures forall i int :: { dst[i] } 0 <= i && i < len(dst) ==> Digit(dst[i])
 decreases _
 func Encode(dst []byte, src []byte) (r0 int)
 
 // "EncodeToString returns the hexadecimal encoding of src."
+requires forall i int :: { &src[i] } 0 <= i && i < len(src) ==> acc(&src[i], 1/1024)
+ensures forall i int :: { &src[i] } 0 <= i && i < len(src) ==> acc(&src[i], 1/1024)
 ensures len(r0) == 2*len(src)
+ensures forall i int :: { r0[i] } 0 <= i && i < len(r0) ==> Digit(r0[i])
 decreases _
 func EncodeToString(src []byte) (r0 string)
 

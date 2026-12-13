@@ -97,7 +97,8 @@ class V2AuthentikBlueprintTests(unittest.TestCase):
         }
         rendered, manifest = render_blueprint(state, public_host="nas.example.test")
         self.assertIn("entries: []\n", rendered.decode())
-        self.assertEqual(manifest, {"schemaVersion": 1, "groups": [], "applications": []})
+        empty = {"schemaVersion": 1, "groups": [], "applications": []}
+        self.assertEqual(manifest, {**empty, "recovery": empty})
 
     def test_blueprint_uses_providerless_application_and_group_bindings(self) -> None:
         rendered, manifest = render_blueprint(effective(), public_host="nas.example.test")
@@ -179,6 +180,37 @@ class V2AuthentikBlueprintTests(unittest.TestCase):
             self.assertTrue(manifest.is_file())
             self.assertFalse(next_manifest.exists())
             self.assertEqual(json.loads(manifest.read_text())["applications"], ["v2-demo-web"])
+
+    def test_interrupted_imports_retain_all_possible_objects_for_cleanup(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = pathlib.Path(raw)
+            source, output, manifest, staged = (root / name for name in ("effective", "blueprint", "manifest", "next"))
+            source.write_text(json.dumps(effective()), encoding="utf-8")
+
+            def stage() -> None:
+                generate(
+                    effective_path=source,
+                    blueprint_path=output,
+                    manifest_path=manifest,
+                    next_manifest_path=staged,
+                    public_host="nas.example.test",
+                )
+
+            stage()
+            # Crash or DB failure after a partial import, before manifest commit.
+            empty = {"schemaVersion": 3, "services": {}, "derived": {"authorization": {}, "routes": []}}
+            source.write_text(json.dumps(empty), encoding="utf-8")
+            for _ in range(2):
+                stage()
+                self.assertIn('slug: "v2-demo-web"', output.read_text())
+                self.assertIn('name: "application.demo.access"', output.read_text())
+                self.assertIn("state: absent", output.read_text())
+                self.assertFalse(manifest.exists())
+            commit_manifest(next_manifest_path=staged, manifest_path=manifest)
+            self.assertEqual(json.loads(manifest.read_text()), {"schemaVersion": 1, "groups": [], "applications": []})
+            self.assertFalse(staged.exists())
+            stage()
+            self.assertIn("entries: []", output.read_text())
 
     def test_unsafe_previous_manifest_fails_closed(self) -> None:
         with self.assertRaisesRegex(BlueprintError, "unsafe identifiers"):
