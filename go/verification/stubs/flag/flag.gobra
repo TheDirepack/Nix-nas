@@ -21,6 +21,10 @@ decreases _
 func (f *FlagSet) String(name string, value string, usage string) (r0 *string)
 
 decreases _
+func UsageSpec()
+
+ensures r0 != nil && acc(r0) && r0.Usage != nil && r0.Usage implements UsageSpec
+decreases _
 func NewFlagSet(name string, errorHandling ErrorHandling) (r0 *FlagSet)
 
 type ErrorHandling int

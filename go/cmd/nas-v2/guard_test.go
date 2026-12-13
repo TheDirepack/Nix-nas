@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 )
 
 func TestRollbackClaimWriteFailurePreventsExecution(t *testing.T) {
@@ -14,13 +16,13 @@ func TestRollbackClaimWriteFailurePreventsExecution(t *testing.T) {
 	marker := filepath.Join(guard.directory, "ran")
 	command := []string{"/bin/sh", "-c", "touch \"$1\"", "rollback", marker}
 	armed := guard.startedRecord(command)
-	armed.State = guardArmed
+	armed.State = v2request.RollbackArmed
 	if err := guard.write(armed); err != nil {
 		t.Fatal(err)
 	}
 	failed := errors.New("injected claim write failure")
 	if _, err := guard.fireWithClaimWriter(ctx, minimumRollbackSeconds, command, func(record *guardRecord) error {
-		if record.State != guardClaimed {
+		if record.State != v2request.RollbackClaimed {
 			t.Errorf("attempted to persist state %q", record.State)
 		}
 		return failed
@@ -31,7 +33,7 @@ func TestRollbackClaimWriteFailurePreventsExecution(t *testing.T) {
 		t.Fatalf("rollback ran without a durable claim: %v", err)
 	}
 	persisted, err := guard.read()
-	if err != nil || persisted == nil || persisted.State != guardArmed {
+	if err != nil || persisted == nil || persisted.State != v2request.RollbackArmed {
 		t.Fatalf("record after failed claim = %v, %v", persisted, err)
 	}
 }
@@ -45,7 +47,7 @@ func TestCompetingRollbackCallsExecuteOnce(t *testing.T) {
 			command := []string{"/bin/sh", "-c", "printf x >> \"$1\"", "rollback", marker}
 			if initial == "armed" {
 				record := guard.startedRecord(command)
-				record.State = guardArmed
+				record.State = v2request.RollbackArmed
 				if err := guard.write(record); err != nil {
 					t.Fatal(err)
 				}

@@ -208,7 +208,7 @@ func verifyBackupTool(ctx context.Context, binary, description, path string, exa
 		return fmt.Errorf("%s verification requires a pinned executable: %w", description, err)
 	}
 	deadline, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
+	defer cancel()                                                         /*@ as context.CancelSpec @*/
 	cmd := exec.CommandContext(deadline, tool.String(), []string(argv)...) // #nosec G204 G702 -- pinned verifier, fixed options, and a confined restore path
 	cmd.WaitDelay = time.Second
 	var stdout /*@@@*/, stderr /*@@@*/ validatorDiagnostic

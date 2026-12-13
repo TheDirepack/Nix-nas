@@ -5,6 +5,7 @@
 package net
 
 import (
+	"context"
 	"syscall"
 	"time"
 )
@@ -51,3 +52,11 @@ type conn struct {
 
 decreases _
 func JoinHostPort(host string, port string) string
+
+type Dialer struct {
+	Timeout time.Duration
+}
+
+ensures err == nil ==> c != nil
+decreases _
+func (d *Dialer) DialContext(ctx context.Context, network string, address string) (c Conn, err error)
