@@ -79,7 +79,7 @@ type App struct {
 	CancelReservation func(token string) error
 	WithOperation     func(action string, classes []string, fn func(oplock.ActiveOperation) error) error
 	Hostname          func() (string, error)
-	// Now is a monotonic clock in whole seconds; capability records store it.
+	// Now is a monotonic clock in nanoseconds.
 	Now func() int64
 	// Policy returns the current peer policy for the setup socket.
 	Policy func() PeerPolicy
@@ -111,7 +111,7 @@ func New(cfg Config) *App {
 			return oplock.WithOperation(action, classes, oplock.Options{}, fn)
 		},
 		Hostname:     os.Hostname,
-		Now:          monotonicSeconds,
+		Now:          monotonicNanos,
 		ProbeTimeout: 35 * time.Second,
 		Syslog:       defaultSyslog().write,
 	}

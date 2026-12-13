@@ -27,22 +27,14 @@ const (
 	scopeCompleted = "completed-reboot"
 )
 
-func monotonicSeconds() int64 {
+func monotonicNanos() int64 {
 	var ts unix.Timespec
 	_ = unix.ClockGettime(unix.CLOCK_MONOTONIC, &ts)
-	return int64(ts.Sec)
+	return ts.Nano()
 }
 
-func numberSeconds(v int64) json.Number {
-	return json.Number(strconv.FormatInt(v, 10))
-}
-
-func epochSeconds(v json.Number) int64 {
-	if n, err := v.Int64(); err == nil {
-		return n
-	}
-	f, _ := v.Float64()
-	return int64(f)
+func numberSeconds(v float64) json.Number {
+	return json.Number(strconv.FormatFloat(v, 'f', -1, 64))
 }
 
 // capabilityRecord is the persisted, hash-named capability state.
@@ -190,7 +182,7 @@ func (a *App) issue(record capabilityRecord) (Capability, error) {
 // IssueSetupCapability mints a header capability for one setup job; only its
 // hash names the persisted record.
 func (a *App) IssueSetupCapability(job JobID) (Capability, error) {
-	moment := a.Now()
+	moment := float64(a.Now()) / 1e9
 	return a.issue(capabilityRecord{SchemaVersion: 2, Scope: scopeJob, JobID: job.String(), IssuedAt: numberSeconds(moment), LastUsedAt: numberSeconds(moment)})
 }
 
@@ -201,7 +193,7 @@ func (a *App) IssueCompletedSetupCapability(status PreparedStart) (Capability, e
 	if !ok || !status.Complete() || status.CompletedAt == nil || *status.CompletedAt != identity.completedAt || !digestEqual(status.PlanDigest, identity.digest) {
 		return Capability{}, apiErrorf("Completed setup state no longer matches the current setup plan")
 	}
-	moment := a.Now()
+	moment := float64(a.Now()) / 1e9
 	completedAt := identity.completedAt
 	return a.issue(capabilityRecord{
 		SchemaVersion: 2, Scope: scopeCompleted, PlanDigest: identity.digest.String(), CompletedAt: &completedAt,
@@ -214,7 +206,7 @@ var validJobStates = map[string]bool{"pending": true, "submitted": true, "runnin
 // lookup validates a capability of the given scope, refreshes its inactivity
 // window and returns the record, or revokes it.
 func (a *App) lookup(token Capability, scope string) (capabilityRecord, bool) {
-	moment := a.Now()
+	moment := float64(a.Now()) / 1e9
 	path := a.capabilityPath(token)
 	var found capabilityRecord
 	var valid bool
@@ -229,7 +221,10 @@ func (a *App) lookup(token Capability, scope string) (capabilityRecord, bool) {
 			_ = os.Remove(path)
 			return
 		}
-		if record.Scope != scope || moment-epochSeconds(record.IssuedAt) > capabilityLifetimeSeconds || moment-epochSeconds(record.LastUsedAt) > capabilityInactivitySeconds {
+		issued, issueErr := record.IssuedAt.Float64()
+		lastUsed, useErr := record.LastUsedAt.Float64()
+		if record.Scope != scope || issueErr != nil || useErr != nil ||
+			moment-issued > capabilityLifetimeSeconds || moment-lastUsed > capabilityInactivitySeconds {
 			if record.Scope == scope {
 				_ = os.Remove(path)
 			}
