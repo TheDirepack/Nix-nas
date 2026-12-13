@@ -151,21 +151,29 @@ class GoToolingTests(unittest.TestCase):
             env["JAVA_TOOL_OPTIONS"] = "-Dexample=present"
             command = [ROOT / "scripts/gobra-check.sh", "internal/hardening"]
             subprocess.run(command, env=env, check=True, capture_output=True, text=True)
-            self.assertEqual(log.read_text().strip(), f"gobra --config {ROOT}/go/internal/hardening|-Dexample=present -Xss128m")
+            self.assertEqual(
+                log.read_text().strip(), f"gobra --config {ROOT}/go/internal/hardening|-Dexample=present -Xss128m"
+            )
             log.unlink()
-            subprocess.run(command, env={**env, "NAS_GOBRA_RUNTIME": "docker"}, check=True, capture_output=True, text=True)
+            subprocess.run(
+                command, env={**env, "NAS_GOBRA_RUNTIME": "docker"}, check=True, capture_output=True, text=True
+            )
             call = log.read_text().strip()
             self.assertTrue(call.startswith("docker run "), call)
             self.assertIn("--network=none", call)
             self.assertIn("--config /src/internal/hardening", call)
             log.unlink()
-            subprocess.run(command, env={**env, "NAS_GOBRA_RUNTIME": "native"}, check=True, capture_output=True, text=True)
+            subprocess.run(
+                command, env={**env, "NAS_GOBRA_RUNTIME": "native"}, check=True, capture_output=True, text=True
+            )
             self.assertTrue(log.read_text().startswith("gobra --config "))
             for runtime in ("native", "invalid"):
                 result = subprocess.run(
                     command,
                     env={**env, "PATH": os.defpath, "NAS_GOBRA_RUNTIME": runtime},
-                    capture_output=True, text=True, check=False,
+                    capture_output=True,
+                    text=True,
+                    check=False,
                 )
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertIn("not available" if runtime == "native" else "invalid NAS_GOBRA_RUNTIME", result.stderr)
