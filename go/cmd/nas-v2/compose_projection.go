@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -266,7 +267,7 @@ func composeConflict(source map[string]any, fields []string) []string {
 func (builder composeOverride) resources(resources sessionResources) {
 	directives := map[string]any{}
 	if resources.CPUQuotaPercent != nil {
-		directives["cpus"] = *resources.CPUQuotaPercent / 100
+		directives["cpus"] = json.Number(strconv.FormatFloat(*resources.CPUQuotaPercent/float64(100), 'f', -1, 64))
 	}
 	if resources.MemoryHighBytes.String() != "" {
 		directives["mem_reservation"] = resources.MemoryHighBytes.String()

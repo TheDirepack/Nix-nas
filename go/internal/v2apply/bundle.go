@@ -203,11 +203,20 @@ func applyBundle(ctx context.Context, req Request, entries []entry, check checkp
 	return Commit, ctx.Err()
 }
 
+// @ ensures err == nil ==> file.Path != "" && file.Mode == file.Mode.Perm()
+func checkBundleFile(file File) (err error) {
+	if file.Path == "" || file.Mode != file.Mode.Perm() {
+		return fmt.Errorf("invalid projection destination or mode: %q", file.Path)
+	}
+	return nil
+}
+
 // @ requires forall j int :: { &req.Files[j] } 0 <= j && j < len(req.Files) ==> acc(&req.Files[j], _)
 // @ requires forall j int :: { &req.Files[j] } 0 <= j && j < len(req.Files) ==> acc(dataAt(j, req.Files[j].Data), _)
 // @ preserves forall j int :: { &req.Remove[j] } 0 <= j && j < len(req.Remove) ==> acc(&req.Remove[j])
 // @ ensures forall j int :: { &result[j] } 0 <= j && j < len(result) ==> acc(&result[j])
 // @ ensures forall j int :: { &result[j] } 0 <= j && j < len(result) ==> acc(dataAt(j, result[j].file.Data), _)
+// @ ensures err == nil ==> !(req.Unpublished && len(req.Remove) > 0)
 func entriesFor(req Request) (result []entry, err error) {
 	entries := make([]entry, 0, len(req.Files)+len(req.Remove))
 	paths := make(map[string]bool)
@@ -219,8 +228,8 @@ func entriesFor(req Request) (result []entry, err error) {
 	// @ invariant len(entries) == i
 	for i := 0; i < len(req.Files); i++ {
 		file := req.Files[i]
-		if file.Path == "" || file.Mode != file.Mode.Perm() {
-			return nil, fmt.Errorf("invalid projection destination or mode: %q", file.Path)
+		if err := checkBundleFile(file); err != nil {
+			return nil, err
 		}
 		key := filepath.Clean(file.Path)
 		if paths[key] {
@@ -283,6 +292,7 @@ func (e *entry) stage(unpublished bool, rootSet *roots) (bool, error) {
 		if !e.remove && current.Mode == e.file.Mode && bytes.Equal(current.Data, e.file.Data) {
 			return false, nil
 		}
+		// @ assert !unpublished
 		if info.Mode().IsRegular() {
 			e.backup, err = rootSet.prepare(current)
 		} else {
@@ -305,8 +315,8 @@ func (e *entry) stage(unpublished bool, rootSet *roots) (bool, error) {
 // @ requires forall j int :: { &rootSet.entries[j] } 0 <= j && j < len(rootSet.entries) ==> acc(&rootSet.entries[j], _)
 // @ preserves acc(e)
 // @ ensures e.file.Data === old(e.file.Data)
-func (e *entry) install(unpublished bool, rootSet *roots) error {
-	var err error
+// @ ensures err == nil ==> e.applied && !(unpublished && e.remove)
+func (e *entry) install(unpublished bool, rootSet *roots) (err error) {
 	switch v2request.SelectInstallOperation(unpublished, e.remove) {
 	case v2request.DisallowedInstall:
 		return errors.New("unpublished generation cannot remove a projection")
@@ -320,6 +330,7 @@ func (e *entry) install(unpublished bool, rootSet *roots) error {
 		e.applied = true
 		return rootSet.remove(e.staged)
 	case v2request.RenameProjection:
+		// @ assert !unpublished
 		err = rootSet.rename(e.staged, e.file.Path)
 	default:
 		return errors.New("invalid projection install operation")

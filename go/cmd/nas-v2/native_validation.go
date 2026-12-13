@@ -32,21 +32,6 @@ func prepareCaddyValidation(dir *os.Root, hostname string, probes, content []byt
 	return dir.WriteFile("Caddyfile", []byte(wrapper), 0o600)
 }
 
-// @ requires size >= 0
-// @ ensures 0 <= n && n <= size
-// @ ensures available <= 0 ==> n == 0
-// @ ensures 0 < available && available < size ==> n == available
-// @ ensures size <= available ==> n == size
-func outputPrefix(size, available int) (n int) {
-	if available <= 0 {
-		return 0
-	}
-	if available < size {
-		return available
-	}
-	return size
-}
-
 type validatorDiagnostic struct{ Buffer bytes.Buffer }
 
 func (out *validatorDiagnostic) String() string { return out.Buffer.String() }
