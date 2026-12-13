@@ -94,7 +94,7 @@ func readInstalledSchema(path string) ([]byte, error) {
 		return nil, errors.New("V3 JSON Schema exceeds 1 MiB")
 	}
 	if managedSchemaSHA256 != "" {
-		digest := sha256.Sum256(raw)
+		digest /*@@@*/ := sha256.Sum256(raw)
 		if hex.EncodeToString(digest[:]) != managedSchemaSHA256 {
 			return nil, errors.New("V3 JSON Schema differs from the installed schema")
 		}
@@ -120,7 +120,7 @@ func runOffline(command string, args []string, input io.Reader, stdout, stderr i
 		}
 		return 2
 	}
-	conflicting := false
+	conflicting /*@@@*/ := false
 	if *noPlatform {
 		flags.Visit(func(parsed *flag.Flag) {
 			conflicting = conflicting || parsed.Name == "platform"
@@ -154,7 +154,7 @@ func runOffline(command string, args []string, input io.Reader, stdout, stderr i
 		case "plan":
 			output = v2spec.Plan(effective)
 		case "compile-snapshot":
-			digest := sha256.Sum256(snapshot)
+			digest /*@@@*/ := sha256.Sum256(snapshot)
 			provenance := map[string]string{"desiredSha256": hex.EncodeToString(digest[:])}
 			effective["provenance"] = provenance
 			plan := v2spec.Plan(effective)

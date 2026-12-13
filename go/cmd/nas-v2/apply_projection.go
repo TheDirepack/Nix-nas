@@ -122,8 +122,10 @@ func applyFirewalldProjection(network networkEffective, path, zone string) ([]v2
 }
 
 func bindVLANParent(state map[string]any, parent string) ([]byte, error) {
-	services, _ := state["services"].(map[string]any)
-	profiles, _ := state["networkProfiles"].(map[string]any)
+	servicesValue := state["services"]
+	services, _ := servicesValue.(map[string]any)
+	networkProfilesValue := state["networkProfiles"]
+	profiles, _ := networkProfilesValue.(map[string]any)
 	modified := maps.Clone(state)
 	modifiedServices, modifiedProfiles := maps.Clone(services), maps.Clone(profiles)
 	modified["services"], modified["networkProfiles"] = modifiedServices, modifiedProfiles
@@ -132,8 +134,10 @@ func bindVLANParent(state map[string]any, parent string) ([]byte, error) {
 		if service["enabled"] == false || service["managed"] == false {
 			continue
 		}
-		profileID, fromProfile := service["networkProfile"].(string)
-		policy, _ := service["network"].(map[string]any)
+		networkProfileValue := service["networkProfile"]
+		profileID, fromProfile := networkProfileValue.(string)
+		networkValue := service["network"]
+		policy, _ := networkValue.(map[string]any)
 		if fromProfile {
 			policy, _ = profiles[profileID].(map[string]any)
 		}

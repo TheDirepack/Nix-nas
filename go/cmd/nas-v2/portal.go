@@ -159,7 +159,7 @@ func projectPortal(state portalEffective, adminGroup string) (portalProjection, 
 		})
 	}
 	slices.SortStableFunc(result.Entries, func(a, b portalEntry) int {
-		return cmp.Or(a.priority.Cmp(b.priority), cmp.Compare(a.Category, b.Category),
+		return firstComparison(a.priority.Cmp(b.priority), cmp.Compare(a.Category, b.Category),
 			cmp.Compare(a.Label, b.Label), cmp.Compare(a.ID, b.ID))
 	})
 	return result, nil

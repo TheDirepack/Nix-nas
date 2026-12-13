@@ -273,3 +273,8 @@ func SameFile(a FileInfo, b FileInfo) bool
 
 decreases _
 func WriteFile(name string, data []byte, mode FileMode) error
+
+type DirEntry = fs.DirEntry
+
+decreases _
+func (r *Root) Stat(name string) (FileInfo, error)

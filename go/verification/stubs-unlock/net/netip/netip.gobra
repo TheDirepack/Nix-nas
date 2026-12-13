@@ -15,3 +15,6 @@ func (a Addr) Zone() string
 func (p Prefix) Masked() Prefix
 func (p Prefix) Addr() Addr
 func (p Prefix) String() string
+
+decreases _
+func (a Addr) Is6() bool

@@ -47,3 +47,14 @@ func (b *Builder) WriteRune(r rune) (int, error)
 
 decreases _
 func (b *Builder) Reset()
+
+type Reader struct {}
+
+decreases _
+func NewReader(s string) *Reader
+
+requires forall i int :: { &p[i] } 0 <= i && i < len(p) ==> acc(&p[i])
+ensures forall i int :: { &p[i] } 0 <= i && i < len(p) ==> acc(&p[i])
+ensures 0 <= n && n <= len(p)
+decreases _
+func (r *Reader) Read(p []byte) (n int, err error)
