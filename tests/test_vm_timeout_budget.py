@@ -161,22 +161,21 @@ printf '%s\n' "$(nas_vm_ci_installer_timeout_seconds)"
                 + sum(self.manifest["timeouts"][key] for key in phase["timeoutKeys"])
                 for phase in self.manifest["encryptedPhases"]
             )
-            + self.manifest["slackSeconds"]
+            + self.manifest["encryptedSlackSeconds"]
         )
 
     def test_encrypted_budget_accounts_for_both_guests_and_all_phases(self) -> None:
-        labels = [
-            line[5:-1]
-            for line in ENCRYPTED_GUEST.read_text(encoding="utf-8").splitlines()
-            if line.startswith('log "') and line.endswith('"')
-        ]
+        guest = ENCRYPTED_GUEST.read_text(encoding="utf-8")
+        labels = [line[5:-1] for line in guest.splitlines() if line.startswith('log "') and line.endswith('"')]
+        self.assertIn("job_deadline=$((SECONDS + $(nas_vm_timeout_value encryptedFirstRun)))", guest)
+        self.assertIn('"$(nas_vm_timeout_value encryptedFirstRun)" nas-setup first-run', guest)
         phases = self.manifest["encryptedPhases"]
         self.assertEqual(labels, [phase["label"] for phase in phases])
         self.assertEqual(
             [key for phase in phases for key in phase["timeoutKeys"]].count("secretActivation"),
             2,
         )
-        self.assertEqual([key for phase in phases for key in phase["timeoutKeys"]].count("firstRun"), 1)
+        self.assertEqual([key for phase in phases for key in phase["timeoutKeys"]].count("encryptedFirstRun"), 1)
         result = subprocess.run(
             ["bash", "-c", 'source "$1"; nas_vm_encrypted_guest_watchdog_seconds', "budget", str(TIMEOUT_HELPER)],
             cwd=ROOT,
@@ -188,6 +187,7 @@ printf '%s\n' "$(nas_vm_ci_installer_timeout_seconds)"
         self.assertEqual(int(result.stdout.strip()), self.encrypted_guest_budget())
         fixture = ENCRYPTED.read_text(encoding="utf-8")
         self.assertIn("timeoutBudget.encryptedPhases", fixture)
+        self.assertIn("timeoutBudget.encryptedSlackSeconds", fixture)
         self.assertIn("2 * (guestWatchdog + outerKillAfter", fixture)
         self.assertEqual(fixture.count("${toString guestWatchdog}s nas-vm-encrypted-guest-test"), 2)
         outer = self.manifest["outer"]
