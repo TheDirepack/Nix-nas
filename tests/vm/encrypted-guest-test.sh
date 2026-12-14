@@ -207,7 +207,7 @@ if [[ "$SETUP_ENTRYPOINT" == api ]]; then
     curl --fail --silent --show-error --max-time 60 -H 'Content-Type: application/json' \
       --data-binary @- --unix-socket "$setup_sock" "$setup_api/first-run")"
   job_capability="$(jq -er '.capability | select(test("^[0-9a-f]{48}$"))' <<<"$job_submission")"
-  job_deadline=$((SECONDS + $(nas_vm_timeout_value firstRun)))
+  job_deadline=$((SECONDS + $(nas_vm_timeout_value encryptedFirstRun)))
   job_status=pending
   while ((SECONDS < job_deadline)); do
     if job_result="$(printf 'header = "X-NAS-Setup-Capability: %s"\n' "$job_capability" | \
@@ -225,7 +225,7 @@ if [[ "$SETUP_ENTRYPOINT" == api ]]; then
 else
   nas_vm_run_with_secret_stdin "$KEEPASS_PASSWORD" make_setup_payload | \
     env NAS_SETUP_ALLOW_ROOT=1 timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
-      "$(nas_vm_timeout_value firstRun)" nas-setup first-run --config "$plan_path" \
+      "$(nas_vm_timeout_value encryptedFirstRun)" nas-setup first-run --config "$plan_path" \
       --secret-payload-stdin --encrypt-storage --confirm-plan-digest "$plan_digest" \
       --confirm-storage-device "$ZFS_DEVICE" --allow-destructive-storage >/tmp/nas-encrypted-setup.json
 fi

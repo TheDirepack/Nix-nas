@@ -2,9 +2,11 @@
   "schemaVersion": 1,
   "ordinaryWaitSeconds": 300,
   "slackSeconds": 600,
+  "encryptedSlackSeconds": 120,
   "timeouts": {
     "secretActivation": 600,
     "firstRun": 1560,
+    "encryptedFirstRun": 2040,
     "browserAuthorization": 900,
     "protectedRestartBrowser": 1200,
     "setupRebootLifecycle": 1800,
@@ -176,7 +178,7 @@
       "ordinaryWaits": 1,
       "fixedSeconds": 120,
       "timeoutKeys": [
-        "firstRun"
+        "encryptedFirstRun"
       ]
     },
     {
