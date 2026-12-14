@@ -4,7 +4,7 @@
   "slackSeconds": 600,
   "timeouts": {
     "secretActivation": 600,
-    "firstRun": 1200,
+    "firstRun": 1560,
     "browserAuthorization": 900,
     "protectedRestartBrowser": 1200,
     "setupRebootLifecycle": 1800,

@@ -615,8 +615,9 @@ fi
   --unix-socket "$setup_sock" "$setup_api/first-start/job/aaaaaaaaaaaaaaaaaaaaaaaa")" == 404 ]] || \
   fail "legacy job-id URL did not fail closed"
 pass "setup API rejects local unprivileged peers and legacy job-id URLs"
+first_run_phase_budget="$(nas_vm_phase_metadata "Run the complete first-time setup GUI")"
 timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
-  "$(nas_vm_timeout_value firstRun)" \
+  "${first_run_phase_budget#*$'\t'}" \
   python3 /var/lib/nas-test/repo/tests/browser/first-run-wizard.py \
   --origin "https://$AUTHENTIK_PUBLIC_HOST" \
   --bootstrap-password-file "$wizard_secret_dir/akadmin" \
