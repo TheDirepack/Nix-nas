@@ -161,12 +161,19 @@ nix develop .#qemu-test -c ./scripts/qemu-test.sh all
 The full-stack paths share `tests/vm/guest-test.sh`. The native matrix also
 runs `tests/vm/encrypted-guest-test.sh`. Together they validate:
 
-The encrypted integration uses the same phase manifest with a separate workload budget. Each CLI/API guest includes first setup, the six bootstrap fault cases, recovery-key export, contention and two secret reactivations. The phase readiness allowance is shared across each phase, rather than summing every possible nested polling deadline. The driver allows both sequential guests, boot/shutdown and TERM grace; individual command timeouts remain unchanged. The phase budgets are watchdog accounting, not runtime targets.
+The encrypted integration uses the same phase manifest with a separate workload budget. Each CLI/API guest includes first setup, the six bootstrap fault cases, recovery-key export, contention and two secret reactivations. The phase readiness allowance is shared across each phase, rather than summing every possible nested polling deadline. The driver allows both sequential guests, boot, shutdown, and TERM grace.
 
 The guest watchdog is derived from [`tests/vm/timeout-budget.json`](../../tests/vm/timeout-budget.json),
 which is consumed by the native NixOS test, the installed-QEMU wrapper, and the
 guest phase profiler. Add a phase or bounded wait there instead of changing one
 wrapper timeout independently.
+
+The unencrypted browser setup and both encrypted setup entry points share a
+26-minute first-run job deadline. Both native paths were still completing host
+preflight near the previous 20-minute watchdog on slower runners. The full-stack
+browser process gets the phase's extra minute for setup and result collection.
+The encrypted budget still covers both guests and the CI preparation allowance
+within the workflow deadline.
 
 - locked boot: the bootstrap Caddy configuration serves only static setup
   guidance while Authentik, Cockpit, CopyParty, and other protected services
