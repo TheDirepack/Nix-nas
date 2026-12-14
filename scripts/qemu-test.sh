@@ -407,6 +407,10 @@ ssh_options() {
     -o KbdInteractiveAuthentication=no \
     -o StrictHostKeyChecking=no \
     -o UserKnownHostsFile=/dev/null
+  if [[ -n "${NAS_QEMU_SSH_CONTROL_DIR:-}" ]]; then
+    printf '%s\n' -o ControlMaster=auto -o ControlPersist=60s \
+      -o "ControlPath=$NAS_QEMU_SSH_CONTROL_DIR/control"
+  fi
 }
 
 wait_for_ssh() {
@@ -613,6 +617,7 @@ run_installer() {
   # run_installer returns and must still know whether this run owns the VM.
   vm_started_by_this_run=false
   NAS_QEMU_RUN_CACHE_DIR=""
+  NAS_QEMU_SSH_CONTROL_DIR=""
   local host_cache="${NAS_QEMU_HOST_CACHE:-0}"
   local -a host_cache_args=()
   local ssh_key ssh_key_dir full_suite_skip_fuzz github_actions=false
@@ -646,6 +651,16 @@ run_installer() {
       rm -rf -- "$NAS_QEMU_RUN_CACHE_DIR"
       NAS_QEMU_RUN_CACHE_DIR=""
     fi
+  }
+
+  cleanup_installer() {
+    if [[ -n "${NAS_QEMU_SSH_CONTROL_DIR:-}" ]]; then
+      ssh -S "$NAS_QEMU_SSH_CONTROL_DIR/control" -O exit -p "$SSH_PORT" admin@127.0.0.1 >/dev/null 2>&1 || true
+      rm -f -- "$NAS_QEMU_SSH_CONTROL_DIR/control"
+      rmdir -- "$NAS_QEMU_SSH_CONTROL_DIR"
+      NAS_QEMU_SSH_CONTROL_DIR=""
+    fi
+    cleanup_vm
   }
 
   [[ "$package_upgrade" == 0 || "$package_upgrade" == 1 ]] || die "NAS_QEMU_PACKAGE_UPGRADE must be 0 or 1"
@@ -699,7 +714,8 @@ run_installer() {
   fi
   # Arm cleanup only after the shared-pidfile check above. A refusal that
   # protects a live persistent VM must not run the EXIT trap and stop it.
-  trap cleanup_vm EXIT INT TERM
+  trap cleanup_installer EXIT INT TERM
+  NAS_QEMU_SSH_CONTROL_DIR="$(mktemp -d "${TMPDIR:-/tmp}/nas-installer-ssh.XXXXXX")"
   if [[ "$host_cache" == 1 ]]; then
     NAS_QEMU_RUN_CACHE_DIR="$(mktemp -d "$STATE_DIR/host-cache.XXXXXX")"
     log "Preparing signed host system cache for the selected installer mode"
@@ -859,7 +875,7 @@ run_installer() {
   rm -f "$boot_log" "$pidfile"
   log "Rebooting the switched generation for persistence verification"
   start_installed_vm
-  trap cleanup_vm EXIT INT TERM
+  trap cleanup_installer EXIT INT TERM
   if ! wait_for_ssh "$ssh_key"; then
     cat "$boot_log" >&2 || true
     die "post-switch VM did not become reachable over SSH on port $SSH_PORT"

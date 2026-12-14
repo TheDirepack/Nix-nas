@@ -333,6 +333,56 @@ ssh() { printf 'close-master: %s\n' "$*" >> "$ssh_calls"; }
             self.assertEqual(calls.count("close-master:"), 1)
             self.assertIn("-O exit", calls)
 
+    def test_installer_reuses_ssh_connection_for_reboot_dispatch(self) -> None:
+        source = QEMU.read_text(encoding="utf-8")
+        functions = source.split("ssh_options() {", 1)[1].split("\nsync_source_to_guest() {", 1)[0]
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    "set -euo pipefail\nssh_options() {"
+                    + functions
+                    + "\n"
+                    + r"""
+SSH_PORT=2222
+NAS_QEMU_SSH_CONTROL_DIR=$1
+pidfile=$1/qemu.pid
+log() { :; }
+die() { echo "$*" >&2; exit 1; }
+fixture_dir=$1
+ssh() {
+  local arg path= master=0
+  for arg in "$@"; do
+    case "$arg" in
+      ControlPath=*) path=${arg#ControlPath=} ;;
+      ControlMaster=auto) master=1 ;;
+    esac
+  done
+  [[ "$master" == 1 && -n "$path" ]] || return 90
+  if [[ ! -e "$path" ]]; then
+    [[ ! -e "$fixture_dir/connection-established" ]] || return 91
+    touch "$path" "$fixture_dir/connection-established"
+  fi
+  if [[ "$*" == *--setup-reboot-e2e* ]]; then echo dispatched; fi
+}
+wait_for_setup_reboot_e2e() { echo waited; }
+mapfile -t args < <(ssh_options fixture-key)
+ssh "${args[@]}" admin@127.0.0.1 true
+ssh "${args[@]}" admin@127.0.0.1 'guest suite'
+run_setup_reboot_e2e fixture-key
+""",
+                    "test",
+                    directory,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.splitlines(), ["dispatched", "waited"])
+
     def test_reboot_failure_exports_guest_journal_without_changing_failure_status(self) -> None:
         source = QEMU.read_text(encoding="utf-8")
         functions = source.split("ssh_options() {", 1)[1].split("\nsync_source_to_guest() {", 1)[0]
