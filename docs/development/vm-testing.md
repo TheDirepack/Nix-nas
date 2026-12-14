@@ -168,12 +168,13 @@ which is consumed by the native NixOS test, the installed-QEMU wrapper, and the
 guest phase profiler. Add a phase or bounded wait there instead of changing one
 wrapper timeout independently.
 
-The unencrypted browser setup and both encrypted setup entry points share a
-26-minute first-run job deadline. Both native paths were still completing host
-preflight near the previous 20-minute watchdog on slower runners. The full-stack
-browser process gets the phase's extra minute for setup and result collection.
-The encrypted budget still covers both guests and the CI preparation allowance
-within the workflow deadline.
+The unencrypted first-run job has a 26-minute deadline. Its browser process
+gets one extra minute for startup and result collection. The encrypted CLI
+and API first-run jobs each have 34 minutes. The encrypted CLI reached host
+preflight after nearly 26 minutes on a slow runner, so eight minutes of
+encrypted guest slack moved into the first-run phase. This leaves two
+minutes of guest slack with the same combined watchdog for both encrypted
+guests and the same CI preparation allowance.
 
 - locked boot: the bootstrap Caddy configuration serves only static setup
   guidance while Authentik, Cockpit, CopyParty, and other protected services

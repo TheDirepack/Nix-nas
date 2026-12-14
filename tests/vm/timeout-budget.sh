@@ -46,8 +46,8 @@ nas_vm_phase_metadata() {
 
 # The two suites share the phase schema but have independent workloads.
 nas_vm_phase_watchdog_seconds() {
-  local suite=$1
-  jq -er --arg suite "$suite" '
+  local suite=$1 slack=$2
+  jq -er --arg suite "$suite" --arg slack "$slack" '
     . as $manifest
     | (
         [
@@ -57,16 +57,16 @@ nas_vm_phase_watchdog_seconds() {
             + ([.timeoutKeys[] | $manifest.timeouts[.]] | add // 0))
         ]
         | add
-      ) + $manifest.slackSeconds
+      ) + $manifest[$slack]
   ' "$(nas_vm_timeout_manifest_path)"
 }
 
 nas_vm_guest_watchdog_seconds() {
-  nas_vm_phase_watchdog_seconds phases
+  nas_vm_phase_watchdog_seconds phases slackSeconds
 }
 
 nas_vm_encrypted_guest_watchdog_seconds() {
-  nas_vm_phase_watchdog_seconds encryptedPhases
+  nas_vm_phase_watchdog_seconds encryptedPhases encryptedSlackSeconds
 }
 
 nas_vm_integration_timeout_seconds() {
