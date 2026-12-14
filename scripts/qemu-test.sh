@@ -656,8 +656,8 @@ run_installer() {
   cleanup_installer() {
     if [[ -n "${NAS_QEMU_SSH_CONTROL_DIR:-}" ]]; then
       ssh -S "$NAS_QEMU_SSH_CONTROL_DIR/control" -O exit -p "$SSH_PORT" admin@127.0.0.1 >/dev/null 2>&1 || true
-      rm -f -- "$NAS_QEMU_SSH_CONTROL_DIR/control"
-      rmdir -- "$NAS_QEMU_SSH_CONTROL_DIR"
+      rm -f -- "$NAS_QEMU_SSH_CONTROL_DIR/control" || true
+      rmdir -- "$NAS_QEMU_SSH_CONTROL_DIR" || true
       NAS_QEMU_SSH_CONTROL_DIR=""
     fi
     cleanup_vm
@@ -715,7 +715,9 @@ run_installer() {
   # Arm cleanup only after the shared-pidfile check above. A refusal that
   # protects a live persistent VM must not run the EXIT trap and stop it.
   trap cleanup_installer EXIT INT TERM
-  NAS_QEMU_SSH_CONTROL_DIR="$(mktemp -d "${TMPDIR:-/tmp}/nas-installer-ssh.XXXXXX")"
+  if [[ "$persistent_mode" != 1 ]]; then
+    NAS_QEMU_SSH_CONTROL_DIR="$(mktemp -d "${TMPDIR:-/tmp}/nas-installer-ssh.XXXXXX")"
+  fi
   if [[ "$host_cache" == 1 ]]; then
     NAS_QEMU_RUN_CACHE_DIR="$(mktemp -d "$STATE_DIR/host-cache.XXXXXX")"
     log "Preparing signed host system cache for the selected installer mode"
@@ -905,7 +907,7 @@ run_installer() {
     fi
   fi
   trap - EXIT INT TERM
-  cleanup_vm
+  cleanup_installer
   log "Installed-VM test completed successfully"
 }
 

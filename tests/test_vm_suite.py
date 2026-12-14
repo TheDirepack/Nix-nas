@@ -333,6 +333,40 @@ ssh() { printf 'close-master: %s\n' "$*" >> "$ssh_calls"; }
             self.assertEqual(calls.count("close-master:"), 1)
             self.assertIn("-O exit", calls)
 
+    def test_installer_cleanup_runs_when_control_socket_cleanup_fails(self) -> None:
+        source = QEMU.read_text(encoding="utf-8")
+        cleanup = "cleanup_installer() {" + source.split("cleanup_installer() {", 1)[1].split("\n  }", 1)[0] + "\n}"
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    r"""
+set -euo pipefail
+NAS_QEMU_SSH_CONTROL_DIR=$1
+SSH_PORT=2222
+ssh() { return 1; }
+rm() { return 1; }
+rmdir() { return 1; }
+cleanup_vm() { echo vm-cleaned; }
+"""
+                    + cleanup
+                    + "\ncleanup_installer\n",
+                    "test",
+                    directory,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), "vm-cleaned")
+        allocation = source.split("trap cleanup_installer EXIT INT TERM", 1)[1].split('if [[ "$host_cache"', 1)[0]
+        self.assertIn('if [[ "$persistent_mode" != 1 ]]; then', allocation)
+        self.assertIn('NAS_QEMU_SSH_CONTROL_DIR="$(mktemp', allocation)
+        self.assertIn("trap - EXIT INT TERM\n  cleanup_installer", source)
+
     def test_installer_reuses_ssh_connection_for_reboot_dispatch(self) -> None:
         source = QEMU.read_text(encoding="utf-8")
         functions = source.split("ssh_options() {", 1)[1].split("\nsync_source_to_guest() {", 1)[0]
