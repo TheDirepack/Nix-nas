@@ -22,6 +22,7 @@ negative_packages=(
   internal/keepass
   internal/lineio
   internal/nassecrets
+  internal/routerule
   internal/secret
   internal/setupkp
   internal/setuprule
@@ -580,6 +581,26 @@ if ((check_negative && !failed)); then
     check_mutation firewallrule 's/ports\[4\] != (Port{5353, 5353, "udp"}) {/ports[4].First != 5353 {/' 'ports[4] == managementAt(4)'
     check_mutation firewallrule 's/if p.Priority <= AdminPriority {/if p.Priority < AdminPriority {/' 'p.Priority > AdminPriority'
     check_mutation firewallrule 's/ \&\& p.Ingress != lan {/ \&\& false {/' 'p.Ingress == lan'
+    exit "$failed"
+  fi
+
+  if [[ "$negative_job" == internal/routerule ]]; then
+    check_mutation routerule 's/^\tif k == 0 {$/\tif false {/' 'res == atSpec(s, k)'
+    check_mutation routerule 's/k == s.Require + 1 ? Step{StripIdentity, 0} :/k == s.Require + 1 ? Step{ForwardAuth, 0} :/; /^\t\t\tcase 1:$/{n;s/StripIdentity/ForwardAuth/}' 'k == s.Require + 2'
+    check_mutation routerule 's/^\tcase "upstream":$/\tcase "upstreamx":/' 'ok == modeSpec(mode)'
+    check_mutation routerule 's/if FindFold(registry, name) >= 0 {/if false {/' 'staticSpec(fixed[i], registry)' 'Assert might fail'
+    check_mutation routerule "s/ || name\[0\] == '?' {/ {/" 'staticSpec(fixed[i], registry)' 'Assert might fail'
+    check_mutation routerule 's/if lower(a\[i\]) != lower(b\[i\]) {/if a[i] != b[i] {/' 'res == foldSpec(a, b)'
+    check_mutation routerule 's/return c + 32$/return c + 31/' 'res == lowerSpec(c)'
+    check_mutation routerule 's/if len(claimed) != 0 \&\& auth != Identity {/if false {/' 'len(claimed) == 0 || s.Auth == Identity'
+    check_mutation routerule 's/if FindExact(registry, claimed\[i\]) < 0 {/if false {/' 'hasExact(registry, claimed[j])' 'Loop invariant might not be preserved'
+    check_mutation routerule 's/if onDemand \&\& auth == Upstream {/if false {/' '!(onDemand && s.Auth == Upstream)'
+    check_mutation routerule 's/ || !NoPipe(required) {/ {/' 'pipeFree(required)'
+    check_mutation routerule "s/ \&\& c != '-' {/ {/" 'res == IDSpec(s)'
+    check_mutation routerule 's/if items\[i\] == capability || items\[i\] == admin {/if items[i] == capability {/' '!entryGrants(' 'Loop invariant might not be preserved'
+    check_mutation routerule "s/if s\[i\] == '|' {/if false {/" "s[j] != '|'" 'Loop invariant might not be preserved'
+    check_mutation routerule 's/return len(admin) > 0 \&\& NoPipe(admin)/return NoPipe(admin)/' 'len(admin) > 0'
+    check_mutation routerule 's/for i := 0; i < 10; i++ {/for i := 0; i < 9; i++ {/' 'hasFold(registry, requiredAt(k))'
     exit "$failed"
   fi
 

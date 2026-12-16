@@ -16,6 +16,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 )
@@ -104,9 +105,6 @@ func safeCaddyAddress(value string) bool {
 
 func caddyRouteUpstream(route caddyRoute) (string, error) {
 	if route.OnDemandWake {
-		if route.AuthMode == "upstream" {
-			return "", fmt.Errorf("on-demand service %q uses upstream-native authentication; authorization must happen before native socket activation", route.Service)
-		}
 		name, err := activationRouteName(route.Service, route.Route)
 		if err != nil {
 			return "", err
@@ -147,41 +145,6 @@ func caddyGroupsPattern(groups ...string) string {
 	return "(^|[|])(" + strings.Join(patterns, "|") + ")([|]|$)"
 }
 
-func (policy caddyPolicy) writeIdentity(out *strings.Builder, placement caddyPlacement) error {
-	route := placement.route
-	capability, ok := strings.CutPrefix(route.RequiredCapability, "application."+route.Service+".")
-	if !ok || !v2ServiceID.MatchString(capability) {
-		return errors.New("identity route is missing its compiled required capability")
-	}
-	for _, header := range policy.identityHeaders {
-		fmt.Fprintf(out, "      request_header -%s\n", header)
-	}
-	fmt.Fprintf(out, `      forward_auth %s {
-        uri "/outpost.goauthentik.io/auth/caddy"
-        header_up X-Original-URL {http.request.scheme}://{http.request.hostport}{http.request.orig_uri}
-        header_up X-Forwarded-Proto {scheme}
-        header_up X-Forwarded-Host {http.request.hostport}
-        header_up X-Forwarded-Uri {uri}
-        copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Name X-Authentik-Email X-Authentik-Uid
-      }
-`, policy.upstream)
-	missingIdentity := placement.matcher("missing_identity")
-	missingCapability := placement.matcher("missing_capability")
-	fmt.Fprintf(out, `      @%s not header X-Authentik-Username *
-      respond @%s 403
-      @%s {
-        not header_regexp X-Authentik-Groups %q
-      }
-      respond @%s 403
-      request_header Remote-User {http.request.header.X-Authentik-Username}
-      request_header Remote-Groups {http.request.header.X-Authentik-Groups}
-      request_header Remote-Name {http.request.header.X-Authentik-Name}
-      request_header Remote-Email {http.request.header.X-Authentik-Email}
-      request_header Remote-UID {http.request.header.X-Authentik-Uid}
-`, missingIdentity, missingIdentity, missingCapability, caddyGroupsPattern(route.RequiredCapability, policy.adminGroup), missingCapability)
-	return nil
-}
-
 func validateCaddyHeaders(values map[string]string) error {
 	for _, name := range sortedStringKeys(values) {
 		if !caddyHeaderName.MatchString(name) {
@@ -194,62 +157,74 @@ func validateCaddyHeaders(values map[string]string) error {
 	return nil
 }
 
-func (policy caddyPolicy) writeProxy(out *strings.Builder, route caddyRoute) error {
-	proxy := route.Proxy
-	if err := validateCaddyHeaders(proxy.RequestHeaders); err != nil {
-		return err
+func (policy caddyPolicy) stripIdentity(out *strings.Builder) {
+	for _, header := range policy.identityHeaders {
+		fmt.Fprintf(out, "      request_header -%s\n", header)
 	}
-	if err := validateCaddyHeaders(proxy.ResponseHeaders); err != nil {
-		return err
-	}
-	for _, name := range proxy.RemoveRequestHeaders {
-		if !caddyHeaderName.MatchString(name) {
-			return fmt.Errorf("unsafe HTTP header name %q", name)
-		}
-		fmt.Fprintf(out, "      request_header -%s\n", name)
-	}
-	for _, name := range sortedStringKeys(proxy.RequestHeaders) {
-		if strings.ContainsRune("+-?", rune(name[0])) {
-			return fmt.Errorf("unsafe Caddy request header name %q", name)
-		}
-		for _, trustedHeader := range policy.identityHeaders {
-			if strings.EqualFold(name, trustedHeader) {
-				return fmt.Errorf("static request header may not overwrite trusted identity header %s", name)
-			}
-		}
-		fmt.Fprintf(out, "      request_header %s %q\n", name, proxy.RequestHeaders[name])
-	}
-	if len(proxy.TrustedIdentityHeaders) != 0 && route.AuthMode != "identity" {
+}
+
+func (policy caddyPolicy) forwardAuth(out *strings.Builder) {
+	fmt.Fprintf(out, `      forward_auth %s {
+        uri "/outpost.goauthentik.io/auth/caddy"
+        header_up X-Original-URL {http.request.scheme}://{http.request.hostport}{http.request.orig_uri}
+        header_up X-Forwarded-Proto {scheme}
+        header_up X-Forwarded-Host {http.request.hostport}
+        header_up X-Forwarded-Uri {uri}
+        copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Name X-Authentik-Email X-Authentik-Uid
+      }
+`, policy.upstream)
+}
+
+func routeFaultError(route caddyRoute, fault routerule.Fault, static, trusted []string, at int) error {
+	switch fault {
+	case routerule.FaultAuthMode:
+		return fmt.Errorf("unknown V2 route auth mode %q", route.AuthMode)
+	case routerule.FaultStaticLead:
+		return fmt.Errorf("unsafe Caddy request header name %q", static[at])
+	case routerule.FaultStaticIdentity:
+		return fmt.Errorf("static request header may not overwrite trusted identity header %s", static[at])
+	case routerule.FaultTrustedAuth:
 		return errors.New("trustedIdentityHeaders requires identity route authentication")
+	case routerule.FaultTrustedUnknown:
+		return fmt.Errorf("unsupported trusted identity header %q", trusted[at])
+	case routerule.FaultOnDemandUpstream:
+		return fmt.Errorf("on-demand service %q uses upstream-native authentication; authorization must happen before native socket activation", route.Service)
 	}
-	for _, name := range proxy.TrustedIdentityHeaders {
-		if !slices.Contains(policy.identityHeaders, name) {
-			return fmt.Errorf("unsupported trusted identity header %q", name)
-		}
-	}
-	if proxy.StripPrefix != "" {
-		if !v2request.SafeDirectiveValue(proxy.StripPrefix) || strings.ContainsAny(proxy.StripPrefix, "{}") {
-			return errors.New("stripPrefix may not contain control characters or Caddy placeholders")
-		}
-		fmt.Fprintf(out, "      uri strip_prefix %q\n", proxy.StripPrefix)
-	}
-	upstream, err := caddyRouteUpstream(route)
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(out, "      reverse_proxy %s {\n", upstream)
-	for _, name := range sortedStringKeys(proxy.ResponseHeaders) {
-		fmt.Fprintf(out, "        header_down %s %q\n", name, proxy.ResponseHeaders[name])
-	}
-	if route.Target.Type == "https" {
-		out.WriteString("        transport http {\n          tls\n        }\n")
-	}
-	out.WriteString("      }\n")
 	return nil
 }
 
 func (policy caddyPolicy) writeRoute(out *strings.Builder, placement caddyPlacement, suffix string) error {
 	patterns, err := caddyPathPatterns(placement.path)
+	if err != nil {
+		return err
+	}
+	route := placement.route
+	proxy := route.Proxy
+	for _, headers := range []map[string]string{proxy.RequireHeaders, proxy.RequestHeaders, proxy.ResponseHeaders} {
+		if err := validateCaddyHeaders(headers); err != nil {
+			return err
+		}
+	}
+	for _, name := range proxy.RemoveRequestHeaders {
+		if !caddyHeaderName.MatchString(name) {
+			return fmt.Errorf("unsafe HTTP header name %q", name)
+		}
+	}
+	required, static := sortedStringKeys(proxy.RequireHeaders), sortedStringKeys(proxy.RequestHeaders)
+	shape, fault, at := routerule.Admit(route.AuthMode, route.OnDemandWake, static, proxy.TrustedIdentityHeaders,
+		policy.identityHeaders, len(required), len(proxy.RemoveRequestHeaders), proxy.StripPrefix != "")
+	if fault != routerule.FaultNone {
+		return routeFaultError(route, fault, static, proxy.TrustedIdentityHeaders, at)
+	}
+	if shape.Auth == routerule.Identity {
+		if _, ok := routerule.OwnCapability(route.RequiredCapability, route.Service); !ok {
+			return errors.New("identity route is missing its compiled required capability")
+		}
+	}
+	if proxy.StripPrefix != "" && (!v2request.SafeDirectiveValue(proxy.StripPrefix) || strings.ContainsAny(proxy.StripPrefix, "{}")) {
+		return errors.New("stripPrefix may not contain control characters or Caddy placeholders")
+	}
+	upstream, err := caddyRouteUpstream(route)
 	if err != nil {
 		return err
 	}
@@ -259,29 +234,47 @@ func (policy caddyPolicy) writeRoute(out *strings.Builder, placement caddyPlacem
 		fmt.Fprintf(out, " %q", path)
 	}
 	fmt.Fprintf(out, "\n  handle @%s {\n    route {\n", matcher)
-	for _, header := range policy.identityHeaders {
-		fmt.Fprintf(out, "      request_header -%s\n", header)
-	}
-	route := placement.route
-	if err := validateCaddyHeaders(route.Proxy.RequireHeaders); err != nil {
-		return err
-	}
-	for i, name := range sortedStringKeys(route.Proxy.RequireHeaders) {
-		gate := placement.matcher("missing_required_" + strconv.Itoa(i))
-		fmt.Fprintf(out, "      @%s {\n        not header %s %q\n      }\n      respond @%s 403\n",
-			gate, name, route.Proxy.RequireHeaders[name], gate)
-	}
-	switch route.AuthMode {
-	case "identity":
-		if err := policy.writeIdentity(out, placement); err != nil {
-			return err
+	missingIdentity := placement.matcher("missing_identity")
+	missingCapability := placement.matcher("missing_capability")
+	for k := 0; k < routerule.Len(shape); k++ {
+		step := routerule.At(shape, k)
+		switch step.Kind {
+		case routerule.StripIdentity:
+			policy.stripIdentity(out)
+		case routerule.RequireHeader:
+			gate := placement.matcher("missing_required_" + strconv.Itoa(step.Index))
+			fmt.Fprintf(out, "      @%s {\n        not header %s %q\n      }\n      respond @%s 403\n",
+				gate, required[step.Index], proxy.RequireHeaders[required[step.Index]], gate)
+		case routerule.ForwardAuth:
+			policy.forwardAuth(out)
+		case routerule.DenyWithoutIdentity:
+			fmt.Fprintf(out, "      @%s not header X-Authentik-Username *\n      respond @%s 403\n", missingIdentity, missingIdentity)
+		case routerule.DenyWithoutCapability:
+			fmt.Fprintf(out, "      @%s {\n        not header_regexp X-Authentik-Groups %q\n      }\n      respond @%s 403\n",
+				missingCapability, caddyGroupsPattern(route.RequiredCapability, policy.adminGroup), missingCapability)
+		case routerule.SetRemoteHeaders:
+			out.WriteString(`      request_header Remote-User {http.request.header.X-Authentik-Username}
+      request_header Remote-Groups {http.request.header.X-Authentik-Groups}
+      request_header Remote-Name {http.request.header.X-Authentik-Name}
+      request_header Remote-Email {http.request.header.X-Authentik-Email}
+      request_header Remote-UID {http.request.header.X-Authentik-Uid}
+`)
+		case routerule.RemoveHeader:
+			fmt.Fprintf(out, "      request_header -%s\n", proxy.RemoveRequestHeaders[step.Index])
+		case routerule.StaticHeader:
+			fmt.Fprintf(out, "      request_header %s %q\n", static[step.Index], proxy.RequestHeaders[static[step.Index]])
+		case routerule.StripPrefix:
+			fmt.Fprintf(out, "      uri strip_prefix %q\n", proxy.StripPrefix)
+		case routerule.Proxy:
+			fmt.Fprintf(out, "      reverse_proxy %s {\n", upstream)
+			for _, name := range sortedStringKeys(proxy.ResponseHeaders) {
+				fmt.Fprintf(out, "        header_down %s %q\n", name, proxy.ResponseHeaders[name])
+			}
+			if route.Target.Type == "https" {
+				out.WriteString("        transport http {\n          tls\n        }\n")
+			}
+			out.WriteString("      }\n")
 		}
-	case "public", "upstream":
-	default:
-		return fmt.Errorf("unknown V2 route auth mode %q", route.AuthMode)
-	}
-	if err := policy.writeProxy(out, route); err != nil {
-		return err
 	}
 	out.WriteString("    }\n  }\n")
 	return nil
@@ -392,13 +385,17 @@ func runCaddyProject(args []string, input io.Reader, stdout, stderr io.Writer) i
 		return 2
 	}
 	policy /*@@@*/ := caddyPolicy{upstream: *upstream, adminGroup: *admin}
+	if !routerule.AdminGroupOK(*admin) {
+		fmt.Fprintln(stderr, "invalid administrator group: it must be one nonempty group name without \"|\"")
+		return 2
+	}
 	if !caddyHostname.MatchString(*lanHost) || !safeCaddyAddress(*upstream) ||
 		!strings.HasPrefix(*identityPath, "/") || !v2request.SafeDirectiveValue(*identityPath) {
 		fmt.Fprintln(stderr, "invalid appliance hostname, Authentik upstream or Authentik path")
 		return 2
 	}
 	err := readDescriptor(*identityRegistry, &policy.identityHeaders)
-	if err == nil && (len(policy.identityHeaders) == 0 || slices.ContainsFunc(policy.identityHeaders, func(header string) bool {
+	if err == nil && (!routerule.Covers(policy.identityHeaders) || slices.ContainsFunc(policy.identityHeaders, func(header string) bool {
 		return !caddyHeaderName.MatchString(header)
 	})) {
 		err = errors.New("invalid trusted identity header registry")

@@ -1,0 +1,549 @@
+// +gobra
+
+// Package routerule decides what a projected Caddy route may do. The caller in
+// cmd/nas-v2 renders directives; this package fixes which directives exist and
+// in which order, so a route can neither skip the identity strip, reach its
+// upstream before the identity gates, nor carry a header that spoofs a trusted
+// identity. Every function is pure and verified with Gobra.
+package routerule
+
+import "strings"
+
+// Auth is the closed set of route authentication modes.
+type Auth int
+
+const (
+	Identity Auth = 0
+	Public   Auth = 1
+	Upstream Auth = 2
+)
+
+// Kind names one step of a route's directive sequence.
+type Kind int
+
+const (
+	StripIdentity         Kind = 0
+	RequireHeader         Kind = 1
+	ForwardAuth           Kind = 2
+	DenyWithoutIdentity   Kind = 3
+	DenyWithoutCapability Kind = 4
+	SetRemoteHeaders      Kind = 5
+	RemoveHeader          Kind = 6
+	StaticHeader          Kind = 7
+	StripPrefix           Kind = 8
+	Proxy                 Kind = 9
+)
+
+// Step is one directive. Index selects the Index-th required, removed or static
+// header; the other kinds ignore it.
+type Step struct {
+	Kind  Kind
+	Index int
+}
+
+// Shape is the part of a route that decides its directive sequence.
+type Shape struct {
+	Auth                    Auth
+	Require, Remove, Static int
+	Prefix                  bool
+}
+
+// Fault names the first reason a route is refused.
+type Fault int
+
+const (
+	FaultNone Fault = iota
+	FaultAuthMode
+	FaultStaticLead
+	FaultStaticIdentity
+	FaultTrustedAuth
+	FaultTrustedUnknown
+	FaultOnDemandUpstream
+)
+
+/*@
+ghost
+decreases
+pure func authSpec(mode string) Auth {
+	return mode == "identity" ? Identity : mode == "public" ? Public : Upstream
+}
+
+ghost
+decreases
+pure func modeSpec(mode string) bool {
+	return mode == "identity" || mode == "public" || mode == "upstream"
+}
+
+ghost
+decreases
+pure func validShape(s Shape) bool {
+	return 0 <= s.Require && 0 <= s.Remove && 0 <= s.Static &&
+		(s.Auth == Identity || s.Auth == Public || s.Auth == Upstream)
+}
+
+// baseSpec is the position after the header gates and the identity block.
+ghost
+decreases
+pure func baseSpec(s Shape) int {
+	return s.Auth == Identity ? s.Require + 6 : s.Require + 1
+}
+
+ghost
+decreases
+pure func lenSpec(s Shape) int {
+	return baseSpec(s) + s.Remove + s.Static + (s.Prefix ? 2 : 1)
+}
+
+ghost
+decreases
+pure func blockSpec(s Shape, k int) Step {
+	return k == s.Require + 1 ? Step{StripIdentity, 0} :
+		k == s.Require + 2 ? Step{ForwardAuth, 0} :
+		k == s.Require + 3 ? Step{DenyWithoutIdentity, 0} :
+		k == s.Require + 4 ? Step{DenyWithoutCapability, 0} :
+		Step{SetRemoteHeaders, 0}
+}
+
+ghost
+decreases
+pure func tailSpec(s Shape, k int) Step {
+	return k < baseSpec(s) + s.Remove ? Step{RemoveHeader, k - baseSpec(s)} :
+		k < baseSpec(s) + s.Remove + s.Static ? Step{StaticHeader, k - baseSpec(s) - s.Remove} :
+		s.Prefix && k == baseSpec(s) + s.Remove + s.Static ? Step{StripPrefix, 0} :
+		Step{Proxy, 0}
+}
+
+// atSpec is the k-th directive of a route with shape s.
+ghost
+decreases
+pure func atSpec(s Shape, k int) Step {
+	return k == 0 ? Step{StripIdentity, 0} :
+		k <= s.Require ? Step{RequireHeader, k - 1} :
+		s.Auth == Identity && k < baseSpec(s) ? blockSpec(s, k) :
+		tailSpec(s, k)
+}
+
+// Plan facts. Every route strips identity first and proxies last, exactly once;
+// the identity directives exist only on identity routes, once each, in the
+// order forward-auth, both denials, remote headers, all before the proxy.
+ghost
+requires validShape(s)
+ensures lenSpec(s) >= 2
+ensures atSpec(s, 0) == Step{StripIdentity, 0}
+ensures atSpec(s, lenSpec(s) - 1) == Step{Proxy, 0}
+ensures forall k int :: { atSpec(s, k) } 0 <= k && k < lenSpec(s) - 1 ==> atSpec(s, k).Kind != Proxy
+ensures forall k int :: { atSpec(s, k) } 0 <= k && k < lenSpec(s) && atSpec(s, k).Kind == StripIdentity ==>
+	k == 0 || (s.Auth == Identity && k == s.Require + 1)
+ensures forall k int :: { atSpec(s, k) } 0 <= k && k < lenSpec(s) ==>
+	(atSpec(s, k).Kind == ForwardAuth ==> s.Auth == Identity && k == s.Require + 2) &&
+	(atSpec(s, k).Kind == DenyWithoutIdentity ==> s.Auth == Identity && k == s.Require + 3) &&
+	(atSpec(s, k).Kind == DenyWithoutCapability ==> s.Auth == Identity && k == s.Require + 4) &&
+	(atSpec(s, k).Kind == SetRemoteHeaders ==> s.Auth == Identity && k == s.Require + 5)
+ensures s.Auth == Identity ==> atSpec(s, s.Require + 2).Kind == ForwardAuth && atSpec(s, s.Require + 3).Kind == DenyWithoutIdentity
+ensures s.Auth == Identity ==> atSpec(s, s.Require + 4).Kind == DenyWithoutCapability && atSpec(s, s.Require + 5).Kind == SetRemoteHeaders
+ensures s.Auth == Identity ==> s.Require + 5 < lenSpec(s) - 1
+decreases
+func planFacts(s Shape) {}
+
+ghost
+decreases
+pure func lowerSpec(c byte) byte { return 'A' <= c && c <= 'Z' ? c + 32 : c }
+
+// foldSpec compares ASCII names ignoring case, as HTTP header names are.
+ghost
+decreases
+pure func foldSpec(a, b string) bool {
+	return len(a) == len(b) && forall i int :: { a[i] } 0 <= i && i < len(a) ==> lowerSpec(a[i]) == lowerSpec(b[i])
+}
+
+ghost
+requires acc(registry, _)
+decreases
+pure func hasFold(registry []string, h string) bool {
+	return exists j int :: { registry[j] } 0 <= j && j < len(registry) && foldSpec(registry[j], h)
+}
+
+ghost
+requires acc(registry, _)
+decreases
+pure func hasExact(registry []string, h string) bool {
+	return exists j int :: { registry[j] } 0 <= j && j < len(registry) && registry[j] == h
+}
+
+// staticSpec holds for a request header a route may set itself.
+ghost
+requires acc(registry, _)
+decreases
+pure func staticSpec(name string, registry []string) bool {
+	return len(name) > 0 && name[0] != '+' && name[0] != '-' && name[0] != '?' && !hasFold(registry, name)
+}
+
+ghost
+requires 0 <= k && k < 10
+decreases
+pure func requiredAt(k int) string {
+	return k == 0 ? "Remote-User" : k == 1 ? "Remote-Groups" : k == 2 ? "Remote-Name" :
+		k == 3 ? "Remote-Email" : k == 4 ? "Remote-UID" : k == 5 ? "X-Authentik-Username" :
+		k == 6 ? "X-Authentik-Groups" : k == 7 ? "X-Authentik-Name" : k == 8 ? "X-Authentik-Email" :
+		"X-Authentik-Uid"
+}
+
+ghost
+decreases
+pure func idByteSpec(c byte) bool { return ('a' <= c && c <= 'z') || ('0' <= c && c <= '9') || c == '-' }
+
+// IDSpec is the service and route identifier grammar ^[a-z][a-z0-9-]{0,63}$.
+ghost
+decreases
+pure func IDSpec(s string) bool {
+	return 1 <= len(s) && len(s) <= 64 && 'a' <= s[0] && s[0] <= 'z' &&
+		forall i int :: { s[i] } 1 <= i && i < len(s) ==> idByteSpec(s[i])
+}
+
+ghost
+decreases
+pure func pipeFree(s string) bool {
+	return forall i int :: { s[i] } 0 <= i && i < len(s) ==> s[i] != '|'
+}
+
+ghost
+decreases
+pure func entryGrants(entry, capability, admin string) bool {
+	return entry == capability || entry == admin
+}
+
+// GrantSpec holds when one whole "|"-separated entry of groups is the route's
+// capability or the administrator group.
+ghost
+decreases
+pure func GrantSpec(groups, capability, admin string) bool {
+	return exists i int :: { strings.SplitSpec(groups, "|")[i] } 0 <= i && i < len(strings.SplitSpec(groups, "|")) &&
+		entryGrants(strings.SplitSpec(groups, "|")[i], capability, admin)
+}
+@*/
+
+// ParseAuth admits exactly the three authentication modes.
+//
+// @ ensures ok == modeSpec(mode)
+// @ ensures ok ==> res == authSpec(mode)
+// @ decreases
+func ParseAuth(mode string) (res Auth, ok bool) {
+	switch mode {
+	case "identity":
+		return Identity, true
+	case "public":
+		return Public, true
+	case "upstream":
+		return Upstream, true
+	}
+	return Public, false
+}
+
+// Len is the number of directives of a route.
+//
+// @ requires validShape(s)
+// @ ensures res == lenSpec(s)
+// @ decreases
+func Len(s Shape) (res int) {
+	res = s.Require + 1
+	if s.Auth == Identity {
+		res += 5
+	}
+	res += s.Remove + s.Static + 1
+	if s.Prefix {
+		res++
+	}
+	return res
+}
+
+// At is the k-th directive of a route, for k below Len. planFacts proves the
+// order for every shape: identity is stripped first, the proxy comes last and
+// exactly once, and the identity directives exist only on identity routes,
+// once each, before the proxy.
+//
+// @ requires validShape(s) && 0 <= k && k < lenSpec(s)
+// @ ensures res == atSpec(s, k)
+// @ decreases
+func At(s Shape, k int) (res Step) {
+	if k == 0 {
+		return Step{StripIdentity, 0}
+	}
+	if k <= s.Require {
+		return Step{RequireHeader, k - 1}
+	}
+	base := s.Require + 1
+	if s.Auth == Identity {
+		base += 5
+		if k < base {
+			switch k - s.Require {
+			case 1:
+				return Step{StripIdentity, 0}
+			case 2:
+				return Step{ForwardAuth, 0}
+			case 3:
+				return Step{DenyWithoutIdentity, 0}
+			case 4:
+				return Step{DenyWithoutCapability, 0}
+			}
+			return Step{SetRemoteHeaders, 0}
+		}
+	}
+	if k < base+s.Remove {
+		return Step{RemoveHeader, k - base}
+	}
+	if k < base+s.Remove+s.Static {
+		return Step{StaticHeader, k - base - s.Remove}
+	}
+	if s.Prefix && k == base+s.Remove+s.Static {
+		return Step{StripPrefix, 0}
+	}
+	return Step{Proxy, 0}
+}
+
+// FindFold returns the index of the registry entry equal to h ignoring ASCII
+// case, or -1.
+//
+// @ requires acc(registry, 1/4)
+// @ ensures acc(registry, 1/4)
+// @ ensures 0 <= at ==> at < len(registry) && foldSpec(registry[at], h)
+// @ ensures at < 0 ==> !hasFold(registry, h)
+// @ decreases
+func FindFold(registry []string, h string) (at int) {
+	// @ invariant acc(registry, 1/4)
+	// @ invariant 0 <= i && i <= len(registry)
+	// @ invariant forall j int :: { registry[j] } 0 <= j && j < i ==> !foldSpec(registry[j], h)
+	// @ decreases len(registry) - i
+	for i := 0; i < len(registry); i++ {
+		if foldEqual(registry[i], h) {
+			return i
+		}
+	}
+	return -1
+}
+
+// FindExact returns the index of the registry entry equal to h, or -1.
+//
+// @ requires acc(registry, 1/4)
+// @ ensures acc(registry, 1/4)
+// @ ensures 0 <= at ==> at < len(registry) && registry[at] == h
+// @ ensures at < 0 ==> !hasExact(registry, h)
+// @ decreases
+func FindExact(registry []string, h string) (at int) {
+	// @ invariant acc(registry, 1/4)
+	// @ invariant 0 <= i && i <= len(registry)
+	// @ invariant forall j int :: { registry[j] } 0 <= j && j < i ==> registry[j] != h
+	// @ decreases len(registry) - i
+	for i := 0; i < len(registry); i++ {
+		if registry[i] == h {
+			return i
+		}
+	}
+	return -1
+}
+
+// @ ensures res == lowerSpec(c)
+// @ decreases
+func lower(c byte) (res byte) {
+	if 'A' <= c && c <= 'Z' {
+		return c + 32
+	}
+	return c
+}
+
+// @ ensures res == foldSpec(a, b)
+// @ decreases
+func foldEqual(a, b string) (res bool) {
+	if len(a) != len(b) {
+		return false
+	}
+	// @ invariant 0 <= i && i <= len(a) && len(a) == len(b)
+	// @ invariant forall j int :: { a[j] } 0 <= j && j < i ==> lowerSpec(a[j]) == lowerSpec(b[j])
+	// @ decreases len(a) - i
+	for i := 0; i < len(a); i++ {
+		if lower(a[i]) != lower(b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// Admit refuses every route a registry-aware policy must not render: an
+// unknown auth mode, an on-demand route that authenticates upstream, a static
+// request header that could overwrite or spoof a registered identity header,
+// and trusted identity headers on a route that does not authenticate identity.
+// at is the index of the offending static or trusted header, else -1.
+//
+// @ requires acc(fixed, 1/2) && acc(claimed, 1/2) && acc(registry, 1/2)
+// @ requires 0 <= nRequire && 0 <= nRemove
+// @ ensures acc(fixed, 1/2) && acc(claimed, 1/2) && acc(registry, 1/2)
+// @ ensures (f == FaultNone) ==> modeSpec(mode) && s.Auth == authSpec(mode) && validShape(s)
+// @ ensures f == FaultNone ==> !(onDemand && s.Auth == Upstream)
+// @ ensures f == FaultNone ==> s.Require == nRequire && s.Remove == nRemove && s.Static == len(fixed) && s.Prefix == prefix
+// @ ensures f == FaultNone ==> forall k int :: { fixed[k] } 0 <= k && k < len(fixed) ==> staticSpec(fixed[k], registry)
+// @ ensures f == FaultNone ==> len(claimed) == 0 || s.Auth == Identity
+// @ ensures f == FaultNone ==> forall k int :: { claimed[k] } 0 <= k && k < len(claimed) ==> hasExact(registry, claimed[k])
+// @ ensures !modeSpec(mode) ==> f == FaultAuthMode
+// @ ensures f != FaultNone && f != FaultAuthMode && f != FaultOnDemandUpstream && f != FaultTrustedAuth ==> 0 <= at
+// @ decreases
+func Admit(mode string, onDemand bool, fixed, claimed, registry []string, nRequire, nRemove int, prefix bool) (s Shape, f Fault, at int) {
+	auth, ok := ParseAuth(mode)
+	if !ok {
+		return Shape{}, FaultAuthMode, -1
+	}
+	// @ invariant acc(fixed, 1/2) && acc(registry, 1/2)
+	// @ invariant 0 <= i && i <= len(fixed)
+	// @ invariant forall j int :: { fixed[j] } 0 <= j && j < i ==> staticSpec(fixed[j], registry)
+	// @ decreases len(fixed) - i
+	for i := 0; i < len(fixed); i++ {
+		name := fixed[i]
+		if len(name) == 0 || name[0] == '+' || name[0] == '-' || name[0] == '?' {
+			return Shape{}, FaultStaticLead, i
+		}
+		if FindFold(registry, name) >= 0 {
+			return Shape{}, FaultStaticIdentity, i
+		}
+		// @ assert staticSpec(fixed[i], registry)
+	}
+	if len(claimed) != 0 && auth != Identity {
+		return Shape{}, FaultTrustedAuth, -1
+	}
+	// @ invariant acc(claimed, 1/2) && acc(registry, 1/2) && acc(fixed, 1/2)
+	// @ invariant forall j int :: { fixed[j] } 0 <= j && j < len(fixed) ==> staticSpec(fixed[j], registry)
+	// @ invariant 0 <= i && i <= len(claimed)
+	// @ invariant forall j int :: { claimed[j] } 0 <= j && j < i ==> hasExact(registry, claimed[j])
+	// @ decreases len(claimed) - i
+	for i := 0; i < len(claimed); i++ {
+		if FindExact(registry, claimed[i]) < 0 {
+			return Shape{}, FaultTrustedUnknown, i
+		}
+	}
+	if onDemand && auth == Upstream {
+		return Shape{}, FaultOnDemandUpstream, -1
+	}
+	return Shape{auth, nRequire, nRemove, len(fixed), prefix}, FaultNone, -1
+}
+
+// RequiredHeaders lists the headers an identity route writes or copies. A
+// registry that omits one would let a client supply it on routes that do not
+// overwrite it.
+//
+// @ ensures acc(res) && len(res) == 10
+// @ ensures forall k int :: { res[k] } 0 <= k && k < 10 ==> res[k] == requiredAt(k)
+// @ decreases
+func RequiredHeaders() (res []string) {
+	return []string{"Remote-User", "Remote-Groups", "Remote-Name", "Remote-Email", "Remote-UID",
+		"X-Authentik-Username", "X-Authentik-Groups", "X-Authentik-Name", "X-Authentik-Email", "X-Authentik-Uid"}
+}
+
+// Covers reports whether the registry names every required header.
+//
+// @ requires acc(registry, 1/2)
+// @ ensures acc(registry, 1/2)
+// @ ensures res ==> forall k int :: { requiredAt(k) } 0 <= k && k < 10 ==> hasFold(registry, requiredAt(k))
+// @ decreases
+func Covers(registry []string) (res bool) {
+	required := RequiredHeaders()
+	// @ invariant acc(required, 1/2) && acc(registry, 1/2)
+	// @ invariant forall j int :: { required[j] } 0 <= j && j < 10 ==> required[j] == requiredAt(j)
+	// @ invariant 0 <= i && i <= 10
+	// @ invariant forall j int :: { requiredAt(j) } 0 <= j && j < i ==> hasFold(registry, requiredAt(j))
+	// @ decreases 10 - i
+	for i := 0; i < 10; i++ {
+		if FindFold(registry, required[i]) < 0 {
+			return false
+		}
+		// @ assert hasFold(registry, requiredAt(i))
+	}
+	return true
+}
+
+// ValidID reports the service and route identifier grammar.
+//
+// @ ensures res == IDSpec(s)
+// @ decreases
+func ValidID(s string) (res bool) {
+	if len(s) < 1 || len(s) > 64 || s[0] < 'a' || s[0] > 'z' {
+		return false
+	}
+	// @ invariant 1 <= i && i <= len(s)
+	// @ invariant forall j int :: { s[j] } 1 <= j && j < i ==> idByteSpec(s[j])
+	// @ decreases len(s) - i
+	for i := 1; i < len(s); i++ {
+		c := s[i]
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+// NoPipe reports that s contains no "|", so it cannot span two group entries.
+//
+// @ ensures res == pipeFree(s)
+// @ decreases
+func NoPipe(s string) (res bool) {
+	// @ invariant 0 <= i && i <= len(s)
+	// @ invariant forall j int :: { s[j] } 0 <= j && j < i ==> s[j] != '|'
+	// @ decreases len(s) - i
+	for i := 0; i < len(s); i++ {
+		if s[i] == '|' {
+			return false
+		}
+	}
+	return true
+}
+
+// AdminGroupOK admits an administrator group name that is one entry: nonempty
+// and without the separator. An empty name would match every user with no
+// groups.
+//
+// @ ensures res == (len(admin) > 0 && pipeFree(admin))
+// @ decreases
+func AdminGroupOK(admin string) (res bool) {
+	return len(admin) > 0 && NoPipe(admin)
+}
+
+// OwnCapability extracts id from the capability "application.<service>.<id>"
+// of this very service and refuses anything else. The literal prefix is not
+// visible to the verifier byte by byte, so the absence of "|" is checked on the
+// whole capability.
+//
+// @ ensures ok ==> IDSpec(service) && IDSpec(id) && pipeFree(required)
+// @ ensures ok ==> len("application."+service+".") < len(required)
+// @ ensures ok ==> required[:len("application."+service+".")] == "application."+service+"."
+// @ ensures ok ==> id == required[len("application."+service+"."):]
+// @ decreases
+func OwnCapability(required, service string) (id string, ok bool) {
+	prefix := "application." + service + "."
+	if !ValidID(service) || len(required) <= len(prefix) || required[:len(prefix)] != prefix {
+		return "", false
+	}
+	id = required[len(prefix):]
+	if !ValidID(id) || !NoPipe(required) {
+		return "", false
+	}
+	return id, true
+}
+
+// GroupsGrant reports whether a "|"-separated X-Authentik-Groups value names
+// the capability or the administrator group as a whole entry. Authentik
+// separates groups only with "|", so "x, nas_admin" never grants.
+//
+// @ ensures res == GrantSpec(groups, capability, admin)
+// @ decreases
+func GroupsGrant(groups, capability, admin string) (res bool) {
+	items := strings.Split(groups, "|")
+	// @ invariant forall j int :: { &items[j] } 0 <= j && j < len(items) ==> acc(&items[j])
+	// @ invariant len(items) == len(strings.SplitSpec(groups, "|"))
+	// @ invariant forall j int :: { &items[j] } 0 <= j && j < len(items) ==> items[j] == strings.SplitSpec(groups, "|")[j]
+	// @ invariant 0 <= i && i <= len(items)
+	// @ invariant forall j int :: { strings.SplitSpec(groups, "|")[j] } 0 <= j && j < i ==> !entryGrants(strings.SplitSpec(groups, "|")[j], capability, admin)
+	// @ decreases len(items) - i
+	for i := 0; i < len(items); i++ {
+		if items[i] == capability || items[i] == admin {
+			// @ assert entryGrants(strings.SplitSpec(groups, "|")[i], capability, admin)
+			return true
+		}
+	}
+	return false
+}
