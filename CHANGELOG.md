@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.1.12 — 2026-12-16
+
+### Changed
+
+- Reuse a Gobra verdict only when every verifier input (package, imported packages, stubs, configuration, checker and pinned image) is byte-identical; the nightly schedule proves everything from scratch.
+- Pack Gobra shards longest-first from measured unit costs and stop gating VM preparation on proofs; the pipeline summary still requires every proof shard.
+
 ## 0.1.11 — 2026-12-13
 
 ### Changed

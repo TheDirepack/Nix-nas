@@ -243,6 +243,64 @@ class GoToolingTests(unittest.TestCase):
         self.assertEqual(sorted(units), sorted(expected))
         self.assertIn('timeout --kill-after=30 "$proof_timeout"', script)
 
+    def test_proof_cache_replays_only_identical_verifier_inputs(self) -> None:
+        script = ROOT / "scripts/gobra-check.sh"
+        units = subprocess.run(
+            [script, "--list-shard", "0/1"], check=True, capture_output=True, text=True
+        ).stdout.splitlines()
+        shard = f"{units.index('baseline internal/hardening')}/{len(units)}"
+        with tempfile.TemporaryDirectory() as raw:
+            directory = pathlib.Path(raw)
+            log = directory / "calls"
+            fake = directory / "gobra"
+            fake.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$GOBRA_TEST_LOG"\n', encoding="utf-8")
+            fake.chmod(0o755)
+            env = {
+                **os.environ,
+                "PATH": f"{directory}:{os.defpath}",
+                "GOBRA_TEST_LOG": str(log),
+                "NAS_GOBRA_RUNTIME": "native",
+                "NAS_GOBRA_CACHE_DIR": str(directory / "cache"),
+            }
+            first = subprocess.run([script, "--shard", shard], env=env, check=True, capture_output=True, text=True)
+            self.assertIn("baseline internal/hardening exited 0", first.stdout)
+            self.assertEqual(len(log.read_text().splitlines()), 1)
+            second = subprocess.run([script, "--shard", shard], env=env, check=True, capture_output=True, text=True)
+            self.assertIn("verified earlier with identical inputs", second.stdout)
+            self.assertEqual(len(log.read_text().splitlines()), 1, "a replayed unit must not invoke the verifier")
+            failing = directory / "gobra"
+            failing.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+            (directory / "cache").rename(directory / "cache-old")
+            third = subprocess.run([script, "--shard", shard], env=env, check=False, capture_output=True, text=True)
+            self.assertNotEqual(third.returncode, 0)
+            self.assertEqual(list((directory / "cache").iterdir()), [], "a failed unit must not be remembered")
+
+    def test_proof_cache_key_tracks_every_verifier_input(self) -> None:
+        script = (ROOT / "scripts/gobra-check.sh").read_text(encoding="utf-8")
+        function = script[script.index("module_path=") : script.index("# --shard I/N")]
+        with tempfile.TemporaryDirectory() as raw:
+            tree = pathlib.Path(raw) / "go"
+            subprocess.run(["cp", "-R", str(ROOT / "go"), str(tree)], check=True)
+            harness = f'{function}\nimage=pinned\nself={ROOT / "scripts/gobra-check.sh"}\nunit_key "$1" "$2"\n'
+
+            def key(kind: str = "baseline", package: str = "cmd/nas-setup-storage") -> str:
+                return subprocess.run(
+                    ["bash", "-c", harness, "key", kind, package], cwd=tree, check=True, capture_output=True, text=True
+                ).stdout.strip()
+
+            original = key()
+            self.assertRegex(original, r"^[0-9a-f]{64}$")
+            self.assertNotEqual(original, key("negative"))
+            (tree / "internal/setuprule/zz_test.go").write_text("package setuprule\n", encoding="utf-8")
+            self.assertEqual(original, key(), "tests are not verifier inputs")
+            for changed in ("internal/setuprule/zz.go", "verification/stubs/zz.gobra", "cmd/nas-setup-storage/zz.go"):
+                (tree / changed).write_text("// changed\n", encoding="utf-8")
+                updated = key()
+                self.assertNotEqual(original, updated, changed)
+                original = updated
+            (tree / "internal/v2spec/zz.go").write_text("package v2spec\n", encoding="utf-8")
+            self.assertEqual(original, key(), "packages outside the import closure do not invalidate the unit")
+
 
 if __name__ == "__main__":
     unittest.main()
