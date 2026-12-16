@@ -36,7 +36,9 @@ negative_packages=(
   internal/txn
   internal/unlockapi
   internal/v2apply
+  internal/v2policy
   internal/v2request
+  internal/v2service
 )
 
 image="ghcr.io/viperproject/gobra:v26.09@sha256:5e96431b06c2e6209aa767df9153bb4cf8b2620598598f1d7d3f3a74c09c14f9"
@@ -115,6 +117,8 @@ declare -A unit_seconds=(
   ["baseline internal/txn"]=65
   ["baseline internal/unlockapi"]=48
   ["baseline internal/v2apply"]=55
+  ["baseline internal/v2policy"]=40
+  ["baseline internal/v2service"]=40
   ["baseline internal/v2request"]=9
   ["negative cmd/nas-cockpit-api"]=504
   ["negative cmd/nas-setup-storage"]=537
@@ -145,6 +149,8 @@ declare -A unit_seconds=(
   ["negative internal/txn"]=208
   ["negative internal/unlockapi"]=515
   ["negative internal/v2apply"]=447
+  ["negative internal/v2policy"]=600
+  ["negative internal/v2service"]=740
   ["negative internal/v2request"]=143
 )
 
@@ -690,7 +696,7 @@ if ((check_negative && !failed)); then
   if [[ "$negative_job" == internal/routerule ]]; then
     check_mutation routerule 's/^\tif k == 0 {$/\tif false {/' 'res == atSpec(s, k)'
     check_mutation routerule 's/k == s.Require + 1 ? Step{StripIdentity, 0} :/k == s.Require + 1 ? Step{ForwardAuth, 0} :/; /^\t\t\tcase 1:$/{n;s/StripIdentity/ForwardAuth/}' 'k == s.Require + 2'
-    check_mutation routerule 's/^\tcase "upstream":$/\tcase "upstreamx":/' 'ok == modeSpec(mode)'
+    check_mutation routerule 's/^\tcase "upstream":$/\tcase "upstreamx":/' 'ok == ModeSpec(mode)'
     check_mutation routerule 's/if FindFold(registry, name) >= 0 {/if false {/' 'staticSpec(fixed[i], registry)' 'Assert might fail'
     check_mutation routerule "s/ || name\[0\] == '?' {/ {/" 'staticSpec(fixed[i], registry)' 'Assert might fail'
     check_mutation routerule 's/if lower(a\[i\]) != lower(b\[i\]) {/if a[i] != b[i] {/' 'res == foldSpec(a, b)'
@@ -704,6 +710,54 @@ if ((check_negative && !failed)); then
     check_mutation routerule "s/if s\[i\] == '|' {/if false {/" "s[j] != '|'" 'Loop invariant might not be preserved'
     check_mutation routerule 's/return len(admin) > 0 \&\& NoPipe(admin)/return NoPipe(admin)/' 'len(admin) > 0'
     check_mutation routerule 's/for i := 0; i < 10; i++ {/for i := 0; i < 9; i++ {/' 'hasFold(registry, requiredAt(k))'
+    exit "$failed"
+  fi
+
+  if [[ "$negative_job" == internal/v2policy ]]; then
+    check_mutation path 's/if value\[i\] < 0x20 || value\[i\] == 0x7f {/if false {/' '!syspath.ControlSpec(value[j])' 'Loop invariant might not be preserved'
+    check_mutation path "s/if len(value) == 0 || value\[0\] != '\/' {/if len(value) == 0 {/" 'res == PathSpec(value)'
+    check_mutation path 's/if path\[i\] != root\[i\] {/if false {/' 'path[j] == root[j]' 'Loop invariant might not be preserved'
+    check_mutation path "s/return path\[n\] == '\/'/return true/" 'res == BeneathSpec(root, path)'
+    check_mutation path 's/^\tif !Beneath(root, value) {/\tif false {/' 'res == ContainedSpec(root, value)'
+    check_mutation path 's/^\t\/\/ @ cleanHasNoDotSegment(value)$//' '!HasDotSegmentSpec(value)'
+    check_mutation names 's/if items\[i\] == s {/if false {/' 'items[j] != s' 'Loop invariant might not be preserved'
+    check_mutation names 's/return capability == AccessCapability || Contains/return Contains/' 'res == (capability == AccessCapability'
+    check_mutation route '/^func unsafeByte/,/^}/ s/ || c == '"'#'"'//' 'res == unsafeAt(s, i)'
+    check_mutation route '/case 0xE3:/{n;s/ \&\& s\[i+2\] == 0x80//}' 'res == unsafeAt(s, i)'
+    check_mutation route 's/if unsafeByte(s, i) {/if false {/' '!unsafeAt(s, j)' 'Loop invariant might not be preserved'
+    check_mutation route "/^func DotSegment/,/^}/ s/s\[i+1\] == '\/' || //" '!DotSegmentAt(s, j)' 'Loop invariant might not be preserved'
+    check_mutation route 's/^\tif !decodeOK {/\tif false {/' 'res == RouteSpec(raw, decoded, decodeOK)'
+    check_mutation route 's/^\tif Unsafe(decoded) {/\tif false {/' 'res == RouteSpec(raw, decoded, decodeOK)'
+    check_mutation route 's/^\treturn Beneath(OutpostPrefix, canonical)/\treturn Beneath(canonical, OutpostPrefix)/; s/func Outpost(canonical string) (res bool) { return Beneath(OutpostPrefix, canonical) }/func Outpost(canonical string) (res bool) { return Beneath(canonical, OutpostPrefix) }/' 'res == BeneathSpec(OutpostPrefix, canonical)'
+    check_mutation route 's/return !owner \&\& Beneath(prefix, canonical)/return Beneath(prefix, canonical)/' 'res == (!owner'
+    check_mutation route 's/ || rooted {/ {/' 'RegisterSpec(registered, canonical) == RegisterOK' 'Assert might fail'
+    check_mutation route 's/^\t\tif !Declared(listed, capability) {/\t\tif false {/' 'res == AuthSpec(mode, named, capability, listed)'
+    check_mutation route 's/^\tif named {/\tif false {/' 'res == AuthSpec(mode, named, capability, listed)'
+    exit "$failed"
+  fi
+
+  if [[ "$negative_job" == internal/v2service ]]; then
+    check_mutation storage "s/ \&\& s\[i+5\] == '}' {/ {/" 'userAt(s, i)' 'Assert might fail'
+    check_mutation storage 's/if (stateClass == "cache" || stateClass == "ephemeral") \&\& backupEnabled {/if stateClass == "cache" \&\& backupEnabled {/' 'res == ResourceSpec('
+    check_mutation storage 's/if consistency == "zfs-snapshot" \&\& !hasDataset {/if false {/' 'res == ResourceSpec('
+    check_mutation storage 's/^\tif v2policy.Contains(mounts, mount) {/\tif false {/' 'res == AttachSpec('
+    check_mutation storage 's/^\tif runtime == "vm" \&\& !hasTag {/\tif false {/' 'res == AttachSpec('
+    check_mutation storage 's/return use != "file" || hasMount/return use != "file"/' 'res == (use != "file" || hasMount)'
+    check_mutation storage 's/^\treturn strings.HasSuffix(unit, ".service") || /\treturn true || /' 'unitSuffixSpec(unit)'
+    check_mutation network 's/^\tif firewallrule.ClaimsManagement(first, last, protocol) {/\tif firewallrule.ClaimsManagement(first, first, protocol) {/' 'res == ListenerSpec('
+    check_mutation network 's/if !single \&\& hasTarget {/if false {/' 'res == ListenerSpec('
+    check_mutation network 's/^\tif vlan \&\& !bridge {/\tif false {/' 'res == NetworkSpec('
+    check_mutation network 's/^\t\t} else if !bridge {/\t\t} else if false {/' 'res == NetworkSpec('
+    check_mutation network 's/^\t\t\tif endpoints {/\t\t\tif false {/' 'res == NetworkSpec('
+    check_mutation network '/^func ManagedBridge/,/^}/ s/ || runtime == "compose")$/)/' 'res == ManagedBridgeSpec(managed, runtime)'
+    check_mutation service 's/if mode != "passthrough" || len(device) < 4 || /if len(device) < 4 || /' 'res == AcceleratorSpec('
+    check_mutation service 's/^\tif mode == "passthrough" {/\tif false {/' 'res == AcceleratorSpec('
+    check_mutation service 's/if hasActivation || hasIdle || schedules >= 0 {/if hasActivation || hasIdle || schedules > 0 {/' 'res == WorkloadSpec('
+    check_mutation service 's/^\t\tif runtime != "oci" {/\t\tif false {/' 'res == WorkloadSpec('
+    check_mutation service 's/^\tif target == id {/\tif false {/' 'res == DependencySpec('
+    check_mutation service 's/^\tif v2policy.Contains(earlier, target) {/\tif false {/' 'res == DependencySpec('
+    check_mutation service 's/^\tif enabled \&\& !targetEnabled {/\tif false {/' 'res == DependencySpec('
+    check_mutation service 's/^\tif !known {/\tif false {/' 'res == DependencySpec('
     exit "$failed"
   fi
 
