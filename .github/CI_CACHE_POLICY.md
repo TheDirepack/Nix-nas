@@ -1,6 +1,12 @@
 # CI cache policy
 
-CI caches reusable dependencies and immutable build inputs. It does not cache qualification pass markers.
+CI caches reusable dependencies and immutable build inputs. It does not cache qualification pass markers, with one exception: Gobra proof verdicts.
+
+## Gobra proof verdicts
+
+A Gobra verdict is a deterministic function of what the verifier reads: the package, the in-module packages it imports, the trusted stubs under `go/verification`, the job configuration, `scripts/gobra-check.sh` (which carries the negative-control mutations) and the digest-pinned verifier image. `gobra-check.sh --shard` names a marker after a SHA-256 over exactly those inputs and writes it only after the unit passes. A marker with the same name therefore replays a proof of byte-identical inputs; any change to an input is a different name and is proved again. Tests are not verifier inputs and do not invalidate markers.
+
+Each shard restores its latest markers and saves the set again under a run-unique key. Pull requests can read markers from `main`; `main` never reads a pull request's markers. The nightly schedule skips the restore and proves every unit from scratch, so verifier or solver drift still surfaces within a day.
 
 ## Qualification results are never pass-cached
 
@@ -99,7 +105,7 @@ Basic success is not merge qualification. Draft and fast runs publish `Basic pip
 1. **Shared qualification prerequisites** — validate repository/test contracts without realizing a Nix test shell.
 2. **Parallel qualification fan-out** — static/configuration, unit/coverage, security/Caddy, unprivileged hermeticity, and Cockpit qualification run independently. Each branch owns only prerequisites that do not benefit the others and reports all of its subcheck failures before failing.
 3. **PR coverage drift** — when applicable, start as soon as the unit branch finishes and compare current coverage with the exact main baseline without waiting for unrelated qualification branches.
-4. **Qualification gate** — join the shared prerequisites and every parallel qualification result. Expensive product preparation starts only after the complete inexpensive qualification layer succeeds.
+4. **Qualification gate** — join the shared prerequisites and every inexpensive parallel qualification result. Expensive product preparation starts only after that layer succeeds. Gobra proofs run in parallel with preparation and runtime qualification rather than in front of them; the pipeline summary requires every proof shard, so no run qualifies without them.
 5. **Prepare reusable build handoff (merge preparation and release tiers only)** — consume the already-reviewed Cockpit artifact, restore/build the reusable Nix package set once, build/export the exact installable system closures once, publish the complete Nix handoff, and produce source-archive evidence.
 6. **Independent runtime qualification** — the deterministic browser suite starts as soon as shared prerequisites and the Cockpit bundle producer pass, without waiting for Nix preparation. Both QEMU integration legs and both official-media installer legs (fresh installation and package upgrade) start after the prepared handoff, with independent runners and evidence. The fresh installer owns the full lifecycle and final browser/security checks; the package-upgrade leg initializes real state, switches the core OS, and verifies configuration and data preservation across reboot.
 7. **Independent adversarial qualification** — on applicable runs, native scanner controls start after the qualification gate without importing a VM handoff. Installed-command and ZAP workloads start after preparation, share one separately provisioned appliance through disposable overlays, and report independent failures together. Both the native scanner controls and installed-security job must pass.

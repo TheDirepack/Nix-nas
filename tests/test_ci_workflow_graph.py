@@ -300,8 +300,13 @@ class CiWorkflowGraphTests(unittest.TestCase):
 
     def test_qualification_gate_joins_all_parallel_checks_once(self) -> None:
         gate = self.jobs["qualification"]
-        expected = {"prerequisites", *self.PARALLEL, "coverage-diff"}
+        # Proofs gate the pipeline summary, not VM preparation, so the longest
+        # proof shard no longer serializes in front of runtime qualification.
+        expected = {"prerequisites", *(self.PARALLEL - {"gobra"}), "coverage-diff"}
         self.assertEqual(self.needs(gate), expected)
+        self.assertIn("gobra", self.needs(self.jobs["summary"]))
+        summary = (ROOT / "scripts/ci-summary.py").read_text(encoding="utf-8")
+        self.assertIn('"gobra"', summary)
         self.assertIn("!cancelled()", str(gate.get("if", "")))
         text = self.run_text(gate)
         for name in expected:

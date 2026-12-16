@@ -43,8 +43,96 @@ if [[ ! "$proof_timeout" =~ ^[1-9][0-9]*$ ]]; then
   exit 2
 fi
 
-# --shard I/N runs every Nth unit of work: one unit per opted-in package and
-# one per package with negative controls. --list-shard only prints them.
+module_path=github.com/TheDirepack/Nix-nas/go
+
+# The verifier reads only a package, the in-module packages it imports, the
+# trusted stubs and the job configuration, so a result is reusable exactly
+# when all of those, this script (which holds the mutations) and the verifier
+# build are unchanged.
+unit_key() {
+  local kind=$1 package=$2 dir import
+  local -A seen=()
+  local -a queue=("$package")
+  while ((${#queue[@]})); do
+    dir=${queue[0]}
+    queue=("${queue[@]:1}")
+    [[ -z "${seen[$dir]:-}" ]] || continue
+    seen[$dir]=1
+    while IFS= read -r import; do
+      [[ -d "$import" && -z "${seen[$import]:-}" ]] && queue+=("$import")
+    done < <(find "$dir" -maxdepth 1 -name '*.go' ! -name '*_test.go' -exec \
+      grep -ohE "\"$module_path/[^\"]+\"" {} + 2>/dev/null | tr -d '"' | sed "s|^$module_path/||" | sort -u)
+  done
+  {
+    printf 'unit %s %s\nverifier %s %s\n' "$kind" "$package" "${NAS_GOBRA_RUNTIME:-auto}" "$image"
+    for dir in "${!seen[@]}"; do
+      find "$dir" -maxdepth 1 -type f \( -name '*.go' ! -name '*_test.go' -o -name gobra.json \) -print0
+    done | sort -z | xargs -0 -r sha256sum
+    find verification -type f -print0 | sort -z | xargs -0 -r sha256sum
+    sha256sum gobra-mod.json go.mod "$self"
+  } | sha256sum | cut -c1-64
+}
+
+# Measured CI seconds per unit (run 49198325907). Shards are packed longest
+# first from these, so a stale figure can only unbalance shards, never drop a
+# unit; an unlisted unit counts as a minute.
+declare -A unit_seconds=(
+  ["baseline cmd/nas-cockpit-api"]=48
+  ["baseline cmd/nas-keepass-setup"]=47
+  ["baseline cmd/nas-secrets"]=63
+  ["baseline cmd/nas-setup-storage"]=68
+  ["baseline cmd/nas-unlock-api"]=44
+  ["baseline cmd/nas-v2"]=21
+  ["baseline cmd/nas-zfs"]=69
+  ["baseline internal/backuprule"]=11
+  ["baseline internal/cmdexec"]=237
+  ["baseline internal/cockpitapi"]=13
+  ["baseline internal/config"]=78
+  ["baseline internal/hardening"]=11
+  ["baseline internal/hostfs"]=16
+  ["baseline internal/identityrule"]=33
+  ["baseline internal/keepass"]=178
+  ["baseline internal/lineio"]=26
+  ["baseline internal/nassecrets"]=206
+  ["baseline internal/secret"]=129
+  ["baseline internal/setupkp"]=41
+  ["baseline internal/setuprule"]=107
+  ["baseline internal/stateio"]=20
+  ["baseline internal/staterule"]=11
+  ["baseline internal/syspath"]=17
+  ["baseline internal/txn"]=65
+  ["baseline internal/unlockapi"]=48
+  ["baseline internal/v2apply"]=55
+  ["baseline internal/v2request"]=9
+  ["negative cmd/nas-cockpit-api"]=504
+  ["negative cmd/nas-setup-storage"]=537
+  ["negative cmd/nas-v2"]=92
+  ["negative cmd/nas-zfs"]=261
+  ["negative internal/backuprule"]=62
+  ["negative internal/cmdexec"]=464
+  ["negative internal/cockpitapi"]=74
+  ["negative internal/config"]=303
+  ["negative internal/hardening"]=15
+  ["negative internal/hostfs"]=91
+  ["negative internal/identityrule"]=922
+  ["negative internal/keepass"]=235
+  ["negative internal/lineio"]=58
+  ["negative internal/nassecrets"]=965
+  ["negative internal/secret"]=1430
+  ["negative internal/setupkp"]=151
+  ["negative internal/setuprule"]=1960
+  ["negative internal/stateio"]=150
+  ["negative internal/staterule"]=83
+  ["negative internal/syspath"]=151
+  ["negative internal/txn"]=208
+  ["negative internal/unlockapi"]=515
+  ["negative internal/v2apply"]=447
+  ["negative internal/v2request"]=143
+)
+
+# --shard I/N runs the units packed into shard I of N: one unit per opted-in
+# package and one per package with negative controls. Every shard computes the
+# same packing. --list-shard only prints a shard's units.
 if [[ "${1:-}" == --shard || "${1:-}" == --list-shard ]]; then
   if (($# != 2)) || [[ ! "$2" =~ ^([0-9]+)/([1-9][0-9]*)$ ]] || ((BASH_REMATCH[1] >= BASH_REMATCH[2])); then
     printf 'usage: gobra-check.sh %s INDEX/COUNT\n' "$1" >&2
@@ -60,12 +148,41 @@ if [[ "${1:-}" == --shard || "${1:-}" == --list-shard ]]; then
   while IFS= read -r package; do
     units+=("baseline $package")
   done < <(find . -path ./verification -prune -o -name gobra.json -printf '%h\n' | sed 's|^\./||' | sort)
+  declare -a load=()
+  for ((shard = 0; shard < count; shard++)); do
+    load[shard]=0
+  done
+  assigned=()
+  while IFS=$'\t' read -r seconds unit; do
+    lightest=0
+    for ((shard = 1; shard < count; shard++)); do
+      ((load[shard] < load[lightest])) && lightest=$shard
+    done
+    load[lightest]=$((load[lightest] + seconds))
+    ((lightest == index)) && assigned+=("$unit")
+  done < <(for unit in "${units[@]}"; do
+    printf '%d\t%s\n' "${unit_seconds[$unit]:-60}" "$unit"
+  done | sort -t $'\t' -k1,1nr -k2,2)
+  units=("${assigned[@]}")
+  cache_dir="${NAS_GOBRA_CACHE_DIR:-}"
+  if [[ -n "$cache_dir" ]]; then
+    mkdir -p -- "$cache_dir"
+  fi
   shard_failed=0
-  for ((unit = index; unit < ${#units[@]}; unit += count)); do
+  for ((unit = 0; unit < ${#units[@]}; unit++)); do
     read -r kind package <<<"${units[unit]}"
     if [[ "$1" == --list-shard ]]; then
       printf '%s %s\n' "$kind" "$package"
       continue
+    fi
+    key=""
+    if [[ -n "$cache_dir" ]]; then
+      key=$(unit_key "$kind" "$package")
+      if [[ -e "$cache_dir/$key" ]]; then
+        touch -- "$cache_dir/$key"
+        printf 'gobra-check: %s %s verified earlier with identical inputs (%s)\n' "$kind" "$package" "$key"
+        continue
+      fi
     fi
     started=$SECONDS
     arguments=("$package")
@@ -77,6 +194,8 @@ if [[ "${1:-}" == --shard || "${1:-}" == --list-shard ]]; then
     printf 'gobra-check: %s %s exited %d after %ds\n' "$kind" "$package" "$rc" "$((SECONDS - started))"
     if ((rc != 0)); then
       shard_failed=1
+    elif [[ -n "$key" ]]; then
+      : >"$cache_dir/$key"
     fi
   done
   exit "$shard_failed"
