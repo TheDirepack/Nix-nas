@@ -23,6 +23,8 @@ negative_packages=(
   internal/keepass
   internal/lineio
   internal/nassecrets
+  internal/opjournalrule
+  internal/oplockrule
   internal/routerule
   internal/secret
   internal/setupkp
@@ -100,6 +102,8 @@ declare -A unit_seconds=(
   ["baseline internal/keepass"]=178
   ["baseline internal/lineio"]=26
   ["baseline internal/nassecrets"]=206
+  ["baseline internal/opjournalrule"]=10
+  ["baseline internal/oplockrule"]=60
   ["baseline internal/secret"]=129
   ["baseline internal/setupkp"]=41
   ["baseline internal/setuprule"]=107
@@ -127,6 +131,8 @@ declare -A unit_seconds=(
   ["negative internal/keepass"]=235
   ["negative internal/lineio"]=58
   ["negative internal/nassecrets"]=965
+  ["negative internal/opjournalrule"]=60
+  ["negative internal/oplockrule"]=1300
   ["negative internal/secret"]=1430
   ["negative internal/setupkp"]=151
   ["negative internal/setuprule"]=1960
@@ -604,6 +610,41 @@ if ((check_negative && !failed)); then
     check_mutation extract 's/if !staterule.ValidMemberName(name) || size < 0 || /if !staterule.ValidMemberName(name) || /' '0 <= size' 'Precondition of call finishFile\(.*might not hold'
     check_mutation signature 's/if err != nil || !hmac.Equal(sum, expected) {/if err != nil {/' 'hmac.Equal(sum, expected)' 'Assert might fail'
     check_mutation verify 's/if len(raw) < 64 || len(raw) > 256 {/if len(raw) > 256 {/' '64 <= len(raw)' 'Assert might fail'
+    exit "$failed"
+  fi
+
+  if [[ "$negative_job" == internal/oplockrule ]]; then
+    check_mutation oplockrule '/^func Known/,/^}/ s/ || name == "update"//' 'res == KnownSpec(name)'
+    check_mutation oplockrule 's/"first-start", "identity"/"identity", "first-start"/' 'res[k] == knownAt(k)'
+    check_mutation oplockrule 's/if !Known(classes\[i\]) {/if false {/' 'KnownSpec(classes[j])' 'Loop invariant might not be preserved'
+    check_mutation oplockrule 's/slots\[n\] = nameAt(k)/slots[n] = nameAt(0)/' 'entry[RankSpec(slots[j])]' 'Loop invariant might not be preserved'
+    check_mutation oplockrule 's/if present\[k\] {/if true {/' 'entry[RankSpec(slots[j])]' 'Loop invariant might not be preserved'
+    check_mutation oplockrule 's/present\[k\] = contains(classes, nameAt(k))/present[k] = true/' 'present[j] == (knownAt(j) elem entry)' 'Loop invariant might not be preserved'
+    check_mutation oplockrule 's/if len(token) != 32 {/if len(token) != 31 {/' 'res == TokenSpec(token)'
+    check_mutation oplockrule "s/(c < 'a' || c > 'f')/(c < 'A' || c > 'f')/" 'hexSpec(token[j])' 'Loop invariant might not be preserved'
+    check_mutation oplockrule '/^func Covers/,/^}/ s/if contains(held, Appliance) {/if false {/; /invariant !(Appliance elem seq(held))/d' 'res == CoverSpec(seq(held), seq(requested))'
+    check_mutation oplockrule '/^func Covers/,/^}/ s/if !contains(held, requested\[i\]) {/if false {/' 'seq(requested)[j] elem seq(held)' 'Loop invariant might not be preserved'
+    check_mutation oplockrule 's/if recordToken != token {/if false {/' 'res == AdmitSpec('
+    check_mutation oplockrule 's/if !lockHeld {/if false {/' 'res == AdmitSpec('
+    check_mutation oplockrule 's/if !heldOK || !Covers(held, requested) {/if !Covers(held, requested) {/' 'res == AdmitSpec('
+    check_mutation runrule '/^func Decide/,/^}/ s/if tokenPresent {/if false {/' 'res == PlanSpec('
+    check_mutation runrule '/^func Decide/,/^}/ s/if !commandGiven {/if false {/' 'res == PlanSpec('
+    check_mutation runrule 's/if !strings.HasPrefix(environment\[i\], prefix) {/if true {/' '!prefixed(out[j], prefix)' 'Loop invariant might not be preserved'
+    check_mutation runrule 's/if !strings.HasPrefix(environment\[i\], prefix) {/if false {/' 'environment[j] elem seq(out)[:n]' 'Loop invariant might not be preserved'
+    check_mutation runrule 's/^\treturn DefaultPath$/\treturn ""/' 'res == PathSpec(seq(environment))'
+    check_mutation runrule "s/if name\[i\] == '\/' {/if false {/" "name[j] != '/'" 'Loop invariant might not be preserved'
+    check_mutation runrule 's/dir = "\."/dir = ""/' 'out[j] == DirSpec(dirs[j]) + "/" + name' 'Loop invariant might not be preserved'
+    check_mutation runrule 's/return \[\]string{name}, true/return []string{name}, false/' 'direct == SlashSpec(name)'
+    exit "$failed"
+  fi
+
+  if [[ "$negative_job" == internal/opjournalrule ]]; then
+    check_mutation opjournalrule '/^func Decide(/,/^}/ s/if !fingerprintOK {/if false {/' 'res == OpenSpec('
+    check_mutation opjournalrule '/^func Decide(/,/^}/ s/if manual {/if false {/' 'res == OpenSpec('
+    check_mutation opjournalrule '/^func Decide(/,/^}/ s/if !schemaOK {/if false {/' 'res == OpenSpec('
+    check_mutation opjournalrule '/^func DecideAcknowledge/,/^}/ s/if !awaiting {/if false {/' 'res == AcknowledgeSpec('
+    check_mutation opjournalrule '/^func DecideRecover/,/^}/ s/if !fingerprintOK {/if false {/' 'res == RecoverSpec('
+    check_mutation opjournalrule '/^func DecideRecover/,/^}/ s/if !awaiting {/if false {/' 'res == RecoverSpec('
     exit "$failed"
   fi
 

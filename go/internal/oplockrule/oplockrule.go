@@ -157,6 +157,92 @@ func contains(list []string, name string) (res bool) {
 	return false
 }
 
+// nameAt returns the k-th class in sorted order.
+//
+// @ requires 0 <= k && k < ClassCount
+// @ ensures res == knownAt(k)
+// @ decreases
+func nameAt(k int) (res string) {
+	switch k {
+	case 0:
+		return "appliance"
+	case 1:
+		return "first-start"
+	case 2:
+		return "identity"
+	case 3:
+		return "network"
+	case 4:
+		return "runtime"
+	case 5:
+		return "secrets"
+	case 6:
+		return "state"
+	case 7:
+		return "storage"
+	}
+	return "update"
+}
+
+// presence marks which of the sorted classes appear in classes.
+//
+// @ preserves forall j int :: { &classes[j] } 0 <= j && j < len(classes) ==> acc(&classes[j], 1/4)
+// @ ensures seq(classes) == old(seq(classes))
+// @ ensures len(present) == ClassCount
+// @ ensures forall j int :: { &present[j] } 0 <= j && j < len(present) ==> acc(&present[j])
+// @ ensures forall k int :: { present[k] } 0 <= k && k < ClassCount ==> present[k] == (knownAt(k) elem seq(classes))
+// @ decreases
+func presence(classes []string) (present []bool) {
+	// @ ghost entry := seq(classes)
+	present = make([]bool, ClassCount)
+	// @ invariant 0 <= k && k <= ClassCount
+	// @ invariant forall j int :: { &classes[j] } 0 <= j && j < len(classes) ==> acc(&classes[j], 1/4)
+	// @ invariant forall j int :: { &present[j] } 0 <= j && j < len(present) ==> acc(&present[j])
+	// @ invariant seq(classes) == entry
+	// @ invariant len(present) == ClassCount
+	// @ invariant forall j int :: { present[j] } 0 <= j && j < k ==> present[j] == (knownAt(j) elem entry)
+	// @ decreases ClassCount - k
+	for k := 0; k < ClassCount; k++ {
+		present[k] = contains(classes, nameAt(k))
+	}
+	return present
+}
+
+// sortedNames lists the marked classes in sorted order.
+//
+// @ preserves forall j int :: { &present[j] } 0 <= j && j < len(present) ==> acc(&present[j], 1/2)
+// @ requires len(present) == ClassCount
+// @ ensures seq(present) == old(seq(present))
+// @ ensures len(out) <= ClassCount
+// @ ensures forall j int :: { &out[j] } 0 <= j && j < len(out) ==> acc(&out[j])
+// @ ensures forall j int :: { out[j] } 0 <= j && j < len(out) ==> KnownSpec(out[j]) && RankedSpec(out[j]) && present[RankSpec(out[j])]
+// @ ensures forall j int :: { out[j] } 0 <= j && j+1 < len(out) ==> RankSpec(out[j]) < RankSpec(out[j+1])
+// @ ensures forall r int :: { present[r] } 0 <= r && r < ClassCount && present[r] ==> knownAt(r) elem seq(out)
+// @ decreases
+func sortedNames(present []bool) (out []string) {
+	// @ ghost entry := seq(present)
+	slots := make([]string, ClassCount)
+	n := 0
+	// @ invariant 0 <= k && k <= ClassCount
+	// @ invariant 0 <= n && n <= k
+	// @ invariant forall j int :: { &present[j] } 0 <= j && j < len(present) ==> acc(&present[j], 1/2)
+	// @ invariant forall j int :: { &slots[j] } 0 <= j && j < len(slots) ==> acc(&slots[j])
+	// @ invariant seq(present) == entry
+	// @ invariant len(present) == ClassCount && len(slots) == ClassCount
+	// @ invariant forall j int :: { slots[j] } 0 <= j && j < n ==> KnownSpec(slots[j]) && RankedSpec(slots[j]) && RankSpec(slots[j]) < k && entry[RankSpec(slots[j])]
+	// @ invariant forall j int :: { slots[j] } 0 <= j && j+1 < n ==> RankSpec(slots[j]) < RankSpec(slots[j+1])
+	// @ invariant forall r int :: { entry[r] } 0 <= r && r < k && entry[r] ==> knownAt(r) elem seq(slots)[:n]
+	// @ decreases ClassCount - k
+	for k := 0; k < ClassCount; k++ {
+		// @ knownAtLemma(k)
+		if present[k] {
+			slots[n] = nameAt(k)
+			n++
+		}
+	}
+	return slots[:n]
+}
+
 // Normalize validates, deduplicates and sorts operation classes. An unknown
 // class is reported by its index and takes precedence over an empty list.
 //
@@ -186,52 +272,14 @@ func Normalize(classes []string) (res []string, status Status, at int) {
 	if len(classes) == 0 {
 		return nil, ClassesEmpty, 0
 	}
-	known := Classes()
-	present := make([]bool, ClassCount)
-	// @ invariant 0 <= k && k <= ClassCount
-	// @ invariant forall j int :: { &classes[j] } 0 <= j && j < len(classes) ==> acc(&classes[j], 1/4)
-	// @ invariant forall j int :: { &known[j] } 0 <= j && j < len(known) ==> acc(&known[j], 1/2)
-	// @ invariant forall j int :: { &present[j] } 0 <= j && j < len(present) ==> acc(&present[j])
-	// @ invariant seq(classes) == entry
-	// @ invariant len(known) == ClassCount && len(present) == ClassCount
-	// @ invariant forall j int :: { known[j] } 0 <= j && j < ClassCount ==> known[j] == knownAt(j)
-	// @ invariant forall j int :: { present[j] } 0 <= j && j < k ==> present[j] == (knownAt(j) elem seq(classes))
-	// @ decreases ClassCount - k
-	for k := 0; k < ClassCount; k++ {
-		// @ assert known[k] == knownAt(k)
-		present[k] = contains(classes, known[k])
-		// @ assert present[k] == (knownAt(k) elem seq(classes))
-		// @ assert forall j int :: { present[j] } 0 <= j && j < k ==> present[j] == (knownAt(j) elem seq(classes))
-	}
-	out := make([]string, ClassCount)
-	n := 0
-	// @ invariant 0 <= k && k <= ClassCount
-	// @ invariant 0 <= n && n <= k
-	// @ invariant forall j int :: { &classes[j] } 0 <= j && j < len(classes) ==> acc(&classes[j], 1/4)
-	// @ invariant forall j int :: { &known[j] } 0 <= j && j < len(known) ==> acc(&known[j], 1/2)
-	// @ invariant forall j int :: { &present[j] } 0 <= j && j < len(present) ==> acc(&present[j], 1/2)
-	// @ invariant forall j int :: { &out[j] } 0 <= j && j < len(out) ==> acc(&out[j])
-	// @ invariant seq(classes) == entry
-	// @ invariant len(known) == ClassCount && len(present) == ClassCount && len(out) == ClassCount
-	// @ invariant forall j int :: { known[j] } 0 <= j && j < ClassCount ==> known[j] == knownAt(j)
-	// @ invariant forall j int :: { present[j] } 0 <= j && j < ClassCount ==> present[j] == (knownAt(j) elem seq(classes))
-	// @ invariant forall j int :: { out[j] } 0 <= j && j < n ==> KnownSpec(out[j]) && RankSpec(out[j]) < k
-	// @ invariant forall j int :: { out[j] } 0 <= j && j+1 < n ==> RankSpec(out[j]) < RankSpec(out[j+1])
-	// @ invariant forall r int :: { knownAt(r) } 0 <= r && r < k && present[r] ==> knownAt(r) elem seq(out)[:n]
-	// @ invariant forall j int :: { out[j] } 0 <= j && j < n ==> out[j] elem seq(classes)
-	// @ decreases ClassCount - k
-	for k := 0; k < ClassCount; k++ {
-		// @ knownAtLemma(k)
-		if present[k] {
-			out[n] = known[k]
-			n++
-		}
-	}
-	res = out[:n]
-	// @ assert forall j int :: { classes[j] } 0 <= j && j < len(classes) ==> RankedSpec(classes[j])
-	// @ assert classes[0] elem seq(res)
-	// @ assert 1 <= n
+	present := presence(classes)
+	res = sortedNames(present)
+	// @ assert forall j int :: { classes[j] } 0 <= j && j < len(classes) ==> classes[j] elem entry
+	// @ assert forall j int :: { classes[j] } 0 <= j && j < len(classes) ==> present[RankSpec(classes[j])]
+	// @ assert forall j int :: { classes[j] } 0 <= j && j < len(classes) ==> knownAt(RankSpec(classes[j])) elem seq(res)
 	// @ assert forall j int :: { classes[j] } 0 <= j && j < len(classes) ==> classes[j] elem seq(res)
+	// @ assert classes[0] elem seq(res)
+	// @ assert 1 <= len(res)
 	return res, ClassesValid, 0
 }
 
