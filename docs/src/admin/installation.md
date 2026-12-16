@@ -10,97 +10,183 @@ A NAS that boots **locked** and stays that way until you enter a KeePass databas
 
 Have everything on this list before starting:
 
-- An `x86_64-linux` machine (the appliance release currently supports only this architecture).
-- A boot disk for the operating system plus separate data disks for storage.
-- LAN access to the machine.
-- A NixOS installer USB matching the machine firmware. UEFI firmware uses systemd-boot; BIOS installs use GRUB instead.
-- This repository checked out on the target machine.
-- An administrator SSH public key.
-- Chosen usernames and passwords for the administrator and initial users.
+- An `x86_64-linux` machine (the only architecture this release supports) with a network cable to your LAN. The QEMU-tested install used 8 GiB of RAM and an 8 GiB swap file on the new root; with less memory, create a swap file the same way before installing.
+- One boot disk for the operating system, plus separate, empty data disks for storage. Setup erases the data disks you select and never touches the others.
+- A second computer on the same LAN with a web browser.
+- The release source archive (`Nix OS NAS <version> source.zip`) or a `git clone` of the repository at the release tag, reachable from the installer environment (for example by `scp` from the second computer, or by downloading it on the installer).
+- The NixOS **26.05** minimal installer image for `x86_64-linux`, from [nixos.org/download](https://nixos.org/download/) (the tested image is `https://channels.nixos.org/nixos-26.05/latest-nixos-minimal-x86_64-linux.iso`; verify it against the `.sha256` file published next to it), written to a USB stick. Boot it in the same firmware mode you want to install: UEFI uses systemd-boot, legacy BIOS uses GRUB.
+- Internet access from the installer. The install downloads the whole appliance from the NixOS binary cache and the flake inputs from GitHub.
+- An administrator SSH public key (for recovery access while the NAS is locked).
 - Somewhere offline, such as paper or an encrypted note, to record recovery material.
 
 ## The process at a glance
 
-1. [Configure the host](#phase-1-configure-the-host): generate hardware configuration, edit `local.nix`.
-2. [Build and install NixOS](#phase-2-build-and-install-nixos): format the OS disk, install the `.#nas` configuration.
-3. [Prepare the first-run plan](#phase-3-prepare-the-first-run-plan): select data disks in the wizard.
-4. [Complete guided setup](#phase-4-complete-guided-setup): browser wizard.
-5. [Verify and record](#phase-5-verify-and-record): unlock, harden tokens, write down recovery material.
+1. [Boot the installer and prepare the source](#phase-1-boot-the-installer-and-prepare-the-source).
+2. [Partition the OS disk and generate the hardware configuration](#phase-2-partition-the-os-disk).
+3. [Edit `local.nix`](#phase-3-edit-localnix).
+4. [Install NixOS and reboot](#phase-4-install-nixos).
+5. [Complete guided setup in the browser](#phase-5-complete-guided-setup).
+6. [Reboot, unlock, and finish](#phase-6-reboot-and-unlock).
+7. [Optional: harden and mark the installation ready](#phase-7-harden-and-mark-the-installation-ready).
 
-## Phase 1: Configure the host
+The installation is deliberately two-pass. The first pass installs with `nas.installationReady = false` and `nas.zfsImportAtBoot = false`, because the data pool and the KeePass database do not exist until the wizard creates them. The strict readiness checks are switched on in the second pass, after setup.
 
-The repository ships a template configuration. You tailor two files to your hardware before installing anything.
+## Phase 1: Boot the installer and prepare the source
 
-### Generate the hardware configuration
+1. Boot the NixOS installer USB, log in (the minimal image logs in as `nixos` without a password), and become root:
 
-On the target machine, run `nixos-generate-config`, review its output, and replace the shipped `hardware-configuration.nix` in the repository with the reviewed result. This file tells NixOS about your disks and filesystems; do not skip reviewing it.
+   ```console
+   sudo -i
+   ```
 
-### Edit `local.nix`
+2. Confirm the network works (`ping -c1 nixos.org`). On a wired LAN it normally works through DHCP; for Wi-Fi follow the NixOS installer manual.
 
-`local.nix` holds the installation-specific settings. Work through these items:
+3. Enable flakes for this shell and put the source somewhere under `/root`:
 
-1. **Set `networking.hostId`.** The shipped value is the placeholder `00000000`. A host ID is an eight-character identifier NixOS uses to identify the machine to ZFS. Derive it once from the target machine:
+   ```console
+   export NIX_CONFIG="experimental-features = nix-command flakes"
+   mkdir -p /root/nixos-nas
+   cd /root/nixos-nas
+   ```
+
+   Extract the release archive here (so that `flake.nix` is in `/root/nixos-nas`), or clone the repository and check out the release tag. Keep the `.git` directory if you cloned: `nas-update` requires a git checkout.
+
+4. Note the name of the network interface that is plugged into your LAN and a stable identifier for each disk:
+
+   ```console
+   ip -br link
+   ls -l /dev/disk/by-id/
+   ```
+
+   Use `/dev/disk/by-id/...` paths, never `/dev/sdX`, for anything destructive.
+
+## Phase 2: Partition the OS disk
+
+Format **only the OS disk**. This step erases it. Confirm the `by-id` path resolves to the disk you intend (`lsblk`) before running anything. The data disks stay untouched; the wizard creates the pool on them later.
+
+The commands below are the tested layout for a legacy-BIOS install (`tests/vm/install-system.sh`); the UEFI variant follows the standard NixOS manual layout and has not been exercised by this project's QEMU tests. Replace `OS` with your disk's `by-id` path:
+
+```console
+OS=/dev/disk/by-id/REPLACE_WITH_OS_DISK_ID
+wipefs --all --force "$OS"
+```
+
+Legacy BIOS (GRUB):
+
+```console
+parted --script "$OS" mklabel msdos mkpart primary ext4 1MiB 100% set 1 boot on
+udevadm settle
+mkfs.ext4 -L nixos "$OS-part1"
+mount "$OS-part1" /mnt
+```
+
+UEFI (systemd-boot):
+
+```console
+parted --script "$OS" mklabel gpt mkpart ESP fat32 1MiB 1GiB set 1 esp on mkpart root ext4 1GiB 100%
+udevadm settle
+mkfs.fat -F 32 -n BOOT "$OS-part1"
+mkfs.ext4 -L nixos "$OS-part2"
+mount "$OS-part2" /mnt
+mkdir -p /mnt/boot
+mount -o umask=0077 "$OS-part1" /mnt/boot
+```
+
+If you prefer [Disko](storage-recovery.md), the reviewed example is [`installation/disko-os-disk-example.nix`](../reference/disko-os-disk-example.md) (UEFI only). Replace the placeholder device, read what it will do, and run it from the installer with `nix --experimental-features "nix-command flakes" run github:nix-community/disko/latest -- --mode destroy,format,mount ./disko-os-disk-example.nix`. This repository does not import Disko into the NixOS configuration, so the next step still generates the filesystem entries from the mounted disk. The pool-layout worksheet in `installation/pool-layout.md` helps you record the intended data layout.
+
+With the OS disk mounted on `/mnt`, generate the hardware configuration into the repository, replacing the shipped placeholder:
+
+```console
+cd /root/nixos-nas
+nixos-generate-config --root /mnt --show-hardware-config > hardware-configuration.nix
+```
+
+Read the file. It must contain `fileSystems."/"` (and `fileSystems."/boot"` for UEFI) and no leftover placeholder text.
+
+## Phase 3: Edit `local.nix`
+
+`local.nix` holds the installation-specific settings. The shipped file already selects the `core-storage`, `identity-sharing` and `observability` profiles. Make these edits; leave `nas.installationReady = false` and `nas.zfsImportAtBoot = false` for now.
+
+1. **Set `networking.hostId`.** The shipped value is the placeholder `00000000`. Derive a unique eight-hex-digit value once:
 
    ```console
    head -c 8 /etc/machine-id
    ```
 
-   Write the value down with your recovery material. It must never change after the pool is created or imported.
+   Write it down with your recovery material. It must never change after the pool is created or imported.
 
-2. **Plan first access.** Fresh systems create the disposable `akadmin` Linux login at boot with a development or release-specific Linux password. Authentik uses a separate randomly generated first-boot password, retrieved from the trusted console as described in [First start](first-run.md). The wizard replaces it with your permanent administrator. Add permanent SSH keys after setup, or use local console/KVM for first access. Readiness is evaluated from Nix, so before setting `nas.installationReady = true` declare the permanent administrator in `local.nix` with its SSH key and its `nas-administrators` membership — as the primary group, in `extraGroups`, or in `users.groups.nas-administrators.members` — because the wizard's runtime `usermod` is invisible to Nix evaluation.
+2. **Set `nas.trustedInterfaces`** to the LAN interface from `ip -br link`, for example `[ "enp1s0" ]`. These are the only interfaces allowed to reach SSH, HTTPS and mDNS. The shipped empty list is fail-closed: the installed NAS would not answer on the network at all, so the wizard would be unreachable.
 
-3. **Set `nas.trustedInterfaces`** to the names of your LAN interfaces (for example `[ "enp1s0" ]`). These are the only interfaces allowed to reach SSH, HTTPS, mDNS, Syncthing, and optional TFTP; empty is fail-closed.
+3. **Configure the boot loader** for your firmware. For UEFI:
 
-4. **Pick feature profiles.** The optional applications stay disabled unless you import their profiles from `modules/profiles/`: `core-storage`, `identity-sharing`, `observability`, and `virtualization`. The shipped `local.nix` shows an explicit selection.
+   ```nix
+   boot.loader.systemd-boot.enable = true;
+   boot.loader.efi.canTouchEfiVariables = true;
+   ```
 
-5. **Review the storage names**: `nas.zfsPool`, `nas.zfsDataset`, `nas.zfsRoot` (shipped defaults: `tank`, `tank/nas`, `/tank`) and the boot-import policy (`nas.zfsImportAtBoot`).
+   For legacy BIOS, leave systemd-boot disabled and use the same disk path you formatted:
 
-6. **Configure the boot loader for your firmware.** For UEFI, enable systemd-boot only after confirming the EFI System Partition appears in `hardware-configuration.nix`; use GRUB when the machine requires it.
+   ```nix
+   boot.loader.grub.enable = true;
+   boot.loader.grub.device = "/dev/disk/by-id/REPLACE_WITH_OS_DISK_ID";
+   ```
 
-### Finish the host preparation
+4. **Declare a recovery administrator with an SSH key.** While the NAS is locked, the administrator you create in the wizard has its home on the (locked) ZFS dataset, so SSH key recovery needs an account whose home is on the system disk. The tested layout declares one in Nix. Choose a username **different from the one you will enter in the wizard**: setup refuses a wizard administrator whose home is not on the ZFS dataset. SSH accepts only members of `nas-administrators`, and `sudo` requires membership of `wheel` plus a password:
 
-Complete every item in the installation checklist in [Administrator configuration](configuration.md). Then set `nas.installationReady = true`: this enables strict readiness assertions covering hardware, SSH, network, and ZFS setup, including that the pool imports at boot and that a recovery target exists (an off-pool Restic repository or enabled ZFS replication).
+   ```nix
+   users.users.recovery = {
+     isNormalUser = true;
+     extraGroups = [ "wheel" "nas-administrators" "nas-operations" ];
+     hashedPassword = "PASTE_HASH";   # nix run nixpkgs#mkpasswd -- -m sha-512
+     openssh.authorizedKeys.keys = [ "ssh-ed25519 AAAA... you@example" ];
+   };
+   ```
 
-Run the fast source checks:
+5. **Optional names.** `networking.hostName` (default `nas`) decides the browser address `https://<hostName>.local/`. The pool and dataset names default to `nas.zfsPool = "tank"`, `nas.zfsDataset = "tank/nas"`, `nas.zfsRoot = "/tank"`; setup creates exactly these.
 
-```bash
-./scripts/preflight.sh
+Other options (`nas.autoUpdate`, backups, UPS, virtualization and so on) can wait until after setup; see [Administrator configuration](configuration.md).
+
+## Phase 4: Install NixOS
+
+Copy the edited source to its permanent location on the new system and install from that copy. `nas.configurationDir` defaults to `/etc/nixos/nixos-nas`, and `nas-update` and later rebuilds read the configuration there:
+
+```console
+mkdir -p /mnt/etc/nixos
+cp -a /root/nixos-nas /mnt/etc/nixos/nixos-nas
+nixos-install --root /mnt --flake path:/mnt/etc/nixos/nixos-nas#nas --no-root-passwd
 ```
 
-Before deploying, also run the full NixOS/QEMU suite shown in the [Operator command index](../../operator/operations.md); it requires Linux, Nix, QEMU/KVM, and network access.
+`.#nas` means "the configuration named `nas` in this repository's `flake.nix`". The install builds a large closure and takes a long time. `--no-root-passwd` is intentional: the root account stays locked and you sign in as the bootstrap administrator described below. Then reboot into the installed system and remove the USB stick:
 
-## Phase 2: Build and install NixOS
+```console
+reboot
+```
 
-A *flake* is a reproducible Nix entry point; `flake.nix` defines the NixOS configurations this repository can build. `.#nas` means "the configuration named `nas` in this repository".
+## Phase 5: Complete guided setup
 
-1. Boot the NixOS installer USB.
-2. Partition and format **only the OS disk**, using the reviewed example in `installation/disko-os-disk-example.nix`. [Disko](storage-recovery.md) is a declarative NixOS disk-partitioning tool; its examples are destructive and erase the disks they name. Before running anything: replace placeholders with stable `/dev/disk/by-id/...` paths, confirm each identifier resolves to the expected physical disk, inspect the generated commands, and back up all recoverable data. The pool-layout worksheet in `installation/pool-layout.md` helps you record the intended layout.
-3. Install the flake configuration targeting `.#nas` from the repository checkout, following standard NixOS installer tooling.
-4. Reboot into the installed system.
+On first boot the NAS creates a temporary Linux login `akadmin` and a separate temporary Authentik login `akadmin`. Both are retired by setup.
 
-The data pool itself is **not** created during installation. It is created during guided setup so that pool creation stays explicit and separately confirmed.
+1. **Find the address.** At the NAS console sign in as `akadmin`. The Linux password is `nas-admin-first-boot` in a development checkout, or the release-specific password in the release notes; either way it is the value of `bootstrapPassword` in `modules/nas/internal/base.nix` of your copy. Linux forces you to choose a new password at this first login. Then run `ip -br addr` to see the IP address.
 
-## Phase 3: Prepare the first-run plan
+2. **Make the name resolve.** Caddy answers only the hostname `nas.identity.publicHost` (default `<hostName>.local`, published by mDNS on the trusted interface). Browsing to the IP address does not work. If the second computer cannot resolve `nas.local`, add `<IP> nas.local` to its hosts file, or set `nas.identity.publicHost` to a name your DNS resolves and rebuild.
 
-For a fresh appliance, the browser wizard creates the plan. No JSON file or
-password file is required in advance. Sign in with the private bootstrap
-Authentik credential described in [First start](first-run.md), enter your
-administrator details, select the data disks and pool layout, and choose
-**Review storage plan**. Mounted, swap-backed and read-only disks are unavailable.
-Review the exact devices, then explicitly confirm erasure before **Run setup**.
-Creating or reviewing a plan never formats disks.
+3. **Read the Authentik bootstrap password** at the console (it is random per installation):
 
-The default root-owned plan lives at `/var/lib/nas-first-start/first-run.json`.
-Advanced installations can override `nas.firstStart.configFile` and provide a
-reviewed file based on `setup/first-run.example.json`; the wizard never overwrites
-an existing plan. Secrets remain separate stdin/browser input. Additional users
-can be created after setup through Authentik or the authorized account CLI.
+   ```console
+   sudo sed -n 's/^AUTHENTIK_BOOTSTRAP_PASSWORD=//p' /var/lib/nas-control-plane/authentik-credentials/environment
+   ```
 
-### Choosing the storage plan
+   Do not share the whole file; see [First start](first-run.md) for what it contains.
 
-When the plan creates a new pool, choose a topology: `single`, `stripe`, `mirror`, `raidz1`, `raidz2`, or `raidz3`. A *mirror* keeps full copies of data on each member disk; the raidz levels trade capacity for parity redundancy. Always use stable `/dev/disk/by-id/...` paths rather than `/dev/sdX` names. The CLI applies safe defaults (`ashift=12`, `compression=zstd`) described in [First start](first-run.md).
+4. **Open the wizard.** Browse to `https://nas.local/setup/` (use your hostname). The certificate comes from Caddy's internal CA, so the browser warns on first visit; accept it, or install `/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt` as a trusted root on that computer. Sign in to Authentik as `akadmin` with the password from step 3.
 
-Example mirror configuration:
+5. **Step 1, Admin Account.** Choose the permanent administrator: a lowercase username (`[a-z_][a-z0-9_-]{0,31}`, not `akadmin`, not the Nix-declared recovery user), full name, email, and a password of at least 12 characters. Also choose the **KeePassXC database password**: at least 16 characters, at least 6 different characters, and different from the administrator password. It is the only protection for the storage encryption key and every service secret, and it is asked for at every unlock. Record it offline now; there is no recovery if it is lost.
+
+6. **Step 2, Storage.** Tick the data disks, choose the pool layout (single, mirror, raidz1/2/3, stripe), and select **Review storage plan**. Mounted, swap-backed and read-only disks are unavailable. Check the listed devices, keep **encrypt the ZFS data partition** ticked (recommended), and tick the destructive confirmation. Nothing is formatted until step 3.
+
+7. **Step 3, Confirm and Reboot.** Review the summary (the wizard submits the plan digest and the exact device list itself), select **Run setup**, and wait for it to finish; it reports progress and can be resumed after a refresh. When it completes, select **Reboot now** (or **Request reboot access** first if the page was reloaded). If setup fails, see [First start](first-run.md) for the journal and recovery commands, and `sudo nas-setup status`.
+
+The wizard writes its storage plan to the root-owned `/var/lib/nas-first-start/first-run.json` and never overwrites an existing plan. For a preconfigured installation, set `nas.firstStart.configFile` to a reviewed root-owned file based on `setup/first-run.example.json` (see [First start](first-run.md)). The wizard still collects the passwords. Example mirror storage plan:
 
 ```json
 {
@@ -117,33 +203,38 @@ Example mirror configuration:
 }
 ```
 
-## Phase 4: Complete guided setup
+Setup rebuilds Authentik and PostgreSQL on the system partition, creates your permanent Authentik and ZFS-backed Linux administrator, and removes both temporary identities. The permanent administrator's home is `/tank/homes/<username>`.
 
-Complete setup through the browser wizard. The installed CLI performs validation and privileged execution behind it.
+## Phase 6: Reboot and unlock
 
-### Open the browser wizard
+After the reboot the NAS is **locked** by design: only Authentik sign-in and the unlock page are served, and the ZFS pool is not imported (the default `nas.zfsImportAtBoot = false`).
 
-Open `https://<nas-hostname>.local/setup/` and follow the first-start wizard: administrator account, storage plan and ZFS-encryption choice, and final confirmation. Encryption is recommended and starts enabled; its key is created in the new system-side KeePassXC database before ZFS is created. Configure the host locale declaratively in NixOS; the wizard does not maintain a second mutable locale setting.
+1. **Import the pool once.** From the console as your wizard administrator, or over SSH as the recovery user:
 
-Authentik gates the wizard. Sign in with temporary identity `akadmin` and the private password generated on first boot. Retrieve it through the trusted console or an authorized SSH recovery session using the command in [First start](first-run.md). The Linux bootstrap login uses a separate development or release-specific password and requires a password change at first local login. Setup rebuilds Authentik and PostgreSQL on the system partition, creates your permanent Authentik and ZFS-backed Linux administrator, and removes both temporary identities.
-
-## Phase 5: Verify and record
-
-Everything below happens after setup completes and the system reboots.
-
-1. **Reboot and unlock.** Locked boot is normal behavior. Unlock through the normal flow in [Locked-state unlock](../locked-unlock.md):
-
-   ```bash
-   sudo nas-secrets activate
+   ```console
+   sudo zpool import -N tank
    ```
 
-2. **Sign in through the browser.** Use Authentik via Caddy at `https://<nas-hostname>.local/cockpit/` with the administrator account created during setup; do not use the retired `akadmin` identity.
+   (This is what the project's reboot test does before unlocking.) To make the import automatic on every boot, set `nas.zfsImportAtBoot = true;` in `/etc/nixos/nixos-nas/local.nix` (`sudo vim` it) and run `sudo nixos-rebuild switch --flake /etc/nixos/nixos-nas#nas`.
 
-3. **Harden the Authentik API token.** Run `sudo nas-secrets status` to inspect the runtime token warning. If rotation is required, follow the [Authentik token procedure](authentik.md#service-token). Bootstrap and runtime credentials have separate lifecycles; do not reuse retired bootstrap credentials.
+2. **Unlock.** Browse to `https://nas.local/`, sign in as the administrator you created, and enter the KeePass database password on `/unlock/`, or run `sudo nas-secrets activate` at the console. See [Locked-state unlock](../locked-unlock.md).
 
-4. **Enable backups deliberately.** Configure an off-pool repository through `backup.repositoryFile` (see [Backups](backups.md#off-pool-repository)). Same-pool Restic requires `backup.allowSamePoolRepository = true` and is rollback protection only. Production readiness requires an off-pool repository file or enabled ZFS replication, which the readiness assertions from Phase 1 already enforce. Check the **Backup** card on the Cockpit overview after the first scheduled run.
+3. **Sign in** at `https://nas.local/cockpit/` with the same administrator. Never use `akadmin` again.
 
-5. **Record recovery material offline.** Keep the list in the [Recovery runbook](../../operator/recovery.md): host ID, `/dev/disk/by-id/...` paths, exact pool topology, KeePassXC database location and an independent copy of its password, backup snapshot IDs, and Authentik recovery material. Update it after every storage or identity change, and perform a quarterly restore drill against disposable media or a VM.
+4. **Record recovery material** offline, as listed in the [Recovery runbook](../reference/project-RECOVERY.md): host ID, `/dev/disk/by-id/...` paths, exact pool topology, KeePassXC database location and an independent copy of its password, backup snapshot IDs, and Authentik recovery material. Update it after every storage or identity change.
+
+`sudo nas-secrets status` reports the runtime token state. Setup already provisions the scoped Authentik API token and retires the bootstrap credentials, so no token step is required unless the status shows a warning; then follow the [Authentik token procedure](authentik.md#service-token).
+
+## Phase 7: Harden and mark the installation ready
+
+`nas.installationReady = true` is the strict production gate. It is not needed to run the appliance, and enabling it before setup breaks setup: its boot-time input check requires the KeePass database file to exist before the protected services start, and it requires `nas.zfsImportAtBoot = true` for a pool that setup has not created yet. Enable it only when all of this is true, then rebuild with `sudo nixos-rebuild switch --flake /etc/nixos/nixos-nas#nas`:
+
+- `networking.hostId` is a unique value other than the placeholder, `nas.trustedInterfaces` is set, a root filesystem and boot loader are declared, and `nas.zfsImportAtBoot = true`.
+- Backups are configured deliberately: an off-pool Restic repository (`nas.backup.enable = true` with `nas.backup.repositoryFile` and `nas.backup.passwordFile` pointing at private files that exist at boot; the shipped default paths are under `/run/secrets`, which is empty after every boot) or `nas.zfsReplication.enable`. See [Backups](backups.md#off-pool-repository).
+- Recovery access exists: an administrator SSH key in Nix (Phase 3), or `nas.hostPolicy.consoleRecoveryVerified = true` after you tested console/KVM recovery.
+- If you turned ZFS encryption off, `nas.zfsEncryption.acknowledgeUnencrypted = true`.
+
+Then run the fast source checks from a development checkout with `./scripts/preflight.sh`, and see [Maintenance](maintenance.md#updates) before enabling automatic updates.
 
 ## Where to go next
 
@@ -151,10 +242,10 @@ Everything below happens after setup completes and the system reboots.
 - [First start](first-run.md) — the complete setup-state reference, commands, and safeguards.
 - [Storage installation and recovery](storage-recovery.md) — Disko examples and the rules to follow before formatting anything.
 - [Locked-state unlock](../locked-unlock.md) — the everyday unlock transaction.
-- [Configuration and management map](admin/service-map.md) — which interface owns which setting.
-- [Operator command index](../../operator/operations.md) — console commands for maintenance.
-- [Recovery runbook](../../operator/recovery.md) — what to do when something breaks.
+- [Configuration and management map](service-map.md) — which interface owns which setting.
+- [Generated command help](../reference/commands.md) — every NAS command and option.
+- [Recovery runbook](../reference/project-RECOVERY.md) — what to do when something breaks.
 
 ## If something goes wrong
 
-Protected services stay stopped until secrets and storage checks succeed; this is intentional. While locked, a `nas_admin` member can sign in and unlock at `/unlock/`. If that page is unavailable or activation fails, recover from the local console, SSH with a provisioned recovery key, or hardware KVM using `sudo nas-secrets activate`, then follow the [Recovery runbook](../../operator/recovery.md) if the failure persists.
+Protected services stay stopped until secrets and storage checks succeed; this is intentional. While locked, a `nas_admin` member can sign in and unlock at `/unlock/`. If that page is unavailable or activation fails, recover from the local console, SSH with a provisioned recovery key, or hardware KVM using `sudo nas-secrets activate`, then follow the [Recovery runbook](../reference/project-RECOVERY.md) if the failure persists.

@@ -2,6 +2,16 @@
 
 The NAS intentionally starts **locked** when the KeePass-backed runtime secret tree is absent. Cockpit, CopyParty, encrypted ZFS datasets, and protected services stay unavailable until it is unlocked.
 
+## Before you unlock: import the pool
+
+With the default `nas.zfsImportAtBoot = false`, the ZFS pool is not imported at boot, and neither unlock path imports it. After every reboot run this once from the console or recovery SSH session, before unlocking:
+
+```bash
+sudo zpool import -N tank
+```
+
+Use your `nas.zfsPool` name instead of `tank` if you changed it. Setting `nas.zfsImportAtBoot = true` in `local.nix` and rebuilding makes this automatic; see [Install and set up](admin/installation.md#phase-6-reboot-and-unlock).
+
 ## Unlock from the browser
 
 After setup, a locked NAS still runs Authentik so that you must sign in before anyone can try a password.
@@ -19,7 +29,7 @@ If Authentik or its outpost cannot start, the browser shows a static notice inst
 
 ## Unlock from the recovery console
 
-Use the local console, SSH with a provisioned recovery key, or hardware KVM. Sign in as the local recovery administrator and activate the secret tree:
+Use the local console, SSH with a provisioned recovery key, or hardware KVM. Sign in as the administrator you created in the setup wizard (console) or as the recovery user declared in `local.nix` (SSH), and activate the secret tree:
 
 ```bash
 sudo nas-secrets activate
