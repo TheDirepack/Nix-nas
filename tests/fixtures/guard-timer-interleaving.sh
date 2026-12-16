@@ -92,7 +92,7 @@ M="$MARKERS/race"
 "${GUARD[@]}" --state-dir "$STATE_ROOT" --unit "$U" arm --systemd-run "$SYSTEMD_RUN" --timeout 60 -- "$SH" "-c" "$TOUCH $M; exit 0" >/dev/null
 "${GUARD[@]}" --state-dir "$STATE_ROOT" --unit "$U" cancel >/dev/null
 out=$("${GUARD[@]}" --state-dir "$STATE_ROOT" --unit "$U" fired -- "$SH" "-c" "$TOUCH $M; exit 0")
-echo "$out" | grep -q cancelled || fail "late firing after cancel must report cancelled"
+echo "$out" | grep cancelled >/dev/null || fail "late firing after cancel must report cancelled"
 [[ ! -e "$M" ]] || fail "late firing after cancel must not run rollback"
 
 log "ALL NATIVE GUARD INTERLEAVINGS PASS"

@@ -331,7 +331,7 @@ in
           else
             "$virsh" pool-define-as "$pool" dir --target "$target" >/dev/null
           fi
-          "$virsh" pool-info "$pool" | grep -q 'State:.*running' || "$virsh" pool-start "$pool" >/dev/null
+          "$virsh" pool-info "$pool" | grep 'State:.*running' >/dev/null || "$virsh" pool-start "$pool" >/dev/null
           "$virsh" pool-autostart "$pool" >/dev/null
         '';
       };

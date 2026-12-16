@@ -312,11 +312,11 @@ health_check() {
   local interface current_zone
   for interface in $trusted_interfaces; do
     ip link show "$interface" >/dev/null
-    ip -o address show dev "$interface" scope global | grep -q . || {
+    ip -o address show dev "$interface" scope global | grep . >/dev/null || {
       echo "Trusted interface $interface has no global address" >&2
       return 1
     }
-    ip route show dev "$interface" | grep -q . || {
+    ip route show dev "$interface" | grep . >/dev/null || {
       echo "Trusted interface $interface has no route" >&2
       return 1
     }

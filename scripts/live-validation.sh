@@ -479,7 +479,7 @@ observability() {
   curl --fail --silent --show-error -H 'Content-Type: application/json' --data "$alert" http://127.0.0.1:9093/api/v2/alerts >/dev/null
   curl --fail --silent --show-error http://127.0.0.1:9093/api/v2/alerts \
     | jq -e --arg stamp "$stamp" 'any(.[]; .labels.alertname == "NasLiveValidation" and .labels.run == $stamp)' >/dev/null
-  systemctl show -p ExecStart victoriametrics.service | grep -q -- '-retentionPeriod='
+  systemctl show -p ExecStart victoriametrics.service | grep -- '-retentionPeriod=' >/dev/null
   if systemctl is-active --quiet ntfy-sh.service; then
     need_env NAS_NTFY_TOPIC_FILE
     read_secret_file "$NAS_NTFY_TOPIC_FILE"

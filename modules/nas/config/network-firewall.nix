@@ -187,7 +187,7 @@ in
         set -euo pipefail
         for interface in ${trustedInterfacesArgs}; do
           ip link show "$interface" >/dev/null
-          ip -o address show dev "$interface" scope global | grep -q . || {
+          ip -o address show dev "$interface" scope global | grep . >/dev/null || {
             echo "Trusted interface $interface has no global address." >&2
             exit 1
           }

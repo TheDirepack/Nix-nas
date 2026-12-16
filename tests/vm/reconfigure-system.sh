@@ -56,7 +56,7 @@ verify_upgrade_state() {
   [[ "$(cat "$SENTINEL")" == preserve-me ]] || fail "package upgrade destroyed the persistence sentinel"
   nas-setup status | jq -e '.runtimeSecretsActive and .poolPresent and .datasetPresent and .setupState' >/dev/null
   [[ "$(zpool get -H -o value health tank)" == ONLINE ]] || fail "upgraded storage pool is unhealthy"
-  findmnt -n -o FSTYPE,SOURCE,TARGET /tank | grep -q '^zfs tank/nas /tank$'
+  findmnt -n -o FSTYPE,SOURCE,TARGET /tank | grep '^zfs tank/nas /tank$' >/dev/null
   systemctl is-active --quiet sshd.service || fail "upgraded SSH service is inactive"
 }
 
