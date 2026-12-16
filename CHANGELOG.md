@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.1.18 — 2026-12-16
+
+### Changed
+
+- Identity: five reconciliation decisions used stale reads and are fixed: the automation role could go to a replaced account, an account update dropped groups assigned mid-run, an account that lost its managed mark could be deactivated, and Syncthing folders or devices created after the read were overwritten.
+- Gobra: every mutating Authentik and Syncthing request now needs a single-use approval minted from the state just read by the new verified package `internal/identityplan` (GOBRA-IDN-09..12); the identity HTTP clients accept nothing else (GOBRA-IDN-13, type-checker enforced).
+
 ## 0.1.17 — 2026-12-16
 
 ### Changed
