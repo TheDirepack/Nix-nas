@@ -327,6 +327,9 @@ func (service networkService) firewallListeners(host bool) ([][2]string, [][3]st
 			if *listener.TargetPort < 1 || *listener.TargetPort > 65535 {
 				return nil, nil, errors.New("listener targetPort is invalid")
 			}
+			if firewallrule.ClaimsManagement(*listener.TargetPort, *listener.TargetPort, listener.Protocol) {
+				return nil, nil, fmt.Errorf("listener targetPort %d/%s belongs to the appliance management plane", *listener.TargetPort, listener.Protocol)
+			}
 			if *listener.TargetPort != *listener.Exposure.Port {
 				forwards = append( /*@ perm(1/2), @*/ forwards, [3]string{port, listener.Protocol, strconv.Itoa(*listener.TargetPort)})
 				continue

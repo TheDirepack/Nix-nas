@@ -86,7 +86,16 @@ state_file.write_text(json.dumps(state))
         objects = [ADMIN, *objects] if admin else objects
         manifest.write_text(json.dumps({"schemaVersion": version, "objects": objects}), encoding="utf-8")
         return subprocess.run(
-            [binary("nas-v2"), "firewalld-reconcile", "--manifest", manifest, "--firewall-cmd", self.cli],
+            [
+                binary("nas-v2"),
+                "firewalld-reconcile",
+                "--manifest",
+                manifest,
+                "--firewall-cmd",
+                self.cli,
+                "--lan-zone",
+                "nas-lan",
+            ],
             capture_output=True,
             text=True,
             env={**os.environ, **variables},
@@ -152,6 +161,15 @@ state_file.write_text(json.dumps(state))
             ([{**ADMIN, "priority": -299}, ZONE, POLICY], "management"),
             ([ADMIN, {**ADMIN, "name": "nv2m0123456789ab"}, ZONE, POLICY], "before the management policy"),
             ([ADMIN, ZONE, {**POLICY, "ingress": "public", "egress": "HOST"}], "LAN zone"),
+            ([{**ADMIN, "ingress": "public"}, ZONE, POLICY], "configured LAN zone"),
+            ([{**ADMIN, "ingress": "nv2z0123456789ab"}, ZONE, POLICY], "configured LAN zone"),
+            (
+                [{**ADMIN, "richRules": [{"family": "ipv4", "destination": "10.0.0.0/8"}]}, ZONE, POLICY],
+                "rich rules",
+            ),
+            ([ADMIN, ZONE, {**POLICY, "ports": [["22", "tcp"]]}], "ssh or mDNS"),
+            ([ADMIN, ZONE, {**POLICY, "forwardPorts": [["8443", "tcp", "22"]]}], "ssh or mDNS"),
+            ([ADMIN, ZONE, {**POLICY, "richRules": [{"family": "ipv4", "destination": "10.0.0.1"}]}], "ssh or mDNS"),
         ):
             with self.subTest(admin=objects[0]):
                 result = self.run_reconcile(objects, admin=False)
