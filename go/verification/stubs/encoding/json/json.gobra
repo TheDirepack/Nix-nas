@@ -49,3 +49,30 @@ type Encoder struct {
 }
 
 type RawMessage = []byte
+
+type Number string
+
+decreases _
+func (n Number) String() (s string)
+
+decreases _
+func (n Number) Float64() (f float64, err error)
+
+decreases _
+func (n Number) Int64() (i int64, err error)
+
+decreases _
+func MarshalIndent(v any, prefix string, indent string) ([]byte, error)
+
+decreases _
+func (dec *Decoder) UseNumber()
+
+decreases _
+func (enc *Encoder) SetIndent(prefix string, indent string)
+
+type UnmarshalTypeError struct {
+	Field string
+}
+
+decreases _
+func (e *UnmarshalTypeError) Error() string

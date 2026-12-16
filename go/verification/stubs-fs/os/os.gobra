@@ -231,6 +231,7 @@ decreases
 func ArgsMem()
 
 var ErrNotExist error
+var ErrExist error
 
 var Interrupt Signal
 
@@ -239,3 +240,52 @@ var Stderr *File
 var Stdin *File
 
 var Stdout *File
+
+decreases _
+func (r *Root) MkdirAll(name string, mode FileMode) error
+
+decreases _
+func (r *Root) Chown(name string, uid int, gid int) error
+
+decreases _
+func (r *Root) Link(oldname string, newname string) error
+
+decreases _
+func (r *Root) Name() string
+
+decreases _
+func Getpid() int
+
+decreases _
+func ReadDir(name string) ([]fs.DirEntry, error)
+
+decreases _
+func (f *File) ReadDir(n int) ([]fs.DirEntry, error)
+
+decreases _
+func (r *Root) WriteFile(name string, data []byte, mode FileMode) error
+
+decreases _
+func (r *Root) ReadFile(name string) ([]byte, error)
+
+decreases _
+func SameFile(a FileInfo, b FileInfo) bool
+
+decreases _
+func WriteFile(name string, data []byte, mode FileMode) error
+
+type DirEntry = fs.DirEntry
+
+decreases _
+func (r *Root) Stat(name string) (FileInfo, error)
+
+const O_RDWR int = 2
+
+decreases _
+func Mkdir(name string, mode FileMode) error
+
+decreases _
+func Chdir(dir string) error
+
+decreases _
+func Symlink(oldname string, newname string) error

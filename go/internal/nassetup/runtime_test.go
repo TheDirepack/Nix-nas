@@ -276,29 +276,6 @@ func TestPoolAndDatasetExistenceAreCommandStatus(t *testing.T) {
 	}
 }
 
-func TestSecretGatedServicesStartOnlyInstalledUnits(t *testing.T) {
-	s, runner, _ := newTestSetup(t)
-	runner.handler = func(argv []string, _ RunOpts, _ string) (Completed, error) {
-		if hasPrefix(argv, []string{"systemctl", "cat"}) {
-			if argv[2] == "alertmanager.service" || argv[2] == "alertmanager-ntfy.service" {
-				return Completed{}, nil
-			}
-			return Completed{ReturnCode: 4}, nil
-		}
-		return Completed{}, nil
-	}
-	mustOK(t, s.ensureSecretGatedServices())
-	lines := runner.lines()
-	for _, want := range []string{"systemctl start alertmanager.service", "systemctl start alertmanager-ntfy.service"} {
-		if index(lines, want) < 0 {
-			t.Fatalf("%s missing from %v", want, lines)
-		}
-	}
-	if index(lines, "systemctl start ntfy-sh.service") >= 0 {
-		t.Fatal("a missing unit must not be started")
-	}
-}
-
 func TestInstalledPreflightKeepsReleaseIntegrityChecksWithoutDeveloperTooling(t *testing.T) {
 	if InstalledPreflightEnv["NAS_PREFLIGHT_VERIFY_MANIFEST"] != "0" || InstalledPreflightEnv["NAS_PREFLIGHT_REQUIRE_COMPLETE"] != "0" {
 		t.Fatal("integrity flags changed")

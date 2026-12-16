@@ -1,0 +1,36 @@
+// +gobra
+
+// Trusted declarations for the subset of math/big used by go/.
+// Contracts follow docs/development/gobra-requirements.md section 4.
+
+package big
+
+type Accuracy int
+
+const Below Accuracy = -1
+const Exact Accuracy = 0
+const Above Accuracy = 1
+
+type Int struct {
+}
+
+func (z *Int) SetString(s string, base int) (*Int, bool)
+
+type Float struct {
+}
+
+func NewFloat(x float64) (f *Float)
+
+func (z *Float) Int(a *Int) (*Int, Accuracy)
+
+type Rat struct {
+}
+
+func NewRat(a int64, b int64) (r *Rat)
+
+func (z *Rat) SetString(s string) (*Rat, bool)
+
+func (x *Rat) Cmp(y *Rat) (r int)
+
+decreases _
+func (x *Int) Cmp(y *Int) int

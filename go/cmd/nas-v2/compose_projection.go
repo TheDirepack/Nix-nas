@@ -5,12 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
 )
@@ -84,7 +85,8 @@ func readComposeSource(appRoot, id, rawPath string) (composeSource, error) {
 }
 
 func composeSourceServices(model map[string]any, id string) (map[string]map[string]any, error) {
-	raw, ok := model["services"].(map[string]any)
+	servicesValue := model["services"]
+	raw, ok := servicesValue.(map[string]any)
 	if !ok || len(raw) == 0 {
 		return nil, fmt.Errorf("Compose service %q source must define a non-empty services mapping", id)
 	}
@@ -103,7 +105,8 @@ func composeSourceServices(model map[string]any, id string) (map[string]map[stri
 }
 
 func rejectInheritedEnvironment(id, container string, env any) error {
-	inherit := func(name string) error {
+	// @ share container, id
+	inherit := func /*@ inheritedEntry @*/ (name string) error {
 		return fmt.Errorf("Compose service %q source service %q has a valueless environment entry %q; an explicit value is required because the Compose provider would inherit it from the reconciler host environment", id, container, name)
 	}
 	switch env := env.(type) {
@@ -111,7 +114,7 @@ func rejectInheritedEnvironment(id, container string, env any) error {
 	case map[string]any:
 		for key, value := range env {
 			if value == nil {
-				return inherit(key)
+				return inherit(key) /*@ as inheritedEntry @*/
 			}
 		}
 	case []any:
@@ -122,7 +125,7 @@ func rejectInheritedEnvironment(id, container string, env any) error {
 			}
 			name, _, explicit := strings.Cut(entry, "=")
 			if !explicit || strings.TrimSpace(name) == "" {
-				return inherit(entry)
+				return inherit(entry) /*@ as inheritedEntry @*/
 			}
 		}
 	default:
@@ -140,7 +143,11 @@ func interpolationInCompose(value any) bool {
 	case string:
 		return interpolationIn(value)
 	case []any:
-		return slices.ContainsFunc(value, interpolationInCompose)
+		for _, item := range value {
+			if interpolationInCompose(item) {
+				return true
+			}
+		}
 	case map[string]any:
 		for key, item := range value {
 			if interpolationIn(key) || interpolationInCompose(item) {
@@ -152,10 +159,12 @@ func interpolationInCompose(value any) bool {
 }
 
 func inspectComposeCommand(value string) (bool, error) {
-	var word strings.Builder
+	var word /*@@@*/ strings.Builder
 	var quote rune
 	escaped, found := false, false
-	for _, char := range value {
+	for len(value) > 0 {
+		char, size := utf8.DecodeRuneInString(value)
+		value = value[size:]
 		switch {
 		case escaped:
 			word.WriteRune(char)
@@ -195,13 +204,15 @@ func validateComposeSource(id string, model map[string]any, services map[string]
 		if _, envFile := definition["env_file"]; envFile {
 			return fmt.Errorf("Compose service %q uses an external env_file which cannot be validated before provider invocation; use V2 environment-file attachments", id)
 		}
-		if extends, ok := definition["extends"].(map[string]any); ok {
+		extendsValue := definition["extends"]
+		if extends, ok := extendsValue.(map[string]any); ok {
 			if _, file := extends["file"]; file {
 				return fmt.Errorf("Compose service %q uses an external extends file which cannot be validated before provider invocation", id)
 			}
 		}
 		for _, field := range []string{"command", "entrypoint"} {
-			if value, ok := definition[field].(string); ok {
+			definitionValue := definition[field]
+			if value, ok := definitionValue.(string); ok {
 				contains, err := inspectComposeCommand(value)
 				if err != nil {
 					return fmt.Errorf("Compose service %q has malformed %s quoting: %w", id, field, err)
@@ -231,22 +242,23 @@ func (builder composeOverride) ensure(name string) map[string]any {
 }
 
 func (builder composeOverride) target(name string) (map[string]any, error) {
-	if _, exists := builder.source[name]; !exists {
+	if _, present := builder.source[name]; !present {
 		return nil, fmt.Errorf("Compose attachment target %q does not exist in the Compose source", name)
 	}
 	return builder.ensure(name), nil
 }
 
 func composeAppend(dest map[string]any, key string, value any) {
-	list, _ := dest[key].([]any)
-	dest[key] = append(list, value)
+	listValue := dest[key]
+	list, _ := listValue.([]any)
+	dest[key] = append( /*@ perm(1/2), @*/ list, value)
 }
 
 func composeConflict(source map[string]any, fields []string) []string {
 	var conflicts []string
 	for _, key := range fields {
 		if _, found := source[key]; found {
-			conflicts = append(conflicts, key)
+			conflicts = append( /*@ perm(1/2), @*/ conflicts, key)
 		}
 	}
 	return conflicts
@@ -255,20 +267,23 @@ func composeConflict(source map[string]any, fields []string) []string {
 func (builder composeOverride) resources(resources sessionResources) {
 	directives := map[string]any{}
 	if resources.CPUQuotaPercent != nil {
-		directives["cpus"] = *resources.CPUQuotaPercent / 100
+		directives["cpus"] = json.Number(strconv.FormatFloat(*resources.CPUQuotaPercent/float64(100), 'f', -1, 64))
 	}
-	if resources.MemoryHighBytes != "" {
+	if resources.MemoryHighBytes.String() != "" {
 		directives["mem_reservation"] = resources.MemoryHighBytes.String()
 	}
-	if resources.MemoryMaxBytes != "" {
+	if resources.MemoryMaxBytes.String() != "" {
 		directives["mem_limit"] = resources.MemoryMaxBytes.String()
 	}
-	if resources.PidsMax != "" {
+	if resources.PidsMax.String() != "" {
 		directives["pids_limit"] = resources.PidsMax
 	}
 	if len(directives) != 0 {
 		for name := range builder.source {
-			maps.Copy(builder.ensure(name), directives)
+			dest := builder.ensure(name)
+			for key, value := range directives {
+				dest[key] = value
+			}
 		}
 	}
 }
@@ -283,8 +298,10 @@ func composeVolumeTarget(value any) string {
 		target, _, _ = strings.Cut(target, ":")
 		return strings.TrimSpace(target)
 	case map[string]any:
-		target, _ := volume["target"].(string)
-		destination, _ := volume["destination"].(string)
+		targetValue := volume["target"]
+		target, _ := targetValue.(string)
+		destinationValue := volume["destination"]
+		destination, _ := destinationValue.(string)
 		return cmp.Or(target, destination)
 	default:
 		return ""
@@ -298,7 +315,8 @@ func composeHostVolume(value any) bool {
 		return separate && strings.HasPrefix(source, "/") || separate &&
 			(strings.HasPrefix(source, "./") || strings.HasPrefix(source, "../") || strings.HasPrefix(source, "~/"))
 	case map[string]any:
-		source, _ := volume["source"].(string)
+		sourceValue := volume["source"]
+		source, _ := sourceValue.(string)
 		return volume["type"] == "bind" || strings.HasPrefix(source, "/")
 	default:
 		return false
@@ -318,17 +336,18 @@ func (builder composeOverride) sandbox(policy sessionSandbox) error {
 			return err
 		}
 		mount := map[string]any{"type": "tmpfs", "target": item.Path}
-		if item.SizeBytes != "" {
+		if item.SizeBytes.String() != "" {
 			mount["tmpfs"] = map[string]any{"size": item.SizeBytes}
 		}
-		tmpfs = append(tmpfs, mount)
+		tmpfs = append( /*@ perm(1/2), @*/ tmpfs, mount)
 	}
-	for _, name := range slices.Sorted(maps.Keys(builder.source)) {
+	for _, name := range builder.serviceNames() {
 		source := builder.source[name]
 		if conflicts := composeConflict(source, composeStrictFields); len(conflicts) != 0 {
 			return fmt.Errorf("Compose service %q source service %q declares security fields that conflict with V2 strict sandboxing: %s", builder.id, name, strings.Join(conflicts, ", "))
 		}
-		volumes, _ := source["volumes"].([]any)
+		volumesValue := source["volumes"]
+		volumes, _ := volumesValue.([]any)
 		for _, volume := range volumes {
 			if composeHostVolume(volume) {
 				return fmt.Errorf("Compose service %q source service %q declares host volume %v that conflicts with V2 strict sandboxing", builder.id, name, volume)
@@ -345,8 +364,8 @@ func (builder composeOverride) sandbox(policy sessionSandbox) error {
 				continue
 			}
 			formatted := make([]string, 0, len(caps))
-			for _, cap := range caps {
-				formatted = append(formatted, strings.TrimPrefix(cap, "CAP_"))
+			for _, capability := range caps {
+				formatted = append( /*@ perm(1/2), @*/ formatted, strings.TrimPrefix(capability, "CAP_"))
 			}
 			dest[key] = formatted
 		}
@@ -426,7 +445,8 @@ func (builder composeOverride) requireUniqueMounts() error {
 	for name, source := range builder.source {
 		seen := map[string]bool{}
 		for _, services := range []map[string]any{source, builder.overrides[name]} {
-			volumes, _ := services["volumes"].([]any)
+			volumesValue := services["volumes"]
+			volumes, _ := volumesValue.([]any)
 			for _, volume := range volumes {
 				target := composeVolumeTarget(volume)
 				if target == "" {
@@ -495,7 +515,7 @@ func composePublishListener(id string, listener networkListener, dest map[string
 		}
 		key := quadletPort{protocol, *host.Port}
 		mapping := composePortMapping{listener.RuntimeTarget, target}
-		if previous, exists := published[key]; exists {
+		if previous, present := published[key]; present {
 			if previous != mapping {
 				return fmt.Errorf("isolated Compose listener %q conflicts with an existing %s/%d publication", id, protocol, key.port)
 			}
@@ -512,7 +532,7 @@ func composePublishListener(id string, listener networkListener, dest map[string
 	for port := *host.Start; port <= *host.End; port++ {
 		key := quadletPort{protocol, port}
 		mapping := composePortMapping{listener.RuntimeTarget, port}
-		if previous, exists := published[key]; exists {
+		if previous, present := published[key]; present {
 			if previous != mapping {
 				return fmt.Errorf("isolated Compose listener %q conflicts with an existing %s/%d publication", id, protocol, port)
 			}
@@ -529,7 +549,7 @@ func composePublishListener(id string, listener networkListener, dest map[string
 
 func (builder composeOverride) isolatedIngress(service networkService) error {
 	published := map[quadletPort]composePortMapping{}
-	for _, id := range slices.Sorted(maps.Keys(service.Listeners)) {
+	for _, id := range service.listenerIDs() {
 		listener := service.Listeners[id]
 		dest, err := builder.ingressTarget(listener.RuntimeTarget, "listener", id)
 		if err != nil {
@@ -539,7 +559,7 @@ func (builder composeOverride) isolatedIngress(service networkService) error {
 			return err
 		}
 	}
-	for _, id := range slices.Sorted(maps.Keys(service.Routes)) {
+	for _, id := range service.routeIDs() {
 		route := service.Routes[id]
 		dest, err := builder.ingressTarget(route.RuntimeTarget, "route", id)
 		if err != nil {
@@ -558,7 +578,7 @@ func (builder composeOverride) isolatedIngress(service networkService) error {
 		}
 		key := quadletPort{"tcp", port}
 		mapping := composePortMapping{route.RuntimeTarget, port}
-		if previous, exists := published[key]; exists {
+		if previous, present := published[key]; present {
 			if previous != mapping {
 				return fmt.Errorf("isolated Compose route %q conflicts with an existing tcp/%d publication", id, port)
 			}
@@ -571,7 +591,7 @@ func (builder composeOverride) isolatedIngress(service networkService) error {
 }
 
 func (builder composeOverride) applyNetwork(document map[string]any, service networkService, policy networkPolicy) error {
-	for _, name := range slices.Sorted(maps.Keys(builder.source)) {
+	for _, name := range builder.serviceNames() {
 		source := builder.source[name]
 		if conflicts := composeConflict(source, []string{"network_mode", "networks", "ports"}); len(conflicts) != 0 {
 			return fmt.Errorf("Compose service %q source service %q declares V2-owned network fields: %s", builder.id, name, strings.Join(conflicts, ", "))
@@ -583,7 +603,8 @@ func (builder composeOverride) applyNetwork(document map[string]any, service net
 			return err
 		}
 		for name := range builder.source {
-			builder.ensure(name)["networks"] = []string{composeNetworkKey}
+			serviceConfig := builder.ensure(name)
+			serviceConfig["networks"] = []string{composeNetworkKey}
 		}
 		document["networks"] = map[string]any{composeNetworkKey: map[string]any{"external": true, "name": "nas-v2-" + builder.id}}
 	case "host":
@@ -591,7 +612,8 @@ func (builder composeOverride) applyNetwork(document map[string]any, service net
 			return fmt.Errorf("Compose service %q host networking cannot enforce the requested restrictions", builder.id)
 		}
 		for name := range builder.source {
-			builder.ensure(name)["network_mode"] = "host"
+			serviceConfig := builder.ensure(name)
+			serviceConfig["network_mode"] = "host"
 		}
 	case "none":
 		if len(policy.AllowedEgress) != 0 || len(policy.AllowedHostPorts) != 0 || policy.LanAccess {
@@ -601,7 +623,8 @@ func (builder composeOverride) applyNetwork(document map[string]any, service net
 			return fmt.Errorf("Compose service %q network mode none cannot expose routes/listeners", builder.id)
 		}
 		for name := range builder.source {
-			builder.ensure(name)["network_mode"] = "none"
+			serviceConfig := builder.ensure(name)
+			serviceConfig["network_mode"] = "none"
 		}
 	default:
 		return fmt.Errorf("Compose service %q has unsupported network mode %q", builder.id, policy.mode())
@@ -665,5 +688,14 @@ func projectCompose(state composeProjectionInput, network networkEffective, id, 
 	if err != nil {
 		return result, err
 	}
-	return composeSourceProjection{Source: source.path, Model: model, Override: append(override, '\n')}, nil
+	return composeSourceProjection{Source: source.path, Model: model, Override: append( /*@ perm(1/2), @*/ override, '\n')}, nil
+}
+
+func (builder composeOverride) serviceNames() []string {
+	var names []string
+	for name := range builder.source {
+		names = append( /*@ perm(1/2), @*/ names, name)
+	}
+	slices.Sort(names)
+	return names
 }

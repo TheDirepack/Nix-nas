@@ -65,6 +65,20 @@ type Systemd interface {
 	Stop(ctx context.Context, t syspath.Target) error
 	// @ requires acc(Mem(), _) && ctx != nil
 	Start(ctx context.Context, t syspath.Target) error
+	// Members lists the ConsistsOf members of the protected target.
+	//
+	// @ requires acc(Mem(), _) && ctx != nil
+	// @ ensures err == nil ==> forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i])
+	Members(ctx context.Context, t syspath.Target) (res []syspath.Member, err error)
+	// StopUnit enqueues an irreversible stop for one member.
+	//
+	// @ requires acc(Mem(), _) && ctx != nil
+	StopUnit(ctx context.Context, unit syspath.Member) error
+	// MemberActiveState reports ActiveState for a member; only the exact
+	// states "inactive" and "failed" prove it released its secrets.
+	//
+	// @ requires acc(Mem(), _) && ctx != nil
+	MemberActiveState(ctx context.Context, unit syspath.Member) (string, error)
 }
 
 // Phase is the transaction phase; the variants are exhaustive.
@@ -254,8 +268,15 @@ type core struct {
 // @ requires acc(&c.log, _)
 // @ ensures res != nil && res.ErrorMem()
 func (c *core) report(problem string) (res error) {
+	return report(c.log, problem)
+}
+
+// @ ensures res != nil && res.ErrorMem()
+func report(log io.Writer, problem string) (res error) {
 	msg := "nas-secret-transaction: " + problem
-	_, _ = fmt.Fprintln(c.log, msg)
+	if log != nil {
+		_, _ = fmt.Fprintln(log, msg)
+	}
 	return errors.New(msg)
 }
 
@@ -341,12 +362,13 @@ func (s *Staged) Phase() Phase {
 	return /*@ unfolding acc(s.Token(), _) in unfolding acc(s.c.Mem(), _) in @*/ s.c.phase
 }
 
-// @ requires ctx != nil && acc(&c.sd, _) && acc(&c.plan, _) && acc(&c.log, _) && c.sd != nil && acc(c.sd.Mem(), _)
+// @ requires ctx != nil && sd != nil && acc(sd.Mem(), _)
+// @ ensures acc(sd.Mem(), _)
 // @ ensures err == nil ==> (res == TargetActive || res == TargetInactive || res == TargetFailed)
-func (c *core) observe(ctx context.Context) (res TargetState, err error) {
-	out, err := c.sd.Show(ctx, c.plan.target)
+func observeTarget(ctx context.Context, sd Systemd, t syspath.Target, log io.Writer) (res TargetState, err error) {
+	out, err := sd.Show(ctx, t)
 	if err != nil {
-		return 0, c.report("protected target status is unavailable")
+		return 0, report(log, "protected target status is unavailable")
 	}
 	load, active, job := "", "", "unavailable"
 	lines := strings.Split(out, "\n")
@@ -372,27 +394,116 @@ func (c *core) observe(ctx context.Context) (res TargetState, err error) {
 			return TargetFailed, nil
 		}
 	}
-	return 0, c.report(fmt.Sprintf("protected target has no stable loaded state (load=%s, active=%s, job=%s)", load, active, job))
+	return 0, report(log, fmt.Sprintf("protected target has no stable loaded state (load=%s, active=%s, job=%s)", load, active, job))
+}
+
+// StopProtectedTarget stops the protected target and every ConsistsOf member
+// with an irreversible stop job, then waits for each unit to reach an exact
+// stopped state (inactive or failed). It returns the members that were
+// stopped. This is the shared implementation used by the secret transaction
+// and by nas-secrets stop.
+//
+// @ requires ctx != nil && sd != nil && acc(sd.Mem(), _)
+// @ ensures acc(sd.Mem(), _)
+// @ ensures err == nil ==> forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i])
+func StopProtectedTarget(ctx context.Context, sd Systemd, t syspath.Target, log io.Writer) (res []syspath.Member, err error) {
+	stopErr := sd.Stop(ctx, t)
+	// Neither stop success nor a failed status query proves consumers stopped.
+	state, err := observeTarget(ctx, sd, t, log)
+	if err != nil {
+		return nil, err
+	}
+	if state != TargetInactive && state != TargetFailed {
+		return nil, report(log, fmt.Sprintf("protected target remains active after stop (status %v)", stopErr))
+	}
+	if stopErr != nil {
+		_ = report(log, fmt.Sprintf("protected target reported a stop error but reached a stopped state: %v", stopErr))
+	}
+	members, err := sd.Members(ctx, t)
+	if err != nil {
+		return nil, report(log, fmt.Sprintf("unable to list members of %s: %v", t, err))
+	}
+	stopFailed := false
+	// @ invariant 0 <= i && i <= len(members)
+	// @ invariant acc(sd.Mem(), _)
+	// @ invariant forall j int :: { &members[j] } 0 <= j && j < len(members) ==> acc(&members[j])
+	// @ decreases len(members) - i
+	for i := 0; i < len(members); i++ {
+		if err := sd.StopUnit(ctx, members[i]); err != nil {
+			_ = report(log, fmt.Sprintf("stopping protected member %s failed: %v", members[i], err))
+			stopFailed = true
+		}
+	}
+	stopped := true
+	// @ invariant 0 <= i && i <= len(members)
+	// @ invariant acc(sd.Mem(), _)
+	// @ invariant forall j int :: { &members[j] } 0 <= j && j < len(members) ==> acc(&members[j])
+	// @ decreases len(members) - i
+	for i := 0; i < len(members); i++ {
+		state, err := sd.MemberActiveState(ctx, members[i])
+		if err != nil {
+			_ = report(log, fmt.Sprintf("unable to read state of protected member %s: %v", members[i], err))
+			stopped = false
+			continue
+		}
+		if state != "inactive" && state != "failed" {
+			_ = report(log, fmt.Sprintf("protected member %s is %s, not stopped", members[i], state))
+			stopped = false
+		}
+	}
+	if !stopped {
+		if stopFailed {
+			_ = report(log, "stopping protected members exited with an error")
+		}
+		return nil, report(log, "protected members did not reach a stopped state")
+	}
+	return members, nil
 }
 
 // @ pred (c *core) stopConfirmed() { true }
 
+// @ requires ctx != nil && sd != nil && acc(sd.Mem(), _)
+// @ requires forall j int :: { &members[j] } 0 <= j && j < len(members) ==> acc(&members[j])
+// @ ensures acc(sd.Mem(), _)
+func membersStopped(ctx context.Context, sd Systemd, members []syspath.Member, log io.Writer) error {
+	// @ invariant 0 <= i && i <= len(members)
+	// @ invariant acc(sd.Mem(), _)
+	// @ invariant forall j int :: { &members[j] } 0 <= j && j < len(members) ==> acc(&members[j])
+	// @ decreases len(members) - i
+	for i := 0; i < len(members); i++ {
+		state, err := sd.MemberActiveState(ctx, members[i])
+		if err != nil || (state != "inactive" && state != "failed") {
+			return report(log, fmt.Sprintf("protected member %s is not stopped", members[i]))
+		}
+	}
+	return nil
+}
+
 // @ requires ctx != nil && acc(&c.sd, _) && acc(&c.plan, _) && acc(&c.log, _) && c.sd != nil && acc(c.sd.Mem(), _)
 // @ ensures err == nil ==> c.stopConfirmed()
-func (c *core) stopTarget(ctx context.Context) (err error) {
-	stopErr := c.sd.Stop(ctx, c.plan.target)
-	// Neither stop success nor a failed status query proves consumers stopped.
-	state, err := c.observe(ctx)
+// @ ensures acc(&c.sd, _) && acc(&c.log, _) && acc(&c.plan, _) && acc(c.sd.Mem(), _)
+// @ ensures err == nil ==> forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i])
+func (c *core) stopTarget(ctx context.Context) (res []syspath.Member, err error) {
+	members, err := StopProtectedTarget(ctx, c.sd, c.plan.target, c.log)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	switch state {
-	case TargetInactive, TargetFailed:
-		// @ fold c.stopConfirmed()
-		return nil
-	case TargetActive:
+	// @ fold c.stopConfirmed()
+	return members, nil
+}
+
+// stillStopped re-checks the target and every recorded member after the
+// previous secret tree has moved aside; irreversible stop jobs cannot refuse
+// a start queued after they completed, so a start here must fail the swap.
+//
+// @ requires ctx != nil && acc(&c.sd, _) && acc(&c.plan, _) && acc(&c.log, _) && c.sd != nil && acc(c.sd.Mem(), _)
+// @ requires forall i int :: { &members[i] } 0 <= i && i < len(members) ==> acc(&members[i])
+// @ ensures acc(&c.sd, _) && acc(&c.log, _) && acc(&c.plan, _) && acc(c.sd.Mem(), _)
+func (c *core) stillStopped(ctx context.Context, members []syspath.Member) error {
+	if _, err := observeTarget(ctx, c.sd, c.plan.target, c.log); err != nil {
+		return c.report("protected target started before the previous secrets were moved aside")
 	}
-	return c.report(fmt.Sprintf("protected target remains active after stop (status %v)", stopErr))
+	return membersStopped(ctx, c.sd, members, c.log)
 }
 
 // @ requires ctx != nil && acc(&c.fs, _) && acc(&c.plan, _) && acc(&c.log, _) && c.fs != nil && acc(c.fs.Mem(), _) && c.plan.clean()
@@ -464,7 +575,7 @@ func (s *Staged) Swap(ctx context.Context) (res *Swapped, err error) {
 	}
 	c.swap = true
 	c.phase = PhaseObserving
-	state, err := c.observe(ctx)
+	state, err := observeTarget(ctx, c.sd, c.plan.target, c.log)
 	if err != nil {
 		// @ fold c.Mem()
 		// @ fold s.Token()
@@ -472,7 +583,8 @@ func (s *Staged) Swap(ctx context.Context) (res *Swapped, err error) {
 	}
 	c.prior = priorFromState(state)
 	c.phase = PhaseStopping
-	if err := c.stopTarget(ctx); err != nil {
+	members, err := c.stopTarget(ctx)
+	if err != nil {
 		// @ fold c.Mem()
 		// @ fold s.Token()
 		return nil, err
@@ -489,6 +601,13 @@ func (s *Staged) Swap(ctx context.Context) (res *Swapped, err error) {
 	}
 	c.phase = PhaseOldMoved
 	// @ assert c.swap && c.phase == PhaseOldMoved && c.stopConfirmed()
+	// The target and its members are re-checked only now, with the previous
+	// secrets out of the live path; a unit started in between fails the swap.
+	if err := c.stillStopped(ctx, members); err != nil {
+		// @ fold c.Mem()
+		// @ fold s.Token()
+		return nil, err
+	}
 	if err := fs.Move(ctx, p.stage, p.root); err != nil {
 		// @ fold c.Mem()
 		// @ fold s.Token()
@@ -543,7 +662,11 @@ func (c *core) rollbackPreSwap(ctx context.Context) bool {
 func (c *core) rollbackPostSwap(ctx context.Context) bool {
 	fs, p := c.fs, c.plan
 	// An unknown prior state or unconfirmed stop must preserve every tree.
-	if c.prior == priorUnknown || c.stopTarget(ctx) != nil {
+	// The stop is skipped entirely for an unknown prior state.
+	if c.prior == priorUnknown {
+		return false
+	}
+	if _, err := c.stopTarget(ctx); err != nil {
 		return false
 	}
 	// @ assert !c.commit && c.prior != priorUnknown && c.stopConfirmed()

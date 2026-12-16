@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"maps"
 	"net/url"
 	"os"
 	"regexp"
@@ -28,7 +27,7 @@ type blueprintManifest struct {
 }
 
 func readBlueprintManifest(path string, optional bool) (blueprintManifest, error) {
-	var manifest blueprintManifest
+	var manifest /*@@@*/ blueprintManifest
 	err := readDescriptor(path, &manifest)
 	if optional && errors.Is(err, os.ErrNotExist) {
 		return blueprintManifest{}, nil
@@ -58,35 +57,38 @@ func readBlueprintManifest(path string, optional bool) (blueprintManifest, error
 }
 
 func validateBlueprintObjects(groups, applications []string) error {
-	for _, list := range []struct {
-		values []string
-		valid  func(string) bool
-	}{{groups, capabilityGroup.MatchString}, {applications, v2request.OwnsBlueprintApplication}} {
-		seen := make(map[string]bool)
-		for _, value := range list.values {
-			if !list.valid(value) || seen[value] {
-				return errors.New("Authentik object manifest contains unsafe identifiers")
-			}
-			seen[value] = true
+	seenGroups := make(map[string]bool)
+	for _, group := range groups {
+		if !capabilityGroup.MatchString(group) || seenGroups[group] {
+			return errors.New("Authentik object manifest contains unsafe identifiers")
 		}
+		seenGroups[group] = true
+	}
+	seenApplications := make(map[string]bool)
+	for _, app := range applications {
+		if !v2request.OwnsBlueprintApplication(app) || seenApplications[app] {
+			return errors.New("Authentik object manifest contains unsafe identifiers")
+		}
+		seenApplications[app] = true
 	}
 	return nil
 }
 
 func unionBlueprintObjects(sets ...[]string) []string {
-	union := make([]string, 0)
+	combined := make([]string, 0)
 	seen := make(map[string]bool)
-	for _, set := range sets {
-		for _, value := range set {
+	for i := 0; i < len(sets); i++ {
+		members := sets[i]
+		for _, value := range members {
 			if seen[value] {
 				continue
 			}
 			seen[value] = true
-			union = append(union, value)
+			combined = append( /*@ perm(1/2), @*/ combined, value)
 		}
 	}
-	slices.Sort(union)
-	return union
+	slices.Sort(combined)
+	return combined
 }
 
 type blueprintEffective struct {
@@ -222,12 +224,17 @@ func renderBlueprint(effective blueprintEffective, publicHost, adminGroup string
 	if err != nil {
 		return nil, blueprintManifest{}, err
 	}
+	slugs := make([]string, 0, len(applications))
+	for slug := range applications {
+		slugs = append( /*@ perm(1/2), @*/ slugs, slug)
+	}
+	slices.Sort(slugs)
 	manifest := blueprintManifest{
 		SchemaVersion: 1,
-		Groups:        append([]string{}, slices.Sorted(maps.Keys(groups))...),
-		Applications:  append([]string{}, slices.Sorted(maps.Keys(applications))...),
+		Groups:        append( /*@ perm(1/2), @*/ []string{}, sortedStringKeys(groups)...),
+		Applications:  slugs,
 	}
-	var rendered bytes.Buffer
+	var rendered /*@@@*/ bytes.Buffer
 	rendered.WriteString("# yaml-language-server: $schema=https://goauthentik.io/blueprints/schema.json\n")
 	rendered.WriteString("version: 1\nmetadata:\n  name: Managed Services V2 applications\n")
 	if len(groups)+len(applications)+len(previous.Groups)+len(previous.Applications) == 0 {
@@ -284,12 +291,12 @@ func renderBlueprint(effective blueprintEffective, publicHost, adminGroup string
 		}
 	}
 	for _, slug := range previous.Applications {
-		if _, exists := applications[slug]; !exists {
+		if _, present := applications[slug]; !present {
 			fmt.Fprintf(&rendered, "  - model: authentik_core.application\n    state: absent\n    identifiers:\n      slug: %q\n", slug)
 		}
 	}
 	for _, group := range previous.Groups {
-		if _, exists := groups[group]; !exists {
+		if _, present := groups[group]; !present {
 			fmt.Fprintf(&rendered, "  - model: authentik_core.group\n    state: absent\n    identifiers:\n      name: %q\n", group)
 		}
 	}
@@ -297,9 +304,9 @@ func renderBlueprint(effective blueprintEffective, publicHost, adminGroup string
 }
 
 func generateBlueprint(effectivePath, blueprint, manifestPath, next, host string) error {
-	var effective blueprintEffective
+	var effective /*@@@*/ blueprintEffective
 	if err := readDescriptor(effectivePath, &effective); err != nil {
-		var field *json.UnmarshalTypeError
+		var field /*@@@*/ *json.UnmarshalTypeError
 		if errors.As(err, &field) && strings.Contains(strings.ToLower(field.Field), ".routes") {
 			return errors.New("compiled routes must contain objects")
 		}
@@ -310,7 +317,7 @@ func generateBlueprint(effectivePath, blueprint, manifestPath, next, host string
 		return err
 	}
 	adminGroup := environmentOr("NAS_IDENTITY_ADMIN_GROUP", "nas_admin")
-	raw, manifest, err := renderBlueprint(effective, host, adminGroup, previous)
+	raw /*@@@*/, manifest, err := renderBlueprint(effective, host, adminGroup, previous)
 	if err != nil {
 		return err
 	}
@@ -362,7 +369,7 @@ func commitBlueprint(next, manifestPath string) error {
 }
 
 func publishBlueprint(source, destination string) error {
-	file, err := os.Open(source) // #nosec G304 -- immutable input path given to the Authentik user
+	file /*@@@*/, err := os.Open(source) // #nosec G304 -- immutable input path given to the Authentik user
 	if err != nil {
 		return err
 	}
@@ -381,14 +388,14 @@ func runBlueprint(args []string, stdout, stderr io.Writer) int {
 	command := args[0]
 	flags := flag.NewFlagSet("nas-v2 authentik-blueprint "+command, flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	var effective, blueprint, manifest, next, host, source string
+	var effective /*@@@*/, blueprint /*@@@*/, manifest /*@@@*/, next /*@@@*/, host /*@@@*/, source /*@@@*/ string
 	switch command {
-	case "generate":
-		flags.StringVar(&effective, "effective", "", "compiled effective state")
-		flags.StringVar(&blueprint, "blueprint", "", "staged blueprint output")
-		flags.StringVar(&host, "public-host", "", "appliance hostname")
-		fallthrough
-	case "commit":
+	case "generate", "commit":
+		if command == "generate" {
+			flags.StringVar(&effective, "effective", "", "compiled effective state")
+			flags.StringVar(&blueprint, "blueprint", "", "staged blueprint output")
+			flags.StringVar(&host, "public-host", "", "appliance hostname")
+		}
 		flags.StringVar(&manifest, "manifest", "", "applied object manifest")
 		flags.StringVar(&next, "next-manifest", "", "staged object manifest")
 	case "publish":
@@ -408,7 +415,7 @@ func runBlueprint(args []string, stdout, stderr io.Writer) int {
 		command != "publish" && (manifest == "" || next == "" || manifest == next) ||
 		command == "publish" && (source == "" || blueprint == "")
 	if missing || flags.NArg() != 0 {
-		flags.Usage()
+		flags.Usage() /*@ as flag.UsageSpec @*/
 		return 2
 	}
 	var err error

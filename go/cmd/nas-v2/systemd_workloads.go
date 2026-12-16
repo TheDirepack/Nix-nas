@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -112,16 +111,16 @@ func systemdExecutable(value, label string) (string, error) {
 func resourceDirectives(resources sessionResources) []string {
 	var lines []string
 	if resources.CPUQuotaPercent != nil {
-		lines = append(lines, "CPUQuota="+strconv.FormatFloat(*resources.CPUQuotaPercent, 'f', -1, 64)+"%")
+		lines = append( /*@ perm(1/2), @*/ lines, "CPUQuota="+strconv.FormatFloat(*resources.CPUQuotaPercent, 'f', -1, 64)+"%")
 	}
-	if resources.MemoryHighBytes != "" {
-		lines = append(lines, "MemoryHigh="+resources.MemoryHighBytes.String())
+	if resources.MemoryHighBytes.String() != "" {
+		lines = append( /*@ perm(1/2), @*/ lines, "MemoryHigh="+resources.MemoryHighBytes.String())
 	}
-	if resources.MemoryMaxBytes != "" {
-		lines = append(lines, "MemoryMax="+resources.MemoryMaxBytes.String())
+	if resources.MemoryMaxBytes.String() != "" {
+		lines = append( /*@ perm(1/2), @*/ lines, "MemoryMax="+resources.MemoryMaxBytes.String())
 	}
-	if resources.PidsMax != "" {
-		lines = append(lines, "TasksMax="+resources.PidsMax.String())
+	if resources.PidsMax.String() != "" {
+		lines = append( /*@ perm(1/2), @*/ lines, "TasksMax="+resources.PidsMax.String())
 	}
 	return lines
 }
@@ -136,14 +135,14 @@ func sandboxDirectives(sandbox sessionSandbox) ([]string, error) {
 	}
 	lines := []string{"PrivateTmp=yes", "ProtectHome=yes", "NoNewPrivileges=" + privileges}
 	if sandbox.ReadOnlyRoot == nil || *sandbox.ReadOnlyRoot {
-		lines = append(lines, "ProtectSystem=strict")
+		lines = append( /*@ perm(1/2), @*/ lines, "ProtectSystem=strict")
 	}
 	for _, value := range sandbox.WritablePaths {
 		path, err := validateSandboxPath("writablePaths entry", value)
 		if err != nil {
 			return nil, err
 		}
-		lines = append(lines, "ReadWritePaths="+systemdAttachmentQuote(path))
+		lines = append( /*@ perm(1/2), @*/ lines, "ReadWritePaths="+systemdAttachmentQuote(path))
 	}
 	for _, mount := range sandbox.Tmpfs {
 		path, err := validateSandboxPath("tmpfs path", mount.Path)
@@ -151,10 +150,10 @@ func sandboxDirectives(sandbox sessionSandbox) ([]string, error) {
 			return nil, err
 		}
 		value := path
-		if mount.SizeBytes != "" {
+		if mount.SizeBytes.String() != "" {
 			value += ":size=" + mount.SizeBytes.String()
 		}
-		lines = append(lines, "TemporaryFileSystem="+systemdAttachmentQuote(value))
+		lines = append( /*@ perm(1/2), @*/ lines, "TemporaryFileSystem="+systemdAttachmentQuote(value))
 	}
 	for _, capability := range slices.Concat(sandbox.AddCapabilities, sandbox.DropCapabilities) {
 		if !systemdCapability.MatchString(capability) {
@@ -168,9 +167,9 @@ func sandboxDirectives(sandbox sessionSandbox) ([]string, error) {
 	}
 	if len(sandbox.AddCapabilities) != 0 {
 		caps := strings.Join(sandbox.AddCapabilities, " ")
-		lines = append(lines, "CapabilityBoundingSet="+caps, "AmbientCapabilities="+caps)
+		lines = append( /*@ perm(1/2), @*/ lines, "CapabilityBoundingSet="+caps, "AmbientCapabilities="+caps)
 	} else if len(sandbox.DropCapabilities) != 0 {
-		lines = append(lines, "CapabilityBoundingSet=~"+strings.Join(sandbox.DropCapabilities, " "))
+		lines = append( /*@ perm(1/2), @*/ lines, "CapabilityBoundingSet=~"+strings.Join(sandbox.DropCapabilities, " "))
 	}
 	return lines, nil
 }
@@ -192,7 +191,7 @@ func runtimeIdentityDirectives(runtime systemdRuntime) ([]string, error) {
 			if !safeRuntimeIdentity.MatchString(identity.Group) {
 				return nil, errors.New("existing runtime identity group is unsafe")
 			}
-			lines = append(lines, "Group="+identity.Group)
+			lines = append( /*@ perm(1/2), @*/ lines, "Group="+identity.Group)
 		}
 		return lines, nil
 	default:
@@ -202,7 +201,7 @@ func runtimeIdentityDirectives(runtime systemdRuntime) ([]string, error) {
 
 func runtimeEnvironmentDirectives(runtime systemdRuntime) ([]string, error) {
 	var lines []string
-	for _, name := range slices.Sorted(maps.Keys(runtime.Environment)) {
+	for _, name := range sortedStringKeys(runtime.Environment) {
 		if name == "" || strings.ContainsRune(name, '=') || !v2request.SafeDirectiveValue(name) {
 			return nil, fmt.Errorf("invalid environment variable name %q", name)
 		}
@@ -210,7 +209,7 @@ func runtimeEnvironmentDirectives(runtime systemdRuntime) ([]string, error) {
 		if !v2request.SafeDirectiveValue(value) {
 			return nil, fmt.Errorf("invalid environment value for %q", name)
 		}
-		lines = append(lines, "Environment="+systemdAttachmentQuote(name+"="+value))
+		lines = append( /*@ perm(1/2), @*/ lines, "Environment="+systemdAttachmentQuote(name+"="+value))
 	}
 	return lines, nil
 }
@@ -247,7 +246,7 @@ func pinnedPythonCommand(id, appRoot, uvBin string, runtime systemdRuntime) (arg
 	if err != nil {
 		return nil, "", "", err
 	}
-	workingPath, err := systemdExecutable(working, "Python workingDirectory")
+	workingPath /*@@@*/, err := systemdExecutable(working, "Python workingDirectory")
 	if err != nil {
 		return nil, "", "", err
 	}
@@ -269,44 +268,44 @@ func pinnedPythonCommand(id, appRoot, uvBin string, runtime systemdRuntime) (arg
 		if err != nil {
 			return nil, "", "", fmt.Errorf("unable to read managed requirements file %s: %w", resolved, err)
 		}
-		argv = append(argv, "--no-project", "--with-requirements", resolved)
+		argv = append( /*@ perm(1/2), @*/ argv, "--no-project", "--with-requirements", resolved)
 	} else {
-		file := func(name string) bool {
+		file := func /*@ regularFile @*/ (name string) bool {
 			info, err := os.Stat(filepath.Join(workingPath, name))
 			return err == nil && info.Mode().IsRegular()
 		}
-		project, lockfile := file("pyproject.toml"), file("uv.lock")
+		project, lockfile := file("pyproject.toml") /*@ as regularFile @*/, file("uv.lock") /*@ as regularFile @*/
 		switch {
 		case project && lockfile:
-			argv = append(argv, "--project", working, "--locked")
+			argv = append( /*@ perm(1/2), @*/ argv, "--project", working, "--locked")
 		case project || lockfile:
 			return nil, "", "", fmt.Errorf("Python service %q project mode requires both pyproject.toml and uv.lock", id)
 		default:
-			argv = append(argv, "--no-project")
+			argv = append( /*@ perm(1/2), @*/ argv, "--no-project")
 		}
 	}
-	argv = append(argv, interpreter)
+	argv = append( /*@ perm(1/2), @*/ argv, interpreter)
 	if module := runtime.Entrypoint.Module; module != "" {
-		argv = append(argv, "-m", module)
+		argv = append( /*@ perm(1/2), @*/ argv, "-m", module)
 	} else {
-		argv = append(argv, runtime.Entrypoint.Script)
+		argv = append( /*@ perm(1/2), @*/ argv, runtime.Entrypoint.Script)
 	}
-	argv = append(argv, runtime.Entrypoint.Args...)
+	argv = append( /*@ perm(1/2), @*/ argv, runtime.Entrypoint.Args...)
 	return argv, working, requirementsHash, nil
 }
 
 func renderSystemdSections(unit, service []string) []byte {
 	var out []string
 	if len(unit) != 0 {
-		out = append(out, "[Unit]")
-		out = append(out, unit...)
+		out = append( /*@ perm(1/2), @*/ out, "[Unit]")
+		out = append( /*@ perm(1/2), @*/ out, unit...)
 	}
 	if len(service) != 0 {
 		if len(out) != 0 {
-			out = append(out, "")
+			out = append( /*@ perm(1/2), @*/ out, "")
 		}
-		out = append(out, "[Service]")
-		out = append(out, service...)
+		out = append( /*@ perm(1/2), @*/ out, "[Service]")
+		out = append( /*@ perm(1/2), @*/ out, service...)
 	}
 	return []byte(strings.Join(out, "\n") + "\n")
 }
@@ -333,14 +332,22 @@ func renderProcessUnit(id string, service systemdService, unit, attachments []st
 	if service.Workload.Kind == "job" {
 		unitType = "Type=oneshot"
 	}
-	var command, pythonParams []string
+	var command, pythonParams, credentials []string
 	switch runtime.Type {
 	case "exec":
 		runner, err := systemdExecutable(options.runner, "V2 exec runner binary")
 		if err != nil {
 			return nil, "", err
 		}
-		command = []string{runner, "exec-runner", "--config", descriptor}
+		// Sealed generations are unreadable to the workload identity; systemd
+		// loads the descriptor as root into the unit's private credentials.
+		// LoadCredential= takes its path verbatim and does not unquote it.
+		command = []string{runner, "exec-runner", "--config", "%d/" + execDescriptorID}
+		credential, err := systemdAttachmentLiteral(execDescriptorID+":"+descriptor, "exec descriptor credential")
+		if err != nil {
+			return nil, "", err
+		}
+		credentials = []string{"LoadCredential=" + credential}
 	case "python":
 		var working string
 		command, working, requirementsHash, err = pinnedPythonCommand(id, options.appRoot, options.uv, runtime)
@@ -358,28 +365,49 @@ func renderProcessUnit(id string, service systemdService, unit, attachments []st
 		if !v2request.SafeDirectiveValue(arg) {
 			return nil, "", errors.New("systemd argument contains a forbidden control character")
 		}
-		if runtime.Type == "exec" && i > 0 && i <= 2 {
+		// The credential reference is an ExecStart specifier, so quoting it would
+		// turn %d into a literal percent the descriptor runner cannot read.
+		if runtime.Type == "exec" && i > 0 {
 			quoted[i] = arg
 		} else {
 			quoted[i] = systemdExecQuote(arg)
 		}
 	}
-	lines := slices.Concat([]string{unitType, "ExecStart=" + strings.Join(quoted, " ")}, pythonParams, identity, env)
+	lines := slices.Concat([]string{unitType}, credentials, []string{"ExecStart=" + strings.Join(quoted, " ")},
+		pythonParams, identity, env)
 	if runtime.Type == "python" {
-		lines = append(lines, "CacheDirectory=nas-v2-uv/"+id, "CacheDirectoryMode=0750",
+		lines = append( /*@ perm(1/2), @*/ lines, "CacheDirectory=nas-v2-uv/"+id, "CacheDirectoryMode=0750",
 			"Environment="+systemdAttachmentQuote("UV_CACHE_DIR=/var/cache/nas-v2-uv/"+id))
 		if runtime.Dependencies.RequireHashes == nil || *runtime.Dependencies.RequireHashes {
-			lines = append(lines, "Environment=UV_REQUIRE_HASHES=1")
+			lines = append( /*@ perm(1/2), @*/ lines, "Environment=UV_REQUIRE_HASHES=1")
 		}
 	}
 	lines = slices.Concat(lines, resourceDirectives(service.Resources), sandbox, attachments, restart)
 	return renderSystemdSections(unit, lines), requirementsHash, nil
 }
 
-func renderProjectionTimer(id, owner string, index int, schedule systemdSchedule) (string, []byte, error) {
+// Generate workload owners, their managed timers, activation sockets and Compose
+// runtime units are protected services: they stop with the protected target when
+// secrets are swapped and are skipped while locked. A trigger outside the target
+// could otherwise start its workload, and the workload's dependencies, after a
+// transaction's member stops completed. The target-wanted reconcile restores the
+// expected ones after activation.
+var protectedStackLines = []string{
+	"PartOf=nas-protected-services.target",
+	"ConditionPathExists=/run/nas-secrets/ready",
+}
+
+// EXEC_DESCRIPTOR_CREDENTIAL carries the exec descriptor as a unit credential.
+// "@" is outside the attachment credential-id alphabet, so it cannot collide.
+const execDescriptorID = "nas-v2@exec-descriptor"
+
+func renderProjectionTimer(id, owner string, index int, schedule systemdSchedule, managed bool) (string, []byte, error) {
 	name := fmt.Sprintf("nas-v2-timer-%s-%d.timer", id, index)
-	lines := []string{"[Unit]", fmt.Sprintf("Description=Managed Services V2 schedule %d for %s", index, id), "",
-		"[Timer]", "Unit=" + owner}
+	header := []string{"[Unit]", fmt.Sprintf("Description=Managed Services V2 schedule %d for %s", index, id)}
+	if managed {
+		header = append( /*@ perm(1/2), @*/ header, protectedStackLines...)
+	}
+	lines := append( /*@ perm(1/2), @*/ header, "", "[Timer]", "Unit="+owner)
 	if schedule.Calendar != nil {
 		calendar, err := systemdDescription(*schedule.Calendar, "calendar schedule")
 		if err != nil {
@@ -389,14 +417,14 @@ func renderProjectionTimer(id, owner string, index int, schedule systemdSchedule
 		if schedule.Persistent != nil && !*schedule.Persistent {
 			persistent = "false"
 		}
-		lines = append(lines, "OnCalendar="+calendar, "Persistent="+persistent)
+		lines = append( /*@ perm(1/2), @*/ lines, "OnCalendar="+calendar, "Persistent="+persistent)
 	} else {
 		interval := schedule.IntervalSeconds.String()
-		lines = append(lines, "OnBootSec="+interval+"s", "OnUnitActiveSec="+interval+"s")
+		lines = append( /*@ perm(1/2), @*/ lines, "OnBootSec="+interval+"s", "OnUnitActiveSec="+interval+"s")
 	}
 	if delay := schedule.RandomizedDelaySeconds.String(); delay != "" && delay != "0" {
-		lines = append(lines, "RandomizedDelaySec="+delay+"s")
+		lines = append( /*@ perm(1/2), @*/ lines, "RandomizedDelaySec="+delay+"s")
 	}
-	lines = append(lines, "", "[Install]", "WantedBy=timers.target", "")
+	lines = append( /*@ perm(1/2), @*/ lines, "", "[Install]", "WantedBy=timers.target", "")
 	return name, []byte(strings.Join(lines, "\n")), nil
 }

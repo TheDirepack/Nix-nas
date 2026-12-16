@@ -7,20 +7,17 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
 )
-
-const cdiPrefix = v2spec.NVIDIASelectorPrefix
 
 var nvidiaNode = regexp.MustCompile(`^nvidia([0-9]+)$`)
 var nvidiaUUID = regexp.MustCompile(`^GPU-[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
@@ -32,14 +29,14 @@ type platformInventory = v2spec.Platform
 
 func listedCDIDevices(ctx context.Context, binary string) map[string]bool {
 	call, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
+	defer cancel()                                                           /*@ as context.CancelSpec @*/
 	output, err := exec.CommandContext(call, binary, "cdi", "list").Output() // #nosec G204 G702 -- toolkit path is pinned by Nix
 	if err != nil {
 		return nil
 	}
 	listed := make(map[string]bool)
 	for _, line := range strings.Split(string(output), "\n") {
-		if name := strings.TrimSpace(line); strings.HasPrefix(name, cdiPrefix) {
+		if name := strings.TrimSpace(line); strings.HasPrefix(name, v2spec.NVIDIASelectorPrefix) {
 			listed[name] = true
 		}
 	}
@@ -48,11 +45,11 @@ func listedCDIDevices(ctx context.Context, binary string) map[string]bool {
 
 func preferredCDI(minor int, uuid string, listed map[string]bool) string {
 	if uuid != "" {
-		if name := cdiPrefix + uuid; len(listed) == 0 || listed[name] {
+		if name := v2spec.NVIDIASelectorPrefix + uuid; len(listed) == 0 || listed[name] {
 			return name
 		}
 	}
-	if name := cdiPrefix + strconv.Itoa(minor); len(listed) == 0 || listed[name] {
+	if name := v2spec.NVIDIASelectorPrefix + strconv.Itoa(minor); len(listed) == 0 || listed[name] {
 		return name
 	}
 	return ""
@@ -102,7 +99,7 @@ func driverIdentities(dir string) (map[int]string, map[string]int, error) {
 }
 
 func loadBasePlatform(path string) (platformInventory, error) {
-	var raw struct {
+	var raw /*@@@*/ struct {
 		SchemaVersion int              `json:"schemaVersion"`
 		Capabilities  map[string]*bool `json:"capabilities"`
 	}
@@ -148,7 +145,7 @@ func probePlatform(ctx context.Context, base platformInventory, drmRoot, devRoot
 		device := filepath.Join(devRoot, "dri", name)
 		gpu := base.Accelerators[vendor]
 		if _, err := os.Stat(device); err == nil && gpu != nil {
-			gpu.Selectors = append(gpu.Selectors, gpuSelector{Type: "devices", Values: []string{device}})
+			gpu.Selectors = append( /*@ perm(1/2), @*/ gpu.Selectors, gpuSelector{Type: "devices", Values: []string{device}})
 		}
 	}
 
@@ -158,11 +155,11 @@ func probePlatform(ctx context.Context, base platformInventory, drmRoot, devRoot
 	}
 	minors := make(map[int]bool)
 	for _, entry := range entries {
-		match := nvidiaNode.FindStringSubmatch(entry.Name())
-		if match == nil {
+		submatch := nvidiaNode.FindStringSubmatch(entry.Name())
+		if submatch == nil {
 			continue
 		}
-		minor, err := strconv.Atoi(match[1])
+		minor, err := strconv.Atoi(submatch[1])
 		if err != nil {
 			continue
 		}
@@ -175,11 +172,11 @@ func probePlatform(ctx context.Context, base platformInventory, drmRoot, devRoot
 	}
 	nvidia := base.Accelerators["NVIDIA"]
 	nvidia.Selectors = []gpuSelector{}
-	var shared []string
+	var sharedPaths []string
 	for _, name := range []string{"nvidiactl", "nvidia-uvm", "nvidia-uvm-tools", "nvidia-modeset"} {
 		path := filepath.Join(devRoot, name)
 		if _, err := os.Stat(path); err == nil {
-			shared = append(shared, path)
+			sharedPaths = append( /*@ perm(1/2), @*/ sharedPaths, path)
 		}
 	}
 	cdiEnabled := base.Capabilities["gpu-nvidia-cdi"]
@@ -191,16 +188,21 @@ func probePlatform(ctx context.Context, base platformInventory, drmRoot, devRoot
 			return platformInventory{}, err
 		}
 		listed = listedCDIDevices(ctx, toolkit)
-		if len(listed) == 0 || listed[cdiPrefix+"all"] {
-			nvidia.AllSelector = &gpuSelector{Type: "cdi", Value: cdiPrefix + "all"}
+		if len(listed) == 0 || listed[v2spec.NVIDIASelectorPrefix+"all"] {
+			nvidia.AllSelector = &gpuSelector{Type: "cdi", Value: v2spec.NVIDIASelectorPrefix + "all"}
 		}
 	}
-	for _, minor := range slices.Sorted(maps.Keys(minors)) {
+	var minorIDs []int
+	for id := range minors {
+		minorIDs = append( /*@ perm(1/2), @*/ minorIDs, id)
+	}
+	sort.Ints(minorIDs)
+	for _, minor := range minorIDs {
 		device := filepath.Join(devRoot, "nvidia"+strconv.Itoa(minor))
-		nvidia.Selectors = append(nvidia.Selectors, gpuSelector{Type: "devices", Values: append([]string{device}, shared...)})
+		nvidia.Selectors = append( /*@ perm(1/2), @*/ nvidia.Selectors, gpuSelector{Type: "devices", Values: append( /*@ perm(1/2), @*/ []string{device}, sharedPaths...)})
 		if cdiEnabled {
 			if name := preferredCDI(minor, byMinor[minor], listed); name != "" {
-				nvidia.Selectors = append(nvidia.Selectors, gpuSelector{Type: "cdi", Value: name})
+				nvidia.Selectors = append( /*@ perm(1/2), @*/ nvidia.Selectors, gpuSelector{Type: "cdi", Value: name})
 			}
 		}
 	}
@@ -208,6 +210,7 @@ func probePlatform(ctx context.Context, base platformInventory, drmRoot, devRoot
 }
 
 func writeJSONFile(path string, value any, mode os.FileMode) error {
+	// @ share value
 	return writeArtifact(path, mode, func(writer io.Writer) error {
 		encoder := json.NewEncoder(writer)
 		encoder.SetIndent("", "  ")
@@ -215,10 +218,16 @@ func writeJSONFile(path string, value any, mode os.FileMode) error {
 	})
 }
 
+// @ func writeStreamSpec(writer io.Writer) error
+// @ func writeFileSpec(file *os.File) error
+
+// @ requires write != nil && write implements writeStreamSpec
 func writeArtifact(path string, mode os.FileMode, write func(io.Writer) error) error {
-	return publishArtifact(path, mode, func(file *os.File) error { return write(file) })
+	// @ share write
+	return publishArtifact(path, mode, func(file *os.File) error { return write(file) /*@ as writeStreamSpec @*/ })
 }
 
+// @ requires write != nil && write implements writeFileSpec
 func publishArtifact(path string, mode os.FileMode, write func(*os.File) error) error {
 	parent := filepath.Dir(path)
 	if err := os.MkdirAll(parent, 0o755); err != nil { // #nosec G301 -- the runtime inventory is public
@@ -230,7 +239,8 @@ func publishArtifact(path string, mode os.FileMode, write func(*os.File) error) 
 	}
 	defer file.Close()
 	defer os.Remove(file.Name())
-	if err := write(file); err != nil {
+	err = write(file) /*@ as writeFileSpec @*/
+	if err != nil {
 		return err
 	}
 	if err := file.Chmod(mode); err != nil { // #nosec G302 -- caller selects the output policy

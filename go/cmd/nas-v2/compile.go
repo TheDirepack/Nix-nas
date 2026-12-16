@@ -31,8 +31,8 @@ func environmentOr(key, fallback string) string {
 }
 
 func initialOfflineOptions() offlineOptions {
-	platform, exists := os.LookupEnv("NAS_V2_PLATFORM")
-	if !exists {
+	platform, present := os.LookupEnv("NAS_V2_PLATFORM")
+	if !present {
 		platform = "/etc/nas-control/platform-capabilities.json"
 	}
 	if info, err := os.Stat(platform); err != nil || !info.Mode().IsRegular() {
@@ -50,7 +50,7 @@ func compileDocument(document map[string]any, options offlineOptions, resolveDev
 	if err != nil {
 		return nil, err
 	}
-	var inventory v2spec.Platform
+	var inventory /*@@@*/ v2spec.Platform
 	if options.platform != "" {
 		if err := readDescriptor(options.platform, &inventory); err != nil {
 			return nil, fmt.Errorf("unable to read platform capability inventory: %w", err)
@@ -94,7 +94,7 @@ func readInstalledSchema(path string) ([]byte, error) {
 		return nil, errors.New("V3 JSON Schema exceeds 1 MiB")
 	}
 	if managedSchemaSHA256 != "" {
-		digest := sha256.Sum256(raw)
+		digest /*@@@*/ := sha256.Sum256(raw)
 		if hex.EncodeToString(digest[:]) != managedSchemaSHA256 {
 			return nil, errors.New("V3 JSON Schema differs from the installed schema")
 		}
@@ -103,7 +103,7 @@ func readInstalledSchema(path string) ([]byte, error) {
 }
 
 func runOffline(command string, args []string, input io.Reader, stdout, stderr io.Writer) int {
-	options := initialOfflineOptions()
+	options /*@@@*/ := initialOfflineOptions()
 	flags := flag.NewFlagSet("nas-v2 "+command, flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	fromStdin := command == "compile-snapshot" || command == "validate-snapshot"
@@ -120,10 +120,10 @@ func runOffline(command string, args []string, input io.Reader, stdout, stderr i
 		}
 		return 2
 	}
-	conflicting := false
+	conflicting /*@@@*/ := false
 	if *noPlatform {
-		flags.Visit(func(flag *flag.Flag) {
-			conflicting = conflicting || flag.Name == "platform"
+		flags.Visit(func(parsed *flag.Flag) {
+			conflicting = conflicting || parsed.Name == "platform"
 		})
 		options.platform = ""
 	}
@@ -154,7 +154,7 @@ func runOffline(command string, args []string, input io.Reader, stdout, stderr i
 		case "plan":
 			output = v2spec.Plan(effective)
 		case "compile-snapshot":
-			digest := sha256.Sum256(snapshot)
+			digest /*@@@*/ := sha256.Sum256(snapshot)
 			provenance := map[string]string{"desiredSha256": hex.EncodeToString(digest[:])}
 			effective["provenance"] = provenance
 			plan := v2spec.Plan(effective)
@@ -171,7 +171,7 @@ func runOffline(command string, args []string, input io.Reader, stdout, stderr i
 	}
 	if err != nil {
 		details := map[string]any{"message": err.Error()}
-		var documentErr *v2spec.DocumentError
+		var documentErr /*@@@*/ *v2spec.DocumentError
 		if errors.As(err, &documentErr) {
 			details["type"] = "ManagedServicesV2Error"
 			details["code"] = documentErr.Code

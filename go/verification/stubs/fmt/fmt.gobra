@@ -60,3 +60,6 @@ type State interface {
 
 	Write(b []byte) (n int, err error)
 }
+
+decreases _
+func Sprint(a ...any) string

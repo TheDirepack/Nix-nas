@@ -8,7 +8,7 @@ let
     + phase.ordinaryWaits * timeoutBudget.ordinaryWaitSeconds
     + pkgs.lib.foldl' (total: key: total + (builtins.getAttr key timeoutBudget.timeouts)) 0 phase.timeoutKeys;
   guestWatchdog = pkgs.lib.foldl' (total: phase: total + phaseBudget phase) 0 timeoutBudget.encryptedPhases
-    + timeoutBudget.slackSeconds;
+    + timeoutBudget.encryptedSlackSeconds;
   encryptedNode = { lib, ... }: {
     imports = [
       copyparty.nixosModules.default

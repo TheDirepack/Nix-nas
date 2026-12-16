@@ -373,6 +373,20 @@ func (a *App) cmdStatus(ctx context.Context) {
 	}
 }
 
+// stopProtectedTarget stops the protected target and waits for every
+// ConsistsOf member; it mirrors the stop half of the secret transaction so a
+// stopped appliance never leaves a consumer running over the secrets.
+//
+// @ requires ctx != nil && acc(a.Inv(), _)
+func (a *App) stopProtectedTarget(ctx context.Context) error {
+	// @ unfold acc(a.Inv(), _)
+	// @ fold txn.PrivilegedSystemd{Runner: a.R}.Mem()
+	_, err := txn.StopProtectedTarget(ctx, txn.PrivilegedSystemd{Runner: a.R}, a.S.ProtectedTarget, a.Err)
+	// @ unfold acc(txn.PrivilegedSystemd{Runner: a.R}.Mem(), _)
+	// @ fold acc(a.Inv(), _)
+	return err
+}
+
 // @ requires ctx != nil && acc(a.Inv(), _)
 func (a *App) cmdStop(ctx context.Context) error {
 	lock, err := a.lock()
@@ -386,7 +400,7 @@ func (a *App) cmdStop(ctx context.Context) error {
 	if err := a.removeFile(ctx, a.S.SecretRoot.Join(syspath.MustName("ready"))); err != nil {
 		return err
 	}
-	if err := a.root(ctx, cmdexec.Root(cmdexec.Systemctl, cmdexec.Word("stop"), a.S.ProtectedTarget)); err != nil {
+	if err := a.stopProtectedTarget(ctx); err != nil {
 		return err
 	}
 	if a.Escalates {

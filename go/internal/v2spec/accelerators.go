@@ -74,20 +74,20 @@ func (selector GPUSelector) key() string {
 
 func (selector GPUSelector) identity(minors map[string]int) (string, error) {
 	if selector.Type == "cdi" {
-		if match := nvidiaCDIUUID.FindStringSubmatch(selector.Value); match != nil {
-			minor, exists := minors[match[1]]
-			if !exists || minor < 0 || minor > 254 {
+		if submatch := nvidiaCDIUUID.FindStringSubmatch(selector.Value); submatch != nil {
+			minor, present := minors[submatch[1]]
+			if !present || minor < 0 || minor > 254 {
 				return "", fmt.Errorf("UUID CDI selector %q has no valid minorByUuid entry", selector.Value)
 			}
 			return "gpu:" + strconv.Itoa(minor), nil
 		}
-		if match := gpuIndex.FindStringSubmatch(selector.Value); match != nil {
-			return "gpu:" + match[1], nil
+		if submatch := gpuIndex.FindStringSubmatch(selector.Value); submatch != nil {
+			return "gpu:" + submatch[1], nil
 		}
 	} else {
 		for _, path := range selector.Values {
-			if match := nvidiaDevice.FindStringSubmatch(path); match != nil {
-				return "gpu:" + match[1], nil
+			if submatch := nvidiaDevice.FindStringSubmatch(path); submatch != nil {
+				return "gpu:" + submatch[1], nil
 			}
 		}
 	}

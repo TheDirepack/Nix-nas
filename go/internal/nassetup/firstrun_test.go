@@ -390,3 +390,32 @@ func mustDigest(char string) PlanDigest {
 	}
 	return digest
 }
+
+func TestFirstRunLeavesApplicationStartToTheProtectedTarget(t *testing.T) {
+	// The protected target wants the V2 reconcile, which is the only start
+	// authority for expected units; first run keeps no application list of its
+	// own, so a reviewed "off" application is never overridden.
+	f := newFirstRunFixture(t)
+	report, err := f.s.FirstRun(f.args)
+	mustOK(t, err)
+	if report.Status != "complete" {
+		t.Fatalf("%+v", report)
+	}
+	var applications []string
+	for _, call := range f.runner.calls {
+		if !hasPrefix(call.argv, []string{"systemctl", "start"}) {
+			continue
+		}
+		// The setup bootstrap and the protected target are the appliance's own
+		// units; no application, notifier or readiness gate is started here.
+		switch call.argv[2] {
+		case "nas-bootstrap-authentik-secrets.service", "nas-bootstrap-runtime-select.service",
+			"nas-protected-services.target":
+		default:
+			applications = append(applications, call.line())
+		}
+	}
+	if len(applications) != 0 {
+		t.Fatalf("first run started applications itself: %v", applications)
+	}
+}

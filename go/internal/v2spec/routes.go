@@ -168,7 +168,7 @@ func cockpitTarget(target object, location string) (bool, error) {
 }
 
 func registerRoute(paths map[string]string, canonical, owner, location string) error {
-	if previous, exists := paths[canonical]; exists {
+	if previous, present := paths[canonical]; present {
 		return documentError("route-conflict", location, fmt.Errorf("route already used by %s", previous))
 	}
 	if (canonical == "/" && len(paths) != 0) || paths["/"] != "" {

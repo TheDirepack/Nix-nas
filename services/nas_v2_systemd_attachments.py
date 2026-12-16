@@ -12,6 +12,8 @@ class SystemdAttachmentError(RuntimeError):
     """Raised when an attachment cannot be represented safely by systemd."""
 
 
+# The reserved exec credential uses @, outside the attachment ID alphabet.
+EXEC_DESCRIPTOR_CREDENTIAL = "nas-v2@exec-descriptor"
 _SAFE_CREDENTIAL_ID = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 _PROTECTED_HOME_ROOTS = (
     pathlib.PurePosixPath("/home"),

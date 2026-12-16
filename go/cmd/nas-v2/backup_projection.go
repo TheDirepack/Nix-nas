@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -99,7 +98,12 @@ func (state backupEffective) resolveNativeDump(sourceID string) (*nativeDump, er
 	type preparation struct{ service, artifact string }
 	var candidates []preparation
 	var malformed []string
-	for _, id := range slices.Sorted(maps.Keys(state.Services)) {
+	var serviceIDs []string
+	for id := range state.Services {
+		serviceIDs = append( /*@ perm(1/2), @*/ serviceIDs, id)
+	}
+	slices.Sort(serviceIDs)
+	for _, id := range serviceIDs {
 		service := state.Services[id]
 		if !networkEnabled(service.Managed) || !networkEnabled(service.Enabled) {
 			continue
@@ -121,15 +125,15 @@ func (state backupEffective) resolveNativeDump(sourceID string) (*nativeDump, er
 			continue
 		}
 		if service.Workload.Kind != "job" {
-			malformed = append(malformed, id+": a service reading the native-dump source is not a job")
+			malformed = append( /*@ perm(1/2), @*/ malformed, id+": a service reading the native-dump source is not a job")
 			continue
 		}
 		if len(artifacts) != 1 {
-			malformed = append(malformed, fmt.Sprintf("%s: expected exactly one writable derived artifact resource, found %d", id, len(artifacts)))
+			malformed = append( /*@ perm(1/2), @*/ malformed, fmt.Sprintf("%s: expected exactly one writable derived artifact resource, found %d", id, len(artifacts)))
 			continue
 		}
 		for artifactID := range artifacts {
-			candidates = append(candidates, preparation{id, artifactID})
+			candidates = append( /*@ perm(1/2), @*/ candidates, preparation{id, artifactID})
 		}
 	}
 	if len(candidates) != 1 {
@@ -191,7 +195,7 @@ func projectBackup(state backupEffective) (backupProjection, error) {
 			return projection, fmt.Errorf("multiple backup resources resolve to the same path %q", resource.Path)
 		}
 		seenPaths[path] = true
-		entry := backupResource{ID: id, Path: resource.Path, Dataset: resource.Dataset, StateClass: resource.StateClass,
+		entry /*@@@*/ := backupResource{ID: id, Path: resource.Path, Dataset: resource.Dataset, StateClass: resource.StateClass,
 			Scope: cmp.Or(resource.Scope, "system"), Consistency: cmp.Or(resource.Backup.Consistency, "filesystem")}
 		switch entry.Consistency {
 		case "filesystem", "none":
@@ -199,7 +203,7 @@ func projectBackup(state backupEffective) (backupProjection, error) {
 			if seenResticSources[path] {
 				return projection, fmt.Errorf("multiple backup resources resolve to the same restic source %q", resource.Path)
 			}
-			paths = append(paths, resource.Path)
+			paths = append( /*@ perm(1/2), @*/ paths, resource.Path)
 			seenResticSources[path] = true
 		case "zfs-snapshot":
 			if resource.Dataset == nil || *resource.Dataset == "" {
@@ -223,7 +227,7 @@ func projectBackup(state backupEffective) (backupProjection, error) {
 		default:
 			return projection, fmt.Errorf("backup resource %q has unsupported consistency %q", id, entry.Consistency)
 		}
-		inventory.Resources = append(inventory.Resources, entry)
+		inventory.Resources = append( /*@ perm(1/2), @*/ inventory.Resources, entry)
 	}
 	for _, resource := range inventory.Resources {
 		if resource.NativeDump != nil && seenPaths[filepath.Clean(resource.NativeDump.ArtifactPath)] {
@@ -231,7 +235,7 @@ func projectBackup(state backupEffective) (backupProjection, error) {
 		}
 	}
 	slices.Sort(paths)
-	var content strings.Builder
+	var content /*@@@*/ strings.Builder
 	for _, path := range paths {
 		content.WriteString(path)
 		content.WriteByte('\n')
@@ -250,7 +254,7 @@ func runBackupProjection(args []string, input io.Reader, stdout, stderr io.Write
 	if err == nil && len(raw) > maxEffectiveBytes {
 		err = errors.New("effective backup state exceeds its size limit")
 	}
-	var state backupEffective
+	var state /*@@@*/ backupEffective
 	if err == nil {
 		err = json.Unmarshal(raw, &state)
 	}

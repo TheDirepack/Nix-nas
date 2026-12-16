@@ -1,0 +1,10 @@
+// +gobra
+
+package cmp
+
+func Compare(x string, y string) int
+
+requires forall i int :: { &values[i] } 0 <= i && i < len(values) ==> acc(&values[i], _)
+ensures len(values) == 0 ==> result == ""
+decreases _
+func Or(values ...string) (result string)

@@ -1,0 +1,6 @@
+// +gobra
+
+package strconv
+
+decreases _
+func FormatFloat(f float64, format byte, prec int, bitSize int) string

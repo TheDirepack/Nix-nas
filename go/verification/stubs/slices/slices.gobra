@@ -38,3 +38,29 @@ requires forall i int :: { &x[i] } 0 <= i && i < len(x) ==> acc(&x[i])
 ensures forall i int :: { &x[i] } 0 <= i && i < len(x) ==> acc(&x[i])
 decreases _
 func Sort(x []string)
+
+decreases _
+func Sorted(seq_ func(func(string) bool)) []string
+
+decreases _
+func Concat(parts ...[]string) []string
+
+requires forall i int :: { &s[i] } 0 <= i && i < len(s) ==> acc(&s[i])
+ensures forall i int :: { &s[i] } 0 <= i && i < len(s) ==> acc(&s[i])
+ensures len(res) <= len(s)
+decreases _
+func Compact(s []string) (res []string)
+
+requires forall i int :: { &x[i] } 0 <= i && i < len(x) ==> acc(&x[i])
+ensures forall i int :: { &x[i] } 0 <= i && i < len(x) ==> acc(&x[i])
+decreases _
+func Reverse(x []string)
+
+// Sorting the indices of a separate slice only permutes their values.
+requires cmp != nil
+requires forall i int :: { &x[i] } 0 <= i && i < len(x) ==> acc(&x[i])
+requires forall i int :: { x[i] } 0 <= i && i < len(x) ==> x[i] == i
+ensures forall i int :: { &x[i] } 0 <= i && i < len(x) ==> acc(&x[i])
+ensures forall i int :: { x[i] } 0 <= i && i < len(x) ==> 0 <= x[i] && x[i] < len(x)
+decreases _
+func SortStableFunc(x []int, cmp func(int, int) int)

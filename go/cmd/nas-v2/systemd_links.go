@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -33,8 +34,40 @@ type reconcileLink struct {
 }
 
 type runtimeProjection struct {
-	path    string
-	quadlet bool
+	path            string
+	quadlet         bool
+	generationRoots []string
+}
+
+type projectedLinks struct {
+	sources, hashes, affected map[string]string
+	drift                     bool
+}
+
+func ownedProjectionRoots(projection string) ([]string, error) {
+	current, err := filepath.EvalSymlinks(projection)
+	if err != nil {
+		return nil, fmt.Errorf("projection root is unavailable: %s: %w", projection, err)
+	}
+	roots := []string{current}
+	generations := filepath.Join(filepath.Dir(projection), "generations")
+	if ensureRealDirectory(generations) != nil {
+		return roots, nil
+	}
+	entries, err := os.ReadDir(generations)
+	if err != nil {
+		return roots, nil
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		path := filepath.Join(generations, entry.Name(), "systemd")
+		if path != current && ensureRealDirectory(path) == nil {
+			roots = append( /*@ perm(1/2), @*/ roots, path)
+		}
+	}
+	return roots, nil
 }
 
 func resolveGeneratedFile(source string, roots []string) (string, error) {
@@ -67,19 +100,19 @@ func (runtime runtimeProjection) unit(relative string) (string, error) {
 		if safeReconcileUnit(relative) {
 			return relative, nil
 		}
-		if match := reconcileDropIn.FindStringSubmatch(relative); match != nil && safeReconcileUnit(match[1]) {
-			return match[1], nil
+		if submatch := reconcileDropIn.FindStringSubmatch(relative); submatch != nil && safeReconcileUnit(submatch[1]) {
+			return submatch[1], nil
 		}
 		return "", fmt.Errorf("unsafe generated systemd target %q", relative)
 	}
-	if match := reconcileContainer.FindStringSubmatch(relative); match != nil {
-		return "nas-v2-" + match[1] + ".service", nil
+	if submatch := reconcileContainer.FindStringSubmatch(relative); submatch != nil {
+		return "nas-v2-" + submatch[1] + ".service", nil
 	}
-	if match := reconcileDirectNetwork.FindStringSubmatch(relative); match != nil {
-		return "nas-v2-" + match[1] + ".service", nil
+	if submatch := reconcileDirectNetwork.FindStringSubmatch(relative); submatch != nil {
+		return "nas-v2-" + submatch[1] + ".service", nil
 	}
-	if match := reconcileSessionNetwork.FindStringSubmatch(relative); match != nil {
-		return "nas-v2-session-" + match[1] + ".target", nil
+	if submatch := reconcileSessionNetwork.FindStringSubmatch(relative); submatch != nil {
+		return "nas-v2-session-" + submatch[1] + ".target", nil
 	}
 	if !reconcileQuadlet.MatchString(relative) {
 		return "", fmt.Errorf("unsafe generated Quadlet target %q", relative)
@@ -113,15 +146,219 @@ func (runtime runtimeProjection) target(relative string) (string, error) {
 	return target, nil
 }
 
+func (runtime runtimeProjection) ownedTarget(relative string) (source string, present bool, err error) {
+	target, err := runtime.target(relative)
+	if err != nil {
+		return "", false, err
+	}
+	entry, err := os.Lstat(target)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	if entry.Mode()&os.ModeSymlink == 0 {
+		return "", false, fmt.Errorf("refusing to overwrite non-V2 generated file %s", target)
+	}
+	link, err := os.Readlink(target)
+	if err != nil {
+		return "", true, err
+	}
+	if !filepath.IsAbs(link) {
+		link = filepath.Join(filepath.Dir(target), link)
+	}
+	source, err = resolveGeneratedFile(link, runtime.generationRoots)
+	if errors.Is(err, os.ErrNotExist) {
+		// A pruned generation leaves a dangling symlink for reconciliation to repair.
+		return "", true, nil
+	}
+	return source, true, err
+}
+
+func (runtime runtimeProjection) setLink(relative, source string) error {
+	current, present, err := runtime.ownedTarget(relative)
+	if err != nil {
+		return err
+	}
+	target := filepath.Join(runtime.path, relative)
+	parent := filepath.Dir(target)
+	if source == "" {
+		if !present {
+			return nil
+		}
+		if err := os.Remove(target); err != nil {
+			return err
+		}
+		if parent != runtime.path {
+			// Other systemd drop-ins may share that directory.
+			_ = os.Remove(parent)
+		}
+		return nil
+	}
+	source, err = resolveGeneratedFile(source, runtime.generationRoots)
+	if err != nil {
+		return err
+	}
+	if source == current {
+		return nil
+	}
+	if err := os.MkdirAll(parent, 0o755); err != nil { // #nosec G301 -- native runtime directories contain references to immutable generations
+		return err
+	}
+	return replaceGenerationLink(target, source, syncArtifactDirectory)
+}
+
+func (runtime runtimeProjection) updateLinks(links map[string]string) error {
+	for _, name := range sortedStringKeys(links) {
+		if err := runtime.setLink(name, links[name]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func projectionFileHash(path string) (sum string, err error) {
-	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) // #nosec G304 G703 -- validated immutable generation file
+	// @ share err
+	file /*@@@*/, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) // #nosec G304 G703 -- validated immutable generation file
 	if err != nil {
 		return "", err
 	}
-	defer func() { err = errors.Join(err, file.Close()) }()
+	defer closeInto(&err, file)
 	hash := sha256.New()
 	if _, err := io.Copy(hash, file); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("%x", hash.Sum(nil)), nil
+}
+
+func (runtime runtimeProjection) projectionLinkHash(source, target string) (sum string, err error) {
+	// @ share err
+	const ownerPrefix, ownerSuffix = "nas-v2-", ".service"
+	owner := strings.TrimSuffix(strings.TrimPrefix(target, ownerPrefix), ownerSuffix)
+	if !strings.HasPrefix(target, ownerPrefix) || !strings.HasSuffix(target, ownerSuffix) ||
+		!v2ServiceID.MatchString(owner) || filepath.Base(source) != target {
+		return projectionFileHash(source)
+	}
+
+	descriptor := filepath.Join(filepath.Dir(filepath.Dir(source)), "descriptors", owner+".exec.json")
+	credential, err := systemdAttachmentLiteral(execDescriptorID+":"+descriptor, "exec descriptor credential")
+	if err != nil {
+		return projectionFileHash(source)
+	}
+	file /*@@@*/, err := os.OpenFile(source, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) // #nosec G304 G703 -- validated immutable generation file
+	if err != nil {
+		return "", err
+	}
+	defer closeInto(&err, file)
+	raw, err := io.ReadAll(io.LimitReader(file, maxEffectiveBytes+1))
+	if err != nil {
+		return "", err
+	}
+	if len(raw) > maxEffectiveBytes {
+		return "", errors.New("generated unit exceeds its size limit")
+	}
+
+	// Only the reserved credential directive has a generation-local path
+	// whose rotation should leave an unchanged workload in recovery.
+	directive := "\nLoadCredential=" + credential + "\n"
+	contents := string(raw)
+	if strings.Contains(contents, directive) {
+		descriptor, err = resolveGeneratedFile(descriptor, runtime.generationRoots[:1])
+		if err != nil {
+			return "", err
+		}
+		digest, err := projectionFileHash(descriptor)
+		if err != nil {
+			return "", err
+		}
+		contents = strings.Replace(contents, directive, "\nLoadCredential="+execDescriptorID+":"+digest+"\n", 1)
+	}
+	digest /*@@@*/ := sha256.Sum256([]byte(contents))
+	return fmt.Sprintf("%x", digest), nil
+}
+
+func (runtime runtimeProjection) parseLinks(links []reconcileLink) (projectedLinks, error) {
+	data := projectedLinks{sources: map[string]string{}, hashes: map[string]string{}, affected: map[string]string{}}
+	for _, entry := range links {
+		unit, err := runtime.unit(entry.Target)
+		if err != nil {
+			return data, err
+		}
+		if _, found := data.sources[entry.Target]; found {
+			return data, fmt.Errorf("duplicate generated target %q", entry.Target)
+		}
+		source, err := resolveGeneratedFile(entry.Source, runtime.generationRoots[:1])
+		if err != nil {
+			return data, err
+		}
+		digest, err := runtime.projectionLinkHash(source, entry.Target)
+		if err != nil {
+			return data, err
+		}
+		live, _, err := runtime.ownedTarget(entry.Target)
+		if err != nil {
+			return data, err
+		}
+		data.sources[entry.Target], data.hashes[entry.Target], data.affected[entry.Target] = source, digest, unit
+		data.drift = data.drift || live != source
+	}
+	return data, nil
+}
+
+func (runtime runtimeProjection) staleLinks(previous, requested map[string]string) (map[string]string, error) {
+	stale := map[string]string{}
+	for name := range previous {
+		if _, found := requested[name]; !found {
+			stale[name] = ""
+		}
+	}
+	if err := ensureRealDirectory(runtime.path); errors.Is(err, os.ErrNotExist) {
+		return stale, nil
+	} else if err != nil {
+		return nil, err
+	}
+	entries, err := os.ReadDir(runtime.path)
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() && !runtime.quadlet {
+			name += "/50-nas-v2.conf"
+			if _, err := runtime.unit(name); err != nil {
+				continue
+			}
+			info, err := os.Lstat(filepath.Join(runtime.path, name))
+			if err != nil || info.Mode()&os.ModeSymlink == 0 {
+				continue
+			}
+		} else if entry.Type()&os.ModeSymlink == 0 || !strings.HasPrefix(name, "nas-v2-") {
+			continue
+		}
+		if _, err := runtime.unit(name); err != nil {
+			continue
+		}
+		if _, found := requested[name]; !found {
+			stale[name] = ""
+		}
+	}
+	return stale, nil
+}
+
+func (runtime runtimeProjection) snapshot(current, stale map[string]string) (map[string]string, error) {
+	var names map[string]string
+	if current != nil {
+		names = make(map[string]string, len(current))
+		maps.Copy(names, current)
+	}
+	maps.Copy(names, stale)
+	for _, name := range sortedStringKeys(names) {
+		source, _, err := runtime.ownedTarget(name)
+		if err != nil {
+			return nil, err
+		}
+		names[name] = source
+	}
+	return names, nil
 }

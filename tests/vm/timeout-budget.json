@@ -2,9 +2,11 @@
   "schemaVersion": 1,
   "ordinaryWaitSeconds": 300,
   "slackSeconds": 600,
+  "encryptedSlackSeconds": 120,
   "timeouts": {
     "secretActivation": 600,
-    "firstRun": 1200,
+    "firstRun": 1560,
+    "encryptedFirstRun": 2040,
     "browserAuthorization": 900,
     "protectedRestartBrowser": 1200,
     "setupRebootLifecycle": 1800,
@@ -138,9 +140,19 @@
     {
       "id": "secrets",
       "label": "Secret stop/reactivation transaction",
-      "ordinaryWaits": 10,
+      "ordinaryWaits": 11,
       "fixedSeconds": 240,
       "timeoutKeys": [
+        "secretActivation"
+      ]
+    },
+    {
+      "id": "v2-lifecycle",
+      "label": "Managed Services recovery across secret activation and rollback",
+      "ordinaryWaits": 6,
+      "fixedSeconds": 120,
+      "timeoutKeys": [
+        "secretActivation",
         "secretActivation"
       ]
     },
@@ -166,7 +178,7 @@
       "ordinaryWaits": 1,
       "fixedSeconds": 120,
       "timeoutKeys": [
-        "firstRun"
+        "encryptedFirstRun"
       ]
     },
     {

@@ -796,30 +796,6 @@ func (s *Setup) writeState(report setupReport) error {
 	return err
 }
 
-// secretGatedUnits are skipped while the appliance is locked; systemd never
-// retries a skipped unit when its condition later holds, and target
-// activation does not pull units without install wants.
-var secretGatedUnits = []string{
-	"copyparty.service", "nas-v2-timer-identity-sync-0.timer", "ntfy-sh.service", "alertmanager.service",
-	"alertmanager-ntfy.service", "grafana.service", "victoriametrics.service", "telegraf.service", "vmalert-nas.service",
-}
-
-func (s *Setup) ensureSecretGatedServices() error {
-	for _, unit := range secretGatedUnits {
-		installed, err := s.runRoot([]string{"systemctl", "cat", unit}, RunOpts{NoCheck: true})
-		if err != nil {
-			return err
-		}
-		if installed.ReturnCode != 0 {
-			continue
-		}
-		if _, err := s.runRoot([]string{"systemctl", "start", unit}, RunOpts{}); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // FirstRun performs the idempotent first-time appliance setup.
 func (s *Setup) FirstRun(args FirstRunArgs) (*setupReport, error) {
 	// Fail closed before taking the lock when persisted state is unreadable
@@ -853,9 +829,6 @@ func (s *Setup) FirstRun(args FirstRunArgs) (*setupReport, error) {
 		return nil, err
 	}
 	if _, err := s.runRoot([]string{"systemctl", "start", "nas-protected-services.target"}, RunOpts{}); err != nil {
-		return nil, err
-	}
-	if err := s.ensureSecretGatedServices(); err != nil {
 		return nil, err
 	}
 	active, err := s.runRootNoninteractive([]string{"systemctl", "is-active", "--quiet", "nas-protected-services.target"}, RunOpts{NoCheck: true})

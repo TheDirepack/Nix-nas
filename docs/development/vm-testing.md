@@ -161,12 +161,20 @@ nix develop .#qemu-test -c ./scripts/qemu-test.sh all
 The full-stack paths share `tests/vm/guest-test.sh`. The native matrix also
 runs `tests/vm/encrypted-guest-test.sh`. Together they validate:
 
-The encrypted integration uses the same phase manifest with a separate workload budget. Each CLI/API guest includes first setup, the six bootstrap fault cases, recovery-key export, contention and two secret reactivations. The phase readiness allowance is shared across each phase, rather than summing every possible nested polling deadline. The driver allows both sequential guests, boot/shutdown and TERM grace; individual command timeouts remain unchanged. The phase budgets are watchdog accounting, not runtime targets.
+The encrypted integration uses the same phase manifest with a separate workload budget. Each CLI/API guest includes first setup, the six bootstrap fault cases, recovery-key export, contention and two secret reactivations. The phase readiness allowance is shared across each phase, rather than summing every possible nested polling deadline. The driver allows both sequential guests, boot, shutdown, and TERM grace.
 
 The guest watchdog is derived from [`tests/vm/timeout-budget.json`](../../tests/vm/timeout-budget.json),
 which is consumed by the native NixOS test, the installed-QEMU wrapper, and the
 guest phase profiler. Add a phase or bounded wait there instead of changing one
 wrapper timeout independently.
+
+The unencrypted first-run job has a 26-minute deadline. Its browser process
+gets one extra minute for startup and result collection. The encrypted CLI
+and API first-run jobs each have 34 minutes. The encrypted CLI reached host
+preflight after nearly 26 minutes on a slow runner, so eight minutes of
+encrypted guest slack moved into the first-run phase. This leaves two
+minutes of guest slack with the same combined watchdog for both encrypted
+guests and the same CI preparation allowance.
 
 - locked boot: the bootstrap Caddy configuration serves only static setup
   guidance while Authentik, Cockpit, CopyParty, and other protected services

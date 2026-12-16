@@ -48,8 +48,8 @@ func dependencyCost(services map[string]budgetService, root string) int64 {
 	for len(pending) > 0 {
 		name := pending[len(pending)-1]
 		pending = pending[:len(pending)-1]
-		service, exists := services[name]
-		if !exists || visited[name] {
+		service, present := services[name]
+		if !present || visited[name] {
 			continue
 		}
 		visited[name] = true
@@ -57,12 +57,12 @@ func dependencyCost(services map[string]budgetService, root string) int64 {
 			if edge.Condition == "" || edge.Condition == "ready" {
 				gates[edge.Service] = true
 			}
-			pending = append(pending, edge.Service)
+			pending = append( /*@ perm(1/2), @*/ pending, edge.Service)
 		}
 	}
 	cost := minimumActivationSeconds * int64(len(visited))
 	for name := range gates {
-		if service, exists := services[name]; exists {
+		if service, present := services[name]; present {
 			cost += service.probeSeconds()
 		}
 	}
@@ -98,14 +98,20 @@ func calculateApplyBudget(services map[string]budgetService, previous budgetPrev
 		if total > maxSeconds/2 {
 			return applyBudget{}, errors.New("desired apply budget exceeds the supported duration")
 		}
-		command = max(command, cost)
+		if cost > command {
+			command = cost
+		}
 	}
 	transaction := int64(300) + 2*total + minimumActivationSeconds*(priorUnits+2*schedules) +
 		command + 2*probes + priorUnits*previousCommand
 	if transaction > maxSeconds {
 		return applyBudget{}, errors.New("desired apply budget exceeds the supported duration")
 	}
-	return applyBudget{CommandSeconds: max(command+probes, previousCommand), TransactionSeconds: transaction}, nil
+	command += probes
+	if previousCommand > command {
+		command = previousCommand
+	}
+	return applyBudget{CommandSeconds: command, TransactionSeconds: transaction}, nil
 }
 
 func readDesiredBudget(desired, statePath string) (applyBudget, error) {
@@ -126,16 +132,16 @@ func readDesiredBudget(desired, statePath string) (applyBudget, error) {
 	if err != nil {
 		return applyBudget{}, err
 	}
-	var state struct{ Services map[string]budgetService }
+	var state /*@@@*/ struct{ Services map[string]budgetService }
 	if err := json.Unmarshal(raw, &state); err != nil {
 		return applyBudget{}, fmt.Errorf("invalid desired apply budget input: %w", err)
 	}
-	var previous budgetPrevious
+	var previous /*@@@*/ budgetPrevious
 	if err := readDescriptor(statePath, &previous); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return applyBudget{}, fmt.Errorf("invalid previous activation budget: %w", err)
 	}
 	budget, err := calculateApplyBudget(state.Services, previous)
-	digest := sha256.Sum256(snapshot)
+	digest /*@@@*/ := sha256.Sum256(snapshot)
 	budget.DesiredSHA256 = hex.EncodeToString(digest[:])
 	return budget, err
 }
@@ -154,7 +160,7 @@ func runApplyBudget(args []string, input io.Reader, stdout, stderr io.Writer) in
 	var err error
 	switch {
 	case *stdin && *desired == "" && *state == "":
-		var packet struct {
+		var packet /*@@@*/ struct {
 			Document struct{ Services map[string]budgetService }
 			Previous budgetPrevious
 		}

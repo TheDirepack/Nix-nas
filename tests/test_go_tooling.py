@@ -137,6 +137,43 @@ class GoToolingTests(unittest.TestCase):
             with self.subTest(package=job.relative_to(go).as_posix()):
                 self.assertTrue(any(job.glob("*.go")), "gobra.json must sit in a Go package directory")
 
+    def test_v2_gobra_coverage_and_negative_controls_are_scheduled(self) -> None:
+        minimum_files = {
+            "cmd/nas-v2": {"comparison.go", "cleanup.go", "exec_runner.go"},
+            "internal/v2apply": {"bundle.go", "files.go", "roots.go"},
+            "internal/v2request": {
+                "blueprint.go",
+                "cockpit.go",
+                "directive.go",
+                "firewall.go",
+                "install.go",
+                "limits.go",
+                "placeholder.go",
+                "publication.go",
+                "rollback.go",
+                "session.go",
+                "systemd.go",
+            },
+        }
+        go = ROOT / "go"
+        for package, files in minimum_files.items():
+            with self.subTest(package=package):
+                directory = go / package
+                config = json.loads((directory / "gobra.json").read_text(encoding="utf-8"))
+                for filename in files:
+                    source = (directory / filename).read_text(encoding="utf-8")
+                    if config.get("only_files_with_header"):
+                        self.assertRegex(source, r"(?m)^// \+gobra$")
+                self.assertNotIn("input_files", config, "an input file filter can silently narrow proof coverage")
+                self.assertNotIn("exclude", config, "an exclusion can silently narrow proof coverage")
+        request_config = json.loads((go / "internal/v2request/gobra.json").read_text(encoding="utf-8"))
+        self.assertTrue(request_config.get("check_consistency"))
+
+        script = (ROOT / "scripts/gobra-check.sh").read_text(encoding="utf-8")
+        declared = re.search(r"negative_packages=\((.*?)\)", script, re.S)
+        assert declared is not None
+        self.assertTrue(minimum_files.keys() <= set(declared.group(1).split()))
+
     def test_ci_shards_run_every_proof_and_negative_control_once(self) -> None:
         go = ROOT / "go"
         script = (ROOT / "scripts/gobra-check.sh").read_text(encoding="utf-8")

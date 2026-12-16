@@ -29,6 +29,7 @@ func WithDeadline(parent Context, d time.Time) (r0 Context, r1 CancelFunc)
 
 // "returns a derived context"
 ensures r0 != nil
+ensures r1 != nil && r1 implements CancelSpec
 decreases _
 func WithTimeout(parent Context, timeout time.Duration) (r0 Context, r1 CancelFunc)
 
@@ -38,6 +39,9 @@ decreases _
 func WithoutCancel(parent Context) (r0 Context)
 
 type CancelCauseFunc = func(cause error)
+
+decreases _
+func CancelSpec()
 
 type CancelFunc = func()
 

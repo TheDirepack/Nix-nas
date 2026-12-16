@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -1142,5 +1143,26 @@ func TestComposeProjectCLIRejections(t *testing.T) {
 			}
 			runtimeProjectionStatus(t, status, input, tc.want, args(appRoot)...)
 		})
+	}
+}
+
+func TestCPUQuotaProjections(t *testing.T) {
+	for _, percent := range []float64{0.0000123, 0.1, 33.33333333333333, 50, 125, 800} {
+		resources := sessionResources{CPUQuotaPercent: &percent}
+		want := strconv.FormatFloat(percent/100, 'g', 12, 64)
+		args, err := resources.args()
+		if err != nil || !slices.Equal(args, []string{"--cpus", want}) {
+			t.Fatalf("session quota %v: %v, %v", percent, args, err)
+		}
+		if lines := quadletResourceLines(resources); !slices.Equal(lines, []string{"PodmanArgs=--cpus=" + want}) {
+			t.Fatalf("quadlet quota %v: %v", percent, lines)
+		}
+		builder := composeOverride{source: map[string]map[string]any{"web": {}}, overrides: map[string]map[string]any{}}
+		builder.resources(resources)
+		raw, err := json.Marshal(builder.overrides["web"]["cpus"])
+		var cpus float64
+		if err != nil || json.Unmarshal(raw, &cpus) != nil || cpus != percent/100 {
+			t.Fatalf("compose quota %v: %s, %v", percent, raw, err)
+		}
 	}
 }

@@ -12,3 +12,18 @@ func (d Duration) Seconds() (r0 float64)
 
 decreases _
 func (t Time) Format(layout string) (r0 string)
+
+const RFC3339Nano = "2006-01-02T15:04:05.999999999Z07:00"
+
+type Timer struct {
+	C <-chan Time
+}
+
+decreases _
+func NewTimer(d Duration) *Timer
+
+decreases _
+func (t *Timer) Stop() bool
+
+decreases _
+func (t Time) Compare(u Time) int

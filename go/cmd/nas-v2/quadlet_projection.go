@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -75,7 +74,7 @@ func (p *quadletPublication) addListener(id string, listener networkListener) er
 		}
 		value = fmt.Sprintf("%d-%d:%d-%d/%s", first, last, first, last, protocol)
 	}
-	p.lines = append(p.lines, "PublishPort="+systemdAttachmentQuote(value))
+	p.lines = append( /*@ perm(1/2), @*/ p.lines, "PublishPort="+systemdAttachmentQuote(value))
 	return nil
 }
 
@@ -83,8 +82,8 @@ func quadletPublishLines(service networkService, policy networkPolicy) ([]string
 	if policy.mode() != "isolated" {
 		return nil, nil
 	}
-	p := quadletPublication{bindHost: map[quadletPort]string{}, published: map[quadletPort]bool{}}
-	routeIDs := slices.Sorted(maps.Keys(service.Routes))
+	p /*@@@*/ := quadletPublication{bindHost: map[quadletPort]string{}, published: map[quadletPort]bool{}}
+	routeIDs := service.routeIDs()
 	for _, id := range routeIDs {
 		target := service.Routes[id].Target
 		if target.Type == "unix-http" {
@@ -99,7 +98,7 @@ func quadletPublishLines(service networkService, policy networkPolicy) ([]string
 		}
 		p.bindHost[quadletPort{"tcp", target.Port}] = bind
 	}
-	for _, id := range slices.Sorted(maps.Keys(service.Listeners)) {
+	for _, id := range service.listenerIDs() {
 		if err := p.addListener(id, service.Listeners[id]); err != nil {
 			return nil, err
 		}
@@ -111,7 +110,7 @@ func quadletPublishLines(service networkService, policy networkPolicy) ([]string
 			continue
 		}
 		bind := quadletLoopback[cmp.Or(target.Host, "127.0.0.1")]
-		p.lines = append(p.lines, "PublishPort="+systemdAttachmentQuote(fmt.Sprintf("%s:%d:%d/tcp", bind, target.Port, target.Port)))
+		p.lines = append( /*@ perm(1/2), @*/ p.lines, "PublishPort="+systemdAttachmentQuote(fmt.Sprintf("%s:%d:%d/tcp", bind, target.Port, target.Port)))
 		p.published[key] = true
 	}
 	return p.lines, nil
@@ -166,7 +165,7 @@ func quadletStorageLines(state quadletProjectionInput, service sessionService) (
 		if err != nil {
 			return nil, err
 		}
-		lines = append(lines, "Volume="+value)
+		lines = append( /*@ perm(1/2), @*/ lines, "Volume="+value)
 	}
 	return lines, nil
 }
@@ -189,7 +188,7 @@ func quadletCredentialLines(state quadletProjectionInput, service sessionService
 			if !required {
 				return nil, fmt.Errorf("optional OCI environment credential %q is not representable yet", id)
 			}
-			lines = append(lines, "EnvironmentFile="+systemdAttachmentQuote(source))
+			lines = append( /*@ perm(1/2), @*/ lines, "EnvironmentFile="+systemdAttachmentQuote(source))
 		case "file":
 			if !required {
 				return nil, fmt.Errorf("optional OCI file credential %q is not representable yet", id)
@@ -205,7 +204,7 @@ func quadletCredentialLines(state quadletProjectionInput, service sessionService
 			if err != nil {
 				return nil, err
 			}
-			lines = append(lines, "Volume="+value)
+			lines = append( /*@ perm(1/2), @*/ lines, "Volume="+value)
 		case "native-reference":
 			return nil, fmt.Errorf("OCI native-reference credential %q requires Podman secret reconciliation", id)
 		default:
@@ -218,16 +217,16 @@ func quadletCredentialLines(state quadletProjectionInput, service sessionService
 func quadletResourceLines(resources sessionResources) []string {
 	var lines []string
 	if resources.CPUQuotaPercent != nil {
-		lines = append(lines, "PodmanArgs=--cpus="+strconv.FormatFloat(*resources.CPUQuotaPercent/100, 'g', 12, 64))
+		lines = append( /*@ perm(1/2), @*/ lines, "PodmanArgs=--cpus="+strconv.FormatFloat(*resources.CPUQuotaPercent/100, 'g', 12, 64))
 	}
-	if resources.MemoryHighBytes != "" {
-		lines = append(lines, "PodmanArgs=--memory-reservation="+resources.MemoryHighBytes.String()+"b")
+	if resources.MemoryHighBytes.String() != "" {
+		lines = append( /*@ perm(1/2), @*/ lines, "PodmanArgs=--memory-reservation="+resources.MemoryHighBytes.String()+"b")
 	}
-	if resources.MemoryMaxBytes != "" {
-		lines = append(lines, "Memory="+resources.MemoryMaxBytes.String()+"b")
+	if resources.MemoryMaxBytes.String() != "" {
+		lines = append( /*@ perm(1/2), @*/ lines, "Memory="+resources.MemoryMaxBytes.String()+"b")
 	}
-	if resources.PidsMax != "" {
-		lines = append(lines, "PidsLimit="+resources.PidsMax.String())
+	if resources.PidsMax.String() != "" {
+		lines = append( /*@ perm(1/2), @*/ lines, "PidsLimit="+resources.PidsMax.String())
 	}
 	return lines
 }
@@ -241,10 +240,10 @@ func quadletSandboxLines(sandbox sessionSandbox) ([]string, error) {
 	}
 	var lines []string
 	if sandbox.ReadOnlyRoot == nil || *sandbox.ReadOnlyRoot {
-		lines = append(lines, "ReadOnly=true")
+		lines = append( /*@ perm(1/2), @*/ lines, "ReadOnly=true")
 	}
 	if sandbox.NoNewPrivileges == nil || *sandbox.NoNewPrivileges {
-		lines = append(lines, "NoNewPrivileges=true")
+		lines = append( /*@ perm(1/2), @*/ lines, "NoNewPrivileges=true")
 	}
 	for _, entry := range []struct {
 		key    string
@@ -257,21 +256,21 @@ func quadletSandboxLines(sandbox sessionSandbox) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		lines = append(lines, entry.key+"="+capabilities)
+		lines = append( /*@ perm(1/2), @*/ lines, entry.key+"="+capabilities)
 	}
 	for _, mount := range sandbox.Tmpfs {
 		path, err := validateSandboxPath("tmpfs path", mount.Path)
 		if err != nil {
 			return nil, err
 		}
-		if mount.SizeBytes != "" {
+		if mount.SizeBytes.String() != "" {
 			path += ":size=" + mount.SizeBytes.String()
 		}
 		value, err := quadletValue(path, "tmpfs")
 		if err != nil {
 			return nil, err
 		}
-		lines = append(lines, "Tmpfs="+value)
+		lines = append( /*@ perm(1/2), @*/ lines, "Tmpfs="+value)
 	}
 	return lines, nil
 }
@@ -303,7 +302,7 @@ func quadletAcceleratorLines(resources sessionResources) ([]string, error) {
 			if accelerator.Target != nil {
 				return nil, errors.New("CDI accelerator selectors may not declare a device-path target")
 			}
-			lines = append(lines, "PodmanArgs=--device="+systemdAttachmentQuote(accelerator.Device))
+			lines = append( /*@ perm(1/2), @*/ lines, "PodmanArgs=--device="+systemdAttachmentQuote(accelerator.Device))
 			continue
 		}
 		source, err := quadletDevicePath(accelerator.Device, "accelerator device")
@@ -323,7 +322,7 @@ func quadletAcceleratorLines(resources sessionResources) ([]string, error) {
 			return nil, err
 		}
 		// LookupAllStrv retains backslashes. Use adjacent quoted segments for quotes.
-		lines = append(lines, `AddDevice="`+strings.ReplaceAll(value, `"`, `"'"'"`)+`"`)
+		lines = append( /*@ perm(1/2), @*/ lines, `AddDevice="`+strings.ReplaceAll(value, `"`, `"'"'"`)+`"`)
 	}
 	return lines, nil
 }
@@ -427,9 +426,9 @@ func renderQuadletSections(unit, container, service []string) string {
 		{"Unit", unit}, {"Container", container}, {"Service", service},
 	} {
 		if len(section.values) != 0 {
-			lines = append(lines, "["+section.name+"]")
-			lines = append(lines, section.values...)
-			lines = append(lines, "")
+			lines = append( /*@ perm(1/2), @*/ lines, "["+section.name+"]")
+			lines = append( /*@ perm(1/2), @*/ lines, section.values...)
+			lines = append( /*@ perm(1/2), @*/ lines, "")
 		}
 	}
 	return strings.Join(lines, "\n")
@@ -460,11 +459,11 @@ func projectQuadlet(state quadletProjectionInput, network networkEffective, appR
 				if !v2request.SafeDirectiveValue(arg) {
 					return "", errors.New("OCI command argument contains a forbidden control character")
 				}
-				argv = append(argv, systemdAttachmentQuote(arg))
+				argv = append( /*@ perm(1/2), @*/ argv, systemdAttachmentQuote(arg))
 			}
-			container = append(container, "Exec="+strings.Join(argv, " "))
+			container = append( /*@ perm(1/2), @*/ container, "Exec="+strings.Join(argv, " "))
 		}
-		return renderQuadletSections(state.UnitLines, append(container, policy...), state.ServiceLines), nil
+		return renderQuadletSections(state.UnitLines, append( /*@ perm(1/2), @*/ container, policy...), state.ServiceLines), nil
 	case "quadlet":
 		text, err := readQuadletSource(appRoot, id, service.Runtime.Source)
 		if err != nil {
@@ -503,11 +502,11 @@ func runQuadletProjection(args []string, input io.Reader, stdout, stderr io.Writ
 	if err == nil && len(raw) > maxEffectiveBytes {
 		err = errors.New("effective Quadlet state exceeds its size limit")
 	}
-	var state quadletProjectionInput
+	var state /*@@@*/ quadletProjectionInput
 	if err == nil {
 		err = json.Unmarshal(raw, &state)
 	}
-	var network networkEffective
+	var network /*@@@*/ networkEffective
 	if err == nil {
 		err = json.Unmarshal(raw, &network)
 	}

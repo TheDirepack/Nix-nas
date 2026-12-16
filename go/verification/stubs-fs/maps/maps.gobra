@@ -1,0 +1,17 @@
+// +gobra
+
+package maps
+
+func Keys(m map[string]any) func(func(string) bool)
+func Clone(m map[string]any) map[string]any
+
+preserves acc(a, 1/1024)
+preserves acc(b, 1/1024)
+ensures same ==> len(a) == len(b)
+decreases _
+func Equal(a map[string]string, b map[string]string) (same bool)
+
+preserves acc(dst)
+preserves acc(src, 1/1024)
+decreases _
+func Copy(dst map[string]string, src map[string]string)

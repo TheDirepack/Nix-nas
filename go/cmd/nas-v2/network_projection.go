@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/netip"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -98,7 +99,7 @@ func containerNetworkRuntime(runtime string) bool {
 }
 
 func (effective networkEffective) requiresFirewall() (bool, error) {
-	for _, id := range slices.Sorted(maps.Keys(effective.Services)) {
+	for _, id := range effective.serviceIDs() {
 		service := effective.Services[id]
 		if !networkEnabled(service.Enabled) {
 			continue
@@ -167,11 +168,11 @@ type nativeFirewallProjection struct {
 }
 
 func (projection *nativeFirewallProjection) add(owner, target string, object any) error {
-	if _, exists := projection.objects[target]; exists {
+	if _, present := projection.objects[target]; present {
 		return fmt.Errorf("duplicate generated firewalld target %q", target)
 	}
 	projection.objects[target] = object
-	projection.owners = append(projection.owners, nativeOwner{owner, target})
+	projection.owners = append( /*@ perm(1/2), @*/ projection.owners, nativeOwner{owner, target})
 	return nil
 }
 
@@ -182,10 +183,10 @@ func (projection *nativeFirewallProjection) addPolicy(owner string, policy nativ
 func (projection *nativeFirewallProjection) output() nativeFirewallManifest {
 	result := nativeFirewallManifest{SchemaVersion: 2, Objects: make([]any, 0, len(projection.objects)), Owners: projection.owners}
 	for _, name := range slices.Sorted(maps.Keys(projection.objects)) {
-		result.Objects = append(result.Objects, projection.objects[name])
+		result.Objects = append( /*@ perm(1/2), @*/ result.Objects, projection.objects[name])
 	}
 	slices.SortFunc(result.Owners, func(a, b nativeOwner) int {
-		return cmp.Or(cmp.Compare(a.Service, b.Service), cmp.Compare(a.Target, b.Target))
+		return firstComparison(cmp.Compare(a.Service, b.Service), cmp.Compare(a.Target, b.Target))
 	})
 	return result
 }
@@ -199,7 +200,7 @@ func parseNetworkCIDR(raw string) (netip.Prefix, error) {
 		address, addressErr := netip.ParseAddr(ip)
 		parsed, maskErr := netip.ParseAddr(mask)
 		if addressErr == nil && maskErr == nil && address.Is4() && parsed.Is4() {
-			octets := parsed.As4()
+			octets /*@@@*/ := parsed.As4()
 			ones, bits := net.IPMask(octets[:]).Size()
 			if bits == 0 {
 				// IPv4 policies can express the prefix as a contiguous wildcard mask.
@@ -233,7 +234,7 @@ func egressRules(policy networkPolicy) ([]map[string]string, error) {
 		}
 		destination := prefix.String()
 		if len(allowed.Ports) == 0 {
-			rules = append(rules, map[string]string{"family": family, "destination": destination})
+			rules = append( /*@ perm(1/2), @*/ rules, map[string]string{"family": family, "destination": destination})
 			continue
 		}
 		for _, port := range uniquePorts(allowed.Ports) {
@@ -241,7 +242,7 @@ func egressRules(policy networkPolicy) ([]map[string]string, error) {
 				return nil, errors.New("allowedEgress ports are invalid")
 			}
 			for _, protocol := range []string{"tcp", "udp"} {
-				rules = append(rules, map[string]string{"family": family, "destination": destination,
+				rules = append( /*@ perm(1/2), @*/ rules, map[string]string{"family": family, "destination": destination,
 					"port": strconv.Itoa(port), "protocol": protocol})
 			}
 		}
@@ -250,9 +251,20 @@ func egressRules(policy networkPolicy) ([]map[string]string, error) {
 }
 
 func uniquePorts(ports []int) []int {
-	unique := slices.Clone(ports)
-	slices.Sort(unique)
-	return slices.Compact(unique)
+	if ports == nil {
+		return nil
+	}
+	unique := make([]int, len(ports))
+	copy(unique, ports /*@, perm(1/2) @*/)
+	sort.Ints(unique)
+	n := 0
+	for _, port := range unique {
+		if n == 0 || unique[n-1] != port {
+			unique[n] = port
+			n++
+		}
+	}
+	return unique[:n]
 }
 
 func (listener networkListener) port() (string, error) {
@@ -268,8 +280,15 @@ func (listener networkListener) port() (string, error) {
 	return port, nil
 }
 
-func comparePorts(a, b [2]string) int {
-	return cmp.Or(cmp.Compare(a[0], b[0]), cmp.Compare(a[1], b[1]))
+func uniquePortPairs(ports [][2]string) [][2]string {
+	if len(ports) < 2 {
+		return ports
+	}
+	result := slices.Clone(ports)
+	slices.SortFunc(result, func(a, b [2]string) int {
+		return firstComparison(cmp.Compare(a[0], b[0]), cmp.Compare(a[1], b[1]))
+	})
+	return slices.Compact(result)
 }
 
 func (service networkService) firewallListeners(host bool) ([][2]string, [][3]string, error) {
@@ -291,20 +310,19 @@ func (service networkService) firewallListeners(host bool) ([][2]string, [][3]st
 				return nil, nil, errors.New("listener targetPort is invalid")
 			}
 			if *listener.TargetPort != *listener.Exposure.Port {
-				forwards = append(forwards, [3]string{port, listener.Protocol, strconv.Itoa(*listener.TargetPort)})
+				forwards = append( /*@ perm(1/2), @*/ forwards, [3]string{port, listener.Protocol, strconv.Itoa(*listener.TargetPort)})
 				continue
 			}
 		}
-		ports = append(ports, [2]string{port, listener.Protocol})
+		ports = append( /*@ perm(1/2), @*/ ports, [2]string{port, listener.Protocol})
 	}
-	slices.SortFunc(ports, comparePorts)
-	return slices.Compact(ports), forwards, nil
+	return uniquePortPairs(ports), forwards, nil
 }
 
 func (service networkService) firewallRoutes() ([][2]string, error) {
 	ports := [][2]string{}
-	listeners := slices.Sorted(maps.Keys(service.Listeners))
-	for _, id := range slices.Sorted(maps.Keys(service.Routes)) {
+	listeners := service.listenerIDs()
+	for _, id := range service.routeIDs() {
 		target := service.Routes[id].Target
 		if target.Type == "unix-http" {
 			return nil, fmt.Errorf("isolated container route %q cannot use a host Unix-socket target", id)
@@ -322,10 +340,9 @@ func (service networkService) firewallRoutes() ([][2]string, error) {
 				break
 			}
 		}
-		ports = append(ports, [2]string{strconv.Itoa(port), "tcp"})
+		ports = append( /*@ perm(1/2), @*/ ports, [2]string{strconv.Itoa(port), "tcp"})
 	}
-	slices.SortFunc(ports, comparePorts)
-	return slices.Compact(ports), nil
+	return uniquePortPairs(ports), nil
 }
 
 func (projection *nativeFirewallProjection) serveIsolated(id, lanZone string, service networkService, policy networkPolicy) error {
@@ -356,7 +373,7 @@ func (projection *nativeFirewallProjection) serveIsolated(id, lanZone string, se
 		if port < 1 || port > 65535 {
 			return errors.New("allowedHostPorts values are invalid")
 		}
-		host.Ports = append(host.Ports, [2]string{strconv.Itoa(port), "tcp"}, [2]string{strconv.Itoa(port), "udp"})
+		host.Ports = append( /*@ perm(1/2), @*/ host.Ports, [2]string{strconv.Itoa(port), "tcp"}, [2]string{strconv.Itoa(port), "udp"})
 	}
 	lan := projectedPolicy(firewallName("l", id), "DROP", -100, zone, lanZone)
 	if policy.LanAccess {
@@ -371,12 +388,12 @@ func (projection *nativeFirewallProjection) serveIsolated(id, lanZone string, se
 	if len(routes) != 0 {
 		route := projectedPolicy(firewallName("r", id), "DROP", -50, "HOST", zone)
 		route.Ports = routes
-		policies = append(policies, route)
+		policies = append( /*@ perm(1/2), @*/ policies, route)
 	}
 	if len(listeners) != 0 {
 		listener := projectedPolicy(firewallName("i", id), "DROP", -50, lanZone, zone)
 		listener.Ports = listeners
-		policies = append(policies, listener)
+		policies = append( /*@ perm(1/2), @*/ policies, listener)
 	}
 	for _, projected := range policies {
 		if err := projection.addPolicy(id, projected); err != nil {
@@ -389,7 +406,7 @@ func (projection *nativeFirewallProjection) serveIsolated(id, lanZone string, se
 func (projection *nativeFirewallProjection) serveApplications(effective networkEffective, lanZone string) error {
 	host := projectedPolicy(firewallName("i", ":host-listeners"), "DROP", -50, lanZone, "HOST")
 	var owners []string
-	for _, id := range slices.Sorted(maps.Keys(effective.Services)) {
+	for _, id := range effective.serviceIDs() {
 		service := effective.Services[id]
 		if !networkEnabled(service.Enabled) {
 			continue
@@ -409,9 +426,9 @@ func (projection *nativeFirewallProjection) serveApplications(effective networkE
 				return err
 			}
 			if len(ports)+len(forwards) != 0 {
-				host.Ports = append(host.Ports, ports...)
-				host.ForwardPorts = append(host.ForwardPorts, forwards...)
-				owners = append(owners, id)
+				host.Ports = append( /*@ perm(1/2), @*/ host.Ports, ports...)
+				host.ForwardPorts = append( /*@ perm(1/2), @*/ host.ForwardPorts, forwards...)
+				owners = append( /*@ perm(1/2), @*/ owners, id)
 			}
 		case "none":
 			ports, _, err := service.firewallListeners(false)
@@ -428,10 +445,9 @@ func (projection *nativeFirewallProjection) serveApplications(effective networkE
 	if len(owners) == 0 {
 		return nil
 	}
-	slices.SortFunc(host.Ports, comparePorts)
-	host.Ports = slices.Compact(host.Ports)
+	host.Ports = uniquePortPairs(host.Ports)
 	slices.SortFunc(host.ForwardPorts, func(a, b [3]string) int {
-		return cmp.Or(cmp.Compare(a[0], b[0]), cmp.Compare(a[1], b[1]), cmp.Compare(a[2], b[2]))
+		return firstComparison(cmp.Compare(a[0], b[0]), cmp.Compare(a[1], b[1]), cmp.Compare(a[2], b[2]))
 	})
 	host.ForwardPorts = slices.Compact(host.ForwardPorts)
 	target := "policies/" + host.Name
@@ -439,7 +455,7 @@ func (projection *nativeFirewallProjection) serveApplications(effective networkE
 		return err
 	}
 	for _, owner := range owners[1:] {
-		projection.owners = append(projection.owners, nativeOwner{owner, target})
+		projection.owners = append( /*@ perm(1/2), @*/ projection.owners, nativeOwner{owner, target})
 	}
 	return nil
 }
@@ -476,7 +492,7 @@ func runFirewallProject(args []string, input io.Reader, stdout, stderr io.Writer
 			result, err = state.requiresFirewall()
 		}
 	case "all", "remote", "applications":
-		projection := nativeFirewallProjection{objects: map[string]any{}, owners: []nativeOwner{}}
+		projection /*@@@*/ := nativeFirewallProjection{objects: map[string]any{}, owners: []nativeOwner{}}
 		if *scope != "applications" {
 			remote := projectedPolicy(firewallName("m", "remote-admin"), "CONTINUE", -300, *lan, "HOST")
 			remote.Ports = [][2]string{{"22", "tcp"}, {"443", "tcp"}}
@@ -501,4 +517,40 @@ func runFirewallProject(args []string, input io.Reader, stdout, stderr io.Writer
 		return 1
 	}
 	return 0
+}
+
+// @ requires acc(effective.Services, _)
+// @ ensures forall i int :: { &keys[i] } 0 <= i && i < len(keys) ==> acc(&keys[i])
+func (effective networkEffective) serviceIDs() (keys []string) {
+	// @ invariant acc(effective.Services, _)
+	// @ invariant forall i int :: { &keys[i] } 0 <= i && i < len(keys) ==> acc(&keys[i])
+	for key := range effective.Services {
+		keys = append( /*@ perm(1/2), @*/ keys, key)
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+// @ requires acc(service.Listeners, _)
+// @ ensures forall i int :: { &keys[i] } 0 <= i && i < len(keys) ==> acc(&keys[i])
+func (service networkService) listenerIDs() (keys []string) {
+	// @ invariant acc(service.Listeners, _)
+	// @ invariant forall i int :: { &keys[i] } 0 <= i && i < len(keys) ==> acc(&keys[i])
+	for key := range service.Listeners {
+		keys = append( /*@ perm(1/2), @*/ keys, key)
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+// @ requires acc(service.Routes, _)
+// @ ensures forall i int :: { &keys[i] } 0 <= i && i < len(keys) ==> acc(&keys[i])
+func (service networkService) routeIDs() (keys []string) {
+	// @ invariant acc(service.Routes, _)
+	// @ invariant forall i int :: { &keys[i] } 0 <= i && i < len(keys) ==> acc(&keys[i])
+	for key := range service.Routes {
+		keys = append( /*@ perm(1/2), @*/ keys, key)
+	}
+	slices.Sort(keys)
+	return keys
 }

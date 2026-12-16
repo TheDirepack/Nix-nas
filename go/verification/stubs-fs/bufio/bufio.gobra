@@ -27,3 +27,17 @@ func (b *Reader) ReadSlice(delim byte) (line []byte, err error)
 
 type Reader struct {
 }
+
+type Scanner struct {}
+
+decreases _
+func NewScanner(r io.Reader) *Scanner
+
+decreases _
+func (s *Scanner) Scan() bool
+
+decreases _
+func (s *Scanner) Text() string
+
+decreases _
+func (s *Scanner) Err() error

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
 import pathlib
@@ -25,11 +26,12 @@ class SetupAdministratorGateTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = pathlib.Path(temporary.name)
+        reservations = self.enterContext(contextlib.ExitStack())
         ports = []
         for _ in range(3):
-            with socket.socket() as listener:
-                listener.bind(("127.0.0.1", 0))
-                ports.append(listener.getsockname()[1])
+            listener = reservations.enter_context(socket.socket())
+            listener.bind(("127.0.0.1", 0))
+            ports.append(listener.getsockname()[1])
         self.port, auth_port, backend_port = ports
         static = root / "share/nas-portal-wizard"
         static.mkdir(parents=True)
@@ -84,6 +86,7 @@ class SetupAdministratorGateTests(unittest.TestCase):
         config.write_text(bootstrap + "\n" + auth + backend)
         log = open(root / "caddy.log", "w+")
         self.addCleanup(log.close)
+        reservations.close()
         self.process = subprocess.Popen(
             [self.caddy, "run", "--config", str(config), "--adapter", "caddyfile"],
             stdout=log,
@@ -95,8 +98,11 @@ class SetupAdministratorGateTests(unittest.TestCase):
                 log.seek(0)
                 self.fail(log.read())
             try:
-                with socket.create_connection(("127.0.0.1", self.port), timeout=0.1):
-                    return
+                # The proxy can start accepting requests before its upstreams listen.
+                for port in ports:
+                    with socket.create_connection(("127.0.0.1", port), timeout=0.1):
+                        pass
+                return
             except OSError:
                 time.sleep(0.02)
         self.fail("Caddy did not start")

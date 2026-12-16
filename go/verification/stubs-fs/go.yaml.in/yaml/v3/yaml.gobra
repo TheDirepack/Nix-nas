@@ -1,0 +1,43 @@
+// +gobra
+
+package yaml
+
+import "io"
+
+type Kind uint32
+type Style uint32
+const DocumentNode Kind = 1
+const SequenceNode Kind = 2
+const MappingNode Kind = 4
+const ScalarNode Kind = 8
+const AliasNode Kind = 16
+
+type Node struct {
+    Kind Kind
+    Style Style
+    Tag string
+    Value string
+    Anchor string
+    Alias *Node
+    Content []*Node
+    Line int
+    Column int
+    HeadComment string
+    LineComment string
+    FootComment string
+}
+
+func (n *Node) ShortTag() string
+
+type Decoder struct {}
+func NewDecoder(r io.Reader) *Decoder
+func (d *Decoder) Decode(v any) error
+
+type Encoder struct {}
+func NewEncoder(w io.Writer) *Encoder
+func (e *Encoder) SetIndent(n int)
+func (e *Encoder) Encode(v any) error
+func (e *Encoder) Close() error
+
+decreases _
+func (n *Node) Encode(v any) error

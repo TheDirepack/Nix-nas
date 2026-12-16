@@ -21,3 +21,46 @@ func (r *Replacer) Replace(s string) (r0 string)
 
 type Replacer struct {
 }
+
+type Builder struct {}
+
+decreases _
+func (b *Builder) WriteString(s string) (int, error)
+
+decreases _
+func (b *Builder) WriteByte(c byte) error
+
+decreases _
+func (b *Builder) Write(p []byte) (int, error)
+
+decreases _
+func (b *Builder) String() string
+
+decreases _
+func (b *Builder) Len() int
+
+decreases _
+func (b *Builder) Grow(n int)
+
+decreases _
+func (b *Builder) WriteRune(r rune) (int, error)
+
+decreases _
+func (b *Builder) Reset()
+
+type Reader struct {}
+
+decreases _
+func NewReader(s string) *Reader
+
+requires forall i int :: { &p[i] } 0 <= i && i < len(p) ==> acc(&p[i])
+ensures forall i int :: { &p[i] } 0 <= i && i < len(p) ==> acc(&p[i])
+ensures 0 <= n && n <= len(p)
+decreases _
+func (r *Reader) Read(p []byte) (n int, err error)
+
+decreases _
+func CutPrefix(s string, prefix string) (string, bool)
+
+decreases _
+func Compare(a string, b string) int

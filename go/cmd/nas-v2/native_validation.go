@@ -32,25 +32,27 @@ func prepareCaddyValidation(dir *os.Root, hostname string, probes, content []byt
 	return dir.WriteFile("Caddyfile", []byte(wrapper), 0o600)
 }
 
-type validatorDiagnostic struct{ bytes.Buffer }
+type validatorDiagnostic struct{ Buffer bytes.Buffer }
 
+func (out *validatorDiagnostic) String() string { return out.Buffer.String() }
 func (out *validatorDiagnostic) Write(data []byte) (int, error) {
-	remaining := max(0, 4000-out.Len())
-	_, _ = out.Buffer.Write(data[:min(len(data), remaining)])
+	n := outputPrefix(len(data), 4000-out.Buffer.Len())
+	_, _ = out.Buffer.Write(data[:n])
 	return len(data), nil
 }
 
 func validateNativeArtifact(ctx context.Context, binary, command, hostname string, probes, content []byte) (err error) {
-	dir, err := os.MkdirTemp("", "nas-v2-validate-")
+	// @ share err
+	dir /*@@@*/, err := os.MkdirTemp("", "nas-v2-validate-")
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
-	root, err := os.OpenRoot(dir)
+	defer removeTreeInto(&err, dir)
+	root /*@@@*/, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, root.Close()) }()
+	defer closeInto(&err, root)
 
 	var args []string
 	var label string
@@ -61,11 +63,11 @@ func validateNativeArtifact(ctx context.Context, binary, command, hostname strin
 		args = []string{"validate", "--config", filepath.Join(dir, "Caddyfile"), "--adapter", "caddyfile"}
 		label = "Caddy rejected generated V2 configuration"
 	} else {
-		domain := filepath.Join(dir, "domain.xml")
+		vmDomain := filepath.Join(dir, "domain.xml")
 		if err := root.WriteFile("domain.xml", content, 0o600); err != nil {
 			return err
 		}
-		args = []string{domain}
+		args = []string{vmDomain}
 		label = "virt-xml-validate rejected derived domain XML"
 	}
 
@@ -82,12 +84,12 @@ func runPinnedValidator(ctx context.Context, binary, label, dir string, env []st
 		return fmt.Errorf("native validator must be an absolute safe path: %w", err)
 	}
 	deadline, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(deadline, pinned.String(), args...) // #nosec G204 G702 -- pinned validator and private staged file paths
+	defer cancel()                                                           /*@ as context.CancelSpec @*/
+	cmd := exec.CommandContext(deadline, pinned.String(), []string(args)...) // #nosec G204 G702 -- pinned validator and private staged file paths
 	cmd.Dir = dir
-	cmd.Env = append(cmd.Environ(), env...)
+	cmd.Env = append( /*@ perm(1/2), @*/ cmd.Environ(), env...)
 	cmd.WaitDelay = time.Second
-	var diagnostic validatorDiagnostic
+	var diagnostic /*@@@*/ validatorDiagnostic
 	cmd.Stdout, cmd.Stderr = &diagnostic, &diagnostic
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("%s: %w: %s", label, err, strings.TrimSpace(diagnostic.String()))

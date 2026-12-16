@@ -64,6 +64,8 @@ decreases _
 func LookPath(file string) (r0 string, r1 error)
 
 type Cmd struct {
+	Env []string
+	Dir string
 	Args []string
 	Stdin io.Reader
 	Stdout io.Writer
@@ -75,6 +77,7 @@ type Cmd struct {
 }
 
 type ExitError struct {
+	Stderr []byte
 	ProcessState *os.ProcessState
 }
 
@@ -86,3 +89,12 @@ func (e *ExitError) ExitCode() int
 ensures typeOf(r0) == type[syscall.WaitStatus]
 decreases _
 func (e *ExitError) Sys() (r0 any)
+
+decreases _
+func (c *Cmd) Output() ([]byte, error)
+
+decreases _
+func (c *Cmd) Environ() []string
+
+decreases _
+func (c *Cmd) CombinedOutput() ([]byte, error)

@@ -35,14 +35,15 @@ func (e *PathError) Error() string
 decreases _
 func (m FileMode) IsRegular() (r0 bool)
 
-decreases _
+pure
+decreases
 func (m FileMode) Perm() (r0 FileMode)
 
 decreases _
 func ValidPath(name string) (r0 bool)
 
 decreases _
-func WalkDir(fsys FS, root string, fn any) (r0 error)
+func WalkDir(fsys FS, root string, fn WalkDirFunc) (r0 error)
 
 type DirEntry interface {
 	Info() (r0 FileInfo, r1 error)
@@ -94,3 +95,8 @@ type PathError struct {
 type WalkDirFunc = func(path string, d DirEntry, err error) error
 
 var ErrNotExist error
+
+var ErrExist error
+
+decreases _
+func ReadDir(fsys FS, name string) ([]DirEntry, error)

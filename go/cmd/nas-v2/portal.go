@@ -145,12 +145,15 @@ func projectPortal(state portalEffective, adminGroup string) (portalProjection, 
 		if err != nil {
 			return portalProjection{}, fmt.Errorf("route %s: %w", id, err)
 		}
-		order := cmp.Or(route.Portal.Order, "0")
+		order := route.Portal.Order
+		if order.String() == "" {
+			order = json.Number("0")
+		}
 		priority, err := portalOrder(order)
 		if err != nil {
 			return portalProjection{}, fmt.Errorf("route %s: %w", id, err)
 		}
-		result.Entries = append(result.Entries, portalEntry{
+		result.Entries = append( /*@ perm(1/2), @*/ result.Entries, portalEntry{
 			ID: id, Service: route.Service, Route: route.Route,
 			Label:       cmp.Or(route.Portal.Title, service.Name, route.Service),
 			Description: cmp.Or(route.Portal.Description, service.Description),
@@ -159,7 +162,7 @@ func projectPortal(state portalEffective, adminGroup string) (portalProjection, 
 		})
 	}
 	slices.SortStableFunc(result.Entries, func(a, b portalEntry) int {
-		return cmp.Or(a.priority.Cmp(b.priority), cmp.Compare(a.Category, b.Category),
+		return firstComparison(a.priority.Cmp(b.priority), cmp.Compare(a.Category, b.Category),
 			cmp.Compare(a.Label, b.Label), cmp.Compare(a.ID, b.ID))
 	})
 	return result, nil
@@ -172,7 +175,7 @@ func runPortal(args []string, input io.Reader, stdout, stderr io.Writer) int {
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
 		return 2
 	}
-	var state portalEffective
+	var state /*@@@*/ portalEffective
 	raw, err := io.ReadAll(io.LimitReader(input, maxEffectiveBytes+1))
 	if err != nil || len(raw) > maxEffectiveBytes || json.Unmarshal(raw, &state) != nil {
 		fmt.Fprintln(stderr, "invalid portal projection input")

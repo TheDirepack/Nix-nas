@@ -1,0 +1,30 @@
+// +gobra
+
+package xml
+
+import "io"
+
+type Name struct {
+    Space string
+    Local string
+}
+type Attr struct {
+    Name Name
+    Value string
+}
+type StartElement struct {
+    Name Name
+    Attr []Attr
+}
+type EndElement struct {
+    Name Name
+}
+type CharData []byte
+type Directive []byte
+type Decoder struct {}
+
+func (s StartElement) Copy() StartElement
+func NewDecoder(r io.Reader) *Decoder
+func (d *Decoder) InputOffset() int64
+func (d *Decoder) Token() (any, error)
+func EscapeText(w io.Writer, s []byte) error
