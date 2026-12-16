@@ -86,6 +86,9 @@
         "go/internal/identity/syncthing_test.go",
         "go/internal/identity/launcher_test.go",
         "go/internal/identity/plan_test.go",
+        "go/internal/identity/approval_test.go",
+        "go/internal/identity/freshness_test.go",
+        "go/internal/identityplan/identityplan_test.go",
         "tests/test_setup_application_retirement.py",
         "tests/test_cli_surfaces.py"
       ]

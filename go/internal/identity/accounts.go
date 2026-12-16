@@ -12,9 +12,11 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/identityplan"
 	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournal"
 )
@@ -257,11 +259,42 @@ func ApplyAccountPlan(a Authentik, cfg Config, plan AccountPlan, confirmPassword
 	return result, nil
 }
 
+// accountState is one reading of the accounts and groups in Authentik.
 type accountState struct {
-	byName      map[string]UserRecord
-	order       []string
-	groupByName map[GroupName]GroupRecord
-	nameByPK    map[string]GroupName
+	byName         map[string]UserRecord
+	order          []string
+	groupByName    map[GroupName]GroupRecord
+	nameByPK       map[string]GroupName
+	administrators []string
+}
+
+func readAccountState(a Authentik) (*accountState, error) {
+	groups, err := a.Groups()
+	if err != nil {
+		return nil, err
+	}
+	users, err := a.Users()
+	if err != nil {
+		return nil, err
+	}
+	state := &accountState{byName: map[string]UserRecord{}, groupByName: map[GroupName]GroupRecord{}, nameByPK: groupNames(groups)}
+	for _, group := range groups {
+		if group.Rejected == "" {
+			state.groupByName[group.Name] = group
+		}
+	}
+	for _, user := range users {
+		if _, dup := state.byName[user.Username]; !dup {
+			state.order = append(state.order, user.Username)
+		}
+		state.byName[user.Username] = user
+	}
+	administrators, err := EnabledAdministratorNames(users, groups)
+	if err != nil {
+		return nil, err
+	}
+	state.administrators = sortedUsernames(administrators)
+	return state, nil
 }
 
 func (s *accountState) roles(user UserRecord) GroupSet {
@@ -331,15 +364,9 @@ func runAccountPlan(a Authentik, cfg Config, journal *opjournal.OperationJournal
 	}); err != nil {
 		return ApplyResult{}, err
 	}
-	groups, err := a.Groups()
+	state, err := readAccountState(a)
 	if err != nil {
 		return ApplyResult{}, err
-	}
-	state := &accountState{byName: map[string]UserRecord{}, groupByName: map[GroupName]GroupRecord{}, nameByPK: groupNames(groups)}
-	for _, group := range groups {
-		if group.Rejected == "" {
-			state.groupByName[group.Name] = group
-		}
 	}
 	var missing []string
 	for _, role := range Roles() {
@@ -350,16 +377,6 @@ func runAccountPlan(a Authentik, cfg Config, journal *opjournal.OperationJournal
 	if len(missing) > 0 {
 		sort.Strings(missing)
 		return ApplyResult{}, syncErr("Reserved groups are missing after bootstrap: %s", strings.Join(missing, ", "))
-	}
-	users, err := a.Users()
-	if err != nil {
-		return ApplyResult{}, err
-	}
-	for _, user := range users {
-		if _, dup := state.byName[user.Username]; !dup {
-			state.order = append(state.order, user.Username)
-		}
-		state.byName[user.Username] = user
 	}
 	desiredNames := map[string]struct{}{}
 	for _, account := range plan.Accounts {
@@ -394,31 +411,9 @@ func runAccountPlan(a Authentik, cfg Config, journal *opjournal.OperationJournal
 		}
 	}
 
-	liveAdministrators := func() (map[Username]struct{}, error) {
-		liveUsers, err := a.Users()
-		if err != nil {
-			return nil, err
-		}
-		liveGroups, err := a.Groups()
-		if err != nil {
-			return nil, err
-		}
-		return EnabledAdministratorNames(liveUsers, liveGroups)
-	}
-	requireRetention := func(username string) error {
-		live, err := liveAdministrators()
-		if err != nil {
-			return err
-		}
-		if !identityrule.AnotherAdministrator(sortedUsernames(live), username) {
-			return syncErr("Refusing to demote or deactivate %s: no other enabled explicit %s administrator", username, RoleAdmin())
-		}
-		return nil
-	}
-
-	currentAdministrators, err := EnabledAdministratorNames(users, groups)
-	if err != nil {
-		return ApplyResult{}, err
+	currentAdministrators := map[Username]struct{}{}
+	for _, name := range state.administrators {
+		currentAdministrators[Username{s: name}] = struct{}{}
 	}
 	resulting := map[Username]struct{}{}
 	for name := range currentAdministrators {
@@ -464,27 +459,6 @@ func runAccountPlan(a Authentik, cfg Config, journal *opjournal.OperationJournal
 	for _, index := range order {
 		account := plan.Accounts[index]
 		username := account.Username.String()
-		current, exists := state.byName[username]
-		attributes := Attributes{}
-		if exists {
-			attributes = current.Attributes.Clone()
-		}
-		for key, value := range account.Attributes {
-			attributes[key] = value
-		}
-		attributes[managedAttribute] = json.RawMessage("true")
-		desiredPKs := map[string]PK{}
-		if exists {
-			// Application capability assignments are Authentik-owned and
-			// outside the base roles, so account setup preserves them.
-			desiredPKs = state.nonRolePKs(current)
-		}
-		for role := range account.Roles {
-			pk := state.groupByName[role].PK
-			desiredPKs[pk.String()] = pk
-		}
-		groupPKs := sortedPKList(desiredPKs)
-
 		coreStep := "account:" + username
 		if journal.StepComplete(coreStep) {
 			if prior, _ := asMap(journal.Result(coreStep))["action"].(string); prior == "created" {
@@ -492,39 +466,20 @@ func runAccountPlan(a Authentik, cfg Config, journal *opjournal.OperationJournal
 			} else {
 				updated = append(updated, username)
 			}
-			if !exists {
+			if _, exists := state.byName[username]; !exists {
 				return ApplyResult{}, syncErr("Completed journal step has no current Authentik user: %s", username)
 			}
 		} else {
-			action := "updated"
 			if err := runStepWithResult(journal, coreStep, func() (map[string]any, error) {
-				if !exists {
-					record, err := a.CreateUser(NewUser{Username: username, Path: "users", Type: "internal", Name: account.Name,
-						Email: account.Email, IsActive: account.Active, Groups: groupPKs, Attributes: attributes})
-					if err != nil {
-						return nil, err
-					}
-					current, exists, action = record, true, "created"
-					state.byName[username] = record
-					state.order = append(state.order, username)
-					created = append(created, username)
-					return map[string]any{"username": username, "action": action}, nil
-				}
-				if !account.Active || !account.Roles.Has(RoleAdmin()) {
-					if err := requireRetention(username); err != nil {
-						return nil, err
-					}
-				}
-				pk, err := current.DetailPK()
+				action, err := writeAccount(a, account)
 				if err != nil {
 					return nil, err
 				}
-				name, email, active := account.Name, account.Email, account.Active
-				if err := a.UpdateUser(pk, UserPatch{Name: &name, Email: &email, IsActive: &active,
-					Groups: &groupPKs, Attributes: &attributes}); err != nil {
-					return nil, err
+				if action == "created" {
+					created = append(created, username)
+				} else {
+					updated = append(updated, username)
 				}
-				updated = append(updated, username)
 				return map[string]any{"username": username, "action": action}, nil
 			}); err != nil {
 				return ApplyResult{}, err
@@ -536,13 +491,7 @@ func runAccountPlan(a Authentik, cfg Config, journal *opjournal.OperationJournal
 			if err := journal.StartStep(passwordStep); err != nil {
 				return ApplyResult{}, err
 			}
-			if err := func() error {
-				pk, err := current.DetailPK()
-				if err != nil {
-					return err
-				}
-				return a.SetPassword(pk, *account.Password)
-			}(); err != nil {
+			if err := writePassword(a, account); err != nil {
 				if recordErr := recordAccountStepFailure(journal, passwordStep, err); recordErr != nil {
 					return ApplyResult{}, recordErr
 				}
@@ -563,18 +512,7 @@ func runAccountPlan(a Authentik, cfg Config, journal *opjournal.OperationJournal
 			}
 			step := "deactivate:" + username
 			if err := runStep(journal, step, map[string]any{"username": username, "deactivated": true}, func() error {
-				kept := state.nonRolePKs(current)
-				disabled := state.groupByName[RoleDisabled()].PK
-				kept[disabled.String()] = disabled
-				if err := requireRetention(username); err != nil {
-					return err
-				}
-				pk, err := current.DetailPK()
-				if err != nil {
-					return err
-				}
-				inactive, groups := false, sortedPKList(kept)
-				return a.UpdateUser(pk, UserPatch{IsActive: &inactive, Groups: &groups})
+				return deactivateAccount(a, username)
 			}); err != nil {
 				return ApplyResult{}, err
 			}
@@ -582,9 +520,13 @@ func runAccountPlan(a Authentik, cfg Config, journal *opjournal.OperationJournal
 		}
 	}
 
-	observed, err := liveAdministrators()
+	final, err := readAccountState(a)
 	if err != nil {
 		return ApplyResult{}, err
+	}
+	observed := map[Username]struct{}{}
+	for _, name := range final.administrators {
+		observed[Username{s: name}] = struct{}{}
 	}
 	if len(observed) == 0 || !maps.Equal(observed, resulting) {
 		return ApplyResult{}, syncErr("Account plan administrator read-back does not match the intended enabled nas_admin members")
@@ -601,6 +543,122 @@ func runAccountPlan(a Authentik, cfg Config, journal *opjournal.OperationJournal
 		return ApplyResult{}, err
 	}
 	return result, nil
+}
+
+// accountRefusal explains a refused account request.
+func accountRefusal(refusal identityplan.Refusal, username string) error {
+	switch refusal {
+	case identityplan.NoOtherAdministrator:
+		return syncErr("Refusing to demote or deactivate %s: no other enabled explicit %s administrator", username, RoleAdmin())
+	case identityplan.Foreign:
+		return syncErr("Refusing to deactivate %s: it is not managed by account setup", username)
+	}
+	return refused(refusal, username)
+}
+
+// writeAccount creates or updates one planned account from a reading taken for
+// this request: its groups, attributes and the administrators that remain are
+// the ones in Authentik now.
+func writeAccount(a Authentik, account Account) (action string, err error) {
+	username := account.Username.String()
+	fresh, err := readAccountState(a)
+	if err != nil {
+		return "", err
+	}
+	current, exists := fresh.byName[username]
+	attributes := Attributes{}
+	if exists {
+		attributes = current.Attributes.Clone()
+	}
+	for key, value := range account.Attributes {
+		attributes[key] = value
+	}
+	attributes[managedAttribute] = json.RawMessage("true")
+	desiredPKs := map[string]PK{}
+	if exists {
+		// Application capability assignments are Authentik-owned and
+		// outside the base roles, so account setup preserves them.
+		desiredPKs = fresh.nonRolePKs(current)
+	}
+	for role := range account.Roles {
+		pk := fresh.groupByName[role].PK
+		desiredPKs[pk.String()] = pk
+	}
+	groupPKs := sortedPKList(desiredPKs)
+	admin := account.Roles.Has(RoleAdmin())
+	if !exists {
+		ap, refusal := newRead().ApproveCreateUser(username, account.Active, admin, false)
+		if refusal != identityplan.Approved {
+			return "", accountRefusal(refusal, username)
+		}
+		if _, err := a.CreateUser(ap, NewUser{Username: username, Path: "users", Type: "internal", Name: account.Name,
+			Email: account.Email, IsActive: account.Active, Groups: groupPKs, Attributes: attributes}); err != nil {
+			return "", err
+		}
+		return "created", nil
+	}
+	pk, err := current.DetailPK()
+	if err != nil {
+		return "", err
+	}
+	ap, refusal := newRead().ApproveUpdateUser(username, strconv.FormatInt(pk, 10), account.Active, admin, fresh.administrators)
+	if refusal != identityplan.Approved {
+		return "", accountRefusal(refusal, username)
+	}
+	name, email, active := account.Name, account.Email, account.Active
+	if err := a.UpdateUser(ap, UserPatch{Name: &name, Email: &email, IsActive: &active,
+		Groups: &groupPKs, Attributes: &attributes}); err != nil {
+		return "", err
+	}
+	return "updated", nil
+}
+
+// writePassword sets the password of a planned account that exists now.
+func writePassword(a Authentik, account Account) error {
+	username := account.Username.String()
+	fresh, err := readAccountState(a)
+	if err != nil {
+		return err
+	}
+	current, exists := fresh.byName[username]
+	if !exists {
+		return syncErr("Authentik user %s is missing", username)
+	}
+	pk, err := current.DetailPK()
+	if err != nil {
+		return err
+	}
+	ap, refusal := newRead().ApprovePassword(username, strconv.FormatInt(pk, 10))
+	if refusal != identityplan.Approved {
+		return accountRefusal(refusal, username)
+	}
+	return a.SetPassword(ap, *account.Password)
+}
+
+// deactivateAccount disables an account that setup manages and the plan no
+// longer lists, if another enabled administrator remains.
+func deactivateAccount(a Authentik, username string) error {
+	fresh, err := readAccountState(a)
+	if err != nil {
+		return err
+	}
+	current, exists := fresh.byName[username]
+	if !exists {
+		return syncErr("Authentik user %s is missing", username)
+	}
+	kept := fresh.nonRolePKs(current)
+	disabled := fresh.groupByName[RoleDisabled()].PK
+	kept[disabled.String()] = disabled
+	pk, err := current.DetailPK()
+	if err != nil {
+		return err
+	}
+	ap, refusal := newRead().ApproveDeactivate(username, strconv.FormatInt(pk, 10), hasManagedMark(current), fresh.administrators)
+	if refusal != identityplan.Approved {
+		return accountRefusal(refusal, username)
+	}
+	inactive, groups := false, sortedPKList(kept)
+	return a.UpdateUser(ap, UserPatch{IsActive: &inactive, Groups: &groups})
 }
 
 // runStepWithResult is runStep for steps whose result is known only after

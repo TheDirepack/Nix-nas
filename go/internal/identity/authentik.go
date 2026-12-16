@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/identityplan"
 	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 )
@@ -23,12 +25,12 @@ var RequiredProxyScopes = []string{"openid", "email", "profile", "entitlements",
 
 const (
 	embeddedOutpostManaged = "goauthentik.io/outposts/embedded"
-	setupApplicationSlug   = "nas-setup"
+	setupApplicationSlug   = identityplan.SetupSlug
 
 	// AutomationRole is the Authentik role granted to the runtime service account.
-	AutomationRole = "NAS automation"
+	AutomationRole = identityplan.AutomationRole
 	// #nosec G101 -- public Authentik token identifier.
-	automationTokenIdentifier = "nas-automation-api"
+	automationTokenIdentifier = identityplan.TokenIdentifier
 )
 
 // GroupsResult reports the base-role reconciliation.
@@ -101,26 +103,35 @@ func findGroup(groups []GroupRecord, name GroupName) (GroupRecord, bool) {
 }
 
 // EnsureGroups creates or corrects the base identity roles and guarantees an
-// explicit administrator member.
+// explicit administrator member. Every request follows a read of the groups.
 func EnsureGroups(a Authentik) (GroupsResult, error) {
-	existing, err := a.Groups()
-	if err != nil {
-		return GroupsResult{}, err
-	}
 	result := GroupsResult{CreatedGroups: []string{}, CorrectedSuperuserGroups: []string{},
 		Note: RoleAdmin().String() + " is the only Authentik superuser group. It may contain " +
 			"multiple fully trusted administrators; application capability assignments remain Authentik-owned."}
+	roles := roleNames()
 	for _, role := range Roles() {
 		wantSuperuser := role == RoleAdmin()
+		existing, err := a.Groups()
+		if err != nil {
+			return GroupsResult{}, err
+		}
 		current, found := findGroup(existing, role)
 		switch {
 		case !found:
-			if err := a.CreateGroup(role, wantSuperuser); err != nil {
+			ap, refusal := newRead().ApproveGroup(role.String(), RoleAdmin().String(), "", roles, wantSuperuser, true)
+			if refusal != identityplan.Approved {
+				return GroupsResult{}, refused(refusal, role.String())
+			}
+			if err := a.CreateGroup(ap); err != nil {
 				return GroupsResult{}, err
 			}
 			result.CreatedGroups = append(result.CreatedGroups, role.String())
 		case current.Superuser != wantSuperuser:
-			if err := a.SetGroupSuperuser(current.PK, wantSuperuser); err != nil {
+			ap, refusal := newRead().ApproveGroup(role.String(), RoleAdmin().String(), current.PK.String(), roles, wantSuperuser, false)
+			if refusal != identityplan.Approved {
+				return GroupsResult{}, refused(refusal, role.String())
+			}
+			if err := a.SetGroupSuperuser(ap); err != nil {
 				return GroupsResult{}, err
 			}
 			result.CorrectedSuperuserGroups = append(result.CorrectedSuperuserGroups, role.String())
@@ -153,7 +164,12 @@ func EnsureGroups(a Authentik) (GroupsResult, error) {
 		if err != nil {
 			return GroupsResult{}, syncErr("Authentik akadmin does not expose the numeric user ID required for group membership")
 		}
-		if err := a.AddGroupUser(admin.PK, pk); err != nil {
+		ap, refusal := newRead().ApproveBootstrapMember(admin.Name.String(), RoleAdmin().String(), admin.PK.String(),
+			user.Username, strconv.FormatInt(pk, 10), len(administrators))
+		if refusal != identityplan.Approved {
+			return GroupsResult{}, refused(refusal, user.Username)
+		}
+		if err := a.AddGroupUser(ap); err != nil {
 			return GroupsResult{}, err
 		}
 		name := bootstrapAdministrator
@@ -162,6 +178,15 @@ func EnsureGroups(a Authentik) (GroupsResult, error) {
 	}
 	return GroupsResult{}, syncErr("%s has no enabled members and the default akadmin account "+
 		"could not be found. Add an enabled user explicitly to the group.", RoleAdmin())
+}
+
+func roleNames() []string {
+	roles := Roles()
+	names := make([]string, len(roles))
+	for i, role := range roles {
+		names[i] = role.String()
+	}
+	return names
 }
 
 type flowSlot struct{ field, slug string }
@@ -392,12 +417,16 @@ func ensureProxyApplication(a Authentik, spec proxySpec) (LauncherResult, error)
 			// A failed PATCH may have reached Authentik before the client saw
 			// the failure, so the snapshot is restored too.
 			providerCommitted = true
-			if err := a.UpdateProxyProvider(providerPK, desiredProvider); err != nil {
+			if err := updateProvider(a, providerName, providerPK, desiredProvider); err != nil {
 				return err
 			}
 		} else {
 			providerCreateAttempted = true
-			created, err := a.CreateProxyProvider(desiredProvider)
+			ap, err := providerApproval(identityplan.CreateProvider, providerName, PK{})
+			if err != nil {
+				return err
+			}
+			created, err := a.CreateProxyProvider(ap, desiredProvider)
 			if err != nil {
 				return err
 			}
@@ -412,12 +441,12 @@ func ensureProxyApplication(a Authentik, spec proxySpec) (LauncherResult, error)
 		payload.Provider = &linked
 		if applicationExisting {
 			applicationRestoreNeeded = true
-			if err := a.UpdateApplication(slug, payload); err != nil {
+			if err := changeApplication(a, identityplan.UpdateApplication, payload); err != nil {
 				return err
 			}
 		} else {
 			applicationCreateAttempted = true
-			if err := a.CreateApplication(payload); err != nil {
+			if err := changeApplication(a, identityplan.CreateApplication, payload); err != nil {
 				return err
 			}
 		}
@@ -435,7 +464,7 @@ func ensureProxyApplication(a Authentik, spec proxySpec) (LauncherResult, error)
 		}
 		if !slices.Contains(providersBefore, providerPK) || configChanged {
 			outpostRestoreNeeded = true
-			return a.UpdateOutpost(outpost.PK, update)
+			return updateOutpost(a, *outpost, update)
 		}
 		return nil
 	}
@@ -482,25 +511,86 @@ func ensureProxyApplication(a Authentik, spec proxySpec) (LauncherResult, error)
 		}
 	}
 	if outpostRestoreNeeded {
-		rollback("embedded outpost", func() error { return a.UpdateOutpost(outpost.PK, rollbackOutpost) })
+		rollback("embedded outpost", func() error { return updateOutpost(a, *outpost, rollbackOutpost) })
 	}
 	switch {
 	case applicationExisting && applicationRestoreNeeded:
-		rollback("application", func() error { return a.UpdateApplication(slug, applicationRestore) })
+		rollback("application", func() error { return changeApplication(a, identityplan.UpdateApplication, applicationRestore) })
 	case applicationCommitted:
-		rollback("application", func() error { return a.DeleteApplication(slug) })
+		rollback("application", func() error { return deleteApplication(a, slug) })
 	}
 	switch {
 	case providerExisting && providerCommitted:
-		rollback("provider", func() error { return a.UpdateProxyProvider(providerPK, providerRestore) })
+		rollback("provider", func() error { return updateProvider(a, providerName, providerPK, providerRestore) })
 	case providerCommitted && !providerPK.IsZero():
-		rollback("provider", func() error { return a.DeleteProxyProvider(providerPK) })
+		rollback("provider", func() error { return deleteProvider(a, providerName, providerPK) })
 	}
 	if len(rollbackErrors) > 0 {
 		return LauncherResult{}, syncErrFrom(applyErr, "Authentik %s reconciliation failed and rollback incomplete: %s",
 			providerName, strings.Join(rollbackErrors, "; "))
 	}
 	return LauncherResult{}, applyErr
+}
+
+// The launcher objects are fixed by name, so their approvals depend on no
+// live state.
+func providerApproval(kind identityplan.Kind, name string, key PK) (*identityplan.Approval, error) {
+	ap, refusal := newRead().ApproveProvider(kind, name, key.String())
+	if refusal != identityplan.Approved {
+		return nil, refused(refusal, name)
+	}
+	return ap, nil
+}
+
+func updateProvider(a Authentik, name string, key PK, settings ProviderSettings) error {
+	ap, err := providerApproval(identityplan.UpdateProvider, name, key)
+	if err != nil {
+		return err
+	}
+	return a.UpdateProxyProvider(ap, settings)
+}
+
+func deleteProvider(a Authentik, name string, key PK) error {
+	ap, err := providerApproval(identityplan.DeleteProvider, name, key)
+	if err != nil {
+		return err
+	}
+	return a.DeleteProxyProvider(ap)
+}
+
+func applicationApproval(kind identityplan.Kind, slug string) (*identityplan.Approval, error) {
+	ap, refusal := newRead().ApproveApplication(kind, slug)
+	if refusal != identityplan.Approved {
+		return nil, refused(refusal, slug)
+	}
+	return ap, nil
+}
+
+func changeApplication(a Authentik, kind identityplan.Kind, settings ApplicationSettings) error {
+	ap, err := applicationApproval(kind, settings.Slug)
+	if err != nil {
+		return err
+	}
+	if kind == identityplan.CreateApplication {
+		return a.CreateApplication(ap, settings)
+	}
+	return a.UpdateApplication(ap, settings)
+}
+
+func deleteApplication(a Authentik, slug string) error {
+	ap, err := applicationApproval(identityplan.DeleteApplication, slug)
+	if err != nil {
+		return err
+	}
+	return a.DeleteApplication(ap)
+}
+
+func updateOutpost(a Authentik, outpost OutpostRecord, update OutpostUpdate) error {
+	ap, refusal := newRead().ApproveOutpost(outpost.PK.String(), outpost.IsEmbedded())
+	if refusal != identityplan.Approved {
+		return refused(refusal, "the embedded outpost")
+	}
+	return a.UpdateOutpost(ap, update)
 }
 
 func rawString(s string) json.RawMessage {
@@ -513,7 +603,7 @@ func rawString(s string) json.RawMessage {
 func EnsurePortalProxy(a Authentik, host PublicHost, authentikPath string) (LauncherResult, error) {
 	browser := rawString("https://" + host.String() + authentikPath + "/")
 	return ensureProxyApplication(a, proxySpec{
-		providerName: "NAS Portal", slug: "nas-portal",
+		providerName: identityplan.PortalProvider, slug: identityplan.PortalSlug,
 		externalHost: "https://" + host.String(), internalHost: "http://127.0.0.1:8080",
 		outpostConfigPatch: OutpostConfig{
 			"authentik_host":         browser,
@@ -524,13 +614,13 @@ func EnsurePortalProxy(a Authentik, host PublicHost, authentikPath string) (Laun
 
 // EnsureCockpitLauncher exposes Cockpit as a launcher application behind forward auth.
 func EnsureCockpitLauncher(a Authentik, host PublicHost) (LauncherResult, error) {
-	return ensureProxyApplication(a, proxySpec{providerName: "NAS Cockpit", slug: "nas-cockpit",
+	return ensureProxyApplication(a, proxySpec{providerName: identityplan.CockpitProvider, slug: identityplan.CockpitSlug,
 		externalHost: "https://" + host.String() + "/cockpit/", internalHost: "http://127.0.0.1:9092"})
 }
 
 // EnsureSetupLauncher exposes first-start setup as one transactional update.
 func EnsureSetupLauncher(a Authentik, host PublicHost) (LauncherResult, error) {
-	return ensureProxyApplication(a, proxySpec{providerName: "NAS Setup", slug: setupApplicationSlug,
+	return ensureProxyApplication(a, proxySpec{providerName: identityplan.SetupProvider, slug: setupApplicationSlug,
 		externalHost: "https://" + host.String() + "/setup/", internalHost: "http://127.0.0.1:8980",
 		metadata: &appMetadata{description: "First-start setup for the NAS appliance", publisher: "NAS"}})
 }
@@ -552,7 +642,7 @@ func RetireSetupApplication(a Authentik) (RetireResult, error) {
 	if !present {
 		return RetireResult{Slug: setupApplicationSlug, Absent: true}, nil
 	}
-	if err := a.DeleteApplication(setupApplicationSlug); err != nil {
+	if err := deleteApplication(a, setupApplicationSlug); err != nil {
 		if !IsSyncError(err) {
 			return RetireResult{}, err
 		}
@@ -593,36 +683,84 @@ func (t RuntimeTokens) Disclose() error {
 // Destroy wipes both tokens.
 func (t RuntimeTokens) Destroy() { secret.DestroyAll(t.Runtime, t.Outpost) }
 
+// automationAccount reads the runtime service account. An account of another
+// type with that name could log in, so it is refused instead of adopted.
+func automationAccount(a Authentik) (UserRecord, int64, error) {
+	user, err := a.FindUser(identityrule.AutomationUser)
+	if err != nil {
+		return UserRecord{}, 0, err
+	}
+	if user == nil {
+		return UserRecord{}, 0, syncErr("Authentik account %s is not an enabled service account", identityrule.AutomationUser)
+	}
+	if user.Type != identityplan.ServiceAccountType || !user.Active {
+		return UserRecord{}, 0, syncErr("Authentik account %s is not an enabled service account", identityrule.AutomationUser)
+	}
+	pk, err := user.DetailPK()
+	if err != nil {
+		return UserRecord{}, 0, syncErr("Authentik automation service account has no numeric primary key")
+	}
+	return *user, pk, nil
+}
+
 // automationUser returns the key of the runtime service account, creating it
-// if needed. An account of another type with that name could log in, so it is
-// refused instead of adopted.
+// if needed.
 func automationUser(a Authentik) (int64, error) {
 	user, err := a.FindUser(identityrule.AutomationUser)
 	if err != nil {
 		return 0, err
 	}
 	if user == nil {
-		return a.CreateServiceAccount(identityrule.AutomationUser)
+		ap, refusal := newRead().ApproveServiceAccount(identityrule.AutomationUser, false)
+		if refusal != identityplan.Approved {
+			return 0, refused(refusal, identityrule.AutomationUser)
+		}
+		return a.CreateServiceAccount(ap)
 	}
-	if user.Type != "service_account" || !user.Active {
-		return 0, syncErr("Authentik account %s is not an enabled service account", identityrule.AutomationUser)
-	}
-	pk, err := user.DetailPK()
+	_, pk, err := automationAccount(a)
+	return pk, err
+}
+
+func tokenApproval(a Authentik, create bool) (*identityplan.Approval, error) {
+	account, pk, err := automationAccount(a)
 	if err != nil {
-		return 0, syncErr("Authentik automation service account has no numeric primary key")
+		return nil, err
 	}
-	return pk, nil
+	token, err := a.FindToken(automationTokenIdentifier)
+	if err != nil {
+		return nil, err
+	}
+	tokenUser := ""
+	if token != nil {
+		if token.Intent != "api" {
+			return nil, syncErr("Authentik token %s does not belong to %s", automationTokenIdentifier, identityrule.AutomationUser)
+		}
+		tokenUser = token.User.String()
+	}
+	if create != (token == nil) {
+		return nil, syncErr("Authentik token %s changed while the runtime token was prepared", automationTokenIdentifier)
+	}
+	ap, refusal := newRead().ApproveToken(create, automationTokenIdentifier, account.Username, account.Type,
+		strconv.FormatInt(pk, 10), tokenUser, account.Active)
+	if refusal == identityplan.Foreign {
+		return nil, syncErr("Authentik token %s does not belong to %s", automationTokenIdentifier, identityrule.AutomationUser)
+	}
+	if refusal != identityplan.Approved {
+		return nil, refused(refusal, automationTokenIdentifier)
+	}
+	return ap, nil
 }
 
 // ProvisionRuntimeToken creates the automation service account, grants it
-// the automation role, and issues a fresh runtime token.
+// the automation role, and issues a fresh runtime token. Every request
+// follows a new read of the account it changes.
 func ProvisionRuntimeToken(a Authentik, roleWait time.Duration) (RuntimeTokens, error) {
-	userPK, err := automationUser(a)
-	if err != nil {
+	if _, err := automationUser(a); err != nil {
 		return RuntimeTokens{}, err
 	}
 
 	var role *RoleRecord
+	var err error
 	deadline := now().Add(max(roleWait, 0))
 	for attempt := 1; ; attempt++ {
 		if role, err = a.FindRole(AutomationRole); err != nil {
@@ -637,7 +775,16 @@ func ProvisionRuntimeToken(a Authentik, roleWait time.Duration) (RuntimeTokens, 
 		}
 		sleep(min(retryDelay(attempt, ""), remaining))
 	}
-	if err := a.AddRoleUser(role.PK, userPK); err != nil {
+	account, userPK, err := automationAccount(a)
+	if err != nil {
+		return RuntimeTokens{}, err
+	}
+	grant, refusal := newRead().ApproveRoleGrant(role.Name, role.PK.String(), account.Username, account.Type,
+		strconv.FormatInt(userPK, 10), account.Active)
+	if refusal != identityplan.Approved {
+		return RuntimeTokens{}, refused(refusal, AutomationRole)
+	}
+	if err := a.AddRoleUser(grant); err != nil {
 		return RuntimeTokens{}, err
 	}
 
@@ -659,8 +806,11 @@ func ProvisionRuntimeToken(a Authentik, roleWait time.Duration) (RuntimeTokens, 
 		return RuntimeTokens{}, err
 	}
 	if token == nil {
-		if err := a.CreateToken(TokenSettings{Identifier: automationTokenIdentifier, Intent: "api", User: userPK,
-			Description: "NixOS NAS runtime identity reconciliation"}); err != nil {
+		ap, err := tokenApproval(a, true)
+		if err != nil {
+			return RuntimeTokens{}, err
+		}
+		if err := a.CreateToken(ap, "NixOS NAS runtime identity reconciliation"); err != nil {
 			return RuntimeTokens{}, err
 		}
 	} else if token.Intent != "api" || token.User != NewPKInt(userPK) {
@@ -677,7 +827,10 @@ func ProvisionRuntimeToken(a Authentik, roleWait time.Duration) (RuntimeTokens, 
 	}
 	runtimeToken, err := secret.NewAPIToken(key.Secret(), "runtime token")
 	if err == nil {
-		err = a.SetTokenKey(automationTokenIdentifier, runtimeToken)
+		var ap *identityplan.Approval
+		if ap, err = tokenApproval(a, false); err == nil {
+			err = a.SetTokenKey(ap, runtimeToken)
+		}
 	}
 	if err != nil {
 		secret.DestroyAll(key, outpostToken)
@@ -808,7 +961,11 @@ func RetireBootstrapAdministrator(a Authentik, administrator string) (RetireBoot
 		if err != nil {
 			return RetireBootstrapResult{}, err
 		}
-		if err := a.DeleteUser(pk); err != nil {
+		ap, refusal := newRead().ApproveRetireBootstrap(strconv.FormatInt(pk, 10), administrator, sortedUsernames(administrators))
+		if refusal != identityplan.Approved {
+			return RetireBootstrapResult{}, refused(refusal, bootstrapAdministrator)
+		}
+		if err := a.DeleteUser(ap); err != nil {
 			return RetireBootstrapResult{}, err
 		}
 	}

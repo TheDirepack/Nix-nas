@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/identityplan"
 	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournal"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
@@ -96,7 +97,8 @@ func (s *fakeST) Devices() ([]ObservedDevice, error) {
 	return out, nil
 }
 
-func (s *fakeST) PutDevice(d SyncthingDevice) error {
+func (s *fakeST) PutDevice(ap *identityplan.Approval, d SyncthingDevice) error {
+	taken(s.t, ap, identityplan.PutDevice)
 	if s.failPut != nil {
 		return s.failPut
 	}
@@ -105,7 +107,8 @@ func (s *fakeST) PutDevice(d SyncthingDevice) error {
 	return nil
 }
 
-func (s *fakeST) PutFolder(f SyncthingFolder) error {
+func (s *fakeST) PutFolder(ap *identityplan.Approval, f SyncthingFolder) error {
+	taken(s.t, ap, identityplan.PutFolder)
 	if s.failPut != nil {
 		return s.failPut
 	}
@@ -114,8 +117,8 @@ func (s *fakeST) PutFolder(f SyncthingFolder) error {
 	return nil
 }
 
-func (s *fakeST) DeleteFolder(folder FolderID) error {
-	id := folder.String()
+func (s *fakeST) DeleteFolder(ap *identityplan.Approval) error {
+	id := taken(s.t, ap, identityplan.DeleteFolder).Subject()
 	s.calls = append(s.calls, "DELETE folder "+id)
 	if err := s.deleteErr["folder:"+id]; err != nil {
 		if HTTPStatus(err) == 404 {
@@ -127,7 +130,8 @@ func (s *fakeST) DeleteFolder(folder FolderID) error {
 	return nil
 }
 
-func (s *fakeST) DeleteDevice(id DeviceID) error {
+func (s *fakeST) DeleteDevice(ap *identityplan.Approval) error {
+	id := devID(taken(s.t, ap, identityplan.DeleteDevice).Subject())
 	s.calls = append(s.calls, "DELETE device "+id.String())
 	if err := s.deleteErr["device:"+id.String()]; err != nil {
 		if HTTPStatus(err) == 404 {
@@ -143,7 +147,11 @@ func (s *fakeST) LocalDevice() (DeviceID, error) { return devID(deviceCarol), ni
 
 func (s *fakeST) RestartRequired() (bool, error) { return s.restart, nil }
 
-func (s *fakeST) Restart() error { s.calls = append(s.calls, "POST restart"); return nil }
+func (s *fakeST) Restart(ap *identityplan.Approval) error {
+	taken(s.t, ap, identityplan.Restart)
+	s.calls = append(s.calls, "POST restart")
+	return nil
+}
 
 func (s *fakeST) mutations() []string {
 	var out []string

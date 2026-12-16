@@ -18,6 +18,7 @@ negative_packages=(
   internal/firewallrule
   internal/hardening
   internal/hostfs
+  internal/identityplan
   internal/identityrule
   internal/keepass
   internal/lineio
@@ -94,6 +95,7 @@ declare -A unit_seconds=(
   ["baseline internal/config"]=78
   ["baseline internal/hardening"]=11
   ["baseline internal/hostfs"]=16
+  ["baseline internal/identityplan"]=30
   ["baseline internal/identityrule"]=33
   ["baseline internal/keepass"]=178
   ["baseline internal/lineio"]=26
@@ -120,6 +122,7 @@ declare -A unit_seconds=(
   ["negative internal/config"]=303
   ["negative internal/hardening"]=15
   ["negative internal/hostfs"]=91
+  ["negative internal/identityplan"]=900
   ["negative internal/identityrule"]=922
   ["negative internal/keepass"]=235
   ["negative internal/lineio"]=58
@@ -510,8 +513,37 @@ if ((check_negative && !failed)); then
     exit "$failed"
   fi
 
+  if [[ "$negative_job" == internal/identityplan ]]; then
+    check_mutation approval 's/^\tif r.spent {$/\tif false {/' '(ap == nil) == old(r.spent)'
+    check_mutation approval 's/if a == nil || a.used || a.target.kind != kind/if a == nil || a.target.kind != kind/' 'a != nil && !old(a.used)'
+    check_mutation approval 's/ || a.target.kind != kind || kind == NoKind {/ || kind == NoKind {/' 'old(a.target.kind) == kind'
+    check_mutation authentik '/^func (r \*Read) ApproveCreateUser/,/^}/ s/if identityrule.Reserved(username) {/if false {/' '!identityrule.ReservedSpec(username) && !present'
+    check_mutation authentik '/^func (r \*Read) ApproveCreateUser/,/^}/ s/^\tif present {$/\tif false {/' '!identityrule.ReservedSpec(username) && !present'
+    check_mutation authentik '/^func (r \*Read) ApproveUpdateUser/,/^}/ s/if !active || !admin {/if false {/' 'administrators[at] != username'
+    check_mutation authentik '/^func (r \*Read) ApproveUpdateUser/,/^}/ s/if !identityrule.ValidKey(ref) {/if false {/' 'identityrule.ValidKeySpec(ref) && (active || !admin)'
+    check_mutation authentik '/^func (r \*Read) ApprovePassword/,/^}/ s/if identityrule.Reserved(username) {/if false {/' '!identityrule.ReservedSpec(username) && identityrule.ValidKeySpec(ref)'
+    check_mutation authentik '/^func (r \*Read) ApproveDeactivate/,/^}/ s/if !managed {/if false {/' 'managed && identityrule.ValidKeySpec(ref)'
+    check_mutation authentik '/^func (r \*Read) ApproveDeactivate/,/^}/ s/if !other {/if false {/' 'administrators[at] != username'
+    check_mutation authentik 's/if !member(administrators, replacement) {/if false {/' 'replacement elem seq(administrators)'
+    check_mutation authentik 's/if identityrule.Reserved(replacement) {/if false {/' '!identityrule.ReservedSpec(replacement)'
+    check_mutation authentik 's/ || superuser != (name == administrators) {/ {/' 'superuser == (name == administrators)'
+    check_mutation authentik 's/ || enabledAdministrators != 0 {/ {/' 'enabledAdministrators == 0'
+    check_mutation authentik '/^func (r \*Read) ApproveRoleGrant/,/^}/ s/ || !active {/ {/' 'userType == ServiceAccountType && active'
+    check_mutation authentik 's/if tokenUser != userRef {/if false {/' 'tokenUser == userRef'
+    check_mutation authentik 's/^\tif name != PortalProvider \&\& name != CockpitProvider \&\& name != SetupProvider {$/\tif false {/' 'name == PortalProvider || name == CockpitProvider || name == SetupProvider'
+    check_mutation authentik 's/^\tif slug != PortalSlug \&\& slug != CockpitSlug \&\& slug != SetupSlug {$/\tif false {/' 'slug == PortalSlug || slug == CockpitSlug || slug == SetupSlug'
+    check_mutation authentik 's/^\tif !embedded {$/\tif false {/' 'embedded && identityrule.ValidKeySpec(ref)'
+    check_mutation authentik 's/if name != identityrule.AutomationUser {/if false {/' 'name == identityrule.AutomationUser'
+    check_mutation syncthing '/^func (r \*Read) ApprovePutFolder/,/^}/ s/; found {/; false {/' '!(id elem seq(observed)) || (id elem seq(owned))'
+    check_mutation syncthing '/^func (r \*Read) ApprovePutDevice/,/^}/ s/; found {/; false {/' '!(id elem seq(observed)) || (id elem seq(owned))'
+    check_mutation syncthing '/^func (r \*Read) ApproveDeleteFolder/,/^}/ s/if !identityrule.MayDelete(id, owned, observed, desired) {/if false {/' '(id elem seq(owned)) && (id elem seq(observed)) && !(id elem seq(desired))'
+    check_mutation syncthing '/^func (r \*Read) ApproveDeleteDevice/,/^}/ s/if !identityrule.MayDelete(id, owned, observed, desired) {/if false {/' 'identityrule.ValidDeviceSpec(id) && (id elem seq(owned)) && (id elem seq(observed)) && !(id elem seq(desired))'
+    check_mutation syncthing 's/if !required {/if false {/' 'Assertion required might not hold'
+    exit "$failed"
+  fi
+
   if [[ "$negative_job" == internal/identityrule ]]; then
-    check_mutation names '/^\treturn/ s/ || s == AutomationUser || / || /' 'res == (s == BootstrapUser'
+    check_mutation names '/^func Reserved(/,/^}/ s/ || s == AutomationUser || / || /' 'res == ReservedSpec(s)'
     check_mutation names "/^func ValidKey/,/^}/ s/ \&\& c != '-' {/ \&\& c != '-' \&\& c != '.' {/" 'keySpec(s[' 'Loop invariant might not be preserved'
     check_mutation names "/^func ValidDevice/,/^}/ s/if c != '-' {/if false {/" 'deviceSpec(' 'Loop invariant might not be preserved'
     check_mutation names 's/if !setuprule.ValidUsername(user) {/if false {/' 'len(user) <= 64'
