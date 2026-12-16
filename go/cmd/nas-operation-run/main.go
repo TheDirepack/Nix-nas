@@ -8,11 +8,11 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"strings"
 	"sync"
 	"syscall"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
+	"github.com/TheDirepack/Nix-nas/go/internal/oplockrule"
 )
 
 const (
@@ -44,38 +44,31 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return fail(stderr, true, usage.message)
 	}
 	token := os.Getenv(oplock.CoordinationTokenEnv)
-
-	if opts.validateCurrent {
-		if len(opts.command) > 0 {
-			return fail(stderr, true, "--validate-current does not accept a command")
-		}
-		if token == "" {
-			fmt.Fprintf(stderr, "%s: no parent operation coordination token is present\n", prog)
-			return exitParentFailed
-		}
-		if err := oplock.ValidateCoordinationToken(token, opts.classes); err != nil {
-			return reportValidation(stderr, err)
-		}
-		return 0
-	}
-
-	if !opts.hasAction || opts.action == "" {
-		return fail(stderr, true, "--action is required when launching a command")
-	}
 	command := opts.command
 	if len(command) > 0 && command[0] == "--" {
 		command = command[1:]
 	}
-	if len(command) == 0 {
-		return fail(stderr, true, "a command is required after --")
-	}
-	environment := os.Environ()
 
-	if token != "" {
+	switch oplockrule.Decide(opts.validateCurrent, len(opts.command) > 0, token != "", opts.hasAction && opts.action != "", len(command) > 0) {
+	case oplockrule.PlanCommandNotAllowed:
+		return fail(stderr, true, "--validate-current does not accept a command")
+	case oplockrule.PlanNoParent:
+		fmt.Fprintf(stderr, "%s: no parent operation coordination token is present\n", prog)
+		return exitParentFailed
+	case oplockrule.PlanValidate:
 		if err := oplock.ValidateCoordinationToken(token, opts.classes); err != nil {
 			return reportValidation(stderr, err)
 		}
-		return invoke(stderr, command, environment, opts.forwardTermination)
+		return 0
+	case oplockrule.PlanNeedAction:
+		return fail(stderr, true, "--action is required when launching a command")
+	case oplockrule.PlanNeedCommand:
+		return fail(stderr, true, "a command is required after --")
+	case oplockrule.PlanInherit:
+		if err := oplock.ValidateCoordinationToken(token, opts.classes); err != nil {
+			return reportValidation(stderr, err)
+		}
+		return invoke(stderr, command, oplockrule.ReplaceEnv(os.Environ(), oplock.CoordinationTokenEnv, token), opts.forwardTermination)
 	}
 
 	operation, err := oplock.Acquire(opts.action, opts.classes, oplock.Options{})
@@ -88,7 +81,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return fail(stderr, false, err.Error())
 	}
 	defer operation.Release()
-	environment = setEnv(environment, oplock.CoordinationTokenEnv, operation.Active.CoordinationToken)
+	environment := oplockrule.ReplaceEnv(os.Environ(), oplock.CoordinationTokenEnv, operation.Active.CoordinationToken)
 	return invoke(stderr, command, environment, opts.forwardTermination)
 }
 
@@ -101,33 +94,13 @@ func reportValidation(stderr io.Writer, err error) int {
 	return fail(stderr, false, err.Error())
 }
 
-func setEnv(environment []string, key, value string) []string {
-	prefix := key + "="
-	out := make([]string, 0, len(environment)+1)
-	for _, entry := range environment {
-		if !strings.HasPrefix(entry, prefix) {
-			out = append(out, entry)
-		}
-	}
-	return append(out, prefix+value)
-}
-
 // lookPath resolves name against the child's PATH, as Python's Popen does.
 func lookPath(name string, environment []string) (string, error) {
-	if strings.Contains(name, "/") {
-		return name, nil
+	candidates, direct := oplockrule.Candidates(name, environment)
+	if direct {
+		return candidates[0], nil
 	}
-	search := "/bin:/usr/bin"
-	for _, entry := range environment {
-		if value, ok := strings.CutPrefix(entry, "PATH="); ok {
-			search = value
-		}
-	}
-	for _, dir := range strings.Split(search, ":") {
-		if dir == "" {
-			dir = "."
-		}
-		candidate := dir + "/" + name
+	for _, candidate := range candidates {
 		if info, err := os.Stat(candidate); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
 			return candidate, nil
 		}

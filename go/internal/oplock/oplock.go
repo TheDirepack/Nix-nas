@@ -21,6 +21,8 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/oplockrule"
 )
 
 const (
@@ -44,20 +46,8 @@ func defaultRoot() string {
 	return "/run/nas-operations"
 }
 
-var knownClasses = map[string]struct{}{
-	"appliance": {}, "first-start": {}, "identity": {}, "network": {}, "runtime": {},
-	"secrets": {}, "state": {}, "storage": {}, "update": {},
-}
-
 // KnownClasses returns the sorted operation class names.
-func KnownClasses() []string {
-	names := make([]string, 0, len(knownClasses))
-	for name := range knownClasses {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return names
-}
+func KnownClasses() []string { return oplockrule.Classes() }
 
 // OperationBusyError reports that another privileged mutation owns the lock.
 type OperationBusyError struct{ Message string }
@@ -110,31 +100,16 @@ func (r OperationReservation) AsJSON() map[string]any {
 	return map[string]any{"action": r.Action, "classes": append([]string{}, r.Classes...), "token": r.Token}
 }
 
-func validateClass(name string) (string, error) {
-	if _, ok := knownClasses[name]; !ok {
-		return "", &ValueError{Message: "Unknown appliance operation class: " + name}
-	}
-	return name, nil
-}
-
 // NormalizeClasses validates, deduplicates and sorts operation classes.
 func NormalizeClasses(classes []string) ([]string, error) {
-	seen := map[string]struct{}{}
-	for _, name := range classes {
-		if _, err := validateClass(name); err != nil {
-			return nil, err
-		}
-		seen[name] = struct{}{}
-	}
-	if len(seen) == 0 {
+	normalized, status, at := oplockrule.Normalize(classes)
+	switch status {
+	case oplockrule.ClassesUnknown:
+		return nil, &ValueError{Message: "Unknown appliance operation class: " + classes[at]}
+	case oplockrule.ClassesEmpty:
 		return nil, &ValueError{Message: "At least one operation class is required"}
 	}
-	out := make([]string, 0, len(seen))
-	for name := range seen {
-		out = append(out, name)
-	}
-	sort.Strings(out)
-	return out, nil
+	return normalized, nil
 }
 
 // EnsureRoot validates (and, only when unprivileged tests allow it, creates)
@@ -286,35 +261,6 @@ func bootID() string {
 	return "unavailable"
 }
 
-func classesCover(held, requested []string) bool {
-	members := map[string]struct{}{}
-	for _, name := range held {
-		members[name] = struct{}{}
-	}
-	if _, ok := members["appliance"]; ok {
-		return true
-	}
-	for _, name := range requested {
-		if _, ok := members[name]; !ok {
-			return false
-		}
-	}
-	return true
-}
-
-func tokenValid(token string) bool {
-	if len(token) != 32 {
-		return false
-	}
-	for i := 0; i < len(token); i++ {
-		c := token[i]
-		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
-			return false
-		}
-	}
-	return true
-}
-
 func newToken() (string, error) {
 	var raw [16]byte
 	if _, err := rand.Read(raw[:]); err != nil {
@@ -325,8 +271,8 @@ func newToken() (string, error) {
 
 // ValidateCoordinationToken verifies that the appliance flock is live and owned by token.
 func ValidateCoordinationToken(token string, classes []string) error {
-	if !tokenValid(token) {
-		return busy("The parent operation coordination token is malformed")
+	if !oplockrule.TokenValid(token) {
+		return admissionError(oplockrule.TokenMalformed)
 	}
 	requested, err := NormalizeClasses(classes)
 	if err != nil {
@@ -337,21 +283,38 @@ func ValidateCoordinationToken(token string, classes []string) error {
 		return err
 	}
 	defer file.Close()
+	lockHeld := false
 	if err := tryLock(file, false); err == nil {
 		unlock(file)
-		return busy("The parent operation no longer owns the appliance mutation lock")
 	} else if !isWouldBlock(err) {
 		return err
+	} else {
+		lockHeld = true
 	}
-	value := readMetadata(file)
-	if value == nil || value["token"] != token {
-		return busy("The appliance mutation lock is owned by a different operation")
+	var recordToken string
+	var held []string
+	heldOK := false
+	if lockHeld {
+		if value := readMetadata(file); value != nil {
+			recordToken, _ = value["token"].(string)
+			held, heldOK = stringList(value["classes"])
+		}
 	}
-	held, ok := stringList(value["classes"])
-	if !ok || !classesCover(held, requested) {
-		return busy("The parent operation does not cover the requested mutation class")
+	if verdict := oplockrule.Admit(lockHeld, recordToken, token, held, heldOK, requested); verdict != oplockrule.Admitted {
+		return admissionError(verdict)
 	}
 	return nil
+}
+
+func admissionError(verdict oplockrule.Verdict) error {
+	return &OperationBusyError{Message: admissionMessages[verdict]}
+}
+
+var admissionMessages = map[oplockrule.Verdict]string{
+	oplockrule.TokenMalformed: "The parent operation coordination token is malformed",
+	oplockrule.LockNotHeld:    "The parent operation no longer owns the appliance mutation lock",
+	oplockrule.OtherOwner:     "The appliance mutation lock is owned by a different operation",
+	oplockrule.NotCovered:     "The parent operation does not cover the requested mutation class",
 }
 
 func stringList(value any) ([]string, bool) {
@@ -420,7 +383,7 @@ func ReserveOperation(action string, classes []string) (OperationReservation, er
 
 // CancelReservation validates the request token; reservations hold no state.
 func CancelReservation(token string) error {
-	if !tokenValid(token) {
+	if !oplockrule.TokenValid(token) {
 		return &ValueError{Message: "Invalid operation request token"}
 	}
 	return nil

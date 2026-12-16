@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
+	"github.com/TheDirepack/Nix-nas/go/internal/oplockrule"
 )
 
 const prog = "nas-operation-run"
@@ -185,13 +185,9 @@ func parseArgs(args []string) (options, *usageError) {
 			if err != nil {
 				return opts, err
 			}
-			valid := false
-			for _, name := range oplock.KnownClasses() {
-				valid = valid || name == value
-			}
-			if !valid {
+			if !oplockrule.Known(value) {
 				choices := make([]string, 0, 9)
-				for _, name := range oplock.KnownClasses() {
+				for _, name := range oplockrule.Classes() {
 					choices = append(choices, pyRepr(name))
 				}
 				return opts, &usageError{message: fmt.Sprintf("argument --class: invalid choice: %s (choose from %s)", pyRepr(value), strings.Join(choices, ", "))}

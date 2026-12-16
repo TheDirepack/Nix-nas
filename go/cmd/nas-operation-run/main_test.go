@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -372,4 +373,59 @@ func TestWithoutForwardTerminationSIGTERMKillsCoordinatorAndReleasesLock(t *test
 		t.Fatal(err)
 	}
 	acquired.Release()
+}
+
+func TestInheritedDuplicateTokenEntriesForwardOnlyTheValidatedToken(t *testing.T) {
+	root := setup(t)
+	parent, err := oplock.Acquire("parent", []string{"state"}, oplock.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parent.Release()
+	token := parent.Active.CoordinationToken
+	out := filepath.Join(t.TempDir(), "token")
+	// Only a raw fork can present a repeated key; the Go runtime keeps the first.
+	environment := append(removeEnv(os.Environ(), oplock.CoordinationTokenEnv),
+		"NAS_OPERATION_RUN_TEST_MAIN=1", "NAS_OPERATION_ROOT="+root,
+		oplock.CoordinationTokenEnv+"="+token, oplock.CoordinationTokenEnv+"=not-the-token")
+	argv := []string{os.Args[0], "--action", "nested", "--class", "state", "--", "bash", "-c",
+		`printf %s "$` + oplock.CoordinationTokenEnv + `" > "$1"`, "sh", out}
+	pid, err := syscall.ForkExec(os.Args[0], argv, &syscall.ProcAttr{
+		Env: environment, Files: []uintptr{os.Stdin.Fd(), os.Stdout.Fd(), os.Stderr.Fd()},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var status syscall.WaitStatus
+	if _, err := syscall.Wait4(pid, &status, 0, nil); err != nil || status.ExitStatus() != 0 {
+		t.Fatalf("wait: %v, status %v", err, status)
+	}
+	if got, _ := os.ReadFile(out); string(got) != token {
+		t.Fatalf("child saw token %q, validated %q", got, token)
+	}
+}
+
+func TestLookPathUsesOnlyTheGivenEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	for name, mode := range map[string]os.FileMode{"tool": 0o755, "plain": 0o644} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(dir, "subdir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", "/nonexistent")
+	environment := []string{"PATH=/nonexistent2:" + dir}
+	if got, err := lookPath("tool", environment); err != nil || got != filepath.Join(dir, "tool") {
+		t.Fatalf("lookPath(tool) = %q, %v", got, err)
+	}
+	for _, name := range []string{"plain", "subdir", "missing"} {
+		if got, err := lookPath(name, environment); err == nil || !errors.Is(err, syscall.ENOENT) {
+			t.Fatalf("lookPath(%s) = %q, %v", name, got, err)
+		}
+	}
+	if got, err := lookPath("./relative", environment); err != nil || got != "./relative" {
+		t.Fatalf("lookPath(./relative) = %q, %v", got, err)
+	}
 }
