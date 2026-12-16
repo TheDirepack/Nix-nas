@@ -165,7 +165,10 @@ class V2ReferenceTests(unittest.TestCase):
         from tests.v2_reference import nas_v2_network as network
 
         _, projection = network.compile_projection({"services": {}}, lan_zone="trusted")
-        self.assertEqual(projection["objects"][0]["ports"], [["22", "tcp"], ["80", "tcp"], ["443", "tcp"], ["443", "udp"], ["5353", "udp"]])
+        self.assertEqual(
+            projection["objects"][0]["ports"],
+            [["22", "tcp"], ["80", "tcp"], ["443", "tcp"], ["443", "udp"], ["5353", "udp"]],
+        )
         interfaces = (ROOT / "docs/src/reference/interfaces.md").read_text(encoding="utf-8")
         self.assertIn("`/cockpit/`", interfaces)
         self.assertNotIn("9092", interfaces)
