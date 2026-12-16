@@ -207,21 +207,13 @@ Setup rebuilds Authentik and PostgreSQL on the system partition, creates your pe
 
 ## Phase 6: Reboot and unlock
 
-After the reboot the NAS is **locked** by design: only Authentik sign-in and the unlock page are served, and the ZFS pool is not imported (the default `nas.zfsImportAtBoot = false`).
+After the reboot the NAS is **locked** by design: only Authentik sign-in and the unlock page are served. With the default `nas.zfsImportAtBoot = false` the ZFS pool is not imported at boot; unlocking imports it (`zpool import -N`, never forced) before loading its key.
 
-1. **Import the pool once.** From the console as your wizard administrator, or over SSH as the recovery user:
+1. **Unlock.** Browse to `https://nas.local/`, sign in as the administrator you created, and enter the KeePass database password on `/unlock/`, or run `sudo nas-secrets activate` at the console. See [Locked-state unlock](../locked-unlock.md).
 
-   ```console
-   sudo zpool import -N tank
-   ```
+2. **Sign in** at `https://nas.local/cockpit/` with the same administrator. Never use `akadmin` again.
 
-   (This is what the project's reboot test does before unlocking.) To make the import automatic on every boot, set `nas.zfsImportAtBoot = true;` in `/etc/nixos/nixos-nas/local.nix` (`sudo vim` it) and run `sudo nixos-rebuild switch --flake /etc/nixos/nixos-nas#nas`.
-
-2. **Unlock.** Browse to `https://nas.local/`, sign in as the administrator you created, and enter the KeePass database password on `/unlock/`, or run `sudo nas-secrets activate` at the console. See [Locked-state unlock](../locked-unlock.md).
-
-3. **Sign in** at `https://nas.local/cockpit/` with the same administrator. Never use `akadmin` again.
-
-4. **Record recovery material** offline, as listed in the [Recovery runbook](../reference/project-RECOVERY.md): host ID, `/dev/disk/by-id/...` paths, exact pool topology, KeePassXC database location and an independent copy of its password, backup snapshot IDs, and Authentik recovery material. Update it after every storage or identity change.
+3. **Record recovery material** offline, as listed in the [Recovery runbook](../reference/project-RECOVERY.md): host ID, `/dev/disk/by-id/...` paths, exact pool topology, KeePassXC database location and an independent copy of its password, backup snapshot IDs, and Authentik recovery material. Update it after every storage or identity change.
 
 `sudo nas-secrets status` reports the runtime token state. Setup already provisions the scoped Authentik API token and retires the bootstrap credentials, so no token step is required unless the status shows a warning; then follow the [Authentik token procedure](authentik.md#service-token).
 

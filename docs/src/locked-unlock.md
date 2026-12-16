@@ -2,15 +2,9 @@
 
 The NAS intentionally starts **locked** when the KeePass-backed runtime secret tree is absent. Cockpit, CopyParty, encrypted ZFS datasets, and protected services stay unavailable until it is unlocked.
 
-## Before you unlock: import the pool
+## The ZFS pool
 
-With the default `nas.zfsImportAtBoot = false`, the ZFS pool is not imported at boot, and neither unlock path imports it. After every reboot run this once from the console or recovery SSH session, before unlocking:
-
-```bash
-sudo zpool import -N tank
-```
-
-Use your `nas.zfsPool` name instead of `tank` if you changed it. Setting `nas.zfsImportAtBoot = true` in `local.nix` and rebuilding makes this automatic; see [Install and set up](admin/installation.md#phase-6-reboot-and-unlock).
+With the default `nas.zfsImportAtBoot = false` the pool is not imported at boot. Unlocking imports it with `zpool import -N <nas.zfsPool>` before loading the dataset key. The import is never forced: if the pool was last used by another host, unlocking fails with the `zpool` error and you must decide whether to run `sudo zpool import -f <pool>` yourself. Setting `nas.zfsImportAtBoot = true` in `local.nix` and rebuilding imports the pool during boot instead.
 
 ## Unlock from the browser
 
