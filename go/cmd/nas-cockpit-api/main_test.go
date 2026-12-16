@@ -5,9 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -100,29 +97,34 @@ func firstStartJSON(extra string) string {
 	return `{"password":"test-only-secret","planDigest":"` + strings.Repeat("a", 64) + `"` + extra + "}"
 }
 
-func TestCLIDispatchesTypedWorkerArguments(t *testing.T) {
+func TestCLIDispatchesTypedPayloads(t *testing.T) {
 	t.Setenv("NAS_SETUP_SOCKET", "/run/custom.sock")
+	digest := strings.Repeat("a", 64)
 	for _, test := range []struct {
-		args, workerArgs []string
-		input, body      string
+		args  []string
+		input string
+		want  payload
 	}{
-		{args: []string{"overview"}},
-		{args: []string{"operations"}},
-		{args: []string{"first-start-status"}},
-		{args: []string{"first-start-job-status", strings.Repeat("f", 24)}, workerArgs: []string{strings.Repeat("f", 24)}},
-		{args: []string{"action", "protected-restart"}, workerArgs: []string{"protected-restart"}},
-		{args: []string{"action", "custom-job"}, workerArgs: []string{"custom-job"}},
-		{args: []string{"managed-service", "--", "demo", "on-demand"}, workerArgs: []string{"demo", "on-demand"}},
-		{args: []string{"serve"}, workerArgs: []string{"/run/custom.sock"}},
-		{args: []string{"serve", "--socket-path", "/run/explicit.sock"}, workerArgs: []string{"/run/explicit.sock"}},
-		{args: []string{"serve", "--socket-path=/run/explicit.sock"}, workerArgs: []string{"/run/explicit.sock"}},
-		{args: []string{"source-control"}, input: `{"operation":"diff","extra":true}`, body: `{"operation":"diff"}`},
-		{args: []string{"update-control"}, input: `{"operation":"apply"}`, body: `{"operation":"apply"}`},
-		{args: []string{"first-start-reconcile"}, input: `{"note":"\ud83d\ude00 \\ud800"}`, body: `{"note":"😀 \\ud800"}`},
-		{args: []string{"first-start-reconcile"}, input: `{"note":"reviewed ✓"}`, body: `{"note":"reviewed ✓"}`},
+		{args: []string{"overview"}, want: emptyPayload{}},
+		{args: []string{"operations"}, want: emptyPayload{}},
+		{args: []string{"first-start-status"}, want: emptyPayload{}},
+		{args: []string{"first-start-job-status", strings.Repeat("f", 24)}, want: jobPayload{strings.Repeat("f", 24)}},
+		{args: []string{"action", "protected-restart"}, want: jobActionPayload{"protected-restart"}},
+		{args: []string{"action", "custom-job"}, want: jobActionPayload{"custom-job"}},
+		{args: []string{"managed-service", "--", "demo", "on-demand"}, want: servicePayload{"demo", "on-demand"}},
+		{args: []string{"serve"}, want: socketPayload{"/run/custom.sock"}},
+		{args: []string{"serve", "--socket-path", "/run/explicit.sock"}, want: socketPayload{"/run/explicit.sock"}},
+		{args: []string{"serve", "--socket-path=/run/explicit.sock"}, want: socketPayload{"/run/explicit.sock"}},
+		{args: []string{"source-control"}, input: `{"operation":"diff","extra":true}`, want: operationPayload{"diff"}},
+		{args: []string{"update-control"}, input: `{"operation":"apply"}`, want: operationPayload{"apply"}},
+		{args: []string{"first-start-reconcile"}, input: `{"note":"\ud83d\ude00 \\ud800"}`, want: reconcilePayload{"😀 \\ud800"}},
+		{args: []string{"first-start-reconcile"}, input: `{"note":"reviewed ✓"}`, want: reconcilePayload{"reviewed ✓"}},
 		{
 			args: []string{"first-start"}, input: firstStartJSON(`,"administrator":{"password":"another-test-secret"}`),
-			body: firstStartJSON(`,"administrator":{"password":"another-test-secret"},"devices":[],"allowDestructiveStorage":false,"confirmPasswordReapply":false,"encryptStorage":true`),
+			want: firstStartPayload{
+				Password: "test-only-secret", Administrator: json.RawMessage(`{"password":"another-test-secret"}`),
+				PlanDigest: digest, Devices: []string{}, EncryptStorage: true,
+			},
 		},
 	} {
 		t.Run(strings.Join(test.args, " "), func(t *testing.T) {
@@ -130,19 +132,8 @@ func TestCLIDispatchesTypedWorkerArguments(t *testing.T) {
 			called := false
 			code := cli(test.args, 0, strings.NewReader(test.input), io.Discard, &stderr, func(name string, p payload) error {
 				called = true
-				args, body := p.workerInput()
-				if name != test.args[0] || !reflect.DeepEqual(args, test.workerArgs) {
-					t.Fatalf("unexpected worker action %q or args %q", name, args)
-				}
-				if test.body == "" {
-					if body != nil {
-						t.Fatal("unexpected worker stdin")
-					}
-					return nil
-				}
-				var got, want map[string]any
-				if json.Unmarshal(body, &got) != nil || json.Unmarshal([]byte(test.body), &want) != nil || !reflect.DeepEqual(got, want) {
-					t.Fatal("worker did not receive the expected JSON")
+				if name != test.args[0] || !reflect.DeepEqual(p, test.want) {
+					t.Fatalf("unexpected action %q or payload %#v", name, p)
 				}
 				return nil
 			})
@@ -160,35 +151,5 @@ func TestCLIWorkerFailure(t *testing.T) {
 	})
 	if code != 1 || stderr.String() != "nas-cockpit-api: worker failed\n" {
 		t.Fatalf("exit %d, stderr %q", code, stderr.String())
-	}
-	if workerPath == "" {
-		if err := runWorker("overview", emptyPayload{}); err == nil || !strings.Contains(err.Error(), "not configured") {
-			t.Fatalf("expected an unconfigured worker error, got %v", err)
-		}
-	}
-}
-
-// The exec path replaces the process, so exercise it in a child test process.
-func TestWorkerExec(t *testing.T) {
-	const scriptKey = "NAS_COCKPIT_TEST_WORKER"
-	if script := os.Getenv(scriptKey); script != "" {
-		shell, err := exec.LookPath("bash")
-		if err != nil {
-			t.Fatal(err)
-		}
-		workerPath = shell
-		t.Fatal(runWorker(script, operationPayload{"status"}))
-	}
-	script := filepath.Join(t.TempDir(), "worker")
-	if err := os.WriteFile(script, []byte(`printf '%s\n' "$#"; cat; exit 17`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command(os.Args[0], "-test.run=^TestWorkerExec$") // #nosec G204 -- re-execute the test binary
-	cmd.Env = append(os.Environ(), scriptKey+"="+script)
-	cmd.Stdin = strings.NewReader("the original stdin is replaced")
-	out, err := cmd.CombinedOutput()
-	var exit *exec.ExitError
-	if !errors.As(err, &exit) || exit.ExitCode() != 17 || string(out) != "0\n"+`{"operation":"status"}`+"\n" {
-		t.Fatalf("worker failed to consume canonical stdin or preserve its exit status: %v, %q", err, out)
 	}
 }

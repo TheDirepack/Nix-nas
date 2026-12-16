@@ -33,14 +33,18 @@ const (
 
 // MaxDevicesPerUser bounds devices per user (NAS_MAX_SYNCTHING_DEVICES_PER_USER,
 // minimum 1, default 32), read when the process starts.
-var MaxDevicesPerUser = func() int {
+//
+// @ mayInit
+func maxDevicesPerUser() int {
 	if raw, ok := os.LookupEnv("NAS_MAX_SYNCTHING_DEVICES_PER_USER"); ok {
 		if n, err := strconv.Atoi(raw); err == nil {
 			return max(1, n)
 		}
 	}
 	return 32
-}()
+}
+
+var MaxDevicesPerUser = maxDevicesPerUser()
 
 var usernameRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
 
@@ -281,15 +285,15 @@ func NormalizeDevices(values []any) ([]Device, error) {
 		if err != nil {
 			return nil, err
 		}
-		if _, dup := seen[device.DeviceID]; dup {
+		if _, repeated := seen[device.DeviceID]; repeated {
 			return nil, deviceErrorf("Device %s is listed more than once", device.DeviceID)
 		}
 		seen[device.DeviceID] = struct{}{}
 		output = append(output, device)
 	}
-	fold := cases.Fold()
+	caser := cases.Fold()
 	sort.SliceStable(output, func(i, j int) bool {
-		a, b := fold.String(output[i].Name), fold.String(output[j].Name)
+		a, b := caser.String(output[i].Name), caser.String(output[j].Name)
 		if a != b {
 			return a < b
 		}

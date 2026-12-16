@@ -7,11 +7,13 @@ cd "$(dirname "$self")/../go"
 # Packages with deliberate-violation controls below; v2request is optional
 # until its migration section lands.
 negative_packages=(
+  cmd/nas-cockpit-api
   cmd/nas-setup-storage
   cmd/nas-v2
   cmd/nas-zfs
   internal/backuprule
   internal/cmdexec
+  internal/cockpitapi
   internal/config
   internal/hardening
   internal/hostfs
@@ -303,6 +305,15 @@ if ((check_negative && !failed)); then
     exit "$failed"
   fi
 
+  if [[ "$negative_job" == internal/cockpitapi ]]; then
+    check_mutation auth '/^func (p PeerPolicy) Authorize/,/^}/ s/p\.haveCaddy && c\.uid == p\.caddyUID/c.uid == p.caddyUID/' 'c.uid == 0 || (p.haveCaddy && c.uid == p.caddyUID)'
+    check_mutation ids 's/if len(s) != 24 ||/if len(s) > 24 ||/' 'len(res.String()) == 24'
+    check_mutation ids 's/if len(s) != 64 ||/if len(s) > 64 ||/' 'len(res.String()) == 64'
+    check_mutation ids 's/if s != "off" && s != "on-demand" && s != "always" {/if false {/' 'res.String() == "off" || res.String() == "on-demand" || res.String() == "always"'
+    check_mutation ids 's/if len(items) > 256 {/if len(items) > 257 {/' 'len(res.list) <= 256'
+    exit "$failed"
+  fi
+
   if [[ "$negative_job" == internal/keepass ]]; then
     check_mutation keepass 's/s.cli("mkdir", s.db.Path,/s.cli("mkdir", cmdexec.Int(len(lsRes.Stdout)), s.db.Path,/' 'low(extra[i].ArgValue())' 'Precondition of call s.cli\(.*might not hold'
     exit "$failed"
@@ -432,6 +443,18 @@ if ((check_negative && !failed)); then
     check_mutation backuprule 's/return l == Network || l == OffPool || l == SystemDisk }/return l != Invalid }/' 'res == (l == Network || l == OffPool || l == SystemDisk)'
     check_mutation backuprule "/^func Under/,/^}/ s/ \&\& p\[len(root)\] == '\/')/)/" 'res == UnderSpec(p, root)'
     check_mutation backuprule 's/ \&\& i+3 < len(field) \&\& / \&\& i+2 < len(field) \&\& /' 'Assertion unknown might not hold' 'Precondition of call might not hold'
+    exit "$failed"
+  fi
+
+  if [[ "$negative_job" == cmd/nas-cockpit-api ]]; then
+    check_mutation main 's/rest\[1\] != "always"/false/' 'res[1] == "off" || res[1] == "on-demand" || res[1] == "always"'
+    check_mutation main 's/if strings\.HasPrefix(arg, "-") && arg != "-" {/if false {/' '!strings.HasPrefix(args[j], "-") || args[j] == "-"' 'Loop invariant might not be preserved'
+    check_mutation main '/^func actionArgs/,/^}/ s/if len(rest) != len(selected\.arguments) {/if len(rest) < len(selected.arguments) {/' 'len(res) == arity(name)'
+    check_mutation payload 's/if len(data) > maxJSONInput {/if len(data) > maxJSONInput+1 {/' 'len(data) <= maxJSONInput' 'Assert might fail'
+    check_mutation payload "s/'a' <= s\[i\] && s\[i\] <= 'f'/'a' <= s[i] \\&\\& s[i] <= 'z'/" "'a' <= s[j] && s[j] <= 'f'" 'Loop invariant might not be preserved'
+    check_mutation payload '/^func parseFirstStart/,/^}/ s/hardening\.DisableDumps()/error(nil)/' 'acc(hardening.DumpsDisabled(), _)' 'Precondition of call readObject(.*) might not hold'
+    check_mutation payload 's/len(p\.PlanDigest) != 64 ||/len(p.PlanDigest) > 64 ||/' 'len(p.PlanDigest) == 64' 'Assert might fail'
+    check_mutation payload 's/string(raw) != "true" && string(raw) != "false"/false/' 'gRaw == "true" || gRaw == "false"'
     exit "$failed"
   fi
 

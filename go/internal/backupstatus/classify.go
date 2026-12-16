@@ -70,8 +70,8 @@ type Classification struct {
 // mount table is unavailable; resolve follows symlinks of a local path.
 func Classify(reference, zfsPool, zfsRoot string, mounts []Mount, resolve func(string) string) Classification {
 	scheme := ""
-	if match := schemePattern.FindStringSubmatch(reference); match != nil {
-		scheme = match[1]
+	if submatch := schemePattern.FindStringSubmatch(reference); submatch != nil {
+		scheme = submatch[1]
 	}
 	if networkBackends[scheme] {
 		if strings.Trim(reference[len(scheme)+1:], ":/ \t") == "" {

@@ -35,25 +35,34 @@
       "sources": [
         "go/cmd/nas-cockpit-api/main.go",
         "go/cmd/nas-cockpit-api/payload.go",
-        "modules/nas/internal/account-tools.nix"
+        "modules/nas/internal/account-tools.nix",
+        "go/cmd/nas-cockpit-api/worker.go"
       ],
       "systemTest": "tests/vm/guest-test.sh",
       "tests": [
         "go/cmd/nas-cockpit-api/main_test.go",
         "tests/test_cockpit_api.py",
         "tests/test_adversarial_security.py",
-        "tests/test_protected_restart_action.py"
+        "tests/test_protected_restart_action.py",
+        "go/cmd/nas-cockpit-api/worker_test.go",
+        "go/internal/cockpitapi/server_test.go",
+        "go/internal/cockpitapi/firststart_test.go",
+        "go/internal/cockpitapi/capability_test.go",
+        "go/internal/cockpitapi/actions_test.go"
       ]
     },
     "nas-doctor": {
       "fuzzStrategy": "unknown-argv",
       "sources": [
         "services/nas_doctor.py",
-        "modules/nas/internal/account-tools.nix"
+        "modules/nas/internal/account-tools.nix",
+        "go/cmd/nas-doctor/main.go"
       ],
       "systemTest": "tests/vm/guest-test.sh",
       "tests": [
-        "tests/test_doctor.py"
+        "tests/test_doctor.py",
+        "tests/test_doctor_native.py",
+        "go/internal/nasdoctor/doctor_test.go"
       ]
     },
     "nas-identity-sync": {

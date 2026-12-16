@@ -31,6 +31,7 @@ let
     pname = "nas-keepass";
     subPackages = [
       "cmd/nas-backup-status"
+      "cmd/nas-doctor"
       "cmd/nas-identity-sync"
       "cmd/nas-keepass-setup"
       "cmd/nas-operation-run"

@@ -13,6 +13,7 @@ import (
 	"sort"
 )
 
+// @ mayInit
 func envOr(name, fallback string) string {
 	if value, ok := os.LookupEnv(name); ok {
 		return value
@@ -46,11 +47,11 @@ type GroupSet map[string]struct{}
 
 // NewGroupSet builds a set from names.
 func NewGroupSet(names ...string) GroupSet {
-	set := make(GroupSet, len(names))
+	members := make(GroupSet, len(names))
 	for _, name := range names {
-		set[name] = struct{}{}
+		members[name] = struct{}{}
 	}
-	return set
+	return members
 }
 
 // Has reports membership.

@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.1.10 — 2026-12-13
+
+### Added
+
+- Add the Go `internal/cockpitapi` HTTP API and `internal/nasdoctor` / `nas-doctor` diagnostics implementation with reworked `cmd/nas-cockpit-api` worker dispatch.
+- Verify `cmd/nas-cockpit-api` and `internal/cockpitapi` (`auth.go` and `ids.go`) with Gobra and enforce all 13 CI negative controls.
+
 ## 0.1.9 — 2026-12-13
 
 ### Added
