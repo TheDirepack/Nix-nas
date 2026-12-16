@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournal"
+	"github.com/TheDirepack/Nix-nas/go/internal/restorerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 	"github.com/TheDirepack/Nix-nas/go/internal/stateio"
 	"github.com/TheDirepack/Nix-nas/go/internal/staterule"
@@ -73,16 +74,35 @@ func removePath(path string) error {
 	return nil
 }
 
-func (m *Manager) registryByName() (map[AuthorityName]Authority, error) {
+// authorityIndex resolves manifest entries to code-owned registry authorities.
+type authorityIndex struct {
+	names       []string
+	authorities []Authority
+}
+
+func (m *Manager) registryByName() (authorityIndex, error) {
 	registry, err := m.cfg.Authorities()
 	if err != nil {
-		return nil, err
+		return authorityIndex{}, err
 	}
-	result := make(map[AuthorityName]Authority, len(registry))
-	for _, authority := range registry {
-		result[authority.Name()] = authority
+	index := authorityIndex{make([]string, len(registry)), registry}
+	for position, authority := range registry {
+		index.names[position] = authority.Name().String()
 	}
-	return result, nil
+	if !restorerule.Unique(index.names) {
+		return authorityIndex{}, stateErrorf("State authority names must be unique")
+	}
+	return index, nil
+}
+
+// lookup refuses a name outside the registry instead of defaulting to an
+// empty authority.
+func (index authorityIndex) lookup(name AuthorityName) (Authority, error) {
+	position, ok := restorerule.Resolve(index.names, name.String())
+	if !ok {
+		return Authority{}, stateErrorf("State authority is not in the registry: %s", name)
+	}
+	return index.authorities[position], nil
 }
 
 // preflightRestoreAbsence rejects every absence conflict before any authority
@@ -97,7 +117,10 @@ func (m *Manager) preflightRestoreAbsence(manifest *Manifest, restoreAbsence boo
 		return err
 	}
 	for _, entry := range manifest.Entries {
-		authority := registry[entry.Name]
+		authority, err := registry.lookup(entry.Name)
+		if err != nil {
+			return err
+		}
 		if entry.Status != StatusAbsent || authority.Kind() != KindPath {
 			continue
 		}
@@ -128,7 +151,10 @@ func (m *Manager) applyExtracted(staging *Staging, manifest *Manifest, restoreAb
 		return err
 	}
 	for _, entry := range manifest.Entries {
-		authority := registry[entry.Name]
+		authority, err := registry.lookup(entry.Name)
+		if err != nil {
+			return err
+		}
 		switch entry.Status {
 		case StatusAbsent:
 			exists, err := pathExists(authority.Source())
@@ -270,7 +296,10 @@ func (m *Manager) verifyRestoredState(staging *Staging, manifest *Manifest) erro
 		if entry.Status != StatusCaptured {
 			continue
 		}
-		authority := registry[entry.Name]
+		authority, err := registry.lookup(entry.Name)
+		if err != nil {
+			return err
+		}
 		if authority.Kind() == KindDatabase {
 			current, err := m.fn.databaseDigest()
 			if err != nil {
@@ -339,7 +368,10 @@ func (m *Manager) requireNetworkRestoreAcknowledgement(staging *Staging, manifes
 		if !isNetworkAuthority(entry.Name) {
 			continue
 		}
-		authority := registry[entry.Name]
+		authority, err := registry.lookup(entry.Name)
+		if err != nil {
+			return false, err
+		}
 		var changed bool
 		var comparisonErr error
 		switch entry.Status {
@@ -576,11 +608,8 @@ func (m *Manager) pruneRollbacks() error {
 	}
 	now := m.now()
 	for index, item := range files {
-		if pinned != "" && resolved(item.path) == pinned {
-			continue
-		}
 		tooOld := setuprule.Expired(max(0, now.UnixNano()), max(0, item.modified.UnixNano()), m.cfg.RollbackRetainSeconds)
-		if int64(index) >= m.cfg.RollbackRetainCount || tooOld {
+		if restorerule.Prune(int64(index), m.cfg.RollbackRetainCount, pinned != "" && resolved(item.path) == pinned, tooOld) {
 			if err := os.Remove(item.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return err
 			}

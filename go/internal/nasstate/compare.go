@@ -74,7 +74,10 @@ func (m *Manager) compareBundle(bundle string) (CompareResult, error) {
 	overall := "match"
 	rows := make([]AuthorityDiff, 0, len(staging.manifest.Entries))
 	for _, entry := range staging.manifest.Entries {
-		authority := registry[entry.Name]
+		authority, err := registry.lookup(entry.Name)
+		if err != nil {
+			return CompareResult{}, err
+		}
 		comparison := "match"
 		var current *string
 		var rowStatus string

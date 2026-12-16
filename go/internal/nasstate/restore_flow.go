@@ -26,7 +26,10 @@ func (m *Manager) restoreDrift(staging *Staging, manifest *Manifest) (bool, erro
 		return false, err
 	}
 	for _, entry := range manifest.Entries {
-		authority := registry[entry.Name]
+		authority, err := registry.lookup(entry.Name)
+		if err != nil {
+			return false, err
+		}
 		switch {
 		case entry.Status == StatusCaptured && authority.Kind() == KindDatabase:
 			active, err := m.unitActive("postgresql.service")

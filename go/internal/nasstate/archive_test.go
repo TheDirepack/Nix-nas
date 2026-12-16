@@ -604,3 +604,32 @@ func TestAdversarialPathPayloadsAreNeverAdmittedAsEscapingNames(t *testing.T) {
 		}
 	}
 }
+
+func TestDirectoryAndFileOfOneNameAreDuplicates(t *testing.T) {
+	guard := newArchiveGuard(DefaultConfig())
+	name, err := guard.check(&tar.Header{Name: "payload/x/", Typeflag: tar.TypeDir})
+	mustNotFail(t, err)
+	if name.String() != "payload/x" {
+		t.Fatalf("directory name = %q", name)
+	}
+	_, err = guard.check(&tar.Header{Name: "payload/x", Typeflag: tar.TypeReg})
+	mustFail(t, err, "duplicate path")
+	_, err = guard.check(&tar.Header{Name: "payload/y/", Typeflag: tar.TypeReg})
+	mustFail(t, err, "Unsafe bundle path")
+}
+
+func TestUnknownAuthorityIsNotResolved(t *testing.T) {
+	f := newFixture(t, "")
+	f.write("public", "public", 0o644)
+	registry := registryJSON(t, pathSpec("public", f.path("public"), false, false, "0640"))
+	f.m.cfg.RegistryJSON = &registry
+	index, err := f.m.registryByName()
+	mustNotFail(t, err)
+	authority, err := index.lookup(an("public"))
+	mustNotFail(t, err)
+	if authority.Source() != f.path("public") {
+		t.Fatalf("source = %q", authority.Source())
+	}
+	_, err = index.lookup(an("unknown"))
+	mustFail(t, err, "not in the registry")
+}
