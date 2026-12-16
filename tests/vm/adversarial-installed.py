@@ -8,6 +8,7 @@ import hashlib
 import os
 import pathlib
 import subprocess
+import time
 
 ROOT = pathlib.Path("/var/lib/nas-test/repo")
 INVENTORIES = (
@@ -27,8 +28,20 @@ DELEGATED_STRATEGIES = {"protocol-system-test", "system-lifecycle", "disposable-
 # Destructive storage commands are fuzzed only inside disposable ZFS tests.
 
 
+LOCK_BUSY_EXIT = 75
+LOCK_BUSY_DEADLINE_SECONDS = 120.0
+
+
 def run(command: list[str], *, allowed: set[int], diagnostic: str) -> subprocess.CompletedProcess[str]:
-    completed = subprocess.run(command, text=True, capture_output=True, timeout=20, check=False)
+    # nas-operation-run reports a held operation lock as TEMPFAIL before the
+    # wrapped command parses its arguments; background reconcilers hold it briefly.
+    deadline = time.monotonic() + LOCK_BUSY_DEADLINE_SECONDS
+    while True:
+        completed = subprocess.run(command, text=True, capture_output=True, timeout=20, check=False)
+        busy = completed.returncode == LOCK_BUSY_EXIT and "conflicts with" in completed.stderr
+        if not busy or LOCK_BUSY_EXIT in allowed or time.monotonic() >= deadline:
+            break
+        time.sleep(2)
     if completed.returncode not in allowed:
         raise RuntimeError(
             f"unexpected exit {completed.returncode} for {command!r}:\nstdout={completed.stdout}\nstderr={completed.stderr}"

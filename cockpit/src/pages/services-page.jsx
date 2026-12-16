@@ -79,6 +79,7 @@ export function ServicesPage({data, mutate, busy}) {
         actionLabel="Edit services"
         onAction={loadDocument}
       />
+      {!document && editorError ? <Alert variant="danger" isInline title={editorError} /> : null}
       <Gallery hasGutter>
         {services.map((service) => (
           <GalleryItem key={service.id}>

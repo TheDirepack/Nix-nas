@@ -30,6 +30,7 @@ let
     siteOrigin
     nasCockpitApi
     nasKeepass
+    nasManagedServicesControl
     nasSecrets
     postgresqlDataDir
     secretRoot
@@ -223,7 +224,9 @@ in
 
     systemd.services.nas-cockpit-sso = {
       description = "Cockpit web service behind the Caddy Authentik gate";
-      path = [ nasCockpitApi nasSecrets ];
+      # The shared superuser bridge resolves every cockpit.spawn() command on
+      # this PATH, not the system profile.
+      path = [ nasCockpitApi nasManagedServicesControl nasSecrets ];
       wantedBy = [ "multi-user.target" ];
       after = [ "nas-first-start.service" "nas-cockpit-sso.socket" ];
       requires = [ "nas-first-start.service" "nas-cockpit-sso.socket" ];
