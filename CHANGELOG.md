@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.1.16 — 2026-12-16
+
+### Changed
+
+- Cleanup: the Python service modules replaced by the Go control plane (`nas_common`, `nas_logging`, `nas_operation_journal`, `nas_operation_lock`, `nas_setup_config`, `nas_setup_first_start`, `nas_syncthing_devices`) and the tests that only exercised them are deleted; behaviour they covered without a Go equivalent is now covered by new Go unit and fuzz tests.
+- CI: the Python coverage gate and the `coverage-diff` job are removed because no Python service code remains to measure; Go coverage floors stay enforced by `scripts/go-coverage.py`.
+
 ## 0.1.15 — 2026-12-16
 
 ### Changed
