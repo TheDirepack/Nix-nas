@@ -52,6 +52,39 @@ class TestingOracleTests(unittest.TestCase):
             ):
                 runner.run(["command"], allowed={2}, diagnostic="usage")
 
+    def test_installed_rejection_oracle_retries_only_a_busy_operation_lock(self):
+        spec = importlib.util.spec_from_file_location(
+            "installed_rejections", pathlib.Path(__file__).parent / "vm/adversarial-installed.py"
+        )
+        assert spec and spec.loader
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        busy = subprocess.CompletedProcess(
+            [], 75, "", "nas-operation-run: Another privileged operation conflicts with x"
+        )
+        rejected = subprocess.CompletedProcess([], 2, "", "usage")
+        with (
+            mock.patch.object(runner.subprocess, "run", side_effect=[busy, busy, rejected]) as run,
+            mock.patch.object(runner.time, "sleep"),
+        ):
+            self.assertIs(runner.run(["command"], allowed={2}, diagnostic="usage"), rejected)
+        self.assertEqual(run.call_count, 3)
+        unrelated = subprocess.CompletedProcess([], 75, "", "usage")
+        with (
+            mock.patch.object(runner.subprocess, "run", return_value=unrelated) as run,
+            mock.patch.object(runner.time, "sleep"),
+            self.assertRaises(RuntimeError),
+        ):
+            runner.run(["command"], allowed={2}, diagnostic="usage")
+        self.assertEqual(run.call_count, 1)
+        with (
+            mock.patch.object(runner.subprocess, "run", return_value=busy),
+            mock.patch.object(runner.time, "sleep"),
+            mock.patch.object(runner.time, "monotonic", side_effect=[0.0, 1.0, 500.0]),
+            self.assertRaises(RuntimeError),
+        ):
+            runner.run(["command"], allowed={2}, diagnostic="usage")
+
     def test_hostile_compiler_property_detects_always_allow(self):
         inner = inputs.CustomInputSurfaceFuzzTests.test_v2_document_compilation_rejects_hostile_service_fields.hypothesis.inner_test
         with mock.patch.object(inputs.v2_spec, "compile_document", return_value={}):

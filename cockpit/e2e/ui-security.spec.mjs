@@ -228,6 +228,13 @@ async function installCockpitMock(page, behavior = {}) {
             value = {ok: true, feature: args[2], mode: args[3]};
           if (args[0] === "nas-cockpit-api" && args[1] === "action")
             value = {ok: true, action: args[2], output: "ok"};
+          if (
+            args[0] === "nas-managed-services-control" &&
+            args[1] === "document" &&
+            configuredBehavior.documentError
+          ) {
+            return rejected(configuredBehavior.documentError);
+          }
           if (args[0] === "nas-managed-services-control" && args[1] === "document") {
             value = {
               ok: true,
@@ -590,6 +597,17 @@ test("privileged action failure stays recoverable and never becomes an uncaught 
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.getByRole("button", {name: "Cancel"}).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(pageErrors).toEqual([]);
+});
+
+test("services editor load failure is shown instead of silently ignored", async ({page}) => {
+  const pageErrors = [];
+  page.on("pageerror", (error) => pageErrors.push(String(error)));
+  await openApp(page, {documentError: "not-found"});
+  await page.locator(".pf-v6-c-nav").getByText("Managed services", {exact: true}).click();
+  await page.getByRole("button", {name: "Edit services", exact: true}).click();
+  await expect(page.locator(".pf-v6-c-alert__title").filter({hasText: "not-found"})).toBeVisible();
+  await expect(page.locator(".nas-editor-card")).toHaveCount(0);
   expect(pageErrors).toEqual([]);
 });
 
