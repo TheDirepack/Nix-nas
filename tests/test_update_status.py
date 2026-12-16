@@ -7,7 +7,6 @@ from pathlib import Path
 import shlex
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 
@@ -226,7 +225,6 @@ class UpdateStatusTests(unittest.TestCase):
             executable = shutil.which(name)
             assert executable is not None, f"test tool unavailable: {name}"
             (self.bin / name).symlink_to(executable)
-        (self.bin / "python3").symlink_to(sys.executable)
         marker = self.root / "probe-launched"
         probe = self.root / "probe"
         self.install_script(probe, f"printf launched > {shlex.quote(str(marker))}\n")

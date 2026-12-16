@@ -167,26 +167,20 @@ external_management_probe() {
   # in $!. A background job keeps a portable pid and a file keeps the NUL
   # separated argv, so a failing decoder is always observed before any launch.
   decoder_output="$(mktemp "${TMPDIR:-/tmp}/nas-probe-argv.XXXXXX")" || return 1
-  python3 - "$raw" >"$decoder_output" <<'PY_EXTERNAL_PROBE' &
-import json
-import sys
-
-try:
-    value = json.loads(sys.argv[1])
-except (json.JSONDecodeError, RecursionError):
-    raise SystemExit("external probe command must be valid JSON")
-if not isinstance(value, list) or not value or not all(isinstance(item, str) and item for item in value):
-    raise SystemExit("external probe command must be a nonempty JSON string array")
-encoded = []
-for item in value:
-    if "\x00" in item:
-        raise SystemExit("external probe argument contains NUL")
-    try:
-        encoded.append(item.encode())
-    except UnicodeEncodeError:
-        raise SystemExit("external probe argument must be UTF-8 encodable") from None
-sys.stdout.buffer.write(b"\0".join(encoded) + b"\0")
-PY_EXTERNAL_PROBE
+  # A lone UTF-16 surrogate escape is rejected on the raw text: jq would
+  # either fail to parse it or replace it with U+FFFD.
+  # shellcheck disable=SC2016
+  jq -Rs --raw-output0 '
+    def fail($message): ($message + "\n") | halt_error(1);
+    . as $raw
+    | ($raw | test("\\A(?:[^\\\\]|\\\\[^u]|\\\\u(?![dD][89a-fA-F])[0-9a-fA-F]{4}|\\\\u[dD][89abAB][0-9a-fA-F]{2}\\\\u[dD][c-fC-F][0-9a-fA-F]{2})*\\z")) as $encodable
+    | (try fromjson catch fail(if $encodable then "external probe command must be valid JSON" else "external probe argument must be UTF-8 encodable" end)) as $value
+    | if ($value | type) != "array" or ($value | length) == 0
+        or ($value | all(.[]; type == "string" and length > 0) | not)
+      then fail("external probe command must be a nonempty JSON string array") else . end
+    | if $value | any(.[]; contains("\u0000")) then fail("external probe argument contains NUL") else . end
+    | if $encodable | not then fail("external probe argument must be UTF-8 encodable") else . end
+    | $value[]' <<<"$raw" >"$decoder_output" &
   decoder_pid=$!
   wait "$decoder_pid" || decoder_status=$?
   if ((decoder_status != 0)); then

@@ -16,6 +16,16 @@
         "tests/test_contract_operations.py"
       ]
     },
+    "nas-alertmanager-ntfy-config": {
+      "fuzzStrategy": "unknown-argv",
+      "sources": [
+        "go/cmd/nas-alertmanager-ntfy-config/main.go"
+      ],
+      "systemTest": "tests/vm/guest-test.sh",
+      "tests": [
+        "go/cmd/nas-alertmanager-ntfy-config/main_test.go"
+      ]
+    },
     "nas-backup-status": {
       "fuzzStrategy": "unknown-argv",
       "sources": [

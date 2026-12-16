@@ -5,7 +5,6 @@ from pathlib import Path
 import shlex
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 
@@ -39,7 +38,6 @@ class UpdateApplyAdmissionTests(unittest.TestCase):
             tool = shutil.which(name)
             assert tool is not None, f"test tool unavailable: {name}"
             (self.bin / name).symlink_to(tool)
-        (self.bin / "python3").symlink_to(sys.executable)
         for name in DEPLOYMENT_STUBS:
             self.install(self.bin / name, f'printf "%s\\n" {shlex.quote(name)} >> "$COMMAND_LOG"\nexit 99\n')
         self.install(

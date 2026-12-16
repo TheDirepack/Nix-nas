@@ -118,7 +118,6 @@ CURL_CONFIG
       pkgs.jq
       pkgs.nix
       pkgs.nixos-rebuild-ng
-      pkgs.python3
       pkgs.skopeo
       pkgs.systemd
       pkgs.util-linux
@@ -126,6 +125,7 @@ CURL_CONFIG
     ];
     text = ''
       export NAS_CONFIG_DIR=${lib.escapeShellArg cfg.configurationDir}
+      export NAS_PREFLIGHT_INSTALLED=1
       ${builtins.readFile ../../../scripts/preflight.sh}
     '';
   };
@@ -152,7 +152,6 @@ CURL_CONFIG
       pkgs.nix
       pkgs.nixos-rebuild-ng
       pkgs.nut
-      pkgs.python3
       pkgs.skopeo
       pkgs.systemd
       pkgs.zfs

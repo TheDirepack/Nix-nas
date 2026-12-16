@@ -70,7 +70,6 @@ let
     runtimeInputs = [
       pkgs.coreutils
       pkgs.keepassxc
-      pkgs.python3
       pkgs.shadow
       pkgs.systemd
       pkgs.util-linux
@@ -244,7 +243,7 @@ let
   nasCockpitApi = pkgs.writeShellApplication {
     name = "nas-cockpit-api";
     runtimeInputs = [
-      pkgs.coreutils pkgs.git pkgs.hostname pkgs.python3 pkgs.sanoid pkgs.systemd pkgs.zfs
+      pkgs.coreutils pkgs.git pkgs.hostname pkgs.sanoid pkgs.systemd pkgs.zfs
       nasManagedServicesControl nasIdentitySync nasSetup nasUpdate
     ];
     text = ''

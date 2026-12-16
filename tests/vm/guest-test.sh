@@ -1674,6 +1674,9 @@ ntfy_recovered_code="$(curl --silent --output /tmp/nas-alert-ntfy-recovered.json
   -H 'Content-Type: application/json' --data-binary "$alert_payload" \
   http://127.0.0.1:9093/api/v2/alerts)"
 [[ "$ntfy_recovered_code" == 200 ]] || fail "Alertmanager did not accept an alert after ntfy restart (HTTP $ntfy_recovered_code)"
+[[ "$(systemctl show --property=ExecStart --value nas-alertmanager-ntfy-config.service)" == *bin/nas-alertmanager-ntfy-config* ]] || \
+  fail "alertmanager-ntfy credentials were not rendered by nas-alertmanager-ntfy-config"
+[[ "$(stat -c %a /run/nas-alertmanager-ntfy/config.yml)" == 400 ]] || fail "alertmanager-ntfy runtime config is not mode 0400"
 python3 - "$TEST_TIMEOUT" <<'VERIFY_NTFY'
 import base64
 import json

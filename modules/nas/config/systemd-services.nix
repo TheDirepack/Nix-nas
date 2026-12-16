@@ -323,7 +323,7 @@ in
           target=${lib.escapeShellArg vmStoragePath}
           virsh=${pkgs.libvirt}/bin/virsh
           if "$virsh" pool-info "$pool" >/dev/null 2>&1; then
-            current="$($virsh pool-dumpxml "$pool" | ${pkgs.python3}/bin/python3 -c 'import sys, xml.etree.ElementTree as ET; print(ET.parse(sys.stdin).findtext("./target/path") or "")')"
+            current="$($virsh pool-dumpxml "$pool" | ${lib.getExe' pkgs.libxml2 "xmllint"} --xpath 'string(/pool/target/path)' -)"
             [[ "$current" == "$target" ]] || {
               echo "libvirt pool $pool targets $current instead of $target" >&2
               exit 1
