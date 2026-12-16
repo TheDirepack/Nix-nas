@@ -1125,6 +1125,12 @@ nas_qemu_prepare_host_cache "$stage" "$mock_destination" 1 "$stage"
         qemu = QEMU.read_text(encoding="utf-8")
         self.assertIn("mount_tag=nas-nix-cache,security_model=none,readonly=on", qemu)
         self.assertIn("NAS_TEST_HOST_CACHE=$host_cache", qemu)
+        # Every boot of the installed disk, including each setup-reboot
+        # relaunch, must expose the share the reconfigure test mounts.
+        relaunch = qemu[
+            qemu.index("start_installed_vm() (") : qemu.index("\n)\n", qemu.index("start_installed_vm() ("))
+        ]
+        self.assertIn('"${host_cache_args[@]}"', relaunch)
         self.assertIn('NAS_QEMU_HOST_CACHE="$host_cache" expect', qemu)
         expect = (ROOT / "tests/vm/install.expect").read_text(encoding="utf-8")
         installer = (ROOT / "tests/vm/install-system.sh").read_text(encoding="utf-8")
