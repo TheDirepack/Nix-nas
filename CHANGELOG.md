@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.1.19 — 2026-12-16
+
+### Changed
+
+- Gobra: the privileged-operation lock's admission decisions are verified in the new `internal/oplockrule`: class normalization, coordination-token shape, class coverage, and the decision to admit a child under a parent's lock (GOBRA-OP-01..04). `nas-operation-run`'s launch plan, single coordination-token environment entry and command lookup are verified (GOBRA-OP-05..07).
+- Gobra: the operation journal's resume/replace/refuse and manual-recovery guards are verified in the new `internal/opjournalrule` (GOBRA-OP-08..09).
+- `nas-operation-run` forwards exactly one coordination-token environment entry on both the new-lock and inherited-token paths.
+
 ## 0.1.18 — 2026-12-16
 
 ### Changed
