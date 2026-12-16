@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.1.14 — 2026-12-16
+
+### Changed
+
+- Runtime: the appliance no longer ships or runs Python outside the Authentik blueprint. The alertmanager-ntfy credential renderer is the Go command `nas-alertmanager-ntfy-config` (no-follow open, private-mode check, verified secret types, atomic 0400 publish); libvirt pool parsing uses xmllint, the update probe decoder uses jq, and `pkgs.python3` left the setup, Cockpit API, preflight and update runtimes.
+- Reliability: 28 shell pipelines of the form `producer | grep -q` raced with SIGPIPE under pipefail and could fail, or under `!` pass, at random, including the guest check that the root Cockpit TCP listener is absent. They now read their whole input, and a contract test refuses the pattern.
+
 ## 0.1.13 — 2026-12-16
 
 ### Changed
