@@ -115,7 +115,6 @@
       "systemTest": "tests/vm/guest-test.sh",
       "tests": [
         "go/cmd/nas-operation-run/main_test.go",
-        "tests/test_operation_lock.py",
         "tests/test_script_inventory.py"
       ]
     },
@@ -273,14 +272,6 @@
         "tests/test_architecture_boundary.py"
       ]
     },
-    "scripts/check-coverage.py": {
-      "source": "scripts/check-coverage.py",
-      "sourceFuzzStrategy": "hostile-argv",
-      "systemTest": "tests/test_maintainer_scripts.py",
-      "tests": [
-        "tests/test_maintainer_scripts.py"
-      ]
-    },
     "scripts/check-mkforce.py": {
       "source": "scripts/check-mkforce.py",
       "sourceFuzzStrategy": "hostile-argv",
@@ -356,14 +347,6 @@
       "tests": [
         "tests/test_contract_tooling.py",
         "tests/test_maintainer_scripts.py"
-      ]
-    },
-    "scripts/prepare-coverage-baseline.py": {
-      "source": "scripts/prepare-coverage-baseline.py",
-      "sourceFuzzStrategy": "hostile-argv",
-      "systemTest": "tests/test_prepare_coverage_baseline.py",
-      "tests": [
-        "tests/test_prepare_coverage_baseline.py"
       ]
     },
     "scripts/qemu-test.sh": {
@@ -513,39 +496,6 @@
     }
   },
   "pythonModules": {
-    "services/nas_common.py": [
-      "tests/test_adversarial_security.py",
-      "tests/test_common.py",
-      "tests/test_fuzz_boundaries.py",
-      "tests/test_property_invariants.py"
-    ],
-    "services/nas_logging.py": [
-      "tests/test_fuzz_boundaries.py",
-      "tests/test_logging.py"
-    ],
-    "services/nas_operation_journal.py": [
-      "tests/test_fuzz_boundaries.py",
-      "tests/test_operation_journal.py"
-    ],
-    "services/nas_operation_lock.py": [
-      "tests/test_fuzz_boundaries.py",
-      "tests/test_operation_lock.py"
-    ],
-    "services/nas_setup_config.py": [
-      "tests/test_adversarial_security.py",
-      "tests/test_fuzz_boundaries.py",
-      "tests/test_property_invariants.py",
-      "tests/test_setup.py",
-      "tests/test_v2_setup_config_coverage.py"
-    ],
-    "services/nas_setup_first_start.py": [
-      "tests/test_setup_first_start.py"
-    ],
-    "services/nas_syncthing_devices.py": [
-      "tests/test_fuzz_boundaries.py",
-      "tests/test_property_invariants.py",
-      "tests/test_syncthing_devices.py"
-    ]
   },
   "schemaVersion": 3
 }

@@ -265,7 +265,7 @@ jobs:
             "gobra=${{ steps.checks.outcome }}"
 
   unit:
-    name: Unit, coverage, and maintainer contracts
+    name: Unit and maintainer contracts
     needs: [prerequisites]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
@@ -282,43 +282,11 @@ jobs:
         uses: ./.github/actions/setup-nix-ci
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Run unit and coverage checks
+      - name: Run unit checks
         id: checks
         if: always() && steps.setup-nix.outcome == 'success'
         continue-on-error: true
         run: bash scripts/ci-qualification.sh unit
-      - name: Retain current coverage for PR baseline comparison
-        if: always() && hashFiles('coverage.json') != ''
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: coverage-report
-          if-no-files-found: error
-          retention-days: 1
-          path: coverage.json
-      # Cache an actual main measurement only after the full unit branch passes.
-      # PR cache entries are scoped to their merge refs and cannot warm other PRs.
-      - name: Prepare reusable main coverage baseline
-        id: main-coverage-candidate
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.checks.outcome == 'success'
-        continue-on-error: true
-        run: |
-          set -euo pipefail
-          # Never publish uncorrected measurements when the baseline helper
-          # would apply a test-fixture adjustment.
-          python3 scripts/prepare-coverage-baseline.py . --check
-          test -s coverage.json
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          cp coverage.json main-coverage.json
-          printf '%s\n' "$GITHUB_SHA" > main-coverage-revision.txt
-      - name: Save successful main coverage baseline
-        if: steps.main-coverage-candidate.outcome == 'success'
-        continue-on-error: true
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            main-coverage.json
-            main-coverage-revision.txt
-          key: ${{ env.CI_CACHE_SCHEMA }}-coverage-main-${{ runner.os }}-${{ hashFiles('scripts/prepare-coverage-baseline.py', 'scripts/ci-qualification.sh', 'scripts/run-unit-tests.py') }}-${{ github.sha }}
       - name: Retain unit diagnostic logs on failure
         if: >-
           always() &&
@@ -332,7 +300,7 @@ jobs:
       - name: Report unit failures
         if: always()
         env:
-          CI_REPORT_TITLE: Unit, coverage, and maintainer contracts
+          CI_REPORT_TITLE: Unit and maintainer contracts
         run: |
           python3 scripts/ci-check-report.py \
             --results ci-logs/unit-results.tsv \
@@ -502,110 +470,12 @@ jobs:
             "node-install=${{ steps.node-install.outcome }}" \
             "cockpit=${{ steps.checks.outcome }}"
 
-  # Coverage comparison starts as soon as the unit branch completes. If the
-  # current unit branch failed before producing coverage, fail quickly instead
-  # of spending minutes constructing a baseline that cannot be compared.
-  coverage-diff:
-    name: PR coverage drift
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && (github.base_ref == 'main' || github.base_ref == 'fix/shared-pr-qualification-probe-contract') }}
-    needs: [unit]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Download current coverage
-        id: current-coverage
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: coverage-report
-          path: .
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: steps.current-coverage.outcome == 'success'
-        with:
-          # Compare against the main commit used by this PR's merge ref, not
-          # a newer main commit that may arrive while this run is queued.
-          ref: ${{ github.base_ref == 'main' && github.event.pull_request.base.sha || 'main' }}
-          path: main
-      - name: Resolve main baseline revision
-        id: main-baseline
-        if: steps.current-coverage.outcome == 'success'
-        run: echo "sha=$(git -C main rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - name: Restore main coverage baseline
-        id: main-coverage
-        if: steps.current-coverage.outcome == 'success'
-        continue-on-error: true
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          # A baseline measured on one main revision is not a valid target for
-          # a different main revision. The resolved SHA is part of the exact
-          # key, so PRs that share a base commit reuse one cached baseline
-          # while a new main commit can never inherit an older one.
-          path: |
-            main-coverage.json
-            main-coverage-revision.txt
-          key: ${{ env.CI_CACHE_SCHEMA }}-coverage-main-${{ runner.os }}-${{ hashFiles('scripts/prepare-coverage-baseline.py', 'scripts/ci-qualification.sh', 'scripts/run-unit-tests.py') }}-${{ steps.main-baseline.outputs.sha }}
-      - name: Set up Nix for uncached baseline
-        id: baseline-nix
-        if: >-
-          steps.current-coverage.outcome == 'success' &&
-          steps.main-coverage.outputs.cache-hit != 'true'
-        continue-on-error: true
-        uses: ./.github/actions/setup-nix-ci
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build main coverage baseline
-        id: baseline-build
-        continue-on-error: true
-        if: >-
-          steps.current-coverage.outcome == 'success' &&
-          steps.main-coverage.outputs.cache-hit != 'true' &&
-          steps.baseline-nix.outcome == 'success'
-        working-directory: main
-        env:
-          NAS_REQUIRE_GO_BINARIES: "1"
-        run: |
-          python3 ../scripts/prepare-coverage-baseline.py .
-          nix develop .#test -c ./scripts/run-unit-tests.py \
-            --coverage ../main-coverage.json --quiet --jobs 4 \
-            --exclude test_maintainer_core.py \
-            --exclude test_maintainer_matrix.py \
-            --exclude test_maintainer_release.py \
-            --exclude test_contract_tooling.py \
-            --exclude test_fuzz_boundaries.py \
-            --exclude test_fuzz_custom_inputs.py \
-            --exclude test_property_invariants.py \
-            --exclude test_secret_security_fuzz.py
-          printf '%s\n' "${{ steps.main-baseline.outputs.sha }}" > ../main-coverage-revision.txt
-      - name: Compare current coverage with main
-        id: drift
-        continue-on-error: true
-        if: steps.current-coverage.outcome == 'success'
-        run: |
-          test -s coverage.json
-          test -s main-coverage.json
-          # Refuse to compare against any baseline not measured on the resolved
-          # main revision, even if a cache entry exists for the expected key.
-          test "$(cat main-coverage-revision.txt)" = "${{ steps.main-baseline.outputs.sha }}"
-          python3 scripts/check-coverage.py \
-            coverage.json --baseline main-coverage.json
-      - name: Report coverage baseline failures
-        if: always()
-        env:
-          CI_REPORT_TITLE: PR coverage comparison
-        run: |
-          python3 scripts/ci-check-report.py \
-            "current-coverage=${{ steps.current-coverage.outcome }}" \
-            "baseline-nix=${{ steps.baseline-nix.outcome }}" \
-            "baseline-build=${{ steps.baseline-build.outcome }}" \
-            "coverage-drift=${{ steps.drift.outcome }}"
-
   # One lightweight gate joins every parallel qualification branch. Detailed
   # failure context already lives on the failing branch and in its log artifact.
   qualification:
     name: Qualification gate
     if: ${{ !cancelled() }}
-    needs: [prerequisites, static-code, static-shell, static-nix, unit, security, nonroot, cockpit, coverage-diff]
+    needs: [prerequisites, static-code, static-shell, static-nix, unit, security, nonroot, cockpit]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -622,8 +492,7 @@ jobs:
             "unit=${{ needs.unit.result }}" \
             "security=${{ needs.security.result }}" \
             "nonroot=${{ needs.nonroot.result }}" \
-            "cockpit=${{ needs.cockpit.result }}" \
-            "coverage-diff=${{ needs.coverage-diff.result }}"
+            "cockpit=${{ needs.cockpit.result }}"
 
   # Draft PRs and fast dispatches stop after source and browser qualification.
   # Ready PRs, main pushes, schedules, and explicit installer/full dispatches
@@ -1100,7 +969,7 @@ jobs:
       'Basic pipeline summary' || (github.event_name == 'workflow_dispatch' && 'Dispatch pipeline summary') ||
       'Pipeline summary' }}
     if: ${{ !cancelled() }}
-    needs: [prerequisites, static-code, static-shell, static-nix, gobra, unit, security, nonroot, cockpit, coverage-diff, qualification, prepare, browser, integration, installer, source-fuzz, scanner-controls, installed-security]
+    needs: [prerequisites, static-code, static-shell, static-nix, gobra, unit, security, nonroot, cockpit, qualification, prepare, browser, integration, installer, source-fuzz, scanner-controls, installed-security]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -1182,7 +1051,7 @@ jobs:
           # any other third-party caches are deliberately outside this policy.
           gh api --paginate "/repos/$REPOSITORY/actions/caches?per_page=100" \
             --jq '.actions_caches[] | [.id, .key, .last_accessed_at] | @tsv' > "$work/caches"
-          coverage_cutoff="$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)"
+          source_cutoff="$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)"
           default_cutoff="$(date -u -d '14 days ago' +%Y-%m-%dT%H:%M:%SZ)"
           media_cutoff="$(date -u -d '21 days ago' +%Y-%m-%dT%H:%M:%SZ)"
           bundle_cutoff="$(date -u -d '30 days ago' +%Y-%m-%dT%H:%M:%SZ)"
@@ -1197,7 +1066,7 @@ jobs:
               remove=true
             else
               case "$key" in
-                "$CI_CACHE_SCHEMA"-coverage-main-*|"$CI_CACHE_SCHEMA"-source-archive-*) cutoff="$coverage_cutoff" ;;
+                "$CI_CACHE_SCHEMA"-source-archive-*) cutoff="$source_cutoff" ;;
                 "$CI_CACHE_SCHEMA"-playwright-*) cutoff="$default_cutoff" ;;
                 "$CI_CACHE_SCHEMA"-nixos-*-media-*) cutoff="$media_cutoff" ;;
                 "$CI_CACHE_SCHEMA"-vm-bundle-*) cutoff="$bundle_cutoff" ;;

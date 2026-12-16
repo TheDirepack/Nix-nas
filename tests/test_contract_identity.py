@@ -214,11 +214,11 @@ class ContractTests(unittest.TestCase):
         self.assertFalse((ROOT / "services" / "nas_portal.py").exists())
 
     def test_canonical_application_capabilities_replace_legacy_groups(self) -> None:
-        common = text("services/nas_common.py")
+        common = text("go/internal/nascommon/policy.go")
         caddy = text("go/cmd/nas-v2/caddy.go")
         system = text("modules/nas/config/system.nix")
-        self.assertIn("application_capability_group", common)
-        self.assertIn("application_capability_allowed", common)
+        self.assertIn("func ApplicationCapabilityGroup", common)
+        self.assertIn("func ApplicationCapabilityAllowed", common)
         self.assertIn("application.", caddy)
         self.assertIn("application.copyparty.files", system)
         self.assertFalse((ROOT / "modules/nas/config/managed-services-identity-migration.nix").exists())
@@ -230,20 +230,20 @@ class ContractTests(unittest.TestCase):
             + text("go/internal/identity/model.go")
             + text("go/cmd/nas-identity-sync/main.go")
         )
-        common = text("services/nas_common.py")
+        common = text("go/internal/nascommon/policy.go")
         self.assertIn("No enabled members of", identity)
         self.assertIn("multiple fully trusted administrators", identity)
         self.assertIn("wantSuperuser := role == RoleAdmin()", identity)
-        self.assertIn("administrator_bypass", common)
+        self.assertIn("administratorBypass", common)
 
     def test_syncthing_reconciler_reads_authentik_attributes_and_v2_capability(self) -> None:
         model = text("go/internal/identity/model.go")
-        devices = text("services/nas_syncthing_devices.py")
+        devices = text("go/internal/syncthing/devices.go")
         self.assertIn("nasSyncthingDevices", model)
         self.assertIn("ResolveV2ServiceCapability", model)
         self.assertIn("ApplicationCapabilityAllowed", model)
         self.assertIn("NAS_V2_SYNCTHING", model)
-        self.assertIn("expand_attribute_values", devices)
+        self.assertIn("func ExpandAttributeValues", devices)
         self.assertNotIn("atomic_write_device_state", devices)
 
     def test_no_request_time_legacy_capability_derivation_remains(self) -> None:

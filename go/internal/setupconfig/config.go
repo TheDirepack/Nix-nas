@@ -1,6 +1,5 @@
 // Package setupconfig validates and normalizes the setup configuration, the
-// first-start job request and the secret inputs that setup consumes. It ports
-// services/nas_setup_config.py and services/nas_setup_first_start.py.
+// first-start job request and the secret inputs that setup consumes.
 //
 // Parsing is pure: file ownership and size checks for the privileged
 // first-start job stay with the caller. Secret values are returned as

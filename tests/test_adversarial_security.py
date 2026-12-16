@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import contextlib
-import io
 import pathlib
 import subprocess
 import sys
@@ -14,35 +12,10 @@ for path in (SERVICES, ROOT / "tests"):
         sys.path.insert(0, str(path))
 
 import adversarial_payloads as payloads
-import nas_common as common
-import nas_setup_config as setup_config
-import nas_syncthing_devices as syncthing_devices
 from tests.go_binaries import binary
 
 
 class AdversarialInputTests(unittest.TestCase):
-    def test_identity_header_rejects_control_character_injection(self) -> None:
-        for payload in payloads.CONTROL_PAYLOADS:
-            with self.subTest(payload=repr(payload)):
-                with contextlib.redirect_stderr(io.StringIO()):
-                    self.assertEqual(common.split_groups(payload), set())
-
-    def test_hostile_group_text_never_grants_v2_application_privilege(self) -> None:
-        allow = common.application_capability_group("grafana", "admin")
-        for payload in payloads.ALL_TEXT_PAYLOADS:
-            with self.subTest(payload=repr(payload)):
-                with contextlib.redirect_stderr(io.StringIO()):
-                    groups = common.split_groups(payload)
-                self.assertNotIn(common.ADMIN_GROUP, groups)
-                self.assertNotIn(allow, groups)
-                self.assertFalse(common.application_capability_allowed(groups, "grafana", "admin"))
-
-    def test_identifiers_reject_injection_payloads(self) -> None:
-        for payload in payloads.ALL_TEXT_PAYLOADS:
-            with self.subTest(payload=repr(payload)):
-                with self.assertRaises(syncthing_devices.DeviceError):
-                    syncthing_devices.validate_username(payload)
-
     def test_session_instance_ids_reject_hostile_payloads(self) -> None:
         for payload in payloads.PATH_PAYLOADS:
             if "\0" in payload:
@@ -57,27 +30,6 @@ class AdversarialInputTests(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 2)
                 self.assertIn("session instance identifier", result.stderr)
-
-    def test_setup_username_and_device_paths_fail_closed(self) -> None:
-        for payload in payloads.ALL_TEXT_PAYLOADS:
-            with self.subTest(payload=repr(payload)):
-                with self.assertRaises(setup_config.SetupError):
-                    setup_config.normalize_account({"username": payload}, 0)
-        for payload in payloads.PATH_PAYLOADS:
-            with self.subTest(path=payload):
-                with self.assertRaises(setup_config.SetupError):
-                    setup_config.normalize_config(
-                        {
-                            "schemaVersion": 1,
-                            "storage": {"createPool": True, "devices": [payload]},
-                        }
-                    )
-
-    def test_secrets_reject_multiline_and_nul_payloads(self) -> None:
-        for payload in payloads.CONTROL_PAYLOADS:
-            with self.subTest(payload=repr(payload)):
-                with self.assertRaises(setup_config.SetupError):
-                    setup_config.normalize_secret_line(payload, "secret")
 
     def test_static_security_sink_scan_passes(self) -> None:
         completed = subprocess.run(

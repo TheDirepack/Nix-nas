@@ -92,3 +92,15 @@ func TestParseSystemdShowUsesIDAsRecordKey(t *testing.T) {
 		t.Fatal("value with equals")
 	}
 }
+
+func TestApplicationCapabilityGroupAcceptsLongestValidIdentifiers(t *testing.T) {
+	service := "a" + strings.Repeat("1", 63)
+	capability := "a" + strings.Repeat(".1", 63)
+	got, err := ApplicationCapabilityGroup(service, capability)
+	if err != nil || got != "application."+service+"."+capability {
+		t.Fatalf("%q %v", got, err)
+	}
+	if _, err := ApplicationCapabilityGroup(service+"1", "access"); err == nil {
+		t.Fatal("65-character service id accepted")
+	}
+}

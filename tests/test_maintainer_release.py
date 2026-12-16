@@ -325,7 +325,7 @@ class ManifestHelperTests(MaintainerScriptMixin, unittest.TestCase):
         self.assertIn("scripts/lib/manifest.py", packaging)
         # run-unit-tests should clean up temp manifest on success
         result = self.run_clean(
-            "python3", "scripts/run-unit-tests.py", "--quiet", "--pattern", "test_common.py", timeout=30
+            "python3", "scripts/run-unit-tests.py", "--quiet", "--pattern", "test_manifest_traversal.py", timeout=30
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         # the harness temp should not remain in /tmp as nas-manifest-* after success (check clean_root's temp is gone)

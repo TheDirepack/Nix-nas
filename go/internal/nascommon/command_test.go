@@ -94,3 +94,29 @@ func TestFsyncDirectory(t *testing.T) {
 		t.Fatal("missing directory accepted")
 	}
 }
+
+func TestRunCommandTimeoutMessagesAreExactAndKeepUnprotectedOutput(t *testing.T) {
+	plain, _ := RunCommand(sh("echo before; sleep 5"), RunOptions{Timeout: 500 * time.Millisecond})
+	if plain.ReturnCode != 124 || !strings.Contains(plain.Stdout, "before") || plain.Stderr != "Command timed out" {
+		t.Fatalf("%+v", plain)
+	}
+	protected, _ := RunCommand(sh("cat; sleep 5"), RunOptions{HasInput: true, Input: "protected-value", Timeout: 500 * time.Millisecond})
+	if protected.ReturnCode != 124 || protected.Stdout != "" ||
+		protected.Stderr != "Command timed out after receiving protected standard input" {
+		t.Fatalf("%+v", protected)
+	}
+}
+
+func TestRunCommandNoCaptureAppliesEnvironmentOverlay(t *testing.T) {
+	result, err := RunCommand(sh(`[ "$NAS_TEST_OVERLAY" = yes ]`), RunOptions{Env: map[string]string{"NAS_TEST_OVERLAY": "yes"}, NoCapture: true})
+	if err != nil || result.ReturnCode != 0 || result.Stdout != "" || result.Stderr != "" {
+		t.Fatalf("%+v %v", result, err)
+	}
+}
+
+func TestZeroOutputLimitSelectsDefaultAndNegativeKeepsNothing(t *testing.T) {
+	result, err := RunCommand(sh("echo stdout; echo stderr >&2"), RunOptions{MaxOutputBytes: -1})
+	if err != nil || result.Stdout != "\n[output truncated]" || result.Stderr != "\n[output truncated]" {
+		t.Fatalf("%+v %v", result, err)
+	}
+}

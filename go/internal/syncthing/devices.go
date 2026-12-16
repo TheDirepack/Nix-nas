@@ -1,5 +1,5 @@
 // Package syncthing validates Syncthing devices stored in Authentik user
-// attributes. It ports services/nas_syncthing_devices.py.
+// attributes.
 //
 // Authentik is the only user-editable settings authority. The reconciler
 // reads attributes.nasSyncthingDevices and translates only the

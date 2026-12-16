@@ -189,6 +189,10 @@ func TestSyncthingAttributesAreCanonicalizedAndConflictsRejected(t *testing.T) {
 		"username": "alice", "attributes": map[string]any{"nasSyncthingDevices": []any{nil}},
 	}, 0)
 	wantError(t, err, "invalid Syncthing devices")
+	_, err = NormalizeAccount(map[string]any{
+		"username": "alice", "attributes": map[string]any{"nasSyncthingDevice": map[string]any{"name": "Laptop"}},
+	}, 0)
+	wantError(t, err, "Device ID is required")
 	attrs := map[string]any{"other": "kept"}
 	value, err = NormalizeAccount(map[string]any{"username": "alice", "attributes": attrs}, 0)
 	if err != nil || value.Attributes["other"] != "kept" {
@@ -376,4 +380,33 @@ func TestParseConfigDecodesAndRejectsNonObjects(t *testing.T) {
 			t.Errorf("%q accepted", text)
 		}
 	}
+}
+
+func FuzzNormalizeConfigAccounts(f *testing.F) {
+	for _, seed := range []string{
+		`[{"username":"alice"}]`, `[{"username":"../escape"}]`, `{}`, `[null]`, `[{"username":"a","groups":["nas_users"]}]`,
+		`[{"username":"alice","attributes":{"nasSyncthingDevices":[null]}}]`,
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, accounts string) {
+		value, err := nascommon.JSONLoads(accounts)
+		if err != nil {
+			return
+		}
+		raw := base()
+		raw["accounts"] = value
+		config, err := NormalizeConfig(raw)
+		if err != nil {
+			if _, ok := err.(*SetupError); !ok {
+				t.Fatalf("unexpected error type %T: %v", err, err)
+			}
+			return
+		}
+		for _, account := range config.Accounts {
+			if _, err := syncthing.ValidateUsername(account.Username); err != nil {
+				t.Fatalf("accepted unsafe username %q", account.Username)
+			}
+		}
+	})
 }

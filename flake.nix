@@ -183,7 +183,6 @@
           packages = [
             (pkgs.python3.withPackages (pythonPackages: with pythonPackages; [
               bandit
-              coverage
               diceware
               django
               django-csp

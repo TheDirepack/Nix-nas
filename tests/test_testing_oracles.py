@@ -8,7 +8,6 @@ import unittest
 from unittest import mock
 
 from tests import test_fuzz_custom_inputs as inputs
-from tests import test_fuzz_boundaries as boundaries
 from tests import slow_managed_service_stateful as stateful
 from tests import test_runner_accounting as inventory
 
@@ -64,17 +63,6 @@ class TestingOracleTests(unittest.TestCase):
         with mock.patch.object(inputs.v2_spec, "compile_document", side_effect=RuntimeError("broken")):
             with self.assertRaisesRegex(RuntimeError, "broken"):
                 inner(inputs.CustomInputSurfaceFuzzTests(), "\x00invalid")
-
-    def test_account_property_reaches_account_validator(self):
-        inner = boundaries.StructuredBoundaryFuzzTests.test_setup_config_never_returns_unsafe_account_identifiers.hypothesis.inner_test  # pyright: ignore[reportAttributeAccessIssue]
-        original = boundaries.setup_config.normalize_account
-        with (
-            mock.patch.object(boundaries, "event"),
-            mock.patch.object(boundaries, "target"),
-            mock.patch.object(boundaries.setup_config, "normalize_account", wraps=original) as normalize,
-        ):
-            inner(boundaries.StructuredBoundaryFuzzTests(), [{"username": "../invalid"}])
-        normalize.assert_called_once()
 
     def test_rejected_document_oracle_detects_mutation_of_the_actual_input(self):
         machine = stateful.ManagedServiceStateMachine()

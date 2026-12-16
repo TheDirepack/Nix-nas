@@ -176,10 +176,9 @@ class V2ReferenceTests(unittest.TestCase):
         self.assertIn("`/cockpit/`", interfaces)
         self.assertNotIn("9092", interfaces)
 
-    def test_group_headers_have_one_parser(self):
+    def test_no_portal_template_parses_group_headers(self):
         # The Caddy portal template that re-parsed Remote-Groups was never
-        # served and is removed; nas_common.split_groups (tests/test_common.py)
-        # is the only group-header parser.
+        # served and is removed.
         self.assertFalse((ROOT / "web/portal").exists())
         for path in (ROOT / "web").rglob("*.html"):
             self.assertNotIn("Remote-Groups", path.read_text(encoding="utf-8"))

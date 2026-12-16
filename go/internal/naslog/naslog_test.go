@@ -221,3 +221,40 @@ func TestSensitiveKeyBoundaries(t *testing.T) {
 		}
 	}
 }
+
+func FuzzSanitizeNeverLeaksSecretsAndStaysSerializable(f *testing.F) {
+	for _, seed := range []string{"", "plain", "line\nbreak", "\x00nul", strings.Repeat("s", 5000), "é\xffx"} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, suffix string) {
+		const sentinel = "SENTINEL-SECRET-DO-NOT-LOG:"
+		value := sentinel + suffix
+		payload := map[string]any{
+			"request": map[string]any{
+				"clientSecret": value,
+				"provider":     map[string]any{"apiKey": value},
+				"headers":      map[string]any{"authorization": value, "cookie": value},
+			},
+			"safe": "visible",
+		}
+		before := reflect.ValueOf(payload["request"]).Len()
+		raw, err := json.Marshal(Sanitize(map[string]any{"payload": payload}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), sentinel) || strings.ContainsAny(string(raw), "\n\r") {
+			t.Fatalf("secret or record break escaped: %s", raw)
+		}
+		if reflect.ValueOf(payload["request"]).Len() != before || payload["request"].(map[string]any)["clientSecret"] != value {
+			t.Fatal("input mutated")
+		}
+		var decoded map[string]any
+		if err := json.Unmarshal(raw, &decoded); err != nil {
+			t.Fatal(err)
+		}
+		request := asMap(t, asMap(t, decoded["payload"])["request"])
+		if request["clientSecret"] != "[redacted]" || asMap(t, request["provider"])["apiKey"] != "[redacted]" {
+			t.Fatalf("%s", raw)
+		}
+	})
+}

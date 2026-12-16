@@ -10,7 +10,7 @@ import shutil
 import subprocess
 from typing import Any
 
-from nas_common import ADMIN_GROUP
+ADMIN_GROUP = os.environ.get("NAS_IDENTITY_ADMIN_GROUP", "nas_admin")
 
 _POLICY = importlib.resources.files("nas_policy")
 IDENTITY_HEADERS = tuple(json.loads(_POLICY.joinpath("identity-headers.json").read_text()))

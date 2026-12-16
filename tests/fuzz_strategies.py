@@ -7,8 +7,6 @@ valid or adversarial input shapes and assert invariants.
 
 from __future__ import annotations
 
-from typing import Any
-
 from hypothesis import strategies as st
 
 
@@ -112,85 +110,8 @@ def path_candidates(*, max_components: int = 12) -> st.SearchStrategy[str]:
     )
 
 
-def json_values(*, max_leaves: int = 80) -> st.SearchStrategy[Any]:
-    scalar = st.one_of(
-        st.none(),
-        st.booleans(),
-        st.integers(),
-        st.floats(allow_nan=False, allow_infinity=False),
-        st.text(max_size=1024),
-    )
-    return st.recursive(
-        scalar,
-        lambda children: st.one_of(
-            st.lists(children, max_size=24),
-            st.dictionaries(st.text(max_size=128), children, max_size=24),
-        ),
-        max_leaves=max_leaves,
-    )
-
-
-def v2_service_ids(*, max_size: int = 64) -> st.SearchStrategy[str]:
-    return st.builds(
-        lambda head, tail: head + tail,
-        st.text(alphabet="abcdefghijklmnopqrstuvwxyz", min_size=1, max_size=1),
-        st.text(alphabet="abcdefghijklmnopqrstuvwxyz0123456789-", min_size=0, max_size=max_size - 1),
-    )
-
-
-def v2_capabilities(*, max_size: int = 64) -> st.SearchStrategy[str]:
-    return st.text(
-        alphabet="abcdefghijklmnopqrstuvwxyz0123456789-.",
-        min_size=1,
-        max_size=max_size,
-    ).filter(lambda s: s[0].isalpha() and ".." not in s and not s.endswith("."))
-
-
 def bounded_paths(*, prefix: str = "/tank") -> st.SearchStrategy[str]:
     return st.builds(
         lambda suffix: f"{prefix}/{suffix}",
         st.text(min_size=1, max_size=64).filter(lambda s: "/" not in s and s not in (".", "..")),
-    )
-
-
-def _render_secret_key(value: str, style: str, capitalize: bool) -> str:
-    if style == "dash":
-        value = value.replace("_", "-")
-    elif style == "dot":
-        value = value.replace("_", ".")
-    elif style == "camel":
-        head, *tail = value.split("_")
-        value = head + "".join(part[:1].upper() + part[1:] for part in tail)
-    elif style == "provider":
-        value = f"provider_{value}"
-    if capitalize and value:
-        value = value[:1].upper() + value[1:]
-    return value
-
-
-def secret_key_names() -> st.SearchStrategy[str]:
-    """Generate the naming conventions that should always trigger redaction."""
-
-    base = st.sampled_from(
-        [
-            "password",
-            "passwd",
-            "token",
-            "secret",
-            "api_key",
-            "access_key",
-            "private_key",
-            "client_secret",
-            "access_token",
-            "refresh_token",
-            "session_token",
-            "cookie",
-            "authorization",
-        ]
-    )
-    return st.builds(
-        _render_secret_key,
-        base,
-        st.sampled_from(["snake", "dash", "dot", "camel", "provider"]),
-        st.booleans(),
     )

@@ -142,19 +142,8 @@ case "$section" in
     export NAS_REQUIRE_GO_BINARIES=1
     ci_run unit fast-python "Fast Python unit tests" \
       nix develop .#test -c ./scripts/run-unit-tests.py \
-      --coverage coverage.json --quiet --jobs 4 --group fast || failed=1
+      --quiet --jobs 4 --group fast || failed=1
 
-    # Invoked indirectly through ci_run, so ShellCheck cannot prove reachability.
-    # shellcheck disable=SC2317,SC2329
-    check_coverage_floor() {
-      if [[ ! -s coverage.json ]]; then
-        echo "coverage.json was not produced by the fast unit suite"
-        return 2
-      fi
-      nix develop .#test -c python3 scripts/check-coverage.py \
-        coverage.json
-    }
-    ci_run unit coverage-floor "Coverage floor" check_coverage_floor || failed=1
     ci_run unit go-coverage "Go unit and black-box coverage floor" \
       nix develop .#test -c python3 scripts/go-coverage.py || failed=1
 
