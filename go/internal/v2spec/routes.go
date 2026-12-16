@@ -9,13 +9,13 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"golang.org/x/text/cases"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/firewallrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/v2policy"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
+	"github.com/TheDirepack/Nix-nas/go/internal/v2service"
 )
 
 const (
@@ -118,32 +118,21 @@ func seededLegacyRouteShape(route object, path legacyRoutePath) bool {
 }
 
 func canonicalRoute(value, location string) (string, error) {
-	if !strings.HasPrefix(value, "/") {
-		return "", policyError("route-path", location, "route path must be absolute")
-	}
-	unsafe := func(value string) bool {
-		return strings.IndexFunc(value, func(character rune) bool {
-			return character < 0x20 || character == 0x7f || unicode.IsSpace(character) ||
-				strings.ContainsRune("*?#\\", character)
-		}) >= 0
-	}
-	if unsafe(value) {
-		return "", policyError("route-wildcard", location, "route contains a wildcard, whitespace, or forbidden character")
-	}
 	decoded, err := url.PathUnescape(value)
-	if err != nil || !utf8.ValidString(decoded) {
+	switch v2policy.Route(value, decoded, err == nil && utf8.ValidString(decoded)) {
+	case v2policy.RouteRelative:
+		return "", policyError("route-path", location, "route path must be absolute")
+	case v2policy.RouteUnsafe:
+		return "", policyError("route-wildcard", location, "route contains a wildcard, whitespace, or forbidden character")
+	case v2policy.RouteEncoding:
 		return "", policyError("route-encoding", location, "route contains an invalid percent escape or UTF-8 sequence")
-	}
-	if unsafe(decoded) {
+	case v2policy.RouteUnsafeDecoded:
 		return "", policyError("route-wildcard", location, "decoded route contains a wildcard, whitespace, or forbidden character")
-	}
-	for _, segment := range strings.Split(decoded, "/") {
-		if segment == "." || segment == ".." {
-			return "", policyError("route-path", location, "route cannot contain dot segments")
-		}
+	case v2policy.RouteDot:
+		return "", policyError("route-path", location, "route cannot contain dot segments")
 	}
 	canonical := cases.Fold().String(filepath.Clean(decoded))
-	if beneath("/outpost.goauthentik.io", canonical) {
+	if v2policy.Outpost(canonical) {
 		return "", policyError("route-reserved", location, "route uses the reserved Authentik outpost prefix")
 	}
 	return canonical, nil
@@ -169,27 +158,26 @@ func cockpitTarget(target object, location string) (bool, error) {
 }
 
 func registerRoute(paths map[string]string, canonical, owner, location string) error {
-	if previous, present := paths[canonical]; present {
-		return documentError("route-conflict", location, fmt.Errorf("route already used by %s", previous))
-	}
-	if (canonical == "/" && len(paths) != 0) || paths["/"] != "" {
+	switch v2policy.Register(slices.Collect(maps.Keys(paths)), canonical) {
+	case v2policy.RegisterConflict:
+		return documentError("route-conflict", location, fmt.Errorf("route already used by %s", paths[canonical]))
+	case v2policy.RegisterOverlap:
 		return policyError("route-overlap", location, "a root route overlaps another route on the same site")
 	}
 	paths[canonical] = owner
 	return nil
 }
 
-func declareCapabilities(service object, location string) (map[string]bool, error) {
-	capabilities := make(map[string]bool)
+func declareCapabilities(service object, location string) ([]string, error) {
+	var listed []string
 	for _, entry := range items(service["authorization"].(object), "capabilities") {
 		capability := entry.(object)["id"].(string)
-		if capabilities[capability] {
+		if v2policy.Contains(listed, capability) {
 			return nil, policyError("capability-duplicate", location+".authorization.capabilities", "duplicate service capability")
 		}
-		capabilities[capability] = true
+		listed = append(listed, capability)
 	}
-	capabilities["access"] = true
-	return capabilities, nil
+	return listed, nil
 }
 
 type routeRegistry struct {
@@ -197,14 +185,17 @@ type routeRegistry struct {
 	hostnames map[string]map[string]string
 }
 
-func (registry routeRegistry) add(serviceID, routeID string, route object, capabilities map[string]bool) error {
+func (registry routeRegistry) add(serviceID, routeID string, route object, capabilities []string) error {
 	location := "$.services." + serviceID + ".routes." + routeID
 	auth := route["auth"].(object)
-	if auth["mode"] == "identity" {
-		if !capabilities[auth["capability"].(string)] {
-			return policyError("capability-reference", location+".auth.capability", "undeclared service capability")
-		}
-	} else if auth["capability"] != nil {
+	mode, _ := auth["mode"].(string)
+	capability, _ := auth["capability"].(string)
+	switch v2policy.RouteAuth(mode, auth["capability"] != nil, capability, capabilities) {
+	case v2policy.AuthMode:
+		return policyError("route-auth", location+".auth.mode", "unknown route authentication mode")
+	case v2policy.AuthUndeclared:
+		return policyError("capability-reference", location+".auth.capability", "undeclared service capability")
+	case v2policy.AuthCapability:
 		return policyError("route-auth", location+".auth.capability", "only identity-protected routes may name a capability")
 	}
 	target := route["target"].(object)
@@ -234,7 +225,7 @@ func (registry routeRegistry) add(serviceID, routeID string, route object, capab
 			if err != nil {
 				return err
 			}
-			if !cockpit && beneath(v2request.CockpitPath, canonical) {
+			if v2policy.Reserved(v2request.CockpitPath, canonical, cockpit) {
 				return policyError("route-reserved", pathLocation, "route uses the reserved Cockpit prefix")
 			}
 			if err := registerRoute(registry.site, canonical, owner, pathLocation); err != nil {
@@ -284,17 +275,17 @@ func portNumber(value any) int {
 func registerListener(listeners map[socketKey]string, listener object, owner, location string) error {
 	exposure := listener["exposure"].(object)
 	first, last := portNumber(exposure["port"]), portNumber(exposure["port"])
-	if exposure["port"] == nil {
+	single := exposure["port"] != nil
+	if !single {
 		first, last = portNumber(exposure["start"]), portNumber(exposure["end"])
-		if last < first {
-			return policyError("listener-range", location+".exposure", "listener range end precedes its start")
-		}
-		if listener["targetPort"] != nil {
-			return policyError("listener-target-port", location+".targetPort", "remapping requires a single exposed port")
-		}
 	}
 	protocol := listener["protocol"].(string)
-	if firewallrule.ClaimsManagement(first, last, protocol) {
+	switch v2service.Listener(single, first, last, listener["targetPort"] != nil, protocol) {
+	case v2service.ListenerRange:
+		return policyError("listener-range", location+".exposure", "listener range end precedes its start")
+	case v2service.ListenerTargetPort:
+		return policyError("listener-target-port", location+".targetPort", "remapping requires a single exposed port")
+	case v2service.ListenerReserved:
 		return policyError("listener-reserved", location+".exposure", "listener claims a port the appliance management plane owns")
 	}
 	for port := first; port <= last; port++ {
