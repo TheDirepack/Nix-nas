@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Give Authentik up to 8 minutes to become ready: its server and worker serialize their startup migration check on a database lock, which took three minutes on slow CPUs and failed setup.
 - The installed adversarial command test retries a command that reports a busy privileged-operation lock (exit 75) for up to two minutes instead of failing when a background reconcile holds the lock.
 - The installer VM test no longer attaches the deleted host Nix cache when it reboots the switched generation, which failed the package-upgrade job.
+- Fix the Cockpit Managed services editor and mode selectors on installed systems: the Cockpit bridge PATH now includes `nas-managed-services-control`, and a failure to load the services document is shown instead of silently ignored.
 
 ## 0.1.10 — 2026-12-13
 
