@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.1.20 — 2026-12-16
+
+### Changed
+
+- Gobra: state-bundle restore decisions are verified in the new `internal/restorerule`: archive member admission (only regular files and directories; links, devices, FIFOs, sparse and extended headers refused), registry authority resolution with no default, exact manifest-to-payload coverage, per-payload digest equality before commit, the schema/registry/producer version gate, and rollback pruning that never removes a pinned bundle (GOBRA-STATE-09..13).
+- State restore refuses a manifest entry for an authority missing from the registry instead of resolving it to an empty authority.
+
 ## 0.1.19 — 2026-12-16
 
 ### Changed
