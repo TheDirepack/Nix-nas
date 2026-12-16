@@ -1131,6 +1131,11 @@ nas_qemu_prepare_host_cache "$stage" "$mock_destination" 1 "$stage"
             qemu.index("start_installed_vm() (") : qemu.index("\n)\n", qemu.index("start_installed_vm() ("))
         ]
         self.assertIn('"${host_cache_args[@]}"', relaunch)
+        # The post-switch reboot runs after cleanup removed the share, so the
+        # boot arguments must be dropped together with the directory.
+        cleanup = qemu[qemu.index("  cleanup_vm() {") : qemu.index("\n  }\n", qemu.index("  cleanup_vm() {"))]
+        self.assertIn('rm -rf -- "$NAS_QEMU_RUN_CACHE_DIR"', cleanup)
+        self.assertIn("host_cache_args=()", cleanup)
         self.assertIn('NAS_QEMU_HOST_CACHE="$host_cache" expect', qemu)
         expect = (ROOT / "tests/vm/install.expect").read_text(encoding="utf-8")
         installer = (ROOT / "tests/vm/install-system.sh").read_text(encoding="utf-8")
