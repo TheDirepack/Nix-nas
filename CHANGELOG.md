@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Enforce per-package Go statement coverage floors across all 45 Go packages alongside full VM and Gobra verification.
 - Keep the remote-admin firewalld policy in the applied manifest, so SSH and HTTPS stay reachable once host listeners exist.
 - Give Authentik up to 8 minutes to become ready: its server and worker serialize their startup migration check on a database lock, which took three minutes on slow CPUs and failed setup.
+- The installed adversarial command test retries a command that reports a busy privileged-operation lock (exit 75) for up to two minutes instead of failing when a background reconcile holds the lock.
 
 ## 0.1.10 — 2026-12-13
 
