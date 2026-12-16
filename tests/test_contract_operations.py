@@ -86,9 +86,9 @@ class ContractTests(unittest.TestCase):
         self.assertIn("ReadinessWindow = 90 * time.Second", secrets)
         for name, code in (("ExitServiceStart", 71), ("ExitServiceFailed", 72), ("ExitNotReady", 73)):
             self.assertRegex(secrets, rf"{name}\s+txn\.Exit = {code}\b")
-        self.assertIn("/bin/timeout 180s", authentik)
-        self.assertIn("--retry 180", authentik)
-        self.assertIn('TimeoutStartSec = "4min";', authentik)
+        self.assertIn("/bin/timeout 450s", authentik)
+        self.assertIn("--retry 450", authentik)
+        self.assertIn('TimeoutStartSec = "8min";', authentik)
         self.assertIn('blueprints_dir = "${nasAuthentikBlueprints}/share/authentik/blueprints";', authentik)
         blueprints = text("modules/nas/internal/account-tools.nix")
         self.assertIn("${authentikPackage.src}/blueprints/.", blueprints)
@@ -381,7 +381,7 @@ class ContractTests(unittest.TestCase):
         else:
             self.fail("authentik unit block is not brace-balanced")
         self.assertIn('TimeoutStopSec = "30s";', unit)
-        self.assertIn('TimeoutStartSec = "4min";', unit)
+        self.assertIn('TimeoutStartSec = "8min";', unit)
 
 
 if __name__ == "__main__":
