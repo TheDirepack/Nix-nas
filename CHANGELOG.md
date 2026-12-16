@@ -53,6 +53,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Complete the installed runtime cutover to the Go control plane (`nas-v2`, `nas-cockpit-api`, `nas-doctor`, `nas-setup`, `nas-secrets`, `nas-unlock-api`, `nas-zfs`, `nas-identity-sync`, `nas-operation-run`, and `nas-state`) and remove legacy Python runtime/apply workers.
 - Enforce per-package Go statement coverage floors across all 45 Go packages alongside full VM and Gobra verification.
+- Keep the remote-admin firewalld policy in the applied manifest, so SSH and HTTPS stay reachable once host listeners exist.
+- Give Authentik up to 8 minutes to become ready: its server and worker serialize their startup migration check on a database lock, which took three minutes on slow CPUs and failed setup.
 
 ## 0.1.10 — 2026-12-13
 
