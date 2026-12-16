@@ -149,7 +149,7 @@ declare -A unit_seconds=(
   ["negative internal/txn"]=208
   ["negative internal/unlockapi"]=515
   ["negative internal/v2apply"]=447
-  ["negative internal/v2policy"]=600
+  ["negative internal/v2policy"]=700
   ["negative internal/v2service"]=740
   ["negative internal/v2request"]=143
 )
@@ -724,6 +724,7 @@ if ((check_negative && !failed)); then
     check_mutation names 's/return capability == AccessCapability || Contains/return Contains/' 'res == (capability == AccessCapability'
     check_mutation route '/^func unsafeByte/,/^}/ s/ || c == '"'#'"'//' 'res == unsafeAt(s, i)'
     check_mutation route '/case 0xE3:/{n;s/ \&\& s\[i+2\] == 0x80//}' 'res == unsafeAt(s, i)'
+    check_mutation route '/^func unsafeByte/,/^}/ s/ || c == '"'{'"'//' 'res == unsafeAt(s, i)'
     check_mutation route 's/if unsafeByte(s, i) {/if false {/' '!unsafeAt(s, j)' 'Loop invariant might not be preserved'
     check_mutation route "/^func DotSegment/,/^}/ s/s\[i+1\] == '\/' || //" '!DotSegmentAt(s, j)' 'Loop invariant might not be preserved'
     check_mutation route 's/^\tif !decodeOK {/\tif false {/' 'res == RouteSpec(raw, decoded, decodeOK)'

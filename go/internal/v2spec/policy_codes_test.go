@@ -92,6 +92,11 @@ func TestCompileRefusesWithTheDocumentedCode(t *testing.T) {
 		{"route escaped backslash", policyHead, service("    routes: {web: {target: {type: http, port: 8080}, exposure: {type: path, paths: [/a%5Cb]}, auth: {mode: public}}}\n"), "route-wildcard"},
 		{"route wildcard", policyHead, service("    routes: {web: {target: {type: http, port: 8080}, exposure: {type: path, paths: [/a*]}, auth: {mode: public}}}\n"), "route-wildcard"},
 		{"route unicode space", policyHead, service("    routes: {web: {target: {type: http, port: 8080}, exposure: {type: path, paths: [\"/a\\u00a0b\"]}, auth: {mode: public}}}\n"), "route-wildcard"},
+		{"route placeholder", policyHead, service("    routes: {web: {target: {type: http, port: 8080}, exposure: {type: path, paths: [\"/{http.request.header.X}\"]}, auth: {mode: public}}}\n"), "route-wildcard"},
+		{"route escaped open brace", policyHead, service("    routes: {web: {target: {type: http, port: 8080}, exposure: {type: path, paths: [/a%7Bb]}, auth: {mode: public}}}\n"), "route-wildcard"},
+		{"route escaped braces", policyHead, service("    routes: {web: {target: {type: http, port: 8080}, exposure: {type: path, paths: [/a%7Bb%7D]}, auth: {mode: public}}}\n"), "route-wildcard"},
+		{"route escaped close brace lower case", policyHead, service("    routes: {web: {target: {type: http, port: 8080}, exposure: {type: path, paths: [/a%7db]}, auth: {mode: public}}}\n"), "route-wildcard"},
+		{"route placeholder on a hostname", policyHead, service("    routes: {web: {target: {type: http, port: 8080}, exposure: {type: hostname, hostnames: [a.example], path: \"/{x}\"}, auth: {mode: public}}}\n"), "route-wildcard"},
 		{"route bad escape", policyHead, service("    routes: {web: {target: {type: http, port: 8080}, exposure: {type: path, paths: [/a%zz]}, auth: {mode: public}}}\n"), "route-encoding"},
 		{"route bad utf8", policyHead, service("    routes: {web: {target: {type: http, port: 8080}, exposure: {type: path, paths: [/a%ff]}, auth: {mode: public}}}\n"), "route-encoding"},
 		{"route duplicate", policyHead, service("    routes: {a: {target: {type: http, port: 8080}, exposure: {type: path, paths: [/x]}, auth: {mode: public}}, b: {target: {type: http, port: 8081}, exposure: {type: path, paths: [/x/]}, auth: {mode: public}}}\n"), "route-conflict"},
@@ -132,7 +137,7 @@ func TestUnicodeSpaceBytesMatchTheRuneTable(t *testing.T) {
 	for r := rune(0); r <= 0x10ffff; r++ {
 		route := "/a" + string(r) + "b"
 		_, err := canonicalRoute(route, "$")
-		want := r < 0x20 || r == 0x7f || strings.ContainsRune("*?#\\ ", r) || isSpaceRune(r)
+		want := r < 0x20 || r == 0x7f || strings.ContainsRune("*?#\\ {}", r) || isSpaceRune(r)
 		if r >= 0xd800 && r < 0xe000 {
 			continue
 		}

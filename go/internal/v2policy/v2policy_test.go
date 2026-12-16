@@ -121,6 +121,10 @@ func TestRoute(t *testing.T) {
 		{"/a%ff", "/a\xff", false, RouteEncoding},
 		{"/a%00", "/a\x00", true, RouteUnsafeDecoded},
 		{"/a%5Cb", "/a\\b", true, RouteUnsafeDecoded},
+		{"/{x}", "/{x}", true, RouteUnsafe},
+		{"/a}", "/a}", true, RouteUnsafe},
+		{"/a%7Bb%7D", "/a{b}", true, RouteUnsafeDecoded},
+		{"/a%7db", "/a}b", true, RouteUnsafeDecoded},
 		{"/a%2A", "/a*", true, RouteUnsafeDecoded},
 		{"/a/../b", "/a/../b", true, RouteDot},
 		{"/a/%2e%2e/b", "/a/../b", true, RouteDot},
@@ -141,7 +145,7 @@ func TestRoute(t *testing.T) {
 func TestUnsafeMatchesTheRuneRule(t *testing.T) {
 	reference := func(s string) bool {
 		return strings.IndexFunc(s, func(r rune) bool {
-			return r < 0x20 || r == 0x7f || unicode.IsSpace(r) || strings.ContainsRune("*?#\\", r)
+			return r < 0x20 || r == 0x7f || unicode.IsSpace(r) || strings.ContainsRune("*?#\\{}", r)
 		}) >= 0
 	}
 	for r := rune(0); r <= unicode.MaxRune; r++ {

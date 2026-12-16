@@ -21,7 +21,7 @@ const (
 ghost
 decreases
 pure func asciiUnsafe(c byte) bool {
-	return c < 0x20 || c == 0x7f || c == ' ' || c == '*' || c == '?' || c == '#' || c == '\\'
+	return c < 0x20 || c == 0x7f || c == ' ' || c == '*' || c == '?' || c == '#' || c == '\\' || c == '{' || c == '}'
 }
 
 // unsafeAt holds when a control, ASCII space or wildcard byte, or the UTF-8
@@ -61,7 +61,7 @@ pure func RouteSpec(raw, decoded string, decodeOK bool) RouteFault {
 // @ decreases
 func unsafeByte(s string, i int) (res bool) {
 	c := s[i]
-	if c < 0x20 || c == 0x7f || c == ' ' || c == '*' || c == '?' || c == '#' || c == '\\' {
+	if c < 0x20 || c == 0x7f || c == ' ' || c == '*' || c == '?' || c == '#' || c == '\\' || c == '{' || c == '}' {
 		return true
 	}
 	switch c {
@@ -84,7 +84,8 @@ func unsafeByte(s string, i int) (res bool) {
 }
 
 // Unsafe reports whether s holds a control byte, a space of any Unicode
-// width, or one of the wildcard characters * ? # and backslash.
+// width, one of the wildcard characters * ? # and backslash, or a brace, which
+// Caddy expands as a placeholder.
 //
 // @ ensures res == UnsafeSpec(s)
 // @ decreases
