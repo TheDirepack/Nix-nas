@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.1.17 — 2026-12-16
+
+### Changed
+
+- Security: `caddy-project` accepted an empty `--admin-group`, which made every identity route admit any authenticated user without groups, and an administrator group containing `|`, which could match across two group entries. Both now exit 2, and an identity-header registry that omits a header identity routes write is refused.
+- Gobra: new verified package `internal/routerule` (GOBRA-RT-01..06): the closed auth-mode set, a directive plan that strips client identity headers first and proxies last and once with the Authentik gates in order, static and trusted header admission against the registry, no upstream auth on on-demand routes, and the whole-entry capability gate. The Caddy renderer emits each route from that plan; output is otherwise byte-identical.
+
 ## 0.1.16 — 2026-12-16
 
 ### Changed
