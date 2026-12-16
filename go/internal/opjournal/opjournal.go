@@ -13,6 +13,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/naslog"
+	"github.com/TheDirepack/Nix-nas/go/internal/opjournalrule"
 )
 
 // SchemaVersion is the only journal schema this package reads or replaces.
@@ -116,21 +117,24 @@ func Open(path, workflow, fingerprint string, metadata map[string]any) (*Operati
 		return nil, err
 	}
 	now := nowUnix()
-	if existing != nil && isFinished(existing["status"]) &&
-		!nascommon.EqualsInt(existing["schemaVersion"], SchemaVersion) {
+	switch opjournalrule.Decide(
+		existing != nil,
+		existing != nil && isFinished(existing["status"]),
+		existing != nil && nascommon.EqualsInt(existing["schemaVersion"], SchemaVersion),
+		existing != nil && existing["workflow"] == workflow,
+		existing != nil && existing["fingerprint"] == fingerprint,
+		existing != nil && existing["status"] == "manual-recovery-required",
+	) {
+	case opjournalrule.OpenRefuseSchema:
 		return nil, journalErrorf("Refusing to replace %s: unsupported journal schemaVersion %s",
 			path, nascommon.Repr(existing["schemaVersion"]))
-	}
-	if existing != nil && !isFinished(existing["status"]) {
-		if !nascommon.EqualsInt(existing["schemaVersion"], SchemaVersion) || existing["workflow"] != workflow {
-			return nil, journalErrorf("Another operation requires reconciliation: %s", path)
-		}
-		if existing["fingerprint"] != fingerprint {
-			return nil, journalErrorf("A different %s operation is incomplete; reconcile %s before retrying and do not delete it", workflow, path)
-		}
-		if existing["status"] == "manual-recovery-required" {
-			return nil, journalErrorf("%s requires explicit recovery acknowledgement before it can resume: %s", workflow, path)
-		}
+	case opjournalrule.OpenRefuseForeign:
+		return nil, journalErrorf("Another operation requires reconciliation: %s", path)
+	case opjournalrule.OpenRefuseDiffers:
+		return nil, journalErrorf("A different %s operation is incomplete; reconcile %s before retrying and do not delete it", workflow, path)
+	case opjournalrule.OpenRefuseManual:
+		return nil, journalErrorf("%s requires explicit recovery acknowledgement before it can resume: %s", workflow, path)
+	case opjournalrule.OpenResume:
 		existing["status"] = "resuming"
 		existing["updatedAt"] = now
 		journal := &OperationJournal{path, existing}
@@ -159,13 +163,17 @@ func AcknowledgeManualRecovery(path, workflow, note string) (*OperationJournal, 
 	if err != nil {
 		return nil, err
 	}
-	if existing == nil {
+	switch opjournalrule.DecideAcknowledge(
+		existing != nil,
+		existing != nil && nascommon.EqualsInt(existing["schemaVersion"], SchemaVersion),
+		existing != nil && existing["workflow"] == workflow,
+		existing != nil && existing["status"] == "manual-recovery-required",
+	) {
+	case opjournalrule.AcknowledgeMissing:
 		return nil, journalErrorf("No operation journal exists: %s", path)
-	}
-	if existing["workflow"] != workflow || !nascommon.EqualsInt(existing["schemaVersion"], SchemaVersion) {
+	case opjournalrule.AcknowledgeForeign:
 		return nil, journalErrorf("Journal does not belong to %s: %s", workflow, path)
-	}
-	if existing["status"] != "manual-recovery-required" {
+	case opjournalrule.AcknowledgeNotAwaiting:
 		return nil, journalErrorf("Journal is not awaiting manual recovery: %s", path)
 	}
 	existing["status"] = "reconciled"
@@ -183,19 +191,23 @@ func CompleteVerifiedRecoveryStep(path, workflow, fingerprint, step string, resu
 	if err != nil {
 		return nil, err
 	}
-	if existing == nil {
-		return nil, journalErrorf("No operation journal exists: %s", path)
-	}
-	if !nascommon.EqualsInt(existing["schemaVersion"], SchemaVersion) || existing["workflow"] != workflow {
-		return nil, journalErrorf("Another operation requires reconciliation: %s", path)
-	}
-	if existing["fingerprint"] != fingerprint {
-		return nil, journalErrorf("A different %s operation is incomplete; reconcile %s before retrying and do not delete it", workflow, path)
-	}
 	steps, _ := existing["steps"].(map[string]any)
 	record, isRecord := steps[step].(map[string]any)
-	if existing["status"] != "manual-recovery-required" || existing["currentStep"] != step ||
-		!isRecord || record["status"] != "failed" {
+	switch opjournalrule.DecideRecover(
+		existing != nil,
+		existing != nil && nascommon.EqualsInt(existing["schemaVersion"], SchemaVersion),
+		existing != nil && existing["workflow"] == workflow,
+		existing != nil && existing["fingerprint"] == fingerprint,
+		existing != nil && existing["status"] == "manual-recovery-required" && existing["currentStep"] == step &&
+			isRecord && record["status"] == "failed",
+	) {
+	case opjournalrule.RecoverMissing:
+		return nil, journalErrorf("No operation journal exists: %s", path)
+	case opjournalrule.RecoverForeign:
+		return nil, journalErrorf("Another operation requires reconciliation: %s", path)
+	case opjournalrule.RecoverDiffers:
+		return nil, journalErrorf("A different %s operation is incomplete; reconcile %s before retrying and do not delete it", workflow, path)
+	case opjournalrule.RecoverNotAwaiting:
 		return nil, journalErrorf("%s is not awaiting verified recovery of %s: %s", workflow, step, path)
 	}
 	now := nowUnix()
