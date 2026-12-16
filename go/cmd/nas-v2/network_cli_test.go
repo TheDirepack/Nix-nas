@@ -47,7 +47,7 @@ services:
     network: {mode: host}
     listeners:
       site: {protocol: tcp, exposure: {port: 8443}}
-      admin: {protocol: tcp, exposure: {port: 443}, targetPort: 8443}
+      admin: {protocol: tcp, exposure: {port: 8444}, targetPort: 8443}
       private: {protocol: tcp, exposure: {port: 9000}, firewall: false}
   agent:
     name: Coding session
@@ -275,12 +275,12 @@ func TestFirewallProjectionIsolatesBridgesAndExposesListeners(t *testing.T) {
 	aggregate := objects["policy/"+firewallName("i", ":host-listeners")]
 	if aggregate.Target != "DROP" || aggregate.Priority != -50 || aggregate.Ingress != "public" ||
 		aggregate.Egress != "HOST" || !slices.Equal(aggregate.Ports, [][2]string{{"8443", "tcp"}}) ||
-		!slices.Equal(aggregate.ForwardPorts, [][3]string{{"443", "tcp", "8443"}}) {
+		!slices.Equal(aggregate.ForwardPorts, [][3]string{{"8444", "tcp", "8443"}}) {
 		t.Fatalf("host listener policy = %+v", aggregate)
 	}
 	remote := objects["policy/"+firewallName("m", "remote-admin")]
 	if remote.Target != "CONTINUE" || remote.Priority != -300 || remote.Ingress != "public" || remote.Egress != "HOST" ||
-		!slices.Equal(remote.Ports, [][2]string{{"22", "tcp"}, {"443", "tcp"}}) {
+		!slices.Equal(remote.Ports, [][2]string{{"22", "tcp"}, {"80", "tcp"}, {"443", "tcp"}, {"443", "udp"}, {"5353", "udp"}}) {
 		t.Fatalf("remote-admin policy = %+v", remote)
 	}
 	for _, target := range []string{"off", "9999"} {
@@ -766,14 +766,14 @@ func TestNetworkListenerFirewallEntries(t *testing.T) {
 	}
 	service := networkServiceJSON(t, `{"listeners":{
       "site":{"protocol":"tcp","exposure":{"port":8443}},
-      "remap":{"protocol":"tcp","exposure":{"port":443},"targetPort":8443},
+      "remap":{"protocol":"tcp","exposure":{"port":8444},"targetPort":8443},
       "identity":{"protocol":"tcp","exposure":{"port":8443},"targetPort":8443},
       "range":{"protocol":"udp","exposure":{"start":30000,"end":30002}},
       "private":{"protocol":"tcp","exposure":{"port":9000},"firewall":false},
       "duplicate":{"protocol":"tcp","exposure":{"port":8443}}}}`)
 	ports, forwards, err := service.firewallListeners(true)
 	wantPorts := [][2]string{{"30000-30002", "udp"}, {"8443", "tcp"}}
-	if err != nil || !slices.Equal(ports, wantPorts) || !slices.Equal(forwards, [][3]string{{"443", "tcp", "8443"}}) {
+	if err != nil || !slices.Equal(ports, wantPorts) || !slices.Equal(forwards, [][3]string{{"8444", "tcp", "8443"}}) {
 		t.Fatalf("host listeners = %v %v (%v)", ports, forwards, err)
 	}
 	isolated := networkServiceJSON(t, `{"listeners":{
@@ -798,9 +798,9 @@ func TestNetworkListenerFirewallEntries(t *testing.T) {
 		{`{"protocol":"tcp","exposure":{"start":30000,"end":30002},"targetPort":8443}`,
 			"listener targetPort is valid only with a single exposed port on a host network",
 			"listener targetPort is valid only with a single exposed port on a host network"},
-		{`{"protocol":"tcp","exposure":{"port":443},"targetPort":0}`, "listener targetPort is invalid",
+		{`{"protocol":"tcp","exposure":{"port":8444},"targetPort":0}`, "listener targetPort is invalid",
 			"listener targetPort is valid only with a single exposed port on a host network"},
-		{`{"protocol":"tcp","exposure":{"port":443},"targetPort":70000}`, "listener targetPort is invalid",
+		{`{"protocol":"tcp","exposure":{"port":8444},"targetPort":70000}`, "listener targetPort is invalid",
 			"listener targetPort is valid only with a single exposed port on a host network"},
 	} {
 		remap := networkServiceJSON(t, `{"listeners":{"remap":`+tc.raw+`}}`)
@@ -937,7 +937,7 @@ func TestFirewallApplicationProjectionModes(t *testing.T) {
       "one":{"enabled":true,"managed":true,"network":{"mode":"host"},"runtime":{"type":"oci"},
         "listeners":{"site":{"protocol":"tcp","exposure":{"port":8443}}}},
       "two":{"enabled":true,"managed":true,"network":{"mode":"host"},"runtime":{"type":"oci"},
-        "listeners":{"admin":{"protocol":"tcp","exposure":{"port":443},"targetPort":8443}}},
+        "listeners":{"admin":{"protocol":"tcp","exposure":{"port":8444},"targetPort":8443}}},
       "three":{"enabled":true,"managed":true,"network":{"mode":"host"},"runtime":{"type":"oci"},
         "listeners":{"range":{"protocol":"udp","exposure":{"start":30000,"end":30001}},
           "legacy":{"protocol":"udp","exposure":{"port":137},"targetPort":10137},
@@ -947,7 +947,7 @@ func TestFirewallApplicationProjectionModes(t *testing.T) {
 	host, ok := projection.objects["policies/"+name].(nativePolicy)
 	if !ok || host.Ingress != "public" || host.Egress != "HOST" || host.Priority != -50 ||
 		!slices.Equal(host.Ports, [][2]string{{"30000-30001", "udp"}, {"8443", "tcp"}}) ||
-		!slices.Equal(host.ForwardPorts, [][3]string{{"137", "udp", "10137"}, {"443", "tcp", "8443"}}) {
+		!slices.Equal(host.ForwardPorts, [][3]string{{"137", "udp", "10137"}, {"8444", "tcp", "8443"}}) {
 		t.Fatalf("aggregate host policy = %+v", host)
 	}
 	if !slices.Equal(projection.owners, []nativeOwner{{"one", "policies/" + name}, {"three", "policies/" + name},
@@ -1091,7 +1091,7 @@ func TestApplyFirewalldProjectionKeepsRemoteAdminAheadOfHostListeners(t *testing
 	for _, object := range manifest.Objects {
 		if "policies/"+object.Name == remote {
 			if object.Target != "CONTINUE" || object.Priority != -300 || object.Ingress != "nas-lan" || object.Egress != "HOST" ||
-				!slices.Equal(object.Ports, [][2]string{{"22", "tcp"}, {"443", "tcp"}}) {
+				!slices.Equal(object.Ports, [][2]string{{"22", "tcp"}, {"80", "tcp"}, {"443", "tcp"}, {"443", "udp"}, {"5353", "udp"}}) {
 				t.Fatalf("remote-admin policy drifted: %+v", object)
 			}
 			return

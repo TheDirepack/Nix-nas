@@ -39,11 +39,11 @@ func TestRuntimePathsAndDependencyCycles(t *testing.T) {
 
 func TestListenerPortCoverage(t *testing.T) {
 	listeners := map[socketKey]string{}
-	port := object{"protocol": "tcp", "exposure": object{"port": 80}}
+	port := object{"protocol": "tcp", "exposure": object{"port": 8080}}
 	if err := registerListener(listeners, port, "single", "$.demo"); err != nil {
 		t.Fatal(err)
 	}
-	if len(listeners) != 1 || listeners[socketKey{"tcp", 80}] != "single" {
+	if len(listeners) != 1 || listeners[socketKey{"tcp", 8080}] != "single" {
 		t.Fatalf("single listener bindings = %v", listeners)
 	}
 	band := object{"protocol": "udp", "exposure": object{"start": 80, "end": 81}}
@@ -53,6 +53,21 @@ func TestListenerPortCoverage(t *testing.T) {
 	for _, port := range []int{80, 81} {
 		if listeners[socketKey{"udp", port}] != "range" {
 			t.Errorf("listener range missing port %d: %v", port, listeners)
+		}
+	}
+}
+
+func TestListenersCannotClaimTheManagementPlane(t *testing.T) {
+	for _, exposure := range []object{
+		{"protocol": "tcp", "exposure": object{"port": 22}},
+		{"protocol": "tcp", "exposure": object{"port": 443}, "targetPort": 8443},
+		{"protocol": "udp", "exposure": object{"start": 5000, "end": 6000}},
+		{"protocol": "udp", "exposure": object{"port": 443}},
+	} {
+		var reserved *DocumentError
+		err := registerListener(map[socketKey]string{}, exposure, "demo", "$.demo")
+		if !errors.As(err, &reserved) || reserved.Code != "listener-reserved" {
+			t.Errorf("registerListener(%v) = %v", exposure, err)
 		}
 	}
 }

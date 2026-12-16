@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.1.13 — 2026-12-16
+
+### Changed
+
+- Firewall: the remote-admin policy now keeps every port the appliance zone owns (SSH, HTTP, HTTPS, HTTP/3 and mDNS) reachable from the LAN once host listeners exist; previously HTTP, HTTP/3 and mDNS were dropped.
+- Firewall: listeners, forwards and applied manifests can no longer claim or redirect an appliance management port. `nas-v2 validate` refuses such a listener (`listener-reserved`), the projection refuses it again, and `firewalld-reconcile` refuses a manifest without exactly one correct management policy before calling `firewall-cmd`.
+- Gobra: new verified package `internal/firewallrule` (GOBRA-FW-01..04) with negative controls.
+
 ## 0.1.12 — 2026-12-16
 
 ### Changed

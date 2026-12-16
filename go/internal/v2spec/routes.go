@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/text/cases"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/firewallrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 )
 
@@ -293,6 +294,9 @@ func registerListener(listeners map[socketKey]string, listener object, owner, lo
 		}
 	}
 	protocol := listener["protocol"].(string)
+	if firewallrule.ClaimsManagement(first, last, protocol) {
+		return policyError("listener-reserved", location+".exposure", "listener claims a port the appliance management plane owns")
+	}
 	for port := first; port <= last; port++ {
 		key := socketKey{protocol: protocol, port: port}
 		if previous := listeners[key]; previous != "" {

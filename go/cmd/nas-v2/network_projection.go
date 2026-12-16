@@ -15,6 +15,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/firewallrule"
 )
 
 type networkPolicy struct {
@@ -180,11 +182,15 @@ func (projection *nativeFirewallProjection) addPolicy(owner string, policy nativ
 	return projection.add(owner, "policies/"+policy.Name, policy)
 }
 
-// addRemoteAdmin keeps SSH and HTTPS reachable from the LAN zone ahead of the
-// DROP host-listener policy that application listeners project.
+var remoteAdminPolicy = firewallName("m", "remote-admin")
+
+// addRemoteAdmin keeps the appliance zone's ports reachable from the LAN ahead
+// of the DROP host-listener policy that application listeners project.
 func (projection *nativeFirewallProjection) addRemoteAdmin(lanZone string) error {
-	remote := projectedPolicy(firewallName("m", "remote-admin"), "CONTINUE", -300, lanZone, "HOST")
-	remote.Ports = [][2]string{{"22", "tcp"}, {"443", "tcp"}}
+	remote := projectedPolicy(remoteAdminPolicy, firewallrule.AdminTarget, firewallrule.AdminPriority, lanZone, firewallrule.HostZone)
+	for _, port := range firewallrule.ManagementPorts() {
+		remote.Ports = append( /*@ perm(1/2), @*/ remote.Ports, [2]string{strconv.Itoa(port.First), port.Protocol})
+	}
 	return projection.addPolicy("_remote-admin", remote)
 }
 
@@ -282,8 +288,12 @@ func (listener networkListener) port() (string, error) {
 	} else if listener.Exposure.Start != nil && listener.Exposure.End != nil {
 		port = fmt.Sprintf("%d-%d", *listener.Exposure.Start, *listener.Exposure.End)
 	}
-	if !validPort(port, listener.Protocol) {
+	parsed, err := firewallrule.ParsePort(port, listener.Protocol)
+	if err != nil {
 		return "", errors.New("compiled listener exposure or protocol is invalid")
+	}
+	if firewallrule.ClaimsManagement(parsed.First, parsed.Last, parsed.Protocol) {
+		return "", fmt.Errorf("listener port %s/%s belongs to the appliance management plane", port, listener.Protocol)
 	}
 	return port, nil
 }

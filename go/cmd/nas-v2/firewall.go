@@ -16,31 +16,25 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/firewallrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 )
 
 var firewallInterface = regexp.MustCompile(`^nv2[0-9a-f]{11}$`)
 var firewallZoneName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_-]{0,16}$`)
-var firewallPort = regexp.MustCompile(`^[0-9]{1,5}(?:-[0-9]{1,5})?$`)
 
 type firewallObject struct {
 	kind, name      string
 	priority        int
 	ingress, egress string
 	commands        [][]string
+	policy          firewallrule.Policy
+	ports, forwards []firewallrule.Port
 }
 
 func validPort(port, protocol string) bool {
-	if !firewallPort.MatchString(port) || (protocol != "tcp" && protocol != "udp") {
-		return false
-	}
-	first, last, found := strings.Cut(port, "-")
-	start, _ := strconv.Atoi(first)
-	if !found {
-		return 1 <= start && start <= 65535
-	}
-	end, _ := strconv.Atoi(last)
-	return 1 <= start && start <= end && end <= 65535
+	_, err := firewallrule.ParsePort(port, protocol)
+	return err == nil
 }
 
 type richFirewallRule struct {
@@ -138,6 +132,7 @@ func parseFirewallPolicy(raw json.RawMessage, result firewallObject) (firewallOb
 		return firewallObject{}, errors.New("invalid native policy collections")
 	}
 	result.priority, result.ingress, result.egress = policy.Priority, policy.Ingress, policy.Egress
+	result.policy = firewallrule.Policy{Name: policy.Name, Target: policy.Target, Ingress: policy.Ingress, Egress: policy.Egress, Priority: policy.Priority}
 	prefix := "--policy=" + policy.Name
 	result.commands = [][]string{
 		{"--new-policy=" + policy.Name},
@@ -147,15 +142,25 @@ func parseFirewallPolicy(raw json.RawMessage, result firewallObject) (firewallOb
 		{prefix, "--add-egress-zone=" + policy.Egress},
 	}
 	for _, item := range policy.Ports {
-		if len(item) != 2 || !validPort(item[0], item[1]) {
+		if len(item) != 2 {
 			return firewallObject{}, errors.New("invalid native policy port")
 		}
+		port, err := firewallrule.ParsePort(item[0], item[1])
+		if err != nil {
+			return firewallObject{}, errors.New("invalid native policy port")
+		}
+		result.ports = append( /*@ perm(1/2), @*/ result.ports, port)
 		result.commands = append( /*@ perm(1/2), @*/ result.commands, []string{prefix, "--add-port=" + item[0] + "/" + item[1]})
 	}
 	for _, item := range policy.ForwardPorts {
-		if len(item) != 3 || !validPort(item[0], item[1]) || !validPort(item[2], item[1]) {
+		if len(item) != 3 || !validPort(item[2], item[1]) {
 			return firewallObject{}, errors.New("invalid native forward port")
 		}
+		port, err := firewallrule.ParsePort(item[0], item[1])
+		if err != nil {
+			return firewallObject{}, errors.New("invalid native forward port")
+		}
+		result.forwards = append( /*@ perm(1/2), @*/ result.forwards, port)
 		argument := fmt.Sprintf("--add-forward-port=port=%s:proto=%s:toport=%s", item[0], item[1], item[2])
 		result.commands = append( /*@ perm(1/2), @*/ result.commands, []string{prefix, argument})
 	}
@@ -280,6 +285,35 @@ func (cli firewallCLI) verify(objects []firewallObject) error {
 	return nil
 }
 
+// admitFirewall refuses, before firewalld is touched, a manifest that would
+// leave the appliance's management ports unreachable from the LAN or let an
+// application redirect one of them.
+func admitFirewall(objects []firewallObject) error {
+	var lan string
+	admins := 0
+	for _, object := range objects {
+		if object.kind == "policy" && object.name == remoteAdminPolicy {
+			zone, err := firewallrule.AdmitAdmin(object.policy, object.ports, object.forwards)
+			if err != nil {
+				return err
+			}
+			lan = zone
+			admins++
+		}
+	}
+	if admins != 1 {
+		return errors.New("firewalld manifest must contain exactly one management policy")
+	}
+	for _, object := range objects {
+		if object.kind == "policy" && object.name != remoteAdminPolicy {
+			if err := firewallrule.AdmitOther(lan, object.policy, object.forwards); err != nil {
+				return fmt.Errorf("%s: %w", object.name, err)
+			}
+		}
+	}
+	return nil
+}
+
 func reconcileFirewall(ctx context.Context, path, executable string) (map[string]any, error) {
 	objects, err := readFirewallManifest(path)
 	if err != nil {
@@ -301,6 +335,9 @@ func reconcileFirewall(ctx context.Context, path, executable string) (map[string
 		}
 		return cmp.Compare(a.name, b.name)
 	})
+	if err := admitFirewall(ordered); err != nil {
+		return nil, err
+	}
 	cli := firewallCLI{ctx: ctx, path: executable}
 	deleted, err := cli.clearOwnedObjects()
 	if err != nil {

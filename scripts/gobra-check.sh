@@ -15,6 +15,7 @@ negative_packages=(
   internal/cmdexec
   internal/cockpitapi
   internal/config
+  internal/firewallrule
   internal/hardening
   internal/hostfs
   internal/identityrule
@@ -85,6 +86,7 @@ declare -A unit_seconds=(
   ["baseline cmd/nas-v2"]=21
   ["baseline cmd/nas-zfs"]=69
   ["baseline internal/backuprule"]=11
+  ["baseline internal/firewallrule"]=30
   ["baseline internal/cmdexec"]=237
   ["baseline internal/cockpitapi"]=13
   ["baseline internal/config"]=78
@@ -109,6 +111,7 @@ declare -A unit_seconds=(
   ["negative cmd/nas-v2"]=92
   ["negative cmd/nas-zfs"]=261
   ["negative internal/backuprule"]=62
+  ["negative internal/firewallrule"]=200
   ["negative internal/cmdexec"]=464
   ["negative internal/cockpitapi"]=74
   ["negative internal/config"]=303
@@ -566,6 +569,17 @@ if ((check_negative && !failed)); then
     check_mutation extract 's/if !staterule.ValidMemberName(name) || size < 0 || /if !staterule.ValidMemberName(name) || /' '0 <= size' 'Precondition of call finishFile\(.*might not hold'
     check_mutation signature 's/if err != nil || !hmac.Equal(sum, expected) {/if err != nil {/' 'hmac.Equal(sum, expected)' 'Assert might fail'
     check_mutation verify 's/if len(raw) < 64 || len(raw) > 256 {/if len(raw) > 256 {/' '64 <= len(raw)' 'Assert might fail'
+    exit "$failed"
+  fi
+
+  if [[ "$negative_job" == internal/firewallrule ]]; then
+    check_mutation firewallrule 's/return port == 443 || port == 5353$/return port == 443/' 'res == ManagementSpec(port, protocol)'
+    check_mutation firewallrule 's/return (first <= 22 \&\& 22 <= last) || /return /' 'res == ClaimsSpec(first, last, protocol)'
+    check_mutation firewallrule 's/if value > maxPort {/if value > maxPort+1 {/' 'value <= maxPort' 'Loop invariant might not be preserved'
+    check_mutation firewallrule 's/if p.Target != AdminTarget || p.Priority != AdminPriority || /if p.Target != AdminTarget || /' 'p.Priority == AdminPriority'
+    check_mutation firewallrule 's/ports\[4\] != (Port{5353, 5353, "udp"}) {/ports[4].First != 5353 {/' 'ports[4] == managementAt(4)'
+    check_mutation firewallrule 's/if p.Priority <= AdminPriority {/if p.Priority < AdminPriority {/' 'p.Priority > AdminPriority'
+    check_mutation firewallrule 's/ \&\& p.Ingress != lan {/ \&\& false {/' 'p.Ingress == lan'
     exit "$failed"
   fi
 

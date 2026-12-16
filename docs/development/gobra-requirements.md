@@ -56,7 +56,7 @@ The invariants are quoted from [invariants.md](invariants.md) by heading and bul
 
 Each row names the protected boundary, the code, the property in Gobra terms, and what it trusts. Stub references use `pkg.Func` (§4). Assumptions `A-n` are listed in §4.3. Tiers are defined in §3. "Ghost" means spec-only state that is erased at compile time.
 
-The tiers describe required coverage. This stage gates `internal/hardening`, `internal/syspath`, `internal/hostfs`, `internal/lineio`, `internal/secret`, `internal/unlockapi`, `internal/nassecrets`, `internal/setupkp`, `internal/setuprule`, `internal/identityrule`, `internal/staterule`, `internal/stateio`, `internal/backuprule`, `internal/txn`, `internal/config`, `cmd/nas-setup-storage` and `cmd/nas-zfs` with negative controls in CI (§8). Controls cover the listed mutations only, not every file of those packages. The V2 request proofs and caller/runtime evidence belong to the later V2 migration section. The remaining register describes planned obligations, not accepted proof results for this branch.
+The tiers describe required coverage. This stage gates `internal/hardening`, `internal/syspath`, `internal/hostfs`, `internal/lineio`, `internal/secret`, `internal/unlockapi`, `internal/nassecrets`, `internal/setupkp`, `internal/setuprule`, `internal/identityrule`, `internal/staterule`, `internal/stateio`, `internal/backuprule`, `internal/firewallrule`, `internal/txn`, `internal/config`, `cmd/nas-setup-storage` and `cmd/nas-zfs` with negative controls in CI (§8). Controls cover the listed mutations only, not every file of those packages. The V2 request proofs and caller/runtime evidence belong to the later V2 migration section. The remaining register describes planned obligations, not accepted proof results for this branch.
 
 ### 2.1 Path authority: `syspath` (group G2)
 
@@ -136,6 +136,10 @@ The tiers describe required coverage. This stage gates `internal/hardening`, `in
 | GOBRA-BKP-01 | repository location | `backuprule.Under`, `OnPool`, `LocalLocation` | `Under` and `OnPool` compare whole components; a lexical or resolved path below the pool mount, or a ZFS mount from the pool, is always `SamePool`; an uncontained path is `Unverified` | `backupstatus` supplies `path.Clean`ed paths, the symlink resolution and the mount table | A |
 | GOBRA-BKP-02 | mount table decoding | `backuprule.UnescapeMountField` | decodes only `\ooo` up to `\377` to one byte, never reads past the field, and never grows it | proc(5) escape rules | A |
 | GOBRA-BKP-03 | independence and readiness | `backuprule.Independent`, `Ready` | only `Network` and `OffPool` count as an independent copy; readiness additionally accepts `SystemDisk` and refuses every other location | none | A |
+| GOBRA-FW-01 | management plane | `firewallrule.Management`, `ClaimsManagement`, `ManagementPorts` | the management set is exactly 22, 80 and 443 over TCP and 443 and 5353 over UDP (`ManagementSpec`); `ClaimsManagement` is true exactly when an inclusive range contains one of them; `ManagementPorts` lists the five in canonical order | `tests/test_firewall_management_contract.py` ties the set to the Nix zone's `ownedServices`/`ownedPorts` and firewalld's built-in service ports | A |
+| GOBRA-FW-02 | port syntax | `firewallrule.ParsePort` | an accepted port is canonical decimal `N` or `N-M` with both ends in 1..65535, `N <= M`, and the protocol `tcp` or `udp` | none | A |
+| GOBRA-FW-03 | applied manifest | `firewallrule.AdmitAdmin`, `AdmitOther`; `nas-v2` `admitFirewall`, `reconcileFirewall` | the management policy continues at priority -300 from a non-host LAN zone to `HOST`, accepts exactly `ManagementPorts` and forwards nothing; every other policy has a greater priority, forwards no management port, and reaches `HOST` from a non-V2 zone only through that LAN zone. `reconcileFirewall` refuses a manifest without exactly one such management policy before any `firewall-cmd` call | `admitFirewall` and the projection are unverified `nas-v2` code; `TestApplyFirewalldProjectionKeepsRemoteAdminAheadOfHostListeners` and `test_v2_firewalld_stateless` cover them | A |
+| GOBRA-FW-04 | listener reservation | `v2spec.registerListener`; `nas-v2` `networkListener.port` | a declared listener whose exposed port or range claims a management port is refused at validation (`listener-reserved`) and again at projection | the two callers are unverified; Go tests cover them | B |
 | GOBRA-V2-01 | projection plan validity | `entriesFor` | rejects an empty path, a mode with non-permission bits, a duplicate `filepath.Clean` destination, and `Unpublished` together with removals; removals that are already files are not duplicated | `filepath.Clean`, `fs.FileMode.Perm` | A |
 | GOBRA-V2-02 | apply/verify/rollback | `run`, `rollback`, `restore`, `cleanup` | `err == nil ==>` every entry passed `verify` and every applied directory was synced (ghost per-entry flags); on error with `!Unpublished`, the applied entries are restored in reverse order; `cleanup` always runs. The `check` callback uses a closure spec, otherwise a trusted wrapper | `os.*`; closure spec | B |
 | GOBRA-V2-03 | unpublished generations never overwrite | `entry.stage`, `entry.apply` | `unpublished ==>` an existing destination is rejected during staging, and `apply` uses `os.Link` and never `os.Rename` | `os.Link/Rename/Remove/Lstat` | A |
@@ -248,6 +252,7 @@ The tiers describe required coverage. This stage gates `internal/hardening`, `in
 | `internal/identityrule` | G5 | A | none | none |
 | `internal/staterule` | G3 | A | none | none |
 | `internal/backuprule` | G3 | A | none | none |
+| `internal/firewallrule` | G3 | A | none | none |
 | `cmd/nas-unlock-api` | G5 | B | `closeOnSignal` (signal goroutine), `usage` (`FlagSet.Usage` function field) | build-tagged duplicate declarations |
 | `cmd/nas-secrets` | G4 | B | signal goroutine, `syscall.Exec` path | `range` over a channel in a goroutine |
 | `cmd/nas-keepass-setup` | G5 | B | `processArgs` (`os.Args` read; two reads of an imported global are unrelated in Gobra) | keyword `in`, `for range n` |
@@ -581,6 +586,13 @@ Each group edits only its own subsection. Format: `ID | mutation | reported erro
 | GOBRA-TXN-06, rollback after commit | Drop the `c.commit` refusal in `rollback` | Precondition of call `rollbackPreSwap` might not hold: `!c.commit`. Checked by `--check-negative`. |
 | GOBRA-TXN-01, disjoint plan | Accept overlapping root and stage | Postcondition might not hold: `!root.Overlaps(stage)`. Checked by `--check-negative`. |
 | GOBRA-TXN-01, non-root plan | Accept `/` as a plan path | Loop invariant might not be preserved: `paths[j].IsClean() && !paths[j].IsRoot()`. Checked by `--check-negative`. |
+| GOBRA-FW-01, management set | Drop UDP 5353 from `Management` | Postcondition might not hold: `res == ManagementSpec(port, protocol)`. Checked by `--check-negative`. |
+| GOBRA-FW-01, range claim | Drop TCP 22 from `ClaimsManagement` | Postcondition might not hold: `res == ClaimsSpec(first, last, protocol)`. Checked by `--check-negative`. |
+| GOBRA-FW-02, port bound | Let `parseNumber` accept 65536 | Loop invariant might not be preserved: `value <= maxPort`. Checked by `--check-negative`. |
+| GOBRA-FW-03, admin precedence | Drop the priority check from `AdmitAdmin` | Postcondition might not hold: `p.Priority == AdminPriority`. Checked by `--check-negative`. |
+| GOBRA-FW-03, admin ports | Compare only the first port of the mDNS entry | Postcondition might not hold: `ports[4] == managementAt(4)`. Checked by `--check-negative`. |
+| GOBRA-FW-03, other precedence | Let another policy share priority -300 | Postcondition might not hold: `p.Priority > AdminPriority`. Checked by `--check-negative`. |
+| GOBRA-FW-03, LAN ingress | Accept a host policy from any zone | Postcondition might not hold: `p.Ingress == lan`. Checked by `--check-negative`. |
 
 ### 8.4 G4 `activation`
 
