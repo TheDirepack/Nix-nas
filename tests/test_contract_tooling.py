@@ -14,20 +14,20 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from repo_test_utils import ROOT, text
+from repo_test_utils import ROOT, cockpit_sources, go_setup_sources, text
 
 
 class ContractTests(unittest.TestCase):
     def test_update_script_keeps_git_integrity_checks_but_not_path_ownership_policy(self):
         updater = text("scripts/update-nas.sh")
-        cockpit = text("services/nas_cockpit_api.py")
+        cockpit = cockpit_sources()
         self.assertIn("git_safe", updater)
         self.assertIn("--ff-only", updater)
         self.assertNotIn("check_tree_ownership", updater)
         self.assertNotIn("Unexpected symlink", updater)
         self.assertNotIn("''${", updater)
         self.assertIn("${BASH_REMATCH[1]}", updater)
-        self.assertIn('nas-update", "--status", "--json', cockpit)
+        self.assertIn('"nas-update", "--status", "--json"', cockpit)
 
     def test_searchable_docs_include_management_surfaces_and_closure_reference(self):
         tools = text("modules/nas/internal/documentation-tools.nix")
@@ -503,10 +503,7 @@ class ContractTests(unittest.TestCase):
 
     def test_identity_python_has_no_compressed_statement_lines(self):
         for filename in [
-            "services/nas_identity_sync.py",
-            "services/nas_identity_model.py",
             "services/nas_syncthing_devices.py",
-            "services/nas_setup.py",
             "services/nas_setup_config.py",
         ]:
             for line_number, line in enumerate(text(filename).splitlines(), start=1):
@@ -524,9 +521,11 @@ class ContractTests(unittest.TestCase):
         self.assertIn("export NAS_CONFIG_DIR=", maintenance)
 
     def test_first_run_setup_is_packaged_secure_and_vm_exercised(self):
-        setup = text("services/nas_setup.py") + text("services/nas_setup_config.py")
+        setup = go_setup_sources() + text("services/nas_setup_config.py")
         storage = text("go/cmd/nas-setup-storage/main.go")
-        identity = text("services/nas_identity_sync.py")
+        identity = "\n".join(
+            text(str(path.relative_to(ROOT))) for path in (ROOT / "go/internal/identity").glob("*.go")
+        ) + text("go/cmd/nas-identity-sync/main.go")
         tools = text("modules/nas/internal/account-tools.nix")
         go_tools = text("modules/nas/internal/secret-tools.nix")
         system = text("modules/nas/config/system.nix")
@@ -538,22 +537,22 @@ class ContractTests(unittest.TestCase):
         self.assertIn("/bin/nas-setup-storage", tools)
         self.assertIn('"cmd/nas-setup-storage"', go_tools)
         self.assertIn("nasSetup", system)
-        self.assertIn("(lib.lowPrio nasPythonApplication)", system)
+        self.assertNotIn("nasPythonApplication", system)
         self.assertIn("d /var/lib/nas-setup 0770 root wheel -", system)
         self.assertNotIn('name = "first-run";', tools)
-        self.assertIn("def first_run", setup)
+        self.assertIn("func (s *Setup) FirstRun", setup)
         self.assertIn("passwordFile", setup)
         self.assertIn("plaintext password", setup)
         self.assertIn("--confirm-storage-device", setup)
         self.assertIn("--allow-destructive-storage", setup)
         self.assertIn('"raidz3"', setup)
         self.assertIn("compression=zstd", storage)
-        self.assertIn("require_setup_operator", setup)
-        self.assertIn("maintained_sudo_authorization", setup)
-        self.assertIn('["sudo", "-n", "--"', setup)
+        self.assertIn("requireSetupOperator", setup)
+        self.assertIn("maintainedSudoAuthorization", setup)
+        self.assertIn('[]string{"sudo", "-n", "--"}', setup)
         self.assertIn("O_NOFOLLOW", setup)
-        self.assertIn("stat.S_ISBLK", setup)
-        self.assertIn("existing_account", setup)
+        self.assertIn("IsBlock", setup)
+        self.assertIn("existingAccount", setup)
         self.assertIn('"apply-accounts"', identity)
         self.assertIn("nasManagedBySetup", identity)
         self.assertIn("set_password/", identity)

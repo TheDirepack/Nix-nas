@@ -180,6 +180,14 @@ func (projection *nativeFirewallProjection) addPolicy(owner string, policy nativ
 	return projection.add(owner, "policies/"+policy.Name, policy)
 }
 
+// addRemoteAdmin keeps SSH and HTTPS reachable from the LAN zone ahead of the
+// DROP host-listener policy that application listeners project.
+func (projection *nativeFirewallProjection) addRemoteAdmin(lanZone string) error {
+	remote := projectedPolicy(firewallName("m", "remote-admin"), "CONTINUE", -300, lanZone, "HOST")
+	remote.Ports = [][2]string{{"22", "tcp"}, {"443", "tcp"}}
+	return projection.addPolicy("_remote-admin", remote)
+}
+
 func (projection *nativeFirewallProjection) output() nativeFirewallManifest {
 	result := nativeFirewallManifest{SchemaVersion: 2, Objects: make([]any, 0, len(projection.objects)), Owners: projection.owners}
 	for _, name := range slices.Sorted(maps.Keys(projection.objects)) {
@@ -494,9 +502,7 @@ func runFirewallProject(args []string, input io.Reader, stdout, stderr io.Writer
 	case "all", "remote", "applications":
 		projection /*@@@*/ := nativeFirewallProjection{objects: map[string]any{}, owners: []nativeOwner{}}
 		if *scope != "applications" {
-			remote := projectedPolicy(firewallName("m", "remote-admin"), "CONTINUE", -300, *lan, "HOST")
-			remote.Ports = [][2]string{{"22", "tcp"}, {"443", "tcp"}}
-			err = projection.addPolicy("_remote-admin", remote)
+			err = projection.addRemoteAdmin(*lan)
 		}
 		if err == nil && *scope != "remote" {
 			var state networkEffective

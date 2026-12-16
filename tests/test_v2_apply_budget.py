@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import hashlib
-import io
 import json
 import pathlib
 import subprocess
@@ -10,46 +9,40 @@ import tempfile
 import unittest
 from unittest import mock
 
+from tests.go_binaries import binary
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "services"))
 
-import nas_v2_apply_budget as budget  # noqa: E402
-import nas_v2_systemd_reconcile as reconcile  # noqa: E402
-import nas_v2_entry as entry  # noqa: E402
-from nas_v2_apply import ApplyPaths, apply, compile_paths  # noqa: E402
+from tests.v2_reference import nas_v2_apply_budget as budget  # noqa: E402
+from tests.v2_apply_native import apply as native_apply, apply_configuration  # noqa: E402
 
 
 class ApplyBudgetTests(unittest.TestCase):
     def test_budget_publication_preserves_complete_packet_on_write_failure(self):
-        for fault in (None, "create", "replace"):
-            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as raw:
-                target = pathlib.Path(raw) / "budget.json"
-                old = {"transactionSeconds": 900}
-                candidate = {"transactionSeconds": 1800, "desiredSha256": "a" * 64}
-                target.write_text(json.dumps(old))
-                replace = budget.os.replace
-
-                def publish(source, destination):
-                    self.assertEqual(json.loads(target.read_text()), old)
-                    self.assertEqual(json.loads(pathlib.Path(source).read_text()), candidate)
-                    if fault == "replace":
-                        raise OSError("replace failed")
-                    replace(source, destination)
-
-                with mock.patch.object(budget.os, "replace", side_effect=publish):
-                    if fault == "create":
-                        with mock.patch.object(
-                            budget.tempfile, "NamedTemporaryFile", side_effect=OSError("create failed")
-                        ):
-                            with self.assertRaises(OSError):
-                                budget.publish_budget(target, candidate)
-                    elif fault:
-                        with self.assertRaises(OSError):
-                            budget.publish_budget(target, candidate)
-                    else:
-                        budget.publish_budget(target, candidate)
-                self.assertEqual(json.loads(target.read_text()), old if fault else candidate)
-                self.assertEqual(list(target.parent.glob(".budget.json.*")), [])
+        with tempfile.TemporaryDirectory() as raw:
+            root = pathlib.Path(raw)
+            desired = root / "services.yaml"
+            state = root / "state.json"
+            desired.write_text('{"schemaVersion":3,"services":{"demo":{}}}')
+            target = root / "budget.json"
+            command = [
+                binary("nas-v2"),
+                "apply-budget",
+                "--desired",
+                str(desired),
+                "--state",
+                str(state),
+                "--output",
+                str(target),
+            ]
+            subprocess.run(command, check=True, capture_output=True, timeout=10)
+            old = target.read_bytes()
+            state.write_text('{"activationTimeoutSeconds":true}')
+            failed = subprocess.run(command, capture_output=True, timeout=10, check=False)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertEqual(target.read_bytes(), old)
+            self.assertEqual(list(root.glob(".budget.json.*")), [])
 
     def test_diamond_dependencies_are_counted_once_and_malformed_services_fail(self):
         document = {
@@ -77,22 +70,8 @@ class ApplyBudgetTests(unittest.TestCase):
             }
         }
         limits = budget.document_budget(document)
-        elapsed = 0
-
-        def systemctl(argv, **kwargs):
-            nonlocal elapsed
-            if kwargs["timeout"] < 200:
-                raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
-            elapsed += 200
-            return subprocess.CompletedProcess(argv, 0, "", "")
-
-        with mock.patch.object(reconcile.subprocess, "run", side_effect=systemctl):
-            with self.assertRaises(reconcile.SystemdReconcileError):
-                reconcile._run_systemctl("systemctl", "restart", "dependent.service")
-            for owner in ("dependent.service", "second.service"):
-                reconcile._run_systemctl("systemctl", "restart", owner, timeout_seconds=limits["commandSeconds"])
-        self.assertGreater(elapsed, 300)
-        self.assertGreater(limits["transactionSeconds"], elapsed)
+        self.assertGreater(limits["commandSeconds"], 200)
+        self.assertGreater(limits["transactionSeconds"], 400)
         document["services"]["c"]["dependencies"][0].pop("condition")
         self.assertEqual(budget.document_budget(document), limits)
 
@@ -113,65 +92,40 @@ class ApplyBudgetTests(unittest.TestCase):
     def test_changed_authority_is_rejected_before_compilation(self):
         with tempfile.TemporaryDirectory() as raw:
             root = pathlib.Path(raw)
-            desired = root / "services.yaml"
-            desired.write_text('{"schemaVersion":3,"services":{}}')
+            env, desired = apply_configuration(root, history=False)
             packet = root / "budget.json"
+            effective_path = pathlib.Path(env["NAS_V2_EFFECTIVE"])
+            env["NAS_V2_APPLY_BUDGET"] = str(packet)
             packet.write_text(json.dumps({"desiredSha256": "0" * 64}))
-            with mock.patch.dict("os.environ", {"NAS_V2_APPLY_BUDGET": str(packet)}):
-                with self.assertRaisesRegex(ValueError, "changed after apply budgeting"):
-                    compile_paths(
-                        ApplyPaths(
-                            desired=desired, schema=ROOT / "schemas/managed-services-v3.schema.json", platform=None
-                        )
-                    )
-                packet.write_text(json.dumps({"desiredSha256": hashlib.sha256(desired.read_bytes()).hexdigest()}))
-                effective, _ = compile_paths(
-                    ApplyPaths(desired=desired, schema=ROOT / "schemas/managed-services-v3.schema.json", platform=None)
-                )
-                self.assertEqual(
-                    effective["provenance"]["desiredSha256"], hashlib.sha256(desired.read_bytes()).hexdigest()
-                )
+            result = native_apply(env)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("changed after apply budgeting", result.stderr)
+            self.assertFalse(effective_path.exists())
+
+            expected = hashlib.sha256(desired.read_bytes()).hexdigest()
+            packet.write_text(json.dumps({"desiredSha256": expected}))
+            result = native_apply(env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(effective_path.read_text())["provenance"]["desiredSha256"], expected)
 
     def test_budget_race_preserves_newer_authority_and_history(self):
         with tempfile.TemporaryDirectory() as raw:
             root = pathlib.Path(raw)
-            desired = root / "services.yaml"
-            desired.write_text('{"schemaVersion":3,"services":{}}')
-            repository = root / "history.git"
-            entry.ensure_bootstrap_applied(authority=desired, repository=repository, git_bin="git")
-            command = ["git", "--git-dir", str(repository), "rev-parse", "HEAD"]
+            env, desired = apply_configuration(root, history=True)
+            applied = native_apply(env)
+            self.assertEqual(applied.returncode, 0, applied.stderr)
+            command = ["git", "--git-dir", env["NAS_V2_HISTORY_REPOSITORY"], "rev-parse", "HEAD"]
             old_head = subprocess.check_output(command, text=True)
+            current = (root / "runtime/current").resolve(strict=True)
             packet = root / "budget.json"
             packet.write_text(json.dumps({"desiredSha256": hashlib.sha256(desired.read_bytes()).hexdigest()}))
             newer = '{"schemaVersion":3,"generation":2,"services":{}}'
             desired.write_text(newer)
-            overrides: dict[str, str | None] = {
-                key: str(root / "run" / key)
-                for key in (
-                    "NAS_V2_EFFECTIVE",
-                    "NAS_V2_PLAN",
-                    "NAS_V2_PORTAL",
-                    "NAS_V2_CADDY",
-                    "NAS_V2_SYSTEMD",
-                    "NAS_V2_BACKUP_INVENTORY",
-                    "NAS_V2_RESTIC_PATHS",
-                    "NAS_V2_FIREWALLD",
-                )
-            }
-            overrides.update(
-                {"NAS_V2_DESIRED": str(desired), "NAS_V2_HISTORY_REPOSITORY": str(repository), "NAS_V2_PLATFORM": ""}
-            )
-            with (
-                mock.patch.dict("os.environ", {"NAS_V2_APPLY_BUDGET": str(packet)}),
-                mock.patch.object(entry, "record_desired_locked", wraps=entry.record_desired_locked) as record,
-                mock.patch.object(sys, "stderr", new_callable=io.StringIO) as errors,
-            ):
-                self.assertEqual(entry.main(overrides=overrides), 1)
-                self.assertIn("changed after apply budgeting", errors.getvalue())
-                record.assert_not_called()
-                with self.assertRaisesRegex(ValueError, "changed after apply budgeting"):
-                    apply(ApplyPaths(desired=desired, history_repository=repository))
+            failed = native_apply({**env, "NAS_V2_APPLY_BUDGET": str(packet)})
+            self.assertEqual(failed.returncode, 1)
+            self.assertIn("changed after apply budgeting", failed.stderr)
             self.assertEqual(desired.read_text(), newer)
+            self.assertEqual((root / "runtime/current").resolve(strict=True), current)
             self.assertEqual(subprocess.check_output(command, text=True), old_head)
 
     def test_guard_preparation_cli_emits_revision_bound_finite_budget(self):
@@ -180,37 +134,15 @@ class ApplyBudgetTests(unittest.TestCase):
             desired = root / "services.yaml"
             state = root / "state.json"
             desired.write_text('{"schemaVersion":3,"services":{"demo":{}}}')
-            result = subprocess.run(
-                [
-                    sys.executable,
-                    str(ROOT / "services/nas_v2_apply_budget.py"),
-                    "--desired",
-                    str(desired),
-                    "--state",
-                    str(state),
-                ],
-                capture_output=True,
-                text=True,
-                timeout=10,
-                check=True,
-            )
+            command = [binary("nas-v2"), "apply-budget", "--desired", str(desired), "--state", str(state)]
+            result = subprocess.run(command, capture_output=True, text=True, timeout=10, check=True)
             self.assertEqual(json.loads(result.stdout), budget.authority_budget(desired, state))
             self.assertGreater(json.loads(result.stdout)["transactionSeconds"], 300)
-            with (
-                mock.patch.object(sys, "argv", ["budget", "--desired", str(desired), "--state", str(state)]),
-                mock.patch.object(sys, "stdout", new_callable=io.StringIO) as output,
-            ):
-                self.assertEqual(budget.main(), 0)
-            self.assertEqual(json.loads(output.getvalue()), json.loads(result.stdout))
             packet = root / "budget.json"
-            with (
-                mock.patch.object(
-                    sys, "argv", ["budget", "--desired", str(desired), "--state", str(state), "--output", str(packet)]
-                ),
-                mock.patch.object(sys, "stdout", new_callable=io.StringIO) as output,
-            ):
-                self.assertEqual(budget.main(), 0)
-            self.assertEqual(output.getvalue(), "")
+            written = subprocess.run(
+                [*command, "--output", str(packet)], capture_output=True, text=True, timeout=10, check=True
+            )
+            self.assertEqual(written.stdout, "")
             self.assertEqual(json.loads(packet.read_text()), json.loads(result.stdout))
             state.write_text('{"activationTimeoutSeconds":true}')
             with self.assertRaisesRegex(ValueError, "previous activation budget"):

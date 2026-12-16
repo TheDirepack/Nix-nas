@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 import pathlib
+import sys
 import unittest
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+
+from repo_test_utils import cockpit_sources  # noqa: E402
+
 DEFAULT_MODULE = ROOT / "modules/nas/default.nix"
 WORKER_POLICY = ROOT / "modules/nas/config/first-start-worker.nix"
-COCKPIT_API = ROOT / "services/nas_cockpit_api.py"
 
 
 class FirstStartWorkerContractTests(unittest.TestCase):
@@ -29,7 +33,7 @@ class FirstStartWorkerContractTests(unittest.TestCase):
         self.assertNotIn("environment.etc", code)
 
     def test_worker_keeps_non_conflicting_hardening(self) -> None:
-        api = COCKPIT_API.read_text(encoding="utf-8")
+        api = cockpit_sources()
         self.assertIn('"--property=NoNewPrivileges=yes"', api)
         self.assertIn('"--property=PrivateTmp=yes"', api)
 

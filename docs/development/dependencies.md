@@ -266,6 +266,10 @@ The shared test declaration lives in `tests/vm/package-upgrade-baseline.sh`.
 Install and initialize that baseline before promoting to the reviewed lock;
 downgrading an already-migrated native database is not an upgrade rehearsal.
 
+## Gobra verifier
+
+`scripts/gobra-check.sh` pins `ghcr.io/viperproject/gobra` by tag and digest. The container fallback uses that image’s JVM and solver. Native `gobra` installations must match its version and provide compatible solver dependencies. Renovate tracks the image pin.
+
 ## KeePass Go module
 
 The NAS Go packages use the official precompiled Go 1.27 toolchain pinned in `go/toolchain.nix`, with platform-specific SHA-256 hashes from https://go.dev/dl/. No compiler bootstrap is required. The derivation verifies the compiler version, GOROOT and a native CGO-disabled smoke build. The module retains Go 1.26 language compatibility for the analyzers in the pinned test shell. Refresh the fixed output hash with `scripts/go-vendor-hash.py` after updating `go.mod` or `go.sum`. The Go libraries are pinned in those files. The KDBX format and command behavior remain owned by the packaged KeePassXC CLI.

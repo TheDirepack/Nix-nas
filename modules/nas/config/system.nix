@@ -10,17 +10,20 @@ let
     nasAuthentikBlueprints
     nasAlert
     nasCockpitApi
+    nasControl
     nasDoctor
     nasIdentitySync
     nasKeepass
     nasKeepassSetup
-    nasPythonApplication
+    nasManagedSession
+    nasManagedServicesControl
     nasPreflight
     nasSecrets
     nasSetup
     nasState
     nasUpdate
     nasUpsInitPassword
+    nasV2
     nasZfsCreateEncryptedDataset
     nasZfsExportRecoveryKey
     nasZfsLock
@@ -139,10 +142,13 @@ in
 
     environment.systemPackages = with pkgs; [
       copyparty
-      (lib.lowPrio nasPythonApplication)
+      nasControl
       (lib.lowPrio nasKeepass)
       keepassxc
       nasKeepassSetup
+      nasManagedSession
+      nasManagedServicesControl
+      nasV2
       nasSecrets
       nasSetup
       nasState

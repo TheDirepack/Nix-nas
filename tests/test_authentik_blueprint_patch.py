@@ -50,7 +50,7 @@ class AuthentikBlueprintAdapterTests(unittest.TestCase):
         self.assertIn('nextManifest = "/var/lib/nas-control/authentik-v2-objects.next.json"', module)
         self.assertIn("for attempt in 1 2 3; do", module)
         self.assertIn(' --effective "$generation/effective.json"', module)
-        self.assertLess(module.index("/bin/ak shell --command"), module.index("nas_v2_authentik_blueprint.py commit"))
+        self.assertLess(module.index("/bin/ak shell --command"), module.index("${v2Go} authentik-blueprint commit"))
         self.assertIn("NAS_AUTHENTIK_BLUEPRINT_PATH=", module)
         self.assertIn(' + "\\nmain()\\n"', module)
 

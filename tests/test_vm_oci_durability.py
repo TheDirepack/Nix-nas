@@ -17,8 +17,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 GUEST = ROOT / "tests/vm/guest-test.sh"
 sys.path.insert(0, str(ROOT / "services"))
 
-import nas_v2_quadlet as quadlet  # noqa: E402
-import nas_v2_spec as spec  # noqa: E402
+from tests.v2_reference import nas_v2_quadlet as quadlet  # noqa: E402
+from tests import v2_reference_spec as spec  # noqa: E402
 
 
 class OciDurabilityProbeTests(unittest.TestCase):

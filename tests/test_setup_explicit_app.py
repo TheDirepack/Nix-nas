@@ -67,16 +67,6 @@ class SetupUtilityLifecycleTests(unittest.TestCase):
         # The managed Caddy config (generated from services.yaml) does not
         # contain the setup wizard – it self-removes at the Caddy layer.
 
-    def test_setup_python_retires_application_before_bootstrap_authority(self) -> None:
-        setup_py = (ROOT / "services/nas_setup.py").read_text(encoding="utf-8")
-        retirement_idx = setup_py.index('"setup-application-retirement"')
-        authority_idx = setup_py.index('"bootstrap-authority-retirement"')
-        self.assertLess(retirement_idx, authority_idx)
-        # Authentik URLs belong to nas-identity-sync's NAS_AUTHENTIK_URL; setup
-        # must not guess API prefixes (tests/test_setup_application_retirement.py).
-        self.assertNotIn("/api/v3", setup_py)
-        self.assertNotIn("urllib.request", setup_py)
-
 
 if __name__ == "__main__":
     unittest.main()

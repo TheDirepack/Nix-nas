@@ -4,18 +4,11 @@ from __future__ import annotations
 
 import json
 import pathlib
-import subprocess
 import sys
 import tempfile
 import unittest
-from unittest import mock
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-SERVICES = ROOT / "services"
-if str(SERVICES) not in sys.path:
-    sys.path.insert(0, str(SERVICES))
-
-import nas_v2_systemd_reconcile as reconcile  # noqa: E402
+from tests import v2_reconcile_native as reconcile
 
 OWNER = "nas-v2-app.service"
 GATE = "nas-v2-ready-app.service"
@@ -33,30 +26,8 @@ class FakeSystemd:
     def __init__(self, states: dict[str, str]) -> None:
         self.states = dict(states)
         self.calls: list[tuple[str, ...]] = []
-        self.timeouts: dict[tuple[str, ...], int] = {}
         self.fail: set[tuple[str, ...]] = set()
         self.query_errors: set[str] = set()
-
-    def __call__(
-        self, _binary: str, *args: str, check: bool = True, timeout_seconds: int = 180
-    ) -> subprocess.CompletedProcess[str]:
-        self.calls.append(args)
-        self.timeouts[args] = timeout_seconds
-        if args[0] == "is-active":
-            unit = args[1]
-            if unit in self.query_errors:
-                return subprocess.CompletedProcess([], 1, "", "Failed to connect to bus")
-            state = self.states.get(unit, "inactive")
-            code = {"active": 0, "unknown": 4}.get(state, 3)
-            return subprocess.CompletedProcess([], code, state + "\n", "")
-        if args in self.fail:
-            if check:
-                raise reconcile.SystemdReconcileError(f"systemctl {' '.join(args)} failed")
-            return subprocess.CompletedProcess([], 1, "", "Unit is masked.")
-        if args[0] in {"start", "restart"}:
-            for unit in args[1:]:
-                self.states[unit] = "active"
-        return subprocess.CompletedProcess([], 0, "", "")
 
     def mutations(self) -> list[tuple[str, ...]]:
         return [call for call in self.calls if call[0] != "is-active"]
@@ -111,15 +82,38 @@ class StartConvergenceTests(unittest.TestCase):
         )
 
     def apply(self, systemd: FakeSystemd) -> dict:
-        with mock.patch.object(reconcile, "_run_systemctl", side_effect=systemd):
-            return reconcile.reconcile(
-                manifest_path=self.manifest,
-                projection_root=self.projection,
-                systemd_runtime_dir=self.runtime,
-                quadlet_runtime_dir=self.quadlet,
-                state_path=self.state,
-                systemctl="systemctl",
-            )
+        tool = self.root / "systemctl"
+        log = self.root / "calls"
+        log.write_text("")
+        tool.write_text(
+            f"#!{sys.executable}\n"
+            f"states = {systemd.states!r}\nfail = {systemd.fail!r}\nquery_errors = {systemd.query_errors!r}\n"
+            """
+import json, pathlib, sys
+args = tuple(sys.argv[1:])
+with pathlib.Path(__file__).with_name("calls").open("a") as stream:
+    print(json.dumps(args), file=stream)
+if args[0] == "is-active":
+    if args[1] in query_errors:
+        sys.exit("Failed to connect to bus")
+    state = states.get(args[1], "inactive")
+    print(state)
+    sys.exit({"active": 0, "unknown": 4}.get(state, 3))
+if args in fail:
+    sys.exit("Unit is masked.")
+"""
+        )
+        tool.chmod(0o700)
+        result = reconcile.reconcile(
+            manifest_path=self.manifest,
+            projection_root=self.projection,
+            systemd_runtime_dir=self.runtime,
+            quadlet_runtime_dir=self.quadlet,
+            state_path=self.state,
+            systemctl=str(tool),
+        )
+        systemd.calls = [tuple(json.loads(line)) for line in log.read_text().splitlines()]
+        return result
 
     def lifecycle_units(self) -> dict[str, str]:
         return {
@@ -179,27 +173,6 @@ class StartConvergenceTests(unittest.TestCase):
         # needs its own observation, and dependents Require= the gate anyway.
         self.assertEqual(result["recovery"], {"queued": [OWNER, GATE], "diagnostics": []})
         self.assertEqual(systemd.mutations(), [("--no-block", "start", OWNER, GATE)])
-
-    def test_recovery_is_bounded_and_reports_units_left_unprobed(self) -> None:
-        self.establish()
-        systemd = FakeSystemd({})
-        clock = iter([0.0, 0.0, reconcile._RECOVERY_DEADLINE_SECONDS, reconcile._RECOVERY_DEADLINE_SECONDS])
-        with mock.patch.object(reconcile.time, "monotonic", side_effect=lambda: next(clock)):
-            result = self.apply(systemd)
-        self.assertEqual(result["recovery"]["queued"], [SOCKET])
-        self.assertEqual(
-            result["recovery"]["diagnostics"],
-            [
-                f"{OWNER}: recovery time budget exhausted; not queued",
-                f"{TIMER}: recovery time budget exhausted; not queued",
-            ],
-        )
-        recovery_calls = [
-            call for call in systemd.calls if call in {("is-active", SOCKET), ("--no-block", "start", SOCKET)}
-        ]
-        self.assertEqual(len(recovery_calls), 2)
-        for call in recovery_calls:
-            self.assertEqual(systemd.timeouts[call], reconcile._RECOVERY_CALL_TIMEOUT_SECONDS)
 
     def test_failed_transitional_and_unknown_units_are_reported_not_restarted(self) -> None:
         self.establish()

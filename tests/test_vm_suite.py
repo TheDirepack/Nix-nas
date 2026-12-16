@@ -333,10 +333,101 @@ ssh() { printf 'close-master: %s\n' "$*" >> "$ssh_calls"; }
             self.assertEqual(calls.count("close-master:"), 1)
             self.assertIn("-O exit", calls)
 
+    def test_installer_cleanup_runs_when_control_socket_cleanup_fails(self) -> None:
+        source = QEMU.read_text(encoding="utf-8")
+        cleanup = "cleanup_installer() {" + source.split("cleanup_installer() {", 1)[1].split("\n  }", 1)[0] + "\n}"
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    r"""
+set -euo pipefail
+NAS_QEMU_SSH_CONTROL_DIR=$1
+SSH_PORT=2222
+ssh() { return 1; }
+rm() { return 1; }
+rmdir() { return 1; }
+cleanup_vm() { echo vm-cleaned; }
+"""
+                    + cleanup
+                    + "\ncleanup_installer\n",
+                    "test",
+                    directory,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), "vm-cleaned")
+        allocation = source.split("trap cleanup_installer EXIT INT TERM", 1)[1].split('if [[ "$host_cache"', 1)[0]
+        self.assertIn('if [[ "$persistent_mode" != 1 ]]; then', allocation)
+        self.assertIn('NAS_QEMU_SSH_CONTROL_DIR="$(mktemp', allocation)
+        self.assertIn("trap - EXIT INT TERM\n  cleanup_installer", source)
+
+    def test_installer_reuses_ssh_connection_for_reboot_dispatch(self) -> None:
+        source = QEMU.read_text(encoding="utf-8")
+        functions = source.split("ssh_options() {", 1)[1].split("\nsync_source_to_guest() {", 1)[0]
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    "set -euo pipefail\nssh_options() {"
+                    + functions
+                    + "\n"
+                    + r"""
+SSH_PORT=2222
+NAS_QEMU_SSH_CONTROL_DIR=$1
+pidfile=$1/qemu.pid
+log() { :; }
+die() { echo "$*" >&2; exit 1; }
+fixture_dir=$1
+ssh() {
+  local arg path= master=0
+  for arg in "$@"; do
+    case "$arg" in
+      ControlPath=*) path=${arg#ControlPath=} ;;
+      ControlMaster=auto) master=1 ;;
+    esac
+  done
+  [[ "$master" == 1 && -n "$path" ]] || return 90
+  if [[ ! -e "$path" ]]; then
+    [[ ! -e "$fixture_dir/connection-established" ]] || return 91
+    touch "$path" "$fixture_dir/connection-established"
+  fi
+  if [[ "$*" == *--setup-reboot-e2e* ]]; then echo dispatched; fi
+}
+wait_for_setup_reboot_e2e() { echo waited; }
+mapfile -t args < <(ssh_options fixture-key)
+ssh "${args[@]}" admin@127.0.0.1 true
+ssh "${args[@]}" admin@127.0.0.1 'guest suite'
+run_setup_reboot_e2e fixture-key
+""",
+                    "test",
+                    directory,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.splitlines(), ["dispatched", "waited"])
+
     def test_reboot_failure_exports_guest_journal_without_changing_failure_status(self) -> None:
         source = QEMU.read_text(encoding="utf-8")
         functions = source.split("ssh_options() {", 1)[1].split("\nsync_source_to_guest() {", 1)[0]
-        for outcome, diagnostics_status in (("failed", 0), ("failed", 23), ("timeout", 0), ("timeout", 23), ("ok", 0)):
+        for outcome, diagnostics_status in (
+            ("failed", 0),
+            ("failed", 23),
+            ("timeout", 0),
+            ("timeout", 23),
+            ("ok", 0),
+            ("upgrade", 0),
+        ):
             with self.subTest(outcome=outcome, diagnostics_status=diagnostics_status):
                 result = subprocess.run(
                     [
@@ -350,13 +441,28 @@ SSH_PORT=2222
 log() { :; }
 die() { echo "$*" >&2; exit 1; }
 nas_vm_timeout_value() { if [[ "$OUTCOME" == timeout ]]; then echo 0; else echo 600; fi; }
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+pidfile=$scratch/qemu.pid
+boot=0
+expected=2
+if [[ "$OUTCOME" == upgrade ]]; then expected=1; fi
+start_installed_vm() {
+  [[ "$*" == -no-reboot ]] || exit 99
+  boot=$((boot + 1))
+  touch "$pidfile"
+}
+sleep() { :; }
 ssh() {
   case "$*" in
     *journalctl*) echo "REBOOT-RUNNER-JOURNAL"; return "$DIAGNOSTICS_STATUS" ;;
-    *--start*) return 0 ;;
     *setup-reboot-e2e-result.json*)
-      if [[ "$OUTCOME" == ok ]]; then
-        echo '{"schemaVersion":1,"ok":true,"verifiedReboots":2}'
+      if (( boot < expected )); then
+        rm "$pidfile"
+        return 255
+      fi
+      if [[ "$OUTCOME" == ok || "$OUTCOME" == upgrade ]]; then
+        printf '{"schemaVersion":1,"ok":true,"verifiedReboots":%s}' "$expected"
       else
         echo '{"schemaVersion":1,"ok":false,"error":"ORIGINAL-BROWSER-FAILURE"}'
       fi ;;
@@ -364,7 +470,8 @@ ssh() {
   esac
 }
 timeout() { echo "DIAGNOSTICS-BOUND: $*" >&2; shift 4; "$@"; }
-run_setup_reboot_e2e unused-test-key
+wait_for_setup_reboot_e2e unused-test-key "$pidfile" "$expected"
+[[ "$boot" == "$expected" ]]
 """,
                     ],
                     env={**os.environ, "OUTCOME": outcome, "DIAGNOSTICS_STATUS": str(diagnostics_status)},
@@ -373,7 +480,7 @@ run_setup_reboot_e2e unused-test-key
                     timeout=10,
                     check=False,
                 )
-                if outcome == "ok":
+                if outcome in ("ok", "upgrade"):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertNotIn("REBOOT-RUNNER-JOURNAL", result.stderr)
                     self.assertNotIn("DIAGNOSTICS-BOUND", result.stderr)
@@ -446,11 +553,13 @@ fail() { echo "$*" >&2; exit 1; }
         before, after = phase.split(
             "\nretry_when_operation_busy /tmp/nas-secrets-stop.log run_as_admin nas-secrets stop\n", 1
         )
-        for unit in ("authentik", "caddy"):
-            self.assertIn(
-                f'{unit}_invocation="$(systemctl show {unit}.service --property=InvocationID --value)"', before
-            )
-            self.assertIn(f'wait_invocation_stopped {unit}.service "${unit}_invocation"', after)
+        for unit, variable in (
+            ("authentik.service", "authentik_invocation"),
+            ("caddy.service", "caddy_invocation"),
+            ("nas-zfs-mount-guard.service", "mount_guard_invocation"),
+        ):
+            self.assertIn(f'{variable}="$(systemctl show {unit} --property=InvocationID --value)"', before)
+            self.assertIn(f'wait_invocation_stopped {unit} "${variable}"', after)
         self.assertIn("! systemctl is-active --quiet nas-protected-services.target", after)
         self.assertIn("[[ ! -e /run/nas-secrets ]]", after)
         for invocation, state, expected in (("new", "active", 0), ("old", "inactive", 0), ("old", "active", 1)):
@@ -776,9 +885,10 @@ fail() { echo "$*" >&2; exit 1; }
         self.assertIn('"$activate_path" --listen "$public_address:$public_port"', guest_test)
         self.assertNotIn('"$activate_path" --accept --listen', guest_test)
         self.assertNotIn("--exit-idle-time=300s", guest_test)
-        self.assertIn("run_setup_reboot_e2e", qemu)
+        self.assertIn("wait_for_setup_reboot_e2e", qemu)
         self.assertIn("setupRebootLifecycle", qemu)
-        self.assertIn("nas-vm-guest-test --setup-reboot-e2e --start", qemu)
+        self.assertIn("nas-vm-guest-test --setup-reboot-e2e --start'", qemu)
+        self.assertLess(qemu.index("nas-vm-guest-test /dev/vdb"), qemu.index('run_setup_reboot_e2e "$ssh_key"'))
 
     def test_install_ready_reference_does_not_declaratively_synthesize_a_runtime_administrator(self) -> None:
         ready = (ROOT / "tests/nixos/ready.nix").read_text(encoding="utf-8")
@@ -1015,6 +1125,17 @@ nas_qemu_prepare_host_cache "$stage" "$mock_destination" 1 "$stage"
         qemu = QEMU.read_text(encoding="utf-8")
         self.assertIn("mount_tag=nas-nix-cache,security_model=none,readonly=on", qemu)
         self.assertIn("NAS_TEST_HOST_CACHE=$host_cache", qemu)
+        # Every boot of the installed disk, including each setup-reboot
+        # relaunch, must expose the share the reconfigure test mounts.
+        relaunch = qemu[
+            qemu.index("start_installed_vm() (") : qemu.index("\n)\n", qemu.index("start_installed_vm() ("))
+        ]
+        self.assertIn('"${host_cache_args[@]}"', relaunch)
+        # The post-switch reboot runs after cleanup removed the share, so the
+        # boot arguments must be dropped together with the directory.
+        cleanup = qemu[qemu.index("  cleanup_vm() {") : qemu.index("\n  }\n", qemu.index("  cleanup_vm() {"))]
+        self.assertIn('rm -rf -- "$NAS_QEMU_RUN_CACHE_DIR"', cleanup)
+        self.assertIn("host_cache_args=()", cleanup)
         self.assertIn('NAS_QEMU_HOST_CACHE="$host_cache" expect', qemu)
         expect = (ROOT / "tests/vm/install.expect").read_text(encoding="utf-8")
         installer = (ROOT / "tests/vm/install-system.sh").read_text(encoding="utf-8")

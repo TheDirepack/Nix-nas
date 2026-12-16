@@ -1,5 +1,5 @@
 {
-  description = "NixOS NAS 0.1.10 appliance with ZFS, Authentik, CopyParty, on-demand services, and integrated operations";
+  description = "NixOS NAS 0.1.11 appliance with ZFS, Authentik, CopyParty, on-demand services, and integrated operations";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
@@ -152,7 +152,7 @@
             ];
             identity = [ authentik postgresql vaultwardenBundle syncthing ];
             observability = [ grafana ntfy-sh ];
-            storage = [ restic cockpit-files cockpit-podman cockpitZfsBundle ];
+            storage = [ restic sqlite cockpit-files cockpit-podman cockpitZfsBundle ];
           };
         in {
           core = pkgs.buildEnv {
@@ -184,7 +184,6 @@
             (pkgs.python3.withPackages (pythonPackages: with pythonPackages; [
               bandit
               coverage
-              defusedxml
               diceware
               django
               django-csp
@@ -206,6 +205,7 @@
             pkgs.ruff
             pkgs.semgrep
             pkgs.shellcheck
+            pkgs.sqlite
             pkgs.systemd
           ];
           buildInputs = [ pkgs.glib pkgs.json-glib ];

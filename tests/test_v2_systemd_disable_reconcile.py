@@ -14,7 +14,7 @@ SERVICES = ROOT / "services"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_systemd_reconcile as reconcile  # noqa: E402
+from tests import v2_reconcile_native as reconcile  # noqa: E402
 
 
 class V2SystemdDisableReconcileTests(unittest.TestCase):

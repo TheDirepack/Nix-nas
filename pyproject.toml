@@ -8,18 +8,6 @@ dynamic = ["version"]
 description = "NixOS NAS appliance control-plane commands"
 requires-python = ">=3.12"
 
-[project.scripts]
-nas-backup-status = "nas_backup_status:main"
-nas-cockpit-api-worker = "nas_cockpit_api:worker_main"
-nas-doctor = "nas_doctor:main"
-nas-identity-sync = "nas_identity_sync:main"
-nas-managed-services-control = "nas_v2_control:main"
-nas-managed-session = "nas_v2_session:main"
-nas-operation-run = "nas_operation_lock:main"
-nas-setup = "nas_setup:main"
-nas-state = "nas_state:main"
-nas-v2 = "nas_v2_cli:main"
-
 [tool.setuptools.dynamic]
 version = {file = ["VERSION"]}
 
@@ -27,53 +15,13 @@ version = {file = ["VERSION"]}
 package-dir = {"" = "services"}
 packages = ["nas_policy"]
 py-modules = [
-  "nas_backup_status",
   "nas_common",
-  "nas_cockpit_api",
-  "nas_doctor",
-  "nas_identity_model",
-  "nas_identity_sync",
   "nas_logging",
   "nas_operation_journal",
   "nas_operation_lock",
-  "nas_setup",
   "nas_setup_config",
   "nas_setup_first_start",
-  "nas_state",
   "nas_syncthing_devices",
-  "nas_guarded_apply",
-  "nas_v2_accelerator",
-  "nas_v2_activation",
-  "nas_v2_apply",
-  "nas_v2_apply_budget",
-  "nas_v2_authentik_blueprint",
-  "nas_v2_backup",
-  "nas_v2_bootstrap",
-  "nas_v2_caddy",
-  "nas_v2_cli",
-  "nas_v2_compose",
-  "nas_v2_compose_import",
-  "nas_v2_control",
-  "nas_v2_editor",
-  "nas_v2_entry",
-  "nas_v2_exec_runner",
-  "nas_v2_firewalld_reconcile",
-  "nas_v2_generation",
-  "nas_v2_history",
-  "nas_v2_libvirt",
-  "nas_v2_network",
-  "nas_v2_nmstate",
-  "nas_v2_plan",
-  "nas_v2_platform_probe",
-  "nas_v2_podman_network",
-  "nas_v2_quadlet",
-  "nas_v2_readiness",
-  "nas_v2_session",
-  "nas_v2_source_watch",
-  "nas_v2_spec",
-  "nas_v2_systemd_attachments",
-  "nas_v2_systemd_native",
-  "nas_v2_systemd_reconcile"
 ]
 
 [tool.setuptools.package-data]

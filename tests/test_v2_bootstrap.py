@@ -1,17 +1,40 @@
 from __future__ import annotations
 
+import json
 import pathlib
-import sys
+import subprocess
 import tempfile
 import unittest
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-SERVICES = ROOT / "services"
-SCHEMA = ROOT / "schemas" / "managed-services-v3.schema.json"
-if str(SERVICES) not in sys.path:
-    sys.path.insert(0, str(SERVICES))
+from tests.go_binaries import binary
 
-import nas_v2_bootstrap as bootstrap  # noqa: E402
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+SCHEMA = ROOT / "schemas" / "managed-services-v3.schema.json"
+
+
+def seed_command(*, desired, seed, marker, schema=SCHEMA, platform=None):
+    args = [
+        binary("nas-v2"),
+        "seed",
+        "--desired",
+        str(desired),
+        "--seed",
+        str(seed),
+        "--marker",
+        str(marker),
+        "--schema",
+        str(schema),
+    ]
+    if platform is not None:
+        args.extend(("--platform", str(platform)))
+    return subprocess.run(args, capture_output=True, text=True, timeout=15, check=False)
+
+
+def seed_authority(**paths):
+    result = seed_command(**paths)
+    if result.returncode:
+        raise RuntimeError(result.stderr.strip())
+    return json.loads(result.stdout)
 
 
 class V2BootstrapTests(unittest.TestCase):
@@ -22,6 +45,7 @@ class V2BootstrapTests(unittest.TestCase):
             seed = root / "seed.yaml"
             marker = root / ".initial-seed"
             desired.write_text("schemaVersion: 3\nservices: {}\n", encoding="utf-8")
+            desired.chmod(0o640)
             marker.touch()
             seed.write_text(
                 """schemaVersion: 3
@@ -34,7 +58,7 @@ services:
                 encoding="utf-8",
             )
 
-            result = bootstrap.migrate(
+            result = seed_authority(
                 desired=desired,
                 seed=seed,
                 marker=marker,
@@ -45,7 +69,8 @@ services:
             self.assertTrue(result["changed"])
             self.assertEqual(result["reason"], "initial-seed")
             self.assertEqual(result["services"], 1)
-            self.assertIn("demo:", desired.read_text(encoding="utf-8"))
+            self.assertEqual(desired.read_bytes(), seed.read_bytes())
+            self.assertEqual(desired.stat().st_mode & 0o777, 0o640)
             self.assertFalse(marker.exists())
 
     def test_existing_authority_is_never_merged_or_rewritten(self) -> None:
@@ -74,7 +99,7 @@ services:
                 encoding="utf-8",
             )
 
-            result = bootstrap.migrate(
+            result = seed_authority(
                 desired=desired,
                 seed=seed,
                 marker=marker,
@@ -112,7 +137,7 @@ services:
                 encoding="utf-8",
             )
 
-            result = bootstrap.migrate(
+            result = seed_authority(
                 desired=desired,
                 seed=seed,
                 marker=marker,
@@ -146,7 +171,7 @@ services:
             )
 
             with self.assertRaises(Exception):
-                bootstrap.migrate(
+                seed_authority(
                     desired=desired,
                     seed=seed,
                     marker=marker,

@@ -30,7 +30,7 @@ let
     siteOrigin
     nasCockpitApi
     nasKeepass
-    nasPythonApplication
+    nasManagedServicesControl
     nasSecrets
     postgresqlDataDir
     secretRoot
@@ -224,7 +224,9 @@ in
 
     systemd.services.nas-cockpit-sso = {
       description = "Cockpit web service behind the Caddy Authentik gate";
-      path = [ nasCockpitApi nasPythonApplication nasSecrets ];
+      # The shared superuser bridge resolves every cockpit.spawn() command on
+      # this PATH, not the system profile.
+      path = [ nasCockpitApi nasManagedServicesControl nasSecrets ];
       wantedBy = [ "multi-user.target" ];
       after = [ "nas-first-start.service" "nas-cockpit-sso.socket" ];
       requires = [ "nas-first-start.service" "nas-cockpit-sso.socket" ];
@@ -450,15 +452,18 @@ in
         CapabilityBoundingSet = [ "CAP_NET_BIND_SERVICE" ];
         ExecStartPre = "${pkgs.coreutils}/bin/mkdir -p ${authentikDataDir}/data";
         ExecStart = "${authentikPackage}/bin/ak server";
-        TimeoutStartSec = "4min";
+        # The server and worker each run Authentik's startup migration check,
+        # serialized on a database lock; on slow CPUs that alone has taken
+        # three minutes before the server listens.
+        TimeoutStartSec = "8min";
         # Quiescing protected services stops Authentik on every state restore and
         # reconcile; the 90s systemd default stretched every such stop.
         TimeoutStopSec = "30s";
         ExecStartPost = pkgs.writeShellScript "authentik-ready" ''
-          exec ${pkgs.coreutils}/bin/timeout 180s ${pkgs.curl}/bin/curl \
+          exec ${pkgs.coreutils}/bin/timeout 450s ${pkgs.curl}/bin/curl \
             --fail --silent --show-error \
             --connect-timeout 1 --max-time 2 \
-            --retry 180 --retry-delay 1 --retry-connrefused --retry-all-errors \
+            --retry 450 --retry-delay 1 --retry-connrefused --retry-all-errors \
             http://127.0.0.1:${toString authentikPort}${cfg.identity.authentikPath}-/health/ready/
         '';
       };

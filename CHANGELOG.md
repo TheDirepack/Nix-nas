@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.1.11 — 2026-12-13
+
+### Changed
+
+- Complete the installed runtime cutover to the Go control plane (`nas-v2`, `nas-cockpit-api`, `nas-doctor`, `nas-setup`, `nas-secrets`, `nas-unlock-api`, `nas-zfs`, `nas-identity-sync`, `nas-operation-run`, and `nas-state`) and remove legacy Python runtime/apply workers.
+- Enforce per-package Go statement coverage floors across all 45 Go packages alongside full VM and Gobra verification.
+- Keep the remote-admin firewalld policy in the applied manifest, so SSH and HTTPS stay reachable once host listeners exist.
+- Give Authentik up to 8 minutes to become ready: its server and worker serialize their startup migration check on a database lock, which took three minutes on slow CPUs and failed setup.
+- The installed adversarial command test retries a command that reports a busy privileged-operation lock (exit 75) for up to two minutes instead of failing when a background reconcile holds the lock.
+- The installer VM test no longer attaches the deleted host Nix cache when it reboots the switched generation, which failed the package-upgrade job.
+- Fix the Cockpit Managed services editor and mode selectors on installed systems: the Cockpit bridge PATH now includes `nas-managed-services-control`, and a failure to load the services document is shown instead of silently ignored.
+
 ## 0.1.10 — 2026-12-13
 
 ### Added

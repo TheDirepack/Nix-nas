@@ -130,7 +130,9 @@ class SharedQemuInstallStateTests(unittest.TestCase):
             install.index("nas_qemu_acquire_shared_state_lock"),
             install.index('rm -f "$os_disk" "$data_disk"'),
         )
-        self.assertIn("exec {NAS_QEMU_SHARED_LOCK_FD}>&-", install)
+        launch = source.split("start_installed_vm() (", 1)[1].split("\n)", 1)[0]
+        self.assertLess(launch.index("exec {NAS_QEMU_SHARED_LOCK_FD}>&-"), launch.index("qemu-system-x86_64"))
+        self.assertLess(install.index("nas_qemu_acquire_shared_state_lock"), install.index("start_installed_vm"))
         self.assertIn("persistent-stop)\n    validate_state_path\n    nas_qemu_acquire_shared_state_lock", source)
         self.assertIn("cannot clean VM cache while another shared QEMU operation is active", source)
         self.assertIn("persistent reset cannot run while a shared QEMU operation is active", source)
@@ -194,10 +196,16 @@ class SharedQemuInstallStateTests(unittest.TestCase):
             'nas_qemu_cleanup_pidfile() { printf "stop:%s\\n" "${1##*/}"; }; '
             'die() { printf "die: %s\\n" "$*" >&2; exit 1; }; '
             + function[begin:end]
+            + function[
+                function.index("  cleanup_installer() {") : function.index(
+                    "\n  }\n", function.index("  cleanup_installer() {")
+                )
+                + len("\n  }\n")
+            ]
             + """
 installer() {
   vm_started_by_this_run=false
-  trap cleanup_vm EXIT
+  trap cleanup_installer EXIT
   vm_started_by_this_run=true
 }
 installer
@@ -211,10 +219,12 @@ installer
         source = RUNNER.read_text(encoding="utf-8")
         begin = source.index("run_installer() {")
         guard = source.index("nas_qemu_guard_shared_installer_state", begin)
-        cleanup = source.index("trap cleanup_vm EXIT INT TERM", begin)
+        cleanup = source.index("trap cleanup_installer EXIT INT TERM", begin)
+        second_guard = source.index("nas_qemu_guard_shared_installer_state", guard + 1)
         disk_replace = source.index('rm -f "$os_disk" "$data_disk"', begin)
-        self.assertLess(guard, cleanup)
-        self.assertLess(guard, disk_replace)
+        self.assertLess(guard, second_guard)
+        self.assertLess(second_guard, cleanup)
+        self.assertLess(cleanup, disk_replace)
         self.assertIn('if [[ "${vm_started_by_this_run:-false}" == true ]]; then', source)
         self.assertGreaterEqual(source[begin:].count("nas_qemu_guard_shared_installer_state"), 3)
 

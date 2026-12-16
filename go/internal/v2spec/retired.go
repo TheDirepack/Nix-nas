@@ -14,10 +14,10 @@ var retiredBackupRemoteDefaults = map[string]string{
 	"rcloneConfigFile": "",
 }
 
-// retireBackupRemote drops a $.backup block that holds only the former
+// RetireBackupRemote drops a $.backup block that holds only the former
 // defaults. Nothing ever applied $.backup.remote; any other value is refused
 // so a document cannot appear to configure an off-pool backup.
-func retireBackupRemote(document map[string]any) (map[string]any, error) {
+func RetireBackupRemote(document map[string]any) (map[string]any, error) {
 	block, present := document["backup"]
 	if !present {
 		return document, nil

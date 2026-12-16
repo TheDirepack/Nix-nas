@@ -14,7 +14,6 @@ let
   helpers = import ./managed-services-helpers.nix { inherit lib config nasInternal; };
   authentikArtifact = helpers.authentikArtifact;
   copypartyArtifact = helpers.copypartyArtifact;
-  v2Source = nasInternal.v2Source;
   v2BackupInventory = "/run/nas-control/backup-resources.json";
   v2BackupRuntimePaths = "/run/nas-control/restic-v2-runtime-paths";
   v2BackupRuntimeState = "/run/nas-control/backup-runtime-state.json";
@@ -58,25 +57,17 @@ let
     artifact=${lib.escapeShellArg copypartyArtifact}
     install -d -m 0700 "$artifact"
     ${pkgs.findutils}/bin/find "$artifact" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
-    ${pkgs.python3}/bin/python3 - "$source_root" "$artifact" <<'PYSQLITEBACKUP'
-import pathlib
-import sqlite3
-import sys
-
-source_root = pathlib.Path(sys.argv[1])
-artifact = pathlib.Path(sys.argv[2])
-for name in ("shares.db", "sessions.db"):
-    source = source_root / name
-    if not source.is_file():
-        continue
-    destination = artifact / name
-    with sqlite3.connect(f"file:{source}?mode=ro", uri=True) as source_db:
-        with sqlite3.connect(destination) as destination_db:
-            source_db.backup(destination_db)
-    destination.chmod(0o600)
-(artifact / ".complete").write_text("Managed Services V2 CopyParty database dump\n", encoding="utf-8")
-(artifact / ".complete").chmod(0o600)
-PYSQLITEBACKUP
+    umask 077
+    cd -- "$artifact"
+    for name in shares.db sessions.db; do
+      source="$source_root/$name"
+      if [ -f "$source" ]; then
+        ${pkgs.sqlite}/bin/sqlite3 -batch -bail -readonly -nofollow -init /dev/null \
+          -- "$source" ".backup $name"
+        chmod 0600 "$name"
+      fi
+    done
+    printf '%s\n' 'Managed Services V2 CopyParty database dump' > .complete
   '';
 
   syncoidArgs =
@@ -192,7 +183,7 @@ in
           #!${pkgs.runtimeShell}
           set -euo pipefail
           backup_stage=${lib.escapeShellArg backupStage}
-          rm -rf "$backup_stage"
+          test ! -L "$backup_stage"
           install -d -m 0700 "$backup_stage"
           available=$(${pkgs.coreutils}/bin/df --output=avail -B1 "$backup_stage" | ${pkgs.coreutils}/bin/tail -n 1 | ${pkgs.coreutils}/bin/tr -d "[:space:]")
           [[ "$available" =~ ^[0-9]+$ && "$available" -ge ${toString cfg.backup.stagingMinFreeBytes} ]] || { echo "Insufficient free space in $backup_stage" >&2; exit 1; }
@@ -204,20 +195,23 @@ in
           # starts. This synchronously creates ZFS snapshots and executes generic
           # native-dump preparation jobs, then emits only the exact paths Restic
           # should consume. Application identities are not handled here.
-          ${pkgs.python3}/bin/python3 ${v2Source}/nas_v2_backup.py prepare \
+          ${nasInternal.nasV2}/bin/nas-v2 backup-prepare \
             --inventory ${lib.escapeShellArg v2BackupInventory} \
             --paths ${lib.escapeShellArg v2BackupRuntimePaths} \
             --state ${lib.escapeShellArg v2BackupRuntimeState} \
+            --staging-root ${lib.escapeShellArg backupStage} \
             --zfs ${pkgs.zfs}/bin/zfs \
             --systemctl ${pkgs.systemd}/bin/systemctl
         '';
         backupCleanupCommand = ''
           #!${pkgs.runtimeShell}
           set -euo pipefail
-          ${pkgs.python3}/bin/python3 ${v2Source}/nas_v2_backup.py cleanup \
+          ${nasInternal.nasV2}/bin/nas-v2 backup-cleanup \
             --paths ${lib.escapeShellArg v2BackupRuntimePaths} \
             --state ${lib.escapeShellArg v2BackupRuntimeState} \
-            --zfs ${pkgs.zfs}/bin/zfs
+            --staging-root ${lib.escapeShellArg backupStage} \
+            --zfs ${pkgs.zfs}/bin/zfs \
+            --systemctl ${pkgs.systemd}/bin/systemctl
           rm -rf ${lib.escapeShellArg backupStage}
         '';
         # The existing Restic service stays the backup implementation. V2 owns its
@@ -317,9 +311,10 @@ in
         # artifacts get format-aware integrity checks selected from their data;
         # ordinary filesystem resources are only checked for successful restore
         # so arbitrary user files are never interpreted as application state.
-        ${pkgs.python3}/bin/python3 ${v2Source}/nas_v2_backup.py \
+        ${nasInternal.nasV2}/bin/nas-v2 backup-verify \
           --inventory ${lib.escapeShellArg v2BackupInventory} \
           --restore-root "$restore_root" \
+          --sqlite ${pkgs.sqlite}/bin/sqlite3 \
           --pg-restore ${config.services.postgresql.package}/bin/pg_restore
 
         # These are host recovery substrate rather than application resources.

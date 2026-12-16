@@ -1067,3 +1067,35 @@ func TestUniquePortPairsUsesLexicalPortThenProtocol(t *testing.T) {
 		t.Fatal("empty port pairs changed JSON representation")
 	}
 }
+
+func TestApplyFirewalldProjectionKeepsRemoteAdminAheadOfHostListeners(t *testing.T) {
+	network, err := readNetworkEffective(strings.NewReader(networkEffectivePacket))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := applyFirewalldProjection(network, t.TempDir(), "nas-lan")
+	if err != nil || len(files) != 1 {
+		t.Fatal(files, err)
+	}
+	var manifest struct {
+		Objects []nativePolicy
+		Owners  []nativeOwner
+	}
+	if err := json.Unmarshal(files[0].Data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	remote := "policies/" + firewallName("m", "remote-admin")
+	if !slices.Contains(manifest.Owners, nativeOwner{"_remote-admin", remote}) {
+		t.Fatalf("apply manifest lacks the remote-admin owner: %+v", manifest.Owners)
+	}
+	for _, object := range manifest.Objects {
+		if "policies/"+object.Name == remote {
+			if object.Target != "CONTINUE" || object.Priority != -300 || object.Ingress != "nas-lan" || object.Egress != "HOST" ||
+				!slices.Equal(object.Ports, [][2]string{{"22", "tcp"}, {"443", "tcp"}}) {
+				t.Fatalf("remote-admin policy drifted: %+v", object)
+			}
+			return
+		}
+	}
+	t.Fatalf("apply manifest lacks the remote-admin policy: %s", files[0].Data)
+}

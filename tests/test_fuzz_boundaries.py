@@ -4,9 +4,10 @@ import contextlib
 import io
 import json
 import pathlib
-import re
 import sys
 import unittest
+
+from tests.v2_caddy_fixture import caddy_state
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SERVICES = ROOT / "services"
@@ -24,18 +25,13 @@ else:
     HAS_HYPOTHESIS = True
 
     import nas_common as common
-    import nas_identity_model as identity
     import nas_setup_config as setup_config
-    import nas_state as state
     import nas_syncthing_devices as syncthing
-    import nas_v2_accelerator as accelerator
-    import nas_v2_caddy as caddy
-    import nas_v2_spec as v2_spec
+    from tests.v2_reference import nas_v2_caddy as caddy
+    from tests import v2_reference_spec as v2_spec
     from fuzz_strategies import (
-        bounded_paths,
         identifier_candidates,
         json_values,
-        path_candidates,
         v2_capabilities,
         v2_service_ids,
     )
@@ -98,25 +94,6 @@ if HAS_HYPOTHESIS:
             self.assertNotIn("\n", accepted)
             self.assertLessEqual(len(accepted), 4096)
 
-        @settings(max_examples=500, deadline=None)
-        @given(st.one_of(path_candidates(), st.text(max_size=2048)))
-        def test_archive_member_parser_never_returns_absolute_or_parent_paths(self, raw: str) -> None:
-            target(len(raw.encode("utf-8", errors="ignore")), label="archive-member-input-bytes")
-            try:
-                accepted = state.safe_member_name(raw)
-            except state.StateError:
-                event("archive-member:rejected")
-                return
-            event("archive-member:accepted")
-            self.assertFalse(accepted.is_absolute())
-            self.assertNotIn("..", accepted.parts)
-            self.assertNotIn("", accepted.parts)
-            self.assertFalse(any(ord(character) < 32 or ord(character) == 127 for character in accepted.as_posix()))
-            self.assertLessEqual(len(accepted.as_posix().encode("utf-8")), state.MAX_ARCHIVE_MEMBER_NAME_BYTES)
-            self.assertTrue(
-                all(len(part.encode("utf-8")) <= state.MAX_ARCHIVE_COMPONENT_BYTES for part in accepted.parts)
-            )
-
         @settings(max_examples=400, deadline=None, suppress_health_check=[HealthCheck.too_slow])
         @given(
             st.one_of(
@@ -156,20 +133,6 @@ if HAS_HYPOTHESIS:
             for account in normalized["accounts"]:
                 self.assertRegex(account["username"], syncthing.USERNAME_RE)
 
-        @settings(max_examples=400, deadline=None)
-        @given(identifier_candidates(max_size=256))
-        def test_identity_model_rejects_or_preserves_usernames(self, username: str) -> None:
-            target(len(username), label="identity-username-length")
-            raw = {"groups": [], "users": [{"pk": "1", "username": username, "is_active": True}]}
-            try:
-                model = identity.build_model(raw)
-            except identity.SyncError:
-                event("identity-username:rejected")
-                return
-            event("identity-username:accepted")
-            self.assertTrue(all(re.fullmatch(syncthing.USERNAME_RE, user.uid) for user in model.users))
-            self.assertTrue(all(user.uid == username for user in model.users))
-
         @settings(max_examples=600, deadline=None, suppress_health_check=[HealthCheck.too_slow])
         @given(v2_service_ids(), v2_capabilities(), st.text(max_size=2000))
         def test_v2_capability_group_is_strict_and_never_empty(
@@ -192,45 +155,19 @@ if HAS_HYPOTHESIS:
         def test_caddy_header_and_path_are_control_safe(self, raw_header: str, raw_path: str) -> None:
             target(len(raw_header) + len(raw_path), label="caddy-input-length")
             try:
-                caddy._header_name(raw_header)  # type: ignore[attr-defined]
+                caddy.generate_caddyfile(caddy_state(proxy={"requestHeaders": {raw_header: "value"}}))
             except caddy.CaddyProjectionError:
                 event("caddy-header:rejected")
             else:
                 event("caddy-header:accepted")
                 self.assertNotIn("\x00", raw_header)
             try:
-                caddy._path_patterns(raw_path)  # type: ignore[attr-defined]
+                caddy.generate_caddyfile(caddy_state(path=raw_path))
             except caddy.CaddyProjectionError:
                 event("caddy-path:rejected")
             else:
                 event("caddy-path:accepted")
                 self.assertTrue(raw_path.startswith("/"))
-
-        @settings(max_examples=500, deadline=None)
-        @given(st.text(max_size=2048), st.text(max_size=64))
-        def test_accelerator_cdi_selector_never_accepts_device_paths(self, raw: str, dev: str) -> None:
-            target(len(raw), label="cdi-input-length")
-            is_cdi = accelerator.is_cdi_selector(raw)
-            event("cdi:accepted" if is_cdi else "cdi:rejected")
-            if is_cdi:
-                left, _, qualifier = raw.partition("=")
-                self.assertNotRegex(left, r"^/")
-                self.assertEqual(1, left.count("/"))
-                self.assertNotIn("/", qualifier)
-                self.assertIn("=", raw)
-
-        @settings(max_examples=500, deadline=None, suppress_health_check=[HealthCheck.too_slow])
-        @given(bounded_paths(prefix="/tank"), st.text(max_size=2048))
-        def test_state_path_containment_is_strict(self, safe: str, raw: str) -> None:
-            target(len(safe), label="path-length")
-            self.assertTrue(safe.startswith("/tank/"))
-            try:
-                state.safe_member_name(raw)
-            except state.StateError:
-                event("safe-member:rejected")
-            else:
-                event("safe-member:accepted")
-                self.assertFalse(raw.startswith("/"))
 
 else:
 

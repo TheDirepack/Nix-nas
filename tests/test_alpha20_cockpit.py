@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import unittest
 from pathlib import Path
 
@@ -69,7 +70,15 @@ class Alpha20CockpitContracts(unittest.TestCase):
         self.assertIn("nas-cockpit-sso", application)
         self.assertIn("--local-session", application)
         self.assertIn("cockpit-bridge", application)
-        self.assertIn("path = [ nasCockpitApi nasPythonApplication nasSecrets ];", application)
+        path = re.search(
+            r"\n      path = \[ ([^\]]+) \];", application.split("systemd.services.nas-cockpit-sso = {", 1)[1]
+        )
+        assert path is not None
+        bridge_path = {re.sub(r"[A-Z]", lambda m: "-" + m.group(0).lower(), name) for name in path.group(1).split()}
+        frontend = text("cockpit/src/api.js")
+        spawned = set(re.findall(r'requireSpawn\(spawn\)\(\s*\[\s*"([a-z0-9-]+)"', frontend))
+        self.assertTrue({"nas-cockpit-api", "nas-managed-services-control"} <= spawned)
+        self.assertLessEqual(spawned, bridge_path)
         self.assertIn("--no-tls", application)
         self.assertIn('partOf = [ "nas-first-start.service" ];', application)
         self.assertNotIn("settings.bearer", application)
@@ -230,11 +239,11 @@ class Alpha20CockpitContracts(unittest.TestCase):
         self.assertNotIn("postPatch", block)
 
     def test_syncthing_reconcile_uses_a_durable_generation_journal(self) -> None:
-        identity = text("services/nas_identity_sync.py")
-        self.assertIn("SYNCTHING_JOURNAL_PATH", identity)
-        self.assertIn('"phase": "prepared"', identity)
-        self.assertIn("verify_syncthing_configuration", identity)
-        self.assertIn('"schemaVersion": 2', identity)
+        identity = text("go/internal/identity/syncthing.go")
+        self.assertIn("SyncthingJournalPath", identity)
+        self.assertIn('Phase: "prepared"', identity)
+        self.assertIn("VerifySyncthingConfiguration", identity)
+        self.assertIn("journalVersion", identity)
 
     def test_ci_uses_prerequisite_fanout_and_reusable_build_handoffs(self) -> None:
         workflow = text(".github/workflows/ci.yml")

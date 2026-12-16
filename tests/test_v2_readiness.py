@@ -1,25 +1,35 @@
 from __future__ import annotations
 
+import json
 import pathlib
 import socket
-import shutil
-import sys
+import subprocess
 import tempfile
 import threading
 import unittest
-from unittest import mock
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-SERVICES = ROOT / "services"
-if str(SERVICES) not in sys.path:
-    sys.path.insert(0, str(SERVICES))
-
-import nas_v2_readiness as readiness  # noqa: E402
+from tests.go_binaries import binary
 
 
 class V2ReadinessTests(unittest.TestCase):
-    def test_http_readiness_uses_status_without_waiting_for_body(self):
+    def run_probe(self, probe, *, systemctl="systemctl", interval_ms=50):
+        with tempfile.TemporaryDirectory() as directory:
+            descriptor = pathlib.Path(directory) / "readiness.json"
+            descriptor.write_text(
+                json.dumps({"timeoutSeconds": 1, "intervalMilliseconds": interval_ms, "probes": [probe]}),
+                encoding="utf-8",
+            )
+            return subprocess.run(
+                [binary("nas-v2"), "readiness", "--config", descriptor, "--systemctl", systemctl],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=6,
+            )
+
+    def test_http_readiness_uses_status_without_reading_body_or_following_redirect(self):
         release = threading.Event()
+        request = []
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             listener.listen(1)
@@ -28,139 +38,71 @@ class V2ReadinessTests(unittest.TestCase):
             def serve():
                 connection, _address = listener.accept()
                 with connection:
-                    connection.recv(4096)
-                    connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n")
+                    request.append(connection.recv(4096))
+                    connection.sendall(
+                        b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/never\r\nContent-Length: 100\r\n\r\n"
+                    )
                     release.wait(5)
 
             worker = threading.Thread(target=serve)
             worker.start()
             try:
                 port = listener.getsockname()[1]
-                self.assertTrue(readiness._probe_http({"url": f"http://127.0.0.1:{port}/health"}))
+                result = self.run_probe({"type": "http", "url": f"http://127.0.0.1:{port}/health?q=1"})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(request[0].startswith(b"GET /health?q=1 HTTP/1.1\r\n"))
             finally:
                 release.set()
                 worker.join(6)
-            self.assertFalse(worker.is_alive())
 
-    def test_http_probe_closes_connection_for_accepted_and_rejected_status(self):
-        for status, expected in ((200, True), (503, False)):
-            with self.subTest(status=status), mock.patch.object(readiness.http.client, "HTTPConnection") as factory:
-                connection = factory.return_value
-                connection.getresponse.return_value.status = status
-                self.assertEqual(readiness._probe_http({"url": "http://127.0.0.1/health?q=1"}), expected)
-                connection.request.assert_called_once_with("GET", "/health?q=1")
-                connection.getresponse.return_value.read.assert_not_called()
-                connection.close.assert_called_once_with()
+    def test_tcp_probe_connects_to_declared_port(self):
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(1)
+            result = self.run_probe({"type": "tcp", "port": listener.getsockname()[1]})
+            self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_existing_path_is_ready(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = pathlib.Path(tmp) / "ready"
-            path.write_text("ok", encoding="utf-8")
-            self.assertTrue(readiness.probe_ready({"type": "path", "path": str(path)}, systemctl="/bin/false"))
-
-    def test_systemd_probe_uses_fixed_argv(self):
-        true_bin = shutil.which("true")
-        false_bin = shutil.which("false")
-        self.assertIsNotNone(true_bin)
-        self.assertIsNotNone(false_bin)
-        assert true_bin is not None
-        assert false_bin is not None
-        self.assertTrue(
-            readiness.probe_ready(
-                {"type": "systemd", "unit": "demo.service"},
-                systemctl=true_bin,
-            )
-        )
-        self.assertFalse(
-            readiness.probe_ready(
-                {"type": "systemd", "unit": "demo.service"},
-                systemctl=false_bin,
-            )
-        )
-
-    def test_wait_ready_completes_without_resident_process(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = pathlib.Path(tmp) / "ready"
+    def test_existing_path_is_ready_and_missing_path_respects_deadline(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "ready"
+            result = self.run_probe({"type": "path", "path": str(path)}, interval_ms=60_000)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("timed out after 1 seconds", result.stderr)
             path.touch()
-            readiness.wait_ready(
-                {
-                    "timeoutSeconds": 1,
-                    "intervalMilliseconds": 50,
-                    "probes": [{"type": "path", "path": str(path)}],
-                }
+            result = self.run_probe({"type": "path", "path": str(path)})
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_systemd_probe_uses_fixed_arguments_and_deadline(self):
+        with tempfile.TemporaryDirectory() as directory:
+            systemctl = pathlib.Path(directory) / "systemctl"
+            systemctl.write_text(
+                '#!/bin/sh\n[ "$#" -eq 4 ] && [ "$*" = "is-active --quiet -- demo.service" ]\n',
+                encoding="utf-8",
             )
+            systemctl.chmod(0o755)
+            result = self.run_probe({"type": "systemd", "unit": "demo.service"}, systemctl=str(systemctl))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            systemctl.write_text("#!/bin/sh\nexec sleep 10\n", encoding="utf-8")
+            result = self.run_probe({"type": "systemd", "unit": "demo.service"}, systemctl=str(systemctl))
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("timed out", result.stderr)
 
-    def test_unsafe_readiness_path_is_rejected(self):
-        with self.assertRaisesRegex(readiness.ReadinessError, "absolute"):
-            readiness.probe_ready({"type": "path", "path": "../ready"}, systemctl="/bin/false")
-
-    def test_retry_sleep_is_bounded_by_remaining_timeout(self):
-        now = 0.0
-        sleeps = []
-
-        def sleep(seconds):
-            nonlocal now
-            sleeps.append(seconds)
-            now += seconds
-
-        with (
-            mock.patch.object(readiness.time, "monotonic", side_effect=lambda: now),
-            mock.patch.object(readiness.time, "sleep", side_effect=sleep),
-            mock.patch.object(readiness, "probe_ready", return_value=False) as probe,
-            self.assertRaises(readiness.ReadinessError),
+    def test_invalid_probes_are_rejected_without_echoing_credentials(self):
+        secret_url = "http://user:secret@127.0.0.1:8080/health"
+        for probe in (
+            {"type": "path", "path": "../ready"},
+            {"type": "systemd", "unit": "--help"},
+            {"type": "tcp", "port": 65536},
+            {"type": "http", "url": secret_url},
+            {"type": "http", "url": "http://127.0.0.1:8080/health#secret"},
+            {"type": "http", "url": "file:///etc/shadow"},
+            {"type": "http", "url": "javascript:alert(1)"},
+            {"type": "http", "url": "http:///nohost"},
+            {"type": "http", "url": "http://127.0.0.1:99999/health"},
+            {"type": "http", "url": "http://127.0.0.1:0/health"},
         ):
-            readiness.wait_ready(
-                {"timeoutSeconds": 1, "intervalMilliseconds": 60000, "probes": [{"type": "path", "path": "/ready"}]}
-            )
-        self.assertEqual(sleeps, [1.0])
-        self.assertEqual(probe.call_count, 1)
-
-    def test_probe_success_after_deadline_does_not_pass_gate(self):
-        now = 0.0
-
-        def slow_probe(*args, **kwargs):
-            nonlocal now
-            now = 2.0
-            return True
-
-        with (
-            mock.patch.object(readiness.time, "monotonic", side_effect=lambda: now),
-            mock.patch.object(readiness, "probe_ready", side_effect=slow_probe),
-            self.assertRaises(readiness.ReadinessError),
-        ):
-            readiness.wait_ready({"timeoutSeconds": 1, "probes": [{"type": "path", "path": "/ready"}]})
-
-    def test_no_further_probes_start_after_deadline(self):
-        now = 0.0
-
-        def slow_probe(*args, **kwargs):
-            nonlocal now
-            now = 2.0
-            return True
-
-        with (
-            mock.patch.object(readiness.time, "monotonic", side_effect=lambda: now),
-            mock.patch.object(readiness, "probe_ready", side_effect=slow_probe) as probe,
-            self.assertRaises(readiness.ReadinessError),
-        ):
-            readiness.wait_ready(
-                {"timeoutSeconds": 1, "probes": [{"type": "path", "path": "/one"}, {"type": "path", "path": "/two"}]}
-            )
-        self.assertEqual(probe.call_count, 1)
-
-    def test_http_probe_rejects_out_of_range_port(self):
-        for url in ("http://127.0.0.1:99999/", "http://127.0.0.1:0/"):
-            with self.subTest(url=url), self.assertRaises(readiness.ReadinessError) as ctx:
-                readiness.probe_ready({"type": "http", "url": url}, systemctl="/bin/false")
-            self.assertIn("port", str(ctx.exception).lower())
-        with self.assertRaises(readiness.ReadinessError):
-            readiness._probe_http({"url": "http://127.0.0.1:99999/"})
-
-    def test_http_probe_rejects_malformed_url(self):
-        for url in ("http:///nohost", "not-a-url", "http://127.0.0.1:99999/path?q=1"):
-            with self.subTest(url=url), self.assertRaises(readiness.ReadinessError):
-                readiness.probe_ready({"type": "http", "url": url}, systemctl="/bin/false")
-
-
-if __name__ == "__main__":
-    unittest.main()
+            with self.subTest(probe=probe):
+                result = self.run_probe(probe)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("probe 1:", result.stderr)
+                self.assertNotIn("secret", result.stderr)

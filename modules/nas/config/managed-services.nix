@@ -18,7 +18,6 @@ let
   quadletRuntimePath = "/run/containers/systemd";
   authentikOutpostPort = nasInternal.authentikOutpostPort;
   v2Source = nasInternal.v2Source;
-  v2Python = nasInternal.v2PythonXml;
   podmanEnabled = lib.attrByPath [ "virtualisation" "podman" "enable" ] false config;
   firewalldEnabled = cfg.networking.enable && cfg.networking.firewall.enable;
 
@@ -39,7 +38,8 @@ let
   };
 
   platformProbeArgs = [
-    "${v2Source}/nas_v2_platform_probe.py"
+    "${nasInternal.nasV2}/bin/nas-v2"
+    "platform-probe"
     "--base"
     platformBasePath
     "--output"
@@ -87,6 +87,8 @@ in
 
     environment.etc."nas-control/managed-services-v3.schema.json".source =
       ../../../schemas/managed-services-v3.schema.json;
+    environment.etc."nas-control/identity-headers.json".source = ../../../services/nas_policy/identity-headers.json;
+    environment.etc."nas-control/proxy-probes.caddy".source = ../../../services/nas_policy/proxy-probes.caddy;
     environment.etc."nas-control/platform-capabilities.json" = {
       mode = "0644";
       text = builtins.toJSON platformCapabilities + "\n";
@@ -153,9 +155,8 @@ in
       # Nix passes the toolkit store path to the probe explicitly; this PATH
       # entry and NAS_V2_NVIDIA_CTK_BIN keep a bare `nvidia-ctk` resolvable for
       # manual runs without overriding the service's default PATH.
-      path = [ nasInternal.nasV2ApplyWorker pkgs.nvidia-container-toolkit ];
+      path = [ pkgs.nvidia-container-toolkit ];
       environment = {
-        PYTHONPATH = "${v2Source}";
         NAS_V2_DESIRED = desiredPath;
         NAS_V2_SCHEMA = schemaPath;
         NAS_V2_PLATFORM = platformPath;
@@ -168,13 +169,15 @@ in
         NAS_V2_RESTIC_PATHS = resticPathsPath;
         NAS_V2_FIREWALLD = firewalldProjectionPath;
         NAS_V2_CADDY_BIN = "${pkgs.caddy}/bin/caddy";
+        NAS_V2_IDENTITY_HEADERS = "${v2Source}/nas_policy/identity-headers.json";
+        NAS_V2_PROBE_POLICY = "${v2Source}/nas_policy/proxy-probes.caddy";
         NAS_V2_AUTHENTIK_UPSTREAM = "127.0.0.1:${toString authentikOutpostPort}";
         NAS_V2_AUTHENTIK_PATH = cfg.identity.authentikPath;
         NAS_V2_LAN_HOST = nasInternal.siteHost;
         NAS_V2_NVIDIA_CTK_BIN = "${pkgs.nvidia-container-toolkit}/bin/nvidia-ctk";
         NAS_V2_SYSTEMD_ANALYZE_BIN = "${pkgs.systemd}/bin/systemd-analyze";
         NAS_V2_SYSTEMCTL_BIN = "${pkgs.systemd}/bin/systemctl";
-        NAS_V2_PYTHON_BIN = "${v2Python}/bin/python";
+        NAS_V2_GO_BIN = "${nasInternal.nasV2}/bin/nas-v2";
         NAS_V2_UV_BIN = "${pkgs.uv}/bin/uv";
         NAS_V2_QUADLET_GENERATOR_BIN = "${pkgs.podman}/lib/systemd/system-generators/podman-system-generator";
         NAS_V2_PODMAN_BIN = "${pkgs.podman}/bin/podman";
@@ -188,10 +191,10 @@ in
         NAS_V2_GENERATION_READER_GROUP = config.services.caddy.group;
       };
       preStart = ''
-        ${v2Python}/bin/python ${lib.escapeShellArgs platformProbeArgs}
+        ${lib.escapeShellArgs platformProbeArgs}
       '';
       script = ''
-        exec ${v2Python}/bin/python ${v2Source}/nas_v2_entry.py
+        exec ${nasInternal.nasV2}/bin/nas-v2 apply
       '';
       serviceConfig = {
         Type = "oneshot";

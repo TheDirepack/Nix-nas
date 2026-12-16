@@ -13,8 +13,8 @@ SERVICES = ROOT / "services"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_apply as apply_v2  # noqa: E402
-from nas_v2_systemd_native import SystemdProjectionError  # noqa: E402
+from tests.v2_reference import nas_v2_apply as apply_v2  # noqa: E402
+from tests.v2_reference.nas_v2_systemd_native import SystemdProjectionError  # noqa: E402
 
 
 class V2PlatformRuntimeOwnershipTests(unittest.TestCase):
@@ -116,8 +116,6 @@ class V2VlanPlatformBindingTests(unittest.TestCase):
         kwargs = {
             "output_dir": pathlib.Path("/tmp/v2"),
             "systemd_analyze_bin": "systemd-analyze",
-            "python_bin": "python3",
-            "source_dir": pathlib.Path("/src"),
             "systemctl_bin": "systemctl",
             "uv_bin": "uv",
         }

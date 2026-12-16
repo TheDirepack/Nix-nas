@@ -15,7 +15,7 @@ SCHEMA = ROOT / "schemas" / "managed-services-v3.schema.json"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_spec as v2  # noqa: E402
+from tests import v2_reference_spec as v2  # noqa: E402
 
 
 def minimal_service(*, kind: str = "daemon", runtime: dict | None = None) -> dict:
@@ -523,6 +523,12 @@ class ManagedServicesV2SpecTests(unittest.TestCase):
         current = {"schemaVersion": 3, "services": {"cockpit": self.cockpit_service()}}
         self.assertIs(v2.retire_legacy_route_paths(current), current)
 
+    def test_edited_console_path_is_rejected_by_current_cockpit_policy(self) -> None:
+        legacy = {"schemaVersion": 3, "services": {"cockpit": self.cockpit_service(paths=["/console/custom"])}}
+        with self.assertRaises(v2.ManagedServicesV2Error) as raised:
+            self.compile(legacy)
+        self.assertEqual(raised.exception.code, "cockpit-route")
+
     def test_real_seed_overlapping_routes_compile(self):
         # Real seed uses parent/child routes: /shares with /shares/admin,
         # /vault with /vault/admin, and /metrics/ with /metrics/api and
@@ -839,8 +845,8 @@ class ManagedServicesV2SpecTests(unittest.TestCase):
                 "schemaVersion: 3\nservices:\n  example:\n    name: Example\n    workload:\n      kind: daemon\n    runtime:\n      type: systemd\n      unit: example.service\n",
                 encoding="utf-8",
             )
-            from nas_v2_apply import ApplyPaths, compile_paths
-            import nas_v2_apply as apply_mod
+            from tests.v2_reference.nas_v2_apply import ApplyPaths, compile_paths
+            from tests.v2_reference import nas_v2_apply as apply_mod
 
             paths = ApplyPaths(
                 desired=spec,

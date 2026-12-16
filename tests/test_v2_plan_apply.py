@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import json
-import builtins
 import pathlib
-import runpy
 import sys
 import tempfile
 import unittest
 from unittest import mock
+
+from tests.go_binaries import v2_snapshot
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SERVICES = ROOT / "services"
@@ -15,34 +15,11 @@ SCHEMA = ROOT / "schemas" / "managed-services-v3.schema.json"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_apply as v2apply  # noqa: E402
-import nas_v2_plan as v2plan  # noqa: E402
-import nas_v2_spec as v2  # noqa: E402
-import nas_v2_editor as editor  # noqa: E402
+from tests.v2_reference import nas_v2_apply as v2apply  # noqa: E402
+from tests.v2_reference import nas_v2_editor as editor  # noqa: E402
 
 
 class ManagedServicesV2PlanApplyTests(unittest.TestCase):
-    def setUp(self) -> None:
-        # Keep legacy apply-worker storage preparation inside the test fixture.
-        root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.enterContext(mock.patch.object(v2apply, "_SERVICE_APP_ROOT", root / "apps"))
-
-    def test_apply_import_fails_closed_without_the_authority_lock(self):
-        original_import = builtins.__import__
-
-        def without_editor(name, *args, **kwargs):
-            if name == "nas_v2_editor":
-                raise ImportError("authority lock unavailable")
-            return original_import(name, *args, **kwargs)
-
-        with mock.patch.object(builtins, "__import__", side_effect=without_editor):
-            with self.assertRaisesRegex(ImportError, "authority lock unavailable"):
-                runpy.run_path(str(SERVICES / "nas_v2_apply.py"), run_name="apply_without_lock")
-
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.schema = v2.load_schema(SCHEMA)
-
     def test_plan_contains_only_generic_projection_actions(self):
         document = {
             "schemaVersion": 3,
@@ -67,8 +44,7 @@ class ManagedServicesV2PlanApplyTests(unittest.TestCase):
                 }
             },
         }
-        effective = v2.compile_document(document, self.schema)
-        plan = v2plan.build_plan(effective)
+        plan = v2_snapshot(json.dumps(document).encode())["plan"]
 
         self.assertEqual(plan["runtime"][0]["runtimeType"], "exec")
         self.assertIn(
@@ -98,7 +74,7 @@ class ManagedServicesV2PlanApplyTests(unittest.TestCase):
                 }
             },
         }
-        plan = v2plan.build_plan(v2.compile_document(document, self.schema))
+        plan = v2_snapshot(json.dumps(document).encode())["plan"]
         timers = [action for action in plan["systemd"] if action["action"] == "timer"]
         self.assertEqual(len(timers), 2)
         self.assertEqual(timers[0]["schedule"]["randomizedDelaySeconds"], 900)
@@ -116,7 +92,7 @@ class ManagedServicesV2PlanApplyTests(unittest.TestCase):
             },
         }
 
-        plan = v2plan.build_plan(v2.compile_document(document, self.schema))
+        plan = v2_snapshot(json.dumps(document).encode())["plan"]
 
         self.assertEqual(
             plan["runtime"],
@@ -268,7 +244,7 @@ services:
             )
             import unittest.mock as mock
 
-            with mock.patch("nas_v2_apply.authority_lock") as mock_lock:
+            with mock.patch("tests.v2_reference.nas_v2_apply.authority_lock") as mock_lock:
                 mock_lock.return_value.__enter__ = mock.Mock(return_value=None)
                 mock_lock.return_value.__exit__ = mock.Mock(return_value=False)
                 from contextlib import contextmanager
@@ -278,7 +254,7 @@ services:
                     mock_lock(_path)
                     yield
 
-                with mock.patch("nas_v2_apply.authority_lock", fake_lock):
+                with mock.patch("tests.v2_reference.nas_v2_apply.authority_lock", fake_lock):
                     v2apply.compile_paths(paths)
                     self.assertTrue(mock_lock.called)
                     mock_lock.reset_mock()

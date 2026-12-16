@@ -1,72 +1,77 @@
 from __future__ import annotations
 
+import json
+import os
 import pathlib
+import subprocess
 import sys
+import tempfile
 import unittest
-from unittest import mock
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-SERVICES = ROOT / "services"
-if str(SERVICES) not in sys.path:
-    sys.path.insert(0, str(SERVICES))
-
-import nas_v2_exec_runner as runner  # noqa: E402
+from tests.go_binaries import binary
 
 
 class V2ExecRunnerTests(unittest.TestCase):
-    def test_descriptor_is_execve_argv_not_shell_text(self):
-        descriptor = {
-            "command": ["/bin/echo", "hello; touch /tmp/not-a-shell"],
-            "workingDirectory": "/tmp",
-        }
-        with (
-            mock.patch.object(runner.os, "chdir") as chdir,
-            mock.patch.object(runner.os, "execve") as execve,
-            mock.patch.dict(runner.os.environ, {"BASE": "1"}, clear=True),
-        ):
-            runner.run_descriptor(descriptor)
-        chdir.assert_called_once_with("/tmp")
-        argv = execve.call_args.args[1]
-        environment = execve.call_args.args[2]
-        self.assertEqual(argv, descriptor["command"])
-        self.assertEqual(environment["BASE"], "1")
+    def test_runner_replaces_its_process_and_preserves_argv_environment_and_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            descriptor = root / "exec.json"
+            shell_text = f"hello; touch {root / 'shell-ran'}"
+            descriptor.write_text(
+                json.dumps(
+                    {
+                        "command": [
+                            sys.executable,
+                            "-c",
+                            "import json, os, sys; "
+                            "print(json.dumps([os.getpid(), os.getcwd(), sys.argv[1], "
+                            "os.environ['BASE'], os.environ.get('SHOULD_BE_IGNORED')]))",
+                            shell_text,
+                        ],
+                        "workingDirectory": directory,
+                        "environment": {"SHOULD_BE_IGNORED": "value"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            environment = {**os.environ, "BASE": "1"}
+            environment.pop("SHOULD_BE_IGNORED", None)
+            with subprocess.Popen(
+                [binary("nas-v2"), "exec-runner", "--config", descriptor],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env=environment,
+                text=True,
+            ) as runner:
+                stdout, stderr = runner.communicate(timeout=10)
+                self.assertEqual(runner.returncode, 0, stderr)
+                self.assertEqual(json.loads(stdout), [runner.pid, directory, shell_text, "1", None])
+            self.assertFalse((root / "shell-ran").exists())
 
-    def test_environment_from_descriptor_is_ignored_inherits_os_environ(self):
-        descriptor = {
-            "command": ["/bin/true"],
-            "environment": {"SHOULD_BE_IGNORED": "super-secret-value"},
-        }
-        with (
-            mock.patch.object(runner.os, "execve") as execve,
-            mock.patch.dict(runner.os.environ, {"INHERITED": "yes"}, clear=True),
-        ):
-            runner.run_descriptor(descriptor)
-        environment = execve.call_args.args[2]
-        self.assertEqual(environment["INHERITED"], "yes")
-        self.assertNotIn("SHOULD_BE_IGNORED", environment)
-        self.assertNotIn("super-secret-value", str(environment))
-
-    def test_relative_executable_is_rejected(self):
-        with self.assertRaisesRegex(runner.ExecRunnerError, "absolute"):
-            runner.validate_descriptor({"command": ["echo", "hello"]})
-
-    def test_root_executable_is_rejected(self):
-        with self.assertRaisesRegex(runner.ExecRunnerError, "absolute"):
-            runner.validate_descriptor({"command": ["/"]})
-        with self.assertRaisesRegex(runner.ExecRunnerError, "absolute"):
-            runner.validate_descriptor({"command": ["/", "arg"]})
-
-    def test_invalid_environment_name_is_ignored_not_executed(self):
-        # Runner no longer sources environment from JSON; invalid names are ignored
-        descriptor = {"command": ["/bin/true"], "environment": {"BAD=NAME": "x"}}
-        with (
-            mock.patch.object(runner.os, "execve") as execve,
-            mock.patch.dict(runner.os.environ, {}, clear=True),
-        ):
-            runner.run_descriptor(descriptor)
-        environment = execve.call_args.args[2]
-        self.assertNotIn("BAD=NAME", environment)
-
-
-if __name__ == "__main__":
-    unittest.main()
+    def test_runner_rejects_invalid_descriptors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            descriptor = pathlib.Path(directory) / "exec.json"
+            for value in (
+                "null",
+                "[]",
+                "{}",
+                '{"command":["echo","hello"]}',
+                '{"command":["/"]}',
+                '{"command":["/bin/../bin/echo"]}',
+                '{"command":["/bin/true",""]}',
+                '{"command":["/bin/true","\\u0000"]}',
+                '{"command":["/bin/true"],"workingDirectory":"relative"}',
+                '{"command":["/bin/true"],"workingDirectory":42}',
+                '{"command":["/bin/true"]} {}',
+            ):
+                with self.subTest(value=value):
+                    descriptor.write_text(value, encoding="utf-8")
+                    result = subprocess.run(
+                        [binary("nas-v2"), "exec-runner", "--config", descriptor],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                        timeout=10,
+                    )
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn("nas-v2 exec-runner:", result.stderr)

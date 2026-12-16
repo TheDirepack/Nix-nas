@@ -19,7 +19,6 @@ def apply_configuration(root: pathlib.Path, *, history: bool) -> tuple[dict[str,
     policy = ROOT / "services/nas_policy"
     env = {
         **os.environ,
-        "NAS_V2_GO_BIN": str(binary("nas-v2")),
         "NAS_V2_DESIRED": str(desired),
         "NAS_V2_SCHEMA": str(ROOT / "schemas/managed-services-v3.schema.json"),
         "NAS_V2_PLATFORM": "",

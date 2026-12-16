@@ -79,16 +79,29 @@ Git, Python, and core utility commands required by the wrapper.
 
 Use Go 1.27 to run `./scripts/go-check.sh` for formatting, vet, Staticcheck, gosec, exhaustive switches, and unit tests. Run `python3 scripts/go-coverage.py` to merge Go unit coverage with the Python black-box suites against instrumented Go binaries. In aggregate CI, static analysis uses `go-check.sh --static-only`, the unit job runs the instrumented Go tests, and the security job delegates its duplicate Go gates to those required jobs. Standalone commands retain their full defaults. The unlock tests build a separate `nasblackbox` variant for explicit unprivileged peer fixtures and exercise the production binary's startup policy separately.
 
+### Gobra verification
+
+`./scripts/gobra-check.sh internal/v2request` runs the V2 guard proofs checked by the static-code CI job. The runner prefers a native `gobra` executable on PATH; otherwise it runs the pinned [Gobra](https://github.com/viperproject/gobra) image using Podman or Docker, with read-only source and container networking disabled. Set `NAS_GOBRA_RUNTIME` to `native`, `podman`, or `docker` to select explicitly. Native installations must provide the same Gobra version and compatible solver dependencies as the pinned image; native execution has access to the host filesystem and network.
+
+`./scripts/gobra-check.sh --check-negative` runs the complete V2 request package with consistency and termination checks. It then requires a targeted proof failure for each deliberate violation in a temporary copy. Each production file with a postcondition must have a negative control. The pinned verifier's experimental overflow mode still rejects valid string indexing in this package. Loop bounds and counter bounds remain explicit in its proofs.
+
+Use `--check-negative internal/hardening` to check the process dump settings and `--check-negative internal/lineio` to check EOF and nonempty line handling. Static-code CI runs both jobs.
+
+Keep the proof contracts in the production package and qualify the surrounding filesystem and subprocess operations with tests. The [V2 port notes](managed-services-v2-go-port.md#verification) describe the proof scope and negative mutations.
+
+CI uses Gobra in place of a statement coverage floor for `internal/v2request`. Go tests still exercise valid managed names because the ownership contracts only constrain accepted values. Parser, publication, rollback, and other caller tests cover how the predicates are used.
+
 Run native Go fuzz searches from `go/`, one target at a time. For example:
 
 ```bash
 go test ./internal/secret -run '^$' -fuzz '^FuzzReadLine$' -fuzztime 30s
 go test ./internal/unlockapi -run '^$' -fuzz '^FuzzParseUnlockBody$' -fuzztime 30s
+go test ./internal/v2spec -run '^$' -fuzz '^FuzzDesiredDocument$' -fuzztime 30s
 ```
 
 ### Gobra verification
 
-`./scripts/gobra-check.sh internal/hardening` runs the process-hardening proof using the pinned Gobra container, read-only source and disabled container networking. Set `NAS_GOBRA_RUNTIME` to select Podman or Docker. `./scripts/gobra-check.sh --check-negative internal/hardening` checks the baseline and the targeted mutations. The `negative_packages` array in the script lists the packages with controls; add a `check_mutation` per security property there. The CI `gobra` job runs every opted-in package and every listed control in shards (`--shard INDEX/COUNT`; `--list-shard` prints the assignment), so neither needs a CI line. One proof may take `NAS_GOBRA_TIMEOUT` seconds (default 1500) before it fails by name. `assert_timeout` in `go/gobra-mod.json` limits each solver query to 10 seconds, because single queries in large packages diverge at random; a query that times out counts as unproven, so the limit cannot make a false proof pass. A job enables consistency checking with `{"check_consistency": true}` in its `gobra.json`. Other jobs are staged during the Go migration and are not qualified merely by opting in. Keep the existing coverage floors until proofs of the corresponding production callers are accepted. See [the requirements register](gobra-requirements.md).
+`./scripts/gobra-check.sh internal/hardening` runs the process-hardening proof using the selected Gobra runtime. `./scripts/gobra-check.sh --check-negative internal/hardening` checks the baseline and the targeted mutations. The `negative_packages` array in the script lists the packages with controls; add a `check_mutation` per security property there. The CI `gobra` job runs every opted-in package and every listed control in shards (`--shard INDEX/COUNT`; `--list-shard` prints the assignment), so neither needs a CI line. One proof may take `NAS_GOBRA_TIMEOUT` seconds (default 1500) before it fails by name. `assert_timeout` in `go/gobra-mod.json` limits each solver query to 10 seconds, because single queries in large packages diverge at random; a query that times out counts as unproven, so the limit cannot make a false proof pass. A job enables consistency checking with `{"check_consistency": true}` in its `gobra.json`. Other jobs are staged during the Go migration and are not qualified merely by opting in. Keep the existing coverage floors until proofs of the corresponding production callers are accepted. See [the requirements register](gobra-requirements.md).
 
 ## 2. Smart fuzzing and generated properties
 

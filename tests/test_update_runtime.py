@@ -462,7 +462,7 @@ class UpdateRuntimeTests(unittest.TestCase):
         services = str(Path(__file__).resolve().parents[1] / "services")
         if services not in sys.path:
             sys.path.insert(0, services)
-        import nas_v2_systemd_reconcile as reconcile
+        from tests import v2_reconcile_native as reconcile
 
         projection = self.root / "projection"
         unit_dir = projection / "units"

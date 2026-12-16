@@ -12,8 +12,9 @@ SCHEMA = ROOT / "schemas" / "managed-services-v3.schema.json"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_editor as editor  # noqa: E402
-import nas_v2_spec as v2  # noqa: E402
+from tests.v2_reference import nas_v2_editor as editor  # noqa: E402
+from tests.v2_reference.nas_v2_compiler import compile_snapshot  # noqa: E402
+from tests import v2_reference_spec as v2  # noqa: E402
 
 DOCUMENT = {
     "schemaVersion": 3,
@@ -44,15 +45,15 @@ REQUESTING_BLOCKS = (
 
 
 def compile_with(block: object) -> dict:
-    document = {**json.loads(json.dumps(DOCUMENT)), "backup": block}
-    return v2.compile_document(document, v2.load_schema(SCHEMA), platform_capabilities=None)
+    data = json.dumps({**DOCUMENT, "backup": block}).encode()
+    return compile_snapshot(data, schema_path=SCHEMA, platform_path=None)
 
 
 class RetiredBackupRemoteTests(unittest.TestCase):
     def test_schema_no_longer_offers_a_backup_destination(self) -> None:
         schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
         self.assertNotIn("backup", schema["properties"])
-        effective = v2.compile_document(json.loads(json.dumps(DOCUMENT)), schema, platform_capabilities=None)
+        effective = compile_snapshot(json.dumps(DOCUMENT).encode(), schema_path=SCHEMA, platform_path=None)
         self.assertNotIn("backup", effective)
 
     def test_inert_legacy_block_is_dropped(self) -> None:
@@ -70,13 +71,6 @@ class RetiredBackupRemoteTests(unittest.TestCase):
                 self.assertEqual(raised.exception.path, "$.backup")
                 self.assertEqual(raised.exception.code, "retired-field")
                 self.assertIn("nas.backup.repositoryFile", str(raised.exception))
-
-    def test_retirement_does_not_mutate_the_caller_document(self) -> None:
-        document = {**DOCUMENT, "backup": {"remote": {}}}
-        result = v2.retire_backup_remote(document)
-        self.assertIn("backup", document)
-        self.assertNotIn("backup", result)
-        self.assertIs(v2.retire_backup_remote(DOCUMENT), DOCUMENT)
 
     def write(self, root: pathlib.Path, backup_yaml: str) -> pathlib.Path:
         path = root / "services.yaml"

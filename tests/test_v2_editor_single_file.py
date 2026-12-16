@@ -11,7 +11,7 @@ SCHEMA = ROOT / "schemas" / "managed-services-v3.schema.json"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_editor as editor  # noqa: E402
+from tests.v2_reference import nas_v2_editor as editor  # noqa: E402
 
 
 class V2SingleFileEditorTests(unittest.TestCase):

@@ -13,7 +13,7 @@ SERVICES = ROOT / "services"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_apply as apply_mod  # noqa: E402
+from tests.v2_reference import nas_v2_apply as apply_mod  # noqa: E402
 
 
 class V2ServiceDirectoryFailureTests(unittest.TestCase):
@@ -48,3 +48,10 @@ class V2ServiceDirectoryFailureTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(apply_mod.SystemdProjectionError, "service storage directory"):
                 apply_mod._ensure_service_dirs(effective)
+
+    def test_storage_worker_creates_service_directory_in_fixture(self) -> None:
+        root = pathlib.Path(apply_mod._app_fixture.name)
+        service = "storage-fixture-probe"
+        self.assertFalse((root / service).exists())
+        apply_mod._ensure_service_dirs({"services": {service: {"runtime": {"type": "oci"}}}})
+        self.assertTrue((root / service / "containers").is_dir())

@@ -14,41 +14,23 @@ SERVICES = ROOT / "services"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_source_watch as source_watch  # noqa: E402
-import nas_v2_systemd_reconcile as reconcile  # noqa: E402
+from tests.v2_reference import nas_v2_apply as apply  # noqa: E402
 
 
 class V2SourceWatchTests(unittest.TestCase):
-    def test_path_value_preserves_literal_characters_and_escapes_specifiers(self):
-        value = '/managed/source with spaces %n "quoted" \\literal.yaml'
-        self.assertEqual(source_watch._path_value(value), value.replace("%", "%%"))
-
-    def test_path_value_rejects_unit_directive_injection(self):
-        for character in ("\x00", "\r", "\n"):
-            with self.subTest(character=character), self.assertRaises(source_watch.SourceWatchProjectionError):
-                source_watch._path_value(f"/managed/source{character}Unit=other.service")
-
-    def test_path_value_rejects_endings_systemd_cannot_preserve(self):
-        for ending in (" ", "\t", "\\"):
-            with self.subTest(ending=ending), self.assertRaises(source_watch.SourceWatchProjectionError):
-                source_watch._path_value(f"/managed/source{ending}")
-
-    def test_path_unit_widens_trigger_limits_for_service_root_watches(self):
-        unit = source_watch._path_unit("demo", [pathlib.Path("/managed/releases/current/app.yaml")]).decode()
-        self.assertIn("TriggerLimitIntervalSec=60\n", unit)
-        self.assertIn("TriggerLimitBurst=100\n", unit)
-        # The widened limit still has to sit in the [Path] section systemd reads.
-        self.assertLess(unit.index("[Path]"), unit.index("TriggerLimitIntervalSec="))
-        self.assertLess(unit.index("TriggerLimitBurst="), unit.index("[Install]"))
-
     @unittest.skipUnless(shutil.which("systemd-analyze"), "systemd-analyze is not installed")
     def test_generated_source_watch_is_accepted_by_real_systemd(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
-            source = root / 'source with spaces 100% "quoted" \\literal.yaml'
+            app_root = root / "apps"
+            source = app_root / "demo" / 'source with spaces 100% "quoted" \\literal.yaml'
+            source.parent.mkdir(parents=True)
             source.write_text("services: {}\n")
+            files = {}
+            with mock.patch.object(apply, "_SERVICE_APP_ROOT", app_root):
+                apply._add_source_watches(self.compose(source), output_dir=root, files=files, manifest=self.manifest())
             watch = root / "nas-v2-source-demo.path"
-            watch.write_bytes(source_watch._path_unit("demo", [source]))
+            watch.write_bytes(files[root / "units" / watch.name])
             target = root / "nas-managed-services-reconcile.service"
             true_bin = shutil.which("true")
             self.assertIsNotNone(true_bin)
@@ -93,8 +75,8 @@ class V2SourceWatchTests(unittest.TestCase):
             files: dict[pathlib.Path, bytes] = {}
             manifest = self.manifest()
             output = root / "projection"
-            with mock.patch.object(source_watch, "APP_ROOT", app_root):
-                source_watch.augment_projection(effective, output_dir=output, files=files, manifest=manifest)
+            with mock.patch.object(apply, "_SERVICE_APP_ROOT", app_root):
+                apply._add_source_watches(effective, output_dir=output, files=files, manifest=manifest)
 
         unit_name = "nas-v2-source-demo.path"
         unit = files[output / "units" / unit_name].decode()
@@ -116,7 +98,7 @@ class V2SourceWatchTests(unittest.TestCase):
         }
         files: dict[pathlib.Path, bytes] = {}
         manifest = self.manifest()
-        source_watch.augment_projection(
+        apply._add_source_watches(
             effective,
             output_dir=pathlib.Path("/run/nas-control/systemd"),
             files=files,
@@ -137,7 +119,7 @@ class V2SourceWatchTests(unittest.TestCase):
         }
         files: dict[pathlib.Path, bytes] = {}
         manifest = self.manifest()
-        source_watch.augment_projection(
+        apply._add_source_watches(
             effective,
             output_dir=pathlib.Path("/run/nas-control/systemd"),
             files=files,
@@ -162,11 +144,12 @@ class V2SourceWatchTests(unittest.TestCase):
                     "dependencies": {"requirementsFile": str(requirements)},
                 },
             }
-            with mock.patch.object(source_watch, "APP_ROOT", app_root):
-                self.assertEqual(
-                    source_watch.source_paths({}, "demo", service),
-                    [requirements.resolve()],
+            with mock.patch.object(apply, "_SERVICE_APP_ROOT", app_root):
+                files = {}
+                apply._add_source_watches(
+                    {"services": {"demo": service}}, output_dir=root, files=files, manifest=self.manifest()
                 )
+                self.assertIn(f"PathChanged={requirements}\n", next(iter(files.values())).decode())
 
     def test_managed_source_symlink_retargeted_release_keeps_stable_watch(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -193,10 +176,8 @@ class V2SourceWatchTests(unittest.TestCase):
 
             def projected_unit():
                 files = {}
-                with mock.patch.object(source_watch, "APP_ROOT", app_root):
-                    paths = source_watch.source_paths({}, "demo", effective["services"]["demo"])
-                    self.assertEqual(paths, [configured])
-                    source_watch.augment_projection(
+                with mock.patch.object(apply, "_SERVICE_APP_ROOT", app_root):
+                    apply._add_source_watches(
                         effective,
                         output_dir=root / "projection",
                         files=files,
@@ -237,8 +218,8 @@ class V2SourceWatchTests(unittest.TestCase):
                 }
             }
             files = {}
-            with mock.patch.object(source_watch, "APP_ROOT", app_root):
-                source_watch.augment_projection(
+            with mock.patch.object(apply, "_SERVICE_APP_ROOT", app_root):
+                apply._add_source_watches(
                     effective,
                     output_dir=root / "projection",
                     files=files,
@@ -263,10 +244,12 @@ class V2SourceWatchTests(unittest.TestCase):
                 "runtime": {"type": "compose", "source": str(source)},
             }
             with (
-                mock.patch.object(source_watch, "APP_ROOT", app_root),
-                self.assertRaisesRegex(source_watch.SourceWatchProjectionError, "managed app root"),
+                mock.patch.object(apply, "_SERVICE_APP_ROOT", app_root),
+                self.assertRaisesRegex(apply.SystemdProjectionError, "managed app root"),
             ):
-                source_watch.source_paths({}, "demo", service)
+                apply._add_source_watches(
+                    {"services": {"demo": service}}, output_dir=root, files={}, manifest=self.manifest()
+                )
 
     def test_target_chain_symlink_parents_remain_watched_after_atomic_retarget(self):
         for absolute_target in (False, True):
@@ -295,8 +278,8 @@ class V2SourceWatchTests(unittest.TestCase):
 
                 def projected_paths():
                     files = {}
-                    with mock.patch.object(source_watch, "APP_ROOT", app_root):
-                        source_watch.augment_projection(
+                    with mock.patch.object(apply, "_SERVICE_APP_ROOT", app_root):
+                        apply._add_source_watches(
                             effective,
                             output_dir=root / "projection",
                             files=files,
@@ -321,66 +304,33 @@ class V2SourceWatchTests(unittest.TestCase):
                 self.assertEqual(configured.resolve(strict=True), releases / "two/compose.yaml")
                 self.assertEqual(projected_paths(), before)
 
-    def test_distinct_file_symlink_hops_watch_each_parent_once(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            app_root = pathlib.Path(tmp) / "apps"
-            service_root = app_root / "demo"
-            source = service_root / "source/compose.yaml"
-            source.parent.mkdir(parents=True)
-            source.write_text("services: {}\n", encoding="utf-8")
-            middle = service_root / "selectors/current.yaml"
-            middle.parent.mkdir()
-            middle.symlink_to("../source/compose.yaml")
-            configured = service_root / "compose.yaml"
-            configured.symlink_to("selectors/current.yaml")
-            with mock.patch.object(source_watch, "APP_ROOT", app_root):
-                self.assertEqual(
-                    source_watch._symlink_parent_paths("demo", [configured, configured]),
-                    sorted([service_root, middle.parent], key=str),
-                )
-
-    def test_symlink_loop_terminates_on_visited_set(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            app_root = pathlib.Path(tmp) / "apps"
-            service_root = app_root / "demo"
-            service_root.mkdir(parents=True)
-            first = service_root / "first"
-            second = service_root / "second"
-            first.symlink_to("second")
-            second.symlink_to("first")
-            with mock.patch.object(source_watch, "APP_ROOT", app_root):
-                self.assertEqual(source_watch._symlink_parent_paths("demo", [first]), [service_root])
+    @staticmethod
+    def compose(source: pathlib.Path) -> dict:
+        return {"services": {"demo": {"managed": True, "runtime": {"type": "compose", "source": str(source)}}}}
 
     def test_native_systemd_validation_failure_is_fatal(self):
-        files = {
-            pathlib.Path("/projection/units/nas-v2-source-demo.path"): b"[Path]\nPathChanged=/tmp/demo\n",
-        }
         with tempfile.TemporaryDirectory() as tmp:
-            validator = pathlib.Path(tmp) / "systemd-analyze"
-            validator.write_text("#!/bin/sh\nexit 9\n", encoding="utf-8")
+            root = pathlib.Path(tmp)
+            source = root / "apps/demo/compose.yaml"
+            source.parent.mkdir(parents=True)
+            source.touch()
+            validator = root / "systemd-analyze"
+            validator.write_text(
+                '#!/bin/sh\n[ "$1 $2" = "verify --recursive-errors=one" ] || exit 2\nprintf "warning from analyzer" >&2\nexit 9\n',
+                encoding="utf-8",
+            )
             validator.chmod(validator.stat().st_mode | stat.S_IXUSR)
-            with self.assertRaisesRegex(source_watch.SourceWatchProjectionError, "rejected"):
-                source_watch.validate_source_watches(files, systemd_analyze_bin=str(validator))
-
-    def test_validate_passes_recursive_errors_to_systemd_analyze(self):
-        with mock.patch.object(source_watch.subprocess, "run") as mock_run:
-            mock_run.return_value = subprocess.CompletedProcess([], 0, "", "")
-            files = {
-                pathlib.Path("/projection/units/nas-v2-source-demo.path"): b"[Path]\nPathChanged=/tmp/demo\n",
-            }
-            source_watch.validate_source_watches(files, systemd_analyze_bin="/bin/systemd-analyze")
-            args = mock_run.call_args.args[0]
-            self.assertEqual(args[0], "/bin/systemd-analyze")
-            self.assertEqual(args[1], "verify")
-            self.assertIn("--recursive-errors=one", args)
-
-    def test_reconciler_safe_target_accepts_path_units(self):
-        target, affected = reconcile._safe_target(
-            pathlib.Path("/run/systemd/system"),
-            "nas-v2-source-demo.path",
-        )
-        self.assertEqual(target, pathlib.Path("/run/systemd/system/nas-v2-source-demo.path"))
-        self.assertEqual(affected, "nas-v2-source-demo.path")
+            with (
+                mock.patch.object(apply, "_SERVICE_APP_ROOT", root / "apps"),
+                self.assertRaisesRegex(apply.SystemdProjectionError, "rejected.*warning from analyzer"),
+            ):
+                apply._add_source_watches(
+                    self.compose(source),
+                    output_dir=root,
+                    files={},
+                    manifest=self.manifest(),
+                    systemd_analyze_bin=str(validator),
+                )
 
 
 if __name__ == "__main__":

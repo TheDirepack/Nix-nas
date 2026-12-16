@@ -9,8 +9,8 @@ SERVICES = ROOT / "services"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-from nas_v2_caddy import PortalProjectionError, compile_portal_projection  # noqa: E402
-from nas_v2_spec import compile_document, load_schema  # noqa: E402
+from tests.v2_reference.nas_v2_caddy import PortalProjectionError, compile_portal_projection  # noqa: E402
+from tests.v2_reference_spec import compile_document, load_schema  # noqa: E402
 
 
 class PortalProjectionTests(unittest.TestCase):

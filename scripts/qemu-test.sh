@@ -407,6 +407,10 @@ ssh_options() {
     -o KbdInteractiveAuthentication=no \
     -o StrictHostKeyChecking=no \
     -o UserKnownHostsFile=/dev/null
+  if [[ -n "${NAS_QEMU_SSH_CONTROL_DIR:-}" ]]; then
+    printf '%s\n' -o ControlMaster=auto -o ControlPersist=60s \
+      -o "ControlPath=$NAS_QEMU_SSH_CONTROL_DIR/control"
+  fi
 }
 
 wait_for_ssh() {
@@ -435,6 +439,22 @@ setup_reboot_failure_diagnostics() {
       'sudo -n journalctl -b -u nas-vm-setup-reboot-e2e.service -n 120 --no-pager | tail -c 16000' >&2 || true
 }
 
+start_installed_vm() (
+  # A daemonized VM must not inherit the installer lock.
+  exec {NAS_QEMU_SHARED_LOCK_FD}>&-
+  qemu-system-x86_64 \
+    "${accel[@]}" \
+    -m "$MEMORY_MIB" -smp "$CPUS" \
+    -drive "file=$os_disk,format=qcow2,if=virtio" \
+    -drive "file=$data_disk,format=qcow2,if=virtio" \
+    "${extra_drive_args[@]}" \
+    "${host_cache_args[@]}" \
+    -device virtio-rng-pci \
+    "${network_args[@]}" \
+    -display none -chardev "file,id=nas-console,path=${boot_log//,/,,},append=on" \
+    -serial chardev:nas-console -daemonize -pidfile "$pidfile" "$@"
+)
+
 run_setup_reboot_e2e() {
   local ssh_key=$1 now deadline result
   local mode=${2:-full} expected_reboots start_command
@@ -456,6 +476,13 @@ run_setup_reboot_e2e() {
   ssh "${ssh_args[@]}" \
     -o ServerAliveInterval=15 -o ServerAliveCountMax=20 \
     -p "$SSH_PORT" admin@127.0.0.1 "$start_command"
+  wait_for_setup_reboot_e2e "$ssh_key" "$pidfile" "$expected_reboots"
+}
+
+wait_for_setup_reboot_e2e() {
+  local ssh_key=$1 pidfile=$2 expected_reboots=${3:-2} now deadline result reboots=0
+  local -a ssh_args
+  mapfile -t ssh_args < <(ssh_options "$ssh_key")
   deadline="$(( $(date +%s) + $(nas_vm_timeout_value setupRebootLifecycle) ))"
   while :; do
     now="$(date +%s)"
@@ -463,9 +490,15 @@ run_setup_reboot_e2e() {
       setup_reboot_failure_diagnostics "$ssh_key"
       die "timed out waiting for the setup reboot E2E report"
     fi
+    if [[ ! -e "$pidfile" ]]; then
+      (( reboots < expected_reboots )) || die "installed VM exited after the final setup reboot"
+      reboots=$((reboots + 1))
+      log "Booting the installed VM after setup reboot $reboots of $expected_reboots"
+      start_installed_vm -no-reboot
+    fi
     if result="$(ssh "${ssh_args[@]}" -o ConnectTimeout=5 -p "$SSH_PORT" admin@127.0.0.1 \
       'sudo -n cat /var/lib/nas-test/setup-reboot-e2e-result.json' 2>/dev/null)"; then
-      if jq -e --argjson expected "$expected_reboots" \
+      if (( reboots == expected_reboots )) && jq -e --argjson expected "$expected_reboots" \
         '.schemaVersion == 1 and .ok == true and .verifiedReboots == $expected' <<<"$result" >/dev/null; then
         printf '%s\n' "$result"
         return 0
@@ -585,6 +618,7 @@ run_installer() {
   # run_installer returns and must still know whether this run owns the VM.
   vm_started_by_this_run=false
   NAS_QEMU_RUN_CACHE_DIR=""
+  NAS_QEMU_SSH_CONTROL_DIR=""
   local host_cache="${NAS_QEMU_HOST_CACHE:-0}"
   local -a host_cache_args=()
   local ssh_key ssh_key_dir full_suite_skip_fuzz github_actions=false
@@ -617,7 +651,18 @@ run_installer() {
     if [[ -n "${NAS_QEMU_RUN_CACHE_DIR:-}" ]]; then
       rm -rf -- "$NAS_QEMU_RUN_CACHE_DIR"
       NAS_QEMU_RUN_CACHE_DIR=""
+      host_cache_args=()
     fi
+  }
+
+  cleanup_installer() {
+    if [[ -n "${NAS_QEMU_SSH_CONTROL_DIR:-}" ]]; then
+      ssh -S "$NAS_QEMU_SSH_CONTROL_DIR/control" -O exit -p "$SSH_PORT" admin@127.0.0.1 >/dev/null 2>&1 || true
+      rm -f -- "$NAS_QEMU_SSH_CONTROL_DIR/control" || true
+      rmdir -- "$NAS_QEMU_SSH_CONTROL_DIR" || true
+      NAS_QEMU_SSH_CONTROL_DIR=""
+    fi
+    cleanup_vm
   }
 
   [[ "$package_upgrade" == 0 || "$package_upgrade" == 1 ]] || die "NAS_QEMU_PACKAGE_UPGRADE must be 0 or 1"
@@ -671,7 +716,10 @@ run_installer() {
   fi
   # Arm cleanup only after the shared-pidfile check above. A refusal that
   # protects a live persistent VM must not run the EXIT trap and stop it.
-  trap cleanup_vm EXIT INT TERM
+  trap cleanup_installer EXIT INT TERM
+  if [[ "$persistent_mode" != 1 ]]; then
+    NAS_QEMU_SSH_CONTROL_DIR="$(mktemp -d "${TMPDIR:-/tmp}/nas-installer-ssh.XXXXXX")"
+  fi
   if [[ "$host_cache" == 1 ]]; then
     NAS_QEMU_RUN_CACHE_DIR="$(mktemp -d "$STATE_DIR/host-cache.XXXXXX")"
     log "Preparing signed host system cache for the selected installer mode"
@@ -742,21 +790,12 @@ run_installer() {
   fi
   if [[ ! -s "$pidfile" ]]; then
     vm_started_by_this_run=true
-    (
-      # QEMU -daemonize must never inherit the caller's flock descriptor.
-      # The parent installer still holds it until startup is verified.
-      exec {NAS_QEMU_SHARED_LOCK_FD}>&-
-      qemu-system-x86_64 \
-        "${accel[@]}" \
-        -m "$MEMORY_MIB" -smp "$CPUS" \
-        -drive "file=$os_disk,format=qcow2,if=virtio" \
-        -drive "file=$data_disk,format=qcow2,if=virtio" \
-        "${extra_drive_args[@]}" \
-        "${host_cache_args[@]}" \
-        -device virtio-rng-pci \
-        "${network_args[@]}" \
-        -display none -serial "file:$boot_log" -daemonize -pidfile "$pidfile"
-    )
+    # Discard the emulator and its forwarding state after each guest reboot.
+    local -a reboot_args=()
+    if [[ "$persistent_mode" != 1 ]]; then
+      reboot_args=(-no-reboot)
+    fi
+    start_installed_vm "${reboot_args[@]}"
   fi
 
   mapfile -t ssh_args < <(ssh_options "$ssh_key")
@@ -839,16 +878,8 @@ run_installer() {
   boot_log="$STATE_DIR/post-switch-console.log"
   rm -f "$boot_log" "$pidfile"
   log "Rebooting the switched generation for persistence verification"
-  qemu-system-x86_64 \
-    "${accel[@]}" \
-    -m "$MEMORY_MIB" -smp "$CPUS" \
-    -drive "file=$os_disk,format=qcow2,if=virtio" \
-    -drive "file=$data_disk,format=qcow2,if=virtio" \
-    "${extra_drive_args[@]}" \
-    -device virtio-rng-pci \
-    "${network_args[@]}" \
-    -display none -serial "file:$boot_log" -daemonize -pidfile "$pidfile"
-  trap cleanup_vm EXIT INT TERM
+  start_installed_vm
+  trap cleanup_installer EXIT INT TERM
   if ! wait_for_ssh "$ssh_key"; then
     cat "$boot_log" >&2 || true
     die "post-switch VM did not become reachable over SSH on port $SSH_PORT"
@@ -878,7 +909,7 @@ run_installer() {
     fi
   fi
   trap - EXIT INT TERM
-  cleanup_vm
+  cleanup_installer
   log "Installed-VM test completed successfully"
 }
 

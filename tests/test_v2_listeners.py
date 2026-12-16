@@ -11,7 +11,7 @@ SERVICES = ROOT / "services"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_quadlet as quadlet  # noqa: E402
+from tests.v2_reference import nas_v2_quadlet as quadlet  # noqa: E402
 
 
 class ManagedServicesV2NativeListenerTests(unittest.TestCase):

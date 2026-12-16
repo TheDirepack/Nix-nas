@@ -25,8 +25,16 @@ let
     import sys
     import tempfile
 
-    sys.path.insert(0, "${../../services}")
-    from nas_v2_systemd_attachments import SystemdAttachmentError, attachment_lines
+    def attachment_lines(effective, service):
+        result = subprocess.run(
+            ["nas-v2", "systemd-attachments"],
+            input=json.dumps({**effective, "service": service}),
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=30,
+        )
+        return json.loads(result.stdout)
 
     # DeviceAllow= filters on major:minor, not on the node path. Reusing
     # /dev/null's identity (1:3) would make the stdio grant below authorize
@@ -40,8 +48,8 @@ let
             "runtime": {"type": "systemd"},
             "resources": {"accelerators": [{"mode": "shared", "device": "/dev/nas-deviceallow probe"}]},
         })
-    except SystemdAttachmentError:
-        pass
+    except subprocess.CalledProcessError as error:
+        assert "whitespace" in error.stderr
     else:
         raise AssertionError("a device path containing whitespace must be rejected")
 

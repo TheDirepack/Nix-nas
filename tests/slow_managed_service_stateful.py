@@ -37,10 +37,10 @@ except ImportError:
     HAS_HYPOTHESIS = False
 else:
     HAS_HYPOTHESIS = True
-    import nas_v2_caddy as caddy
-    import nas_v2_spec as v2
-    import nas_v2_editor as editor
-    import nas_v2_apply as apply
+    from tests.v2_reference import nas_v2_caddy as caddy
+    from tests import v2_reference_spec as v2
+    from tests.v2_reference import nas_v2_editor as editor
+    from tests.v2_apply_native import apply, apply_configuration
 
 
 def _valid_service_doc(service_id: str, enabled: bool = True) -> dict:
@@ -201,17 +201,12 @@ if HAS_HYPOTHESIS:
         def test_real_editor_apply_sequence_rejects_stale_changes_without_mutation(self, steps):
             with tempfile.TemporaryDirectory() as raw:
                 root = pathlib.Path(raw)
-                authority = root / "services.yaml"
-                authority.write_text("schemaVersion: 3\nservices: {}\n")
-                effective_path = root / "effective.json"
-                plan_path = root / "plan.json"
+                env, authority = apply_configuration(root, history=False)
+                effective_path = pathlib.Path(env["NAS_V2_EFFECTIVE"])
 
-                def project():
-                    return apply.apply(
-                        apply.ApplyPaths(
-                            desired=authority, schema=SCHEMA, platform=None, effective=effective_path, plan=plan_path
-                        )
-                    )
+                def project() -> None:
+                    result = apply(env)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
                 project()
                 for enabled, stale in steps:

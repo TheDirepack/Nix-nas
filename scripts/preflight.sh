@@ -128,8 +128,15 @@ else
   skip node "Node.js unavailable; CI runs JavaScript checks"
 fi
 
-step "Authentik fixture" env PYTHONDONTWRITEBYTECODE=1 NAS_IDENTITY_LOCK="$identity_fixture_lock" \
-  python3 services/nas_identity_sync.py status-fixture tests/fixtures/authentik-identity.json
+if command -v nas-identity-sync >/dev/null 2>&1; then
+  step "Authentik fixture" env NAS_IDENTITY_LOCK="$identity_fixture_lock" \
+    nas-identity-sync status-fixture "$repo_root/tests/fixtures/authentik-identity.json"
+elif command -v go >/dev/null 2>&1; then
+  step "Authentik fixture" env NAS_IDENTITY_LOCK="$identity_fixture_lock" \
+    go -C "$repo_root/go" run ./cmd/nas-identity-sync status-fixture "$repo_root/tests/fixtures/authentik-identity.json"
+else
+  skip authentik-fixture "nas-identity-sync and Go are unavailable"
+fi
 
 if [[ "${NAS_PREFLIGHT_VERIFY_MANIFEST:-0}" == "1" ]]; then
   manifest_tmp="$(mktemp -d "${TMPDIR:-/tmp}/nas-manifest-preflight.XXXXXX")"

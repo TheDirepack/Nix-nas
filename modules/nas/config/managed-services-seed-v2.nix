@@ -6,8 +6,6 @@ let
   markerPath = "/var/lib/nas-control/.managed-services-native-seed-v2";
   schemaPath = "/etc/nas-control/managed-services-v3.schema.json";
   platformPath = "/etc/nas-control/platform-capabilities.json";
-  v2Source = nasInternal.v2Source;
-  v2Python = nasInternal.v2PythonXml;
   yamlFormat = pkgs.formats.yaml { };
 
   helpers = import ./managed-services-helpers.nix { inherit lib config nasInternal; };
@@ -459,9 +457,8 @@ let
 in
 {
   config.systemd.services.nas-managed-services-seed = {
-    environment.PYTHONPATH = "${v2Source}";
     postStart = lib.mkAfter ''
-      ${v2Python}/bin/python ${v2Source}/nas_v2_bootstrap.py \
+      ${nasInternal.nasV2}/bin/nas-v2 seed \
         --desired ${lib.escapeShellArg desiredPath} \
         --seed ${lib.escapeShellArg seedFile} \
         --marker ${lib.escapeShellArg markerPath} \

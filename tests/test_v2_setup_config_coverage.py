@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import pathlib
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
 from unittest import mock
+
+from tests.go_binaries import binary
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SERVICES = ROOT / "services"
@@ -99,6 +103,35 @@ class SetupConfigCoverageTests(unittest.TestCase):
             )
         with self.assertRaisesRegex(config.SetupError, "invalid Syncthing devices"):
             config.normalize_account({"username": "alice", "attributes": {"nasSyncthingDevices": [None]}}, 0)
+
+    def test_setup_cli_matches_reference_for_password_file_and_syncthing_device(self) -> None:
+        device_id = "IIIIIII-JJJJJJJ-KKKKKKK-LLLLLLL-MMMMMMM-NNNNNNN-OOOOOOO-PPPPPPP"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            source = root / "setup.json"
+            command = [binary("nas-setup"), "validate-config", source]
+            for device, error in (({"id": device_id}, None), ({"name": "Laptop"}, "Device ID is required")):
+                with self.subTest(device=device):
+                    raw = self.base()
+                    raw["accounts"] = [
+                        {
+                            "username": "alice",
+                            "passwordFile": str(root / "account-password"),
+                            "attributes": {"nasSyncthingDevice": device},
+                        }
+                    ]
+                    source.write_text(json.dumps(raw), encoding="utf-8")
+                    result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=10)
+                    if error is not None:
+                        with self.assertRaisesRegex(config.SetupError, error):
+                            config.normalize_config(raw)
+                        self.assertEqual(result.returncode, 1, result.stderr)
+                        self.assertIn(error, result.stderr)
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual(
+                            json.loads(result.stdout)["accounts"], config.normalize_config(raw)["accounts"]
+                        )
 
     def test_duplicate_accounts_are_rejected(self) -> None:
         bad = self.base()

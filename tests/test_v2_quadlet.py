@@ -17,10 +17,10 @@ SCHEMA = ROOT / "schemas" / "managed-services-v3.schema.json"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_accelerator as accelerator  # noqa: E402
-import nas_v2_quadlet as quadlet  # noqa: E402
-import nas_v2_spec as v2  # noqa: E402
-import nas_v2_systemd_native as systemd  # noqa: E402
+from tests.v2_accelerator_native import AcceleratorCompileError, compile_with_platform  # noqa: E402
+from tests.v2_reference import nas_v2_quadlet as quadlet  # noqa: E402
+from tests import v2_reference_spec as v2  # noqa: E402
+from tests.v2_reference import nas_v2_systemd_native as systemd  # noqa: E402
 
 
 class V2QuadletTests(unittest.TestCase):
@@ -282,51 +282,43 @@ class V2QuadletTests(unittest.TestCase):
         )
 
     def test_explicit_shared_device_maps_and_unresolved_required_gpu_fails(self):
-        effective, _service = self.compile_service(
-            {
-                "name": "Demo",
-                "workload": {"kind": "daemon", "activation": "persistent"},
-                "runtime": {"type": "oci", "image": "example.invalid/demo:1"},
-                "resources": {
-                    "accelerators": [
-                        {
-                            "kind": "gpu",
-                            "vendor": "AMD",
-                            "device": "/dev/dri/renderD128",
-                            "target": "/dev/dri/renderD128",
-                            "required": True,
-                        }
-                    ]
-                },
-            }
-        )
         inventory = {"schemaVersion": 1, "capabilities": {}, "accelerators": {}}
-        effective = accelerator.resolve_effective(effective, inventory)
+        service = {
+            "name": "Demo",
+            "workload": {"kind": "daemon", "activation": "persistent"},
+            "runtime": {"type": "oci", "image": "example.invalid/demo:1"},
+            "resources": {
+                "accelerators": [
+                    {
+                        "kind": "gpu",
+                        "vendor": "AMD",
+                        "device": "/dev/dri/renderD128",
+                        "target": "/dev/dri/renderD128",
+                        "required": True,
+                    }
+                ]
+            },
+        }
+        effective = compile_with_platform({"demo": service}, inventory)
         rendered = self.render(effective, effective["services"]["demo"])
         self.assertIn('AddDevice="/dev/dri/renderD128:/dev/dri/renderD128:rw"', rendered)
 
-        unresolved, _unresolved_service = self.compile_service(
-            {
-                "name": "Demo",
-                "workload": {"kind": "daemon", "activation": "persistent"},
-                "runtime": {"type": "oci", "image": "example.invalid/demo:1"},
-                "resources": {"accelerators": [{"kind": "gpu", "vendor": "AMD", "required": True}]},
-            }
-        )
-        with self.assertRaisesRegex(accelerator.AcceleratorResolutionError, "requires unavailable GPU request"):
-            accelerator.resolve_effective(unresolved, inventory)
+        service["resources"]["accelerators"] = [{"kind": "gpu", "vendor": "AMD", "required": True}]
+        with self.assertRaisesRegex(AcceleratorCompileError, "requires unavailable GPU request"):
+            compile_with_platform({"demo": service}, inventory)
 
     def test_optional_unresolved_gpu_is_removed_before_quadlet_projection(self):
-        effective, _service = self.compile_service(
+        effective = compile_with_platform(
             {
-                "name": "Demo",
-                "workload": {"kind": "daemon", "activation": "persistent"},
-                "runtime": {"type": "oci", "image": "example.invalid/demo:1"},
-                "resources": {"accelerators": [{"kind": "gpu", "vendor": "AMD", "required": False}]},
-            }
+                "demo": {
+                    "name": "Demo",
+                    "workload": {"kind": "daemon", "activation": "persistent"},
+                    "runtime": {"type": "oci", "image": "example.invalid/demo:1"},
+                    "resources": {"accelerators": [{"kind": "gpu", "vendor": "AMD", "required": False}]},
+                }
+            },
+            {"schemaVersion": 1, "capabilities": {}, "accelerators": {}},
         )
-        inventory = {"schemaVersion": 1, "capabilities": {}, "accelerators": {}}
-        effective = accelerator.resolve_effective(effective, inventory)
         service = effective["services"]["demo"]
         self.assertEqual(service["resources"]["accelerators"], [])
         rendered = self.render(effective, service)
@@ -380,8 +372,6 @@ class V2QuadletTests(unittest.TestCase):
         files, manifest = systemd.generate_projection(
             effective,
             output_dir=output,
-            python_bin="/run/current-system/sw/bin/python3",
-            source_dir=pathlib.Path("/nix/store/v2/services"),
             systemctl_bin="/run/current-system/sw/bin/systemctl",
             uv_bin="/nix/store/uv/bin/uv",
         )
@@ -414,8 +404,6 @@ class V2QuadletTests(unittest.TestCase):
         files, _ = systemd.generate_projection(
             effective,
             output_dir=pathlib.Path("/projection"),
-            python_bin=sys.executable,
-            source_dir=SERVICES,
             systemctl_bin="/bin/true",
             uv_bin="/bin/true",
         )
@@ -457,8 +445,6 @@ class V2QuadletTests(unittest.TestCase):
         files, _manifest = systemd.generate_projection(
             effective,
             output_dir=pathlib.Path("/run/nas-control/systemd"),
-            python_bin="/run/current-system/sw/bin/python3",
-            source_dir=pathlib.Path("/nix/store/v2/services"),
             systemctl_bin="/run/current-system/sw/bin/systemctl",
             uv_bin="/nix/store/uv/bin/uv",
         )

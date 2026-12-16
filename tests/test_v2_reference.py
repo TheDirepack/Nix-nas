@@ -12,8 +12,8 @@ SPEC_SCHEMA = ROOT / "spec" / "managed-services" / "managed-services-v3.schema.j
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_caddy as caddy  # noqa: E402
-import nas_v2_spec as spec  # noqa: E402
+from tests.v2_reference import nas_v2_caddy as caddy  # noqa: E402
+from tests import v2_reference_spec as spec  # noqa: E402
 
 
 class V2ReferenceTests(unittest.TestCase):
@@ -99,7 +99,7 @@ class V2ReferenceTests(unittest.TestCase):
             self.assertIn(expected, text, f"{path} must use {expected}")
 
         # Control defaults to file, not directory
-        control = (ROOT / "services/nas_v2_control.py").read_text(encoding="utf-8")
+        control = (ROOT / "go/cmd/nas-v2/compile.go").read_text(encoding="utf-8")
         self.assertIn('"/var/lib/nas-control/services.yaml"', control)
         self.assertNotIn('"/var/lib/nas-control/services")', control)
 
@@ -162,11 +162,10 @@ class V2ReferenceTests(unittest.TestCase):
     def test_cockpit_socket_consistency(self):
         # Caddy reaches Cockpit through a permissioned Unix socket on /cockpit.
         # No TCP port may be reserved for it in the remote-admin firewall policy.
-        network = (ROOT / "services/nas_v2_network.py").read_text(encoding="utf-8")
-        self.assertIn("_remote_admin_ports", network)
-        self.assertNotIn("NAS_V2_COCKPIT_PORT", network)
-        self.assertNotIn('"9092"', network)
-        self.assertNotIn('("9090", "tcp")', network)
+        from tests.v2_reference import nas_v2_network as network
+
+        _, projection = network.compile_projection({"services": {}}, lan_zone="trusted")
+        self.assertEqual(projection["objects"][0]["ports"], [["22", "tcp"], ["443", "tcp"]])
         interfaces = (ROOT / "docs/src/reference/interfaces.md").read_text(encoding="utf-8")
         self.assertIn("`/cockpit/`", interfaces)
         self.assertNotIn("9092", interfaces)

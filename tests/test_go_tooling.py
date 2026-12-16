@@ -85,17 +85,13 @@ class GoToolingTests(unittest.TestCase):
         self.assertNotIn("nas-cockpit-api-worker", accounts)
         self.assertIn('exec ${nasCockpitApiScript} "$@"', accounts)
 
-    def test_apply_worker_has_a_dedicated_command_search_path(self) -> None:
+    def test_nix_reconcile_runs_the_native_apply_command(self) -> None:
         modules = ROOT / "modules/nas"
         tools = (modules / "internal/secret-tools.nix").read_text(encoding="utf-8")
-        worker_package = tools.split('nasV2ApplyWorker = pkgs.runCommand "nas-v2-apply-worker-bin"', 1)[1].split(
-            "'';", 1
-        )[0]
-        self.assertEqual(re.findall(r'"\$out/bin/([^"]+)"', worker_package), ["nas-v2-apply-worker"])
-        wrappers = (modules / "internal/account-tools.nix").read_text(encoding="utf-8")
-        self.assertIn("(lib.makeBinPath [ nasV2ApplyWorker ])", wrappers)
+        self.assertIn('subPackages = [ "cmd/nas-v2" ];', tools)
         reconcile = (modules / "config/managed-services.nix").read_text(encoding="utf-8")
-        self.assertIn("path = [ nasInternal.nasV2ApplyWorker pkgs.nvidia-container-toolkit ];", reconcile)
+        self.assertIn("exec ${nasInternal.nasV2}/bin/nas-v2 apply", reconcile)
+        self.assertNotIn("nasV2ApplyWorker", reconcile)
 
     def test_go_module_targets_the_pinned_nix_toolchain(self) -> None:
         mod = (ROOT / "go/go.mod").read_text(encoding="utf-8")
@@ -131,12 +127,56 @@ class GoToolingTests(unittest.TestCase):
         for include in module["includes"]:
             self.assertTrue((go / include).is_dir(), include)
         jobs = [path.parent for path in go.rglob("gobra.json") if "verification" not in path.parts]
+        self.assertIn(go / "internal/v2request", jobs)
         self.assertIn(go / "internal/hardening", jobs)
         self.assertIn(go / "internal/syspath", jobs)
         self.assertIn(go / "internal/hostfs", jobs)
         for job in jobs:
             with self.subTest(package=job.relative_to(go).as_posix()):
                 self.assertTrue(any(job.glob("*.go")), "gobra.json must sit in a Go package directory")
+
+    def test_gobra_runtime_selection_and_config(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            directory = pathlib.Path(raw)
+            log = directory / "calls"
+            for name in ("gobra", "docker"):
+                executable = directory / name
+                executable.write_text(
+                    '#!/bin/sh\nprintf "%s\\n" "$(basename "$0") $*|${JAVA_TOOL_OPTIONS-}" >> "$GOBRA_TEST_LOG"\n',
+                    encoding="utf-8",
+                )
+                executable.chmod(0o755)
+            env = {**os.environ, "PATH": f"{directory}:{os.defpath}", "GOBRA_TEST_LOG": str(log)}
+            env.pop("NAS_GOBRA_RUNTIME", None)
+            env["JAVA_TOOL_OPTIONS"] = "-Dexample=present"
+            command = [ROOT / "scripts/gobra-check.sh", "internal/hardening"]
+            subprocess.run(command, env=env, check=True, capture_output=True, text=True)
+            self.assertEqual(
+                log.read_text().strip(), f"gobra --config {ROOT}/go/internal/hardening|-Dexample=present -Xss128m"
+            )
+            log.unlink()
+            subprocess.run(
+                command, env={**env, "NAS_GOBRA_RUNTIME": "docker"}, check=True, capture_output=True, text=True
+            )
+            call = log.read_text().strip()
+            self.assertTrue(call.startswith("docker run "), call)
+            self.assertIn("--network=none", call)
+            self.assertIn("--config /src/internal/hardening", call)
+            log.unlink()
+            subprocess.run(
+                command, env={**env, "NAS_GOBRA_RUNTIME": "native"}, check=True, capture_output=True, text=True
+            )
+            self.assertTrue(log.read_text().startswith("gobra --config "))
+            for runtime in ("native", "invalid"):
+                result = subprocess.run(
+                    command,
+                    env={**env, "PATH": os.defpath, "NAS_GOBRA_RUNTIME": runtime},
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("not available" if runtime == "native" else "invalid NAS_GOBRA_RUNTIME", result.stderr)
 
     def test_v2_gobra_coverage_and_negative_controls_are_scheduled(self) -> None:
         minimum_files = {

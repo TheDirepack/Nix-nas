@@ -8,23 +8,24 @@ import unittest
 from unittest import mock
 import xml.etree.ElementTree as ET
 
+from tests.test_v2_authentik_blueprint import render_blueprint
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SERVICES = ROOT / "services"
 SCHEMA = ROOT / "schemas" / "managed-services-v3.schema.json"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_accelerator as accelerator  # noqa: E402
-import nas_v2_caddy as caddy  # noqa: E402
-import nas_v2_compose as compose  # noqa: E402
-import nas_v2_libvirt as libvirt  # noqa: E402
-import nas_v2_network as podnet  # noqa: E402
-import nas_v2_quadlet as quadlet  # noqa: E402
-import nas_v2_spec as spec  # noqa: E402
-import nas_v2_systemd_native as systemd  # noqa: E402
-import nas_v2_systemd_attachments as attachments  # noqa: E402
-import nas_v2_backup as backup  # noqa: E402
-import nas_v2_authentik_blueprint as authentik  # noqa: E402
+from tests.v2_accelerator_native import compile_with_platform  # noqa: E402
+from tests.v2_reference import nas_v2_caddy as caddy  # noqa: E402
+from tests.v2_compose_native import render_compose  # noqa: E402
+from tests.v2_reference import nas_v2_libvirt as libvirt  # noqa: E402
+from tests.v2_reference import nas_v2_network as podnet  # noqa: E402
+from tests.v2_reference import nas_v2_quadlet as quadlet  # noqa: E402
+from tests import v2_reference_spec as spec  # noqa: E402
+from tests.v2_reference import nas_v2_systemd_native as systemd  # noqa: E402
+from tests.v2_reference import nas_v2_systemd_attachments as attachments  # noqa: E402
+from tests.v2_reference import nas_v2_backup as backup  # noqa: E402
 
 
 def _compile(doc: dict, schema: dict) -> dict:
@@ -131,115 +132,21 @@ class V2FunctionalCoverageTests(unittest.TestCase):
             self.assertEqual("nas-v2-oci-app.service", eff["derived"]["runtime"]["oci-app"]["ownerUnit"])
 
     # --------------------------------------------------------------- Accelerator / GPU
-    def test_gpu_passthrough_across_runtimes(self) -> None:
-        inv = {
+    def test_resolved_amd_device_reaches_systemd_acl(self) -> None:
+        desired = {
+            "name": "AMD",
+            "workload": {"kind": "daemon", "activation": "persistent"},
+            "runtime": {"type": "systemd", "unit": "amd.service"},
+            "resources": {"accelerators": [{"kind": "gpu", "vendor": "AMD", "required": True}]},
+        }
+        inventory = {
             "schemaVersion": 1,
-            "capabilities": {"gpu-nvidia": True, "gpu-nvidia-cdi": True, "gpu-amd": True, "gpu-intel": True},
-            "accelerators": {
-                "NVIDIA": {
-                    "selectors": [
-                        {"type": "devices", "values": ["/dev/nvidia0", "/dev/nvidiactl"]},
-                        {"type": "cdi", "value": "nvidia.com/gpu=0"},
-                    ],
-                    "allSelector": {"type": "cdi", "value": "nvidia.com/gpu=all"},
-                },
-                "AMD": {"selectors": [{"type": "devices", "values": ["/dev/dri/renderD128"]}]},
-                "Intel": {"selectors": [{"type": "devices", "values": ["/dev/dri/renderD129"]}]},
-            },
+            "capabilities": {"gpu-amd": True},
+            "accelerators": {"AMD": {"selectors": [{"type": "devices", "values": ["/dev/dri/renderD128"]}]}},
         }
-        # OCI should prefer CDI for NVIDIA, systemd prefers devices
-        for rt, expected_type in [("oci", "cdi"), ("quadlet", "cdi"), ("systemd", "devices"), ("exec", "devices")]:
-            runtime = (
-                {"type": rt, "image": "example/test:latest"}
-                if rt in {"oci", "quadlet"}
-                else {"type": rt, "identity": {"mode": "dynamic"}}
-            )
-            if rt in {"oci", "quadlet"}:
-                runtime.update({"image": "example/test:latest", "pull": "missing", "command": []})  # pyright: ignore[reportCallIssue, reportArgumentType]
-            svc = {
-                "name": "t",
-                "managed": True,
-                "workload": {"kind": "daemon", "activation": "persistent"},
-                "runtime": runtime,
-                "resources": {
-                    "accelerators": [
-                        {"kind": "gpu", "vendor": "NVIDIA", "quantity": 1, "required": True, "mode": "shared"}
-                    ]
-                },
-                "storage": [],
-                "credentials": [],
-                "sandbox": {"mode": "inherit"},
-            }
-            res = accelerator.resolve_service_accelerators("t", svc, inv)
-            self.assertEqual(1, len(res))
-            self.assertEqual(expected_type, res[0]["selectors"][0]["type"])
-        # AMD device via systemd -> DeviceAllow
-        svc_amd = {
-            "name": "t",
-            "managed": True,
-            "workload": {"kind": "daemon", "activation": "persistent"},
-            "runtime": {"type": "systemd", "unit": "t.service"},
-            "resources": {
-                "accelerators": [{"kind": "gpu", "vendor": "AMD", "quantity": 1, "required": True, "mode": "shared"}]
-            },
-            "storage": [],
-            "credentials": [],
-            "sandbox": {"mode": "inherit"},
-        }
-        accelerator.resolve_service_accelerators("t", svc_amd, inv)
-        eff = {
-            "services": {
-                "t": {
-                    **svc_amd,
-                    "resources": {
-                        "accelerators": [
-                            {"kind": "gpu", "vendor": "AMD", "quantity": 1, "required": True, "mode": "shared"}
-                        ]
-                    },
-                }
-            },
-            "derived": {},
-        }
-        eff_r = accelerator.resolve_effective(eff, inv)
-        lines = attachments.attachment_lines(eff_r, eff_r["services"]["t"])
+        effective = compile_with_platform({"amd": desired}, inventory)
+        lines = attachments.attachment_lines(effective, effective["services"]["amd"])
         self.assertIn('DeviceAllow="/dev/dri/renderD128" rw', lines)
-        # VM passthrough preserved verbatim
-        vm_req = {
-            "kind": "gpu",
-            "vendor": "NVIDIA",
-            "quantity": 1,
-            "required": True,
-            "mode": "passthrough",
-            "device": "pci:0000:01:00.0",
-        }
-        vm_svc = {
-            "name": "t",
-            "managed": True,
-            "workload": {"kind": "daemon", "activation": "persistent"},
-            "runtime": {"type": "vm", "source": "/var/lib/nas-control/apps/t/domain.xml"},
-            "resources": {"accelerators": [vm_req]},
-            "storage": [],
-            "credentials": [],
-            "sandbox": {"mode": "inherit"},
-        }
-        self.assertEqual([vm_req], accelerator.resolve_service_accelerators("t", vm_svc, inv))
-        # quantity all uses allSelector
-        any_svc = {
-            "name": "t",
-            "managed": True,
-            "workload": {"kind": "daemon", "activation": "persistent"},
-            "runtime": {"type": "oci", "image": "example/test:latest", "pull": "missing", "command": []},
-            "resources": {
-                "accelerators": [
-                    {"kind": "gpu", "vendor": "NVIDIA", "quantity": "all", "required": True, "mode": "shared"}
-                ]
-            },
-            "storage": [],
-            "credentials": [],
-            "sandbox": {"mode": "inherit"},
-        }
-        res_all = accelerator.resolve_service_accelerators("t", any_svc, inv)
-        self.assertEqual("nvidia.com/gpu=all", res_all[0]["selectors"][0]["value"])
 
     def test_quadlet_emits_gpu_args(self) -> None:
         with tempfile.TemporaryDirectory():
@@ -253,7 +160,6 @@ class V2FunctionalCoverageTests(unittest.TestCase):
             }
             svc = {
                 "name": "GPU",
-                "managed": True,
                 "workload": {"kind": "daemon", "activation": "persistent"},
                 "runtime": {"type": "oci", "image": "example/gpu:latest", "pull": "missing", "command": []},
                 "resources": {
@@ -271,10 +177,8 @@ class V2FunctionalCoverageTests(unittest.TestCase):
                     "allowedHostPorts": [],
                     "allowedEgress": [],
                 },
-                "listeners": {},
-                "routes": {},
             }
-            eff = accelerator.resolve_effective({"services": {"gpu": svc}, "derived": {}}, inv)
+            eff = compile_with_platform({"gpu": svc}, inv)
             rendered = quadlet.render_quadlet(
                 eff, "gpu", eff["services"]["gpu"], unit_lines=[], service_lines=[]
             ).decode()
@@ -329,9 +233,7 @@ class V2FunctionalCoverageTests(unittest.TestCase):
                     "allowedEgress": [],
                 },
             }
-            with mock.patch.object(compose, "APP_ROOT", app_root):
-                source, rendered = compose.render_compose_override(effective, "demo", service)
-                data = json.loads(rendered)
+            source, data = render_compose(effective, "demo", service, app_root)
             self.assertEqual(source, src.resolve())
             self.assertIn("web", data["services"])
             self.assertEqual(data["services"]["web"]["devices"], ["nvidia.com/gpu=0"])
@@ -415,12 +317,10 @@ class V2FunctionalCoverageTests(unittest.TestCase):
             self.assertIsNotNone(dom.find("devices/hostdev"))
             # systemd projection owns lifecycle
             out = root / "out"
-            with mock.patch.object(libvirt, "APP_ROOT", app_root):
+            with mock.patch.object(systemd, "APP_ROOT", app_root):
                 files, manifest = systemd.generate_projection(
                     eff,
                     output_dir=out,
-                    python_bin="/run/current-system/sw/bin/python3",
-                    source_dir=pathlib.Path("/nix/store/v2/services"),
                     systemctl_bin="/run/current-system/sw/bin/systemctl",
                     uv_bin="/nix/store/uv/bin/uv",
                     podman_bin="/run/current-system/sw/bin/podman",
@@ -429,7 +329,7 @@ class V2FunctionalCoverageTests(unittest.TestCase):
                 )
             unit = files[out / "units/nas-v2-vm-demo.service"].decode()
             self.assertIn("Requires=libvirtd.service", unit)
-            self.assertIn("nas_v2_libvirt.py", unit)
+            self.assertIn(" vm-start --config ", unit)
 
     # --------------------------------------------------------------- Systemd
     def test_systemd_projection_covers_native_runtimes_and_applies(self) -> None:
@@ -494,8 +394,6 @@ class V2FunctionalCoverageTests(unittest.TestCase):
                 files, manifest = systemd.generate_projection(
                     eff,
                     output_dir=out,
-                    python_bin="/run/current-system/sw/bin/python3",
-                    source_dir=pathlib.Path("/nix/store/v2/services"),
                     systemctl_bin="/run/current-system/sw/bin/systemctl",
                     uv_bin="/nix/store/uv/bin/uv",
                     podman_bin="/run/current-system/sw/bin/podman",
@@ -578,25 +476,11 @@ class V2FunctionalCoverageTests(unittest.TestCase):
             },
         }
         eff = _compile(doc, self.schema)
-        # podman network
-        self.assertEqual("nas-v2-iso", podnet.podman_network_name("iso", eff["services"]["iso"]))
-        # schema only has vlanId, but podnet vlan_binding expects vlanParent too; test with synthetic policy containing both
-        synthetic = {
-            "mode": "isolated",
-            "vlanId": 10,
-            "vlanParent": "eth0",
-            "outboundDefault": "deny",
-            "lanAccess": False,
-            "allowedHostPorts": [],
-            "allowedEgress": [],
-        }
-        binding = podnet.vlan_binding(synthetic)
-        assert binding is not None
-        self.assertEqual(10, binding["id"])
-        ref = podnet.quadlet_network_reference(eff, "iso", eff["services"]["iso"])
-        self.assertEqual("nas-v2-net-iso.network", ref)
+        (iso,) = podnet.project_podman_networks(eff)
+        self.assertEqual("nas-v2-net-iso.network", iso["reference"])
+        self.assertIn("NetworkName=nas-v2-iso\n", iso["source"])
         # firewalld is exercised via systemd integration (compile via nas_v2_network)
-        import nas_v2_network as fw
+        from tests.v2_reference import nas_v2_network as fw
 
         proj, _ = fw.compile_projection(eff, lan_zone="nas-lan")  # pyright: ignore[reportCallIssue]
         self.assertIn(f"zones/{fw.zone_name('iso')}", proj)
@@ -672,8 +556,8 @@ class V2FunctionalCoverageTests(unittest.TestCase):
             },
         }
         eff = _compile(doc, self.schema)
-        caps = authentik.desired_capabilities(eff)
-        groups = list(caps.keys())
+        _, manifest = render_blueprint(eff, public_host="nas.local")
+        groups = manifest["groups"]
         self.assertIn("application.demo.access", groups)
         self.assertIn("application.demo.admin", groups)
 
@@ -699,8 +583,6 @@ class V2FunctionalCoverageTests(unittest.TestCase):
             files, manifest = systemd.generate_projection(
                 eff,
                 output_dir=out,
-                python_bin=sys.executable,
-                source_dir=SERVICES,
                 systemctl_bin="/bin/true",
                 uv_bin="/bin/true",
             )

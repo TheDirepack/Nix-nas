@@ -4,7 +4,7 @@ let
   authentikPackage = nasInternal.authentikPackage;
   cfg = config.nas;
   v2Source = nasInternal.v2Source;
-  v2Python = nasInternal.v2PythonCore;
+  v2Go = "${nasInternal.nasV2}/bin/nas-v2";
   effectivePath = "/run/nas-control/effective.json";
   blueprintDir = "${nasInternal.authentikDataDir}/blueprints";
   nativeBlueprintDir = "${nasInternal.nasAuthentikBlueprints}/share/authentik/blueprints";
@@ -14,6 +14,7 @@ let
   blueprintPath = "${managedBlueprintDir}/${blueprintName}";
   objectManifest = "/var/lib/nas-control/authentik-v2-objects.json";
   nextManifest = "/var/lib/nas-control/authentik-v2-objects.next.json";
+  stagedBlueprint = "/run/nas-control/authentik-v2-blueprint.next.yaml";
   authentikEnvironment = nasInternal.authentikRuntimeEnvironmentFile;
   populateNativeBlueprints = pkgs.writeShellScript "nas-authentik-blueprints-populate" ''
     set -euo pipefail
@@ -35,12 +36,17 @@ let
     for attempt in 1 2 3; do
       generation="$(${pkgs.coreutils}/bin/readlink -f /run/nas-control/current)"
       test -n "$generation"
-      ${v2Python}/bin/python ${v2Source}/nas_v2_authentik_blueprint.py generate \
+      ${v2Go} authentik-blueprint generate \
         --effective "$generation/effective.json" \
-        --blueprint ${lib.escapeShellArg blueprintPath} \
+        --blueprint ${lib.escapeShellArg stagedBlueprint} \
         --manifest ${lib.escapeShellArg objectManifest} \
         --next-manifest ${lib.escapeShellArg nextManifest} \
         --public-host ${lib.escapeShellArg cfg.identity.publicHost}
+      ${pkgs.util-linux}/bin/runuser --user authentik -- \
+        ${v2Go} authentik-blueprint publish \
+        --source ${lib.escapeShellArg stagedBlueprint} \
+        --blueprint ${lib.escapeShellArg blueprintPath}
+
       # The stock CLI discards apply results; the adapter checks them.
       if ${pkgs.util-linux}/bin/runuser \
         --user authentik \
@@ -50,7 +56,7 @@ let
           AUTHENTIK_BLUEPRINTS_DIR=${lib.escapeShellArg blueprintDir} \
           NAS_AUTHENTIK_BLUEPRINT_PATH=${lib.escapeShellArg blueprintPath} \
           ${authentikPackage}/bin/ak shell --command ${lib.escapeShellArg ((builtins.readFile ../../../scripts/authentik-apply-blueprint.py) + "\nmain()\n")}; then
-        ${v2Python}/bin/python ${v2Source}/nas_v2_authentik_blueprint.py commit \
+        ${v2Go} authentik-blueprint commit \
           --manifest ${lib.escapeShellArg objectManifest} \
           --next-manifest ${lib.escapeShellArg nextManifest}
         if [[ "$generation" == "$(${pkgs.coreutils}/bin/readlink -f /run/nas-control/current)" ]]; then

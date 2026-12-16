@@ -9,9 +9,8 @@ SERVICES = ROOT / "services"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-import nas_v2_entry  # noqa: F401,E402 — import coverage for nas_v2_entry.py
-import nas_v2_systemd_attachments  # noqa: F401,E402 — split attachment boundary
-import nas_v2_systemd_native  # noqa: F401,E402 — native activation boundary
+from tests.v2_reference import nas_v2_systemd_attachments  # noqa: F401,E402 — split attachment boundary
+from tests.v2_reference import nas_v2_systemd_native  # noqa: F401,E402 — native activation boundary
 
 
 class ManagedServicesV2BoundaryTests(unittest.TestCase):
@@ -29,10 +28,12 @@ class ManagedServicesV2BoundaryTests(unittest.TestCase):
         self.assertNotIn("services.json", module)
 
     def test_on_demand_activation_is_native_systemd_socket_proxy(self):
-        native = (SERVICES / "nas_v2_systemd_native.py").read_text(encoding="utf-8")
+        native = (ROOT / "go/cmd/nas-v2/activation.go").read_text(encoding="utf-8")
         self.assertIn("systemd-socket-proxyd", native)
         self.assertIn("--exit-idle-time=", native)
-        self.assertIn("StopWhenUnneeded=yes", native)
+        self.assertIn(
+            "StopWhenUnneeded=yes", (ROOT / "go/cmd/nas-v2/systemd_projection.go").read_text(encoding="utf-8")
+        )
         self.assertIn("SocketMode=0600", native)
         self.assertIn("SocketUser=caddy", native)
         self.assertIn("SocketGroup=caddy", native)
@@ -42,14 +43,14 @@ class ManagedServicesV2BoundaryTests(unittest.TestCase):
 
     def test_sealed_generation_reader_group_follows_the_caddy_account_group(self):
         module = (ROOT / "modules" / "nas" / "config" / "managed-services.nix").read_text(encoding="utf-8")
-        entry = (SERVICES / "nas_v2_entry.py").read_text(encoding="utf-8")
+        entry = (ROOT / "go/cmd/nas-v2/apply.go").read_text(encoding="utf-8")
         self.assertIn("NAS_V2_GENERATION_READER_GROUP = config.services.caddy.group;", module)
-        self.assertIn('setting("NAS_V2_GENERATION_READER_GROUP", CADDY_READER_GROUP)', entry)
+        self.assertIn('os.LookupEnv("NAS_V2_GENERATION_READER_GROUP")', entry)
 
     def test_deleted_wake_protocol_cannot_reenter_authorization_boundary(self):
         self.assertFalse((SERVICES / "nas_v2_wake.py").exists())
-        caddy = (SERVICES / "nas_v2_caddy.py").read_text(encoding="utf-8")
-        native = (SERVICES / "nas_v2_systemd_native.py").read_text(encoding="utf-8")
+        caddy = (ROOT / "go/cmd/nas-v2/caddy.go").read_text(encoding="utf-8")
+        native = (ROOT / "go/cmd/nas-v2/systemd_projection.go").read_text(encoding="utf-8")
         for source in (caddy, native):
             self.assertNotIn("/wake?service=", source)
             self.assertNotIn("nas_v2_wake", source)
@@ -60,13 +61,13 @@ class ManagedServicesV2BoundaryTests(unittest.TestCase):
 
     def test_v2_reconcile_is_finite_and_desired_state_driven(self):
         module = (ROOT / "modules" / "nas" / "config" / "managed-services.nix").read_text(encoding="utf-8")
-        entry = (SERVICES / "nas_v2_entry.py").read_text(encoding="utf-8")
+        entry = (ROOT / "go/cmd/nas-v2/apply.go").read_text(encoding="utf-8")
         self.assertIn('desiredPath = "/var/lib/nas-control/services.yaml"', module)
         self.assertIn("systemd.paths.nas-managed-services-reconcile", module)
         self.assertIn("PathChanged = desiredPath", module)
-        self.assertIn("nas_v2_entry.py", module)
+        self.assertIn("exec ${nasInternal.nasV2}/bin/nas-v2 apply", module)
         self.assertNotIn("while True", entry)
-        self.assertNotIn("nas_v2_cli.py", module)
+        self.assertEqual(list(SERVICES.glob("nas_v2_*.py")), [])
         self.assertNotIn("services.json", module)
 
     def test_legacy_control_planes_are_absent(self):
