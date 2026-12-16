@@ -651,6 +651,7 @@ run_installer() {
     if [[ -n "${NAS_QEMU_RUN_CACHE_DIR:-}" ]]; then
       rm -rf -- "$NAS_QEMU_RUN_CACHE_DIR"
       NAS_QEMU_RUN_CACHE_DIR=""
+      host_cache_args=()
     fi
   }
 

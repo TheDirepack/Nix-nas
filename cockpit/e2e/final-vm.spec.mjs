@@ -699,7 +699,7 @@ test("installed Services editor reconciles form changes and preserves rejected e
     await yaml.fill(invalid);
     await submitEdit(reconciled, "invalid YAML");
     await expect(reconciled.frame.locator(".nas-editor-card .pf-v6-c-alert")).toContainText(
-      /services.*not of type.*object/i,
+      /at '\/services': got array, want object/,
       {
         timeout: 60_000,
       },
