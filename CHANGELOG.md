@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.1.15 — 2026-12-16
+
+### Changed
+
+- Setup: unlocking now imports the ZFS pool (`zpool import -N`, never forced) when it is not imported; with the default `nas.zfsImportAtBoot = false` nothing imported it after a reboot, so `/unlock/` failed until the operator ran the import by hand.
+- Docs: the install guide now follows the tested sequence: install with `installationReady` and `zfsImportAtBoot` off, partition and mount before generating the hardware configuration, the exact `nixos-install` command, the recovery user, finding the address and host name, the internal CA warning, the password rules, and a separate final hardening phase.
+
 ## 0.1.14 — 2026-12-16
 
 ### Changed
