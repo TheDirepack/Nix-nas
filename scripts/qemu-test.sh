@@ -448,6 +448,7 @@ start_installed_vm() (
     -drive "file=$os_disk,format=qcow2,if=virtio" \
     -drive "file=$data_disk,format=qcow2,if=virtio" \
     "${extra_drive_args[@]}" \
+    "${host_cache_args[@]}" \
     -device virtio-rng-pci \
     "${network_args[@]}" \
     -display none -chardev "file,id=nas-console,path=${boot_log//,/,,},append=on" \
