@@ -597,7 +597,7 @@ Each group edits only its own subsection. Format: `ID | mutation | reported erro
 | GOBRA-ZFS-01, property option prefix | Drop the leading-letter check in `validProperty` | Postcondition might not hold: `'a' <= s[0]`. Checked by `--check-negative`. |
 | GOBRA-ZFS-04, fingerprint before load | Skip the fingerprint comparison in `unlock` | Assert might fail: `stored == fingerprint`. Checked by `--check-negative`. |
 | GOBRA-ZFS-06, fingerprint before export | Skip the fingerprint comparison in `export` | Assert might fail: `fingerprint == stored`. Checked by `--check-negative`. |
-| GOBRA-EXEC-01, argv program | `Command.Argv` renders an empty program name | Postcondition might not hold: `res[0] == string(c.Prog())`. Checked by `--check-negative`. |
+| GOBRA-EXEC-01, argv program | `Command.Argv` renders an empty program name | Loop invariant might not be established: `out[0] == string(c.prog)` (`cmdexec.go:329`). Checked by `--check-negative`. |
 | GOBRA-EXEC-03, sudo prompt | `InstallSecret` runs `sudo` without `-n` while a payload is attached | Precondition of call `r.run(…)` might not hold: `argv[1] == "-n"`. Checked by `--check-negative`. |
 | GOBRA-EXEC-04, argv lowness | `OS.Run` no longer assumes its command is public (`publicCommand` removed) | Precondition of call `c.Argv()` might not hold: `low(…)`. Checked by `--check-negative`. |
 | GOBRA-EXEC-05, secret stdout | `run` keeps stdout for every command | Postcondition might not hold: `secretOut ==> res.Stdout == nil`. Checked by `--check-negative`. |

@@ -481,8 +481,8 @@ if ((check_negative && !failed)); then
   if [[ "$negative_job" == internal/cmdexec ]]; then
     check_mutation cmdexec '/^func (r \*OS) Run(/,/^}/ s/.*@ publicCommand(c).*//' 'low(' 'Precondition of call c.Argv\(\) might not hold'
     check_mutation cmdexec 's/^\tif !secretOut {$/\tif true {/' 'secretOut ==> res.Stdout == nil'
-    check_mutation cmdexec '/^func (c Command) Argv/,/^}/ s/out := \[\]string{string(c.prog)}/out := []string{""}/' 'res[0] == string(c.Prog())'
-    check_mutation cmdexec '/^func (r \*OS) InstallSecret/,/^}/ s/string(Sudo), "-n", "--"/string(Sudo), "--"/' 'argv[1] == "-n"' 'Precondition of call r.run(.*might not hold'
+    check_mutation cmdexec '/^func (c Command) Argv/,/^}/ s/out := \[\]string{string(c.prog)}/out := []string{""}/' 'out[0] == string(c.prog)' 'Loop invariant might not be established'
+    check_mutation cmdexec '/^func (r \*OS) InstallSecret/,/^}/ s/string(Sudo), "-n", "--"/string(Sudo), "--"/' 'argv[1] == "-n"' 'Precondition of call r\.run\(.*might not hold'
     finish_negative
   fi
 
@@ -554,7 +554,7 @@ if ((check_negative && !failed)); then
     check_mutation app 's/if code <= 0 || code > 255 {/if code < 0 || code > 255 {/' '1 <= res'
     check_mutation app 's/unix.LOCK_EX|unix.LOCK_NB/unix.LOCK_NB/' 'Permission to unix.Flocked() might not suffice'
     check_mutation activate 's/^\t\treturn ExitTerminate$/\t\treturn 0/' '1 <= res'
-    check_mutation activate 's/v.stage("authentik", "api-token", api, accRoot, accRoot)/v.stage("authentik", "api-token", api, accAuthentik, accAuthentik)/' 'inTable' 'Precondition of call v.stage(.*might not hold'
+    check_mutation activate 's/v.stage("authentik", "api-token", api, accRoot, accRoot)/v.stage("authentik", "api-token", api, accAuthentik, accAuthentik)/' 'inTable' 'Precondition of call v\.stage\(.*might not hold'
     check_mutation activate '/^func (v \*activation) afterCommit/,/^}/ s/^\tif v.post == nil {$/\tif false {/' 'runtimeMode(v.mode)' 'Assert might fail'
     check_mutation activate 's/^\tif v.post.retireBootEnvironment {$/\tif true {/' 'v.post.retireBootEnvironment' 'Assert might fail'
     finish_negative
@@ -853,7 +853,7 @@ if ((check_negative && !failed)); then
     check_mutation main "s/ || s\[0\] < 'a' || s\[0\] > 'z' {/ {/" "'a' <= s[0]"
     check_mutation create 's/return true, a.finishCreate/return false, a.finishCreate/' 'err == nil ==> created'
     check_mutation create 's/^\treturn cause$/\treturn nil/' 'cause != nil ==> err != nil'
-    check_mutation main 's/^\t\tif len(args) != 1 {$/\t\tif false {/' 'len(args) == 1' 'Precondition of call execute(.*might not hold'
+    check_mutation main 's/^\t\tif len(args) != 1 {$/\t\tif false {/' 'len(args) == 1' 'Precondition of call execute\(.*might not hold'
     check_mutation lifecycle 's/if attempt == 120 {/if attempt == 121 {/' 'attempt <= 120' 'Loop invariant might not be preserved'
     finish_negative
   fi
