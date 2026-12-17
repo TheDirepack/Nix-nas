@@ -29,6 +29,17 @@ POLICY = {
     "forwardPorts": [],
     "richRules": [{"family": "ipv4", "destination": "10.0.0.0/8", "port": "53", "protocol": "udp"}],
 }
+ADMIN = {
+    "kind": "policy",
+    "name": "nv2m71d0c4a9cc93",
+    "target": "CONTINUE",
+    "priority": -300,
+    "ingress": "nas-lan",
+    "egress": "HOST",
+    "ports": [["22", "tcp"], ["80", "tcp"], ["443", "tcp"], ["443", "udp"], ["5353", "udp"]],
+    "forwardPorts": [],
+    "richRules": [],
+}
 
 
 class V2NativeFirewalldTests(unittest.TestCase):
@@ -70,11 +81,21 @@ state_file.write_text(json.dumps(state))
         )
         self.cli.chmod(0o755)
 
-    def run_reconcile(self, objects: list[dict], *, version: int = 2, **variables: str):
+    def run_reconcile(self, objects: list[dict], *, version: int = 2, admin: bool = True, **variables: str):
         manifest = self.root / "manifest.json"
+        objects = [ADMIN, *objects] if admin else objects
         manifest.write_text(json.dumps({"schemaVersion": version, "objects": objects}), encoding="utf-8")
         return subprocess.run(
-            [binary("nas-v2"), "firewalld-reconcile", "--manifest", manifest, "--firewall-cmd", self.cli],
+            [
+                binary("nas-v2"),
+                "firewalld-reconcile",
+                "--manifest",
+                manifest,
+                "--firewall-cmd",
+                self.cli,
+                "--lan-zone",
+                "nas-lan",
+            ],
             capture_output=True,
             text=True,
             env={**os.environ, **variables},
@@ -134,6 +155,35 @@ state_file.write_text(json.dumps(state))
                 self.assertIn(expected, result.stderr)
                 self.assertFalse(self.trace.exists())
 
+        for objects, expected in (
+            ([ZONE, POLICY], "exactly one management policy"),
+            ([{**ADMIN, "ports": ADMIN["ports"][:2]}, ZONE, POLICY], "management"),
+            ([{**ADMIN, "priority": -299}, ZONE, POLICY], "management"),
+            ([ADMIN, {**ADMIN, "name": "nv2m0123456789ab"}, ZONE, POLICY], "before the management policy"),
+            ([ADMIN, ZONE, {**POLICY, "ingress": "public", "egress": "HOST"}], "LAN zone"),
+            ([{**ADMIN, "ingress": "public"}, ZONE, POLICY], "configured LAN zone"),
+            ([{**ADMIN, "ingress": "nv2z0123456789ab"}, ZONE, POLICY], "configured LAN zone"),
+            (
+                [{**ADMIN, "richRules": [{"family": "ipv4", "destination": "10.0.0.0/8"}]}, ZONE, POLICY],
+                "rich rules",
+            ),
+            ([ADMIN, ZONE, {**POLICY, "ports": [["22", "tcp"]]}], "ssh or mDNS"),
+            ([ADMIN, ZONE, {**POLICY, "forwardPorts": [["8443", "tcp", "22"]]}], "ssh or mDNS"),
+            ([ADMIN, ZONE, {**POLICY, "richRules": [{"family": "ipv4", "destination": "10.0.0.1"}]}], "ssh or mDNS"),
+        ):
+            with self.subTest(admin=objects[0]):
+                result = self.run_reconcile(objects, admin=False)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(expected, result.stderr)
+                self.assertFalse(self.trace.exists())
+
+        for forward in (["443", "tcp", "8443"], ["22", "tcp", "2222"], ["5000-6000", "udp", "7000"]):
+            with self.subTest(forward=forward):
+                result = self.run_reconcile([ZONE, {**POLICY, "forwardPorts": [forward]}])
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("redirects an appliance management port", result.stderr)
+                self.assertFalse(self.trace.exists())
+
         result = self.run_reconcile([ZONE], version=1)
         self.assertEqual(result.returncode, 1)
         self.assertIn("manifest is invalid", result.stderr)
@@ -171,7 +221,7 @@ state_file.write_text(json.dumps(state))
             },
         }
         objects, manifest = network.compile_projection(effective, lan_zone="nas-lan")
-        result = self.run_reconcile(manifest["objects"])
+        result = self.run_reconcile(manifest["objects"], admin=False)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(set(json.loads(result.stdout)["objects"]), {obj["name"] for obj in objects.values()})
 

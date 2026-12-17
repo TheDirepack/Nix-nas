@@ -79,6 +79,7 @@ FLOORS = {
     "cmd/nas-v2": 60.0,
     "cmd/nas-zfs": 65.0,
     "internal/backuprule": 100.0,
+    "internal/firewallrule": 100.0,
     "internal/backupstatus": 92.0,
     "internal/cmdexec": 85.0,
     "internal/cockpitapi": 80.0,
