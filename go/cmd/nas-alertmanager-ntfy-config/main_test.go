@@ -13,6 +13,11 @@ const (
 	goodPassword = "abcdefghijklmnopqrstuvwx"
 )
 
+func TestMain(m *testing.M) {
+	trustedOwner = os.Getuid()
+	os.Exit(m.Run())
+}
+
 func write(t *testing.T, dir, name, content string, mode os.FileMode) string {
 	t.Helper()
 	p := filepath.Join(dir, name)
@@ -93,17 +98,16 @@ func TestRunRejections(t *testing.T) {
 			}
 			return link, write(t, dir, "pw", goodPassword, 0o400)
 		}, "without following symlinks"},
-		{"symlinked parent", func(dir string) (string, string) {
-			real := filepath.Join(dir, "real")
-			if err := os.Mkdir(real, 0o700); err != nil {
+		{"group-writable directory", func(dir string) (string, string) {
+			shared := filepath.Join(dir, "shared")
+			if err := os.Mkdir(shared, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			write(t, real, "topic", goodTopic, 0o400)
-			if err := os.Symlink(real, filepath.Join(dir, "alias")); err != nil {
+			if err := os.Chmod(shared, 0o770); err != nil {
 				t.Fatal(err)
 			}
-			return filepath.Join(dir, "alias", "topic"), write(t, dir, "pw", goodPassword, 0o400)
-		}, "without following symlinks"},
+			return write(t, shared, "topic", goodTopic, 0o400), write(t, dir, "pw", goodPassword, 0o400)
+		}, "writable by an account other than root"},
 		{"relative", func(dir string) (string, string) {
 			return "topic", write(t, dir, "pw", goodPassword, 0o400)
 		}, "unable to open ntfy topic"},

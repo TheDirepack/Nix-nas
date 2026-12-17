@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"golang.org/x/sys/unix"
 
@@ -43,10 +42,10 @@ func main() {
 // privateMode reports whether a file mode grants nothing to group or other.
 func privateMode(mode uint32) bool { return mode&0o077 == 0 }
 
-// readPrivate opens path with no symlink in any component and reads the same
+// readPrivate opens path with openPrivate and reads the same
 // descriptor it checked: a regular file with no group or other permission.
 func readPrivate(path, label string) (res secret.Secret, err error) {
-	fd, err := openNoSymlinks(path)
+	fd, err := openPrivate(path)
 	if err != nil {
 		return secret.Secret{}, fmt.Errorf("unable to open %s without following symlinks: %w", label, err)
 	}
@@ -73,30 +72,33 @@ func readPrivate(path, label string) (res secret.Secret, err error) {
 	return value, nil
 }
 
-// openNoSymlinks walks path from / one component at a time with O_NOFOLLOW.
-// openat2 RESOLVE_NO_SYMLINKS would be simpler, but the unit's seccomp filter
-// answers it with ENOSYS.
-func openNoSymlinks(path string) (int, error) {
+// trustedOwner is the uid that must own the directory holding each input.
+var trustedOwner = 0
+
+// openPrivate opens the final component with O_NOFOLLOW inside a directory
+// that only trustedOwner can modify. The activated tree may reach that
+// directory through root-owned symlinks; a less-privileged account cannot
+// replace an entry in it.
+func openPrivate(path string) (int, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" {
 		return -1, unix.EINVAL
 	}
-	dir, err := unix.Open("/", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	dir, err := unix.Open(filepath.Dir(path), unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return -1, err
 	}
-	parts := strings.Split(path[1:], "/")
-	for _, part := range parts[:len(parts)-1] {
-		next, err := unix.Openat(dir, part, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-		_ = unix.Close(dir)
-		if err != nil {
-			return -1, err
-		}
-		dir = next
+	defer unix.Close(dir)
+	var st unix.Stat_t
+	if err := unix.Fstat(dir, &st); err != nil {
+		return -1, err
 	}
-	fd, err := unix.Openat(dir, parts[len(parts)-1], unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
-	_ = unix.Close(dir)
-	return fd, err
+	if int(st.Uid) != trustedOwner || st.Mode&0o022 != 0 {
+		return -1, errUntrustedDirectory
+	}
+	return unix.Openat(dir, filepath.Base(path), unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 }
+
+var errUntrustedDirectory = errors.New("its directory is writable by an account other than root")
 
 // render builds the document. Both inputs are restricted to alphabets that
 // need no JSON escaping, which makes the output valid JSON and YAML.
