@@ -105,6 +105,7 @@ FLOORS = {
     "internal/restorerule": 100.0,
     "internal/secret": 81.0,
     "internal/setupconfig": 90.0,
+    "internal/privfile": 90.0,
     "internal/setupkp": 68.0,
     "internal/setuprule": 100.0,
     "internal/stateio": 73.0,
