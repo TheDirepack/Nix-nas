@@ -13,7 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `nas-v2 vm-stop` treats only a missing libvirt domain as stopped; a libvirtd outage is an error.
 - Capability and service identifiers share one grammar, the verified `routerule.ValidID`; capability ids no longer accept `.`.
 - A network backup backend served by this host (loopback, local address or hostname, `rclone:local:`) is classified `this-host` and never counts as an independent copy (`backuprule.NetworkLocation`).
-- First-start job requests, setup password files and the ntfy credential files are read through one checked reader (`internal/privfile`): `O_NOFOLLOW`, regular file, no group or other access, owned by the invoking user (root for a root worker).
+- First-start job requests, setup password files and the ntfy credential files are read through one checked reader (`internal/privfile`): `O_NOFOLLOW`, regular file, no group or other access, owned by the invoking user (root for a root worker), in a directory owned by root or that user and not group- or other-writable; symlinked parent components are allowed.
 - The offline V2 editor refuses to replace an existing authority file without its expected revision.
 
 ## 0.1.21 — 2026-12-16
