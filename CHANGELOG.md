@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Security
+
+- `nas-setup` creates the share directories and chowns the KeePass directory and database through descriptor walks with `O_NOFOLLOW` (new hidden `nas-setup root-fs` helper when run through sudo), and empties the regenerated identity directories the same way, so a symlink planted by a service account is refused instead of being chowned, chmodded or deleted as root.
+- A root process ignores `NAS_OPERATION_ROOT` outside the explicit unprivileged-test mode; the production lock directory must be `root:nas-operations` with mode `2770` (`oplockrule.TrustedRoot`, `OverrideAllowed`). `nas-secrets` takes the coordinator only from its pinned settings, and the `nas-state` wrapper unsets the database command, test-mode, registry and lock-root variables and pins the rollback root, restore journal and quiesce switch.
+- `nas-v2 vm-stop` treats only a missing libvirt domain as stopped; a libvirtd outage is an error.
+- Capability and service identifiers share one grammar, the verified `routerule.ValidID`; capability ids no longer accept `.`.
+- A network backup backend served by this host (loopback, local address or hostname, `rclone:local:`) is classified `this-host` and never counts as an independent copy (`backuprule.NetworkLocation`).
+- First-start job requests, setup password files and the ntfy credential files are read through one checked reader (`internal/privfile`): `O_NOFOLLOW`, regular file, no group or other access, owned by the invoking user (root for a root worker).
+- The offline V2 editor refuses to replace an existing authority file without its expected revision.
+
 ## 0.1.21 — 2026-12-16
 
 ### Changed

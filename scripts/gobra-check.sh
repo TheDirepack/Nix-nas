@@ -124,7 +124,7 @@ declare -A unit_seconds=(
   ["negative cmd/nas-setup-storage"]=537
   ["negative cmd/nas-v2"]=92
   ["negative cmd/nas-zfs"]=261
-  ["negative internal/backuprule"]=62
+  ["negative internal/backuprule"]=75
   ["negative internal/firewallrule"]=200
   ["negative internal/routerule"]=500
   ["negative internal/cmdexec"]=464
@@ -138,7 +138,7 @@ declare -A unit_seconds=(
   ["negative internal/lineio"]=58
   ["negative internal/nassecrets"]=965
   ["negative internal/opjournalrule"]=60
-  ["negative internal/oplockrule"]=1300
+  ["negative internal/oplockrule"]=1420
   ["negative internal/restorerule"]=980
   ["negative internal/secret"]=1430
   ["negative internal/setupkp"]=151
@@ -661,6 +661,8 @@ if ((check_negative && !failed)); then
     check_mutation oplockrule 's/if recordToken != token {/if false {/' 'res == AdmitSpec('
     check_mutation oplockrule 's/if !lockHeld {/if false {/' 'res == AdmitSpec('
     check_mutation oplockrule 's/if !heldOK || !Covers(held, requested) {/if !Covers(held, requested) {/' 'res == AdmitSpec('
+    check_mutation oplockrule '/^func TrustedRoot/,/^}/ s/ \&\& mode == RootMode//' 'res == TrustedRootSpec('
+    check_mutation oplockrule '/^func OverrideAllowed/,/^}/ s/euid != 0 || unprivilegedMode/true/' 'res == OverrideSpec('
     check_mutation runrule '/^func Decide/,/^}/ s/if tokenPresent {/if false {/' 'res == PlanSpec('
     check_mutation runrule '/^func Decide/,/^}/ s/if !commandGiven {/if false {/' 'res == PlanSpec('
     check_mutation runrule 's/if !strings.HasPrefix(environment\[i\], prefix) {/if true {/' '!prefixed(out[j], prefix)' 'Loop invariant might not be preserved'
@@ -767,6 +769,7 @@ if ((check_negative && !failed)); then
     check_mutation backuprule 's/^\tcase zfsOnPool:/\tcase false:/' 'zfsOnPool ==> res == SamePool'
     check_mutation backuprule 's/return l == Network || l == OffPool || l == SystemDisk }/return l != Invalid }/' 'res == (l == Network || l == OffPool || l == SystemDisk)'
     check_mutation backuprule "/^func Under/,/^}/ s/ \&\& p\[len(root)\] == '\/')/)/" 'res == UnderSpec(p, root)'
+    check_mutation backuprule '/^func NetworkLocation/,/^}/ s/if thisHost {/if false {/' 'thisHost ==> res == ThisHost'
     check_mutation backuprule 's/ \&\& i+3 < len(field) \&\& / \&\& i+2 < len(field) \&\& /' 'Assertion unknown might not hold' 'Precondition of call might not hold'
     exit "$failed"
   fi
