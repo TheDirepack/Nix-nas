@@ -263,7 +263,7 @@ func TestUsernamesRejectInjectionPayloads(t *testing.T) {
 		"../etc/shadow", "/etc/passwd", "..\\..\\Windows\\System32", "%2e%2e/%2e%2e/etc/passwd", "..\x00/etc/passwd",
 		"nas_admin\r\nX-Injected: yes", "nas_admin\x00nas_disabled", "nas_admin\x1fnas_users", "nas_admin\t,nas_users",
 		"{{7*7}}", "${7*7}", "<%= 7 * 7 %>", "#{7*7}", "http://127.0.0.1@evil.invalid/", "file:///etc/passwd",
-		"‮admin", "nas_admin⁦evil⁩", "ＡＤＭＩＮ", "admiń", strings.Repeat("🧪", 512),
+		"\u202eadmin", "nas_admin\u2066evil\u2069", "ＡＤＭＩＮ", "admiń", strings.Repeat("🧪", 512),
 		"alice\n", "alice ",
 	}
 	for _, payload := range payloads {
