@@ -54,11 +54,13 @@ func (s *Setup) readSecureJobFile(path, label string, maxBytes int) ([]byte, err
 			return nil, setupErrorf("Unable to open %s without following symlinks", label)
 		case privfile.CannotStat:
 			return nil, setupErrorf("Unable to inspect %s", label)
-		case privfile.WrongOwner, privfile.UntrustedParent:
+		case privfile.WrongOwner:
 			if owner == 0 {
 				return nil, setupErrorf("%s must be root-owned", label)
 			}
 			return nil, setupErrorf("%s must be owned by the invoking user", label)
+		case privfile.UntrustedParent:
+			return nil, setupErrorf("the directory of %s must be owned by root or the invoking user and not writable by group or other", label)
 		}
 		return nil, setupErrorf("%s must be a private regular file", label)
 	}

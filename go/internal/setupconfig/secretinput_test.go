@@ -84,6 +84,20 @@ func TestReadPasswordFileEnforcesRegularPrivateUTF8File(t *testing.T) {
 	}
 	_, err = ReadPasswordFile(directory, "alice")
 	wantError(t, err, "not a regular file")
+
+	shared := filepath.Join(root, "shared")
+	if err := os.Mkdir(shared, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(shared, 0o770); err != nil {
+		t.Fatal(err)
+	}
+	sharedFile := filepath.Join(shared, "password")
+	if err := os.WriteFile(sharedFile, []byte("secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = ReadPasswordFile(sharedFile, "alice")
+	wantError(t, err, "directory of alice password file")
 }
 
 func TestReadPasswordFileRejectsSymlinkMissingAndInvalidUTF8(t *testing.T) {
