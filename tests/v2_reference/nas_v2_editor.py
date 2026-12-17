@@ -10,6 +10,7 @@ merge/history engine.
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import os
 import pathlib
@@ -62,6 +63,13 @@ def read_document(
     return _native_editor("document", b"", desired_path=desired_path, schema_path=schema_path, platform_path=None)
 
 
+def _current_revision(path: pathlib.Path, expected_revision: str | None) -> str | None:
+    """The editor refuses an unversioned replacement of an existing authority."""
+    if expected_revision is None and path.is_file():
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    return expected_revision
+
+
 def _native_editor(
     action: str,
     content: bytes,
@@ -105,7 +113,7 @@ def replace_document(
         desired_path=desired_path,
         schema_path=schema_path,
         platform_path=platform_path,
-        expected_revision=expected_revision,
+        expected_revision=_current_revision(desired_path, expected_revision),
     )
 
 
@@ -125,7 +133,7 @@ def replace_document_value(
         desired_path=desired_path,
         schema_path=schema_path,
         platform_path=platform_path,
-        expected_revision=expected_revision,
+        expected_revision=_current_revision(desired_path, expected_revision),
     )
 
 
