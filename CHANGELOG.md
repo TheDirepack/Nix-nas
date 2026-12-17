@@ -17,7 +17,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Firewall: the remote-admin policy now keeps every port the appliance zone owns (SSH, HTTP, HTTPS, HTTP/3 and mDNS) reachable from the LAN once host listeners exist; previously HTTP, HTTP/3 and mDNS were dropped.
 - Firewall: listeners, forwards and applied manifests can no longer claim or redirect an appliance management port. `nas-v2 validate` refuses such a listener (`listener-reserved`), the projection refuses it again, and `firewalld-reconcile` refuses a manifest without exactly one correct management policy before calling `firewall-cmd`.
-- Gobra: new verified package `internal/firewallrule` (GOBRA-FW-01..04) with negative controls.
+- Firewall: `firewalld-reconcile` takes the configured LAN zone (`--lan-zone`) and refuses a management policy from any other ingress zone or with rich rules. Other policies with egress `HOST` cannot open a management port from the LAN, and V2 zones cannot reach SSH or mDNS on the host; forward targets and rich-rule ports count, and a portless rich rule counts as every port. V2 zones can still reach HTTP and HTTPS on the host, so the single sign-on proxy keeps working.
+- Managed services V2: a host-network listener whose `targetPort` is a management port, and `allowedHostPorts` naming SSH or mDNS, are refused at validation and again at projection.
+- Gobra: new verified package `internal/firewallrule` (GOBRA-FW-01..05) with negative controls.
 
 ## 0.1.12 — 2026-12-16
 
