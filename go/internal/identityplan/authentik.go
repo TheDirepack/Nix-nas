@@ -84,7 +84,7 @@ func (r *Read) ApproveUpdateUser(username, ref string, active, admin bool, admin
 		return nil, Role /*@, 0 @*/
 	}
 	if !active || !admin {
-		var other bool
+		var other = false
 		other /*@, at @*/ = identityrule.AnotherAdministrator(administrators, username)
 		if !other {
 			return nil, NoOtherAdministrator /*@, 0 @*/
@@ -138,7 +138,7 @@ func (r *Read) ApproveDeactivate(username, ref string, managed bool, administrat
 	if !identityrule.ValidKey(ref) {
 		return nil, Invalid /*@, 0 @*/
 	}
-	var other bool
+	var other = false
 	other /*@, at @*/ = identityrule.AnotherAdministrator(administrators, username)
 	if !other {
 		return nil, NoOtherAdministrator /*@, 0 @*/
