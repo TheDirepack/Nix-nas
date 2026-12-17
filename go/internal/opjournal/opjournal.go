@@ -125,6 +125,7 @@ func Open(path, workflow, fingerprint string, metadata map[string]any) (*Operati
 		existing != nil && existing["fingerprint"] == fingerprint,
 		existing != nil && existing["status"] == "manual-recovery-required",
 	) {
+	case opjournalrule.OpenCreate:
 	case opjournalrule.OpenRefuseSchema:
 		return nil, journalErrorf("Refusing to replace %s: unsupported journal schemaVersion %s",
 			path, nascommon.Repr(existing["schemaVersion"]))
@@ -175,6 +176,7 @@ func AcknowledgeManualRecovery(path, workflow, note string) (*OperationJournal, 
 		return nil, journalErrorf("Journal does not belong to %s: %s", workflow, path)
 	case opjournalrule.AcknowledgeNotAwaiting:
 		return nil, journalErrorf("Journal is not awaiting manual recovery: %s", path)
+	case opjournalrule.AcknowledgeAllowed:
 	}
 	existing["status"] = "reconciled"
 	existing["recoveryAcknowledgedAt"] = nowUnix()
@@ -209,6 +211,7 @@ func CompleteVerifiedRecoveryStep(path, workflow, fingerprint, step string, resu
 		return nil, journalErrorf("A different %s operation is incomplete; reconcile %s before retrying and do not delete it", workflow, path)
 	case opjournalrule.RecoverNotAwaiting:
 		return nil, journalErrorf("%s is not awaiting verified recovery of %s: %s", workflow, step, path)
+	case opjournalrule.RecoverAllowed:
 	}
 	now := nowUnix()
 	record["status"] = "complete"
