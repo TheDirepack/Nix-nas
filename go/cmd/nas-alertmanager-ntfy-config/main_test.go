@@ -104,6 +104,9 @@ func TestRunRejections(t *testing.T) {
 			}
 			return filepath.Join(dir, "alias", "topic"), write(t, dir, "pw", goodPassword, 0o400)
 		}, "without following symlinks"},
+		{"relative", func(dir string) (string, string) {
+			return "topic", write(t, dir, "pw", goodPassword, 0o400)
+		}, "unable to open ntfy topic"},
 		{"non-regular", func(dir string) (string, string) {
 			return dir, write(t, dir, "pw", goodPassword, 0o400)
 		}, "regular file"},
