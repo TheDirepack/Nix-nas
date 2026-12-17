@@ -46,6 +46,25 @@ working console or hardware KVM access: it acknowledges possible disconnection
 and does not provide timed automatic rollback. Restores of unrelated settings
 leave matching network files and services alone.
 
+## Management ports
+
+From the LAN firewalld zone (`nas.networking.firewall.zone`, default
+`nas-lan`, holding `nas.trustedInterfaces`) the appliance always admits:
+
+| Port | Purpose |
+|---|---|
+| 22/tcp | SSH |
+| 80/tcp | HTTP (Caddy redirects to HTTPS) |
+| 443/tcp, 443/udp | HTTPS and HTTP/3 through Caddy |
+| 5353/udp | mDNS (`<nas-hostname>.local`) |
+
+These ports belong to the appliance. A Managed Services V2 listener cannot
+expose one of them, and a host-network listener cannot redirect to one with
+`targetPort`; validation reports `listener-reserved`. An isolated application
+may list 80 or 443 in `network.allowedHostPorts` to reach Caddy (for example
+for single sign-on through the appliance hostname), but never 22 or 5353;
+validation reports `network-policy`.
+
 ## Optional ports
 
 Syncthing, NUT, TFTP, and other optional listeners are opened only when their feature and firewall policy require them. Use Cockpit Networking or `firewall-cmd` to inspect the effective runtime policy.
