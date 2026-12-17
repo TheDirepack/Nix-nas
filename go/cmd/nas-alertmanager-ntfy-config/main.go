@@ -13,6 +13,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/hardening"
+	"github.com/TheDirepack/Nix-nas/go/internal/privfile"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 )
 
@@ -39,28 +40,24 @@ func main() {
 	}
 }
 
-// privateMode reports whether a file mode grants nothing to group or other.
-func privateMode(mode uint32) bool { return mode&0o077 == 0 }
-
-// readPrivate opens path without following symlinks and reads the same
-// descriptor it checked: a regular file with no group or other permission.
+// readPrivate reads a regular file owned by the caller with no group or other
+// permission, through the descriptor privfile checked.
 func readPrivate(path, label string) (res secret.Secret, err error) {
-	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	file, err := privfile.Open(path, os.Geteuid())
 	if err != nil {
-		return secret.Secret{}, fmt.Errorf("unable to open %s without following symlinks: %w", label, err)
-	}
-	file := os.NewFile(uintptr(fd), path) // #nosec G115 -- open succeeded
-	defer file.Close()
-	var st unix.Stat_t
-	if err := unix.Fstat(fd, &st); err != nil {
-		return secret.Secret{}, err
-	}
-	if st.Mode&unix.S_IFMT != unix.S_IFREG {
-		return secret.Secret{}, fmt.Errorf("%s must be a regular file", label)
-	}
-	if !privateMode(st.Mode) {
+		switch problem, _ := privfile.ProblemOf(err); problem {
+		case privfile.CannotOpen:
+			return secret.Secret{}, fmt.Errorf("unable to open %s without following symlinks: %w", label, errors.Unwrap(err))
+		case privfile.CannotStat:
+			return secret.Secret{}, errors.Unwrap(err)
+		case privfile.NotRegular:
+			return secret.Secret{}, fmt.Errorf("%s must be a regular file", label)
+		case privfile.WrongOwner:
+			return secret.Secret{}, fmt.Errorf("%s must be owned by the invoking user", label)
+		}
 		return secret.Secret{}, fmt.Errorf("%s must not be accessible by group or other users", label)
 	}
+	defer file.Close()
 	buf := make([]byte, maxInput)
 	n, err := io.ReadFull(file, buf)
 	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {

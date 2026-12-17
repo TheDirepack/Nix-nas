@@ -7,8 +7,7 @@ import (
 	"os"
 	"unicode/utf8"
 
-	"golang.org/x/sys/unix"
-
+	"github.com/TheDirepack/Nix-nas/go/internal/privfile"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 )
@@ -87,24 +86,24 @@ func ReadSecretStdin(r io.Reader, label string) (secret.Secret, error) {
 }
 
 // ReadPasswordFile reads one secret line from a regular file that is neither
-// a symlink nor accessible to group or other.
+// a symlink, nor accessible to group or other, nor owned by another user.
 func ReadPasswordFile(path, label string) (secret.Secret, error) {
-	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	file, err := privfile.Open(path, os.Geteuid())
 	if err != nil {
-		return secret.Secret{}, setupErrorf("Unable to open %s password file %s without following symlinks: %v", label, path, err)
-	}
-	file := os.NewFile(uintptr(fd), path)
-	defer file.Close()
-	var info unix.Stat_t
-	if err := unix.Fstat(fd, &info); err != nil {
-		return secret.Secret{}, setupErrorf("Unable to inspect %s password file %s: %v", label, path, err)
-	}
-	if info.Mode&unix.S_IFMT != unix.S_IFREG {
-		return secret.Secret{}, setupErrorf("%s password file is not a regular file: %s", label, path)
-	}
-	if info.Mode&0o077 != 0 {
+		problem, _ := privfile.ProblemOf(err)
+		switch problem {
+		case privfile.CannotOpen:
+			return secret.Secret{}, setupErrorf("Unable to open %s password file %s without following symlinks: %v", label, path, errors.Unwrap(err))
+		case privfile.CannotStat:
+			return secret.Secret{}, setupErrorf("Unable to inspect %s password file %s: %v", label, path, errors.Unwrap(err))
+		case privfile.NotRegular:
+			return secret.Secret{}, setupErrorf("%s password file is not a regular file: %s", label, path)
+		case privfile.WrongOwner:
+			return secret.Secret{}, setupErrorf("%s password file must be owned by the invoking user: %s", label, path)
+		}
 		return secret.Secret{}, setupErrorf("%s password file must not be readable or writable by group/other: %s", label, path)
 	}
+	defer file.Close()
 	buf, err := readBounded(file)
 	if err != nil {
 		if errors.Is(err, errInvalidUTF8) {

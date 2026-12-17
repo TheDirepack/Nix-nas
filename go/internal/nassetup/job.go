@@ -9,9 +9,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournal"
+	"github.com/TheDirepack/Nix-nas/go/internal/privfile"
 	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 )
@@ -43,22 +42,27 @@ type jobDocument struct {
 // A root worker additionally requires root ownership so an unprivileged
 // writer cannot substitute the request.
 func (s *Setup) readSecureJobFile(path, label string, maxBytes int) ([]byte, error) {
-	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	owner := os.Geteuid()
+	if s.Euid() == 0 {
+		owner = 0
+	}
+	file, err := privfile.Open(path, owner)
 	if err != nil {
-		return nil, setupErrorf("Unable to open %s without following symlinks", label)
-	}
-	file := os.NewFile(uintptr(fd), path)
-	defer file.Close()
-	var info unix.Stat_t
-	if err := unix.Fstat(fd, &info); err != nil {
-		return nil, setupErrorf("Unable to inspect %s", label)
-	}
-	if info.Mode&unix.S_IFMT != unix.S_IFREG || info.Mode&0o077 != 0 {
+		problem, _ := privfile.ProblemOf(err)
+		switch problem {
+		case privfile.CannotOpen:
+			return nil, setupErrorf("Unable to open %s without following symlinks", label)
+		case privfile.CannotStat:
+			return nil, setupErrorf("Unable to inspect %s", label)
+		case privfile.WrongOwner:
+			if owner == 0 {
+				return nil, setupErrorf("%s must be root-owned", label)
+			}
+			return nil, setupErrorf("%s must be owned by the invoking user", label)
+		}
 		return nil, setupErrorf("%s must be a private regular file", label)
 	}
-	if s.Euid() == 0 && info.Uid != 0 {
-		return nil, setupErrorf("%s must be root-owned", label)
-	}
+	defer file.Close()
 	value, err := io.ReadAll(io.LimitReader(file, int64(maxBytes)+1))
 	if err != nil {
 		return nil, setupErrorf("Unable to read %s", label)
