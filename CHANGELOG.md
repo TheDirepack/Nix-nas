@@ -22,7 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- Runtime: the appliance no longer ships or runs Python outside the Authentik blueprint. The alertmanager-ntfy credential renderer is the Go command `nas-alertmanager-ntfy-config` (no-follow open, private-mode check, verified secret types, atomic 0400 publish); libvirt pool parsing uses xmllint, the update probe decoder uses jq, and `pkgs.python3` left the setup, Cockpit API, preflight and update runtimes.
+- Runtime: the appliance's own control-plane code no longer runs Python; upstream packages that are Python applications (Authentik, CopyParty, `nixos-rebuild-ng`) still bring their own interpreter. The alertmanager-ntfy credential renderer is the Go command `nas-alertmanager-ntfy-config` (final component opened with `O_NOFOLLOW` in a directory only root can modify, private-mode check, verified secret types, atomic 0400 publish); libvirt pool parsing uses xmllint, the update probe decoder uses jq, and `pkgs.python3` left the setup, Cockpit API, preflight and update runtimes. `nas-update` now runs the candidate's installed-safe preflight (`NAS_PREFLIGHT_INSTALLED=1`) instead of the maintainer preflight, which needs Python and Node, and installed preflight skips the opt-in fuzz step.
 - Reliability: 28 shell pipelines of the form `producer | grep -q` raced with SIGPIPE under pipefail and could fail, or under `!` pass, at random, including the guest check that the root Cockpit TCP listener is absent. They now read their whole input, and a contract test refuses the pattern.
 
 ## 0.1.13 — 2026-12-16
@@ -31,7 +31,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Firewall: the remote-admin policy now keeps every port the appliance zone owns (SSH, HTTP, HTTPS, HTTP/3 and mDNS) reachable from the LAN once host listeners exist; previously HTTP, HTTP/3 and mDNS were dropped.
 - Firewall: listeners, forwards and applied manifests can no longer claim or redirect an appliance management port. `nas-v2 validate` refuses such a listener (`listener-reserved`), the projection refuses it again, and `firewalld-reconcile` refuses a manifest without exactly one correct management policy before calling `firewall-cmd`.
-- Gobra: new verified package `internal/firewallrule` (GOBRA-FW-01..04) with negative controls.
+- Firewall: `firewalld-reconcile` takes the configured LAN zone (`--lan-zone`) and refuses a management policy from any other ingress zone or with rich rules. Other policies with egress `HOST` cannot open a management port from the LAN, and V2 zones cannot reach SSH or mDNS on the host; forward targets and rich-rule ports count, and a portless rich rule counts as every port. V2 zones can still reach HTTP and HTTPS on the host, so the single sign-on proxy keeps working.
+- Managed services V2: a host-network listener whose `targetPort` is a management port, and `allowedHostPorts` naming SSH or mDNS, are refused at validation and again at projection.
+- Gobra: new verified package `internal/firewallrule` (GOBRA-FW-01..05) with negative controls.
 
 ## 0.1.12 — 2026-12-16
 

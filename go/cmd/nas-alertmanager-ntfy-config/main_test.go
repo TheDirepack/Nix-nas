@@ -13,6 +13,11 @@ const (
 	goodPassword = "abcdefghijklmnopqrstuvwx"
 )
 
+func TestMain(m *testing.M) {
+	trustedOwner = os.Getuid()
+	os.Exit(m.Run())
+}
+
 func write(t *testing.T, dir, name, content string, mode os.FileMode) string {
 	t.Helper()
 	p := filepath.Join(dir, name)
@@ -68,8 +73,10 @@ func TestRunReplacesExistingOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := os.ReadFile(out)
-	if !strings.Contains(string(got), goodTopic) {
-		t.Fatalf("not replaced: %q", got)
+	want := `{"ntfy": {"auth": {"basic": {"password": "` + goodPassword +
+		`", "username": "admin"}}, "notification": {"topic": "` + goodTopic + "\"}}}\n"
+	if string(got) != want {
+		t.Fatalf("output = %q, want %q", got, want)
 	}
 }
 
@@ -91,6 +98,19 @@ func TestRunRejections(t *testing.T) {
 			}
 			return link, write(t, dir, "pw", goodPassword, 0o400)
 		}, "without following symlinks"},
+		{"group-writable directory", func(dir string) (string, string) {
+			shared := filepath.Join(dir, "shared")
+			if err := os.Mkdir(shared, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(shared, 0o770); err != nil {
+				t.Fatal(err)
+			}
+			return write(t, shared, "topic", goodTopic, 0o400), write(t, dir, "pw", goodPassword, 0o400)
+		}, "writable by an account other than root"},
+		{"relative", func(dir string) (string, string) {
+			return "topic", write(t, dir, "pw", goodPassword, 0o400)
+		}, "unable to open ntfy topic"},
 		{"non-regular", func(dir string) (string, string) {
 			return dir, write(t, dir, "pw", goodPassword, 0o400)
 		}, "regular file"},

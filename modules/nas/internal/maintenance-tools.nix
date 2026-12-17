@@ -141,6 +141,7 @@ CURL_CONFIG
       config.services.firewalld.package
       pkgs.coreutils
       pkgs.curl
+      pkgs.diffutils
       pkgs.findutils
       pkgs.gawk
       pkgs.git
@@ -154,6 +155,7 @@ CURL_CONFIG
       pkgs.nut
       pkgs.skopeo
       pkgs.systemd
+      pkgs.util-linux
       pkgs.zfs
     ];
     text = ''
