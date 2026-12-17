@@ -1,11 +1,10 @@
-{ config, lib, pkgs, nasInternal, ... }:
+{ config, lib, nasInternal, ... }:
 
 let
   cfg = config.nas;
   obs = cfg.observability;
-  inherit (nasInternal) failureAlert;
+  inherit (nasInternal) failureAlert nasKeepass;
   credentialPath = "/run/nas-alertmanager-ntfy/config.yml";
-  renderConfig = ../../../scripts/lib/render-alertmanager-ntfy-config.py;
 in
 {
   config = lib.mkIf (obs.enable && cfg.alerting.enable) {
@@ -34,7 +33,7 @@ in
         RemainAfterExit = true;
         RuntimeDirectory = "nas-alertmanager-ntfy";
         RuntimeDirectoryMode = "0700";
-        ExecStart = "${pkgs.python3}/bin/python3 ${renderConfig}";
+        ExecStart = "${nasKeepass}/bin/nas-alertmanager-ntfy-config";
         NoNewPrivileges = true;
         PrivateTmp = true;
         PrivateDevices = true;

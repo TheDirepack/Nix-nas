@@ -36,17 +36,22 @@ skip() {
 }
 
 write_status() {
-  local result="$1"
+  local result="$1" index
   [[ -n "$status_file" ]] || return 0
-  python3 - "$status_file" "$result" "${incomplete[@]}" <<'PY'
-import json
-import pathlib
-import sys
-path = pathlib.Path(sys.argv[1])
-payload = {"result": sys.argv[2], "incompleteChecks": sys.argv[3:]}
-path.parent.mkdir(parents=True, exist_ok=True)
-path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-PY
+  mkdir -p -- "$(dirname -- "$status_file")"
+  {
+    if ((${#incomplete[@]})); then
+      printf '{\n  "incompleteChecks": [\n'
+      for index in "${!incomplete[@]}"; do
+        printf '    "%s"' "${incomplete[index]}"
+        if ((index + 1 < ${#incomplete[@]})); then printf ',\n'; else printf '\n'; fi
+      done
+      printf '  ],\n'
+    else
+      printf '{\n  "incompleteChecks": [],\n'
+    fi
+    printf '  "result": "%s"\n}\n' "$result"
+  } >"$status_file"
 }
 
 # Development preflight tolerates the known generated locations that documented
@@ -56,36 +61,47 @@ PY
 if [[ "${NAS_PREFLIGHT_VERIFY_MANIFEST:-0}" == "1" ]]; then
   export NAS_STRUCTURE_STRICT=1
 fi
-step "repository structure" ./scripts/validate-structure.py
-step "V2 architecture boundary" ./scripts/check-architecture-boundary.py
-step "version metadata" ./scripts/check-version.py
-step "mkForce policy" ./scripts/check-mkforce.py
-step "repository data" ./scripts/validate-repository-data.py
-step "documentation links" ./scripts/validate-doc-links.py
-step "custom executable test inventory" ./scripts/validate-test-inventory.py
-step "static security boundaries" ./scripts/security-static-scan.py
-step "Python syntax" ./scripts/validate-python-syntax.py
+# The installed appliance runs no Python: nas-preflight sets
+# NAS_PREFLIGHT_INSTALLED=1 and the Python-based source validators, manifest
+# generation and unit tests stay with maintainers and CI.
+if [[ "${NAS_PREFLIGHT_INSTALLED:-0}" == "1" ]]; then
+  skip python-source-checks "Python source validators and manifest generation are maintainer-only"
+else
+  step "repository structure" ./scripts/validate-structure.py
+  step "V2 architecture boundary" ./scripts/check-architecture-boundary.py
+  step "version metadata" ./scripts/check-version.py
+  step "mkForce policy" ./scripts/check-mkforce.py
+  step "repository data" ./scripts/validate-repository-data.py
+  step "documentation links" ./scripts/validate-doc-links.py
+  step "custom executable test inventory" ./scripts/validate-test-inventory.py
+  step "static security boundaries" ./scripts/security-static-scan.py
+  step "Python syntax" ./scripts/validate-python-syntax.py
 
-fresh_manifest="$(mktemp "${TMPDIR:-/tmp}/nas-preflight-manifest.XXXXXX")"
-step "fresh manifest generation" python3 "$repo_root/scripts/lib/manifest.py" --root "$repo_root" --out "$fresh_manifest"
-step "fresh manifest verification" sha256sum --check --status "$fresh_manifest"
+  fresh_manifest="$(mktemp "${TMPDIR:-/tmp}/nas-preflight-manifest.XXXXXX")"
+  step "fresh manifest generation" python3 "$repo_root/scripts/lib/manifest.py" --root "$repo_root" --out "$fresh_manifest"
+  step "fresh manifest verification" sha256sum --check --status "$fresh_manifest"
+fi
 
 # Generated fuzz/property work is deliberately opt-in during preflight. The
 # canonical runner owns parallelization and Hypothesis owns input generation;
 # preflight must not maintain a second seed/case-count mutation path. Contract
 # checks of preflight itself set NAS_PREFLIGHT_SKIP_FUZZ to prevent recursion.
 if [[ "${NAS_PREFLIGHT_INCLUDE_FUZZ:-0}" == "1" && "${NAS_PREFLIGHT_SKIP_FUZZ:-0}" != "1" ]]; then
-  step "smart fuzz and executable contracts" ./scripts/run-fuzz.py
+  if [[ "${NAS_PREFLIGHT_INSTALLED:-0}" == "1" ]]; then
+    skip fuzz "Fuzz and executable contracts are maintainer-only"
+  else
+    step "smart fuzz and executable contracts" ./scripts/run-fuzz.py
+  fi
 fi
 
-if [[ "${NAS_PREFLIGHT_SKIP_TESTS:-0}" != "1" ]]; then
+if [[ "${NAS_PREFLIGHT_SKIP_TESTS:-0}" != "1" && "${NAS_PREFLIGHT_INSTALLED:-0}" != "1" ]]; then
   step "Python behavior and contracts" ./scripts/run-unit-tests.py --quiet --timeout "$unit_test_timeout" --jobs "${NAS_UNIT_TEST_JOBS:-4}" --group fast
   step "Maintainer core integration tests" ./scripts/run-unit-tests.py --quiet --timeout "$unit_test_timeout" --jobs 1 --pattern 'test_maintainer_core.py'
   step "Maintainer matrix integration tests" ./scripts/run-unit-tests.py --quiet --timeout "$unit_test_timeout" --jobs 1 --pattern 'test_maintainer_matrix.py'
   step "Maintainer release integration tests" ./scripts/run-unit-tests.py --quiet --timeout "$unit_test_timeout" --jobs 1 --pattern 'test_maintainer_release.py'
   step "Tooling contract tests" ./scripts/run-unit-tests.py --quiet --timeout "$unit_test_timeout" --jobs 1 --pattern 'test_contract_tooling.py'
 else
-  skip python-tests "Python behavior tests disabled by NAS_PREFLIGHT_SKIP_TESTS"
+  skip python-tests "Python behavior tests disabled by NAS_PREFLIGHT_SKIP_TESTS or the installed appliance"
 fi
 
 printf '\n==> shell syntax\n'
@@ -138,7 +154,7 @@ else
   skip authentik-fixture "nas-identity-sync and Go are unavailable"
 fi
 
-if [[ "${NAS_PREFLIGHT_VERIFY_MANIFEST:-0}" == "1" ]]; then
+if [[ "${NAS_PREFLIGHT_VERIFY_MANIFEST:-0}" == "1" && "${NAS_PREFLIGHT_INSTALLED:-0}" != "1" ]]; then
   manifest_tmp="$(mktemp -d "${TMPDIR:-/tmp}/nas-manifest-preflight.XXXXXX")"
   manifest_path="$manifest_tmp/MANIFEST.sha256"
   export MANIFEST_PATH="$manifest_path"

@@ -107,7 +107,7 @@ start_browser_port_forward() {
   nas_vm_cleanup_add stop_browser_port_forward
   if ! timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
     "$TEST_TIMEOUT" bash -c \
-    'until ss -tln | grep -Eq "'"$public_address"':'"$public_port"'[[:space:]]"; do sleep 1; done'; then
+    'until ss -tln | grep -E "'"$public_address"':'"$public_port"'[[:space:]]" >/dev/null; do sleep 1; done'; then
     cat "$BROWSER_PORT_FORWARD_LOG" >&2 || true
     fail "timed out waiting for the browser callback port $public_port"
   fi
@@ -427,9 +427,9 @@ log "Locked-state and configuration checks"
 wait_active nas-cockpit-sso.service
 [[ -S /run/nas-cockpit-sso/ws.sock ]] || fail "Cockpit permissioned Unix listener is missing"
 ! ss -ltnp | grep -F 'cockpit-ws' || fail "Unauthenticated Cockpit root bridge opened a TCP listener"
-! ss -tln | grep -Eq ':9092[[:space:]]' || fail "Unauthenticated root Cockpit TCP listener is exposed"
+! ss -tln | grep -E ':9092[[:space:]]' >/dev/null || fail "Unauthenticated root Cockpit TCP listener is exposed"
 wait_active nas-first-start.service
-systemctl show nas-first-start.service --property=RemainAfterExit --value | grep -qx yes
+systemctl show nas-first-start.service --property=RemainAfterExit --value | grep -x yes >/dev/null
 jq -e '.schemaVersion == 2 and (.status | type == "string")' /var/lib/nas-first-start/status.json >/dev/null
 systemctl restart nas-first-start.service
 wait_active nas-first-start.service
@@ -654,7 +654,7 @@ if [[ "$PACKAGE_UPGRADE" == 1 ]]; then
   nas-setup status | jq -e '.runtimeSecretsActive and .poolPresent and .datasetPresent and .setupState' >/dev/null
   [[ -s /var/lib/nas-control/services.yaml ]] || fail "missing initialized desired-state authority"
   [[ -s "$keepass_database" ]] || fail "missing initialized KeePassXC authority"
-  findmnt -n -o FSTYPE,SOURCE,TARGET /tank | grep -q '^zfs tank/nas /tank$'
+  findmnt -n -o FSTYPE,SOURCE,TARGET /tank | grep '^zfs tank/nas /tank$' >/dev/null
   pass "initialized core OS package-upgrade fixture"
   exit 0
 fi
@@ -666,10 +666,10 @@ wait_oneshot_completed nas-managed-services-authentik-reconcile.service
 pass "managed Authentik projection executes after secret activation"
 [[ "$(getent passwd akadmin)" == "" ]] || fail "bootstrap administrator was not retired after first run"
 # Capability bytes must never reach backend or proxy logs.
-if journalctl -u nas-setup-api --no-pager 2>/dev/null | grep -Eo '[0-9a-f]{48}' | grep -q .; then
+if journalctl -u nas-setup-api --no-pager 2>/dev/null | grep -Eo '[0-9a-f]{48}' | grep . >/dev/null; then
   fail "setup capability bytes reached the backend log"
 fi
-if grep '/setup/api' /var/log/caddy/access.log 2>/dev/null | grep -Eo '[0-9a-f]{48}' | grep -q .; then
+if grep '/setup/api' /var/log/caddy/access.log 2>/dev/null | grep -Eo '[0-9a-f]{48}' | grep . >/dev/null; then
   fail "setup capability bytes reached the proxy log"
 fi
 pass "setup capability bytes are absent from backend and proxy logs"
@@ -693,7 +693,7 @@ curl --fail --silent --show-error \
   fail "permanent administrator home is not on the ZFS data root"
 [[ -d /tank/homes/nasadmin ]] || fail "permanent administrator ZFS home is missing"
 [[ ! -e /home/nasadmin ]] || fail "permanent administrator data was created on the system partition"
-findmnt -n -o FSTYPE -T /tank/homes/nasadmin | grep -qx zfs || \
+findmnt -n -o FSTYPE -T /tank/homes/nasadmin | grep -x zfs >/dev/null || \
   fail "permanent administrator home is not backed by ZFS"
 administrator_login_log=/tmp/nas-administrator-login.log
 rm -f -- "$administrator_login_log"
@@ -776,7 +776,7 @@ if [[ "$(stat -c '%a:%U:%G' /tank/shares/users/alice)" != "2770:copyparty:copypa
   stat -c '%a:%U:%G %n' /tank/shares/users/alice >&2 || true
   fail "Alice's personal share directory has unexpected ownership or mode"
 fi
-findmnt -n -o FSTYPE,SOURCE,TARGET /tank | grep -q '^zfs tank/nas /tank$'
+findmnt -n -o FSTYPE,SOURCE,TARGET /tank | grep '^zfs tank/nas /tank$' >/dev/null
 nas-managed-services-control status | jq -e '.schemaVersion == 3 and (.services | length > 0)' >/dev/null
 pass "nas-managed-services-control status reports the V2 authority"
 nas-managed-services-control document | jq -e '.document.services | type == "object"' >/dev/null
@@ -1061,16 +1061,16 @@ fi
 pass "protected proxy routes fail closed and recover after Authentik outage"
 proxy_headers="$(curl --silent --show-error --insecure --dump-header - --output /dev/null \
   --resolve "$PUBLIC_HOST:443:127.0.0.1" "https://$PUBLIC_HOST/")"
-printf '%s\n' "$proxy_headers" | grep -Eiq '^X-Content-Type-Options:[[:space:]]*nosniff[[:space:]]*$' || fail "proxy is missing nosniff header"
-printf '%s\n' "$proxy_headers" | grep -Eiq '^Referrer-Policy:[[:space:]]*no-referrer[[:space:]]*$' || fail "proxy is missing no-referrer policy"
-printf '%s\n' "$proxy_headers" | grep -Eiq '^Permissions-Policy:[[:space:]]*camera=\(\), microphone=\(\), geolocation=\(\)[[:space:]]*$' || fail "proxy is missing restricted permissions policy"
-printf '%s\n' "$proxy_headers" | grep -Eiq '^Server:' && fail "proxy exposed a Server response header"
+printf '%s\n' "$proxy_headers" | grep -Ei '^X-Content-Type-Options:[[:space:]]*nosniff[[:space:]]*$' >/dev/null || fail "proxy is missing nosniff header"
+printf '%s\n' "$proxy_headers" | grep -Ei '^Referrer-Policy:[[:space:]]*no-referrer[[:space:]]*$' >/dev/null || fail "proxy is missing no-referrer policy"
+printf '%s\n' "$proxy_headers" | grep -Ei '^Permissions-Policy:[[:space:]]*camera=\(\), microphone=\(\), geolocation=\(\)[[:space:]]*$' >/dev/null || fail "proxy is missing restricted permissions policy"
+printf '%s\n' "$proxy_headers" | grep -Ei '^Server:' >/dev/null && fail "proxy exposed a Server response header"
 pass "proxy response hardening headers are present and server identity is suppressed"
 
 log "Firewall fail-closed behavior from an independent untrusted namespace"
 [[ "$(firewall-cmd --get-default-zone)" == drop ]] || fail "firewalld default zone is not fail-closed drop"
 trusted_zone="${NAS_TEST_FIREWALL_ZONE:-nas-lan}"
-firewall-cmd --get-active-zones | grep -q "^${trusted_zone}$" || fail "trusted NAS firewall zone is not active"
+firewall-cmd --get-active-zones | grep "^${trusted_zone}$" >/dev/null || fail "trusted NAS firewall zone is not active"
 for service in ssh http https mdns; do
   firewall-cmd --zone="$trusted_zone" --query-service="$service" >/dev/null || fail "trusted zone is missing $service"
 done
@@ -1609,7 +1609,7 @@ jq .document /tmp/nas-v2-oci-original.json >/tmp/nas-v2-oci-remove.json
 nas-managed-services-control replace-json-document - "$oci_revision" \
   </tmp/nas-v2-oci-remove.json >/tmp/nas-v2-oci-remove-result.json
 wait_inactive nas-v2-vm-oci-probe.service
-! systemctl --failed --no-legend --plain | grep -Fq 'nas-v2-vm-oci-probe.service' ||
+! systemctl --failed --no-legend --plain | grep -F 'nas-v2-vm-oci-probe.service' >/dev/null ||
   fail "removed OCI service retained failed systemd state"
 [[ ! -e /run/containers/systemd/nas-v2-vm-oci-probe.container ]] || fail "removed OCI Quadlet projection remains"
 [[ ! -e /run/containers/systemd/nas-v2-net-vm-oci-probe.network ]] || fail "removed OCI network projection remains"
@@ -1620,7 +1620,7 @@ wait_inactive nas-v2-vm-oci-probe.service
 systemctl start nas-managed-services-authentik-reconcile.service
 wait_oneshot_completed nas-managed-services-authentik-reconcile.service
 grep -B3 -F 'name: "application.vm-oci-probe.access"' /var/lib/authentik/nas-managed/nas-managed-services-v2.yaml |
-  grep -Fq 'state: absent' || fail "removed OCI authorization capability tombstone is missing"
+  grep -F 'state: absent' >/dev/null || fail "removed OCI authorization capability tombstone is missing"
 jq -e '(.groups | index("application.vm-oci-probe.access")) == null' \
   /var/lib/nas-control/authentik-v2-objects.json >/dev/null ||
   fail "removed OCI authorization capability remains in the object manifest"
@@ -1674,6 +1674,9 @@ ntfy_recovered_code="$(curl --silent --output /tmp/nas-alert-ntfy-recovered.json
   -H 'Content-Type: application/json' --data-binary "$alert_payload" \
   http://127.0.0.1:9093/api/v2/alerts)"
 [[ "$ntfy_recovered_code" == 200 ]] || fail "Alertmanager did not accept an alert after ntfy restart (HTTP $ntfy_recovered_code)"
+[[ "$(systemctl show --property=ExecStart --value nas-alertmanager-ntfy-config.service)" == *bin/nas-alertmanager-ntfy-config* ]] || \
+  fail "alertmanager-ntfy credentials were not rendered by nas-alertmanager-ntfy-config"
+[[ "$(stat -c %a /run/nas-alertmanager-ntfy/config.yml)" == 400 ]] || fail "alertmanager-ntfy runtime config is not mode 0400"
 python3 - "$TEST_TIMEOUT" <<'VERIFY_NTFY'
 import base64
 import json
@@ -1708,9 +1711,9 @@ pass "Alertmanager remains available during ntfy outage and the ntfy bridge reco
   fail "nas-alert accepted a CRLF header-injection title"
 grep -q 'one line' /tmp/nas-alert-header-injection.log
 nas-alert 'QEMU integration test' 'NixOS NAS notification path is healthy.'
-find /nix/store -maxdepth 4 -type d -path '/nix/store/*-cockpit-zfs-*/share/cockpit/zfs' -print -quit | grep -q .
+find /nix/store -maxdepth 4 -type d -path '/nix/store/*-cockpit-zfs-*/share/cockpit/zfs' -print -quit | grep . >/dev/null
 find /nix/store -maxdepth 8 -type f \
-  -path '/nix/store/*-cockpit-nas-management/share/cockpit/nas/docs/index.html' -print -quit | grep -q .
+  -path '/nix/store/*-cockpit-nas-management/share/cockpit/nas/docs/index.html' -print -quit | grep . >/dev/null
 pass "observability stack, notification delivery, and Cockpit assets are present"
 
 log "Cockpit protected-restart action"
@@ -1913,7 +1916,7 @@ pass "V2 applications recover after same-boot activation and activation rollback
 
 log "Final state"
 python3 "$CONFIG_DIR/tests/vm/oci-probe.py" verify --stage secret-reactivation
-zpool status -x tank | grep -Eq 'pool .tank. is healthy|all pools are healthy'
+zpool status -x tank | grep -E 'pool .tank. is healthy|all pools are healthy' >/dev/null
 systemctl --failed --no-legend --plain | grep -Ev '(^$|nas-health-alert@)' >/tmp/nas-failed-final || true
 [[ ! -s /tmp/nas-failed-final ]] || { cat /tmp/nas-failed-final >&2; fail "unexpected failed units remain"; }
 printf '\nALL NIXOS NAS VM TESTS PASSED\n'

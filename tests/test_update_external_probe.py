@@ -2,10 +2,8 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import shlex
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 
@@ -20,7 +18,7 @@ class ExternalProbeTests(unittest.TestCase):
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.bash = self.host_tool("bash")
-        (self.bin / "python3").symlink_to(sys.executable)
+        (self.bin / "jq").symlink_to(self.host_tool("jq"))
         (self.bin / "timeout").symlink_to(self.host_tool("timeout"))
         # nas-update declares coreutils in its runtime inputs; the fixture PATH
         # only needs the commands the extracted function actually runs.
@@ -60,10 +58,10 @@ class ExternalProbeTests(unittest.TestCase):
         stdin: str | None = None,
     ):
         if decoder is not None:
-            python = self.bin / "python3"
-            python.unlink()
-            python.write_text(f"#!{self.bash}\nset -euo pipefail\n" + decoder, encoding="utf-8")
-            python.chmod(0o755)
+            jq = self.bin / "jq"
+            jq.unlink()
+            jq.write_text(f"#!{self.bash}\nset -euo pipefail\n" + decoder, encoding="utf-8")
+            jq.chmod(0o755)
         if conditional:
             invocation = "if external_management_probe; then exit 0; else exit $?; fi"
         scheduling = ""
@@ -131,19 +129,17 @@ class ExternalProbeTests(unittest.TestCase):
         self.assert_blocked(result, 47)
         self.assertIn("decoder failed", result.stderr)
 
-    def test_recursive_json_decoder_failure_has_no_traceback_or_launch(self):
-        # Python 3.14's C decoder is iterative; exercise the recursive stdlib decoder too.
-        setup = (
-            "import json, json.scanner, sys; "
-            "json._default_decoder.scan_once = json.scanner.py_make_scanner(json._default_decoder); "
-            "sys.argv = sys.argv[1:]; exec(compile(sys.stdin.read(), '<probe-validator>', 'exec'))"
-        )
-        raw = "[" + json.dumps(str(self.probe)) + "," + "[" * 2000 + "0" + "]" * 2000 + "]"
-        result = self.run_probe(raw, decoder=f'exec {shlex.quote(sys.executable)} -c {shlex.quote(setup)} "$@"\n')
+    def test_deeply_nested_json_fails_without_launch(self):
+        raw = "[" + json.dumps(str(self.probe)) + "," + "[" * 20000 + "0" + "]" * 20000 + "]"
+        result = self.run_probe(raw)
         self.assert_blocked(result, 1)
         self.assertIn("external probe command must be valid JSON", result.stderr)
-        self.assertNotIn("Traceback", result.stderr)
         self.assertNotIn("External management probe command is empty.", result.stderr)
+
+    def test_escaped_surrogate_text_is_a_valid_argument(self):
+        result = self.run_probe(json.dumps([str(self.probe), "\\ud800", "\U0001f600"]))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.args.read_bytes(), "\\ud800\0\U0001f600\0".encode())
 
     def test_decoder_failure_without_output_preserves_native_exit(self):
         result = self.run_probe("[]", decoder="exit 47\n")

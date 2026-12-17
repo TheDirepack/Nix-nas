@@ -42,8 +42,7 @@ class UpdateRuntimeTests(unittest.TestCase):
         # the declared coreutils package must provide both tools.
         self.link_tool("pkgs.coreutils", "mktemp")
         self.link_tool("pkgs.coreutils", "rm")
-        self.package_bin("pkgs.python3").mkdir(parents=True, exist_ok=True)
-        (self.package_bin("pkgs.python3") / "python3").symlink_to(sys.executable)
+        self.link_tool("pkgs.jq", "jq")
         self.stub("pkgs.systemd", "systemctl")
         self.stub("pkgs.zfs", "zpool")
         self.stub("pkgs.zfs", "zfs")
@@ -169,7 +168,6 @@ class UpdateRuntimeTests(unittest.TestCase):
             with self.subTest(command=invalid):
                 result = self.run_function(
                     "external_management_probe",
-                    inherited=("pkgs.python3",),
                     NAS_UPDATE_EXTERNAL_PROBE_COMMAND_JSON=json.dumps(invalid),
                 )
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
@@ -220,7 +218,6 @@ class UpdateRuntimeTests(unittest.TestCase):
         before = {path.relative_to(self.root) for path in self.root.rglob("*")}
         result = self.run_function(
             "external_management_probe",
-            inherited=("pkgs.python3",),
             NAS_UPDATE_EXTERNAL_PROBE_COMMAND_JSON=json.dumps([str(self.probe), "bad\0arg"]),
         )
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)

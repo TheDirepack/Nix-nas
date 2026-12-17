@@ -138,7 +138,7 @@ log "Verify encrypted fixture starts locked"
 wait_active nas-cockpit-sso.service
 [[ -S /run/nas-cockpit-sso/ws.sock ]] || fail "Cockpit permissioned Unix listener is missing"
 ! ss -ltnp | grep -F 'cockpit-ws' || fail "Unauthenticated Cockpit root bridge opened a TCP listener"
-! ss -tln | grep -Eq ':9092[[:space:]]' || fail "Unauthenticated root Cockpit TCP listener is exposed"
+! ss -tln | grep -E ':9092[[:space:]]' >/dev/null || fail "Unauthenticated root Cockpit TCP listener is exposed"
 [[ ! -e /run/nas-secrets/ready ]] || fail "runtime secrets were unexpectedly active"
 ! systemctl is-active --quiet nas-protected-services.target || fail "protected services started before unlock"
 [[ ! -e /run/nas-control/effective.json ]] || fail "managed state was compiled before unlock"
@@ -291,7 +291,7 @@ for step in create keylocation fingerprint canmount unmount unload-key; do
     fail "failed ZFS bootstrap after $step left the transient tank/nas dataset behind"
   }
   zfs list -H tank/nas-preserved >/dev/null || fail "fault injection damaged the preserved encryption root"
-  if find /run -maxdepth 1 -name 'nas-zfs-bootstrap.*' -type f -print -quit | grep -q .; then
+  if find /run -maxdepth 1 -name 'nas-zfs-bootstrap.*' -type f -print -quit | grep . >/dev/null; then
     fail "failed ZFS bootstrap after $step leaked a temporary root key file"
   fi
   pass "failure after $step removes the newly-created encrypted dataset and temporary key"
@@ -323,7 +323,7 @@ if retry_on_operation_busy run_as_admin_with_stdin "$(nas_vm_ordinary_wait_secon
 fi
 grep -Fq 'publish recovery key:' /tmp/nas-zfs-export-blocked.log
 [[ -f "$blocked_output/marker" ]] || fail "failed publication damaged the existing destination"
-if find /tmp -maxdepth 1 -type d -name '.nas-zfs-key-*' -print -quit | grep -q .; then
+if find /tmp -maxdepth 1 -type d -name '.nas-zfs-key-*' -print -quit | grep . >/dev/null; then
   fail "failed publication left a recovery-key staging directory"
 fi
 rm -- "$blocked_output/marker"

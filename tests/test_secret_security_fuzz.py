@@ -10,13 +10,19 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SERVICES = ROOT / "services"
 TESTS = ROOT / "tests"
+STRENGTH_MESSAGES = (
+    "KeePass database password must contain at least 16 characters",
+    "KeePass database password must use at least 6 different characters",
+    "KeePass database password must differ from the administrator password",
+    "KeePass database password is too weak",
+)
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 if str(TESTS) not in sys.path:
     sys.path.insert(0, str(TESTS))
 
 try:
-    from hypothesis import HealthCheck, event, given, settings, strategies as st
+    from hypothesis import HealthCheck, event, example, given, settings, strategies as st
 except ImportError:
     HAS_HYPOTHESIS = False
 else:
@@ -73,6 +79,8 @@ if HAS_HYPOTHESIS:
                 ),
             ),
         )
+        @example(password="password", administrator=None)
+        @example(password="KeePass database password must contain", administrator=None)
         def test_go_strength_floor_matches_the_specification(self, password: str, administrator: str | None) -> None:
             """Differential: StrongKeePassPassword agrees with the written rule."""
             if not password:
@@ -96,7 +104,12 @@ if HAS_HYPOTHESIS:
             event("strong" if expected else "weak")
             self.assertEqual(result.returncode == 0, expected, result.stderr)
             if len(password) >= 8:
-                self.assertNotIn(password, result.stderr)
+                # The fixed refusal messages contain words such as "password"
+                # and "characters"; only text beyond them can be an echo.
+                residue = result.stderr
+                for message in STRENGTH_MESSAGES:
+                    residue = residue.replace(message, "")
+                self.assertNotIn(password, residue)
 
 else:
 
