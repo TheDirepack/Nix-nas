@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.1.22 — 2026-12-17
+
+### Changed
+
+- Gobra negative controls are complete: every package with a `gobra.json` (now including `cmd/nas-keepass-setup`, `cmd/nas-secrets` and `cmd/nas-unlock-api`) has controls, a negative run fails when any verified file with a postcondition has no mutation, the shard builder fails on a control without a job, and the requirements register lists every requirement without a control with its reason.
+
 ## 0.1.21 — 2026-12-16
 
 ### Changed
