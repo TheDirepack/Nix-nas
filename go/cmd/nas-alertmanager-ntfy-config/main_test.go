@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -150,6 +151,41 @@ func TestRunRejections(t *testing.T) {
 			}
 			if _, statErr := os.Stat(out); !os.IsNotExist(statErr) {
 				t.Fatal("output written despite rejection")
+			}
+		})
+	}
+}
+
+func TestRejectArguments(t *testing.T) {
+	cases := []struct {
+		name    string
+		args    []string
+		code    int
+		stdout  bool
+		message string
+	}{
+		{"help", []string{"-h"}, 0, true, "usage: nas-alertmanager-ntfy-config"},
+		{"long help", []string{"--help"}, 0, true, "usage: nas-alertmanager-ntfy-config"},
+		{"fuzz path", []string{"--fuzz-../escape"}, 2, false, "takes no arguments"},
+		{"empty argument", []string{""}, 2, false, "takes no arguments"},
+		{"help with operand", []string{"-h", "extra"}, 2, false, "takes no arguments"},
+		{"fixed path override", []string{"/tmp/topic", "/tmp/pw"}, 2, false, "takes no arguments"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			code := rejectArguments(tc.args, &stdout, &stderr)
+			if code != tc.code {
+				t.Fatalf("exit %d, want %d", code, tc.code)
+			}
+			if tc.stdout {
+				if !strings.Contains(stdout.String(), tc.message) || stderr.Len() != 0 {
+					t.Fatalf("stdout %q stderr %q", stdout.String(), stderr.String())
+				}
+				return
+			}
+			if !strings.Contains(stderr.String(), usageLine) || !strings.Contains(stderr.String(), tc.message) || stdout.Len() != 0 {
+				t.Fatalf("stdout %q stderr %q", stdout.String(), stderr.String())
 			}
 		})
 	}
