@@ -334,7 +334,7 @@ func TestRegenerationTimers(t *testing.T) {
 		}
 	})
 	t.Run("failure keeps schedulers paused for manual recovery", func(t *testing.T) {
-		got := exercise(t, true, "find", false, []string{"identity-second.timer", "syncthing.timer"})
+		got := exercise(t, true, "fs-clear", false, []string{"identity-second.timer", "syncthing.timer"})
 		mustErr(t, got.err, "injected")
 		if len(got.active) != 0 || startsTimer(got.calls) >= 0 {
 			t.Fatalf("active %v", got.active)
@@ -351,7 +351,7 @@ func TestRegenerationTimers(t *testing.T) {
 		got := exercise(t, true, "", true, []string{"identity-second.timer", "syncthing.timer"})
 		mustErr(t, got.err, "timer stop failed")
 		for _, call := range got.calls {
-			if call[0] == "find" || (hasPrefix(call, []string{"systemctl", "stop"}) && hasInfix(call, "authentik.service")) {
+			if call[0] == "fs-clear" || (hasPrefix(call, []string{"systemctl", "stop"}) && hasInfix(call, "authentik.service")) {
 				t.Fatalf("unexpected %v", call)
 			}
 		}
@@ -385,8 +385,8 @@ func TestRegenerationTimers(t *testing.T) {
 				t.Fatalf("%s", call)
 			}
 		}
-		if runner.findLine("find "+filepath.Join(root, "authentik")+" -mindepth 1 -delete") == nil ||
-			runner.findLine("find "+filepath.Join(root, "postgresql")+" -mindepth 1 -delete") == nil {
+		if runner.findLine("fs-clear "+filepath.Join(root, "authentik")) == nil ||
+			runner.findLine("fs-clear "+filepath.Join(root, "postgresql")) == nil {
 			t.Fatalf("%v", runner.lines())
 		}
 	})
@@ -594,7 +594,7 @@ func TestBackingDirectoriesAreNotApplicationAuthorizationState(t *testing.T) {
 	if strings.Contains(rendered, "nas_allow_") || strings.Contains(rendered, "nas_deny_") || strings.Contains(rendered, "/guest") {
 		t.Fatalf("%s", rendered)
 	}
-	if runner.calls[0].line() != "install -d -m 2770 -o copyparty -g copyparty "+s.Cfg.ShareRoot {
+	if runner.calls[0].line() != "fs-mkdir 2770 copyparty:copyparty "+s.Cfg.ShareRoot {
 		t.Fatalf("%v", runner.lines())
 	}
 }

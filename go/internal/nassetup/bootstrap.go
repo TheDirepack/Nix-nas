@@ -106,12 +106,7 @@ func (s *Setup) regenerateBootIdentityDatabases(controlRoot string) (regenerated
 		return fail(err)
 	}
 	for _, name := range []string{"authentik", "authentik-credentials", "postgresql"} {
-		path := filepath.Join(controlRoot, name)
-		info, err := os.Lstat(path)
-		if err != nil || !info.IsDir() {
-			continue
-		}
-		if _, err := s.runRoot([]string{"find", path, "-mindepth", "1", "-delete"}, RunOpts{Timeout: 60 * time.Second}); err != nil {
+		if err := s.FS.ClearDir(filepath.Join(controlRoot, name)); err != nil {
 			return fail(err)
 		}
 	}

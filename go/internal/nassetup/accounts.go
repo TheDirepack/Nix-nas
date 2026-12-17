@@ -319,11 +319,11 @@ type adminState struct {
 func (s *Setup) finalizeLocalAdministrator(username Username) (adminState, error) {
 	name := username.String()
 	owner := name + ":users"
-	if _, err := s.runRoot([]string{"chown", owner, filepath.Dir(s.Cfg.KeepassDatabase)}, RunOpts{}); err != nil {
+	if err := s.FS.Chown(filepath.Dir(s.Cfg.KeepassDatabase), name, "users"); err != nil {
 		return adminState{}, err
 	}
-	if _, err := os.Stat(s.Cfg.KeepassDatabase); err == nil {
-		if _, err := s.runRoot([]string{"chown", owner, s.Cfg.KeepassDatabase}, RunOpts{}); err != nil {
+	if _, err := os.Lstat(s.Cfg.KeepassDatabase); err == nil {
+		if err := s.FS.Chown(s.Cfg.KeepassDatabase, name, "users"); err != nil {
 			return adminState{}, err
 		}
 	}
@@ -397,10 +397,7 @@ func (s *Setup) personalSharePaths(accounts []shareAccount) []string {
 // provisionShareDirectories prepares backing directories independently of
 // Authentik application assignments.
 func (s *Setup) provisionShareDirectories(accounts []shareAccount) ([]string, error) {
-	install := func(path string) error {
-		_, err := s.runRoot([]string{"install", "-d", "-m", "2770", "-o", "copyparty", "-g", "copyparty", path}, RunOpts{})
-		return err
-	}
+	install := func(path string) error { return s.FS.MkdirOwned(path, "copyparty", "copyparty", 0o2770) }
 	if err := install(s.Cfg.ShareRoot); err != nil {
 		return nil, err
 	}
