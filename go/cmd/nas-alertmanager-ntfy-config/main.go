@@ -18,7 +18,7 @@ import (
 
 const (
 	topicPath    = "/run/nas-secrets/observability/ntfy-topic"
-	passwordPath = "/run/nas-secrets/observability/ntfy-admin-password"
+	passwordPath = "/run/nas-secrets/observability/ntfy-admin-password" // #nosec G101 -- a path, not a credential
 	outputPath   = "/run/nas-alertmanager-ntfy/config.yml"
 
 	// maxInput is one byte beyond the longest accepted value so an oversize
@@ -42,10 +42,13 @@ func main() {
 // privateMode reports whether a file mode grants nothing to group or other.
 func privateMode(mode uint32) bool { return mode&0o077 == 0 }
 
-// readPrivate opens path without following symlinks and reads the same
+// readPrivate opens path with no symlink in any component and reads the same
 // descriptor it checked: a regular file with no group or other permission.
 func readPrivate(path, label string) (res secret.Secret, err error) {
-	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	fd, err := unix.Openat2(unix.AT_FDCWD, path, &unix.OpenHow{
+		Flags:   unix.O_RDONLY | unix.O_NONBLOCK | unix.O_CLOEXEC,
+		Resolve: unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS,
+	})
 	if err != nil {
 		return secret.Secret{}, fmt.Errorf("unable to open %s without following symlinks: %w", label, err)
 	}
@@ -112,7 +115,7 @@ func publish(out string, doc secret.Secret) (err error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	if err := os.Chmod(dir, 0o700); err != nil {
+	if err := os.Chmod(dir, 0o700); err != nil { // #nosec G302 -- a directory needs search permission
 		return err
 	}
 	root, err := os.OpenRoot(dir)
@@ -148,7 +151,7 @@ func publish(out string, doc secret.Secret) (err error) {
 		return err
 	}
 	complete = true
-	d, err := os.Open(dir)
+	d, err := root.Open(".")
 	if err != nil {
 		return err
 	}

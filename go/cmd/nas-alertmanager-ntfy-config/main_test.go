@@ -68,8 +68,10 @@ func TestRunReplacesExistingOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := os.ReadFile(out)
-	if !strings.Contains(string(got), goodTopic) {
-		t.Fatalf("not replaced: %q", got)
+	want := `{"ntfy": {"auth": {"basic": {"password": "` + goodPassword +
+		`", "username": "admin"}}, "notification": {"topic": "` + goodTopic + "\"}}}\n"
+	if string(got) != want {
+		t.Fatalf("output = %q, want %q", got, want)
 	}
 }
 
@@ -90,6 +92,17 @@ func TestRunRejections(t *testing.T) {
 				t.Fatal(err)
 			}
 			return link, write(t, dir, "pw", goodPassword, 0o400)
+		}, "without following symlinks"},
+		{"symlinked parent", func(dir string) (string, string) {
+			real := filepath.Join(dir, "real")
+			if err := os.Mkdir(real, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			write(t, real, "topic", goodTopic, 0o400)
+			if err := os.Symlink(real, filepath.Join(dir, "alias")); err != nil {
+				t.Fatal(err)
+			}
+			return filepath.Join(dir, "alias", "topic"), write(t, dir, "pw", goodPassword, 0o400)
 		}, "without following symlinks"},
 		{"non-regular", func(dir string) (string, string) {
 			return dir, write(t, dir, "pw", goodPassword, 0o400)
