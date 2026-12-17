@@ -27,7 +27,25 @@ const (
 	maxInput = 4097
 )
 
+const usageLine = "usage: nas-alertmanager-ntfy-config [-h]"
+
+// rejectArguments handles a command line before any secret is opened. The
+// command reads fixed paths, so -h and --help print usage and exit 0; any
+// other argument is refused with exit 2.
+func rejectArguments(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
+		fmt.Fprintln(stdout, usageLine)
+		return 0
+	}
+	fmt.Fprintln(stderr, usageLine)
+	fmt.Fprintln(stderr, "nas-alertmanager-ntfy-config: takes no arguments")
+	return 2
+}
+
 func main() {
+	if len(os.Args) > 1 {
+		os.Exit(rejectArguments(os.Args[1:], os.Stdout, os.Stderr))
+	}
 	if err := hardening.DisableDumps(); err != nil {
 		fmt.Fprintln(os.Stderr, "nas-alertmanager-ntfy-config: unable to disable process dumps:", err)
 		os.Exit(1)
