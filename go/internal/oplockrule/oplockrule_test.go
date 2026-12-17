@@ -143,3 +143,38 @@ func TestAdmit(t *testing.T) {
 		})
 	}
 }
+
+func TestTrustedRoot(t *testing.T) {
+	const gid = 987
+	tests := []struct {
+		name                          string
+		uid, gid, mode, wantUID, want uint32
+		ok                            bool
+	}{
+		{"tmpfiles directory", 0, gid, 0o2770, 0, gid, true},
+		{"other owner", 1000, gid, 0o2770, 0, gid, false},
+		{"other group", 0, 100, 0o2770, 0, gid, false},
+		{"no setgid", 0, gid, 0o770, 0, gid, false},
+		{"group readable only", 0, gid, 0o2750, 0, gid, false},
+		{"other access", 0, gid, 0o2777, 0, gid, false},
+		{"sticky", 0, gid, 0o3770, 0, gid, false},
+		{"test owner", 1000, 1000, 0o2770, 1000, 1000, true},
+	}
+	for _, tc := range tests {
+		if got := TrustedRoot(tc.uid, tc.gid, tc.mode, tc.wantUID, tc.want); got != tc.ok {
+			t.Errorf("%s: %v", tc.name, got)
+		}
+	}
+}
+
+func TestOverrideAllowed(t *testing.T) {
+	for _, tc := range []struct {
+		euid int
+		mode bool
+		want bool
+	}{{0, false, false}, {0, true, true}, {1000, false, true}, {1000, true, true}} {
+		if got := OverrideAllowed(tc.euid, tc.mode); got != tc.want {
+			t.Errorf("%+v: %v", tc, got)
+		}
+	}
+}

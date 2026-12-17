@@ -32,18 +32,28 @@ const (
 	bootIDPath           = "/proc/sys/kernel/random/boot_id"
 )
 
-// OperationRoot is the lock directory; NAS_OPERATION_ROOT overrides it.
-var OperationRoot = defaultRoot()
+const (
+	// ProductionRoot is the tmpfiles-owned lock directory.
+	ProductionRoot = "/run/nas-operations"
+	operationGroup = "nas-operations"
+	// unprivilegedEnv is the explicit test mode of the unprivileged tools.
+	unprivilegedEnv = "NAS_STATE_ALLOW_UNPRIVILEGED"
+)
+
+// OperationRoot is the lock directory. NAS_OPERATION_ROOT relocates it only
+// for an unprivileged process or in the explicit test mode.
+var OperationRoot = rootFromEnv(os.LookupEnv, os.Geteuid())
 
 // @ mayInit
-func defaultRoot() string {
-	if value, ok := os.LookupEnv("NAS_OPERATION_ROOT"); ok {
+func rootFromEnv(lookup func(string) (string, bool), euid int) string {
+	testMode, _ := lookup(unprivilegedEnv)
+	if value, ok := lookup("NAS_OPERATION_ROOT"); ok && oplockrule.OverrideAllowed(euid, testMode == "1") {
 		if value == "" {
 			return "."
 		}
 		return value
 	}
-	return "/run/nas-operations"
+	return ProductionRoot
 }
 
 // KnownClasses returns the sorted operation class names.
@@ -119,7 +129,7 @@ func EnsureRoot() error {
 	info, err := os.Lstat(root)
 	if errors.Is(err, fs.ErrNotExist) {
 		if os.Geteuid() != 0 {
-			if os.Getenv("NAS_STATE_ALLOW_UNPRIVILEGED") != "1" {
+			if os.Getenv(unprivilegedEnv) != "1" {
 				return &PermissionError{Message: fmt.Sprintf("NAS operation root is missing: %s; repair systemd-tmpfiles policy as root", root)}
 			}
 			if err := os.MkdirAll(root, 0o770); err != nil { // #nosec G301 -- nas-operations members share this lock directory
@@ -127,7 +137,7 @@ func EnsureRoot() error {
 			}
 			return os.Chmod(root, os.ModeSetgid|0o770) // #nosec G302 -- preserve the shared operations group
 		}
-		group, lookupErr := user.LookupGroup("nas-operations")
+		group, lookupErr := user.LookupGroup(operationGroup)
 		if lookupErr != nil {
 			return errors.New("Required nas-operations group is unavailable")
 		}
@@ -156,8 +166,36 @@ func EnsureRoot() error {
 	if info.Mode().Perm()&0o007 != 0 {
 		return fmt.Errorf("NAS operation root grants access to other users: %s", root)
 	}
+	if root == ProductionRoot {
+		if err := requireTrustedRoot(info, user.LookupGroup); err != nil {
+			return err
+		}
+	}
 	if unix.Access(root, unix.R_OK|unix.W_OK|unix.X_OK) != nil {
 		return &PermissionError{Message: fmt.Sprintf("NAS operation root is not accessible to this operator: %s", root)}
+	}
+	return nil
+}
+
+// requireTrustedRoot checks the production directory against the tmpfiles
+// rule (root, nas-operations, 02770): any other owner or group could rewrite
+// the owner record that child admission trusts.
+func requireTrustedRoot(info fs.FileInfo, lookupGroup func(string) (*user.Group, error)) error {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return fmt.Errorf("NAS operation root ownership is unavailable: %s", ProductionRoot)
+	}
+	group, err := lookupGroup(operationGroup)
+	if err != nil {
+		return errors.New("Required nas-operations group is unavailable")
+	}
+	gid, err := strconv.ParseUint(group.Gid, 10, 32)
+	if err != nil {
+		return errors.New("Required nas-operations group is unavailable")
+	}
+	mode := uint32(stat.Mode) & 0o7777
+	if !oplockrule.TrustedRoot(stat.Uid, stat.Gid, mode, 0, uint32(gid)) {
+		return fmt.Errorf("NAS operation root must be root:%s with mode 2770: %s", operationGroup, ProductionRoot)
 	}
 	return nil
 }
