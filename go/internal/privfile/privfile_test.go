@@ -50,8 +50,8 @@ func TestOpenAcceptsOnlyPrivateRegularFilesOfTheOwner(t *testing.T) {
 		"directory":   {fifo, owner, NotRegular, "not a regular file"},
 		"group":       {write("g", 0o640), owner, GroupOrOther, "group or other"},
 		"other":       {write("o", 0o604), owner, GroupOrOther, "group or other"},
-		"other owner": {write("w", 0o600), owner + 1, WrongOwner, "not owned"},
-		"root only":   {write("r", 0o600), 0, WrongOwner, "not owned"},
+		"other owner": {write("w", 0o600), owner + 1, UntrustedParent, "directory of"},
+		"root only":   {write("r", 0o600), 0, UntrustedParent, "directory of"},
 	} {
 		if owner == 0 && name == "root only" {
 			continue
