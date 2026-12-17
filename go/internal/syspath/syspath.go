@@ -457,8 +457,9 @@ func validUnitName(s string) (res bool) {
 	return true
 }
 
+// @ ensures res == (strings.HasSuffix(s, ".service") || strings.HasSuffix(s, ".socket") || strings.HasSuffix(s, ".timer") || strings.HasSuffix(s, ".path") || strings.HasSuffix(s, ".target") || strings.HasSuffix(s, ".mount"))
 // @ decreases
-func hasUnitSuffix(s string) bool {
+func hasUnitSuffix(s string) (res bool) {
 	return strings.HasSuffix(s, ".service") || strings.HasSuffix(s, ".socket") || strings.HasSuffix(s, ".timer") ||
 		strings.HasSuffix(s, ".path") || strings.HasSuffix(s, ".target") || strings.HasSuffix(s, ".mount")
 }
@@ -466,6 +467,7 @@ func hasUnitSuffix(s string) bool {
 // NewUnit validates the unit-name alphabet and suffix.
 //
 // @ ensures err == nil ==> res.String() == s && res.IsValid()
+// @ ensures (err == nil) == (UnitSpec(s) && (strings.HasSuffix(s, ".service") || strings.HasSuffix(s, ".socket") || strings.HasSuffix(s, ".timer") || strings.HasSuffix(s, ".path") || strings.HasSuffix(s, ".target") || strings.HasSuffix(s, ".mount")))
 // @ decreases
 func NewUnit(s string) (res Unit, err error) {
 	if !validUnitName(s) || !hasUnitSuffix(s) {

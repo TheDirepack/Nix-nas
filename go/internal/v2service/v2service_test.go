@@ -110,7 +110,13 @@ func TestListener(t *testing.T) {
 		{"range starting at mdns", false, 5353, 6000, false, "udp", ListenerReserved},
 		{"range just below ssh", false, 1, 21, false, "tcp", ListenerOK},
 		{"remapped onto management", true, 8443, 8443, true, "tcp", ListenerOK},
-		{"unknown protocol", true, 22, 22, false, "sctp", ListenerOK},
+		{"unknown protocol", true, 8080, 8080, false, "sctp", ListenerProtocol},
+		{"zero port", true, 0, 0, false, "tcp", ListenerRange},
+		{"port above maximum", false, 65535, 65536, false, "udp", ListenerRange},
+		{"maximum port", true, 65535, 65535, false, "udp", ListenerOK},
+		{"single port with different endpoints", true, 9000, 9001, true, "tcp", ListenerRange},
+		{"single port with an inverted range", true, 9000, 8000, false, "tcp", ListenerRange},
+		{"single management port with an inverted range", true, 443, 22, false, "tcp", ListenerRange},
 	} {
 		if got := Listener(c.single, c.first, c.last, c.target, c.protocol); got != c.want {
 			t.Errorf("%s: %d, want %d", c.name, got, c.want)
@@ -174,8 +180,22 @@ func TestAccelerator(t *testing.T) {
 		{"vm without device", "vm", "passthrough", "", false, AcceleratorPassthrough},
 		{"vm with a device node", "vm", "passthrough", "/dev/dri/card0", false, AcceleratorPassthrough},
 		{"vm short selector", "vm", "passthrough", "pci", false, AcceleratorPassthrough},
+		{"vm bare prefix", "vm", "passthrough", "pci:", false, AcceleratorPassthrough},
+		{"vm prefix only text", "vm", "passthrough", "pci:anything", false, AcceleratorPassthrough},
+		{"vm lowercase hex", "vm", "passthrough", "pci:00ab:0c:1f.7", false, AcceleratorOK},
+		{"vm uppercase hex", "vm", "passthrough", "pci:00AB:0C:1F.7", false, AcceleratorOK},
+		{"vm function eight", "vm", "passthrough", "pci:0000:01:00.8", false, AcceleratorPassthrough},
+		{"vm non-hex domain", "vm", "passthrough", "pci:000g:01:00.0", false, AcceleratorPassthrough},
+		{"vm non-hex bus", "vm", "passthrough", "pci:0000:0g:00.0", false, AcceleratorPassthrough},
+		{"vm non-hex slot", "vm", "passthrough", "pci:0000:01:0g.0", false, AcceleratorPassthrough},
+		{"vm wrong separator", "vm", "passthrough", "pci:0000:01:00:0", false, AcceleratorPassthrough},
+		{"vm short domain", "vm", "passthrough", "pci:000:01:00.0", false, AcceleratorPassthrough},
+		{"vm trailing text", "vm", "passthrough", "pci:0000:01:00.0x", false, AcceleratorPassthrough},
+		{"vm missing colon", "vm", "passthrough", "pci-0000:01:00.0xx", false, AcceleratorPassthrough},
 		{"vm selector without colon", "vm", "passthrough", "pci-0", false, AcceleratorPassthrough},
 		{"oci shared", "oci", "shared", "", false, AcceleratorOK},
+		{"oci unknown mode", "oci", "unknown", "", false, AcceleratorMode},
+		{"oci absent mode", "oci", "", "", false, AcceleratorMode},
 		{"oci passthrough", "oci", "passthrough", "pci:0000:01:00.0", false, AcceleratorMode},
 		{"compose without target", "compose", "shared", "", false, AcceleratorTarget},
 		{"compose with target", "compose", "shared", "", true, AcceleratorOK},
@@ -212,7 +232,8 @@ func TestWorkload(t *testing.T) {
 		{"session with empty schedules", "session", false, false, false, 0, "oci", WorkloadSession},
 		{"session on exec", "session", false, false, false, -1, "exec", WorkloadRuntime},
 		{"fields before runtime", "session", false, true, false, -1, "exec", WorkloadSession},
-		{"unknown kind", "other", true, true, true, 3, "exec", WorkloadOK},
+		{"unknown kind", "other", true, true, true, 3, "exec", WorkloadKind},
+		{"empty kind", "", false, false, false, -1, "exec", WorkloadKind},
 	} {
 		if got := Workload(c.kind, c.onDemand, c.activation, c.idle, c.schedules, c.runtime); got != c.want {
 			t.Errorf("%s: %d, want %d", c.name, got, c.want)
@@ -247,11 +268,63 @@ func TestDependency(t *testing.T) {
 		{"self before duplicate", in{"db", "db", true, true, true, "started", "daemon", false}, DependencySelf},
 		{"duplicate before unknown", in{"web", "db", false, true, true, "started", "daemon", false}, DependencyDuplicate},
 		{"unknown before disabled", in{"web", "cache", false, true, false, "started", "daemon", false}, DependencyUnknown},
+		{"unknown condition", in{"web", "cache", true, true, true, "stopped", "daemon", true}, DependencyCondition},
+		{"empty condition", in{"web", "cache", true, true, true, "", "daemon", true}, DependencyCondition},
 		{"disabled before condition", in{"web", "cache", true, true, false, "completed", "daemon", false}, DependencyDisabled},
 	} {
 		i := c.in
 		if got := Dependency(i.id, i.target, earlier, i.known, i.enabled, i.targetOn, i.condition, i.kind, i.ready); got != c.want {
 			t.Errorf("%s: %d, want %d", c.name, got, c.want)
+		}
+	}
+}
+
+func TestExecutable(t *testing.T) {
+	for path, want := range map[string]bool{
+		"/usr/bin/tool": true, "/": false, "": false, "tool": false, "/usr//bin": false,
+		"/usr/./bin": false, "/usr/../bin": false, "/usr/bin/": false, "/usr/b\x00in": false,
+	} {
+		if got := Executable(path); got != want {
+			t.Errorf("Executable(%q) = %v", path, got)
+		}
+	}
+}
+
+func TestUnit(t *testing.T) {
+	for unit, want := range map[string]bool{
+		"demo.service": true, "demo.timer": true, "demo@x.service": true, "nas-metrics.service": true,
+		"authentik.service": true, "nas-cockpit-sso.service": true, "libvirtd.service": true, "nas-zfs-mount-guard.service": true,
+		"podman-nut-webgui.service": true, "nas-identity-sync.service": true,
+		"demo.slice": false, "demo": false, "": false, "-demo.service": false, ".demo.service": false, "de mo.service": false,
+		"sshd.service": false, "sshd.socket": false, "sshd@1.service": false, "caddy.service": false, "firewalld.service": false,
+		"nftables.service": false, "systemd-logind.service": false, "systemd-networkd.socket": false, "dbus.service": false,
+		"multi-user.target": false, "network-online.target": false, "network.target": false, "getty@tty1.service": false,
+		"cockpit-ws.service": false, "cockpit.socket": true, "nas-cockpit-sso.socket": false, "postgresql.service": false, "podman.service": false,
+		"authentik-worker.service": false, "authentik-migrate.service": false, "nas-authentik-blueprints.service": false,
+		"nas-unlock-api.service": false, "nas-protected-services.target": false, "nas-managed-services-reconcile.service": false,
+		"nas-setup-api.service": false, "nas-bootstrap-runtime-select.service": false, "nas-first-start.service": false,
+		"nas-caddy-bootstrap.service": false, "nas-firewall-baseline.service": false, "nas-management-network-guard.service": false,
+		"nas-installation-input-validation.service": false, "nas-containers-storage-check.service": false,
+		"nas-copyparty-share-root.service": false, "nas-alertmanager-ntfy-config.service": false, "nas-operation-probe.service": false,
+		"nas-identity-bootstrap.service": false, "nas-zfs-unlock.service": false, "nas-secrets-activate.service": false,
+		"nas-keepass-setup.service": false, "zfs-import.target": false, "user@1000.service": false, "init.scope": false,
+		"nas-v2-demo.service": false, "nas-v2-timer-demo-0.timer": false,
+	} {
+		if got := Unit(unit); got != want {
+			t.Errorf("Unit(%q) = %v", unit, got)
+		}
+	}
+}
+
+func TestOwned(t *testing.T) {
+	for unit, want := range map[string]bool{
+		"demo.service": true, "authentik.service": true, "nas-v2-demo.service": true, "nas-v2-demo.target": true,
+		"nas-v2-timer-demo-0.timer": true, "nas-v2-ready-demo.service": true,
+		"sshd.service": false, "caddy.service": false, "nas-protected-services.target": false, "nas-unlock-api.service": false,
+		"systemd-logind.service": false, "": false, "nas-v2-.slice": false, "nas-v2-bad name.service": false, "demo.slice": false,
+	} {
+		if got := Owned(unit); got != want {
+			t.Errorf("Owned(%q) = %v", unit, got)
 		}
 	}
 }

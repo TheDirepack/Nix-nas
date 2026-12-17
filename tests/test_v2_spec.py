@@ -650,10 +650,24 @@ class ManagedServicesV2SpecTests(unittest.TestCase):
     def test_systemd_runtime_unit_must_be_a_safe_unit_name(self):
         good = minimal_service()
         self.compile({"schemaVersion": 3, "services": {"example": good}})
-        for unit in ("foo.service", "nas-v2-foo.target", "timer@1.service"):
+        for unit in ("foo.service", "timer@1.service", "authentik.service", "nas-cockpit-sso.service"):
             service = minimal_service(runtime={"type": "systemd", "unit": unit})
             self.compile({"schemaVersion": 3, "services": {"example": service}})
-        for unit in ("bad unit.service", "evil\n.service", "no-suffix", ".service", "x.unknown"):
+        refused = ("bad unit.service", "evil\n.service", "no-suffix", ".service", "x.unknown")
+        reserved = (
+            "sshd.service",
+            "caddy.service",
+            "firewalld.service",
+            "systemd-logind.service",
+            "nas-unlock-api.service",
+        )
+        for unit in (
+            *refused,
+            *reserved,
+            "nas-protected-services.target",
+            "nas-v2-foo.target",
+            "nas-v2-apply-failed.service",
+        ):
             service = minimal_service(runtime={"type": "systemd", "unit": unit})
             with self.assertRaisesRegex(v2.ManagedServicesV2Error, "runtime unit"):
                 self.compile({"schemaVersion": 3, "services": {"example": service}})

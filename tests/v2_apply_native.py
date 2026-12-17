@@ -16,12 +16,14 @@ def apply_configuration(root: pathlib.Path, *, history: bool) -> tuple[dict[str,
     runtime.mkdir()
     desired = root / "services.yaml"
     desired.write_text("schemaVersion: 3\nservices: {}\n")
+    platform = root / "platform-capabilities.json"
+    platform.write_text('{"schemaVersion": 1, "capabilities": {}}\n')
     policy = ROOT / "services/nas_policy"
     env = {
         **os.environ,
         "NAS_V2_DESIRED": str(desired),
         "NAS_V2_SCHEMA": str(ROOT / "schemas/managed-services-v3.schema.json"),
-        "NAS_V2_PLATFORM": "",
+        "NAS_V2_PLATFORM": str(platform),
         "NAS_V2_APP_ROOT": str(root / "apps"),
         "NAS_V2_EFFECTIVE": str(runtime / "effective.json"),
         "NAS_V2_PLAN": str(runtime / "plan.json"),

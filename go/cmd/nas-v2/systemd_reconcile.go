@@ -162,7 +162,7 @@ func (lifecycle reconcileLifecycle) units() (reconcileUnits, error) {
 	for _, field := range fields {
 		members := reconcileSet{}
 		for _, unit := range field.values {
-			if !safeReconcileUnit(unit) {
+			if !reconcileOwnable(unit) {
 				return sets, fmt.Errorf("manifest field %s must contain safe unit names", field.name)
 			}
 			members[unit] = true
@@ -170,12 +170,12 @@ func (lifecycle reconcileLifecycle) units() (reconcileUnits, error) {
 		*field.members = members
 	}
 	for unit := range lifecycle.Fingerprints {
-		if !safeReconcileUnit(unit) {
+		if !reconcileOwnable(unit) {
 			return sets, errors.New("manifest contains an invalid runtime fingerprint")
 		}
 	}
 	for gate, owner := range lifecycle.ReadinessOwners {
-		if !safeReconcileUnit(gate) || !safeReconcileUnit(owner) {
+		if !reconcileOwnable(gate) || !reconcileOwnable(owner) {
 			return sets, errors.New("manifest field readinessOwners must name safe units")
 		}
 	}

@@ -66,11 +66,13 @@ def fired(
     state_dir: str | pathlib.Path,
     rollback_timeout_seconds: int = 600,
     systemctl: str = "systemctl",
+    recovery_hook: bool = False,
 ) -> dict[str, Any]:
     return invoke(
         [
             *_common(unit, systemctl, state_dir),
             "fired",
+            *(["--recovery-hook"] if recovery_hook else []),
             "--rollback-timeout",
             str(rollback_timeout_seconds),
             "--",

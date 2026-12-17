@@ -21,7 +21,7 @@ func TestRollbackClaimWriteFailurePreventsExecution(t *testing.T) {
 		t.Fatal(err)
 	}
 	failed := errors.New("injected claim write failure")
-	if _, err := guard.fireWithClaimWriter(ctx, minimumRollbackSeconds, command, func(record *guardRecord) error {
+	if _, err := guard.fireWithClaimWriter(ctx, minimumRollbackSeconds, command, true, func(record *guardRecord) error {
 		if record.State != v2request.RollbackClaimed {
 			t.Errorf("attempted to persist state %q", record.State)
 		}
@@ -55,7 +55,7 @@ func TestCompetingRollbackCallsExecuteOnce(t *testing.T) {
 			writing, release := make(chan struct{}), make(chan struct{})
 			first := make(chan error, 1)
 			go func() {
-				_, err := guard.fireWithClaimWriter(ctx, minimumRollbackSeconds, command, func(record *guardRecord) error {
+				_, err := guard.fireWithClaimWriter(ctx, minimumRollbackSeconds, command, true, func(record *guardRecord) error {
 					close(writing)
 					<-release
 					return guard.write(record)
@@ -69,7 +69,7 @@ func TestCompetingRollbackCallsExecuteOnce(t *testing.T) {
 			}
 			second := make(chan bool, 1)
 			go func() {
-				result, _ := guard.fire(ctx, minimumRollbackSeconds, command)
+				result, _ := guard.fire(ctx, minimumRollbackSeconds, command, true)
 				second <- result["ranRollback"] == true
 			}()
 			close(release)
@@ -84,5 +84,20 @@ func TestCompetingRollbackCallsExecuteOnce(t *testing.T) {
 				t.Fatalf("rollback executions = %q, %v", payload, err)
 			}
 		})
+	}
+}
+
+func TestStaleTimerWithoutRecordDoesNotRollBack(t *testing.T) {
+	guard := rollbackGuard{unit: "test-recovery", directory: t.TempDir()}
+	marker := filepath.Join(guard.directory, "ran")
+	command := []string{"/bin/sh", "-c", "touch \"$1\"", "rollback", marker}
+	if result, err := guard.fire(context.Background(), minimumRollbackSeconds, command, false); err == nil {
+		t.Fatalf("stale timer = %v, want a not-armed error", result)
+	}
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stale timer ran the rollback: %v", err)
+	}
+	if record, err := guard.read(); err != nil || record != nil {
+		t.Fatalf("stale timer left a record: %v, %v", record, err)
 	}
 }

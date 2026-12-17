@@ -97,8 +97,9 @@ class GuardedApplyTests(unittest.TestCase):
                 arguments = json.loads(captured.read_text())
                 self.assertEqual(arguments[arguments.index("--rollback-timeout") + 1], str(expected))
                 self.assertIn("fired", arguments)
+                self.assertIn("--recovery-hook", arguments)
 
-    def test_timer_retains_recovery_budget_without_armed_record(self) -> None:
+    def test_only_the_recovery_hook_claims_without_an_armed_record(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             root = pathlib.Path(raw)
             unit = "nas-test-rollback"
@@ -125,7 +126,12 @@ class GuardedApplyTests(unittest.TestCase):
             argv = json.loads(timer.read_text())
             timer_command = argv[argv.index("--") + 1 :]
             record.unlink()
-            result = guarded.invoke(timer_command[2:])
+            with self.assertRaisesRegex(guarded.GuardedApplyError, "not armed"):
+                guarded.invoke(timer_command[2:])
+            self.assertFalse(record.exists())
+            hooked = timer_command[2:]
+            hooked.insert(hooked.index("fired") + 1, "--recovery-hook")
+            result = guarded.invoke(hooked)
             self.assertEqual(result["state"], guarded.COMPLETED)
             self.assertEqual(json.loads(record.read_text())["rollbackTimeoutSeconds"], 1830)
 

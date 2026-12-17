@@ -46,7 +46,7 @@ type systemdProjector struct {
 
 func (projector *systemdProjector) owner(id string) (string, error) {
 	owner := projector.effective.Derived.Runtime[id].OwnerUnit
-	if !activationOwnerUnit.MatchString(owner) || !safeReconcileUnit(owner) {
+	if !activationOwnerUnit.MatchString(owner) || !reconcileOwnable(owner) {
 		return "", fmt.Errorf("invalid owner unit for %q: %q", id, owner)
 	}
 	return owner, nil
