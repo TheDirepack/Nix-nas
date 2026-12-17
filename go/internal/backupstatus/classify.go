@@ -1,6 +1,8 @@
 package backupstatus
 
 import (
+	"net"
+	"net/netip"
 	"os"
 	"path"
 	"regexp"
@@ -23,6 +25,7 @@ var (
 		backuprule.Unavailable: "unavailable", backuprule.Invalid: "invalid", backuprule.Unverified: "unverified",
 		backuprule.Volatile: "volatile", backuprule.SamePool: "same-pool", backuprule.SystemDisk: "system-disk",
 		backuprule.OffPool: "off-pool", backuprule.Network: "network",
+		backuprule.ThisHost: "this-host",
 	}
 )
 
@@ -74,10 +77,11 @@ func Classify(reference, zfsPool, zfsRoot string, mounts []Mount, resolve func(s
 		scheme = submatch[1]
 	}
 	if networkBackends[scheme] {
-		if strings.Trim(reference[len(scheme)+1:], ":/ \t") == "" {
+		rest := reference[len(scheme)+1:]
+		if strings.Trim(rest, ":/ \t") == "" {
 			return Classification{scheme, backuprule.Invalid}
 		}
-		return Classification{scheme, backuprule.Network}
+		return Classification{scheme, backuprule.NetworkLocation(targetsThisHost(scheme, rest))}
 	}
 	candidate := reference
 	switch {
@@ -102,6 +106,57 @@ func Classify(reference, zfsPool, zfsRoot string, mounts []Mount, resolve func(s
 	location := backuprule.LocalLocation(underPool, found, mount.Filesystem == "zfs" && backuprule.OnPool(mount.Source, zfsPool),
 		volatileFilesystems[mount.Filesystem], mount.Point == "/")
 	return Classification{"local", location}
+}
+
+// isThisHost reports whether a host name or address designates this machine;
+// tests replace it.
+var isThisHost = machineHost
+
+// targetsThisHost reports whether a network repository is served by this
+// machine: a loopback or local-interface endpoint, or an rclone remote of the
+// local backend. Names are not resolved, so an alias for this host is not seen.
+func targetsThisHost(scheme, rest string) bool {
+	if scheme == "rclone" {
+		remote, _, found := strings.Cut(rest, ":")
+		return !found || strings.Contains(remote, "/") || remote == "local" || (remote == "" && strings.HasPrefix(rest, ":local"))
+	}
+	if i := strings.Index(rest, "://"); i >= 0 && !strings.Contains(rest[:i], "/") {
+		rest = rest[i+3:]
+	}
+	authority, _, _ := strings.Cut(strings.TrimPrefix(rest, "//"), "/")
+	if at := strings.LastIndex(authority, "@"); at >= 0 {
+		authority = authority[at+1:]
+	}
+	host := authority
+	if strings.HasPrefix(authority, "[") {
+		host, _, _ = strings.Cut(authority[1:], "]")
+	} else {
+		host, _, _ = strings.Cut(authority, ":")
+	}
+	return host != "" && isThisHost(host)
+}
+
+func machineHost(host string) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	if host == "localhost" || host == "localhost.localdomain" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	if address, err := netip.ParseAddr(host); err == nil {
+		address = address.Unmap()
+		if address.IsLoopback() || address.IsUnspecified() {
+			return true
+		}
+		interfaces, _ := net.InterfaceAddrs()
+		for _, candidate := range interfaces {
+			if prefix, err := netip.ParsePrefix(candidate.String()); err == nil && prefix.Addr().Unmap() == address {
+				return true
+			}
+		}
+		return false
+	}
+	name, err := os.Hostname()
+	name = strings.ToLower(name)
+	return err == nil && name != "" && (host == name || host == strings.SplitN(name, ".", 2)[0])
 }
 
 // Repository is the classified configured repository.
@@ -145,6 +200,8 @@ func CheckReadiness(policy *Policy, mounts []Mount) []string {
 		return []string{"nas.backup.repositoryFile names a memory-backed or pseudo filesystem that is lost at reboot."}
 	case backuprule.Unverified:
 		return []string{"nas.backup.repositoryFile names a local path whose filesystem could not be determined."}
+	case backuprule.ThisHost:
+		return []string{"nas.backup.repositoryFile names a backend served by this host; it is not an independent backup."}
 	case backuprule.Invalid, backuprule.SystemDisk, backuprule.OffPool, backuprule.Network:
 	}
 	return []string{"nas.backup.repositoryFile must name an absolute local path or a supported Restic backend with a destination."}

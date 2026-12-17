@@ -33,7 +33,10 @@ func TestDecisions(t *testing.T) {
 		LocalLocation(false, true, false, false, true) != SystemDisk || LocalLocation(false, true, false, false, false) != OffPool {
 		t.Error("LocalLocation")
 	}
-	for l := Unavailable; l <= Network; l++ {
+	if NetworkLocation(true) != ThisHost || NetworkLocation(false) != Network {
+		t.Error("NetworkLocation")
+	}
+	for l := Unavailable; l <= ThisHost; l++ {
 		if Independent(l) != (l == Network || l == OffPool) || Ready(l) != (l == Network || l == OffPool || l == SystemDisk) {
 			t.Errorf("location %d", l)
 		}

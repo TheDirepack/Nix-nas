@@ -25,7 +25,7 @@ CopyParty SQLite databases are staged with online backups instead of copying the
 
 ### Off-pool repository
 
-Restic reads the repository from `nas.backup.repositoryFile`, a root-owned `0600` file holding one repository string. Installation readiness rejects the file, and a `nas.backup.rcloneConfigFile`, unless root owns them and they grant no group or other access. It also rejects a repository on the managed pool, a memory-backed filesystem, or a filesystem it cannot identify, and a backend with no destination. Any Restic backend works, including `sftp:`, `rest:`, `s3:`, `b2:` and `rclone:<remote>:<path>`. Keep the file out of Git and the Nix store, because a repository string can contain credentials.
+Restic reads the repository from `nas.backup.repositoryFile`, a root-owned `0600` file holding one repository string. Installation readiness rejects the file, and a `nas.backup.rcloneConfigFile`, unless root owns them and they grant no group or other access. It also rejects a repository on the managed pool, a memory-backed filesystem, or a filesystem it cannot identify, a network backend whose endpoint is this host (loopback, a local address or hostname, or `rclone:local:`), and a backend with no destination. Any Restic backend works, including `sftp:`, `rest:`, `s3:`, `b2:` and `rclone:<remote>:<path>`. Keep the file out of Git and the Nix store, because a repository string can contain credentials.
 
 ```nix
 nas.backup = {
