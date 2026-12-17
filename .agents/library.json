@@ -1,0 +1,16 @@
+{
+  "schema": 3,
+  "slug": "nix-nas",
+  "skills": {
+    "categories": [],
+    "include": []
+  },
+  "agents": {
+    "categories": [],
+    "include": []
+  },
+  "mcp": {
+    "categories": [],
+    "include": []
+  }
+}
