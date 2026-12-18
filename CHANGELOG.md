@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.1.19 — 2026-12-18
+
+### Changed
+
+- Security: the managed-apply path now enforces the same identity admission as `caddy-project`. `nas-v2 apply` refuses an empty or `|`-containing `NAS_IDENTITY_ADMIN_GROUP` instead of rendering a Caddy matcher that admits users with no groups or spans two group entries, and it refuses a trusted identity-header registry that omits any of the ten headers an identity route writes or copies instead of leaving a client-supplied identity header unstripped. The portal projection refuses the same administrator-group values, so `portal.json` cannot expose identity-protected entries through an empty-group ACL.
+
 ## 0.1.18 — 2026-12-18
 
 ### Changed
