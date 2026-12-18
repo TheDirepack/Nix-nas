@@ -1,6 +1,7 @@
 package nascommon
 
 import (
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -108,9 +109,41 @@ func TestRunCommandTimeoutMessagesAreExactAndKeepUnprotectedOutput(t *testing.T)
 }
 
 func TestRunCommandNoCaptureAppliesEnvironmentOverlay(t *testing.T) {
-	result, err := RunCommand(sh(`[ "$NAS_TEST_OVERLAY" = yes ]`), RunOptions{Env: map[string]string{"NAS_TEST_OVERLAY": "yes"}, NoCapture: true})
+	restore := captureInheritedStreams(t)
+	result, err := RunCommand(sh(`[ "$NAS_TEST_OVERLAY" = yes ] && echo "$NAS_TEST_OVERLAY stdout" && echo "$NAS_TEST_OVERLAY stderr" >&2`),
+		RunOptions{Env: map[string]string{"NAS_TEST_OVERLAY": "yes"}, NoCapture: true})
+	inherited := restore()
 	if err != nil || result.ReturnCode != 0 || result.Stdout != "" || result.Stderr != "" {
 		t.Fatalf("%+v %v", result, err)
+	}
+	if !strings.Contains(inherited, "yes stdout") || !strings.Contains(inherited, "yes stderr") {
+		t.Fatalf("inherited streams missed the child output: %q", inherited)
+	}
+}
+
+// captureInheritedStreams points the process streams a NoCapture child inherits
+// at a pipe. The returned function restores the streams and reports everything
+// the child wrote to them.
+func captureInheritedStreams(t *testing.T) func() string {
+	t.Helper()
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = writer, writer
+	t.Cleanup(func() { os.Stdout, os.Stderr = stdout, stderr })
+	captured := make(chan string, 1)
+	go func() {
+		raw, _ := io.ReadAll(reader)
+		captured <- string(raw)
+	}()
+	return func() string {
+		os.Stdout, os.Stderr = stdout, stderr
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return <-captured
 	}
 }
 

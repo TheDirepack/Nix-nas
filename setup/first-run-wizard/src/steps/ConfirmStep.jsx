@@ -36,7 +36,7 @@ const validate = (administrator, keePassPassword, keePassPasswordConfirm, plan, 
   if (keePassPassword !== keePassPasswordConfirm) {
     return 'Enter and confirm the KeePassXC database password.';
   }
-  // Keep in sync with validate_keepass_password_strength in nas_setup_config.py.
+  // Keep in sync with ValidateKeePassPasswordStrength in go/internal/setupconfig.
   if ([...keePassPassword].length < 16) {
     return 'Use a KeePassXC database password with at least 16 characters.';
   }
