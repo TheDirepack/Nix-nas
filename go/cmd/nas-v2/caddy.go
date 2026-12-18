@@ -177,6 +177,8 @@ func (policy caddyPolicy) forwardAuth(out *strings.Builder) {
 
 func routeFaultError(route caddyRoute, fault routerule.Fault, static, trusted []string, at int) error {
 	switch fault {
+	case routerule.FaultNone:
+		return nil
 	case routerule.FaultAuthMode:
 		return fmt.Errorf("unknown V2 route auth mode %q", route.AuthMode)
 	case routerule.FaultStaticLead:

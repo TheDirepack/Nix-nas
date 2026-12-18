@@ -40,14 +40,14 @@ func TestRuntimePathsAndDependencyCycles(t *testing.T) {
 func TestListenerPortCoverage(t *testing.T) {
 	listeners := map[socketKey]string{}
 	port := object{"protocol": "tcp", "exposure": object{"port": 8080}}
-	if err := registerListener(listeners, port, "single", "$.demo"); err != nil {
+	if err := registerListener(listeners, port, "single", "$.demo", true); err != nil {
 		t.Fatal(err)
 	}
 	if len(listeners) != 1 || listeners[socketKey{"tcp", 8080}] != "single" {
 		t.Fatalf("single listener bindings = %v", listeners)
 	}
 	band := object{"protocol": "udp", "exposure": object{"start": 80, "end": 81}}
-	if err := registerListener(listeners, band, "range", "$.demo"); err != nil {
+	if err := registerListener(listeners, band, "range", "$.demo", true); err != nil {
 		t.Fatal(err)
 	}
 	for _, port := range []int{80, 81} {
@@ -63,12 +63,27 @@ func TestListenersCannotClaimTheManagementPlane(t *testing.T) {
 		{"protocol": "tcp", "exposure": object{"port": 443}, "targetPort": 8443},
 		{"protocol": "udp", "exposure": object{"start": 5000, "end": 6000}},
 		{"protocol": "udp", "exposure": object{"port": 443}},
+		{"protocol": "tcp", "exposure": object{"port": 8022}, "targetPort": 22},
+		{"protocol": "udp", "exposure": object{"port": 15353}, "targetPort": 5353},
+		{"protocol": "tcp", "exposure": object{"port": 8443}, "targetPort": 443},
 	} {
 		var reserved *DocumentError
-		err := registerListener(map[socketKey]string{}, exposure, "demo", "$.demo")
+		err := registerListener(map[socketKey]string{}, exposure, "demo", "$.demo", true)
 		if !errors.As(err, &reserved) || reserved.Code != "listener-reserved" {
 			t.Errorf("registerListener(%v) = %v", exposure, err)
 		}
+	}
+}
+
+func TestListenerTargetPortIsCheckedOnlyOnTheHostNetwork(t *testing.T) {
+	listener := object{"protocol": "tcp", "exposure": object{"port": 8444}, "targetPort": 8443}
+	if err := registerListener(map[socketKey]string{}, listener, "demo", "$.demo", true); err != nil {
+		t.Fatal(err)
+	}
+	// An isolated container serving on its own port 80 is published, not forwarded to the host.
+	container := object{"protocol": "tcp", "exposure": object{"port": 18080}, "targetPort": 80}
+	if err := registerListener(map[socketKey]string{}, container, "demo", "$.demo", false); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -150,5 +165,43 @@ services:
 	if _, err := schema.Compile(document, nil); !errors.As(err, &documentErr) ||
 		documentErr.Code != "managed-file-unavailable" {
 		t.Fatalf("compiling managed file returned %v", err)
+	}
+}
+
+func TestIsolatedWorkloadsReachCaddyButNotSSHOrMDNS(t *testing.T) {
+	file, err := os.Open("../../../schemas/managed-services-v3.schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	schema, err := LoadSchema(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	compile := func(ports string) error {
+		document, err := Parse([]byte(`
+schemaVersion: 3
+services:
+  demo:
+    name: Demo
+    workload: {kind: daemon}
+    runtime: {type: oci, image: "registry.example/demo@sha256:` + strings.Repeat("a", 64) + `"}
+    network: {mode: isolated, allowedHostPorts: ` + ports + `}
+`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = schema.Compile(document, nil)
+		return err
+	}
+	if err := compile("[443, 80, 8443]"); err != nil {
+		t.Fatalf("an isolated workload reaching Caddy was refused: %v", err)
+	}
+	for _, ports := range []string{"[22]", "[8443, 5353]"} {
+		var documentErr *DocumentError
+		if err := compile(ports); !errors.As(err, &documentErr) || documentErr.Code != "network-policy" ||
+			!strings.Contains(documentErr.Path, "allowedHostPorts") {
+			t.Errorf("allowedHostPorts %s returned %v", ports, err)
+		}
 	}
 }

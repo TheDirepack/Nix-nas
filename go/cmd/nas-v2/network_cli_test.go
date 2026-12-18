@@ -802,6 +802,8 @@ func TestNetworkListenerFirewallEntries(t *testing.T) {
 			"listener targetPort is valid only with a single exposed port on a host network"},
 		{`{"protocol":"tcp","exposure":{"port":8444},"targetPort":70000}`, "listener targetPort is invalid",
 			"listener targetPort is valid only with a single exposed port on a host network"},
+		{`{"protocol":"tcp","exposure":{"port":8022},"targetPort":22}`, "listener targetPort 22/tcp belongs to the appliance management plane",
+			"listener targetPort is valid only with a single exposed port on a host network"},
 	} {
 		remap := networkServiceJSON(t, `{"listeners":{"remap":`+tc.raw+`}}`)
 		if _, _, err := remap.firewallListeners(true); err == nil || err.Error() != tc.hostWant {

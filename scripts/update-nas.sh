@@ -622,8 +622,10 @@ echo "Evaluating reviewed flake inputs without modifying flake.lock..."
 nix flake metadata --no-write-lock-file >/dev/null
 nix flake check --no-write-lock-file --show-trace
 
+# The appliance has no maintainer toolchain (Python tests, Node): the candidate's
+# installed-safe checks run here; the rest ran in release qualification.
 if [[ -x scripts/preflight.sh ]]; then
-  NAS_PREFLIGHT_REQUIRE_COMPLETE=1 scripts/preflight.sh
+  NAS_PREFLIGHT_INSTALLED=1 scripts/preflight.sh
 fi
 
 echo "Building without activation..."

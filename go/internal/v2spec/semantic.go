@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/firewallrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
@@ -195,6 +196,13 @@ func validateServicePolicy(location string, service, profiles object) error {
 		}
 	}
 	policy := servicePolicy(service, profiles)
+	hostPorts, _ := policy["allowedHostPorts"].([]any)
+	for i, value := range hostPorts {
+		port := portNumber(value)
+		if firewallrule.ClaimsSensitive(port, port, "tcp") || firewallrule.ClaimsSensitive(port, port, "udp") {
+			return policyError("network-policy", fmt.Sprintf("%s.network.allowedHostPorts[%d]", location, i), "an isolated workload cannot reach ssh or mDNS on the host")
+		}
+	}
 	runtime := service["runtime"].(object)["type"].(string)
 	managedBridge := service["managed"] == true && (isContainer(runtime) || runtime == "compose")
 	if policy["vlanId"] != nil {

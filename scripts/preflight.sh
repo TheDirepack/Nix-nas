@@ -87,7 +87,11 @@ fi
 # preflight must not maintain a second seed/case-count mutation path. Contract
 # checks of preflight itself set NAS_PREFLIGHT_SKIP_FUZZ to prevent recursion.
 if [[ "${NAS_PREFLIGHT_INCLUDE_FUZZ:-0}" == "1" && "${NAS_PREFLIGHT_SKIP_FUZZ:-0}" != "1" ]]; then
-  step "smart fuzz and executable contracts" ./scripts/run-fuzz.py
+  if [[ "${NAS_PREFLIGHT_INSTALLED:-0}" == "1" ]]; then
+    skip fuzz "Fuzz and executable contracts are maintainer-only"
+  else
+    step "smart fuzz and executable contracts" ./scripts/run-fuzz.py
+  fi
 fi
 
 if [[ "${NAS_PREFLIGHT_SKIP_TESTS:-0}" != "1" && "${NAS_PREFLIGHT_INSTALLED:-0}" != "1" ]]; then
