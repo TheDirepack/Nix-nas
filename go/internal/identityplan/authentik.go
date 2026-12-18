@@ -5,7 +5,7 @@ import "github.com/TheDirepack/Nix-nas/go/internal/identityrule"
 // Fixed objects of the appliance in Authentik.
 const (
 	AutomationRole     = "NAS automation"
-	TokenIdentifier    = "nas-automation-api"
+	TokenIdentifier    = "nas-automation-api" // #nosec G101 -- the Authentik token identifier, not a credential
 	ServiceAccountType = "service_account"
 	PortalSlug         = "nas-portal"
 	CockpitSlug        = "nas-cockpit"
@@ -84,6 +84,7 @@ func (r *Read) ApproveUpdateUser(username, ref string, active, admin bool, admin
 		return nil, Role /*@, 0 @*/
 	}
 	if !active || !admin {
+		//lint:ignore S1021 Gobra binds the ghost result of AnotherAdministrator, which := cannot name
 		var other bool
 		other /*@, at @*/ = identityrule.AnotherAdministrator(administrators, username)
 		if !other {
@@ -138,6 +139,7 @@ func (r *Read) ApproveDeactivate(username, ref string, managed bool, administrat
 	if !identityrule.ValidKey(ref) {
 		return nil, Invalid /*@, 0 @*/
 	}
+	//lint:ignore S1021 Gobra binds the ghost result of AnotherAdministrator, which := cannot name
 	var other bool
 	other /*@, at @*/ = identityrule.AnotherAdministrator(administrators, username)
 	if !other {
