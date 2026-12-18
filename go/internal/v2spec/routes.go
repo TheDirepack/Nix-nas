@@ -120,6 +120,7 @@ func seededLegacyRouteShape(route object, path legacyRoutePath) bool {
 func canonicalRoute(value, location string) (string, error) {
 	decoded, err := url.PathUnescape(value)
 	switch v2policy.Route(value, decoded, err == nil && utf8.ValidString(decoded)) {
+	case v2policy.RouteOK: // the decoded path is canonicalized below
 	case v2policy.RouteRelative:
 		return "", policyError("route-path", location, "route path must be absolute")
 	case v2policy.RouteUnsafe:
@@ -159,6 +160,7 @@ func cockpitTarget(target object, location string) (bool, error) {
 
 func registerRoute(paths map[string]string, canonical, owner, location string) error {
 	switch v2policy.Register(slices.Collect(maps.Keys(paths)), canonical) {
+	case v2policy.RegisterOK: // the route is claimed below
 	case v2policy.RegisterConflict:
 		return documentError("route-conflict", location, fmt.Errorf("route already used by %s", paths[canonical]))
 	case v2policy.RegisterOverlap:
@@ -191,6 +193,7 @@ func (registry routeRegistry) add(serviceID, routeID string, route object, capab
 	mode, _ := auth["mode"].(string)
 	capability, _ := auth["capability"].(string)
 	switch v2policy.RouteAuth(mode, auth["capability"] != nil, capability, capabilities) {
+	case v2policy.AuthOK: // the declared capability is authorized
 	case v2policy.AuthMode:
 		return policyError("route-auth", location+".auth.mode", "unknown route authentication mode")
 	case v2policy.AuthUndeclared:
@@ -281,6 +284,7 @@ func registerListener(listeners map[socketKey]string, listener object, owner, lo
 	}
 	protocol := listener["protocol"].(string)
 	switch v2service.Listener(single, first, last, listener["targetPort"] != nil, protocol) {
+	case v2service.ListenerOK: // the port range is open below
 	case v2service.ListenerRange:
 		return policyError("listener-range", location+".exposure", "listener range end precedes its start")
 	case v2service.ListenerTargetPort:
