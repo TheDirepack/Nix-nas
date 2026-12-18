@@ -16,6 +16,8 @@ negative_packages=(
   internal/cockpitapi
   internal/config
   internal/firewallrule
+  internal/firstrunrule
+  internal/firststartrule
   internal/hardening
   internal/hostfs
   internal/identityplan
@@ -94,6 +96,8 @@ declare -A unit_seconds=(
   ["baseline cmd/nas-zfs"]=69
   ["baseline internal/backuprule"]=11
   ["baseline internal/firewallrule"]=30
+  ["baseline internal/firstrunrule"]=80
+  ["baseline internal/firststartrule"]=80
   ["baseline internal/routerule"]=60
   ["baseline internal/cmdexec"]=237
   ["baseline internal/cockpitapi"]=13
@@ -110,7 +114,7 @@ declare -A unit_seconds=(
   ["baseline internal/restorerule"]=40
   ["baseline internal/secret"]=129
   ["baseline internal/setupkp"]=41
-  ["baseline internal/setuprule"]=107
+  ["baseline internal/setuprule"]=170
   ["baseline internal/stateio"]=20
   ["baseline internal/staterule"]=11
   ["baseline internal/syspath"]=17
@@ -126,6 +130,8 @@ declare -A unit_seconds=(
   ["negative cmd/nas-zfs"]=261
   ["negative internal/backuprule"]=62
   ["negative internal/firewallrule"]=200
+  ["negative internal/firstrunrule"]=900
+  ["negative internal/firststartrule"]=900
   ["negative internal/routerule"]=500
   ["negative internal/cmdexec"]=464
   ["negative internal/cockpitapi"]=74
@@ -710,6 +716,37 @@ if ((check_negative && !failed)); then
     check_mutation routerule "s/if s\[i\] == '|' {/if false {/" "s[j] != '|'" 'Loop invariant might not be preserved'
     check_mutation routerule 's/return len(admin) > 0 \&\& NoPipe(admin)/return NoPipe(admin)/' 'len(admin) > 0'
     check_mutation routerule 's/for i := 0; i < 10; i++ {/for i := 0; i < 9; i++ {/' 'hasFold(registry, requiredAt(k))'
+    exit "$failed"
+  fi
+
+  if [[ "$negative_job" == internal/firststartrule ]]; then
+    check_mutation storage 's/^\tif !createPool {$/\tif false {/' '!poolPresent && createPool && destructive && !started'
+    check_mutation storage 's/^\tif poolPresent {$/\tif false {/' 'v == NoPool ==> !poolPresent && !createPool'
+    check_mutation storage 's/return approved, Create \/\*@, approved.Devices() @\*\//return setuprule.ApprovedDevices{}, Create \/*@, nil @*\//' 'len(disks) > 0 && len(disks) == len(o.disks)'
+    check_mutation storage 's/return Observed{disks: copyDisks(captured)}/return Observed{disks: copyDisks(captured[:0])}/' 'len(res.disks) == len(captured)'
+    check_mutation storage 's/^\t\tres\[base+4\] = "-"$/\t\tres[base+4] = ""/' 'wrote(res, base, disk)'
+    check_mutation storage 's/res\[5\] = strconv.Itoa(len(d))/res[5] = strconv.Itoa(len(d) - 1)/' 'res[5] == strconv.ItoaSpec(len(d))' 'Loop invariant might not be established'
+    check_mutation storage 's/putDisk(res, 6+6\*i, d\[i\])/putDisk(res, 6+6*i, d[0])/' 'wrote(res, 6+6*j, d[j])' 'Loop invariant might not be preserved'
+    check_mutation storage 's/^\tif stepStarted \&\& recorded != "" {$/\tif recorded != "" {/' 'approved > 0 ==> res == MutationCreate'
+    check_mutation storage 's/return hasStep \&\& recorded != ""/return hasStep \&\& recorded == MutationCreate/' 'res == (hasStep && recorded != "")'
+    check_mutation storage 's/recorded != MutationReuse }/recorded == MutationCreate }/' 'res == (recorded != MutationReuse)'
+    exit "$failed"
+  fi
+
+  if [[ "$negative_job" == internal/firstrunrule ]]; then
+    check_mutation steps '/^func ManualRecovery/,/^}/ s/step == StepStorage || //' 'res == ManualRecoverySpec(step)'
+    check_mutation steps 's/if !hasAll(done, StepRuntime, StepAdministrator, StepIdentityDatabases, StepPermanentAuthority) {/if false {/' 'res == CompleteSpec('
+    check_mutation steps 's/return !preflight || contains(done, StepPreflight)/return true/' 'res == CompleteSpec('
+    check_mutation steps 's/return contains(done, a) \&\& contains(done, b) \&\& contains(done, c) \&\& contains(done, d)/return contains(done, a) \&\& contains(done, b) \&\& contains(done, c)/' 'd elem seq(done)'
+    check_mutation steps 's/if runPreflight \&\& !skip {/if runPreflight {/' 'ran == (runPreflight && !skip)'
+    check_mutation steps 's/|| status == "resuming"$/|| status == "resuming" || status == "failed"/' 'res == (status == "pending"'
+    check_mutation admit 's/^\tif journalComplete {$/\tif false {/' 'res == Proceed ==> !stateUnreadable'
+    check_mutation admit 's/^\tif sameDigest {$/\tif true {/' 'recorded && sameDigest'
+    check_mutation admit '/^func JobWrite/,/^}/ s/(existing == "running" \&\& (next == "complete" || next == "failed"))/(existing != "" \&\& next != "running")/' 'res == JobWriteSpec(existing, next)'
+    check_mutation admit 's/if len(s) != n {/if len(s) > n {/' 'res ==> len(s) == n'
+    check_mutation admit "s/c <= 'f')) {/c <= 'g')) {/" 'hexSpec(s[j])' 'Loop invariant might not be preserved'
+    check_mutation accounts 's/return setuprule.ValidUsername(name) \&\& !identityrule.Reserved(name)/return setuprule.ValidUsername(name)/' '!identityrule.ReservedSpec(name)'
+    check_mutation accounts 's/return err == nil/return true/' 'syspath.AccountSpec(name)'
     exit "$failed"
   fi
 
