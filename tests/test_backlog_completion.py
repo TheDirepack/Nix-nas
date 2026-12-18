@@ -16,9 +16,7 @@ class BacklogCompletionTests(unittest.TestCase):
         self.assertIn('"cmd/nas-v2"', (ROOT / "modules/nas/internal/secret-tools.nix").read_text())
         self.assertNotIn('"nas_v2_', pyproject)
         self.assertFalse((ROOT / "services/nas_feature_model.py").exists())
-        for name in ("nas_setup_config",):
-            self.assertTrue((ROOT / "services" / f"{name}.py").is_file())
-            self.assertIn(f'"{name}"', pyproject)
+        self.assertEqual(sorted((ROOT / "services").glob("*.py")), [])
 
     def test_secret_transaction_and_fault_injection_are_wired(self) -> None:
         secret_tools = (ROOT / "modules/nas/internal/secret-tools.nix").read_text()

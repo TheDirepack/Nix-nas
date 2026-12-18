@@ -4,14 +4,22 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"unicode/utf8"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/naslog"
 )
 
 type obj = map[string]any
+
+// boundedJournalText is the widest string the sanitizer may persist: the text
+// limit plus the truncation marker.
+const boundedJournalText = naslog.MaxTextLength + len("[truncated]")
 
 func readJSON(t *testing.T, path string) obj {
 	t.Helper()
@@ -312,5 +320,76 @@ func TestJournalValuesRoundTripNumbersWithoutLoss(t *testing.T) {
 	raw, _ := os.ReadFile(path)
 	if !strings.Contains(string(raw), "12345678901234567890") || journal.Value["big"] == nil {
 		t.Fatalf("%s", raw)
+	}
+}
+
+func TestJournalRedactsAndBoundsValuesBeforeDisk(t *testing.T) {
+	const sentinel = "SENTINEL-DO-NOT-PERSIST"
+	path := filepath.Join(t.TempDir(), "operation.json")
+	journal, err := Open(path, "secret-test", "abc123", obj{
+		"providerApiKey": sentinel,
+		"clientSecret":   sentinel,
+		"Authorization":  sentinel,
+		"nested":         obj{"refresh-token": sentinel, "safe": "visible"},
+		"output":         strings.Repeat("x", 10000),
+		"measurement":    math.Inf(1),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.StartStep("stage"); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.CompleteStep("stage", obj{
+		"provider":    "cloud",
+		"credentials": obj{"apiKey": sentinel, "accessToken": sentinel},
+		"nan":         math.NaN(),
+		"huge":        strings.Repeat("y", 10000),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Complete(obj{"result": "ok", "sessionToken": sentinel}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), sentinel) {
+		t.Fatalf("secret persisted: %s", raw)
+	}
+	persisted := readJSON(t, path)
+	metadata := persisted["metadata"].(obj)
+	if metadata["providerApiKey"] != "[redacted]" || metadata["nested"].(obj)["safe"] != "visible" {
+		t.Fatalf("metadata %v", metadata)
+	}
+	if out := metadata["output"].(string); !strings.HasSuffix(out, "[truncated]") || utf8.RuneCountInString(out) > boundedJournalText {
+		t.Fatalf("unbounded metadata output (%d runes)", utf8.RuneCountInString(out))
+	}
+	if metadata["measurement"] != "inf" {
+		t.Fatalf("non-finite measurement = %v", metadata["measurement"])
+	}
+	result := persisted["steps"].(obj)["stage"].(obj)["result"].(obj)
+	huge := result["huge"].(string)
+	if result["credentials"] != "[redacted]" || result["nan"] != "nan" ||
+		!strings.HasSuffix(huge, "[truncated]") || utf8.RuneCountInString(huge) > boundedJournalText {
+		t.Fatalf("unbounded or unredacted step result (%d runes): %v", utf8.RuneCountInString(huge), result)
+	}
+	if persisted["result"].(obj)["sessionToken"] != "[redacted]" {
+		t.Fatalf("final result %v", persisted["result"])
+	}
+}
+
+func TestAtomicWriteRejectsNonFiniteJSON(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "operation.json")
+	if err := AtomicWriteJSON(path, obj{"bad": math.NaN()}, 0o600); err == nil {
+		t.Fatal("NaN written")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("journal exists after rejected write: %v", err)
+	}
+	leftovers, _ := filepath.Glob(filepath.Join(filepath.Dir(path), ".operation.json.*"))
+	if len(leftovers) != 0 {
+		t.Fatalf("temporary files left: %v", leftovers)
 	}
 }

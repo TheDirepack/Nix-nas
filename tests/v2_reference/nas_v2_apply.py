@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import copy
+import hashlib
 import json
 import os
 import pathlib
@@ -24,7 +25,6 @@ from .nas_v2_compiler import (
     compile_snapshot,
 )
 from .nas_v2_editor import authority_lock
-from .nas_v2_apply_budget import verify_budget_revision
 from .nas_v2_history import record_desired_locked
 from .nas_v2_network import PodmanNetworkProjectionError, requires_firewalld
 from .nas_v2_network import materialize_projection as materialize_firewalld_projection
@@ -36,6 +36,14 @@ from .nas_v2_systemd_native import validate_projection as validate_systemd_proje
 # The reference worker creates real directories, even during a failed apply.
 _app_fixture = tempfile.TemporaryDirectory(prefix="nas-v2-apps-")
 _SERVICE_APP_ROOT = pathlib.Path(_app_fixture.name)
+
+
+def verify_budget_revision(raw: bytes) -> None:
+    packet = os.environ.get("NAS_V2_APPLY_BUDGET")
+    if packet:
+        value = json.loads(pathlib.Path(packet).read_text())
+        if value.get("desiredSha256") != hashlib.sha256(raw).hexdigest():
+            raise ValueError("desired state changed after apply budgeting; retry reconciliation")
 
 
 @dataclass(frozen=True)

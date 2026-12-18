@@ -13,10 +13,6 @@ from unittest import mock
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "services"))
 sys.path.insert(0, str(ROOT / "tests"))
-from adversarial_payloads import CONTROL_PAYLOADS, SHELL_PAYLOADS
-
-import nas_common as common
-import nas_setup_config as setup_config
 
 
 class SecuritySurfaceTests(unittest.TestCase):
@@ -259,23 +255,6 @@ class SecuritySurfaceTests(unittest.TestCase):
         self.assertIn("Alert titles must be one line and at most 200 characters.", source)
         self.assertIn("$'\\r'", source)
         self.assertIn("$'\\n'", source)
-
-    def test_control_characters_never_grant_admin(self):
-        for raw in CONTROL_PAYLOADS:
-            with self.subTest(raw=raw):
-                self.assertEqual(common.split_groups(raw), set())
-                self.assertFalse(common.application_capability_allowed(common.split_groups(raw), "demo"))
-
-    def test_setup_storage_does_not_accept_shellish_devices(self):
-        for raw in SHELL_PAYLOADS:
-            config = {
-                "schemaVersion": 2,
-                "storage": {"createPool": True, "devices": [raw]},
-                "accounts": [],
-                "services": {},
-            }
-            with self.subTest(raw=raw), self.assertRaises(setup_config.SetupError):
-                setup_config.normalize_config(config)
 
 
 if __name__ == "__main__":

@@ -147,15 +147,6 @@ def run(
         return subprocess.CompletedProcess(command, returncode, stdout, stderr)
 
 
-def coverage_cleanup() -> None:
-    # Coverage data files are `.coverage` and `.coverage.<suffix>`.  Do not use
-    # `.coverage*` here: that also matches and deletes the committed `.coveragerc`.
-    candidates = [ROOT / ".coverage", *ROOT.glob(".coverage.*")]
-    for path in candidates:
-        if path.is_file():
-            path.unlink()
-
-
 def select_test_files(directory: pathlib.Path, pattern: str, excluded: set[str]) -> list[pathlib.Path]:
     return sorted(path for path in directory.glob(pattern) if path.name not in excluded)
 
@@ -163,7 +154,6 @@ def select_test_files(directory: pathlib.Path, pattern: str, excluded: set[str])
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--timeout", type=int, default=180, help="maximum seconds for one test file")
-    parser.add_argument("--coverage", metavar="REPORT", help="write combined coverage.py JSON to REPORT")
     parser.add_argument("--pattern", default="test_*.py", help="test filename glob")
     parser.add_argument(
         "--group",
@@ -304,21 +294,6 @@ def main() -> int:
         return 1
 
     try:
-        if args.coverage:
-            try:
-                subprocess.run(
-                    [sys.executable, "-m", "coverage", "--version"],
-                    cwd=ROOT,
-                    env=env,
-                    capture_output=True,
-                    check=True,
-                    text=True,
-                )
-            except (OSError, subprocess.CalledProcessError):
-                print("coverage.py is required for --coverage", file=sys.stderr)
-                return 2
-            coverage_cleanup()
-
         total_ran = 0
         total_passed = 0
         total_failed = 0
@@ -354,20 +329,6 @@ def main() -> int:
                     unexpected = int(pairs["unexpected successes"])
             return ran, failures, errors, skipped, expected, unexpected
 
-        def command_for(unittest_command: list[str]) -> list[str]:
-            if args.coverage:
-                return [
-                    sys.executable,
-                    "-m",
-                    "coverage",
-                    "run",
-                    "--parallel-mode",
-                    "--branch",
-                    "--source=services",
-                    *unittest_command,
-                ]
-            return [sys.executable, *unittest_command]
-
         def run_file(
             path: pathlib.Path,
         ) -> tuple[pathlib.Path, subprocess.CompletedProcess[str] | None, float, int, str | None]:
@@ -384,7 +345,7 @@ def main() -> int:
                 unittest_command.extend(("-t", str(ROOT)))
             if not args.quiet:
                 unittest_command.append("-v")
-            command = command_for(unittest_command)
+            command = [sys.executable, *unittest_command]
             file_started = time.monotonic()
             try:
                 completed = run(command, timeout=args.timeout, env=env, pids=_running_pids)
@@ -516,32 +477,6 @@ def main() -> int:
                 file=sys.stderr,
             )
             return 124 if timed_out else 1
-
-        if args.coverage:
-            report = pathlib.Path(args.coverage)
-            combine = subprocess.run(
-                [sys.executable, "-m", "coverage", "combine", "--keep"],
-                cwd=ROOT,
-                env=env,
-                text=True,
-                capture_output=True,
-                check=False,
-            )
-            if combine.returncode != 0:
-                print(combine.stdout + combine.stderr, file=sys.stderr)
-                return combine.returncode
-            exported = subprocess.run(
-                [sys.executable, "-m", "coverage", "json", "-o", str(report)],
-                cwd=ROOT,
-                env=env,
-                text=True,
-                capture_output=True,
-                check=False,
-            )
-            if exported.returncode != 0:
-                print(exported.stdout + exported.stderr, file=sys.stderr)
-                return exported.returncode
-            print(exported.stdout.strip())
 
         print(
             f"unit suite passed: {total_passed} tests across {len(files)} files "

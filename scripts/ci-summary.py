@@ -25,7 +25,7 @@ BASE_JOBS = {
 VM_JOBS = {"prepare", "integration", "installer"}
 SLOW_JOBS = {"source-fuzz"}
 INSTALLED_SECURITY_JOBS = {"scanner-controls", "installed-security"}
-KNOWN_JOBS = frozenset(BASE_JOBS | VM_JOBS | SLOW_JOBS | INSTALLED_SECURITY_JOBS | {"coverage-diff"})
+KNOWN_JOBS = frozenset(BASE_JOBS | VM_JOBS | SLOW_JOBS | INSTALLED_SECURITY_JOBS)
 
 
 def _main_or_release_ref(ref: str) -> bool:
@@ -42,14 +42,6 @@ def expected_jobs(
     # Every run performs shared source qualification and deterministic browser
     # checks. Draft PRs and fast dispatches stop before expensive VM preparation.
     expected = set(BASE_JOBS)
-
-    # Stacked fixes still compare against main; do not silently skip the
-    # coverage gate while the common CI repair is the pull-request base.
-    if event_name == "pull_request" and base_ref in {
-        "main",
-        "fix/shared-pr-qualification-probe-contract",
-    }:
-        expected.add("coverage-diff")
 
     # Ready PRs qualify both VM matrices. Main and scheduled qualification
     # retain their existing release coverage; an absent draft flag is not a

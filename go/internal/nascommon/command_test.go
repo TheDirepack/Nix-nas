@@ -1,6 +1,7 @@
 package nascommon
 
 import (
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -92,5 +93,63 @@ func TestFsyncDirectory(t *testing.T) {
 	}
 	if err := FsyncDirectory(dir + "/missing"); err == nil {
 		t.Fatal("missing directory accepted")
+	}
+}
+
+func TestRunCommandTimeoutMessagesAreExactAndKeepUnprotectedOutput(t *testing.T) {
+	plain, _ := RunCommand(sh("echo before; sleep 5"), RunOptions{Timeout: 500 * time.Millisecond})
+	if plain.ReturnCode != 124 || !strings.Contains(plain.Stdout, "before") || plain.Stderr != "Command timed out" {
+		t.Fatalf("%+v", plain)
+	}
+	protected, _ := RunCommand(sh("cat; sleep 5"), RunOptions{HasInput: true, Input: "protected-value", Timeout: 500 * time.Millisecond})
+	if protected.ReturnCode != 124 || protected.Stdout != "" ||
+		protected.Stderr != "Command timed out after receiving protected standard input" {
+		t.Fatalf("%+v", protected)
+	}
+}
+
+func TestRunCommandNoCaptureAppliesEnvironmentOverlay(t *testing.T) {
+	restore := captureInheritedStreams(t)
+	result, err := RunCommand(sh(`[ "$NAS_TEST_OVERLAY" = yes ] && echo "$NAS_TEST_OVERLAY stdout" && echo "$NAS_TEST_OVERLAY stderr" >&2`),
+		RunOptions{Env: map[string]string{"NAS_TEST_OVERLAY": "yes"}, NoCapture: true})
+	inherited := restore()
+	if err != nil || result.ReturnCode != 0 || result.Stdout != "" || result.Stderr != "" {
+		t.Fatalf("%+v %v", result, err)
+	}
+	if !strings.Contains(inherited, "yes stdout") || !strings.Contains(inherited, "yes stderr") {
+		t.Fatalf("inherited streams missed the child output: %q", inherited)
+	}
+}
+
+// captureInheritedStreams points the process streams a NoCapture child inherits
+// at a pipe. The returned function restores the streams and reports everything
+// the child wrote to them.
+func captureInheritedStreams(t *testing.T) func() string {
+	t.Helper()
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = writer, writer
+	t.Cleanup(func() { os.Stdout, os.Stderr = stdout, stderr })
+	captured := make(chan string, 1)
+	go func() {
+		raw, _ := io.ReadAll(reader)
+		captured <- string(raw)
+	}()
+	return func() string {
+		os.Stdout, os.Stderr = stdout, stderr
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return <-captured
+	}
+}
+
+func TestZeroOutputLimitSelectsDefaultAndNegativeKeepsNothing(t *testing.T) {
+	result, err := RunCommand(sh("echo stdout; echo stderr >&2"), RunOptions{MaxOutputBytes: -1})
+	if err != nil || result.Stdout != "\n[output truncated]" || result.Stderr != "\n[output truncated]" {
+		t.Fatalf("%+v %v", result, err)
 	}
 }

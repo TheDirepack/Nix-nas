@@ -1,6 +1,5 @@
 // Package nascommon holds the identity-policy, subprocess and authority
-// helpers shared by the NAS control-plane commands. It ports
-// services/nas_common.py.
+// helpers shared by the NAS control-plane commands.
 //
 // Application authorization is Managed Services V2-native: Authentik groups
 // are named application.<service>.<capability>. The only non-application

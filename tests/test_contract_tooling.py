@@ -114,7 +114,7 @@ class ContractTests(unittest.TestCase):
         self.assertIn("./scripts/run-unit-tests.py", qualification)
         self.assertIn("ruff check services tests scripts", qualification)
         self.assertIn("pyright --project pyproject.toml", qualification)
-        self.assertIn("--coverage coverage.json --quiet", qualification)
+        self.assertIn("--quiet --jobs 4 --group fast", qualification)
         self.assertIn('select = ["E4", "E7", "E9", "F"]', text("pyproject.toml"))
         self.assertIn('typeCheckingMode = "basic"', text("pyproject.toml"))
         self.assertFalse((ROOT / "ruff.toml").exists())
@@ -501,18 +501,6 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(modules, tested & modules)
         self.assertIn("react-patternfly-source", tested)
 
-    def test_identity_python_has_no_compressed_statement_lines(self):
-        for filename in [
-            "services/nas_syncthing_devices.py",
-            "services/nas_setup_config.py",
-        ]:
-            for line_number, line in enumerate(text(filename).splitlines(), start=1):
-                self.assertNotRegex(
-                    line,
-                    r";\s*(?:return|print|[A-Za-z_]\w*\s*=|os\.|handle\.)",
-                    msg=f"compressed statement in {filename}:{line_number}",
-                )
-
     def test_installed_preflight_uses_the_configured_source_checkout(self):
         preflight = text("scripts/preflight.sh")
         maintenance = text("modules/nas/internal/maintenance-tools.nix")
@@ -521,7 +509,7 @@ class ContractTests(unittest.TestCase):
         self.assertIn("export NAS_CONFIG_DIR=", maintenance)
 
     def test_first_run_setup_is_packaged_secure_and_vm_exercised(self):
-        setup = go_setup_sources() + text("services/nas_setup_config.py")
+        setup = go_setup_sources() + text("go/internal/setupconfig/config.go")
         storage = text("go/cmd/nas-setup-storage/main.go")
         identity = "\n".join(
             text(str(path.relative_to(ROOT))) for path in (ROOT / "go/internal/identity").glob("*.go")

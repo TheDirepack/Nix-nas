@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-import contextlib
-import io
-import json
 import pathlib
 import sys
 import unittest
@@ -18,55 +15,20 @@ if str(TESTS) not in sys.path:
     sys.path.insert(0, str(TESTS))
 
 try:
-    from hypothesis import HealthCheck, event, example, given, settings, strategies as st, target
+    from hypothesis import HealthCheck, event, given, settings, strategies as st, target
 except ImportError:
     HAS_HYPOTHESIS = False
 else:
     HAS_HYPOTHESIS = True
 
-    import nas_common as common
-    import nas_setup_config as setup_config
-    import nas_syncthing_devices as syncthing
     from tests.v2_reference import nas_v2_caddy as caddy
     from tests import v2_reference_spec as v2_spec
-    from fuzz_strategies import (
-        identifier_candidates,
-        json_values,
-        v2_capabilities,
-        v2_service_ids,
-    )
+    from fuzz_strategies import identifier_candidates
 
 
 if HAS_HYPOTHESIS:
 
     class StructuredBoundaryFuzzTests(unittest.TestCase):  # pyright: ignore[reportRedeclaration]
-        @settings(max_examples=500, deadline=None, suppress_health_check=[HealthCheck.too_slow])
-        @given(st.text(max_size=9000))
-        def test_group_header_parser_is_total_bounded_and_control_safe(self, raw: str) -> None:
-            target(len(raw), label="group-header-length")
-            event("group-header:control" if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw) else "group-header:text")
-            with contextlib.redirect_stderr(io.StringIO()):
-                groups = common.split_groups(raw)
-            self.assertLessEqual(len(groups), common.MAX_GROUPS)
-            for name in groups:
-                self.assertLessEqual(len(name), common.MAX_GROUP_NAME_LENGTH)
-                self.assertFalse(any(ord(character) < 32 or ord(character) == 127 for character in name))
-            if any(ord(character) < 32 or ord(character) == 127 for character in raw):
-                self.assertEqual(groups, set())
-
-        @settings(max_examples=400, deadline=None)
-        @given(identifier_candidates(max_size=300))
-        def test_usernames_never_escape_the_declared_identifier_grammar(self, raw: str) -> None:
-            target(len(raw), label="username-length")
-            try:
-                accepted = syncthing.validate_username(raw)
-            except syncthing.DeviceError:
-                event("username:rejected")
-                return
-            event("username:accepted")
-            self.assertEqual(accepted, raw)
-            self.assertRegex(accepted, syncthing.USERNAME_RE)
-
         @settings(max_examples=400, deadline=None)
         @given(identifier_candidates(max_size=512))
         def test_v2_service_id_acceptance_matches_compiler_grammar(self, raw: str) -> None:
@@ -77,78 +39,6 @@ if HAS_HYPOTHESIS:
                 return
             self.assertLessEqual(len(raw), 64)
             self.assertEqual(matched.group(0), raw)
-
-        @settings(max_examples=400, deadline=None)
-        @given(st.text(max_size=4200))
-        def test_secret_line_normalization_never_returns_multiline_or_nul_data(self, raw: str) -> None:
-            target(len(raw), label="secret-line-length")
-            try:
-                accepted = setup_config.normalize_secret_line(raw, "fuzz secret")
-            except setup_config.SetupError:
-                event("secret-line:rejected")
-                return
-            event("secret-line:accepted")
-            self.assertTrue(accepted)
-            self.assertNotIn("\x00", accepted)
-            self.assertNotIn("\r", accepted)
-            self.assertNotIn("\n", accepted)
-            self.assertLessEqual(len(accepted), 4096)
-
-        @settings(max_examples=400, deadline=None, suppress_health_check=[HealthCheck.too_slow])
-        @given(
-            st.one_of(
-                st.text(max_size=4096),
-                st.dictionaries(
-                    st.sampled_from(["deviceID", "name", "addresses", "compression", "introducer"]),
-                    json_values(max_leaves=20),
-                    max_size=5,
-                ).map(lambda value: json.dumps(value, ensure_ascii=False)),
-            )
-        )
-        def test_syncthing_device_decoder_has_only_expected_failure_modes(self, raw: str) -> None:
-            target(len(raw), label="syncthing-device-input-length")
-            try:
-                device = syncthing.normalize_device(raw)
-            except syncthing.DeviceError:
-                event("syncthing-device:rejected")
-                return
-            event("syncthing-device:accepted")
-            self.assertRegex(device["deviceID"], syncthing.DEVICE_ID_RE)
-            self.assertLessEqual(len(device["name"]), syncthing.MAX_DEVICE_NAME)
-            self.assertLessEqual(len(device["addresses"]), syncthing.MAX_ADDRESSES)
-
-        @settings(max_examples=300, deadline=None, suppress_health_check=[HealthCheck.too_slow])
-        @given(json_values(max_leaves=60))
-        @example([{"username": "alice"}])
-        @example([{"username": "../escape"}])
-        def test_setup_config_never_returns_unsafe_account_identifiers(self, accounts: object) -> None:
-            raw = {"schemaVersion": 2, "storage": {"createPool": False}, "accounts": accounts, "services": {}}
-            try:
-                normalized = setup_config.normalize_config(raw)
-            except setup_config.SetupError:
-                event("setup-accounts:rejected")
-                return
-            event("setup-accounts:accepted")
-            target(len(normalized["accounts"]), label="normalized-account-count")
-            for account in normalized["accounts"]:
-                self.assertRegex(account["username"], syncthing.USERNAME_RE)
-
-        @settings(max_examples=600, deadline=None, suppress_health_check=[HealthCheck.too_slow])
-        @given(v2_service_ids(), v2_capabilities(), st.text(max_size=2000))
-        def test_v2_capability_group_is_strict_and_never_empty(
-            self, service_id: str, capability: str, suffix: str
-        ) -> None:
-            target(len(service_id) + len(capability), label="capability-input-length")
-            try:
-                group = common.application_capability_group(service_id, capability)
-            except ValueError:
-                event("capability:rejected")
-                return
-            event("capability:accepted")
-            self.assertTrue(group.startswith("application."))
-            self.assertNotIn("\x00", group)
-            self.assertNotIn("\n", group)
-            self.assertLessEqual(len(group), 256)
 
         @settings(max_examples=500, deadline=None, suppress_health_check=[HealthCheck.too_slow])
         @given(st.text(max_size=8192), st.text(max_size=1024))

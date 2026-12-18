@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "sourceSha256": "811ccd635fc0b1d41d63444f1dd43299c15d5aba31531d5ab69cb9aa23dec702",
+  "sourceSha256": "63ec35d57b003145cb8524670fe674fb34d11053e5ced1475cbb608c5f84f83e",
   "inputs": [
     "node_modules/@patternfly/patternfly/assets/fonts/RedHatDisplay/RedHatDisplayVF-Italic.woff2",
     "node_modules/@patternfly/patternfly/assets/fonts/RedHatDisplay/RedHatDisplayVF.woff2",

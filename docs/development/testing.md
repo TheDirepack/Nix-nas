@@ -99,6 +99,8 @@ go test ./internal/unlockapi -run '^$' -fuzz '^FuzzParseUnlockBody$' -fuzztime 3
 go test ./internal/v2spec -run '^$' -fuzz '^FuzzDesiredDocument$' -fuzztime 30s
 ```
 
+`./scripts/go-fuzz-check.sh` discovers every `Fuzz*` target in `go/` and runs each through the fuzzing engine for a short bounded search (`NAS_GO_FUZZTIME`, default 15s). The static-code CI job runs it on every commit, because ordinary `go test` executes a fuzz target on its seed corpus only and would otherwise leave the Go implementations that replaced the retired Python property suites without randomized qualification. Sustained searches stay a manual, one-target-at-a-time activity.
+
 ### Gobra verification
 
 `./scripts/gobra-check.sh internal/hardening` runs the process-hardening proof using the selected Gobra runtime. `./scripts/gobra-check.sh --check-negative internal/hardening` checks the baseline and the targeted mutations. The `negative_packages` array in the script lists the packages with controls; add a `check_mutation` per security property there. The CI `gobra` job runs every opted-in package and every listed control in shards (`--shard INDEX/COUNT`; `--list-shard` prints the assignment), so neither needs a CI line. One proof may take `NAS_GOBRA_TIMEOUT` seconds (default 1500) before it fails by name. `assert_timeout` in `go/gobra-mod.json` limits each solver query to 10 seconds, because single queries in large packages diverge at random; a query that times out counts as unproven, so the limit cannot make a false proof pass. A job enables consistency checking with `{"check_consistency": true}` in its `gobra.json`. Other jobs are staged during the Go migration and are not qualified merely by opting in. Keep the existing coverage floors until proofs of the corresponding production callers are accepted. See [the requirements register](gobra-requirements.md).
@@ -184,16 +186,11 @@ Behavioral adversarial tests additionally send SQL-, shell-, traversal-, CRLF-, 
 
 ## 4. Coverage regression gates
 
-CI records branch coverage over the control-plane services and applies both an aggregate floor and service-specific floors with `scripts/check-coverage.py`. Every service module has an explicit floor, including alert routing, diagnostics, structured logging, state migration, and operation locking. Floors are regression guards rather than quality scores: raising them should follow added behavioral coverage, not exclusion of difficult branches.
+The control plane is Go. `python3 scripts/go-coverage.py` enforces a per-package statement-coverage floor over the merged Go unit and instrumented black-box profiles. Floors are regression guards rather than quality scores: raise them after adding behavioral coverage, not by excluding difficult branches.
 
 `tests/test_e2e_v2_lifecycle.py` is a deterministic compiler/plan smoke test across runtime declarations; it does not apply or launch all native adapters. Focused specification/editor tests cover normalization and round trips. The guest suite additionally loads offline OCI images and tests live create/update/removal, SQLite durability, credential binding, isolation and quiesced ZFS snapshot recovery. It also rejects a running candidate that fails HTTP readiness, checking the candidate's startup witness, readiness timeout and restored desired bytes/live state.
 
 A separate `vm-oci-persist` fixture remains installed for secret lock/unlock, reboot and Nix generation/package transitions. Its verifier observes revision, image, HTTP, exact dataset mount, content/ownership and actual CPU/memory/PID limits without restarting the workload. The native test removes it after qualification; the installer retains it for final browser qualification, which removes it in its disposable overlay after the browser suite. The installed Chromium project alone mutates its metadata through the Services form/YAML editor, including stale-save and invalid-input rejection; the other browser projects share the appliance and keep their existing rendering/authentication responsibilities. See the [testing work list](testing-worklist.md) for remaining gaps.
-
-```bash
-./scripts/run-unit-tests.py --coverage coverage.json --quiet --jobs 4
-python3 scripts/check-coverage.py coverage.json
-```
 
 ## 5. Browser, rendering, layout, XSS, and accessibility
 

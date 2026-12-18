@@ -7,6 +7,7 @@ Cockpit API process.
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import pathlib
@@ -17,16 +18,12 @@ import sys
 import tempfile
 import textwrap
 import unittest
-from unittest import mock
+from typing import NamedTuple
+
+from tests.go_binaries import binary
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-SERVICES = ROOT / "services"
-if str(SERVICES) not in sys.path:
-    sys.path.insert(0, str(SERVICES))
-
-import nas_operation_lock as locks  # noqa: E402
-from nas_common import CommandResult  # noqa: E402
-from tests.go_binaries import binary  # noqa: E402
+LOCK_FILE_NAME = "operation.lock"
 
 UNIT_SOURCE = ROOT / "modules" / "nas" / "config" / "systemd-services.nix"
 OPERATION_RUN = "${nasControl}/bin/nas-operation-run"
@@ -37,7 +34,7 @@ FAKE_SYSTEMCTL = textwrap.dedent(
     """
     import json, os, subprocess, sys
     record = {"argv": sys.argv[1:], "tokenPresent": bool(os.environ.get("NAS_OPERATION_COORDINATION_TOKEN"))}
-    lock = [sys.executable, os.environ["NAS_TEST_LOCK_MODULE"]]
+    lock = [os.environ["NAS_TEST_LOCK_BIN"]]
     record["validate"] = subprocess.run(
         [*lock, "--validate-current", "--class", "identity", "--class", "runtime"],
         capture_output=True, text=True, check=False,
@@ -54,16 +51,13 @@ FAKE_SYSTEMCTL = textwrap.dedent(
     """
 )
 
-HOLDER = textwrap.dedent(
-    """
-    import sys
-    sys.path.insert(0, sys.argv[1])
-    import nas_operation_lock as locks
-    with locks.acquire_operation("state-restore", ("appliance",)):
-        print("held", flush=True)
-        sys.stdin.read()
-    """
-)
+HOLDER = 'import sys; print("held", flush=True); sys.stdin.read()'
+
+
+class CommandResult(NamedTuple):
+    returncode: int
+    stdout: str
+    stderr: str
 
 
 def unit_exec_start() -> list[str]:
@@ -84,21 +78,12 @@ class ProtectedRestartActionTests(unittest.TestCase):
         self.root = base / "operations"
         self.root.mkdir(mode=0o770)
         os.chmod(self.root, 0o2770)
-        self.lock_file = self.root / locks.LOCK_PATH_NAME
+        self.lock_file = self.root / LOCK_FILE_NAME
         self.log = base / "systemctl.jsonl"
         self.fake_systemctl = base / "fake_systemctl.py"
         self.fake_systemctl.write_text(FAKE_SYSTEMCTL, encoding="utf-8")
         self.worker_results: list[CommandResult] = []
         self.before_worker = None
-        patches = [
-            mock.patch.object(locks, "OPERATION_ROOT", self.root),
-            mock.patch.dict(os.environ, {"NAS_STATE_ALLOW_UNPRIVILEGED": "1"}, clear=False),
-        ]
-        for patch in patches:
-            patch.start()
-            self.addCleanup(patch.stop)
-        os.environ.pop(locks.COORDINATION_TOKEN_ENV, None)
-        self.addCleanup(os.environ.pop, locks.COORDINATION_TOKEN_ENV, None)
         self.addCleanup(self.tmp.cleanup)
 
     def worker_argv(self) -> list[str]:
@@ -117,10 +102,19 @@ class ProtectedRestartActionTests(unittest.TestCase):
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
             "NAS_OPERATION_ROOT": str(self.root),
             "NAS_STATE_ALLOW_UNPRIVILEGED": "1",
-            "NAS_TEST_LOCK_MODULE": str(SERVICES / "nas_operation_lock.py"),
+            "NAS_TEST_LOCK_BIN": str(binary("nas-operation-run")),
             "NAS_TEST_LOCK_FILE": str(self.lock_file),
             "NAS_TEST_SYSTEMCTL_LOG": str(self.log),
         }
+
+    def lock_is_free(self) -> bool:
+        with open(self.lock_file, "rb") as handle:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return False
+            fcntl.flock(handle, fcntl.LOCK_UN)
+            return True
 
     def systemd_start(self, command, *, check: bool = True, timeout_seconds: int = 60, **_kwargs) -> CommandResult:
         """Model ``systemctl start`` of the oneshot unit: block until its worker exits."""
@@ -147,7 +141,17 @@ class ProtectedRestartActionTests(unittest.TestCase):
 
     def start_holder(self) -> subprocess.Popen[str]:
         holder = subprocess.Popen(
-            [sys.executable, "-c", HOLDER, str(SERVICES)],
+            [
+                str(binary("nas-operation-run")),
+                "--action",
+                "state-restore",
+                "--class",
+                "appliance",
+                "--",
+                sys.executable,
+                "-c",
+                HOLDER,
+            ],
             env=self.clean_unit_environment(),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -181,7 +185,7 @@ class ProtectedRestartActionTests(unittest.TestCase):
         self.assertEqual(call["metadata"]["classes"], ["identity", "runtime"])
         self.assertEqual(call["contender"]["returncode"], 75)
         self.assertIn("conflicts with managed-service-policy", call["contender"]["stderr"])
-        self.assertEqual(locks.operation_state()["busyClasses"], [])
+        self.assertTrue(self.lock_is_free())
 
     def test_operation_that_wins_the_launch_race_blocks_the_restart(self) -> None:
         holders: list[subprocess.Popen[str]] = []
@@ -192,7 +196,7 @@ class ProtectedRestartActionTests(unittest.TestCase):
         self.assertIn("conflicts with protected-restart", self.worker_results[0].stderr)
         self.assertEqual(self.systemctl_calls(), [])
         self.assertEqual(len(holders), 1)
-        self.assertEqual(locks.operation_state()["active"][0]["action"], "state-restore")
+        self.assertEqual(json.loads(self.lock_file.read_text(encoding="utf-8"))["action"], "state-restore")
 
 
 class CockpitBridgeSandboxTests(unittest.TestCase):

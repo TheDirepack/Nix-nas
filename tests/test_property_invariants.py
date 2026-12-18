@@ -10,53 +10,17 @@ if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
 try:
-    from hypothesis import HealthCheck, given, settings, strategies as st
+    from hypothesis import given, settings, strategies as st
 except ImportError:
     HAS_HYPOTHESIS = False
 else:
     HAS_HYPOTHESIS = True
     from tests import v2_reference_spec as v2_spec
-    import nas_common as common
-    import nas_logging as nas_logging
-    import nas_setup_config as setup_config
-    import nas_syncthing_devices as syncthing_devices
 
 
 if HAS_HYPOTHESIS:
 
     class PropertyInvariantTests(unittest.TestCase):  # pyright: ignore[reportRedeclaration]
-        @settings(max_examples=400, deadline=None, suppress_health_check=[HealthCheck.too_slow])
-        @given(st.text(max_size=9000))
-        def test_group_parser_is_total_and_bounded(self, value: str) -> None:
-            result = common.split_groups(value)
-            self.assertLessEqual(len(result), common.MAX_GROUPS)
-            for group in result:
-                self.assertLessEqual(len(group), common.MAX_GROUP_NAME_LENGTH)
-                self.assertFalse(any(ord(character) < 32 or ord(character) == 127 for character in group))
-
-        @settings(max_examples=300, deadline=None)
-        @given(st.text(max_size=4200))
-        def test_secret_normalization_never_returns_control_characters(self, value: str) -> None:
-            try:
-                normalized = setup_config.normalize_secret_line(value, "property-secret")
-            except setup_config.SetupError:
-                return
-            self.assertTrue(normalized)
-            self.assertLessEqual(len(normalized), 4096)
-            self.assertFalse(any(ord(character) < 32 or ord(character) == 127 for character in normalized))
-
-        @settings(max_examples=300, deadline=None)
-        @given(st.text(max_size=256))
-        def test_username_validator_never_accepts_path_or_control_delimiters(self, value: str) -> None:
-            try:
-                normalized = syncthing_devices.validate_username(value)
-            except syncthing_devices.DeviceError:
-                return
-            self.assertEqual(normalized, value)
-            self.assertNotIn("/", normalized)
-            self.assertNotIn("\\", normalized)
-            self.assertFalse(any(ord(character) < 32 or ord(character) == 127 for character in normalized))
-
         @settings(max_examples=300, deadline=None)
         @given(st.text(max_size=300))
         def test_v2_service_ids_match_compiler_grammar(self, value: str) -> None:
@@ -65,30 +29,6 @@ if HAS_HYPOTHESIS:
                 return
             self.assertEqual(matched.group(0), value)
             self.assertLessEqual(len(value), 64)
-
-        @settings(max_examples=250, deadline=None)
-        @given(
-            st.recursive(
-                st.none() | st.booleans() | st.integers() | st.text(max_size=2000),
-                lambda children: (
-                    st.lists(children, max_size=40) | st.dictionaries(st.text(max_size=200), children, max_size=40)
-                ),
-                max_leaves=100,
-            )
-        )
-        def test_structured_logging_sanitizer_is_json_serializable_and_bounded(self, value: object) -> None:
-            sanitized = nas_logging.sanitize(value)
-            import json
-
-            encoded = json.dumps(sanitized)
-            self.assertLess(len(encoded), 2_000_000)
-
-        @settings(max_examples=120, deadline=None)
-        @given(st.from_regex(r"[A-Za-z][A-Za-z0-9_.-]{0,12}", fullmatch=True))
-        def test_username_valid_generator_always_accepted(self, username: str) -> None:
-            normalized = syncthing_devices.validate_username(username)
-            self.assertEqual(normalized, username)
-            self.assertRegex(normalized, syncthing_devices.USERNAME_RE)
 else:
 
     @unittest.skip("Hypothesis is not installed; CI runs the property-test tier with it")

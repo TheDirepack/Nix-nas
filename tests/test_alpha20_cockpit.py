@@ -258,14 +258,13 @@ class Alpha20CockpitContracts(unittest.TestCase):
             "Static code analysis (Python and JavaScript)",
             "Static shell and workflow analysis",
             "Static Nix configuration evaluation",
-            "Unit, coverage, and maintainer contracts",
+            "Unit and maintainer contracts",
             "Security and generated configuration",
             "Unprivileged hermeticity",
             "Cockpit source, dependencies, and production bundle",
         ):
             self.assertIn(job_name, workflow)
         self.assertGreaterEqual(workflow.count("needs: [prerequisites]"), 7)
-        self.assertIn("needs: [unit]", workflow)
         self.assertIn("Qualification gate", workflow)
         self.assertIn("needs: [qualification]", workflow)
         self.assertIn("Prepare reusable build handoff", workflow)
@@ -273,7 +272,6 @@ class Alpha20CockpitContracts(unittest.TestCase):
         self.assertIn("Pipeline summary", workflow)
         self.assertIn("ci-check-report.py", workflow)
         self.assertIn("Source-only repository preflight", qualification)
-        self.assertIn("--coverage coverage.json", qualification)
         self.assertIn("vm-bundle-handoff", handoff)
         for retired_gate in (
             "prebuild:",

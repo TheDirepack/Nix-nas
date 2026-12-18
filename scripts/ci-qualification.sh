@@ -87,9 +87,12 @@ case "$section" in
     ci_run static-code go-v2-race "Go race detector for V2 reconciliation and policy" \
       nix develop .#test -c env CGO_ENABLED=1 go -C go test -race -count=2 \
       ./cmd/nas-v2 ./internal/v2apply ./internal/v2spec || failed=1
-    ci_run static-code go-v2-yaml-fuzz "Fuzz V2 YAML decoding" \
-      nix develop .#test -c go -C go test ./internal/v2spec \
-      -run '^$' -fuzz '^FuzzDesiredDocument$' -fuzztime 15s -parallel 2 || failed=1
+    # Ordinary `go test` runs every fuzz target on its seed corpus only, so a
+    # short bounded engine search per target is the per-commit randomized
+    # qualification for the Go implementations that replaced the retired Python
+    # property suites.
+    ci_run static-code go-fuzz "Go fuzz engine searches" \
+      nix develop .#test -c ./scripts/go-fuzz-check.sh || failed=1
     ci_run static-code prettier "JavaScript formatting" \
       nix develop .#test -c prettier --check \
       "cockpit/src/**/*.{js,jsx,scss}" "cockpit/e2e/*.mjs" \
@@ -142,19 +145,8 @@ case "$section" in
     export NAS_REQUIRE_GO_BINARIES=1
     ci_run unit fast-python "Fast Python unit tests" \
       nix develop .#test -c ./scripts/run-unit-tests.py \
-      --coverage coverage.json --quiet --jobs 4 --group fast || failed=1
+      --quiet --jobs 4 --group fast || failed=1
 
-    # Invoked indirectly through ci_run, so ShellCheck cannot prove reachability.
-    # shellcheck disable=SC2317,SC2329
-    check_coverage_floor() {
-      if [[ ! -s coverage.json ]]; then
-        echo "coverage.json was not produced by the fast unit suite"
-        return 2
-      fi
-      nix develop .#test -c python3 scripts/check-coverage.py \
-        coverage.json
-    }
-    ci_run unit coverage-floor "Coverage floor" check_coverage_floor || failed=1
     ci_run unit go-coverage "Go unit and black-box coverage floor" \
       nix develop .#test -c python3 scripts/go-coverage.py || failed=1
 

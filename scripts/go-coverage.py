@@ -24,7 +24,6 @@ BLACKBOX_SUITES = (
     "tests.test_guarded_apply",
     "tests.test_keepass_setup_cli",
     "tests.test_nas_secrets_blackbox",
-    "tests.test_operation_lock",
     "tests.test_unlock_api",
     "tests.test_zfs_key_staging",
     "tests.test_setup",

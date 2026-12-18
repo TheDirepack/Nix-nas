@@ -130,9 +130,14 @@ class OciPersistenceTests(unittest.TestCase):
 
             with mock.patch.object(probe, "command", side_effect=command):
                 probe.replace_document(candidate, "a" * 64)
-            from tests.v2_reference.nas_v2_apply_budget import authority_budget
-
-            expected = authority_budget(desired, probe.RECONCILED)["transactionSeconds"] + 30
+            budget = subprocess.run(
+                [binary("nas-v2"), "apply-budget", "--desired", str(desired), "--state", str(probe.RECONCILED)],
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=10,
+            )
+            expected = json.loads(budget.stdout)["transactionSeconds"] + 30
             self.assertEqual(calls[0][1]["timeout"], expected)
             self.assertGreater(expected, 1800)
             self.assertEqual(json.loads(calls[0][1]["input_text"]), candidate)

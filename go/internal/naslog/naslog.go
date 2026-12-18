@@ -1,5 +1,5 @@
 // Package naslog bounds and redacts structured values retained by
-// control-plane journals and logs. It ports services/nas_logging.py.
+// control-plane journals and logs.
 package naslog
 
 import (

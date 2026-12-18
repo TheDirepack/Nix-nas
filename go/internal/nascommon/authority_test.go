@@ -210,3 +210,10 @@ func TestResolveV2ResolvesDeclaredCapabilityAndNeverInventsAGrant(t *testing.T) 
 		t.Errorf("undeclared capability granted: %v %v", got, err)
 	}
 }
+
+func TestParseSystemdShowIgnoresLinesWithoutSeparatorAndRecordsWithoutID(t *testing.T) {
+	parsed := ParseSystemdShow("junk\nActiveState=active\n\nId=good.service\nline-without-equals\nSubState=running\n")
+	if len(parsed) != 1 || parsed["good.service"]["SubState"] != "running" {
+		t.Fatalf("%v", parsed)
+	}
+}

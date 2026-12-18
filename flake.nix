@@ -1,5 +1,5 @@
 {
-  description = "NixOS NAS 0.1.16 appliance with ZFS, Authentik, CopyParty, on-demand services, and integrated operations";
+  description = "NixOS NAS 0.1.17 appliance with ZFS, Authentik, CopyParty, on-demand services, and integrated operations";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
@@ -183,7 +183,6 @@
           packages = [
             (pkgs.python3.withPackages (pythonPackages: with pythonPackages; [
               bandit
-              coverage
               diceware
               django
               django-csp

@@ -1,5 +1,5 @@
 // Package opjournal persists resumable multi-step operation state as atomic
-// JSON files. It ports services/nas_operation_journal.py.
+// JSON files.
 package opjournal
 
 import (
