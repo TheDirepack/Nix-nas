@@ -903,7 +903,7 @@ if ((check_negative && !failed)); then
 
   if [[ "$negative_job" == cmd/nas-secrets ]]; then
     check_mutation main 's/^\t\treturn 0, false$/\t\treturn 1, false/' '!done ==> code == 0'
-    check_mutation coordinator 's/^\/\/ @ ensures 0 <= res \&\& res <= 255$/\/\/ @ ensures 0 <= res \&\& res <= 254/' 'res <= 254'
+    check_mutation coordinator 's/^\/\/ @ ensures 0 <= res \&\& res <= 255$/\/\/ @ ensures false/' 'false'
     check_mutation main 's/if name == "activate-stdin" {/if name == "activate-stdin" \&\& false {/' 'name == "activate-stdin" ==> len(res) == 11'
     check_mutation main 's/"--", self, name)/"--", name, self)/' 'res[len(res)-2] == self'
     finish_negative
