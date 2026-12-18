@@ -552,6 +552,10 @@ func accountRefusal(refusal identityplan.Refusal, username string) error {
 		return syncErr("Refusing to demote or deactivate %s: no other enabled explicit %s administrator", username, RoleAdmin())
 	case identityplan.Foreign:
 		return syncErr("Refusing to deactivate %s: it is not managed by account setup", username)
+	case identityplan.Approved, identityplan.Spent, identityplan.Reserved,
+		identityplan.Invalid, identityplan.Role, identityplan.Exists,
+		identityplan.NotDeletable, identityplan.Policy, identityplan.NotNeeded:
+		// Every other verdict is rendered by refused below.
 	}
 	return refused(refusal, username)
 }
