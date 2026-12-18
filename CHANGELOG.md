@@ -4,19 +4,26 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## 0.1.17 — 2026-12-16
+## 0.1.18 — 2026-12-18
 
 ### Changed
 
 - Security: `caddy-project` accepted an empty `--admin-group`, which made every identity route admit any authenticated user without groups, and an administrator group containing `|`, which could match across two group entries. Both now exit 2, and an identity-header registry that omits a header identity routes write is refused.
 - Gobra: new verified package `internal/routerule` (GOBRA-RT-01..06): the closed auth-mode set, a directive plan that strips client identity headers first and proxies last and once with the Authentik gates in order, static and trusted header admission against the registry, no upstream auth on on-demand routes, and the whole-entry capability gate. The Caddy renderer emits each route from that plan; output is otherwise byte-identical.
 
-## 0.1.16 — 2026-12-16
+## 0.1.17 — 2026-12-18
 
 ### Changed
 
 - Cleanup: the Python service modules replaced by the Go control plane (`nas_common`, `nas_logging`, `nas_operation_journal`, `nas_operation_lock`, `nas_setup_config`, `nas_setup_first_start`, `nas_syncthing_devices`) and the tests that only exercised them are deleted; behaviour they covered without a Go equivalent is now covered by new Go unit and fuzz tests.
 - CI: the Python coverage gate and the `coverage-diff` job are removed because no Python service code remains to measure; Go coverage floors stay enforced by `scripts/go-coverage.py`.
+
+## 0.1.16 — 2026-12-18
+
+### Changed
+
+- ZFS: `nas-zfs-unlock` treats a concurrent pool import as success. If `zpool import -N` fails because another process imported the pool after `zpool list` reported it absent, unlock re-checks `zpool list` and continues instead of failing; a genuinely failed import still fails.
+- Docs: the install guide now requires installing the Caddy internal-CA certificate before entering any password instead of accepting the browser warning, declares the recovery user's password hash through a root-only `hashedPasswordFile` instead of an inline store-visible `hashedPassword`, extracts the release archive's single top-level directory into place, points the optional Disko run at `installation/disko-os-disk-example.nix`, and adds the tested swap-file and password-file commands to the install phase.
 
 ## 0.1.15 — 2026-12-16
 
