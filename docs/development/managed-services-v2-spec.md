@@ -872,6 +872,11 @@ Modes:
 - `isolated`;
 - `none`.
 
+`allowedHostPorts` opens host ports to an isolated workload over both TCP and
+UDP. It may include the web front door (80 and 443) so a workload can reach
+Caddy, but never SSH (22) or mDNS (5353); either is rejected with
+`network-policy`.
+
 Direct OCI and Quadlet services default to `isolated`, including when a
 `network` block omits `mode`. Rootful containers on the host network share the
 loopback interface with control-plane listeners, so `host` must be requested
@@ -912,6 +917,12 @@ listeners:
 ```
 
 V2 compiles these into firewalld/native listener policy.
+
+The appliance management ports (22/tcp, 80/tcp, 443/tcp, 443/udp and 5353/udp)
+are never available to a listener: an `exposure` that includes one is rejected
+with `listener-reserved`, and so is a `targetPort` naming one on the host
+network, where remapping becomes a firewalld forward to a host port. In an
+isolated network `targetPort` is the container's own port and is unrestricted.
 
 A listener is not an authorization object for normal users. Firewall editing is an administrator operation.
 

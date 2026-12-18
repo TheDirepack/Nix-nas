@@ -62,6 +62,27 @@ ghost
 decreases
 pure func claimsPort(p Port) bool { return ClaimsSpec(p.First, p.Last, p.Protocol) }
 
+// SensitiveSpec is the part of the management set that is not the
+// authenticated web front door: ssh and mDNS.
+ghost
+decreases
+pure func SensitiveSpec(first, last int, protocol string) bool {
+	return (protocol == "tcp" && inRange(first, last, 22)) || (protocol == "udp" && inRange(first, last, 5353))
+}
+
+ghost
+decreases
+pure func sensitivePort(p Port) bool { return SensitiveSpec(p.First, p.Last, p.Protocol) }
+
+// hostSafe is what a non-management policy may open toward the host: nothing
+// of the management set from a LAN ingress, and neither ssh nor mDNS from an
+// isolated V2 zone, which may still reach Caddy on the web ports.
+ghost
+decreases
+pure func hostSafe(ingress string, p Port) bool {
+	return V2ZoneSpec(ingress) ? !sensitivePort(p) : !claimsPort(p)
+}
+
 ghost
 requires 0 <= k && k < 5
 decreases
@@ -97,6 +118,14 @@ func Management(port int, protocol string) (res bool) {
 		return port == 443 || port == 5353
 	}
 	return false
+}
+
+// ClaimsSensitive reports whether first..last on protocol includes ssh or mDNS.
+//
+// @ ensures res == SensitiveSpec(first, last, protocol)
+// @ decreases
+func ClaimsSensitive(first, last int, protocol string) (res bool) {
+	return (protocol == "tcp" && first <= 22 && 22 <= last) || (protocol == "udp" && first <= 5353 && 5353 <= last)
 }
 
 // ClaimsManagement reports whether the inclusive range first..last on protocol
@@ -180,26 +209,26 @@ func parseNumber(raw string, at int) (value int, next int, ok bool) {
 }
 
 // AdmitAdmin checks the management policy: it must let the five owned ports
-// through from its LAN ingress zone to the host ahead of every other policy,
-// redirect nothing, and declare nothing else. It returns that ingress zone.
+// through from the configured LAN zone to the host ahead of every other
+// policy, redirect nothing, carry no rich rules, and declare nothing else.
 //
 // @ requires acc(ports, 1/2) && acc(forwards, 1/2)
 // @ ensures acc(ports, 1/2) && acc(forwards, 1/2)
 // @ ensures err == nil ==> p.Target == AdminTarget && p.Priority == AdminPriority && p.Egress == HostZone
-// @ ensures err == nil ==> lan == p.Ingress && lan != "" && lan != HostZone
-// @ ensures err == nil ==> len(forwards) == 0 && len(ports) == 5
+// @ ensures err == nil ==> p.Ingress == lan && lan != "" && lan != HostZone
+// @ ensures err == nil ==> len(forwards) == 0 && richRules == 0 && len(ports) == 5
 // @ ensures err == nil ==> ports[0] == managementAt(0) && ports[1] == managementAt(1) && ports[2] == managementAt(2)
 // @ ensures err == nil ==> ports[3] == managementAt(3) && ports[4] == managementAt(4)
 // @ decreases
-func AdmitAdmin(p Policy, ports []Port, forwards []Port) (lan string, err error) {
+func AdmitAdmin(p Policy, lan string, ports []Port, forwards []Port, richRules int) (err error) {
 	if p.Target != AdminTarget || p.Priority != AdminPriority || p.Egress != HostZone {
-		return "", errors.New("management policy must continue at the highest precedence into the host")
+		return errors.New("management policy must continue at the highest precedence into the host")
 	}
-	if p.Ingress == "" || p.Ingress == HostZone {
-		return "", errors.New("management policy needs a LAN ingress zone")
+	if lan == "" || lan == HostZone || p.Ingress != lan {
+		return errors.New("management policy ingress must be the configured LAN zone")
 	}
-	if len(forwards) != 0 {
-		return "", errors.New("management policy must not forward ports")
+	if len(forwards) != 0 || richRules != 0 {
+		return errors.New("management policy must not forward ports or carry rich rules")
 	}
 	if len(ports) != 5 ||
 		ports[0] != (Port{22, 22, "tcp"}) ||
@@ -207,23 +236,26 @@ func AdmitAdmin(p Policy, ports []Port, forwards []Port) (lan string, err error)
 		ports[2] != (Port{443, 443, "tcp"}) ||
 		ports[3] != (Port{443, 443, "udp"}) ||
 		ports[4] != (Port{5353, 5353, "udp"}) {
-		return "", errors.New("management policy must accept exactly the appliance ports")
+		return errors.New("management policy must accept exactly the appliance ports")
 	}
-	return p.Ingress, nil
+	return nil
 }
 
 // AdmitOther checks every policy but the management one: it must be
-// evaluated after the management policy, must not redirect an appliance
-// port, and a policy into the host from a non-V2 zone must come from the
-// same LAN zone the management policy protects.
+// evaluated after the management policy and must not redirect an appliance
+// port. A policy into the host must come from the protected LAN zone unless
+// its ingress is a V2 zone. What it opens toward the host (ordinary ports,
+// forward targets, rich-rule ports) must be hostSafe: an isolated workload
+// may reach Caddy for single sign-on, never ssh or mDNS.
 //
-// @ requires acc(forwards, 1/2)
-// @ ensures acc(forwards, 1/2)
+// @ requires acc(forwards, 1/2) && acc(toHost, 1/2)
+// @ ensures acc(forwards, 1/2) && acc(toHost, 1/2)
 // @ ensures err == nil ==> p.Priority > AdminPriority
 // @ ensures err == nil ==> forall k int :: { forwards[k] } 0 <= k && k < len(forwards) ==> !claimsPort(forwards[k])
 // @ ensures err == nil && p.Egress == HostZone && !V2ZoneSpec(p.Ingress) ==> p.Ingress == lan
+// @ ensures err == nil && p.Egress == HostZone ==> forall k int :: { toHost[k] } 0 <= k && k < len(toHost) ==> hostSafe(p.Ingress, toHost[k])
 // @ decreases
-func AdmitOther(lan string, p Policy, forwards []Port) (err error) {
+func AdmitOther(lan string, p Policy, forwards []Port, toHost []Port) (err error) {
 	if p.Priority <= AdminPriority {
 		return errors.New("policy would be evaluated before the management policy")
 	}
@@ -240,6 +272,25 @@ func AdmitOther(lan string, p Policy, forwards []Port) (err error) {
 			return errors.New("policy redirects an appliance management port")
 		}
 		// @ assert !claimsPort(forwards[k])
+	}
+	if p.Egress != HostZone {
+		return nil
+	}
+	isolated := V2Zone(p.Ingress)
+	// @ invariant 0 <= k && k <= len(toHost)
+	// @ invariant acc(toHost, 1/2)
+	// @ invariant isolated == V2ZoneSpec(p.Ingress)
+	// @ invariant forall j int :: { toHost[j] } 0 <= j && j < k ==> hostSafe(p.Ingress, toHost[j])
+	// @ decreases len(toHost) - k
+	for k := 0; k < len(toHost); k++ {
+		t := toHost[k]
+		if isolated && ClaimsSensitive(t.First, t.Last, t.Protocol) {
+			return errors.New("an isolated workload cannot reach ssh or mDNS on the host")
+		}
+		if !isolated && ClaimsManagement(t.First, t.Last, t.Protocol) {
+			return errors.New("policy opens an appliance management port to the host")
+		}
+		// @ assert hostSafe(p.Ingress, toHost[k])
 	}
 	return nil
 }
