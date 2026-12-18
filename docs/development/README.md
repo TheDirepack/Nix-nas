@@ -27,7 +27,7 @@ Historical context lives in [decision history](history.md). Release-specific imp
 
 ```text
 modules/       NixOS options, implementation fragments, internal registries
-services/      privileged appliance commands and pure control-plane models
+services/      cross-process policy data (identity headers, Caddy probe policy); Go owns the control plane
 go/            Cockpit CLI dispatch and KeePass activation, unlock API, and setup helper
 cockpit/       React/PatternFly Cockpit package (build via `npm --prefix cockpit ci && npm --prefix cockpit run build`)
 schemas/       cross-process JSON schemas (V3 at `schemas/managed-services-v3.schema.json`)

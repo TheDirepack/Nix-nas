@@ -14,6 +14,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 )
 
@@ -216,6 +217,9 @@ func blueprintObjects(effective blueprintEffective, publicHost string) (map[stri
 }
 
 func renderBlueprint(effective blueprintEffective, publicHost, adminGroup string, previous blueprintManifest) ([]byte, blueprintManifest, error) {
+	if !routerule.AdminGroupOK(adminGroup) {
+		return nil, blueprintManifest{}, errInvalidAdminGroup
+	}
 	groups, applications, err := blueprintObjects(effective, publicHost)
 	if err != nil {
 		return nil, blueprintManifest{}, err

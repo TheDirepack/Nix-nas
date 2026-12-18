@@ -1,34 +1,29 @@
 # Setup simplification
 
-`nas_setup.py` currently mixes four separate jobs: first-start request handling, privileged orchestration, identity/bootstrap retirement, and steady-state recovery/status. The cleanup should reduce it to a thin command surface over smaller modules rather than growing more setup-specific helpers in the same file.
+Setup is a thin command surface over the Go setup implementation. `nas-setup`
+(`go/cmd/nas-setup/`) parses arguments and dispatches commands; validation and
+file contracts live in focused packages, so no setup-specific helpers grow
+inside the command file. The KeePass commands own runtime secret validation,
+private-file installation, and activation, and `nas-setup` delegates the
+KeePass steps to them over stdin.
 
-The Go KeePass commands own runtime secret validation, private-file installation, and activation. The Python setup worker delegates KeePass password strength checks, database operations, and journal verification to the Go helper over stdin.
+## Ownership
 
-## Target split
-
-- `nas_setup.py`: argument parsing and command dispatch only.
-- `nas_setup_config.py`: setup document and secret-input validation, including the stdin adapter to the KeePass setup helper.
-- `nas_setup_first_start.py`: first-start request/result files, plan confirmation, and systemd job handoff.
-- `nas_setup_apply.py`: finite first-run orchestration and rollback/journal integration.
-- `nas_setup_recovery.py`: status and explicit recovery/reconciliation commands.
+- `go/cmd/nas-setup/`: argument parsing and command dispatch only.
+- `go/internal/setupconfig/`: the setup document and secret-input validation.
+  `ParseFirstStartRequest` owns the first-start job request contract and
+  `ValidateKeePassPasswordStrength` the KeePass database password floor.
+- `go/internal/setupkp/`: the KeePass setup helper `nas-setup` delegates over
+  stdin — the strength floor, the salted journal verifier, and the
+  never-replace database guard.
 - `go/internal/secret/`: validated secret types and private runtime file writes.
 
 Do not add a setup daemon, a second mutable desired-state store, or another lock database. Long-running work remains systemd-owned and privileged mutation coordination remains the shared operation lock.
 
-## Cleanup order
-
-1. Move pure first-start request parsing and validation out of `nas_setup.py`, preserving focused tests. **Implemented:** `nas_setup_first_start.py` now owns both JSON request and secret-payload contracts; filesystem permission checks and secret-file deletion remain in the privileged runner.
-2. Move systemd job/result-file handling next so the Cockpit API and CLI share one request contract.
-3. **Implemented:** move secret activation and its validation and file handling to Go.
-4. Keep the Cockpit npm manifest limited to direct imports; transitive PatternFly packages stay lockfile-owned instead of being declared as direct dependencies.
-5. Remove obsolete setup compatibility paths rather than carrying migrations for behavior that is no longer supported.
-
-Each extraction should leave the public command surface smaller and should delete the old implementation in the same change once its replacement is wired.
-
 ## Current first-start boundary
 
 Cockpit links to the canonical standalone wizard. The API and detached worker
-share administrator/secret validation in `nas_setup_first_start.py`; the
+share the Go first-start contract in `go/internal/setupconfig/`; the
 `nas-setup first-run --secret-payload-stdin` integration uses it too. The GUI
 collects input and displays outcomes; all authorization, plan/device validation,
 locking and recovery remain in the installed commands.

@@ -10,9 +10,16 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"unicode/utf8"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/naslog"
 )
 
 type obj = map[string]any
+
+// boundedJournalText is the widest string the sanitizer may persist: the text
+// limit plus the truncation marker.
+const boundedJournalText = naslog.MaxTextLength + len("[truncated]")
 
 func readJSON(t *testing.T, path string) obj {
 	t.Helper()
@@ -356,15 +363,17 @@ func TestJournalRedactsAndBoundsValuesBeforeDisk(t *testing.T) {
 	if metadata["providerApiKey"] != "[redacted]" || metadata["nested"].(obj)["safe"] != "visible" {
 		t.Fatalf("metadata %v", metadata)
 	}
-	if out := metadata["output"].(string); !strings.HasSuffix(out, "[truncated]") {
-		t.Fatalf("unbounded metadata output (%d bytes)", len(out))
+	if out := metadata["output"].(string); !strings.HasSuffix(out, "[truncated]") || utf8.RuneCountInString(out) > boundedJournalText {
+		t.Fatalf("unbounded metadata output (%d runes)", utf8.RuneCountInString(out))
 	}
 	if metadata["measurement"] != "inf" {
 		t.Fatalf("non-finite measurement = %v", metadata["measurement"])
 	}
 	result := persisted["steps"].(obj)["stage"].(obj)["result"].(obj)
-	if result["credentials"] != "[redacted]" || result["nan"] != "nan" || !strings.HasSuffix(result["huge"].(string), "[truncated]") {
-		t.Fatalf("step result %v", result)
+	huge := result["huge"].(string)
+	if result["credentials"] != "[redacted]" || result["nan"] != "nan" ||
+		!strings.HasSuffix(huge, "[truncated]") || utf8.RuneCountInString(huge) > boundedJournalText {
+		t.Fatalf("unbounded or unredacted step result (%d runes): %v", utf8.RuneCountInString(huge), result)
 	}
 	if persisted["result"].(obj)["sessionToken"] != "[redacted]" {
 		t.Fatalf("final result %v", persisted["result"])

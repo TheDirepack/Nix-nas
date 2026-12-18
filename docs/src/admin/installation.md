@@ -10,7 +10,7 @@ A NAS that boots **locked** and stays that way until you enter a KeePass databas
 
 Have everything on this list before starting:
 
-- An `x86_64-linux` machine (the only architecture this release supports) with a network cable to your LAN. The QEMU-tested install used 8 GiB of RAM and an 8 GiB swap file on the new root; with less memory, create a swap file the same way before installing.
+- An `x86_64-linux` machine (the only architecture this release supports) with a network cable to your LAN. The QEMU-tested install used 8 GiB of RAM and an 8 GiB swap file on the new root; with less memory, create the swap file from [Phase 4](#phase-4-install-nixos) before installing.
 - One boot disk for the operating system, plus separate, empty data disks for storage. Setup erases the data disks you select and never touches the others.
 - A second computer on the same LAN with a web browser.
 - The release source archive (`Nix OS NAS <version> source.zip`) or a `git clone` of the repository at the release tag, reachable from the installer environment (for example by `scp` from the second computer, or by downloading it on the installer).
@@ -41,15 +41,16 @@ The installation is deliberately two-pass. The first pass installs with `nas.ins
 
 2. Confirm the network works (`ping -c1 nixos.org`). On a wired LAN it normally works through DHCP; for Wi-Fi follow the NixOS installer manual.
 
-3. Enable flakes for this shell and put the source somewhere under `/root`:
+3. Enable flakes for this shell and put the source somewhere under `/root`. The release archive contains a single top-level directory, `nixos-nas-<version>/`, so extract it and move that directory into place rather than extracting into `/root/nixos-nas` directly:
 
    ```console
    export NIX_CONFIG="experimental-features = nix-command flakes"
-   mkdir -p /root/nixos-nas
+   unzip "Nix OS NAS <version> source.zip" -d /root
+   mv /root/nixos-nas-*/ /root/nixos-nas
    cd /root/nixos-nas
    ```
 
-   Extract the release archive here (so that `flake.nix` is in `/root/nixos-nas`), or clone the repository and check out the release tag. Keep the `.git` directory if you cloned: `nas-update` requires a git checkout.
+   If the installer image does not provide `unzip`, run the same extraction through `nix run nixpkgs#unzip -- ...`; the installer needs internet access anyway. Alternatively, clone the repository and check out the release tag. Keep the `.git` directory if you cloned: `nas-update` requires a git checkout.
 
 4. Note the name of the network interface that is plugged into your LAN and a stable identifier for each disk:
 
@@ -92,7 +93,7 @@ mkdir -p /mnt/boot
 mount -o umask=0077 "$OS-part1" /mnt/boot
 ```
 
-If you prefer [Disko](storage-recovery.md), the reviewed example is [`installation/disko-os-disk-example.nix`](../reference/disko-os-disk-example.md) (UEFI only). Replace the placeholder device, read what it will do, and run it from the installer with `nix --experimental-features "nix-command flakes" run github:nix-community/disko/latest -- --mode destroy,format,mount ./disko-os-disk-example.nix`. This repository does not import Disko into the NixOS configuration, so the next step still generates the filesystem entries from the mounted disk. The pool-layout worksheet in `installation/pool-layout.md` helps you record the intended data layout.
+If you prefer [Disko](storage-recovery.md), the reviewed example is `installation/disko-os-disk-example.nix` (UEFI only). Replace the placeholder device, read what it will do, and run it from the installer, from the repository root, with `nix --experimental-features "nix-command flakes" run github:nix-community/disko/latest -- --mode destroy,format,mount installation/disko-os-disk-example.nix`. This repository does not import Disko into the NixOS configuration, so the next step still generates the filesystem entries from the mounted disk. The pool-layout worksheet in `installation/pool-layout.md` helps you record the intended data layout.
 
 With the OS disk mounted on `/mnt`, generate the hardware configuration into the repository, replacing the shipped placeholder:
 
@@ -131,13 +132,13 @@ Read the file. It must contain `fileSystems."/"` (and `fileSystems."/boot"` for 
    boot.loader.grub.device = "/dev/disk/by-id/REPLACE_WITH_OS_DISK_ID";
    ```
 
-4. **Declare a recovery administrator with an SSH key.** While the NAS is locked, the administrator you create in the wizard has its home on the (locked) ZFS dataset, so SSH key recovery needs an account whose home is on the system disk. The tested layout declares one in Nix. Choose a username **different from the one you will enter in the wizard**: setup refuses a wizard administrator whose home is not on the ZFS dataset. SSH accepts only members of `nas-administrators`, and `sudo` requires membership of `wheel` plus a password:
+4. **Declare a recovery administrator with an SSH key.** While the NAS is locked, the administrator you create in the wizard has its home on the (locked) ZFS dataset, so SSH key recovery needs an account whose home is on the system disk. The tested layout declares one in Nix. Choose a username **different from the one you will enter in the wizard**: setup refuses a wizard administrator whose home is not on the ZFS dataset. SSH accepts only members of `nas-administrators`, and `sudo` requires membership of `wheel` plus a password. Declare that password with `hashedPasswordFile`, never an inline `hashedPassword`: Nix store paths are world-readable, so an inline hash of a guessable recovery password can be copied out and cracked offline for `sudo`. Generate a strong, unique hash with `nix run nixpkgs#mkpasswd -- -m sha-512` and store it in the root-only file Phase 4 creates before installing:
 
    ```nix
    users.users.recovery = {
      isNormalUser = true;
      extraGroups = [ "wheel" "nas-administrators" "nas-operations" ];
-     hashedPassword = "PASTE_HASH";   # nix run nixpkgs#mkpasswd -- -m sha-512
+     hashedPasswordFile = "/var/lib/nas/recovery-password-hash";
      openssh.authorizedKeys.keys = [ "ssh-ed25519 AAAA... you@example" ];
    };
    ```
@@ -148,7 +149,24 @@ Other options (`nas.autoUpdate`, backups, UPS, virtualization and so on) can wai
 
 ## Phase 4: Install NixOS
 
-Copy the edited source to its permanent location on the new system and install from that copy. `nas.configurationDir` defaults to `/etc/nixos/nixos-nas`, and `nas-update` and later rebuilds read the configuration there:
+If the machine has less than 8 GiB of RAM, give the install build swap first. The QEMU-tested installer uses the same 8 GiB file, and the appliance needs no swap configuration afterwards:
+
+```console
+fallocate -l 8G /mnt/swapfile
+chmod 0600 /mnt/swapfile
+mkswap /mnt/swapfile
+swapon /mnt/swapfile
+```
+
+Write the recovery user's password hash into the root-only file its `hashedPasswordFile` names (Phase 3). `nixos-install` activates that file, and it persists as `/var/lib/nas/recovery-password-hash` on the installed system:
+
+```console
+install -d -m 0700 /mnt/var/lib/nas
+nix run nixpkgs#mkpasswd -- -m sha-512 > /mnt/var/lib/nas/recovery-password-hash
+chmod 0600 /mnt/var/lib/nas/recovery-password-hash
+```
+
+Then copy the edited source to its permanent location on the new system and install from that copy. `nas.configurationDir` defaults to `/etc/nixos/nixos-nas`, and `nas-update` and later rebuilds read the configuration there:
 
 ```console
 mkdir -p /mnt/etc/nixos
@@ -178,7 +196,7 @@ On first boot the NAS creates a temporary Linux login `akadmin` and a separate t
 
    Do not share the whole file; see [First start](first-run.md) for what it contains.
 
-4. **Open the wizard.** Browse to `https://nas.local/setup/` (use your hostname). The certificate comes from Caddy's internal CA, so the browser warns on first visit; accept it, or install `/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt` as a trusted root on that computer. Sign in to Authentik as `akadmin` with the password from step 3.
+4. **Open the wizard.** Browse to `https://nas.local/setup/` (use your hostname). The certificate comes from Caddy's internal CA, so the browser warns on first visit. Install the NAS CA certificate as a trusted root on the second computer **before** signing in: copy `/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt` to that computer over a trusted channel (SSH to the recovery account from Phase 3, with `sudo` if needed), then import it into that computer's trust store. Do not accept the warning instead: an attacker on the LAN can impersonate the NAS, and the wizard submits the Authentik and KeePassXC passwords on this connection. Sign in to Authentik as `akadmin` with the password from step 3.
 
 5. **Step 1, Admin Account.** Choose the permanent administrator: a lowercase username (`[a-z_][a-z0-9_-]{0,31}`, not `akadmin`, not the Nix-declared recovery user), full name, email, and a password of at least 12 characters. Also choose the **KeePassXC database password**: at least 16 characters, at least 6 different characters, and different from the administrator password. It is the only protection for the storage encryption key and every service secret, and it is asked for at every unlock. Record it offline now; there is no recovery if it is lost.
 
