@@ -216,10 +216,12 @@ class ContractTests(unittest.TestCase):
     def test_canonical_application_capabilities_replace_legacy_groups(self) -> None:
         common = text("go/internal/nascommon/policy.go")
         caddy = text("go/cmd/nas-v2/caddy.go")
+        routes = text("go/internal/routerule/routerule.go")
         system = text("modules/nas/config/system.nix")
         self.assertIn("func ApplicationCapabilityGroup", common)
         self.assertIn("func ApplicationCapabilityAllowed", common)
-        self.assertIn("application.", caddy)
+        self.assertIn("routerule.OwnCapability(route.RequiredCapability, route.Service)", caddy)
+        self.assertIn('"application."', routes)
         self.assertIn("application.copyparty.files", system)
         self.assertFalse((ROOT / "modules/nas/config/managed-services-identity-migration.nix").exists())
         self.assertFalse((ROOT / "services" / "nas_v2_identity_migrate.py").exists())
