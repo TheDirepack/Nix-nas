@@ -78,9 +78,9 @@ func (g *archiveGuard) check(header *tar.Header) (MemberName, error) {
 		return MemberName{}, stateErrorf("State bundle contains duplicate path: %s", name)
 	case restorerule.UnsupportedMember:
 		return MemberName{}, stateErrorf("State bundle contains unsupported archive object: %s", header.Name)
-	default:
-		return MemberName{}, stateErrorf("State bundle exceeds the extraction size limit")
+	case restorerule.MemberTooLarge:
 	}
+	return MemberName{}, stateErrorf("State bundle exceeds the extraction size limit")
 }
 
 var errStreamLimit = errors.New("archive stream limit exceeded")

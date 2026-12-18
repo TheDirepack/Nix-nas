@@ -189,6 +189,7 @@ func routeFaultError(route caddyRoute, fault routerule.Fault, static, trusted []
 		return fmt.Errorf("unsupported trusted identity header %q", trusted[at])
 	case routerule.FaultOnDemandUpstream:
 		return fmt.Errorf("on-demand service %q uses upstream-native authentication; authorization must happen before native socket activation", route.Service)
+	case routerule.FaultNone:
 	}
 	return nil
 }
