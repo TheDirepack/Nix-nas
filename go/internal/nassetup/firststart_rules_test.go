@@ -76,10 +76,20 @@ func TestStorageApprovalBindsTheObservedDisks(t *testing.T) {
 // Reviewed or calls Authorize, and no code reaches setuprule.Approve around it.
 func TestStorageApprovalHasOneCapturePath(t *testing.T) {
 	fset := token.NewFileSet()
-	packages, err := parser.ParseDir(fset, ".", func(info os.FileInfo) bool { return !strings.HasSuffix(info.Name(), "_test.go") }, 0)
+	entries, err := os.ReadDir(".")
 	mustOK(t, err)
+	var files []*ast.File
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, name, nil, 0)
+		mustOK(t, err)
+		files = append(files, file)
+	}
 	callers := map[string][]string{}
-	for _, file := range packages["nassetup"].Files {
+	for _, file := range files {
 		for _, declaration := range file.Decls {
 			function, ok := declaration.(*ast.FuncDecl)
 			if !ok {
