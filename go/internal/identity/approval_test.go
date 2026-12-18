@@ -342,15 +342,6 @@ func TestOnlyApprovedWritesReachTheHTTPClients(t *testing.T) {
 	}
 }
 
-func contains(list []string, want string) bool {
-	for _, item := range list {
-		if item == want {
-			return true
-		}
-	}
-	return false
-}
-
 func TestReadingsStartOnlyWhereTheStateWasJustRead(t *testing.T) {
 	entries, err := os.ReadDir(".")
 	noError(t, err)

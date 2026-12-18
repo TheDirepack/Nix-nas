@@ -101,7 +101,7 @@ func lookPath(name string, environment []string) (string, error) {
 		return candidates[0], nil
 	}
 	for _, candidate := range candidates {
-		if info, err := os.Stat(candidate); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 { // #nosec G703 -- only executability of a PATH candidate is checked; the path is then executed as a coordinator
 			return candidate, nil
 		}
 	}

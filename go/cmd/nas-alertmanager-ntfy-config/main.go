@@ -19,7 +19,7 @@ import (
 
 const (
 	topicPath    = "/run/nas-secrets/observability/ntfy-topic"
-	passwordPath = "/run/nas-secrets/observability/ntfy-admin-password"
+	passwordPath = "/run/nas-secrets/observability/ntfy-admin-password" // #nosec G101 -- a path to the secret, not the secret
 	outputPath   = "/run/nas-alertmanager-ntfy/config.yml"
 
 	// maxInput is one byte beyond the longest accepted value so an oversize
@@ -111,7 +111,7 @@ func publish(out string, doc secret.Secret) (err error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	if err := os.Chmod(dir, 0o700); err != nil {
+	if err := os.Chmod(dir, 0o700); err != nil { // #nosec G302 -- a directory needs the owner execute bit to be traversed
 		return err
 	}
 	root, err := os.OpenRoot(dir)
@@ -147,7 +147,7 @@ func publish(out string, doc secret.Secret) (err error) {
 		return err
 	}
 	complete = true
-	d, err := os.Open(dir)
+	d, err := os.Open(dir) // #nosec G304 -- dir is the fixed output directory of the generated config
 	if err != nil {
 		return err
 	}
