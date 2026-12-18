@@ -84,6 +84,7 @@ func (r *Read) ApproveUpdateUser(username, ref string, active, admin bool, admin
 		return nil, Role /*@, 0 @*/
 	}
 	if !active || !admin {
+		//lint:ignore S1021 Gobra assigns the ghost index only through a declared variable
 		var other bool
 		other /*@, at @*/ = identityrule.AnotherAdministrator(administrators, username)
 		if !other {
@@ -138,6 +139,7 @@ func (r *Read) ApproveDeactivate(username, ref string, managed bool, administrat
 	if !identityrule.ValidKey(ref) {
 		return nil, Invalid /*@, 0 @*/
 	}
+	//lint:ignore S1021 Gobra assigns the ghost index only through a declared variable
 	var other bool
 	other /*@, at @*/ = identityrule.AnotherAdministrator(administrators, username)
 	if !other {
