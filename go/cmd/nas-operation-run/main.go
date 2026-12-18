@@ -69,6 +69,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return reportValidation(stderr, err)
 		}
 		return invoke(stderr, command, oplockrule.ReplaceEnv(os.Environ(), oplock.CoordinationTokenEnv, token), opts.forwardTermination)
+	case oplockrule.PlanAcquire:
 	}
 
 	operation, err := oplock.Acquire(opts.action, opts.classes, oplock.Options{})
@@ -101,7 +102,7 @@ func lookPath(name string, environment []string) (string, error) {
 		return candidates[0], nil
 	}
 	for _, candidate := range candidates {
-		if info, err := os.Stat(candidate); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 { // #nosec G703 -- only executability of a PATH candidate is checked; the path is then executed as a coordinator
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 { // #nosec G703 -- candidates come from the child's PATH, as Popen resolves them
 			return candidate, nil
 		}
 	}

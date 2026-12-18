@@ -33,6 +33,7 @@ func validateDependencies(services object, ids []string) error {
 				id, targetID, earlier, found, service["enabled"] == true, target["enabled"] == true,
 				condition, kind, target["readiness"] != nil,
 			) {
+			case v2service.DependencyOK: // the edge is accepted
 			case v2service.DependencySelf:
 				return policyError("dependency-self", path, "a service cannot depend on itself")
 			case v2service.DependencyDuplicate:
