@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/identityplan"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 )
 
@@ -313,39 +314,41 @@ type TokenSettings struct {
 }
 
 // Authentik is the typed subset of the Authentik API the reconcilers use.
-// Implementations validate every response at the boundary.
+// Implementations validate every response at the boundary. Every method that
+// changes Authentik takes the approval that identityplan issued for exactly
+// that request.
 type Authentik interface {
 	Users() ([]UserRecord, error)
 	Groups() ([]GroupRecord, error)
-	CreateGroup(name GroupName, superuser bool) error
-	SetGroupSuperuser(group PK, superuser bool) error
-	AddGroupUser(group PK, user int64) error
+	CreateGroup(*identityplan.Approval) error
+	SetGroupSuperuser(*identityplan.Approval) error
+	AddGroupUser(*identityplan.Approval) error
 
 	Flows() ([]FlowRecord, error)
 	ScopeMappings() ([]ScopeMappingRecord, error)
 	ProxyProviders() ([]ProviderRecord, error)
-	CreateProxyProvider(ProviderSettings) (PK, error)
-	UpdateProxyProvider(PK, ProviderSettings) error
-	DeleteProxyProvider(PK) error
+	CreateProxyProvider(*identityplan.Approval, ProviderSettings) (PK, error)
+	UpdateProxyProvider(*identityplan.Approval, ProviderSettings) error
+	DeleteProxyProvider(*identityplan.Approval) error
 	Applications() ([]ApplicationRecord, error)
 	ApplicationPresent(slug string) (bool, error)
-	CreateApplication(ApplicationSettings) error
-	UpdateApplication(slug string, settings ApplicationSettings) error
-	DeleteApplication(slug string) error
+	CreateApplication(*identityplan.Approval, ApplicationSettings) error
+	UpdateApplication(*identityplan.Approval, ApplicationSettings) error
+	DeleteApplication(*identityplan.Approval) error
 	Outposts() ([]OutpostRecord, error)
-	UpdateOutpost(PK, OutpostUpdate) error
+	UpdateOutpost(*identityplan.Approval, OutpostUpdate) error
 
 	FindUser(username string) (*UserRecord, error)
-	CreateServiceAccount(name string) (int64, error)
+	CreateServiceAccount(*identityplan.Approval) (int64, error)
 	FindRole(name string) (*RoleRecord, error)
-	AddRoleUser(role PK, user int64) error
+	AddRoleUser(*identityplan.Approval) error
 	OutpostTokenKey(outpost PK) (secret.APIToken, error)
 	FindToken(identifier string) (*TokenRecord, error)
-	CreateToken(TokenSettings) error
-	SetTokenKey(identifier string, key secret.APIToken) error
+	CreateToken(ap *identityplan.Approval, description string) error
+	SetTokenKey(*identityplan.Approval, secret.APIToken) error
 
-	CreateUser(NewUser) (UserRecord, error)
-	UpdateUser(user int64, patch UserPatch) error
-	SetPassword(user int64, password secret.Secret) error
-	DeleteUser(user int64) error
+	CreateUser(*identityplan.Approval, NewUser) (UserRecord, error)
+	UpdateUser(*identityplan.Approval, UserPatch) error
+	SetPassword(*identityplan.Approval, secret.Secret) error
+	DeleteUser(*identityplan.Approval) error
 }

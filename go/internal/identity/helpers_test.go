@@ -8,10 +8,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/identityplan"
 	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
@@ -213,6 +215,24 @@ func newFakeAK(t *testing.T) *fakeAK {
 	return f
 }
 
+// taken spends an approval the way the real client does, and fails the test
+// for a request that has none.
+func taken(t testing.TB, ap *identityplan.Approval, kind identityplan.Kind) identityplan.Target {
+	t.Helper()
+	target, ok := ap.Take(kind)
+	if !ok {
+		t.Fatalf("a request of kind %d was sent without a fresh approval", kind)
+	}
+	return target
+}
+
+func keyNumber(t testing.TB, key string) int64 {
+	t.Helper()
+	n, err := strconv.ParseInt(key, 10, 64)
+	noError(t, err)
+	return n
+}
+
 func (f *fakeAK) hook(op string, arg any) (skip bool, after func() error, err error) {
 	text := fmt.Sprint(arg)
 	f.calls = append(f.calls, op+" "+text)
@@ -255,7 +275,9 @@ func (f *fakeAK) Groups() ([]GroupRecord, error) {
 	return out, nil
 }
 
-func (f *fakeAK) CreateGroup(name GroupName, superuser bool) error {
+func (f *fakeAK) CreateGroup(ap *identityplan.Approval) error {
+	target := taken(f.t, ap, identityplan.CreateGroup)
+	name, superuser := group(target.Subject()), target.Flag()
 	_, after, err := f.hook("CreateGroup", name)
 	if err != nil {
 		return err
@@ -264,27 +286,35 @@ func (f *fakeAK) CreateGroup(name GroupName, superuser bool) error {
 	return after()
 }
 
-func (f *fakeAK) SetGroupSuperuser(group PK, superuser bool) error {
+func (f *fakeAK) SetGroupSuperuser(ap *identityplan.Approval) error {
+	target := taken(f.t, ap, identityplan.SetSuperuser)
+	group, superuser := target.Ref(), target.Flag()
 	_, after, err := f.hook("SetGroupSuperuser", fmt.Sprintf("%s %v", group, superuser))
 	if err != nil {
 		return err
 	}
 	for i := range f.groups {
-		if f.groups[i].PK == group {
+		if f.groups[i].PK.String() == group {
 			f.groups[i].Superuser = superuser
 		}
 	}
 	return after()
 }
 
-func (f *fakeAK) AddGroupUser(group PK, user int64) error {
-	_, after, err := f.hook("AddGroupUser", fmt.Sprintf("%s %d", group, user))
+func (f *fakeAK) AddGroupUser(ap *identityplan.Approval) error {
+	target := taken(f.t, ap, identityplan.AddGroupUser)
+	user := keyNumber(f.t, target.Second())
+	_, after, err := f.hook("AddGroupUser", fmt.Sprintf("%s %d", target.Ref(), user))
 	if err != nil {
 		return err
 	}
 	for i := range f.users {
 		if n, _ := f.users[i].PK.Int(); n == user {
-			f.users[i].GroupPKs = append(f.users[i].GroupPKs, group)
+			for _, g := range f.groups {
+				if g.PK.String() == target.Ref() {
+					f.users[i].GroupPKs = append(f.users[i].GroupPKs, g.PK)
+				}
+			}
 		}
 	}
 	return after()
@@ -310,7 +340,8 @@ func providerRecord(t testing.TB, pk PK, settings ProviderSettings) ProviderReco
 	return record
 }
 
-func (f *fakeAK) CreateProxyProvider(settings ProviderSettings) (PK, error) {
+func (f *fakeAK) CreateProxyProvider(ap *identityplan.Approval, settings ProviderSettings) (PK, error) {
+	taken(f.t, ap, identityplan.CreateProvider)
 	_, after, err := f.hook("CreateProxyProvider", asJSON(f.t, settings))
 	if err != nil {
 		return PK{}, err
@@ -324,27 +355,29 @@ func (f *fakeAK) CreateProxyProvider(settings ProviderSettings) (PK, error) {
 	return created, nil
 }
 
-func (f *fakeAK) UpdateProxyProvider(target PK, settings ProviderSettings) error {
+func (f *fakeAK) UpdateProxyProvider(ap *identityplan.Approval, settings ProviderSettings) error {
+	target := taken(f.t, ap, identityplan.UpdateProvider).Ref()
 	_, after, err := f.hook("UpdateProxyProvider", fmt.Sprintf("%s %s", target, asJSON(f.t, settings)))
 	if err != nil {
 		return err
 	}
 	for i := range f.providers {
-		if f.providers[i].PK == target {
-			f.providers[i] = providerRecord(f.t, target, settings)
+		if f.providers[i].PK.String() == target {
+			f.providers[i] = providerRecord(f.t, f.providers[i].PK, settings)
 		}
 	}
 	return after()
 }
 
-func (f *fakeAK) DeleteProxyProvider(target PK) error {
+func (f *fakeAK) DeleteProxyProvider(ap *identityplan.Approval) error {
+	target := taken(f.t, ap, identityplan.DeleteProvider).Ref()
 	_, after, err := f.hook("DeleteProxyProvider", target)
 	if err != nil {
 		return err
 	}
 	kept := f.providers[:0:0]
 	for _, p := range f.providers {
-		if p.PK != target {
+		if p.PK.String() != target {
 			kept = append(kept, p)
 		}
 	}
@@ -380,7 +413,8 @@ func applicationRecord(s ApplicationSettings) ApplicationRecord {
 	return record
 }
 
-func (f *fakeAK) CreateApplication(s ApplicationSettings) error {
+func (f *fakeAK) CreateApplication(ap *identityplan.Approval, s ApplicationSettings) error {
+	taken(f.t, ap, identityplan.CreateApplication)
 	_, after, err := f.hook("CreateApplication", asJSON(f.t, s))
 	if err != nil {
 		return err
@@ -389,7 +423,8 @@ func (f *fakeAK) CreateApplication(s ApplicationSettings) error {
 	return after()
 }
 
-func (f *fakeAK) UpdateApplication(slug string, s ApplicationSettings) error {
+func (f *fakeAK) UpdateApplication(ap *identityplan.Approval, s ApplicationSettings) error {
+	slug := taken(f.t, ap, identityplan.UpdateApplication).Subject()
 	_, after, err := f.hook("UpdateApplication", slug+" "+asJSON(f.t, s))
 	if err != nil {
 		return err
@@ -402,7 +437,8 @@ func (f *fakeAK) UpdateApplication(slug string, s ApplicationSettings) error {
 	return after()
 }
 
-func (f *fakeAK) DeleteApplication(slug string) error {
+func (f *fakeAK) DeleteApplication(ap *identityplan.Approval) error {
+	slug := taken(f.t, ap, identityplan.DeleteApplication).Subject()
 	_, after, err := f.hook("DeleteApplication", slug)
 	if err != nil {
 		return err
@@ -422,13 +458,14 @@ func (f *fakeAK) Outposts() ([]OutpostRecord, error) {
 	return append([]OutpostRecord{}, f.outposts...), nil
 }
 
-func (f *fakeAK) UpdateOutpost(target PK, update OutpostUpdate) error {
+func (f *fakeAK) UpdateOutpost(ap *identityplan.Approval, update OutpostUpdate) error {
+	target := taken(f.t, ap, identityplan.UpdateOutpost).Ref()
 	_, after, err := f.hook("UpdateOutpost", fmt.Sprintf("%s %s", target, asJSON(f.t, update)))
 	if err != nil {
 		return err
 	}
 	for i := range f.outposts {
-		if f.outposts[i].PK == target {
+		if f.outposts[i].PK.String() == target {
 			f.outposts[i].Providers = update.Providers
 			if update.Config != nil {
 				f.outposts[i].Config = *update.Config
@@ -447,7 +484,8 @@ func (f *fakeAK) FindUser(username string) (*UserRecord, error) {
 	return nil, nil
 }
 
-func (f *fakeAK) CreateServiceAccount(name string) (int64, error) {
+func (f *fakeAK) CreateServiceAccount(ap *identityplan.Approval) (int64, error) {
+	name := taken(f.t, ap, identityplan.CreateServiceAccount).Subject()
 	_, after, err := f.hook("CreateServiceAccount", name)
 	if err != nil {
 		return 0, err
@@ -466,8 +504,9 @@ func (f *fakeAK) FindRole(name string) (*RoleRecord, error) {
 	return nil, nil
 }
 
-func (f *fakeAK) AddRoleUser(role PK, user int64) error {
-	_, after, err := f.hook("AddRoleUser", fmt.Sprintf("%s %d", role, user))
+func (f *fakeAK) AddRoleUser(ap *identityplan.Approval) error {
+	target := taken(f.t, ap, identityplan.AddRoleUser)
+	_, after, err := f.hook("AddRoleUser", fmt.Sprintf("%s %d", target.Ref(), keyNumber(f.t, target.Second())))
 	if err != nil {
 		return err
 	}
@@ -486,7 +525,9 @@ func (f *fakeAK) FindToken(identifier string) (*TokenRecord, error) {
 	return nil, nil
 }
 
-func (f *fakeAK) CreateToken(s TokenSettings) error {
+func (f *fakeAK) CreateToken(ap *identityplan.Approval, description string) error {
+	target := taken(f.t, ap, identityplan.CreateToken)
+	s := TokenSettings{Identifier: target.Subject(), Intent: "api", User: keyNumber(f.t, target.Second()), Description: description}
 	_, after, err := f.hook("CreateToken", asJSON(f.t, s))
 	if err != nil {
 		return err
@@ -495,7 +536,8 @@ func (f *fakeAK) CreateToken(s TokenSettings) error {
 	return after()
 }
 
-func (f *fakeAK) SetTokenKey(identifier string, key secret.APIToken) error {
+func (f *fakeAK) SetTokenKey(ap *identityplan.Approval, key secret.APIToken) error {
+	identifier := taken(f.t, ap, identityplan.SetTokenKey).Subject()
 	_, after, err := f.hook("SetTokenKey", identifier)
 	if err != nil {
 		return err
@@ -503,7 +545,8 @@ func (f *fakeAK) SetTokenKey(identifier string, key secret.APIToken) error {
 	return after()
 }
 
-func (f *fakeAK) CreateUser(u NewUser) (UserRecord, error) {
+func (f *fakeAK) CreateUser(ap *identityplan.Approval, u NewUser) (UserRecord, error) {
+	taken(f.t, ap, identityplan.CreateUser)
 	_, after, err := f.hook("CreateUser", u.Username)
 	if err != nil {
 		return UserRecord{}, err
@@ -516,7 +559,8 @@ func (f *fakeAK) CreateUser(u NewUser) (UserRecord, error) {
 	return record, after()
 }
 
-func (f *fakeAK) UpdateUser(target int64, patch UserPatch) error {
+func (f *fakeAK) UpdateUser(ap *identityplan.Approval, patch UserPatch) error {
+	target := keyNumber(f.t, taken(f.t, ap, identityplan.UpdateUser).Ref())
 	skip, after, err := f.hook("UpdateUser", fmt.Sprintf("%d %s", target, asJSON(f.t, patch)))
 	if err != nil {
 		return err
@@ -546,7 +590,8 @@ func (f *fakeAK) UpdateUser(target int64, patch UserPatch) error {
 	return after()
 }
 
-func (f *fakeAK) SetPassword(target int64, password secret.Secret) error {
+func (f *fakeAK) SetPassword(ap *identityplan.Approval, password secret.Secret) error {
+	target := keyNumber(f.t, taken(f.t, ap, identityplan.SetPassword).Ref())
 	_, after, err := f.hook("SetPassword", target)
 	if err != nil {
 		return err
@@ -555,7 +600,8 @@ func (f *fakeAK) SetPassword(target int64, password secret.Secret) error {
 	return after()
 }
 
-func (f *fakeAK) DeleteUser(target int64) error {
+func (f *fakeAK) DeleteUser(ap *identityplan.Approval) error {
+	target := keyNumber(f.t, taken(f.t, ap, identityplan.DeleteUser).Ref())
 	_, after, err := f.hook("DeleteUser", target)
 	if err != nil {
 		return err

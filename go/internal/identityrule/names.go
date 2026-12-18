@@ -45,6 +45,27 @@ decreases
 pure func deviceSpec(i int, c byte) bool {
 	return i % 8 == 7 ? c == '-' : (('A' <= c && c <= 'Z') || ('2' <= c && c <= '7'))
 }
+
+// ReservedSpec is what Reserved decides.
+ghost
+decreases
+pure func ReservedSpec(s string) bool {
+	return s == BootstrapUser || s == AutomationUser || strings.HasPrefix(s, authentikOwned)
+}
+
+// ValidKeySpec is what ValidKey decides.
+ghost
+decreases
+pure func ValidKeySpec(s string) bool {
+	return 1 <= len(s) && len(s) <= maxKeyLength && forall i int :: { s[i] } 0 <= i && i < len(s) ==> keySpec(s[i])
+}
+
+// ValidDeviceSpec is what ValidDevice decides.
+ghost
+decreases
+pure func ValidDeviceSpec(s string) bool {
+	return len(s) == deviceLength && forall i int :: { s[i] } 0 <= i && i < len(s) ==> deviceSpec(i, s[i])
+}
 @*/
 
 // @ ensures res == digitSpec(c)
@@ -60,7 +81,7 @@ func isAlnum(c byte) (res bool) {
 // Reserved reports the accounts that Authentik or the appliance itself owns:
 // the bootstrap administrator, the automation account and Authentik's outposts.
 //
-// @ ensures res == (s == BootstrapUser || s == AutomationUser || strings.HasPrefix(s, authentikOwned))
+// @ ensures res == ReservedSpec(s)
 // @ decreases
 func Reserved(s string) (res bool) {
 	return s == BootstrapUser || s == AutomationUser || strings.HasPrefix(s, authentikOwned)
@@ -69,7 +90,7 @@ func Reserved(s string) (res bool) {
 // ValidKey accepts a string primary key of 1 to 128 of [A-Za-z0-9_-], so a key
 // is always exactly one URL path segment and never "." or "..".
 //
-// @ ensures res == (1 <= len(s) && len(s) <= maxKeyLength && forall i int :: { s[i] } 0 <= i && i < len(s) ==> keySpec(s[i]))
+// @ ensures res == ValidKeySpec(s)
 // @ decreases
 func ValidKey(s string) (res bool) {
 	if len(s) == 0 || len(s) > maxKeyLength {
@@ -90,7 +111,7 @@ func ValidKey(s string) (res bool) {
 // ValidDevice accepts a Syncthing device ID: eight dash-separated groups of
 // seven base32 characters.
 //
-// @ ensures res == (len(s) == deviceLength && forall i int :: { s[i] } 0 <= i && i < len(s) ==> deviceSpec(i, s[i]))
+// @ ensures res == ValidDeviceSpec(s)
 // @ decreases
 func ValidDevice(s string) (res bool) {
 	if len(s) != deviceLength {

@@ -16,6 +16,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/identityplan"
 )
 
 const testToken = "secret-token-0123456789"
@@ -377,10 +379,18 @@ func TestAuthentikClientWritesTypedBodiesAndEscapesPaths(t *testing.T) {
 		requests = append(requests, seen{r.Method, r.URL.EscapedPath(), string(data)})
 		fmt.Fprint(w, `{"pk": 9, "key": "outpost-key-value-123456"}`)
 	})
-	noError(t, client.SetGroupSuperuser(spk("a_b-c"), true))
-	noError(t, client.AddGroupUser(pk(3), 5))
-	noError(t, client.SetPassword(5, must(newPassword("p w"))))
-	created, err := client.CreateProxyProvider(ProviderSettings{Name: "n"})
+	approved := func(ap *identityplan.Approval, refusal identityplan.Refusal) *identityplan.Approval {
+		t.Helper()
+		if refusal != identityplan.Approved {
+			t.Fatalf("refused: %v", refusal)
+		}
+		return ap
+	}
+	noError(t, client.SetGroupSuperuser(approved(newRead().ApproveGroup("nas_admin", "nas_admin", "a_b-c", roleNames(), true, false))))
+	noError(t, client.AddGroupUser(approved(newRead().ApproveBootstrapMember("nas_admin", "nas_admin", "3", "akadmin", "5", 0))))
+	noError(t, client.SetPassword(approved(newRead().ApprovePassword("alice", "5")), must(newPassword("p w"))))
+	created, err := client.CreateProxyProvider(approved(newRead().ApproveProvider(identityplan.CreateProvider, "NAS Portal", "")),
+		ProviderSettings{Name: "NAS Portal"})
 	noError(t, err)
 	key, err := client.OutpostTokenKey(spk("embedded"))
 	noError(t, err)

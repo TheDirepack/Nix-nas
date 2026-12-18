@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/hostfs"
+	"github.com/TheDirepack/Nix-nas/go/internal/identityplan"
 	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournal"
@@ -66,17 +67,19 @@ type ObservedDevice struct {
 	NumConnections    int      `json:"numConnections"`
 }
 
-// SyncthingAPI is the typed subset of the Syncthing REST API the reconciler uses.
+// SyncthingAPI is the typed subset of the Syncthing REST API the reconciler
+// uses. Every method that changes Syncthing takes the approval that
+// identityplan issued for exactly that request.
 type SyncthingAPI interface {
 	Folders() ([]ObservedFolder, error)
 	Devices() ([]ObservedDevice, error)
-	PutDevice(SyncthingDevice) error
-	PutFolder(SyncthingFolder) error
-	DeleteFolder(FolderID) error
+	PutDevice(*identityplan.Approval, SyncthingDevice) error
+	PutFolder(*identityplan.Approval, SyncthingFolder) error
+	DeleteFolder(*identityplan.Approval) error
 	LocalDevice() (DeviceID, error)
-	DeleteDevice(DeviceID) error
+	DeleteDevice(*identityplan.Approval) error
 	RestartRequired() (bool, error)
-	Restart() error
+	Restart(*identityplan.Approval) error
 }
 
 // SyncthingClient talks to one pinned Syncthing instance.
@@ -92,7 +95,22 @@ func NewSyncthingClient(cfg Config) *SyncthingClient {
 		readKey: func() (secret.APIToken, error) { return syncthingKey(cfg) }}
 }
 
-func (c *SyncthingClient) call(path, method string, body any) (json.RawMessage, error) {
+// get reads. It is the only path to Syncthing that needs no approval.
+func (c *SyncthingClient) get(path string) (json.RawMessage, error) {
+	return c.request(path, http.MethodGet, nil)
+}
+
+// write sends a mutating request. Only a target taken from an approval
+// reaches it.
+func (c *SyncthingClient) write(target identityplan.Target, path, method string, body any) error {
+	if target.Kind() == identityplan.NoKind {
+		return errNoApproval
+	}
+	_, err := c.request(path, method, body)
+	return err
+}
+
+func (c *SyncthingClient) request(path, method string, body any) (json.RawMessage, error) {
 	if c.base.IsZero() {
 		return nil, syncErr("Syncthing endpoint is unavailable")
 	}
@@ -105,7 +123,7 @@ func (c *SyncthingClient) call(path, method string, body any) (json.RawMessage, 
 }
 
 func listJSON[T any](c *SyncthingClient, path, label string) ([]T, error) {
-	raw, err := c.call(path, http.MethodGet, nil)
+	raw, err := c.get(path)
 	if err != nil {
 		return nil, err
 	}
@@ -126,34 +144,52 @@ func (c *SyncthingClient) Devices() ([]ObservedDevice, error) {
 	return listJSON[ObservedDevice](c, "/rest/config/devices", "device")
 }
 
-// PutDevice creates or replaces a device.
-func (c *SyncthingClient) PutDevice(device SyncthingDevice) error {
-	_, err := c.call("/rest/config/devices/"+device.DeviceID.String(), http.MethodPut, device)
-	return err
+// PutDevice creates or replaces the approved device.
+func (c *SyncthingClient) PutDevice(ap *identityplan.Approval, device SyncthingDevice) error {
+	target, err := take(ap, identityplan.PutDevice)
+	if err == nil && device.DeviceID.String() != target.Subject() {
+		err = errMismatch
+	}
+	if err != nil {
+		return err
+	}
+	return c.write(target, "/rest/config/devices/"+target.Subject(), http.MethodPut, device)
 }
 
-// PutFolder creates or replaces a folder.
-func (c *SyncthingClient) PutFolder(folder SyncthingFolder) error {
-	_, err := c.call("/rest/config/folders/"+folder.ID.String(), http.MethodPut, folder)
-	return err
+// PutFolder creates or replaces the approved folder.
+func (c *SyncthingClient) PutFolder(ap *identityplan.Approval, folder SyncthingFolder) error {
+	target, err := take(ap, identityplan.PutFolder)
+	if err == nil && folder.ID.String() != target.Subject() {
+		err = errMismatch
+	}
+	if err != nil {
+		return err
+	}
+	return c.write(target, "/rest/config/folders/"+target.Subject(), http.MethodPut, folder)
 }
 
-// DeleteFolder removes a folder.
-func (c *SyncthingClient) DeleteFolder(id FolderID) error {
-	_, err := c.call("/rest/config/folders/"+id.String(), http.MethodDelete, nil)
-	return err
+// DeleteFolder removes the approved folder.
+func (c *SyncthingClient) DeleteFolder(ap *identityplan.Approval) error {
+	target, err := take(ap, identityplan.DeleteFolder)
+	if err != nil {
+		return err
+	}
+	return c.write(target, "/rest/config/folders/"+target.Subject(), http.MethodDelete, nil)
 }
 
-// DeleteDevice removes a device.
-func (c *SyncthingClient) DeleteDevice(id DeviceID) error {
-	_, err := c.call("/rest/config/devices/"+id.String(), http.MethodDelete, nil)
-	return err
+// DeleteDevice removes the approved device.
+func (c *SyncthingClient) DeleteDevice(ap *identityplan.Approval) error {
+	target, err := take(ap, identityplan.DeleteDevice)
+	if err != nil {
+		return err
+	}
+	return c.write(target, "/rest/config/devices/"+target.Subject(), http.MethodDelete, nil)
 }
 
 // LocalDevice returns the device Syncthing itself runs as, which it adds to
 // every folder.
 func (c *SyncthingClient) LocalDevice() (DeviceID, error) {
-	raw, err := c.call("/rest/system/status", http.MethodGet, nil)
+	raw, err := c.get("/rest/system/status")
 	if err != nil {
 		return DeviceID{}, err
 	}
@@ -168,7 +204,7 @@ func (c *SyncthingClient) LocalDevice() (DeviceID, error) {
 
 // RestartRequired reports whether Syncthing needs a restart.
 func (c *SyncthingClient) RestartRequired() (bool, error) {
-	raw, err := c.call("/rest/config/restart-required", http.MethodGet, nil)
+	raw, err := c.get("/rest/config/restart-required")
 	if err != nil {
 		return false, err
 	}
@@ -181,10 +217,13 @@ func (c *SyncthingClient) RestartRequired() (bool, error) {
 	return status.RequiresRestart, nil
 }
 
-// Restart restarts Syncthing.
-func (c *SyncthingClient) Restart() error {
-	_, err := c.call("/rest/system/restart", http.MethodPost, nil)
-	return err
+// Restart restarts Syncthing once its reading shows that it must.
+func (c *SyncthingClient) Restart(ap *identityplan.Approval) error {
+	target, err := take(ap, identityplan.Restart)
+	if err != nil {
+		return err
+	}
+	return c.write(target, "/rest/system/restart", http.MethodPost, nil)
 }
 
 var apiKeyPattern = regexp.MustCompile(`<apikey>([^<]+)</apikey>`)
@@ -814,11 +853,25 @@ func (r *SyncthingReconciler) reconcile(plan syncPlanner) (ReconcileResult, erro
 		return ReconcileResult{}, err
 	}
 	removedFolders, removedDevices := map[string]struct{}{}, map[DeviceID]struct{}{}
+	// The reading above only picks what to look at: every request below is
+	// decided on a reading taken for that request.
 	for _, id := range ownedFolders {
 		if !identityrule.MayDelete(id, ownedFolders, seenFolders, wantFolders) {
 			continue
 		}
-		if err := api.DeleteFolder(FolderID{s: id}); err != nil && HTTPStatus(err) != http.StatusNotFound {
+		live, err := r.liveFolders()
+		if err != nil {
+			return ReconcileResult{}, err
+		}
+		if !slices.Contains(live, id) {
+			removedFolders[id] = struct{}{}
+			continue
+		}
+		ap, refusal := newRead().ApproveDeleteFolder(id, ownedFolders, live, wantFolders)
+		if refusal != identityplan.Approved {
+			return ReconcileResult{}, refused(refusal, id)
+		}
+		if err := api.DeleteFolder(ap); err != nil && HTTPStatus(err) != http.StatusNotFound {
 			return ReconcileResult{}, err
 		}
 		removedFolders[id] = struct{}{}
@@ -829,7 +882,19 @@ func (r *SyncthingReconciler) reconcile(plan syncPlanner) (ReconcileResult, erro
 			continue
 		}
 		id := DeviceID{s: name}
-		err := api.DeleteDevice(id)
+		live, err := r.liveDevices()
+		if err != nil {
+			return ReconcileResult{}, err
+		}
+		if !slices.Contains(live, name) {
+			removedDevices[id] = struct{}{}
+			continue
+		}
+		ap, refusal := newRead().ApproveDeleteDevice(name, ownedDevices, live, wantDevices)
+		if refusal != identityplan.Approved {
+			return ReconcileResult{}, refused(refusal, name)
+		}
+		err = api.DeleteDevice(ap)
 		switch {
 		case err == nil || HTTPStatus(err) == http.StatusNotFound:
 			removedDevices[id] = struct{}{}
@@ -842,12 +907,34 @@ func (r *SyncthingReconciler) reconcile(plan syncPlanner) (ReconcileResult, erro
 		}
 	}
 	for _, id := range sortedDeviceIDs(desired.Devices) {
-		if err := api.PutDevice(desired.Devices[id]); err != nil {
+		live, err := r.liveDevices()
+		if err != nil {
+			return ReconcileResult{}, err
+		}
+		ap, refusal := newRead().ApprovePutDevice(id.s, live, ownedDevices)
+		if refusal == identityplan.Foreign {
+			return ReconcileResult{}, syncErr("Refusing to replace unmanaged Syncthing device(s): %s", id)
+		}
+		if refusal != identityplan.Approved {
+			return ReconcileResult{}, refused(refusal, id.s)
+		}
+		if err := api.PutDevice(ap, desired.Devices[id]); err != nil {
 			return ReconcileResult{}, err
 		}
 	}
 	for _, id := range sortedFolderIDs(desired.Folders) {
-		if err := api.PutFolder(desired.Folders[id]); err != nil {
+		live, err := r.liveFolders()
+		if err != nil {
+			return ReconcileResult{}, err
+		}
+		ap, refusal := newRead().ApprovePutFolder(id.s, live, ownedFolders)
+		if refusal == identityplan.Foreign {
+			return ReconcileResult{}, syncErr("Refusing to replace unmanaged Syncthing folder(s): %s", id)
+		}
+		if refusal != identityplan.Approved {
+			return ReconcileResult{}, refused(refusal, id.s)
+		}
+		if err := api.PutFolder(ap, desired.Folders[id]); err != nil {
 			return ReconcileResult{}, err
 		}
 	}
@@ -864,7 +951,11 @@ func (r *SyncthingReconciler) reconcile(plan syncPlanner) (ReconcileResult, erro
 		return ReconcileResult{}, err
 	}
 	if restart {
-		if err := api.Restart(); err != nil {
+		ap, refusal := newRead().ApproveRestart(restart)
+		if refusal != identityplan.Approved {
+			return ReconcileResult{}, refused(refusal, "Syncthing")
+		}
+		if err := api.Restart(ap); err != nil {
 			return ReconcileResult{}, err
 		}
 	}
@@ -880,6 +971,31 @@ func (r *SyncthingReconciler) reconcile(plan syncPlanner) (ReconcileResult, erro
 	}
 	return ReconcileResult{Folders: len(desired.Folders), Devices: len(desired.Devices),
 		RemovedFolders: len(removedFolders), RemovedDevices: len(removedDevices), Skipped: skipped}, unprepared
+}
+
+// liveFolders and liveDevices read the identifiers Syncthing has now.
+func (r *SyncthingReconciler) liveFolders() ([]string, error) {
+	items, err := r.API.Folders()
+	if err != nil {
+		return nil, err
+	}
+	byID, err := foldersByID(items)
+	if err != nil {
+		return nil, err
+	}
+	return sortedKeys(byID), nil
+}
+
+func (r *SyncthingReconciler) liveDevices() ([]string, error) {
+	items, err := r.API.Devices()
+	if err != nil {
+		return nil, err
+	}
+	byID, err := devicesByID(items)
+	if err != nil {
+		return nil, err
+	}
+	return deviceNames(byID), nil
 }
 
 func sortedKeys[V any](m map[string]V) []string { return slices.Sorted(maps.Keys(m)) }

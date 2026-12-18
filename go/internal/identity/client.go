@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/identityplan"
 	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 )
@@ -23,7 +24,17 @@ func NewAuthentikClient(base identityrule.Endpoint, token secret.APIToken) *Auth
 	return &AuthentikClient{base: base, auth: credential{header: "Authorization", scheme: "Bearer ", token: token}, http: newHTTPDoer()}
 }
 
-func (c *AuthentikClient) call(path, method string, body any) (json.RawMessage, error) {
+// get reads. It is the only path to Authentik that needs no approval.
+func (c *AuthentikClient) get(path string) (json.RawMessage, error) {
+	return c.http.JSON(c.base, "/api/v3/"+path, http.MethodGet, nil, c.auth)
+}
+
+// write sends a mutating request. Only a target taken from an approval
+// reaches it.
+func (c *AuthentikClient) write(target identityplan.Target, path, method string, body any) (json.RawMessage, error) {
+	if target.Kind() == identityplan.NoKind {
+		return nil, errNoApproval
+	}
 	return c.http.JSON(c.base, "/api/v3/"+path, method, body, c.auth)
 }
 
@@ -45,7 +56,7 @@ func (c *AuthentikClient) list(path string) ([]json.RawMessage, error) {
 	}
 	var output []json.RawMessage
 	for page := 1; page <= maxPages; {
-		raw, err := c.call(path+separator+"page_size=100&page="+strconv.Itoa(page), http.MethodGet, nil)
+		raw, err := c.get(path + separator + "page_size=100&page=" + strconv.Itoa(page))
 		if err != nil {
 			return nil, err
 		}
@@ -86,8 +97,8 @@ func listTyped[T any](c *AuthentikClient, path, what string) ([]T, error) {
 	return decodeAll[T](raw, what)
 }
 
-func (c *AuthentikClient) send(path, method string, body any) error {
-	_, err := c.call(path, method, body)
+func (c *AuthentikClient) send(target identityplan.Target, path, method string, body any) error {
+	_, err := c.write(target, path, method, body)
 	return err
 }
 
@@ -129,25 +140,41 @@ func (c *AuthentikClient) Groups() ([]GroupRecord, error) {
 	return out, nil
 }
 
-// CreateGroup creates a group.
-func (c *AuthentikClient) CreateGroup(name GroupName, superuser bool) error {
-	return c.send("core/groups/", http.MethodPost, struct {
-		Name        GroupName `json:"name"`
-		IsSuperuser bool      `json:"is_superuser"`
-		Attributes  struct{}  `json:"attributes"`
-	}{Name: name, IsSuperuser: superuser})
+// CreateGroup creates the approved group with the approved superuser flag.
+func (c *AuthentikClient) CreateGroup(ap *identityplan.Approval) error {
+	target, err := take(ap, identityplan.CreateGroup)
+	if err != nil {
+		return err
+	}
+	return c.send(target, "core/groups/", http.MethodPost, struct {
+		Name        string   `json:"name"`
+		IsSuperuser bool     `json:"is_superuser"`
+		Attributes  struct{} `json:"attributes"`
+	}{Name: target.Subject(), IsSuperuser: target.Flag()})
 }
 
-// SetGroupSuperuser changes the superuser flag of a group.
-func (c *AuthentikClient) SetGroupSuperuser(group PK, superuser bool) error {
-	return c.send("core/groups/"+group.String()+"/", http.MethodPatch, struct {
+// SetGroupSuperuser changes the superuser flag of the approved group.
+func (c *AuthentikClient) SetGroupSuperuser(ap *identityplan.Approval) error {
+	target, err := take(ap, identityplan.SetSuperuser)
+	if err != nil {
+		return err
+	}
+	return c.send(target, "core/groups/"+target.Ref()+"/", http.MethodPatch, struct {
 		IsSuperuser bool `json:"is_superuser"`
-	}{superuser})
+	}{target.Flag()})
 }
 
-// AddGroupUser adds a user to a group.
-func (c *AuthentikClient) AddGroupUser(group PK, user int64) error {
-	return c.send("core/groups/"+group.String()+"/add_user/", http.MethodPost, struct {
+// AddGroupUser adds the approved user to the approved group.
+func (c *AuthentikClient) AddGroupUser(ap *identityplan.Approval) error {
+	target, err := take(ap, identityplan.AddGroupUser)
+	if err != nil {
+		return err
+	}
+	user, err := numericKey(target.Second())
+	if err != nil {
+		return err
+	}
+	return c.send(target, "core/groups/"+target.Ref()+"/add_user/", http.MethodPost, struct {
 		PK int64 `json:"pk"`
 	}{user})
 }
@@ -179,9 +206,16 @@ func (c *AuthentikClient) ProxyProviders() ([]ProviderRecord, error) {
 	return out, nil
 }
 
-// CreateProxyProvider creates a provider and returns its key.
-func (c *AuthentikClient) CreateProxyProvider(settings ProviderSettings) (PK, error) {
-	raw, err := c.call("providers/proxy/", http.MethodPost, settings)
+// CreateProxyProvider creates the approved provider and returns its key.
+func (c *AuthentikClient) CreateProxyProvider(ap *identityplan.Approval, settings ProviderSettings) (PK, error) {
+	target, err := take(ap, identityplan.CreateProvider)
+	if err == nil && settings.Name != target.Subject() {
+		err = errMismatch
+	}
+	if err != nil {
+		return PK{}, err
+	}
+	raw, err := c.write(target, "providers/proxy/", http.MethodPost, settings)
 	if err != nil {
 		return PK{}, err
 	}
@@ -194,14 +228,25 @@ func (c *AuthentikClient) CreateProxyProvider(settings ProviderSettings) (PK, er
 	return created.PK, nil
 }
 
-// UpdateProxyProvider patches a provider.
-func (c *AuthentikClient) UpdateProxyProvider(pk PK, settings ProviderSettings) error {
-	return c.send("providers/proxy/"+pk.String()+"/", http.MethodPatch, settings)
+// UpdateProxyProvider patches the approved provider.
+func (c *AuthentikClient) UpdateProxyProvider(ap *identityplan.Approval, settings ProviderSettings) error {
+	target, err := take(ap, identityplan.UpdateProvider)
+	if err == nil && settings.Name != target.Subject() {
+		err = errMismatch
+	}
+	if err != nil {
+		return err
+	}
+	return c.send(target, "providers/proxy/"+target.Ref()+"/", http.MethodPatch, settings)
 }
 
-// DeleteProxyProvider deletes a provider.
-func (c *AuthentikClient) DeleteProxyProvider(pk PK) error {
-	return c.send("providers/proxy/"+pk.String()+"/", http.MethodDelete, nil)
+// DeleteProxyProvider deletes the approved provider.
+func (c *AuthentikClient) DeleteProxyProvider(ap *identityplan.Approval) error {
+	target, err := take(ap, identityplan.DeleteProvider)
+	if err != nil {
+		return err
+	}
+	return c.send(target, "providers/proxy/"+target.Ref()+"/", http.MethodDelete, nil)
 }
 
 // Applications lists applications.
@@ -224,19 +269,37 @@ func (c *AuthentikClient) ApplicationPresent(slug string) (bool, error) {
 	return false, nil
 }
 
-// CreateApplication creates an application.
-func (c *AuthentikClient) CreateApplication(settings ApplicationSettings) error {
-	return c.send("core/applications/", http.MethodPost, settings)
+// CreateApplication creates the approved application.
+func (c *AuthentikClient) CreateApplication(ap *identityplan.Approval, settings ApplicationSettings) error {
+	target, err := take(ap, identityplan.CreateApplication)
+	if err == nil && settings.Slug != target.Subject() {
+		err = errMismatch
+	}
+	if err != nil {
+		return err
+	}
+	return c.send(target, "core/applications/", http.MethodPost, settings)
 }
 
-// UpdateApplication patches an application.
-func (c *AuthentikClient) UpdateApplication(slug string, settings ApplicationSettings) error {
-	return c.send("core/applications/"+url.PathEscape(slug)+"/", http.MethodPatch, settings)
+// UpdateApplication patches the approved application.
+func (c *AuthentikClient) UpdateApplication(ap *identityplan.Approval, settings ApplicationSettings) error {
+	target, err := take(ap, identityplan.UpdateApplication)
+	if err == nil && settings.Slug != target.Subject() {
+		err = errMismatch
+	}
+	if err != nil {
+		return err
+	}
+	return c.send(target, "core/applications/"+url.PathEscape(target.Subject())+"/", http.MethodPatch, settings)
 }
 
-// DeleteApplication deletes an application.
-func (c *AuthentikClient) DeleteApplication(slug string) error {
-	return c.send("core/applications/"+url.PathEscape(slug)+"/", http.MethodDelete, nil)
+// DeleteApplication deletes the approved application.
+func (c *AuthentikClient) DeleteApplication(ap *identityplan.Approval) error {
+	target, err := take(ap, identityplan.DeleteApplication)
+	if err != nil {
+		return err
+	}
+	return c.send(target, "core/applications/"+url.PathEscape(target.Subject())+"/", http.MethodDelete, nil)
 }
 
 // Outposts lists outposts.
@@ -244,9 +307,13 @@ func (c *AuthentikClient) Outposts() ([]OutpostRecord, error) {
 	return listTyped[OutpostRecord](c, "outposts/instances/", "outpost")
 }
 
-// UpdateOutpost patches an outpost.
-func (c *AuthentikClient) UpdateOutpost(pk PK, update OutpostUpdate) error {
-	return c.send("outposts/instances/"+pk.String()+"/", http.MethodPatch, update)
+// UpdateOutpost patches the approved outpost.
+func (c *AuthentikClient) UpdateOutpost(ap *identityplan.Approval, update OutpostUpdate) error {
+	target, err := take(ap, identityplan.UpdateOutpost)
+	if err != nil {
+		return err
+	}
+	return c.send(target, "outposts/instances/"+target.Ref()+"/", http.MethodPatch, update)
 }
 
 // FindUser looks one user up by exact username.
@@ -267,13 +334,17 @@ func (c *AuthentikClient) FindUser(username string) (*UserRecord, error) {
 	return nil, nil
 }
 
-// CreateServiceAccount creates a service account and returns its user key.
-func (c *AuthentikClient) CreateServiceAccount(name string) (int64, error) {
-	raw, err := c.call("core/users/service_account/", http.MethodPost, struct {
+// CreateServiceAccount creates the approved service account and returns its user key.
+func (c *AuthentikClient) CreateServiceAccount(ap *identityplan.Approval) (int64, error) {
+	target, err := take(ap, identityplan.CreateServiceAccount)
+	if err != nil {
+		return 0, err
+	}
+	raw, err := c.write(target, "core/users/service_account/", http.MethodPost, struct {
 		Name        string `json:"name"`
 		CreateGroup bool   `json:"create_group"`
 		Expiring    bool   `json:"expiring"`
-	}{Name: name})
+	}{Name: target.Subject()})
 	if err != nil {
 		return 0, err
 	}
@@ -300,16 +371,24 @@ func (c *AuthentikClient) FindRole(name string) (*RoleRecord, error) {
 	return nil, nil
 }
 
-// AddRoleUser grants a role to a user.
-func (c *AuthentikClient) AddRoleUser(role PK, user int64) error {
-	return c.send("rbac/roles/"+role.String()+"/add_user/", http.MethodPost, struct {
+// AddRoleUser grants the approved role to the approved user.
+func (c *AuthentikClient) AddRoleUser(ap *identityplan.Approval) error {
+	target, err := take(ap, identityplan.AddRoleUser)
+	if err != nil {
+		return err
+	}
+	user, err := numericKey(target.Second())
+	if err != nil {
+		return err
+	}
+	return c.send(target, "rbac/roles/"+target.Ref()+"/add_user/", http.MethodPost, struct {
 		PK int64 `json:"pk"`
 	}{user})
 }
 
 // OutpostTokenKey reads the key of the embedded outpost token.
 func (c *AuthentikClient) OutpostTokenKey(outpost PK) (secret.APIToken, error) {
-	raw, err := c.call("core/tokens/"+"ak-outpost-"+outpost.String()+"-api"+"/view_key/", http.MethodGet, nil)
+	raw, err := c.get("core/tokens/" + "ak-outpost-" + outpost.String() + "-api" + "/view_key/")
 	if err != nil {
 		return secret.APIToken{}, err
 	}
@@ -340,13 +419,22 @@ func (c *AuthentikClient) FindToken(identifier string) (*TokenRecord, error) {
 	return nil, nil
 }
 
-// CreateToken creates an API token.
-func (c *AuthentikClient) CreateToken(settings TokenSettings) error {
-	return c.send("core/tokens/", http.MethodPost, settings)
+// CreateToken creates the approved API token for the approved user.
+func (c *AuthentikClient) CreateToken(ap *identityplan.Approval, description string) error {
+	target, err := take(ap, identityplan.CreateToken)
+	if err != nil {
+		return err
+	}
+	user, err := numericKey(target.Second())
+	if err != nil {
+		return err
+	}
+	return c.send(target, "core/tokens/", http.MethodPost, TokenSettings{Identifier: target.Subject(), Intent: "api",
+		User: user, Description: description})
 }
 
 // sendSecret sends {"field": value}, the only bodies that carry a credential.
-func (c *AuthentikClient) sendSecret(path, field string, value secret.Secret) error {
+func (c *AuthentikClient) sendSecret(target identityplan.Target, path, field string, value secret.Secret) error {
 	body := secret.NewBuilder()
 	defer body.Wipe()
 	body.Literal(`{"` + field + `":`)
@@ -356,17 +444,28 @@ func (c *AuthentikClient) sendSecret(path, field string, value secret.Secret) er
 	body.Literal("}")
 	payload := body.Payload()
 	defer payload.Destroy()
-	return c.send(path, http.MethodPost, payload)
+	return c.send(target, path, http.MethodPost, payload)
 }
 
-// SetTokenKey sets the secret value of a token.
-func (c *AuthentikClient) SetTokenKey(identifier string, key secret.APIToken) error {
-	return c.sendSecret("core/tokens/"+url.PathEscape(identifier)+"/set_key/", "key", key.Secret())
+// SetTokenKey sets the secret value of the approved token.
+func (c *AuthentikClient) SetTokenKey(ap *identityplan.Approval, key secret.APIToken) error {
+	target, err := take(ap, identityplan.SetTokenKey)
+	if err != nil {
+		return err
+	}
+	return c.sendSecret(target, "core/tokens/"+url.PathEscape(target.Subject())+"/set_key/", "key", key.Secret())
 }
 
-// CreateUser creates an account.
-func (c *AuthentikClient) CreateUser(user NewUser) (UserRecord, error) {
-	raw, err := c.call("core/users/", http.MethodPost, user)
+// CreateUser creates the approved account.
+func (c *AuthentikClient) CreateUser(ap *identityplan.Approval, user NewUser) (UserRecord, error) {
+	target, err := take(ap, identityplan.CreateUser)
+	if err == nil && user.Username != target.Subject() {
+		err = errMismatch
+	}
+	if err != nil {
+		return UserRecord{}, err
+	}
+	raw, err := c.write(target, "core/users/", http.MethodPost, user)
 	if err != nil {
 		return UserRecord{}, err
 	}
@@ -377,17 +476,52 @@ func (c *AuthentikClient) CreateUser(user NewUser) (UserRecord, error) {
 	return created, nil
 }
 
-// UpdateUser patches an account.
-func (c *AuthentikClient) UpdateUser(user int64, patch UserPatch) error {
-	return c.send("core/users/"+strconv.FormatInt(user, 10)+"/", http.MethodPatch, patch)
+// UpdateUser patches the approved account.
+func (c *AuthentikClient) UpdateUser(ap *identityplan.Approval, patch UserPatch) error {
+	target, err := take(ap, identityplan.UpdateUser)
+	if err != nil {
+		return err
+	}
+	return c.send(target, "core/users/"+target.Ref()+"/", http.MethodPatch, patch)
 }
 
-// SetPassword sets an account password.
-func (c *AuthentikClient) SetPassword(user int64, password secret.Secret) error {
-	return c.sendSecret("core/users/"+strconv.FormatInt(user, 10)+"/set_password/", "password", password)
+// SetPassword sets the password of the approved account.
+func (c *AuthentikClient) SetPassword(ap *identityplan.Approval, password secret.Secret) error {
+	target, err := take(ap, identityplan.SetPassword)
+	if err != nil {
+		return err
+	}
+	return c.sendSecret(target, "core/users/"+target.Ref()+"/set_password/", "password", password)
 }
 
-// DeleteUser deletes an account.
-func (c *AuthentikClient) DeleteUser(user int64) error {
-	return c.send("core/users/"+strconv.FormatInt(user, 10)+"/", http.MethodDelete, nil)
+// DeleteUser deletes the approved account.
+func (c *AuthentikClient) DeleteUser(ap *identityplan.Approval) error {
+	target, err := take(ap, identityplan.DeleteUser)
+	if err != nil {
+		return err
+	}
+	return c.send(target, "core/users/"+target.Ref()+"/", http.MethodDelete, nil)
+}
+
+var (
+	errNoApproval = syncErr("Refusing a request without an approval")
+	errMismatch   = syncErr("Refusing a request that differs from its approval")
+)
+
+// take spends an approval for one request of the given kind.
+func take(ap *identityplan.Approval, kind identityplan.Kind) (identityplan.Target, error) {
+	target, ok := ap.Take(kind)
+	if !ok {
+		return identityplan.Target{}, errNoApproval
+	}
+	return target, nil
+}
+
+// numericKey reads the decimal key of an approved user.
+func numericKey(key string) (int64, error) {
+	n, err := strconv.ParseInt(key, 10, 64)
+	if err != nil {
+		return 0, errMismatch
+	}
+	return n, nil
 }

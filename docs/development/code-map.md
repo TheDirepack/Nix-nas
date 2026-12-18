@@ -24,6 +24,7 @@ Managed Services V2 has one mutable desired-state authority: `/var/lib/nas-contr
 | Entry point/module | Responsibility | Main tests |
 |---|---|---|
 | `go/cmd/nas-setup`, `go/internal/nassetup` | First-run orchestration, guarded storage creation, runtime account commands, first-start job worker | `go/internal/nassetup/*_test.go` |
+| `go/internal/identityplan`, `go/internal/identityrule` | Verified identity decisions and the single-use approvals every mutating Authentik and Syncthing request needs | `identityplan/*_test.go`, `identity/approval_test.go`, `identity/freshness_test.go`, Gobra IDN-01..13 |
 | `go/cmd/nas-identity-sync`, `go/internal/identity` | Authentik identity operations, account plans, and Syncthing reconciliation | `identity/*_test.go`, `test_setup_application_retirement.py` |
 | `go/internal/cockpitapi`, `go/cmd/nas-cockpit-api` | In-process Cockpit action worker and first-start Unix socket: validated identifier types, `Authorized` peer proof, capability store, request framing | `cockpitapi/*_test.go`, `nas-cockpit-api/*_test.go`, `test_ws04_update_via_nas_update.py`, `test_setup_wizard.py` |
 | `go/cmd/nas-backup-status`, `go/internal/backupstatus` | `nas-backup-status`: classifies the configured Restic repository location without printing it, records unit results, and gates installation readiness; consumes the Nix policy from `modules/nas/internal/backup-policy.nix` | `backupstatus_test.go`, `test_backup_status.py`, `tests/nixos/backup-policy-eval.nix` |
