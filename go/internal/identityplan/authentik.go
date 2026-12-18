@@ -5,7 +5,7 @@ import "github.com/TheDirepack/Nix-nas/go/internal/identityrule"
 // Fixed objects of the appliance in Authentik.
 const (
 	AutomationRole     = "NAS automation"
-	TokenIdentifier    = "nas-automation-api"
+	TokenIdentifier    = "nas-automation-api" // #nosec G101 -- the identifier of the automation token, not the secret itself
 	ServiceAccountType = "service_account"
 	PortalSlug         = "nas-portal"
 	CockpitSlug        = "nas-cockpit"
