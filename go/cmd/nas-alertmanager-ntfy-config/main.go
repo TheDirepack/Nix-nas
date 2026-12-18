@@ -56,6 +56,8 @@ func readPrivate(path, label string) (res secret.Secret, err error) {
 			return secret.Secret{}, fmt.Errorf("%s must be owned by the invoking user", label)
 		case privfile.UntrustedParent:
 			return secret.Secret{}, fmt.Errorf("the directory of %s must be owned by root or the invoking user and not writable by group or other", label)
+		case privfile.GroupOrOther:
+			return secret.Secret{}, fmt.Errorf("%s must not be accessible by group or other users", label)
 		}
 		return secret.Secret{}, fmt.Errorf("%s must not be accessible by group or other users", label)
 	}

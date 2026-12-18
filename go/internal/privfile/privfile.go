@@ -48,6 +48,8 @@ func (e *Error) Error() string {
 		return fmt.Sprintf("the directory of %s must be owned by root or its owner and not writable by group or other", e.Path)
 	case GroupOrOther:
 		return fmt.Sprintf("%s must not be accessible by group or other users", e.Path)
+	case WrongOwner:
+		return fmt.Sprintf("%s is not owned by the required user", e.Path)
 	default:
 		return fmt.Sprintf("%s is not owned by the required user", e.Path)
 	}

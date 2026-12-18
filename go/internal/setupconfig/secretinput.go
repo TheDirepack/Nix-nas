@@ -102,6 +102,8 @@ func ReadPasswordFile(path, label string) (secret.Secret, error) {
 			return secret.Secret{}, setupErrorf("%s password file must be owned by the invoking user: %s", label, path)
 		case privfile.UntrustedParent:
 			return secret.Secret{}, setupErrorf("the directory of %s password file must be owned by root or the invoking user and not writable by group or other: %s", label, path)
+		case privfile.GroupOrOther:
+			return secret.Secret{}, setupErrorf("%s password file must not be readable or writable by group/other: %s", label, path)
 		}
 		return secret.Secret{}, setupErrorf("%s password file must not be readable or writable by group/other: %s", label, path)
 	}
