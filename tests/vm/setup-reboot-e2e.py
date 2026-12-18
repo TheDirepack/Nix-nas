@@ -354,7 +354,8 @@ def activate_after_reboot(*, core_only: bool = False) -> None:
     if not core_only:
         verify_locked_browser_surface()
         require(("nas-vm-guest-test", "--oci-probe", "locked"))
-    require(("zpool", "import", "-N", "tank"))
+    if run("zpool", "list", "-H", "tank").returncode == 0:
+        raise CheckError("the pool was imported before unlock although nas.zfsImportAtBoot is false")
     if not core_only:
         code, document = unlock_api("not-the-keepass-password")
         if code != "401":

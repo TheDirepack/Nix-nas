@@ -151,8 +151,8 @@ class SetupRebootE2eContracts(unittest.TestCase):
 
         def run(*command, **kwargs):
             calls.append(command)
-            if command[0] == "systemctl":
-                return subprocess.CompletedProcess(command, 3, "", "")
+            if command[0] in {"systemctl", "zpool"}:
+                return subprocess.CompletedProcess(command, 1 if command[0] == "zpool" else 3, "", "")
             self.assertEqual(command[0], "curl")
             self.assertIn("/run/nas-unlock/unlock.sock", command)
             self.assertIn("Remote-Groups: nas_admin", command)
@@ -175,7 +175,8 @@ class SetupRebootE2eContracts(unittest.TestCase):
         wait_active.assert_any_call("nas-authentik-proxy-outpost.service", timeout_seconds=120)
         self.assertEqual(calls[0], ("nas-setup", "status"))
         self.assertIn(("nas-vm-guest-test", "--oci-probe", "locked"), calls)
-        self.assertIn(("zpool", "import", "-N", "tank"), calls)
+        self.assertIn(("zpool", "list", "-H", "tank"), calls)
+        self.assertFalse(any(call[:2] == ("zpool", "import") for call in calls))
         self.assertEqual(sum(1 for call in calls if call[0] == "curl"), 2)
 
     def test_reboot_requires_authentik_restart_after_unlock(self) -> None:
@@ -187,8 +188,8 @@ class SetupRebootE2eContracts(unittest.TestCase):
             return "100" if command[:2] == ("systemctl", "show") else ""
 
         def run(*command, **kwargs):
-            if command[0] == "systemctl":
-                return subprocess.CompletedProcess(command, 3, "", "")
+            if command[0] in {"systemctl", "zpool"}:
+                return subprocess.CompletedProcess(command, 1 if command[0] == "zpool" else 3, "", "")
             if kwargs["input_text"] == "nixos-nas-vm-test-password":
                 return subprocess.CompletedProcess(command, 0, '{"unlocked": true}\n200', "")
             return subprocess.CompletedProcess(command, 0, '{"error": "x"}\n401', "")
@@ -333,7 +334,8 @@ class SetupRebootE2eContracts(unittest.TestCase):
             ),
         )
         self.assertIn('"http://127.0.0.1:1022/outpost.goauthentik.io/ping"', source)
-        self.assertIn('require(("zpool", "import", "-N", "tank"))', source)
+        self.assertIn('run("zpool", "list", "-H", "tank").returncode == 0', source)
+        self.assertNotIn('"zpool", "import"', source)
         self.assertIn('KEEPASS_PASSWORD = "nixos-nas-vm-test-password"', source)
         self.assertIn('"nas-unlock-api.service"', source)
         self.assertIn("activate_after_reboot()", source)

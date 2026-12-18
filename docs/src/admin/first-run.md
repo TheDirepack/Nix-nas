@@ -71,7 +71,8 @@ Authentik's initial-setup flow anonymously.
 
 The separate **Linux bootstrap login** also uses username `akadmin`. Development
 builds use `nas-admin-first-boot`; tagged releases publish the temporary Linux
-password in their release notes. The Linux login requires a password change at
+password in their release notes. In either case it is the value of
+`bootstrapPassword` in `modules/nas/internal/base.nix` of the source you installed. The Linux login requires a password change at
 first local console login. Do not use that Linux password to sign in to Authentik.
 
 The setup workflow creates the administrator you choose, verifies that account
@@ -244,7 +245,8 @@ The workflow prompts once for the KeePass database password. It then:
 ## First-start commands and automation
 
 Review the prepared plan from the recovery plane as the configured local
-administrator, not as root:
+administrator (`akadmin` until setup completes, then the administrator you
+created), not as root:
 
 ```bash
 nas-setup prepare-first-start --config /var/lib/nas-first-start/first-run.json

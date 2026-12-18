@@ -6,6 +6,8 @@ Cockpit is reachable only at `/cockpit/`. Managed Services V2 rejects any other 
 
 | Path | Audience | Authority / purpose |
 |---|---|---|
+| `/setup/` | `nas_admin` (the bootstrap `akadmin` on a fresh appliance), until setup completes | First-start wizard; replaced by the locked-boot routes once setup is complete. |
+| `/unlock/` | `nas_admin`, while locked | KeePass password entry for the locked appliance; see [Locked-state unlock](../locked-unlock.md). |
 | `/` | Authenticated users | Lightweight Caddy-rendered application launcher; links are filtered but are not the authorization boundary. |
 | `/identity/` | Users/admins | Authentik account, MFA, session, directory, provider, and application administration. |
 | `/settings/` | Users | Authentik native user settings. |

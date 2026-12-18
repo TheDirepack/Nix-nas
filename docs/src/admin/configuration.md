@@ -10,7 +10,7 @@
 
 ## Installation checklist
 
-The step-by-step walkthrough, including this checklist with every item explained, is in [Install and set up](installation.md). All checklist items there must be complete before setting `nas.installationReady = true`.
+The step-by-step walkthrough, with every `local.nix` item explained, is in [Install and set up](installation.md). Install first with `nas.installationReady = false` (the default) and `nas.zfsImportAtBoot = false`; set `nas.installationReady = true` only after setup has created the pool and KeePass database and the items in [Phase 7](installation.md#phase-7-harden-and-mark-the-installation-ready) are complete.
 
 ## Important option behavior
 

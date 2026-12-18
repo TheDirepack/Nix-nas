@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.1.16 — 2026-12-18
+
+### Changed
+
+- ZFS: `nas-zfs-unlock` treats a concurrent pool import as success. If `zpool import -N` fails because another process imported the pool after `zpool list` reported it absent, unlock re-checks `zpool list` and continues instead of failing; a genuinely failed import still fails.
+- Docs: the install guide now requires installing the Caddy internal-CA certificate before entering any password instead of accepting the browser warning, declares the recovery user's password hash through a root-only `hashedPasswordFile` instead of an inline store-visible `hashedPassword`, extracts the release archive's single top-level directory into place, points the optional Disko run at `installation/disko-os-disk-example.nix`, and adds the tested swap-file and password-file commands to the install phase.
+
+## 0.1.15 — 2026-12-16
+
+### Changed
+
+- Setup: unlocking now imports the ZFS pool (`zpool import -N`, never forced) when it is not imported; with the default `nas.zfsImportAtBoot = false` nothing imported it after a reboot, so `/unlock/` failed until the operator ran the import by hand.
+- Docs: the install guide now follows the tested sequence: install with `installationReady` and `zfsImportAtBoot` off, partition and mount before generating the hardware configuration, the exact `nixos-install` command, the recovery user, finding the address and host name, the internal CA warning, the password rules, and a separate final hardening phase.
+
 ## 0.1.14 — 2026-12-16
 
 ### Changed

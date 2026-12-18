@@ -1,4 +1,4 @@
-# NixOS NAS 0.1.14
+# NixOS NAS 0.1.16
 
 NixOS NAS is a NixOS-based NAS appliance that keeps storage, identity, secrets, applications, and recovery paths explicit and independently understandable: each setting is owned by exactly one interface. The core stack is ZFS + CopyParty + Authentik + Cockpit + KeePassXC-backed secrets.
 
@@ -14,7 +14,7 @@ NixOS NAS is a NixOS-based NAS appliance that keeps storage, identity, secrets, 
 
 ## Release status
 
-> **Release status:** 0.1.14 is a source-only development artifact. It is not an install-ready appliance image until its exact Cockpit frontend, Nix closures, VM tests, installer path, and hardware recovery drills are qualified; see [`docs/development/release-checklist.md`](docs/development/release-checklist.md).
+> **Release status:** 0.1.16 is a source-only development artifact. It is not an install-ready appliance image until its exact Cockpit frontend, Nix closures, VM tests, installer path, and hardware recovery drills are qualified; see [`docs/development/release-checklist.md`](docs/development/release-checklist.md).
 
 Releases are **manually started** from the GitHub Actions “Merge build and release” workflow on `main`. The workflow refuses publication unless the selected main commit is the exact result of a merged pull request and has already passed its push-triggered CI run. It then reuses that CI run's handoff artifacts, creates a separate release-only commit and tag, and publishes the source-only release. Ordinary merges and CI completion do not publish releases. See [manual releases](docs/development/automated-releases.md) for the qualification, versioning, credential, rerun, and publication policy.
 
@@ -24,11 +24,11 @@ Releases are **manually started** from the GitHub Actions “Merge build and rel
 
 You should be comfortable with Linux administration; NixOS basics help but are explained as they come up.
 
-1. Prepare the host configuration (`hardware-configuration.nix`, `local.nix`).
-2. Build and install NixOS from the flake target `.#nas`.
-3. Open the setup wizard and select the data disks and pool layout.
-4. Complete the browser setup wizard. Its CLI backend owns validation and privileged execution.
-5. Verify the result and record your offline recovery material.
+1. Boot the NixOS 26.05 minimal installer, partition the OS disk, and generate `hardware-configuration.nix`.
+2. Edit `local.nix` (host ID, trusted LAN interface, boot loader, recovery administrator) and run `nixos-install` from the flake target `.#nas`.
+3. Reboot and open `https://<hostname>.local/setup/`; sign in with the temporary `akadmin` Authentik password shown at the console.
+4. Complete the browser setup wizard (administrator, data disks and pool layout, KeePassXC password). Its CLI backend owns validation and privileged execution.
+5. Reboot, import the pool, unlock, and record your offline recovery material.
 
 The full walkthrough is [Install and set up](docs/src/admin/installation.md).
 
