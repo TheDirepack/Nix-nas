@@ -26,6 +26,12 @@ const caddyPathSnippet = "nas_v2_managed_paths"
 var caddyHostname = regexp.MustCompile(`(?i)^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 var caddyHeaderName = regexp.MustCompile("^[A-Za-z0-9!#$%&'*+.^_`|~-]+$")
 
+// The administrator group names one access-control group entry: an empty value
+// would match users without groups and a "|" would span two entries. Every
+// projection that admits a group entry shares this refusal, CLI and managed
+// apply alike.
+var errInvalidAdminGroup = errors.New(`invalid administrator group: it must be one nonempty group name without "|"`)
+
 type caddyEffective struct {
 	Services map[string]struct{ Enabled bool }
 	Derived  struct{ Routes []caddyRoute }
@@ -388,7 +394,7 @@ func runCaddyProject(args []string, input io.Reader, stdout, stderr io.Writer) i
 	}
 	policy /*@@@*/ := caddyPolicy{upstream: *upstream, adminGroup: *admin}
 	if !routerule.AdminGroupOK(*admin) {
-		fmt.Fprintln(stderr, "invalid administrator group: it must be one nonempty group name without \"|\"")
+		fmt.Fprintln(stderr, errInvalidAdminGroup)
 		return 2
 	}
 	if !caddyHostname.MatchString(*lanHost) || !safeCaddyAddress(*upstream) ||
