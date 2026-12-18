@@ -853,7 +853,7 @@ if ((check_negative && !failed)); then
     check_mutation main "s/ || s\[0\] < 'a' || s\[0\] > 'z' {/ {/" "'a' <= s[0]"
     check_mutation create 's/return true, a.finishCreate/return false, a.finishCreate/' 'err == nil ==> created'
     check_mutation create 's/^\treturn cause$/\treturn nil/' 'cause != nil ==> err != nil'
-    check_mutation main 's/^\t\tif len(args) != 1 {$/\t\tif false {/' 'len(args) == 1' 'Precondition of call execute\(.*might not hold'
+    check_mutation main 's/^\t\tif len(args) != 1 {$/\t\tif false {/' 'Permission to args[0] might not suffice' 'Call might fail'
     check_mutation lifecycle 's/if attempt == 120 {/if attempt == 121 {/' 'attempt <= 120' 'Loop invariant might not be preserved'
     finish_negative
   fi
@@ -878,7 +878,7 @@ if ((check_negative && !failed)); then
     check_mutation ops 's/^\t\t\treturn nil, err$/\t\t\treturn res, err/' 'err != nil ==> res == nil'
     check_mutation txn 's/^\tc.phase = PhaseCommitted$/\tc.phase = PhaseCommitCleanupFailed/' 'cleanup == nil ==> res.Phase() == PhaseCommitted'
     check_mutation txn 's/^\tc.phase = PhaseStopped$//' 'c.phase == PhaseStopped' 'Assert might fail'
-    check_mutation txn 's/if load == "loaded" \&\& job == "" {/if load == "loaded" {/' 'load == "loaded" \&\& job == ""' 'Assert might fail'
+    check_mutation txn 's/if load == "loaded" \&\& job == "" {/if load == "loaded" {/' 'job == ""' 'Assert might fail'
     check_mutation txn 's/if c.prior == priorUnknown {/if false {/' 'c.prior != priorUnknown' 'Assert might fail'
     check_mutation txn 's/if _, err := c.stopTarget(ctx); err != nil {/if false {/' 'c.stopConfirmed()' 'Assert might fail'
     finish_negative

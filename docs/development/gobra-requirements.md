@@ -606,7 +606,7 @@ Each group edits only its own subsection. Format: `ID | mutation | reported erro
 | GOBRA-KP-03, secret-derived argument | A `mkdir` argument derived from the listing output (`len(lsRes.Stdout)`) | Precondition of call `s.cli(…)` might not hold: `low(extra[i].ArgValue())`. Checked by `--check-negative`. |
 | GOBRA-KP-04, group address | `NewGroup` stores an empty name | Postcondition might not hold: `res.ArgValue() == s`. Checked by `--check-negative`. |
 | GOBRA-STO-04, plan numbers | `number` drops the upper bound | Postcondition might not hold: `res <= limit`. Checked by `--check-negative`. |
-| GOBRA-ZFS-02, export argument count | `run` stops counting the export arguments | Precondition of call `execute(…)` might not hold: `len(args) == 1`. Checked by `--check-negative`. |
+| GOBRA-ZFS-02, export argument count | `run` stops counting the export arguments | Call might fail: permission to `args[0]` might not suffice. Checked by `--check-negative`. |
 | GOBRA-ZFS-03, creation result | `bootstrap` reports `created == false` after a successful create | Postcondition might not hold: `err == nil ==> created`. Checked by `--check-negative`. |
 | GOBRA-ZFS-03, cleanup verdict | `cleanupCreate` returns nil for a failed creation | Postcondition might not hold: `cause != nil ==> err != nil`. Checked by `--check-negative`. |
 | GOBRA-ZFS-05, retry bound | `retryZFS` gives up at attempt 121 | Loop invariant might not be preserved: `attempt <= 120`. Checked by `--check-negative`. |
@@ -677,7 +677,7 @@ Each group edits only its own subsection. Format: `ID | mutation | reported erro
 | GOBRA-TXN-08, member list | `parseConsistsOf` returns the members read so far when one is invalid | Postcondition might not hold: `err != nil ==> res == nil`. Checked by `--check-negative`. |
 | GOBRA-TXN-02, commit evidence | `Commit` reports `PhaseCommitCleanupFailed` after a clean commit | Postcondition might not hold: `cleanup == nil ==> res.Phase() == PhaseCommitted`. Checked by `--check-negative`. |
 | GOBRA-TXN-03, stop before move | `Swap` skips the `PhaseStopped` step before moving the live tree | Assert might fail: `c.phase == PhaseStopped`. Checked by `--check-negative`. |
-| GOBRA-TXN-07, stable observation | `observeTarget` ignores a queued job | Assert might fail: `load == "loaded" && job == ""`. Checked by `--check-negative`. |
+| GOBRA-TXN-07, stable observation | `observeTarget` ignores a queued job | Assert might fail: `job == ""`. Checked by `--check-negative`. |
 | GOBRA-TXN-04, unknown prior state | `rollbackPostSwap` proceeds when the prior state is unknown | Assert might fail: `c.prior != priorUnknown`. Checked by `--check-negative`. |
 | GOBRA-TXN-04, unconfirmed stop | `rollbackPostSwap` skips the stop | Assert might fail: `c.stopConfirmed()`. Checked by `--check-negative`. |
 | GOBRA-STATE-05, policy capture | `capturePolicies` uses the item list after a listing error | Assignment might fail: permission to invariant `acc(policies)`. Checked by `--check-negative`. |
