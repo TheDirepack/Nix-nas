@@ -703,6 +703,8 @@ func (s *Setup) rejectCompletedFirstRun() error {
 	identityOK := journalComplete && view.SchemaVersion == 1 && view.Workflow != ""
 	switch firstrunrule.Admit(stateErr != nil, state != nil, state != nil && (state.Status == "complete" || state.Status == "complete-unverified"),
 		journalErr != nil, journalComplete, identityOK) {
+	case firstrunrule.Proceed:
+		// The code after the switch admits the run.
 	case firstrunrule.StateUnreadable:
 		return setupErrorf("Cannot verify first-run state safety at %s: %v", s.Cfg.StatePath, stateErr)
 	case firstrunrule.StateUnsupported:

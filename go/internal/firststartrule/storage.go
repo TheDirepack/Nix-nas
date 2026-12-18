@@ -99,6 +99,8 @@ func Authorize(poolPresent, createPool bool, r Reviewed, o Observed, confirmed [
 		return setuprule.ApprovedDevices{}, Unconfirmed /*@, nil @*/
 	case setuprule.NotDestructive:
 		return setuprule.ApprovedDevices{}, NotDestructive /*@, nil @*/
+	case setuprule.Changed:
+		// The tail return maps a changed recheck to the Changed verdict.
 	case setuprule.AlreadyStarted:
 		return setuprule.ApprovedDevices{}, AlreadyStarted /*@, nil @*/
 	case setuprule.Repeated:

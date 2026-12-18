@@ -38,7 +38,7 @@ type jobDocument struct {
 // finished document never changes.
 func writeJobDocument(path string, document jobDocument) error {
 	existing := ""
-	if raw, err := os.ReadFile(path); err == nil {
+	if raw, err := os.ReadFile(path); err == nil { // #nosec G304 -- the job document path is the root-owned jobs directory plus a ValidJobID-verified name
 		var current struct {
 			Status string `json:"status"`
 		}

@@ -841,6 +841,8 @@ func (s *Setup) FirstRun(args FirstRunArgs) (*setupReport, error) {
 		case firstrunrule.Run:
 			result, err = s.firstRunLocked(args)
 			return err
+		case firstrunrule.Finish:
+			// The code after the switch finishes the recorded run's journal.
 		case firstrunrule.RefuseDifferent:
 			return setupErrorf("Initial setup already completed with a different plan; reconcile the configuration before retrying")
 		}
