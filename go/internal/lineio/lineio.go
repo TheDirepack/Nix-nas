@@ -186,6 +186,7 @@ const MaxPlainLine = 1024
 // @ preserves s.Mem()
 // @ ensures err == nil ==> 1 <= len(res) && len(res) <= MaxPlainLine
 // @ ensures err == nil ==> forall i int :: { res[i] } 0 <= i && i < len(res) ==> res[i] >= 0x20 && res[i] != 0x7f
+// @ ensures err == nil ==> utf8.ValidString(res)
 // @ decreases
 func (s *Stdin) PlainLine() (res string, err error) {
 	var out []byte
@@ -201,10 +202,10 @@ func (s *Stdin) PlainLine() (res string, err error) {
 			return "", ErrPlainLine
 		}
 		if c == '\n' {
-			if len(out) == 0 || !utf8.Valid(out) {
+			line := string(out)
+			if len(out) == 0 || !utf8.ValidString(line) {
 				return "", ErrPlainLine
 			}
-			line := string(out)
 			// @ assert len(line) == len(out)
 			return line, nil
 		}
