@@ -669,7 +669,8 @@ func (s *Setup) finishInterruptedSetupJournal(report *setupReport) error {
 	journal := &opjournal.OperationJournal{Path: s.Cfg.JournalPath, Value: raw}
 	if view.Status == "reconciled" {
 		metadata, ok := raw["metadata"].(map[string]any)
-		if !ok || metadata["planDigest"] != report.PlanDigest.String() ||
+		digest, validDigest := metadata["planDigest"].(string)
+		if !ok || !validDigest || digest != report.PlanDigest.String() ||
 			(!journal.StepComplete("final-state") && (view.CurrentStep == nil || *view.CurrentStep != "final-state")) {
 			return setupErrorf("Acknowledged journal does not match the completed setup report; inspect the journal and recover explicitly")
 		}
