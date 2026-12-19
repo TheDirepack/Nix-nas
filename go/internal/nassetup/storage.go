@@ -8,12 +8,12 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/firststartrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
@@ -79,18 +79,26 @@ func newCreationRequest(storage setupconfig.Storage) *creationRequest {
 	return &creationRequest{Topology: storage.Topology, Devices: append([]string{}, storage.Devices...), Ashift: storage.Ashift, WipeDevices: storage.WipeDevices}
 }
 
-// validateStorageRequest returns the identity snapshot of the devices a new
-// pool would be created on, or nil when the pool already exists.
-func (s *Setup) validateStorageRequest(storage setupconfig.Storage, confirmed []string, allowDestructive bool) ([]setuprule.DeviceIdentity, error) {
+// storageCheck is what the storage recheck found: whether the pool exists and
+// the disk identities read now. observed is built only here, from the devices
+// the recheck inspected.
+type storageCheck struct {
+	poolPresent bool
+	observed    firststartrule.Observed
+}
+
+// validateStorageRequest rechecks the devices a new pool would be created on
+// and captures their identities; an existing pool captures none.
+func (s *Setup) validateStorageRequest(storage setupconfig.Storage, confirmed []string, allowDestructive bool) (storageCheck, error) {
 	exists, err := s.poolExists(defaultProbe)
 	if err != nil {
-		return nil, err
+		return storageCheck{}, err
 	}
 	if exists {
-		return nil, nil
+		return storageCheck{poolPresent: true}, nil
 	}
 	if !storage.CreatePool {
-		return nil, setupErrorf("ZFS pool %s does not exist. Configure storage.createPool/devices or create/import it before setup.", s.Cfg.ZFSPool.String())
+		return storageCheck{}, setupErrorf("ZFS pool %s does not exist. Configure storage.createPool/devices or create/import it before setup.", s.Cfg.ZFSPool.String())
 	}
 	devices := append([]string(nil), storage.Devices...)
 	sortedConfirmed := append([]string(nil), confirmed...)
@@ -98,10 +106,10 @@ func (s *Setup) validateStorageRequest(storage setupconfig.Storage, confirmed []
 	sort.Strings(sortedConfirmed)
 	sort.Strings(sortedDevices)
 	if len(confirmed) != len(devices) || strings.Join(sortedConfirmed, "\x00") != strings.Join(sortedDevices, "\x00") {
-		return nil, setupErrorf(storageUnconfirmed)
+		return storageCheck{}, setupErrorf(storageUnconfirmed)
 	}
 	if !allowDestructive {
-		return nil, setupErrorf(storageNotDestructive)
+		return storageCheck{}, setupErrorf(storageNotDestructive)
 	}
 	var missing, notBlock, aliases []string
 	underlying := map[uint64]string{}
@@ -113,7 +121,7 @@ func (s *Setup) validateStorageRequest(storage setupconfig.Storage, confirmed []
 			continue
 		}
 		if err != nil {
-			return nil, setupErrorf("Unable to inspect configured storage device %s: %v", device, err)
+			return storageCheck{}, setupErrorf("Unable to inspect configured storage device %s: %v", device, err)
 		}
 		if !info.IsBlock {
 			notBlock = append(notBlock, device)
@@ -128,24 +136,24 @@ func (s *Setup) validateStorageRequest(storage setupconfig.Storage, confirmed []
 	}
 	switch {
 	case len(missing) > 0:
-		return nil, setupErrorf("Configured storage device(s) do not exist: %s", strings.Join(missing, ", "))
+		return storageCheck{}, setupErrorf("Configured storage device(s) do not exist: %s", strings.Join(missing, ", "))
 	case len(notBlock) > 0:
-		return nil, setupErrorf("Configured storage path(s) are not block devices: %s", strings.Join(notBlock, ", "))
+		return storageCheck{}, setupErrorf("Configured storage path(s) are not block devices: %s", strings.Join(notBlock, ", "))
 	case len(aliases) > 0:
-		return nil, setupErrorf("Multiple configured paths refer to the same block device: %s", strings.Join(aliases, ", "))
+		return storageCheck{}, setupErrorf("Multiple configured paths refer to the same block device: %s", strings.Join(aliases, ", "))
 	}
 	if err := s.validateUnusedDevices(underlying, order); err != nil {
-		return nil, err
+		return storageCheck{}, err
 	}
 	snapshot := make([]setuprule.DeviceIdentity, 0, len(order))
 	for _, number := range order {
 		identity, err := s.storageDeviceIdentity(underlying[number], number)
 		if err != nil {
-			return nil, setupErrorf("Unable to capture storage device identity: %v", err)
+			return storageCheck{}, setupErrorf("Unable to capture storage device identity: %v", err)
 		}
 		snapshot = append(snapshot, identity)
 	}
-	return snapshot, nil
+	return storageCheck{observed: firststartrule.Observe(snapshot)}, nil
 }
 
 func majorMinor(number uint64) string {
@@ -356,32 +364,12 @@ func (s *Setup) managedDatasetEncrypted() bool {
 	return completed.ReturnCode != 0 || strings.TrimSpace(completed.Stdout) != "off"
 }
 
-// storagePlanLines is the plan in the line format of cmd/nas-setup-storage.
-func storagePlanLines(request *creationRequest, encrypt bool, devices []setuprule.DeviceIdentity) []string {
-	word := func(value bool, yes, no string) string {
-		if value {
-			return yes
-		}
-		return no
-	}
-	encryption := word(encrypt, "encrypted", "unencrypted")
-	if request == nil || len(devices) == 0 {
-		return []string{encryption, "existing"}
-	}
-	lines := []string{encryption, "create", request.Topology, strconv.Itoa(request.Ashift),
-		word(request.WipeDevices, "wipe", "keep"), strconv.Itoa(len(devices))}
-	for _, disk := range devices {
-		lines = append(lines, disk.Path, disk.MajorMinor, disk.SysPath, disk.DiskSeq, word(disk.Start == "", "-", disk.Start), disk.Size)
-	}
-	return lines
-}
-
 // setupStorage hands the approved disks to the host storage unit. The helper
 // refuses when the pool's presence no longer matches them. The KeePass password
 // follows the plan on stdin only when the dataset is encrypted.
 func (s *Setup) setupStorage(storage setupconfig.Storage, keepass secret.KeePassPassword, encrypt bool, approved setuprule.ApprovedDevices) (storageResult, error) {
 	request := newCreationRequest(storage)
-	plan := storagePlanLines(request, encrypt, approved.Devices())
+	plan := firststartrule.PlanLines(encrypt, storage.Topology, storage.Ashift, storage.WipeDevices, approved)
 	holders := []secret.Holder{secret.FromBytes([]byte(strings.Join(plan, "\n")))}
 	if encrypt {
 		holders = append(holders, keepass)
