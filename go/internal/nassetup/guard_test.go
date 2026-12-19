@@ -203,6 +203,15 @@ func TestManualRecoveryJournalIsNotCompletedFromState(t *testing.T) {
 	mustErr(t, s.finishInterruptedSetupJournal(&report), "another operation")
 }
 
+func TestCompletedStateAndJournalMustAgree(t *testing.T) {
+	s, _, _ := newTestSetup(t)
+	report := completedReport("a")
+	journal, err := opjournal.Open(s.Cfg.JournalPath, Workflow, "fingerprint", nil)
+	mustOK(t, err)
+	mustOK(t, journal.Complete(map[string]any{"planDigest": mustDigest("b").String()}))
+	mustErr(t, s.finishInterruptedSetupJournal(&report), "does not match")
+}
+
 func TestCorruptOrUnreadableStateFailsClosedWithoutRestartingSetup(t *testing.T) {
 	for name, prepare := range map[string]func(path string){
 		"corrupt":    func(path string) { mustOK(t, os.WriteFile(path, []byte("{not json"), 0o600)) },

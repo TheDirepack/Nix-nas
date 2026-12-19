@@ -736,11 +736,26 @@ func (s *Setup) finishInterruptedSetupJournal(report *setupReport) error {
 	if err != nil {
 		return setupErrorf("%s", err.Error())
 	}
-	if view == nil || view.Status == "complete" {
+	if view == nil {
 		return nil
 	}
 	if !view.firstRun() {
 		return setupErrorf("Setup state is complete but %s belongs to another operation; reconcile it", s.Cfg.JournalPath)
+	}
+	metadata, _ := raw["metadata"].(map[string]any)
+	if digest, present := metadata["planDigest"]; present {
+		if value, ok := digest.(string); !ok || value != report.PlanDigest.String() {
+			return setupErrorf("First-run journal does not match the completed setup report; inspect the journal and recover explicitly")
+		}
+	}
+	if view.Status == "complete" {
+		value, _ := raw["result"].(map[string]any)
+		if digest, present := value["planDigest"]; present {
+			if text, ok := digest.(string); !ok || text != report.PlanDigest.String() {
+				return setupErrorf("Completed first-run journal does not match the setup report; recover it explicitly")
+			}
+		}
+		return nil
 	}
 	if view.Status != "pending" && view.Status != "running" && view.Status != "resuming" && view.Status != "reconciled" {
 		if view.Status != "failed" || view.CurrentStep == nil || *view.CurrentStep != "final-state" {
@@ -750,12 +765,6 @@ func (s *Setup) finishInterruptedSetupJournal(report *setupReport) error {
 	journal := &opjournal.OperationJournal{Path: s.Cfg.JournalPath, Value: raw}
 	pending, _ := raw["pendingCompletion"].(map[string]any)
 	pendingDigest, _ := pending["planDigest"].(string)
-	metadata, _ := raw["metadata"].(map[string]any)
-	if digest, present := metadata["planDigest"]; present {
-		if value, ok := digest.(string); !ok || value != report.PlanDigest.String() {
-			return setupErrorf("Acknowledged journal does not match the completed setup report; inspect the journal and recover explicitly")
-		}
-	}
 	if view.Status == "reconciled" || view.Status == "failed" {
 		if _, validDigest := metadata["planDigest"].(string); !validDigest ||
 			(!journal.StepComplete("final-state") && pendingDigest != report.PlanDigest.String() &&

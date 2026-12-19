@@ -26,6 +26,8 @@ func applianceRunner(t *testing.T, s *Setup, runner *fakeRunner) {
 	runner.handler = func(argv []string, opts RunOpts, input string) (Completed, error) {
 		line := strings.Join(argv, " ")
 		switch {
+		case argv[0] == "install" && len(argv) > 2 && argv[1] == "-d":
+			mustOK(t, os.MkdirAll(argv[len(argv)-1], 0o750))
 		case argv[0] == "install" && len(argv) > 2 && argv[1] == "-m":
 			src, dst := argv[len(argv)-2], argv[len(argv)-1]
 			if strings.HasPrefix(src, "/dev/") {
@@ -454,6 +456,32 @@ func TestSetupStateMatchesIgnoresOnlyTimestamps(t *testing.T) {
 	mustOK(t, os.WriteFile(s.Cfg.StatePath, []byte(`{"status":"complete","surprise":1}`), 0o600))
 	if s.setupStateMatches(report) {
 		t.Fatal("an unknown field in the state is rejected")
+	}
+}
+
+func TestFailedSetupStateWriteLeavesExistingReportIntact(t *testing.T) {
+	s, runner, _ := newTestSetup(t)
+	applianceRunner(t, s, runner)
+	original := completedReport("a")
+	mustOK(t, s.writeState(original))
+	fixture := runner.handler
+	failed := errors.New("injected install failure after a partial copy")
+	runner.handler = func(argv []string, opts RunOpts, input string) (Completed, error) {
+		if len(argv) > 2 && argv[0] == "install" && argv[1] == "-m" {
+			mustOK(t, os.WriteFile(argv[len(argv)-1], []byte("partial"), 0o600))
+			return Completed{}, failed
+		}
+		return fixture(argv, opts, input)
+	}
+	if err := s.writeState(completedReport("b")); !errors.Is(err, failed) {
+		t.Fatalf("writeState error = %v, want install failure", err)
+	}
+	if !s.setupStateMatches(original) {
+		t.Fatal("a partial copy changed the prior completion report")
+	}
+	staged, err := filepath.Glob(filepath.Join(filepath.Dir(s.Cfg.StatePath), ".first-run-state-*"))
+	if err != nil || len(staged) != 0 {
+		t.Fatalf("staged setup state left behind: %v, %v", staged, err)
 	}
 }
 

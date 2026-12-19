@@ -775,7 +775,8 @@ func (s *Setup) writeState(report setupReport) error {
 		return err
 	}
 	encoded = append(bytes.TrimRight(encoded, "\n"), '\n')
-	if _, err := s.runRoot([]string{"install", "-d", "-m", "0770", "-o", "root", "-g", "wheel", filepath.Dir(s.Cfg.StatePath)}, RunOpts{}); err != nil {
+	directory := filepath.Dir(s.Cfg.StatePath)
+	if _, err := s.runRoot([]string{"install", "-d", "-m", "0770", "-o", "root", "-g", "wheel", directory}, RunOpts{}); err != nil {
 		return err
 	}
 	temporary, err := os.CreateTemp("", "nas-setup-state-*")
@@ -790,8 +791,28 @@ func (s *Setup) writeState(report setupReport) error {
 	if err := temporary.Close(); err != nil {
 		return err
 	}
-	_, err = s.runRoot([]string{"install", "-m", "0640", "-o", "root", "-g", "wheel", temporary.Name(), s.Cfg.StatePath}, RunOpts{})
-	return err
+	staged, err := os.CreateTemp(directory, ".first-run-state-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(staged.Name())
+	if err := staged.Close(); err != nil {
+		return err
+	}
+	if _, err := s.runRoot([]string{"install", "-m", "0640", "-o", "root", "-g", "wheel", temporary.Name(), staged.Name()}, RunOpts{}); err != nil {
+		return err
+	}
+	file, err := os.Open(staged.Name())
+	if err != nil {
+		return err
+	}
+	if err := errors.Join(file.Sync(), file.Close()); err != nil {
+		return err
+	}
+	if err := os.Rename(staged.Name(), s.Cfg.StatePath); err != nil {
+		return err
+	}
+	return nascommon.FsyncDirectory(directory)
 }
 
 // FirstRun performs the idempotent first-time appliance setup.
