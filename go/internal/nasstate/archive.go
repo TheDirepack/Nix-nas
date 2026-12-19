@@ -14,23 +14,12 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/restorerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/stateio"
 	"github.com/TheDirepack/Nix-nas/go/internal/staterule"
 )
 
-const tarTypeReg = tar.TypeReg
-
 func readFull(reader io.Reader, buffer []byte) (int, error) { return io.ReadFull(reader, buffer) }
-
-// memberName validates an archive member name. Directory names may carry the
-// conventional trailing slash; nothing else is normalized.
-func memberName(header *tar.Header) (MemberName, error) {
-	name := header.Name
-	if header.Typeflag == tar.TypeDir {
-		name = strings.TrimSuffix(name, "/")
-	}
-	return NewMemberName(name)
-}
 
 type archiveGuard struct {
 	cfg   Config
@@ -54,37 +43,44 @@ func paxMetadataSize(header *tar.Header, limit int64) int64 {
 	return total
 }
 
+func hasSparseRecord(header *tar.Header) bool {
+	for key := range header.PAXRecords {
+		if strings.HasPrefix(key, "GNU.sparse.") {
+			return true
+		}
+	}
+	return false
+}
+
 // check validates one member header and returns its normalized name.
 func (g *archiveGuard) check(header *tar.Header) (MemberName, error) {
 	g.index++
-	if g.index > g.cfg.MaxArchiveMembers {
+	name, nameErr := NewMemberName(restorerule.MemberKey(header.Name, header.Typeflag))
+	duplicate := nameErr == nil && g.seen[name]
+	verdict, total := restorerule.Member(
+		g.index, g.cfg.MaxArchiveMembers,
+		paxMetadataSize(header, g.cfg.MaxMetadataBytes), g.cfg.MaxMetadataBytes,
+		nameErr == nil, duplicate, header.Typeflag, hasSparseRecord(header),
+		header.Size, g.total, g.cfg.MaxArchiveBytes,
+	)
+	switch verdict {
+	case restorerule.MemberAdmitted:
+		g.seen[name] = true
+		g.total = total
+		return name, nil
+	case restorerule.TooManyMembers:
 		return MemberName{}, stateErrorf("State bundle contains too many archive members")
-	}
-	if paxMetadataSize(header, g.cfg.MaxMetadataBytes) > g.cfg.MaxMetadataBytes {
+	case restorerule.MetadataTooLarge:
 		return MemberName{}, stateErrorf("State bundle archive metadata is too large: %s", header.Name)
-	}
-	name, err := memberName(header)
-	if err != nil {
-		return MemberName{}, err
-	}
-	if g.seen[name] {
+	case restorerule.UnsafeName:
+		return MemberName{}, nameErr
+	case restorerule.DuplicateMember:
 		return MemberName{}, stateErrorf("State bundle contains duplicate path: %s", name)
-	}
-	g.seen[name] = true
-	if header.Typeflag != tar.TypeDir && header.Typeflag != tar.TypeReg {
+	case restorerule.UnsupportedMember:
 		return MemberName{}, stateErrorf("State bundle contains unsupported archive object: %s", header.Name)
+	case restorerule.MemberTooLarge:
 	}
-	for key := range header.PAXRecords {
-		if strings.HasPrefix(key, "GNU.sparse.") {
-			return MemberName{}, stateErrorf("State bundle contains unsupported archive object: %s", header.Name)
-		}
-	}
-	total, ok := staterule.Admit(g.total, header.Size, g.cfg.MaxArchiveBytes)
-	if !ok {
-		return MemberName{}, stateErrorf("State bundle exceeds the extraction size limit")
-	}
-	g.total = total
-	return name, nil
+	return MemberName{}, stateErrorf("State bundle exceeds the extraction size limit")
 }
 
 var errStreamLimit = errors.New("archive stream limit exceeded")

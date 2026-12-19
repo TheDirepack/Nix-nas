@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/restorerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 	"github.com/TheDirepack/Nix-nas/go/internal/staterule"
 )
@@ -31,8 +32,8 @@ func causedErrorf(cause error, format string, args ...any) error {
 const (
 	SchemaVersion   = 2
 	RegistryVersion = 1
-	BundleManifest  = "manifest.json"
-	PayloadRoot     = "payload"
+	BundleManifest  = restorerule.BundleManifest
+	PayloadRoot     = restorerule.PayloadRoot
 
 	copyChunk = 1024 * 1024
 )

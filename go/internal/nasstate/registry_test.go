@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/restorerule"
 )
 
 func validSpec() map[string]any {
@@ -249,8 +251,8 @@ func TestCompatibleVersionRequiresSameMajorMinor(t *testing.T) {
 		{"2.1.0-alpha.1", "2.1.5", true}, {"2.1.0", "2.2.0", false}, {"3.1.0", "2.1.0", false}, {"anything", "unknown", true},
 		{"garbage", "2.1.0", false}, {"2.1.0", "garbage", false},
 	} {
-		if got := compatibleVersion(test.producer, test.current); got != test.want {
-			t.Errorf("compatibleVersion(%q, %q) = %v", test.producer, test.current, got)
+		if got := restorerule.CompatibleVersion(test.producer, test.current); got != test.want {
+			t.Errorf("restorerule.CompatibleVersion(%q, %q) = %v", test.producer, test.current, got)
 		}
 	}
 }

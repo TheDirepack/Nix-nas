@@ -6,9 +6,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
+	"github.com/TheDirepack/Nix-nas/go/internal/restorerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/stateio"
 )
 
@@ -85,16 +85,6 @@ func (m *Manager) verifySignature(manifest Manifest) error {
 	return nil
 }
 
-var versionPrefixPattern = regexp.MustCompile(`^(\d+)\.(\d+)\.`)
-
-func compatibleVersion(producer, current string) bool {
-	if current == "unknown" {
-		return true
-	}
-	left, right := versionPrefixPattern.FindStringSubmatch(producer), versionPrefixPattern.FindStringSubmatch(current)
-	return left != nil && right != nil && left[1] == right[1] && left[2] == right[2]
-}
-
 func (m *Manager) writeManifest(staging string, manifest *Manifest) error {
 	signature, err := m.sign(*manifest)
 	if err != nil {
@@ -166,7 +156,7 @@ func (m *Manager) openBundle(bundle string) (*VerifiedBundle, error) {
 	if err != nil {
 		return nil, readFailure(err)
 	}
-	if header.Name != BundleManifest || header.Typeflag != tarTypeReg || header.Size < 0 || header.Size > maxManifestBytes {
+	if header.Name != BundleManifest || header.Typeflag != restorerule.TypeReg || header.Size < 0 || header.Size > maxManifestBytes {
 		return nil, stateErrorf("State bundle manifest must be the first archive member")
 	}
 	raw := make([]byte, header.Size)
@@ -188,7 +178,7 @@ func (m *Manager) openBundle(bundle string) (*VerifiedBundle, error) {
 
 // checkManifest applies every rule that needs no payload.
 func (m *Manager) checkManifest(manifest *Manifest) error {
-	if manifest.SchemaVersion != SchemaVersion || manifest.RegistryVersion != RegistryVersion {
+	if !restorerule.SupportedFormat(manifest.SchemaVersion, manifest.RegistryVersion, SchemaVersion, RegistryVersion) {
 		return stateErrorf("Unsupported state bundle schema or registry version")
 	}
 	if manifest.CreatedAt < 0 || manifest.SnapshotStartedAt < 0 || manifest.SnapshotCompletedAt < manifest.SnapshotStartedAt {
@@ -207,7 +197,7 @@ func (m *Manager) checkManifest(manifest *Manifest) error {
 	if manifest.SignatureAlgorithm != "hmac-sha256" {
 		return stateErrorf("State bundle signature metadata is invalid")
 	}
-	if !compatibleVersion(manifest.ProducerVersion, m.cfg.ProducerVersion) {
+	if !restorerule.CompatibleVersion(manifest.ProducerVersion, m.cfg.ProducerVersion) {
 		return stateErrorf("State bundle producer %s is incompatible with %s", manifest.ProducerVersion, m.cfg.ProducerVersion)
 	}
 	registry, err := m.cfg.Authorities()
@@ -289,6 +279,9 @@ func (m *Manager) extractVerified(bundle *VerifiedBundle, destination string) (*
 		return nil, err
 	}
 	manifest := bundle.manifest
+	var expected, actual []string
+	var present []bool
+	var names []AuthorityName
 	for _, entry := range manifest.Entries {
 		if entry.Status != StatusCaptured {
 			continue
@@ -298,16 +291,17 @@ func (m *Manager) extractVerified(bundle *VerifiedBundle, destination string) (*
 		if err != nil {
 			return nil, err
 		}
-		if !exists {
-			return nil, stateErrorf("State authority checksum failed: %s", entry.Name)
+		digest := ""
+		if exists {
+			if digest, err = stateio.DigestPath(payload); err != nil {
+				return nil, causedErrorf(err, "%s", err.Error())
+			}
 		}
-		actual, err := stateio.DigestPath(payload)
-		if err != nil {
-			return nil, causedErrorf(err, "%s", err.Error())
-		}
-		if actual != entry.Digest.String() {
-			return nil, stateErrorf("State authority checksum failed: %s", entry.Name)
-		}
+		names, present = append(names, entry.Name), append(present, exists)
+		expected, actual = append(expected, entry.Digest.String()), append(actual, digest)
+	}
+	if failed := restorerule.FirstFailure(present, expected, actual); failed >= 0 {
+		return nil, stateErrorf("State authority checksum failed: %s", names[failed])
 	}
 	if err := checkStagingLayout(destination, manifest.Entries); err != nil {
 		return nil, err
@@ -329,13 +323,12 @@ func checkStagingLayout(staging string, entries []Entry) error {
 	if err != nil {
 		return err
 	}
-	if len(top) != 2 {
-		return stateErrorf("State bundle contains unmanifested top-level objects")
+	topNames := make([]string, len(top))
+	for index, item := range top {
+		topNames[index] = item.Name()
 	}
-	for _, item := range top {
-		if item.Name() != BundleManifest && item.Name() != PayloadRoot {
-			return stateErrorf("State bundle contains unmanifested top-level objects")
-		}
+	if !restorerule.TopLevel(topNames) {
+		return stateErrorf("State bundle contains unmanifested top-level objects")
 	}
 	root := filepath.Join(staging, PayloadRoot)
 	mode, exists, err := lstatMode(root)
@@ -345,23 +338,22 @@ func checkStagingLayout(staging string, entries []Entry) error {
 	if !exists || mode&fs.ModeDir == 0 || mode&fs.ModeSymlink != 0 {
 		return stateErrorf("State bundle payload root is missing or invalid")
 	}
-	expected := map[string]bool{}
+	var expected []string
 	for _, entry := range entries {
 		if entry.Status == StatusCaptured {
-			expected[entry.Name.String()] = true
+			expected = append(expected, entry.Name.String())
 		}
 	}
 	actual, err := os.ReadDir(root)
 	if err != nil {
 		return err
 	}
-	if len(actual) != len(expected) {
-		return stateErrorf("State bundle payload set does not match the manifest")
+	actualNames := make([]string, len(actual))
+	for index, item := range actual {
+		actualNames[index] = item.Name()
 	}
-	for _, item := range actual {
-		if !expected[item.Name()] {
-			return stateErrorf("State bundle payload set does not match the manifest")
-		}
+	if !restorerule.SameSet(expected, actualNames) {
+		return stateErrorf("State bundle payload set does not match the manifest")
 	}
 	return nil
 }

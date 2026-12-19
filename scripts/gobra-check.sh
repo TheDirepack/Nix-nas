@@ -25,6 +25,7 @@ negative_packages=(
   internal/nassecrets
   internal/opjournalrule
   internal/oplockrule
+  internal/restorerule
   internal/routerule
   internal/secret
   internal/setupkp
@@ -104,6 +105,7 @@ declare -A unit_seconds=(
   ["baseline internal/nassecrets"]=206
   ["baseline internal/opjournalrule"]=10
   ["baseline internal/oplockrule"]=60
+  ["baseline internal/restorerule"]=40
   ["baseline internal/secret"]=129
   ["baseline internal/setupkp"]=41
   ["baseline internal/setuprule"]=107
@@ -133,6 +135,7 @@ declare -A unit_seconds=(
   ["negative internal/nassecrets"]=965
   ["negative internal/opjournalrule"]=60
   ["negative internal/oplockrule"]=1300
+  ["negative internal/restorerule"]=980
   ["negative internal/secret"]=1430
   ["negative internal/setupkp"]=151
   ["negative internal/setuprule"]=1960
@@ -610,6 +613,31 @@ if ((check_negative && !failed)); then
     check_mutation extract 's/if !staterule.ValidMemberName(name) || size < 0 || /if !staterule.ValidMemberName(name) || /' '0 <= size' 'Precondition of call finishFile\(.*might not hold'
     check_mutation signature 's/if err != nil || !hmac.Equal(sum, expected) {/if err != nil {/' 'hmac.Equal(sum, expected)' 'Assert might fail'
     check_mutation verify 's/if len(raw) < 64 || len(raw) > 256 {/if len(raw) > 256 {/' '64 <= len(raw)' 'Assert might fail'
+    exit "$failed"
+  fi
+
+  if [[ "$negative_job" == internal/restorerule ]]; then
+    check_mutation member "s/if typeflag != TypeReg \&\& typeflag != TypeDir {/if typeflag != TypeReg \&\& typeflag != TypeDir \&\& typeflag != '2' {/" 'res == MemberSpec('
+    check_mutation member '/^func Member(/,/^}/ s/if sparse {/if false {/' 'res == MemberSpec('
+    check_mutation member '/^func Member(/,/^}/ s/if duplicate {/if false {/' 'res == MemberSpec('
+    check_mutation member 's/if index > maxIndex {/if false {/' 'res == MemberSpec('
+    check_mutation member '/^func Member(/,/^}/ s/if !nameOK {/if false {/' 'res == MemberSpec('
+    check_mutation member 's/^\tif !ok {$/\tif false {/' 'res == MemberSpec('
+    check_mutation member 's/return name\[:len(name)-1\]/return name/' 'res == name[:len(name)-1]'
+    check_mutation payload 's/if contains(names, names\[i\], i) {/if false {/' '!(entry[j] elem entry[:j])' 'Loop invariant might not be preserved'
+    check_mutation payload 's/^\t\t\treturn i, true$/\t\t\treturn 0, true/' 'names[idx] == name'
+    check_mutation payload 's/^\treturn 0, false$/\treturn 0, true/' 'names[idx] == name'
+    check_mutation payload '/^func SameSet/,/^}/ s/if len(expected) != len(actual) {/if false {/' 'res == SameSetSpec('
+    check_mutation payload 's/if !contains(expected, actual\[i\], len(expected)) {/if false {/' 'actualAtEntry[j] elem expectedAtEntry' 'Loop invariant might not be preserved'
+    check_mutation payload 's/if !contains(actual, expected\[i\], len(actual)) {/if false {/' 'expectedAtEntry[j] elem actualAtEntry' 'Loop invariant might not be preserved'
+    check_mutation payload '/^func TopLevel/,/^}/ s/(names\[0\] == PayloadRoot \&\& names\[1\] == BundleManifest)/true/' 'res == TopLevelSpec('
+    check_mutation payload 's/if !found\[i\] || expected\[i\] != actual\[i\] {/if !found[i] {/' 'VerifiedSpec(foundAtEntry[j], expectedAtEntry[j], actualAtEntry[j])' 'Loop invariant might not be preserved'
+    check_mutation payload 's/if !found\[i\] || expected\[i\] != actual\[i\] {/if expected[i] != actual[i] {/' 'VerifiedSpec(foundAtEntry[j], expectedAtEntry[j], actualAtEntry[j])' 'Loop invariant might not be preserved'
+    check_mutation gate 's/return schema == wantSchema \&\& registry == wantRegistry/return schema <= wantSchema \&\& registry == wantRegistry/' 'res == (schema == wantSchema'
+    check_mutation gate "s/return n > 0 \&\& n == m \&\& producer\[:n\] == current\[:m\]/return n > 0 \&\& n == m/" 'res == CompatibleSpec('
+    check_mutation gate "s/if a == 0 || a >= len(s) || s\[a\] != '\.' {/if a >= len(s) || s[a] != '.' {/" 'res == PrefixSpec(s)'
+    check_mutation gate "s/s\[j\] > '9'/s[j] > 'a'/" 'digitEnd(s, i) == digitEnd(s, j)' 'Loop invariant might not be preserved'
+    check_mutation gate '/^func Prune/,/^}/ s/return !pinned \&\& (index >= retain || expired)/return index >= retain || expired/' 'res == PruneSpec('
     exit "$failed"
   fi
 
