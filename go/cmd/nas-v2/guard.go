@@ -358,12 +358,12 @@ func guardCommand(ctx context.Context, duration time.Duration, executable string
 	return value, 0, nil
 }
 
-func (guard rollbackGuard) fire(ctx context.Context, seconds int, command []string) (map[string]any, error) {
-	return guard.fireWithClaimWriter(ctx, seconds, command, guard.write)
+func (guard rollbackGuard) fire(ctx context.Context, seconds int, command []string, recoveryHook bool) (map[string]any, error) {
+	return guard.fireWithClaimWriter(ctx, seconds, command, recoveryHook, guard.write)
 }
 
 // @ requires persistClaim != nil && persistClaim implements recordAction
-func (guard rollbackGuard) fireWithClaimWriter(ctx context.Context, seconds int, command []string, persistClaim func(*guardRecord) error) (map[string]any, error) {
+func (guard rollbackGuard) fireWithClaimWriter(ctx context.Context, seconds int, command []string, recoveryHook bool, persistClaim func(*guardRecord) error) (map[string]any, error) {
 	// @ share guard, command, seconds, persistClaim
 	if seconds < minimumRollbackSeconds || int64(seconds) > math.MaxInt64/int64(time.Second) {
 		return nil, errors.New("rollback timeout must be at least 600 seconds and within the supported duration")
@@ -376,7 +376,7 @@ func (guard rollbackGuard) fireWithClaimWriter(ctx context.Context, seconds int,
 			outcome = record.State
 			matches = slices.Equal(record.RollbackCommand, command)
 		}
-		next, selected := v2request.ClaimRollback(present, outcome, matches)
+		next, selected := v2request.ClaimRollback(present, outcome, matches, recoveryHook)
 		if !selected {
 			switch outcome {
 			case guardCancelled, guardCompleted, guardFailed, guardCollected:
@@ -492,11 +492,13 @@ func (guard rollbackGuard) command(ctx context.Context, args []string, stderr io
 		flags := flag.NewFlagSet(verb, flag.ContinueOnError)
 		flags.SetOutput(stderr)
 		seconds /*@@@*/, launcher /*@@@*/ := int(minimumRollbackSeconds), ""
+		recoveryHook := false
 		if verb == "arm" {
 			flags.IntVar(&seconds, "timeout", 60, "guard timer in seconds")
 			flags.StringVar(&launcher, "systemd-run", "", "pinned systemd-run executable")
 		} else {
 			flags.IntVar(&seconds, "rollback-timeout", minimumRollbackSeconds, "rollback budget in seconds")
+			flags.BoolVar(&recoveryHook, "recovery-hook", false, "claim the rollback when no armed record exists (failure hook only)")
 		}
 		if err := flags.Parse(args[1:]); err != nil {
 			return nil, err
@@ -506,7 +508,7 @@ func (guard rollbackGuard) command(ctx context.Context, args []string, stderr io
 			return nil, err
 		}
 		if verb == "fired" {
-			return guard.fire(ctx, seconds, rollback)
+			return guard.fire(ctx, seconds, rollback, recoveryHook)
 		}
 		executable, err := os.Executable()
 		if err != nil {

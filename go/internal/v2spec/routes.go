@@ -140,6 +140,20 @@ func canonicalRoute(value, location string) (string, error) {
 	return canonical, nil
 }
 
+// CheckRoutePath applies the route-path rules of validation to a path that a
+// projection is about to render: encoding, forbidden bytes, dot segments, the
+// Authentik outpost prefix and, unless cockpit, the Cockpit prefix.
+func CheckRoutePath(path string, cockpit bool) error {
+	canonical, err := canonicalRoute(path, "route path")
+	if err != nil {
+		return err
+	}
+	if v2policy.Reserved(v2request.CockpitPath, canonical, cockpit) {
+		return policyError("route-reserved", "route path", "route uses the reserved Cockpit prefix")
+	}
+	return nil
+}
+
 func cockpitTarget(target object, location string) (bool, error) {
 	if target["type"] != "unix-http" {
 		return false, nil
@@ -287,7 +301,9 @@ func registerListener(listeners map[socketKey]string, listener object, owner, lo
 	switch v2service.Listener(single, first, last, listener["targetPort"] != nil, protocol) {
 	case v2service.ListenerOK: // the port range is open below
 	case v2service.ListenerRange:
-		return policyError("listener-range", location+".exposure", "listener range end precedes its start")
+		return policyError("listener-range", location+".exposure", "listener exposure requires ordered port bounds within 1–65535 and equal bounds for a single port")
+	case v2service.ListenerProtocol:
+		return policyError("listener-protocol", location+".protocol", "listener protocol must be tcp or udp")
 	case v2service.ListenerTargetPort:
 		return policyError("listener-target-port", location+".targetPort", "remapping requires a single exposed port")
 	case v2service.ListenerReserved:

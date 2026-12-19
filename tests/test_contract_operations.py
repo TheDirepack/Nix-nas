@@ -299,6 +299,13 @@ class ContractTests(unittest.TestCase):
         self.assertIn("NAS_STATE_REGISTRY_FILE=", account)
         self.assertIn("NAS_STATE_RUNTIME_ROOT=/run/nas-state", account)
         self.assertIn("NAS_STATE_QUIESCE_UNITS_JSON", account)
+        for pinned in (
+            "unset NAS_STATE_PG_DUMP_COMMAND NAS_STATE_PG_RESTORE_COMMAND NAS_STATE_PG_COMPARE_COMMAND",
+            "NAS_STATE_ALLOW_UNPRIVILEGED NAS_STATE_REGISTRY_JSON NAS_OPERATION_ROOT",
+            "export NAS_STATE_ROLLBACK_ROOT=/var/lib/nas-state",
+            "export NAS_STATE_EXPORT_QUIESCE=1",
+        ):
+            self.assertIn(pinned, account)
         self.assertIn('"d /run/nas-state 0700 root root -"', system)
         self.assertNotIn('name = "victoriametrics"; source = "/var/lib/victoriametrics"', account)
         self.assertIn("stateQuiesceUnits = [ ];", account)

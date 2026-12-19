@@ -216,8 +216,9 @@ func TestJobFilesMustBePrivateRegularNonSymlinkFiles(t *testing.T) {
 	f := newJobFixture(t, validRequest(), validSecrets)
 	f.s.Euid = func() int { return 0 }
 	if os.Geteuid() != 0 {
+		// The test directory belongs to the unprivileged user, so the parent check refuses first.
 		_, err := f.s.readSecureJobFile(f.request, "First-start job request", 4096)
-		mustErr(t, err, "must be root-owned")
+		mustErr(t, err, "owned by root")
 	}
 }
 

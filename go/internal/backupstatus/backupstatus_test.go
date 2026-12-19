@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -923,5 +925,64 @@ func TestParseMountinfoUnescapesFieldsAndSkipsMalformedRows(t *testing.T) {
 	}
 	if mounts[3] != (Mount{Point: "/mnt/usb disk", Filesystem: "ext4", Source: "/dev/sdb1"}) {
 		t.Fatalf("%v", mounts[3])
+	}
+}
+
+func TestBackendsServedByThisHostAreNotIndependent(t *testing.T) {
+	hostname, _ := os.Hostname()
+	for _, reference := range []string{
+		"rest:http://127.0.0.1:8000/", "rest:https://user:pw@localhost/nas", "rest:http://[::1]:8000/nas", "rest:http://0.0.0.0/",
+		"rest:http://127.1.2.3/", "rest:http://LOCALHOST./", "rest:http://backup.localhost:8000/",
+		"sftp:localhost:", "sftp:backup@127.0.0.1:/srv/restic", "sftp://backup@localhost//srv/restic", "sftp:[::1]:/srv",
+		"s3:http://localhost:9000/bucket", "s3:127.0.0.1:9000/bucket",
+		"rclone:local:/mnt/backup", "rclone::local:/mnt/backup", "rclone:/mnt/backup", "rclone:./relative",
+		"sftp:" + hostname + ":/srv", "sftp:" + strings.ToUpper(hostname) + ":/srv",
+	} {
+		if hostname == "" && strings.Contains(reference, "sftp::") {
+			continue
+		}
+		if got := Classify(reference, "tank", "/tank", nil, identity); got.Location != backuprule.ThisHost {
+			t.Errorf("%q = %v", reference, got)
+		}
+	}
+	for _, reference := range []string{
+		"rest:https://backup.example.test/nas", "sftp:backup@host.example.test:/srv", "sftp://u@203.0.113.9//srv",
+		"rest:http://[2001:db8::1]:8000/", "s3:s3.amazonaws.com/bucket", "rclone:localdisk:nas", "rclone:gdrive:local:x",
+		"rest:https://localhost.example.test/", "b2:bucket:nas",
+	} {
+		if got := Classify(reference, "tank", "/tank", nil, identity); got.Location != backuprule.Network {
+			t.Errorf("%q = %v", reference, got)
+		}
+	}
+	if got := classifyNames(t, "rest:http://127.0.0.1:8000/"); got != "this-host" {
+		t.Errorf("%s", got)
+	}
+}
+
+func classifyNames(t *testing.T, reference string) string {
+	t.Helper()
+	return locationNames[Classify(reference, "tank", "/tank", nil, identity).Location]
+}
+
+func TestThisHostMatchesLocalInterfaceAddresses(t *testing.T) {
+	addresses, err := net.InterfaceAddrs()
+	if err != nil || len(addresses) == 0 {
+		t.Skip("no interface addresses")
+	}
+	prefix, err := netip.ParsePrefix(addresses[0].String())
+	if err != nil {
+		t.Skip("unparseable interface address")
+	}
+	if got := Classify("rest:http://"+prefix.Addr().String()+":8000/", "tank", "/tank", nil, identity); got.Location != backuprule.ThisHost {
+		t.Errorf("%v", got)
+	}
+}
+
+func TestThisHostReadinessAndStatusTextAreNotOffPool(t *testing.T) {
+	if backuprule.Ready(backuprule.ThisHost) || backuprule.Independent(backuprule.ThisHost) {
+		t.Fatal("a backend on this host is not an independent copy")
+	}
+	if text := locationTexts[backuprule.ThisHost]; text.state != "attention" || !strings.Contains(text.detail, "this machine") {
+		t.Fatalf("%+v", text)
 	}
 }

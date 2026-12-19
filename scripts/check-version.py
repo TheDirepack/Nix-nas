@@ -57,6 +57,8 @@ def main() -> int:
     changelog_headings = [
         line for line in (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").splitlines() if line.startswith("## ")
     ]
+    if changelog_headings[:1] == ["## Unreleased"]:
+        changelog_headings = changelog_headings[1:]
     if not changelog_headings or not changelog_headings[0].startswith(f"## {VERSION} "):
         fail("first changelog release does not match VERSION")
 

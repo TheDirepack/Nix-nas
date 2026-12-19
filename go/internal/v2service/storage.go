@@ -184,12 +184,17 @@ func ComposeTarget(runtime string, hasTarget bool) (res bool) {
 	return runtime != "compose" || hasTarget
 }
 
-// Executable reports whether an exec runtime's clean absolute command path
-// names a file rather than the root directory.
+// Executable reports whether an exec runtime's command path is a clean
+// absolute path that names a file rather than the root directory.
 //
-// @ ensures res == (executable != "/")
+// @ ensures res == (syspath.CleanSpec(executable) && executable != "/")
 // @ decreases
-func Executable(executable string) (res bool) { return executable != "/" }
+func Executable(executable string) (res bool) {
+	if _, err := syspath.NewAbs(executable); err != nil {
+		return false
+	}
+	return executable != "/"
+}
 
 /*@
 ghost
@@ -198,17 +203,94 @@ pure func unitSuffixSpec(s string) bool {
 	return strings.HasSuffix(s, ".service") || strings.HasSuffix(s, ".timer") || strings.HasSuffix(s, ".target") ||
 		strings.HasSuffix(s, ".path") || strings.HasSuffix(s, ".socket") || strings.HasSuffix(s, ".mount")
 }
+
+ghost
+decreases
+pure func generatedSpec(s string) bool { return strings.HasPrefix(s, GeneratedPrefix) }
+
+// ReservedUnitSpec holds for the units of the appliance that a document must
+// not own: the init system, remote access, the reverse proxy, the firewall,
+// the identity stack, the unlock and setup services and the V2 controller
+// itself. The units that Managed Services V2 adopts by design (Authentik, the
+// Cockpit bridge service, the storage, backup and update jobs) are absent.
+ghost
+decreases
+pure func ReservedUnitSpec(s string) bool {
+	return strings.HasPrefix(s, "systemd-") || strings.HasPrefix(s, "init.") || strings.HasPrefix(s, "dbus") ||
+		strings.HasPrefix(s, "polkit") || strings.HasPrefix(s, "getty") || strings.HasPrefix(s, "user@") ||
+		strings.HasPrefix(s, "user-runtime-dir@") || strings.HasPrefix(s, "multi-user.") || strings.HasPrefix(s, "basic.") ||
+		strings.HasPrefix(s, "sysinit.") || strings.HasPrefix(s, "default.") || strings.HasPrefix(s, "graphical.") ||
+		strings.HasPrefix(s, "network") || strings.HasPrefix(s, "local-fs") || strings.HasPrefix(s, "remote-fs") ||
+		strings.HasPrefix(s, "sockets.") || strings.HasPrefix(s, "timers.") || strings.HasPrefix(s, "paths.") ||
+		strings.HasPrefix(s, "shutdown.") || strings.HasPrefix(s, "reboot.") || strings.HasPrefix(s, "poweroff.") ||
+		strings.HasPrefix(s, "halt.") || strings.HasPrefix(s, "emergency.") || strings.HasPrefix(s, "rescue.") ||
+		strings.HasPrefix(s, "sshd") || strings.HasPrefix(s, "ssh.") || strings.HasPrefix(s, "caddy") ||
+		strings.HasPrefix(s, "firewalld") || strings.HasPrefix(s, "nftables") || strings.HasPrefix(s, "cockpit-") ||
+		strings.HasPrefix(s, "postgresql") || strings.HasPrefix(s, "podman.") || strings.HasPrefix(s, "zfs-") ||
+		strings.HasPrefix(s, "authentik-") || strings.HasPrefix(s, "nas-authentik-") || strings.HasPrefix(s, "nas-caddy-") ||
+		strings.HasPrefix(s, "nas-firewall-") || strings.HasPrefix(s, "nas-management-") ||
+		strings.HasPrefix(s, "nas-unlock-") || strings.HasPrefix(s, "nas-setup-") || strings.HasPrefix(s, "nas-bootstrap-") ||
+		strings.HasPrefix(s, "nas-first-start") || strings.HasPrefix(s, "nas-installation-") ||
+		strings.HasPrefix(s, "nas-identity-bootstrap") || strings.HasPrefix(s, "nas-managed-services-") ||
+		strings.HasPrefix(s, "nas-protected-services") || strings.HasPrefix(s, "nas-cockpit-sso.socket") ||
+		strings.HasPrefix(s, "nas-containers-") || strings.HasPrefix(s, "nas-copyparty-") ||
+		strings.HasPrefix(s, "nas-alertmanager-") || strings.HasPrefix(s, "nas-operation-") ||
+		strings.HasPrefix(s, "nas-zfs-unlock") || strings.HasPrefix(s, "nas-secrets") || strings.HasPrefix(s, "nas-keepass")
+}
 @*/
 
-// Unit admits a systemd runtime unit: a syspath unit name of one of the six
-// unit types.
+// GeneratedPrefix starts the name of every unit that V2 generates itself.
+const GeneratedPrefix = "nas-v2-"
+
+// ReservedUnit reports whether a document must not own the unit.
 //
-// @ ensures res ==> syspath.UnitSpec(unit) && unitSuffixSpec(unit)
+// @ ensures res == ReservedUnitSpec(unit)
+// @ decreases
+func ReservedUnit(unit string) (res bool) {
+	return strings.HasPrefix(unit, "systemd-") || strings.HasPrefix(unit, "init.") || strings.HasPrefix(unit, "dbus") ||
+		strings.HasPrefix(unit, "polkit") || strings.HasPrefix(unit, "getty") || strings.HasPrefix(unit, "user@") ||
+		strings.HasPrefix(unit, "user-runtime-dir@") || strings.HasPrefix(unit, "multi-user.") || strings.HasPrefix(unit, "basic.") ||
+		strings.HasPrefix(unit, "sysinit.") || strings.HasPrefix(unit, "default.") || strings.HasPrefix(unit, "graphical.") ||
+		strings.HasPrefix(unit, "network") || strings.HasPrefix(unit, "local-fs") || strings.HasPrefix(unit, "remote-fs") ||
+		strings.HasPrefix(unit, "sockets.") || strings.HasPrefix(unit, "timers.") || strings.HasPrefix(unit, "paths.") ||
+		strings.HasPrefix(unit, "shutdown.") || strings.HasPrefix(unit, "reboot.") || strings.HasPrefix(unit, "poweroff.") ||
+		strings.HasPrefix(unit, "halt.") || strings.HasPrefix(unit, "emergency.") || strings.HasPrefix(unit, "rescue.") ||
+		strings.HasPrefix(unit, "sshd") || strings.HasPrefix(unit, "ssh.") || strings.HasPrefix(unit, "caddy") ||
+		strings.HasPrefix(unit, "firewalld") || strings.HasPrefix(unit, "nftables") || strings.HasPrefix(unit, "cockpit-") ||
+		strings.HasPrefix(unit, "postgresql") || strings.HasPrefix(unit, "podman.") || strings.HasPrefix(unit, "zfs-") ||
+		strings.HasPrefix(unit, "authentik-") || strings.HasPrefix(unit, "nas-authentik-") || strings.HasPrefix(unit, "nas-caddy-") ||
+		strings.HasPrefix(unit, "nas-firewall-") || strings.HasPrefix(unit, "nas-management-") ||
+		strings.HasPrefix(unit, "nas-unlock-") || strings.HasPrefix(unit, "nas-setup-") || strings.HasPrefix(unit, "nas-bootstrap-") ||
+		strings.HasPrefix(unit, "nas-first-start") || strings.HasPrefix(unit, "nas-installation-") ||
+		strings.HasPrefix(unit, "nas-identity-bootstrap") || strings.HasPrefix(unit, "nas-managed-services-") ||
+		strings.HasPrefix(unit, "nas-protected-services") || strings.HasPrefix(unit, "nas-cockpit-sso.socket") ||
+		strings.HasPrefix(unit, "nas-containers-") || strings.HasPrefix(unit, "nas-copyparty-") ||
+		strings.HasPrefix(unit, "nas-alertmanager-") || strings.HasPrefix(unit, "nas-operation-") ||
+		strings.HasPrefix(unit, "nas-zfs-unlock") || strings.HasPrefix(unit, "nas-secrets") || strings.HasPrefix(unit, "nas-keepass")
+}
+
+// Unit admits the runtime unit of a systemd service: a syspath unit name of
+// one of the six unit types that is neither reserved for the appliance nor in
+// the namespace of the units V2 generates. A document that names such a unit
+// would otherwise get a drop-in on it and its start and stop.
+//
+// @ ensures res == (syspath.UnitSpec(unit) && unitSuffixSpec(unit) && !ReservedUnitSpec(unit) && !generatedSpec(unit))
 // @ decreases
 func Unit(unit string) (res bool) {
 	if _, err := syspath.NewUnit(unit); err != nil {
 		return false
 	}
-	return strings.HasSuffix(unit, ".service") || strings.HasSuffix(unit, ".timer") || strings.HasSuffix(unit, ".target") ||
-		strings.HasSuffix(unit, ".path") || strings.HasSuffix(unit, ".socket") || strings.HasSuffix(unit, ".mount")
+	return !ReservedUnit(unit) && !strings.HasPrefix(unit, GeneratedPrefix)
+}
+
+// Owned admits a unit that the V2 projection may link or control: a unit V2
+// generated, or one a document may adopt.
+//
+// @ ensures res == (syspath.UnitSpec(unit) && unitSuffixSpec(unit) && (generatedSpec(unit) || !ReservedUnitSpec(unit)))
+// @ decreases
+func Owned(unit string) (res bool) {
+	if _, err := syspath.NewUnit(unit); err != nil {
+		return false
+	}
+	return strings.HasPrefix(unit, GeneratedPrefix) || !ReservedUnit(unit)
 }

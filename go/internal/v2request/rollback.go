@@ -5,15 +5,16 @@ const (
 	RollbackClaimed = "claimed"
 )
 
-// ClaimRollback transitions an armed record, or creates the initial claim
-// when a pinned recovery invocation arrives without a record.
+// ClaimRollback transitions an armed record. Without a record, only the
+// failure-hook entry point, which can run before arming finishes, creates
+// the initial claim; a stale timer firing after collection claims nothing.
 //
-// @ ensures claimed == (!recordExists || (state == RollbackArmed && commandMatches))
+// @ ensures claimed == (recordExists ? (state == RollbackArmed && commandMatches) : fromRecoveryHook)
 // @ ensures claimed ==> next == RollbackClaimed
 // @ ensures !claimed ==> next == state
 // @ decreases
-func ClaimRollback(recordExists bool, state string, commandMatches bool) (next string, claimed bool) {
-	if recordExists && (state != RollbackArmed || !commandMatches) {
+func ClaimRollback(recordExists bool, state string, commandMatches, fromRecoveryHook bool) (next string, claimed bool) {
+	if recordExists && (state != RollbackArmed || !commandMatches) || !recordExists && !fromRecoveryHook {
 		return state, false
 	}
 	return RollbackClaimed, true

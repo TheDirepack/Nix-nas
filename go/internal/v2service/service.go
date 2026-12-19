@@ -5,8 +5,18 @@ import "github.com/TheDirepack/Nix-nas/go/internal/v2policy"
 /*@
 ghost
 decreases
+pure func hexByteSpec(c byte) bool {
+	return ('0' <= c && c <= '9') || ('a' <= c && c <= 'f') || ('A' <= c && c <= 'F')
+}
+
+// pciAt is the selector grammar pci:DDDD:BB:SS.F of the libvirt projection.
+ghost
+decreases
 pure func pciAt(s string) bool {
-	return len(s) >= 4 && s[0] == 'p' && s[1] == 'c' && s[2] == 'i' && s[3] == ':'
+	return len(s) == 16 && s[0] == 'p' && s[1] == 'c' && s[2] == 'i' && s[3] == ':' &&
+		hexByteSpec(s[4]) && hexByteSpec(s[5]) && hexByteSpec(s[6]) && hexByteSpec(s[7]) && s[8] == ':' &&
+		hexByteSpec(s[9]) && hexByteSpec(s[10]) && s[11] == ':' &&
+		hexByteSpec(s[12]) && hexByteSpec(s[13]) && s[14] == '.' && '0' <= s[15] && s[15] <= '7'
 }
 
 ghost
@@ -14,7 +24,7 @@ decreases
 pure func AcceleratorSpec(runtime, mode, device string, hasTarget bool) AcceleratorFault {
 	return runtime == "vm" ? ((mode != "passthrough" || !pciAt(device)) ? AcceleratorPassthrough : AcceleratorOK) :
 		(runtime == "compose" && !hasTarget) ? AcceleratorTarget :
-		mode == "passthrough" ? AcceleratorMode :
+		mode != "shared" ? AcceleratorMode :
 		AcceleratorOK
 }
 
@@ -27,7 +37,7 @@ pure func WorkloadSpec(kind string, onDemand, hasActivation, hasIdle bool, sched
 		((hasActivation || hasIdle) ? WorkloadJob : WorkloadOK) :
 		kind == "session" ?
 		((hasActivation || hasIdle || schedules >= 0) ? WorkloadSession : runtime != "oci" ? WorkloadRuntime : WorkloadOK) :
-		WorkloadOK
+		WorkloadKind
 }
 @*/
 
@@ -41,18 +51,39 @@ const (
 	AcceleratorMode
 )
 
+// isHexByte reports whether c is a hexadecimal digit.
+//
+// @ ensures res == hexByteSpec(c)
+// @ decreases
+func isHexByte(c byte) (res bool) {
+	return ('0' <= c && c <= '9') || ('a' <= c && c <= 'f') || ('A' <= c && c <= 'F')
+}
+
+// pciSelector reports whether s is a full PCI address selector,
+// pci:domain:bus:slot.function, the form the libvirt projection accepts.
+//
+// @ ensures res == pciAt(s)
+// @ decreases
+func pciSelector(s string) (res bool) {
+	return len(s) == 16 && s[0] == 'p' && s[1] == 'c' && s[2] == 'i' && s[3] == ':' &&
+		isHexByte(s[4]) && isHexByte(s[5]) && isHexByte(s[6]) && isHexByte(s[7]) && s[8] == ':' &&
+		isHexByte(s[9]) && isHexByte(s[10]) && s[11] == ':' &&
+		isHexByte(s[12]) && isHexByte(s[13]) && s[14] == '.' && '0' <= s[15] && s[15] <= '7'
+}
+
 // Accelerator checks one GPU request. A VM gets a GPU only by passthrough of
-// an explicitly selected PCI device, a Compose request names its target
-// service, and passthrough is refused for every runtime but a VM.
+// an explicitly selected PCI address, a Compose request names its target
+// service, and non-VM runtimes require shared mode.
 //
 // @ ensures res == AcceleratorSpec(runtime, mode, device, hasTarget)
 // @ ensures res == AcceleratorOK && mode == "passthrough" ==> runtime == "vm" && pciAt(device)
 // @ ensures res == AcceleratorOK && runtime == "vm" ==> mode == "passthrough" && pciAt(device)
+// @ ensures res == AcceleratorOK && runtime != "vm" ==> mode == "shared"
 // @ ensures res == AcceleratorOK && runtime == "compose" ==> hasTarget
 // @ decreases
 func Accelerator(runtime, mode, device string, hasTarget bool) (res AcceleratorFault) {
 	if runtime == "vm" {
-		if mode != "passthrough" || len(device) < 4 || device[0] != 'p' || device[1] != 'c' || device[2] != 'i' || device[3] != ':' {
+		if mode != "passthrough" || !pciSelector(device) {
 			return AcceleratorPassthrough
 		}
 		return AcceleratorOK
@@ -60,7 +91,7 @@ func Accelerator(runtime, mode, device string, hasTarget bool) (res AcceleratorF
 	if runtime == "compose" && !hasTarget {
 		return AcceleratorTarget
 	}
-	if mode == "passthrough" {
+	if mode != "shared" {
 		return AcceleratorMode
 	}
 	return AcceleratorOK
@@ -76,14 +107,17 @@ const (
 	WorkloadJob
 	WorkloadSession
 	WorkloadRuntime
+	WorkloadKind
 )
 
 // Workload checks the lifecycle fields of a workload kind. schedules is the
 // number of declared schedules, or -1 when the field is absent. An on-demand
 // daemon needs an idle timeout and no schedule, a job has no daemon fields,
 // and a session has no lifecycle fields and runs as a direct OCI container.
+// Any other kind is refused.
 //
 // @ ensures res == WorkloadSpec(kind, onDemand, hasActivation, hasIdle, schedules, runtime)
+// @ ensures res == WorkloadOK ==> kind == "daemon" || kind == "job" || kind == "session"
 // @ ensures res == WorkloadOK && kind == "session" ==> runtime == "oci" && !hasActivation && !hasIdle && schedules < 0
 // @ ensures res == WorkloadOK && kind == "job" ==> !hasActivation && !hasIdle
 // @ ensures res == WorkloadOK && kind == "daemon" ==> (!onDemand || hasIdle) && schedules <= 0
@@ -108,6 +142,8 @@ func Workload(kind string, onDemand, hasActivation, hasIdle bool, schedules int,
 		if runtime != "oci" {
 			return WorkloadRuntime
 		}
+	default:
+		return WorkloadKind
 	}
 	return WorkloadOK
 }
@@ -133,6 +169,7 @@ pure func DependencySpec(id, target string, earlier []string, known, enabled, ta
 		v2policy.ContainsSpec(earlier, target) ? DependencyDuplicate :
 		!known ? DependencyUnknown :
 		(enabled && !targetEnabled) ? DependencyDisabled :
+		(condition != "started" && condition != "ready" && condition != "completed") ? DependencyCondition :
 		(condition == "completed" && targetKind != "job") ? DependencyCondition :
 		(condition == "ready" && (targetKind == "job" || !targetReady)) ? DependencyCondition :
 		DependencyOK
@@ -140,7 +177,8 @@ pure func DependencySpec(id, target string, earlier []string, known, enabled, ta
 @*/
 
 // Dependency checks one edge from service id to target against the targets
-// the service already depends on. targetReady says the target declares
+// the service already depends on. The condition is one of started, ready and
+// completed. targetReady says the target declares
 // readiness probes.
 //
 // @ requires acc(earlier, 1/2)
@@ -148,6 +186,7 @@ pure func DependencySpec(id, target string, earlier []string, known, enabled, ta
 // @ ensures res == DependencySpec(id, target, earlier, known, enabled, targetEnabled, condition, targetKind, targetReady)
 // @ ensures res == DependencyOK ==> target != id && !v2policy.ContainsSpec(earlier, target) && known
 // @ ensures res == DependencyOK ==> !enabled || targetEnabled
+// @ ensures res == DependencyOK ==> condition == "started" || condition == "ready" || condition == "completed"
 // @ ensures res == DependencyOK && condition == "completed" ==> targetKind == "job"
 // @ ensures res == DependencyOK && condition == "ready" ==> targetKind != "job" && targetReady
 // @ decreases
@@ -163,6 +202,9 @@ func Dependency(id, target string, earlier []string, known, enabled, targetEnabl
 	}
 	if enabled && !targetEnabled {
 		return DependencyDisabled
+	}
+	if condition != "started" && condition != "ready" && condition != "completed" {
+		return DependencyCondition
 	}
 	if condition == "completed" && targetKind != "job" {
 		return DependencyCondition

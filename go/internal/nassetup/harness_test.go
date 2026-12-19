@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -119,6 +120,28 @@ func mustUser(t testing.TB, name string) Username {
 	return user
 }
 
+// recordingFS records privileged filesystem changes as pseudo-commands so
+// tests can order them against real commands.
+type recordingFS struct{ runner *fakeRunner }
+
+func (r recordingFS) record(argv ...string) error {
+	result, err := r.runner.Exec(argv, RunOpts{})
+	if err == nil && result.ReturnCode != 0 {
+		err = setupErrorf("%s", result.Stderr)
+	}
+	return err
+}
+
+func (r recordingFS) MkdirOwned(path, owner, group string, mode uint32) error {
+	return r.record("fs-mkdir", strconv.FormatUint(uint64(mode), 8), owner+":"+group, path)
+}
+
+func (r recordingFS) Chown(path, owner, group string) error {
+	return r.record("fs-chown", owner+":"+group, path)
+}
+
+func (r recordingFS) ClearDir(path string) error { return r.record("fs-clear", path) }
+
 const testToken = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 // newTestSetup is a root-run Setup rooted in a temporary directory with a
@@ -170,6 +193,7 @@ func newTestSetup(t *testing.T) (*Setup, *fakeRunner, string) {
 		Acquire:           func(_ string, _ []string, _ bool, fn func() error) error { return fn() },
 		CancelReservation: func(string) error { return nil },
 		CoordinationToken: func() (string, error) { return testToken, nil },
+		FS:                recordingFS{runner},
 	}
 	s.RunFirstRun = s.FirstRun
 	return s, runner, root

@@ -55,7 +55,9 @@ func writeDesiredState(path, expected string, raw []byte, effective map[string]a
 		err = createDesiredFile(path, raw)
 	case err != nil:
 		return nil, err
-	case expected != "" && expected != desiredRevision(prior):
+	case expected == "":
+		return nil, errors.New("desired-state revision is required to replace an existing authority")
+	case expected != desiredRevision(prior):
 		return nil, fmt.Errorf("desired-state revision conflict: expected %s, got %s", expected, desiredRevision(prior))
 	default:
 		err = replaceDesiredFile(path, info, prior, raw)

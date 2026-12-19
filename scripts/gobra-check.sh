@@ -130,7 +130,7 @@ declare -A unit_seconds=(
   ["negative cmd/nas-setup-storage"]=537
   ["negative cmd/nas-v2"]=92
   ["negative cmd/nas-zfs"]=261
-  ["negative internal/backuprule"]=62
+  ["negative internal/backuprule"]=75
   ["negative internal/firewallrule"]=420
   ["negative internal/firstrunrule"]=900
   ["negative internal/firststartrule"]=900
@@ -146,7 +146,7 @@ declare -A unit_seconds=(
   ["negative internal/lineio"]=58
   ["negative internal/nassecrets"]=965
   ["negative internal/opjournalrule"]=60
-  ["negative internal/oplockrule"]=1300
+  ["negative internal/oplockrule"]=1420
   ["negative internal/restorerule"]=980
   ["negative internal/secret"]=1430
   ["negative internal/setupkp"]=151
@@ -468,6 +468,8 @@ if ((check_negative && !failed)); then
     check_mutation syspath "s/return s\[i+1\] != '\.' || .*/return true/" 'res == ComponentSpec(s, i)'
     check_mutation syspath "s/if s\[i\] == '\/' || isControl(s\[i\]) {/if isControl(s[i]) {/" "s[j] != '/'" 'Loop invariant might not be preserved'
     check_mutation syspath "s/ || s\[0\] == '-' || s\[0\] == '\.' {/ || s[0] == '.' {/" 'res == UnitSpec(s)'
+    check_mutation syspath 's/if !validUnitName(s) || !hasUnitSuffix(s) {/if !validUnitName(s) {/' '(err == nil) == (UnitSpec(s)'
+    check_mutation syspath '/^func hasUnitSuffix/,/^}/ s/ || strings.HasSuffix(s, ".mount")//' 'res == (strings.HasSuffix(s, ".service")'
     check_mutation syspath 's/ || !isLower(s\[0\]) {/ {/' 'res == AccountSpec(s)'
     check_mutation syspath 's/ || !strings\.HasSuffix(s, "\.target")//' 'strings.HasSuffix(s, ".target")'
     check_mutation syspath 's/ || descends(b\.p, a\.p)//' 'AncestorSpec(b.p, a.p)'
@@ -720,6 +722,8 @@ if ((check_negative && !failed)); then
     check_mutation oplockrule 's/if recordToken != token {/if false {/' 'res == AdmitSpec('
     check_mutation oplockrule 's/if !lockHeld {/if false {/' 'res == AdmitSpec('
     check_mutation oplockrule 's/if !heldOK || !Covers(held, requested) {/if !Covers(held, requested) {/' 'res == AdmitSpec('
+    check_mutation oplockrule '/^func TrustedRoot/,/^}/ s/ \&\& mode == RootMode//' 'res == TrustedRootSpec('
+    check_mutation oplockrule '/^func OverrideAllowed/,/^}/ s/euid != 0 || unprivilegedMode/true/' 'res == OverrideSpec('
     check_mutation runrule '/^func Decide/,/^}/ s/if tokenPresent {/if false {/' 'res == PlanSpec('
     check_mutation runrule '/^func Decide/,/^}/ s/if !commandGiven {/if false {/' 'res == PlanSpec('
     check_mutation runrule 's/if !strings.HasPrefix(environment\[i\], prefix) {/if true {/' '!prefixed(out[j], prefix)' 'Loop invariant might not be preserved'
@@ -816,6 +820,7 @@ if ((check_negative && !failed)); then
     check_mutation path "s/return path\[n\] == '\/'/return true/" 'res == BeneathSpec(root, path)'
     check_mutation path 's/^\tif !Beneath(root, value) {/\tif false {/' 'res == ContainedSpec(root, value)'
     check_mutation path 's/^\t\/\/ @ cleanHasNoDotSegment(value)$//' '!HasDotSegmentSpec(value)'
+    check_mutation route 's/^\t_ = syspath.MustAbs("\/outpost.goauthentik.io")$//' 'syspath.CleanSpec(root)' 'Precondition of call .* might not hold'
     check_mutation names 's/if items\[i\] == s {/if false {/' 'items[j] != s' 'Loop invariant might not be preserved'
     check_mutation names 's/return capability == AccessCapability || Contains/return Contains/' 'res == (capability == AccessCapability'
     check_mutation route '/^func unsafeByte/,/^}/ s/ || c == '"'#'"'//' 'res == unsafeAt(s, i)'
@@ -825,7 +830,7 @@ if ((check_negative && !failed)); then
     check_mutation route "/^func DotSegment/,/^}/ s/s\[i+1\] == '\/' || //" '!DotSegmentAt(s, j)' 'Loop invariant might not be preserved'
     check_mutation route 's/^\tif !decodeOK {/\tif false {/' 'res == RouteSpec(raw, decoded, decodeOK)'
     check_mutation route 's/^\tif Unsafe(decoded) {/\tif false {/' 'res == RouteSpec(raw, decoded, decodeOK)'
-    check_mutation route 's/^\treturn Beneath(OutpostPrefix, canonical)/\treturn Beneath(canonical, OutpostPrefix)/; s/func Outpost(canonical string) (res bool) { return Beneath(OutpostPrefix, canonical) }/func Outpost(canonical string) (res bool) { return Beneath(canonical, OutpostPrefix) }/' 'res == BeneathSpec(OutpostPrefix, canonical)'
+    check_mutation route 's/^\treturn Beneath(OutpostPrefix, canonical)/\treturn Beneath(canonical, OutpostPrefix)/; s/func Outpost(canonical string) (res bool) { return Beneath(OutpostPrefix, canonical) }/func Outpost(canonical string) (res bool) { return Beneath(canonical, OutpostPrefix) }/' 'syspath.CleanSpec(root)' 'Precondition of call .* might not hold'
     check_mutation route 's/return !owner \&\& Beneath(prefix, canonical)/return Beneath(prefix, canonical)/' 'res == (!owner'
     check_mutation route 's/ || rooted {/ {/' 'RegisterSpec(registered, canonical) == RegisterOK' 'Assert might fail'
     check_mutation route 's/^\t\tif !Declared(listed, capability) {/\t\tif false {/' 'res == AuthSpec(mode, named, capability, listed)'
@@ -840,15 +845,28 @@ if ((check_negative && !failed)); then
     check_mutation storage 's/^\tif v2policy.Contains(mounts, mount) {/\tif false {/' 'res == AttachSpec('
     check_mutation storage 's/^\tif runtime == "vm" \&\& !hasTag {/\tif false {/' 'res == AttachSpec('
     check_mutation storage 's/return use != "file" || hasMount/return use != "file"/' 'res == (use != "file" || hasMount)'
-    check_mutation storage 's/^\treturn strings.HasSuffix(unit, ".service") || /\treturn true || /' 'unitSuffixSpec(unit)'
+    check_mutation storage '/^func Unit/,/^}/ s/^\tif _, err := syspath.NewUnit(unit); err != nil {/\tif false {/' 'res == (syspath.UnitSpec(unit) && unitSuffixSpec(unit) && !ReservedUnitSpec(unit)'
+    check_mutation storage 's/^\treturn !ReservedUnit(unit) \&\& !strings.HasPrefix(unit, GeneratedPrefix)/\treturn !strings.HasPrefix(unit, GeneratedPrefix)/' 'res == (syspath.UnitSpec(unit) && unitSuffixSpec(unit) && !ReservedUnitSpec(unit)'
+    check_mutation storage '/^func Owned/,/^}/ s/strings.HasPrefix(unit, GeneratedPrefix) || //' 'res == (syspath.UnitSpec(unit) && unitSuffixSpec(unit) && (generatedSpec(unit)'
+    check_mutation storage '/^func ReservedUnit/,/^}/ s/strings.HasPrefix(unit, "sshd") || //' 'res == ReservedUnitSpec(unit)'
+    check_mutation storage 's/^\tif _, err := syspath.NewAbs(executable); err != nil {/\tif false {/' 'res == (syspath.CleanSpec(executable)'
     check_mutation network 's/^\tif firewallrule.ClaimsManagement(first, last, protocol) {/\tif firewallrule.ClaimsManagement(first, first, protocol) {/' 'res == ListenerSpec('
     check_mutation network 's/if !single \&\& hasTarget {/if false {/' 'res == ListenerSpec('
+    check_mutation network '/^func Listener/,/^}/ s/ || last < first//' 'res == ListenerSpec('
+    check_mutation network '/^func Listener/,/^}/ s/ || (single \&\& first != last)//' 'res == ListenerSpec('
+    check_mutation network '/^func Listener/,/^}/ s/first < 1 || last > 65535 || //' 'res == ListenerSpec('
+    check_mutation network '/^func Listener/,/^}/ s/if protocol != "tcp" \&\& protocol != "udp" {/if false {/' 'res == ListenerSpec('
     check_mutation network 's/^\tif vlan \&\& !bridge {/\tif false {/' 'res == NetworkSpec('
     check_mutation network 's/^\t\t} else if !bridge {/\t\t} else if false {/' 'res == NetworkSpec('
     check_mutation network 's/^\t\t\tif endpoints {/\t\t\tif false {/' 'res == NetworkSpec('
     check_mutation network '/^func ManagedBridge/,/^}/ s/ || runtime == "compose")$/)/' 'res == ManagedBridgeSpec(managed, runtime)'
-    check_mutation service 's/if mode != "passthrough" || len(device) < 4 || /if len(device) < 4 || /' 'res == AcceleratorSpec('
-    check_mutation service 's/^\tif mode == "passthrough" {/\tif false {/' 'res == AcceleratorSpec('
+    check_mutation service 's/if mode != "passthrough" || !pciSelector(device) {/if !pciSelector(device) {/' 'res == AcceleratorSpec('
+    check_mutation service '/^func pciSelector/,/^}/ s/len(s) == 16/len(s) >= 16/' 'res == pciAt(s)'
+    check_mutation service '/^func isHexByte/,/^}/ s/ || (.A. <= c \&\& c <= .F.)//' 'res == hexByteSpec(c)'
+    check_mutation service 's/^\t\treturn WorkloadKind$/\t\treturn WorkloadOK/' 'res == WorkloadSpec('
+    check_mutation service 's/^\tif condition != "started" \&\& condition != "ready" \&\& condition != "completed" {/\tif false {/' 'res == DependencySpec('
+    check_mutation service '/^func Accelerator/,/^}/ s/if mode != "shared" {/if false {/' 'res == AcceleratorSpec('
+    check_mutation service '/^func Accelerator/,/^}/ s/if mode != "shared" {/if mode == "passthrough" {/' 'res == AcceleratorSpec('
     check_mutation service 's/if hasActivation || hasIdle || schedules >= 0 {/if hasActivation || hasIdle || schedules > 0 {/' 'res == WorkloadSpec('
     check_mutation service 's/^\t\tif runtime != "oci" {/\t\tif false {/' 'res == WorkloadSpec('
     check_mutation service 's/^\tif target == id {/\tif false {/' 'res == DependencySpec('
@@ -863,6 +881,7 @@ if ((check_negative && !failed)); then
     check_mutation backuprule 's/^\tcase zfsOnPool:/\tcase false:/' 'zfsOnPool ==> res == SamePool'
     check_mutation backuprule 's/return l == Network || l == OffPool || l == SystemDisk }/return l != Invalid }/' 'res == (l == Network || l == OffPool || l == SystemDisk)'
     check_mutation backuprule "/^func Under/,/^}/ s/ \&\& p\[len(root)\] == '\/')/)/" 'res == UnderSpec(p, root)'
+    check_mutation backuprule '/^func NetworkLocation/,/^}/ s/if thisHost {/if false {/' 'thisHost ==> res == ThisHost'
     check_mutation backuprule 's/ \&\& i+3 < len(field) \&\& / \&\& i+2 < len(field) \&\& /' 'Assertion unknown might not hold' 'Precondition of call might not hold'
     finish_negative
   fi
@@ -973,9 +992,11 @@ if ((check_negative && !failed)); then
   if [[ "$negative_job" == internal/v2request ]]; then
     check_mutation session 's/len(value) > 48/len(value) > 49/' 'valid ==> 1 <= len(value) && len(value) <= 48'
     check_mutation rollback 's/return claimed && persisted/return claimed/' 'allowed == (claimed && persisted)'
-    check_mutation rollback 's/(state != RollbackArmed || !commandMatches)/state != RollbackArmed/' 'claimed == (!recordExists || (state == RollbackArmed && commandMatches))'
+    check_mutation rollback 's/(state != RollbackArmed || !commandMatches)/state != RollbackArmed/' 'claimed == (recordExists ? (state == RollbackArmed && commandMatches) : fromRecoveryHook)'
+    check_mutation rollback 's/ || !recordExists \&\& !fromRecoveryHook {/ {/' 'claimed == (recordExists ? (state == RollbackArmed && commandMatches) : fromRecoveryHook)'
     check_mutation publication 's/return compiled != "" && compiled == observed/return compiled != ""/' 'matches == (compiled != "" && compiled == observed)'
     check_mutation limits 's/return remaining - 1, NodeAccepted/return remaining, NodeAccepted/' 'decision == NodeAccepted ==> next == remaining-1'
+    check_mutation limits 's/case remaining <= 0:/case remaining == 0:/' '(decision == NodesExceeded) == (depth <= MaxYAMLDepth && remaining <= 0)'
     check_mutation cockpit 's/^\([[:space:]]*r.AuthMode == "identity"\) && r.Capability == "admin"$/\1/' 'permitted == (r.Service == "cockpit"'
     check_mutation firewall "s/|| name\[2\] != '2'//" "owned ==> len(name) == 16"
     check_mutation blueprint "s/|| slug\[2\] != '-'//" "owned ==> 4 <= len(slug)"

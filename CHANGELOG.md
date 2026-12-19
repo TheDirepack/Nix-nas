@@ -4,10 +4,26 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.1.27 — 2026-12-19
+
+### Security
+
+- `nas-setup` creates the share directories and chowns the KeePass directory and database through descriptor walks with `O_NOFOLLOW` (new hidden `nas-setup root-fs` helper when run through sudo), and empties the regenerated identity directories the same way, so a symlink planted by a service account is refused instead of being chowned, chmodded or deleted as root.
+- A root process ignores `NAS_OPERATION_ROOT` outside the explicit unprivileged-test mode; the production lock directory must be `root:nas-operations` with mode `2770` (`oplockrule.TrustedRoot`, `OverrideAllowed`). `nas-secrets` takes the coordinator only from its pinned settings, and the `nas-state` wrapper unsets the database command, test-mode, registry and lock-root variables and pins the rollback root, restore journal and quiesce switch.
+- `nas-v2 vm-stop` treats only a missing libvirt domain as stopped; a libvirtd outage is an error.
+- Capability and service identifiers share one grammar, the verified `routerule.ValidID`; capability ids no longer accept `.`.
+- A network backup backend served by this host (loopback, local address or hostname, `rclone:local:`) is classified `this-host` and never counts as an independent copy (`backuprule.NetworkLocation`).
+- First-start job requests, setup password files and the ntfy credential files are read through one checked reader (`internal/privfile`): `O_NOFOLLOW`, regular file, no group or other access, owned by the invoking user (root for a root worker), in a directory owned by root or that user and not group- or other-writable; symlinked parent components are allowed.
+- The offline V2 editor refuses to replace an existing authority file without its expected revision.
+
 ## 0.1.25 — 2026-12-18
 
 ### Changed
 
+- V2 `runtime.type: systemd` refuses reserved appliance units (`sshd`, `caddy`, `firewalld`, `systemd-*`, the unlock, setup, bootstrap, protected-services and managed-services units, and others) and the generated `nas-v2-` namespace; the projection and the reconciler refuse to link, start or stop them as well (GOBRA-V2P-12).
+- `nas-v2 apply` refuses to run without a platform capability inventory, so `--no-platform` or a missing inventory can no longer skip every `requiresCapabilities` check; `validate` stays lenient.
+- `caddy-project` re-applies the route-path policy (encoding, outpost and Cockpit prefixes) to the paths it renders.
+- The rollback guard claims a rollback without a record only when invoked as `nas-v2 guard fired --recovery-hook` (the failure hook); a stale timer firing after collection no longer re-runs the rollback.
 - Gobra specs now state what the register claims: `syspath.Overlaps` is characterised exactly (and no longer trusts `strings.HasPrefix`), `Join`, `Dir` and `Base` relate their result to their input, `hostfs.RemoveAll`/`Unlink` reject root and zero paths (`CheckDir` zero), `secret.ReadLine` states UTF-8 validity and zeroised discards, and `lineio.PlainLine` states `utf8.ValidString`. `utf8.Valid` and `utf8.ValidString` stubs are now defined by `ValidSeq` (A-13).
 
 ## 0.1.24 — 2026-12-18
@@ -15,7 +31,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - Gobra negative controls are complete: every package with a `gobra.json` (now including `cmd/nas-keepass-setup`, `cmd/nas-secrets` and `cmd/nas-unlock-api`) has controls, a negative run fails when any verified file with a postcondition has no mutation, the shard builder fails on a control without a job, and the requirements register lists every requirement without a control with its reason.
-
 ## 0.1.23 — 2026-12-16
 
 ### Changed

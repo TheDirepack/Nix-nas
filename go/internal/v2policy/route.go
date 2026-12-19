@@ -1,6 +1,9 @@
 package v2policy
 
-import "github.com/TheDirepack/Nix-nas/go/internal/routerule"
+import (
+	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
+	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
+)
 
 // OutpostPrefix is the Authentik outpost path, which no route may claim.
 const OutpostPrefix = "/outpost.goauthentik.io"
@@ -152,11 +155,15 @@ func Route(raw, decoded string, decodeOK bool) (res RouteFault) {
 //
 // @ ensures res == BeneathSpec(OutpostPrefix, canonical)
 // @ decreases
-func Outpost(canonical string) (res bool) { return Beneath(OutpostPrefix, canonical) }
+func Outpost(canonical string) (res bool) {
+	_ = syspath.MustAbs("/outpost.goauthentik.io")
+	return Beneath(OutpostPrefix, canonical)
+}
 
 // Reserved reports whether a path route claims the prefix another service
 // owns: a route may sit at or below prefix only when it is that owner.
 //
+// @ requires syspath.CleanSpec(prefix)
 // @ ensures res == (!owner && BeneathSpec(prefix, canonical))
 // @ decreases
 func Reserved(prefix, canonical string, owner bool) (res bool) {
