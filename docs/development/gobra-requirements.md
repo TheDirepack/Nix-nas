@@ -56,7 +56,7 @@ The invariants are quoted from [invariants.md](invariants.md) by heading and bul
 
 Each row names the protected boundary, the code, the property in Gobra terms, and what it trusts. Stub references use `pkg.Func` (§4). Assumptions `A-n` are listed in §4.3. Tiers are defined in §3. "Ghost" means spec-only state that is erased at compile time.
 
-The tiers describe required coverage. This stage gates `internal/hardening`, `internal/syspath`, `internal/hostfs`, `internal/lineio`, `internal/secret`, `internal/unlockapi`, `internal/nassecrets`, `internal/setupkp`, `internal/setuprule`, `internal/identityrule`, `internal/identityplan`, `internal/staterule`, `internal/stateio`, `internal/backuprule`, `internal/firewallrule`, `internal/routerule`, `internal/txn`, `internal/config`, `cmd/nas-setup-storage` and `cmd/nas-zfs` with negative controls in CI (§8). Controls cover the listed mutations only, not every file of those packages. The V2 request proofs and caller/runtime evidence belong to the later V2 migration section. The remaining register describes planned obligations, not accepted proof results for this branch.
+The tiers describe required coverage. This stage gates `internal/hardening`, `internal/syspath`, `internal/hostfs`, `internal/lineio`, `internal/secret`, `internal/unlockapi`, `internal/nassecrets`, `internal/setupkp`, `internal/setuprule`, `internal/identityrule`, `internal/identityplan`, `internal/staterule`, `internal/stateio`, `internal/backuprule`, `internal/firewallrule`, `internal/routerule`, `internal/oplockrule`, `internal/opjournalrule`, `internal/txn`, `internal/config`, `cmd/nas-setup-storage` and `cmd/nas-zfs` with negative controls in CI (§8). Controls cover the listed mutations only, not every file of those packages. The V2 request proofs and caller/runtime evidence belong to the later V2 migration section. The remaining register describes planned obligations, not accepted proof results for this branch.
 
 ### 2.1 Path authority: `syspath` (group G2)
 
@@ -232,7 +232,23 @@ The tiers describe required coverage. This stage gates `internal/hardening`, `in
 | GOBRA-STO-04 | input bounds and order | `readPlan`, `readDisk`, `choice`, `number`, `execute`, `run` | the plan is plain lines, at most 64 devices and 1024 bytes a line; numbers are canonical decimals in range; argv and euid 0 are checked, then `DisableDumps`, before any stdin read | HARD-02, LINE-03 | A |
 | GOBRA-STO-05 | meaning of a device check | `verifyDevices`, `verifyDisk`, `observe` | the evidence for each disk requires a descriptor opened with `O_EXCL`, whose file is a block device, whose kernel device number is the reviewed one, that is writable, and whose whole identity equals the reviewed one | A-12; `os.Readlink` and `os.ReadFile` on sysfs | A |
 
-**Counts:** 89 tier-A and 24 tier-B requirements; 20 tier-C exclusions (§3.2).
+**Counts:** 98 tier-A and 24 tier-B requirements; 20 tier-C exclusions (§3.2).
+
+### 2.7 Privileged-operation admission: `oplockrule`, `opjournalrule` (group G3)
+
+| ID | Protects | Code | Property | Trusts | Tier |
+|---|---|---|---|---|---|
+| GOBRA-OP-01 | operation class set | `oplockrule.Known`, `Classes`, `Normalize`; `oplock.NormalizeClasses`, `KnownClasses`; `nas-operation-run` `--class` | a class is known exactly when it is one of the nine names (`KnownSpec`); `Classes` lists them in sorted order; `Normalize` rejects the first unknown class by index before it reports an empty list, and otherwise returns a nonempty list of known classes that is strictly increasing by rank (sorted, no duplicates), contains every requested class and nothing else | none | A |
+| GOBRA-OP-02 | coordination token grammar | `oplockrule.TokenValid`; `oplock.CancelReservation` | accepted exactly when the token is 32 bytes, each `0-9` or `a-f` (`TokenSpec`); uppercase, 31 or 33 bytes and non-hex are refused | none | A |
+| GOBRA-OP-03 | class coverage | `oplockrule.Covers` | `res == CoverSpec(held, requested)`: true exactly when `appliance` is held or every requested class is held (both directions: a covering lock holds `appliance` or each requested class, and a lock that does is covering) | none | A |
+| GOBRA-OP-04 | child admission to a held lock | `oplockrule.Admit`; `oplock.ValidateCoordinationToken` | `res == AdmitSpec(...)`: `Admitted` exactly when the token is well formed, another process holds the flock, the owner record carries the same token, and its class list is present and covers the request; the first failing condition names the verdict (`TokenMalformed`, `LockNotHeld`, `OtherOwner`, `NotCovered`), and `oplock` maps each to its message and acts on nothing else | the flock and the owner record are read by unverified code and passed in as facts | A |
+| GOBRA-OP-05 | launch plan | `oplockrule.Decide`; `nas-operation-run` `run` | the lock is acquired (`PlanAcquire`) only without an inherited token, outside `--validate-current`, with an action and a command; with a token the parent is validated and the command inherits it (`PlanInherit`); `--validate-current` never launches or acquires | none | A |
+| GOBRA-OP-06 | forwarded token | `oplockrule.ReplaceEnv`; `nas-operation-run` `run` | the child environment is the inherited entries without any `NAS_OPERATION_COORDINATION_TOKEN=` entry plus exactly one such entry, last, carrying the validated or newly created token; no other entry is dropped or added | none | A |
+| GOBRA-OP-07 | command lookup | `oplockrule.SearchPath`, `HasSlash`, `Candidates`; `nas-operation-run` `lookPath` | a name containing `/` is used as given and never searched; otherwise the candidates are exactly `dir/name` for each `:`-separated element of the last `PATH=` entry of the child's own environment (`/bin:/usr/bin` without one), an empty element meaning `.` | `strings.Split` (stub), `os.Stat` and execution are unverified | A |
+| GOBRA-OP-08 | journal open | `opjournalrule.Decide`; `opjournal.Open` | an existing journal resumes only when unfinished, of the known schema, of the same workflow and fingerprint, and not awaiting manual recovery; a finished journal is replaced only when its schema is known; every other combination is refused with the verdict that names the first failing check | the caller derives the facts from the decoded JSON | A |
+| GOBRA-OP-09 | journal acknowledgement and verified recovery | `opjournalrule.DecideAcknowledge`, `DecideRecover`; `opjournal.AcknowledgeManualRecovery`, `CompleteVerifiedRecoveryStep` | acknowledgement is allowed only for an existing journal of this schema and workflow awaiting recovery; completing a failed step is allowed only for an existing journal of this schema, workflow and fingerprint whose current step is that failed step under manual recovery | the caller derives the facts from the decoded JSON | A |
+
+Not verified: the flock, the owner-record file, `exec.Cmd` and the journal's JSON maps and persistence; step state writes in `opjournal` (`StartStep`, `CompleteStep`, `FailStep`) are unconditional map updates with no legality check, so they have no decision to verify.
 
 ## 3. Feasibility tiers
 
@@ -267,6 +283,8 @@ The tiers describe required coverage. This stage gates `internal/hardening`, `in
 | `internal/backuprule` | G3 | A | none | none |
 | `internal/firewallrule` | G3 | A | none | none |
 | `internal/routerule` | G3 | A | none | none |
+| `internal/oplockrule` | G3 | A | none | none |
+| `internal/opjournalrule` | G3 | A | none | keyword `exists` as a parameter name |
 | `cmd/nas-unlock-api` | G5 | B | `closeOnSignal` (signal goroutine), `usage` (`FlagSet.Usage` function field) | build-tagged duplicate declarations |
 | `cmd/nas-secrets` | G4 | B | signal goroutine, `syscall.Exec` path | `range` over a channel in a goroutine |
 | `cmd/nas-keepass-setup` | G5 | B | `processArgs` (`os.Args` read; two reads of an imported global are unrelated in Gobra) | keyword `in`, `for range n` |
@@ -411,7 +429,7 @@ Forbidden: changing error text, exit codes, argv, syscall flags, file modes, che
 - If a job sets `includes`, the list **replaces** the module list and resolves relative to the `gobra.json` directory. From `internal/x` or `cmd/x` it must be `["../../verification/stubs", "../../verification/stubs-secret", "../../verification/stubs-fs", "../../verification/stubs-unlock", "../../verification/stubs-activation", "../../verification/stubs-exec", "../.."]` (*probe*).
 - The CI job for `internal/v2request` explicitly enables consistency checking. Other jobs still inherit the module's compatibility setting. The pinned verifier reports a missing local for the deferred close in `internal/v2apply/files.go` with consistency enabled. The full `cmd/nas-v2` job also encounters parser errors in its `internal/v2spec` dependency. Treat both as open until the producing code and the consuming job pass.
 - The module default `assert_timeout` of 10 s bounds each solver query. `internal/secret`, `cmd/nas-setup-storage`, and `internal/setuprule` use 30 s, because slower CI runners once reported provable permissions or `sameDevices` assertions as missing. Before raising another limit, move the failing call into a function without the surrounding quantified facts.
-- Jobs enable consistency checking per job with `{"check_consistency": true}` (the module default stays `false`). Enabled and passing: `internal/{unlockapi,setupkp,setuprule,identityrule,identityplan,txn,config,nassecrets}`. Not enabled: `internal/secret`, because the pinned verifier aborts translation with `Consistency error: Local variable … not found` at the deferred value-returning calls in `sink.go` (`defer file.Close()`, `defer zero(buf[:])`); fixing that needs a code change beyond §5.1 R4. `cmd/*` and the remaining jobs were not probed in this stage.
+- Jobs enable consistency checking per job with `{"check_consistency": true}` (the module default stays `false`). Enabled and passing: `internal/{unlockapi,setupkp,setuprule,identityrule,identityplan,txn,config,nassecrets,oplockrule,opjournalrule}`. Not enabled: `internal/secret`, because the pinned verifier aborts translation with `Consistency error: Local variable … not found` at the deferred value-returning calls in `sink.go` (`defer file.Close()`, `defer zero(buf[:])`); fixing that needs a code change beyond §5.1 R4. `cmd/*` and the remaining jobs were not probed in this stage.
 - `cmd/nas-unlock-api`: Gobra ignores `//go:build` (*probe:* duplicate identifier), so the job sets `"only_files_with_header": true` and `policy_blackbox.go` has no `// +gobra` header. `cmd/nas-v2` and `internal/cockpitapi` also use `"only_files_with_header": true`: `cmd/nas-v2` limits verification to `comparison.go`, `cleanup.go`, and `exec_runner.go` without hitting v26.09 desugarer crashes on the full orchestration package, and `internal/cockpitapi` limits verification to `auth.go` and `ids.go` without annotating the full HTTP server/handler package. The filter also applies to every imported package except Gobra's bundled stubs (*probe:* "No files belonging to package errors"). Every stub file and every non-test Go file in each `only_files_with_header` job's transitive import closure (`cmd/nas-unlock-api`, `internal/{unlockapi,cmdexec,keepass,secret,syspath,hardening}`, `cmd/nas-v2`, and `internal/cockpitapi`) therefore starts with `// +gobra`; a new file or import in that closure needs the header too (`tests/test_go_tooling.py`). gofmt keeps the header above `//go:build`. The `input_files` job key is not an alternative: it conflicts with the module `project_root`, and without one, v26.09 config mode drops it and aborts.
 
 ### 5.4 Gobra v26.09 facts (probe-verified)
@@ -445,7 +463,7 @@ Forbidden: changing error text, exit codes, argv, syscall flags, file modes, che
 |---|---|---|---|
 | G1 `secret` | `internal/secret`, `internal/lineio`, `internal/hardening` | `go/verification/stubs-secret/` | SEC-*, LINE-*, HARD-* |
 | G2 `exec` | `internal/syspath`, `internal/cmdexec`, `internal/keepass`, `internal/config`, `cmd/nas-zfs`, `cmd/nas-setup-storage` | `go/verification/stubs/` (common) and `go/verification/stubs-exec/` | PATH-*, EXEC-*, KP-*, CFG-*, ZFS-*, STO-* |
-| G3 `fs` | `internal/hostfs`, `internal/txn`, `internal/stateio`, `internal/v2apply`, `internal/v2request`, `cmd/nas-v2` | `go/verification/stubs-fs/` | FS-*, TXN-*, STATE-*, V2-* |
+| G3 `fs` | `internal/hostfs`, `internal/txn`, `internal/stateio`, `internal/v2apply`, `internal/v2request`, `cmd/nas-v2`, `internal/oplockrule`, `internal/opjournalrule` | `go/verification/stubs-fs/` | FS-*, TXN-*, STATE-*, V2-*, OP-* |
 | G4 `activation` | `internal/nassecrets`, `cmd/nas-secrets` | `go/verification/stubs-activation/` | ACT-* |
 | G5 `unlock` | `internal/unlockapi`, `internal/cockpitapi`, `cmd/nas-unlock-api`, `cmd/nas-cockpit-api`, `internal/setupkp`, `internal/setuprule`, `internal/identityrule`, `internal/identityplan`, `cmd/nas-keepass-setup` | `go/verification/stubs-unlock/` | UNL-*, CKP-*, SKP-*, SET-*, IDN-* |
 
@@ -728,3 +746,35 @@ Each group edits only its own subsection. Format: `ID | mutation | reported erro
 | GOBRA-RT-05, separator scan | `NoPipe` ignores `\|` | Loop invariant might not be preserved: `s[j] != '\|'`. Checked by `--check-negative`. |
 | GOBRA-RT-05, empty administrator group | `AdminGroupOK` accepts the empty name | Postcondition might not hold: `res == (len(admin) > 0 && pipeFree(admin))`. Checked by `--check-negative`. |
 | GOBRA-RT-06, registry coverage | `Covers` skips the last required header | Postcondition might not hold: `hasFold(registry, requiredAt(k))`. Checked by `--check-negative`. |
+
+### 8.7 G3 `oplockrule` and `opjournalrule`
+
+| ID | Mutation | Reported error |
+|---|---|---|
+| GOBRA-OP-01, closed class set | `Known` rejects `update` | Postcondition might not hold: `res == KnownSpec(name)`. Checked by `--check-negative`. |
+| GOBRA-OP-01, sorted listing | `Classes` swaps `first-start` and `identity` | Postcondition might not hold: `res[k] == knownAt(k)`. Checked by `--check-negative`. |
+| GOBRA-OP-01, unknown class | `Normalize` stops rejecting unknown classes | Loop invariant might not be preserved: `KnownSpec(classes[j])`. Checked by `--check-negative`. |
+| GOBRA-OP-01, wrong name | `sortedNames` writes the first class instead of the marked one | Loop invariant might not be preserved: `entry[RankSpec(slots[j])]`. Checked by `--check-negative`. |
+| GOBRA-OP-01, unrequested class | `sortedNames` lists every class | Loop invariant might not be preserved: `entry[RankSpec(slots[j])]`. Checked by `--check-negative`. |
+| GOBRA-OP-01, presence | `presence` marks every class as requested | Loop invariant might not be preserved: `present[j] == (knownAt(j) elem entry)`. Checked by `--check-negative`. |
+| GOBRA-OP-02, length | `TokenValid` accepts 31 bytes | Postcondition might not hold: `res == TokenSpec(token)`. Checked by `--check-negative`. |
+| GOBRA-OP-02, uppercase | `TokenValid` accepts `A-F` | Loop invariant might not be preserved: `hexSpec(token[j])`. Checked by `--check-negative`. |
+| GOBRA-OP-03, appliance | `Covers` drops the `appliance` shortcut | Postcondition might not hold: `res == CoverSpec(seq(held), seq(requested))`. Checked by `--check-negative`. |
+| GOBRA-OP-03, every class | `Covers` skips the held-class lookup | Loop invariant might not be preserved: `seq(requested)[j] elem seq(held)`. Checked by `--check-negative`. |
+| GOBRA-OP-04, token mismatch | `Admit` ignores `recordToken != token` | Postcondition might not hold: `res == AdmitSpec(`. Checked by `--check-negative`. |
+| GOBRA-OP-04, lock free | `Admit` ignores `!lockHeld` | Postcondition might not hold: `res == AdmitSpec(`. Checked by `--check-negative`. |
+| GOBRA-OP-04, malformed class list | `Admit` ignores `!heldOK` | Postcondition might not hold: `res == AdmitSpec(`. Checked by `--check-negative`. |
+| GOBRA-OP-05, inherited token | `Decide` acquires the lock although a token is present | Postcondition might not hold: `res == PlanSpec(`. Checked by `--check-negative`. |
+| GOBRA-OP-05, empty command | `Decide` launches without a command | Postcondition might not hold: `res == PlanSpec(`. Checked by `--check-negative`. |
+| GOBRA-OP-06, repeated key | `ReplaceEnv` keeps every inherited key entry | Loop invariant might not be preserved: `!prefixed(out[j], prefix)`. Checked by `--check-negative`. |
+| GOBRA-OP-06, dropped entries | `ReplaceEnv` drops every inherited entry | Loop invariant might not be preserved: `environment[j] elem seq(out)[:n]`. Checked by `--check-negative`. |
+| GOBRA-OP-07, default path | `SearchPath` falls back to the empty path | Postcondition might not hold: `res == PathSpec(seq(environment))`. Checked by `--check-negative`. |
+| GOBRA-OP-07, slash | `HasSlash` ignores `/` | Loop invariant might not be preserved: `name[j] != '/'`. Checked by `--check-negative`. |
+| GOBRA-OP-07, empty element | `Candidates` reads an empty `PATH` element as the root of the name | Loop invariant might not be preserved: `out[j] == DirSpec(dirs[j]) + "/" + name`. Checked by `--check-negative`. |
+| GOBRA-OP-07, direct names | `Candidates` searches `PATH` for a name containing `/` | Postcondition might not hold: `direct == SlashSpec(name)`. Checked by `--check-negative`. |
+| GOBRA-OP-08, fingerprint | `Decide` resumes a journal of another fingerprint | Postcondition might not hold: `res == OpenSpec(`. Checked by `--check-negative`. |
+| GOBRA-OP-08, manual recovery | `Decide` resumes a journal awaiting manual recovery | Postcondition might not hold: `res == OpenSpec(`. Checked by `--check-negative`. |
+| GOBRA-OP-08, finished schema | `Decide` replaces a finished journal of an unknown schema | Postcondition might not hold: `res == OpenSpec(`. Checked by `--check-negative`. |
+| GOBRA-OP-09, acknowledgement | `DecideAcknowledge` acknowledges a journal that is not awaiting recovery | Postcondition might not hold: `res == AcknowledgeSpec(`. Checked by `--check-negative`. |
+| GOBRA-OP-09, recovery fingerprint | `DecideRecover` completes a step of another fingerprint | Postcondition might not hold: `res == RecoverSpec(`. Checked by `--check-negative`. |
+| GOBRA-OP-09, recovery step | `DecideRecover` completes a step that is not awaiting recovery | Postcondition might not hold: `res == RecoverSpec(`. Checked by `--check-negative`. |
