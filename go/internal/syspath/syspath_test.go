@@ -103,6 +103,12 @@ func TestOverlaps(t *testing.T) {
 	if a.Overlaps(c) || c.Overlaps(a) {
 		t.Fatalf("unexpected overlap between siblings %s and %s", a, c)
 	}
+	for _, near := range []string{"/var/lib/nas2", "/var/lib/na", "/var/lib/nbs/child", "/var/lib/nas2/child"} {
+		other := MustAbs(near)
+		if a.Overlaps(other) || other.Overlaps(a) {
+			t.Fatalf("%s must not overlap %s", a, other)
+		}
+	}
 	if !a.Overlaps(root) || !root.Overlaps(a) {
 		t.Fatalf("expected root to overlap every path")
 	}

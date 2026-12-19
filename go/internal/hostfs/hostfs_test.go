@@ -167,3 +167,17 @@ func TestMkdirExistingNeedsARealParentAndDirectory(t *testing.T) {
 		t.Fatal("changed the target of a symlink")
 	}
 }
+
+func TestFinalComponentOperationsRefuseRootAndZero(t *testing.T) {
+	for _, p := range []syspath.Abs{{}, syspath.MustAbs("/")} {
+		if err := RemoveAll(p); !errors.Is(err, unix.EINVAL) {
+			t.Errorf("RemoveAll(%q) = %v, want EINVAL", p.String(), err)
+		}
+		if err := Unlink(p); !errors.Is(err, unix.EINVAL) {
+			t.Errorf("Unlink(%q) = %v, want EINVAL", p.String(), err)
+		}
+	}
+	if err := CheckDir(syspath.Abs{}); err == nil {
+		t.Error("CheckDir accepted the zero path")
+	}
+}
