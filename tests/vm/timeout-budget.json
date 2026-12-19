@@ -8,6 +8,7 @@
     "firstRun": 1560,
     "encryptedFirstRun": 2040,
     "browserAuthorization": 900,
+    "runtimeBrowserUnlock": 600,
     "protectedRestartBrowser": 1200,
     "setupRebootLifecycle": 1800,
     "deterministicBundle": 300,
@@ -210,7 +211,7 @@
       "ordinaryWaits": 2,
       "fixedSeconds": 60,
       "timeoutKeys": [
-        "secretActivation"
+        "runtimeBrowserUnlock"
       ]
     }
   ]
