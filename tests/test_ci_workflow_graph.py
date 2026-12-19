@@ -575,7 +575,8 @@ class CiWorkflowGraphTests(unittest.TestCase):
     def test_installed_security_summary_surfaces_existing_subcheck_results(self) -> None:
         report = next(step for step in self.jobs["installed-security"]["steps"] if step.get("name") == "Report all installed-security failures")
         self.assertIn("zap-report/final-vm/logs/results.tsv", report["run"])
-        self.assertIn('"${results[@]}"', report["run"])
+        self.assertIn("| {name} | {code} |", report["run"])
+        self.assertNotIn("--tail-lines", report["run"])
 
     def test_console_evidence_is_retained_outside_hidden_cache_directories(self) -> None:
         installer = self.serialized(self.jobs["installer"])

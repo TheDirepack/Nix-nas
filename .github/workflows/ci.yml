@@ -958,12 +958,24 @@ jobs:
         env:
           CI_REPORT_TITLE: Installed appliance adversarial qualification
         run: |
-          results=()
           if [[ -f zap-report/final-vm/logs/results.tsv ]]; then
-            results=(--results zap-report/final-vm/logs/results.tsv --tail-lines 30)
+            python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          rows = []
+          for line in Path('zap-report/final-vm/logs/results.tsv').read_text().splitlines():
+              fields = line.split('\t', 6)
+              if len(fields) != 7 or fields[0] != 'zap' or fields[1] not in {'public', 'cockpit', 'unauthenticated', 'authenticated'} or not fields[3].isdigit():
+                  raise SystemExit('Invalid installed security subcheck results')
+              rows.append((fields[1], int(fields[3])))
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as summary:
+              summary.write('\n### Installed security subchecks\n\n| Check | Exit code |\n| --- | --- |\n')
+              for name, code in rows:
+                  summary.write(f'| {name} | {code} |\n')
+          PY
           fi
           python3 scripts/ci-check-report.py \
-            "${results[@]}" \
             "installed-command=${{ steps.installed-command.outcome }}" \
             "zap=${{ steps.zap.outcome }}"
 
