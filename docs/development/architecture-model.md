@@ -2,6 +2,8 @@
 
 **Code baseline:** [`99143764cf65dc72121f81db666bb14649030057`](https://github.com/TheDirepack/Nix-nas/tree/99143764cf65dc72121f81db666bb14649030057), `VERSION=0.1.26`, 2026-12-19. This is a static model recovered from executable source, module definitions, schemas, frontend code and CI configuration; existing architecture/design documentation was not used as evidence. It describes the implementation at this revision, not a proposed architecture or a running host's evaluated configuration.
 
+**State-machine atlas:** [source-linked graphs](state-machine-model.md) and [machine-readable transition model](state-machine-model.json) distinguish explicit states/typestate, implicit workflows, and derived status classifiers.
+
 ## 1. System context and execution boundaries
 
 Nix-NAS is a NixOS appliance, not a monolithic NAS server. Nix supplies the platform, built-in native services, trusted launchers and service defaults. The Go control plane compiles mutable desired state into native configuration and coordinates privileged workflows. Caddy, Authentik, systemd, ZFS and individual services enforce or execute that configuration. The web frontends are clients, not independent configuration authorities.
