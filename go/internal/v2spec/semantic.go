@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/firewallrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2policy"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2service"
@@ -25,6 +26,7 @@ func policyError(code, location, message string) error {
 
 func pathError(fault v2policy.PathFault, location string) error {
 	switch fault {
+	case v2policy.PathOK, v2policy.PathOutside: // containment is decided by the callers
 	case v2policy.PathControl:
 		return policyError("unsafe-path", location, "path contains a forbidden control character")
 	case v2policy.PathRelative:
@@ -106,6 +108,7 @@ func validateResources(resources, credentials object) error {
 		backup := resource["backup"].(object)
 		consistency, _ := backup["consistency"].(string)
 		switch v2service.Resource(scope, template, stateClass, backup["enabled"] == true, consistency, resource["dataset"] != nil) {
+		case v2service.ResourceOK: // the resource is accepted
 		case v2service.ResourceTemplate:
 			return policyError("storage-template", location+".pathTemplate", "scoped storage requires a matching template variable")
 		case v2service.ResourceBackupClass:
@@ -167,6 +170,7 @@ func validateWorkload(location string, workload object, kind string) error {
 	}
 	onDemand := workload["activation"] == "on-demand"
 	switch v2service.Workload(workloadKind, onDemand, workload["activation"] != nil, workload["idleSeconds"] != nil, schedules, kind) {
+	case v2service.WorkloadOK: // the lifecycle is accepted
 	case v2service.WorkloadIdle:
 		return policyError("workload-lifecycle", location+".idleSeconds", "on-demand daemons require idleSeconds")
 	case v2service.WorkloadSchedules:
@@ -193,6 +197,13 @@ func servicePolicy(service, profiles object) object {
 func validateServicePolicy(location string, service, profiles object) error {
 	profile, hasProfile := service["networkProfile"].(string)
 	policy := servicePolicy(service, profiles)
+	hostPorts, _ := policy["allowedHostPorts"].([]any)
+	for i, value := range hostPorts {
+		port := portNumber(value)
+		if firewallrule.ClaimsSensitive(port, port, "tcp") || firewallrule.ClaimsSensitive(port, port, "udp") {
+			return policyError("network-policy", fmt.Sprintf("%s.network.allowedHostPorts[%d]", location, i), "an isolated workload cannot reach ssh or mDNS on the host")
+		}
+	}
 	mode, _ := policy["mode"].(string)
 	runtime, _ := service["runtime"].(object)["type"].(string)
 	kind, _ := service["workload"].(object)["kind"].(string)
@@ -203,6 +214,7 @@ func validateServicePolicy(location string, service, profiles object) error {
 		policy["vlanId"] != nil, mode, v2service.ManagedBridge(service["managed"] == true, runtime),
 		kind == "session", len(routes) != 0 || len(listeners) != 0,
 	) {
+	case v2service.NetworkOK: // the network policy is accepted
 	case v2service.NetworkBoth:
 		return policyError("network-policy", location, "use either network or networkProfile")
 	case v2service.NetworkUnknownProfile:
@@ -234,6 +246,7 @@ func validateAttachments(location string, service, resources, credentials object
 			return err
 		}
 		switch v2service.Attach(runtime, mounts, mount, attachment["target"] != nil, attachment["mountTag"] != nil) {
+		case v2service.AttachOK: // the mount is accepted
 		case v2service.AttachConflict:
 			return policyError("storage-conflict", path+".mountPath", "conflicting storage mount target")
 		case v2service.AttachTarget:
@@ -269,6 +282,7 @@ func validateAttachments(location string, service, resources, credentials object
 		mode, _ := accelerator["mode"].(string)
 		device, _ := accelerator["device"].(string)
 		switch v2service.Accelerator(runtime, mode, device, accelerator["target"] != nil) {
+		case v2service.AcceleratorOK: // the accelerator is accepted
 		case v2service.AcceleratorPassthrough:
 			return policyError("gpu-passthrough", path, "VM GPUs require passthrough and an explicit PCI selector")
 		case v2service.AcceleratorTarget:

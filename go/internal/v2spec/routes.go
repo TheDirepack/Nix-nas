@@ -13,6 +13,7 @@ import (
 
 	"golang.org/x/text/cases"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/firewallrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2policy"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2service"
@@ -120,6 +121,7 @@ func seededLegacyRouteShape(route object, path legacyRoutePath) bool {
 func canonicalRoute(value, location string) (string, error) {
 	decoded, err := url.PathUnescape(value)
 	switch v2policy.Route(value, decoded, err == nil && utf8.ValidString(decoded)) {
+	case v2policy.RouteOK: // the decoded path is canonicalized below
 	case v2policy.RouteRelative:
 		return "", policyError("route-path", location, "route path must be absolute")
 	case v2policy.RouteUnsafe:
@@ -159,6 +161,7 @@ func cockpitTarget(target object, location string) (bool, error) {
 
 func registerRoute(paths map[string]string, canonical, owner, location string) error {
 	switch v2policy.Register(slices.Collect(maps.Keys(paths)), canonical) {
+	case v2policy.RegisterOK: // the route is claimed below
 	case v2policy.RegisterConflict:
 		return documentError("route-conflict", location, fmt.Errorf("route already used by %s", paths[canonical]))
 	case v2policy.RegisterOverlap:
@@ -191,6 +194,7 @@ func (registry routeRegistry) add(serviceID, routeID string, route object, capab
 	mode, _ := auth["mode"].(string)
 	capability, _ := auth["capability"].(string)
 	switch v2policy.RouteAuth(mode, auth["capability"] != nil, capability, capabilities) {
+	case v2policy.AuthOK: // the declared capability is authorized
 	case v2policy.AuthMode:
 		return policyError("route-auth", location+".auth.mode", "unknown route authentication mode")
 	case v2policy.AuthUndeclared:
@@ -272,7 +276,7 @@ func portNumber(value any) int {
 	}
 }
 
-func registerListener(listeners map[socketKey]string, listener object, owner, location string) error {
+func registerListener(listeners map[socketKey]string, listener object, owner, location string, hostNetwork bool) error {
 	exposure := listener["exposure"].(object)
 	first, last := portNumber(exposure["port"]), portNumber(exposure["port"])
 	single := exposure["port"] != nil
@@ -281,12 +285,18 @@ func registerListener(listeners map[socketKey]string, listener object, owner, lo
 	}
 	protocol := listener["protocol"].(string)
 	switch v2service.Listener(single, first, last, listener["targetPort"] != nil, protocol) {
+	case v2service.ListenerOK: // the port range is open below
 	case v2service.ListenerRange:
 		return policyError("listener-range", location+".exposure", "listener range end precedes its start")
 	case v2service.ListenerTargetPort:
 		return policyError("listener-target-port", location+".targetPort", "remapping requires a single exposed port")
 	case v2service.ListenerReserved:
 		return policyError("listener-reserved", location+".exposure", "listener claims a port the appliance management plane owns")
+	}
+	// On the host network targetPort becomes a firewalld forward to a host
+	// port; in an isolated network it is the container's own port.
+	if target := listener["targetPort"]; hostNetwork && target != nil && firewallrule.ClaimsManagement(portNumber(target), portNumber(target), protocol) {
+		return policyError("listener-reserved", location+".targetPort", "listener redirects to a port the appliance management plane owns")
 	}
 	for port := first; port <= last; port++ {
 		key := socketKey{protocol: protocol, port: port}
@@ -315,8 +325,10 @@ func validateRoutesAndListeners(services, profiles object, ids []string) error {
 			}
 		}
 		bindings := service["listeners"].(object)
+		mode := servicePolicy(service, profiles)["mode"]
+		hostNetwork := mode != "isolated" && mode != "none"
 		for _, listenerID := range slices.Sorted(maps.Keys(bindings)) {
-			if err := registerListener(listeners, bindings[listenerID].(object), id+":"+listenerID, location+".listeners."+listenerID); err != nil {
+			if err := registerListener(listeners, bindings[listenerID].(object), id+":"+listenerID, location+".listeners."+listenerID, hostNetwork); err != nil {
 				return err
 			}
 		}

@@ -118,6 +118,7 @@ func NormalizeClasses(classes []string) ([]string, error) {
 		return nil, &ValueError{Message: "Unknown appliance operation class: " + classes[at]}
 	case oplockrule.ClassesEmpty:
 		return nil, &ValueError{Message: "At least one operation class is required"}
+	case oplockrule.ClassesValid:
 	}
 	return normalized, nil
 }

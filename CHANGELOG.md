@@ -16,21 +16,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - First-start job requests, setup password files and the ntfy credential files are read through one checked reader (`internal/privfile`): `O_NOFOLLOW`, regular file, no group or other access, owned by the invoking user (root for a root worker), in a directory owned by root or that user and not group- or other-writable; symlinked parent components are allowed.
 - The offline V2 editor refuses to replace an existing authority file without its expected revision.
 
-## 0.1.21 — 2026-12-16
+## 0.1.23 — 2026-12-16
 
 ### Changed
 
 - Gobra: Managed Services V2 policy decisions are verified in the new `internal/v2policy` and `internal/v2service`: host paths stay under their root with no traversal, storage, attachment and credential shape, runtime command and unit rules, listener ranges that never claim management ports, network and isolation rules, route path encoding, reserved prefixes, overlap and authentication, capability, credential and GPU references, and dependency edges (GOBRA-V2P-01..11).
 - V2 route paths refuse `{` and `}` (raw or percent-encoded), so an application route cannot inject a Caddy placeholder into a path matcher.
 
-## 0.1.20 — 2026-12-16
+## 0.1.22 — 2026-12-18
 
 ### Changed
 
 - Gobra: state-bundle restore decisions are verified in the new `internal/restorerule`: archive member admission (only regular files and directories; links, devices, FIFOs, sparse and extended headers refused), registry authority resolution with no default, exact manifest-to-payload coverage, per-payload digest equality before commit, the schema/registry/producer version gate, and rollback pruning that never removes a pinned bundle (GOBRA-STATE-09..13).
 - State restore refuses a manifest entry for an authority missing from the registry instead of resolving it to an empty authority.
 
-## 0.1.19 — 2026-12-16
+## 0.1.21 — 2026-12-18
 
 ### Changed
 
@@ -38,26 +38,39 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Gobra: the operation journal's resume/replace/refuse and manual-recovery guards are verified in the new `internal/opjournalrule` (GOBRA-OP-08..09).
 - `nas-operation-run` forwards exactly one coordination-token environment entry on both the new-lock and inherited-token paths.
 
-## 0.1.18 — 2026-12-16
+## 0.1.20 — 2026-12-18
 
 ### Changed
 
 - Identity: five reconciliation decisions used stale reads and are fixed: the automation role could go to a replaced account, an account update dropped groups assigned mid-run, an account that lost its managed mark could be deactivated, and Syncthing folders or devices created after the read were overwritten.
 - Gobra: every mutating Authentik and Syncthing request now needs a single-use approval minted from the state just read by the new verified package `internal/identityplan` (GOBRA-IDN-09..12); the identity HTTP clients accept nothing else (GOBRA-IDN-13, type-checker enforced).
 
-## 0.1.17 — 2026-12-16
+## 0.1.19 — 2026-12-18
+
+### Changed
+
+- Security: the managed-apply path now enforces the same identity admission as `caddy-project`. `nas-v2 apply` refuses an empty or `|`-containing `NAS_IDENTITY_ADMIN_GROUP` instead of rendering a Caddy matcher that admits users with no groups or spans two group entries, and it refuses a trusted identity-header registry that omits any of the ten headers an identity route writes or copies instead of leaving a client-supplied identity header unstripped. The portal projection refuses the same administrator-group values, so `portal.json` cannot expose identity-protected entries through an empty-group ACL.
+
+## 0.1.18 — 2026-12-18
 
 ### Changed
 
 - Security: `caddy-project` accepted an empty `--admin-group`, which made every identity route admit any authenticated user without groups, and an administrator group containing `|`, which could match across two group entries. Both now exit 2, and an identity-header registry that omits a header identity routes write is refused.
 - Gobra: new verified package `internal/routerule` (GOBRA-RT-01..06): the closed auth-mode set, a directive plan that strips client identity headers first and proxies last and once with the Authentik gates in order, static and trusted header admission against the registry, no upstream auth on on-demand routes, and the whole-entry capability gate. The Caddy renderer emits each route from that plan; output is otherwise byte-identical.
 
-## 0.1.16 — 2026-12-16
+## 0.1.17 — 2026-12-18
 
 ### Changed
 
 - Cleanup: the Python service modules replaced by the Go control plane (`nas_common`, `nas_logging`, `nas_operation_journal`, `nas_operation_lock`, `nas_setup_config`, `nas_setup_first_start`, `nas_syncthing_devices`) and the tests that only exercised them are deleted; behaviour they covered without a Go equivalent is now covered by new Go unit and fuzz tests.
 - CI: the Python coverage gate and the `coverage-diff` job are removed because no Python service code remains to measure; Go coverage floors stay enforced by `scripts/go-coverage.py`.
+
+## 0.1.16 — 2026-12-18
+
+### Changed
+
+- ZFS: `nas-zfs-unlock` treats a concurrent pool import as success. If `zpool import -N` fails because another process imported the pool after `zpool list` reported it absent, unlock re-checks `zpool list` and continues instead of failing; a genuinely failed import still fails.
+- Docs: the install guide now requires installing the Caddy internal-CA certificate before entering any password instead of accepting the browser warning, declares the recovery user's password hash through a root-only `hashedPasswordFile` instead of an inline store-visible `hashedPassword`, extracts the release archive's single top-level directory into place, points the optional Disko run at `installation/disko-os-disk-example.nix`, and adds the tested swap-file and password-file commands to the install phase.
 
 ## 0.1.15 — 2026-12-16
 
@@ -70,7 +83,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- Runtime: the appliance no longer ships or runs Python outside the Authentik blueprint. The alertmanager-ntfy credential renderer is the Go command `nas-alertmanager-ntfy-config` (no-follow open, private-mode check, verified secret types, atomic 0400 publish); libvirt pool parsing uses xmllint, the update probe decoder uses jq, and `pkgs.python3` left the setup, Cockpit API, preflight and update runtimes.
+- Runtime: the appliance's own control-plane code no longer runs Python; upstream packages that are Python applications (Authentik, CopyParty, `nixos-rebuild-ng`) still bring their own interpreter. The alertmanager-ntfy credential renderer is the Go command `nas-alertmanager-ntfy-config` (final component opened with `O_NOFOLLOW` in a directory only root can modify, private-mode check, verified secret types, atomic 0400 publish); libvirt pool parsing uses xmllint, the update probe decoder uses jq, and `pkgs.python3` left the setup, Cockpit API, preflight and update runtimes. `nas-update` now runs the candidate's installed-safe preflight (`NAS_PREFLIGHT_INSTALLED=1`) instead of the maintainer preflight, which needs Python and Node, and installed preflight skips the opt-in fuzz step.
 - Reliability: 28 shell pipelines of the form `producer | grep -q` raced with SIGPIPE under pipefail and could fail, or under `!` pass, at random, including the guest check that the root Cockpit TCP listener is absent. They now read their whole input, and a contract test refuses the pattern.
 
 ## 0.1.13 — 2026-12-16
@@ -79,7 +92,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Firewall: the remote-admin policy now keeps every port the appliance zone owns (SSH, HTTP, HTTPS, HTTP/3 and mDNS) reachable from the LAN once host listeners exist; previously HTTP, HTTP/3 and mDNS were dropped.
 - Firewall: listeners, forwards and applied manifests can no longer claim or redirect an appliance management port. `nas-v2 validate` refuses such a listener (`listener-reserved`), the projection refuses it again, and `firewalld-reconcile` refuses a manifest without exactly one correct management policy before calling `firewall-cmd`.
-- Gobra: new verified package `internal/firewallrule` (GOBRA-FW-01..04) with negative controls.
+- Firewall: `firewalld-reconcile` takes the configured LAN zone (`--lan-zone`) and refuses a management policy from any other ingress zone or with rich rules. Other policies with egress `HOST` cannot open a management port from the LAN, and V2 zones cannot reach SSH or mDNS on the host; forward targets and rich-rule ports count, and a portless rich rule counts as every port. V2 zones can still reach HTTP and HTTPS on the host, so the single sign-on proxy keeps working.
+- Managed services V2: a host-network listener whose `targetPort` is a management port, and `allowedHostPorts` naming SSH or mDNS, are refused at validation and again at projection.
+- Gobra: new verified package `internal/firewallrule` (GOBRA-FW-01..05) with negative controls.
 
 ## 0.1.12 — 2026-12-16
 

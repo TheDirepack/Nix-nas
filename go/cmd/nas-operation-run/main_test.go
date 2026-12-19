@@ -383,13 +383,16 @@ func TestInheritedDuplicateTokenEntriesForwardOnlyTheValidatedToken(t *testing.T
 	}
 	defer parent.Release()
 	token := parent.Active.CoordinationToken
-	out := filepath.Join(t.TempDir(), "token")
+	out := filepath.Join(t.TempDir(), "env")
 	// Only a raw fork can present a repeated key; the Go runtime keeps the first.
 	environment := append(removeEnv(os.Environ(), oplock.CoordinationTokenEnv),
 		"NAS_OPERATION_RUN_TEST_MAIN=1", "NAS_OPERATION_ROOT="+root,
 		oplock.CoordinationTokenEnv+"="+token, oplock.CoordinationTokenEnv+"=not-the-token")
+	// The child dumps its raw environment so the test can count the actual
+	// entries: reading "$TOKEN" alone would also pass if duplicates survived and
+	// the shell happened to expand the valid one.
 	argv := []string{os.Args[0], "--action", "nested", "--class", "state", "--", "bash", "-c",
-		`printf %s "$` + oplock.CoordinationTokenEnv + `" > "$1"`, "sh", out}
+		`env > "$1"`, "sh", out}
 	pid, err := syscall.ForkExec(os.Args[0], argv, &syscall.ProcAttr{
 		Env: environment, Files: []uintptr{os.Stdin.Fd(), os.Stdout.Fd(), os.Stderr.Fd()},
 	})
@@ -400,8 +403,23 @@ func TestInheritedDuplicateTokenEntriesForwardOnlyTheValidatedToken(t *testing.T
 	if _, err := syscall.Wait4(pid, &status, 0, nil); err != nil || status.ExitStatus() != 0 {
 		t.Fatalf("wait: %v, status %v", err, status)
 	}
-	if got, _ := os.ReadFile(out); string(got) != token {
-		t.Fatalf("child saw token %q, validated %q", got, token)
+	raw, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix := oplock.CoordinationTokenEnv + "="
+	entries := 0
+	for _, line := range strings.Split(string(raw), "\n") {
+		if !strings.HasPrefix(line, prefix) {
+			continue
+		}
+		entries++
+		if strings.TrimPrefix(line, prefix) != token {
+			t.Fatalf("child saw entry %q, validated %q", line, token)
+		}
+	}
+	if entries != 1 {
+		t.Fatalf("child saw %d %s entries, want exactly one", entries, oplock.CoordinationTokenEnv)
 	}
 }
 

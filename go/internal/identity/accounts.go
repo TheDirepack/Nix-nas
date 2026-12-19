@@ -547,11 +547,18 @@ func runAccountPlan(a Authentik, cfg Config, journal *opjournal.OperationJournal
 
 // accountRefusal explains a refused account request.
 func accountRefusal(refusal identityplan.Refusal, username string) error {
+	// Only two refusals get custom wording; the rest share refused()'s text,
+	// and Approved never reaches here.
+	//exhaustive:ignore
 	switch refusal {
 	case identityplan.NoOtherAdministrator:
 		return syncErr("Refusing to demote or deactivate %s: no other enabled explicit %s administrator", username, RoleAdmin())
 	case identityplan.Foreign:
 		return syncErr("Refusing to deactivate %s: it is not managed by account setup", username)
+	case identityplan.Approved, identityplan.Spent, identityplan.Reserved,
+		identityplan.Invalid, identityplan.Role, identityplan.Exists,
+		identityplan.NotDeletable, identityplan.Policy, identityplan.NotNeeded:
+		// Every other verdict is rendered by refused below.
 	}
 	return refused(refusal, username)
 }
