@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## 0.1.24 — 2026-12-17
+## 0.1.26 — 2026-12-19
 
 ### Security
 
@@ -16,6 +16,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - Gobra: listeners require ordered bounds in 1–65535, equal bounds for a single port, and TCP or UDP, an unknown workload kind or dependency condition is refused, a VM GPU needs the full `pci:DDDD:BB:SS.F` address that the libvirt projection accepts and a non-VM GPU requires shared mode, `Executable` requires a clean path, `ReserveNode` is total for any budget, `Beneath`, `Contained` and `Reserved` require a clean root, and `NewUnit` states its suffix rule exactly.
+
+## 0.1.24 — 2026-12-18
+
+### Changed
+
+- Gobra negative controls are complete: every package with a `gobra.json` (now including `cmd/nas-keepass-setup`, `cmd/nas-secrets` and `cmd/nas-unlock-api`) has controls, a negative run fails when any verified file with a postcondition has no mutation, the shard builder fails on a control without a job, and the requirements register lists every requirement without a control with its reason.
 
 ## 0.1.23 — 2026-12-16
 

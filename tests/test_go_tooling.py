@@ -220,12 +220,13 @@ class GoToolingTests(unittest.TestCase):
         script = (ROOT / "scripts/gobra-check.sh").read_text(encoding="utf-8")
         declared = re.search(r"negative_packages=\((.*?)\)", script, re.S)
         assert declared is not None
-        controls = {name for name in declared.group(1).split() if (go / name / "gobra.json").exists()}
+        controls = set(declared.group(1).split())
         jobs = {
             path.parent.relative_to(go).as_posix()
             for path in go.rglob("gobra.json")
             if "verification" not in path.relative_to(go).parts
         }
+        self.assertEqual(controls, jobs, "every Gobra job needs negative controls and every control needs a job")
         workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         matrix = re.search(r"(?m)^        shard: \[([0-9, ]+)\]$", workflow)
         assert matrix is not None
@@ -242,6 +243,42 @@ class GoToolingTests(unittest.TestCase):
         expected = {f"baseline {job}" for job in jobs} | {f"negative {name}" for name in controls}
         self.assertEqual(sorted(units), sorted(expected))
         self.assertIn('timeout --kill-after=30 "$proof_timeout"', script)
+
+    def test_every_postcondition_file_has_a_negative_control(self) -> None:
+        go = ROOT / "go"
+        script = (ROOT / "scripts/gobra-check.sh").read_text(encoding="utf-8")
+        blocks = re.findall(r'if \[\[ "\$negative_job" == (\S+) \]\]; then\n(.*?)\n    finish_negative\n', script, re.S)
+        mutated = {name: set(re.findall(r"check_mutation (\w+) ", body)) for name, body in blocks}
+        declared = re.search(r"negative_packages=\((.*?)\)", script, re.S)
+        assert declared is not None
+        self.assertEqual(set(declared.group(1).split()), set(mutated), "every negative package needs one block")
+        for package, sources in mutated.items():
+            directory = go / package
+            header_only = json.loads((directory / "gobra.json").read_text(encoding="utf-8")).get(
+                "only_files_with_header"
+            )
+            for path in sorted(directory.glob("*.go")):
+                text = path.read_text(encoding="utf-8")
+                if path.name.endswith("_test.go") or (header_only and not re.search(r"(?m)^// \+gobra$", text)):
+                    continue
+                if re.search(r"(?m)^\s*// @ ensures", text):
+                    with self.subTest(package=package, file=path.name):
+                        self.assertIn(path.stem, sources)
+            for source in sources:
+                with self.subTest(package=package, mutated=source):
+                    self.assertTrue((directory / f"{source}.go").exists())
+
+    def test_shard_builder_refuses_a_control_without_a_job(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = pathlib.Path(raw)
+            (root / "scripts").mkdir()
+            (root / "go/internal/hardening").mkdir(parents=True)
+            script = root / "scripts/gobra-check.sh"
+            script.write_text((ROOT / "scripts/gobra-check.sh").read_text(encoding="utf-8"), encoding="utf-8")
+            script.chmod(0o755)
+            result = subprocess.run([script, "--list-shard", "0/1"], capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("has no gobra.json", result.stderr)
 
     def test_proof_cache_replays_only_identical_verifier_inputs(self) -> None:
         script = ROOT / "scripts/gobra-check.sh"
