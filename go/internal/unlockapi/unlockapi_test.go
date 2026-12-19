@@ -103,7 +103,7 @@ func TestGroupHeaderParsing(t *testing.T) {
 }
 
 func TestOutcomeMappingIsExhaustive(t *testing.T) {
-	want := map[Outcome]int{Activated: 200, WrongPassword: 401, ActivationFailed: 500, RecoveryRequired: 500, RolledBack: 500, TimedOut: 504}
+	want := map[Outcome]int{Activated: 200, WrongPassword: 401, ActivationFailed: 500, RecoveryRequired: 500, RolledBack: 500, RollbackIncomplete: 500, CommitCleanupFailed: 500, TimedOut: 504}
 	for o, status := range want {
 		if o.status() != status {
 			t.Errorf("%d -> %d", o, o.status())
@@ -243,12 +243,22 @@ func TestActivatorMapsStatusesAndLogsOnlyTheTail(t *testing.T) {
 		err  error
 		want Outcome
 	}{
-		{cmdexec.Result{Code: 0}, nil, Activated},
-		{cmdexec.Result{Code: 75}, nil, WrongPassword},
-		{cmdexec.Result{Code: 1, Stderr: []byte("Unable to unlock the KeePassXC database.\n")}, nil, ActivationFailed},
-		{cmdexec.Result{Code: 71, Stderr: []byte("Protected service target failed to start\n")}, nil, ActivationFailed},
+		{cmdexec.Result{Code: 0, Stdout: []byte("pre-transaction\ntransaction-started\ncommitting\ncommitted\ncomplete\n")}, nil, Activated},
+		{cmdexec.Result{Code: 75, Stdout: []byte("pre-transaction\ncomplete\n")}, nil, WrongPassword},
+		{cmdexec.Result{Code: 1, Stdout: []byte("pre-transaction\ncomplete\n")}, nil, ActivationFailed},
+		{cmdexec.Result{Code: 71, Stdout: []byte("pre-transaction\ntransaction-started\nrolled-back\ncomplete\n")}, nil, RolledBack},
+		{cmdexec.Result{Code: 125, Stdout: []byte("pre-transaction\ntransaction-started\nrollback-incomplete\ncomplete\n")}, nil, RollbackIncomplete},
+		{cmdexec.Result{Code: 125, Stdout: []byte("pre-transaction\ntransaction-started\ncommitting\ncommit-cleanup-failed\ncomplete\n")}, nil, CommitCleanupFailed},
+		{cmdexec.Result{Code: 71, Stdout: []byte("pre-transaction\ntransaction-started\ncomplete\n")}, nil, RecoveryRequired},
+		{cmdexec.Result{Code: 71, Stdout: []byte("pre-transaction\ntransaction-started\nrolled-back\n")}, nil, RecoveryRequired},
+		{cmdexec.Result{Code: 71, Stdout: []byte("pre-transaction\ntransaction-started\nrolled-back\ncomplete\nextra\n")}, nil, RecoveryRequired},
+		{cmdexec.Result{Code: 0, Stdout: []byte("pre-transaction\ntransaction-started\nrolled-back\ncomplete\n")}, nil, RecoveryRequired},
+		{cmdexec.Result{Code: 71, Stdout: []byte("pre-transaction\ntransaction-started\ncommitting\ncommitted\ncomplete\n")}, nil, RecoveryRequired},
+		{cmdexec.Result{Code: 143, Stdout: []byte("pre-transaction\ntransaction-started\nrolled-back\ncomplete\n")}, nil, RecoveryRequired},
+		{cmdexec.Result{Code: 0}, nil, RecoveryRequired},
 		{cmdexec.Result{Code: 125}, nil, RecoveryRequired},
 		{cmdexec.Result{Code: 143}, context.DeadlineExceeded, TimedOut},
+		{cmdexec.Result{Code: 143}, context.Canceled, RecoveryRequired},
 	} {
 		log := &nopLog{}
 		h := &Host{NASSecrets: "nas-secrets", Runner: &fakeRunner{res: c.res, err: c.err}, Log: log}

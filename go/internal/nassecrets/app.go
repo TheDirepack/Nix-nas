@@ -112,12 +112,14 @@ func fprintln(w io.Writer, format string, args []any) { _, _ = fmt.Fprintf(w, fo
 
 // App carries the process context of one nas-secrets invocation.
 type App struct {
-	S    *config.Settings
-	R    cmdexec.Runner
-	In   *lineio.Stdin
-	Out  io.Writer
-	Err  io.Writer
-	HTTP *http.Client
+	S   *config.Settings
+	R   cmdexec.Runner
+	In  *lineio.Stdin
+	Out io.Writer
+	Err io.Writer
+	// Outcome is an optional machine-readable activation transaction stream.
+	Outcome io.Writer
+	HTTP    *http.Client
 	// Escalates reports whether privileged commands go through sudo.
 	Escalates bool
 	UID, GID  int
@@ -152,6 +154,15 @@ pure func ValidSettings(s *config.Settings) bool {
 func (a *App) say(format string, args ...any) {
 	// @ unfold acc(a.Inv(), _)
 	fprintln(a.Out, format, args)
+}
+
+// @ requires acc(a.Inv(), _)
+// @ decreases
+func (a *App) outcome(phase string) {
+	// @ unfold acc(a.Inv(), _)
+	if a.Outcome != nil {
+		fprintln(a.Outcome, "%s", []any{phase})
+	}
 }
 
 // @ requires forall i int :: { &args[i] } 0 <= i && i < len(args) ==> acc(&args[i], _)

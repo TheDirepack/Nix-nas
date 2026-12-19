@@ -53,11 +53,15 @@ class Fixture:
             "#!/bin/sh\n"
             f'echo "nas-secrets $*" >> "{self.calls}"\n'
             f'IFS= read -r line; printf "%s\\n" "$line" >> "{self.stdin}"\n'
-            f'if [ "$line" = "{PASSWORD}" ]; then : > "{self.ready}"; exit 0; fi\n'
-            'if [ "$line" = "explode" ]; then echo "Protected service target failed to start" >&2; exit 71; fi\n'
+            f'if [ "$line" = "{PASSWORD}" ]; then : > "{self.ready}"; printf "pre-transaction\\ntransaction-started\\ncommitting\\ncommitted\\ncomplete\\n"; exit 0; fi\n'
+            'if [ "$line" = "explode" ]; then echo "Protected service target failed to start" >&2; printf "pre-transaction\\ncomplete\\n"; exit 71; fi\n'
             'if [ "$line" = "recovery" ]; then exit 125; fi\n'
+            'if [ "$line" = "rolled back" ]; then printf "pre-transaction\\ntransaction-started\\nrolled-back\\ncomplete\\n"; exit 71; fi\n'
+            'if [ "$line" = "incomplete" ]; then printf "pre-transaction\\ntransaction-started\\nrollback-incomplete\\ncomplete\\n"; exit 125; fi\n'
+            'if [ "$line" = "committed" ]; then printf "pre-transaction\\ntransaction-started\\ncommitting\\ncommit-cleanup-failed\\ncomplete\\n"; exit 125; fi\n'
             'if [ "$line" = "slow down" ]; then trap \'kill "$sleeper"; wait "$sleeper"; sleep 0.1; echo rolled-back >> "$FAKE_ACTIVATION_LOG"; exit 143\' TERM; sleep 30 >/dev/null 2>&1 & sleeper=$!; wait "$sleeper"; fi\n'
             'echo "Unable to unlock the KeePassXC database." >&2\n'
+            'printf "pre-transaction\\ncomplete\\n"\n'
             "exit 75\n",
             encoding="utf-8",
         )
@@ -198,7 +202,7 @@ class UnlockApiTests(unittest.TestCase):
         status, body, _ = self.request("POST", "/unlock/api/activate", PASSWORD)
         self.assertEqual(status, 200, body)
         self.assertEqual(body, {"locked": False, "unlocked": True})
-        self.assertEqual(self.fixture.log(), ["nas-secrets activate-stdin"])
+        self.assertEqual(self.fixture.log(), ["nas-secrets activate-stdin-report"])
         self.assertEqual(self.fixture.stdin.read_text(encoding="utf-8"), PASSWORD + "\n")
         self.assertTrue(self.fixture.ready.exists())
 
@@ -214,7 +218,7 @@ class UnlockApiTests(unittest.TestCase):
     def test_activation_failure_is_reported_without_details(self) -> None:
         status, body, _ = self.request("POST", "/unlock/api/activate", "explode")
         self.assertEqual(status, 500)
-        self.assertIn("recovery state is unknown", str(body["error"]))
+        self.assertIn("before the transaction began", str(body["error"]))
         self.assertIn("status 71", str(body["error"]))
         self.assertNotIn("Protected service target", str(body["error"]))
 
@@ -223,13 +227,28 @@ class UnlockApiTests(unittest.TestCase):
         self.assertEqual(status, 500)
         self.assertIn("manual recovery", str(body["error"]))
 
+    def test_confirmed_rollback_is_reported(self) -> None:
+        status, body, _ = self.request("POST", "/unlock/api/activate", "rolled back")
+        self.assertEqual(status, 500)
+        self.assertIn("was rolled back", str(body["error"]))
+
+    def test_incomplete_rollback_is_reported(self) -> None:
+        status, body, _ = self.request("POST", "/unlock/api/activate", "incomplete")
+        self.assertEqual(status, 500)
+        self.assertIn("rollback was incomplete", str(body["error"]))
+
+    def test_committed_cleanup_failure_is_reported(self) -> None:
+        status, body, _ = self.request("POST", "/unlock/api/activate", "committed")
+        self.assertEqual(status, 500)
+        self.assertIn("committed, but cleanup failed", str(body["error"]))
+
     def test_failures_back_off(self) -> None:
         self.request("POST", "/unlock/api/activate", "wrong one")
         status, body, response = self.request("POST", "/unlock/api/activate", PASSWORD)
         self.assertEqual(status, 429, body)
         self.assertGreater(int(response.getheader("Retry-After") or 0), 0)
         self.assertFalse(self.fixture.ready.exists())
-        self.assertEqual(self.fixture.log().count("nas-secrets activate-stdin"), 1)
+        self.assertEqual(self.fixture.log().count("nas-secrets activate-stdin-report"), 1)
         status, body, _ = self.request("GET", "/unlock/api/status")
         self.assertGreater(int(str(body["retryAfterSeconds"])), 0)
 

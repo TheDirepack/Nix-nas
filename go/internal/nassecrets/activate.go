@@ -246,7 +246,10 @@ func formatFail(err error) (res error) { return fail(ExitFailure, "%s", err) }
 // @ requires ctx != nil && acc(a.Inv(), _) && validMode(mode) && (src == FromTerminal || src == FromStdin)
 // @ preserves a.StdinMem()
 func (a *App) Activate(ctx context.Context, mode Mode, src PasswordSource) txn.Exit {
-	return a.activate(ctx, mode, src)
+	a.outcome("pre-transaction")
+	status := a.activate(ctx, mode, src)
+	a.outcome("complete")
+	return status
 }
 
 // asFail is errors.As for *Fail.
@@ -342,7 +345,10 @@ func (s *SignalExit) Error() string { return "interrupted by signal" }
 // @ ensures res == r.Status
 func (a *App) finish(r txn.RolledBack) (res txn.Exit) {
 	if !r.Complete {
+		a.outcome("rollback-incomplete")
 		a.warn("Secret activation failed and rollback was incomplete.")
+	} else {
+		a.outcome("rolled-back")
 	}
 	return r.Status
 }
@@ -485,6 +491,7 @@ func (a *App) activate(ctx context.Context, mode Mode, src PasswordSource) txn.E
 	}
 	defer closeRoot(localRoot)
 
+	a.outcome("transaction-started")
 	txDir /*@@@*/, err := a.transactionDir(ctx)
 	if err != nil {
 		return a.report(ctx, err)
@@ -535,11 +542,14 @@ func (v *activation) execute(ctx context.Context, tx *txn.Staged, rootStage sysp
 	if err := v.startServices(ctx, swapped); err != nil {
 		return a.finish(swapped.Abort(a.report(ctx, err)))
 	}
+	a.outcome("committing")
 	committed, cleanupErr := swapped.Commit(ctx)
 	if cleanupErr != nil {
+		a.outcome("commit-cleanup-failed")
 		// @ assert ExitManualRecovery == 125
 		return ExitManualRecovery
 	}
+	a.outcome("committed")
 	if err := v.afterCommit(ctx, committed); err != nil {
 		return a.report(ctx, err)
 	}
