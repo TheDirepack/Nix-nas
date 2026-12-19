@@ -1,6 +1,6 @@
 # Pure Restic repository policy shared by evaluation-time validation, the
 # Restic units, and the runtime policy consumed by nas-backup-status.
-{ lib }:
+{ lib, requireIndependentCopy ? true }:
 cfg:
 let
   backup = cfg.backup;
@@ -31,7 +31,7 @@ rec {
       message = "nas.backup.localRepository is local rollback storage, not an independent backup. Set nas.backup.repositoryFile to a private file naming an off-pool Restic repository (any Restic backend, including rclone:<remote>:<path>), or set nas.backup.allowSamePoolRepository = true to accept rollback-only protection.";
     }
     {
-      assertion = !cfg.installationReady || cfg.testing.installationReadyFixture || independentCopyConfigured;
+      assertion = !cfg.installationReady || !requireIndependentCopy || independentCopyConfigured;
       message = "installationReady requires an off-pool Restic repository (nas.backup.repositoryFile) or enabled ZFS replication.";
     }
     {

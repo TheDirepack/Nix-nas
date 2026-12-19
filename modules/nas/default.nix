@@ -38,4 +38,5 @@
   ];
 
   _module.args.nasInternal = import ./internal { inherit config lib pkgs; };
+  _module.args.nasInstallationReadyTestFixture = lib.mkDefault false;
 }
