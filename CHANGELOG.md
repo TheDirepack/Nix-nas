@@ -17,6 +17,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Gobra: listeners require ordered bounds in 1–65535, equal bounds for a single port, and TCP or UDP, an unknown workload kind or dependency condition is refused, a VM GPU needs the full `pci:DDDD:BB:SS.F` address that the libvirt projection accepts and a non-VM GPU requires shared mode, `Executable` requires a clean path, `ReserveNode` is total for any budget, `Beneath`, `Contained` and `Reserved` require a clean root, and `NewUnit` states its suffix rule exactly.
 
+## 0.1.25 — 2026-12-18
+
+### Changed
+
+- Gobra specs now state what the register claims: `syspath.Overlaps` is characterised exactly (and no longer trusts `strings.HasPrefix`), `Join`, `Dir` and `Base` relate their result to their input, `hostfs.RemoveAll`/`Unlink` reject root and zero paths (`CheckDir` zero), `secret.ReadLine` states UTF-8 validity and zeroised discards, and `lineio.PlainLine` states `utf8.ValidString`. `utf8.Valid` and `utf8.ValidString` stubs are now defined by `ValidSeq` (A-13).
+
 ## 0.1.24 — 2026-12-18
 
 ### Changed
