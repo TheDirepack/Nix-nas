@@ -127,7 +127,7 @@ declare -A unit_seconds=(
   ["negative cmd/nas-v2"]=92
   ["negative cmd/nas-zfs"]=261
   ["negative internal/backuprule"]=62
-  ["negative internal/firewallrule"]=200
+  ["negative internal/firewallrule"]=420
   ["negative internal/routerule"]=500
   ["negative internal/cmdexec"]=464
   ["negative internal/cockpitapi"]=74
@@ -731,6 +731,12 @@ if ((check_negative && !failed)); then
     check_mutation firewallrule 's/ports\[4\] != (Port{5353, 5353, "udp"}) {/ports[4].First != 5353 {/' 'ports[4] == managementAt(4)'
     check_mutation firewallrule 's/if p.Priority <= AdminPriority {/if p.Priority < AdminPriority {/' 'p.Priority > AdminPriority'
     check_mutation firewallrule 's/ \&\& p.Ingress != lan {/ \&\& false {/' 'p.Ingress == lan'
+    check_mutation firewallrule 's/lan == "" || lan == HostZone || p.Ingress != lan {/lan == "" || lan == HostZone {/' 'p.Ingress == lan'
+    check_mutation firewallrule 's/if len(forwards) != 0 || richRules != 0 {/if len(forwards) != 0 {/' 'richRules == 0'
+    check_mutation firewallrule 's/if isolated \&\& ClaimsSensitive(/if false \&\& ClaimsSensitive(/' 'hostSafe(p.Ingress, toHost[k])' 'Assert might fail'
+    check_mutation firewallrule 's/if !isolated \&\& ClaimsManagement(t.First/if false \&\& ClaimsManagement(t.First/' 'hostSafe(p.Ingress, toHost[k])' 'Assert might fail'
+    check_mutation firewallrule 's/ || (protocol == "udp" \&\& first <= 5353 \&\& 5353 <= last)$//' 'res == SensitiveSpec(first, last, protocol)'
+    check_mutation firewallrule 's/if p.Egress != HostZone {/if true {/' 'hostSafe(p.Ingress, toHost[k])'
     finish_negative
   fi
 

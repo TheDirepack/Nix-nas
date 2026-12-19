@@ -107,19 +107,40 @@ func (a *app) requireManagedRoot(ctx context.Context) error {
 // not imported yet. nas.zfsImportAtBoot stays off until the operator has
 // verified the pool, so after a reboot unlock is the first step that needs
 // it. A pool last used by another host still needs an explicit `zpool import
-// -f`, because -f is never passed here.
+// -f`, because -f is never passed here. A concurrent unlock can import the
+// pool between this check and the import; that race is success, not failure.
 //
 // @ requires ctx != nil
 // @ preserves acc(a.RunnerMem(), _)
 func (a *app) importPool(ctx context.Context) error {
-	listed, err := a.runRoot(ctx, cmdexec.Root(a.cfg().Zpool, words([]string{"list", "-H", "-o", "name", a.cfg().Pool})...))
+	imported, err := a.poolImported(ctx)
 	if err != nil {
 		return err
 	}
-	if listed.OK() {
+	if imported {
 		return nil
 	}
-	return a.root(ctx, a.cfg().Zpool, "import", "-N", a.cfg().Pool)
+	if err := a.root(ctx, a.cfg().Zpool, "import", "-N", a.cfg().Pool); err != nil {
+		// Another process may have imported the pool after zpool list
+		// reported it absent; re-check before reporting the failure.
+		if raced, racedErr := a.poolImported(ctx); racedErr == nil && raced {
+			return nil
+		}
+		return err
+	}
+	return nil
+}
+
+// poolImported reports whether zpool list currently sees the configured pool.
+//
+// @ requires ctx != nil
+// @ preserves acc(a.RunnerMem(), _)
+func (a *app) poolImported(ctx context.Context) (imported bool, err error) {
+	result, err := a.runRoot(ctx, cmdexec.Root(a.cfg().Zpool, words([]string{"list", "-H", "-o", "name", a.cfg().Pool})...))
+	if err != nil {
+		return false, err
+	}
+	return result.OK(), nil
 }
 
 // @ requires ctx != nil && acc(a.RunnerMem(), _)

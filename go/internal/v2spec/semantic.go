@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/firewallrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2policy"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2service"
@@ -196,6 +197,13 @@ func servicePolicy(service, profiles object) object {
 func validateServicePolicy(location string, service, profiles object) error {
 	profile, hasProfile := service["networkProfile"].(string)
 	policy := servicePolicy(service, profiles)
+	hostPorts, _ := policy["allowedHostPorts"].([]any)
+	for i, value := range hostPorts {
+		port := portNumber(value)
+		if firewallrule.ClaimsSensitive(port, port, "tcp") || firewallrule.ClaimsSensitive(port, port, "udp") {
+			return policyError("network-policy", fmt.Sprintf("%s.network.allowedHostPorts[%d]", location, i), "an isolated workload cannot reach ssh or mDNS on the host")
+		}
+	}
 	mode, _ := policy["mode"].(string)
 	runtime, _ := service["runtime"].(object)["type"].(string)
 	kind, _ := service["workload"].(object)["kind"].(string)

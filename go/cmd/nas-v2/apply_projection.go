@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2apply"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 )
@@ -35,6 +36,9 @@ type caddyApplyOptions struct {
 
 func readCaddyProjectionPolicy(options caddyApplyOptions) (caddyPolicy, []byte, error) {
 	policy /*@@@*/ := caddyPolicy{upstream: options.upstream, adminGroup: options.adminGroup}
+	if !routerule.AdminGroupOK(options.adminGroup) {
+		return policy, nil, errInvalidAdminGroup
+	}
 	if !caddyHostname.MatchString(options.lanHost) || !safeCaddyAddress(options.upstream) ||
 		!strings.HasPrefix(options.authentikPath, "/") || !v2request.SafeDirectiveValue(options.authentikPath) {
 		return policy, nil, errors.New("invalid appliance hostname, Authentik upstream or Authentik path")
@@ -42,9 +46,10 @@ func readCaddyProjectionPolicy(options caddyApplyOptions) (caddyPolicy, []byte, 
 	if err := readDescriptor(options.identityRegistry, &policy.identityHeaders); err != nil {
 		return policy, nil, err
 	}
-	if len(policy.identityHeaders) == 0 || slices.ContainsFunc(policy.identityHeaders, func(header string) bool {
-		return !caddyHeaderName.MatchString(header)
-	}) {
+	if len(policy.identityHeaders) == 0 || !routerule.Covers(policy.identityHeaders) ||
+		slices.ContainsFunc(policy.identityHeaders, func(header string) bool {
+			return !caddyHeaderName.MatchString(header)
+		}) {
 		return policy, nil, errors.New("invalid trusted identity header registry")
 	}
 	probePath, err := filepath.EvalSymlinks(options.probePolicy)

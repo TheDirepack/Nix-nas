@@ -10,6 +10,8 @@ import (
 	"math/big"
 	"slices"
 	"strings"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 )
 
 type compiledExposure struct {
@@ -118,6 +120,9 @@ func portalOrder(order json.Number) (*big.Int, error) {
 }
 
 func projectPortal(state portalEffective, adminGroup string) (portalProjection, error) {
+	if !routerule.AdminGroupOK(adminGroup) {
+		return portalProjection{}, errInvalidAdminGroup
+	}
 	if state.SchemaVersion != 3 {
 		return portalProjection{}, errors.New("effective state must use schema version 3")
 	}
