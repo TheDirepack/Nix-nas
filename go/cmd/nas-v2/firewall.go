@@ -30,6 +30,10 @@ type firewallObject struct {
 	commands        [][]string
 	policy          firewallrule.Policy
 	ports, forwards []firewallrule.Port
+	// toHost is every port the policy opens or redirects to: ordinary ports,
+	// forward targets and rich-rule ports (all ports when a rule names none).
+	toHost    []firewallrule.Port
+	richRules int
 }
 
 func validPort(port, protocol string) bool {
@@ -150,6 +154,7 @@ func parseFirewallPolicy(raw json.RawMessage, result firewallObject) (firewallOb
 			return firewallObject{}, errors.New("invalid native policy port")
 		}
 		result.ports = append( /*@ perm(1/2), @*/ result.ports, port)
+		result.toHost = append( /*@ perm(1/2), @*/ result.toHost, port)
 		result.commands = append( /*@ perm(1/2), @*/ result.commands, []string{prefix, "--add-port=" + item[0] + "/" + item[1]})
 	}
 	for _, item := range policy.ForwardPorts {
@@ -160,7 +165,12 @@ func parseFirewallPolicy(raw json.RawMessage, result firewallObject) (firewallOb
 		if err != nil {
 			return firewallObject{}, errors.New("invalid native forward port")
 		}
+		target, err := firewallrule.ParsePort(item[2], item[1])
+		if err != nil {
+			return firewallObject{}, errors.New("invalid native forward port")
+		}
 		result.forwards = append( /*@ perm(1/2), @*/ result.forwards, port)
+		result.toHost = append( /*@ perm(1/2), @*/ result.toHost, target)
 		argument := fmt.Sprintf("--add-forward-port=port=%s:proto=%s:toport=%s", item[0], item[1], item[2])
 		result.commands = append( /*@ perm(1/2), @*/ result.commands, []string{prefix, argument})
 	}
@@ -174,6 +184,16 @@ func parseFirewallPolicy(raw json.RawMessage, result firewallObject) (firewallOb
 			return firewallObject{}, err
 		}
 		result.commands = append( /*@ perm(1/2), @*/ result.commands, []string{prefix, "--add-rich-rule=" + argument})
+		result.richRules++
+		if rule.Port == nil {
+			result.toHost = append( /*@ perm(1/2), @*/ result.toHost, firewallrule.Port{First: 1, Last: 65535, Protocol: "tcp"}, firewallrule.Port{First: 1, Last: 65535, Protocol: "udp"})
+		} else {
+			port, err := firewallrule.ParsePort(*rule.Port, *rule.Protocol)
+			if err != nil {
+				return firewallObject{}, errors.New("invalid native rich-rule port")
+			}
+			result.toHost = append( /*@ perm(1/2), @*/ result.toHost, port)
+		}
 	}
 	return result, nil
 }
@@ -288,16 +308,13 @@ func (cli firewallCLI) verify(objects []firewallObject) error {
 // admitFirewall refuses, before firewalld is touched, a manifest that would
 // leave the appliance's management ports unreachable from the LAN or let an
 // application redirect one of them.
-func admitFirewall(objects []firewallObject) error {
-	var lan string
+func admitFirewall(objects []firewallObject, lan string) error {
 	admins := 0
 	for _, object := range objects {
 		if object.kind == "policy" && object.name == remoteAdminPolicy {
-			zone, err := firewallrule.AdmitAdmin(object.policy, object.ports, object.forwards)
-			if err != nil {
+			if err := firewallrule.AdmitAdmin(object.policy, lan, object.ports, object.forwards, object.richRules); err != nil {
 				return err
 			}
-			lan = zone
 			admins++
 		}
 	}
@@ -306,7 +323,7 @@ func admitFirewall(objects []firewallObject) error {
 	}
 	for _, object := range objects {
 		if object.kind == "policy" && object.name != remoteAdminPolicy {
-			if err := firewallrule.AdmitOther(lan, object.policy, object.forwards); err != nil {
+			if err := firewallrule.AdmitOther(lan, object.policy, object.forwards, object.toHost); err != nil {
 				return fmt.Errorf("%s: %w", object.name, err)
 			}
 		}
@@ -314,7 +331,7 @@ func admitFirewall(objects []firewallObject) error {
 	return nil
 }
 
-func reconcileFirewall(ctx context.Context, path, executable string) (map[string]any, error) {
+func reconcileFirewall(ctx context.Context, path, executable, lan string) (map[string]any, error) {
 	objects, err := readFirewallManifest(path)
 	if err != nil {
 		return nil, err
@@ -335,7 +352,7 @@ func reconcileFirewall(ctx context.Context, path, executable string) (map[string
 		}
 		return cmp.Compare(a.name, b.name)
 	})
-	if err := admitFirewall(ordered); err != nil {
+	if err := admitFirewall(ordered, lan); err != nil {
 		return nil, err
 	}
 	cli := firewallCLI{ctx: ctx, path: executable}
@@ -370,17 +387,18 @@ func runFirewall(ctx context.Context, args []string, stdout, stderr io.Writer) i
 	flags.SetOutput(stderr)
 	path := flags.String("manifest", "", "path to the generated firewalld manifest")
 	binary := flags.String("firewall-cmd", "firewall-cmd", "firewall-cmd executable")
+	lan := flags.String("lan-zone", "", "firewalld zone of the trusted LAN that the management policy admits")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
 		return 2
 	}
-	if *path == "" || *binary == "" || flags.NArg() != 0 {
-		fmt.Fprintln(stderr, "usage: nas-v2 firewalld-reconcile --manifest FILE [--firewall-cmd FILE]")
+	if *path == "" || *binary == "" || *lan == "" || flags.NArg() != 0 {
+		fmt.Fprintln(stderr, "usage: nas-v2 firewalld-reconcile --manifest FILE --lan-zone ZONE [--firewall-cmd FILE]")
 		return 2
 	}
-	result, err := reconcileFirewall(ctx, *path, *binary)
+	result, err := reconcileFirewall(ctx, *path, *binary, *lan)
 	if err == nil {
 		err = json.NewEncoder(stdout).Encode(result)
 	}
