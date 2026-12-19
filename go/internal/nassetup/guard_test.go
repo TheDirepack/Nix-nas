@@ -128,6 +128,37 @@ func TestAcknowledgedCompletionRecoveryIsIdempotent(t *testing.T) {
 	}
 }
 
+func TestAcknowledgedCompletionRequiresMatchingEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		digest any
+		step string
+	}{
+		{"different plan", "different", "final-state"},
+		{"malformed plan", map[string]any{}, "final-state"},
+		{"different step", "a", "storage"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _, _ := newTestSetup(t)
+			report := completedReport("a")
+			digest := tc.digest
+			if tc.name == "different step" {
+				digest = report.PlanDigest.String()
+			}
+			journal, err := opjournal.Open(s.Cfg.JournalPath, Workflow, "digest", map[string]any{"planDigest": digest})
+			mustOK(t, err)
+			mustOK(t, journal.StartStep(tc.step))
+			mustOK(t, journal.FailStep(tc.step, "interrupted", true))
+			_, err = opjournal.AcknowledgeManualRecovery(s.Cfg.JournalPath, Workflow, "reviewed")
+			mustOK(t, err)
+			mustErr(t, s.finishInterruptedSetupJournal(&report), "does not match")
+			if got := readJSON(t, s.Cfg.JournalPath)["status"]; got != "reconciled" {
+				t.Fatalf("status = %v", got)
+			}
+		})
+	}
+}
+
 func TestManualRecoveryJournalIsNotCompletedFromState(t *testing.T) {
 	s, _, _ := newTestSetup(t)
 	journal, err := opjournal.Open(s.Cfg.JournalPath, Workflow, "digest", nil)
