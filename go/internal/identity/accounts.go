@@ -707,6 +707,10 @@ func PreviewAccountPlan(a Authentik, plan AccountPlan) (PreviewResult, error) {
 	if err != nil {
 		return PreviewResult{}, err
 	}
+	return previewAccountUsers(users, plan), nil
+}
+
+func previewAccountUsers(users []UserRecord, plan AccountPlan) PreviewResult {
 	existing := map[string]UserRecord{}
 	for _, user := range users {
 		existing[user.Username] = user
@@ -736,7 +740,7 @@ func PreviewAccountPlan(a Authentik, plan AccountPlan) (PreviewResult, error) {
 	for _, list := range [][]string{result.Create, result.Update, result.PasswordChange, result.Deactivate} {
 		sort.Strings(list)
 	}
-	return result, nil
+	return result
 }
 
 // ExportResult is a password-free setup object of one account.

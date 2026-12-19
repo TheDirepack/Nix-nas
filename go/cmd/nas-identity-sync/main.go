@@ -141,7 +141,7 @@ func execute(cmd *parsed, cfg identity.Config, stdin io.Reader) (any, error) {
 		return identity.AccountJournalStatus(cfg)
 	case "cancel-failed-accounts":
 		return identity.CancelFailedAccountPlan(cfg, cmd.values["--fingerprint"], cmd.values["--revision"], cmd.values["--note"])
-	case "apply-accounts", "plan-accounts":
+	case "apply-accounts", "plan-accounts", "review-account-recovery":
 		a, err := runtimeClient()
 		if err != nil {
 			return nil, err
@@ -152,6 +152,9 @@ func execute(cmd *parsed, cfg identity.Config, stdin io.Reader) (any, error) {
 		}
 		if cmd.command == "plan-accounts" {
 			return identity.PreviewAccountPlan(a, plan)
+		}
+		if cmd.command == "review-account-recovery" {
+			return identity.ReviewAccountRecovery(a, cfg, plan)
 		}
 		return identity.ApplyAccountPlan(a, cfg, plan, cmd.flags["--confirm-password-reapply"])
 	case "export-account":

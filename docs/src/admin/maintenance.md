@@ -114,6 +114,15 @@ sudo nas-identity-sync status
 sudo nas-identity-sync export-account USERNAME
 ```
 
+For a read-only recovery review against the original transient plan, run
+`sudo nas-identity-sync review-account-recovery /secure/path/to/plan.json` (or
+use `-` to supply the plan on stdin). The result includes the exact journal
+revision, recorded step progress, a provider preview, and active/managed status
+without account details or passwords. Provider state can change after the
+review. The plan fingerprint identifies its non-password fields and whether a
+password was supplied; it does not verify password values. The review does not
+authorize resuming a journal that requires manual recovery.
+
 Run `export-account` for each username named in the journal steps and compare
 its active state, email, and base identity roles against the intended plan.
 The journal and exports never return passwords. If the failed plan included a
