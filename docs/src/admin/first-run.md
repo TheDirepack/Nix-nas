@@ -23,6 +23,12 @@ states in `nas-setup status`:
   skipped through the CLI; or
 - `complete`: the completed plan and authority probes are verified.
 
+The status reports provisioning completion, final preflight, and observed
+protected-service activity separately. If activation fails after provisioning,
+retry the same reviewed plan and digest from the console or SSH. When the
+completion evidence matches, this resumes activation and republishes status
+without recreating the KeePassXC database or repeating storage or account work.
+
 The defaults are:
 
 ```nix

@@ -128,6 +128,9 @@ type firstStartStatus struct {
 	PlanDigest                      string           `json:"planDigest,omitempty"`
 	PreviousPlanDigest              string           `json:"previousPlanDigest,omitempty"`
 	CompletedAt                     *int64           `json:"completedAt,omitempty"`
+	ProvisioningComplete            bool             `json:"provisioningComplete,omitempty"`
+	Verification                    string           `json:"verification,omitempty"`
+	ProtectedServicesActive         *bool            `json:"protectedServicesActive,omitempty"`
 	AuthorityHealth                 *authorityHealth `json:"authorityHealth,omitempty"`
 	SetupJournal                    *journalSummary  `json:"setupJournal,omitempty"`
 	RequiresPassword                bool             `json:"requiresPassword,omitempty"`

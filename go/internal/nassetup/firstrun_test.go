@@ -2,6 +2,7 @@ package nassetup
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -171,6 +172,79 @@ func TestFirstRunSkippingPreflightCompletesUnverified(t *testing.T) {
 	mustOK(t, err)
 	if report.Status != "complete-unverified" || report.Preflight || f.runner.find("nas-preflight") != nil {
 		t.Fatalf("%+v", report)
+	}
+}
+
+func TestFirstRunRecoversCompletionWithoutReplayingProvisioning(t *testing.T) {
+	for _, boundary := range []string{"before-state", "after-final-state", "after-journal-complete"} {
+		t.Run(boundary, func(t *testing.T) {
+			f := newFirstRunFixture(t)
+			f.args.SkipPreflight = true
+			original, err := f.s.FirstRun(f.args)
+			mustOK(t, err)
+			journal := readJSON(t, f.s.Cfg.JournalPath)
+			switch boundary {
+			case "before-state":
+				journal["pendingCompletion"], journal["status"] = journal["result"], "running"
+				delete(journal["steps"].(map[string]any), "final-state")
+				delete(journal, "result")
+			case "after-final-state":
+				journal["status"] = "running"
+				delete(journal, "result")
+			}
+			writeJSON(t, f.s.Cfg.JournalPath, journal)
+			mustOK(t, os.Remove(f.s.Cfg.StatePath))
+			mustOK(t, os.Remove(f.s.Cfg.FirstStartStatusPath))
+			f.runner.calls = nil
+			for range 2 {
+				result, err := f.s.FirstRun(f.args)
+				mustOK(t, err)
+				if result.CompletedAt != original.CompletedAt || result.Status != "complete-unverified" {
+					t.Fatalf("recovery produced a different completion: %+v", result)
+				}
+			}
+			if got := readJSON(t, f.s.Cfg.JournalPath); got["status"] != "complete" || got["pendingCompletion"] != nil {
+				t.Fatalf("completion journal not finalized: %v", got["status"])
+			}
+			if f.runner.findLine("nas-secrets init") != nil || f.runner.findLine("-- nas-setup-storage") != nil ||
+				f.runner.findLine("nas-identity-sync apply-accounts") != nil {
+				t.Fatal("recovery replayed provisioning")
+			}
+			if status := readJSON(t, f.s.Cfg.FirstStartStatusPath); status["provisioningComplete"] != true ||
+				status["verification"] != "preflight-skipped" || status["protectedServicesActive"] != true {
+				t.Fatalf("completion status = %v", status)
+			}
+		})
+	}
+}
+
+func TestFirstRunCanRetryActivationAfterProvisioningIsComplete(t *testing.T) {
+	f := newFirstRunFixture(t)
+	activationErr := errors.New("simulated failure starting protected target")
+	fixture := f.runner.handler
+	f.runner.handler = func(argv []string, opts RunOpts, input string) (Completed, error) {
+		if strings.Join(argv, " ") == "systemctl start nas-protected-services.target" {
+			if raw, err := os.ReadFile(f.s.Cfg.JournalPath); err == nil && strings.Contains(string(raw), `"currentStep": null`) {
+				return Completed{}, activationErr
+			}
+		}
+		return fixture(argv, opts, input)
+	}
+	if _, err := f.s.FirstRun(f.args); !errors.Is(err, activationErr) {
+		t.Fatalf("first run error = %v, want activation failure", err)
+	}
+	if status := readJSON(t, f.s.Cfg.FirstStartStatusPath); status["provisioningComplete"] != true ||
+		status["verification"] != "preflight-passed" || status["protectedServicesActive"] != nil {
+		t.Fatalf("activation was reported as confirmed: %v", status)
+	}
+	f.runner.handler, f.runner.calls = fixture, nil
+	_, err := f.s.FirstRun(f.args)
+	mustOK(t, err)
+	if f.runner.findLine("nas-secrets init") != nil {
+		t.Fatal("retry replayed provisioning")
+	}
+	if status := readJSON(t, f.s.Cfg.FirstStartStatusPath); status["protectedServicesActive"] != true {
+		t.Fatalf("activation was not reported: %v", status)
 	}
 }
 
