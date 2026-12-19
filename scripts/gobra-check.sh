@@ -4,11 +4,13 @@ set -euo pipefail
 self="$(cd -- "$(dirname -- "$0")" && pwd)/$(basename -- "$0")"
 cd "$(dirname "$self")/../go"
 
-# Packages with deliberate-violation controls below; v2request is optional
-# until its migration section lands.
+# Every package with a gobra.json carries deliberate-violation controls below.
 negative_packages=(
   cmd/nas-cockpit-api
+  cmd/nas-keepass-setup
+  cmd/nas-secrets
   cmd/nas-setup-storage
+  cmd/nas-unlock-api
   cmd/nas-v2
   cmd/nas-zfs
   internal/backuprule
@@ -165,9 +167,11 @@ if [[ "${1:-}" == --shard || "${1:-}" == --list-shard ]]; then
   index=${BASH_REMATCH[1]} count=${BASH_REMATCH[2]}
   units=()
   for package in "${negative_packages[@]}"; do
-    if [[ -f "$package/gobra.json" ]]; then
-      units+=("negative $package")
+    if [[ ! -f "$package/gobra.json" ]]; then
+      printf 'gobra-check: negative_packages lists %s, which has no gobra.json\n' "$package" >&2
+      exit 2
     fi
+    units+=("negative $package")
   done
   while IFS= read -r package; do
     units+=("baseline $package")
@@ -419,16 +423,35 @@ if ((check_negative && !failed)); then
     cp "$original" "$candidate"
   }
 
+  # A postcondition without a control could be weakened unnoticed, so every
+  # verified file that states one needs a mutation targeting it.
+  finish_negative() {
+    local file source
+    local header_only=0
+    grep -Eq '"only_files_with_header"[[:space:]]*:[[:space:]]*true' "$fixture_root/baseline/gobra.json" && header_only=1
+    for file in "$fixture_root/baseline/"*.go; do
+      source=${file##*/}
+      [[ "$source" != *_test.go ]] || continue
+      if ((header_only)) && ! grep -q '^// +gobra$' "$file"; then continue; fi
+      if grep -Eq '^[[:space:]]*// @ ensures' "$file" && [[ ! -v "checked_sources[${source%.go}]" ]]; then
+        printf 'gobra-check: no negative control for %s\n' "$source" >&2
+        failed=1
+      fi
+    done
+    exit "$failed"
+  }
+
   if [[ "$negative_job" == internal/hardening ]]; then
     check_mutation process 's/unix.Rlimit{}/unix.Rlimit{Cur: 1}/' 'CoreLimitZero' 'Fold might fail'
     check_mutation process 's/PR_SET_DUMPABLE, 0/PR_SET_DUMPABLE, 1/' 'ProcessNotDumpable' 'Fold might fail'
-    exit "$failed"
+    finish_negative
   fi
 
   if [[ "$negative_job" == internal/lineio ]]; then
     check_mutation lineio 's/return ErrExtraInput/return nil/' '(res == nil) == errors.Is(err, eof)'
     check_mutation lineio 's/len(out) == 0 ||/len(out) < 0 ||/' 'err == nil ==> 1 <= len(res) && len(res) <= MaxPlainLine'
-    exit "$failed"
+    check_mutation lineio 's/^\t\ts.one\[0\] = 0$//' 's.one[0] == 0' 'Fold might fail'
+    finish_negative
   fi
 
   if [[ "$negative_job" == internal/syspath ]]; then
@@ -442,7 +465,7 @@ if ((check_negative && !failed)); then
     check_mutation syspath 's/ || !strings\.HasSuffix(s, "\.target")//' 'strings.HasSuffix(s, ".target")'
     check_mutation syspath 's/strings\.HasPrefix(b\.p, a\.p+"\/")/false/' 'a.Overlaps(b) == b.Overlaps(a)'
     check_mutation syspath 's/if !StartsComponent(s, 0) || !printable(s) /if !printable(s) /' 'res.String() == s && res.IsValid()'
-    exit "$failed"
+    finish_negative
   fi
 
   if [[ "$negative_job" == internal/hostfs ]]; then
@@ -452,13 +475,15 @@ if ((check_negative && !failed)); then
     check_mutation hostfs 's/return move(src, dst, nil)/return nil/' 'unix.NonReplacing()'
     check_mutation hostfs '/^func MkdirExisting/,/^}/ s/Openat(parent, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|/Openat(parent, name, unix.O_RDONLY|unix.O_DIRECTORY|/' 'unix.OpenFlags(dir) ==' 'Assert might fail'
     check_mutation hostfs 's/if initial\.Mode&unix\.S_IFMT != unix\.S_IFREG/if false/' 'initial.Mode&unix.S_IFMT == unix.S_IFREG' 'Assert might fail'
-    exit "$failed"
+    finish_negative
   fi
 
   if [[ "$negative_job" == internal/cmdexec ]]; then
     check_mutation cmdexec '/^func (r \*OS) Run(/,/^}/ s/.*@ publicCommand(c).*//' 'low(' 'Precondition of call c.Argv\(\) might not hold'
     check_mutation cmdexec 's/^\tif !secretOut {$/\tif true {/' 'secretOut ==> res.Stdout == nil'
-    exit "$failed"
+    check_mutation cmdexec '/^func (c Command) Argv/,/^}/ s/out := \[\]string{string(c.prog)}/out := []string{""}/' 'out[0] == string(c.prog)' 'Loop invariant might not be established'
+    check_mutation cmdexec '/^func (r \*OS) InstallSecret/,/^}/ s/string(Sudo), "-n", "--"/string(Sudo), "--"/' 'argv[1] == "-n"' 'Precondition of call r\.run\(.*might not hold'
+    finish_negative
   fi
 
   if [[ "$negative_job" == internal/cockpitapi ]]; then
@@ -467,12 +492,15 @@ if ((check_negative && !failed)); then
     check_mutation ids 's/if len(s) != 64 ||/if len(s) > 64 ||/' 'len(res.String()) == 64'
     check_mutation ids 's/if s != "off" && s != "on-demand" && s != "always" {/if false {/' 'res.String() == "off" || res.String() == "on-demand" || res.String() == "always"'
     check_mutation ids 's/if len(items) > 256 {/if len(items) > 257 {/' 'len(res.list) <= 256'
-    exit "$failed"
+    finish_negative
   fi
 
   if [[ "$negative_job" == internal/keepass ]]; then
     check_mutation keepass 's/s.cli("mkdir", s.db.Path,/s.cli("mkdir", cmdexec.Int(len(lsRes.Stdout)), s.db.Path,/' 'low(extra[i].ArgValue())' 'Precondition of call s.cli\(.*might not hold'
-    exit "$failed"
+    check_mutation keepass 's/^\t\treturn "authentik-secret-key"$/\t\treturn "authentik-bootstrap-token"/' 'res == e.KeySpec()'
+    check_mutation keepass '/^func (d \*Database) Unlock/,/^}/ s/^\tif !res.OK() {$/\tif false {/' 'res.OK()' 'Assert might fail'
+    check_mutation keepass 's/res = Group{s: n.String()}/res = Group{s: ""}/' 'res.ArgValue() == s'
+    finish_negative
   fi
 
   if [[ "$negative_job" == internal/secret ]]; then
@@ -492,7 +520,13 @@ if ((check_negative && !failed)); then
     check_mutation payload_builder '/^func LoginLine/,/^}/ s/if !password.isText() {/if false {/' '(err == nil) == password.TextSpec()'
     check_mutation payload_builder "s/if c == '\"' || c == /if c == /" 'escaped(value0[:i+1]) == done ++ seq[byte]{ c }' 'Assert might fail'
     check_mutation sink '/^func ReadStagedZFSKey/,/^}/ s/unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)/unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)/' 'unix.OpenFlags(fd) ==' 'Assert might fail'
-    exit "$failed"
+    check_mutation hash 's/return hex.EncodeToString(sum\[:\])/return hex.EncodeToString(sum[:31])/' 'len(res) == 64'
+    check_mutation hash 's/return PHC{s: FromBytes(out)}, nil/return PHC{}, nil/' 'res.Inner().Mem()'
+    check_mutation sink '/^func Lines/,/^}/ s/grow(out, 1), '"'"'\\n'"'"')/grow(out, 1), '"'"'\\r'"'"')/' 'seq(out) == linesView(seq(hs)[:i], all)' 'Loop invariant might not be preserved'
+    check_mutation sink '/^func DiscloseToStdout/,/^}/ s/^\tzero(out)$//' 'out[i] == 0' 'Assert might fail'
+    check_mutation sink '/^func InstallPrivateFile/,/^}/ s/unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)/unix.O_NONBLOCK|unix.O_CLOEXEC, 0)/' 'unix.OpenFlags(fd) ==' 'Assert might fail'
+    check_mutation sink 's/if stat.Mode\&0o777 != 0o700 || int(stat.Uid) != uid {/if int(stat.Uid) != uid {/' 'stat.Mode&0o777 == 0o700' 'Assert might fail'
+    finish_negative
   fi
 
   if [[ "$negative_job" == internal/unlockapi ]]; then
@@ -508,7 +542,10 @@ if ((check_negative && !failed)); then
     check_mutation server 's/(d + time.Second - 1) \/ time.Second/d \/ time.Second/' '1 <= res'
     check_mutation server 's/if wait > 0 {/if wait > 1 {/' 'gWait > 0 ==> aerr != nil'
     check_mutation server 's/ok = c.n < MaxConnections$/ok = c.n <= MaxConnections/' 'c.n <= MaxConnections' 'Fold might fail'
-    exit "$failed"
+    check_mutation server 's/if !setupComplete {/if false {/' 'setupComplete' 'Assert might fail'
+    check_mutation server 's/^\tif !locked {$/\tif false {/' 'locked' 'Assert might fail'
+    check_mutation server 's/return Result{Outcome: TimedOut}/return Result{Outcome: TimedOut + 1}/' 'res.Outcome <= TimedOut'
+    finish_negative
   fi
 
   if [[ "$negative_job" == internal/nassecrets ]]; then
@@ -517,7 +554,10 @@ if ((check_negative && !failed)); then
     check_mutation app 's/if code <= 0 || code > 255 {/if code < 0 || code > 255 {/' '1 <= res'
     check_mutation app 's/unix.LOCK_EX|unix.LOCK_NB/unix.LOCK_NB/' 'Permission to unix.Flocked() might not suffice'
     check_mutation activate 's/^\t\treturn ExitTerminate$/\t\treturn 0/' '1 <= res'
-    exit "$failed"
+    check_mutation activate 's/v.stage("authentik", "api-token", api, accRoot, accRoot)/v.stage("authentik", "api-token", api, accAuthentik, accAuthentik)/' 'inTable' 'Precondition of call v\.stage\(.*might not hold'
+    check_mutation activate '/^func (v \*activation) afterCommit/,/^}/ s/^\tif v.post == nil {$/\tif false {/' 'runtimeMode(v.mode)' 'Assert might fail'
+    check_mutation activate 's/^\tif v.post.retireBootEnvironment {$/\tif true {/' 'v.post.retireBootEnvironment' 'Assert might fail'
+    finish_negative
   fi
 
   if [[ "$negative_job" == internal/setupkp ]]; then
@@ -525,7 +565,7 @@ if ((check_negative && !failed)); then
     check_mutation setupkp 's/err = hostfs.MoveDatabase(d.Path, aside, d.Progress)/err = nil/' 'Permission to unix.NonReplacing() might not suffice' 'Assert might fail'
     check_mutation setupkp 's/err != nil || created.Mode\&unix.S_IFMT != unix.S_IFREG/err != nil/' 'created.Mode&unix.S_IFMT == unix.S_IFREG' 'Assert might fail'
     check_mutation setupkp 's/if uid != 0 {/if uid != 1 {/' 'euid == 0'
-    exit "$failed"
+    finish_negative
   fi
 
   if [[ "$negative_job" == internal/identityplan ]]; then
@@ -554,7 +594,7 @@ if ((check_negative && !failed)); then
     check_mutation syncthing '/^func (r \*Read) ApproveDeleteFolder/,/^}/ s/if !identityrule.MayDelete(id, owned, observed, desired) {/if false {/' '(id elem seq(owned)) && (id elem seq(observed)) && !(id elem seq(desired))'
     check_mutation syncthing '/^func (r \*Read) ApproveDeleteDevice/,/^}/ s/if !identityrule.MayDelete(id, owned, observed, desired) {/if false {/' 'identityrule.ValidDeviceSpec(id) && (id elem seq(owned)) && (id elem seq(observed)) && !(id elem seq(desired))'
     check_mutation syncthing 's/if !required {/if false {/' 'Assertion required might not hold'
-    exit "$failed"
+    finish_negative
   fi
 
   if [[ "$negative_job" == internal/identityrule ]]; then
@@ -583,7 +623,7 @@ if ((check_negative && !failed)); then
     check_mutation address "s/if start == to || !('a' <= s\[start\] \&\& s\[start\] <= 'z') || /if start == to || /" 'dnsSpec(s, from, to, label)'
     check_mutation groups "s/ || c == '|' || c == ',' {/ || c == ',' {/" 'plainSpec(s[' 'Loop invariant might not be preserved'
     check_mutation ownership 's/if observed\[i\] != local \&\& !contains(wanted, observed\[i\]) {/if false {/' 'o[j] == local' 'Loop invariant might not be preserved'
-    exit "$failed"
+    finish_negative
   fi
 
   if [[ "$negative_job" == internal/setuprule ]]; then
@@ -599,7 +639,7 @@ if ((check_negative && !failed)); then
     check_mutation limits 's/return retain > 0 \&\& /return /' 'res == (retain > 0'
     check_mutation line 's/ || raw\[i\] == 0x7f {/ {/' 'raw[j] != 0x7f' 'Loop invariant might not be preserved'
     check_mutation recovery 's/return p.Status == "running" ||/return/' '"running" ==> res'
-    exit "$failed"
+    finish_negative
   fi
 
   if [[ "$negative_job" == internal/staterule ]]; then
@@ -610,7 +650,7 @@ if ((check_negative && !failed)); then
     check_mutation limits 's/if size < 0 || size > limit-total {/if size < 0 {/' 'ok == (0 <= size'
     check_mutation limits 's/if bundle > MaxArchiveBytes {/if bundle > 4*MaxArchiveBytes {/' 'expanded+3*bundle <= 4*MaxArchiveBytes' 'Assert might fail'
     check_mutation limits 's/res = 1 + (required-1)\/blockSize/res = (required-1)\/blockSize/' 'res*blockSize >= required'
-    exit "$failed"
+    finish_negative
   fi
 
   if [[ "$negative_job" == internal/stateio ]]; then
@@ -619,7 +659,8 @@ if ((check_negative && !failed)); then
     check_mutation extract 's/if !staterule.ValidMemberName(name) || size < 0 || /if !staterule.ValidMemberName(name) || /' '0 <= size' 'Precondition of call finishFile\(.*might not hold'
     check_mutation signature 's/if err != nil || !hmac.Equal(sum, expected) {/if err != nil {/' 'hmac.Equal(sum, expected)' 'Assert might fail'
     check_mutation verify 's/if len(raw) < 64 || len(raw) > 256 {/if len(raw) > 256 {/' '64 <= len(raw)' 'Assert might fail'
-    exit "$failed"
+    check_mutation authority '/^func capturePolicies/,/^}/ s/^\tif err != nil {$/\tif false {/' 'acc(policies)' 'Assignment might fail'
+    finish_negative
   fi
 
   if [[ "$negative_job" == internal/restorerule ]]; then
@@ -644,7 +685,7 @@ if ((check_negative && !failed)); then
     check_mutation gate "s/if a == 0 || a >= len(s) || s\[a\] != '\.' {/if a >= len(s) || s[a] != '.' {/" 'res == PrefixSpec(s)'
     check_mutation gate "s/s\[j\] > '9'/s[j] > 'a'/" 'digitEnd(s, i) == digitEnd(s, j)' 'Loop invariant might not be preserved'
     check_mutation gate '/^func Prune/,/^}/ s/return !pinned \&\& (index >= retain || expired)/return index >= retain || expired/' 'res == PruneSpec('
-    exit "$failed"
+    finish_negative
   fi
 
   if [[ "$negative_job" == internal/oplockrule ]]; then
@@ -669,7 +710,7 @@ if ((check_negative && !failed)); then
     check_mutation runrule "s/if name\[i\] == '\/' {/if false {/" "name[j] != '/'" 'Loop invariant might not be preserved'
     check_mutation runrule 's/dir = "\."/dir = ""/' 'out[j] == DirSpec(dirs[j]) + "/" + name' 'Loop invariant might not be preserved'
     check_mutation runrule 's/return \[\]string{name}, true/return []string{name}, false/' 'direct == SlashSpec(name)'
-    exit "$failed"
+    finish_negative
   fi
 
   if [[ "$negative_job" == internal/opjournalrule ]]; then
@@ -679,7 +720,7 @@ if ((check_negative && !failed)); then
     check_mutation opjournalrule '/^func DecideAcknowledge/,/^}/ s/if !awaiting {/if false {/' 'res == AcknowledgeSpec('
     check_mutation opjournalrule '/^func DecideRecover/,/^}/ s/if !fingerprintOK {/if false {/' 'res == RecoverSpec('
     check_mutation opjournalrule '/^func DecideRecover/,/^}/ s/if !awaiting {/if false {/' 'res == RecoverSpec('
-    exit "$failed"
+    finish_negative
   fi
 
   if [[ "$negative_job" == internal/firewallrule ]]; then
@@ -696,7 +737,7 @@ if ((check_negative && !failed)); then
     check_mutation firewallrule 's/if !isolated \&\& ClaimsManagement(t.First/if false \&\& ClaimsManagement(t.First/' 'hostSafe(p.Ingress, toHost[k])' 'Assert might fail'
     check_mutation firewallrule 's/ || (protocol == "udp" \&\& first <= 5353 \&\& 5353 <= last)$//' 'res == SensitiveSpec(first, last, protocol)'
     check_mutation firewallrule 's/if p.Egress != HostZone {/if true {/' 'hostSafe(p.Ingress, toHost[k])'
-    exit "$failed"
+    finish_negative
   fi
 
   if [[ "$negative_job" == internal/routerule ]]; then
@@ -716,7 +757,7 @@ if ((check_negative && !failed)); then
     check_mutation routerule "s/if s\[i\] == '|' {/if false {/" "s[j] != '|'" 'Loop invariant might not be preserved'
     check_mutation routerule 's/return len(admin) > 0 \&\& NoPipe(admin)/return NoPipe(admin)/' 'len(admin) > 0'
     check_mutation routerule 's/for i := 0; i < 10; i++ {/for i := 0; i < 9; i++ {/' 'hasFold(registry, requiredAt(k))'
-    exit "$failed"
+    finish_negative
   fi
 
   if [[ "$negative_job" == internal/v2policy ]]; then
@@ -740,7 +781,7 @@ if ((check_negative && !failed)); then
     check_mutation route 's/ || rooted {/ {/' 'RegisterSpec(registered, canonical) == RegisterOK' 'Assert might fail'
     check_mutation route 's/^\t\tif !Declared(listed, capability) {/\t\tif false {/' 'res == AuthSpec(mode, named, capability, listed)'
     check_mutation route 's/^\tif named {/\tif false {/' 'res == AuthSpec(mode, named, capability, listed)'
-    exit "$failed"
+    finish_negative
   fi
 
   if [[ "$negative_job" == internal/v2service ]]; then
@@ -765,7 +806,7 @@ if ((check_negative && !failed)); then
     check_mutation service 's/^\tif v2policy.Contains(earlier, target) {/\tif false {/' 'res == DependencySpec('
     check_mutation service 's/^\tif enabled \&\& !targetEnabled {/\tif false {/' 'res == DependencySpec('
     check_mutation service 's/^\tif !known {/\tif false {/' 'res == DependencySpec('
-    exit "$failed"
+    finish_negative
   fi
 
   if [[ "$negative_job" == internal/backuprule ]]; then
@@ -774,7 +815,7 @@ if ((check_negative && !failed)); then
     check_mutation backuprule 's/return l == Network || l == OffPool || l == SystemDisk }/return l != Invalid }/' 'res == (l == Network || l == OffPool || l == SystemDisk)'
     check_mutation backuprule "/^func Under/,/^}/ s/ \&\& p\[len(root)\] == '\/')/)/" 'res == UnderSpec(p, root)'
     check_mutation backuprule 's/ \&\& i+3 < len(field) \&\& / \&\& i+2 < len(field) \&\& /' 'Assertion unknown might not hold' 'Precondition of call might not hold'
-    exit "$failed"
+    finish_negative
   fi
 
   if [[ "$negative_job" == cmd/nas-cockpit-api ]]; then
@@ -786,7 +827,8 @@ if ((check_negative && !failed)); then
     check_mutation payload '/^func parseFirstStart/,/^}/ s/hardening\.DisableDumps()/error(nil)/' 'acc(hardening.DumpsDisabled(), _)' 'Precondition of call readObject(.*) might not hold'
     check_mutation payload 's/len(p\.PlanDigest) != 64 ||/len(p.PlanDigest) > 64 ||/' 'len(p.PlanDigest) == 64' 'Assert might fail'
     check_mutation payload 's/string(raw) != "true" && string(raw) != "false"/false/' 'gRaw == "true" || gRaw == "false"'
-    exit "$failed"
+    check_mutation main 's/^\tif uid != 0 {$/\tif false {/' 'uid == 0' 'Assert might fail'
+    finish_negative
   fi
 
   if [[ "$negative_job" == cmd/nas-v2 ]]; then
@@ -796,7 +838,7 @@ if ((check_negative && !failed)); then
     check_mutation cleanup '/^func closeInto/,/^}/ s/\*result, //' '*result == nil ==> old(*result) == nil'
     check_mutation exec_runner 's/if err != nil || binary\.IsRoot() {/if err != nil {/' 'd.Command[0] != "/"'
     check_mutation exec_runner '/^func (d execDescriptor) validate/,/^}/ s/if d\.WorkingDirectory != nil {/if false {/' 'syspath.CleanSpec(*d.WorkingDirectory)'
-    exit "$failed"
+    finish_negative
   fi
 
   if [[ "$negative_job" == cmd/nas-setup-storage ]]; then
@@ -806,7 +848,8 @@ if ((check_negative && !failed)); then
     check_mutation devices 's/unix.Open(disk.Path, unix.O_RDONLY|unix.O_EXCL|/unix.Open(disk.Path, unix.O_RDONLY|/' 'unix.OpenFlags(fd) ==' 'Precondition of call .* might not hold'
     check_mutation devices 's/if observed != disk {/if false {/' 'observed == disk' 'Precondition of call .* might not hold'
     check_mutation devices 's/if !writable {/if false {/' 'Assertion writable might not hold' 'Precondition of call .* might not hold'
-    exit "$failed"
+    check_mutation main 's/n < 1 || n > limit || /n < 1 || /' 'res <= limit'
+    finish_negative
   fi
 
   if [[ "$negative_job" == cmd/nas-zfs ]]; then
@@ -814,7 +857,11 @@ if ((check_negative && !failed)); then
     check_mutation lifecycle 's/if fingerprint != stored {/if false {/' 'fingerprint == stored' 'Assert might fail'
     check_mutation main 's/if !setuprule.ValidPool(s.Pool) || !setuprule.ValidDataset(s.Dataset, s.Pool) {/if !setuprule.ValidPool(s.Pool) {/' 'len(s.Dataset) <= 255'
     check_mutation main "s/ || s\[0\] < 'a' || s\[0\] > 'z' {/ {/" "'a' <= s[0]"
-    exit "$failed"
+    check_mutation create 's/return true, a.finishCreate/return false, a.finishCreate/' 'err == nil ==> created'
+    check_mutation create 's/^\treturn cause$/\treturn nil/' 'cause != nil ==> err != nil'
+    check_mutation main 's/^\t\tif len(args) != 1 {$/\t\tif false {/' 'Permission to args[0] might not suffice' 'Call might fail'
+    check_mutation lifecycle 's/if attempt == 120 {/if attempt == 121 {/' 'attempt <= 120' 'Loop invariant might not be preserved'
+    finish_negative
   fi
 
   if [[ "$negative_job" == internal/v2apply ]]; then
@@ -825,7 +872,7 @@ if ((check_negative && !failed)); then
     check_mutation roots 's/if clean == "\/" {/if false {/' 'res != "/"'
     check_mutation roots '/^func (r \*roots) locate/,/^}/ s/!filepath\.IsLocal(candidateRel)/false/' "relative[0] != '/'"
     check_mutation files 's/if gid < 0 {/if gid < -1 {/' '!strict || gid >= 0' 'Assert might fail'
-    exit "$failed"
+    finish_negative
   fi
 
   if [[ "$negative_job" == internal/txn ]]; then
@@ -834,7 +881,13 @@ if ((check_negative && !failed)); then
     check_mutation txn '/^func (c \*core) rollback/,/^}/ s/if c.commit {/if false {/' '!c.commit' 'Precondition of call .* might not hold'
     check_mutation txn 's/case root.Overlaps(stage):/case false:/' '!root.Overlaps(stage)'
     check_mutation txn 's/if v.IsRoot() {/if false {/' 'paths[j].IsClean() && !paths[j].IsRoot()' 'Loop invariant might not be preserved'
-    exit "$failed"
+    check_mutation ops 's/^\t\t\treturn nil, err$/\t\t\treturn res, err/' 'err != nil ==> res == nil'
+    check_mutation txn 's/^\tc.phase = PhaseCommitted$/\tc.phase = PhaseCommitCleanupFailed/' 'cleanup == nil ==> res.Phase() == PhaseCommitted'
+    check_mutation txn 's/^\tc.phase = PhaseStopped$//' 'c.phase == PhaseStopped' 'Assert might fail'
+    check_mutation txn 's/if load == "loaded" \&\& job == "" {/if load == "loaded" {/' 'job == ""' 'Assert might fail'
+    check_mutation txn 's/if c.prior == priorUnknown {/if false {/' 'c.prior != priorUnknown' 'Assert might fail'
+    check_mutation txn 's/if _, err := c.stopTarget(ctx); err != nil {/if false {/' 'c.stopConfirmed()' 'Assert might fail'
+    finish_negative
   fi
 
   if [[ "$negative_job" == internal/config ]]; then
@@ -842,29 +895,49 @@ if ((check_negative && !failed)); then
     check_mutation config 's/u.Scheme != "http"/u.Scheme != "https"/' 'res.AuthentikReadyURL.Scheme == "http"'
     check_mutation config "s/ || c == '\\\\'' || c == '\"' / /" 'emailByteSpec(s[j])' 'Loop invariant might not be preserved'
     check_mutation config '/^func abs/,/^}/ s/if err != nil {/if false {/' 'len(*errs) == old(len(*errs)) ==> res.IsClean()'
-    exit "$failed"
+    finish_negative
   fi
 
-  check_mutation session 's/len(value) > 48/len(value) > 49/' 'valid ==> 1 <= len(value) && len(value) <= 48'
-  check_mutation rollback 's/return claimed && persisted/return claimed/' 'allowed == (claimed && persisted)'
-  check_mutation rollback 's/(state != RollbackArmed || !commandMatches)/state != RollbackArmed/' 'claimed == (!recordExists || (state == RollbackArmed && commandMatches))'
-  check_mutation publication 's/return compiled != "" && compiled == observed/return compiled != ""/' 'matches == (compiled != "" && compiled == observed)'
-  check_mutation limits 's/return remaining - 1, NodeAccepted/return remaining, NodeAccepted/' 'decision == NodeAccepted ==> next == remaining-1'
-  check_mutation cockpit 's/^\([[:space:]]*r.AuthMode == "identity"\) && r.Capability == "admin"$/\1/' 'permitted == (r.Service == "cockpit"'
-  check_mutation firewall "s/|| name\[2\] != '2'//" "owned ==> len(name) == 16"
-  check_mutation blueprint "s/|| slug\[2\] != '-'//" "owned ==> 4 <= len(slug)"
-  check_mutation directive 's/return true/return false/' 'value[i] != 13) ==> safe'
-  check_mutation placeholder 's/if len(value)-i < len(RequestPlaceholder) || value\[i:i+len(RequestPlaceholder)\] != RequestPlaceholder {/if false {/' 'RequestPlaceholderAt(value, j)' 'Loop invariant might not be preserved'
-  check_mutation systemd "s/ || value\[0\] == '-'//" "allowed ==> len(value) >= 1 && value[0] != '-'"
-  check_mutation install 's/return LinkNewProjection/return RenameProjection/' 'unpublished && !remove ==> operation == LinkNewProjection'
-  for file in "$fixture_root/baseline/"*.go; do
-    if grep -q '^// @ ensures' "$file"; then
-      source=${file##*/}
-      if [[ ! -v "checked_sources[${source%.go}]" ]]; then
-        printf 'gobra-check: no negative control for %s\n' "$source" >&2
-        failed=1
-      fi
-    fi
-  done
+  if [[ "$negative_job" == cmd/nas-keepass-setup ]]; then
+    check_mutation main 's/n < 0 || n > 1024 {/n < 0 || n > 1025 {/' 'n <= 1024' 'Loop invariant might not be established'
+    check_mutation main 's/exitMismatch = 3/exitMismatch = 4/' 'res <= 3'
+    check_mutation main 's/^\tdataset := setupkp.DatasetUnknown$/\tdataset := setupkp.DatasetUnencrypted/' 'dataset == setupkp.DatasetUnencrypted ==> *datasetFlag == "unencrypted"' 'Assert might fail'
+    check_mutation main 's/mode = setupkp.VerifyOnly/mode = setupkp.Create/' 'mode == setupkp.Create ==> *modeFlag == "create"' 'Assert might fail'
+    check_mutation main 's/^\treturn code$/\treturn exitOK/' 'res == code'
+    finish_negative
+  fi
+
+  if [[ "$negative_job" == cmd/nas-secrets ]]; then
+    check_mutation main 's/^\t\treturn 0, false$/\t\treturn 1, false/' '!done ==> code == 0'
+    check_mutation coordinator 's/^\/\/ @ ensures 0 <= res \&\& res <= 255$/\/\/ @ ensures false/' 'false'
+    check_mutation main 's/if name == "activate-stdin" {/if name == "activate-stdin" \&\& false {/' 'name == "activate-stdin" ==> len(res) == 11'
+    check_mutation main 's/"--", self, name)/"--", name, self)/' 'res[len(res)-2] == self'
+    finish_negative
+  fi
+
+  if [[ "$negative_job" == cmd/nas-unlock-api ]]; then
+    check_mutation policy 's/if uid != 0 {/if uid != 1 {/' 'euid == 0'
+    check_mutation policy 's/allowed = map\[uint32\]bool{0: true}/allowed = map[uint32]bool{0: true, 1: true}/' 'k == 0 || k == caddy'
+    finish_negative
+  fi
+
+  if [[ "$negative_job" == internal/v2request ]]; then
+    check_mutation session 's/len(value) > 48/len(value) > 49/' 'valid ==> 1 <= len(value) && len(value) <= 48'
+    check_mutation rollback 's/return claimed && persisted/return claimed/' 'allowed == (claimed && persisted)'
+    check_mutation rollback 's/(state != RollbackArmed || !commandMatches)/state != RollbackArmed/' 'claimed == (!recordExists || (state == RollbackArmed && commandMatches))'
+    check_mutation publication 's/return compiled != "" && compiled == observed/return compiled != ""/' 'matches == (compiled != "" && compiled == observed)'
+    check_mutation limits 's/return remaining - 1, NodeAccepted/return remaining, NodeAccepted/' 'decision == NodeAccepted ==> next == remaining-1'
+    check_mutation cockpit 's/^\([[:space:]]*r.AuthMode == "identity"\) && r.Capability == "admin"$/\1/' 'permitted == (r.Service == "cockpit"'
+    check_mutation firewall "s/|| name\[2\] != '2'//" "owned ==> len(name) == 16"
+    check_mutation blueprint "s/|| slug\[2\] != '-'//" "owned ==> 4 <= len(slug)"
+    check_mutation directive 's/return true/return false/' 'value[i] != 13) ==> safe'
+    check_mutation placeholder 's/if len(value)-i < len(RequestPlaceholder) || value\[i:i+len(RequestPlaceholder)\] != RequestPlaceholder {/if false {/' 'RequestPlaceholderAt(value, j)' 'Loop invariant might not be preserved'
+    check_mutation systemd "s/ || value\[0\] == '-'//" "allowed ==> len(value) >= 1 && value[0] != '-'"
+    check_mutation install 's/return LinkNewProjection/return RenameProjection/' 'unpublished && !remove ==> operation == LinkNewProjection'
+    finish_negative
+  fi
+
+  printf 'gobra-check: no negative controls for %s\n' "$negative_job" >&2
+  exit 2
 fi
 exit "$failed"
