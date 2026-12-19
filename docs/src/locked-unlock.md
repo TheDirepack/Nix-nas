@@ -17,6 +17,8 @@ After setup, a locked NAS still runs Authentik so that you must sign in before a
 
 The page sends the password once, over HTTPS, to a root-only Unix socket that passes it to `nas-secrets activate-stdin` on standard input. Nothing stores it. Only one attempt runs at a time, and each failure doubles a delay that starts at 5 seconds and is capped at 5 minutes. `journalctl -t nas-unlock-api` records which Authentik user made each attempt.
 
+The delay is shared across all browser users, rather than assigned to a source address or account. This protects the single activation operation but means one user's failures delay other users too. Use the local recovery console if browser attempts are blocked by the shared delay.
+
 While locked, Authentik's user and admin interfaces redirect to `/unlock/`. Authentik uses a signing key generated for this boot only, so any session from before the unlock stops working once it completes.
 
 If Authentik or its outpost cannot start, the browser shows a static notice instead and you must use the recovery console.

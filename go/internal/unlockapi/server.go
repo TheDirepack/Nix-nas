@@ -45,6 +45,10 @@ const (
 	Activated Outcome = iota
 	// WrongPassword means KeePassXC refused the password.
 	WrongPassword
+	// ActivationFailed means activation failed without a confirmed recovery outcome.
+	ActivationFailed
+	// RecoveryRequired means the activation process reported manual recovery.
+	RecoveryRequired
 	// RolledBack means activation failed and nas-secrets rolled back.
 	RolledBack
 	// TimedOut means activation exceeded its limit.
@@ -54,6 +58,7 @@ const (
 // @ requires Activated <= o && o <= TimedOut
 // @ ensures o == Activated ==> res == http.StatusOK
 // @ ensures o == WrongPassword ==> res == http.StatusUnauthorized
+// @ ensures o == ActivationFailed || o == RecoveryRequired ==> res == http.StatusInternalServerError
 // @ ensures o == RolledBack ==> res == http.StatusInternalServerError
 // @ ensures o == TimedOut ==> res == http.StatusGatewayTimeout
 // @ decreases
@@ -63,6 +68,8 @@ func (o Outcome) status() (res int) {
 		return http.StatusOK
 	case WrongPassword:
 		return http.StatusUnauthorized
+	case ActivationFailed, RecoveryRequired:
+		return http.StatusInternalServerError
 	case RolledBack:
 		return http.StatusInternalServerError
 	case TimedOut:
@@ -83,11 +90,15 @@ func (r Result) message() string {
 		return ""
 	case WrongPassword:
 		return "The KeePass database password was not accepted."
+	case ActivationFailed:
+		return fmt.Sprintf("Activation failed (status %d); the recovery state is unknown. Inspect the appliance journal and use the recovery console.", r.Code)
+	case RecoveryRequired:
+		return "Activation requires manual recovery. Inspect the appliance journal and use the recovery console."
 	case RolledBack:
 		return fmt.Sprintf("Activation failed (status %d) and was rolled back; the NAS stays locked. "+
 			"Inspect `journalctl -t nas-unlock-api` or unlock from the recovery console.", r.Code)
 	case TimedOut:
-		return "Unlock timed out; inspect the appliance journal."
+		return "Unlock timed out; the recovery state is unknown. Inspect the appliance journal and use the recovery console."
 	}
 	return "Unlock failed."
 }
@@ -189,7 +200,10 @@ func (h *Host) Activate(ctx context.Context, pw secret.KeePassPassword) (res Res
 	if err == nil && out.Code == keepass.ExitWrongPassword {
 		return Result{Outcome: WrongPassword, Code: out.Code}
 	}
-	return Result{Outcome: RolledBack, Code: out.Code}
+	if err == nil && out.Code == 125 {
+		return Result{Outcome: RecoveryRequired, Code: out.Code}
+	}
+	return Result{Outcome: ActivationFailed, Code: out.Code}
 }
 
 // @ trusted
@@ -336,15 +350,16 @@ func (t *Throttle) Acquire(now time.Time) (res *Slot, aerr *apiError /*@, ghost 
 // @ requires s.Token()
 func (s *Slot) Release(succeeded bool, now time.Time) {
 	// @ unfold s.Token()
-	if s.done {
-		panic("unlockapi: slot released twice")
-	}
-	s.done = true
 	t := s.t
 	// @ unfold acc(t.Ready(), _)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	// @ unfold ThrottleInv{t}()
+	if s.done {
+		// @ fold ThrottleInv{t}()
+		return
+	}
+	s.done = true
 	t.running = false
 	if succeeded {
 		t.failures = 0
@@ -503,7 +518,7 @@ func (s *Server) activate(w http.ResponseWriter, r *http.Request) {
 	case Activated:
 		s.Host.Log.Notice(fmt.Sprintf("nas-unlock-api: unlocked by Authentik user %q", session.User()))
 		writeJSON(w, http.StatusOK, unlockedDocument{Locked: false, Unlocked: true}, 0)
-	case WrongPassword, RolledBack, TimedOut:
+	case WrongPassword, ActivationFailed, RecoveryRequired, RolledBack, TimedOut:
 		s.Host.RestoreLockedIdentity(context.WithoutCancel(r.Context()))
 		writeError(w, reject(result.Outcome.status(), result.message()))
 	}

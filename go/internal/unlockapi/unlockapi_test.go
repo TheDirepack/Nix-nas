@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -13,6 +14,39 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/cmdexec"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 )
+
+func TestSlotReleaseIsIdempotentAndDoesNotReleaseNextAttempt(t *testing.T) {
+	now := time.Unix(100, 0)
+	th := NewThrottle()
+	slot, err := th.Acquire(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for range 20 {
+		wg.Add(1)
+		go func() { defer wg.Done(); slot.Release(false, now) }()
+	}
+	wg.Wait()
+	if got := th.RetryAfter(now); got != 5 {
+		t.Fatalf("backoff: %d", got)
+	}
+	if blocked, err := th.Acquire(now); err == nil || blocked != nil {
+		t.Fatal("backoff must reject acquisition")
+	}
+	next, err := th.Acquire(now.Add(5 * time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	slot.Release(true, now)
+	if !th.Busy() {
+		t.Fatal("stale release freed the next slot")
+	}
+	next.Release(false, now.Add(5*time.Second))
+	if got := th.RetryAfter(now.Add(5*time.Second)); got != 10 {
+		t.Fatalf("backoff reset or applied twice: %d", got)
+	}
+}
 
 func TestBackoffDoublesCapsAndResets(t *testing.T) {
 	now := time.Unix(100, 0)
@@ -69,7 +103,7 @@ func TestGroupHeaderParsing(t *testing.T) {
 }
 
 func TestOutcomeMappingIsExhaustive(t *testing.T) {
-	want := map[Outcome]int{Activated: 200, WrongPassword: 401, RolledBack: 500, TimedOut: 504}
+	want := map[Outcome]int{Activated: 200, WrongPassword: 401, ActivationFailed: 500, RecoveryRequired: 500, RolledBack: 500, TimedOut: 504}
 	for o, status := range want {
 		if o.status() != status {
 			t.Errorf("%d -> %d", o, o.status())
@@ -211,8 +245,9 @@ func TestActivatorMapsStatusesAndLogsOnlyTheTail(t *testing.T) {
 	}{
 		{cmdexec.Result{Code: 0}, nil, Activated},
 		{cmdexec.Result{Code: 75}, nil, WrongPassword},
-		{cmdexec.Result{Code: 1, Stderr: []byte("Unable to unlock the KeePassXC database.\n")}, nil, RolledBack},
-		{cmdexec.Result{Code: 71, Stderr: []byte("Protected service target failed to start\n")}, nil, RolledBack},
+		{cmdexec.Result{Code: 1, Stderr: []byte("Unable to unlock the KeePassXC database.\n")}, nil, ActivationFailed},
+		{cmdexec.Result{Code: 71, Stderr: []byte("Protected service target failed to start\n")}, nil, ActivationFailed},
+		{cmdexec.Result{Code: 125}, nil, RecoveryRequired},
 		{cmdexec.Result{Code: 143}, context.DeadlineExceeded, TimedOut},
 	} {
 		log := &nopLog{}
