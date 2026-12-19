@@ -1,6 +1,10 @@
 package v2spec
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/v2service"
+)
 
 func validateDependencies(services object, ids []string) error {
 	pending := make(map[string]int)
@@ -14,36 +18,37 @@ func validateDependencies(services object, ids []string) error {
 			continue
 		}
 		pending[id] = len(dependencies)
-		seen := make(map[string]bool)
+		var earlier []string
 		for i, value := range dependencies {
 			dependency := value.(object)
 			targetID := dependency["service"].(string)
 			path := fmt.Sprintf("$.services.%s.dependencies[%d]", id, i)
-			if targetID == id {
-				return policyError("dependency-self", path, "a service cannot depend on itself")
-			}
-			if seen[targetID] {
-				return policyError("dependency-duplicate", path, "duplicate dependency")
-			}
-			seen[targetID] = true
 			target, found := services[targetID].(object)
-			if !found {
+			var kind string
+			if found {
+				kind, _ = target["workload"].(object)["kind"].(string)
+			}
+			condition, _ := dependency["condition"].(string)
+			switch v2service.Dependency(
+				id, targetID, earlier, found, service["enabled"] == true, target["enabled"] == true,
+				condition, kind, target["readiness"] != nil,
+			) {
+			case v2service.DependencyOK: // the edge is accepted
+			case v2service.DependencySelf:
+				return policyError("dependency-self", path, "a service cannot depend on itself")
+			case v2service.DependencyDuplicate:
+				return policyError("dependency-duplicate", path, "duplicate dependency")
+			case v2service.DependencyUnknown:
 				return policyError("missing-reference", path+".service", fmt.Sprintf("unknown dependency %q", targetID))
-			}
-			if service["enabled"] == true && target["enabled"] != true {
+			case v2service.DependencyDisabled:
 				return policyError("dependency-disabled", path+".service", "an enabled service depends on a disabled service")
-			}
-			kind := target["workload"].(object)["kind"]
-			switch dependency["condition"] {
-			case "completed":
-				if kind != "job" {
+			case v2service.DependencyCondition:
+				if condition == "completed" {
 					return policyError("dependency-condition", path+".condition", "completed requires a job target")
 				}
-			case "ready":
-				if kind == "job" || target["readiness"] == nil {
-					return policyError("dependency-condition", path+".condition", "ready requires a non-job target with readiness probes")
-				}
+				return policyError("dependency-condition", path+".condition", "ready requires a non-job target with readiness probes")
 			}
+			earlier = append(earlier, targetID)
 			dependents[targetID] = append(dependents[targetID], id)
 		}
 	}

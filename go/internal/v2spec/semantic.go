@@ -11,6 +11,8 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/firewallrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
+	"github.com/TheDirepack/Nix-nas/go/internal/v2policy"
+	"github.com/TheDirepack/Nix-nas/go/internal/v2service"
 )
 
 const (
@@ -22,21 +24,28 @@ func policyError(code, location, message string) error {
 	return documentError(code, location, errors.New(message))
 }
 
+func pathError(fault v2policy.PathFault, location string) error {
+	switch fault {
+	case v2policy.PathOK, v2policy.PathOutside: // containment is decided by the callers
+	case v2policy.PathControl:
+		return policyError("unsafe-path", location, "path contains a forbidden control character")
+	case v2policy.PathRelative:
+		return documentError("unsafe-path", location, syspath.ErrNotAbsolute)
+	case v2policy.PathUnclean:
+		return documentError("unsafe-path", location, syspath.ErrUnclean)
+	}
+	return nil
+}
+
 func absolutePath(value, location string) (string, error) {
-	if strings.IndexFunc(value, func(character rune) bool {
-		return character < 0x20 || character == 0x7f
-	}) >= 0 {
-		return "", policyError("unsafe-path", location, "path contains a forbidden control character")
+	if err := pathError(v2policy.Path(value), location); err != nil {
+		return "", err
 	}
-	clean, err := syspath.NewAbs(value)
-	if err != nil {
-		return "", documentError("unsafe-path", location, err)
-	}
-	return clean.String(), nil
+	return value, nil
 }
 
 func beneath(root, path string) bool {
-	return root == path || strings.HasPrefix(path, strings.TrimSuffix(root, "/")+"/")
+	return v2policy.Beneath(root, path)
 }
 
 // ResolveExisting resolves existing ancestors, leaving a missing suffix lexical.
@@ -59,13 +68,14 @@ func ResolveExisting(path string) (string, error) {
 }
 
 func checkHostPath(root, value, location string) error {
-	path, err := absolutePath(value, location)
-	if err != nil {
-		return err
-	}
-	if !beneath(root, path) {
+	fault := v2policy.Contained(root, value)
+	if fault == v2policy.PathOutside {
 		return documentError("path-containment", location, fmt.Errorf("path must be beneath %s", root))
 	}
+	if err := pathError(fault, location); err != nil {
+		return err
+	}
+	path := value
 	resolvedRoot, err := ResolveExisting(root)
 	if err != nil {
 		return documentError("symlink-escape", location, err)
@@ -93,15 +103,17 @@ func validateResources(resources, credentials object) error {
 				return err
 			}
 		}
-		scope := resource["scope"].(string)
-		if (scope == "user" || scope == "instance") && !strings.Contains(template, "{"+scope+"}") {
-			return policyError("storage-template", location+".pathTemplate", "scoped storage requires a matching template variable")
-		}
+		scope, _ := resource["scope"].(string)
+		stateClass, _ := resource["stateClass"].(string)
 		backup := resource["backup"].(object)
-		if (resource["stateClass"] == "cache" || resource["stateClass"] == "ephemeral") && backup["enabled"] == true {
+		consistency, _ := backup["consistency"].(string)
+		switch v2service.Resource(scope, template, stateClass, backup["enabled"] == true, consistency, resource["dataset"] != nil) {
+		case v2service.ResourceOK: // the resource is accepted
+		case v2service.ResourceTemplate:
+			return policyError("storage-template", location+".pathTemplate", "scoped storage requires a matching template variable")
+		case v2service.ResourceBackupClass:
 			return policyError("backup-state-class", location+".backup.enabled", "cache or ephemeral storage cannot be backed up")
-		}
-		if backup["consistency"] == "zfs-snapshot" && resource["dataset"] == nil {
+		case v2service.ResourceBackupConsistency:
 			return policyError("backup-consistency", location+".dataset", "zfs-snapshot consistency requires a dataset")
 		}
 	}
@@ -139,14 +151,11 @@ func validateRuntime(id string, runtime object) error {
 		if err != nil {
 			return err
 		}
-		if executable == "/" {
+		if !v2service.Executable(executable) {
 			return policyError("runtime-command", location+".command[0]", "executable path must name a file")
 		}
 	case "systemd":
-		unit := runtime["unit"].(string)
-		suffix := filepath.Ext(unit)
-		if _, err := syspath.NewUnit(unit); err != nil ||
-			!slices.Contains([]string{".service", ".timer", ".target", ".path", ".socket", ".mount"}, suffix) {
+		if !v2service.Unit(runtime["unit"].(string)) {
 			return policyError("runtime-unit", location+".unit", "invalid systemd runtime unit")
 		}
 	}
@@ -154,25 +163,24 @@ func validateRuntime(id string, runtime object) error {
 }
 
 func validateWorkload(location string, workload object, kind string) error {
-	switch workload["kind"] {
-	case "daemon":
-		if workload["activation"] == "on-demand" && workload["idleSeconds"] == nil {
-			return policyError("workload-lifecycle", location+".idleSeconds", "on-demand daemons require idleSeconds")
-		}
-		if len(items(workload, "schedules")) != 0 {
-			return policyError("workload-lifecycle", location+".schedules", "daemons cannot declare schedules")
-		}
-	case "job":
-		if workload["activation"] != nil || workload["idleSeconds"] != nil {
-			return policyError("workload-lifecycle", location, "jobs cannot declare daemon activation or idle fields")
-		}
-	case "session":
-		if workload["activation"] != nil || workload["idleSeconds"] != nil || workload["schedules"] != nil {
-			return policyError("workload-lifecycle", location, "sessions cannot declare daemon or job lifecycle fields")
-		}
-		if kind != "oci" {
-			return policyError("runtime-session", strings.TrimSuffix(location, ".workload")+".runtime.type", "sessions require direct OCI runtime")
-		}
+	workloadKind, _ := workload["kind"].(string)
+	schedules := -1
+	if workload["schedules"] != nil {
+		schedules = len(items(workload, "schedules"))
+	}
+	onDemand := workload["activation"] == "on-demand"
+	switch v2service.Workload(workloadKind, onDemand, workload["activation"] != nil, workload["idleSeconds"] != nil, schedules, kind) {
+	case v2service.WorkloadOK: // the lifecycle is accepted
+	case v2service.WorkloadIdle:
+		return policyError("workload-lifecycle", location+".idleSeconds", "on-demand daemons require idleSeconds")
+	case v2service.WorkloadSchedules:
+		return policyError("workload-lifecycle", location+".schedules", "daemons cannot declare schedules")
+	case v2service.WorkloadJob:
+		return policyError("workload-lifecycle", location, "jobs cannot declare daemon activation or idle fields")
+	case v2service.WorkloadSession:
+		return policyError("workload-lifecycle", location, "sessions cannot declare daemon or job lifecycle fields")
+	case v2service.WorkloadRuntime:
+		return policyError("runtime-session", strings.TrimSuffix(location, ".workload")+".runtime.type", "sessions require direct OCI runtime")
 	}
 	return nil
 }
@@ -187,14 +195,7 @@ func servicePolicy(service, profiles object) object {
 }
 
 func validateServicePolicy(location string, service, profiles object) error {
-	if profile, ok := service["networkProfile"].(string); ok {
-		if service["network"] != nil {
-			return policyError("network-policy", location, "use either network or networkProfile")
-		}
-		if profiles[profile] == nil {
-			return policyError("missing-reference", location+".networkProfile", "unknown network profile")
-		}
-	}
+	profile, hasProfile := service["networkProfile"].(string)
 	policy := servicePolicy(service, profiles)
 	hostPorts, _ := policy["allowedHostPorts"].([]any)
 	for i, value := range hostPorts {
@@ -203,83 +204,90 @@ func validateServicePolicy(location string, service, profiles object) error {
 			return policyError("network-policy", fmt.Sprintf("%s.network.allowedHostPorts[%d]", location, i), "an isolated workload cannot reach ssh or mDNS on the host")
 		}
 	}
-	runtime := service["runtime"].(object)["type"].(string)
-	managedBridge := service["managed"] == true && (isContainer(runtime) || runtime == "compose")
-	if policy["vlanId"] != nil {
-		if policy["mode"] != "isolated" {
-			return policyError("network-vlan", location+".network.vlanId", "VLAN selection requires isolated networking")
-		}
-		if !managedBridge {
-			return policyError("network-vlan-runtime", location+".network.vlanId", "VLAN selection requires a managed OCI, Quadlet, or Compose runtime")
-		}
-	}
-	if policy["mode"] == "isolated" {
-		if service["workload"].(object)["kind"] == "session" {
-			if len(service["routes"].(object)) != 0 || len(service["listeners"].(object)) != 0 {
-				return policyError("network-session-endpoints", location, "sessions cannot expose fixed routes or listeners")
-			}
-		} else if !managedBridge {
-			return policyError("network-isolated-runtime", location+".network.mode", "isolated networking requires a managed bridged runtime")
-		}
+	mode, _ := policy["mode"].(string)
+	runtime, _ := service["runtime"].(object)["type"].(string)
+	kind, _ := service["workload"].(object)["kind"].(string)
+	routes, _ := service["routes"].(object)
+	listeners, _ := service["listeners"].(object)
+	switch v2service.Network(
+		hasProfile, service["network"] != nil, v2policy.Contains(slices.Collect(maps.Keys(profiles)), profile),
+		policy["vlanId"] != nil, mode, v2service.ManagedBridge(service["managed"] == true, runtime),
+		kind == "session", len(routes) != 0 || len(listeners) != 0,
+	) {
+	case v2service.NetworkOK: // the network policy is accepted
+	case v2service.NetworkBoth:
+		return policyError("network-policy", location, "use either network or networkProfile")
+	case v2service.NetworkUnknownProfile:
+		return policyError("missing-reference", location+".networkProfile", "unknown network profile")
+	case v2service.NetworkVLAN:
+		return policyError("network-vlan", location+".network.vlanId", "VLAN selection requires isolated networking")
+	case v2service.NetworkVLANRuntime:
+		return policyError("network-vlan-runtime", location+".network.vlanId", "VLAN selection requires a managed OCI, Quadlet, or Compose runtime")
+	case v2service.NetworkSessionEndpoints:
+		return policyError("network-session-endpoints", location, "sessions cannot expose fixed routes or listeners")
+	case v2service.NetworkIsolatedRuntime:
+		return policyError("network-isolated-runtime", location+".network.mode", "isolated networking requires a managed bridged runtime")
 	}
 	return nil
 }
 
 func validateAttachments(location string, service, resources, credentials object) error {
-	runtime := service["runtime"].(object)["type"]
-	mounts := make(map[string]bool)
+	runtime, _ := service["runtime"].(object)["type"].(string)
+	resourceIDs, credentialIDs := slices.Collect(maps.Keys(resources)), slices.Collect(maps.Keys(credentials))
+	var mounts []string
 	for i, value := range items(service, "storage") {
 		attachment := value.(object)
 		path := fmt.Sprintf("%s.storage[%d]", location, i)
-		if resources[attachment["resource"].(string)] == nil {
+		if !v2policy.Contains(resourceIDs, attachment["resource"].(string)) {
 			return policyError("missing-reference", path+".resource", "unknown storage resource")
 		}
 		mount, err := absolutePath(attachment["mountPath"].(string), path+".mountPath")
 		if err != nil {
 			return err
 		}
-		if mounts[mount] {
+		switch v2service.Attach(runtime, mounts, mount, attachment["target"] != nil, attachment["mountTag"] != nil) {
+		case v2service.AttachOK: // the mount is accepted
+		case v2service.AttachConflict:
 			return policyError("storage-conflict", path+".mountPath", "conflicting storage mount target")
-		}
-		mounts[mount] = true
-		if runtime == "compose" && attachment["target"] == nil {
+		case v2service.AttachTarget:
 			return policyError("compose-target", path+".target", "Compose storage requires a target service")
-		}
-		if runtime == "vm" && attachment["mountTag"] == nil {
+		case v2service.AttachVMTag:
 			return policyError("vm-storage", path+".mountTag", "VM storage requires a virtiofs mountTag")
 		}
+		mounts = append(mounts, mount)
 	}
 	for i, value := range items(service, "credentials") {
 		attachment := value.(object)
 		path := fmt.Sprintf("%s.credentials[%d]", location, i)
-		if credentials[attachment["credential"].(string)] == nil {
+		if !v2policy.Contains(credentialIDs, attachment["credential"].(string)) {
 			return policyError("missing-reference", path+".credential", "unknown credential")
 		}
-		if attachment["use"] == "file" {
-			mount, ok := attachment["mountPath"].(string)
-			if !ok {
-				return policyError("credential-attachment", path+".mountPath", "file credentials require a mountPath")
-			}
+		use, _ := attachment["use"].(string)
+		mount, hasMount := attachment["mountPath"].(string)
+		if !v2service.CredentialFile(use, hasMount) {
+			return policyError("credential-attachment", path+".mountPath", "file credentials require a mountPath")
+		}
+		if use == "file" {
 			if _, err := absolutePath(mount, path+".mountPath"); err != nil {
 				return err
 			}
 		}
-		if runtime == "compose" && attachment["target"] == nil {
+		if !v2service.ComposeTarget(runtime, attachment["target"] != nil) {
 			return policyError("compose-target", path+".target", "Compose credentials require a target service")
 		}
 	}
 	for i, value := range items(service["resources"].(object), "accelerators") {
 		accelerator := value.(object)
 		path := fmt.Sprintf("%s.resources.accelerators[%d]", location, i)
-		switch {
-		case runtime == "vm":
-			device, _ := accelerator["device"].(string)
-			if accelerator["mode"] != "passthrough" || !strings.HasPrefix(device, "pci:") {
-				return policyError("gpu-passthrough", path, "VM GPUs require passthrough and an explicit PCI selector")
-			}
-		case runtime == "compose" && accelerator["target"] == nil:
+		mode, _ := accelerator["mode"].(string)
+		device, _ := accelerator["device"].(string)
+		switch v2service.Accelerator(runtime, mode, device, accelerator["target"] != nil) {
+		case v2service.AcceleratorOK: // the accelerator is accepted
+		case v2service.AcceleratorPassthrough:
+			return policyError("gpu-passthrough", path, "VM GPUs require passthrough and an explicit PCI selector")
+		case v2service.AcceleratorTarget:
 			return policyError("compose-target", path+".target", "Compose accelerators require a target service")
-		case accelerator["mode"] == "passthrough":
+		case v2service.AcceleratorMode:
 			return policyError("gpu-mode", path+".mode", "GPU passthrough requires a VM runtime")
 		}
 	}
@@ -297,7 +305,8 @@ func validateSemantics(document object, platform map[string]bool) error {
 	profiles, services := document["networkProfiles"].(object), document["services"].(object)
 	for _, id := range slices.Sorted(maps.Keys(profiles)) {
 		profile := profiles[id].(object)
-		if profile["vlanId"] != nil && profile["mode"] != "isolated" {
+		mode, _ := profile["mode"].(string)
+		if !v2service.ProfileVLAN(profile["vlanId"] != nil, mode) {
 			return policyError("network-vlan", "$.networkProfiles."+id+".vlanId", "VLAN selection requires isolated networking")
 		}
 	}

@@ -114,6 +114,8 @@ FLOORS = {
     "internal/txn": 80.0,
     "internal/unlockapi": 88.0,
     "internal/v2apply": 73.0,
+    "internal/v2policy": 100.0,
+    "internal/v2service": 100.0,
     "internal/v2spec": 75.0,
 }
 GOBRA_PACKAGES = {"internal/v2request"}

@@ -70,7 +70,7 @@ pure func authSpec(mode string) Auth {
 
 ghost
 decreases
-pure func modeSpec(mode string) bool {
+pure func ModeSpec(mode string) bool {
 	return mode == "identity" || mode == "public" || mode == "upstream"
 }
 
@@ -224,7 +224,7 @@ pure func GrantSpec(groups, capability, admin string) bool {
 
 // ParseAuth admits exactly the three authentication modes.
 //
-// @ ensures ok == modeSpec(mode)
+// @ ensures ok == ModeSpec(mode)
 // @ ensures ok ==> res == authSpec(mode)
 // @ decreases
 func ParseAuth(mode string) (res Auth, ok bool) {
@@ -376,13 +376,13 @@ func foldEqual(a, b string) (res bool) {
 // @ requires acc(fixed, 1/2) && acc(claimed, 1/2) && acc(registry, 1/2)
 // @ requires 0 <= nRequire && 0 <= nRemove
 // @ ensures acc(fixed, 1/2) && acc(claimed, 1/2) && acc(registry, 1/2)
-// @ ensures (f == FaultNone) ==> modeSpec(mode) && s.Auth == authSpec(mode) && validShape(s)
+// @ ensures (f == FaultNone) ==> ModeSpec(mode) && s.Auth == authSpec(mode) && validShape(s)
 // @ ensures f == FaultNone ==> !(onDemand && s.Auth == Upstream)
 // @ ensures f == FaultNone ==> s.Require == nRequire && s.Remove == nRemove && s.Static == len(fixed) && s.Prefix == prefix
 // @ ensures f == FaultNone ==> forall k int :: { fixed[k] } 0 <= k && k < len(fixed) ==> staticSpec(fixed[k], registry)
 // @ ensures f == FaultNone ==> len(claimed) == 0 || s.Auth == Identity
 // @ ensures f == FaultNone ==> forall k int :: { claimed[k] } 0 <= k && k < len(claimed) ==> hasExact(registry, claimed[k])
-// @ ensures !modeSpec(mode) ==> f == FaultAuthMode
+// @ ensures !ModeSpec(mode) ==> f == FaultAuthMode
 // @ ensures f != FaultNone && f != FaultAuthMode && f != FaultOnDemandUpstream && f != FaultTrustedAuth ==> 0 <= at
 // @ decreases
 func Admit(mode string, onDemand bool, fixed, claimed, registry []string, nRequire, nRemove int, prefix bool) (s Shape, f Fault, at int) {

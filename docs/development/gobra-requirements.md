@@ -56,7 +56,7 @@ The invariants are quoted from [invariants.md](invariants.md) by heading and bul
 
 Each row names the protected boundary, the code, the property in Gobra terms, and what it trusts. Stub references use `pkg.Func` (§4). Assumptions `A-n` are listed in §4.3. Tiers are defined in §3. "Ghost" means spec-only state that is erased at compile time.
 
-The tiers describe required coverage. This stage gates `internal/hardening`, `internal/syspath`, `internal/hostfs`, `internal/lineio`, `internal/secret`, `internal/unlockapi`, `internal/nassecrets`, `internal/setupkp`, `internal/setuprule`, `internal/identityrule`, `internal/identityplan`, `internal/staterule`, `internal/stateio`, `internal/backuprule`, `internal/firewallrule`, `internal/routerule`, `internal/oplockrule`, `internal/opjournalrule`, `internal/restorerule`, `internal/txn`, `internal/config`, `cmd/nas-setup-storage` and `cmd/nas-zfs` with negative controls in CI (§8). Controls cover the listed mutations only, not every file of those packages. The V2 request proofs and caller/runtime evidence belong to the later V2 migration section. The remaining register describes planned obligations, not accepted proof results for this branch.
+The tiers describe required coverage. This stage gates `internal/hardening`, `internal/syspath`, `internal/hostfs`, `internal/lineio`, `internal/secret`, `internal/unlockapi`, `internal/nassecrets`, `internal/setupkp`, `internal/setuprule`, `internal/identityrule`, `internal/identityplan`, `internal/staterule`, `internal/stateio`, `internal/backuprule`, `internal/firewallrule`, `internal/routerule`, `internal/oplockrule`, `internal/opjournalrule`, `internal/restorerule`, `internal/v2policy`, `internal/v2service`, `internal/txn`, `internal/config`, `cmd/nas-setup-storage` and `cmd/nas-zfs` with negative controls in CI (§8). Controls cover the listed mutations only, not every file of those packages. The V2 request proofs and caller/runtime evidence belong to the later V2 migration section. The remaining register describes planned obligations, not accepted proof results for this branch.
 
 ### 2.1 Path authority: `syspath` (group G2)
 
@@ -255,6 +255,26 @@ The tiers describe required coverage. This stage gates `internal/hardening`, `in
 
 Not verified: the flock, the owner-record file, `exec.Cmd` and the journal's JSON maps and persistence; step state writes in `opjournal` (`StartStep`, `CompleteStep`, `FailStep`) are unconditional map updates with no legality check, so they have no decision to verify.
 
+### 2.8 V2 policy compilation: `v2policy`, `v2service` (group G3)
+
+`internal/v2spec` gathers facts from the validated document and acts only on the `v2policy` (names: host paths, route paths, references) and `v2service` (service shape: storage, runtime, listeners, networks, GPUs, dependencies) verdicts, keeping its `policyError` codes and messages. Every verdict below is a pure function proved equal to its `*Spec` predicate; the first failing condition names the verdict, in the order the compiler used before the rules moved.
+
+| ID | Protects | Code | Property | Trusts | Tier |
+|---|---|---|---|---|---|
+| GOBRA-V2P-01 | host paths a service may name | `v2policy.Path`, `Beneath`, `Contained`; `v2spec.absolutePath`, `beneath`, `checkHostPath` | `Path == PathSpec(value)`: a control byte is `PathControl`, a path not starting with `/` is `PathRelative`, and every other path syspath refuses is `PathUnclean`; `PathOK` means `syspath.CleanSpec`. `Beneath == BeneathSpec(root, path)`: `path` is `root` or continues it at a `/` (one trailing `/` of `root` ignored), so `/a/bc` is not below `/a/b`. `Contained == PathOK` implies a clean path (no empty, `.` or `..` component, so no traversal; `!HasDotSegmentSpec`) that is below the root; control, relative and unclean are reported before `PathOutside` | `syspath.NewAbs` (verified); symlink resolution (`ResolveExisting`, `symlink-escape`) is unverified filesystem code | A |
+| GOBRA-V2P-02 | storage resources and attachments | `v2service.Resource`, `Attach`, `CredentialFile`, `ComposeTarget`; `v2spec.validateResources`, `validateAttachments` | `Resource == ResourceSpec(...)`: `user` and `instance` scoped storage names `{user}` or `{instance}` in its template (`storage-template`), cache and ephemeral state is never backed up, and ZFS snapshot consistency needs a dataset. `Attach == AttachSpec(...)`: `AttachOK` implies the mount target is not among the service's earlier targets (`storage-conflict`), a Compose attachment names its service and a VM attachment its virtiofs tag (`vm-storage`); a file credential needs a mount path (`credential-attachment`) | the mount list is the order of declaration; cross-service overlap of resource paths is not a rule of the compiler (see §7.1) | A |
+| GOBRA-V2P-03 | runtime, workload and unit shape | `v2service.Executable`, `Unit`, `Workload`; `v2spec.validateRuntime`, `validateWorkload` | `Executable` refuses `/` (`runtime-command`); `Unit` implies `syspath.UnitSpec` and one of the six unit suffixes (`runtime-unit`); `Workload == WorkloadSpec(...)`: an on-demand daemon needs `idleSeconds` and no daemon has schedules, a job has no activation or idle field, and a session has no lifecycle field and runs as direct OCI (`runtime-session`) | `syspath.NewUnit` | A |
+| GOBRA-V2P-04 | listener ports | `v2service.Listener`; `v2spec.registerListener` | `Listener == ListenerSpec(...)`: a range ends at or after its start (`listener-range`) and is not remapped (`listener-target-port`); `ListenerOK` implies that no port from first to last satisfies `firewallrule.ManagementSpec` on that protocol (`listener-reserved`, through `firewallrule.ClaimsManagement`) | the JSON schema bounds ports to 1..65535; `portNumber` converts decoded numbers | A |
+| GOBRA-V2P-05 | network isolation | `v2service.Network`, `ManagedBridge`, `ProfileVLAN`; `v2spec.validateServicePolicy` | `Network == NetworkSpec(...)`: a service names a profile or carries its own network, never both, and the profile exists; `NetworkOK` implies that a VLAN needs `isolated` on a managed OCI, Quadlet or Compose runtime, that an isolated session exposes no route or listener, and that every other isolated service runs on a managed bridged runtime. A profile VLAN needs `isolated` | `normalize.go` supplies the default modes | A |
+| GOBRA-V2P-06 | route path encoding | `v2policy.Route`, `Unsafe`, `DotSegment`; `v2spec.canonicalRoute` | `Route == RouteSpec(raw, decoded, decodeOK)`: `RouteOK` implies the raw path starts at the root, neither the raw nor the percent-decoded form holds a control byte, a space of any Unicode width, `*`, `?`, `#`, `\`, `{` or `}` (Caddy expands braces as placeholders, so `%7b` and `%7D` are refused too), the decoding succeeded to valid UTF-8, and the decoded form has no `.` or `..` component, so `%2e%2e`, `%2f..%2f`, `%00` and `%5c` are refused. `Unsafe` is stated on UTF-8 bytes; `TestUnsafeMatchesTheRuneRule` checks it against `unicode.IsSpace` for every code point | `url.PathUnescape` and `utf8.ValidString` produce `decoded` and `decodeOK`; `filepath.Clean` and `cases.Fold` produce the canonical form | A |
+| GOBRA-V2P-07 | reserved route prefixes | `v2policy.Outpost`, `Reserved`; `v2spec.canonicalRoute`, `routeRegistry.add` | `Outpost == BeneathSpec(OutpostPrefix, canonical)`: no route sits at or below `/outpost.goauthentik.io`. `Reserved == (!owner && BeneathSpec(prefix, canonical))`: only the Cockpit service may claim `/cockpit` | the Cockpit admission itself is V2-07 (`v2request.CockpitRoute`) | A |
+| GOBRA-V2P-08 | route registry | `v2policy.Register`; `v2spec.registerRoute` | `Register == RegisterSpec(...)`: the same path twice is `route-conflict`, and a root route with any other route on the site is `route-overlap`; admission preserves `RegistryInv` (a site holds each path once and the root route holds the whole site) | the registry is a map keyed by canonical path, one per site and per hostname | A |
+| GOBRA-V2P-09 | route authentication and capability references | `v2policy.RouteAuth`, `Declared`, `Contains`; `v2spec.declareCapabilities`, `routeRegistry.add` | `RouteAuth == AuthSpec(...)`: the mode is one of `routerule.ModeSpec`, an identity route names a capability the service lists or the implicit `access` (`capability-reference`), no other route names one (`route-auth`). `Contains == ContainsSpec`: a repeated capability id is `capability-duplicate`; a credential, storage resource or network profile is referenced only when declared (`missing-reference`) | the schema requires an `auth` object | A |
+| GOBRA-V2P-10 | GPU passthrough | `v2service.Accelerator`; `v2spec.validateAttachments` | `Accelerator == AcceleratorSpec(...)`: a VM gets a GPU only by `passthrough` of a `pci:` selector (`gpu-passthrough`), a Compose request names its target, and passthrough is refused for every other runtime (`gpu-mode`) | none | A |
+| GOBRA-V2P-11 | dependency edges | `v2service.Dependency`; `v2spec.validateDependencies` | `Dependency == DependencySpec(...)`: `DependencyOK` implies the target is not the service itself, not among its earlier targets, declared, enabled when the service is, a job for `completed`, and a non-job with readiness probes for `ready` | the cycle check (`dependency-cycle`) remains the unverified Kahn pass in `v2spec` (see §7.1) | A |
+
+Not verified: symlink resolution of host paths, the percent-decoding and case folding of route paths, the listener conflict map, JSON schema validation, and the dependency cycle check.
+
 ## 3. Feasibility tiers
 
 - **A**: fully verified. Only §4 stub contracts are trusted, plus the existing `Must*` constructors.
@@ -290,6 +310,8 @@ Not verified: the flock, the owner-record file, `exec.Cmd` and the journal's JSO
 | `internal/routerule` | G3 | A | none | none |
 | `internal/oplockrule` | G3 | A | none | none |
 | `internal/restorerule` | G3 | A | none | none |
+| `internal/v2policy` | G3 | A | none | none |
+| `internal/v2service` | G3 | A | none | none |
 | `internal/opjournalrule` | G3 | A | none | keyword `exists` as a parameter name |
 | `cmd/nas-unlock-api` | G5 | B | `closeOnSignal` (signal goroutine), `usage` (`FlagSet.Usage` function field) | build-tagged duplicate declarations |
 | `cmd/nas-secrets` | G4 | B | signal goroutine, `syscall.Exec` path | `range` over a channel in a goroutine |
@@ -469,7 +491,7 @@ Forbidden: changing error text, exit codes, argv, syscall flags, file modes, che
 |---|---|---|---|
 | G1 `secret` | `internal/secret`, `internal/lineio`, `internal/hardening` | `go/verification/stubs-secret/` | SEC-*, LINE-*, HARD-* |
 | G2 `exec` | `internal/syspath`, `internal/cmdexec`, `internal/keepass`, `internal/config`, `cmd/nas-zfs`, `cmd/nas-setup-storage` | `go/verification/stubs/` (common) and `go/verification/stubs-exec/` | PATH-*, EXEC-*, KP-*, CFG-*, ZFS-*, STO-* |
-| G3 `fs` | `internal/hostfs`, `internal/txn`, `internal/stateio`, `internal/v2apply`, `internal/v2request`, `cmd/nas-v2`, `internal/oplockrule`, `internal/opjournalrule`, `internal/restorerule` | `go/verification/stubs-fs/` | FS-*, TXN-*, STATE-*, V2-*, OP-* |
+| G3 `fs` | `internal/hostfs`, `internal/txn`, `internal/stateio`, `internal/v2apply`, `internal/v2request`, `cmd/nas-v2`, `internal/oplockrule`, `internal/opjournalrule`, `internal/restorerule`, `internal/v2policy`, `internal/v2service` | `go/verification/stubs-fs/` | FS-*, TXN-*, STATE-*, V2-*, OP-*, V2P-* |
 | G4 `activation` | `internal/nassecrets`, `cmd/nas-secrets` | `go/verification/stubs-activation/` | ACT-* |
 | G5 `unlock` | `internal/unlockapi`, `internal/cockpitapi`, `cmd/nas-unlock-api`, `cmd/nas-cockpit-api`, `internal/setupkp`, `internal/setuprule`, `internal/identityrule`, `internal/identityplan`, `cmd/nas-keepass-setup` | `go/verification/stubs-unlock/` | UNL-*, CKP-*, SKP-*, SET-*, IDN-* |
 
@@ -506,7 +528,7 @@ Coordination rules:
 | Boundary | Required evidence |
 |---|---|
 | Subprocess execution and filesystem stubs | Bind executable, argv, stdin and authorized environment through the actual start call. Bind descriptor ownership to the live descriptor and nonreplacement to the specific source and destination. Keep process and kernel behavior under native tests. |
-| V2 policy compilation and projection | Use validated policy types to carry route capability, storage, credential and workload authority into projections. Preserve reserved Cockpit routes, trusted identity headers and Authentik-owned membership. Preserve isolated networking by default and explicit host networking when configured. |
+| V2 policy compilation and projection | Closed for the security decisions of `v2spec` by V2P-01..11 (`v2policy`, `v2service`). Still open: the projections that turn a compiled document into systemd, Quadlet, network and Caddy output keep their own proofs (`routerule`, `firewallrule`, `cmd/nas-v2`). Unverified inside `v2spec`: the dependency cycle check (Kahn's algorithm over maps; a proof needs a topological order as witness), symlink resolution of host paths, percent-decoding and case folding of route paths, the listener conflict map, JSON schema validation and the capability platform check. The compiler does not forbid two storage resources, or two mounts of one service, whose paths nest or overlap; only identical mount targets and identical route paths conflict. |
 | Generation selection and rollback | Bind lock, revision, candidate and rollback command to the same transaction. Demonstrate candidate validation and sealing before selection, durable claim before rollback execution, and absent-record recovery only from the authorized entry point. Keep crash and sync-failure behavior under fault tests. |
 | First-start storage | SET-02 and STO-02 bind approval and recheck. Still open: a proof that `nassetup` passes freshly captured identities to `Approve` and keeps recovery state when work is incomplete (`storage_test.go`, `firstrun_test.go`). |
 | Identity reconciliation | Closed by IDN-09..13: `identityplan` (verified) issues single-use approvals from the IDN-01..08 decisions, one per reading, and the `identity` HTTP clients' mutating methods accept only those. Still open: Gobra cannot translate `identity`, so that every reading is minted right after its own fresh reads, and that the launcher and automation approvals (fixed names only) follow live state, rest on `freshness_test.go` and `approval_test.go`; the window between a read and its request has no etag; journal and state-file writes are not HTTP requests and are not covered. |
@@ -738,7 +760,7 @@ Each group edits only its own subsection. Format: `ID | mutation | reported erro
 |---|---|---|
 | GOBRA-RT-02, strip first | `At` skips the leading `StripIdentity` | Postcondition might not hold: `res == atSpec(s, k)`. Checked by `--check-negative`. |
 | GOBRA-RT-02, single forward-auth | The identity block starts with a second `ForwardAuth` (specification and `At` together) | Postcondition might not hold: `k == s.Require + 2` in `planFacts`. Checked by `--check-negative`. |
-| GOBRA-RT-01, closed modes | `ParseAuth` accepts `upstreamx` instead of `upstream` | Postcondition might not hold: `ok == modeSpec(mode)`. Checked by `--check-negative`. |
+| GOBRA-RT-01, closed modes | `ParseAuth` accepts `upstreamx` instead of `upstream` | Postcondition might not hold: `ok == ModeSpec(mode)`. Checked by `--check-negative`. |
 | GOBRA-RT-03, spoofable static header | `Admit` skips the registry lookup | Assert might fail: `staticSpec(fixed[i], registry)`. Checked by `--check-negative`. |
 | GOBRA-RT-03, leading `?` | `Admit` accepts a static header starting with `?` | Assert might fail: `staticSpec(fixed[i], registry)`. Checked by `--check-negative`. |
 | GOBRA-RT-03, case folding | `foldEqual` compares bytes exactly | Postcondition might not hold: `res == foldSpec(a, b)`. Checked by `--check-negative`. |
@@ -810,3 +832,56 @@ Each group edits only its own subsection. Format: `ID | mutation | reported erro
 | GOBRA-STATE-13, version prefix | `prefix` accepts a leading dot | Postcondition might not hold: res == PrefixSpec(s). Checked by `--check-negative`. |
 | GOBRA-STATE-13, digit run | `digits` accepts letters | Loop invariant might not be preserved: `digitEnd(s, i) == digitEnd(s, j)`. Checked by `--check-negative`. |
 | GOBRA-STATE-13, pinned rollback | `Prune` removes a pinned bundle | Postcondition might not hold: res == PruneSpec(. Checked by `--check-negative`. |
+
+### 8.9 G3 `v2policy`
+
+| ID | Mutation | Reported error |
+|---|---|---|
+| GOBRA-V2P-01, control bytes | `Path` ignores control bytes | Loop invariant might not be preserved: `!syspath.ControlSpec(value[j])`. Checked by `--check-negative`. |
+| GOBRA-V2P-01, absolute | `Path` accepts a relative path as clean input | Postcondition might not hold: `res == PathSpec(value)`. Checked by `--check-negative`. |
+| GOBRA-V2P-01, component compare | `Beneath` skips the byte comparison | Loop invariant might not be preserved: `path[j] == root[j]`. Checked by `--check-negative`. |
+| GOBRA-V2P-01, component boundary | `Beneath` accepts `/a/bc` below `/a/b` | Postcondition might not hold: `res == BeneathSpec(root, path)`. Checked by `--check-negative`. |
+| GOBRA-V2P-01, containment | `Contained` skips the below-root test | Postcondition might not hold: `res == ContainedSpec(root, value)`. Checked by `--check-negative`. |
+| GOBRA-V2P-01, no traversal | `Contained` drops the clean-path lemma | Postcondition might not hold: `!HasDotSegmentSpec(value)`. Checked by `--check-negative`. |
+| GOBRA-V2P-09, declared reference | `Contains` never finds a name | Loop invariant might not be preserved: `items[j] != s`. Checked by `--check-negative`. |
+| GOBRA-V2P-09, implicit access | `Declared` drops the implicit `access` capability | Postcondition might not hold: `res == (capability == AccessCapability ...`. Checked by `--check-negative`. |
+| GOBRA-V2P-06, wildcard | `unsafeByte` accepts `#` | Postcondition might not hold: `res == unsafeAt(s, i)`. Checked by `--check-negative`. |
+| GOBRA-V2P-06, Unicode space | `unsafeByte` accepts `E3 80` as a space | Postcondition might not hold: `res == unsafeAt(s, i)`. Checked by `--check-negative`. |
+| GOBRA-V2P-06, placeholder brace | `unsafeByte` accepts `{` | Postcondition might not hold: `res == unsafeAt(s, i)`. Checked by `--check-negative`. |
+| GOBRA-V2P-06, scan | `Unsafe` ignores every byte | Loop invariant might not be preserved: `!unsafeAt(s, j)`. Checked by `--check-negative`. |
+| GOBRA-V2P-06, dot segment | `DotSegment` misses `.` before a slash | Loop invariant might not be preserved: `!DotSegmentAt(s, j)`. Checked by `--check-negative`. |
+| GOBRA-V2P-06, encoding | `Route` skips the decoding failure | Postcondition might not hold: `res == RouteSpec(raw, decoded, decodeOK)`. Checked by `--check-negative`. |
+| GOBRA-V2P-06, decoded form | `Route` skips the decoded-form check | Postcondition might not hold: `res == RouteSpec(raw, decoded, decodeOK)`. Checked by `--check-negative`. |
+| GOBRA-V2P-07, outpost | `Outpost` swaps its arguments | Postcondition might not hold: `res == BeneathSpec(OutpostPrefix, canonical)`. Checked by `--check-negative`. |
+| GOBRA-V2P-07, Cockpit prefix | `Reserved` ignores the owner flag | Postcondition might not hold: `res == (!owner && ...)`. Checked by `--check-negative`. |
+| GOBRA-V2P-08, root overlap | `Register` ignores a registered root route | Assert might fail: `RegisterSpec(registered, canonical) == RegisterOK`. Checked by `--check-negative`. |
+| GOBRA-V2P-09, undeclared capability | `RouteAuth` skips the declared check | Postcondition might not hold: `res == AuthSpec(mode, named, capability, listed)`. Checked by `--check-negative`. |
+| GOBRA-V2P-09, capability on a public route | `RouteAuth` skips the named-capability check | Postcondition might not hold: `res == AuthSpec(mode, named, capability, listed)`. Checked by `--check-negative`. |
+
+### 8.10 G3 `v2service`
+
+| ID | Mutation | Reported error |
+|---|---|---|
+| GOBRA-V2P-02, template variable | `hasUser` accepts `{user` without the closing brace | Assert might fail: `userAt(s, i)`. Checked by `--check-negative`. |
+| GOBRA-V2P-02, cache backup | `Resource` lets ephemeral state be backed up | Postcondition might not hold: `res == ResourceSpec(...)`. Checked by `--check-negative`. |
+| GOBRA-V2P-02, snapshot dataset | `Resource` skips the dataset requirement | Postcondition might not hold: `res == ResourceSpec(...)`. Checked by `--check-negative`. |
+| GOBRA-V2P-02, mount conflict | `Attach` admits a repeated mount target | Postcondition might not hold: `res == AttachSpec(...)`. Checked by `--check-negative`. |
+| GOBRA-V2P-02, VM tag | `Attach` skips the virtiofs tag | Postcondition might not hold: `res == AttachSpec(...)`. Checked by `--check-negative`. |
+| GOBRA-V2P-02, file credential | `CredentialFile` accepts a file credential without a path | Postcondition might not hold: `res == (use != "file" \|\| hasMount)`. Checked by `--check-negative`. |
+| GOBRA-V2P-03, unit type | `Unit` skips the suffix check | Postcondition might not hold: `res ==> syspath.UnitSpec(unit) && unitSuffixSpec(unit)`. Checked by `--check-negative`. |
+| GOBRA-V2P-04, reserved range | `Listener` checks only the first port of a range | Postcondition might not hold: `res == ListenerSpec(...)`. Checked by `--check-negative`. |
+| GOBRA-V2P-04, remapped range | `Listener` admits a remapped range | Postcondition might not hold: `res == ListenerSpec(...)`. Checked by `--check-negative`. |
+| GOBRA-V2P-05, VLAN runtime | `Network` admits a VLAN on a native runtime | Postcondition might not hold: `res == NetworkSpec(...)`. Checked by `--check-negative`. |
+| GOBRA-V2P-05, isolated runtime | `Network` admits isolated networking on a native runtime | Postcondition might not hold: `res == NetworkSpec(...)`. Checked by `--check-negative`. |
+| GOBRA-V2P-05, session endpoints | `Network` admits a route or listener on an isolated session | Postcondition might not hold: `res == NetworkSpec(...)`. Checked by `--check-negative`. |
+| GOBRA-V2P-05, bridged runtime | `ManagedBridge` leaves out Compose | Postcondition might not hold: `res == ManagedBridgeSpec(managed, runtime)`. Checked by `--check-negative`. |
+| GOBRA-V2P-10, VM passthrough | `Accelerator` admits a shared GPU on a VM | Postcondition might not hold: `res == AcceleratorSpec(...)`. Checked by `--check-negative`. |
+| GOBRA-V2P-10, passthrough outside a VM | `Accelerator` admits passthrough on a container | Postcondition might not hold: `res == AcceleratorSpec(...)`. Checked by `--check-negative`. |
+| GOBRA-V2P-03, session lifecycle | `Workload` admits a session with a schedule list | Postcondition might not hold: `res == WorkloadSpec(...)`. Checked by `--check-negative`. |
+| GOBRA-V2P-03, session runtime | `Workload` admits a session on a non-OCI runtime | Postcondition might not hold: `res == WorkloadSpec(...)`. Checked by `--check-negative`. |
+| GOBRA-V2P-11, self | `Dependency` admits a self edge | Postcondition might not hold: `res == DependencySpec(...)`. Checked by `--check-negative`. |
+| GOBRA-V2P-11, duplicate | `Dependency` admits a repeated target | Postcondition might not hold: `res == DependencySpec(...)`. Checked by `--check-negative`. |
+| GOBRA-V2P-11, disabled | `Dependency` admits an enabled service on a disabled one | Postcondition might not hold: `res == DependencySpec(...)`. Checked by `--check-negative`. |
+| GOBRA-V2P-11, unknown | `Dependency` admits an undeclared target | Postcondition might not hold: `res == DependencySpec(...)`. Checked by `--check-negative`. |
+
+Measured locally: baseline 31 s per package; negative unit 754 s (20 mutations, `v2policy`) and 736 s (21 mutations, `v2service`). Each mutation was rejected with exactly the targeted error.

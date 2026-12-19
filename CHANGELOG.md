@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.1.23 — 2026-12-16
+
+### Changed
+
+- Gobra: Managed Services V2 policy decisions are verified in the new `internal/v2policy` and `internal/v2service`: host paths stay under their root with no traversal, storage, attachment and credential shape, runtime command and unit rules, listener ranges that never claim management ports, network and isolation rules, route path encoding, reserved prefixes, overlap and authentication, capability, credential and GPU references, and dependency edges (GOBRA-V2P-01..11).
+- V2 route paths refuse `{` and `}` (raw or percent-encoded), so an application route cannot inject a Caddy placeholder into a path matcher.
+
 ## 0.1.22 — 2026-12-18
 
 ### Changed
