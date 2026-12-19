@@ -55,6 +55,7 @@ class Fixture:
             f'IFS= read -r line; printf "%s\\n" "$line" >> "{self.stdin}"\n'
             f'if [ "$line" = "{PASSWORD}" ]; then : > "{self.ready}"; exit 0; fi\n'
             'if [ "$line" = "explode" ]; then echo "Protected service target failed to start" >&2; exit 71; fi\n'
+            'if [ "$line" = "recovery" ]; then exit 125; fi\n'
             'if [ "$line" = "slow down" ]; then trap \'kill "$sleeper"; wait "$sleeper"; sleep 0.1; echo rolled-back >> "$FAKE_ACTIVATION_LOG"; exit 143\' TERM; sleep 30 >/dev/null 2>&1 & sleeper=$!; wait "$sleeper"; fi\n'
             'echo "Unable to unlock the KeePassXC database." >&2\n'
             "exit 75\n",
@@ -213,9 +214,14 @@ class UnlockApiTests(unittest.TestCase):
     def test_activation_failure_is_reported_without_details(self) -> None:
         status, body, _ = self.request("POST", "/unlock/api/activate", "explode")
         self.assertEqual(status, 500)
-        self.assertIn("rolled back", str(body["error"]))
+        self.assertIn("recovery state is unknown", str(body["error"]))
         self.assertIn("status 71", str(body["error"]))
         self.assertNotIn("Protected service target", str(body["error"]))
+
+    def test_manual_recovery_is_reported(self) -> None:
+        status, body, _ = self.request("POST", "/unlock/api/activate", "recovery")
+        self.assertEqual(status, 500)
+        self.assertIn("manual recovery", str(body["error"]))
 
     def test_failures_back_off(self) -> None:
         self.request("POST", "/unlock/api/activate", "wrong one")

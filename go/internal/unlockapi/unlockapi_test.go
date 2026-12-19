@@ -43,7 +43,7 @@ func TestSlotReleaseIsIdempotentAndDoesNotReleaseNextAttempt(t *testing.T) {
 		t.Fatal("stale release freed the next slot")
 	}
 	next.Release(false, now.Add(5*time.Second))
-	if got := th.RetryAfter(now.Add(5*time.Second)); got != 10 {
+	if got := th.RetryAfter(now.Add(5 * time.Second)); got != 10 {
 		t.Fatalf("backoff reset or applied twice: %d", got)
 	}
 }
