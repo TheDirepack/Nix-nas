@@ -16,6 +16,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - First-start job requests, setup password files and the ntfy credential files are read through one checked reader (`internal/privfile`): `O_NOFOLLOW`, regular file, no group or other access, owned by the invoking user (root for a root worker), in a directory owned by root or that user and not group- or other-writable; symlinked parent components are allowed.
 - The offline V2 editor refuses to replace an existing authority file without its expected revision.
 
+## 0.1.24 — 2026-12-18
+
+### Changed
+
+- Gobra negative controls are complete: every package with a `gobra.json` (now including `cmd/nas-keepass-setup`, `cmd/nas-secrets` and `cmd/nas-unlock-api`) has controls, a negative run fails when any verified file with a postcondition has no mutation, the shard builder fails on a control without a job, and the requirements register lists every requirement without a control with its reason.
 ## 0.1.23 — 2026-12-16
 
 ### Changed
