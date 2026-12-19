@@ -43,10 +43,13 @@ func validateDependencies(services object, ids []string) error {
 			case v2service.DependencyDisabled:
 				return policyError("dependency-disabled", path+".service", "an enabled service depends on a disabled service")
 			case v2service.DependencyCondition:
-				if condition == "completed" {
+				switch condition {
+				case "completed":
 					return policyError("dependency-condition", path+".condition", "completed requires a job target")
+				case "ready":
+					return policyError("dependency-condition", path+".condition", "ready requires a non-job target with readiness probes")
 				}
-				return policyError("dependency-condition", path+".condition", "ready requires a non-job target with readiness probes")
+				return policyError("dependency-condition", path+".condition", "condition must be started, ready or completed")
 			}
 			earlier = append(earlier, targetID)
 			dependents[targetID] = append(dependents[targetID], id)

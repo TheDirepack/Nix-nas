@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -18,7 +19,9 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
+	"github.com/TheDirepack/Nix-nas/go/internal/v2policy"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
+	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
 )
 
 const caddyPathSnippet = "nas_v2_managed_paths"
@@ -86,7 +89,17 @@ func compareCaddyPlacement(a, b caddyPlacement) int {
 		cmp.Compare(a.path, b.path), cmp.Compare(a.route.Service, b.route.Service), cmp.Compare(a.route.Route, b.route.Route))
 }
 
-func caddyPathPatterns(path string) ([]string, error) {
+// cockpitOwner reports whether the route is the platform Cockpit route, the only
+// one that may sit at the Cockpit prefix.
+func cockpitOwner(route caddyRoute) bool {
+	return route.Service == "cockpit" && route.Target.Type == "unix-http" &&
+		v2policy.Beneath("/run/nas-cockpit-sso", filepath.Clean(route.Target.Socket))
+}
+
+func caddyPathPatterns(path string, cockpit bool) ([]string, error) {
+	if err := v2spec.CheckRoutePath(path, cockpit); err != nil {
+		return nil, fmt.Errorf("unsafe route path %q: %w", path, err)
+	}
 	if !strings.HasPrefix(path, "/") || !v2request.SafeDirectiveValue(path) || strings.ContainsAny(path, "{}*") {
 		return nil, fmt.Errorf("unsafe route path %q", path)
 	}
@@ -202,7 +215,7 @@ func routeFaultError(route caddyRoute, fault routerule.Fault, static, trusted []
 }
 
 func (policy caddyPolicy) writeRoute(out *strings.Builder, placement caddyPlacement, suffix string) error {
-	patterns, err := caddyPathPatterns(placement.path)
+	patterns, err := caddyPathPatterns(placement.path, cockpitOwner(placement.route))
 	if err != nil {
 		return err
 	}

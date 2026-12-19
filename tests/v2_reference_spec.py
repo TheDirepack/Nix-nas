@@ -39,6 +39,63 @@ DEFAULT_EFFECTIVE_PATH = pathlib.Path(os.environ.get("NAS_V2_EFFECTIVE", "/run/n
 
 SERVICE_ID_RE = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
 CAPABILITY_ID_RE = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
+RESERVED_SYSTEMD_UNIT_PREFIXES = (
+    "systemd-",
+    "init.",
+    "dbus",
+    "polkit",
+    "getty",
+    "user@",
+    "user-runtime-dir@",
+    "multi-user.",
+    "basic.",
+    "sysinit.",
+    "default.",
+    "graphical.",
+    "network",
+    "local-fs",
+    "remote-fs",
+    "sockets.",
+    "timers.",
+    "paths.",
+    "shutdown.",
+    "reboot.",
+    "poweroff.",
+    "halt.",
+    "emergency.",
+    "rescue.",
+    "sshd",
+    "ssh.",
+    "caddy",
+    "firewalld",
+    "nftables",
+    "cockpit-",
+    "postgresql",
+    "podman.",
+    "zfs-",
+    "authentik-",
+    "nas-authentik-",
+    "nas-caddy-",
+    "nas-firewall-",
+    "nas-management-",
+    "nas-unlock-",
+    "nas-setup-",
+    "nas-bootstrap-",
+    "nas-first-start",
+    "nas-installation-",
+    "nas-identity-bootstrap",
+    "nas-managed-services-",
+    "nas-protected-services",
+    "nas-cockpit-sso.socket",
+    "nas-containers-",
+    "nas-copyparty-",
+    "nas-alertmanager-",
+    "nas-operation-",
+    "nas-zfs-unlock",
+    "nas-secrets",
+    "nas-keepass",
+    "nas-v2-",
+)
 SYSTEMD_UNIT_RE = re.compile(r"^[A-Za-z0-9_.@:-]{1,255}\.(?:service|timer|target|path|socket|mount)$")
 APP_ROOT = pathlib.PurePosixPath("/var/lib/nas-control/apps")
 SECRET_ROOT = pathlib.PurePosixPath("/run/nas-secrets")
@@ -508,9 +565,9 @@ def _validate_runtime_paths(service_id: str, service: dict[str, Any]) -> None:
             )
     elif runtime_type == "systemd":
         unit = runtime["unit"]
-        if not SYSTEMD_UNIT_RE.fullmatch(unit):
+        if not SYSTEMD_UNIT_RE.fullmatch(unit) or unit.startswith(RESERVED_SYSTEMD_UNIT_PREFIXES):
             raise ManagedServicesV2Error(
-                "systemd runtime unit must name a .service, .timer, .target, or .path unit without control characters",
+                "systemd runtime unit must name a .service, .timer, .target, or .path unit without control characters, outside the appliance-reserved and generated nas-v2- units",
                 path=f"$.services.{service_id}.runtime.unit",
                 code="runtime-unit",
             )

@@ -159,6 +159,11 @@ func TestChangedAuthorityIsRejectedBeforeCompilation(t *testing.T) {
 // assertion discriminating.
 func TestApplyRejectsAChangedAuthorityBeforeCompiling(t *testing.T) {
 	root, desired, schema, effective := applyCLIFixture(t)
+	platform := filepath.Join(root, "platform.json")
+	if err := os.WriteFile(platform, []byte(`{"schemaVersion":1,"capabilities":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	applyArgs := []string{"apply", "--spec", desired, "--schema", schema, "--platform", platform, "--output", effective}
 	const compilable = "schemaVersion: 3\nservices: {}\n"
 	const uncompilable = "schemaVersion: 3\nservices:\n  b:\n    dependencies:\n    - service: ghost\n      condition: ready\n"
 	state, packet := filepath.Join(root, "state.json"), filepath.Join(root, "budget.json")
@@ -175,7 +180,7 @@ func TestApplyRejectsAChangedAuthorityBeforeCompiling(t *testing.T) {
 	apply := func(t *testing.T) string {
 		t.Helper()
 		var stdout, stderr bytes.Buffer
-		if status := run(t.Context(), "nas-v2", []string{"apply", "--spec", desired, "--schema", schema, "--no-platform", "--output", effective}, nil, &stdout, &stderr); status != 1 {
+		if status := run(t.Context(), "nas-v2", applyArgs, nil, &stdout, &stderr); status != 1 {
 			t.Fatalf("apply returned %d, want 1: stdout %q stderr %q", status, &stdout, &stderr)
 		}
 		if stdout.Len() != 0 {
@@ -203,7 +208,7 @@ func TestApplyRejectsAChangedAuthorityBeforeCompiling(t *testing.T) {
 	}
 	publish(t, compilable)
 	var stdout, stderr bytes.Buffer
-	if status := run(t.Context(), "nas-v2", []string{"apply", "--spec", desired, "--schema", schema, "--no-platform", "--output", effective}, nil, &stdout, &stderr); status != 0 {
+	if status := run(t.Context(), "nas-v2", applyArgs, nil, &stdout, &stderr); status != 0 {
 		t.Fatalf("a matching packet refused a compilable authority: %d %s", status, &stderr)
 	}
 	if _, err := os.Stat(effective); err != nil {

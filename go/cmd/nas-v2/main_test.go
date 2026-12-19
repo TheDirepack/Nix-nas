@@ -147,9 +147,26 @@ func TestApplyCLIUsesExplicitAuthorityAndProjectionOptions(t *testing.T) {
 	}
 	t.Setenv("NAS_V2_PLATFORM", inherited)
 
+	t.Run("apply refuses a missing platform inventory", func(t *testing.T) {
+		for _, args := range [][]string{
+			{"apply", "--spec", desired, "--schema", schema, "--no-platform", "--output", effective},
+			{"apply", "--spec", desired, "--schema", schema, "--output", effective + ".other"},
+		} {
+			t.Setenv("NAS_V2_PLATFORM", filepath.Join(root, "absent-platform.json"))
+			var stdout, stderr bytes.Buffer
+			if status := run(t.Context(), "nas-v2", args, nil, &stdout, &stderr); status != 2 || !strings.Contains(stderr.String(), "requires a platform capability inventory") {
+				t.Fatalf("%v: status %d, stdout %q, stderr %q", args, status, &stdout, &stderr)
+			}
+		}
+		if _, err := os.Stat(effective); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("a refused apply wrote a projection: %v", err)
+		}
+		t.Setenv("NAS_V2_PLATFORM", inherited)
+	})
+
 	t.Run("no inherited platform", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
-		args := []string{"apply", "--spec", desired, "--schema", schema, "--no-platform", "--output", effective}
+		args := []string{"apply", "--spec", desired, "--schema", schema, "--platform", platform, "--output", effective}
 		if status := run(t.Context(), "nas-v2", args, nil, &stdout, &stderr); status != 0 {
 			t.Fatalf("apply returned %d: %s", status, &stderr)
 		}
@@ -220,10 +237,13 @@ func TestFailedApplyCLIProducesNoSuccessOrProjection(t *testing.T) {
 			if err := os.WriteFile(desired, []byte(tc.document), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			args := []string{"apply", "--spec", desired, "--schema", schema, "--output", effective}
+			inventory := "platform.json"
 			if tc.platform != "" {
-				args = append(args, "--platform", filepath.Join(root, tc.platform))
+				inventory = tc.platform
+			} else if err := os.WriteFile(filepath.Join(root, inventory), []byte(`{"schemaVersion":1,"capabilities":{}}`), 0o600); err != nil {
+				t.Fatal(err)
 			}
+			args := []string{"apply", "--spec", desired, "--schema", schema, "--output", effective, "--platform", filepath.Join(root, inventory)}
 			var stdout, stderr bytes.Buffer
 			status := run(t.Context(), "nas-v2", args, nil, &stdout, &stderr)
 			if status != 1 || stdout.Len() != 0 || !strings.HasPrefix(stderr.String(), "V2 reconcile failed: ") {
@@ -282,7 +302,11 @@ func TestApplyCLIUsesConfiguredFirewalldAndPlatformParent(t *testing.T) {
 				t.Fatalf("configuration merged unexpected host settings: %+v", options)
 			}
 			var stdout, stderr bytes.Buffer
-			args := []string{"apply", "--spec", desired, "--schema", schema, "--output", effective, "--no-platform"}
+			platform := filepath.Join(root, "platform.json")
+			if err := os.WriteFile(platform, []byte(`{"schemaVersion":1,"capabilities":{}}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"apply", "--spec", desired, "--schema", schema, "--output", effective, "--platform", platform}
 			if status := run(t.Context(), "nas-v2", args, nil, &stdout, &stderr); status != 0 {
 				t.Fatalf("apply returned %d: %s", status, &stderr)
 			}

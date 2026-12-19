@@ -14,6 +14,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
+	"github.com/TheDirepack/Nix-nas/go/internal/v2service"
 )
 
 var (
@@ -26,6 +27,15 @@ var (
 
 func safeReconcileUnit(unit string) bool {
 	return projectionUnit(unit) && len(unit) > len(filepath.Ext(unit)) && v2request.SafeSystemdUnitToken(unit)
+}
+
+// protectedTarget is the one appliance unit the projection itself drops into.
+const protectedTarget = "nas-protected-services.target"
+
+// reconcileOwnable reports whether the reconciler may link, start or stop the
+// unit: one V2 generated or a document adopted, never an appliance unit.
+func reconcileOwnable(unit string) bool {
+	return safeReconcileUnit(unit) && v2service.Owned(unit)
 }
 
 type reconcileLink struct {
@@ -97,10 +107,10 @@ func resolveGeneratedFile(source string, roots []string) (string, error) {
 
 func (runtime runtimeProjection) unit(relative string) (string, error) {
 	if !runtime.quadlet {
-		if safeReconcileUnit(relative) {
+		if reconcileOwnable(relative) {
 			return relative, nil
 		}
-		if submatch := reconcileDropIn.FindStringSubmatch(relative); submatch != nil && safeReconcileUnit(submatch[1]) {
+		if submatch := reconcileDropIn.FindStringSubmatch(relative); submatch != nil && (reconcileOwnable(submatch[1]) || submatch[1] == protectedTarget) {
 			return submatch[1], nil
 		}
 		return "", fmt.Errorf("unsafe generated systemd target %q", relative)

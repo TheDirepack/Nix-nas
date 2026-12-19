@@ -156,7 +156,7 @@ func validateRuntime(id string, runtime object) error {
 		}
 	case "systemd":
 		if !v2service.Unit(runtime["unit"].(string)) {
-			return policyError("runtime-unit", location+".unit", "invalid systemd runtime unit")
+			return policyError("runtime-unit", location+".unit", "systemd runtime unit is invalid, reserved for the appliance, or in the generated nas-v2- namespace")
 		}
 	}
 	return nil
@@ -181,6 +181,8 @@ func validateWorkload(location string, workload object, kind string) error {
 		return policyError("workload-lifecycle", location, "sessions cannot declare daemon or job lifecycle fields")
 	case v2service.WorkloadRuntime:
 		return policyError("runtime-session", strings.TrimSuffix(location, ".workload")+".runtime.type", "sessions require direct OCI runtime")
+	case v2service.WorkloadKind:
+		return policyError("workload-kind", location+".kind", "workload kind must be daemon, job or session")
 	}
 	return nil
 }
@@ -288,7 +290,7 @@ func validateAttachments(location string, service, resources, credentials object
 		case v2service.AcceleratorTarget:
 			return policyError("compose-target", path+".target", "Compose accelerators require a target service")
 		case v2service.AcceleratorMode:
-			return policyError("gpu-mode", path+".mode", "GPU passthrough requires a VM runtime")
+			return policyError("gpu-mode", path+".mode", "non-VM GPUs require shared mode")
 		}
 	}
 	if len(items(service, "files")) != 0 {

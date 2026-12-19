@@ -20,7 +20,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- V2 `runtime.type: systemd` refuses reserved appliance units (`sshd`, `caddy`, `firewalld`, `systemd-*`, the unlock, setup, bootstrap, protected-services and managed-services units, and others) and the generated `nas-v2-` namespace; the projection and the reconciler refuse to link, start or stop them as well (GOBRA-V2P-12).
+- `nas-v2 apply` refuses to run without a platform capability inventory, so `--no-platform` or a missing inventory can no longer skip every `requiresCapabilities` check; `validate` stays lenient.
+- `caddy-project` re-applies the route-path policy (encoding, outpost and Cockpit prefixes) to the paths it renders.
+- The rollback guard claims a rollback without a record only when invoked as `nas-v2 guard fired --recovery-hook` (the failure hook); a stale timer firing after collection no longer re-runs the rollback.
 - Gobra specs now state what the register claims: `syspath.Overlaps` is characterised exactly (and no longer trusts `strings.HasPrefix`), `Join`, `Dir` and `Base` relate their result to their input, `hostfs.RemoveAll`/`Unlink` reject root and zero paths (`CheckDir` zero), `secret.ReadLine` states UTF-8 validity and zeroised discards, and `lineio.PlainLine` states `utf8.ValidString`. `utf8.Valid` and `utf8.ValidString` stubs are now defined by `ValidSeq` (A-13).
+
 ## 0.1.24 — 2026-12-18
 
 ### Changed
