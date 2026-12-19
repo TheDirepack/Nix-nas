@@ -88,6 +88,7 @@ func runStep(journal *opjournal.OperationJournal, step string, result map[string
 // CancelResult is the outcome of cancelling a failed account plan.
 type CancelResult struct {
 	Cancelled          bool   `json:"cancelled"`
+	Disposition        string `json:"disposition"`
 	ArchivedJournal    string `json:"archivedJournal"`
 	CancellationRecord string `json:"cancellationRecord"`
 	Warning            string `json:"warning"`
@@ -95,6 +96,7 @@ type CancelResult struct {
 
 type cancellationRecord struct {
 	SchemaVersion   int               `json:"schemaVersion"`
+	Disposition     string            `json:"disposition"`
 	Workflow        string            `json:"workflow"`
 	JournalPath     string            `json:"journalPath"`
 	Fingerprint     string            `json:"fingerprint"`
@@ -156,6 +158,12 @@ func CancelFailedAccountPlan(cfg Config, fingerprint, revision, note string) (Ca
 			"running or uncertain work needs manual recovery")
 	}
 
+	disposition := "stopped-after-attempted-changes"
+	warning := "Previously attempted Authentik mutations were not rolled back; inspect current identities before applying a corrected plan."
+	if len(view.Steps) == 0 {
+		disposition = "cancelled-before-changes"
+		warning = "No account mutation steps were recorded. Inspect current identities before applying a corrected plan."
+	}
 	historyDir := filepath.Join(filepath.Dir(path), "account-plan-history")
 	cancelledAt := now().Unix()
 	suffix := make([]byte, 6)
@@ -178,7 +186,7 @@ func CancelFailedAccountPlan(cfg Config, fingerprint, revision, note string) (Ca
 		if err := opjournal.AtomicWriteJSON(archived, previous, 0o600); err != nil {
 			return err
 		}
-		record := cancellationRecord{SchemaVersion: 1, Workflow: accountWorkflow, JournalPath: path,
+		record := cancellationRecord{SchemaVersion: 1, Disposition: disposition, Workflow: accountWorkflow, JournalPath: path,
 			Fingerprint: fingerprint, JournalRevision: cancelledRevision, CancelledAt: cancelledAt, Note: note,
 			ArchivedJournal: archived, Steps: stepStatuses(view.Steps)}
 		if err := opjournal.AtomicWriteJSON(cancellation, record, 0o600); err != nil {
@@ -190,6 +198,7 @@ func CancelFailedAccountPlan(cfg Config, fingerprint, revision, note string) (Ca
 		}
 		changed["status"], changed["cancelledAt"], changed["cancelNote"] = "cancelled", cancelledAt, note
 		changed["cancelledArchive"], changed["cancellationRecord"] = archived, cancellation
+		changed["cancellationDisposition"] = disposition
 		return (&opjournal.OperationJournal{Path: path, Value: changed}).Save()
 	}()
 	if archiveErr != nil {
@@ -198,9 +207,7 @@ func CancelFailedAccountPlan(cfg Config, fingerprint, revision, note string) (Ca
 		}
 		return CancelResult{}, syncErrFrom(archiveErr, "Could not archive and cancel the failed account journal: %s", archiveErr)
 	}
-	return CancelResult{Cancelled: true, ArchivedJournal: archived, CancellationRecord: cancellation,
-		Warning: "The previously completed Authentik mutations were not rolled back; " +
-			"inspect current identities before applying a corrected plan."}, nil
+	return CancelResult{Cancelled: true, Disposition: disposition, ArchivedJournal: archived, CancellationRecord: cancellation, Warning: warning}, nil
 }
 
 // ApplyResult is the outcome of an applied account plan.
