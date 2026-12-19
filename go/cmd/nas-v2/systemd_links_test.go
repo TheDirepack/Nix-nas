@@ -20,6 +20,13 @@ func TestRuntimeProjectionTargetsAndAffectedUnits(t *testing.T) {
 		{"demo.service.d/50-nas-v2.conf", "demo.service", false},
 		{"nas-v2-demo.container", "nas-v2-demo.service", true},
 		{"nas-v2-net-demo.network", "nas-v2-demo.service", true},
+		{"nas-protected-services.target.d/50-nas-v2.conf", "nas-protected-services.target", false},
+		{"nas-v2-demo.service", "nas-v2-demo.service", false},
+		{"sshd.service", "", false},
+		{"sshd.service.d/50-nas-v2.conf", "", false},
+		{"caddy.service.d/50-nas-v2.conf", "", false},
+		{"nas-unlock-api.service.d/50-nas-v2.conf", "", false},
+		{"nas-protected-services.target", "", false},
 		{"../escape.service", "", false},
 		{"bad.container", "", true},
 	} {
@@ -78,5 +85,46 @@ func TestReconcileSystemctlHonorsCommandTimeout(t *testing.T) {
 	}
 	if err := systemctl.checked(t.Context(), 5*time.Second, "restart", "dependent.service"); err != nil {
 		t.Fatalf("larger budget failed: %v", err)
+	}
+}
+
+func TestReconcileRefusesApplianceUnits(t *testing.T) {
+	for unit, want := range map[string]bool{
+		"demo.service": true, "authentik.service": true, "nas-v2-demo.service": true,
+		"sshd.service": false, "caddy.service": false, "nas-protected-services.target": false, "systemd-logind.service": false,
+	} {
+		if reconcileOwnable(unit) != want {
+			t.Errorf("reconcileOwnable(%q) = %v", unit, !want)
+		}
+	}
+	for _, field := range []string{"ownedUnits", "startUnits", "stopUnits", "readinessUnits"} {
+		lifecycle := reconcileLifecycle{}
+		switch field {
+		case "ownedUnits":
+			lifecycle.OwnedUnits = []string{"sshd.service"}
+		case "startUnits":
+			lifecycle.StartUnits = []string{"caddy.service"}
+		case "stopUnits":
+			lifecycle.StopUnits = []string{"nas-unlock-api.service"}
+		default:
+			lifecycle.ReadinessUnits = []string{"firewalld.service"}
+		}
+		if _, err := lifecycle.units(); err == nil {
+			t.Errorf("%s named an appliance unit", field)
+		}
+	}
+	if _, err := (reconcileLifecycle{Fingerprints: map[string]string{"sshd.service": "x"}}).units(); err == nil {
+		t.Error("fingerprint named an appliance unit")
+	}
+	if _, err := (reconcileLifecycle{ReadinessOwners: map[string]string{"nas-v2-ready-demo.service": "sshd.service"}}).units(); err == nil {
+		t.Error("readiness owner named an appliance unit")
+	}
+	projector := systemdProjector{}
+	projector.effective.Derived.Runtime = map[string]struct{ OwnerUnit string }{"demo": {"sshd.service"}, "ok": {"demo.service"}}
+	if _, err := projector.owner("demo"); err == nil {
+		t.Error("projection owner was an appliance unit")
+	}
+	if owner, err := projector.owner("ok"); err != nil || owner != "demo.service" {
+		t.Errorf("owner = %q, %v", owner, err)
 	}
 }

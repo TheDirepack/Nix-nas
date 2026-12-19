@@ -10,30 +10,37 @@ const (
 	ListenerRange
 	ListenerTargetPort
 	ListenerReserved
+	ListenerProtocol
 )
 
 /*@
 ghost
 decreases
 pure func ListenerSpec(single bool, first, last int, hasTarget bool, protocol string) ListenerFault {
-	return (!single && last < first) ? ListenerRange :
+	return (first < 1 || last > 65535 || last < first || (single && first != last)) ? ListenerRange :
+		(protocol != "tcp" && protocol != "udp") ? ListenerProtocol :
 		(!single && hasTarget) ? ListenerTargetPort :
 		firewallrule.ClaimsSpec(first, last, protocol) ? ListenerReserved :
 		ListenerOK
 }
 @*/
 
-// Listener checks a listener's exposed ports. A range ends at or after its
-// start and is not remapped, and no port from first to last belongs to the
-// management plane of the appliance zone on that protocol.
+// Listener checks a TCP or UDP listener's exposed ports. The bounds form a
+// valid port range, a single port has equal bounds, and only a single port
+// may be remapped. The range excludes management ports for its protocol.
 //
 // @ ensures res == ListenerSpec(single, first, last, hasTarget, protocol)
-// @ ensures res == ListenerOK ==> single || (first <= last && !hasTarget)
+// @ ensures res == ListenerOK ==> 1 <= first && first <= last && last <= 65535
+// @ ensures res == ListenerOK ==> (single ? first == last : !hasTarget)
+// @ ensures res == ListenerOK ==> protocol == "tcp" || protocol == "udp"
 // @ ensures res == ListenerOK ==> forall p int :: { firewallrule.ManagementSpec(p, protocol) } first <= p && p <= last ==> !firewallrule.ManagementSpec(p, protocol)
 // @ decreases
 func Listener(single bool, first, last int, hasTarget bool, protocol string) (res ListenerFault) {
-	if !single && last < first {
+	if first < 1 || last > 65535 || last < first || (single && first != last) {
 		return ListenerRange
+	}
+	if protocol != "tcp" && protocol != "udp" {
+		return ListenerProtocol
 	}
 	if !single && hasTarget {
 		return ListenerTargetPort

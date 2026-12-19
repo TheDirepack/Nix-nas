@@ -136,7 +136,7 @@ let
         --state-dir ${lib.escapeShellArg guardStateDir} \
         --systemctl ${lib.escapeShellArg "${pkgs.systemd}/bin/systemctl"} \
         --unit "$guard_unit" \
-        fired --rollback-timeout "$recovery_timeout" -- ${rollbackToApplied}; then
+        fired --recovery-hook --rollback-timeout "$recovery_timeout" -- ${rollbackToApplied}; then
         ${clearGuardCurrent} "$guard_unit"
         exit 0
       else

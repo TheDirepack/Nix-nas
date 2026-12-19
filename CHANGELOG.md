@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.1.26 — 2026-12-19
+
+### Security
+
+- V2 `runtime.type: systemd` refuses reserved appliance units (`sshd`, `caddy`, `firewalld`, `systemd-*`, the unlock, setup, bootstrap, protected-services and managed-services units, and others) and the generated `nas-v2-` namespace; the projection and the reconciler refuse to link, start or stop them as well (GOBRA-V2P-12).
+- `nas-v2 apply` refuses to run without a platform capability inventory, so `--no-platform` or a missing inventory can no longer skip every `requiresCapabilities` check; `validate` stays lenient.
+- `caddy-project` re-applies the route-path policy (encoding, outpost and Cockpit prefixes) to the paths it renders.
+- The rollback guard claims a rollback without a record only when invoked as `nas-v2 guard fired --recovery-hook` (the failure hook); a stale timer firing after collection no longer re-runs the rollback.
+
+### Changed
+
+- Gobra: listeners require ordered bounds in 1–65535, equal bounds for a single port, and TCP or UDP, an unknown workload kind or dependency condition is refused, a VM GPU needs the full `pci:DDDD:BB:SS.F` address that the libvirt projection accepts and a non-VM GPU requires shared mode, `Executable` requires a clean path, `ReserveNode` is total for any budget, `Beneath`, `Contained` and `Reserved` require a clean root, and `NewUnit` states its suffix rule exactly.
+
 ## 0.1.25 — 2026-12-18
 
 ### Changed

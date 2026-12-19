@@ -266,7 +266,7 @@ class Alpha18HardeningContracts(unittest.TestCase):
             name: {
                 "name": name,
                 "workload": {"kind": "daemon"},
-                "runtime": {"type": "systemd", "unit": f"{name}.service"},
+                "runtime": {"type": "systemd", "unit": f"app-{name}.service"},
             }
             for name in ("postgresql", "victoriametrics", "example")
         }

@@ -107,7 +107,9 @@ func Path(value string) (res PathFault) {
 }
 
 // Beneath reports whether path is root or lies below it, by whole components.
+// The root is a clean path, so the only one that ends in a slash is "/".
 //
+// @ requires syspath.CleanSpec(root)
 // @ ensures res == BeneathSpec(root, path)
 // @ decreases
 func Beneath(root, path string) (res bool) {
@@ -136,6 +138,7 @@ func Beneath(root, path string) (res bool) {
 // Contained refuses a path that is unsafe, or that is not root or below it.
 // An admitted path is clean: absolute, with no empty, "." or ".." component.
 //
+// @ requires syspath.CleanSpec(root)
 // @ ensures res == ContainedSpec(root, value)
 // @ ensures res == PathOK ==> syspath.CleanSpec(value) && BeneathSpec(root, value) && !HasDotSegmentSpec(value)
 // @ decreases

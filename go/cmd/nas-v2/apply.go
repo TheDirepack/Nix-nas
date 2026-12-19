@@ -542,6 +542,10 @@ func runManagedApply(ctx context.Context, args []string, stdout, stderr io.Write
 		}
 		options.platform = ""
 	}
+	if options.platform == "" {
+		fmt.Fprintln(stderr, "nas-v2 apply requires a platform capability inventory: without one every requiresCapabilities check is skipped")
+		return 2
+	}
 	paths := append( /*@ perm(1/2), @*/ options.output.paths(), &options.spec, &options.schema, &options.systemd.appRoot)
 	if options.history != "" {
 		paths = append( /*@ perm(1/2), @*/ paths, &options.history)
