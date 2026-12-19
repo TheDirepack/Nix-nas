@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,6 +56,16 @@ func TestApplyBudgetCountsDiamondDependenciesOnceAndRejectsMalformedServices(t *
 	if again := documentBudget(t, fmt.Sprintf(diamond, `,{"service":"a"}`)); again != expected {
 		t.Fatalf("a repeated transitive dependency changed the budget: %+v != %+v", again, expected)
 	}
+	if expected.CommandSeconds != 940 || expected.TransactionSeconds != 5250 {
+		t.Fatalf("diamond budget %+v lost the dependency-derived cost", expected)
+	}
+	baseline := documentBudget(t, `{"services":{"a":{"readiness":{"timeoutSeconds":100}},"b":{},"c":{},"d":{}}}`)
+	if baseline.CommandSeconds != 290 || baseline.TransactionSeconds != 2140 {
+		t.Fatalf("dependency-free baseline %+v changed", baseline)
+	}
+	if expected.CommandSeconds <= baseline.CommandSeconds || expected.TransactionSeconds <= baseline.TransactionSeconds {
+		t.Fatalf("dependencies charged nothing: %+v versus %+v", expected, baseline)
+	}
 	projectionOutput(t, 1, `{"document":{"services":[]},"previous":{}}`, "apply-budget", "--document-stdin")
 }
 
@@ -61,8 +74,15 @@ func TestApplyBudgetOrderedGatesAndSequentialOwnersFit(t *testing.T) {
 		`"b":{"readiness":{"timeoutSeconds":100},"dependencies":[{"service":"a","condition":"ready"}]},` +
 		`"c":{"dependencies":[{"service":"b"%s}]}}}`
 	limits := documentBudget(t, fmt.Sprintf(chain, `,"condition":"ready"`))
-	if limits.CommandSeconds <= 200 || limits.TransactionSeconds <= 400 {
-		t.Fatalf("budget %+v does not cover two sequential readiness gates", limits)
+	if limits.CommandSeconds != 980 || limits.TransactionSeconds != 4320 {
+		t.Fatalf("chain budget %+v lost the dependency-derived cost", limits)
+	}
+	baseline := documentBudget(t, `{"services":{"a":{"readiness":{"timeoutSeconds":100}},"b":{"readiness":{"timeoutSeconds":100}},"c":{}}}`)
+	if baseline.CommandSeconds != 400 || baseline.TransactionSeconds != 2000 {
+		t.Fatalf("dependency-free baseline %+v changed", baseline)
+	}
+	if limits.CommandSeconds <= baseline.CommandSeconds || limits.TransactionSeconds <= baseline.TransactionSeconds {
+		t.Fatalf("dependencies charged nothing: %+v versus %+v", limits, baseline)
 	}
 	if implicit := documentBudget(t, fmt.Sprintf(chain, "")); implicit != limits {
 		t.Fatalf("an omitted dependency condition changed the budget: %+v != %+v", implicit, limits)
@@ -128,5 +148,65 @@ func TestChangedAuthorityIsRejectedBeforeCompilation(t *testing.T) {
 	}
 	if err := checkBudgetRevision(raw, filepath.Join(filepath.Dir(packet), "missing.json")); err == nil {
 		t.Fatal("a missing budget packet must fail closed")
+	}
+}
+
+// TestApplyRejectsAChangedAuthorityBeforeCompiling walks the apply path with a
+// budget packet that no longer matches the authority. The authority is replaced
+// with a document that cannot compile, so a revision error — and not a
+// compilation error — proves the ordering. The matching-packet control proves
+// the replacement really does fail to compile, which keeps the ordering
+// assertion discriminating.
+func TestApplyRejectsAChangedAuthorityBeforeCompiling(t *testing.T) {
+	root, desired, schema, effective := applyCLIFixture(t)
+	const compilable = "schemaVersion: 3\nservices: {}\n"
+	const uncompilable = "schemaVersion: 3\nservices:\n  b:\n    dependencies:\n    - service: ghost\n      condition: ready\n"
+	state, packet := filepath.Join(root, "state.json"), filepath.Join(root, "budget.json")
+	publish := func(t *testing.T, document string) {
+		t.Helper()
+		if err := os.WriteFile(desired, []byte(document), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var stdout, stderr bytes.Buffer
+		if status := run(t.Context(), "nas-v2", []string{"apply-budget", "--desired", desired, "--state", state, "--output", packet}, nil, &stdout, &stderr); status != 0 {
+			t.Fatalf("apply-budget returned %d: %s", status, &stderr)
+		}
+	}
+	apply := func(t *testing.T) string {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		if status := run(t.Context(), "nas-v2", []string{"apply", "--spec", desired, "--schema", schema, "--no-platform", "--output", effective}, nil, &stdout, &stderr); status != 1 {
+			t.Fatalf("apply returned %d, want 1: stdout %q stderr %q", status, &stdout, &stderr)
+		}
+		if stdout.Len() != 0 {
+			t.Fatalf("a failed apply wrote to stdout: %q", &stdout)
+		}
+		if _, err := os.Stat(effective); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("a failed apply published a projection: %v", err)
+		}
+		return stderr.String()
+	}
+	publish(t, compilable)
+	if err := os.WriteFile(desired, []byte(uncompilable), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NAS_V2_APPLY_BUDGET", packet)
+	if message := apply(t); !strings.Contains(message, "changed after apply budgeting") {
+		t.Fatalf("stale authority reached compilation: %q", message)
+	}
+	publish(t, uncompilable)
+	if message := apply(t); strings.Contains(message, "changed after apply budgeting") {
+		t.Fatalf("matching packet did not reach compilation: %q", message)
+	}
+	if err := os.WriteFile(desired, []byte(compilable), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	publish(t, compilable)
+	var stdout, stderr bytes.Buffer
+	if status := run(t.Context(), "nas-v2", []string{"apply", "--spec", desired, "--schema", schema, "--no-platform", "--output", effective}, nil, &stdout, &stderr); status != 0 {
+		t.Fatalf("a matching packet refused a compilable authority: %d %s", status, &stderr)
+	}
+	if _, err := os.Stat(effective); err != nil {
+		t.Fatal(err)
 	}
 }

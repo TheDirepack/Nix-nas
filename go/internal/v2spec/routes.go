@@ -13,6 +13,7 @@ import (
 
 	"golang.org/x/text/cases"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/firewallrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2policy"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2service"
@@ -275,7 +276,7 @@ func portNumber(value any) int {
 	}
 }
 
-func registerListener(listeners map[socketKey]string, listener object, owner, location string) error {
+func registerListener(listeners map[socketKey]string, listener object, owner, location string, hostNetwork bool) error {
 	exposure := listener["exposure"].(object)
 	first, last := portNumber(exposure["port"]), portNumber(exposure["port"])
 	single := exposure["port"] != nil
@@ -291,6 +292,11 @@ func registerListener(listeners map[socketKey]string, listener object, owner, lo
 		return policyError("listener-target-port", location+".targetPort", "remapping requires a single exposed port")
 	case v2service.ListenerReserved:
 		return policyError("listener-reserved", location+".exposure", "listener claims a port the appliance management plane owns")
+	}
+	// On the host network targetPort becomes a firewalld forward to a host
+	// port; in an isolated network it is the container's own port.
+	if target := listener["targetPort"]; hostNetwork && target != nil && firewallrule.ClaimsManagement(portNumber(target), portNumber(target), protocol) {
+		return policyError("listener-reserved", location+".targetPort", "listener redirects to a port the appliance management plane owns")
 	}
 	for port := first; port <= last; port++ {
 		key := socketKey{protocol: protocol, port: port}
@@ -319,8 +325,10 @@ func validateRoutesAndListeners(services, profiles object, ids []string) error {
 			}
 		}
 		bindings := service["listeners"].(object)
+		mode := servicePolicy(service, profiles)["mode"]
+		hostNetwork := mode != "isolated" && mode != "none"
 		for _, listenerID := range slices.Sorted(maps.Keys(bindings)) {
-			if err := registerListener(listeners, bindings[listenerID].(object), id+":"+listenerID, location+".listeners."+listenerID); err != nil {
+			if err := registerListener(listeners, bindings[listenerID].(object), id+":"+listenerID, location+".listeners."+listenerID, hostNetwork); err != nil {
 				return err
 			}
 		}

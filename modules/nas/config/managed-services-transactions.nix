@@ -50,6 +50,8 @@ let
     firewalldManifestPath
     "--firewall-cmd"
     "${firewalldPackage}/bin/firewall-cmd"
+    "--lan-zone"
+    cfg.networking.firewall.zone
   ];
   systemdReconcileArgs = [
     "${nasInternal.nasV2}/bin/nas-v2"

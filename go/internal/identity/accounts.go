@@ -547,6 +547,9 @@ func runAccountPlan(a Authentik, cfg Config, journal *opjournal.OperationJournal
 
 // accountRefusal explains a refused account request.
 func accountRefusal(refusal identityplan.Refusal, username string) error {
+	// Only two refusals get custom wording; the rest share refused()'s text,
+	// and Approved never reaches here.
+	//exhaustive:ignore
 	switch refusal {
 	case identityplan.NoOtherAdministrator:
 		return syncErr("Refusing to demote or deactivate %s: no other enabled explicit %s administrator", username, RoleAdmin())

@@ -108,6 +108,43 @@ func TestUnlockImportsAnExportedPoolWithoutMountingOrForcing(t *testing.T) {
 	})
 }
 
+func TestUnlockTreatsConcurrentImportAsSuccess(t *testing.T) {
+	a, trace := fixture(t)
+	t.Setenv("NAS_ZFS_TEST_EXPORTED", "1")
+	t.Setenv("NAS_ZFS_TEST_IMPORT_RACE", "1")
+	t.Setenv("NAS_ZFS_TEST_RACED", trace+".raced")
+	t.Setenv("NAS_ZFS_TEST_ENCRYPTION", "off")
+	if err := a.unlock(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	assertTrace(t, trace, []string{
+		"zpool list -H -o name tank",
+		"zpool import -N tank",
+		"zpool list -H -o name tank",
+		"zfs get -H -o value encryption tank/nas",
+		"zfs get -H -o value mountpoint tank/nas",
+		"zfs get -H -o value mounted tank/nas",
+		"mountpoint --quiet -- /tank",
+	})
+}
+
+func TestUnlockFailsWhenImportFailsAndPoolStaysAbsent(t *testing.T) {
+	a, trace := fixture(t)
+	t.Setenv("NAS_ZFS_TEST_EXPORTED", "1")
+	t.Setenv("NAS_ZFS_TEST_IMPORT_RACE", "2")
+	t.Setenv("NAS_ZFS_TEST_RACED", trace+".raced")
+	t.Setenv("NAS_ZFS_TEST_ENCRYPTION", "off")
+	err := a.unlock(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "unable to import ZFS pool") {
+		t.Fatalf("want import failure, got %v", err)
+	}
+	assertTrace(t, trace, []string{
+		"zpool list -H -o name tank",
+		"zpool import -N tank",
+		"zpool list -H -o name tank",
+	})
+}
+
 func fixture(t *testing.T) (app, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -125,7 +162,11 @@ func fixture(t *testing.T) (app, string) {
 		path := filepath.Join(dir, tool.name)
 		script := `#!/bin/sh
 printf '%s %s\n' "${0##*/}" "$*" >> "$NAS_ZFS_TEST_TRACE"
-[ "${0##*/}:$1" = zpool:list ] && [ -n "$NAS_ZFS_TEST_EXPORTED" ] && exit 1
+if [ "${0##*/}:$1" = zpool:import ] && [ -n "$NAS_ZFS_TEST_IMPORT_RACE" ]; then
+  [ "$NAS_ZFS_TEST_IMPORT_RACE" = 1 ] && touch "$NAS_ZFS_TEST_RACED"
+  exit 1
+fi
+[ "${0##*/}:$1" = zpool:list ] && [ -n "$NAS_ZFS_TEST_EXPORTED" ] && [ ! -f "$NAS_ZFS_TEST_RACED" ] && exit 1
 case "$1:$5" in
   get:encryption) echo "${NAS_ZFS_TEST_ENCRYPTION:-aes-256-gcm}" ;;
   get:mounted) echo "${NAS_ZFS_TEST_MOUNTED:-yes}" ;;
