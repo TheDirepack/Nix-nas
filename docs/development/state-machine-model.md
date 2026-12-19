@@ -2,7 +2,7 @@
 
 **Code baseline:** [`99143764cf65dc72121f81db666bb14649030057`](https://github.com/TheDirepack/Nix-nas/tree/99143764cf65dc72121f81db666bb14649030057), `VERSION=0.1.26`. Source-derived; existing design documentation was not evidence. Companion: [architecture model](architecture-model.md) and [machine-readable model](state-machine-model.json).
 
-**Inventory:** 70 graphs; 11 explicit named-state/phase/policy models, 57 implicit machines, 2 computed classifiers (not state machines); 722 edges; 56 inter-machine relationships.
+**Inventory:** 72 graphs; 11 explicit named-state/phase/policy models, 59 implicit machines, 2 computed classifiers (not state machines); 764 edges; 60 inter-machine relationships.
 
 ## Reading the graphs
 
@@ -16,7 +16,7 @@
 
 This is an interaction map, **not** one giant state machine. Arrows are requests, dependencies, observations or handoffs, not state transitions. Each domain has its own state owners.
 
-~~~mermaid
+```mermaid
 flowchart TB
     subgraph domain0["Secrets / boot"]
         SEC_01["SEC-01 · EXPLICIT · Secret tree swap"]
@@ -37,6 +37,8 @@ flowchart TB
         SET_06["SET-06 · IMPLICIT · Storage provisioning"]
         SET_07["SET-07 · IMPLICIT · KeePass database provisioning"]
         SET_08["SET-08 · IMPLICIT · Setup capability lifecycle"]
+        SET_09["SET-09 · IMPLICIT · First-run recovery admission"]
+        SET_10["SET-10 · IMPLICIT · First-run durable completion recovery"]
     end
     subgraph domain2["Setup / identity"]
         SET_02["SET-02 · EXPLICIT · Operation journal"]
@@ -166,7 +168,11 @@ flowchart TB
     UI_10 -->|R54| OPS_03
     ID_09 -->|R55| ID_04
     RES_02 -->|R56| RES_01
-~~~
+    SET_09 -->|R57| SET_02
+    SET_09 -->|R58| SET_01
+    SET_10 -->|R59| SET_02
+    SET_01 -->|R60| SET_10
+```
 
 ### Interaction evidence
 
@@ -226,6 +232,10 @@ flowchart TB
 - R54: **UI-10 → OPS-03** — requests: update control mutation. [`cockpit/src/pages/source-page.jsx:58`](../../cockpit/src/pages/source-page.jsx#L58)
 - R55: **ID-09 → ID-04** — creates: spent read grants one-shot approval. [`go/internal/identityplan/approval.go:162`](../../go/internal/identityplan/approval.go#L162)
 - R56: **RES-02 → RES-01** — owns credential: close destroys password. [`go/internal/keepass/keepass.go:306`](../../go/internal/keepass/keepass.go#L306)
+- R57: **SET-09 → SET-02** — writes: acknowledge or complete verified recovery step. [`go/internal/nassetup/journal.go:493`](../../go/internal/nassetup/journal.go#L493)
+- R58: **SET-09 → SET-01** — admits: resume typed execution after journal open. [`go/internal/nassetup/firstrun.go:345`](../../go/internal/nassetup/firstrun.go#L345)
+- R59: **SET-10 → SET-02** — repairs: complete interrupted journal without replaying setup. [`go/internal/nassetup/journal.go:681`](../../go/internal/nassetup/journal.go#L681)
+- R60: **SET-01 → SET-10** — hands off: final durable completion stage. [`go/internal/nassetup/firstrun.go:768`](../../go/internal/nassetup/firstrun.go#L768)
 
 ## Graph index
 
@@ -250,6 +260,8 @@ flowchart TB
 - [SET-06 — Storage provisioning](#set-06-storage-provisioning) — IMPLICIT: irreversible guarded workflow
 - [SET-07 — KeePass database provisioning](#set-07-keepass-database-provisioning) — IMPLICIT: guarded resource workflow
 - [SET-08 — Setup capability lifecycle](#set-08-setup-capability-lifecycle) — IMPLICIT: persistent security protocol
+- [SET-09 — First-run recovery admission](#set-09-first-run-recovery-admission) — IMPLICIT: implicit guarded recovery protocol
+- [SET-10 — First-run durable completion recovery](#set-10-first-run-durable-completion-recovery) — IMPLICIT: implicit multi-authority crash recovery protocol
 
 ### Setup / identity
 
@@ -340,7 +352,7 @@ flowchart TB
 - **Representation:** core.phase; PhaseInitialized through PhaseRollbackIncomplete; handles carry linear-use flag
 - **Semantics:** This is the actual phase enum. Swap only accepts Staged; Commit only accepts Swapped. Abort can run before or after swap; rollback failure retains evidence. Commit cleanup failure is not rollback; new root is authoritative.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["PhaseInitialized"]
@@ -377,7 +389,7 @@ flowchart TD
     class n0,n1,n2,n3,n4,n5,n6,n7,n8,n10,n11 literal
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n9 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -407,7 +419,7 @@ flowchart TD
 - **Representation:** Private typed prerequisite handles; opjournal steps; setupReport.Status
 - **Semantics:** Not a restart-from-phase program counter: the attempt re-enters execute and each runStage reuses completed records only after applicable postcondition. secretsReady covers bootstrap-authentik-authority and secret-initialization. Failure exits the current attempt; SET-02/SET-03 govern resume and recovery. 19 typed handles and 21 journaled step names are distinct; see the machine-readable journalStages list.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["New attempt (conceptual)"]
@@ -481,7 +493,7 @@ flowchart TD
     class n1,n2,n3,n4,n5,n6,n7,n8,n9,n10,n11,n12,n13,n14,n15,n16,n17,n18,n19,n20,n21 literal
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n22 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -537,7 +549,7 @@ flowchart TD
 - **Representation:** Value["status"]; workflow and fingerprint guard
 - **Semantics:** Status is string-valued, not a type-enforced FSM. Shared methods write states; callers impose ordering. Completed/cancelled journals may be replaced by new operations; this is not rollback. CompleteStep clears currentStep without setting top-level complete.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["No journal (conceptual)"]
@@ -575,7 +587,7 @@ flowchart TD
     class n1,n2,n3,n4,n5,n6,n7,n8 literal
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -609,7 +621,7 @@ flowchart TD
 - **Representation:** steps[step]["status"]; currentStep pointer
 - **Semantics:** Per-step state is independent from journal top-level status. Generic methods do not enforce transition legality; completed-step postcondition can demote a step to failed. Identity ambiguous mutation overrides failed to manual-recovery-required.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["No record (conceptual)"]
@@ -630,7 +642,7 @@ flowchart TD
     class n1,n2,n3,n4 literal
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -651,7 +663,7 @@ flowchart TD
 - **Representation:** StartOutcome submitted; job JSON status; pending synthesized if file absent
 - **Semantics:** submitted/pending can be API-only, running/complete/failed worker-produced. Worker result write failures or abrupt death can leave old status. complete-unverified/cancelled recognized by some readers but no ordinary worker writer emits them; final setupReport.Status differs from job status.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["No job (conceptual)"]
@@ -676,7 +688,7 @@ flowchart TD
     class n1,n2,n3,n4,n5 literal
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n6 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -699,7 +711,7 @@ flowchart TD
 - **Representation:** firstStartStatus.Status derived from files, plan, journal and authority probes
 - **Semantics:** Recomputed per inspection. These are classification branches, not transitions between durable status values. Failed validation does not mutate setup journal.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Observe (not a stored state)"]
@@ -730,7 +742,7 @@ flowchart TD
     class n0 inferred
     classDef derived fill:#fef3c7,stroke:#d97706,color:#451a03
     class n1,n2,n3,n4,n5,n6,n7,n8,n9,n10,n11 derived
-~~~
+```
 
 **Transition evidence**
 
@@ -754,7 +766,7 @@ flowchart TD
 - **Representation:** Reviewed device identity; pool/dataset presence; wipe/create side effects; journal storage mutation
 - **Semantics:** No automatic rollback of pool creation/wipes. The journal records intent; repeated disk identity checks guard each wipe and pool creation. Storage errors stop attempt; first-run manual recovery/reconciliation rules govern retry.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Reviewed plan"]
@@ -782,7 +794,7 @@ flowchart TD
     n6 -->|"E13: dataset error"| n8
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4,n5,n6,n7,n8 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -808,7 +820,7 @@ flowchart TD
 - **Representation:** Mode, dataset encryption classification, existence, moved aside file
 - **Semantics:** Outcome enum Existing/Created is a result, not the transition controller. Existing database with encrypted dataset key must never be replaced. No backup restoration is shown on create failure: moved-aside file is retained.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Inspect existing path"]
@@ -830,7 +842,7 @@ flowchart TD
     n5 -->|"E8: create or verification error"| n7
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4,n5,n6,n7 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -851,7 +863,7 @@ flowchart TD
 - **Representation:** hash-named capability record, scope, IssuedAt, LastUsedAt, job/completion identity
 - **Semantics:** Scope mismatch rejects but does not remove a record in another scope. Expiration is checked on lookup; old capability does not authorize a new job. Job resume revokes prior tokens before issuing a new one.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Absent"]
@@ -869,7 +881,7 @@ flowchart TD
     n3 -->|"E8: record removed"| n0
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -890,7 +902,7 @@ flowchart TD
 - **Representation:** staged/swapped/committed handles, mode, ready file, systemd and return codes
 - **Semantics:** This is the caller of SEC-01, not an alternative transaction. afterCommit error cannot undo the committed root. SetupMode and RuntimeMode are sealed input variants, not runtime states.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Locked or prior active tree"]
@@ -926,7 +938,7 @@ flowchart TD
     n7 -->|"E18: postcommit fails"| n11
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4,n5,n6,n7,n8,n9,n10,n11 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -957,7 +969,7 @@ flowchart TD
 - **Representation:** ready file, protected target activity, secret root
 - **Semantics:** Removing readiness is its own transition, before stopping units; failed stop may leave runtime data retained but not ready. This is distinct from ZFS keystatus.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Ready tree"]
@@ -973,7 +985,7 @@ flowchart TD
     n3 -->|"E5: separate successful activation; not direct command-stop transition"| n0
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -991,7 +1003,7 @@ flowchart TD
 - **Representation:** running, failures, until, Slot.done
 - **Semantics:** A rate-limit controller, not appliance readiness. Running rejects 409; backoff rejects 429; failure count has bounded exponential delay. Success resets count; release twice panics.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Idle"]
@@ -1006,7 +1018,7 @@ flowchart TD
     n2 -->|"E6: deadline elapsed; next Acquire"| n1
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -1025,7 +1037,7 @@ flowchart TD
 - **Representation:** setup file, ready marker, throttle, activation result
 - **Semantics:** Outcome enum represents response classification, not stored host state; RolledBack response is used for non-password activation failures without proving rollback completed. Lock state is independently observed.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Request received"]
@@ -1046,7 +1058,7 @@ flowchart TD
     n5 -->|"E8: if still locked, restore locked identity"| n6
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4,n5,n6 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -1067,7 +1079,7 @@ flowchart TD
 - **Representation:** active Caddy import, state.json, ready, Git desired/applied, validation
 - **Semantics:** Different from service readiness: full routes require both markers plus current desired/applied generation, validation and successful reload. Locked and bootstrap are distinct exposure policies; reload failure can stop Caddy.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Selector invoked"]
@@ -1090,7 +1102,7 @@ flowchart TD
     n1 -->|"E11: marker or generation watcher changes"| n0
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4,n5 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -1114,7 +1126,7 @@ flowchart TD
 - **Representation:** ZFS pool imported, keystatus, mounted, key file; native state
 - **Semantics:** Native ZFS state, not the web lock indicator. Unlock verifies fingerprint before load. Lock stops watchers/target, evicts keys, removes staged key. Failure can leave partial native state; no general rollback. Unencrypted dataset skips key loading.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Pool not imported / observed"]
@@ -1137,7 +1149,7 @@ flowchart TD
     n7 -->|"E9: new activation stages key, invokes unlock"| n1
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4,n5,n6,n7 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -1159,7 +1171,7 @@ flowchart TD
 - **Representation:** temporary key, created flag, ZFS dataset and properties
 - **Semantics:** Target dataset must not exist. Cleanup destroys only a dataset reported created by this attempt, non-recursively; error 125 denotes incomplete cleanup.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Prechecks"]
@@ -1183,7 +1195,7 @@ flowchart TD
     n6 -->|"E9: destroy or temp-key cleanup fails"| n8
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4,n5,n6,n7,n8 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -1205,7 +1217,7 @@ flowchart TD
 - **Representation:** kernel flock, owner record/token and published/released flags
 - **Semantics:** ReserveOperation only probes lock and returns token; no reservation remains. Inherited token validates class coverage and lock owner; child does not acquire/release parent lock. Not a multi-lock class semaphore.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Free"]
@@ -1224,7 +1236,7 @@ flowchart TD
     n0 -->|"E9: CancelReservation validates only"| n0
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -1246,7 +1258,7 @@ flowchart TD
 - **Representation:** guardRecord.State; RollbackArmed/RollbackClaimed; completed/failed/cancelled/collected
 - **Semantics:** State and timer activity are separate; armed record can exist if systemd-run invocation errors. Timer and OnFailure compete for one durable claim; no second rollback after claim or terminal outcome. Collect cannot collect armed/claimed. Re-arm requires no active/uncollected outcome.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Absent (conceptual)"]
@@ -1274,7 +1286,7 @@ flowchart TD
     class n1,n2,n3,n4,n5,n6 literal
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -1300,7 +1312,7 @@ flowchart TD
 - **Representation:** services.yaml bytes, revision digest, effective validation
 - **Semantics:** Mode policy change is V2-02. Editor success means desired authority was written, not generation published or services started. Reconciliation uses a distinct guarded transaction.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Read desired snapshot"]
@@ -1317,7 +1329,7 @@ flowchart TD
     n4 -->|"E6: next edit"| n0
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -1336,7 +1348,7 @@ flowchart TD
 - **Representation:** enabled, workload.activation and kind; command labels off/on-demand/always
 - **Semantics:** All modes may be requested directly (no mandatory intermediate state). off retains workload activation; always changes daemon activation to persistent; non-daemon always only enables. on-demand requires daemon with positive idleSeconds. This is desired state only; runtime states are separate.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Existing desired mode"]
@@ -1359,7 +1371,7 @@ flowchart TD
     class n1,n2,n3 literal
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n4 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -1382,7 +1394,7 @@ flowchart TD
 - **Representation:** desired file, ready, reconcile.pending, systemd unit activity
 - **Semantics:** One edit can be coalesced with others. Dirty unit checks readiness under secrets lock. Pending marker is acknowledged only if desired bytes still equal compiled commit. A newer edit retains marker and triggers follow-up.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Clean / no pending"]
@@ -1400,7 +1412,7 @@ flowchart TD
     n3 -->|"E8: restore-applied result then restart"| n2
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -1421,7 +1433,7 @@ flowchart TD
 - **Representation:** guard marker, Git refs, generation link, native subsystem state
 - **Semantics:** This is the production orchestrator across V2-05 to V2-10. Authentik projection is separate (V2-11). PreStart must establish rollback baseline, budget and guard. Caddy reload when already active; optional network/firewall phases; rollback restores/reprojects prior desired but protects newer edits. Failure before successful arming may have no guard; dependency failure before preStart does not count as an apply transaction.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Pending invocation"]
@@ -1463,7 +1475,7 @@ flowchart TD
     n12 -->|"E21: restore-applied fails closed"| n14
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4,n5,n6,n7,n8,n9,n10,n11,n12,n13,n14 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -1497,7 +1509,7 @@ flowchart TD
 - **Representation:** refs/heads/main (private history repository), refs/nas/applied, refs/nas/previous-applied, worktree
 - **Semantics:** State is a tuple of revisions, not a finite persisted status. Mark may move applied and preserve previous; clear only after guard cancellation. Failed revision matching applied may restore previous; never clobber newer desired edit.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["No history"]
@@ -1521,7 +1533,7 @@ flowchart TD
     n6 -->|"E11: reproject newer edit"| n2
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4,n5,n6 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -1545,7 +1557,7 @@ flowchart TD
 - **Representation:** generation directories, sealed files, compatibility symlinks and current symlink
 - **Semantics:** A selected generation is immutable by convention and seal. Selection is not native apply success. Failure after symlink operation but before directory sync may leave selected candidate; cleanup explicitly avoids discarding selected directory.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Unallocated"]
@@ -1571,7 +1583,7 @@ flowchart TD
     n7 -->|"E11: retention pass, never current"| n8
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4,n5,n6,n7,n8 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -1595,7 +1607,7 @@ flowchart TD
 - **Representation:** Phase constants; entry.staged, backup, applied; Unpublished flag
 - **Semantics:** Phase is a checkpoint/error label, not persisted field or typestate. Live bundle rollback restores only applied entries in reverse. Unpublished failure skips rollback; outer generation discard is responsible. Cleanup can return error after commit.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Request prepared (conceptual)"]
@@ -1626,7 +1638,7 @@ flowchart TD
     class n1,n2,n3,n4,n6 literal
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n5,n7 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -1654,7 +1666,7 @@ flowchart TD
 - **Representation:** reconcilePlan, initial live snapshot, links, activated/disrupted sets, stateCommitAttempted, reconcile state file
 - **Semantics:** No persisted phase field. Plan/noop and snapshot errors occur before apply; rollback only after applyChanges failure. Transient session termination can be irreversible; rollback reports manual recovery. Expected inactive unit recovery runs after commit, outside transaction.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Plan"]
@@ -1696,7 +1708,7 @@ flowchart TD
     n10 -->|"E21: queue result is diagnostics, not rollback"| n14
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4,n5,n6,n7,n8,n9,n10,n11,n12,n13,n14 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -1730,7 +1742,7 @@ flowchart TD
 - **Representation:** expected unit set, readiness owners, exclude set, systemd observed states, deadline
 - **Semantics:** A post-commit recovery queue, not health guarantee. Failed, activating, unknown, budget-expired, excluded and readiness-gate entries are not started by this loop. Queued means systemctl --no-block accepted, not running.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Candidate expected owner"]
@@ -1749,7 +1761,7 @@ flowchart TD
     n4 -->|"E7: return queue outcome"| n5
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4,n5 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -1769,7 +1781,7 @@ flowchart TD
 - **Representation:** desired/current interface list, stale owned interface names
 - **Semantics:** Native nmstate apply owns VLAN/VRF state. Appends stale owned VRF then VLAN as absent; error returns to outer V2-04. Does not itself verify via separate read-back or implement undo.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Current native topology"]
@@ -1784,7 +1796,7 @@ flowchart TD
     n2 -->|"E4: native nmstate apply returns success"| n4
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -1801,7 +1813,7 @@ flowchart TD
 - **Representation:** selected generation, staged blueprint, ownership manifests, upstream DB
 - **Semantics:** This is independent of V2 applied ref. Generation read is pinned per attempt, possible object ownership recorded before import. Native importer must succeed; successful import commits manifest; new generation triggers retry up to 3. Earlier successful intermediate generation may have committed objects; no total rollback on this loop.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Generation selected"]
@@ -1824,7 +1836,7 @@ flowchart TD
     n6 -->|"E9: three attempts exhausted"| n7
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4,n5,n6,n7 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -1846,7 +1858,7 @@ flowchart TD
 - **Representation:** systemd ActiveState; socket request; proxyd idle timeout
 - **Semantics:** Per eligible route. Socket is gated by ready marker and PartOf protected target. Owner StopWhenUnneeded can stop when no consumers remain; more than one proxy/dependency may keep it active. No local FSM enum.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Socket unavailable"]
@@ -1871,7 +1883,7 @@ flowchart TD
     n4 -->|"E11: target stops socket and proxy PartOf"| n0
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4,n5,n6,n7 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -1895,7 +1907,7 @@ flowchart TD
 - **Representation:** enabled policy, timer schedule and systemd job/owner state
 - **Semantics:** Timer trigger is native; a job can be started manually as well. Persistent timer semantics are systemd-owned. Job completion/failed unit states are not daemon Running/Sleeping. No full external systemd FSM claimed. The exact next trigger/retry semantics are delegated to systemd; the graph models the repository-generated timer/owner interface only.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Disabled / timer absent"]
@@ -1916,7 +1928,7 @@ flowchart TD
     n1 -->|"E9: disabled owner/projected stop"| n0
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4,n5 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -1938,7 +1950,7 @@ flowchart TD
 - **Representation:** per-instance unit and container names; transient target membership
 - **Semantics:** Session instance is not a persistent managed daemon. Native unit --collect, Restart=no, podman run --rm; stop-instance/restart stop unit then cleanup container; restart only accepted prior exit status. Reconcile rollback cannot recreate destroyed sessions.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Absent"]
@@ -1961,7 +1973,7 @@ flowchart TD
     n6 -->|"E10: command failure returned"| n3
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4,n5,n6 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -1984,7 +1996,7 @@ flowchart TD
 - **Representation:** validated probe descriptors, context deadline, all-probes result
 - **Semantics:** Probe all in sequence; waits and retries until every probe true within deadline. Service startups depend on gate; readiness is observation at one point, not continuous proof.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Descriptor received"]
@@ -2003,7 +2015,7 @@ flowchart TD
     n4 -->|"E7: deadline or parent cancellation"| n5
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4,n5 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -2023,7 +2035,7 @@ flowchart TD
 - **Representation:** aggregated systemd states, unavailable/running, mode, workload kind
 - **Semantics:** Labels are computed with ordered precedence. Not stored states, not legal transition edges, and do not prove readiness. In particular Scheduled/Sleeping reflect policy and observed unit state, not a unique systemd ActiveState.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Observe unit snapshot"]
@@ -2050,7 +2062,7 @@ flowchart TD
     class n0 inferred
     classDef derived fill:#fef3c7,stroke:#d97706,color:#451a03
     class n1,n2,n3,n4,n5,n6,n7,n8,n9 derived
-~~~
+```
 
 **Transition evidence**
 
@@ -2072,7 +2084,7 @@ flowchart TD
 - **Representation:** opjournal records, plan fingerprint, users/roles and administrator set
 - **Semantics:** Uses SET-02/SET-03. Completed mutations are verified when resuming; password changes are repeated after confirmation. Existing admin removals come last and at least one enabled admin must remain. Cancellation archives definite failure; no reversal of completed mutations. No account-specific acknowledgement command was found: the shared helper is called by first-run recovery only. Manual account recovery blocks normal resume; do not invent an automatic reset path.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Reviewed account plan"]
@@ -2110,7 +2122,7 @@ flowchart TD
     n11 -->|"E19: Open refuses; cancellation rejects uncertain step"| n11
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4,n5,n6,n7,n8,n9,n10,n11,n12 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -2142,7 +2154,7 @@ flowchart TD
 - **Representation:** reconcileJournal.Phase; previous/desired ownership, generation, retained devices
 - **Semantics:** A journal records prepared before mutation, mutated before verification and optional restart, committed before ownership file. Recovery accepts only exact ownership/generation matches. Partial upstream mutation is not undone. A committed journal can repair stale state file.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["No journal (conceptual)"]
@@ -2170,7 +2182,7 @@ flowchart TD
     class n1,n2,n3 literal
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n4,n5,n6 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -2196,7 +2208,7 @@ flowchart TD
 - **Representation:** readOnly, attempts, transport / HTTP classification, result
 - **Semantics:** Only reads can resend; mutation outcomes may be ambiguous and must not be automatically replayed. A failed dial is treated as unreachable; invalid JSON with mutation is ambiguous.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Send request"]
@@ -2216,7 +2228,7 @@ flowchart TD
     n0 -->|"E9: mutation invalid JSON"| n4
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -2238,7 +2250,7 @@ flowchart TD
 - **Representation:** Approval.target, used flag, expected Kind; fresh source read
 - **Semantics:** A one-shot capability, not an account state. Failed Take with wrong kind does not consume; successful take sets used. Kind/Refusal are discriminants and decisions, not lifecycle states.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["No approval"]
@@ -2251,7 +2263,7 @@ flowchart TD
     n2 -->|"E4: repeated Take rejects"| n2
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -2268,7 +2280,7 @@ flowchart TD
 - **Representation:** journalRecord.Status; restore ID; rollback bundle, snapshot, stateMutated
 - **Semantics:** Statuses are string-valued persisted phases, not type enforced. Failures before successful quiesce restore units only; after stateMutated apply rollback bundle and restore consumers. Unknown/interrupted status blocks new restore until explicit restore-ID/host recovery acknowledgement.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["No unresolved restore (conceptual)"]
@@ -2321,7 +2333,7 @@ flowchart TD
     class n1,n2,n3,n4,n5,n6,n7,n8,n9,n11,n12,n13,n14,n15 literal
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n10,n16 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -2362,7 +2374,7 @@ flowchart TD
 - **Representation:** unitSnapshot, temporary staging, signed manifest, output path
 - **Semantics:** Quiesce optional. Deferred unit restore is installed after successful stop; failure during stop returns before that defer. Publication and consumer recovery are separate outcomes; exported bundle may exist despite restore error. Manifest entry Status enum describes capture result rather than transaction lifecycle.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Export request"]
@@ -2389,7 +2401,7 @@ flowchart TD
     n5 -->|"E12: empty unit snapshot skips recovery"| n7
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4,n5,n6,n7,n8 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -2414,7 +2426,7 @@ flowchart TD
 - **Representation:** backupRuntimeState.Snapshots and NativeDumps, paths marker, native resources
 - **Semantics:** Obligations persist before native snapshot/dump side effects. New prepare refuses old obligations. Cleanup removes in reverse and persists each successful removal; failure leaves obligations for retry. Restic reads exact paths created by prepare.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["No outstanding obligations"]
@@ -2442,7 +2454,7 @@ flowchart TD
     n5 -->|"E15: remove each native dump then persist reduced obligations"| n5
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4,n5,n6 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -2470,7 +2482,7 @@ flowchart TD
 - **Representation:** Attempt and Record files, RunID, repository fingerprint, SERVICE_RESULT
 - **Semantics:** Same parameterized machine for backup and restore-verify. Recording failure is intentionally nonfatal to unit result; pending means attempt not matched to result, possibly interrupted rather than actually running. Repository changes invalidate prior evidence. Result filtered by repository change is an observation, not file removal.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["No current run evidence"]
@@ -2489,7 +2501,7 @@ flowchart TD
     n4 -->|"E8: repository fingerprint differs (result filtered, not deleted)"| n0
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -2510,7 +2522,7 @@ flowchart TD
 - **Representation:** scratch restore tree, native artifacts, status protocol DATA-04
 - **Semantics:** Restores latest backup into isolated staging, then checks compiled inventory and host recovery substrate. Does not prove independent-host restore. EXIT cleanup removes staging; status recorded by systemd hook.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Verification invoked"]
@@ -2530,7 +2542,7 @@ flowchart TD
     n3 -->|"E8: verification error"| n5
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4,n5 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -2551,7 +2563,7 @@ flowchart TD
 - **Representation:** os.Root, created paths, deferred directory mode map
 - **Semantics:** Commit applies directory modes newest first, closes root; Abort removes only recorded created paths and closes root. Abort ignores individual remove/close errors; no state enum and no durability/rollback proof implied.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Extraction open"]
@@ -2569,7 +2581,7 @@ flowchart TD
     n4 -->|"E6: reverse remove and close"| n5
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4,n5 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -2588,7 +2600,7 @@ flowchart TD
 - **Representation:** rollback_needed, runtime_activation_attempted, source_promoted, profile link, export snapshot, manual marker
 - **Semantics:** Build-only and sync-only paths exist. Test activation is before persistent switch; both run health and independent management probes. Trap only rolls back phases entered; incomplete rollback writes manual recovery marker and exit 70. Mutable state restore is DATA-01, not system generation rollback.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Candidate under review"]
@@ -2628,7 +2640,7 @@ flowchart TD
     n12 -->|"E19: rollback_errors nonempty; marker, exit 70"| n14
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4,n5,n6,n7,n8,n9,n10,n11,n12,n13,n14 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -2660,7 +2672,7 @@ flowchart TD
 - **Representation:** shared box data and destroyed flag; aliases share backing data
 - **Semantics:** FromBytes copies into box. Destroy overwrites and clears bytes, marks destroyed; aliases observe empty. Repeated Destroy no-op. Formatting and marshal are redaction/refusal, not state changes. No claim all external copies are wiped.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Allocated"]
@@ -2671,7 +2683,7 @@ flowchart TD
     n1 -->|"E3: access returns nil / destroy idempotent"| n1
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -2687,7 +2699,7 @@ flowchart TD
 - **Representation:** Session contains password Secret; Close destroys holder
 - **Semantics:** Session is not a persistent KeePass daemon or cached database unlock. Per command uses password on stdin; Close destroys it.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Locked / no session"]
@@ -2701,7 +2713,7 @@ flowchart TD
     n1 -->|"E4: Close calls Destroy"| n3
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -2718,7 +2730,7 @@ flowchart TD
 - **Representation:** plan, planError, planRequest, planSettled, allowDestructive
 - **Semantics:** Plan generation counter and settled counter coordinate refresh/recheck. Changing plan resets destructive consent. Navigation is library wizard state, not backend workflow.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Plan not loaded"]
@@ -2734,7 +2746,7 @@ flowchart TD
     n2 -->|"E6: storage form provides updated plan; clear consent"| n2
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -2753,7 +2765,7 @@ flowchart TD
 - **Representation:** job, capability, busy, resuming, resumeAttempted, pollingInterrupted, pendingRecheck, recoveryCleared, rebooting/rebootRequested
 - **Semantics:** Client lifecycle is parallel to SET-04, not authority. Polling interruption does not imply worker failure; refresh resumes instead of resubmitting. Failed-job recovery snapshot is cleared only by newly fetched ready plan. Reboot requires capability and completed job/plan authorization.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["No job displayed"]
@@ -2789,7 +2801,7 @@ flowchart TD
     n9 -->|"E19: reboot error; clears rebooting"| n6
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4,n5,n6,n7,n8,n9,n10 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -2821,7 +2833,7 @@ flowchart TD
 - **Representation:** form visibility, button disabled, text/status kind and timers
 - **Semantics:** Network disconnect can be due to successful Caddy reload; client reloads to observe actual state. No guarantee ready services from UI success.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Locked form"]
@@ -2841,7 +2853,7 @@ flowchart TD
     n1 -->|"E9: hide form, redirect after 5 sec"| n4
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -2863,7 +2875,7 @@ flowchart TD
 - **Representation:** loading, data, error
 - **Semantics:** Retains old data on fetch failure; state flags not mutually exclusive. No enforced single-flight in this hook.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Loading"]
@@ -2876,7 +2888,7 @@ flowchart TD
     n1 -->|"E4: refresh again"| n0
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -2893,7 +2905,7 @@ flowchart TD
 - **Representation:** busy/error/notice flags
 - **Semantics:** Mutation promise completion, then refresh; refresh may fail independently. Busy flag cleared in finally. Not a lock or backend transition controller.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Idle"]
@@ -2909,7 +2921,7 @@ flowchart TD
     n3 -->|"E6: new mutation"| n1
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -2928,7 +2940,7 @@ flowchart TD
 - **Representation:** editorMode string form/yaml
 - **Semantics:** This is an explicit view-mode transition, not authority or saving state. Form and YAML views share document/revision; save request flags are modeled in UI-07.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["form"]
@@ -2938,7 +2950,7 @@ flowchart TD
     n1 -->|"E2: form editor chosen or document reload"| n0
     classDef literal fill:#dbeafe,stroke:#2563eb,color:#172554
     class n0,n1 literal
-~~~
+```
 
 **Transition evidence**
 
@@ -2953,7 +2965,7 @@ flowchart TD
 - **Representation:** document, formValue, yaml, editorError, saving; backend revision
 - **Semantics:** Firmware/OS unaffected. Save delegates revision checking to V2-01. Error does not prove backend unchanged if failure happened after submission; reload fetches actual authority.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["No loaded document"]
@@ -2970,7 +2982,7 @@ flowchart TD
     n2 -->|"E7: load current document"| n1
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -2990,7 +3002,7 @@ flowchart TD
 - **Representation:** provider/application/outpost snapshots and attempted/committed/restore-needed flags
 - **Semantics:** Parametric for portal, Cockpit and setup launcher. On failure, discover ambiguous creates by exact reserved name/slug, restore outpost, then application, then provider; aggregate failures. Not the managed-services blueprint importer.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Observe dependencies / snapshot"]
@@ -3021,7 +3033,7 @@ flowchart TD
     n9 -->|"E13: aggregate failures"| n11
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4,n5,n6,n7,n8,n9,n10,n11 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -3047,7 +3059,7 @@ flowchart TD
 - **Representation:** role/account/token ownership, provider token key, Keepass/runtime/boot file copies
 - **Semantics:** Provider rotation and downstream storage/activation are separate effects; failure between them can require recovery. Role wait bounded; no local reversal of token mutation. First-run journal records identity-runtime-token.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Automation account validated"]
@@ -3075,7 +3087,7 @@ flowchart TD
     n5 -->|"E11: provider or downstream write error"| n10
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4,n5,n6,n7,n8,n9,n10 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -3099,7 +3111,7 @@ flowchart TD
 - **Representation:** sync timer snapshot, stopped services, cleared boot DB dirs
 - **Semantics:** This is an independently failure-relevant subworkflow of first-run. Pauses timers before stopping sync/services; clears boot-side state; restarts selector/secrets; restarts only previously active timers after success. Failure does not automatically restart triggers; first-run journal marks manual recovery.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Boot identities active"]
@@ -3128,7 +3140,7 @@ flowchart TD
     n6 -->|"E13: failed timer resume"| n9
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4,n5,n6,n7,n8,n9 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -3154,7 +3166,7 @@ flowchart TD
 - **Representation:** bootstrap user, secret entries, environment, replacement administrator verification
 - **Semantics:** Setup application retirement precedes this workflow in SET-01. Verify replacement explicitly enabled admin, delete reserved bootstrap user; scrub KeePass bootstrap material and boot environment before activation can recreate it. Failures are manual-recovery journal outcomes; not rollback of deletion.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Bootstrap authority active"]
@@ -3175,7 +3187,7 @@ flowchart TD
     n4 -->|"E8: activation failure"| n6
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4,n5,n6 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -3196,7 +3208,7 @@ flowchart TD
 - **Representation:** state.json, boot-side environment and token file, runtime environment and overlay
 - **Semantics:** Boot services use boot-side identity DBs linked into /var/lib. Before setup uses persistent initial bootstrap credential; after setup derives ephemeral boot environment and only outpost token; activation overlays permanent credentials and invalidates locked-boot sessions. No automatic recreation of bootstrap after completion.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Boot selector invoked"]
@@ -3216,7 +3228,7 @@ flowchart TD
     n5 -->|"E8: next boot reselects links and runtime environment"| n0
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4,n5 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -3237,7 +3249,7 @@ flowchart TD
 - **Representation:** work/replacement, previous path and hadPrevious flag
 - **Semantics:** This is one authority within DATA-01 restore. Copy candidate first, move old destination if present, then rename candidate into place. On failed install restore previous name; after success previous removal failure is returned, not automatic swap-back.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Destination snapshot"]
@@ -3263,7 +3275,7 @@ flowchart TD
     n4 -->|"E10: previous removal returns error; candidate remains installed"| n9
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4,n5,n6,n7,n8,n9 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -3286,7 +3298,7 @@ flowchart TD
 - **Representation:** exec.Cmd, started, optional process group, wait delay, secret pipe, result
 - **Semantics:** Delegates native process state to os/exec. Start failure 127; cancellation SIGTERM with grace; group cleanup on SIGKILL with cancelled context; stdin destroyed on return. No claim arbitrary child process can rollback.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Command constructed"]
@@ -3309,7 +3321,7 @@ flowchart TD
     n4 -->|"E9: wait, join feed, classify code; context error if cancelled"| n7
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4,n5,n6,n7 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -3331,7 +3343,7 @@ flowchart TD
 - **Representation:** WizardStep ids and library navigation
 - **Semantics:** Only the three configured screens belong to the repo. Navigation does not imply actual completion; backend submit validates fields independently. Back actions handled by library/useWizardContext.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Admin Account"]
@@ -3344,7 +3356,7 @@ flowchart TD
     n2 -->|"E4: back navigation"| n1
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -3361,7 +3373,7 @@ flowchart TD
 - **Representation:** pending action and lastResult; mutation hook
 - **Semantics:** Confirmation only in client; server admission/lifecycle separate. Result reported by operation call.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["No confirmation"]
@@ -3375,7 +3387,7 @@ flowchart TD
     n2 -->|"E5: failure leaves selected pending action (mutate throws)"| n1
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -3393,7 +3405,7 @@ flowchart TD
 - **Representation:** confirmOperation + result; mutation hook
 - **Semantics:** Source status/diff/log are read-only. Update actions have separate authorization and backend OPS-03. UI confirmation is not an appliance state.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["No confirmation"]
@@ -3406,7 +3418,7 @@ flowchart TD
     n2 -->|"E4: modal already cleared at submission; action returns or hook reports error"| n0
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -3423,7 +3435,7 @@ flowchart TD
 - **Representation:** manifest and ordered owned permanent objects, live runtime
 - **Semantics:** Stateless native projection. Clear owned objects, write permanent policy, check config, reload then verify. No local compensation after clear; outer V2-04 guard covers failures.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Manifest read"]
@@ -3447,7 +3459,7 @@ flowchart TD
     n5 -->|"E10: verify fails"| n7
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4,n5,n6,n7 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -3470,7 +3482,7 @@ flowchart TD
 - **Representation:** virsh domstate, domain existence, shutdown timeout
 - **Semantics:** vm-start uses virsh create with descriptor. vm-stop treats absent/shut off as success, requests graceful shutdown, polls until stopped; refuses timeout rather than force-destroying. Actual libvirt states and guest behavior are external.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Domain absent / shut off"]
@@ -3492,7 +3504,7 @@ flowchart TD
     n0 -->|"E9: vm-stop no-op"| n0
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4,n5,n6 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -3514,7 +3526,7 @@ flowchart TD
 - **Representation:** seed marker, stub services.yaml, authority lock
 - **Semantics:** Only seeds the exact empty V3 stub while marker present; existing non-stub is never overwritten, marker removed. Failure after write before marker removal is safe on next run: non-stub branch removes marker.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Marker observed"]
@@ -3536,7 +3548,7 @@ flowchart TD
     n4 -->|"E8: invalid seed compile"| n7
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4,n5,n6,n7 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -3557,7 +3569,7 @@ flowchart TD
 - **Representation:** SO_PEERCRED identity, count n, closed flag
 - **Semantics:** Only allowed Unix peer UID and available connection slot admitted; Close releases count once even if called repeatedly. Distinct from unlock request throttle (SEC-04).
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Incoming peer"]
@@ -3572,7 +3584,7 @@ flowchart TD
     n3 -->|"E5: repeat Close does not release slot again"| n3
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -3590,7 +3602,7 @@ flowchart TD
 - **Representation:** options, devices, topology, busy, error
 - **Semantics:** Creates plan only; no disk mutation until backend first-start worker. Use SET-06 for actual storage operation.
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Inspecting storage options"]
@@ -3607,7 +3619,7 @@ flowchart TD
     n2 -->|"E6: retry if options available"| n3
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1,n2,n3,n4 inferred
-~~~
+```
 
 **Transition evidence**
 
@@ -3626,7 +3638,7 @@ flowchart TD
 - **Representation:** Read.spent boolean, serial; approval minted from observation
 - **Semantics:** The grant consumes the read independently of Approval.Take; denied preconditions before grant do not necessarily spend it. A granted approval still needs Take (ID-04).
 
-~~~mermaid
+```mermaid
 flowchart TD
     start((START))
     n0["Fresh read"]
@@ -3636,12 +3648,158 @@ flowchart TD
     n1 -->|"E2: repeated grant returns Spent"| n1
     classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class n0,n1 inferred
-~~~
+```
 
 **Transition evidence**
 
 - E1 — grant sets spent and returns approval: [`go/internal/identityplan/approval.go:161`](../../go/internal/identityplan/approval.go#L161)
 - E2 — repeated grant returns Spent: [`go/internal/identityplan/approval.go:158`](../../go/internal/identityplan/approval.go#L158)
+
+## SET-09 First-run recovery admission
+
+**IMPLICIT — implicit guarded recovery protocol**
+
+- **State owner:** `nassetup.reconcileFirstRun / reconcileVerifiedStorageRetry / verifyJournalPasswordInputs`
+- **Representation:** Journal workflow, fingerprint, passwordVerifier, storageMutation and actual storage proof
+- **Semantics:** Operator acknowledgement is not rollback or unconditional permission: running storage units and missing original pool block acknowledgement. Verified automatic recovery applies only to the specific interrupted storage step with matching fingerprint and no recorded mutation. The original passwords remain required once the journal has started.
+
+```mermaid
+flowchart TD
+    start((START))
+    n0["Interrupted first-run"]
+    n1["Check storage units"]
+    n2["Blocked recovery attempt"]
+    n3["Check original pool"]
+    n4["Check journal recovery state"]
+    n5["manual-recovery-required"]
+    n6["reconciled"]
+    n7["Check original inputs"]
+    n8["Open existing journal"]
+    n9["Check storage proof and fingerprints"]
+    n10["Resume typed execution"]
+    start --> n0
+    n0 -->|"E1: operator requests acknowledgement for interrupted storage"| n1
+    n1 -->|"E2: storage host unit still running"| n2
+    n1 -->|"E3: units stopped; mutation unknown or create"| n3
+    n3 -->|"E4: original pool absent"| n2
+    n3 -->|"E5: original pool exists"| n4
+    n1 -->|"E6: known non-create mutation; pool check not required"| n4
+    n0 -->|"E7: non-storage recovery acknowledgement"| n4
+    n4 -->|"E8: running interrupted storage; record mutation and failed step"| n5
+    n4 -->|"E9: existing matching journal already awaits recovery"| n5
+    n4 -->|"E10: acknowledgement refused for missing, foreign or wrong-state journal"| n2
+    n5 -->|"E11: operator acknowledgement persisted"| n6
+    n0 -->|"E12: rerun first-run using original inputs"| n7
+    n6 -->|"E13: rerun after operator acknowledgement"| n7
+    n6 -->|"E14: verified recovery in same invocation; continue with primary fingerprint"| n8
+    n7 -->|"E15: missing required verifier or differing passwords"| n2
+    n7 -->|"E16: password verifier accepted"| n9
+    n9 -->|"E17: known fingerprints do not match"| n2
+    n9 -->|"E18: verified unrecorded storage completed; record step and new fingerprint"| n6
+    n9 -->|"E19: no special storage recovery necessary or safe fingerprint adjusted"| n8
+    n8 -->|"E20: Open rejects incomplete conflicting or manual-recovery state"| n2
+    n8 -->|"E21: Open succeeds"| n10
+    n2 -->|"E22: operator retries after addressing refusal"| n0
+    classDef literal fill:#dbeafe,stroke:#2563eb,color:#172554
+    class n5,n6 literal
+    classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
+    class n0,n1,n2,n3,n4,n7,n8,n9,n10 inferred
+```
+
+**Transition evidence**
+
+- E1 — operator requests acknowledgement for interrupted storage: [`go/internal/nassetup/journal.go:461`](../../go/internal/nassetup/journal.go#L461)
+- E2 — storage host unit still running: [`go/internal/nassetup/journal.go:466`](../../go/internal/nassetup/journal.go#L466)
+- E3 — units stopped; mutation unknown or create: [`go/internal/nassetup/journal.go:469`](../../go/internal/nassetup/journal.go#L469)
+- E4 — original pool absent: [`go/internal/nassetup/journal.go:475`](../../go/internal/nassetup/journal.go#L475)
+- E5 — original pool exists: [`go/internal/nassetup/journal.go:475`](../../go/internal/nassetup/journal.go#L475)
+- E6 — known non-create mutation; pool check not required: [`go/internal/nassetup/journal.go:469`](../../go/internal/nassetup/journal.go#L469)
+- E7 — non-storage recovery acknowledgement: [`go/internal/nassetup/journal.go:493`](../../go/internal/nassetup/journal.go#L493)
+- E8 — running interrupted storage; record mutation and failed step: [`go/internal/nassetup/journal.go:488`](../../go/internal/nassetup/journal.go#L488)
+- E9 — existing matching journal already awaits recovery: [`go/internal/opjournal/opjournal.go:126`](../../go/internal/opjournal/opjournal.go#L126)
+- E10 — acknowledgement refused for missing, foreign or wrong-state journal: [`go/internal/opjournal/opjournal.go:177`](../../go/internal/opjournal/opjournal.go#L177)
+- E11 — operator acknowledgement persisted: [`go/internal/opjournal/opjournal.go:183`](../../go/internal/opjournal/opjournal.go#L183)
+- E12 — rerun first-run using original inputs: [`go/internal/nassetup/firstrun.go:312`](../../go/internal/nassetup/firstrun.go#L312)
+- E13 — rerun after operator acknowledgement: [`go/internal/nassetup/firstrun.go:312`](../../go/internal/nassetup/firstrun.go#L312)
+- E14 — verified recovery in same invocation; continue with primary fingerprint: [`go/internal/nassetup/firstrun.go:320`](../../go/internal/nassetup/firstrun.go#L320)
+- E15 — missing required verifier or differing passwords: [`go/internal/nassetup/firstrun.go:120`](../../go/internal/nassetup/firstrun.go#L120)
+- E16 — password verifier accepted: [`go/internal/nassetup/firstrun.go:315`](../../go/internal/nassetup/firstrun.go#L315)
+- E17 — known fingerprints do not match: [`go/internal/nassetup/firstrun.go:156`](../../go/internal/nassetup/firstrun.go#L156)
+- E18 — verified unrecorded storage completed; record step and new fingerprint: [`go/internal/nassetup/firstrun.go:167`](../../go/internal/nassetup/firstrun.go#L167)
+- E19 — no special storage recovery necessary or safe fingerprint adjusted: [`go/internal/nassetup/firstrun.go:322`](../../go/internal/nassetup/firstrun.go#L322)
+- E20 — Open rejects incomplete conflicting or manual-recovery state: [`go/internal/opjournal/opjournal.go:136`](../../go/internal/opjournal/opjournal.go#L136)
+- E21 — Open succeeds: [`go/internal/nassetup/firstrun.go:345`](../../go/internal/nassetup/firstrun.go#L345)
+- E22 — operator retries after addressing refusal: [`go/internal/nassetup/journal.go:456`](../../go/internal/nassetup/journal.go#L456)
+
+## SET-10 First-run durable completion recovery
+
+**IMPLICIT — implicit multi-authority crash recovery protocol**
+
+- **State owner:** `nassetup.FirstRun / finalState / finishInterruptedSetupJournal`
+- **Representation:** setupReport, final-state step, top-level journal, first-start status, protected service target
+- **Semantics:** The report, journal step, journal completion and status publication are separate durable actions. The final report plus matching plan prevents initial identity/storage replay. A complete journal with missing report also refuses a new initialization. Recovery accepts only absent or complete journal or matching first-run journal in pending/running/resuming; reconciled is not among the admitted recovery statuses, so do not assume acknowledgement automatically resolves this crash window.
+
+```mermaid
+flowchart TD
+    start((START))
+    n0["Final stage pending"]
+    n1["Report written"]
+    n2["Final step recorded"]
+    n3["Blocked completion"]
+    n4["Journal complete"]
+    n5["Status published"]
+    n6["Start protected target"]
+    n7["Completed return"]
+    n8["Re-entry checks"]
+    n9["Inspect journal"]
+    n10["Journal repaired"]
+    start --> n0
+    n0 -->|"E1: write final setup report inside journaled step"| n1
+    n1 -->|"E2: runStage records successful step"| n2
+    n2 -->|"E3: report postcondition fails; fail journal manually"| n3
+    n2 -->|"E4: persist top-level completion"| n4
+    n4 -->|"E5: publish first-start status"| n5
+    n5 -->|"E6: release operation lock then start services"| n6
+    n6 -->|"E7: target active; return report"| n7
+    n6 -->|"E8: target did not become active"| n3
+    n1 -->|"E9: report persists with interrupted journal; same-plan retry"| n8
+    n2 -->|"E10: crash before journal completion"| n8
+    n4 -->|"E11: crash before status publication or target start"| n8
+    n3 -->|"E12: retry first run with persisted report"| n8
+    n8 -->|"E13: completed report digest differs"| n3
+    n8 -->|"E14: matching plan; finalize only interrupted journal"| n9
+    n9 -->|"E15: foreign workflow or not pending/running/resuming"| n3
+    n9 -->|"E16: journal missing or complete; no recovery write needed"| n6
+    n9 -->|"E17: finish missing final-state record and complete journal"| n10
+    n10 -->|"E18: return original recorded report after releasing lock"| n6
+    n6 -->|"E19: recorded report recovery republishes status after target active"| n7
+    n4 -->|"E20: report subsequently missing; completed journal blocks new initialization"| n3
+    classDef inferred fill:#f1f5f9,stroke:#64748b,color:#0f172a
+    class n0,n1,n2,n3,n4,n5,n6,n7,n8,n9,n10 inferred
+```
+
+**Transition evidence**
+
+- E1 — write final setup report inside journaled step: [`go/internal/nassetup/firstrun.go:660`](../../go/internal/nassetup/firstrun.go#L660)
+- E2 — runStage records successful step: [`go/internal/nassetup/firstrun.go:56`](../../go/internal/nassetup/firstrun.go#L56)
+- E3 — report postcondition fails; fail journal manually: [`go/internal/nassetup/firstrun.go:665`](../../go/internal/nassetup/firstrun.go#L665)
+- E4 — persist top-level completion: [`go/internal/nassetup/firstrun.go:674`](../../go/internal/nassetup/firstrun.go#L674)
+- E5 — publish first-start status: [`go/internal/nassetup/firstrun.go:683`](../../go/internal/nassetup/firstrun.go#L683)
+- E6 — release operation lock then start services: [`go/internal/nassetup/firstrun.go:831`](../../go/internal/nassetup/firstrun.go#L831)
+- E7 — target active; return report: [`go/internal/nassetup/firstrun.go:59`](../../go/internal/nassetup/firstrun.go#L59)
+- E8 — target did not become active: [`go/internal/nassetup/firstrun.go:839`](../../go/internal/nassetup/firstrun.go#L839)
+- E9 — report persists with interrupted journal; same-plan retry: [`go/internal/nassetup/firstrun.go:812`](../../go/internal/nassetup/firstrun.go#L812)
+- E10 — crash before journal completion: [`go/internal/nassetup/firstrun.go:812`](../../go/internal/nassetup/firstrun.go#L812)
+- E11 — crash before status publication or target start: [`go/internal/nassetup/firstrun.go:812`](../../go/internal/nassetup/firstrun.go#L812)
+- E12 — retry first run with persisted report: [`go/internal/nassetup/firstrun.go:812`](../../go/internal/nassetup/firstrun.go#L812)
+- E13 — completed report digest differs: [`go/internal/nassetup/firstrun.go:819`](../../go/internal/nassetup/firstrun.go#L819)
+- E14 — matching plan; finalize only interrupted journal: [`go/internal/nassetup/firstrun.go:822`](../../go/internal/nassetup/firstrun.go#L822)
+- E15 — foreign workflow or not pending/running/resuming: [`go/internal/nassetup/journal.go:666`](../../go/internal/nassetup/journal.go#L666)
+- E16 — journal missing or complete; no recovery write needed: [`go/internal/nassetup/journal.go:125`](../../go/internal/nassetup/journal.go#L125)
+- E17 — finish missing final-state record and complete journal: [`go/internal/nassetup/journal.go:677`](../../go/internal/nassetup/journal.go#L677), [`go/internal/nassetup/journal.go:681`](../../go/internal/nassetup/journal.go#L681)
+- E18 — return original recorded report after releasing lock: [`go/internal/nassetup/firstrun.go:825`](../../go/internal/nassetup/firstrun.go#L825)
+- E19 — recorded report recovery republishes status after target active: [`go/internal/nassetup/firstrun.go:843`](../../go/internal/nassetup/firstrun.go#L843)
+- E20 — report subsequently missing; completed journal blocks new initialization: [`go/internal/nassetup/journal.go:705`](../../go/internal/nassetup/journal.go#L705)
 
 ## Deliberate exclusions
 
