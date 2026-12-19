@@ -710,6 +710,16 @@ func (s *Setup) rejectCompletedFirstRun() error {
 	if err != nil {
 		return setupErrorf("Cannot verify first-run journal safety at %s: %v", s.Cfg.JournalPath, err)
 	}
+	if view != nil {
+		if view.SchemaVersion != 1 || view.Workflow != Workflow {
+			return setupErrorf("Cannot verify first-run journal safety at %s: unsupported journal identity", s.Cfg.JournalPath)
+		}
+		switch view.Status {
+		case "pending", "running", "resuming", "failed", "manual-recovery-required", "reconciled", "cancelled", "complete":
+		default:
+			return setupErrorf("Cannot verify first-run journal safety at %s: unsupported journal status", s.Cfg.JournalPath)
+		}
+	}
 	if view != nil && view.Status == "complete" {
 		// A completed journal blocks re-entry whatever workflow it names: a
 		// rewritten or truncated workflow must not turn the durable proof

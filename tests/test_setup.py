@@ -28,6 +28,17 @@ class BootstrapAuthentikPasswordTests(unittest.TestCase):
         self.assertNotIn("'nas-admin-first-boot' >\"$wizard_secret_dir/akadmin\"", guest)
 
 
+class BootstrapAdmissionWiringTests(unittest.TestCase):
+    def test_only_privileged_bootstrap_mutations_use_admission_condition(self) -> None:
+        services = (ROOT / "modules/nas/config/systemd-services.nix").read_text()
+        for unit in ("nas-bootstrap-administrator", "nas-identity-bootstrap"):
+            block = services.split(f"    {unit} =", 1)[1].split("\n    };", 1)[0]
+            self.assertIn('ExecCondition = "${nasSetup}/bin/nas-setup check-bootstrap-admission";', block)
+        for unit in ("nas-first-start", "nas-identity-sync"):
+            block = services.split(f"    {unit} =", 1)[1].split("\n    };", 1)[0]
+            self.assertNotIn("check-bootstrap-admission", block)
+
+
 class FirstRunFixtureTests(unittest.TestCase):
     def test_vm_first_run_fixtures_use_the_current_config_shape(self) -> None:
         for relative in ("tests/vm/guest-test.sh", "tests/vm/encrypted-guest-test.sh"):
