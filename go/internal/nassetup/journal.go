@@ -663,10 +663,17 @@ func (s *Setup) finishInterruptedSetupJournal(report *setupReport) error {
 	if !view.firstRun() {
 		return setupErrorf("Setup state is complete but %s belongs to another operation; reconcile it", s.Cfg.JournalPath)
 	}
-	if view.Status != "pending" && view.Status != "running" && view.Status != "resuming" {
+	if view.Status != "pending" && view.Status != "running" && view.Status != "resuming" && view.Status != "reconciled" {
 		return setupErrorf("Setup state is complete but %s stopped at %q; acknowledge manual recovery before retrying", s.Cfg.JournalPath, view.Status)
 	}
 	journal := &opjournal.OperationJournal{Path: s.Cfg.JournalPath, Value: raw}
+	if view.Status == "reconciled" {
+		metadata, ok := raw["metadata"].(map[string]any)
+		if !ok || metadata["planDigest"] != report.PlanDigest.String() ||
+			(!journal.StepComplete("final-state") && (view.CurrentStep == nil || *view.CurrentStep != "final-state")) {
+			return setupErrorf("Acknowledged journal does not match the completed setup report; inspect the journal and recover explicitly")
+		}
+	}
 	value, err := toAny(report)
 	if err != nil {
 		return err

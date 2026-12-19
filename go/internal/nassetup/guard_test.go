@@ -112,6 +112,22 @@ func TestCrashBetweenStateWriteAndFinalStateRecordStillRecovers(t *testing.T) {
 	}
 }
 
+func TestAcknowledgedCompletionRecoveryIsIdempotent(t *testing.T) {
+	s, _, _ := newTestSetup(t)
+	report := completedReport("a")
+	journal, err := opjournal.Open(s.Cfg.JournalPath, Workflow, "digest", map[string]any{"planDigest": report.PlanDigest.String()})
+	mustOK(t, err)
+	mustOK(t, journal.StartStep("final-state"))
+	mustOK(t, journal.FailStep("final-state", "completion interrupted", true))
+	_, err = opjournal.AcknowledgeManualRecovery(s.Cfg.JournalPath, Workflow, "reviewed completion")
+	mustOK(t, err)
+	mustOK(t, s.finishInterruptedSetupJournal(&report))
+	mustOK(t, s.finishInterruptedSetupJournal(&report))
+	if got := readJSON(t, s.Cfg.JournalPath)["status"]; got != "complete" {
+		t.Fatalf("status = %v", got)
+	}
+}
+
 func TestManualRecoveryJournalIsNotCompletedFromState(t *testing.T) {
 	s, _, _ := newTestSetup(t)
 	journal, err := opjournal.Open(s.Cfg.JournalPath, Workflow, "digest", nil)
