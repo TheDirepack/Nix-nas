@@ -10,6 +10,10 @@ const Appliance = "appliance"
 // ClassCount is the number of operation classes.
 const ClassCount = 9
 
+// RootMode is the tmpfiles mode of the lock directory: setgid, with
+// read, write and search for the owner and the operations group only.
+const RootMode = 0o2770
+
 // Status is the outcome of Normalize.
 type Status int
 
@@ -101,6 +105,21 @@ decreases
 pure func CoverSpec(held, requested seq[string]) bool {
 	return Appliance elem held ||
 		forall i int :: { requested[i] } 0 <= i && i < len(requested) ==> requested[i] elem held
+}
+
+// TrustedRootSpec holds for a lock directory owned by the expected account
+// and group with exactly RootMode.
+ghost
+decreases
+pure func TrustedRootSpec(uid, gid, mode, wantUID, wantGID uint32) bool {
+	return uid == wantUID && gid == wantGID && mode == RootMode
+}
+
+// OverrideSpec holds when the environment may relocate the lock directory.
+ghost
+decreases
+pure func OverrideSpec(euid int, unprivilegedMode bool) bool {
+	return euid != 0 || unprivilegedMode
 }
 
 ghost
@@ -360,4 +379,24 @@ func Admit(lockHeld bool, recordToken, token string, held []string, heldOK bool,
 		return NotCovered
 	}
 	return Admitted
+}
+
+// TrustedRoot decides whether the lock directory is the one tmpfiles created:
+// uid and gid are its owner, mode its permission bits including setgid.
+//
+// @ ensures res == TrustedRootSpec(uid, gid, mode, wantUID, wantGID)
+// @ decreases
+func TrustedRoot(uid, gid, mode, wantUID, wantGID uint32) (res bool) {
+	return uid == wantUID && gid == wantGID && mode == RootMode
+}
+
+// OverrideAllowed reports whether NAS_OPERATION_ROOT may relocate the lock
+// directory. A root process honours it only in the explicit unprivileged-test
+// mode, so a caller-controlled environment cannot redirect the lock of a
+// privileged operation.
+//
+// @ ensures res == OverrideSpec(euid, unprivilegedMode)
+// @ decreases
+func OverrideAllowed(euid int, unprivilegedMode bool) (res bool) {
+	return euid != 0 || unprivilegedMode
 }

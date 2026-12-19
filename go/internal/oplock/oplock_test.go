@@ -7,9 +7,11 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -540,5 +542,69 @@ func TestProcessCrashReleasesLockAndInvalidatesNestedToken(t *testing.T) {
 	after := acquire(t, "after-crash", "identity")
 	if got := mustState(t)["busyClasses"]; !reflect.DeepEqual(got, []string{"identity"}) {
 		t.Fatal(got, after.Active)
+	}
+}
+
+func TestRootFromEnvironmentIsHonouredOnlyOutsideRootProduction(t *testing.T) {
+	env := func(values map[string]string) func(string) (string, bool) {
+		return func(key string) (string, bool) { value, ok := values[key]; return value, ok }
+	}
+	relocated := map[string]string{"NAS_OPERATION_ROOT": "/tmp/elsewhere"}
+	testMode := map[string]string{"NAS_OPERATION_ROOT": "/tmp/elsewhere", "NAS_STATE_ALLOW_UNPRIVILEGED": "1"}
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+		euid int
+		want string
+	}{
+		{"root ignores the override", relocated, 0, ProductionRoot},
+		{"root honours explicit test mode", testMode, 0, "/tmp/elsewhere"},
+		{"operator may relocate", relocated, 1000, "/tmp/elsewhere"},
+		{"empty means the working directory", map[string]string{"NAS_OPERATION_ROOT": ""}, 1000, "."},
+		{"unset", nil, 0, ProductionRoot},
+		{"test mode without a path", map[string]string{"NAS_STATE_ALLOW_UNPRIVILEGED": "1"}, 0, ProductionRoot},
+	} {
+		if got := rootFromEnv(env(tc.env), tc.euid); got != tc.want {
+			t.Errorf("%s: %q", tc.name, got)
+		}
+	}
+}
+
+type bareInfo struct{ fs.FileInfo }
+
+func (bareInfo) Sys() any { return nil }
+
+func TestProductionRootMustBeTheTmpfilesDirectory(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, os.ModeSetgid|0o770); err != nil {
+		t.Skip("cannot set the setgid bit here")
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	group := func(string) (*user.Group, error) { return &user.Group{Gid: strconv.Itoa(os.Getegid())}, nil }
+	if os.Geteuid() == 0 {
+		if err := requireTrustedRoot(info, group); err != nil {
+			t.Fatal(err)
+		}
+	} else if err := requireTrustedRoot(info, group); err == nil || !strings.Contains(err.Error(), "root:nas-operations") {
+		t.Fatalf("a directory owned by the operator was trusted: %v", err)
+	}
+	if err := requireTrustedRoot(info, func(string) (*user.Group, error) { return nil, errors.New("absent") }); err == nil {
+		t.Fatal("a missing group was accepted")
+	}
+	if err := requireTrustedRoot(info, func(string) (*user.Group, error) { return &user.Group{Gid: "x"}, nil }); err == nil {
+		t.Fatal("a malformed gid was accepted")
+	}
+	if err := requireTrustedRoot(bareInfo{info}, group); err == nil {
+		t.Fatal("unknown ownership was accepted")
+	}
+	if err := os.Chmod(dir, 0o770); err != nil {
+		t.Fatal(err)
+	}
+	info, _ = os.Lstat(dir)
+	if err := requireTrustedRoot(info, group); err == nil {
+		t.Fatal("a directory without setgid was accepted")
 	}
 }

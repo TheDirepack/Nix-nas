@@ -209,6 +209,8 @@ func (s *Setup) dispatch(args []string, stdout, stderr io.Writer) (any, error) {
 		return result, err
 	case "account":
 		return s.accountCommand(rest, stderr)
+	case "root-fs":
+		return nil, s.rootFSCommand(rest, stderr)
 	case "status":
 		if _, err := parseFlags(newFlagSet(command, stderr), rest, 0); err != nil {
 			return nil, err

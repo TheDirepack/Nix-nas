@@ -98,6 +98,9 @@ type Setup struct {
 	CancelReservation func(token string) error
 	CoordinationToken func() (string, error)
 
+	// FS performs privileged changes inside service-owned directories.
+	FS rootFS
+
 	// ReadFile probes journal readability before any privileged escalation.
 	ReadFile func(path string) ([]byte, error)
 	// RunFirstRun is the first-run implementation the job worker invokes.
@@ -150,6 +153,7 @@ func NewSetup() (*Setup, error) {
 		CoordinationToken: oplock.CurrentCoordinationToken,
 	}
 	s.ReadFile = os.ReadFile
+	s.FS = hostRootFS{s}
 	s.RunFirstRun = s.FirstRun
 	s.VerifyDatabase = func(db *setupkp.Database, mode setupkp.Mode, pw secret.KeePassPassword, admin *secret.Secret, dataset setupkp.DatasetEncryption) (setupkp.Result, error) {
 		runner := cmdexec.NewOS()

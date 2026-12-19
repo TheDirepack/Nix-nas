@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 )
 
 // DefaultEffectivePath is where compiled V2 effective state lives unless
@@ -179,7 +181,7 @@ func ResolveV2ServiceCapability(serviceEnv, capabilityEnv, fallbackService, fall
 	for _, item := range declaredCaps {
 		entry, ok := asObject(item)
 		id, isString := entry["id"].(string)
-		if !ok || !isString || !capabilityIDRE.MatchString(id) {
+		if !ok || !isString || !routerule.ValidID(id) {
 			return nil, nil
 		}
 		found = found || id == capability

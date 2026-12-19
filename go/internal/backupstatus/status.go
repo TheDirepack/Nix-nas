@@ -35,6 +35,10 @@ var locationTexts = map[backuprule.Location]locationText{
 		"attention", "Invalid",
 		"The repository is a relative path, an unknown Restic backend, or a backend without a destination.",
 	},
+	backuprule.ThisHost: {
+		"attention", "This host",
+		"The repository endpoint is this machine. It shares its fate with the appliance, so it is not an independent backup.",
+	},
 	backuprule.Unavailable: {"unavailable", "Unavailable", "{error}"},
 }
 

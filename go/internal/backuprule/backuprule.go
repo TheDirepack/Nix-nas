@@ -17,6 +17,8 @@ const (
 	SystemDisk
 	OffPool
 	Network
+	// ThisHost is a network backend whose endpoint is this machine.
+	ThisHost
 )
 
 /*@
@@ -101,6 +103,19 @@ func LocalLocation(underPool, found, zfsOnPool, volatile, rootMount bool) (res L
 		return SystemDisk
 	}
 	return OffPool
+}
+
+// NetworkLocation classifies a network backend. An endpoint on this host
+// shares its fate with the appliance, so it is never an independent copy.
+//
+// @ ensures thisHost ==> res == ThisHost
+// @ ensures !thisHost ==> res == Network
+// @ decreases
+func NetworkLocation(thisHost bool) (res Location) {
+	if thisHost {
+		return ThisHost
+	}
+	return Network
 }
 
 // Independent reports a location that survives loss of the managed pool and

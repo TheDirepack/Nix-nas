@@ -145,9 +145,6 @@ func signalExit(s os.Signal) (res *nassecrets.SignalExit) {
 // @ ensures !done ==> code == 0
 func enterCoordinator(s *config.Settings, name string) (code txn.Exit, done bool) {
 	runner := s.OperationRunner.String()
-	if v := os.Getenv("NAS_OPERATION_RUNNER"); v != "" {
-		runner = v
-	}
 	st, err := os.Stat(runner) // #nosec G703 -- the coordinator path is operator configuration, executed only if executable
 	executable := false
 	if err == nil {

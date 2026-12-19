@@ -60,11 +60,17 @@ func (vm vmDescriptor) command(parent context.Context, args ...string) (string, 
 	return string(output), nil
 }
 
+// domainAbsent recognises the libvirt error for an undefined domain. Any other
+// virsh failure, such as an unreachable libvirtd, says nothing about the guest.
+func domainAbsent(stderr string) bool {
+	return strings.Contains(stderr, "Domain not found")
+}
+
 func (vm vmDescriptor) stopped(ctx context.Context) (bool, error) {
 	state, err := vm.command(ctx, "domstate", vm.Domain)
 	var status /*@@@*/ *exec.ExitError
 	switch {
-	case errors.As(err, &status):
+	case errors.As(err, &status) && domainAbsent(string(status.Stderr)):
 		return true, nil
 	case err != nil:
 		return false, err

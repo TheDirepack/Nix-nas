@@ -8,8 +8,9 @@ package nascommon
 
 import (
 	"os"
-	"regexp"
 	"sort"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 )
 
 // @ mayInit
@@ -35,11 +36,6 @@ var (
 
 // DefaultCapability is the capability checked when a caller names none.
 const DefaultCapability = "access"
-
-var (
-	applicationIDRE = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
-	capabilityIDRE  = regexp.MustCompile(`^[a-z][a-z0-9.-]{0,127}$`)
-)
 
 // GroupSet is an unordered set of group names.
 type GroupSet map[string]struct{}
@@ -78,10 +74,10 @@ func AccountEnabled(groups GroupSet) bool { return !groups.Has(DisabledGroup) }
 // application.<service>.<capability> and rejects malformed identifiers with a
 // *ValueError.
 func ApplicationCapabilityGroup(serviceID, capability string) (string, error) {
-	if !applicationIDRE.MatchString(serviceID) {
+	if !routerule.ValidID(serviceID) {
 		return "", valueErrorf("Invalid V2 service id %s", Repr(serviceID))
 	}
-	if !capabilityIDRE.MatchString(capability) {
+	if !routerule.ValidID(capability) {
 		return "", valueErrorf("Invalid V2 capability id %s", Repr(capability))
 	}
 	return "application." + serviceID + "." + capability, nil

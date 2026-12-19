@@ -174,6 +174,13 @@ let
       pkgs.util-linux
     ] ++ lib.optional cfg.networking.enable pkgs.networkmanager;
     text = ''
+      # The binary runs as root: commands, roots and test switches come only
+      # from this wrapper, never from the caller's environment.
+      unset NAS_STATE_PG_DUMP_COMMAND NAS_STATE_PG_RESTORE_COMMAND NAS_STATE_PG_COMPARE_COMMAND \
+        NAS_STATE_ALLOW_UNPRIVILEGED NAS_STATE_REGISTRY_JSON NAS_OPERATION_ROOT
+      export NAS_STATE_ROLLBACK_ROOT=/var/lib/nas-state
+      export NAS_STATE_RESTORE_JOURNAL=/var/lib/nas-state/restore-operation.json
+      export NAS_STATE_EXPORT_QUIESCE=1
       export NAS_STATE_REGISTRY_FILE=${stateRegistryFile}
       export NAS_STATE_RUNTIME_ROOT=/run/nas-state
       export NAS_STATE_QUIESCE_UNITS_JSON=${lib.escapeShellArg (builtins.toJSON stateQuiesceUnits)}
