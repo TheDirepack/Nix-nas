@@ -4,7 +4,7 @@
 
 ## Verification pipeline
 
-**Configured scope:** 35 opted-in packages; 93 non-test Go files selected, 50 excluded by header-only jobs; 229 non-test Go files total. 389 static deliberate-violation calls. This is source/configuration evidence, not a successful proof run for the pinned revision.
+**Configured scope:** 35 opted-in packages; 93 non-test Go files selected, 50 excluded by header-only jobs; 229 non-test Go files total. 389 static deliberate-violation calls. The exact baseline push CI run also reports success for all six Gobra shards.
 
 ```mermaid
 flowchart TB
@@ -33,7 +33,14 @@ flowchart TB
 - CI: [`.github/workflows/ci.yml:219`](../../.github/workflows/ci.yml#L219); runner: [`scripts/ci-qualification.sh:140`](../../scripts/ci-qualification.sh#L140); cache: [`scripts/gobra-check.sh:62`](../../scripts/gobra-check.sh#L62).
 - Negative controls require exactly one targeted error; each selected file with a postcondition must have a control (not every contract individually). [`scripts/gobra-check.sh:418`](../../scripts/gobra-check.sh#L418); [`scripts/gobra-check.sh:437`](../../scripts/gobra-check.sh#L437).
 - Default configuration and trusted includes: [`go/gobra-mod.json:1`](../../go/gobra-mod.json#L1). Gobra is included in final summary, not the direct qualification gate: [`.github/workflows/ci.yml:478`](../../.github/workflows/ci.yml#L478); [`.github/workflows/ci.yml:972`](../../.github/workflows/ci.yml#L972).
-- A passed proof establishes stated obligations conditional on preconditions and trusted models, not actual systemd, ZFS, Linux, Caddy, Authentik or storage behavior. No local Gobra executable/container runtime available; exact baseline CI result not retrieved.
+- A passed proof establishes stated obligations conditional on preconditions and trusted models, not actual systemd, ZFS, Linux, Caddy, Authentik or storage behavior. No local Gobra executable/container runtime available; CI evidence was retrieved separately.
+
+## Verified CI result at the pinned commit
+
+[CI run 50475931378](https://github.com/TheDirepack/Nix-nas/actions/runs/50475931378) (push of the exact baseline): all six Gobra jobs completed successfully; each job reports success for both “Verify Go contracts and reject deliberate violations” and “Report Gobra failures”. The cache restore step succeeded; individual unit logs were not inspected, so fresh versus equivalent-input cached proof is not distinguished.
+
+- [Shard 0](https://github.com/TheDirepack/Nix-nas/actions/runs/50475931378/job/155747345136), [Shard 1](https://github.com/TheDirepack/Nix-nas/actions/runs/50475931378/job/155747344990), [Shard 2](https://github.com/TheDirepack/Nix-nas/actions/runs/50475931378/job/155747344906), [Shard 3](https://github.com/TheDirepack/Nix-nas/actions/runs/50475931378/job/155747344844), [Shard 4](https://github.com/TheDirepack/Nix-nas/actions/runs/50475931378/job/155747344881), [Shard 5](https://github.com/TheDirepack/Nix-nas/actions/runs/50475931378/job/155747344865): success.
+- Overall CI: **failure**, [installed appliance adversarial qualification](https://github.com/TheDirepack/Nix-nas/actions/runs/50475931378/job/155757415388) failed. The [pipeline summary](https://github.com/TheDirepack/Nix-nas/actions/runs/50475931378/job/155784379713) failed and final source fuzz/property qualification was skipped. The failed job's root cause is not established here. Gobra success is not whole-system security qualification.
 
 ## Package coverage map
 
