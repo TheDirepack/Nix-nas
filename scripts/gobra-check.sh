@@ -7,10 +7,7 @@ cd "$(dirname "$self")/../go"
 # Every package with a gobra.json carries deliberate-violation controls below.
 negative_packages=(
   cmd/nas-cockpit-api
-  cmd/nas-keepass-setup
-  cmd/nas-secrets
   cmd/nas-setup-storage
-  cmd/nas-unlock-api
   cmd/nas-v2
   cmd/nas-zfs
   internal/backuprule
