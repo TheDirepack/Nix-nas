@@ -98,6 +98,7 @@ pure func (s Secret) HasControlSpec() bool {
 @*/
 
 // @ requires forall i int :: { &buf[i] } 0 <= i && i < len(buf) ==> acc(&buf[i])
+// @ ensures forall i int :: { &buf[i] } 0 <= i && i < len(buf) ==> acc(&buf[i]) && buf[i] == 0
 // @ ensures res.Mem() && res.View() == seq[byte]{} && err === e
 // @ decreases
 func failLine(buf []byte, e error) (res Secret, err error) {
@@ -115,6 +116,7 @@ func failLine(buf []byte, e error) (res Secret, err error) {
 // @ ensures err != nil ==> res.View() == seq[byte]{}
 // @ ensures err == nil ==> 0 < len(res.View()) && len(res.View()) <= maxRunes*utf8.UTFMax
 // @ ensures err == nil ==> leadBytes(res.View()) <= maxRunes
+// @ ensures err == nil ==> res.ValidSpec()
 // @ ensures err == nil ==> forall i int :: { res.View()[i] } 0 <= i && i < len(res.View()) ==> res.View()[i] != 0 && res.View()[i] != '\n'
 // @ decreases
 func ReadLine(r io.ByteReader, maxRunes int) (res Secret, err error) {

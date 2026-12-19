@@ -37,14 +37,70 @@ pure func RuneCount(p []byte) (r0 int)
 decreases _
 func RuneCountInString(s string) (n int)
 
+// "Valid reports whether p consists entirely of valid UTF-8-encoded runes."
+// ValidSeq is that definition.
 requires forall i int :: { &p[i] } 0 <= i && i < len(p) ==> acc(&p[i], _)
+ensures r0 == ValidSeq(seq(p))
 decreases
 pure func Valid(p []byte) (r0 bool)
 
-decreases _
-func ValidString(s string) (r0 bool)
+// "ValidString reports whether s consists entirely of valid UTF-8-encoded runes."
+requires true
+ensures r0 == ValidSeq(StringBytes(s, len(s)))
+decreases
+pure func ValidString(s string) (r0 bool)
 
 ensures len(s) == 0 ==> size == 0
 ensures len(s) > 0 ==> 1 <= size && size <= 4 && size <= len(s)
 decreases _
 func DecodeRuneInString(s string) (r rune, size int)
+
+// The first n bytes of s.
+ghost
+requires 0 <= n && n <= len(s)
+ensures len(res) == n
+ensures forall i int :: { res[i] } 0 <= i && i < n ==> res[i] == s[i]
+decreases n
+pure func StringBytes(s string, n int) (res seq[byte]) {
+	return n == 0 ? seq[byte]{} : StringBytes(s, n-1) ++ seq[byte]{ s[n-1] }
+}
+
+ghost
+requires 0 <= j
+decreases
+pure func contIn(s seq[byte], j int, lo, hi byte) bool {
+	return j < len(s) && lo <= s[j] && s[j] <= hi
+}
+
+// The byte length of the well-formed encoding that starts at i, or 0. The
+// byte ranges are Unicode Table 3-7: no overlong form, no surrogate, nothing
+// above U+10FFFF.
+ghost
+requires 0 <= i && i < len(s)
+ensures 0 <= res && res <= 4 && i+res <= len(s)
+decreases
+pure func charLen(s seq[byte], i int) (res int) {
+	return s[i] < 0x80 ? 1 :
+		(0xC2 <= s[i] && s[i] <= 0xDF ? (contIn(s, i+1, 0x80, 0xBF) ? 2 : 0) :
+		(s[i] == 0xE0 ? (contIn(s, i+1, 0xA0, 0xBF) && contIn(s, i+2, 0x80, 0xBF) ? 3 : 0) :
+		(s[i] == 0xED ? (contIn(s, i+1, 0x80, 0x9F) && contIn(s, i+2, 0x80, 0xBF) ? 3 : 0) :
+		(0xE1 <= s[i] && s[i] <= 0xEF ? (contIn(s, i+1, 0x80, 0xBF) && contIn(s, i+2, 0x80, 0xBF) ? 3 : 0) :
+		(s[i] == 0xF0 ? (contIn(s, i+1, 0x90, 0xBF) && contIn(s, i+2, 0x80, 0xBF) && contIn(s, i+3, 0x80, 0xBF) ? 4 : 0) :
+		(0xF1 <= s[i] && s[i] <= 0xF3 ? (contIn(s, i+1, 0x80, 0xBF) && contIn(s, i+2, 0x80, 0xBF) && contIn(s, i+3, 0x80, 0xBF) ? 4 : 0) :
+		(s[i] == 0xF4 ? (contIn(s, i+1, 0x80, 0x8F) && contIn(s, i+2, 0x80, 0xBF) && contIn(s, i+3, 0x80, 0xBF) ? 4 : 0) : 0)))))))
+}
+
+ghost
+requires 0 <= i && i <= len(s)
+decreases len(s) - i
+pure func validFrom(s seq[byte], i int) bool {
+	return i == len(s) ? true : (charLen(s, i) > 0 && validFrom(s, i + charLen(s, i)))
+}
+
+// ValidSeq holds when every byte of s belongs to a well-formed UTF-8
+// encoding; it is the definition that Valid and ValidString are stated by.
+ghost
+decreases
+pure func ValidSeq(s seq[byte]) bool {
+	return validFrom(s, 0)
+}

@@ -97,6 +97,7 @@ func zero(b []byte) {
 // @ requires 0 <= n && forall i int :: { &dst[i] } 0 <= i && i < len(dst) ==> acc(&dst[i])
 // @ ensures forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i])
 // @ ensures seq(res) == old(seq(dst)) && len(res)+n <= cap(res)
+// @ ensures n > cap(dst)-len(dst) ==> forall i int :: { &dst[i] } 0 <= i && i < len(dst) ==> acc(&dst[i]) && dst[i] == 0
 // @ decreases
 func grow(dst []byte, n int) (res []byte) {
 	if n <= cap(dst)-len(dst) {
