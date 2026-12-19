@@ -4,6 +4,8 @@
 
 **State-machine atlas:** [source-linked graphs](state-machine-model.md) and [machine-readable transition model](state-machine-model.json) distinguish explicit states/typestate, implicit workflows, and derived status classifiers.
 
+**Additional architecture views:** [Gobra verification coverage](gobra-verification-graph.md), [implementation languages](implementation-language-graph.md), [security boundaries](security-boundary-graph.md).
+
 ## 1. System context and execution boundaries
 
 Nix-NAS is a NixOS appliance, not a monolithic NAS server. Nix supplies the platform, built-in native services, trusted launchers and service defaults. The Go control plane compiles mutable desired state into native configuration and coordinates privileged workflows. Caddy, Authentik, systemd, ZFS and individual services enforce or execute that configuration. The web frontends are clients, not independent configuration authorities.
