@@ -116,6 +116,10 @@ flowchart TB
 - **B29 — validated restore:** Restore manager validates and stages bundle; compensation is separate and may fail, requiring explicit recovery. [`go/internal/nasstate/restore_flow.go:82`](../../go/internal/nasstate/restore_flow.go#L82); [`go/internal/nasstate/restore_flow.go:259`](../../go/internal/nasstate/restore_flow.go#L259).
 - **B30 — explicit recovery authority:** Local privileged recovery is separate from browser identity; completed first-run state prevents reinitialization; manual recovery must be acknowledged. [`go/internal/nassetup/journal.go:688`](../../go/internal/nassetup/journal.go#L688); [`go/internal/nassetup/journal.go:456`](../../go/internal/nassetup/journal.go#L456).
 
+## Observed CI qualification at this baseline
+
+[CI run 50475931378](https://github.com/TheDirepack/Nix-nas/actions/runs/50475931378) reports successful source security/generated-configuration qualification and encrypted/unencrypted full-stack integration, but [installed appliance adversarial qualification](https://github.com/TheDirepack/Nix-nas/actions/runs/50475931378/job/155757415388) failed. All six Gobra shards passed. No failure log or root cause was inspected, so do not interpret job failure as proof of a particular vulnerability, nor assume the security boundaries are qualified.
+
 ## Trust assumptions and review targets
 
 - Root, the Nix generation, kernel, systemd, native packages and the Authentik outpost are high-trust. A compromised Caddy service or shared root Cockpit bridge has a different blast radius from an ordinary browser user.
