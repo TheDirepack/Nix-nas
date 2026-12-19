@@ -75,7 +75,8 @@ func openParent(p syspath.Abs) (res int, err error) {
 // CheckDir requires a directory that is reached through no symlink.
 //
 // @ requires p.ZeroOrClean()
-func CheckDir(p syspath.Abs) error {
+// @ ensures p.IsZero() ==> err != nil
+func CheckDir(p syspath.Abs) (err error) {
 	fd, err := openDir(p, false)
 	if err != nil {
 		return err
@@ -155,7 +156,11 @@ func Lstat(p syspath.Abs) (res unix.Stat_t, err error) {
 // RemoveAll removes the selected tree through its confined parent directory.
 //
 // @ requires p.ZeroOrClean()
+// @ ensures p.IsZero() || p.IsRoot() ==> err != nil
 func RemoveAll(p syspath.Abs) (err error) {
+	if p.IsZero() || p.IsRoot() {
+		return unix.EINVAL
+	}
 	fd, err := openParent(p)
 	if errors.Is(err, unix.ENOENT) {
 		return nil
@@ -272,7 +277,11 @@ func OpenRoot(p syspath.Abs) (res *os.Root, err error) {
 // Unlink removes the selected entry without following it.
 //
 // @ requires p.ZeroOrClean()
+// @ ensures p.IsZero() || p.IsRoot() ==> err != nil
 func Unlink(p syspath.Abs) (err error) {
+	if p.IsZero() || p.IsRoot() {
+		return unix.EINVAL
+	}
 	fd, err := openParent(p)
 	if err == nil {
 		defer unix.Close(fd)

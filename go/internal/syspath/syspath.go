@@ -251,21 +251,67 @@ func lastSlash(s string) (res int) {
 	return res
 }
 
+/*@
+// parentEnd is the index of the slash before the final component of a path
+// whose parent is d.
+ghost
+decreases
+pure func parentEnd(d string) int { return len(d) == 1 ? 0 : len(d) }
+
+// ParentSpec holds when d is everything before the last slash of s, or "/"
+// when that slash leads the path, and a nonempty final component follows.
+ghost
+decreases
+pure func ParentSpec(s, d string) bool {
+	return 0 < len(d) && len(d) <= len(s) && parentEnd(d)+1 < len(s) && s[parentEnd(d)] == '/' &&
+		(forall i int :: { s[i] } 0 <= i && i < len(d) ==> s[i] == d[i]) &&
+		forall i int :: { s[i] } parentEnd(d) < i && i < len(s) ==> s[i] != '/'
+}
+
+// FinalSpec holds when b is the bytes of s after its last slash: b is a
+// suffix of s, a slash precedes it, and b holds no slash.
+ghost
+decreases
+pure func FinalSpec(s, b string) bool {
+	return len(b) < len(s) && s[len(s)-len(b)-1] == '/' &&
+		(forall i int :: { b[i] } 0 <= i && i < len(b) ==> b[i] == s[len(s)-len(b)+i] && b[i] != '/')
+}
+@*/
+
+// DirBaseSpec states that a non-root path is its parent, a slash and its
+// final component.
+//
+// @ ghost
+// @ requires ParentSpec(s, d) && FinalSpec(s, b)
+// @ ensures len(s) == parentEnd(d) + 1 + len(b)
+// @ ensures forall i int :: { b[i] } 0 <= i && i < len(b) ==> s[parentEnd(d)+1+i] == b[i]
+// @ decreases
+// @ func DirBaseSpec(s, d, b string) {
+// @ 	k := parentEnd(d)
+// @ 	j := len(s) - len(b) - 1
+// @ 	if j < k {
+// @ 		assert b[k-j-1] == s[k]
+// @ 	}
+// @ }
+
 // Dir is the lexical parent; the parent of the root is the root.
 //
 // @ requires a.IsClean()
 // @ ensures res.IsClean()
+// @ ensures a.IsRoot() ==> res.IsRoot()
+// @ ensures !a.IsRoot() ==> ParentSpec(a.String(), res.String())
 // @ decreases
 func (a Abs) Dir() (res Abs) {
 	// @ assert reveal CleanSpec(a.p)
 	n := lastSlash(a.p)
-	if n == 0 {
-		n = 1
+	parent := "/"
+	// @ slashByte()
+	if n > 0 {
+		parent = a.p[:n]
+		// @ sliceBytes(a.p, 0, n)
+		// @ assert forall i int :: { parent[i] } 0 <= i && i < n ==> parent[i] == a.p[i]
+		// @ assert forall i int :: { parent[i] } 0 <= i && i < n && parent[i] == '/' ==> ComponentSpec(a.p, i+1) && ComponentSpec(parent, i+1)
 	}
-	parent := a.p[:n]
-	// @ sliceBytes(a.p, 0, n)
-	// @ assert forall i int :: { parent[i] } 0 <= i && i < n ==> parent[i] == a.p[i]
-	// @ assert n > 1 ==> forall i int :: { parent[i] } 0 <= i && i < n && parent[i] == '/' ==> ComponentSpec(a.p, i+1) && ComponentSpec(parent, i+1)
 	// @ assert reveal CleanSpec(parent)
 	return Abs{p: parent}
 }
@@ -273,7 +319,7 @@ func (a Abs) Dir() (res Abs) {
 // Base is the final component, or nothing for the root.
 //
 // @ requires a.IsClean()
-// @ ensures !a.IsRoot() ==> NameSpec(res)
+// @ ensures !a.IsRoot() ==> NameSpec(res) && FinalSpec(a.String(), res)
 // @ decreases
 func (a Abs) Base() (res string) {
 	// @ assert reveal CleanSpec(a.p)
@@ -289,13 +335,15 @@ func (a Abs) Base() (res string) {
 //
 // @ requires a.IsClean() && n.IsValid()
 // @ ensures res.IsClean() && !res.IsRoot()
+// @ ensures a.IsRoot() ==> res.String() == "/" + n.String()
+// @ ensures !a.IsRoot() ==> res.String() == a.String() + "/" + n.String()
 // @ decreases
 func (a Abs) Join(n Name) (res Abs) {
 	// @ assert reveal CleanSpec(a.p) && reveal NameSpec(n.s)
-	dir := a.p
-	if len(dir) > 1 {
-		dir += "/"
-		// @ slashByte()
+	dir := "/"
+	// @ slashByte()
+	if len(a.p) > 1 {
+		dir = a.p + "/"
 		// @ concatBytes(a.p, "/")
 	}
 	joined := dir + n.s
@@ -304,23 +352,77 @@ func (a Abs) Join(n Name) (res Abs) {
 	return Abs{p: joined}
 }
 
+// prefixFrom compares s and p byte by byte from i. It stands in for
+// strings.HasPrefix, whose stub says nothing about bytes.
+//
+// @ pure
+// @ requires 0 <= i && len(p) <= len(s)
+// @ decreases len(p) - i
+func prefixFrom(s, p string, i int) bool {
+	return i >= len(p) || (s[i] == p[i] && prefixFrom(s, p, i+1))
+}
+
+// descends reports whether p names a proper ancestor of s: a byte prefix that
+// ends at a component boundary.
+//
+// @ pure
+// @ decreases
+func descends(s, p string) bool {
+	return len(p) < len(s) && s[len(p)] == '/' && prefixFrom(s, p, 0)
+}
+
+/*@
+// AncestorSpec holds when p names a proper ancestor of s: p is a byte prefix
+// of s that ends at a component boundary.
+ghost
+decreases
+pure func AncestorSpec(p, s string) bool {
+	return len(p) < len(s) && s[len(p)] == '/' && forall i int :: { s[i] } 0 <= i && i < len(p) ==> s[i] == p[i]
+}
+
+ghost
+requires 0 <= i && len(p) <= len(s)
+ensures prefixFrom(s, p, i) == forall j int :: { s[j] } i <= j && j < len(p) ==> s[j] == p[j]
+decreases len(p) - i
+func prefixFromSpec(s, p string, i int) {
+	if i < len(p) {
+		prefixFromSpec(s, p, i+1)
+	}
+}
+@*/
+
 // Overlaps reports equality or ancestry in either direction.
 //
 // @ pure
+// @ opaque
 // @ ensures a == b ==> res
 // @ ensures a.IsRoot() || b.IsRoot() ==> res
 // @ decreases
 func (a Abs) Overlaps(b Abs) (res bool) {
-	return a.p == b.p || strings.HasPrefix(a.p, b.p+"/") || strings.HasPrefix(b.p, a.p+"/") ||
-		a.IsRoot() || b.IsRoot()
+	return a.p == b.p || descends(a.p, b.p) || descends(b.p, a.p) || a.IsRoot() || b.IsRoot()
 }
+
+// OverlapsExact states Overlaps as an exact characterisation: equality,
+// either side the root, or ancestry in either direction.
+//
+// @ ghost
+// @ ensures a.Overlaps(b) == (a.p == b.p || a.IsRoot() || b.IsRoot() || AncestorSpec(b.p, a.p) || AncestorSpec(a.p, b.p))
+// @ decreases
+// @ func OverlapsExact(a, b Abs) {
+// @ 	reveal a.Overlaps(b)
+// @ 	if len(b.p) < len(a.p) { prefixFromSpec(a.p, b.p, 0) }
+// @ 	if len(a.p) < len(b.p) { prefixFromSpec(b.p, a.p, 0) }
+// @ }
 
 // OverlapsSymmetric is the symmetry lemma of Overlaps.
 //
 // @ ghost
 // @ ensures a.Overlaps(b) == b.Overlaps(a)
 // @ decreases
-// @ func OverlapsSymmetric(a, b Abs) {}
+// @ func OverlapsSymmetric(a, b Abs) {
+// @ 	OverlapsExact(a, b)
+// @ 	OverlapsExact(b, a)
+// @ }
 
 // Name is a single path component.
 type Name struct{ s string }

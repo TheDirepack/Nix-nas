@@ -456,6 +456,7 @@ if ((check_negative && !failed)); then
   if [[ "$negative_job" == internal/lineio ]]; then
     check_mutation lineio 's/return ErrExtraInput/return nil/' '(res == nil) == errors.Is(err, eof)'
     check_mutation lineio 's/len(out) == 0 ||/len(out) < 0 ||/' 'err == nil ==> 1 <= len(res) && len(res) <= MaxPlainLine'
+    check_mutation lineio 's/ || !utf8.ValidString(line) {/ {/' 'utf8.ValidString(res)'
     check_mutation lineio 's/^\t\ts.one\[0\] = 0$//' 's.one[0] == 0' 'Fold might fail'
     finish_negative
   fi
@@ -469,7 +470,12 @@ if ((check_negative && !failed)); then
     check_mutation syspath "s/ || s\[0\] == '-' || s\[0\] == '\.' {/ || s[0] == '.' {/" 'res == UnitSpec(s)'
     check_mutation syspath 's/ || !isLower(s\[0\]) {/ {/' 'res == AccountSpec(s)'
     check_mutation syspath 's/ || !strings\.HasSuffix(s, "\.target")//' 'strings.HasSuffix(s, ".target")'
-    check_mutation syspath 's/strings\.HasPrefix(b\.p, a\.p+"\/")/false/' 'a.Overlaps(b) == b.Overlaps(a)'
+    check_mutation syspath 's/ || descends(b\.p, a\.p)//' 'AncestorSpec(b.p, a.p)'
+    check_mutation syspath 's/ || descends(a\.p, b\.p) || descends(b\.p, a\.p)//' 'AncestorSpec(b.p, a.p)'
+    check_mutation syspath 's/dir = a\.p + "\/"/dir = "\/"/' 'res.String() == a.String() + "/" + n.String()'
+    check_mutation syspath 's/^\tif n > 0 {/\tif false {/' 'ParentSpec(a.String(), res.String())'
+    check_mutation syspath 's/^\tres = a\.p\[n+1:\]/\tres = a.p[n:]/' 'reveal NameSpec(res)' 'Assert might fail'
+    check_mutation syspath '/^func (a Abs) Base/,/^}/ { s/^\tres = a\.p\[n+1:\]/\tres = a.p[n:]/; /assert !a.IsRoot() ==> reveal NameSpec(res)/d; }' 'FinalSpec(a.String(), res)'
     check_mutation syspath 's/if !StartsComponent(s, 0) || !printable(s) /if !printable(s) /' 'res.String() == s && res.IsValid()'
     finish_negative
   fi
@@ -479,6 +485,9 @@ if ((check_negative && !failed)); then
     check_mutation hostfs '/^func openParent/,/^func / s/p\.IsZero() || p\.IsRoot()/p.IsZero()/' '!p.IsRoot()'
     check_mutation hostfs '/^func move/,/^func / s/if dst\.IsZero() || dst\.IsRoot() {/if false {/' 'a.IsClean()' 'Precondition of call dst.Dir\(\) might not hold'
     check_mutation hostfs 's/return move(src, dst, nil)/return nil/' 'unix.NonReplacing()'
+    check_mutation hostfs '/^func RemoveAll/,/^}/ s/if p\.IsZero() || p\.IsRoot() {/if false {/' 'p.IsZero() || p.IsRoot() ==> err != nil'
+    check_mutation hostfs '/^func Unlink/,/^}/ s/if p\.IsZero() || p\.IsRoot() {/if false {/' 'p.IsZero() || p.IsRoot() ==> err != nil'
+    check_mutation hostfs '/^func CheckDir/,/^}/ s/return err$/return nil/' 'p.IsZero() ==> err != nil'
     check_mutation hostfs '/^func MkdirExisting/,/^}/ s/Openat(parent, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|/Openat(parent, name, unix.O_RDONLY|unix.O_DIRECTORY|/' 'unix.OpenFlags(dir) ==' 'Assert might fail'
     check_mutation hostfs 's/if initial\.Mode&unix\.S_IFMT != unix\.S_IFREG/if false/' 'initial.Mode&unix.S_IFMT == unix.S_IFREG' 'Assert might fail'
     finish_negative
@@ -521,6 +530,9 @@ if ((check_negative && !failed)); then
     check_mutation verifier 's/salt := make(\[\]byte, 16)/salt := make([]byte, 8)/' 'len(res.Salt) == 32'
     check_mutation verifier '/^func writeInputs/,/^}/ s/writeField(h, \[\]byte(a.Username))//' 'h.Written() == prefix ++ accountFields(accounts0[:i], all)' 'Loop invariant might not be preserved'
     check_mutation password 's/if eq {/if false {/' 'bytes.EqualFoldSpec('
+    check_mutation password 's/if !utf8.Valid(buf) {/if false {/' 'res.ValidSpec()'
+    check_mutation password '/^func failLine/,/^}/ s/zero(buf)//' 'buf[i] == 0'
+    check_mutation secret '/^func grow/,/^}/ s/zero(dst)//' 'dst[i] == 0'
     check_mutation collector '/) Wipe() {/,/^}/ s/zero(c.data)//' 'c.wiped()'
     check_mutation http "/) CutLine() /,/^}/ s/indexByte('\\\\n')/indexByte('x')/" "v[at] == '\\n'" 'Precondition of call splitLine\(.*might not hold'
     check_mutation payload_builder '/^func LoginLine/,/^}/ s/if !password.isText() {/if false {/' '(err == nil) == password.TextSpec()'
