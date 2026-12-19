@@ -130,9 +130,9 @@ func TestAcknowledgedCompletionRecoveryIsIdempotent(t *testing.T) {
 
 func TestAcknowledgedCompletionRequiresMatchingEvidence(t *testing.T) {
 	for _, tc := range []struct {
-		name string
+		name   string
 		digest any
-		step string
+		step   string
 	}{
 		{"different plan", "different", "final-state"},
 		{"malformed plan", map[string]any{}, "final-state"},
