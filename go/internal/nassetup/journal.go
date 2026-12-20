@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/firstrunrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/firststartrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournal"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
@@ -129,7 +131,7 @@ func summarize(view *journalView) *journalSummary {
 		SchemaVersion: view.SchemaVersion, Workflow: view.Workflow, Status: view.Status,
 		Step: view.CurrentStep, UpdatedAt: view.UpdatedAt,
 	}
-	if view.CurrentStep != nil && *view.CurrentStep == "storage" && (view.StorageMutation == "create" || view.StorageMutation == "reuse") {
+	if view.CurrentStep != nil && *view.CurrentStep == firstrunrule.StepStorage && view.StorageMutation != "" {
 		summary.StorageMutation = view.StorageMutation
 	}
 	return summary
@@ -466,7 +468,7 @@ func (s *Setup) reconcileFirstRun(note string) (reconcileResult, error) {
 		if strings.TrimSpace(units.Stdout) != "" {
 			return reconcileResult{}, setupErrorf("Wait for the first-start storage units to stop before acknowledging recovery")
 		}
-		if summary.StorageMutation == "" || summary.StorageMutation == "create" {
+		if firststartrule.ReconcilePoolRequired(summary.StorageMutation) {
 			exists, err := s.poolExists(defaultProbe)
 			if err != nil {
 				return reconcileResult{}, err
@@ -482,10 +484,10 @@ func (s *Setup) reconcileFirstRun(note string) (reconcileResult, error) {
 				raw["metadata"] = metadata
 			}
 			if _, set := metadata["storageMutation"]; !set {
-				metadata["storageMutation"] = "create"
+				metadata["storageMutation"] = firststartrule.MutationCreate
 			}
 			journal := &opjournal.OperationJournal{Path: s.Cfg.JournalPath, Value: raw}
-			if err := journal.FailStep("storage", "Storage mutation was interrupted", true); err != nil {
+			if err := journal.FailStep(firstrunrule.StepStorage, "Storage mutation was interrupted", true); err != nil {
 				return reconcileResult{}, err
 			}
 		}
@@ -663,7 +665,7 @@ func (s *Setup) finishInterruptedSetupJournal(report *setupReport) error {
 	if !view.firstRun() {
 		return setupErrorf("Setup state is complete but %s belongs to another operation; reconcile it", s.Cfg.JournalPath)
 	}
-	if view.Status != "pending" && view.Status != "running" && view.Status != "resuming" {
+	if !firstrunrule.FinishInterrupted(view.Status) {
 		return setupErrorf("Setup state is complete but %s stopped at %q; acknowledge manual recovery before retrying", s.Cfg.JournalPath, view.Status)
 	}
 	journal := &opjournal.OperationJournal{Path: s.Cfg.JournalPath, Value: raw}
@@ -688,27 +690,30 @@ func (s *Setup) finishInterruptedSetupJournal(report *setupReport) error {
 func (s *Setup) rejectCompletedFirstRun() error {
 	const completed = "Appliance first-run already completed; refusing to recreate the KeePassXC database " +
 		"or replay initial identity/storage mutations. Use normal administration or explicit recovery."
-	state, err := s.readStateStatus()
-	if err != nil {
-		return setupErrorf("Cannot verify first-run state safety at %s: %v", s.Cfg.StatePath, err)
+	state, stateErr := s.readStateStatus()
+	var view *journalView
+	var journalErr error
+	if stateErr == nil && state == nil {
+		view, _, journalErr = s.loadJournal()
 	}
-	if state != nil {
-		if state.Status != "complete" && state.Status != "complete-unverified" {
-			return setupErrorf("Cannot verify first-run state safety at %s: unsupported status", s.Cfg.StatePath)
-		}
-		return setupErrorf("%s", completed)
-	}
-	view, _, err := s.loadJournal()
-	if err != nil {
-		return setupErrorf("Cannot verify first-run journal safety at %s: %v", s.Cfg.JournalPath, err)
-	}
-	if view != nil && view.Status == "complete" {
-		// A completed journal blocks re-entry whatever workflow it names: a
-		// rewritten or truncated workflow must not turn the durable proof
-		// into permission to recreate the KeePassXC database.
-		if view.SchemaVersion != 1 || view.Workflow == "" {
-			return setupErrorf("Cannot verify first-run journal safety at %s: unsupported journal identity", s.Cfg.JournalPath)
-		}
+	journalComplete := view != nil && view.Status == "complete"
+	// A completed journal blocks re-entry whatever workflow it names: a
+	// rewritten or truncated workflow must not turn the durable proof into
+	// permission to recreate the KeePassXC database.
+	identityOK := journalComplete && view.SchemaVersion == 1 && view.Workflow != ""
+	switch firstrunrule.Admit(stateErr != nil, state != nil, state != nil && (state.Status == "complete" || state.Status == "complete-unverified"),
+		journalErr != nil, journalComplete, identityOK) {
+	case firstrunrule.Proceed:
+		// The code after the switch admits the run.
+	case firstrunrule.StateUnreadable:
+		return setupErrorf("Cannot verify first-run state safety at %s: %v", s.Cfg.StatePath, stateErr)
+	case firstrunrule.StateUnsupported:
+		return setupErrorf("Cannot verify first-run state safety at %s: unsupported status", s.Cfg.StatePath)
+	case firstrunrule.JournalUnreadable:
+		return setupErrorf("Cannot verify first-run journal safety at %s: %v", s.Cfg.JournalPath, journalErr)
+	case firstrunrule.JournalUnsupported:
+		return setupErrorf("Cannot verify first-run journal safety at %s: unsupported journal identity", s.Cfg.JournalPath)
+	case firstrunrule.StateComplete, firstrunrule.JournalComplete:
 		return setupErrorf("%s", completed)
 	}
 	return nil

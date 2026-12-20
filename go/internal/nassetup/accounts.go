@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/firstrunrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournal"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
@@ -81,6 +82,9 @@ func planFromConfig(account setupconfig.Account) (*planAccount, error) {
 	username, err := NewUsername(account.Username)
 	if err != nil {
 		return nil, setupErrorf("Account username is unsafe: %v", err)
+	}
+	if !firstrunrule.AccountOK(account.Username) {
+		return nil, setupErrorf("Account username %s is reserved for Authentik or the appliance", username)
 	}
 	item := &planAccount{Username: username, Name: account.Name, Email: account.Email, Active: account.Active,
 		Attributes: map[string]json.RawMessage{}}
@@ -212,7 +216,7 @@ func (a administrator) plan() (*planAccount, error) {
 	if _, err := account(a.Username.String()); err != nil {
 		return nil, setupErrorf("Administrator username is unsafe: %v", err)
 	}
-	if a.Username.String() == BootstrapAdminUser {
+	if !firstrunrule.AdministratorOK(a.Username.String()) {
 		return nil, setupErrorf("Administrator username is the reserved bootstrap identity")
 	}
 	return &planAccount{
@@ -261,7 +265,7 @@ func (s *Setup) createLocalAdministrator(a administrator) (*planAccount, error) 
 	if _, err := s.runRoot([]string{"chpasswd"}, RunOpts{Input: &payload}); err != nil {
 		return nil, err
 	}
-	if _, err := s.runRoot([]string{"usermod", "--append", "--groups", "wheel,nas-administrators,nas-operations", username}, RunOpts{}); err != nil {
+	if _, err := s.runRoot([]string{"usermod", "--append", "--groups", firstrunrule.AdministratorLinuxGroups, username}, RunOpts{}); err != nil {
 		return nil, err
 	}
 	return details, nil
@@ -505,8 +509,8 @@ func (s *Setup) oneAccount(args AccountApplyArgs) (accountApplyResult, error) {
 	if err != nil {
 		return accountApplyResult{}, setupErrorf("Account username is unsafe: %v", err)
 	}
-	if username.String() == "akadmin" {
-		return accountApplyResult{}, setupErrorf("akadmin is Authentik's bootstrap account and is not managed by nas-setup")
+	if !firstrunrule.AccountOK(username.String()) {
+		return accountApplyResult{}, setupErrorf("%s is Authentik's bootstrap account or reserved for the appliance and is not managed by nas-setup", username)
 	}
 	explicit := make([]Group, 0, len(args.Groups))
 	for _, name := range args.Groups {
