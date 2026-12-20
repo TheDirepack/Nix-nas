@@ -386,13 +386,16 @@ func publishBlueprint(source, destination string) error {
 
 func runBlueprint(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: nas-v2 authentik-blueprint {generate|publish|commit} [ARGS]")
+		fmt.Fprintln(stderr, "usage: nas-v2 authentik-blueprint {generate|publish|commit|record-convergence} [ARGS]")
 		return 2
 	}
 	command := args[0]
 	flags := flag.NewFlagSet("nas-v2 authentik-blueprint "+command, flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	var effective /*@@@*/, blueprint /*@@@*/, manifest /*@@@*/, next /*@@@*/, host /*@@@*/, source /*@@@*/ string
+	var statusPath, phase string
+	var exitCode int
+	var observation blueprintConvergence
 	switch command {
 	case "generate", "commit":
 		if command == "generate" {
@@ -405,6 +408,13 @@ func runBlueprint(args []string, stdout, stderr io.Writer) int {
 	case "publish":
 		flags.StringVar(&source, "source", "", "staged blueprint source")
 		flags.StringVar(&blueprint, "blueprint", "", "live Authentik blueprint")
+	case "record-convergence":
+		flags.StringVar(&statusPath, "status", "", "durable convergence status file")
+		flags.StringVar(&observation.Generation, "generation", "", "selected generation name")
+		flags.IntVar(&observation.Attempt, "attempt", 0, "attempt in the bounded import run")
+		flags.StringVar(&observation.Outcome, "outcome", "", "observed convergence outcome")
+		flags.StringVar(&phase, "phase", "", "failed or superseded phase")
+		flags.IntVar(&exitCode, "exit-code", 0, "phase exit code")
 	default:
 		fmt.Fprintln(stderr, "unknown Authentik blueprint operation")
 		return 2
@@ -416,8 +426,9 @@ func runBlueprint(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	missing := command == "generate" && (effective == "" || blueprint == "" || host == "") ||
-		command != "publish" && (manifest == "" || next == "" || manifest == next) ||
-		command == "publish" && (source == "" || blueprint == "")
+		(command == "generate" || command == "commit") && (manifest == "" || next == "" || manifest == next) ||
+		command == "publish" && (source == "" || blueprint == "") ||
+		command == "record-convergence" && (statusPath == "" || exitCode < 0 || exitCode > 255)
 	if missing || flags.NArg() != 0 {
 		flags.Usage() /*@ as flag.UsageSpec @*/
 		return 2
@@ -430,6 +441,8 @@ func runBlueprint(args []string, stdout, stderr io.Writer) int {
 		err = commitBlueprint(next, manifest)
 	case "publish":
 		err = publishBlueprint(source, blueprint)
+	case "record-convergence":
+		err = recordBlueprintConvergence(statusPath, observation, phase, exitCode)
 	}
 	if err == nil {
 		err = json.NewEncoder(stdout).Encode(map[string]bool{"ok": true})

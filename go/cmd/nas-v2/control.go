@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -188,6 +189,8 @@ func (control managedControl) status(ctx context.Context) (map[string]any, error
 		enrichServiceStatus(row, states, checkTime)
 	}
 	result["controller"] = "managed-services-v2"
+	result["authentikProjection"] = blueprintConvergenceStatus(
+		environmentOr("NAS_V2_BLUEPRINT_STATUS", blueprintConvergencePath), filepath.Join(filepath.Dir(control.effective), "current"))
 	return result, nil
 }
 

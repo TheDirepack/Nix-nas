@@ -14,6 +14,7 @@ let
   blueprintPath = "${managedBlueprintDir}/${blueprintName}";
   objectManifest = "/var/lib/nas-control/authentik-v2-objects.json";
   nextManifest = "/var/lib/nas-control/authentik-v2-objects.next.json";
+  convergenceStatus = "/var/lib/nas-control/authentik-v2-convergence.json";
   stagedBlueprint = "/run/nas-control/authentik-v2-blueprint.next.yaml";
   authentikEnvironment = nasInternal.authentikRuntimeEnvironmentFile;
   populateNativeBlueprints = pkgs.writeShellScript "nas-authentik-blueprints-populate" ''
@@ -31,18 +32,38 @@ let
     set -euo pipefail
     export PYTHONPATH=${lib.escapeShellArg (toString v2Source)}
     ${pkgs.coreutils}/bin/rm -f -- ${lib.escapeShellArg "${blueprintDir}/${blueprintName}"}
+    record() {
+      ${v2Go} authentik-blueprint record-convergence \
+        --status ${lib.escapeShellArg convergenceStatus} \
+        --generation "$generation_name" --attempt "$attempt" --outcome "$1" \
+        --phase "''${2:-}" --exit-code "''${3:-0}" >/dev/null
+    }
+    require_step() {
+      local phase="$1" code
+      shift
+      if "$@"; then return 0; else code=$?; fi
+      record failed "$phase" "$code"
+      return "$code"
+    }
     # A bounded retry covers transient native import failures and generation changes.
     # Persist possible object ownership before the importer runs (including reboot).
     for attempt in 1 2 3; do
-      generation="$(${pkgs.coreutils}/bin/readlink -f /run/nas-control/current)"
-      test -n "$generation"
-      ${v2Go} authentik-blueprint generate \
+      generation_name=""
+      if generation="$(${pkgs.coreutils}/bin/readlink -f /run/nas-control/current)" && [[ -f "$generation/effective.json" ]]; then
+        generation_name="''${generation##*/}"
+      else
+        code=$?
+        record failed select-generation "$code"
+        exit "$code"
+      fi
+      record applying
+      require_step generate ${v2Go} authentik-blueprint generate \
         --effective "$generation/effective.json" \
         --blueprint ${lib.escapeShellArg stagedBlueprint} \
         --manifest ${lib.escapeShellArg objectManifest} \
         --next-manifest ${lib.escapeShellArg nextManifest} \
         --public-host ${lib.escapeShellArg cfg.identity.publicHost}
-      ${pkgs.util-linux}/bin/runuser --user authentik -- \
+      require_step publish ${pkgs.util-linux}/bin/runuser --user authentik -- \
         ${v2Go} authentik-blueprint publish \
         --source ${lib.escapeShellArg stagedBlueprint} \
         --blueprint ${lib.escapeShellArg blueprintPath}
@@ -56,17 +77,36 @@ let
           AUTHENTIK_BLUEPRINTS_DIR=${lib.escapeShellArg blueprintDir} \
           NAS_AUTHENTIK_BLUEPRINT_PATH=${lib.escapeShellArg blueprintPath} \
           ${authentikPackage}/bin/ak shell --command ${lib.escapeShellArg ((builtins.readFile ../../../scripts/authentik-apply-blueprint.py) + "\nmain()\n")}; then
-        ${v2Go} authentik-blueprint commit \
+        require_step commit ${v2Go} authentik-blueprint commit \
           --manifest ${lib.escapeShellArg objectManifest} \
           --next-manifest ${lib.escapeShellArg nextManifest}
-        if [[ "$generation" == "$(${pkgs.coreutils}/bin/readlink -f /run/nas-control/current)" ]]; then
-          exit 0
+        if current="$(${pkgs.coreutils}/bin/readlink -f /run/nas-control/current)"; then
+          if [[ "$generation" == "$current" ]]; then
+            record converged
+            exit 0
+          fi
+          phase=generation-changed
+          code=0
+        else
+          code=$?
+          record failed compare-generation "$code"
+          exit "$code"
+        fi
+        if [[ "$attempt" != 3 ]]; then
+          record superseded "$phase" "$code"
+        fi
+      else
+        code=$?
+        phase=import
+        if [[ "$attempt" != 3 ]]; then
+          record retrying "$phase" "$code"
         fi
       fi
       if [[ "$attempt" != 3 ]]; then
         ${pkgs.coreutils}/bin/sleep "$attempt"
       fi
     done
+    record exhausted "$phase" "$code"
     echo "Authentik projection did not converge after three attempts" >&2
     exit 1
   '';
@@ -119,6 +159,7 @@ in
     # provider CRUD, outpost mutation, or membership mutation is required.
     systemd.services.nas-managed-services-authentik-reconcile = {
       description = lib.mkOverride 900 "Apply Managed Services V2 Authentik blueprint";
+      onFailure = nasInternal.failureAlert;
       requires = [ "nas-authentik-blueprints.service" ];
       after = [ "nas-authentik-blueprints.service" ];
       unitConfig.ConditionPathExists = lib.mkOverride 900 [ effectivePath authentikEnvironment ];
