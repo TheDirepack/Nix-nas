@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Exercise runtime lock recovery through Authentik and the public unlock page."""
 
-import pathlib
 import importlib.util
+import pathlib
 import sys
 
 sys.path.insert(0, "/var/lib/nas-test/repo/tests/browser")
@@ -27,9 +27,10 @@ def main() -> None:
         password = wait.until(lambda current: current.find_element(By.ID, "unlock-password"))
         password.send_keys(keepass_password)
         driver.find_element(By.ID, "unlock-submit").click()
-        # Caddy may reload during activation, so the response can be interrupted.
-        # The caller independently waits for the protected target and mounted key.
-        wait.until(lambda current: current.find_element(By.ID, "unlock-status").text != "")
+        wait.until(lambda current: current.find_element(By.ID, "unlock-password").get_property("value") == "")
+        # Keep the browser connected while activation runs. Caddy can reload
+        # before returning the response, so wait for the protected target.
+        checks.wait_active("nas-protected-services.target", timeout_seconds=240)
     finally:
         close_browser(driver)
 
