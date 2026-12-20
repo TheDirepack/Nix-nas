@@ -145,15 +145,11 @@ let
     name = "nas-vm-encrypted-guest-test";
     runtimeInputs = with pkgs; [
       bash
-      chromium
-      chromedriver
       coreutils
-      curl
       gnugrep
       jq
       keepassxc
       procps
-      (python3.withPackages (pythonPackages: [ pythonPackages.selenium ]))
       systemd
       util-linux
       zfs

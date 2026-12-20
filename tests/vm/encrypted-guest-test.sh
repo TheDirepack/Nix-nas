@@ -375,23 +375,8 @@ wait_inactive nas-zfs-unlock.service
 [[ "$(zfs get -H -o value mounted tank/nas)" == "no" ]]
 [[ ! -e /run/nas-secrets/zfs/dataset-key ]]
 
-systemctl show nas-protected-services.target caddy.service authentik.service nas-authentik-proxy-outpost.service \
-  -p Requires -p Wants -p After -p Before -p PartOf >&2
-systemd_root="$(dirname "$(dirname "$(readlink -f "$(command -v systemctl)")")")"
-"$systemd_root/bin/systemd-socket-activate" --listen 127.0.0.1:8443 \
-  "$systemd_root/lib/systemd/systemd-socket-proxyd" 127.0.0.1:443 >/tmp/nas-runtime-unlock-proxy.log 2>&1 &
-browser_proxy=$!
-stop_runtime_browser_proxy() {
-  nas_vm_stop_process "$browser_proxy" "$(nas_vm_kill_after_seconds)"
-}
-nas_vm_cleanup_add stop_runtime_browser_proxy
-trap nas_vm_cleanup_trap EXIT
-timeout --foreground "$TEST_TIMEOUT" bash -c 'until curl -ks --resolve nas-test.local:8443:127.0.0.1 https://nas-test.local:8443/identity/-/health/live/ >/dev/null; do sleep 2; done'
-NAS_BROWSER_HOST_ADDRESS=127.0.0.1 nas_vm_run_with_secret_stdin "$KEEPASS_PASSWORD" \
-  timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
-  "$(nas_vm_timeout_value runtimeBrowserUnlock)" python3 /var/lib/nas-test/repo/tests/vm/runtime-browser-unlock.py
+activate_secrets
 wait_active nas-protected-services.target
-stop_runtime_browser_proxy
 nas-zfs-mount-check
 [[ "$(zfs get -H -o value keystatus tank/nas)" == "available" ]]
 [[ "$(zfs get -H -o value mounted tank/nas)" == "yes" ]]

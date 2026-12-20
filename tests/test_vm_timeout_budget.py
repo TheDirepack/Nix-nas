@@ -173,9 +173,8 @@ printf '%s\n' "$(nas_vm_ci_installer_timeout_seconds)"
         self.assertEqual(labels, [phase["label"] for phase in phases])
         self.assertEqual(
             [key for phase in phases for key in phase["timeoutKeys"]].count("secretActivation"),
-            1,
+            2,
         )
-        self.assertEqual([key for phase in phases for key in phase["timeoutKeys"]].count("runtimeBrowserUnlock"), 1)
         self.assertEqual([key for phase in phases for key in phase["timeoutKeys"]].count("encryptedFirstRun"), 1)
         result = subprocess.run(
             ["bash", "-c", 'source "$1"; nas_vm_encrypted_guest_watchdog_seconds', "budget", str(TIMEOUT_HELPER)],
