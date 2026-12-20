@@ -22,8 +22,8 @@ class InstallationEnrollmentScriptTests(unittest.TestCase):
         # Exercise the original script with only its root and mount checks
         # substituted; CI need not acquire root or mount a filesystem.
         source = SCRIPT.read_text()
-        self.assertIn('((EUID != 0))', source)
-        source = source.replace('((EUID != 0))', 'false', 1)
+        self.assertIn("((EUID != 0))", source)
+        source = source.replace("((EUID != 0))", "false", 1)
         self.script = self.base / "enroll.sh"
         self.script.write_text(source)
         self.stub("mountpoint", "exit 0")
