@@ -43,7 +43,14 @@ function pageFromHash(hash) {
 export default function App() {
   const {data, loading, error, lastUpdated, refresh, refreshAfterMutation} = useOverview();
   const [page, setPage] = useState(() => pageFromHash(window.location.hash));
-  const {busy, error: mutationError, notice, outcomeUnknown, refreshError, mutate} = useMutation(refreshAfterMutation);
+  const {
+    busy,
+    error: mutationError,
+    notice,
+    outcomeUnknown,
+    refreshError,
+    mutate,
+  } = useMutation(refreshAfterMutation);
   const statusError = error || refreshError;
 
   useEffect(() => {
@@ -91,13 +98,21 @@ export default function App() {
       <PageSection>
         <Stack hasGutter>
           {statusError ? (
-            <Alert variant={data ? "warning" : "danger"} isInline title={data ? "Appliance status may be stale" : "Unable to load appliance status"}>
+            <Alert
+              variant={data ? "warning" : "danger"}
+              isInline
+              title={data ? "Appliance status may be stale" : "Unable to load appliance status"}
+            >
               {lastUpdated ? <p>Last refreshed at {lastUpdated.toLocaleTimeString()}.</p> : null}
               {statusError}
             </Alert>
           ) : null}
           {mutationError ? (
-            <Alert variant={outcomeUnknown ? "warning" : "danger"} isInline title={outcomeUnknown ? "Operation outcome is unknown" : "Operation failed"}>
+            <Alert
+              variant={outcomeUnknown ? "warning" : "danger"}
+              isInline
+              title={outcomeUnknown ? "Operation outcome is unknown" : "Operation failed"}
+            >
               {mutationError}
             </Alert>
           ) : null}

@@ -10,11 +10,13 @@ async function openServices(page, behavior) {
         const command = args[1];
         const operation = Promise.resolve().then(() => {
           if (command === "overview") {
-            if (++overviewReads === 2 && behavior === "overview-failure") throw new Error("Overview unavailable");
+            if (++overviewReads === 2 && behavior === "overview-failure")
+              throw new Error("Overview unavailable");
             return JSON.stringify({protectedReady: true});
           }
           if (command === "document") {
-            if (++documentReads === 2 && behavior === "document-failure") throw new Error("Readback unavailable");
+            if (++documentReads === 2 && behavior === "document-failure")
+              throw new Error("Readback unavailable");
             return JSON.stringify({
               ok: true,
               revision: (documentReads === 1 ? "a" : "b").repeat(64),
@@ -25,7 +27,8 @@ async function openServices(page, behavior) {
           }
           if (command === "replace-json-document") {
             window.saveAttempts++;
-            if (window.saveAttempts === 1 && behavior === "unknown") throw new Error("Connection closed");
+            if (window.saveAttempts === 1 && behavior === "unknown")
+              throw new Error("Connection closed");
             return JSON.stringify({ok: true});
           }
           throw new Error(`Unexpected command ${command}`);

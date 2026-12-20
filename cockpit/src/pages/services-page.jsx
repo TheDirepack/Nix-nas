@@ -66,21 +66,27 @@ export function ServicesPage({data, mutate, busy}) {
     setEditorError("");
     setNeedsReload(true);
     try {
-      const operation = editorMode === "form"
-        ? () => replaceManagedServicesJsonDocument(formValue, document.revision)
-        : () => replaceManagedServicesDocument(yaml, document.revision);
-      await mutate(async () => {
-        const receipt = await operation();
-        if (receipt?.ok !== true) throw new Error("The server did not confirm the save.");
-        return receipt;
-      }, {uncertainOnError: true});
+      const operation =
+        editorMode === "form"
+          ? () => replaceManagedServicesJsonDocument(formValue, document.revision)
+          : () => replaceManagedServicesDocument(yaml, document.revision);
+      await mutate(
+        async () => {
+          const receipt = await operation();
+          if (receipt?.ok !== true) throw new Error("The server did not confirm the save.");
+          return receipt;
+        },
+        {uncertainOnError: true},
+      );
       try {
         await readDocument();
       } catch (reason) {
         setEditorError(`Save confirmed. Unable to reload the current revision. ${message(reason)}`);
       }
     } catch (reason) {
-      setEditorError(`Save outcome is unknown. Reload the current revision before saving again. ${message(reason)}`);
+      setEditorError(
+        `Save outcome is unknown. Reload the current revision before saving again. ${message(reason)}`,
+      );
     } finally {
       editorRequest.current = false;
       setSaving(false);
@@ -118,7 +124,9 @@ export function ServicesPage({data, mutate, busy}) {
               The form below is generated from the same JSON Schema used by the V2 compiler. Raw
               YAML remains available for advanced edits.
             </p>
-            {editorError ? <Alert variant={needsReload ? "warning" : "danger"} isInline title={editorError} /> : null}
+            {editorError ? (
+              <Alert variant={needsReload ? "warning" : "danger"} isInline title={editorError} />
+            ) : null}
             <div className="nas-actions">
               <Button
                 variant={editorMode === "form" ? "primary" : "secondary"}
@@ -147,7 +155,12 @@ export function ServicesPage({data, mutate, busy}) {
               <Button
                 onClick={saveDocument}
                 isLoading={saving}
-                isDisabled={saving || serviceBusy || needsReload || (editorMode === "form" ? !formValue : !yaml)}
+                isDisabled={
+                  saving ||
+                  serviceBusy ||
+                  needsReload ||
+                  (editorMode === "form" ? !formValue : !yaml)
+                }
               >
                 Validate, save, and reconcile
               </Button>

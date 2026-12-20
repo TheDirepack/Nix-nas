@@ -9,15 +9,19 @@ export function useOverview() {
   const [error, setError] = useState("");
   const [lastUpdated, setLastUpdated] = useState(null);
 
-  const runRefresh = useMemo(() => overviewRefresh(() => api(["overview"]), {
-    loading: setLoading,
-    receive: (overview) => {
-      setData(overview);
-      setError("");
-      setLastUpdated(new Date());
-    },
-    fail: (reason) => setError(message(reason)),
-  }), []);
+  const runRefresh = useMemo(
+    () =>
+      overviewRefresh(() => api(["overview"]), {
+        loading: setLoading,
+        receive: (overview) => {
+          setData(overview);
+          setError("");
+          setLastUpdated(new Date());
+        },
+        fail: (reason) => setError(message(reason)),
+      }),
+    [],
+  );
   const refresh = useCallback(() => runRefresh(), [runRefresh]);
   const refreshAfterMutation = useCallback(() => runRefresh(true), [runRefresh]);
 
