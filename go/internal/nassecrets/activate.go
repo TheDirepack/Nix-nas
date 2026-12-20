@@ -829,6 +829,7 @@ func (v *activation) prepareNtfy(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// @ assert rawPw elem v.heldSecrets()
 	// @ unfold acc(v.heldMem(), 1/8)
 	pw, err := secret.NewAtom(rawPw, "ntfy administrator password", 20, 4096)
 	if err != nil {
