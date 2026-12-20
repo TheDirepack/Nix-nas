@@ -255,6 +255,53 @@ func TestExportCleanupRetainsPrimaryErrorAndAttemptsEveryUnit(t *testing.T) {
 	}
 }
 
+func TestExportRestoresOriginalActiveUnitsAfterPartialStop(t *testing.T) {
+	for _, failedUnit := range []string{"one.service", "two.service", "three.service"} {
+		t.Run(failedUnit, func(t *testing.T) {
+			f := newFixture(t, "[]")
+			units := []string{"one.service", "two.service", "three.service", "inactive.service"}
+			active := map[string]bool{"one.service": true, "two.service": true, "three.service": true}
+			f.m.fn.exportUnits = func() ([]string, error) { return units, nil }
+			failed := errors.New("stop acknowledgement failed")
+			f.onCommand = func(argv []string) (nascommon.CommandResult, bool, error) {
+				unit := argv[len(argv)-1]
+				switch argv[1] {
+				case "is-active":
+					if !active[unit] {
+						return result(3), true, nil
+					}
+				case "stop":
+					active[unit] = false
+					if unit == failedUnit {
+						// systemd can stop other units through dependencies.
+						active["one.service"] = false
+						return result(1), true, failed
+					}
+				case "start":
+					if unit == "inactive.service" {
+						t.Fatal("started a previously inactive unit")
+					}
+					active[unit] = true
+				}
+				return result(0), true, nil
+			}
+			quiesce := true
+			output := f.path("bundle.tar.gz")
+			if manifest, err := f.m.exportBundle(output, true, &quiesce); manifest != nil || !errors.Is(err, failed) {
+				t.Fatalf("export returned %v, %v, want stop failure", manifest, err)
+			}
+			if _, err := os.Stat(output); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("export published output after quiesce failure: %v", err)
+			}
+			for _, unit := range units[:3] {
+				if !active[unit] {
+					t.Errorf("%s was not restored", unit)
+				}
+			}
+		})
+	}
+}
+
 func contains(items []string, want string) bool {
 	for _, item := range items {
 		if item == want {

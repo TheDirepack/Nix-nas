@@ -1,6 +1,7 @@
 package nasstate
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 )
@@ -35,23 +36,37 @@ func (m *Manager) exportBundle(output string, includeSensitive bool, quiesce *bo
 		if unitSnapshot, err = m.fn.captureUnits(quiescedUnits); err != nil {
 			return nil, err
 		}
-		if err := m.fn.stopUnits(unitSnapshot); err != nil {
-			return nil, err
-		}
 	}
+	stopFailed := false
 	defer func() {
 		if len(unitSnapshot) == 0 {
 			return
 		}
-		recovery := m.fn.restoreUnits(unitSnapshot)
+		restore := unitSnapshot
+		if stopFailed {
+			// A stop can affect dependencies outside the set of attempted units.
+			restore = make(UnitSnapshot, 0, len(unitSnapshot))
+			for _, unit := range unitSnapshot {
+				if unit.Active {
+					restore = append(restore, unit)
+				}
+			}
+		}
+		recovery := m.fn.restoreUnits(restore)
 		switch {
 		case recovery == nil:
 		case err != nil:
-			err = causedErrorf(err, "State export failed: %s; service recovery also failed: %s", err, recovery)
+			err = causedErrorf(errors.Join(err, recovery), "State export failed: %s; service recovery also failed: %s", err, recovery)
 		default:
 			manifest, err = nil, recovery
 		}
 	}()
+	if shouldQuiesce {
+		if err := m.fn.stopUnits(unitSnapshot); err != nil {
+			stopFailed = true
+			return nil, err
+		}
+	}
 	if len(quiescedUnits) > 0 {
 		if err := m.fn.prepareDatabase(registry, unitSnapshot); err != nil {
 			return nil, err
