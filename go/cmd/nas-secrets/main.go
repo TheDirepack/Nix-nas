@@ -93,7 +93,7 @@ func run() txn.Exit {
 	output := io.Writer(os.Stdout)
 	if name == "activate-stdin-report" {
 		outcome = os.Stdout
-		output = io.Discard
+		output = discardWriter{}
 	}
 	// @ unfold acc(runner.Mem(), _)
 	app := &nassecrets.App{
@@ -191,4 +191,11 @@ func coordinatorArgs(runner, self, name string) (res []string) {
 		args = append( /*@ perm(1/2), @*/ args, "--forward-termination")
 	}
 	return append( /*@ perm(1/2), @*/ args, "--", self, name)
+}
+
+type discardWriter struct{}
+
+// @ decreases
+func (discardWriter) Write(p []byte) (n int, err error) {
+	return len(p), nil
 }

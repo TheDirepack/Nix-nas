@@ -12,7 +12,9 @@ from selenium.webdriver.support.ui import WebDriverWait  # noqa: E402
 
 
 def main() -> None:
-    spec = importlib.util.spec_from_file_location("setup_reboot_e2e", "/var/lib/nas-test/repo/tests/vm/setup-reboot-e2e.py")
+    spec = importlib.util.spec_from_file_location(
+        "setup_reboot_e2e", "/var/lib/nas-test/repo/tests/vm/setup-reboot-e2e.py"
+    )
     if spec is None or spec.loader is None:
         raise RuntimeError("locked-surface checks are unavailable")
     checks = importlib.util.module_from_spec(spec)

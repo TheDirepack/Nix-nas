@@ -59,7 +59,9 @@ func ParseCommand(name string) (c Command, ok bool) {
 		return CmdAdoptAuthentikBootstrapStdin, true
 	case "activate":
 		return CmdActivate, true
-	case "activate-stdin", "activate-stdin-report":
+	case "activate-stdin":
+		return CmdActivateStdin, true
+	case "activate-stdin-report":
 		return CmdActivateStdin, true
 	case "activate-setup-stdin":
 		return CmdActivateSetupStdin, true
