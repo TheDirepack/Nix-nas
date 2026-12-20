@@ -28,6 +28,8 @@ const (
 	defaultGuardUnit       = "nas-v2-apply-rollback"
 	defaultGuardDirectory  = "/run/nas-control/rollback-guard"
 	minimumRollbackSeconds = 600
+	guardApplyUnit         = "nas-managed-services-reconcile.service"
+	guardOrphaned          = "orphaned-before-timer"
 )
 
 type guardLive struct {
@@ -37,10 +39,17 @@ type guardLive struct {
 	ActiveState string `json:"activeState"`
 	SubState    string `json:"subState"`
 	Result      string `json:"result"`
+	Job         string `json:"job,omitempty"`
+	Invocation  string `json:"invocationId,omitempty"`
 }
 
 func (live guardLive) active() bool {
-	return live.IsActive || live.ActiveState == "active" || live.ActiveState == "activating"
+	return live.IsActive || live.ActiveState == "active" || live.ActiveState == "activating" ||
+		live.ActiveState == "deactivating" || live.ActiveState == "reloading" || (live.Job != "" && live.Job != "0")
+}
+
+func (live guardLive) absent() bool {
+	return live.LoadState == "not-found" && live.ActiveState == "inactive" && !live.active() && !live.failed()
 }
 
 func (live guardLive) failed() bool {
@@ -55,6 +64,7 @@ type guardRecord struct {
 	State                  string     `json:"state"`
 	RollbackCommand        []string   `json:"rollbackCommand"`
 	TimeoutSeconds         int        `json:"timeoutSeconds,omitempty"`
+	TimerPending           bool       `json:"timerPending,omitempty"`
 	RollbackTimeoutSeconds int        `json:"rollbackTimeoutSeconds,omitempty"`
 	ArmedAt                string     `json:"armedAt"`
 	UpdatedAt              string     `json:"updatedAt"`
@@ -70,6 +80,7 @@ type guardRecord struct {
 
 type rollbackGuard struct {
 	unit, directory, systemctl string
+	expectedArmedAt            string
 }
 
 func (guard rollbackGuard) timer() string   { return guard.unit + ".timer" }
@@ -148,17 +159,13 @@ func (guard rollbackGuard) describe(ctx context.Context, unit string) (guardLive
 	if err != nil {
 		return details, err
 	}
-	raw, _, status, err := systemctl.run(ctx, 30*time.Second, "show", unit,
-		"-p", "LoadState", "-p", "ActiveState", "-p", "SubState", "-p", "Result")
+	raw, detail, status, err := systemctl.run(ctx, 30*time.Second, "show", unit,
+		"-p", "LoadState", "-p", "ActiveState", "-p", "SubState", "-p", "Result", "-p", "Job", "-p", "InvocationID")
 	if err != nil {
 		return details, err
 	}
 	details = guardLive{IsActive: active == 0, IsFailed: failed == 0,
 		LoadState: "unknown", ActiveState: "unknown", SubState: "unknown"}
-	if status != 0 {
-		details.LoadState = "not-found"
-		return details, nil
-	}
 	for _, line := range strings.Split(raw, "\n") {
 		key, value, _ := strings.Cut(line, "=")
 		switch strings.TrimSpace(key) {
@@ -170,9 +177,68 @@ func (guard rollbackGuard) describe(ctx context.Context, unit string) (guardLive
 			details.SubState = strings.TrimSpace(value)
 		case "Result":
 			details.Result = strings.TrimSpace(value)
+		case "Job":
+			details.Job = strings.TrimSpace(value)
+		case "InvocationID":
+			details.Invocation = strings.TrimSpace(value)
 		}
 	}
+	if status != 0 && details.LoadState != "not-found" {
+		return details, fmt.Errorf("unable to observe guard unit %s: %s", unit, detail)
+	}
 	return details, nil
+}
+
+type guardObservation struct {
+	Timer     guardLive `json:"timerLive"`
+	Service   guardLive `json:"-"`
+	ApplyLive bool      `json:"applyInvocationActive"`
+	Condition string    `json:"condition"`
+}
+
+func (guard rollbackGuard) observe(ctx context.Context, record *guardRecord) (guardObservation, error) {
+	var observed guardObservation
+	var err error
+	observed.Timer, err = guard.describe(ctx, guard.timer())
+	if err != nil {
+		return observed, err
+	}
+	observed.Service, err = guard.describe(ctx, guard.service())
+	if err != nil {
+		return observed, err
+	}
+	if record == nil || record.State != v2request.RollbackArmed {
+		return observed, nil
+	}
+	if suffix, managed := strings.CutPrefix(guard.unit, defaultGuardUnit+"-"); managed && len(suffix) == 12 {
+		owner, err := guard.describe(ctx, guardApplyUnit)
+		if err != nil {
+			return observed, err
+		}
+		invocation := strings.ReplaceAll(owner.Invocation, "-", "")
+		observed.ApplyLive = owner.active() && len(invocation) == 32 && strings.HasPrefix(invocation, suffix)
+		if owner.active() && len(invocation) != 32 {
+			observed.Condition = "apply-owner-unknown"
+			return observed, nil
+		}
+	}
+	armedAt, parsed := time.Parse(time.RFC3339Nano, record.ArmedAt)
+	budgetValid := parsed == nil && record.TimeoutSeconds > 0 && int64(record.TimeoutSeconds) <= math.MaxInt64/int64(time.Second)-30
+	switch {
+	case observed.Service.active() || observed.Service.failed():
+		observed.Condition = "rollback-service-present"
+	case record.TimerPending && observed.Timer.absent() && observed.Service.absent() && !observed.ApplyLive:
+		observed.Condition = guardOrphaned
+	case budgetValid && !time.Now().Before(armedAt.Add(time.Duration(record.TimeoutSeconds)*time.Second)):
+		observed.Condition = "deadline-exceeded"
+	case budgetValid && observed.ApplyLive && observed.Timer.active():
+		observed.Condition = "apply-within-budget"
+	case observed.Timer.active():
+		observed.Condition = "timer-armed"
+	default:
+		observed.Condition = "timer-unconfirmed"
+	}
+	return observed, nil
 }
 
 func (guard rollbackGuard) terminalError(state string) error {
@@ -210,13 +276,13 @@ func (guard rollbackGuard) startedRecord(command []string) *guardRecord {
 		RollbackCommand: command, ArmedAt: guardTime()}
 }
 
-func (guard rollbackGuard) firedArguments(executable string, seconds int, rollback []string) []string {
+func (guard rollbackGuard) firedArguments(executable string, seconds int, armedAt string, rollback []string) []string {
 	timeout := seconds + 30
 	if timeout < minimumRollbackSeconds {
 		timeout = minimumRollbackSeconds
 	}
 	return append( /*@ perm(1/2), @*/ []string{executable, "guard", "--state-dir", guard.directory, "--systemctl", guard.systemctl,
-		"--unit", guard.unit, "fired", "--rollback-timeout", strconv.Itoa(timeout), "--"}, rollback...)
+		"--unit", guard.unit, "fired", "--armed-at", armedAt, "--rollback-timeout", strconv.Itoa(timeout), "--"}, rollback...)
 }
 
 func (guard rollbackGuard) arm(ctx context.Context, seconds int, systemdRun, executable string, command []string) (map[string]any, error) {
@@ -224,51 +290,51 @@ func (guard rollbackGuard) arm(ctx context.Context, seconds int, systemdRun, exe
 	if seconds <= 0 || int64(seconds) > math.MaxInt64/int64(time.Second)-30 {
 		return nil, errors.New("guard timeout must be a positive integer within the supported duration")
 	}
-	record /*@@@*/ := guard.startedRecord(command)
-	record.State, record.TimeoutSeconds = v2request.RollbackArmed, seconds
 	err := guard.transaction(func(prior *guardRecord) error {
+		observed /*@@@*/, err := guard.observe(ctx, prior)
+		if err != nil {
+			return err
+		}
 		if prior != nil {
 			switch prior.State {
-			case v2request.RollbackArmed, v2request.RollbackClaimed:
+			case v2request.RollbackArmed:
+				if observed.Condition != guardOrphaned {
+					return fmt.Errorf("guard already armed (%s): %s", observed.Condition, guard.unit)
+				}
+			case v2request.RollbackClaimed:
 				return fmt.Errorf("guard already active (state=%s): %s", prior.State, guard.unit)
 			case guardCompleted, guardFailed:
 				return fmt.Errorf("unresolved prior guard outcome (state=%s): %s; collect it first", prior.State, guard.unit)
+			case guardCancelled, guardCollected:
+			default:
+				return guard.terminalError(prior.State)
 			}
 		}
-		if _, _, _, err := reconcileSystemctl(guard.systemctl).run(ctx, 30*time.Second, "stop", guard.timer()); err != nil {
-			return err
-		}
-		live, err := guard.describe(ctx, guard.service())
-		if err != nil {
-			return err
-		}
-		if live.active() {
+		if observed.Service.active() {
 			return fmt.Errorf("rollback service is already active: %s", guard.service())
 		}
-		if live.failed() {
+		if observed.Service.failed() {
 			return fmt.Errorf("rollback service already failed before guard arming: %s", guard.service())
 		}
-		timer, err := guard.describe(ctx, guard.timer())
-		if err != nil {
-			return err
-		}
-		if timer.ActiveState == "active" {
+		if observed.Timer.active() || observed.Timer.failed() {
 			return fmt.Errorf("rollback timer is already armed: %s", guard.timer())
 		}
+		record /*@@@*/ := guard.startedRecord(command)
+		record.State, record.TimeoutSeconds, record.TimerPending = v2request.RollbackArmed, seconds, true
 		if err := guard.write(record); err != nil {
 			return err
 		}
 		args := []string{"--unit=" + guard.unit, fmt.Sprintf("--on-active=%ds", seconds),
 			"--timer-property=AccuracySec=1s", "--collect", "--quiet", "--"}
-		output, status, err := guardCommand(ctx, 30*time.Second, systemdRun, append( /*@ perm(1/2), @*/ args, guard.firedArguments(executable, seconds, command)...)...)
+		output, status, err := guardCommand(ctx, 30*time.Second, systemdRun, append( /*@ perm(1/2), @*/ args, guard.firedArguments(executable, seconds, record.ArmedAt, command)...)...)
 		if err != nil {
 			return fmt.Errorf("unable to arm rollback timer %s: %w", guard.timer(), err)
 		}
 		if status != 0 {
-			failed := fmt.Errorf("unable to arm rollback timer %s: %s", guard.timer(), output)
-			return errors.Join(failed, removeDurableMarker(guard.path()))
+			return fmt.Errorf("unable to arm rollback timer %s: %s", guard.timer(), output)
 		}
-		return nil
+		record.TimerPending = false
+		return guard.write(record)
 	})
 	if err != nil {
 		return nil, err
@@ -373,6 +439,11 @@ func (guard rollbackGuard) fireWithClaimWriter(ctx context.Context, seconds int,
 	err := guard.transaction(func(record *guardRecord) error {
 		present, matches := record != nil, false
 		if present {
+			if guard.expectedArmedAt != "" && guard.expectedArmedAt != record.ArmedAt {
+				// A transient timer from an earlier arming attempt cannot claim this one.
+				outcome = "superseded"
+				return nil
+			}
 			outcome = record.State
 			matches = slices.Equal(record.RollbackCommand, command)
 		}
@@ -443,13 +514,28 @@ func (guard rollbackGuard) collect(ctx context.Context) (map[string]any, error) 
 		}
 		prior = record.State
 		switch prior {
-		case v2request.RollbackArmed, v2request.RollbackClaimed:
+		case v2request.RollbackClaimed:
 			return fmt.Errorf("cannot collect active guard (state=%s): %s", prior, guard.unit)
 		case guardCollected:
 			return guard.terminalError(prior)
+		case v2request.RollbackArmed, guardCancelled, guardCompleted, guardFailed:
+		default:
+			return guard.terminalError(prior)
 		}
-		if _, _, _, err := reconcileSystemctl(guard.systemctl).run(ctx, 30*time.Second, "stop", guard.timer()); err != nil {
+		observed /*@@@*/, err := guard.observe(ctx, record)
+		if err != nil {
 			return err
+		}
+		if (prior == v2request.RollbackArmed && observed.Condition != guardOrphaned) || observed.Service.active() {
+			return fmt.Errorf("cannot collect guard (state=%s, condition=%s): %s", prior, observed.Condition, guard.unit)
+		}
+		if observed.Timer.active() {
+			if err := reconcileSystemctl(guard.systemctl).checked(ctx, 30*time.Second, "stop", guard.timer()); err != nil {
+				return err
+			}
+		}
+		if observed.Condition == guardOrphaned {
+			record.Detail = guardOrphaned
 		}
 		record.PriorState, record.PriorExitCode = prior, record.ExitCode
 		record.State, record.CollectedAt = guardCollected, guardTime()
@@ -463,26 +549,26 @@ func (guard rollbackGuard) collect(ctx context.Context) (map[string]any, error) 
 
 func (guard rollbackGuard) status(ctx context.Context) (any, error) {
 	var snapshot /*@@@*/ *guardRecord
+	var observed /*@@@*/ guardObservation
 	if err := guard.transaction(func(record *guardRecord) error {
 		snapshot = record
-		return nil
+		current /*@@@*/, err := guard.observe(ctx, record)
+		observed = current
+		return err
 	}); err != nil {
-		return nil, err
-	}
-	live, err := guard.describe(ctx, guard.service())
-	if err != nil {
 		return nil, err
 	}
 	type statusResult struct {
 		*guardRecord
+		guardObservation
 		OK       bool      `json:"ok"`
 		Live     guardLive `json:"live"`
 		StateDir string    `json:"stateDir"`
 	}
 	if snapshot == nil {
-		return map[string]any{"ok": true, "unit": guard.unit, "state": nil, "live": live, "stateDir": guard.directory}, nil
+		return map[string]any{"ok": true, "unit": guard.unit, "state": nil, "live": observed.Service, "timerLive": observed.Timer, "stateDir": guard.directory}, nil
 	}
-	return statusResult{guardRecord: snapshot, OK: true, Live: live, StateDir: guard.directory}, nil
+	return statusResult{guardRecord: snapshot, guardObservation: observed, Live: observed.Service, OK: true, StateDir: guard.directory}, nil
 }
 
 func (guard rollbackGuard) command(ctx context.Context, args []string, stderr io.Writer) (any, error) {
@@ -499,6 +585,7 @@ func (guard rollbackGuard) command(ctx context.Context, args []string, stderr io
 		} else {
 			flags.IntVar(&seconds, "rollback-timeout", minimumRollbackSeconds, "rollback budget in seconds")
 			flags.BoolVar(&recoveryHook, "recovery-hook", false, "claim the rollback when no armed record exists (failure hook only)")
+			flags.StringVar(&guard.expectedArmedAt, "armed-at", "", "arming attempt associated with the transient timer")
 		}
 		if err := flags.Parse(args[1:]); err != nil {
 			return nil, err
