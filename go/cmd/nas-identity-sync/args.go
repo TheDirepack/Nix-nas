@@ -35,6 +35,7 @@ var commands = []commandSpec{
 	{name: "status", help: "Report the current Authentik identity model"},
 	{name: "capabilities", help: "Report Authentik-owned Managed Services V2 application assignments"},
 	{name: "account-journal", help: "Inspect failed account-plan recovery metadata without credentials"},
+	{name: "review-account-recovery", help: "Review an incomplete account journal against provider state", positional: "source"},
 	{name: "cancel-failed-accounts", help: "Acknowledge a failed account plan and archive its journal", mutating: true, flags: []flagSpec{
 		{name: "--fingerprint", help: "Exact fingerprint printed by account-journal", required: true},
 		{name: "--revision", help: "Exact journal revision printed by account-journal", required: true},

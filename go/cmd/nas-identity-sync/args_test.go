@@ -33,6 +33,10 @@ func TestRunRejectsInvalidCommandArguments(t *testing.T) {
 }
 
 func TestParseAccountCommandOptions(t *testing.T) {
+	review, err := parseArgs([]string{"review-account-recovery", "-"})
+	if err != nil || review.positional != "-" || commandIsMutating(review.command) {
+		t.Fatalf("review args = %+v (%v)", review, err)
+	}
 	apply, err := parseArgs([]string{"apply-accounts", "--confirm-password-reapply", "-"})
 	if err != nil || apply.positional != "-" || !apply.flags["--confirm-password-reapply"] {
 		t.Fatalf("apply args = %+v (%v)", apply, err)

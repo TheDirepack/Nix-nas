@@ -543,6 +543,9 @@ func TestFailedPlanIsArchivedBeforeExplicitCancellation(t *testing.T) {
 
 	result, err := CancelFailedAccountPlan(cfg, failedFingerprint, currentRevision(t, cfg), cancelNote)
 	noError(t, err)
+	if result.Disposition != "stopped-after-attempted-changes" {
+		t.Fatalf("disposition = %q", result.Disposition)
+	}
 	archive, err := opjournal.LoadJSON(result.ArchivedJournal)
 	noError(t, err)
 	if !sameRecord(archive, original) {
@@ -565,6 +568,24 @@ func TestFailedPlanIsArchivedBeforeExplicitCancellation(t *testing.T) {
 	again, _ := opjournal.LoadJSON(result.ArchivedJournal)
 	if !sameRecord(again, original) {
 		t.Fatal("archive mutated by a corrected plan")
+	}
+}
+
+func TestCancellationBeforeAnyStepRecordsDisposition(t *testing.T) {
+	cfg := newCancelConfig(t)
+	writeFile(t, cfg.AccountJournalPath.String(), asJSON(t, map[string]any{
+		"schemaVersion": 1, "workflow": accountWorkflow, "fingerprint": failedFingerprint,
+		"status": "failed", "steps": map[string]any{},
+	}))
+	result, err := CancelFailedAccountPlan(cfg, failedFingerprint, currentRevision(t, cfg), cancelNote)
+	noError(t, err)
+	if result.Disposition != "cancelled-before-changes" {
+		t.Fatalf("disposition = %q", result.Disposition)
+	}
+	record, err := opjournal.LoadJSON(result.CancellationRecord)
+	noError(t, err)
+	if record["disposition"] != result.Disposition {
+		t.Fatalf("record = %v", record)
 	}
 }
 

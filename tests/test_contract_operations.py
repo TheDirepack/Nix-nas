@@ -139,7 +139,7 @@ class ContractTests(unittest.TestCase):
         self.assertIn("/var/lib/nas-control-plane", text("modules/nas/internal/base.nix"))
         self.assertNotIn("operational-runtime-select", applications)
         self.assertNotIn("promote_bootstrap_runtime", setup)
-        self.assertIn("identity-database-regeneration", setup)
+        self.assertIn("firstrunrule.StepIdentityDatabases", setup)
         self.assertIn("regenerateBootIdentityDatabases", setup)
         self.assertIn("retire-bootstrap", setup)
         self.assertIn("retire-authentik-bootstrap-stdin", setup)

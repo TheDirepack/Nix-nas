@@ -4,20 +4,15 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/firstrunrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournal"
 	"github.com/TheDirepack/Nix-nas/go/internal/privfile"
 	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
-)
-
-var (
-	reservationPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
-	jobIDPattern       = regexp.MustCompile(`^[0-9a-f]{24}$`)
 )
 
 const (
@@ -36,6 +31,27 @@ type jobDocument struct {
 	Error          string          `json:"error,omitempty"`
 	SetupJournal   *journalSummary `json:"setupJournal,omitempty"`
 	ManualRecovery *manualRecovery `json:"manualRecovery,omitempty"`
+}
+
+// writeJobDocument replaces the job document only along a legal transition: a
+// finished document never changes.
+func writeJobDocument(path string, document jobDocument) error {
+	existing := ""
+	if raw, err := os.ReadFile(path); err == nil { // #nosec G304 -- the job document path is the root-owned jobs directory plus a ValidJobID-verified name
+		var current struct {
+			Status string `json:"status"`
+		}
+		if decodeLenient(raw, &current) != nil || current.Status == "" {
+			current.Status = "?"
+		}
+		existing = current.Status
+	} else if !os.IsNotExist(err) {
+		existing = "?"
+	}
+	if !firstrunrule.JobWrite(existing, document.Status) {
+		return setupErrorf("The first-start job result %s is %q and cannot become %q", filepath.Base(path), existing, document.Status)
+	}
+	return opjournal.AtomicWriteJSON(path, document, 0o600)
 }
 
 // readSecureJobFile reads a private regular file without following symlinks.
@@ -131,10 +147,10 @@ func recoverJobIdentity(request []byte) (reservation, jobID string) {
 	if decodeLenient(request, &identity) != nil {
 		return "", ""
 	}
-	if reservationPattern.MatchString(identity.ReservationToken) {
+	if firstrunrule.ValidReservation(identity.ReservationToken) {
 		reservation = identity.ReservationToken
 	}
-	if jobIDPattern.MatchString(identity.JobID) {
+	if firstrunrule.ValidJobID(identity.JobID) {
 		jobID = identity.JobID
 	}
 	return reservation, jobID
@@ -152,10 +168,10 @@ func (s *Setup) RunFirstStartJob(requestFile, passwordFile string) (result *setu
 				s.pruneFirstStartJobResults(filepath.Dir(resultPath), resultPath)
 				completed := s.Now().Unix()
 				summary, recovery := s.firstStartJobRecovery()
-				_ = opjournal.AtomicWriteJSON(resultPath, jobDocument{
+				_ = writeJobDocument(resultPath, jobDocument{
 					SchemaVersion: 1, JobID: jobID, Status: "failed", CompletedAt: &completed,
 					Error: err.Error(), SetupJournal: summary, ManualRecovery: recovery,
-				}, 0o600)
+				})
 			}
 		}
 		secrets.KeePass.Password().Destroy()
@@ -217,14 +233,14 @@ func (s *Setup) RunFirstStartJob(requestFile, passwordFile string) (result *setu
 		Administrator:           &secrets.Administrator,
 	}
 	started := s.Now().Unix()
-	if err = opjournal.AtomicWriteJSON(resultPath, jobDocument{SchemaVersion: 1, JobID: jobID, Status: "running", StartedAt: &started}, 0o600); err != nil {
+	if err = writeJobDocument(resultPath, jobDocument{SchemaVersion: 1, JobID: jobID, Status: "running", StartedAt: &started}); err != nil {
 		return nil, err
 	}
 	if result, err = s.RunFirstRun(args); err != nil {
 		return nil, err
 	}
 	completed := s.Now().Unix()
-	if err = opjournal.AtomicWriteJSON(resultPath, jobDocument{SchemaVersion: 1, JobID: jobID, Status: "complete", CompletedAt: &completed, Result: result}, 0o600); err != nil {
+	if err = writeJobDocument(resultPath, jobDocument{SchemaVersion: 1, JobID: jobID, Status: "complete", CompletedAt: &completed, Result: result}); err != nil {
 		return nil, err
 	}
 	s.pruneFirstStartJobResults(resultRoot, resultPath)
