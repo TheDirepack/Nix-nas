@@ -8,6 +8,7 @@ import (
 	"os"
 	"sort"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/firststartrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
@@ -170,25 +171,26 @@ func (s *Setup) requireConfirmedPlan(config *setupconfig.Config, supplied PlanDi
 	return reviewed, expected, nil
 }
 
-// approveStorage authorizes the disks a new pool would overwrite. Without a
-// snapshot the pool already exists and no disk is approved.
-func (s *Setup) approveStorage(reviewed, snapshot []setuprule.DeviceIdentity, args FirstRunArgs, started bool) (setuprule.ApprovedDevices, error) {
-	if len(snapshot) == 0 {
-		return setuprule.ApprovedDevices{}, nil
-	}
-	approved, refusal := setuprule.Approve(reviewed, snapshot, args.ConfirmStorageDevice, args.AllowDestructiveStorage, started)
-	switch refusal {
-	case setuprule.Approved:
+// approveStorage authorizes the disks a new pool would overwrite. The
+// reviewed identities come from the confirmed plan and the observed ones from
+// the recheck; an existing pool approves none.
+func (s *Setup) approveStorage(reviewed []setuprule.DeviceIdentity, check storageCheck, createPool bool, args FirstRunArgs, started bool) (setuprule.ApprovedDevices, error) {
+	approved, verdict := firststartrule.Authorize(check.poolPresent, createPool, firststartrule.Review(reviewed), check.observed,
+		args.ConfirmStorageDevice, args.AllowDestructiveStorage, started)
+	switch verdict {
+	case firststartrule.Reuse, firststartrule.Create:
 		return approved, nil
-	case setuprule.Unconfirmed:
+	case firststartrule.Unconfirmed:
 		return setuprule.ApprovedDevices{}, setupErrorf(storageUnconfirmed)
-	case setuprule.NotDestructive:
+	case firststartrule.NotDestructive:
 		return setuprule.ApprovedDevices{}, setupErrorf(storageNotDestructive)
-	case setuprule.AlreadyStarted:
+	case firststartrule.AlreadyStarted:
 		return setuprule.ApprovedDevices{}, setupErrorf("Recover or import the original ZFS pool %s; setup will not recreate it", s.Cfg.ZFSPool)
-	case setuprule.Repeated:
+	case firststartrule.Repeated:
 		return setuprule.ApprovedDevices{}, setupErrorf("The storage plan names the same disk twice")
-	case setuprule.Changed, setuprule.NothingToCreate:
+	case firststartrule.NoPool:
+		return setuprule.ApprovedDevices{}, setupErrorf("ZFS pool %s does not exist. Configure storage.createPool/devices or create/import it before setup.", s.Cfg.ZFSPool)
+	case firststartrule.Empty, firststartrule.Changed:
 	}
 	return setuprule.ApprovedDevices{}, setupErrorf("The storage devices changed after the plan was confirmed; refresh Cockpit and review the plan again")
 }

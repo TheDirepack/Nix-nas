@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/firstrunrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/firststartrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournal"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
@@ -17,8 +19,7 @@ import (
 
 // stage describes how one journaled step runs and what proves it still holds.
 type stage[T any] struct {
-	manualRecovery bool
-	postcondition  func(result T) bool
+	postcondition func(result T) bool
 }
 
 // runStage runs one journaled step exactly once. A completed step is reused
@@ -44,7 +45,7 @@ func runStage[T any](journal *opjournal.OperationJournal, step string, spec stag
 	}
 	result, err := action()
 	if err != nil {
-		if failErr := journal.FailStep(step, err.Error(), spec.manualRecovery); failErr != nil {
+		if failErr := journal.FailStep(step, err.Error(), firstrunrule.ManualRecovery(step)); failErr != nil {
 			return zero, errors.Join(err, failErr)
 		}
 		return zero, err
@@ -156,7 +157,7 @@ func (s *Setup) reconcileVerifiedStorageRetry(fingerprints []string, storage set
 		return "", &opjournal.JournalError{Msg: "A different first-run-v2 operation is incomplete; reconcile " + s.Cfg.JournalPath + " before retrying and do not delete it"}
 	}
 	primary := fingerprints[0]
-	if view.Status == "manual-recovery-required" && view.CurrentStep != nil && *view.CurrentStep == "storage" && view.StorageMutation == "" {
+	if view.Status == "manual-recovery-required" && view.CurrentStep != nil && *view.CurrentStep == firstrunrule.StepStorage && view.StorageMutation == "" {
 		result, err := toAny(storageResult{
 			Pool: s.Cfg.ZFSPool, Dataset: s.Cfg.ZFSDataset, Root: s.Cfg.ZFSRoot, CreationRequest: newCreationRequest(storage),
 			CreatedPool: storage.CreatePool, CreatedDataset: true, Encrypted: encrypt, RecoveredAfterVerification: true,
@@ -164,7 +165,7 @@ func (s *Setup) reconcileVerifiedStorageRetry(fingerprints []string, storage set
 		if err != nil {
 			return "", err
 		}
-		if _, err := opjournal.CompleteVerifiedRecoveryStep(s.Cfg.JournalPath, Workflow, view.Fingerprint, "storage", result, primary); err != nil {
+		if _, err := opjournal.CompleteVerifiedRecoveryStep(s.Cfg.JournalPath, Workflow, view.Fingerprint, firstrunrule.StepStorage, result, primary); err != nil {
 			return "", err
 		}
 		s.progress("verified the completed storage side effects and resumed the existing setup transaction")
@@ -248,12 +249,12 @@ func (s *Setup) firstRunLocked(args FirstRunArgs) (*setupReport, error) {
 	if storageInterrupted(summarize(view)) {
 		return nil, setupErrorf("Setup stopped during storage mutation. %s", RecoveryGuidance)
 	}
-	snapshot, err := s.validateStorageRequest(config.Storage, args.ConfirmStorageDevice, args.AllowDestructiveStorage)
+	check, err := s.validateStorageRequest(config.Storage, args.ConfirmStorageDevice, args.AllowDestructiveStorage)
 	if err != nil {
 		return nil, err
 	}
-	mutated := view != nil && (view.StorageMutation == "create" || view.StorageMutation == "reuse") && view.HasStorageStep
-	approved, err := s.approveStorage(reviewed.Storage.Devices, snapshot, args, mutated)
+	mutated := view != nil && firststartrule.Started(view.StorageMutation, view.HasStorageStep)
+	approved, err := s.approveStorage(reviewed.Storage.Devices, check, config.Storage.CreatePool, args, mutated)
 	if err != nil {
 		return nil, err
 	}
@@ -415,7 +416,7 @@ type databaseResult struct {
 
 func (r *firstRun) database() (databaseReady, error) {
 	r.s.progress("verifying or creating the KeePassXC database")
-	outcome, err := runStage(r.journal, "keepass-database", stage[databaseResult]{postcondition: func(databaseResult) bool { return r.s.keepassDatabaseReady() }},
+	outcome, err := runStage(r.journal, firstrunrule.StepDatabase, stage[databaseResult]{postcondition: func(databaseResult) bool { return r.s.keepassDatabaseReady() }},
 		func() (databaseResult, error) {
 			name, err := r.s.verifyOrCreateDatabase(r.keepass, r.args.CreateDatabase, &r.admin.Password)
 			return databaseResult{name}, err
@@ -425,12 +426,12 @@ func (r *firstRun) database() (databaseReady, error) {
 
 func (r *firstRun) secrets(prev databaseReady) (secretsReady, error) {
 	r.s.progress("initializing machine and service secrets")
-	if _, err := runStage(r.journal, "bootstrap-authentik-authority", stage[adopted]{}, func() (adopted, error) {
+	if _, err := runStage(r.journal, firstrunrule.StepAuthority, stage[adopted]{}, func() (adopted, error) {
 		return r.s.adoptBootstrapAuthentikAuthority(r.keepass)
 	}); err != nil {
 		return secretsReady{}, err
 	}
-	_, err := runStage(r.journal, "secret-initialization", stage[initialized]{}, func() (initialized, error) {
+	_, err := runStage(r.journal, firstrunrule.StepSecrets, stage[initialized]{}, func() (initialized, error) {
 		init, err := r.s.coordinatedChild([]string{"nas-secrets", "init"})
 		if err != nil {
 			return initialized{}, err
@@ -444,23 +445,32 @@ func (r *firstRun) secrets(prev databaseReady) (secretsReady, error) {
 
 func (r *firstRun) storage(prev secretsReady) (storageReadyH, error) {
 	r.s.progress("creating or validating managed ZFS storage")
-	if !r.journal.StepComplete("storage") {
+	if !r.journal.StepComplete(firstrunrule.StepStorage) {
 		metadata, ok := r.journal.Value["metadata"].(map[string]any)
 		if !ok {
 			return storageReadyH{}, setupErrorf("The first-run journal has no metadata to record the storage mutation in")
 		}
-		if _, recorded := metadata["storageMutation"]; !recorded {
-			mutation := "reuse"
-			if len(r.approved.Devices()) > 0 {
-				mutation = "create"
+		steps, _ := r.journal.Value["steps"].(map[string]any)
+		_, stepStarted := steps[firstrunrule.StepStorage]
+		recorded := ""
+		if raw, set := metadata["storageMutation"]; set {
+			// A value that is not a string is an intent this build does not
+			// recognize; it still counts as recorded.
+			if text, isText := raw.(string); isText && text != "" {
+				recorded = text
+			} else {
+				recorded = "?"
 			}
+		}
+		mutation := firststartrule.Mutation(len(r.approved.Devices()), recorded, stepStarted)
+		if current, set := metadata["storageMutation"]; !set || current != mutation {
 			metadata["storageMutation"] = mutation
 			if err := r.journal.Save(); err != nil {
 				return storageReadyH{}, err
 			}
 		}
 	}
-	result, err := runStage(r.journal, "storage", stage[storageResult]{manualRecovery: true, postcondition: func(storageResult) bool { return r.s.storageReady(0) }},
+	result, err := runStage(r.journal, firstrunrule.StepStorage, stage[storageResult]{postcondition: func(storageResult) bool { return r.s.storageReady(0) }},
 		func() (storageResult, error) {
 			return r.s.setupStorage(r.config.Storage, r.keepass, r.args.EncryptStorage, r.approved)
 		})
@@ -468,14 +478,14 @@ func (r *firstRun) storage(prev secretsReady) (storageReadyH, error) {
 }
 
 func (r *firstRun) storageRuntime(prev storageReadyH) (runtimeReady, error) {
-	_, err := runStage(r.journal, "storage-runtime-preparation", stage[runtimePrepared]{postcondition: func(runtimePrepared) bool { return r.s.storageRuntimeReady() }},
+	_, err := runStage(r.journal, firstrunrule.StepRuntime, stage[runtimePrepared]{postcondition: func(runtimePrepared) bool { return r.s.storageRuntimeReady() }},
 		func() (runtimePrepared, error) { return r.s.prepareStorageRuntime(r.keepass, r.args.EncryptStorage) })
 	return runtimeReady{prev}, err
 }
 
 func (r *firstRun) localAdministrator(prev runtimeReady) (adminReady, error) {
 	r.s.progress("creating the permanent ZFS-backed recovery administrator")
-	user, err := runStage(r.journal, "local-administrator", stage[adminReport]{postcondition: func(a adminReport) bool { return r.s.localAdministratorReady(a.Username) }},
+	user, err := runStage(r.journal, firstrunrule.StepAdministrator, stage[adminReport]{postcondition: func(a adminReport) bool { return r.s.localAdministratorReady(a.Username) }},
 		func() (adminReport, error) {
 			created, err := r.s.createLocalAdministrator(r.admin)
 			if err != nil {
@@ -488,7 +498,7 @@ func (r *firstRun) localAdministrator(prev runtimeReady) (adminReady, error) {
 
 func (r *firstRun) identityDatabases(prev adminReady) (identityDatabasesReady, error) {
 	r.s.progress("rebuilding permanent boot-side Authentik and PostgreSQL databases")
-	_, err := runStage(r.journal, "identity-database-regeneration", stage[regenerated]{manualRecovery: true, postcondition: func(done regenerated) bool {
+	_, err := runStage(r.journal, firstrunrule.StepIdentityDatabases, stage[regenerated]{postcondition: func(done regenerated) bool {
 		if !done.Regenerated {
 			return false
 		}
@@ -502,7 +512,7 @@ func (r *firstRun) identityDatabases(prev adminReady) (identityDatabasesReady, e
 }
 
 func (r *firstRun) authority(prev identityDatabasesReady) (authorityReady, error) {
-	_, err := runStage(r.journal, "permanent-authentik-authority", stage[adopted]{}, func() (adopted, error) {
+	_, err := runStage(r.journal, firstrunrule.StepPermanentAuthority, stage[adopted]{}, func() (adopted, error) {
 		return r.s.adoptBootstrapAuthentikAuthority(r.keepass)
 	})
 	return authorityReady{prev}, err
@@ -510,7 +520,7 @@ func (r *firstRun) authority(prev identityDatabasesReady) (authorityReady, error
 
 func (r *firstRun) activation(prev authorityReady) (servicesActive, error) {
 	r.s.progress("activating protected services")
-	_, err := runStage(r.journal, "protected-service-activation", stage[activated]{postcondition: func(activated) bool { return r.s.setupIdentityStackReady() }},
+	_, err := runStage(r.journal, firstrunrule.StepActivation, stage[activated]{postcondition: func(activated) bool { return r.s.setupIdentityStackReady() }},
 		func() (activated, error) {
 			activate, err := r.s.coordinatedChild([]string{"nas-secrets", "activate-setup-stdin"})
 			if err != nil {
@@ -525,7 +535,7 @@ func (r *firstRun) activation(prev authorityReady) (servicesActive, error) {
 
 func (r *firstRun) identityBootstrap(prev servicesActive) (identityBootstrapped, error) {
 	r.s.progress("bootstrapping Authentik base identity roles")
-	result, err := runStage(r.journal, "identity-bootstrap", stage[json.RawMessage]{postcondition: func(json.RawMessage) bool {
+	result, err := runStage(r.journal, firstrunrule.StepIdentityBootstrap, stage[json.RawMessage]{postcondition: func(json.RawMessage) bool {
 		return r.s.identityCommandReady([]string{"nas-identity-sync", "status"})
 	}}, func() (json.RawMessage, error) {
 		command, err := r.s.coordinatedChild([]string{"nas-identity-sync", "bootstrap"})
@@ -543,26 +553,26 @@ func (r *firstRun) identityBootstrap(prev servicesActive) (identityBootstrapped,
 
 func (r *firstRun) runtimeToken(prev identityBootstrapped) (runtimeTokenReady, error) {
 	r.s.progress("creating the chosen Authentik administrator")
-	result, err := runStage(r.journal, "identity-runtime-token", stage[tokensInstalled]{postcondition: func(tokensInstalled) bool {
+	result, err := runStage(r.journal, firstrunrule.StepToken, stage[tokensInstalled]{postcondition: func(tokensInstalled) bool {
 		return r.s.identityCommandReady([]string{"nas-identity-sync", "verify-token"})
 	}}, func() (tokensInstalled, error) { return r.s.installRuntimeIdentityToken(r.keepass) })
 	return runtimeTokenReady{prev, result}, err
 }
 
 func (r *firstRun) accounts(prev runtimeTokenReady) (accountsApplied, error) {
-	result, err := runStage(r.journal, "identity-accounts", stage[json.RawMessage]{postcondition: func(json.RawMessage) bool { return r.s.accountPlanReady(r.plan) }},
+	result, err := runStage(r.journal, firstrunrule.StepAccounts, stage[json.RawMessage]{postcondition: func(json.RawMessage) bool { return r.s.accountPlanReady(r.plan) }},
 		func() (json.RawMessage, error) { return r.s.applyPlan(r.plan, r.args.ConfirmPasswordReapply) })
 	return accountsApplied{prev, result}, err
 }
 
 func (r *firstRun) retireSetupApplication(prev accountsApplied) (setupAppRetired, error) {
-	_, err := runStage(r.journal, "setup-application-retirement", stage[retirementProof]{postcondition: retirementProof.retired},
+	_, err := runStage(r.journal, firstrunrule.StepSetupApplication, stage[retirementProof]{postcondition: retirementProof.retired},
 		func() (retirementProof, error) { return r.s.retireSetupApplication() })
 	return setupAppRetired{prev}, err
 }
 
 func (r *firstRun) retireBootstrap(prev setupAppRetired) (bootstrapRetiredH, error) {
-	_, err := runStage(r.journal, "bootstrap-authority-retirement", stage[bootstrapRetired]{manualRecovery: true, postcondition: func(b bootstrapRetired) bool { return b.BootstrapRetired }},
+	_, err := runStage(r.journal, firstrunrule.StepBootstrapAuthority, stage[bootstrapRetired]{postcondition: func(b bootstrapRetired) bool { return b.BootstrapRetired }},
 		func() (bootstrapRetired, error) {
 			return r.s.retireBootstrapRuntime(r.s.Cfg.BootstrapRuntimeRoot, prev.user.Username, r.keepass)
 		})
@@ -571,7 +581,7 @@ func (r *firstRun) retireBootstrap(prev setupAppRetired) (bootstrapRetiredH, err
 
 func (r *firstRun) linuxRetirement(prev bootstrapRetiredH) (linuxRetired, error) {
 	name := prev.user.Username
-	_, err := runStage(r.journal, "bootstrap-linux-retirement", stage[adminState]{manualRecovery: true, postcondition: func(adminState) bool {
+	_, err := runStage(r.journal, firstrunrule.StepBootstrapLinux, stage[adminState]{postcondition: func(adminState) bool {
 		if r.s.localAdministratorUsername() != name.String() {
 			return false
 		}
@@ -587,7 +597,7 @@ func (r *firstRun) shares(prev linuxRetired) (sharesReady, error) {
 	if err != nil {
 		return sharesReady{}, err
 	}
-	directories, err := runStage(r.journal, "share-directories", stage[[]string]{postcondition: func([]string) bool { return r.s.shareDirectoriesReady(accounts) }},
+	directories, err := runStage(r.journal, firstrunrule.StepShares, stage[[]string]{postcondition: func([]string) bool { return r.s.shareDirectoriesReady(accounts) }},
 		func() ([]string, error) { return r.s.provisionShareDirectories(accounts) })
 	return sharesReady{prev, directories}, err
 }
@@ -597,20 +607,20 @@ func (r *firstRun) syncthing(prev sharesReady) (syncthingDone, error) {
 		return syncthingDone{sharesReady: prev}, nil
 	}
 	r.s.progress("reconciling Authentik-owned Syncthing folders and devices")
-	result, err := runStage(r.journal, "syncthing", stage[json.RawMessage]{}, r.s.syncSyncthingForSetup)
+	result, err := runStage(r.journal, firstrunrule.StepSyncthing, stage[json.RawMessage]{}, r.s.syncSyncthingForSetup)
 	return syncthingDone{prev, result}, err
 }
 
 func (r *firstRun) servicePolicy(prev syncthingDone) (policyApplied, error) {
 	r.s.progress("applying Managed Services V2 lifecycle modes")
-	services, err := runStage(r.journal, "managed-services-policy", stage[map[string]string]{postcondition: func(map[string]string) bool { return r.s.servicePolicyReady(r.config.Services) }},
+	services, err := runStage(r.journal, firstrunrule.StepPolicy, stage[map[string]string]{postcondition: func(map[string]string) bool { return r.s.servicePolicyReady(r.config.Services) }},
 		func() (map[string]string, error) { return r.s.applyServices(r.config.Services) })
 	return policyApplied{prev, services}, err
 }
 
 func (r *firstRun) verification(prev policyApplied) (verified, error) {
 	r.s.progress("verifying storage and identity state")
-	identity, err := runStage(r.journal, "verification", stage[json.RawMessage]{postcondition: func(json.RawMessage) bool { return r.s.verificationReady() }},
+	identity, err := runStage(r.journal, firstrunrule.StepVerification, stage[json.RawMessage]{postcondition: func(json.RawMessage) bool { return r.s.verificationReady() }},
 		func() (json.RawMessage, error) {
 			if _, err := r.s.runRoot([]string{"nas-zfs-mount-check"}, RunOpts{}); err != nil {
 				return nil, err
@@ -625,12 +635,12 @@ func (r *firstRun) verification(prev policyApplied) (verified, error) {
 }
 
 func (r *firstRun) preflight(prev verified) (preflightDone, error) {
-	ran := r.config.RunPreflight && !r.args.SkipPreflight
+	_, ran := firstrunrule.FinalStatus(r.config.RunPreflight, r.args.SkipPreflight)
 	if !ran {
 		return preflightDone{prev, false}, nil
 	}
 	r.s.progress("running repository and host preflight validation")
-	_, err := runStage(r.journal, "preflight", stage[passed]{postcondition: func(passed) bool { return r.s.preflightReady() }},
+	_, err := runStage(r.journal, firstrunrule.StepPreflight, stage[passed]{postcondition: func(passed) bool { return r.s.preflightReady() }},
 		func() (passed, error) {
 			_, err := r.s.run([]string{"nas-preflight"}, RunOpts{Env: InstalledPreflightEnv})
 			return passed{err == nil}, err
@@ -642,9 +652,12 @@ func (r *firstRun) finalState(prev preflightDone) (*setupReport, error) {
 	if _, err := r.s.runRoot([]string{"systemctl", "reset-failed", "nas-health-alert@authentik-migrate.service.service"}, RunOpts{NoCheck: true}); err != nil {
 		return nil, err
 	}
-	status := "complete-unverified"
-	if prev.ran {
-		status = "complete"
+	status, _ := firstrunrule.FinalStatus(r.config.RunPreflight, r.args.SkipPreflight)
+	if !firstrunrule.Complete(r.completedSteps(), r.s.Cfg.SyncthingEnabled, prev.ran) {
+		if err := r.journal.Fail("Setup cannot complete: a required step is not recorded complete", true); err != nil {
+			return nil, err
+		}
+		return nil, setupErrorf("Setup cannot complete: a required step is not recorded complete")
 	}
 	completedAt := r.s.Now().Unix()
 	report := setupReport{
@@ -656,7 +669,7 @@ func (r *firstRun) finalState(prev preflightDone) (*setupReport, error) {
 		Accounts: prev.applied, ShareDirectories: prev.directories, Syncthing: prev.synced,
 		Services: prev.services, Identity: prev.identity, Preflight: prev.ran, Journal: r.s.Cfg.JournalPath,
 	}
-	if _, err := runStage(r.journal, "final-state", stage[setupReport]{postcondition: r.s.setupStateMatches}, func() (setupReport, error) {
+	if _, err := runStage(r.journal, firstrunrule.StepFinal, stage[setupReport]{postcondition: r.s.setupStateMatches}, func() (setupReport, error) {
 		return report, r.s.writeState(report)
 	}); err != nil {
 		return nil, err
@@ -684,6 +697,18 @@ func (r *firstRun) finalState(prev preflightDone) (*setupReport, error) {
 		return nil, err
 	}
 	return &report, nil
+}
+
+// completedSteps lists the journaled steps recorded complete.
+func (r *firstRun) completedSteps() []string {
+	steps, _ := r.journal.Value["steps"].(map[string]any)
+	done := []string{}
+	for name := range steps {
+		if r.journal.StepComplete(name) {
+			done = append(done, name)
+		}
+	}
+	return done
 }
 
 // execute runs the phases in order. The handle each returns is the only way
@@ -812,11 +837,13 @@ func (s *Setup) FirstRun(args FirstRunArgs) (*setupReport, error) {
 		if recorded, err = s.completedSetupReport(); err != nil {
 			return err
 		}
-		if recorded == nil {
+		switch firstrunrule.Resume(recorded != nil, recorded != nil && recorded.PlanDigest.Equal(args.ConfirmPlanDigest)) {
+		case firstrunrule.Run:
 			result, err = s.firstRunLocked(args)
 			return err
-		}
-		if !recorded.PlanDigest.Equal(args.ConfirmPlanDigest) {
+		case firstrunrule.Finish:
+			// The code after the switch finishes the recorded run's journal.
+		case firstrunrule.RefuseDifferent:
 			return setupErrorf("Initial setup already completed with a different plan; reconcile the configuration before retrying")
 		}
 		if err := s.finishInterruptedSetupJournal(recorded); err != nil {
