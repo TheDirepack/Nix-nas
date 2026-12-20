@@ -1,4 +1,4 @@
-{ config, lib, pkgs, nasInternal, ... }:
+{ config, lib, pkgs, nasInternal, nasInstallationReadyTestFixture, ... }:
 
 let
   inherit (nasInternal)
@@ -172,7 +172,7 @@ in
     systemd.services.nas-management-network-guard = lib.mkIf (
       cfg.networking.firewall.enable
       && cfg.trustedInterfaces != [ ]
-      && !cfg.testing.installationReadyFixture
+      && !nasInstallationReadyTestFixture
     ) {
       description = "Verify exact trusted-interface firewall policy before management access";
       wants = [ "network-online.target" ];

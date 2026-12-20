@@ -1,9 +1,10 @@
 { lib, pkgs, ... }:
 
 {
+  imports = [ ../installation-ready-fixture.nix ];
+
   nas = {
     installationReady = lib.mkForce true;
-    testing.installationReadyFixture = true;
     trustedInterfaces = lib.mkForce [ ];
     zfsEncryption.acknowledgeUnencrypted = lib.mkForce true;
   };

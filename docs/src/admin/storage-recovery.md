@@ -22,3 +22,43 @@ For an existing pool, use import/mount recovery rather than a fresh-format path.
 ## Recovery
 
 For pool import, encrypted-storage recovery, boot-device replacement, KeePass restore, Authentik restore, Syncoid replicas, Restic recovery, and post-restore verification, follow the [Recovery runbook](../reference/project-RECOVERY.md).
+
+## Recover missing setup evidence
+
+If installation admission reports missing or inconsistent evidence, preserve the
+OS disk and use the local console, provisioned recovery SSH key, or hardware KVM.
+Inspect `sudo nas-setup status` and preserve any diagnostics before choosing a
+recovery source. Do not create fresh-install evidence, delete a journal, or
+re-run storage creation to make an existing appliance pass admission.
+
+The completion report is `/var/lib/nas-setup/state.json` and the first-run
+journal is `/var/lib/nas-setup/first-run-journal.json` on the OS filesystem.
+Choose a trusted recovery point from the same appliance and compare its host,
+plan and completion history against the surviving storage and identity state:
+
+- **Remote backup:** inspect the backup inventory and restore those paths from
+  an OS backup that actually includes them. Verify the recovery point and keep
+  the original backup and current disk available for comparison.
+- **Locked encrypted storage:** if a backup of the OS filesystem was kept on
+  the data pool, use the documented encrypted-storage recovery procedure and
+  the saved recovery key to access it. The data pool itself does not imply a
+  copy of the OS setup evidence. Inspect the pool read-only first where
+  practical, following the [Recovery runbook](../reference/project-RECOVERY.md).
+- **Filesystem snapshots or disk backups:** inspect an OS filesystem snapshot
+  or image and recover the original files from a consistent point. Prefer a
+  copy or clone so the only surviving snapshot remains intact.
+- **Git:** use the matching checkout to recover configuration and operator
+  documentation. Git is not the authority for the runtime completion report,
+  journal, credentials, or data; it cannot recreate lost setup evidence.
+
+A `nas-state` bundle covers runtime-editable control configuration, not these
+setup files. Its `nas-state validate` and `nas-state diff` commands are useful
+for assessing that separate recovery set, but do not establish first-run
+completion. Restore any setup files only from a trusted matching OS backup,
+preserving root ownership and restrictive permissions. Then inspect
+`sudo nas-setup status`, the journal and storage health; follow the existing
+first-run recovery instructions for an incomplete or contradictory journal.
+Verify identity, secrets activation, storage mounts and the normal browser
+route using the runbook before resuming operation. If no trustworthy evidence
+survives, keep bootstrap blocked and investigate through the recovery plane;
+absence of files alone does not prove a clean installation.

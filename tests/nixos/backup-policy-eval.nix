@@ -1,17 +1,17 @@
 { lib }:
 
 let
-  policyFor = import ../../modules/nas/internal/backup-policy.nix { inherit lib; };
+  policyFor = requireIndependentCopy: import ../../modules/nas/internal/backup-policy.nix {
+    inherit lib requireIndependentCopy;
+  };
   repositoryFile = "/run/secrets/restic-repository";
   rcloneConfig = "/run/secrets/rclone.conf";
   cfgFor = {
     backup ? { },
     installationReady ? false,
-    fixture ? false,
     replication ? false,
   }: {
     inherit installationReady;
-    testing.installationReadyFixture = fixture;
     zfsReplication.enable = replication;
     zfsPool = "tank";
     zfsRoot = "/tank";
@@ -26,7 +26,7 @@ let
       restoreVerification.enable = true;
     } backup;
   };
-  policy = args: policyFor (cfgFor args);
+  policy = { fixture ? false, ... }@args: policyFor (!fixture) (cfgFor (builtins.removeAttrs args [ "fixture" ]));
   failures = args: map (assertion: assertion.message) (lib.filter (assertion: !assertion.assertion) (policy args).assertions);
   messages = lib.listToAttrs (lib.zipListsWith
     (name: assertion: lib.nameValuePair name assertion.message)

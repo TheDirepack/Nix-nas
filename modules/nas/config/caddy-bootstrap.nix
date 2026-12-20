@@ -1,4 +1,4 @@
-{ config, lib, pkgs, nasInternal, ... }:
+{ config, lib, pkgs, nasInternal, nasInstallationReadyTestFixture, ... }:
 
 let
   inherit (nasInternal)
@@ -393,12 +393,12 @@ in
   systemd.services.caddy.requires = lib.mkIf (
     cfg.networking.firewall.enable
     && cfg.trustedInterfaces != [ ]
-    && !cfg.testing.installationReadyFixture
+    && !nasInstallationReadyTestFixture
   ) [ "nas-management-network-guard.service" ];
   systemd.services.caddy.after = lib.mkIf (
     cfg.networking.firewall.enable
     && cfg.trustedInterfaces != [ ]
-    && !cfg.testing.installationReadyFixture
+    && !nasInstallationReadyTestFixture
   ) [ "nas-management-network-guard.service" ];
 
   systemd.services.nas-caddy-bootstrap = {

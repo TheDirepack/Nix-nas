@@ -50,6 +50,7 @@ in
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
+        ExecCondition = "${nasSetup}/bin/nas-setup check-bootstrap-admission";
         ExecStart = pkgs.writeShellScript "nas-bootstrap-administrator" ''
           set -euo pipefail
           if ! ${pkgs.glibc.bin}/bin/getent passwd ${bootstrapUsername} >/dev/null 2>&1; then
@@ -193,6 +194,7 @@ in
       };
       serviceConfig = {
         Type = "oneshot";
+        ExecCondition = "${nasSetup}/bin/nas-setup check-bootstrap-admission";
         ExecStart = pkgs.writeShellScript "nas-identity-bootstrap" ''
           set -u
           ${nasControl}/bin/nas-operation-run \

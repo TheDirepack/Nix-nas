@@ -27,6 +27,12 @@ operational boundaries remain here.
 | Direct storage lifecycle mutations | Standalone NAS lock, encrypted dataset creation, and recovery-key export use the appliance flock. Setup calls creation while its worker owns the flock. The systemd unlock oneshot runs within the activation startup sequence, so acquiring the same flock there would deadlock. Manual calls to the unlock helper or to upstream ZFS can bypass that sequence. | Use `nas-secrets activate` for unlock and wait for any active operation to finish before making manual ZFS changes. |
 | OCI application isolation | V2 projects persistent OCI apps as system-level Quadlet units, which run rootful with container UID 0. Installed checks restrict inspection to non-privileged, read-only root, no added capabilities or host PID sharing, no Podman socket, one isolated network and only declared bind mounts; they also verify seccomp, no-new-privileges and capability equality. That is not user-namespace or rootless isolation, and no such profile is claimed. | Do not run untrusted code in a V2 OCI app until a rootless or equivalent profile is qualified. Never mount the Podman socket, host devices, or host display/input sockets to work around it; track the remaining work in #141. |
 
+Installation-ready bootstrap requires durable setup evidence or matching fresh
+enrollment records from the offline installer. Before provisioning, first start
+persists the journal and consumes the enrollment records in `/etc/nas-setup` and
+`/var/lib/nas-setup`. These paths can share one disk. Keep an independent OS
+backup for [recovery after record loss](../src/admin/storage-recovery.md#recover-missing-setup-evidence).
+
 ## First-start recovery
 
 Preexisting Managed Services history with desired revisions but no applied ref

@@ -166,6 +166,8 @@ let
   };
 in
 {
+  imports = [ ./installation-ready-fixture.nix ];
+
   networking.hostName = lib.mkForce "nas-test";
   networking.hostId = lib.mkForce "c1a05eed";
   networking.useDHCP = lib.mkDefault true;
@@ -233,7 +235,6 @@ in
 
   nas = {
     installationReady = lib.mkForce true;
-    testing.installationReadyFixture = true;
     configurationDir = lib.mkForce "/var/lib/nas-test/repo";
     # The guest fixture and the identity bootstrap must agree on the
     # browser-facing public host, including the HTTPS port, or the bootstrap

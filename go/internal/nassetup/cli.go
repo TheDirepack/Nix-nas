@@ -23,6 +23,7 @@ commands:
   validate-config <config>      Validate and normalize a first-run JSON file
   prepare-first-start --config FILE
                                 Publish non-secret first-start state for Cockpit and systemd
+  check-bootstrap-admission    Check durable setup evidence before bootstrap mutations
   storage-options               Inspect storage choices without changing disks
   create-first-start-plan --config FILE
                                 Create a missing initial plan from non-secret stdin JSON
@@ -156,6 +157,11 @@ func (s *Setup) dispatch(args []string, stdout, stderr io.Writer) (any, error) {
 			return nil, err
 		}
 		return s.prepareFirstStart(*config)
+	case "check-bootstrap-admission":
+		if _, err := parseFlags(newFlagSet(command, stderr), rest, 0); err != nil {
+			return nil, err
+		}
+		return nil, s.rejectCompletedFirstRun()
 	case "storage-options":
 		if _, err := parseFlags(newFlagSet(command, stderr), rest, 0); err != nil {
 			return nil, err
