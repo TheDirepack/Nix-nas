@@ -21,6 +21,21 @@ The seed also declares an administrator capability group for each application, s
 
 Use [Accounts and access](accounts.md) for the guarded NAS account CLI and [Account and permission model](../permissions.md) for the full authorization model.
 
+## Managed Services blueprint status
+
+Run `sudo nas-managed-services-control status` and inspect `authentikProjection`.
+The status identifies the generation, attempt, outcome, and last failed phase.
+`converged` means the importer and ownership commit completed for the selected
+generation. `generation-not-observed` means the recorded result belongs to a
+different generation. An `applying` record can remain after an interruption.
+
+After `failed` or `exhausted`, inspect
+`journalctl -u nas-managed-services-authentik-reconcile.service` and confirm
+the capability groups and applications in Authentik. The importer may have
+applied some changes before failing. Correct the reported problem, then start
+`nas-managed-services-authentik-reconcile.service` and check the current
+generation again. Configured health alerting reports failed reconciliation.
+
 ## Service token
 
 Successful first-start setup provisions the `nas-automation` service account with the `NAS automation` role, stores both its scoped API token and the embedded outpost token in KeePassXC, and retires the bootstrap authority. Routine post-setup token replacement is not required.

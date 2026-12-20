@@ -11,6 +11,7 @@
         "go/cmd/nas-v2/backup_runtime.go",
         "go/cmd/nas-v2/backup_verify.go",
         "go/cmd/nas-v2/blueprint.go",
+        "go/cmd/nas-v2/blueprint_convergence.go",
         "go/cmd/nas-v2/bootstrap.go",
         "go/cmd/nas-v2/caddy.go",
         "go/cmd/nas-v2/cleanup.go",
@@ -50,6 +51,7 @@
       "systemTest": "tests/test_v2_cli.py",
       "tests": [
         "go/cmd/nas-v2/activation_test.go",
+        "go/cmd/nas-v2/blueprint_convergence_test.go",
         "go/cmd/nas-v2/blueprint_test.go",
         "go/cmd/nas-v2/caddy_groups_test.go",
         "go/cmd/nas-v2/comparison_test.go",

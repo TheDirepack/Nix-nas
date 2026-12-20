@@ -2,11 +2,76 @@ from __future__ import annotations
 
 import json
 import pathlib
+import re
+import shlex
 import subprocess
 import tempfile
 import unittest
 
 from tests.go_binaries import binary
+
+
+class BlueprintConvergenceTests(unittest.TestCase):
+    def test_worker_records_transient_permanent_and_superseded_imports(self) -> None:
+        module = (
+            pathlib.Path(__file__).resolve().parents[1] / "modules/nas/config/managed-services-authentik-blueprint.nix"
+        )
+        template = module.read_text().split(
+            "reconcileScript = pkgs.writeShellScript \"nas-v2-authentik-blueprint-apply\" ''\n", 1
+        )[1]
+        template = template.split("\n  '';", 1)[0]
+        for mode, code, statuses in (
+            ("transient", 0, ["applying", "retrying", "applying", "converged"]),
+            ("permanent", 1, ["applying", "retrying", "applying", "retrying", "applying", "exhausted"]),
+            ("superseded", 0, ["applying", "superseded", "applying", "converged"]),
+            ("generate_failure", 19, ["applying", "failed"]),
+        ):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temporary:
+                root = pathlib.Path(temporary)
+                first, second = (root / (letter * 40) for letter in "ab")
+                for generation in (first, second):
+                    generation.mkdir()
+                    (generation / "effective.json").touch()
+                current = root / "current"
+                current.symlink_to(first)
+                records = root / "records"
+                rendered = template.replace("/run/nas-control/current", shlex.quote(str(current)))
+                rendered = rendered.replace("${v2Go}", "fixture_v2")
+                rendered = rendered.replace("${pkgs.util-linux}/bin/runuser", "fixture_runuser")
+                rendered = rendered.replace("${pkgs.coreutils}/bin/sleep", ":")
+                rendered = rendered.replace("${pkgs.coreutils}/bin/", "")
+                rendered = rendered.replace(
+                    '${lib.escapeShellArg "${blueprintDir}/${blueprintName}"}', "${obsoleteBlueprint}"
+                )
+                rendered = rendered.replace("''${", "DOLLAR_BRACE")
+                rendered = re.sub(r"\$\{[^\n]*?\}", shlex.quote(str(root / "unused")), rendered)
+                rendered = rendered.replace("DOLLAR_BRACE", "${")
+                setup = f"""
+imports=0
+fixture_v2() {{
+  if [[ "$2" == record-convergence ]]; then printf '%s\\n' "$*" >> {shlex.quote(str(records))}; fi
+  if [[ "$2" == generate && {mode} == generate_failure ]]; then return 19; fi
+}}
+fixture_runuser() {{
+  if [[ "$*" != *--preserve-environment* ]]; then return 0; fi
+  imports=$((imports + 1))
+  case {mode} in
+    permanent) return 17 ;;
+    transient) if ((imports == 1)); then return 17; fi ;;
+    superseded) if ((imports == 1)); then ln -sfn {shlex.quote(str(second))} {shlex.quote(str(current))}; fi ;;
+  esac
+}}
+"""
+                result = subprocess.run(["bash", "-c", setup + rendered], capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, code, result.stderr)
+                logged = records.read_text().splitlines()
+                self.assertEqual([line.split("--outcome ")[1].split()[0] for line in logged], statuses)
+                if mode in ("transient", "permanent"):
+                    self.assertIn("--phase import --exit-code 17", logged[1])
+                if mode == "generate_failure":
+                    self.assertIn("--phase generate --exit-code 19", logged[-1])
+                if mode == "superseded":
+                    self.assertIn(f"--generation {second.name}", logged[-1])
 
 
 class BlueprintError(RuntimeError):
