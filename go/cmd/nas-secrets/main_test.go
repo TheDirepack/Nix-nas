@@ -9,10 +9,10 @@ import (
 )
 
 func TestCoordinationForwardsTerminationOnlyForBrowserActivation(t *testing.T) {
-	for _, name := range []string{"activate-stdin", "activate", "activate-setup-stdin"} {
+	for _, name := range []string{"activate-stdin", "activate-stdin-report", "activate", "activate-setup-stdin"} {
 		got := coordinatorArgs("/runner", "/nas-secrets", name)
 		want := []string{"/runner", "--action", "nas-secrets:" + name, "--class", "secrets", "--class", "runtime"}
-		if name == "activate-stdin" {
+		if name == "activate-stdin" || name == "activate-stdin-report" {
 			want = append(want, "--forward-termination")
 		}
 		want = append(want, "--", "/nas-secrets", name)

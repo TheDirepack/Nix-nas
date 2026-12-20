@@ -45,8 +45,16 @@ const (
 	Activated Outcome = iota
 	// WrongPassword means KeePassXC refused the password.
 	WrongPassword
+	// ActivationFailed means activation failed before its transaction began.
+	ActivationFailed
+	// RecoveryRequired means the activation process reported manual recovery.
+	RecoveryRequired
 	// RolledBack means activation failed and nas-secrets rolled back.
 	RolledBack
+	// RollbackIncomplete means the transaction reported incomplete rollback.
+	RollbackIncomplete
+	// CommitCleanupFailed means the new tree was committed but cleanup failed.
+	CommitCleanupFailed
 	// TimedOut means activation exceeded its limit.
 	TimedOut
 )
@@ -54,6 +62,7 @@ const (
 // @ requires Activated <= o && o <= TimedOut
 // @ ensures o == Activated ==> res == http.StatusOK
 // @ ensures o == WrongPassword ==> res == http.StatusUnauthorized
+// @ ensures o == ActivationFailed || o == RecoveryRequired ==> res == http.StatusInternalServerError
 // @ ensures o == RolledBack ==> res == http.StatusInternalServerError
 // @ ensures o == TimedOut ==> res == http.StatusGatewayTimeout
 // @ decreases
@@ -63,6 +72,8 @@ func (o Outcome) status() (res int) {
 		return http.StatusOK
 	case WrongPassword:
 		return http.StatusUnauthorized
+	case ActivationFailed, RecoveryRequired, RollbackIncomplete, CommitCleanupFailed:
+		return http.StatusInternalServerError
 	case RolledBack:
 		return http.StatusInternalServerError
 	case TimedOut:
@@ -83,11 +94,19 @@ func (r Result) message() string {
 		return ""
 	case WrongPassword:
 		return "The KeePass database password was not accepted."
+	case ActivationFailed:
+		return fmt.Sprintf("Activation failed before the transaction began (status %d). Inspect the appliance journal or use the recovery console.", r.Code)
+	case RecoveryRequired:
+		return "Activation requires manual recovery. Inspect the appliance journal and use the recovery console."
 	case RolledBack:
-		return fmt.Sprintf("Activation failed (status %d) and was rolled back; the NAS stays locked. "+
+		return fmt.Sprintf("Activation failed (status %d) and was rolled back. "+
 			"Inspect `journalctl -t nas-unlock-api` or unlock from the recovery console.", r.Code)
+	case RollbackIncomplete:
+		return "Activation failed and rollback was incomplete. Use the recovery console and inspect the appliance journal."
+	case CommitCleanupFailed:
+		return "Activation committed, but cleanup failed. Use the recovery console and inspect the appliance journal."
 	case TimedOut:
-		return "Unlock timed out; inspect the appliance journal."
+		return "Unlock timed out; the recovery state is unknown. Inspect the appliance journal and use the recovery console."
 	}
 	return "Unlock failed."
 }
@@ -157,15 +176,22 @@ func (h *Host) Activate(ctx context.Context, pw secret.KeePassPassword) (res Res
 	}
 	runCtx, cancel := context.WithTimeout(ctx, limit)
 	defer release(cancel)
-	c := cmdexec.New(h.NASSecrets, cmdexec.Word("activate-stdin")).
+	c := cmdexec.New(h.NASSecrets, cmdexec.Word("activate-stdin-report")).
 		WithTerminationGroup().WithStdin(secret.Lines(pw)).Stdout(cmdexec.Capture).Stderr(cmdexec.Capture)
 	out, err := h.Runner.Run(runCtx, c)
-	if errors.Is(err, context.DeadlineExceeded) || runCtx.Err() != nil {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(runCtx.Err(), context.DeadlineExceeded) {
 		h.Log.Notice("nas-unlock-api: nas-secrets activate-stdin timed out")
 		return Result{Outcome: TimedOut}
 	}
-	if err == nil && out.OK() {
-		return Result{Outcome: Activated}
+	if runCtx.Err() != nil {
+		return Result{Outcome: RecoveryRequired}
+	}
+	if err == nil {
+		if outcome, ok := activationReport(out.Stdout, out.Code); ok {
+			if outcome == Activated {
+				return Result{Outcome: outcome, Code: out.Code}
+			}
+		}
 	}
 	// nas-secrets never prints secret values; keep the tail for the journal.
 	lines := bytes.Split(bytes.TrimSpace(out.Stderr), []byte("\n"))
@@ -186,10 +212,49 @@ func (h *Host) Activate(ctx context.Context, pw secret.KeePassPassword) (res Res
 			h.Log.Notice("nas-unlock-api: nas-secrets: " + string(line))
 		}
 	}
-	if err == nil && out.Code == keepass.ExitWrongPassword {
-		return Result{Outcome: WrongPassword, Code: out.Code}
+	if err == nil {
+		if outcome, ok := activationReport(out.Stdout, out.Code); ok {
+			return Result{Outcome: outcome, Code: out.Code}
+		}
 	}
-	return Result{Outcome: RolledBack, Code: out.Code}
+	return Result{Outcome: RecoveryRequired, Code: out.Code}
+}
+
+// activationReport accepts only complete, internally consistent transaction streams.
+// Missing reports, interruptions and unexpected output leave recovery unknown.
+// @ preserves forall i int :: { &stdout[i] } 0 <= i && i < len(stdout) ==> acc(&stdout[i], _)
+// @ ensures Activated <= res && res <= TimedOut
+func activationReport(stdout []byte, code int) (res Outcome, ok bool) {
+	if code < 0 || code >= 128 {
+		return RecoveryRequired, false
+	}
+	switch string(stdout) {
+	case "pre-transaction\ncomplete\n":
+		if code == keepass.ExitWrongPassword {
+			return WrongPassword, true
+		}
+		if code != 0 && code != 125 {
+			return ActivationFailed, true
+		}
+	case "pre-transaction\ntransaction-started\nrolled-back\ncomplete\n":
+		if code != 0 && code != 125 {
+			return RolledBack, true
+		}
+	case "pre-transaction\ntransaction-started\nrollback-incomplete\ncomplete\n":
+		if code == 125 {
+			return RollbackIncomplete, true
+		}
+	case "pre-transaction\ntransaction-started\ncommitting\ncommit-cleanup-failed\ncomplete\n":
+		if code == 125 {
+			return CommitCleanupFailed, true
+		}
+	case "pre-transaction\ntransaction-started\ncommitting\ncommitted\ncomplete\n":
+		if code == 0 {
+			return Activated, true
+		}
+		return RecoveryRequired, true
+	}
+	return RecoveryRequired, false
 }
 
 // @ trusted
@@ -336,15 +401,16 @@ func (t *Throttle) Acquire(now time.Time) (res *Slot, aerr *apiError /*@, ghost 
 // @ requires s.Token()
 func (s *Slot) Release(succeeded bool, now time.Time) {
 	// @ unfold s.Token()
-	if s.done {
-		panic("unlockapi: slot released twice")
-	}
-	s.done = true
 	t := s.t
 	// @ unfold acc(t.Ready(), _)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	// @ unfold ThrottleInv{t}()
+	if s.done {
+		// @ fold ThrottleInv{t}()
+		return
+	}
+	s.done = true
 	t.running = false
 	if succeeded {
 		t.failures = 0
@@ -503,7 +569,7 @@ func (s *Server) activate(w http.ResponseWriter, r *http.Request) {
 	case Activated:
 		s.Host.Log.Notice(fmt.Sprintf("nas-unlock-api: unlocked by Authentik user %q", session.User()))
 		writeJSON(w, http.StatusOK, unlockedDocument{Locked: false, Unlocked: true}, 0)
-	case WrongPassword, RolledBack, TimedOut:
+	case WrongPassword, ActivationFailed, RecoveryRequired, RolledBack, RollbackIncomplete, CommitCleanupFailed, TimedOut:
 		s.Host.RestoreLockedIdentity(context.WithoutCancel(r.Context()))
 		writeError(w, reject(result.Outcome.status(), result.message()))
 	}

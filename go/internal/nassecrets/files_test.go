@@ -1,6 +1,7 @@
 package nassecrets
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -11,6 +12,36 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"github.com/TheDirepack/Nix-nas/go/internal/txn"
 )
+
+func TestActivationOutcomeReportsCompletedEarlyFailureAndRollback(t *testing.T) {
+	var report, diagnostic bytes.Buffer
+	app := App{
+		S:       &config.Settings{LockFile: syspath.MustAbs(filepath.Join(t.TempDir(), "missing", "lock"))},
+		Outcome: &report,
+		Err:     &diagnostic,
+	}
+	if status := app.Activate(context.Background(), RuntimeMode{}, FromStdin); status == ExitOK {
+		t.Fatal("missing lock parent unexpectedly succeeded")
+	}
+	if got := report.String(); got != "pre-transaction\ncomplete\n" {
+		t.Fatalf("early failure report %q", got)
+	}
+	for _, tc := range []struct {
+		rollback txn.RolledBack
+		want     string
+	}{
+		{txn.RolledBack{Status: 71, Complete: true}, "rolled-back\n"},
+		{txn.RolledBack{Status: 125}, "rollback-incomplete\n"},
+	} {
+		report.Reset()
+		if got := app.finish(tc.rollback); got != tc.rollback.Status {
+			t.Fatalf("status changed: %v", got)
+		}
+		if got := report.String(); got != tc.want {
+			t.Fatalf("rollback report %q, want %q", got, tc.want)
+		}
+	}
+}
 
 func TestActivationReportsSignalAndNativeStepExit(t *testing.T) {
 	app := App{}
