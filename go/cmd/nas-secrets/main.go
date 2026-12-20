@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/signal"
@@ -88,13 +89,20 @@ func run() txn.Exit {
 	defer stopContext(cancel)
 	forwardSignals(cancel)
 	runner := cmdexec.NewOS()
+	var outcome io.Writer
+	output := io.Writer(os.Stdout)
+	if name == "activate-stdin-report" {
+		outcome = os.Stdout
+		output = discardWriter{}
+	}
 	// @ unfold acc(runner.Mem(), _)
 	app := &nassecrets.App{
 		S:         settings,
 		R:         runner,
 		In:        lineio.NewStdin(os.Stdin),
-		Out:       os.Stdout,
+		Out:       output,
 		Err:       os.Stderr,
+		Outcome:   outcome,
 		HTTP:      &http.Client{Timeout: 2 * time.Second},
 		Escalates: runner.Escalate,
 		UID:       os.Getuid(),
@@ -173,14 +181,21 @@ func enterCoordinator(s *config.Settings, name string) (code txn.Exit, done bool
 }
 
 // @ ensures forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i])
-// @ ensures name == "activate-stdin" ==> len(res) == 11 && res[7] == "--forward-termination" && res[8] == "--"
-// @ ensures name != "activate-stdin" ==> len(res) == 10 && res[7] == "--"
+// @ ensures name == "activate-stdin" || name == "activate-stdin-report" ==> len(res) == 11 && res[7] == "--forward-termination" && res[8] == "--"
+// @ ensures name != "activate-stdin" && name != "activate-stdin-report" ==> len(res) == 10 && res[7] == "--"
 // @ ensures len(res) >= 10 && res[0] == runner && res[len(res)-2] == self && res[len(res)-1] == name
 // @ decreases
 func coordinatorArgs(runner, self, name string) (res []string) {
 	args := []string{runner, "--action", "nas-secrets:" + name, "--class", "secrets", "--class", "runtime"}
-	if name == "activate-stdin" {
+	if name == "activate-stdin" || name == "activate-stdin-report" {
 		args = append( /*@ perm(1/2), @*/ args, "--forward-termination")
 	}
 	return append( /*@ perm(1/2), @*/ args, "--", self, name)
+}
+
+type discardWriter struct{}
+
+// @ decreases
+func (discardWriter) Write(p []byte) (n int, err error) {
+	return len(p), nil
 }

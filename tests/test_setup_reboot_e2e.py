@@ -191,7 +191,7 @@ class SetupRebootE2eContracts(unittest.TestCase):
             if command[0] in {"systemctl", "zpool"}:
                 return subprocess.CompletedProcess(command, 1 if command[0] == "zpool" else 3, "", "")
             if kwargs["input_text"] == "nixos-nas-vm-test-password":
-                return subprocess.CompletedProcess(command, 0, '{"unlocked": true}\n200', "")
+                return subprocess.CompletedProcess(command, 0, '{"locked": false, "unlocked": true}\n200', "")
             return subprocess.CompletedProcess(command, 0, '{"error": "x"}\n401', "")
 
         with (

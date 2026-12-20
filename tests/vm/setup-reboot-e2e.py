@@ -358,14 +358,15 @@ def activate_after_reboot(*, core_only: bool = False) -> None:
         raise CheckError("the pool was imported before unlock although nas.zfsImportAtBoot is false")
     if not core_only:
         code, document = unlock_api("not-the-keepass-password")
-        if code != "401":
+        error = document.get("error")
+        if code != "401" or not isinstance(error, str) or not error.strip():
             raise CheckError(f"nas-unlock-api accepted or mishandled a wrong password (HTTP {code}): {document}")
     wait_active("authentik.service", timeout_seconds=120)
     if not core_only:
         time.sleep(6)
         locked_started = authentik_started_at()
     code, document = unlock_api(KEEPASS_PASSWORD)
-    if code != "200" or document.get("unlocked") is not True:
+    if code != "200" or document.get("unlocked") is not True or document.get("locked") is not False:
         failed = run("systemctl", "--failed", "--no-pager", timeout=30)
         journal = run("journalctl", "-b", "-n", "90", "--no-pager", timeout=30)
         raise CheckError(

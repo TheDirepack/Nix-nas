@@ -44,7 +44,7 @@ const Usage = "Usage: nas-secrets {init|adopt-authentik-bootstrap-stdin|activate
 //
 // @ ensures ok ==> CmdInit <= c && c <= CmdShowAuthentikBootstrap
 // @ ensures ok ==> name == "init" || name == "adopt-authentik-bootstrap-stdin" || name == "activate" ||
-// @ 	name == "activate-stdin" || name == "activate-setup-stdin" || name == "status" ||
+// @ 	name == "activate-stdin" || name == "activate-stdin-report" || name == "activate-setup-stdin" || name == "status" ||
 // @ 	name == "stop" || name == "set-authentik-token" || name == "set-authentik-token-stdin" ||
 // @ 	name == "set-authentik-runtime-stdin" || name == "retire-authentik-bootstrap-stdin" || name == "check-authentik-token" ||
 // @ 	name == "show-ntfy-password" || name == "show-zfs-key" || name == "show-zfs-key-stdin" ||
@@ -60,6 +60,8 @@ func ParseCommand(name string) (c Command, ok bool) {
 	case "activate":
 		return CmdActivate, true
 	case "activate-stdin":
+		return CmdActivateStdin, true
+	case "activate-stdin-report":
 		return CmdActivateStdin, true
 	case "activate-setup-stdin":
 		return CmdActivateSetupStdin, true
