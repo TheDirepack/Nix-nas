@@ -1,4 +1,4 @@
-{ config, lib, pkgs }:
+{ config, lib, pkgs, nasInstallationReadyTestFixture }:
 
 let
   common = { inherit config lib pkgs; };
@@ -26,7 +26,7 @@ let
   with_power = mergeChecked "ZFS and power tools" with_zfs power_tools;
   maintenance_tools = import ./maintenance-tools.nix (common // with_power);
   with_maintenance = mergeChecked "power and maintenance tools" with_power maintenance_tools;
-  account_tools = import ./account-tools.nix (common // with_maintenance);
+  account_tools = import ./account-tools.nix (common // with_maintenance // { inherit nasInstallationReadyTestFixture; });
   with_accounts = mergeChecked "maintenance and account tools" with_maintenance account_tools;
   documentation_tools = import ./documentation-tools.nix (common // with_accounts);
   with_documentation = mergeChecked "account and documentation tools" with_accounts documentation_tools;

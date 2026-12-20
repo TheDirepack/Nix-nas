@@ -343,6 +343,9 @@ func (s *Setup) firstRunLocked(args FirstRunArgs) (*setupReport, error) {
 			return nil, err
 		}
 	}
+	if err := s.consumeEnrollment(); err != nil {
+		return nil, err
+	}
 	return run.execute()
 }
 

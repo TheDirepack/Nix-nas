@@ -1,4 +1,4 @@
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, nasInstallationReadyTestFixture, ... }:
 
 {
   imports = [
@@ -37,6 +37,6 @@
     ./config/managed-services-seed-v2.nix
   ];
 
-  _module.args.nasInternal = import ./internal { inherit config lib pkgs; };
+  _module.args.nasInternal = import ./internal { inherit config lib pkgs nasInstallationReadyTestFixture; };
   _module.args.nasInstallationReadyTestFixture = lib.mkDefault false;
 }

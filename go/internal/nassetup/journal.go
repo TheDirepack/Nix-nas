@@ -286,6 +286,9 @@ func (s *Setup) firstStartStatus(configSource string) (firstStartStatus, error) 
 		return problem("state-invalid", err.Error())
 	}
 	setupComplete := state != nil && (state.Status == "complete" || state.Status == "complete-unverified")
+	if s.Cfg.RequireEnrollment && state != nil && !setupComplete {
+		return problem("state-invalid", "Setup state has an unsupported status. Recover it from the console or SSH.")
+	}
 	var journal *journalSummary
 	storageVerified := false
 	if !setupComplete {
@@ -302,6 +305,11 @@ func (s *Setup) firstStartStatus(configSource string) (firstStartStatus, error) 
 			return problem("journal-invalid", invalid.Msg+". Repair it from the console or SSH before setup can continue.")
 		case err != nil:
 			return firstStartStatus{}, err
+		}
+		if view == nil || (s.Cfg.RequireEnrollment && view.Status == "cancelled") {
+			if err := s.requireFreshEnrollment(); err != nil {
+				return problem("manual-recovery-required", err.Error())
+			}
 		}
 		journal = summarize(view)
 		if storageRecoveryPending(journal) {
@@ -825,8 +833,11 @@ func (s *Setup) rejectCompletedFirstRun() error {
 			(view.CurrentStep != nil && *view.CurrentStep == "final-state") {
 			return setupErrorf("%s", completed)
 		}
+		if view.Status != "cancelled" {
+			return nil
+		}
 	}
-	return nil
+	return s.requireFreshEnrollment()
 }
 
 // toAny converts a typed document to the generic form opjournal stores.

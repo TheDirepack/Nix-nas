@@ -32,6 +32,7 @@ let
     nasKeepass
     nasManagedServicesControl
     nasSecrets
+    nasSetup
     postgresqlDataDir
     secretRoot
     syncthingConfigDir
@@ -713,6 +714,7 @@ in
           fi
           exit 0
         fi
+        ${nasSetup}/bin/nas-setup check-bootstrap-admission
         ${pkgs.coreutils}/bin/install -d -m 0750 -o authentik -g authentik ${lib.escapeShellArg bootstrapAuthentikDataDir}
         temporary="$(${pkgs.coreutils}/bin/mktemp ${lib.escapeShellArg "${bootstrapAuthentikCredentialDir}/environment.XXXXXX"})"
         token_file="$temporary.token"
