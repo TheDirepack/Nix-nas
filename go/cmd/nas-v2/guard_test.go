@@ -32,6 +32,15 @@ esac
 	return ctl
 }
 
+func guardTestNoop(t *testing.T, directory string) string {
+	t.Helper()
+	noop := filepath.Join(directory, "noop")
+	if err := os.WriteFile(noop, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return noop
+}
+
 const guardMissingUnit = "LoadState=not-found\nActiveState=inactive\n"
 
 func TestInterruptedGuardCanBeCollectedOrRearmed(t *testing.T) {
@@ -56,7 +65,8 @@ func TestInterruptedGuardCanBeCollectedOrRearmed(t *testing.T) {
 					t.Fatalf("collect = %v, %v", result, err)
 				}
 			}
-			if _, err := guard.arm(ctx, 60, "/bin/true", "/bin/true", command); err != nil {
+			noop := guardTestNoop(t, guard.directory)
+			if _, err := guard.arm(ctx, 60, noop, noop, command); err != nil {
 				t.Fatal(err)
 			}
 			current, err := guard.read()
@@ -106,7 +116,8 @@ func TestGuardPreservesLiveAndUnconfirmedTimerState(t *testing.T) {
 			if result, err := guard.collect(ctx); err == nil {
 				t.Fatalf("collected unresolved guard: %v", result)
 			}
-			if result, err := guard.arm(ctx, 60, "/bin/true", "/bin/true", command); err == nil {
+			noop := guardTestNoop(t, guard.directory)
+			if result, err := guard.arm(ctx, 60, noop, noop, command); err == nil {
 				t.Fatalf("replaced unresolved guard: %v", result)
 			}
 		})
