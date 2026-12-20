@@ -28,6 +28,26 @@ class BootstrapAuthentikPasswordTests(unittest.TestCase):
         self.assertNotIn("'nas-admin-first-boot' >\"$wizard_secret_dir/akadmin\"", guest)
 
 
+class BootstrapAdmissionWiringTests(unittest.TestCase):
+    def test_installer_enrollment_is_checked_before_bootstrap_credentials_are_created(self) -> None:
+        application = (ROOT / "modules/nas/config/application-services.nix").read_text()
+        service = application.split("config.systemd.services.nas-bootstrap-authentik-secrets =", 1)[1]
+        admission = service.index("nas-setup check-bootstrap-admission")
+        self.assertLess(service.index("if [[ -e /var/lib/nas-setup/state.json ]]"), admission)
+        self.assertLess(admission, service.index("openssl rand -hex 24"))
+        installer = (ROOT / "tests/vm/install-system.sh").read_text()
+        self.assertIn('bash "$SOURCE/scripts/enroll-installation.sh" "$TARGET"', installer)
+
+    def test_only_privileged_bootstrap_mutations_use_admission_condition(self) -> None:
+        services = (ROOT / "modules/nas/config/systemd-services.nix").read_text()
+        for unit in ("nas-bootstrap-administrator", "nas-identity-bootstrap"):
+            block = services.split(f"    {unit} =", 1)[1].split("\n    };", 1)[0]
+            self.assertIn('ExecCondition = "${nasSetup}/bin/nas-setup check-bootstrap-admission";', block)
+        for unit in ("nas-first-start", "nas-identity-sync"):
+            block = services.split(f"    {unit} =", 1)[1].split("\n    };", 1)[0]
+            self.assertNotIn("check-bootstrap-admission", block)
+
+
 class FirstRunFixtureTests(unittest.TestCase):
     def test_vm_first_run_fixtures_use_the_current_config_shape(self) -> None:
         for relative in ("tests/vm/guest-test.sh", "tests/vm/encrypted-guest-test.sh"):

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
+	"github.com/TheDirepack/Nix-nas/go/internal/naslog"
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournal"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
@@ -261,6 +263,18 @@ func baseStatus(status, configSource string) firstStartStatus {
 	return firstStartStatus{SchemaVersion: setupconfig.SchemaVersion, Status: status, ConfigPath: configSource}
 }
 
+func completionStatus(state stateStatus, configSource string) firstStartStatus {
+	result := baseStatus(state.Status, configSource)
+	result.PlanDigest, result.CompletedAt, result.ProvisioningComplete = state.PlanDigest, state.CompletedAt, true
+	result.Verification = "preflight-skipped"
+	result.Message = "Initial setup completed without final preflight verification."
+	if state.Status == "complete" {
+		result.Verification = "preflight-passed"
+		result.Message = "Initial appliance setup is complete."
+	}
+	return result
+}
+
 func (s *Setup) firstStartStatus(configSource string) (firstStartStatus, error) {
 	problem := func(status, message string) (firstStartStatus, error) {
 		result := baseStatus(status, configSource)
@@ -272,6 +286,9 @@ func (s *Setup) firstStartStatus(configSource string) (firstStartStatus, error) 
 		return problem("state-invalid", err.Error())
 	}
 	setupComplete := state != nil && (state.Status == "complete" || state.Status == "complete-unverified")
+	if s.Cfg.RequireEnrollment && state != nil && !setupComplete {
+		return problem("state-invalid", "Setup state has an unsupported status. Recover it from the console or SSH.")
+	}
 	var journal *journalSummary
 	storageVerified := false
 	if !setupComplete {
@@ -288,6 +305,11 @@ func (s *Setup) firstStartStatus(configSource string) (firstStartStatus, error) 
 			return problem("journal-invalid", invalid.Msg+". Repair it from the console or SSH before setup can continue.")
 		case err != nil:
 			return firstStartStatus{}, err
+		}
+		if view == nil || (s.Cfg.RequireEnrollment && view.Status == "cancelled") {
+			if err := s.requireFreshEnrollment(); err != nil {
+				return problem("manual-recovery-required", err.Error())
+			}
 		}
 		journal = summarize(view)
 		if storageRecoveryPending(journal) {
@@ -378,16 +400,15 @@ func (s *Setup) completedFirstStartStatus(configSource string, config *setupconf
 	if err != nil {
 		return firstStartStatus{}, err
 	}
-	result := baseStatus(state.Status, configSource)
-	result.PlanDigest, result.CompletedAt, result.AuthorityHealth = planDigest.String(), state.CompletedAt, &health
-	switch {
-	case !health.OK:
+	result := completionStatus(*state, configSource)
+	result.AuthorityHealth = &health
+	active, err := s.protectedServicesActive()
+	if err == nil {
+		result.ProtectedServicesActive = &active
+	}
+	if !health.OK {
 		result.Status = "state-drift"
 		result.Message = "Setup state exists, but one or more appliance authorities no longer satisfy it."
-	case state.Status == "complete":
-		result.Message = "Initial appliance setup is complete."
-	default:
-		result.Message = "Initial setup completed without final preflight verification."
 	}
 	return result, nil
 }
@@ -640,11 +661,77 @@ func (s *Setup) completedSetupReport() (*setupReport, error) {
 		return nil, setupErrorf("Setup state %s is corrupt: %v", s.Cfg.StatePath, err)
 	}
 	if status.Status != "complete" && status.Status != "complete-unverified" {
-		return nil, nil
+		return nil, setupErrorf("Setup state %s has unsupported status %q", s.Cfg.StatePath, status.Status)
 	}
 	var report setupReport
 	if err := decodeLenient(raw, &report); err != nil {
 		return nil, setupErrorf("Setup state %s is corrupt: %v", s.Cfg.StatePath, err)
+	}
+	return &report, nil
+}
+
+func (s *Setup) completionFromJournal() (*setupReport, error) {
+	view, raw, err := s.loadJournal()
+	if err != nil || view == nil {
+		return nil, err
+	}
+	journal := &opjournal.OperationJournal{Path: s.Cfg.JournalPath, Value: raw}
+	pending, hasPending := raw["pendingCompletion"]
+	final := journal.StepComplete("final-state")
+	if view.Status != "complete" && !hasPending && !final {
+		return nil, nil
+	}
+	if !view.firstRun() {
+		return nil, setupErrorf("Setup completion evidence belongs to another operation; recover it explicitly")
+	}
+	var evidence any
+	switch view.Status {
+	case "complete":
+		if !final {
+			return nil, setupErrorf("Completed first-run journal lacks a final-state checkpoint; recover it explicitly")
+		}
+		evidence = raw["result"]
+	case "pending", "running", "resuming", "reconciled", "failed":
+		evidence = pending
+		if final {
+			evidence = journal.Result("final-state")
+		}
+	default:
+		return nil, setupErrorf("First-run completion stopped at %q; acknowledge manual recovery before retrying", view.Status)
+	}
+	if view.Status == "failed" && (view.CurrentStep == nil || *view.CurrentStep != "final-state") {
+		return nil, setupErrorf("First-run completion stopped before final-state; acknowledge manual recovery before retrying")
+	}
+	if value, ok := evidence.(map[string]any); ok {
+		if redacted, _ := value["identityRuntimeToken"].(string); redacted == naslog.Redacted {
+			// The journal redacts the report field by name. Its own step
+			// records only whether installation succeeded, never the token.
+			tokenStep, _ := journal.Result("identity-runtime-token").(map[string]any)
+			if installed, ok := tokenStep["installed"].(bool); ok && journal.StepComplete("identity-runtime-token") {
+				value = maps.Clone(value)
+				value["identityRuntimeToken"] = tokensInstalled{Installed: installed}
+				evidence = value
+			}
+		}
+	}
+	encoded, err := json.Marshal(evidence)
+	var report setupReport
+	if err != nil || decodeLenient(encoded, &report) != nil ||
+		report.SchemaVersion != setupconfig.SchemaVersion || report.PlanDigest.String() == "" || report.CompletedAt <= 0 ||
+		(report.Status != "complete" && report.Status != "complete-unverified") ||
+		report.Preflight != (report.Status == "complete") {
+		return nil, setupErrorf("Completed first-run journal does not contain a usable completion report; recover it explicitly")
+	}
+	metadata, _ := raw["metadata"].(map[string]any)
+	digest, _ := metadata["planDigest"].(string)
+	if digest != report.PlanDigest.String() {
+		return nil, setupErrorf("Completed first-run journal contains conflicting plan evidence; recover it explicitly")
+	}
+	if final {
+		step, _ := journal.Result("final-state").(map[string]any)
+		if stepDigest, _ := step["planDigest"].(string); stepDigest != digest {
+			return nil, setupErrorf("Completed first-run journal contains conflicting final-state evidence; recover it explicitly")
+		}
 	}
 	return &report, nil
 }
@@ -657,16 +744,42 @@ func (s *Setup) finishInterruptedSetupJournal(report *setupReport) error {
 	if err != nil {
 		return setupErrorf("%s", err.Error())
 	}
-	if view == nil || view.Status == "complete" {
+	if view == nil {
 		return nil
 	}
 	if !view.firstRun() {
 		return setupErrorf("Setup state is complete but %s belongs to another operation; reconcile it", s.Cfg.JournalPath)
 	}
-	if view.Status != "pending" && view.Status != "running" && view.Status != "resuming" {
-		return setupErrorf("Setup state is complete but %s stopped at %q; acknowledge manual recovery before retrying", s.Cfg.JournalPath, view.Status)
+	metadata, _ := raw["metadata"].(map[string]any)
+	if digest, present := metadata["planDigest"]; present {
+		if value, ok := digest.(string); !ok || value != report.PlanDigest.String() {
+			return setupErrorf("First-run journal does not match the completed setup report; inspect the journal and recover explicitly")
+		}
+	}
+	if view.Status == "complete" {
+		value, _ := raw["result"].(map[string]any)
+		if digest, present := value["planDigest"]; present {
+			if text, ok := digest.(string); !ok || text != report.PlanDigest.String() {
+				return setupErrorf("Completed first-run journal does not match the setup report; recover it explicitly")
+			}
+		}
+		return nil
+	}
+	if view.Status != "pending" && view.Status != "running" && view.Status != "resuming" && view.Status != "reconciled" {
+		if view.Status != "failed" || view.CurrentStep == nil || *view.CurrentStep != "final-state" {
+			return setupErrorf("Setup state is complete but %s stopped at %q; acknowledge manual recovery before retrying", s.Cfg.JournalPath, view.Status)
+		}
 	}
 	journal := &opjournal.OperationJournal{Path: s.Cfg.JournalPath, Value: raw}
+	pending, _ := raw["pendingCompletion"].(map[string]any)
+	pendingDigest, _ := pending["planDigest"].(string)
+	if view.Status == "reconciled" || view.Status == "failed" {
+		if _, validDigest := metadata["planDigest"].(string); !validDigest ||
+			(!journal.StepComplete("final-state") && pendingDigest != report.PlanDigest.String() &&
+				(view.CurrentStep == nil || *view.CurrentStep != "final-state")) {
+			return setupErrorf("Acknowledged journal does not match the completed setup report; inspect the journal and recover explicitly")
+		}
+	}
 	value, err := toAny(report)
 	if err != nil {
 		return err
@@ -678,6 +791,7 @@ func (s *Setup) finishInterruptedSetupJournal(report *setupReport) error {
 			return err
 		}
 	}
+	delete(journal.Value, "pendingCompletion")
 	return journal.Complete(value)
 }
 
@@ -698,20 +812,32 @@ func (s *Setup) rejectCompletedFirstRun() error {
 		}
 		return setupErrorf("%s", completed)
 	}
-	view, _, err := s.loadJournal()
+	view, raw, err := s.loadJournal()
 	if err != nil {
 		return setupErrorf("Cannot verify first-run journal safety at %s: %v", s.Cfg.JournalPath, err)
 	}
-	if view != nil && view.Status == "complete" {
-		// A completed journal blocks re-entry whatever workflow it names: a
-		// rewritten or truncated workflow must not turn the durable proof
-		// into permission to recreate the KeePassXC database.
-		if view.SchemaVersion != 1 || view.Workflow == "" {
+	if view != nil {
+		if view.SchemaVersion != 1 || view.Workflow != Workflow {
 			return setupErrorf("Cannot verify first-run journal safety at %s: unsupported journal identity", s.Cfg.JournalPath)
 		}
-		return setupErrorf("%s", completed)
+		switch view.Status {
+		case "pending", "running", "resuming", "failed", "manual-recovery-required", "reconciled", "cancelled", "complete":
+		default:
+			return setupErrorf("Cannot verify first-run journal safety at %s: unsupported journal status", s.Cfg.JournalPath)
+		}
 	}
-	return nil
+	if view != nil {
+		journal := &opjournal.OperationJournal{Path: s.Cfg.JournalPath, Value: raw}
+		_, pendingCompletion := raw["pendingCompletion"]
+		if view.Status == "complete" || pendingCompletion || journal.StepComplete("final-state") ||
+			(view.CurrentStep != nil && *view.CurrentStep == "final-state") {
+			return setupErrorf("%s", completed)
+		}
+		if view.Status != "cancelled" {
+			return nil
+		}
+	}
+	return s.requireFreshEnrollment()
 }
 
 // toAny converts a typed document to the generic form opjournal stores.

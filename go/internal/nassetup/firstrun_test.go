@@ -2,6 +2,7 @@ package nassetup
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,6 +26,8 @@ func applianceRunner(t *testing.T, s *Setup, runner *fakeRunner) {
 	runner.handler = func(argv []string, opts RunOpts, input string) (Completed, error) {
 		line := strings.Join(argv, " ")
 		switch {
+		case argv[0] == "install" && len(argv) > 2 && argv[1] == "-d":
+			mustOK(t, os.MkdirAll(argv[len(argv)-1], 0o750))
 		case argv[0] == "install" && len(argv) > 2 && argv[1] == "-m":
 			src, dst := argv[len(argv)-2], argv[len(argv)-1]
 			if strings.HasPrefix(src, "/dev/") {
@@ -171,6 +174,79 @@ func TestFirstRunSkippingPreflightCompletesUnverified(t *testing.T) {
 	mustOK(t, err)
 	if report.Status != "complete-unverified" || report.Preflight || f.runner.find("nas-preflight") != nil {
 		t.Fatalf("%+v", report)
+	}
+}
+
+func TestFirstRunRecoversCompletionWithoutReplayingProvisioning(t *testing.T) {
+	for _, boundary := range []string{"before-state", "after-final-state", "after-journal-complete"} {
+		t.Run(boundary, func(t *testing.T) {
+			f := newFirstRunFixture(t)
+			f.args.SkipPreflight = true
+			original, err := f.s.FirstRun(f.args)
+			mustOK(t, err)
+			journal := readJSON(t, f.s.Cfg.JournalPath)
+			switch boundary {
+			case "before-state":
+				journal["pendingCompletion"], journal["status"] = journal["result"], "running"
+				delete(journal["steps"].(map[string]any), "final-state")
+				delete(journal, "result")
+			case "after-final-state":
+				journal["status"] = "running"
+				delete(journal, "result")
+			}
+			writeJSON(t, f.s.Cfg.JournalPath, journal)
+			mustOK(t, os.Remove(f.s.Cfg.StatePath))
+			mustOK(t, os.Remove(f.s.Cfg.FirstStartStatusPath))
+			f.runner.calls = nil
+			for range 2 {
+				result, err := f.s.FirstRun(f.args)
+				mustOK(t, err)
+				if result.CompletedAt != original.CompletedAt || result.Status != "complete-unverified" {
+					t.Fatalf("recovery produced a different completion: %+v", result)
+				}
+			}
+			if got := readJSON(t, f.s.Cfg.JournalPath); got["status"] != "complete" || got["pendingCompletion"] != nil {
+				t.Fatalf("completion journal not finalized: %v", got["status"])
+			}
+			if f.runner.findLine("nas-secrets init") != nil || f.runner.findLine("-- nas-setup-storage") != nil ||
+				f.runner.findLine("nas-identity-sync apply-accounts") != nil {
+				t.Fatal("recovery replayed provisioning")
+			}
+			if status := readJSON(t, f.s.Cfg.FirstStartStatusPath); status["provisioningComplete"] != true ||
+				status["verification"] != "preflight-skipped" || status["protectedServicesActive"] != true {
+				t.Fatalf("completion status = %v", status)
+			}
+		})
+	}
+}
+
+func TestFirstRunCanRetryActivationAfterProvisioningIsComplete(t *testing.T) {
+	f := newFirstRunFixture(t)
+	activationErr := errors.New("simulated failure starting protected target")
+	fixture := f.runner.handler
+	f.runner.handler = func(argv []string, opts RunOpts, input string) (Completed, error) {
+		if strings.Join(argv, " ") == "systemctl start nas-protected-services.target" {
+			if raw, err := os.ReadFile(f.s.Cfg.JournalPath); err == nil && strings.Contains(string(raw), `"currentStep": null`) {
+				return Completed{}, activationErr
+			}
+		}
+		return fixture(argv, opts, input)
+	}
+	if _, err := f.s.FirstRun(f.args); !errors.Is(err, activationErr) {
+		t.Fatalf("first run error = %v, want activation failure", err)
+	}
+	if status := readJSON(t, f.s.Cfg.FirstStartStatusPath); status["provisioningComplete"] != true ||
+		status["verification"] != "preflight-passed" || status["protectedServicesActive"] != nil {
+		t.Fatalf("activation was reported as confirmed: %v", status)
+	}
+	f.runner.handler, f.runner.calls = fixture, nil
+	_, err := f.s.FirstRun(f.args)
+	mustOK(t, err)
+	if f.runner.findLine("nas-secrets init") != nil {
+		t.Fatal("retry replayed provisioning")
+	}
+	if status := readJSON(t, f.s.Cfg.FirstStartStatusPath); status["protectedServicesActive"] != true {
+		t.Fatalf("activation was not reported: %v", status)
 	}
 }
 
@@ -380,6 +456,32 @@ func TestSetupStateMatchesIgnoresOnlyTimestamps(t *testing.T) {
 	mustOK(t, os.WriteFile(s.Cfg.StatePath, []byte(`{"status":"complete","surprise":1}`), 0o600))
 	if s.setupStateMatches(report) {
 		t.Fatal("an unknown field in the state is rejected")
+	}
+}
+
+func TestFailedSetupStateWriteLeavesExistingReportIntact(t *testing.T) {
+	s, runner, _ := newTestSetup(t)
+	applianceRunner(t, s, runner)
+	original := completedReport("a")
+	mustOK(t, s.writeState(original))
+	fixture := runner.handler
+	failed := errors.New("injected install failure after a partial copy")
+	runner.handler = func(argv []string, opts RunOpts, input string) (Completed, error) {
+		if len(argv) > 2 && argv[0] == "install" && argv[1] == "-m" {
+			mustOK(t, os.WriteFile(argv[len(argv)-1], []byte("partial"), 0o600))
+			return Completed{}, failed
+		}
+		return fixture(argv, opts, input)
+	}
+	if err := s.writeState(completedReport("b")); !errors.Is(err, failed) {
+		t.Fatalf("writeState error = %v, want install failure", err)
+	}
+	if !s.setupStateMatches(original) {
+		t.Fatal("a partial copy changed the prior completion report")
+	}
+	staged, err := filepath.Glob(filepath.Join(filepath.Dir(s.Cfg.StatePath), ".first-run-state-*"))
+	if err != nil || len(staged) != 0 {
+		t.Fatalf("staged setup state left behind: %v, %v", staged, err)
 	}
 }
 

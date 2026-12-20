@@ -68,8 +68,10 @@ valid_cases=(
 # AllowGroups/DenyGroups wildcard and negation cases are decided by pattern
 # matching rather than by a single configuration, so evaluate them directly.
 nix eval --impure --json --expr '
+  let flake = builtins.getFlake (toString ./.); in
   import ./tests/nixos/install-readiness-eval.nix {
-    lib = (builtins.getFlake (toString ./.)).inputs.nixpkgs.lib;
+    lib = flake.inputs.nixpkgs.lib;
+    readyFixture = flake.nixosConfigurations.nas-ci-ready;
   }
 '
 nix eval --impure --json --expr '

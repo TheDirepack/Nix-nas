@@ -1,4 +1,4 @@
-{ config, lib, pkgs, nasInternal ? null, ... }:
+{ config, lib, pkgs, nasInternal ? null, nasInstallationReadyTestFixture ? false, ... }:
 
 let
   cfg = config.nas;
@@ -185,7 +185,7 @@ in
       ++ lib.optional (cfg.installationReady && cfg.hostPolicy.consoleRecoveryVerified && !sshRecoveryConfigured)
         "installationReady relies on the operator-attested console/KVM recovery path because no administrator SSH key recovery path is configured.";
 
-    systemd.services.nas-installation-input-validation = lib.mkIf (cfg.installationReady && !cfg.testing.installationReadyFixture) {
+    systemd.services.nas-installation-input-validation = lib.mkIf (cfg.installationReady && !nasInstallationReadyTestFixture) {
       description = "Validate installation-ready NAS secret and bootstrap inputs";
       before = [ "nas-protected-services.target" ];
       serviceConfig = {
@@ -201,7 +201,7 @@ in
       };
     };
 
-    systemd.targets.nas-protected-services = lib.mkIf (cfg.installationReady && !cfg.testing.installationReadyFixture) {
+    systemd.targets.nas-protected-services = lib.mkIf (cfg.installationReady && !nasInstallationReadyTestFixture) {
       requires = [ "nas-installation-input-validation.service" ];
       after = [ "nas-installation-input-validation.service" ];
     };

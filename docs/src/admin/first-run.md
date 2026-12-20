@@ -23,6 +23,18 @@ states in `nas-setup status`:
   skipped through the CLI; or
 - `complete`: the completed plan and authority probes are verified.
 
+The status reports provisioning completion, final preflight, and observed
+protected-service activity separately. If activation fails after provisioning,
+retry the same reviewed plan and digest from the console or SSH. When the
+completion evidence matches, this resumes activation and republishes status
+without recreating the KeePassXC database or repeating storage or account work.
+
+An installation-ready system requires matching installer records in
+`/etc/nas-setup` and `/var/lib/nas-setup` to start provisioning. Setup records
+the start in both locations and in its journal before making provisioning
+changes. If all setup evidence disappears or the enrollment copies disagree,
+first start stops and directs you to [Recover missing setup evidence](storage-recovery.md#recover-missing-setup-evidence).
+
 The defaults are:
 
 ```nix
