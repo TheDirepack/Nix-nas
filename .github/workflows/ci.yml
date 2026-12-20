@@ -475,7 +475,7 @@ jobs:
   qualification:
     name: Qualification gate
     if: ${{ !cancelled() }}
-    needs: [prerequisites, static-code, static-shell, static-nix, unit, security, nonroot, cockpit]
+    needs: [prerequisites, static-code, static-shell, static-nix, gobra, unit, security, nonroot, cockpit]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -489,10 +489,14 @@ jobs:
             "static-code=${{ needs.static-code.result }}" \
             "static-shell=${{ needs.static-shell.result }}" \
             "static-nix=${{ needs.static-nix.result }}" \
+            "gobra=${{ needs.gobra.result }}" \
             "unit=${{ needs.unit.result }}" \
             "security=${{ needs.security.result }}" \
             "nonroot=${{ needs.nonroot.result }}" \
             "cockpit=${{ needs.cockpit.result }}"
+          for result in '${{ needs.prerequisites.result }}' '${{ needs.static-code.result }}' '${{ needs.static-shell.result }}' '${{ needs.static-nix.result }}' '${{ needs.gobra.result }}' '${{ needs.unit.result }}' '${{ needs.security.result }}' '${{ needs.nonroot.result }}' '${{ needs.cockpit.result }}'; do
+            [[ "$result" == success ]] || exit 1
+          done
 
   # Draft PRs and fast dispatches stop after source and browser qualification.
   # Ready PRs, main pushes, schedules, and explicit installer/full dispatches
@@ -801,16 +805,13 @@ jobs:
           retention-days: 7
           path: ${{ runner.temp }}/final-vm-evidence
 
-  # Stage 6a: long smart-fuzz searches never run per commit; operators request
-  # them explicitly through the full dispatch tier after deterministic
-  # qualification has succeeded.
+  # Long source qualification remains opt-in and runs alongside VM checks.
   source-fuzz:
     name: Final source fuzz and property qualification
     if: >-
-      !cancelled() && needs.integration.result == 'success' &&
-      needs.browser.result == 'success' && needs.installer.result == 'success' &&
+      !cancelled() && needs.qualification.result == 'success' &&
       github.event_name == 'workflow_dispatch' && github.event.inputs.test-tier == 'full'
-    needs: [integration, browser, installer]
+    needs: [qualification]
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     steps:
@@ -825,13 +826,13 @@ jobs:
           set -o pipefail
           nix develop .#test -c ./scripts/run-fuzz.py --jobs 6 \
             2>&1 | tee fuzz-evidence/source-fuzz.log
-      - name: Retain source fuzz failure evidence
-        if: failure()
+      - name: Retain source fuzz evidence
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: source-fuzz-evidence
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 14
           path: fuzz-evidence/source-fuzz.log
 
   # Native controls exercise the pinned scanner against local fixtures and do
@@ -946,7 +947,7 @@ jobs:
         with:
           name: installed-security-evidence
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 14
           path: |
             installed-command-fuzz.json
             http-adversarial.json
@@ -957,6 +958,23 @@ jobs:
         env:
           CI_REPORT_TITLE: Installed appliance adversarial qualification
         run: |
+          if [[ -f zap-report/final-vm/logs/results.tsv ]]; then
+            python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          rows = []
+          for line in Path('zap-report/final-vm/logs/results.tsv').read_text().splitlines():
+              fields = line.split('\t', 6)
+              if len(fields) != 7 or fields[0] != 'zap' or fields[1] not in {'public', 'cockpit', 'unauthenticated', 'authenticated'} or not fields[3].isdigit():
+                  raise SystemExit('Invalid installed security subcheck results')
+              rows.append((fields[1], int(fields[3])))
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as summary:
+              summary.write('\n### Installed security subchecks\n\n| Check | Exit code |\n| --- | --- |\n')
+              for name, code in rows:
+                  summary.write(f'| {name} | {code} |\n')
+          PY
+          fi
           python3 scripts/ci-check-report.py \
             "installed-command=${{ steps.installed-command.outcome }}" \
             "zap=${{ steps.zap.outcome }}"

@@ -207,8 +207,10 @@ class GoToolingTests(unittest.TestCase):
                         self.assertRegex(source, r"(?m)^// \+gobra$")
                 self.assertNotIn("input_files", config, "an input file filter can silently narrow proof coverage")
                 self.assertNotIn("exclude", config, "an exclusion can silently narrow proof coverage")
-        request_config = json.loads((go / "internal/v2request/gobra.json").read_text(encoding="utf-8"))
-        self.assertTrue(request_config.get("check_consistency"))
+        for package in ("internal/v2request", "cmd/nas-v2"):
+            with self.subTest(consistency=package):
+                config = json.loads((go / package / "gobra.json").read_text(encoding="utf-8"))
+                self.assertTrue(config.get("check_consistency"))
 
         script = (ROOT / "scripts/gobra-check.sh").read_text(encoding="utf-8")
         declared = re.search(r"negative_packages=\((.*?)\)", script, re.S)

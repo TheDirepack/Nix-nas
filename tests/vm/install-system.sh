@@ -60,6 +60,8 @@ nixos-install \
   --option cores 2 \
   --option warn-dirty false
 
+bash "$SOURCE/scripts/enroll-installation.sh" "$TARGET"
+
 # A second declarative install onto the mounted root must be non-destructive to
 # unrelated persistent state. This catches install scripts that accidentally
 # assume an empty filesystem after the partitioning stage.

@@ -43,6 +43,8 @@ func TestCompletedFirstRunGuard(t *testing.T) {
 		{"cancelled journal is reusable", nil, journalDocument("cancelled", ""), false, false},
 		{"resuming journal without state", nil, journalDocument("resuming", ""), false, false},
 		{"pending journal without state", nil, journalDocument("pending", ""), false, false},
+		{"journal unknown status", nil, journalDocument("unknown", ""), false, true},
+		{"incomplete foreign journal", nil, journalDocument("running", "", func(d map[string]any) { d["workflow"] = "other" }), false, true},
 		{"nothing", nil, nil, false, false},
 	}
 	for _, tc := range cases {
@@ -69,6 +71,34 @@ func TestCompletedFirstRunGuard(t *testing.T) {
 				if len(runner.calls) != 0 {
 					t.Fatalf("mutation before the guard: %v", runner.lines())
 				}
+			}
+		})
+	}
+}
+
+func TestBootstrapAdmissionCommandReadsWithoutMutating(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		journal any
+		corrupt bool
+		want    int
+	}{
+		{"clean", nil, false, 0},
+		{"incomplete", journalDocument("running", ""), false, 0},
+		{"complete", journalDocument("complete", ""), false, 1},
+		{"corrupt", nil, true, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, runner, _ := newTestSetup(t)
+			if tc.journal != nil {
+				writeJSON(t, s.Cfg.JournalPath, tc.journal)
+			}
+			if tc.corrupt {
+				mustOK(t, os.WriteFile(s.Cfg.JournalPath, []byte("{"), 0o600))
+			}
+			code, _, _ := runCLI(t, s, "", "check-bootstrap-admission")
+			if code != tc.want || len(runner.calls) != 0 {
+				t.Fatalf("code=%d calls=%v", code, runner.lines())
 			}
 		})
 	}
@@ -112,6 +142,53 @@ func TestCrashBetweenStateWriteAndFinalStateRecordStillRecovers(t *testing.T) {
 	}
 }
 
+func TestAcknowledgedCompletionRecoveryIsIdempotent(t *testing.T) {
+	s, _, _ := newTestSetup(t)
+	report := completedReport("a")
+	journal, err := opjournal.Open(s.Cfg.JournalPath, Workflow, "digest", map[string]any{"planDigest": report.PlanDigest.String()})
+	mustOK(t, err)
+	mustOK(t, journal.StartStep("final-state"))
+	mustOK(t, journal.FailStep("final-state", "completion interrupted", true))
+	_, err = opjournal.AcknowledgeManualRecovery(s.Cfg.JournalPath, Workflow, "reviewed completion")
+	mustOK(t, err)
+	mustOK(t, s.finishInterruptedSetupJournal(&report))
+	mustOK(t, s.finishInterruptedSetupJournal(&report))
+	if got := readJSON(t, s.Cfg.JournalPath)["status"]; got != "complete" {
+		t.Fatalf("status = %v", got)
+	}
+}
+
+func TestAcknowledgedCompletionRequiresMatchingEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		digest any
+		step   string
+	}{
+		{"different plan", "different", "final-state"},
+		{"malformed plan", map[string]any{}, "final-state"},
+		{"different step", "a", "storage"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _, _ := newTestSetup(t)
+			report := completedReport("a")
+			digest := tc.digest
+			if tc.name == "different step" {
+				digest = report.PlanDigest.String()
+			}
+			journal, err := opjournal.Open(s.Cfg.JournalPath, Workflow, "digest", map[string]any{"planDigest": digest})
+			mustOK(t, err)
+			mustOK(t, journal.StartStep(tc.step))
+			mustOK(t, journal.FailStep(tc.step, "interrupted", true))
+			_, err = opjournal.AcknowledgeManualRecovery(s.Cfg.JournalPath, Workflow, "reviewed")
+			mustOK(t, err)
+			mustErr(t, s.finishInterruptedSetupJournal(&report), "does not match")
+			if got := readJSON(t, s.Cfg.JournalPath)["status"]; got != "reconciled" {
+				t.Fatalf("status = %v", got)
+			}
+		})
+	}
+}
+
 func TestManualRecoveryJournalIsNotCompletedFromState(t *testing.T) {
 	s, _, _ := newTestSetup(t)
 	journal, err := opjournal.Open(s.Cfg.JournalPath, Workflow, "digest", nil)
@@ -124,6 +201,15 @@ func TestManualRecoveryJournalIsNotCompletedFromState(t *testing.T) {
 	}
 	writeJSON(t, s.Cfg.JournalPath, map[string]any{"schemaVersion": 1, "workflow": "other", "status": "running"})
 	mustErr(t, s.finishInterruptedSetupJournal(&report), "another operation")
+}
+
+func TestCompletedStateAndJournalMustAgree(t *testing.T) {
+	s, _, _ := newTestSetup(t)
+	report := completedReport("a")
+	journal, err := opjournal.Open(s.Cfg.JournalPath, Workflow, "fingerprint", nil)
+	mustOK(t, err)
+	mustOK(t, journal.Complete(map[string]any{"planDigest": mustDigest("b").String()}))
+	mustErr(t, s.finishInterruptedSetupJournal(&report), "does not match")
 }
 
 func TestCorruptOrUnreadableStateFailsClosedWithoutRestartingSetup(t *testing.T) {

@@ -215,9 +215,7 @@ class CiWorkflowGraphTests(unittest.TestCase):
 
     def test_qualification_gate_joins_all_parallel_checks_once(self) -> None:
         gate = self.jobs["qualification"]
-        # Proofs gate the pipeline summary, not VM preparation, so the longest
-        # proof shard no longer serializes in front of runtime qualification.
-        expected = {"prerequisites", *(self.PARALLEL - {"gobra"})}
+        expected = {"prerequisites", *self.PARALLEL}
         self.assertEqual(self.needs(gate), expected)
         self.assertIn("gobra", self.needs(self.jobs["summary"]))
         summary = (ROOT / "scripts/ci-summary.py").read_text(encoding="utf-8")
@@ -226,6 +224,7 @@ class CiWorkflowGraphTests(unittest.TestCase):
         text = self.run_text(gate)
         for name in expected:
             self.assertIn(f"needs.{name}.result", text)
+        self.assertIn('[[ "$result" == success ]] || exit 1', text)
 
     def test_cockpit_builds_once_and_prepare_consumes_the_artifact(self) -> None:
         cockpit = self.serialized(self.jobs["cockpit"])
@@ -568,6 +567,20 @@ class CiWorkflowGraphTests(unittest.TestCase):
         self.assertIn("test-tier == 'full'", fuzz_if)
         for event in ("pull_request", "schedule", "github.event_name == 'push'"):
             self.assertNotIn(event, fuzz_if)
+        self.assertIn("needs.qualification.result == 'success'", fuzz_if)
+        evidence = next(step for step in fuzz["steps"] if step.get("name") == "Retain source fuzz evidence")
+        self.assertEqual(evidence["if"], "always()")
+        self.assertEqual(evidence["with"]["if-no-files-found"], "error")
+
+    def test_installed_security_summary_surfaces_existing_subcheck_results(self) -> None:
+        report = next(
+            step
+            for step in self.jobs["installed-security"]["steps"]
+            if step.get("name") == "Report all installed-security failures"
+        )
+        self.assertIn("zap-report/final-vm/logs/results.tsv", report["run"])
+        self.assertIn("| {name} | {code} |", report["run"])
+        self.assertNotIn("--tail-lines", report["run"])
 
     def test_console_evidence_is_retained_outside_hidden_cache_directories(self) -> None:
         installer = self.serialized(self.jobs["installer"])
@@ -628,7 +641,7 @@ class CiWorkflowGraphTests(unittest.TestCase):
         )
         self.assertEqual(
             self.needs(self.jobs["source-fuzz"]),
-            {"integration", "browser", "installer"},
+            {"qualification"},
         )
         self.assertEqual(
             self.needs(self.jobs["installed-security"]),

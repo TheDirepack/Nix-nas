@@ -6,6 +6,8 @@ The manual-release workflow described in [`automated-releases.md`](automated-rel
 
 No checklist item may be satisfied with evidence from a different commit. If code, configuration, generated frontend bytes, lockfiles, or release tooling changes, rerun the affected qualification gates.
 
+Complete packaging is currently disabled. The existing packaging path embeds its evidence in the archive before calculating the archive digest, so that evidence cannot identify the final archive without changing it. A future install-ready path must first produce an immutable candidate, qualify that exact candidate and commit, and verify externally retained evidence for every mandatory check before finalizing or publishing the same bytes. Commit-matched text files alone do not establish those results. Source-only development packaging remains available.
+
 Apply the [first appliance release scope](release-scope.md) to the designation.
 Retain a boot-device replacement drill with an intact data pool and restored
 identity/secrets/application artifacts, plus independent backup restoration.

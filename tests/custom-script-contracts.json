@@ -291,6 +291,14 @@
         "tests/test_maintainer_scripts.py"
       ]
     },
+    "scripts/enroll-installation.sh": {
+      "source": "scripts/enroll-installation.sh",
+      "sourceFuzzStrategy": "unknown-option",
+      "systemTest": "tests/vm/install-system.sh",
+      "tests": [
+        "tests/test_installation_enrollment_script.py"
+      ]
+    },
     "scripts/fuzz-executables.py": {
       "source": "scripts/fuzz-executables.py",
       "sourceFuzzStrategy": "unknown-option",
@@ -498,7 +506,6 @@
       ]
     }
   },
-  "pythonModules": {
-  },
+  "pythonModules": {},
   "schemaVersion": 3
 }

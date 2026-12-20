@@ -172,9 +172,10 @@ Then copy the edited source to its permanent location on the new system and inst
 mkdir -p /mnt/etc/nixos
 cp -a /root/nixos-nas /mnt/etc/nixos/nixos-nas
 nixos-install --root /mnt --flake path:/mnt/etc/nixos/nixos-nas#nas --no-root-passwd
+bash /mnt/etc/nixos/nixos-nas/scripts/enroll-installation.sh /mnt
 ```
 
-`.#nas` means "the configuration named `nas` in this repository's `flake.nix`". The install builds a large closure and takes a long time. `--no-root-passwd` is intentional: the root account stays locked and you sign in as the bootstrap administrator described below. Then reboot into the installed system and remove the USB stick:
+`.#nas` means "the configuration named `nas` in this repository's `flake.nix`". The install builds a large closure and takes a long time. `--no-root-passwd` keeps the root account locked. Run enrollment once from the installer on the newly installed system disk. For an existing appliance, follow [Recover missing setup evidence](storage-recovery.md#recover-missing-setup-evidence) before attempting first start. Then reboot into the installed system and remove the USB stick:
 
 ```console
 reboot

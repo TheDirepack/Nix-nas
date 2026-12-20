@@ -65,6 +65,8 @@ type Config struct {
 	SyncthingEnabled       bool
 	StatePath              string
 	JournalPath            string
+	InstallationEvidence   [2]string
+	RequireEnrollment      bool
 	FirstStartStatusPath   string
 	ManagedServicesControl string
 	ManagedServicesDesired string
@@ -130,6 +132,8 @@ func ConfigFromEnv() (Config, error) {
 		SyncthingEnabled:       os.Getenv("NAS_SYNCTHING_ENABLE") == "1",
 		StatePath:              envString("NAS_SETUP_STATE", "/var/lib/nas-setup/state.json"),
 		JournalPath:            envString("NAS_SETUP_JOURNAL", "/var/lib/nas-setup/first-run-journal.json"),
+		InstallationEvidence:   [2]string{"/etc/nas-setup", "/var/lib/nas-setup"},
+		RequireEnrollment:      os.Getenv("NAS_REQUIRE_INSTALLATION_ENROLLMENT") == "1",
 		FirstStartStatusPath:   envString("NAS_FIRST_START_STATUS", "/var/lib/nas-first-start/status.json"),
 		ManagedServicesControl: envString("NAS_MANAGED_SERVICES_CONTROL", "nas-managed-services-control"),
 		ManagedServicesDesired: envString("NAS_V2_DESIRED", "/var/lib/nas-control/services.yaml"),

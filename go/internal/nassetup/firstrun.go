@@ -10,6 +10,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/firstrunrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/firststartrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
+	"github.com/TheDirepack/Nix-nas/go/internal/naslog"
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournal"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
@@ -343,6 +344,9 @@ func (s *Setup) firstRunLocked(args FirstRunArgs) (*setupReport, error) {
 			return nil, err
 		}
 	}
+	if err := s.consumeEnrollment(); err != nil {
+		return nil, err
+	}
 	return run.execute()
 }
 
@@ -669,6 +673,15 @@ func (r *firstRun) finalState(prev preflightDone) (*setupReport, error) {
 		Accounts: prev.applied, ShareDirectories: prev.directories, Syncthing: prev.synced,
 		Services: prev.services, Identity: prev.identity, Preflight: prev.ran, Journal: r.s.Cfg.JournalPath,
 	}
+	recorded, err := toAny(report)
+	if err != nil {
+		return nil, err
+	}
+	// Persist the completed provisioning evidence before publishing state.json.
+	r.journal.Value["pendingCompletion"] = naslog.Sanitize(recorded)
+	if err := r.journal.Save(); err != nil {
+		return nil, err
+	}
 	if _, err := runStage(r.journal, firstrunrule.StepFinal, stage[setupReport]{postcondition: r.s.setupStateMatches}, func() (setupReport, error) {
 		return report, r.s.writeState(report)
 	}); err != nil {
@@ -680,20 +693,8 @@ func (r *firstRun) finalState(prev preflightDone) (*setupReport, error) {
 		}
 		return nil, setupErrorf("Final setup state could not be verified")
 	}
-	recorded, err := toAny(report)
-	if err != nil {
-		return nil, err
-	}
+	delete(r.journal.Value, "pendingCompletion")
 	if err := r.journal.Complete(recorded); err != nil {
-		return nil, err
-	}
-	message := "Initial setup completed without final preflight verification."
-	if prev.ran {
-		message = "Initial appliance setup is complete."
-	}
-	published := baseStatus(status, r.s.configPathForJournal(r.args.Config))
-	published.PlanDigest, published.CompletedAt, published.Message = r.digest.String(), &completedAt, message
-	if err := r.s.publishFirstStartStatus(published); err != nil {
 		return nil, err
 	}
 	return &report, nil
@@ -802,7 +803,8 @@ func (s *Setup) writeState(report setupReport) error {
 		return err
 	}
 	encoded = append(bytes.TrimRight(encoded, "\n"), '\n')
-	if _, err := s.runRoot([]string{"install", "-d", "-m", "0770", "-o", "root", "-g", "wheel", filepath.Dir(s.Cfg.StatePath)}, RunOpts{}); err != nil {
+	directory := filepath.Dir(s.Cfg.StatePath)
+	if _, err := s.runRoot([]string{"install", "-d", "-m", "0770", "-o", "root", "-g", "wheel", directory}, RunOpts{}); err != nil {
 		return err
 	}
 	temporary, err := os.CreateTemp("", "nas-setup-state-*")
@@ -817,8 +819,28 @@ func (s *Setup) writeState(report setupReport) error {
 	if err := temporary.Close(); err != nil {
 		return err
 	}
-	_, err = s.runRoot([]string{"install", "-m", "0640", "-o", "root", "-g", "wheel", temporary.Name(), s.Cfg.StatePath}, RunOpts{})
-	return err
+	staged, err := os.CreateTemp(directory, ".first-run-state-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(staged.Name())
+	if err := staged.Close(); err != nil {
+		return err
+	}
+	if _, err := s.runRoot([]string{"install", "-m", "0640", "-o", "root", "-g", "wheel", temporary.Name(), staged.Name()}, RunOpts{}); err != nil {
+		return err
+	}
+	file, err := os.Open(staged.Name())
+	if err != nil {
+		return err
+	}
+	if err := errors.Join(file.Sync(), file.Close()); err != nil {
+		return err
+	}
+	if err := os.Rename(staged.Name(), s.Cfg.StatePath); err != nil {
+		return err
+	}
+	return nascommon.FsyncDirectory(directory)
 }
 
 // FirstRun performs the idempotent first-time appliance setup.
@@ -837,14 +859,25 @@ func (s *Setup) FirstRun(args FirstRunArgs) (*setupReport, error) {
 		if recorded, err = s.completedSetupReport(); err != nil {
 			return err
 		}
+		restoreState := recorded == nil
+		if recorded == nil {
+			if recorded, err = s.completionFromJournal(); err != nil {
+				return err
+			}
+		}
 		switch firstrunrule.Resume(recorded != nil, recorded != nil && recorded.PlanDigest.Equal(args.ConfirmPlanDigest)) {
 		case firstrunrule.Run:
 			result, err = s.firstRunLocked(args)
 			return err
 		case firstrunrule.Finish:
-			// The code after the switch finishes the recorded run's journal.
+			// The code after the switch restores state (if needed) and finishes the recorded run's journal.
 		case firstrunrule.RefuseDifferent:
 			return setupErrorf("Initial setup already completed with a different plan; reconcile the configuration before retrying")
+		}
+		if restoreState {
+			if err := s.writeState(*recorded); err != nil {
+				return err
+			}
 		}
 		if err := s.finishInterruptedSetupJournal(recorded); err != nil {
 			return err
@@ -855,21 +888,46 @@ func (s *Setup) FirstRun(args FirstRunArgs) (*setupReport, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.runRoot([]string{"systemctl", "start", "nas-protected-services.target"}, RunOpts{}); err != nil {
-		return nil, err
+	if result == nil {
+		return nil, setupErrorf("First-run work finished without a completion report")
 	}
-	active, err := s.runRootNoninteractive([]string{"systemctl", "is-active", "--quiet", "nas-protected-services.target"}, RunOpts{NoCheck: true})
-	if err != nil {
-		return nil, err
-	}
-	if active.ReturnCode != 0 {
-		return nil, setupErrorf("Protected services did not become active after first-start released its locks")
-	}
-	if recorded != nil {
-		// Publish current configuration and authority health after recovery.
-		if _, err := s.prepareFirstStart(args.Config); err != nil {
+	activationErr := s.activateProtectedServices()
+	if activationErr != nil || recorded == nil {
+		state := stateStatus{Status: result.Status, PlanDigest: result.PlanDigest.String(), CompletedAt: &result.CompletedAt}
+		published := completionStatus(state, s.configPathForJournal(args.Config))
+		if activationErr == nil {
+			active := true
+			published.ProtectedServicesActive = &active
+		} else {
+			published.Message = "Initial provisioning is complete. Protected service activation could not be confirmed."
+		}
+		if err := errors.Join(activationErr, s.publishFirstStartStatus(published)); err != nil {
 			return nil, err
 		}
+		return result, nil
+	}
+	// Publish current configuration and authority health after recovery.
+	if _, err := s.prepareFirstStart(args.Config); err != nil {
+		return nil, err
 	}
 	return result, nil
+}
+
+func (s *Setup) protectedServicesActive() (bool, error) {
+	active, err := s.runRootNoninteractive([]string{"systemctl", "is-active", "--quiet", "nas-protected-services.target"}, RunOpts{NoCheck: true})
+	return active.ReturnCode == 0, err
+}
+
+func (s *Setup) activateProtectedServices() error {
+	if _, err := s.runRoot([]string{"systemctl", "start", "nas-protected-services.target"}, RunOpts{}); err != nil {
+		return err
+	}
+	active, err := s.protectedServicesActive()
+	if err != nil {
+		return err
+	}
+	if !active {
+		return setupErrorf("Protected services did not become active after first-start released its locks")
+	}
+	return nil
 }

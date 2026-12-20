@@ -1,4 +1,4 @@
-{ config, lib, pkgs, nasInternal, ... }:
+{ config, lib, pkgs, nasInternal, nasInstallationReadyTestFixture, ... }:
 
 let
   inherit (nasInternal)
@@ -16,7 +16,10 @@ let
     supportedHostSystems
     vmStoragePath
   ;
-  backupPolicy = import ../internal/backup-policy.nix { inherit lib; } cfg;
+  backupPolicy = import ../internal/backup-policy.nix {
+    inherit lib;
+    requireIndependentCopy = !nasInstallationReadyTestFixture;
+  } cfg;
 in
 {
   config = {
@@ -217,7 +220,7 @@ in
         message = "networking.hostId must be a unique stable eight-hex-digit value.";
       }
       {
-        assertion = !cfg.installationReady || cfg.testing.installationReadyFixture || rootFilesystemConfigured;
+        assertion = !cfg.installationReady || nasInstallationReadyTestFixture || rootFilesystemConfigured;
         message = "Declare the actual root filesystem before installation; the evaluated configuration has no root filesystem entry.";
       }
       {
@@ -225,7 +228,7 @@ in
         message = "Configure and verify a boot loader in local.nix before installation (systemd-boot for UEFI or GRUB where appropriate).";
       }
       {
-        assertion = !cfg.installationReady || cfg.testing.installationReadyFixture || cfg.zfsImportAtBoot;
+        assertion = !cfg.installationReady || nasInstallationReadyTestFixture || cfg.zfsImportAtBoot;
         message = "Enable nas.zfsImportAtBoot only after the pool and child dataset have been created and verified.";
       }
     ];

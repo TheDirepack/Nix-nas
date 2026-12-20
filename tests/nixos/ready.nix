@@ -1,6 +1,8 @@
 { lib, pkgs, ... }:
 
 {
+  imports = [ ./installation-ready-fixture.nix ];
+
   networking.hostId = lib.mkForce "c1a05eed";
   networking.interfaces.eth0.useDHCP = true;
   boot.loader.systemd-boot.enable = lib.mkForce true;
@@ -8,7 +10,6 @@
 
   nas = {
     installationReady = lib.mkForce true;
-    testing.installationReadyFixture = true;
     hostPolicy.consoleRecoveryVerified = true;
     trustedInterfaces = lib.mkForce [ "eth0" ];
     zfsImportAtBoot = lib.mkForce true;

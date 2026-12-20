@@ -1,4 +1,4 @@
-{ lib }:
+{ lib, readyFixture }:
 
 let
   keyedAdministrator = {
@@ -6,6 +6,14 @@ let
     extraGroups = [ "nas-administrators" ];
     openssh.authorizedKeys.keys = [ "ssh-ed25519 TestFixtureOnlyKeyMaterial" ];
   };
+  production = readyFixture.extendModules {
+    modules = [ { _module.args.nasInstallationReadyTestFixture = lib.mkForce false; } ];
+  };
+  fixtureServices = readyFixture.config.systemd.services;
+  productionServices = production.config.systemd.services;
+  requiresIndependentBackup = config:
+    lib.any (condition: !condition.assertion && lib.hasInfix "installationReady requires an off-pool Restic" condition.message)
+      config.assertions;
   evaluate = {
     users ? { admin = keyedAdministrator; },
     groups ? { },
@@ -36,6 +44,17 @@ let
     in
     (builtins.head evaluated.config.assertions).assertion;
   checks = {
+    noPublicFixtureSwitch = !(production.options.nas.testing ? installationReadyFixture);
+    runtimeInputGuardIsAProductionDependency =
+      !(fixtureServices ? nas-installation-input-validation)
+      && productionServices ? nas-installation-input-validation
+      && lib.elem "nas-installation-input-validation.service" production.config.systemd.targets.nas-protected-services.requires;
+    caddyRequiresTheProductionNetworkGuard =
+      !(fixtureServices ? nas-management-network-guard)
+      && productionServices ? nas-management-network-guard
+      && lib.elem "nas-management-network-guard.service" productionServices.caddy.requires;
+    independentBackupRequirementIsProductionDefault =
+      !(requiresIndependentBackup readyFixture.config) && requiresIndependentBackup production.config;
     supplementaryAdministrator = evaluate { };
     primaryAdministrator = evaluate {
       users.admin = keyedAdministrator // { group = "nas-administrators"; extraGroups = [ ]; };
