@@ -1,3 +1,4 @@
 {
-  "only_files_with_header": true
+  "only_files_with_header": true,
+  "check_consistency": true
 }
