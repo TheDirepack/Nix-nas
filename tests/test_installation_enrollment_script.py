@@ -47,7 +47,10 @@ class InstallationEnrollmentScriptTests(unittest.TestCase):
     def test_enrolls_matching_markers_and_refuses_repeat(self):
         result = self.run_script()
         self.assertEqual(result.returncode, 0, result.stderr)
-        markers = [self.target / "etc/nas-setup/installation-enrollment", self.target / "var/lib/nas-setup/installation-enrollment"]
+        markers = [
+            self.target / "etc/nas-setup/installation-enrollment",
+            self.target / "var/lib/nas-setup/installation-enrollment",
+        ]
         self.assertRegex(markers[0].read_text(), r"^[0-9a-f-]{36}\n$")
         self.assertEqual(markers[0].read_text(), markers[1].read_text())
         repeat = self.run_script()
