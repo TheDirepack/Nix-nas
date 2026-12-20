@@ -1,30 +1,46 @@
-import {useCallback, useState} from "react";
+import {useCallback, useRef, useState} from "react";
 import {message} from "../lib/format.js";
 
 export function useMutation(refresh) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [outcomeUnknown, setOutcomeUnknown] = useState(false);
+  const [refreshError, setRefreshError] = useState("");
+  const active = useRef(false);
 
   const mutate = useCallback(
-    async (operation) => {
+    async (operation, {uncertainOnError = false} = {}) => {
+      if (active.current) throw new Error("Another operation is in progress.");
+      active.current = true;
       setBusy(true);
       setError("");
       setNotice("");
+      setOutcomeUnknown(false);
+      setRefreshError("");
       try {
-        const result = await operation();
+        let result;
+        try {
+          result = await operation();
+        } catch (reason) {
+          setOutcomeUnknown(uncertainOnError);
+          setError(message(reason));
+          throw reason;
+        }
         setNotice("Operation completed.");
-        await refresh();
+        try {
+          await refresh();
+        } catch (reason) {
+          setRefreshError(message(reason));
+        }
         return result;
-      } catch (reason) {
-        setError(message(reason));
-        throw reason;
       } finally {
+        active.current = false;
         setBusy(false);
       }
     },
     [refresh],
   );
 
-  return {busy, error, notice, setError, setNotice, mutate};
+  return {busy, error, notice, outcomeUnknown, refreshError, mutate};
 }

@@ -41,9 +41,17 @@ function pageFromHash(hash) {
 }
 
 export default function App() {
-  const {data, loading, error, refresh} = useOverview();
+  const {data, loading, error, lastUpdated, refresh, refreshAfterMutation} = useOverview();
   const [page, setPage] = useState(() => pageFromHash(window.location.hash));
-  const {busy, error: mutationError, notice, mutate} = useMutation(refresh);
+  const {
+    busy,
+    error: mutationError,
+    notice,
+    outcomeUnknown,
+    refreshError,
+    mutate,
+  } = useMutation(refreshAfterMutation);
+  const statusError = error || refreshError;
 
   useEffect(() => {
     const syncFromHash = () => setPage(pageFromHash(window.location.hash));
@@ -65,7 +73,7 @@ export default function App() {
             <Title headingLevel="h1">NixOS NAS</Title>
             <span className="nas-muted">Managed Services V2</span>
           </div>
-          <Button variant="secondary" onClick={refresh} isDisabled={busy}>
+          <Button variant="secondary" onClick={refresh} isDisabled={busy || loading}>
             Refresh
           </Button>
         </Flex>
@@ -89,13 +97,22 @@ export default function App() {
       </PageSection>
       <PageSection>
         <Stack hasGutter>
-          {error ? (
-            <Alert variant="danger" isInline title="Unable to load appliance status">
-              {error}
+          {statusError ? (
+            <Alert
+              variant={data ? "warning" : "danger"}
+              isInline
+              title={data ? "Appliance status may be stale" : "Unable to load appliance status"}
+            >
+              {lastUpdated ? <p>Last refreshed at {lastUpdated.toLocaleTimeString()}.</p> : null}
+              {statusError}
             </Alert>
           ) : null}
           {mutationError ? (
-            <Alert variant="danger" isInline title="Operation failed">
+            <Alert
+              variant={outcomeUnknown ? "warning" : "danger"}
+              isInline
+              title={outcomeUnknown ? "Operation outcome is unknown" : "Operation failed"}
+            >
               {mutationError}
             </Alert>
           ) : null}
