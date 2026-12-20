@@ -255,6 +255,7 @@ func distinctReview(reviewed, disks []DeviceIdentity, confirmed []string, destru
 // @ ensures refusal == Approved ==> len(res.disks) > 0 && destructive && !started
 // @ ensures refusal == Approved ==> len(res.disks) == len(captured) && len(res.disks) == len(reviewed) && len(res.disks) == len(confirmed)
 // @ ensures refusal == Approved ==> forall i int :: { &res.disks[i] } 0 <= i && i < len(res.disks) ==> res.disks[i] == reviewed[i]
+// @ ensures refusal == Approved ==> forall i int :: { &res.disks[i] } 0 <= i && i < len(res.disks) ==> res.disks[i] == captured[i]
 // @ ensures refusal == Approved ==> forall i int :: { &res.disks[i] } 0 <= i && i < len(res.disks) ==> confirms(confirmed, res.disks[i].Path)
 // @ ensures refusal == Approved ==> Unique(paths) && Unique(numbers) && len(paths) == len(res.disks) && len(numbers) == len(res.disks)
 // @ ensures refusal == Approved ==> forall i int :: { &res.disks[i] } 0 <= i && i < len(res.disks) ==> res.disks[i].Path == paths[i] && res.disks[i].MajorMinor == numbers[i]
@@ -270,6 +271,7 @@ func Approve(reviewed, captured []DeviceIdentity, confirmed []string, destructiv
 
 // Devices are the approved disks in reviewed order.
 //
+// @ pure
 // @ ensures res === a.disks
 // @ decreases
 func (a ApprovedDevices) Devices() (res []DeviceIdentity) { return a.disks }

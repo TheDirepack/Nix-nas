@@ -104,10 +104,10 @@ func TestValidateStorageRequestPreconditions(t *testing.T) {
 		t.Fatal("an existing pool must not inspect devices")
 		return FileStat{}, nil
 	}
-	snapshot, err := s.validateStorageRequest(storage, nil, false)
+	check, err := s.validateStorageRequest(storage, nil, false)
 	mustOK(t, err)
-	if snapshot != nil {
-		t.Fatalf("snapshot %v", snapshot)
+	if !check.poolPresent {
+		t.Fatal("an existing pool must be reported")
 	}
 	runner.handler = func(argv []string, _ RunOpts, _ string) (Completed, error) { return Completed{ReturnCode: 1}, nil }
 	_, err = s.validateStorageRequest(setupconfig.Storage{}, nil, false)
@@ -167,7 +167,9 @@ func TestPoolCreationPassesTheValidatedDiskSnapshotToAHostUnit(t *testing.T) {
 	storage := setupconfig.Storage{CreatePool: true, Devices: []string{device}, Topology: "single", Ashift: 12}
 	captured, err := s.validateStorageRequest(storage, []string{device}, true)
 	mustOK(t, err)
-	approved, err := s.approveStorage(captured, captured, FirstRunArgs{ConfirmStorageDevice: []string{device}, AllowDestructiveStorage: true}, false)
+	reviewed, err := s.canonicalStorageDevices(storage.Devices)
+	mustOK(t, err)
+	approved, err := s.approveStorage(reviewed, captured, true, FirstRunArgs{ConfirmStorageDevice: []string{device}, AllowDestructiveStorage: true}, false)
 	mustOK(t, err)
 	result, err := s.setupStorage(storage, keepassPassword(t, "unused password text"), false, approved)
 	mustOK(t, err)
