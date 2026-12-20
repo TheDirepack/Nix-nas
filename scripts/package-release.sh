@@ -55,6 +55,12 @@ for command in python3 sha256sum; do
 done
 
 if ! $source_only; then
+  echo "Complete packaging is unavailable: exact-archive qualification evidence must be verified after the candidate is built." >&2
+  echo "Use --source-only until a separate candidate qualification and finalization path is available." >&2
+  exit 1
+fi
+
+if ! $source_only; then
   command -v minisign >/dev/null || { echo "Complete releases require minisign." >&2; exit 1; }
   [[ -n "${NAS_RELEASE_SIGNING_KEY:-}" && -r "${NAS_RELEASE_SIGNING_KEY:-}" ]] || {
     echo "Complete releases require NAS_RELEASE_SIGNING_KEY." >&2
