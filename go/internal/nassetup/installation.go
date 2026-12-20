@@ -23,6 +23,7 @@ func readEnrollment(path string) (string, error) {
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0o022 != 0 || info.Size() != 37 {
 		return "", setupErrorf("Invalid installation marker at %s", path)
 	}
+	// #nosec G304 -- path is a fixed marker in a configured setup evidence directory.
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return "", err
