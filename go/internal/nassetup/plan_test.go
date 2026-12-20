@@ -1,6 +1,7 @@
 package nassetup
 
 import (
+	"github.com/TheDirepack/Nix-nas/go/internal/firststartrule"
 	"os"
 	"path/filepath"
 	"testing"
@@ -53,10 +54,10 @@ func TestReviewedStorageIdentityIsBoundToThePlanDigest(t *testing.T) {
 		t.Fatal("replacement identity produced the old digest")
 	}
 	args := FirstRunArgs{ConfirmStorageDevice: []string{"/dev/vdb"}, AllowDestructiveStorage: true}
-	if _, err := s.approveStorage(current.Storage.Devices, confirmed.Storage.Devices, args, false); err == nil {
+	if _, err := s.approveStorage(current.Storage.Devices, storageCheck{observed: firststartrule.Observe(confirmed.Storage.Devices)}, true, args, false); err == nil {
 		t.Fatal("a stale snapshot matched the replacement review")
 	}
-	approved, err := s.approveStorage(current.Storage.Devices, current.Storage.Devices, args, false)
+	approved, err := s.approveStorage(current.Storage.Devices, storageCheck{observed: firststartrule.Observe(current.Storage.Devices)}, true, args, false)
 	mustOK(t, err)
 	if len(approved.Devices()) != 1 || approved.Devices()[0].DiskSeq != "99" {
 		t.Fatalf("approved %+v", approved.Devices())
