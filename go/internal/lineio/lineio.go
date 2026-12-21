@@ -110,11 +110,6 @@ func (s *Stdin) IsTerminal() bool {
 	return err == nil
 }
 
-// @ decreases
-func restoreTermios(fd int, saved *unix.Termios) {
-	_ = unix.IoctlSetTermios(fd, unix.TCSETS, saved)
-}
-
 // Prompt writes prompt to stderr and reads a line with echo disabled when
 // stdin is a terminal. The trailing newline goes to stderr so stdout stays
 // clean for commands whose output is a secret.
@@ -128,6 +123,7 @@ func (s *Stdin) Prompt(prompt string) (res secret.Secret, err error) {
 	fd := int(s.f.Fd()) // #nosec -- fd fits int
 	// @ fold acc(s.Mem(), 1/2)
 	saved, err := unix.IoctlGetTermios(fd, unix.TCGETS)
+	restore := err == nil
 	switch {
 	case err == nil:
 		quiet /*@@@*/ := *saved
@@ -136,7 +132,6 @@ func (s *Stdin) Prompt(prompt string) (res secret.Secret, err error) {
 			// @ fold secret.Secret{}.Mem()
 			return secret.Secret{}, err
 		}
-		defer restoreTermios(fd, saved)
 	case !errors.Is(err, unix.ENOTTY):
 		// @ fold secret.Secret{}.Mem()
 		return secret.Secret{}, err
@@ -144,6 +139,12 @@ func (s *Stdin) Prompt(prompt string) (res secret.Secret, err error) {
 	_, _ = io.WriteString(os.Stderr, prompt)
 	line, err := s.Line()
 	_, _ = io.WriteString(os.Stderr, "\n")
+	if restore {
+		if restoreErr := unix.IoctlSetTermios(fd, unix.TCSETS, saved); restoreErr != nil {
+			line.Destroy()
+			return line, restoreErr
+		}
+	}
 	return line, err
 }
 

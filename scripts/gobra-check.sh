@@ -62,7 +62,7 @@ module_path=github.com/TheDirepack/Nix-nas/go
 # when all of those, this script (which holds the mutations) and the verifier
 # build are unchanged.
 unit_key() {
-  local kind=$1 package=$2 dir import
+  local kind=$1 package=$2 dir import native
   local -A seen=()
   local -a queue=("$package")
   while ((${#queue[@]})); do
@@ -73,15 +73,18 @@ unit_key() {
     while IFS= read -r import; do
       [[ -d "$import" && -z "${seen[$import]:-}" ]] && queue+=("$import")
     done < <(find "$dir" -maxdepth 1 -name '*.go' ! -name '*_test.go' -exec \
-      grep -ohE "\"$module_path/[^\"]+\"" {} + 2>/dev/null | tr -d '"' | sed "s|^$module_path/||" | sort -u)
+      grep -ohE "$module_path/[[:alnum:]_./-]+" {} + 2>/dev/null | sed "s|^$module_path/||" | sort -u)
   done
   {
     printf 'unit %s %s\nverifier %s %s\n' "$kind" "$package" "${NAS_GOBRA_RUNTIME:-auto}" "$image"
+    if [[ "${NAS_GOBRA_RUNTIME:-auto}" != docker ]] && native=$(command -v gobra); then
+      sha256sum -- "$native"
+    fi
     for dir in "${!seen[@]}"; do
-      find "$dir" -maxdepth 1 -type f \( -name '*.go' ! -name '*_test.go' -o -name gobra.json \) -print0
+      find "$dir" -maxdepth 1 -type f \( -name '*.go' ! -name '*_test.go' -o -name '*.gobra' -o -name gobra.json \) -print0
     done | sort -z | xargs -0 -r sha256sum
     find verification -type f -print0 | sort -z | xargs -0 -r sha256sum
-    sha256sum gobra-mod.json go.mod "$self"
+    sha256sum gobra-mod.json go.mod go.sum "$self"
   } | sha256sum | cut -c1-64
 }
 
@@ -179,24 +182,54 @@ if [[ "${1:-}" == --shard || "${1:-}" == --list-shard ]]; then
     fi
     units+=("negative $package")
   done
+  if ! discovered=$(find . -path ./verification -prune -o -name gobra.json -printf '%h\n' | sed 's|^\./||' | sort); then
+    printf 'gobra-check: could not discover proof jobs\n' >&2
+    exit 2
+  fi
+  declare -A baseline_jobs=()
   while IFS= read -r package; do
+    [[ -n "$package" ]] || continue
+    baseline_jobs["$package"]=1
     units+=("baseline $package")
-  done < <(find . -path ./verification -prune -o -name gobra.json -printf '%h\n' | sed 's|^\./||' | sort)
+  done <<<"$discovered"
+  for package in "${negative_packages[@]}"; do
+    if [[ ! -v baseline_jobs["$package"] ]]; then
+      printf 'gobra-check: proof discovery omitted %s\n' "$package" >&2
+      exit 2
+    fi
+  done
   declare -a load=()
   for ((shard = 0; shard < count; shard++)); do
     load[shard]=0
   done
   assigned=()
+  declare -A remaining=()
+  for unit in "${units[@]}"; do
+    remaining["$unit"]=1
+  done
+  if ! ordered=$(for unit in "${units[@]}"; do
+    printf '%d\t%s\n' "${unit_seconds[$unit]:-60}" "$unit"
+  done | sort -t $'\t' -k1,1nr -k2,2); then
+    printf 'gobra-check: could not order proof units\n' >&2
+    exit 2
+  fi
   while IFS=$'\t' read -r seconds unit; do
+    if [[ ! "$seconds" =~ ^[1-9][0-9]*$ || -z "$unit" || ! -v remaining["$unit"] ]]; then
+      printf 'gobra-check: invalid or duplicate proof unit in shard plan\n' >&2
+      exit 2
+    fi
+    unset 'remaining[$unit]'
     lightest=0
     for ((shard = 1; shard < count; shard++)); do
       ((load[shard] < load[lightest])) && lightest=$shard
     done
     load[lightest]=$((load[lightest] + seconds))
     ((lightest == index)) && assigned+=("$unit")
-  done < <(for unit in "${units[@]}"; do
-    printf '%d\t%s\n' "${unit_seconds[$unit]:-60}" "$unit"
-  done | sort -t $'\t' -k1,1nr -k2,2)
+  done <<<"$ordered"
+  if ((${#remaining[@]} != 0)); then
+    printf 'gobra-check: shard plan omitted proof units\n' >&2
+    exit 2
+  fi
   units=("${assigned[@]}")
   cache_dir="${NAS_GOBRA_CACHE_DIR:-}"
   if [[ -n "$cache_dir" ]]; then
@@ -401,6 +434,17 @@ if ((!skip_baseline)); then
   fi
 fi
 
+matches_negative_diagnostic() {
+  local source=$1 kind=$2 assertion=$3 log=$4
+  GOBRA_DIAGNOSTIC="(/${source}\\.go:[0-9]+:[0-9]+> $kind)" GOBRA_ASSERTION="$assertion" awk '
+    /Error at: </ { targeted = $0 ~ ENVIRON["GOBRA_DIAGNOSTIC"] }
+    /Gobra found/ { targeted = 0 }
+    targeted && index($0, ENVIRON["GOBRA_ASSERTION"]) { matched = 1 }
+    /Gobra found 1 errors?\./ { expected_count = 1 }
+    END { exit !(matched && expected_count) }
+  ' "$log"
+}
+
 if ((check_negative && !failed)); then
   declare -A checked_sources=()
   check_mutation() {
@@ -419,9 +463,7 @@ if ((check_negative && !failed)); then
       failed=1
     fi
     cat "$log"
-    if ! grep -Eq "/${source}\.go:[0-9]+:[0-9]+> $kind" "$log" ||
-      ! grep -Fq "$assertion" "$log" ||
-      ! grep -Eq 'Gobra found 1 errors?\.' "$log"; then
+    if ! matches_negative_diagnostic "$source" "$kind" "$assertion" "$log"; then
       printf 'gobra-check: expected only the targeted error in %s.go\n' "$source" >&2
       failed=1
     fi
@@ -483,7 +525,7 @@ if ((check_negative && !failed)); then
   fi
 
   if [[ "$negative_job" == internal/hostfs ]]; then
-    check_mutation hostfs 's/child, err := unix\.Openat(fd, part, directoryFlags, 0)/child, err := unix.Openat(fd, part, unix.O_PATH, 0)/' 'unix.OpenFlags(fd) == directoryFlags' 'Loop invariant might not be preserved'
+    check_mutation hostfs 's/child, err := unix\.Openat(fd, part, directoryFlags, 0)/child, err := unix.Openat(fd, part, unix.O_PATH, 0)/' 'unix.OpenFlags(fd) == requiredDirectoryFlags' 'Loop invariant might not be preserved'
     check_mutation hostfs '/^func openParent/,/^func / s/p\.IsZero() || p\.IsRoot()/p.IsZero()/' '!p.IsRoot()'
     check_mutation hostfs '/^func move/,/^func / s/if dst\.IsZero() || dst\.IsRoot() {/if false {/' 'a.IsClean()' 'Precondition of call dst.Dir\(\) might not hold'
     check_mutation hostfs 's/return move(src, dst, nil)/return nil/' 'unix.NonReplacing()'

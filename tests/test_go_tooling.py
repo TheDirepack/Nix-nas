@@ -207,15 +207,67 @@ class GoToolingTests(unittest.TestCase):
                         self.assertRegex(source, r"(?m)^// \+gobra$")
                 self.assertNotIn("input_files", config, "an input file filter can silently narrow proof coverage")
                 self.assertNotIn("exclude", config, "an exclusion can silently narrow proof coverage")
-        for package in ("internal/v2request", "cmd/nas-v2"):
-            with self.subTest(consistency=package):
-                config = json.loads((go / package / "gobra.json").read_text(encoding="utf-8"))
-                self.assertTrue(config.get("check_consistency"))
-
         script = (ROOT / "scripts/gobra-check.sh").read_text(encoding="utf-8")
         declared = re.search(r"negative_packages=\((.*?)\)", script, re.S)
         assert declared is not None
         self.assertTrue(minimum_files.keys() <= set(declared.group(1).split()))
+
+    def test_partial_gobra_jobs_keep_their_expected_files(self) -> None:
+        go = ROOT / "go"
+        expected = {
+            "cmd/nas-unlock-api": {"main.go", "policy.go"},
+            "cmd/nas-v2": {"cleanup.go", "comparison.go", "exec_runner.go"},
+            "internal/cockpitapi": {"auth.go", "ids.go"},
+        }
+        selected = {}
+        for job in sorted(go.glob("*/*/gobra.json")):
+            config = json.loads(job.read_text(encoding="utf-8"))
+            if not config.get("only_files_with_header"):
+                continue
+            package = job.parent.relative_to(go).as_posix()
+            self.assertNotIn("input_files", config, package)
+            self.assertNotIn("exclude", config, package)
+            selected[package] = {
+                source.name
+                for source in job.parent.glob("*.go")
+                if not source.name.endswith("_test.go")
+                and re.search(r"(?m)^// \+gobra$", source.read_text(encoding="utf-8"))
+            }
+        self.assertEqual(selected, expected)
+
+    def test_gobra_jobs_keep_consistency_checking_enabled(self) -> None:
+        go = ROOT / "go"
+        expected = {"cmd/nas-v2"} | {
+            f"internal/{package}"
+            for package in (
+                "backuprule",
+                "config",
+                "firewallrule",
+                "firstrunrule",
+                "firststartrule",
+                "identityplan",
+                "identityrule",
+                "nassecrets",
+                "opjournalrule",
+                "oplockrule",
+                "restorerule",
+                "routerule",
+                "setupkp",
+                "setuprule",
+                "staterule",
+                "txn",
+                "unlockapi",
+                "v2policy",
+                "v2request",
+                "v2service",
+            )
+        }
+        enabled = {
+            job.parent.relative_to(go).as_posix()
+            for job in go.glob("*/*/gobra.json")
+            if json.loads(job.read_text(encoding="utf-8")).get("check_consistency") is True
+        }
+        self.assertLessEqual(expected, enabled)
 
     def test_ci_shards_run_every_proof_and_negative_control_once(self) -> None:
         go = ROOT / "go"
@@ -245,6 +297,74 @@ class GoToolingTests(unittest.TestCase):
         expected = {f"baseline {job}" for job in jobs} | {f"negative {name}" for name in controls}
         self.assertEqual(sorted(units), sorted(expected))
         self.assertIn('timeout --kill-after=30 "$proof_timeout"', script)
+
+    def test_ci_shard_fails_when_discovery_or_ordering_is_incomplete(self) -> None:
+        script = ROOT / "scripts/gobra-check.sh"
+        for failure, message in (
+            ("discovery", "could not discover proof jobs"),
+            ("ordering", "could not order proof units"),
+            ("truncated", "shard plan omitted proof units"),
+        ):
+            with self.subTest(failure=failure):
+                result = subprocess.run(
+                    [
+                        "bash",
+                        "-c",
+                        """
+                        sort() {
+                          if [[ $# == 0 && "$GOBRA_TEST_FAILURE" == discovery ]]; then return 1; fi
+                          if [[ $# != 0 ]]; then
+                            case "$GOBRA_TEST_FAILURE" in
+                              ordering) return 1 ;;
+                              truncated) command sort "$@" | sed '$d'; return ;;
+                            esac
+                          fi
+                          command sort "$@"
+                        }
+                        export -f sort
+                        exec "$1" --shard 0/6
+                        """,
+                        "test",
+                        str(script),
+                    ],
+                    env={**os.environ, "GOBRA_TEST_FAILURE": failure},
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn(message, result.stderr)
+
+    def test_negative_control_matches_assertion_in_the_target_diagnostic(self) -> None:
+        script = (ROOT / "scripts/gobra-check.sh").read_text(encoding="utf-8")
+        function = script[
+            script.index("matches_negative_diagnostic()") : script.index("if ((check_negative && !failed))")
+        ]
+        first = "Error at: </src/expected.go:8:2> Fold might fail.\n"
+        count = "Gobra found 1 error.\n"
+        for log, status in (
+            (first + "Assertion wanted might not hold.\n" + count, 0),
+            (
+                first
+                + "Error at: </src/unrelated.go:3:2> Fold might fail.\nAssertion wanted might not hold.\n"
+                + count,
+                1,
+            ),
+            (first + count + "Assertion wanted might not hold.\n", 1),
+        ):
+            with self.subTest(log=log):
+                result = subprocess.run(
+                    [
+                        "bash",
+                        "-c",
+                        function + '\nmatches_negative_diagnostic expected "Fold might fail" wanted /dev/stdin',
+                    ],
+                    input=log,
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(result.returncode, status, result.stderr)
 
     def test_every_postcondition_file_has_a_negative_control(self) -> None:
         go = ROOT / "go"
@@ -309,10 +429,9 @@ class GoToolingTests(unittest.TestCase):
             self.assertEqual(len(log.read_text().splitlines()), 1, "a replayed unit must not invoke the verifier")
             failing = directory / "gobra"
             failing.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
-            (directory / "cache").rename(directory / "cache-old")
             third = subprocess.run([script, "--shard", shard], env=env, check=False, capture_output=True, text=True)
             self.assertNotEqual(third.returncode, 0)
-            self.assertEqual(list((directory / "cache").iterdir()), [], "a failed unit must not be remembered")
+            self.assertEqual(len(list((directory / "cache").iterdir())), 1, "a failed unit must not be remembered")
 
     def test_proof_cache_key_tracks_every_verifier_input(self) -> None:
         script = (ROOT / "scripts/gobra-check.sh").read_text(encoding="utf-8")
@@ -332,13 +451,25 @@ class GoToolingTests(unittest.TestCase):
             self.assertNotEqual(original, key("negative"))
             (tree / "internal/setuprule/zz_test.go").write_text("package setuprule\n", encoding="utf-8")
             self.assertEqual(original, key(), "tests are not verifier inputs")
-            for changed in ("internal/setuprule/zz.go", "verification/stubs/zz.gobra", "cmd/nas-setup-storage/zz.go"):
+            for changed in (
+                "internal/setuprule/zz.go",
+                "internal/setuprule/zz.gobra",
+                "verification/stubs/zz.gobra",
+                "cmd/nas-setup-storage/zz.go",
+            ):
                 (tree / changed).write_text("// changed\n", encoding="utf-8")
                 updated = key()
                 self.assertNotEqual(original, updated, changed)
                 original = updated
             (tree / "internal/v2spec/zz.go").write_text("package v2spec\n", encoding="utf-8")
             self.assertEqual(original, key(), "packages outside the import closure do not invalidate the unit")
+            (tree / "cmd/nas-setup-storage/zz.go").write_text(
+                "package main\nimport _ `github.com/TheDirepack/Nix-nas/go/internal/v2spec`\n",
+                encoding="utf-8",
+            )
+            original = key()
+            (tree / "internal/v2spec/zz.go").write_text("package v2spec\n// cached dependency\n", encoding="utf-8")
+            self.assertNotEqual(original, key(), "raw string imports enter the cache key")
 
 
 if __name__ == "__main__":
