@@ -15,7 +15,8 @@ The [follow-up audit](gobra-security-audit-pr398.md) tracks findings 18–27.
 - Findings 1 and 15 have scheduler and file-selection regression tests.
 - Findings 3, 5, 7 and 11 have implementation or proof changes. Filesystem identity, the Cockpit HTTP dispatch proof, terminal state modeling and a concurrent unlock integration test remain open.
 - Findings 6, 14, 16 and 17 have narrower documented claims or additional checks. Caller provenance, per-obligation coverage, complete cache dependency discovery and the trust inventory remain open.
-- Findings 2, 4, 8, 9, 10, 12 and 13 still need implementation or independent evidence.
+- Finding 13 now bounds consecutive zero-progress reads. A stream-position model and a public EOF contract remain open.
+- Findings 2, 4, 8, 9, 10 and 12 still need implementation or independent evidence.
 
 ## P1 — Verification and privileged operations
 
