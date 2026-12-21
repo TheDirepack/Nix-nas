@@ -510,6 +510,12 @@ pred (s *Server) Mem() {
 }
 @*/
 
+// @ ensures allowed == (method == http.MethodPost && path == "/unlock/api/activate" && query == "")
+// @ decreases
+func activationRoute(method, path, query string) (allowed bool) {
+	return method == http.MethodPost && path == "/unlock/api/activate" && query == ""
+}
+
 // ServeHTTP routes the two endpoints.
 // @ requires acc(s.Mem(), _)
 // @ requires w != nil && acc(r, _) && r.URL != nil && acc(r.URL, _) && r.Body != nil
@@ -521,7 +527,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Busy: s.Throttle.Busy(), Locked: s.Host.Locked(),
 			RetryAfterSeconds: s.Throttle.RetryAfter(time.Now()), SetupComplete: s.Host.SetupComplete(),
 		}, 0)
-	case r.Method == http.MethodPost && r.URL.Path == "/unlock/api/activate" && r.URL.RawQuery == "":
+	case activationRoute(r.Method, r.URL.Path, r.URL.RawQuery):
 		s.activate(w, r)
 	default:
 		writeError(w, reject(http.StatusNotFound, "Not found"))
@@ -530,6 +536,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // @ requires acc(s.Mem(), _)
 // @ requires w != nil && acc(r, _) && r.Body != nil
+// @ requires r.URL != nil && acc(r.URL, _)
+// @ requires r.Method == http.MethodPost && r.URL.Path == "/unlock/api/activate" && r.URL.RawQuery == ""
 func (s *Server) activate(w http.ResponseWriter, r *http.Request) {
 	// @ unfold acc(s.Mem(), _)
 	session, aerr /*@, originOK, nUsers, nGroups, groupsOK @*/ := authorize(r)

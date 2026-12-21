@@ -115,7 +115,7 @@ ${caddySiteHeaders}
       ${caddyForwardAuth}
       @missingUnlockPageAdmin not header_regexp Remote-Groups ${adminGroupPattern}
       respond @missingUnlockPageAdmin 403
-      header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+      header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
       uri strip_prefix /unlock
       root * ${unlockPage}/share/nas-unlock
       file_server

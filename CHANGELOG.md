@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Security
+
+- Keep browser unlock disabled until its submit handler is ready and block native form submissions so the KeePass password stays in the activation request body.
+
 ## 0.1.27 — 2026-12-19
 
 ### Security

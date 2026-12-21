@@ -236,16 +236,30 @@ class LockedNoticeContentTests(unittest.TestCase):
         self.assertFalse([name for name, _value in parser.attributes if name.startswith("on")])
         self.assertIn(("src", "unlock.js"), parser.attributes)
         self.assertIn(("type", "password"), parser.attributes)
+        self.assertRegex(UNLOCK_PAGE.read_text(encoding="utf-8"), r'<form id="unlock-form" method="post"')
+        self.assertRegex(
+            UNLOCK_PAGE.read_text(encoding="utf-8"),
+            r'<fieldset id="unlock-controls" disabled>\s*<label[^>]*>[^<]*</label>\s*'
+            r'<input id="unlock-password" type="password"[^>]*>\s*'
+            r'<button id="unlock-submit" type="submit">[^<]*</button>\s*</fieldset>',
+        )
+        self.assertNotIn(("name", "password"), parser.attributes)
         self.assertNotIn("style", parser.tags, "the unlock page CSP forbids inline styles")
         script = UNLOCK_SCRIPT.read_text(encoding="utf-8")
         self.assertEqual(re.findall(r'fetch\("([^"]+)"', script), ["/unlock/api/status", "/unlock/api/activate"])
         self.assertIn("body: new TextEncoder().encode(password)", script)
         self.assertIn('input.value = "";', script)
+        self.assertLess(script.index('form.addEventListener("submit"'), script.index("controls.disabled = false;"))
         for forbidden in ("localStorage", "sessionStorage", "innerHTML", "eval(", "document.cookie"):
             self.assertNotIn(forbidden, script)
 
     def locked(self) -> str:
         return nix_string(BOOTSTRAP_NIX.read_text(encoding="utf-8"), 'writeText "locked-caddyfile"')
+
+    def test_unlock_csp_blocks_native_form_submission(self) -> None:
+        unlock_page = self.locked().split("handle /unlock/* {", 1)[1].split("file_server", 1)[0]
+        self.assertIn("form-action 'none'", unlock_page)
+        self.assertIn("connect-src 'self'", unlock_page)
 
     def test_locked_configuration_proxies_only_sign_in_and_the_gated_unlock_api(self) -> None:
         locked = self.locked()

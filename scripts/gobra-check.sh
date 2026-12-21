@@ -550,6 +550,8 @@ if ((check_negative && !failed)); then
   fi
 
   if [[ "$negative_job" == internal/unlockapi ]]; then
+    check_mutation server '/^func activationRoute/,/^}/ s/ \&\& query == ""$//' 'allowed == (method == http.MethodPost'
+    check_mutation server '/^func activationRoute/,/^}/ s/method == http.MethodPost/method == http.MethodGet/' 'allowed == (method == http.MethodPost'
     check_mutation request 's/len(origins) != 1 || r.Host == ""/len(origins) != 1/' 'nOrigins == 1 && r.Host != ""'
     check_mutation request 's/ || origins\[0\] != "https:\/\/"+r.Host {/ {/' 'origin == "https://"+r.Host'
     check_mutation request 's/if items\[i\] == AdminGroup {/if strings.HasPrefix(items[i], AdminGroup) {/' 'strings.SplitSpec(header, "|")[i] == AdminGroup' 'Assert might fail'
