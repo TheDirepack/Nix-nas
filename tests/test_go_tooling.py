@@ -366,6 +366,47 @@ class GoToolingTests(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, status, result.stderr)
 
+    def test_negative_shard_does_not_cache_verifier_infrastructure_failure(self) -> None:
+        script = ROOT / "scripts/gobra-check.sh"
+        units = subprocess.run([script, "--list-shard", "0/1"], check=True, capture_output=True, text=True)
+        entries = units.stdout.splitlines()
+        shard = f"{entries.index('negative internal/hardening')}/{len(entries)}"
+        with tempfile.TemporaryDirectory() as raw:
+            directory = pathlib.Path(raw)
+            verifier = directory / "gobra"
+            verifier.write_text(
+                """#!/bin/sh
+if grep -q 'Cur: 1' "$2/process.go"; then
+  assertion=CoreLimitZero
+else
+  assertion=ProcessNotDumpable
+fi
+printf 'Error at: </src/internal/hardening/process.go:5:2> Fold might fail.\n'
+printf 'Assertion %s might not hold.\nGobra found 1 error.\n' "$assertion"
+exit "$GOBRA_TEST_EXIT"
+""",
+                encoding="utf-8",
+            )
+            verifier.chmod(0o755)
+            cache = directory / "cache"
+            env = {
+                **os.environ,
+                "PATH": f"{directory}:{os.defpath}",
+                "NAS_GOBRA_RUNTIME": "native",
+                "NAS_GOBRA_CACHE_DIR": str(cache),
+            }
+            for status in (124, 125, 137, 1):
+                with self.subTest(status=status):
+                    result = subprocess.run(
+                        [script, "--shard", shard],
+                        env={**env, "GOBRA_TEST_EXIT": str(status)},
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(result.returncode, int(status != 1), result.stdout + result.stderr)
+                    self.assertEqual(len(list(cache.iterdir())), int(status == 1))
+
     def test_every_postcondition_file_has_a_negative_control(self) -> None:
         go = ROOT / "go"
         script = (ROOT / "scripts/gobra-check.sh").read_text(encoding="utf-8")

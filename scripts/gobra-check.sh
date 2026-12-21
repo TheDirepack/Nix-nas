@@ -440,8 +440,9 @@ matches_negative_diagnostic() {
     /Error at: </ { targeted = $0 ~ ENVIRON["GOBRA_DIAGNOSTIC"] }
     /Gobra found/ { targeted = 0 }
     targeted && index($0, ENVIRON["GOBRA_ASSERTION"]) { matched = 1 }
+    /Gobra found [0-9]+ errors?\./ { summaries++ }
     /Gobra found 1 errors?\./ { expected_count = 1 }
-    END { exit !(matched && expected_count) }
+    END { exit !(matched && expected_count && summaries == 1) }
   ' "$log"
 }
 
@@ -449,7 +450,7 @@ if ((check_negative && !failed)); then
   declare -A checked_sources=()
   check_mutation() {
     local source="$1" edit="$2" assertion="$3" kind="${4:-Postcondition might not hold}"
-    local log="$fixture_root/$1.log"
+    local log="$fixture_root/$1.log" rc=0
     local original="$fixture_root/baseline/$source.go" candidate="$source_root/$negative_job/$source.go"
     sed "$edit" "$original" >"$candidate"
     printf '== gobra: deliberate violation in %s.go\n' "$source"
@@ -458,12 +459,15 @@ if ((check_negative && !failed)); then
       failed=1
       return
     fi
-    if verify_job "$source_root" "$negative_job" >"$log" 2>&1; then
+    verify_job "$source_root" "$negative_job" >"$log" 2>&1 || rc=$?
+    cat "$log"
+    if ((rc == 0)); then
       printf 'gobra-check: verifier unexpectedly accepted the mutation in %s.go\n' "$source" >&2
       failed=1
-    fi
-    cat "$log"
-    if ! matches_negative_diagnostic "$source" "$kind" "$assertion" "$log"; then
+    elif ((rc != 1)); then
+      printf 'gobra-check: verifier did not complete the mutation in %s.go (status %d)\n' "$source" "$rc" >&2
+      failed=1
+    elif ! matches_negative_diagnostic "$source" "$kind" "$assertion" "$log"; then
       printf 'gobra-check: expected only the targeted error in %s.go\n' "$source" >&2
       failed=1
     fi
