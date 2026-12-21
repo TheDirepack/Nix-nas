@@ -90,6 +90,30 @@ func TestBackoffDoublesCapsAndResets(t *testing.T) {
 	}
 }
 
+func TestUnusedSlotLeavesFailureHistoryIntact(t *testing.T) {
+	now := time.Unix(100, 0)
+	th := NewThrottle()
+	first, err := th.Acquire(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.Release(false, now)
+	now = now.Add(FailureBackoffBase)
+	unused, err := th.Acquire(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unused.abandon()
+	next, err := th.Acquire(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next.Release(false, now)
+	if got := th.RetryAfter(now); got != 10 {
+		t.Fatalf("failure history after unused slot: %d", got)
+	}
+}
+
 func TestGroupHeaderParsing(t *testing.T) {
 	for header, want := range map[string]bool{
 		"nas_admin": true, "users|nas_admin": true, "nas_admin|users": true, "nas_admins|users": false, "": false,

@@ -8,6 +8,13 @@ Fix shard error handling first. A failed scheduling command can produce a green 
 
 **Confirmed** means visible in the source or reproduced as stated. **Proof gap** means the cited contract permits behavior outside the intended rule. **Evidence gap** means a runtime or integration assumption needs independent validation. Proposed tests are acceptance criteria, including cases that may already have partial behavioral coverage. Priority reflects impact on assurance, not demonstrated exploitability.
 
+## Remediation progress
+
+- Findings 1 and 15 have scheduler and file-selection regression tests.
+- Findings 3, 5, 7 and 11 have implementation or proof changes. Filesystem identity, the Cockpit HTTP dispatch proof, terminal state modeling and a concurrent unlock integration test remain open.
+- Findings 6, 14, 16 and 17 have narrower documented claims or additional checks. Caller provenance, per-obligation coverage, complete cache dependency discovery and the trust inventory remain open.
+- Findings 2, 4, 8, 9, 10, 12 and 13 still need implementation or independent evidence.
+
 ## P1 — Verification and privileged operations
 
 ### 1. A scheduler failure can silently skip proofs — confirmed and reproduced
