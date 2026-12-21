@@ -17,7 +17,7 @@ import (
 
 const directoryFlags = unix.O_PATH | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
 
-// Keep the verified flag requirement independent of the arguments to Open and Openat.
+//lint:ignore U1000 Gobra uses this independent flag requirement in proof annotations.
 const requiredDirectoryFlags = unix.O_PATH | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
 
 // openDir traverses each path component without following symlinks.
