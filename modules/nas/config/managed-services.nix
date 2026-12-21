@@ -166,6 +166,7 @@ in
         NAS_V2_CADDY = caddyManagedPath;
         NAS_V2_SYSTEMD = systemdProjectionPath;
         NAS_V2_BACKUP_INVENTORY = backupInventoryPath;
+        NAS_V2_BACKUP_STAGING = cfg.backup.stagingPath;
         NAS_V2_RESTIC_PATHS = resticPathsPath;
         NAS_V2_FIREWALLD = firewalldProjectionPath;
         NAS_V2_CADDY_BIN = "${pkgs.caddy}/bin/caddy";

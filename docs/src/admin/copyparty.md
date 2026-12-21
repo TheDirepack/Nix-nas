@@ -29,6 +29,8 @@ Some global settings require a service restart.
 
 Add shared/group volumes directly in CopyParty configuration. Reference Authentik groups with normal CopyParty group ACL syntax.
 
+CopyParty serves uploaded HTML as plain text on the appliance's shared management origin. This service-wide setting also applies to existing volumes and native share links. Keep it enabled when CopyParty shares an origin with Cockpit and Authentik.
+
 ## Migrating existing volume ACLs
 
 The seed file `00-local-overrides.conf` is created only when absent and is never rewritten afterwards, so an installation that followed the earlier allow-list guidance keeps its old ACLs and its old dynamic-volume expression. Managed Services V2 declares no retired `nas_allow_*` or `nas_deny_*` group, so a volume entry that still names one matches no Authentik group.

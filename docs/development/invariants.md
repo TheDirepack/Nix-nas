@@ -60,7 +60,7 @@ An Authentik administrator is not automatically a Linux/PAM administrator. Brows
 - Dataset mount guards must verify the exact dataset and mountpoint before protected services start.
 - Snapshot restore creates a safety snapshot first.
 - Same-pool Restic is boot/appliance recovery, not independent whole-pool backup.
-- Native backup artifacts are confined to the dedicated staging root `/run/nas-control/backup-staging/<resource-id>` (derived from the resource identity). Artifact paths outside the staging root or that escape via symlink (`path.resolve`/`relative_to` check) are rejected. Stale artifacts are removed before each preparation, recorded in durable runtime state, and cleaned up on both normal and partial-prepare failure paths.
+- Native backup artifacts are confined to `nas.backup.stagingPath` in directories derived from resource identities. The backup runtime rejects paths outside that root and symlinked artifact directories. It removes stale artifacts before preparation, records each prepared directory in runtime state, and cleans it up on normal and partial-prepare failure paths.
 
 ## Tests
 

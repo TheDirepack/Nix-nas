@@ -9,11 +9,15 @@ let
     failureAlert
     nasBackupStatus
     sanoidPolicy
+    vaultwardenBackupDir
+    vaultwardenDataDir
+    vaultwardenLegacyBackupDir
   ;
   backupStage = cfg.backup.stagingPath;
   helpers = import ./managed-services-helpers.nix { inherit lib config nasInternal; };
   authentikArtifact = helpers.authentikArtifact;
   copypartyArtifact = helpers.copypartyArtifact;
+  vaultwardenArtifact = helpers.vaultwardenArtifact;
   v2BackupInventory = "/run/nas-control/backup-resources.json";
   v2BackupRuntimePaths = "/run/nas-control/restic-v2-runtime-paths";
   v2BackupRuntimeState = "/run/nas-control/backup-runtime-state.json";
@@ -36,6 +40,9 @@ let
     else [ "--repository-file" cfg.backup.repositoryFile ];
   resticCommand = "${pkgs.restic}/bin/restic ${lib.escapeShellArgs resticRepositoryArgs}";
   restoreVerifyPath = cfg.backup.restoreVerification.targetPath;
+  legacyDump = preparationService: preparationUnit: artifactResource: artifactPath: {
+    inherit preparationService preparationUnit artifactResource artifactPath;
+  };
 
   authentikDump = pkgs.writeShellScript "nas-backup-authentik-dump" ''
     set -euo pipefail
@@ -78,6 +85,16 @@ let
 in
 {
   config = {
+    systemd.services.nas-managed-services-reconcile.environment.NAS_V2_BACKUP_ARTIFACT_RELOCATIONS =
+      builtins.toJSON {
+        authentik-database = legacyDump "authentik-database-dump" "nas-backup-authentik-dump.service"
+          "authentik-database-dump" "/run/nas-control/backup-staging/authentik-database";
+        copyparty-databases = legacyDump "copyparty-database-dump" "nas-backup-copyparty-dump.service"
+          "copyparty-database-dump" "/run/nas-control/backup-staging/copyparty-databases";
+        vaultwarden-data = legacyDump "vaultwarden-dump" "backup-vaultwarden.service"
+          "vaultwarden-dump" vaultwardenLegacyBackupDir;
+      };
+
     services.avahi = lib.mkIf (cfg.trustedInterfaces != [ ]) {
       enable = true;
       nssmdns4 = true;
@@ -266,6 +283,16 @@ in
     # the module's normal-priority wantedBy without expanding the mkForce policy.
     systemd.services.backup-vaultwarden = lib.mkIf cfg.vaultwarden.enable {
       wantedBy = lib.mkOverride 90 [ ];
+      requires = [ "nas-zfs-mount-guard.service" ];
+      after = [ "nas-zfs-mount-guard.service" ];
+      unitConfig.RequiresMountsFor = [ cfg.zfsRoot vaultwardenDataDir ];
+      serviceConfig = {
+        # Expose only this job's artifact to the unprivileged upstream worker.
+        BindPaths = [ (lib.escapeShellArg "${vaultwardenArtifact}:${vaultwardenBackupDir}") ];
+        ExecStartPre = "+${pkgs.coreutils}/bin/chown --no-dereference vaultwarden:vaultwarden ${lib.escapeShellArg vaultwardenArtifact}";
+        ExecStartPost = "${pkgs.coreutils}/bin/test -s ${vaultwardenBackupDir}/db.sqlite3";
+        UMask = "0077";
+      };
     };
     systemd.timers.backup-vaultwarden = lib.mkIf cfg.vaultwarden.enable {
       wantedBy = lib.mkOverride 90 [ ];

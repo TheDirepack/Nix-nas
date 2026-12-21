@@ -1244,6 +1244,35 @@ jq -e '.enabled == false and .ok == false and .independentRestoreProven == false
   /tmp/nas-backup-status.json >/dev/null || fail "backup status misreports the disabled VM backup"
 nas-cockpit-api overview | jq -e '.backup.rows | map(.id) | index("independent-restore") != null' >/dev/null || \
   fail "Cockpit overview does not carry the CLI backup status"
+
+log "Vaultwarden native backup staging"
+(
+  backup_test_dir="$(mktemp -d)"
+  jq -e '.resources |= map(select(.id == "vaultwarden-data")) | select(.resources | length == 1)' \
+    /run/nas-control/backup-resources.json >"$backup_test_dir/inventory.json"
+  artifact="$(jq -er '.resources[0].nativeDump.artifactPath' "$backup_test_dir/inventory.json")"
+  [[ "$artifact" == */vaultwarden-data ]] || fail "Vaultwarden inventory has the wrong artifact identity"
+  backup_args=(
+    --inventory "$backup_test_dir/inventory.json"
+    --state "$backup_test_dir/state.json"
+    --paths "$backup_test_dir/paths"
+    --staging-root "${artifact%/*}"
+    --systemctl "$(command -v systemctl)"
+  )
+  cleanup_vaultwarden_backup_test() {
+    nas-v2 backup-cleanup "${backup_args[@]}" >/dev/null
+    rm -rf -- "$backup_test_dir"
+  }
+  trap cleanup_vaultwarden_backup_test EXIT
+  nas-v2 backup-prepare "${backup_args[@]}" >"$backup_test_dir/prepared.json"
+  grep -Fx -- "$artifact" "$backup_test_dir/paths" >/dev/null
+  [[ -s "$artifact/db.sqlite3" ]] || fail "Vaultwarden staging did not produce a SQLite backup"
+  cleanup_vaultwarden_backup_test
+  trap - EXIT
+  [[ ! -e "$artifact" ]] || fail "Vaultwarden artifact remained after cleanup"
+)
+pass "Vaultwarden native backup is staged and cleaned up"
+
 doctor_status=0
 nas-doctor --json >/tmp/nas-doctor.json || doctor_status=$?
 (( doctor_status <= 2 )) || fail "nas-doctor failed unexpectedly with status $doctor_status"

@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Security
+
+- Serve uploaded CopyParty HTML as plain text, including files reached through existing volumes or share links.
+
+### Fixed
+
+- Stage Vaultwarden's native backup in the configured private Restic staging directory, including on appliances with the older Vaultwarden seed.
+
 ## 0.1.27 — 2026-12-19
 
 ### Security

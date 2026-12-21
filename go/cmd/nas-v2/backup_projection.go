@@ -28,9 +28,11 @@ type backupStorageResource struct {
 type backupAttachment struct{ Resource, Access string }
 
 type backupEffective struct {
-	SchemaVersion    int
-	StorageResources map[string]backupStorageResource
-	Services         map[string]struct {
+	artifactRelocations map[string]nativeDump
+	stagingRoot         string
+	SchemaVersion       int
+	StorageResources    map[string]backupStorageResource
+	Services            map[string]struct {
 		Enabled, Managed *bool
 		Workload         struct{ Kind string }
 		Storage          []backupAttachment
@@ -162,7 +164,14 @@ func (state backupEffective) resolveNativeDump(sourceID string) (*nativeDump, er
 	if !safeReconcileUnit(owner) || !strings.HasSuffix(owner, ".service") {
 		return nil, fmt.Errorf("native-dump preparation job %q is missing a concrete systemd owner unit", prep.service)
 	}
-	return &nativeDump{PreparationService: prep.service, PreparationUnit: owner, ArtifactResource: prep.artifact, ArtifactPath: artifact.Path}, nil
+	dump := nativeDump{PreparationService: prep.service, PreparationUnit: owner, ArtifactResource: prep.artifact, ArtifactPath: artifactPath}
+	if legacy, ok := state.artifactRelocations[sourceID]; ok && legacy == dump {
+		dump.ArtifactPath, err = backupPath(filepath.Join(state.stagingRoot, sourceID), "relocated native-dump artifact path")
+		if err != nil {
+			return nil, err
+		}
+	}
+	return &dump, nil
 }
 
 func projectBackup(state backupEffective) (backupProjection, error) {
@@ -243,6 +252,18 @@ func projectBackup(state backupEffective) (backupProjection, error) {
 	return backupProjection{Inventory: inventory, Paths: content.String()}, nil
 }
 
+func decodeBackupEffective(raw []byte) (backupEffective, error) {
+	var state backupEffective
+	if err := json.Unmarshal(raw, &state); err != nil {
+		return state, err
+	}
+	state.stagingRoot = environmentOr("NAS_V2_BACKUP_STAGING", backupStagingPath)
+	if err := json.Unmarshal([]byte(environmentOr("NAS_V2_BACKUP_ARTIFACT_RELOCATIONS", "{}")), &state.artifactRelocations); err != nil {
+		return state, fmt.Errorf("invalid platform backup artifact relocations: %w", err)
+	}
+	return state, nil
+}
+
 func runBackupProjection(args []string, input io.Reader, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("backup-project", flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -256,7 +277,7 @@ func runBackupProjection(args []string, input io.Reader, stdout, stderr io.Write
 	}
 	var state /*@@@*/ backupEffective
 	if err == nil {
-		err = json.Unmarshal(raw, &state)
+		state, err = decodeBackupEffective(raw)
 	}
 	if err == nil {
 		var result any
