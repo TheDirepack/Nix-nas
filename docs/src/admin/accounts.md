@@ -75,8 +75,9 @@ Prefer Authentik's UI for normal password changes and MFA recovery. When using N
 
 ## Revoke an existing console session
 
-Cockpit access grants full appliance administration through a shared privileged
-host session. Both `nas_admin` and `application.cockpit.admin` permit access.
+Cockpit access grants root-equivalent appliance administration through a
+shared host session. Both `nas_admin` and `application.cockpit.admin` permit
+access. Assign either grant only to trusted NAS administrators.
 Removing a grant, disabling the account, or signing out of Authentik does not
 close an already-open Cockpit WebSocket connection.
 
