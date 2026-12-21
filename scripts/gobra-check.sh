@@ -591,6 +591,7 @@ if ((check_negative && !failed)); then
     check_mutation password 's/if !utf8.Valid(buf) {/if false {/' 'res.ValidSpec()'
     check_mutation password '/^func failLine/,/^}/ s/zero(buf)//' 'buf[i] == 0'
     check_mutation secret '/^func grow/,/^}/ s/zero(dst)//' 'dst[i] == 0'
+    check_mutation secret '/^func (s Secret) Destroy/,/^}/ s/zero(s\.b\.data)//' 'previous[i] == 0' 'Assert might fail'
     check_mutation collector '/) Wipe() {/,/^}/ s/zero(c.data)//' 'c.wiped()'
     check_mutation http "/) CutLine() /,/^}/ s/indexByte('\\\\n')/indexByte('x')/" "v[at] == '\\n'" 'Precondition of call splitLine\(.*might not hold'
     check_mutation payload_builder '/^func LoginLine/,/^}/ s/if !password.isText() {/if false {/' '(err == nil) == password.TextSpec()'
