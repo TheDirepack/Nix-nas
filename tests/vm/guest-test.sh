@@ -1245,7 +1245,6 @@ jq -e '.enabled == false and .ok == false and .independentRestoreProven == false
 nas-cockpit-api overview | jq -e '.backup.rows | map(.id) | index("independent-restore") != null' >/dev/null || \
   fail "Cockpit overview does not carry the CLI backup status"
 
-log "Vaultwarden native backup staging"
 (
   backup_test_dir="$(mktemp -d)"
   jq -e '.resources |= map(select(.id == "vaultwarden-data")) | select(.resources | length == 1)' \

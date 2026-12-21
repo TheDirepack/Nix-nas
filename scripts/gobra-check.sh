@@ -1000,7 +1000,10 @@ if ((check_negative && !failed)); then
     check_mutation cockpit 's/^\([[:space:]]*r.AuthMode == "identity"\) && r.Capability == "admin"$/\1/' 'permitted == (r.Service == "cockpit"'
     check_mutation firewall "s/|| name\[2\] != '2'//" "owned ==> len(name) == 16"
     check_mutation blueprint "s/|| slug\[2\] != '-'//" "owned ==> 4 <= len(slug)"
+    check_mutation blueprint '/^func SafeBlueprintRune/,/^}/ s/ch > 159/ch > 158/' 'safe == (ch >= 32'
     check_mutation directive 's/return true/return false/' 'value[i] != 13) ==> safe'
+    check_mutation directive '/^func SafeSandboxMount/,/^}/ s/if path == "\/" {/if false {/' 'safe == (path != "/"'
+    check_mutation directive "/^func SafeSandboxMount/,/^}/ s/if path\[i\] == ':' {/if false {/" "path[j] != ':'" 'Loop invariant might not be preserved'
     check_mutation placeholder 's/if len(value)-i < len(RequestPlaceholder) || value\[i:i+len(RequestPlaceholder)\] != RequestPlaceholder {/if false {/' 'RequestPlaceholderAt(value, j)' 'Loop invariant might not be preserved'
     check_mutation systemd "s/ || value\[0\] == '-'//" "allowed ==> len(value) >= 1 && value[0] != '-'"
     check_mutation install 's/return LinkNewProjection/return RenameProjection/' 'unpublished && !remove ==> operation == LinkNewProjection'
