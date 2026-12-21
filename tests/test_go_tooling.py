@@ -511,6 +511,34 @@ exit "$GOBRA_TEST_EXIT"
             original = key()
             (tree / "internal/v2spec/zz.go").write_text("package v2spec\n// cached dependency\n", encoding="utf-8")
             self.assertNotEqual(original, key(), "raw string imports enter the cache key")
+            (tree / "cmd/nas-setup-storage/zz.go").unlink()
+            (tree / "cmd/nas-setup-storage/zz.gobra").write_text(
+                'package main\nimport "github.com/TheDirepack/Nix-nas/go/internal/v2spec"\n',
+                encoding="utf-8",
+            )
+            original = key()
+            (tree / "internal/v2spec/zz.go").write_text(
+                "package v2spec\n// local specification dependency\n", encoding="utf-8"
+            )
+            self.assertNotEqual(original, key(), "imports in local Gobra files enter the cache key")
+
+            interrupted = subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    "find() { return 29; }; export -f find\n" + harness,
+                    "key",
+                    "baseline",
+                    "cmd/nas-setup-storage",
+                ],
+                cwd=tree,
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(interrupted.returncode, 0)
+            self.assertEqual(interrupted.stdout, "")
+            self.assertIn("could not discover proof dependencies", interrupted.stderr)
 
 
 if __name__ == "__main__":

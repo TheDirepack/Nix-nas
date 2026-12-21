@@ -61,8 +61,9 @@ module_path=github.com/TheDirepack/Nix-nas/go
 # trusted stubs and the job configuration, so a result is reusable exactly
 # when all of those, this script (which holds the mutations) and the verifier
 # build are unchanged.
-unit_key() {
-  local kind=$1 package=$2 dir import native
+unit_key() (
+  set -o pipefail
+  local kind=$1 package=$2 dir import native imports
   local -A seen=()
   local -a queue=("$package")
   while ((${#queue[@]})); do
@@ -70,23 +71,32 @@ unit_key() {
     queue=("${queue[@]:1}")
     [[ -z "${seen[$dir]:-}" ]] || continue
     seen[$dir]=1
+    if ! imports=$(find "$dir" -maxdepth 1 -type f \( -name '*.go' ! -name '*_test.go' -o -name '*.gobra' \) \
+      -exec bash -c '
+        pattern=$1
+        shift
+        grep -ohE "$pattern" "$@" || [[ $? == 1 ]]
+      ' bash "$module_path/[[:alnum:]_./-]+" {} + | sed "s|^$module_path/||" | sort -u); then
+      printf 'gobra-check: could not discover proof dependencies in %s\n' "$dir" >&2
+      return 1
+    fi
     while IFS= read -r import; do
+      [[ -n "$import" ]] || continue
       [[ -d "$import" && -z "${seen[$import]:-}" ]] && queue+=("$import")
-    done < <(find "$dir" -maxdepth 1 -name '*.go' ! -name '*_test.go' -exec \
-      grep -ohE "$module_path/[[:alnum:]_./-]+" {} + 2>/dev/null | sed "s|^$module_path/||" | sort -u)
+    done <<<"$imports"
   done
   {
     printf 'unit %s %s\nverifier %s %s\n' "$kind" "$package" "${NAS_GOBRA_RUNTIME:-auto}" "$image"
     if [[ "${NAS_GOBRA_RUNTIME:-auto}" != docker ]] && native=$(command -v gobra); then
-      sha256sum -- "$native"
+      sha256sum -- "$native" || return
     fi
     for dir in "${!seen[@]}"; do
-      find "$dir" -maxdepth 1 -type f \( -name '*.go' ! -name '*_test.go' -o -name '*.gobra' -o -name gobra.json \) -print0
-    done | sort -z | xargs -0 -r sha256sum
-    find verification -type f -print0 | sort -z | xargs -0 -r sha256sum
+      find "$dir" -maxdepth 1 -type f \( -name '*.go' ! -name '*_test.go' -o -name '*.gobra' -o -name gobra.json \) -print0 || return
+    done | sort -z | xargs -0 -r sha256sum || return
+    find verification -type f -print0 | sort -z | xargs -0 -r sha256sum || return
     sha256sum gobra-mod.json go.mod go.sum "$self"
   } | sha256sum | cut -c1-64
-}
+)
 
 # Measured CI seconds per unit (run 49198325907). Shards are packed longest
 # first from these, so a stale figure can only unbalance shards, never drop a

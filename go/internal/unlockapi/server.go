@@ -271,9 +271,12 @@ func (h *Host) RestoreLockedIdentity(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, 180*time.Second)
 	defer release(cancel)
 	// @ unfold acc(h.Mem(), _)
-	_, _ = h.Runner.Run(ctx, cmdexec.New(h.Systemctl, cmdexec.Word("start"),
+	result, err := h.Runner.Run(ctx, cmdexec.New(h.Systemctl, cmdexec.Word("start"),
 		syspath.MustUnit("authentik-worker.service"), syspath.MustUnit("authentik.service"),
 		syspath.MustUnit("nas-authentik-proxy-outpost.service")))
+	if err != nil || !result.OK() {
+		h.Log.Notice("nas-unlock-api: failed to restore locked identity services")
+	}
 }
 
 // Throttle is single-flight activation with exponential delay after
@@ -589,13 +592,15 @@ func (s *Server) activate(w http.ResponseWriter, r *http.Request) {
 	// The activation must finish even if the browser disconnects.
 	result := s.Activator.Activate(context.WithoutCancel(r.Context()), req.Password())
 	req.Destroy()
-	slot.Release(result.Outcome == Activated, time.Now())
+	completedAt := time.Now()
 	switch result.Outcome {
 	case Activated:
+		slot.Release(true, completedAt)
 		s.Host.Log.Notice(fmt.Sprintf("nas-unlock-api: unlocked by Authentik user %q", session.User()))
 		writeJSON(w, http.StatusOK, unlockedDocument{Locked: false, Unlocked: true}, 0)
 	case WrongPassword, ActivationFailed, RecoveryRequired, RolledBack, RollbackIncomplete, CommitCleanupFailed, TimedOut:
 		s.Host.RestoreLockedIdentity(context.WithoutCancel(r.Context()))
+		slot.Release(false, completedAt)
 		writeError(w, reject(result.Outcome.status(), result.message()))
 	}
 }

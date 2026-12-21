@@ -5,6 +5,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/cmdexec"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
+	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
 func TestSlotReleaseIsIdempotentAndDoesNotReleaseNextAttempt(t *testing.T) {
@@ -259,6 +262,82 @@ func (f *fakeRunner) RunRoot(context.Context, cmdexec.Privileged) (cmdexec.Resul
 type nopLog struct{ lines []string }
 
 func (n *nopLog) Notice(m string) { n.lines = append(n.lines, m) }
+
+type recoveryRunner struct {
+	fakeRunner
+	started chan struct{}
+	finish  chan struct{}
+}
+
+func (r *recoveryRunner) Run(ctx context.Context, command cmdexec.Command) (cmdexec.Result, error) {
+	if command.Argv()[0] == "systemctl" {
+		close(r.started)
+		select {
+		case <-r.finish:
+			return cmdexec.Result{Code: 1}, nil
+		case <-ctx.Done():
+			return cmdexec.Result{}, ctx.Err()
+		}
+	}
+	return r.fakeRunner.Run(ctx, command)
+}
+
+func TestUnlockKeepsSlotUntilLockedIdentityRecoveryFinishes(t *testing.T) {
+	dir := t.TempDir()
+	setup := filepath.Join(dir, "setup-state")
+	if err := os.WriteFile(setup, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	log := &nopLog{}
+	runner := &recoveryRunner{
+		fakeRunner: fakeRunner{res: cmdexec.Result{
+			Code: 71, Stdout: []byte("pre-transaction\ntransaction-started\nrolled-back\ncomplete\n"),
+		}},
+		started: make(chan struct{}),
+		finish:  make(chan struct{}),
+	}
+	host := &Host{
+		SetupState: syspath.MustAbs(setup), SecretReady: syspath.MustAbs(filepath.Join(dir, "ready")),
+		NASSecrets: "nas-secrets", Systemctl: "systemctl", Runner: runner, Log: log,
+	}
+	throttle := NewThrottle()
+	server := &Server{Host: host, Activator: host, Throttle: throttle}
+	request := httptest.NewRequest(http.MethodPost, "https://nas.local/unlock/api/activate", strings.NewReader("test input"))
+	request.Header.Set("Origin", "https://nas.local")
+	request.Header.Set("Remote-User", "fixture")
+	request.Header.Set("Remote-Groups", AdminGroup)
+	request.Header.Set("Content-Type", BodyType)
+	response := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		server.ServeHTTP(response, request)
+	}()
+	select {
+	case <-runner.started:
+	case <-done:
+		t.Fatalf("request completed before restoring locked identity: HTTP %d", response.Code)
+	case <-time.After(5 * time.Second):
+		close(runner.finish)
+		t.Fatal("recovery did not start")
+	}
+	later := time.Now().Add(FailureBackoffMax)
+	if slot, err := throttle.Acquire(later); slot != nil || err == nil || err.status != http.StatusConflict {
+		t.Error("a second attempt was admitted while identity recovery was running")
+	}
+	close(runner.finish)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("request did not finish after recovery")
+	}
+	if response.Code != http.StatusInternalServerError || throttle.Busy() {
+		t.Fatalf("recovery finished with HTTP %d and busy=%v", response.Code, throttle.Busy())
+	}
+	if !strings.Contains(strings.Join(log.lines, "\n"), "failed to restore locked identity services") {
+		t.Fatal("the failed restart was not recorded")
+	}
+}
 
 func TestActivatorMapsStatusesAndLogsOnlyTheTail(t *testing.T) {
 	pw, _ := secret.NewKeePassPassword(secret.FromBytes([]byte("pw")))
