@@ -208,15 +208,25 @@ func InstallPrivateFile(src *os.Root, from string, dst *os.Root, to string, uid,
 }
 
 // @ requires complete != nil && acc(complete, 1/2)
+// @ preserves acc(result)
 // @ decreases
-func removeIncomplete(dst *os.Root, name string, complete *bool) {
+func removeIncomplete(dst *os.Root, name string, complete *bool, result *error) {
 	if !*complete {
-		_ = dst.Remove(name)
+		removePrivateInto(dst, name, result)
+	}
+}
+
+// @ preserves acc(result)
+// @ decreases
+func removePrivateInto(root *os.Root, name string, result *error) {
+	if err := root.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+		*result = errors.Join(*result, fmt.Errorf("remove private staging entry %q: %w", name, err))
 	}
 }
 
 // @ decreases
-func installPrivateReader(reader io.Reader, dst *os.Root, to string, uid, gid int, replace bool) error {
+func installPrivateReader(reader io.Reader, dst *os.Root, to string, uid, gid int, replace bool) (result error) {
+	// @ share result
 	name := to
 	if replace {
 		name = ".secret-" + rand.Text()
@@ -226,7 +236,7 @@ func installPrivateReader(reader io.Reader, dst *os.Root, to string, uid, gid in
 		return err
 	}
 	complete /*@@@*/ := false
-	defer removeIncomplete(dst, name, &complete)
+	defer removeIncomplete(dst, name, &complete, &result)
 	if reader != nil {
 		_, err = io.Copy(out, reader)
 	}
@@ -297,7 +307,8 @@ func ReadHexZFSKey(reader io.Reader) (res HexKey, err error) {
 // @ requires acc(key.Inner().Mem(), 1/16)
 // @ ensures acc(key.Inner().Mem(), 1/16)
 // @ decreases
-func PublishRecoveryKey(root *os.Root, name string, key HexKey, uid, gid int) error {
+func PublishRecoveryKey(root *os.Root, name string, key HexKey, uid, gid int) (result error) {
+	// @ share result
 	if !filepath.IsLocal(name) || filepath.Base(name) != name || name == "." {
 		return errors.New("recovery-key destination must be a filename")
 	}
@@ -305,7 +316,7 @@ func PublishRecoveryKey(root *os.Root, name string, key HexKey, uid, gid int) er
 	if err := root.Mkdir(staging, 0o700); err != nil {
 		return err
 	}
-	defer root.Remove(staging)
+	defer removePrivateInto(root, staging, &result)
 	parent, err := root.Open(".")
 	if err != nil {
 		return err
@@ -336,6 +347,6 @@ func PublishRecoveryKey(root *os.Root, name string, key HexKey, uid, gid int) er
 	if err := installPrivateReader(bytes.NewReader(key.s.bytes()), private, "key", uid, gid, false); err != nil {
 		return err
 	}
-	defer private.Remove("key")
+	defer removePrivateInto(private, "key", &result)
 	return unix.Renameat(stagingFD, "key", parentFD, name)
 }
