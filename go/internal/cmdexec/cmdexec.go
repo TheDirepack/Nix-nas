@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -572,20 +573,36 @@ func spawnAndWait(cmd *exec.Cmd, stdin *secret.Payload, pipe *secret.StdinPipe, 
 // @ decreases _
 func killGroup(cmd *exec.Cmd) { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 
+// @ requires len(argv) >= 1 && low(len(argv))
+// @ preserves forall i int :: { &argv[i] } 0 <= i && i < len(argv) ==> acc(&argv[i])
+// @ requires low(argv[0]) && (len(argv) >= 4 ==> low(argv[1]) && low(argv[2]))
+// @ ensures low(allowed)
+// @ ensures allowed && (argv[0] == string(Sudo) || strings.HasSuffix(argv[0], "/sudo")) ==> len(argv) >= 4 && argv[1] == "-n" && argv[2] == "--"
+// @ decreases
+func permitsSecretStdin(argv []string) (allowed bool) {
+	if argv[0] == string(Sudo) || strings.HasSuffix(argv[0], "/sudo") {
+		return len(argv) >= 4 && argv[1] == "-n" && argv[2] == "--"
+	}
+	return true
+}
+
 // @ requires ctx != nil && len(argv) >= 1
 // @ requires forall i int :: { &argv[i] } 0 <= i && i < len(argv) ==> acc(&argv[i])
 // @ requires stdin != nil ==> acc(stdin, _) && (*stdin).Inner().Mem()
-// @ requires prefixed && stdin != nil && argv[0] == string(Sudo) ==> len(argv) >= 2 && argv[1] == "-n"
-// @ requires low(argv[0]) && low(secretOut) && low(stdin != nil)
+// @ requires low(argv[0]) && low(len(argv)) && low(secretOut) && low(stdin != nil)
+// @ requires stdin != nil && len(argv) >= 4 ==> low(argv[1]) && low(argv[2])
 // @ ensures stdin != nil ==> acc(stdin, _) && (*stdin).Inner().Mem()
 // @ ensures out.Mem()
 // @ ensures secretOut ==> res.Stdout == nil
 // @ ensures forall i int :: { &res.Stdout[i] } 0 <= i && i < len(res.Stdout) ==> acc(&res.Stdout[i])
 // @ ensures forall i int :: { &res.Stderr[i] } 0 <= i && i < len(res.Stderr) ==> acc(&res.Stderr[i])
 // @ ensures low(err != nil) && low(res.Code)
-func (r *OS) run(ctx context.Context, argv []string, stdin *secret.Payload, stdout, stderr Output, secretOut, terminationGroup bool /*@, ghost prefixed bool @*/) (out secret.Secret, res Result, err error) {
+func (r *OS) run(ctx context.Context, argv []string, stdin *secret.Payload, stdout, stderr Output, secretOut, terminationGroup bool) (out secret.Secret, res Result, err error) {
 	if stdin != nil {
 		defer stdin.Destroy()
+		if !permitsSecretStdin(argv) {
+			return secret.Empty(), Result{Code: 127}, fmt.Errorf("%w: sudo requires -n -- before a command receiving secret stdin", ErrStart)
+		}
 	}
 	path, err := exec.LookPath(argv[0])
 	// @ declassify(err != nil)
@@ -681,7 +698,7 @@ func (r *OS) Run(ctx context.Context, c Command) (res Result, err error) {
 	// @ publicCommand(c)
 	argv := c.Argv()
 	// @ unfold c.Inv()
-	_, res, err = r.run(ctx, argv, c.stdin, c.stdout, c.stderr, false, c.terminationGroup /*@, false @*/)
+	_, res, err = r.run(ctx, argv, c.stdin, c.stdout, c.stderr, false, c.terminationGroup)
 	// @ fold c.Inv()
 	return res, err
 }
@@ -699,7 +716,7 @@ func (r *OS) RunSecret(ctx context.Context, c Command) (s secret.Secret, res Res
 	// @ publicCommand(c)
 	argv := c.Argv()
 	// @ unfold c.Inv()
-	s, res, err = r.run(ctx, argv, c.stdin, c.stdout, c.stderr, true, c.terminationGroup /*@, false @*/)
+	s, res, err = r.run(ctx, argv, c.stdin, c.stdout, c.stderr, true, c.terminationGroup)
 	// @ fold c.Inv()
 	return s, res, err
 }
@@ -723,7 +740,7 @@ func (r *OS) RunRoot(ctx context.Context, c Privileged) (res Result, err error) 
 		}
 		argv = append( /*@ perm(1/2), @*/ prefix, argv...)
 	}
-	_, res, err = r.run(ctx, argv, nil, c.stdout, c.stderr, false, c.terminationGroup /*@, r.Escalate @*/)
+	_, res, err = r.run(ctx, argv, nil, c.stdout, c.stderr, false, c.terminationGroup)
 	return res, err
 }
 
@@ -745,7 +762,7 @@ func (r *OS) InstallSecret(ctx context.Context, install Program, path Arg, value
 		argv = append( /*@ perm(1/2), @*/ []string{string(Sudo), "-n", "--"}, argv...)
 	}
 	payload /*@@@*/ := secret.Exact(value)
-	_, res, err = r.run(ctx, argv, &payload, Discard, Inherit, false, false /*@, r.Escalate @*/)
+	_, res, err = r.run(ctx, argv, &payload, Discard, Inherit, false, false)
 	return res, err
 }
 
@@ -765,6 +782,6 @@ func (r *OS) PublishZFSRecoveryKey(ctx context.Context, executable Program, path
 		argv = append( /*@ perm(1/2), @*/ []string{string(Sudo), "-n", "--"}, argv...)
 	}
 	payload /*@@@*/ := secret.Exact(key)
-	_, res, err = r.run(ctx, argv, &payload, Discard, Inherit, false, true /*@, r.Escalate @*/)
+	_, res, err = r.run(ctx, argv, &payload, Discard, Inherit, false, true)
 	return res, err
 }

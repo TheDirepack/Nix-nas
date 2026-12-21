@@ -50,8 +50,9 @@ A fake native verifier printed the expected single diagnostic for each hardening
 - Findings 22 and 23 now have a chunk-independent inclusive limit and consuming extraction, with boundary and reuse tests.
 - Finding 24 now asserts erasure of the original backing bytes before releasing the slice and checks the assertion with a negative control.
 - Finding 25 now reports staging cleanup failures alongside the primary error. The filesystem state and operation order still need a formal model.
+- Finding 26 now checks the actual command and noninteractive prefix at execution. Tests cover direct commands, absolute sudo paths and both publishing paths.
 - Finding 27 now includes imports from local Gobra files in dependency discovery. An interrupted scan fails before the cache can be read or written.
-- Findings 20 and 26 remain open.
+- Finding 20 remains open.
 
 ## P2 — Secret handling and proof coverage
 
