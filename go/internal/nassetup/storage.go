@@ -457,5 +457,5 @@ func (s *Setup) storageRuntimeReady() bool {
 		return false
 	}
 	desired, err := os.Stat(s.Cfg.ManagedServicesDesired)
-	return err == nil && desired.Mode().IsRegular()
+	return err == nil && (desired.IsDir() || desired.Mode().IsRegular())
 }

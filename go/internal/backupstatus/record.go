@@ -10,9 +10,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"syscall"
 	"time"
 	"unicode/utf8"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 )
 
 var (
@@ -86,15 +87,6 @@ func ReadAttempt(policy *Policy, name string) (*Attempt, error) {
 	return &attempt, nil
 }
 
-func fsyncDirectory(path string) error {
-	directory, err := os.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY, 0) // #nosec G304 -- sync the directory selected by the backup policy
-	if err != nil {
-		return err
-	}
-	defer directory.Close()
-	return directory.Sync()
-}
-
 func ensureRecordDirectory(directory string) error {
 	err := os.Mkdir(directory, 0o700)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -137,7 +129,7 @@ func writePrivateJSON(path string, value any) (err error) {
 	if err = os.Rename(temporary, path); err != nil {
 		return err
 	}
-	return fsyncDirectory(directory)
+	return nascommon.FsyncDirectory(directory)
 }
 
 func newRunID() (string, error) {

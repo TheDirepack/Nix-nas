@@ -2,8 +2,8 @@
 
 let
   cfg = config.nas;
-  desiredPath = "/var/lib/nas-control/services.yaml";
-  markerPath = "/var/lib/nas-control/.managed-services-native-seed-v2";
+  desiredPath = "/var/lib/nas-control/services";
+  legacyPath = "/var/lib/nas-control/services.yaml";
   schemaPath = "/etc/nas-control/managed-services-v3.schema.json";
   platformPath = "/etc/nas-control/platform-capabilities.json";
   yamlFormat = pkgs.formats.yaml { };
@@ -461,7 +461,8 @@ in
       ${nasInternal.nasV2}/bin/nas-v2 seed \
         --desired ${lib.escapeShellArg desiredPath} \
         --seed ${lib.escapeShellArg seedFile} \
-        --marker ${lib.escapeShellArg markerPath} \
+        --legacy ${lib.escapeShellArg legacyPath} \
+        --group nas-operations \
         --schema ${lib.escapeShellArg schemaPath} \
         --platform ${lib.escapeShellArg platformPath}
     '';

@@ -57,7 +57,7 @@ def run(command: list[str], *, allowed: set[int], diagnostic: str) -> subprocess
 
 def authority_snapshot() -> dict[str, str]:
     paths = (
-        pathlib.Path("/var/lib/nas-control/services.yaml"),
+        *sorted(pathlib.Path("/var/lib/nas-control/services").glob("*.yaml")),
         pathlib.Path("/var/lib/nas-setup/local-administrator.json"),
     )
     return {str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in paths}

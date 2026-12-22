@@ -46,7 +46,7 @@ func TestCLIUsesDesiredAuthorityPrecedence(t *testing.T) {
 	}{
 		{"/authoritative/services.yaml", "/legacy/services.yaml", "/authoritative/services.yaml"},
 		{"", "/legacy/services.yaml", "/legacy/services.yaml"},
-		{"", "", "/var/lib/nas-control/services.yaml"},
+		{"", "", "/var/lib/nas-control/services"},
 	} {
 		t.Setenv("NAS_V2_DESIRED", tc.desired)
 		t.Setenv("NAS_V2_SPEC", tc.legacy)

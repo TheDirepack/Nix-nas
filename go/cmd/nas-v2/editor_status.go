@@ -10,23 +10,21 @@ import (
 	"os"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
+	"github.com/TheDirepack/Nix-nas/go/internal/v2store"
 )
 
 func inspectDesiredDocument(path, schemaPath string) (map[string]any, error) {
-	raw, _, err := readDesiredFile(path)
+	snapshot, err := v2store.Read(path)
 	if err != nil {
-		return nil, fmt.Errorf("desired authority must be one YAML file, a regular non-symlink file: %w", err)
+		return nil, fmt.Errorf("unable to read the desired authority: %w", err)
 	}
-	document, err := v2spec.Parse(raw)
+	document, err := snapshot.Document()
 	if err != nil {
 		return nil, err
-	}
-	// Keep non-default retired settings visible so an operator can correct them.
-	if migrated, migrationErr := v2spec.RetireBackupRemote(document); migrationErr == nil {
-		document = migrated
 	}
 	schema, err := readInstalledSchema(schemaPath)
 	if err != nil {
@@ -35,8 +33,29 @@ func inspectDesiredDocument(path, schemaPath string) (map[string]any, error) {
 	if _, err := v2spec.LoadSchema(bytes.NewReader(schema)); err != nil {
 		return nil, err
 	}
-	return map[string]any{"ok": true, "authority": path, "revision": desiredRevision(raw), "yaml": string(raw),
-		"document": document, "schema": json.RawMessage(schema)}, nil
+	files := []map[string]any{}
+	for _, name := range slices.Sorted(maps.Keys(snapshot.Files)) {
+		content, err := v2spec.Parse(snapshot.Files[name])
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, map[string]any{"application": strings.TrimSuffix(name, ".yaml"),
+			"yaml": string(snapshot.Files[name]), "document": editableDocument(content)})
+	}
+	result := map[string]any{"ok": true, "authority": path, "revision": snapshot.Revision(), "split": snapshot.Split,
+		"files": files, "document": editableDocument(document), "schema": json.RawMessage(schema)}
+	if !snapshot.Split {
+		result["yaml"] = files[0]["yaml"]
+	}
+	return result, nil
+}
+
+// editableDocument keeps non-default retired settings so an operator can correct them.
+func editableDocument(document map[string]any) map[string]any {
+	if migrated, err := v2spec.RetireBackupRemote(document); err == nil {
+		return migrated
+	}
+	return document
 }
 
 type statusObject = map[string]any
@@ -121,7 +140,7 @@ func serviceStatusUnits(id string, desired, active, metadata statusObject) []sta
 	units := []statusObject{{"unit": owner, "role": "owner"}}
 	if workload["kind"] == "job" {
 		for index := range statusList(workload["schedules"]) {
-			units = append( /*@ perm(1/2), @*/ units, statusObject{"unit": fmt.Sprintf("nas-v2-timer-%s-%d.timer", id, index), "role": "schedule"})
+			units = append(units, statusObject{"unit": fmt.Sprintf("nas-v2-timer-%s-%d.timer", id, index), "role": "schedule"})
 		}
 	}
 	return units
@@ -136,7 +155,7 @@ func effectiveStatus(path, revision string, desiredServices statusObject) (statu
 		return nil, nil
 	}
 	defer file.Close()
-	var value /*@@@*/ statusObject
+	var value statusObject
 	decoder := json.NewDecoder(io.LimitReader(file, 64<<20))
 	decoder.UseNumber()
 	if decoder.Decode(&value) != nil || decoder.Decode(new(any)) != io.EOF ||
@@ -153,14 +172,11 @@ func effectiveStatus(path, revision string, desiredServices statusObject) (statu
 }
 
 func compiledStatus(path, schemaPath, effectivePath string) (map[string]any, error) {
-	raw, _, err := readDesiredFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("unable to read Managed Services V2 authority: %w", err)
-	}
+	snapshot, err := v2store.Read(path)
 	if err != nil {
-		return nil, fmt.Errorf("desired authority must be one YAML file: %w", err)
+		return nil, fmt.Errorf("unable to read the desired authority: %w", err)
 	}
-	document, err := v2spec.Parse(raw)
+	document, err := snapshot.Document()
 	if err != nil {
 		return nil, err
 	}
@@ -185,13 +201,13 @@ func compiledStatus(path, schemaPath, effectivePath string) (map[string]any, err
 	if err != nil {
 		return nil, err
 	}
-	var expected /*@@@*/ statusObject
+	var expected statusObject
 	decoder := json.NewDecoder(bytes.NewReader(converted))
 	decoder.UseNumber()
 	if err := decoder.Decode(&expected); err != nil {
 		return nil, err
 	}
-	active, runtime := effectiveStatus(effectivePath, desiredRevision(raw), expected)
+	active, runtime := effectiveStatus(effectivePath, snapshot.Revision(), expected)
 	rows := []statusObject{}
 	for _, id := range slices.Sorted(maps.Keys(services)) {
 		service, running := statusMap(services[id]), statusMap(active[id])
@@ -207,7 +223,7 @@ func compiledStatus(path, schemaPath, effectivePath string) (map[string]any, err
 		} else {
 			units = []statusObject{}
 		}
-		rows = append( /*@ perm(1/2), @*/ rows, statusObject{
+		rows = append(rows, statusObject{
 			"id": id, "label": statusString(service["name"], id),
 			"description": statusString(service["description"], ""), "requestedMode": desiredMode(service),
 			"effectiveMode": mode, "effective": enabled, "available": verified, "runtimeAvailable": verified,

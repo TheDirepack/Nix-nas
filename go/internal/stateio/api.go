@@ -7,11 +7,6 @@ import (
 	"io/fs"
 )
 
-// Extract writes the framed member stream read from input below destination
-// and removes everything it created unless the stream ends with its commit
-// frame.
-func Extract(destination string, input io.Reader) error { return extractFrames(destination, input) }
-
 // DigestPath hashes an authority tree (modes and content) without following
 // symlinks.
 func DigestPath(filename string) (string, error) { return digestPath(filename) }

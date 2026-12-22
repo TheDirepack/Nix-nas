@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -80,7 +81,7 @@ func (projector *systemdProjector) descriptor(name string, value any) (string, e
 	if err != nil {
 		return "", err
 	}
-	return path, projector.store(path, append( /*@ perm(1/2), @*/ data, '\n'))
+	return path, projector.store(path, append(data, '\n'))
 }
 
 func projectionFingerprint(value any) (string, error) {
@@ -118,19 +119,19 @@ func (projector *systemdProjector) dependencies(service systemdService, entries 
 	}
 	var result []string
 	if service.onDemand() {
-		result = append( /*@ perm(1/2), @*/ result, "StopWhenUnneeded=yes")
+		result = append(result, "StopWhenUnneeded=yes")
 	}
 	if len(requiredUnits) != 0 {
-		result = append( /*@ perm(1/2), @*/ result, "Requires="+strings.Join(requiredUnits.sorted(), " "))
+		result = append(result, "Requires="+strings.Join(requiredUnits.sorted(), " "))
 	}
 	if len(after) != 0 {
-		result = append( /*@ perm(1/2), @*/ result, "After="+strings.Join(after.sorted(), " "))
+		result = append(result, "After="+strings.Join(after.sorted(), " "))
 	}
 	return result, nil
 }
 
 func (projector *systemdProjector) serviceAttachments(raw json.RawMessage) ([]string, error) {
-	input /*@@@*/ := projector.attachments
+	input := projector.attachments
 	if err := json.Unmarshal(raw, &input.Service); err != nil {
 		return nil, err
 	}
@@ -163,7 +164,7 @@ func (projector *systemdProjector) vmUnit(id, owner, description string, depende
 	}
 	libvirt := "libvirtd.service"
 	if raw := projector.effective.Services["virtualization"]; raw != nil {
-		var service /*@@@*/ systemdService
+		var service systemdService
 		if err := json.Unmarshal(raw, &service); err != nil {
 			return "", err
 		}
@@ -192,7 +193,7 @@ func (projector *systemdProjector) composeFiles(ctx context.Context, id, owner s
 	if err != nil {
 		return nil, err
 	}
-	for _, name := range sortedFileNames(bundle.Files) {
+	for _, name := range slices.Sorted(maps.Keys(bundle.Files)) {
 		if err := projector.link(name, bundle.Files[name], true); err != nil {
 			return nil, err
 		}
@@ -249,7 +250,7 @@ func (projector *systemdProjector) runtimeFiles(ctx context.Context, id, owner s
 				if err != nil {
 					return nil, err
 				}
-				lines = append( /*@ perm(1/2), @*/ lines, sandbox...)
+				lines = append(lines, sandbox...)
 			}
 			if len(dependencies) != 0 || len(lines) != 0 {
 				return extra, projector.link(owner+".d/50-nas-v2.conf", renderSystemdSections(dependencies, lines), false)
@@ -277,7 +278,7 @@ func (projector *systemdProjector) runtimeFiles(ctx context.Context, id, owner s
 		quadlet.UnitLines = slices.Concat([]string{description}, protectedStackLines, dependencies)
 		quadlet.ServiceLines = resourceDirectives(service.Resources)
 		if service.Workload.Kind == "job" {
-			quadlet.ServiceLines = append( /*@ perm(1/2), @*/ []string{"Type=oneshot"}, quadlet.ServiceLines...)
+			quadlet.ServiceLines = append([]string{"Type=oneshot"}, quadlet.ServiceLines...)
 		}
 		content, err := projectQuadlet(quadlet, projector.network, projector.options.appRoot, id)
 		if err != nil {
@@ -311,7 +312,7 @@ func (projector *systemdProjector) readinessUnit(id, owner string, service syste
 	probe := *service.Readiness
 	if probe.Probes != nil {
 		probes := make([]readinessProbe, len(probe.Probes))
-		copy(probes, probe.Probes /*@, perm(1/2) @*/)
+		copy(probes, probe.Probes)
 		probe.Probes = probes
 	}
 	probe.TimeoutSeconds = timeout
@@ -383,7 +384,7 @@ func (projector *systemdProjector) addService(ctx context.Context, id string, ra
 	if !v2ServiceID.MatchString(id) {
 		return fmt.Errorf("invalid V2 systemd service identifier %q", id)
 	}
-	var service /*@@@*/ systemdService
+	var service systemdService
 	if err := json.Unmarshal(raw, &service); err != nil {
 		return err
 	}
@@ -425,7 +426,7 @@ func (projector *systemdProjector) addService(ctx context.Context, id string, ra
 	if managed {
 		projector.recordLifecycle(owner, ready, service, enabled)
 	}
-	var fields /*@@@*/ map[string]json.RawMessage
+	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return err
 	}
@@ -464,20 +465,20 @@ func (projector *systemdProjector) recordLifecycle(owner, ready string, service 
 
 func orderedProjectionLinks(links map[string]string) []reconcileLink {
 	out := make([]reconcileLink, 0, len(links))
-	for _, name := range sortedStringKeys(links) {
-		out = append( /*@ perm(1/2), @*/ out, reconcileLink{Target: name, Source: links[name]})
+	for _, name := range slices.Sorted(maps.Keys(links)) {
+		out = append(out, reconcileLink{Target: name, Source: links[name]})
 	}
 	return out
 }
 
 func projectSystemd(ctx context.Context, raw []byte, options systemdProjectionOptions) (systemdProjection, error) {
-	var result /*@@@*/ systemdProjection
-	projector /*@@@*/ := systemdProjector{
+	var result systemdProjection
+	projector := systemdProjector{
 		options: options, files: map[string][]byte{}, links: map[string]string{}, quadletLinks: map[string]string{},
 		readiness: map[string]string{}, fingerprints: map[string]string{},
 		owned: reconcileSet{}, start: reconcileSet{}, stop: reconcileSet{}, protected: reconcileSet{},
 	}
-	var budget /*@@@*/ struct{ Services map[string]budgetService }
+	var budget struct{ Services map[string]budgetService }
 	for _, destination := range []any{
 		&projector.effective, &projector.network, &projector.quadlet, &projector.vm, &projector.attachments, &projector.compose, &budget,
 	} {
@@ -492,7 +493,7 @@ func projectSystemd(ctx context.Context, raw []byte, options systemdProjectionOp
 	if err != nil {
 		return result, err
 	}
-	for _, id := range sortedRawKeys(projector.effective.Services) {
+	for _, id := range slices.Sorted(maps.Keys(projector.effective.Services)) {
 		if projector.quadlet.Services[id].Workload.Kind == "session" {
 			continue
 		}
@@ -510,9 +511,9 @@ func projectSystemd(ctx context.Context, raw []byte, options systemdProjectionOp
 	if err != nil {
 		return result, err
 	}
-	seconds /*@@@*/ := int(timeout.CommandSeconds)
+	seconds := int(timeout.CommandSeconds)
 	ready := make([]string, 0, len(projector.readiness))
-	ready = append( /*@ perm(1/2), @*/ ready, sortedStringKeys(projector.readiness)...)
+	ready = append(ready, slices.Sorted(maps.Keys(projector.readiness))...)
 	manifest := reconcileManifest{
 		reconcileLifecycle: reconcileLifecycle{SchemaVersion: 1, ActivationTimeoutSeconds: &seconds,
 			StartUnits: projector.start.sorted(), StopUnits: projector.stop.sorted(), OwnedUnits: projector.owned.sorted(),
@@ -529,7 +530,7 @@ func projectSystemd(ctx context.Context, raw []byte, options systemdProjectionOp
 func runSystemdProjection(ctx context.Context, args []string, input io.Reader, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("systemd-project", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	var options /*@@@*/ systemdProjectionOptions
+	var options systemdProjectionOptions
 	flags.StringVar(&options.output, "output-dir", "", "root for generated systemd file destinations")
 	flags.StringVar(&options.appRoot, "app-root", "/var/lib/nas-control/apps", "root of managed application sources")
 	flags.StringVar(&options.runner, "runner", "", "pinned V2 executable inside generated units")

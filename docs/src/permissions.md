@@ -13,7 +13,7 @@ An ordinary account receives **no NAS application capability merely by belonging
 | `application.syncthing.access` | Own Syncthing-device settings and managed personal sync |
 | `application.vaultwarden.access` | Vaultwarden web and OIDC access |
 
-These four are the ordinary-user access groups of the default V2 seed and are not the whole capability set; the Syncthing and Vaultwarden groups exist only while `nas.syncthing.enable` and `nas.vaultwarden.enable` are enabled. The seed also declares an administrator capability group per application (below), and any service or capability added to `services.yaml` declares its own `application.<service>.<capability>` names. The retired `nas_allow_*` and `nas_deny_*` groups are not V2 authorization rules, and `nas_disabled` disables the account across shared policy.
+These four are the ordinary-user access groups of the default V2 seed and are not the whole capability set; the Syncthing and Vaultwarden groups exist only while `nas.syncthing.enable` and `nas.vaultwarden.enable` are enabled. The seed also declares an administrator capability group per application (below), and any service or capability added to the desired state declares its own `application.<service>.<capability>` names. The retired `nas_allow_*` and `nas_deny_*` groups are not V2 authorization rules, and `nas_disabled` disables the account across shared policy.
 
 Authentik application/group bindings should mirror these grants so unauthorized applications are hidden in Authentik as well as denied by Caddy and the backend policy. The proxy checks remain authoritative even if a dashboard binding is accidentally broad.
 

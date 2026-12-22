@@ -25,6 +25,12 @@ def load_vendor_hash():
 
 
 class GoToolingTests(unittest.TestCase):
+    def test_coverage_suites_exist(self) -> None:
+        source = (ROOT / "scripts/go-coverage.py").read_text(encoding="utf-8")
+        suites = re.findall(r'"tests\.(\w+)"', source)
+        self.assertTrue(suites)
+        self.assertEqual([name for name in suites if not (ROOT / f"tests/{name}.py").is_file()], [])
+
     def test_installed_command_help_and_unknown_option_contract(self) -> None:
         for command in ("nas-keepass-setup", "nas-unlock-api"):
             executable = binary(command)
@@ -180,7 +186,7 @@ class GoToolingTests(unittest.TestCase):
 
     def test_v2_gobra_coverage_and_negative_controls_are_scheduled(self) -> None:
         minimum_files = {
-            "cmd/nas-v2": {"comparison.go", "cleanup.go", "exec_runner.go"},
+            "cmd/nas-v2": {"cleanup.go", "exec_runner.go"},
             "internal/v2apply": {"bundle.go", "files.go", "roots.go"},
             "internal/v2request": {
                 "blueprint.go",
@@ -216,7 +222,7 @@ class GoToolingTests(unittest.TestCase):
         go = ROOT / "go"
         expected = {
             "cmd/nas-unlock-api": {"main.go", "policy.go"},
-            "cmd/nas-v2": {"cleanup.go", "comparison.go", "exec_runner.go"},
+            "cmd/nas-v2": {"cleanup.go", "exec_runner.go"},
             "internal/cockpitapi": {"auth.go", "ids.go"},
         }
         selected = {}

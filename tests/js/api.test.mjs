@@ -9,6 +9,7 @@ import {
   replaceManagedServicesDocument,
   replaceManagedServicesJsonDocument,
   setManagedServiceMode,
+  splitManagedServices,
 } from "../../cockpit/src/api.js";
 
 test("api uses only the fixed privileged Cockpit backend", async () => {
@@ -66,19 +67,27 @@ test("managed services document replacement sends YAML only over stdin with revi
     return process;
   };
   const yaml = "schemaVersion: 3\nservices: {}\n";
-  assert.deepEqual(await replaceManagedServicesDocument(yaml, "a".repeat(64), spawn), {ok: true});
+  assert.deepEqual(await replaceManagedServicesDocument(yaml, "a".repeat(64), "photos", spawn), {
+    ok: true,
+  });
   assert.deepEqual(calls, [
     [
       "spawn",
-      ["nas-managed-services-control", "replace-document", "-", "a".repeat(64)],
+      ["nas-managed-services-control", "replace-document", "-", "a".repeat(64), "photos"],
       {superuser: "require", err: "message"},
     ],
     ["input", yaml],
   ]);
   assert.throws(
-    () => replaceManagedServicesDocument("", "a".repeat(64), spawn),
+    () => replaceManagedServicesDocument("", "a".repeat(64), "photos", spawn),
     /must not be empty/,
   );
+  for (const application of ["../photos", "Photos", "", undefined]) {
+    assert.throws(
+      () => replaceManagedServicesDocument(yaml, "a".repeat(64), application, spawn),
+      /application file name/,
+    );
+  }
 });
 
 test("schema editor replacement sends only the JSON document over stdin with revision CAS", async () => {
@@ -90,9 +99,12 @@ test("schema editor replacement sends only the JSON document over stdin with rev
     return process;
   };
   const document = {schemaVersion: 3, services: {}};
-  assert.deepEqual(await replaceManagedServicesJsonDocument(document, "b".repeat(64), spawn), {
-    ok: true,
-  });
+  assert.deepEqual(
+    await replaceManagedServicesJsonDocument(document, "b".repeat(64), null, spawn),
+    {
+      ok: true,
+    },
+  );
   assert.deepEqual(calls, [
     [
       "spawn",
@@ -102,7 +114,7 @@ test("schema editor replacement sends only the JSON document over stdin with rev
     ["input", JSON.stringify(document)],
   ]);
   assert.throws(
-    () => replaceManagedServicesJsonDocument([], "b".repeat(64), spawn),
+    () => replaceManagedServicesJsonDocument([], "b".repeat(64), null, spawn),
     /must be an object/,
   );
 });
@@ -163,14 +175,13 @@ const jsonRequests = [
   ["managed document", (spawn) => managedServicesDocument(spawn)],
   [
     "YAML replacement",
-    (spawn) =>
-      replaceManagedServicesDocument("schemaVersion: 3\nservices: {}\n", "a".repeat(64), spawn),
+    (spawn) => replaceManagedServicesDocument("schemaVersion: 3\n", "a".repeat(64), null, spawn),
   ],
   [
     "JSON replacement",
-    (spawn) =>
-      replaceManagedServicesJsonDocument({schemaVersion: 3, services: {}}, "b".repeat(64), spawn),
+    (spawn) => replaceManagedServicesJsonDocument({schemaVersion: 3}, "b".repeat(64), null, spawn),
   ],
+  ["split", (spawn) => splitManagedServices("c".repeat(64), spawn)],
   ["service mode", (spawn) => setManagedServiceMode("grafana", "on-demand", spawn)],
 ];
 

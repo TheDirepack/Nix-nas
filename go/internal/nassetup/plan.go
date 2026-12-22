@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"os"
 	"sort"
 
@@ -19,7 +20,7 @@ func (s *Setup) readConfigSource(source string) (*setupconfig.Config, error) {
 	var raw []byte
 	var err error
 	if source == "-" {
-		raw, err = readAll(s.Stdin)
+		raw, err = io.ReadAll(s.Stdin)
 	} else {
 		// #nosec G304 -- source is an operator-selected first-run configuration file.
 		raw, err = os.ReadFile(source)

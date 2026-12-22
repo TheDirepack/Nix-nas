@@ -8,23 +8,29 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
+	"github.com/TheDirepack/Nix-nas/go/internal/v2store"
 )
 
 const (
 	appliedRef         = "refs/nas/applied"
 	previousAppliedRef = "refs/nas/previous-applied"
 	desiredRef         = "refs/heads/main"
-	bootstrapYAML      = "schemaVersion: 3\nservices: {}\n"
 	recordMessage      = "Update Managed Services V2 desired state"
 	restoreMessage     = "Automatic rollback to last applied Managed Services V2 state"
 )
+
+func (history desiredHistory) bootstrapFiles() v2store.Files {
+	return v2store.Files{v2store.SingleName(history.authority): []byte("schemaVersion: 3\nservices: {}\n")}
+}
 
 type desiredHistory struct {
 	authority, repository, git string
@@ -32,7 +38,7 @@ type desiredHistory struct {
 
 func (history desiredHistory) gitCommand(ctx context.Context, repository bool, input []byte, args ...string) (out []byte, status int, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel() /*@ as context.CancelSpec @*/
+	defer cancel()
 	options := []string{
 		"--no-replace-objects",
 		"-c", "core.hooksPath=/dev/null",
@@ -41,21 +47,21 @@ func (history desiredHistory) gitCommand(ctx context.Context, repository bool, i
 		"-c", "commit.gpgSign=false",
 	}
 	if repository {
-		options = append( /*@ perm(1/2), @*/ options, "--git-dir="+history.repository)
+		options = append(options, "--git-dir="+history.repository)
 	}
-	command := exec.CommandContext(ctx, history.git, append( /*@ perm(1/2), @*/ options, []string(args)...)...) // #nosec G204 G702 -- Nix pins Git; commands use fixed refs and validated revisions
+	command := exec.CommandContext(ctx, history.git, append(options, []string(args)...)...) // #nosec G204 G702 -- Nix pins Git; commands use fixed refs and validated revisions
 	for _, entry := range os.Environ() {
 		if !strings.HasPrefix(entry, "GIT_") {
-			command.Env = append( /*@ perm(1/2), @*/ command.Env, entry)
+			command.Env = append(command.Env, entry)
 		}
 	}
-	command.Env = append( /*@ perm(1/2), @*/ command.Env, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0")
+	command.Env = append(command.Env, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0")
 	command.Stdin = bytes.NewReader(input)
-	var stdout /*@@@*/, stderr /*@@@*/ bytes.Buffer
+	var stdout, stderr bytes.Buffer
 	command.Stdout, command.Stderr = &stdout, &stderr
 	err = command.Run()
 	if err != nil {
-		var exit /*@@@*/ *exec.ExitError
+		var exit *exec.ExitError
 		if ctx.Err() == nil && errors.As(err, &exit) && exit.ExitCode() >= 0 {
 			return nil, exit.ExitCode(), fmt.Errorf("Git %s failed: %.4000s", args[0], strings.TrimSpace(stderr.String()))
 		}
@@ -114,31 +120,48 @@ func (history desiredHistory) revision(ctx context.Context, ref string) (string,
 }
 
 func nullRevision(value string) *string {
-	// @ share value
 	if value == "" {
 		return nil
 	}
 	return &value
 }
 
-func (history desiredHistory) snapshot(ctx context.Context, commit string) ([]byte, error) {
+func (history desiredHistory) snapshot(ctx context.Context, commit string) (v2store.Files, error) {
 	if !generationRevision.MatchString(commit) {
 		return nil, fmt.Errorf("invalid Git revision %q", commit)
 	}
-	return history.execute(ctx, nil, "show", commit+":"+filepath.Base(history.authority))
+	listing, err := history.execute(ctx, nil, "ls-tree", "-z", commit)
+	if err != nil {
+		return nil, err
+	}
+	files := v2store.Files{}
+	for _, entry := range strings.Split(strings.TrimSuffix(string(listing), "\x00"), "\x00") {
+		header, name, named := strings.Cut(entry, "\t")
+		object, regular := strings.CutPrefix(header, "100644 blob ")
+		if !named || !regular || !generationRevision.MatchString(object) || filepath.Base(name) != name || len(files) == v2request.MaxAuthorityFiles {
+			return nil, fmt.Errorf("Git revision %s is not a desired-state snapshot", commit)
+		}
+		if files[name], err = history.execute(ctx, nil, "cat-file", "blob", object); err != nil {
+			return nil, err
+		}
+	}
+	return files, nil
 }
 
-func (history desiredHistory) tree(ctx context.Context, snapshot []byte) (string, error) {
-	hashed, err := history.execute(ctx, snapshot, "hash-object", "-w", "--stdin")
-	if err != nil {
-		return "", err
+func (history desiredHistory) tree(ctx context.Context, files v2store.Files) (string, error) {
+	var listing strings.Builder
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		hashed, err := history.execute(ctx, files[name], "hash-object", "-w", "--stdin")
+		if err != nil {
+			return "", err
+		}
+		blob, err := historyObject(hashed)
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(&listing, "100644 blob %s\t%s\x00", blob, name)
 	}
-	blob, err := historyObject(hashed)
-	if err != nil {
-		return "", err
-	}
-	entry := fmt.Sprintf("100644 blob %s\t%s\x00", blob, filepath.Base(history.authority))
-	made, err := history.execute(ctx, []byte(entry), "mktree", "-z")
+	made, err := history.execute(ctx, []byte(listing.String()), "mktree", "-z")
 	if err != nil {
 		return "", err
 	}
@@ -151,7 +174,7 @@ func (history desiredHistory) commit(ctx context.Context, tree, parent, message 
 	}
 	args := []string{"commit-tree", tree, "-m", message}
 	if parent != "" {
-		args = append( /*@ perm(1/2), @*/ args, "-p", parent)
+		args = append(args, "-p", parent)
 	}
 	made, err := history.execute(ctx, nil, args...)
 	if err != nil {
@@ -191,7 +214,7 @@ func (history desiredHistory) bootstrap(ctx context.Context) (map[string]any, er
 	if head != "" {
 		return nil, errors.New("history has desired revisions but no applied revision; refusing to invent a first-boot rollback target")
 	}
-	tree, err := history.tree(ctx, []byte(bootstrapYAML))
+	tree, err := history.tree(ctx, history.bootstrapFiles())
 	if err != nil {
 		return nil, err
 	}
@@ -206,14 +229,14 @@ func (history desiredHistory) bootstrap(ctx context.Context) (map[string]any, er
 }
 
 func (history desiredHistory) record(ctx context.Context, message string) (map[string]any, error) {
-	raw, _, err := readDesiredFile(history.authority)
+	current, err := v2store.Read(history.authority)
 	if err != nil {
 		return nil, err
 	}
-	return history.recordSnapshot(ctx, raw, message)
+	return history.recordSnapshot(ctx, current.Files, message)
 }
 
-func (history desiredHistory) recordSnapshot(ctx context.Context, raw []byte, message string) (map[string]any, error) {
+func (history desiredHistory) recordSnapshot(ctx context.Context, files v2store.Files, message string) (map[string]any, error) {
 	head, err := history.revision(ctx, desiredRef)
 	if err != nil {
 		return nil, err
@@ -223,11 +246,11 @@ func (history desiredHistory) recordSnapshot(ctx context.Context, raw []byte, me
 		if err != nil {
 			return nil, err
 		}
-		if bytes.Equal(previous, raw) {
+		if previous.Equal(files) {
 			return map[string]any{"ok": true, "changed": false, "head": head, "authority": history.authority}, nil
 		}
 	}
-	tree, err := history.tree(ctx, raw)
+	tree, err := history.tree(ctx, files)
 	if err != nil {
 		return nil, err
 	}
@@ -267,7 +290,7 @@ func (history desiredHistory) mark(ctx context.Context, requested string) (map[s
 	}
 	edits := []string{updateHistoryRef(appliedRef, verified, applied)}
 	if applied != "" || previous != "" {
-		edits = append( /*@ perm(1/2), @*/ edits, updateHistoryRef(previousAppliedRef, applied, previous))
+		edits = append(edits, updateHistoryRef(previousAppliedRef, applied, previous))
 	}
 	if err := history.update(ctx, edits...); err != nil {
 		return nil, err
@@ -283,16 +306,24 @@ func (history desiredHistory) clear(ctx context.Context) (map[string]any, error)
 	return map[string]any{"ok": true, "cleared": nullRevision(previous)}, err
 }
 
-func (history desiredHistory) acknowledge(ctx context.Context, commit, pending string) (map[string]any, error) {
+// matches reports whether the authority has exactly the bytes of a commit.
+func (history desiredHistory) matches(ctx context.Context, commit string) (bool, error) {
 	committed, err := history.snapshot(ctx, commit)
+	if err != nil {
+		return false, err
+	}
+	live, err := v2store.Read(history.authority)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil && committed.Equal(live.Files), err
+}
+
+func (history desiredHistory) acknowledge(ctx context.Context, commit, pending string) (map[string]any, error) {
+	current, err := history.matches(ctx, commit)
 	if err != nil {
 		return nil, err
 	}
-	raw, _, err := readDesiredFile(history.authority)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
-	current := err == nil && bytes.Equal(committed, raw)
 	if current {
 		if err := removeDurableMarker(pending); err != nil {
 			return nil, err
@@ -320,7 +351,7 @@ func (history desiredHistory) restore(ctx context.Context, failed, message strin
 	if applied == "" {
 		return nil, errors.New("no last-applied desired-state revision exists")
 	}
-	raw, info, err := readDesiredFile(history.authority)
+	current, err := v2store.Read(history.authority)
 	if err != nil {
 		return nil, err
 	}
@@ -333,7 +364,7 @@ func (history desiredHistory) restore(ctx context.Context, failed, message strin
 		if err != nil {
 			return nil, err
 		}
-		if !bytes.Equal(failedSnapshot, raw) {
+		if !failedSnapshot.Equal(current.Files) {
 			return map[string]any{"ok": true, "changed": false, "superseded": true, "failedCommit": failed,
 				"restoredFrom": nil, "applied": applied, "head": nullRevision(head)}, nil
 		}
@@ -350,7 +381,7 @@ func (history desiredHistory) restore(ctx context.Context, failed, message strin
 	if err != nil {
 		return nil, err
 	}
-	if failed == applied && previous == "" && !bytes.Equal(snapshot, []byte(bootstrapYAML)) {
+	if failed == applied && previous == "" && !snapshot.Equal(history.bootstrapFiles()) {
 		return nil, errors.New("applied revision matches the failed transaction but no previous rollback target exists")
 	}
 	committed, err := history.snapshot(ctx, head)
@@ -358,7 +389,7 @@ func (history desiredHistory) restore(ctx context.Context, failed, message strin
 		return nil, err
 	}
 	next := head
-	if !bytes.Equal(committed, snapshot) {
+	if !committed.Equal(snapshot) {
 		tree, err := history.tree(ctx, snapshot)
 		if err != nil {
 			return nil, err
@@ -368,27 +399,28 @@ func (history desiredHistory) restore(ctx context.Context, failed, message strin
 			return nil, err
 		}
 	}
-	changed := !bytes.Equal(raw, snapshot)
+	changed := !current.Files.Equal(snapshot)
+	restored := current
 	if changed {
-		if err := replaceDesiredFile(history.authority, info, raw, snapshot); err != nil {
+		if restored, err = current.Replace(snapshot); err != nil {
 			return nil, err
 		}
 	}
 	var edits []string
 	if next != head {
-		edits = append( /*@ perm(1/2), @*/ edits, updateHistoryRef(desiredRef, next, head))
+		edits = append(edits, updateHistoryRef(desiredRef, next, head))
 	}
 	if target != applied {
-		edits = append( /*@ perm(1/2), @*/ edits, updateHistoryRef(appliedRef, target, applied))
+		edits = append(edits, updateHistoryRef(appliedRef, target, applied))
 	}
 	if previous != "" {
-		edits = append( /*@ perm(1/2), @*/ edits, updateHistoryRef(previousAppliedRef, "", previous))
+		edits = append(edits, updateHistoryRef(previousAppliedRef, "", previous))
 	}
 	if len(edits) != 0 {
 		if err := history.update(ctx, edits...); err != nil {
 			// Git can commit the transaction before the coordinator sees its exit.
 			check, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			defer cancel() /*@ as context.CancelSpec @*/
+			defer cancel()
 			refs, inspectErr := history.readRefs(check)
 			switch {
 			case inspectErr != nil:
@@ -396,11 +428,8 @@ func (history desiredHistory) restore(ctx context.Context, failed, message strin
 			case refs == (historyRefs{desired: next, applied: target}):
 			case refs == (historyRefs{desired: head, applied: applied, previous: previous}):
 				if changed {
-					_, restoredInfo, readErr := readDesiredFile(history.authority)
-					if readErr == nil {
-						readErr = replaceDesiredFile(history.authority, restoredInfo, snapshot, raw)
-					}
-					err = errors.Join(err, readErr)
+					_, undoErr := restored.Replace(current.Files)
+					err = errors.Join(err, undoErr)
 				}
 				return nil, err
 			default:
@@ -426,10 +455,10 @@ func (history desiredHistory) status(ctx context.Context) (map[string]any, error
 }
 
 func runHistory(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	var history /*@@@*/ desiredHistory
+	var history desiredHistory
 	flags := flag.NewFlagSet("history", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	flags.StringVar(&history.authority, "authority", "/var/lib/nas-control/services.yaml", "desired-state authority file")
+	flags.StringVar(&history.authority, "authority", v2store.DefaultPath, "desired-state authority")
 	flags.StringVar(&history.repository, "repository", "/var/lib/nas-control/config-history.git", "bare Git history repository")
 	flags.StringVar(&history.git, "git-bin", "git", "Git executable")
 	commit := flags.String("commit", "", "revision to mark or acknowledge")
@@ -469,11 +498,18 @@ func (history desiredHistory) perform(ctx context.Context, action string, inheri
 	switch action {
 	case "status":
 		return history.status(ctx)
+	case "matches":
+		// The caller holds the authority lock across its own use of the answer.
+		current, err := history.matches(ctx, commit)
+		if err == nil && !current {
+			err = errors.New("the desired authority differs from the revision")
+		}
+		return map[string]any{"ok": true, "commit": commit}, err
 	case "bootstrap", "init", "record", "mark-applied", "restore-applied", "clear-previous-applied", "ack-pending":
 	default:
 		return nil, errors.New("invalid history action")
 	}
-	lock, err := lockAuthority(history.authority, inherited)
+	lock, err := v2store.Lock(history.authority, inherited)
 	if err != nil {
 		return nil, err
 	}

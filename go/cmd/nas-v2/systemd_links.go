@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -74,7 +75,7 @@ func ownedProjectionRoots(projection string) ([]string, error) {
 		}
 		path := filepath.Join(generations, entry.Name(), "systemd")
 		if path != current && ensureRealDirectory(path) == nil {
-			roots = append( /*@ perm(1/2), @*/ roots, path)
+			roots = append(roots, path)
 		}
 	}
 	return roots, nil
@@ -220,7 +221,7 @@ func (runtime runtimeProjection) setLink(relative, source string) error {
 }
 
 func (runtime runtimeProjection) updateLinks(links map[string]string) error {
-	for _, name := range sortedStringKeys(links) {
+	for _, name := range slices.Sorted(maps.Keys(links)) {
 		if err := runtime.setLink(name, links[name]); err != nil {
 			return err
 		}
@@ -229,8 +230,7 @@ func (runtime runtimeProjection) updateLinks(links map[string]string) error {
 }
 
 func projectionFileHash(path string) (sum string, err error) {
-	// @ share err
-	file /*@@@*/, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) // #nosec G304 G703 -- validated immutable generation file
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) // #nosec G304 G703 -- validated immutable generation file
 	if err != nil {
 		return "", err
 	}
@@ -243,7 +243,6 @@ func projectionFileHash(path string) (sum string, err error) {
 }
 
 func (runtime runtimeProjection) projectionLinkHash(source, target string) (sum string, err error) {
-	// @ share err
 	const ownerPrefix, ownerSuffix = "nas-v2-", ".service"
 	owner := strings.TrimSuffix(strings.TrimPrefix(target, ownerPrefix), ownerSuffix)
 	if !strings.HasPrefix(target, ownerPrefix) || !strings.HasSuffix(target, ownerSuffix) ||
@@ -256,7 +255,7 @@ func (runtime runtimeProjection) projectionLinkHash(source, target string) (sum 
 	if err != nil {
 		return projectionFileHash(source)
 	}
-	file /*@@@*/, err := os.OpenFile(source, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) // #nosec G304 G703 -- validated immutable generation file
+	file, err := os.OpenFile(source, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) // #nosec G304 G703 -- validated immutable generation file
 	if err != nil {
 		return "", err
 	}
@@ -284,7 +283,7 @@ func (runtime runtimeProjection) projectionLinkHash(source, target string) (sum 
 		}
 		contents = strings.Replace(contents, directive, "\nLoadCredential="+execDescriptorID+":"+digest+"\n", 1)
 	}
-	digest /*@@@*/ := sha256.Sum256([]byte(contents))
+	digest := sha256.Sum256([]byte(contents))
 	return fmt.Sprintf("%x", digest), nil
 }
 
@@ -363,7 +362,7 @@ func (runtime runtimeProjection) snapshot(current, stale map[string]string) (map
 		maps.Copy(names, current)
 	}
 	maps.Copy(names, stale)
-	for _, name := range sortedStringKeys(names) {
+	for _, name := range slices.Sorted(maps.Keys(names)) {
 		source, _, err := runtime.ownedTarget(name)
 		if err != nil {
 			return nil, err

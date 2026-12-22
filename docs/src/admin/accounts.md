@@ -59,7 +59,7 @@ Disabling an account:
 - `application.syncthing.access`
 - `application.vaultwarden.access`
 
-That list is not the complete seed: each application the seed includes also declares an administrator capability group (`application.copyparty.admin`, `application.syncthing.admin`, `application.vaultwarden.admin`, `application.cockpit.admin`), and any service added to `services.yaml` adds its own names. [Account and permission model](../permissions.md) lists both sets and the routes they satisfy.
+That list is not the complete seed: each application the seed includes also declares an administrator capability group (`application.copyparty.admin`, `application.syncthing.admin`, `application.vaultwarden.admin`, `application.cockpit.admin`), and any service added to the desired state adds its own names. [Account and permission model](../permissions.md) lists both sets and the routes they satisfy.
 
 Assign those groups in Authentik, not through `nas-setup account apply`. The retired `nas_allow_*` and `nas_deny_*` groups are not V2 authorization rules.
 

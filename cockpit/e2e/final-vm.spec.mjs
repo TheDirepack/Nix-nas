@@ -643,6 +643,9 @@ test("installed Services editor reconciles form changes and preserves rejected e
     const frame = await getNasComponentFrame(target);
     await frame.locator(".pf-v6-c-nav").getByText("Managed services", {exact: true}).click();
     await frame.getByRole("button", {name: "Edit services", exact: true}).click();
+    await frame
+      .getByRole("combobox", {name: "Application file", exact: true})
+      .selectOption("vm-oci-persist");
     const app = frame.locator(".nas-schema-map-entry").filter({
       has: frame.getByRole("textbox", {name: "Key for vm-oci-persist", exact: true}),
     });
@@ -699,7 +702,7 @@ test("installed Services editor reconciles form changes and preserves rejected e
     await yaml.fill(invalid);
     await submitEdit(reconciled, "invalid YAML");
     await expect(reconciled.frame.locator(".nas-editor-card .pf-v6-c-alert")).toContainText(
-      /at '\/services': got array, want object/,
+      /\$\.services: must be a mapping/,
       {
         timeout: 60_000,
       },

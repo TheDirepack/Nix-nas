@@ -58,7 +58,7 @@ func TestManagedServicesCheckReportsReconciledAuthority(t *testing.T) {
 	var arguments []string
 	d.run = func(argv []string, input string, _ time.Duration) (nascommon.CommandResult, error) {
 		arguments = argv
-		if !strings.HasPrefix(input, "schemaVersion: 3") {
+		if raw, _ := os.ReadFile(d.cfg.ManagedSpec); !strings.HasPrefix(string(raw), "schemaVersion: 3") {
 			return nascommon.CommandResult{ReturnCode: 1, Stderr: `{"error":{"message":"unsupported schemaVersion 999"}}`}, nil
 		}
 		return nascommon.CommandResult{Stdout: `{"effective":` + effective + `}`}, nil
@@ -67,7 +67,7 @@ func TestManagedServicesCheckReportsReconciledAuthority(t *testing.T) {
 	if got.Status != OK || !strings.Contains(got.Summary, "0 services") {
 		t.Fatalf("check = %+v", got)
 	}
-	if strings.Join(arguments, " ") != "/nonexistent/nas-v2 compile-snapshot --schema "+filepath.Join(root, "schema.json")+" --no-platform" {
+	if strings.Join(arguments, " ") != "/nonexistent/nas-v2 compile-snapshot --schema "+filepath.Join(root, "schema.json")+" --no-platform --spec "+d.cfg.ManagedSpec {
 		t.Fatalf("argv = %v", arguments)
 	}
 	write(t, d.cfg.ManagedSpec, "schemaVersion: 999\nservices: {}\n")
@@ -105,7 +105,7 @@ func TestManagedServicesCheckDetectsEffectiveDrift(t *testing.T) {
 	write(t, d.cfg.Effective, `{"schemaVersion":3,"generation":3,"services":{"core":{"enabled":true}}}`)
 	d.run = compiler(`{"effective":{"schemaVersion":3,"generation":4,"services":{"core":{"enabled":true}}}}`, 0, "")
 	got := d.managedServicesCheck()
-	if got.Status != Critical || !strings.Contains(got.Summary, "does not match services.yaml") || !strings.Contains(text(got.Detail), "desiredGeneration=4, effectiveGeneration=3") {
+	if got.Status != Critical || !strings.Contains(got.Summary, "does not match the desired state") || !strings.Contains(text(got.Detail), "desiredGeneration=4, effectiveGeneration=3") {
 		t.Fatalf("check = %+v", got)
 	}
 	write(t, d.cfg.Effective, `{"services":{"core":{"enabled":true}},"generation":4,"schemaVersion":3}`)
@@ -133,7 +133,7 @@ func TestManagedServicesCheckReportsCompilerFailures(t *testing.T) {
 			d.run = test.run
 			got := d.managedServicesCheck()
 			if got.Status != Critical || !strings.Contains(got.Summary, "desired state is invalid") || !strings.Contains(text(got.Detail), test.fragment) ||
-				!strings.Contains(text(got.Remediation), "services.yaml") {
+				!strings.Contains(text(got.Remediation), "nas-managed-services-control document") {
 				t.Fatalf("check = %+v", got)
 			}
 		})

@@ -387,5 +387,72 @@ class V2HistoryTests(unittest.TestCase):
                 history.restore_applied(authority=authority, repository=repository)
 
 
+@unittest.skipUnless(shutil.which("git"), "git is required")
+class V2SplitHistoryTests(unittest.TestCase):
+    """History and rollback cover every application file as one revision."""
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = pathlib.Path(temporary.name)
+        self.authority = self.root / "services"
+
+    def write(self, **files: str) -> None:
+        self.authority.mkdir(exist_ok=True)
+        for path in self.authority.iterdir():
+            path.unlink()
+        for name, comment in files.items():
+            (self.authority / f"{name}.yaml").write_text(f"# {comment}\nschemaVersion: 3\n", encoding="utf-8")
+
+    def content(self) -> dict[str, str]:
+        return {path.stem: path.read_text(encoding="utf-8").splitlines()[0] for path in self.authority.iterdir()}
+
+    def command(self, action: str, *args: str) -> subprocess.CompletedProcess[str]:
+        paths = ["--authority", str(self.authority), "--repository", str(self.root / "history.git")]
+        return subprocess.run(
+            [binary("nas-v2"), "history", *paths, action, *args],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+
+    def run_history(self, action: str, *args: str) -> dict[str, object]:
+        result = self.command(action, *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_rollback_restores_changed_added_and_removed_files_together(self) -> None:
+        self.write(photos="one", music="one")
+        self.run_history("record")
+        applied = self.run_history("mark-applied")["applied"]
+        self.write(photos="two", video="two")
+        failed = self.run_history("record")
+        self.assertTrue(failed["changed"])
+        restored = self.run_history("restore-applied", "--failed-commit", str(failed["head"]))
+        self.assertEqual(restored["restoredFrom"], applied)
+        self.assertEqual(self.content(), {"photos": "# one", "music": "# one"})
+
+    def test_edit_of_any_file_supersedes_a_failed_revision(self) -> None:
+        self.write(photos="one", music="one")
+        self.run_history("record")
+        self.run_history("mark-applied")
+        self.write(photos="two", music="one")
+        failed = str(self.run_history("record")["head"])
+        self.write(photos="two", music="newer")
+        self.assertNotEqual(self.command("matches", "--commit", failed).returncode, 0)
+        self.assertTrue(self.run_history("restore-applied", "--failed-commit", failed)["superseded"])
+        self.assertEqual(self.content(), {"photos": "# two", "music": "# newer"})
+
+    def test_adopted_one_file_authority_keeps_its_history(self) -> None:
+        former = self.root / "services.yaml"
+        former.write_text("schemaVersion: 3\nservices: {}\n", encoding="utf-8")
+        repository = self.root / "history.git"
+        recorded = history.record_desired(authority=former, repository=repository)
+        former.rename(self.authority)
+        self.assertFalse(self.run_history("record")["changed"])
+        self.assertTrue(self.run_history("matches", "--commit", recorded["head"])["ok"])
+
+
 if __name__ == "__main__":
     unittest.main()

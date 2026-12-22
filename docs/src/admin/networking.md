@@ -27,7 +27,7 @@ route. CopyParty share links stay at `/share/` because CopyParty requires its
 share folder at the top level.
 
 Releases before this layout used `/console/` for Cockpit and `/dav/` for
-WebDAV. An unmodified seeded route in `services.yaml` moves to the new path on
+WebDAV. An unmodified seeded route in the desired state moves to the new path on
 upgrade. Update bookmarks and WebDAV clients.
 
 ## Locked-state recovery

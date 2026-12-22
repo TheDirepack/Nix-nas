@@ -20,6 +20,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/nasstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
+	"github.com/TheDirepack/Nix-nas/go/internal/v2store"
 )
 
 // Status is the outcome of one check.
@@ -87,7 +88,7 @@ func ConfigFromEnv(getenv Getenv) (Config, error) {
 		SetupState:       pick("NAS_SETUP_STATE", "/var/lib/nas-setup/state.json"),
 		SetupJournal:     pick("NAS_SETUP_JOURNAL", "/var/lib/nas-setup/first-run-journal.json"),
 		FirstStart:       pick("NAS_FIRST_START_STATUS", "/var/lib/nas-first-start/status.json"),
-		ManagedSpec:      pick("NAS_V2_SPEC", "/var/lib/nas-control/services.yaml"),
+		ManagedSpec:      pick("NAS_V2_SPEC", v2store.DefaultPath),
 		ManagedSchema:    pick("NAS_V2_SCHEMA", "/etc/nas-control/managed-services-v3.schema.json"),
 		Platform:         pick("NAS_V2_PLATFORM", "/run/nas-control/platform-capabilities.json"),
 		PlatformFallback: "/etc/nas-control/platform-capabilities.json",
@@ -254,8 +255,6 @@ type diagnosticError struct{ message string }
 
 func (e *diagnosticError) Error() string { return e.message }
 
-const maxSpecBytes = 16 << 20
-
 // compileManaged runs the V2 compiler over the desired state and returns the
 // effective document it reports.
 func (d *Doctor) compileManaged() (json.RawMessage, error) {
@@ -265,16 +264,10 @@ func (d *Doctor) compileManaged() (json.RawMessage, error) {
 	} else {
 		args = append(args, "--no-platform")
 	}
-	file, err := os.Open(d.cfg.ManagedSpec)
-	if err != nil {
+	if _, err := os.Stat(d.cfg.ManagedSpec); err != nil {
 		return nil, err
 	}
-	defer file.Close()
-	raw, err := io.ReadAll(io.LimitReader(file, maxSpecBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	result, err := d.run(args, string(raw), 30*time.Second)
+	result, err := d.run(append(args, "--spec", d.cfg.ManagedSpec), "", 30*time.Second)
 	if err != nil {
 		return nil, err
 	}
@@ -342,7 +335,7 @@ func (d *Doctor) managedServicesCheck() Check {
 	switch {
 	case errors.As(err, &diagnostic):
 		return check(id, Critical, "Managed Services V2 desired state is invalid for this host").detail(err.Error()).
-			remediation("Repair services.yaml with nas-managed-services-control document/replace-document, then reconcile")
+			remediation("Repair the application file shown by nas-managed-services-control document, then reconcile")
 	case err != nil:
 		return check(id, Critical, "Managed Services V2 authority or installed validation metadata is unreadable").detail(err.Error())
 	}
@@ -367,7 +360,7 @@ func (d *Doctor) managedServicesCheck() Check {
 			remediation("Run nas-managed-services-control reconcile after repairing the runtime state")
 	}
 	if !reflect.DeepEqual(effectiveWhole, expectedWhole) {
-		return check(id, Critical, "Managed Services V2 effective state does not match services.yaml and current host inventory").
+		return check(id, Critical, "Managed Services V2 effective state does not match the desired state and current host inventory").
 			detail(fmt.Sprintf("desiredGeneration=%s, effectiveGeneration=%s", generationText(expected.Generation), generationText(effective.Generation))).
 			remediation("Run nas-managed-services-control reconcile; if drift remains, inspect the finite compiler/reconciler")
 	}

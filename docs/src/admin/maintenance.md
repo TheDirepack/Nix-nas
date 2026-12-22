@@ -10,7 +10,7 @@ Managed Services V2 applications can expose one or more runtime modes:
 - **On demand** — acquire the native V2 systemd lease after authorized access and release it after the configured idle period.
 - **Always on** — keep the managed daemon resident.
 
-`/var/lib/nas-control/services.yaml` is the only mutable application desired-state authority. The finite V2 compiler validates dependencies/readiness and projects lifecycle into native systemd units, timers, targets, and drop-ins; there is no resident feature controller or idle reaper. Caddy + Authentik perform request-time authorization before the socket-activated wake helper acquires an on-demand lease.
+`/var/lib/nas-control/services/` is the only mutable application desired-state authority. Each application has its own YAML file. The finite V2 compiler validates dependencies/readiness and projects lifecycle into native systemd units, timers, targets, and drop-ins; there is no resident feature controller or idle reaper. Caddy + Authentik perform request-time authorization before the socket-activated wake helper acquires an on-demand lease.
 
 NixOS still decides which native platform services and packages are installed. VictoriaMetrics remains resident for continuous history; Grafana can sleep independently.
 
@@ -79,7 +79,7 @@ journal even when a later probe succeeds.
 
 If reconciliation reports `history has desired revisions but no applied revision`,
 stop and inspect the history through console or SSH recovery access. Preserve
-`/var/lib/nas-control/config-history.git` and `services.yaml` before any repair.
+`/var/lib/nas-control/config-history.git` and `/var/lib/nas-control/services/` before any repair.
 An interrupted bootstrap from an older installation can leave this state, but
 so can a genuine desired history that was never successfully applied. Even an
 empty bootstrap document does not prove what runtime state was applied.

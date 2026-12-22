@@ -122,10 +122,10 @@ let
   stateRegistry = [
     (mkPathAuthority {
       name = "managed-services";
-      source = "/var/lib/nas-control/services.yaml";
+      source = "/var/lib/nas-control/services";
       owner = "root";
       group = "nas-operations";
-      rootMode = "0640";
+      rootMode = "0750";
     })
     (mkPathAuthority {
       name = "copyparty-config";
@@ -199,7 +199,7 @@ let
     runtimeInputs = [ pkgs.coreutils pkgs.systemd ];
     text = ''
       export NAS_V2_GO_BIN=${nasV2}/bin/nas-v2
-      export NAS_V2_SPEC=/var/lib/nas-control/services.yaml
+      export NAS_V2_SPEC=/var/lib/nas-control/services
       export NAS_V2_SCHEMA=/etc/nas-control/managed-services-v3.schema.json
       export NAS_V2_PLATFORM=/etc/nas-control/platform-capabilities.json
       export NAS_V2_EFFECTIVE=/run/nas-control/effective.json

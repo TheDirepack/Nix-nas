@@ -116,7 +116,7 @@ fi
         self.assertIn("refs/nas/applied", bootstrap_nix)
         self.assertIn("desiredRevision", bootstrap_nix)
         self.assertIn("flock", bootstrap_nix)
-        self.assertIn(".services.yaml.lock", bootstrap_nix)
+        self.assertIn(".services.lock", bootstrap_nix)
         # Must fail closed: selects bootstrap when managed invalid
         self.assertIn("select_bootstrap", bootstrap_nix)
         self.assertIn("select_full", bootstrap_nix)

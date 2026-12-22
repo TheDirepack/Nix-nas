@@ -14,7 +14,7 @@
         description = ''
           Optional host trunk interface used when a Managed Services V2 application selects
           network.vlanId. Applications choose only the VLAN ID; the physical parent remains
-          platform configuration so the same services.yaml stays portable across hosts.
+          platform configuration so the same desired state stays portable across hosts.
         '';
       };
       firewall = {

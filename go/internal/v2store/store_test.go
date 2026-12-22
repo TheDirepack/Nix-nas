@@ -1,0 +1,225 @@
+package v2store
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
+)
+
+const monolith = `# header
+schemaVersion: 3
+generation: 4
+services:
+  # photos for the family
+  photos:
+    name: Photos
+    storage:
+      - {resource: photos-data, mountPath: /data}
+      - {resource: media, mountPath: /media}
+    credentials:
+      - {credential: photos-key, use: file}
+  music:
+    name: Music
+    storage:
+      - {resource: media, mountPath: /media}
+storageResources:
+  photos-data: {path: /tank/photos, stateClass: authoritative}
+  media: {path: /tank/media, stateClass: authoritative}
+  unused: {path: /tank/unused, stateClass: cache}
+credentials:
+  photos-key: {path: /run/key}
+`
+
+func single(t *testing.T, content string) Snapshot {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "services.yaml")
+	if err := os.WriteFile(path, []byte(content), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := Read(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return snapshot
+}
+
+func split(t *testing.T, files Files) Snapshot {
+	t.Helper()
+	snapshot, err := Create(filepath.Join(t.TempDir(), "services"), files, os.Getegid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return snapshot
+}
+
+func document(t *testing.T, files Files) map[string]any {
+	t.Helper()
+	result, err := v2spec.ParseFiles(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+func TestSplitGivesEachServiceItsOwnFile(t *testing.T) {
+	before := single(t, monolith)
+	files, err := before.SplitByApplication()
+	if err != nil {
+		t.Fatal(err)
+	}
+	owners := map[string][]string{
+		"photos.yaml": {"photos:", "photos-data:", "photos-key:", "# photos for the family"},
+		"music.yaml":  {"music:"},
+		"shared.yaml": {"media:", "unused:", "generation: 4"},
+	}
+	if len(files) != len(owners) {
+		t.Fatalf("%q", files)
+	}
+	for name, contents := range owners {
+		for _, content := range contents {
+			if !strings.Contains(string(files[name]), content) {
+				t.Errorf("%s has no %q:\n%s", name, content, files[name])
+			}
+		}
+	}
+	after, err := before.Replace(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !after.Split || !reflect.DeepEqual(document(t, before.Files), document(t, after.Files)) || after.Revision() == before.Revision() {
+		t.Fatal("split changed the desired state or kept its revision")
+	}
+	if info, err := os.Stat(after.path); err != nil || info.Mode().Perm() != 0o750 {
+		t.Fatalf("%v %v", info, err)
+	}
+	if info, err := os.Stat(filepath.Join(after.path, "photos.yaml")); err != nil || info.Mode().Perm() != 0o640 {
+		t.Fatalf("%v %v", info, err)
+	}
+	if entries, err := os.ReadDir(filepath.Dir(after.path)); err != nil || len(entries) != 1 {
+		t.Fatalf("staging was left behind: %v %v", entries, err)
+	}
+}
+
+func TestSplitExpandsAnchorsThatCrossFiles(t *testing.T) {
+	before := single(t, "schemaVersion: 3\nservices:\n  a: {name: A, runtime: &shared {type: oci}}\n  b: {name: B, runtime: *shared}\n")
+	files, err := before.SplitByApplication()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(document(t, before.Files), document(t, files)) {
+		t.Fatalf("%q", files)
+	}
+}
+
+func TestDistributeKeepsUnchangedFiles(t *testing.T) {
+	current := split(t, Files{
+		"apps.yaml":  []byte("# two apps on purpose\nschemaVersion: 3\nservices: {a: {name: A}, b: {name: B}}\n"),
+		"media.yaml": []byte("# notes\nschemaVersion: 3\nservices: {c: {name: C}}\n"),
+	})
+	next := document(t, current.Files)
+	services := next["services"].(map[string]any)
+	delete(services, "c")
+	services["d"] = map[string]any{"name": "D"}
+	files, err := current.Distribute(next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 2 || string(files["apps.yaml"]) != string(current.Files["apps.yaml"]) || files["d.yaml"] == nil {
+		t.Fatalf("%q", files)
+	}
+}
+
+func TestDuplicateOwnersAreRejected(t *testing.T) {
+	for name, files := range map[string]Files{
+		"service":  {"a.yaml": []byte("schemaVersion: 3\nservices: {x: {name: A}}\n"), "b.yaml": []byte("schemaVersion: 3\nservices: {x: {name: B}}\n")},
+		"scalar":   {"a.yaml": []byte("schemaVersion: 3\ngeneration: 1\n"), "b.yaml": []byte("schemaVersion: 3\ngeneration: 1\n")},
+		"version":  {"a.yaml": []byte("schemaVersion: 3\n"), "b.yaml": []byte("schemaVersion: 2\n")},
+		"unmarked": {"a.yaml": []byte("schemaVersion: 3\n"), "b.yaml": []byte("services: {}\n")},
+		"section":  {"a.yaml": []byte("schemaVersion: 3\nservices: {x: {}}\n"), "b.yaml": []byte("schemaVersion: 3\nservices: null\n")},
+	} {
+		if result, err := v2spec.ParseFiles(files); err == nil {
+			t.Errorf("%s: accepted %v", name, result)
+		}
+	}
+}
+
+func TestReadRejectsUnexpectedEntries(t *testing.T) {
+	for name, prepare := range map[string]func(string) error{
+		"wrong extension": func(d string) error { return os.WriteFile(filepath.Join(d, "b.yml"), nil, 0o600) },
+		"upper case":      func(d string) error { return os.WriteFile(filepath.Join(d, "B.yaml"), nil, 0o600) },
+		"symbolic link":   func(d string) error { return os.Symlink("a.yaml", filepath.Join(d, "b.yaml")) },
+		"directory":       func(d string) error { return os.Mkdir(filepath.Join(d, "b.yaml"), 0o700) },
+	} {
+		current := split(t, Files{"a.yaml": []byte("schemaVersion: 3\n")})
+		if err := os.WriteFile(filepath.Join(current.path, ".a.yaml.swp"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Read(current.path); err != nil {
+			t.Fatalf("an editor file blocked the authority: %v", err)
+		}
+		if err := prepare(current.path); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Read(current.path); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	link := filepath.Join(t.TempDir(), "services")
+	if err := os.Symlink(t.TempDir(), link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Read(link); err == nil {
+		t.Error("a symbolic link was accepted as the authority")
+	}
+}
+
+func TestReplaceNeedsTheUnchangedSnapshot(t *testing.T) {
+	current := split(t, Files{"a.yaml": []byte("schemaVersion: 3\n"), "b.yaml": []byte("schemaVersion: 3\n")})
+	if err := os.WriteFile(filepath.Join(current.path, "b.yaml"), []byte("schemaVersion: 3\n# operator\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := current.Replace(Files{"a.yaml": []byte("schemaVersion: 3\n# tool\n")}); err == nil {
+		t.Fatal("an operator edit was overwritten")
+	}
+	for _, next := range []Files{{}, {"../a.yaml": nil}, {"A.yaml": nil}, {".a.yaml": nil}} {
+		if _, err := current.Replace(next); err == nil {
+			t.Errorf("accepted %q", next)
+		}
+	}
+}
+
+func TestOneFileEditKeepsTheDirectory(t *testing.T) {
+	current := split(t, Files{"a.yaml": []byte("schemaVersion: 3\n"), "b.yaml": []byte("schemaVersion: 3\n")})
+	edited, err := current.Replace(Files{"a.yaml": []byte("schemaVersion: 3\n# edit\n"), "b.yaml": current.Files["b.yaml"]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(current.info, edited.info) {
+		t.Error("a one-file edit replaced the directory")
+	}
+	// Two files change in one step, and an interrupted older run is cleaned up.
+	leftover := filepath.Join(filepath.Dir(current.path), ".services.next-old")
+	if err := os.Mkdir(leftover, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	swapped, err := edited.Replace(Files{"c.yaml": []byte("schemaVersion: 3\n")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.SameFile(edited.info, swapped.info) || len(swapped.Files) != 1 {
+		t.Error("a change of several files was not one swap")
+	}
+	if _, err := os.Lstat(leftover); !os.IsNotExist(err) {
+		t.Errorf("leftover staging: %v", err)
+	}
+}
+
+func TestSingleFileRevisionIsItsDigest(t *testing.T) {
+	if got := single(t, "").Revision(); got != "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" {
+		t.Fatal(got)
+	}
+}

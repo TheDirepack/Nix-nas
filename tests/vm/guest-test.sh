@@ -413,12 +413,12 @@ if nas-managed-services-control status >/tmp/nas-locked-v2-status.json 2>/tmp/na
   fail "Managed Services V2 authority was reported before the ZFS data root was mounted"
 fi
 if [[ -s /tmp/nas-locked-v2-status.json ]] ||
-  ! grep -Fq 'unable to read Managed Services V2 authority' /tmp/nas-locked-v2-status.err; then
+  ! grep -Fq 'unable to read the desired authority' /tmp/nas-locked-v2-status.err; then
   cat /tmp/nas-locked-v2-status.json >&2 || true
   cat /tmp/nas-locked-v2-status.err >&2 || true
   fail "locked Managed Services V2 status did not fail closed on the missing authority"
 fi
-[[ ! -e /var/lib/nas-control/services.yaml ]] || \
+[[ ! -e /var/lib/nas-control/services ]] || \
   fail "managed services desired state was seeded onto the boot filesystem beneath the unmounted ZFS root"
 pass "managed services authority stays absent until the ZFS data root is mounted"
 
@@ -652,7 +652,7 @@ fi
 # behavior is independently qualified by the fresh installer and native VMs.
 if [[ "$PACKAGE_UPGRADE" == 1 ]]; then
   nas-setup status | jq -e '.runtimeSecretsActive and .poolPresent and .datasetPresent and .setupState' >/dev/null
-  [[ -s /var/lib/nas-control/services.yaml ]] || fail "missing initialized desired-state authority"
+  [[ -s /var/lib/nas-control/services/cockpit.yaml ]] || fail "missing initialized desired-state authority"
   [[ -s "$keepass_database" ]] || fail "missing initialized KeePassXC authority"
   findmnt -n -o FSTYPE,SOURCE,TARGET /tank | grep '^zfs tank/nas /tank$' >/dev/null
   pass "initialized core OS package-upgrade fixture"
@@ -1577,7 +1577,7 @@ pass "failed OCI update restored desired and live applied state"
 assert_oci_durable_state "task-1,task-2"
 
 oci_revision="$(nas-managed-services-control document | jq -er .revision)"
-oci_applied_hash="$(sha256sum /var/lib/nas-control/services.yaml | cut -d ' ' -f1)"
+oci_applied_hash="$(cd /var/lib/nas-control/services && sha256sum ./*.yaml)"
 jq '.services["vm-oci-probe"].runtime.command = ["/bin/sh", "-c", "printf started > /state/unhealthy-started; exec /bin/httpd -f -p 8080 -h /tmp"]' \
   /tmp/nas-v2-oci-update.json >/tmp/nas-v2-oci-unhealthy.json
 if nas-managed-services-control replace-json-document - "$oci_revision" \
@@ -1588,7 +1588,7 @@ wait_oneshot_completed nas-v2-apply-failed.service
 [[ "$(cat "$oci_state/unhealthy-started")" == started ]] || fail "unhealthy candidate never ran"
 journalctl --boot --unit=nas-v2-ready-vm-oci-probe.service --no-pager | grep -F 'readiness timed out' >/dev/null || \
   fail "unhealthy update failed without exercising the readiness timeout"
-[[ "$(sha256sum /var/lib/nas-control/services.yaml | cut -d ' ' -f1)" == "$oci_applied_hash" ]] || \
+[[ "$(cd /var/lib/nas-control/services && sha256sum ./*.yaml)" == "$oci_applied_hash" ]] || \
   fail "unhealthy OCI update did not restore exact desired bytes"
 wait_active nas-v2-vm-oci-probe.service
 wait_http http://127.0.0.1:18088

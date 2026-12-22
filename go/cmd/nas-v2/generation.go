@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -122,13 +123,13 @@ func sealGeneration(path string, gid int) error {
 		return err
 	}
 	defer root.Close()
-	var files /*@@@*/, dirs /*@@@*/ []string
+	var files, dirs []string
 	if err := fs.WalkDir(root.FS(), ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if d.IsDir() {
-			dirs = append( /*@ perm(1/2), @*/ dirs, name)
+			dirs = append(dirs, name)
 		} else if d.Type().IsRegular() {
 			info, err := d.Info()
 			if err != nil {
@@ -137,7 +138,7 @@ func sealGeneration(path string, gid int) error {
 			if stat, ok := info.Sys().(*syscall.Stat_t); !ok || stat.Nlink != 1 {
 				return fmt.Errorf("generation entry %s must not share its inode", name)
 			}
-			files = append( /*@ perm(1/2), @*/ files, name)
+			files = append(files, name)
 		} else {
 			return fmt.Errorf("generation entry %s must be a regular file or directory", name)
 		}
@@ -164,10 +165,6 @@ func sealGeneration(path string, gid int) error {
 	return nil
 }
 
-// @ func syncDirectorySpec(path string) error
-// @ func checkAuthoritySpec() error
-
-// @ requires syncDirectory != nil && syncDirectory implements syncDirectorySpec
 func replaceGenerationLink(path, target string, syncDirectory func(string) error) error {
 	parent := filepath.Dir(path)
 	staging, err := os.MkdirTemp(parent, ".nas-v2-link-")
@@ -198,7 +195,7 @@ func replaceGenerationLink(path, target string, syncDirectory func(string) error
 		}
 		return err
 	}
-	err = syncDirectory(parent) /*@ as syncDirectorySpec @*/
+	err = syncDirectory(parent)
 	if err != nil {
 		return fmt.Errorf("generation link %s was replaced but its directory sync failed: %w", path, err)
 	}
@@ -213,13 +210,10 @@ type generationPublication struct {
 	Compatibility                                                             map[string]string
 }
 
-// @ requires syncDirectory != nil && syncDirectory implements syncDirectorySpec
 func (publication generationPublication) publish(syncDirectory func(string) error) (string, error) {
 	return publication.publishChecked(syncDirectory, nil)
 }
 
-// @ requires syncDirectory != nil && syncDirectory implements syncDirectorySpec
-// @ requires checkAuthority != nil ==> checkAuthority implements checkAuthoritySpec
 func (publication generationPublication) publishChecked(syncDirectory func(string) error, checkAuthority func() error) (string, error) {
 	if publication.Root == "" || publication.Generation == "" || publication.Current == "" {
 		return "", errors.New("generation publication requires its root, candidate, and current link")
@@ -241,7 +235,7 @@ func (publication generationPublication) publishChecked(syncDirectory func(strin
 		return "", err
 	}
 	parent := filepath.Dir(current)
-	links := sortedStringKeys(publication.Compatibility)
+	links := slices.Sorted(maps.Keys(publication.Compatibility))
 	for _, stable := range links {
 		relative := publication.Compatibility[stable]
 		if !v2request.SafeDirectiveValue(relative) || !filepath.IsLocal(relative) || filepath.Clean(relative) != relative || relative == "." {
@@ -271,7 +265,7 @@ func (publication generationPublication) publishChecked(syncDirectory func(strin
 			return "", err
 		}
 	}
-	err = syncDirectory(root) /*@ as syncDirectorySpec @*/
+	err = syncDirectory(root)
 	if err != nil {
 		return "", err
 	}
@@ -292,7 +286,7 @@ func (publication generationPublication) publishChecked(syncDirectory func(strin
 		return "", err
 	}
 	if checkAuthority != nil {
-		err = checkAuthority() /*@ as checkAuthoritySpec @*/
+		err = checkAuthority()
 		if err != nil {
 			return "", err
 		}
@@ -322,7 +316,6 @@ func selectedGeneration(current string, required bool) (string, error) {
 }
 
 func discardGeneration(path, current string) error {
-	// @ share current, path
 	if _, _, ok := parseGenerationName(filepath.Base(path)); !ok {
 		return fmt.Errorf("invalid generation to discard %s", path)
 	}
@@ -332,7 +325,7 @@ func discardGeneration(path, current string) error {
 		}
 		return err
 	}
-	resolved /*@@@*/, err := filepath.EvalSymlinks(path)
+	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return err
 	}
@@ -340,18 +333,18 @@ func discardGeneration(path, current string) error {
 	if err != nil {
 		return err
 	}
-	verify := func /*@ verifySelection @*/ () error {
+	verify := func() error {
 		selected, err := selectedGeneration(current, false)
 		if err == nil && selected == resolved {
 			return fmt.Errorf("refusing to discard current generation %s", path)
 		}
 		return err
 	}
-	err = verify() /*@ as verifySelection @*/
+	err = verify()
 	if err != nil {
 		return err
 	}
-	root /*@@@*/, err := os.OpenRoot(path)
+	root, err := os.OpenRoot(path)
 	if err != nil {
 		return err
 	}
@@ -365,7 +358,7 @@ func discardGeneration(path, current string) error {
 	}); err != nil {
 		return err
 	}
-	err = verify() /*@ as verifySelection @*/
+	err = verify()
 	if err != nil {
 		return err
 	}
@@ -413,10 +406,10 @@ func pruneGenerations(root, current string, retain int) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		candidates = append( /*@ perm(1/2), @*/ candidates, candidate{entry.Name(), info.ModTime()})
+		candidates = append(candidates, candidate{entry.Name(), info.ModTime()})
 	}
 	slices.SortFunc(candidates, func(a, b candidate) int {
-		return firstComparison(b.modified.Compare(a.modified), cmp.Compare(b.name, a.name))
+		return cmp.Or(b.modified.Compare(a.modified), cmp.Compare(b.name, a.name))
 	})
 	removed := []string{}
 	keep := retain - 1
@@ -428,7 +421,7 @@ func pruneGenerations(root, current string, retain int) ([]string, error) {
 		if err := discardGeneration(path, current); err != nil {
 			return nil, fmt.Errorf("unable to prune old generation %s: %w", path, err)
 		}
-		removed = append( /*@ perm(1/2), @*/ removed, path)
+		removed = append(removed, path)
 	}
 	return removed, nil
 }
@@ -458,7 +451,7 @@ func runGeneration(args []string, input io.Reader, stdout, stderr io.Writer) int
 	case "allocate":
 		result, err = reserveGeneration(*root, *revision)
 	case "publish":
-		var publication /*@@@*/ generationPublication
+		var publication generationPublication
 		err = decodeDescriptor(io.LimitReader(input, 1<<20), &publication)
 		if err == nil {
 			result, err = publication.publish(syncArtifactDirectory)

@@ -11,25 +11,35 @@ import (
 	"testing"
 )
 
-func TestExtractDropsUncommittedFiles(t *testing.T) {
+func TestExtractionAbortRemovesEverythingItCreated(t *testing.T) {
 	root := t.TempDir()
-	input := "{\"name\":\"payload/saved\",\"size\":3,\"mode\":416}\nabc" +
-		"{\"name\":\"payload/truncated\",\"size\":5}\nxyz"
-	if err := extractFrames(root, strings.NewReader(input)); err == nil {
-		t.Fatal("accepted truncated extraction stream")
+	extraction, err := BeginExtraction(root)
+	if err != nil {
+		t.Fatal(err)
 	}
+	if err := extraction.Member("payload/saved", false, 0o640, 3, strings.NewReader("abc")); err != nil {
+		t.Fatal(err)
+	}
+	if err := extraction.Member("payload/truncated", false, 0o640, 5, strings.NewReader("xyz")); err == nil {
+		t.Fatal("accepted a truncated member")
+	}
+	extraction.Abort()
 	if entries, err := os.ReadDir(root); err != nil || len(entries) != 0 {
 		t.Fatalf("partial output left behind: %v (%v)", entries, err)
 	}
 }
 
-func TestExtractRefusesExistingSymlinkAncestor(t *testing.T) {
+func TestExtractionRefusesExistingSymlinkAncestor(t *testing.T) {
 	root, outside := t.TempDir(), t.TempDir()
 	if err := os.Symlink(outside, filepath.Join(root, "payload")); err != nil {
 		t.Fatal(err)
 	}
-	input := "{\"name\":\"payload/new\",\"size\":3,\"mode\":416}\nabcnull\n"
-	if err := extractFrames(root, strings.NewReader(input)); err == nil {
+	extraction, err := BeginExtraction(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer extraction.Abort()
+	if err := extraction.Member("payload/new", false, 0o640, 3, strings.NewReader("abc")); err == nil {
 		t.Fatal("extracted through a symlink")
 	}
 	if entries, err := os.ReadDir(outside); err != nil || len(entries) != 0 {

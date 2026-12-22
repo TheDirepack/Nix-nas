@@ -81,7 +81,7 @@ func strictFirewallObject(raw json.RawMessage, value any) error {
 }
 
 func parseFirewallObject(raw json.RawMessage) (firewallObject, error) {
-	var header /*@@@*/ struct {
+	var header struct {
 		Kind, Name string
 	}
 	if err := json.Unmarshal(raw, &header); err != nil {
@@ -93,7 +93,7 @@ func parseFirewallObject(raw json.RawMessage) (firewallObject, error) {
 	result := firewallObject{kind: header.Kind, name: header.Name}
 	switch header.Kind {
 	case "zone":
-		var zone /*@@@*/ struct{ Kind, Name, Interface string }
+		var zone struct{ Kind, Name, Interface string }
 		if err := strictFirewallObject(raw, &zone); err != nil {
 			return firewallObject{}, err
 		}
@@ -116,7 +116,7 @@ func parseFirewallObject(raw json.RawMessage) (firewallObject, error) {
 }
 
 func parseFirewallPolicy(raw json.RawMessage, result firewallObject) (firewallObject, error) {
-	var policy /*@@@*/ struct {
+	var policy struct {
 		Kind, Name, Target, Ingress, Egress string
 		Priority                            int
 		Ports, ForwardPorts                 [][]string
@@ -153,9 +153,9 @@ func parseFirewallPolicy(raw json.RawMessage, result firewallObject) (firewallOb
 		if err != nil {
 			return firewallObject{}, errors.New("invalid native policy port")
 		}
-		result.ports = append( /*@ perm(1/2), @*/ result.ports, port)
-		result.toHost = append( /*@ perm(1/2), @*/ result.toHost, port)
-		result.commands = append( /*@ perm(1/2), @*/ result.commands, []string{prefix, "--add-port=" + item[0] + "/" + item[1]})
+		result.ports = append(result.ports, port)
+		result.toHost = append(result.toHost, port)
+		result.commands = append(result.commands, []string{prefix, "--add-port=" + item[0] + "/" + item[1]})
 	}
 	for _, item := range policy.ForwardPorts {
 		if len(item) != 3 || !validPort(item[2], item[1]) {
@@ -169,13 +169,13 @@ func parseFirewallPolicy(raw json.RawMessage, result firewallObject) (firewallOb
 		if err != nil {
 			return firewallObject{}, errors.New("invalid native forward port")
 		}
-		result.forwards = append( /*@ perm(1/2), @*/ result.forwards, port)
-		result.toHost = append( /*@ perm(1/2), @*/ result.toHost, target)
+		result.forwards = append(result.forwards, port)
+		result.toHost = append(result.toHost, target)
 		argument := fmt.Sprintf("--add-forward-port=port=%s:proto=%s:toport=%s", item[0], item[1], item[2])
-		result.commands = append( /*@ perm(1/2), @*/ result.commands, []string{prefix, argument})
+		result.commands = append(result.commands, []string{prefix, argument})
 	}
 	for _, rawRule := range policy.RichRules {
-		var rule /*@@@*/ richFirewallRule
+		var rule richFirewallRule
 		if err := strictFirewallObject(rawRule, &rule); err != nil {
 			return firewallObject{}, err
 		}
@@ -183,23 +183,23 @@ func parseFirewallPolicy(raw json.RawMessage, result firewallObject) (firewallOb
 		if err != nil {
 			return firewallObject{}, err
 		}
-		result.commands = append( /*@ perm(1/2), @*/ result.commands, []string{prefix, "--add-rich-rule=" + argument})
+		result.commands = append(result.commands, []string{prefix, "--add-rich-rule=" + argument})
 		result.richRules++
 		if rule.Port == nil {
-			result.toHost = append( /*@ perm(1/2), @*/ result.toHost, firewallrule.Port{First: 1, Last: 65535, Protocol: "tcp"}, firewallrule.Port{First: 1, Last: 65535, Protocol: "udp"})
+			result.toHost = append(result.toHost, firewallrule.Port{First: 1, Last: 65535, Protocol: "tcp"}, firewallrule.Port{First: 1, Last: 65535, Protocol: "udp"})
 		} else {
 			port, err := firewallrule.ParsePort(*rule.Port, *rule.Protocol)
 			if err != nil {
 				return firewallObject{}, errors.New("invalid native rich-rule port")
 			}
-			result.toHost = append( /*@ perm(1/2), @*/ result.toHost, port)
+			result.toHost = append(result.toHost, port)
 		}
 	}
 	return result, nil
 }
 
 func readFirewallManifest(path string) (map[string]firewallObject, error) {
-	var manifest /*@@@*/ struct {
+	var manifest struct {
 		SchemaVersion int               `json:"schemaVersion"`
 		Objects       []json.RawMessage `json:"objects"`
 	}
@@ -237,13 +237,13 @@ type firewallCLI struct {
 
 func (cli firewallCLI) command(args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(cli.ctx, time.Minute)
-	defer cancel()                                                                /*@ as context.CancelSpec @*/
+	defer cancel()
 	output, err := exec.CommandContext(ctx, cli.path, []string(args)...).Output() // #nosec G204 -- binary pinned by Nix, object arguments validated
 	if err == nil {
 		return string(output), nil
 	}
 	detail := strings.TrimSpace(string(output))
-	var exit /*@@@*/ *exec.ExitError
+	var exit *exec.ExitError
 	if errors.As(err, &exit) && len(exit.Stderr) != 0 {
 		detail = strings.TrimSpace(string(exit.Stderr))
 	}
@@ -251,7 +251,7 @@ func (cli firewallCLI) command(args ...string) (string, error) {
 }
 
 func (cli firewallCLI) permanent(args ...string) (string, error) {
-	return cli.command(append( /*@ perm(1/2), @*/ []string{"--permanent"}, []string(args)...)...)
+	return cli.command(append([]string{"--permanent"}, []string(args)...)...)
 }
 
 func (cli firewallCLI) clearOwnedObjects() (bool, error) {
@@ -339,15 +339,15 @@ func reconcileFirewall(ctx context.Context, path, executable, lan string) (map[s
 	ordered := make([]firewallObject, 0, len(objects))
 	names := make([]string, 0, len(objects))
 	for name, object := range objects {
-		ordered = append( /*@ perm(1/2), @*/ ordered, object)
-		names = append( /*@ perm(1/2), @*/ names, name)
+		ordered = append(ordered, object)
+		names = append(names, name)
 	}
 	slices.Sort(names)
 	slices.SortFunc(ordered, func(a, b firewallObject) int {
 		if a.kind != b.kind {
 			return cmp.Compare(b.kind, a.kind)
 		}
-		if priority := compareInt(a.priority, b.priority); priority != 0 {
+		if priority := cmp.Compare(a.priority, b.priority); priority != 0 {
 			return priority
 		}
 		return cmp.Compare(a.name, b.name)

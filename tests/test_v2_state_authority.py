@@ -8,13 +8,13 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class V2StateAuthorityContractTests(unittest.TestCase):
-    def test_generated_state_registry_tracks_only_services_yaml_for_managed_services(self) -> None:
+    def test_generated_state_registry_tracks_only_the_authority_for_managed_services(self) -> None:
         account_tools = (ROOT / "modules/nas/internal/account-tools.nix").read_text(encoding="utf-8")
         managed = account_tools.split('name = "managed-services";', 1)[1].split("})", 1)[0]
-        self.assertIn('source = "/var/lib/nas-control/services.yaml";', managed)
+        self.assertIn('source = "/var/lib/nas-control/services";', managed)
         self.assertIn('owner = "root";', managed)
         self.assertIn('group = "nas-operations";', managed)
-        self.assertIn('rootMode = "0640";', managed)
+        self.assertIn('rootMode = "0750";', managed)
         self.assertNotIn('source = "/var/lib/nas-control";', managed)
 
     def test_installed_nas_state_uses_generated_registry_not_legacy_feature_root(self) -> None:

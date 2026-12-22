@@ -46,7 +46,7 @@ The job always backs up its complete profile. There is no partial or "config-onl
 - `remote.scope`: delete it. It never limited what was backed up.
 - `remote.rcloneConfigFile`: still accepted, with a warning, as `nas.backup.rcloneConfigFile`. It is valid only with `repositoryFile`.
 
-Remove any top-level `backup` block from `services.yaml`. Set the Restic repository in the Nix configuration with `nas.backup.repositoryFile`.
+Remove any top-level `backup` block from the desired-state files. Set the Restic repository in the Nix configuration with `nas.backup.repositoryFile`.
 
 ### Status in Cockpit
 

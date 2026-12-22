@@ -1,10 +1,11 @@
 package nassetup
 
 import (
-	"github.com/TheDirepack/Nix-nas/go/internal/firststartrule"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/firststartrule"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"

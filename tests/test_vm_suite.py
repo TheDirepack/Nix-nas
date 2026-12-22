@@ -1166,7 +1166,7 @@ nas_qemu_prepare_host_cache "$stage" "$mock_destination" 1 "$stage"
         self.assertIn('configuration="$PACKAGE_UPGRADE_FLAKE"', reconfigure)
         self.assertIn('rebuild switch --flake "path:$SOURCE#$configuration"', reconfigure)
         self.assertIn('sha256sum --check --quiet "$UPGRADE_STATE/config.sha256" >&2', reconfigure)
-        self.assertIn("services.yaml", reconfigure)
+        self.assertIn("services/*.yaml", reconfigure)
         self.assertIn("NAS.kdbx", reconfigure)
         self.assertIn("package-upgrade-sentinel", reconfigure)
         self.assertIn("--verify-package-upgrade", reconfigure)
@@ -1208,7 +1208,7 @@ nas_qemu_prepare_host_cache "$stage" "$mock_destination" 1 "$stage"
         )
         self.assertLess(
             reconfigure.index("package-upgrade baseline must complete the first post-setup unlock"),
-            reconfigure.index("sha256sum /var/lib/nas-control/services.yaml"),
+            reconfigure.index("sha256sum /var/lib/nas-control/services/*.yaml"),
         )
 
     def test_secret_adversarial_retries_temporary_operation_conflicts(self) -> None:

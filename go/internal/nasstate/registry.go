@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
@@ -81,13 +82,6 @@ func (a Authority) Sensitive() bool              { return a.spec.Sensitive }
 func (a Authority) Optional() bool               { return a.spec.Optional }
 func (a Authority) MarshalJSON() ([]byte, error) { return json.Marshal(a.spec) }
 
-func (a Authority) owner() string {
-	if a.spec.Owner == nil {
-		return ""
-	}
-	return *a.spec.Owner
-}
-
 // decodeStrict decodes exactly one JSON value into target, rejecting unknown
 // fields and trailing data.
 func decodeStrict(raw []byte, target any) error {
@@ -117,20 +111,11 @@ func requireKeys(raw []byte, keys []string, nullable ...string) error {
 		if !present {
 			return fmt.Errorf("missing field %s", key)
 		}
-		if string(bytes.TrimSpace(value)) == "null" && !containsString(nullable, key) {
+		if string(bytes.TrimSpace(value)) == "null" && !slices.Contains(nullable, key) {
 			return fmt.Errorf("field %s is null", key)
 		}
 	}
 	return nil
-}
-
-func containsString(items []string, want string) bool {
-	for _, item := range items {
-		if item == want {
-			return true
-		}
-	}
-	return false
 }
 
 func (c Config) registrySource() ([]byte, bool, error) {

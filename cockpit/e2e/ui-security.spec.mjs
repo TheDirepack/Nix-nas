@@ -239,8 +239,14 @@ async function installCockpitMock(page, behavior = {}) {
             value = {
               ok: true,
               revision: "a".repeat(64),
-              yaml: "schemaVersion: 3\nservices: {}\n",
-              document: {schemaVersion: 3, services: {}},
+              split: true,
+              files: [
+                {
+                  application: "photos",
+                  yaml: "schemaVersion: 3\nservices: {}\n",
+                  document: {schemaVersion: 3, services: {}},
+                },
+              ],
               schema: {},
             };
           }

@@ -6,4 +6,4 @@ This directory contains the reference examples and the byte-identical schema mir
 
 Managed Services **V2** is the project architecture name. Its current desired-state document uses `schemaVersion: 3`; those version numbers describe different layers and are intentionally not required to match.
 
-The mutable desired-state authority remains `/var/lib/nas-control/services.yaml`.
+The mutable desired-state authority is `/var/lib/nas-control/services/`, with one YAML file per application.

@@ -1,6 +1,7 @@
 package nassetup
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,7 +31,7 @@ func TestRealWorkerAcquiresTheFlockAfterNonbindingAdmission(t *testing.T) {
 	mustOK(t, err)
 	request := validRequest()
 	request["reservationToken"] = ticket.Token
-	encoded, _ := jsonMarshal(request)
+	encoded, _ := json.Marshal(request)
 	mustOK(t, os.WriteFile(f.request, encoded, 0o600))
 	var observed oplock.State
 	f.s.RunFirstRun = func(args FirstRunArgs) (*setupReport, error) {
@@ -75,7 +76,7 @@ func TestRealWorkerFailsClosedIfAnotherOwnerWinsAfterAdmission(t *testing.T) {
 	mustOK(t, err)
 	request := validRequest()
 	request["reservationToken"] = ticket.Token
-	encoded, _ := jsonMarshal(request)
+	encoded, _ := json.Marshal(request)
 	mustOK(t, os.WriteFile(f.request, encoded, 0o600))
 	competing, err := oplock.Acquire("competing-operation", []string{"appliance"}, oplock.Options{})
 	mustOK(t, err)

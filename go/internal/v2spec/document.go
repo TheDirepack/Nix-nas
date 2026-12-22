@@ -40,16 +40,18 @@ func Parse(data []byte) (map[string]any, error) {
 
 // ParseWithNode returns the bounded semantic document and its original YAML tree.
 func ParseWithNode(data []byte) (map[string]any, *yaml.Node, error) {
-	return parseYAMLDocument(data, false)
+	budget := v2request.MaxYAMLNodes
+	return parseYAMLDocument(data, false, &budget)
 }
 
 // ParseComposeDocument applies the same node budget to Compose source and provider model YAML.
 func ParseComposeDocument(data []byte) (map[string]any, error) {
-	value, _, err := parseYAMLDocument(data, true)
+	budget := v2request.MaxYAMLNodes
+	value, _, err := parseYAMLDocument(data, true, &budget)
 	return value, err
 }
 
-func parseYAMLDocument(data []byte, compose bool) (map[string]any, *yaml.Node, error) {
+func parseYAMLDocument(data []byte, compose bool, budget *int) (map[string]any, *yaml.Node, error) {
 	if len(data) > maxYAMLBytes {
 		return nil, nil, documentError("yaml-size", "$", errors.New("desired YAML exceeds 16 MiB"))
 	}
@@ -71,8 +73,9 @@ func parseYAMLDocument(data []byte, compose bool) (map[string]any, *yaml.Node, e
 	if document.Kind != yaml.DocumentNode || len(document.Content) != 1 {
 		return nil, nil, documentError("yaml-root", "$", errors.New("expected one YAML document"))
 	}
-	state := traversal{remaining: v2request.MaxYAMLNodes, ancestors: make(map[*yaml.Node]bool), compose: compose}
+	state := traversal{remaining: *budget, ancestors: make(map[*yaml.Node]bool), compose: compose}
 	value, err := state.expand(document.Content[0], "$", 0)
+	*budget = state.remaining
 	if err != nil {
 		return nil, nil, err
 	}

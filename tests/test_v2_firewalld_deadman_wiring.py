@@ -61,7 +61,7 @@ class V2TransactionWiringTests(unittest.TestCase):
     def test_compiler_owns_git_recording_under_authority_lock(self) -> None:
         apply_source = text("go/cmd/nas-v2/apply.go").split("func (options managedApply) run(", 1)[1]
         body = apply_source.split("func runManagedApply", 1)[0]
-        self.assertLess(body.index("lockAuthority"), body.index("readDesiredFile"))
+        self.assertLess(body.index("v2store.Lock"), body.index("v2store.Read"))
         self.assertLess(body.index("compileApplySnapshot"), body.index("recordSnapshot"))
         self.assertLess(body.index("recordSnapshot"), body.index("options.publish"))
         self.assertIn('plan["desiredRevision"] = revision', body)

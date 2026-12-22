@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -53,7 +54,7 @@ type nmstateInterfaces struct {
 }
 
 func vlanKey(parent string, id int) string {
-	hash /*@@@*/ := sha256.Sum256([]byte(parent + "\x00" + strconv.Itoa(id)))
+	hash := sha256.Sum256([]byte(parent + "\x00" + strconv.Itoa(id)))
 	return hex.EncodeToString(hash[:5])
 }
 
@@ -69,7 +70,7 @@ func compileVLANs(effective vlanEffective, defaultParent string) (nmstateInterfa
 	bindings := make(map[string]binding)
 	var serviceIDs []string
 	for id := range effective.Services {
-		serviceIDs = append( /*@ perm(1/2), @*/ serviceIDs, id)
+		serviceIDs = append(serviceIDs, id)
 	}
 	slices.Sort(serviceIDs)
 	for _, key := range serviceIDs {
@@ -117,7 +118,7 @@ func compileVLANs(effective vlanEffective, defaultParent string) (nmstateInterfa
 	names := make(map[string]bool)
 	var bindingIDs []string
 	for id := range bindings {
-		bindingIDs = append( /*@ perm(1/2), @*/ bindingIDs, id)
+		bindingIDs = append(bindingIDs, id)
 	}
 	slices.Sort(bindingIDs)
 	for _, key := range bindingIDs {
@@ -127,7 +128,7 @@ func compileVLANs(effective vlanEffective, defaultParent string) (nmstateInterfa
 			return nmstateInterfaces{}, errors.New("network VLAN interface name collision")
 		}
 		names[vlanInterface], names[vrfInterface] = true, true
-		result.Interfaces = append( /*@ perm(1/2), @*/ result.Interfaces,
+		result.Interfaces = append(result.Interfaces,
 			nmstateInterface{
 				Name: vlanInterface, Type: "vlan", State: "up",
 				VLAN: map[string]any{"base-iface": value.parent, "id": value.id},
@@ -154,18 +155,18 @@ func staleVLANs(desired, current nmstateInterfaces) []string {
 			stale[entry.Name] = true
 		}
 	}
-	return append( /*@ perm(1/2), @*/ []string{}, sortedSetKeys(stale)...)
+	return append([]string{}, slices.Sorted(maps.Keys(stale))...)
 }
 
 func nmstateCommand(parent context.Context, seconds int, executable string, input io.Reader, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(parent, time.Duration(seconds)*time.Second)
-	defer cancel()                                                 /*@ as context.CancelSpec @*/
+	defer cancel()
 	cmd := exec.CommandContext(ctx, executable, []string(args)...) // #nosec G204 -- pinned nmstatectl with fixed arguments
 	cmd.Stdin = input
 	result, err := cmd.Output()
 	if err != nil {
 		detail := strings.TrimSpace(string(result))
-		var exit /*@@@*/ *exec.ExitError
+		var exit *exec.ExitError
 		if errors.As(err, &exit) && len(exit.Stderr) != 0 {
 			detail = strings.TrimSpace(string(exit.Stderr))
 		}
@@ -183,20 +184,20 @@ func reconcileVLANs(ctx context.Context, effective vlanEffective, parent, execut
 	if err != nil {
 		return nil, err
 	}
-	var current /*@@@*/ nmstateInterfaces
+	var current nmstateInterfaces
 	if err := json.Unmarshal(reported, &current); err != nil || current.Interfaces == nil {
 		return nil, errors.New("nmstatectl show returned an invalid interface list")
 	}
 	stale := staleVLANs(desired, current)
 	names := make([]string, 0, len(desired.Interfaces))
 	for _, entry := range desired.Interfaces {
-		names = append( /*@ perm(1/2), @*/ names, entry.Name)
+		names = append(names, entry.Name)
 	}
 	// VRFs reference the VLAN as a port, so delete the VRFs first.
 	for _, prefix := range []string{"nv2vrf", "nv2vl"} {
 		for _, name := range stale {
 			if strings.HasPrefix(name, prefix) {
-				desired.Interfaces = append( /*@ perm(1/2), @*/ desired.Interfaces, nmstateInterface{Name: name, State: "absent"})
+				desired.Interfaces = append(desired.Interfaces, nmstateInterface{Name: name, State: "absent"})
 			}
 		}
 	}
@@ -227,7 +228,7 @@ func runNMState(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		fmt.Fprintln(stderr, "usage: nas-v2 nmstate-reconcile --effective FILE [--nmstatectl FILE] [--vlan-parent NAME]")
 		return 2
 	}
-	var effective /*@@@*/ vlanEffective
+	var effective vlanEffective
 	err := readDescriptor(*path, &effective)
 	if err == nil {
 		var result map[string]any

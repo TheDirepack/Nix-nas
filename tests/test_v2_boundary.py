@@ -62,7 +62,7 @@ class ManagedServicesV2BoundaryTests(unittest.TestCase):
     def test_v2_reconcile_is_finite_and_desired_state_driven(self):
         module = (ROOT / "modules" / "nas" / "config" / "managed-services.nix").read_text(encoding="utf-8")
         entry = (ROOT / "go/cmd/nas-v2/apply.go").read_text(encoding="utf-8")
-        self.assertIn('desiredPath = "/var/lib/nas-control/services.yaml"', module)
+        self.assertIn('desiredPath = "/var/lib/nas-control/services"', module)
         self.assertIn("systemd.paths.nas-managed-services-reconcile", module)
         self.assertIn("PathChanged = desiredPath", module)
         self.assertIn("exec ${nasInternal.nasV2}/bin/nas-v2 apply", module)

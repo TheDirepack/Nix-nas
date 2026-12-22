@@ -50,7 +50,7 @@ probes remain unavailable rather than becoming empty successful results.
 | Human users, credentials, MFA, groups, application access | Authentik |
 | File volumes, paths, ACLs, quotas, share links, WebDAV policy | CopyParty |
 | Machine secrets and encrypted-storage keys | KeePassXC |
-| Application desired state | V2 `services.yaml` (mutable, seed-once from Nix, revision = sha256) |
+| Application desired state | V2 `/var/lib/nas-control/services/`, one YAML file per application (mutable, seed-once from Nix, one revision for all files) |
 | Application runtime topology | V2 effective-state compiler + native systemd/Podman/Caddy/Authentik/firewalld projections (finite, no daemon) |
 | ZFS pool/dataset state | ZFS, with Sanoid/Syncoid for snapshot/replication policy |
 | Appliance-state bundles | `nas-state` registry and signed manifests |
