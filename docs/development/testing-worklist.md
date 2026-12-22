@@ -67,11 +67,6 @@ does not constitute a passing installed-system run.
     child also emitted `vm_started_by_this_run: unbound variable` from cleanup;
     add a signal regression that preserves the initiating exit and exercises
     cleanup after the install function unwinds.
-- **T16 — stronger test oracles.** Extend the existing
-  [oracle suite](../../tests/test_testing_oracles.py) for failed compensation and
-  native removal. Presence/inventory checks remain discovery evidence, not
-  runtime qualification.
-
 T10 (AI inference) and T15 (GPU hardware lanes) are deferred.
 
 ## Completion rules

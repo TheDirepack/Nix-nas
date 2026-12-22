@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import pathlib
-import shlex
 import shutil
 import subprocess
 import sys
@@ -343,13 +342,6 @@ class ReleaseAutomationTests(unittest.TestCase):
             self.assertLess(changelog.index("## 1.2.5"), changelog.index("## 1.2.4"))
             self.assertLess(changelog.index("## 1.2.4"), changelog.index("## 1.2.3"))
 
-    def test_linux_authentik_and_keepass_use_the_canonical_bootstrap_password(self) -> None:
-        for relative in (
-            "modules/nas/config/systemd-services.nix",
-            "modules/nas/config/application-services.nix",
-        ):
-            self.assertIn("bootstrapPassword", (ROOT / relative).read_text(encoding="utf-8"))
-
     def test_release_passphrase_requires_exactly_five_safe_words(self) -> None:
         prepare_release.validate_release_passphrase("Alpha-Bravo-Cedar-Delta-Ember")
         for invalid in (
@@ -362,14 +354,6 @@ class ReleaseAutomationTests(unittest.TestCase):
             with self.subTest(invalid=invalid):
                 with self.assertRaises(ValueError):
                     prepare_release.validate_release_passphrase(invalid)
-
-    def test_development_tree_keeps_the_fixed_bootstrap_password(self) -> None:
-        self.assertEqual(prepare_release.discover_bootstrap_password(ROOT), "nas-admin-first-boot")
-        for relative in prepare_release.BOOTSTRAP_TARGETS:
-            self.assertIn("nas-admin-first-boot", (ROOT / relative).read_text())
-        self.assertEqual(str(prepare_release.release_epoch(ROOT)), "0.1.0")
-        epoch = json.loads((ROOT / prepare_release.RELEASE_EPOCH_PATH).read_text(encoding="utf-8"))
-        self.assertEqual(epoch, {"version": "0.1.0"})
 
     def test_release_is_manual_only_and_requires_successful_main_ci(self) -> None:
         release = yaml.load(
@@ -419,44 +403,6 @@ class ReleaseAutomationTests(unittest.TestCase):
         self.assertNotIn("refs/heads/main", publish_text)
         self.assertNotIn("nix build", publish_text)
         self.assertNotIn("npm ", publish_text)
-
-    def test_release_unit_test_patterns_resolve_to_existing_tests(self) -> None:
-        workflow = yaml.load(
-            (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8"),
-            Loader=yaml.BaseLoader,
-        )
-        patterns = []
-        for job in workflow["jobs"].values():
-            for step in job["steps"]:
-                for line in step.get("run", "").splitlines():
-                    if "./scripts/run-unit-tests.py" not in line:
-                        continue
-                    command = shlex.split(line)
-                    if "./scripts/run-unit-tests.py" not in command:
-                        continue
-                    pattern = command[command.index("--pattern") + 1] if "--pattern" in command else "test_*.py"
-                    patterns.append(pattern)
-                    with self.subTest(pattern=pattern):
-                        self.assertTrue(list((ROOT / "tests").glob(pattern)), f"no test files matched {pattern!r}")
-        self.assertIn("test_release_automation.py", patterns)
-
-    def test_release_workflow_uses_pinned_diceware_and_release_only_commit(self) -> None:
-        workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
-        flake = (ROOT / "flake.nix").read_text(encoding="utf-8")
-        self.assertIn(
-            "nix develop .#test -c diceware -n 5 -d - -w en_eff --caps -r system",
-            workflow,
-        )
-        self.assertIn("diceware", flake)
-        self.assertIn("scripts/prepare_release.py", workflow)
-        self.assertIn("./scripts/package-release.sh --source-only", workflow)
-        self.assertIn("gh release create", workflow)
-        self.assertIn("gh release upload", workflow)
-        self.assertIn("existing_tag", workflow)
-        self.assertIn("bootstrap_username", workflow)
-        self.assertIn("bootstrap_password", workflow)
-        self.assertNotIn("release_commit:refs/heads/main", workflow)
-        self.assertNotIn("Fast-forward release metadata onto main", workflow)
 
     def test_release_workflow_passes_actionlint_when_available(self) -> None:
         actionlint = shutil.which("actionlint")

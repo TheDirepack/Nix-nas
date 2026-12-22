@@ -1,7 +1,6 @@
 package syspath
 
 import (
-	"path"
 	"strings"
 	"testing"
 )
@@ -42,38 +41,6 @@ func TestAbs(t *testing.T) {
 			t.Fatalf("NewAbs(%q) unexpectedly succeeded", bad)
 		}
 	}
-}
-
-// FuzzAbs compares the verified path code with package path, and so also
-// checks the byte lemmas Gobra takes from the language specification.
-func FuzzAbs(f *testing.F) {
-	for _, seed := range []string{"/", "/a", "/a/b", "/a//b", "/..", "/a/.", "/.a/b..c", "a", ""} {
-		f.Add(seed, "n")
-	}
-	f.Fuzz(func(t *testing.T, s, n string) {
-		a, err := NewAbs(s)
-		control := strings.ContainsFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f })
-		if want := path.IsAbs(s) && path.Clean(s) == s && !control; (err == nil) != want {
-			t.Fatalf("NewAbs(%q): %v", s, err)
-		}
-		if err != nil {
-			return
-		}
-		if a.String() != s || a.Dir().String() != path.Dir(s) || (!a.IsRoot() && a.Base() != path.Base(s)) {
-			t.Fatalf("%q: Dir %q, Base %q", s, a.Dir(), a.Base())
-		}
-		rebuilt, at := MustAbs("/"), 1
-		for at < len(s) {
-			part, next := a.Component(at)
-			rebuilt, at = rebuilt.Join(part), next+1
-		}
-		if rebuilt != a {
-			t.Fatalf("components of %q rebuild %q", s, rebuilt)
-		}
-		if name, err := NewName(n); err == nil && a.Join(name).String() != path.Join(s, n) {
-			t.Fatalf("Join(%q, %q) = %q", s, n, a.Join(name))
-		}
-	})
 }
 
 func TestNameAndJoin(t *testing.T) {

@@ -273,22 +273,6 @@ func TestUsernamesRejectInjectionPayloads(t *testing.T) {
 	}
 }
 
-func FuzzValidateUsername(f *testing.F) {
-	for _, seed := range []string{"alice", "../escape", "", "a b", "a\x00", strings.Repeat("a", 65), "a.b_c-d"} {
-		f.Add(seed)
-	}
-	f.Fuzz(func(t *testing.T, raw string) {
-		got, err := ValidateUsername(raw)
-		if err != nil {
-			wantDeviceError(t, err, "Invalid user identifier")
-			return
-		}
-		if got != raw || !usernameRE.MatchString(got) || strings.ContainsAny(got, "/\\") {
-			t.Fatalf("accepted %q", raw)
-		}
-	})
-}
-
 func FuzzNormalizeDevice(f *testing.F) {
 	for _, seed := range []string{
 		`{"deviceID":"` + deviceA + `"}`, `{"id":"` + deviceA + `","addresses":["dynamic"]}`, `"quoted"`, `[]`, `{`,

@@ -11,10 +11,7 @@ import subprocess
 import time
 
 ROOT = pathlib.Path("/var/lib/nas-test/repo")
-INVENTORIES = (
-    ROOT / "tests/custom-script-contracts.json",
-    ROOT / "tests/custom-script-contracts-v2.json",
-)
+STRATEGIES = ROOT / "tests/vm/installed-command-fuzz.json"
 MARKER = pathlib.Path("/tmp/nas-installed-fuzz-pwned")
 PAYLOADS = (
     "../escape",
@@ -23,8 +20,7 @@ PAYLOADS = (
 )
 DELEGATED_STRATEGIES = {"protocol-system-test", "system-lifecycle", "disposable-zfs-lifecycle"}
 
-# Strategies live in the reviewed executable inventories so adding a new
-# installed command without an adversarial classification fails preflight.
+# validate-structure.py requires a strategy for every Go command.
 # Destructive storage commands are fuzzed only inside disposable ZFS tests.
 
 
@@ -63,20 +59,9 @@ def authority_snapshot() -> dict[str, str]:
     return {str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in paths}
 
 
-def inventory_strategies() -> dict[str, str]:
-    strategies: dict[str, str] = {}
-    for path in INVENTORIES:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        for name, row in raw["executables"].items():
-            strategy = row.get("fuzzStrategy")
-            if isinstance(strategy, str) and strategy:
-                strategies[name] = strategy
-    return strategies
-
-
 def main() -> int:
     MARKER.unlink(missing_ok=True)
-    strategies = inventory_strategies()
+    strategies = json.loads(STRATEGIES.read_text(encoding="utf-8"))
     if not strategies:
         raise SystemExit("installed fuzz inventory contains no strategies")
 

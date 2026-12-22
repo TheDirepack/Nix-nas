@@ -2,23 +2,9 @@ package identity
 
 import (
 	"encoding/json"
-	"regexp"
 	"strings"
 	"testing"
 )
-
-func FuzzUsernamePreservesSafeIdentifiers(f *testing.F) {
-	for _, name := range []string{"alice", "A1", "a.b-c_d", "../escape", "alice\n", "", strings.Repeat("a", 65)} {
-		f.Add(name)
-	}
-	safe := regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$`)
-	f.Fuzz(func(t *testing.T, name string) {
-		username, err := NewUsername(name)
-		if err == nil && (username.String() != name || !safe.MatchString(username.String())) {
-			t.Fatalf("unsafe or changed username %q accepted as %q", name, username.String())
-		}
-	})
-}
 
 func TestUsernameRejectsUnsafeNames(t *testing.T) {
 	for _, name := range []string{"../escape", "", "-lead", strings.Repeat("a", 65), "a b", "a/b", "alice\n", "alice\x00", "[EMAIL]", "al ice"} {

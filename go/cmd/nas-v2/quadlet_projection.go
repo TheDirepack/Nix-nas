@@ -74,7 +74,7 @@ func (p *quadletPublication) addListener(id string, listener networkListener) er
 		}
 		value = fmt.Sprintf("%d-%d:%d-%d/%s", first, last, first, last, protocol)
 	}
-	p.lines = append(p.lines, "PublishPort="+systemdAttachmentQuote(value))
+	p.lines = append(p.lines, "PublishPort="+value)
 	return nil
 }
 
@@ -110,7 +110,7 @@ func quadletPublishLines(service networkService, policy networkPolicy) ([]string
 			continue
 		}
 		bind := quadletLoopback[cmp.Or(target.Host, "127.0.0.1")]
-		p.lines = append(p.lines, "PublishPort="+systemdAttachmentQuote(fmt.Sprintf("%s:%d:%d/tcp", bind, target.Port, target.Port)))
+		p.lines = append(p.lines, fmt.Sprintf("PublishPort=%s:%d:%d/tcp", bind, target.Port, target.Port))
 		p.published[key] = true
 	}
 	return p.lines, nil
@@ -459,7 +459,7 @@ func projectQuadlet(state quadletProjectionInput, network networkEffective, appR
 				if !v2request.SafeDirectiveValue(arg) {
 					return "", errors.New("OCI command argument contains a forbidden control character")
 				}
-				argv = append(argv, systemdAttachmentQuote(arg))
+				argv = append(argv, systemdExecQuote(arg))
 			}
 			container = append(container, "Exec="+strings.Join(argv, " "))
 		}

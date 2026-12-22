@@ -1,7 +1,11 @@
 package v2spec
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"unicode"
@@ -41,6 +45,17 @@ services:
     workload: {kind: daemon}
     runtime: {type: exec, command: [/bin/true]}
 ` + extra
+}
+
+func routeOn(host string, port int) string {
+	return fmt.Sprintf("    routes: {web: {target: {type: http, host: %q, port: %d}, exposure: {type: path, paths: [/PATH]}, auth: {mode: public}}}\n", host, port)
+}
+
+// publicationPair declares two containers, each with its own network mode and exposure.
+func publicationPair(firstMode, first, secondMode, second string) string {
+	const container = "  %s:\n    name: App\n    workload: {kind: daemon}\n    runtime: {type: oci, image: example}\n    network: {mode: %s}\n%s"
+	return "services:\n" + fmt.Sprintf(container, "one", firstMode, strings.ReplaceAll(first, "PATH", "one")) +
+		fmt.Sprintf(container, "two", secondMode, strings.ReplaceAll(second, "PATH", "two"))
 }
 
 func TestCompileRefusesWithTheDocumentedCode(t *testing.T) {
@@ -133,6 +148,17 @@ func TestCompileRefusesWithTheDocumentedCode(t *testing.T) {
 		{"dependency ready needs probes", policyHead, "services:\n  demo:\n    name: Demo\n    workload: {kind: daemon}\n    runtime: {type: exec, command: [/bin/true]}\n    dependencies: [{service: other}]\n  other:\n    name: Other\n    workload: {kind: daemon}\n    runtime: {type: exec, command: [/bin/true]}\n", "dependency-condition"},
 		{"dependency cycle", policyHead, "services:\n  demo:\n    name: Demo\n    workload: {kind: daemon}\n    runtime: {type: exec, command: [/bin/true]}\n    dependencies: [{service: other, condition: started}]\n  other:\n    name: Other\n    workload: {kind: daemon}\n    runtime: {type: exec, command: [/bin/true]}\n    dependencies: [{service: demo, condition: started}]\n", "dependency-cycle"},
 		{"on-demand needs idle", policyHead, "services:\n  demo:\n    name: Demo\n    workload: {kind: daemon, activation: on-demand}\n    runtime: {type: exec, command: [/bin/true]}\n", "workload-lifecycle"},
+		{"credential compose target", policyHead, "services:\n  demo:\n    name: Demo\n    workload: {kind: daemon}\n    runtime: {type: compose, source: " + apps + "c.yaml}\n    credentials: [{credential: token, use: file, mountPath: /a}]\n", "compose-target"},
+		{"listener conflict", policyHead, service("    listeners: {a: {protocol: tcp, exposure: {port: 9000}}, b: {protocol: tcp, exposure: {start: 8990, end: 9010}}}\n"), "listener-conflict"},
+		{"listener protocols do not conflict", policyHead, service("    listeners: {a: {protocol: tcp, exposure: {port: 9000}}, b: {protocol: udp, exposure: {port: 9000}}}\n"), ""},
+		{"cockpit socket under another service", policyHead, service("    routes: {web: {target: {type: unix-http, socket: /run/nas-cockpit-sso/ws.sock}, exposure: {type: path, paths: [/cockpit]}, auth: {mode: public}}}\n"), "cockpit-route"},
+		{"isolated routes share a port", policyHead, publicationPair("isolated", routeOn("127.0.0.1", 8080), "isolated", routeOn("127.0.0.1", 8080)), "route-port-conflict"},
+		{"isolated route takes a native upstream", policyHead, publicationPair("isolated", routeOn("127.0.0.1", 8080), "host", routeOn("LocalHost", 8080)), "route-port-conflict"},
+		{"isolated route takes a listener", policyHead, publicationPair("isolated", routeOn("127.0.0.1", 8080), "host", "    listeners: {a: {protocol: tcp, exposure: {start: 8070, end: 8090}, firewall: false}}\n"), "route-port-conflict"},
+		{"isolated route takes a listener target", policyHead, publicationPair("isolated", routeOn("127.0.0.1", 8080), "host", "    listeners: {a: {protocol: tcp, exposure: {port: 9000}, targetPort: 8080}}\n"), "route-port-conflict"},
+		{"isolated route beside a UDP listener", policyHead, publicationPair("isolated", routeOn("127.0.0.1", 8080), "host", "    listeners: {a: {protocol: udp, exposure: {port: 8080}}}\n"), ""},
+		{"isolated route beside a remote upstream", policyHead, publicationPair("isolated", routeOn("127.0.0.1", 8080), "host", routeOn("192.0.2.1", 8080)), ""},
+		{"native routes share an upstream", policyHead, publicationPair("host", routeOn("127.0.0.1", 8080), "host", routeOn("127.0.0.1", 8080)), ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if code := compileCode(t, test.head+test.services); code != test.code {
@@ -157,3 +183,65 @@ func TestUnicodeSpaceBytesMatchTheRuneTable(t *testing.T) {
 }
 
 func isSpaceRune(r rune) bool { return unicode.IsSpace(r) }
+
+func TestAuthorityFilesCannotOverrideEachOther(t *testing.T) {
+	const head = "schemaVersion: 3\n"
+	large := bytes.Repeat([]byte("#"), maxYAMLBytes/2+1)
+	for _, tc := range []struct {
+		name  string
+		files map[string]string
+		code  string
+	}{
+		{"separate services", map[string]string{"a": head + "services: {a: {}}\n", "b": head + "services: {b: {}}\n"}, ""},
+		{"none", nil, "yaml-empty"},
+		{"same service", map[string]string{"a": head + "services: {a: {}}\n", "b": head + "services: {a: {}}\n"}, "duplicate-entry"},
+		{"same scalar", map[string]string{"a": head + "generation: 1\n", "b": head + "generation: 1\n"}, "duplicate-entry"},
+		{"other version", map[string]string{"a": head, "b": "schemaVersion: 2\n"}, "duplicate-entry"},
+		{"missing version", map[string]string{"a": head, "b": "services: {}\n"}, "schema"},
+		{"section is a list", map[string]string{"a": head, "b": head + "services: []\n"}, "schema"},
+		{"shared size budget", map[string]string{"a": head + string(large), "b": head + string(large)}, "yaml-size"},
+		{"invalid UTF-8", map[string]string{"a": head + "generation: \xff\n"}, "yaml-parse"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := map[string][]byte{}
+			for name, data := range tc.files {
+				files[name] = []byte(data)
+			}
+			_, err := ParseFiles(files)
+			var documentErr *DocumentError
+			if errors.As(err, &documentErr) != (tc.code != "") || tc.code != "" && documentErr.Code != tc.code {
+				t.Fatalf("error = %v, want %q", err, tc.code)
+			}
+		})
+	}
+	if _, err := ReadYAML(bytes.NewReader(make([]byte, maxYAMLBytes+1))); err == nil {
+		t.Fatal("oversized input was accepted")
+	}
+}
+
+func TestHostPathsCannotEscapeThroughSymlinks(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkHostPath(root, filepath.Join(root, "real", "file"), "$"); err != nil {
+		t.Fatal(err)
+	}
+	var documentErr *DocumentError
+	if err := checkHostPath(root, filepath.Join(root, "link", "file"), "$"); !errors.As(err, &documentErr) || documentErr.Code != "symlink-escape" {
+		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestPlatformCapabilitiesAreRequired(t *testing.T) {
+	document := policyHead + service("    requiresCapabilities: [kvm]\n")
+	for _, platform := range []map[string]bool{nil, {"kvm": true}, {"kvm": false}, {}} {
+		parsed, err := Parse([]byte(document))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := loadTestSchema(t).Compile(parsed, platform); (err == nil) != (platform == nil || platform["kvm"]) {
+			t.Errorf("platform %v: error = %v", platform, err)
+		}
+	}
+}

@@ -212,7 +212,7 @@ class V2EditorTests(unittest.TestCase):
             value = editor.read_document(desired_path=desired, schema_path=SCHEMA)["document"]
             value["services"]["demo"]["runtime"] = runtime_cases()["compose"]
             editor.replace_document_value(value, desired_path=desired, schema_path=SCHEMA, platform_path=None)
-            from tests import v2_reference_spec as spec
+            from tests import v2_compile as spec
 
             effective = spec.compile_document(value, spec.load_schema(SCHEMA))
             effective["provenance"] = {"desiredSha256": hashlib.sha256(desired.read_bytes()).hexdigest()}

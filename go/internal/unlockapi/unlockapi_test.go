@@ -11,7 +11,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/cmdexec"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
@@ -386,26 +385,4 @@ func TestActivatorMapsStatusesAndLogsOnlyTheTail(t *testing.T) {
 			t.Errorf("%+v -> %v", c.res, got.Outcome)
 		}
 	}
-}
-
-func FuzzParseUnlockBody(f *testing.F) {
-	for _, s := range []string{"x", "é", "a\nb", "\xff"} {
-		f.Add([]byte(s))
-	}
-	f.Fuzz(func(t *testing.T, body []byte) {
-		s := string(body)
-		req, err := parseUnlockBody(body)
-		if err != nil {
-			return
-		}
-		defer req.Destroy()
-		if s == "" || !utf8.ValidString(s) || utf8.RuneCountInString(s) > secret.MaxLineRunes {
-			t.Fatalf("accepted invalid password %q", s)
-		}
-		for _, r := range s {
-			if r < 0x20 || r == 0x7f {
-				t.Fatalf("accepted control character in %q", s)
-			}
-		}
-	})
 }

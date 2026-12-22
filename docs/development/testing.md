@@ -15,8 +15,7 @@ Source checks reject malformed input, unsafe code patterns, and missing test con
 ```
 
 The local matrix `fast` command runs source and security checks only. The
-generated smart-fuzz tier is explicit (`test-matrix.py fuzz`) and should be run
-locally during pre-merge qualification. Draft pull requests run basic source,
+`fuzz` tier runs every Go fuzz target for a short search. Draft pull requests run basic source,
 coverage, security, configuration, hermeticity and deterministic browser checks.
 Mark a PR ready for review to trigger both full-stack QEMU integration legs
 and both official-ISO installer legs; subsequent commits to ready PRs repeat
@@ -28,7 +27,7 @@ An explicit `installer` dispatch runs the VM matrices; schedule, main pushes,
 and explicit `full` dispatches additionally run installed adversarial
 qualification. A `full` dispatch requires every qualification tier, including
 installed-command and active ZAP checks. `all` additionally runs
-the smart-fuzz, Nix configuration/negative-fixture matrix, built-browser,
+the Go fuzz, Nix configuration/negative-fixture matrix, built-browser,
 native NixOS VM, and official-ISO installer tiers. Each stage has an outer
 deadline; missing heavyweight tools or reviewed frontend artifacts are reported
 as **skipped** unless `--require-all` is supplied. In `--require-all` mode, the
@@ -44,7 +43,7 @@ The CI pipeline summary applies event- and dispatch-tier requirements. A job req
 ./scripts/preflight.sh
 ```
 
-Preflight checks repository structure and data, version and policy contracts, documentation links, the custom-executable inventory, static security boundaries, Python syntax and behavior, shell syntax, JavaScript/JSX source contracts, the Cockpit bundle when available, and the Authentik fixture. Generated fuzz/property work is opt-in through `NAS_PREFLIGHT_INCLUDE_FUZZ=1`; when enabled, preflight delegates to the same `scripts/run-fuzz.py` orchestrator used elsewhere rather than maintaining its own seed, case count, or mutation loop. Nix, Ruff, Pyright, ShellCheck, and complete Cockpit bundle checks run when their tools or artifacts are available.
+Preflight checks repository structure and data, version and policy contracts, documentation links, static security boundaries, Python syntax and behavior, shell syntax, JavaScript/JSX source contracts, the Cockpit bundle when available, and the Authentik fixture. Nix, Ruff, Pyright, ShellCheck, and complete Cockpit bundle checks run when their tools or artifacts are available.
 
 The offline Authentik fixture uses a private temporary identity lock unless the caller supplies an explicit lock path, keeping source validation isolated from host runtime state.
 
@@ -55,10 +54,6 @@ Useful focused commands:
 python3 -m unittest tests.test_adversarial_security -v
 ./scripts/run-security-tests.py
 ./scripts/security-static-scan.py
-./scripts/run-fuzz.py
-./scripts/run-fuzz.py --suite boundaries --suite properties --jobs 2
-./scripts/run-fuzz.py --suite javascript --jobs 1
-nix develop .#test -c python3 -m unittest tests.slow_managed_service_stateful -v
 node --test tests/js/*.test.mjs
 node cockpit/build.js --check-source
 ```
@@ -69,8 +64,6 @@ included in the `.#test` development shell for local validation:
 ```bash
 nix develop .#test -c actionlint .github/workflows/ci.yml
 ```
-
-`tests/custom-script-contracts.json` is the executable coverage authority. Every NAS-owned installed command and every executable repository-maintenance script must declare focused tests plus an adversarial/whole-process strategy. Installed commands must also declare an installed-system test. `scripts/validate-test-inventory.py` discovers the executable surfaces and fails closed when a command is added, removed, or assigned an unsupported strategy without updating the test architecture.
 
 The `qemu-test` development shell includes the host-side QEMU, SSH, archive,
 Git, Python, and core utility commands required by the wrapper.
@@ -94,70 +87,26 @@ CI uses Gobra in place of a statement coverage floor for `internal/v2request`. G
 Run native Go fuzz searches from `go/`, one target at a time. For example:
 
 ```bash
-go test ./internal/secret -run '^$' -fuzz '^FuzzReadLine$' -fuzztime 30s
-go test ./internal/unlockapi -run '^$' -fuzz '^FuzzParseUnlockBody$' -fuzztime 30s
 go test ./internal/v2spec -run '^$' -fuzz '^FuzzDesiredDocument$' -fuzztime 30s
 ```
 
-`./scripts/go-fuzz-check.sh` discovers every `Fuzz*` target in `go/` and runs each through the fuzzing engine for a short bounded search (`NAS_GO_FUZZTIME`, default 15s). The static-code CI job runs it on every commit, because ordinary `go test` executes a fuzz target on its seed corpus only and would otherwise leave the Go implementations that replaced the retired Python property suites without randomized qualification. Sustained searches stay a manual, one-target-at-a-time activity.
+`./scripts/go-fuzz-check.sh` discovers every `Fuzz*` target in `go/` and runs each through the fuzzing engine for a short bounded search (`NAS_GO_FUZZTIME`, default 15s). The static-code CI job runs it on every commit, because ordinary `go test` executes a fuzz target on its seed corpus only. Sustained searches stay a manual, one-target-at-a-time activity.
 
 ### Gobra verification
 
 `./scripts/gobra-check.sh internal/hardening` runs the process-hardening proof using the selected Gobra runtime. `./scripts/gobra-check.sh --check-negative internal/hardening` checks the baseline and the targeted mutations. The `negative_packages` array in the script lists the packages with controls; add a `check_mutation` per security property there. A control verifies only the function whose body or contract the mutation changes, because an unrelated proof cannot decide it. It verifies the whole package when the change lies outside one function or when the member run does not report exactly the expected error. `NAS_GOBRA_MUTATION_SCOPE=package` always verifies the whole package, as the nightly schedule does. The CI `gobra` job runs every opted-in package and every listed control in shards (`--shard INDEX/COUNT`; `--list-shard` prints the assignment), so neither needs a CI line. One proof may take `NAS_GOBRA_TIMEOUT` seconds (default 1500) before it fails by name. `assert_timeout` in `go/gobra-mod.json` limits each solver query to 10 seconds, because single queries in large packages diverge at random; a query that times out counts as unproven, so the limit cannot make a false proof pass. A job enables consistency checking with `{"check_consistency": true}` in its `gobra.json`. Other jobs are staged during the Go migration and are not qualified merely by opting in. Keep the existing coverage floors until proofs of the corresponding production callers are accepted. See [the requirements register](gobra-requirements.md).
 
-## 2. Smart fuzzing and generated properties
+## 2. Proof first, then tests, then fuzzing
 
-The project does not maintain a project-local RNG mutator. **Hypothesis** is the canonical engine for Python structured input and stateful testing: it owns generation, edge-case search, shrinking, reproduction, and rule-based operation sequences. Project code defines strategies and invariants rather than manually generating thousands of arbitrary strings.
+Use the strongest method that fits, and only that one:
 
-`scripts/run-fuzz.py` is an orchestrator, not a fuzzer. Its independent source classes can run in parallel:
+1. **Gobra** for a pure rule with an exact contract: path, name and quoting rules, authorization decisions, state transitions. A proved rule needs no table of accepted and rejected values and no fuzz target, because the contract covers every input.
+2. **A test** for what a proof cannot see: the caller passes the right values, a file or process operation has the right effect, a third-party tool reads the output as intended.
+3. **A fuzz target** only for unproved code that decodes untrusted bytes, such as the desired-state YAML reader. Remove the target when the decoder is proved.
 
-- `boundaries` — parser, identifier, path, normalization, and decoder properties from `tests/test_fuzz_boundaries.py`.
-- `custom-inputs` — pure input-boundary and service-adapter properties for every `services/nas_*.py` module from `tests/test_fuzz_custom_inputs.py`.
-- `properties` — cross-object, round-trip, metamorphic, and validation properties from `tests/test_property_invariants.py`.
-- `stateful` — `RuleBasedStateMachine` lifecycle sequences and differential projection checks from `tests/slow_managed_service_stateful.py`.
-- `security` — generated secret/logging/transaction properties from `tests/test_secret_security_fuzz.py`.
-- `javascript` — shrinking frontend value-space properties from the isolated `tests/js-fuzz/` fast-check workspace.
-- `executable-contracts` — one-pass whole-process checks for behavior that cannot be modeled efficiently in-process, such as argument-injection sentinels, unknown-option handling, signal death, tracebacks, syntax/source checks, and preflight behavior.
+Do not add a test that searches source, Nix or workflow text for a string that is already there. It fails on harmless edits and passes on real defects. A text check is justified only for a security boundary that no evaluation, proof or installed test covers.
 
-Reusable Python generators live in `tests/fuzz_strategies.py`. They must not grow a second `random.Random` engine, static payload-blasting loop, global case counter, or home-grown corpus manager.
-
-```bash
-./scripts/run-fuzz.py
-./scripts/run-fuzz.py --suite boundaries
-./scripts/run-fuzz.py --suite stateful --suite security --jobs 2
-./scripts/run-fuzz.py --suite javascript --suite executable-contracts --jobs 2
-```
-
-The ordinary commands are bounded one-pass qualification and are suitable for
-the fast source tier. Immediately before merging a security-sensitive change,
-run the same selected suites locally for a sustained search window; each
-worker repeats its own suite independently and stops after the requested
-duration:
-
-```bash
-./scripts/run-fuzz.py --duration-seconds 3600 --jobs 6
-```
-
-This long-duration mode is intentionally local-only. CI runs smart-fuzz
-suites only when an operator explicitly dispatches the `full` tier after
-deterministic qualification has succeeded; ordinary pull-request, push, and
-schedule runs never include them. The merge decision should attach the
-resulting logs/evidence from the local run. The runner places each suite's Hypothesis
-example database under its own system temporary-directory
-`nix-nas-hypothesis-*` directory by default. Set
-`HYPOTHESIS_STORAGE_DIRECTORY` when reproducing a specific shared corpus. Keep
-the generated `node_modules`, reports, and other runtime output outside the
-worktree or remove them before commit.
-
-`scripts/fuzz.py` remains only as a stable compatibility entry point for the Hypothesis boundary suite. `scripts/fuzz-executables.py` is retained as a compatibility filename for the executable contract layer; despite the old name it does not perform mutation fuzzing or repeat generic payload lists.
-
-The installed disposable VM uses the same principle in `tests/vm/adversarial-installed.py`. Hypothesis generates strategy-specific **guaranteed-invalid** argv values for each declared command grammar and shrinks failures. Because each example starts a real appliance command, the example budget is intentionally small; repeatedly launching a command with hundreds of generic SQL/XSS/path strings would consume VM time without useful search guidance. Explicit shell-injection and other historically important values remain as regression examples.
-
-Known attack strings belong in deterministic regression tests or Hypothesis `@example` cases when they represent a concrete bug. A generated failure should be minimized by the property engine and, after the implementation is fixed, preserved as a deterministic regression if the example carries lasting security value.
-
-For a genuinely byte-oriented, fast in-process parser where code-coverage feedback can guide mutations, prefer a maintained coverage-guided engine such as Atheris/libFuzzer rather than adding another local RNG loop. Do not wrap subprocess, systemd, QEMU, or browser workflows in byte mutation merely to increase a case counter. If the project later exposes a machine-readable OpenAPI or GraphQL surface, use a schema-aware engine such as Schemathesis rather than generic HTTP request spraying.
-
-GitHub CI runs deterministic checks through the QEMU and installer tiers; it does not run long fuzz searches. Run the generated source-property shards locally only after deterministic qualification succeeds, one suite at a time for the requested sustained search window. The important boundary is tool selection: use the cheapest layer that proves the invariant while preserving higher-fidelity VM or browser checks where those semantics matter.
+`tests/vm/adversarial-installed.py` sends hostile arguments to every installed NAS command in the disposable VM. `tests/vm/installed-command-fuzz.json` names the strategy for each command, and `scripts/validate-structure.py` fails when a Go command has none.
 
 CI does not cache qualification pass markers. Dependency downloads, immutable installer media, and incremental Nix build outputs may be cached because they accelerate execution without replacing test evidence.
 
@@ -188,7 +137,7 @@ Behavioral adversarial tests additionally send SQL-, shell-, traversal-, CRLF-, 
 
 The control plane is Go. `python3 scripts/go-coverage.py` enforces a per-package statement-coverage floor over the merged Go unit and instrumented black-box profiles. Floors are regression guards rather than quality scores: raise them after adding behavioral coverage, not by excluding difficult branches.
 
-`tests/test_e2e_v2_lifecycle.py` is a deterministic compiler/plan smoke test across runtime declarations; it does not apply or launch all native adapters. Focused specification/editor tests cover normalization and round trips. The guest suite additionally loads offline OCI images and tests live create/update/removal, SQLite durability, credential binding, isolation and quiesced ZFS snapshot recovery. It also rejects a running candidate that fails HTTP readiness, checking the candidate's startup witness, readiness timeout and restored desired bytes/live state.
+`go/cmd/nas-v2/appliance_test.go` projects one appliance that uses each runtime and compares every published file with `testdata/appliance/published.golden`. Where the real `systemd-analyze`, Quadlet generator and Caddy are installed, they validate the same files. It replaces substring checks per adapter: add a feature to the fixture, regenerate the golden file with `NAS_V2_UPDATE_GOLDEN=1`, and review the difference. It does not apply or launch the native adapters. The guest suite additionally loads offline OCI images and tests live create/update/removal, SQLite durability, credential binding, isolation and quiesced ZFS snapshot recovery. It also rejects a running candidate that fails HTTP readiness, checking the candidate's startup witness, readiness timeout and restored desired bytes/live state.
 
 A separate `vm-oci-persist` fixture remains installed for secret lock/unlock, reboot and Nix generation/package transitions. Its verifier observes revision, image, HTTP, exact dataset mount, content/ownership and actual CPU/memory/PID limits without restarting the workload. The native test removes it after qualification; the installer retains it for final browser qualification, which removes it in its disposable overlay after the browser suite. The installed Chromium project alone mutates its metadata through the Services form/YAML editor, including stale-save and invalid-input rejection; the other browser projects share the appliance and keep their existing rendering/authentication responsibilities. See the [testing work list](testing-worklist.md) for remaining gaps.
 
@@ -203,7 +152,7 @@ npm --prefix cockpit exec -- playwright install chromium firefox webkit
 npm --prefix cockpit run test:browser
 ```
 
-Playwright is used whenever the invariant depends on actual browser semantics: DOM execution/XSS behavior, rendering, interaction, focus, layout, accessibility, or real login flows. Fixed XSS/HTML/URL strings are regression examples, not a pretend fuzzer; do not multiply a small seed list into dozens of mechanically transformed browser cases when the same input-space property can be checked more cheaply with fast-check. Generated browser tests are still appropriate when the property itself requires a browser engine.
+Playwright is used whenever the invariant depends on actual browser semantics: DOM execution/XSS behavior, rendering, interaction, focus, layout, accessibility, or real login flows. Fixed XSS/HTML/URL strings are regression examples, not a pretend fuzzer. Generated browser tests are still appropriate when the property itself requires a browser engine.
 
 HTTP request/response properties that do **not** depend on DOM or browser behavior should use curl or another protocol-aware client instead. In the installed disposable VM, `scripts/qemu-final-browser.sh` uses curl for hostile query strings, encoded traversal, response-status checks, and spoofed identity-header authorization probes against the real Cockpit/Caddy stack. This avoids paying browser startup and rendering cost for tests that only need HTTP semantics.
 
@@ -308,9 +257,6 @@ the occupied-path check cannot preserve data across that reset. Disposable CI
 VMs also do not retain guest disks indefinitely; preserve the required evidence
 before their teardown.
 
-`tests/test_vm_oci_durability.py` exercises the guest's verifier against real local
-SQLite files, including corrupt/lost records, replaced identity/credential, and
-changed mode. That verifies the assertions, **not** installed Podman/ZFS behavior.
 Only a successful exact-head unencrypted QEMU/installer run qualifies the drill.
 
 The same installed drill records the effective isolation of the V2 OCI app: the
@@ -328,17 +274,6 @@ locally to prove the assertions reject drift without needing Podman.
 Concurrent-writer crash recovery, missing/locked credentials, database migration
 compatibility, reboot recovery and #139 creator-isolated archive/restore remain
 separate qualification obligations. No timeout or retry budget is raised.
-
-`test_v2_quadlet.py` also feeds rendered attachments to the real Quadlet
-generator in `--dryrun` mode and inspects the serialized `ExecStart` volume,
-tmpfs and device arguments. It covers whitespace, quotes, backslashes and
-escaped `%` without starting Podman or requiring a GPU. The Nix test shell sets
-the existing `NAS_V2_QUADLET_GENERATOR_BIN` to its pinned Podman generator;
-outside that shell the test discovers a local generator or explicitly skips
-when none is installed. An explicitly configured but broken generator fails.
-This checks generator parsing, not systemd's runtime specifier expansion or
-container mount/device access.
-
 The final installed-command workload also records curl-based HTTP adversarial evidence from the same disposable VM. That keeps protocol checks on the real appliance without confusing them with browser-rendering tests.
 
 The official-installer path additionally runs `tests/vm/setup-reboot-e2e.py` after the first-run guest suite. It writes a ZFS-backed sentinel, checks the completed V2 service set (including CopyParty and Syncthing), performs authenticated browser checks, reboots twice, and repeats those storage, service, and browser assertions after each boot. The Python runner writes one machine-readable result for the QEMU wrapper; no interactive continuation is required.
@@ -353,21 +288,9 @@ verification observes the exact mount without repairing it.
 
 ### VM failure and handoff contracts
 
-The fast PR contract includes executable process-level failure injection, not
-only source-text assertions:
-
-```bash
-tests/vm/cleanup-failure-injection.sh
-tests/vm/resource-failure-injection.sh
-```
-
-These cases run the shared VM cleanup/profile libraries through every declared
-guest phase, inject ordinary and signal failures, and verify phase timing,
-last-command, artifact-path, profiler, cleanup, temporary-secret,
-run-owned-dependency, VM-state, and outpost evidence. They also rerun against
-the same paths to catch stale processes, secrets, symlinks, and partial
-`node_modules` trees. Resource cases cover missing commands, failed Nix and
+`tests/vm/resource-failure-injection.sh` covers missing commands, failed Nix and
 QEMU starts, unavailable network, disk-full, and hung systemd simulations.
+
 
 `tests/vm/timeout-budget.json` is the single phase manifest. The timeout
 contract executes the real `timeout-budget.sh` functions with slow fake

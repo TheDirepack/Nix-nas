@@ -1,0 +1,5 @@
+services:
+  server:
+    image: example.invalid/media:1
+  worker:
+    image: example.invalid/media-worker:1

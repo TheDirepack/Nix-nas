@@ -39,7 +39,7 @@ func readCaddyProjectionPolicy(options caddyApplyOptions) (caddyPolicy, []byte, 
 	if !routerule.AdminGroupOK(options.adminGroup) {
 		return policy, nil, errInvalidAdminGroup
 	}
-	if !caddyHostname.MatchString(options.lanHost) || !safeCaddyAddress(options.upstream) ||
+	if !caddyHostname.MatchString(options.lanHost) || !v2request.SafeCaddyWord(options.upstream) ||
 		!strings.HasPrefix(options.authentikPath, "/") || !v2request.SafeDirectiveValue(options.authentikPath) {
 		return policy, nil, errors.New("invalid appliance hostname, Authentik upstream or Authentik path")
 	}
@@ -48,7 +48,7 @@ func readCaddyProjectionPolicy(options caddyApplyOptions) (caddyPolicy, []byte, 
 	}
 	if len(policy.identityHeaders) == 0 || !routerule.Covers(policy.identityHeaders) ||
 		slices.ContainsFunc(policy.identityHeaders, func(header string) bool {
-			return !caddyHeaderName.MatchString(header)
+			return !v2request.SafeHeaderName(header)
 		}) {
 		return policy, nil, errors.New("invalid trusted identity header registry")
 	}

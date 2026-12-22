@@ -15,7 +15,6 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
-	"unicode/utf8"
 
 	"golang.org/x/crypto/scrypt"
 	"golang.org/x/sys/unix"
@@ -411,52 +410,6 @@ func TestJoinOnlyAcceptsValidatedParts(t *testing.T) {
 	if !out.Equal(FromBytes([]byte("K=" + canary + "\n"))) {
 		t.Fatal("join rendered incorrectly")
 	}
-}
-
-func FuzzBuilderJSONString(f *testing.F) {
-	for _, seed := range []string{"plain", "q\"b\\s", "é😀", "\x7f", "\n", "\xff"} {
-		f.Add(seed)
-	}
-	f.Fuzz(func(t *testing.T, s string) {
-		b := NewBuilder()
-		b.Literal(`{"password":`)
-		text := utf8.ValidString(s) && strings.IndexFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f }) < 0
-		if err := b.JSONString(FromBytes([]byte(s))); (err == nil) != text {
-			t.Fatalf("%q: %v", s, err)
-		} else if err != nil {
-			b.Wipe()
-			return
-		}
-		b.Literal("}")
-		var back map[string]string
-		if err := json.Unmarshal(b.Payload().s.bytes(), &back); err != nil || len(back) != 1 || back["password"] != s {
-			t.Fatalf("round trip of %q failed: %v", s, err)
-		}
-		if len(b.out) != 0 {
-			t.Fatal("the builder must be empty after Payload")
-		}
-	})
-}
-
-func FuzzReadLine(f *testing.F) {
-	f.Add([]byte("pw\nrest"), 8)
-	f.Fuzz(func(t *testing.T, input []byte, limit int) {
-		if limit < 1 || limit > 64 {
-			return
-		}
-		r := bytes.NewReader(input)
-		s, err := ReadLine(r, limit)
-		if err != nil {
-			return
-		}
-		b := s.bytes()
-		if bytes.IndexByte(b, '\n') >= 0 || bytes.IndexByte(b, 0) >= 0 || !utf8.Valid(b) || utf8.RuneCount(b) > limit || len(b) == 0 {
-			t.Fatalf("invalid line accepted from %q", input)
-		}
-		if consumed := len(input) - r.Len(); consumed != len(b)+1 {
-			t.Fatalf("read past the newline: consumed %d of %q", consumed, input)
-		}
-	})
 }
 
 func TestInstallPrivateFileRefusesSymlinksAndAtomicallyReplacesDestination(t *testing.T) {

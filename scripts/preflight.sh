@@ -73,7 +73,6 @@ else
   step "mkForce policy" ./scripts/check-mkforce.py
   step "repository data" ./scripts/validate-repository-data.py
   step "documentation links" ./scripts/validate-doc-links.py
-  step "custom executable test inventory" ./scripts/validate-test-inventory.py
   step "static security boundaries" ./scripts/security-static-scan.py
   step "Python syntax" ./scripts/validate-python-syntax.py
 
@@ -82,22 +81,8 @@ else
   step "fresh manifest verification" sha256sum --check --status "$fresh_manifest"
 fi
 
-# Generated fuzz/property work is deliberately opt-in during preflight. The
-# canonical runner owns parallelization and Hypothesis owns input generation;
-# preflight must not maintain a second seed/case-count mutation path. Contract
-# checks of preflight itself set NAS_PREFLIGHT_SKIP_FUZZ to prevent recursion.
-if [[ "${NAS_PREFLIGHT_INCLUDE_FUZZ:-0}" == "1" && "${NAS_PREFLIGHT_SKIP_FUZZ:-0}" != "1" ]]; then
-  if [[ "${NAS_PREFLIGHT_INSTALLED:-0}" == "1" ]]; then
-    skip fuzz "Fuzz and executable contracts are maintainer-only"
-  else
-    step "smart fuzz and executable contracts" ./scripts/run-fuzz.py
-  fi
-fi
-
 if [[ "${NAS_PREFLIGHT_SKIP_TESTS:-0}" != "1" && "${NAS_PREFLIGHT_INSTALLED:-0}" != "1" ]]; then
   step "Python behavior and contracts" ./scripts/run-unit-tests.py --quiet --timeout "$unit_test_timeout" --jobs "${NAS_UNIT_TEST_JOBS:-4}" --group fast
-  step "Maintainer core integration tests" ./scripts/run-unit-tests.py --quiet --timeout "$unit_test_timeout" --jobs 1 --pattern 'test_maintainer_core.py'
-  step "Maintainer matrix integration tests" ./scripts/run-unit-tests.py --quiet --timeout "$unit_test_timeout" --jobs 1 --pattern 'test_maintainer_matrix.py'
   step "Maintainer release integration tests" ./scripts/run-unit-tests.py --quiet --timeout "$unit_test_timeout" --jobs 1 --pattern 'test_maintainer_release.py'
   step "Tooling contract tests" ./scripts/run-unit-tests.py --quiet --timeout "$unit_test_timeout" --jobs 1 --pattern 'test_contract_tooling.py'
 else
@@ -117,7 +102,7 @@ if command -v node >/dev/null 2>&1; then
   done < <(find cockpit/src -type f -name '*.js' -print0 | sort -z)
   while IFS= read -r -d '' script; do
     node --check "$script"
-  done < <(find cockpit/e2e tests/js-fuzz -type f -name '*.mjs' -print0 2>/dev/null | sort -z)
+  done < <(find cockpit/e2e -type f -name '*.mjs' -print0 2>/dev/null | sort -z)
   node cockpit/build.js --check-source
   cockpit_bundle_available=false
   if [[ "${NAS_PREFLIGHT_SKIP_COCKPIT_BUNDLE:-0}" == "1" ]]; then

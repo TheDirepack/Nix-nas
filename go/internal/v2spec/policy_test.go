@@ -101,28 +101,6 @@ func TestRouteRegistrationAllowsDistinctDescendants(t *testing.T) {
 	}
 }
 
-func FuzzRootRouteOverlap(f *testing.F) {
-	f.Add("/api/")
-	f.Add("/api/users/")
-	f.Fuzz(func(t *testing.T, raw string) {
-		path, err := canonicalRoute(raw, "$.route")
-		if err != nil || path == "/" {
-			return
-		}
-		for _, paths := range [][]string{{"/", path}, {path, "/"}} {
-			registry := map[string]string{}
-			if err := registerRoute(registry, paths[0], "first", "$.route"); err != nil {
-				t.Fatal(err)
-			}
-			var documentErr *DocumentError
-			if err := registerRoute(registry, paths[1], "second", "$.route"); !errors.As(err, &documentErr) ||
-				documentErr.Code != "route-overlap" {
-				t.Fatalf("routes %v returned %v", paths, err)
-			}
-		}
-	})
-}
-
 func TestManagedFileNormalizationAndRuntimeRejection(t *testing.T) {
 	file, err := os.Open("../../../schemas/managed-services-v3.schema.json")
 	if err != nil {

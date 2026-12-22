@@ -46,7 +46,6 @@ def stage_catalog() -> dict[str, Stage]:
             ("bash", "scripts/preflight.sh"),
             900,
             requires=("bash", "python3"),
-            env=(("NAS_PREFLIGHT_SKIP_FUZZ", "1"),),
         ),
         "security": Stage(
             "security",
@@ -56,9 +55,9 @@ def stage_catalog() -> dict[str, Stage]:
         ),
         "fuzz": Stage(
             "fuzz",
-            (sys.executable, "scripts/run-fuzz.py"),
+            ("bash", "scripts/go-fuzz-check.sh"),
             900,
-            requires=("python3", "nix", "npm"),
+            requires=("bash", "go"),
         ),
         "nix-config": Stage(
             "nix-config",

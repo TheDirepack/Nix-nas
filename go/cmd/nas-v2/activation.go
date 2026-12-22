@@ -90,7 +90,7 @@ type activationInput struct {
 
 func systemdExecQuote(value string) string {
 	// Exec directives expand dollars even inside quotes.
-	return systemdAttachmentQuote(strings.ReplaceAll(value, "$", "$$"))
+	return string(v2request.QuoteUnit(value, true))
 }
 
 func renderActivationRoute(input activationInput, proxyd string, route caddyRoute) (activationUnits, error) {

@@ -425,6 +425,12 @@ in
         Restart = "on-failure";
         ExecStartPre = "${pkgs.coreutils}/bin/mkdir -p ${authentikDataDir}/data";
         ExecStart = "${authentikPackage}/bin/ak migrate";
+        # An interrupted squashed migration leaves a schema that no later run
+        # can repair. A stop therefore waits for the migration to finish:
+        # SIGCONT does nothing to a running process, and PostgreSQL, ordered
+        # before this unit, stops only afterwards.
+        KillSignal = "SIGCONT";
+        TimeoutStopSec = "15min";
       };
     };
     systemd.services.authentik-worker = {

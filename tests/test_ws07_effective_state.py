@@ -16,7 +16,7 @@ if str(SERVICES) not in sys.path:
 from tests.test_v2_control import control_call, systemctl_fixture  # noqa: E402
 from tests.v2_reference import nas_v2_apply as v2apply  # noqa: E402
 from tests.v2_reference import nas_v2_editor as editor  # noqa: E402
-from tests import v2_reference_spec as v2spec  # noqa: E402
+from tests import v2_compile as v2spec  # noqa: E402
 
 SCHEMA = ROOT / "schemas" / "managed-services-v3.schema.json"
 
@@ -54,7 +54,7 @@ def valid_effective_content(desired_text: str | None = None) -> dict:
     text = desired_text or valid_desired_text()
     desired_bytes = text.encode("utf-8")
     effective = v2spec.compile_document(
-        v2spec.parse_yaml_text(text, source="<test>"),
+        v2spec.parse_yaml_text(text),
         v2spec.load_schema(SCHEMA),
     )
     effective["provenance"] = {"desiredSha256": hashlib.sha256(desired_bytes).hexdigest()}

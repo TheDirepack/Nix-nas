@@ -15,7 +15,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
@@ -28,7 +27,6 @@ import (
 const caddyPathSnippet = "nas_v2_managed_paths"
 
 var caddyHostname = regexp.MustCompile(`(?i)^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
-var caddyHeaderName = regexp.MustCompile("^[A-Za-z0-9!#$%&'*+.^_`|~-]+$")
 
 // The administrator group names one access-control group entry: an empty value
 // would match users without groups and a "|" would span two entries. Every
@@ -118,9 +116,15 @@ func caddyPathPatterns(path string, cockpit bool) ([]string, error) {
 	return []string{path, path + "/*"}, nil
 }
 
-func safeCaddyAddress(value string) bool {
-	return value != "" && !strings.ContainsAny(value, "{}\"'#`\\") &&
-		strings.IndexFunc(value, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) < 0
+// caddyTokens quotes values for a Caddyfile and keeps the first refusal.
+type caddyTokens struct{ err error }
+
+func (tokens *caddyTokens) quote(value string) string {
+	token, ok := v2request.QuoteCaddy(value)
+	if !ok && tokens.err == nil {
+		tokens.err = fmt.Errorf("Caddy value %q contains both a backslash and a backquote", value)
+	}
+	return string(token)
 }
 
 func caddyRouteUpstream(route caddyRoute) (string, error) {
@@ -134,13 +138,13 @@ func caddyRouteUpstream(route caddyRoute) (string, error) {
 	switch route.Target.Type {
 	case "http", "https":
 		host := route.Target.Host
-		if !safeCaddyAddress(host) || strings.ContainsAny(host, "/@") || route.Target.Port < 1 || route.Target.Port > 65535 {
+		if !v2request.SafeCaddyWord(host) || strings.ContainsAny(host, "/@") || route.Target.Port < 1 || route.Target.Port > 65535 {
 			return "", fmt.Errorf("unsafe upstream host or port for %q", route.Service)
 		}
 		return net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(route.Target.Port)), nil
 	case "unix-http":
 		socket, err := syspath.NewAbs(route.Target.Socket)
-		if err == nil && safeCaddyAddress(socket.String()) {
+		if err == nil && v2request.SafeCaddyWord(socket.String()) {
 			return "unix/" + socket.String(), nil
 		}
 		return "", errors.New("Unix HTTP target socket must be an absolute safe path")
@@ -167,7 +171,7 @@ func caddyGroupsPattern(groups ...string) string {
 
 func validateCaddyHeaders(values map[string]string) error {
 	for _, name := range slices.Sorted(maps.Keys(values)) {
-		if !caddyHeaderName.MatchString(name) {
+		if !v2request.SafeHeaderName(name) {
 			return fmt.Errorf("unsafe HTTP header name %q", name)
 		}
 		if !v2request.SafeHeaderValue(values[name]) {
@@ -228,7 +232,7 @@ func (policy caddyPolicy) writeRoute(out *strings.Builder, placement caddyPlacem
 		}
 	}
 	for _, name := range proxy.RemoveRequestHeaders {
-		if !caddyHeaderName.MatchString(name) {
+		if !v2request.SafeHeaderName(name) {
 			return fmt.Errorf("unsafe HTTP header name %q", name)
 		}
 	}
@@ -250,10 +254,11 @@ func (policy caddyPolicy) writeRoute(out *strings.Builder, placement caddyPlacem
 	if err != nil {
 		return err
 	}
+	var tokens caddyTokens
 	matcher := placement.matcher(suffix)
 	fmt.Fprintf(out, "  @%s path", matcher)
 	for _, path := range patterns {
-		fmt.Fprintf(out, " %q", path)
+		fmt.Fprintf(out, " %s", tokens.quote(path))
 	}
 	fmt.Fprintf(out, "\n  handle @%s {\n    route {\n", matcher)
 	missingIdentity := placement.matcher("missing_identity")
@@ -265,15 +270,15 @@ func (policy caddyPolicy) writeRoute(out *strings.Builder, placement caddyPlacem
 			policy.stripIdentity(out)
 		case routerule.RequireHeader:
 			gate := placement.matcher("missing_required_" + strconv.Itoa(step.Index))
-			fmt.Fprintf(out, "      @%s {\n        not header %s %q\n      }\n      respond @%s 403\n",
-				gate, required[step.Index], proxy.RequireHeaders[required[step.Index]], gate)
+			fmt.Fprintf(out, "      @%s {\n        not header %s %s\n      }\n      respond @%s 403\n",
+				gate, required[step.Index], tokens.quote(proxy.RequireHeaders[required[step.Index]]), gate)
 		case routerule.ForwardAuth:
 			policy.forwardAuth(out)
 		case routerule.DenyWithoutIdentity:
 			fmt.Fprintf(out, "      @%s not header X-Authentik-Username *\n      respond @%s 403\n", missingIdentity, missingIdentity)
 		case routerule.DenyWithoutCapability:
-			fmt.Fprintf(out, "      @%s {\n        not header_regexp X-Authentik-Groups %q\n      }\n      respond @%s 403\n",
-				missingCapability, caddyGroupsPattern(route.RequiredCapability, policy.adminGroup), missingCapability)
+			fmt.Fprintf(out, "      @%s {\n        not header_regexp X-Authentik-Groups %s\n      }\n      respond @%s 403\n",
+				missingCapability, tokens.quote(caddyGroupsPattern(route.RequiredCapability, policy.adminGroup)), missingCapability)
 		case routerule.SetRemoteHeaders:
 			out.WriteString(`      request_header Remote-User {http.request.header.X-Authentik-Username}
       request_header Remote-Groups {http.request.header.X-Authentik-Groups}
@@ -284,13 +289,13 @@ func (policy caddyPolicy) writeRoute(out *strings.Builder, placement caddyPlacem
 		case routerule.RemoveHeader:
 			fmt.Fprintf(out, "      request_header -%s\n", proxy.RemoveRequestHeaders[step.Index])
 		case routerule.StaticHeader:
-			fmt.Fprintf(out, "      request_header %s %q\n", static[step.Index], proxy.RequestHeaders[static[step.Index]])
+			fmt.Fprintf(out, "      request_header %s %s\n", static[step.Index], tokens.quote(proxy.RequestHeaders[static[step.Index]]))
 		case routerule.StripPrefix:
-			fmt.Fprintf(out, "      uri strip_prefix %q\n", proxy.StripPrefix)
+			fmt.Fprintf(out, "      uri strip_prefix %s\n", tokens.quote(proxy.StripPrefix))
 		case routerule.Proxy:
 			fmt.Fprintf(out, "      reverse_proxy %s {\n", upstream)
 			for _, name := range slices.Sorted(maps.Keys(proxy.ResponseHeaders)) {
-				fmt.Fprintf(out, "        header_down %s %q\n", name, proxy.ResponseHeaders[name])
+				fmt.Fprintf(out, "        header_down %s %s\n", name, tokens.quote(proxy.ResponseHeaders[name]))
 			}
 			if route.Target.Type == "https" {
 				out.WriteString("        transport http {\n          tls\n        }\n")
@@ -299,7 +304,7 @@ func (policy caddyPolicy) writeRoute(out *strings.Builder, placement caddyPlacem
 		}
 	}
 	out.WriteString("    }\n  }\n")
-	return nil
+	return tokens.err
 }
 
 func (policy caddyPolicy) writeHostnameSite(out *strings.Builder, placements []caddyPlacement, start int) error {
@@ -411,14 +416,14 @@ func runCaddyProject(args []string, input io.Reader, stdout, stderr io.Writer) i
 		fmt.Fprintln(stderr, errInvalidAdminGroup)
 		return 2
 	}
-	if !caddyHostname.MatchString(*lanHost) || !safeCaddyAddress(*upstream) ||
+	if !caddyHostname.MatchString(*lanHost) || !v2request.SafeCaddyWord(*upstream) ||
 		!strings.HasPrefix(*identityPath, "/") || !v2request.SafeDirectiveValue(*identityPath) {
 		fmt.Fprintln(stderr, "invalid appliance hostname, Authentik upstream or Authentik path")
 		return 2
 	}
 	err := readDescriptor(*identityRegistry, &policy.identityHeaders)
 	if err == nil && (!routerule.Covers(policy.identityHeaders) || slices.ContainsFunc(policy.identityHeaders, func(header string) bool {
-		return !caddyHeaderName.MatchString(header)
+		return !v2request.SafeHeaderName(header)
 	})) {
 		err = errors.New("invalid trusted identity header registry")
 	}

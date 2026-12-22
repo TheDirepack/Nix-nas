@@ -280,7 +280,7 @@ func TestInstalledPreflightKeepsReleaseIntegrityChecksWithoutDeveloperTooling(t 
 	if InstalledPreflightEnv["NAS_PREFLIGHT_VERIFY_MANIFEST"] != "0" || InstalledPreflightEnv["NAS_PREFLIGHT_REQUIRE_COMPLETE"] != "0" {
 		t.Fatal("integrity flags changed")
 	}
-	for _, name := range []string{"COCKPIT_BUNDLE", "FUZZ", "NIX", "TESTS", "TOOLING"} {
+	for _, name := range []string{"COCKPIT_BUNDLE", "NIX", "TESTS", "TOOLING"} {
 		if InstalledPreflightEnv["NAS_PREFLIGHT_SKIP_"+name] != "1" {
 			t.Fatalf("%s must be skipped", name)
 		}

@@ -96,22 +96,6 @@ if [[ "${GITHUB_ACTIONS:-false}" != "true" ]]; then
 fi
 NAS_PREFLIGHT_REQUIRE_COMPLETE=1 ./scripts/preflight.sh
 
-if [[ "${NAS_FULL_SUITE_SKIP_FUZZ:-0}" == "1" ]]; then
-  printf '\n==> Property, fuzz, executable-contract, and JavaScript suite (deferred)\n'
-else
-  if [[ -n "${NAS_FAST_CHECK_PATH:-}" ]]; then
-    # The native NixOS test can provide the exact pinned fast-check package as a
-    # store path. Keep the generated dependency link out of structure validation.
-    nas_vm_js_deps_prepare "$repo" "$NAS_FAST_CHECK_PATH"
-  else
-    printf '\n==> Installing the lockfile-pinned JavaScript fuzz dependency in the VM\n'
-    nas_vm_js_deps_prepare "$repo"
-  fi
-
-  printf '\n==> Property, fuzz, executable-contract, and JavaScript suite\n'
-  ./scripts/run-fuzz.py
-fi
-
 printf '\n==> Deterministic security tier\n'
 ./scripts/run-security-tests.py
 
