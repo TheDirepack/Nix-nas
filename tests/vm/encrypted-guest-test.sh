@@ -6,19 +6,17 @@ KEEPASS_PASSWORD="${NAS_TEST_KEEPASS_PASSWORD:-nixos-nas-vm-test-password}"
 TEST_TIMEOUT="${NAS_TEST_TIMEOUT:-$(nas_vm_ordinary_wait_seconds)}"
 SETUP_ENTRYPOINT="${2:-cli}"
 
-log() { printf '\n==> %s\n' "$*"; }
-pass() { printf 'PASS: %s\n' "$*"; }
-fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 [[ "$SETUP_ENTRYPOINT" == cli || "$SETUP_ENTRYPOINT" == api ]] || fail "unknown encrypted setup entrypoint"
 
 on_error() {
   local rc=$?
-  # Only script coordinates are logged: BASH_COMMAND and arguments can contain secrets.
+  # Never log BASH_COMMAND: it and its arguments can contain secrets.
   local source_file="${BASH_SOURCE[1]:-${BASH_SOURCE[0]}}"
   local source_line="${BASH_LINENO[0]:-0}"
   local source_function="${FUNCNAME[1]:-main}"
-  printf '\nEncrypted VM validation failed with status %s at %s:%s (%s).\n' \
-    "$rc" "$source_file" "$source_line" "$source_function" >&2
+  printf '\nEncrypted VM validation failed with status %s at %s:%s (%s): %s\n' \
+    "$rc" "$source_file" "$source_line" "$source_function" \
+    "$(nas_vm_source_line "$source_file" "$source_line")" >&2
   systemctl --failed --no-pager >&2 || true
   journalctl -b -n 250 --no-pager >&2 || true
   zpool status >&2 || true

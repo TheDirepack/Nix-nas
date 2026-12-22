@@ -1,0 +1,21 @@
+# A merged or closed pull request needs no more CI. This run joins the pull
+# request's CI concurrency group, which cancels whatever is still running there.
+name: Cancel CI of closed pull requests
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions: {}
+
+concurrency:
+  group: CI-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  cancel:
+    name: Stop remaining checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: echo "Remaining CI runs of this pull request were cancelled."

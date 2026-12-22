@@ -15,33 +15,6 @@ BROWSER_PORT_FORWARD_PID=""
 BROWSER_PORT_FORWARD_LOG="/run/nas-browser-port-forward.log"
 authz_secret_dir=""
 
-# The NixOS test driver buffers a command's stdout until it returns, so a step
-# that never returns hides the last completed assertion. Mirror progress to the
-# serial console, which the driver streams live, to keep failures diagnosable.
-console_progress() {
-  local console="${NAS_TEST_CONSOLE:-/dev/console}"
-  [[ -w "$console" ]] || return 0
-  printf 'nas-vm-guest-test: %s\n' "$*" >"$console" 2>/dev/null || true
-}
-
-# Emit a breadcrumb whenever top-level execution moves to a new line so a hang
-# reports the exact blocking statement. Only coordinates are printed; command
-# arguments can contain secrets.
-_console_last_line=""
-trace_console_line() {
-  local line="${BASH_LINENO[0]}"
-  [[ -n "$line" && "$line" != "$_console_last_line" ]] || return 0
-  _console_last_line="$line"
-  if [[ "${NAS_TEST_TRACE_LINES:-1}" == 1 ]]; then
-    console_progress "line $line ${FUNCNAME[1]:-main}"
-  fi
-}
-trap trace_console_line DEBUG
-
-log() { printf '\n==> %s\n' "$*"; console_progress "$*"; }
-pass() { printf 'PASS: %s\n' "$*"; console_progress "PASS: $*"; }
-fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
-
 stop_authentik_vm_outpost() {
   local cleanup_status=0
   if [[ -n "$AUTHENTIK_OUTPOST_PID" ]] && kill -0 "$AUTHENTIK_OUTPOST_PID" >/dev/null 2>&1; then
@@ -117,12 +90,13 @@ start_browser_port_forward() {
 on_error() {
   local rc=$? proxy_status callback_resolve="$AUTHENTIK_PUBLIC_HOST"
   [[ "$callback_resolve" =~ :[0-9]+$ ]] || callback_resolve+=":443"
-  # Only script coordinates are logged: BASH_COMMAND and arguments can contain secrets.
+  # Never log BASH_COMMAND: it and its arguments can contain secrets.
   local source_file="${BASH_SOURCE[1]:-${BASH_SOURCE[0]}}"
   local source_line="${BASH_LINENO[0]:-0}"
   local source_function="${FUNCNAME[1]:-main}"
-  printf '\nVM validation failed with status %s at %s:%s (%s).\n' \
-    "$rc" "$source_file" "$source_line" "$source_function" >&2
+  printf '\nVM validation failed with status %s at %s:%s (%s): %s\n' \
+    "$rc" "$source_file" "$source_line" "$source_function" \
+    "$(nas_vm_source_line "$source_file" "$source_line")" >&2
   # Cleanup removes the test-owned proxy log; report it before EXIT handlers.
   if [[ -n "$BROWSER_PORT_FORWARD_PID" ]]; then
     if kill -0 "$BROWSER_PORT_FORWARD_PID" 2>/dev/null; then
@@ -1501,8 +1475,10 @@ nas-managed-services-control replace-json-document - "$oci_revision" \
 wait_active nas-v2-vm-oci-probe.service
 [[ -L /run/containers/systemd/nas-v2-vm-oci-probe.container ]] || fail "OCI Quadlet projection is missing"
 [[ -L /run/containers/systemd/nas-v2-net-vm-oci-probe.network ]] || fail "OCI isolated-network projection is missing"
-grep -F 'Image="localhost/nas-v2-vm-probe:v1"' /run/containers/systemd/nas-v2-vm-oci-probe.container >/dev/null
-grep -xF 'PublishPort=127.0.0.1:18088:8080/tcp' /run/containers/systemd/nas-v2-vm-oci-probe.container >/dev/null
+[[ "$(podman inspect --format '{{.ImageName}}' "$oci_container")" == localhost/nas-v2-vm-probe:v1 ]] ||
+  fail "OCI service runs an unexpected image"
+[[ "$(podman port "$oci_container")" == "8080/tcp -> 127.0.0.1:18088" ]] ||
+  fail "OCI service publishes unexpected ports: $(podman port "$oci_container")"
 podman network exists nas-v2-vm-oci-probe
 wait_http http://127.0.0.1:18088
 [[ "$(curl --fail --silent --show-error http://127.0.0.1:18088)" == "nas-v2-oci-v1" ]] ||
@@ -1568,7 +1544,8 @@ if nas-managed-services-control replace-json-document - "$oci_revision" \
 fi
 wait_oneshot_completed nas-v2-apply-failed.service
 wait_active nas-v2-vm-oci-probe.service
-grep -F 'Image="localhost/nas-v2-vm-probe:v2"' /run/containers/systemd/nas-v2-vm-oci-probe.container >/dev/null
+[[ "$(podman inspect --format '{{.ImageName}}' "$oci_container")" == localhost/nas-v2-vm-probe:v2 ]] ||
+  fail "failed OCI update did not restore the v2 image"
 nas-managed-services-control document | jq -e \
   '.document.services["vm-oci-probe"].runtime.image == "localhost/nas-v2-vm-probe:v2"' >/dev/null
 wait_http http://127.0.0.1:18088
