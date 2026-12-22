@@ -99,9 +99,12 @@ test("schema editor replacement sends only the JSON document over stdin with rev
     return process;
   };
   const document = {schemaVersion: 3, services: {}};
-  assert.deepEqual(await replaceManagedServicesJsonDocument(document, "b".repeat(64), null, spawn), {
-    ok: true,
-  });
+  assert.deepEqual(
+    await replaceManagedServicesJsonDocument(document, "b".repeat(64), null, spawn),
+    {
+      ok: true,
+    },
+  );
   assert.deepEqual(calls, [
     [
       "spawn",
@@ -172,13 +175,11 @@ const jsonRequests = [
   ["managed document", (spawn) => managedServicesDocument(spawn)],
   [
     "YAML replacement",
-    (spawn) =>
-      replaceManagedServicesDocument("schemaVersion: 3\n", "a".repeat(64), null, spawn),
+    (spawn) => replaceManagedServicesDocument("schemaVersion: 3\n", "a".repeat(64), null, spawn),
   ],
   [
     "JSON replacement",
-    (spawn) =>
-      replaceManagedServicesJsonDocument({schemaVersion: 3}, "b".repeat(64), null, spawn),
+    (spawn) => replaceManagedServicesJsonDocument({schemaVersion: 3}, "b".repeat(64), null, spawn),
   ],
   ["split", (spawn) => splitManagedServices("c".repeat(64), spawn)],
   ["service mode", (spawn) => setManagedServiceMode("grafana", "on-demand", spawn)],
