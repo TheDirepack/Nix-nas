@@ -105,7 +105,7 @@ func readSessionDescriptor(path string) (sessionDescriptor, error) {
 	}
 	if descriptor.SchemaVersion != 3 || !routerule.ValidID(descriptor.ServiceID) || descriptor.RequiresUser == nil ||
 		descriptor.Requires == nil || descriptor.After == nil || descriptor.Command == nil || descriptor.RunArgs == nil ||
-		descriptor.Image == "" || strings.HasPrefix(descriptor.Image, "-") {
+		!inputrule.Image(descriptor.Image) {
 		return sessionDescriptor{}, errors.New("session descriptor fields are invalid")
 	}
 	for _, binary := range []string{descriptor.Podman, descriptor.Systemctl, descriptor.SystemdRun} {

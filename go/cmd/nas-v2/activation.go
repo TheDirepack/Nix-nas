@@ -137,6 +137,8 @@ PartOf=%s
 
 [Service]
 Type=notify
+User=caddy
+Group=caddy
 ExecStart=%s --exit-idle-time=%ds %s
 NoNewPrivileges=yes
 PrivateTmp=yes

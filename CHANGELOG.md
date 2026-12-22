@@ -15,6 +15,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Two desired-state documents that define the same entry are rejected. The offline commands used the last one without a message.
 
+- Managed Services V2 checks what an application source may say, in every sandbox mode. `nas-update` checks all files with the new version before it activates anything, and stops with the list of refused services. `nas-v2 validate --sources` does the same check:
+  - Quadlet: only listed keys. Commands in `[Service]`, `PodmanArgs`, `GlobalArgs`, `ContainersConfModule`, `Pod`, `ContainerName`, devices, added capabilities, environment files and host paths in `Volume=` are refused (#244).
+  - Compose: only listed fields. Ports, host networking, bind mounts, devices, added capabilities, `privileged`, driver options, `secrets` and `configs` are refused (#243).
+  - VM: the domain name must be the service ID or `nas-v2-<id>`. Host devices, block devices, host directories, QEMU arguments, emulators, scripts and security labels are refused (#245).
+  - Storage in or above `/boot`, `/dev`, `/etc`, `/nix`, `/proc`, `/root`, `/run`, `/sys` and the control plane cannot be attached to an application, and a service cannot run as `root` (#246).
+  - `image` must be an image reference; it could add Podman options before (#247).
+- The proxy that starts an on-demand service connects to it as `caddy` instead of `root` (#264).
+
 - Names, numbers and selectors from requests, configuration files and system output are admitted by grammars proved with Gobra instead of regular expressions. Some values are now refused: device paths with `//`, `.` or a trailing `/`; dataset names with a `.` or `..` component; interface names that start with `-`; account names that do not start with a letter, and names or addresses with control characters; host names longer than 253 characters. Refused keys in an imported Quadlet file are found with any letter case and any white space.
 
 - Serve uploaded CopyParty HTML as plain text, including files reached through existing volumes or share links.

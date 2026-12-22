@@ -48,7 +48,9 @@ The bundled flow writes `attributes.nasSyncthingDevices` for the authenticated a
 
 ## Managed Services V2 authorization
 
-Managed Services V2 compiles desired state from `/var/lib/nas-control/services.yaml` into native systemd, Caddy, Authentik capability objects, and firewall policy. There is no resident feature controller, feature database, or V1 `nas-feature-control` command. Caddy + Authentik enforce request-time capability checks; V2 only ensures the required `application.<service>.<capability>` objects exist and never assigns users to them.
+Managed Services V2 compiles desired state from the files in `/var/lib/nas-control/services/` into native systemd, Caddy, Authentik capability objects, and firewall policy. There is no resident feature controller, feature database, or V1 `nas-feature-control` command. Caddy + Authentik enforce request-time capability checks; V2 only ensures the required `application.<service>.<capability>` objects exist and never assigns users to them.
+
+Treat permission to edit these files as root on the appliance. V2 refuses the known ways to take over the host: storage in `/etc`, `/run`, `/dev`, the control plane or a directory above them, reserved units, `root` as a service identity, and host access in Quadlet, Compose and VM sources. A service can still run any image, use any capability its sandbox grants, and read all storage attached to it.
 
 ## Deployment safety
 

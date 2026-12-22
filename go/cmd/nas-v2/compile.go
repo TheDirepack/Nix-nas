@@ -131,6 +131,12 @@ func runOffline(command string, args []string, input io.Reader, stdout, stderr i
 	flags.StringVar(&options.schema, "schema", options.schema, "path to the V3 JSON Schema")
 	flags.StringVar(&options.platform, "platform", options.platform, "path to the platform capability inventory")
 	flags.StringVar(&options.output, "output", "", "output JSON file")
+	var sources bool
+	var appRoot string
+	if command == "validate" {
+		flags.BoolVar(&sources, "sources", false, "also check the Quadlet, Compose and VM sources")
+		flags.StringVar(&appRoot, "app-root", v2spec.AppRoot, "root of per-service source directories")
+	}
 	noPlatform := flags.Bool("no-platform", false, "compile without platform capabilities")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -165,6 +171,9 @@ func runOffline(command string, args []string, input io.Reader, stdout, stderr i
 	var effective map[string]any
 	if err == nil {
 		effective, err = compileDocument(document, options, command != "validate-snapshot")
+	}
+	if err == nil && sources {
+		err = checkSources(effective, appRoot)
 	}
 	if err == nil {
 		output := effective

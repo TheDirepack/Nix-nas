@@ -221,7 +221,7 @@ func TestVMUnitCarriesTheProtectedScope(t *testing.T) {
 	}
 	source := filepath.Join(serviceRoot, "domain.xml")
 	if err := os.WriteFile(source, []byte(`<domain type="kvm">
-  <name>demo-vm</name>
+  <name>demo</name>
   <memory unit="MiB">1024</memory>
   <vcpu>2</vcpu>
   <os><type arch="x86_64">hvm</type></os>

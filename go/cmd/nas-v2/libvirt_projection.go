@@ -178,11 +178,8 @@ func xmlAttribute(value string) string {
 	return buffer.String()
 }
 
-func addVMStorage(additions *bytes.Buffer, effective vmProjectEffective, service vmProjectService, devices *domainElement) error {
+func addVMStorage(additions *bytes.Buffer, effective vmProjectEffective, service vmProjectService) error {
 	used := make(map[string]bool)
-	for _, filesystem := range devices.named("filesystem") {
-		used[filesystem.first("target").attribute("dir")] = true
-	}
 	for _, attachment := range service.Storage {
 		resource, ok := effective.StorageResources[attachment.Resource]
 		if !ok {
@@ -209,7 +206,7 @@ func addVMStorage(additions *bytes.Buffer, effective vmProjectEffective, service
 	return nil
 }
 
-func addVMAccelerators(additions *bytes.Buffer, service vmProjectService, devices *domainElement) error {
+func addVMAccelerators(additions *bytes.Buffer, service vmProjectService) error {
 	var accelerators []struct{ Mode, Device string }
 	if raw := service.Resources["accelerators"]; raw != nil {
 		if err := json.Unmarshal(raw, &accelerators); err != nil {
@@ -217,19 +214,6 @@ func addVMAccelerators(additions *bytes.Buffer, service vmProjectService, device
 		}
 	}
 	used := make(map[[4]string]bool)
-	for _, hostdev := range devices.named("hostdev") {
-		if hostdev.attribute("type") == "pci" {
-			node := hostdev.first("source").first("address")
-			var key [4]string
-			for i, field := range []string{"domain", "bus", "slot", "function"} {
-				value, err := strconv.ParseUint(strings.TrimPrefix(strings.ToLower(node.attribute(field)), "0x"), 16, 32)
-				if err == nil {
-					key[i] = strconv.FormatUint(value, 16)
-				}
-			}
-			used[key] = true
-		}
-	}
 	for _, accelerator := range accelerators {
 		if accelerator.Mode != "passthrough" || !v2service.PCISelector(accelerator.Device) {
 			return errors.New("VM accelerators require passthrough mode and an explicit PCI selector")
@@ -242,7 +226,7 @@ func addVMAccelerators(additions *bytes.Buffer, service vmProjectService, device
 			key[i] = strconv.FormatUint(value, 16)
 		}
 		if used[key] {
-			return fmt.Errorf("VM PCI device %q is already present in domain XML", accelerator.Device)
+			return fmt.Errorf("VM PCI device %q is attached twice", accelerator.Device)
 		}
 		used[key] = true
 		fmt.Fprintf(additions, `<hostdev mode="subsystem" type="pci" managed="yes"><source><address domain="0x%s" bus="0x%s" slot="0x%s" function="0x%s"/></source></hostdev>`+"\n",
@@ -310,8 +294,8 @@ func projectVM(effective vmProjectEffective, id, appRoot string) (vmProjectResul
 		return vmProjectResult{}, errors.New("VM domain XML must contain exactly one non-empty <name>")
 	}
 	name := strings.TrimSpace(names[0].text.String())
-	if name == "" || strings.HasPrefix(name, "-") || strings.ContainsAny(name, "\x00\r\n") {
-		return vmProjectResult{}, errors.New("VM domain name is unsafe")
+	if err := admitVMDomain(vmDomain, id, name); err != nil {
+		return vmProjectResult{}, err
 	}
 	deviceElements := vmDomain.named("devices")
 	if len(deviceElements) > 1 {
@@ -331,10 +315,10 @@ func projectVM(effective vmProjectEffective, id, appRoot string) (vmProjectResul
 		}
 	}
 	var additions bytes.Buffer
-	if err := addVMStorage(&additions, effective, service, devices); err != nil {
+	if err := addVMStorage(&additions, effective, service); err != nil {
 		return vmProjectResult{}, err
 	}
-	if err := addVMAccelerators(&additions, service, devices); err != nil {
+	if err := addVMAccelerators(&additions, service); err != nil {
 		return vmProjectResult{}, err
 	}
 	rendered := vmXMLWithAdditions(raw, vmDomain, devices, backing, additions.Bytes())

@@ -20,8 +20,7 @@ import (
 const composeNetworkKey = "nas_v2"
 
 var composeStrictFields = []string{
-	"cap_add", "cap_drop", "cgroup", "cgroup_parent", "device_cgroup_rules", "devices", "ipc", "pid",
-	"privileged", "read_only", "security_opt", "tmpfs", "userns_mode", "uts", "volumes_from",
+	"cap_drop", "read_only", "security_opt", "tmpfs",
 }
 
 type composeAttachment struct {
@@ -78,6 +77,9 @@ func readComposeSource(appRoot, id, rawPath string) (composeSource, error) {
 		return result, err
 	}
 	if err := validateComposeSource(id, model, source); err != nil {
+		return result, err
+	}
+	if err := admitCompose(id, model, source); err != nil {
 		return result, err
 	}
 	return composeSource{path: resolved, model: model, services: source}, nil
@@ -306,21 +308,6 @@ func composeVolumeTarget(value any) string {
 	}
 }
 
-func composeHostVolume(value any) bool {
-	switch volume := value.(type) {
-	case string:
-		source, _, separate := strings.Cut(volume, ":")
-		return separate && strings.HasPrefix(source, "/") || separate &&
-			(strings.HasPrefix(source, "./") || strings.HasPrefix(source, "../") || strings.HasPrefix(source, "~/"))
-	case map[string]any:
-		sourceValue := volume["source"]
-		source, _ := sourceValue.(string)
-		return volume["type"] == "bind" || strings.HasPrefix(source, "/")
-	default:
-		return false
-	}
-}
-
 func (builder composeOverride) sandbox(policy sessionSandbox) error {
 	if policy.Mode == "inherit" {
 		return nil
@@ -343,13 +330,6 @@ func (builder composeOverride) sandbox(policy sessionSandbox) error {
 		source := builder.source[name]
 		if conflicts := composeConflict(source, composeStrictFields); len(conflicts) != 0 {
 			return fmt.Errorf("Compose service %q source service %q declares security fields that conflict with V2 strict sandboxing: %s", builder.id, name, strings.Join(conflicts, ", "))
-		}
-		volumesValue := source["volumes"]
-		volumes, _ := volumesValue.([]any)
-		for _, volume := range volumes {
-			if composeHostVolume(volume) {
-				return fmt.Errorf("Compose service %q source service %q declares host volume %v that conflicts with V2 strict sandboxing", builder.id, name, volume)
-			}
 		}
 		dest := builder.ensure(name)
 		dest["privileged"] = false

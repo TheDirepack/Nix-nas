@@ -10,13 +10,14 @@ import (
 	"strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/firewallrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2policy"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2service"
 )
 
 const (
-	appRoot        = "/var/lib/nas-control/apps"
+	AppRoot        = "/var/lib/nas-control/apps"
 	credentialRoot = "/run/nas-secrets" // #nosec G101 -- runtime directory, no credential material
 )
 
@@ -90,6 +91,36 @@ func checkHostPath(root, value, location string) error {
 	return nil
 }
 
+// protectedRoots hold the operating system, the secrets and the authority of
+// the control plane. A workload that can write there is root.
+var protectedRoots = []string{
+	"/boot", "/dev", "/etc", "/nix", "/proc", "/root", "/run", "/sys",
+	"/var/lib/nas-control", "/var/lib/nas-control-plane",
+}
+
+// CheckWorkloadPath refuses a host path that lies in a protected directory or
+// contains one, by its spelling and after symbolic links are followed.
+func CheckWorkloadPath(path string) error {
+	resolved, err := ResolveExisting(path)
+	if err != nil {
+		return err
+	}
+	roots := slices.Clone(protectedRoots)
+	for _, root := range protectedRoots {
+		target, err := ResolveExisting(root)
+		if err != nil {
+			return err
+		}
+		roots = append(roots, target)
+	}
+	for _, name := range []string{path, resolved} {
+		if i := v2policy.Protected(roots, name); i >= 0 {
+			return fmt.Errorf("path %s gives access to %s, which the appliance owns", path, roots[i])
+		}
+	}
+	return nil
+}
+
 func validateResources(resources, credentials object) error {
 	for _, id := range slices.Sorted(maps.Keys(resources)) {
 		resource := resources[id].(object)
@@ -131,9 +162,18 @@ func validateResources(resources, credentials object) error {
 	return nil
 }
 
+func rootIdentity(name string) bool { return name == "root" || strings.Trim(name, "0") == "" }
+
 func validateRuntime(id string, runtime object) error {
 	location := "$.services." + id + ".runtime"
-	root := filepath.Join(appRoot, id)
+	root := filepath.Join(AppRoot, id)
+	if identity, ok := runtime["identity"].(object); ok && identity["mode"] == "existing" {
+		for _, key := range []string{"user", "group"} {
+			if name, _ := identity[key].(string); name != "" && rootIdentity(name) {
+				return policyError("runtime-identity", location+".identity."+key, "a service may not run as root")
+			}
+		}
+	}
 	switch runtime["type"] {
 	case "vm", "quadlet", "compose":
 		return checkHostPath(root, runtime["source"].(string), location+".source")
@@ -145,6 +185,10 @@ func validateRuntime(id string, runtime object) error {
 		}
 		if file, ok := runtime["entrypoint"].(object)["script"].(string); ok {
 			return checkHostPath(root, file, location+".entrypoint.script")
+		}
+	case "oci":
+		if !inputrule.Image(runtime["image"].(string)) {
+			return policyError("runtime-image", location+".image", "image must be an OCI reference such as registry.example/app:1")
 		}
 	case "exec":
 		executable, err := absolutePath(items(runtime, "command")[0].(string), location+".command[0]")
@@ -242,6 +286,14 @@ func validateAttachments(location string, service, resources, credentials object
 		path := fmt.Sprintf("%s.storage[%d]", location, i)
 		if !v2policy.Contains(resourceIDs, attachment["resource"].(string)) {
 			return policyError("missing-reference", path+".resource", "unknown storage resource")
+		}
+		// An appliance unit already has its paths; its attachments only declare
+		// them for backups.
+		if runtime != "systemd" {
+			host := resources[attachment["resource"].(string)].(object)["path"].(string)
+			if err := CheckWorkloadPath(host); err != nil {
+				return documentError("storage-protected", path+".resource", err)
+			}
 		}
 		mount, err := absolutePath(attachment["mountPath"].(string), path+".mountPath")
 		if err != nil {

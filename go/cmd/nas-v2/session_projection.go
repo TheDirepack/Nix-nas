@@ -16,7 +16,6 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
 )
 
@@ -289,7 +288,7 @@ func projectSession(state sessionProjectionInput, network networkEffective, proj
 			return errors.New("session Podman and systemctl binaries must be absolute safe paths")
 		}
 	}
-	if service.Runtime.Image == "" || strings.HasPrefix(service.Runtime.Image, "-") || !v2request.SafeDirectiveValue(service.Runtime.Image) {
+	if !inputrule.Image(service.Runtime.Image) {
 		return errors.New("session container image is invalid")
 	}
 
