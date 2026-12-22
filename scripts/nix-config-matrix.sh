@@ -123,12 +123,17 @@ evaluate_upgrade_fixture() {
   # shellcheck source=tests/vm/package-upgrade-baseline.sh
   source "$ROOT/tests/vm/package-upgrade-baseline.sh"
   projection='configurations:
-    let vm = configurations.nas-qemu-package-upgrade; in {
+    let
+      vm = configurations.nas-qemu-package-upgrade;
+      kernelAndZfs = system: map (package: package.drvPath) [
+        system.config.boot.kernelPackages.kernel
+        system.config.boot.zfs.modulePackage
+        system.config.boot.zfs.package
+      ];
+    in {
       system = vm.config.system.build.toplevel.drvPath;
-      kernel = vm.config.boot.kernelPackages.kernel.drvPath;
+      pinned = kernelAndZfs vm != kernelAndZfs configurations.nas-qemu;
       kernelVersion = vm.config.boot.kernelPackages.kernel.version;
-      zfsModule = vm.config.boot.zfs.modulePackage.drvPath;
-      zfsTools = vm.config.boot.zfs.package.drvPath;
       syncthing = vm.pkgs.syncthing.outPath;
       defaultSyncthing = configurations.nas-qemu.pkgs.syncthing.outPath;
       version = vm.pkgs.syncthing.version;
@@ -142,13 +147,12 @@ evaluate_upgrade_fixture() {
     .[0] as $older | .[1] as $reviewed |
     $older.version == "2.0.15" and $older.version != $reviewed.version and
     $older.system != $reviewed.system and
-    $older.kernel == $reviewed.kernel and $older.zfsModule == $reviewed.zfsModule and
-    $older.zfsTools == $reviewed.zfsTools and all(.[]; .syncthing == .defaultSyncthing)
-  ' >/dev/null || die "package-upgrade fixture changed its application packages or disagrees on kernel/ZFS"
+    $older.pinned and ($reviewed.pinned | not) and all(.[]; .syncthing == .defaultSyncthing)
+  ' >/dev/null || die "package-upgrade fixture changed its application packages, or pins kernel and ZFS on the wrong side"
   printf '%s\n' "$older" "$reviewed" | jq -r '.version' | sort -V -C ||
     die "package-upgrade fixture would downgrade Syncthing"
   printf '%s\n' "$older" "$reviewed" | jq -sr '
-    "Package-upgrade fixture: Syncthing \(.[0].version) -> \(.[1].version), shared Linux \(.[0].kernelVersion)"
+    "Package-upgrade fixture: Syncthing \(.[0].version) -> \(.[1].version), Linux \(.[0].kernelVersion) -> \(.[1].kernelVersion)"
   '
 }
 
