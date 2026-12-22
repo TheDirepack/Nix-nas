@@ -17,10 +17,13 @@ import (
 
 const directoryFlags = unix.O_PATH | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
 
+//lint:ignore U1000 Gobra uses this independent flag requirement in proof annotations.
+const requiredDirectoryFlags = unix.O_PATH | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
+
 // openDir traverses each path component without following symlinks.
 //
 // @ requires p.ZeroOrClean()
-// @ ensures err == nil ==> !p.IsZero() && res >= 0 && unix.Fd(res) && unix.OpenFlags(res) == directoryFlags
+// @ ensures err == nil ==> !p.IsZero() && res >= 0 && unix.Fd(res) && unix.OpenFlags(res) == requiredDirectoryFlags
 // @ ensures err != nil ==> res == -1
 // @ ensures p.IsZero() ==> err != nil
 func openDir(p syspath.Abs, create bool) (res int, err error) {
@@ -36,7 +39,7 @@ func openDir(p syspath.Abs, create bool) (res int, err error) {
 	// @ assert reveal syspath.CleanSpec(p.String())
 	// @ invariant p.IsClean() && size == len(p.String()) && 0 < at
 	// @ invariant at < size ==> p.String()[at-1] == '/'
-	// @ invariant fd >= 0 && unix.Fd(fd) && unix.OpenFlags(fd) == directoryFlags
+	// @ invariant fd >= 0 && unix.Fd(fd) && unix.OpenFlags(fd) == requiredDirectoryFlags
 	for at := 1; at < size; {
 		name, next := p.Component(at)
 		// @ assert name.IsValid()
@@ -63,7 +66,7 @@ func openDir(p syspath.Abs, create bool) (res int, err error) {
 }
 
 // @ requires p.ZeroOrClean()
-// @ ensures err == nil ==> !p.IsZero() && !p.IsRoot() && res >= 0 && unix.Fd(res) && unix.OpenFlags(res) == directoryFlags
+// @ ensures err == nil ==> !p.IsZero() && !p.IsRoot() && res >= 0 && unix.Fd(res) && unix.OpenFlags(res) == requiredDirectoryFlags
 // @ ensures err != nil ==> res == -1
 func openParent(p syspath.Abs) (res int, err error) {
 	if p.IsZero() || p.IsRoot() {
@@ -102,7 +105,7 @@ func Mkdir(p syspath.Abs, uid, gid int, mode uint32) (err error) {
 		return err
 	}
 	defer unix.Close(dir)
-	// @ assert unix.OpenFlags(fd) == directoryFlags && unix.OpenFlags(dir) == unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC
+	// @ assert unix.OpenFlags(fd) == requiredDirectoryFlags && unix.OpenFlags(dir) == unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC
 	if err := unix.Fchown(dir, uid, gid); err != nil {
 		return err
 	}
@@ -130,7 +133,7 @@ func MkdirExisting(p syspath.Abs, uid, gid int, mode uint32) (err error) {
 		return err
 	}
 	defer unix.Close(dir)
-	// @ assert unix.OpenFlags(parent) == directoryFlags && unix.OpenFlags(dir) == unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC
+	// @ assert unix.OpenFlags(parent) == requiredDirectoryFlags && unix.OpenFlags(dir) == unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC
 	if err := unix.Fchown(dir, uid, gid); err != nil {
 		return err
 	}
@@ -148,7 +151,7 @@ func Lstat(p syspath.Abs) (res unix.Stat_t, err error) {
 		return st, err
 	}
 	defer unix.Close(fd)
-	// @ assert unix.OpenFlags(fd) == directoryFlags
+	// @ assert unix.OpenFlags(fd) == requiredDirectoryFlags
 	err = unix.Fstatat(fd, p.Base(), &st, unix.AT_SYMLINK_NOFOLLOW)
 	return st, err
 }
@@ -333,7 +336,7 @@ func RestoreFileMetadata(p syspath.Abs, uid, gid int, mode uint32) (err error) {
 	if st.Mode&unix.S_IFMT != unix.S_IFREG {
 		return unix.EINVAL
 	}
-	// @ assert unix.OpenFlags(parent) == directoryFlags
+	// @ assert unix.OpenFlags(parent) == requiredDirectoryFlags
 	// @ assert unix.OpenFlags(fd) == unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC
 	// @ assert st.Mode&unix.S_IFMT == unix.S_IFREG
 	if err := unix.Fchown(fd, uid, gid); err != nil {

@@ -63,23 +63,23 @@ func (a *App) defaultPolicy() PeerPolicy {
 	return NewPeerPolicy(uid, ok)
 }
 
-func peerCredential(conn net.Conn) (PeerCredential, bool) {
+func peerCredential(conn net.Conn) PeerCredential {
 	unixConn, ok := conn.(*net.UnixConn)
 	if !ok {
-		return PeerCredential{}, false
+		return PeerCredential{}
 	}
 	raw, err := unixConn.SyscallConn()
 	if err != nil {
-		return PeerCredential{}, false
+		return PeerCredential{}
 	}
 	var credentials *unix.Ucred
 	var sockErr error
 	if err := raw.Control(func(fd uintptr) {
 		credentials, sockErr = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
-	}); err != nil || sockErr != nil {
-		return PeerCredential{}, false
+	}); err != nil || sockErr != nil || credentials == nil {
+		return PeerCredential{}
 	}
-	return NewPeerCredential(credentials.Uid), true
+	return NewPeerCredential(credentials.Uid)
 }
 
 // gatedListener drops unauthorized peers without a response, bounds the
@@ -127,9 +127,8 @@ func (l *gatedListener) Accept() (net.Conn, error) {
 		if err != nil {
 			return nil, err
 		}
-		credential, known := peerCredential(conn)
-		auth, allowed := l.app.Policy().Authorize(credential)
-		if !known || !allowed {
+		auth, allowed := l.app.Policy().Authorize(peerCredential(conn))
+		if !allowed {
 			l.app.diagnostic("nas-setup-api rejected a connection from an unauthorized peer")
 			_ = conn.Close()
 			continue
@@ -286,7 +285,7 @@ func (h *setupHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	fail := func(err error) { send(errorStatus(err), errorBody{err.Error()}) }
 
 	auth, ok := r.Context().Value(authorizedKey{}).(Authorized)
-	if !ok {
+	if !ok || !auth.valid {
 		send(http.StatusForbidden, errorBody{"Peer is not authorized"})
 		return
 	}

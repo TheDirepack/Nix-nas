@@ -198,12 +198,14 @@ def break_flaky() -> None:
 
 def fail_outpost() -> None:
     OUTPOST_FAILURE.parent.mkdir(parents=True, exist_ok=True)
-    OUTPOST_FAILURE.write_text("[Service]\nExecStartPre=/run/current-system/sw/bin/false\n")
+    # Keep the injected failure from scheduling an automatic start during repair.
+    OUTPOST_FAILURE.write_text("[Service]\nExecStartPre=/run/current-system/sw/bin/false\nRestart=no\n")
     command("systemctl", "daemon-reload")
     mark_recovery_window()
 
 
 def repair() -> None:
+    command("systemctl", "stop", OUTPOST)
     BROKEN_MARKER.unlink(missing_ok=True)
     OUTPOST_FAILURE.unlink(missing_ok=True)
     command("systemctl", "daemon-reload")

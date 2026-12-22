@@ -23,6 +23,8 @@ Administrator-only surfaces are not implied by the ordinary-user groups: the see
 
 Cockpit is not reserved to `nas_admin` alone: the `/cockpit` route grants access to `application.cockpit.admin` or `nas_admin`. Every V2 identity route accepts `nas_admin` in addition to its documented capability group; the capability group never replaces that bypass.
 
+`application.cockpit.admin` is root-equivalent host access. Grant it only to trusted NAS administrators. Authentik marks the group with `nasPrivilege: host-root-equivalent`.
+
 ## Administrator capabilities
 
 The default V2 seed declares one administrator capability group for each application it includes:
@@ -32,7 +34,7 @@ The default V2 seed declares one administrator capability group for each applica
 | `application.copyparty.admin` | `/shares/admin` route check; the seeded configuration-volume ACL still admits only `nas_admin` |
 | `application.syncthing.admin` | `/syncthing` global Syncthing UI |
 | `application.vaultwarden.admin` | `/vault/admin` |
-| `application.cockpit.admin` | `/cockpit` Cockpit |
+| `application.cockpit.admin` | `/cockpit` root-equivalent host administration |
 
 Membership in these groups is an Authentik assignment like any other capability; CopyParty ACLs remain the authority for file access.
 

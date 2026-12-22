@@ -68,6 +68,8 @@ var EOF error
 
 var ErrUnexpectedEOF error
 
+var ErrNoProgress error
+
 type LimitedReader struct {
 	R Reader
 	N int64

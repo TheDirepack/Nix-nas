@@ -85,10 +85,11 @@ func capturePolicies(root *os.Root, base string, defaults pathPolicy) (res map[s
 	// @ invariant acc(policies)
 	// @ invariant forall i int :: { &items[i] } 0 <= i && i < len(items) ==> acc(&items[i]) && items[i].info != nil
 	for _, item := range items {
-		sys := item.info.Sys()
-		// @ assume typeOf(sys) == type[*syscall.Stat_t] && sys.(*syscall.Stat_t) != nil
-		// @ inhale acc(sys.(*syscall.Stat_t), _)
-		metadata := sys.(*syscall.Stat_t)
+		metadata, ok := item.info.Sys().(*syscall.Stat_t)
+		if !ok || metadata == nil {
+			return nil, fmt.Errorf("filesystem ownership metadata unavailable for %q", item.relative)
+		}
+		// @ inhale acc(metadata, _)
 		policies[item.relative] = pathPolicy{
 			UID: int(metadata.Uid), GID: int(metadata.Gid),
 			Mode: item.info.Mode().Perm(), Sensitive: defaults.Sensitive,

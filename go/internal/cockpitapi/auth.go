@@ -3,9 +3,12 @@
 package cockpitapi
 
 // PeerCredential is the kernel-reported identity of a connected socket peer.
-type PeerCredential struct{ uid uint32 }
+type PeerCredential struct {
+	uid   uint32
+	known bool
+}
 
-func NewPeerCredential(uid uint32) PeerCredential { return PeerCredential{uid} }
+func NewPeerCredential(uid uint32) PeerCredential { return PeerCredential{uid: uid, known: true} }
 
 // PeerPolicy admits root and, when it exists, the Caddy service user.
 type PeerPolicy struct {
@@ -17,17 +20,24 @@ func NewPeerPolicy(caddyUID uint32, haveCaddy bool) PeerPolicy {
 	return PeerPolicy{caddyUID, haveCaddy}
 }
 
-// Authorized proves that a connection's peer passed the PeerPolicy. Only
-// PeerPolicy.Authorize can produce one; every route handler requires it.
-type Authorized struct{ uid uint32 }
+// Authorized records a peer accepted by PeerPolicy. Its zero value is invalid.
+type Authorized struct {
+	uid   uint32
+	valid bool
+}
 
 // Authorize admits a peer allowed by the policy.
 //
 // @ ensures ok ==> c.uid == 0 || (p.haveCaddy && c.uid == p.caddyUID)
+// @ ensures res.valid == ok
+// @ ensures ok ==> c.known && res.uid == c.uid
 // @ decreases
 func (p PeerPolicy) Authorize(c PeerCredential) (res Authorized, ok bool) {
+	if !c.known {
+		return Authorized{}, false
+	}
 	if c.uid == 0 || (p.haveCaddy && c.uid == p.caddyUID) {
-		return Authorized(c), true
+		return Authorized{uid: c.uid, valid: true}, true
 	}
 	return Authorized{}, false
 }
