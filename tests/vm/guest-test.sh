@@ -323,7 +323,8 @@ run_as_nasadmin() {
 }
 
 activate_secrets() {
-  run_as_admin_with_stdin "$(nas_vm_timeout_value secretActivation)" nas-secrets activate-stdin
+  local budget=${1:-secretActivation}
+  run_as_admin_with_stdin "$(nas_vm_timeout_value "$budget")" nas-secrets activate-stdin
 }
 
 run_as_admin_with_stdin() {
@@ -1501,7 +1502,7 @@ wait_active nas-v2-vm-oci-probe.service
 [[ -L /run/containers/systemd/nas-v2-vm-oci-probe.container ]] || fail "OCI Quadlet projection is missing"
 [[ -L /run/containers/systemd/nas-v2-net-vm-oci-probe.network ]] || fail "OCI isolated-network projection is missing"
 grep -F 'Image="localhost/nas-v2-vm-probe:v1"' /run/containers/systemd/nas-v2-vm-oci-probe.container >/dev/null
-grep -F 'PublishPort="127.0.0.1:18088:8080/tcp"' /run/containers/systemd/nas-v2-vm-oci-probe.container >/dev/null
+grep -xF 'PublishPort=127.0.0.1:18088:8080/tcp' /run/containers/systemd/nas-v2-vm-oci-probe.container >/dev/null
 podman network exists nas-v2-vm-oci-probe
 wait_http http://127.0.0.1:18088
 [[ "$(curl --fail --silent --show-error http://127.0.0.1:18088)" == "nas-v2-oci-v1" ]] ||
@@ -1930,7 +1931,8 @@ post_swap_status=0
 # Swap and rollback rename whole trees, so a restored tree keeps its identity.
 previous_secret_tree="$(stat -c '%d:%i' /run/nas-secrets)"
 # set +e does not suppress the ERR trap; an || list does.
-retry_when_operation_busy /tmp/nas-secrets-post-swap-failure.log activate_secrets || post_swap_status=$?
+# The rollback starts every protected service a second time.
+retry_when_operation_busy /tmp/nas-secrets-post-swap-failure.log activate_secrets secretActivationRollback || post_swap_status=$?
 [[ "$post_swap_status" -eq 71 ]] || { cat /tmp/nas-secrets-post-swap-failure.log >&2; fail "post-swap activation failure returned $post_swap_status"; }
 grep -q 'outpost failed to restart' /tmp/nas-secrets-post-swap-failure.log || fail "post-swap failure was not the injected outpost failure"
 [[ -f /run/nas-secrets/ready ]] || fail "rollback did not restore the previous secret tree"

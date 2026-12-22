@@ -17,6 +17,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Names, numbers and selectors from requests, configuration files and system output are admitted by grammars proved with Gobra instead of regular expressions. Some values are now refused: device paths with `//`, `.` or a trailing `/`; dataset names with a `.` or `..` component; interface names that start with `-`; account names that do not start with a letter, and names or addresses with control characters; host names longer than 253 characters. Refused keys in an imported Quadlet file are found with any letter case and any white space.
 
+- Keep browser unlock disabled until its submit handler is ready and block native form submissions so the KeePass password stays in the activation request body.
+
 - Serve uploaded CopyParty HTML as plain text, including files reached through existing volumes or share links.
 
 ### Fixed
