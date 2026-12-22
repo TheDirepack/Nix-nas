@@ -5,6 +5,7 @@
   "encryptedSlackSeconds": 120,
   "timeouts": {
     "secretActivation": 600,
+    "secretActivationRollback": 1200,
     "firstRun": 1560,
     "encryptedFirstRun": 2040,
     "browserAuthorization": 900,
@@ -153,7 +154,7 @@
       "fixedSeconds": 120,
       "timeoutKeys": [
         "secretActivation",
-        "secretActivation"
+        "secretActivationRollback"
       ]
     },
     {
