@@ -277,8 +277,9 @@ class GoToolingTests(unittest.TestCase):
             "cmd/nas-unlock-api/main.go": 3,
             "cmd/nas-zfs/lifecycle.go": 1,
             "cmd/nas-zfs/main.go": 4,
-            "internal/cmdexec/cmdexec.go": 2,
+            "internal/cmdexec/cmdexec.go": 21,
             "internal/config/config.go": 1,
+            "internal/keepass/keepass.go": 8,
             "internal/nassecrets/activate.go": 4,
             "internal/nassecrets/app.go": 2,
             "internal/stateio/authority.go": 2,
@@ -291,12 +292,22 @@ class GoToolingTests(unittest.TestCase):
         }
         go = ROOT / "go"
         escape = re.compile(r"(?m)^\s*(?://\s*@\s*|/\*@\s*)?(?:ghost\s+)?(?:trusted\s*$|assume\s|inhale\s)")
+        # A ghost function without a body is an axiom: the information-flow
+        # proofs use it to declare a value public. Every use counts as well.
+        axiom = re.compile(r"(?m)^\s*//\s*@\s*(?:ghost\s+)?func\s+(?:\([^)]*\)\s*)?(\w+)\([^{\n]*$")
+
+        def assumptions(path: pathlib.Path) -> int:
+            text = path.read_text(encoding="utf-8")
+            names = set(axiom.findall(text)) if path.suffix == ".go" else set()
+            uses = sum(len(re.findall(rf"(?m)^\s*//\s*@\s*{name}\(", text)) for name in names)
+            return len(escape.findall(text)) + len(names) + uses
+
         found = {
             path.relative_to(go).as_posix(): count
             for directory in ("cmd", "internal", "verification")
             for path in (go / directory).rglob("*")
             if path.suffix in {".go", ".gobra"} and not path.name.endswith("_test.go")
-            if (count := len(escape.findall(path.read_text(encoding="utf-8"))))
+            if (count := assumptions(path))
         }
         self.assertEqual(found, expected)
 
