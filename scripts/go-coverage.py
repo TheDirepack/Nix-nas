@@ -20,6 +20,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 MODULE = "github.com/TheDirepack/Nix-nas/go"
 BLACKBOX_SUITES = (
     "tests.test_backup_status",
+    "tests.test_cli_surfaces",
     "tests.test_go_tooling",
     "tests.test_guarded_apply",
     "tests.test_keepass_setup_cli",
