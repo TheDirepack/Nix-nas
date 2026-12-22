@@ -176,6 +176,19 @@ activate a generation, or establish appliance health.
 
 Use **Preview and validate updates** before deployment. After applying an update, verify Cockpit, storage, authentication, and protected-service readiness before considering the deployment complete.
 
+By default, `nas-update --sync` accepts any fast-forward of the upstream branch, so
+everyone who can push to that branch can change this appliance. To accept only
+revisions from a maintainer, name the SSH keys that may sign them:
+
+```nix
+nas.update.allowedSigners = [ "maintainer@example.org ssh-ed25519 AAAA..." ];
+```
+
+The commit at the head of the branch, or a tag on it, must carry a signature of
+one of these keys. The list comes from the running system, so an update cannot
+change it for itself. An `http://` or `git://` upstream is always refused, and
+`nas-update` runs no script of the fetched revision before activation.
+
 Persistent deployment requires an independent management probe. Declare it in
 the NixOS configuration as an argument vector whose first element is an absolute
 executable path:

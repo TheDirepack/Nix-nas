@@ -30,7 +30,8 @@ let
         # existing snapshots before enabling this filter:
         # docs/src/admin/backups.md#migrating-pre-tag-restic-snapshots
         tag = true;
-        "after-backup" = true;
+        # A repository that refuses deletion is pruned by another machine.
+        "after-backup" = cfg.backup.prune;
         "before-backup" = false;
         prune = true;
         "keep-daily" = 14;

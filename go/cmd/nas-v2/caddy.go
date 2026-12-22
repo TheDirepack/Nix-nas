@@ -25,6 +25,10 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
 )
 
+// identityStreamLimit closes a WebSocket after this time. Caddy checks access
+// only when the stream opens, so this bounds how long a revoked user keeps one.
+const identityStreamLimit = "8h"
+
 const caddyPathSnippet = "nas_v2_managed_paths"
 
 // The administrator group names one access-control group entry: an empty value
@@ -295,6 +299,9 @@ func (policy caddyPolicy) writeRoute(out *strings.Builder, placement caddyPlacem
 			fmt.Fprintf(out, "      reverse_proxy %s {\n", upstream)
 			for _, name := range slices.Sorted(maps.Keys(proxy.ResponseHeaders)) {
 				fmt.Fprintf(out, "        header_down %s %s\n", name, tokens.quote(proxy.ResponseHeaders[name]))
+			}
+			if route.AuthMode == "identity" {
+				fmt.Fprintf(out, "        stream_timeout %s\n", identityStreamLimit)
 			}
 			if route.Target.Type == "https" {
 				out.WriteString("        transport http {\n          tls\n        }\n")

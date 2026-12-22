@@ -51,7 +51,7 @@ in
       repositoryFile = lib.mkOption {
         type = lib.types.str;
         default = "";
-        example = "/run/secrets/restic-repository";
+        example = "/var/lib/nas-backup/restic-repository";
         description = ''
           Private file containing the Restic repository (Restic --repository-file).
           This is the only way to configure an off-pool repository, including any
@@ -63,13 +63,22 @@ in
       rcloneConfigFile = lib.mkOption {
         type = lib.types.str;
         default = "";
-        example = "/run/secrets/rclone.conf";
+        example = "/var/lib/nas-backup/rclone.conf";
         description = "Private rclone.conf used when nas.backup.repositoryFile names an rclone: repository. Empty uses rclone's default configuration location.";
       };
       passwordFile = lib.mkOption {
         type = lib.types.str;
         default = "";
-        description = "Secret file containing the Restic repository password.";
+        description = "Private file containing the Restic repository password. It must exist when the backup runs, so do not keep it in /run, which is empty after every boot.";
+      };
+      prune = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = ''
+          Remove old snapshots from the repository after each backup. Disable
+          this for an append-only repository, where this appliance may add
+          snapshots but not delete them, and prune from another machine.
+        '';
       };
       allowSamePoolRepository = lib.mkOption {
         type = lib.types.bool;
@@ -121,6 +130,18 @@ in
         default = false;
         description = "Automatically activate the exact reviewed checkout after successful build and health checks. When false, scheduled runs validate/fetch/build only and leave the active system unchanged. Requires nas.update.externalProbeCommand.";
       };
+    };
+
+    update.allowedSigners = lib.mkOption {
+      type = lib.types.listOf lib.types.singleLineStr;
+      default = [ ];
+      example = [ "maintainer@example.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA..." ];
+      description = ''
+        SSH public keys that may sign an update, one ssh-keygen ALLOWED SIGNERS
+        line each. When set, nas-update --sync accepts a fetched revision only if
+        one of these keys signed the commit or a tag on it. While this is empty,
+        anyone who can push to the upstream branch can change this appliance.
+      '';
     };
 
     update.externalProbeCommand = lib.mkOption {

@@ -134,6 +134,11 @@ CURL_CONFIG
   updateExternalProbeJson =
     lib.optionalString (cfg.update.externalProbeCommand != [ ]) (builtins.toJSON cfg.update.externalProbeCommand);
 
+  # Empty means that nas-update accepts any fast-forward of the upstream branch.
+  updateAllowedSigners = lib.optionalString (cfg.update.allowedSigners != [ ]) (
+    toString (pkgs.writeText "nas-update-allowed-signers" (lib.concatLines cfg.update.allowedSigners))
+  );
+
   nasUpdate = pkgs.writeShellApplication {
     name = "nas-update";
     excludeShellChecks = [ "SC1007" "SC2086" ];
@@ -153,6 +158,7 @@ CURL_CONFIG
       pkgs.nix
       pkgs.nixos-rebuild-ng
       pkgs.nut
+      pkgs.openssh
       pkgs.skopeo
       pkgs.systemd
       pkgs.util-linux
@@ -170,6 +176,7 @@ CURL_CONFIG
       export NAS_LAN_HOST=${lib.escapeShellArg siteHost}
       export NAS_TRUSTED_INTERFACES=${lib.escapeShellArg (lib.concatStringsSep " " cfg.trustedInterfaces)}
       export NAS_UPDATE_EXTERNAL_PROBE_COMMAND_JSON=${lib.escapeShellArg updateExternalProbeJson}
+      export NAS_UPDATE_ALLOWED_SIGNERS_FILE=${lib.escapeShellArg updateAllowedSigners}
       ${builtins.readFile ../../../scripts/update-nas.sh}
     '';
   };

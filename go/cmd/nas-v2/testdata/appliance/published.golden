@@ -67,6 +67,7 @@
       request_header Remote-Email {http.request.header.X-Authentik-Email}
       request_header Remote-UID {http.request.header.X-Authentik-Uid}
       reverse_proxy 127.0.0.1:8081 {
+        stream_timeout 8h
       }
     }
   }
@@ -163,6 +164,7 @@
       request_header Remote-Email {http.request.header.X-Authentik-Email}
       request_header Remote-UID {http.request.header.X-Authentik-Uid}
       reverse_proxy 127.0.0.1:8070 {
+        stream_timeout 8h
       }
     }
   }
@@ -234,6 +236,7 @@
       uri strip_prefix "/photos"
       reverse_proxy 127.0.0.1:8080 {
         header_down X-Frame-Options "DENY"
+        stream_timeout 8h
       }
     }
   }
@@ -320,6 +323,7 @@ https://office.nas.test {
       request_header Remote-Email {http.request.header.X-Authentik-Email}
       request_header Remote-UID {http.request.header.X-Authentik-Uid}
       reverse_proxy unix//run/nas-control/activate/office-main.sock {
+        stream_timeout 8h
       }
     }
   }

@@ -162,7 +162,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{status:4} {package:28} {value if value is not None else 0:5.1f}% (floor {floor:.0f}%)")
     for package in sorted(GOBRA_PACKAGES):
         if package in measured:
-            print(f"info {package:28} {measured[package]:5.1f}% (Gobra checked in static-code)")
+            print(f"info {package:28} {measured[package]:5.1f}% (checked by Gobra)")
     unknown = sorted(set(measured) - set(FLOORS) - GOBRA_PACKAGES)
     if unknown:
         print(f"FAIL packages without a coverage floor: {', '.join(unknown)}")

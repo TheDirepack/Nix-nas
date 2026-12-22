@@ -228,6 +228,8 @@ ${caddySiteHeaders}
       @missingCockpitAdmin not header_regexp Remote-Groups (^|[|])(application[.]cockpit[.]admin|nas_admin)([|]|$)
       respond @missingCockpitAdmin 403
       reverse_proxy unix//run/nas-cockpit-sso/ws.sock {
+        # Must match identityStreamLimit in go/cmd/nas-v2/caddy.go.
+        stream_timeout 8h
         header_up X-Forwarded-Proto https
         header_up X-Forwarded-Prefix /cockpit
       }

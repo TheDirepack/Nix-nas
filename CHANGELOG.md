@@ -16,9 +16,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **Breaking:** V2 translates a Compose file to Quadlet itself. Podman Compose, Podlet and the import cache are gone. The containers share one isolated network by default and find each other by their Compose service name. `depends_on` conditions, health checks, `restart` and stop times keep their meaning. `networks`, `network_mode`, `container_name`, `extends` and resource limits in the source are now refused; the V2 document has them.
 - Go is updated to 1.27.5 (#421).
+- Every Gobra proof job checks the consistency of the encoding, except six that the pinned verifier cannot encode (#413).
+- The appliance is built from NixOS 26.11. NixOS 26.05 gets no security fixes after 2026-12-31 (#420). `system.stateVersion` stays as it is.
+- `nas-update` no longer runs a script of the fetched revision as `root`, and refuses an `http://` or `git://` upstream (#240).
+
+### Added
+
+- `nas.update.allowedSigners`: SSH keys that may sign an update. `nas-update --sync` then accepts a fetched revision only with a signature of one of them on the commit or a tag (#408).
+- `nas.backup.prune`: set it to `false` for an append-only backup repository, which another machine prunes (#409).
 
 ### Security
 
+- Caddy closes a WebSocket of a route with sign-in after eight hours, so a user whose access was revoked cannot keep a Cockpit session open for longer (#407).
 - Two desired-state documents that define the same entry are rejected. The offline commands used the last one without a message.
 
 - Managed Services V2 checks what an application source may say, in every sandbox mode. `nas-update` checks all files with the new version before it activates anything, and stops with the list of refused services. `nas-v2 validate --sources` does the same check:
@@ -38,6 +47,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A backup whose password or repository file is missing fails and raises an alert. It was skipped without a message. The shipped paths are in `/var/lib/nas-backup` instead of `/run/secrets`, which is empty after every boot (#405).
+- The UPS web interface can start. Its image tag did not exist in the registry; the image is now pinned by digest (#410).
+- `nas.hostPolicy.mutableLocalPasswords` and `directCockpitRecovery` never had an effect. They are ignored with a warning (#411).
 - Isolated containers can resolve names. The firewall blocked Podman's resolver on the bridge.
 - A `$` in a storage, credential or device path of a container is kept. systemd expanded it as a variable.
 

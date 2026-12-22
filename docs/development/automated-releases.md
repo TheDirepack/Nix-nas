@@ -18,7 +18,7 @@ The workflow has a single `manual-release-main` concurrency group with `cancel-i
 
 For a rerun of an already tagged source, preparation recovers the exact version and bootstrap password from the existing tagged release commit, and publication repairs the release rather than inventing a new identity. The same-commit rerun remains possible even after a later source has been released.
 
-Only the release-only commit replaces the fixed development bootstrap credential in `modules/nas/internal/base.nix`. The canonical bootstrap value feeds Linux, Authentik, and KeePass setup. The five-word Diceware password is published in the matching release notes and must be retired during initial setup; it is not a persistent application secret.
+Only the release-only commit replaces the fixed development bootstrap credential in `modules/nas/internal/base.nix`. The bootstrap value is the password of the Linux login only. Authentik gets a random password on the first boot, and the administrator chooses the KeePass password during setup. The five-word Diceware password is published in the matching release notes and must be retired during initial setup; it is not a persistent application secret.
 
 ## Security and release status
 

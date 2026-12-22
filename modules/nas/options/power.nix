@@ -68,12 +68,12 @@
           enable = lib.mkOption {
             type = lib.types.bool;
             default = true;
-            description = "Expose the upstream NUT Web GUI through the MFA-protected NAS portal when NUT is enabled.";
+            description = "Expose the upstream NUT Web GUI through the NAS portal when NUT is enabled.";
           };
           image = lib.mkOption {
             type = lib.types.str;
-            default = "ghcr.io/superioone/nut_webgui:v0.9.2";
-            description = "Versioned NUT Web GUI OCI image. Update deliberately after testing.";
+            default = "ghcr.io/superioone/nut_webgui:0.9.2@sha256:e2bef2eedb38eaacf24b1d724da779a34534b3bb5404f6447b7876c889b89429";
+            description = "NUT Web GUI OCI image, pinned by digest. Update deliberately after testing.";
           };
           port = lib.mkOption {
             type = lib.types.port;
