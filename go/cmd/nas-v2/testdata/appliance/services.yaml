@@ -1,0 +1,151 @@
+schemaVersion: 3
+storageResources:
+  photos: {path: /srv/photos, dataset: tank/photos, stateClass: authoritative, backup: {enabled: true}, capabilities: [read, write]}
+  exports:
+    path: /srv/exports
+    stateClass: authoritative
+    capabilities: [read, write]
+    backup: {enabled: true, consistency: native-dump}
+  catalogue: {path: "/srv/the catalogue 100%", stateClass: authoritative, capabilities: [read]}
+  dump: {path: /srv/dump, stateClass: derived, capabilities: [read, write]}
+  thumbs: {path: /srv/thumbs, stateClass: cache, capabilities: [read, write]}
+  scratch: {path: /srv/scratch, stateClass: ephemeral, capabilities: [read, write], backup: {enabled: false, consistency: none}}
+  homes: {path: /srv/homes, scope: user, pathTemplate: "/srv/homes/{user}", stateClass: authoritative, capabilities: [read, write]}
+credentials:
+  api-key: {path: /run/nas-secrets/api-key}
+  environment: {path: /run/nas-secrets/photos.env}
+networkProfiles:
+  isolated-deny: {mode: isolated, outboundDefault: deny, allowedEgress: [{cidr: 192.0.2.0/24, ports: [443]}]}
+  tagged: {mode: isolated, vlanId: 30, lanAccess: true}
+services:
+  photos:
+    name: Photos
+    description: Photo library
+    workload: {kind: daemon}
+    runtime: {type: oci, image: "example.invalid/photos:1", command: [serve, "--title", "50% of $HOME", 'a "b" \c'], pull: missing}
+    dependencies: [{service: database, condition: ready}, {service: migrate, condition: completed}, {service: console, condition: started}]
+    readiness: {timeoutSeconds: 40, intervalMilliseconds: 500, probes: [{type: http, url: "http://127.0.0.1:8080/health"}]}
+    resources: {cpuQuotaPercent: 150, memoryHighBytes: 1000000, memoryMaxBytes: 2000000, pidsMax: 64}
+    sandbox:
+      mode: strict
+      readOnlyRoot: true
+      noNewPrivileges: true
+      tmpfs: [{path: /tmp, sizeBytes: 1048576}]
+      dropCapabilities: [CAP_SYS_ADMIN]
+      addCapabilities: [CAP_NET_BIND_SERVICE]
+    storage:
+      - {resource: photos, mountPath: /photos, access: write}
+      - {resource: catalogue, mountPath: /catalogue, access: read}
+      - {resource: thumbs, mountPath: /thumbs, access: write}
+    credentials:
+      - {credential: api-key, use: file, mountPath: /run/secrets/api-key}
+      - {credential: environment, use: environment-file}
+    networkProfile: isolated-deny
+    authorization: {capabilities: [{id: admin, title: Administer Photos}]}
+    listeners:
+      sync: {protocol: tcp, exposure: {port: 9001}}
+      media: {protocol: udp, exposure: {start: 9100, end: 9102}, firewall: false}
+    routes:
+      main:
+        target: {type: http, port: 8080}
+        exposure: {type: path, paths: ["/photos"]}
+        auth: {mode: identity, capability: access}
+        proxy:
+          stripPrefix: /photos
+          requestHeaders: {X-Script-Name: /photos}
+          responseHeaders: {X-Frame-Options: DENY}
+        portal: {visible: true, title: Photos, category: Media, icon: image, order: 5}
+      admin:
+        target: {type: http, port: 8081}
+        exposure: {type: path, paths: ["/photos-admin"]}
+        auth: {mode: identity, capability: admin}
+        portal: {visible: false}
+      share:
+        target: {type: http, port: 8080}
+        exposure: {type: hostname, hostnames: ["share.nas.test"]}
+        auth: {mode: public}
+  database:
+    name: Database
+    workload: {kind: daemon}
+    runtime: {type: quadlet, source: "/var/lib/nas-control/apps/database/database.container"}
+    readiness: {probes: [{type: tcp, host: 127.0.0.1, port: 5432}]}
+    storage: [{resource: scratch, mountPath: /var/lib/db, access: write}]
+  migrate:
+    name: Migrate
+    workload: {kind: job}
+    runtime: {type: oci, image: "example.invalid/photos:1", command: [migrate]}
+  nightly:
+    name: Nightly
+    workload: {kind: job, schedules: [{calendar: "*-*-* 03:00:00", randomizedDelaySeconds: 60, persistent: true}, {intervalSeconds: 3600}]}
+    runtime: {type: oci, image: "example.invalid/nightly:1"}
+    storage: [{resource: exports, mountPath: /exports, access: read}, {resource: dump, mountPath: /dump, access: write}]
+  console:
+    name: Console
+    workload: {kind: daemon}
+    runtime: {type: systemd, unit: console.service}
+    listeners:
+      terminal: {protocol: tcp, exposure: {port: 9300}, targetPort: 9301}
+    routes:
+      main:
+        target: {type: http, port: 9090}
+        exposure: {type: path, paths: ["/console"]}
+        auth: {mode: upstream}
+        portal: {visible: true, title: Console}
+  media:
+    name: Media
+    workload: {kind: daemon}
+    runtime: {type: compose, source: "/var/lib/nas-control/apps/media/compose.yaml"}
+    networkProfile: isolated-deny
+    storage: [{resource: photos, mountPath: /media, access: read, target: server}]
+    credentials: [{credential: api-key, use: file, mountPath: /run/secrets/api-key, target: server}]
+    sandbox: {mode: strict, tmpfs: [{path: /tmp}]}
+    resources: {cpuQuotaPercent: 50, memoryMaxBytes: 3000000}
+    listeners:
+      stream: {protocol: tcp, exposure: {port: 9200}, runtimeTarget: server}
+  sensor:
+    name: Sensor
+    workload: {kind: daemon}
+    runtime: {type: vm, source: "/var/lib/nas-control/apps/sensor/domain.xml"}
+  camera:
+    name: Camera
+    workload: {kind: daemon}
+    runtime: {type: oci, image: "example.invalid/camera:1"}
+    networkProfile: tagged
+  office:
+    name: Office
+    workload: {kind: daemon, activation: on-demand, idleSeconds: 600}
+    runtime: {type: oci, image: "example.invalid/office:1"}
+    readiness: {probes: [{type: http, url: "http://127.0.0.1:8090/"}]}
+    dependencies: [{service: photos, condition: ready}]
+    resources: {accelerators: [{kind: gpu, vendor: AMD}]}
+    routes:
+      main:
+        target: {type: http, port: 8090}
+        exposure: {type: hostname, hostnames: ["office.nas.test"]}
+        auth: {mode: identity, capability: access}
+        portal: {visible: true}
+  desk:
+    name: Desk
+    workload: {kind: session}
+    runtime: {type: oci, image: "example.invalid/desk:1", command: [desk]}
+    dependencies: [{service: photos, condition: ready}]
+    resources: {memoryMaxBytes: 4000000, pidsMax: 128, accelerators: [{kind: gpu, vendor: AMD, device: /dev/dri/renderD128, target: /dev/dri/renderD129}]}
+    sandbox: {mode: strict, readOnlyRoot: true, noNewPrivileges: true, tmpfs: [{path: /tmp}], addCapabilities: [CAP_CHOWN], dropCapabilities: [CAP_NET_RAW]}
+    credentials: [{credential: api-key, use: file, mountPath: /run/secrets/api-key}]
+    storage: [{resource: homes, mountPath: /home, access: write}, {resource: catalogue, mountPath: /catalogue}]
+    network: {mode: isolated, outboundDefault: deny, lanAccess: false}
+  retired:
+    name: Retired
+    enabled: false
+    workload: {kind: daemon}
+    runtime: {type: oci, image: "example.invalid/retired:1"}
+    routes:
+      main:
+        target: {type: http, port: 8099}
+        exposure: {type: path, paths: ["/retired"]}
+        auth: {mode: identity, capability: access}
+  foreign:
+    name: Foreign
+    managed: false
+    workload: {kind: daemon}
+    runtime: {type: systemd, unit: foreign.service}

@@ -138,7 +138,7 @@
               nodejs
               openssh
               procps
-              (python3.withPackages (pythonPackages: [ pythonPackages.hypothesis pythonPackages.selenium ]))
+              (python3.withPackages (pythonPackages: [ pythonPackages.selenium ]))
               sanoid
               smartmontools
               pciutils
@@ -186,7 +186,6 @@
               diceware
               django
               django-csp
-              hypothesis
               jsonschema
               ruamel-yaml
             ]))

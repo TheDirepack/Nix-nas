@@ -621,7 +621,7 @@ run_installer() {
   NAS_QEMU_SSH_CONTROL_DIR=""
   local host_cache="${NAS_QEMU_HOST_CACHE:-0}"
   local -a host_cache_args=()
-  local ssh_key ssh_key_dir full_suite_skip_fuzz github_actions=false
+  local ssh_key ssh_key_dir github_actions=false
   local package_upgrade="${NAS_QEMU_PACKAGE_UPGRADE:-0}" reconfigure_timeout rebuild_timeout
   local -a accel network_args ssh_args
   os_disk="$STATE_DIR/nixos-nas-os.qcow2"
@@ -808,7 +808,6 @@ run_installer() {
     # Once SSH proves that the daemonized VM is healthy, persistent-start owns
     # its lifecycle and must not let this process's EXIT trap stop it.
     nas_qemu_disarm_cleanup
-    full_suite_skip_fuzz="${NAS_QEMU_SKIP_FUZZ:-0}"
     if [[ "${GITHUB_ACTIONS:-false}" == "true" ]]; then
       github_actions=true
     fi
@@ -833,7 +832,7 @@ run_installer() {
            sudo -n systemctl start caddy.service authentik-worker.service authentik.service nas-cockpit-sso.service &&
            (sudo -n systemctl start nas-authentik-proxy-outpost.service || true) &&
            sudo -n timeout $(nas_vm_ordinary_wait_seconds)s sh -c 'until systemctl is-active --quiet nas-authentik-proxy-outpost.service; do systemctl is-failed --quiet nas-identity-bootstrap.service && exit 1; sleep 1; done' &&
-           sudo -n env GITHUB_ACTIONS=$github_actions NAS_FULL_SUITE_REPO=/var/lib/nas-test/repo NAS_FULL_SUITE_SKIP_FUZZ=$full_suite_skip_fuzz \
+           sudo -n env GITHUB_ACTIONS=$github_actions NAS_FULL_SUITE_REPO=/var/lib/nas-test/repo \
              nix develop path:/var/lib/nas-test/repo#test -c \
              bash /var/lib/nas-test/repo/tests/vm/full-suite.sh"
     fi

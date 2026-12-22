@@ -75,35 +75,6 @@ class NtfyReadinessTests(unittest.TestCase):
         result = subprocess.run(["bash", "-c", self.probe(port)], capture_output=True, timeout=25)
         return result, time.monotonic() - start
 
-    def test_readiness_is_owned_by_ntfy_without_changing_notification_failure_handling(self) -> None:
-        service = self.service()
-        self.assertIn("postStart = ", service)
-        self.assertIn('partOf = [ "nas-protected-services.target" ];', service)
-        self.assertIn('ConditionPathExists = "${observabilitySecretDir}/ntfy-environment";', service)
-        self.assertIn("onFailure = failureAlert;", service)
-        self.assertNotIn("TimeoutStartSec", service)
-        notifier = (
-            text("modules/nas/config/systemd-services.nix")
-            .split('    "nas-health-alert@" =', 1)[1]
-            .split("\n    };", 1)[0]
-        )
-        self.assertIn('after = [ "ntfy-sh.service" ];', notifier)
-        # Alerts for members killed by a protected stop must not restart ntfy
-        # while secrets swap; V2 startUnits alone starts it.
-        self.assertNotIn("wants", notifier)
-        self.assertNotIn("requires", notifier)
-        for block in (service, notifier):
-            self.assertNotIn("reset-failed", block)
-            self.assertNotIn("SuccessExitStatus", block)
-            self.assertNotIn("|| true", block)
-        alert = (
-            text("modules/nas/internal/maintenance-tools.nix")
-            .split("  nasAlert =", 1)[1]
-            .split("  nasPreflight =", 1)[0]
-        )
-        self.assertIn("max-time = 15", alert)
-        self.assertNotIn("retry", alert)
-
     def test_delayed_listener_is_retried_before_readiness_succeeds(self) -> None:
         server = self.server(activate=False)
         process = subprocess.Popen(

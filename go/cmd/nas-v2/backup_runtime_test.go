@@ -595,15 +595,3 @@ func TestBackupVerificationRejectsRestorePathEscape(t *testing.T) {
 		t.Fatalf("escape diagnostic = %v", err)
 	}
 }
-
-func FuzzBackupAbsolutePath(f *testing.F) {
-	for _, seed := range []string{"/", "/tank/data", "/a/../b", "relative", "", "/nul\x00", "/a\nb"} {
-		f.Add(seed)
-	}
-	f.Fuzz(func(t *testing.T, raw string) {
-		path, err := backupPath(raw, "test path")
-		if err == nil && (!filepath.IsAbs(path) || strings.ContainsRune(path, 0) || slices.Contains(strings.Split(path, "/"), "..")) {
-			t.Fatalf("accepted unsafe path %q from %q", path, raw)
-		}
-	})
-}

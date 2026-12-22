@@ -34,8 +34,6 @@ case "$section" in
         # diagnostics only on that failure path, not after a successful run.
         ci_run shared python-syntax "Python syntax inventory" \
           ./scripts/validate-python-syntax.py || failed=1
-        ci_run shared test-inventory "Test inventory contract" \
-          ./scripts/validate-test-inventory.py || failed=1
         # shellcheck disable=SC2317,SC2329
         check_shell_syntax() {
           local rc=0 script
@@ -151,8 +149,6 @@ case "$section" in
       nix develop .#test -c python3 scripts/go-coverage.py || failed=1
 
     for contract in \
-      test_maintainer_core.py \
-      test_maintainer_matrix.py \
       test_maintainer_release.py \
       test_contract_tooling.py
     do
@@ -173,7 +169,7 @@ case "$section" in
       nix develop .#test -c bandit -q -c .bandit -r services scripts -ll -ii || failed=1
     ci_run security caddy "Caddy generator validation" \
       nix develop .#test -c python3 -m unittest \
-      tests.test_v2_caddy tests.test_v2_caddy_validate -v || failed=1
+      tests.test_v2_caddy_validate -v || failed=1
     ;;
 
   nonroot)

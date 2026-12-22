@@ -1172,6 +1172,13 @@ if ((check_negative && !failed)); then
     check_mutation placeholder 's/if len(value)-i < len(RequestPlaceholder) || value\[i:i+len(RequestPlaceholder)\] != RequestPlaceholder {/if false {/' 'RequestPlaceholderAt(value, j)' 'Loop invariant might not be preserved'
     check_mutation systemd "s/ || value\[0\] == '-'//" "allowed ==> len(value) >= 1 && value[0] != '-'"
     check_mutation install 's/return LinkNewProjection/return RenameProjection/' 'unpublished && !remove ==> operation == LinkNewProjection'
+    check_mutation unit "s/case c == '%' || /case /" 'unitText(value, i, exec)' 'Loop invariant might not be preserved'
+    check_mutation unit "s/ || c == '\$' \&\& exec:/:/" 'unitText(value, i, exec)' 'Loop invariant might not be preserved'
+    check_mutation unit "/^func QuoteUnit/,/^}/ s/case c == '\"':/case false:/" 'unitText(value, i, exec)' 'Loop invariant might not be preserved'
+    check_mutation caddy "/^func QuoteCaddy/,/^}/ s/if c == '\"' \&\& mark == '\"' {/if false {/" 'caddyText(value, i, mark)' 'Loop invariant might not be preserved'
+    check_mutation caddy "/^func QuoteCaddy/,/^}/ s/if holds(value, '\`') {/if false {/" 'plainFor(v[j], mark)' 'Precondition of call .* might not hold'
+    check_mutation caddy "s/^\(\treturn '!' <= c.*\) \&\& c != '#'/\1/" 'ok == (33 <= c'
+    check_mutation caddy 's/if len(name) == 0 || !headerAlnum(name\[0\]) {/if len(name) == 0 {/' 'safe == (len(name) > 0'
     check_mutation authority "s/ || name\[0\] < 'a'//" "allowed ==> 'a' <= name[0]"
     check_mutation authority "s/ && ch != '-' {/ \&\& ch != '-' \&\& ch != '\/' {/" "name[j] == '-'" 'Loop invariant might not be preserved'
     finish_negative

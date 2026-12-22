@@ -90,7 +90,7 @@ func projectPodmanNetworks(effective networkEffective, firewalld bool) ([]podman
 	networks := []podmanNetworkProjection{}
 	for _, id := range effective.serviceIDs() {
 		service := effective.Services[id]
-		if !networkEnabled(service.Enabled) || !networkEnabled(service.Managed) || !containerNetworkRuntime(service.Runtime.Type) {
+		if !networkEnabled(service.Managed) || !containerNetworkRuntime(service.Runtime.Type) {
 			continue
 		}
 		if !v2ServiceID.MatchString(id) {
@@ -104,7 +104,10 @@ func projectPodmanNetworks(effective networkEffective, firewalld bool) ([]podman
 		if err != nil {
 			return nil, err
 		}
-		reference, err := podmanNetworkRef(id, service, policy, vrf, firewalld)
+		// A disabled application keeps its stopped container unit, and Quadlet
+		// rejects a container whose network unit is missing. Nothing starts the
+		// network, so it needs no firewall policy.
+		reference, err := podmanNetworkRef(id, service, policy, vrf, firewalld || !networkEnabled(service.Enabled))
 		if err != nil {
 			return nil, err
 		}

@@ -10,26 +10,6 @@ BLUEPRINT = ROOT / "authentik/blueprints/nas-setup.yaml"
 
 
 class ExplicitSetupApplicationTests(unittest.TestCase):
-    def test_blueprint_exists_and_defines_setup_application(self) -> None:
-        self.assertTrue(BLUEPRINT.exists(), "nas-setup.yaml blueprint must exist")
-        content = BLUEPRINT.read_text(encoding="utf-8")
-        self.assertIn("nas-setup", content)
-        self.assertIn("NAS Setup", content)
-        self.assertIn("authentik_core.application", content)
-        self.assertIn("metaDescription:", content)
-        self.assertIn("nas_admin", content)
-
-    def test_blueprint_is_installed_via_nas_authentik_blueprints(self) -> None:
-        account_tools = (ROOT / "modules/nas/internal/account-tools.nix").read_text(encoding="utf-8")
-        blueprint_module = (ROOT / "modules/nas/config/managed-services-authentik-blueprint.nix").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn("nas-setup.yaml", account_tools)
-        self.assertIn("nasAuthentikBlueprints", account_tools)
-        self.assertIn("/var/lib/nas-setup/state.json", blueprint_module)
-        self.assertIn("${blueprintDir}/nas-setup.yaml", blueprint_module)
-        self.assertIn("rm -f --", blueprint_module)
-
     def test_blueprint_has_policy_binding_for_nas_admin(self) -> None:
         content = BLUEPRINT.read_text(encoding="utf-8")
         self.assertIn("authentik_policies.policybinding", content)

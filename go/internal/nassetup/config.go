@@ -45,7 +45,6 @@ var OperationClasses = []string{"appliance", "first-start", "identity", "runtime
 var InstalledPreflightEnv = map[string]string{
 	"NAS_PREFLIGHT_REQUIRE_COMPLETE":    "0",
 	"NAS_PREFLIGHT_SKIP_COCKPIT_BUNDLE": "1",
-	"NAS_PREFLIGHT_SKIP_FUZZ":           "1",
 	"NAS_PREFLIGHT_SKIP_NIX":            "1",
 	"NAS_PREFLIGHT_SKIP_TESTS":          "1",
 	"NAS_PREFLIGHT_SKIP_TOOLING":        "1",

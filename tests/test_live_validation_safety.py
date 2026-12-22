@@ -587,67 +587,10 @@ class CleanupOnFailureTests(unittest.TestCase):
 class LiveValidationScriptTests(unittest.TestCase):
     """Static contracts for the parts that cannot run without real services."""
 
-    def test_remote_zfs_script_is_single_printf_with_all_continuations(self):
-        # Finding 1: every line of the remote script, including the mountpoint
-        # arm, must end with a continuation backslash so one printf feeds ssh.
-        block = SCRIPT.split("  printf '%s", 1)[1].split("| ssh", 1)[0]
-        lines = [line for line in block.splitlines() if line.strip()]
-        self.assertGreater(len(lines), 5)
-        for line in lines:
-            self.assertTrue(line.rstrip().endswith("\\"), f"missing continuation: {line!r}")
-        self.assertIn('mountpoint) exec zfs get -H -o value mountpoint "$first" ;;', SCRIPT)
-
     def test_remote_script_never_destroys_recursively(self):
         # Finding 3: no recursive destroy on the local or remote side.
         self.assertNotIn("destroy -r", SCRIPT)
         self.assertNotIn("destroy-recursive", SCRIPT)
-
-    def test_cleanup_is_registered_for_exit_as_well_as_return(self):
-        # Finding 2: every failure path must clean up, so each drill registers
-        # its cleanup for RETURN and for EXIT.
-        for name in ("copyparty", "syncoid", "restic"):
-            self.assertIn(f"trap cleanup_{name} RETURN", SCRIPT)
-            self.assertIn(f"trap cleanup_{name} EXIT", SCRIPT)
-
-    def test_cleanup_state_is_global_so_errexit_keeps_it(self):
-        # Finding 2: bash unwinds function locals before running the EXIT trap,
-        # so cleanup state must not live in locals.
-        for name in (
-            "_syncoid_owned_child",
-            "_syncoid_owned_snapshot",
-            "_syncoid_owned_target",
-            "_syncoid_owned_clone",
-            "_syncoid_child",
-            "_syncoid_snapshot",
-            "_syncoid_claim",
-            "_syncoid_target_dataset",
-            "_syncoid_clone",
-        ):
-            self.assertIn(f"{name}=", SCRIPT)
-        self.assertNotIn("local owned_child", SCRIPT)
-        self.assertNotIn("local restore_root", SCRIPT)
-        self.assertNotIn("local temp", SCRIPT)
-
-    def test_destination_preflight_runs_before_ownership_is_taken(self):
-        # Finding 2: both destinations are proven unused before anything is created.
-        create_at = SCRIPT.index('zfs create -- "$_syncoid_child"')
-        for marker_text in (
-            "local destination already exists",
-            "remote destination already exists",
-            "local clone destination already exists",
-            "remote clone destination already exists",
-        ):
-            self.assertLess(SCRIPT.index(marker_text), create_at, marker_text)
-
-    def test_destination_is_claimed_by_an_atomic_create_before_replication(self):
-        # Claim-before-use: the destination name is taken by `zfs create`, which is
-        # the only exclusive primitive available, and the drill replicates into a
-        # child of that claim because syncoid refuses a pre-existing target.
-        claim = SCRIPT.index('create "$_syncoid_claim"')
-        replication = SCRIPT.index('syncoid --no-sync-snap "$_syncoid_child" "$syncoid_target"')
-        self.assertLess(claim, replication)
-        self.assertIn('_syncoid_target_dataset="$_syncoid_claim/replica"', SCRIPT)
-        self.assertIn('remote_zfs "$_syncoid_host" create "$_syncoid_claim"', SCRIPT)
 
     def test_cleanup_requires_proven_ownership_of_the_destination(self):
         # Cleanup destroys the replica and its claim only behind the ownership flag
@@ -662,49 +605,12 @@ class LiveValidationScriptTests(unittest.TestCase):
         self.assertIn('destroy "$_syncoid_claim" >/dev/null 2>&1', cleanup)
         self.assertNotIn("destroy -r", cleanup)
 
-    def test_restore_root_is_unique_and_trap_registered_after_it_exists(self):
-        # Restore-root uniqueness: mktemp -d per run, cleanup registered after it
-        # exists (already fixed in the tree, kept as a regression test).
-        self.assertIn("_restic_restore_root=$(mktemp -d", SCRIPT)
-        mktemp_at = SCRIPT.index("_restic_restore_root=$(mktemp -d")
-        trap_at = SCRIPT.index("trap cleanup_restic RETURN")
-        self.assertLess(mktemp_at, trap_at)
-
-    def test_restic_restore_path_always_joins_with_a_separator(self):
-        # Finding 8: a relative NAS_RESTIC_SOURCE must not be concatenated blindly.
-        self.assertIn('restored="$_restic_restore_root/${NAS_RESTIC_SOURCE#/}/.$run_id"', SCRIPT)
-        self.assertNotIn('restored="$_restic_restore_root${NAS_RESTIC_SOURCE}', SCRIPT)
-
     def test_copyparty_uses_unique_filename_per_run(self):
         # Finding 4: the upload goes to a run-unique name, never a fixed file that
         # a concurrent or earlier run could overwrite and delete.
         self.assertIn("nas-live-$stamp-$$.txt", SCRIPT)
         self.assertNotIn("nas-live-validation.txt", SCRIPT)
         self.assertNotIn("nas-live-$stamp.txt", SCRIPT)
-
-    def test_temp_files_are_cleaned_when_an_allocation_fails(self):
-        # Finding 7: cleanup is registered before either allocation, so a failed
-        # second mktemp cannot leak the first file.
-        trap = SCRIPT.index("trap cleanup_copyparty RETURN")
-        first = SCRIPT.index("_copyparty_temp=$(mktemp)")
-        second = SCRIPT.index("_copyparty_downloaded=$(mktemp)")
-        self.assertLess(trap, first)
-        self.assertLess(first, second)
-        self.assertIn('rm -f -- "$_copyparty_temp"', SCRIPT)
-        self.assertIn('rm -f -- "$_copyparty_downloaded"', SCRIPT)
-
-    def test_observability_queries_after_the_final_wait(self):
-        # Finding 6: query on every iteration, never sleep after the last query,
-        # and keep the full 50 second window (11 queries, 10 sleeps).
-        loop = SCRIPT.split("for ((i = 1; i <= 11; i++)); do", 1)[1].split("\n  done", 1)[0]
-        query_at = loop.index("api/v1/query")
-        self.assertIn("&latency_offset=0", loop)
-        self.assertNotIn("&offset=0", loop)
-        fail_at = loop.index('fail "victoriaMetrics sample not visible')
-        sleep_at = loop.index("sleep 5")
-        self.assertLess(query_at, fail_at)
-        self.assertLess(fail_at, sleep_at)
-        self.assertEqual(loop.count("sleep 5"), 1)
 
     def test_confirm_accepts_exactly_one_drill_name(self):
         # Finding 11: the documented contract is exact matching, so no

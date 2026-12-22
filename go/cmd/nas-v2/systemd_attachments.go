@@ -50,7 +50,13 @@ func systemdAttachmentPath(value, field string) (string, error) {
 }
 
 func systemdAttachmentQuote(line string) string {
-	return `"` + strings.NewReplacer("%", "%%", `\`, `\\`, `"`, `\"`).Replace(line) + `"`
+	return string(v2request.QuoteUnit(line, false))
+}
+
+// systemdBind quotes each path of a bind pair on its own: systemd does not
+// split at a colon inside quotes.
+func systemdBind(source, destination string) string {
+	return systemdAttachmentQuote(source) + ":" + systemdAttachmentQuote(destination)
 }
 
 // systemdAttachmentLiteral escapes a value for a directive whose parser does
@@ -99,18 +105,15 @@ func (input systemdAttachmentInput) storageLines(lines []string) ([]string, erro
 		if err := input.protectedHome(destination, "storage mount"); err != nil {
 			return nil, err
 		}
-		bind := source
-		if source != destination {
-			bind += ":" + destination
-		}
+		bind := systemdBind(source, destination)
 		switch attachment.Access {
 		case "read":
-			lines = append(lines, "BindReadOnlyPaths="+systemdAttachmentQuote(bind))
+			lines = append(lines, "BindReadOnlyPaths="+bind)
 		case "write":
 			if input.dynamicIdentity() {
 				return nil, errors.New("writable host storage requires runtime.identity.mode=existing; refusing DynamicUser writable bind")
 			}
-			lines = append(lines, "BindPaths="+systemdAttachmentQuote(bind))
+			lines = append(lines, "BindPaths="+bind)
 		default:
 			return nil, fmt.Errorf("unsupported storage access mode %q", attachment.Access)
 		}
@@ -170,7 +173,7 @@ func (input systemdAttachmentInput) credentialLines(lines []string) ([]string, e
 			if optional {
 				path = "-" + path
 			}
-			lines = append(lines, "BindReadOnlyPaths="+systemdAttachmentQuote(path+":"+mount))
+			lines = append(lines, "BindReadOnlyPaths="+systemdBind(path, mount))
 		default:
 			return nil, fmt.Errorf("unsupported credential use %q", attachment.Use)
 		}

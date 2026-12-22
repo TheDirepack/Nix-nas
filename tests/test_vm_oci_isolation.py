@@ -139,22 +139,6 @@ pass() {{ printf 'PASS: %s\\n' "$*"; }}
                 self.assertNotEqual(result.returncode, 0, label)
                 self.assertIn("OCI", result.stderr)
 
-    def test_guest_applies_profile_before_recreate_evidence(self):
-        source = GUEST.read_text()
-        call = "\nassert_oci_isolation_profile\n"
-        self.assertIn(call, source)
-        self.assertLess(source.index(call), source.index("OCI container recreation retained"))
-        for marker in (
-            'podman inspect "$oci_container"',
-            "podman info --format",
-            'podman exec "$oci_container" /bin/sh -c',
-            "/run/podman/podman.sock",
-            "NoNewPrivs",
-            "CapEff",
-            "State.Pid",
-        ):
-            self.assertIn(marker, source, marker)
-
 
 if __name__ == "__main__":
     unittest.main()

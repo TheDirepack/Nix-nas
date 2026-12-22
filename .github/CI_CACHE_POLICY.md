@@ -88,7 +88,7 @@ This keeps granular caches where they are useful across runs while making a sing
 - Draft PR commits and explicit `fast` dispatches run source contracts, static/configuration checks, unit, security, hermeticity, Cockpit build, and the full deterministic browser suite. They do not prepare the Nix VM handoff or run appliance VMs.
 - Mark a draft PR ready for review to trigger merge preparation automatically. Both integration and both installer legs must pass. Further commits to ready PRs repeat that qualification; converting back to draft resumes basic checks.
 - Explicit `installer` dispatches run both VM matrices without installed-security or source fuzz.
-- Main pushes and schedules retain both VM matrices and both installed-security jobs. Only explicit `full` dispatches additionally run the long source-fuzz suite. Release eligibility still requires the successful exact main push CI run and its handoff.
+- Main pushes and schedules retain both VM matrices and both installed-security jobs. Release eligibility still requires the successful exact main push CI run and its handoff.
 
 Basic success is not merge qualification. Draft and fast runs publish `Basic pipeline summary`; other manual dispatches publish `Dispatch pipeline summary`. Ready PRs and automatic main/scheduled runs publish `Pipeline summary`. Require the latter exact check in branch protection and the ready-for-review run for the current PR revision before merging; repository branch-protection configuration is separate from the workflow.
 
@@ -100,7 +100,7 @@ Basic success is not merge qualification. Draft and fast runs publish `Basic pip
 4. **Prepare reusable build handoff (merge preparation and release tiers only)** — consume the already-reviewed Cockpit artifact, restore/build the reusable Nix package set once, build/export the exact installable system closures once, publish the complete Nix handoff, and produce source-archive evidence.
 5. **Independent runtime qualification** — the deterministic browser suite starts as soon as shared prerequisites and the Cockpit bundle producer pass, without waiting for Nix preparation. Both QEMU integration legs and both official-media installer legs (fresh installation and package upgrade) start after the prepared handoff, with independent runners and evidence. The fresh installer owns the full lifecycle and final browser/security checks; the package-upgrade leg initializes real state, switches the core OS, and verifies configuration and data preservation across reboot.
 6. **Independent adversarial qualification** — on applicable runs, native scanner controls start after the qualification gate without importing a VM handoff. Installed-command and ZAP workloads start after preparation, share one separately provisioned appliance through disposable overlays, and report independent failures together. Both the native scanner controls and installed-security job must pass.
-7. **Final qualification** — on explicit full dispatches, `scripts/run-fuzz.py` runs after deterministic integration, installer and browser qualification. The pipeline summary joins every required result; concurrency does not change event/tier selection or release eligibility.
+7. **Final qualification** — the pipeline summary joins every required result.
 
 Actual jobs use `!cancelled()` when they must run after dependency completion, so superseded/cancelled workflow runs terminate instead of spawning new work. `always()` is reserved for diagnostic/report/evidence steps inside an already-running job.
 

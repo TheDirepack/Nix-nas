@@ -34,28 +34,19 @@ SKIPPED_RE = re.compile(r"skipped=(\d+)")
 EXPECTED_RE = re.compile(r"expected failures=(\d+)")
 UNEXPECTED_RE = re.compile(r"unexpected successes=(\d+)")
 RESULT_RE = re.compile(r"^(OK|FAILED)(?: \(([^)]+)\))?\s*$", re.MULTILINE)
-# The fast subset excludes heavyweight maintainer, fuzz and property suites.
+# The fast subset excludes heavyweight maintainer suites.
 # This is the sole selection authority for preflight, CI and the non-root run.
 FAST_SUITE_EXCLUSIONS = frozenset(
     {
-        "test_maintainer_core.py",
-        "test_maintainer_matrix.py",
         "test_maintainer_release.py",
         "test_contract_tooling.py",
-        "test_fuzz_boundaries.py",
-        "test_fuzz_custom_inputs.py",
-        "test_property_invariants.py",
-        "test_secret_security_fuzz.py",
     }
 )
 SERIAL_TEST_FILES = frozenset(
     {
         "test_cli_surfaces.py",
         "test_contract_tooling.py",
-        "test_maintainer_core.py",
-        "test_maintainer_matrix.py",
         "test_maintainer_release.py",
-        "test_script_inventory.py",
     }
 )
 

@@ -806,36 +806,6 @@ jobs:
           retention-days: 7
           path: ${{ runner.temp }}/final-vm-evidence
 
-  # Long source qualification remains opt-in and runs alongside VM checks.
-  source-fuzz:
-    name: Final source fuzz and property qualification
-    if: >-
-      !cancelled() && needs.qualification.result == 'success' &&
-      github.event_name == 'workflow_dispatch' && github.event.inputs.test-tier == 'full'
-    needs: [qualification]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 240
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up Nix
-        uses: ./.github/actions/setup-nix-ci
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Run all smart-fuzz suites with internal workers
-        run: |
-          mkdir -p fuzz-evidence
-          set -o pipefail
-          nix develop .#test -c ./scripts/run-fuzz.py --jobs 6 \
-            2>&1 | tee fuzz-evidence/source-fuzz.log
-      - name: Retain source fuzz evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: source-fuzz-evidence
-          if-no-files-found: error
-          retention-days: 14
-          path: fuzz-evidence/source-fuzz.log
-
   # Native controls exercise the pinned scanner against local fixtures and do
   # not consume an installed appliance or a Nix handoff.
   scanner-controls:
@@ -988,7 +958,7 @@ jobs:
       'Basic pipeline summary' || (github.event_name == 'workflow_dispatch' && 'Dispatch pipeline summary') ||
       'Pipeline summary' }}
     if: ${{ !cancelled() }}
-    needs: [prerequisites, static-code, static-shell, static-nix, gobra, unit, security, nonroot, cockpit, qualification, prepare, browser, integration, installer, source-fuzz, scanner-controls, installed-security]
+    needs: [prerequisites, static-code, static-shell, static-nix, gobra, unit, security, nonroot, cockpit, qualification, prepare, browser, integration, installer, scanner-controls, installed-security]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

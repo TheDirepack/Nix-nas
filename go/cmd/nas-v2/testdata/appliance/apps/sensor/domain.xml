@@ -1,0 +1,5 @@
+<domain type='kvm'>
+  <name>sensor</name>
+  <memory unit='MiB'>256</memory>
+  <os><type arch='x86_64'>hvm</type></os>
+</domain>

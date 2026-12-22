@@ -23,9 +23,8 @@ BASE_JOBS = {
     "browser",
 }
 VM_JOBS = {"prepare", "integration", "installer"}
-SLOW_JOBS = {"source-fuzz"}
 INSTALLED_SECURITY_JOBS = {"scanner-controls", "installed-security"}
-KNOWN_JOBS = frozenset(BASE_JOBS | VM_JOBS | SLOW_JOBS | INSTALLED_SECURITY_JOBS)
+KNOWN_JOBS = frozenset(BASE_JOBS | VM_JOBS | INSTALLED_SECURITY_JOBS)
 
 
 def _main_or_release_ref(ref: str) -> bool:
@@ -56,7 +55,6 @@ def expected_jobs(
 
     manual_full_dispatch = event_name == "workflow_dispatch" and test_tier == "full"
     if manual_full_dispatch:
-        expected.update(SLOW_JOBS)
         expected.update(INSTALLED_SECURITY_JOBS)
 
     release_qualification = event_name == "schedule" or (event_name == "push" and _main_or_release_ref(ref))
@@ -75,9 +73,7 @@ def summarize(
     pr_draft: bool = False,
 ) -> tuple[str, list[str]]:
     expected = expected_jobs(event_name, ref, base_ref, test_tier, pr_draft)
-    if SLOW_JOBS <= expected:
-        tier = "full (including source fuzz)"
-    elif INSTALLED_SECURITY_JOBS <= expected:
+    if INSTALLED_SECURITY_JOBS <= expected:
         tier = "release"
     elif VM_JOBS <= expected:
         tier = "merge preparation"

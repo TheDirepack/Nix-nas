@@ -215,8 +215,7 @@ func (projector *systemdProjector) composeFiles(ctx context.Context, id, owner s
 		return nil, err
 	}
 	header := slices.Concat([]string{"Description=" + name}, protectedStackLines, dependencies)
-	oneshot := []string{"Type=oneshot", "ExecStart=/run/current-system/sw/bin/true", "RemainAfterExit=yes"}
-	if err := projector.link(owner, renderSystemdSections(header, oneshot), false); err != nil {
+	if err := projector.link(owner, renderSystemdSections(header, nil), false); err != nil {
 		return nil, err
 	}
 	return map[string]any{"composeImport": bundle.Manifest.Fingerprint}, nil

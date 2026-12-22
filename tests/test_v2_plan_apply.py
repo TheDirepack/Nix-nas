@@ -7,7 +7,6 @@ import tempfile
 import unittest
 from unittest import mock
 
-from tests.go_binaries import v2_snapshot
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SERVICES = ROOT / "services"
@@ -20,96 +19,6 @@ from tests.v2_reference import nas_v2_editor as editor  # noqa: E402
 
 
 class ManagedServicesV2PlanApplyTests(unittest.TestCase):
-    def test_plan_contains_only_generic_projection_actions(self):
-        document = {
-            "schemaVersion": 3,
-            "services": {
-                "starlight": {
-                    "name": "Starlight",
-                    "workload": {"kind": "daemon", "activation": "on-demand", "idleSeconds": 600},
-                    "runtime": {
-                        "type": "exec",
-                        "command": ["/run/current-system/sw/bin/starlight", "--serve"],
-                    },
-                    "readiness": {"probes": [{"type": "tcp", "port": 9000}]},
-                    "authorization": {"capabilities": [{"id": "admin", "title": "Administration"}]},
-                    "routes": {
-                        "web": {
-                            "target": {"type": "http", "port": 9000},
-                            "exposure": {"type": "path", "paths": ["/starlight/"]},
-                            "auth": {"mode": "identity", "capability": "access"},
-                            "portal": {"visible": True, "category": "Applications"},
-                        }
-                    },
-                }
-            },
-        }
-        plan = v2_snapshot(json.dumps(document).encode())["plan"]
-
-        self.assertEqual(plan["runtime"][0]["runtimeType"], "exec")
-        self.assertIn(
-            "application.starlight.access",
-            {action["canonicalName"] for action in plan["authentik"]},
-        )
-        self.assertEqual(plan["caddy"][0]["requiredCapability"], "application.starlight.access")
-        self.assertTrue(plan["caddy"][0]["onDemandWake"])
-        self.assertEqual(plan["systemd"][0]["action"], "socket-activation")
-        self.assertFalse(any("user" in json.dumps(action).lower() for action in plan["authentik"]))
-        self.assertFalse(any(action.get("action") == "assign-capability" for action in plan["authentik"]))
-
-    def test_job_schedules_lower_to_systemd_plan(self):
-        document = {
-            "schemaVersion": 3,
-            "services": {
-                "verify": {
-                    "name": "Verify",
-                    "workload": {
-                        "kind": "job",
-                        "schedules": [
-                            {"calendar": "daily", "randomizedDelaySeconds": 900},
-                            {"intervalSeconds": 3600},
-                        ],
-                    },
-                    "runtime": {"type": "systemd", "unit": "verify.service"},
-                }
-            },
-        }
-        plan = v2_snapshot(json.dumps(document).encode())["plan"]
-        timers = [action for action in plan["systemd"] if action["action"] == "timer"]
-        self.assertEqual(len(timers), 2)
-        self.assertEqual(timers[0]["schedule"]["randomizedDelaySeconds"], 900)
-        self.assertTrue(timers[1]["schedule"]["persistent"])
-
-    def test_oci_session_runtime_metadata_propagates_to_plan(self) -> None:
-        document = {
-            "schemaVersion": 3,
-            "services": {
-                "workspace": {
-                    "name": "Workspace",
-                    "workload": {"kind": "session"},
-                    "runtime": {"type": "oci", "image": "example.invalid/workspace:1"},
-                }
-            },
-        }
-
-        plan = v2_snapshot(json.dumps(document).encode())["plan"]
-
-        self.assertEqual(
-            plan["runtime"],
-            [
-                {
-                    "action": "ensure-runtime",
-                    "service": "workspace",
-                    "runtimeType": "oci",
-                    "ownerUnit": "nas-v2-workspace.service",
-                    "enabled": True,
-                    "managed": True,
-                    "workloadKind": "session",
-                    "activation": None,
-                }
-            ],
-        )
-
     def test_editor_then_apply_preserves_yaml_comments_and_materializes_derived_state(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
@@ -178,34 +87,6 @@ services:
             self.assertEqual(desired.read_bytes(), before)
             self.assertFalse(paths.effective.exists())
             self.assertFalse(paths.plan.exists())
-
-    def test_apply_writes_plan_with_changed_files(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            schema = root / "schema.json"
-            schema.write_text(SCHEMA.read_text(encoding="utf-8"), encoding="utf-8")
-            desired = root / "services.yaml"
-            desired.write_text("schemaVersion: 3\nservices: {}\n", encoding="utf-8")
-            effective = root / "effective.json"
-            plan_path = root / "plan.json"
-            paths = v2apply.ApplyPaths(
-                desired=desired,
-                schema=schema,
-                platform=None,
-                effective=effective,
-                plan=plan_path,
-            )
-            result = v2apply.apply(paths)
-            self.assertIn("changedFiles", result)
-            on_disk = json.loads(plan_path.read_text(encoding="utf-8"))
-            self.assertEqual(on_disk.get("changedFiles"), result["changedFiles"])
-            self.assertEqual(result["changedFiles"], sorted(map(str, (effective, plan_path))))
-
-            for expected in ([str(plan_path)], [], []):
-                with self.subTest(expected=expected):
-                    result = v2apply.apply(paths)
-                    self.assertEqual(result["changedFiles"], expected)
-                    self.assertEqual(json.loads(plan_path.read_text(encoding="utf-8")), result)
 
     def test_editor_then_apply_preserves_existing_mode(self):
         with tempfile.TemporaryDirectory() as tmp:

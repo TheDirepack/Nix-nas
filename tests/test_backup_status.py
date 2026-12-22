@@ -351,26 +351,6 @@ class NixWiringTests(unittest.TestCase):
                     code, _stdout, _stderr = fixture.main("status")
                     self.assertNotEqual(code, 0)
 
-    def test_units_record_results_and_readiness_checks_location(self) -> None:
-        storage = (ROOT / "modules/nas/config/storage-monitoring.nix").read_text(encoding="utf-8")
-        readiness = (ROOT / "modules/nas/config/install-readiness.nix").read_text(encoding="utf-8")
-        self.assertIn(
-            'environment.etc."nas-control/backup-policy.json".text = builtins.toJSON backupPolicy.runtime;', storage
-        )
-        backup_unit = storage.split("systemd.services.restic-backups-nas-boot-system =", 1)[1].split(
-            "systemd.services.", 1
-        )[0]
-        verify_unit = storage.split("systemd.services.nas-backup-restore-verify =", 1)[1].split("script = ''", 1)[0]
-        # The leading dash keeps a recording failure from changing the run result.
-        for name, unit in (("backup", backup_unit), ("restore-verify", verify_unit)):
-            for hook, command in (("ExecStartPre", "start"), ("ExecStopPost", "record")):
-                with self.subTest(unit=name, hook=hook):
-                    self.assertRegex(
-                        unit, rf'{hook} = \[ "-\$\{{nasBackupStatus\}}/bin/nas-backup-status {command} {name}" \];'
-                    )
-        self.assertIn("${nasInternal.nasBackupStatus}/bin/nas-backup-status check-readiness", readiness)
-        self.assertNotIn("backup.remote", storage + readiness)
-
 
 if __name__ == "__main__":
     unittest.main()

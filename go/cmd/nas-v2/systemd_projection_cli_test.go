@@ -210,7 +210,7 @@ func TestSystemdProjectionCLI(t *testing.T) {
 		"Environment=\"LOG_LEVEL=debug\"",
 		"PrivateTmp=yes", "ProtectHome=yes", "NoNewPrivileges=yes", "ProtectSystem=strict",
 		"ReadWritePaths=\"/var/lib/heartbeat\"",
-		"BindReadOnlyPaths=\"/srv/media:/media\"",
+		"BindReadOnlyPaths=\"/srv/media\":\"/media\"",
 		"EnvironmentFile=/run/nas-secrets/api-key",
 		"Requires=nas-v2-report.service", "After=nas-v2-report.service",
 		"Restart=on-failure")
@@ -266,7 +266,7 @@ func TestSystemdProjectionCLI(t *testing.T) {
 		"Image=\"example.invalid/web:1\"",
 		"Pull=missing",
 		"Network=nas-v2-net-web.network",
-		"PublishPort=\"127.0.0.1:8080:8080/tcp\"",
+		"PublishPort=127.0.0.1:8080:8080/tcp",
 		"Volume=/srv/cache:/cache:rw",
 		"ReadOnly=true", "NoNewPrivileges=true")
 	requireFileContains(t, files, root, "units/nas-v2-activate-web-main.socket",
@@ -446,7 +446,7 @@ func TestSystemdAttachmentsCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
-		`BindReadOnlyPaths="/srv/media:/media"`,
+		`BindReadOnlyPaths="/srv/media":"/media"`,
 		`EnvironmentFile=-/run/nas-secrets/env`,
 		`LoadCredential=token:/run/nas-secrets/token`,
 		`LoadCredential=cache:/run/nas-secrets/cache%%25bin`,
@@ -464,7 +464,7 @@ func TestSystemdAttachmentsCLI(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &writableLines); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(writableLines, `BindPaths="/srv/media:/media"`) {
+	if !slices.Contains(writableLines, `BindPaths="/srv/media":"/media"`) {
 		t.Fatalf("writable storage did not render BindPaths: %v", writableLines)
 	}
 
@@ -478,7 +478,7 @@ func TestSystemdAttachmentsCLI(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &fileLines); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{`BindReadOnlyPaths="-/run/nas-secrets/token:/run/token"`}; !slices.Equal(fileLines, want) {
+	if want := []string{`BindReadOnlyPaths="-/run/nas-secrets/token":"/run/token"`}; !slices.Equal(fileLines, want) {
 		t.Fatalf("file credential directives = %v, want %v", fileLines, want)
 	}
 
@@ -495,7 +495,7 @@ func TestSystemdAttachmentsCLI(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &requiredLines); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{`BindReadOnlyPaths="/run/nas-secrets/token:/run/cred/token"`}; !slices.Equal(requiredLines, want) {
+	if want := []string{`BindReadOnlyPaths="/run/nas-secrets/token":"/run/cred/token"`}; !slices.Equal(requiredLines, want) {
 		t.Fatalf("file credential directives = %v, want %v", requiredLines, want)
 	}
 
@@ -737,7 +737,7 @@ printf '[Container]\nImage=example.invalid/web:1\nNetwork=default.network\nVolum
 	requireFileContains(t, files, root, "quadlet/nas-v2-storefront-default.network", "NetworkName=default.network")
 	requireFileContains(t, files, root, "quadlet/nas-v2-storefront-data.volume", "VolumeName=data.volume")
 	requireFileContains(t, files, root, "units/nas-v2-storefront.target",
-		"Description=Storefront", "ExecStart=/run/current-system/sw/bin/true")
+		"Description=Storefront", "Requires=nas-v2-storefront-web.service")
 	if got := linkTargets(projection.Manifest.QuadletLinks); !slices.Equal(got,
 		[]string{"nas-v2-storefront-data.volume", "nas-v2-storefront-default.network", "nas-v2-storefront-web.container"}) {
 		t.Errorf("quadlet links = %v", got)

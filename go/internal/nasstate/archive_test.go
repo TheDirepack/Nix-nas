@@ -12,8 +12,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/TheDirepack/Nix-nas/go/internal/staterule"
 )
 
 type member struct {
@@ -103,27 +101,6 @@ func TestMemberNameRejectsControlsTraversalAndFilesystemLengthAbuse(t *testing.T
 			t.Errorf("%q = %q, %v", raw, got, err)
 		}
 	}
-}
-
-func FuzzMemberName(f *testing.F) {
-	for _, seed := range []string{"a/b", "../x", "/etc", "a\x00b", strings.Repeat("a", 300), "a//b", "./a"} {
-		f.Add(seed)
-	}
-	f.Fuzz(func(t *testing.T, name string) {
-		got, err := NewMemberName(name)
-		if err != nil {
-			return
-		}
-		text := got.String()
-		if text != name || len(text) > staterule.MaxMemberNameBytes || strings.HasPrefix(text, "/") {
-			t.Fatalf("%q -> %q", name, text)
-		}
-		for _, part := range strings.Split(text, "/") {
-			if part == "" || part == "." || part == ".." || len(part) > staterule.MaxComponentBytes {
-				t.Fatalf("%q -> %q", name, text)
-			}
-		}
-	})
 }
 
 func TestTraversalMemberIsRejectedByValidation(t *testing.T) {

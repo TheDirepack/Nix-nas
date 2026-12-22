@@ -16,7 +16,7 @@ if str(SERVICES) not in sys.path:
 from tests.test_v2_control import control_call, systemctl_fixture  # noqa: E402
 from tests.v2_reference import nas_v2_apply as v2apply  # noqa: E402
 from tests.v2_reference import nas_v2_editor as editor  # noqa: E402
-from tests import v2_reference_spec as v2spec  # noqa: E402
+from tests import v2_compile as v2spec  # noqa: E402
 
 SCHEMA = ROOT / "schemas" / "managed-services-v3.schema.json"
 

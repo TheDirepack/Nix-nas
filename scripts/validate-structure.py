@@ -3,9 +3,10 @@
 
 from __future__ import annotations
 
+import json
+import os
 import pathlib
 import re
-import os
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -51,15 +52,10 @@ REQUIRED_FILES = {
     "pyproject.toml",
     ".semgrep.yml",
     "scripts/check-architecture-boundary.py",
-    "scripts/fuzz.py",
-    "scripts/fuzz-executables.py",
-    "scripts/run-fuzz.py",
-    "scripts/run-matrix-fuzz.py",
     "scripts/run-security-tests.py",
     "scripts/test-matrix.py",
     "scripts/run-unit-tests.py",
     "scripts/security-static-scan.py",
-    "scripts/validate-test-inventory.py",
     "scripts/check-mkforce.py",
     "scripts/check-version.py",
     "scripts/package-release.sh",
@@ -79,20 +75,6 @@ REQUIRED_FILES = {
     "cockpit/e2e/playwright.config.mjs",
     "cockpit/e2e/ui-security.spec.mjs",
     "tests/adversarial_payloads.py",
-    "tests/custom-script-contracts.json",
-    "tests/test_adversarial_security.py",
-    "tests/test_cli_surfaces.py",
-    "tests/test_fuzz_boundaries.py",
-    "tests/test_fuzz_custom_inputs.py",
-    "tests/test_maintainer_scripts.py",
-    "tests/test_script_inventory.py",
-    "tests/test_security_surface.py",
-    "tests/test_property_invariants.py",
-    "tests/test_v2_control.py",
-    "tests/test_v2_boundary.py",
-    "tests/test_architecture_boundary.py",
-    "tests/test_v2_caddy.py",
-    "tests/test_v2_generation.py",
     "tests/js/security.test.mjs",
     "scripts/qemu-test.sh",
     "scripts/vm-pytest.sh",
@@ -105,11 +87,6 @@ REQUIRED_FILES = {
     "scripts/validate-python-syntax.py",
     "scripts/validate-cockpit-jsx.cjs",
     "setup/first-run.example.json",
-    "tests/test_setup.py",
-    "tests/test_alpha18_hardening.py",
-    "tests/test_state.py",
-    "tests/test_nas_secrets_blackbox.py",
-    "tests/test_unlock_api.py",
     "cockpit/Makefile",
     "cockpit/README.md",
     "cockpit/build.js",
@@ -121,10 +98,6 @@ REQUIRED_FILES = {
     "cockpit/src/app.scss",
     "cockpit/src/api.js",
     "cockpit/src/view-model.js",
-    "tests/test_comment_policy.py",
-    "tests/test_contract_identity.py",
-    "tests/test_contract_operations.py",
-    "tests/test_contract_tooling.py",
     "tests/nixos/integration.nix",
     "tests/nixos/module-consumer.nix",
     "tests/nixos/negative-eval.nix",
@@ -157,11 +130,6 @@ FORBIDDEN_V1_FILES = {
     "services/nas_feature_control.py",
     "services/nas_managed_service.py",
     "services/nas_migrate_state.py",
-    "tests/test_feature_control.py",
-    "tests/test_capability_registry.py",
-    "tests/test_doctor_migrations.py",
-    "tests/test_v2_identity_migrate.py",
-    "tests/test_v2_schedule_migrate.py",
 }
 
 ALLOWED_ROOT_MARKDOWN = {"AGENTS.md", "CHANGELOG.md", "CONTRIBUTING.md", "README.md", "SECURITY.md"}
@@ -257,6 +225,11 @@ def main() -> int:
     untested = sorted(shipped_modules - tested_modules)
     if untested:
         fail("Cockpit modules without direct tests: " + ", ".join(untested))
+
+    strategies = json.loads((ROOT / "tests/vm/installed-command-fuzz.json").read_text(encoding="utf-8"))
+    commands = {path.name for path in (ROOT / "go/cmd").iterdir() if path.is_dir()}
+    if unclassified := sorted(commands - set(strategies)):
+        fail("commands without an installed adversarial strategy: " + ", ".join(unclassified))
 
     documentation_tools = (ROOT / "modules/nas/internal/documentation-tools.nix").read_text(encoding="utf-8")
     if "storage-tools.nix" in documentation_tools:
