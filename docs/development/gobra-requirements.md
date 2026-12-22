@@ -951,7 +951,7 @@ Each group edits only its own subsection. Format: `ID | mutation | reported erro
 | GOBRA-V2P-04, single port | `Listener` accepts a single port with different bounds | Postcondition might not hold: `res == ListenerSpec(...)`. Checked by `--check-negative`. |
 | GOBRA-V2P-04, port bounds | `Listener` admits ports outside 1..65535 | Postcondition might not hold: `res == ListenerSpec(...)`. Checked by `--check-negative`. |
 | GOBRA-V2P-04, protocol | `Listener` admits protocols other than TCP or UDP | Postcondition might not hold: `res == ListenerSpec(...)`. Checked by `--check-negative`. |
-| GOBRA-V2P-10, PCI length | `pciSelector` admits a longer selector | Postcondition might not hold: `res == pciAt(s)`. Checked by `--check-negative`. |
+| GOBRA-V2P-10, PCI length | `PCISelector` admits a longer selector | Postcondition might not hold: `res == pciAt(s)`. Checked by `--check-negative`. |
 | GOBRA-V2P-10, PCI hex digit | `isHexByte` rejects uppercase digits | Postcondition might not hold: `res == hexByteSpec(c)`. Checked by `--check-negative`. |
 | GOBRA-V2P-10, PCI grammar | `Accelerator` drops the mode requirement of a VM | Postcondition might not hold: `res == AcceleratorSpec(...)`. Checked by `--check-negative`. |
 | GOBRA-V2P-11, unknown condition | `Dependency` admits an unknown condition | Postcondition might not hold: `res == DependencySpec(...)`. Checked by `--check-negative`. |

@@ -21,6 +21,13 @@ decreases
 pure func overlaps(a, b PortClaim) bool {
 	return a.Protocol == b.Protocol && a.First <= b.Last && b.First <= a.Last
 }
+
+// Claims that do not overlap have no port in common.
+ghost
+requires a.First <= a.Last && b.First <= b.Last && !overlaps(a, b) && b.holds(protocol, port)
+ensures !a.holds(protocol, port)
+decreases
+func apart(a, b PortClaim, protocol string, port int) {}
 @*/
 
 // Overlap returns the first claim that shares a port with c, or -1. A listener
@@ -30,7 +37,7 @@ pure func overlaps(a, b PortClaim) bool {
 // @ requires acc(claims, 1/2) && forall j int :: { claims[j] } 0 <= j && j < len(claims) ==> claims[j].First <= claims[j].Last
 // @ ensures acc(claims, 1/2) && -1 <= res && res < len(claims)
 // @ ensures res >= 0 ==> overlaps(claims[res], c)
-// @ ensures res < 0 ==> forall j, port int :: { claims[j].holds(c.Protocol, port), c.holds(c.Protocol, port) } 0 <= j && j < len(claims) && c.holds(c.Protocol, port) ==> !claims[j].holds(c.Protocol, port)
+// @ ensures res < 0 ==> forall j int :: { claims[j] } 0 <= j && j < len(claims) ==> !overlaps(claims[j], c)
 // @ decreases
 func Overlap(claims []PortClaim, c PortClaim) (res int) {
 	// @ invariant acc(claims, 1/2)
