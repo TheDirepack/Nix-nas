@@ -2,6 +2,7 @@
 
 (() => {
   const form = document.getElementById("unlock-form");
+  const controls = document.getElementById("unlock-controls");
   const input = document.getElementById("unlock-password");
   const button = document.getElementById("unlock-submit");
   const status = document.getElementById("unlock-status");
@@ -81,5 +82,6 @@
     input.focus();
   });
 
+  controls.disabled = false;
   refresh();
 })();

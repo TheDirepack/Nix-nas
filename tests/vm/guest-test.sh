@@ -1502,7 +1502,7 @@ wait_active nas-v2-vm-oci-probe.service
 [[ -L /run/containers/systemd/nas-v2-vm-oci-probe.container ]] || fail "OCI Quadlet projection is missing"
 [[ -L /run/containers/systemd/nas-v2-net-vm-oci-probe.network ]] || fail "OCI isolated-network projection is missing"
 grep -F 'Image="localhost/nas-v2-vm-probe:v1"' /run/containers/systemd/nas-v2-vm-oci-probe.container >/dev/null
-grep -F 'PublishPort="127.0.0.1:18088:8080/tcp"' /run/containers/systemd/nas-v2-vm-oci-probe.container >/dev/null
+grep -xF 'PublishPort=127.0.0.1:18088:8080/tcp' /run/containers/systemd/nas-v2-vm-oci-probe.container >/dev/null
 podman network exists nas-v2-vm-oci-probe
 wait_http http://127.0.0.1:18088
 [[ "$(curl --fail --silent --show-error http://127.0.0.1:18088)" == "nas-v2-oci-v1" ]] ||
