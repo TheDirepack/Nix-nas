@@ -1016,6 +1016,7 @@ if ((check_negative && !failed)); then
     check_mutation route 's/ || rooted {/ {/' 'RegisterSpec(registered, canonical) == RegisterOK' 'Assert might fail'
     check_mutation route 's/^\t\tif !Declared(listed, capability) {/\t\tif false {/' 'res == AuthSpec(mode, named, capability, listed)'
     check_mutation route 's/^\tif named {/\tif false {/' 'res == AuthSpec(mode, named, capability, listed)'
+    check_mutation path 's/if Beneath(roots\[i\], path) || Beneath(path, roots\[i\]) {/if Beneath(roots[i], path) {/' '!OverlapSpec(roots[j], path)' 'Loop invariant might not be preserved'
     finish_negative
   fi
 
@@ -1193,6 +1194,10 @@ if ((check_negative && !failed)); then
     check_mutation field "s/return Line(s) \&\& indexFrom(s, ':', 0) == len(s) }/return Line(s) }/" "absent(s, ':', 0, len(s))"
     check_mutation field "s/ || indexFrom(s, '@', sign+1) != len(s) ||/ ||/" 'MailSpec(s, at, dot)'
     check_mutation field 's/return len(s) > 5 \&\& .*/return len(s) > 5/' 'syspath.CleanSpec(s) && 5 < len(s)'
+    check_mutation source 's/after < len(s) \&\& s\[after\] == .=. \&\& !v2policy.Contains/i == 0 \&\& after < len(s) \&\& s[after] == 0x3d \&\& !v2policy.Contains/' '!foreignAt(s, j, known)' 'Loop invariant might not be preserved'
+    check_mutation source "s/s\[i\] != ':' \&\& s\[i\] != '\/' \&\& s\[i\] != '@' {/s[i] != ':' \&\& s[i] != '\/' \&\& s[i] != '@' \&\& s[i] != ' ' {/" 'imageByte(s[j])' 'Loop invariant might not be preserved'
+    check_mutation source "s/if i > 0 \&\& s\[i\] == '\/' \&\& (s\[i-1\] == ':' || s\[i-1\] == '\/') {/if false {/" "s[j-1] != ':' && s[j-1] != '/'" 'Loop invariant might not be preserved'
+    check_mutation source 's/ \&\& wordIn(s, 0, at, Alnum, FileBytes)$//' 'WordInSpec(s, 0, colon, Alnum, FileBytes)'
     finish_negative
   fi
 

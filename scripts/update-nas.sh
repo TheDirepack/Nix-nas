@@ -631,6 +631,16 @@ fi
 echo "Building without activation..."
 nixos-rebuild build --flake "$flake_ref" --show-trace
 
+# A refused application source would stop every managed service at activation.
+for desired_state in /var/lib/nas-control/services /var/lib/nas-control/services.yaml; do
+  if [[ -e "$desired_state" ]]; then
+    echo "Checking the application files against the candidate..."
+    ./result/sw/bin/nas-v2 validate --sources --spec "$desired_state" \
+      --schema ./result/etc/nas-control/managed-services-v3.schema.json >/dev/null
+    break
+  fi
+done
+
 if $apply; then
   # Reject a dangling system profile before activation: readlink -f resolves a
   # dangling link to a nonempty path whose target does not exist, so an empty

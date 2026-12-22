@@ -152,3 +152,33 @@ func Contained(root, value string) (res PathFault) {
 	// @ cleanHasNoDotSegment(value)
 	return PathOK
 }
+
+/*@
+// OverlapSpec holds when one path contains the other.
+ghost
+decreases
+pure func OverlapSpec(a, b string) bool { return BeneathSpec(a, b) || BeneathSpec(b, a) }
+@*/
+
+// Protected returns the first root that path lies in or contains, or -1.
+// Mounting either one gives a workload the files of the root.
+//
+// @ requires syspath.CleanSpec(path)
+// @ requires acc(roots, 1/2) && forall j int :: { roots[j] } 0 <= j && j < len(roots) ==> syspath.CleanSpec(roots[j])
+// @ ensures acc(roots, 1/2) && -1 <= res && res < len(roots)
+// @ ensures res >= 0 ==> OverlapSpec(roots[res], path)
+// @ ensures res < 0 ==> forall j int :: { roots[j] } 0 <= j && j < len(roots) ==> !OverlapSpec(roots[j], path)
+// @ decreases
+func Protected(roots []string, path string) (res int) {
+	// @ invariant acc(roots, 1/2)
+	// @ invariant forall j int :: { roots[j] } 0 <= j && j < len(roots) ==> syspath.CleanSpec(roots[j])
+	// @ invariant 0 <= i && i <= len(roots)
+	// @ invariant forall j int :: { roots[j] } 0 <= j && j < i ==> !OverlapSpec(roots[j], path)
+	// @ decreases len(roots) - i
+	for i := 0; i < len(roots); i++ {
+		if Beneath(roots[i], path) || Beneath(path, roots[i]) {
+			return i
+		}
+	}
+	return -1
+}

@@ -44,7 +44,7 @@ class V2LibvirtTests(unittest.TestCase):
         source.write_text(
             xml
             or """<domain type="kvm">
-  <name>demo-vm</name>
+  <name>demo</name>
   <memory unit="MiB">1024</memory>
   <vcpu>2</vcpu>
   <os><type arch="x86_64">hvm</type></os>
@@ -90,7 +90,7 @@ class V2LibvirtTests(unittest.TestCase):
                 source, name, rendered = libvirt.render_domain_xml(effective, "demo", service)
 
         domain = ET.fromstring(rendered)
-        self.assertEqual(name, "demo-vm")
+        self.assertEqual(name, "demo")
         self.assertEqual(source.name, "domain.xml")
         memory_source = required(domain.find("memoryBacking/source"))
         memory_access = required(domain.find("memoryBacking/access"))
@@ -116,7 +116,7 @@ class V2LibvirtTests(unittest.TestCase):
 
     def test_conflicting_memory_backing_fails_closed(self):
         xml = """<domain type="kvm">
-  <name>demo-vm</name>
+  <name>demo</name>
   <memoryBacking><source type="file"/><access mode="private"/></memoryBacking>
   <devices/>
 </domain>
@@ -156,7 +156,7 @@ class V2LibvirtTests(unittest.TestCase):
 
     def test_duplicate_pci_hostdev_is_rejected(self):
         xml = """<domain type="kvm">
-  <name>demo-vm</name>
+  <name>demo</name>
   <devices>
     <hostdev mode="subsystem" type="pci" managed="yes">
       <source><address domain="0x0000" bus="0x03" slot="0x00" function="0x0"/></source>
@@ -169,11 +169,11 @@ class V2LibvirtTests(unittest.TestCase):
             effective, service, app_root = self.fixture(root, xml=xml)
             with (
                 mock.patch.object(libvirt, "APP_ROOT", app_root),
-                self.assertRaisesRegex(libvirt.LibvirtProjectionError, "already present"),
+                self.assertRaisesRegex(libvirt.LibvirtProjectionError, "<hostdev>"),
             ):
                 libvirt.render_domain_xml(effective, "demo", service)
 
-    def run_vm(self, command: str, *, domain: str = "demo-vm"):
+    def run_vm(self, command: str, *, domain: str = "demo"):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             virsh = root / "virsh"
@@ -211,8 +211,8 @@ class V2LibvirtTests(unittest.TestCase):
         result, commands = self.run_vm("vm-stop")
         self.assertEqual(result.returncode, 2)
         self.assertIn("did not shut down gracefully", result.stderr)
-        self.assertEqual(commands[:2], ["domstate demo-vm", "shutdown demo-vm"])
-        self.assertTrue(all(command == "domstate demo-vm" for command in commands[2:]))
+        self.assertEqual(commands[:2], ["domstate demo", "shutdown demo"])
+        self.assertTrue(all(command == "domstate demo" for command in commands[2:]))
 
     def test_option_shaped_domain_is_rejected_before_invoking_virsh(self):
         result, commands = self.run_vm("vm-stop", domain="--help")
@@ -239,7 +239,7 @@ class V2LibvirtTests(unittest.TestCase):
         self.assertIn("Requires=libvirtd.service", unit)
         self.assertIn(" vm-start --config ", unit)
         self.assertIn(" vm-stop --config ", unit)
-        self.assertEqual(descriptor["domain"], "demo-vm")
+        self.assertEqual(descriptor["domain"], "demo")
         self.assertEqual(descriptor["virsh"], "/nix/store/libvirt/bin/virsh")
         self.assertIn(output / "vm/demo.xml", files)
         self.assertIn("nas-v2-demo.service", manifest["ownedUnits"])

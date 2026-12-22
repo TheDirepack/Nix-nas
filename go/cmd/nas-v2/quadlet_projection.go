@@ -365,42 +365,6 @@ func quadletPolicyLines(state quadletProjectionInput, network networkEffective, 
 	return slices.Concat([]string{"Network=" + reference}, publication, storage, credentials, quadletResourceLines(service.Resources), sandbox, accelerators), nil
 }
 
-// quadletKeys are the keys of a Quadlet source that V2 writes itself. An
-// entry ending in "*" stands for every key that starts with it.
-var quadletKeys = []struct{ key, detail string }{
-	{"ServiceName", "override ServiceName"},
-	{"Network", "declare Network; V2 owns network policy"},
-	{"PublishPort", "declare PublishPort; V2 owns listener exposure"},
-	{"PodmanArgs", "declare PodmanArgs; V2 owns generated Podman flags"},
-}
-
-var strictQuadletKeys = []string{
-	"ReadOnly", "NoNewPrivileges", "AddCapability", "DropCapability", "Tmpfs", "AddDevice", "Protect*", "Private*",
-	"Restrict*", "DeviceAllow", "DevicePolicy", "Privileged", "SecurityOpt", "UsernsMode", "Rootfs", "Init", "Mount",
-	"Volume", "SeccompProfile", "LabelDisable", "SecurityLabelDisable", "Limit*",
-}
-
-func checkQuadletSource(text string, strict bool) error {
-	if inputrule.HasSection(text, "Install") {
-		return errors.New("managed Quadlet sources may not contain an [Install] section")
-	}
-	for _, owned := range quadletKeys {
-		if inputrule.Assigns(text, owned.key, false) {
-			return errors.New("managed Quadlet sources may not " + owned.detail)
-		}
-	}
-	if !strict {
-		return nil
-	}
-	for _, entry := range strictQuadletKeys {
-		key, open := strings.CutSuffix(entry, "*")
-		if inputrule.Assigns(text, key, open) {
-			return errors.New("managed Quadlet source declares container security fields that conflict with V2 strict sandboxing")
-		}
-	}
-	return nil
-}
-
 func readQuadletSource(appRoot, id, source string) (string, error) {
 	if filepath.Ext(source) != ".container" {
 		return "", errors.New("V2 quadlet runtime currently supports .container sources only")
@@ -469,8 +433,8 @@ func projectQuadlet(state quadletProjectionInput, network networkEffective, appR
 	}
 	switch service.Runtime.Type {
 	case "oci":
-		if !v2request.SafeDirectiveValue(service.Runtime.Image) {
-			return "", errors.New("OCI image contains a forbidden control character")
+		if !inputrule.Image(service.Runtime.Image) {
+			return "", errors.New("OCI image is not an image reference")
 		}
 		pull := cmp.Or(service.Runtime.Pull, "missing")
 		if pull != "missing" && pull != "always" && pull != "never" {

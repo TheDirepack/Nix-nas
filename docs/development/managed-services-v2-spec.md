@@ -660,7 +660,15 @@ runtime:
   source: /var/lib/nas-control/apps/example/example.container
 ```
 
-The native Quadlet remains application authority. V2 projects only generic additions such as:
+The native Quadlet describes the container itself, in every sandbox mode only
+with the keys listed in `quadletSourceKeys` (`cmd/nas-v2/source_admission.go`).
+A key outside the list is refused, among them `Exec*` in `[Service]`,
+`PodmanArgs`, `GlobalArgs`, `ContainersConfModule`, `Pod`, `AddDevice`,
+`AddCapability`, `EnvironmentFile` and `Secret`. `Volume=` takes a named volume,
+never a host path. A continuation line may not look like a key, a section or a
+comment, because systemd and Podman could read it differently.
+
+V2 projects only generic additions such as:
 
 - storage;
 - network;
@@ -678,7 +686,11 @@ runtime:
   source: /var/lib/nas-control/apps/example/compose.yaml
 ```
 
-The application's Compose file remains authority.
+The Compose file describes the containers. `admitCompose` checks it before the
+Compose provider reads it, in every sandbox mode: only listed fields, image
+references, named or anonymous volumes and `tmpfs`. Ports, host networking,
+bind mounts, devices, added capabilities, driver options, and `secrets` or
+`configs` are refused; the V2 document declares them.
 
 V2 generates a secondary override for generic resources/mounts/network/devices where needed.
 
@@ -701,6 +713,13 @@ V2 may project:
 - generic startup/shutdown relationships.
 
 V2 must never infer that removing a service means deleting persistent VM disks.
+
+The domain is named after the service, `<id>` or `nas-v2-<id>`, so V2 cannot stop
+another owner's machine. Host devices, host directories, QEMU arguments, an
+emulator or script path, security labels and block devices are refused in the
+XML; attach storage and PCI devices in V2. No path in the XML may lie in or
+contain a protected directory (GOBRA-V2P-15). The backing file that a disk image
+names in its own header is not checked.
 
 ### 10.7 Direct OCI
 

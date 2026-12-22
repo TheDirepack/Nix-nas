@@ -63,10 +63,10 @@ func runtimeProjectionDiagnostic(t *testing.T, status int, input string, want st
 }
 
 const vmDomainFixture = `<domain type="kvm">
-  <name>demo-vm</name>
+  <name>demo</name>
   <memory unit="MiB">512</memory>
   <devices>
-    <emulator>/usr/bin/qemu-system-x86_64</emulator>
+    <controller type="scsi"/>
   </devices>
 </domain>
 `
@@ -117,12 +117,12 @@ func TestVMProjectCLISuccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Domain != "demo-vm" || result.Source != resolved {
+	if result.Domain != "demo" || result.Source != resolved {
 		t.Fatalf("unexpected header %+v", result)
 	}
 	xml := string(result.XML)
 	for _, part := range []string{
-		"<name>demo-vm</name>",
+		"<name>demo</name>",
 		`<memoryBacking><source type="memfd"/><access mode="shared"/></memoryBacking>`,
 		`<filesystem type="mount" accessmode="passthrough"><driver type="virtiofs"/><source dir="/srv/nas/demo/data"/><target dir="data"/><readonly/></filesystem>`,
 		`<hostdev mode="subsystem" type="pci" managed="yes"><source><address domain="0x0000" bus="0x41" slot="0x00" function="0x0"/></source></hostdev>`,
@@ -139,7 +139,7 @@ func TestVMProjectCLISuccess(t *testing.T) {
 func TestVMProjectCLISynthesizesDevicesSection(t *testing.T) {
 	appRoot := t.TempDir()
 	const noDevices = `<domain type="kvm">
-  <name>demo-vm</name>
+  <name>demo</name>
 </domain>
 `
 	packet := vmProjectInput(t, appRoot, noDevices, func(packet map[string]any) {
@@ -164,7 +164,7 @@ func TestVMProjectCLISynthesizesDevicesSection(t *testing.T) {
 func TestVMProjectCLIExtendsSelfClosingDevices(t *testing.T) {
 	appRoot := t.TempDir()
 	const selfClosing = `<domain type="kvm">
-  <name>demo-vm</name>
+  <name>demo</name>
   <devices/>
 </domain>
 `
@@ -178,22 +178,6 @@ func TestVMProjectCLIExtendsSelfClosingDevices(t *testing.T) {
 		t.Fatalf("self-closing devices element was not expanded: %s", xml)
 	}
 }
-
-const vmDomainWithTag = `<domain type="kvm">
-  <name>demo-vm</name>
-  <devices>
-    <filesystem type="mount" accessmode="passthrough"><target dir="data"/></filesystem>
-  </devices>
-</domain>
-`
-
-const vmDomainWithHostdev = `<domain type="kvm">
-  <name>demo-vm</name>
-  <devices>
-    <hostdev mode="subsystem" type="pci"><source><address domain="0x0000" bus="0x41" slot="0x00" function="0x0"/></source></hostdev>
-  </devices>
-</domain>
-`
 
 func TestVMProjectCLIRejections(t *testing.T) {
 	defaultVMArgs := func(appRoot string) []string {
@@ -255,12 +239,12 @@ func TestVMProjectCLIRejections(t *testing.T) {
 			service := packet["services"].(map[string]any)["demo"].(map[string]any)
 			service["runtime"].(map[string]any)["source"] = "/tmp/elsewhere/domain.xml"
 		}, defaultVMArgs, "VM source must exist beneath its managed app root"},
-		{"XML directive", `<!DOCTYPE domain><domain type="kvm"><name>demo-vm</name></domain>`, "", nil, defaultVMArgs,
+		{"XML directive", `<!DOCTYPE domain><domain type="kvm"><name>demo</name></domain>`, "", nil, defaultVMArgs,
 			"unsafe VM domain XML: directives are forbidden"},
 		{"XML root", "<machine/>", "", nil, defaultVMArgs, "VM domain XML root must be <domain>"},
-		{"duplicate name", `<domain type="kvm"><name>demo-vm</name><name>demo-vm</name></domain>`, "", nil, defaultVMArgs,
+		{"duplicate name", `<domain type="kvm"><name>demo</name><name>demo</name></domain>`, "", nil, defaultVMArgs,
 			"VM domain XML must contain exactly one non-empty <name>"},
-		{"unsafe name", `<domain type="kvm"><name>-demo</name></domain>`, "", nil, defaultVMArgs, "VM domain name is unsafe"},
+		{"unsafe name", `<domain type="kvm"><name>-demo</name></domain>`, "", nil, defaultVMArgs, `VM domain name "-demo"`},
 		{"missing storage resource", vmDomainFixture, "", func(packet map[string]any) {
 			service := packet["services"].(map[string]any)["demo"].(map[string]any)
 			service["storage"] = []any{map[string]any{"resource": "nope", "mountTag": "data"}}
@@ -274,11 +258,12 @@ func TestVMProjectCLIRejections(t *testing.T) {
 			service := packet["services"].(map[string]any)["demo"].(map[string]any)
 			service["storage"] = []any{map[string]any{"resource": "data"}}
 		}, defaultVMArgs, "VM storage attachments require mountTag"},
-		{"duplicate mount tag", vmDomainWithTag, "", func(packet map[string]any) {
+		{"duplicate mount tag", vmDomainFixture, "", func(packet map[string]any) {
 			service := packet["services"].(map[string]any)["demo"].(map[string]any)
-			service["storage"] = []any{map[string]any{"resource": "data", "mountTag": "data"}}
+			attachment := map[string]any{"resource": "data", "mountTag": "data"}
+			service["storage"] = []any{attachment, attachment}
 		}, defaultVMArgs, `VM virtiofs mount tag "data" is already used`},
-		{"incompatible memory backing", `<domain type="kvm"><name>demo-vm</name><memoryBacking><source type="file"/></memoryBacking></domain>`, "",
+		{"incompatible memory backing", `<domain type="kvm"><name>demo</name><memoryBacking><source type="file"/></memoryBacking></domain>`, "",
 			func(packet map[string]any) {
 				service := packet["services"].(map[string]any)["demo"].(map[string]any)
 				service["storage"] = []any{map[string]any{"resource": "data", "mountTag": "data"}}
@@ -295,12 +280,11 @@ func TestVMProjectCLIRejections(t *testing.T) {
 				map[string]any{"mode": "passthrough", "device": "pci:zz"},
 			}}
 		}, defaultVMArgs, "VM accelerators require passthrough mode and an explicit PCI selector"},
-		{"duplicate accelerator", vmDomainWithHostdev, "", func(packet map[string]any) {
+		{"duplicate accelerator", vmDomainFixture, "", func(packet map[string]any) {
 			service := packet["services"].(map[string]any)["demo"].(map[string]any)
-			service["resources"] = map[string]any{"accelerators": []any{
-				map[string]any{"mode": "passthrough", "device": "pci:0000:41:00.0"},
-			}}
-		}, defaultVMArgs, `VM PCI device "pci:0000:41:00.0" is already present in domain XML`},
+			accelerator := map[string]any{"mode": "passthrough", "device": "pci:0000:41:00.0"}
+			service["resources"] = map[string]any{"accelerators": []any{accelerator, accelerator}}
+		}, defaultVMArgs, `VM PCI device "pci:0000:41:00.0" is attached twice`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			appRoot := t.TempDir()
@@ -594,7 +578,7 @@ func TestQuadletProjectCLIRejections(t *testing.T) {
 		}, want: "accelerator device must be beneath /dev"},
 		{name: "image control character", mutate: func(packet map[string]any) {
 			packetService(packet, "web")["runtime"] = map[string]any{"type": "oci", "image": "example.invalid/web:1\n"}
-		}, want: "OCI image contains a forbidden control character"},
+		}, want: "OCI image is not an image reference"},
 		{name: "pull policy", mutate: func(packet map[string]any) {
 			packetService(packet, "web")["runtime"] = map[string]any{"type": "oci", "image": "example.invalid/web:1", "pull": "sometimes"}
 		}, want: "OCI pull policy is invalid"},
@@ -670,15 +654,15 @@ func TestQuadletProjectCLISourceRejections(t *testing.T) {
 		{name: "unsupported extension", relative: "web/app.service", content: "[Unit]\n",
 			want: "V2 quadlet runtime currently supports .container sources only"},
 		{name: "install section", content: "[Container]\nImage=example.invalid/custom:2\n[Install]\nWantedBy=default.target\n",
-			want: "managed Quadlet sources may not contain an [Install] section"},
+			want: "that managed Quadlet sources may not contain: [Install]"},
 		{name: "service name override", content: "[Container]\nImage=example.invalid/custom:2\nServiceName=custom\n",
-			want: "managed Quadlet sources may not override ServiceName"},
+			want: "managed Quadlet sources may not set ServiceName"},
 		{name: "network declaration", content: "[Container]\nImage=example.invalid/custom:2\nNetwork=host\n",
-			want: "managed Quadlet sources may not declare Network; V2 owns network policy"},
+			want: "managed Quadlet sources may not set Network"},
 		{name: "publish port declaration", content: "[Container]\nImage=example.invalid/custom:2\nPublishPort=8080:80/tcp\n",
-			want: "managed Quadlet sources may not declare PublishPort; V2 owns listener exposure"},
+			want: "managed Quadlet sources may not set PublishPort"},
 		{name: "podman args declaration", content: "[Container]\nImage=example.invalid/custom:2\nPodmanArgs=--rm\n",
-			want: "managed Quadlet sources may not declare PodmanArgs; V2 owns generated Podman flags"},
+			want: "managed Quadlet sources may not set PodmanArgs"},
 		{name: "strict sandbox conflict", content: "[Container]\nImage=example.invalid/custom:2\nReadOnly=true\n",
 			mutate: func(packet map[string]any) {
 				packetService(packet, "web")["sandbox"] = map[string]any{"mode": "strict"}
@@ -990,9 +974,9 @@ func TestComposeProjectCLIRejections(t *testing.T) {
 			packetService(packet, "demo")["sandbox"] = map[string]any{"mode": "strict", "writablePaths": []any{"/srv/extra"}}
 		}, want: "strict sandbox writablePaths must use explicit storage or tmpfs attachments"},
 		{name: "strict conflicting field", yaml: "services:\n  web:\n    image: example.invalid/web:1\n    privileged: true\n  worker:\n    image: example.invalid/worker:1\n",
-			want: "declares security fields that conflict with V2 strict sandboxing: privileged"},
+			want: `sets privileged`},
 		{name: "strict host volume", yaml: "services:\n  web:\n    image: example.invalid/web:1\n    volumes: [\"/host/data:/data\"]\n  worker:\n    image: example.invalid/worker:1\n",
-			want: "declares host volume"},
+			want: "is not a named volume"},
 		{name: "relative tmpfs", mutate: func(packet map[string]any) {
 			packetService(packet, "demo")["sandbox"] = map[string]any{"mode": "strict", "tmpfs": []any{map[string]any{"path": "cache"}}}
 		}, want: "Compose tmpfs path must be an absolute safe path"},
@@ -1058,7 +1042,7 @@ func TestComposeProjectCLIRejections(t *testing.T) {
 			route["target"].(map[string]any)["host"] = "0.0.0.0"
 		}, want: `isolated Compose route "ui" must use a loopback host target`},
 		{name: "source declares ports", yaml: "services:\n  web:\n    image: example.invalid/web:1\n    ports: [\"80:80\"]\n  worker:\n    image: example.invalid/worker:1\n",
-			want: "declares V2-owned network fields: ports"},
+			want: "publishes ports"},
 		{name: "host with restrictions", mutate: func(packet map[string]any) {
 			service := withIsolatedNetwork(packet, "demo")
 			service["network"] = map[string]any{"mode": "host", "outboundDefault": "deny"}
@@ -1109,7 +1093,7 @@ func TestComposeProjectCLIRejections(t *testing.T) {
 			}
 		}, want: `conflicts with an existing tcp/8443 publication`},
 		{name: "strict host volume mapping", yaml: "services:\n  web:\n    image: example.invalid/web:1\n    volumes:\n      - {type: bind, source: /host/x, target: /data}\n  worker:\n    image: example.invalid/worker:1\n",
-			want: "declares host volume map[source:/host/x"},
+			want: "is not a named volume"},
 		{name: "unknown flag", args: func(appRoot string) []string {
 			return []string{"compose-project", "--bogus"}
 		}, status: 2, want: "flag provided but not defined"},

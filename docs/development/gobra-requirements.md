@@ -293,6 +293,7 @@ Not verified: the flock, the owner-record file, `exec.Cmd` and the journal's JSO
 | GOBRA-V2P-12 | units a document may own | `v2service.Unit`, `Owned`, `ReservedUnit`; `v2spec.validateRuntime`; `cmd/nas-v2` `reconcileOwnable`, `systemdProjector.owner`, `runtimeProjection.unit`, `reconcileLifecycle.units` | `Unit == (syspath.UnitSpec(u) && unitSuffixSpec(u) && !ReservedUnitSpec(u) && !generatedSpec(u))`: a `runtime.type: systemd` unit is a valid unit name of the six types that is neither reserved for the appliance (the init system, `sshd`, `caddy`, `firewalld`, `nftables`, `dbus`, `cockpit-*`, `postgresql`, `podman`, ZFS, the Authentik worker and migration units, and the unlock, setup, bootstrap, first-start, Caddy, firewall, management-guard, installation, managed-services, protected-services and secret units; the units V2 adopts by design stay allowed) nor in the `nas-v2-` namespace of generated units (`runtime-unit`). `Owned == (valid && (generated || !reserved))`: the projection and the reconciler link, start and stop only units for which `Owned` holds, and only `nas-protected-services.target` is additionally allowed as a drop-in target | `syspath.NewUnit` (verified); the denylist is a list of prefixes, so a new appliance unit must be added to `ReservedUnitSpec` and `ReservedUnit` together; an allowlist is not possible because `runtime.type: systemd` admits any packaged native unit (`managed-services-v2-spec.md` §10.1) | A |
 | GOBRA-V2P-13 | one listener per host port | `v2service.Overlap`, `OtherOwner`; `v2spec.registerListener`, `checkPublications` | `Overlap < 0` implies no port of the new range is held by an earlier claim of the same protocol; `OtherOwner < 0` implies every claim that holds the route port belongs to the same service | `v2spec` collects the claims | A |
 | GOBRA-V2P-14 | start order without cycles | `v2service.Ordered`; `v2spec.validateDependencies` | `Ordered < 0` implies every dependency goes to a strictly smaller nonnegative rank, so no cycle exists; the search that proposes the ranks is not trusted | `v2spec` lists every declared edge | A |
+| GOBRA-V2P-15 | host paths of the appliance | `v2policy.Protected`; `v2spec.CheckWorkloadPath`, `validateAttachments`; `nas-v2` `admitVMPath` | `Protected < 0` implies the path neither lies in nor contains any of the given roots | `v2spec` holds the list of roots and resolves symbolic links before the check | A |
 
 Not verified: symlink resolution of host paths, the percent-decoding and case folding of route paths, and JSON schema validation.
 
@@ -309,8 +310,10 @@ Text from outside the control plane is admitted by these scanners and not by reg
 | GOBRA-IN-05 | keys of an administrator's Quadlet file | `Assigns`, `HasSection` | the result is true exactly when some line assigns the key or opens the section, in any letter case and with any run of bytes outside printable ASCII around it, so no spelling hides a refused key | none | A |
 | GOBRA-IN-06 | Compose variable substitution | `Substitutes` | true exactly when an odd run of `$` precedes `{`, a letter or `_` | the substitution syntax of Compose | A |
 | GOBRA-IN-07 | one-line values | `Line`, `BasicPassword`, `Mail` | an accepted value is nonempty and has no control byte; a password has no `:`; an address has one `@` with text before it and a dot inside its domain | none | A |
+| GOBRA-IN-08 | keys of an application's Quadlet source | `UnknownKey`; `nas-v2` `checkQuadletSource` | the result 0, 0 implies that no line assigns a key outside the given list, whatever blanks surround it and even if a parser reads the line as a continuation | `nas-v2` splits the source into sections and holds the lists | A |
+| GOBRA-IN-09 | images and volumes | `Image`, `NamedVolume` | an image reference starts with a letter or digit, holds only the bytes of a reference and no transport such as `dir:/path`; a volume name before `:` is a word and never a path | none | A |
 
-**Counts (all of §2):** 153 tier-A and 25 tier-B requirements, 1 requirement (GOBRA-IDN-13) in tier C and 1 retired row (GOBRA-STATE-02); 20 tier-C exclusions (§3.2).
+**Counts (all of §2):** 156 tier-A and 25 tier-B requirements, 1 requirement (GOBRA-IDN-13) in tier C and 1 retired row (GOBRA-STATE-02); 20 tier-C exclusions (§3.2).
 
 ## 3. Feasibility tiers
 
@@ -1044,6 +1047,11 @@ Each group edits only its own subsection. Format: `ID | mutation | reported erro
 | GOBRA-CKP-06, update operation | `NewUpdateOperation` admits every nonempty name | Postcondition might not hold: `s == "preview" \|\| s == "sync" \|\| s == "apply"`. Checked by `--check-negative`. |
 | GOBRA-CKP-06, note | `NewNote` admits NUL | Postcondition might not hold: `nulFree(s)`. Checked by `--check-negative`. |
 | GOBRA-CKP-06, device | `NewDevice` admits NUL | Postcondition might not hold: `nulFree(s)`. Checked by `--check-negative`. |
+| GOBRA-IN-08, later line | `UnknownKey` reads only the first line | Loop invariant might not be preserved: `!foreignAt(s, j, known)`. Checked by `--check-negative`. |
+| GOBRA-IN-09, space | `Image` admits a space | Loop invariant might not be preserved: `imageByte(s[j])`. Checked by `--check-negative`. |
+| GOBRA-IN-09, transport | `Image` admits `dir:/path` | Loop invariant might not be preserved: `s[j-1] != ':' && s[j-1] != '/'`. Checked by `--check-negative`. |
+| GOBRA-IN-09, host path | `NamedVolume` admits a path as the name | Postcondition might not hold: `WordInSpec(s, 0, colon, Alnum, FileBytes)`. Checked by `--check-negative`. |
+| GOBRA-V2P-15, containing path | `Protected` admits a directory above a protected one | Loop invariant might not be preserved: `!OverlapSpec(roots[j], path)`. Checked by `--check-negative`. |
 
 ### 8.11 Requirements without a negative control
 

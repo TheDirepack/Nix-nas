@@ -260,6 +260,11 @@ func namespaceComposeBundle(id, owner string, unitLines []string, raw map[string
 		if inputrule.Assigns(text, "ContainerName", false) {
 			return nil, nil, fmt.Errorf("Compose source for %q sets container_name; remove it so V2 can provide collision-free native names", id)
 		}
+		for _, key := range importedForbidden {
+			if inputrule.Assigns(text, key, true) {
+				return nil, nil, fmt.Errorf("Podlet output %q sets %s, which can run host commands", name, key)
+			}
+		}
 		text = rewriteQuadletRelationships(text, mapping)
 		namespaced := mapping[name]
 		switch filepath.Ext(namespaced) {
