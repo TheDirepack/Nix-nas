@@ -55,8 +55,58 @@ func TestLockStopsWritersBeforeUnmountAndUnload(t *testing.T) {
 		"systemctl stop nas-protected-services.target",
 		"zfs get -H -o value mounted tank/nas",
 		"zfs unmount tank/nas",
+		"zfs get -H -o value mounted tank/nas",
 		"zfs get -H -o value keystatus tank/nas",
 		"zfs unload-key -r tank/nas",
+		"zfs get -H -o value keystatus tank/nas",
+		"rm -f -- " + a.KeyFile,
+	})
+}
+
+func TestLockPreservesStagedKeyWhenStateCannotBeConfirmed(t *testing.T) {
+	for _, tc := range []struct{ name, property, state, unchanged string }{
+		{"unknown mount", "mounted", "unknown", ""},
+		{"empty mount", "mounted", "", ""},
+		{"multiline mount", "mounted", "no\nyes", ""},
+		{"unknown key", "keystatus", "unknown", ""},
+		{"empty key", "keystatus", "", ""},
+		{"multiline key", "keystatus", "unavailable\navailable", ""},
+		{"unmount had no effect", "mounted", "yes", "unmount"},
+		{"unload had no effect", "keystatus", "available", "unload-key"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, trace := fixture(t)
+			t.Setenv("NAS_ZFS_TEST_PROPERTY", tc.property)
+			t.Setenv("NAS_ZFS_TEST_VALUE", tc.state)
+			t.Setenv("NAS_ZFS_TEST_UNCHANGED", tc.unchanged)
+			if err := a.lock(context.Background()); err == nil || !strings.Contains(err.Error(), tc.property) {
+				t.Fatalf("want a %s error, got %v", tc.property, err)
+			}
+			data, err := os.ReadFile(trace)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(data), "rm -f") {
+				t.Fatal("lock attempted to remove the staged key")
+			}
+		})
+	}
+}
+
+func TestLockAcceptsAnAlreadyUnmountedDatasetWithNoLoadedKey(t *testing.T) {
+	a, trace := fixture(t)
+	t.Setenv("NAS_ZFS_TEST_MOUNTED", "no")
+	t.Setenv("NAS_ZFS_TEST_PROPERTY", "keystatus")
+	t.Setenv("NAS_ZFS_TEST_VALUE", "unavailable")
+	if err := a.lock(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	assertTrace(t, trace, []string{
+		"zfs get -H -o value encryption tank/nas",
+		"systemctl stop nas-managed-services-dirty.path nas-managed-services-reconcile.path",
+		"systemctl stop nas-protected-services.target",
+		"zfs get -H -o value mounted tank/nas",
+		"zfs get -H -o value keystatus tank/nas",
 		"rm -f -- " + a.KeyFile,
 	})
 }
@@ -167,11 +217,17 @@ if [ "${0##*/}:$1" = zpool:import ] && [ -n "$NAS_ZFS_TEST_IMPORT_RACE" ]; then
   exit 1
 fi
 [ "${0##*/}:$1" = zpool:list ] && [ -n "$NAS_ZFS_TEST_EXPORTED" ] && [ ! -f "$NAS_ZFS_TEST_RACED" ] && exit 1
+if [ "${0##*/}" = zfs ] && [ "$1" = get ] && [ "$5" = "$NAS_ZFS_TEST_PROPERTY" ]; then
+  printf '%s\n' "$NAS_ZFS_TEST_VALUE"
+  exit 0
+fi
 case "$1:$5" in
   get:encryption) echo "${NAS_ZFS_TEST_ENCRYPTION:-aes-256-gcm}" ;;
-  get:mounted) echo "${NAS_ZFS_TEST_MOUNTED:-yes}" ;;
+  get:mounted) if [ -f "$NAS_ZFS_TEST_TRACE.unmounted" ]; then echo no; else echo "${NAS_ZFS_TEST_MOUNTED:-yes}"; fi ;;
   get:mountpoint) echo /tank ;;
-  get:keystatus) echo available ;;
+  get:keystatus) if [ -f "$NAS_ZFS_TEST_TRACE.unloaded" ]; then echo unavailable; else echo available; fi ;;
+  unmount:*) if [ "$NAS_ZFS_TEST_UNCHANGED" != unmount ]; then touch "$NAS_ZFS_TEST_TRACE.unmounted"; fi ;;
+  unload-key:*) if [ "$NAS_ZFS_TEST_UNCHANGED" != unload-key ]; then touch "$NAS_ZFS_TEST_TRACE.unloaded"; fi ;;
 esac
 `
 		if err := os.WriteFile(path, []byte(script), 0o700); err != nil {

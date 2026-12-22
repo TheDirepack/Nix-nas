@@ -235,19 +235,33 @@ func (a *app) evictKey(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if mounted == "yes" {
+	switch mounted {
+	case "yes":
 		if err := a.retryZFS(ctx, "unmount", a.cfg().Dataset); err != nil {
 			return err
 		}
+		if err := a.requireProperty(ctx, "mounted", "no"); err != nil {
+			return err
+		}
+	case "no":
+	default:
+		return fmt.Errorf("unexpected ZFS mounted property: %q", mounted)
 	}
 	status, err := a.getProperty(ctx, "keystatus")
 	if err != nil {
 		return err
 	}
-	if status != "available" {
+	switch status {
+	case "available":
+		if err := a.retryZFS(ctx, "unload-key", "-r", a.cfg().Dataset); err != nil {
+			return err
+		}
+		return a.requireProperty(ctx, "keystatus", "unavailable")
+	case "unavailable":
 		return nil
+	default:
+		return fmt.Errorf("unexpected ZFS keystatus property: %q", status)
 	}
-	return a.retryZFS(ctx, "unload-key", "-r", a.cfg().Dataset)
 }
 
 // @ requires ctx != nil

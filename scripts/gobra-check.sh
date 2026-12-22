@@ -61,8 +61,9 @@ module_path=github.com/TheDirepack/Nix-nas/go
 # trusted stubs and the job configuration, so a result is reusable exactly
 # when all of those, this script (which holds the mutations) and the verifier
 # build are unchanged.
-unit_key() {
-  local kind=$1 package=$2 dir import
+unit_key() (
+  set -o pipefail
+  local kind=$1 package=$2 dir import native imports
   local -A seen=()
   local -a queue=("$package")
   while ((${#queue[@]})); do
@@ -70,20 +71,32 @@ unit_key() {
     queue=("${queue[@]:1}")
     [[ -z "${seen[$dir]:-}" ]] || continue
     seen[$dir]=1
+    if ! imports=$(find "$dir" -maxdepth 1 -type f \( -name '*.go' ! -name '*_test.go' -o -name '*.gobra' \) \
+      -exec bash -c '
+        pattern=$1
+        shift
+        grep -ohE "$pattern" "$@" || [[ $? == 1 ]]
+      ' bash "$module_path/[[:alnum:]_./-]+" {} + | sed "s|^$module_path/||" | sort -u); then
+      printf 'gobra-check: could not discover proof dependencies in %s\n' "$dir" >&2
+      return 1
+    fi
     while IFS= read -r import; do
+      [[ -n "$import" ]] || continue
       [[ -d "$import" && -z "${seen[$import]:-}" ]] && queue+=("$import")
-    done < <(find "$dir" -maxdepth 1 -name '*.go' ! -name '*_test.go' -exec \
-      grep -ohE "\"$module_path/[^\"]+\"" {} + 2>/dev/null | tr -d '"' | sed "s|^$module_path/||" | sort -u)
+    done <<<"$imports"
   done
   {
     printf 'unit %s %s\nverifier %s %s\n' "$kind" "$package" "${NAS_GOBRA_RUNTIME:-auto}" "$image"
+    if [[ "${NAS_GOBRA_RUNTIME:-auto}" != docker ]] && native=$(command -v gobra); then
+      sha256sum -- "$native" || return
+    fi
     for dir in "${!seen[@]}"; do
-      find "$dir" -maxdepth 1 -type f \( -name '*.go' ! -name '*_test.go' -o -name gobra.json \) -print0
-    done | sort -z | xargs -0 -r sha256sum
-    find verification -type f -print0 | sort -z | xargs -0 -r sha256sum
-    sha256sum gobra-mod.json go.mod "$self"
+      find "$dir" -maxdepth 1 -type f \( -name '*.go' ! -name '*_test.go' -o -name '*.gobra' -o -name gobra.json \) -print0 || return
+    done | sort -z | xargs -0 -r sha256sum || return
+    find verification -type f -print0 | sort -z | xargs -0 -r sha256sum || return
+    sha256sum gobra-mod.json go.mod go.sum "$self"
   } | sha256sum | cut -c1-64
-}
+)
 
 # Measured CI seconds per unit (run 49198325907). Shards are packed longest
 # first from these, so a stale figure can only unbalance shards, never drop a
@@ -179,24 +192,54 @@ if [[ "${1:-}" == --shard || "${1:-}" == --list-shard ]]; then
     fi
     units+=("negative $package")
   done
+  if ! discovered=$(find . -path ./verification -prune -o -name gobra.json -printf '%h\n' | sed 's|^\./||' | sort); then
+    printf 'gobra-check: could not discover proof jobs\n' >&2
+    exit 2
+  fi
+  declare -A baseline_jobs=()
   while IFS= read -r package; do
+    [[ -n "$package" ]] || continue
+    baseline_jobs["$package"]=1
     units+=("baseline $package")
-  done < <(find . -path ./verification -prune -o -name gobra.json -printf '%h\n' | sed 's|^\./||' | sort)
+  done <<<"$discovered"
+  for package in "${negative_packages[@]}"; do
+    if [[ ! -v baseline_jobs["$package"] ]]; then
+      printf 'gobra-check: proof discovery omitted %s\n' "$package" >&2
+      exit 2
+    fi
+  done
   declare -a load=()
   for ((shard = 0; shard < count; shard++)); do
     load[shard]=0
   done
   assigned=()
+  declare -A remaining=()
+  for unit in "${units[@]}"; do
+    remaining["$unit"]=1
+  done
+  if ! ordered=$(for unit in "${units[@]}"; do
+    printf '%d\t%s\n' "${unit_seconds[$unit]:-60}" "$unit"
+  done | sort -t $'\t' -k1,1nr -k2,2); then
+    printf 'gobra-check: could not order proof units\n' >&2
+    exit 2
+  fi
   while IFS=$'\t' read -r seconds unit; do
+    if [[ ! "$seconds" =~ ^[1-9][0-9]*$ || -z "$unit" || ! -v remaining["$unit"] ]]; then
+      printf 'gobra-check: invalid or duplicate proof unit in shard plan\n' >&2
+      exit 2
+    fi
+    unset 'remaining[$unit]'
     lightest=0
     for ((shard = 1; shard < count; shard++)); do
       ((load[shard] < load[lightest])) && lightest=$shard
     done
     load[lightest]=$((load[lightest] + seconds))
     ((lightest == index)) && assigned+=("$unit")
-  done < <(for unit in "${units[@]}"; do
-    printf '%d\t%s\n' "${unit_seconds[$unit]:-60}" "$unit"
-  done | sort -t $'\t' -k1,1nr -k2,2)
+  done <<<"$ordered"
+  if ((${#remaining[@]} != 0)); then
+    printf 'gobra-check: shard plan omitted proof units\n' >&2
+    exit 2
+  fi
   units=("${assigned[@]}")
   cache_dir="${NAS_GOBRA_CACHE_DIR:-}"
   if [[ -n "$cache_dir" ]]; then
@@ -401,11 +444,23 @@ if ((!skip_baseline)); then
   fi
 fi
 
+matches_negative_diagnostic() {
+  local source=$1 kind=$2 assertion=$3 log=$4
+  GOBRA_DIAGNOSTIC="(/${source}\\.go:[0-9]+:[0-9]+> $kind)" GOBRA_ASSERTION="$assertion" awk '
+    /Error at: </ { targeted = $0 ~ ENVIRON["GOBRA_DIAGNOSTIC"] }
+    /Gobra found/ { targeted = 0 }
+    targeted && index($0, ENVIRON["GOBRA_ASSERTION"]) { matched = 1 }
+    /Gobra found [0-9]+ errors?\./ { summaries++ }
+    /Gobra found 1 errors?\./ { expected_count = 1 }
+    END { exit !(matched && expected_count && summaries == 1) }
+  ' "$log"
+}
+
 if ((check_negative && !failed)); then
   declare -A checked_sources=()
   check_mutation() {
     local source="$1" edit="$2" assertion="$3" kind="${4:-Postcondition might not hold}"
-    local log="$fixture_root/$1.log"
+    local log="$fixture_root/$1.log" rc=0
     local original="$fixture_root/baseline/$source.go" candidate="$source_root/$negative_job/$source.go"
     sed "$edit" "$original" >"$candidate"
     printf '== gobra: deliberate violation in %s.go\n' "$source"
@@ -414,14 +469,15 @@ if ((check_negative && !failed)); then
       failed=1
       return
     fi
-    if verify_job "$source_root" "$negative_job" >"$log" 2>&1; then
+    verify_job "$source_root" "$negative_job" >"$log" 2>&1 || rc=$?
+    cat "$log"
+    if ((rc == 0)); then
       printf 'gobra-check: verifier unexpectedly accepted the mutation in %s.go\n' "$source" >&2
       failed=1
-    fi
-    cat "$log"
-    if ! grep -Eq "/${source}\.go:[0-9]+:[0-9]+> $kind" "$log" ||
-      ! grep -Fq "$assertion" "$log" ||
-      ! grep -Eq 'Gobra found 1 errors?\.' "$log"; then
+    elif ((rc != 1)); then
+      printf 'gobra-check: verifier did not complete the mutation in %s.go (status %d)\n' "$source" "$rc" >&2
+      failed=1
+    elif ! matches_negative_diagnostic "$source" "$kind" "$assertion" "$log"; then
       printf 'gobra-check: expected only the targeted error in %s.go\n' "$source" >&2
       failed=1
     fi
@@ -483,7 +539,7 @@ if ((check_negative && !failed)); then
   fi
 
   if [[ "$negative_job" == internal/hostfs ]]; then
-    check_mutation hostfs 's/child, err := unix\.Openat(fd, part, directoryFlags, 0)/child, err := unix.Openat(fd, part, unix.O_PATH, 0)/' 'unix.OpenFlags(fd) == directoryFlags' 'Loop invariant might not be preserved'
+    check_mutation hostfs 's/child, err := unix\.Openat(fd, part, directoryFlags, 0)/child, err := unix.Openat(fd, part, unix.O_PATH, 0)/' 'unix.OpenFlags(fd) == requiredDirectoryFlags' 'Loop invariant might not be preserved'
     check_mutation hostfs '/^func openParent/,/^func / s/p\.IsZero() || p\.IsRoot()/p.IsZero()/' '!p.IsRoot()'
     check_mutation hostfs '/^func move/,/^func / s/if dst\.IsZero() || dst\.IsRoot() {/if false {/' 'a.IsClean()' 'Precondition of call dst.Dir\(\) might not hold'
     check_mutation hostfs 's/return move(src, dst, nil)/return nil/' 'unix.NonReplacing()'
@@ -499,7 +555,7 @@ if ((check_negative && !failed)); then
     check_mutation cmdexec '/^func (r \*OS) Run(/,/^}/ s/.*@ publicCommand(c).*//' 'low(' 'Precondition of call c.Argv\(\) might not hold'
     check_mutation cmdexec 's/^\tif !secretOut {$/\tif true {/' 'secretOut ==> res.Stdout == nil'
     check_mutation cmdexec '/^func (c Command) Argv/,/^}/ s/out := \[\]string{string(c.prog)}/out := []string{""}/' 'out[0] == string(c.prog)' 'Loop invariant might not be established'
-    check_mutation cmdexec '/^func (r \*OS) InstallSecret/,/^}/ s/string(Sudo), "-n", "--"/string(Sudo), "--"/' 'argv[1] == "-n"' 'Precondition of call r\.run\(.*might not hold'
+    check_mutation cmdexec '/^func permitsSecretStdin/,/^}/ s/argv\[1\] == "-n" \&\& //' 'argv[1] == "-n"'
     finish_negative
   fi
 
@@ -535,6 +591,7 @@ if ((check_negative && !failed)); then
     check_mutation password 's/if !utf8.Valid(buf) {/if false {/' 'res.ValidSpec()'
     check_mutation password '/^func failLine/,/^}/ s/zero(buf)//' 'buf[i] == 0'
     check_mutation secret '/^func grow/,/^}/ s/zero(dst)//' 'dst[i] == 0'
+    check_mutation secret '/^func (s Secret) Destroy/,/^}/ s/zero(s\.b\.data)//' 'previous[i] == 0' 'Assert might fail'
     check_mutation collector '/) Wipe() {/,/^}/ s/zero(c.data)//' 'c.wiped()'
     check_mutation http "/) CutLine() /,/^}/ s/indexByte('\\\\n')/indexByte('x')/" "v[at] == '\\n'" 'Precondition of call splitLine\(.*might not hold'
     check_mutation payload_builder '/^func LoginLine/,/^}/ s/if !password.isText() {/if false {/' '(err == nil) == password.TextSpec()'

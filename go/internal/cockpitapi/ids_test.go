@@ -73,6 +73,9 @@ func TestIdentifierErrorsNameTheInput(t *testing.T) {
 
 func TestPeerPolicyAdmitsOnlyRootAndCaddy(t *testing.T) {
 	policy := NewPeerPolicy(995, true)
+	if _, ok := policy.Authorize(PeerCredential{}); ok {
+		t.Fatal("missing peer credentials were treated as root")
+	}
 	for uid, want := range map[uint32]bool{0: true, 995: true, 1000: false, 994: false, 4294967295: false} {
 		if _, ok := policy.Authorize(NewPeerCredential(uid)); ok != want {
 			t.Errorf("uid %d: %v", uid, ok)
