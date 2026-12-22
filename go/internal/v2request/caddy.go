@@ -139,6 +139,8 @@ func SafeCaddyWord(value string) (safe bool) {
 	return len(value) > 0
 }
 
+// CaddyWordByte accepts printable ASCII that has no meaning to the Caddy lexer.
+//
 // @ ensures ok == (33 <= c && c <= 126 && c != '"' && c != 39 && c != 96 && c != 92 && c != '#' && c != '{' && c != '}')
 // @ decreases
 // @ pure
