@@ -15,7 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Breaking:** the Managed Services V2 runtime `exec` is removed. Use `oci` or `python`, or package the program as a NixOS unit and adopt it with `systemd`. `nas-update` stops before it activates anything if the desired state still uses `exec` or an old `python` field.
 
 - **Breaking:** V2 translates a Compose file to Quadlet itself. Podman Compose, Podlet and the import cache are gone. The containers share one isolated network by default and find each other by their Compose service name. `depends_on` conditions, health checks, `restart` and stop times keep their meaning. `networks`, `network_mode`, `container_name`, `extends` and resource limits in the source are now refused; the V2 document has them.
-- Go is updated to 1.27.5 (#421).
+- Go is updated to 1.27.5 (#421) and the `golang.org/x` modules to their latest releases (#422). CopyParty is updated to 1.20.29 (#424).
 - Every Gobra proof job checks the consistency of the encoding, except six that the pinned verifier cannot encode (#413).
 - The appliance is built from NixOS 26.11. NixOS 26.05 gets no security fixes after 2026-12-31 (#420). `system.stateVersion` stays as it is.
 - `nas-update` no longer runs a script of the fetched revision as `root`, and refuses an `http://` or `git://` upstream (#240).
