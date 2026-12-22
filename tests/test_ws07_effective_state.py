@@ -54,7 +54,7 @@ def valid_effective_content(desired_text: str | None = None) -> dict:
     text = desired_text or valid_desired_text()
     desired_bytes = text.encode("utf-8")
     effective = v2spec.compile_document(
-        v2spec.parse_yaml_text(text, source="<test>"),
+        v2spec.parse_yaml_text(text),
         v2spec.load_schema(SCHEMA),
     )
     effective["provenance"] = {"desiredSha256": hashlib.sha256(desired_bytes).hexdigest()}
