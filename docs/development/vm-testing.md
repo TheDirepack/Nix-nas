@@ -84,7 +84,7 @@ serial capture, deterministic machine definition, and failure logs.
 The installer test proves the setup from an official NixOS installer rather
 than booting a test-driver machine directly. It:
 
-1. downloads the current minimal x86_64 ISO from the configured NixOS 26.05
+1. downloads the current minimal x86_64 ISO from the configured NixOS 26.11
    channel;
 2. downloads and verifies the ISO SHA-256 checksum;
 3. extracts the ISO kernel, initrd, and boot arguments for a reliable serial
@@ -235,7 +235,7 @@ and Nix store paths. QEMU user networking provides this by default.
 |---|---:|---|
 | `NAS_QEMU_CACHE_DIR` | `$XDG_CACHE_HOME/nixos-nas-qemu` | ISO, extracted boot files, disks, and logs. |
 | `NAS_QEMU_STATE_DIR` | `$NAS_QEMU_CACHE_DIR/state` | VM disks and console logs. |
-| `NAS_NIXOS_CHANNEL` | `nixos-26.05` | Installer channel. |
+| `NAS_NIXOS_CHANNEL` | `nixos-26.11` | Installer channel. |
 | `NAS_NIXOS_ISO_URL` | channel minimal ISO | Alternate official/local ISO URL. |
 | `NAS_NIXOS_ISO_SHA256` | downloaded sidecar | Explicit trusted ISO checksum. |
 | `NAS_QEMU_MEMORY_MIB` | `8192` | Installed VM memory. |

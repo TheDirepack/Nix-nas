@@ -601,7 +601,7 @@ jobs:
           checksum_url="$(curl --fail --silent --show-error --location \
             --proto '=https' --proto-redir '=https' --retry 3 --retry-all-errors \
             --max-time 60 --output "$checksum_file" --write-out '%{url_effective}' \
-            https://channels.nixos.org/nixos-26.05/latest-nixos-minimal-x86_64-linux.iso.sha256)"
+            https://channels.nixos.org/nixos-26.11/latest-nixos-minimal-x86_64-linux.iso.sha256)"
           sha256="$(awk 'NR == 1 {print $1}' "$checksum_file")"
           [[ "$sha256" =~ ^[0-9a-fA-F]{64}$ ]] || { echo "Invalid official installer checksum" >&2; exit 1; }
           [[ "$checksum_url" =~ ^https://releases\.nixos\.org/[^[:space:]]+\.iso\.sha256$ ]] || {
@@ -736,7 +736,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/nixos-nas-qemu/*.iso
-          key: ${{ env.CI_CACHE_SCHEMA }}-nixos-26.05-media-${{ runner.os }}-${{ needs.prepare.outputs.installer-iso-sha256 }}
+          key: ${{ env.CI_CACHE_SCHEMA }}-nixos-26.11-media-${{ runner.os }}-${{ needs.prepare.outputs.installer-iso-sha256 }}
       - name: Set up Nix with KVM
         uses: ./.github/actions/setup-nix-ci
         with:
@@ -849,7 +849,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/nixos-nas-qemu/*.iso
-          key: ${{ env.CI_CACHE_SCHEMA }}-nixos-26.05-media-${{ runner.os }}-${{ needs.prepare.outputs.installer-iso-sha256 }}
+          key: ${{ env.CI_CACHE_SCHEMA }}-nixos-26.11-media-${{ runner.os }}-${{ needs.prepare.outputs.installer-iso-sha256 }}
       - name: Set up Nix with KVM
         uses: ./.github/actions/setup-nix-ci
         with:

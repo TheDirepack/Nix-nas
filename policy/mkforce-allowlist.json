@@ -17,7 +17,7 @@
       "path": "modules/nas/config/host-platform.nix",
       "setting": "nixpkgs.config.allowUnfreePredicate",
       "count": 1,
-      "reason": "NixOS 26.05 sets nixpkgs.config read-only for allowUnfree; host-platform must force the GPU allowlist predicate."
+      "reason": "NixOS sets nixpkgs.config read-only for allowUnfree; host-platform must force the GPU allowlist predicate."
     },
     {
       "path": "modules/nas/config/caddy-bootstrap.nix",

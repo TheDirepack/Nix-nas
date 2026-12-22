@@ -15,7 +15,7 @@ CACHE_DIR="${NAS_QEMU_CACHE_DIR:-$DEFAULT_CACHE_DIR}"
 STATE_DIR="${NAS_QEMU_STATE_DIR:-$CACHE_DIR/state}"
 CACHE_MARKER="$CACHE_DIR/.nas-qemu-cache"
 CACHE_MARKER_CONTENT="nixos-nas-qemu-cache-v1"
-NIXOS_CHANNEL="${NAS_NIXOS_CHANNEL:-nixos-26.05}"
+NIXOS_CHANNEL="${NAS_NIXOS_CHANNEL:-nixos-26.11}"
 ISO_URL="${NAS_NIXOS_ISO_URL:-https://channels.nixos.org/$NIXOS_CHANNEL/latest-nixos-minimal-x86_64-linux.iso}"
 ISO_SHA256="${NAS_NIXOS_ISO_SHA256:-}"
 SSH_PORT="${NAS_QEMU_SSH_PORT:-2222}"
@@ -75,7 +75,7 @@ Usage: scripts/qemu-test.sh [static|native|installer|persistent-start|persistent
 
   static     Run repository tests, Nix evaluation, and build the installable VM closure.
   native     Build and execute both runNixOSTest QEMU integration tests.
-  installer  Download/verify the NixOS 26.05 ISO, install the NAS into a fresh
+  installer  Download/verify the NixOS 26.11 ISO, install the NAS into a fresh
              QEMU disk, reboot it, and execute the in-guest full-stack suite.
   persistent-start
              Install the NAS into a reusable QEMU disk on first use and leave

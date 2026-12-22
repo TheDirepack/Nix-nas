@@ -42,12 +42,12 @@ NixOS default kernel and OpenZFS package select the matching ZFS module through
 the kernel package set. Keep that module and the utilities used by the initrd,
 mount guards, and backup tools on the same OpenZFS release. Review the upstream
 [Linux release status](https://www.kernel.org/) and the OpenZFS release's
-[`Linux-Maximum`](https://github.com/openzfs/zfs/blob/zfs-2.4.4/META) when
+[`Linux-Maximum`](https://github.com/openzfs/zfs/blob/zfs-2.4.5/META) when
 refreshing the reviewed Nixpkgs lock.
 
-The NixOS 26.05 release-branch revision in the lock provides Linux 6.18.64 and
-OpenZFS 2.4.4. Linux 7.3 is beyond that OpenZFS release's maximum. Linux 7.2 has
-reached end of life. Qualify both a fresh boot and a reboot after the existing
+The NixOS 26.11 release-branch revision in the lock provides Linux 6.18.70 and
+OpenZFS 2.4.5. That OpenZFS release
+supports Linux up to 7.3. Qualify both a fresh boot and a reboot after the existing
 package-upgrade rehearsal, including ZFS import and protected service readiness.
 
 ## CopyParty
@@ -257,7 +257,8 @@ installed-scan evidence, never by globally disabling rules.
 The official-ISO upgrade rehearsal pins nixpkgs revision
 `36f2e6c0b6b6de4e7269e8996cf2dbb9cb5a29ac` (NixOS 26.05, June 30,
 2026). It provides Syncthing 2.0.15, older than the reviewed lock's package.
-Keep the revision immutable so CI exercises the same old-to-new transition.
+The rehearsal is therefore also the upgrade from NixOS 26.05 to 26.11, and the
+modules must evaluate on both. Keep the revision immutable so CI exercises the same old-to-new transition.
 The shared test declaration lives in `tests/vm/package-upgrade-baseline.sh`.
 Install and initialize that baseline before promoting to the reviewed lock;
 downgrading an already-migrated native database is not an upgrade rehearsal.

@@ -2,7 +2,7 @@
   description = "NixOS NAS 0.1.27 appliance with ZFS, Authentik, CopyParty, on-demand services, and integrated operations";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
 
     copyparty = {
       url = "github:9001/copyparty";
@@ -100,16 +100,7 @@
         let
           pkgs = mkPkgs "x86_64-linux";
           vaultwardenBundle = pkgs.vaultwarden.override { dbBackend = "sqlite"; };
-          cockpitZfsBuildPackages = pkgs.buildPackages // {
-            yarn-berry = pkgs.buildPackages.yarn-berry.override {
-              nodejs = pkgs.buildPackages.nodejs_22;
-            };
-          };
-          cockpitZfsBundle = pkgs.cockpit-zfs.override {
-            nodejs = pkgs.nodejs_22;
-            yarn-berry = pkgs.yarn-berry.override { nodejs = pkgs.nodejs_22; };
-            buildPackages = cockpitZfsBuildPackages;
-          };
+          cockpitZfsBundle = import ./modules/nas/internal/cockpit-zfs.nix pkgs;
           # The integration VM enables TFTP, which adds partftpy to the
           # CopyParty runtime. Keep the exported core root aligned with the
           # package used by the VM service rather than exporting an incomplete

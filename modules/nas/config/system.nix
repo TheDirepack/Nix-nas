@@ -97,7 +97,8 @@ in
     # start. The SSO service is the sole Cockpit listener.
     systemd.sockets.cockpit.enable = false;
 
-    services.journald.extraConfig = ''
+    environment.etc."systemd/journald.conf.d/50-nas.conf".text = ''
+      [Journal]
       Storage=persistent
       SystemMaxUse=2G
       MaxRetentionSec=30day
