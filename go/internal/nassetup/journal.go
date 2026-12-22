@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -169,7 +170,7 @@ func (s *Setup) setupJournalBlocker(summary *journalSummary, storageVerified *bo
 	if !summary.firstRun() {
 		return "The first-run journal belongs to another operation or an unsupported version."
 	}
-	if !containsString(setupJournalStatuses, summary.Status) {
+	if !slices.Contains(setupJournalStatuses, summary.Status) {
 		return "The first-run journal has an unrecognized status " + strconv.Quote(summary.Status) + "."
 	}
 	verified := false
@@ -188,15 +189,6 @@ func (s *Setup) setupJournalBlocker(summary *journalSummary, storageVerified *bo
 		step = *summary.Step
 	}
 	return "Setup stopped at " + step + " and needs manual recovery."
-}
-
-func containsString(list []string, item string) bool {
-	for _, value := range list {
-		if value == item {
-			return true
-		}
-	}
-	return false
 }
 
 // loadJournal reads the first-run journal as a typed view plus the raw

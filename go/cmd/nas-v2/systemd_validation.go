@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -37,7 +38,7 @@ func projectionQuadlet(name string) bool {
 }
 
 func stageValidatorFiles(dir *os.Root, files map[string][]byte) error {
-	for _, path := range sortedFileNames(files) {
+	for _, path := range slices.Sorted(maps.Keys(files)) {
 		name := filepath.Base(path)
 		file, err := dir.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if errors.Is(err, os.ErrExist) {
@@ -55,19 +56,18 @@ func stageValidatorFiles(dir *os.Root, files map[string][]byte) error {
 }
 
 func validateQuadletSources(ctx context.Context, binary string, sources map[string][]byte, output string) (err error) {
-	// @ share err
 	if len(sources) == 0 {
 		return nil
 	}
 	if binary == "" {
 		return errors.New("Quadlet projection requires a Podman system generator binary")
 	}
-	dir /*@@@*/, err := os.MkdirTemp("", "nas-v2-quadlet-verify-")
+	dir, err := os.MkdirTemp("", "nas-v2-quadlet-verify-")
 	if err != nil {
 		return err
 	}
 	defer removeTreeInto(&err, dir)
-	root /*@@@*/, err := os.OpenRoot(dir)
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
@@ -83,16 +83,15 @@ func validateQuadletSources(ctx context.Context, binary string, sources map[stri
 }
 
 func verifyStagedUnits(ctx context.Context, tools systemdValidationTools, units, quadlets map[string][]byte) (err error) {
-	// @ share err
 	if len(units) == 0 && len(quadlets) == 0 {
 		return nil
 	}
-	dir /*@@@*/, err := os.MkdirTemp("", "nas-v2-systemd-verify-")
+	dir, err := os.MkdirTemp("", "nas-v2-systemd-verify-")
 	if err != nil {
 		return err
 	}
 	defer removeTreeInto(&err, dir)
-	root /*@@@*/, err := os.OpenRoot(dir)
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
@@ -117,7 +116,7 @@ func verifyStagedUnits(ctx context.Context, tools systemdValidationTools, units,
 		if !entry.Type().IsRegular() {
 			return fmt.Errorf("generated unit is not a regular file: %s", entry.Name())
 		}
-		args = append( /*@ perm(1/2), @*/ args, filepath.Join(dir, entry.Name()))
+		args = append(args, filepath.Join(dir, entry.Name()))
 	}
 	if len(args) == 1 {
 		return errors.New("Podman Quadlet generator returned no units")
@@ -135,7 +134,7 @@ func verifySystemdProjection(ctx context.Context, tools systemdValidationTools, 
 		case projectionQuadlet(path):
 			quadlets[path] = content
 		case filepath.Base(filepath.Dir(path)) == "vm" && filepath.Ext(path) == ".xml":
-			domains = append( /*@ perm(1/2), @*/ domains, path)
+			domains = append(domains, path)
 		}
 	}
 	if quadletOnly {
@@ -159,7 +158,7 @@ func verifySystemdProjection(ctx context.Context, tools systemdValidationTools, 
 func runSystemdValidation(ctx context.Context, args []string, input io.Reader, stderr io.Writer) int {
 	flags := flag.NewFlagSet("systemd-validate", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	var tools /*@@@*/ systemdValidationTools
+	var tools systemdValidationTools
 	flags.StringVar(&tools.analyzer, "analyzer", "", "pinned systemd-analyze executable")
 	flags.StringVar(&tools.quadlet, "quadlet", "", "pinned Quadlet generator executable")
 	flags.StringVar(&tools.libvirt, "libvirt", "", "pinned virt-xml-validate executable")
@@ -171,7 +170,7 @@ func runSystemdValidation(ctx context.Context, args []string, input io.Reader, s
 	if err == nil && len(raw) > maxEffectiveBytes {
 		err = errors.New("generated systemd validation input exceeds its size limit")
 	}
-	var files /*@@@*/ map[string][]byte
+	var files map[string][]byte
 	if err == nil {
 		err = json.Unmarshal(raw, &files)
 	}

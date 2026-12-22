@@ -55,7 +55,7 @@ func (element *domainElement) named(name string) []*domainElement {
 	if element != nil {
 		for _, child := range element.children {
 			if child.tag.Name.Space == "" && child.tag.Name.Local == name {
-				result = append( /*@ perm(1/2), @*/ result, child)
+				result = append(result, child)
 			}
 		}
 	}
@@ -109,9 +109,9 @@ func parseVMDomain(raw []byte) (*domainElement, error) {
 				root = element
 			} else {
 				parent := stack[len(stack)-1]
-				parent.children = append( /*@ perm(1/2), @*/ parent.children, element)
+				parent.children = append(parent.children, element)
 			}
-			stack = append( /*@ perm(1/2), @*/ stack, element)
+			stack = append(stack, element)
 		case xml.EndElement:
 			stack[len(stack)-1].end = tokenStart
 			stack = stack[:len(stack)-1]
@@ -175,7 +175,7 @@ func readVMDomain(appRoot, serviceID, path string) (string, []byte, error) {
 }
 
 func xmlAttribute(value string) string {
-	var buffer /*@@@*/ bytes.Buffer
+	var buffer bytes.Buffer
 	_ = xml.EscapeText(&buffer, []byte(value))
 	return buffer.String()
 }
@@ -212,7 +212,7 @@ func addVMStorage(additions *bytes.Buffer, effective vmProjectEffective, service
 }
 
 func addVMAccelerators(additions *bytes.Buffer, service vmProjectService, devices *domainElement) error {
-	var accelerators /*@@@*/ []struct{ Mode, Device string }
+	var accelerators []struct{ Mode, Device string }
 	if raw := service.Resources["accelerators"]; raw != nil {
 		if err := json.Unmarshal(raw, &accelerators); err != nil {
 			return err
@@ -256,7 +256,7 @@ func vmXMLWithAdditions(raw []byte, root, devices *domainElement, backing string
 	if len(additions) == 0 {
 		return raw
 	}
-	var result /*@@@*/ bytes.Buffer
+	var result bytes.Buffer
 	if devices == nil {
 		result.Write(raw[:root.end])
 		result.WriteString(backing)
@@ -331,7 +331,7 @@ func projectVM(effective vmProjectEffective, id, appRoot string) (vmProjectResul
 			return vmProjectResult{}, errors.New("VM virtiofs attachments require compatible memoryBacking source=memfd and access=shared")
 		}
 	}
-	var additions /*@@@*/ bytes.Buffer
+	var additions bytes.Buffer
 	if err := addVMStorage(&additions, effective, service, devices); err != nil {
 		return vmProjectResult{}, err
 	}
@@ -354,10 +354,10 @@ func runVMProject(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 		return 2
 	}
 	if *id == "" || flags.NArg() != 0 {
-		flags.Usage() /*@ as flag.UsageSpec @*/
+		flags.Usage()
 		return 2
 	}
-	var effective /*@@@*/ vmProjectEffective
+	var effective vmProjectEffective
 	err := decodeDescriptor(stdin, &effective)
 	if err == nil {
 		var result vmProjectResult

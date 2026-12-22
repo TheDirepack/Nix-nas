@@ -56,9 +56,6 @@ func rootFromEnv(lookup func(string) (string, bool), euid int) string {
 	return ProductionRoot
 }
 
-// KnownClasses returns the sorted operation class names.
-func KnownClasses() []string { return oplockrule.Classes() }
-
 // OperationBusyError reports that another privileged mutation owns the lock.
 type OperationBusyError struct{ Message string }
 

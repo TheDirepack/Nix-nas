@@ -102,7 +102,7 @@ func readSessionDescriptor(path string) (sessionDescriptor, error) {
 	if !info.Mode().IsRegular() || info.Size() > maxBytes {
 		return sessionDescriptor{}, errors.New("session descriptor must be a bounded regular file")
 	}
-	var descriptor /*@@@*/ sessionDescriptor
+	var descriptor sessionDescriptor
 	if err := decodeDescriptor(io.LimitReader(file, maxBytes), &descriptor); err != nil {
 		return sessionDescriptor{}, fmt.Errorf("session descriptor or volume template fields are invalid: %w", err)
 	}
@@ -139,7 +139,7 @@ func (instance sessionInstance) names() (unit, container string) {
 	prefix := "nas-v2-session-" + instance.Service
 	user := ""
 	if instance.User != "" {
-		digest /*@@@*/ := sha256.Sum256([]byte(instance.User))
+		digest := sha256.Sum256([]byte(instance.User))
 		user = fmt.Sprintf("-u%x", digest[:6])
 	}
 	return prefix + user + "@" + instance.Instance + ".service", prefix + user + "-" + instance.Instance
@@ -174,7 +174,7 @@ func sessionVolumeArgs(volumes []sessionVolume, instance sessionInstance) ([]str
 		if err != nil {
 			return nil, err
 		}
-		args = append( /*@ perm(1/2), @*/ args, "--volume", resolved+":"+filepath.Clean(volume.Target)+":"+volume.Access)
+		args = append(args, "--volume", resolved+":"+filepath.Clean(volume.Target)+":"+volume.Access)
 	}
 	return args, nil
 }
@@ -197,12 +197,12 @@ func (descriptor sessionDescriptor) startArgs(instance sessionInstance) ([]strin
 		"--label", "io.nixos-nas.v2.instance=" + instance.Instance,
 	}
 	if instance.User != "" {
-		args = append( /*@ perm(1/2), @*/ args, "--label", "io.nixos-nas.v2.user="+instance.User)
+		args = append(args, "--label", "io.nixos-nas.v2.user="+instance.User)
 	}
-	args = append( /*@ perm(1/2), @*/ args, descriptor.RunArgs...)
-	args = append( /*@ perm(1/2), @*/ args, volumes...)
-	args = append( /*@ perm(1/2), @*/ args, "--", descriptor.Image)
-	return append( /*@ perm(1/2), @*/ args, descriptor.Command...), nil
+	args = append(args, descriptor.RunArgs...)
+	args = append(args, volumes...)
+	args = append(args, "--", descriptor.Image)
+	return append(args, descriptor.Command...), nil
 }
 
 type sessionCommand struct {
@@ -213,14 +213,14 @@ type sessionCommand struct {
 
 func (ioStreams sessionCommand) run(ctx context.Context, timeout time.Duration, executable string, args ...string) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()                                                 /*@ as context.CancelSpec @*/
+	defer cancel()
 	cmd := exec.CommandContext(ctx, executable, []string(args)...) // #nosec G204 G702 -- the generated descriptor selects the native tools and preset argv
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = ioStreams.input, ioStreams.output, ioStreams.errors
 	err := cmd.Run()
 	if ctx.Err() != nil {
 		return 2, ctx.Err()
 	}
-	var status /*@@@*/ *exec.ExitError
+	var status *exec.ExitError
 	if errors.As(err, &status) && status.ExitCode() >= 0 {
 		return status.ExitCode(), nil
 	}
@@ -273,7 +273,7 @@ func runSession(ctx context.Context, args []string, input io.Reader, stdout, std
 		return 2
 	}
 	action := args[0]
-	instance /*@@@*/ := sessionInstance{}
+	instance := sessionInstance{}
 	flags := flag.NewFlagSet("nas-managed-session "+action, flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.StringVar(&instance.User, "user", "", "authenticated user identifier for scoped storage")
@@ -298,7 +298,7 @@ func runSession(ctx context.Context, args []string, input io.Reader, stdout, std
 		fmt.Fprintln(stderr, "unexpected session arguments")
 		return 2
 	}
-	var explicitUser /*@@@*/ bool
+	var explicitUser bool
 	flags.Visit(func(key *flag.Flag) { explicitUser = explicitUser || key.Name == "user" })
 	if explicitUser && !sessionUserID.MatchString(instance.User) {
 		fmt.Fprintln(stderr, "invalid session user identifier")

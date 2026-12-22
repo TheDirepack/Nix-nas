@@ -115,18 +115,18 @@ func sourceLinkParents(root, source string) ([]string, error) {
 			if !filepath.IsAbs(target) {
 				target = strings.TrimSuffix(parent, "/") + "/" + target
 			}
-			pending = append( /*@ perm(1/2), @*/ pending, target)
+			pending = append(pending, target)
 		}
 	}
 	result := make([]string, 0, len(directories))
 	for parent := range directories {
-		result = append( /*@ perm(1/2), @*/ result, parent)
+		result = append(result, parent)
 	}
 	return result, nil
 }
 
 func renderSourceWatch(serviceID string, paths []string) (string, error) {
-	var unit /*@@@*/ strings.Builder
+	var unit strings.Builder
 	fmt.Fprintf(&unit, "[Unit]\nDescription=Managed Services V2 source watch for %s\n\n[Path]\n", serviceID)
 	for _, path := range paths {
 		value, err := sourceWatchPathValue(path)
@@ -144,7 +144,7 @@ func sourceWatchUnits(root string, services map[string]sourceWatchService) (map[
 	units := map[string]string{}
 	ids := make([]string, 0, len(services))
 	for id := range services {
-		ids = append( /*@ perm(1/2), @*/ ids, id)
+		ids = append(ids, id)
 	}
 	slices.Sort(ids)
 	for _, id := range ids {
@@ -179,7 +179,7 @@ func sourceWatchUnits(root string, services map[string]sourceWatchService) (map[
 		if err != nil {
 			return nil, fmt.Errorf("unable to inspect managed source symlink parents: %w", err)
 		}
-		paths := append( /*@ perm(1/2), @*/ parents, configured)
+		paths := append(parents, configured)
 		slices.Sort(paths)
 		unit, err := renderSourceWatch(id, slices.Compact(paths))
 		if err != nil {
@@ -205,12 +205,12 @@ func verifySourceWatchUnits(ctx context.Context, analyzer string, units map[stri
 		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 			return err
 		}
-		paths = append( /*@ perm(1/2), @*/ paths, path)
+		paths = append(paths, path)
 	}
 	slices.Sort(paths)
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel() /*@ as context.CancelSpec @*/
-	args := append( /*@ perm(1/2), @*/ []string{"verify", "--recursive-errors=one"}, paths...)
+	defer cancel()
+	args := append([]string{"verify", "--recursive-errors=one"}, paths...)
 	// #nosec G204 G702 -- The analyzer is provided by the installed reconcile wrapper.
 	output, err := exec.CommandContext(ctx, analyzer, args...).CombinedOutput()
 	if err != nil {
@@ -234,7 +234,7 @@ func runSourceWatch(ctx context.Context, args []string, input io.Reader, stdout,
 	}
 	const maxInput = 16 << 20
 	raw, err := io.ReadAll(io.LimitReader(input, maxInput+1))
-	var state /*@@@*/ struct{ Services map[string]sourceWatchService }
+	var state struct{ Services map[string]sourceWatchService }
 	if err != nil || len(raw) > maxInput || json.Unmarshal(raw, &state) != nil || state.Services == nil {
 		fmt.Fprintln(stderr, "invalid source-watch input")
 		return 1

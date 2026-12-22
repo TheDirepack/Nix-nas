@@ -101,7 +101,7 @@ func TestRegistryValidationFailsClosed(t *testing.T) {
 	cfg.RegistryJSON = &raw
 	registry, err := cfg.Authorities()
 	mustNotFail(t, err)
-	if len(registry) != 2 || registry[0].Kind() != KindDatabase || registry[1].owner() != "root" || registry[1].Name().String() != "ok" {
+	if len(registry) != 2 || registry[0].Kind() != KindDatabase || registry[1].spec.Owner == nil || *registry[1].spec.Owner != "root" || registry[1].Name().String() != "ok" {
 		t.Fatalf("registry = %+v", registry)
 	}
 }

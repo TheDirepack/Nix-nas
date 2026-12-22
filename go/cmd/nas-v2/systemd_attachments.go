@@ -105,12 +105,12 @@ func (input systemdAttachmentInput) storageLines(lines []string) ([]string, erro
 		}
 		switch attachment.Access {
 		case "read":
-			lines = append( /*@ perm(1/2), @*/ lines, "BindReadOnlyPaths="+systemdAttachmentQuote(bind))
+			lines = append(lines, "BindReadOnlyPaths="+systemdAttachmentQuote(bind))
 		case "write":
 			if input.dynamicIdentity() {
 				return nil, errors.New("writable host storage requires runtime.identity.mode=existing; refusing DynamicUser writable bind")
 			}
-			lines = append( /*@ perm(1/2), @*/ lines, "BindPaths="+systemdAttachmentQuote(bind))
+			lines = append(lines, "BindPaths="+systemdAttachmentQuote(bind))
 		default:
 			return nil, fmt.Errorf("unsupported storage access mode %q", attachment.Access)
 		}
@@ -141,7 +141,7 @@ func (input systemdAttachmentInput) credentialLines(lines []string) ([]string, e
 			if err != nil {
 				return nil, err
 			}
-			lines = append( /*@ perm(1/2), @*/ lines, "EnvironmentFile="+prefix+literal)
+			lines = append(lines, "EnvironmentFile="+prefix+literal)
 		case "native-reference":
 			if optional {
 				return nil, fmt.Errorf("optional native-reference credential %q is not safely representable yet", id)
@@ -154,7 +154,7 @@ func (input systemdAttachmentInput) credentialLines(lines []string) ([]string, e
 			if err != nil {
 				return nil, err
 			}
-			lines = append( /*@ perm(1/2), @*/ lines, "LoadCredential="+literal)
+			lines = append(lines, "LoadCredential="+literal)
 		case "file":
 			mount, err := systemdAttachmentPath(attachment.MountPath, "file credential mountPath")
 			if err != nil {
@@ -170,7 +170,7 @@ func (input systemdAttachmentInput) credentialLines(lines []string) ([]string, e
 			if optional {
 				path = "-" + path
 			}
-			lines = append( /*@ perm(1/2), @*/ lines, "BindReadOnlyPaths="+systemdAttachmentQuote(path+":"+mount))
+			lines = append(lines, "BindReadOnlyPaths="+systemdAttachmentQuote(path+":"+mount))
 		default:
 			return nil, fmt.Errorf("unsupported credential use %q", attachment.Use)
 		}
@@ -185,7 +185,7 @@ func (input systemdAttachmentInput) acceleratorLines(lines []string) ([]string, 
 	if input.dynamicIdentity() {
 		return nil, errors.New("generated host workloads with GPU access require runtime.identity.mode=existing")
 	}
-	lines = append( /*@ perm(1/2), @*/ lines, "DevicePolicy=closed")
+	lines = append(lines, "DevicePolicy=closed")
 	seen := map[string]bool{}
 	for _, accelerator := range input.Service.Resources.Accelerators {
 		if accelerator.Mode != "shared" {
@@ -207,7 +207,7 @@ func (input systemdAttachmentInput) acceleratorLines(lines []string) ([]string, 
 		if !seen[path] {
 			seen[path] = true
 			// DeviceAllow takes the device and its permissions as separate arguments.
-			lines = append( /*@ perm(1/2), @*/ lines, "DeviceAllow="+systemdAttachmentQuote(path)+" rw")
+			lines = append(lines, "DeviceAllow="+systemdAttachmentQuote(path)+" rw")
 		}
 	}
 	return lines, nil
@@ -229,7 +229,7 @@ func runSystemdAttachments(args []string, input io.Reader, stdout, stderr io.Wri
 		fmt.Fprintln(stderr, "systemd-attachments reads one descriptor from stdin")
 		return 2
 	}
-	var state /*@@@*/ systemdAttachmentInput
+	var state systemdAttachmentInput
 	limited := &io.LimitedReader{R: input, N: (16 << 20) + 1}
 	err := decodeDescriptor(limited, &state)
 	if limited.N == 0 {

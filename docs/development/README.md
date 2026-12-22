@@ -70,9 +70,11 @@ Executable comments explain only local constraints that would otherwise be easy 
 
 Useful supporting records:
 
-- [Project audit - 2026-09-07](project-audit-2026-09-07.md)
+- [Gobra security audit](gobra-security-audit.md)
 - [External validation](external-validation.md)
 - [Privileged-service audit](root-service-audit.md)
+- [Setup ownership](setup-simplification.md)
+- [Headless GUI probe](headless-gui-probe.md): evidence for issue #104, not a V2 feature
 - [QEMU and installer validation](vm-testing.md)
 - [Artifact naming](artifact-naming.md)
 - [Managed Services V2 spec](managed-services-v2-spec.md) is the single V2 authority; historical V2 drafts and superseded bootstrap plans have been removed.

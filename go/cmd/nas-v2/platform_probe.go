@@ -29,7 +29,7 @@ type platformInventory = v2spec.Platform
 
 func listedCDIDevices(ctx context.Context, binary string) map[string]bool {
 	call, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()                                                           /*@ as context.CancelSpec @*/
+	defer cancel()
 	output, err := exec.CommandContext(call, binary, "cdi", "list").Output() // #nosec G204 G702 -- toolkit path is pinned by Nix
 	if err != nil {
 		return nil
@@ -99,7 +99,7 @@ func driverIdentities(dir string) (map[int]string, map[string]int, error) {
 }
 
 func loadBasePlatform(path string) (platformInventory, error) {
-	var raw /*@@@*/ struct {
+	var raw struct {
 		SchemaVersion int              `json:"schemaVersion"`
 		Capabilities  map[string]*bool `json:"capabilities"`
 	}
@@ -145,7 +145,7 @@ func probePlatform(ctx context.Context, base platformInventory, drmRoot, devRoot
 		device := filepath.Join(devRoot, "dri", name)
 		gpu := base.Accelerators[vendor]
 		if _, err := os.Stat(device); err == nil && gpu != nil {
-			gpu.Selectors = append( /*@ perm(1/2), @*/ gpu.Selectors, gpuSelector{Type: "devices", Values: []string{device}})
+			gpu.Selectors = append(gpu.Selectors, gpuSelector{Type: "devices", Values: []string{device}})
 		}
 	}
 
@@ -176,7 +176,7 @@ func probePlatform(ctx context.Context, base platformInventory, drmRoot, devRoot
 	for _, name := range []string{"nvidiactl", "nvidia-uvm", "nvidia-uvm-tools", "nvidia-modeset"} {
 		path := filepath.Join(devRoot, name)
 		if _, err := os.Stat(path); err == nil {
-			sharedPaths = append( /*@ perm(1/2), @*/ sharedPaths, path)
+			sharedPaths = append(sharedPaths, path)
 		}
 	}
 	cdiEnabled := base.Capabilities["gpu-nvidia-cdi"]
@@ -194,15 +194,15 @@ func probePlatform(ctx context.Context, base platformInventory, drmRoot, devRoot
 	}
 	var minorIDs []int
 	for id := range minors {
-		minorIDs = append( /*@ perm(1/2), @*/ minorIDs, id)
+		minorIDs = append(minorIDs, id)
 	}
 	sort.Ints(minorIDs)
 	for _, minor := range minorIDs {
 		device := filepath.Join(devRoot, "nvidia"+strconv.Itoa(minor))
-		nvidia.Selectors = append( /*@ perm(1/2), @*/ nvidia.Selectors, gpuSelector{Type: "devices", Values: append( /*@ perm(1/2), @*/ []string{device}, sharedPaths...)})
+		nvidia.Selectors = append(nvidia.Selectors, gpuSelector{Type: "devices", Values: append([]string{device}, sharedPaths...)})
 		if cdiEnabled {
 			if name := preferredCDI(minor, byMinor[minor], listed); name != "" {
-				nvidia.Selectors = append( /*@ perm(1/2), @*/ nvidia.Selectors, gpuSelector{Type: "cdi", Value: name})
+				nvidia.Selectors = append(nvidia.Selectors, gpuSelector{Type: "cdi", Value: name})
 			}
 		}
 	}
@@ -210,7 +210,6 @@ func probePlatform(ctx context.Context, base platformInventory, drmRoot, devRoot
 }
 
 func writeJSONFile(path string, value any, mode os.FileMode) error {
-	// @ share value
 	return writeArtifact(path, mode, func(writer io.Writer) error {
 		encoder := json.NewEncoder(writer)
 		encoder.SetIndent("", "  ")
@@ -218,16 +217,10 @@ func writeJSONFile(path string, value any, mode os.FileMode) error {
 	})
 }
 
-// @ func writeStreamSpec(writer io.Writer) error
-// @ func writeFileSpec(file *os.File) error
-
-// @ requires write != nil && write implements writeStreamSpec
 func writeArtifact(path string, mode os.FileMode, write func(io.Writer) error) error {
-	// @ share write
-	return publishArtifact(path, mode, func(file *os.File) error { return write(file) /*@ as writeStreamSpec @*/ })
+	return publishArtifact(path, mode, func(file *os.File) error { return write(file) })
 }
 
-// @ requires write != nil && write implements writeFileSpec
 func publishArtifact(path string, mode os.FileMode, write func(*os.File) error) error {
 	parent := filepath.Dir(path)
 	if err := os.MkdirAll(parent, 0o755); err != nil { // #nosec G301 -- the runtime inventory is public
@@ -239,7 +232,7 @@ func publishArtifact(path string, mode os.FileMode, write func(*os.File) error) 
 	}
 	defer file.Close()
 	defer os.Remove(file.Name())
-	err = write(file) /*@ as writeFileSpec @*/
+	err = write(file)
 	if err != nil {
 		return err
 	}

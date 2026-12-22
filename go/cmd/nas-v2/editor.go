@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -94,7 +95,7 @@ func setYAMLMapEntry(node *yaml.Node, key string, value *yaml.Node) {
 		*current = *value
 		return
 	}
-	node.Content = append( /*@ perm(1/2), @*/ node.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, value)
+	node.Content = append(node.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, value)
 }
 
 func editableYAMLMap(parent *yaml.Node, key string, semantic map[string]any) (*yaml.Node, error) {
@@ -161,7 +162,7 @@ func editModesInFile(raw []byte, modes map[string]string, seen map[string]bool) 
 	}
 	services := statusMap(semantic["services"])
 	var nodes *yaml.Node
-	for _, id := range sortedStringKeys(modes) {
+	for _, id := range slices.Sorted(maps.Keys(modes)) {
 		service := statusMap(services[id])
 		if service == nil {
 			continue
@@ -195,8 +196,7 @@ func editModesInFile(raw []byte, modes map[string]string, seen map[string]bool) 
 }
 
 func editDesiredModes(modes map[string]string, options offlineOptions) (map[string]any, error) {
-	// @ share modes
-	ids := sortedStringKeys(modes)
+	ids := slices.Sorted(maps.Keys(modes))
 	result := map[string]any{"ok": true, "authority": options.spec, "changed": ids}
 	if len(ids) == 0 {
 		return result, nil
@@ -229,7 +229,7 @@ func editDesiredModes(modes map[string]string, options offlineOptions) (map[stri
 }
 
 func decodeJSONDocument(raw []byte) (map[string]any, []byte, error) {
-	var value /*@@@*/ map[string]any
+	var value map[string]any
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	if err := decoder.Decode(&value); err != nil {
@@ -248,7 +248,7 @@ func decodeJSONDocument(raw []byte) (map[string]any, []byte, error) {
 	}
 	// The YAML parser owns number and depth rules for both input formats.
 	document, err := v2spec.Parse(rendered)
-	return document, append( /*@ perm(1/2), @*/ []byte(v2store.Preamble), rendered...), err
+	return document, append([]byte(v2store.Preamble), rendered...), err
 }
 
 // applicationFile returns the file name of an application in the authority.
@@ -267,12 +267,11 @@ type documentInput struct {
 }
 
 func replaceDesiredInput(input io.Reader, options offlineOptions, request documentInput) (map[string]any, error) {
-	// @ share request
 	raw, err := v2spec.ReadYAML(input)
 	if err != nil {
 		return nil, err
 	}
-	var document /*@@@*/ map[string]any
+	var document map[string]any
 	if request.json {
 		document, raw, err = decodeJSONDocument(raw)
 	} else {
@@ -327,7 +326,7 @@ func splitDesiredState(options offlineOptions, revision string) (map[string]any,
 func runEditor(args []string, input io.Reader, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("editor", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	var options /*@@@*/ offlineOptions
+	var options offlineOptions
 	flags.StringVar(&options.spec, "authority", v2store.DefaultPath, "desired-state authority")
 	flags.StringVar(&options.schema, "schema", "/etc/nas-control/managed-services-v3.schema.json", "V3 schema path")
 	flags.StringVar(&options.platform, "platform", "", "platform capability file")
@@ -345,7 +344,7 @@ func runEditor(args []string, input io.Reader, stdout, stderr io.Writer) int {
 	case "status":
 		result, err = compiledStatus(options.spec, options.schema, *effectivePath)
 	case "set-modes":
-		var modes /*@@@*/ map[string]string
+		var modes map[string]string
 		if err = decodeDescriptor(io.LimitReader(input, 16<<20), &modes); err == nil && modes != nil {
 			result, err = editDesiredModes(modes, options)
 		} else if err == nil {

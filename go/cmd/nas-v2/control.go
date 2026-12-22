@@ -41,14 +41,14 @@ func managedControlDefaults() managedControl {
 
 func (control managedControl) systemd(ctx context.Context, duration time.Duration, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, duration)
-	defer cancel()                                                        /*@ as context.CancelSpec @*/
+	defer cancel()
 	cmd := exec.CommandContext(ctx, control.systemctl, []string(args)...) // #nosec G204 G702 -- installed launcher pins systemctl and uses validated operands
 	output, err := cmd.Output()
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		var exit /*@@@*/ *exec.ExitError
+		var exit *exec.ExitError
 		if errors.As(err, &exit) && len(exit.Stderr) != 0 {
 			return nil, fmt.Errorf("systemctl %s: %.2000s", args[0], strings.TrimSpace(string(exit.Stderr)))
 		}
@@ -144,7 +144,7 @@ func enrichServiceStatus(row statusObject, states map[string]map[string]string, 
 		if memory, err := strconv.ParseUint(state["MemoryCurrent"], 10, 64); err == nil && memory != math.MaxUint64 {
 			unit["memoryBytes"] = memory
 		}
-		phases = append( /*@ perm(1/2), @*/ phases, phase)
+		phases = append(phases, phase)
 	}
 	row["running"], row["resident"] = running, mode == "always"
 	row["stateLabel"], row["statusLevel"] = controlStateLabel(phases, unavailable, running, mode, kind)
@@ -167,7 +167,7 @@ func (control managedControl) status(ctx context.Context) (map[string]any, error
 			unitValue := unit["unit"]
 			name := unitValue.(string)
 			if !seen[name] {
-				units = append( /*@ perm(1/2), @*/ units, name)
+				units = append(units, name)
 				seen[name] = true
 			}
 		}
@@ -175,7 +175,7 @@ func (control managedControl) status(ctx context.Context) (map[string]any, error
 	var states map[string]map[string]string
 	if len(units) != 0 {
 		args := []string{"show", "--property=Id,LoadState,ActiveState,SubState,MemoryCurrent", "--"}
-		output, err := control.systemd(ctx, 30*time.Second, append( /*@ perm(1/2), @*/ args, units...)...)
+		output, err := control.systemd(ctx, 30*time.Second, append(args, units...)...)
 		if err != nil {
 			return nil, err
 		}
@@ -258,7 +258,7 @@ func (control managedControl) command(ctx context.Context, args []string, stdin 
 		defer inputFile.Close()
 	}
 	if action == "set-many" {
-		var modes /*@@@*/ map[string]string
+		var modes map[string]string
 		if err := decodeDescriptor(io.LimitReader(input, 16<<20), &modes); err != nil || modes == nil {
 			return nil, errors.New("service mode document must map service identifiers to string modes")
 		}

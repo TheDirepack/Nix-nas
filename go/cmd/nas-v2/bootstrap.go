@@ -79,7 +79,7 @@ func seedAuthority(options seedOptions) (seedResult, error) {
 	if _, err := v2store.Create(options.Desired, files, gid); err != nil {
 		return seedResult{}, err
 	}
-	services /*@@@*/ := len(statusMap(effective["services"]))
+	services := len(statusMap(effective["services"]))
 	return seedResult{Changed: true, Reason: "initial-seed", Services: &services}, nil
 }
 
@@ -103,7 +103,7 @@ func adoptLegacyAuthority(legacy, desired string) (bool, error) {
 }
 
 func runSeed(args []string, stdout, stderr io.Writer) int {
-	var options /*@@@*/ seedOptions
+	var options seedOptions
 	flags := flag.NewFlagSet("seed", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.StringVar(&options.Desired, "desired", "", "desired authority directory")
@@ -117,7 +117,7 @@ func runSeed(args []string, stdout, stderr io.Writer) int {
 	}
 	paths := []string{options.Desired, options.Source, options.Schema}
 	if options.Legacy != "" {
-		paths = append( /*@ perm(1/2), @*/ paths, options.Legacy)
+		paths = append(paths, options.Legacy)
 	}
 	for _, value := range paths {
 		if _, err := syspath.NewAbs(value); err != nil {

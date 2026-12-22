@@ -16,6 +16,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
 	"github.com/TheDirepack/Nix-nas/go/internal/setupkp"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
+	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
 // stage describes how one journaled step runs and what proves it still holds.
@@ -65,17 +66,17 @@ func runStage[T any](journal *opjournal.OperationJournal, step string, spec stag
 // existing database: it refuses to replace one while the managed dataset may
 // hold its key, and otherwise moves it aside.
 func (s *Setup) verifyOrCreateDatabase(keepass secret.KeePassPassword, create bool, administratorPassword *secret.Secret) (string, error) {
-	path, err := absolute(s.Cfg.KeepassDatabase)
+	path, err := syspath.NewAbs(s.Cfg.KeepassDatabase)
 	if err != nil {
 		return "", setupErrorf("%v", err)
 	}
-	owner, err := account(s.localAdministratorUsername())
+	owner, err := syspath.NewAccount(s.localAdministratorUsername())
 	if err != nil {
 		return "", setupErrorf("%v", err)
 	}
 	database := &setupkp.Database{Path: path, Owner: owner, Progress: s.Stderr}
 	if s.Cfg.KeepassKeyFile != "" {
-		key, err := absolute(s.Cfg.KeepassKeyFile)
+		key, err := syspath.NewAbs(s.Cfg.KeepassKeyFile)
 		if err != nil {
 			return "", setupErrorf("%v", err)
 		}

@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net/netip"
 	"path/filepath"
 	"regexp"
@@ -172,7 +173,7 @@ func projectActivation(input activationInput, systemctl string) ([]activationUni
 		routes[route.Route] = route
 	}
 	out := make([]activationUnits, 0, len(input.RouteIDs))
-	for _, id := range sortedRawKeys(input.RouteIDs) {
+	for _, id := range slices.Sorted(maps.Keys(input.RouteIDs)) {
 		route, present := routes[id]
 		if !present {
 			return nil, fmt.Errorf("compiled route %s.%s is missing", input.Service, id)
@@ -181,7 +182,7 @@ func projectActivation(input activationInput, systemctl string) ([]activationUni
 		if err != nil {
 			return nil, err
 		}
-		out = append( /*@ perm(1/2), @*/ out, entry)
+		out = append(out, entry)
 	}
 	return out, nil
 }
@@ -197,7 +198,7 @@ func runActivationProjection(args []string, input io.Reader, stdout, stderr io.W
 	if err == nil && len(raw) > maxEffectiveBytes {
 		err = errors.New("activation input exceeds its size limit")
 	}
-	var state /*@@@*/ activationInput
+	var state activationInput
 	if err == nil {
 		err = json.Unmarshal(raw, &state)
 	}
@@ -213,13 +214,4 @@ func runActivationProjection(args []string, input io.Reader, stdout, stderr io.W
 		return 1
 	}
 	return 0
-}
-
-func sortedRawKeys(values map[string]json.RawMessage) []string {
-	var keys []string
-	for key := range values {
-		keys = append( /*@ perm(1/2), @*/ keys, key)
-	}
-	slices.Sort(keys)
-	return keys
 }

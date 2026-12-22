@@ -1064,9 +1064,6 @@ if ((check_negative && !failed)); then
   fi
 
   if [[ "$negative_job" == cmd/nas-v2 ]]; then
-    check_mutation comparison '/^func compareInt/,/^}/ s/return -1/return 0/' 'a < b ==> result == -1'
-    check_mutation comparison '/^func firstComparison/,/^}/ s/if order\[i\] != 0 {/if order[i] < 0 {/' 'order[j] == 0' 'Loop invariant might not be preserved'
-    check_mutation comparison '/^func outputPrefix/,/^}/ s/return available/return size/' '0 < available && available < size ==> n == available'
     check_mutation cleanup '/^func closeInto/,/^}/ s/\*result, //' '*result == nil ==> old(*result) == nil'
     check_mutation exec_runner 's/if err != nil || binary\.IsRoot() {/if err != nil {/' 'd.Command[0] != "/"'
     check_mutation exec_runner '/^func (d execDescriptor) validate/,/^}/ s/if d\.WorkingDirectory != nil {/if false {/' 'syspath.CleanSpec(*d.WorkingDirectory)'

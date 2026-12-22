@@ -9,6 +9,7 @@ package setupconfig
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -122,7 +123,7 @@ func integerValue(value any) (int, bool) {
 func rejectUnknownFields(value object, allowed []string, label string) error {
 	var unknown []string
 	for key := range value {
-		if !contains(allowed, key) {
+		if !slices.Contains(allowed, key) {
 			unknown = append(unknown, key)
 		}
 	}
@@ -131,15 +132,6 @@ func rejectUnknownFields(value object, allowed []string, label string) error {
 	}
 	sort.Strings(unknown)
 	return setupErrorf("%s contains unknown field(s): %s", label, strings.Join(unknown, ", "))
-}
-
-func contains(list []string, item string) bool {
-	for _, v := range list {
-		if v == item {
-			return true
-		}
-	}
-	return false
 }
 
 func duplicates(items []string) []string {
@@ -322,7 +314,7 @@ func normalizeStorage(raw any) (Storage, error) {
 		}
 	}
 	for _, device := range devices {
-		if contains(strings.Split(device, "/"), "..") {
+		if slices.Contains(strings.Split(device, "/"), "..") {
 			return Storage{}, setupErrorf("storage.devices must not contain parent-directory traversal")
 		}
 	}
@@ -425,7 +417,7 @@ func NormalizeConfig(raw map[string]any) (*Config, error) {
 		if err != nil {
 			return nil, err
 		}
-		if !contains(serviceModes, mode) {
+		if !slices.Contains(serviceModes, mode) {
 			return nil, setupErrorf("services.%s must be one of: %s", name, strings.Join(serviceModes, ", "))
 		}
 		services[name] = mode

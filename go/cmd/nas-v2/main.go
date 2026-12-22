@@ -116,7 +116,7 @@ func main() {
 	}
 	status := run(ctx, os.Args[0], os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
 	if stop != nil {
-		stop() /*@ as context.CancelSpec @*/
+		stop()
 	}
 	os.Exit(status)
 }

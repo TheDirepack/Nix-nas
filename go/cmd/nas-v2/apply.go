@@ -111,7 +111,7 @@ func (options managedApply) applyRoots() []string {
 		options.output.effective, options.output.plan, options.output.caddy, options.output.portal,
 		options.output.inventory, options.output.resticPaths,
 	} {
-		roots = append( /*@ perm(1/2), @*/ roots, filepath.Dir(path))
+		roots = append(roots, filepath.Dir(path))
 	}
 	return roots
 }
@@ -120,7 +120,7 @@ func checkBudgetRevision(revision, path string) error {
 	if path == "" {
 		return nil
 	}
-	var budget /*@@@*/ applyBudget
+	var budget applyBudget
 	if err := readDescriptor(path, &budget); err != nil {
 		return err
 	}
@@ -156,7 +156,7 @@ type storagePreparationService struct {
 
 func addStorageDirectory(directories *[]string, seen map[string]bool, path string) {
 	if !seen[path] {
-		*directories = append( /*@ perm(1/2), @*/ *directories, path)
+		*directories = append(*directories, path)
 		seen[path] = true
 	}
 }
@@ -166,15 +166,15 @@ func serviceStorageDirectories(effective map[string]any, root string) ([]string,
 	if err != nil {
 		return nil, err
 	}
-	var services /*@@@*/ map[string]storagePreparationService
+	var services map[string]storagePreparationService
 	if err := json.Unmarshal(raw, &services); err != nil {
 		return nil, err
 	}
 	seen := map[string]bool{}
-	var directories /*@@@*/ []string
+	var directories []string
 	var serviceIDs []string
 	for id := range services {
-		serviceIDs = append( /*@ perm(1/2), @*/ serviceIDs, id)
+		serviceIDs = append(serviceIDs, id)
 	}
 	slices.Sort(serviceIDs)
 	for _, id := range serviceIDs {
@@ -212,7 +212,7 @@ func collectApplyFiles(ctx context.Context, options managedApply, effective map[
 		return nil, err
 	}
 	files := []v2apply.File{file}
-	var network /*@@@*/ networkEffective
+	var network networkEffective
 	if err := json.Unmarshal(file.Data, &network); err != nil {
 		return nil, err
 	}
@@ -236,13 +236,13 @@ func collectApplyFiles(ctx context.Context, options managedApply, effective map[
 	if err != nil {
 		return nil, err
 	}
-	files = append( /*@ perm(1/2), @*/ files, caddy, portal)
+	files = append(files, caddy, portal)
 
 	bound, err := bindVLANParent(effective, options.vlanParent)
 	if err != nil {
 		return nil, err
 	}
-	var boundNetwork /*@@@*/ networkEffective
+	var boundNetwork networkEffective
 	if err := json.Unmarshal(bound, &boundNetwork); err != nil {
 		return nil, err
 	}
@@ -252,18 +252,18 @@ func collectApplyFiles(ctx context.Context, options managedApply, effective map[
 	if err != nil {
 		return nil, err
 	}
-	files = append( /*@ perm(1/2), @*/ files, systemd...)
+	files = append(files, systemd...)
 	backup, err := applyBackupProjection(file.Data, options.output.inventory, options.output.resticPaths)
 	if err != nil {
 		return nil, err
 	}
-	files = append( /*@ perm(1/2), @*/ files, backup...)
+	files = append(files, backup...)
 	if options.firewalld {
 		firewall, err := applyFirewalldProjection(network, options.output.firewalld, options.lanZone)
 		if err != nil {
 			return nil, err
 		}
-		files = append( /*@ perm(1/2), @*/ files, firewall...)
+		files = append(files, firewall...)
 	}
 	return files, nil
 }
@@ -288,8 +288,7 @@ func staleProjectionName(relative string) bool {
 }
 
 func applyStaleProjection(root string, current map[string]bool) ([]string, error) {
-	// @ share current, root
-	var stale /*@@@*/ []string
+	var stale []string
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
@@ -308,7 +307,7 @@ func applyStaleProjection(root string, current map[string]bool) ([]string, error
 			return err
 		}
 		if !current[path] && staleProjectionName(relative) {
-			stale = append( /*@ perm(1/2), @*/ stale, path)
+			stale = append(stale, path)
 		}
 		return nil
 	})
@@ -334,7 +333,6 @@ func projectionFileChanged(candidate v2apply.File) (bool, error) {
 }
 
 func applyProjectionBundle(ctx context.Context, options managedApply, effective, plan map[string]any, unpublished bool) error {
-	// @ share options
 	dirs, err := serviceStorageDirectories(effective, options.systemd.appRoot)
 	if err != nil {
 		return err
@@ -405,13 +403,12 @@ func applyProjectionBundle(ctx context.Context, options managedApply, effective,
 			}
 		}
 	}
-	request.Files = append( /*@ perm(1/2), @*/ request.Files, publishedPlan)
+	request.Files = append(request.Files, publishedPlan)
 	request.Changed = changed.sorted()
 	return v2apply.Run(ctx, request)
 }
 
 func (options managedApply) publish(ctx context.Context, effective, plan map[string]any, revision, snapshotDigest string, stderr io.Writer) (err error) {
-	// @ share ctx, options, snapshotDigest, err
 	root := filepath.Dir(options.output.effective)
 	compatibility := map[string]string{}
 	for _, path := range options.output.paths() {
@@ -424,19 +421,19 @@ func (options managedApply) publish(ctx context.Context, effective, plan map[str
 	if !options.projections {
 		return errors.New("history publication requires complete runtime projections")
 	}
-	generations, current /*@@@*/ := filepath.Join(root, "generations"), filepath.Join(root, "current")
-	allocated /*@@@*/, err := reserveGeneration(generations, revision)
+	generations, current := filepath.Join(root, "generations"), filepath.Join(root, "current")
+	allocated, err := reserveGeneration(generations, revision)
 	if err != nil {
 		return err
 	}
-	published /*@@@*/ := false
-	defer func /*@ discardUnpublished @*/ () {
+	published := false
+	defer func() {
 		if !published {
 			if selected, _ := selectedGeneration(current, false); selected != allocated {
 				err = errors.Join(err, discardGeneration(allocated, current))
 			}
 		}
-	}() /*@ as discardUnpublished @*/
+	}()
 	for _, target := range options.output.paths() {
 		*target = filepath.Join(allocated, compatibility[*target])
 	}
@@ -472,8 +469,7 @@ func (options managedApply) publish(ctx context.Context, effective, plan map[str
 }
 
 func (options managedApply) run(ctx context.Context, stderr io.Writer) (err error) {
-	// @ share err
-	lock /*@@@*/, err := v2store.Lock(options.spec, -1)
+	lock, err := v2store.Lock(options.spec, -1)
 	if err != nil {
 		return err
 	}
@@ -514,7 +510,7 @@ func (options managedApply) run(ctx context.Context, stderr io.Writer) (err erro
 }
 
 func runManagedApply(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	options /*@@@*/ := defaultManagedApply()
+	options := defaultManagedApply()
 	flags := flag.NewFlagSet("apply", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.StringVar(&options.spec, "spec", options.spec, "desired V2 authority")
@@ -535,7 +531,7 @@ func runManagedApply(ctx context.Context, args []string, stdout, stderr io.Write
 		return 2
 	}
 	if *noPlatform {
-		conflict /*@@@*/ := false
+		conflict := false
 		flags.Visit(func(value *flag.Flag) { conflict = conflict || value.Name == "platform" })
 		if conflict {
 			fmt.Fprintln(stderr, "--platform and --no-platform are mutually exclusive")
@@ -547,9 +543,9 @@ func runManagedApply(ctx context.Context, args []string, stdout, stderr io.Write
 		fmt.Fprintln(stderr, "nas-v2 apply requires a platform capability inventory: without one every requiresCapabilities check is skipped")
 		return 2
 	}
-	paths := append( /*@ perm(1/2), @*/ options.output.paths(), &options.spec, &options.schema, &options.systemd.appRoot)
+	paths := append(options.output.paths(), &options.spec, &options.schema, &options.systemd.appRoot)
 	if options.history != "" {
-		paths = append( /*@ perm(1/2), @*/ paths, &options.history)
+		paths = append(paths, &options.history)
 	}
 	for _, path := range paths {
 		absolute, err := filepath.Abs(*path)

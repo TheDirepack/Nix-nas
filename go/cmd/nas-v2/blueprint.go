@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net/url"
 	"os"
 	"regexp"
@@ -27,7 +28,7 @@ type blueprintManifest struct {
 }
 
 func readBlueprintManifest(path string, optional bool) (blueprintManifest, error) {
-	var manifest /*@@@*/ blueprintManifest
+	var manifest blueprintManifest
 	err := readDescriptor(path, &manifest)
 	if optional && errors.Is(err, os.ErrNotExist) {
 		return blueprintManifest{}, nil
@@ -84,7 +85,7 @@ func unionBlueprintObjects(sets ...[]string) []string {
 				continue
 			}
 			seen[value] = true
-			combined = append( /*@ perm(1/2), @*/ combined, value)
+			combined = append(combined, value)
 		}
 	}
 	slices.Sort(combined)
@@ -229,15 +230,15 @@ func renderBlueprint(effective blueprintEffective, publicHost, adminGroup string
 	}
 	slugs := make([]string, 0, len(applications))
 	for slug := range applications {
-		slugs = append( /*@ perm(1/2), @*/ slugs, slug)
+		slugs = append(slugs, slug)
 	}
 	slices.Sort(slugs)
 	manifest := blueprintManifest{
 		SchemaVersion: 1,
-		Groups:        append( /*@ perm(1/2), @*/ []string{}, sortedStringKeys(groups)...),
+		Groups:        append([]string{}, slices.Sorted(maps.Keys(groups))...),
 		Applications:  slugs,
 	}
-	var rendered /*@@@*/ bytes.Buffer
+	var rendered bytes.Buffer
 	rendered.WriteString("# yaml-language-server: $schema=https://goauthentik.io/blueprints/schema.json\n")
 	rendered.WriteString("version: 1\nmetadata:\n  name: Managed Services V2 applications\n")
 	if len(groups)+len(applications)+len(previous.Groups)+len(previous.Applications) == 0 {
@@ -311,9 +312,9 @@ func renderBlueprint(effective blueprintEffective, publicHost, adminGroup string
 }
 
 func generateBlueprint(effectivePath, blueprint, manifestPath, next, host string) error {
-	var effective /*@@@*/ blueprintEffective
+	var effective blueprintEffective
 	if err := readDescriptor(effectivePath, &effective); err != nil {
-		var field /*@@@*/ *json.UnmarshalTypeError
+		var field *json.UnmarshalTypeError
 		if errors.As(err, &field) && strings.Contains(strings.ToLower(field.Field), ".routes") {
 			return errors.New("compiled routes must contain objects")
 		}
@@ -324,7 +325,7 @@ func generateBlueprint(effectivePath, blueprint, manifestPath, next, host string
 		return err
 	}
 	adminGroup := environmentOr("NAS_IDENTITY_ADMIN_GROUP", "nas_admin")
-	raw /*@@@*/, manifest, err := renderBlueprint(effective, host, adminGroup, previous)
+	raw, manifest, err := renderBlueprint(effective, host, adminGroup, previous)
 	if err != nil {
 		return err
 	}
@@ -376,7 +377,7 @@ func commitBlueprint(next, manifestPath string) error {
 }
 
 func publishBlueprint(source, destination string) error {
-	file /*@@@*/, err := os.Open(source) // #nosec G304 -- immutable input path given to the Authentik user
+	file, err := os.Open(source) // #nosec G304 -- immutable input path given to the Authentik user
 	if err != nil {
 		return err
 	}
@@ -395,7 +396,7 @@ func runBlueprint(args []string, stdout, stderr io.Writer) int {
 	command := args[0]
 	flags := flag.NewFlagSet("nas-v2 authentik-blueprint "+command, flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	var effective /*@@@*/, blueprint /*@@@*/, manifest /*@@@*/, next /*@@@*/, host /*@@@*/, source /*@@@*/ string
+	var effective, blueprint, manifest, next, host, source string
 	var statusPath, phase string
 	var exitCode int
 	var observation blueprintConvergence
@@ -433,7 +434,7 @@ func runBlueprint(args []string, stdout, stderr io.Writer) int {
 		command == "publish" && (source == "" || blueprint == "") ||
 		command == "record-convergence" && (statusPath == "" || exitCode < 0 || exitCode > 255)
 	if missing || flags.NArg() != 0 {
-		flags.Usage() /*@ as flag.UsageSpec @*/
+		flags.Usage()
 		return 2
 	}
 	var err error

@@ -13,6 +13,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournal"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
+	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
 func role(name string) Group {
@@ -213,7 +214,7 @@ func newAdministrator(a setupconfig.Administrator) (administrator, error) {
 // plan also requires a Linux account name: the administrator is the one
 // identity that id, useradd and chown receive by name.
 func (a administrator) plan() (*planAccount, error) {
-	if _, err := account(a.Username.String()); err != nil {
+	if _, err := syspath.NewAccount(a.Username.String()); err != nil {
 		return nil, setupErrorf("Administrator username is unsafe: %v", err)
 	}
 	if !firstrunrule.AdministratorOK(a.Username.String()) {
@@ -231,7 +232,7 @@ func (s *Setup) createLocalAdministrator(a administrator) (*planAccount, error) 
 		return nil, err
 	}
 	username := details.Username.String()
-	login, err := account(username)
+	login, err := syspath.NewAccount(username)
 	if err != nil {
 		return nil, err
 	}

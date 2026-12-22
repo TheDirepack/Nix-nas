@@ -1,8 +1,6 @@
 package stateio
 
 import (
-	"bufio"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -180,50 +178,4 @@ func finishFile(file *os.File, input io.Reader, size int64, mode fs.FileMode) (e
 		return err
 	}
 	return file.Sync()
-}
-
-type frame struct {
-	Name string
-	Dir  bool
-	Mode fs.FileMode
-	Size int64
-}
-
-// decodeFrame promises nothing about the fields: Member validates them all.
-//
-// @ trusted
-func decodeFrame(line []byte) (res frame, err error) {
-	err = json.Unmarshal(line, &res)
-	return res, err
-}
-
-// extractFrames reads the framed member stream of the Python coordinator: a
-// JSON header line per member followed by its bytes, ended by "null". It is
-// removed together with that coordinator.
-func extractFrames(destination string, input io.Reader) (err error) {
-	extraction, err := BeginExtraction(destination)
-	if err != nil {
-		return err
-	}
-	reader := bufio.NewReaderSize(input, 32*1024)
-	// @ invariant extraction.Mem()
-	for {
-		line, err := reader.ReadSlice('\n')
-		if err != nil {
-			extraction.Abort()
-			return fmt.Errorf("incomplete state extraction stream: %w", err)
-		}
-		if string(line) == "null\n" {
-			return extraction.Commit()
-		}
-		m, err := decodeFrame(line)
-		if err != nil {
-			extraction.Abort()
-			return err
-		}
-		if err := extraction.Member(m.Name, m.Dir, m.Mode, m.Size, reader); err != nil {
-			extraction.Abort()
-			return fmt.Errorf("unable to extract state member %s: %w", m.Name, err)
-		}
-	}
 }

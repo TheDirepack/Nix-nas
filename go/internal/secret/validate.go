@@ -80,11 +80,6 @@ pure func classify(kind int, c byte) bool {
 }
 
 ghost
-ensures forall c byte :: { hexSpec(c) } hexSpec(c) ==> atomSpec(c)
-decreases
-func hexIsAtom() {}
-
-ghost
 ensures res == classify(kind, c)
 decreases
 func bytePred(ghost kind int, c byte) (res bool)
@@ -286,16 +281,6 @@ func (a Atom) secret() (res Secret) { return a.s }
 // @ ensures res == a.Inner()
 // @ decreases
 func (a Atom) Secret() (res Secret) { return a.s }
-
-// AtomFromHex widens a validated hex key; hex is a subset of the atom alphabet.
-//
-// @ ensures res.Inner() == k.Inner()
-// @ ensures forall c byte :: { hexSpec(c) } hexSpec(c) ==> atomSpec(c)
-// @ decreases
-func AtomFromHex(k HexKey) (res Atom) {
-	// @ hexIsAtom()
-	return Atom(k)
-}
 
 // APIToken is an Authentik API or outpost token: [A-Za-z0-9._~-]{20,4096}.
 type APIToken struct{ s Secret }

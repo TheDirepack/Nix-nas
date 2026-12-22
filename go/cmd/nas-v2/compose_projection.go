@@ -105,8 +105,7 @@ func composeSourceServices(model map[string]any, id string) (map[string]map[stri
 }
 
 func rejectInheritedEnvironment(id, container string, env any) error {
-	// @ share container, id
-	inherit := func /*@ inheritedEntry @*/ (name string) error {
+	inherit := func(name string) error {
 		return fmt.Errorf("Compose service %q source service %q has a valueless environment entry %q; an explicit value is required because the Compose provider would inherit it from the reconciler host environment", id, container, name)
 	}
 	switch env := env.(type) {
@@ -114,7 +113,7 @@ func rejectInheritedEnvironment(id, container string, env any) error {
 	case map[string]any:
 		for key, value := range env {
 			if value == nil {
-				return inherit(key) /*@ as inheritedEntry @*/
+				return inherit(key)
 			}
 		}
 	case []any:
@@ -125,7 +124,7 @@ func rejectInheritedEnvironment(id, container string, env any) error {
 			}
 			name, _, explicit := strings.Cut(entry, "=")
 			if !explicit || strings.TrimSpace(name) == "" {
-				return inherit(entry) /*@ as inheritedEntry @*/
+				return inherit(entry)
 			}
 		}
 	default:
@@ -159,7 +158,7 @@ func interpolationInCompose(value any) bool {
 }
 
 func inspectComposeCommand(value string) (bool, error) {
-	var word /*@@@*/ strings.Builder
+	var word strings.Builder
 	var quote rune
 	escaped, found := false, false
 	for len(value) > 0 {
@@ -251,14 +250,14 @@ func (builder composeOverride) target(name string) (map[string]any, error) {
 func composeAppend(dest map[string]any, key string, value any) {
 	listValue := dest[key]
 	list, _ := listValue.([]any)
-	dest[key] = append( /*@ perm(1/2), @*/ list, value)
+	dest[key] = append(list, value)
 }
 
 func composeConflict(source map[string]any, fields []string) []string {
 	var conflicts []string
 	for _, key := range fields {
 		if _, found := source[key]; found {
-			conflicts = append( /*@ perm(1/2), @*/ conflicts, key)
+			conflicts = append(conflicts, key)
 		}
 	}
 	return conflicts
@@ -339,7 +338,7 @@ func (builder composeOverride) sandbox(policy sessionSandbox) error {
 		if item.SizeBytes.String() != "" {
 			mount["tmpfs"] = map[string]any{"size": item.SizeBytes}
 		}
-		tmpfs = append( /*@ perm(1/2), @*/ tmpfs, mount)
+		tmpfs = append(tmpfs, mount)
 	}
 	for _, name := range builder.serviceNames() {
 		source := builder.source[name]
@@ -365,7 +364,7 @@ func (builder composeOverride) sandbox(policy sessionSandbox) error {
 			}
 			formatted := make([]string, 0, len(caps))
 			for _, capability := range caps {
-				formatted = append( /*@ perm(1/2), @*/ formatted, strings.TrimPrefix(capability, "CAP_"))
+				formatted = append(formatted, strings.TrimPrefix(capability, "CAP_"))
 			}
 			dest[key] = formatted
 		}
@@ -688,13 +687,13 @@ func projectCompose(state composeProjectionInput, network networkEffective, id, 
 	if err != nil {
 		return result, err
 	}
-	return composeSourceProjection{Source: source.path, Model: model, Override: append( /*@ perm(1/2), @*/ override, '\n')}, nil
+	return composeSourceProjection{Source: source.path, Model: model, Override: append(override, '\n')}, nil
 }
 
 func (builder composeOverride) serviceNames() []string {
 	var names []string
 	for name := range builder.source {
-		names = append( /*@ perm(1/2), @*/ names, name)
+		names = append(names, name)
 	}
 	slices.Sort(names)
 	return names

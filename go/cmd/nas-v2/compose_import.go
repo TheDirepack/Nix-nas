@@ -60,7 +60,7 @@ type composeCommandOutput struct {
 }
 
 func (output *composeCommandOutput) Write(raw []byte) (int, error) {
-	n := outputPrefix(len(raw), maxEffectiveBytes-output.Buffer.Len())
+	n := min(len(raw), max(0, maxEffectiveBytes-output.Buffer.Len()))
 	output.truncated = output.truncated || len(raw) > n
 	_, _ = output.Buffer.Write(raw[:n])
 	return len(raw), nil
@@ -72,15 +72,15 @@ func composeCommand(ctx context.Context, binary string, args, environment []stri
 		return nil, err
 	}
 	deadline, cancel := context.WithTimeout(ctx, 120*time.Second)
-	defer cancel()                                      /*@ as context.CancelSpec @*/
+	defer cancel()
 	cmd := exec.CommandContext(deadline, tool, args...) // #nosec G204 G702 -- pinned import tool, fixed flags, private staged files
 	cmd.WaitDelay = time.Second
-	cmd.Env = append( /*@ perm(1/2), @*/ cmd.Environ(), environment...)
+	cmd.Env = append(cmd.Environ(), environment...)
 	if input != nil {
 		cmd.Stdin = bytes.NewReader(input)
 	}
-	var output /*@@@*/ composeCommandOutput
-	var diagnostic /*@@@*/ validatorDiagnostic
+	var output composeCommandOutput
+	var diagnostic validatorDiagnostic
 	cmd.Stdout, cmd.Stderr = &output, &diagnostic
 	if err := cmd.Run(); err != nil {
 		if deadline.Err() != nil {
@@ -89,7 +89,7 @@ func composeCommand(ctx context.Context, binary string, args, environment []stri
 		detail := strings.TrimSpace(diagnostic.String())
 		if detail == "" {
 			raw := output.Buffer.Bytes()
-			detail = strings.TrimSpace(string(raw[:outputPrefix(len(raw), 4000)]))
+			detail = strings.TrimSpace(string(raw[:min(len(raw), 4000)]))
 		}
 		return nil, fmt.Errorf("Compose import command failed: %s: %w: %s", filepath.Base(binary), err, detail)
 	}
@@ -129,12 +129,11 @@ func validateCanonicalCompose(id string, raw []byte) error {
 }
 
 func canonicalCompose(ctx context.Context, id string, projected composeSourceProjection, tools composeNativeTools) (raw []byte, err error) {
-	// @ share err
 	provider, err := systemdExecutable(tools.provider, fmt.Sprintf("Compose service %q provider binary", id))
 	if err != nil {
 		return nil, err
 	}
-	directory /*@@@*/, err := os.MkdirTemp("", "nas-v2-compose-config-")
+	directory, err := os.MkdirTemp("", "nas-v2-compose-config-")
 	if err != nil {
 		return nil, err
 	}
@@ -173,8 +172,7 @@ func quadletRelationshipKey(key string) bool {
 }
 
 func rewriteQuadletRelationships(text string, mapping map[string]string) string {
-	// @ share mapping
-	var output /*@@@*/ strings.Builder
+	var output strings.Builder
 	section := ""
 	for _, line := range strings.SplitAfter(text, "\n") {
 		trimmed := strings.TrimSpace(line)
@@ -186,7 +184,7 @@ func rewriteQuadletRelationships(text string, mapping map[string]string) string 
 			output.WriteString(line)
 			continue
 		}
-		key /*@@@*/ := strings.TrimSuffix(strings.TrimSpace(submatch[1]), "+")
+		key := strings.TrimSuffix(strings.TrimSpace(submatch[1]), "+")
 		if !quadletRelationshipKey(key) {
 			output.WriteString(line)
 			continue
@@ -216,7 +214,7 @@ func injectUnitLines(text string, directives []string) string {
 	var missing []string
 	for _, directive := range directives {
 		if !listed[directive] {
-			missing = append( /*@ perm(1/2), @*/ missing, directive)
+			missing = append(missing, directive)
 		}
 	}
 	if len(missing) == 0 {
@@ -256,7 +254,7 @@ func namespaceComposeBundle(id, owner string, unitLines []string, raw map[string
 	}
 	out := make(map[string][]byte, len(raw))
 	var units []string
-	for _, name := range sortedStringKeys(raw) {
+	for _, name := range slices.Sorted(maps.Keys(raw)) {
 		text := raw[name]
 		if composeServiceName.MatchString(text) {
 			return nil, nil, fmt.Errorf("Podlet output %q overrides ServiceName=; managed Compose imports require namespaced native units", name)
@@ -268,7 +266,7 @@ func namespaceComposeBundle(id, owner string, unitLines []string, raw map[string
 		namespaced := mapping[name]
 		switch filepath.Ext(namespaced) {
 		case ".container":
-			units = append( /*@ perm(1/2), @*/ units, strings.TrimSuffix(namespaced, ".container")+".service")
+			units = append(units, strings.TrimSuffix(namespaced, ".container")+".service")
 			text = injectUnitLines(text, slices.Concat([]string{"PartOf=" + owner}, unitLines))
 		case ".pod", ".kube":
 			text = injectUnitLines(text, slices.Concat([]string{"PartOf=" + owner}, unitLines))
@@ -340,7 +338,7 @@ func readComposeCache(parent *os.Root, id string, wanted composeCacheManifest) (
 	if err != nil {
 		return result, false
 	}
-	var manifest /*@@@*/ composeCacheManifest
+	var manifest composeCacheManifest
 	if json.Unmarshal(raw, &manifest) != nil || manifest.SchemaVersion != 1 || manifest.Fingerprint != wanted.Fingerprint ||
 		manifest.Source != wanted.Source || len(manifest.Files) == 0 {
 		return result, false
@@ -363,7 +361,7 @@ func readComposeCache(parent *os.Root, id string, wanted composeCacheManifest) (
 		files[entry.Name] = content
 		remaining -= int64(len(content))
 		if strings.HasSuffix(entry.Name, ".container") {
-			entryUnits = append( /*@ perm(1/2), @*/ entryUnits, strings.TrimSuffix(entry.Name, ".container")+".service")
+			entryUnits = append(entryUnits, strings.TrimSuffix(entry.Name, ".container")+".service")
 		}
 	}
 	slices.Sort(entryUnits)
@@ -374,14 +372,13 @@ func readComposeCache(parent *os.Root, id string, wanted composeCacheManifest) (
 }
 
 func commitComposeCache(parent *os.Root, bundle composeNativeBundle) (err error) {
-	// @ share parent, err
 	cache, err := os.MkdirTemp(parent.Name(), "."+composeCacheDirectory+"-")
 	if err != nil {
 		return err
 	}
-	name /*@@@*/ := filepath.Base(cache)
+	name := filepath.Base(cache)
 	defer removeRootedTreeInto(&err, parent, name)
-	stage /*@@@*/, err := parent.OpenRoot(name)
+	stage, err := parent.OpenRoot(name)
 	if err != nil {
 		return err
 	}
@@ -395,7 +392,7 @@ func commitComposeCache(parent *os.Root, bundle composeNativeBundle) (err error)
 	if err != nil {
 		return err
 	}
-	if err := stage.WriteFile("manifest.json", append( /*@ perm(1/2), @*/ manifest, '\n'), 0o640); err != nil { // #nosec G306 -- private cache directory
+	if err := stage.WriteFile("manifest.json", append(manifest, '\n'), 0o640); err != nil { // #nosec G306 -- private cache directory
 		return err
 	}
 	if err := parent.RemoveAll(composeCacheDirectory); err != nil {
@@ -406,13 +403,12 @@ func commitComposeCache(parent *os.Root, bundle composeNativeBundle) (err error)
 }
 
 func runPodletCompose(ctx context.Context, tools composeNativeTools, id, owner string, unitLines []string, canonical []byte) (files map[string][]byte, units []string, err error) {
-	// @ share err
-	stage /*@@@*/, err := os.MkdirTemp("", "nas-v2-podlet-")
+	stage, err := os.MkdirTemp("", "nas-v2-podlet-")
 	if err != nil {
 		return nil, nil, err
 	}
 	defer removeTreeInto(&err, stage)
-	root /*@@@*/, err := os.OpenRoot(stage)
+	root, err := os.OpenRoot(stage)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -427,7 +423,7 @@ func runPodletCompose(ctx context.Context, tools composeNativeTools, id, owner s
 	if _, err := composeCommand(ctx, tools.podlet, []string{"--file", output, "compose", merged}, nil, nil); err != nil {
 		return nil, nil, err
 	}
-	directory /*@@@*/, err := root.OpenRoot("quadlet")
+	directory, err := root.OpenRoot("quadlet")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -478,8 +474,8 @@ func importCompose(ctx context.Context, id, appRoot, owner string, unitLines []s
 		return result, err
 	}
 	manifest.EntryUnits = units
-	for _, name := range sortedFileNames(files) {
-		manifest.Files = append( /*@ perm(1/2), @*/ manifest.Files, composeCacheFile{Name: name, SHA256: checksumCompose(files[name])})
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		manifest.Files = append(manifest.Files, composeCacheFile{Name: name, SHA256: checksumCompose(files[name])})
 	}
 	result = composeNativeBundle{Files: files, Manifest: manifest}
 	if err := commitComposeCache(parent, result); err != nil {
@@ -493,7 +489,7 @@ func runComposeProjection(ctx context.Context, command string, args []string, in
 	flags.SetOutput(stderr)
 	id := flags.String("service", "", "V2 service ID")
 	root := flags.String("app-root", "/var/lib/nas-control/apps", "managed application root")
-	var tools /*@@@*/ composeNativeTools
+	var tools composeNativeTools
 	flags.StringVar(&tools.podman, "podman", "", "pinned Podman executable")
 	flags.StringVar(&tools.provider, "provider", "", "pinned Compose provider executable")
 	flags.StringVar(&tools.podlet, "podlet", "", "pinned Podlet executable")
@@ -519,8 +515,8 @@ func runComposeRequest(ctx context.Context, command, id, appRoot string, tools c
 	if len(raw) > maxEffectiveBytes {
 		return errors.New("effective Compose state exceeds its size limit")
 	}
-	var state /*@@@*/ composeProjectionInput
-	var network /*@@@*/ networkEffective
+	var state composeProjectionInput
+	var network networkEffective
 	if err := json.Unmarshal(raw, &state); err != nil {
 		return err
 	}

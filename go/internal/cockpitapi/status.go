@@ -103,13 +103,10 @@ func (a *App) portalEntries() []json.RawMessage {
 	return entries
 }
 
-// @ decreases
 func sameOriginPath(url string) bool {
 	if len(url) == 0 || url[0] != '/' || (len(url) > 1 && url[1] == '/') {
 		return false
 	}
-	// @ invariant 0 <= i && i <= len(url)
-	// @ decreases len(url) - i
 	for i := 0; i < len(url); i++ {
 		if url[i] < 32 || url[i] == 127 {
 			return false

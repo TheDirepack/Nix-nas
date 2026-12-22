@@ -35,35 +35,35 @@ flowchart TB
 
 ### Component ownership
 
-- Nix packages Go binaries and supplies pinned runtime config and wrappers; Go is not the NixOS platform language. [`modules/nas/internal/secret-tools.nix:21`](../../modules/nas/internal/secret-tools.nix#L21).
-- Go managed-service control and session adapter. [`modules/nas/internal/secret-tools.nix:45`](../../modules/nas/internal/secret-tools.nix#L45).
-- Go first-run orchestration and account tools. [`modules/nas/internal/account-tools.nix:68`](../../modules/nas/internal/account-tools.nix#L68).
-- Go browser setup and unlock APIs, behind Nix-declared Unix sockets. [`modules/nas/config/application-services.nix:273`](../../modules/nas/config/application-services.nix#L273).
-- Go operations, state, identities, secrets, KeePass, ZFS, doctor, backup and managed services. [`go/go.mod:1`](../../go/go.mod#L1).
-- React/JSX cockpit UI, built to generated JavaScript. [`cockpit/build.js:92`](../../cockpit/build.js#L92).
-- React/JSX first-run wizard, built to generated JavaScript. [`setup/first-run-wizard/build.js:78`](../../setup/first-run-wizard/build.js#L78).
-- Vanilla JavaScript browser unlock. [`web/unlock/unlock.js:33`](../../web/unlock/unlock.js#L33).
-- Python runtime Authentik blueprint importer executed with ak shell (not the main control plane). [`modules/nas/config/managed-services-authentik-blueprint.nix:58`](../../modules/nas/config/managed-services-authentik-blueprint.nix#L58).
-- Bash appliance update workflow. [`scripts/update-nas.sh:657`](../../scripts/update-nas.sh#L657).
-- Gobra annotations in Go plus trusted verification model stubs. [`go/gobra-mod.json:6`](../../go/gobra-mod.json#L6).
-- Python / shell / Nix / JavaScript CI and VM tests including browser automation. [`scripts/ci-qualification.sh:134`](../../scripts/ci-qualification.sh#L134).
+- Nix packages Go binaries and supplies pinned runtime config and wrappers; Go is not the NixOS platform language. [`modules/nas/internal/secret-tools.nix:21`](https://github.com/TheDirepack/Nix-nas/blob/99143764cf65dc72121f81db666bb14649030057/modules/nas/internal/secret-tools.nix#L21).
+- Go managed-service control and session adapter. [`modules/nas/internal/secret-tools.nix:45`](https://github.com/TheDirepack/Nix-nas/blob/99143764cf65dc72121f81db666bb14649030057/modules/nas/internal/secret-tools.nix#L45).
+- Go first-run orchestration and account tools. [`modules/nas/internal/account-tools.nix:68`](https://github.com/TheDirepack/Nix-nas/blob/99143764cf65dc72121f81db666bb14649030057/modules/nas/internal/account-tools.nix#L68).
+- Go browser setup and unlock APIs, behind Nix-declared Unix sockets. [`modules/nas/config/application-services.nix:273`](https://github.com/TheDirepack/Nix-nas/blob/99143764cf65dc72121f81db666bb14649030057/modules/nas/config/application-services.nix#L273).
+- Go operations, state, identities, secrets, KeePass, ZFS, doctor, backup and managed services. [`go/go.mod:1`](https://github.com/TheDirepack/Nix-nas/blob/99143764cf65dc72121f81db666bb14649030057/go/go.mod#L1).
+- React/JSX cockpit UI, built to generated JavaScript. [`cockpit/build.js:92`](https://github.com/TheDirepack/Nix-nas/blob/99143764cf65dc72121f81db666bb14649030057/cockpit/build.js#L92).
+- React/JSX first-run wizard, built to generated JavaScript. [`setup/first-run-wizard/build.js:78`](https://github.com/TheDirepack/Nix-nas/blob/99143764cf65dc72121f81db666bb14649030057/setup/first-run-wizard/build.js#L78).
+- Vanilla JavaScript browser unlock. [`web/unlock/unlock.js:33`](https://github.com/TheDirepack/Nix-nas/blob/99143764cf65dc72121f81db666bb14649030057/web/unlock/unlock.js#L33).
+- Python runtime Authentik blueprint importer executed with ak shell (not the main control plane). [`modules/nas/config/managed-services-authentik-blueprint.nix:58`](https://github.com/TheDirepack/Nix-nas/blob/99143764cf65dc72121f81db666bb14649030057/modules/nas/config/managed-services-authentik-blueprint.nix#L58).
+- Bash appliance update workflow. [`scripts/update-nas.sh:657`](https://github.com/TheDirepack/Nix-nas/blob/99143764cf65dc72121f81db666bb14649030057/scripts/update-nas.sh#L657).
+- Gobra annotations in Go plus trusted verification model stubs. [`go/gobra-mod.json:6`](https://github.com/TheDirepack/Nix-nas/blob/99143764cf65dc72121f81db666bb14649030057/go/gobra-mod.json#L6).
+- Python / shell / Nix / JavaScript CI and VM tests including browser automation. [`scripts/ci-qualification.sh:134`](https://github.com/TheDirepack/Nix-nas/blob/99143764cf65dc72121f81db666bb14649030057/scripts/ci-qualification.sh#L134).
 
 ### Go executable inventory
 
-- `nas-alertmanager-ntfy-config` — 1 non-test Go files; [`go/cmd/nas-alertmanager-ntfy-config/main.go:1`](../../go/cmd/nas-alertmanager-ntfy-config/main.go#L1).
-- `nas-backup-status` — 1 non-test Go files; [`go/cmd/nas-backup-status/main.go:1`](../../go/cmd/nas-backup-status/main.go#L1).
-- `nas-cockpit-api` — 3 non-test Go files; [`go/cmd/nas-cockpit-api/main.go:1`](../../go/cmd/nas-cockpit-api/main.go#L1).
-- `nas-doctor` — 1 non-test Go files; [`go/cmd/nas-doctor/main.go:1`](../../go/cmd/nas-doctor/main.go#L1).
-- `nas-identity-sync` — 2 non-test Go files; [`go/cmd/nas-identity-sync/main.go:1`](../../go/cmd/nas-identity-sync/main.go#L1).
-- `nas-keepass-setup` — 1 non-test Go files; [`go/cmd/nas-keepass-setup/main.go:1`](../../go/cmd/nas-keepass-setup/main.go#L1).
-- `nas-operation-run` — 2 non-test Go files; [`go/cmd/nas-operation-run/main.go:1`](../../go/cmd/nas-operation-run/main.go#L1).
-- `nas-secrets` — 2 non-test Go files; [`go/cmd/nas-secrets/main.go:1`](../../go/cmd/nas-secrets/main.go#L1).
-- `nas-setup` — 1 non-test Go files; [`go/cmd/nas-setup/main.go:1`](../../go/cmd/nas-setup/main.go#L1).
-- `nas-setup-storage` — 2 non-test Go files; [`go/cmd/nas-setup-storage/main.go:1`](../../go/cmd/nas-setup-storage/main.go#L1).
-- `nas-state` — 1 non-test Go files; [`go/cmd/nas-state/main.go:1`](../../go/cmd/nas-state/main.go#L1).
-- `nas-unlock-api` — 3 non-test Go files; [`go/cmd/nas-unlock-api/main.go:1`](../../go/cmd/nas-unlock-api/main.go#L1).
-- `nas-v2` — 43 non-test Go files; [`go/cmd/nas-v2/main.go:1`](../../go/cmd/nas-v2/main.go#L1).
-- `nas-zfs` — 3 non-test Go files; [`go/cmd/nas-zfs/main.go:1`](../../go/cmd/nas-zfs/main.go#L1).
+- `nas-alertmanager-ntfy-config` — 1 non-test Go files; [`go/cmd/nas-alertmanager-ntfy-config/main.go:1`](https://github.com/TheDirepack/Nix-nas/blob/99143764cf65dc72121f81db666bb14649030057/go/cmd/nas-alertmanager-ntfy-config/main.go#L1).
+- `nas-backup-status` — 1 non-test Go files; [`go/cmd/nas-backup-status/main.go:1`](https://github.com/TheDirepack/Nix-nas/blob/99143764cf65dc72121f81db666bb14649030057/go/cmd/nas-backup-status/main.go#L1).
+- `nas-cockpit-api` — 3 non-test Go files; [`go/cmd/nas-cockpit-api/main.go:1`](https://github.com/TheDirepack/Nix-nas/blob/99143764cf65dc72121f81db666bb14649030057/go/cmd/nas-cockpit-api/main.go#L1).
+- `nas-doctor` — 1 non-test Go files; [`go/cmd/nas-doctor/main.go:1`](https://github.com/TheDirepack/Nix-nas/blob/99143764cf65dc72121f81db666bb14649030057/go/cmd/nas-doctor/main.go#L1).
+- `nas-identity-sync` — 2 non-test Go files; [`go/cmd/nas-identity-sync/main.go:1`](https://github.com/TheDirepack/Nix-nas/blob/99143764cf65dc72121f81db666bb14649030057/go/cmd/nas-identity-sync/main.go#L1).
+- `nas-keepass-setup` — 1 non-test Go files; [`go/cmd/nas-keepass-setup/main.go:1`](https://github.com/TheDirepack/Nix-nas/blob/99143764cf65dc72121f81db666bb14649030057/go/cmd/nas-keepass-setup/main.go#L1).
+- `nas-operation-run` — 2 non-test Go files; [`go/cmd/nas-operation-run/main.go:1`](https://github.com/TheDirepack/Nix-nas/blob/99143764cf65dc72121f81db666bb14649030057/go/cmd/nas-operation-run/main.go#L1).
+- `nas-secrets` — 2 non-test Go files; [`go/cmd/nas-secrets/main.go:1`](https://github.com/TheDirepack/Nix-nas/blob/99143764cf65dc72121f81db666bb14649030057/go/cmd/nas-secrets/main.go#L1).
+- `nas-setup` — 1 non-test Go files; [`go/cmd/nas-setup/main.go:1`](https://github.com/TheDirepack/Nix-nas/blob/99143764cf65dc72121f81db666bb14649030057/go/cmd/nas-setup/main.go#L1).
+- `nas-setup-storage` — 2 non-test Go files; [`go/cmd/nas-setup-storage/main.go:1`](https://github.com/TheDirepack/Nix-nas/blob/99143764cf65dc72121f81db666bb14649030057/go/cmd/nas-setup-storage/main.go#L1).
+- `nas-state` — 1 non-test Go files; [`go/cmd/nas-state/main.go:1`](https://github.com/TheDirepack/Nix-nas/blob/99143764cf65dc72121f81db666bb14649030057/go/cmd/nas-state/main.go#L1).
+- `nas-unlock-api` — 3 non-test Go files; [`go/cmd/nas-unlock-api/main.go:1`](https://github.com/TheDirepack/Nix-nas/blob/99143764cf65dc72121f81db666bb14649030057/go/cmd/nas-unlock-api/main.go#L1).
+- `nas-v2` — 43 non-test Go files; [`go/cmd/nas-v2/main.go:1`](https://github.com/TheDirepack/Nix-nas/blob/99143764cf65dc72121f81db666bb14649030057/go/cmd/nas-v2/main.go#L1).
+- `nas-zfs` — 3 non-test Go files; [`go/cmd/nas-zfs/main.go:1`](https://github.com/TheDirepack/Nix-nas/blob/99143764cf65dc72121f81db666bb14649030057/go/cmd/nas-zfs/main.go#L1).
 
 ## Tracked file inventory
 
