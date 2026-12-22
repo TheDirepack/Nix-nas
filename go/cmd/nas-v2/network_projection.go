@@ -499,7 +499,7 @@ func runFirewallProject(args []string, input io.Reader, stdout, stderr io.Writer
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
 		return 2
 	}
-	if !firewallZoneName.MatchString(*lan) {
+	if !firewallZone(*lan) {
 		fmt.Fprintf(stderr, "unsafe firewalld LAN zone name %q\n", *lan)
 		return 2
 	}

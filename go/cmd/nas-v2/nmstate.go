@@ -12,16 +12,13 @@ import (
 	"io"
 	"maps"
 	"os/exec"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
-)
 
-var vlanParentName = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,15}$`)
-var v2VRFName = regexp.MustCompile(`^nv2vrf[0-9a-f]{7}$`)
-var v2VLANName = regexp.MustCompile(`^nv2vl[0-9a-f]{8}$`)
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+)
 
 type vlanPolicy struct {
 	VLANID     *int   `json:"vlanId"`
@@ -99,7 +96,7 @@ func compileVLANs(effective vlanEffective, defaultParent string) (nmstateInterfa
 		if parent == "" {
 			return nmstateInterfaces{}, errors.New("network.vlanId requires nas.networking.applicationVlanParent")
 		}
-		if !vlanParentName.MatchString(parent) {
+		if !inputrule.Interface(parent) {
 			return nmstateInterfaces{}, errors.New("network vlanParent is not a safe interface name")
 		}
 		id := *policy.VLANID
@@ -151,7 +148,7 @@ func staleVLANs(desired, current nmstateInterfaces) []string {
 	}
 	stale := make(map[string]bool)
 	for _, entry := range current.Interfaces {
-		if !wanted[entry.Name] && (v2VRFName.MatchString(entry.Name) || v2VLANName.MatchString(entry.Name)) {
+		if !wanted[entry.Name] && (inputrule.HexTail(entry.Name, "nv2vrf", 7) || inputrule.HexTail(entry.Name, "nv2vl", 8)) {
 			stale[entry.Name] = true
 		}
 	}

@@ -21,14 +21,12 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
 )
 
 const composeCacheDirectory = ".nas-v2-compose-quadlet"
 
-var composeSafeFile = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,255}$`)
-var composeServiceName = regexp.MustCompile(`(?mi)^\s*ServiceName\s*=`)
-var composeContainerName = regexp.MustCompile(`(?mi)^\s*ContainerName\s*=`)
 var quadletRelationship = regexp.MustCompile(`^([\t ]*[A-Za-z][A-Za-z0-9+_-]*)=([^\r\n]*)(\r?\n?)$`)
 var quadletWord = regexp.MustCompile(`\S+`)
 
@@ -247,7 +245,7 @@ func namespaceComposeBundle(id, owner string, unitLines []string, raw map[string
 	mapping := make(map[string]string, len(raw))
 	for name := range raw {
 		namespaced := "nas-v2-" + id + "-" + name
-		if !composeSafeFile.MatchString(name) || !composeSafeFile.MatchString(namespaced) || !projectionQuadlet(name) {
+		if !inputrule.FileName(name, 255) || !inputrule.FileName(namespaced, 255) || !projectionQuadlet(name) {
 			return nil, nil, fmt.Errorf("Podlet emitted unsupported file %q", name)
 		}
 		mapping[name] = namespaced
@@ -256,10 +254,10 @@ func namespaceComposeBundle(id, owner string, unitLines []string, raw map[string
 	var units []string
 	for _, name := range slices.Sorted(maps.Keys(raw)) {
 		text := raw[name]
-		if composeServiceName.MatchString(text) {
+		if inputrule.Assigns(text, "ServiceName", false) {
 			return nil, nil, fmt.Errorf("Podlet output %q overrides ServiceName=; managed Compose imports require namespaced native units", name)
 		}
-		if composeContainerName.MatchString(text) {
+		if inputrule.Assigns(text, "ContainerName", false) {
 			return nil, nil, fmt.Errorf("Compose source for %q sets container_name; remove it so V2 can provide collision-free native names", id)
 		}
 		text = rewriteQuadletRelationships(text, mapping)
@@ -347,7 +345,7 @@ func readComposeCache(parent *os.Root, id string, wanted composeCacheManifest) (
 	entryUnits := []string{}
 	remaining := int64(maxEffectiveBytes)
 	for _, entry := range manifest.Files {
-		if !composeSafeFile.MatchString(entry.Name) || !projectionQuadlet(entry.Name) ||
+		if !inputrule.FileName(entry.Name, 255) || !projectionQuadlet(entry.Name) ||
 			!strings.HasPrefix(entry.Name, "nas-v2-"+id+"-") {
 			return result, false
 		}

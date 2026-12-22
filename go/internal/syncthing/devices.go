@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"os"
 	"reflect"
-	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -20,6 +19,7 @@ import (
 	"golang.org/x/text/cases"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 )
 
@@ -45,8 +45,6 @@ func maxDevicesPerUser() int {
 }
 
 var MaxDevicesPerUser = maxDevicesPerUser()
-
-var usernameRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
 
 // DeviceError reports an invalid user-supplied Syncthing device record.
 type DeviceError struct{ Msg string }
@@ -75,20 +73,10 @@ func text(value any, label string, maximum int) (string, error) {
 	if n := utf8.RuneCountInString(result); n == 0 || n > maximum {
 		return "", deviceErrorf("%s must be between 1 and %d characters", label, maximum)
 	}
-	for _, r := range result {
-		if r < 32 || r == 127 {
-			return "", deviceErrorf("%s contains control characters", label)
-		}
+	if !inputrule.Line(result) {
+		return "", deviceErrorf("%s contains control characters", label)
 	}
 	return result, nil
-}
-
-// ValidateUsername returns value when it is a safe user identifier.
-func ValidateUsername(value string) (string, error) {
-	if !usernameRE.MatchString(value) {
-		return "", deviceErrorf("Invalid user identifier")
-	}
-	return value, nil
 }
 
 func asMapping(v any) (map[string]any, bool) {

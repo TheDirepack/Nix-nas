@@ -10,21 +10,20 @@ import (
 	"maps"
 	"net/netip"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 )
 
 const activationRoot = "/run/nas-control/activate/"
 
-var activationOwnerUnit = regexp.MustCompile(`^[A-Za-z0-9_.@:-]+\.(service|target|socket)$`)
-
 func activationRouteName(service, route string) (string, error) {
-	if !v2ServiceID.MatchString(service) || !v2ServiceID.MatchString(route) {
+	if !routerule.ValidID(service) || !routerule.ValidID(route) {
 		return "", errors.New("invalid activation service or route identifier")
 	}
 	name := service + "-" + route
@@ -148,7 +147,7 @@ ProtectSystem=strict
 }
 
 func projectActivation(input activationInput, systemctl string) ([]activationUnits, error) {
-	if !activationOwnerUnit.MatchString(input.Owner) || strings.HasPrefix(input.Owner, "-") {
+	if !inputrule.Unit(input.Owner, ".service", ".target", ".socket") {
 		return nil, fmt.Errorf("invalid activation owner unit %q", input.Owner)
 	}
 	if input.IdleSeconds < 1 {

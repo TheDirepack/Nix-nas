@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2apply"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
@@ -39,7 +40,7 @@ func readCaddyProjectionPolicy(options caddyApplyOptions) (caddyPolicy, []byte, 
 	if !routerule.AdminGroupOK(options.adminGroup) {
 		return policy, nil, errInvalidAdminGroup
 	}
-	if !caddyHostname.MatchString(options.lanHost) || !v2request.SafeCaddyWord(options.upstream) ||
+	if !inputrule.Hostname(options.lanHost) || !v2request.SafeCaddyWord(options.upstream) ||
 		!strings.HasPrefix(options.authentikPath, "/") || !v2request.SafeDirectiveValue(options.authentikPath) {
 		return policy, nil, errors.New("invalid appliance hostname, Authentik upstream or Authentik path")
 	}
@@ -112,7 +113,7 @@ func applyBackupProjection(raw []byte, inventory, paths string) ([]v2apply.File,
 }
 
 func applyFirewalldProjection(network networkEffective, path, zone string) ([]v2apply.File, error) {
-	if !firewallZoneName.MatchString(zone) {
+	if !firewallZone(zone) {
 		return nil, fmt.Errorf("unsafe firewalld LAN zone name %q", zone)
 	}
 	projection := nativeFirewallProjection{objects: map[string]any{}, owners: []nativeOwner{}}
@@ -156,7 +157,7 @@ func bindVLANParent(state map[string]any, parent string) ([]byte, error) {
 		if parent == "" {
 			return nil, errors.New("network.vlanId requires host platform configuration nas.networking.applicationVlanParent")
 		}
-		if !vlanParentName.MatchString(parent) {
+		if !inputrule.Interface(parent) {
 			return nil, errors.New("network vlanParent is not a safe interface name")
 		}
 		native := maps.Clone(policy)

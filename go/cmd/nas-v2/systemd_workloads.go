@@ -8,18 +8,15 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
 )
-
-var safeRuntimeIdentity = regexp.MustCompile(`^(?:[A-Za-z_][A-Za-z0-9_.-]{0,63}|[0-9]{1,10})$`)
-var systemdCapability = regexp.MustCompile(`^CAP_[A-Z0-9_]+$`)
 
 // sandboxProtectedPrefixes are host paths a sandbox may never make writable or
 // mask with a tmpfs.
@@ -161,7 +158,7 @@ func sandboxDirectives(sandbox sessionSandbox) ([]string, error) {
 		lines = append(lines, "TemporaryFileSystem="+systemdAttachmentQuote(value))
 	}
 	for _, capability := range slices.Concat(sandbox.AddCapabilities, sandbox.DropCapabilities) {
-		if !systemdCapability.MatchString(capability) {
+		if !inputrule.Capability(capability) {
 			return nil, errors.New("sandbox contains an invalid capability")
 		}
 	}
@@ -188,12 +185,12 @@ func runtimeIdentityDirectives(runtime systemdRuntime) ([]string, error) {
 		}
 		return []string{"DynamicUser=yes"}, nil
 	case "existing":
-		if !safeRuntimeIdentity.MatchString(identity.User) {
+		if !inputrule.Identity(identity.User) {
 			return nil, errors.New("existing runtime identity requires a safe user")
 		}
 		lines := []string{"User=" + identity.User}
 		if identity.Group != "" {
-			if !safeRuntimeIdentity.MatchString(identity.Group) {
+			if !inputrule.Identity(identity.Group) {
 				return nil, errors.New("existing runtime identity group is unsafe")
 			}
 			lines = append(lines, "Group="+identity.Group)

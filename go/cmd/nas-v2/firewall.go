@@ -10,18 +10,15 @@ import (
 	"io"
 	"net/netip"
 	"os/exec"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/firewallrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 )
-
-var firewallInterface = regexp.MustCompile(`^nv2[0-9a-f]{11}$`)
-var firewallZoneName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_-]{0,16}$`)
 
 type firewallObject struct {
 	kind, name      string
@@ -97,7 +94,7 @@ func parseFirewallObject(raw json.RawMessage) (firewallObject, error) {
 		if err := strictFirewallObject(raw, &zone); err != nil {
 			return firewallObject{}, err
 		}
-		if header.Name[3] != 'z' || !firewallInterface.MatchString(zone.Interface) {
+		if header.Name[3] != 'z' || !inputrule.HexTail(zone.Interface, "nv2", 11) {
 			return firewallObject{}, errors.New("invalid projected native zone")
 		}
 		result.commands = [][]string{
@@ -129,7 +126,7 @@ func parseFirewallPolicy(raw json.RawMessage, result firewallObject) (firewallOb
 		(policy.Target != "ACCEPT" && policy.Target != "DROP" && policy.Target != "CONTINUE") {
 		return firewallObject{}, errors.New("invalid policy target or priority")
 	}
-	if !firewallZoneName.MatchString(policy.Ingress) || !firewallZoneName.MatchString(policy.Egress) {
+	if !firewallZone(policy.Ingress) || !firewallZone(policy.Egress) {
 		return firewallObject{}, errors.New("unsafe projected policy zone")
 	}
 	if policy.Ports == nil || policy.ForwardPorts == nil || policy.RichRules == nil {

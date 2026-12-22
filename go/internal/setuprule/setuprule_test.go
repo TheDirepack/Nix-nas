@@ -101,3 +101,24 @@ func TestJournalPositionBlocksUnfinishedStorage(t *testing.T) {
 		}
 	}
 }
+
+func TestPoolShape(t *testing.T) {
+	for _, c := range []struct {
+		create, wipe bool
+		topology     string
+		devices      int
+		want         Shape
+	}{
+		{false, false, "single", 0, ShapeOK}, {false, true, "single", 0, ShapeUnrequested}, {false, false, "mirror", 2, ShapeUnrequested},
+		{true, false, "single", 1, ShapeOK}, {true, true, "single", 2, ShapeNotSingle}, {true, false, "single", 0, ShapeTooFew},
+		{true, false, "stripe", 1, ShapeTooFew}, {true, false, "mirror", 2, ShapeOK}, {true, false, "raidz1", 2, ShapeTooFew},
+		{true, false, "raidz2", 4, ShapeOK}, {true, false, "raidz3", 4, ShapeTooFew}, {true, false, "raid0", 9, ShapeUnknown},
+	} {
+		if got := PoolShape(c.create, c.wipe, c.topology, c.devices); got != c.want {
+			t.Errorf("PoolShape(%+v) = %v", c, got)
+		}
+	}
+	if ValidAshift(8) || !ValidAshift(9) || !ValidAshift(16) || ValidAshift(17) {
+		t.Error("ashift bounds")
+	}
+}

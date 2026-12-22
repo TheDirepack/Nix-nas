@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 )
 
 type podmanNetworkProjection struct {
@@ -26,7 +29,7 @@ func networkVRF(policy networkPolicy) (string, error) {
 	if *policy.VLANID < 1 || *policy.VLANID > 4094 {
 		return "", errors.New("network vlanId must be an integer from 1 through 4094")
 	}
-	if !vlanParentName.MatchString(policy.VLANParent) {
+	if !inputrule.Interface(policy.VLANParent) {
 		return "", errors.New("network vlanParent is not a safe interface name")
 	}
 	return "nv2vrf" + vlanKey(policy.VLANParent, *policy.VLANID)[:7], nil
@@ -93,7 +96,7 @@ func projectPodmanNetworks(effective networkEffective, firewalld bool) ([]podman
 		if !networkEnabled(service.Managed) || !containerNetworkRuntime(service.Runtime.Type) {
 			continue
 		}
-		if !v2ServiceID.MatchString(id) {
+		if !routerule.ValidID(id) {
 			return nil, fmt.Errorf("invalid V2 service ID %q", id)
 		}
 		policy, err := effective.policy(service)
@@ -120,7 +123,7 @@ func projectPodmanNetworks(effective networkEffective, firewalld bool) ([]podman
 			name = "nas-v2-session-" + id
 			owner = name + ".target"
 		}
-		if !sessionUnit.MatchString(owner) {
+		if !serviceOrTarget(owner) {
 			return nil, fmt.Errorf("isolated container service %q has an invalid owner unit", id)
 		}
 		entry := podmanNetworkProjection{

@@ -5,10 +5,10 @@ import (
 	"net/netip"
 	"os"
 	"path"
-	"regexp"
 	"strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/backuprule"
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 )
 
 var (
@@ -19,7 +19,6 @@ var (
 		"cgroup": true, "cgroup2": true, "debugfs": true, "tracefs": true, "securityfs": true,
 		"configfs": true, "pstore": true, "bpf": true, "efivarfs": true, "mqueue": true, "hugetlbfs": true,
 	}
-	schemePattern = regexp.MustCompile(`^([a-z][a-z0-9]*):`)
 
 	locationNames = map[backuprule.Location]string{
 		backuprule.Unavailable: "unavailable", backuprule.Invalid: "invalid", backuprule.Unverified: "unverified",
@@ -72,9 +71,9 @@ type Classification struct {
 // Classify classifies a Restic repository string. mounts is nil when the
 // mount table is unavailable; resolve follows symlinks of a local path.
 func Classify(reference, zfsPool, zfsRoot string, mounts []Mount, resolve func(string) string) Classification {
-	scheme := ""
-	if submatch := schemePattern.FindStringSubmatch(reference); submatch != nil {
-		scheme = submatch[1]
+	scheme, _, found := strings.Cut(reference, ":")
+	if !found || !inputrule.Word(scheme, inputrule.Lower, inputrule.LowerDigits, len(scheme)) {
+		scheme = ""
 	}
 	if networkBackends[scheme] {
 		rest := reference[len(scheme)+1:]
@@ -99,7 +98,7 @@ func Classify(reference, zfsPool, zfsRoot string, mounts []Mount, resolve func(s
 	lexical, resolved := path.Clean(candidate), path.Clean(resolve(candidate))
 	underPool := backuprule.Under(lexical, zfsRoot) || backuprule.Under(resolved, zfsRoot)
 	mount := containingMount(resolved, mounts)
-	found := mount != nil
+	found = mount != nil
 	if !found {
 		mount = &Mount{}
 	}

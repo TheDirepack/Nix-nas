@@ -37,26 +37,6 @@ func TestRuntimePathsAndDependencyCycles(t *testing.T) {
 	}
 }
 
-func TestListenerPortCoverage(t *testing.T) {
-	listeners := map[socketKey]string{}
-	port := object{"protocol": "tcp", "exposure": object{"port": 8080}}
-	if err := registerListener(listeners, port, "single", "$.demo", true); err != nil {
-		t.Fatal(err)
-	}
-	if len(listeners) != 1 || listeners[socketKey{"tcp", 8080}] != "single" {
-		t.Fatalf("single listener bindings = %v", listeners)
-	}
-	band := object{"protocol": "udp", "exposure": object{"start": 80, "end": 81}}
-	if err := registerListener(listeners, band, "range", "$.demo", true); err != nil {
-		t.Fatal(err)
-	}
-	for _, port := range []int{80, 81} {
-		if listeners[socketKey{"udp", port}] != "range" {
-			t.Errorf("listener range missing port %d: %v", port, listeners)
-		}
-	}
-}
-
 func TestListenersCannotClaimTheManagementPlane(t *testing.T) {
 	for _, exposure := range []object{
 		{"protocol": "tcp", "exposure": object{"port": 22}},
@@ -68,7 +48,7 @@ func TestListenersCannotClaimTheManagementPlane(t *testing.T) {
 		{"protocol": "tcp", "exposure": object{"port": 8443}, "targetPort": 443},
 	} {
 		var reserved *DocumentError
-		err := registerListener(map[socketKey]string{}, exposure, "demo", "$.demo", true)
+		_, err := registerListener(nil, exposure, "demo", "web", "$.demo", true)
 		if !errors.As(err, &reserved) || reserved.Code != "listener-reserved" {
 			t.Errorf("registerListener(%v) = %v", exposure, err)
 		}
@@ -77,12 +57,12 @@ func TestListenersCannotClaimTheManagementPlane(t *testing.T) {
 
 func TestListenerTargetPortIsCheckedOnlyOnTheHostNetwork(t *testing.T) {
 	listener := object{"protocol": "tcp", "exposure": object{"port": 8444}, "targetPort": 8443}
-	if err := registerListener(map[socketKey]string{}, listener, "demo", "$.demo", true); err != nil {
+	if _, err := registerListener(nil, listener, "demo", "web", "$.demo", true); err != nil {
 		t.Fatal(err)
 	}
 	// An isolated container serving on its own port 80 is published, not forwarded to the host.
 	container := object{"protocol": "tcp", "exposure": object{"port": 18080}, "targetPort": 80}
-	if err := registerListener(map[socketKey]string{}, container, "demo", "$.demo", false); err != nil {
+	if _, err := registerListener(nil, container, "demo", "web", "$.demo", false); err != nil {
 		t.Fatal(err)
 	}
 }

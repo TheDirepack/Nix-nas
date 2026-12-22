@@ -48,7 +48,7 @@ type ActionResult struct {
 func (a *App) RunAction(name ActionName) (ActionResult, error) {
 	var command []string
 	var timeout int
-	if name.restart {
+	if name.s == protectedRestartName {
 		// nas-protected-restart.service owns the flock for the restart's whole
 		// lifetime. Holding it here across the synchronous start would make the
 		// tokenless systemd worker fail as busy; admission is advisory only.
@@ -59,7 +59,7 @@ func (a *App) RunAction(name ActionName) (ActionResult, error) {
 	} else {
 		var owner *syspath.Unit
 		for _, job := range a.managedServicesStatus().jobs {
-			if job.ID == name.job {
+			if job.ID.s == name.s {
 				unit := job.Owner
 				owner = &unit
 				break

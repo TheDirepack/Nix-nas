@@ -14,7 +14,10 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
+	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syncthing"
 )
 
@@ -30,9 +33,6 @@ const (
 
 var (
 	serviceModes = []string{ModeAlways, ModeOff, ModeOnDemand}
-
-	// topologyMinimum is the least device count per ZFS topology.
-	topologyMinimum = map[string]int{"single": 1, "stripe": 2, "mirror": 2, "raidz1": 3, "raidz2": 4, "raidz3": 5}
 )
 
 // SetupError is an expected setup or configuration failure.
@@ -100,10 +100,13 @@ func boolean(value any, label string, fallback bool) (bool, error) {
 
 func nonEmptyString(value any, label string) (string, error) {
 	s, ok := value.(string)
-	if !ok || nascommon.PyStrip(s) == "" {
+	if s = nascommon.PyStrip(s); !ok || s == "" {
 		return "", setupErrorf("%s must be a non-empty string", label)
 	}
-	return nascommon.PyStrip(s), nil
+	if !inputrule.Line(s) {
+		return "", setupErrorf("%s must not contain control characters", label)
+	}
+	return s, nil
 }
 
 func integerValue(value any) (int, bool) {
@@ -168,8 +171,8 @@ func NormalizeAccount(raw any, index int) (Account, error) {
 	if err != nil {
 		return fail(err)
 	}
-	if _, err := syncthing.ValidateUsername(username); err != nil {
-		return fail(setupErrorf("accounts[%d].username is unsafe: %s", index, err))
+	if !setuprule.ValidUsername(username) {
+		return fail(setupErrorf("accounts[%d].username is unsafe: Invalid user identifier", index))
 	}
 	if username == "akadmin" {
 		return fail(setupErrorf("akadmin is Authentik's bootstrap account and is not managed by setup accounts"))
@@ -214,16 +217,21 @@ func NormalizeAccount(raw any, index int) (Account, error) {
 		sort.Strings(unknown)
 		return fail(setupErrorf("accounts[%d] contains non-role group(s): %s; assign application.<service>.<capability> groups in Authentik after V2 reconciliation", index, strings.Join(unknown, ", ")))
 	}
-	if active {
-		delete(groups, nascommon.DisabledGroup)
-		if !groups.Has(nascommon.AdminGroup) && !groups.Has(nascommon.GuestGroup) {
-			groups[nascommon.UserGroup] = struct{}{}
+	roles, ok := identityrule.Effective(active, identityrule.Roles{
+		Admin: groups.Has(nascommon.AdminGroup), User: groups.Has(nascommon.UserGroup),
+		Guest: groups.Has(nascommon.GuestGroup), Disabled: groups.Has(nascommon.DisabledGroup),
+	})
+	if !ok {
+		return fail(setupErrorf("accounts[%d] cannot disable an account while granting %s", index, nascommon.AdminGroup))
+	}
+	groups = nascommon.NewGroupSet()
+	for name, granted := range map[string]bool{
+		nascommon.AdminGroup: roles.Admin, nascommon.UserGroup: roles.User,
+		nascommon.GuestGroup: roles.Guest, nascommon.DisabledGroup: roles.Disabled,
+	} {
+		if granted {
+			groups[name] = struct{}{}
 		}
-	} else {
-		if groups.Has(nascommon.AdminGroup) {
-			return fail(setupErrorf("accounts[%d] cannot disable an account while granting %s", index, nascommon.AdminGroup))
-		}
-		groups = nascommon.NewGroupSet(nascommon.DisabledGroup)
 	}
 
 	var passwordFile *string
@@ -309,13 +317,8 @@ func normalizeStorage(raw any) (Storage, error) {
 		devices = append(devices, device)
 	}
 	for _, device := range devices {
-		if !strings.HasPrefix(device, "/dev/") {
-			return Storage{}, setupErrorf("Every storage.devices entry must be an absolute /dev path")
-		}
-	}
-	for _, device := range devices {
-		if slices.Contains(strings.Split(device, "/"), "..") {
-			return Storage{}, setupErrorf("storage.devices must not contain parent-directory traversal")
+		if !inputrule.DevicePath(device) {
+			return Storage{}, setupErrorf("Every storage.devices entry must be an absolute /dev path without parent-directory traversal")
 		}
 	}
 	if repeated := duplicates(devices); len(repeated) > 0 {
@@ -326,19 +329,10 @@ func normalizeStorage(raw any) (Storage, error) {
 	if err != nil {
 		return Storage{}, err
 	}
-	required, known := topologyMinimum[topology]
-	if !known {
-		names := make([]string, 0, len(topologyMinimum))
-		for name := range topologyMinimum {
-			names = append(names, name)
-		}
-		sort.Strings(names)
-		return Storage{}, setupErrorf("storage.topology must be one of: %s", strings.Join(names, ", "))
-	}
 	ashift := 12
 	if v, present := m["ashift"]; present {
 		n, ok := integerValue(v)
-		if !ok || n < 9 || n > 16 {
+		if !ok || !setuprule.ValidAshift(n) {
 			return Storage{}, setupErrorf("storage.ashift must be an integer from 9 through 16")
 		}
 		ashift = n
@@ -350,15 +344,16 @@ func normalizeStorage(raw any) (Storage, error) {
 	if storage.WipeDevices, err = boolean(m["wipeDevices"], "storage.wipeDevices", false); err != nil {
 		return Storage{}, err
 	}
-	if storage.CreatePool {
-		if len(devices) < required {
-			return Storage{}, setupErrorf("storage.topology=%s requires at least %d device(s)", topology, required)
-		}
-		if topology == "single" && len(devices) != 1 {
-			return Storage{}, setupErrorf("storage.topology=single requires exactly one device; use stripe for multiple unmirrored devices")
-		}
-	} else if len(devices) > 0 || storage.WipeDevices {
+	switch setuprule.PoolShape(storage.CreatePool, storage.WipeDevices, topology, len(devices)) {
+	case setuprule.ShapeOK: // the layout is accepted
+	case setuprule.ShapeUnknown:
+		return Storage{}, setupErrorf("storage.topology must be one of: mirror, raidz1, raidz2, raidz3, single, stripe")
+	case setuprule.ShapeUnrequested:
 		return Storage{}, setupErrorf("storage.devices/wipeDevices require storage.createPool=true")
+	case setuprule.ShapeTooFew:
+		return Storage{}, setupErrorf("storage.topology=%s requires at least %d device(s)", topology, setuprule.MinimumDevices(topology))
+	case setuprule.ShapeNotSingle:
+		return Storage{}, setupErrorf("storage.topology=single requires exactly one device; use stripe for multiple unmirrored devices")
 	}
 	return storage, nil
 }

@@ -10,18 +10,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
 )
-
-var nvidiaNode = regexp.MustCompile(`^nvidia([0-9]+)$`)
-var nvidiaUUID = regexp.MustCompile(`^GPU-[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
-var driverMinor = regexp.MustCompile(`^[0-9]+$`)
 
 type gpuSelector = v2spec.GPUSelector
 type gpuInventory = v2spec.GPUInventory
@@ -84,7 +80,7 @@ func driverIdentities(dir string) (map[int]string, map[string]int, error) {
 		minorText := fields["Device Minor"]
 		minor, err := strconv.Atoi(minorText)
 		uuid := fields["GPU UUID"]
-		if err != nil || minor > 254 || !driverMinor.MatchString(minorText) || !nvidiaUUID.MatchString(uuid) {
+		if err != nil || minor > 254 || !inputrule.Word(minorText, inputrule.Digits, inputrule.Digits, 3) || !strings.HasPrefix(uuid, "GPU-") || !inputrule.UUID(uuid[4:], inputrule.Hex) {
 			continue
 		}
 		if _, found := byMinor[minor]; found {
@@ -155,11 +151,11 @@ func probePlatform(ctx context.Context, base platformInventory, drmRoot, devRoot
 	}
 	minors := make(map[int]bool)
 	for _, entry := range entries {
-		submatch := nvidiaNode.FindStringSubmatch(entry.Name())
-		if submatch == nil {
+		number, ok := strings.CutPrefix(entry.Name(), "nvidia")
+		if !ok || !inputrule.Word(number, inputrule.Digits, inputrule.Digits, 3) {
 			continue
 		}
-		minor, err := strconv.Atoi(submatch[1])
+		minor, err := strconv.Atoi(number)
 		if err != nil {
 			continue
 		}

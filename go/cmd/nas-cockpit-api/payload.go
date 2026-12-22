@@ -12,13 +12,13 @@ import (
 	"unicode/utf8"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/hardening"
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 )
 
 const maxJSONInput = 128 * 1024
 
 var (
-	jobID           = regexp.MustCompile("^[0-9a-f]{24}$")
-	serviceID       = regexp.MustCompile("^[a-z][a-z0-9-]{0,63}$")
 	surrogateEscape = regexp.MustCompile(`\\\\|\\u[dD][89a-fA-F][0-9a-fA-F]{2}`)
 )
 
@@ -44,7 +44,7 @@ func (socketPayload) isPayload()    {}
 // @ requires len(args) == 1
 // @ ensures err == nil ==> res != nil
 func parseJob(args []string, _ io.Reader) (res payload, err error) {
-	if !jobID.MatchString(args[0]) {
+	if !inputrule.Exact(args[0], inputrule.LowerHex, 24) {
 		return nil, errors.New("Invalid first-start job identifier")
 	}
 	return jobPayload{args[0]}, nil
@@ -54,7 +54,7 @@ func parseJob(args []string, _ io.Reader) (res payload, err error) {
 // @ requires len(args) == 1
 // @ ensures err == nil ==> res != nil
 func parseJobAction(args []string, _ io.Reader) (res payload, err error) {
-	if !serviceID.MatchString(args[0]) {
+	if !routerule.ValidID(args[0]) {
 		return nil, errors.New("Unknown action: invalid V2 job identifier")
 	}
 	return jobActionPayload{args[0]}, nil
@@ -64,7 +64,7 @@ func parseJobAction(args []string, _ io.Reader) (res payload, err error) {
 // @ requires len(args) == 2
 // @ ensures err == nil ==> res != nil
 func parseService(args []string, _ io.Reader) (res payload, err error) {
-	if !serviceID.MatchString(args[0]) {
+	if !routerule.ValidID(args[0]) {
 		return nil, errors.New("Invalid Managed Services V2 service identifier")
 	}
 	return servicePayload{args[0], args[1]}, nil

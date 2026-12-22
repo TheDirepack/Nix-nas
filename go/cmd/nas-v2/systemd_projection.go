@@ -12,6 +12,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 )
 
 type systemdProjectionOptions struct {
@@ -47,7 +50,7 @@ type systemdProjector struct {
 
 func (projector *systemdProjector) owner(id string) (string, error) {
 	owner := projector.effective.Derived.Runtime[id].OwnerUnit
-	if !activationOwnerUnit.MatchString(owner) || !reconcileOwnable(owner) {
+	if !inputrule.Unit(owner, ".service", ".target", ".socket") || !reconcileOwnable(owner) {
 		return "", fmt.Errorf("invalid owner unit for %q: %q", id, owner)
 	}
 	return owner, nil
@@ -108,7 +111,7 @@ func (projector *systemdProjector) dependencies(service systemdService, entries 
 			after[owner] = true
 		}
 		if dep.Condition == "ready" {
-			if !v2ServiceID.MatchString(dep.Service) {
+			if !routerule.ValidID(dep.Service) {
 				return nil, errors.New("invalid dependency service identifier")
 			}
 			gate := "nas-v2-ready-" + dep.Service + ".service"
@@ -380,7 +383,7 @@ func (projector *systemdProjector) activationUnits(id, owner string, service sys
 }
 
 func (projector *systemdProjector) addService(ctx context.Context, id string, raw json.RawMessage) error {
-	if !v2ServiceID.MatchString(id) {
+	if !routerule.ValidID(id) {
 		return fmt.Errorf("invalid V2 systemd service identifier %q", id)
 	}
 	var service systemdService

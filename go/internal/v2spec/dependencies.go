@@ -8,6 +8,11 @@ import (
 
 func validateDependencies(services object, ids []string) error {
 	pending := make(map[string]int)
+	position := make(map[string]int, len(ids))
+	for i, id := range ids {
+		position[id] = i
+	}
+	var edges []v2service.Edge
 	dependents := make(map[string][]string)
 	var roots []string
 	for _, id := range ids {
@@ -53,6 +58,7 @@ func validateDependencies(services object, ids []string) error {
 			}
 			earlier = append(earlier, targetID)
 			dependents[targetID] = append(dependents[targetID], id)
+			edges = append(edges, v2service.Edge{Service: position[id], Target: position[targetID]})
 		}
 	}
 	for i := 0; i < len(roots); i++ {
@@ -63,10 +69,15 @@ func validateDependencies(services object, ids []string) error {
 			}
 		}
 	}
-	for _, id := range ids {
-		if pending[id] != 0 {
-			return policyError("dependency-cycle", "$.services."+id+".dependencies", "service dependency cycle")
-		}
+	rank := make([]int, len(ids))
+	for i := range rank {
+		rank[i] = -1
+	}
+	for i, id := range roots {
+		rank[position[id]] = i
+	}
+	if bad := v2service.Ordered(rank, edges); bad >= 0 {
+		return policyError("dependency-cycle", "$.services."+ids[edges[bad].Service]+".dependencies", "service dependency cycle")
 	}
 	return nil
 }

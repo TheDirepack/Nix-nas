@@ -6,6 +6,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournal"
+	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 )
 
 // RecoveryObservation contains only non-secret provider state relevant to a plan.
@@ -48,7 +49,7 @@ func ReviewAccountRecovery(a Authentik, cfg Config, plan AccountPlan) (AccountRe
 	if err != nil {
 		return AccountRecoveryReview{}, err
 	}
-	if view.SchemaVersion != 1 || view.Workflow != accountWorkflow || !sha256Hex64.MatchString(view.Fingerprint) || view.Fingerprint != plan.Fingerprint() {
+	if view.SchemaVersion != 1 || view.Workflow != accountWorkflow || !setuprule.ValidDigest(view.Fingerprint) || view.Fingerprint != plan.Fingerprint() {
 		return AccountRecoveryReview{}, syncErr("Account journal identity or plan fingerprint does not match; inspect the original plan")
 	}
 	switch view.Status {

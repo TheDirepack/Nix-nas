@@ -13,11 +13,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
 func prepareCaddyValidation(dir *os.Root, hostname string, probes, content []byte) error {
-	if !caddyHostname.MatchString(hostname) {
+	if !inputrule.Hostname(hostname) {
 		return fmt.Errorf("invalid appliance hostname %q", hostname)
 	}
 	for _, name := range []string{"data", "config"} {

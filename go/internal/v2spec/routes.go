@@ -271,11 +271,6 @@ func (registry routeRegistry) add(serviceID, routeID string, route object, capab
 	return nil
 }
 
-type socketKey struct {
-	protocol string
-	port     int
-}
-
 func portNumber(value any) int {
 	switch number := value.(type) {
 	case json.Number:
@@ -290,7 +285,7 @@ func portNumber(value any) int {
 	}
 }
 
-func registerListener(listeners map[socketKey]string, listener object, owner, location string, hostNetwork bool) error {
+func registerListener(claims []v2service.PortClaim, listener object, service, id, location string, hostNetwork bool) ([]v2service.PortClaim, error) {
 	exposure := listener["exposure"].(object)
 	first, last := portNumber(exposure["port"]), portNumber(exposure["port"])
 	single := exposure["port"] != nil
@@ -301,32 +296,29 @@ func registerListener(listeners map[socketKey]string, listener object, owner, lo
 	switch v2service.Listener(single, first, last, listener["targetPort"] != nil, protocol) {
 	case v2service.ListenerOK: // the port range is open below
 	case v2service.ListenerRange:
-		return policyError("listener-range", location+".exposure", "listener exposure requires ordered port bounds within 1–65535 and equal bounds for a single port")
+		return nil, policyError("listener-range", location+".exposure", "listener exposure requires ordered port bounds within 1–65535 and equal bounds for a single port")
 	case v2service.ListenerProtocol:
-		return policyError("listener-protocol", location+".protocol", "listener protocol must be tcp or udp")
+		return nil, policyError("listener-protocol", location+".protocol", "listener protocol must be tcp or udp")
 	case v2service.ListenerTargetPort:
-		return policyError("listener-target-port", location+".targetPort", "remapping requires a single exposed port")
+		return nil, policyError("listener-target-port", location+".targetPort", "remapping requires a single exposed port")
 	case v2service.ListenerReserved:
-		return policyError("listener-reserved", location+".exposure", "listener claims a port the appliance management plane owns")
+		return nil, policyError("listener-reserved", location+".exposure", "listener claims a port the appliance management plane owns")
 	}
 	// On the host network targetPort becomes a firewalld forward to a host
 	// port; in an isolated network it is the container's own port.
 	if target := listener["targetPort"]; hostNetwork && target != nil && firewallrule.ClaimsManagement(portNumber(target), portNumber(target), protocol) {
-		return policyError("listener-reserved", location+".targetPort", "listener redirects to a port the appliance management plane owns")
+		return nil, policyError("listener-reserved", location+".targetPort", "listener redirects to a port the appliance management plane owns")
 	}
-	for port := first; port <= last; port++ {
-		key := socketKey{protocol: protocol, port: port}
-		if previous := listeners[key]; previous != "" {
-			return documentError("listener-conflict", location+".exposure", fmt.Errorf("listener %s/%d conflicts with %s", protocol, port, previous))
-		}
-		listeners[key] = owner
+	claim := v2service.PortClaim{Protocol: protocol, First: first, Last: last, Service: service, Owner: service + ":" + id}
+	if i := v2service.Overlap(claims, claim); i >= 0 {
+		return nil, documentError("listener-conflict", location+".exposure", fmt.Errorf("listener %s/%d conflicts with %s", protocol, max(first, claims[i].First), claims[i].Owner))
 	}
-	return nil
+	return append(claims, claim), nil
 }
 
 func validateRoutesAndListeners(services, profiles object, ids []string) error {
 	routes := routeRegistry{site: make(map[string]string), hostnames: make(map[string]map[string]string)}
-	listeners := make(map[socketKey]string)
+	var claims []v2service.PortClaim
 	for _, id := range ids {
 		service := services[id].(object)
 		location := "$.services." + id
@@ -344,12 +336,13 @@ func validateRoutesAndListeners(services, profiles object, ids []string) error {
 		mode := servicePolicy(service, profiles)["mode"]
 		hostNetwork := mode != "isolated" && mode != "none"
 		for _, listenerID := range slices.Sorted(maps.Keys(bindings)) {
-			if err := registerListener(listeners, bindings[listenerID].(object), id+":"+listenerID, location+".listeners."+listenerID, hostNetwork); err != nil {
+			claims, err = registerListener(claims, bindings[listenerID].(object), id, listenerID, location+".listeners."+listenerID, hostNetwork)
+			if err != nil {
 				return err
 			}
 		}
 	}
-	return checkPublications(services, profiles, ids, listeners)
+	return checkPublications(services, profiles, ids, claims)
 }
 
 type publication struct {
@@ -358,19 +351,9 @@ type publication struct {
 	port    int
 }
 
-func checkPublications(services, profiles object, ids []string, listeners map[socketKey]string) error {
-	owners := make(map[int]map[string]string)
-	register := func(port int, service, owner string) {
-		if owners[port] == nil {
-			owners[port] = make(map[string]string)
-		}
-		owners[port][service] = owner
-	}
-	for key, owner := range listeners {
-		if key.protocol == "tcp" {
-			service, _, _ := strings.Cut(owner, ":")
-			register(key.port, service, owner)
-		}
+func checkPublications(services, profiles object, ids []string, claims []v2service.PortClaim) error {
+	register := func(port int, service, id string) {
+		claims = append(claims, v2service.PortClaim{Protocol: "tcp", First: port, Last: port, Service: service, Owner: service + ":" + id})
 	}
 	var isolated []publication
 	for _, id := range ids {
@@ -385,7 +368,7 @@ func checkPublications(services, profiles object, ids []string, listeners map[so
 			for _, listenerID := range slices.Sorted(maps.Keys(bindings)) {
 				listener := bindings[listenerID].(object)
 				if listener["protocol"] == "tcp" && listener["targetPort"] != nil {
-					register(portNumber(listener["targetPort"]), id, id+":"+listenerID)
+					register(portNumber(listener["targetPort"]), id, listenerID)
 				}
 			}
 		}
@@ -407,18 +390,16 @@ func checkPublications(services, profiles object, ids []string, listeners map[so
 			case "isolated":
 				isolated = append(isolated, publication{id, routeID, port})
 			case "host":
-				register(port, id, id+":"+routeID)
+				register(port, id, routeID)
 			}
 		}
 	}
 	for _, entry := range isolated {
-		for _, service := range slices.Sorted(maps.Keys(owners[entry.port])) {
-			if service != entry.service {
-				location := "$.services." + entry.service + ".routes." + entry.route + ".target.port"
-				return documentError("route-port-conflict", location, fmt.Errorf("isolated TCP/%d conflicts with %s", entry.port, owners[entry.port][service]))
-			}
+		if i := v2service.OtherOwner(claims, entry.service, "tcp", entry.port); i >= 0 {
+			location := "$.services." + entry.service + ".routes." + entry.route + ".target.port"
+			return documentError("route-port-conflict", location, fmt.Errorf("isolated TCP/%d conflicts with %s", entry.port, claims[i].Owner))
 		}
-		register(entry.port, entry.service, entry.service+":"+entry.route)
+		register(entry.port, entry.service, entry.route)
 	}
 	return nil
 }

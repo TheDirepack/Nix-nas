@@ -8,17 +8,15 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"time"
 	"unicode/utf8"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 )
 
 var (
-	serviceResultPattern = regexp.MustCompile(`\A[a-z][a-z-]{0,63}\z`)
-
 	// Replaced by tests to interrupt WriteRecord and the status read ordering.
 	removeFile      = os.Remove
 	readAttemptFunc = ReadAttempt
@@ -194,7 +192,7 @@ func WriteRecord(policy *Policy, name string, environment map[string]string, now
 		return nil, err
 	}
 	result := environment["SERVICE_RESULT"]
-	if !serviceResultPattern.MatchString(result) {
+	if !inputrule.Word(result, inputrule.Lower, inputrule.LowerHyphen, 64) {
 		return nil, fail("SERVICE_RESULT is missing; run this from ExecStopPost")
 	}
 	record := &Record{

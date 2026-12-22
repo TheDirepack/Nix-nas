@@ -15,6 +15,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2apply"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
@@ -178,7 +180,7 @@ func serviceStorageDirectories(effective map[string]any, root string) ([]string,
 	}
 	slices.Sort(serviceIDs)
 	for _, id := range serviceIDs {
-		if !v2ServiceID.MatchString(id) {
+		if !routerule.ValidID(id) {
 			return nil, fmt.Errorf("invalid service storage directory identity %q", id)
 		}
 		service := services[id]
@@ -502,7 +504,7 @@ func (options managedApply) run(ctx context.Context, stderr io.Writer) (err erro
 	}
 	headValue := record["head"]
 	revision, ok := headValue.(string)
-	if !ok || !generationRevision.MatchString(revision) {
+	if !ok || !inputrule.Revision(revision) {
 		return errors.New("Git history returned an invalid V2 desired revision")
 	}
 	plan["desiredRevision"] = revision

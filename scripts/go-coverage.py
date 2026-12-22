@@ -20,6 +20,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 MODULE = "github.com/TheDirepack/Nix-nas/go"
 BLACKBOX_SUITES = (
     "tests.test_backup_status",
+    "tests.test_cli_surfaces",
     "tests.test_go_tooling",
     "tests.test_guarded_apply",
     "tests.test_keepass_setup_cli",
@@ -81,6 +82,7 @@ FLOORS = {
     "internal/identity": 80.0,
     "internal/identityplan": 100.0,
     "internal/identityrule": 99.0,
+    "internal/inputrule": 100.0,
     "internal/keepass": 83.0,
     "internal/lineio": 80.0,
     "internal/nasdoctor": 80.0,

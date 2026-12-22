@@ -17,6 +17,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2policy"
@@ -25,8 +26,6 @@ import (
 )
 
 const caddyPathSnippet = "nas_v2_managed_paths"
-
-var caddyHostname = regexp.MustCompile(`(?i)^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 
 // The administrator group names one access-control group entry: an empty value
 // would match users without groups and a "|" would span two entries. Every
@@ -345,7 +344,7 @@ func locateCaddyRoutes(state caddyEffective, lanHost string) ([]caddyPlacement, 
 		if !state.Services[route.Service].Enabled {
 			continue
 		}
-		if !v2ServiceID.MatchString(route.Service) || !v2ServiceID.MatchString(route.Route) {
+		if !routerule.ValidID(route.Service) || !routerule.ValidID(route.Route) {
 			return nil, errors.New("invalid service or route identifier")
 		}
 		switch route.Exposure.Type {
@@ -355,7 +354,7 @@ func locateCaddyRoutes(state caddyEffective, lanHost string) ([]caddyPlacement, 
 			}
 		case "hostname":
 			for _, hostname := range route.Exposure.Hostnames {
-				if !caddyHostname.MatchString(hostname) {
+				if !inputrule.Hostname(hostname) {
 					return nil, fmt.Errorf("invalid route hostname %q", hostname)
 				}
 				if strings.EqualFold(lanHost, hostname) {
@@ -416,7 +415,7 @@ func runCaddyProject(args []string, input io.Reader, stdout, stderr io.Writer) i
 		fmt.Fprintln(stderr, errInvalidAdminGroup)
 		return 2
 	}
-	if !caddyHostname.MatchString(*lanHost) || !v2request.SafeCaddyWord(*upstream) ||
+	if !inputrule.Hostname(*lanHost) || !v2request.SafeCaddyWord(*upstream) ||
 		!strings.HasPrefix(*identityPath, "/") || !v2request.SafeDirectiveValue(*identityPath) {
 		fmt.Fprintln(stderr, "invalid appliance hostname, Authentik upstream or Authentik path")
 		return 2

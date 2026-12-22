@@ -8,22 +8,15 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"syscall"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2service"
-)
-
-var (
-	reconcileDropIn         = regexp.MustCompile(`^([A-Za-z0-9_.@:-]+\.(?:service|timer|target))\.d/50-nas-v2\.conf$`)
-	reconcileContainer      = regexp.MustCompile(`^nas-v2-([a-z][a-z0-9-]{0,63})\.container$`)
-	reconcileDirectNetwork  = regexp.MustCompile(`^nas-v2-net-([a-z][a-z0-9-]{0,63})\.network$`)
-	reconcileSessionNetwork = regexp.MustCompile(`^nas-v2-snet-([a-z][a-z0-9-]{0,63})\.network$`)
-	reconcileQuadlet        = regexp.MustCompile(`^nas-v2-[A-Za-z0-9_.@:-]+\.(?:container|pod|network|volume|kube|image|build)$`)
 )
 
 func safeReconcileUnit(unit string) bool {
@@ -111,21 +104,22 @@ func (runtime runtimeProjection) unit(relative string) (string, error) {
 		if reconcileOwnable(relative) {
 			return relative, nil
 		}
-		if submatch := reconcileDropIn.FindStringSubmatch(relative); submatch != nil && (reconcileOwnable(submatch[1]) || submatch[1] == protectedTarget) {
-			return submatch[1], nil
+		unit, ok := inputrule.Between(relative, "", ".d/50-nas-v2.conf")
+		if ok && inputrule.Unit(unit, ".service", ".timer", ".target") && (reconcileOwnable(unit) || unit == protectedTarget) {
+			return unit, nil
 		}
 		return "", fmt.Errorf("unsafe generated systemd target %q", relative)
 	}
-	if submatch := reconcileContainer.FindStringSubmatch(relative); submatch != nil {
-		return "nas-v2-" + submatch[1] + ".service", nil
+	if id, ok := inputrule.Generated(relative, "nas-v2-", ".container"); ok {
+		return "nas-v2-" + id + ".service", nil
 	}
-	if submatch := reconcileDirectNetwork.FindStringSubmatch(relative); submatch != nil {
-		return "nas-v2-" + submatch[1] + ".service", nil
+	if id, ok := inputrule.Generated(relative, "nas-v2-net-", ".network"); ok {
+		return "nas-v2-" + id + ".service", nil
 	}
-	if submatch := reconcileSessionNetwork.FindStringSubmatch(relative); submatch != nil {
-		return "nas-v2-session-" + submatch[1] + ".target", nil
+	if id, ok := inputrule.Generated(relative, "nas-v2-snet-", ".network"); ok {
+		return "nas-v2-session-" + id + ".target", nil
 	}
-	if !reconcileQuadlet.MatchString(relative) {
+	if !projectionQuadlet(relative) || !strings.HasPrefix(relative, "nas-v2-") || !v2request.SafeSystemdUnitToken(relative) {
 		return "", fmt.Errorf("unsafe generated Quadlet target %q", relative)
 	}
 	suffix := filepath.Ext(relative)
@@ -246,7 +240,7 @@ func (runtime runtimeProjection) projectionLinkHash(source, target string) (sum 
 	const ownerPrefix, ownerSuffix = "nas-v2-", ".service"
 	owner := strings.TrimSuffix(strings.TrimPrefix(target, ownerPrefix), ownerSuffix)
 	if !strings.HasPrefix(target, ownerPrefix) || !strings.HasSuffix(target, ownerSuffix) ||
-		!v2ServiceID.MatchString(owner) || filepath.Base(source) != target {
+		!routerule.ValidID(owner) || filepath.Base(source) != target {
 		return projectionFileHash(source)
 	}
 

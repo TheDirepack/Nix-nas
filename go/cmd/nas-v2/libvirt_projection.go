@@ -10,16 +10,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
+	"github.com/TheDirepack/Nix-nas/go/internal/v2service"
 )
-
-var v2ServiceID = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
-var vmPCI = regexp.MustCompile(`^pci:([0-9A-Fa-f]{4}):([0-9A-Fa-f]{2}):([0-9A-Fa-f]{2})\.([0-7])$`)
 
 type vmProjectEffective struct {
 	Services         map[string]vmProjectService
@@ -233,12 +231,13 @@ func addVMAccelerators(additions *bytes.Buffer, service vmProjectService, device
 		}
 	}
 	for _, accelerator := range accelerators {
-		submatch := vmPCI.FindStringSubmatch(accelerator.Device)
-		if accelerator.Mode != "passthrough" || submatch == nil {
+		if accelerator.Mode != "passthrough" || !v2service.PCISelector(accelerator.Device) {
 			return errors.New("VM accelerators require passthrough mode and an explicit PCI selector")
 		}
 		var key [4]string
-		for i, field := range submatch[1:] {
+		selector := strings.ToLower(accelerator.Device)
+		fields := [4]string{selector[4:8], selector[9:11], selector[12:14], selector[15:]}
+		for i, field := range fields {
 			value, _ := strconv.ParseUint(field, 16, 32)
 			key[i] = strconv.FormatUint(value, 16)
 		}
@@ -247,7 +246,7 @@ func addVMAccelerators(additions *bytes.Buffer, service vmProjectService, device
 		}
 		used[key] = true
 		fmt.Fprintf(additions, `<hostdev mode="subsystem" type="pci" managed="yes"><source><address domain="0x%s" bus="0x%s" slot="0x%s" function="0x%s"/></source></hostdev>`+"\n",
-			strings.ToLower(submatch[1]), strings.ToLower(submatch[2]), strings.ToLower(submatch[3]), submatch[4])
+			fields[0], fields[1], fields[2], fields[3])
 	}
 	return nil
 }
@@ -284,7 +283,7 @@ func vmXMLWithAdditions(raw []byte, root, devices *domainElement, backing string
 
 func projectVM(effective vmProjectEffective, id, appRoot string) (vmProjectResult, error) {
 	service, ok := effective.Services[id]
-	if !ok || !v2ServiceID.MatchString(id) || service.Runtime.Type != "vm" || service.Workload.Kind != "daemon" {
+	if !ok || !routerule.ValidID(id) || service.Runtime.Type != "vm" || service.Workload.Kind != "daemon" {
 		return vmProjectResult{}, errors.New("VM service must be a daemon with a VM runtime")
 	}
 	if len(service.Credentials) != 0 || (len(service.Network) != 0 && string(service.Network) != "null") || service.NetworkProfile != "" {
