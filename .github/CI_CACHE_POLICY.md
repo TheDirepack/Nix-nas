@@ -6,7 +6,7 @@ CI caches reusable dependencies and immutable build inputs. It does not cache qu
 
 A Gobra verdict is a deterministic function of what the verifier reads: the package, the in-module packages it imports, the trusted stubs under `go/verification`, the job configuration, `scripts/gobra-check.sh` (which carries the negative-control mutations) and the digest-pinned verifier image. `gobra-check.sh --shard` names a marker after a SHA-256 over exactly those inputs and writes it only after the unit passes. A marker with the same name therefore replays a proof of byte-identical inputs; any change to an input is a different name and is proved again. Tests are not verifier inputs and do not invalidate markers.
 
-Each shard restores its latest markers and saves the set again under a run-unique key. Pull requests can read markers from `main`; `main` never reads a pull request's markers. The nightly schedule skips the restore and proves every unit from scratch, so verifier or solver drift still surfaces within a day.
+Each shard restores its latest markers and saves the set again under a run-unique key. Pull requests can read markers from `main`; `main` never reads a pull request's markers. The nightly schedule skips the restore and proves every unit from scratch, so verifier or solver drift still surfaces within a day. It also verifies the whole package for every negative control, where other runs verify only the mutated member.
 
 ## Qualification results are never pass-cached
 
