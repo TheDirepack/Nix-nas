@@ -25,6 +25,12 @@ def load_vendor_hash():
 
 
 class GoToolingTests(unittest.TestCase):
+    def test_coverage_suites_exist(self) -> None:
+        source = (ROOT / "scripts/go-coverage.py").read_text(encoding="utf-8")
+        suites = re.findall(r'"tests\.(\w+)"', source)
+        self.assertTrue(suites)
+        self.assertEqual([name for name in suites if not (ROOT / f"tests/{name}.py").is_file()], [])
+
     def test_installed_command_help_and_unknown_option_contract(self) -> None:
         for command in ("nas-keepass-setup", "nas-unlock-api"):
             executable = binary(command)

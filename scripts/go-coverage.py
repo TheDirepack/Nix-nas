@@ -33,7 +33,6 @@ BLACKBOX_SUITES = (
     "tests.test_v2_backup",
     "tests.test_v2_backup_verify",
     "tests.test_v2_bootstrap",
-    "tests.test_v2_bootstrap_helpers",
     "tests.test_v2_caddy",
     "tests.test_v2_caddy_complete_context",
     "tests.test_v2_cli",
@@ -120,6 +119,7 @@ FLOORS = {
     "internal/v2policy": 100.0,
     "internal/v2service": 100.0,
     "internal/v2spec": 75.0,
+    "internal/v2store": 77.0,
 }
 GOBRA_PACKAGES = {"internal/v2request"}
 
