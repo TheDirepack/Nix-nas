@@ -629,8 +629,6 @@ jobs:
           name: cockpit-bundle
           path: .
       - uses: ./.github/actions/setup-playwright
-        with:
-          cache-schema: ${{ env.CI_CACHE_SCHEMA }}
       - name: Verify reviewed Cockpit handoff
         run: |
           node cockpit/build.js --check
@@ -754,8 +752,6 @@ jobs:
           df -h "$RUNNER_TEMP" /nix/store
       - uses: ./.github/actions/setup-playwright
         if: matrix.package_upgrade == '0'
-        with:
-          cache-schema: ${{ env.CI_CACHE_SCHEMA }}
       - name: Install from official NixOS media and qualify the selected lifecycle
         id: lifecycle
         env:
