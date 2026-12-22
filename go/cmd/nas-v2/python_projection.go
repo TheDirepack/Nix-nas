@@ -6,14 +6,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2service"
 )
 
@@ -168,15 +166,9 @@ func pythonContainerLines(id string, runtime pythonRuntime) ([]string, error) {
 	}
 	lines := []string{"Image=nas-v2-" + id + ".build", "Entrypoint=python", command,
 		fmt.Sprintf("User=%d", runtime.UID), fmt.Sprintf("Group=%d", runtime.GID), "DropCapability=all"}
-	for _, name := range slices.Sorted(maps.Keys(runtime.Environment)) {
-		if name == "" || strings.ContainsRune(name, '=') || !v2request.SafeDirectiveValue(name) {
-			return nil, fmt.Errorf("invalid environment variable name %q", name)
-		}
-		value := runtime.Environment[name]
-		if !v2request.SafeDirectiveValue(value) {
-			return nil, fmt.Errorf("invalid environment value for %q", name)
-		}
-		lines = append(lines, "Environment="+systemdExecQuote(name+"="+value))
+	environment, err := quadletPairs("Environment", runtime.Environment)
+	if err != nil {
+		return nil, err
 	}
-	return lines, nil
+	return append(lines, environment...), nil
 }

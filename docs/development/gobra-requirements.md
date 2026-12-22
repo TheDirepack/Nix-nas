@@ -294,6 +294,7 @@ Not verified: the flock, the owner-record file, `exec.Cmd` and the journal's JSO
 | GOBRA-V2P-13 | one listener per host port | `v2service.Overlap`, `OtherOwner`; `v2spec.registerListener`, `checkPublications` | `Overlap < 0` implies no port of the new range is held by an earlier claim of the same protocol; `OtherOwner < 0` implies every claim that holds the route port belongs to the same service | `v2spec` collects the claims | A |
 | GOBRA-V2P-14 | start order without cycles | `v2service.Ordered`; `v2spec.validateDependencies` | `Ordered < 0` implies every dependency goes to a strictly smaller nonnegative rank, so no cycle exists; the search that proposes the ranks is not trusted | `v2spec` lists every declared edge | A |
 | GOBRA-V2P-15 | host paths of the appliance | `v2policy.Protected`; `v2spec.CheckWorkloadPath`, `validateAttachments`; `nas-v2` `admitVMPath` | `Protected < 0` implies the path neither lies in nor contains any of the given roots | `v2spec` holds the list of roots and resolves symbolic links before the check | A |
+| GOBRA-V2P-16 | Linux capabilities of an application | `v2service.Capability`; `v2spec.validateServicePolicy` | `Capability == CapabilitySpec(...)`: a listed capability only. No capability that owns the host (`HostTakeover`: `CAP_SYS_ADMIN`, `CAP_SYS_MODULE`, ...) is ever granted; one that acts on files and users needs a container; `CAP_NET_ADMIN` and `CAP_NET_RAW` need a container with a network of its own (`capability-grant`) | `v2spec` passes the runtime and the network mode the projections use | A |
 
 Not verified: symlink resolution of host paths, the percent-decoding and case folding of route paths, and JSON schema validation.
 
@@ -307,7 +308,6 @@ Text from outside the control plane is admitted by these scanners and not by reg
 | GOBRA-IN-02 | names that reach the system | `Unit`, `Generated`, `Interface`, `FileName`, `Identity`, `Capability`, `Binary`, `Dataset`, `Hostname` | an accepted name cannot be read as an option, holds no separator outside its grammar and is neither `.` nor `..`; a dataset has no empty, `.` or `..` component; a generated name yields a valid service ID; a host name has only letters, digits, inner hyphens and separating dots | `syspath`, `routerule`; `strings.HasSuffix` | A |
 | GOBRA-IN-03 | numbers | `Decimal`, `Integer`, `NegativeNumber`, `Version` | `Decimal`, `NegativeNumber` and `Version` equal their grammars, which exclude infinity, not-a-number and hexadecimal floats; `Integer` returns the base its prefix names and the start of the digits, all of them valid in that base | conversion by `strconv` and `math/big` | A |
 | GOBRA-IN-04 | device selectors | `CDI`, `DevicePath` | a CDI name splits in one way into vendor, class and device; a device path is clean and below `/dev/` | `syspath` | A |
-| GOBRA-IN-05 | keys of an administrator's Quadlet file | `Assigns`, `HasSection` | the result is true exactly when some line assigns the key or opens the section, in any letter case and with any run of bytes outside printable ASCII around it, so no spelling hides a refused key | none | A |
 | GOBRA-IN-06 | Compose variable substitution | `Substitutes` | true exactly when an odd run of `$` precedes `{`, a letter or `_` | the substitution syntax of Compose | A |
 | GOBRA-IN-07 | one-line values | `Line`, `BasicPassword`, `Mail` | an accepted value is nonempty and has no control byte; a password has no `:`; an address has one `@` with text before it and a dot inside its domain | none | A |
 | GOBRA-IN-08 | keys of an application's Quadlet source | `UnknownKey`; `nas-v2` `checkQuadletSource` | the result 0, 0 implies that no line assigns a key outside the given list, whatever blanks surround it and even if a parser reads the line as a continuation | `nas-v2` splits the source into sections and holds the lists | A |
@@ -1023,10 +1023,6 @@ Each group edits only its own subsection. Format: `ID | mutation | reported erro
 | GOBRA-IN-03, version | `Version` admits any separator before the suffix | Postcondition might not hold: `res == VersionSpec(s)`. Checked by `--check-negative`. |
 | GOBRA-IN-04, vendor | `CDI` skips the vendor | Postcondition might not hold: `CDISpec(s, slash, equals)`. Checked by `--check-negative`. |
 | GOBRA-IN-04, device path | `DevicePath` admits a path outside `/dev` | Postcondition might not hold: `res == (syspath.CleanSpec(s) && 5 < len(s) ...`. Checked by `--check-negative`. |
-| GOBRA-IN-05, later line | `Assigns` reads only the first line | Loop invariant might not be preserved: `!keyAt(s, j, key, open)`. Checked by `--check-negative`. |
-| GOBRA-IN-05, later section | `HasSection` reads only the first line | Loop invariant might not be preserved: `!sectionAt(s, j, name)`. Checked by `--check-negative`. |
-| GOBRA-IN-05, blanks | `skipGap` stops at DEL | Postcondition might not hold: `res == gapEnd(s, i)`. Checked by `--check-negative`. |
-| GOBRA-IN-05, letter case | `matches` compares exact bytes | Postcondition might not hold: `res == wordAt(s, i, word)`. Checked by `--check-negative`. |
 | GOBRA-IN-06, escape | `Substitutes` reads `$$` as an open dollar | Loop invariant might not be preserved: `dollars(s, i)%2 == 1`. Checked by `--check-negative`. |
 | GOBRA-IN-07, control byte | `Line` admits DEL | Loop invariant might not be preserved: `lineByte(s[j])`. Checked by `--check-negative`. |
 | GOBRA-IN-07, separator | `BasicPassword` admits `:` | Postcondition might not hold: `absent(s, ':', 0, len(s))`. Checked by `--check-negative`. |
@@ -1045,11 +1041,15 @@ Each group edits only its own subsection. Format: `ID | mutation | reported erro
 | GOBRA-CKP-06, update operation | `NewUpdateOperation` admits every nonempty name | Postcondition might not hold: `s == "preview" \|\| s == "sync" \|\| s == "apply"`. Checked by `--check-negative`. |
 | GOBRA-CKP-06, note | `NewNote` admits NUL | Postcondition might not hold: `nulFree(s)`. Checked by `--check-negative`. |
 | GOBRA-CKP-06, device | `NewDevice` admits NUL | Postcondition might not hold: `nulFree(s)`. Checked by `--check-negative`. |
+| GOBRA-IN-08, blanks | `skipGap` stops at DEL | Postcondition might not hold: `res == gapEnd(s, i)`. Checked by `--check-negative`. |
 | GOBRA-IN-08, later line | `UnknownKey` reads only the first line | Loop invariant might not be preserved: `!foreignAt(s, j, known)`. Checked by `--check-negative`. |
 | GOBRA-IN-09, space | `Image` admits a space | Loop invariant might not be preserved: `imageByte(s[j])`. Checked by `--check-negative`. |
 | GOBRA-IN-09, transport | `Image` admits `dir:/path` | Loop invariant might not be preserved: `s[j-1] != ':' && s[j-1] != '/'`. Checked by `--check-negative`. |
 | GOBRA-IN-09, host path | `NamedVolume` admits a path as the name | Postcondition might not hold: `WordInSpec(s, 0, colon, Alnum, FileBytes)`. Checked by `--check-negative`. |
 | GOBRA-V2P-15, containing path | `Protected` admits a directory above a protected one | Loop invariant might not be preserved: `!OverlapSpec(roots[j], path)`. Checked by `--check-negative`. |
+| GOBRA-V2P-16, host unit | `Capability` grants file capabilities to a host unit | Postcondition might not hold: `res == CapabilitySpec(...)`. Checked by `--check-negative`. |
+| GOBRA-V2P-16, host network | `Capability` grants network capabilities on the host network | Postcondition might not hold: `res == CapabilitySpec(...)`. Checked by `--check-negative`. |
+| GOBRA-V2P-16, unlisted | `Capability` grants an unlisted capability | Postcondition might not hold: `res == CapabilitySpec(...)`. Checked by `--check-negative`. |
 
 ### 8.11 Requirements without a negative control
 

@@ -276,11 +276,57 @@ class GoToolingTests(unittest.TestCase):
         }
         self.assertLessEqual(expected, enabled)
 
+    def test_every_unproved_assumption_is_listed(self) -> None:
+        # The register, docs/development/gobra-requirements.md, gives the reason
+        # for each. A higher count adds something the proofs take on trust.
+        expected = {
+            "cmd/nas-cockpit-api/main.go": 7,
+            "cmd/nas-cockpit-api/payload.go": 5,
+            "cmd/nas-cockpit-api/worker.go": 2,
+            "cmd/nas-keepass-setup/main.go": 1,
+            "cmd/nas-secrets/main.go": 2,
+            "cmd/nas-setup-storage/main.go": 1,
+            "cmd/nas-unlock-api/main.go": 3,
+            "cmd/nas-zfs/lifecycle.go": 1,
+            "cmd/nas-zfs/main.go": 4,
+            "internal/cmdexec/cmdexec.go": 2,
+            "internal/config/config.go": 1,
+            "internal/nassecrets/activate.go": 4,
+            "internal/nassecrets/app.go": 2,
+            "internal/stateio/authority.go": 2,
+            "internal/stateio/signature.go": 1,
+            "internal/syspath/syspath.go": 4,
+            "internal/unlockapi/server.go": 2,
+            "verification/stubs-unlock/net/ip.gobra": 1,
+            "verification/stubs/errors/errors.gobra": 1,
+            "verification/stubs/strconv/itoa.gobra": 1,
+        }
+        go = ROOT / "go"
+        escape = re.compile(r"(?m)^\s*(?://\s*@\s*|/\*@\s*)?(?:ghost\s+)?(?:trusted\s*$|assume\s|inhale\s)")
+        found = {
+            path.relative_to(go).as_posix(): count
+            for directory in ("cmd", "internal", "verification")
+            for path in (go / directory).rglob("*")
+            if path.suffix in {".go", ".gobra"} and not path.name.endswith("_test.go")
+            if (count := len(escape.findall(path.read_text(encoding="utf-8"))))
+        }
+        self.assertEqual(found, expected)
+
+    def test_no_annotation_is_skipped_by_a_partial_job(self) -> None:
+        go = ROOT / "go"
+        for job in go.glob("*/*/gobra.json"):
+            if not json.loads(job.read_text(encoding="utf-8")).get("only_files_with_header"):
+                continue
+            for source in job.parent.glob("*.go"):
+                text = source.read_text(encoding="utf-8")
+                if source.name.endswith("_test.go") or re.search(r"(?m)^// \+gobra$", text):
+                    continue
+                self.assertNotRegex(text, r"(?m)^\s*(?://\s*@|/\*@)", f"{source}: Gobra never reads this annotation")
+
     def test_input_is_admitted_by_proven_grammars_not_regular_expressions(self) -> None:
         # The listed files rewrite or locate text whose result is validated afterwards.
         transformations = {
             "cmd/nas-cockpit-api/payload.go",
-            "cmd/nas-v2/compose_import.go",
             "internal/identity/syncthing.go",
             "internal/nascommon/systemd.go",
         }

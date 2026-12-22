@@ -41,6 +41,14 @@ type networkListener struct {
 	}
 }
 
+type networkRoute struct {
+	RuntimeTarget string
+	Target        struct {
+		Type, Host string
+		Port       int
+	}
+}
+
 type networkService struct {
 	Enabled, Managed *bool
 	Network          networkPolicy
@@ -48,13 +56,7 @@ type networkService struct {
 	Runtime          struct{ Type string }
 	Workload         struct{ Kind string }
 	Listeners        map[string]networkListener
-	Routes           map[string]struct {
-		RuntimeTarget string
-		Target        struct {
-			Type, Host string
-			Port       int
-		}
-	}
+	Routes           map[string]networkRoute
 }
 
 type networkEffective struct {
@@ -387,7 +389,12 @@ func (projection *nativeFirewallProjection) serveIsolated(id, lanZone string, se
 		return err
 	}
 	host := projectedPolicy(firewallName("h", id), "DROP", -50, zone, "HOST")
-	for _, port := range uniquePorts(policy.AllowedHostPorts) {
+	allowed := policy.AllowedHostPorts
+	if policy.externallyRoutable() || service.Runtime.Type == "compose" {
+		// Podman's resolver answers on the bridge address of the host.
+		allowed = append([]int{53}, allowed...)
+	}
+	for _, port := range uniquePorts(allowed) {
 		if port < 1 || port > 65535 {
 			return errors.New("allowedHostPorts values are invalid")
 		}

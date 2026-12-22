@@ -5,675 +5,380 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
+	"maps"
 	"slices"
-	"strconv"
 	"strings"
-	"unicode"
-	"unicode/utf8"
+	"time"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
-	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
+	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 )
 
-const composeNetworkKey = "nas_v2"
-
-var composeStrictFields = []string{
-	"cap_drop", "read_only", "security_opt", "tmpfs",
+// composeProject translates one Compose application to Quadlet files. Each
+// container gets the same V2 policy lines as an OCI service.
+type composeProject struct {
+	id, owner string
+	model     composeModel
+	state     quadletProjectionInput
+	network   networkEffective
 }
 
-type composeAttachment struct {
-	Resource, Credential, MountPath, Access, Use, Target string
-}
+func (project composeProject) unit(name string) string { return "nas-v2-" + project.id + "-" + name }
 
-type composeService struct {
-	Runtime              struct{ Type, Source string }
-	Workload             struct{ Kind string }
-	Resources            sessionResources
-	Sandbox              sessionSandbox
-	Storage, Credentials []composeAttachment
-	Network              *networkPolicy
-	NetworkProfile       string
-}
-
-type composeProjectionInput struct {
-	Services         map[string]composeService
-	StorageResources map[string]sessionStorageResource
-	Credentials      map[string]sessionCredentialResource
-}
-
-type composeSource struct {
-	path     string
-	model    map[string]any
-	services map[string]map[string]any
-}
-
-func readComposeSource(appRoot, id, rawPath string) (composeSource, error) {
-	var result composeSource
-	extension := filepath.Ext(rawPath)
-	if extension != ".yaml" && extension != ".yml" {
-		return result, fmt.Errorf("Compose service %q source must be a YAML file", id)
+// files returns the Quadlet files and the service units of the containers.
+func (project composeProject) files() (map[string][]byte, []string, error) {
+	if err := project.checkTargets(); err != nil {
+		return nil, nil, err
 	}
-	path, err := systemdExecutable(rawPath, "Compose source")
-	if err != nil {
-		return result, err
-	}
-	root, rootErr := filepath.EvalSymlinks(filepath.Join(appRoot, id))
-	resolved, err := filepath.EvalSymlinks(path)
-	if rootErr != nil || err != nil || !beneathPath(root, resolved) {
-		return result, fmt.Errorf("Compose service %q source must exist beneath its managed app root", id)
-	}
-	raw, err := readReconcileFile(resolved, true)
-	if err != nil {
-		return result, fmt.Errorf("unable to read Compose source for %q: %w", id, err)
-	}
-	model, err := v2spec.ParseComposeDocument(raw)
-	if err != nil {
-		return result, fmt.Errorf("invalid Compose source for %q: %w", id, err)
-	}
-	source, err := composeSourceServices(model, id)
-	if err != nil {
-		return result, err
-	}
-	if err := validateComposeSource(id, model, source); err != nil {
-		return result, err
-	}
-	if err := admitCompose(id, model, source); err != nil {
-		return result, err
-	}
-	return composeSource{path: resolved, model: model, services: source}, nil
-}
-
-func composeSourceServices(model map[string]any, id string) (map[string]map[string]any, error) {
-	servicesValue := model["services"]
-	raw, ok := servicesValue.(map[string]any)
-	if !ok || len(raw) == 0 {
-		return nil, fmt.Errorf("Compose service %q source must define a non-empty services mapping", id)
-	}
-	source := make(map[string]map[string]any, len(raw))
-	for name, value := range raw {
-		definition, ok := value.(map[string]any)
-		if name == "" || !ok {
-			return nil, fmt.Errorf("Compose service %q contains an invalid service definition", id)
+	files := map[string][]byte{}
+	var units []string
+	for name, volume := range project.model.Volumes {
+		lines := []string{"[Unit]", "Description=Volume " + name + " of Managed Services V2 application " + project.id, "", "[Volume]"}
+		if volume != nil {
+			labels, err := quadletPairs("Label", volume.Labels)
+			if err != nil {
+				return nil, nil, err
+			}
+			lines = append(lines, labels...)
 		}
-		if err := rejectInheritedEnvironment(id, name, definition["environment"]); err != nil {
-			return nil, err
-		}
-		source[name] = definition
+		files[project.unit(name)+".volume"] = []byte(strings.Join(lines, "\n") + "\n")
 	}
-	return source, nil
+	for _, name := range project.model.names() {
+		content, err := project.container(name)
+		if err != nil {
+			return nil, nil, fmt.Errorf("Compose service %q of %q: %w", name, project.id, err)
+		}
+		files[project.unit(name)+".container"] = []byte(content)
+		units = append(units, project.unit(name)+".service")
+	}
+	return files, units, nil
 }
 
-func rejectInheritedEnvironment(id, container string, env any) error {
-	inherit := func(name string) error {
-		return fmt.Errorf("Compose service %q source service %q has a valueless environment entry %q; an explicit value is required because the Compose provider would inherit it from the reconciler host environment", id, container, name)
+// checkTargets refuses a V2 setting that does not name one of the containers,
+// and a host port that two containers would publish.
+func (project composeProject) checkTargets() error {
+	check := func(kind, target string) error {
+		if _, found := project.model.Services[target]; !found {
+			return fmt.Errorf("%s of Compose application %q names container %q, which its source does not define", kind, project.id, target)
+		}
+		return nil
 	}
-	switch env := env.(type) {
-	case nil:
-	case map[string]any:
-		for key, value := range env {
-			if value == nil {
-				return inherit(key)
+	service := project.state.Services[project.id]
+	for _, attachment := range service.Storage {
+		if err := check("storage", attachment.Target); err != nil {
+			return err
+		}
+	}
+	for _, attachment := range service.Credentials {
+		if err := check("credential", attachment.Target); err != nil {
+			return err
+		}
+	}
+	for _, accelerator := range service.Resources.Accelerators {
+		target := ""
+		if accelerator.Target != nil {
+			target = *accelerator.Target
+		}
+		if err := check("accelerator", target); err != nil {
+			return err
+		}
+	}
+	network := project.network.Services[project.id]
+	routed := map[int]string{}
+	for _, id := range network.routeIDs() {
+		route := network.Routes[id]
+		if err := check("route "+id, route.RuntimeTarget); err != nil {
+			return err
+		}
+		if other := cmp.Or(routed[route.Target.Port], route.RuntimeTarget); other != route.RuntimeTarget {
+			return fmt.Errorf("containers %q and %q of Compose application %q publish port %d", other, route.RuntimeTarget, project.id, route.Target.Port)
+		}
+		routed[route.Target.Port] = route.RuntimeTarget
+	}
+	for _, id := range network.listenerIDs() {
+		listener := network.Listeners[id]
+		if err := check("listener "+id, listener.RuntimeTarget); err != nil {
+			return err
+		}
+		first, last := listener.Exposure.Start, listener.Exposure.End
+		if listener.Exposure.Port != nil {
+			first, last = listener.Exposure.Port, listener.Exposure.Port
+		}
+		for port, target := range routed {
+			if listener.Protocol == "tcp" && first != nil && last != nil && *first <= port && port <= *last && target != listener.RuntimeTarget {
+				return fmt.Errorf("containers %q and %q of Compose application %q publish port %d", target, listener.RuntimeTarget, project.id, port)
 			}
 		}
-	case []any:
-		for _, item := range env {
-			entry, ok := item.(string)
-			if !ok {
-				return fmt.Errorf("Compose service %q source service %q has an invalid environment entry", id, container)
-			}
-			name, _, explicit := strings.Cut(entry, "=")
-			if !explicit || strings.TrimSpace(name) == "" {
-				return inherit(entry)
-			}
-		}
-	default:
-		return fmt.Errorf("Compose service %q source service %q has an invalid environment mapping", id, container)
 	}
 	return nil
 }
 
-func interpolationIn(value string) bool {
-	return inputrule.Substitutes(value)
+// policy returns the V2 lines of one container: those of an OCI service that
+// has only the attachments, routes and listeners for this container.
+func (project composeProject) policy(name string) ([]string, error) {
+	service := project.state.Services[project.id]
+	all := service
+	service.Storage, service.Credentials, service.Resources.Accelerators = nil, nil, nil
+	for _, attachment := range all.Storage {
+		if attachment.Target == name {
+			service.Storage = append(service.Storage, attachment)
+		}
+	}
+	for _, attachment := range all.Credentials {
+		if attachment.Target == name {
+			service.Credentials = append(service.Credentials, attachment)
+		}
+	}
+	for _, accelerator := range all.Resources.Accelerators {
+		if *accelerator.Target == name {
+			accelerator.Target = nil
+			service.Resources.Accelerators = append(service.Resources.Accelerators, accelerator)
+		}
+	}
+	exposed := project.network.Services[project.id]
+	exposed.Routes, exposed.Listeners = maps.Clone(exposed.Routes), maps.Clone(exposed.Listeners)
+	for id, route := range exposed.Routes {
+		if route.RuntimeTarget != name {
+			delete(exposed.Routes, id)
+		}
+	}
+	for id, listener := range exposed.Listeners {
+		if listener.RuntimeTarget != name {
+			delete(exposed.Listeners, id)
+		}
+	}
+	network := project.network
+	network.Services = map[string]networkService{project.id: exposed}
+	lines, err := quadletPolicyLines(project.state, network, project.id, service)
+	if err != nil {
+		return nil, err
+	}
+	policy, err := network.policy(exposed)
+	if err == nil && policy.mode() == "isolated" {
+		// The containers of one application find each other by name.
+		lines = append(lines, "NetworkAlias="+name)
+	}
+	return lines, err
 }
 
-func interpolationInCompose(value any) bool {
-	switch value := value.(type) {
-	case string:
-		return interpolationIn(value)
-	case []any:
-		for _, item := range value {
-			if interpolationInCompose(item) {
-				return true
-			}
-		}
-	case map[string]any:
-		for key, item := range value {
-			if interpolationIn(key) || interpolationInCompose(item) {
-				return true
-			}
+func (project composeProject) container(name string) (string, error) {
+	source := project.model.Services[name]
+	if project.state.Services[project.id].Sandbox.Mode == "strict" &&
+		(source.ReadOnly || len(source.CapDrop) != 0 || len(source.SecurityOpt) != 0 || len(source.Tmpfs) != 0) {
+		return "", errors.New("the source sets read_only, cap_drop, security_opt or tmpfs, which the strict sandbox sets itself")
+	}
+	unit := slices.Concat([]string{"Description=Container " + name + " of Managed Services V2 application " + project.id,
+		"PartOf=" + project.owner}, project.state.UnitLines)
+	for _, target := range slices.Sorted(maps.Keys(source.DependsOn)) {
+		unit = append(unit, "Requires="+project.unit(target)+".service", "After="+project.unit(target)+".service")
+	}
+	lines, err := project.settings(name, source)
+	if err != nil {
+		return "", err
+	}
+	policy, err := project.policy(name)
+	if err != nil {
+		return "", err
+	}
+	stop, service, err := project.lifecycle(name, source)
+	if err != nil {
+		return "", err
+	}
+	return renderQuadletSections(unit, slices.Concat(lines, stop, policy), service), nil
+}
+
+func (project composeProject) awaited(name, condition string) bool {
+	for _, container := range project.model.Services {
+		if container.DependsOn[name] == condition {
+			return true
 		}
 	}
 	return false
 }
 
-func inspectComposeCommand(value string) (bool, error) {
-	var word strings.Builder
-	var quote rune
-	escaped, found := false, false
-	for len(value) > 0 {
-		char, size := utf8.DecodeRuneInString(value)
-		value = value[size:]
-		switch {
-		case escaped:
-			word.WriteRune(char)
-			escaped = false
-		case char == '\\' && quote != '\'':
-			escaped = true
-		case quote != 0:
-			if char == quote {
-				quote = 0
-			} else {
-				word.WriteRune(char)
-			}
-		case char == '\'' || char == '"':
-			quote = char
-		case unicode.IsSpace(char):
-			found = found || interpolationIn(word.String())
-			word.Reset()
-		default:
-			word.WriteRune(char)
-		}
+// lifecycle returns the [Container] and [Service] lines for start and stop.
+func (project composeProject) lifecycle(name string, source composeContainer) (container, service []string, err error) {
+	service = slices.Clone(project.state.ServiceLines)
+	if project.awaited(name, "service_completed_successfully") {
+		service = append(service, "Type=oneshot", "RemainAfterExit=yes")
 	}
-	if quote != 0 || escaped {
-		return false, errors.New("unterminated command quote or escape")
-	}
-	return found || interpolationIn(word.String()), nil
-}
-
-func validateComposeSource(id string, model map[string]any, services map[string]map[string]any) error {
-	interpolationError := fmt.Errorf("Compose service %q uses interpolation, which Podlet import does not support; use literal configuration or V2 credential/environment-file attachments", id)
-	if _, includes := model["include"]; includes {
-		return fmt.Errorf("Compose service %q uses include files which cannot be validated before provider invocation", id)
-	}
-	if interpolationInCompose(model) {
-		return interpolationError
-	}
-	for _, definition := range services {
-		if _, envFile := definition["env_file"]; envFile {
-			return fmt.Errorf("Compose service %q uses an external env_file which cannot be validated before provider invocation; use V2 environment-file attachments", id)
-		}
-		extendsValue := definition["extends"]
-		if extends, ok := extendsValue.(map[string]any); ok {
-			if _, file := extends["file"]; file {
-				return fmt.Errorf("Compose service %q uses an external extends file which cannot be validated before provider invocation", id)
-			}
-		}
-		for _, field := range []string{"command", "entrypoint"} {
-			definitionValue := definition[field]
-			if value, ok := definitionValue.(string); ok {
-				contains, err := inspectComposeCommand(value)
-				if err != nil {
-					return fmt.Errorf("Compose service %q has malformed %s quoting: %w", id, field, err)
-				}
-				if contains {
-					return interpolationError
-				}
-			}
-		}
-	}
-	return nil
-}
-
-type composeOverride struct {
-	id        string
-	source    map[string]map[string]any
-	overrides map[string]map[string]any
-}
-
-func (builder composeOverride) ensure(name string) map[string]any {
-	dest := builder.overrides[name]
-	if dest == nil {
-		dest = map[string]any{}
-		builder.overrides[name] = dest
-	}
-	return dest
-}
-
-func (builder composeOverride) target(name string) (map[string]any, error) {
-	if _, present := builder.source[name]; !present {
-		return nil, fmt.Errorf("Compose attachment target %q does not exist in the Compose source", name)
-	}
-	return builder.ensure(name), nil
-}
-
-func composeAppend(dest map[string]any, key string, value any) {
-	listValue := dest[key]
-	list, _ := listValue.([]any)
-	dest[key] = append(list, value)
-}
-
-func composeConflict(source map[string]any, fields []string) []string {
-	var conflicts []string
-	for _, key := range fields {
-		if _, found := source[key]; found {
-			conflicts = append(conflicts, key)
-		}
-	}
-	return conflicts
-}
-
-func (builder composeOverride) resources(resources sessionResources) {
-	directives := map[string]any{}
-	if resources.CPUQuotaPercent != nil {
-		directives["cpus"] = json.Number(strconv.FormatFloat(*resources.CPUQuotaPercent/float64(100), 'f', -1, 64))
-	}
-	if resources.MemoryHighBytes.String() != "" {
-		directives["mem_reservation"] = resources.MemoryHighBytes.String()
-	}
-	if resources.MemoryMaxBytes.String() != "" {
-		directives["mem_limit"] = resources.MemoryMaxBytes.String()
-	}
-	if resources.PidsMax.String() != "" {
-		directives["pids_limit"] = resources.PidsMax
-	}
-	if len(directives) != 0 {
-		for name := range builder.source {
-			dest := builder.ensure(name)
-			for key, value := range directives {
-				dest[key] = value
-			}
-		}
-	}
-}
-
-func composeVolumeTarget(value any) string {
-	switch volume := value.(type) {
-	case string:
-		_, target, separate := strings.Cut(volume, ":")
-		if !separate {
-			return strings.TrimSpace(volume)
-		}
-		target, _, _ = strings.Cut(target, ":")
-		return strings.TrimSpace(target)
-	case map[string]any:
-		targetValue := volume["target"]
-		target, _ := targetValue.(string)
-		destinationValue := volume["destination"]
-		destination, _ := destinationValue.(string)
-		return cmp.Or(target, destination)
+	switch source.Restart {
+	case "", "no", "false": // YAML 1.1 reads no as a boolean
+	case "always", "unless-stopped":
+		service = append(service, "Restart=always")
+	case "on-failure":
+		service = append(service, "Restart=on-failure")
 	default:
-		return ""
+		return nil, nil, fmt.Errorf("restart policy %q is not supported", source.Restart)
 	}
+	if source.StopGracePeriod != "" {
+		period, err := time.ParseDuration(source.StopGracePeriod)
+		if err != nil || period < 0 {
+			return nil, nil, fmt.Errorf("stop_grace_period %q is not a duration", source.StopGracePeriod)
+		}
+		seconds := int(period.Round(time.Second).Seconds())
+		container = append(container, fmt.Sprintf("StopTimeout=%d", seconds))
+		// systemd must not kill Podman while the container may still stop.
+		service = append(service, fmt.Sprintf("TimeoutStopSec=%d", seconds+30))
+	}
+	return container, service, nil
 }
 
-func (builder composeOverride) sandbox(policy sessionSandbox) error {
-	if policy.Mode == "inherit" {
-		return nil
+// settings translates the fields of the source.
+func (project composeProject) settings(name string, source composeContainer) ([]string, error) {
+	pull := map[string]string{"": "missing", "missing": "missing", "if_not_present": "missing", "always": "always", "never": "never"}[source.PullPolicy]
+	if pull == "" {
+		return nil, fmt.Errorf("pull policy %q is not supported", source.PullPolicy)
 	}
-	if len(policy.WritablePaths) != 0 {
-		return fmt.Errorf("Compose service %q strict sandbox writablePaths must use explicit storage or tmpfs attachments", builder.id)
-	}
-	var tmpfs []map[string]any
-	for _, item := range policy.Tmpfs {
-		if _, err := systemdExecutable(item.Path, "Compose tmpfs path"); err != nil {
-			return err
-		}
-		mount := map[string]any{"type": "tmpfs", "target": item.Path}
-		if item.SizeBytes.String() != "" {
-			mount["tmpfs"] = map[string]any{"size": item.SizeBytes}
-		}
-		tmpfs = append(tmpfs, mount)
-	}
-	for _, name := range builder.serviceNames() {
-		source := builder.source[name]
-		if conflicts := composeConflict(source, composeStrictFields); len(conflicts) != 0 {
-			return fmt.Errorf("Compose service %q source service %q declares security fields that conflict with V2 strict sandboxing: %s", builder.id, name, strings.Join(conflicts, ", "))
-		}
-		dest := builder.ensure(name)
-		dest["privileged"] = false
-		dest["read_only"] = policy.ReadOnlyRoot == nil || *policy.ReadOnlyRoot
-		if policy.NoNewPrivileges == nil || *policy.NoNewPrivileges {
-			dest["security_opt"] = []string{"no-new-privileges"}
-		}
-		for key, caps := range map[string][]string{"cap_add": policy.AddCapabilities, "cap_drop": policy.DropCapabilities} {
-			if len(caps) == 0 {
-				continue
-			}
-			formatted := make([]string, 0, len(caps))
-			for _, capability := range caps {
-				formatted = append(formatted, strings.TrimPrefix(capability, "CAP_"))
-			}
-			dest[key] = formatted
-		}
-		for _, item := range tmpfs {
-			composeAppend(dest, "volumes", item)
-		}
-	}
-	return nil
-}
-
-func composeBindMount(source, mount string, readonly bool) (map[string]any, error) {
-	if _, err := systemdExecutable(source, "Compose bind source"); err != nil {
-		return nil, err
-	}
-	if _, err := systemdExecutable(mount, "Compose bind target"); err != nil {
-		return nil, err
-	}
-	return map[string]any{"type": "bind", "source": source, "target": mount, "read_only": readonly,
-		"bind": map[string]bool{"create_host_path": false}}, nil
-}
-
-func (builder composeOverride) storage(state composeProjectionInput, attachments []composeAttachment) error {
-	for _, attachment := range attachments {
-		target, err := builder.target(attachment.Target)
+	lines := []string{"Image=" + systemdAttachmentQuote(source.Image), "Pull=" + pull}
+	if source.Entrypoint != nil {
+		entrypoint, err := quadletJSON("Entrypoint", source.Entrypoint)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		resource, found := state.StorageResources[attachment.Resource]
-		if !found || resource.Path == "" {
-			return fmt.Errorf("compiled storage resource %q is missing", attachment.Resource)
-		}
-		mount, err := composeBindMount(resource.Path, attachment.MountPath, attachment.Access == "read")
+		lines = append(lines, entrypoint)
+	}
+	if len(source.Command) != 0 {
+		command, err := quadletCommand(source.Command)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		composeAppend(target, "volumes", mount)
+		lines = append(lines, command)
 	}
-	return nil
-}
-
-func (builder composeOverride) credentials(state composeProjectionInput, attachments []composeAttachment) error {
-	for _, attachment := range attachments {
-		target, err := builder.target(attachment.Target)
+	for _, pairs := range []struct {
+		key    string
+		values composePairs
+	}{{"Environment", source.Environment}, {"Label", source.Labels}} {
+		values, err := quadletPairs(pairs.key, pairs.values)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		credential, found := state.Credentials[attachment.Credential]
-		if !found || credential.Path == "" {
-			return fmt.Errorf("compiled credential %q is missing", attachment.Credential)
-		}
-		if credential.Required != nil && !*credential.Required {
-			return fmt.Errorf("optional Compose credential %q is not representable without provider-specific behavior", attachment.Credential)
-		}
-		switch attachment.Use {
-		case "file":
-			if attachment.MountPath == "" {
-				return errors.New("Compose file credentials require mountPath")
-			}
-			mount, err := composeBindMount(credential.Path, attachment.MountPath, true)
-			if err != nil {
-				return err
-			}
-			composeAppend(target, "volumes", mount)
-		case "environment-file":
-			if _, err := systemdExecutable(credential.Path, "Compose environment-file credential"); err != nil {
-				return err
-			}
-			composeAppend(target, "env_file", credential.Path)
-		default:
-			return fmt.Errorf("Compose credential use %q is not implemented", attachment.Use)
-		}
+		lines = append(lines, values...)
 	}
-	return nil
-}
-
-func (builder composeOverride) requireUniqueMounts() error {
-	for name, source := range builder.source {
-		seen := map[string]bool{}
-		for _, services := range []map[string]any{source, builder.overrides[name]} {
-			volumesValue := services["volumes"]
-			volumes, _ := volumesValue.([]any)
-			for _, volume := range volumes {
-				target := composeVolumeTarget(volume)
-				if target == "" {
-					continue
-				}
-				if seen[target] {
-					return fmt.Errorf("Compose service %q has duplicate mount target %q for container %q", builder.id, target, name)
-				}
-				seen[target] = true
-			}
-		}
-	}
-	return nil
-}
-
-func (builder composeOverride) accelerators(resources sessionResources) error {
-	for _, accelerator := range resources.Accelerators {
-		id := ""
-		if accelerator.Target != nil {
-			id = *accelerator.Target
-		}
-		target, err := builder.target(id)
-		if err != nil {
-			return err
-		}
-		if accelerator.Mode != "shared" || accelerator.Device == "" {
-			return fmt.Errorf("Compose service %q has an unresolved GPU request", builder.id)
-		}
-		if !strings.HasPrefix(accelerator.Device, "/dev/") && !v2spec.IsCDISelector(accelerator.Device) {
-			return fmt.Errorf("Compose service %q accelerator selector %q is neither a device path nor CDI selector", builder.id, accelerator.Device)
-		}
-		composeAppend(target, "devices", accelerator.Device)
-	}
-	return nil
-}
-
-type composePortMapping struct {
-	service string
-	port    int
-}
-
-func (builder composeOverride) ingressTarget(target, kind, id string) (map[string]any, error) {
-	if target == "" {
-		return nil, fmt.Errorf("isolated Compose %s %q for service %q requires runtimeTarget", kind, id, builder.id)
-	}
-	dest, err := builder.target(target)
-	if err != nil {
-		return nil, fmt.Errorf("isolated Compose %s %q runtimeTarget %q does not exist in the Compose source", kind, id, target)
-	}
-	return dest, nil
-}
-
-func composePublishListener(id string, listener networkListener, dest map[string]any, published map[quadletPort]composePortMapping) error {
-	protocol := listener.Protocol
-	if protocol != "tcp" && protocol != "udp" {
-		return fmt.Errorf("isolated Compose listener %q is invalid", id)
-	}
-	host := listener.Exposure
-	if host.Port != nil {
-		target := *host.Port
-		if listener.TargetPort != nil {
-			target = *listener.TargetPort
-		}
-		if *host.Port < 1 || *host.Port > 65535 || target < 1 || target > 65535 {
-			return fmt.Errorf("isolated Compose listener %q has invalid ports", id)
-		}
-		key := quadletPort{protocol, *host.Port}
-		mapping := composePortMapping{listener.RuntimeTarget, target}
-		if previous, present := published[key]; present {
-			if previous != mapping {
-				return fmt.Errorf("isolated Compose listener %q conflicts with an existing %s/%d publication", id, protocol, key.port)
-			}
+	plain := func(key, value string) error {
+		if value == "" {
 			return nil
 		}
-		composeAppend(dest, "ports", fmt.Sprintf("%d:%d/%s", *host.Port, target, protocol))
-		published[key] = mapping
-		return nil
+		escaped, err := quadletValue(value, key)
+		lines = append(lines, key+"="+escaped)
+		return err
 	}
-	if host.Start == nil || host.End == nil || *host.Start < 1 || *host.End > 65535 || *host.Start > *host.End || listener.TargetPort != nil {
-		return fmt.Errorf("isolated Compose listener %q has an invalid port range", id)
+	var limits []error
+	for _, host := range slices.Sorted(maps.Keys(source.ExtraHosts)) {
+		limits = append(limits, plain("AddHost", host+":"+source.ExtraHosts[host]))
 	}
-	newPorts := false
-	for port := *host.Start; port <= *host.End; port++ {
-		key := quadletPort{protocol, port}
-		mapping := composePortMapping{listener.RuntimeTarget, port}
-		if previous, present := published[key]; present {
-			if previous != mapping {
-				return fmt.Errorf("isolated Compose listener %q conflicts with an existing %s/%d publication", id, protocol, port)
-			}
-		} else {
-			newPorts = true
+	for _, limit := range slices.Sorted(maps.Keys(source.Ulimits)) {
+		limits = append(limits, plain("Ulimit", fmt.Sprintf("%s=%s:%s", limit, source.Ulimits[limit].Soft, source.Ulimits[limit].Hard)))
+	}
+	for _, path := range source.Tmpfs {
+		limits = append(limits, plain("Tmpfs", path))
+	}
+	limits = append(limits, plain("HostName", source.Hostname), plain("User", string(source.User)), plain("WorkingDir", source.WorkingDir),
+		plain("StopSignal", string(source.StopSignal)), plain("ShmSize", string(source.ShmSize)), plain("DropCapability", strings.Join(source.CapDrop, " ")))
+	if err := errors.Join(limits...); err != nil {
+		return nil, err
+	}
+	for key, set := range map[string]bool{"RunInit": source.Init, "ReadOnly": source.ReadOnly, "NoNewPrivileges": len(source.SecurityOpt) != 0} {
+		if set {
+			lines = append(lines, key+"=true")
 		}
-		published[key] = mapping
 	}
-	if newPorts {
-		composeAppend(dest, "ports", fmt.Sprintf("%d-%d:%d-%d/%s", *host.Start, *host.End, *host.Start, *host.End, protocol))
+	volumes, err := project.volumes(source)
+	if err != nil {
+		return nil, err
 	}
-	return nil
+	health, err := source.health()
+	if err != nil {
+		return nil, err
+	}
+	if project.awaited(name, "service_healthy") {
+		health = append(health, "Notify=healthy")
+	}
+	return slices.Concat(lines, volumes, health), nil
 }
 
-func (builder composeOverride) isolatedIngress(service networkService) error {
-	published := map[quadletPort]composePortMapping{}
-	for _, id := range service.listenerIDs() {
-		listener := service.Listeners[id]
-		dest, err := builder.ingressTarget(listener.RuntimeTarget, "listener", id)
+func (project composeProject) volumes(source composeContainer) ([]string, error) {
+	var lines []string
+	for _, volume := range source.Volumes {
+		target, err := quadletPath(volume.target, "volume target")
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if err := composePublishListener(id, listener, dest, published); err != nil {
-			return err
+		key, value := "Volume", target
+		switch {
+		case volume.tmpfs:
+			key = "Tmpfs"
+		case volume.name != "":
+			value = project.unit(volume.name) + ".volume:" + target
 		}
+		if volume.options != "" {
+			value += ":" + volume.options
+		}
+		escaped, err := quadletValue(value, "volume")
+		if err != nil {
+			return nil, err
+		}
+		lines = append(lines, key+"="+escaped)
 	}
-	for _, id := range service.routeIDs() {
-		route := service.Routes[id]
-		dest, err := builder.ingressTarget(route.RuntimeTarget, "route", id)
+	return lines, nil
+}
+
+func (container composeContainer) health() ([]string, error) {
+	check := container.Healthcheck
+	if check == nil {
+		return nil, nil
+	}
+	if check.Disable {
+		return []string{"HealthCmd=none"}, nil
+	}
+	var lines []string
+	if len(check.Test) != 0 {
+		if check.Test[0] == "NONE" {
+			return []string{"HealthCmd=none"}, nil
+		}
+		command, err := quadletJSON("HealthCmd", check.Test)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if route.Target.Type == "unix-http" {
-			return fmt.Errorf("isolated Compose route %q cannot target a host Unix socket; use a TCP route target", id)
-		}
-		bind := quadletLoopback[cmp.Or(route.Target.Host, "127.0.0.1")]
-		if bind == "" {
-			return fmt.Errorf("isolated Compose route %q must use a loopback host target so Caddy cannot expose an unintended bind", id)
-		}
-		port := route.Target.Port
-		if port < 1 || port > 65535 {
-			return fmt.Errorf("isolated Compose route %q is missing its TCP target port", id)
-		}
-		key := quadletPort{"tcp", port}
-		mapping := composePortMapping{route.RuntimeTarget, port}
-		if previous, present := published[key]; present {
-			if previous != mapping {
-				return fmt.Errorf("isolated Compose route %q conflicts with an existing tcp/%d publication", id, port)
-			}
+		lines = append(lines, command)
+	}
+	for _, period := range []struct{ key, value string }{
+		{"HealthInterval", check.Interval}, {"HealthTimeout", check.Timeout},
+		{"HealthStartPeriod", check.StartPeriod}, {"HealthStartupInterval", check.StartInterval},
+	} {
+		if period.value == "" {
 			continue
 		}
-		composeAppend(dest, "ports", fmt.Sprintf("%s:%d:%d/tcp", bind, port, port))
-		published[key] = mapping
+		if _, err := time.ParseDuration(period.value); err != nil {
+			return nil, fmt.Errorf("healthcheck period %q is not a duration", period.value)
+		}
+		lines = append(lines, period.key+"="+period.value)
 	}
-	return nil
+	if check.Retries != "" {
+		lines = append(lines, "HealthRetries="+check.Retries.String())
+	}
+	return lines, nil
 }
 
-func (builder composeOverride) applyNetwork(document map[string]any, service networkService, policy networkPolicy) error {
-	for _, name := range builder.serviceNames() {
-		source := builder.source[name]
-		if conflicts := composeConflict(source, []string{"network_mode", "networks", "ports"}); len(conflicts) != 0 {
-			return fmt.Errorf("Compose service %q source service %q declares V2-owned network fields: %s", builder.id, name, strings.Join(conflicts, ", "))
+func quadletPairs(key string, pairs map[string]string) ([]string, error) {
+	lines := make([]string, 0, len(pairs))
+	for _, name := range slices.Sorted(maps.Keys(pairs)) {
+		if name == "" || strings.ContainsRune(name, '=') || !v2request.SafeDirectiveValue(name) {
+			return nil, fmt.Errorf("invalid %s name %q", strings.ToLower(key), name)
 		}
+		if !v2request.SafeDirectiveValue(pairs[name]) {
+			return nil, fmt.Errorf("invalid %s value for %q", strings.ToLower(key), name)
+		}
+		lines = append(lines, key+"="+systemdExecQuote(name+"="+pairs[name]))
 	}
-	switch policy.mode() {
-	case "isolated":
-		if err := builder.isolatedIngress(service); err != nil {
-			return err
-		}
-		for name := range builder.source {
-			serviceConfig := builder.ensure(name)
-			serviceConfig["networks"] = []string{composeNetworkKey}
-		}
-		document["networks"] = map[string]any{composeNetworkKey: map[string]any{"external": true, "name": "nas-v2-" + builder.id}}
-	case "host":
-		if policy.defaultEgress() != "allow" || len(policy.AllowedEgress) != 0 || !policy.LanAccess || len(policy.AllowedHostPorts) != 0 {
-			return fmt.Errorf("Compose service %q host networking cannot enforce the requested restrictions", builder.id)
-		}
-		for name := range builder.source {
-			serviceConfig := builder.ensure(name)
-			serviceConfig["network_mode"] = "host"
-		}
-	case "none":
-		if len(policy.AllowedEgress) != 0 || len(policy.AllowedHostPorts) != 0 || policy.LanAccess {
-			return fmt.Errorf("Compose service %q network mode none cannot include network exceptions", builder.id)
-		}
-		if len(service.Routes) != 0 || len(service.Listeners) != 0 {
-			return fmt.Errorf("Compose service %q network mode none cannot expose routes/listeners", builder.id)
-		}
-		for name := range builder.source {
-			serviceConfig := builder.ensure(name)
-			serviceConfig["network_mode"] = "none"
-		}
-	default:
-		return fmt.Errorf("Compose service %q has unsupported network mode %q", builder.id, policy.mode())
-	}
-	return nil
+	return lines, nil
 }
 
-type composeSourceProjection struct {
-	Source   string `json:"source"`
-	Model    []byte `json:"model"`
-	Override []byte `json:"override"`
-}
-
-func projectCompose(state composeProjectionInput, network networkEffective, id, appRoot string) (composeSourceProjection, error) {
-	var result composeSourceProjection
-	service, found := state.Services[id]
-	if !found || !routerule.ValidID(id) || service.Runtime.Type != "compose" {
-		return result, fmt.Errorf("service %q is not a Compose runtime", id)
-	}
-	if service.Workload.Kind != "daemon" {
-		return result, fmt.Errorf("Compose service %q currently supports daemon workloads only", id)
-	}
-	source, err := readComposeSource(appRoot, id, service.Runtime.Source)
+// quadletJSON writes a command as the JSON list that Podman takes in one value.
+func quadletJSON(key string, words []string) (string, error) {
+	raw, err := json.Marshal(words)
 	if err != nil {
-		return result, err
+		return "", err
 	}
-	builder := composeOverride{id: id, source: source.services, overrides: map[string]map[string]any{}}
-	builder.resources(service.Resources)
-	if err := builder.sandbox(service.Sandbox); err != nil {
-		return result, err
-	}
-	if err := builder.storage(state, service.Storage); err != nil {
-		return result, err
-	}
-	if err := builder.credentials(state, service.Credentials); err != nil {
-		return result, err
-	}
-	if err := builder.requireUniqueMounts(); err != nil {
-		return result, err
-	}
-	if err := builder.accelerators(service.Resources); err != nil {
-		return result, err
-	}
-	document := map[string]any{"services": builder.overrides}
-	if service.Network != nil || service.NetworkProfile != "" {
-		networkService := network.Services[id]
-		policy, err := network.policy(networkService)
-		if err != nil {
-			return result, err
-		}
-		if err := builder.applyNetwork(document, networkService, policy); err != nil {
-			return result, err
-		}
-	}
-	override, err := json.MarshalIndent(document, "", "  ")
-	if err != nil {
-		return result, err
-	}
-	// JSON quotes all Compose strings, including YAML 1.1 ambiguous scalars.
-	model, err := json.Marshal(source.model)
-	if err != nil {
-		return result, err
-	}
-	return composeSourceProjection{Source: source.path, Model: model, Override: append(override, '\n')}, nil
-}
-
-func (builder composeOverride) serviceNames() []string {
-	var names []string
-	for name := range builder.source {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	return names
+	value, err := quadletValue(string(raw), key)
+	return key + "=" + value, err
 }

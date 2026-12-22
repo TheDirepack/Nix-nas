@@ -79,11 +79,7 @@ func defaultManagedApply() managedApply {
 			appRoot:   environmentOr("NAS_V2_APP_ROOT", "/var/lib/nas-control/apps"),
 			systemctl: absoluteTool(environmentOr("NAS_V2_SYSTEMCTL_BIN", "systemctl")),
 			virsh:     absoluteTool(environmentOr("NAS_V2_VIRSH_BIN", "virsh")),
-			compose: composeNativeTools{
-				podman:   absoluteTool(environmentOr("NAS_V2_PODMAN_BIN", "podman")),
-				provider: absoluteTool(environmentOr("NAS_V2_COMPOSE_PROVIDER_BIN", "podman-compose")),
-				podlet:   absoluteTool(environmentOr("NAS_V2_PODLET_BIN", "podlet")),
-			},
+			podman:    absoluteTool(environmentOr("NAS_V2_PODMAN_BIN", "podman")),
 		},
 		validators: systemdValidationTools{
 			analyzer: absoluteTool(environmentOr("NAS_V2_SYSTEMD_ANALYZE_BIN", "systemd-analyze")),

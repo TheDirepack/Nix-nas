@@ -74,7 +74,6 @@ class SystemdProjection:
     systemctl_bin: str
     quadlet_generator_bin: str | None = None
     podman_bin: str = "podman"
-    compose_provider_bin: str = "podman-compose"
     virsh_bin: str = "virsh"
     virt_xml_validate_bin: str | None = None
     vlan_parent: str | None = field(default_factory=lambda: os.environ.get("NAS_V2_VLAN_PARENT"))
@@ -301,7 +300,6 @@ def _systemd_files(
             output_dir=projection.output_dir,
             systemctl_bin=projection.systemctl_bin,
             podman_bin=projection.podman_bin,
-            compose_provider_bin=projection.compose_provider_bin,
             virsh_bin=projection.virsh_bin,
         )
         augment_podman_networks(

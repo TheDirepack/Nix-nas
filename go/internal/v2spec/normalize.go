@@ -85,10 +85,6 @@ func items(parent object, key string) []any {
 // defaultPythonImage follows the latest stable Python 3 release.
 const defaultPythonImage = "docker.io/library/python:3-slim"
 
-func isContainer(runtime string) bool {
-	return runtime == "oci" || runtime == "quadlet" || runtime == "python"
-}
-
 func normalizeProfiles(profiles, services object) error {
 	type profileUse struct{ container, native bool }
 	uses := make(map[string]profileUse)
@@ -99,7 +95,7 @@ func normalizeProfiles(profiles, services object) error {
 			continue
 		}
 		use := uses[id]
-		if isContainer(service["runtime"].(object)["type"].(string)) {
+		if v2service.ManagedBridge(true, service["runtime"].(object)["type"].(string)) {
 			use.container = true
 		} else {
 			use.native = true
@@ -186,7 +182,7 @@ func normalizeService(id string, service object) {
 		}
 	}
 
-	normalizeServiceNetwork(service, isContainer(runtimeKind), workload["kind"] == "session")
+	normalizeServiceNetwork(service, v2service.ManagedBridge(true, runtimeKind), workload["kind"] == "session")
 	for _, dependency := range items(service, "dependencies") {
 		setDefaults(dependency.(object), object{"condition": "ready"})
 	}

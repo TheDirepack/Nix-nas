@@ -121,7 +121,8 @@ func quadletValue(value, field string) (string, error) {
 	if !v2request.SafeDirectiveValue(value) {
 		return "", fmt.Errorf("%s contains a forbidden control character", field)
 	}
-	return strings.ReplaceAll(value, "%", "%%"), nil
+	// Quadlet copies the value into ExecStart=, where systemd expands both.
+	return strings.NewReplacer("%", "%%", "$", "$$").Replace(value), nil
 }
 
 func quadletPath(value, field string) (string, error) {
@@ -189,7 +190,7 @@ func quadletCredentialLines(state quadletProjectionInput, service sessionService
 			if !required {
 				return nil, fmt.Errorf("optional OCI environment credential %q is not representable yet", id)
 			}
-			lines = append(lines, "EnvironmentFile="+systemdAttachmentQuote(source))
+			lines = append(lines, "EnvironmentFile="+systemdExecQuote(source))
 		case "file":
 			if !required {
 				return nil, fmt.Errorf("optional OCI file credential %q is not representable yet", id)

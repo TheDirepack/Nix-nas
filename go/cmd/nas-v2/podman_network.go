@@ -14,10 +14,9 @@ import (
 )
 
 type podmanNetworkProjection struct {
-	Reference  string `json:"reference"`
-	Owner      string `json:"owner"`
-	Source     string `json:"source"`
-	Dependency string `json:"dependency,omitempty"`
+	Reference string `json:"reference"`
+	Owner     string `json:"owner"`
+	Source    string `json:"source"`
 }
 
 func networkVRF(policy networkPolicy) (string, error) {
@@ -127,13 +126,9 @@ func projectPodmanNetworks(effective networkEffective, firewalld bool) ([]podman
 		if !serviceOrTarget(owner) {
 			return nil, fmt.Errorf("isolated container service %q has an invalid owner unit", id)
 		}
-		entry := podmanNetworkProjection{
+		networks = append(networks, podmanNetworkProjection{
 			Reference: reference, Owner: owner, Source: podmanNetworkUnit(id, owner, name, vrf, !policy.externallyRoutable()),
-		}
-		if service.Runtime.Type == "compose" {
-			entry.Dependency = strings.TrimSuffix(reference, ".network") + "-network.service"
-		}
-		networks = append(networks, entry)
+		})
 	}
 	return networks, nil
 }

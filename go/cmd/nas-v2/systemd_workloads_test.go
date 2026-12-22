@@ -114,7 +114,7 @@ services:
 	if err != nil {
 		t.Fatal(err)
 	}
-	projection, err := projectSystemd(t.Context(), raw, systemdProjectionOptions{
+	projection, err := projectSystemd(raw, systemdProjectionOptions{
 		output: output, appRoot: appRoot, runner: "/run/nas-v2/bin/nas-v2",
 		systemctl: "/usr/bin/systemctl",
 		virsh:     "/run/current-system/sw/bin/virsh",

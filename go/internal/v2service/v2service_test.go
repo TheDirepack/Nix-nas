@@ -276,6 +276,21 @@ func TestDependency(t *testing.T) {
 	}
 }
 
+func TestCapability(t *testing.T) {
+	for _, c := range []struct {
+		name                      string
+		unit, container, isolated bool
+	}{
+		{"CAP_NET_BIND_SERVICE", true, true, true}, {"CAP_CHOWN", false, true, true}, {"CAP_NET_ADMIN", false, false, true},
+		{"CAP_SYS_ADMIN", false, false, false}, {"CAP_ALL", false, false, false}, {"CAP_FUTURE", false, false, false},
+	} {
+		if Capability(c.name, false, false) != c.unit || Capability(c.name, true, false) != c.container ||
+			Capability(c.name, true, true) != c.isolated || Capability(c.name, false, true) != c.unit {
+			t.Errorf("Capability(%q)", c.name)
+		}
+	}
+}
+
 func TestPythonIdentity(t *testing.T) {
 	for _, c := range []struct {
 		uid, gid     int

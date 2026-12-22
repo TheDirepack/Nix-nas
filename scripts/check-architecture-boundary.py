@@ -43,7 +43,6 @@ GENERIC_PATHS = (
     ROOT / "modules/nas/config/managed-services-transactions.nix",
     ROOT / "modules/nas/config/managed-services-network-platform.nix",
     ROOT / "modules/nas/config/managed-services-authentik-blueprint.nix",
-    ROOT / "modules/nas/config/managed-services-compose-import.nix",
 )
 
 

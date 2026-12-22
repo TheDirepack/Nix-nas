@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -75,7 +76,7 @@ func TestSessionProjectionCLI(t *testing.T) {
 
 func TestProjectionCommandsRejectTrailingDocuments(t *testing.T) {
 	for _, args := range [][]string{
-		{"activation-project"}, {"backup-project"}, {"compose-project", "--service", "demo"},
+		{"activation-project"}, {"backup-project"},
 		{"firewall-project"}, {"podman-networks"}, {"portal-project"}, {"quadlet-project", "--service", "demo"},
 		{"session-project"}, {"source-watches"}, {"systemd-attachments"}, {"systemd-project", "--output-dir", t.TempDir()},
 		{"systemd-validate"}, {"apply-budget", "--document-stdin"},
@@ -85,4 +86,13 @@ func TestProjectionCommandsRejectTrailingDocuments(t *testing.T) {
 		})
 	}
 	projectionOutput(t, 2, `{"services":{}} {}`, "vm-project", "--service", "demo")
+}
+
+func writeProjectionTestTool(t *testing.T, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "tool")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\nset -eu\n"+body), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }

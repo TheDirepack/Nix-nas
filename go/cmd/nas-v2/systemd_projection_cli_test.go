@@ -658,22 +658,12 @@ func TestSystemdProjectionCLIComposeAndVM(t *testing.T) {
 		}
 	}
 	if err := os.WriteFile(filepath.Join(composeDir, "compose.yaml"),
-		[]byte("services:\n  web:\n    image: example.invalid/web:1\n"), 0o600); err != nil {
+		[]byte("services:\n  web:\n    image: example.invalid/web:1\n    volumes: [\"data:/cache\"]\nvolumes: {data: }\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(vmDir, "domain.xml"), []byte(vmDomainXML), 0o600); err != nil {
 		t.Fatal(err)
 	}
-
-	podman := writeProjectionTestTool(t, "cat\n")
-	provider := writeProjectionTestTool(t, "cat\n")
-	podlet := writeProjectionTestTool(t, `set -eu
-test "$1" = "--file"
-test "$3" = "compose"
-printf '[Network]\nNetworkName=default.network\n' > "$2/default.network"
-printf '[Volume]\nVolumeName=data.volume\n' > "$2/data.volume"
-printf '[Container]\nImage=example.invalid/web:1\nNetwork=default.network\nVolume=data.volume:/cache\n' > "$2/web.container"
-`)
 
 	document := map[string]any{
 		"schemaVersion": 3,
@@ -717,7 +707,7 @@ printf '[Container]\nImage=example.invalid/web:1\nNetwork=default.network\nVolum
 	root := t.TempDir()
 	args := []string{"systemd-project", "--output-dir", root, "--app-root", appRoot,
 		"--runner", "/usr/bin/nas-v2", "--systemctl", "/usr/bin/systemctl",
-		"--virsh", "/usr/bin/virsh", "--podman", podman, "--compose-provider", provider, "--podlet", podlet}
+		"--virsh", "/usr/bin/virsh", "--podman", "/usr/bin/podman"}
 	output := projectionOutput(t, 0, string(raw), args...)
 	var projection systemdProjection
 	if err := json.Unmarshal([]byte(output), &projection); err != nil {
@@ -725,18 +715,13 @@ printf '[Container]\nImage=example.invalid/web:1\nNetwork=default.network\nVolum
 	}
 	files := projection.Files
 
-	// Compose import: Podlet output is namespaced, relationship references are
-	// rewritten, and the bundle files land in the quadlet links.
 	requireFileContains(t, files, root, "quadlet/nas-v2-storefront-web.container",
-		"PartOf=nas-v2-storefront.target",
-		"Network=nas-v2-storefront-default.network",
-		"Volume=nas-v2-storefront-data.volume:/cache")
-	requireFileContains(t, files, root, "quadlet/nas-v2-storefront-default.network", "NetworkName=default.network")
-	requireFileContains(t, files, root, "quadlet/nas-v2-storefront-data.volume", "VolumeName=data.volume")
+		"PartOf=nas-v2-storefront.target", `Image="example.invalid/web:1"`, "Volume=nas-v2-storefront-data.volume:/cache")
+	requireFileContains(t, files, root, "quadlet/nas-v2-storefront-data.volume", "[Volume]")
 	requireFileContains(t, files, root, "units/nas-v2-storefront.target",
 		"Description=Storefront", "Requires=nas-v2-storefront-web.service")
 	if got := linkTargets(projection.Manifest.QuadletLinks); !slices.Equal(got,
-		[]string{"nas-v2-storefront-data.volume", "nas-v2-storefront-default.network", "nas-v2-storefront-web.container"}) {
+		[]string{"nas-v2-storefront-data.volume", "nas-v2-storefront-web.container"}) {
 		t.Errorf("quadlet links = %v", got)
 	}
 	if !slices.Contains(linkTargets(projection.Manifest.Links), "nas-v2-storefront.target") {

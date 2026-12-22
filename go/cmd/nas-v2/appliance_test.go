@@ -63,13 +63,7 @@ func referenceAppliance(t *testing.T) (managedApply, map[string]any) {
 	}
 	options.systemd.runner = accept
 	options.systemd.systemctl = "/bin/systemctl"
-	// These stand-ins carry the generated Compose override into the unit, so the
-	// golden file shows what V2 adds to the application's own model.
-	options.systemd.compose = composeNativeTools{
-		podman:   writeProjectionTestTool(t, `cat "$7"`),
-		provider: "/bin/podman-compose",
-		podlet:   writeProjectionTestTool(t, `{ printf '[Container]\nImage=example.invalid/media:1\n'; sed 's/^/# /' "$4"; } > "$2/server.container"`),
-	}
+	options.systemd.podman = "/bin/podman"
 	options.systemd.virsh = "/bin/virsh"
 	snapshot, err := v2store.Read(desired)
 	if err != nil {
@@ -124,7 +118,6 @@ func TestReferenceApplianceProjection(t *testing.T) {
 	placeholders := strings.NewReplacer(
 		options.systemd.appRoot, installedApps,
 		filepath.Dir(options.systemd.appRoot), "@ROOT@",
-		options.systemd.compose.podman, "/bin/podman",
 		options.systemd.runner, "/bin/nas-v2",
 	)
 	got := regexp.MustCompile("[0-9a-f]{64}").ReplaceAllString(placeholders.Replace(published.String()), "@SHA256@")

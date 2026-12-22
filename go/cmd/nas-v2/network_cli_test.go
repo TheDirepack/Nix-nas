@@ -238,7 +238,7 @@ func TestFirewallProjectionIsolatesBridgesAndExposesListeners(t *testing.T) {
 	}
 	hostPolicy := objects["policy/"+firewallName("h", "app")]
 	if hostPolicy.Target != "DROP" || hostPolicy.Priority != -50 || hostPolicy.Ingress != zone.Name ||
-		hostPolicy.Egress != "HOST" || !slices.Equal(hostPolicy.Ports, [][2]string{{"443", "tcp"}, {"443", "udp"}, {"8443", "tcp"}, {"8443", "udp"}}) {
+		hostPolicy.Egress != "HOST" || !slices.Equal(hostPolicy.Ports, [][2]string{{"53", "tcp"}, {"53", "udp"}, {"443", "tcp"}, {"443", "udp"}, {"8443", "tcp"}, {"8443", "udp"}}) {
 		t.Fatalf("isolated host policy = %+v", hostPolicy)
 	}
 	lanPolicy := objects["policy/"+firewallName("l", "app")]
@@ -416,12 +416,12 @@ func TestPodmanNetworksProjectsIsolatedBridges(t *testing.T) {
 	}
 	session, app := entries[0], entries[1]
 	if session.Reference != "nas-v2-snet-agent.network" || session.Owner != "nas-v2-session-agent.target" ||
-		session.Dependency != "" || !strings.Contains(session.Source, "NetworkName=nas-v2-session-agent\n") ||
+		!strings.Contains(session.Source, "NetworkName=nas-v2-session-agent\n") ||
 		!strings.Contains(session.Source, "PartOf=nas-v2-session-agent.target\n") ||
 		!strings.Contains(session.Source, "Internal=true\n") {
 		t.Fatalf("session network = %+v", session)
 	}
-	if app.Reference != "nas-v2-net-app.network" || app.Owner != "nas-v2-app.service" || app.Dependency != "" ||
+	if app.Reference != "nas-v2-net-app.network" || app.Owner != "nas-v2-app.service" ||
 		!strings.Contains(app.Source, "Description=Managed Services V2 isolated network for app\n") ||
 		!strings.Contains(app.Source, "NetworkName=nas-v2-app\n") ||
 		!strings.Contains(app.Source, "InterfaceName="+bridgeName("app")+"\n") ||
@@ -449,7 +449,6 @@ func TestPodmanNetworksIsolatedRuntimeVariants(t *testing.T) {
 	}
 	stack := entries[1]
 	if stack.Reference != "nas-v2-net-stack.network" || stack.Owner != "nas-v2-stack.target" ||
-		stack.Dependency != "nas-v2-net-stack-network.service" ||
 		!strings.Contains(stack.Source, "NetworkName=nas-v2-stack\n") {
 		t.Fatalf("compose network = %+v", stack)
 	}

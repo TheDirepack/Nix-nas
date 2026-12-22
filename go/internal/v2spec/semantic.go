@@ -241,6 +241,13 @@ func validateServicePolicy(location string, service, profiles object) error {
 	mode, _ := policy["mode"].(string)
 	runtime, _ := service["runtime"].(object)["type"].(string)
 	kind, _ := service["workload"].(object)["kind"].(string)
+	sandbox, _ := service["sandbox"].(object)
+	for i, value := range items(sandbox, "addCapabilities") {
+		if name := value.(string); !v2service.Capability(name, runtime != "systemd", mode == "isolated") {
+			return policyError("capability-grant", fmt.Sprintf("%s.sandbox.addCapabilities[%d]", location, i),
+				name+" is not available to this application: it reaches beyond its container or its network")
+		}
+	}
 	routes, _ := service["routes"].(object)
 	listeners, _ := service["listeners"].(object)
 	switch v2service.Network(

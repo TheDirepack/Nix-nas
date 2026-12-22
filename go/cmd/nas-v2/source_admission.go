@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
-	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2policy"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
 )
@@ -40,11 +39,6 @@ var quadletSourceKeys = map[string][]string{
 
 // strictQuadletKeys are the admitted keys that a strict sandbox sets itself.
 var strictQuadletKeys = []string{"DropCapability", "NoNewPrivileges", "ReadOnly", "Tmpfs", "Volume"}
-
-// importedForbidden are prefixes of keys that no Compose field may turn into.
-var importedForbidden = []string{
-	"ContainersConfModule", "ExecCondition", "ExecReload", "ExecStart", "ExecStop", "GlobalArgs",
-}
 
 type sourceEntry struct{ section, key, value string }
 
@@ -170,129 +164,6 @@ func checkSources(effective map[string]any, appRoot string) error {
 		}
 	}
 	return errors.Join(faults...)
-}
-
-var composeTopFields = []string{"name", "networks", "services", "version", "volumes"}
-
-var composeServiceFields = []string{
-	"cap_drop", "command", "container_name", "cpus", "depends_on", "entrypoint", "environment", "expose", "extends",
-	"extra_hosts", "healthcheck", "hostname", "image", "init", "labels", "mem_limit", "mem_reservation",
-	"network_mode", "networks", "pids_limit", "platform", "ports", "pull_policy", "read_only", "restart",
-	"security_opt", "shm_size", "stdin_open", "stop_grace_period", "stop_signal", "tmpfs", "tty", "ulimits",
-	"user", "volumes", "working_dir",
-}
-
-func unknownComposeField(fields map[string]any, known []string) string {
-	for _, name := range slices.Sorted(maps.Keys(fields)) {
-		if !strings.HasPrefix(name, "x-") && !v2policy.Contains(known, name) {
-			return name
-		}
-	}
-	return ""
-}
-
-// admitCompose checks the source before a provider reads it and in every
-// sandbox mode.
-func admitCompose(id string, model map[string]any, services map[string]map[string]any) error {
-	refuse := func(format string, args ...any) error {
-		return fmt.Errorf("Compose service %q source %s", id, fmt.Sprintf(format, args...))
-	}
-	if name := unknownComposeField(model, composeTopFields); name != "" {
-		return refuse("uses %s, which managed Compose sources may not contain", name)
-	}
-	// A driver option can turn a named volume or network into a host path or device.
-	for kind, known := range map[string][]string{"volumes": {"labels"}, "networks": {"internal", "labels"}} {
-		declared := model[kind]
-		definitions, ok := declared.(map[string]any)
-		if declared != nil && !ok {
-			return refuse("has an invalid %s mapping", kind)
-		}
-		for name, value := range definitions {
-			options, ok := value.(map[string]any)
-			if value != nil && !ok || unknownComposeField(options, known) != "" {
-				return refuse("%s entry %q sets options; only labels are allowed for a volume, and labels and internal for a network", kind, name)
-			}
-		}
-	}
-	for _, name := range slices.Sorted(maps.Keys(services)) {
-		definition := services[name]
-		if field := unknownComposeField(definition, composeServiceFields); field != "" {
-			return refuse("service %q sets %s; declare devices, privileges and host access in V2", name, field)
-		}
-		image := definition["image"]
-		reference, _ := image.(string)
-		if _, extends := definition["extends"]; (image != nil || !extends) && !inputrule.Image(reference) {
-			return refuse("service %q has no valid image reference", name)
-		}
-		if err := admitComposeNetwork(definition); err != nil {
-			return refuse("service %q %v", name, err)
-		}
-		if err := admitComposeSecurity(definition["security_opt"]); err != nil {
-			return refuse("service %q %v", name, err)
-		}
-		if err := admitComposeVolumes(definition["volumes"]); err != nil {
-			return refuse("service %q %v", name, err)
-		}
-	}
-	return nil
-}
-
-func admitComposeNetwork(definition map[string]any) error {
-	if _, ports := definition["ports"]; ports {
-		return errors.New("publishes ports; declare V2 routes or listeners and an isolated network")
-	}
-	value, declared := definition["network_mode"]
-	mode, _ := value.(string)
-	if declared && mode != "none" && mode != "bridge" && !strings.HasPrefix(mode, "service:") {
-		return fmt.Errorf("sets network_mode %v; declare the network in V2", value)
-	}
-	return nil
-}
-
-func admitComposeSecurity(value any) error {
-	options, ok := value.([]any)
-	if value != nil && !ok {
-		return errors.New("has an invalid security_opt list")
-	}
-	for _, option := range options {
-		if option != "no-new-privileges" && option != "no-new-privileges:true" {
-			return fmt.Errorf("sets security_opt %v", option)
-		}
-	}
-	return nil
-}
-
-func admitComposeVolumes(value any) error {
-	volumes, ok := value.([]any)
-	if value != nil && !ok {
-		return errors.New("has an invalid volumes list")
-	}
-	for _, volume := range volumes {
-		if !admittedComposeVolume(volume) {
-			return fmt.Errorf("volume %v is not a named volume; attach host paths as V2 storage", volume)
-		}
-	}
-	return nil
-}
-
-func admittedComposeVolume(value any) bool {
-	switch volume := value.(type) {
-	case string:
-		if _, err := syspath.NewAbs(volume); err == nil && !strings.Contains(volume, ":") {
-			return true // an anonymous volume
-		}
-		_, named := inputrule.NamedVolume(volume)
-		return named
-	case map[string]any:
-		if unknownComposeField(volume, []string{"read_only", "source", "target", "tmpfs", "type"}) != "" {
-			return false
-		}
-		source, present := volume["source"]
-		name, _ := source.(string)
-		return volume["type"] == "tmpfs" && !present ||
-			volume["type"] == "volume" && (!present || inputrule.Word(name, inputrule.Alnum, inputrule.FileBytes, 255))
-	}
-	return false
 }
 
 // vmForbidden are elements that give a guest, or the author of its XML, the

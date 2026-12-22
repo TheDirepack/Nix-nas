@@ -3,6 +3,27 @@ package inputrule
 import "github.com/TheDirepack/Nix-nas/go/internal/v2policy"
 
 /*@
+// gap holds for every byte that cannot be part of a key. It is wider than
+// any parser's idea of white space, so no spelling of a key escapes a match.
+ghost
+decreases
+pure func gap(b byte) bool { return b <= 0x20 || b >= 0x7f }
+
+ghost
+requires 0 <= i && i <= len(s)
+ensures i <= res && res <= len(s)
+decreases len(s) - i
+pure func gapEnd(s string, i int) (res int) { return i < len(s) && gap(s[i]) ? gapEnd(s, i+1) : i }
+
+ghost
+decreases
+pure func lineStart(s string, i int) bool { return 0 <= i && i <= len(s) && (i == 0 || s[i-1] == '\n') }
+
+ghost
+requires 0 <= i && i <= len(s)
+decreases
+pure func equalsAfter(s string, i int) bool { return gapEnd(s, i) < len(s) && s[gapEnd(s, i)] == '=' }
+
 ghost
 requires 0 <= i && i <= len(s)
 ensures gapEnd(s, i) <= res && res <= len(s)
@@ -32,6 +53,20 @@ pure func ImageSpec(s string) bool {
 		forall i int :: { s[i] } 0 < i && i < len(s) && s[i] == '/' ==> s[i-1] != ':' && s[i-1] != '/'
 }
 @*/
+
+// @ requires 0 <= i && i <= len(s)
+// @ ensures res == gapEnd(s, i) && i <= res && res <= len(s)
+// @ decreases
+func skipGap(s string, i int) (res int) {
+	// @ invariant i <= n && n <= len(s) && gapEnd(s, i) == gapEnd(s, n)
+	// @ decreases len(s) - n
+	for n := i; n < len(s); n++ {
+		if s[n] > 0x20 && s[n] < 0x7f {
+			return n
+		}
+	}
+	return len(s)
+}
 
 // UnknownKey returns the place of the first key in an ini-style text that is
 // not in known, or 0, 0. Every line counts, also one that a parser may read as

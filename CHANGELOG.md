@@ -14,6 +14,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Breaking:** the Managed Services V2 runtime `python` runs in a container. V2 builds an image for each application from its source directory (default `/var/lib/nas-control/apps/<id>/src`) and installs the dependencies from `uv.lock` or `requirements.txt`. The base image is the latest stable Python unless `image` names another. The fields `interpreter`, `dependencies`, `identity` and `workingDirectory` are gone; `uid` and `gid` name the user. The first build of an application needs a network.
 - **Breaking:** the Managed Services V2 runtime `exec` is removed. Use `oci` or `python`, or package the program as a NixOS unit and adopt it with `systemd`. `nas-update` stops before it activates anything if the desired state still uses `exec` or an old `python` field.
 
+- **Breaking:** V2 translates a Compose file to Quadlet itself. Podman Compose, Podlet and the import cache are gone. The containers share one isolated network by default and find each other by their Compose service name. `depends_on` conditions, health checks, `restart` and stop times keep their meaning. `networks`, `network_mode`, `container_name`, `extends` and resource limits in the source are now refused; the V2 document has them.
+- Go is updated to 1.27.5 (#421).
+
 ### Security
 
 - Two desired-state documents that define the same entry are rejected. The offline commands used the last one without a message.
@@ -24,6 +27,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - VM: the domain name must be the service ID or `nas-v2-<id>`. Host devices, block devices, host directories, QEMU arguments, emulators, scripts and security labels are refused (#245).
   - Storage in or above `/boot`, `/dev`, `/etc`, `/nix`, `/proc`, `/root`, `/run`, `/sys` and the control plane cannot be attached to an application, and a service cannot run as `root` (#246).
   - `image` must be an image reference; it could add Podman options before (#247).
+- `sandbox.addCapabilities` takes only capabilities that stay inside the application. `CAP_SYS_ADMIN` and others that own the host are refused, `CAP_NET_ADMIN` and `CAP_NET_RAW` need `isolated` networking, and file capabilities need a container (#328).
 - The proxy that starts an on-demand service connects to it as `caddy` instead of `root` (#264).
 
 - Names, numbers and selectors from requests, configuration files and system output are admitted by grammars proved with Gobra instead of regular expressions. Some values are now refused: device paths with `//`, `.` or a trailing `/`; dataset names with a `.` or `..` component; interface names that start with `-`; account names that do not start with a letter, and names or addresses with control characters; host names longer than 253 characters. Refused keys in an imported Quadlet file are found with any letter case and any white space.
@@ -33,6 +37,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Serve uploaded CopyParty HTML as plain text, including files reached through existing volumes or share links.
 
 ### Fixed
+
+- Isolated containers can resolve names. The firewall blocked Podman's resolver on the bridge.
+- A `$` in a storage, credential or device path of a container is kept. systemd expanded it as a variable.
 
 - Stage Vaultwarden's native backup in the configured private Restic staging directory, including on appliances with the older Vaultwarden seed.
 

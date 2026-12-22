@@ -178,10 +178,6 @@ func augmentV2Networks(projection *systemdProjection, network networkEffective, 
 	if err != nil {
 		return err
 	}
-	links := make(map[string]string, len(projection.Manifest.Links))
-	for _, link := range projection.Manifest.Links {
-		links[link.Target] = link.Source
-	}
 	for i := 0; i < len(entries); i++ {
 		entry := entries[i]
 		path := filepath.Join(output, "quadlet", entry.Reference)
@@ -190,14 +186,6 @@ func augmentV2Networks(projection *systemdProjection, network networkEffective, 
 		}
 		projection.Files[path] = []byte(entry.Source)
 		projection.Manifest.QuadletLinks = append(projection.Manifest.QuadletLinks, reconcileLink{Target: entry.Reference, Source: path})
-		if entry.Dependency == "" {
-			continue
-		}
-		owner, ok := projection.Files[links[entry.Owner]]
-		if !ok {
-			return fmt.Errorf("isolated Compose owner %q is missing its generated systemd source", entry.Owner)
-		}
-		projection.Files[links[entry.Owner]] = append(owner, fmt.Appendf(nil, "\n[Unit]\nRequires=%s\nAfter=%s\n", entry.Dependency, entry.Dependency)...)
 	}
 	sortProjectionLinks(projection.Manifest.QuadletLinks)
 	return nil
@@ -271,7 +259,7 @@ func appendSessionProjection(projection *systemdProjection, sessions []projected
 
 func applySystemdProjection(ctx context.Context, raw []byte, network networkEffective, options systemdProjectionOptions,
 	tools systemdValidationTools, firewalld bool) ([]v2apply.File, error) {
-	projection, err := projectSystemd(ctx, raw, options)
+	projection, err := projectSystemd(raw, options)
 	if err != nil {
 		return nil, err
 	}

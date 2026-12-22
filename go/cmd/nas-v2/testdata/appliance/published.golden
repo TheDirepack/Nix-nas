@@ -574,81 +574,96 @@ ConditionPathExists=/run/nas-secrets/ready
 [Container]
 Network=nas-v2-net-database.network
 Volume=/srv/scratch:/var/lib/db:rw
--- @ROOT@/runtime/systemd/quadlet/nas-v2-media-server.container 0644 --
+-- @ROOT@/runtime/systemd/quadlet/nas-v2-media-cache.container 0644 --
 [Unit]
+Description=Container cache of Managed Services V2 application media
 PartOf=nas-v2-media.target
 PartOf=nas-protected-services.target
 ConditionPathExists=/run/nas-secrets/ready
 
 [Container]
-Image=example.invalid/media:1
-# {
-#   "networks": {
-#     "nas_v2": {
-#       "external": true,
-#       "name": "nas-v2-media"
-#     }
-#   },
-#   "services": {
-#     "server": {
-#       "cpus": 0.5,
-#       "mem_limit": "3000000",
-#       "networks": [
-#         "nas_v2"
-#       ],
-#       "ports": [
-#         "9200:9200/tcp"
-#       ],
-#       "privileged": false,
-#       "read_only": true,
-#       "security_opt": [
-#         "no-new-privileges"
-#       ],
-#       "volumes": [
-#         {
-#           "target": "/tmp",
-#           "type": "tmpfs"
-#         },
-#         {
-#           "bind": {
-#             "create_host_path": false
-#           },
-#           "read_only": true,
-#           "source": "/srv/photos",
-#           "target": "/media",
-#           "type": "bind"
-#         },
-#         {
-#           "bind": {
-#             "create_host_path": false
-#           },
-#           "read_only": true,
-#           "source": "/run/nas-secrets/api-key",
-#           "target": "/run/secrets/api-key",
-#           "type": "bind"
-#         }
-#       ]
-#     },
-#     "worker": {
-#       "cpus": 0.5,
-#       "mem_limit": "3000000",
-#       "networks": [
-#         "nas_v2"
-#       ],
-#       "privileged": false,
-#       "read_only": true,
-#       "security_opt": [
-#         "no-new-privileges"
-#       ],
-#       "volumes": [
-#         {
-#           "target": "/tmp",
-#           "type": "tmpfs"
-#         }
-#       ]
-#     }
-#   }
-# }
+Image="example.invalid/cache:1"
+Pull=missing
+HealthCmd=["CMD-SHELL","cache-cli ping | grep \"PONG\""]
+HealthInterval=5s
+HealthRetries=3
+Notify=healthy
+Network=nas-v2-net-media.network
+PodmanArgs=--cpus=0.5
+Memory=3000000b
+ReadOnly=true
+NoNewPrivileges=true
+Tmpfs=/tmp
+NetworkAlias=cache
+
+[Service]
+CPUQuota=50%
+MemoryMax=3000000
+-- @ROOT@/runtime/systemd/quadlet/nas-v2-media-library.volume 0644 --
+[Unit]
+Description=Volume library of Managed Services V2 application media
+
+[Volume]
+-- @ROOT@/runtime/systemd/quadlet/nas-v2-media-migrate.container 0644 --
+[Unit]
+Description=Container migrate of Managed Services V2 application media
+PartOf=nas-v2-media.target
+PartOf=nas-protected-services.target
+ConditionPathExists=/run/nas-secrets/ready
+
+[Container]
+Image="example.invalid/media:1"
+Pull=missing
+Entrypoint=["media","migrate"]
+Volume=nas-v2-media-library.volume:/var/lib/media
+Network=nas-v2-net-media.network
+PodmanArgs=--cpus=0.5
+Memory=3000000b
+ReadOnly=true
+NoNewPrivileges=true
+Tmpfs=/tmp
+NetworkAlias=migrate
+
+[Service]
+CPUQuota=50%
+MemoryMax=3000000
+Type=oneshot
+RemainAfterExit=yes
+-- @ROOT@/runtime/systemd/quadlet/nas-v2-media-server.container 0644 --
+[Unit]
+Description=Container server of Managed Services V2 application media
+PartOf=nas-v2-media.target
+PartOf=nas-protected-services.target
+ConditionPathExists=/run/nas-secrets/ready
+Requires=nas-v2-media-cache.service
+After=nas-v2-media-cache.service
+Requires=nas-v2-media-migrate.service
+After=nas-v2-media-migrate.service
+
+[Container]
+Image="example.invalid/media:1"
+Pull=missing
+Exec="serve" "--title" "Home $$media"
+Environment="CACHE=cache:6379"
+Environment="RATE=50%%"
+Volume=nas-v2-media-library.volume:/var/lib/media
+StopTimeout=90
+Network=nas-v2-net-media.network
+PublishPort=9200:9200/tcp
+Volume=/srv/photos:/media:ro
+Volume=/run/nas-secrets/api-key:/run/secrets/api-key:ro
+PodmanArgs=--cpus=0.5
+Memory=3000000b
+ReadOnly=true
+NoNewPrivileges=true
+Tmpfs=/tmp
+NetworkAlias=server
+
+[Service]
+CPUQuota=50%
+MemoryMax=3000000
+Restart=always
+TimeoutStopSec=120
 -- @ROOT@/runtime/systemd/quadlet/nas-v2-migrate.container 0644 --
 [Unit]
 Description=Migrate
@@ -951,12 +966,8 @@ WantedBy=sockets.target
 Description=Media
 PartOf=nas-protected-services.target
 ConditionPathExists=/run/nas-secrets/ready
-Requires=nas-v2-media-server.service
-After=nas-v2-media-server.service
-
-[Unit]
-Requires=nas-v2-net-media-network.service
-After=nas-v2-net-media-network.service
+Requires=nas-v2-media-cache.service nas-v2-media-migrate.service nas-v2-media-server.service
+After=nas-v2-media-cache.service nas-v2-media-migrate.service nas-v2-media-server.service
 -- @ROOT@/runtime/systemd/units/nas-v2-ready-database.service 0644 --
 [Unit]
 Description=Managed Services V2 readiness gate for database
@@ -1117,6 +1128,8 @@ WantedBy=timers.target
     "nas-v2-activate-office-main.socket",
     "nas-v2-camera.service",
     "nas-v2-database.service",
+    "nas-v2-media-cache.service",
+    "nas-v2-media-migrate.service",
     "nas-v2-media-server.service",
     "nas-v2-media.target",
     "nas-v2-migrate.service",
@@ -1256,6 +1269,18 @@ WantedBy=timers.target
       "source": "@ROOT@/runtime/systemd/quadlet/nas-v2-database.container"
     },
     {
+      "target": "nas-v2-media-cache.container",
+      "source": "@ROOT@/runtime/systemd/quadlet/nas-v2-media-cache.container"
+    },
+    {
+      "target": "nas-v2-media-library.volume",
+      "source": "@ROOT@/runtime/systemd/quadlet/nas-v2-media-library.volume"
+    },
+    {
+      "target": "nas-v2-media-migrate.container",
+      "source": "@ROOT@/runtime/systemd/quadlet/nas-v2-media-migrate.container"
+    },
+    {
       "target": "nas-v2-media-server.container",
       "source": "@ROOT@/runtime/systemd/quadlet/nas-v2-media-server.container"
     },
@@ -1372,7 +1397,16 @@ WantedBy=timers.target
       "priority": -50,
       "ingress": "nv2z2a3b62b53ddb",
       "egress": "HOST",
-      "ports": [],
+      "ports": [
+        [
+          "53",
+          "tcp"
+        ],
+        [
+          "53",
+          "udp"
+        ]
+      ],
       "forwardPorts": [],
       "richRules": []
     },
@@ -1383,7 +1417,16 @@ WantedBy=timers.target
       "priority": -50,
       "ingress": "nv2z3549b0028b75",
       "egress": "HOST",
-      "ports": [],
+      "ports": [
+        [
+          "53",
+          "tcp"
+        ],
+        [
+          "53",
+          "udp"
+        ]
+      ],
       "forwardPorts": [],
       "richRules": []
     },
@@ -1394,7 +1437,16 @@ WantedBy=timers.target
       "priority": -50,
       "ingress": "nv2z3bc801a33ea8",
       "egress": "HOST",
-      "ports": [],
+      "ports": [
+        [
+          "53",
+          "tcp"
+        ],
+        [
+          "53",
+          "udp"
+        ]
+      ],
       "forwardPorts": [],
       "richRules": []
     },
@@ -1416,7 +1468,16 @@ WantedBy=timers.target
       "priority": -50,
       "ingress": "nv2z5cc3f82838ba",
       "egress": "HOST",
-      "ports": [],
+      "ports": [
+        [
+          "53",
+          "tcp"
+        ],
+        [
+          "53",
+          "udp"
+        ]
+      ],
       "forwardPorts": [],
       "richRules": []
     },
@@ -1427,7 +1488,16 @@ WantedBy=timers.target
       "priority": -50,
       "ingress": "nv2z721c9525ade2",
       "egress": "HOST",
-      "ports": [],
+      "ports": [
+        [
+          "53",
+          "tcp"
+        ],
+        [
+          "53",
+          "udp"
+        ]
+      ],
       "forwardPorts": [],
       "richRules": []
     },
@@ -1438,7 +1508,16 @@ WantedBy=timers.target
       "priority": -50,
       "ingress": "nv2z7f26104f77a7",
       "egress": "HOST",
-      "ports": [],
+      "ports": [
+        [
+          "53",
+          "tcp"
+        ],
+        [
+          "53",
+          "udp"
+        ]
+      ],
       "forwardPorts": [],
       "richRules": []
     },
@@ -1449,7 +1528,16 @@ WantedBy=timers.target
       "priority": -50,
       "ingress": "nv2z84a6dae49cf0",
       "egress": "HOST",
-      "ports": [],
+      "ports": [
+        [
+          "53",
+          "tcp"
+        ],
+        [
+          "53",
+          "udp"
+        ]
+      ],
       "forwardPorts": [],
       "richRules": []
     },
@@ -1460,7 +1548,16 @@ WantedBy=timers.target
       "priority": -50,
       "ingress": "nv2z89e8b9518d92",
       "egress": "HOST",
-      "ports": [],
+      "ports": [
+        [
+          "53",
+          "tcp"
+        ],
+        [
+          "53",
+          "udp"
+        ]
+      ],
       "forwardPorts": [],
       "richRules": []
     },
