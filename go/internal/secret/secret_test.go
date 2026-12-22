@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"unicode/utf8"
 
 	"golang.org/x/crypto/scrypt"
@@ -494,6 +495,46 @@ func TestInstallPrivateFileRefusesSymlinksAndAtomicallyReplacesDestination(t *te
 	}
 	if data, err := target.ReadFile("token"); err != nil || string(data) != canary {
 		t.Fatal("installed token differs from source")
+	}
+}
+
+func TestInstallPrivateReaderRemovesStagingOnReadError(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	err = installPrivateReader(iotest.ErrReader(io.ErrUnexpectedEOF), root, "token", os.Geteuid(), os.Getegid(), false)
+	if !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("install error: %v", err)
+	}
+	if _, err := root.Stat("token"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("incomplete private file was not cleaned up: %v", err)
+	}
+}
+
+func TestPrivateCleanupReportsRemovalFailureAlongsidePrimaryError(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := root.Mkdir("staging", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.WriteFile("staging/entry", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	primary := errors.New("primary failure")
+	result := primary
+	removePrivateInto(root, "staging", &result)
+	if !errors.Is(result, primary) || !errors.Is(result, unix.ENOTEMPTY) {
+		t.Fatalf("want both the primary and cleanup errors, got %v", result)
+	}
+	result = primary
+	removePrivateInto(root, "already-clean", &result)
+	if result != primary {
+		t.Fatalf("an absent staging entry changed the primary error: %v", result)
 	}
 }
 

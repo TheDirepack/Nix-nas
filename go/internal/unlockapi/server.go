@@ -271,9 +271,12 @@ func (h *Host) RestoreLockedIdentity(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, 180*time.Second)
 	defer release(cancel)
 	// @ unfold acc(h.Mem(), _)
-	_, _ = h.Runner.Run(ctx, cmdexec.New(h.Systemctl, cmdexec.Word("start"),
+	result, err := h.Runner.Run(ctx, cmdexec.New(h.Systemctl, cmdexec.Word("start"),
 		syspath.MustUnit("authentik-worker.service"), syspath.MustUnit("authentik.service"),
 		syspath.MustUnit("nas-authentik-proxy-outpost.service")))
+	if err != nil || !result.OK() {
+		h.Log.Notice("nas-unlock-api: failed to restore locked identity services")
+	}
 }
 
 // Throttle is single-flight activation with exponential delay after
@@ -400,6 +403,16 @@ func (t *Throttle) Acquire(now time.Time) (res *Slot, aerr *apiError /*@, ghost 
 // Release ends the attempt and updates the backoff.
 // @ requires s.Token()
 func (s *Slot) Release(succeeded bool, now time.Time) {
+	s.finish(true, succeeded, now)
+}
+
+// @ requires s.Token()
+func (s *Slot) abandon() {
+	s.finish(false, false, time.Time{})
+}
+
+// @ requires s.Token()
+func (s *Slot) finish(attempted, succeeded bool, now time.Time) {
 	// @ unfold s.Token()
 	t := s.t
 	// @ unfold acc(t.Ready(), _)
@@ -412,6 +425,10 @@ func (s *Slot) Release(succeeded bool, now time.Time) {
 	}
 	s.done = true
 	t.running = false
+	if !attempted {
+		// @ fold ThrottleInv{t}()
+		return
+	}
 	if succeeded {
 		t.failures = 0
 		t.until = time.Time{}
@@ -543,13 +560,11 @@ func (s *Server) activate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer req.Destroy()
-	setupComplete := s.Host.SetupComplete()
-	if !setupComplete {
+	if !s.Host.SetupComplete() {
 		writeError(w, reject(http.StatusConflict, "First-start setup is not complete."))
 		return
 	}
-	locked := s.Host.Locked()
-	if !locked {
+	if !s.Host.Locked() {
 		writeJSON(w, http.StatusOK, unlockedDocument{Locked: false, Unlocked: true}, 0)
 		return
 	}
@@ -558,19 +573,34 @@ func (s *Server) activate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, aerr)
 		return
 	}
+	// Another activation may have changed the ready marker before we acquired the slot.
+	setupComplete := s.Host.SetupComplete()
+	if !setupComplete {
+		slot.abandon()
+		writeError(w, reject(http.StatusConflict, "First-start setup is not complete."))
+		return
+	}
+	locked := s.Host.Locked()
+	if !locked {
+		slot.abandon()
+		writeJSON(w, http.StatusOK, unlockedDocument{Locked: false, Unlocked: true}, 0)
+		return
+	}
 	// @ assert originOK && groupsOK && setupComplete && locked && slot.Token()
 	// @ unfold acc(s.Host.Mem(), _)
 	s.Host.Log.Notice(fmt.Sprintf("nas-unlock-api: unlock attempt by Authentik user %q", session.User()))
 	// The activation must finish even if the browser disconnects.
 	result := s.Activator.Activate(context.WithoutCancel(r.Context()), req.Password())
 	req.Destroy()
-	slot.Release(result.Outcome == Activated, time.Now())
+	completedAt := time.Now()
 	switch result.Outcome {
 	case Activated:
+		slot.Release(true, completedAt)
 		s.Host.Log.Notice(fmt.Sprintf("nas-unlock-api: unlocked by Authentik user %q", session.User()))
 		writeJSON(w, http.StatusOK, unlockedDocument{Locked: false, Unlocked: true}, 0)
 	case WrongPassword, ActivationFailed, RecoveryRequired, RolledBack, RollbackIncomplete, CommitCleanupFailed, TimedOut:
 		s.Host.RestoreLockedIdentity(context.WithoutCancel(r.Context()))
+		slot.Release(false, completedAt)
 		writeError(w, reject(result.Outcome.status(), result.message()))
 	}
 }

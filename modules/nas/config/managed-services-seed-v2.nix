@@ -416,7 +416,7 @@ let
         unit = "nas-cockpit-sso.service";
       };
       authorization.capabilities = [
-        { id = "admin"; title = "Administer the NAS with Cockpit"; }
+        { id = "admin"; title = "Cockpit host administration (root-equivalent)"; }
       ];
       routes.console = {
         exposure = {

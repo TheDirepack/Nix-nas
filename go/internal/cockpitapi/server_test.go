@@ -1,6 +1,7 @@
 package cockpitapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1070,11 +1071,16 @@ func TestManualRecoveryIsVisibleAndBlocksSubmissionUntilAcknowledged(t *testing.
 func TestHandlersRefuseAConnectionWithoutAuthorization(t *testing.T) {
 	env := newTestEnv(t)
 	handler := &setupHandler{app: env.app}
-	recorder := &recorderWriter{header: map[string][]string{}}
-	request := mustRequest(t, "GET", "/setup/api/first-start")
-	handler.ServeHTTP(recorder, request)
-	if recorder.status != 403 || len(env.host.calls) != 0 {
-		t.Fatalf("status %d calls %v", recorder.status, env.host.calls)
+	for _, auth := range []any{nil, Authorized{}} {
+		recorder := &recorderWriter{header: map[string][]string{}}
+		request := mustRequest(t, "GET", "/setup/api/first-start")
+		if auth != nil {
+			request = request.WithContext(context.WithValue(request.Context(), authorizedKey{}, auth))
+		}
+		handler.ServeHTTP(recorder, request)
+		if recorder.status != 403 || len(env.host.calls) != 0 {
+			t.Fatalf("status %d calls %v", recorder.status, env.host.calls)
+		}
 	}
 }
 

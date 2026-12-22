@@ -260,6 +260,10 @@ func renderBlueprint(effective blueprintEffective, publicHost, adminGroup string
         nasManagedCapability: true
         nasManagedService: %s
 `, group, name)
+		if v2request.CockpitRootGrant(group) {
+			rendered.WriteString("        nasPrivilege: host-root-equivalent\n")
+			rendered.WriteString("        nasGrantGuidance: Grant only to trusted NAS administrators.\n")
+		}
 	}
 	for _, slug := range manifest.Applications {
 		app := applications[slug]

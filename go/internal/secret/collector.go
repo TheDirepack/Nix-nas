@@ -67,9 +67,12 @@ func errNotWritable() (err error) {
 //
 // @ requires c.Mem() && r != nil
 // @ ensures c.Mem()
+// @ ensures 0 <= total && len(c.View()) == old(len(c.View())) + int(total)
 func (c *Collector) ReadFrom(r io.Reader) (total int64, err error) {
 	// @ unfold c.Mem()
+	// @ ghost initial := c.n
 	// @ invariant acc(c) && 0 <= c.n && c.n <= len(c.data) && len(c.data) == CollectorLimit
+	// @ invariant 0 <= total && c.n == initial + int(total)
 	// @ invariant forall i int :: { &c.data[i] } 0 <= i && i < len(c.data) ==> acc(&c.data[i])
 	for c.n < len(c.data) {
 		rest := c.data[c.n:]
@@ -88,13 +91,28 @@ func (c *Collector) ReadFrom(r io.Reader) (total int64, err error) {
 		}
 	}
 	// @ fold c.Mem()
-	return total, errors.New("secret: child output is too long")
+	return total, collectorEOF(r)
 }
 
-// Secret copies the collected output.
+// @ requires r != nil
+func collectorEOF(r io.Reader) error {
+	probe := make([]byte, 1)
+	n, err := io.ReadFull(r, probe)
+	zero(probe)
+	if n != 0 {
+		return errors.New("secret: child output is too long")
+	}
+	if errors.Is(err, io.EOF) {
+		return nil
+	}
+	return err
+}
+
+// Secret returns the collected output and consumes it.
 //
 // @ requires c.Mem()
 // @ ensures c.Mem() && res.Mem() && res.View() == old(c.View())
+// @ ensures c.View() == seq[byte]{}
 // @ decreases
 func (c *Collector) Secret() (res Secret) {
 	// @ unfold c.Mem()
@@ -103,6 +121,7 @@ func (c *Collector) Secret() (res Secret) {
 	// @ assert seq(collected) == seq(c.data)[:c.n]
 	res = FromBytes(collected)
 	// @ assert forall i int :: { &c.data[i] } 0 <= i && i < c.n ==> &c.data[i] == &collected[i]
+	c.n = 0
 	// @ fold c.Mem()
 	return res
 }

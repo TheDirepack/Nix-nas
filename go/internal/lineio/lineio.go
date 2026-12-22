@@ -24,6 +24,8 @@ type Stdin struct {
 	one [1]byte
 }
 
+const maxEmptyReads = 100
+
 /*@
 pred (s *Stdin) Mem() {
 	acc(&s.f) && acc(&s.one) && s.one[0] == 0
@@ -47,7 +49,9 @@ func NewStdin(f *os.File) (res *Stdin) {
 func (s *Stdin) ReadByte() (c byte, err error) {
 	// @ unfold s.Mem()
 	// @ invariant acc(&s.f) && acc(&s.one) && s.one[0] == 0
-	for {
+	// @ invariant 0 <= attempts && attempts <= maxEmptyReads
+	// @ decreases maxEmptyReads - attempts
+	for attempts := 0; attempts < maxEmptyReads; attempts++ {
 		n, err := s.f.Read(s.one[:])
 		c := s.one[0]
 		s.one[0] = 0
@@ -60,6 +64,8 @@ func (s *Stdin) ReadByte() (c byte, err error) {
 			return 0, err
 		}
 	}
+	// @ fold s.Mem()
+	return 0, io.ErrNoProgress
 }
 
 // Line reads one bounded secret line.
@@ -110,11 +116,6 @@ func (s *Stdin) IsTerminal() bool {
 	return err == nil
 }
 
-// @ decreases
-func restoreTermios(fd int, saved *unix.Termios) {
-	_ = unix.IoctlSetTermios(fd, unix.TCSETS, saved)
-}
-
 // Prompt writes prompt to stderr and reads a line with echo disabled when
 // stdin is a terminal. The trailing newline goes to stderr so stdout stays
 // clean for commands whose output is a secret.
@@ -128,6 +129,7 @@ func (s *Stdin) Prompt(prompt string) (res secret.Secret, err error) {
 	fd := int(s.f.Fd()) // #nosec -- fd fits int
 	// @ fold acc(s.Mem(), 1/2)
 	saved, err := unix.IoctlGetTermios(fd, unix.TCGETS)
+	restore := err == nil
 	switch {
 	case err == nil:
 		quiet /*@@@*/ := *saved
@@ -136,7 +138,6 @@ func (s *Stdin) Prompt(prompt string) (res secret.Secret, err error) {
 			// @ fold secret.Secret{}.Mem()
 			return secret.Secret{}, err
 		}
-		defer restoreTermios(fd, saved)
 	case !errors.Is(err, unix.ENOTTY):
 		// @ fold secret.Secret{}.Mem()
 		return secret.Secret{}, err
@@ -144,6 +145,12 @@ func (s *Stdin) Prompt(prompt string) (res secret.Secret, err error) {
 	_, _ = io.WriteString(os.Stderr, prompt)
 	line, err := s.Line()
 	_, _ = io.WriteString(os.Stderr, "\n")
+	if restore {
+		if restoreErr := unix.IoctlSetTermios(fd, unix.TCSETS, saved); restoreErr != nil {
+			line.Destroy()
+			return line, errors.Join(err, restoreErr)
+		}
+	}
 	return line, err
 }
 

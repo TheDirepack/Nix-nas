@@ -174,7 +174,9 @@ func (s Secret) Destroy() {
 		// @ fold s.Mem()
 		return
 	}
+	// @ ghost previous := s.b.data
 	zero(s.b.data)
+	// @ assert forall i int :: { &previous[i] } 0 <= i && i < len(previous) ==> previous[i] == 0
 	s.b.data = nil
 	s.b.destroyed = true
 	// @ fold s.Mem()
