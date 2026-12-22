@@ -43,7 +43,8 @@ let
   vaultwardenStateDirectory =
     if lib.versionOlder systemStateVersion "24.11" then "bitwarden_rs" else "vaultwarden";
   vaultwardenDataDir = "${cfg.zfsRoot}/${vaultwardenStateDirectory}";
-  vaultwardenBackupDir = "${cfg.zfsRoot}/vaultwarden/backup";
+  vaultwardenBackupDir = "/run/nas-vaultwarden-backup";
+  vaultwardenLegacyBackupDir = "${cfg.zfsRoot}/vaultwarden/backup";
 
   # Core appliance integration constants. Managed Services V2 owns the
   # service/route model; Authentik and Cockpit are platform substrate.
@@ -152,7 +153,7 @@ in
     bootstrapUsername bootstrapPassword
     authentikDataDir postgresqlDataDir vaultwardenDataDir vaultwardenStateDirectory
     vaultwardenSecretDir zfsSecretDir observabilitySecretDir powerSecretDir
-    zfsKeyPath zfsKeyFingerprintProperty vaultwardenBackupDir caddyInternalCaPath caddyAdminAddress
+    zfsKeyPath zfsKeyFingerprintProperty vaultwardenBackupDir vaultwardenLegacyBackupDir caddyInternalCaPath caddyAdminAddress
     caddyCaExportDir caddyCaExportPath vaultwardenOidcClientId vaultwardenOidcAuthority
     vaultwardenOidcCallback shareRoot copypartyMountRoot tftpMountRoot
     vmStoragePath upsUsesLocalDriver upsMonitorSystem syncthingDataDir syncthingConfigDir

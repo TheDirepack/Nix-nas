@@ -40,6 +40,7 @@ let
     syncthingGuiPort
     vaultwardenBackupDir
     vaultwardenDataDir
+    vaultwardenLegacyBackupDir
     vaultwardenOidcAuthority
     vaultwardenOidcClientId
     vaultwardenPort
@@ -385,9 +386,10 @@ in
       "d ${syncthingConfigDir} 0700 syncthing copyparty -"
       "L+ /var/lib/syncthing - - - - ${syncthingDataDir}"
       "d ${vaultwardenDataDir} 0700 vaultwarden vaultwarden -"
-      "d ${vaultwardenBackupDir} 0700 vaultwarden vaultwarden -"
+      # Existing desired-state documents still bind this directory.
+      "d ${vaultwardenLegacyBackupDir} 0700 vaultwarden vaultwarden -"
       "L+ /var/lib/${if lib.versionOlder config.system.stateVersion "24.11" then "bitwarden_rs" else "vaultwarden"} - - - - ${vaultwardenDataDir}"
-      "L+ /var/backup/vaultwarden - - - - ${vaultwardenBackupDir}"
+      "L+ /var/backup/vaultwarden - - - - ${vaultwardenLegacyBackupDir}"
       "d ${copypartyDataDir} 0750 copyparty copyparty -"
       "d ${copypartyDataDir}/shares 2770 copyparty copyparty -"
       "L+ /var/lib/copyparty - - - - ${copypartyDataDir}"
@@ -482,6 +484,7 @@ in
         "dav-auth" = true;
         "vol-or-crash" = true;
         "no-robots" = true;
+        "no-html" = true;
         "idp-h-usr" = "Remote-User";
         "idp-h-grp" = "Remote-Groups";
         # The default also splits on ":;+,", which are valid in group names.
@@ -585,7 +588,7 @@ in
     systemd.services.vaultwarden = lib.mkIf cfg.vaultwarden.enable {
       requires = [ "nas-zfs-mount-guard.service" ];
       after = [ "nas-zfs-mount-guard.service" ];
-      unitConfig.RequiresMountsFor = [ cfg.zfsRoot vaultwardenDataDir vaultwardenBackupDir ];
+      unitConfig.RequiresMountsFor = [ cfg.zfsRoot vaultwardenDataDir ];
       serviceConfig.StateDirectory = lib.mkForce "";
       serviceConfig.ReadWritePaths = [ vaultwardenDataDir ];
     };

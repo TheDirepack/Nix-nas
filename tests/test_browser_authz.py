@@ -1068,19 +1068,20 @@ class BrowserAuthzInputTests(unittest.TestCase):
                 self.authz.verify_routes(object(), [self.authz.RouteExpectation("/cockpit/", False)])
 
     def test_personal_file_operations_write_read_and_delete_inside_own_volume(self) -> None:
+        path = "/shares/users/alice/browser-e2e.html"
         responses = [
-            {"status": 201, "url": "https://nas-test.local/shares/users/alice/browser-e2e.txt", "body": ""},
+            {"status": 201, "body": ""},
             {
                 "status": 200,
-                "url": "https://nas-test.local/shares/users/alice/browser-e2e.txt",
-                "body": "browser-e2e-alice",
+                "body": "<p>browser-e2e-alice</p>",
+                "contentType": "text/plain; charset=utf-8",
             },
-            {"status": 204, "url": "https://nas-test.local/shares/users/alice/browser-e2e.txt", "body": ""},
+            {"status": 204, "body": ""},
         ]
         with mock.patch.object(self.authz, "fetch_request", side_effect=responses) as request:
             self.authz.verify_personal_file_operations(object(), "alice")
         self.assertEqual([call.args[2] for call in request.call_args_list], ["PUT", "GET", "DELETE"])
-        self.assertTrue(all(call.args[1] == "/shares/users/alice/browser-e2e.txt" for call in request.call_args_list))
+        self.assertTrue(all(call.args[1] == path for call in request.call_args_list))
 
     def test_fetch_request_can_explicitly_replace_an_existing_file(self) -> None:
         driver = mock.Mock()

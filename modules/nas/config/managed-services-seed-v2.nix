@@ -263,7 +263,7 @@ let
     authentikArtifact
     copypartyArtifact
     vaultwardenDataDir
-    vaultwardenBackupDir
+    vaultwardenArtifact
     copypartyDataDir
     ;
 
@@ -327,7 +327,7 @@ let
       };
     };
     vaultwarden-dump = {
-      path = vaultwardenBackupDir;
+      path = vaultwardenArtifact;
       scope = "system";
       stateClass = "derived";
       capabilities = [ "read" "write" ];
@@ -395,7 +395,7 @@ let
         }
         {
           resource = "vaultwarden-dump";
-          mountPath = vaultwardenBackupDir;
+          mountPath = vaultwardenArtifact;
           access = "write";
         }
       ];

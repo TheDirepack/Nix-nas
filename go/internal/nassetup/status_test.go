@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournal"
+	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
 )
 
@@ -519,14 +520,14 @@ func TestStatusReportAcceptsRuntimeAuthorityJSONAndIsFeatureFree(t *testing.T) {
 func TestStatusReportSummarizesJournalWithoutVerifier(t *testing.T) {
 	s, _, _ := newTestSetup(t)
 	writeJSON(t, s.Cfg.JournalPath, journalDocument("manual-recovery-required", "storage", func(document map[string]any) {
-		document["verifier"] = map[string]any{
-			"algorithm": "scrypt-sha256", "salt": strings.Repeat("a", 64), "digest": strings.Repeat("b", 128),
+		document["passwordVerifier"] = map[string]any{
+			"algorithm": secret.VerifierAlgorithm, "salt": strings.Repeat("a", 32), "digest": strings.Repeat("b", 64),
 		}
 	}))
 	report, err := s.statusReport()
 	mustOK(t, err)
 	journal := string(report.SetupJournal)
-	for _, forbidden := range []string{"verifier", "salt", "digest", "SECRET-BEARING"} {
+	for _, forbidden := range []string{"passwordVerifier", "salt", "digest", secret.VerifierAlgorithm} {
 		if strings.Contains(journal, forbidden) {
 			t.Fatalf("status exposed %q: %s", forbidden, journal)
 		}

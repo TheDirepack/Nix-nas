@@ -33,7 +33,6 @@ let
     shareRoot
     syncthingDataDir
     syncthingGuiPort
-    vaultwardenBackupDir
     vaultwardenDataDir
     vaultwardenSecretDir
     vmStoragePath
@@ -455,7 +454,7 @@ in
       };
       unitConfig = {
         ConditionPathExists = "${vaultwardenSecretDir}/environment";
-        RequiresMountsFor = [ cfg.zfsRoot vaultwardenDataDir vaultwardenBackupDir ];
+        RequiresMountsFor = [ cfg.zfsRoot vaultwardenDataDir ];
         ConditionPathIsMountPoint = cfg.zfsRoot;
       };
       serviceConfig.BindReadOnlyPaths = [ caddyCaExportPath ];
