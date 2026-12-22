@@ -1,0 +1,48 @@
+name: Setup Playwright
+
+description: Install the locked Cockpit test tooling with Playwright's browser engines and their system packages. Needs the repository, Node and CI_CACHE_SCHEMA in the environment.
+
+runs:
+  using: composite
+  steps:
+    - name: Install exact dependencies
+      shell: bash
+      run: npm --prefix cockpit ci --no-audit --no-fund
+    - name: Restore Playwright engines
+      id: engines
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/ms-playwright
+        key: ${{ env.CI_CACHE_SCHEMA }}-playwright-${{ runner.os }}-${{ hashFiles('cockpit/package-lock.json') }}
+    - name: Install Playwright engines on cache miss
+      if: steps.engines.outputs.cache-hit != 'true'
+      shell: bash
+      run: npm --prefix cockpit exec -- playwright install chromium firefox webkit
+    # The runner image decides which packages are missing.
+    - name: Identify the runner image
+      id: image
+      shell: bash
+      run: printf 'version=%s\n' "${ImageOS:-unknown}-${ImageVersion:-unknown}" >>"$GITHUB_OUTPUT"
+    - name: Restore system package downloads
+      id: packages
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/nas-apt-archives
+        key: ${{ env.CI_CACHE_SCHEMA }}-playwright-apt-${{ steps.image.outputs.version }}-${{ hashFiles('cockpit/package-lock.json') }}
+    # apt checks every archive against the signed package index, cached or not.
+    - name: Install Playwright system dependencies
+      shell: bash
+      run: |
+        archives="$HOME/.cache/nas-apt-archives"
+        mkdir -p "$archives/partial"
+        printf 'Dir::Cache::archives "%s/";\nAPT::Keep-Downloaded-Packages "true";\nAcquire::Retries "3";\n' "$archives" |
+          sudo tee /etc/apt/apt.conf.d/90nas-archives >/dev/null
+        npm --prefix cockpit exec -- playwright install-deps chromium firefox webkit
+        sudo rm -rf "$archives/partial" "$archives/lock"
+        sudo chown -R "$(id -u):$(id -g)" "$archives"
+    - name: Save system package downloads
+      if: steps.packages.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/nas-apt-archives
+        key: ${{ steps.packages.outputs.cache-primary-key }}

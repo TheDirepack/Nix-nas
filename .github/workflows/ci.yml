@@ -24,8 +24,12 @@ on:
 permissions:
   contents: read
 
+# A new commit replaces the running checks of its pull request. On main one run
+# finishes while only the newest commit waits: a release needs the CI run of the
+# exact head, so runs for commits in between would qualify nothing.
+# .github/workflows/cancel-closed.yml uses the pull request group's name.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.event_name == 'push' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -624,19 +628,7 @@ jobs:
         with:
           name: cockpit-bundle
           path: .
-      - name: Install exact dependencies
-        run: npm --prefix cockpit ci --no-audit --no-fund
-      - name: Restore Playwright engines
-        id: playwright-browsers
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: ${{ env.CI_CACHE_SCHEMA }}-playwright-${{ runner.os }}-${{ hashFiles('cockpit/package-lock.json') }}
-      - name: Install Playwright engines on cache miss
-        if: steps.playwright-browsers.outputs.cache-hit != 'true'
-        run: npm --prefix cockpit exec -- playwright install chromium firefox webkit
-      - name: Install Playwright system dependencies
-        run: npm --prefix cockpit exec -- playwright install-deps chromium firefox webkit
+      - uses: ./.github/actions/setup-playwright
       - name: Verify reviewed Cockpit handoff
         run: |
           node cockpit/build.js --check
@@ -758,22 +750,8 @@ jobs:
           ./scripts/vm-bundles.sh import "$RUNNER_TEMP/vm-bundles" --consume
           bash scripts/system-handoff.sh import "$RUNNER_TEMP/vm-bundles"
           df -h "$RUNNER_TEMP" /nix/store
-      - name: Install exact final-browser dependencies
+      - uses: ./.github/actions/setup-playwright
         if: matrix.package_upgrade == '0'
-        run: npm --prefix cockpit ci --no-audit --no-fund
-      - name: Restore final-VM Playwright engines
-        if: matrix.package_upgrade == '0'
-        id: installer-playwright
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: ${{ env.CI_CACHE_SCHEMA }}-playwright-${{ runner.os }}-${{ hashFiles('cockpit/package-lock.json') }}
-      - name: Install final-VM Playwright engines on cache miss
-        if: matrix.package_upgrade == '0' && steps.installer-playwright.outputs.cache-hit != 'true'
-        run: npm --prefix cockpit exec -- playwright install chromium firefox webkit
-      - name: Install final-VM Playwright system dependencies
-        if: matrix.package_upgrade == '0'
-        run: npm --prefix cockpit exec -- playwright install-deps chromium firefox webkit
       - name: Install from official NixOS media and qualify the selected lifecycle
         id: lifecycle
         env:

@@ -30,7 +30,8 @@ exit 23
                 path.chmod(0o755)
             process = "sleep 30 &" if alive else "(exit 42) &"
             script = (
-                handler
+                (ROOT / "scripts/lib/nas-vm-report.sh").read_text(encoding="utf-8")
+                + handler
                 + '\nBROWSER_PORT_FORWARD_LOG="$1"\nPUBLIC_HOST=nas-test.local\nAUTHENTIK_PUBLIC_HOST=nas-test.local:8443\n'
                 + process
                 + "\nBROWSER_PORT_FORWARD_PID=$!\n"

@@ -80,6 +80,7 @@ let
       authentikProxy
     ];
     text = ''
+      ${builtins.readFile ../../scripts/lib/nas-vm-report.sh}
       ${builtins.readFile ../../scripts/lib/nas-vm-cleanup.sh}
       ${builtins.readFile ../../scripts/lib/nas-vm-process-cleanup.sh}
       export NAS_VM_TIMEOUT_BUDGET_FILE=/var/lib/nas-test/repo/tests/vm/timeout-budget.json
@@ -154,6 +155,7 @@ let
       zfs
     ];
     text = ''
+      ${builtins.readFile ../../scripts/lib/nas-vm-report.sh}
       ${builtins.readFile ../../scripts/lib/nas-vm-cleanup.sh}
       ${builtins.readFile ../../scripts/lib/nas-vm-process-cleanup.sh}
       ${builtins.readFile ../vm/timeout-budget.sh}

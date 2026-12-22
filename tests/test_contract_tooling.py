@@ -47,11 +47,12 @@ class ContractTests(unittest.TestCase):
     def test_ci_runs_tests_and_pins_actions(self):
         workflow = text(".github/workflows/ci.yml")
         qualification = text("scripts/ci-qualification.sh")
-        setup_action = text(".github/actions/setup-nix-ci/action.yml")
-        handoff_action = text(".github/actions/prepare-vm-handoff/action.yml")
-        sources = (workflow, setup_action, handoff_action)
         uses = [
-            item for source in sources for item in re.findall(r"^\s*-?\s*uses:\s*([^\s#]+)", source, flags=re.MULTILINE)
+            item
+            for source in sorted((ROOT / ".github").rglob("*.yml"))
+            for item in re.findall(
+                r"^\s*-?\s*uses:\s*([^\s#]+)", source.read_text(encoding="utf-8"), flags=re.MULTILINE
+            )
         ]
         self.assertTrue(uses)
         external_uses = [item for item in uses if not item.startswith(("./", "$/"))]

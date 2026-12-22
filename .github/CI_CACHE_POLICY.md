@@ -26,7 +26,7 @@ Do not warm the complete test shell on the shared runner: that serializes otherw
 
 CI does **not** cache executable `node_modules` trees. `actions/setup-node` caches npm's package-manager download cache, keyed through `cockpit/package-lock.json`, and every runner executes `npm ci` to reconstruct the exact dependency tree from the reviewed lockfile before running project JavaScript.
 
-Playwright browser engines are cached by `package-lock.json`, runner operating system, and `CI_CACHE_SCHEMA`. Playwright operating-system packages installed by `playwright install-deps` are not cached; each runner that needs real browser engines installs those host packages locally.
+Playwright browser engines are cached by `package-lock.json`, runner operating system, and `CI_CACHE_SCHEMA`. The `.deb` files that `playwright install-deps` downloads are cached by runner image version and `package-lock.json`; apt still checks each one against the signed package index and downloads any other version. Without this cache a slow Ubuntu mirror turned a one-minute step into 46 minutes. `.github/actions/setup-playwright` owns both caches.
 
 ## Cockpit build handoff
 
@@ -91,6 +91,10 @@ This keeps granular caches where they are useful across runs while making a sing
 - Main pushes and schedules retain both VM matrices and both installed-security jobs. Release eligibility still requires the successful exact main push CI run and its handoff.
 
 Basic success is not merge qualification. Draft and fast runs publish `Basic pipeline summary`; other manual dispatches publish `Dispatch pipeline summary`. Ready PRs and automatic main/scheduled runs publish `Pipeline summary`. Require the latter exact check in branch protection and the ready-for-review run for the current PR revision before merging; repository branch-protection configuration is separate from the workflow.
+
+## Superseded runs
+
+A new commit cancels the running checks of its pull request, and closing or merging the pull request cancels what is left of them (`cancel-closed.yml`). Runs for main share one queue: the running one finishes and only the newest commit waits. A release needs the successful CI run of the exact main head, so runs for commits in between are dropped.
 
 ## Pipeline ordering
 

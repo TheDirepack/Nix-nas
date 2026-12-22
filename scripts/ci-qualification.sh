@@ -106,7 +106,7 @@ case "$section" in
     # shellcheck disable=SC2317,SC2329
     check_actionlint() {
       local rc=0
-      nix develop .#test -c actionlint .github/workflows/ci.yml || rc=1
+      nix develop .#test -c actionlint .github/workflows/ci.yml .github/workflows/cancel-closed.yml || rc=1
       nix develop .#test -c actionlint \
         -ignore 'unexpected key "queue" for "concurrency" section' \
         .github/workflows/release.yml || rc=1
