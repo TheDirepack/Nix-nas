@@ -2,6 +2,14 @@ package v2request
 
 const CockpitPath = "/cockpit"
 
+// CockpitRootGrant identifies the capability for the shared root bridge.
+//
+// @ ensures root == (group == "application.cockpit.admin")
+// @ decreases
+func CockpitRootGrant(group string) (root bool) {
+	return group == "application.cockpit.admin"
+}
+
 type CockpitRoute struct {
 	Service, Exposure, Path, AuthMode, Capability string
 	PathCount                                     int

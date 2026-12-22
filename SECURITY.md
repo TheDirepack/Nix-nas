@@ -21,6 +21,8 @@ The bootstrap token exists only to initialize Authentik. Normal automation shoul
 
 `nas_admin` intentionally remains the only Authentik superuser group. The identity synchronizer requires at least one enabled explicit member; one is bootstrapped by default and additional fully trusted members are allowed. Ordinary users do not receive Cockpit, the global Syncthing UI, CopyParty configuration volume, or application administration.
 
+`application.cockpit.admin` grants a root-equivalent host session through the shared Cockpit bridge. Grant it only to people you would trust with `nas_admin`. Authentik records the privilege in the group's `nasPrivilege` attribute.
+
 ## Default-deny capability authorization
 
 `nas_users` is an identity baseline, not an access grant. Identity-protected V2 routes require the configured `application.<service>.<capability>` group or `nas_admin`, after successful Authentik forward authentication. V2 ensures capability objects exist but does not assign users. Retired `nas_allow_*` and `nas_deny_*` groups are not the V2 route authorization contract. Disabled-account policy belongs to Authentik and the identity synchronizer.

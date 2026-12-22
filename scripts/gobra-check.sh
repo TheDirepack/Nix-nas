@@ -1055,6 +1055,7 @@ if ((check_negative && !failed)); then
     check_mutation limits 's/return remaining - 1, NodeAccepted/return remaining, NodeAccepted/' 'decision == NodeAccepted ==> next == remaining-1'
     check_mutation limits 's/case remaining <= 0:/case remaining == 0:/' '(decision == NodesExceeded) == (depth <= MaxYAMLDepth && remaining <= 0)'
     check_mutation cockpit 's/^\([[:space:]]*r.AuthMode == "identity"\) && r.Capability == "admin"$/\1/' 'permitted == (r.Service == "cockpit"'
+    check_mutation cockpit '/^func CockpitRootGrant/,/^}/ s/application.cockpit.admin/application.cockpit.access/' 'root == (group == "application.cockpit.admin")'
     check_mutation firewall "s/|| name\[2\] != '2'//" "owned ==> len(name) == 16"
     check_mutation blueprint "s/|| slug\[2\] != '-'//" "owned ==> 4 <= len(slug)"
     check_mutation directive 's/return true/return false/' 'value[i] != 13) ==> safe'
