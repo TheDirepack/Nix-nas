@@ -635,7 +635,7 @@ Each group edits only its own subsection. Format: `ID | mutation | reported erro
 | GOBRA-KP-04, group address | `NewGroup` stores an empty name | Postcondition might not hold: `res.ArgValue() == s`. Checked by `--check-negative`. |
 | GOBRA-STO-04, plan numbers | `number` drops the upper bound | Postcondition might not hold: `res <= limit`. Checked by `--check-negative`. |
 | GOBRA-ZFS-02, export argument count | `run` stops counting the export arguments | Call might fail: permission to `args[0]` might not suffice. Checked by `--check-negative`. |
-| GOBRA-ZFS-03, creation result | `bootstrap` reports `created == false` after a successful create | Postcondition might not hold: `err == nil ==> created`. Checked by `--check-negative`. |
+| GOBRA-ZFS-03, creation result | `bootstrap` drops the error of a failed key installation | Postcondition might not hold: `err == nil ==> created`. Checked by `--check-negative`. |
 | GOBRA-ZFS-03, cleanup verdict | `cleanupCreate` returns nil for a failed creation | Postcondition might not hold: `cause != nil ==> err != nil`. Checked by `--check-negative`. |
 | GOBRA-ZFS-05, retry bound | `retryZFS` gives up at attempt 121 | Loop invariant might not be preserved: `attempt <= 120`. Checked by `--check-negative`. |
 

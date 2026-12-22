@@ -106,81 +106,84 @@ unit_key() (
   } | sha256sum | cut -c1-64
 )
 
-# Measured CI seconds per unit (run 49198325907). Shards are packed longest
+# Measured CI seconds per unit (run 51089553991). Shards are packed longest
 # first from these, so a stale figure can only unbalance shards, never drop a
 # unit; an unlisted unit counts as a minute.
 declare -A unit_seconds=(
-  ["baseline cmd/nas-cockpit-api"]=48
-  ["baseline cmd/nas-keepass-setup"]=47
-  ["baseline cmd/nas-secrets"]=63
-  ["baseline cmd/nas-setup-storage"]=68
+  ["baseline cmd/nas-cockpit-api"]=73
+  ["baseline cmd/nas-keepass-setup"]=50
+  ["baseline cmd/nas-secrets"]=182
+  ["baseline cmd/nas-setup-storage"]=78
   ["baseline cmd/nas-unlock-api"]=44
-  ["baseline cmd/nas-v2"]=21
-  ["baseline cmd/nas-zfs"]=69
-  ["baseline internal/backuprule"]=11
-  ["baseline internal/firewallrule"]=30
-  ["baseline internal/firstrunrule"]=80
-  ["baseline internal/firststartrule"]=80
-  ["baseline internal/routerule"]=60
-  ["baseline internal/cmdexec"]=237
-  ["baseline internal/cockpitapi"]=13
-  ["baseline internal/config"]=78
-  ["baseline internal/hardening"]=11
-  ["baseline internal/hostfs"]=16
-  ["baseline internal/identityplan"]=30
-  ["baseline internal/identityrule"]=33
-  ["baseline internal/keepass"]=178
-  ["baseline internal/lineio"]=26
-  ["baseline internal/nassecrets"]=206
-  ["baseline internal/opjournalrule"]=10
-  ["baseline internal/oplockrule"]=60
-  ["baseline internal/restorerule"]=40
-  ["baseline internal/secret"]=129
-  ["baseline internal/setupkp"]=41
-  ["baseline internal/setuprule"]=170
-  ["baseline internal/stateio"]=20
-  ["baseline internal/staterule"]=11
-  ["baseline internal/syspath"]=17
-  ["baseline internal/txn"]=65
-  ["baseline internal/unlockapi"]=48
-  ["baseline internal/v2apply"]=55
-  ["baseline internal/v2policy"]=40
-  ["baseline internal/v2service"]=40
-  ["baseline internal/v2request"]=9
-  ["negative cmd/nas-cockpit-api"]=504
-  ["negative cmd/nas-setup-storage"]=537
-  ["negative cmd/nas-v2"]=92
-  ["negative cmd/nas-zfs"]=261
-  ["negative internal/backuprule"]=75
-  ["negative internal/firewallrule"]=420
-  ["negative internal/firstrunrule"]=900
-  ["negative internal/firststartrule"]=900
-  ["negative internal/routerule"]=500
-  ["negative internal/cmdexec"]=464
-  ["negative internal/cockpitapi"]=74
-  ["negative internal/config"]=303
-  ["negative internal/hardening"]=15
-  ["negative internal/hostfs"]=91
-  ["negative internal/identityplan"]=900
-  ["negative internal/identityrule"]=922
-  ["negative internal/keepass"]=235
-  ["negative internal/lineio"]=58
-  ["negative internal/nassecrets"]=965
-  ["negative internal/opjournalrule"]=60
-  ["negative internal/oplockrule"]=1420
-  ["negative internal/restorerule"]=980
-  ["negative internal/secret"]=1430
-  ["negative internal/setupkp"]=151
-  ["negative internal/setuprule"]=1960
-  ["negative internal/stateio"]=150
-  ["negative internal/staterule"]=83
-  ["negative internal/syspath"]=151
-  ["negative internal/txn"]=208
-  ["negative internal/unlockapi"]=515
-  ["negative internal/v2apply"]=447
-  ["negative internal/v2policy"]=700
-  ["negative internal/v2service"]=740
-  ["negative internal/v2request"]=143
+  ["baseline cmd/nas-v2"]=24
+  ["baseline cmd/nas-zfs"]=96
+  ["baseline internal/backuprule"]=8
+  ["baseline internal/firewallrule"]=17
+  ["baseline internal/firstrunrule"]=58
+  ["baseline internal/firststartrule"]=64
+  ["baseline internal/routerule"]=12
+  ["baseline internal/cmdexec"]=390
+  ["baseline internal/cockpitapi"]=12
+  ["baseline internal/config"]=52
+  ["baseline internal/hardening"]=8
+  ["baseline internal/hostfs"]=20
+  ["baseline internal/identityplan"]=32
+  ["baseline internal/identityrule"]=24
+  ["baseline internal/keepass"]=202
+  ["baseline internal/lineio"]=24
+  ["baseline internal/nassecrets"]=209
+  ["baseline internal/opjournalrule"]=8
+  ["baseline internal/oplockrule"]=39
+  ["baseline internal/restorerule"]=19
+  ["baseline internal/secret"]=123
+  ["baseline internal/setupkp"]=31
+  ["baseline internal/setuprule"]=141
+  ["baseline internal/stateio"]=29
+  ["baseline internal/staterule"]=16
+  ["baseline internal/syspath"]=14
+  ["baseline internal/txn"]=59
+  ["baseline internal/unlockapi"]=73
+  ["baseline internal/v2apply"]=39
+  ["baseline internal/v2policy"]=23
+  ["baseline internal/v2service"]=19
+  ["baseline internal/v2request"]=12
+  ["negative cmd/nas-cockpit-api"]=355
+  ["negative cmd/nas-setup-storage"]=168
+  ["negative cmd/nas-keepass-setup"]=182
+  ["negative cmd/nas-secrets"]=182
+  ["negative cmd/nas-unlock-api"]=52
+  ["negative cmd/nas-v2"]=93
+  ["negative cmd/nas-zfs"]=300
+  ["negative internal/backuprule"]=49
+  ["negative internal/firewallrule"]=211
+  ["negative internal/firstrunrule"]=369
+  ["negative internal/firststartrule"]=266
+  ["negative internal/routerule"]=222
+  ["negative internal/cmdexec"]=120
+  ["negative internal/cockpitapi"]=45
+  ["negative internal/config"]=121
+  ["negative internal/hardening"]=12
+  ["negative internal/hostfs"]=90
+  ["negative internal/identityplan"]=643
+  ["negative internal/identityrule"]=318
+  ["negative internal/keepass"]=152
+  ["negative internal/lineio"]=64
+  ["negative internal/nassecrets"]=479
+  ["negative internal/opjournalrule"]=41
+  ["negative internal/oplockrule"]=295
+  ["negative internal/restorerule"]=342
+  ["negative internal/secret"]=918
+  ["negative internal/setupkp"]=82
+  ["negative internal/setuprule"]=511
+  ["negative internal/stateio"]=114
+  ["negative internal/staterule"]=93
+  ["negative internal/syspath"]=217
+  ["negative internal/txn"]=278
+  ["negative internal/unlockapi"]=301
+  ["negative internal/v2apply"]=327
+  ["negative internal/v2policy"]=298
+  ["negative internal/v2service"]=439
+  ["negative internal/v2request"]=163
 )
 
 # --shard I/N runs the units packed into shard I of N: one unit per opted-in
@@ -1086,7 +1089,7 @@ if ((check_negative && !failed)); then
     check_mutation lifecycle 's/if fingerprint != stored {/if false {/' 'fingerprint == stored' 'Assert might fail'
     check_mutation main 's/if !setuprule.ValidPool(s.Pool) || !setuprule.ValidDataset(s.Dataset, s.Pool) {/if !setuprule.ValidPool(s.Pool) {/' 'len(s.Dataset) <= 255'
     check_mutation main "s/ || s\[0\] < 'a' || s\[0\] > 'z' {/ {/" "'a' <= s[0]"
-    check_mutation create 's/return true, a.finishCreate/return false, a.finishCreate/' 'err == nil ==> created'
+    check_mutation create '/^func (a \*app) bootstrap(/,/^}/ { /commandError(err, result)/,/^\t}$/ s/return false, err/return false, nil/ }' 'err == nil ==> created'
     check_mutation create 's/^\treturn cause$/\treturn nil/' 'cause != nil ==> err != nil'
     check_mutation main 's/^\t\tif len(args) != 1 {$/\t\tif false {/' 'Permission to args[0] might not suffice' 'Call might fail'
     check_mutation lifecycle 's/if attempt == 120 {/if attempt == 121 {/' 'attempt <= 120' 'Loop invariant might not be preserved'
