@@ -239,6 +239,7 @@ jobs:
         env:
           GOBRA_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           NAS_GOBRA_CACHE_DIR: ${{ runner.temp }}/gobra-verified
+          NAS_GOBRA_MUTATION_SCOPE: ${{ github.event_name == 'schedule' && 'package' || 'member' }}
         run: bash scripts/ci-qualification.sh gobra
       - name: Retain verified proof units
         if: always()

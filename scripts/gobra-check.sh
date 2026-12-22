@@ -55,6 +55,14 @@ if [[ ! "$proof_timeout" =~ ^[1-9][0-9]*$ ]]; then
   exit 2
 fi
 
+# A negative control verifies only the mutated member and falls back to its whole
+# package when that is inconclusive. "package" always verifies the whole package.
+mutation_scope="${NAS_GOBRA_MUTATION_SCOPE:-member}"
+if [[ "$mutation_scope" != member && "$mutation_scope" != package ]]; then
+  printf 'gobra-check: NAS_GOBRA_MUTATION_SCOPE must be member or package\n' >&2
+  exit 2
+fi
+
 module_path=github.com/TheDirepack/Nix-nas/go
 
 # The verifier reads only a package, the in-module packages it imports, the
@@ -255,7 +263,9 @@ if [[ "${1:-}" == --shard || "${1:-}" == --list-shard ]]; then
     key=""
     if [[ -n "$cache_dir" ]]; then
       key=$(unit_key "$kind" "$package")
-      if [[ -e "$cache_dir/$key" ]]; then
+      # A marker may come from member scope, which cannot stand in for a
+      # requested whole-package control run.
+      if [[ -e "$cache_dir/$key" && ("$kind" == baseline || "$mutation_scope" == member) ]]; then
         touch -- "$cache_dir/$key"
         printf 'gobra-check: %s %s verified earlier with identical inputs (%s)\n' "$kind" "$package" "$key"
         continue
@@ -367,23 +377,103 @@ if (($#)); then
   packages=("$@")
 fi
 
-verify_job() (
-  cd -- "$1" || exit
+# run_gobra ROOT LABEL ARGUMENT... replaces "@SRC@" in each argument with the
+# path at which the verifier sees ROOT.
+run_gobra() (
+  root=$1 label=$2
+  shift 2
+  cd -- "$root" || exit
   rc=0
   if [[ "$runtime" == native ]]; then
     JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }-Xss128m" \
-      timeout --kill-after=30 "$proof_timeout" gobra --config "$PWD/$2" || rc=$?
+      timeout --kill-after=30 "$proof_timeout" gobra "${@//@SRC@/$PWD}" || rc=$?
   else
     timeout --kill-after=30 "$proof_timeout" \
       "$runtime" run --rm --init --network=none -w /src -v "$PWD:/src:ro" \
       --entrypoint java "$image" -Xss128m -jar /gobra/gobra.jar \
-      --config "/src/$2" || rc=$?
+      "${@//@SRC@//src}" || rc=$?
   fi
   if ((rc == 124 || rc == 137)); then
-    printf 'gobra-check: %s did not finish within %ss\n' "$2" "$proof_timeout"
+    printf 'gobra-check: %s did not finish within %ss\n' "$label" "$proof_timeout"
   fi
   exit "$rc"
 )
+
+verify_job() {
+  run_gobra "$1" "$2" --config "@SRC@/$2"
+}
+
+# member_arguments ROOT PACKAGE ORIGINAL SOURCE prints the arguments, one per
+# line, that verify only the function of SOURCE.go that differs from ORIGINAL,
+# under the settings of the package's job. Job files cannot select members:
+# their input_files key conflicts with the module's project_root. It fails when
+# the change is not confined to one top-level Go function and its contract, or
+# when a setting has no known command-line form.
+member_arguments() {
+  python3 -I - "$@" <<'PY'
+import difflib
+import json
+import pathlib
+import re
+import sys
+
+root, package, original, source = pathlib.Path(sys.argv[1]), sys.argv[2], pathlib.Path(sys.argv[3]), sys.argv[4]
+directory = root / package
+config = json.loads((root / "gobra-mod.json").read_text(encoding="utf-8"))["default_job_cfg"]
+job = json.loads((directory / "gobra.json").read_text(encoding="utf-8"))
+if "includes" in job:
+    sys.exit("job includes are relative to the job")
+config.update(job)
+
+before = original.read_text(encoding="utf-8").splitlines()
+after = (directory / f"{source}.go").read_text(encoding="utf-8").splitlines()
+members = []
+for start, line in enumerate(after):
+    if not line.startswith("func "):
+        continue
+    end = start
+    if not line.endswith("}"):
+        while end < len(after) and after[end] != "}":
+            end += 1
+    first = start
+    while first > 0 and after[first - 1].startswith("//"):
+        first -= 1
+    members.append((first, start, end))
+touched = set()
+for tag, _, _, low, high in difflib.SequenceMatcher(None, before, after, autojunk=False).get_opcodes():
+    if tag == "equal":
+        continue
+    # A deletion leaves no line behind, so its neighbours locate it.
+    lines = range(low, high) if high > low else (low - 1, low)
+    for changed in lines:
+        touched.add(next((start for first, start, end in members if first <= changed <= end), None))
+if len(touched) != 1 or None in touched:
+    sys.exit("the change is not confined to one function")
+line = touched.pop() + 1
+
+header_only = config.pop("only_files_with_header", False)
+arguments = ["--input"]
+for path in sorted([*directory.glob("*.go"), *directory.glob("*.gobra")]):
+    if path.name.endswith("_test.go"):
+        continue
+    if header_only and not re.search(r"(?m)^// \+gobra$", path.read_text(encoding="utf-8")):
+        continue
+    position = f"@{line}" if path.name == f"{source}.go" else ""
+    arguments.append(f"@SRC@/{package}/{path.name}{position}")
+arguments += ["--module", config.pop("module"), "--include"]
+arguments += [f"@SRC@/{include}".removesuffix("/.") for include in config.pop("includes")]
+arguments += ["--assertTimeout", str(config.pop("assert_timeout"))]
+if header_only:
+    arguments.append("--onlyFilesWithHeader")
+if config.pop("check_consistency"):
+    arguments.append("--checkConsistency")
+arguments += config.pop("other", [])
+config.pop("project_root")
+if config:
+    sys.exit(f"no command-line form for {sorted(config)}")
+print("\n".join(arguments))
+PY
+}
 
 fixture_root=""
 run_log_dir=""
@@ -460,7 +550,7 @@ if ((check_negative && !failed)); then
   declare -A checked_sources=()
   check_mutation() {
     local source="$1" edit="$2" assertion="$3" kind="${4:-Postcondition might not hold}"
-    local log="$fixture_root/$1.log" rc=0
+    local log="$fixture_root/$1.log" rc=0 selected=""
     local original="$fixture_root/baseline/$source.go" candidate="$source_root/$negative_job/$source.go"
     sed "$edit" "$original" >"$candidate"
     printf '== gobra: deliberate violation in %s.go\n' "$source"
@@ -469,7 +559,24 @@ if ((check_negative && !failed)); then
       failed=1
       return
     fi
-    verify_job "$source_root" "$negative_job" >"$log" 2>&1 || rc=$?
+    local settled=0
+    if [[ "$mutation_scope" == member ]]; then
+      if selected=$(member_arguments "$source_root" "$negative_job" "$original" "$source" 2>&1); then
+        local -a arguments
+        mapfile -t arguments <<<"$selected"
+        run_gobra "$source_root" "$negative_job" "${arguments[@]}" >"$log" 2>&1 || rc=$?
+        selected='the member result was inconclusive'
+        # A verifier that did not complete stays a failure.
+        if ((rc > 1)) || { ((rc == 1)) && matches_negative_diagnostic "$source" "$kind" "$assertion" "$log"; }; then
+          settled=1
+        fi
+      fi
+      ((settled)) || printf 'gobra-check: verifying the whole package for %s.go: %s\n' "$source" "$selected"
+    fi
+    if ((!settled)); then
+      rc=0
+      verify_job "$source_root" "$negative_job" >"$log" 2>&1 || rc=$?
+    fi
     cat "$log"
     if ((rc == 0)); then
       printf 'gobra-check: verifier unexpectedly accepted the mutation in %s.go\n' "$source" >&2

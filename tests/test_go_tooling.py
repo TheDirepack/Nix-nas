@@ -376,7 +376,9 @@ class GoToolingTests(unittest.TestCase):
             verifier = directory / "gobra"
             verifier.write_text(
                 """#!/bin/sh
-if grep -q 'Cur: 1' "$2/process.go"; then
+source=$2/process.go
+[ "$1" != --input ] || source=${2%@*}
+if grep -q 'Cur: 1' "$source"; then
   assertion=CoreLimitZero
 else
   assertion=ProcessNotDumpable
@@ -406,6 +408,112 @@ exit "$GOBRA_TEST_EXIT"
                     )
                     self.assertEqual(result.returncode, int(status != 1), result.stdout + result.stderr)
                     self.assertEqual(len(list(cache.iterdir())), int(status == 1))
+
+    def member_arguments(self, root: pathlib.Path, *arguments: str) -> subprocess.CompletedProcess[str]:
+        script = (ROOT / "scripts/gobra-check.sh").read_text(encoding="utf-8")
+        function = script[script.index("member_arguments() {") : script.index('fixture_root=""')]
+        return subprocess.run(
+            ["bash", "-c", function + '\nmember_arguments "$@"', "test", str(root), *arguments],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+
+    def test_negative_control_selects_only_the_changed_member(self) -> None:
+        source = """package p
+
+const limit = 3
+
+// first is small.
+//
+// @ ensures res == 1
+func first() (res int) { return 1 }
+
+// @ ensures res == limit
+func second() (res int) {
+\tif limit > 2 {
+\t\treturn limit
+\t}
+\treturn 3
+}
+"""
+        with tempfile.TemporaryDirectory() as raw:
+            root = pathlib.Path(raw)
+            package = root / "internal/p"
+            package.mkdir(parents=True)
+            (root / "gobra-mod.json").write_text((ROOT / "go/gobra-mod.json").read_text(encoding="utf-8"))
+            (package / "gobra.json").write_text('{"check_consistency": true, "other": ["--hyperMode", "extended"]}')
+            (package / "other.go").write_text("package p\n")
+            (package / "p_test.go").write_text("package p\n")
+            original = root / "original.go"
+            original.write_text(source)
+            for change, line in (
+                (("return 1 }", "return 2 }"), 8),
+                (("res == 1", "false"), 8),
+                (("return limit", "return 4"), 11),
+                (("\treturn 3\n", ""), 11),
+                (("limit = 3", "limit = 4"), None),
+            ):
+                with self.subTest(change=change):
+                    (package / "p.go").write_text(source.replace(*change))
+                    result = self.member_arguments(root, "internal/p", str(original), "p")
+                    if line is None:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn("not confined to one function", result.stderr)
+                        continue
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    arguments = result.stdout.splitlines()
+                    self.assertEqual(
+                        arguments[:3], ["--input", "@SRC@/internal/p/other.go", f"@SRC@/internal/p/p.go@{line}"]
+                    )
+                    self.assertEqual(arguments[-3:], ["--checkConsistency", "--hyperMode", "extended"])
+            (package / "gobra.json").write_text('{"overflow": true}')
+            (package / "p.go").write_text(source.replace("return 1 }", "return 2 }"))
+            result = self.member_arguments(root, "internal/p", str(original), "p")
+            self.assertIn("no command-line form for ['overflow']", result.stderr)
+
+    def test_inconclusive_member_control_verifies_the_whole_package(self) -> None:
+        script = ROOT / "scripts/gobra-check.sh"
+        conclusive = "Error at: </src/internal/hardening/process.go:5:2> Fold might fail.\\nAssertion $assertion\\n"
+        for scope, member, package, status, calls in (
+            ("member", 1, 0, 0, {"--input"}),
+            ("member", 0, 1, 0, {"--input", "--config"}),
+            ("member", 0, 0, 1, {"--input", "--config"}),
+            ("member", 124, 1, 1, {"--input"}),
+            ("package", 0, 1, 0, {"--config"}),
+        ):
+            with self.subTest(scope=scope, member=member, package=package), tempfile.TemporaryDirectory() as raw:
+                directory = pathlib.Path(raw)
+                log = directory / "calls"
+                fake = directory / "gobra"
+                fake.write_text(
+                    f"""#!/bin/sh
+printf '%s\\n' "$1" >> "$GOBRA_TEST_LOG"
+source=$2/process.go status={package}
+[ "$1" != --input ] || {{ source=${{2%@*}}; status={member}; }}
+assertion=ProcessNotDumpable
+! grep -q 'Cur: 1' "$source" || assertion=CoreLimitZero
+[ "$status" != 1 ] || printf "{conclusive}Gobra found 1 error.\\n"
+exit "$status"
+""",
+                    encoding="utf-8",
+                )
+                fake.chmod(0o755)
+                result = subprocess.run(
+                    [script, "--check-negative", "--skip-baseline", "internal/hardening"],
+                    env={
+                        **os.environ,
+                        "PATH": f"{directory}:{os.defpath}",
+                        "GOBRA_TEST_LOG": str(log),
+                        "NAS_GOBRA_RUNTIME": "native",
+                        "NAS_GOBRA_MUTATION_SCOPE": scope,
+                    },
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+                self.assertEqual(set(log.read_text().split()), calls)
 
     def test_every_postcondition_file_has_a_negative_control(self) -> None:
         go = ROOT / "go"
