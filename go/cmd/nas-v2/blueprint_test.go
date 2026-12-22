@@ -74,6 +74,27 @@ func stageBlueprint(t *testing.T, effectivePath, blueprintPath, manifestPath, st
 	}
 }
 
+func TestBlueprintRejectsControlCharactersBeforePublishing(t *testing.T) {
+	t.Setenv("NAS_IDENTITY_ADMIN_GROUP", "nas_admin")
+	for _, escaped := range []string{`\u007f`, `\u0080`, `\u009f`, `\u2028`, `\u2029`} {
+		t.Run(escaped, func(t *testing.T) {
+			effective, blueprint, manifest, staged := blueprintFixture(t)
+			writeBlueprintSource(t, effective, strings.Replace(blueprintEffectiveSource(), "Demo UI", "Demo"+escaped+"UI", 1))
+			writeBlueprintSource(t, blueprint, "existing blueprint")
+			err := generateBlueprint(effective, blueprint, manifest, staged, "nas.example.test")
+			if err == nil || !strings.Contains(err.Error(), "control character") {
+				t.Fatalf("expected control-character refusal, got %v", err)
+			}
+			if got, _ := readBlueprintFile(t, blueprint); got != "existing blueprint" {
+				t.Fatal("invalid title replaced the previous blueprint")
+			}
+			if _, exists := readBlueprintFile(t, staged); exists {
+				t.Fatal("invalid title published a staged manifest")
+			}
+		})
+	}
+}
+
 func TestBlueprintMarksOnlyCockpitAdminAsRootEquivalent(t *testing.T) {
 	var effective blueprintEffective
 	if err := json.Unmarshal([]byte(strings.ReplaceAll(blueprintEffectiveSource(), "demo", "cockpit")), &effective); err != nil {

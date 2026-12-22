@@ -38,6 +38,38 @@ func TestBackupProjectionCLI(t *testing.T) {
 	}
 }
 
+func TestVaultwardenBackupArtifactProjection(t *testing.T) {
+	const fixture = `{"schemaVersion":3,"storageResources":{
+ "vaultwarden-data":{"path":"/tank/nas/bitwarden_rs","stateClass":"authoritative","backup":{"enabled":true,"consistency":"native-dump"}},
+ "vaultwarden-dump":{"path":%q,"stateClass":"derived"}},
+ "services":{"vaultwarden-dump":{"managed":true,"enabled":true,"workload":{"kind":"job"},"storage":[{"resource":"vaultwarden-data","access":"read"},{"resource":"vaultwarden-dump","access":"write"}]}},
+ "derived":{"backupResources":["vaultwarden-data"],"runtime":{"vaultwarden-dump":{"ownerUnit":%q}}}}`
+	const stagingRoot = "/var/lib/nas-backup/staging"
+	const staged = stagingRoot + "/vaultwarden-data"
+	const legacy = "/tank/nas/vaultwarden/backup"
+	t.Setenv("NAS_V2_BACKUP_STAGING", stagingRoot)
+	t.Setenv("NAS_V2_BACKUP_ARTIFACT_RELOCATIONS", `{"vaultwarden-data":{
+ "preparationService":"vaultwarden-dump","preparationUnit":"backup-vaultwarden.service",
+ "artifactResource":"vaultwarden-dump","artifactPath":"/tank/nas/vaultwarden/backup"}}`)
+	for _, tc := range []struct{ path, unit, want string }{
+		{staged, "backup-vaultwarden.service", staged},
+		{legacy, "backup-vaultwarden.service", staged},
+		{legacy, "custom-dump.service", legacy},
+		{"/tank/custom/vaultwarden/backup", "backup-vaultwarden.service", "/tank/custom/vaultwarden/backup"},
+	} {
+		t.Run(tc.unit+tc.path, func(t *testing.T) {
+			raw := projectionOutput(t, 0, fmt.Sprintf(fixture, tc.path, tc.unit), "backup-project")
+			var projection backupProjection
+			if err := json.Unmarshal([]byte(raw), &projection); err != nil {
+				t.Fatal(raw, err)
+			}
+			if got := projection.Inventory.Resources[0].NativeDump.ArtifactPath; got != tc.want {
+				t.Fatalf("artifact path = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func writeProjectionFixture(t *testing.T, root, name, value string) string {
 	t.Helper()
 	path := filepath.Join(root, name)

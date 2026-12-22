@@ -96,8 +96,8 @@ func applyPortalProjection(raw []byte, path, adminGroup string) (v2apply.File, e
 }
 
 func applyBackupProjection(raw []byte, inventory, paths string) ([]v2apply.File, error) {
-	var effective /*@@@*/ backupEffective
-	if err := json.Unmarshal(raw, &effective); err != nil {
+	effective, err := decodeBackupEffective(raw)
+	if err != nil {
 		return nil, err
 	}
 	projection, err := projectBackup(effective)

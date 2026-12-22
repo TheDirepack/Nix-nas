@@ -64,6 +64,21 @@ func TestRouteProjections(t *testing.T) {
 	}
 }
 
+func TestUnicodeChildMatcherPrecedesPublicParent(t *testing.T) {
+	const packet = `{"schemaVersion":3,"services":{"demo":{"enabled":true}},"derived":{"routes":[
+{"service":"demo","route":"public","authMode":"public","exposure":{"type":"path","paths":["/demo"]},"target":{"type":"http","host":"127.0.0.1","port":8080}},
+{"service":"demo","route":"staff","authMode":"identity","requiredCapability":"application.demo.access","exposure":{"type":"path","paths":["/demo/café"]},"target":{"type":"http","host":"127.0.0.1","port":8081}}]}}`
+	dir := v2TestFixturePath(t, "NAS_V2_TEST_POLICY_DIR", "services/nas_policy")
+	output := projectionOutput(t, 0, packet, "caddy-project",
+		"--identity-headers", filepath.Join(dir, "identity-headers.json"),
+		"--probe-policy", filepath.Join(dir, "proxy-probes.caddy"), "--admin-group", "nas_admin")
+	child := strings.Index(output, `path "/demo/café" "/demo/café/*"`)
+	parent := strings.Index(output, `path "/demo" "/demo/*"`)
+	if child < 0 || parent <= child || !strings.Contains(output[child:parent], "forward_auth") {
+		t.Fatalf("the protected Unicode matcher must precede the public parent:\n%s", output)
+	}
+}
+
 func TestActivationProjectionCLI(t *testing.T) {
 	const packet = `{"owner":"demo.service","service":"demo","idleSeconds":60,"hasReadiness":true,"routeIDs":{"web":{}},"derivedRoutes":[{"service":"demo","route":"web","authMode":"identity","target":{"type":"http","host":"127.0.0.1","port":8080}}]}`
 	args := []string{"activation-project", "--systemctl", "/usr/bin/systemctl"}

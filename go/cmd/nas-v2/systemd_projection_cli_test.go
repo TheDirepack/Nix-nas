@@ -13,6 +13,30 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
 )
 
+func TestProjectionRejectsDuplicateSystemdAndQuadletDestinations(t *testing.T) {
+	for _, target := range []string{"example.service", "example.container"} {
+		t.Run(target, func(t *testing.T) {
+			projector := systemdProjector{
+				files:        map[string][]byte{},
+				links:        map[string]string{},
+				quadletLinks: map[string]string{},
+			}
+			quadlet := strings.HasSuffix(target, ".container")
+			if err := projector.link(target, []byte("first projection"), quadlet); err != nil {
+				t.Fatal(err)
+			}
+			if err := projector.link(target, []byte("second projection"), quadlet); err == nil {
+				t.Fatal("duplicate generated destination was accepted")
+			}
+			for _, contents := range projector.files {
+				if string(contents) != "first projection" {
+					t.Fatalf("duplicate replaced original output: %s", contents)
+				}
+			}
+		})
+	}
+}
+
 // systemdProjectionSpec exercises every runtime family the compiler emits:
 // exec and python daemons, a disabled systemd unit, an on-demand OCI service
 // with readiness and a route, a scheduled job with two timers, and a session.

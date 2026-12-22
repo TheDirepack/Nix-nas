@@ -17,3 +17,22 @@ func SafeDirectiveValue(value string) (safe bool) {
 	}
 	return true
 }
+
+// SafeSandboxMount rejects the host root and the mount-option separator.
+//
+// @ ensures safe == (path != "/" && (forall i int :: 0 <= i && i < len(path) ==> path[i] != ':'))
+// @ decreases
+func SafeSandboxMount(path string) (safe bool) {
+	if path == "/" {
+		return false
+	}
+	// @ invariant 0 <= i && i <= len(path)
+	// @ invariant forall j int :: 0 <= j && j < i ==> path[j] != ':'
+	// @ decreases len(path) - i
+	for i := 0; i < len(path); i++ {
+		if path[i] == ':' {
+			return false
+		}
+	}
+	return true
+}

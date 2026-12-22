@@ -812,7 +812,10 @@ def fetch_request(
         }
         if (arguments[3]) options.headers.Replace = '1';
         fetch(arguments[0], options)
-          .then(async response => done({status: response.status, url: response.url, body: await response.text()}))
+          .then(async response => done({
+            status: response.status, url: response.url, body: await response.text(),
+            contentType: response.headers.get('Content-Type'),
+          }))
           .catch(error => done({status: 0, url: '', body: '', error: String(error)}));
         """,
         path,
@@ -823,14 +826,16 @@ def fetch_request(
 
 
 def verify_personal_file_operations(driver: webdriver.Chrome, username: str) -> None:
-    path = f"/shares/users/{urllib.parse.quote(username, safe='')}/browser-e2e.txt"
-    content = f"browser-e2e-{username}"
+    path = f"/shares/users/{urllib.parse.quote(username, safe='')}/browser-e2e.html"
+    content = f"<p>browser-e2e-{username}</p>"
     written = fetch_request(driver, path, "PUT", content)
     if int(written.get("status", 0)) not in {200, 201, 204}:
         raise RuntimeError(f"personal file upload failed: {written!r}")
     downloaded = fetch_request(driver, path, "GET")
     if int(downloaded.get("status", 0)) != 200 or downloaded.get("body") != content:
         raise RuntimeError(f"personal file download failed: {downloaded!r}")
+    if (downloaded.get("contentType") or "").partition(";")[0].lower() != "text/plain":
+        raise RuntimeError(f"personal HTML must be served as plain text: {downloaded!r}")
     deleted = fetch_request(driver, path, "DELETE")
     if int(deleted.get("status", 0)) not in {200, 202, 204}:
         raise RuntimeError(f"personal file deletion failed: {deleted!r}")

@@ -12,7 +12,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"unicode"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
@@ -124,7 +123,7 @@ func quotedBlueprint(value string) (string, error) {
 	// PyYAML refuses C0, DEL and C1 controls, and a raw line/paragraph
 	// separator would break the blueprint scalar.
 	if strings.IndexFunc(value, func(character rune) bool {
-		return unicode.IsControl(character) || character == '\u2028' || character == '\u2029'
+		return !v2request.SafeBlueprintRune(character)
 	}) >= 0 {
 		return "", errors.New("Authentik blueprint string contains a control character")
 	}

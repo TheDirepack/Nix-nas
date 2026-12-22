@@ -1,5 +1,13 @@
 package v2request
 
+// SafeBlueprintRune excludes Unicode controls and line/paragraph separators.
+//
+// @ ensures safe == (ch >= 32 && (ch < 127 || ch > 159) && ch != 0x2028 && ch != 0x2029)
+// @ decreases
+func SafeBlueprintRune(ch rune) (safe bool) {
+	return ch >= 32 && (ch < 127 || ch > 159) && ch != 0x2028 && ch != 0x2029
+}
+
 // OwnsBlueprintApplication identifies the slugs the blueprint may publish or remove.
 //
 // @ ensures owned ==> 4 <= len(slug) && len(slug) <= 128 && slug[0] == 'v' && slug[1] == '2' && slug[2] == '-'
