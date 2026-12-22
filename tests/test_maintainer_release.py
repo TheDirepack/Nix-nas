@@ -26,7 +26,7 @@ class MaintainerReleaseTests(MaintainerScriptMixin, unittest.TestCase):
     def test_installer_package_baseline_is_explicit_and_preserves_reviewed_flake(self) -> None:
         source = (self.clean_root / "tests/vm/install-system.sh").read_text(encoding="utf-8")
         selection = source.split('install_args=(--flake "path:$SOURCE#$FLAKE")', 1)[1].split("\nnixos-install", 1)[0]
-        baseline = "github:NixOS/nixpkgs/36f2e6c0b6b6de4e7269e8996cf2dbb9cb5a29ac"
+        baseline = "github:NixOS/nixpkgs/04906337b6d53e8bb0eaf0470ae9f070a4d4eb55"
         for mode in ("0", "1"):
             with self.subTest(mode=mode):
                 result = subprocess.run(
@@ -46,8 +46,7 @@ class MaintainerReleaseTests(MaintainerScriptMixin, unittest.TestCase):
                     check=False,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
-                configuration = "nas-qemu-package-upgrade" if mode == "1" else "nas-qemu"
-                expected = ["--flake", f"path:{self.clean_root}#{configuration}"]
+                expected = ["--flake", f"path:{self.clean_root}#nas-qemu"]
                 if mode == "1":
                     expected += ["--override-input", "nixpkgs", baseline]
                 self.assertEqual(result.stdout.splitlines(), expected)
@@ -55,28 +54,12 @@ class MaintainerReleaseTests(MaintainerScriptMixin, unittest.TestCase):
     def test_generation_rollback_selects_reviewed_flake_without_legacy_configuration(self) -> None:
         source = (self.clean_root / "tests/vm/reconfigure-system.sh").read_text(encoding="utf-8")
         rollback = next(line for line in source.splitlines() if line.startswith("rebuild --rollback"))
-        for mode, expected in (("0", "nas-qemu"), ("1", "nas-qemu-package-upgrade")):
-            with self.subTest(mode=mode):
-                result = subprocess.run(
-                    [
-                        "bash",
-                        "-c",
-                        'SOURCE="/reviewed source"; unset configuration; '
-                        'if [[ "$2" == 1 ]]; then '
-                        'source "$1/tests/vm/package-upgrade-baseline.sh"; configuration="$PACKAGE_UPGRADE_FLAKE"; fi; '
-                        'rebuild() { printf "%s\n" "$@"; }; ' + rollback,
-                        "test",
-                        str(self.clean_root),
-                        mode,
-                    ],
-                    text=True,
-                    capture_output=True,
-                    check=False,
-                )
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(
-                    result.stdout.splitlines(), ["--rollback", "switch", "--flake", f"path:/reviewed source#{expected}"]
-                )
+        script = 'SOURCE="/reviewed source"; configuration=nas-qemu; rebuild() { printf "%s\n" "$@"; }; '
+        result = subprocess.run(["bash", "-c", script + rollback], text=True, capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            result.stdout.splitlines(), ["--rollback", "switch", "--flake", "path:/reviewed source#nas-qemu"]
+        )
 
     def test_installer_rejects_missing_or_untrusted_inputs_before_destructive_commands(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

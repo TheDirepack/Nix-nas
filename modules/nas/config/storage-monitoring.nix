@@ -99,12 +99,14 @@ in
       enable = true;
       nssmdns4 = true;
       openFirewall = false;
-      allowInterfaces = cfg.trustedInterfaces;
       wideArea = false;
-      publish = {
-        enable = true;
-        addresses = true;
-        workstation = true;
+      settings = {
+        server.allow-interfaces = cfg.trustedInterfaces;
+        publish = {
+          disable-publishing = false;
+          publish-addresses = true;
+          publish-workstation = true;
+        };
       };
       extraServiceFiles.nas-services = ''
         <?xml version="1.0" standalone='no'?>

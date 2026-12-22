@@ -5,7 +5,8 @@
 Every retained patch needs its repaired boundary, focused regression and removal
 condition documented here. Review these conditions on every pinned input update:
 
-- Authentik: prefer the unmodified locked nixpkgs package. NAS uses the native
+- Authentik: prefer the locked nixpkgs package; only the `ak migrate`
+  launcher is changed. NAS uses the native
   importer through a checked local Django-shell adapter and route-scoped Caddy
   cookie/CSP configuration. Patch-specific fixtures are retired with the fork;
   real proxy and installed authentication/security tests remain authoritative.
@@ -134,7 +135,7 @@ the active-scan user or suppressing the rule cannot qualify a scanner.
 
 ## Cockpit frontend
 
-The Cockpit UI uses the same React 18, PatternFly 6, esbuild, and Sass model as Cockpit Starter Kit. Direct dependency versions are exact in `cockpit/package.json`. Nix builds Cockpit and the first-run wizard from their reviewed npm lockfiles with `importNpmLock` and `buildNpmPackage`, then verifies their output with the existing build-integrity checks. CI and release builds use Node 24, which is the default `nodejs` of NixOS 26.11, so both build the frontends with the same line. Move them together with nixpkgs. Only the `cockpit-zfs` package of the NixOS 26.05 upgrade baseline still uses Node 22, which reaches end of life on 2027-04-30. Local `node_modules` and generated `dist` trees are excluded from derivation inputs. Release archives retain the compiled payload and source-hash metadata for browser qualification and source consumers; they are not the inputs to the installed frontend build. `nas-cockpit-api` remains the single privileged boundary, and backend response schemas and pure view-model tests remain mandatory.
+The Cockpit UI uses the same React 18, PatternFly 6, esbuild, and Sass model as Cockpit Starter Kit. Direct dependency versions are exact in `cockpit/package.json`. Nix builds Cockpit and the first-run wizard from their reviewed npm lockfiles with `importNpmLock` and `buildNpmPackage`, then verifies their output with the existing build-integrity checks. CI and release builds use Node 24, which is the default `nodejs` of NixOS 26.11, so both build the frontends with the same line. Move them together with nixpkgs. Local `node_modules` and generated `dist` trees are excluded from derivation inputs. Release archives retain the compiled payload and source-hash metadata for browser qualification and source consumers; they are not the inputs to the installed frontend build. `nas-cockpit-api` remains the single privileged boundary, and backend response schemas and pure view-model tests remain mandatory.
 
 Cockpit process results are thenables whose callbacks let thrown exceptions escape
 instead of rejecting the chained result. Assimilate them with the standard native
@@ -224,7 +225,12 @@ must remain ordered after this readiness boundary.
 
 ## Authentik upstream-package migration
 
-Use the locked upstream `pkgs.authentik`, with no source override. NAS V2 calls
+Use the locked upstream `pkgs.authentik` with one change to its `ak` launcher:
+`ak migrate` runs `lifecycle.migrate`. The launcher runs only the Django
+migrations, and since Authentik 2026.5 those fail on a new database without the
+tables that `lifecycle.migrate` creates first. `ak shell` cannot do this, because
+it needs a migrated database. Remove the change when `ak migrate` does it itself.
+NAS V2 calls
 the native importer's validation and apply methods in the packaged Django shell
 and requires success before committing its object manifest. Generated files live
 outside native discovery; retire the old discoverable file before starting the
@@ -255,12 +261,11 @@ installed-scan evidence, never by globally disabling rules.
 ## Upgrade qualification pin
 
 The official-ISO upgrade rehearsal pins nixpkgs revision
-`36f2e6c0b6b6de4e7269e8996cf2dbb9cb5a29ac` (NixOS 26.05, June 30,
-2026). It provides Syncthing 2.0.15, older than the reviewed lock's package.
-The rehearsal is therefore also the upgrade from NixOS 26.05 to 26.11, and the
-modules must evaluate on both. Only the 26.05 side pins a newer kernel and ZFS;
-the reviewed side uses those of the appliance, so the rehearsal also changes the
-kernel. Keep the revision immutable so CI exercises the same old-to-new transition.
+`04906337b6d53e8bb0eaf0470ae9f070a4d4eb55` (November 17, 2026, shortly
+before the NixOS 26.11 release). It provides Syncthing 2.1.7, Linux 6.18.63 and
+OpenZFS 2.4.4, older than those of the reviewed lock. Keep the revision immutable so CI exercises the same old-to-new
+transition. An upgrade from NixOS 26.05 is not supported or tested: Authentik
+requires each of its major releases in turn, and 26.05 is two behind.
 The shared test declaration lives in `tests/vm/package-upgrade-baseline.sh`.
 Install and initialize that baseline before promoting to the reviewed lock;
 downgrading an already-migrated native database is not an upgrade rehearsal.

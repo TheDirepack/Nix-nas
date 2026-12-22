@@ -94,7 +94,7 @@ let
         src = source;
         filter = path: type: !(builtins.elem (baseNameOf path) [ "node_modules" "dist" ]);
       };
-      stagedSource = pkgs.runCommandNoCC "${name}-source" { } ''
+      stagedSource = pkgs.runCommand "${name}-source" { } ''
         mkdir -p "$out"
         cp -R ${frontendSource}/. "$out/"
         chmod -R u+w "$out"

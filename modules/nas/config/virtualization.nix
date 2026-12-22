@@ -65,7 +65,7 @@ in
 
     {
       virtualisation.podman.enable = true;
-      virtualisation.containers.storage.settings = lib.mkIf cfg.virtualization.enable {
+      virtualisation.containers.storage.rootful.settings = lib.mkIf cfg.virtualization.enable {
         storage = {
           driver = "overlay";
           graphroot = containersStoragePath;

@@ -60,7 +60,7 @@ let
     '';
   };
 
-  cockpitZfsPlugin = (import ./cockpit-zfs.nix pkgs).overrideAttrs (old: {
+  cockpitZfsPlugin = pkgs.cockpit-zfs.overrideAttrs (old: {
     passthru = (old.passthru or { }) // {
       # Override only the rollback command with the checkpoint wrapper.
       cockpitPath =

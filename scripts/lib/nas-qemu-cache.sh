@@ -19,11 +19,11 @@ nas_qemu_prepare_host_cache() (
       ;;
     1)
       # This leg installs the pinned older revision and upgrades to the
-      # reviewed lock using a distinct configuration. Realize both on the
+      # reviewed lock. Realize both on the
       # host, where builds can reuse the imported store and native CPU.
       # shellcheck source=/dev/null
       source "$source_stage/tests/vm/package-upgrade-baseline.sh"
-      upgrade_ref="nixosConfigurations.$PACKAGE_UPGRADE_FLAKE.config.system.build.toplevel"
+      upgrade_ref="nixosConfigurations.nas-qemu.config.system.build.toplevel"
       older_root="$(nix build --no-link --print-out-paths --no-write-lock-file \
         --override-input nixpkgs "github:NixOS/nixpkgs/$OLDER_NIXPKGS_REV" \
         "path:$source_stage#$upgrade_ref")"

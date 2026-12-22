@@ -54,8 +54,10 @@ let
       user = "authentik";
     };
     listen = {
-      http = "127.0.0.1:${toString authentikPort}";
-      https = "";
+      # The worker opens these listeners as well. Only the server gets one.
+      http = [ ];
+      https = [ ];
+      metrics = [ ];
       trusted_proxy_cidrs = [ "127.0.0.1/32" "::1/128" ];
     };
     web.path = cfg.identity.authentikPath;
@@ -90,6 +92,8 @@ let
     ProtectHome = true;
     ProtectSystem = "strict";
     ReadWritePaths = [ authentikDataDir "/var/lib/authentik" ];
+    # `ak` keeps its sockets here, and the worker and the server use the same names.
+    TemporaryFileSystem = "/dev/shm:mode=1777";
     Restart = "on-failure";
     RestartSec = "2s";
   };
@@ -451,7 +455,9 @@ in
       requires = [ "authentik-migrate.service" "authentik-worker.service" "nas-bootstrap-runtime-select.service" ];
       after = [ "authentik-migrate.service" "authentik-worker.service" "nas-bootstrap-runtime-select.service" ];
       unitConfig.RequiresMountsFor = [ ];
-      environment = authentikEnvironment;
+      environment = authentikEnvironment // {
+        AUTHENTIK_LISTEN__HTTP = "127.0.0.1:${toString authentikPort}";
+      };
       serviceConfig = authentikServiceConfig // {
         RuntimeDirectory = "authentik-server";
         RuntimeDirectoryMode = "0750";

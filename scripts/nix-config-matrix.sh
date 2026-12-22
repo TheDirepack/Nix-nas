@@ -122,37 +122,25 @@ evaluate_upgrade_fixture() {
   local projection older reviewed
   # shellcheck source=tests/vm/package-upgrade-baseline.sh
   source "$ROOT/tests/vm/package-upgrade-baseline.sh"
-  projection='configurations:
-    let
-      vm = configurations.nas-qemu-package-upgrade;
-      kernelAndZfs = system: map (package: package.drvPath) [
-        system.config.boot.kernelPackages.kernel
-        system.config.boot.zfs.modulePackage
-        system.config.boot.zfs.package
-      ];
-    in {
+  # tests/vm/reconfigure-system.sh requires a change of a core executable.
+  projection='vm: {
       system = vm.config.system.build.toplevel.drvPath;
-      pinned = kernelAndZfs vm != kernelAndZfs configurations.nas-qemu;
-      kernelVersion = vm.config.boot.kernelPackages.kernel.version;
-      syncthing = vm.pkgs.syncthing.outPath;
-      defaultSyncthing = configurations.nas-qemu.pkgs.syncthing.outPath;
-      version = vm.pkgs.syncthing.version;
+      core = map (name: (builtins.getAttr name vm.pkgs).outPath) [ "systemd" "bash" "coreutils" "openssh" "nix" ];
+      kernel = vm.config.boot.kernelPackages.kernel.version;
+      syncthing = vm.pkgs.syncthing.version;
     }'
   older="$(nix eval --json --no-write-lock-file \
     --override-input nixpkgs "github:NixOS/nixpkgs/$OLDER_NIXPKGS_REV" \
-    "$FLAKE_REF#nixosConfigurations" --apply "$projection")"
+    "$FLAKE_REF#nixosConfigurations.nas-qemu" --apply "$projection")"
   reviewed="$(nix eval --json --no-write-lock-file \
-    "$FLAKE_REF#nixosConfigurations" --apply "$projection")"
+    "$FLAKE_REF#nixosConfigurations.nas-qemu" --apply "$projection")"
   printf '%s\n' "$older" "$reviewed" | jq -se '
-    .[0] as $older | .[1] as $reviewed |
-    $older.version == "2.0.15" and $older.version != $reviewed.version and
-    $older.system != $reviewed.system and
-    $older.pinned and ($reviewed.pinned | not) and all(.[]; .syncthing == .defaultSyncthing)
-  ' >/dev/null || die "package-upgrade fixture changed its application packages, or pins kernel and ZFS on the wrong side"
-  printf '%s\n' "$older" "$reviewed" | jq -r '.version' | sort -V -C ||
+    .[0].system != .[1].system and .[0].core != .[1].core and .[0].syncthing != .[1].syncthing
+  ' >/dev/null || die "the package-upgrade baseline has the packages of the reviewed lock"
+  printf '%s\n' "$older" "$reviewed" | jq -r '.syncthing' | sort -V -C ||
     die "package-upgrade fixture would downgrade Syncthing"
   printf '%s\n' "$older" "$reviewed" | jq -sr '
-    "Package-upgrade fixture: Syncthing \(.[0].version) -> \(.[1].version), Linux \(.[0].kernelVersion) -> \(.[1].kernelVersion)"
+    "Package-upgrade fixture: Syncthing \(.[0].syncthing) -> \(.[1].syncthing), Linux \(.[0].kernel) -> \(.[1].kernel)"
   '
 }
 

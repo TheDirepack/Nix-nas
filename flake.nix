@@ -35,10 +35,6 @@
           ./tests/nixos/module-consumer.nix
         ] ++ extraModules;
       };
-      qemuSystem = nixpkgs.lib.nixosSystem {
-        system = "x86_64-linux";
-        modules = commonModules ++ [ ./tests/nixos/qemu-installed.nix ];
-      };
     in
     {
       nixosModules = rec {
@@ -72,10 +68,9 @@
         ];
       };
 
-      nixosConfigurations.nas-qemu = qemuSystem;
-
-      nixosConfigurations.nas-qemu-package-upgrade = qemuSystem.extendModules {
-        modules = [ ./tests/nixos/qemu-package-upgrade.nix ];
+      nixosConfigurations.nas-qemu = nixpkgs.lib.nixosSystem {
+        system = "x86_64-linux";
+        modules = commonModules ++ [ ./tests/nixos/qemu-installed.nix ];
       };
 
       nixosConfigurations.nas-module-consumer = mkConsumer [ ];
@@ -100,7 +95,6 @@
         let
           pkgs = mkPkgs "x86_64-linux";
           vaultwardenBundle = pkgs.vaultwarden.override { dbBackend = "sqlite"; };
-          cockpitZfsBundle = import ./modules/nas/internal/cockpit-zfs.nix pkgs;
           # The integration VM enables TFTP, which adds partftpy to the
           # CopyParty runtime. Keep the exported core root aligned with the
           # package used by the VM service rather than exporting an incomplete
@@ -143,7 +137,7 @@
             ];
             identity = [ authentik postgresql vaultwardenBundle syncthing ];
             observability = [ grafana ntfy-sh ];
-            storage = [ restic sqlite cockpit-files cockpit-podman cockpitZfsBundle ];
+            storage = [ restic sqlite cockpit-files cockpit-podman cockpit-zfs ];
           };
         in {
           core = pkgs.buildEnv {

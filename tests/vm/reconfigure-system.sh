@@ -105,9 +105,6 @@ fi
 
 configuration=nas-qemu
 if [[ "$PACKAGE_UPGRADE" == 1 ]]; then
-  # shellcheck source=/dev/null
-  source "$SOURCE/tests/vm/package-upgrade-baseline.sh"
-  configuration="$PACKAGE_UPGRADE_FLAKE"
   log "Promote the initialized older NixOS baseline to the reviewed lock"
   # The normal first post-setup unlock rotates the original Authentik key.
   # Do not mistake that legitimate database write for an upgrade regression.
@@ -193,7 +190,7 @@ candidate_system="$(readlink -f /run/current-system)"
 grep -qx 'candidate-generation' /etc/nas-generation-test || fail "candidate generation marker is missing"
 [[ "$(cat "$SENTINEL")" == preserve-me ]] || fail "candidate switch damaged persistent state"
 
-rebuild --rollback switch --flake "path:$SOURCE#${configuration:-nas-qemu}"
+rebuild --rollback switch --flake "path:$SOURCE#$configuration"
 [[ "$(readlink -f /run/current-system)" != "$candidate_system" ]] || fail "nixos-rebuild --rollback left candidate active"
 [[ ! -e /etc/nas-generation-test ]] || fail "rollback left candidate generation marker active"
 [[ "$(cat "$SENTINEL")" == preserve-me ]] || fail "rollback damaged persistent state"
