@@ -78,7 +78,6 @@ func defaultManagedApply() managedApply {
 		systemd: systemdProjectionOptions{
 			appRoot:   environmentOr("NAS_V2_APP_ROOT", "/var/lib/nas-control/apps"),
 			systemctl: absoluteTool(environmentOr("NAS_V2_SYSTEMCTL_BIN", "systemctl")),
-			uv:        absoluteTool(environmentOr("NAS_V2_UV_BIN", "uv")),
 			virsh:     absoluteTool(environmentOr("NAS_V2_VIRSH_BIN", "virsh")),
 			compose: composeNativeTools{
 				podman:   absoluteTool(environmentOr("NAS_V2_PODMAN_BIN", "podman")),
@@ -151,8 +150,6 @@ func compileApplySnapshot(snapshot v2store.Snapshot, options offlineOptions) (ef
 type storagePreparationService struct {
 	Runtime struct {
 		Type, Source string
-		Dependencies struct{ RequirementsFile string }
-		Entrypoint   struct{ Script string }
 	}
 }
 
@@ -192,14 +189,12 @@ func serviceStorageDirectories(effective map[string]any, root string) ([]string,
 				addStorageDirectory(&directories, seen, parent)
 			}
 		case "python":
-			for _, source := range []string{service.Runtime.Dependencies.RequirementsFile, service.Runtime.Entrypoint.Script} {
-				if parent := filepath.Dir(source); beneathPath(app, parent) {
-					addStorageDirectory(&directories, seen, parent)
-				}
+			if beneathPath(app, service.Runtime.Source) {
+				addStorageDirectory(&directories, seen, service.Runtime.Source)
 			}
 		}
 		switch service.Runtime.Type {
-		case "oci", "quadlet", "compose":
+		case "oci", "python", "quadlet", "compose":
 			addStorageDirectory(&directories, seen, filepath.Join(app, "containers"))
 		case "vm":
 			addStorageDirectory(&directories, seen, filepath.Join(app, "vms"))

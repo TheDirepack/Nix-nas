@@ -166,7 +166,7 @@ func resolveGPU(service object, request object, inventory Platform) (object, []G
 	if kind == "vm" {
 		return cloneValue(request).(object), nil, nil
 	}
-	cdiAllowed := kind == "compose" || kind == "quadlet" ||
+	cdiAllowed := kind == "compose" || kind == "quadlet" || kind == "python" ||
 		(kind == "oci" && service["workload"].(object)["kind"] != "session")
 	vendor := request["vendor"].(string)
 	all := request["quantity"] == "all"

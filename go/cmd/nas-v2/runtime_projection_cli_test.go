@@ -586,10 +586,10 @@ func TestQuadletProjectCLIRejections(t *testing.T) {
 			packetService(packet, "web")["runtime"] = map[string]any{
 				"type": "oci", "image": "example.invalid/web:1", "command": []any{"web\nwatch"},
 			}
-		}, want: "OCI command argument contains a forbidden control character"},
+		}, want: "container command argument contains a forbidden control character"},
 		{name: "unsupported runtime", mutate: func(packet map[string]any) {
-			packetService(packet, "web")["runtime"] = map[string]any{"type": "exec", "command": []any{"web"}}
-		}, want: `runtime "exec" is not a Quadlet runtime`},
+			packetService(packet, "web")["runtime"] = map[string]any{"type": "systemd", "unit": "web.service"}
+		}, want: `runtime "systemd" is not a Quadlet runtime`},
 		{name: "vlan without parent", mutate: func(packet map[string]any) {
 			service := withIsolatedNetwork(packet, "web")
 			service["network"] = map[string]any{"mode": "isolated", "vlanId": 100}

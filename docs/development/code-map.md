@@ -48,6 +48,7 @@ Managed Services V2 has one mutable desired-state authority: the directory `/var
 | `go/cmd/nas-v2/control.go`, `go/cmd/nas-v2/editor.go` | Finite status/document/edit/reconcile API, revision-safe CAS (sha256), comment-preserving atomic edits | `test_v2_editor.py`, `test_v2_revision.py` |
 | `go/cmd/nas-v2/systemd_projection.go`, `systemd_reconcile.go`, `activation.go`, `generation.go` | Systemd and Quadlet lifecycle, attachment wiring, activation, and generation bookkeeping | `test_v2_systemd*.py`, `test_v2_generation.py`, `test_v2_restore_wiring.py` |
 | `go/cmd/nas-v2/quadlet_projection.go` | Direct OCI/Quadlet projection | `appliance_test.go` |
+| `go/cmd/nas-v2/python_projection.go` | Python application source, generated Containerfile and image build unit | `python_projection_test.go`, `appliance_test.go` |
 | `go/cmd/nas-v2/compose_projection.go`, `compose_import.go` | Compose overrides and isolated import of Compose workloads | `appliance_test.go` |
 | `go/cmd/nas-v2/libvirt.go`, `native_validation.go` | Libvirt XML projection, native validation, and transient VM lifecycle | `test_v2_libvirt.py` |
 | `go/cmd/nas-v2/session.go`, `session_projection.go` | OCI session launch, descriptors, lifecycle targets, and resource and network projection | `test_v2_session.py`, `session_projection_test.go` |

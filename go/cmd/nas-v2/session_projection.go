@@ -59,6 +59,7 @@ type sessionService struct {
 	Runtime struct {
 		Type, Image, Pull, Source string
 		Command                   []string
+		pythonRuntime
 	}
 	Dependencies []sessionDependency
 	Readiness    json.RawMessage

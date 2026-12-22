@@ -38,7 +38,7 @@ class V2ServiceDirectoryFailureTests(unittest.TestCase):
                 "demo": {
                     "enabled": True,
                     "managed": True,
-                    "runtime": {"type": "exec", "command": ["/bin/true"]},
+                    "runtime": {"type": "oci", "image": "example.invalid/demo:1"},
                 }
             }
         }

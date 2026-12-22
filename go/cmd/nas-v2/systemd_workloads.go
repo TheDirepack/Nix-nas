@@ -5,9 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,7 +12,6 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
 )
 
 // sandboxProtectedPrefixes are host paths a sandbox may never make writable or
@@ -60,19 +56,8 @@ type systemdSchedule struct {
 }
 
 type systemdRuntime struct {
-	Type, Unit, Interpreter, Restart string
-	WorkingDirectory                 *string
-	Command                          []string
-	Identity                         struct{ Mode, User, Group string }
-	Environment                      map[string]string
-	Dependencies                     struct {
-		RequirementsFile *string
-		RequireHashes    *bool
-	}
-	Entrypoint struct {
-		Module, Script string
-		Args           []string
-	}
+	Type, Unit, Image, Source string
+	pythonRuntime
 }
 
 type systemdService struct {
@@ -176,46 +161,6 @@ func sandboxDirectives(sandbox sessionSandbox) ([]string, error) {
 	return lines, nil
 }
 
-func runtimeIdentityDirectives(runtime systemdRuntime) ([]string, error) {
-	identity := runtime.Identity
-	switch cmp.Or(identity.Mode, "dynamic") {
-	case "dynamic":
-		if identity.User != "" || identity.Group != "" {
-			return nil, errors.New("dynamic identity may not declare user/group")
-		}
-		return []string{"DynamicUser=yes"}, nil
-	case "existing":
-		if !inputrule.Identity(identity.User) {
-			return nil, errors.New("existing runtime identity requires a safe user")
-		}
-		lines := []string{"User=" + identity.User}
-		if identity.Group != "" {
-			if !inputrule.Identity(identity.Group) {
-				return nil, errors.New("existing runtime identity group is unsafe")
-			}
-			lines = append(lines, "Group="+identity.Group)
-		}
-		return lines, nil
-	default:
-		return nil, fmt.Errorf("unsupported runtime identity mode %q", identity.Mode)
-	}
-}
-
-func runtimeEnvironmentDirectives(runtime systemdRuntime) ([]string, error) {
-	var lines []string
-	for _, name := range slices.Sorted(maps.Keys(runtime.Environment)) {
-		if name == "" || strings.ContainsRune(name, '=') || !v2request.SafeDirectiveValue(name) {
-			return nil, fmt.Errorf("invalid environment variable name %q", name)
-		}
-		value := runtime.Environment[name]
-		if !v2request.SafeDirectiveValue(value) {
-			return nil, fmt.Errorf("invalid environment value for %q", name)
-		}
-		lines = append(lines, "Environment="+systemdAttachmentQuote(name+"="+value))
-	}
-	return lines, nil
-}
-
 func workloadRestart(service systemdService) ([]string, error) {
 	restart := cmp.Or(service.Runtime.Restart, "on-failure")
 	if service.onDemand() || restart == "no" {
@@ -228,72 +173,6 @@ func workloadRestart(service systemdService) ([]string, error) {
 		return nil, fmt.Errorf("unsupported service restart policy %q", restart)
 	}
 	return []string{"Restart=" + restart}, nil
-}
-
-func pinnedPythonCommand(id, appRoot, uvBin string, runtime systemdRuntime) (argv []string, working, requirementsHash string, err error) {
-	uv, err := systemdExecutable(uvBin, fmt.Sprintf("Python service %q uv binary", id))
-	if err != nil {
-		return nil, "", "", err
-	}
-	interpreter, err := systemdExecutable(runtime.Interpreter, fmt.Sprintf("Python service %q interpreter", id))
-	if err != nil {
-		return nil, "", "", err
-	}
-	root := filepath.Join(appRoot, id)
-	working = root
-	if runtime.WorkingDirectory != nil {
-		working = *runtime.WorkingDirectory
-	}
-	rootResolved, err := v2spec.ResolveExisting(root)
-	if err != nil {
-		return nil, "", "", err
-	}
-	workingPath, err := systemdExecutable(working, "Python workingDirectory")
-	if err != nil {
-		return nil, "", "", err
-	}
-	resolved, err := v2spec.ResolveExisting(workingPath)
-	if err != nil || !beneathPath(rootResolved, resolved) {
-		return nil, "", "", fmt.Errorf("Python service %q workingDirectory must remain beneath its app root", id)
-	}
-	argv = []string{uv, "run", "--python", interpreter}
-	if file := runtime.Dependencies.RequirementsFile; file != nil {
-		requirements, err := managedSource(root, id, *file)
-		if err != nil {
-			return nil, "", "", fmt.Errorf("Python service %q requirementsFile must exist beneath its managed app root: %w", id, err)
-		}
-		resolved, err := filepath.EvalSymlinks(requirements)
-		if err != nil || !beneathPath(rootResolved, resolved) {
-			return nil, "", "", fmt.Errorf("Python service %q requirementsFile must exist beneath its managed app root", id)
-		}
-		requirementsHash, err = projectionFileHash(resolved)
-		if err != nil {
-			return nil, "", "", fmt.Errorf("unable to read managed requirements file %s: %w", resolved, err)
-		}
-		argv = append(argv, "--no-project", "--with-requirements", resolved)
-	} else {
-		file := func(name string) bool {
-			info, err := os.Stat(filepath.Join(workingPath, name))
-			return err == nil && info.Mode().IsRegular()
-		}
-		project, lockfile := file("pyproject.toml"), file("uv.lock")
-		switch {
-		case project && lockfile:
-			argv = append(argv, "--project", working, "--locked")
-		case project || lockfile:
-			return nil, "", "", fmt.Errorf("Python service %q project mode requires both pyproject.toml and uv.lock", id)
-		default:
-			argv = append(argv, "--no-project")
-		}
-	}
-	argv = append(argv, interpreter)
-	if module := runtime.Entrypoint.Module; module != "" {
-		argv = append(argv, "-m", module)
-	} else {
-		argv = append(argv, runtime.Entrypoint.Script)
-	}
-	argv = append(argv, runtime.Entrypoint.Args...)
-	return argv, working, requirementsHash, nil
 }
 
 func renderSystemdSections(unit, service []string) []byte {
@@ -312,82 +191,6 @@ func renderSystemdSections(unit, service []string) []byte {
 	return []byte(strings.Join(out, "\n") + "\n")
 }
 
-func renderProcessUnit(id string, service systemdService, unit, attachments []string, options systemdProjectionOptions, descriptor string) (rendered []byte, requirementsHash string, err error) {
-	runtime := service.Runtime
-	identity, err := runtimeIdentityDirectives(runtime)
-	if err != nil {
-		return nil, "", err
-	}
-	env, err := runtimeEnvironmentDirectives(runtime)
-	if err != nil {
-		return nil, "", err
-	}
-	restart, err := workloadRestart(service)
-	if err != nil {
-		return nil, "", err
-	}
-	sandbox, err := sandboxDirectives(service.Sandbox)
-	if err != nil {
-		return nil, "", err
-	}
-	unitType := "Type=simple"
-	if service.Workload.Kind == "job" {
-		unitType = "Type=oneshot"
-	}
-	var command, pythonParams, credentials []string
-	switch runtime.Type {
-	case "exec":
-		runner, err := systemdExecutable(options.runner, "V2 exec runner binary")
-		if err != nil {
-			return nil, "", err
-		}
-		// Sealed generations are unreadable to the workload identity; systemd
-		// loads the descriptor as root into the unit's private credentials.
-		// LoadCredential= takes its path verbatim and does not unquote it.
-		command = []string{runner, "exec-runner", "--config", "%d/" + execDescriptorID}
-		credential, err := systemdAttachmentLiteral(execDescriptorID+":"+descriptor, "exec descriptor credential")
-		if err != nil {
-			return nil, "", err
-		}
-		credentials = []string{"LoadCredential=" + credential}
-	case "python":
-		var working string
-		command, working, requirementsHash, err = pinnedPythonCommand(id, options.appRoot, options.uv, runtime)
-		if err != nil {
-			return nil, "", err
-		}
-		directory, err := systemdDescription(working, "workingDirectory")
-		if err != nil {
-			return nil, "", err
-		}
-		pythonParams = []string{"WorkingDirectory=" + directory}
-	}
-	quoted := make([]string, len(command))
-	for i, arg := range command {
-		if !v2request.SafeDirectiveValue(arg) {
-			return nil, "", errors.New("systemd argument contains a forbidden control character")
-		}
-		// The credential reference is an ExecStart specifier, so quoting it would
-		// turn %d into a literal percent the descriptor runner cannot read.
-		if runtime.Type == "exec" && i > 0 {
-			quoted[i] = arg
-		} else {
-			quoted[i] = systemdExecQuote(arg)
-		}
-	}
-	lines := slices.Concat([]string{unitType}, credentials, []string{"ExecStart=" + strings.Join(quoted, " ")},
-		pythonParams, identity, env)
-	if runtime.Type == "python" {
-		lines = append(lines, "CacheDirectory=nas-v2-uv/"+id, "CacheDirectoryMode=0750",
-			"Environment="+systemdAttachmentQuote("UV_CACHE_DIR=/var/cache/nas-v2-uv/"+id))
-		if runtime.Dependencies.RequireHashes == nil || *runtime.Dependencies.RequireHashes {
-			lines = append(lines, "Environment=UV_REQUIRE_HASHES=1")
-		}
-	}
-	lines = slices.Concat(lines, resourceDirectives(service.Resources), sandbox, attachments, restart)
-	return renderSystemdSections(unit, lines), requirementsHash, nil
-}
-
 // Generate workload owners, their managed timers, activation sockets and Compose
 // runtime units are protected services: they stop with the protected target when
 // secrets are swapped and are skipped while locked. A trigger outside the target
@@ -398,10 +201,6 @@ var protectedStackLines = []string{
 	"PartOf=nas-protected-services.target",
 	"ConditionPathExists=/run/nas-secrets/ready",
 }
-
-// EXEC_DESCRIPTOR_CREDENTIAL carries the exec descriptor as a unit credential.
-// "@" is outside the attachment credential-id alphabet, so it cannot collide.
-const execDescriptorID = "nas-v2@exec-descriptor"
 
 func renderProjectionTimer(id, owner string, index int, schedule systemdSchedule, managed bool) (string, []byte, error) {
 	name := fmt.Sprintf("nas-v2-timer-%s-%d.timer", id, index)

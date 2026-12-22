@@ -37,7 +37,7 @@ does not constitute a passing installed-system run.
    attachments and a route. Prove failed build/import preserves the applied
    generation. Decide the supported source-build interface before describing
    image-reference editing as a build service. Use the existing Podman authority.
-- **T08 — other runtime owners.** Add bounded installed exec/Python, source
+- **T08 — other runtime owners.** Add bounded installed source
    Quadlet, job and OCI-session fixtures. Use a separate virtualization-enabled
    profile for libvirt. Prove start/readiness, update, disable, remove and failure
    cleanup through production projections. Verify per-user/session separation.

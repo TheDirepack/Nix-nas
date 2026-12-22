@@ -433,7 +433,7 @@ Setup and secret activation therefore keep no unit lists of their own. A
 workload that fails to start is a V2 status failure, not a secret-activation
 failure.
 
-Generated workload owners (exec, Python, OCI/Quadlet, VM, Compose aggregates
+Generated workload owners (Python, OCI/Quadlet, VM, Compose aggregates
 and each imported Compose container, pod, or kube unit), on-demand activation
 sockets, and managed job timers are protected services. Each has
 `PartOf=nas-protected-services.target` and
@@ -600,57 +600,49 @@ A document may adopt a unit only if the appliance does not own it. The compiler 
 
 One V2 service should have one lifecycle-owning unit. If several units represent meaningful independently ordered work, model them as separate service/job nodes or point at an appropriate systemd target.
 
-### 10.2 Generic executable
+### 10.2 Commands without a packaged unit
 
-```yaml
-runtime:
-  type: exec
-  command:
-    - /run/current-system/sw/bin/example
-    - --serve
-  workingDirectory: /var/lib/example
-  restart: on-failure
-```
+There is no runtime for a bare host command. A host program that needs a service
+is a NixOS unit, which a document adopts with `type: systemd`. Everything else
+runs in a container: `python` for a Python program, `oci` for an image.
 
-V2 materializes a generic systemd unit from data.
+### 10.3 Python application
 
-This path must support:
-
-- command and arguments;
-- working directory;
-- environment;
-- existing/dynamic identity;
-- restart policy;
-- storage;
-- credentials;
-- CPU/memory/PID limits;
-- sandboxing;
-- device/GPU ACLs.
-
-### 10.3 Isolated Python venv
-
-Each Python service gets a private venv derived from its service ID, for example:
-
-```text
-/var/lib/nas-control/venvs/<service-id>
-```
-
-The venv must never modify or share the control-plane Python environment.
-
-Example:
+A Python application is a source directory. V2 builds an image from it and runs
+that image through the same projection as an `oci` service, so storage,
+credentials, network, limits and sandbox behave the same.
 
 ```yaml
 runtime:
   type: python
-  interpreter: /run/current-system/sw/bin/python3
-  dependencies:
-    requirementsFile: /var/lib/nas-control/apps/example/requirements.lock
-    requireHashes: true
   entrypoint:
     module: example.server
 ```
 
-Requirements/project files must be constrained to the application's managed source area. One service's dependency environment cannot affect another service.
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `entrypoint` | required | `module`, or `script` as a path within the source, and `args` |
+| `source` | `/var/lib/nas-control/apps/<id>/src` | a directory below the application's own root |
+| `image` | `docker.io/library/python:3-slim` | base image; the default follows the latest stable Python |
+| `requireHashes` | `true` | `requirements.txt` must carry a hash for each package |
+| `uid`, `gid` | `65534` | never `0`; writable storage needs a `uid` of its own |
+| `environment` | empty | variables for the process |
+| `restart` | `on-failure` | `no`, `on-failure` or `always` |
+
+Dependencies come from `uv.lock` with `pyproject.toml`, or from
+`requirements.txt`. A `pyproject.toml` alone is refused, because it does not pin
+what is installed.
+
+The image is built by `nas-v2-<id>-build.service` before each start. An
+unchanged source reuses the cached layers, and the build picks up a newer base
+image if the registry can be reached. A build has 900 seconds, which the apply
+budget includes. The service ID `<id>-build` is refused next to a Python service
+`<id>`, because it would take the name of that unit. V2 watches the source: a
+change restarts the application with a new image. A link that leaves the source,
+or a file that is not regular, is refused.
+
+The container runs without capabilities and with the read-only root of the
+`strict` sandbox. The first build of an application needs a network.
 
 ### 10.4 Quadlet
 
@@ -769,8 +761,8 @@ Supported concepts:
 
 Runtime lowering examples:
 
-- systemd/exec: device ACLs;
-- Quadlet/OCI: native device/CDI access;
+- systemd: device ACLs;
+- Quadlet/OCI/Python: native device/CDI access;
 - Compose: target-scoped device/CDI override;
 - VM: explicit PCI hostdev passthrough.
 
@@ -800,7 +792,7 @@ Do not use a generic `privileged: true` escape hatch when a narrow named host ca
 
 Native existing services should default to `inherit` sandbox behavior so V2 does not unexpectedly rewrite carefully tuned NixOS hardening.
 
-Generated exec/Python/OCI workloads may use stricter safe defaults.
+Generated Python/OCI workloads may use stricter safe defaults.
 
 ## 13. Storage model
 
@@ -917,11 +909,11 @@ UDP. It may include the web front door (80 and 443) so a workload can reach
 Caddy, but never SSH (22) or mDNS (5353); either is rejected with
 `network-policy`.
 
-Direct OCI and Quadlet services default to `isolated`, including when a
+Direct OCI, Python and Quadlet services default to `isolated`, including when a
 `network` block omits `mode`. Rootful containers on the host network share the
 loopback interface with control-plane listeners, so `host` must be requested
 explicitly and grants the container the same loopback reach as a root process.
-Native `exec`, `python`, and `systemd` services keep `host` as their default.
+Adopted `systemd` services keep `host` as their default.
 
 V2 may generate stable per-service Podman bridge networks and matching firewalld policy.
 

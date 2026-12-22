@@ -72,7 +72,6 @@ class SystemdProjection:
     output_dir: pathlib.Path
     systemd_analyze_bin: str
     systemctl_bin: str
-    uv_bin: str
     quadlet_generator_bin: str | None = None
     podman_bin: str = "podman"
     compose_provider_bin: str = "podman-compose"
@@ -301,7 +300,6 @@ def _systemd_files(
             projection_effective,
             output_dir=projection.output_dir,
             systemctl_bin=projection.systemctl_bin,
-            uv_bin=projection.uv_bin,
             podman_bin=projection.podman_bin,
             compose_provider_bin=projection.compose_provider_bin,
             virsh_bin=projection.virsh_bin,
@@ -372,20 +370,9 @@ def _service_storage_dirs(effective: dict[str, Any]) -> list[pathlib.Path]:
                 except Exception:
                     continue
         if isinstance(runtime, dict) and runtime.get("type") == "python":
-            deps = runtime.get("dependencies", {})
-            req = deps.get("requirementsFile") if isinstance(deps, dict) else None
-            if isinstance(req, str) and req.startswith(str(_SERVICE_APP_ROOT)):
-                try:
-                    dirs.append(pathlib.Path(req).parent)
-                except Exception:
-                    continue
-            entry = runtime.get("entrypoint", {})
-            script = entry.get("script") if isinstance(entry, dict) else None
-            if isinstance(script, str) and script.startswith(str(_SERVICE_APP_ROOT)):
-                try:
-                    dirs.append(pathlib.Path(script).parent)
-                except Exception:
-                    continue
+            source = runtime.get("source")
+            if isinstance(source, str) and source.startswith(str(_SERVICE_APP_ROOT)):
+                dirs.append(pathlib.Path(source))
         rt = runtime.get("type") if isinstance(runtime, dict) else None
         if rt in {"oci", "quadlet", "compose"}:
             dirs.append(_SERVICE_APP_ROOT / service_id / "containers")

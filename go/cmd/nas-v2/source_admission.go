@@ -131,7 +131,10 @@ func checkSources(effective map[string]any, appRoot string) error {
 	var state struct {
 		Services map[string]struct {
 			Enabled bool
-			Runtime struct{ Type, Source string }
+			Runtime struct {
+				Type, Source, Image string
+				pythonRuntime
+			}
 			Sandbox sessionSandbox
 		}
 	}
@@ -151,6 +154,11 @@ func checkSources(effective map[string]any, appRoot string) error {
 			var text string
 			if text, err = readQuadletSource(appRoot, id, service.Runtime.Source); err == nil {
 				err = checkQuadletSource(text, service.Sandbox.Mode == "strict")
+			}
+		case "python":
+			var source pythonSource
+			if source, err = readPythonSource(appRoot, id, service.Runtime.Source); err == nil {
+				_, err = source.containerfile(service.Runtime.Image, service.Runtime.pythonRuntime)
 			}
 		case "compose":
 			_, err = readComposeSource(appRoot, id, service.Runtime.Source)

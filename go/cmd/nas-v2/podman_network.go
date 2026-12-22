@@ -10,6 +10,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
+	"github.com/TheDirepack/Nix-nas/go/internal/v2service"
 )
 
 type podmanNetworkProjection struct {
@@ -52,7 +53,7 @@ func podmanNetworkRef(id string, service networkService, policy networkPolicy, v
 		}
 		return "host", nil
 	case "isolated":
-		if !containerNetworkRuntime(service.Runtime.Type) {
+		if !v2service.ManagedBridge(true, service.Runtime.Type) {
 			return "", fmt.Errorf("isolated service %q requires a runtime with a stable V2 bridge", id)
 		}
 		if service.Workload.Kind == "session" {
@@ -93,7 +94,7 @@ func projectPodmanNetworks(effective networkEffective, firewalld bool) ([]podman
 	networks := []podmanNetworkProjection{}
 	for _, id := range effective.serviceIDs() {
 		service := effective.Services[id]
-		if !networkEnabled(service.Managed) || !containerNetworkRuntime(service.Runtime.Type) {
+		if !v2service.ManagedBridge(networkEnabled(service.Managed), service.Runtime.Type) {
 			continue
 		}
 		if !routerule.ValidID(id) {

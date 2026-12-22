@@ -134,6 +134,23 @@ services:
     credentials: [{credential: api-key, use: file, mountPath: /run/secrets/api-key}]
     storage: [{resource: homes, mountPath: /home, access: write}, {resource: catalogue, mountPath: /catalogue}]
     network: {mode: isolated, outboundDefault: deny, lanAccess: false}
+  reports:
+    name: Reports
+    workload: {kind: daemon}
+    runtime:
+      type: python
+      entrypoint: {script: bin/reports.py, args: ["--title", "50% of $HOME"]}
+      environment: {REPORTS_TITLE: 'a "b" 100%'}
+      uid: 1500
+      gid: 1500
+    dependencies: [{service: database, condition: ready}]
+    networkProfile: isolated-deny
+    storage: [{resource: dump, mountPath: /dump, access: write}]
+    routes:
+      main:
+        target: {type: http, port: 8070}
+        exposure: {type: path, paths: ["/reports"]}
+        auth: {mode: identity, capability: access}
   retired:
     name: Retired
     enabled: false

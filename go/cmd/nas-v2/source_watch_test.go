@@ -39,7 +39,7 @@ func TestSourceSymlinkLoopsAndMultipleParents(t *testing.T) {
 	if err != nil || !slices.Equal(parents, []string{root, selectors}) {
 		t.Fatalf("symlink parents = %v, %v", parents, err)
 	}
-	if _, err := managedSource(root, "demo", configured); err == nil {
+	if _, err := managedPath(root, "demo", configured, 0); err == nil {
 		t.Fatal("cyclic managed source was accepted")
 	}
 }

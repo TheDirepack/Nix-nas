@@ -3,6 +3,7 @@ package v2spec
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -162,42 +163,29 @@ func validateResources(resources, credentials object) error {
 	return nil
 }
 
-func rootIdentity(name string) bool { return name == "root" || strings.Trim(name, "0") == "" }
+func checkImage(runtime object, location string) error {
+	if !inputrule.Image(runtime["image"].(string)) {
+		return policyError("runtime-image", location+".image", "image must be an OCI reference such as registry.example/app:1")
+	}
+	return nil
+}
 
 func validateRuntime(id string, runtime object) error {
 	location := "$.services." + id + ".runtime"
 	root := filepath.Join(AppRoot, id)
-	if identity, ok := runtime["identity"].(object); ok && identity["mode"] == "existing" {
-		for _, key := range []string{"user", "group"} {
-			if name, _ := identity[key].(string); name != "" && rootIdentity(name) {
-				return policyError("runtime-identity", location+".identity."+key, "a service may not run as root")
-			}
-		}
-	}
 	switch runtime["type"] {
 	case "vm", "quadlet", "compose":
 		return checkHostPath(root, runtime["source"].(string), location+".source")
 	case "python":
-		if file, ok := runtime["dependencies"].(object)["requirementsFile"].(string); ok {
-			if err := checkHostPath(root, file, location+".dependencies.requirementsFile"); err != nil {
-				return err
-			}
+		if script, ok := runtime["entrypoint"].(object)["script"].(string); ok && (!fs.ValidPath(script) || script == ".") {
+			return policyError("runtime-command", location+".entrypoint.script", "script must be a path within the application source")
 		}
-		if file, ok := runtime["entrypoint"].(object)["script"].(string); ok {
-			return checkHostPath(root, file, location+".entrypoint.script")
-		}
-	case "oci":
-		if !inputrule.Image(runtime["image"].(string)) {
-			return policyError("runtime-image", location+".image", "image must be an OCI reference such as registry.example/app:1")
-		}
-	case "exec":
-		executable, err := absolutePath(items(runtime, "command")[0].(string), location+".command[0]")
-		if err != nil {
+		if err := checkHostPath(root, runtime["source"].(string), location+".source"); err != nil {
 			return err
 		}
-		if !v2service.Executable(executable) {
-			return policyError("runtime-command", location+".command[0]", "executable path must name a file")
-		}
+		return checkImage(runtime, location)
+	case "oci":
+		return checkImage(runtime, location)
 	case "systemd":
 		if !v2service.Unit(runtime["unit"].(string)) {
 			return policyError("runtime-unit", location+".unit", "systemd runtime unit is invalid, reserved for the appliance, or in the generated nas-v2- namespace")
@@ -294,6 +282,10 @@ func validateAttachments(location string, service, resources, credentials object
 			if err := CheckWorkloadPath(host); err != nil {
 				return documentError("storage-protected", path+".resource", err)
 			}
+		}
+		if python := service["runtime"].(object); runtime == "python" &&
+			!v2service.PythonIdentity(portNumber(python["uid"]), portNumber(python["gid"]), attachment["access"] == "write") {
+			return policyError("runtime-identity", path+".access", "writable storage requires the uid that owns it in runtime.uid")
 		}
 		mount, err := absolutePath(attachment["mountPath"].(string), path+".mountPath")
 		if err != nil {

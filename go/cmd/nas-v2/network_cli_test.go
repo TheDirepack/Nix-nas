@@ -611,16 +611,6 @@ func TestNetworkPolicyExposureAndIsolation(t *testing.T) {
 	if networkEnabled(nil) != true {
 		t.Error("absent enablement flags must default to enabled")
 	}
-	for _, runtime := range []string{"oci", "quadlet", "compose"} {
-		if !containerNetworkRuntime(runtime) {
-			t.Errorf("%s is a bridged container runtime", runtime)
-		}
-	}
-	for _, runtime := range []string{"", "vm", "systemd", "exec", "python"} {
-		if containerNetworkRuntime(runtime) {
-			t.Errorf("%s must not claim a stable V2 bridge", runtime)
-		}
-	}
 }
 
 func TestNetworkEffectivePolicyResolution(t *testing.T) {

@@ -11,6 +11,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Managed Services V2 has one file per application in `/var/lib/nas-control/services/`. One revision, one Git commit and one rollback cover all files, and a change of several files is published in one step. A new appliance starts with separate files. An existing `services.yaml` moves to the new path with its bytes, revision and history unchanged; `nas-managed-services-control split` or the Cockpit editor then gives each service its own file.
 - The Cockpit editor edits and adds one application at a time. `replace-document` takes the application name, and `remove-application` removes one.
 
+- **Breaking:** the Managed Services V2 runtime `python` runs in a container. V2 builds an image for each application from its source directory (default `/var/lib/nas-control/apps/<id>/src`) and installs the dependencies from `uv.lock` or `requirements.txt`. The base image is the latest stable Python unless `image` names another. The fields `interpreter`, `dependencies`, `identity` and `workingDirectory` are gone; `uid` and `gid` name the user. The first build of an application needs a network.
+- **Breaking:** the Managed Services V2 runtime `exec` is removed. Use `oci` or `python`, or package the program as a NixOS unit and adopt it with `systemd`. `nas-update` stops before it activates anything if the desired state still uses `exec` or an old `python` field.
+
 ### Security
 
 - Two desired-state documents that define the same entry are rejected. The offline commands used the last one without a message.

@@ -80,11 +80,6 @@ func readSessionProjection(t *testing.T, effective map[string]any, output string
 	if err := json.Unmarshal(data, &descriptor); err != nil {
 		t.Fatal(err)
 	}
-	for _, field := range []string{`"python"`, `"runner"`} {
-		if strings.Contains(string(data), field) {
-			t.Errorf("unexpected field %s in descriptor: %s", field, data)
-		}
-	}
 	return projection, descriptor
 }
 

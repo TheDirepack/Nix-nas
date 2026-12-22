@@ -39,7 +39,6 @@ BLACKBOX_SUITES = (
     "tests.test_v2_editor",
     "tests.test_v2_systemd_reconcile",
     "tests.test_v2_systemd_disable_reconcile",
-    "tests.test_v2_exec_runner",
     "tests.test_v2_firewalld_stateless",
     "tests.test_v2_generation",
     "tests.test_v2_history",

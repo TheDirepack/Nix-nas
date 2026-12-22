@@ -17,7 +17,10 @@ let
     inherit tag;
     contents = [ pkgs.busybox pkgs.sqlite ];
     extraCommands = ''
-      mkdir -p www
+      mkdir -p www usr/local/bin
+      # lifecycle-probe.py runs a Python application on this image offline.
+      printf '%s\n' '#!/bin/sh' 'exec /bin/sh "$@"' > usr/local/bin/python
+      chmod 0755 usr/local/bin/python
       printf '%s\n' ${lib.escapeShellArg body} > www/index.html
     '';
     config.Cmd = [ "/bin/httpd" "-f" "-p" "8080" "-h" "/www" ];

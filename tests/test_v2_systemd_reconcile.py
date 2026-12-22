@@ -289,51 +289,6 @@ class V2SystemdReconcileTests(unittest.TestCase):
             self.assertEqual(before, state.read_bytes())
             self.assertEqual((runtime / unit).resolve(), (old / "units" / unit).resolve())
 
-    def test_exec_descriptor_generation_changes_only_restart_when_contents_change(self):
-        with tempfile.TemporaryDirectory() as raw:
-            root = pathlib.Path(raw)
-            projection = root / "systemd-projection"
-            runtime = root / "systemd"
-            runtime.mkdir()
-            systemctl, log = self.make_systemctl(root)
-            unit = "nas-v2-demo.service"
-            for index, (command, changed) in enumerate(
-                (("/bin/true", True), ("/bin/true", False), ("/bin/false", True))
-            ):
-                generation = root / "generations" / ("a" * 40 + f"-{index + 1}") / "systemd"
-                descriptor = generation / "descriptors" / "demo.exec.json"
-                descriptor.parent.mkdir(parents=True)
-                descriptor.write_text(json.dumps({"command": [command]}), encoding="utf-8")
-                source = generation / "units" / unit
-                source.parent.mkdir()
-                source.write_text(
-                    "[Service]\n"
-                    f"LoadCredential=nas-v2@exec-descriptor:{descriptor}\n"
-                    "ExecStart=/bin/true --config %d/nas-v2@exec-descriptor\n",
-                    encoding="utf-8",
-                )
-                projection.unlink(missing_ok=True)
-                projection.symlink_to(generation)
-                manifest = generation / "manifest.json"
-                self.write_manifest(manifest, source)
-                log.write_text("", encoding="utf-8")
-
-                result = self.run_reconcile(
-                    manifest=manifest,
-                    projection=projection,
-                    runtime=runtime,
-                    state=root / "state.json",
-                    systemctl=systemctl,
-                    log=log,
-                )
-
-                commands = log.read_text(encoding="utf-8").splitlines()
-                self.assertEqual(f"restart {unit}" in commands, changed)
-                recovery = result["recovery"]
-                assert isinstance(recovery, dict)
-                self.assertEqual(recovery["queued"], [] if changed else [unit])
-                self.assertEqual((runtime / unit).resolve(strict=True), source)
-
     def test_restart_failure_restores_both_link_types_and_cleans_new_dropin(self):
         """Failed activation must restore links whether removed or replaced, preserving local drop-ins."""
         for keep_sibling, replace_quadlet in ((False, False), (True, False), (False, True), (True, True)):

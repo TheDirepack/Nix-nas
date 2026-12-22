@@ -17,12 +17,6 @@ func TestRuntimePathsAndDependencyCycles(t *testing.T) {
 	if !beneath("/a/b", "/a/b/c") || beneath("/a/b", "/a/c") {
 		t.Fatal("path containment did not respect directory boundaries")
 	}
-	for _, command := range []string{"/bin/true", "/", "relative"} {
-		err := validateRuntime("demo", object{"type": "exec", "command": []any{command}})
-		if (err == nil) != (command == "/bin/true") {
-			t.Errorf("validateRuntime(%q) = %v", command, err)
-		}
-	}
 	if err := validateRuntime("demo", object{"type": "systemd", "unit": "bad"}); err == nil {
 		t.Error("invalid systemd unit accepted")
 	}
@@ -97,7 +91,7 @@ services:
   demo:
     name: Demo
     workload: {kind: daemon}
-    runtime: {type: exec, command: [/bin/true]}
+    runtime: {type: systemd, unit: demo.service}
     files:
       - id: primary
         destination: /etc/demo/config.yaml

@@ -16,6 +16,7 @@ import (
 const minimumActivationSeconds = 180
 
 type budgetService struct {
+	Runtime      struct{ Type string }
 	Dependencies []struct{ Service, Condition string }
 	Readiness    *struct{ TimeoutSeconds *int64 }
 	Workload     struct{ Schedules []json.RawMessage }
@@ -40,6 +41,7 @@ type applyBudget struct {
 }
 
 func dependencyCost(services map[string]budgetService, root string) int64 {
+	var cost int64
 	visited := make(map[string]bool)
 	gates := make(map[string]bool)
 	pending := []string{root}
@@ -51,6 +53,9 @@ func dependencyCost(services map[string]budgetService, root string) int64 {
 			continue
 		}
 		visited[name] = true
+		if service.Runtime.Type == "python" {
+			cost += pythonBuildSeconds
+		}
 		for _, edge := range service.Dependencies {
 			if edge.Condition == "" || edge.Condition == "ready" {
 				gates[edge.Service] = true
@@ -58,7 +63,7 @@ func dependencyCost(services map[string]budgetService, root string) int64 {
 			pending = append(pending, edge.Service)
 		}
 	}
-	cost := minimumActivationSeconds * int64(len(visited))
+	cost += minimumActivationSeconds * int64(len(visited))
 	for name := range gates {
 		if service, present := services[name]; present {
 			cost += service.probeSeconds()

@@ -119,8 +119,7 @@ func TestAcceleratorSelectorPreferenceByRuntime(t *testing.T) {
 		{"quadlet", "daemon", "cdi"},
 		{"compose", "daemon", "cdi"},
 		{"systemd", "daemon", "devices"},
-		{"exec", "daemon", "devices"},
-		{"python", "daemon", "devices"},
+		{"python", "daemon", "cdi"},
 		{"oci", "session", "devices"},
 	} {
 		t.Run(tc.runtime+"/"+tc.workload, func(t *testing.T) {

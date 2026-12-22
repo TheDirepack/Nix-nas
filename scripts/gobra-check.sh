@@ -1031,7 +1031,8 @@ if ((check_negative && !failed)); then
     check_mutation storage 's/^\treturn !ReservedUnit(unit) \&\& !strings.HasPrefix(unit, GeneratedPrefix)/\treturn !strings.HasPrefix(unit, GeneratedPrefix)/' 'res == (syspath.UnitSpec(unit) && unitSuffixSpec(unit) && !ReservedUnitSpec(unit)'
     check_mutation storage '/^func Owned/,/^}/ s/strings.HasPrefix(unit, GeneratedPrefix) || //' 'res == (syspath.UnitSpec(unit) && unitSuffixSpec(unit) && (generatedSpec(unit)'
     check_mutation storage '/^func ReservedUnit/,/^}/ s/strings.HasPrefix(unit, "sshd") || //' 'res == ReservedUnitSpec(unit)'
-    check_mutation storage 's/^\tif _, err := syspath.NewAbs(executable); err != nil {/\tif false {/' 'res == (syspath.CleanSpec(executable)'
+    check_mutation storage '/^func PythonIdentity/,/^}/ s/0 < uid \&\& 0 < gid/0 <= uid \&\& 0 < gid/' 'res == (0 < uid && 0 < gid'
+    check_mutation storage '/^func PythonIdentity/,/^}/ s/ \&\& (!writes || uid != Nobody)//' 'res == (0 < uid && 0 < gid'
     check_mutation network 's/^\tif firewallrule.ClaimsManagement(first, last, protocol) {/\tif firewallrule.ClaimsManagement(first, first, protocol) {/' 'res == ListenerSpec('
     check_mutation network 's/if !single \&\& hasTarget {/if false {/' 'res == ListenerSpec('
     check_mutation network '/^func Listener/,/^}/ s/ || last < first//' 'res == ListenerSpec('
@@ -1086,8 +1087,6 @@ if ((check_negative && !failed)); then
 
   if [[ "$negative_job" == cmd/nas-v2 ]]; then
     check_mutation cleanup '/^func closeInto/,/^}/ s/\*result, //' '*result == nil ==> old(*result) == nil'
-    check_mutation exec_runner 's/if err != nil || binary\.IsRoot() {/if err != nil {/' 'd.Command[0] != "/"'
-    check_mutation exec_runner '/^func (d execDescriptor) validate/,/^}/ s/if d\.WorkingDirectory != nil {/if false {/' 'syspath.CleanSpec(*d.WorkingDirectory)'
     finish_negative
   fi
 

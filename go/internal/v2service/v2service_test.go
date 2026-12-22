@@ -68,9 +68,6 @@ func TestSmallRules(t *testing.T) {
 	if ComposeTarget("compose", false) || !ComposeTarget("compose", true) || !ComposeTarget("oci", false) {
 		t.Error("ComposeTarget")
 	}
-	if Executable("/") || !Executable("/bin/true") {
-		t.Error("Executable")
-	}
 	for unit, want := range map[string]bool{
 		"a.service": true, "a.timer": true, "a.target": true, "a.path": true, "a.socket": true, "a.mount": true,
 		"a.slice": false, "a": false, "": false, "-a.service": false, "a b.service": false, "a/b.service": false,
@@ -159,7 +156,7 @@ func TestNetwork(t *testing.T) {
 			t.Errorf("%s: %d, want %d", c.name, got, c.want)
 		}
 	}
-	for runtime, want := range map[string]bool{"oci": true, "quadlet": true, "compose": true, "vm": false, "exec": false, "": false} {
+	for runtime, want := range map[string]bool{"oci": true, "python": true, "quadlet": true, "compose": true, "vm": false, "systemd": false, "": false} {
 		if ManagedBridge(true, runtime) != want || ManagedBridge(false, runtime) {
 			t.Errorf("ManagedBridge(%q)", runtime)
 		}
@@ -279,13 +276,16 @@ func TestDependency(t *testing.T) {
 	}
 }
 
-func TestExecutable(t *testing.T) {
-	for path, want := range map[string]bool{
-		"/usr/bin/tool": true, "/": false, "": false, "tool": false, "/usr//bin": false,
-		"/usr/./bin": false, "/usr/../bin": false, "/usr/bin/": false, "/usr/b\x00in": false,
+func TestPythonIdentity(t *testing.T) {
+	for _, c := range []struct {
+		uid, gid     int
+		writes, want bool
+	}{
+		{1500, 1500, true, true}, {Nobody, Nobody, false, true}, {1500, Nobody, true, true},
+		{Nobody, 1500, true, false}, {0, 1500, false, false}, {1500, 0, false, false}, {-1, 1, false, false},
 	} {
-		if got := Executable(path); got != want {
-			t.Errorf("Executable(%q) = %v", path, got)
+		if got := PythonIdentity(c.uid, c.gid, c.writes); got != c.want {
+			t.Errorf("PythonIdentity(%d, %d, %v) = %v", c.uid, c.gid, c.writes, got)
 		}
 	}
 }

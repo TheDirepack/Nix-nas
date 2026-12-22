@@ -18,8 +18,8 @@ import (
 )
 
 type systemdProjectionOptions struct {
-	output, appRoot, runner, systemctl, uv, virsh string
-	compose                                       composeNativeTools
+	output, appRoot, runner, systemctl, virsh string
+	compose                                   composeNativeTools
 }
 
 type systemdProjection struct {
@@ -224,6 +224,32 @@ func (projector *systemdProjector) composeFiles(ctx context.Context, id, owner s
 	return map[string]any{"composeImport": bundle.Manifest.Fingerprint}, nil
 }
 
+// pythonBuild adds the image build of a Python application and returns the hash
+// of its source, which restarts the application when it changes.
+func (projector *systemdProjector) pythonBuild(id string, runtime systemdRuntime) (string, error) {
+	// Quadlet names the unit of nas-v2-<id>.build nas-v2-<id>-build.service.
+	if _, taken := projector.effective.Services[id+"-build"]; taken {
+		return "", fmt.Errorf("service %q takes the unit name of the image build of Python service %q", id+"-build", id)
+	}
+	source, err := readPythonSource(projector.options.appRoot, id, runtime.Source)
+	if err != nil {
+		return "", err
+	}
+	content, err := source.containerfile(runtime.Image, runtime.pythonRuntime)
+	if err != nil {
+		return "", err
+	}
+	path := filepath.Join(projector.options.output, "descriptors", id+".Containerfile")
+	if err := projector.store(path, []byte(content)); err != nil {
+		return "", err
+	}
+	unit, err := pythonBuildUnit(id, path, source.path, protectedStackLines)
+	if err != nil {
+		return "", err
+	}
+	return source.hash, projector.link("nas-v2-"+id+".build", []byte(unit), true)
+}
+
 func (projector *systemdProjector) runtimeFiles(ctx context.Context, id, owner string, service systemdService, raw json.RawMessage) (map[string]any, error) {
 	extra := map[string]any{}
 	if service.Runtime.Type == "compose" {
@@ -240,47 +266,41 @@ func (projector *systemdProjector) runtimeFiles(ctx context.Context, id, owner s
 	description := "Description=" + name
 	header := slices.Concat([]string{description}, protectedStackLines, dependencies)
 	switch service.Runtime.Type {
-	case "exec", "python", "systemd":
+	case "systemd":
 		attachments, err := projector.serviceAttachments(raw)
 		if err != nil {
 			return nil, err
 		}
-		if service.Runtime.Type == "systemd" {
-			lines := slices.Concat(resourceDirectives(service.Resources), attachments)
-			if service.Sandbox.Mode == "strict" {
-				sandbox, err := sandboxDirectives(service.Sandbox)
-				if err != nil {
-					return nil, err
-				}
-				lines = append(lines, sandbox...)
-			}
-			if len(dependencies) != 0 || len(lines) != 0 {
-				return extra, projector.link(owner+".d/50-nas-v2.conf", renderSystemdSections(dependencies, lines), false)
-			}
-			return extra, nil
-		}
-		descriptor := ""
-		if service.Runtime.Type == "exec" {
-			descriptor, err = projector.descriptor(id+".exec.json", execDescriptor{Command: service.Runtime.Command, WorkingDirectory: service.Runtime.WorkingDirectory})
+		lines := slices.Concat(resourceDirectives(service.Resources), attachments)
+		if service.Sandbox.Mode == "strict" {
+			sandbox, err := sandboxDirectives(service.Sandbox)
 			if err != nil {
 				return nil, err
 			}
-			extra["runner"] = projector.options.runner
+			lines = append(lines, sandbox...)
 		}
-		rendered, hash, err := renderProcessUnit(id, service, header, attachments, projector.options, descriptor)
-		if err != nil {
-			return nil, err
+		if len(dependencies) != 0 || len(lines) != 0 {
+			return extra, projector.link(owner+".d/50-nas-v2.conf", renderSystemdSections(dependencies, lines), false)
 		}
-		if hash != "" {
-			extra["requirementsSha256"] = hash
-		}
-		return extra, projector.link(owner, rendered, false)
-	case "oci", "quadlet":
+		return extra, nil
+	case "oci", "python", "quadlet":
 		quadlet := projector.quadlet
-		quadlet.UnitLines = slices.Concat([]string{description}, protectedStackLines, dependencies)
+		quadlet.UnitLines = header
 		quadlet.ServiceLines = resourceDirectives(service.Resources)
 		if service.Workload.Kind == "job" {
 			quadlet.ServiceLines = append([]string{"Type=oneshot"}, quadlet.ServiceLines...)
+		}
+		if service.Runtime.Type == "python" {
+			hash, err := projector.pythonBuild(id, service.Runtime)
+			if err != nil {
+				return nil, err
+			}
+			restart, err := workloadRestart(service)
+			if err != nil {
+				return nil, err
+			}
+			extra["runtimeSourceSha256"] = hash
+			quadlet.ServiceLines = append(quadlet.ServiceLines, restart...)
 		}
 		content, err := projectQuadlet(quadlet, projector.network, projector.options.appRoot, id)
 		if err != nil {
@@ -457,7 +477,7 @@ func (projector *systemdProjector) recordLifecycle(owner, ready string, service 
 	if ready != "" {
 		projector.start[ready], projector.readiness[ready] = true, owner
 	}
-	if service.Runtime.Type == "oci" || service.Runtime.Type == "quadlet" {
+	if service.Runtime.Type == "oci" || service.Runtime.Type == "python" || service.Runtime.Type == "quadlet" {
 		projector.protected[owner] = true
 		if ready != "" {
 			projector.protected[ready] = true
@@ -537,7 +557,6 @@ func runSystemdProjection(ctx context.Context, args []string, input io.Reader, s
 	flags.StringVar(&options.appRoot, "app-root", "/var/lib/nas-control/apps", "root of managed application sources")
 	flags.StringVar(&options.runner, "runner", "", "pinned V2 executable inside generated units")
 	flags.StringVar(&options.systemctl, "systemctl", "", "pinned systemctl executable")
-	flags.StringVar(&options.uv, "uv", "", "pinned uv executable")
 	flags.StringVar(&options.virsh, "virsh", "", "pinned virsh executable")
 	flags.StringVar(&options.compose.podman, "podman", "", "pinned Podman executable")
 	flags.StringVar(&options.compose.provider, "compose-provider", "", "pinned Compose provider executable")
