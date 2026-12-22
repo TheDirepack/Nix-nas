@@ -14,11 +14,14 @@
     <p>Setup is complete, but the KeePassXC database has not been unlocked since the appliance started. Files, applications and Cockpit stay unavailable until it is.</p>
     <section>
       <h2>Unlock</h2>
-      <form id="unlock-form" autocomplete="off">
-        <label for="unlock-password">KeePassXC database password</label>
-        <input id="unlock-password" name="password" type="password" autocomplete="current-password" maxlength="4096" required>
-        <button id="unlock-submit" type="submit">Unlock</button>
+      <form id="unlock-form" method="post" autocomplete="off">
+        <fieldset id="unlock-controls" disabled>
+          <label for="unlock-password">KeePassXC database password</label>
+          <input id="unlock-password" type="password" autocomplete="current-password" maxlength="4096" required>
+          <button id="unlock-submit" type="submit">Unlock</button>
+        </fieldset>
       </form>
+      <noscript><p>Browser unlock requires JavaScript. Use the recovery console below.</p></noscript>
       <p id="unlock-status" role="status" aria-live="polite"></p>
       <p class="note">After unlocking, Authentik restarts with its KeePass configuration and you will be asked to sign in again.</p>
     </section>
