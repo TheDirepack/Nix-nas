@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Security
 
+- Keep browser unlock disabled until its submit handler is ready and block native form submissions so the KeePass password stays in the activation request body.
 - Serve uploaded CopyParty HTML as plain text, including files reached through existing volumes or share links.
 
 ### Fixed

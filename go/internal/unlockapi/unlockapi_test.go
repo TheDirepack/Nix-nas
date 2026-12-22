@@ -203,6 +203,23 @@ func TestBodyContract(t *testing.T) {
 	}
 }
 
+func TestActivationDispatchRejectsUnsupportedRequestShapes(t *testing.T) {
+	for _, request := range []struct{ method, target string }{
+		{http.MethodGet, "/unlock/api/activate"},
+		{http.MethodPost, "/unlock/api/activate?fixture=1"},
+		{http.MethodPost, "/unlock/api/status"},
+	} {
+		t.Run(request.method+" "+request.target, func(t *testing.T) {
+			server := &Server{}
+			recorder := httptest.NewRecorder()
+			server.ServeHTTP(recorder, httptest.NewRequest(request.method, request.target, nil))
+			if recorder.Code != http.StatusNotFound {
+				t.Fatalf("status = %d, want %d", recorder.Code, http.StatusNotFound)
+			}
+		})
+	}
+}
+
 func TestRequestLengthIsCheckedBeforeReading(t *testing.T) {
 	for length, want := range map[int64]int{-1: 411, 0: 411, MaxBodyBytes + 1: 413, 1 << 62: 413, 5: 400} {
 		r := httptest.NewRequest(http.MethodPost, "/unlock/api/activate", strings.NewReader("abc"))
