@@ -1,3 +1,5 @@
+// +gobra
+
 package inputrule
 
 import "github.com/TheDirepack/Nix-nas/go/internal/syspath"

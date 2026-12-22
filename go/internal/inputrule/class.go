@@ -1,3 +1,5 @@
+// +gobra
+
 // Package inputrule holds the grammars of text that reaches the control plane
 // from outside: identifiers, unit and dataset names, device selectors, host
 // names, numbers and the keys of administrator-written Quadlet files. Each
