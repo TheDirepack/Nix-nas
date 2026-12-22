@@ -16,6 +16,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2store"
@@ -215,7 +216,7 @@ func editDesiredModes(modes map[string]string, options offlineOptions) (map[stri
 			files[name] = edited
 		}
 		for _, id := range ids {
-			if !seen[id] || !v2ServiceID.MatchString(id) {
+			if !seen[id] || !routerule.ValidID(id) {
 				return nil, fmt.Errorf("unknown Managed Services V2 service %q", id)
 			}
 		}

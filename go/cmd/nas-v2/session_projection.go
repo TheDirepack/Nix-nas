@@ -14,7 +14,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
 )
@@ -250,12 +251,12 @@ func sessionDependencyUnits(state sessionProjectionInput, network networkEffecti
 			return nil, nil, fmt.Errorf("session service %q may not depend on another session template %q", id, dependency.Service)
 		}
 		owner := network.Derived.Runtime[dependency.Service].OwnerUnit
-		if !sessionUnit.MatchString(owner) || strings.HasPrefix(owner, "-") {
+		if !serviceOrTarget(owner) {
 			return nil, nil, fmt.Errorf("invalid dependency owner for %q", dependency.Service)
 		}
 		requiredUnits[owner] = true
 		if dependency.Condition == "ready" {
-			if !v2ServiceID.MatchString(dependency.Service) {
+			if !routerule.ValidID(dependency.Service) {
 				return nil, nil, fmt.Errorf("invalid readiness dependency for %q", id)
 			}
 			ready := "nas-v2-ready-" + dependency.Service + ".service"
@@ -284,7 +285,7 @@ func projectSession(state sessionProjectionInput, network networkEffective, proj
 		return fmt.Errorf("session service %q may not declare schedules", id)
 	}
 	for _, binary := range []string{podman, systemctl} {
-		if _, err := syspath.NewAbs(binary); err != nil || !sessionBinary.MatchString(binary) {
+		if !inputrule.Binary(binary) {
 			return errors.New("session Podman and systemctl binaries must be absolute safe paths")
 		}
 	}
@@ -381,7 +382,7 @@ func projectSessions(state sessionProjectionInput, network networkEffective, sys
 		if !networkEnabled(policy.Managed) {
 			continue
 		}
-		if !v2ServiceID.MatchString(id) {
+		if !routerule.ValidID(id) {
 			return nil, fmt.Errorf("invalid V2 session service ID %q", id)
 		}
 		projection := projectedSession{ServiceID: id, Target: "nas-v2-session-" + id + ".target"}

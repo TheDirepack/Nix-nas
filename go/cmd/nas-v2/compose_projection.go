@@ -6,19 +6,18 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
 )
 
 const composeNetworkKey = "nas_v2"
-
-var composeInterpolation = regexp.MustCompile(`\$(?:\{|[A-Za-z_])`)
 
 var composeStrictFields = []string{
 	"cap_add", "cap_drop", "cgroup", "cgroup_parent", "device_cgroup_rules", "devices", "ipc", "pid",
@@ -134,7 +133,7 @@ func rejectInheritedEnvironment(id, container string, env any) error {
 }
 
 func interpolationIn(value string) bool {
-	return composeInterpolation.MatchString(strings.ReplaceAll(value, "$$", ""))
+	return inputrule.Substitutes(value)
 }
 
 func interpolationInCompose(value any) bool {
@@ -640,7 +639,7 @@ type composeSourceProjection struct {
 func projectCompose(state composeProjectionInput, network networkEffective, id, appRoot string) (composeSourceProjection, error) {
 	var result composeSourceProjection
 	service, found := state.Services[id]
-	if !found || !v2ServiceID.MatchString(id) || service.Runtime.Type != "compose" {
+	if !found || !routerule.ValidID(id) || service.Runtime.Type != "compose" {
 		return result, fmt.Errorf("service %q is not a Compose runtime", id)
 	}
 	if service.Workload.Kind != "daemon" {

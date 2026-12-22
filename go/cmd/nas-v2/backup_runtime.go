@@ -12,19 +12,17 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2store"
 )
 
 const backupStagingPath = "/run/nas-control/backup-staging"
-
-var backupDatasetName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.:%-]*(?:/[A-Za-z0-9_.:%-]+)*$`)
-var backupSnapshotName = regexp.MustCompile(`^nas-v2-restic-[A-Za-z0-9_.:-]+$`)
 
 type backupSnapshot struct {
 	Dataset string `json:"dataset"`
@@ -32,7 +30,7 @@ type backupSnapshot struct {
 }
 
 func (snapshot backupSnapshot) reference() (string, error) {
-	if !backupDatasetName.MatchString(snapshot.Dataset) || !backupSnapshotName.MatchString(snapshot.Name) {
+	if !inputrule.Dataset(snapshot.Dataset) || !validSnapshotName(snapshot.Name) {
 		return "", errors.New("invalid or unowned snapshot state entry")
 	}
 	return snapshot.Dataset + "@" + snapshot.Name, nil
@@ -131,7 +129,7 @@ func (runtime backupRuntime) artifactName(path string) (string, error) {
 		return "", fmt.Errorf("native-dump artifact path %q must be directly under staging root %s", path, runtime.staging)
 	}
 	name := filepath.Base(candidate)
-	if !v2ServiceID.MatchString(name) {
+	if !routerule.ValidID(name) {
 		return "", fmt.Errorf("invalid native-dump artifact name %q", name)
 	}
 	return name, nil
@@ -158,8 +156,8 @@ func (runtime backupRuntime) prepareDump(ctx context.Context, resource backupRes
 	if mapping == nil {
 		return fmt.Errorf("backup resource %q is missing its compiled native-dump job mapping", resource.ID)
 	}
-	if !nativeDumpUnit(mapping.PreparationUnit) || !v2ServiceID.MatchString(mapping.PreparationService) ||
-		!v2ServiceID.MatchString(mapping.ArtifactResource) {
+	if !nativeDumpUnit(mapping.PreparationUnit) || !routerule.ValidID(mapping.PreparationService) ||
+		!routerule.ValidID(mapping.ArtifactResource) {
 		return fmt.Errorf("backup resource %q has an invalid compiled native-dump job mapping", resource.ID)
 	}
 	name, err := runtime.artifactName(mapping.ArtifactPath)
@@ -313,7 +311,7 @@ func (runtime backupRuntime) clean(ctx context.Context) (map[string][]string, er
 }
 
 func (runtime backupRuntime) snapshotPath(ctx context.Context, resource backupResource, state *backupRuntimeState, snapshotPaths map[string]string) (string, error) {
-	if resource.Dataset == nil || !backupDatasetName.MatchString(*resource.Dataset) {
+	if resource.Dataset == nil || !inputrule.Dataset(*resource.Dataset) {
 		return "", fmt.Errorf("backup resource %q requires a valid dataset for zfs-snapshot consistency", resource.ID)
 	}
 	dataset := *resource.Dataset
@@ -346,7 +344,7 @@ func (runtime backupRuntime) prepareResources(ctx context.Context, inventory bac
 	snapshotPaths := map[string]string{}
 	uniquePaths := map[string]bool{}
 	for _, resource := range inventory.Resources {
-		if !v2ServiceID.MatchString(resource.ID) {
+		if !routerule.ValidID(resource.ID) {
 			return result, errors.New("compiled V2 backup inventory contains an invalid resource id")
 		}
 		if _, err := backupPath(resource.Path, fmt.Sprintf("backup resource %q path", resource.ID)); err != nil {

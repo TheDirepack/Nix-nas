@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 )
@@ -152,7 +153,7 @@ func sourceWatchUnits(root string, services map[string]sourceWatchService) (map[
 		if !service.Managed || service.Enabled != nil && !*service.Enabled {
 			continue
 		}
-		if !v2ServiceID.MatchString(id) {
+		if !routerule.ValidID(id) {
 			return nil, errors.New("invalid managed source service ID")
 		}
 		var source string

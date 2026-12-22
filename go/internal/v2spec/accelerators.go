@@ -5,10 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 )
 
 const NVIDIASelectorPrefix = "nvidia.com/gpu="
@@ -32,14 +33,10 @@ type Platform struct {
 	Accelerators  map[string]*GPUInventory `json:"accelerators"`
 }
 
-var cdiName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*=[A-Za-z0-9][A-Za-z0-9_.:-]*$`)
-var nvidiaDevice = regexp.MustCompile(`^/dev/nvidia([0-9]+)$`)
-var gpuIndex = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*/gpu=([0-9]+)$`)
-var nvidiaCDIUUID = regexp.MustCompile(`^nvidia\.com/gpu=(GPU-[0-9a-fA-F-]+)$`)
-
 // IsCDISelector reports whether a value is a fully qualified CDI device name.
 func IsCDISelector(value string) bool {
-	return cdiName.MatchString(value)
+	_, _, ok := inputrule.CDI(value)
+	return ok
 }
 
 func cleanSelector(selector GPUSelector, cdiAllowed bool) (GPUSelector, bool) {
@@ -72,22 +69,35 @@ func (selector GPUSelector) key() string {
 	return "devices:" + strings.Join(selector.Values, "\x00")
 }
 
+// gpuNumber drops leading zeros, so one GPU has one identity.
+func gpuNumber(digits string) (string, bool) {
+	if !inputrule.Word(digits, inputrule.Digits, inputrule.Digits, len(digits)) {
+		return "", false
+	}
+	return cmp.Or(strings.TrimLeft(digits, "0"), "0"), true
+}
+
 func (selector GPUSelector) identity(minors map[string]int) (string, error) {
 	if selector.Type == "cdi" {
-		if submatch := nvidiaCDIUUID.FindStringSubmatch(selector.Value); submatch != nil {
-			minor, present := minors[submatch[1]]
+		if uuid, found := strings.CutPrefix(selector.Value, NVIDIASelectorPrefix); found && strings.HasPrefix(uuid, "GPU-") &&
+			inputrule.Word(uuid[4:], inputrule.HexHyphen, inputrule.HexHyphen, len(uuid)) {
+			minor, present := minors[uuid]
 			if !present || minor < 0 || minor > 254 {
 				return "", fmt.Errorf("UUID CDI selector %q has no valid minorByUuid entry", selector.Value)
 			}
 			return "gpu:" + strconv.Itoa(minor), nil
 		}
-		if submatch := gpuIndex.FindStringSubmatch(selector.Value); submatch != nil {
-			return "gpu:" + submatch[1], nil
+		if slash, equals, ok := inputrule.CDI(selector.Value); ok && selector.Value[slash+1:equals] == "gpu" {
+			if number, ok := gpuNumber(selector.Value[equals+1:]); ok {
+				return "gpu:" + number, nil
+			}
 		}
 	} else {
 		for _, path := range selector.Values {
-			if submatch := nvidiaDevice.FindStringSubmatch(path); submatch != nil {
-				return "gpu:" + submatch[1], nil
+			if digits, found := strings.CutPrefix(path, "/dev/nvidia"); found {
+				if number, ok := gpuNumber(digits); ok {
+					return "gpu:" + number, nil
+				}
 			}
 		}
 	}

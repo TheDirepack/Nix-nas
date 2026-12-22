@@ -8,13 +8,13 @@ import (
 	"fmt"
 	"io"
 	"math/big"
-	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 )
 
@@ -239,13 +239,12 @@ func mergeMappings(destination map[string]any, merged any) error {
 	return nil
 }
 
-var integerPattern = regexp.MustCompile(`^[+-]?(?:[0-9][0-9_]*|0b[01_]+|0o[0-7_]+|0x[0-9a-fA-F_]+)$`)
-var floatPattern = regexp.MustCompile(`^[+-]?(?:[0-9][0-9_]*(?:\.[0-9_]*)?|\.[0-9][0-9_]*)(?:[eE][+-]?[0-9][0-9_]*)?$`)
-
 func scalar(node *yaml.Node, location string) (any, error) {
 	tag := node.ShortTag()
-	if node.Style == 0 && tag != "!!timestamp" && integerPattern.MatchString(node.Value) {
-		tag = "!!int"
+	if node.Style == 0 && tag != "!!timestamp" {
+		if _, _, ok := inputrule.Integer(node.Value); ok {
+			tag = "!!int"
+		}
 	}
 	switch tag {
 	case "!!str":
@@ -266,7 +265,7 @@ func scalar(node *yaml.Node, location string) (any, error) {
 			return number, nil
 		}
 	case "!!float":
-		if floatPattern.MatchString(node.Value) {
+		if inputrule.Decimal(node.Value) {
 			plain := strings.ReplaceAll(node.Value, "_", "")
 			if number, err := strconv.ParseFloat(plain, 64); err == nil {
 				return json.Number(strconv.FormatFloat(number, 'g', -1, 64)), nil
@@ -281,25 +280,18 @@ func isCaseVariant(value, lower, title, upper string) bool {
 }
 
 func parseInteger(value string) (json.Number, bool) {
-	if len(value) > 4300 || !integerPattern.MatchString(value) {
+	if len(value) > 4300 {
 		return "", false
 	}
-	plain := strings.ReplaceAll(value, "_", "")
-	digits := strings.TrimLeft(plain, "+-")
-	base := 10
-	switch {
-	case strings.HasPrefix(digits, "0x"):
-		base = 16
-	case strings.HasPrefix(digits, "0o"):
-		base = 8
-	case strings.HasPrefix(digits, "0b"):
-		base = 2
+	base, from, ok := inputrule.Integer(value)
+	if !ok {
+		return "", false
 	}
-	if base != 10 {
-		sign := plain[:len(plain)-len(digits)]
-		plain = sign + digits[2:]
+	digits := strings.ReplaceAll(value[from:], "_", "")
+	if value[0] == '-' {
+		digits = "-" + digits
 	}
-	number, ok := new(big.Int).SetString(plain, base)
+	number, ok := new(big.Int).SetString(digits, base)
 	if !ok {
 		return "", false
 	}

@@ -1,6 +1,8 @@
 package v2service
 
-import "github.com/TheDirepack/Nix-nas/go/internal/v2policy"
+import (
+	"github.com/TheDirepack/Nix-nas/go/internal/v2policy"
+)
 
 /*@
 ghost
@@ -59,12 +61,12 @@ func isHexByte(c byte) (res bool) {
 	return ('0' <= c && c <= '9') || ('a' <= c && c <= 'f') || ('A' <= c && c <= 'F')
 }
 
-// pciSelector reports whether s is a full PCI address selector,
+// PCISelector reports whether s is a full PCI address selector,
 // pci:domain:bus:slot.function, the form the libvirt projection accepts.
 //
 // @ ensures res == pciAt(s)
 // @ decreases
-func pciSelector(s string) (res bool) {
+func PCISelector(s string) (res bool) {
 	return len(s) == 16 && s[0] == 'p' && s[1] == 'c' && s[2] == 'i' && s[3] == ':' &&
 		isHexByte(s[4]) && isHexByte(s[5]) && isHexByte(s[6]) && isHexByte(s[7]) && s[8] == ':' &&
 		isHexByte(s[9]) && isHexByte(s[10]) && s[11] == ':' &&
@@ -83,7 +85,7 @@ func pciSelector(s string) (res bool) {
 // @ decreases
 func Accelerator(runtime, mode, device string, hasTarget bool) (res AcceleratorFault) {
 	if runtime == "vm" {
-		if mode != "passthrough" || !pciSelector(device) {
+		if mode != "passthrough" || !PCISelector(device) {
 			return AcceleratorPassthrough
 		}
 		return AcceleratorOK

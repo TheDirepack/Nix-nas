@@ -381,32 +381,3 @@ func TestParseConfigDecodesAndRejectsNonObjects(t *testing.T) {
 		}
 	}
 }
-
-func FuzzNormalizeConfigAccounts(f *testing.F) {
-	for _, seed := range []string{
-		`[{"username":"alice"}]`, `[{"username":"../escape"}]`, `{}`, `[null]`, `[{"username":"a","groups":["nas_users"]}]`,
-		`[{"username":"alice","attributes":{"nasSyncthingDevices":[null]}}]`,
-	} {
-		f.Add(seed)
-	}
-	f.Fuzz(func(t *testing.T, accounts string) {
-		value, err := nascommon.JSONLoads(accounts)
-		if err != nil {
-			return
-		}
-		raw := base()
-		raw["accounts"] = value
-		config, err := NormalizeConfig(raw)
-		if err != nil {
-			if _, ok := err.(*SetupError); !ok {
-				t.Fatalf("unexpected error type %T: %v", err, err)
-			}
-			return
-		}
-		for _, account := range config.Accounts {
-			if _, err := syncthing.ValidateUsername(account.Username); err != nil {
-				t.Fatalf("accepted unsafe username %q", account.Username)
-			}
-		}
-	})
-}

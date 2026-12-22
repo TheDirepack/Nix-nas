@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2store"
 )
@@ -99,14 +100,14 @@ func (history desiredHistory) ensureRepository(ctx context.Context) error {
 
 func historyObject(output []byte) (string, error) {
 	object := strings.TrimSpace(string(output))
-	if !generationRevision.MatchString(object) {
+	if !inputrule.Revision(object) {
 		return "", errors.New("Git did not return a valid object ID")
 	}
 	return object, nil
 }
 
 func (history desiredHistory) revision(ctx context.Context, ref string) (string, error) {
-	if ref != "HEAD" && ref != desiredRef && ref != appliedRef && ref != previousAppliedRef && !generationRevision.MatchString(ref) {
+	if ref != "HEAD" && ref != desiredRef && ref != appliedRef && ref != previousAppliedRef && !inputrule.Revision(ref) {
 		return "", fmt.Errorf("invalid Git revision %q", ref)
 	}
 	out, status, err := history.gitCommand(ctx, true, nil, "rev-parse", "--verify", "-q", "--end-of-options", ref+"^{commit}")
@@ -127,7 +128,7 @@ func nullRevision(value string) *string {
 }
 
 func (history desiredHistory) snapshot(ctx context.Context, commit string) (v2store.Files, error) {
-	if !generationRevision.MatchString(commit) {
+	if !inputrule.Revision(commit) {
 		return nil, fmt.Errorf("invalid Git revision %q", commit)
 	}
 	listing, err := history.execute(ctx, nil, "ls-tree", "-z", commit)
@@ -138,7 +139,7 @@ func (history desiredHistory) snapshot(ctx context.Context, commit string) (v2st
 	for _, entry := range strings.Split(strings.TrimSuffix(string(listing), "\x00"), "\x00") {
 		header, name, named := strings.Cut(entry, "\t")
 		object, regular := strings.CutPrefix(header, "100644 blob ")
-		if !named || !regular || !generationRevision.MatchString(object) || filepath.Base(name) != name || len(files) == v2request.MaxAuthorityFiles {
+		if !named || !regular || !inputrule.Revision(object) || filepath.Base(name) != name || len(files) == v2request.MaxAuthorityFiles {
 			return nil, fmt.Errorf("Git revision %s is not a desired-state snapshot", commit)
 		}
 		if files[name], err = history.execute(ctx, nil, "cat-file", "blob", object); err != nil {

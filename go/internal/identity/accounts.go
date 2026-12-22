@@ -10,7 +10,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -19,14 +18,13 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/identityplan"
 	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournal"
+	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 )
 
 const maxAccountPlanBytes = 8 << 20
 
 // ensureGroups is replaceable so account tests need not model group creation.
 var ensureGroups = EnsureGroups
-
-var sha256Hex64 = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 const managedAttribute = "nasManagedBySetup"
 
@@ -117,10 +115,10 @@ func CancelFailedAccountPlan(cfg Config, fingerprint, revision, note string) (Ca
 	if note == "" || utf8.RuneCountInString(note) > 1000 {
 		return CancelResult{}, syncErr("Cancellation requires a nonempty operator note of at most 1000 characters")
 	}
-	if !sha256Hex64.MatchString(fingerprint) {
+	if !setuprule.ValidDigest(fingerprint) {
 		return CancelResult{}, syncErr("Cancellation requires the exact 64-character account journal fingerprint")
 	}
-	if !sha256Hex64.MatchString(revision) {
+	if !setuprule.ValidDigest(revision) {
 		return CancelResult{}, syncErr("Cancellation requires the exact 64-character journal revision")
 	}
 	path := cfg.AccountJournalPath.String()

@@ -13,7 +13,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -31,8 +30,6 @@ const (
 	recoveryCallTimeout = 15 * time.Second
 	recoveryDeadline    = 90 * time.Second
 )
-
-var reconcileSessionTarget = regexp.MustCompile(`^nas-v2-session-[a-z][a-z0-9-]*\.target$`)
 
 type reconcileLifecycle struct {
 	SchemaVersion            int               `json:"schemaVersion"`
@@ -382,7 +379,7 @@ func (plan *reconcilePlan) classifyChanges(systemd, quadlet projectedLinks) {
 		}
 	}
 	for unit := range plan.changed {
-		if reconcileSessionTarget.MatchString(unit) && previous.Links[unit] != "" {
+		if isSessionTarget(unit) && previous.Links[unit] != "" {
 			plan.changedSessions[unit], plan.stop[unit] = true, true
 		}
 	}
@@ -572,7 +569,7 @@ func (tx *systemdTransaction) snapshot(ctx context.Context) error {
 		}
 	}
 	for unit := range plan.changed {
-		if reconcileSessionTarget.MatchString(unit) && plan.previous.Links[unit] == "" &&
+		if isSessionTarget(unit) && plan.previous.Links[unit] == "" &&
 			plan.next.Links[unit] != "" && activeUnitState(tx.initial[unit]) {
 			tx.activeUnlinked[unit], tx.changedSessions[unit], tx.stop[unit] = true, true, true
 		}
@@ -596,7 +593,7 @@ func (tx *systemdTransaction) snapshot(ctx context.Context) error {
 
 func (tx *systemdTransaction) stopUnits(ctx context.Context) error {
 	for _, unit := range tx.stop.sorted() {
-		if reconcileSessionTarget.MatchString(unit) {
+		if isSessionTarget(unit) {
 			if tx.previous.Links[unit] == "" && tx.next.Links[unit] == "" {
 				continue
 			}

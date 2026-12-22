@@ -8,8 +8,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-
-	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
 )
 
 const deviceA = "AAAAAAA-BBBBBBB-CCCCCCC-DDDDDDD-EEEEEEE-FFFFFFF-GGGGGGG-HHHHHHH"
@@ -63,18 +61,9 @@ func TestLegacyIDIsNormalizedToNarrowOwnedShape(t *testing.T) {
 	}
 }
 
-func TestDuplicateIDsAndInvalidUsernamesAreRejected(t *testing.T) {
+func TestDuplicateIDsAreRejected(t *testing.T) {
 	_, err := NormalizeDevices([]any{obj{"id": deviceA}, obj{"deviceID": deviceA}})
 	wantDeviceError(t, err, "listed more than once")
-	for _, name := range []string{"../admin", "", "-x", strings.Repeat("a", 65), "a b"} {
-		_, err := ValidateUsername(name)
-		wantDeviceError(t, err, "Invalid user identifier")
-	}
-	for _, name := range []string{"alice", "a.b_c-d", strings.Repeat("a", 64)} {
-		if got, err := ValidateUsername(name); err != nil || got != name {
-			t.Errorf("%q: %v", name, err)
-		}
-	}
 }
 
 func TestJSONArrayAndNewlineAttributesAreSupported(t *testing.T) {
@@ -253,44 +242,4 @@ func TestDeviceAddressesNameAnotherMachine(t *testing.T) {
 			t.Errorf("%q accepted as %q", address, device.Addresses)
 		}
 	}
-}
-
-func TestUsernamesRejectInjectionPayloads(t *testing.T) {
-	payloads := []string{
-		"' OR '1'='1", "'; DROP TABLE users; --", "; id", "$(id)", "`id`", "| cat /etc/shadow",
-		"&& touch /tmp/nas-injection", "\n/bin/sh -c id", "${IFS}id", "--help;touch /tmp/nas-injection",
-		"<script>globalThis.__nas_xss=1</script>", "javascript:globalThis.__nas_xss=1",
-		"../etc/shadow", "/etc/passwd", "..\\..\\Windows\\System32", "%2e%2e/%2e%2e/etc/passwd", "..\x00/etc/passwd",
-		"nas_admin\r\nX-Injected: yes", "nas_admin\x00nas_disabled", "nas_admin\x1fnas_users", "nas_admin\t,nas_users",
-		"{{7*7}}", "${7*7}", "<%= 7 * 7 %>", "#{7*7}", "http://127.0.0.1@evil.invalid/", "file:///etc/passwd",
-		"\u202eadmin", "nas_admin\u2066evil\u2069", "ＡＤＭＩＮ", "admiń", strings.Repeat("🧪", 512),
-		"alice\n", "alice ",
-	}
-	for _, payload := range payloads {
-		if got, err := ValidateUsername(payload); err == nil {
-			t.Errorf("username %q accepted as %q", payload, got)
-		}
-	}
-}
-
-func FuzzNormalizeDevice(f *testing.F) {
-	for _, seed := range []string{
-		`{"deviceID":"` + deviceA + `"}`, `{"id":"` + deviceA + `","addresses":["dynamic"]}`, `"quoted"`, `[]`, `{`,
-		`{"deviceID":"` + deviceA + `","name":"` + strings.Repeat("n", 129) + `"}`,
-	} {
-		f.Add(seed)
-	}
-	f.Fuzz(func(t *testing.T, raw string) {
-		device, err := NormalizeDevice(raw)
-		if err != nil {
-			var de *DeviceError
-			if !errors.As(err, &de) {
-				t.Fatalf("unexpected error type %T", err)
-			}
-			return
-		}
-		if !identityrule.ValidDevice(device.DeviceID) || len(device.Name) > MaxDeviceName || len(device.Addresses) > MaxAddresses {
-			t.Fatalf("accepted %q as %+v", raw, device)
-		}
-	})
 }

@@ -3,19 +3,15 @@ package setupconfig
 import (
 	"encoding/json"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/firstrunrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
-)
-
-var (
-	reservationTokenRE = regexp.MustCompile(`^[0-9a-f]{32}$`)
-	jobIDRE            = regexp.MustCompile(`^[0-9a-f]{24}$`)
-	planDigestRE       = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	adminUsernameRE    = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
+	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 )
 
 // FirstStartRequest is the validated first-start systemd job request.
@@ -56,14 +52,14 @@ func ParseFirstStartRequest(text string) (*FirstStartRequest, error) {
 		return nil, setupErrorf("First-start job request contract is invalid")
 	}
 	request := &FirstStartRequest{}
-	matches := func(key string, re *regexp.Regexp) (string, bool) {
+	matches := func(key string, valid func(string) bool) (string, bool) {
 		s, ok := m[key].(string)
-		return s, ok && re.MatchString(s)
+		return s, ok && valid(s)
 	}
-	if request.ReservationToken, ok = matches("reservationToken", reservationTokenRE); !ok {
+	if request.ReservationToken, ok = matches("reservationToken", firstrunrule.ValidReservation); !ok {
 		return nil, setupErrorf("First-start reservation token is invalid")
 	}
-	if request.JobID, ok = matches("jobId", jobIDRE); !ok {
+	if request.JobID, ok = matches("jobId", firstrunrule.ValidJobID); !ok {
 		return nil, setupErrorf("First-start job identifier is invalid")
 	}
 	if config, isString := m["config"].(string); isString && filepath.IsAbs(config) {
@@ -71,7 +67,7 @@ func ParseFirstStartRequest(text string) (*FirstStartRequest, error) {
 	} else {
 		return nil, setupErrorf("First-start job configuration path is invalid")
 	}
-	if request.PlanDigest, ok = matches("planDigest", planDigestRE); !ok {
+	if request.PlanDigest, ok = matches("planDigest", setuprule.ValidDigest); !ok {
 		return nil, setupErrorf("First-start job plan digest is invalid")
 	}
 	devices, ok := m["devices"].([]any)
@@ -125,23 +121,9 @@ var administratorFields = []struct {
 	limit int
 }{{"username", 64}, {"name", 256}, {"email", 320}, {"password", 4096}}
 
-// validEmail is the first-start address shape: one non-space local part, "@",
-// and a domain with an interior dot, none of it containing "@" or whitespace.
+// validEmail also refuses the blanks outside ASCII.
 func validEmail(email string) bool {
-	if strings.IndexFunc(email, nascommon.IsPySpace) >= 0 || strings.Count(email, "@") != 1 {
-		return false
-	}
-	local, host, _ := strings.Cut(email, "@")
-	if local == "" {
-		return false
-	}
-	runes := []rune(host)
-	for i := 1; i < len(runes)-1; i++ {
-		if runes[i] == '.' {
-			return true
-		}
-	}
-	return false
+	return inputrule.Mail(email) && strings.IndexFunc(email, nascommon.IsPySpace) < 0
 }
 
 func parseAdministrator(value any) (Administrator, error) {
@@ -157,30 +139,21 @@ func parseAdministrator(value any) (Administrator, error) {
 	}
 	for _, f := range administratorFields {
 		s, ok := m[f.key].(string)
-		bad := !ok || s == "" || utf8.RuneCountInString(s) > f.limit
-		if !bad {
-			for _, r := range s {
-				if isControl(r) {
-					bad = true
-					break
-				}
-			}
-		}
-		if bad {
+		if !ok || !inputrule.Line(s) || utf8.RuneCountInString(s) > f.limit {
 			return Administrator{}, setupErrorf("Administrator %s must be a bounded nonempty single-line value", f.key)
 		}
 		fields[f.key] = s
 	}
 	switch {
-	case !adminUsernameRE.MatchString(fields["username"]):
-		return Administrator{}, setupErrorf("Administrator username is invalid")
-	case fields["username"] == "akadmin":
+	case identityrule.Reserved(fields["username"]):
 		return Administrator{}, setupErrorf("Administrator username is the reserved bootstrap identity")
+	case !firstrunrule.AdministratorOK(fields["username"]):
+		return Administrator{}, setupErrorf("Administrator username is invalid")
 	case !validEmail(fields["email"]):
 		return Administrator{}, setupErrorf("Administrator email is invalid")
 	case utf8.RuneCountInString(fields["password"]) < 12:
 		return Administrator{}, setupErrorf("Administrator password must contain at least 12 characters")
-	case strings.Contains(fields["password"], ":"):
+	case !inputrule.BasicPassword(fields["password"]):
 		return Administrator{}, setupErrorf("Administrator password must not contain a colon")
 	}
 	return Administrator{

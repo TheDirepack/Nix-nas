@@ -5,15 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"regexp"
 	"strings"
 	"unicode"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 )
-
-var nativeCredentialID = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
 
 type systemdAttachmentInput struct {
 	StorageResources map[string]struct{ Path string }
@@ -149,7 +147,7 @@ func (input systemdAttachmentInput) credentialLines(lines []string) ([]string, e
 			if optional {
 				return nil, fmt.Errorf("optional native-reference credential %q is not safely representable yet", id)
 			}
-			if !nativeCredentialID.MatchString(id) || seenIDs[id] {
+			if !inputrule.FileName(id, 128) || seenIDs[id] {
 				return nil, fmt.Errorf("invalid or duplicate native credential identifier %q", id)
 			}
 			seenIDs[id] = true

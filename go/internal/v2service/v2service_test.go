@@ -328,3 +328,33 @@ func TestOwned(t *testing.T) {
 		}
 	}
 }
+
+func TestPortClaims(t *testing.T) {
+	claims := []PortClaim{{Protocol: "tcp", First: 10, Last: 20, Service: "a"}, {Protocol: "udp", First: 30, Last: 30, Service: "b"}}
+	for _, c := range []struct {
+		protocol    string
+		first, last int
+		want        int
+	}{
+		{"tcp", 20, 25, 0}, {"tcp", 5, 10, 0}, {"tcp", 12, 13, 0}, {"tcp", 1, 99, 0}, {"tcp", 21, 40, -1}, {"udp", 10, 29, -1}, {"udp", 30, 30, 1},
+	} {
+		if got := Overlap(claims, PortClaim{Protocol: c.protocol, First: c.first, Last: c.last}); got != c.want {
+			t.Errorf("Overlap(%v) = %d", c, got)
+		}
+	}
+	if OtherOwner(claims, "a", "tcp", 15) != -1 || OtherOwner(claims, "b", "tcp", 15) != 0 || OtherOwner(claims, "b", "udp", 15) != -1 {
+		t.Error("OtherOwner does not name exactly another service on the port")
+	}
+}
+
+func TestOrdered(t *testing.T) {
+	edges := []Edge{{Service: 1, Target: 0}, {Service: 2, Target: 1}}
+	for _, c := range []struct {
+		rank []int
+		want int
+	}{{[]int{0, 1, 2}, -1}, {[]int{2, 1, 0}, 0}, {[]int{0, 1, 1}, 1}, {[]int{-1, 1, 2}, 0}, {[]int{0, 1}, 1}} {
+		if got := Ordered(c.rank, edges); got != c.want {
+			t.Errorf("Ordered(%v) = %d, want %d", c.rank, got, c.want)
+		}
+	}
+}

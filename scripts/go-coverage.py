@@ -82,6 +82,7 @@ FLOORS = {
     "internal/identity": 80.0,
     "internal/identityplan": 100.0,
     "internal/identityrule": 99.0,
+    "internal/inputrule": 100.0,
     "internal/keepass": 83.0,
     "internal/lineio": 80.0,
     "internal/nasdoctor": 80.0,

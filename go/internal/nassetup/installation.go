@@ -5,15 +5,15 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
+	"strings"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 )
 
 const enrollmentFile = "installation-enrollment"
 const startedFile = "installation-started"
 
 const missingInstallationEvidence = "Fresh installation enrollment could not be verified. First start is blocked. Recover setup state or the original first-run journal from a backup through the console or SSH."
-
-var installationIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\n$`)
 
 func readEnrollment(path string) (string, error) {
 	info, err := os.Lstat(path)
@@ -28,7 +28,7 @@ func readEnrollment(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !installationIDPattern.Match(raw) {
+	if id, ok := strings.CutSuffix(string(raw), "\n"); !ok || !inputrule.UUID(id, inputrule.LowerHex) {
 		return "", setupErrorf("Invalid installation marker at %s", path)
 	}
 	return string(raw), nil

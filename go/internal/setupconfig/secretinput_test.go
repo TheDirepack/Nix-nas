@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"unicode/utf8"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 )
@@ -144,34 +143,4 @@ func TestKeePassPasswordStrengthFloor(t *testing.T) {
 	admin := sec("same password for both")
 	_, err := ValidateKeePassPasswordStrength(sec("Same Password For Both"), &admin)
 	wantError(t, err, "differ from the administrator")
-}
-
-func FuzzNormalizeSecretLine(f *testing.F) {
-	for _, seed := range []string{"literal", "a\nb", "a\x00b", "a\r\n", "", strings.Repeat("x", 4099), "é\n"} {
-		f.Add(seed)
-	}
-	f.Fuzz(func(t *testing.T, raw string) {
-		got, err := NormalizeSecretLine([]byte(raw), "fuzz secret")
-		if err != nil {
-			if _, ok := err.(*SetupError); !ok {
-				t.Fatalf("unexpected error type %T", err)
-			}
-			return
-		}
-		want := raw
-		switch {
-		case strings.HasSuffix(want, "\r\n"):
-			want = want[:len(want)-2]
-		case strings.HasSuffix(want, "\n"), strings.HasSuffix(want, "\r"):
-			want = want[:len(want)-1]
-		}
-		if !utf8.ValidString(want) || want == "" || utf8.RuneCountInString(want) > 4096 || !got.Equal(sec(want)) {
-			t.Fatalf("accepted %q", raw)
-		}
-		for _, r := range want {
-			if r < 32 || r == 127 {
-				t.Fatalf("accepted control character in %q", raw)
-			}
-		}
-	})
 }

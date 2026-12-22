@@ -10,20 +10,17 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
 )
-
-var sessionUserID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.@-]{0,127}$`)
-var sessionUnit = regexp.MustCompile(`^[A-Za-z0-9_.@:-]+\.(service|target)$`)
-var sessionBinary = regexp.MustCompile(`^/[A-Za-z0-9_./+-]+$`)
 
 type sessionVolume struct {
 	Root           string `json:"root"`
@@ -106,19 +103,19 @@ func readSessionDescriptor(path string) (sessionDescriptor, error) {
 	if err := decodeDescriptor(io.LimitReader(file, maxBytes), &descriptor); err != nil {
 		return sessionDescriptor{}, fmt.Errorf("session descriptor or volume template fields are invalid: %w", err)
 	}
-	if descriptor.SchemaVersion != 3 || !v2ServiceID.MatchString(descriptor.ServiceID) || descriptor.RequiresUser == nil ||
+	if descriptor.SchemaVersion != 3 || !routerule.ValidID(descriptor.ServiceID) || descriptor.RequiresUser == nil ||
 		descriptor.Requires == nil || descriptor.After == nil || descriptor.Command == nil || descriptor.RunArgs == nil ||
 		descriptor.Image == "" || strings.HasPrefix(descriptor.Image, "-") {
 		return sessionDescriptor{}, errors.New("session descriptor fields are invalid")
 	}
 	for _, binary := range []string{descriptor.Podman, descriptor.Systemctl, descriptor.SystemdRun} {
-		if _, err := syspath.NewAbs(binary); err != nil || !sessionBinary.MatchString(binary) {
+		if !inputrule.Binary(binary) {
 			return sessionDescriptor{}, errors.New("session descriptor binary path is invalid")
 		}
 	}
 	for _, units := range [][]string{{descriptor.TargetUnit}, descriptor.Requires, descriptor.After} {
 		for _, unit := range units {
-			if !sessionUnit.MatchString(unit) || strings.HasPrefix(unit, "-") {
+			if !serviceOrTarget(unit) {
 				return sessionDescriptor{}, errors.New("session descriptor unit name is invalid")
 			}
 		}
@@ -300,12 +297,12 @@ func runSession(ctx context.Context, args []string, input io.Reader, stdout, std
 	}
 	var explicitUser bool
 	flags.Visit(func(key *flag.Flag) { explicitUser = explicitUser || key.Name == "user" })
-	if explicitUser && !sessionUserID.MatchString(instance.User) {
+	if explicitUser && !inputrule.Word(instance.User, inputrule.Alnum, inputrule.UserBytes, 128) {
 		fmt.Fprintln(stderr, "invalid session user identifier")
 		return 2
 	}
 	if positional {
-		if *config != "" || *explicitInstance != "" || !v2ServiceID.MatchString(instance.Service) {
+		if *config != "" || *explicitInstance != "" || !routerule.ValidID(instance.Service) {
 			fmt.Fprintln(stderr, "invalid Managed Services V2 session service identifier")
 			return 2
 		}

@@ -12,14 +12,15 @@ import (
 	"os"
 	"os/user"
 	"reflect"
-	"regexp"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/nasstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
+	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2store"
 )
 
@@ -121,15 +122,13 @@ func New(cfg Config) *Doctor {
 	}
 }
 
-var versionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?$`)
-
 func (d *Doctor) versionCheck() Check {
 	raw, err := os.ReadFile(d.cfg.VersionFile)
 	if err != nil {
 		return check("release.version", Critical, "Release version is unavailable").detail(err.Error())
 	}
 	version := strings.TrimSpace(string(raw))
-	if !versionPattern.MatchString(version) {
+	if !inputrule.Version(version) {
 		return check("release.version", Critical, "Release version is invalid").detail(version)
 	}
 	return check("release.version", OK, "Running source version "+version)
@@ -160,8 +159,6 @@ func readSetupFile(path string) (*setupFile, error) {
 	}
 	return &value, nil
 }
-
-var planDigestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 func (d *Doctor) setupChecks() []Check {
 	unreadable := func(err error) []Check {
@@ -213,7 +210,7 @@ func (d *Doctor) setupChecks() []Check {
 		switch {
 		case stateStatus == "complete" || stateStatus == "complete-unverified":
 			switch {
-			case state.PlanDigest == nil || !planDigestPattern.MatchString(*state.PlanDigest):
+			case state.PlanDigest == nil || !setuprule.ValidDigest(*state.PlanDigest):
 				checks = append(checks, check("setup.state", Critical, "Completed setup state has no valid plan digest"))
 			case stateStatus == "complete-unverified":
 				checks = append(checks, check("setup.state", Warning, "Setup completed without final host preflight").

@@ -11,14 +11,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
-)
 
-var desiredSHA256 = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+)
 
 type managedControl struct {
 	options                                offlineOptions
@@ -315,7 +314,7 @@ func runManagedControl(ctx context.Context, args []string, input io.Reader, stdo
 		fmt.Fprintln(stderr, controlUsage)
 		return 2
 	}
-	if arguments.revision != 0 && !desiredSHA256.MatchString(args[arguments.revision]) {
+	if arguments.revision != 0 && !inputrule.Exact(args[arguments.revision], inputrule.LowerHex, 64) {
 		fmt.Fprintln(stderr, "revision must be a lowercase SHA-256 digest")
 		return 2
 	}

@@ -24,6 +24,7 @@ negative_packages=(
   internal/hostfs
   internal/identityplan
   internal/identityrule
+  internal/inputrule
   internal/keepass
   internal/lineio
   internal/nassecrets
@@ -671,10 +672,17 @@ if ((check_negative && !failed)); then
 
   if [[ "$negative_job" == internal/cockpitapi ]]; then
     check_mutation auth '/^func (p PeerPolicy) Authorize/,/^}/ s/p\.haveCaddy && c\.uid == p\.caddyUID/c.uid == p.caddyUID/' 'c.uid == 0 || (p.haveCaddy && c.uid == p.caddyUID)'
-    check_mutation ids 's/if len(s) != 24 ||/if len(s) > 24 ||/' 'len(res.String()) == 24'
-    check_mutation ids 's/if len(s) != 64 ||/if len(s) > 64 ||/' 'len(res.String()) == 64'
+    check_mutation ids 's/Exact(s, inputrule.LowerHex, 24)/Exact(s, inputrule.Hex, 24)/' 'inputrule.ExactSpec(s, inputrule.LowerHex, 24)'
+    check_mutation ids 's/Exact(s, inputrule.LowerHex, 64)/Exact(s, inputrule.Hex, 64)/' 'inputrule.ExactSpec(s, inputrule.LowerHex, 64)'
+    check_mutation ids 's/Exact(s, inputrule.LowerHex, 48)/Exact(s, inputrule.LowerHex, 47)/' 'inputrule.ExactSpec(s, inputrule.LowerHex, 48)'
     check_mutation ids 's/if s != "off" && s != "on-demand" && s != "always" {/if false {/' 'res.String() == "off" || res.String() == "on-demand" || res.String() == "always"'
     check_mutation ids 's/if len(items) > 256 {/if len(items) > 257 {/' 'len(res.list) <= 256'
+    check_mutation ids '/^func NewServiceID/,/^}/ s/if !routerule.ValidID(s) {/if false {/' '(err == nil) == routerule.IDSpec(s)'
+    check_mutation ids '/^func NewActionName/,/^}/ s/if !routerule.ValidID(s) {/if false {/' 's == protectedRestartName || routerule.IDSpec(s)'
+    check_mutation ids 's/if s != "status" \&\& s != "diff" \&\& s != "log" {/if s == "" {/' 's == "status" || s == "diff" || s == "log"'
+    check_mutation ids 's/if s != "preview" \&\& s != "sync" \&\& s != "apply" {/if s == "" {/' 's == "preview" || s == "sync" || s == "apply"'
+    check_mutation ids '/^func NewNote/,/^}/ s/ || containsNUL(s) {/ {/' 'nulFree(s)'
+    check_mutation ids '/^func NewDevice(/,/^}/ s/ || containsNUL(s) {/ {/' 'nulFree(s)'
     finish_negative
   fi
 
@@ -828,6 +836,10 @@ if ((check_negative && !failed)); then
     check_mutation limits 's/return retain > 0 \&\& /return /' 'res == (retain > 0'
     check_mutation line 's/ || raw\[i\] == 0x7f {/ {/' 'raw[j] != 0x7f' 'Loop invariant might not be preserved'
     check_mutation recovery 's/return p.Status == "running" ||/return/' '"running" ==> res'
+    check_mutation topology 's/^\t\treturn 4$/\t\treturn 3/' 'res == minimumSpec(topology)'
+    check_mutation topology 's/case !create \&\& (devices != 0 || wipe):/case !create \&\& devices != 0:/' 'devices == 0 && !wipe'
+    check_mutation topology 's/case devices < least:/case devices < 1:/' 'devices >= minimumSpec(topology)'
+    check_mutation topology 's/ \&\& ashift <= 16 }/ \&\& ashift <= 17 }/' 'res == (9 <= ashift'
     finish_negative
   fi
 
@@ -1029,8 +1041,8 @@ if ((check_negative && !failed)); then
     check_mutation network 's/^\t\t} else if !bridge {/\t\t} else if false {/' 'res == NetworkSpec('
     check_mutation network 's/^\t\t\tif endpoints {/\t\t\tif false {/' 'res == NetworkSpec('
     check_mutation network '/^func ManagedBridge/,/^}/ s/ || runtime == "compose")$/)/' 'res == ManagedBridgeSpec(managed, runtime)'
-    check_mutation service 's/if mode != "passthrough" || !pciSelector(device) {/if !pciSelector(device) {/' 'res == AcceleratorSpec('
-    check_mutation service '/^func pciSelector/,/^}/ s/len(s) == 16/len(s) >= 16/' 'res == pciAt(s)'
+    check_mutation service 's/if mode != "passthrough" || !PCISelector(device) {/if !PCISelector(device) {/' 'res == AcceleratorSpec('
+    check_mutation service '/^func PCISelector/,/^}/ s/len(s) == 16/len(s) >= 16/' 'res == pciAt(s)'
     check_mutation service '/^func isHexByte/,/^}/ s/ || (.A. <= c \&\& c <= .F.)//' 'res == hexByteSpec(c)'
     check_mutation service 's/^\t\treturn WorkloadKind$/\t\treturn WorkloadOK/' 'res == WorkloadSpec('
     check_mutation service 's/^\tif condition != "started" \&\& condition != "ready" \&\& condition != "completed" {/\tif false {/' 'res == DependencySpec('
@@ -1042,6 +1054,9 @@ if ((check_negative && !failed)); then
     check_mutation service 's/^\tif v2policy.Contains(earlier, target) {/\tif false {/' 'res == DependencySpec('
     check_mutation service 's/^\tif enabled \&\& !targetEnabled {/\tif false {/' 'res == DependencySpec('
     check_mutation service 's/^\tif !known {/\tif false {/' 'res == DependencySpec('
+    check_mutation ports 's/claims\[i\].First <= c.Last \&\& c.First <= claims\[i\].Last/claims[i].First <= c.First \&\& c.First <= claims[i].Last/' '!overlaps(claims[j], c)' 'Loop invariant might not be preserved'
+    check_mutation ports 's/port <= c.Last \&\& c.Service != service {/port <= c.Last {/' 'claims[res].Service != service'
+    check_mutation order 's/rank\[e.Target\] >= rank\[e.Service\]/rank[e.Target] > rank[e.Service]/' 'Precedes(rank, edges[j])' 'Loop invariant might not be preserved'
     finish_negative
   fi
 
@@ -1152,6 +1167,32 @@ if ((check_negative && !failed)); then
   if [[ "$negative_job" == cmd/nas-unlock-api ]]; then
     check_mutation policy 's/if uid != 0 {/if uid != 1 {/' 'euid == 0'
     check_mutation policy 's/allowed = map\[uint32\]bool{0: true}/allowed = map[uint32]bool{0: true, 1: true}/' 'k == 0 || k == caddy'
+    finish_negative
+  fi
+
+  if [[ "$negative_job" == internal/inputrule ]]; then
+    check_mutation class "s/return isFile(b) || b == '@'/return isFile(b) || b == ' '/" 'res == In(c, b)'
+    check_mutation word 's/if !member(c, s\[i\]) {/if false {/' 'In(c, s[j])' 'Loop invariant might not be preserved'
+    check_mutation word 's/ || s\[len(s)-len(suffix):\] != suffix {/ {/' 'BetweenSpec(s, prefix, suffix, middle)'
+    check_mutation names 's/if !ok || !routerule.ValidID(service) {/if !ok {/' 'routerule.IDSpec(service)'
+    check_mutation names "s/ \&\& s\[0\] != '-' \&\& !isDotName(s)/ \&\& !isDotName(s)/" "s[0] != '-' && !dotName(s)"
+    check_mutation names '/^func FileName/,/^}/ s/ \&\& !isDotName(s)//' '!dotName(s)'
+    check_mutation names 's/return len(s) > 1 \&\& run(s, 0, len(s), BinaryBytes)/return len(s) > 1/' 'RunSpec(s, 0, len(s), BinaryBytes)'
+    check_mutation names 's/if !syspath.StartsComponent(s, i+1) {/if false {/' 'syspath.ComponentSpec(s, j+1)' 'Loop invariant might not be preserved'
+    check_mutation names 's/ || !member(Alnum, s\[i+1\]) {/ {/' 'In(Alnum, s[j+1])' 'Loop invariant might not be preserved'
+    check_mutation number 's/return hasDigit(s, at) \&\& runEnd/return runEnd/' 'res == exponentSpec(s, i)'
+    check_mutation number 's/if !inBase(kind, s\[i\]) {/if false {/' 'baseByte(kind, s[j])' 'Loop invariant might not be preserved'
+    check_mutation number "s/return s\[end\] == '-' \&\& end+1 < len(s) \&\& run/return end+1 < len(s) \&\& run/" 'res == VersionSpec(s)'
+    check_mutation device 's/ || !wordIn(s, 0, slash, Alnum, FileBytes) ||/ ||/' 'CDISpec(s, slash, equals)'
+    check_mutation quadlet '/^func Assigns/,/^}/ s/if (i == 0 || .*) \&\& assignsAt/if i == 0 \&\& assignsAt/' '!keyAt(s, j, key, open)' 'Loop invariant might not be preserved'
+    check_mutation quadlet '/^func HasSection/,/^}/ s/if i != 0 \&\& .* {/if i != 0 {/' '!sectionAt(s, j, name)' 'Loop invariant might not be preserved'
+    check_mutation quadlet '/^func skipGap/,/^}/ s/s\[n\] < 0x7f/s[n] <= 0x7f/' 'res == gapEnd(s, i)'
+    check_mutation quadlet 's/if lower(s\[i+k\]) != lower(word\[k\]) {/if s[i+k] != word[k] {/' 'res == wordAt(s, i, word)'
+    check_mutation compose 's/odd = !odd/odd = true/' 'dollars(s, i)%2 == 1' 'Loop invariant might not be preserved'
+    check_mutation field 's/if s\[i\] < 0x20 || s\[i\] == 0x7f {/if s[i] < 0x20 {/' 'lineByte(s[j])' 'Loop invariant might not be preserved'
+    check_mutation field "s/return Line(s) \&\& indexFrom(s, ':', 0) == len(s) }/return Line(s) }/" "absent(s, ':', 0, len(s))"
+    check_mutation field "s/ || indexFrom(s, '@', sign+1) != len(s) ||/ ||/" 'MailSpec(s, at, dot)'
+    check_mutation field 's/return len(s) > 5 \&\& .*/return len(s) > 5/' 'syspath.CleanSpec(s) && 5 < len(s)'
     finish_negative
   fi
 

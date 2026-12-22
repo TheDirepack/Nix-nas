@@ -10,15 +10,12 @@ import (
 	"maps"
 	"net/url"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 )
-
-var capabilityGroup = regexp.MustCompile(`^application\.[a-z][a-z0-9-]{0,63}\.[a-z][a-z0-9.-]{0,127}$`)
 
 type blueprintManifest struct {
 	SchemaVersion int                `json:"schemaVersion"`
@@ -60,7 +57,7 @@ func readBlueprintManifest(path string, optional bool) (blueprintManifest, error
 func validateBlueprintObjects(groups, applications []string) error {
 	seenGroups := make(map[string]bool)
 	for _, group := range groups {
-		if !capabilityGroup.MatchString(group) || seenGroups[group] {
+		if !capabilityGroup(group) || seenGroups[group] {
 			return errors.New("Authentik object manifest contains unsafe identifiers")
 		}
 		seenGroups[group] = true
@@ -157,7 +154,7 @@ func blueprintObjects(effective blueprintEffective, publicHost string) (map[stri
 			return nil, nil, errors.New("compiled effective state is missing capabilities")
 		}
 		for _, capability := range metadata.Capabilities {
-			if !capabilityGroup.MatchString(capability) || !strings.HasPrefix(capability, "application."+service+".") {
+			if _, own := routerule.OwnCapability(capability, service); !own {
 				return nil, nil, errors.New("canonical capability name is unsafe for its service")
 			}
 			if owner, found := groups[capability]; found && owner != service {

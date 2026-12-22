@@ -19,8 +19,6 @@ const (
 	maxSecretLineRunes  = secret.MaxLineRunes
 )
 
-func isControl(r rune) bool { return r < 32 || r == 127 }
-
 // NormalizeSecretLine accepts exactly one secret line, with at most one
 // trailing LF, CR or CRLF removed, and returns it as a Secret. The caller
 // keeps ownership of raw and should zero it.

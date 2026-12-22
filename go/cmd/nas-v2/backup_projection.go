@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
@@ -186,7 +187,7 @@ func projectBackup(state backupEffective) (backupProjection, error) {
 	var paths []string
 	seenPaths, seenDatasets, seenResticSources := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, id := range state.Derived.BackupResources {
-		if !v2ServiceID.MatchString(id) {
+		if !routerule.ValidID(id) {
 			return projection, errors.New("compiled backup resource identity is invalid")
 		}
 		resource, found := state.StorageResources[id]

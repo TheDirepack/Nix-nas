@@ -9,13 +9,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"unicode/utf8"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
@@ -364,18 +365,41 @@ func quadletPolicyLines(state quadletProjectionInput, network networkEffective, 
 	return slices.Concat([]string{"Network=" + reference}, publication, storage, credentials, quadletResourceLines(service.Resources), sandbox, accelerators), nil
 }
 
-var forbiddenQuadletSource = []struct {
-	pattern *regexp.Regexp
-	detail  string
-}{
-	{regexp.MustCompile(`(?mi)^\s*\[Install\]\s*$`), "contain an [Install] section"},
-	{regexp.MustCompile(`(?mi)^\s*ServiceName\s*=`), "override ServiceName"},
-	{regexp.MustCompile(`(?mi)^\s*Network\s*=`), "declare Network; V2 owns network policy"},
-	{regexp.MustCompile(`(?mi)^\s*PublishPort\s*=`), "declare PublishPort; V2 owns listener exposure"},
-	{regexp.MustCompile(`(?mi)^\s*PodmanArgs\s*=`), "declare PodmanArgs; V2 owns generated Podman flags"},
+// quadletKeys are the keys of a Quadlet source that V2 writes itself. An
+// entry ending in "*" stands for every key that starts with it.
+var quadletKeys = []struct{ key, detail string }{
+	{"ServiceName", "override ServiceName"},
+	{"Network", "declare Network; V2 owns network policy"},
+	{"PublishPort", "declare PublishPort; V2 owns listener exposure"},
+	{"PodmanArgs", "declare PodmanArgs; V2 owns generated Podman flags"},
 }
 
-var strictQuadletSourceKey = regexp.MustCompile(`(?mi)^\s*(?:ReadOnly|NoNewPrivileges|AddCapability|DropCapability|Tmpfs|AddDevice|Protect\w*|Private\w*|Restrict\w*|DeviceAllow|DevicePolicy|Privileged|SecurityOpt|UsernsMode|Rootfs|Init|Mount|Volume|SeccompProfile|LabelDisable|SecurityLabelDisable|Limit\w*)\s*=`)
+var strictQuadletKeys = []string{
+	"ReadOnly", "NoNewPrivileges", "AddCapability", "DropCapability", "Tmpfs", "AddDevice", "Protect*", "Private*",
+	"Restrict*", "DeviceAllow", "DevicePolicy", "Privileged", "SecurityOpt", "UsernsMode", "Rootfs", "Init", "Mount",
+	"Volume", "SeccompProfile", "LabelDisable", "SecurityLabelDisable", "Limit*",
+}
+
+func checkQuadletSource(text string, strict bool) error {
+	if inputrule.HasSection(text, "Install") {
+		return errors.New("managed Quadlet sources may not contain an [Install] section")
+	}
+	for _, owned := range quadletKeys {
+		if inputrule.Assigns(text, owned.key, false) {
+			return errors.New("managed Quadlet sources may not " + owned.detail)
+		}
+	}
+	if !strict {
+		return nil
+	}
+	for _, entry := range strictQuadletKeys {
+		key, open := strings.CutSuffix(entry, "*")
+		if inputrule.Assigns(text, key, open) {
+			return errors.New("managed Quadlet source declares container security fields that conflict with V2 strict sandboxing")
+		}
+	}
+	return nil
+}
 
 func readQuadletSource(appRoot, id, source string) (string, error) {
 	if filepath.Ext(source) != ".container" {
@@ -436,7 +460,7 @@ func renderQuadletSections(unit, container, service []string) string {
 
 func projectQuadlet(state quadletProjectionInput, network networkEffective, appRoot, id string) (string, error) {
 	service, found := state.Services[id]
-	if !found || !v2ServiceID.MatchString(id) {
+	if !found || !routerule.ValidID(id) {
 		return "", fmt.Errorf("Quadlet service %q is missing or invalid", id)
 	}
 	policy, err := quadletPolicyLines(state, network, id, service)
@@ -469,13 +493,8 @@ func projectQuadlet(state quadletProjectionInput, network networkEffective, appR
 		if err != nil {
 			return "", err
 		}
-		for _, forbidden := range forbiddenQuadletSource {
-			if forbidden.pattern.MatchString(text) {
-				return "", errors.New("managed Quadlet sources may not " + forbidden.detail)
-			}
-		}
-		if service.Sandbox.Mode == "strict" && strictQuadletSourceKey.MatchString(text) {
-			return "", errors.New("managed Quadlet source declares container security fields that conflict with V2 strict sandboxing")
+		if err := checkQuadletSource(text, service.Sandbox.Mode == "strict"); err != nil {
+			return "", err
 		}
 		if !strings.HasSuffix(text, "\n") {
 			text += "\n"

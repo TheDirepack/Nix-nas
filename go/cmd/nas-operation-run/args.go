@@ -2,9 +2,9 @@ package main
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/oplockrule"
 )
 
@@ -53,8 +53,6 @@ func (e *usageError) Error() string { return e.message }
 
 var longOptions = []string{"--help", "--action", "--class", "--validate-current", "--forward-termination"}
 
-var negativeNumber = regexp.MustCompile(`^-\d+$|^-\d*\.\d+$`)
-
 // optionLike mirrors argparse's classification of an argument as an option string.
 func optionLike(arg string) bool {
 	if len(arg) < 2 || arg[0] != '-' {
@@ -63,7 +61,7 @@ func optionLike(arg string) bool {
 	if strings.HasPrefix(arg, "--") && matchLong(arg) != "" {
 		return true
 	}
-	if negativeNumber.MatchString(arg) {
+	if inputrule.NegativeNumber(arg) {
 		return false
 	}
 	return !strings.Contains(arg, " ")

@@ -253,6 +253,7 @@ class GoToolingTests(unittest.TestCase):
                 "firststartrule",
                 "identityplan",
                 "identityrule",
+                "inputrule",
                 "nassecrets",
                 "opjournalrule",
                 "oplockrule",
@@ -274,6 +275,24 @@ class GoToolingTests(unittest.TestCase):
             if json.loads(job.read_text(encoding="utf-8")).get("check_consistency") is True
         }
         self.assertLessEqual(expected, enabled)
+
+    def test_input_is_admitted_by_proven_grammars_not_regular_expressions(self) -> None:
+        # The listed files rewrite or locate text whose result is validated afterwards.
+        transformations = {
+            "cmd/nas-cockpit-api/payload.go",
+            "cmd/nas-v2/compose_import.go",
+            "internal/identity/syncthing.go",
+            "internal/nascommon/systemd.go",
+        }
+        go = ROOT / "go"
+        found = {
+            path.relative_to(go).as_posix()
+            for directory in ("cmd", "internal")
+            for path in (go / directory).rglob("*.go")
+            if not path.name.endswith("_test.go")
+            and re.search(r"regexp\.(Must)?(Compile|Match)", path.read_text(encoding="utf-8"))
+        }
+        self.assertEqual(found, transformations, "admit new input with internal/inputrule")
 
     def test_ci_shards_run_every_proof_and_negative_control_once(self) -> None:
         go = ROOT / "go"

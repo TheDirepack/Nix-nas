@@ -12,17 +12,15 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 )
-
-var generationRevision = regexp.MustCompile(`^[0-9a-f]{40}(?:[0-9a-f]{24})?$`)
 
 const maxGenerationSlot = 9999
 
@@ -35,7 +33,7 @@ func generationName(revision string, slot int) string {
 
 func parseGenerationName(name string) (revision string, slot int, ok bool) {
 	revision, raw, hasSlot := strings.Cut(name, "-")
-	if !generationRevision.MatchString(revision) {
+	if !inputrule.Revision(revision) {
 		return "", 0, false
 	}
 	if !hasSlot {
@@ -60,7 +58,7 @@ func ensureRealDirectory(path string) error {
 }
 
 func reserveGeneration(root, revision string) (string, error) {
-	if !generationRevision.MatchString(revision) {
+	if !inputrule.Revision(revision) {
 		return "", fmt.Errorf("invalid desired-state Git revision %q", revision)
 	}
 	if err := os.MkdirAll(root, 0o755); err != nil { // #nosec G301 -- consumer groups traverse the generation parent
@@ -218,7 +216,7 @@ func (publication generationPublication) publishChecked(syncDirectory func(strin
 	if publication.Root == "" || publication.Generation == "" || publication.Current == "" {
 		return "", errors.New("generation publication requires its root, candidate, and current link")
 	}
-	if !generationRevision.MatchString(publication.ExpectedRevision) {
+	if !inputrule.Revision(publication.ExpectedRevision) {
 		return "", errors.New("invalid desired-state Git revision")
 	}
 	if publication.ExpectedRevision != publication.DesiredRevision {
