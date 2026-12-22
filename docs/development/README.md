@@ -7,7 +7,6 @@ This directory documents how the appliance is built and validated. It is intenti
 - [Managed Services V2 specification](managed-services-v2-spec.md) — the V2 application-definition and provisioning contract.
 - [Managed Services V2 Go port](managed-services-v2-go-port.md) — multicall layout and verification gates.
 - [Architecture](architecture.md) — major components, trust boundaries, and data flow.
-- [As-built architecture snapshot](architecture-model.md) and [later-change overlay](architecture-current-changes.md) — source-linked historical models and changes since their baseline.
 - [Non-negotiable invariants](invariants.md) — rules that code and configuration must preserve.
 - [Code map](code-map.md) — where a change belongs.
 - [Testing and validation](testing.md) — local, NixOS, VM, browser, and hardware validation.
