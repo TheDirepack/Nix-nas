@@ -243,38 +243,26 @@ class GoToolingTests(unittest.TestCase):
 
     def test_gobra_jobs_keep_consistency_checking_enabled(self) -> None:
         go = ROOT / "go"
-        expected = {"cmd/nas-v2"} | {
-            f"internal/{package}"
-            for package in (
-                "backuprule",
-                "config",
-                "firewallrule",
-                "firstrunrule",
-                "firststartrule",
-                "identityplan",
-                "identityrule",
-                "inputrule",
-                "nassecrets",
-                "opjournalrule",
-                "oplockrule",
-                "restorerule",
-                "routerule",
-                "setupkp",
-                "setuprule",
-                "staterule",
-                "txn",
-                "unlockapi",
-                "v2policy",
-                "v2request",
-                "v2service",
-            )
-        }
-        enabled = {
+        module = json.loads((go / "gobra-mod.json").read_text(encoding="utf-8"))
+        self.assertIs(module["default_job_cfg"]["check_consistency"], True)
+        # The pinned verifier reports "Local variable ... not found" for a
+        # deferred call that returns a value.
+        disabled = {
             job.parent.relative_to(go).as_posix()
             for job in go.glob("*/*/gobra.json")
-            if json.loads(job.read_text(encoding="utf-8")).get("check_consistency") is True
+            if json.loads(job.read_text(encoding="utf-8")).get("check_consistency", True) is not True
         }
-        self.assertLessEqual(expected, enabled)
+        self.assertEqual(
+            disabled,
+            {
+                "cmd/nas-setup-storage",
+                "cmd/nas-zfs",
+                "internal/hostfs",
+                "internal/secret",
+                "internal/stateio",
+                "internal/v2apply",
+            },
+        )
 
     def test_every_unproved_assumption_is_listed(self) -> None:
         # The register, docs/development/gobra-requirements.md, gives the reason
