@@ -3,7 +3,7 @@
 let
   cfg = config.nas;
   zfsControlRoot = "${cfg.zfsRoot}/nas-control";
-  desiredPath = "/var/lib/nas-control/services.yaml";
+  desiredPath = "/var/lib/nas-control/services";
   effectivePath = "/run/nas-control/effective.json";
   planPath = "/run/nas-control/plan.json";
   reconcilePendingPath = "/run/nas-control/reconcile.pending";
@@ -159,13 +159,13 @@ in
       "d ${guardStateDir} 0755 root root -"
     ];
     # The compiler records the exact desired revision while holding the same
-    # authority lock used to parse services.yaml. These environment variables
+    # authority lock used to parse the desired state. These environment variables
     # opt the production entry point into that history transaction.
     systemd.services.nas-managed-services-reconcile.environment.NAS_V2_HISTORY_REPOSITORY = historyRepoPath;
     systemd.services.nas-managed-services-reconcile.environment.NAS_V2_GIT_BIN = "${pkgs.git}/bin/git";
     systemd.services.nas-managed-services-reconcile.environment.NAS_V2_APPLY_BUDGET = budgetFile;
 
-    # Convert edge-triggered services.yaml notifications into a level-triggered
+    # Convert edge-triggered desired-state notifications into a level-triggered
     # pending marker. systemd.path rechecks PathExists when the oneshot exits,
     # so an edit that arrives while reconciliation is active cannot be lost.
     systemd.services.nas-managed-services-dirty = {

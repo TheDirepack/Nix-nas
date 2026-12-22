@@ -15,7 +15,7 @@ rollback; remote network restore remains unqualified until that path is tested.
 
 The installed registry contains only configuration that is both runtime-editable and useful to move as one small bundle:
 
-- Managed Services desired state (`/var/lib/nas-control/services.yaml`);
+- Managed Services desired state (`/var/lib/nas-control/services/`);
 - mutable CopyParty administrator configuration;
 - NetworkManager connection profiles when NAS networking is enabled;
 - Cockpit Scheduler state when that backend is selected.

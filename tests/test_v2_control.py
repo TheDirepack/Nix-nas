@@ -58,7 +58,7 @@ class ManagedServicesV2ControlTests(unittest.TestCase):
             result = control_call(desired, effective, "status", systemctl=systemctl)
             self.assertEqual(result.returncode, 1)
             self.assertEqual(result.stdout, "")
-            self.assertIn("unable to read Managed Services V2 authority", result.stderr)
+            self.assertIn("unable to read the desired authority", result.stderr)
             self.assertIn(str(desired), result.stderr)
             self.assertFalse(desired.parent.exists())
             self.assertFalse((root / "calls").exists())

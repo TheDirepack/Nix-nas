@@ -125,9 +125,9 @@ func TestApplyBudgetPreviousGenerationSharesTheBudget(t *testing.T) {
 }
 
 func TestChangedAuthorityIsRejectedBeforeCompilation(t *testing.T) {
-	raw := []byte(`{"schemaVersion":3,"services":{}}`)
+	revision := strings.Repeat("a", 64)
 	packet := filepath.Join(t.TempDir(), "budget.json")
-	if err := checkBudgetRevision(raw, ""); err != nil {
+	if err := checkBudgetRevision(revision, ""); err != nil {
 		t.Fatalf("no packet must disable the check: %v", err)
 	}
 	for _, digest := range []string{strings.Repeat("0", 64), ""} {
@@ -135,18 +135,18 @@ func TestChangedAuthorityIsRejectedBeforeCompilation(t *testing.T) {
 		if err := os.WriteFile(packet, body, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := checkBudgetRevision(raw, packet); err == nil || !strings.Contains(err.Error(), "changed after apply budgeting") {
+		if err := checkBudgetRevision(revision, packet); err == nil || !strings.Contains(err.Error(), "changed after apply budgeting") {
 			t.Fatalf("stale digest %q accepted: %v", digest, err)
 		}
 	}
-	body, _ := json.Marshal(map[string]string{"desiredSha256": desiredRevision(raw)})
+	body, _ := json.Marshal(map[string]string{"desiredSha256": revision})
 	if err := os.WriteFile(packet, body, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkBudgetRevision(raw, packet); err != nil {
+	if err := checkBudgetRevision(revision, packet); err != nil {
 		t.Fatalf("matching digest rejected: %v", err)
 	}
-	if err := checkBudgetRevision(raw, filepath.Join(filepath.Dir(packet), "missing.json")); err == nil {
+	if err := checkBudgetRevision(revision, filepath.Join(filepath.Dir(packet), "missing.json")); err == nil {
 		t.Fatal("a missing budget packet must fail closed")
 	}
 }

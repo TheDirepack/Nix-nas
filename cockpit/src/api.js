@@ -44,17 +44,35 @@ export function managedServicesDocument(spawn = globalThis.cockpit?.spawn) {
   return jsonResult(process);
 }
 
-export function replaceManagedServicesDocument(yaml, revision, spawn = globalThis.cockpit?.spawn) {
+const APPLICATION = /^[a-z][a-z0-9-]{0,63}$/;
+
+function replaceArguments(command, revision, application) {
+  const args = ["nas-managed-services-control", command, "-", sha256(revision, "Revision")];
+  if (application === null) return args;
+  if (!isApplicationName(application)) {
+    throw new Error("Invalid Managed Services V2 application file name.");
+  }
+  return [...args, application];
+}
+
+export function isApplicationName(value) {
+  return typeof value === "string" && APPLICATION.test(value);
+}
+
+// The application selects one file. It is null while the desired state is one file.
+export function replaceManagedServicesDocument(
+  yaml,
+  revision,
+  application,
+  spawn = globalThis.cockpit?.spawn,
+) {
   if (typeof yaml !== "string" || yaml.length === 0) {
     throw new Error("Managed Services V2 YAML must not be empty.");
   }
-  const process = requireSpawn(spawn)(
-    ["nas-managed-services-control", "replace-document", "-", sha256(revision, "Revision")],
-    {
-      superuser: "require",
-      err: "message",
-    },
-  );
+  const process = requireSpawn(spawn)(replaceArguments("replace-document", revision, application), {
+    superuser: "require",
+    err: "message",
+  });
   process.input(yaml);
   return jsonResult(process);
 }
@@ -62,13 +80,14 @@ export function replaceManagedServicesDocument(yaml, revision, spawn = globalThi
 export function replaceManagedServicesJsonDocument(
   document,
   revision,
+  application,
   spawn = globalThis.cockpit?.spawn,
 ) {
   if (document === null || typeof document !== "object" || Array.isArray(document)) {
     throw new Error("Managed Services V2 schema editor value must be an object.");
   }
   const process = requireSpawn(spawn)(
-    ["nas-managed-services-control", "replace-json-document", "-", sha256(revision, "Revision")],
+    replaceArguments("replace-json-document", revision, application),
     {
       superuser: "require",
       err: "message",
@@ -78,8 +97,16 @@ export function replaceManagedServicesJsonDocument(
   return jsonResult(process);
 }
 
+export function splitManagedServices(revision, spawn = globalThis.cockpit?.spawn) {
+  const process = requireSpawn(spawn)(
+    ["nas-managed-services-control", "split", sha256(revision, "Revision")],
+    {superuser: "require", err: "message"},
+  );
+  return jsonResult(process);
+}
+
 export function setManagedServiceMode(serviceId, mode, spawn = globalThis.cockpit?.spawn) {
-  if (typeof serviceId !== "string" || !/^[a-z][a-z0-9-]{0,63}$/.test(serviceId)) {
+  if (!isApplicationName(serviceId)) {
     throw new Error("Invalid Managed Services V2 service identifier.");
   }
   if (!new Set(["off", "on-demand", "always"]).has(mode)) {

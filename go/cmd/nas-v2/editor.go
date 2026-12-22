@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -12,19 +11,14 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
+	"github.com/TheDirepack/Nix-nas/go/internal/v2store"
 )
-
-const editorPreamble = "# Nix NAS Managed Services V2\n# This file is primarily edited by the Nix NAS GUI. Git stores its history.\n"
-
-func desiredRevision(raw []byte) string {
-	return fmt.Sprintf("%x", sha256.Sum256(raw))
-}
 
 func createDesiredFile(path string, raw []byte) error {
 	staging, err := os.CreateTemp(filepath.Dir(path), ".nas-v2-authority-")
@@ -43,91 +37,55 @@ func createDesiredFile(path string, raw []byte) error {
 	return syncArtifactDirectory(filepath.Dir(path))
 }
 
-func writeDesiredState(path, expected string, raw []byte, effective map[string]any) (map[string]any, error) {
-	lock, err := lockAuthority(path, -1)
+// changeDesiredState publishes a complete validated set of files. The revision
+// must be the one that the caller edited.
+func changeDesiredState(options offlineOptions, expected string, change func(v2store.Snapshot) (v2store.Files, error)) (map[string]any, error) {
+	path := options.spec
+	lock, err := v2store.Lock(path, -1)
 	if err != nil {
 		return nil, err
 	}
 	defer lock.Close()
-	prior, info, err := readDesiredFile(path)
+	current, err := v2store.Read(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist) && expected == "":
-		err = createDesiredFile(path, raw)
+		current = v2store.Snapshot{}
 	case err != nil:
 		return nil, err
 	case expected == "":
 		return nil, errors.New("desired-state revision is required to replace an existing authority")
-	case expected != desiredRevision(prior):
-		return nil, fmt.Errorf("desired-state revision conflict: expected %s, got %s", expected, desiredRevision(prior))
-	default:
-		err = replaceDesiredFile(path, info, prior, raw)
+	case expected != current.Revision():
+		return nil, fmt.Errorf("desired-state revision conflict: expected %s, got %s", expected, current.Revision())
+	}
+	files, err := change(current)
+	if err != nil {
+		return nil, err
+	}
+	document, err := v2spec.ParseFiles(files)
+	if err != nil {
+		return nil, err
+	}
+	effective, err := compileDocument(document, options, false)
+	if err != nil {
+		return nil, fmt.Errorf("desired-state update is invalid: %w", err)
+	}
+	if current.Files == nil {
+		if err := createDesiredFile(path, files[v2store.SingleName(path)]); err != nil {
+			return nil, err
+		}
+		current, err = v2store.Read(path)
+	} else {
+		current, err = current.Replace(files)
 	}
 	if err != nil {
 		return nil, err
 	}
-	servicesValue := effective["services"]
-	effectiveServices := servicesValue.(map[string]any)
-	return map[string]any{"ok": true, "authority": path, "revision": desiredRevision(raw),
-		"schemaVersion": effective["schemaVersion"], "services": len(effectiveServices)}, nil
-}
-
-func yamlValueNode(value any) (*yaml.Node, error) {
-	switch value := value.(type) {
-	case map[string]any:
-		node := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
-		for _, key := range slices.Sorted(maps.Keys(value)) {
-			keyNode, _ := yamlValueNode(key)
-			valueNode, err := yamlValueNode(value[key])
-			if err != nil {
-				return nil, err
-			}
-			node.Content = append( /*@ perm(1/2), @*/ node.Content, keyNode, valueNode)
-		}
-		return node, nil
-	case []any:
-		node := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
-		for _, item := range value {
-			child, err := yamlValueNode(item)
-			if err != nil {
-				return nil, err
-			}
-			node.Content = append( /*@ perm(1/2), @*/ node.Content, child)
-		}
-		return node, nil
-	case json.Number:
-		tag := "!!int"
-		if strings.ContainsAny(value.String(), ".eE") {
-			tag = "!!float"
-		}
-		return &yaml.Node{Kind: yaml.ScalarNode, Tag: tag, Value: value.String()}, nil
-	default:
-		var node /*@@@*/ yaml.Node
-		return &node, node.Encode(value)
-	}
-}
-
-func yamlEditBytes(node *yaml.Node) ([]byte, error) {
-	var buffer /*@@@*/ bytes.Buffer
-	encoder := yaml.NewEncoder(&buffer)
-	encoder.SetIndent(2)
-	err := encoder.Encode(node)
-	return buffer.Bytes(), errors.Join(err, encoder.Close())
-}
-
-func yamlMapEntry(node *yaml.Node, key string) *yaml.Node {
-	if node == nil || node.Kind != yaml.MappingNode {
-		return nil
-	}
-	for i := 0; i+1 < len(node.Content); i += 2 {
-		if node.Content[i].Value == key {
-			return node.Content[i+1]
-		}
-	}
-	return nil
+	return map[string]any{"ok": true, "authority": path, "revision": current.Revision(),
+		"schemaVersion": effective["schemaVersion"], "services": len(statusMap(effective["services"]))}, nil
 }
 
 func setYAMLMapEntry(node *yaml.Node, key string, value *yaml.Node) {
-	if current := yamlMapEntry(node, key); current != nil {
+	if current := v2store.MapEntry(node, key); current != nil {
 		value.HeadComment, value.LineComment, value.FootComment = current.HeadComment, current.LineComment, current.FootComment
 		value.Anchor = current.Anchor
 		if value.Tag == current.Tag && value.Kind == yaml.ScalarNode {
@@ -140,15 +98,15 @@ func setYAMLMapEntry(node *yaml.Node, key string, value *yaml.Node) {
 }
 
 func editableYAMLMap(parent *yaml.Node, key string, semantic map[string]any) (*yaml.Node, error) {
-	if current := yamlMapEntry(parent, key); current != nil && current.Kind == yaml.MappingNode {
+	if current := v2store.MapEntry(parent, key); current != nil && current.Kind == yaml.MappingNode {
 		return current, nil
 	}
-	replacement, err := yamlValueNode(semantic)
+	replacement, err := v2store.ValueNode(semantic)
 	if err != nil {
 		return nil, err
 	}
 	setYAMLMapEntry(parent, key, replacement)
-	return yamlMapEntry(parent, key), nil
+	return v2store.MapEntry(parent, key), nil
 }
 
 func applyModeToYAML(services *yaml.Node, id string, service map[string]any, mode string) error {
@@ -195,45 +153,33 @@ func applyModeToYAML(services *yaml.Node, id string, service map[string]any, mod
 	return nil
 }
 
-func editDesiredModes(path string, modes map[string]string, options offlineOptions) (map[string]any, error) {
-	ids := sortedStringKeys(modes)
-	result := map[string]any{"ok": true, "authority": path, "changed": ids}
-	if len(ids) == 0 {
-		return result, nil
-	}
-	lock, err := lockAuthority(path, -1)
-	if err != nil {
-		return nil, err
-	}
-	defer lock.Close()
-	raw, info, err := readDesiredFile(path)
-	if err != nil {
-		return nil, err
-	}
+// editModesInFile changes the modes of the services that one file owns.
+func editModesInFile(raw []byte, modes map[string]string, seen map[string]bool) ([]byte, error) {
 	semantic, document, err := v2spec.ParseWithNode(raw)
 	if err != nil {
 		return nil, err
 	}
-	servicesValue := semantic["services"]
-	services, ok := servicesValue.(map[string]any)
-	if !ok {
-		return nil, errors.New("managed services authority is missing its services mapping")
-	}
-	nodes, err := editableYAMLMap(document.Content[0], "services", services)
-	if err != nil {
-		return nil, err
-	}
-	for _, id := range ids {
-		serviceValue := services[id]
-		service, known := serviceValue.(map[string]any)
-		if !known || !v2ServiceID.MatchString(id) {
-			return nil, fmt.Errorf("unknown Managed Services V2 service %q", id)
+	services := statusMap(semantic["services"])
+	var nodes *yaml.Node
+	for _, id := range sortedStringKeys(modes) {
+		service := statusMap(services[id])
+		if service == nil {
+			continue
+		}
+		seen[id] = true
+		if nodes == nil {
+			if nodes, err = editableYAMLMap(document.Content[0], "services", services); err != nil {
+				return nil, err
+			}
 		}
 		if err := applyModeToYAML(nodes, id, service, modes[id]); err != nil {
 			return nil, err
 		}
 	}
-	rendered, err := yamlEditBytes(document)
+	if nodes == nil {
+		return raw, nil
+	}
+	rendered, err := v2store.Encode(document)
 	if err != nil {
 		return nil, err
 	}
@@ -245,60 +191,148 @@ func editDesiredModes(path string, modes map[string]string, options offlineOptio
 	if !reflect.DeepEqual(updated, semantic) {
 		return nil, errors.New("the selected mode edit would change other YAML values through a shared anchor")
 	}
-	if _, err := compileDocument(updated, options, false); err != nil {
-		return nil, fmt.Errorf("desired-state update is invalid: %w", err)
+	return rendered, nil
+}
+
+func editDesiredModes(modes map[string]string, options offlineOptions) (map[string]any, error) {
+	// @ share modes
+	ids := sortedStringKeys(modes)
+	result := map[string]any{"ok": true, "authority": options.spec, "changed": ids}
+	if len(ids) == 0 {
+		return result, nil
 	}
-	if err := replaceDesiredFile(path, info, raw, rendered); err != nil {
+	current, err := v2store.Read(options.spec)
+	if err != nil {
+		return nil, err
+	}
+	_, err = changeDesiredState(options, current.Revision(), func(current v2store.Snapshot) (v2store.Files, error) {
+		seen, files := map[string]bool{}, v2store.Files{}
+		for name, raw := range current.Files {
+			edited, err := editModesInFile(raw, modes, seen)
+			if err != nil {
+				return nil, err
+			}
+			files[name] = edited
+		}
+		for _, id := range ids {
+			if !seen[id] || !v2ServiceID.MatchString(id) {
+				return nil, fmt.Errorf("unknown Managed Services V2 service %q", id)
+			}
+		}
+		return files, nil
+	})
+	if err != nil {
 		return nil, err
 	}
 	result["effectiveModes"] = modes
 	return result, nil
 }
 
-func replaceDesiredInput(input io.Reader, options offlineOptions, expected string, jsonInput bool) (map[string]any, error) {
+func decodeJSONDocument(raw []byte) (map[string]any, []byte, error) {
+	var value /*@@@*/ map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&value); err != nil {
+		return nil, nil, err
+	}
+	if value == nil || decoder.Decode(new(any)) != io.EOF {
+		return nil, nil, errors.New("desired JSON input must be one object")
+	}
+	node, err := v2store.ValueNode(value)
+	if err != nil {
+		return nil, nil, err
+	}
+	rendered, err := v2store.Encode(node)
+	if err != nil {
+		return nil, nil, err
+	}
+	// The YAML parser owns number and depth rules for both input formats.
+	document, err := v2spec.Parse(rendered)
+	return document, append( /*@ perm(1/2), @*/ []byte(v2store.Preamble), rendered...), err
+}
+
+// applicationFile returns the file name of an application in the authority.
+func applicationFile(application string) (string, error) {
+	name := application + ".yaml"
+	if !v2request.AuthorityFile(name) {
+		return "", fmt.Errorf("invalid application file %q: use lowercase letters, digits and hyphens", application)
+	}
+	return name, nil
+}
+
+type documentInput struct {
+	// application selects one file. Empty input replaces the whole document.
+	revision, application string
+	json                  bool
+}
+
+func replaceDesiredInput(input io.Reader, options offlineOptions, request documentInput) (map[string]any, error) {
+	// @ share request
 	raw, err := v2spec.ReadYAML(input)
 	if err != nil {
 		return nil, err
 	}
-	if jsonInput {
-		var value /*@@@*/ map[string]any
-		decoder := json.NewDecoder(bytes.NewReader(raw))
-		decoder.UseNumber()
-		if err := decoder.Decode(&value); err != nil {
-			return nil, err
-		}
-		if value == nil || decoder.Decode(new(any)) != io.EOF {
-			return nil, errors.New("desired JSON input must be one object")
-		}
-		node, err := yamlValueNode(value)
-		if err != nil {
-			return nil, err
-		}
-		raw, err = yamlEditBytes(node)
-		if err != nil {
-			return nil, err
-		}
-		raw = append( /*@ perm(1/2), @*/ []byte(editorPreamble), raw...)
+	var document /*@@@*/ map[string]any
+	if request.json {
+		document, raw, err = decodeJSONDocument(raw)
+	} else {
+		document, err = v2spec.Parse(raw)
 	}
-	document, err := v2spec.Parse(raw)
 	if err != nil {
 		return nil, err
 	}
-	effective, err := compileDocument(document, options, false)
+	return changeDesiredState(options, request.revision, func(current v2store.Snapshot) (v2store.Files, error) {
+		single := v2store.SingleName(options.spec)
+		if !current.Split {
+			if request.application != "" && request.application+".yaml" != single {
+				return nil, errors.New("the desired state is one file; split it before editing application files")
+			}
+			return v2store.Files{single: raw}, nil
+		}
+		if request.application == "" {
+			if !request.json {
+				return nil, errors.New("the desired state has one file per application; name the application to replace")
+			}
+			return current.Distribute(document)
+		}
+		name, err := applicationFile(request.application)
+		if err != nil {
+			return nil, err
+		}
+		files := maps.Clone(current.Files)
+		files[name] = raw
+		return files, nil
+	})
+}
+
+func removeDesiredApplication(options offlineOptions, revision, application string) (map[string]any, error) {
+	name, err := applicationFile(application)
 	if err != nil {
 		return nil, err
 	}
-	return writeDesiredState(options.spec, expected, raw, effective)
+	return changeDesiredState(options, revision, func(current v2store.Snapshot) (v2store.Files, error) {
+		if _, present := current.Files[name]; !present || !current.Split {
+			return nil, fmt.Errorf("the desired state has no application file %q", name)
+		}
+		files := maps.Clone(current.Files)
+		delete(files, name)
+		return files, nil
+	})
+}
+
+func splitDesiredState(options offlineOptions, revision string) (map[string]any, error) {
+	return changeDesiredState(options, revision, v2store.Snapshot.SplitByApplication)
 }
 
 func runEditor(args []string, input io.Reader, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("editor", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	var options /*@@@*/ offlineOptions
-	flags.StringVar(&options.spec, "authority", "/var/lib/nas-control/services.yaml", "desired-state authority file")
+	flags.StringVar(&options.spec, "authority", v2store.DefaultPath, "desired-state authority")
 	flags.StringVar(&options.schema, "schema", "/etc/nas-control/managed-services-v3.schema.json", "V3 schema path")
 	flags.StringVar(&options.platform, "platform", "", "platform capability file")
 	expected := flags.String("revision", "", "expected authority SHA-256")
+	application := flags.String("application", "", "application file to edit")
 	effectivePath := flags.String("effective", "", "last generated effective model")
 	if len(args) == 0 || flags.Parse(args[1:]) != nil || flags.NArg() != 0 || !filepath.IsAbs(options.spec) {
 		return 2
@@ -313,12 +347,16 @@ func runEditor(args []string, input io.Reader, stdout, stderr io.Writer) int {
 	case "set-modes":
 		var modes /*@@@*/ map[string]string
 		if err = decodeDescriptor(io.LimitReader(input, 16<<20), &modes); err == nil && modes != nil {
-			result, err = editDesiredModes(options.spec, modes, options)
+			result, err = editDesiredModes(modes, options)
 		} else if err == nil {
 			err = errors.New("service modes must be a JSON object")
 		}
 	case "replace-yaml", "replace-json":
-		result, err = replaceDesiredInput(input, options, *expected, args[0] == "replace-json")
+		result, err = replaceDesiredInput(input, options, documentInput{revision: *expected, application: *application, json: args[0] == "replace-json"})
+	case "remove-application":
+		result, err = removeDesiredApplication(options, *expected, *application)
+	case "split":
+		result, err = splitDesiredState(options, *expected)
 	default:
 		err = errors.New("unknown editor action")
 	}

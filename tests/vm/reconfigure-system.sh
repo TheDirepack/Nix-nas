@@ -116,11 +116,11 @@ if [[ "$PACKAGE_UPGRADE" == 1 ]]; then
   install -d -m 0700 "$UPGRADE_STATE"
   [[ ! -e "$UPGRADE_STATE/config.sha256" ]] || fail "upgrade fixture already exists; use a fresh VM"
   # A non-semantic marker detects accidental reseeding of identical V2 defaults.
-  printf '\n# OS package upgrade preservation fixture\n' >> /var/lib/nas-control/services.yaml
+  printf '\n# OS package upgrade preservation fixture\n' >> /var/lib/nas-control/services/cockpit.yaml
   printf 'package-upgrade-data\n' > /tank/shares/package-upgrade-sentinel
   (
     umask 077
-    sha256sum /var/lib/nas-control/services.yaml \
+    sha256sum /var/lib/nas-control/services/*.yaml \
       /var/lib/nas-control-plane/nas-secrets/NAS.kdbx \
       /var/lib/nas-first-start/first-run.json \
       /var/lib/nas-setup/local-administrator.json \

@@ -171,6 +171,7 @@ The tiers describe required coverage. Every package with a `gobra.json` (§3.1) 
 | GOBRA-V2-15 | Caddy header values | `v2request.SafeHeaderValue`, called from `cmd/nas-v2` `caddy.go` | accepted values contain no NUL, LF or CR, and every `{` begins `RequestPlaceholder` (`{http.request.`), so no other placeholder namespace (`{env.*}`, `{file.*}`) can copy a server secret into an upstream header | none | A |
 | GOBRA-V2-16 | Sandbox mount values (#263) | `v2request.SafeSandboxMount`, used by `validateSandboxPath` | rejects exactly the filesystem root and paths containing a colon. Systemd, OCI and Quadlet all use this gate before constructing mount directives. | Absolute path and protected-prefix checks remain separate. | A |
 | GOBRA-V2-17 | Blueprint scalar characters (#277) | `v2request.SafeBlueprintRune`, used by `quotedBlueprint` | excludes C0, DEL, C1 and Unicode line and paragraph separators. Invalid portal titles cause the renderer to abort before publishing. | Go supplies decoded runes. The blueprint generation test checks publication behavior. | A |
+| GOBRA-V2-18 | Desired-state file names | `v2request.AuthorityFile`, used by `v2store` and by `applicationFile` in `cmd/nas-v2` | accepted names have 6 to 69 bytes, start with a lowercase letter, contain only lowercase letters, digits and hyphens before the `.yaml` suffix, and so cannot be hidden, absolute or leave the directory. | none | A |
 
 ### 2.5 Unlock API, Cockpit dispatcher and setup (group G5)
 
@@ -675,6 +676,7 @@ Each group edits only its own subsection. Format: `ID | mutation | reported erro
 | GOBRA-V2-13, systemctl unit arguments | Remove the leading hyphen check | Gobra rejects the operand postcondition. |
 | GOBRA-V2-14, rollback claim | Accept every armed command | Gobra rejects the command-match postcondition. |
 | GOBRA-V2-14, execution after persistence | Permit execution after claiming without successful persistence | The execution admission postcondition fails. Checked by `--check-negative`. |
+| GOBRA-V2-18, desired-state file names | Accept a name that starts below `a`; accept `/` in the stem | Postcondition `'a' <= name[0]` might not hold; the character invariant might not be preserved. Checked by `--check-negative`. |
 | GOBRA-STATE-04, member name | `Member` skips `ValidMemberName` | Postcondition might not hold: `err == nil ==> syspath.RelSpec(name) && …`. Checked by `--check-negative`. |
 | GOBRA-STATE-04, duplicate member | `Member` skips the duplicate check | Postcondition might not hold: `… && !old(e.Seen(name))`. Checked by `--check-negative`. |
 | GOBRA-STATE-04, negative size | `Member` accepts `size < 0` | Precondition of call `finishFile(…)` might not hold: `0 <= size`. Checked by `--check-negative`. |

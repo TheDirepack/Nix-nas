@@ -21,7 +21,6 @@ from tests.v2_reference import nas_v2_caddy as caddy  # noqa: E402
 from tests.v2_reference import nas_v2_network as net  # noqa: E402
 from tests import v2_reference_spec as spec  # noqa: E402
 from tests import v2_reconcile_native as sysrec  # noqa: E402
-from tests.test_v2_bootstrap import seed_authority  # noqa: E402
 
 try:
     from hypothesis import HealthCheck, given, settings, strategies as st
@@ -227,51 +226,6 @@ class V2SeedGenerationTests(unittest.TestCase):
         }
         with self.assertRaisesRegex(spec.ManagedServicesV2Error, "Duplicate"):
             spec.compile_document(dup_doc, self.schema)
-
-    def test_bootstrap_consumes_marker_only_on_fresh_stub(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            desired = root / "services.yaml"
-            seed = root / "seed.yaml"
-            marker = root / ".initial-seed"
-            desired.write_text("schemaVersion: 3\nservices: {}\n", encoding="utf-8")
-            marker.touch()
-            seed.write_text(
-                "schemaVersion: 3\nservices:\n  demo:\n    name: Demo\n    workload: {kind: daemon}\n    runtime: {type: systemd, unit: demo.service}\n",
-                encoding="utf-8",
-            )
-            result = seed_authority(desired=desired, seed=seed, marker=marker, schema=SCHEMA, platform=None)
-            self.assertTrue(result["changed"])
-            self.assertEqual(result["reason"], "initial-seed")
-            self.assertFalse(marker.exists())
-            marker.touch()
-            seed.write_text(
-                "schemaVersion: 3\nservices:\n  new:\n    name: New\n    workload: {kind: daemon}\n    runtime: {type: systemd, unit: new.service}\n",
-                encoding="utf-8",
-            )
-            result2 = seed_authority(desired=desired, seed=seed, marker=marker, schema=SCHEMA, platform=None)
-            self.assertFalse(result2["changed"])
-            self.assertIn(result2["reason"], ("authority-exists", "authority-created-concurrently"))
-            self.assertIn("demo:", desired.read_text(encoding="utf-8"))
-            self.assertNotIn("new:", desired.read_text(encoding="utf-8"))
-
-    def test_invalid_seed_never_replaces_stub_or_consumes_marker(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            desired = root / "services.yaml"
-            seed = root / "seed.yaml"
-            marker = root / ".initial-seed"
-            original = "schemaVersion: 3\nservices: {}\n"
-            desired.write_text(original, encoding="utf-8")
-            marker.touch()
-            seed.write_text(
-                'schemaVersion: 3\nservices:\n  bad:\n    name: Bad\n    workload: {kind: daemon}\n    runtime: {type: systemd, unit: ""}\n',
-                encoding="utf-8",
-            )
-            with self.assertRaises(Exception):
-                seed_authority(desired=desired, seed=seed, marker=marker, schema=SCHEMA, platform=None)
-            self.assertEqual(desired.read_text(encoding="utf-8"), original)
-            self.assertTrue(marker.exists())
 
 
 class V2NestedRouteCaddyTests(unittest.TestCase):

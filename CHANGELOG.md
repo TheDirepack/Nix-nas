@@ -6,7 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Changed
+
+- Managed Services V2 has one file per application in `/var/lib/nas-control/services/`. One revision, one Git commit and one rollback cover all files, and a change of several files is published in one step. A new appliance starts with separate files. An existing `services.yaml` moves to the new path with its bytes, revision and history unchanged; `nas-managed-services-control split` or the Cockpit editor then gives each service its own file.
+- The Cockpit editor edits and adds one application at a time. `replace-document` takes the application name, and `remove-application` removes one.
+
 ### Security
+
+- Two desired-state documents that define the same entry are rejected. The offline commands used the last one without a message.
 
 - Serve uploaded CopyParty HTML as plain text, including files reached through existing volumes or share links.
 

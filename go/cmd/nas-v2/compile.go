@@ -10,8 +10,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
+	"github.com/TheDirepack/Nix-nas/go/internal/v2store"
 )
 
 var managedSchemaSHA256 string
@@ -39,7 +41,7 @@ func initialOfflineOptions() offlineOptions {
 		platform = ""
 	}
 	return offlineOptions{
-		spec:     environmentOr("NAS_V2_DESIRED", environmentOr("NAS_V2_SPEC", "/var/lib/nas-control/services.yaml")),
+		spec:     environmentOr("NAS_V2_DESIRED", environmentOr("NAS_V2_SPEC", v2store.DefaultPath)),
 		schema:   environmentOr("NAS_V2_SCHEMA", "/etc/nas-control/managed-services-v3.schema.json"),
 		platform: platform,
 	}
@@ -102,14 +104,30 @@ func readInstalledSchema(path string) ([]byte, error) {
 	return raw, nil
 }
 
+// readOfflineDocument accepts the same files as the live authority. The
+// selected path itself may be a symbolic link, such as a Nix build result.
+func readOfflineDocument(path string) (map[string]any, string, error) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil, "", err
+	}
+	snapshot, err := v2store.Read(resolved)
+	if err != nil {
+		return nil, "", err
+	}
+	document, err := snapshot.Document()
+	return document, snapshot.Revision(), err
+}
+
 func runOffline(command string, args []string, input io.Reader, stdout, stderr io.Writer) int {
 	options /*@@@*/ := initialOfflineOptions()
 	flags := flag.NewFlagSet("nas-v2 "+command, flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	fromStdin := command == "compile-snapshot" || command == "validate-snapshot"
-	if !fromStdin {
-		flags.StringVar(&options.spec, "spec", options.spec, "path to desired YAML or a directory of documents")
+	if fromStdin {
+		options.spec = ""
 	}
+	flags.StringVar(&options.spec, "spec", options.spec, "path to desired YAML or a directory of documents")
 	flags.StringVar(&options.schema, "schema", options.schema, "path to the V3 JSON Schema")
 	flags.StringVar(&options.platform, "platform", options.platform, "path to the platform capability inventory")
 	flags.StringVar(&options.output, "output", "", "output JSON file")
@@ -132,15 +150,17 @@ func runOffline(command string, args []string, input io.Reader, stdout, stderr i
 		return 2
 	}
 	var document map[string]any
-	var snapshot []byte
+	var revision string
 	var err error
-	if fromStdin {
-		snapshot, err = v2spec.ReadYAML(input)
-		if err == nil {
-			document, err = v2spec.Parse(snapshot)
+	if options.spec == "" {
+		var raw []byte
+		if raw, err = v2spec.ReadYAML(input); err == nil {
+			digest /*@@@*/ := sha256.Sum256(raw)
+			revision = hex.EncodeToString(digest[:])
+			document, err = v2spec.Parse(raw)
 		}
 	} else {
-		document, err = v2spec.Read(options.spec)
+		document, revision, err = readOfflineDocument(options.spec)
 	}
 	var effective map[string]any
 	if err == nil {
@@ -154,8 +174,7 @@ func runOffline(command string, args []string, input io.Reader, stdout, stderr i
 		case "plan":
 			output = v2spec.Plan(effective)
 		case "compile-snapshot":
-			digest /*@@@*/ := sha256.Sum256(snapshot)
-			provenance := map[string]string{"desiredSha256": hex.EncodeToString(digest[:])}
+			provenance := map[string]string{"desiredSha256": revision}
 			effective["provenance"] = provenance
 			plan := v2spec.Plan(effective)
 			plan["provenance"] = provenance

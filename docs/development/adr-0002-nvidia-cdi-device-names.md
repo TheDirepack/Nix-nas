@@ -23,7 +23,7 @@ does not exist, while the UUID name always describes the right one.
 
 Two requirements pull in opposite directions:
 
-1. `services.yaml` may declare an accelerator explicitly as `nvidia.com/gpu=<index>`
+1. The desired state may declare an accelerator explicitly as `nvidia.com/gpu=<index>`
    (accepted by the V3 schema and emitted verbatim into Compose overrides and
    Quadlet units). Those declarations keep working only while index names exist.
 2. The inventory V2 advertises must identify the *physical* GPU, which only the
@@ -65,7 +65,7 @@ names.
 
 Dropping the index strategy and advertising UUID names exclusively gives one
 identity per GPU, but it makes every existing explicit
-`nvidia.com/gpu=<index>` declaration in `services.yaml` unresolvable. The schema
+`nvidia.com/gpu=<index>` declaration in the desired state unresolvable. The schema
 still accepts it and the projections still emit it verbatim, so the failure
 surfaces at container start rather than at validation: the runtime cannot find
 the CDI device and the application does not start. On a host whose generator has
@@ -78,7 +78,7 @@ device at all.
 
 - The advertised name identifies the physical GPU even when driver minors are
   non-contiguous.
-- Explicit index declarations keep working, with no schema or services.yaml
+- Explicit index declarations keep working, with no schema or desired-state
   migration.
 - Quantity counting counts each physical GPU once; requests above the physical
   count fail closed.

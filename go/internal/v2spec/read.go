@@ -2,10 +2,12 @@ package v2spec
 
 import (
 	"errors"
+	"fmt"
 	"io"
-	"os"
-	"path/filepath"
-	"strings"
+	"maps"
+	"slices"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 )
 
 // ReadYAML reads a bounded snapshot of a desired-state document.
@@ -20,62 +22,71 @@ func ReadYAML(input io.Reader) ([]byte, error) {
 	return data, nil
 }
 
-func readSpecFile(path string) (map[string]any, error) {
-	file, err := os.Open(path) // #nosec G304 -- path is the explicitly selected desired document
-	if err != nil {
-		return nil, documentError("io-read", "$", err)
+// ParseFiles combines the files of one authority into a single document. The
+// files share one size and node budget. Every entry has exactly one owner, so
+// two files cannot silently override each other.
+func ParseFiles(files map[string][]byte) (map[string]any, error) {
+	if len(files) == 0 {
+		return nil, documentError("yaml-empty", "$", errors.New("desired state directory contains no YAML files"))
 	}
-	defer file.Close()
-	data, err := ReadYAML(file)
-	if err != nil {
-		return nil, err
-	}
-	return Parse(data)
-}
-
-func Read(path string) (map[string]any, error) {
-	info, err := os.Stat(path)
-	if err != nil {
-		return nil, documentError("io-read", "$", err)
-	}
-	if !info.IsDir() {
-		return readSpecFile(path)
-	}
-	entries, err := os.ReadDir(path)
-	if err != nil {
-		return nil, documentError("io-read", "$", err)
-	}
-	result := make(object)
-	found := false
-	for _, entry := range entries {
-		extension := strings.ToLower(filepath.Ext(entry.Name()))
-		if extension != ".yaml" && extension != ".yml" {
-			continue
+	size, budget := 0, v2request.MaxYAMLNodes
+	result, owners := make(object), map[string]string{}
+	claim := func(location, name string) error {
+		if owner, taken := owners[location]; taken {
+			return documentError("duplicate-entry", location, fmt.Errorf("defined in both %s and %s", owner, name))
 		}
-		filename := filepath.Join(path, entry.Name())
-		info, err := os.Stat(filename)
-		if err != nil || !info.Mode().IsRegular() {
-			continue
+		owners[location] = name
+		return nil
+	}
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		if size += len(files[name]); size > maxYAMLBytes {
+			return nil, documentError("yaml-size", "$", errors.New("desired YAML exceeds 16 MiB"))
 		}
-		document, err := readSpecFile(filename)
+		document, _, err := parseYAMLDocument(files[name], false, &budget)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+		if len(files) > 1 && document["schemaVersion"] == nil {
+			return nil, fmt.Errorf("%s: %w", name, documentError("schema", "$.schemaVersion", errors.New("schemaVersion is required")))
 		}
 		for key, value := range document {
-			previousValue, oldObject := result[key].(object)
-			incoming, newObject := value.(object)
-			if oldObject && newObject {
-				for name, item := range incoming {
-					previousValue[name] = item
+			previous, present := result[key]
+			if key == "schemaVersion" {
+				if present && previous != value {
+					return nil, documentError("duplicate-entry", "$.schemaVersion", fmt.Errorf("%s uses a different schema version", name))
 				}
-			} else {
 				result[key] = value
+				continue
+			}
+			section, isSection := value.(object)
+			if Section(key) && !isSection && len(files) > 1 {
+				return nil, fmt.Errorf("%s: %w", name, documentError("schema", "$."+key, errors.New("must be a mapping")))
+			}
+			if !isSection || !Section(key) {
+				if err := claim("$."+key, name); err != nil {
+					return nil, err
+				}
+				result[key] = value
+				continue
+			}
+			merged, _ := previous.(object)
+			if merged == nil {
+				merged = make(object)
+				result[key] = merged
+			}
+			for id, entry := range section {
+				if err := claim("$."+key+"."+id, name); err != nil {
+					return nil, err
+				}
+				merged[id] = entry
 			}
 		}
-		found = true
-	}
-	if !found {
-		return nil, documentError("yaml-empty", "$", errors.New("desired state directory contains no YAML files"))
 	}
 	return result, nil
 }
+
+// Sections lists the document maps whose entries can live in different files.
+var Sections = []string{"storageResources", "credentials", "networkProfiles", "services"}
+
+// Section reports whether key is one of Sections.
+func Section(key string) bool { return slices.Contains(Sections, key) }

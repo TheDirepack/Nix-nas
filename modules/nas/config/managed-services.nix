@@ -3,7 +3,7 @@
 let
   cfg = config.nas;
   zfsControlRoot = "${cfg.zfsRoot}/nas-control";
-  desiredPath = "/var/lib/nas-control/services.yaml";
+  desiredPath = "/var/lib/nas-control/services";
   schemaPath = "/etc/nas-control/managed-services-v3.schema.json";
   platformBasePath = "/etc/nas-control/platform-capabilities.json";
   platformPath = "/run/nas-control/platform-capabilities.json";
@@ -58,20 +58,6 @@ let
 
     ${pkgs.coreutils}/bin/install -d -m 0750 -o root -g nas-operations ${zfsControlRoot}
     ${pkgs.coreutils}/bin/install -d -m 0750 -o root -g nas-operations ${zfsControlRoot}/apps
-
-    if [ ! -e ${lib.escapeShellArg desiredPath} ]; then
-      ${pkgs.coreutils}/bin/install -d -m 0750 -o root -g nas-operations "$(dirname ${lib.escapeShellArg desiredPath})"
-      tmp="$(${pkgs.coreutils}/bin/mktemp "$(dirname ${lib.escapeShellArg desiredPath})/.services.yaml.XXXXXX")"
-      trap '${pkgs.coreutils}/bin/rm -f "$tmp"' EXIT
-      ${pkgs.coreutils}/bin/cat > "$tmp" <<'YAML'
-    schemaVersion: 3
-    services: {}
-    YAML
-      ${pkgs.coreutils}/bin/chown root:nas-operations "$tmp"
-      ${pkgs.coreutils}/bin/chmod 0640 "$tmp"
-      ${pkgs.coreutils}/bin/mv -n "$tmp" ${lib.escapeShellArg desiredPath}
-      trap - EXIT
-    fi
   '';
 in
 {

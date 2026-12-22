@@ -93,7 +93,7 @@ let
 
   # These are host/request-routing substrate that Caddy may require directly.
   # Application backends whose lifecycle is managed by V2 must not appear here:
-  # the finite V2 reconcile transaction starts/stops those from services.yaml.
+  # the finite V2 reconcile transaction starts/stops those from the desired state.
   caddyBackendUnits = [
     "authentik.service"
     "authentik-worker.service"
@@ -102,7 +102,7 @@ let
 
   # Secret activation owns only host/security substrate. In particular, do not
   # add V2-managed application services or V2 jobs here: Requires= on this
-  # target would bypass their mutable services.yaml lifecycle state.
+  # target would bypass their mutable desired lifecycle state.
   protectedServiceUnits = [
     "nas-zfs-mount-guard.service"
     "postgresql.service"

@@ -18,6 +18,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
+	"github.com/TheDirepack/Nix-nas/go/internal/v2store"
 )
 
 const (
@@ -136,7 +137,7 @@ func (guard rollbackGuard) write(record *guardRecord) error {
 // @ requires fn != nil && fn implements recordAction
 func (guard rollbackGuard) transaction(fn func(*guardRecord) error) (err error) {
 	// @ share err
-	lock /*@@@*/, err := lockAuthority(guard.path(), -1)
+	lock /*@@@*/, err := v2store.Lock(guard.path(), -1)
 	if err != nil {
 		return err
 	}

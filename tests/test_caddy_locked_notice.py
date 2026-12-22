@@ -11,6 +11,8 @@ import tempfile
 import textwrap
 import unittest
 
+from tests.go_binaries import binary
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 BOOTSTRAP_NIX = ROOT / "modules/nas/config/caddy-bootstrap.nix"
 NOTICE = ROOT / "web/locked/index.html"
@@ -71,11 +73,12 @@ class SelectorHarness:
             "${activeCaddyPath}": str(self.active),
             "${managedPath}": str(root / "caddy-managed.conf"),
             "${planPath}": str(root / "plan.json"),
-            "${desiredPath}": str(root / "services.yaml"),
-            "${authorityLockPath}": str(root / "services.lock"),
+            "${desiredPath}": str(root / "services"),
+            "${authorityLockPath}": str(root / ".services.lock"),
             "${historyRepoPath}": str(root / "history.git"),
             "${bootstrapCaddyfile}": "BOOTSTRAP",
             "${lockedCaddyfile}": "LOCKED",
+            "${nasInternal.nasV2}/bin/nas-v2": str(binary("nas-v2")),
             "${lib.escapeShellArg fullCaddyImport}": "'import FULL'",
             "${lib.escapeShellArg selectorLockPath}": str(root / "selector.lock"),
             "${secretRoot}": str(self.secrets),
@@ -114,29 +117,16 @@ class SelectorHarness:
 
     def publish_generated_revision(self) -> None:
         """Create the applied desired-state revision the selector requires for full routes."""
-        desired = self.root / "services.yaml"
-        desired.write_text("services: {}\n", encoding="utf-8")
-        (self.root / "services.lock").write_text("", encoding="utf-8")
+        desired = self.root / "services"
+        desired.mkdir()
+        for name in ("photos", "music"):
+            (desired / f"{name}.yaml").write_text("schemaVersion: 3\n", encoding="utf-8")
         (self.root / "caddy-managed.conf").write_text("(nas_v2_managed_paths) {\n}\n", encoding="utf-8")
-        git = ["git", "--git-dir", str(self.root / "history.git"), "--work-tree", str(self.root)]
-        environment = {
-            "PATH": "/usr/bin:/bin",
-            "GIT_AUTHOR_NAME": "test",
-            "GIT_AUTHOR_EMAIL": "test@example.test",
-            "GIT_COMMITTER_NAME": "test",
-            "GIT_COMMITTER_EMAIL": "test@example.test",
-        }
-        subprocess.run(
-            ["git", "init", "--quiet", "--bare", str(self.root / "history.git")], check=True, env=environment
-        )
-        subprocess.run([*git, "add", "services.yaml"], check=True, env=environment)
-        subprocess.run([*git, "commit", "--quiet", "-m", "desired"], check=True, env=environment)
-        # The Go history writer creates Git objects directly and never writes an index.
-        (self.root / "history.git" / "index").unlink()
-        revision = subprocess.run(
-            [*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True, env=environment
-        ).stdout.strip()
-        subprocess.run([*git, "update-ref", "refs/nas/applied", revision], check=True, env=environment)
+        history = [binary("nas-v2"), "history", "--authority", str(desired)]
+        history += ["--repository", str(self.root / "history.git")]
+        recorded = subprocess.run([*history, "record"], check=True, capture_output=True, text=True)
+        revision = json.loads(recorded.stdout)["head"]
+        subprocess.run([*history, "mark-applied"], check=True, capture_output=True)
         (self.root / "plan.json").write_text(json.dumps({"desiredRevision": revision}), encoding="utf-8")
 
     def calls(self) -> list[str]:
@@ -189,7 +179,7 @@ class LockedSelectionTests(unittest.TestCase):
     def test_edited_authority_falls_back_to_bootstrap(self) -> None:
         harness = self.harness(reconcile_status=0)
         harness.publish_generated_revision()
-        (harness.root / "services.yaml").write_text("# unrecorded edit\nservices: {}\n", encoding="utf-8")
+        (harness.root / "services/photos.yaml").write_text("# unrecorded edit\nschemaVersion: 3\n", encoding="utf-8")
         completed = harness.run(setup_complete=True, unlocked=True)
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertEqual(harness.active.read_text(encoding="utf-8"), "import BOOTSTRAP\n")

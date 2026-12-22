@@ -101,7 +101,7 @@ class DoctorCommandTests(unittest.TestCase):
         self.effective.write_text(json.dumps(effective))
         code, report = self.report()
         self.assertEqual(2, code)
-        self.assertIn("does not match services.yaml", self.check(report, "runtime.managed-services")["summary"])
+        self.assertIn("does not match the desired state", self.check(report, "runtime.managed-services")["summary"])
         self.effective.unlink()
         code, report = self.report()
         self.assertEqual(1, code)

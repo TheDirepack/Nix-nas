@@ -52,11 +52,11 @@ nas-identity-sync status
 nas-identity-sync sync
 ```
 
-Authentik owns human identities, groups, and capability assignments. Managed Services V2 only ensures the `application.<service>.<capability>` objects referenced by `services.yaml`.
+Authentik owns human identities, groups, and capability assignments. Managed Services V2 only ensures the `application.<service>.<capability>` objects referenced by the desired state.
 
 ## Managed Services V2 policy
 
-`/var/lib/nas-control/services.yaml` is the only mutable application desired-state authority. Use the finite V2 operator commands; there is no resident feature controller or feature database.
+`/var/lib/nas-control/services/` is the only mutable application desired-state authority. Each application has its own file, for example `photos.yaml`. Use the finite V2 operator commands; there is no resident feature controller or feature database.
 
 ```bash
 nas-managed-services-control status
@@ -67,11 +67,19 @@ nas-managed-services-control reconcile
 systemctl status nas-managed-services-reconcile.service
 ```
 
-For larger edits, retrieve the current YAML/schema and revision with `document`, then edit the YAML. `replace-document` requires the returned lowercase 64-character SHA-256 revision:
+For larger edits, get the revision and the application files with `document`. Then edit one file and replace it. The revision covers all files:
 
 ```bash
-nas-managed-services-control replace-document /path/to/services.yaml <revision-from-document>
+nas-managed-services-control document | jq -r .revision
+nas-managed-services-control document | jq -r '.files[] | select(.application == "photos").yaml' > photos.yaml
+nas-managed-services-control replace-document photos.yaml <revision> photos
 ```
+
+The same command adds an application if it has no file yet. `remove-application <revision> photos` removes the file.
+
+You can also edit the files in `/var/lib/nas-control/services/` directly. Reconciliation starts when a file changes.
+
+An appliance from before the split has all applications in one document. Give each service its own file with `nas-managed-services-control split <revision>`, or with the button in the Cockpit editor. The split does not change the services.
 
 If the authority changed after it was retrieved, fetch the latest document, reconcile the edits, and retry with its revision.
 

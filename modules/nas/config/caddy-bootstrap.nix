@@ -250,8 +250,8 @@ EOCF
   runOptions = "--config ${activeCaddyPath} --adapter caddyfile";
   managedPath = "/run/nas-control/caddy-managed.conf";
   planPath = "/run/nas-control/plan.json";
-  desiredPath = "/var/lib/nas-control/services.yaml";
-  authorityLockPath = "/var/lib/nas-control/.services.yaml.lock";
+  desiredPath = "/var/lib/nas-control/services";
+  authorityLockPath = "/var/lib/nas-control/.services.lock";
   historyRepoPath = "${cfg.zfsRoot}/nas-control/config-history.git";
   selectorLockPath = "/run/nas-control/caddy-bootstrap.lock";
   renderActive = pkgs.writeShellScript "nas-caddy-bootstrap-select" ''
@@ -306,7 +306,7 @@ EOCF
       fi
     }
     generated_is_current() {
-      [[ -f "$managedPath" && -f "$planPath" && -f "$desiredPath" ]] || return 1
+      [[ -f "$managedPath" && -f "$planPath" && -e "$desiredPath" ]] || return 1
       local desired_revision head_revision applied_revision
       desired_revision="$(${pkgs.jq}/bin/jq -er \
         '.desiredRevision | select(type == "string" and test("^[0-9a-f]{40}$"))' \
@@ -316,10 +316,9 @@ EOCF
       applied_revision="$(${pkgs.git}/bin/git --git-dir="$historyRepoPath" \
         rev-parse --verify refs/nas/applied 2>/dev/null)" || return 1
       [[ "$desired_revision" == "$head_revision" && "$desired_revision" == "$applied_revision" ]] || return 1
-      # The history writer builds Git objects without a working-tree index.
-      ${pkgs.git}/bin/git --no-replace-objects --git-dir="$historyRepoPath" \
-        cat-file blob "$desired_revision:$(${pkgs.coreutils}/bin/basename "$desiredPath")" \
-        | ${pkgs.diffutils}/bin/cmp -s - "$desiredPath"
+      ${nasInternal.nasV2}/bin/nas-v2 history \
+        --authority "$desiredPath" --repository "$historyRepoPath" --git-bin ${pkgs.git}/bin/git \
+        matches --commit "$desired_revision" >/dev/null
     }
     managed_is_valid() {
       [[ -f "$managedPath" ]] || return 1

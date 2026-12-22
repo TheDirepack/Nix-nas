@@ -109,11 +109,27 @@ Once configuration has been materialized, normal service operation belongs to na
 
 ### 3.1 Desired state
 
-Canonical mutable authority:
+Canonical mutable authority, a directory with one file per application:
 
 ```text
-/var/lib/nas-control/services.yaml
+/var/lib/nas-control/services/
+  photos.yaml
+  music.yaml
+  shared.yaml
 ```
+
+Each file is a V3 document with its own `schemaVersion`. The name is `<application>.yaml`, with lowercase letters, digits and hyphens. All other names are rejected, except for hidden files and `~` backup files, which are ignored.
+
+The files are one desired state:
+
+- An application file holds its services and the storage resources, credentials and network profiles that only they use. `shared.yaml` holds resources that several applications use. This is a convention; the compiler accepts an entry in any file.
+- A file can refer to entries in other files.
+- An entry has one owner. If two files define the same service, resource, credential or profile, the desired state is rejected.
+- The files share one limit for size and YAML nodes. An anchor works only in its own file.
+- The revision covers every file: it is the SHA-256 of the output of `sha256sum *.yaml` in the C locale. Git history records all files in one commit, and a rollback restores all of them.
+- The control plane renames a one-file change into place. It publishes a change of several files as one directory swap, so a reader never sees half of a change.
+
+The authority can also be one YAML file. The revision is then the SHA-256 of its bytes. An appliance from before the split keeps its `services.yaml` content this way until an administrator runs `nas-managed-services-control split REVISION`.
 
 Authoring format: YAML 1.2.
 

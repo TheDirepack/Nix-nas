@@ -1,8 +1,6 @@
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -12,7 +10,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
+	"github.com/TheDirepack/Nix-nas/go/internal/v2store"
 )
 
 const minimumActivationSeconds = 180
@@ -115,16 +113,11 @@ func calculateApplyBudget(services map[string]budgetService, previous budgetPrev
 }
 
 func readDesiredBudget(desired, statePath string) (applyBudget, error) {
-	file, err := os.Open(desired) // #nosec G304 G703 -- explicit desired-state file selected by the caller
+	snapshot, err := v2store.Read(desired)
 	if err != nil {
 		return applyBudget{}, err
 	}
-	defer file.Close()
-	snapshot, err := v2spec.ReadYAML(file)
-	if err != nil {
-		return applyBudget{}, err
-	}
-	document, err := v2spec.Parse(snapshot)
+	document, err := snapshot.Document()
 	if err != nil {
 		return applyBudget{}, err
 	}
@@ -141,15 +134,14 @@ func readDesiredBudget(desired, statePath string) (applyBudget, error) {
 		return applyBudget{}, fmt.Errorf("invalid previous activation budget: %w", err)
 	}
 	budget, err := calculateApplyBudget(state.Services, previous)
-	digest /*@@@*/ := sha256.Sum256(snapshot)
-	budget.DesiredSHA256 = hex.EncodeToString(digest[:])
+	budget.DesiredSHA256 = snapshot.Revision()
 	return budget, err
 }
 
 func runApplyBudget(args []string, input io.Reader, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("apply-budget", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	desired := flags.String("desired", "", "desired-state YAML file")
+	desired := flags.String("desired", "", "desired-state authority")
 	state := flags.String("state", "", "previous reconciled state")
 	output := flags.String("output", "", "publish the generated budget atomically")
 	stdin := flags.Bool("document-stdin", false, "calculate a projection budget from a JSON document packet")

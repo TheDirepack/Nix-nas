@@ -228,8 +228,20 @@ func (control managedControl) command(ctx context.Context, args []string, stdin 
 		return inspectDesiredDocument(control.options.spec, control.options.schema)
 	case "reconcile", "apply":
 		return control.complete(ctx, map[string]any{"ok": true}, true)
+	case "split", "remove-application":
+		var result map[string]any
+		var err error
+		if action == "split" {
+			result, err = splitDesiredState(control.options, args[1])
+		} else {
+			result, err = removeDesiredApplication(control.options, args[1], args[2])
+		}
+		if err != nil {
+			return nil, err
+		}
+		return control.complete(ctx, result, false)
 	case "set":
-		result, err := editDesiredModes(control.options.spec, map[string]string{args[1]: args[2]}, control.options)
+		result, err := editDesiredModes(map[string]string{args[1]: args[2]}, control.options)
 		if err != nil {
 			return nil, err
 		}
@@ -250,31 +262,60 @@ func (control managedControl) command(ctx context.Context, args []string, stdin 
 		if err := decodeDescriptor(io.LimitReader(input, 16<<20), &modes); err != nil || modes == nil {
 			return nil, errors.New("service mode document must map service identifiers to string modes")
 		}
-		result, err := editDesiredModes(control.options.spec, modes, control.options)
+		result, err := editDesiredModes(modes, control.options)
 		if err != nil {
 			return nil, err
 		}
 		return control.complete(ctx, result, true)
 	}
-	result, err := replaceDesiredInput(input, control.options, args[2], action == "replace-json-document")
+	request := documentInput{revision: args[2], json: action == "replace-json-document"}
+	if len(args) == 4 {
+		request.application = args[3]
+	}
+	result, err := replaceDesiredInput(input, control.options, request)
 	if err != nil {
 		return nil, err
 	}
 	return control.complete(ctx, result, false)
 }
 
+const controlUsage = `usage: nas-managed-services-control COMMAND
+
+  status                                           show modes and native state
+  reconcile                                        apply the desired state
+  document                                         print the desired state and its revision
+  set SERVICE MODE                                 change one service mode
+  set-many FILE                                    change modes from a JSON object
+  replace-document FILE REVISION [APPLICATION]     replace the YAML of one application
+  replace-json-document FILE REVISION [APPLICATION]
+                                                   replace one application, or everything, from JSON
+  remove-application REVISION APPLICATION          remove one application file
+  split REVISION                                   give each service its own file
+
+FILE can be - for standard input.`
+
+// controlArguments maps each command to its argument counts and the position
+// of its revision, or 0.
+var controlArguments = map[string]struct{ min, max, revision int }{
+	"status": {1, 1, 0}, "reconcile": {1, 1, 0}, "apply": {1, 1, 0}, "document": {1, 1, 0}, "set": {3, 3, 0}, "set-many": {2, 2, 0},
+	"replace-document": {3, 4, 2}, "replace-json-document": {3, 4, 2}, "remove-application": {3, 3, 1}, "split": {2, 2, 1},
+}
+
 func runManagedControl(ctx context.Context, args []string, input io.Reader, stdout, stderr io.Writer) int {
-	const usage = "usage: nas-managed-services-control {status|reconcile|document|set|set-many|replace-document|replace-json-document} [ARGS]"
 	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
-		fmt.Fprintln(stdout, usage)
+		fmt.Fprintln(stdout, controlUsage)
 		return 0
 	}
-	argc := map[string]int{"status": 1, "reconcile": 1, "apply": 1, "document": 1, "set": 3, "set-many": 2, "replace-document": 3, "replace-json-document": 3}
-	if len(args) == 0 || argc[args[0]] != len(args) {
-		fmt.Fprintln(stderr, usage)
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, controlUsage)
 		return 2
 	}
-	if (args[0] == "replace-document" || args[0] == "replace-json-document") && !desiredSHA256.MatchString(args[2]) {
+	arguments, known := controlArguments[args[0]]
+	if !known || len(args) < arguments.min || len(args) > arguments.max {
+		fmt.Fprintln(stderr, controlUsage)
+		return 2
+	}
+	if arguments.revision != 0 && !desiredSHA256.MatchString(args[arguments.revision]) {
 		fmt.Fprintln(stderr, "revision must be a lowercase SHA-256 digest")
 		return 2
 	}

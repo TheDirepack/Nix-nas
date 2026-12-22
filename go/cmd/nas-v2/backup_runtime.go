@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
+	"github.com/TheDirepack/Nix-nas/go/internal/v2store"
 )
 
 const backupStagingPath = "/run/nas-control/backup-staging"
@@ -447,7 +448,7 @@ func runBackupRuntime(ctx context.Context, command string, argv []string, stdout
 
 func (runtime backupRuntime) withLock(ctx context.Context, command string, stdout io.Writer) (err error) {
 	// @ share err
-	lock /*@@@*/, err := lockAuthority(runtime.state, -1)
+	lock /*@@@*/, err := v2store.Lock(runtime.state, -1)
 	if err != nil {
 		return err
 	}

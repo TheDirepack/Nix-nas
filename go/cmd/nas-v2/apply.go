@@ -18,6 +18,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/v2apply"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
+	"github.com/TheDirepack/Nix-nas/go/internal/v2store"
 )
 
 type applyOutputs struct {
@@ -115,7 +116,7 @@ func (options managedApply) applyRoots() []string {
 	return roots
 }
 
-func checkBudgetRevision(raw []byte, path string) error {
+func checkBudgetRevision(revision, path string) error {
 	if path == "" {
 		return nil
 	}
@@ -123,14 +124,14 @@ func checkBudgetRevision(raw []byte, path string) error {
 	if err := readDescriptor(path, &budget); err != nil {
 		return err
 	}
-	if budget.DesiredSHA256 != desiredRevision(raw) {
+	if budget.DesiredSHA256 != revision {
 		return errors.New("desired state changed after apply budgeting; retry reconciliation")
 	}
 	return nil
 }
 
-func compileApplySnapshot(raw []byte, options offlineOptions) (effective, plan map[string]any, err error) {
-	source, err := v2spec.Parse(raw)
+func compileApplySnapshot(snapshot v2store.Snapshot, options offlineOptions) (effective, plan map[string]any, err error) {
+	source, err := snapshot.Document()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -138,7 +139,7 @@ func compileApplySnapshot(raw []byte, options offlineOptions) (effective, plan m
 	if err != nil {
 		return nil, nil, err
 	}
-	provenance := map[string]string{"desiredSha256": desiredRevision(raw)}
+	provenance := map[string]string{"desiredSha256": snapshot.Revision()}
 	effective["provenance"] = provenance
 	plan = v2spec.Plan(effective)
 	plan["provenance"] = provenance
@@ -451,11 +452,11 @@ func (options managedApply) publish(ctx context.Context, effective, plan map[str
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		latest, _, err := readDesiredFile(options.spec)
+		latest, err := v2store.Read(options.spec)
 		if err != nil {
 			return err
 		}
-		if !v2request.MatchesDesiredSnapshot(snapshotDigest, desiredRevision(latest)) {
+		if !v2request.MatchesDesiredSnapshot(snapshotDigest, latest.Revision()) {
 			return errors.New("desired state changed before generation selection")
 		}
 		return nil
@@ -472,19 +473,19 @@ func (options managedApply) publish(ctx context.Context, effective, plan map[str
 
 func (options managedApply) run(ctx context.Context, stderr io.Writer) (err error) {
 	// @ share err
-	lock /*@@@*/, err := lockAuthority(options.spec, -1)
+	lock /*@@@*/, err := v2store.Lock(options.spec, -1)
 	if err != nil {
 		return err
 	}
 	defer closeInto(&err, lock)
-	raw, _, err := readDesiredFile(options.spec)
+	snapshot, err := v2store.Read(options.spec)
 	if err != nil {
 		return err
 	}
-	if err := checkBudgetRevision(raw, options.budget); err != nil {
+	if err := checkBudgetRevision(snapshot.Revision(), options.budget); err != nil {
 		return err
 	}
-	effective, plan, err := compileApplySnapshot(raw, options.offlineOptions)
+	effective, plan, err := compileApplySnapshot(snapshot, options.offlineOptions)
 	if err != nil {
 		return err
 	}
@@ -499,7 +500,7 @@ func (options managedApply) run(ctx context.Context, stderr io.Writer) (err erro
 	if _, err := history.bootstrap(ctx); err != nil {
 		return err
 	}
-	record, err := history.recordSnapshot(ctx, raw, recordMessage)
+	record, err := history.recordSnapshot(ctx, snapshot.Files, recordMessage)
 	if err != nil {
 		return err
 	}
@@ -509,14 +510,14 @@ func (options managedApply) run(ctx context.Context, stderr io.Writer) (err erro
 		return errors.New("Git history returned an invalid V2 desired revision")
 	}
 	plan["desiredRevision"] = revision
-	return options.publish(ctx, effective, plan, revision, desiredRevision(raw), stderr)
+	return options.publish(ctx, effective, plan, revision, snapshot.Revision(), stderr)
 }
 
 func runManagedApply(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	options /*@@@*/ := defaultManagedApply()
 	flags := flag.NewFlagSet("apply", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	flags.StringVar(&options.spec, "spec", options.spec, "desired V2 authority YAML")
+	flags.StringVar(&options.spec, "spec", options.spec, "desired V2 authority")
 	flags.StringVar(&options.schema, "schema", options.schema, "V3 schema")
 	flags.StringVar(&options.platform, "platform", options.platform, "platform capability inventory")
 	flags.StringVar(&options.output.effective, "output", options.output.effective, "effective state output")
