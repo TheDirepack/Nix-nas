@@ -21,7 +21,7 @@ func splitEditorFixture(t *testing.T) offlineOptions {
 	if _, err := v2store.Create(path, v2store.Files{"alpha.yaml": []byte(editorAlpha), "beta.yaml": []byte(editorBeta)}, os.Getegid()); err != nil {
 		t.Fatal(err)
 	}
-	return offlineOptions{spec: path, schema: "../../../schemas/managed-services-v3.schema.json"}
+	return offlineOptions{spec: path, schema: v2TestFixturePath(t, "NAS_V2_TEST_SCHEMA", "schemas/managed-services-v3.schema.json")}
 }
 
 func editorRevision(t *testing.T, options offlineOptions) string {
@@ -34,7 +34,7 @@ func editorRevision(t *testing.T, options offlineOptions) string {
 }
 
 func TestWritingDesiredStateRequiresTheRevisionOfAnExistingFile(t *testing.T) {
-	options := offlineOptions{spec: filepath.Join(t.TempDir(), "services.yaml"), schema: "../../../schemas/managed-services-v3.schema.json"}
+	options := offlineOptions{spec: filepath.Join(t.TempDir(), "services.yaml"), schema: v2TestFixturePath(t, "NAS_V2_TEST_SCHEMA", "schemas/managed-services-v3.schema.json")}
 	first, second := "schemaVersion: 3\nservices: {}\n", "schemaVersion: 3\nservices: {}\ngeneration: 2\n"
 	replace := func(raw, revision string) (map[string]any, error) {
 		return replaceDesiredInput(strings.NewReader(raw), options, documentInput{revision: revision})
