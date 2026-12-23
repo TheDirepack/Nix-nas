@@ -557,17 +557,19 @@ in
     };
 
     nas-zfs-manual-snapshot = {
-      description = "Take an administrator-requested Sanoid snapshot";
+      description = "Take an administrator-requested ZFS snapshot";
       after = [ "zfs.target" ];
       wants = [ "zfs.target" ];
       onFailure = failureAlert;
       serviceConfig = {
         Type = "oneshot";
-        ExecStart = "${pkgs.sanoid}/bin/sanoid --take-snapshots --configdir ${sanoidMonitorConfig}";
-        Nice = 10;
-        IOSchedulingClass = "idle";
-        TimeoutStartSec = "2h";
+        TimeoutStartSec = "5min";
       };
+      # Sanoid takes only the snapshots that are due and never prunes this name.
+      script = ''
+        exec ${pkgs.zfs}/bin/zfs snapshot -r \
+          ${lib.escapeShellArg cfg.zfsDataset}@manual-"$(${pkgs.coreutils}/bin/date -u +%Y-%m-%dT%H-%M-%SZ)"
+      '';
     };
 
     nas-zfs-manual-scrub = {
@@ -627,6 +629,21 @@ in
       };
     };
 
+    nas-alert-pending = lib.mkIf (cfg.alerting.enable && cfg.observability.ntfy.enable) {
+      description = "Send the alerts raised while the NAS was locked";
+      wantedBy = [ "ntfy-sh.service" ];
+      after = [ "ntfy-sh.service" ];
+      unitConfig.ConditionPathExistsGlob = "/var/lib/nas-alert/*.pending";
+      serviceConfig.Type = "oneshot";
+      script = ''
+        for pending in /var/lib/nas-alert/*.pending; do
+          { IFS= read -r title; IFS= read -r body || true; } < "$pending"
+          ${nasAlert}/bin/nas-alert "$title" "$body"
+          ${pkgs.coreutils}/bin/rm -f -- "$pending"
+        done
+      '';
+    };
+
     nas-update-preview = lib.mkIf cfg.installationReady {
       description = "Preview and validate the reviewed NAS configuration update candidate";
       wants = [ "network-online.target" ];
@@ -637,7 +654,7 @@ in
         ExecStart = "${nasUpdate}/bin/nas-update";
         Environment = [ "NAS_CONFIG_DIR=${cfg.configurationDir}" ];
         WorkingDirectory = cfg.configurationDir;
-        TimeoutStartSec = "10min";
+        TimeoutStartSec = "6h";
         UMask = "0077";
       };
     };

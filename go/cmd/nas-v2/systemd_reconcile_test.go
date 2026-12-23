@@ -645,3 +645,29 @@ esac
 		t.Fatalf("recovery restarted a unit the apply stopped: %q", result.Recovery.Queued)
 	}
 }
+
+// One application that cannot start must not take the others down at boot, when
+// there is no earlier state to return to. Later it still rolls back its change.
+func TestOnlyALaterApplyRollsBackAUnitThatCannotStart(t *testing.T) {
+	args := systemdReconcileFixture(t, `
+case "$1" in
+is-active) echo inactive; exit 3 ;;
+start|restart) echo "image not found" >&2; exit 1 ;;
+esac
+`)
+	result, err := reconcileSystemd(t.Context(), args, writeReconcileState)
+	if err != nil || len(result.Failed) != 1 || !strings.Contains(result.Failed[0], "image not found") {
+		t.Fatalf("first apply = %+v (%v), want one recorded failure", result, err)
+	}
+	if _, err := os.Stat(args.state); err != nil {
+		t.Fatalf("the first apply did not record its state: %v", err)
+	}
+
+	source := filepath.Join(args.projection, "nas-v2-demo.service")
+	if err := os.WriteFile(source, []byte("[Service]\nExecStart=/bin/false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reconcileSystemd(t.Context(), args, writeReconcileState); err == nil || !strings.Contains(err.Error(), "image not found") {
+		t.Fatalf("later apply error = %v, want the failed start", err)
+	}
+}

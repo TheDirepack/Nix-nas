@@ -122,6 +122,12 @@ func TestCompileRefusesWithTheDocumentedCode(t *testing.T) {
 		{"session endpoints", policyHead, "services:\n  demo:\n    name: Demo\n    workload: {kind: session}\n    runtime: {type: oci, image: example}\n    listeners: {web: {protocol: tcp, exposure: {port: 8080}}}\n", "network-session-endpoints"},
 		{"route outpost", policyHead, service("    routes: {web: {target: {type: http, port: 8080}, exposure: {type: path, paths: [/outpost.goauthentik.io/x]}, auth: {mode: public}}}\n"), "route-reserved"},
 		{"route outpost case and escape", policyHead, service("    routes: {web: {target: {type: http, port: 8080}, exposure: {type: path, paths: [/Outpost%2Egoauthentik.io]}, auth: {mode: public}}}\n"), "route-reserved"},
+		{"route home page", policyHead, service("    routes: {web: {target: {type: http, port: 8080}, exposure: {type: path, paths: [/]}, auth: {mode: public}}}\n"), "route-reserved"},
+		{"route sign-in", policyHead, service("    routes: {web: {target: {type: http, port: 8080}, exposure: {type: path, paths: [/Identity/x]}, auth: {mode: public}}}\n"), "route-reserved"},
+		{"route setup", policyHead, service("    routes: {web: {target: {type: http, port: 8080}, exposure: {type: path, paths: [/setup]}, auth: {mode: public}}}\n"), "route-reserved"},
+		{"route unlock", policyHead, service("    routes: {web: {target: {type: http, port: 8080}, exposure: {type: path, paths: [/unlock/]}, auth: {mode: public}}}\n"), "route-reserved"},
+		{"route root and path on a hostname", policyHead, service("    routes: {a: {target: {type: http, port: 8080}, exposure: {type: hostname, hostnames: [a.example]}, auth: {mode: identity}}, b: {target: {type: http, port: 8080}, exposure: {type: hostname, hostnames: [a.example], path: /webhook}, auth: {mode: public}}}\n"), ""},
+		{"disabled application blocks no path", policyHead, service("    routes: {web: {target: {type: http, port: 8080}, exposure: {type: path, paths: [/x]}, auth: {mode: public}}}\n") + "  old:\n    name: Old\n    enabled: false\n    workload: {kind: daemon}\n    runtime: {type: systemd, unit: old.service}\n    routes: {web: {target: {type: http, port: 8081}, exposure: {type: path, paths: [/x]}, auth: {mode: public}}}\n", ""},
 		{"route cockpit prefix", policyHead, service("    routes: {web: {target: {type: http, port: 8080}, exposure: {type: path, paths: [/cockpit/x]}, auth: {mode: public}}}\n"), "route-reserved"},
 		{"route outpost on a hostname", policyHead, service("    routes: {web: {target: {type: http, port: 8080}, exposure: {type: hostname, hostnames: [a.example], path: /outpost.goauthentik.io}, auth: {mode: public}}}\n"), "route-reserved"},
 		{"route dot segment", policyHead, service("    routes: {web: {target: {type: http, port: 8080}, exposure: {type: path, paths: [/a/../b]}, auth: {mode: public}}}\n"), "route-path"},
@@ -139,7 +145,7 @@ func TestCompileRefusesWithTheDocumentedCode(t *testing.T) {
 		{"route bad escape", policyHead, service("    routes: {web: {target: {type: http, port: 8080}, exposure: {type: path, paths: [/a%zz]}, auth: {mode: public}}}\n"), "route-encoding"},
 		{"route bad utf8", policyHead, service("    routes: {web: {target: {type: http, port: 8080}, exposure: {type: path, paths: [/a%ff]}, auth: {mode: public}}}\n"), "route-encoding"},
 		{"route duplicate", policyHead, service("    routes: {a: {target: {type: http, port: 8080}, exposure: {type: path, paths: [/x]}, auth: {mode: public}}, b: {target: {type: http, port: 8081}, exposure: {type: path, paths: [/x/]}, auth: {mode: public}}}\n"), "route-conflict"},
-		{"route root overlap", policyHead, service("    routes: {a: {target: {type: http, port: 8080}, exposure: {type: path, paths: [/]}, auth: {mode: public}}, b: {target: {type: http, port: 8081}, exposure: {type: path, paths: [/x]}, auth: {mode: public}}}\n"), "route-overlap"},
+
 		{"route nested is allowed", policyHead, service("    routes: {a: {target: {type: http, port: 8080}, exposure: {type: path, paths: [/x]}, auth: {mode: public}}, b: {target: {type: http, port: 8081}, exposure: {type: path, paths: [/x/y]}, auth: {mode: public}}}\n"), ""},
 		{"route public capability", policyHead, service("    routes: {web: {target: {type: http, port: 8080}, exposure: {type: path, paths: [/x]}, auth: {mode: public, capability: access}}}\n"), "route-auth"},
 		{"route undeclared capability", policyHead, service("    routes: {web: {target: {type: http, port: 8080}, exposure: {type: path, paths: [/x]}, auth: {mode: identity, capability: admin}}}\n"), "capability-reference"},
@@ -259,4 +265,18 @@ func TestPlatformCapabilitiesAreRequired(t *testing.T) {
 			t.Errorf("platform %v: error = %v", platform, err)
 		}
 	}
+}
+
+func loadTestSchema(t *testing.T) *Schema {
+	t.Helper()
+	file, err := os.Open("../../../schemas/managed-services-v3.schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	schema, err := LoadSchema(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return schema
 }

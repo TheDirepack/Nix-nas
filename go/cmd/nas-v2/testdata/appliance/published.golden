@@ -26,6 +26,8 @@
       request_header -X-Authentik-Role
       request_header -X-Authentik-Meta-Jwks
       request_header -X-Authentik-Meta-Version
+      request_header -Remote_*
+      request_header -X_Authentik_*
       request_header -Remote-User
       request_header -Remote-Groups
       request_header -Remote-Name
@@ -47,6 +49,8 @@
       request_header -X-Authentik-Role
       request_header -X-Authentik-Meta-Jwks
       request_header -X-Authentik-Meta-Version
+      request_header -Remote_*
+      request_header -X_Authentik_*
       forward_auth 127.0.0.1:1022 {
         uri "/outpost.goauthentik.io/auth/caddy"
         header_up X-Original-URL {http.request.scheme}://{http.request.hostport}{http.request.orig_uri}
@@ -95,6 +99,8 @@
       request_header -X-Authentik-Role
       request_header -X-Authentik-Meta-Jwks
       request_header -X-Authentik-Meta-Version
+      request_header -Remote_*
+      request_header -X_Authentik_*
       reverse_proxy 127.0.0.1:9090 {
       }
     }
@@ -123,6 +129,8 @@
       request_header -X-Authentik-Role
       request_header -X-Authentik-Meta-Jwks
       request_header -X-Authentik-Meta-Version
+      request_header -Remote_*
+      request_header -X_Authentik_*
       request_header -Remote-User
       request_header -Remote-Groups
       request_header -Remote-Name
@@ -144,6 +152,8 @@
       request_header -X-Authentik-Role
       request_header -X-Authentik-Meta-Jwks
       request_header -X-Authentik-Meta-Version
+      request_header -Remote_*
+      request_header -X_Authentik_*
       forward_auth 127.0.0.1:1022 {
         uri "/outpost.goauthentik.io/auth/caddy"
         header_up X-Original-URL {http.request.scheme}://{http.request.hostport}{http.request.orig_uri}
@@ -192,6 +202,8 @@
       request_header -X-Authentik-Role
       request_header -X-Authentik-Meta-Jwks
       request_header -X-Authentik-Meta-Version
+      request_header -Remote_*
+      request_header -X_Authentik_*
       request_header -Remote-User
       request_header -Remote-Groups
       request_header -Remote-Name
@@ -213,6 +225,8 @@
       request_header -X-Authentik-Role
       request_header -X-Authentik-Meta-Jwks
       request_header -X-Authentik-Meta-Version
+      request_header -Remote_*
+      request_header -X_Authentik_*
       forward_auth 127.0.0.1:1022 {
         uri "/outpost.goauthentik.io/auth/caddy"
         header_up X-Original-URL {http.request.scheme}://{http.request.hostport}{http.request.orig_uri}
@@ -282,6 +296,8 @@ https://office.nas.test {
       request_header -X-Authentik-Role
       request_header -X-Authentik-Meta-Jwks
       request_header -X-Authentik-Meta-Version
+      request_header -Remote_*
+      request_header -X_Authentik_*
       request_header -Remote-User
       request_header -Remote-Groups
       request_header -Remote-Name
@@ -303,6 +319,8 @@ https://office.nas.test {
       request_header -X-Authentik-Role
       request_header -X-Authentik-Meta-Jwks
       request_header -X-Authentik-Meta-Version
+      request_header -Remote_*
+      request_header -X_Authentik_*
       forward_auth 127.0.0.1:1022 {
         uri "/outpost.goauthentik.io/auth/caddy"
         header_up X-Original-URL {http.request.scheme}://{http.request.hostport}{http.request.orig_uri}
@@ -361,6 +379,8 @@ https://share.nas.test {
       request_header -X-Authentik-Role
       request_header -X-Authentik-Meta-Jwks
       request_header -X-Authentik-Meta-Version
+      request_header -Remote_*
+      request_header -X_Authentik_*
       reverse_proxy 127.0.0.1:8080 {
       }
     }
@@ -905,19 +925,6 @@ NoNewPrivileges=true
 
 [Service]
 Restart=on-failure
--- @ROOT@/runtime/systemd/quadlet/nas-v2-retired.container 0644 --
-[Unit]
-Description=Retired
-PartOf=nas-protected-services.target
-ConditionPathExists=/run/nas-secrets/ready
-
-[Container]
-Image="example.invalid/retired:1"
-Pull=missing
-Network=nas-v2-net-retired.network
-PublishPort=127.0.0.1:8099:8099/tcp
-ReadOnly=true
-NoNewPrivileges=true
 -- @ROOT@/runtime/systemd/quadlet/nas-v2-snet-desk.network 0644 --
 [Unit]
 Description=Managed Services V2 isolated network for desk
@@ -1111,7 +1118,7 @@ ConditionPathExists=/run/nas-secrets/ready
 
 [Timer]
 Unit=nas-v2-nightly.service
-OnBootSec=3600s
+OnActiveSec=3600s
 OnUnitActiveSec=3600s
 
 [Install]
@@ -1144,7 +1151,6 @@ WantedBy=timers.target
     "nas-v2-ready-office.service",
     "nas-v2-ready-photos.service",
     "nas-v2-reports.service",
-    "nas-v2-retired.service",
     "nas-v2-sensor.service",
     "nas-v2-session-desk.target",
     "nas-v2-source-database.path",
@@ -1172,9 +1178,7 @@ WantedBy=timers.target
     "nas-v2-timer-nightly-0.timer",
     "nas-v2-timer-nightly-1.timer"
   ],
-  "stopUnits": [
-    "nas-v2-retired.service"
-  ],
+  "stopUnits": [],
   "readinessUnits": [
     "nas-v2-ready-database.service",
     "nas-v2-ready-photos.service"
@@ -1197,7 +1201,6 @@ WantedBy=timers.target
     "nas-v2-ready-office.service": "@SHA256@",
     "nas-v2-ready-photos.service": "@SHA256@",
     "nas-v2-reports.service": "@SHA256@",
-    "nas-v2-retired.service": "@SHA256@",
     "nas-v2-sensor.service": "@SHA256@",
     "nas-v2-session-desk.target": "@SHA256@"
   },
@@ -1347,10 +1350,6 @@ WantedBy=timers.target
     {
       "target": "nas-v2-reports.container",
       "source": "@ROOT@/runtime/systemd/quadlet/nas-v2-reports.container"
-    },
-    {
-      "target": "nas-v2-retired.container",
-      "source": "@ROOT@/runtime/systemd/quadlet/nas-v2-retired.container"
     },
     {
       "target": "nas-v2-snet-desk.network",

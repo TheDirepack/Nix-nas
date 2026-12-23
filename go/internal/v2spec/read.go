@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"reflect"
 	"slices"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
@@ -52,7 +53,7 @@ func ParseFiles(files map[string][]byte) (map[string]any, error) {
 		for key, value := range document {
 			previous, present := result[key]
 			if key == "schemaVersion" {
-				if present && previous != value {
+				if present && !reflect.DeepEqual(previous, value) {
 					return nil, documentError("duplicate-entry", "$.schemaVersion", fmt.Errorf("%s uses a different schema version", name))
 				}
 				result[key] = value

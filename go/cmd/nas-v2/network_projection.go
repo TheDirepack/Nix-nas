@@ -9,12 +9,10 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"net"
 	"net/netip"
 	"slices"
 	"sort"
 	"strconv"
-	"strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/firewallrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2service"
@@ -209,24 +207,6 @@ func parseNetworkCIDR(raw string) (netip.Prefix, error) {
 	if err == nil {
 		return prefix.Masked(), nil
 	}
-	if ip, mask, present := strings.Cut(raw, "/"); present {
-		address, addressErr := netip.ParseAddr(ip)
-		parsed, maskErr := netip.ParseAddr(mask)
-		if addressErr == nil && maskErr == nil && address.Is4() && parsed.Is4() {
-			octets := parsed.As4()
-			ones, bits := net.IPMask(octets[:]).Size()
-			if bits == 0 {
-				// IPv4 policies can express the prefix as a contiguous wildcard mask.
-				for i := range octets {
-					octets[i] = ^octets[i]
-				}
-				ones, bits = net.IPMask(octets[:]).Size()
-			}
-			if bits == 32 {
-				return netip.PrefixFrom(address, ones).Masked(), nil
-			}
-		}
-	}
 	address, err := netip.ParseAddr(raw)
 	if err != nil || address.Zone() != "" {
 		return netip.Prefix{}, fmt.Errorf("invalid allowedEgress CIDR %q", raw)
@@ -320,11 +300,16 @@ func (service networkService) firewallListeners(host bool) ([][2]string, [][3]st
 			return nil, nil, err
 		}
 		if listener.TargetPort != nil {
-			if !host || listener.Exposure.Port == nil {
-				return nil, nil, errors.New("listener targetPort is valid only with a single exposed port on a host network")
+			if listener.Exposure.Port == nil {
+				return nil, nil, errors.New("listener targetPort is valid only with a single exposed port")
 			}
 			if *listener.TargetPort < 1 || *listener.TargetPort > 65535 {
 				return nil, nil, errors.New("listener targetPort is invalid")
+			}
+			if !host {
+				// Podman redirects before the forward policy, which sees the container port.
+				ports = append(ports, [2]string{strconv.Itoa(*listener.TargetPort), listener.Protocol})
+				continue
 			}
 			if firewallrule.ClaimsManagement(*listener.TargetPort, *listener.TargetPort, listener.Protocol) {
 				return nil, nil, fmt.Errorf("listener targetPort %d/%s belongs to the appliance management plane", *listener.TargetPort, listener.Protocol)

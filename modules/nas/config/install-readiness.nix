@@ -103,6 +103,12 @@ let
       esac
     }
 
+    # A broken backup or UPS setting must not take the NAS offline. The unit
+    # that needs the file fails on its own and raises an alert.
+    warn_file() {
+      ( check_file "$@" ) || echo "WARNING: $2 is not usable; the service that needs it will fail." >&2
+    }
+
     check_file ${lib.escapeShellArg cfg.secrets.keepassDatabase} "KeePassXC database" private
     ${lib.optionalString (cfg.secrets.keepassKeyFile != null) ''
       check_file ${lib.escapeShellArg cfg.secrets.keepassKeyFile} "KeePassXC key file" private
@@ -118,19 +124,20 @@ let
       fi
     ''}
     ${lib.optionalString cfg.backup.enable ''
-      check_file ${lib.escapeShellArg cfg.backup.passwordFile} "Restic password file" private
+      warn_file ${lib.escapeShellArg cfg.backup.passwordFile} "Restic password file" private
       ${lib.optionalString (cfg.backup.repositoryFile != "") ''
-        check_file ${lib.escapeShellArg cfg.backup.repositoryFile} "Restic repository file" root-private
+        warn_file ${lib.escapeShellArg cfg.backup.repositoryFile} "Restic repository file" root-private
       ''}
       ${lib.optionalString (cfg.backup.rcloneConfigFile != "") ''
-        check_file ${lib.escapeShellArg cfg.backup.rcloneConfigFile} "rclone configuration" root-private
+        warn_file ${lib.escapeShellArg cfg.backup.rcloneConfigFile} "rclone configuration" root-private
       ''}
     ''}
     # The repository string is secret, so only its location can be checked
     # here: a repository file naming the managed pool is not off-pool.
-    ${nasInternal.nasBackupStatus}/bin/nas-backup-status check-readiness
+    ${nasInternal.nasBackupStatus}/bin/nas-backup-status check-readiness \
+      || echo "WARNING: the backup policy is not ready." >&2
     ${lib.optionalString cfg.power.ups.enable ''
-      check_file ${lib.escapeShellArg cfg.power.ups.passwordFile} "UPS password file" private
+      warn_file ${lib.escapeShellArg cfg.power.ups.passwordFile} "UPS password file" private
     ''}
   '';
 in

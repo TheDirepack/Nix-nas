@@ -40,15 +40,10 @@ in
       }
 
       # Recreate identity headers only from Authentik forward-auth.
-      request_header -Remote-User
-      request_header -Remote-Groups
-      request_header -Remote-Name
-      request_header -Remote-Email
-      request_header -Remote-Role
-      request_header -X-Authentik-Username
-      request_header -X-Authentik-Groups
-      request_header -X-Authentik-Name
-      request_header -X-Authentik-Email
+      request_header -Remote-*
+      request_header -X-Authentik-*
+      request_header -Remote_*
+      request_header -X_Authentik_*
 
       log {
         output file ${config.services.caddy.logDir}/access.log {

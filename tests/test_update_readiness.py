@@ -60,6 +60,10 @@ class UpdateApplyAdmissionTests(unittest.TestCase):
         source = (ROOT / "scripts/update-nas.sh").read_text(encoding="utf-8")
         predicate = "(( EUID == 0 ))"
         self.assertEqual(source.count(predicate), 1)
+        # The host checks need a real NAS; test_update_runtime covers them.
+        host_checks = " && health_check; }"
+        self.assertEqual(source.count(host_checks), 1)
+        source = source.replace(host_checks, "; }", 1)
         self.script = self.root / "updater.sh"
         self.script.write_text(source.replace(predicate, "true", 1), encoding="utf-8")
 

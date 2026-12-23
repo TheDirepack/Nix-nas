@@ -202,12 +202,12 @@ jobs:
 
           Manually published release from qualified main merge [`{source_sha[:12]}`](https://github.com/{repository}/commit/{source_sha}).
 
-          ## First-boot Authentik credentials
+          ## First console login
 
           - Username: `{username}`
           - Password: `{password}`
 
-          This five-word Diceware bootstrap credential is intentionally release-specific and public. It is only for first-run Authentik setup and is retired by the normal setup workflow after the administrator account is established.
+          This five-word Diceware bootstrap credential is intentionally release-specific and public. It only signs in at the local Linux console before setup, and setup retires the account. The Authentik password for the setup page is random for each installation; the installation guide shows how to read it.
 
           ## Artifact status
 

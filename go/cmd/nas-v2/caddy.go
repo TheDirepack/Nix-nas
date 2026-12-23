@@ -188,6 +188,8 @@ func (policy caddyPolicy) stripIdentity(out *strings.Builder) {
 	for _, header := range policy.identityHeaders {
 		fmt.Fprintf(out, "      request_header -%s\n", header)
 	}
+	// CGI and WSGI backends read Remote_User as Remote-User.
+	out.WriteString("      request_header -Remote_*\n      request_header -X_Authentik_*\n")
 }
 
 func (policy caddyPolicy) forwardAuth(out *strings.Builder) {

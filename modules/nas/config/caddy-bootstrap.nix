@@ -350,11 +350,10 @@ EOCF
       exit 0
     fi
 
-    # Load bootstrap before checking unlock state or invoking reconciliation.
-    # A failed reload cannot safely leave full routes in memory, so stop Caddy.
-    reload_bootstrap
-
+    # An unlocked NAS that already serves the full configuration keeps it while
+    # the next one is prepared; every other state starts from bootstrap.
     if [[ -f ${secretRoot}/ready && -f /var/lib/nas-setup/state.json ]]; then
+      [[ "$(${pkgs.coreutils}/bin/cat "$activeCaddyPath" 2>/dev/null || true)" == "$fullImport" ]] || reload_bootstrap
       if ${pkgs.systemd}/bin/systemctl start nas-managed-services-reconcile.service; then
         # Share the editor/compiler authority lock while proving and loading the
         # revision so a concurrent desired-state edit cannot race publication.
@@ -375,7 +374,9 @@ EOCF
           ${pkgs.coreutils}/bin/sleep "$attempt"
         done
       fi
+      echo "The application routes are not current; serving only the sign-in routes." >&2
     fi
+    reload_bootstrap
   '';
 in
 {

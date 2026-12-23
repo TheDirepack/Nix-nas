@@ -69,7 +69,11 @@ let
       topic_file=/run/nas-secrets/observability/ntfy-topic
 
       if [[ ! -r "$password_file" || ! -r "$topic_file" ]]; then
-        echo "ntfy runtime credentials are unavailable; alert was not sent." >&2
+        # The NAS is locked. nas-alert-pending sends this after the unlock.
+        install -d -m 0700 /var/lib/nas-alert
+        printf '%s\n%s (at %s)' "$title" "$body" "$(date '+%F %T')" \
+          > "/var/lib/nas-alert/$(date +%s%N).pending"
+        echo "The NAS is locked; the alert is sent after the unlock." >&2
         exit 0
       fi
 
@@ -77,8 +81,11 @@ let
       topic="$(cat "$topic_file")"
       [[ -n "$password" && -n "$topic" ]] || {
         echo "ntfy runtime credentials are empty; alert was not sent." >&2
-        exit 0
+        exit 1
       }
+      # curl reads a quoted value with backslash escapes.
+      password="''${password//\\/\\\\}"
+      password="''${password//\"/\\\"}"
 
       curl_config="$(mktemp /run/nas-alert-curl.XXXXXX)"
       cleanup() {

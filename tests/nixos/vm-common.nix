@@ -247,7 +247,12 @@ in
     zfsImportAtBoot = lib.mkForce false;
     zfsEncryption.acknowledgeUnencrypted = lib.mkForce true;
     autoUpdate.enable = lib.mkForce false;
-    backup.enable = lib.mkForce false;
+    backup = {
+      enable = lib.mkForce true;
+      allowSamePoolRepository = lib.mkForce true;
+      repositoryFile = lib.mkForce "";
+      passwordFile = "/var/lib/nas-backup/restic-password";
+    };
     virtualization.enable = lib.mkForce false;
     tftp.enable = lib.mkForce false;
     alerting.enable = lib.mkForce true;

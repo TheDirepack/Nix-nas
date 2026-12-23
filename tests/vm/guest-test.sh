@@ -945,6 +945,20 @@ backend_admin="$(http_code --unix-socket /run/copyparty/http.sock \
   http://localhost/shares/admin/)"
 case "$backend_admin" in 200|301|302|303|307|308) : ;; *) fail "trusted CopyParty administrator identity returned HTTP $backend_admin" ;; esac
 
+# CopyParty creates a personal volume when it first sees the user. The folder of
+# someone who never signed in must be closed to other users as well.
+install -d -m 2770 -o copyparty -g copyparty /tank/shares/users/never-signed-in
+install -m 0660 -o copyparty -g copyparty /dev/null /tank/shares/users/never-signed-in/private.txt
+for expected in "alice|application.copyparty.files|403" "akadmin|nas_admin|200"; do
+  IFS='|' read -r backend_user backend_group expected_code <<<"$expected"
+  backend_code="$(http_code --unix-socket /run/copyparty/http.sock \
+    -H "Remote-User: $backend_user" -H "Remote-Groups: $backend_group" \
+    http://localhost/shares/users/never-signed-in/private.txt)"
+  [[ "$backend_code" == "$expected_code" ]] \
+    || fail "$backend_user got HTTP $backend_code instead of $expected_code for another user's personal file"
+done
+rm -rf -- /tank/shares/users/never-signed-in
+
 for protected_path in /shares/ /shares/admin/ /cockpit/ /syncthing/ /vault/admin /metrics/ /alerts/; do
   assert_blocked "$protected_path"
   assert_spoof_blocked "$protected_path"
@@ -1195,41 +1209,26 @@ nas-managed-services-control document | jq -e '.document.services | type == "obj
 ! run_as_nasadmin nas-setup account apply --username 'operator;touch /tmp/nas-account-pwned' --disabled >>/tmp/nas-account-injection.log 2>&1 || fail "shell-like account username was accepted"
 [[ ! -e /tmp/nas-account-pwned ]] || fail "account username injection created an unexpected file"
 nas-cockpit-api overview | jq -e '.protectedReady == true and (.services | length > 0)' >/dev/null
-# The VM disables Restic, so status must say so and never claim a restore.
+# A real recovery backup: back up, restore in isolation, and report both.
+install -d -m 0700 /var/lib/nas-backup
+printf 'restic-vm-test' >/var/lib/nas-backup/restic-password
+chmod 0600 /var/lib/nas-backup/restic-password
+for unit in restic-backups-nas-boot-system.service nas-backup-restore-verify.service; do
+  systemctl start "$unit" || {
+    journalctl --no-pager -b -u "$unit" >&2 || true
+    fail "$unit failed"
+  }
+done
+[[ ! -e /var/lib/nas-backup/restore-verify ]] || fail "restore verification left the restored files behind"
 nas-backup-status status >/tmp/nas-backup-status.json
-jq -e '.enabled == false and .ok == false and .independentRestoreProven == false
-  and ([.rows[] | select(.id == "repository")][0].summary == "Not configured")
-  and ([.rows[] | select(.id == "independent-restore")][0].summary == "Not proven")' \
-  /tmp/nas-backup-status.json >/dev/null || fail "backup status misreports the disabled VM backup"
+jq -e '.enabled == true and .lastBackup.result == "success" and .lastRestoreVerification.result == "success"' \
+  /tmp/nas-backup-status.json >/dev/null || {
+  cat /tmp/nas-backup-status.json >&2
+  fail "backup status does not report the finished backup"
+}
 nas-cockpit-api overview | jq -e '.backup.rows | map(.id) | index("independent-restore") != null' >/dev/null || \
   fail "Cockpit overview does not carry the CLI backup status"
-
-(
-  backup_test_dir="$(mktemp -d)"
-  jq -e '.resources |= map(select(.id == "vaultwarden-data")) | select(.resources | length == 1)' \
-    /run/nas-control/backup-resources.json >"$backup_test_dir/inventory.json"
-  artifact="$(jq -er '.resources[0].nativeDump.artifactPath' "$backup_test_dir/inventory.json")"
-  [[ "$artifact" == */vaultwarden-data ]] || fail "Vaultwarden inventory has the wrong artifact identity"
-  backup_args=(
-    --inventory "$backup_test_dir/inventory.json"
-    --state "$backup_test_dir/state.json"
-    --paths "$backup_test_dir/paths"
-    --staging-root "${artifact%/*}"
-    --systemctl "$(command -v systemctl)"
-  )
-  cleanup_vaultwarden_backup_test() {
-    nas-v2 backup-cleanup "${backup_args[@]}" >/dev/null
-    rm -rf -- "$backup_test_dir"
-  }
-  trap cleanup_vaultwarden_backup_test EXIT
-  nas-v2 backup-prepare "${backup_args[@]}" >"$backup_test_dir/prepared.json"
-  grep -Fx -- "$artifact" "$backup_test_dir/paths" >/dev/null
-  [[ -s "$artifact/db.sqlite3" ]] || fail "Vaultwarden staging did not produce a SQLite backup"
-  cleanup_vaultwarden_backup_test
-  trap - EXIT
-  [[ ! -e "$artifact" ]] || fail "Vaultwarden artifact remained after cleanup"
-)
-pass "Vaultwarden native backup is staged and cleaned up"
+pass "the recovery backup runs, restores in isolation, and is reported"
 
 doctor_status=0
 nas-doctor --json >/tmp/nas-doctor.json || doctor_status=$?

@@ -368,7 +368,7 @@ def update_version_metadata(
         f"## {new_text} — {release_date}\n\n"
         "### Changed\n\n"
         "- Automated merge release: advanced the release version from "
-        f"`{old_text}` to `{new_text}` and rotated the release-only Authentik "
+        f"`{old_text}` to `{new_text}` and rotated the release-only console "
         "bootstrap credential.\n\n"
     )
     changelog_path.write_text(

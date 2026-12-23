@@ -2,7 +2,7 @@
 
 let
   inherit (nasInternal)
-    authentikDataDir
+    bootstrapAuthentikDataDir
     cfg
     copypartyDataDir
     copypartyUserConfigDir
@@ -20,7 +20,8 @@ let
   vaultwardenArtifact = helpers.vaultwardenArtifact;
   v2BackupInventory = "/run/nas-control/backup-resources.json";
   v2BackupRuntimePaths = "/run/nas-control/restic-v2-runtime-paths";
-  v2BackupRuntimeState = "/run/nas-control/backup-runtime-state.json";
+  # Names the ZFS snapshots that a run made, so it must survive a power cut.
+  v2BackupRuntimeState = "/var/lib/nas-backup/runtime-state.json";
   backupPolicy = import ../internal/backup-policy.nix { inherit lib; } cfg;
   localResticRepository = backupPolicy.localRepository;
   inherit (backupPolicy) usesLocalRepository;
@@ -77,8 +78,38 @@ let
     printf '%s\n' 'Managed Services V2 CopyParty database dump' > .complete
   '';
 
+  recoveryPaths = [
+    "/boot"
+    "/etc/machine-id"
+    "/etc/ssh"
+    "/var/lib/nixos"
+    cfg.configurationDir
+    cfg.secrets.keepassDatabase
+    "/var/lib/caddy"
+    "/var/lib/authentik"
+    copypartyUserConfigDir
+    "${cfg.zfsRoot}/nas-control"
+    "/var/lib/nas-identity-sync"
+    "/var/lib/nas-setup"
+  ]
+  ++ lib.optionals cfg.networking.enable [
+    "/etc/NetworkManager/system-connections"
+  ]
+  ++ lib.optionals (cfg.networking.enable && cfg.networking.firewall.enable) [
+    "/var/lib/nas-firewall"
+  ]
+  ++ lib.optionals (cfg.observability.enable && cfg.observability.grafana.enable) [
+    "/var/lib/grafana"
+  ]
+  ++ lib.optionals cfg.observability.ntfy.enable [
+    "/var/lib/ntfy-sh"
+  ];
+
   syncoidArgs =
-    lib.optional cfg.zfsReplication.recursive "--recursive"
+    # A raw stream stays encrypted on the target. For an unencrypted dataset it
+    # only keeps the blocks compressed.
+    [ "--sendoptions=w" ]
+    ++ lib.optional cfg.zfsReplication.recursive "--recursive"
     ++ lib.optional cfg.zfsReplication.useExistingSnapshots "--no-sync-snap"
     ++ cfg.zfsReplication.extraArgs
     ++ [ cfg.zfsDataset cfg.zfsReplication.target ];
@@ -167,34 +198,18 @@ in
       nas-boot-system = ({
         initialize = true;
         inhibitsSleep = true;
-        paths = [
-          "/boot"
-          "/etc/machine-id"
-          "/etc/ssh"
-          "/var/lib/nixos"
-          cfg.configurationDir
-          cfg.secrets.keepassDatabase
-          "/var/lib/caddy"
-          authentikDataDir
-          copypartyUserConfigDir
-          "${cfg.zfsRoot}/nas-control"
-          "/var/lib/nas-identity-sync"
-          "/var/lib/nas-setup"
-        ]
-        ++ lib.optionals cfg.networking.enable [
-          "/etc/NetworkManager/system-connections"
-        ]
-        ++ lib.optionals (cfg.networking.enable && cfg.networking.firewall.enable) [
-          "/var/lib/nas-firewall"
-        ]
-        ++ lib.optionals (cfg.observability.enable && cfg.observability.grafana.enable) [
-          "/var/lib/grafana"
-        ]
-        ++ lib.optionals cfg.observability.ntfy.enable [
-          "/var/lib/ntfy-sh"
-        ];
         dynamicFilesFrom = ''
           #!${pkgs.runtimeShell}
+          # Restic stores a link as a link, so add its target. It also reports a
+          # failed backup when one path is missing.
+          for path in ${lib.escapeShellArgs recoveryPaths}; do
+            if [[ ! -e "$path" ]]; then
+              echo "Nothing to back up at $path" >&2
+              continue
+            fi
+            printf '%s\n' "$path"
+            [[ ! -L "$path" ]] || ${pkgs.coreutils}/bin/realpath -e -- "$path"
+          done
           ${pkgs.coreutils}/bin/cat ${lib.escapeShellArg v2BackupRuntimePaths}
         '';
         passwordFile = cfg.backup.passwordFile;
@@ -244,8 +259,9 @@ in
 
     systemd.services.restic-backups-nas-boot-system = lib.mkIf cfg.backup.enable {
       onFailure = failureAlert;
-      requires = [ "nas-managed-services-reconcile.service" ]
-        ++ lib.optional usesLocalRepository "nas-zfs-mount-guard.service";
+      # Not the reconciler: an application that cannot start must not stop the
+      # backup of the others.
+      requires = lib.optional usesLocalRepository "nas-zfs-mount-guard.service";
       after = [ "nas-managed-services-reconcile.service" ]
         ++ lib.optional usesLocalRepository "nas-zfs-mount-guard.service";
       unitConfig = {
@@ -336,9 +352,16 @@ in
         install -d -m 0711 "$verify_root"
         install -d -m 0700 "$restore_root"
         available=$(${pkgs.coreutils}/bin/df --output=avail -B1 "$verify_root" | ${pkgs.coreutils}/bin/tail -n 1 | ${pkgs.coreutils}/bin/tr -d "[:space:]")
-        [[ "$available" =~ ^[0-9]+$ && "$available" -ge ${toString cfg.backup.stagingMinFreeBytes} ]] || { echo "Insufficient free space in $verify_root" >&2; exit 1; }
         export RESTIC_PASSWORD_FILE=${lib.escapeShellArg cfg.backup.passwordFile}
-        ${resticCommand} restore latest --target "$restore_root"
+        # The repository can hold other hosts, and the restore must not fill the
+        # disk that also carries PostgreSQL and the KeePass database.
+        host=${lib.escapeShellArg config.networking.hostName}
+        needed=$(${resticCommand} stats latest --host "$host" --mode restore-size --json | ${pkgs.jq}/bin/jq -er .total_size)
+        [[ "$available" =~ ^[0-9]+$ && "$needed" =~ ^[0-9]+$ ]] \
+          && (( available >= needed + ${toString cfg.backup.stagingMinFreeBytes} )) \
+          || { echo "Insufficient free space in $verify_root: $available bytes are free, the backup needs $needed" >&2; exit 1; }
+        ${resticCommand} restore latest --host "$host" --target "$restore_root"
+        [[ -d "$restore_root"${lib.escapeShellArg bootstrapAuthentikDataDir} ]]
 
         # Validate every compiled V2 backup resource generically. Native-dump
         # artifacts get format-aware integrity checks selected from their data;

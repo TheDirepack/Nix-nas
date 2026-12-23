@@ -178,18 +178,25 @@ in
       wants = [ "network-online.target" ];
       requires = [ "firewalld.service" "nas-firewall-baseline.service" ];
       after = [ "firewalld.service" "nas-firewall-baseline.service" "NetworkManager.service" "network-online.target" ];
+      # After a power cut the switch or the DHCP server can be slower than this
+      # host. Retry, and start Caddy once the network is ready.
+      unitConfig.StartLimitIntervalSec = 0;
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
+        Restart = "on-failure";
+        RestartSec = "15s";
+        ExecStartPost = "${config.systemd.package}/bin/systemctl start --no-block caddy.service";
       };
       path = [ pkgs.coreutils pkgs.gnugrep pkgs.iproute2 pkgs.networkmanager config.services.firewalld.package ];
       script = ''
         set -euo pipefail
+        usable=0
         for interface in ${trustedInterfacesArgs}; do
-          ip link show "$interface" >/dev/null
-          ip -o address show dev "$interface" scope global | grep . >/dev/null || {
-            echo "Trusted interface $interface has no global address." >&2
-            exit 1
+          # An unplugged second port must not close the NAS on the first one.
+          ip -o address show dev "$interface" scope global 2>/dev/null | grep . >/dev/null || {
+            echo "Trusted interface $interface has no global address; it is not in use." >&2
+            continue
           }
           connection="$(${nmcli} -g GENERAL.CONNECTION device show "$interface")"
           [[ -n "$connection" && "$connection" != "--" ]] || {
@@ -206,7 +213,9 @@ in
             echo "Trusted interface $interface is assigned to $current_zone instead of ${zone}." >&2
             exit 1
           }
+          usable=$((usable + 1))
         done
+        (( usable > 0 )) || { echo "No trusted interface has an address yet." >&2; exit 1; }
 
         ${requiredRuleChecks}
         while IFS= read -r other_zone; do

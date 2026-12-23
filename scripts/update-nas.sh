@@ -78,8 +78,6 @@ deployment_dir="$config_dir"
 candidate_worktree=""
 candidate_root=""
 candidate_commit=""
-source_promoted=false
-original_source_commit=""
 authentik_port="${NAS_AUTHENTIK_PORT:-1021}"
 authentik_path="${NAS_AUTHENTIK_PATH:-/identity/}"
 caddy_ca_file="${NAS_CADDY_CA_FILE:-/run/nas-caddy-ca/ca-bundle.crt}"
@@ -110,6 +108,7 @@ require_commands() {
 require_commands readlink git jq
 
 export HOME=/var/empty
+export XDG_CACHE_HOME="${NAS_UPDATE_CACHE_DIR:-/var/cache/nas-update}"
 export GIT_CONFIG_NOSYSTEM=1
 export GIT_CONFIG_GLOBAL=/dev/null
 export GIT_OPTIONAL_LOCKS=0
@@ -337,30 +336,49 @@ application_health() {
   fi
 }
 
-health_check() {
-  systemctl is-active --quiet sshd.service
-  zpool status -x >/dev/null
-  zfs list >/dev/null
+# A degraded pool still serves data and may wait days for a new disk, so it only
+# warns. A pool in any other state can lose the data that the update writes.
+pools_usable() {
+  local pool health usable=true listing
+  listing="$(zpool list -H -o name,health)" || return 1
+  while read -r pool health; do
+    case "$health" in
+      '' | ONLINE) ;;
+      DEGRADED) echo "WARNING: ZFS pool $pool is degraded; replace the failed disk." >&2 ;;
+      *) echo "ZFS pool $pool is $health." >&2; usable=false ;;
+    esac
+  done <<<"$listing"
+  $usable
+}
 
-  local interface current_zone
+health_check() {
+  systemctl is-active --quiet sshd.service || { echo "sshd is not active" >&2; return 1; }
+  pools_usable || return 1
+  zfs list >/dev/null || return 1
+
+  local interface current_zone usable_interfaces=0
   for interface in $trusted_interfaces; do
-    ip link show "$interface" >/dev/null
-    ip -o address show dev "$interface" scope global | grep . >/dev/null || {
-      echo "Trusted interface $interface has no global address" >&2
-      return 1
+    ip -o address show dev "$interface" scope global 2>/dev/null | grep . >/dev/null || {
+      echo "Trusted interface $interface has no global address; it is not in use" >&2
+      continue
     }
     ip route show dev "$interface" | grep . >/dev/null || {
       echo "Trusted interface $interface has no route" >&2
       return 1
     }
     if [[ "$firewall_enabled" == "1" ]]; then
-      current_zone="$(firewall-cmd --get-zone-of-interface="$interface")"
+      current_zone="$(firewall-cmd --get-zone-of-interface="$interface")" || return 1
       [[ "$current_zone" == "$firewall_zone" ]] || {
         echo "Trusted interface $interface is in $current_zone instead of $firewall_zone" >&2
         return 1
       }
     fi
+    usable_interfaces=$((usable_interfaces + 1))
   done
+  if [[ -n "$trusted_interfaces" ]] && ((usable_interfaces == 0)); then
+    echo "No trusted interface has a global address" >&2
+    return 1
+  fi
 
   listener_present 22 || { echo "sshd is not listening" >&2; return 1; }
   if $protected_was_active; then
@@ -370,8 +388,8 @@ health_check() {
     application_health --wait || return 1
     [[ -S "$cockpit_socket" ]] || { echo "Cockpit Unix listener is missing" >&2; return 1; }
     listener_present 443 || { echo "Caddy is not listening on 443" >&2; return 1; }
-    curl --fail --silent --show-error --max-time 10 "http://127.0.0.1:${authentik_port}${authentik_path}-/health/ready/" >/dev/null
-    curl --fail --silent --show-error --max-time 10 --unix-socket "$cockpit_socket" http://localhost/cockpit/ >/dev/null
+    curl --fail --silent --show-error --max-time 10 "http://127.0.0.1:${authentik_port}${authentik_path}-/health/ready/" >/dev/null || return 1
+    curl --fail --silent --show-error --max-time 10 --unix-socket "$cockpit_socket" http://localhost/cockpit/ >/dev/null || return 1
     management_route_reachable
   fi
 }
@@ -477,7 +495,6 @@ if $inside_git; then
     echo "Refusing to deploy a dirty Git working tree." >&2
     exit 1
   }
-  original_source_commit="$(git_safe rev-parse HEAD)"
 fi
 
 if $sync; then
@@ -606,8 +623,13 @@ rollback() {
     # Compare the link text, not the resolved store path: a failed switch that
     # never moved the profile must not roll the persistent profile back one
     # generation.
+    # Name the recorded generation: "the previous one" may be a generation that
+    # an administrator had already left.
     if [[ -n "$old_profile_link" && "$current_profile_link" != "$old_profile_link" ]]; then
-      nixos-rebuild --rollback switch || rollback_errors+=("nixos generation rollback failed")
+      old_generation="${old_profile_link##*/}"
+      old_generation="${old_generation#system-}"
+      nix-env --profile "$system_profile" --switch-generation "${old_generation%-link}" \
+        || rollback_errors+=("nixos generation rollback failed")
     fi
     if $runtime_activation_attempted; then
       "$old_system/bin/switch-to-configuration" switch || rollback_errors+=("old generation activation failed")
@@ -617,13 +639,6 @@ rollback() {
       fi
       restore_state_snapshot || rollback_errors+=("mutable application state restore failed")
       restart_protected || rollback_errors+=("protected stack restart failed")
-    fi
-    if $source_promoted && [[ -n "$original_source_commit" ]]; then
-      if git_safe -C "$active_config_dir" reset --hard "$original_source_commit"; then
-        source_promoted=false
-      else
-        rollback_errors+=("active source checkout rollback failed")
-      fi
     fi
     if ((${#rollback_errors[@]})); then
       reason="$(IFS='; '; echo "${rollback_errors[*]}")"
@@ -642,20 +657,21 @@ if $apply; then
   # Reject an unusable independent-management probe before any build, snapshot,
   # or activation work; the launch still happens at each health gate.
   external_management_probe --validate
-  # A pre-existing application failure is not evidence against the candidate;
+  # A failure that already exists is not evidence against the candidate;
   # refuse before any mutation instead of rolling back state afterwards.
   if $protected_was_active; then
     managed_services_settled || exit 1
-    application_health || {
-      echo "Refusing to apply: repair the units above or turn their applications off in Managed Services first." >&2
-      exit 1
-    }
   fi
+  { { ! $protected_was_active || application_health; } && health_check; } || {
+    echo "Refusing to apply: this system already fails the check that decides about a rollback. Repair the problem above, or turn a failing application off in Managed Services first." >&2
+    exit 1
+  }
 fi
 
 echo "Evaluating reviewed flake inputs without modifying flake.lock..."
 nix flake metadata --no-write-lock-file >/dev/null
-nix flake check --no-write-lock-file --show-trace
+# The checks include whole VM test suites. They belong to CI; evaluate them only.
+nix flake check --no-build --no-write-lock-file --show-trace
 
 echo "Building without activation..."
 nixos-rebuild build --flake "$flake_ref" --show-trace
@@ -670,7 +686,13 @@ for desired_state in /var/lib/nas-control/services /var/lib/nas-control/services
   fi
 done
 
-if $apply; then
+candidate_system="$(readlink -f ./result)"
+already_deployed=false
+if $apply && [[ "$candidate_system" == "$old_system" && "$candidate_system" == "$old_profile" ]]; then
+  already_deployed=true
+fi
+
+if $apply && ! $already_deployed; then
   # Reject a dangling system profile before activation: readlink -f resolves a
   # dangling link to a nonempty path whose target does not exist, so an empty
   # old_profile or a nonexistent link target means there is no usable rollback
@@ -694,28 +716,33 @@ if $apply; then
 
   echo "Health checks passed; making the generation persistent."
   nixos-rebuild switch --flake "$flake_ref" --show-trace
-  new_profile_link="$(readlink "$system_profile" 2>/dev/null || true)"
-  [[ -n "$new_profile_link" && "$new_profile_link" != "$old_profile_link" ]] || { echo "Persistent system profile did not advance" >&2; exit 1; }
+  [[ "$(readlink -f "$system_profile" 2>/dev/null || true)" == "$candidate_system" ]] \
+    || { echo "The persistent system profile is not the candidate" >&2; exit 1; }
   restart_protected
   health_check
   external_management_probe
-  if $sync; then
-    echo "Promoting the validated source revision into the active checkout."
-    git_safe -C "$active_config_dir" merge --ff-only "$candidate_commit"
-    source_promoted=true
-  fi
-  rm -f "$manual_recovery_marker"
+  # The candidate is healthy and persistent. Nothing after this point is a
+  # reason to roll it back.
   rollback_needed=false
+  rm -f "$manual_recovery_marker"
   prune_state_snapshots
-elif $sync; then
+fi
+
+if $sync; then
   echo "Promoting the validated source revision into the active checkout."
-  git_safe -C "$active_config_dir" merge --ff-only "$candidate_commit"
-  source_promoted=true
+  git_safe -C "$active_config_dir" merge --ff-only "$candidate_commit" || {
+    if $apply; then
+      echo "The new system runs, but its source could not be promoted: $active_config_dir changed during the update. Merge $candidate_commit there." >&2
+    fi
+    exit 1
+  }
 fi
 
 trap - EXIT
 cleanup_candidate
-if $apply; then
+if $already_deployed; then
+  echo "The candidate already runs and is persistent. Nothing was activated."
+elif $apply; then
   echo "Deployment complete. Reboot remains a separate administrator decision."
 elif $sync; then
   echo "Approved source synchronized and validated. No services or generations were changed."

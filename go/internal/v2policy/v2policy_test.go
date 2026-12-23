@@ -207,9 +207,8 @@ func TestRegister(t *testing.T) {
 		{[]string{"/a"}, "/a/b", RegisterOK},
 		{[]string{"/a"}, "/a", RegisterConflict},
 		{[]string{"/"}, "/", RegisterConflict},
-		{[]string{"/a"}, "/", RegisterOverlap},
-		{[]string{"/"}, "/a", RegisterOverlap},
-		{[]string{"/", "/b"}, "/a", RegisterOverlap},
+		{[]string{"/a"}, "/", RegisterOK},
+		{[]string{"/"}, "/a", RegisterOK},
 	} {
 		if got := Register(c.registered, c.canonical); got != c.want {
 			t.Errorf("Register(%v, %q) = %d, want %d", c.registered, c.canonical, got, c.want)

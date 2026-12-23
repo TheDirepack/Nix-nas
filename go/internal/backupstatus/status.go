@@ -72,6 +72,19 @@ type Status struct {
 	Rows                      []Row             `json:"rows"`
 }
 
+// The backup runs daily. Three missed runs mean that nothing starts it.
+const maxBackupAge = 72 * time.Hour
+
+var now = time.Now
+
+func staleBackup(record *Record) bool {
+	if record == nil || record.Result != "success" {
+		return false
+	}
+	finished, ok := finishedAt(record)
+	return !ok || now().Sub(finished) > maxBackupAge
+}
+
 func finishedAt(record *Record) (time.Time, bool) {
 	parsed, err := time.Parse(time.RFC3339, record.FinishedAt)
 	return parsed, err == nil
@@ -147,7 +160,12 @@ func BackupStatus(policy *Policy, mounts []Mount) Status {
 	if policy.Enabled {
 		fingerprint, haveFingerprint = RepositoryFingerprint(policy)
 		status.LastBackup, backupPending = runStatus(policy, "backup", fingerprint, haveFingerprint)
-		status.Rows = append(status.Rows, runRow("last-backup", "Last backup", status.LastBackup, "The last backup completed at", "", backupPending))
+		row := runRow("last-backup", "Last backup", status.LastBackup, "The last backup completed at", "", backupPending)
+		if backupPending == nil && staleBackup(status.LastBackup) {
+			row.State, row.Summary = "attention", "Out of date"
+			row.Detail += " Backups are scheduled daily; check why no later run succeeded."
+		}
+		status.Rows = append(status.Rows, row)
 	}
 	if policy.RestoreVerification {
 		var verifyPending *Attempt
@@ -170,7 +188,8 @@ func BackupStatus(policy *Policy, mounts []Mount) Status {
 	status.Rows = append(status.Rows, Row{"independent-restore", "Independent restore", "unavailable", "Not proven",
 		"The appliance cannot prove disaster recovery. Run the boot-device replacement drill with " +
 			"independently stored KeePass material."})
-	status.OK = status.IndependentCopyConfigured && backupPending == nil && status.LastBackup != nil && status.LastBackup.Result == "success"
+	status.OK = status.IndependentCopyConfigured && backupPending == nil && status.LastBackup != nil && status.LastBackup.Result == "success" &&
+		!staleBackup(status.LastBackup)
 	return status
 }
 

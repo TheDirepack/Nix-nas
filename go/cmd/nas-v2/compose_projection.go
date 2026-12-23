@@ -277,9 +277,13 @@ func (project composeProject) settings(name string, source composeContainer) ([]
 	if err := errors.Join(limits...); err != nil {
 		return nil, err
 	}
-	for key, set := range map[string]bool{"RunInit": source.Init, "ReadOnly": source.ReadOnly, "NoNewPrivileges": len(source.SecurityOpt) != 0} {
-		if set {
-			lines = append(lines, key+"=true")
+	// The unit text is compared to find changes, so its order must be stable.
+	for _, option := range []struct {
+		key string
+		set bool
+	}{{"RunInit", source.Init}, {"ReadOnly", source.ReadOnly}, {"NoNewPrivileges", len(source.SecurityOpt) != 0}} {
+		if option.set {
+			lines = append(lines, option.key+"=true")
 		}
 	}
 	volumes, err := project.volumes(source)

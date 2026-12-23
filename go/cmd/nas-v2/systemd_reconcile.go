@@ -69,6 +69,7 @@ type reconcileResult struct {
 	Stopped  []string          `json:"stopped"`
 	Changed  []string          `json:"changed"`
 	Started  []string          `json:"started"`
+	Failed   []string          `json:"failed,omitempty"`
 	Noop     bool              `json:"noop"`
 	Recovery reconcileRecovery `json:"recovery"`
 }
@@ -542,6 +543,7 @@ type systemdTransaction struct {
 	activated, disrupted, attemptedReadiness reconcileSet
 	activeUnlinked                           reconcileSet
 	stateCommitAttempted                     bool
+	failed                                   []string
 }
 
 func (tx *systemdTransaction) snapshot(ctx context.Context) error {
@@ -654,6 +656,18 @@ func (tx *systemdTransaction) detectDependencyStarts(ctx context.Context, includ
 	return nil
 }
 
+// activate starts units. The first apply after a boot has nothing to return to:
+// a rollback would leave every application stopped because one cannot start. It
+// records the failure and continues instead.
+func (tx *systemdTransaction) activate(ctx context.Context, verb string, units ...string) error {
+	err := tx.systemctl.checked(ctx, tx.timeout, append([]string{verb}, units...)...)
+	if err == nil || tx.stateBytes != nil || ctx.Err() != nil {
+		return err
+	}
+	tx.failed = append(tx.failed, err.Error())
+	return nil
+}
+
 func (tx *systemdTransaction) applyChanges(ctx context.Context, statePath string, commit func(string, []byte) error) (reconcileResult, error) {
 	var result reconcileResult
 	if err := tx.stopUnits(ctx); err != nil {
@@ -680,14 +694,14 @@ func (tx *systemdTransaction) applyChanges(ctx context.Context, statePath string
 		if tx.units.start[unit] {
 			verb, restarted[unit] = "restart", true
 		}
-		if err := tx.systemctl.checked(ctx, tx.timeout, verb, unit); err != nil {
+		if err := tx.activate(ctx, verb, unit); err != nil {
 			return result, err
 		}
 	}
 	start := tx.units.start.without(tx.priorUnits.start, restarted, tx.units.readiness)
 	for _, unit := range start.sorted() {
 		tx.activated[unit] = true
-		if err := tx.systemctl.checked(ctx, tx.timeout, "start", unit); err != nil {
+		if err := tx.activate(ctx, "start", unit); err != nil {
 			return result, err
 		}
 	}
@@ -696,7 +710,7 @@ func (tx *systemdTransaction) applyChanges(ctx context.Context, statePath string
 	}
 	if len(tx.runReadiness) != 0 {
 		tx.attemptedReadiness.add(tx.runReadiness)
-		if err := tx.systemctl.checked(ctx, tx.timeout, append([]string{"restart"}, tx.runReadiness.sorted()...)...); err != nil {
+		if err := tx.activate(ctx, "restart", tx.runReadiness.sorted()...); err != nil {
 			return result, err
 		}
 		restarted.add(tx.runReadiness)
@@ -718,7 +732,7 @@ func (tx *systemdTransaction) applyChanges(ctx context.Context, statePath string
 	exclude := maps.Clone(tx.stop)
 	exclude.add(start, restarted, tx.activated)
 	recovery := queueExpectedUnits(ctx, tx.systemctl, tx.units.start.sorted(), tx.next.ReadinessOwners, exclude, recoveryDeadline)
-	return reconcileResult{Stopped: tx.stop.sorted(), Changed: tx.changed.sorted(), Started: start.sorted(), Recovery: recovery}, nil
+	return reconcileResult{Stopped: tx.stop.sorted(), Changed: tx.changed.sorted(), Started: start.sorted(), Failed: tx.failed, Recovery: recovery}, nil
 }
 
 func writeReconcileState(path string, raw []byte) error {

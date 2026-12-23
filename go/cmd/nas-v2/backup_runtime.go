@@ -57,6 +57,10 @@ type backupRuntime struct {
 	inventory, paths, state, staging, zfs, systemctl string
 }
 
+// Dumping a large database, copying attachments and freeing a snapshot take as
+// long as the data needs. The limit only ends a command that hangs.
+const backupCommandTimeout = 2 * time.Hour
+
 type backupCommandFailure struct {
 	detail string
 	err    error
@@ -73,7 +77,7 @@ func runBackupCommand(ctx context.Context, binary string, args ...string) (strin
 	if err != nil {
 		return "", fmt.Errorf("native backup command must use a pinned executable: %w", err)
 	}
-	deadline, cancel := context.WithTimeout(ctx, time.Minute)
+	deadline, cancel := context.WithTimeout(ctx, backupCommandTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(deadline, tool.String(), []string(args)...) // #nosec G204 G702 -- pinned executable and fixed operands validated by the backup workflow
 	cmd.WaitDelay = time.Second

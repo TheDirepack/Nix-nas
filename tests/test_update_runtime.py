@@ -614,20 +614,18 @@ class UpdateRuntimeTests(unittest.TestCase):
                 with tempfile.TemporaryDirectory() as folder:
                     location = Path(folder)
                     system_profile = location / "system"
-                    system_profile.symlink_to("generation-2" if changed else "generation-1")
+                    system_profile.symlink_to("system-2-link" if changed else "system-1-link")
                     log = location / "rollback.log"
                     command = (
                         "set -euo pipefail\n"
                         f"system_profile={shlex.quote(str(system_profile))}\n"
                         f"trace={shlex.quote(str(log))}\n"
-                        'old_profile_link="generation-1"\n'
+                        'old_profile_link="system-1-link"\n'
                         'old_profile=""\n'
                         "rollback_needed=true\n"
                         "runtime_activation_attempted=false\n"
-                        "source_promoted=false\n"
-                        'original_source_commit=""\n'
                         "cleanup_candidate() { :; }\n"
-                        'nixos-rebuild() { printf "%s\\n" "$*" >> "$trace"; ln -sfn generation-1 "$system_profile"; }\n'
+                        'nix-env() { printf "%s\\n" "$*" >> "$trace"; ln -sfn system-1-link "$system_profile"; }\n'
                         + rollback_source
                         + "\nset +e\nfalse\nrollback\n"
                     )
@@ -640,9 +638,9 @@ class UpdateRuntimeTests(unittest.TestCase):
                         check=False,
                     )
                     self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                    self.assertEqual(system_profile.readlink(), Path("generation-1"))
+                    self.assertEqual(system_profile.readlink(), Path("system-1-link"))
                     if changed:
-                        self.assertIn("--rollback switch", log.read_text(encoding="utf-8"))
+                        self.assertIn("--switch-generation 1", log.read_text(encoding="utf-8"))
                     else:
                         self.assertFalse(log.exists(), "unchanged profile must not trigger rollback")
 

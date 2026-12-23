@@ -986,3 +986,25 @@ func TestThisHostReadinessAndStatusTextAreNotOffPool(t *testing.T) {
 		t.Fatalf("%+v", text)
 	}
 }
+
+func TestAnOldSuccessIsNotReportedAsAWorkingBackup(t *testing.T) {
+	finished := now().Add(-maxBackupAge)
+	record := &Record{Result: "success", FinishedAt: finished.Format(time.RFC3339)}
+	if staleBackup(record) {
+		t.Error("a backup within the allowed age is reported as out of date")
+	}
+	record.FinishedAt = finished.Add(-time.Second).Format(time.RFC3339)
+	if !staleBackup(record) {
+		t.Error("a backup beyond the allowed age is reported as current")
+	}
+	record.FinishedAt = "unknown"
+	if !staleBackup(record) {
+		t.Error("a backup without a readable time is reported as current")
+	}
+}
+
+func TestMain(m *testing.M) {
+	// The recorded runs in these tests end on this day.
+	now = func() time.Time { return time.Date(2026, 11, 9, 12, 0, 0, 0, time.UTC) }
+	os.Exit(m.Run())
+}

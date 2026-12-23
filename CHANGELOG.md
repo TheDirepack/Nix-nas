@@ -33,6 +33,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Security
 
 - Caddy closes a WebSocket of a route with sign-in after eight hours, so a user whose access was revoked cannot keep a Cockpit session open for longer (#407).
+- The private folder of a user who never signed in was readable by every file user. Only administrators can open it now.
+- ZFS replication sends encrypted datasets as raw streams, so the target never sees plain data.
+- `Remote_User` and similar headers with an underscore are removed from requests like their hyphenated forms.
 - Two desired-state documents that define the same entry are rejected. The offline commands used the last one without a message.
 
 - Managed Services V2 checks what an application source may say, in every sandbox mode. `nas-update` checks all files with the new version before it activates anything, and stops with the list of refused services. `nas-v2 validate --sources` does the same check:
@@ -55,6 +58,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A backup whose password or repository file is missing fails and raises an alert. It was skipped without a message. The shipped paths are in `/var/lib/nas-backup` instead of `/run/secrets`, which is empty after every boot (#405).
 - The UPS web interface can start. Its image tag did not exist in the registry; the image is now pinned by digest (#410).
 - `nas.hostPolicy.mutableLocalPasswords` and `directCockpitRecovery` never had an effect. They are ignored with a warning (#411).
+- Backups work: `nas.backup` no longer fails on a path that does not exist on this appliance, keeps its runtime state across a restart, and also stores what symbolic links in the recovery paths point to. The restore verification checks the size and the Authentik data. A last success older than three days is shown as out of date.
+- A broken backup or UPS setting no longer keeps the whole NAS offline; it is reported and the unit that needs it fails.
+- After a power cut the NAS waits for the network and then starts Caddy, and one unplugged trusted port does not close the others.
+- At boot, one application that cannot start no longer stops all others.
+- `nas-update` rolls back to the generation that ran before, reports "already deployed" when nothing changed, and accepts a degraded but working pool with a warning.
+- Alerts raised while the NAS is locked are sent after the unlock.
+- An application route cannot take over `/`, sign-in, setup, settings or unlock pages. A route at the root of its own hostname can have other routes below it. A disabled application no longer blocks its paths and ports.
+- `targetPort` works for isolated applications, as documented.
 - Isolated containers can resolve names. The firewall blocked Podman's resolver on the bridge.
 - A `$` in a storage, credential or device path of a container is kept. systemd expanded it as a variable.
 

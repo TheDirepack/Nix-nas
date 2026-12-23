@@ -160,6 +160,27 @@ func Outpost(canonical string) (res bool) {
 	return Beneath(OutpostPrefix, canonical)
 }
 
+/*@
+ghost
+decreases
+pure func ApplianceSpec(canonical string) bool {
+	return canonical == "/" || BeneathSpec("/identity", canonical) || BeneathSpec("/flows", canonical) ||
+		BeneathSpec("/setup", canonical) || BeneathSpec("/settings", canonical) || BeneathSpec("/unlock", canonical)
+}
+@*/
+
+// Appliance reports whether a route on the main site would hide a page of the
+// appliance itself: its home page, sign-in, setup, settings or unlocking.
+//
+// @ ensures res == ApplianceSpec(canonical)
+// @ decreases
+func Appliance(canonical string) (res bool) {
+	_, _, _, _, _ = syspath.MustAbs("/identity"), syspath.MustAbs("/flows"), syspath.MustAbs("/setup"),
+		syspath.MustAbs("/settings"), syspath.MustAbs("/unlock")
+	return canonical == "/" || Beneath("/identity", canonical) || Beneath("/flows", canonical) ||
+		Beneath("/setup", canonical) || Beneath("/settings", canonical) || Beneath("/unlock", canonical)
+}
+
 // Reserved reports whether a path route claims the prefix another service
 // owns: a route may sit at or below prefix only when it is that owner.
 //
@@ -177,7 +198,6 @@ type RegisterFault int
 const (
 	RegisterOK RegisterFault = iota
 	RegisterConflict
-	RegisterOverlap
 )
 
 /*@
@@ -185,24 +205,20 @@ ghost
 requires acc(registered, _)
 decreases
 pure func RegisterSpec(registered []string, canonical string) RegisterFault {
-	return ContainsSpec(registered, canonical) ? RegisterConflict :
-		((canonical == "/" && len(registered) != 0) || ContainsSpec(registered, "/")) ? RegisterOverlap :
-		RegisterOK
+	return ContainsSpec(registered, canonical) ? RegisterConflict : RegisterOK
 }
 
-// RegistryInv: a site holds each path once, and the root route holds the
-// whole site.
+// RegistryInv: a site holds each path once.
 ghost
 decreases
 pure func RegistryInv(paths seq[string]) bool {
-	return (forall i, j int :: { paths[i], paths[j] } 0 <= i && i < j && j < len(paths) ==> paths[i] != paths[j]) &&
-		("/" elem paths ==> len(paths) == 1)
+	return (forall i, j int :: { paths[i], paths[j] } 0 <= i && i < j && j < len(paths) ==> paths[i] != paths[j])
 }
 @*/
 
 // Register decides whether a canonical route may join the routes already on
-// its site: the same path twice conflicts, and the root route overlaps every
-// other. Admission keeps the registry duplicate-free with the root alone.
+// its site: the same path twice conflicts. A path below another one is fine,
+// because Caddy gets the longer path first.
 //
 // @ requires acc(registered, 1/2)
 // @ ensures acc(registered, 1/2)
@@ -210,19 +226,9 @@ pure func RegistryInv(paths seq[string]) bool {
 // @ ensures res == RegisterOK && RegistryInv(seq(registered)) ==> RegistryInv(seq(registered) ++ seq[string]{canonical})
 // @ decreases
 func Register(registered []string, canonical string) (res RegisterFault) {
-	duplicate := Contains(registered, canonical)
-	rooted := Contains(registered, "/")
-	// @ assert duplicate == ContainsSpec(registered, canonical)
-	// @ assert rooted == ContainsSpec(registered, "/")
-	if duplicate {
-		// @ assert RegisterSpec(registered, canonical) == RegisterConflict
+	if Contains(registered, canonical) {
 		return RegisterConflict
 	}
-	if (canonical == "/" && len(registered) != 0) || rooted {
-		// @ assert RegisterSpec(registered, canonical) == RegisterOverlap
-		return RegisterOverlap
-	}
-	// @ assert RegisterSpec(registered, canonical) == RegisterOK
 	return RegisterOK
 }
 

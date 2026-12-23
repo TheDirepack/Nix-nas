@@ -10,7 +10,7 @@ func (s *Schema) Compile(document map[string]any, capabilities map[string]bool) 
 	if err != nil {
 		return nil, err
 	}
-	effective, err := s.Normalize(retireLegacyRoutePaths(document))
+	effective, err := s.Normalize(document)
 	if err != nil {
 		return nil, err
 	}

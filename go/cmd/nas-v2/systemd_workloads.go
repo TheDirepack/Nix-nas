@@ -221,7 +221,7 @@ func renderProjectionTimer(id, owner string, index int, schedule systemdSchedule
 		lines = append(lines, "OnCalendar="+calendar, "Persistent="+persistent)
 	} else {
 		interval := schedule.IntervalSeconds.String()
-		lines = append(lines, "OnBootSec="+interval+"s", "OnUnitActiveSec="+interval+"s")
+		lines = append(lines, "OnActiveSec="+interval+"s", "OnUnitActiveSec="+interval+"s")
 	}
 	if delay := schedule.RandomizedDelaySeconds.String(); delay != "" && delay != "0" {
 		lines = append(lines, "RandomizedDelaySec="+delay+"s")

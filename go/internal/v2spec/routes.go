@@ -24,100 +24,6 @@ const (
 	cockpitSocket  = "/run/nas-cockpit-sso"
 )
 
-// A route the seed once placed outside its per-application prefix. Only the
-// exact seeded shape is moved; an administrator's own edits stay for validation.
-type legacyRoutePath struct {
-	service, route, from, to string
-	strips                   bool
-}
-
-var legacyRoutePaths = []legacyRoutePath{
-	{service: cockpitService, route: "console", from: "/console", to: v2request.CockpitPath},
-	{route: "dav", from: "/dav", to: "/shares/dav", strips: true},
-}
-
-// retireLegacyRoutePaths moves seeded root-level routes under their application
-// prefix. The declared document is returned unchanged when nothing is seeded.
-func retireLegacyRoutePaths(document map[string]any) map[string]any {
-	services, ok := document["services"].(object)
-	if !ok {
-		return document
-	}
-	migrations := legacyRouteMigrations(services)
-	if len(migrations) == 0 {
-		return document
-	}
-	migrated := cloneValue(document).(object)
-	for _, migration := range migrations {
-		service, ok := migrated["services"].(object)[migration.service].(object)
-		if !ok {
-			continue
-		}
-		route, ok := service["routes"].(object)[migration.route].(object)
-		if !ok {
-			continue
-		}
-		moveLegacyRoute(route, migration.path)
-	}
-	return migrated
-}
-
-type legacyRouteMigration struct {
-	service, route string
-	path           legacyRoutePath
-}
-
-func legacyRouteMigrations(services object) []legacyRouteMigration {
-	var migrations []legacyRouteMigration
-	for serviceID, value := range services {
-		service, ok := value.(object)
-		if !ok {
-			continue
-		}
-		routes, ok := service["routes"].(object)
-		if !ok {
-			continue
-		}
-		for _, path := range legacyRoutePaths {
-			if path.service != "" && path.service != serviceID {
-				continue
-			}
-			if route, ok := routes[path.route].(object); ok && seededLegacyRouteShape(route, path) {
-				migrations = append(migrations, legacyRouteMigration{service: serviceID, route: path.route, path: path})
-			}
-		}
-	}
-	return migrations
-}
-
-func moveLegacyRoute(route object, path legacyRoutePath) {
-	route["exposure"].(object)["paths"] = []any{path.to}
-	if proxy, ok := route["proxy"].(object); ok {
-		if proxy["stripPrefix"] == path.from {
-			proxy["stripPrefix"] = path.to
-		}
-		if headers, ok := proxy["requestHeaders"].(object); ok && headers["X-Forwarded-Prefix"] == path.from {
-			headers["X-Forwarded-Prefix"] = path.to
-		}
-	}
-}
-
-func seededLegacyRouteShape(route object, path legacyRoutePath) bool {
-	exposure, ok := route["exposure"].(object)
-	if !ok || exposure["type"] != "path" {
-		return false
-	}
-	paths, ok := exposure["paths"].([]any)
-	if !ok || len(paths) != 1 || paths[0] != path.from {
-		return false
-	}
-	if !path.strips {
-		return true
-	}
-	proxy, ok := route["proxy"].(object)
-	return ok && proxy["stripPrefix"] == path.from
-}
-
 func canonicalRoute(value, location string) (string, error) {
 	decoded, err := url.PathUnescape(value)
 	switch v2policy.Route(value, decoded, err == nil && utf8.ValidString(decoded)) {
@@ -178,8 +84,6 @@ func registerRoute(paths map[string]string, canonical, owner, location string) e
 	case v2policy.RegisterOK: // the route is claimed below
 	case v2policy.RegisterConflict:
 		return documentError("route-conflict", location, fmt.Errorf("route already used by %s", paths[canonical]))
-	case v2policy.RegisterOverlap:
-		return policyError("route-overlap", location, "a root route overlaps another route on the same site")
 	}
 	paths[canonical] = owner
 	return nil
@@ -195,6 +99,10 @@ func declareCapabilities(service object, location string) ([]string, error) {
 		listed = append(listed, capability)
 	}
 	return listed, nil
+}
+
+func newRouteRegistry() routeRegistry {
+	return routeRegistry{site: make(map[string]string), hostnames: make(map[string]map[string]string)}
 }
 
 type routeRegistry struct {
@@ -242,6 +150,9 @@ func (registry routeRegistry) add(serviceID, routeID string, route object, capab
 			canonical, err := canonicalRoute(path.(string), pathLocation)
 			if err != nil {
 				return err
+			}
+			if v2policy.Appliance(canonical) {
+				return policyError("route-reserved", pathLocation, "route uses a path of the appliance itself: /, /identity, /flows, /setup, /settings or /unlock")
 			}
 			if v2policy.Reserved(v2request.CockpitPath, canonical, cockpit) {
 				return policyError("route-reserved", pathLocation, "route uses the reserved Cockpit prefix")
@@ -317,7 +228,7 @@ func registerListener(claims []v2service.PortClaim, listener object, service, id
 }
 
 func validateRoutesAndListeners(services, profiles object, ids []string) error {
-	routes := routeRegistry{site: make(map[string]string), hostnames: make(map[string]map[string]string)}
+	enabledRoutes := newRouteRegistry()
 	var claims []v2service.PortClaim
 	for _, id := range ids {
 		service := services[id].(object)
@@ -326,9 +237,16 @@ func validateRoutesAndListeners(services, profiles object, ids []string) error {
 		if err != nil {
 			return err
 		}
+		// A disabled application publishes nothing, so it blocks no path and no
+		// port of the application that replaces it.
+		registry, serviceClaims := enabledRoutes, claims
+		enabled := service["enabled"] != false
+		if !enabled {
+			registry, serviceClaims = newRouteRegistry(), nil
+		}
 		exposures := service["routes"].(object)
 		for _, routeID := range slices.Sorted(maps.Keys(exposures)) {
-			if err := routes.add(id, routeID, exposures[routeID].(object), capabilities); err != nil {
+			if err := registry.add(id, routeID, exposures[routeID].(object), capabilities); err != nil {
 				return err
 			}
 		}
@@ -336,10 +254,13 @@ func validateRoutesAndListeners(services, profiles object, ids []string) error {
 		mode := servicePolicy(service, profiles)["mode"]
 		hostNetwork := mode != "isolated" && mode != "none"
 		for _, listenerID := range slices.Sorted(maps.Keys(bindings)) {
-			claims, err = registerListener(claims, bindings[listenerID].(object), id, listenerID, location+".listeners."+listenerID, hostNetwork)
+			serviceClaims, err = registerListener(serviceClaims, bindings[listenerID].(object), id, listenerID, location+".listeners."+listenerID, hostNetwork)
 			if err != nil {
 				return err
 			}
+		}
+		if enabled {
+			claims = serviceClaims
 		}
 	}
 	return checkPublications(services, profiles, ids, claims)

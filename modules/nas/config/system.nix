@@ -57,6 +57,13 @@ let
         r: @application.copyparty.files
         A: @nas_admin
 
+    # A user's own volume exists only after CopyParty has seen that user in the
+    # group. Until then this volume keeps the read access of /shares out.
+    [/shares/users]
+      ${copypartyMountRoot}/users
+      accs:
+        A: @nas_admin
+
     [/shares/users/''${u%+application.copyparty.files}]
       ${copypartyMountRoot}/users/''${u}
       accs:
@@ -135,9 +142,7 @@ in
       "d /run/nas-first-start 0700 root root -"
       "d /run/nas-state 0700 root root -"
       "d /var/log/journal 2755 root systemd-journal -"
-      "f /run/lock/nas-update.lock 0660 root wheel -"
       "f /run/lock/nas-secrets.lock 0660 root wheel -"
-      "f /run/lock/nas-identity-sync.lock 0660 root wheel -"
     ];
 
     environment.systemPackages = with pkgs; [

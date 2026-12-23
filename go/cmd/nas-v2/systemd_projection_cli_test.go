@@ -253,7 +253,7 @@ func TestSystemdProjectionCLI(t *testing.T) {
 		"WantedBy=timers.target")
 	requireFileContains(t, files, root, "units/nas-v2-timer-report-1.timer",
 		"Unit=nas-v2-report.service",
-		"OnBootSec=900s", "OnUnitActiveSec=900s")
+		"OnActiveSec=900s", "OnUnitActiveSec=900s")
 
 	// Disabled systemd service: drop-in would be empty, so nothing is
 	// generated for the unit itself, and both the unit and its readiness gate

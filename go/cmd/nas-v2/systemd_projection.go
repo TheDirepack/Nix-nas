@@ -488,6 +488,15 @@ func orderedProjectionLinks(links map[string]string) []reconcileLink {
 	return out
 }
 
+// absent reports a disabled application whose units V2 generates itself. It gets
+// no units, exactly like a removed one, so a broken source cannot stop the apply
+// that turns it off.
+func (projector *systemdProjector) absent(id string) bool {
+	var service systemdService
+	return json.Unmarshal(projector.effective.Services[id], &service) == nil &&
+		!networkEnabled(service.Enabled) && service.Runtime.Type != "systemd"
+}
+
 func projectSystemd(raw []byte, options systemdProjectionOptions) (systemdProjection, error) {
 	var result systemdProjection
 	projector := systemdProjector{
@@ -512,6 +521,9 @@ func projectSystemd(raw []byte, options systemdProjectionOptions) (systemdProjec
 	}
 	for _, id := range slices.Sorted(maps.Keys(projector.effective.Services)) {
 		if projector.quadlet.Services[id].Workload.Kind == "session" {
+			continue
+		}
+		if projector.absent(id) {
 			continue
 		}
 		if err := projector.addService(id, projector.effective.Services[id]); err != nil {
