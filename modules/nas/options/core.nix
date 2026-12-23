@@ -92,7 +92,7 @@
         description = "Authentik group whose members are denied NAS application access; CopyParty applies its own native ACL policy.";
       };
       syncInterval = lib.mkOption {
-        type = lib.types.str;
+        type = lib.types.strMatching "[1-9][0-9]*(min|m|h|d|w)";
         default = "5min";
         description = "How often the reserved Authentik identity model is validated and Authentik-owned Syncthing device declarations are reconciled.";
       };

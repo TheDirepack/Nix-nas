@@ -17,7 +17,7 @@ Telegraf normally runs unprivileged. SMART collection is the deliberate exceptio
 
 ## Dashboards
 
-Grafana is optional and can run on demand. Its declarative VictoriaMetrics datasource points directly to the local VictoriaMetrics service. Nix generates the baseline dashboards. Dashboards created in the Grafana UI remain in Grafana's mutable state.
+Grafana is optional and runs while the NAS is unlocked. Its declarative VictoriaMetrics datasource points directly to the local VictoriaMetrics service. Nix generates the baseline dashboards. Dashboards created in the Grafana UI remain in Grafana's mutable state.
 
 ## Alerts
 

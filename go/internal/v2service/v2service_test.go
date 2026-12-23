@@ -307,14 +307,15 @@ func TestPythonIdentity(t *testing.T) {
 
 func TestUnit(t *testing.T) {
 	for unit, want := range map[string]bool{
-		"demo.service": true, "demo.timer": true, "demo@x.service": true, "nas-metrics.service": true,
-		"authentik.service": true, "nas-cockpit-sso.service": true, "libvirtd.service": true, "nas-zfs-mount-guard.service": true,
-		"podman-nut-webgui.service": true, "nas-identity-sync.service": true,
+		"demo.service": true, "demo.timer": true, "demo@x.service": true, "copyparty.service": true, "vaultwarden.service": true, "syncthing.service": true,
+		"authentik.service": false, "nas-cockpit-sso.service": false, "libvirtd.service": false, "nas-zfs-mount-guard.service": false,
+		"podman-nut-webgui.service": true, "nas-metrics.service": false, "grafana.service": false,
+		"restic-backups-nas-boot-system.service": false, "NetworkManager.service": false,
 		"demo.slice": false, "demo": false, "": false, "-demo.service": false, ".demo.service": false, "de mo.service": false,
 		"sshd.service": false, "sshd.socket": false, "sshd@1.service": false, "caddy.service": false, "firewalld.service": false,
 		"nftables.service": false, "systemd-logind.service": false, "systemd-networkd.socket": false, "dbus.service": false,
 		"multi-user.target": false, "network-online.target": false, "network.target": false, "getty@tty1.service": false,
-		"cockpit-ws.service": false, "cockpit.socket": true, "nas-cockpit-sso.socket": false, "postgresql.service": false, "podman.service": false,
+		"cockpit-ws.service": false, "cockpit.socket": false, "nas-cockpit-sso.socket": false, "postgresql.service": false, "podman.service": false,
 		"authentik-worker.service": false, "authentik-migrate.service": false, "nas-authentik-blueprints.service": false,
 		"nas-unlock-api.service": false, "nas-protected-services.target": false, "nas-managed-services-reconcile.service": false,
 		"nas-setup-api.service": false, "nas-bootstrap-runtime-select.service": false, "nas-first-start.service": false,
@@ -333,7 +334,7 @@ func TestUnit(t *testing.T) {
 
 func TestOwned(t *testing.T) {
 	for unit, want := range map[string]bool{
-		"demo.service": true, "authentik.service": true, "nas-v2-demo.service": true, "nas-v2-demo.target": true,
+		"demo.service": true, "authentik.service": false, "nas-v2-demo.service": true, "nas-v2-demo.target": true,
 		"nas-v2-timer-demo-0.timer": true, "nas-v2-ready-demo.service": true,
 		"sshd.service": false, "caddy.service": false, "nas-protected-services.target": false, "nas-unlock-api.service": false,
 		"systemd-logind.service": false, "": false, "nas-v2-.slice": false, "nas-v2-bad name.service": false, "demo.slice": false,

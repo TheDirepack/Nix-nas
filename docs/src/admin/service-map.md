@@ -14,7 +14,7 @@ Use this page when you are unsure where a setting belongs. Keeping one authority
 | Application lifecycle, runtime, routes, listeners, resources and network policy | Managed Services V2 | **NAS Overview** / `nas-managed-services-control` | `/var/lib/nas-control/services/` |
 | Application capability object definitions | Managed Services V2 + Authentik | schema-driven service policy / Authentik | `application.<service>.<capability>` objects; assignments remain Authentik-owned |
 | ZFS pools/datasets | ZFS/Sanoid/Syncoid | Cockpit ZFS + CLI | ZFS metadata |
-| Boot/appliance backup | Restic + Managed Services V2 resource/job policy | Cockpit action + native systemd timer | Restic repository + V2 desired state |
+| Boot/appliance backup | Restic | Cockpit action + native systemd timer | Restic repository |
 | Metrics collection | Telegraf | Declarative Nix configuration | systemd runtime state |
 | Metrics history/query | VictoriaMetrics | `/victoriametrics/` | `/var/lib/victoriametrics` |
 | Dashboards | Grafana | `/metrics/` | `/var/lib/grafana/grafana.db` |
@@ -27,8 +27,8 @@ Use this page when you are unsure where a setting belongs. Keeping one authority
 | Containers | Podman | Cockpit Podman + V2 runtime policy | Podman storage + V2 desired state |
 | Virtual machines | libvirt | Cockpit Machines + V2 runtime policy | ZFS VM storage path + V2 desired state |
 | UPS | NUT | Cockpit + NUT Web UI | NUT config and boot credential |
-| Managed application/job schedules | Managed Services V2 -> native systemd timers | V2 desired state / Cockpit systemd timer view | V2 desired state plus generated systemd timers |
-| Optional non-V2 host schedules | Cockpit Scheduler where configured | Cockpit Scheduler | scheduler state |
+| Schedules of the appliance's own jobs | native systemd timers | Nix options / Cockpit systemd timer view | NixOS configuration |
+| Schedules of application jobs | Managed Services V2 -> native systemd timers | V2 desired state / Cockpit systemd timer view | V2 desired state |
 | Machine secrets and unlock | KeePassXC + `nas-secrets` | `/unlock/` page (locked, `nas_admin`) / CLI | KDBX + `/run/nas-secrets` |
 | Deployment | `nas-update` + NixOS generations | **NAS Overview** / CLI | Git checkout and Nix profiles |
 | Documentation | mdBook Cockpit package | **NAS Help** | generated from deployed release |

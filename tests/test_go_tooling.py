@@ -190,7 +190,6 @@ class GoToolingTests(unittest.TestCase):
             "internal/v2apply": {"bundle.go", "files.go", "roots.go"},
             "internal/v2request": {
                 "blueprint.go",
-                "cockpit.go",
                 "directive.go",
                 "firewall.go",
                 "install.go",

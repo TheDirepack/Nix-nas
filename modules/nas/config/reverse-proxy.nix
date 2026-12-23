@@ -2,13 +2,13 @@
 
 let
   inherit (nasInternal)
+    appliancePages
     authentikPort
     authentikOutpostPort
     authentikCsp
     authentikCookieHeaders
     caddyAdminAddress
     caddyForwardAuth
-    caddyOnDemandTransport
     cfg
     siteHost
     siteOrigin
@@ -94,12 +94,8 @@ in
           header_up X-Forwarded-For {remote_host}
         }
       }
-      # V2 owns all application routes; no app-specific Caddy redirects are needed.
-      # Trailing-slash canonicalization and route handling are defined in the V2
-      # seed (managed-services-seed-v2.nix) and applied via generic Caddy primitives.
-
-      # V2 application routes handle prefix stripping, headers, and lifecycle
-      # without app-specific Caddy branches.
+      # Managed Services V2 adds the routes of the applications.
+      ${lib.concatMapStringsSep "\n" (page: page.handler) appliancePages}
       # Keep the already-issued setup capability usable across the final Caddy
       # transition. The setup service is absent after the subsequent reboot.
       handle /setup/api/first-start/job {

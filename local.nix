@@ -27,8 +27,6 @@
 
     observability.retentionTime = "30d";
 
-    scheduler.backend = "systemd";
-
     desktop.enable = false;
 
     hardware = {

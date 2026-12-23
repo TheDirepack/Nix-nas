@@ -48,10 +48,20 @@ class SetupAdministratorGateTests(unittest.TestCase):
         cookie_headers = nix_string(helpers, "authentikCookieHeaders =")
         policy = helpers.split('authentikCsp = "', 1)[1].split('";\n', 1)[0]
         policy = policy.replace('${args.lib.concatStringsSep " " cfg.identity.samlFormActionOrigins}', "").strip()
+        page = nix_string(helpers, "adminPage =")
+        cockpit = {
+            "${name}": "cockpit",
+            "${upstream}": f"127.0.0.1:{backend_port}",
+            "${directives}": "",
+            "${proxy}": "",
+        }
+        for key, value in cockpit.items():
+            page = page.replace(key, value)
         source = BOOTSTRAP_NIX.read_text()
         bootstrap = nix_string(source, 'writeShellScript "bootstrap-caddyfile-gen"')
         bootstrap = bootstrap.split("cat <<'EOCF'\n", 1)[1].rsplit("\nEOCF", 1)[0]
         substitutions = {
+            '${(lib.findFirst (page: page.name == "cockpit") null appliancePages).handler}': page,
             "${caddyGlobalOptions}": "{\n admin off\n auto_https off\n}",
             "https://${siteHost}": f"http://127.0.0.1:{self.port}",
             "${caddySiteHeaders}": "",
@@ -62,10 +72,9 @@ class SetupAdministratorGateTests(unittest.TestCase):
             "${authentikPathNoSlash}": "/identity",
             "${toString authentikPort}": str(auth_port),
             "${toString authentikOutpostPort}": str(auth_port),
-            "${adminGroupPattern}": source.split('adminGroupPattern = "', 1)[1].split('";\n', 1)[0],
+            "${adminGroupPattern}": helpers.split('adminGroupPattern = "', 1)[1].split('";\n', 1)[0],
             "${firstRunWizardStatic}": str(root),
             "unix//run/nas-setup-api/setup.sock": f"127.0.0.1:{backend_port}",
-            "unix//run/nas-cockpit-sso/ws.sock": f"127.0.0.1:{backend_port}",
         }
         for key, value in substitutions.items():
             bootstrap = bootstrap.replace(key, value)
@@ -154,7 +163,7 @@ class SetupAdministratorGateTests(unittest.TestCase):
     def test_authenticated_nonadministrators_cannot_reauthorize_or_submit_setup(self) -> None:
         for groups in (
             "nas_users",
-            "application.cockpit.admin",
+            "application.copyparty.admin",
             "nas_admin-extra",
             "prefix-nas_admin",
             "x,nas_admin",
@@ -189,17 +198,15 @@ class SetupAdministratorGateTests(unittest.TestCase):
             self.request("/setup/api/first-start/resume", method="POST", **{"X-Test-Anonymous": "yes"}), 401
         )
 
-    def test_bootstrap_console_uses_exact_canonical_groups_like_v2(self) -> None:
+    def test_appliance_pages_admit_exactly_the_administrator_group(self) -> None:
         for groups, expected in (
             ("nas_admin", 200),
-            ("application.cockpit.admin", 200),
-            ("nas_users|application.cockpit.admin", 200),
+            ("nas_users|nas_admin", 200),
+            ("nas_users", 403),
             ("NAS_ADMIN", 403),
             ("Nas_Admin", 403),
-            ("APPLICATION.COCKPIT.ADMIN", 403),
-            ("application.Cockpit.admin", 403),
-            ("application.cockpit.admin-extra", 403),
-            ("x,application.cockpit.admin", 403),
+            ("nas_admin-extra", 403),
+            ("x,nas_admin", 403),
         ):
             with self.subTest(groups=groups):
                 self.assertEqual(self.request("/cockpit/", groups=groups), expected)

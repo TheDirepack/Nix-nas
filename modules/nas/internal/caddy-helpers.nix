@@ -1,6 +1,6 @@
 args:
 let
-  inherit (args) authentikPort authentikOutpostPort authentikOutpostPath cfg vaultwardenPort;
+  inherit (args) authentikPort authentikOutpostPort authentikOutpostPath cfg;
   identityHeaders = builtins.fromJSON (builtins.readFile ../../../services/nas_policy/identity-headers.json);
   caddyForwardAuth = ''
     ${args.lib.concatMapStringsSep "\n" (header: "request_header -${header}") identityHeaders}
@@ -31,29 +31,33 @@ let
     # Preserve the native session cookie for cross-site SAML POST callbacks.
     header_down Set-Cookie "^authentik_device=(.*)$" "authentik_device=$1; Secure; HttpOnly"
   '';
-  caddyOnDemandTransport = ''
-    transport http {
-      # Allow idle on-demand backends to stop promptly.
-      keepalive 5s
+  # Authentik joins group names with "|" and nothing else.
+  adminGroupPattern = "(^|[|])nas_admin([|]|$)";
+  # A page of the appliance at /NAME that only administrators may open.
+  adminPage = { name, upstream, directives ? "", proxy ? "" }: ''
+    @page_${name} path /${name} /${name}/*
+    handle @page_${name} {
+      route {
+        ${caddyForwardAuth}
+        @page_${name}_denied not header_regexp Remote-Groups ${adminGroupPattern}
+        respond @page_${name}_denied 403
+        ${directives}
+        reverse_proxy ${upstream} {
+          # Must match identityStreamLimit in go/cmd/nas-v2/caddy.go.
+          stream_timeout 8h
+          ${proxy}
+        }
+      }
     }
   '';
-  copypartySsoProxy = ''
-    reverse_proxy unix//run/copyparty/http.sock
-  '';
-  vaultwardenProxy = ''
-    reverse_proxy 127.0.0.1:${toString vaultwardenPort} {
-      header_up X-Real-IP {remote_host}
-      header_up X-Forwarded-Proto https
-    }
-  '';
+  appliancePages = import ./appliance-pages.nix { inherit cfg adminPage; inherit (args) lib; };
 in
 {
   inherit
     caddyForwardAuth
     authentikCsp
     authentikCookieHeaders
-    caddyOnDemandTransport
-    copypartySsoProxy
-    vaultwardenProxy
+    adminGroupPattern
+    appliancePages
   ;
 }

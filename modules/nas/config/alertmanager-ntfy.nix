@@ -10,7 +10,7 @@ in
   config = lib.mkIf (obs.enable && cfg.alerting.enable) {
     systemd.services.alertmanager = {
       onFailure = failureAlert;
-      wantedBy = lib.mkOverride 90 [ ];
+      wantedBy = lib.mkOverride 90 [ "nas-protected-services.target" ];
       partOf = [ "nas-protected-services.target" ];
       wants = lib.optional obs.ntfy.enable "alertmanager-ntfy.service";
       after = lib.optional obs.ntfy.enable "alertmanager-ntfy.service";

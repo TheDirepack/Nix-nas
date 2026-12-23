@@ -53,12 +53,8 @@ in
         message = "nas.tftp.internalPort must be unprivileged because CopyParty does not run as root.";
       }
       {
-        assertion =
-          let
-            helpers = import ./managed-services-helpers.nix { inherit lib config nasInternal; };
-          in
-          !cfg.tftp.enable
-          || !(lib.elem cfg.tftp.internalPort ([ 443 5353 ] ++ lib.optionals cfg.syncthing.enable [ helpers.syncthingDiscoveryPort helpers.syncthingSyncPort ]));
+        assertion = !cfg.tftp.enable
+          || !(lib.elem cfg.tftp.internalPort ([ 443 5353 ] ++ lib.optionals cfg.syncthing.enable [ nasInternal.syncthingDiscoveryPort nasInternal.syncthingSyncPort ]));
         message = "nas.tftp.internalPort conflicts with HTTPS/HTTP3, mDNS, or an enabled Syncthing UDP port.";
       }
       {
@@ -124,10 +120,6 @@ in
       {
         assertion = cfg.observability.thresholds.filesystemCriticalPercent < cfg.observability.thresholds.filesystemWarningPercent;
         message = "The critical filesystem threshold must be lower than the warning threshold.";
-      }
-      {
-        assertion = cfg.scheduler.backend != "cockpit-scheduler" || cfg.scheduler.package != null;
-        message = "nas.scheduler.backend = cockpit-scheduler requires a reproducibly packaged plugin in nas.scheduler.package.";
       }
       {
         assertion = lib.elem hostSystem supportedHostSystems;

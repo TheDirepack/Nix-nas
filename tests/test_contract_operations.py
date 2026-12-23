@@ -80,10 +80,6 @@ class ContractTests(unittest.TestCase):
         self.assertIn("systemd.sockets.cockpit.enable = false;", system)
         self.assertNotIn("directCockpitRecovery", firewall)
         self.assertIn("nas-management-network-guard.service", caddy)
-        console = caddy.split("handle @cockpit {", 1)[1].split("reverse_proxy", 1)[0]
-        self.assertIn("${caddyForwardAuth}", console)
-        self.assertIn("@missingCockpitAdmin", caddy)
-        self.assertIn("respond @missingCockpitAdmin 403", caddy)
         self.assertIn("nas-cockpit-sso", services)
         self.assertIn("--local-session", services)
         self.assertNotIn("settings.bearer", services)

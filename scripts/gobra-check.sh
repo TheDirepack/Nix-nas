@@ -1012,7 +1012,7 @@ if ((check_negative && !failed)); then
     check_mutation route 's/^\tif !decodeOK {/\tif false {/' 'res == RouteSpec(raw, decoded, decodeOK)'
     check_mutation route 's/^\tif Unsafe(decoded) {/\tif false {/' 'res == RouteSpec(raw, decoded, decodeOK)'
     check_mutation route 's/^\treturn Beneath(OutpostPrefix, canonical)/\treturn Beneath(canonical, OutpostPrefix)/; s/func Outpost(canonical string) (res bool) { return Beneath(OutpostPrefix, canonical) }/func Outpost(canonical string) (res bool) { return Beneath(canonical, OutpostPrefix) }/' 'syspath.CleanSpec(root)' 'Precondition of call .* might not hold'
-    check_mutation route 's/return !owner \&\& Beneath(prefix, canonical)/return Beneath(prefix, canonical)/' 'res == (!owner'
+    check_mutation route 's/ || Beneath("\/cockpit", canonical)//' 'res == ApplianceSpec(canonical)'
     check_mutation route 's/if Contains(registered, canonical) {/if false {/' 'res == RegisterSpec(registered, canonical)' 'Postcondition might not hold'
     check_mutation route 's/^\t\tif !Declared(listed, capability) {/\t\tif false {/' 'res == AuthSpec(mode, named, capability, listed)'
     check_mutation route 's/^\tif named {/\tif false {/' 'res == AuthSpec(mode, named, capability, listed)'
@@ -1208,8 +1208,6 @@ if ((check_negative && !failed)); then
     check_mutation publication 's/return compiled != "" && compiled == observed/return compiled != ""/' 'matches == (compiled != "" && compiled == observed)'
     check_mutation limits 's/return remaining - 1, NodeAccepted/return remaining, NodeAccepted/' 'decision == NodeAccepted ==> next == remaining-1'
     check_mutation limits 's/case remaining <= 0:/case remaining == 0:/' '(decision == NodesExceeded) == (depth <= MaxYAMLDepth && remaining <= 0)'
-    check_mutation cockpit 's/^\([[:space:]]*r.AuthMode == "identity"\) && r.Capability == "admin"$/\1/' 'permitted == (r.Service == "cockpit"'
-    check_mutation cockpit '/^func CockpitRootGrant/,/^}/ s/application.cockpit.admin/application.cockpit.access/' 'root == (group == "application.cockpit.admin")'
     check_mutation firewall "s/|| name\[2\] != '2'//" "owned ==> len(name) == 16"
     check_mutation blueprint "s/|| slug\[2\] != '-'//" "owned ==> 4 <= len(slug)"
     check_mutation blueprint '/^func SafeBlueprintRune/,/^}/ s/ch > 159/ch > 158/' 'safe == (ch >= 32'

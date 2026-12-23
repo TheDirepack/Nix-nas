@@ -23,7 +23,7 @@ If no external repository is configured, the default repository is `<nas.zfsRoot
 
 CopyParty SQLite databases are staged with online backups instead of copying the entire live state tree, which also contains the mounted NAS data hierarchy.
 
-When Vaultwarden is enabled, its native backup job stages a consistent SQLite copy and accompanying files in the private backup staging directory. Restic consumes the staged files and the appliance cleans them up after the run.
+The databases of Authentik and Vaultwarden are dumped the same way before Restic runs, and the dumps are removed after the run.
 
 ### Off-pool repository
 

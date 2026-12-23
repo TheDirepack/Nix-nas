@@ -19,7 +19,25 @@ export const LINK_LABELS = {
   scheduler: "Schedules",
 };
 
-export const HOST_OPERATIONS = [["protected-restart", "Restart protected services"]];
+// Jobs and pages of the appliance itself. Those whose unit is not installed
+// are not offered.
+const HOST_JOBS = [
+  ["backups", "Back up now", "restic-backups-nas-boot-system.service"],
+  ["backup-restore-verify", "Verify the latest backup", "nas-backup-restore-verify.service"],
+  ["zfs-manual-snapshot", "Create a ZFS snapshot", "nas-zfs-manual-snapshot.service"],
+  ["zfs-manual-scrub", "Start a ZFS scrub", "nas-zfs-manual-scrub.service"],
+  ["zfs-replication", "Replicate to the other pool", "nas-syncoid.service"],
+];
+const HOST_PAGES = [
+  ["Grafana", "/metrics/", "grafana.service"],
+  ["VictoriaMetrics", "/victoriametrics/", "victoriametrics.service"],
+  ["Alerts", "/alerts/", "alertmanager.service"],
+  ["Notifications", "/notifications/", "ntfy-sh.service"],
+];
+
+function unitInstalled(data, unit) {
+  return data?.services?.[unit]?.loadState === "loaded";
+}
 
 export function managedServiceMap(data = {}) {
   const services = Array.isArray(data?.managedServices?.services)
@@ -93,9 +111,13 @@ export function safeInternalPath(value) {
 export function staticLinks(data = {}) {
   const links =
     data?.links && typeof data.links === "object" && !Array.isArray(data.links) ? data.links : {};
+  const pages = HOST_PAGES.filter(([, , unit]) => unitInstalled(data, unit)).map(
+    ([label, url, unit]) => ({key: unit, label, url}),
+  );
   return Object.entries(links)
     .map(([key, url]) => ({key, label: LINK_LABELS[key] || key, url: safeInternalPath(url)}))
-    .filter((entry) => entry.url);
+    .filter((entry) => entry.url)
+    .concat(pages);
 }
 
 export function managedApplicationLinks(data = {}) {
@@ -236,7 +258,10 @@ export function visibleOperations(data = {}) {
         service?.managed === true && service?.workloadKind === "job" && service?.effective === true,
     )
     .map((service) => [service.id, service.label || service.id]);
-  return [...jobs, ...HOST_OPERATIONS];
+  const hostJobs = HOST_JOBS.filter(([, , unit]) => unitInstalled(data, unit)).map(
+    ([id, label]) => [id, label],
+  );
+  return [...hostJobs, ...jobs, ["protected-restart", "Restart protected services"]];
 }
 
 export function mib(bytes) {

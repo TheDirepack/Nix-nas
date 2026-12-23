@@ -30,7 +30,7 @@ class V2StateAuthorityContractTests(unittest.TestCase):
         registry = account_tools.split("stateRegistry =", 1)[1].split("stateQuiesceUnits =", 1)[0]
         self.assertEqual(
             re.findall(r'name = "([^"]+)";', registry),
-            ["managed-services", "copyparty-config", "networkmanager", "scheduler"],
+            ["managed-services", "copyparty-config", "networkmanager"],
         )
 
     def test_copyparty_registry_uses_canonical_zfs_authority_not_public_symlink(self) -> None:

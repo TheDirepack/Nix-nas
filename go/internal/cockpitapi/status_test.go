@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -108,7 +109,7 @@ func TestOverviewAggregatesServicesAndProbeFailures(t *testing.T) {
 	if len(shows) != 1 || !containsString(shows[0].argv, "demo.service") {
 		t.Fatalf("systemctl show did not receive managed units: %v", shows)
 	}
-	if got := shows[0].argv[3:]; len(got) != 8 {
+	if got := shows[0].argv[3:]; len(got) != 17 || len(slices.Compact(slices.Sorted(slices.Values(got)))) != 17 {
 		t.Fatalf("duplicate or missing units: %v", got)
 	}
 	if links := result["links"].(map[string]any); links["docs"] == "" {

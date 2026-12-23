@@ -142,13 +142,7 @@ let
       rootMode = "0700";
     })
   ]
-  ++ lib.optionals (cfg.scheduler.backend == "cockpit-scheduler") [
-    (mkPathAuthority {
-      name = "scheduler";
-      source = "/var/lib/cockpit-scheduler";
-      optional = true;
-    })
-  ];
+;
 
   # Exporting these file authorities does not require stopping application
   # databases or user workloads. Restore still restarts the native owners that
@@ -157,7 +151,6 @@ let
 
   stateRestoreUnits = [
     "nas-protected-services.target"
-    "nas-v2-timer-identity-sync-0.timer"
   ]
   ++ lib.optional cfg.networking.enable "NetworkManager.service"
   ++ lib.optional (cfg.networking.enable && cfg.networking.firewall.enable) "firewalld.service";
@@ -210,6 +203,34 @@ let
     '';
   };
 
+  # Launcher entries for administrators. The appliance's Caddy routes check the
+  # group again.
+  appliancePagesBlueprint = pkgs.writeText "nas-appliance-pages.yaml" (''
+    # yaml-language-server: $schema=https://goauthentik.io/blueprints/schema.json
+    version: 1
+    metadata:
+      name: NAS appliance pages
+      labels:
+        blueprints.goauthentik.io/instantiate: "true"
+    entries:
+  '' + lib.concatMapStrings (page: ''
+      - model: authentik_core.application
+        identifiers:
+          slug: nas-${page.name}
+        attrs:
+          name: ${page.title}
+          group: NAS administration
+          meta_launch_url: https://${cfg.identity.publicHost}/${page.name}/
+      - model: authentik_policies.policybinding
+        identifiers:
+          target: !Find [authentik_core.application, [slug, nas-${page.name}]]
+          order: 0
+        attrs:
+          group: !Find [authentik_core.group, [name, nas_admin]]
+          enabled: true
+          negate: false
+  '') appliancePages);
+
   nasAuthentikBlueprints = pkgs.runCommand "nas-authentik-blueprints" { } ''
     mkdir -p "$out/share/authentik/blueprints"
     cp -a ${pkgs.authentik.src}/blueprints/. "$out/share/authentik/blueprints/"
@@ -220,6 +241,8 @@ let
       "$out/share/authentik/blueprints/nas-automation.yaml"
     install -m 0444 ${../../../authentik/blueprints/nas-setup.yaml} \
       "$out/share/authentik/blueprints/nas-setup.yaml"
+    install -m 0444 ${appliancePagesBlueprint} \
+      "$out/share/authentik/blueprints/nas-appliance-pages.yaml"
   '';
 
   nasControl = buildNasGoModule {

@@ -3,7 +3,9 @@ package cockpitapi
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -333,7 +335,12 @@ func (a *App) overview() (Overview, error) {
 		syspath.MustUnit("cockpit.socket"),
 		syspath.MustUnit("caddy.service"),
 		syspath.MustUnit("sanoid.service"),
+		syspath.MustUnit("grafana.service"),
+		syspath.MustUnit("victoriametrics.service"),
+		syspath.MustUnit("alertmanager.service"),
+		syspath.MustUnit("ntfy-sh.service"),
 	}
+	units = slices.AppendSeq(units, maps.Values(hostJobs))
 	seen := map[string]bool{}
 	for _, unit := range units {
 		seen[unit.String()] = true

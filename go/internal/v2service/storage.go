@@ -208,11 +208,8 @@ ghost
 decreases
 pure func generatedSpec(s string) bool { return strings.HasPrefix(s, GeneratedPrefix) }
 
-// ReservedUnitSpec holds for the units of the appliance that a document must
-// not own: the init system, remote access, the reverse proxy, the firewall,
-// the identity stack, the unlock and setup services and the V2 controller
-// itself. The units that Managed Services V2 adopts by design (Authentik, the
-// Cockpit bridge service, the storage, backup and update jobs) are absent.
+// ReservedUnitSpec holds for the units that a document must not own: the init
+// system, remote access and everything that is part of the appliance itself.
 ghost
 decreases
 pure func ReservedUnitSpec(s string) bool {
@@ -220,22 +217,19 @@ pure func ReservedUnitSpec(s string) bool {
 		strings.HasPrefix(s, "polkit") || strings.HasPrefix(s, "getty") || strings.HasPrefix(s, "user@") ||
 		strings.HasPrefix(s, "user-runtime-dir@") || strings.HasPrefix(s, "multi-user.") || strings.HasPrefix(s, "basic.") ||
 		strings.HasPrefix(s, "sysinit.") || strings.HasPrefix(s, "default.") || strings.HasPrefix(s, "graphical.") ||
-		strings.HasPrefix(s, "network") || strings.HasPrefix(s, "local-fs") || strings.HasPrefix(s, "remote-fs") ||
-		strings.HasPrefix(s, "sockets.") || strings.HasPrefix(s, "timers.") || strings.HasPrefix(s, "paths.") ||
-		strings.HasPrefix(s, "shutdown.") || strings.HasPrefix(s, "reboot.") || strings.HasPrefix(s, "poweroff.") ||
-		strings.HasPrefix(s, "halt.") || strings.HasPrefix(s, "emergency.") || strings.HasPrefix(s, "rescue.") ||
-		strings.HasPrefix(s, "sshd") || strings.HasPrefix(s, "ssh.") || strings.HasPrefix(s, "caddy") ||
-		strings.HasPrefix(s, "firewalld") || strings.HasPrefix(s, "nftables") || strings.HasPrefix(s, "cockpit-") ||
-		strings.HasPrefix(s, "postgresql") || strings.HasPrefix(s, "podman.") || strings.HasPrefix(s, "zfs-") ||
-		strings.HasPrefix(s, "authentik-") || strings.HasPrefix(s, "nas-authentik-") || strings.HasPrefix(s, "nas-caddy-") ||
-		strings.HasPrefix(s, "nas-firewall-") || strings.HasPrefix(s, "nas-management-") ||
-		strings.HasPrefix(s, "nas-unlock-") || strings.HasPrefix(s, "nas-setup-") || strings.HasPrefix(s, "nas-bootstrap-") ||
-		strings.HasPrefix(s, "nas-first-start") || strings.HasPrefix(s, "nas-installation-") ||
-		strings.HasPrefix(s, "nas-identity-bootstrap") || strings.HasPrefix(s, "nas-managed-services-") ||
-		strings.HasPrefix(s, "nas-protected-services") || strings.HasPrefix(s, "nas-cockpit-sso.socket") ||
-		strings.HasPrefix(s, "nas-containers-") || strings.HasPrefix(s, "nas-copyparty-") ||
-		strings.HasPrefix(s, "nas-alertmanager-") || strings.HasPrefix(s, "nas-operation-") ||
-		strings.HasPrefix(s, "nas-zfs-unlock") || strings.HasPrefix(s, "nas-secrets") || strings.HasPrefix(s, "nas-keepass")
+		strings.HasPrefix(s, "network") || strings.HasPrefix(s, "NetworkManager") || strings.HasPrefix(s, "local-fs") ||
+		strings.HasPrefix(s, "remote-fs") || strings.HasPrefix(s, "sockets.") || strings.HasPrefix(s, "timers.") ||
+		strings.HasPrefix(s, "paths.") || strings.HasPrefix(s, "shutdown.") || strings.HasPrefix(s, "reboot.") ||
+		strings.HasPrefix(s, "poweroff.") || strings.HasPrefix(s, "halt.") || strings.HasPrefix(s, "emergency.") ||
+		strings.HasPrefix(s, "rescue.") || strings.HasPrefix(s, "sshd") || strings.HasPrefix(s, "ssh.") ||
+		strings.HasPrefix(s, "caddy") || strings.HasPrefix(s, "firewalld") || strings.HasPrefix(s, "nftables") ||
+		strings.HasPrefix(s, "cockpit") || strings.HasPrefix(s, "postgresql") || strings.HasPrefix(s, "podman.") ||
+		 strings.HasPrefix(s, "zfs-") || strings.HasPrefix(s, "authentik") ||
+		strings.HasPrefix(s, "nas-") || strings.HasPrefix(s, "libvirt") || strings.HasPrefix(s, "virt") ||
+		strings.HasPrefix(s, "restic-") || strings.HasPrefix(s, "backup-vaultwarden") || strings.HasPrefix(s, "sanoid") ||
+		strings.HasPrefix(s, "syncoid") || strings.HasPrefix(s, "grafana") || strings.HasPrefix(s, "victoriametrics") ||
+		strings.HasPrefix(s, "telegraf") || strings.HasPrefix(s, "vmalert") || strings.HasPrefix(s, "alertmanager") ||
+		strings.HasPrefix(s, "ntfy") || strings.HasPrefix(s, "smartd") || strings.HasPrefix(s, "ups")
 }
 @*/
 
@@ -251,22 +245,19 @@ func ReservedUnit(unit string) (res bool) {
 		strings.HasPrefix(unit, "polkit") || strings.HasPrefix(unit, "getty") || strings.HasPrefix(unit, "user@") ||
 		strings.HasPrefix(unit, "user-runtime-dir@") || strings.HasPrefix(unit, "multi-user.") || strings.HasPrefix(unit, "basic.") ||
 		strings.HasPrefix(unit, "sysinit.") || strings.HasPrefix(unit, "default.") || strings.HasPrefix(unit, "graphical.") ||
-		strings.HasPrefix(unit, "network") || strings.HasPrefix(unit, "local-fs") || strings.HasPrefix(unit, "remote-fs") ||
-		strings.HasPrefix(unit, "sockets.") || strings.HasPrefix(unit, "timers.") || strings.HasPrefix(unit, "paths.") ||
-		strings.HasPrefix(unit, "shutdown.") || strings.HasPrefix(unit, "reboot.") || strings.HasPrefix(unit, "poweroff.") ||
-		strings.HasPrefix(unit, "halt.") || strings.HasPrefix(unit, "emergency.") || strings.HasPrefix(unit, "rescue.") ||
-		strings.HasPrefix(unit, "sshd") || strings.HasPrefix(unit, "ssh.") || strings.HasPrefix(unit, "caddy") ||
-		strings.HasPrefix(unit, "firewalld") || strings.HasPrefix(unit, "nftables") || strings.HasPrefix(unit, "cockpit-") ||
-		strings.HasPrefix(unit, "postgresql") || strings.HasPrefix(unit, "podman.") || strings.HasPrefix(unit, "zfs-") ||
-		strings.HasPrefix(unit, "authentik-") || strings.HasPrefix(unit, "nas-authentik-") || strings.HasPrefix(unit, "nas-caddy-") ||
-		strings.HasPrefix(unit, "nas-firewall-") || strings.HasPrefix(unit, "nas-management-") ||
-		strings.HasPrefix(unit, "nas-unlock-") || strings.HasPrefix(unit, "nas-setup-") || strings.HasPrefix(unit, "nas-bootstrap-") ||
-		strings.HasPrefix(unit, "nas-first-start") || strings.HasPrefix(unit, "nas-installation-") ||
-		strings.HasPrefix(unit, "nas-identity-bootstrap") || strings.HasPrefix(unit, "nas-managed-services-") ||
-		strings.HasPrefix(unit, "nas-protected-services") || strings.HasPrefix(unit, "nas-cockpit-sso.socket") ||
-		strings.HasPrefix(unit, "nas-containers-") || strings.HasPrefix(unit, "nas-copyparty-") ||
-		strings.HasPrefix(unit, "nas-alertmanager-") || strings.HasPrefix(unit, "nas-operation-") ||
-		strings.HasPrefix(unit, "nas-zfs-unlock") || strings.HasPrefix(unit, "nas-secrets") || strings.HasPrefix(unit, "nas-keepass")
+		strings.HasPrefix(unit, "network") || strings.HasPrefix(unit, "NetworkManager") || strings.HasPrefix(unit, "local-fs") ||
+		strings.HasPrefix(unit, "remote-fs") || strings.HasPrefix(unit, "sockets.") || strings.HasPrefix(unit, "timers.") ||
+		strings.HasPrefix(unit, "paths.") || strings.HasPrefix(unit, "shutdown.") || strings.HasPrefix(unit, "reboot.") ||
+		strings.HasPrefix(unit, "poweroff.") || strings.HasPrefix(unit, "halt.") || strings.HasPrefix(unit, "emergency.") ||
+		strings.HasPrefix(unit, "rescue.") || strings.HasPrefix(unit, "sshd") || strings.HasPrefix(unit, "ssh.") ||
+		strings.HasPrefix(unit, "caddy") || strings.HasPrefix(unit, "firewalld") || strings.HasPrefix(unit, "nftables") ||
+		strings.HasPrefix(unit, "cockpit") || strings.HasPrefix(unit, "postgresql") || strings.HasPrefix(unit, "podman.") ||
+		strings.HasPrefix(unit, "zfs-") || strings.HasPrefix(unit, "authentik") ||
+		strings.HasPrefix(unit, "nas-") || strings.HasPrefix(unit, "libvirt") || strings.HasPrefix(unit, "virt") ||
+		strings.HasPrefix(unit, "restic-") || strings.HasPrefix(unit, "backup-vaultwarden") || strings.HasPrefix(unit, "sanoid") ||
+		strings.HasPrefix(unit, "syncoid") || strings.HasPrefix(unit, "grafana") || strings.HasPrefix(unit, "victoriametrics") ||
+		strings.HasPrefix(unit, "telegraf") || strings.HasPrefix(unit, "vmalert") || strings.HasPrefix(unit, "alertmanager") ||
+		strings.HasPrefix(unit, "ntfy") || strings.HasPrefix(unit, "smartd") || strings.HasPrefix(unit, "ups")
 }
 
 // Unit admits the runtime unit of a systemd service: a syspath unit name of

@@ -58,7 +58,8 @@ From the LAN firewalld zone (`nas.networking.firewall.zone`, default
 | 443/tcp, 443/udp | HTTPS and HTTP/3 through Caddy |
 | 5353/udp | mDNS (`<nas-hostname>.local`) |
 
-The paths `/`, `/identity`, `/flows`, `/setup`, `/settings` and `/unlock` of the
+The paths `/`, `/identity`, `/flows`, `/setup`, `/settings`, `/unlock`,
+`/cockpit`, `/metrics`, `/victoriametrics`, `/alerts` and `/notifications` of the
 appliance hostname are reserved in the same way (`route-reserved`).
 
 These ports belong to the appliance. A Managed Services V2 listener cannot

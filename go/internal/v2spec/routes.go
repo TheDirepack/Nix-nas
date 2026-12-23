@@ -15,14 +15,11 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/firewallrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2policy"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2service"
 )
 
-const (
-	cockpitService = "cockpit"
-	cockpitSocket  = "/run/nas-cockpit-sso"
-)
+// cockpitSocket leads to a root session without a password.
+const cockpitSocket = "/run/nas-cockpit-sso"
 
 func canonicalRoute(value, location string) (string, error) {
 	decoded, err := url.PathUnescape(value)
@@ -48,14 +45,18 @@ func canonicalRoute(value, location string) (string, error) {
 
 // CheckRoutePath applies the route-path rules of validation to a path that a
 // projection is about to render: encoding, forbidden bytes, dot segments, the
-// Authentik outpost prefix and, unless cockpit, the Cockpit prefix.
-func CheckRoutePath(path string, cockpit bool) error {
+// Authentik outpost prefix and, on the main site, the appliance's own paths.
+func CheckRoutePath(path string, mainSite bool) error {
 	canonical, err := canonicalRoute(path, "route path")
 	if err != nil {
 		return err
 	}
-	if v2policy.Reserved(v2request.CockpitPath, canonical, cockpit) {
-		return policyError("route-reserved", "route path", "route uses the reserved Cockpit prefix")
+	return checkAppliancePath(canonical, "route path", mainSite)
+}
+
+func checkAppliancePath(canonical, location string, mainSite bool) error {
+	if mainSite && v2policy.Appliance(canonical) {
+		return policyError("route-reserved", location, "route uses a path of the appliance itself, such as / or /cockpit")
 	}
 	return nil
 }
@@ -129,20 +130,11 @@ func (registry routeRegistry) add(serviceID, routeID string, route object, capab
 	if err != nil {
 		return err
 	}
+	if cockpit {
+		return policyError("cockpit-route", location, "the Cockpit socket belongs to the appliance")
+	}
 	exposure := route["exposure"].(object)
 	paths := items(exposure, "paths")
-	if cockpit {
-		request := v2request.CockpitRoute{
-			Service: serviceID, Exposure: exposure["type"].(string), AuthMode: auth["mode"].(string), PathCount: len(paths),
-		}
-		request.Capability, _ = auth["capability"].(string)
-		if len(paths) == 1 {
-			request.Path = paths[0].(string)
-		}
-		if !request.Allowed() {
-			return policyError("cockpit-route", location, "Cockpit requires its platform path and identity admin capability")
-		}
-	}
 	owner := serviceID + ":" + routeID
 	if exposure["type"] == "path" {
 		pathLocation := location + ".exposure.paths"
@@ -151,11 +143,8 @@ func (registry routeRegistry) add(serviceID, routeID string, route object, capab
 			if err != nil {
 				return err
 			}
-			if v2policy.Appliance(canonical) {
-				return policyError("route-reserved", pathLocation, "route uses a path of the appliance itself: /, /identity, /flows, /setup, /settings or /unlock")
-			}
-			if v2policy.Reserved(v2request.CockpitPath, canonical, cockpit) {
-				return policyError("route-reserved", pathLocation, "route uses the reserved Cockpit prefix")
+			if err := checkAppliancePath(canonical, pathLocation, true); err != nil {
+				return err
 			}
 			if err := registerRoute(registry.site, canonical, owner, pathLocation); err != nil {
 				return err

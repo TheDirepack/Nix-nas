@@ -57,6 +57,21 @@ func TestV2JobsAreStartedThroughTheCompiledOwnerUnit(t *testing.T) {
 	}
 }
 
+func TestApplianceJobsNeedNoDesiredState(t *testing.T) {
+	env := newTestEnv(t)
+	env.host.on([]string{"systemctl", "start"}, ok(""), nil)
+	if _, err := env.app.RunAction(action(t, "backups")); err != nil {
+		t.Fatal(err)
+	}
+	starts := env.host.callsFor("systemctl", "start")
+	if len(starts) != 1 || starts[0].argv[2] != "restic-backups-nas-boot-system.service" {
+		t.Fatalf("starts %v", starts)
+	}
+	if len(env.host.callsFor("nas-managed-services-control")) != 0 {
+		t.Fatal("a job of the appliance asked for the V2 state")
+	}
+}
+
 func TestHostActionAdmitsWithoutHoldingTheWorkerLockAndReportsFailure(t *testing.T) {
 	env := newTestEnv(t)
 	var admitted []string

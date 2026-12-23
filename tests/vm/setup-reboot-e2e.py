@@ -42,17 +42,7 @@ REQUIRED_UNITS = (
     "grafana.service",
     "ntfy-sh.service",
 )
-REQUIRED_SERVICES = {
-    "copyparty",
-    "syncthing",
-    "vaultwarden",
-    "victoriametrics",
-    "telegraf",
-    "alertmanager",
-    "vmalert",
-    "grafana",
-    "notifications",
-}
+REQUIRED_SERVICES = {"copyparty", "syncthing", "vaultwarden"}
 BRIDGE_UNITS = (
     "caddy.service",
     "nas-cockpit-sso.service",

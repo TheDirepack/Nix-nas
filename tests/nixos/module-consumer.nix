@@ -60,11 +60,11 @@ in
     }
     {
       assertion = !lib.elem "nas-identity-sync.service" config.systemd.targets.nas-protected-services.requires;
-      message = "Secret activation must not bypass the Managed Services V2 identity-sync job lifecycle.";
+      message = "Secret activation must not start the identity synchronization directly.";
     }
     {
       assertion = config.systemd.services.nas-managed-services-authentik-reconcile.requires == [ "authentik.service" "nas-identity-bootstrap.service" ];
-      message = "The Authentik capability projection must wait for the first-boot identity bootstrap without starting the V2-managed identity-sync job.";
+      message = "The Authentik capability projection must wait for the first-boot identity bootstrap without starting the identity synchronization.";
     }
     {
       assertion =

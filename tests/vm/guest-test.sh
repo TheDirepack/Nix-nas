@@ -818,7 +818,7 @@ for unit in \
   caddy.service; do
   wait_active "$unit"
 done
-wait_active nas-v2-timer-identity-sync-0.timer
+wait_active nas-identity-sync.timer
 [[ -S /run/copyparty/http.sock ]] || fail "CopyParty Unix socket is missing"
 wait_http http://127.0.0.1:1021/identity/-/health/ready/
 copyparty_code="$(http_code --unix-socket /run/copyparty/http.sock http://localhost/)"
@@ -980,7 +980,7 @@ grep -q 'request_header -Remote-User' /run/nas-control/caddy-managed.conf
 grep -q 'request_header -X-Authentik-Username' /run/nas-control/caddy-managed.conf
 pass "Authentik API and fail-closed proxy checks passed"
 log "Authentication dependency outage stays fail-closed"
-outage_sync_timers=(nas-v2-timer-identity-sync-0.timer nas-v2-timer-syncthing-sync-0.timer)
+outage_sync_timers=(nas-identity-sync.timer nas-syncthing-sync.timer)
 outage_resume_timers=()
 for timer in "${outage_sync_timers[@]}"; do
   if systemctl is-active --quiet "$timer"; then
@@ -1631,7 +1631,6 @@ rm -- "$oci_credential"
 rmdir /run/nas-secrets/vm-oci-probe
 
 log "Observability and notifications"
-nas-managed-services-control set grafana always | jq -e '.ok == true' >/dev/null
 for unit in \
   victoriametrics.service telegraf.service vmalert-nas.service \
   alertmanager.service alertmanager-ntfy.service grafana.service ntfy-sh.service; do

@@ -2,6 +2,8 @@
 
 let
   inherit (nasInternal)
+    adminGroupPattern
+    appliancePages
     authentikOutpostPort
     authentikPort
     authentikCsp
@@ -51,8 +53,6 @@ let
       install -D -m 0444 ${../../../web/unlock}/"$file" "$out/share/nas-unlock/$file"
     done
   '';
-  # Authentik joins group names with "|" and nothing else.
-  adminGroupPattern = "(^|[|])nas_admin([|]|$)";
   # Completed setup with inactive secrets. Authentik runs on a boot-scoped key
   # so a nas_admin can sign in and submit the KeePass password to
   # nas-unlock-api. Nothing else is proxied; the user and admin interfaces are
@@ -219,23 +219,7 @@ ${caddySiteHeaders}
       header_up X-Forwarded-Proto https
     }
   }
-  @cockpit path /cockpit /cockpit/*
-  handle @cockpit {
-    route {
-      ${caddyForwardAuth}
-      # Match V2's case-sensitive grants; similarly named Authentik groups
-      # must not gain console authority during bootstrap or fallback.
-      @missingCockpitAdmin not header_regexp Remote-Groups (^|[|])(application[.]cockpit[.]admin|nas_admin)([|]|$)
-      respond @missingCockpitAdmin 403
-      reverse_proxy unix//run/nas-cockpit-sso/ws.sock {
-        # Must match identityStreamLimit in go/cmd/nas-v2/caddy.go.
-        stream_timeout 8h
-        header_up X-Forwarded-Proto https
-        header_up X-Forwarded-Prefix /cockpit
-      }
-    }
-  }
-
+  ${(lib.findFirst (page: page.name == "cockpit") null appliancePages).handler}
   handle {
     redir * ${cfg.identity.authentikPath}if/user/ 303
   }

@@ -275,8 +275,6 @@ class LockedNoticeContentTests(unittest.TestCase):
                 self.assertIn("respond @missingUnlock", block)
                 served = block.index("reverse_proxy") if "reverse_proxy" in block else block.index("file_server")
                 self.assertLess(gate, served)
-        source = BOOTSTRAP_NIX.read_text(encoding="utf-8")
-        self.assertIn('adminGroupPattern = "(^|[|])nas_admin([|]|$)";', source)
 
     def test_authentik_interfaces_are_withheld_until_unlock(self) -> None:
         locked = self.locked()

@@ -9,20 +9,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "services"))
 
-from tests.repo_test_utils import cockpit_sources  # noqa: E402
-
 
 def text(relative: str) -> str:
     return (ROOT / relative).read_text(encoding="utf-8")
 
 
 class Alpha18HardeningContracts(unittest.TestCase):
-    def test_cockpit_mutations_dispatch_through_compiled_v2_owner_units(self) -> None:
-        source = cockpit_sources()
-        self.assertIn('service.WorkloadKind != "job"', source)
-        self.assertIn('unit.Role == "owner"', source)
-        self.assertNotIn("nas-zfs-manual-snapshot.service", source)
-
     def test_firewall_baseline_is_exact_and_cockpit_fails_closed(self) -> None:
         firewall = text("modules/nas/config/network-firewall.nix")
         system = text("modules/nas/config/system.nix")

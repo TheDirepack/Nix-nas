@@ -165,30 +165,33 @@ ghost
 decreases
 pure func ApplianceSpec(canonical string) bool {
 	return canonical == "/" || BeneathSpec("/identity", canonical) || BeneathSpec("/flows", canonical) ||
-		BeneathSpec("/setup", canonical) || BeneathSpec("/settings", canonical) || BeneathSpec("/unlock", canonical)
+		BeneathSpec("/setup", canonical) || BeneathSpec("/settings", canonical) || BeneathSpec("/unlock", canonical) ||
+		BeneathSpec("/cockpit", canonical) || BeneathSpec("/metrics", canonical) || BeneathSpec("/victoriametrics", canonical) ||
+		BeneathSpec("/alerts", canonical) || BeneathSpec("/notifications", canonical)
 }
 @*/
 
 // Appliance reports whether a route on the main site would hide a page of the
-// appliance itself: its home page, sign-in, setup, settings or unlocking.
+// appliance itself: its home page, sign-in, setup, unlocking, Cockpit and the
+// monitoring pages.
 //
 // @ ensures res == ApplianceSpec(canonical)
 // @ decreases
 func Appliance(canonical string) (res bool) {
-	_, _, _, _, _ = syspath.MustAbs("/identity"), syspath.MustAbs("/flows"), syspath.MustAbs("/setup"),
-		syspath.MustAbs("/settings"), syspath.MustAbs("/unlock")
+	_ = syspath.MustAbs("/identity")
+	_ = syspath.MustAbs("/flows")
+	_ = syspath.MustAbs("/setup")
+	_ = syspath.MustAbs("/settings")
+	_ = syspath.MustAbs("/unlock")
+	_ = syspath.MustAbs("/cockpit")
+	_ = syspath.MustAbs("/metrics")
+	_ = syspath.MustAbs("/victoriametrics")
+	_ = syspath.MustAbs("/alerts")
+	_ = syspath.MustAbs("/notifications")
 	return canonical == "/" || Beneath("/identity", canonical) || Beneath("/flows", canonical) ||
-		Beneath("/setup", canonical) || Beneath("/settings", canonical) || Beneath("/unlock", canonical)
-}
-
-// Reserved reports whether a path route claims the prefix another service
-// owns: a route may sit at or below prefix only when it is that owner.
-//
-// @ requires syspath.CleanSpec(prefix)
-// @ ensures res == (!owner && BeneathSpec(prefix, canonical))
-// @ decreases
-func Reserved(prefix, canonical string, owner bool) (res bool) {
-	return !owner && Beneath(prefix, canonical)
+		Beneath("/setup", canonical) || Beneath("/settings", canonical) || Beneath("/unlock", canonical) ||
+		Beneath("/cockpit", canonical) || Beneath("/metrics", canonical) || Beneath("/victoriametrics", canonical) ||
+		Beneath("/alerts", canonical) || Beneath("/notifications", canonical)
 }
 
 // RegisterFault is the first reason a canonical route is refused by the

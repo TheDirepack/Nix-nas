@@ -312,7 +312,7 @@ in
 
     nas-vm-storage-pool = lib.mkIf cfg.virtualization.enable {
       description = "Define the ZFS-backed libvirt storage pool";
-      wantedBy = lib.mkOverride 90 [ ];
+      wantedBy = lib.mkOverride 90 [ "nas-protected-services.target" ];
       requires = [ "nas-vm-storage.service" ];
       after = [ "libvirtd.service" "nas-vm-storage.service" ];
       serviceConfig = {
@@ -340,7 +340,7 @@ in
 
     libvirtd = lib.mkIf cfg.virtualization.enable {
       onFailure = failureAlert;
-      wantedBy = lib.mkOverride 90 [ ];
+      wantedBy = lib.mkOverride 90 [ "nas-protected-services.target" ];
       partOf = [ "nas-protected-services.target" ];
       unitConfig = {
         RequiresMountsFor = lib.optional (!cfg.zfsEncryption.enable) cfg.zfsRoot;
@@ -464,7 +464,7 @@ in
 
     grafana = lib.mkIf (cfg.observability.enable && cfg.observability.grafana.enable) {
       onFailure = failureAlert;
-      wantedBy = lib.mkOverride 90 [ ];
+      wantedBy = lib.mkOverride 90 [ "nas-protected-services.target" ];
       partOf = [ "nas-protected-services.target" ];
       unitConfig.ConditionPathExists = [ "${secretRoot}/ready" "${observabilitySecretDir}/grafana-secret-key" ];
       serviceConfig = {
@@ -475,7 +475,7 @@ in
 
     victoriametrics = lib.mkIf cfg.observability.enable {
       onFailure = failureAlert;
-      wantedBy = lib.mkOverride 90 [ ];
+      wantedBy = lib.mkOverride 90 [ "nas-protected-services.target" ];
       partOf = [ "nas-protected-services.target" ];
       postStart = lib.mkOverride 90 ''
         ${pkgs.coreutils}/bin/timeout 90s ${pkgs.curl}/bin/curl \
@@ -488,7 +488,7 @@ in
 
     vmalert-nas = lib.mkIf (cfg.observability.enable && cfg.alerting.enable) {
       onFailure = failureAlert;
-      wantedBy = lib.mkOverride 90 [ ];
+      wantedBy = lib.mkOverride 90 [ "nas-protected-services.target" ];
       partOf = [ "nas-protected-services.target" ];
       after = [ "victoriametrics.service" "alertmanager.service" ];
       requires = [ "victoriametrics.service" "alertmanager.service" ];
@@ -496,7 +496,7 @@ in
 
     ntfy-sh = lib.mkIf cfg.observability.ntfy.enable {
       onFailure = failureAlert;
-      wantedBy = lib.mkOverride 90 [ ];
+      wantedBy = lib.mkOverride 90 [ "nas-protected-services.target" ];
       partOf = [ "nas-protected-services.target" ];
       unitConfig.ConditionPathExists = "${observabilitySecretDir}/ntfy-environment";
       # After= includes ExecStartPost; the upstream simple service can start
@@ -511,7 +511,7 @@ in
 
     telegraf = lib.mkIf cfg.observability.enable {
       onFailure = failureAlert;
-      wantedBy = lib.mkOverride 90 [ ];
+      wantedBy = lib.mkOverride 90 [ "nas-protected-services.target" ];
       partOf = [ "nas-protected-services.target" ];
     };
 
@@ -542,9 +542,9 @@ in
       ];
     };
 
-    sanoid = lib.mkIf (cfg.scheduler.backend == "systemd") { onFailure = failureAlert; };
-    zfs-scrub = lib.mkIf (cfg.scheduler.backend == "systemd") { onFailure = failureAlert; };
-    zpool-trim = lib.mkIf (cfg.zfsTrimEnable && cfg.scheduler.backend == "systemd") { onFailure = failureAlert; };
+    sanoid.onFailure = failureAlert;
+    zfs-scrub.onFailure = failureAlert;
+    zpool-trim = lib.mkIf cfg.zfsTrimEnable { onFailure = failureAlert; };
 
     restic-backups-nas-boot-system = lib.mkIf cfg.backup.enable {
       onFailure = failureAlert;
@@ -620,8 +620,8 @@ in
 
     "nas-health-alert@" = lib.mkIf cfg.alerting.enable {
       description = "Send a NAS health failure notification for %i";
-      # Order after ntfy but never start it: V2 owns its lifecycle, and units
-      # failing during a protected stop must not restart it over swapping secrets.
+      # Order after ntfy but never start it: a unit that fails during a protected
+      # stop must not restart it over secrets that are being replaced.
       after = [ "ntfy-sh.service" ];
       serviceConfig = {
         Type = "oneshot";

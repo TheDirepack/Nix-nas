@@ -21,9 +21,7 @@ Ordinary accounts may always manage their password, MFA, and permitted profile f
 
 Administrator-only surfaces are not implied by the ordinary-user groups: the seeded CopyParty ACL for `/shares/admin/copyparty-config` admits `nas_admin` only, and the global Syncthing UI requires `application.syncthing.admin` or `nas_admin`.
 
-Cockpit is not reserved to `nas_admin` alone: the `/cockpit` route grants access to `application.cockpit.admin` or `nas_admin`. Every V2 identity route accepts `nas_admin` in addition to its documented capability group; the capability group never replaces that bypass.
-
-`application.cockpit.admin` is root-equivalent host access. Grant it only to trusted NAS administrators. Authentik marks the group with `nasPrivilege: host-root-equivalent`.
+Cockpit, Grafana, VictoriaMetrics and Alertmanager belong to the appliance and admit only `nas_admin`. A Cockpit session is root-equivalent, so give `nas_admin` only to trusted administrators. Every V2 identity route accepts `nas_admin` in addition to its documented capability group; the capability group never replaces that bypass.
 
 ## Administrator capabilities
 
@@ -34,7 +32,6 @@ The default V2 seed declares one administrator capability group for each applica
 | `application.copyparty.admin` | `/shares/admin` route check; the seeded configuration-volume ACL still admits only `nas_admin` |
 | `application.syncthing.admin` | `/syncthing` global Syncthing UI |
 | `application.vaultwarden.admin` | `/vault/admin` |
-| `application.cockpit.admin` | `/cockpit` root-equivalent host administration |
 
 Membership in these groups is an Authentik assignment like any other capability; CopyParty ACLs remain the authority for file access.
 

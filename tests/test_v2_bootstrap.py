@@ -33,11 +33,10 @@ class V2BootstrapTests(unittest.TestCase):
         self.control = self.root / "control"
         self.control.mkdir()
         self.desired = self.control / "services"
-        self.legacy = self.control / "services.yaml"
         self.seed = self.root / "seed.yaml"
 
     def start(self) -> subprocess.CompletedProcess[str]:
-        paths = {"desired": self.desired, "legacy": self.legacy, "seed": self.seed, "schema": SCHEMA}
+        paths = {"desired": self.desired, "seed": self.seed, "schema": SCHEMA}
         return subprocess.run(
             [binary("nas-v2"), "seed", *(text for name, path in paths.items() for text in (f"--{name}", str(path)))],
             capture_output=True,
@@ -72,15 +71,6 @@ class V2BootstrapTests(unittest.TestCase):
         self.assertEqual(os.listdir(self.desired), ["photos.yaml"])
         self.assertEqual(photos.read_bytes(), edited)
 
-    def test_one_file_authority_is_adopted_byte_for_byte(self) -> None:
-        original = "# operator notes\n" + document("custom")
-        self.legacy.write_text(original)
-        self.seed.write_text(document("built-in"))
-        self.assertEqual(self.started(), {"changed": True, "reason": "legacy-authority-adopted"})
-        self.assertFalse(self.legacy.exists())
-        self.assertEqual(self.desired.read_text(), original)
-        self.assertEqual(self.started()["reason"], "authority-exists")
-
     def test_invalid_seed_creates_nothing_and_can_be_retried(self) -> None:
         dependency = "    dependencies: [{service: %s, condition: started}]\n"
         for name, seed, message in (
@@ -101,12 +91,6 @@ class V2BootstrapTests(unittest.TestCase):
         self.seed.write_text(document("web"))
         self.desired.symlink_to(self.root / "missing")
         self.assertEqual(self.started()["reason"], "authority-exists")
-        self.desired.unlink()
-        self.legacy.symlink_to(self.seed)
-        result = self.start()
-        self.assertEqual(result.returncode, 2)
-        self.assertIn("regular file", result.stderr)
-        self.assertFalse(self.desired.exists())
 
     def test_concurrent_first_starts_create_one_complete_authority(self) -> None:
         names = [f"app-{index}" for index in range(12)]

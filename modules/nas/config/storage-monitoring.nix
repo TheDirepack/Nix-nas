@@ -9,15 +9,24 @@ let
     failureAlert
     nasBackupStatus
     sanoidPolicy
+    syncthingConfigDir
     vaultwardenBackupDir
     vaultwardenDataDir
-    vaultwardenLegacyBackupDir
   ;
   backupStage = cfg.backup.stagingPath;
-  helpers = import ./managed-services-helpers.nix { inherit lib config nasInternal; };
-  authentikArtifact = helpers.authentikArtifact;
-  copypartyArtifact = helpers.copypartyArtifact;
-  vaultwardenArtifact = helpers.vaultwardenArtifact;
+  authentikArtifact = "${backupStage}/authentik-database";
+  copypartyArtifact = "${backupStage}/copyparty-databases";
+  vaultwardenArtifact = "${backupStage}/vaultwarden-data";
+  # Consistent copies of the appliance's own databases, made before each run.
+  databaseDumps = [
+    { unit = "nas-backup-authentik-dump.service"; artifact = authentikArtifact; }
+    { unit = "nas-backup-copyparty-dump.service"; artifact = copypartyArtifact; }
+  ] ++ lib.optional cfg.vaultwarden.enable
+    {
+      unit = "backup-vaultwarden.service";
+      artifact = vaultwardenArtifact;
+      database = "${vaultwardenDataDir}/db.sqlite3";
+    };
   v2BackupInventory = "/run/nas-control/backup-resources.json";
   v2BackupRuntimePaths = "/run/nas-control/restic-v2-runtime-paths";
   # Names the ZFS snapshots that a run made, so it must survive a power cut.
@@ -41,10 +50,6 @@ let
     else [ "--repository-file" cfg.backup.repositoryFile ];
   resticCommand = "${pkgs.restic}/bin/restic ${lib.escapeShellArgs resticRepositoryArgs}";
   restoreVerifyPath = cfg.backup.restoreVerification.targetPath;
-  legacyDump = preparationService: preparationUnit: artifactResource: artifactPath: {
-    inherit preparationService preparationUnit artifactResource artifactPath;
-  };
-
   authentikDump = pkgs.writeShellScript "nas-backup-authentik-dump" ''
     set -euo pipefail
     artifact=${lib.escapeShellArg authentikArtifact}
@@ -75,7 +80,7 @@ let
         chmod 0600 "$name"
       fi
     done
-    printf '%s\n' 'Managed Services V2 CopyParty database dump' > .complete
+    printf '%s\n' 'CopyParty database dump' > .complete
   '';
 
   recoveryPaths = [
@@ -103,7 +108,9 @@ let
   ]
   ++ lib.optionals cfg.observability.ntfy.enable [
     "/var/lib/ntfy-sh"
-  ];
+  ]
+  ++ lib.optional cfg.syncthing.enable syncthingConfigDir
+  ++ map (dump: dump.artifact) databaseDumps;
 
   syncoidArgs =
     # A raw stream stays encrypted on the target. For an unencrypted dataset it
@@ -116,16 +123,6 @@ let
 in
 {
   config = {
-    systemd.services.nas-managed-services-reconcile.environment.NAS_V2_BACKUP_ARTIFACT_RELOCATIONS =
-      builtins.toJSON {
-        authentik-database = legacyDump "authentik-database-dump" "nas-backup-authentik-dump.service"
-          "authentik-database-dump" "/run/nas-control/backup-staging/authentik-database";
-        copyparty-databases = legacyDump "copyparty-database-dump" "nas-backup-copyparty-dump.service"
-          "copyparty-database-dump" "/run/nas-control/backup-staging/copyparty-databases";
-        vaultwarden-data = legacyDump "vaultwarden-dump" "backup-vaultwarden.service"
-          "vaultwarden-dump" vaultwardenLegacyBackupDir;
-      };
-
     services.avahi = lib.mkIf (cfg.trustedInterfaces != [ ]) {
       enable = true;
       nssmdns4 = true;
@@ -166,7 +163,7 @@ in
     };
 
     services.sanoid = {
-      enable = cfg.scheduler.backend == "systemd";
+      enable = true;
       interval = "hourly";
       templates.production = sanoidPolicy;
       datasets.${cfg.zfsDataset} = {
@@ -177,12 +174,12 @@ in
 
     services.zfs = {
       autoScrub = {
-        enable = cfg.scheduler.backend == "systemd";
+        enable = true;
         interval = "Sun *-*-1..7 03:00";
         randomizedDelaySec = "2h";
       };
       trim = {
-        enable = cfg.zfsTrimEnable && cfg.scheduler.backend == "systemd";
+        enable = cfg.zfsTrimEnable;
         interval = "Wed 03:00";
         randomizedDelaySec = "2h";
       };
@@ -228,10 +225,20 @@ in
           install -d -m 0700 ${lib.escapeShellArg localResticRepository}
           ''}
 
-          # Resolve the resource-oriented V2 inventory immediately before Restic
-          # starts. This synchronously creates ZFS snapshots and executes generic
-          # native-dump preparation jobs, then emits only the exact paths Restic
-          # should consume. Application identities are not handled here.
+          ${lib.concatMapStringsSep "\n" (dump: ''
+          rm -rf ${lib.escapeShellArg dump.artifact}
+          install -d -m 0700 ${lib.escapeShellArg dump.artifact}
+          ${if dump ? database then ''
+          if [[ -e ${lib.escapeShellArg dump.database} ]]; then
+            ${pkgs.systemd}/bin/systemctl start ${dump.unit}
+          else
+            echo "The application was never used" > ${lib.escapeShellArg "${dump.artifact}/.empty"}
+          fi
+          '' else "${pkgs.systemd}/bin/systemctl start ${dump.unit}"}
+          '') databaseDumps}
+
+          # Take the snapshots and run the dump jobs that applications declare in
+          # the V2 desired state, and list the paths for Restic.
           ${nasInternal.nasV2}/bin/nas-v2 backup-prepare \
             --inventory ${lib.escapeShellArg v2BackupInventory} \
             --paths ${lib.escapeShellArg v2BackupRuntimePaths} \
@@ -251,8 +258,7 @@ in
             --systemctl ${pkgs.systemd}/bin/systemctl
           rm -rf ${lib.escapeShellArg backupStage}
         '';
-        # The existing Restic service stays the backup implementation. V2 owns its
-        # schedule, so the NixOS Restic module must not create a parallel timer.
+        # schedules.nix has the timer; it runs only while the NAS is unlocked.
         timerConfig = null;
       } // resticRepository);
     };
@@ -277,7 +283,7 @@ in
     };
 
     systemd.services.nas-backup-authentik-dump = {
-      description = "Create a native PostgreSQL dump for Managed Services V2 backup";
+      description = "Create a consistent copy of the Authentik database";
       onFailure = failureAlert;
       requires = [ "postgresql.service" ];
       after = [ "postgresql.service" ];
@@ -289,7 +295,7 @@ in
     };
 
     systemd.services.nas-backup-copyparty-dump = {
-      description = "Create native SQLite dumps for Managed Services V2 backup";
+      description = "Create consistent copies of the CopyParty databases";
       onFailure = failureAlert;
       serviceConfig = {
         Type = "oneshot";
@@ -298,11 +304,7 @@ in
       };
     };
 
-    # nixpkgs supplies the correct SQLite-native Vaultwarden backup service.
-    # V2 invokes it synchronously from the Restic preparation transaction, so
-    # its independent boot/timer triggers are removed to avoid duplicate backup
-    # scheduling and a second policy authority. Priority 90 is enough to beat
-    # the module's normal-priority wantedBy without expanding the mkForce policy.
+    # Runs as part of the backup instead of on the schedule of nixpkgs.
     systemd.services.backup-vaultwarden = lib.mkIf cfg.vaultwarden.enable {
       wantedBy = lib.mkOverride 90 [ ];
       requires = [ "nas-zfs-mount-guard.service" ];
@@ -363,13 +365,12 @@ in
         ${resticCommand} restore latest --host "$host" --target "$restore_root"
         [[ -d "$restore_root"${lib.escapeShellArg bootstrapAuthentikDataDir} ]]
 
-        # Validate every compiled V2 backup resource generically. Native-dump
-        # artifacts get format-aware integrity checks selected from their data;
-        # ordinary filesystem resources are only checked for successful restore
-        # so arbitrary user files are never interpreted as application state.
+        # Check the restored database copies and every resource that applications
+        # declare; ordinary files are only checked for their presence.
         ${nasInternal.nasV2}/bin/nas-v2 backup-verify \
           --inventory ${lib.escapeShellArg v2BackupInventory} \
           --restore-root "$restore_root" \
+          ${lib.concatMapStringsSep " " (dump: "--dump ${lib.escapeShellArg dump.artifact}") databaseDumps} \
           --sqlite ${pkgs.sqlite}/bin/sqlite3 \
           --pg-restore ${config.services.postgresql.package}/bin/pg_restore
 

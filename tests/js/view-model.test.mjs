@@ -49,10 +49,16 @@ test("managed service and application link models follow V2 state", () => {
       .sort(),
     ["accountSettings", "identity"],
   );
-  assert.equal(
-    visibleOperations(data).some(([id]) => id === "snapshot"),
-    true,
+  data.services = {
+    "nas-zfs-manual-scrub.service": {loadState: "loaded"},
+    "nas-syncoid.service": {loadState: "not-found"},
+    "grafana.service": {loadState: "loaded"},
+  };
+  assert.deepEqual(
+    visibleOperations(data).map(([id]) => id),
+    ["zfs-manual-scrub", "snapshot", "protected-restart"],
   );
+  assert.equal(staticLinks(data).at(-1).url, "/metrics/");
 });
 
 test("service runtime and memory formatting are deterministic", () => {

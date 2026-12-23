@@ -39,7 +39,6 @@ let
     syncthingGuiPort
     vaultwardenBackupDir
     vaultwardenDataDir
-    vaultwardenLegacyBackupDir
     vaultwardenOidcAuthority
     vaultwardenOidcClientId
     vaultwardenPort
@@ -186,7 +185,7 @@ in
         cockpitNasPlugin
       ]
       ++ lib.optional cfg.virtualization.enable pkgs.cockpit-machines
-      ++ lib.optional (cfg.scheduler.backend == "cockpit-scheduler" && cfg.scheduler.package != null) cfg.scheduler.package;
+;
       # Caddy's /cockpit route on the appliance site is the only way in.
       allowed-origins = [ siteOrigin ];
       settings.WebService = {
@@ -381,10 +380,7 @@ in
       "d ${syncthingConfigDir} 0700 syncthing copyparty -"
       "L+ /var/lib/syncthing - - - - ${syncthingDataDir}"
       "d ${vaultwardenDataDir} 0700 vaultwarden vaultwarden -"
-      # Existing desired-state documents still bind this directory.
-      "d ${vaultwardenLegacyBackupDir} 0700 vaultwarden vaultwarden -"
       "L+ /var/lib/${if lib.versionOlder config.system.stateVersion "24.11" then "bitwarden_rs" else "vaultwarden"} - - - - ${vaultwardenDataDir}"
-      "L+ /var/backup/vaultwarden - - - - ${vaultwardenLegacyBackupDir}"
       "d ${copypartyDataDir} 0750 copyparty copyparty -"
       "d ${copypartyDataDir}/shares 2770 copyparty copyparty -"
       "L+ /var/lib/copyparty - - - - ${copypartyDataDir}"
@@ -594,7 +590,8 @@ in
     };
     systemd.services.vaultwarden = lib.mkIf cfg.vaultwarden.enable {
       requires = [ "nas-zfs-mount-guard.service" ];
-      after = [ "nas-zfs-mount-guard.service" ];
+      wants = [ "authentik.service" ];
+      after = [ "nas-zfs-mount-guard.service" "authentik.service" ];
       unitConfig.RequiresMountsFor = [ cfg.zfsRoot vaultwardenDataDir ];
       serviceConfig.StateDirectory = lib.mkForce "";
       serviceConfig.ReadWritePaths = [ vaultwardenDataDir ];

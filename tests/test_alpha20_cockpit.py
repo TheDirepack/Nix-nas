@@ -29,9 +29,7 @@ class Alpha20CockpitContracts(unittest.TestCase):
 
     def test_cockpit_sits_behind_caddy_authentik_gate(self) -> None:
         application = text("modules/nas/config/application-services.nix")
-        bootstrap = text("modules/nas/config/caddy-bootstrap.nix")
         system = text("modules/nas/config/system.nix")
-        seed = text("modules/nas/config/managed-services-seed-v2.nix")
         self.assertIn("nas-cockpit-sso", application)
         self.assertIn("--local-session", application)
         self.assertIn("cockpit-bridge", application)
@@ -48,16 +46,6 @@ class Alpha20CockpitContracts(unittest.TestCase):
         self.assertIn('partOf = [ "nas-first-start.service" ];', application)
         self.assertNotIn("settings.bearer", application)
         self.assertNotIn("nas-cockpit-oauth", application)
-        # Caddy owns authorization: forward auth via the outpost plus the
-        # cockpit admin capability (or legacy nas_admin) check before any
-        # request reaches Cockpit, and the only upstream is the permissioned
-        # Cockpit Unix socket.
-        console = bootstrap.split("handle @cockpit {", 1)[1].split("\n  }", 1)[0]
-        self.assertIn("${caddyForwardAuth}", console)
-        self.assertIn("missingCockpitAdmin", console)
-        self.assertIn("respond @missingCockpitAdmin 403", console)
-        self.assertIn("application[.]cockpit[.]admin|nas_admin", console)
-        self.assertIn("reverse_proxy unix//run/nas-cockpit-sso/ws.sock", console)
         # cockpit-ws must inherit the systemd socket. Any TCP address or port
         # option, in long or short form with an attached or separate value,
         # would restore the retired root-session loopback listener.
@@ -84,10 +72,6 @@ class Alpha20CockpitContracts(unittest.TestCase):
         self.assertIn('SocketBindDeny = "any";', service)
         self.assertIn("systemd.sockets.cockpit.enable = false;", system)
         self.assertNotIn("ConditionPathExists = lib.mkOverride", system)
-        cockpit = seed.split("cockpit = {", 1)[1].split("    };\n  };", 1)[0]
-        self.assertIn('unit = "nas-cockpit-sso.service";', cockpit)
-        self.assertIn('mode = "identity";', cockpit)
-        self.assertIn('capability = "admin";', cockpit)
 
     def test_one_hostname_serves_every_interface_and_cockpit_only_at_its_path(self) -> None:
         base = text("modules/nas/internal/base.nix")
@@ -109,9 +93,6 @@ class Alpha20CockpitContracts(unittest.TestCase):
         cockpit = application.split("services.cockpit = {", 1)[1].split("\n    };", 1)[0]
         self.assertIn("allowed-origins = [ siteOrigin ];", cockpit)
         self.assertIn('UrlRoot = "/cockpit";', cockpit)
-        self.assertIn('paths = [ "/cockpit" ];', seed)
-        self.assertIn('"X-Forwarded-Prefix" = "/cockpit";', seed)
-        self.assertIn("@cockpit path /cockpit /cockpit/*\n  handle @cockpit {", bootstrap)
         self.assertNotIn("/console", bootstrap + seed + application)
         self.assertIn('dav = (pathRoute [ "/shares/dav" ]', seed)
         self.assertIn('proxy.stripPrefix = "/shares/dav";', seed)

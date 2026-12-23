@@ -22,8 +22,8 @@ Cockpit is reachable only at `/cockpit/`. Managed Services V2 rejects any other 
 | `/victoriametrics/` | `nas_admin` | VictoriaMetrics VMUI and PromQL-compatible APIs. |
 | `/alerts/` | `nas_admin` | Upstream Alertmanager UI for alerts and silences. |
 | `/notifications/` | Native ntfy credentials | ntfy UI and client API. |
-| `/cockpit/` | `application.cockpit.admin` or `nas_admin` | Cockpit through Caddy after Authentik authentication and authorization. |
-| `/cockpit/cockpit/@localhost/nas/docs/index.html` (Cockpit navigation item) | `application.cockpit.admin` or `nas_admin` | Searchable manual generated for the deployed release, served through the authenticated Cockpit package route. |
+| `/cockpit/` | `nas_admin` | Cockpit through Caddy after Authentik authentication and authorization. |
+| `/cockpit/cockpit/@localhost/nas/docs/index.html` (Cockpit navigation item) | `nas_admin` | Searchable manual generated for the deployed release, served through the authenticated Cockpit package route. |
 
 Routes compiled out by disabled Nix options do not exist. On-demand services may start when an authorized request arrives; authorization-only capability checks do not themselves grant a feature or application permission.
 

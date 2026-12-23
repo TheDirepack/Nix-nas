@@ -26,6 +26,8 @@ let
   # opens a LAN firewall port.
   ownedPorts = [
     { port = "443"; protocol = "udp"; }
+  ] ++ lib.optionals (cfg.power.ups.enable && cfg.power.ups.mode == "netserver") [
+    { port = toString nasInternal.nutUpsdPort; protocol = "tcp"; }
   ];
   ownedForwardPorts = [ ];
   zoneXml = pkgs.writeText "nas-owned-zone.xml" ''

@@ -17,8 +17,7 @@ The installed registry contains only configuration that is both runtime-editable
 
 - Managed Services desired state (`/var/lib/nas-control/services/`);
 - mutable CopyParty administrator configuration;
-- NetworkManager connection profiles when NAS networking is enabled;
-- Cockpit Scheduler state when that backend is selected.
+- NetworkManager connection profiles when NAS networking is enabled.
 
 Application databases, service caches, generated runtime state, secrets databases, VM state, identity databases, and observability data do not belong in the state bundle. Their recovery owners are the existing native mechanisms:
 

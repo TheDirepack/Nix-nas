@@ -247,28 +247,6 @@ class V2BackupTests(unittest.TestCase):
         self.assertIn("forget --dry-run", docs)
         self.assertIn("--tag ''", docs)
 
-    def test_nix_keeps_restic_native_and_preparation_application_agnostic(self):
-        default_module = (ROOT / "modules/nas/default.nix").read_text(encoding="utf-8")
-        storage = (ROOT / "modules/nas/config/storage-monitoring.nix").read_text(encoding="utf-8")
-        seed = (ROOT / "modules/nas/config/managed-services-seed-v2.nix").read_text(encoding="utf-8")
-
-        self.assertNotIn("./config/managed-services-backup-resources.nix", default_module)
-        self.assertNotIn("./config/managed-services-operations.nix", default_module)
-        self.assertIn("services.restic.backups", storage)
-        self.assertIn("dynamicFilesFrom", storage)
-        self.assertIn("nas-v2 backup-prepare", storage)
-        self.assertIn("nas-v2 backup-cleanup", storage)
-        self.assertNotIn("nas_v2_backup_runtime.py", storage)
-        self.assertIn("--systemctl ${pkgs.systemd}/bin/systemctl", storage)
-        self.assertIn("pg_dump --format=custom authentik", storage)
-        self.assertIn("${pkgs.sqlite}/bin/sqlite3 -batch -bail -readonly -nofollow", storage)
-        self.assertNotIn("systemctl start backup-vaultwarden.service", storage)
-        self.assertIn("timerConfig = null", storage)
-        self.assertIn('operationJob "restic-backups-nas-boot-system.service"', seed)
-        self.assertIn('consistency = "native-dump";', seed)
-        self.assertIn('unit = "backup-vaultwarden.service";', seed)
-        self.assertNotIn("restic backup", seed)
-
 
 if __name__ == "__main__":
     unittest.main()

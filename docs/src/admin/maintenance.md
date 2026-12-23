@@ -12,7 +12,7 @@ Managed Services V2 applications can expose one or more runtime modes:
 
 `/var/lib/nas-control/services/` is the only mutable application desired-state authority. Each application has its own YAML file. The finite V2 compiler validates dependencies/readiness and projects lifecycle into native systemd units, timers, targets, and drop-ins; there is no resident feature controller or idle reaper. Caddy + Authentik perform request-time authorization before the socket-activated wake helper acquires an on-demand lease.
 
-NixOS still decides which native platform services and packages are installed. VictoriaMetrics remains resident for continuous history; Grafana can sleep independently.
+NixOS still decides which native platform services and packages are installed. Metrics, dashboards, alerts, notifications, backups and the ZFS jobs belong to the appliance: Nix options turn them on or off, not Managed Services.
 
 ## Maintenance actions
 
@@ -241,7 +241,7 @@ while protected services run, `--apply` refuses rather than guessing.
 
 ## Schedules
 
-Managed Services V2 job schedules compile to native systemd timers. Do not create a parallel timer for the same V2-owned job. The optional Cockpit Scheduler integration remains available for host tasks that are not owned by V2.
+The appliance's own jobs run from native systemd timers. They run only while the NAS is unlocked; a run missed while it was off or locked follows after the next unlock. The schedules of application jobs in Managed Services V2 compile to native timers as well.
 
 Common scheduled work includes:
 

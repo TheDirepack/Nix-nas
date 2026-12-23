@@ -44,7 +44,17 @@ type ActionResult struct {
 	Commands []CommandRecord `json:"commands"`
 }
 
-// RunAction starts protected-restart or an enabled V2 job through its owner unit.
+// hostJobs are the appliance's own jobs that an administrator may start. The
+// Cockpit page offers those whose unit is installed.
+var hostJobs = map[string]syspath.Unit{
+	"backups":               syspath.MustUnit("restic-backups-nas-boot-system.service"),
+	"backup-restore-verify": syspath.MustUnit("nas-backup-restore-verify.service"),
+	"zfs-manual-snapshot":   syspath.MustUnit("nas-zfs-manual-snapshot.service"),
+	"zfs-manual-scrub":      syspath.MustUnit("nas-zfs-manual-scrub.service"),
+	"zfs-replication":       syspath.MustUnit("nas-syncoid.service"),
+}
+
+// RunAction starts protected-restart, a job of the appliance or an enabled V2 job.
 func (a *App) RunAction(name ActionName) (ActionResult, error) {
 	var command []string
 	var timeout int
@@ -56,6 +66,8 @@ func (a *App) RunAction(name ActionName) (ActionResult, error) {
 			return ActionResult{}, busyToAPIError(err)
 		}
 		command, timeout = []string{"systemctl", "start", "nas-protected-restart.service"}, 300
+	} else if unit, found := hostJobs[name.s]; found {
+		command, timeout = []string{"systemctl", "start", unit.String()}, 21600
 	} else {
 		var owner *syspath.Unit
 		for _, job := range a.managedServicesStatus().jobs {

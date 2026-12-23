@@ -59,7 +59,7 @@ Disabling an account:
 - `application.syncthing.access`
 - `application.vaultwarden.access`
 
-That list is not the complete seed: each application the seed includes also declares an administrator capability group (`application.copyparty.admin`, `application.syncthing.admin`, `application.vaultwarden.admin`, `application.cockpit.admin`), and any service added to the desired state adds its own names. [Account and permission model](../permissions.md) lists both sets and the routes they satisfy.
+That list is not the complete seed: each application the seed includes also declares an administrator capability group (`application.copyparty.admin`, `application.syncthing.admin`, `application.vaultwarden.admin`), and any service added to the desired state adds its own names. [Account and permission model](../permissions.md) lists both sets and the routes they satisfy.
 
 Assign those groups in Authentik, not through `nas-setup account apply`. The retired `nas_allow_*` and `nas_deny_*` groups are not V2 authorization rules.
 
@@ -76,12 +76,12 @@ Prefer Authentik's UI for normal password changes and MFA recovery. When using N
 ## Revoke an existing console session
 
 Cockpit access grants root-equivalent appliance administration through a
-shared host session. Both `nas_admin` and `application.cockpit.admin` permit
-access. Assign either grant only to trusted NAS administrators.
-Removing a grant, disabling the account, or signing out of Authentik does not
+shared host session. Only members of `nas_admin` have
+access; add only trusted NAS administrators to it.
+Removing the membership, disabling the account, or signing out of Authentik does not
 close an already-open Cockpit WebSocket connection.
 
-For immediate disconnection, first remove the unwanted account's console grants
+For immediate disconnection, first remove the unwanted account from `nas_admin`
 or disable the account, and end its sessions in Authentik. From a trusted local
 console or authorized SSH recovery session, run:
 

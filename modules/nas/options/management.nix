@@ -120,22 +120,5 @@
       };
     };
 
-    scheduler = {
-      backend = lib.mkOption {
-        type = lib.types.enum [ "systemd" "cockpit-scheduler" ];
-        default = "systemd";
-        description = "Scheduling authority. cockpit-scheduler requires a packaged 45Drives plugin and disables duplicate built-in timers.";
-      };
-      package = lib.mkOption {
-        type = lib.types.nullOr lib.types.package;
-        default = null;
-        description = "Optional packaged 45Drives Cockpit Scheduler plugin. Kept explicit until a reproducible Nix package is available.";
-      };
-      seedDefaults = lib.mkOption {
-        type = lib.types.bool;
-        default = true;
-        description = "Import the NAS default snapshot, scrub, SMART, health, and update schedules when Cockpit Scheduler is first enabled.";
-      };
-    };
   };
 }

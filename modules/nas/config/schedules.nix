@@ -1,7 +1,24 @@
-{ nasInternal, ... }:
+{ config, lib, nasInternal, ... }:
 
+# The appliance's own timers. They run only while the NAS is unlocked and catch
+# up a run that was missed while it was off or locked.
 let
-  inherit (nasInternal) protectedServiceUnits;
+  inherit (nasInternal) cfg protectedServiceUnits;
+  whileUnlocked = timerConfig: {
+    wantedBy = [ "nas-protected-services.target" ];
+    partOf = [ "nas-protected-services.target" ];
+    inherit timerConfig;
+  };
+  calendar = expression: randomizedDelaySec: whileUnlocked {
+    OnCalendar = expression;
+    RandomizedDelaySec = randomizedDelaySec;
+    Persistent = true;
+  };
+  every = interval: whileUnlocked {
+    OnActiveSec = interval;
+    OnUnitActiveSec = interval;
+  };
+  daily = calendar "*-*-* 06:00" "30min";
 in
 {
   config.systemd.targets.nas-protected-services = {
@@ -9,5 +26,27 @@ in
     requires = protectedServiceUnits;
     wants = [ "network-online.target" ];
     after = [ "network-online.target" ] ++ protectedServiceUnits;
+  };
+
+  config.systemd.timers = {
+    nas-zfs-pool-health = daily;
+    nas-zfs-capacity-health = daily;
+    nas-zfs-snapshot-health = daily;
+    nas-identity-sync = every cfg.identity.syncInterval;
+  }
+  // lib.optionalAttrs cfg.syncthing.enable {
+    nas-syncthing-sync = every cfg.identity.syncInterval;
+  }
+  // lib.optionalAttrs cfg.backup.enable {
+    restic-backups-nas-boot-system = calendar "daily" "2h";
+  }
+  // lib.optionalAttrs (cfg.backup.enable && cfg.backup.restoreVerification.enable) {
+    nas-backup-restore-verify = calendar cfg.backup.restoreVerification.onCalendar "6h";
+  }
+  // lib.optionalAttrs cfg.zfsReplication.enable {
+    nas-syncoid = calendar cfg.zfsReplication.onCalendar "2h";
+  }
+  // lib.optionalAttrs (cfg.installationReady && cfg.autoUpdate.enable) {
+    nas-auto-update = calendar cfg.autoUpdate.onCalendar "1h";
   };
 }
