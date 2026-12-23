@@ -55,6 +55,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- When Cockpit's shared session ends, Cockpit starts again. It showed a password page that nobody could use until the service was restarted by hand.
 - A backup whose password or repository file is missing fails and raises an alert. It was skipped without a message. The shipped paths are in `/var/lib/nas-backup` instead of `/run/secrets`, which is empty after every boot (#405).
 - The UPS web interface can start. Its image tag did not exist in the registry; the image is now pinned by digest (#410).
 - `nas.hostPolicy.mutableLocalPasswords` and `directCockpitRecovery` never had an effect. They are ignored with a warning (#411).

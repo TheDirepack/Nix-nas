@@ -110,10 +110,16 @@ let
   # 0.0.0.0:9090. Starting the binary directly keeps LISTEN_PID correct, and
   # Restart=always still respawns ws (and therefore the local-session bridge).
   cockpitWebService = "${pkgs.cockpit}/libexec/cockpit-ws";
+  # When the bridge dies, cockpit-ws keeps running and shows its own password
+  # page, which nobody can use here. Ending cockpit-ws lets systemd start both.
+  cockpitSharedBridge = pkgs.writeShellScript "nas-cockpit-shared-session" ''
+    ${pkgs.cockpit}/bin/cockpit-bridge
+    kill -TERM "$PPID"
+  '';
   cockpitWebServiceArgs = [
     "--no-tls"
     "--local-session"
-    "${pkgs.cockpit}/bin/cockpit-bridge"
+    "${cockpitSharedBridge}"
   ];
 
   # Expects $target to hold the control-plane root. Releases before the
