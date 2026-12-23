@@ -21,9 +21,9 @@ SPEC.loader.exec_module(manifest)
 class ManifestTraversalTests(unittest.TestCase):
     def test_preflight_fresh_manifest_uses_the_canonical_generator(self) -> None:
         source = text("scripts/preflight.sh")
-        step = source.split('step "fresh manifest generation" ', 1)[1].split(
-            '\n  step "fresh manifest verification"', 1
-        )[0]
+        step = source.split('step "fresh manifest generation" ', 1)[1].split('\nstep "fresh manifest verification"', 1)[
+            0
+        ]
         with tempfile.TemporaryDirectory() as raw:
             root = pathlib.Path(raw) / "source"
             root.mkdir()

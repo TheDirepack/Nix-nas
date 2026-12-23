@@ -34,10 +34,10 @@ func editNode(node *yaml.Node, current, wanted any) error {
 	if reflect.DeepEqual(current, wanted) {
 		return nil
 	}
-	old, oldMap := current.(object)
+	have, oldMap := current.(object)
 	next, nextMap := wanted.(object)
 	if oldMap && nextMap && node.Kind == yaml.MappingNode {
-		return editMapping(node, old, next)
+		return editMapping(node, have, next)
 	}
 	items, oldList := current.([]any)
 	values, nextList := wanted.([]any)

@@ -218,13 +218,15 @@ in
       };
     };
 
+    users.users.root.linger = true;
     systemd.services.nas-cockpit-sso = {
       description = "Cockpit web service behind the Caddy Authentik gate";
       # The shared superuser bridge resolves every cockpit.spawn() command on
       # this PATH, not the system profile.
       path = [ nasCockpitApi nasManagedServicesControl nasSecrets ];
       wantedBy = [ "multi-user.target" ];
-      after = [ "nas-first-start.service" "nas-cockpit-sso.socket" ];
+      after = [ "nas-first-start.service" "nas-cockpit-sso.socket" "user@0.service" ];
+      wants = [ "user@0.service" ];
       requires = [ "nas-cockpit-sso.socket" ]
         ++ lib.optional cfg.firstStart.enable "nas-first-start.service";
       # NixOS activation restarts first-start while switching generations;
@@ -233,6 +235,10 @@ in
       # The shared bridge runs unauthenticated-by-design behind the Caddy
       # Authentik gate; it needs a writable HOME for agent/ssh state.
       environment.HOME = "/var/lib/nas-cockpit-sso";
+      # Cockpit pages open the session bus. Without one the bridge crashes at
+      # the second attempt, and the browser shows "Disconnected".
+      environment.XDG_RUNTIME_DIR = "/run/user/0";
+      environment.DBUS_SESSION_BUS_ADDRESS = "unix:path=/run/user/0/bus";
       serviceConfig = {
         Sockets = [ "nas-cockpit-sso.socket" ];
         # Fail closed if Cockpit loses its activation FD: it must never

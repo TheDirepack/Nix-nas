@@ -72,6 +72,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Setup refuses an administrator name that a system account or group already has. It refused only after the storage was created.
 - ZFS replication counts as an independent backup copy only when its last run succeeded. A target in the pool that it copies is refused.
 - Unlocking: only a refused password delays the next attempt, a finished unlock whose cleanup failed is reported as unlocked, a long ntfy password no longer blocks it, and the page follows an unlock that already runs. A user who is not an administrator sees that the NAS is locked instead of an empty error.
+- Changes in Authentik's web interface work again: the proxy removed its CSRF header and Authentik refused each one.
+- Cockpit no longer shows "Disconnected" after some page changes: its session has a user bus.
 - Cockpit can write files again: service edits, Terminal and Files ran with a read-only system.
 - Services editor: a refused change keeps the edits, edits are discarded only on request and survive other pages, comments in the YAML stay, a broken file can be repaired, and an application can be deleted. Changes wait their turn: they are refused while an update, setup or restore runs.
 - Cockpit shows applications on their own hostname, opens applications in a new tab, refreshes while work runs, reports failed updates and the reason of a failed operation, and shows a service that is off as "Off".

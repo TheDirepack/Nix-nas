@@ -41,6 +41,10 @@ in
         Cross-Origin-Resource-Policy "same-origin"
       }
 
+      # Authentik's own web interface sends its CSRF token in a header that the
+      # next lines remove. Only the route to Authentik gets it back.
+      vars authentik_csrf {http.request.header.X-Authentik-Csrf}
+
       # Recreate identity headers only from Authentik forward-auth.
       request_header -Remote-*
       request_header -X-Authentik-*
@@ -69,6 +73,7 @@ in
         header ?Content-Security-Policy ${builtins.toJSON authentikCsp}
         reverse_proxy 127.0.0.1:${toString authentikPort} {
           ${authentikCookieHeaders}
+          header_up X-Authentik-Csrf {vars.authentik_csrf}
           header_up Host {http.request.host}
           header_up X-Forwarded-Proto https
           header_up X-Forwarded-For {remote_host}

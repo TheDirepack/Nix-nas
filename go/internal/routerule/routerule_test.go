@@ -166,6 +166,12 @@ func TestValidIDMatchesTheServiceGrammar(t *testing.T) {
 	}
 }
 
+func TestNoPipe(t *testing.T) {
+	if !NoPipe("nas_admin") || !NoPipe("") || NoPipe("a|b") {
+		t.Fatal("NoPipe")
+	}
+}
+
 func TestGroupsGrantWholeEntriesOnly(t *testing.T) {
 	const capability, admin = "application.photos.access", "nas_admin"
 	for groups, want := range map[string]bool{

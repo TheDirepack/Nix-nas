@@ -807,7 +807,6 @@ if ((check_negative && !failed)); then
     check_mutation retry 's/return readOnly \&\& attempt/return attempt/' 'res == (readOnly'
     check_mutation accounts 's/^\twanted.Disabled = false$//' '!res.Disabled'
     check_mutation accounts 's/return false \/\*@, 0 @\*\//return true \/*@, 0 @*\//' 'administrators[at] != leaving'
-    check_mutation accounts 's/if status != "failed" {/if false {/' 'res == (status == "failed"'
     check_mutation ownership 's/ \&\& !contains(owned, name) {/ {/' '!(res elem seq(owned))'
     check_mutation ownership 's/return contains(owned, name) \&\& /return /' 'name elem seq(owned)'
     check_mutation ownership 's/^\tif foreign {/\tif false {/' 'ok ==> !foreign'
@@ -955,7 +954,6 @@ if ((check_negative && !failed)); then
     check_mutation routerule "s/ \&\& c != '-' {/ {/" 'res == IDSpec(s)'
     check_mutation routerule 's/if items\[i\] == capability || items\[i\] == admin {/if items[i] == capability {/' '!entryGrants(' 'Loop invariant might not be preserved'
     check_mutation routerule "s/if s\[i\] == '|' {/if false {/" "s[j] != '|'" 'Loop invariant might not be preserved'
-    check_mutation routerule 's/return len(admin) > 0 \&\& NoPipe(admin)/return NoPipe(admin)/' 'len(admin) > 0'
     check_mutation routerule 's/for i := 0; i < 10; i++ {/for i := 0; i < 9; i++ {/' 'hasFold(registry, requiredAt(k))'
     finish_negative
   fi

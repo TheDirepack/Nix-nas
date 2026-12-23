@@ -12,7 +12,10 @@ if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then
   echo "Usage: $0 OUTPUT_DIR"
   exit 0
 fi
-(($# == 1)) && [[ "$1" != -* ]] || { echo "Usage: $0 OUTPUT_DIR" >&2; exit 2; }
+if (($# != 1)) || [[ "$1" == -* ]]; then
+  echo "Usage: $0 OUTPUT_DIR" >&2
+  exit 2
+fi
 mkdir -p -- "$1"
 output_dir="$(cd -- "$1" && pwd -P)"
 cd "$(dirname "${BASH_SOURCE[0]}")/.."

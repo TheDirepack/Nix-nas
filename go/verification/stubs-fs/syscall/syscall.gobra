@@ -99,6 +99,8 @@ type Ucred struct {
 
 type WaitStatus uint32
 
+const LOCK_SH int = 1
+
 const LOCK_EX int = 2
 
 const LOCK_NB int = 4
