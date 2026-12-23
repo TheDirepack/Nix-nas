@@ -54,8 +54,10 @@ type Snapshot struct {
 	// A .yml file is refused instead, because its author expects it to apply.
 	Ignored []string
 
-	path string
-	info os.FileInfo
+	// hidden names the files of editors. They are kept but not reported.
+	hidden []string
+	path   string
+	info   os.FileInfo
 }
 
 // SingleName is the name that a one-file authority has in snapshots and history.
@@ -108,6 +110,7 @@ func readOnce(path string) (Snapshot, error) {
 		name := entry.Name()
 		// Editors leave hidden and backup files next to the edited file.
 		if strings.HasPrefix(name, ".") || strings.HasSuffix(name, "~") {
+			snapshot.hidden = append(snapshot.hidden, name)
 			continue
 		}
 		if extension := filepath.Ext(name); extension != ".yaml" && extension != ".yml" {
@@ -243,7 +246,7 @@ func (snapshot Snapshot) swap(next Files, uid, gid int) error {
 		err := unix.Renameat2(unix.AT_FDCWD, staging, unix.AT_FDCWD, snapshot.path, unix.RENAME_EXCHANGE)
 		return errors.Join(errors.New("desired authority changed before replacement"), err)
 	}
-	for _, name := range previous.Ignored {
+	for _, name := range append(previous.hidden, previous.Ignored...) {
 		if err := os.Rename(filepath.Join(staging, name), filepath.Join(snapshot.path, name)); err != nil {
 			fmt.Fprintf(os.Stderr, "warning: %s was not kept in the desired authority: %v\n", name, err)
 		}

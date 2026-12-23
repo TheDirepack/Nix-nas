@@ -22,7 +22,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
-const deviceCarol = "QQQQQQQ-RRRRRRR-SSSSSSS-TTTTTTT-UUUUUUU-VVVVVVV-WWWWWWW-XXXXXXX"
+const deviceCarol = "QQQQQQQ-RRRRRRB-SSSSSSS-TTTTTT3-UUUUUUU-VVVVVVV-WWWWWWW-XXXXXXP"
 
 func testFolder(name string, devices ...string) SyncthingFolder {
 	refs := []FolderDevice{}

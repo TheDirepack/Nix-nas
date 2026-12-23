@@ -165,7 +165,7 @@ func TestPasswordFileMustBeAbsolute(t *testing.T) {
 }
 
 func TestSyncthingAttributesAreCanonicalizedAndConflictsRejected(t *testing.T) {
-	device := "IIIIIII-JJJJJJJ-KKKKKKK-LLLLLLL-MMMMMMM-NNNNNNN-OOOOOOO-PPPPPPP"
+	device := "IIIIIII-JJJJJJ7-KKKKKKK-LLLLLLZ-MMMMMMM-NNNNNNT-OOOOOOO-PPPPPPN"
 	value, err := NormalizeAccount(map[string]any{
 		"username":   "alice",
 		"attributes": map[string]any{"nasSyncthingDevice": map[string]any{"id": device}},

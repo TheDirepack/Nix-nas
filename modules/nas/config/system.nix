@@ -79,21 +79,6 @@ let
         noidx: .*
         nohtml
 
-    ${lib.optionalString cfg.tftp.enable ''
-    [/tftp]
-      ${copypartyMountRoot}/tftp
-      accs:
-        # CopyParty evaluates TFTP as anonymous `*`.
-        ${if cfg.tftp.writable then "rw" else "r"}: *
-      flags:
-        noidx: .*
-        nohtml
-        no-readme
-        no-logues
-        chmod_f: 660
-        chmod_d: 770
-    ''}
-
   '';
 
 in

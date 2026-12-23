@@ -114,6 +114,16 @@ in
         message = "nas.observability.serviceGid collides with another declared group: ${lib.concatStringsSep ", " observabilityGidCollisions}.";
       }
       {
+        assertion = !cfg.observability.ntfy.enable
+          || !(lib.elem cfg.observability.ntfy.publicPort ([ 22 80 443 ]
+            ++ lib.optional cfg.syncthing.enable nasInternal.syncthingSyncPort));
+        message = "nas.observability.ntfy.publicPort is used by SSH, HTTPS or Syncthing.";
+      }
+      {
+        assertion = builtins.stringLength cfg.networking.firewall.zone <= 17;
+        message = "nas.networking.firewall.zone may have at most 17 characters; firewalld refuses longer names.";
+      }
+      {
         assertion = loopbackServicePorts == lib.unique loopbackServicePorts;
         message = "NAS loopback listeners must use unique ports across Cockpit, identity, observability, UPS, Syncthing, and Vaultwarden.";
       }
@@ -174,8 +184,8 @@ in
         assertion =
           !cfg.zfsReplication.enable
           || (cfg.zfsReplication.target != ""
-            # A colon marks a remote host.
-            && (lib.hasInfix ":" cfg.zfsReplication.target
+            # A colon before the first slash marks a remote host.
+            && (builtins.match "[^/]*:.*" cfg.zfsReplication.target != null
               || builtins.head (lib.splitString "/" cfg.zfsReplication.target) != cfg.zfsPool)
             && !(lib.hasPrefix "-" cfg.zfsReplication.target)
             && builtins.match "^[^[:space:]]+$" cfg.zfsReplication.target != null);
@@ -235,6 +245,8 @@ in
         "Boot/system recovery backup is disabled. ZFS snapshots do not protect the boot device or appliance configuration."
       ++ lib.optional (cfg.backup.enable && cfg.backup.repositoryFile == "")
         "The explicitly permitted same-pool Restic repository is local rollback only and does not protect against pool loss."
+      ++ lib.optional (cfg.autoUpdate.enable && !cfg.installationReady)
+        "nas.autoUpdate.enable has no effect until nas.installationReady is true."
       ++ lib.optional cfg.tftp.writable
         "Writable CopyParty TFTP is unauthenticated. Enable it only temporarily on a tightly trusted provisioning interface."
       ++ lib.optional cfg.zfsEncryption.enable

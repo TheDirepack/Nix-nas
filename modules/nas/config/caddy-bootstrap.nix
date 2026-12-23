@@ -362,6 +362,12 @@ EOCF
           ${pkgs.coreutils}/bin/sleep "$attempt"
         done
       fi
+      # A desired state that does not apply must not take down the applications
+      # that Caddy still serves from the last configuration that did.
+      if [[ "$(${pkgs.coreutils}/bin/cat "$activeCaddyPath")" == "$fullImport" ]] && managed_is_valid; then
+        echo "The desired state did not apply; the previous application routes stay in use." >&2
+        exit 1
+      fi
       echo "The application routes are not current; serving only the sign-in routes." >&2
     fi
     reload_bootstrap

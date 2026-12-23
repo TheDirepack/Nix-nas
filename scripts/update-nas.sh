@@ -80,7 +80,7 @@ candidate_root=""
 candidate_commit=""
 authentik_port="${NAS_AUTHENTIK_PORT:-1021}"
 authentik_path="${NAS_AUTHENTIK_PATH:-/identity/}"
-caddy_ca_file="${NAS_CADDY_CA_FILE:-/run/nas-caddy-ca/ca-bundle.crt}"
+caddy_ca_file="${NAS_CADDY_CA_FILE:-/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt}"
 firewall_enabled="${NAS_FIREWALL_ENABLED:-1}"
 firewall_zone="${NAS_FIREWALL_ZONE:-nas-lan}"
 lan_host="${NAS_LAN_HOST:-$(cat /proc/sys/kernel/hostname).local}"
@@ -167,7 +167,7 @@ listener_present() {
 }
 
 management_route_reachable() {
-  [[ -r "$caddy_ca_file" ]] || { echo "Caddy CA export is unavailable at $caddy_ca_file" >&2; return 1; }
+  [[ -r "$caddy_ca_file" ]] || { echo "The CA certificate of Caddy is unavailable at $caddy_ca_file" >&2; return 1; }
   local status
   status="$(curl --silent --show-error --max-time 10 \
     --cacert "$caddy_ca_file" \
@@ -511,7 +511,7 @@ if $sync; then
   }
   require_authenticated_remote "$remote"
   echo "Fetching approved updates from $upstream without advancing the active checkout..."
-  git_safe fetch --prune --tags "$remote" "$branch"
+  git_safe fetch --prune --tags --force "$remote" "$branch"
   candidate_commit="$(git_safe rev-parse FETCH_HEAD)"
   git_safe merge-base --is-ancestor HEAD "$candidate_commit" || {
     echo "Approved update is not a fast-forward descendant of the active revision." >&2
@@ -654,6 +654,10 @@ rollback() {
 }
 
 trap rollback EXIT
+# A killed updater must roll back too: without these the exit status is 0.
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 if $apply; then
   # Reject an unusable independent-management probe before any build, snapshot,
@@ -720,7 +724,6 @@ if $apply && ! $already_deployed; then
   nixos-rebuild switch --flake "$flake_ref" --show-trace
   [[ "$(readlink -f "$system_profile" 2>/dev/null || true)" == "$candidate_system" ]] \
     || { echo "The persistent system profile is not the candidate" >&2; exit 1; }
-  restart_protected
   health_check
   external_management_probe
   # The candidate is healthy and persistent. Nothing after this point is a

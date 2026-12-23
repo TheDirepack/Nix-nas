@@ -95,7 +95,9 @@ let
       ];
       routes = {
         admin = (pathRoute [ "/vault/admin" ] (httpTarget vaultwardenPort) (identity "admin")) // { portal.visible = false; };
-        oidc = (pathRoute [ "/vault/identity/connect/oidc" "/vault/identity/connect/oidc-signin" ] (httpTarget vaultwardenPort) (identity "access")) // { portal.visible = false; };
+        # The Bitwarden apps and extensions cannot complete a browser sign-in in
+        # front of the server. Vaultwarden authenticates these paths itself.
+        clients = (pathRoute [ "/vault/api" "/vault/identity" "/vault/icons" "/vault/notifications" ] (httpTarget vaultwardenPort) { mode = "upstream"; }) // { portal.visible = false; };
         web = (pathRoute [ "/vault" ] (httpTarget vaultwardenPort) (identity "access")) // {
           portal = portal "Vaultwarden" "Home" "lock" 30;
         };

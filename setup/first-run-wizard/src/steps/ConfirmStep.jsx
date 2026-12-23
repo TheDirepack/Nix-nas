@@ -208,6 +208,8 @@ const ConfirmStep = ({
       });
       setRebootRequested(true);
     } catch (reason) {
+      // An expired authorization offers the button that requests a new one.
+      if (reason?.status === 401) setCapability(null);
       setError(String(reason));
     } finally {
       setRebooting(false);
@@ -271,7 +273,14 @@ const ConfirmStep = ({
       )}
       {jobStatus === 'complete' && (
         <Alert variant="success" isInline title="Setup completed">
-          <p>Reboot the appliance to start the full service stack with the new accounts.</p>
+          <p>
+            Reboot the appliance to start the full service stack with the new accounts. It comes back locked, as after
+            every start: sign in with the new administrator and enter the KeePassXC database password.
+          </p>
+          <p>
+            Then copy the KeePassXC database to another device. It holds the only copy of the storage key, and without
+            it nobody can read the pool after a failure of the system disk. The installation guide has the commands.
+          </p>
         </Alert>
       )}
       {isComplete && !rebootAuthorized && !rebootRequested && (

@@ -100,6 +100,12 @@
           default = 2443;
           description = "HTTPS port of ntfy on the appliance hostname. ntfy cannot run below a path, so it has its own port, open to the LAN zone.";
         };
+        upstreamBaseUrl = lib.mkOption {
+          type = lib.types.str;
+          default = "";
+          example = "https://ntfy.sh";
+          description = "Public ntfy server that wakes the iPhone app. It gets a hash of the topic address and the message ID, not the text. Empty contacts nobody; then the iPhone app shows messages late.";
+        };
       };
       thresholds = {
         filesystemWarningPercent = lib.mkOption {

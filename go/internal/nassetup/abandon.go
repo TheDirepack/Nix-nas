@@ -1,9 +1,6 @@
 package nassetup
 
 import (
-	"slices"
-	"strings"
-
 	"github.com/TheDirepack/Nix-nas/go/internal/firstrunrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/firststartrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournal"
@@ -52,7 +49,6 @@ func (s *Setup) requireNoManagedStorage(reused bool) error {
 	if err := s.requireIdleStorageHost(); err != nil {
 		return err
 	}
-	pool := s.Cfg.ZFSPool.String()
 	present, err := s.poolExists(defaultProbe)
 	if err != nil {
 		return err
@@ -62,19 +58,9 @@ func (s *Setup) requireNoManagedStorage(reused bool) error {
 			return err
 		}
 	} else if !present {
-		// zpool import without a name only lists, and exits 1 when nothing is
-		// available.
-		listed, err := s.runStorageHost([]string{"zpool", "import"}, RunOpts{NoCheck: true, Timeout: s.Cfg.CommandTimeout}, "")
-		if err != nil {
+		if present, err = s.poolImportable(); err != nil {
 			return err
 		}
-		if listed.ReturnCode > 1 {
-			return setupErrorf("Unable to list importable ZFS pools: %s", strings.TrimSpace(listed.Stderr))
-		}
-		present = slices.ContainsFunc(strings.Split(listed.Stdout, "\n"), func(line string) bool {
-			fields := strings.Fields(line)
-			return len(fields) >= 2 && fields[0] == "pool:" && fields[1] == pool
-		})
 	}
 	if present {
 		return setupErrorf("The ZFS dataset %s or its pool exists. Finish the first run, or destroy it yourself if it holds nothing you need, then repeat this command", s.Cfg.ZFSDataset)

@@ -491,7 +491,6 @@ func (a *App) activate(ctx context.Context, mode Mode, src PasswordSource) txn.E
 	}
 	defer closeRoot(localRoot)
 
-	a.outcome("transaction-started")
 	txDir /*@@@*/, err := a.transactionDir(ctx)
 	if err != nil {
 		return a.report(ctx, err)
@@ -509,6 +508,7 @@ func (a *App) activate(ctx context.Context, mode Mode, src PasswordSource) txn.E
 		return a.report(ctx, err)
 	}
 
+	a.outcome("transaction-started")
 	v := &activation{a: a, mode: mode, sess: sess, local: localRoot, localAt: localAt}
 	// @ fold acc(v.ro(), 1/2)
 	// @ fold v.heldMem()

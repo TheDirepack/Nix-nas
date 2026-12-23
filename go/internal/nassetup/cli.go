@@ -174,7 +174,7 @@ func (s *Setup) dispatch(args []string, stdout, stderr io.Writer) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		pool, err := s.poolExists(defaultProbe)
+		pool, err := s.poolPresentOrAbsent()
 		if err != nil {
 			return nil, err
 		}
@@ -248,10 +248,10 @@ func (s *Setup) firstRunCommand(args []string, stderr io.Writer) (any, error) {
 	fs.StringVar(&run.Config, "config", "", "Setup JSON file")
 	fs.BoolVar(&run.KeepassPasswordStdin, "keepass-password-stdin", false, "Read one KeePass password line from stdin")
 	fs.BoolVar(&secretPayload, "secret-payload-stdin", false, "Read bounded first-start KeePass/administrator JSON from trusted process stdin")
-	fs.Var(boolSetter{&run.CreateDatabase, true}, "create-database", "Replace any pre-existing KeePassXC database with a fresh setup database")
-	fs.Var(boolSetter{&run.CreateDatabase, false}, "no-create-database", "")
+	fs.Var(boolSetter{&run.CreateDatabase, true}, "create-database", "Create the KeePassXC database when none exists; one that the password opens is kept")
+	fs.Var(boolSetter{&run.CreateDatabase, false}, "no-create-database", "Require an existing KeePassXC database")
 	fs.Var(boolSetter{&run.EncryptStorage, true}, "encrypt-storage", "Create the managed ZFS dataset with KeePassXC-backed native encryption")
-	fs.Var(boolSetter{&run.EncryptStorage, false}, "no-encrypt-storage", "")
+	fs.Var(boolSetter{&run.EncryptStorage, false}, "no-encrypt-storage", "Create the managed ZFS dataset without encryption")
 	fs.Var(&devices, "confirm-storage-device", "Exact configured device path; repeat once per device before creating a new pool")
 	fs.BoolVar(&run.AllowDestructiveStorage, "allow-destructive-storage", false, "Permit creation of a new pool after every configured device is confirmed")
 	var digest string

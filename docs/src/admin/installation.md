@@ -63,7 +63,7 @@ The installation is deliberately two-pass. The first pass installs with `nas.ins
 
 ## Phase 2: Partition the OS disk
 
-Format **only the OS disk**. This step erases it. Confirm the `by-id` path resolves to the disk you intend (`lsblk`) before running anything. The data disks stay untouched; the wizard creates the pool on them later.
+Format **only the OS disk**. This step erases it. Confirm the `by-id` path resolves to the disk you intend (`lsblk`) before running anything. The data disks stay untouched; the wizard creates the pool on them later. This layout has no redundancy: when the OS disk fails, the NAS is down until you reinstall it and restore the [system backup](backups.md) and the copy of the KeePassXC database.
 
 The commands below are the tested layout for a legacy-BIOS install (`tests/vm/install-system.sh`); the UEFI variant follows the standard NixOS manual layout and has not been exercised by this project's QEMU tests. Replace `OS` with your disk's `by-id` path:
 
@@ -197,7 +197,7 @@ On first boot the NAS creates a temporary Linux login `akadmin` and a separate t
 
    Do not share the whole file; see [First start](first-run.md) for what it contains.
 
-4. **Open the wizard.** Browse to `https://nas.local/setup/` (use your hostname). The certificate comes from Caddy's internal CA, so the browser warns on first visit. Install the NAS CA certificate as a trusted root on the second computer **before** signing in: copy `/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt` to that computer over a trusted channel (SSH to the recovery account from Phase 3, with `sudo` if needed), then import it into that computer's trust store. Do not accept the warning instead: an attacker on the LAN can impersonate the NAS, and the wizard submits the Authentik and KeePassXC passwords on this connection. Sign in to Authentik as `akadmin` with the password from step 3.
+4. **Open the wizard.** Browse to `https://nas.local/setup/` (use your hostname). The certificate comes from Caddy's internal CA, so the browser warns on first visit. Install the NAS CA certificate as a trusted root on the second computer **before** signing in: copy `/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt` to that computer over a trusted channel (SSH to the recovery account from Phase 3, with `sudo` if needed), then import it into that computer's trust store. Every other device that opens the NAS needs the same file: on iOS and iPadOS send it with AirDrop or a USB stick, install the profile, and enable it under Settings > General > About > Certificate Trust Settings; on Android install it under Settings > Security > Encryption & credentials > CA certificate. Do not accept the warning instead: an attacker on the LAN can impersonate the NAS, and the wizard submits the Authentik and KeePassXC passwords on this connection. Sign in to Authentik as `akadmin` with the password from step 3.
 
 5. **Step 1, Admin Account.** Choose the permanent administrator: a lowercase username (`[a-z_][a-z0-9_-]{0,31}`, not `akadmin`, not the Nix-declared recovery user), full name, email, and a password of at least 12 characters. Also choose the **KeePassXC database password**: at least 16 characters, at least 6 different characters, and different from the administrator password. It is the only protection for the storage encryption key and every service secret, and it is asked for at every unlock. Record it offline now; there is no recovery if it is lost.
 
@@ -232,7 +232,9 @@ After the reboot the NAS is **locked** by design: only Authentik sign-in and the
 
 2. **Sign in** at `https://nas.local/cockpit/` with the same administrator. Never use `akadmin` again.
 
-3. **Record recovery material** offline, as listed in the [Recovery runbook](../reference/project-RECOVERY.md): host ID, `/dev/disk/by-id/...` paths, exact pool topology, KeePassXC database location and an independent copy of its password, backup snapshot IDs, and Authentik recovery material. Update it after every storage or identity change.
+3. **Copy the KeePassXC database off the NAS now.** `/var/lib/nas-control-plane/nas-secrets/NAS.kdbx` is on the system disk and holds the only copy of the storage key. If that disk fails and you have no copy, nobody can read the pool again. Copy the file over SSH to another computer or a USB stick, and export the raw key as a second way in with `sudo nas-zfs-export-recovery-key /root/zfs-recovery-key`; move that file off the NAS and delete it there. Repeat the copy after every change of a secret.
+
+4. **Record the other recovery material** offline, as listed in the [Recovery runbook](../reference/project-RECOVERY.md): host ID, `/dev/disk/by-id/...` paths, exact pool topology, the KeePassXC password, backup snapshot IDs, and Authentik recovery material. Update it after every storage or identity change.
 
 `sudo nas-secrets status` reports the runtime token state. Setup already provisions the scoped Authentik API token and retires the bootstrap credentials, so no token step is required unless the status shows a warning; then follow the [Authentik token procedure](authentik.md#service-token).
 
@@ -245,7 +247,7 @@ After the reboot the NAS is **locked** by design: only Authentik sign-in and the
 - Recovery access exists: an administrator SSH key in Nix (Phase 3), or `nas.hostPolicy.consoleRecoveryVerified = true` after you tested console/KVM recovery.
 - If you turned ZFS encryption off, `nas.zfsEncryption.acknowledgeUnencrypted = true`.
 
-Then run the fast source checks from a development checkout with `./scripts/preflight.sh`, and see [Maintenance](maintenance.md#updates) before enabling automatic updates.
+Then see [Maintenance](maintenance.md#updates) before enabling automatic updates.
 
 ## Where to go next
 

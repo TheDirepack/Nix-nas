@@ -37,7 +37,6 @@ let
       "podman-*.service"
       "zfs-*"
       "sanoid*"
-      "syncoid*"
       "NetworkManager.service"
       "firewalld.service"
       "sshd.service"
@@ -46,7 +45,6 @@ let
       "authentik-worker.service"
       "copyparty.service"
       "caddy.service"
-      "cockpit.socket"
     ]
     ++ lib.optional cfg.syncthing.enable "syncthing.service"
     ++ lib.optional cfg.vaultwarden.enable "vaultwarden.service"
@@ -177,6 +175,20 @@ let
     ${dashboardJson}
     JSON
   '';
+  upsRules = lib.concatMapStrings (rule: lib.concatLines [
+    "      - alert: ${rule.name}"
+    "        expr: upsd_status_flags{status_${rule.flag}=\"true\"}"
+    "        for: ${rule.after}"
+    "        labels:"
+    "          severity: ${rule.severity}"
+    "        annotations:"
+    "          summary: \"${rule.summary}\""
+    "          description: \"UPS {{ $labels.ups_name }} on {{ $labels.host }}: ${rule.summary}.\""
+  ]) [
+    { name = "NasUpsOnBattery"; flag = "OB"; after = "1m"; severity = "warning"; summary = "The power is out and the UPS runs on battery"; }
+    { name = "NasUpsBatteryLow"; flag = "LB"; after = "0m"; severity = "critical"; summary = "The UPS battery is nearly empty"; }
+    { name = "NasUpsReplaceBattery"; flag = "RB"; after = "10m"; severity = "warning"; summary = "The UPS battery must be replaced"; }
+  ];
   rules = pkgs.writeText "nas-vmalert-rules.yml" ''
     groups:
       - name: nas-host
@@ -231,6 +243,7 @@ let
             annotations:
               summary: "Disk temperature is high"
               description: "{{ $labels.device }} is above ${toString obs.thresholds.diskTemperatureCelsius}°C."
+    ${lib.optionalString cfg.power.ups.enable upsRules}
   '';
 in
 {
@@ -335,11 +348,9 @@ in
       systemd.services.telegraf = {
         after = [ "victoriametrics.service" ];
         requires = [ "victoriametrics.service" ];
-        # SMART scans shell out through the setuid sudo wrapper in
-        # /run/wrappers/bin. A plain store package on PATH is not setuid, so the
-        # wrapper directory must be searched first. The path option keeps the
-        # default service PATH after it.
-        path = [ "/run/wrappers/bin" ];
+        # SMART scans run sudo. Only the wrapper in /run/wrappers/bin is setuid;
+        # the path option adds "/bin" itself.
+        path = [ "/run/wrappers" ];
         serviceConfig = {
           AmbientCapabilities = lib.mkForce [ ];
           RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
@@ -516,12 +527,13 @@ in
           listen-http = "127.0.0.1:${toString obs.ntfy.port}";
           behind-proxy = true;
           proxy-trusted-hosts = "127.0.0.1/32";
-          upstream-base-url = "https://ntfy.sh";
           cache-file = "/var/lib/ntfy-sh/cache.db";
           cache-duration = "7d";
           attachment-cache-dir = "/var/lib/ntfy-sh/attachments";
           attachment-total-size-limit = "1G";
           attachment-file-size-limit = "15M";
+        } // lib.optionalAttrs (obs.ntfy.upstreamBaseUrl != "") {
+          upstream-base-url = obs.ntfy.upstreamBaseUrl;
         };
       };
     })

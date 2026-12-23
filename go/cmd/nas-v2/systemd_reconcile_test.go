@@ -113,7 +113,7 @@ fi
 			assertReconcilePathAbsent(t, args.state)
 			assertReconcilePathAbsent(t, filepath.Join(args.systemd, "nas-v2-demo.service"))
 			calls, err := os.ReadFile(log)
-			if err != nil || string(calls) != "is-active\n" {
+			if err != nil || strings.ReplaceAll(string(calls), "show\n", "") != "is-active\n" {
 				t.Fatalf("unexpected systemctl calls: %s (%v)", calls, err)
 			}
 		})
@@ -124,6 +124,9 @@ func TestSystemdReconcileRejectsChangedSnapshotBeforeMutation(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "queried")
 	t.Setenv("NAS_TEST_QUERY", marker)
 	args := systemdReconcileFixture(t, `
+if [ "$1" = show ]; then
+    exit 0
+fi
 if [ "$1" != is-active ]; then
     touch "${NAS_TEST_QUERY}.mutated"
     exit 1
@@ -268,6 +271,30 @@ esac
 	restored, err := os.ReadFile(args.state)
 	if err != nil || !bytes.Equal(previous, restored) {
 		t.Fatalf("previous state bytes were not restored: %q, %v", restored, err)
+	}
+}
+
+func TestReconcileReplacesACrashLoopingUnit(t *testing.T) {
+	started := filepath.Join(t.TempDir(), "started")
+	t.Setenv("NAS_TEST_SYSTEMD_RUNNING", started)
+	for name, properties := range map[string]string{
+		"between attempts":  "SubState=auto-restart\\nNRestarts=0",
+		"during an attempt": "SubState=start\\nNRestarts=4",
+		"first start":       "SubState=start\\nNRestarts=0",
+	} {
+		_ = os.Remove(started)
+		args := systemdReconcileFixture(t, `
+case "$1" in
+is-active)
+    if [ -f "$NAS_TEST_SYSTEMD_RUNNING" ]; then echo active; else echo activating; exit 3; fi ;;
+show) printf '`+properties+`\n' ;;
+start|restart) touch "$NAS_TEST_SYSTEMD_RUNNING" ;;
+esac
+`)
+		_, err := reconcileSystemd(t.Context(), args, writeReconcileState)
+		if refused := err != nil; refused != (name == "first start") {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }
 

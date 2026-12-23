@@ -204,7 +204,7 @@ in
     systemd.services.nas-managed-services-reconcile.preStart = lib.mkBefore ''
       ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg planPath}
       # Establish a real pre-mutation applied revision before the guard can
-      # observe a first-boot failure. The Python entrypoint repeats this check
+      # observe a first-boot failure. The apply repeats this check
       # under the authority lock before committing the desired revision.
       ${lib.escapeShellArgs historyArgs} bootstrap
       # An older rollback target belongs to a run that already succeeded.

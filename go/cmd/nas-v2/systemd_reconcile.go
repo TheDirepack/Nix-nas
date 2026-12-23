@@ -461,6 +461,24 @@ func (systemctl reconcileSystemctl) state(ctx context.Context, unit string) stri
 	return systemctl.stateWithin(ctx, unit, systemctlReconcileTimeout)
 }
 
+// restarting reports whether systemd keeps restarting a unit that fails. Such a
+// unit has no stable state, and the apply that repairs it must not wait for one.
+func (systemctl reconcileSystemctl) restarting(ctx context.Context, unit string) bool {
+	output, _, code, err := systemctl.run(ctx, systemctlReconcileTimeout, "show", "--property=SubState", "--property=NRestarts", unit)
+	if err != nil || code != 0 {
+		return false
+	}
+	for _, line := range strings.Split(output, "\n") {
+		if line == "SubState=auto-restart" {
+			return true
+		}
+		if count, found := strings.CutPrefix(line, "NRestarts="); found && count != "" && count != "0" {
+			return true
+		}
+	}
+	return false
+}
+
 // queueExpectedUnits queues starts for expected units that are cleanly inactive.
 // Queueing is recovery only: it never waits, resets, rolls back or rejects the
 // apply. Failed, transitional and unqueryable units keep their state and are
@@ -556,6 +574,9 @@ func (tx *systemdTransaction) snapshot(ctx context.Context) error {
 	var unstable []string
 	for _, unit := range all.sorted() {
 		state := tx.systemctl.state(ctx, unit)
+		if state == "activating" && tx.systemctl.restarting(ctx, unit) {
+			state = "failed"
+		}
 		tx.initial[unit] = state
 		if !stableUnitState(state) {
 			unstable = append(unstable, unit)
@@ -587,6 +608,10 @@ func (tx *systemdTransaction) snapshot(ctx context.Context) error {
 	}
 	for _, unit := range slices.Sorted(maps.Keys(tx.initial)) {
 		if tx.systemctl.state(ctx, unit) != tx.initial[unit] {
+			if tx.systemctl.restarting(ctx, unit) {
+				tx.initial[unit], tx.observed[unit] = "failed", "failed"
+				continue
+			}
 			return fmt.Errorf("systemd state changed before mutation: %s; retry after it settles", unit)
 		}
 	}

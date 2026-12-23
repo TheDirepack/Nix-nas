@@ -24,9 +24,9 @@ import (
 )
 
 type settings struct {
-	Pool, Dataset, Mountpoint, Algorithm, KeyFile, FingerprintProperty string
-	Encryption                                                         bool
-	ZFS, Zpool, Systemctl, MountpointTool, Mktemp, Install, Remove, ID cmdexec.Program
+	Pool, Dataset, Mountpoint, Algorithm, KeyFile, FingerprintProperty             string
+	Encryption                                                                     bool
+	ZFS, Zpool, Systemctl, MountpointTool, Mktemp, Install, Remove, ID, NasSecrets cmdexec.Program
 }
 
 // validPath accepts a clean absolute path other than the root.

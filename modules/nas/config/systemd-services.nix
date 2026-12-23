@@ -72,10 +72,13 @@ in
               [[ "$rc" -eq 9 ]] || exit "$rc"
             }
           fi
-          printf '%s\n' '${bootstrapUsername}:${bootstrapPassword}' | ${pkgs.shadow}/bin/chpasswd
-          # Force a password change at the first local console/KVM login so the
-          # publicly-known development bootstrap password is not durable.
-          ${pkgs.shadow}/bin/chage -d 0 ${bootstrapUsername}
+          # Only a new account gets the published password, and the first console
+          # login must change it. A later boot keeps what the owner chose.
+          status="$(${pkgs.shadow}/bin/passwd -S ${bootstrapUsername})"
+          if [[ "$status" != *" P "* ]]; then
+            printf '%s\n' '${bootstrapUsername}:${bootstrapPassword}' | ${pkgs.shadow}/bin/chpasswd
+            ${pkgs.shadow}/bin/chage -d 0 ${bootstrapUsername}
+          fi
           ${pkgs.shadow}/bin/usermod --append --groups wheel,nas-administrators,nas-operations ${bootstrapUsername}
         '';
         NoNewPrivileges = false;
@@ -642,21 +645,21 @@ in
     };
 
     nas-alert-pending = lib.mkIf (cfg.alerting.enable && cfg.observability.ntfy.enable) {
-      description = "Send the alerts raised while the NAS was locked";
+      description = "Send the alerts that ntfy did not get";
       wantedBy = [ "ntfy-sh.service" ];
       after = [ "ntfy-sh.service" ];
+      startLimitIntervalSec = 0;
       unitConfig.ConditionPathExistsGlob = "/var/lib/nas-alert/*.pending";
-      serviceConfig.Type = "oneshot";
-      script = ''
-        for pending in /var/lib/nas-alert/*.pending; do
-          { IFS= read -r title; IFS= read -r body || true; } < "$pending"
-          ${nasAlert}/bin/nas-alert "$title" "$body"
-          ${pkgs.coreutils}/bin/rm -f -- "$pending"
-        done
-      '';
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = "${nasAlert}/bin/nas-alert --flush";
+        Restart = "on-failure";
+        RestartSec = "1min";
+      };
     };
 
-    nas-update-preview = lib.mkIf cfg.installationReady {
+    nas-update-preview = {
+      restartIfChanged = false;
       description = "Preview and validate the reviewed NAS configuration update candidate";
       wants = [ "network-online.target" ];
       after = [ "network-online.target" ];
@@ -671,7 +674,8 @@ in
       };
     };
 
-    nas-update-sync = lib.mkIf cfg.installationReady {
+    nas-update-sync = {
+      restartIfChanged = false;
       description = "Fast-forward the reviewed NAS configuration";
       wants = [ "network-online.target" ];
       after = [ "network-online.target" ];
@@ -687,7 +691,9 @@ in
       };
     };
 
-    nas-update-apply = lib.mkIf cfg.installationReady {
+    nas-update-apply = {
+      # A new generation must not stop the updater that activates it.
+      restartIfChanged = false;
       description = "Apply the reviewed NAS configuration";
       wants = [ "network-online.target" ];
       after = [ "network-online.target" ];
@@ -704,6 +710,7 @@ in
     };
 
     nas-auto-update = lib.mkIf (cfg.autoUpdate.enable && cfg.installationReady) {
+      restartIfChanged = false;
       description = "Guarded automatic NAS configuration update";
       wants = [ "network-online.target" ];
       after = [ "network-online.target" ];

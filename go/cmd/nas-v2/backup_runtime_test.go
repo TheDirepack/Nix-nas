@@ -60,7 +60,7 @@ esac
 	if err := os.WriteFile(runtime.systemctl, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runtime.prepare(t.Context()); err == nil || !strings.Contains(err.Error(), "native backup command failed") {
+	if err := prepareAndClean(t.Context(), runtime); err == nil || !strings.Contains(err.Error(), "native backup command failed") {
 		t.Fatalf("expected a failed dump job, got %v", err)
 	}
 	for _, path := range []string{artifact, runtime.state, runtime.paths} {
@@ -216,7 +216,7 @@ func TestBackupRuntimeRejectsUnsafeStagingPaths(t *testing.T) {
 			marker := filepath.Join(outside, "job-ran")
 			t.Setenv("NAS_TEST_BACKUP_MARKER", marker)
 			runtime.systemctl = writeBackupTool(t, "touch \"$NAS_TEST_BACKUP_MARKER\"\n")
-			if _, err := runtime.prepare(t.Context()); err == nil {
+			if err := prepareAndClean(t.Context(), runtime); err == nil {
 				t.Fatal("unsafe path accepted")
 			}
 			raw, err := os.ReadFile(sentinel)
@@ -280,7 +280,7 @@ fi
 `
 			runtime.systemctl = writeBackupTool(t, script)
 			setBackupInventory(t, runtime, resource)
-			if _, err := runtime.prepare(t.Context()); err == nil || !strings.Contains(err.Error(), tc.want) {
+			if err := prepareAndClean(t.Context(), runtime); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("prepare error = %v, want %q", err, tc.want)
 			}
 			backupPathsAbsent(t, runtime.state, runtime.paths)
@@ -352,10 +352,9 @@ test "$NAS_TEST_BACKUP_MODE" = retry
 					t.Cleanup(cancel)
 					ctx = deadline
 				}
-				if _, err := runtime.prepare(ctx); err == nil || !strings.Contains(err.Error(), "failed to clean") {
+				if err := prepareAndClean(ctx, runtime); err == nil || !strings.Contains(err.Error(), "failed to clean") {
 					t.Fatalf("prepare error = %v", err)
 				}
-				backupPathsAbsent(t, runtime.paths)
 			}
 			retained, _, err := runtime.readState()
 			if err != nil || !reflect.DeepEqual(retained, want) {
@@ -439,7 +438,7 @@ func TestBackupCleanupDistinguishesMissingProgramsAndAbsentSnapshots(t *testing.
 }
 
 func TestBackupPrepareFailureCheckpointsCompletedCleanup(t *testing.T) {
-	for _, mode := range []string{"mountpoint mismatch", "later resource fails", "cleanup interrupted"} {
+	for _, mode := range []string{"later resource fails", "cleanup interrupted"} {
 		t.Run(mode, func(t *testing.T) {
 			runtime := backupFixture(t)
 			dump := backupResourceFixture(runtime, "export")
@@ -463,9 +462,7 @@ fi
 			runtime.zfs = writeBackupTool(t, `
 case "$1" in
 get)
-  if [ "$6" = tank/a ] && [ "$NAS_TEST_BACKUP_MODE" = "mountpoint mismatch" ]; then
-    echo /tank/other
-  elif [ "$6" = tank/c ]; then
+  if [ "$6" = tank/c ]; then
     echo "third resource unavailable" >&2
     exit 1
   else
@@ -487,19 +484,11 @@ list) echo "$2" ;;
 *) exit 9 ;;
 esac
 `)
-			want := "third resource unavailable"
-			if mode == "mountpoint mismatch" {
-				want = "does not match ZFS dataset"
+			err := prepareAndClean(t.Context(), runtime)
+			if err == nil || !strings.Contains(err.Error(), "third resource unavailable") {
+				t.Fatalf("prepare reported %v", err)
 			}
-			_, err := runtime.prepare(t.Context())
-			if err == nil || !strings.Contains(err.Error(), want) {
-				t.Fatalf("prepare reported %v, want %q", err, want)
-			}
-			backupPathsAbsent(t, runtime.paths, dump.NativeDump.ArtifactPath)
-			if mode == "mountpoint mismatch" {
-				backupPathsAbsent(t, log, runtime.state)
-				return
-			}
+			backupPathsAbsent(t, dump.NativeDump.ArtifactPath)
 			raw, err := os.ReadFile(log)
 			if err != nil {
 				t.Fatal(err)
@@ -593,5 +582,54 @@ func TestBackupVerificationRejectsRestorePathEscape(t *testing.T) {
 	verifier := backupRestoreVerifier{resolved: root}
 	if _, err := verifier.restoredPath("/escape", "restore fixture"); err == nil || !strings.Contains(err.Error(), "escapes verification root") {
 		t.Fatalf("escape diagnostic = %v", err)
+	}
+}
+
+// prepareAndClean is one backup run without Restic.
+func prepareAndClean(ctx context.Context, runtime backupRuntime) error {
+	result, err := runtime.prepare(ctx)
+	if err != nil || len(result.Failures) == 0 {
+		return err
+	}
+	_, err = runtime.clean(ctx)
+	return errors.Join(errors.New(strings.Join(result.Failures, "; ")), err)
+}
+
+func TestBackupPrepareKeepsTheResourcesThatWork(t *testing.T) {
+	runtime := backupFixture(t)
+	files := t.TempDir()
+	moved, good := "tank/moved", "tank/good"
+	setBackupInventory(t, runtime,
+		backupResource{ID: "files", Path: files, Consistency: "filesystem"},
+		backupResource{ID: "moved", Dataset: &moved, Path: "/tank/moved", Consistency: "zfs-snapshot"},
+		backupResource{ID: "good", Dataset: &good, Path: "/tank/good", Consistency: "zfs-snapshot"})
+	runtime.zfs = writeBackupTool(t, `
+if [ "$1" = get ]; then
+  if [ "$6" = tank/moved ]; then echo /elsewhere; else printf '/%s\n' "$6"; fi
+fi
+`)
+	result, err := runtime.prepare(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Failures) != 1 || !strings.Contains(result.Failures[0], `"moved"`) {
+		t.Fatalf("failures = %q", result.Failures)
+	}
+	listed, err := os.ReadFile(runtime.paths)
+	if err != nil || !strings.Contains(string(listed), files+"\n") || !strings.Contains(string(listed), "/tank/good/.zfs/snapshot/") ||
+		strings.Contains(string(listed), "moved") {
+		t.Fatalf("list = %q: %v", listed, err)
+	}
+}
+
+func TestBackupPrepareWithoutAnInventoryReportsIt(t *testing.T) {
+	runtime := backupFixture(t)
+	runtime.inventory = filepath.Join(t.TempDir(), "missing.json")
+	result, err := runtime.prepare(t.Context())
+	if err != nil || len(result.Failures) != 1 || len(result.Paths) != 0 {
+		t.Fatalf("result = %+v: %v", result, err)
+	}
+	if _, err := os.Stat(runtime.paths); err != nil {
+		t.Fatal(err)
 	}
 }

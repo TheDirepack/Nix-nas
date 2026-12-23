@@ -104,7 +104,7 @@ func (r Result) message() string {
 	case RollbackIncomplete:
 		return "Activation failed and rollback was incomplete. Use the recovery console and inspect the appliance journal."
 	case CommitCleanupFailed:
-		return "The NAS is unlocked, but temporary files of the activation could not be removed. Inspect the appliance journal."
+		return "The NAS is unlocked, but the activation could not finish its clean-up. Inspect the appliance journal."
 	case TimedOut:
 		return "Unlock timed out; the recovery state is unknown. Inspect the appliance journal and use the recovery console."
 	}
@@ -252,7 +252,8 @@ func activationReport(stdout []byte, code int) (res Outcome, ok bool) {
 		if code == 0 {
 			return Activated, true
 		}
-		return RecoveryRequired, true
+		// The new secrets are live; only the work after the commit failed.
+		return CommitCleanupFailed, true
 	}
 	return RecoveryRequired, false
 }
@@ -261,8 +262,8 @@ func activationReport(stdout []byte, code int) (res Outcome, ok bool) {
 // @ decreases _
 func release(cancel context.CancelFunc) { cancel() }
 
-// RestoreLockedIdentity restarts the pre-unlock Authentik layer, which a
-// rolled-back activation stops through PartOf= on the protected target.
+// RestoreLockedIdentity restarts the pre-unlock Authentik layer and Caddy, which
+// a rolled-back activation stops through PartOf= on the protected target.
 // @ requires acc(h.Mem(), _)
 func (h *Host) RestoreLockedIdentity(ctx context.Context) {
 	if !h.Locked() {
@@ -273,7 +274,7 @@ func (h *Host) RestoreLockedIdentity(ctx context.Context) {
 	// @ unfold acc(h.Mem(), _)
 	result, err := h.Runner.Run(ctx, cmdexec.New(h.Systemctl, cmdexec.Word("start"),
 		syspath.MustUnit("authentik-worker.service"), syspath.MustUnit("authentik.service"),
-		syspath.MustUnit("nas-authentik-proxy-outpost.service")))
+		syspath.MustUnit("nas-authentik-proxy-outpost.service"), syspath.MustUnit("caddy.service")))
 	if err != nil || !result.OK() {
 		h.Log.Notice("nas-unlock-api: failed to restore locked identity services")
 	}

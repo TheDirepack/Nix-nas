@@ -83,6 +83,23 @@ let
     printf '%s\n' 'CopyParty database dump' > .complete
   '';
 
+  backupInventoryCopy = "${backupStage}/applications.json";
+  backupFailures = "${backupStage}/failures";
+  startDump = dump: ''
+    ${pkgs.systemd}/bin/systemctl start ${dump.unit} \
+      || echo ${lib.escapeShellArg "${dump.unit} failed"} >> ${lib.escapeShellArg backupFailures}
+  '';
+  backupComplete = pkgs.writeShellScript "nas-backup-complete" ''
+    [[ -s ${lib.escapeShellArg backupFailures} ]] || exit 0
+    echo "The backup was stored, but it is incomplete:" >&2
+    ${pkgs.coreutils}/bin/cat ${lib.escapeShellArg backupFailures} >&2
+    exit 1
+  '';
+
+  smartAlert = pkgs.writeShellScript "nas-smart-alert" ''
+    exec ${nasInternal.nasAlert}/bin/nas-alert "$SMARTD_SUBJECT" "$SMARTD_FULLMESSAGE"
+  '';
+
   v2BackupCleanup = lib.escapeShellArgs [
     "${nasInternal.nasV2}/bin/nas-v2"
     "backup-cleanup"
@@ -105,6 +122,7 @@ let
     "/var/lib/nixos"
     cfg.configurationDir
     cfg.secrets.keepassDatabase
+    "/var/lib/nas-first-start"
     "/var/lib/caddy"
     "/var/lib/authentik"
     copypartyUserConfigDir
@@ -127,6 +145,9 @@ let
     "/var/lib/ntfy-sh"
   ]
   ++ lib.optional cfg.syncthing.enable syncthingConfigDir
+  ++ lib.optional (cfg.secrets.keepassKeyFile != null) cfg.secrets.keepassKeyFile
+  # The restore check compares the backup with its own list of applications.
+  ++ [ backupInventoryCopy ]
   ++ map (dump: dump.artifact) databaseDumps;
 
   syncoidArgs =
@@ -203,7 +224,15 @@ in
       zed.enableMail = false;
     };
 
-    services.smartd.enable = lib.mkDefault false;
+    services.smartd = {
+      enable = lib.mkDefault cfg.alerting.enable;
+      # A virtual machine has no disk with SMART data.
+      extraOptions = [ "-q never" ];
+      notifications.mail.enable = false;
+      notifications.wall.enable = false;
+      # A short self-test each night and a long one on the first of the month.
+      defaults.monitored = "-a -s (S/../.././02|L/../01/./04) -m <nomailer> -M exec ${smartAlert}";
+    };
 
     environment.etc."nas-control/backup-policy.json".text = builtins.toJSON backupPolicy.runtime;
     environment.systemPackages = [ nasBackupStatus ];
@@ -238,6 +267,12 @@ in
           backup_stage=${lib.escapeShellArg backupStage}
           test ! -L "$backup_stage"
           install -d -m 0700 "$backup_stage"
+          # One broken part must not stop the backup of the rest. Each failure is
+          # listed here, and backupComplete then fails the unit.
+          : > ${lib.escapeShellArg backupFailures}
+          # Without the KeePass database nothing else can be opened.
+          [[ -s ${lib.escapeShellArg cfg.secrets.keepassDatabase} ]] \
+            || echo ${lib.escapeShellArg "${cfg.secrets.keepassDatabase} is missing"} >> ${lib.escapeShellArg backupFailures}
           available=$(${pkgs.coreutils}/bin/df --output=avail -B1 "$backup_stage" | ${pkgs.coreutils}/bin/tail -n 1 | ${pkgs.coreutils}/bin/tr -d "[:space:]")
           [[ "$available" =~ ^[0-9]+$ && "$available" -ge ${toString cfg.backup.stagingMinFreeBytes} ]] || { echo "Insufficient free space in $backup_stage" >&2; exit 1; }
           ${lib.optionalString usesLocalRepository ''
@@ -249,22 +284,27 @@ in
           install -d -m 0700 ${lib.escapeShellArg dump.artifact}
           ${if dump ? database then ''
           if [[ -e ${lib.escapeShellArg dump.database} ]]; then
-            ${pkgs.systemd}/bin/systemctl start ${dump.unit}
+            ${startDump dump}
           else
             echo "The application was never used" > ${lib.escapeShellArg "${dump.artifact}/.empty"}
           fi
-          '' else "${pkgs.systemd}/bin/systemctl start ${dump.unit}"}
+          '' else startDump dump}
           '') databaseDumps}
 
           # Take the snapshots and run the dump jobs that applications declare in
           # the V2 desired state, and list the paths for Restic.
+          rm -f ${lib.escapeShellArg backupInventoryCopy}
+          [[ ! -e ${lib.escapeShellArg v2BackupInventory} ]] \
+            || install -m 0600 ${lib.escapeShellArg v2BackupInventory} ${lib.escapeShellArg backupInventoryCopy}
+          install -m 0600 /dev/null ${lib.escapeShellArg v2BackupRuntimePaths}
           ${nasInternal.nasV2}/bin/nas-v2 backup-prepare \
             --inventory ${lib.escapeShellArg v2BackupInventory} \
             --paths ${lib.escapeShellArg v2BackupRuntimePaths} \
             --state ${lib.escapeShellArg v2BackupRuntimeState} \
             --staging-root ${lib.escapeShellArg backupStage} \
             --zfs ${pkgs.zfs}/bin/zfs \
-            --systemctl ${pkgs.systemd}/bin/systemctl
+            --systemctl ${pkgs.systemd}/bin/systemctl \
+            || echo "Application data; see the messages above" >> ${lib.escapeShellArg backupFailures}
         '';
         backupCleanupCommand = ''
           #!${pkgs.runtimeShell}
@@ -285,14 +325,14 @@ in
       after = [ "nas-managed-services-reconcile.service" ]
         ++ lib.optional usesLocalRepository "nas-zfs-mount-guard.service";
       unitConfig = {
-        RequiresMountsFor = [ backupStage ] ++ lib.optional usesLocalRepository cfg.zfsRoot;
-        ConditionPathExists = v2BackupInventory;
+        RequiresMountsFor = [ backupStage ] ++ lib.optional usesLocalRepository localResticRepository;
       };
       path = lib.mkIf rcloneRequired [ pkgs.rclone ];
       environment = rcloneEnvironment;
       # Durable attempt/result for nas-backup-status; a recording failure must
       # not change the backup result.
       serviceConfig.ExecStartPre = [ "-${nasBackupStatus}/bin/nas-backup-status start backup" ];
+      serviceConfig.ExecStartPost = backupComplete;
       serviceConfig.ExecStopPost = [ "-${nasBackupStatus}/bin/nas-backup-status record backup" ];
     };
 
@@ -340,6 +380,7 @@ in
       cfg.backup.enable && cfg.backup.restoreVerification.enable
     ) {
       description = "Restore and validate the latest NAS recovery backup in isolation";
+      restartIfChanged = false;
       onFailure = nasInternal.failureAlert;
       after = [ "network-online.target" ];
       wants = [ "network-online.target" ];
@@ -372,17 +413,18 @@ in
         # The repository can hold other hosts, and the restore must not fill the
         # disk that also carries PostgreSQL and the KeePass database.
         host=${lib.escapeShellArg config.networking.hostName}
-        needed=$(${resticCommand} stats latest --host "$host" --mode restore-size --json | ${pkgs.jq}/bin/jq -er .total_size)
+        needed=$(${resticCommand} --retry-lock 6h stats latest --host "$host" --tag nas-boot-system --mode restore-size --json | ${pkgs.jq}/bin/jq -er .total_size)
         [[ "$available" =~ ^[0-9]+$ && "$needed" =~ ^[0-9]+$ ]] \
           && (( available >= needed + ${toString cfg.backup.stagingMinFreeBytes} )) \
           || { echo "Insufficient free space in $verify_root: $available bytes are free, the backup needs $needed" >&2; exit 1; }
-        ${resticCommand} restore latest --host "$host" --target "$restore_root"
+        ${resticCommand} --retry-lock 6h restore latest --host "$host" --tag nas-boot-system --target "$restore_root"
         [[ -d "$restore_root"${lib.escapeShellArg bootstrapAuthentikDataDir} ]]
+        [[ -s "$restore_root"${lib.escapeShellArg cfg.secrets.keepassDatabase} ]]
 
         # Check the restored database copies and every resource that applications
         # declare; ordinary files are only checked for their presence.
         ${nasInternal.nasV2}/bin/nas-v2 backup-verify \
-          --inventory ${lib.escapeShellArg v2BackupInventory} \
+          --inventory "$restore_root"${lib.escapeShellArg backupInventoryCopy} \
           --restore-root "$restore_root" \
           ${lib.concatMapStringsSep " " (dump: "--dump ${lib.escapeShellArg dump.artifact}") databaseDumps} \
           --sqlite ${pkgs.sqlite}/bin/sqlite3 \
@@ -398,6 +440,7 @@ in
 
     systemd.services.nas-syncoid = lib.mkIf cfg.zfsReplication.enable {
       description = "Replicate the NAS ZFS dataset with Syncoid";
+      restartIfChanged = false;
       onFailure = nasInternal.failureAlert;
       requires = [ "nas-zfs-mount-guard.service" ];
       after = [ "nas-zfs-mount-guard.service" "network-online.target" ];

@@ -39,6 +39,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - `nas.update.allowedSigners`: SSH keys that may sign an update. `nas-update --sync` then accepts a fetched revision only with a signature of one of them on the commit or a tag (#408).
 - `nas-setup abandon-first-run` ends an unfinished first run that created no storage or accounts, so that another one can use other disks or passwords. The wizard can replace a storage plan until setup starts.
+- Vaultwarden can be used. Nothing created its sign-in in Authentik before, and the Bitwarden apps were stopped by the browser sign-in in front of it.
+- `nas.observability.ntfy.upstreamBaseUrl` enables push messages to iPhones. It is off by default, because it sends a hash of the topic to an outside server.
+- SMART monitoring of the disks with alerts, and alerts for a UPS on battery.
+- The Backup card says when the shares and personal folders have no second copy. Restic does not save them.
 - `nas-doctor` reports failed units, unhealthy ZFS pools, a full system disk, and backups that failed or are too old.
 - `nas.backup.prune`: set it to `false` for an append-only backup repository, which another machine prunes (#409).
 
@@ -67,6 +71,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Stopping the secrets (`nas-secrets stop`, `nas-zfs-lock`) leaves the unlock page reachable. It took down Caddy and Authentik, so only the console could unlock the NAS again.
+- The setup wizard refuses a pool that is on the disks but not imported, as after a new installation of the system disk. It offered those disks for erasure.
+- Unlocking mounts the child datasets too. Applications wrote into the empty directories of unmounted ones.
+- One application that cannot be backed up no longer stops the backup of everything else. The run names it and ends as failed.
+- The system backup also contains the first-start records, the KeePassXC key file, and the list of applications that the restore check compares with. A local repository on a disk that is not mounted is no longer created on the system disk.
+- An interrupted `nas-update --apply` rolls back, and an applied update restarts the applications once instead of twice.
+- An application that crashes again and again no longer blocks the edit that repairs it, and a desired state that does not apply no longer takes the other applications offline.
+- Alerts raised while the NAS is locked are kept and sent after the next unlock.
+- An unplugged trusted port no longer fails the firewall setup, and a port that is plugged in later is checked.
+- Cockpit starts the jobs of the appliance under names of their own. An application with a job named `backups` started the system backup instead.
+- A mistyped Syncthing device ID is refused for that user. It stopped the synchronization of all users before.
+- The buttons under **Source & updates** work without `nas.installationReady`.
+- Hidden files of an editor in the desired-state directory survive a change made in Cockpit.
 - First-run setup survives a reboot. It imports the pool that it created, does not ask for the disks again, and repeats what the reboot removed. It stopped with a changed plan before.
 - The first-run wizard names each disk with model, serial number and size, stores its `/dev/disk/by-id/` path, recommends a layout, checks each answer while you type, and shows the encryption choice as fixed when the build or existing storage already decides it.
 - Setup refuses an administrator name that a system account or group already has. It refused only after the storage was created.

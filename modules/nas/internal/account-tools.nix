@@ -242,6 +242,12 @@ let
       "$out/share/authentik/blueprints/nas-appliance-pages.yaml"
   '';
 
+  # Applies the blueprint of NAS_AUTHENTIK_BLUEPRINT_PATH. The stock CLI discards
+  # apply results; the adapter checks them.
+  nasApplyAuthentikBlueprint = pkgs.writeShellScript "nas-apply-authentik-blueprint" ''
+    exec ${pkgs.authentik}/bin/ak shell --command ${lib.escapeShellArg ((builtins.readFile ../../../scripts/authentik-apply-blueprint.py) + "\nmain()\n")}
+  '';
+
   nasControl = buildNasGoModule {
     pname = "nas-control";
     subPackages = [
@@ -292,7 +298,7 @@ in
 {
   inherit
     nasIdentitySyncScript nasIdentitySync
-    nasSetupScript nasSetup nasStateScript nasState nasDoctorScript nasDoctor nasAuthentikBlueprints
+    nasSetupScript nasSetup nasStateScript nasState nasDoctorScript nasDoctor nasAuthentikBlueprints nasApplyAuthentikBlueprint
     nasCockpitApiScript nasCockpitApi nasBackupStatus nasControl
   ;
 }

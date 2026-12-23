@@ -3,7 +3,6 @@
 let
   inherit (nasInternal)
     cfg
-    cockpitPort
   ;
   zone = cfg.networking.firewall.zone;
   firewallCmd = "${config.services.firewalld.package}/bin/firewall-cmd";
@@ -18,10 +17,26 @@ let
     LogDenied=off
     NftablesTableOwner=yes
   '';
+  # Without a connection the interface stays in the default zone, which drops
+  # everything. That is no error: the port can be unplugged.
+  trustInterface = pkgs.writeShellScript "nas-firewall-trust-interface" ''
+    set -euo pipefail
+    interface=$1
+    connection="$(${nmcli} -g GENERAL.CONNECTION device show "$interface" 2>/dev/null | ${pkgs.coreutils}/bin/head -n1 || true)"
+    if [[ -z "$connection" || "$connection" == "--" ]]; then
+      echo "$interface has no NetworkManager connection; it is not opened." >&2
+      exit 0
+    fi
+    if [[ "$(${nmcli} -g connection.zone connection show "$connection")" != ${lib.escapeShellArg zone} ]]; then
+      ${nmcli} connection modify "$connection" connection.zone ${lib.escapeShellArg zone}
+      ${nmcli} device reapply "$interface" >/dev/null
+    fi
+    ${firewallCmd} --zone=${lib.escapeShellArg zone} --change-interface="$interface"
+  '';
   trustedInterfacesArgs = lib.concatMapStringsSep " " lib.escapeShellArg cfg.trustedInterfaces;
   ownedServices = [ "ssh" "http" "https" "mdns" ];
-  # The NAS-owned zone exposes exactly the management plane: SSH plus the Caddy
-  # HTTPS front door (Caddy is the only host on the default HTTPS port).
+  # The NAS-owned zone exposes SSH, mDNS, the Caddy front door (port 80 only
+  # redirects), and the enabled NUT server and ntfy.
   # Cockpit is reachable only through Caddy at /cockpit on loopback and never
   # opens a LAN firewall port.
   ownedPorts = [
@@ -147,7 +162,6 @@ in
       path = [ pkgs.coreutils pkgs.gnugrep pkgs.networkmanager config.services.firewalld.package ];
       script = ''
         set -euo pipefail
-        missing_profile=false
 
         # The complete zone file is installed before firewalld starts. Never add
         # NAS rules to an interface's previous/default zone as a bootstrap shortcut.
@@ -155,22 +169,26 @@ in
         ${firewallCmd} --reload
 
         for interface in ${trustedInterfacesArgs}; do
-          connection="$(${nmcli} -g GENERAL.CONNECTION device show "$interface" 2>/dev/null | head -n1 || true)"
-          if [[ -n "$connection" && "$connection" != "--" ]]; then
-            ${nmcli} connection modify "$connection" connection.zone ${lib.escapeShellArg zone}
-            ${nmcli} device reapply "$interface" >/dev/null
-            ${firewallCmd} --zone=${lib.escapeShellArg zone} --change-interface="$interface"
-          else
-            echo "No NetworkManager connection profile exists for $interface; refusing to open management services." >&2
-            missing_profile=true
-          fi
+          ${trustInterface} "$interface"
         done
-
-        if $missing_profile; then
-          exit 1
-        fi
       '';
     };
+
+    # A port that gets its cable after the baseline ran.
+    networking.networkmanager.dispatcherScripts = lib.mkIf (
+      cfg.networking.firewall.enable
+      && cfg.trustedInterfaces != [ ]
+    ) [
+      {
+        type = "basic";
+        source = pkgs.writeShellScript "nas-firewall-late-interface" ''
+          [[ "$2" == up ]] || exit 0
+          for interface in ${trustedInterfacesArgs}; do
+            [[ "$1" != "$interface" ]] || exec ${trustInterface} "$interface"
+          done
+        '';
+      }
+    ];
 
     systemd.services.nas-management-network-guard = lib.mkIf (
       cfg.networking.firewall.enable

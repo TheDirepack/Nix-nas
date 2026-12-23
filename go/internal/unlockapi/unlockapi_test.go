@@ -372,7 +372,7 @@ func TestActivatorMapsStatusesAndLogsOnlyTheTail(t *testing.T) {
 		{cmdexec.Result{Code: 71, Stdout: []byte("pre-transaction\ntransaction-started\nrolled-back\n")}, nil, RecoveryRequired},
 		{cmdexec.Result{Code: 71, Stdout: []byte("pre-transaction\ntransaction-started\nrolled-back\ncomplete\nextra\n")}, nil, RecoveryRequired},
 		{cmdexec.Result{Code: 0, Stdout: []byte("pre-transaction\ntransaction-started\nrolled-back\ncomplete\n")}, nil, RecoveryRequired},
-		{cmdexec.Result{Code: 71, Stdout: []byte("pre-transaction\ntransaction-started\ncommitting\ncommitted\ncomplete\n")}, nil, RecoveryRequired},
+		{cmdexec.Result{Code: 71, Stdout: []byte("pre-transaction\ntransaction-started\ncommitting\ncommitted\ncomplete\n")}, nil, CommitCleanupFailed},
 		{cmdexec.Result{Code: 143, Stdout: []byte("pre-transaction\ntransaction-started\nrolled-back\ncomplete\n")}, nil, RecoveryRequired},
 		{cmdexec.Result{Code: 0}, nil, RecoveryRequired},
 		{cmdexec.Result{Code: 125}, nil, RecoveryRequired},

@@ -25,6 +25,7 @@ let
     cockpitZfsPlugin
     cfg
     copypartyDataDir
+    copypartyMountRoot
     copypartyUserConfigDir
     siteOrigin
     nasCockpitApi
@@ -173,6 +174,22 @@ let
     printf 'AUTHENTIK_TOKEN=%s\n' "$outpost_token" > "$temporary"
     unset outpost_token
     ${pkgs.coreutils}/bin/mv -f -T -- "$temporary" ${authentikOutpostCredentialDir}/environment
+  '';
+  # Not in the editable CopyParty files: the options must be able to take the
+  # anonymous access back.
+  tftpVolume = pkgs.writeText "nas-tftp.conf" ''
+    [/tftp]
+      ${copypartyMountRoot}/tftp
+      accs:
+        # CopyParty evaluates TFTP as anonymous `*`.
+        ${if cfg.tftp.writable then "rw" else "r"}: *
+      flags:
+        noidx: .*
+        nohtml
+        no-readme
+        no-logues
+        chmod_f: 660
+        chmod_d: 770
   '';
 in
 {
@@ -513,14 +530,16 @@ in
         "idp-store" = 3;
       } // lib.optionalAttrs cfg.tftp.enable {
         tftp = cfg.tftp.internalPort;
-        # The HTTP endpoint is intentionally Unix-socket-only. TFTP is a
-        # separate UDP listener, so bind it to loopback explicitly instead of
-        # inheriting the Unix socket and silently disabling TFTP.
-        "tftp-i" = "127.0.0.1";
+        # The firewall redirects the public port to this one at the address of
+        # the LAN interface; a listener on loopback gets nothing. The port
+        # itself stays closed.
+        "tftp-i" = "0.0.0.0";
         "tftp-pr" = "${toString cfg.tftp.responsePortStart}-${toString cfg.tftp.responsePortEnd}";
       };
       globalExtraConfig = ''
         % ${copypartyUserConfigDir}
+      '' + lib.optionalString cfg.tftp.enable ''
+        % ${tftpVolume}
       '';
       accounts = { };
       groups = { };
@@ -594,6 +613,9 @@ in
       after = [ "nas-zfs-mount-guard.service" ];
       unitConfig.RequiresMountsFor = [ cfg.zfsRoot syncthingDataDir ];
     };
+    # Vaultwarden reads the hosts file but not mDNS, and it calls Authentik at
+    # the public name.
+    networking.hosts = lib.mkIf cfg.vaultwarden.enable { "127.0.0.1" = [ cfg.identity.publicHost ]; };
     systemd.services.vaultwarden = lib.mkIf cfg.vaultwarden.enable {
       requires = [ "nas-zfs-mount-guard.service" ];
       wants = [ "authentik.service" ];
@@ -636,7 +658,11 @@ in
             '.username | strings | select(test("\\A[a-z_][a-z0-9_-]{0,31}\\z"))' \
             /var/lib/nas-setup/local-administrator.json)"
         fi
-        ${pkgs.coreutils}/bin/id -u "$secret_owner" >/dev/null
+        # A restored state names an account that the new system disk lacks.
+        if ! ${pkgs.coreutils}/bin/id -u "$secret_owner" >/dev/null 2>&1; then
+          echo "The administrator $secret_owner has no account on this system; root owns the secrets directory." >&2
+          secret_owner=root
+        fi
         ${pkgs.coreutils}/bin/install -d -m 0750 -o authentik -g authentik "$target/authentik"
         ${pkgs.coreutils}/bin/install -d -m 0700 -o postgres -g postgres "$target/postgresql"
         ${pkgs.coreutils}/bin/install -d -m 0700 -o "$secret_owner" -g users "$target/nas-secrets"
@@ -740,7 +766,7 @@ in
           bootstrap_password="$(${pkgs.openssl}/bin/openssl rand -hex 24)"
           printf '%s\n' 'AUTHENTIK_BOOTSTRAP_PASSWORD='"$bootstrap_password"
           unset bootstrap_password
-          printf '%s\n' 'AUTHENTIK_BOOTSTRAP_EMAIL=${cfg.identity.bootstrapEmail}'
+          printf '%s\n' ${lib.escapeShellArg "AUTHENTIK_BOOTSTRAP_EMAIL=${cfg.identity.bootstrapEmail}"}
         } > "$temporary"
         printf '%s' "$token" > "$token_file"
         ${pkgs.coreutils}/bin/install -m 0400 -o root -g root "$token_file" ${lib.escapeShellArg "${bootstrapAuthentikCredentialDir}/api-token"}

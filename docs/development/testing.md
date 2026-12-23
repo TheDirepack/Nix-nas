@@ -291,8 +291,9 @@ Console redirect, and prints the testing URLs:
 - Authentik: `https://nas-test.local:8443/identity/`
 - Cockpit console: `https://nas-test.local:8443/cockpit/`
 
-Before first-run setup completes, sign in with the bootstrap account
-`akadmin` / `nas-admin-first-boot`; setup retires it after verifying the
+Before first-run setup completes, sign in as `akadmin` with the random password
+that `scripts/vm-dev.sh` tells you how to read (`nas-admin-first-boot` is the
+password of the Linux console); setup retires the account after verifying the
 chosen administrator (see [`../src/admin/first-run.md`](../src/admin/first-run.md)).
 Run one-off guest commands with `scripts/vm-run.sh '<command>'`. The host
 needs QEMU/KVM; Nix runs inside the guest, so host-side Nix is not required.

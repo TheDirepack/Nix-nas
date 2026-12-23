@@ -124,7 +124,7 @@
     };
 
     autoUpdate = {
-      enable = true;
+      enable = false;
       onCalendar = "Mon 03:00";
       apply = false;
     };

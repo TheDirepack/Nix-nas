@@ -418,6 +418,22 @@ class SecretStoreTests(Base):
         self.assertRegex(values["authentik-secret-key"], r"^[0-9a-f]{128}$")
         self.assertIn("KeePassXC item already exists: ZFS native encryption key", result.stdout)
 
+    def test_init_after_setup_creates_no_new_authority(self) -> None:
+        self.app.setup_state.write_text("{}", encoding="utf-8")
+        self.app.write_store({"authentik-secret-key": "keep-me"})
+        result = self.app.run("init")
+        self.assert_ok(result)
+        self.assertIn("Restore the matching KeePassXC database", result.stdout)
+        values = self.app.entries()
+        self.assertIn("state-bundle-signing-key", values)
+        for name in (
+            "authentik-bootstrap-token",
+            "authentik-bootstrap-password",
+            "authentik-api-token",
+            "zfs-dataset-key",
+        ):
+            self.assertNotIn(name, values)
+
 
 class LifecycleTests(Base):
     def test_stop_revokes_readiness_before_systemd_can_reactivate_dependencies(self) -> None:
@@ -444,6 +460,18 @@ class LifecycleTests(Base):
             self.app.index(f"rm -rf -- {self.app.secret_root}"),
         )
         self.assertFalse(self.app.secret_root.exists())
+
+    def test_stop_after_setup_brings_the_locked_sign_in_page_back(self) -> None:
+        start = (
+            "systemctl start --no-block authentik-worker.service authentik.service "
+            "nas-authentik-proxy-outpost.service caddy.service"
+        )
+        self.assert_ok(self.app.run("stop", stdin=""))
+        self.assertNotIn(start, self.app.log())
+        self.app.setup_state.write_text("{}", encoding="utf-8")
+        self.app.seed_live_tree()
+        self.assert_ok(self.app.run("stop", stdin=""))
+        self.assertGreater(self.app.index(start), self.app.index(f"rm -rf -- {self.app.secret_root}"))
 
     def test_status_reports_without_unlocking(self) -> None:
         result = self.app.run("status", stdin="")

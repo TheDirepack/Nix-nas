@@ -176,6 +176,10 @@ func BackupStatus(policy *Policy, mounts []Mount) Status {
 		status.Rows = append(status.Rows, outOfDate(row, status.LastReplication, maxReplicationAge,
 			" Check why no later replication succeeded."))
 	}
+	if policy.ReplicationTarget == "" {
+		status.Rows = append(status.Rows, Row{"user-files", "User files", "attention", "No second copy",
+			"The shares and personal folders are not in the Restic backup. Only nas.zfsReplication copies them."})
+	}
 	status.IndependentCopyConfigured = resticIndependent || policy.ReplicationTarget != ""
 	backupCurrent := false
 	if policy.Enabled {

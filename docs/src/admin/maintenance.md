@@ -16,7 +16,7 @@ NixOS still decides which native platform services and packages are installed. M
 
 ## Maintenance actions
 
-Depending on installed services, Cockpit can run health checks, identity validation, snapshots, ZFS scrub, backup, replication, Syncthing reconciliation, protected-stack restart, and update workflows.
+Depending on installed services, Cockpit can start a ZFS snapshot, scrub or replication, a backup or its restore verification, the jobs of the applications, a restart of the protected services, and the update workflows.
 
 For direct diagnosis, use the generated command reference and systemd journal rather than bypassing the fixed action boundary. Use `nas-managed-services-control status` to compare V2 requested/effective lifecycle state with native unit state.
 
@@ -46,7 +46,8 @@ that were terminated may need operator recovery.
 Generated applications stop with the protected-service target when secrets are
 locked. This covers OCI, executable, Python, VM and Compose applications.
 `nas-secrets stop` removes runtime secrets only after every protected unit has
-finished stopping. A generated application owner cannot start without the
+finished stopping. It then starts Authentik and Caddy again with the locked
+routes, so the NAS can be unlocked in the browser as after a reboot. A generated application owner cannot start without the
 runtime secret-ready marker. When the target starts again after secret
 activation, a failed activation's rollback, or a protected restart, Managed
 Services queues every enabled application that is stopped. Applications set to
@@ -67,7 +68,8 @@ sudo journalctl -b -u nas-v2-ready-APP.service -u nas-managed-services-reconcile
 Check the declared endpoint, path or native-unit probe and the workload's own
 logs. Correct the application definition or its dependency, then retry through
 Services. An affected unit that is starting, stopping or reloading must settle
-before a safe snapshot can be taken. A changed state detected immediately before
+before a safe snapshot can be taken. A unit that fails and is restarted again and again
+counts as failed and does not block the edit that repairs it. A changed state detected immediately before
 mutation also rejects the apply. Keep lifecycle changes on the coordinated
 Cockpit/CLI path; avoid direct concurrent `systemctl` changes during an apply.
 The final state recheck narrows the race but cannot lock arbitrary root actions. If the error reports manual recovery,
@@ -174,7 +176,7 @@ Use `sudo nas-update --status --json` to inspect the source checkout and current
 generation link without requiring deployment tools. Status does not build,
 activate a generation, or establish appliance health.
 
-Use **Preview and validate updates** before deployment. After applying an update, verify Cockpit, storage, authentication, and protected-service readiness before considering the deployment complete.
+Use the preview on the **Source & updates** page before deployment. After applying an update, verify Cockpit, storage, authentication, and protected-service readiness before considering the deployment complete.
 
 By default, `nas-update --sync` accepts any fast-forward of the upstream branch, so
 everyone who can push to that branch can change this appliance. To accept only
@@ -250,8 +252,8 @@ Common scheduled work includes:
 - ZFS scrub and trim;
 - Syncoid replication;
 - Restic backup and restore verification;
-- SMART tests;
+- SMART monitoring of the disks;
 - identity reconciliation and health checks; and
 - optional update validation/application.
 
-Check **Maintenance timers** in Cockpit or `systemctl list-timers` when troubleshooting missed work.
+Check the schedules in Cockpit or `systemctl list-timers` when troubleshooting missed work.

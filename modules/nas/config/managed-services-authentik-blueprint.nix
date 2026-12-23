@@ -64,7 +64,6 @@ let
         --source ${lib.escapeShellArg stagedBlueprint} \
         --blueprint ${lib.escapeShellArg blueprintPath}
 
-      # The stock CLI discards apply results; the adapter checks them.
       if ${pkgs.util-linux}/bin/runuser \
         --user authentik \
         --preserve-environment \
@@ -72,7 +71,7 @@ let
           HOME=${lib.escapeShellArg nasInternal.authentikDataDir} \
           AUTHENTIK_BLUEPRINTS_DIR=${lib.escapeShellArg blueprintDir} \
           NAS_AUTHENTIK_BLUEPRINT_PATH=${lib.escapeShellArg blueprintPath} \
-          ${pkgs.authentik}/bin/ak shell --command ${lib.escapeShellArg ((builtins.readFile ../../../scripts/authentik-apply-blueprint.py) + "\nmain()\n")}; then
+          ${nasInternal.nasApplyAuthentikBlueprint}; then
         require_step commit ${v2Go} authentik-blueprint commit \
           --manifest ${lib.escapeShellArg objectManifest} \
           --next-manifest ${lib.escapeShellArg nextManifest}

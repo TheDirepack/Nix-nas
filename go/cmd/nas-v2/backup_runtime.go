@@ -51,6 +51,8 @@ type backupPreparation struct {
 	Paths       []string           `json:"paths"`
 	Snapshots   []backupSnapshot   `json:"snapshots"`
 	NativeDumps []stagedNativeDump `json:"nativeDumps"`
+	// Failures names what is not in Paths. The rest is still backed up.
+	Failures []string `json:"failures,omitempty"`
 }
 
 type backupRuntime struct {
@@ -343,33 +345,40 @@ func (runtime backupRuntime) snapshotPath(ctx context.Context, resource backupRe
 	return path, nil
 }
 
+func (runtime backupRuntime) preparePath(ctx context.Context, resource backupResource, state *backupRuntimeState, snapshotPaths map[string]string) (string, error) {
+	if !routerule.ValidID(resource.ID) {
+		return "", errors.New("compiled V2 backup inventory contains an invalid resource id")
+	}
+	if _, err := backupPath(resource.Path, fmt.Sprintf("backup resource %q path", resource.ID)); err != nil {
+		return "", err
+	}
+	switch resource.Consistency {
+	case "filesystem", "none":
+		return resource.Path, nil
+	case "native-dump":
+		if err := runtime.prepareDump(ctx, resource, state); err != nil {
+			return "", err
+		}
+		return resource.NativeDump.ArtifactPath, nil
+	case "zfs-snapshot":
+		return runtime.snapshotPath(ctx, resource, state, snapshotPaths)
+	default:
+		return "", fmt.Errorf("unsupported consistency %q", resource.Consistency)
+	}
+}
+
 func (runtime backupRuntime) prepareResources(ctx context.Context, inventory backupInventory, state *backupRuntimeState) (backupPreparation, error) {
 	var result backupPreparation
 	snapshotPaths := map[string]string{}
 	uniquePaths := map[string]bool{}
 	for _, resource := range inventory.Resources {
-		if !routerule.ValidID(resource.ID) {
-			return result, errors.New("compiled V2 backup inventory contains an invalid resource id")
+		path, err := runtime.preparePath(ctx, resource, state, snapshotPaths)
+		if ctx.Err() != nil {
+			return result, ctx.Err()
 		}
-		if _, err := backupPath(resource.Path, fmt.Sprintf("backup resource %q path", resource.ID)); err != nil {
-			return result, err
-		}
-		path := resource.Path
-		switch resource.Consistency {
-		case "filesystem", "none":
-		case "native-dump":
-			if err := runtime.prepareDump(ctx, resource, state); err != nil {
-				return result, err
-			}
-			path = resource.NativeDump.ArtifactPath
-		case "zfs-snapshot":
-			var err error
-			path, err = runtime.snapshotPath(ctx, resource, state, snapshotPaths)
-			if err != nil {
-				return result, err
-			}
-		default:
-			return result, fmt.Errorf("backup resource %q has unsupported consistency %q", resource.ID, resource.Consistency)
+		if err != nil {
+			result.Failures = append(result.Failures, fmt.Sprintf("backup resource %q: %v", resource.ID, err))
+			continue
 		}
 		uniquePaths[path] = true
 	}
@@ -386,12 +395,14 @@ func (runtime backupRuntime) prepareResources(ctx context.Context, inventory bac
 	if err := runtime.persist(*state); err != nil {
 		return result, err
 	}
-	return backupPreparation{Paths: paths, Snapshots: state.Snapshots, NativeDumps: state.NativeDumps}, nil
+	result.Paths, result.Snapshots, result.NativeDumps = paths, state.Snapshots, state.NativeDumps
+	return result, nil
 }
 
 func (runtime backupRuntime) prepare(ctx context.Context) (backupPreparation, error) {
 	inventory, err := loadBackupInventory(runtime.inventory)
-	if err != nil {
+	unknown := errors.Is(err, fs.ErrNotExist)
+	if err != nil && !unknown {
 		return backupPreparation{}, err
 	}
 	prior, _, err := runtime.readState()
@@ -404,6 +415,9 @@ func (runtime backupRuntime) prepare(ctx context.Context) (backupPreparation, er
 	state := backupRuntimeState{SchemaVersion: 1, Snapshots: []backupSnapshot{}, NativeDumps: []stagedNativeDump{}}
 	result, err := runtime.prepareResources(ctx, inventory, &state)
 	if err == nil {
+		if unknown {
+			result.Failures = append(result.Failures, "the application data is unknown: Managed Services did not apply since the start")
+		}
 		return result, nil
 	}
 
@@ -453,14 +467,22 @@ func (runtime backupRuntime) withLock(ctx context.Context, command string, stdou
 		return err
 	}
 	defer closeInto(&err, lock)
-	var result any
-	if command == "backup-prepare" {
-		result, err = runtime.prepare(ctx)
-	} else {
-		result, err = runtime.clean(ctx)
+	if command != "backup-prepare" {
+		result, err := runtime.clean(ctx)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(stdout).Encode(result)
 	}
+	result, err := runtime.prepare(ctx)
 	if err != nil {
 		return err
 	}
-	return json.NewEncoder(stdout).Encode(result)
+	if err := json.NewEncoder(stdout).Encode(result); err != nil {
+		return err
+	}
+	if len(result.Failures) != 0 {
+		return fmt.Errorf("the prepared list is incomplete: %s", strings.Join(result.Failures, "; "))
+	}
+	return nil
 }

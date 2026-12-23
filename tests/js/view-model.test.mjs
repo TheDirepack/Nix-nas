@@ -56,7 +56,7 @@ test("managed service and application link models follow V2 state", () => {
   };
   assert.deepEqual(
     visibleOperations(data).map(([id]) => id),
-    ["zfs-manual-scrub", "snapshot", "protected-restart"],
+    ["nas-zfs-manual-scrub", "snapshot", "protected-restart"],
   );
   assert.equal(staticLinks(data).at(-1).url, "/metrics/");
 });

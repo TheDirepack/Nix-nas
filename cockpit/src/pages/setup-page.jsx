@@ -34,7 +34,7 @@ export function SetupPage({data, mutate, busy}) {
           </Form>
         ) : null}
         {!model.complete ? (
-          <Button component="a" href="/setup/">
+          <Button component="a" href="/setup/" target="_top">
             Open setup wizard
           </Button>
         ) : null}

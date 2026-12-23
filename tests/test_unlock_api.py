@@ -211,7 +211,7 @@ class UnlockApiTests(unittest.TestCase):
         self.assertEqual(status, 401)
         self.assertIn("Check the password", str(body["error"]))
         self.assertIn(
-            "systemctl start authentik-worker.service authentik.service nas-authentik-proxy-outpost.service",
+            "systemctl start authentik-worker.service authentik.service nas-authentik-proxy-outpost.service caddy.service",
             self.fixture.log(),
         )
 
@@ -241,7 +241,7 @@ class UnlockApiTests(unittest.TestCase):
         status, body, _ = self.request("POST", "/unlock/api/activate", "committed")
         self.assertEqual(status, 200)
         self.assertTrue(body["unlocked"])
-        self.assertIn("could not be removed", str(body["warning"]))
+        self.assertIn("could not finish its clean-up", str(body["warning"]))
 
     def test_failures_after_an_accepted_password_do_not_delay_the_next_attempt(self) -> None:
         for password in ("explode", "rolled back"):
@@ -370,7 +370,9 @@ class ActivationTimeoutTests(UnlockApiTests):
         log = self.fixture.log()
         self.assertLess(
             log.index("rolled-back"),
-            log.index("systemctl start authentik-worker.service authentik.service nas-authentik-proxy-outpost.service"),
+            log.index(
+                "systemctl start authentik-worker.service authentik.service nas-authentik-proxy-outpost.service caddy.service"
+            ),
         )
         self.assertEqual((self.fixture.operation_root / "operation.lock").read_bytes(), b"")
 

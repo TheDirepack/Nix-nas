@@ -35,7 +35,7 @@ class ContractTests(unittest.TestCase):
         exec("def policy(request):\n" + textwrap.indent(expression, "    "), scope)
 
         def accepted(**fields: object) -> bool:
-            device = {"deviceID": "AAAAAAA-BBBBBBB-CCCCCCC-DDDDDDD-EEEEEEE-FFFFFFF-GGGGGGG-HHHHHHH", **fields}
+            device = {"deviceID": "AAAAAAA-BBBBBBX-CCCCCCC-DDDDDDR-EEEEEEE-FFFFFFL-GGGGGGG-HHHHHHF", **fields}
             prompt = {"attributes.nasSyncthingDevices": json.dumps([device])}
             messages.clear()
             result = scope["policy"](types.SimpleNamespace(context={"prompt_data": prompt}))

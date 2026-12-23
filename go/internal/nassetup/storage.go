@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -37,6 +38,42 @@ func (s *Setup) listExists(program, name string, timeout time.Duration) (bool, e
 
 func (s *Setup) poolExists(timeout time.Duration) (bool, error) {
 	return s.listExists("zpool", s.Cfg.ZFSPool.String(), timeout)
+}
+
+// poolImportable reports whether the disks hold the configured pool although it
+// is not imported, as after a new installation of the system disk.
+func (s *Setup) poolImportable() (bool, error) {
+	// zpool import without a name only lists, and exits 1 when nothing is
+	// available.
+	listed, err := s.runStorageHost([]string{"zpool", "import"}, RunOpts{NoCheck: true, Timeout: s.Cfg.CommandTimeout}, "")
+	if err != nil {
+		return false, err
+	}
+	if listed.ReturnCode > 1 {
+		return false, setupErrorf("Unable to list importable ZFS pools: %s", strings.TrimSpace(listed.Stderr))
+	}
+	return slices.ContainsFunc(strings.Split(listed.Stdout, "\n"), func(line string) bool {
+		fields := strings.Fields(line)
+		return len(fields) >= 2 && fields[0] == "pool:" && fields[1] == s.Cfg.ZFSPool.String()
+	}), nil
+}
+
+// poolPresentOrAbsent is poolExists for a caller that may offer the disks for a
+// new pool: a pool that is only not imported is an error, not an absence.
+func (s *Setup) poolPresentOrAbsent() (bool, error) {
+	present, err := s.poolExists(defaultProbe)
+	if err != nil || present {
+		return present, err
+	}
+	importable, err := s.poolImportable()
+	if err != nil {
+		return false, err
+	}
+	if importable {
+		pool := s.Cfg.ZFSPool.String()
+		return false, setupErrorf("The disks already hold a ZFS pool named %s, which is not imported. To keep its data, import it with `zpool import -N %s` and open this page again. Setup does not erase it; destroy it yourself if it holds nothing you need", pool, pool)
+	}
+	return false, nil
 }
 
 func (s *Setup) datasetExists(timeout time.Duration) (bool, error) {
@@ -91,7 +128,7 @@ type storageCheck struct {
 // validateStorageRequest rechecks the devices a new pool would be created on
 // and captures their identities; an existing pool captures none.
 func (s *Setup) validateStorageRequest(storage setupconfig.Storage, confirmed []string, allowDestructive bool) (storageCheck, error) {
-	exists, err := s.poolExists(defaultProbe)
+	exists, err := s.poolPresentOrAbsent()
 	if err != nil {
 		return storageCheck{}, err
 	}

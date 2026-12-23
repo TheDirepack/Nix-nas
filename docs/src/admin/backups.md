@@ -2,6 +2,8 @@
 
 The appliance uses separate tools for separate recovery jobs. Do not treat a same-pool snapshot or backup as protection from loss of that pool.
 
+**The Restic job does not contain your files.** It saves the system and the state of the applications. The shares and personal folders are protected only by ZFS: by the redundancy of the pool, by snapshots, and by replication to another machine or pool. If you only set up Restic, losing the pool loses the photos.
+
 ## ZFS snapshots and replication
 
 Sanoid owns snapshot retention. Optional Syncoid replication copies `nas.zfsDataset` and child datasets to another ZFS target.
@@ -13,13 +15,13 @@ nas.zfsReplication = {
 };
 ```
 
-When replication is enabled, **NAS Overview** exposes **Replicate ZFS now** in the storage card. The backup card shows the last result. A replica counts as an independent copy only when the last run succeeded within eight days. A target without a host name must be in another pool than `nas.zfsPool`.
+When replication is enabled, the **Operations** page of Cockpit offers **Replicate ZFS now**, and the backup card on the overview shows the last result. A replica counts as an independent copy only when the last run succeeded within eight days. A target without a host name must be in another pool than `nas.zfsPool`.
 
 ## Boot and appliance-state backup
 
 The Restic job `nas-boot-system` protects boot/system recovery material and selected mutable service state, including machine identity, Nix configuration, KeePass, Authentik, CopyParty databases/configuration, Syncthing identity, and NAS control state.
 
-If no external repository is configured, the default repository is `<nas.zfsRoot>/backups/restic-system`. That is useful for boot-device rollback and can itself be replicated with ZFS, but by itself it does **not** protect against losing the same pool.
+If no external repository is configured, the default repository is `<nas.zfsRoot>/backups/restic-system`. That helps against accidental changes and can itself be replicated with ZFS. It does **not** protect against losing the same pool. With encryption, which is the default, it does not help after losing the system disk either: the repository is inside the encrypted dataset, and the only copy of its key is in the KeePassXC database on that disk. Keep a copy of that file elsewhere, or use a repository outside the pool.
 
 CopyParty SQLite databases are staged with online backups instead of copying the entire live state tree, which also contains the mounted NAS data hierarchy.
 
@@ -37,6 +39,17 @@ nas.backup = {
   rcloneConfigFile = "/var/lib/nas-backup/rclone.conf";     # only for rclone: repositories
 };
 ```
+
+Create the files once, as root:
+
+```console
+sudo install -d -m 0700 /var/lib/nas-backup
+sudo sh -c 'umask 077; head -c 32 /dev/urandom | base64 > /var/lib/nas-backup/restic-password'
+sudo sh -c 'umask 077; cat > /var/lib/nas-backup/restic-repository'   # type the repository, Enter, Ctrl-D
+sudo rclone config --config /var/lib/nas-backup/rclone.conf           # only for rclone: repositories
+```
+
+The first backup creates the repository. The [Recovery runbook](../reference/project-RECOVERY.md#restore-the-system-state-from-restic) has the commands to restore from it.
 
 Do not keep these files in `/run`: it is empty after every boot. A backup whose password or repository file is missing fails and raises an alert. Keep a copy of the password away from the appliance, because the backup cannot be opened without it.
 
@@ -67,6 +80,7 @@ The **Backup** card on the Cockpit overview shows what `nas-backup-status status
 - **Restic repository**: where the configured repository is. *Off-pool* means a network backend or a local path outside the managed pool. *Same pool* is rollback storage only. *System disk* means the path is on the root filesystem; check that its intended disk is mounted. *Volatile* means a memory-backed filesystem such as `/run`. The repository string itself is never displayed.
 - **Last backup**: the result systemd recorded for the last `nas-boot-system` run against the current repository. A result recorded for a previous repository is not shown. *Not recorded* means a run started and has no result yet: it is still running, or its result could not be written.
 - **Restore verification**: the last isolated restore and validation, on this host, of the snapshot that was latest when verification started. The card says when later backups are not yet verified.
+- **User files**: whether the shares and personal folders have a copy at all. Restic does not save them; only replication does.
 - **Independent restore**: always *Not proven*. Only the boot-device replacement drill in the [Recovery runbook](../reference/project-RECOVERY.md) proves it.
 
 Start a backup or restore verification from **Operations**.

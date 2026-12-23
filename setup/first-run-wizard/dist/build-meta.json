@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "sourceSha256": "2e80f7d24f7d1fbb3fb53378b612547f7d873ab346c4f449a9a1671fc313e846",
+  "sourceSha256": "24a210e2f9d344156f49ce4189e6f574a219401c74b90de21c250e2d6dd77480",
   "inputs": [
     "node_modules/@patternfly/patternfly/assets/fonts/RedHatDisplay/RedHatDisplayVF-Italic.woff2",
     "node_modules/@patternfly/patternfly/assets/fonts/RedHatDisplay/RedHatDisplayVF.woff2",
@@ -907,8 +907,8 @@
       "sha256": "fcfecfaacd430097d8513e48168ff9ae65558cdbd07fcb49ed5be4cb1f5f27e3"
     },
     "first-run-wizard.js": {
-      "bytes": 336035,
-      "sha256": "5ec1645d803113b0c42f45db4ff9da8e3a04debf06fc24e3d5a74b89b7cffeeb"
+      "bytes": 336426,
+      "sha256": "d834a0082e457139b409d0228ddcdbc1b74e720387393cef5a525c405975e487"
     },
     "index.html": {
       "bytes": 374,

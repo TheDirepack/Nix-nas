@@ -221,16 +221,12 @@ func (a *App) storeRandomIfEnabled(ctx context.Context, s *keepass.Session, on b
 	return a.storeRandomIfMissing(ctx, s, e, label, n)
 }
 
-// @ requires ctx != nil && acc(a.Inv(), _)
-// @ preserves a.StdinMem()
-func (a *App) cmdInit(ctx context.Context) error {
-	lock, s, err := a.locked(ctx, FromTerminal, true)
-	if err != nil {
-		return err
-	}
-	defer release(s, lock)
-	// @ unfold acc(a.Inv(), _)
-	f := a.S.Features
+// initAuthority creates the keys that identity and storage are built on. They
+// are valid only before setup uses them.
+//
+// @ requires ctx != nil && acc(a.Inv(), _) && s != nil
+// @ preserves acc(s.Mem(), 1/2)
+func (a *App) initAuthority(ctx context.Context, s *keepass.Session) error {
 	if err := a.storeRandomIfMissing(ctx, s, keepass.AuthentikSecretKey, "Authentik secret key", 64); err != nil {
 		return err
 	}
@@ -260,6 +256,26 @@ func (a *App) cmdInit(ctx context.Context) error {
 	if err := a.storeRandomIfMissing(ctx, s, keepass.AuthentikBootstrapPassword, "Authentik bootstrap administrator password", 24); err != nil {
 		return err
 	}
+	// @ unfold acc(a.Inv(), _)
+	return a.storeRandomIfEnabled(ctx, s, a.S.Features.ZFSEncryption, keepass.ZFSDatasetKey, "ZFS native encryption key", 32)
+}
+
+// @ requires ctx != nil && acc(a.Inv(), _)
+// @ preserves a.StdinMem()
+func (a *App) cmdInit(ctx context.Context) error {
+	lock, s, err := a.locked(ctx, FromTerminal, true)
+	if err != nil {
+		return err
+	}
+	defer release(s, lock)
+	// @ unfold acc(a.Inv(), _)
+	f := a.S.Features
+	if a.rootTest(ctx, "-e", a.S.SetupState) {
+		// Setup retired the bootstrap account, and a new key opens no dataset.
+		a.say("Setup is complete: only missing application secrets are created. Restore the matching KeePassXC database if an Authentik entry or the ZFS key is missing.")
+	} else if err := a.initAuthority(ctx, s); err != nil {
+		return err
+	}
 	if err := a.storeRandomIfMissing(ctx, s, keepass.StateBundleSigningKey, "NAS state bundle HMAC signing key", 32); err != nil {
 		return err
 	}
@@ -273,9 +289,6 @@ func (a *App) cmdInit(ctx context.Context) error {
 		return err
 	}
 	if err := a.storeRandomIfEnabled(ctx, s, f.NutWeb, keepass.NutWebguiServerKey, "NUT Web GUI session signing key", 32); err != nil {
-		return err
-	}
-	if err := a.storeRandomIfEnabled(ctx, s, f.ZFSEncryption, keepass.ZFSDatasetKey, "ZFS native encryption key", 32); err != nil {
 		return err
 	}
 	if err := a.storeRandomIfEnabled(ctx, s, f.Vaultwarden, keepass.VaultwardenOIDCClientSecret, "Vaultwarden Authentik OIDC client secret", 32); err != nil {
@@ -367,7 +380,7 @@ func (a *App) cmdStatus(ctx context.Context) {
 		a.say("KeePassXC database: missing")
 	}
 	a.showActive(ctx, unitAuthentik)
-	a.showActive(ctx, syspath.MustUnit("nas-v2-timer-identity-sync-0.timer"))
+	a.showActive(ctx, syspath.MustUnit("nas-identity-sync.timer"))
 	if _, err := os.Stat(a.S.SecretRoot.Join(syspath.MustName("authentik-token-warning")).String()); err == nil {
 		a.say("Authentik API token: WARNING — bootstrap token still in use")
 	} else {
@@ -418,6 +431,11 @@ func (a *App) cmdStop(ctx context.Context) error {
 		return err
 	}
 	a.say("Protected services stopped and runtime secrets removed. KeePassXC was not modified.")
+	// Sign-in and /unlock/ are the browser's only way back, as after a reboot.
+	if a.rootTest(ctx, "-e", a.S.SetupState) &&
+		!a.systemctl(ctx, unitArgs("start", []string{"--no-block"}, unitAuthentikWorker, unitAuthentik, unitOutpost, unitCaddy)...) {
+		a.warn("The sign-in page did not start; unlock with nas-secrets activate.")
+	}
 	return nil
 }
 

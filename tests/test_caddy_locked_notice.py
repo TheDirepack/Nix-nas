@@ -185,6 +185,16 @@ class LockedSelectionTests(unittest.TestCase):
         self.assertEqual(harness.active.read_text(encoding="utf-8"), "import BOOTSTRAP\n")
         self.assertFalse(any("import FULL" in call for call in harness.calls()))
 
+    def test_a_failed_reconcile_keeps_the_routes_in_use(self) -> None:
+        harness = self.harness(reconcile_status=0)
+        harness.publish_generated_revision()
+        harness.run(setup_complete=True, unlocked=True)
+        (harness.root / "services/photos.yaml").write_text("# unrecorded edit\nschemaVersion: 3\n", encoding="utf-8")
+        completed = harness.run(setup_complete=True, unlocked=True)
+        self.assertEqual(completed.returncode, 1, completed.stderr)
+        self.assertEqual(harness.active.read_text(encoding="utf-8"), "import FULL\n")
+        self.assertFalse(any("reload" in call for call in harness.calls()))
+
     def test_failed_locked_reload_stops_caddy(self) -> None:
         harness = self.harness(reload_status=1)
         completed = harness.run(setup_complete=True, unlocked=False)

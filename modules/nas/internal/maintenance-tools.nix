@@ -2,9 +2,8 @@ args:
 let
   inherit (args)
     authentikPort
-    caddyCaExportPath
+    caddyInternalCaPath
     cfg
-    cockpitPort
     config
     siteHost
     lib
@@ -56,6 +55,8 @@ let
     runtimeInputs = [
       pkgs.coreutils
       pkgs.curl
+      pkgs.systemd
+      pkgs.util-linux
     ];
     text = ''
       set -euo pipefail
@@ -68,11 +69,26 @@ let
       password_file=/run/nas-secrets/observability/ntfy-admin-password
       topic_file=/run/nas-secrets/observability/ntfy-topic
 
+      # Every alert waits in the queue until ntfy accepted it.
+      queue=/var/lib/nas-alert
+      install -d -m 0700 "$queue"
+      if [[ "''${1:-}" != --flush ]]; then
+        entry="$(mktemp "$queue/$(date +%s%N).XXXXXX")"
+        printf '%s\n%s (at %s)' "$title" "$body" "$(date '+%F %T')" > "$entry"
+        mv -- "$entry" "$entry.pending"
+      fi
+      exec 9>"$queue/lock"
+      flock 9
+      shopt -s nullglob
+      queued=("$queue"/*.pending)
+      # A NAS that nobody unlocks must not fill the system disk.
+      while (( ''${#queued[@]} > 500 )); do
+        rm -f -- "''${queued[0]}"
+        queued=("''${queued[@]:1}")
+      done
+
       if [[ ! -r "$password_file" || ! -r "$topic_file" ]]; then
-        # The NAS is locked. nas-alert-pending sends this after the unlock.
-        install -d -m 0700 /var/lib/nas-alert
-        printf '%s\n%s (at %s)' "$title" "$body" "$(date '+%F %T')" \
-          > "/var/lib/nas-alert/$(date +%s%N).pending"
+        # nas-alert-pending runs when ntfy starts after the unlock.
         echo "The NAS is locked; the alert is sent after the unlock." >&2
         exit 0
       fi
@@ -102,10 +118,18 @@ silent
 show-error
 max-time = 15
 CURL_CONFIG
-      printf '%s' "$body" | curl --config "$curl_config" \
-        --header "Title: $title" \
-        --header "Tags: warning" \
-        --data-binary @-
+      for pending in "''${queued[@]}"; do
+        IFS= read -r title < "$pending"
+        tail -n +2 "$pending" | curl --config "$curl_config" \
+          --header "Title: $title" \
+          --header "Tags: warning" \
+          --data-binary @- || {
+          echo "ntfy did not accept the alert; it stays queued." >&2
+          [[ "''${1:-}" == --flush ]] || systemctl start --no-block nas-alert-pending.service
+          exit 1
+        }
+        rm -f -- "$pending"
+      done
     '';
   };
 
@@ -148,8 +172,7 @@ CURL_CONFIG
       export NAS_CONFIG_DIR=${lib.escapeShellArg cfg.configurationDir}
       export NAS_AUTHENTIK_PORT=${toString authentikPort}
       export NAS_AUTHENTIK_PATH=${lib.escapeShellArg cfg.identity.authentikPath}
-      export NAS_CADDY_CA_FILE=${lib.escapeShellArg caddyCaExportPath}
-      export NAS_COCKPIT_PORT=${toString cockpitPort}
+      export NAS_CADDY_CA_FILE=${lib.escapeShellArg caddyInternalCaPath}
       export NAS_FIREWALL_ENABLED=${if cfg.networking.enable && cfg.networking.firewall.enable then "1" else "0"}
       export NAS_FIREWALL_ZONE=${lib.escapeShellArg cfg.networking.firewall.zone}
       export NAS_LAN_HOST=${lib.escapeShellArg siteHost}

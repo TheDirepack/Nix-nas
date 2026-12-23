@@ -23,13 +23,14 @@ type ActionResult struct {
 }
 
 // hostJobs are the appliance's own jobs that an administrator may start. The
-// Cockpit page offers those whose unit is installed.
+// Cockpit page offers those whose unit is installed. The prefix keeps the names
+// apart from the jobs of V2 applications.
 var hostJobs = map[string]syspath.Unit{
-	"backups":               syspath.MustUnit("restic-backups-nas-boot-system.service"),
-	"backup-restore-verify": syspath.MustUnit("nas-backup-restore-verify.service"),
-	"zfs-manual-snapshot":   syspath.MustUnit("nas-zfs-manual-snapshot.service"),
-	"zfs-manual-scrub":      syspath.MustUnit("nas-zfs-manual-scrub.service"),
-	"zfs-replication":       syspath.MustUnit("nas-syncoid.service"),
+	"nas-backups":               syspath.MustUnit("restic-backups-nas-boot-system.service"),
+	"nas-backup-restore-verify": syspath.MustUnit("nas-backup-restore-verify.service"),
+	"nas-zfs-manual-snapshot":   syspath.MustUnit("nas-zfs-manual-snapshot.service"),
+	"nas-zfs-manual-scrub":      syspath.MustUnit("nas-zfs-manual-scrub.service"),
+	"nas-zfs-replication":       syspath.MustUnit("nas-syncoid.service"),
 }
 
 // RunAction restarts the protected services, or starts a job of the appliance

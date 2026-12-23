@@ -11,8 +11,10 @@ let
     };
     "nas-boot-system" = {
       # This local lock covers the complete backup/check/retention chain in
-      # addition to Restic's repository lock.  The V2 systemd timer remains the
+      # addition to Restic's repository lock.  schedules.nix is the
       # one schedule authority; resticprofile is deliberately not scheduled.
+      # The monthly restore check also locks the repository.
+      "retry-lock" = "1h";
       lock = "/run/restic-backups-nas-boot-system/resticprofile.lock";
       backup = {
         "files-from" = [ "/run/restic-backups-nas-boot-system/includes" ];

@@ -565,10 +565,7 @@ func (r *firstRun) linuxRetirement(prev bootstrapRetiredH) (linuxRetired, error)
 
 func (r *firstRun) shares(prev linuxRetired) (sharesReady, error) {
 	r.s.progress("provisioning CopyParty-backed personal directories")
-	accounts, err := shareAccountsOfConfig(r.config)
-	if err != nil {
-		return sharesReady{}, err
-	}
+	accounts := shareAccountsOf(r.plan)
 	directories, err := runStage(r.journal, firstrunrule.StepShares, stage[[]string]{postcondition: func([]string) bool { return r.s.shareDirectoriesReady(accounts) }},
 		func() ([]string, error) { return r.s.provisionShareDirectories(accounts) })
 	return sharesReady{prev, directories}, err

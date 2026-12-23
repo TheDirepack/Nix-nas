@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-const device = "AAAAAAA-BBBBBBB-CCCCCCC-DDDDDDD-EEEEEEE-FFFFFFF-2222222-7777777"
+const device = "AAAAAAA-BBBBBBX-CCCCCCC-DDDDDDR-EEEEEEE-FFFFFFL-2222222-7777777"
 
 func expect(t *testing.T, name string, accepts func(string) bool, good, bad []string) {
 	t.Helper()

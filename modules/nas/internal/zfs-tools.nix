@@ -4,6 +4,7 @@ let
     cfg
     lib
     nasKeepass
+    nasSecrets
     nasSecretsConfig
     pkgs
     zfsKeyFingerprintProperty
@@ -168,6 +169,7 @@ let
     Zpool = "${pkgs.zfs}/bin/zpool";
     Systemctl = "${pkgs.systemd}/bin/systemctl";
     MountpointTool = "${pkgs.util-linux}/bin/mountpoint";
+    NasSecrets = "${nasSecrets}/bin/nas-secrets";
     ID = "${pkgs.coreutils}/bin/id";
     Mktemp = "${pkgs.coreutils}/bin/mktemp";
     Install = "${pkgs.coreutils}/bin/install";
