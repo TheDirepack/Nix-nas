@@ -15,7 +15,8 @@ export const fetchJson = async (input, init) => {
   } catch (_error) {
     throw failure(`Setup service returned an invalid response (${response.status}).`, response.status);
   }
-  if (!response.ok || value?.error) {
+  // The document of a failed job carries its reason in "error" too.
+  if (!response.ok) {
     throw failure(value?.error || `Setup request failed (${response.status}).`, response.status);
   }
   return value;

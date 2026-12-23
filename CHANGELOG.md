@@ -140,6 +140,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - An edit made while an update of the applications is rolled back is kept and applied afterwards.
 - CopyParty starts when one of its folders is missing, and a new user gets the personal share in Syncthing too.
 - `runtime.restart` works for `oci`, and a virtual machine can keep its disks in `/var/lib/libvirt/images`.
+- The setup page shows why setup failed. It kept saying that the status was unavailable.
 - `targetPort` works for isolated applications, as documented.
 - Isolated containers can resolve names. The firewall blocked Podman's resolver on the bridge.
 - A LAN port of an application no longer closes the ports that only the appliance zone opens, such as NUT.

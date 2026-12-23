@@ -269,7 +269,7 @@ test("validates entries, refreshes the plan, and safely retries a failed job", a
     if (request.method() === "GET" && pathname.endsWith("/first-start/job")) {
       expect(request.headers()["x-nas-setup-capability"]).toBe(failedCapability);
       jobRequests += 1;
-      return {jobId: "c".repeat(24), status: "failed", message: "Injected setup failure"};
+      return {jobId: "c".repeat(24), status: "failed", error: "Injected setup failure"};
     }
     return {statusCode: 404, body: {error: "Not found"}};
   });
