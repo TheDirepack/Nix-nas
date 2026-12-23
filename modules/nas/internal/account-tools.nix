@@ -1,6 +1,7 @@
 args:
 let
   inherit (args)
+    appliancePages
     authentikApiTokenFile
     authentikBootstrapTokenFile
     authentikPort

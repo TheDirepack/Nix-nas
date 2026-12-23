@@ -1012,7 +1012,7 @@ if ((check_negative && !failed)); then
     check_mutation route 's/^\tif !decodeOK {/\tif false {/' 'res == RouteSpec(raw, decoded, decodeOK)'
     check_mutation route 's/^\tif Unsafe(decoded) {/\tif false {/' 'res == RouteSpec(raw, decoded, decodeOK)'
     check_mutation route 's/^\treturn Beneath(OutpostPrefix, canonical)/\treturn Beneath(canonical, OutpostPrefix)/; s/func Outpost(canonical string) (res bool) { return Beneath(OutpostPrefix, canonical) }/func Outpost(canonical string) (res bool) { return Beneath(canonical, OutpostPrefix) }/' 'syspath.CleanSpec(root)' 'Precondition of call .* might not hold'
-    check_mutation route 's/ || Beneath("\/cockpit", canonical)//' 'res == ApplianceSpec(canonical)'
+    check_mutation route 's/Beneath("\/cockpit", canonical) || //' 'res == ApplianceSpec(canonical)'
     check_mutation route 's/if Contains(registered, canonical) {/if false {/' 'res == RegisterSpec(registered, canonical)' 'Postcondition might not hold'
     check_mutation route 's/^\t\tif !Declared(listed, capability) {/\t\tif false {/' 'res == AuthSpec(mode, named, capability, listed)'
     check_mutation route 's/^\tif named {/\tif false {/' 'res == AuthSpec(mode, named, capability, listed)'
