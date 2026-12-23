@@ -77,7 +77,7 @@ offline error format.
 
 ## Front end
 
-- `cockpit/src/index.jsx`: React 18 entry point, PatternFly stylesheet imports, and Cockpit dark-theme sync.
+- `cockpit/src/index.jsx`: React 19 entry point, PatternFly stylesheet imports, and Cockpit dark-theme sync.
 - `cockpit/src/cockpit-dark-theme.js`: Cockpit theme bridge imported by the entry point.
 - `cockpit/src/app.jsx`: single-page shell — section registry (`PAGES`), stock PatternFly `Nav`, alert stack, and a locked-state notice (Cockpit never collects the KeePass password).
 - `cockpit/src/pages/`: one module per UI section (overview, services, applications, operations, source, setup — 6 pages); adding a section means one file plus one `PAGES` entry.

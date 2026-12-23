@@ -101,6 +101,7 @@ let
         cp ${../../../scripts/frontend-build-integrity.cjs} "$out/frontend-build-integrity.cjs"
       '';
     in pkgs.buildNpmPackage {
+      nodejs = pkgs.nodejs_26;
       pname = name;
       version = pkgs.lib.removeSuffix "\n" (builtins.readFile ../../../VERSION);
       src = stagedSource;

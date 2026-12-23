@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "sourceSha256": "2c62310ed7c96fd7be7f2a564d8c6f20c0ebbfc6c171b912d72bfe4f1936d40c",
+  "sourceSha256": "f7c39c9385453b32c7fcbdb4cea8fd5b861dbd1a986d354c8525ef3edba44eb0",
   "inputs": [
     "node_modules/@patternfly/patternfly/assets/fonts/RedHatDisplay/RedHatDisplayVF-Italic.woff2",
     "node_modules/@patternfly/patternfly/assets/fonts/RedHatDisplay/RedHatDisplayVF.woff2",
@@ -827,16 +827,17 @@
     "node_modules/prop-types/factoryWithThrowingShims.js",
     "node_modules/prop-types/index.js",
     "node_modules/prop-types/lib/ReactPropTypesSecret.js",
-    "node_modules/react-dom/cjs/react-dom.production.min.js",
+    "node_modules/react-dom/cjs/react-dom-client.production.js",
+    "node_modules/react-dom/cjs/react-dom.production.js",
     "node_modules/react-dom/client.js",
     "node_modules/react-dom/index.js",
     "node_modules/react-dropzone/dist/es/index.js",
     "node_modules/react-dropzone/dist/es/utils/index.js",
-    "node_modules/react/cjs/react-jsx-runtime.production.min.js",
-    "node_modules/react/cjs/react.production.min.js",
+    "node_modules/react/cjs/react-jsx-runtime.production.js",
+    "node_modules/react/cjs/react.production.js",
     "node_modules/react/index.js",
     "node_modules/react/jsx-runtime.js",
-    "node_modules/scheduler/cjs/scheduler.production.min.js",
+    "node_modules/scheduler/cjs/scheduler.production.js",
     "node_modules/scheduler/index.js",
     "node_modules/tabbable/dist/index.esm.js",
     "node_modules/tslib/tslib.es6.mjs",
@@ -922,12 +923,12 @@
       "sha256": "2bf29db5f00d4f499b165025a7a00363abe24e06820a1e96a31a660ffbcb7fe2"
     },
     "index.js": {
-      "bytes": 362093,
-      "sha256": "2aab37fdc371c99bb7902efe6be72154b0f686169fa509b6c398a4ea8b50d850"
+      "bytes": 442646,
+      "sha256": "e55c0d773579cce028a3bc45ce2dcf45cefba679c16444f8cc311b52b5129327"
     },
     "index.js.LEGAL.txt": {
-      "bytes": 1524,
-      "sha256": "c720d5cb0eab95f3d104afefec59fcd13ad3e874a110742155ffc534163027af"
+      "bytes": 1811,
+      "sha256": "c3c88fceee395523a5eed4a055792c55fe65696431d959108cce4d2ea745d49c"
     },
     "manifest.json": {
       "bytes": 718,

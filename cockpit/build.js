@@ -2,11 +2,9 @@
 import {copyFileSync, existsSync, mkdirSync, readFileSync, rmSync} from "node:fs";
 import {join, resolve} from "node:path";
 import {createRequire} from "node:module";
-import {fileURLToPath} from "node:url";
 import process from "node:process";
 
-// import.meta.dirname requires Node 20.11+; this project builds on Node 18.
-const root = resolve(fileURLToPath(new URL(".", import.meta.url)));
+const root = import.meta.dirname;
 const source = join(root, "src");
 const output = join(root, "dist");
 const mode = process.argv[2] || "build";
@@ -60,8 +58,8 @@ function sourceCheck() {
   const required = {
     "@patternfly/patternfly": "6.7.0",
     "@patternfly/react-core": "6.7.0",
-    react: "18.3.1",
-    "react-dom": "18.3.1",
+    react: "19.3.1",
+    "react-dom": "19.3.1",
   };
   for (const [name, version] of Object.entries(required)) {
     if (packageJson.dependencies?.[name] !== version) throw new Error(`${name} must be pinned to ${version}`);

@@ -135,9 +135,7 @@ class ZapSourceBuildTests(unittest.TestCase):
         recipe = lock.get("sourceBuild")
         self.assertIsInstance(recipe, dict, "scanner source repair has no locked provenance")
         assert recipe is not None
-        self.assertEqual(
-            set(recipe["outputs"]), {"zap-2.17.0.jar", "network-beta-0.30.0.zap", "ascanrulesBeta-beta-67.zap"}
-        )
+        self.assertEqual(sorted(name.split("-")[0] for name in recipe["outputs"]), ["ascanrulesBeta", "network", "zap"])
         self.assertEqual(len(recipe["sources"]), 5)
         patch = ROOT / "scripts/lib" / recipe["patch"]["file"]
         self.assertEqual(hashlib.sha256(patch.read_bytes()).hexdigest(), recipe["patch"]["sha256"])
@@ -157,13 +155,12 @@ class ZapSourceBuildTests(unittest.TestCase):
                 if mutation == "path":
                     recipe["sources"][0]["path"] = "../../escape.java"
                 elif mutation == "url":
-                    recipe["sources"][0]["url"] = recipe["sources"][0]["url"].replace(
-                        "8a1bff313f4d183dba5aa154ecbe89ad751c9153", "main"
-                    )
+                    revision = recipe["sources"][0]["url"].split("/")[5]
+                    recipe["sources"][0]["url"] = recipe["sources"][0]["url"].replace(revision, "main")
                 elif mutation == "patch":
                     recipe["patch"]["file"] = "../escape.patch"
                 else:
-                    recipe["outputs"].pop("network-beta-0.30.0.zap")
+                    recipe["outputs"].popitem()
                 path = self.directory / "bad-lock.json"
                 path.write_text(json.dumps(lock))
                 with self.assertRaises(ValueError):

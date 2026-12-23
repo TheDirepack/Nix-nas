@@ -120,7 +120,7 @@
               jq
               keepassxc
               linuxPackages.kernel
-              nodejs
+              nodejs_26
               openssh
               procps
               (python3.withPackages (pythonPackages: [ pythonPackages.selenium ]))
@@ -181,7 +181,7 @@
             pkgs.go
             pkgs.go-tools
             pkgs.gosec
-            pkgs.nodejs
+            pkgs.nodejs_26
             pkgs.pkg-config
             pkgs.prettier
             pkgs.pyright

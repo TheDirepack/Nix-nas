@@ -9,8 +9,8 @@ Depth: Stock PatternFly card borders and shadows only
 - `@patternfly/react-core` 6.1 IS the design system. This repo adds zero design
   tokens of its own; all colors, spacing, radii, and typography come from
   PatternFly global CSS variables (`--pf-t--global--*`).
-- Cockpit shell integration follows the current upstream starter kit
-  (verified 2026): React 18.3.1 + PF 6.1 + esbuild/esbuild-sass-plugin.
+- Cockpit shell integration follows the upstream starter kit's
+  model, on newer releases: React 19 + PF 6 + esbuild/esbuild-sass-plugin.
 - Shared imports to adopt from Cockpit `pkg/lib`: `cockpit-dark-theme`
   (dark-mode sync) and `patternfly/patternfly-6-cockpit.scss`
   (Cockpit-tuned PF base) in place of raw `patternfly.css`.

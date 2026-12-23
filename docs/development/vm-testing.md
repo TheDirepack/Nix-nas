@@ -99,25 +99,9 @@ than booting a test-driver machine directly. It:
 10. runs an in-place `nixos-rebuild test` from the staged source and checks `nas-doctor` again;
 11. powers the VM off after a successful run.
 
-In parallel, CI installs the pinned older NixOS package set, initializes real
-storage and first-run configuration, completes one locked reboot/unlock on the
-older generation to retire the first-boot Authentik key, then snapshots
-persistent state and switches once to the reviewed lock.
-The upgrade must activate a distinct system generation and change at least one
-tested core OS executable (systemd, Bash, coreutils, OpenSSH, Nix). It verifies
-SSH, storage health, the desired services document, KeePassXC database,
-first-run plan, administrator configuration, and boot/data persistence
-sentinels after the switch and after rebooting and unlocking the upgraded
-generation. The V2/OCI lifecycle, repeated installation, candidate rollback,
-and full browser/security suites belong to the fresh-install and integration
-legs; they are not repeated on the package-upgrade leg.
-Use `NAS_QEMU_PACKAGE_UPGRADE=1 ./scripts/qemu-test.sh installer` for this path.
-
 CI can set `NAS_QEMU_HOST_CACHE=1` after importing the verified system
 handoff. The disposable QEMU runner exports the already-realized current
-system closure as a run-local signed binary cache. The package-upgrade leg
-instead realizes the older and reviewed `nas-qemu` closures
-on its host runner and exports both with the same signature. The official ISO and
+system closure as a run-local signed binary cache. The official ISO and
 installed guest mount it read-only over 9p and add the public key and
 substituter only for installation/rebuild commands. Missing paths use
 ordinary Nix substitutes/builds. No host daemon, store or private signing

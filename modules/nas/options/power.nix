@@ -72,7 +72,7 @@
           };
           image = lib.mkOption {
             type = lib.types.str;
-            default = "ghcr.io/superioone/nut_webgui:0.9.2@sha256:e2bef2eedb38eaacf24b1d724da779a34534b3bb5404f6447b7876c889b89429";
+            default = "ghcr.io/superioone/nut_webgui:0.11.0@sha256:b5ba23f05c47c79091c7390fa6c62bb55f57a5e0967fab88724dd8c1510bebb3";
             description = "NUT Web GUI OCI image, pinned by digest. Update deliberately after testing.";
           };
           port = lib.mkOption {

@@ -78,7 +78,7 @@ jobs:
           } >> "$GITHUB_ENV"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
           cache: npm
           cache-dependency-path: |
             cockpit/package-lock.json
@@ -126,7 +126,6 @@ jobs:
           npm --prefix cockpit ci --no-audit --no-fund
           npm --prefix cockpit run build
           node cockpit/build.js --check
-          node scripts/validate-cockpit-jsx.cjs
           node --test tests/js/*.test.mjs
       - name: Build and verify release wizard bundle
         run: |

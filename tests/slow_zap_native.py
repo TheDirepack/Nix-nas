@@ -214,7 +214,11 @@ import os, pathlib, subprocess, tempfile, zipfile
 with tempfile.TemporaryDirectory() as temporary:
     root = pathlib.Path(temporary)
     plugins = sorted(pathlib.Path('/opt/nas-zap/plugin').glob('*.zap'))
-    classpath = ['/zap/zap-2.17.0.jar', *map(str, sorted(pathlib.Path('/zap/lib').glob('*.jar'))), *map(str, plugins)]
+    classpath = [
+        *map(str, pathlib.Path('/zap').glob('zap-*.jar')),
+        *map(str, sorted(pathlib.Path('/zap/lib').glob('*.jar'))),
+        *map(str, plugins),
+    ]
     for index, path in enumerate(plugins):
         with zipfile.ZipFile(path) as archive:
             for entry in archive.infolist():

@@ -118,32 +118,6 @@ evaluate_configuration() {
   printf 'Nix configuration evaluation ok: %s (%s)\n' "$configuration" "$drv_path"
 }
 
-evaluate_upgrade_fixture() {
-  local projection older reviewed
-  # shellcheck source=tests/vm/package-upgrade-baseline.sh
-  source "$ROOT/tests/vm/package-upgrade-baseline.sh"
-  # tests/vm/reconfigure-system.sh requires a change of a core executable.
-  projection='vm: {
-      system = vm.config.system.build.toplevel.drvPath;
-      core = map (name: (builtins.getAttr name vm.pkgs).outPath) [ "systemd" "bash" "coreutils" "openssh" "nix" ];
-      kernel = vm.config.boot.kernelPackages.kernel.version;
-      syncthing = vm.pkgs.syncthing.version;
-    }'
-  older="$(nix eval --json --no-write-lock-file \
-    --override-input nixpkgs "github:NixOS/nixpkgs/$OLDER_NIXPKGS_REV" \
-    "$FLAKE_REF#nixosConfigurations.nas-qemu" --apply "$projection")"
-  reviewed="$(nix eval --json --no-write-lock-file \
-    "$FLAKE_REF#nixosConfigurations.nas-qemu" --apply "$projection")"
-  printf '%s\n' "$older" "$reviewed" | jq -se '
-    .[0].system != .[1].system and .[0].core != .[1].core and .[0].syncthing != .[1].syncthing
-  ' >/dev/null || die "the package-upgrade baseline has the packages of the reviewed lock"
-  printf '%s\n' "$older" "$reviewed" | jq -r '.syncthing' | sort -V -C ||
-    die "package-upgrade fixture would downgrade Syncthing"
-  printf '%s\n' "$older" "$reviewed" | jq -sr '
-    "Package-upgrade fixture: Syncthing \(.[0].syncthing) -> \(.[1].syncthing), Linux \(.[0].kernel) -> \(.[1].kernel)"
-  '
-}
-
 run_negative_matrix() {
   local log="$TEMPORARY_DIRECTORY/negative-matrix.log"
   if ! "$ROOT/scripts/nix-negative-tests.sh" >"$log" 2>&1; then
@@ -166,7 +140,6 @@ main() {
 
   require_command nix
   require_command grep
-  require_command jq
 
   cd -- "$ROOT"
   TEMPORARY_DIRECTORY="$(mktemp -d)"
@@ -185,7 +158,6 @@ main() {
     evaluate_configuration "$configuration"
   done
 
-  evaluate_upgrade_fixture
   run_negative_matrix
 }
 

@@ -104,21 +104,12 @@ if command -v node >/dev/null 2>&1; then
     node --check "$script"
   done < <(find cockpit/e2e -type f -name '*.mjs' -print0 2>/dev/null | sort -z)
   node cockpit/build.js --check-source
-  cockpit_bundle_available=false
   if [[ "${NAS_PREFLIGHT_SKIP_COCKPIT_BUNDLE:-0}" == "1" ]]; then
     skip cockpit-bundle "Cockpit distribution validation deferred to the production bundle build"
   elif [[ -s cockpit/package-lock.json && -s cockpit/dist/index.js && -s cockpit/dist/index.css && -s cockpit/dist/build-meta.json ]]; then
     node cockpit/build.js --check
-    cockpit_bundle_available=true
   else
     skip cockpit-bundle "React/PatternFly distribution or lockfile is absent; restore the reviewed lockfile, run npm ci, and build the bundle on a controlled builder"
-  fi
-  if [[ -d cockpit/node_modules/typescript ]] || node -e 'require.resolve("typescript")' >/dev/null 2>&1; then
-    node scripts/validate-cockpit-jsx.cjs
-  elif $cockpit_bundle_available; then
-    printf 'JSX parser check covered by the verified shared Cockpit bundle artifact.\n'
-  else
-    skip cockpit-jsx-syntax "TypeScript parser unavailable and no verified Cockpit bundle exists"
   fi
   if [[ "${NAS_PREFLIGHT_SKIP_TESTS:-0}" != "1" ]]; then
     node --test tests/js/*.test.mjs

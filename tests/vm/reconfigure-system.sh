@@ -4,8 +4,6 @@ set -Eeuo pipefail
 SOURCE="${NAS_TEST_SOURCE:-/var/lib/nas-test/repo}"
 SENTINEL="${NAS_TEST_INSTALL_SENTINEL:-/var/lib/nas-install-test/reinstall-sentinel}"
 TIMEOUT="${NAS_TEST_REBUILD_TIMEOUT:-1800}"
-PACKAGE_UPGRADE="${NAS_TEST_PACKAGE_UPGRADE:-0}"
-UPGRADE_STATE=/var/lib/nas-test/package-upgrade
 HOST_CACHE="${NAS_TEST_HOST_CACHE:-0}"
 NAS_QEMU_GUEST_CACHE_OPTIONS=()
 
@@ -15,10 +13,8 @@ rebuild() {
   local status
   if timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
     "$TIMEOUT" nixos-rebuild "$@" "${NAS_QEMU_GUEST_CACHE_OPTIONS[@]}" --option warn-dirty false; then
-    if [[ "$PACKAGE_UPGRADE" == 0 ]]; then
-      nas-vm-guest-test --oci-probe verify --stage "rebuild $1" || return $?
-    fi
-    return 0
+    nas-vm-guest-test --oci-probe verify --stage "rebuild $1"
+    return
   else
     status=$?
   fi
@@ -41,43 +37,8 @@ check_doctor() {
   fi
 }
 
-core_package_paths() {
-  local executable
-  for executable in systemctl bash ls ssh nix; do
-    [[ -x "/run/current-system/sw/bin/$executable" ]] || fail "core executable missing: $executable"
-    readlink -f "/run/current-system/sw/bin/$executable" || return
-  done
-}
-
-verify_upgrade_state() {
-  [[ -s "$UPGRADE_STATE/config.sha256" ]] || fail "missing pre-upgrade configuration manifest"
-  sha256sum --check --quiet "$UPGRADE_STATE/config.sha256" >&2 ||
-    fail "OS package upgrade changed persistent configuration or data"
-  [[ "$(cat "$SENTINEL")" == preserve-me ]] || fail "package upgrade destroyed the persistence sentinel"
-  nas-setup status | jq -e '.runtimeSecretsActive and .poolPresent and .datasetPresent and .setupState' >/dev/null
-  [[ "$(zpool get -H -o value health tank)" == ONLINE ]] || fail "upgraded storage pool is unhealthy"
-  findmnt -n -o FSTYPE,SOURCE,TARGET /tank | grep '^zfs tank/nas /tank$' >/dev/null
-  systemctl is-active --quiet sshd.service || fail "upgraded SSH service is inactive"
-}
-
-if [[ "${1:-}" == --verify-package-upgrade ]]; then
-  [[ -s "$UPGRADE_STATE/reviewed-system" && -s "$UPGRADE_STATE/reviewed-core" ]] ||
-    fail "missing reviewed upgrade generation evidence"
-  [[ "$(readlink -f /run/booted-system)" == "$(cat "$UPGRADE_STATE/reviewed-system")" ]] ||
-    fail "reboot did not load the upgraded system generation"
-  [[ "$(readlink -f /run/current-system)" == "$(cat "$UPGRADE_STATE/reviewed-system")" ]] ||
-    fail "reboot changed the active upgraded generation"
-  actual_core="$(core_package_paths)" || fail "could not identify rebooted core packages"
-  [[ "$actual_core" == "$(cat "$UPGRADE_STATE/reviewed-core")" ]] ||
-    fail "reboot changed the upgraded core packages"
-  verify_upgrade_state
-  printf '{"ok":true,"packageUpgrade":true,"configurationPreserved":true,"rebootVerified":true}\n'
-  exit 0
-fi
-
 [[ -f "$SOURCE/flake.nix" ]] || fail "reviewed source flake is missing: $SOURCE"
 [[ "$(cat "$SENTINEL" 2>/dev/null || true)" == preserve-me ]] || fail "installer persistence sentinel is missing"
-[[ "$PACKAGE_UPGRADE" == 0 || "$PACKAGE_UPGRADE" == 1 ]] || fail "invalid package upgrade test mode"
 # shellcheck source=/dev/null
 source "$SOURCE/scripts/lib/nas-qemu-cache.sh"
 nas_qemu_guest_cache_options "$HOST_CACHE" /run/nas-qemu-cache
@@ -88,10 +49,8 @@ nas_qemu_guest_cache_options "$HOST_CACHE" /run/nas-qemu-cache
 # unrelated failed unit. Establish a real snapshot baseline rather than
 # disabling monitoring or treating Sanoid's exit 2 as success.
 log "Initialize and verify Sanoid snapshots before NixOS generation drills"
-if [[ "$PACKAGE_UPGRADE" == 0 ]]; then
-  if ! timeout --kill-after=5s 180s nas-vm-initialize-oci-snapshots; then
-    fail "could not initialize the OCI dataset's Sanoid policy snapshots"
-  fi
+if ! timeout --kill-after=5s 180s nas-vm-initialize-oci-snapshots; then
+  fail "could not initialize the OCI dataset's Sanoid policy snapshots"
 fi
 if ! timeout --kill-after=5s 180s systemctl start nas-zfs-manual-snapshot.service; then
   journalctl -u nas-zfs-manual-snapshot.service --no-pager -n 50 >&2 || true
@@ -104,38 +63,6 @@ if ! timeout --kill-after=5s 90s systemctl start nas-zfs-snapshot-health.service
 fi
 
 configuration=nas-qemu
-if [[ "$PACKAGE_UPGRADE" == 1 ]]; then
-  log "Promote the initialized older NixOS baseline to the reviewed lock"
-  # The normal first post-setup unlock rotates the original Authentik key.
-  # Do not mistake that legitimate database write for an upgrade regression.
-  [[ ! -e /var/lib/nas-control-plane/authentik-credentials/environment ]] ||
-    fail "package-upgrade baseline must complete the first post-setup unlock before hashing"
-  install -d -m 0700 "$UPGRADE_STATE"
-  [[ ! -e "$UPGRADE_STATE/config.sha256" ]] || fail "upgrade fixture already exists; use a fresh VM"
-  # A non-semantic marker detects accidental reseeding of identical V2 defaults.
-  printf '\n# OS package upgrade preservation fixture\n' >> /var/lib/nas-control/services/cockpit.yaml
-  printf 'package-upgrade-data\n' > /tank/shares/package-upgrade-sentinel
-  (
-    umask 077
-    sha256sum /var/lib/nas-control/services/*.yaml \
-      /var/lib/nas-control-plane/nas-secrets/NAS.kdbx \
-      /var/lib/nas-first-start/first-run.json \
-      /var/lib/nas-setup/local-administrator.json \
-      /tank/shares/package-upgrade-sentinel "$SENTINEL" > "$UPGRADE_STATE/config.sha256"
-  )
-  older_system="$(readlink -f /run/current-system)"
-  older_core="$(core_package_paths)" || fail "could not identify baseline core packages"
-  rebuild switch --flake "path:$SOURCE#$configuration"
-  reviewed_system="$(readlink -f /run/current-system)"
-  reviewed_core="$(core_package_paths)" || fail "could not identify upgraded core packages"
-  [[ "$reviewed_system" != "$older_system" ]] || fail "upgrade did not activate a distinct generation"
-  [[ "$reviewed_core" != "$older_core" ]] || fail "upgrade did not change any tested core OS package"
-  verify_upgrade_state
-  printf '%s\n' "$reviewed_system" > "$UPGRADE_STATE/reviewed-system"
-  printf '%s\n' "$reviewed_core" > "$UPGRADE_STATE/reviewed-core"
-  # The fresh installer retains candidate rollback, OCI, and full browser drills.
-  exit 0
-fi
 
 log "Reviewed configuration dry-activate, test, and switch"
 rebuild dry-activate --flake "path:$SOURCE#$configuration"

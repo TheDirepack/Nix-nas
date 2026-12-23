@@ -69,7 +69,7 @@ let
       iproute2
       jq
       keepassxc
-      nodejs
+      nodejs_26
       openssh
       (python3.withPackages (pythonPackages: [
         pythonPackages.jsonschema

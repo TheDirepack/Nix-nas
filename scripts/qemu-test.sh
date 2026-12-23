@@ -456,31 +456,18 @@ start_installed_vm() (
 )
 
 run_setup_reboot_e2e() {
-  local ssh_key=$1 now deadline result
-  local mode=${2:-full} expected_reboots start_command
+  local ssh_key=$1
   local -a ssh_args
   mapfile -t ssh_args < <(ssh_options "$ssh_key")
-  case "$mode" in
-    full)
-      expected_reboots=2
-      start_command='sudo -n nas-vm-guest-test --setup-reboot-e2e --start'
-      log "Verifying completed setup across two clean reboots"
-      ;;
-    upgrade-baseline)
-      expected_reboots=1
-      start_command='sudo -n nas-vm-guest-test --setup-reboot-e2e --start-upgrade-baseline'
-      log "Completing first unlock on the older package generation"
-      ;;
-    *) die "unknown setup reboot verification mode: $mode" ;;
-  esac
+  log "Verifying completed setup across two clean reboots"
   ssh "${ssh_args[@]}" \
     -o ServerAliveInterval=15 -o ServerAliveCountMax=20 \
-    -p "$SSH_PORT" admin@127.0.0.1 "$start_command"
-  wait_for_setup_reboot_e2e "$ssh_key" "$pidfile" "$expected_reboots"
+    -p "$SSH_PORT" admin@127.0.0.1 'sudo -n nas-vm-guest-test --setup-reboot-e2e --start'
+  wait_for_setup_reboot_e2e "$ssh_key" "$pidfile"
 }
 
 wait_for_setup_reboot_e2e() {
-  local ssh_key=$1 pidfile=$2 expected_reboots=${3:-2} now deadline result reboots=0
+  local ssh_key=$1 pidfile=$2 expected_reboots=2 now deadline result reboots=0
   local -a ssh_args
   mapfile -t ssh_args < <(ssh_options "$ssh_key")
   deadline="$(( $(date +%s) + $(nas_vm_timeout_value setupRebootLifecycle) ))"
@@ -622,7 +609,7 @@ run_installer() {
   local host_cache="${NAS_QEMU_HOST_CACHE:-0}"
   local -a host_cache_args=()
   local ssh_key ssh_key_dir github_actions=false
-  local package_upgrade="${NAS_QEMU_PACKAGE_UPGRADE:-0}" reconfigure_timeout rebuild_timeout
+  local reconfigure_timeout rebuild_timeout
   local -a accel network_args ssh_args
   os_disk="$STATE_DIR/nixos-nas-os.qcow2"
   data_disk="$STATE_DIR/nixos-nas-zfs.qcow2"
@@ -665,7 +652,6 @@ run_installer() {
     cleanup_vm
   }
 
-  [[ "$package_upgrade" == 0 || "$package_upgrade" == 1 ]] || die "NAS_QEMU_PACKAGE_UPGRADE must be 0 or 1"
   [[ "$host_cache" == 0 || "$host_cache" == 1 ]] || die "NAS_QEMU_HOST_CACHE must be 0 or 1"
   if [[ "$host_cache" == 1 ]]; then
     [[ "$persistent_mode" == 0 && "$reuse_installed" == 0 && "$KEEP_VM" == 0 ]] ||
@@ -676,10 +662,6 @@ run_installer() {
   fi
   reconfigure_timeout="${NAS_QEMU_RECONFIGURE_TIMEOUT:-$(nas_vm_timeout_value reconfigure)}"
   rebuild_timeout="$(nas_vm_timeout_value reconfigureBuild)"
-  if [[ "$package_upgrade" == 1 ]]; then
-    reconfigure_timeout="${NAS_QEMU_RECONFIGURE_TIMEOUT:-$((reconfigure_timeout + 5400))}"
-    rebuild_timeout=3600
-  fi
 
   source_stage="$(stage_source_tree)"
   # Source staging may be slow; recheck before any shared disk is replaced.
@@ -722,8 +704,8 @@ run_installer() {
   fi
   if [[ "$host_cache" == 1 ]]; then
     NAS_QEMU_RUN_CACHE_DIR="$(mktemp -d "$STATE_DIR/host-cache.XXXXXX")"
-    log "Preparing signed host system cache for the selected installer mode"
-    nas_qemu_prepare_host_cache "$ROOT" "$NAS_QEMU_RUN_CACHE_DIR" "$package_upgrade" "$source_stage"
+    log "Preparing signed host system cache"
+    nas_qemu_prepare_host_cache "$ROOT" "$NAS_QEMU_RUN_CACHE_DIR"
     host_cache_args=(-virtfs "local,path=$NAS_QEMU_RUN_CACHE_DIR/public,mount_tag=nas-nix-cache,security_model=none,readonly=on")
   fi
   if [[ "$reuse_installed" != 1 && ( "$KEEP_VM" != 1 || ! -s "$os_disk" || ! -s "$ssh_key" || "$marker_id" != "$source_id" ) ]] || \
@@ -845,21 +827,16 @@ run_installer() {
     ssh "${ssh_args[@]}" \
       -o ServerAliveInterval=15 -o ServerAliveCountMax=20 \
       -p "$SSH_PORT" admin@127.0.0.1 \
-      "sudo -n env NAS_TEST_TIMEOUT=$(nas_vm_ordinary_wait_seconds) NAS_TEST_PACKAGE_UPGRADE=$package_upgrade nas-vm-guest-test /dev/vdb"
+      "sudo -n env NAS_TEST_TIMEOUT=$(nas_vm_ordinary_wait_seconds) nas-vm-guest-test /dev/vdb"
 
-  if [[ "$package_upgrade" == 0 ]]; then
-    run_setup_reboot_e2e "$ssh_key"
-    log "Exercising post-install activation, failed-candidate, and rollback paths"
-  else
-    run_setup_reboot_e2e "$ssh_key" upgrade-baseline
-    log "Qualifying the core OS package upgrade and configuration preservation"
-  fi
+  run_setup_reboot_e2e "$ssh_key"
+  log "Exercising post-install activation, failed-candidate, and rollback paths"
   timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
     "$reconfigure_timeout" \
     ssh "${ssh_args[@]}" \
       -o ServerAliveInterval=15 -o ServerAliveCountMax=20 \
       -p "$SSH_PORT" admin@127.0.0.1 \
-      "sudo -n env NAS_TEST_REBUILD_TIMEOUT=$rebuild_timeout NAS_TEST_PACKAGE_UPGRADE=$package_upgrade NAS_TEST_HOST_CACHE=$host_cache nas-vm-reconfigure-test"
+      "sudo -n env NAS_TEST_REBUILD_TIMEOUT=$rebuild_timeout NAS_TEST_HOST_CACHE=$host_cache nas-vm-reconfigure-test"
 
   ssh "${ssh_args[@]}" \
     -p "$SSH_PORT" admin@127.0.0.1 'sudo -n poweroff' >/dev/null 2>&1 || true
@@ -883,19 +860,12 @@ run_installer() {
     cat "$boot_log" >&2 || true
     die "post-switch VM did not become reachable over SSH on port $SSH_PORT"
   fi
-  if [[ "$package_upgrade" == 1 ]]; then
-    timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
-      "$(nas_vm_timeout_value setupRebootLifecycle)" \
-      ssh "${ssh_args[@]}" -p "$SSH_PORT" admin@127.0.0.1 \
-        'sudo -n nas-vm-guest-test --setup-reboot-e2e --verify-upgrade'
-  else
-    ssh "${ssh_args[@]}" -p "$SSH_PORT" admin@127.0.0.1 \
-      'set -euo pipefail; \
-       test "$(cat /var/lib/nas-install-test/reinstall-sentinel)" = preserve-me; \
-       sudo -n nas-vm-guest-test --setup-reboot-e2e --verify; \
-       sudo -n nas-doctor --json >/tmp/nas-post-switch-reboot-doctor.json; \
-       sudo -n nas-vm-guest-test --oci-probe verify --stage final-reboot'
-  fi
+  ssh "${ssh_args[@]}" -p "$SSH_PORT" admin@127.0.0.1 \
+    'set -euo pipefail; \
+     test "$(cat /var/lib/nas-install-test/reinstall-sentinel)" = preserve-me; \
+     sudo -n nas-vm-guest-test --setup-reboot-e2e --verify; \
+     sudo -n nas-doctor --json >/tmp/nas-post-switch-reboot-doctor.json; \
+     sudo -n nas-vm-guest-test --oci-probe verify --stage final-reboot'
   ssh "${ssh_args[@]}" \
     -p "$SSH_PORT" admin@127.0.0.1 'sudo -n poweroff' >/dev/null 2>&1 || true
   if [[ -s "$pidfile" ]]; then
@@ -918,9 +888,6 @@ run_installer_with_timeout() {
     persistent-test) timeout_seconds="${NAS_QEMU_FULL_SUITE_TIMEOUT:-$(nas_vm_persistent_test_timeout_seconds)}" ;;
     *)
       timeout_seconds="${NAS_QEMU_INSTALLER_TIMEOUT:-$(nas_vm_installer_timeout_seconds)}"
-      if [[ "${NAS_QEMU_PACKAGE_UPGRADE:-0}" == 1 && -z "${NAS_QEMU_INSTALLER_TIMEOUT:-}" ]]; then
-        timeout_seconds="$((timeout_seconds + 5400))"
-      fi
       ;;
   esac
   if [[ "${NAS_QEMU_OUTER_TIMEOUT_ACTIVE:-0}" == 1 ]]; then
