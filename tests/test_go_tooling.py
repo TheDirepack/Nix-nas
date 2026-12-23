@@ -40,7 +40,7 @@ class GoToolingTests(unittest.TestCase):
         self.assertEqual([name for name in suites if not (ROOT / f"tests/{name}.py").is_file()], [])
 
     def test_installed_command_help_and_unknown_option_contract(self) -> None:
-        for command in ("nas-keepass-setup", "nas-unlock-api"):
+        for command in ("nas-unlock-api", "nas-setup-storage"):
             executable = binary(command)
             for argument, status in (("--help", 0), ("--fuzz-unknown-option", 2)):
                 with self.subTest(command=command, argument=argument):
@@ -187,12 +187,11 @@ class GoToolingTests(unittest.TestCase):
     def test_v2_gobra_coverage_and_negative_controls_are_scheduled(self) -> None:
         minimum_files = {
             "cmd/nas-v2": {"cleanup.go"},
-            "internal/v2apply": {"bundle.go", "files.go", "roots.go"},
+            "internal/v2apply": {"v2apply.go"},
             "internal/v2request": {
                 "blueprint.go",
                 "directive.go",
                 "firewall.go",
-                "install.go",
                 "limits.go",
                 "placeholder.go",
                 "publication.go",
@@ -256,7 +255,6 @@ class GoToolingTests(unittest.TestCase):
                 "internal/hostfs",
                 "internal/secret",
                 "internal/stateio",
-                "internal/v2apply",
             },
         )
 
@@ -267,7 +265,6 @@ class GoToolingTests(unittest.TestCase):
             "cmd/nas-cockpit-api/main.go": 7,
             "cmd/nas-cockpit-api/payload.go": 4,
             "cmd/nas-cockpit-api/worker.go": 2,
-            "cmd/nas-keepass-setup/main.go": 1,
             "cmd/nas-secrets/main.go": 2,
             "cmd/nas-setup-storage/main.go": 1,
             "cmd/nas-unlock-api/main.go": 3,

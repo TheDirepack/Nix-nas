@@ -169,7 +169,7 @@ make_setup_payload() {
     /var/lib/nas-test/setup/nasadmin.password
 }
 make_setup_api_payload() {
-  python3 -c 'import json,sys; value=json.load(sys.stdin); value["password"]=value.pop("keepass"); value.update(planDigest=sys.argv[2], devices=[sys.argv[1]], allowDestructiveStorage=True, encryptStorage=True, confirmPasswordReapply=False); json.dump(value,sys.stdout)' \
+  python3 -c 'import json,sys; value=json.load(sys.stdin); value["password"]=value.pop("keepass"); value.update(planDigest=sys.argv[2], devices=[sys.argv[1]], allowDestructiveStorage=True, encryptStorage=True); json.dump(value,sys.stdout)' \
     "$ZFS_DEVICE" "$1"
 }
 wait_active nas-setup-api.service

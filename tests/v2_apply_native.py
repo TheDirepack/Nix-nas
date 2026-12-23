@@ -11,7 +11,7 @@ from tests.go_binaries import binary
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
-def apply_configuration(root: pathlib.Path, *, history: bool) -> tuple[dict[str, str], pathlib.Path]:
+def apply_configuration(root: pathlib.Path) -> tuple[dict[str, str], pathlib.Path]:
     runtime = root / "runtime"
     runtime.mkdir()
     desired = root / "services.yaml"
@@ -34,7 +34,7 @@ def apply_configuration(root: pathlib.Path, *, history: bool) -> tuple[dict[str,
         "NAS_V2_RESTIC_PATHS": str(runtime / "restic-v2-paths"),
         "NAS_V2_FIREWALLD": str(runtime / "firewalld"),
         "NAS_V2_FIREWALLD_ENABLED": "0",
-        "NAS_V2_HISTORY_REPOSITORY": str(root / "history.git") if history else "",
+        "NAS_V2_HISTORY_REPOSITORY": str(root / "history.git"),
         "NAS_V2_GENERATION_READER_GROUP": "",
         "NAS_V2_APPLY_BUDGET": "",
         "NAS_V2_CADDY_BIN": "/bin/true",

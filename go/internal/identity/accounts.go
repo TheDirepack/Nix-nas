@@ -1,24 +1,16 @@
 package identity
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
-	"maps"
-	"os"
-	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/identityplan"
 	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
-	"github.com/TheDirepack/Nix-nas/go/internal/opjournal"
-	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 )
 
 const maxAccountPlanBytes = 8 << 20
@@ -48,143 +40,6 @@ func ReadAccountPlan(source string, stdin io.Reader) (AccountPlan, error) {
 	return ParseAccountPlan(data)
 }
 
-// runStep runs one journaled step unless it already completed.
-func runStep(journal *opjournal.OperationJournal, step string, result map[string]any, action func() error) error {
-	if journal.StepComplete(step) {
-		return nil
-	}
-	if err := journal.StartStep(step); err != nil {
-		return err
-	}
-	if err := action(); err != nil {
-		if recordErr := journal.FailStep(step, err.Error(), false); recordErr != nil {
-			return recordErr
-		}
-		return err
-	}
-	return journal.CompleteStep(step, result)
-}
-
-// CancelResult is the outcome of cancelling a failed account plan.
-type CancelResult struct {
-	Cancelled          bool   `json:"cancelled"`
-	Disposition        string `json:"disposition"`
-	ArchivedJournal    string `json:"archivedJournal"`
-	CancellationRecord string `json:"cancellationRecord"`
-	Warning            string `json:"warning"`
-}
-
-type cancellationRecord struct {
-	SchemaVersion   int               `json:"schemaVersion"`
-	Disposition     string            `json:"disposition"`
-	Workflow        string            `json:"workflow"`
-	JournalPath     string            `json:"journalPath"`
-	Fingerprint     string            `json:"fingerprint"`
-	JournalRevision string            `json:"journalRevision"`
-	CancelledAt     int64             `json:"cancelledAt"`
-	Note            string            `json:"note"`
-	ArchivedJournal string            `json:"archivedJournal"`
-	Steps           map[string]string `json:"steps"`
-}
-
-// CancelFailedAccountPlan explicitly abandons an unfinished plan without
-// claiming its effects were undone; the identity operation lock proves that no
-// apply is still running. The original journal is archived verbatim
-// and the cancellation record is stored beside the archive so a corrected
-// plan cannot overwrite the operator's evidence.
-func CancelFailedAccountPlan(cfg Config, fingerprint, revision, note string) (CancelResult, error) {
-	note = strings.TrimSpace(note)
-	if note == "" || utf8.RuneCountInString(note) > 1000 {
-		return CancelResult{}, syncErr("Cancellation requires a nonempty operator note of at most 1000 characters")
-	}
-	if !setuprule.ValidDigest(fingerprint) {
-		return CancelResult{}, syncErr("Cancellation requires the exact 64-character account journal fingerprint")
-	}
-	if !setuprule.ValidDigest(revision) {
-		return CancelResult{}, syncErr("Cancellation requires the exact 64-character journal revision")
-	}
-	path := cfg.AccountJournalPath.String()
-	previous, err := opjournal.LoadJSON(path)
-	if err != nil {
-		return CancelResult{}, journalAsSyncError(err)
-	}
-	if previous == nil {
-		return CancelResult{}, syncErr("No account journal exists to cancel")
-	}
-	view, err := viewJournal(previous)
-	if err != nil {
-		return CancelResult{}, err
-	}
-	if view.SchemaVersion != 1 || view.Workflow != accountWorkflow {
-		return CancelResult{}, syncErr("Refusing to cancel a journal for a different workflow or schema")
-	}
-	if view.Fingerprint != fingerprint {
-		return CancelResult{}, syncErr("Account journal fingerprint changed; inspect the active journal before cancellation")
-	}
-	cancelledRevision, err := journalRevision(previous)
-	if err != nil {
-		return CancelResult{}, err
-	}
-	if revision != cancelledRevision {
-		return CancelResult{}, syncErr("Account journal state changed after it was inspected; " +
-			"rerun account-journal and review the current steps before cancelling")
-	}
-	if !identityrule.Cancellable(view.Status) {
-		return CancelResult{}, syncErr("The account journal is already %s", view.Status)
-	}
-
-	disposition := "stopped-after-attempted-changes"
-	warning := "Previously attempted Authentik mutations were not rolled back; inspect current identities before applying a corrected plan."
-	if len(view.Steps) == 0 {
-		disposition = "cancelled-before-changes"
-		warning = "No account mutation steps were recorded. Inspect current identities before applying a corrected plan."
-	}
-	historyDir := filepath.Join(filepath.Dir(path), "account-plan-history")
-	cancelledAt := now().Unix()
-	suffix := make([]byte, 6)
-	if _, err := rand.Read(suffix); err != nil {
-		return CancelResult{}, err
-	}
-	archived := filepath.Join(historyDir, fmt.Sprintf("%d-%s-%s.json", cancelledAt, fingerprint[:12], hex.EncodeToString(suffix)))
-	cancellation := strings.TrimSuffix(archived, ".json") + "-cancellation.json"
-	archiveErr := func() error {
-		if err := os.Mkdir(historyDir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-			return err
-		}
-		info, err := os.Lstat(historyDir)
-		if err != nil {
-			return err
-		}
-		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
-			return syncErr("Account journal history must be a private real directory")
-		}
-		if err := opjournal.AtomicWriteJSON(archived, previous, 0o600); err != nil {
-			return err
-		}
-		record := cancellationRecord{SchemaVersion: 1, Disposition: disposition, Workflow: accountWorkflow, JournalPath: path,
-			Fingerprint: fingerprint, JournalRevision: cancelledRevision, CancelledAt: cancelledAt, Note: note,
-			ArchivedJournal: archived, Steps: stepStatuses(view.Steps)}
-		if err := opjournal.AtomicWriteJSON(cancellation, record, 0o600); err != nil {
-			return err
-		}
-		changed := map[string]any{}
-		for key, value := range previous {
-			changed[key] = value
-		}
-		changed["status"], changed["cancelledAt"], changed["cancelNote"] = "cancelled", cancelledAt, note
-		changed["cancelledArchive"], changed["cancellationRecord"] = archived, cancellation
-		changed["cancellationDisposition"] = disposition
-		return (&opjournal.OperationJournal{Path: path, Value: changed}).Save()
-	}()
-	if archiveErr != nil {
-		if IsSyncError(archiveErr) {
-			return CancelResult{}, archiveErr
-		}
-		return CancelResult{}, syncErrFrom(archiveErr, "Could not archive and cancel the failed account journal: %s", archiveErr)
-	}
-	return CancelResult{Cancelled: true, Disposition: disposition, ArchivedJournal: archived, CancellationRecord: cancellation, Warning: warning}, nil
-}
-
 // ApplyResult is the outcome of an applied account plan.
 type ApplyResult struct {
 	Created          []string `json:"created"`
@@ -193,52 +48,24 @@ type ApplyResult struct {
 	Deactivated      []string `json:"deactivated"`
 	Administrators   []string `json:"administrators"`
 	Managed          []string `json:"managed"`
-	Journal          string   `json:"journal"`
 	Note             string   `json:"note"`
 }
 
 // ApplyAccountPlan creates and updates Authentik accounts from a transient
-// plan, journaling every step so a retry resumes safely. Each step reads the
-// live accounts before it writes, so one whose outcome is unknown, after a
-// crash or a dropped reply, is simply repeated.
-func ApplyAccountPlan(a Authentik, cfg Config, plan AccountPlan, confirmPasswordReapply bool) (ApplyResult, error) {
-	path := cfg.AccountJournalPath.String()
-	existing, err := opjournal.LoadJSON(path)
-	if err != nil {
-		return ApplyResult{}, journalAsSyncError(err)
+// plan. It checks the plan before the first write, and each step reads the live
+// accounts before it writes, so a plan that stopped halfway is simply applied
+// again.
+func ApplyAccountPlan(a Authentik, plan AccountPlan) (ApplyResult, error) {
+	var result ApplyResult
+	err := applyAccountPlan(a, plan, &result)
+	if err == nil {
+		return result, nil
 	}
-	if existing != nil {
-		view, viewErr := viewJournal(existing)
-		resuming := viewErr != nil || (view.Status != "complete" && view.Status != "cancelled")
-		var passwordAccounts []string
-		for _, account := range plan.Accounts {
-			if account.Password != nil {
-				passwordAccounts = append(passwordAccounts, account.Username.String())
-			}
-		}
-		if resuming && len(passwordAccounts) > 0 && !confirmPasswordReapply {
-			return ApplyResult{}, syncErr("The incomplete account operation includes password changes for %s; "+
-				"repeat with --confirm-password-reapply after confirming the intended passwords",
-				strings.Join(sortedNames(passwordAccounts), ", "))
-		}
+	if changed := slices.Concat(result.Created, result.Updated, result.Deactivated); len(changed) > 0 {
+		return ApplyResult{}, syncErrFrom(err, "%s. Already changed: %s. Repeat the command to finish the rest",
+			err, strings.Join(sortedNames(changed), ", "))
 	}
-	journal, err := opjournal.Open(path, accountWorkflow, plan.Fingerprint(),
-		map[string]any{"usernames": plan.usernames(), "deactivateMissing": plan.DeactivateMissing})
-	if err != nil {
-		return ApplyResult{}, journalAsSyncError(err)
-	}
-	result, err := runAccountPlan(a, cfg, journal, plan)
-	if err != nil {
-		var journalErr *opjournal.JournalError
-		if errors.As(err, &journalErr) {
-			return ApplyResult{}, syncErr("%s", journalErr.Msg)
-		}
-		if failErr := journal.Fail(err.Error(), false); failErr != nil {
-			return ApplyResult{}, journalAsSyncError(failErr)
-		}
-		return ApplyResult{}, err
-	}
-	return result, nil
+	return ApplyResult{}, err
 }
 
 // accountState is one reading of the accounts and groups in Authentik.
@@ -279,16 +106,6 @@ func readAccountState(a Authentik) (*accountState, error) {
 	return state, nil
 }
 
-func (s *accountState) roles(user UserRecord) GroupSet {
-	out := GroupSet{}
-	for name := range lookupGroups(user, s.nameByPK) {
-		if isRole(name) {
-			out[name] = struct{}{}
-		}
-	}
-	return out
-}
-
 func (s *accountState) nonRolePKs(user UserRecord) map[string]PK {
 	kept := map[string]PK{}
 	for _, pk := range user.GroupPKs {
@@ -316,20 +133,6 @@ func hasManagedMark(user UserRecord) bool {
 	return canonicalJSON(user.Attributes[managedAttribute]) == "true"
 }
 
-func (s *accountState) requireCompleted(username string, roles GroupSet, active bool, profile map[string]string, attributes Attributes) error {
-	current, ok := s.byName[username]
-	drift := !ok || current.Active != active || !hasManagedMark(current) || !maps.Equal(s.roles(current), roles)
-	if !drift {
-		drift = (profile["name"] != "" && current.Name != profile["name"]) ||
-			(profile["email"] != "" && current.Email != profile["email"]) || !current.Attributes.Includes(attributes)
-	}
-	if drift {
-		return syncErr("Completed account step has live structural drift for %s; "+
-			"reconcile Authentik state or explicitly cancel the failed plan before retrying", username)
-	}
-	return nil
-}
-
 func sortedUsernames(set map[Username]struct{}) []string {
 	out := make([]string, 0, len(set))
 	for name := range set {
@@ -339,16 +142,13 @@ func sortedUsernames(set map[Username]struct{}) []string {
 	return out
 }
 
-func runAccountPlan(a Authentik, cfg Config, journal *opjournal.OperationJournal, plan AccountPlan) (ApplyResult, error) {
-	if err := runStep(journal, "reserved-groups", map[string]any{"ensured": true}, func() error {
-		_, err := ensureGroups(a)
+func applyAccountPlan(a Authentik, plan AccountPlan, result *ApplyResult) error {
+	if _, err := ensureGroups(a); err != nil {
 		return err
-	}); err != nil {
-		return ApplyResult{}, err
 	}
 	state, err := readAccountState(a)
 	if err != nil {
-		return ApplyResult{}, err
+		return err
 	}
 	var missing []string
 	for _, role := range Roles() {
@@ -358,39 +158,11 @@ func runAccountPlan(a Authentik, cfg Config, journal *opjournal.OperationJournal
 	}
 	if len(missing) > 0 {
 		sort.Strings(missing)
-		return ApplyResult{}, syncErr("Reserved groups are missing after bootstrap: %s", strings.Join(missing, ", "))
+		return syncErr("Reserved groups are missing after bootstrap: %s", strings.Join(missing, ", "))
 	}
 	desiredNames := map[string]struct{}{}
 	for _, account := range plan.Accounts {
 		desiredNames[account.Username.String()] = struct{}{}
-	}
-
-	// A completed journal step records a past observation, not current authority.
-	for _, account := range plan.Accounts {
-		if !journal.StepComplete("account:" + account.Username.String()) {
-			continue
-		}
-		attributes := account.Attributes.Clone()
-		attributes[managedAttribute] = json.RawMessage("true")
-		if err := state.requireCompleted(account.Username.String(), account.Roles, account.Active,
-			map[string]string{"name": account.Name, "email": account.Email}, attributes); err != nil {
-			return ApplyResult{}, err
-		}
-	}
-	if plan.DeactivateMissing {
-		steps, _ := journal.Value["steps"].(map[string]any)
-		names := make([]string, 0, len(steps))
-		for name := range steps {
-			names = append(names, name)
-		}
-		sort.Strings(names)
-		for _, step := range names {
-			if kind, username, _ := strings.Cut(step, ":"); kind == "deactivate" && journal.StepComplete(step) {
-				if err := state.requireCompleted(username, GroupSet{RoleDisabled(): {}}, false, nil, nil); err != nil {
-					return ApplyResult{}, err
-				}
-			}
-		}
 	}
 
 	currentAdministrators := map[Username]struct{}{}
@@ -419,7 +191,7 @@ func runAccountPlan(a Authentik, cfg Config, journal *opjournal.OperationJournal
 		}
 	}
 	if len(resulting) == 0 {
-		return ApplyResult{}, syncErr("Account plan would leave no enabled members of %s; add or retain at least one administrator", RoleAdmin())
+		return syncErr("Account plan would leave no enabled members of %s; add or retain at least one administrator", RoleAdmin())
 	}
 
 	priority := func(account Account) int {
@@ -437,74 +209,41 @@ func runAccountPlan(a Authentik, cfg Config, journal *opjournal.OperationJournal
 	}
 	sort.SliceStable(order, func(i, j int) bool { return priority(plan.Accounts[order[i]]) < priority(plan.Accounts[order[j]]) })
 
-	var created, updated, passwordChanged, deactivated []string
 	for _, index := range order {
 		account := plan.Accounts[index]
 		username := account.Username.String()
-		coreStep := "account:" + username
-		if journal.StepComplete(coreStep) {
-			if prior, _ := asMap(journal.Result(coreStep))["action"].(string); prior == "created" {
-				created = append(created, username)
-			} else {
-				updated = append(updated, username)
-			}
-			if _, exists := state.byName[username]; !exists {
-				return ApplyResult{}, syncErr("Completed journal step has no current Authentik user: %s", username)
-			}
-		} else {
-			if err := runStepWithResult(journal, coreStep, func() (map[string]any, error) {
-				action, err := writeAccount(a, account)
-				if err != nil {
-					return nil, err
-				}
-				if action == "created" {
-					created = append(created, username)
-				} else {
-					updated = append(updated, username)
-				}
-				return map[string]any{"username": username, "action": action}, nil
-			}); err != nil {
-				return ApplyResult{}, err
-			}
+		action, err := writeAccount(a, account)
+		if err != nil {
+			return err
 		}
-
+		if action == "created" {
+			result.Created = append(result.Created, username)
+		} else {
+			result.Updated = append(result.Updated, username)
+		}
 		if account.Password != nil {
-			passwordStep := "password:" + username
-			if err := journal.StartStep(passwordStep); err != nil {
-				return ApplyResult{}, err
-			}
 			if err := writePassword(a, account); err != nil {
-				if recordErr := journal.FailStep(passwordStep, err.Error(), false); recordErr != nil {
-					return ApplyResult{}, recordErr
-				}
-				return ApplyResult{}, err
+				return err
 			}
-			if err := journal.CompleteStep(passwordStep, map[string]any{"username": username, "changed": true}); err != nil {
-				return ApplyResult{}, err
-			}
-			passwordChanged = append(passwordChanged, username)
+			result.PasswordsChanged = append(result.PasswordsChanged, username)
 		}
 	}
 
 	if plan.DeactivateMissing {
-		for _, username := range append([]string{}, state.order...) {
-			current := state.byName[username]
-			if _, desired := desiredNames[username]; desired || identityrule.Reserved(username) || !hasManagedMark(current) {
+		for _, username := range state.order {
+			if _, desired := desiredNames[username]; desired || identityrule.Reserved(username) || !hasManagedMark(state.byName[username]) {
 				continue
 			}
-			step := "deactivate:" + username
-			if err := runStep(journal, step, map[string]any{"username": username, "deactivated": true}, func() error {
-				return deactivateAccount(a, username)
-			}); err != nil {
-				return ApplyResult{}, err
+			if err := deactivateAccount(a, username); err != nil {
+				return err
 			}
-			deactivated = append(deactivated, username)
+			result.Deactivated = append(result.Deactivated, username)
 		}
 	}
 
 	final, err := readAccountState(a)
 	if err != nil {
-		return ApplyResult{}, err
+		return err
 	}
 	observed := map[Username]struct{}{}
 	for _, name := range final.administrators {
@@ -516,25 +255,22 @@ func runAccountPlan(a Authentik, cfg Config, journal *opjournal.OperationJournal
 		_, administers := observed[account.Username]
 		matches = matches && administers == (account.Active && account.Roles.Has(RoleAdmin()))
 	}
-	for _, name := range deactivated {
+	for _, name := range result.Deactivated {
 		_, administers := observed[Username{s: name}]
 		matches = matches && !administers
 	}
 	if !matches {
-		return ApplyResult{}, syncErr("Account plan administrator read-back does not match the intended enabled nas_admin members")
+		return syncErr("Account plan administrator read-back does not match the intended enabled nas_admin members")
 	}
 	managed := make([]string, 0, len(desiredNames))
 	for name := range desiredNames {
 		managed = append(managed, name)
 	}
-	result := ApplyResult{Created: sortedNames(created), Updated: sortedNames(updated),
-		PasswordsChanged: sortedNames(passwordChanged), Deactivated: sortedNames(deactivated),
-		Administrators: sortedUsernames(observed), Managed: sortedNames(managed), Journal: cfg.AccountJournalPath.String(),
+	*result = ApplyResult{Created: sortedNames(result.Created), Updated: sortedNames(result.Updated),
+		PasswordsChanged: sortedNames(result.PasswordsChanged), Deactivated: sortedNames(result.Deactivated),
+		Administrators: sortedUsernames(observed), Managed: sortedNames(managed),
 		Note: "Passwords were accepted only in the transient account plan and are not returned."}
-	if err := journal.Complete(asMap(result)); err != nil {
-		return ApplyResult{}, err
-	}
-	return result, nil
+	return nil
 }
 
 // accountRefusal explains a refused account request.
@@ -604,9 +340,12 @@ func writeAccount(a Authentik, account Account) (action string, err error) {
 	if refusal != identityplan.Approved {
 		return "", accountRefusal(refusal, username)
 	}
-	name, email, active := account.Name, account.Email, account.Active
-	if err := a.UpdateUser(ap, UserPatch{Name: &name, Email: &email, IsActive: &active,
-		Groups: &groupPKs, Attributes: &attributes}); err != nil {
+	name, active := account.Name, account.Active
+	patch := UserPatch{Name: &name, IsActive: &active, Groups: &groupPKs, Attributes: &attributes}
+	if account.Email != "" {
+		patch.Email = &account.Email
+	}
+	if err := a.UpdateUser(ap, patch); err != nil {
 		return "", err
 	}
 	return "updated", nil
@@ -660,22 +399,6 @@ func deactivateAccount(a Authentik, username string) error {
 	return a.UpdateUser(ap, UserPatch{IsActive: &inactive, Groups: &groups})
 }
 
-// runStepWithResult is runStep for steps whose result is known only after
-// the action ran.
-func runStepWithResult(journal *opjournal.OperationJournal, step string, action func() (map[string]any, error)) error {
-	if err := journal.StartStep(step); err != nil {
-		return err
-	}
-	result, err := action()
-	if err != nil {
-		if recordErr := journal.FailStep(step, err.Error(), false); recordErr != nil {
-			return recordErr
-		}
-		return err
-	}
-	return journal.CompleteStep(step, result)
-}
-
 // PreviewResult is a password-free account diff.
 type PreviewResult struct {
 	SchemaVersion  int      `json:"schemaVersion"`
@@ -693,6 +416,12 @@ func PreviewAccountPlan(a Authentik, plan AccountPlan) (PreviewResult, error) {
 		return PreviewResult{}, err
 	}
 	return previewAccountUsers(users, plan), nil
+}
+
+func sortedNames(names []string) []string {
+	out := append([]string{}, names...)
+	sort.Strings(out)
+	return out
 }
 
 func previewAccountUsers(users []UserRecord, plan AccountPlan) PreviewResult {
@@ -765,7 +494,7 @@ func ExportAccount(a Authentik, username string) (ExportResult, error) {
 		}
 		attributes := user.Attributes.Clone()
 		return ExportResult{Username: name.String(), Name: orText(user.Name, name.String()),
-			Email: orText(user.Email, name.String()+"@invalid.local"), Active: user.Active,
+			Email: user.Email, Active: user.Active,
 			Groups: roles.Strings(), Attributes: attributes}, nil
 	}
 	return ExportResult{}, syncErr("Authentik account does not exist: %s", name)

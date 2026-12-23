@@ -13,7 +13,7 @@ class V2NativeApplyTests(unittest.TestCase):
     def test_public_entry_publishes_all_outputs_with_exact_revision(self):
         with tempfile.TemporaryDirectory() as raw:
             root = pathlib.Path(raw)
-            env, desired = apply_configuration(root, history=True)
+            env, desired = apply_configuration(root)
             first = apply(env)
             self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
             current = root / "runtime/current"
@@ -37,7 +37,7 @@ class V2NativeApplyTests(unittest.TestCase):
     def test_budget_digest_mismatch_fails_before_history_or_publication(self):
         with tempfile.TemporaryDirectory() as raw:
             root = pathlib.Path(raw)
-            env, desired = apply_configuration(root, history=True)
+            env, desired = apply_configuration(root)
             budget = root / "budget.json"
             result = subprocess.run(
                 [
@@ -67,7 +67,7 @@ class V2NativeApplyTests(unittest.TestCase):
     def test_authority_change_during_validation_preserves_current_generation(self):
         with tempfile.TemporaryDirectory() as raw:
             root = pathlib.Path(raw)
-            env, desired = apply_configuration(root, history=True)
+            env, desired = apply_configuration(root)
             first = apply(env)
             self.assertEqual(first.returncode, 0, first.stderr)
             current = root / "runtime/current"
@@ -83,18 +83,3 @@ class V2NativeApplyTests(unittest.TestCase):
             self.assertIn("desired state changed before generation selection", result.stderr)
             self.assertEqual(current.resolve(), original)
             self.assertEqual(list(original.parent.iterdir()), [original])
-
-    def test_direct_apply_removes_only_owned_stale_systemd_entries(self):
-        with tempfile.TemporaryDirectory() as raw:
-            env, _ = apply_configuration(pathlib.Path(raw), history=False)
-            output = pathlib.Path(env["NAS_V2_SYSTEMD"])
-            units = output / "units"
-            units.mkdir(parents=True)
-            stale, note = units / "nas-v2-old.service", output / "operator-notes.txt"
-            stale.write_text("[Unit]\n")
-            note.write_text("local note\n")
-            done = apply(env)
-            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-            self.assertFalse(stale.exists())
-            self.assertTrue(note.exists())
-            self.assertTrue((output / "manifest.json").exists())

@@ -170,14 +170,11 @@ func accountPayload(plan *accountPlan) (secret.Payload, error) {
 }
 
 // applyAccounts hands the plan to nas-identity-sync and returns its result object.
-func (s *Setup) applyAccounts(payload secret.Payload, confirmPasswordReapply bool) (json.RawMessage, error) {
+func (s *Setup) applyAccounts(payload secret.Payload) (json.RawMessage, error) {
 	command, err := s.coordinatedChild([]string{"nas-identity-sync", "apply-accounts", "-"})
 	if err != nil {
 		payload.Destroy()
 		return nil, err
-	}
-	if confirmPasswordReapply {
-		command = append(command, "--confirm-password-reapply")
 	}
 	result, err := s.runRoot(command, RunOpts{Input: &payload, OwnErrors: true})
 	if err != nil {
@@ -190,12 +187,12 @@ func (s *Setup) applyAccounts(payload secret.Payload, confirmPasswordReapply boo
 	return value, nil
 }
 
-func (s *Setup) applyPlan(plan *accountPlan, confirmPasswordReapply bool) (json.RawMessage, error) {
+func (s *Setup) applyPlan(plan *accountPlan) (json.RawMessage, error) {
 	payload, err := accountPayload(plan)
 	if err != nil {
 		return nil, err
 	}
-	return s.applyAccounts(payload, confirmPasswordReapply)
+	return s.applyAccounts(payload)
 }
 
 // administrator is the first-start administrator account.
@@ -634,7 +631,7 @@ func (s *Setup) oneAccount(args AccountApplyArgs) (accountApplyResult, error) {
 		}
 		item.Password = &password
 	}
-	result, err := s.applyPlan(plan, false)
+	result, err := s.applyPlan(plan)
 	if err != nil {
 		return accountApplyResult{}, err
 	}
@@ -642,12 +639,21 @@ func (s *Setup) oneAccount(args AccountApplyArgs) (accountApplyResult, error) {
 	if err != nil {
 		return accountApplyResult{}, err
 	}
-	if s.Cfg.SyncthingEnabled {
-		if _, err := s.syncSyncthingChild(); err != nil {
-			return accountApplyResult{}, err
-		}
+	if err := s.syncChangedAccount(); err != nil {
+		return accountApplyResult{}, err
 	}
 	return accountApplyResult{Account: result, ShareDirectories: shares}, nil
+}
+
+// syncChangedAccount hands a change that Authentik already has to Syncthing.
+func (s *Setup) syncChangedAccount() error {
+	if !s.Cfg.SyncthingEnabled {
+		return nil
+	}
+	if _, err := s.syncSyncthingChild(); err != nil {
+		return setupErrorf("The account was changed in Authentik, but not yet in Syncthing: %v. nas-syncthing-sync.service repeats this", err)
+	}
+	return nil
 }
 
 func (s *Setup) syncSyncthingChild() (json.RawMessage, error) {
@@ -695,14 +701,12 @@ func (s *Setup) disableAccount(name string) (json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
-	result, err := s.applyAccounts(secret.Lines(secret.FromBytes(encoded)), false)
+	result, err := s.applyAccounts(secret.Lines(secret.FromBytes(encoded)))
 	if err != nil {
 		return nil, err
 	}
-	if s.Cfg.SyncthingEnabled {
-		if _, err := s.syncSyncthingChild(); err != nil {
-			return nil, err
-		}
+	if err := s.syncChangedAccount(); err != nil {
+		return nil, err
 	}
 	return result, nil
 }

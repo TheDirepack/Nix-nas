@@ -28,6 +28,7 @@ export const useSetupJob = () => {
   const [looked, setLooked] = React.useState(false);
   const [interrupted, setInterrupted] = React.useState(false);
   const [rebootRequested, setRebootRequested] = React.useState(false);
+  const reclaimed = React.useRef(false);
 
   const jobId = job?.jobId;
   const status = job?.status;
@@ -84,9 +85,13 @@ export const useSetupJob = () => {
       } catch (reason) {
         if (cancelled) return;
         if (reason?.status === 401) {
-          // Expired, or another tab took the job over. Ask once for a new one.
+          // Expired, or another tab took the job over. Two open tabs would take
+          // it from each other forever, so the second time the user must ask.
           setTracked((tracked) => ({ ...tracked, capability: null }));
-          resume();
+          if (!reclaimed.current) {
+            reclaimed.current = true;
+            resume();
+          }
           return;
         }
         setInterrupted(true);

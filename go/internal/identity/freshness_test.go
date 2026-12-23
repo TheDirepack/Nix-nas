@@ -25,7 +25,6 @@ func TestTheAutomationRoleIsOnlyGrantedToTheAccountThatIsThereNow(t *testing.T) 
 }
 
 func TestAnAccountIsUpdatedFromItsGroupsAtTheTimeOfTheUpdate(t *testing.T) {
-	cfg := accountConfig(t)
 	f := accountAK(t)
 	addUser(f, 1, "admin", true, "nas_admin")
 	addUser(f, 7, "bob", true, "nas_users")
@@ -35,7 +34,7 @@ func TestAnAccountIsUpdatedFromItsGroupsAtTheTimeOfTheUpdate(t *testing.T) {
 		}
 	}
 	plan := mustPlan(t, accountJSON()+","+accountJSON(`username="bob"`, `name="Bob"`, `email="bob@example.test"`))
-	_, err := ApplyAccountPlan(f, cfg, plan, false)
+	_, err := ApplyAccountPlan(f, plan)
 	noError(t, err)
 	if bob := f.users[1]; !slices.Contains(bob.GroupPKs, spk("app")) {
 		t.Fatalf("the update dropped an application assignment made after the plan was read: %v", bob.GroupPKs)
@@ -43,7 +42,6 @@ func TestAnAccountIsUpdatedFromItsGroupsAtTheTimeOfTheUpdate(t *testing.T) {
 }
 
 func TestAnAccountThatLostItsManagedMarkIsNotDeactivated(t *testing.T) {
-	cfg := accountConfig(t)
 	f := accountAK(t)
 	addUser(f, 1, "admin", true, "nas_admin")
 	addManaged(f, 8, "old", true, "nas_users")
@@ -54,7 +52,7 @@ func TestAnAccountThatLostItsManagedMarkIsNotDeactivated(t *testing.T) {
 			f.users[1].Attributes = Attributes{}
 		}
 	}
-	_, err := ApplyAccountPlan(f, cfg, plan, false)
+	_, err := ApplyAccountPlan(f, plan)
 	if err == nil || !f.users[1].Active {
 		t.Fatalf("a user without the managed mark was deactivated: err=%v active=%v", err, f.users[1].Active)
 	}

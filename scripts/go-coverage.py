@@ -23,7 +23,6 @@ BLACKBOX_SUITES = (
     "tests.test_cli_surfaces",
     "tests.test_go_tooling",
     "tests.test_guarded_apply",
-    "tests.test_keepass_setup_cli",
     "tests.test_nas_secrets_blackbox",
     "tests.test_unlock_api",
     "tests.test_zfs_key_staging",
@@ -52,7 +51,6 @@ BLACKBOX_SUITES = (
 FLOORS = {
     "cmd/nas-alertmanager-ntfy-config": 70.0,
     "cmd/nas-cockpit-api": 75.0,
-    "cmd/nas-keepass-setup": 72.0,
     "cmd/nas-operation-run": 85.0,
     "cmd/nas-secrets": 60.0,
     "cmd/nas-setup-storage": 60.0,
@@ -135,11 +133,7 @@ def main(argv: list[str] | None = None) -> int:
                 [sys.executable, "-m", "unittest", *BLACKBOX_SUITES],
                 cwd=ROOT,
                 env={
-                    **{
-                        key: value
-                        for key, value in env.items()
-                        if key not in {"NAS_KEEPASS_SETUP_BIN", "NAS_GO_BIN_DIR"}
-                    },
+                    **{key: value for key, value in env.items() if key != "NAS_GO_BIN_DIR"},
                     "GOCOVERDIR": str(blackbox),
                     "NAS_REQUIRE_GO_BINARIES": "1",
                 },

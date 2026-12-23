@@ -14,7 +14,6 @@ let
     nasDoctor
     nasIdentitySync
     nasKeepass
-    nasKeepassSetup
     nasManagedSession
     nasManagedServicesControl
     nasSecrets
@@ -70,6 +69,11 @@ let
         A: @nas_admin
       flags:
         shr-who: auth
+
+    [/shares/admin]
+      ${copypartyMountRoot}/admin
+      accs:
+        A: @nas_admin
 
     [/shares/admin/copyparty-config]
       ${copypartyUserConfigDir}
@@ -132,7 +136,6 @@ in
       nasControl
       (lib.lowPrio nasKeepass)
       keepassxc
-      nasKeepassSetup
       nasManagedSession
       nasManagedServicesControl
       nasV2

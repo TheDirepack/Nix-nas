@@ -14,7 +14,6 @@ check_mutation directive '/^func SafeSandboxMount/,/^}/ s/if path == "\/" {/if f
 check_mutation directive "/^func SafeSandboxMount/,/^}/ s/if path\[i\] == ':' {/if false {/" "path[j] != ':'" 'Loop invariant might not be preserved'
 check_mutation placeholder 's/if len(value)-i < len(RequestPlaceholder) || value\[i:i+len(RequestPlaceholder)\] != RequestPlaceholder {/if false {/' 'RequestPlaceholderAt(value, j)' 'Loop invariant might not be preserved'
 check_mutation systemd "s/ || value\[0\] == '-'//" "allowed ==> len(value) >= 1 && value[0] != '-'"
-check_mutation install 's/return LinkNewProjection/return RenameProjection/' 'unpublished && !remove ==> operation == LinkNewProjection'
 check_mutation unit "s/case c == '%' || /case /" 'unitText(value, i, exec)' 'Loop invariant might not be preserved'
 check_mutation unit "s/ || c == '\$' \&\& exec:/:/" 'unitText(value, i, exec)' 'Loop invariant might not be preserved'
 check_mutation unit "/^func QuoteUnit/,/^}/ s/case c == '\"':/case false:/" 'unitText(value, i, exec)' 'Loop invariant might not be preserved'

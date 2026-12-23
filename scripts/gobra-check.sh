@@ -80,7 +80,6 @@ unit_key() (
 # unit; an unlisted unit counts as a minute.
 declare -A unit_seconds=(
   ["baseline cmd/nas-cockpit-api"]=73
-  ["baseline cmd/nas-keepass-setup"]=50
   ["baseline cmd/nas-secrets"]=182
   ["baseline cmd/nas-setup-storage"]=78
   ["baseline cmd/nas-unlock-api"]=44
@@ -118,7 +117,6 @@ declare -A unit_seconds=(
   ["baseline internal/v2request"]=12
   ["negative cmd/nas-cockpit-api"]=355
   ["negative cmd/nas-setup-storage"]=168
-  ["negative cmd/nas-keepass-setup"]=182
   ["negative cmd/nas-secrets"]=182
   ["negative cmd/nas-unlock-api"]=52
   ["negative cmd/nas-v2"]=93

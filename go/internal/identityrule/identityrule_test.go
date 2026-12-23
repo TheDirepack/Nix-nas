@@ -117,9 +117,6 @@ func TestAccountRules(t *testing.T) {
 	if AnotherAdministrator(nil, "a") || AnotherAdministrator([]string{"a"}, "a") || !AnotherAdministrator([]string{"a", "b"}, "a") {
 		t.Error("AnotherAdministrator is wrong")
 	}
-	if !Cancellable("failed") || !Cancellable("running") || Cancellable("complete") || Cancellable("cancelled") {
-		t.Error("Cancellable is wrong")
-	}
 }
 
 func TestOwnershipRules(t *testing.T) {

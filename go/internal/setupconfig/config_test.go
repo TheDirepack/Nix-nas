@@ -106,7 +106,7 @@ func TestAccountsContainerAndRowsAreValidated(t *testing.T) {
 		{map[string]any{"username": "akadmin"}, "bootstrap account"},
 		{map[string]any{"username": "alice", "active": "yes"}, "active must be"},
 		{map[string]any{"username": "alice", "name": ""}, "name must be"},
-		{map[string]any{"username": "alice", "email": ""}, "email must be"},
+		{map[string]any{"username": "alice", "email": " "}, "email must be"},
 		{map[string]any{"username": "alice", "groups": "nas_users"}, "groups must be"},
 		{map[string]any{"username": "alice", "groups": []any{json.Number("1")}}, "groups must be"},
 		{map[string]any{"username": "alice", "attributes": []any{}}, "attributes must be"},

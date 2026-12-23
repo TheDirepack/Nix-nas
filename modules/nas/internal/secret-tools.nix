@@ -31,7 +31,6 @@ let
     pname = "nas-keepass";
     subPackages = [
       "cmd/nas-alertmanager-ntfy-config"
-      "cmd/nas-keepass-setup"
       "cmd/nas-secrets"
       "cmd/nas-setup-storage"
       "cmd/nas-unlock-api"
@@ -112,20 +111,7 @@ let
       exec ${nasKeepass}/bin/nas-secrets "$@"
     '';
   };
-
-  nasKeepassSetup = pkgs.writeShellApplication {
-    name = "nas-keepass-setup";
-    runtimeInputs = [
-      pkgs.coreutils
-      pkgs.keepassxc
-      pkgs.util-linux
-    ];
-    text = ''
-      export PATH=/run/wrappers/bin:$PATH
-      exec ${nasKeepass}/bin/nas-keepass-setup "$@"
-    '';
-  };
 in
 {
-  inherit buildNasGoModule nasKeepass nasKeepassSetup nasSecrets nasSecretsConfig nasV2 nasManagedSession nasManagedServicesControl;
+  inherit buildNasGoModule nasKeepass nasSecrets nasSecretsConfig nasV2 nasManagedSession nasManagedServicesControl;
 }

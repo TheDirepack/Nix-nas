@@ -238,7 +238,6 @@ test("completes every first-start control through reboot", async ({page}) => {
     devices: plan.storage.devices,
     allowDestructiveStorage: true,
     encryptStorage: true,
-    confirmPasswordReapply: false,
   });
   await page.getByRole("button", {name: "Reboot now"}).click();
   await expect(
@@ -300,16 +299,11 @@ test("validates entries, refreshes the plan, and safely retries a failed job", a
   await expect(page.getByText("Injected setup failure", {exact: true})).toBeVisible({
     timeout: 6_000,
   });
-  const retry = page.getByRole("button", {name: "Retry setup"});
-  await expect(retry).toBeDisabled();
-  await page
-    .getByLabel("I understand retrying may reapply administrator and account passwords")
-    .check();
-  await retry.click();
+  await page.getByRole("button", {name: "Retry setup"}).click();
   await expect(page.getByRole("button", {name: "Reboot now"})).toBeVisible();
   expect(jobRequests).toBeGreaterThan(0);
   expect(submissions).toHaveLength(2);
-  expect(submissions[1].confirmPasswordReapply).toBe(true);
+  expect(submissions[1]).toEqual(submissions[0]);
 });
 
 test("fits the viewport and has no serious accessibility violations", async ({page}) => {

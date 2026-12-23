@@ -533,7 +533,7 @@ func (r *firstRun) runtimeToken(prev identityBootstrapped) (runtimeTokenReady, e
 
 func (r *firstRun) accounts(prev runtimeTokenReady) (accountsApplied, error) {
 	result, err := runStage(r.journal, firstrunrule.StepAccounts, stage[json.RawMessage]{postcondition: func(json.RawMessage) bool { return r.s.accountPlanReady(r.plan) }},
-		func() (json.RawMessage, error) { return r.s.applyPlan(r.plan, r.args.ConfirmPasswordReapply) })
+		func() (json.RawMessage, error) { return r.s.applyPlan(r.plan) })
 	return accountsApplied{prev, result}, err
 }
 

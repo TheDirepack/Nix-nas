@@ -111,7 +111,7 @@ func submissionBody(t *testing.T) string {
 	t.Helper()
 	return mustJSON(t, map[string]any{
 		"password": keepassFixture, "administrator": json.RawMessage(administrator()), "planDigest": repeat("a", 64),
-		"devices": []string{}, "allowDestructiveStorage": false, "encryptStorage": true, "confirmPasswordReapply": false,
+		"devices": []string{}, "allowDestructiveStorage": false, "encryptStorage": true,
 	})
 }
 

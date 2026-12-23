@@ -584,27 +584,37 @@ func sortedDeviceIDs(m map[DeviceID]SyncthingDevice) []DeviceID {
 	return out
 }
 
-// EnsureSyncthingFolder creates the receive folder of one personal share. The
-// personal share itself must already exist, and no link is followed.
+// EnsureSyncthingFolder creates the receive folder of one user, and the personal
+// share around it for an account that was created in Authentik. No link is
+// followed.
 func EnsureSyncthingFolder(shareRoot syspath.Abs, id FolderID) error {
 	name, ok := identityrule.ManagedFolder(id.s)
 	if !ok {
 		return syncErr("Not a managed Syncthing folder: %s", id)
 	}
-	path, err := personalFolder(shareRoot, Username{s: name})
+	share, err := personalShare(shareRoot, Username{s: name})
 	if err != nil {
 		return err
 	}
-	uid, err := hostfs.UserID(syspath.MustAccount("syncthing"))
+	copyparty, err := hostfs.UserID(syspath.MustAccount("copyparty"))
 	if err != nil {
 		return err
 	}
-	gid, err := hostfs.GroupID(syspath.MustAccount("copyparty"))
+	syncthing, err := hostfs.UserID(syspath.MustAccount("syncthing"))
 	if err != nil {
 		return err
 	}
-	if err := hostfs.MkdirExisting(path, uid, gid, 0o2770); err != nil {
-		return syncErrFrom(err, "Unable to create the Syncthing folder %s in an existing personal share: %s", path, err)
+	group, err := hostfs.GroupID(syspath.MustAccount("copyparty"))
+	if err != nil {
+		return err
+	}
+	for _, directory := range []struct {
+		path  syspath.Abs
+		owner int
+	}{{share, copyparty}, {share.Join(syspath.MustName("syncthing")), syncthing}} {
+		if err := hostfs.MkdirExisting(directory.path, directory.owner, group, 0o2770); err != nil {
+			return syncErrFrom(err, "Unable to create the folder %s: %s", directory.path, err)
+		}
 	}
 	return nil
 }

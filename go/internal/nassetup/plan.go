@@ -215,7 +215,6 @@ type FirstRunArgs struct {
 	AllowDestructiveStorage bool
 	EncryptStorage          bool
 	ConfirmPlanDigest       PlanDigest
-	ConfirmPasswordReapply  bool
 
 	// KeepassPassword and Administrator arrive pre-validated from the
 	// first-start job or --secret-payload-stdin.

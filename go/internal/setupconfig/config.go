@@ -185,9 +185,12 @@ func NormalizeAccount(raw any, index int) (Account, error) {
 	if err != nil {
 		return fail(err)
 	}
-	email, err := nonEmptyString(field(m, "email", username+"@invalid.local"), fmt.Sprintf("accounts[%d].email", index))
-	if err != nil {
-		return fail(err)
+	// An account in Authentik may have no address.
+	email := ""
+	if value := field(m, "email", username+"@invalid.local"); value != "" {
+		if email, err = nonEmptyString(value, fmt.Sprintf("accounts[%d].email", index)); err != nil {
+			return fail(err)
+		}
 	}
 
 	groupsRaw := field(m, "groups", []any{nascommon.UserGroup})

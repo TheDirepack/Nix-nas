@@ -23,7 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Gobra negative controls are in one file per package, so changing one repeats only that package's proofs. CI runs the black-box suites once, checks the unlock, Cockpit, lock and secret packages with the race detector, and tests one reboot instead of two. The `mkForce` allowlist is gone.
 - CI hands the Nix build to the VM jobs as one export of the paths the commit builds itself. The signed bundle archives with their manifests, deltas and separate cache keys are gone.
 - The installer test no longer rehearses a package upgrade from an older NixOS revision.
-- Every Gobra proof job checks the consistency of the encoding, except six that the pinned verifier cannot encode (#413).
+- Every Gobra proof job checks the consistency of the encoding, except five that the pinned verifier cannot encode (#413).
 - The appliance is built from NixOS 26.11. NixOS 26.05 gets no security fixes after 2026-12-31 (#420). `system.stateVersion` stays as it is. This moves Authentik from 2025.12 to 2026.5; an existing database is not upgraded or tested across that step.
 - **Breaking:** Managed Services V2 holds only applications: CopyParty, Syncthing, Vaultwarden, the UPS web interface and what an administrator adds. Metrics, Grafana, alerts, notifications, backups, replication, ZFS jobs, identity synchronization and Cockpit are plain NixOS services with native timers. The options `nas.scheduler.*` are gone. V2 refuses units and paths of the appliance.
 - **Breaking:** `/cockpit` admits only `nas_admin`. The group `application.cockpit.admin` no longer exists.
@@ -35,9 +35,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Breaking:** ntfy has its own address, `https://<nas-hostname>:2443/`. It cannot run below a path, so `/notifications` never worked and now redirects. The option is `nas.observability.ntfy.publicPort`.
 - **Breaking:** `nas.autoUpdate.apply` requires `nas.update.allowedSigners`.
 - **Breaking:** `nas-v2 --admin-group`, `nas-cockpit-api first-start` and `managed-service`, and the name `nas-identity-sync sync` are gone. Use `sync-syncthing` for the last.
-- A container gets `Restart=on-failure` unless `runtime.restart` says otherwise, and has 15 minutes for its first start, which downloads the image. A virtual machine that ignores the shutdown request is powered off after three minutes.
+- A container of the runtimes `oci`, `python` and `compose` gets `Restart=on-failure` unless `runtime.restart` or the Compose file says otherwise, and has 15 minutes for its first start, which downloads the image. A virtual machine that ignores the shutdown request is powered off after three minutes.
 - The runtime `systemd` admits only services, sockets and targets, and service IDs that start with `nas-` are reserved.
 - Browsers remember for one day instead of one year that the NAS uses HTTPS, so a lost certificate does not lock them out.
+- **Breaking:** the account journal is gone, with `nas-identity-sync account-journal`, `review-account-recovery` and `cancel-failed-accounts` and the option `--confirm-password-reapply`. `nas-keepass-setup` is gone too; `nas-setup` creates the database.
+- A job of an application is not started again after a failure unless it sets `restart`. A Compose service that another one waits for with `service_completed_successfully` runs once.
+- `nas-v2 apply` needs the history repository.
 - The installed zone guard only warns about other active firewall zones; it no longer stops the NAS.
 - `nas-state` contains no code for database bundles any more. No installed registry used it.
 - The setup page follows its job in one place, keeps its authorization while it is open, and signs in again when the session ended.
@@ -78,6 +81,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Keep browser unlock disabled until its submit handler is ready and block native form submissions so the KeePass password stays in the activation request body.
 
+- CopyParty opens the administrators' share only to `nas_admin`. Every file user could read it.
+
 - Serve uploaded CopyParty HTML as plain text, including files reached through existing volumes or share links.
 
 ### Fixed
@@ -115,7 +120,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Cockpit can write files again: service edits, Terminal and Files ran with a read-only system.
 - Services editor: a refused change keeps the edits, edits are discarded only on request and survive other pages, comments in the YAML stay, a broken file can be repaired, and an application can be deleted. Changes wait their turn: they are refused while an update, setup or restore runs.
 - Cockpit shows applications on their own hostname, opens applications in a new tab, refreshes while work runs, reports failed updates and the reason of a failed operation, and shows a service that is off as "Off".
-- An interrupted or uncertain account plan can be repeated or cancelled. It blocked every later plan.
+- An account plan that failed halfway is repeated with the same command. An interrupted one blocked every later plan.
 - A failed state restore is rolled back even when the disk is too full to update its journal.
 - A secret activation fails when the protected services start again while the files are exchanged.
 - Looking at the operation status no longer makes a simultaneous job fail with "Another privileged operation conflicts".
@@ -132,6 +137,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `nas-update` rolls back to the generation that ran before, reports "already deployed" when nothing changed, and accepts a degraded but working pool with a warning.
 - Alerts raised while the NAS is locked are sent after the unlock.
 - An application route cannot take over `/`, sign-in, setup, settings or unlock pages. A route at the root of its own hostname can have other routes below it. A disabled application no longer blocks its paths and ports.
+- An edit made while an update of the applications is rolled back is kept and applied afterwards.
+- CopyParty starts when one of its folders is missing, and a new user gets the personal share in Syncthing too.
+- `runtime.restart` works for `oci`, and a virtual machine can keep its disks in `/var/lib/libvirt/images`.
 - `targetPort` works for isolated applications, as documented.
 - Isolated containers can resolve names. The firewall blocked Podman's resolver on the bridge.
 - A LAN port of an application no longer closes the ports that only the appliance zone opens, such as NUT.

@@ -256,7 +256,6 @@ func (s *Setup) firstRunCommand(args []string, stderr io.Writer) (any, error) {
 	fs.BoolVar(&run.AllowDestructiveStorage, "allow-destructive-storage", false, "Permit creation of a new pool after every configured device is confirmed")
 	var digest string
 	fs.StringVar(&digest, "confirm-plan-digest", "", "SHA-256 digest returned by prepare-first-start for the complete normalized plan")
-	fs.BoolVar(&run.ConfirmPasswordReapply, "confirm-password-reapply", false, "Permit repeating account password mutations while resuming an incomplete identity stage")
 	if _, err := parseFlags(fs, args, 0); err != nil {
 		return nil, err
 	}

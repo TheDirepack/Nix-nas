@@ -537,18 +537,18 @@ func TestIncludeLocalAdministratorReplacesTheMatchingPlannedAccount(t *testing.T
 	}
 }
 
-func TestApplyAccountsValidatesResultAndConfirmationFlag(t *testing.T) {
+func TestApplyAccountsValidatesTheResult(t *testing.T) {
 	s, runner, _ := newTestSetup(t)
 	runner.handler = func([]string, RunOpts, string) (Completed, error) { return ok(`{"created":[]}`), nil }
 	pw := newSecret(`pa"ss\wörd`)
 	plan := &accountPlan{Accounts: []*planAccount{{Username: mustUser(t, "alice"), Name: "Alice", Email: "a@x", Active: true, Groups: []Group{roleUser}, Password: &pw}}}
-	result, err := s.applyPlan(plan, true)
+	result, err := s.applyPlan(plan)
 	mustOK(t, err)
 	if string(result) != `{"created":[]}` {
 		t.Fatalf("%s", result)
 	}
 	call := runner.calls[0]
-	if !strings.HasSuffix(call.line(), "nas-identity-sync apply-accounts - --confirm-password-reapply") {
+	if !strings.HasSuffix(call.line(), "nas-identity-sync apply-accounts -") {
 		t.Fatalf("%s", call.line())
 	}
 	var sent struct {
@@ -570,7 +570,7 @@ func TestApplyAccountsValidatesResultAndConfirmationFlag(t *testing.T) {
 	}
 	for _, stdout := range []string{"{", "[]", "null", `"x"`} {
 		runner.handler = func([]string, RunOpts, string) (Completed, error) { return ok(stdout), nil }
-		if _, err := s.applyPlan(&accountPlan{}, false); err == nil {
+		if _, err := s.applyPlan(&accountPlan{}); err == nil {
 			t.Errorf("%s accepted", stdout)
 		}
 	}

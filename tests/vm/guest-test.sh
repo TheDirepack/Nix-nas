@@ -940,15 +940,25 @@ case "$backend_admin" in 200|301|302|303|307|308) : ;; *) fail "trusted CopyPart
 # someone who never signed in must be closed to other users as well.
 install -d -m 2770 -o copyparty -g copyparty /tank/shares/users/never-signed-in
 install -m 0660 -o copyparty -g copyparty /dev/null /tank/shares/users/never-signed-in/private.txt
-for expected in "alice|application.copyparty.files|403" "akadmin|nas_admin|200"; do
-  IFS='|' read -r backend_user backend_group expected_code <<<"$expected"
+install -m 0660 -o copyparty -g copyparty /dev/null /tank/shares/admin/private.txt
+# "no-folder" is an account that was created in Authentik. It gets its folder on
+# the first visit, and must not take file access away from anybody else.
+for expected in \
+  "alice|application.copyparty.files|users/never-signed-in/private.txt|403" \
+  "akadmin|nas_admin|users/never-signed-in/private.txt|200" \
+  "alice|application.copyparty.files|admin/private.txt|403" \
+  "akadmin|nas_admin|admin/private.txt|200" \
+  "no-folder|application.copyparty.files||200" \
+  "alice|application.copyparty.files||200"; do
+  IFS='|' read -r backend_user backend_group backend_path expected_code <<<"$expected"
   backend_code="$(http_code --unix-socket /run/copyparty/http.sock \
     -H "Remote-User: $backend_user" -H "Remote-Groups: $backend_group" \
-    http://localhost/shares/users/never-signed-in/private.txt)"
+    "http://localhost/shares/$backend_path")"
   [[ "$backend_code" == "$expected_code" ]] \
-    || fail "$backend_user got HTTP $backend_code instead of $expected_code for another user's personal file"
+    || fail "$backend_user got HTTP $backend_code instead of $expected_code for /shares/$backend_path"
 done
-rm -rf -- /tank/shares/users/never-signed-in
+[[ -d /tank/shares/users/no-folder ]] || fail "CopyParty did not create the folder of a new user"
+rm -rf -- /tank/shares/users/never-signed-in /tank/shares/admin/private.txt
 
 # The Bitwarden apps start their sign-in without a browser session. The redirect
 # proves that Vaultwarden reached its Authentik provider over the public name.

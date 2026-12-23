@@ -23,7 +23,6 @@ type Config struct {
 	ShareRoot            syspath.Abs
 	StatePath            syspath.Abs
 	SyncthingJournalPath syspath.Abs
-	AccountJournalPath   syspath.Abs
 	SyncthingEnabled     bool
 	// PublicHost is validated when a command needs it.
 	PublicHost         string
@@ -68,7 +67,6 @@ func ConfigFromEnv() (Config, error) {
 		{&cfg.ShareRoot, "NAS_SHARE_ROOT", "/tank/shares"},
 		{&cfg.StatePath, "NAS_IDENTITY_STATE", "/var/lib/nas-identity-sync/state.json"},
 		{&cfg.SyncthingJournalPath, "NAS_SYNCTHING_JOURNAL", "/var/lib/nas-identity-sync/syncthing-reconcile-journal.json"},
-		{&cfg.AccountJournalPath, "NAS_ACCOUNT_JOURNAL", "/var/lib/nas-identity-sync/account-plan-journal.json"},
 		{&cfg.SyncthingConfigDir, "NAS_SYNCTHING_CONFIG_DIR", "/var/lib/syncthing/.config/syncthing"},
 	} {
 		if *field.dest, err = envPath(field.env, field.def); err != nil {

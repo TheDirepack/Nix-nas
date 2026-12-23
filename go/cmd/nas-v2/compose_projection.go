@@ -198,11 +198,13 @@ func (project composeProject) awaited(name, condition string) bool {
 // lifecycle returns the [Container] and [Service] lines for start and stop.
 func (project composeProject) lifecycle(name string, source composeContainer) (container, service []string, err error) {
 	service = slices.Clone(project.state.ServiceLines)
+	restart := source.Restart
 	if project.awaited(name, "service_completed_successfully") {
 		service = append(service, "Type=oneshot", "RemainAfterExit=yes")
+		restart = cmp.Or(restart, "no")
 	}
 	service = append(service, containerStartLimit)
-	switch source.Restart {
+	switch restart {
 	case "no", "false": // YAML 1.1 reads no as a boolean
 	case "always", "unless-stopped":
 		service = append(service, "Restart=always", restartDelay)

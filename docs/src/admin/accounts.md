@@ -20,6 +20,8 @@ When an account already exists, omitted name, email, enabled state, groups, and 
 
 Use `--enabled` or `--disabled` only when you intend to change the account state.
 
+A command that is refused changes nothing. One that stops halfway names the accounts it already changed; correct the cause and repeat it. If setting a password failed, set it again, because Authentik never shows which one is in effect.
+
 ## Grant administrator access
 
 Administrator membership is intentionally explicit:
@@ -46,15 +48,27 @@ Disabling an account:
 - removes reserved NAS administrator and identity-role groups;
 - marks the Authentik account inactive;
 - adds `nas_disabled`;
-- reconciles managed Syncthing state;
+- stops the synchronization of the devices of the account;
 - preserves unrelated custom Authentik groups; and
 - preserves the user's ZFS data.
+
+It does not end the public share links that the user created in CopyParty: they work without a sign-in. Open `/shares/?shares` as an administrator and delete them.
 
 The earlier roles are gone, so name them when you enable the account again:
 
 ```bash
 nas-setup account apply --username alice --enabled --group nas_users
 ```
+
+## Delete or rename an account
+
+Files belong to the user name, not to the account: whoever gets the name `alice` later also gets the folder `/tank/shares/users/alice`. So:
+
+1. Disable the account and delete its share links, as above.
+2. Move the folder of the user away, or delete it, with `sudo mv` or `sudo rm -r`.
+3. Delete the account in Authentik under **Directory > Users**.
+
+To rename a user, change the user name in Authentik and rename the folder to the new name before that user opens `/shares` again. Syncthing makes new folders for the new name, and the user must accept them on each device.
 
 ## Application capabilities
 

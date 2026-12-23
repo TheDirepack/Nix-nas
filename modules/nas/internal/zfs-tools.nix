@@ -15,6 +15,7 @@ let
     runtimeInputs = [
       pkgs.coreutils
       pkgs.openssl
+      pkgs.systemd
     ];
     text = ''
       set -euo pipefail
@@ -26,6 +27,13 @@ let
 
       source_snapshot="''${!#}"
       # An update, a restore or a backup must not run on data that is rolled back.
+      # Backup and replication do not take the operation lock.
+      for unit in restic-backups-nas-boot-system.service nas-syncoid.service; do
+        if [[ "$(systemctl show --property=ActiveState --value "$unit")" == activating ]]; then
+          echo "Refusing the rollback while $unit runs." >&2
+          exit 1
+        fi
+      done
       if /run/current-system/sw/bin/nas-operation-run --action zfs-rollback --class storage --class runtime -- \
         "$real_zfs" "$@"; then
         :

@@ -670,8 +670,6 @@ MemoryMax=3000000
 Type=oneshot
 RemainAfterExit=yes
 TimeoutStartSec=900
-Restart=on-failure
-RestartSec=10
 -- @ROOT@/runtime/systemd/quadlet/nas-v2-media-server.container 0644 --
 [Unit]
 Description=Container server of Managed Services V2 application media
@@ -725,8 +723,6 @@ NoNewPrivileges=true
 
 [Service]
 Type=oneshot
-Restart=on-failure
-RestartSec=10
 -- @ROOT@/runtime/systemd/quadlet/nas-v2-net-camera.network 0644 --
 [Unit]
 Description=Managed Services V2 isolated network for camera
@@ -853,8 +849,6 @@ NoNewPrivileges=true
 
 [Service]
 Type=oneshot
-Restart=on-failure
-RestartSec=10
 -- @ROOT@/runtime/systemd/quadlet/nas-v2-office.container 0644 --
 [Unit]
 Description=Office

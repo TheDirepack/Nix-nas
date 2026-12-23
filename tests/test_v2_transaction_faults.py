@@ -87,6 +87,7 @@ class V2TransactionFaultTests(unittest.TestCase):
                         "lib.escapeShellArg planPath": shlex.quote(str(plan)),
                         "lib.escapeShellArg caddyActivePath": shlex.quote(str(root / "caddy.conf")),
                         "lib.escapeShellArg reconcilePendingPath": shlex.quote(str(root / "pending")),
+                        "lib.escapeShellArg newerEditFile": shlex.quote(str(root / "newer-edit")),
                         "lib.escapeShellArg guardCurrentFile": shlex.quote(str(root / "guard")),
                         "nasInternal.nasV2": str(root / "tools"),
                         "lib.escapeShellArg budgetFile": shlex.quote(str(root / "budget.json")),
@@ -181,12 +182,16 @@ guard_command() {{ dependency cancel; }}
                     self.assertFalse(history.history_status(authority=authority, repository=repo)["inSync"])
                     self.assertEqual((root / "current").resolve(), running.resolve())
                     # The state that worked before failed too: another rollback does not loop.
+                    # An edit that arrived meanwhile is applied afterwards.
                     (root / "calls").unlink()
+                    (root / "pending").touch()
                     result = subprocess.run(
                         ["bash", str(rollback_path)], env=env, capture_output=True, text=True, timeout=15
                     )
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                     self.assertNotIn("restart", (root / "calls").read_text())
+                    self.assertFalse((root / "pending").exists())
+                    self.assertIn("nas-managed-services-source-dirty.service", (root / "calls").read_text())
                     env.pop("FAIL_STAGE")
                     result = subprocess.run(
                         ["bash", str(post_path)], env=env, capture_output=True, text=True, timeout=15

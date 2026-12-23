@@ -18,9 +18,9 @@ func administrator() json.RawMessage {
 	return json.RawMessage(`{"username":"nasadmin","name":"NAS Administrator","email":"admin@example.test","password":"admin-password"}`)
 }
 
-func newRequest(t *testing.T, password string, admin json.RawMessage, digestText string, devices []string, allow, confirm, encrypt bool) (FirstStartRequest, error) {
+func newRequest(t *testing.T, password string, admin json.RawMessage, digestText string, devices []string, allow, encrypt bool) (FirstStartRequest, error) {
 	t.Helper()
-	return NewFirstStartRequest(password, admin, digestText, devices, allow, confirm, encrypt)
+	return NewFirstStartRequest(password, admin, digestText, devices, allow, encrypt)
 }
 
 func preparedFirstStart() map[string]any {
@@ -68,7 +68,7 @@ func TestNewFirstStartRequestRejectsBadInputs(t *testing.T) {
 		{"empty device", keepassFixture, administrator(), repeat("a", 64), []string{""}, "bounded list"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			_, err := NewFirstStartRequest(test.password, test.admin, test.digest, test.devices, false, false, true)
+			_, err := NewFirstStartRequest(test.password, test.admin, test.digest, test.devices, false, true)
 			wantError(t, err, test.message)
 			if strings.Contains(err.Error(), "admin-password") || strings.Contains(err.Error(), keepassFixture) {
 				t.Fatalf("secret reflected: %v", err)
@@ -80,7 +80,7 @@ func TestNewFirstStartRequestRejectsBadInputs(t *testing.T) {
 func TestDecodeFirstStartBodyRequiresTheExactSubmission(t *testing.T) {
 	full := map[string]any{
 		"password": keepassFixture, "administrator": json.RawMessage(administrator()), "planDigest": repeat("a", 64),
-		"devices": []string{"/dev/a"}, "allowDestructiveStorage": true, "encryptStorage": false, "confirmPasswordReapply": true,
+		"devices": []string{"/dev/a"}, "allowDestructiveStorage": true, "encryptStorage": false,
 	}
 	body := func(mutate func(map[string]any)) []byte {
 		copyOf := map[string]any{}
@@ -91,7 +91,7 @@ func TestDecodeFirstStartBodyRequiresTheExactSubmission(t *testing.T) {
 		return []byte(mustJSON(t, copyOf))
 	}
 	request, err := DecodeFirstStartBody(body(func(map[string]any) {}))
-	if err != nil || request.encrypt || !request.allow || !request.confirm || len(request.devices.Strings()) != 1 {
+	if err != nil || request.encrypt || !request.allow || len(request.devices.Strings()) != 1 {
 		t.Fatalf("%+v %v", request, err)
 	}
 	for name, mutate := range map[string]func(map[string]any){
@@ -106,7 +106,7 @@ func TestDecodeFirstStartBodyRequiresTheExactSubmission(t *testing.T) {
 		"null devices":     func(m map[string]any) { m["devices"] = nil },
 		"device item type": func(m map[string]any) { m["devices"] = []any{1} },
 		"string flag":      func(m map[string]any) { m["allowDestructiveStorage"] = "yes" },
-		"null flag":        func(m map[string]any) { m["confirmPasswordReapply"] = nil },
+		"null flag":        func(m map[string]any) { m["encryptStorage"] = nil },
 		"numeric flag":     func(m map[string]any) { m["encryptStorage"] = 1 },
 	} {
 		if _, err := DecodeFirstStartBody(body(mutate)); err == nil {
@@ -121,7 +121,7 @@ func TestDecodeFirstStartBodyRequiresTheExactSubmission(t *testing.T) {
 }
 
 func TestStartFirstStartRejectsStatusDigestDeviceAndDestructiveMismatches(t *testing.T) {
-	request, err := newRequest(t, keepassFixture, administrator(), repeat("a", 64), []string{"/dev/a", "/dev/b"}, false, false, true)
+	request, err := newRequest(t, keepassFixture, administrator(), repeat("a", 64), []string{"/dev/a", "/dev/b"}, false, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +168,7 @@ func submitFixture(t *testing.T) (*testEnv, FirstStartRequest) {
 	env := newTestEnv(t)
 	env.prepare(preparedFirstStart())
 	env.host.on([]string{"systemd-run"}, ok(""), nil)
-	request, err := newRequest(t, "db keepass passphrase", administrator(), repeat("a", 64), []string{"/dev/a", "/dev/b"}, true, true, false)
+	request, err := newRequest(t, "db keepass passphrase", administrator(), repeat("a", 64), []string{"/dev/a", "/dev/b"}, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func TestStartFirstStartSubmitsPrivateJob(t *testing.T) {
 		t.Fatal(err)
 	}
 	if job["reservationToken"] != repeat("r", 32) || job["encryptStorage"] != false || job["allowDestructiveStorage"] != true ||
-		job["confirmPasswordReapply"] != true || job["planDigest"] != repeat("a", 64) || job["jobId"] != jobID ||
+		job["planDigest"] != repeat("a", 64) || job["jobId"] != jobID ||
 		job["config"] != resolvePath(env.app.Cfg.FirstRunConfig) {
 		t.Fatalf("job %v", job)
 	}

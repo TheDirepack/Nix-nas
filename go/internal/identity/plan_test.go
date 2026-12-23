@@ -70,7 +70,6 @@ func TestParseAccountPlanRejectsLooseInput(t *testing.T) {
 		"outpost account":          planWith(accountJSON(`username="ak-outpost-1"`)),
 		"empty name":               planWith(accountJSON(`name="  "`)),
 		"null name":                planWith(accountJSON(`name=null`)),
-		"empty email":              planWith(accountJSON(`email=""`)),
 		"string active":            planWith(accountJSON(`active="yes"`)),
 		"number active":            planWith(accountJSON(`active=1`)),
 		"groups is a string":       planWith(accountJSON(`groups="nas_users"`)),
@@ -125,24 +124,6 @@ func TestParseAccountPlanRoleTransitions(t *testing.T) {
 		if got := strings.Join(role(tc.fields...), " "); got != tc.want {
 			t.Errorf("%v: roles = %q, want %q", tc.fields, got, tc.want)
 		}
-	}
-}
-
-func TestAccountPlanFingerprintIgnoresPasswordsButNotContent(t *testing.T) {
-	fingerprint := func(fields ...string) string {
-		plan, err := ParseAccountPlan([]byte(planWith(accountJSON(fields...))))
-		noError(t, err)
-		return plan.Fingerprint()
-	}
-	one, two, none := fingerprint(`password="one"`), fingerprint(`password="two"`), fingerprint()
-	if one != two || one == none || len(one) != 64 {
-		t.Fatalf("fingerprints %s %s %s", one, two, none)
-	}
-	if fingerprint(`name="Other"`) == none || fingerprint(`attributes={"a": 1}`) == none {
-		t.Fatal("fingerprint ignored plan content")
-	}
-	if fingerprint(`attributes={"a": 1, "b": 2}`) != fingerprint(`attributes={"b": 2, "a": 1}`) {
-		t.Fatal("fingerprint depends on key order")
 	}
 }
 

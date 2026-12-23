@@ -16,7 +16,6 @@ func validRequest() map[string]any {
 		"planDigest":              strings.Repeat("c", 64),
 		"devices":                 []any{"/dev/disk/by-id/example"},
 		"allowDestructiveStorage": false,
-		"confirmPasswordReapply":  false,
 		"encryptStorage":          true,
 	}
 }
@@ -72,7 +71,7 @@ func TestRequestRejectsMissingExtraOrIncorrectFields(t *testing.T) {
 		changed("planDigest", "wrong"), changed("planDigest", strings.Repeat("c", 63)),
 		changed("devices", []any{"dev", "dev"}), changed("devices", []any{""}), changed("devices", []any{1}),
 		changed("devices", "dev"), changed("devices", nil),
-		changed("allowDestructiveStorage", 1), changed("confirmPasswordReapply", "false"),
+		changed("allowDestructiveStorage", 1), changed("encryptStorage", "false"),
 		changed("encryptStorage", "true"), changed("encryptStorage", nil),
 	}
 	for _, c := range cases {

@@ -1,7 +1,6 @@
 package identity
 
 import (
-	"encoding/json"
 	"sort"
 	"strings"
 
@@ -73,9 +72,6 @@ func newAccount(entry accountEntry, index int) (Account, error) {
 	name, email := strings.TrimSpace(*entry.Name), strings.TrimSpace(*entry.Email)
 	if name == "" {
 		return Account{}, syncErr("accounts[%d].name must be a non-empty string", index)
-	}
-	if email == "" {
-		return Account{}, syncErr("accounts[%d].email must be a non-empty string", index)
 	}
 	var wanted identityrule.Roles
 	var extra []string
@@ -151,42 +147,4 @@ func ParseAccountPlan(data []byte) (AccountPlan, error) {
 		return AccountPlan{}, syncErr("Duplicate account-plan usernames: %s", strings.Join(duplicates, ", "))
 	}
 	return plan, nil
-}
-
-type fingerprintAccount struct {
-	Username    string     `json:"username"`
-	Name        string     `json:"name"`
-	Email       string     `json:"email"`
-	Active      bool       `json:"active"`
-	Groups      []string   `json:"groups"`
-	Attributes  Attributes `json:"attributes"`
-	HasPassword bool       `json:"hasPassword"`
-}
-
-// Fingerprint identifies the plan without its passwords.
-func (p AccountPlan) Fingerprint() string {
-	view := struct {
-		Accounts          []fingerprintAccount `json:"accounts"`
-		DeactivateMissing bool                 `json:"deactivateMissing"`
-	}{Accounts: []fingerprintAccount{}, DeactivateMissing: p.DeactivateMissing}
-	for _, account := range p.Accounts {
-		view.Accounts = append(view.Accounts, fingerprintAccount{
-			Username: account.Username.String(), Name: account.Name, Email: account.Email, Active: account.Active,
-			Groups: account.Roles.Strings(), Attributes: account.Attributes, HasPassword: account.Password != nil,
-		})
-	}
-	encoded, err := json.Marshal(view)
-	if err != nil {
-		return ""
-	}
-	return sha256Hex(encoded)
-}
-
-func (p AccountPlan) usernames() []string {
-	names := make([]string, len(p.Accounts))
-	for i, account := range p.Accounts {
-		names[i] = account.Username.String()
-	}
-	sort.Strings(names)
-	return names
 }

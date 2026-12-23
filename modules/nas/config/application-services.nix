@@ -508,7 +508,6 @@ in
         i = "unix:660:copyparty:/run/copyparty/http.sock";
         hist = "/var/cache/copyparty";
         "dav-auth" = true;
-        "vol-or-crash" = true;
         "no-robots" = true;
         "no-html" = true;
         "idp-h-usr" = "Remote-User";

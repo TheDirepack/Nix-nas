@@ -1,5 +1,5 @@
 import React from 'react';
-import { Alert, Button, Checkbox, useWizardContext } from '@patternfly/react-core';
+import { Alert, Button, useWizardContext } from '@patternfly/react-core';
 import { plannedDevice } from '../disks.js';
 import { RecoveryAlert } from '../SetupNotice.jsx';
 import { canRetryFailedJob, isTerminalJob, jobRecoveryMessage, planProblem, recheckOutcome } from '../setup-state.js';
@@ -17,7 +17,6 @@ const ConfirmStep = ({
   setup,
 }) => {
   const { job, authorized, error, busy, resuming, looked, interrupted, rebootRequested } = setup;
-  const [confirmPasswordReapply, setConfirmPasswordReapply] = React.useState(false);
   // A failed job document is a snapshot; only a plan fetched after the
   // operator's acknowledgement can clear its recovery requirement.
   const [pendingRecheck, setPendingRecheck] = React.useState(null);
@@ -69,7 +68,6 @@ const ConfirmStep = ({
       devices: (plan.storage && plan.storage.devices) || [],
       allowDestructiveStorage: allowDestructive,
       encryptStorage,
-      confirmPasswordReapply,
     });
 
   const storage = (plan && plan.storage) || {};
@@ -117,14 +115,6 @@ const ConfirmStep = ({
           message={recoveryMessage}
           onRefresh={recheckRecovery}
           status={recheckStatus}
-        />
-      )}
-      {retryAllowed && (
-        <Checkbox
-          id="wizard-password-reapply"
-          label="I understand retrying may reapply administrator and account passwords"
-          isChecked={confirmPasswordReapply}
-          onChange={(_event, checked) => setConfirmPasswordReapply(checked)}
         />
       )}
       {jobStatus === 'complete' && (
@@ -176,7 +166,7 @@ const ConfirmStep = ({
           <Button
             variant="primary"
             onClick={submit}
-            isDisabled={busy || !confirmPasswordReapply || Boolean(problem)}
+            isDisabled={busy || Boolean(problem)}
             isLoading={busy}
           >
             {busy ? 'Retrying setup' : 'Retry setup'}

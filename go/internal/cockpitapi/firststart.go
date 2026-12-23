@@ -34,12 +34,11 @@ type FirstStartRequest struct {
 	digest        PlanDigest
 	devices       Devices
 	allow         bool
-	confirm       bool
 	encrypt       bool
 }
 
 // NewFirstStartRequest validates every field of a submission.
-func NewFirstStartRequest(password string, administrator json.RawMessage, digest string, devices []string, allowDestructive, confirmReapply, encryptStorage bool) (FirstStartRequest, error) {
+func NewFirstStartRequest(password string, administrator json.RawMessage, digest string, devices []string, allowDestructive, encryptStorage bool) (FirstStartRequest, error) {
 	var request FirstStartRequest
 	switch {
 	case password == "":
@@ -77,7 +76,7 @@ func NewFirstStartRequest(password string, administrator json.RawMessage, digest
 	if request.devices, err = NewDevices(devices); err != nil {
 		return request, err
 	}
-	request.password, request.allow, request.confirm, request.encrypt = password, allowDestructive, confirmReapply, encryptStorage
+	request.password, request.allow, request.encrypt = password, allowDestructive, encryptStorage
 	return request, nil
 }
 
@@ -89,7 +88,6 @@ type firstStartBody struct {
 	Devices       *[]string       `json:"devices"`
 	Allow         *bool           `json:"allowDestructiveStorage"`
 	Encrypt       *bool           `json:"encryptStorage"`
-	Confirm       *bool           `json:"confirmPasswordReapply"`
 }
 
 // DecodeFirstStartBody parses a setup API submission. Unknown or missing
@@ -99,10 +97,10 @@ func DecodeFirstStartBody(body []byte) (FirstStartRequest, error) {
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&wire); err != nil || wire.Password == nil || len(wire.Administrator) == 0 || wire.PlanDigest == nil ||
-		wire.Devices == nil || wire.Allow == nil || wire.Encrypt == nil || wire.Confirm == nil {
+		wire.Devices == nil || wire.Allow == nil || wire.Encrypt == nil {
 		return FirstStartRequest{}, errors.New("First-start submission fields are invalid or incomplete")
 	}
-	return NewFirstStartRequest(*wire.Password, wire.Administrator, *wire.PlanDigest, *wire.Devices, *wire.Allow, *wire.Confirm, *wire.Encrypt)
+	return NewFirstStartRequest(*wire.Password, wire.Administrator, *wire.PlanDigest, *wire.Devices, *wire.Allow, *wire.Encrypt)
 }
 
 func (a *App) startFirstStartUnit(job JobID, requestPath, passwordPath string, devices Devices) error {
@@ -282,7 +280,6 @@ func (a *App) StartFirstStart(request FirstStartRequest) (StartOutcome, error) {
 		"planDigest":              request.digest.String(),
 		"devices":                 request.devices.Strings(),
 		"allowDestructiveStorage": request.allow,
-		"confirmPasswordReapply":  request.confirm,
 		"encryptStorage":          request.encrypt,
 	})
 	if err != nil {

@@ -52,12 +52,3 @@ func AnotherAdministrator(administrators []string, leaving string) (res bool /*@
 	}
 	return false /*@, 0 @*/
 }
-
-// Cancellable reports whether an account operation may be abandoned: any that
-// has not already ended.
-//
-// @ ensures res == (status != "complete" && status != "cancelled")
-// @ decreases
-func Cancellable(status string) (res bool) {
-	return status != "complete" && status != "cancelled"
-}

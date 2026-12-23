@@ -167,7 +167,9 @@ in
         # imports the managed Caddyfile; follow the configured Caddy group.
         NAS_V2_GENERATION_READER_GROUP = config.services.caddy.group;
       } // lib.optionalAttrs cfg.virtualization.enable {
-        NAS_V2_VIRSH_BIN = "${pkgs.libvirt}/bin/virsh";
+        # The unit of a running VM keeps this path, also after an update has
+        # removed the libvirt that started it.
+        NAS_V2_VIRSH_BIN = "/run/current-system/sw/bin/virsh";
         NAS_V2_VIRT_XML_VALIDATE_BIN = "${pkgs.libvirt}/bin/virt-xml-validate";
       };
       preStart = ''

@@ -346,13 +346,21 @@ func newDesiredSet() DesiredSet {
 	return DesiredSet{Folders: map[FolderID]SyncthingFolder{}, Devices: map[DeviceID]SyncthingDevice{}}
 }
 
-// personalFolder is the receive folder inside the personal share of user.
-func personalFolder(shareRoot syspath.Abs, user Username) (syspath.Abs, error) {
+func personalShare(shareRoot syspath.Abs, user Username) (syspath.Abs, error) {
 	name, err := syspath.NewName(user.s)
 	if err != nil {
 		return syspath.Abs{}, err
 	}
-	return shareRoot.Join(syspath.MustName("users")).Join(name).Join(syspath.MustName("syncthing")), nil
+	return shareRoot.Join(syspath.MustName("users")).Join(name), nil
+}
+
+// personalFolder is the receive folder inside the personal share of user.
+func personalFolder(shareRoot syspath.Abs, user Username) (syspath.Abs, error) {
+	share, err := personalShare(shareRoot, user)
+	if err != nil {
+		return syspath.Abs{}, err
+	}
+	return share.Join(syspath.MustName("syncthing")), nil
 }
 
 // SkippedSync is one part of a user's Syncthing settings that was not applied.

@@ -228,7 +228,6 @@ func (s *Setup) RunFirstStartJob(requestFile, passwordFile string) (result *setu
 		AllowDestructiveStorage: request.AllowDestructiveStorage,
 		EncryptStorage:          request.EncryptStorage,
 		ConfirmPlanDigest:       digest,
-		ConfirmPasswordReapply:  request.ConfirmPasswordReapply,
 		KeepassPassword:         &secrets.KeePass,
 		Administrator:           &secrets.Administrator,
 	}

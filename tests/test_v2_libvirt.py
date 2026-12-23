@@ -274,13 +274,6 @@ grep -qx '<domain><name>demo</name></domain>' "$1"
                     virt_xml_validate_bin=str(validator),
                 )
 
-    def test_nix_runtime_module_pins_libvirt_tools(self):
-        module = (ROOT / "modules/nas/config/managed-services.nix").read_text(encoding="utf-8")
-        self.assertIn('NAS_V2_VIRSH_BIN = "${pkgs.libvirt}/bin/virsh";', module)
-        self.assertIn('NAS_V2_VIRT_XML_VALIDATE_BIN = "${pkgs.libvirt}/bin/virt-xml-validate";', module)
-        self.assertNotIn('"--virsh-bin"', module)
-        self.assertNotIn('"--virt-xml-validate-bin"', module)
-
 
 if __name__ == "__main__":
     unittest.main()

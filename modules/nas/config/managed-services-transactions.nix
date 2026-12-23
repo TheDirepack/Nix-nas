@@ -17,6 +17,7 @@ let
   appliedLink = "/run/nas-control/applied";
   guardStateDir = "/run/nas-control/rollback-guard";
   guardCurrentFile = "${guardStateDir}/current-guard-unit";
+  newerEditFile = "${guardStateDir}/newer-edit";
   firewalldProjectionPath = "/run/nas-control/firewalld";
   firewalldManifestPath = "${firewalldProjectionPath}/manifest.json";
   quadletRuntimePath = "/run/containers/systemd";
@@ -74,13 +75,16 @@ let
   rollbackToApplied = pkgs.writeShellScript "nas-v2-rollback-to-applied" ''
     set -euo pipefail
 
+    # An edit that arrived during the failed apply must survive it. The marker
+    # goes, because the path unit would start the apply again during the rollback.
+    if [ -e ${lib.escapeShellArg reconcilePendingPath} ]; then
+      ${pkgs.coreutils}/bin/mv -f ${lib.escapeShellArg reconcilePendingPath} ${lib.escapeShellArg newerEditFile}
+    fi
+
     # If the timer fired because reconciliation wedged, stop the owning unit
     # first so it cannot keep mutating runtime projections during rollback.
     ${pkgs.systemd}/bin/systemctl stop nas-managed-services-reconcile.service >/dev/null 2>&1 || true
     ${pkgs.systemd}/bin/systemctl stop 'nas-v2-apply-rollback-*.timer' >/dev/null 2>&1 || true
-
-    # The restart below applies everything that is pending.
-    ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg reconcilePendingPath}
 
     # The generated files go back first: status, portal, backup and identity
     # must describe what runs, whatever becomes of the desired state.
@@ -120,7 +124,11 @@ let
     printf '%s\n' "$outcome"
     if [ "$(${pkgs.jq}/bin/jq -r .retry <<<"$outcome")" = true ]; then
       # Restored state needs reprojection and a newer edit its own transaction.
+      ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg newerEditFile}
       ${pkgs.systemd}/bin/systemctl restart nas-managed-services-reconcile.service
+    elif [ -e ${lib.escapeShellArg newerEditFile} ]; then
+      ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg newerEditFile}
+      ${pkgs.systemd}/bin/systemctl start --no-block nas-managed-services-source-dirty.service
     fi
   '';
   clearGuardCurrent = pkgs.writeShellScript "nas-v2-clear-current-guard" ''
@@ -135,6 +143,11 @@ let
   rollbackWithGuard = pkgs.writeShellScript "nas-v2-rollback-with-guard" ''
     set -euo pipefail
     guard_file=${lib.escapeShellArg guardCurrentFile}
+    # The apply has failed, so one that runs now is for a newer edit. The
+    # rollback stops it.
+    if [ "$(${pkgs.systemd}/bin/systemctl show --property=ActiveState --value nas-managed-services-reconcile.service)" = activating ]; then
+      ${pkgs.coreutils}/bin/touch ${lib.escapeShellArg newerEditFile}
+    fi
     guard_unit=""
     if [ -r "$guard_file" ]; then
       guard_unit="$(${pkgs.util-linux}/bin/flock -s "$guard_file.lock" ${pkgs.coreutils}/bin/cat "$guard_file" 2>/dev/null || true)"

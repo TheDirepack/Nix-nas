@@ -83,12 +83,19 @@ class GuardedApplyTests(unittest.TestCase):
                     "${lib.escapeShellArg guardCurrentFile}": shlex.quote(str(marker)),
                     "${lib.escapeShellArg budgetFile}": shlex.quote(str(packet)),
                     "${lib.escapeShellArg guardStateDir}": shlex.quote(str(root)),
+                    "${lib.escapeShellArg newerEditFile}": shlex.quote(str(root / "newer-edit")),
                     '${lib.escapeShellArg "${pkgs.systemd}/bin/systemctl"}': "/systemctl",
                     "${nasInternal.nasV2}/bin/nas-v2 guard": shlex.quote(str(observer)),
+                    "${pkgs.systemd}/bin/systemctl show": "state() { echo activating; }; state",
                     "${rollbackToApplied}": "/rollback",
                     "${clearGuardCurrent}": "true",
                 }
-                for package, tool in (("coreutils", "cat"), ("util-linux", "flock"), ("jq", "jq")):
+                for package, tool in (
+                    ("coreutils", "cat"),
+                    ("coreutils", "touch"),
+                    ("util-linux", "flock"),
+                    ("jq", "jq"),
+                ):
                     values[f"${{pkgs.{package}}}/bin/{tool}"] = shlex.quote(shutil.which(tool) or tool)
                 for key, value in values.items():
                     script = script.replace(key, value)
@@ -98,6 +105,7 @@ class GuardedApplyTests(unittest.TestCase):
                 self.assertEqual(arguments[arguments.index("--rollback-timeout") + 1], str(expected))
                 self.assertIn("fired", arguments)
                 self.assertIn("--recovery-hook", arguments)
+                self.assertTrue((root / "newer-edit").exists())
 
     def test_only_the_recovery_hook_claims_without_an_armed_record(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

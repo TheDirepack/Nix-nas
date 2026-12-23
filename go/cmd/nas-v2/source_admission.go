@@ -281,9 +281,13 @@ func admitVMPath(element, value string) error {
 			return nil
 		}
 	case "loader", "nvram":
-		if v2policy.Beneath("/nix/store", value) || v2policy.Beneath("/run/libvirt/nix-ovmf", value) {
+		if v2policy.Beneath("/nix/store", value) || v2policy.Beneath("/run/libvirt/nix-ovmf", value) ||
+			v2policy.Beneath("/var/lib/libvirt/qemu/nvram", value) {
 			return nil
 		}
+	}
+	if v2policy.Beneath("/var/lib/libvirt/images", value) {
+		return nil
 	}
 	if err := v2spec.CheckWorkloadPath(value); err != nil {
 		return fmt.Errorf("VM domain XML: %w", err)

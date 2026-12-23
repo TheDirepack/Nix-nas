@@ -58,6 +58,9 @@ func TestVMSourceAdmission(t *testing.T) {
 			<interface type="bridge"><source bridge="br0"/></interface><console type="pty"/>
 			<tpm model="tpm-crb"><backend type="emulator" version="2.0"/></tpm>
 			<rng model="virtio"><backend model="random">/dev/urandom</backend></rng></devices></domain>`, ""},
+		"libvirt directories": {`<domain type="kvm"><name>app</name><os><nvram>/var/lib/libvirt/qemu/nvram/app_VARS.fd</nvram></os>
+			<devices><disk type="file"><source file="/var/lib/libvirt/images/app.qcow2"/></disk></devices></domain>`, ""},
+		"libvirt state":    {devices(`<disk type="file"><source file="/var/lib/libvirt/qemu/nvram/x"/></disk>`), "gives access to /var/lib/libvirt"},
 		"foreign name":     {`<domain type="kvm"><name>other</name></domain>`, "another owner"},
 		"container domain": {`<domain type="lxc"><name>app</name></domain>`, "must be kvm or qemu"},
 		"host device":      {devices(`<hostdev mode="subsystem" type="pci"/>`), "<hostdev>"},

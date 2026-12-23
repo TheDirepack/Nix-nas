@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -168,9 +167,14 @@ var containerStartLimit = fmt.Sprintf("TimeoutStartSec=%d", containerStartSecond
 // it recovers when a dependency such as the network returns.
 const restartDelay = "RestartSec=10"
 
+// workloadRestart leaves a failed job for its next schedule, unless the
+// application asks for more.
 func workloadRestart(service systemdService) ([]string, error) {
-	restart := cmp.Or(service.Runtime.Restart, "on-failure")
-	if service.onDemand() || restart == "no" {
+	restart := service.Runtime.Restart
+	if restart == "" && service.Workload.Kind != "job" {
+		restart = "on-failure"
+	}
+	if service.onDemand() || restart == "" || restart == "no" {
 		return nil, nil
 	}
 	if restart == "always" && service.Workload.Kind == "job" {

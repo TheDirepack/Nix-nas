@@ -397,6 +397,7 @@ in
 
     nas-syncthing-sync = lib.mkIf cfg.syncthing.enable {
       description = "Reconcile Authentik-owned Syncthing folders and devices";
+      onFailure = failureAlert;
       wantedBy = lib.mkOverride 90 [ ];
       partOf = [ "nas-protected-services.target" ];
       requires = [ "authentik.service" "syncthing.service" ];

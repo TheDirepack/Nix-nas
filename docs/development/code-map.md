@@ -109,15 +109,15 @@ Pure Cockpit API and view-model behavior has direct Node coverage. JSX component
 
 ## Managed Services file transactions
 
-`go/cmd/nas-v2/` provides the Go multicall binary. The installed systemd unit invokes `nas-v2 apply` by Nix store path. The command holds the desired-state flock from reading the source through storage preparation, staging, and generation publication. It calls `go/internal/v2apply/` in-process for file replacement and removal, read-back verification, directory sync, and direct-output rollback.
+`go/cmd/nas-v2/` provides the Go multicall binary. The installed systemd unit invokes `nas-v2 apply` by Nix store path. The command holds the desired-state flock from reading the source through storage preparation, staging, and generation publication. It calls `go/internal/v2apply/` in-process to create the storage directories and to write the files of a new generation. It never replaces a file.
 
-The reconciler discards a failed unpublished candidate and leaves the current generation selected. Direct output restores prior file contents and modes on handled errors. If restoration fails, the error names the affected path and any retained recovery copy. Interruption during a direct-output write can require reapplying the desired document.
+The reconciler discards a failed candidate and leaves the current generation selected.
 
 ## KeePass control plane
 
 - `go/cmd/nas-secrets/`, `go/internal/nassecrets/` and `go/internal/txn/` own secret activation, protected-stack restart, and rollback.
-- `go/cmd/nas-keepass-setup/` and `go/internal/setupkp/` own KDBX verification and creation. The Go secret package owns strength checks and scrypt verification, including the legacy migration check called by the setup worker.
-- `modules/nas/internal/secret-tools.nix` packages the three commands and generates the activation configuration from Nix options.
+- `go/internal/setupkp/` owns KDBX verification and creation for the setup worker. The Go secret package owns strength checks and scrypt verification.
+- `modules/nas/internal/secret-tools.nix` packages the commands and generates the activation configuration from Nix options.
 - `go/internal/stateio/` is the library behind `nasstate`: extraction writes, HMAC and payload digest verification, and per-authority replace/remove, linked into `nas-state` with its Gobra job intact.
 
 ## Validation

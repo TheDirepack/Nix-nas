@@ -64,7 +64,7 @@ Write the values into the file: `${NAME}` is refused. Named volumes stay in the 
 ## What the appliance does with your applications
 
 - A change is applied in one step. If a changed application does not start, all applications return to the version that ran before, and the error names the unit.
-- A container has 15 minutes to start, because the first start downloads the image. A container that crashes starts again; set `runtime.restart` to `no` to prevent that.
+- A container has 15 minutes to start, because the first start downloads the image. A container that crashes starts again after ten seconds; set `runtime.restart` to `no` to prevent that. A job that fails waits for its next schedule. In a Compose file `restart` decides, and in a Quadlet file `Restart` and `TimeoutStartSec`.
 - A virtual machine is asked to shut down. After three minutes it is powered off.
 - After a boot, an application that cannot start stays off and the others run. `nas-doctor` and the alert name it.
 - An ID that starts with `nas-` belongs to the appliance and is refused.
