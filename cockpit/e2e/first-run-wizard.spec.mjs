@@ -403,7 +403,7 @@ test("an expired sign-in is named and keeps the form", async ({page}) => {
   await page.route("**/setup/api/**", (route) =>
     route.request().url().endsWith("/first-start")
       ? route.fulfill({contentType: "application/json", body: JSON.stringify(plan)})
-      : route.fulfill({status: 302, headers: {Location: "/setup/"}}),
+      : route.continue(),
   );
   await openWizard(page);
   await fillAdministrator(page);

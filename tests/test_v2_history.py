@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from typing import Any
 import json
 import shlex
 
@@ -388,7 +389,7 @@ class V2HistoryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             root = pathlib.Path(raw)
             authority = self.write_authority(root, "schemaVersion: 3\nservices: {}\n")
-            paths = {"authority": authority, "repository": root / "history.git"}
+            paths: dict[str, Any] = {"authority": authority, "repository": root / "history.git"}
             applied = history.record_desired(**paths)["head"]
             history.mark_applied(**paths)
             # A source or a native tool failed; the desired state is the applied one.

@@ -41,6 +41,13 @@ function assetFor(url) {
 }
 
 const server = createServer((request, response) => {
+  // Without a session the sign-in page answers, as on the appliance. WebKit
+  // cannot take a redirect from route.fulfill.
+  if (request.url.startsWith("/setup/api/")) {
+    response.writeHead(302, {Location: "/setup/"});
+    response.end();
+    return;
+  }
   if (request.method !== "GET" && request.method !== "HEAD") {
     response.writeHead(405, {Allow: "GET, HEAD"});
     response.end();
