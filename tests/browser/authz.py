@@ -286,7 +286,7 @@ def authenticated_destination_loaded(current: webdriver.Chrome, public_origin: s
     if current.execute_script("return document.readyState") not in {"interactive", "complete"}:
         return False
     if urllib.parse.urlsplit(url).path == "/identity/if/user/":
-        return "My applications" in rendered_text(current)
+        return "Application Dashboard" in rendered_text(current)
     return True
 
 
