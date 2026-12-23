@@ -202,7 +202,7 @@ func (a *App) firstStartStatus() (PreparedStart, error) {
 }
 
 // errJobUnreadable is a read error, which says nothing about the job itself.
-var errJobUnreadable = apiErrorf("Unable to read first-start job status")
+var errJobUnreadable = &APIError{Message: "Unable to read first-start job status"}
 
 func (a *App) firstStartJobStatus(id JobID) (JobStatus, error) {
 	data, err := readJobStatusFile(a.Cfg.JobsDir, id)

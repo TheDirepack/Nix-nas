@@ -10,7 +10,7 @@ import (
 
 // Edit changes the YAML of one file to the wanted document. Everything that
 // keeps its value keeps its text and its comments. It reports false when the
-// text cannot express the change, for example through a shared anchor.
+// text cannot express the change, for example through a common anchor.
 func Edit(raw []byte, wanted map[string]any) ([]byte, bool) {
 	current, document, err := v2spec.ParseWithNode(raw)
 	if err != nil {
@@ -91,19 +91,19 @@ func editMapping(node *yaml.Node, current, wanted object) error {
 }
 
 func editSequence(node *yaml.Node, current, wanted []any) error {
-	shared := min(len(current), len(wanted))
-	for i := range shared {
+	common := min(len(current), len(wanted))
+	for i := range common {
 		if err := editNode(node.Content[i], current[i], wanted[i]); err != nil {
 			return err
 		}
 	}
-	addition, err := ValueNode(wanted[shared:])
+	addition, err := ValueNode(wanted[common:])
 	if err != nil {
 		return err
 	}
 	if len(current) == 0 {
 		node.Style = 0
 	}
-	node.Content = append(node.Content[:shared:shared], addition.Content...)
+	node.Content = append(node.Content[:common:common], addition.Content...)
 	return nil
 }
