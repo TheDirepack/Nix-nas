@@ -54,7 +54,7 @@ BLACKBOX_SUITES = (
 )
 FLOORS = {
     "cmd/nas-alertmanager-ntfy-config": 70.0,
-    "cmd/nas-backup-status": 100.0,
+    "cmd/nas-backup-status": 0.0,  # one call; internal/backupstatus holds the code
     "cmd/nas-cockpit-api": 75.0,
     "cmd/nas-keepass-setup": 72.0,
     "cmd/nas-operation-run": 85.0,
