@@ -1005,7 +1005,8 @@ def verify_native_share_route(_driver: webdriver.Chrome, origin: str) -> None:
     result = native_share_response(origin)
     if "/identity/if/flow/" in result["url"]:
         raise RuntimeError("CopyParty native share route was intercepted by Authentik")
-    if result["status"] not in {403, 404}:
+    # CopyParty challenges a client that is not a browser with 401.
+    if result["status"] not in {401, 403, 404}:
         raise RuntimeError(f"CopyParty answered an unknown share with HTTP {result['status']}")
 
 
