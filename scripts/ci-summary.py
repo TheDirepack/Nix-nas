@@ -23,12 +23,7 @@ BASE_JOBS = {
     "browser",
 }
 VM_JOBS = {"prepare", "integration", "installer"}
-INSTALLED_SECURITY_JOBS = {"scanner-controls", "installed-security"}
-KNOWN_JOBS = frozenset(BASE_JOBS | VM_JOBS | INSTALLED_SECURITY_JOBS)
-
-
-def _main_or_release_ref(ref: str) -> bool:
-    return ref == "refs/heads/main" or ref.startswith("refs/tags/v")
+KNOWN_JOBS = frozenset(BASE_JOBS | VM_JOBS)
 
 
 def expected_jobs(
@@ -42,24 +37,14 @@ def expected_jobs(
     # checks. Draft PRs and fast dispatches stop before expensive VM preparation.
     expected = set(BASE_JOBS)
 
-    # Ready PRs qualify both VM matrices. Main and scheduled qualification
-    # retain their existing release coverage; an absent draft flag is not a
-    # reason to skip pre-merge qualification.
+    # An absent draft flag is not a reason to skip pre-merge qualification.
     vm_required = (
         (event_name == "pull_request" and not pr_draft)
         or event_name in {"push", "schedule"}
-        or (event_name == "workflow_dispatch" and test_tier in {"full", "installer"})
+        or (event_name == "workflow_dispatch" and test_tier == "installer")
     )
     if vm_required:
         expected.update(VM_JOBS)
-
-    manual_full_dispatch = event_name == "workflow_dispatch" and test_tier == "full"
-    if manual_full_dispatch:
-        expected.update(INSTALLED_SECURITY_JOBS)
-
-    release_qualification = event_name == "schedule" or (event_name == "push" and _main_or_release_ref(ref))
-    if release_qualification:
-        expected.update(INSTALLED_SECURITY_JOBS)
 
     return expected
 
@@ -73,9 +58,7 @@ def summarize(
     pr_draft: bool = False,
 ) -> tuple[str, list[str]]:
     expected = expected_jobs(event_name, ref, base_ref, test_tier, pr_draft)
-    if INSTALLED_SECURITY_JOBS <= expected:
-        tier = "release"
-    elif VM_JOBS <= expected:
+    if VM_JOBS <= expected:
         tier = "merge preparation"
     else:
         tier = "basic"

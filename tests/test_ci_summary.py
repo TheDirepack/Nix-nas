@@ -37,37 +37,19 @@ class CiSummaryTests(unittest.TestCase):
         )
         self.assertEqual(bad, [])
 
-    def test_full_dispatch_requires_every_qualification_tier(self) -> None:
-        expected = ci_summary.expected_jobs(
-            "workflow_dispatch",
-            "refs/heads/topic",
-            "",
-            "full",
-        )
-        self.assertEqual(
-            expected,
-            set(ci_summary.BASE_JOBS) | ci_summary.VM_JOBS | ci_summary.INSTALLED_SECURITY_JOBS,
-        )
-        for name in ci_summary.INSTALLED_SECURITY_JOBS:
-            with self.subTest(job=name):
-                needs = self.results(expected)
-                needs[name]["result"] = "skipped"
-                _, bad = ci_summary.summarize(needs, "workflow_dispatch", "refs/heads/topic", "", "full")
-                self.assertIn(f"{name}=skipped (required)", bad)
-                del needs[name]
-                _, bad = ci_summary.summarize(needs, "workflow_dispatch", "refs/heads/topic", "", "full")
-                self.assertIn(f"{name}=missing (required)", bad)
-        installer_dispatch = ci_summary.expected_jobs(
-            "workflow_dispatch",
-            "refs/heads/main",
-            "",
-            "installer",
-        )
-        self.assertEqual(
-            installer_dispatch,
-            set(ci_summary.BASE_JOBS) | ci_summary.VM_JOBS,
-        )
-        self.assertNotIn("source-fuzz", installer_dispatch)
+    def test_vm_jobs_are_required_before_and_after_a_merge(self) -> None:
+        for event, tier in (("pull_request", ""), ("push", ""), ("schedule", ""), ("workflow_dispatch", "installer")):
+            expected = ci_summary.expected_jobs(event, "refs/heads/topic", "", tier)
+            self.assertEqual(expected, set(ci_summary.KNOWN_JOBS))
+            for name in ci_summary.VM_JOBS:
+                with self.subTest(event=event, job=name):
+                    needs = self.results(expected)
+                    needs[name]["result"] = "skipped"
+                    _, bad = ci_summary.summarize(needs, event, "refs/heads/topic", "", tier)
+                    self.assertIn(f"{name}=skipped (required)", bad)
+                    del needs[name]
+                    _, bad = ci_summary.summarize(needs, event, "refs/heads/topic", "", tier)
+                    self.assertIn(f"{name}=missing (required)", bad)
 
     def test_any_reported_failure_is_rejected_even_when_job_is_optional(self) -> None:
         expected = ci_summary.expected_jobs(

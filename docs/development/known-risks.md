@@ -48,17 +48,9 @@ are recorded in the worker journal. See [First start](../src/admin/first-run.md)
 
 ## Required external evidence
 
-Authentik's source package supplies a per-response nonce CSP and CSSOM frontend
-bindings; both public proxy configurations emit cross-origin isolation headers.
-Those headers do not split path-based applications into separate browser origins.
-These repairs require installed browser/API, CSRF/session and accessibility
-qualification, including Lit's nonce-bearing stylesheet fallback. External
-branding/assets cannot rely on wildcard image or inline script/style allowances.
-ZAP qualification remains unresolved until complete installed scans pass without
-breaking upstream authentication/application interfaces.
-The packaged scanner keeps the known informational cache/application/session
-rules visible as `INFO`; every unclassified warning and security failure remains
-fatal.
+Authentik and Cockpit share one browser origin with the other path-based
+applications; the cross-origin isolation headers of the proxy do not split them.
+The policy for Authentik's pages allows inline scripts, as Authentik requires.
 
 A source-only release is not hardware evidence. Nix evaluation, closure builds,
 the native NixOS tests, evaluated service-user ownership tests, the official-ISO

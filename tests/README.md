@@ -10,7 +10,7 @@ native NixOS, installer, systemd, ZFS, or browser qualification.
 - Nix test shell: Python unit and black-box tests.
 - Native NixOS VM: installed services, systemd, storage, authorization, and guest behavior.
 - Installer VM: official-ISO install/reinstall/reboot/rollback qualification.
-- Browser/runtime jobs: Playwright, installed-browser checks, and ZAP where appropriate.
+- Browser/runtime jobs: Playwright and installed-browser checks.
 
 For local source iteration:
 
@@ -60,8 +60,7 @@ JavaScript security tests, and browser-security-spec syntax as one bounded tier.
 `scripts/security-static-scan.py` is the offline project-specific guard for
 shell/code execution, dynamic SQL, unsafe deserialization/temp/archive patterns,
 and dangerous DOM/JavaScript sinks. CI additionally runs Semgrep, Bandit, and npm
-audit. Dynamic web checks use Playwright/axe and ZAP only where those tools match
-the target surface.
+audit. Playwright and axe check the web pages of this repository.
 
 Automated security scans are regression barriers, not proof that the appliance is
 vulnerability-free. Release qualification still requires the QEMU, installer,

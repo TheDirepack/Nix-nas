@@ -1,24 +1,20 @@
 # Dependency policy
 
-## Patch retirement
+## Upstream packages stay unmodified
 
-Every retained patch needs its repaired boundary, focused regression and removal
-condition documented here. Review these conditions on every pinned input update:
+Use Authentik, Cockpit and every other service as nixpkgs builds them. Configure
+them, or put the change in our own code. Do not patch, override or scan them:
+their security and their interface are the work of their projects. When an
+upstream defect blocks the appliance, report it there first; a patch is the last
+resort and needs a removal condition here. The two exceptions change no code:
 
-- Authentik: prefer the locked nixpkgs package; only the `ak migrate`
-  launcher is changed. NAS uses the native
-  importer through a checked local Django-shell adapter and route-scoped Caddy
-  cookie/CSP configuration. Patch-specific fixtures are retired with the fork;
-  real proxy and installed authentication/security tests remain authoritative.
-- Cockpit D-Bus readiness/cache and framing/error-page CSP patches: retire each
-  after the pinned upstream fixes the protected behavior and the existing native
-  fixtures and installed login/error/framing tests pass unpatched.
-- ZAP cookie-probe repair: remove only when the pinned scanner preserves deliberate
-  cookie mutations on the wire while retaining the authenticated scan user and
-  the vulnerable-session positive control still triggers rule 90027.
+- `cockpitZfsPlugin` replaces one command on the plugin's `PATH` with the
+  checkpoint wrapper;
+- `nas-authentik-migrate` reuses the environment of Authentik's `ak` launcher to
+  run `lifecycle.migrate`.
 
-Prefer upstream fixes when qualified. An absent upstream resolution is an open
-maintenance obligation, not permission to suppress the corresponding regression.
+CI tests what this repository owns: our commands, the Cockpit page, the setup
+wizard, the generated configuration, and the routes and access rules of the proxy.
 
 ## Release inventory
 
@@ -86,51 +82,7 @@ Byte-level coverage-guided fuzzing may use Atheris/libFuzzer only for a target t
 
 ## Browser and HTTP test tools
 
-Playwright is the browser-behavior layer for checks that require a browser engine: DOM execution/XSS regressions, layout, interaction, accessibility, and real login flows. Browser engines are allowed for generated tests when those semantics matter. Request/response-level behavior that only needs HTTP status, headers, paths, redirects, or authorization responses should use curl or a protocol-aware scanner instead, because launching and rendering a browser adds cost without increasing fidelity for those invariants. Installed web active scanning remains ZAP's responsibility.
-
-CI defaults to the immutable upstream ZAP image declared in `.github/workflows/ci.yml`. The optional `NAS_ZAP_IMAGE` repository variable may override it with another reviewed digest; an absent variable must not prevent qualification. Both scanner wrappers reject floating tags.
-
-`scripts/lib/zap-addons.lock.json` pins the native add-on inventory for packaged
-and Automation Framework scans, including release and beta active/passive rules
-and browser dependencies. The wrappers build one derived scanner image through
-`scripts/lib/zap.Dockerfile`. The build verifies the upstream core JAR and add-on
-archives, downloads five SHA256-locked Java sources at exact upstream revisions,
-and applies `zap-cookie-probes.patch`. The pinned image's JDK compiles those
-sources; the build replaces only their existing class entries and checks all
-three rebuilt archive hashes. Other classes, rule metadata and dependencies stay
-unchanged. A source, patch or output mismatch fails the build.
-
-The shared entrypoint checks the rebuilt core and all add-on hashes, prepares a
-private home, then asks ZAP to load its own dependencies. It rejects a missing,
-extra or different runnable add-on before scanning. Scans use `-silent` with
-that verified home to prevent live updates and run from it so the packaged
-scanner can write its relative `zap.out` as the caller's UID. Each `.addons.json` report records
-the base image digest, derived image ID, lock digest, source-build recipe and
-complete runnable inventory.
-
-For an image or add-on update, capture the native resolved inventory for baseline,
-full, and browser automation modes, compare rule/dependency coverage, and refresh
-the lock from the captured archive hashes. Run `tests/test_zap_addons.py`,
-`tests/test_zap_source_build.py` and the scanner wrapper contracts. Run the native
-transport and hardened/vulnerable authentication controls with
-`NAS_ZAP_NATIVE_TEST=1 NAS_ZAP_IMAGE=<reviewed-digest> python3 -m unittest tests.slow_zap_native -v`,
-then qualify installed scans and browsers on the combined revision. CI retains
-the native-control and installed-scanner evidence on success and failure.
-Disabling add-on updates without supplying the locked beta rules would remove
-security coverage.
-
-Authenticated active scans retain their configured user. ZAP's session layer
-can overwrite deliberate cookie mutations before sending requests, as recorded
-in [upstream issue 6506](https://github.com/zaproxy/zaproxy/issues/6506).
-Native fixture wire traces reproduce this with both autodetected and explicit
-cookie sessions: rule `90027` receives HTTP 200 because ZAP reinserted the removed
-session cookie. The source repair adds an explicit per-request session-management
-option and uses it only for that rule's cookie-removal probes. Those probes retain
-the requesting user, scanner hooks, anti-CSRF handling and listeners, but cannot
-inherit or update a shared cookie jar or trigger authentication retries. Normal
-requests retain session refresh and response-cookie updates. Rule `90027` remains
-fatal; a deliberately vulnerable session fixture must still trigger it. Removing
-the active-scan user or suppressing the rule cannot qualify a scanner.
+Playwright is the browser-behavior layer for checks that require a browser engine: DOM execution/XSS regressions, layout, interaction, accessibility, and real login flows. Browser engines are allowed for generated tests when those semantics matter. Request/response-level behavior that only needs HTTP status, headers, paths, redirects, or authorization responses should use curl instead, because launching and rendering a browser adds cost without increasing fidelity for those invariants.
 
 ## Cockpit frontend
 
@@ -147,68 +99,12 @@ unit-type interface (`Service`, `Scope`, `Slice`, etc.), not the generic `Unit`
 interface. Derive that interface from the final unit-name suffix when reading
 memory over Cockpit D-Bus; unavailable properties remain `null`.
 
-The running Cockpit bridge applies `cockpit-frame-ancestors.patch` to the native
-package policy generator. Its default HTML policy adds `frame-ancestors 'self'`
-without replacing package-specific directives, nonces or WebSocket origins.
-Explicit stricter package policies still win. Retain the patch until the pinned
-upstream provides an equivalent default.
-
-The same native package applies `cockpit-error-csp.patch` to the web response
-handler. Only errors with no caller-supplied body receive its fallback policy;
-explicit response policies and custom bodies keep their existing behavior.
-The generated error page retains its native SAMEORIGIN framing and authorizes
-only the exact SHA256 hashes of the script and style blocks in
-`src/common/fail.html`, including whitespace. Keep `unsafe-inline` disabled.
-On upstream updates, review the complete template, refresh the hashes if needed
-and run `tests/test_cockpit_error_csp.py` against the pinned native fixtures.
-Those tests compile the response handler using GLib/GIO and JSON-GLib from the
-test shell and embed the unchanged HTML with upstream's `tools/escape-to-c`.
-Source fixtures do not establish installed browser compatibility, complete
-response coverage or finding-policy clearance; retain installed login,
-framing/theme and all four security scans for the exact combined revision.
-
 Cockpit menu paths are package-qualified components, not paths relative to the
 declaring manifest. The shell normalizes a trailing `/index`, so NAS Help targets
 the existing `nas/docs/admin/installation.html` chapter rather than a nested index
 page. Keep that target in the book summary and qualify real shell navigation
 after package/router changes. Direct documentation links still use the packaged
 `nas/docs/index.html` home page.
-
-The same running bridge applies `cockpit-dbus-readiness.patch` to the named
-D-Bus channel's asynchronous readiness boundary. An `OSError` while installing
-name-owner tracking must log the original traceback and close that channel with
-`internal-error` and the native error message, rather than leave its frozen
-endpoint routed without a readiness result. Keep native task draining, message
-ordering, successful readiness, missing-owner behavior and programming-error
-handling unchanged. Do not retry failed bus operations or treat EINVAL as
-successful readiness. The pre-existing installed `attach_event` tolerance is a
-separate boundary and is not evidence of the cause of an `add_match` failure.
-
-`test_cockpit_dbus_readiness_patch.py` imports complete, hash-bound Cockpit and
-vendored systemd sources, injecting errors only at Bus I/O. The test shell exposes
-`libsystemd.so.0` for the native binding; fixtures never connect to a live bus.
-Keep the patch until upstream provides equivalent readiness failure propagation.
-This regression establishes neither the underlying native bus failure's cause
-nor its relationship to browser login timeouts. Dependency updates still require
-package, installed D-Bus and browser qualification.
-
-The running bridge also applies `cockpit-default-bus-cache.patch` to Cockpit's
-vendored systemd_ctypes source. Default system/user bus factories must publish
-their Python cache only after the native open and requested event attachment
-succeed. A failed initialization must preserve the original exception and leave
-the cache unset, not return a cached null or incompletely initialized bus to a
-later caller. Successful cache reuse and explicit `attach_event=False` behavior
-remain native. Each explicit client request makes at most one open attempt;
-there is no added retry loop, delay or fallback success.
-
-`test_cockpit_default_bus_patch.py` imports the complete hash-bound vendor source
-and injects failures only at native open/attachment boundaries. Its successful
-I/O stand-in allocates a local `sd_bus_new` handle without connecting or starting
-a bus. The test shell exposes libsystemd for the binding. Keep the patch until
-the pinned upstream has equivalent failure-safe cache publication, and refresh
-the fixture against Cockpit's exact vendor gitlink on updates. This source defect
-does not establish the cause of installed `sd_bus_add_match` EINVAL or browser
-login timeouts; package, installed-bus and browser qualification remain required.
 
 ## Unfree packages
 
@@ -224,11 +120,10 @@ must remain ordered after this readiness boundary.
 
 ## Authentik upstream-package migration
 
-Use the locked upstream `pkgs.authentik` with one change to its `ak` launcher:
-`ak migrate` runs `lifecycle.migrate`. The launcher runs only the Django
+Use the locked upstream `pkgs.authentik`. Its `ak migrate` runs only the Django
 migrations, and since Authentik 2026.5 those fail on a new database without the
-tables that `lifecycle.migrate` creates first. `ak shell` cannot do this, because
-it needs a migrated database. Remove the change when `ak migrate` does it itself.
+tables that `lifecycle.migrate` creates first. The migration unit runs that
+module instead. Return to `ak migrate` when it does both itself.
 
 The dedicated outpost uses the identity of the embedded outpost. Since Authentik
 2026.5 such an outpost redeems sign-in codes only over `$TMPDIR/authentik.sock`
@@ -250,18 +145,10 @@ CSRF cookies and other application cookies are untouched. The same policy is
 used for setup, locked and normal operation. Recheck actual headers including
 renewal, deletion, multiple Set-Cookie fields, and CSRF.
 
-The fallback Authentik-only CSP follows the upstream UI's inline script/style
-requirements and preserves stricter upstream response policies, particularly
-media uploads. SAML form-action origins remain explicitly configured. This is
-a reduction in defense-in-depth compared with the prior nonce-only patch.
-The upstream-compatible policy is limited to Authentik routes; all other NAS
-route policies, authenticated/anonymous access checks and scanner enforcement
-remain unchanged. Browser tests check real login, private APIs, isolation and
-native/fallback style behavior rather than requiring the retired nonce patch.
-Upstream login accessibility findings are retained as informational evidence;
-NAS-owned accessibility requirements are unchanged. The scanner still fails
-on security warnings; classify any compatibility findings only from actual
-installed-scan evidence, never by globally disabling rules.
+The proxy adds a Content-Security-Policy to Authentik responses that have none.
+It follows the inline script and style requirements that Authentik documents and
+leaves stricter upstream policies, such as the one of media uploads, alone. SAML
+form-action origins are configured explicitly.
 
 ## Gobra verifier
 

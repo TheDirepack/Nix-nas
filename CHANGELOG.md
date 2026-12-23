@@ -18,7 +18,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Go is updated to 1.27.5 (#421) and the `golang.org/x` modules to their latest releases (#422). CopyParty is updated to 1.20.29 (#424).
 - The Cockpit page and the first-run wizard use React 19.3.1 and are built with Node 26. TypeScript and the separate JSX check are gone; the bundle build already rejects invalid JSX.
 - NUT Web GUI is updated to 0.11.0. Its new entrypoint cannot start in a read-only container without capabilities, so the unit starts the program directly.
-- The security scanner in CI is ZAP 2.17.1 with the add-ons of 2026-12-18.
+- Cockpit and Authentik run as nixpkgs builds them; the four Cockpit patches and the changed Authentik launcher are gone.
+- CI no longer scans or tests the pages of Authentik and Cockpit. ZAP and the separate VM job for it are removed; hostile arguments and forged identity headers are tested in the integration VM of every pull request (#349).
 - The installer test no longer rehearses a package upgrade from an older NixOS revision.
 - Every Gobra proof job checks the consistency of the encoding, except six that the pinned verifier cannot encode (#413).
 - The appliance is built from NixOS 26.11. NixOS 26.05 gets no security fixes after 2026-12-31 (#420). `system.stateVersion` stays as it is. This moves Authentik from 2025.12 to 2026.5; an existing database is not upgraded or tested across that step.

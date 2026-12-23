@@ -2,7 +2,6 @@
 
 let
   inherit (nasInternal)
-    authentikPackage
     authentikDataDir
     bootstrapAuthentikCredentialDir
     bootstrapAuthentikDataDir
@@ -77,6 +76,14 @@ let
     AUTHENTIK_ENV = "production";
     HOME = authentikDataDir;
   };
+  # `ak migrate` runs only the Django migrations. A new database also needs the
+  # tables of Authentik's own system migrations, which this module runs first.
+  # Only the launcher's environment is needed, so reuse it with another command.
+  authentikMigrate = pkgs.runCommand "nas-authentik-migrate" { } ''
+    sed 's|^exec .*|exec python -m lifecycle.migrate|' ${pkgs.authentik}/bin/ak >"$out"
+    grep -qx 'exec python -m lifecycle.migrate' "$out"
+    chmod +x "$out"
+  '';
   authentikServiceConfig = {
     User = "authentik";
     Group = "authentik";
@@ -97,38 +104,16 @@ let
     Restart = "on-failure";
     RestartSec = "2s";
   };
-  # cockpit's Python bridge dies on sd_bus_attach_event returning EINVAL
-  # (libsystemd variant mismatch under Nix); upstream only tolerates EBUSY.
-  # Patch the installed bridge after Cockpit has copied it into site-packages.
-  # Tolerating EINVAL turns a fatal shared-session crash into a per-channel
-  # error, keeping the Authentik-gated session alive.
-  cockpitPatched = pkgs.cockpit.overrideAttrs (old: {
-    patches = (old.patches or [ ]) ++ [
-      ../../../cockpit/patches/cockpit-frame-ancestors.patch
-      ../../../cockpit/patches/cockpit-error-csp.patch
-      ../../../cockpit/patches/cockpit-dbus-readiness.patch
-      ../../../cockpit/patches/cockpit-default-bus-cache.patch
-    ];
-    postFixup =
-      (old.postFixup or "")
-      + ''
-        dbus_py="$(find "$out/lib" -path '*/site-packages/cockpit/channels/dbus.py' -type f -print -quit)"
-        test -n "$dbus_py"
-        substituteInPlace "$dbus_py" \
-          --replace-fail 'if err.errno != errno.EBUSY:' 'if err.errno not in (errno.EBUSY, errno.EINVAL):'
-      '';
-  });
-
   # systemd passes the permissioned Unix listener to the service main process.
   # A supervisor shell would make LISTEN_PID refer to the shell, so cockpit-ws
   # would not see the inherited socket and would fall back to binding
   # 0.0.0.0:9090. Starting the binary directly keeps LISTEN_PID correct, and
   # Restart=always still respawns ws (and therefore the local-session bridge).
-  cockpitWebService = "${cockpitPatched}/libexec/cockpit-ws";
+  cockpitWebService = "${pkgs.cockpit}/libexec/cockpit-ws";
   cockpitWebServiceArgs = [
     "--no-tls"
     "--local-session"
-    "${cockpitPatched}/bin/cockpit-bridge"
+    "${pkgs.cockpit}/bin/cockpit-bridge"
   ];
 
   # Expects $target to hold the control-plane root. Releases before the
@@ -433,7 +418,7 @@ in
         RemainAfterExit = true;
         Restart = "on-failure";
         ExecStartPre = "${pkgs.coreutils}/bin/mkdir -p ${authentikDataDir}/data";
-        ExecStart = "${authentikPackage}/bin/ak migrate";
+        ExecStart = authentikMigrate;
         # An interrupted squashed migration leaves a schema that no later run
         # can repair. A stop therefore waits for the migration to finish:
         # SIGCONT does nothing to a running process, and PostgreSQL, ordered
@@ -452,7 +437,7 @@ in
         RuntimeDirectory = "authentik-worker";
         RuntimeDirectoryMode = "0750";
         ExecStartPre = "${pkgs.coreutils}/bin/mkdir -p ${authentikDataDir}/data";
-        ExecStart = "${authentikPackage}/bin/ak worker";
+        ExecStart = "${pkgs.authentik}/bin/ak worker";
       };
     };
     systemd.services.authentik = {
@@ -475,7 +460,7 @@ in
         AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];
         CapabilityBoundingSet = [ "CAP_NET_BIND_SERVICE" ];
         ExecStartPre = "${pkgs.coreutils}/bin/mkdir -p ${authentikDataDir}/data";
-        ExecStart = "${authentikPackage}/bin/ak server";
+        ExecStart = "${pkgs.authentik}/bin/ak server";
         # The server and worker each run Authentik's startup migration check,
         # serialized on a database lock; on slow CPUs that alone has taken
         # three minutes before the server listens.

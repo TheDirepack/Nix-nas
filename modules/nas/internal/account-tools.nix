@@ -24,18 +24,6 @@ let
     syncthingGuiPort
   ;
 
-  # `ak migrate` runs only the Django migrations. A new database also needs the
-  # tables of Authentik's own system migrations, which lifecycle.migrate runs first.
-  authentikPackage = pkgs.authentik.overrideAttrs (old: {
-    postPatch = (old.postPatch or "") + ''
-      substituteInPlace lifecycle/ak --replace-fail \
-        'elif [[ "$1" == "debug" ]]; then' \
-        'elif [[ "$1" == "migrate" ]]; then
-          exec python -m lifecycle.migrate
-      elif [[ "$1" == "debug" ]]; then'
-    '';
-  });
-
   # Wrapped by the shell applications below, so the unconfigured binaries stay
   # out of bin/ and cannot shadow the wrappers on PATH.
   nasServiceCommands = buildNasGoModule {
@@ -224,7 +212,7 @@ let
 
   nasAuthentikBlueprints = pkgs.runCommand "nas-authentik-blueprints" { } ''
     mkdir -p "$out/share/authentik/blueprints"
-    cp -a ${authentikPackage.src}/blueprints/. "$out/share/authentik/blueprints/"
+    cp -a ${pkgs.authentik.src}/blueprints/. "$out/share/authentik/blueprints/"
     chmod -R u+w "$out/share/authentik/blueprints"
     install -m 0444 ${../../../authentik/blueprints/syncthing/nas-syncthing-user-settings.yaml} \
       "$out/share/authentik/blueprints/nas-user-settings.yaml"
@@ -283,7 +271,6 @@ let
 in
 {
   inherit
-    authentikPackage
     nasIdentitySyncScript nasIdentitySync
     nasSetupScript nasSetup nasStateScript nasState nasDoctorScript nasDoctor nasAuthentikBlueprints
     nasCockpitApiScript nasCockpitApi nasBackupStatus nasControl

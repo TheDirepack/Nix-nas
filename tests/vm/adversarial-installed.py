@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import json
 import hashlib
-import os
 import pathlib
 import subprocess
 import time
@@ -74,31 +73,30 @@ def main() -> int:
 
     executed: set[str] = set()
     delegated: set[str] = set()
-    payloads = PAYLOADS[:1] if os.environ.get("NAS_INSTALLED_FUZZ_SMOKE") == "1" else PAYLOADS
     before = authority_snapshot()
     for name, strategy in sorted(strategies.items()):
         if name not in commands:
             continue
         if strategy == "unknown-argv":
             subprocess.run([name, "--help"], check=True, text=True, capture_output=True, timeout=20)
-            for payload in payloads:
+            for payload in PAYLOADS:
                 run([name, "--fuzz-" + payload], allowed={2}, diagnostic="usage")
         elif strategy == "unknown-verb":
-            for payload in payloads:
+            for payload in PAYLOADS:
                 run([name, "fuzz-" + payload], allowed={2}, diagnostic="Usage: nas-secrets")
         elif strategy == "feature-id":
             subprocess.run([name, "document"], check=True, text=True, capture_output=True, timeout=20)
-            for payload in payloads:
+            for payload in PAYLOADS:
                 run([name, "set", payload, "always"], allowed={1}, diagnostic="Unknown Managed Services V2 service")
         elif strategy == "username":
-            for payload in payloads:
+            for payload in PAYLOADS:
                 run(
                     [name, "account", "apply", "--username", payload, "--disabled"],
                     allowed={1},
                     diagnostic="Account username is unsafe",
                 )
         elif strategy == "output-path":
-            for payload in payloads:
+            for payload in PAYLOADS:
                 # Relative hostile paths must be rejected before any secret is read or file is written.
                 run([name, payload], allowed={2}, diagnostic="output path must be absolute")
         elif strategy == "alert-header":
@@ -120,7 +118,6 @@ def main() -> int:
         json.dumps(
             {
                 "ok": True,
-                "smoke": os.environ.get("NAS_INSTALLED_FUZZ_SMOKE") == "1",
                 "commands": len(executed),
                 "discovered": len(commands),
                 "executed": sorted(executed),

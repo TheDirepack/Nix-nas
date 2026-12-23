@@ -1,7 +1,6 @@
 { config, lib, pkgs, nasInternal, ... }:
 
 let
-  authentikPackage = nasInternal.authentikPackage;
   cfg = config.nas;
   v2Source = nasInternal.v2Source;
   v2Go = "${nasInternal.nasV2}/bin/nas-v2";
@@ -76,7 +75,7 @@ let
           HOME=${lib.escapeShellArg nasInternal.authentikDataDir} \
           AUTHENTIK_BLUEPRINTS_DIR=${lib.escapeShellArg blueprintDir} \
           NAS_AUTHENTIK_BLUEPRINT_PATH=${lib.escapeShellArg blueprintPath} \
-          ${authentikPackage}/bin/ak shell --command ${lib.escapeShellArg ((builtins.readFile ../../../scripts/authentik-apply-blueprint.py) + "\nmain()\n")}; then
+          ${pkgs.authentik}/bin/ak shell --command ${lib.escapeShellArg ((builtins.readFile ../../../scripts/authentik-apply-blueprint.py) + "\nmain()\n")}; then
         require_step commit ${v2Go} authentik-blueprint commit \
           --manifest ${lib.escapeShellArg objectManifest} \
           --next-manifest ${lib.escapeShellArg nextManifest}

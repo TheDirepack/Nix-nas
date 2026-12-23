@@ -62,7 +62,7 @@ class Alpha20CockpitContracts(unittest.TestCase):
         # option, in long or short form with an attached or separate value,
         # would restore the retired root-session loopback listener.
         web_service = application.split("cockpitWebService = ", 1)[1].split("cockpitWebServiceArgs = [", 1)[0]
-        self.assertIn("${cockpitPatched}/libexec/cockpit-ws", web_service)
+        self.assertIn("${pkgs.cockpit}/libexec/cockpit-ws", web_service)
         invocation = application.split("cockpitWebServiceArgs = [", 1)[1].split("];", 1)[0]
         self.assertIn("--no-tls", invocation)
         self.assertIn("--local-session", invocation)
@@ -137,16 +137,6 @@ class Alpha20CockpitContracts(unittest.TestCase):
         self.assertIn("if (!/^[0-9a-f]{64}$/.test(plan.planDigest || '')) return", plan_state)
         self.assertIn("planDigest: plan.planDigest,", wizard)
         self.assertIn("allowDestructiveStorage: allowDestructive,", wizard)
-
-    def test_cockpit_python_bridge_patch_targets_installed_module(self) -> None:
-        application = text("modules/nas/config/application-services.nix")
-        start = application.index("cockpitPatched = pkgs.cockpit.overrideAttrs")
-        end = application.index("  cockpitWebService =", start)
-        block = application[start:end]
-        self.assertIn("postFixup", block)
-        self.assertIn("site-packages/cockpit/channels/dbus.py", block)
-        self.assertIn("errno.EINVAL", block)
-        self.assertNotIn("postPatch", block)
 
 
 if __name__ == "__main__":

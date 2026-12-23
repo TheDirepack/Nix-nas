@@ -23,10 +23,8 @@ merge qualification. Draft and fast runs report `Basic pipeline summary`, while
 other manual dispatches report `Dispatch pipeline summary`. Only ready PRs and
 automatic main/scheduled runs publish `Pipeline summary`. Require that exact
 check for merging; basic or manual success alone is not merge qualification.
-An explicit `installer` dispatch runs the VM matrices; schedule, main pushes,
-and explicit `full` dispatches additionally run installed adversarial
-qualification. A `full` dispatch requires every qualification tier, including
-installed-command and active ZAP checks. `all` additionally runs
+An explicit `installer` dispatch, a schedule and a push to main run the VM jobs
+as well. `all` additionally runs
 the Go fuzz, Nix configuration/negative-fixture matrix, built-browser,
 native NixOS VM, and official-ISO installer tiers. Each stage has an outer
 deadline; missing heavyweight tools or reviewed frontend artifacts are reported
@@ -35,7 +33,7 @@ source stage also forces complete preflight, so missing Ruff, Pyright,
 ShellCheck, Nix, or reviewed Cockpit artifacts cannot be hidden as a partial
 source pass.
 
-The CI pipeline summary applies event- and dispatch-tier requirements. A job required for that run must succeed; a skipped required job fails pipeline qualification rather than being accepted as an intentional skip. The fresh installer and integration legs own full application lifecycle, rollback and browser checks. The deterministic browser suite consumes the reviewed Cockpit bundle directly; the integration, installer, and installed-security workloads consume the prepared Nix handoff without waiting for unrelated runtime tests.
+The CI pipeline summary applies event- and dispatch-tier requirements. A job required for that run must succeed; a skipped required job fails pipeline qualification rather than being accepted as an intentional skip. The fresh installer and integration legs own full application lifecycle, rollback and browser checks. The deterministic browser suite consumes the reviewed Cockpit bundle directly; the integration and installer workloads consume the prepared Nix handoff without waiting for unrelated runtime tests.
 
 ## 1. Fast source validation
 
@@ -105,7 +103,7 @@ CI does not cache qualification pass markers. Dependency downloads, immutable in
 The Cockpit job builds and verifies the frontend artifacts. After the source gates pass, the preparation job consumes those artifacts, round-trips the source archive, and builds or imports the NixOS closure handoff. Browser qualification and KVM/QEMU integration run downstream. Reusing a verified build artifact does not qualify a source or runtime test.
 
 To qualify the cold handoff path on demand, dispatch the GitHub `CI` workflow with
-`test-tier=full` and `force-cache-miss=true`. The run uses a unique cache
+`test-tier=installer` and `force-cache-miss=true`. The run uses a unique cache
 namespace, so it must export every missing bundle, pass the signed handoff to
 the integration jobs, and report cache persistence without overwriting the
 normal reusable cache. A normal cache hit remains the default PR and scheduled
@@ -146,20 +144,15 @@ npm --prefix cockpit run test:browser
 
 Playwright is used whenever the invariant depends on actual browser semantics: DOM execution/XSS behavior, rendering, interaction, focus, layout, accessibility, or real login flows. Fixed XSS/HTML/URL strings are regression examples, not a pretend fuzzer. Generated browser tests are still appropriate when the property itself requires a browser engine.
 
-HTTP request/response properties that do **not** depend on DOM or browser behavior should use curl or another protocol-aware client instead. In the installed disposable VM, `scripts/qemu-final-browser.sh` uses curl for hostile query strings, encoded traversal, response-status checks, and spoofed identity-header authorization probes against the real Cockpit/Caddy stack. This avoids paying browser startup and rendering cost for tests that only need HTTP semantics.
+HTTP request/response properties that do **not** depend on DOM or browser behavior should use curl or another protocol-aware client instead. In the integration VM, `tests/vm/guest-test.sh` uses curl for response-status checks and for forged identity headers on every protected route. This avoids paying browser startup and rendering cost for tests that only need HTTP semantics.
 
 The browser suite verifies that hostile backend strings remain inert, no executable markup appears, controls work with keyboard focus, serious/critical automated accessibility findings are absent, and the page avoids document-level horizontal overflow across small phones through large desktop viewports. It also repeats layout checks at 200% font scaling and with oversized hostile status text.
 
 The installed-system browser suite separately uses the running Cockpit, Caddy, and Authentik stack. It checks real login and authorization identities, capability grants and denials, XSS-shaped identity data, browser console errors, duplicate DOM IDs, interactive-control geometry, and multiple viewport widths. This gives the project both a deterministic mocked-backend browser layer and a real-appliance browser layer.
 
-Negative login cases must observe Authentik's rendered `Invalid password` alert
-before asserting rejection/inertness or clearing cookies for another payload.
-An unchanged identity URL or still-visible password field is not proof that the
-submission completed. `tests/js/final-vm-login.test.mjs` executes the complete
-installed-test callbacks with deferred page/locator I/O to protect this ordering
-and retain delayed marker/page-error failures. These source regressions do not
-qualify browser rendering, installed authentication or timeout recovery; the
-unchanged installed-browser projects and deadlines remain required.
+The negative login case must observe Authentik's rendered `Invalid password` alert
+before it asserts the rejection. An unchanged URL or a password field that is still
+visible does not prove that the submission completed.
 
 CI retains browser reports and failure attachments even when the existing retry
 passes. Outputs live under the runner temporary directory, outside the checkout.
@@ -340,42 +333,10 @@ needs QEMU/KVM; Nix runs inside the guest, so host-side Nix is not required.
 
 ## 8. Dynamic web security
 
-The Playwright suite is the deterministic application-level browser layer. Curl handles focused request/response adversarial probes, while the final ZAP workload provisions an independent official-ISO VM and runs broader unauthenticated and authenticated active scans through the loopback-forwarded public Caddy endpoint and protected `/cockpit/` routes while its disposable overlay is alive. The harness does not expose Cockpit's native listener. Local runs require `NAS_ZAP_IMAGE` to be an immutable `@sha256:` image reference; the harness intentionally refuses floating tags. CI uses its committed upstream image digest unless the optional repository variable overrides it, and retains HTML, JSON, and Markdown reports plus the scan's `.addons.json` inventory.
-
-Both wrappers use the shared hash-locked source build and add-on preparation described in
-[`dependencies.md`](dependencies.md). A zero scanner exit also requires fresh
-reports and verified native add-on evidence from that invocation. Archive hash
-or runnable-inventory mismatches fail before the scan; scanner warnings remain
-fatal. Authenticated automation requests the same-origin users/me API after
-browser discovery and requires HTTP 200, the configured username in its response,
-and ZAP's site-scoped logged-in session state. The fatal URL test checks status
-and username together; the requestor's response-code warning is not a fatal test.
-Browser success counters alone cannot qualify authentication. Native fixtures
-must exercise accepted and rejected credentials, reject an authenticated error
-response even when it contains the expected username, preserve cookie mutations
-on the wire and detect the deliberately vulnerable session control. The
-independent scanner-controls CI job runs these controls against local fixtures
-and retains their evidence. It executes concurrently with appliance qualification;
-both jobs must pass for applicable runs to qualify. A successful fixture scan
-verifies the harness, not appliance security.
-
-The installed workload runs both packaged endpoint scans and both automation
-modes even when an earlier scan fails. It uses the shared CI diagnostics helper
-to retain independent logs and exit codes under `final-vm/logs/`, then fails the
-workload if any scan failed. Authentication guards, finding policy, per-scan
-budgets and fresh provenance requirements remain unchanged; collecting later
-evidence does not waive an earlier finding.
-
-For a local run:
-
-```bash
-nix develop .#qemu-test -c ./scripts/qemu-test.sh installer
-NAS_ZAP_IMAGE='registry.example/zaproxy@sha256:<digest>' \
-  NAS_ZAP_CONFIRM_ACTIVE=1 NAS_FINAL_VM_WORKLOAD=zap-fuzz \
-  nix shell nixpkgs#qemu nixpkgs#openssh nixpkgs#curl -c bash ./scripts/qemu-final-browser.sh
-```
-
-`zap-scan.sh baseline` is passive apart from normal crawling; `zap-scan.sh full` actively attacks the target and requires `NAS_ZAP_CONFIRM_ACTIVE=1`. The wrapper accepts loopback, link-local, RFC1918, and `.local` targets by default; scanning a public target requires the separate `NAS_ZAP_ALLOW_PUBLIC_TARGET=1` override. ZAP warnings are failures by default, and an outer process timeout bounds the entire container even if the scanner itself stalls. The disposable QEMU harness supplies the active-scan confirmation when it owns the target. ZAP is supplementary because the most important NAS boundaries include authenticated Cockpit operations, Caddy/Authentik authorization, Unix-socket control planes, local privileged commands, storage operations, and recovery workflows that a generic web scanner cannot fully model.
+The Playwright suite covers the Cockpit page and the setup wizard. The integration
+VM sends hostile arguments to every installed NAS command and forged identity
+headers to every protected route. There is no generic web scan: it would mostly
+crawl the pages of Authentik and Cockpit, which are not ours to change.
 
 ## Evidence policy
 
@@ -385,51 +346,6 @@ The `run-unit-tests.py --group fast` selector is the single authoritative set of
 fast-suite exclusions. Preflight, CI unit qualification, and the non-root CI
 run all use that selector; targeted integration and tooling tests still run
 separately. `--pattern` and `--exclude` remain available for focused runs.
-
-### Installed ZAP observations
-
-The packaged policy keeps session-management discovery (10112) informational,
-as specified by [ZAP](https://www.zaproxy.org/docs/alerts/10112/). It does not
-change cookie-security, session-verification, or Low+ failure thresholds.
-
-The automation plan runs `scripts/lib/zap-context.js` after passive scanning and
-before reports and the native exit-status job. Classified alerts remain in the
-reports with their original risk and the reason in Other Info. Classification
-requires the exact scan origin, rule, endpoint and evidence:
-
-- Authentik's `authentik_csrf` cookie on the default authentication flow must
-  remain readable by its frontend to construct the CSRF header. Session cookies
-  and missing Secure/SameSite protections receive no exception.
-- Cockpit's network-editor JavaScript includes the static example `10.0.0.1`.
-- The decimal SHA-1 constants 1518500249, 1732584193 and 1859775393 in the
-  Cockpit Podman/terminal bundles are algorithm constants, not disclosed dates.
-- A PII match inside the fractional part of a Cockpit numeric metrics frame
-  is informational only when the entire frame parses as nested numeric arrays.
-  Standalone card numbers, string/object payloads and truncated frames retain
-  their original risk.
-
-Private-IP WebSocket classification additionally requires authenticated scan
-mode, whose identity/session assertions run before the classifier. Only address,
-route, and DNS properties in complete Cockpit NetworkManager notifications are
-classified. For Cockpit's fragmented journal stream, every line containing the
-matched IP must be a complete JSON record of firewalld's exact unassigned-source
-diagnostic, with the expected systemd unit and identifier. Unauthenticated data,
-other properties or journal messages, and incomplete matching records remain
-fatal. This does not classify other rules on the management socket. Native ZAP
-controls verify that the authenticated NetworkManager and journal observations
-pass while unauthenticated observations, real PII and session failures still
-fail. Installed authorization checks remain required; a WebSocket URL alone is
-not proof of access control.
-
-Proxy disclosure remains enabled: the edge rejects TRACE/TRACK and OPTIONS with
-Max-Forwards before routing, while retaining normal CORS OPTIONS. In the
-automation plan, rule 40025 also sends a plaintext request to the TLS port as a
-blind-spot probe; its 400 rejection differs from the normal HTTPS status and the
-rule reports a second, unidentifiable node. Only that exact two-unknown-node
-report on an HTTPS origin is classified. Fingerprinted nodes, silent proxy
-cookies, and TRACE-enabled findings retain their risk. Installed ZAP and browser
-authorization tests must verify the probe policy on the exact candidate head.
-Host source tests are not installed qualification.
 
 ### Fresh first-start qualification
 

@@ -945,12 +945,10 @@ backend_admin="$(http_code --unix-socket /run/copyparty/http.sock \
   http://localhost/shares/admin/)"
 case "$backend_admin" in 200|301|302|303|307|308) : ;; *) fail "trusted CopyParty administrator identity returned HTTP $backend_admin" ;; esac
 
-assert_blocked /shares/
-assert_spoof_blocked /shares/
-assert_blocked /shares/admin/
-assert_spoof_blocked /cockpit/
-assert_blocked /metrics/
-assert_blocked /alerts/
+for protected_path in /shares/ /shares/admin/ /cockpit/ /syncthing/ /vault/admin /metrics/ /alerts/; do
+  assert_blocked "$protected_path"
+  assert_spoof_blocked "$protected_path"
+done
 
 # V2 routes must begin their unauthenticated flow at Authentik, rather than
 # falling through to the launcher after the flow completes.
