@@ -88,7 +88,7 @@ services:
     routes:
       main:
         target: {type: http, port: 9090}
-        exposure: {type: path, paths: ["/console"]}
+        exposure: {type: hostname, hostnames: ["console.nas.test"]}
         auth: {mode: upstream}
         portal: {visible: true, title: Console}
   media:
@@ -121,7 +121,7 @@ services:
     routes:
       main:
         target: {type: http, port: 8090}
-        exposure: {type: hostname, hostnames: ["office.nas.test"]}
+        exposure: {type: path, paths: ["/office"]}
         auth: {mode: identity, capability: access}
         portal: {visible: true}
   desk:

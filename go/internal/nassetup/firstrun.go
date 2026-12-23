@@ -224,9 +224,6 @@ func (s *Setup) firstRunLocked(args FirstRunArgs) (*setupReport, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := s.validateServiceRequest(config.Services); err != nil {
-		return nil, err
-	}
 	plan, err := identityPlan(config)
 	if err != nil {
 		return nil, err
@@ -347,12 +344,8 @@ type (
 		sharesReady
 		synced json.RawMessage
 	}
-	policyApplied struct {
-		syncthingDone
-		services map[string]string
-	}
 	verified struct {
-		policyApplied
+		syncthingDone
 		identity json.RawMessage
 	}
 )
@@ -580,14 +573,7 @@ func (r *firstRun) syncthing(prev sharesReady) (syncthingDone, error) {
 	return syncthingDone{prev, result}, err
 }
 
-func (r *firstRun) servicePolicy(prev syncthingDone) (policyApplied, error) {
-	r.s.progress("applying Managed Services V2 lifecycle modes")
-	services, err := runStage(r.journal, firstrunrule.StepPolicy, stage[map[string]string]{postcondition: func(map[string]string) bool { return r.s.servicePolicyReady(r.config.Services) }},
-		func() (map[string]string, error) { return r.s.applyServices(r.config.Services) })
-	return policyApplied{prev, services}, err
-}
-
-func (r *firstRun) verification(prev policyApplied) (verified, error) {
+func (r *firstRun) verification(prev syncthingDone) (verified, error) {
 	r.s.progress("verifying storage and identity state")
 	identity, err := runStage(r.journal, firstrunrule.StepVerification, stage[json.RawMessage]{postcondition: func(json.RawMessage) bool { return r.s.verificationReady() }},
 		func() (json.RawMessage, error) {
@@ -621,7 +607,7 @@ func (r *firstRun) finalState(prev verified) (*setupReport, error) {
 		LocalAdministrator: prev.user, Storage: prev.stored,
 		IdentityBootstrap: prev.bootstrap, IdentityRuntimeToken: prev.token,
 		Accounts: prev.applied, ShareDirectories: prev.directories, Syncthing: prev.synced,
-		Services: prev.services, Identity: prev.identity, Journal: r.s.Cfg.JournalPath,
+		Identity: prev.identity, Journal: r.s.Cfg.JournalPath,
 	}
 	recorded, err := toAny(report)
 	if err != nil {
@@ -729,11 +715,7 @@ func (r *firstRun) execute() (*setupReport, error) {
 	if err != nil {
 		return nil, err
 	}
-	policy, err := r.servicePolicy(syncthing)
-	if err != nil {
-		return nil, err
-	}
-	checked, err := r.verification(policy)
+	checked, err := r.verification(syncthing)
 	if err != nil {
 		return nil, err
 	}

@@ -120,13 +120,13 @@ in
       requires = [
         "nas-managed-services-seed.service"
         "nas-zfs-mount-guard.service"
-      ] ++ lib.optional cfg.virtualization.enable "nas-containers-storage-check.service"
-        ++ lib.optional firewalldEnabled "firewalld.service";
+        "nas-containers-storage-check.service"
+      ] ++ lib.optional firewalldEnabled "firewalld.service";
       after = [
         "nas-managed-services-seed.service"
         "nas-zfs-mount-guard.service"
-      ] ++ lib.optional cfg.virtualization.enable "nas-containers-storage-check.service"
-        ++ lib.optional firewalldEnabled "firewalld.service"
+        "nas-containers-storage-check.service"
+      ] ++ lib.optional firewalldEnabled "firewalld.service"
         ++ lib.optional (nasInternal.hasNvidiaGpu && cfg.hardware.nvidia.containerToolkit)
           "nvidia-container-toolkit-cdi-generator.service";
       wants = lib.optional (nasInternal.hasNvidiaGpu && cfg.hardware.nvidia.containerToolkit)

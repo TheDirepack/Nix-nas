@@ -148,7 +148,7 @@ func TestDuplicateOwnersAreRejected(t *testing.T) {
 	}
 }
 
-func TestReadRejectsUnexpectedEntries(t *testing.T) {
+func TestReadIgnoresWhatIsNoApplicationFile(t *testing.T) {
 	for name, prepare := range map[string]func(string) error{
 		"wrong extension": func(d string) error { return os.WriteFile(filepath.Join(d, "b.yml"), nil, 0o600) },
 		"upper case":      func(d string) error { return os.WriteFile(filepath.Join(d, "B.yaml"), nil, 0o600) },
@@ -167,8 +167,8 @@ func TestReadRejectsUnexpectedEntries(t *testing.T) {
 		if err := prepare(current.path); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Read(current.path); err == nil {
-			t.Errorf("%s: accepted", name)
+		if snapshot, err := Read(current.path); err != nil || len(snapshot.Ignored) != 2 || !snapshot.Files.Equal(current.Files) {
+			t.Errorf("%s: read %+v, %v", name, snapshot, err)
 		}
 	}
 	link := filepath.Join(t.TempDir(), "services")

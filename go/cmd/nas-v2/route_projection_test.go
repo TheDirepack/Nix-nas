@@ -33,7 +33,7 @@ const routeFixture = `{
  "proxy":{"requestHeaders":{"X-Origin":"{http.request.host}"},"responseHeaders":{"X-Frame-Options":"DENY"},
  "requireHeaders":{"X-Test":"yes"},"removeRequestHeaders":["X-Untrusted"],"trustedIdentityHeaders":["Remote-User"],"stripPrefix":"/demo"},
  "portal":{"visible":true,"order":2}},
- {"service":"demo","route":"ui","authMode":"identity","requiredCapability":"application.demo.access",
+ {"service":"demo","route":"ui","authMode":"upstream",
  "exposure":{"type":"hostname","hostnames":["ui.example.test"],"path":"/"},"target":{"type":"unix-http","socket":"/run/demo.sock"},
  "portal":{"visible":true,"order":1,"title":"UI"}},
  {"service":"off","route":"unused","portal":{"visible":true}}
@@ -51,7 +51,7 @@ func TestRouteProjections(t *testing.T) {
 	if strings.Index(rendered, `path "/demo/admin/"`) >= strings.Index(rendered, `path "/demo"`) || strings.Index(rendered, "request_header -Remote-User") >= strings.Index(rendered, "forward_auth") || strings.Contains(rendered, "unused") {
 		t.Fatal(rendered)
 	}
-	for before, after := range map[string]string{"{http.request.host}": "{env.SECRET}", "X-Origin": "remote-user", "/run/demo.sock": "/run/../demo.sock", "ui.example.test": "NAS.local", "/demo/admin/": "/Outpost.goauthentik.io/auth", "application.demo.access": "application.other.access", `"stripPrefix":"/demo"`: `"stripPrefix":"/{file.foo}"`} {
+	for before, after := range map[string]string{"{http.request.host}": "{env.SECRET}", "X-Origin": "remote-user", "/run/demo.sock": "/run/../demo.sock", `"authMode":"upstream"`: `"authMode":"identity","requiredCapability":"application.demo.access"`, "ui.example.test": "NAS.local", "/demo/admin/": "/Outpost.goauthentik.io/auth", "application.demo.access": "application.other.access", `"stripPrefix":"/demo"`: `"stripPrefix":"/{file.foo}"`} {
 		t.Run(before, func(t *testing.T) { projectionOutput(t, 1, strings.Replace(routeFixture, before, after, 1), args...) })
 	}
 	var portal portalProjection

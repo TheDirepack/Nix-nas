@@ -13,7 +13,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 )
 
-// readyHost answers pool, dataset and mount probes and the service catalog.
+// readyHost answers pool, dataset and mount probes.
 func readyHost(runner *fakeRunner, poolPresent bool) {
 	runner.handler = func(argv []string, _ RunOpts, _ string) (Completed, error) {
 		switch {
@@ -22,8 +22,6 @@ func readyHost(runner *fakeRunner, poolPresent bool) {
 				return Completed{}, nil
 			}
 			return Completed{ReturnCode: 1}, nil
-		case strings.Contains(strings.Join(argv, " "), "nas-managed-services-control status"):
-			return ok(testServiceStatus), nil
 		}
 		return Completed{}, nil
 	}
@@ -49,9 +47,9 @@ func statusFixture(t *testing.T, journal any, withConfig bool) (firstStartStatus
 	return status, s, runner
 }
 
-func TestPrepareStatusReportsServiceCountAndPlan(t *testing.T) {
+func TestPrepareStatusReportsThePlan(t *testing.T) {
 	status, _, _ := statusFixture(t, nil, true)
-	if status.Status != "ready" || *status.ServiceCount != 1 || *status.AccountCount != 0 || !status.RequiresPassword ||
+	if status.Status != "ready" || *status.AccountCount != 0 || !status.RequiresPassword ||
 		*status.RequiresDestructiveConfirmation || !status.Storage.PoolPresent || status.SetupJournal != nil {
 		t.Fatalf("%+v", status)
 	}
@@ -152,7 +150,7 @@ func TestNonRootAdministratorReadsTheRootOnlyJournalThroughSudo(t *testing.T) {
 				return handler(argv, opts, input)
 			}
 			if argv[0] == "sudo" && argv[len(argv)-1] != "cat" && !hasInfix(argv, "cat") {
-				return ok(testServiceStatus), nil
+				return Completed{}, nil
 			}
 			return Completed{}, nil
 		}
@@ -321,11 +319,11 @@ func TestReadyStatusReportsADestructiveStoragePlan(t *testing.T) {
 		return FileStat{}, os.ErrNotExist
 	}
 	config := filepath.Join(root, "first-run.json")
-	mustOK(t, os.WriteFile(config, []byte(`{"schemaVersion":2,"storage":{"createPool":true,"devices":["/dev/a","/dev/b"],"topology":"mirror","wipeDevices":true,"ashift":13},"accounts":[{"username":"alice"}],"services":{"syncthing":"on-demand"}}`), 0o600))
+	mustOK(t, os.WriteFile(config, []byte(`{"schemaVersion":2,"storage":{"createPool":true,"devices":["/dev/a","/dev/b"],"topology":"mirror","wipeDevices":true,"ashift":13},"accounts":[{"username":"alice"}]}`), 0o600))
 	got, err := s.firstStartStatus(config)
 	mustOK(t, err)
 	if got.Status != "ready" || !*got.RequiresDestructiveConfirmation || got.Storage.Topology != "mirror" || got.Storage.Ashift != 13 ||
-		*got.AccountCount != 1 || *got.ServiceCount != 1 {
+		*got.AccountCount != 1 {
 		t.Fatalf("%+v", got)
 	}
 	if len(got.Storage.DeviceIdentities) != 2 || got.Storage.DeviceIdentities[0].MajorMinor != "8:16" ||
@@ -431,64 +429,6 @@ func TestIdentityAndAccountReadinessFailClosed(t *testing.T) {
 		if s.accountPlanReady(plan) {
 			t.Errorf("%s accepted", bad)
 		}
-	}
-}
-
-func TestServiceCatalogValidation(t *testing.T) {
-	s, runner, _ := newTestSetup(t)
-	serve := func(stdout string, code int) {
-		runner.handler = func([]string, RunOpts, string) (Completed, error) {
-			return Completed{Stdout: stdout, ReturnCode: code}, nil
-		}
-	}
-	serve("", 1)
-	_, err := s.managedServicesStatus(false)
-	mustErr(t, err, "status failed")
-	serve("{", 0)
-	_, err = s.managedServicesStatus(false)
-	mustErr(t, err, "invalid JSON")
-	for payload, want := range map[string]string{"{}": "no service catalog", `{"services":null}`: "no service catalog", `{"services":{}}`: "invalid JSON"} {
-		serve(payload, 0)
-		_, err = s.managedServicesStatus(false)
-		mustErr(t, err, want)
-	}
-	serve(`{"services":[{"id":"demo"}]}`, 0)
-	catalog, err := s.managedServicesStatus(true)
-	mustOK(t, err)
-	if len(catalog.Services) != 1 {
-		t.Fatalf("%+v", catalog)
-	}
-	serve(`{"services":[{"id":"demo","allowedModes":["off","always"],"available":false}]}`, 0)
-	mustOK(t, s.validateServiceRequest(nil))
-	mustErr(t, s.validateServiceRequest(map[string]string{"missing": "off"}), "Unknown configured")
-	mustErr(t, s.validateServiceRequest(map[string]string{"demo": "on-demand"}), "does not permit")
-	mustErr(t, s.validateServiceRequest(map[string]string{"demo": "always"}), "unavailable")
-	mustOK(t, s.validateServiceRequest(map[string]string{"demo": "off"}))
-	serve(testServiceStatus, 0)
-	mustOK(t, s.validateServiceRequest(map[string]string{"syncthing": "on-demand"}))
-	mustErr(t, s.validateServiceRequest(map[string]string{"copyparty": "on-demand"}), "does not permit")
-	if !s.servicePolicyReady(map[string]string{"syncthing": "on-demand"}) || s.servicePolicyReady(map[string]string{"syncthing": "always"}) {
-		t.Fatal("requested modes decide readiness")
-	}
-	serve("", 1)
-	if s.servicePolicyReady(map[string]string{"x": "off"}) {
-		t.Fatal("an unreadable catalog is not ready")
-	}
-}
-
-func TestApplyServicesCallsOnlyManagedServicesV2Control(t *testing.T) {
-	s, runner, _ := newTestSetup(t)
-	got, err := s.applyServices(nil)
-	mustOK(t, err)
-	if len(got) != 0 || len(runner.calls) != 0 {
-		t.Fatal("an empty request is a no-op")
-	}
-	got, err = s.applyServices(map[string]string{"syncthing": "always"})
-	mustOK(t, err)
-	call := runner.calls[0]
-	if got["syncthing"] != "always" || !strings.HasSuffix(call.line(), "nas-managed-services-control set-many -") || strings.Contains(call.line(), "nas-feature-control") ||
-		strings.TrimSpace(call.input) != `{"syncthing":"always"}` {
-		t.Fatalf("%+v", call)
 	}
 }
 

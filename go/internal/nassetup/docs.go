@@ -79,22 +79,21 @@ type adminReport struct {
 
 // setupReport is the persisted completion state of first start.
 type setupReport struct {
-	SchemaVersion        int               `json:"schemaVersion"`
-	Status               string            `json:"status"`
-	PlanDigest           PlanDigest        `json:"planDigest"`
-	CompletedAt          int64             `json:"completedAt"`
-	DurationSeconds      int64             `json:"durationSeconds"`
-	Database             databaseReport    `json:"database"`
-	LocalAdministrator   adminReport       `json:"localAdministrator"`
-	Storage              storageResult     `json:"storage"`
-	IdentityBootstrap    json.RawMessage   `json:"identityBootstrap"`
-	IdentityRuntimeToken tokensInstalled   `json:"identityRuntimeToken"`
-	Accounts             json.RawMessage   `json:"accounts"`
-	ShareDirectories     []string          `json:"shareDirectories"`
-	Syncthing            json.RawMessage   `json:"syncthing"`
-	Services             map[string]string `json:"services"`
-	Identity             json.RawMessage   `json:"identity"`
-	Journal              string            `json:"journal"`
+	SchemaVersion        int             `json:"schemaVersion"`
+	Status               string          `json:"status"`
+	PlanDigest           PlanDigest      `json:"planDigest"`
+	CompletedAt          int64           `json:"completedAt"`
+	DurationSeconds      int64           `json:"durationSeconds"`
+	Database             databaseReport  `json:"database"`
+	LocalAdministrator   adminReport     `json:"localAdministrator"`
+	Storage              storageResult   `json:"storage"`
+	IdentityBootstrap    json.RawMessage `json:"identityBootstrap"`
+	IdentityRuntimeToken tokensInstalled `json:"identityRuntimeToken"`
+	Accounts             json.RawMessage `json:"accounts"`
+	ShareDirectories     []string        `json:"shareDirectories"`
+	Syncthing            json.RawMessage `json:"syncthing"`
+	Identity             json.RawMessage `json:"identity"`
+	Journal              string          `json:"journal"`
 }
 
 // stable is the report without the fields that change on every resume.
@@ -119,7 +118,6 @@ type firstStartStatus struct {
 	RequiresDestructiveConfirmation *bool          `json:"requiresDestructiveConfirmation,omitempty"`
 	Storage                         *statusStorage `json:"storage,omitempty"`
 	AccountCount                    *int           `json:"accountCount,omitempty"`
-	ServiceCount                    *int           `json:"serviceCount,omitempty"`
 }
 
 type statusDeviceIdentity struct {
@@ -151,18 +149,6 @@ type exportedAccount struct {
 	Active     bool                       `json:"active"`
 	Groups     []Group                    `json:"groups"`
 	Attributes map[string]json.RawMessage `json:"attributes"`
-}
-
-// serviceCatalog is the Managed Services V2 status document.
-type serviceCatalog struct {
-	Services []catalogService `json:"services"`
-}
-
-type catalogService struct {
-	ID            string   `json:"id"`
-	Available     bool     `json:"available"`
-	AllowedModes  []string `json:"allowedModes"`
-	RequestedMode string   `json:"requestedMode"`
 }
 
 // retirementProof is the identity-sync proof that the setup application is gone.

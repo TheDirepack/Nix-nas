@@ -201,7 +201,8 @@ in
         ExecStart = runtimeInputValidation;
         NoNewPrivileges = true;
         PrivateTmp = true;
-        ProtectHome = true;
+        # The SSH keys of the administrator are among the inputs.
+        ProtectHome = "read-only";
         ProtectSystem = "strict";
         RestrictAddressFamilies = [ "AF_UNIX" ];
         UMask = "0077";

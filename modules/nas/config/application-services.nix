@@ -693,6 +693,11 @@ in
           ${pkgs.coreutils}/bin/ln -s "$target/$name" "$link_root/$name"
         done
         ${pkgs.coreutils}/bin/install -d -m 0750 -o root -g authentik /run/nas-authentik
+        # An update can run this unit again on an unlocked appliance. Activation
+        # already selected the credentials that Authentik uses.
+        if [[ -e ${lib.escapeShellArg "${secretRoot}/ready"} && -e ${lib.escapeShellArg authentikRuntimeEnvironmentFile} ]]; then
+          exit 0
+        fi
         ${pkgs.coreutils}/bin/rm -f -- \
           ${lib.escapeShellArg authentikRuntimeEnvironmentFile} \
           ${lib.escapeShellArg authentikRuntimeApiTokenFile} \

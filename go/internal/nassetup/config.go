@@ -66,8 +66,6 @@ type Config struct {
 	CommandMaxOutput       int
 	StorageBin             string
 	SysBlockRoot           string
-	// AllowRoot is NAS_SETUP_ALLOW_ROOT=1: the Cockpit-authorized root execution path.
-	AllowRoot bool
 }
 
 func envString(name, fallback string) string {
@@ -133,7 +131,6 @@ func ConfigFromEnv() (Config, error) {
 		CommandMaxOutput:       int(maxOutput),
 		StorageBin:             envString("NAS_SETUP_STORAGE_BIN", "nas-setup-storage"),
 		SysBlockRoot:           "/sys/dev/block",
-		AllowRoot:              os.Getenv("NAS_SETUP_ALLOW_ROOT") == "1",
 	}, nil
 }
 

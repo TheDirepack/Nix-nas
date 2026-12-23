@@ -32,7 +32,7 @@ func (files Files) check() error {
 		return errors.New("desired authority contains no YAML files")
 	}
 	if len(files) > v2request.MaxAuthorityFiles {
-		return fmt.Errorf("desired authority has more than %d files", v2request.MaxAuthorityFiles)
+		return errTooMany
 	}
 	for name := range files {
 		if !v2request.AuthorityFile(name) {
@@ -42,13 +42,16 @@ func (files Files) check() error {
 	return nil
 }
 
+var errTooMany = fmt.Errorf("desired authority has more than %d files", v2request.MaxAuthorityFiles)
+
 // Snapshot is the authority as it was read once.
 type Snapshot struct {
 	Files Files
 	// Split is true for a directory with one file per application.
 	Split bool
-	// Ignored names the entries that are not YAML files, such as a backup copy.
-	// A .yml file is refused instead, because its author expects it to apply.
+	// Ignored names the entries that are not application files: a backup copy,
+	// but also a name or a link that the authority does not admit. Refusing them
+	// would stop every application because of one stray file.
 	Ignored []string
 
 	// hidden names the files of editors. They are kept but not reported.
@@ -110,7 +113,7 @@ func readOnce(path string) (Snapshot, error) {
 			snapshot.hidden = append(snapshot.hidden, name)
 			continue
 		}
-		if extension := filepath.Ext(name); extension != ".yaml" && extension != ".yml" {
+		if !v2request.AuthorityFile(name) || !entry.Type().IsRegular() {
 			snapshot.Ignored = append(snapshot.Ignored, name)
 			continue
 		}
@@ -122,7 +125,10 @@ func readOnce(path string) (Snapshot, error) {
 			return Snapshot{}, fmt.Errorf("%s: %w", name, err)
 		}
 	}
-	return snapshot, snapshot.Files.check()
+	if len(snapshot.Files) > v2request.MaxAuthorityFiles {
+		return Snapshot{}, errTooMany
+	}
+	return snapshot, nil
 }
 
 func readRegular(directory, name string) ([]byte, error) {
@@ -201,6 +207,26 @@ func (snapshot Snapshot) Replace(next Files) (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	return Read(snapshot.path)
+}
+
+// SetAside copies the files that next drops or changes to names that the
+// authority ignores, and returns those names.
+func (snapshot Snapshot) SetAside(next Files) ([]string, error) {
+	directory := snapshot.path
+	if !snapshot.Split {
+		directory = filepath.Dir(directory)
+	}
+	uid, gid := owner(snapshot.info)
+	copies := []string{}
+	for _, name := range slices.Sorted(maps.Keys(snapshot.Files)) {
+		if data := snapshot.Files[name]; !bytes.Equal(data, next[name]) {
+			if err := publish(filepath.Join(directory, name+".rejected"), snapshot.info.Mode().Perm()&^0o111, uid, gid, data); err != nil {
+				return nil, err
+			}
+			copies = append(copies, name+".rejected")
+		}
+	}
+	return copies, nil
 }
 
 // onlyChange returns the one file that next adds or rewrites. A single file is

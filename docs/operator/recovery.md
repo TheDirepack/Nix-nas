@@ -97,7 +97,7 @@ The repository must be reachable without the old system. A repository inside the
      restore latest --tag nas-boot-system --target /root/restore/files
    ```
 
-3. Compare the files with the new system, then copy what it needs to the target root, keeping owners and modes (`cp -a`). At least `/var/lib/nas-control-plane/nas-secrets`, `/var/lib/nas-setup`, `/etc/machine-id`, `/etc/ssh`, `/var/lib/nixos`, `/var/lib/caddy` and the configuration directory belong there. Do not copy `/etc/passwd`: NixOS writes it. The administrator that setup created is therefore missing on the new system; sign in with the recovery account.
+3. Compare the files with the new system, then copy what it needs to the target root, keeping owners and modes (`cp -a`). At least `/var/lib/nas-control-plane/nas-secrets`, `/var/lib/nas-setup`, `/etc/machine-id`, `/etc/ssh`, `/var/lib/nixos`, `/var/lib/caddy` and the configuration directory belong there. Do not copy `/etc/passwd`: NixOS writes it. The administrator that setup created is therefore missing on the new system: sign in with the recovery account. After the first unlock, `sudo nas-setup account apply --username NAME --administrator --set-password` creates it again.
 
 4. The databases are dumps below the staging directory (`/var/lib/nas-backup/staging`). Restore the Authentik database before the first unlock and the others after it, as described for each application below.
 
@@ -200,11 +200,10 @@ Restore Authentik media to its backed-up path with original ownership. Restore t
 ```bash
 sudo -u postgres dropdb --if-exists authentik
 sudo -u postgres createdb -O authentik authentik
-sudo -u postgres pg_restore \
-  --dbname=authentik \
-  --clean --if-exists --no-owner --no-privileges \
-  /path/to/authentik.dump
+sudo cat /root/restore/files/var/lib/nas-backup/staging/authentik-database/database.pgdump | sudo -u postgres pg_restore --dbname=authentik --exit-on-error
 ```
+
+The dump is read by root and passed on, because the `postgres` user cannot open files below `/root`. Do not add `--no-owner`: every table would then belong to `postgres`, and Authentik could not use its database.
 
 The exact database/user names must match the installed module configuration and backup metadata. Then run migrations before the worker/server:
 
@@ -294,7 +293,45 @@ When the repository is on the same ZFS pool, import, unlock and mount the pool b
 
 ## Syncoid replica recovery
 
-Import the destination pool read-only first when practical, inspect snapshots, and select the intended recovery point. Replicate or clone into a new dataset rather than overwriting the only surviving copy. After verifying the recovered dataset tree and the embedded Restic repository, update `nas.zfsDataset`/mount configuration as necessary and perform the normal full verification checklist.
+Import the destination pool read-only first when practical, inspect snapshots, and select the intended recovery point. Replicate or clone into a new dataset rather than overwriting the only surviving copy.
+
+When the pool of the NAS is lost, restore the replica into a new pool. A raw replica of an encrypted dataset carries the encryption, but not the mount point and the properties by which `nas-secrets activate` recognizes the dataset, so these are set again. The commands use the default names `tank`, `tank/nas` and `/tank`; replace them with `nas.zfsPool`, `nas.zfsDataset` and `nas.zfsRoot`. You need the raw ZFS key from the offline record, here as `/root/zfs-recovery-key`.
+
+1. Create the pool on the new disks, with the layout you want:
+
+   ```bash
+   sudo zpool create -o ashift=12 -O compression=zstd -O atime=off -O xattr=sa \
+     -O acltype=posixacl -O mountpoint=none tank \
+     mirror /dev/disk/by-id/DISK1 /dev/disk/by-id/DISK2
+   ```
+
+2. Copy the newest snapshot back, without mounting it:
+
+   ```bash
+   ssh backup-nas zfs list -t snapshot -o name -s creation tank/replicas/nas | tail -1
+   ssh backup-nas zfs send -w -R tank/replicas/nas@SNAPSHOT | sudo zfs receive -u tank/nas
+   ```
+
+3. For an encrypted dataset, load the key and record it. A child dataset that was replicated on its own has its own key location; the second command makes it follow its parent again:
+
+   ```bash
+   sudo zfs load-key -r -L file:///root/zfs-recovery-key tank/nas
+   sudo zfs list -H -r -o name,encryptionroot tank/nas \
+     | awk '$1 != "tank/nas" && $1 == $2 {print $1}' \
+     | xargs -r -n 1 sudo zfs change-key -i
+   sudo zfs set keylocation=file:///run/nas-secrets/zfs/dataset-key tank/nas
+   sudo zfs set org.nixos:keystore-sha256="$(sudo cat /root/zfs-recovery-key | tr -d '\n' | sha256sum | cut -d ' ' -f 1)" tank/nas
+   ```
+
+4. Set the mount point and mount the datasets with their key from KeePassXC:
+
+   ```bash
+   sudo zfs set mountpoint=/tank tank/nas
+   sudo nas-secrets activate
+   sudo zfs list -r -o name,mountpoint,mounted,keystatus tank/nas
+   ```
+
+Delete `/root/zfs-recovery-key` afterwards, and perform the full verification checklist below. The automated tests do not cover these steps: practise them in the restore drill, with a spare disk as the new pool.
 
 ## Failed Nix generation or deployment
 

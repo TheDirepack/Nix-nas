@@ -46,14 +46,12 @@ let
   ] ++ lib.optionals cfg.observability.ntfy.enable [
     { port = toString cfg.observability.ntfy.publicPort; protocol = "tcp"; }
   ];
-  ownedForwardPorts = [ ];
   zoneXml = pkgs.writeText "nas-owned-zone.xml" ''
     <zone target="default">
       <short>NixOS NAS trusted management</short>
       <description>Exact NixOS NAS owned rule set. Local mutable additions belong in a separate zone.</description>
       ${lib.concatMapStringsSep "\n" (service: ''<service name="${service}"/>'') ownedServices}
       ${lib.concatMapStringsSep "\n" (entry: ''<port port="${entry.port}" protocol="${entry.protocol}"/>'') ownedPorts}
-      ${lib.concatMapStringsSep "\n" (entry: ''<forward-port port="${entry.port}" protocol="${entry.protocol}" to-port="${entry.toPort}"/>'') ownedForwardPorts}
     </zone>
   '';
   requiredRuleChecks = lib.concatStringsSep "\n" (
@@ -69,12 +67,6 @@ let
         exit 1
       }
     '') ownedPorts)
-    ++ (map (entry: ''
-      ${firewallCmd} --zone=${lib.escapeShellArg zone} --query-forward-port=${lib.escapeShellArg "port=${entry.port}:proto=${entry.protocol}:toport=${entry.toPort}"} >/dev/null || {
-        echo "Required forward port ${entry.port}/${entry.protocol} is missing from ${zone}." >&2
-        exit 1
-      }
-    '') ownedForwardPorts)
   );
   # An owner can open a port in another zone on purpose, for example for a VPN.
   # That must not close the web interface.
@@ -89,11 +81,6 @@ let
         echo "Warning: NAS-owned port ${entry.port}/${entry.protocol} is also open in zone $other_zone." >&2
       fi
     '') ownedPorts)
-    ++ (map (entry: ''
-      if ${firewallCmd} --zone="$other_zone" --query-forward-port=${lib.escapeShellArg "port=${entry.port}:proto=${entry.protocol}:toport=${entry.toPort}"} >/dev/null 2>&1; then
-        echo "Warning: NAS-owned forward port ${entry.port}/${entry.protocol} is also open in zone $other_zone." >&2
-      fi
-    '') ownedForwardPorts)
   );
 in
 {

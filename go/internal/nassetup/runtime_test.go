@@ -171,7 +171,6 @@ func TestNoninteractiveRootRunnerDeniesNonAdminWithoutSudo(t *testing.T) {
 
 func TestInteractivePrivilegedRootModeUsesAnAccessibleSetupDirectory(t *testing.T) {
 	s, runner, _ := newTestSetup(t)
-	s.Cfg.AllowRoot = true
 	_, err := s.runInteractivePrivileged([]string{"x"}, RunOpts{})
 	mustOK(t, err)
 	if want := "env --chdir=" + filepath.Dir(s.Cfg.StatePath) + " x"; runner.lines()[0] != want {
@@ -202,12 +201,10 @@ func TestCoordinationRequiresActiveToken(t *testing.T) {
 
 func TestRequireSetupOperatorBranches(t *testing.T) {
 	s, runner, _ := newTestSetup(t)
-	s.Cfg.AllowRoot = true
 	mustOK(t, s.requireSetupOperator())
 	if len(runner.calls) != 0 {
-		t.Fatal("the Cockpit-authorized root path must not call sudo")
+		t.Fatal("root must not call sudo")
 	}
-	s.Cfg.AllowRoot = false
 	s.Euid = func() int { return 1000 }
 	s.Username = func() string { return "bob" }
 	mustErr(t, s.requireSetupOperator(), "Run mutating")
@@ -220,7 +217,6 @@ func TestRequireSetupOperatorBranches(t *testing.T) {
 
 func TestMaintainedSudoAuthorizationRootPath(t *testing.T) {
 	s, runner, _ := newTestSetup(t)
-	s.Cfg.AllowRoot = true
 	release, err := s.maintainedSudoAuthorization()
 	mustOK(t, err)
 	release()
@@ -229,7 +225,6 @@ func TestMaintainedSudoAuthorizationRootPath(t *testing.T) {
 		t.Fatal("root needs no sudo")
 	}
 	s.Euid = func() int { return 1000 }
-	s.Cfg.AllowRoot = false
 	s.Username = func() string { return BootstrapAdminUser }
 	release, err = s.maintainedSudoAuthorization()
 	mustOK(t, err)
@@ -240,7 +235,7 @@ func TestMaintainedSudoAuthorizationRootPath(t *testing.T) {
 func TestReadConfigSourceFileStdinAndErrors(t *testing.T) {
 	s, _, root := newTestSetup(t)
 	path := filepath.Join(root, "config.json")
-	valid := `{"schemaVersion":2,"storage":{"createPool":false},"accounts":[],"services":{}}`
+	valid := `{"schemaVersion":2,"storage":{"createPool":false},"accounts":[]}`
 	mustOK(t, os.WriteFile(path, []byte(valid), 0o600))
 	config, err := s.readConfigSource(path)
 	mustOK(t, err)

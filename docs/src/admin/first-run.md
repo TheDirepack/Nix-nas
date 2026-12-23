@@ -16,7 +16,7 @@ states in `nas-setup status`:
 - `journal-invalid` or `journal-unreadable`: the setup journal is damaged or
   could not be read; repair it from the console;
 - `manual-recovery-required`: a step stopped where only an operator can decide;
-- `ready`: review the exact non-secret storage, account, feature plan, and plan
+- `ready`: review the exact non-secret storage and account plan and the plan
   digest, then enter the KeePassXC database password;
 - `complete`: setup has finished. This state stays; use `sudo nas-doctor` for the
   health of the running NAS.
@@ -128,8 +128,8 @@ accounts and services. The destructive confirmation remains a separate step.
 
 For advanced preconfigured installations, copy `setup/first-run.example.json`
 and edit it outside the Nix store. The file
-may define storage creation, Authentik accounts, reserved NAS groups, and initial
-feature modes.
+may define storage creation, Authentik accounts and reserved NAS groups. Turn
+applications on or off in Cockpit after setup.
 
 Do not place plaintext passwords in the JSON file. Each account can reference a
 private password file:
@@ -264,9 +264,8 @@ The workflow prompts once for the KeePass database password. It then:
 8. creates only the ZFS-backed personal directories required by file-enabled
    accounts, leaving CopyParty ACLs and volumes authoritative;
 9. reconciles managed Syncthing objects when enabled;
-10. applies requested feature lifecycle modes;
-11. checks the mounts and the identity state; and
-12. writes a password-free completion report to
+10. checks the mounts and the identity state; and
+11. writes a password-free completion report to
     `/var/lib/nas-setup/state.json`.
 
 ## First-start commands and automation

@@ -20,7 +20,11 @@ change it, for example to a DNS name or to `name:port` when a router forwards
 an external port to the appliance's HTTPS port. Caddy, Authentik redirects and
 Cockpit's allowed origin all follow that setting, and Caddy answers no other
 name. A Managed Services V2 route with a `hostname` exposure is the only way to
-serve an application on an additional name.
+serve an application on an additional name. Authentik signs users in only on the
+name of the appliance, so such a route cannot use `mode: identity`: validation
+reports `route-auth`. The application then signs its users in itself
+(`mode: upstream`), or everyone on the network may use it (`mode: public`). An
+on-demand application needs `mode: identity` and therefore a path.
 
 Cockpit is served only at `/cockpit/`; it has no TCP listener and no other
 route. CopyParty share links stay at `/share/` because CopyParty requires its
@@ -113,14 +117,13 @@ services:
     routes:
       web:
         target: {type: http, host: 127.0.0.1, port: 18080}
-        exposure: {type: hostname, hostnames: [alpha.example.test]}
+        exposure: {type: path, paths: [/alpha]}
         auth: {mode: identity}
 ```
 
 Configure the application's native server to listen on `8080`; V2 does not
 change its native listening port. For a second application, use a different
-service ID, hostname, and host port (for example `beta`, `beta.example.test`,
-and `18081`), retaining `targetPort: 8080`. Assign the appropriate
+service ID, path, and host port (for example `beta`, `/beta`, and `18081`), retaining `targetPort: 8080`. Assign the appropriate
 `application.<service>.access` group in Authentik as usual.
 
 This produces one loopback-only mapping per app (`127.0.0.1:18080:8080/tcp`

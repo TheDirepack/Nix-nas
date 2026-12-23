@@ -24,7 +24,7 @@ func runCLI(t *testing.T, s *Setup, stdin string, args ...string) (int, string, 
 func TestValidateConfigCLIOutputsSchemaTwo(t *testing.T) {
 	s, _, root := newTestSetup(t)
 	path := filepath.Join(root, "config.json")
-	mustOK(t, os.WriteFile(path, []byte(`{"schemaVersion":2,"storage":{"createPool":false},"accounts":[],"services":{}}`), 0o600))
+	mustOK(t, os.WriteFile(path, []byte(`{"schemaVersion":2,"storage":{"createPool":false},"accounts":[]}`), 0o600))
 	code, stdout, stderr := runCLI(t, s, "", "validate-config", path)
 	if code != 0 || stderr != "" {
 		t.Fatalf("%d %s", code, stderr)
@@ -145,7 +145,6 @@ func sentAccount(t *testing.T, runner *fakeRunner) (map[string]any, string) {
 
 func TestAccountApplyCreatesWithDefaultsAndPasswordFromStdin(t *testing.T) {
 	s, runner, _ := newTestSetup(t)
-	s.Cfg.AllowRoot = true
 	accountHost(runner, "")
 	code, stdout, stderr := runCLI(t, s, "alice-password-1\n", "account", "apply", "--username", "alice", "--password-stdin")
 	if code != 0 {
@@ -172,7 +171,6 @@ func TestAccountApplyCreatesWithDefaultsAndPasswordFromStdin(t *testing.T) {
 
 func TestAccountApplyKeepsExistingRolesAndAddsAdministrator(t *testing.T) {
 	s, runner, _ := newTestSetup(t)
-	s.Cfg.AllowRoot = true
 	accountHost(runner, `{"username":"alice","name":"Alice","email":"a@example.test","active":true,"groups":["nas_users"],"attributes":{}}`)
 	code, _, stderr := runCLI(t, s, "", "account", "apply", "--username", "alice", "--administrator")
 	if code != 0 {
@@ -187,7 +185,6 @@ func TestAccountApplyKeepsExistingRolesAndAddsAdministrator(t *testing.T) {
 
 func TestAccountApplyDisabledCollapsesRolesAndRejectsCombinations(t *testing.T) {
 	s, runner, _ := newTestSetup(t)
-	s.Cfg.AllowRoot = true
 	accountHost(runner, `{"username":"alice","name":"Alice","email":"a@example.test","active":true,"groups":["nas_users"],"attributes":{}}`)
 	code, _, stderr := runCLI(t, s, "", "account", "apply", "--username", "alice", "--disabled")
 	if code != 0 {
@@ -215,7 +212,6 @@ func TestAccountApplyDisabledCollapsesRolesAndRejectsCombinations(t *testing.T) 
 
 func TestAccountDisablePreservesUnknownFieldsAndDisablesTheAccount(t *testing.T) {
 	s, runner, _ := newTestSetup(t)
-	s.Cfg.AllowRoot = true
 	accountHost(runner, `{"username":"alice","name":"Alice","email":"a@example.test","active":true,"groups":["nas_users"],"attributes":{},"pk":7}`)
 	code, stdout, stderr := runCLI(t, s, "", "account", "disable", "alice")
 	var disabled struct {

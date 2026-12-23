@@ -14,14 +14,10 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/setupkp"
 )
 
-const testConfig = `{"schemaVersion":2,"storage":{"createPool":false},"accounts":[],"services":{"syncthing":"on-demand"}}`
-
-var testServiceStatus = `{"ok":true,"schemaVersion":3,"services":[
- {"id":"syncthing","available":true,"allowedModes":["off","on-demand","always"],"requestedMode":"on-demand"},
- {"id":"copyparty","available":true,"allowedModes":["off","always"],"requestedMode":"always"}]}`
+const testConfig = `{"schemaVersion":2,"storage":{"createPool":false},"accounts":[]}`
 
 // applianceRunner simulates the host well enough for a complete first run:
-// every command succeeds, install copies files, and the catalog answers.
+// every command succeeds, install copies files.
 func applianceRunner(t *testing.T, s *Setup, runner *fakeRunner) {
 	t.Helper()
 	runner.handler = func(argv []string, opts RunOpts, input string) (Completed, error) {
@@ -40,8 +36,6 @@ func applianceRunner(t *testing.T, s *Setup, runner *fakeRunner) {
 			mustOK(t, os.WriteFile(dst, data, 0o640))
 		case strings.HasSuffix(line, "-- nas-setup-storage"):
 			return ok(`{"createdPool":false,"createdDataset":false}`), nil
-		case strings.Contains(line, "nas-managed-services-control status"):
-			return ok(testServiceStatus), nil
 		case strings.Contains(line, "nas-identity-sync bootstrap-runtime-token"):
 			return secretOutput("runtime-token-0123456789\noutpost-token-0123456789\n"), nil
 		case strings.Contains(line, "nas-identity-sync retire-setup-application"):
@@ -75,7 +69,6 @@ type firstRunFixture struct {
 func newFirstRunFixture(t *testing.T) *firstRunFixture {
 	t.Helper()
 	s, runner, root := newTestSetup(t)
-	s.Cfg.AllowRoot = true
 	applianceRunner(t, s, runner)
 	configPath := filepath.Join(root, "first-run.json")
 	mustOK(t, os.WriteFile(configPath, []byte(testConfig), 0o600))
@@ -125,7 +118,7 @@ func TestFirstRunRunsEveryPhaseInOrderAndPublishesCompletion(t *testing.T) {
 	order := []string{"keepass-database", "bootstrap-authentik-authority", "secret-initialization", "storage", "storage-runtime-preparation",
 		"local-administrator", "identity-database-regeneration", "permanent-authentik-authority", "protected-service-activation",
 		"identity-bootstrap", "identity-runtime-token", "identity-accounts", "setup-application-retirement",
-		"bootstrap-authority-retirement", "bootstrap-linux-retirement", "share-directories", "managed-services-policy",
+		"bootstrap-authority-retirement", "bootstrap-linux-retirement", "share-directories",
 		"verification", "final-state"}
 	var started []float64
 	for _, step := range order {
@@ -372,7 +365,7 @@ func TestSetupStateMatchesIgnoresOnlyTimestamps(t *testing.T) {
 	report := setupReport{SchemaVersion: 2, Status: "complete", PlanDigest: mustDigest("a"), CompletedAt: 1, DurationSeconds: 2,
 		Storage:            storageResult{Pool: testPool, Dataset: testDataset},
 		LocalAdministrator: adminReport{Username: mustUser(t, "nasadmin")},
-		IdentityBootstrap:  json.RawMessage(`{"ok":true}`), Services: map[string]string{"demo": "always"}, ShareDirectories: []string{}}
+		IdentityBootstrap:  json.RawMessage(`{"ok":true}`), ShareDirectories: []string{}}
 	if s.setupStateMatches(report) {
 		t.Fatal("an absent state matches nothing")
 	}
@@ -383,7 +376,7 @@ func TestSetupStateMatchesIgnoresOnlyTimestamps(t *testing.T) {
 		t.Fatal("timestamps are volatile")
 	}
 	other := report
-	other.Services = map[string]string{"demo": "off"}
+	other.ShareDirectories = []string{"/tank/shares/users/other"}
 	if s.setupStateMatches(other) {
 		t.Fatal("stable fields must match")
 	}

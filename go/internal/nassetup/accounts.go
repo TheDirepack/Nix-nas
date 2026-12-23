@@ -461,29 +461,6 @@ func (s *Setup) shareDirectoriesReady(accounts []shareAccount) bool {
 	return true
 }
 
-func (s *Setup) applyServices(services map[string]string) (map[string]string, error) {
-	out := make(map[string]string, len(services))
-	for key, value := range services {
-		out[key] = value
-	}
-	if len(services) == 0 {
-		return out, nil
-	}
-	command, err := s.coordinatedChild([]string{s.Cfg.ManagedServicesControl, "set-many", "-"})
-	if err != nil {
-		return nil, err
-	}
-	encoded, err := json.Marshal(services)
-	if err != nil {
-		return nil, err
-	}
-	payload := secret.Lines(secret.FromBytes(encoded))
-	if _, err := s.runRoot(command, RunOpts{Input: &payload}); err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 // existingAccount returns the exported Authentik account, or nil when it
 // does not exist.
 func (s *Setup) existingAccount(username Username) (*exportedAccount, error) {

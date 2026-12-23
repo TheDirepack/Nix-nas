@@ -307,9 +307,6 @@ func (s *Setup) firstStartStatus(configSource string) (firstStartStatus, error) 
 		return problem("configuration-missing", "Create the storage plan in the first-start wizard, or supply a reviewed first-run JSON file.")
 	}
 	config, err := s.readConfigSource(configSource)
-	if err == nil {
-		err = s.validateServiceRequest(config.Services)
-	}
 	if err != nil {
 		return problem("configuration-invalid", err.Error())
 	}
@@ -327,7 +324,7 @@ func (s *Setup) firstStartStatus(configSource string) (firstStartStatus, error) 
 		result.PlanReplaceable = journal == nil
 		return result, nil
 	}
-	accounts, services := len(config.Accounts), len(config.Services)
+	accounts := len(config.Accounts)
 	result := baseStatus("ready", configSource)
 	result.Message = "Setup is ready to run. Open the setup wizard to continue."
 	result.PlanDigest = planDigest.String()
@@ -343,7 +340,7 @@ func (s *Setup) firstStartStatus(configSource string) (firstStartStatus, error) 
 		result.Storage.DeviceIdentities = statusIdentities(reviewed.Storage.Devices)
 	}
 	result.PlanReplaceable = journal == nil
-	result.AccountCount, result.ServiceCount = &accounts, &services
+	result.AccountCount = &accounts
 	return result, nil
 }
 

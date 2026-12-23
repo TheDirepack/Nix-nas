@@ -333,17 +333,6 @@ func (control managedControl) command(ctx context.Context, args []string, stdin 
 	if inputFile != nil {
 		defer inputFile.Close()
 	}
-	if action == "set-many" {
-		var modes map[string]string
-		if err := decodeDescriptor(io.LimitReader(input, 16<<20), &modes); err != nil || modes == nil {
-			return nil, errors.New("service mode document must map service identifiers to string modes")
-		}
-		result, err := editDesiredModes(modes, control.options)
-		if err != nil {
-			return nil, err
-		}
-		return control.complete(ctx, result, true)
-	}
 	request := documentInput{revision: args[2], json: action == "replace-json-document"}
 	if len(args) == 4 {
 		request.application = args[3]
@@ -361,7 +350,6 @@ const controlUsage = `usage: nas-managed-services-control COMMAND
   reconcile                                        apply the desired state
   document                                         print the desired state and its revision
   set SERVICE MODE                                 change one service mode
-  set-many FILE                                    change modes from a JSON object
   replace-document FILE REVISION [APPLICATION]     replace the YAML of one application
   replace-json-document FILE REVISION [APPLICATION]
                                                    replace one application, or everything, from JSON
@@ -378,7 +366,7 @@ var controlArguments = map[string]struct {
 	changes            bool
 }{
 	"status": {1, 1, 0, false}, "document": {1, 1, 0, false},
-	"reconcile": {1, 1, 0, true}, "apply": {1, 1, 0, true}, "set": {3, 3, 0, true}, "set-many": {2, 2, 0, true},
+	"reconcile": {1, 1, 0, true}, "apply": {1, 1, 0, true}, "set": {3, 3, 0, true},
 	"replace-document": {3, 4, 2, true}, "replace-json-document": {3, 4, 2, true},
 	"remove-application": {3, 3, 1, true}, "split": {2, 2, 1, true},
 }

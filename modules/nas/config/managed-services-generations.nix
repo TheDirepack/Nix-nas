@@ -14,10 +14,5 @@
       PathChanged = "/run/nas-control/applied";
       Unit = "nas-managed-services-authentik-reconcile.service";
     };
-
-    # Native per-route systemd sockets replaced the authorization-free Python
-    # wake HTTP service. Caddy authenticates first and then connects directly to
-    # the generated activation socket.
-    systemd.services.caddy.requires = lib.mkOverride 900 [ "nas-caddy-bootstrap.service" ];
   };
 }

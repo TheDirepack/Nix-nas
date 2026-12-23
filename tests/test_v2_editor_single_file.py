@@ -64,12 +64,13 @@ class V2SingleFileEditorTests(unittest.TestCase):
             self.assertIn("operator comment survives field edits", text)
             self.assertIn("name: Changed", text)
 
-    def test_directory_authority_needs_application_files(self) -> None:
+    def test_an_empty_directory_can_be_opened_and_says_why_it_does_not_apply(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             desired = pathlib.Path(raw) / "services"
             desired.mkdir()
-            with self.assertRaisesRegex(editor.ManagedServicesEditorError, "contains no YAML files"):
-                editor.read_document(desired_path=desired, schema_path=SCHEMA)
+            result = editor.read_document(desired_path=desired, schema_path=SCHEMA)
+            self.assertEqual(result["files"], [])
+            self.assertIn("contains no YAML files", result["error"])
 
 
 if __name__ == "__main__":

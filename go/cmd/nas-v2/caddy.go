@@ -309,21 +309,6 @@ func (policy caddyPolicy) writeHostnameSite(out *strings.Builder, placements []c
 	for _, line := range policy.probes {
 		fmt.Fprintf(out, "  %s\n", line)
 	}
-	for _, placement := range placements {
-		if placement.route.AuthMode != "identity" {
-			continue
-		}
-		fmt.Fprintf(out, `  @authentik_outpost path "/outpost.goauthentik.io/*"
-  handle @authentik_outpost {
-    reverse_proxy %s {
-      header_up Host {http.request.host}
-      header_up X-Forwarded-Proto https
-      header_up X-Forwarded-For {remote_host}
-    }
-  }
-`, policy.upstream)
-		break
-	}
 	for i, placement := range placements {
 		if err := policy.writeRoute(out, placement, "hostpath_"+strconv.Itoa(start+i)); err != nil {
 			return err
@@ -351,6 +336,10 @@ func locateCaddyRoutes(state caddyEffective, lanHost string) ([]caddyPlacement, 
 				locations = append(locations, caddyPlacement{route: route, path: path})
 			}
 		case "hostname":
+			// The sign-in outpost answers only on the appliance site.
+			if route.AuthMode == "identity" {
+				return nil, errors.New("a hostname route cannot use identity authentication")
+			}
 			for _, hostname := range route.Exposure.Hostnames {
 				if !inputrule.Hostname(hostname) {
 					return nil, fmt.Errorf("invalid route hostname %q", hostname)

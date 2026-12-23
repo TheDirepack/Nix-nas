@@ -152,6 +152,9 @@ func (registry routeRegistry) add(serviceID, routeID string, route object, capab
 		}
 		return nil
 	}
+	if mode == "identity" {
+		return policyError("route-auth", location+".auth.mode", "Authentik signs users in only on the hostname of the appliance: use a path exposure, or let the application sign its users in with the mode upstream")
+	}
 	pathLocation := location + ".exposure.path"
 	canonical, err := canonicalRoute(exposure["path"].(string), pathLocation)
 	if err != nil {

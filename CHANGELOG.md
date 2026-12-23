@@ -46,6 +46,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Breaking:** the setup file is read until setup is complete and has no effect afterwards. The states `configuration-changed` and `state-drift`, the service `nas-first-start-refresh`, the setting `deactivateMissingManagedAccounts` and the command `nas-identity-sync plan-accounts` are gone. `nas-doctor` checks a running NAS.
 - The setup page follows its job in one place, keeps its authorization while it is open, and signs in again when the session ended.
 - `nas-update` no longer runs a script of the fetched revision as `root`, and refuses an `http://` or `git://` upstream (#240).
+- **Breaking:** the setup file has no `services`. Applications are added after setup, each in its own file.
+- **Breaking:** a route with a `hostname` exposure cannot use `mode: identity`. Authentik signs users in only on the name of the NAS, so such a route never worked.
+- Container images and storage are on the data pool with or without `nas.virtualization.enable`, and unused images are removed in both cases.
+- `nas-setup` accepts `root`. After the loss of the system disk, the administrator that it asked for no longer exists.
 
 ### Added
 
@@ -90,7 +94,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - `allowedEgress` also reaches addresses in the LAN. The rule for the LAN dropped them first.
 - A job that runs no longer blocks an edit of the applications; a changed job starts again with its new definition.
-- A document that cannot be read is rolled back like any other bad edit. The run stopped before its rollback was armed.
+- A document that cannot be read is rolled back like any other bad edit, and the edit is kept beside it as `<name>.rejected`. The run stopped before its rollback was armed.
+- A file in `/var/lib/nas-control/services/` that is not an application file, such as `notes.yml`, is ignored with a warning. It stopped every application.
+- The recovery guide restores the Authentik database with its owner; Authentik could not use it otherwise. It also says how to unlock a replica in a new pool.
+- A backup job of the runtime `python`, or of an image with its own user, can write its dump.
+- Attachments in Vaultwarden can be downloaded with the Bitwarden apps.
+- An update on an unlocked NAS no longer gives Authentik the credentials of a locked one.
+- The proxy starts when the applications could not be applied but the previous ones still run.
+- The shipped example setup files are valid.
+- The application editor sets the right type after a change of the variant.
 - An update of the NAS no longer restarts every virtual machine.
 - `nas-update` removes the record of an interrupted run when the requested version is already active.
 - Syncthing objects of two interrupted synchronizations in a row stay under management.

@@ -368,6 +368,9 @@ func (options managedApply) run(ctx context.Context, stderr io.Writer) (err erro
 	if err != nil {
 		return err
 	}
+	if len(snapshot.Ignored) != 0 {
+		fmt.Fprintf(stderr, "V2 reconcile: ignored %s in %s; an application file is a regular file with a name like my-app.yaml\n", strings.Join(snapshot.Ignored, ", "), options.spec)
+	}
 	if err := checkBudgetRevision(snapshot.Revision(), options.budget); err != nil {
 		return err
 	}

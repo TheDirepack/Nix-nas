@@ -182,7 +182,6 @@ export function setupModel(data = {}) {
       planDigest: "",
       storage: {},
       accountCount: 0,
-      serviceCount: 0,
       destructiveRequired: false,
       journal: null,
     };
@@ -203,7 +202,6 @@ export function setupModel(data = {}) {
     planDigest: firstStart.planDigest || setup.setupState?.planDigest || "",
     storage: firstStart.storage || {},
     accountCount: Number(firstStart.accountCount || 0),
-    serviceCount: Number(firstStart.serviceCount || 0),
     destructiveRequired: firstStart.requiresDestructiveConfirmation === true,
     journal:
       setup.setupJournal && typeof setup.setupJournal === "object" ? setup.setupJournal : null,

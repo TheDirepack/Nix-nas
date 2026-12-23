@@ -191,7 +191,8 @@ class LockedSelectionTests(unittest.TestCase):
         harness.run(setup_complete=True, unlocked=True)
         (harness.root / "services/photos.yaml").write_text("# unrecorded edit\nschemaVersion: 3\n", encoding="utf-8")
         completed = harness.run(setup_complete=True, unlocked=True)
-        self.assertEqual(completed.returncode, 1, completed.stderr)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn("stay in use", completed.stderr)
         self.assertEqual(harness.active.read_text(encoding="utf-8"), "import FULL\n")
         self.assertFalse(any("reload" in call for call in harness.calls()))
 

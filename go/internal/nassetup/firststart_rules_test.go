@@ -251,7 +251,6 @@ func TestEnablingADisabledAccountNeedsARole(t *testing.T) {
 		}
 		return ok(`{}`), nil
 	}
-	s.Cfg.AllowRoot = true
 	enabled := true
 	_, err := s.oneAccount(AccountApplyArgs{Username: "alice", Active: &enabled})
 	mustErr(t, err, "Combine --enabled with --group")

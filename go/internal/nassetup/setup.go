@@ -286,7 +286,7 @@ func (s *Setup) runAdmin(argv []string, opts RunOpts) (Completed, error) {
 }
 
 func (s *Setup) runInteractivePrivileged(argv []string, opts RunOpts) (Completed, error) {
-	if s.Euid() == 0 && s.Cfg.AllowRoot {
+	if s.Euid() == 0 {
 		return s.run(append([]string{"env", "--chdir=" + dirOf(s.Cfg.StatePath)}, argv...), opts)
 	}
 	return s.runAdmin(argv, opts)
@@ -331,17 +331,16 @@ func (s *Setup) runRootNoninteractive(argv []string, opts RunOpts) (Completed, e
 	return s.run(append([]string{"sudo", "-n", "--"}, argv...), opts)
 }
 
-// requireSetupOperator admits only the configured administrator, or root on
-// the Cockpit-authorized worker path.
+// requireSetupOperator admits root, which needs no further authority, and the
+// configured administrator, who can be missing on a new system disk.
 func (s *Setup) requireSetupOperator() error {
-	current := s.currentUsername()
-	if s.Euid() == 0 && s.Cfg.AllowRoot {
-		s.progress("using Cockpit-authorized root setup execution")
+	if s.Euid() == 0 {
 		return nil
 	}
+	current := s.currentUsername()
 	administrator := s.localAdministratorUsername()
 	if current != administrator {
-		return setupErrorf("Run mutating nas-setup commands as the configured local administrator %q, not %q.", administrator, current)
+		return setupErrorf("Run mutating nas-setup commands as root or as the configured local administrator %q, not %q.", administrator, current)
 	}
 	s.progress("validating local administrator sudo authorization")
 	_, err := s.run([]string{"sudo", "-v"}, RunOpts{NoCapture: true})

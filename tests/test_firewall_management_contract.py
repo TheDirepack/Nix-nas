@@ -45,7 +45,7 @@ class FirewallManagementContractTests(unittest.TestCase):
         self.assertEqual(set(go), nix_management())
 
     def test_zone_forwards_nothing(self) -> None:
-        self.assertIn("ownedForwardPorts = [ ];", NIX.read_text(encoding="utf-8"))
+        self.assertNotIn("forward-port", NIX.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

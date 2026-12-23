@@ -398,8 +398,13 @@ class V2HistoryTests(unittest.TestCase):
             authority.write_text("schemaVersion: 3\nservices: {broken: {}}\n", encoding="utf-8")
             digest = hashlib.sha256(authority.read_bytes()).hexdigest()
             invalid = history.restore_applied(failed_commit=applied, attempted=digest, **paths)
-            self.assertEqual((invalid["superseded"], invalid["retry"]), (True, False))
-            self.assertTrue(history.restore_applied(failed_commit=applied, attempted="0" * 64, **paths)["retry"])
+            self.assertEqual((invalid["superseded"], invalid["retry"]), (False, True))
+            self.assertNotIn("broken", authority.read_text(encoding="utf-8"))
+            self.assertIn("broken", (root / invalid["rejected"][0]).read_text(encoding="utf-8"))
+            # A newer edit stays.
+            authority.write_text("schemaVersion: 3\nservices: {broken: {}}\n", encoding="utf-8")
+            newer = history.restore_applied(failed_commit=applied, attempted="0" * 64, **paths)
+            self.assertEqual((newer["superseded"], newer["retry"]), (True, True))
             self.assertIn("broken", authority.read_text(encoding="utf-8"))
             # A failed revision is replaced, and that is worth one more apply.
             failed = history.record_desired(**paths)["head"]

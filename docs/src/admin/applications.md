@@ -13,6 +13,8 @@ Each application is one YAML file in `/var/lib/nas-control/services/`. Edit it i
 | `vm` | A virtual machine |
 | `systemd` | A unit that the NixOS configuration already provides |
 
+Only files with the name `<id>.yaml` are read; others are ignored with a warning. When an edit cannot be applied, the last working version comes back and your edit is kept beside it as `<id>.yaml.rejected`.
+
 A command that is none of these belongs in the NixOS configuration as a unit.
 
 ## Add a Python application

@@ -9,6 +9,5 @@
       "groups": ["nas_users"],
       "attributes": {}
     }
-  ],
-  "deactivateMissingManagedAccounts": false
+  ]
 }

@@ -138,3 +138,16 @@ test("obsolete branch-specific properties are removed", () => {
   assert.equal(migrated.type, "systemd");
   assert.ok(typeof migrated.unit === "string");
 });
+
+test("a const wins over a default and a variant change drops a value it does not list", () => {
+  assert.equal(defaultValue({}, {const: "b", default: "a"}), "b");
+  const target = {
+    oneOf: [
+      {required: ["type"], properties: {type: {enum: ["http", "https"]}}},
+      {required: ["type"], properties: {type: {const: "unix-http"}}},
+    ],
+  };
+  assert.deepEqual(migrateVariantValue({}, target, {type: "unix-http"}, 0), {type: "http"});
+  assert.deepEqual(migrateVariantValue({}, target, {type: "https"}, 0), {type: "https"});
+  assert.deepEqual(migrateVariantValue({}, target, {type: "https"}, 1), {type: "unix-http"});
+});

@@ -116,4 +116,5 @@ connection does not undo changes or necessarily stop independent jobs.
 Applications served under paths on the same hostname as Cockpit and Authentik
 share their browser origin. Treat those applications as trusted browser code;
 path-specific access groups do not isolate their scripts. Use separate V2
-hostname exposures for applications that need a different browser trust boundary.
+hostname exposures for applications that need a different browser trust boundary;
+those applications sign their users in themselves.

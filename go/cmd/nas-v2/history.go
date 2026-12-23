@@ -360,8 +360,8 @@ func (history desiredHistory) readRefs(ctx context.Context) (historyRefs, error)
 
 // restore returns the authority to the last applied revision. The result says
 // in retry whether another apply can do better than the failed one. attempted
-// is the digest of the files that the failed apply read; an edit that did not
-// compile has no revision of its own.
+// is the digest of the files that the failed apply read. An edit that did not
+// compile has no revision, so its files are kept next to the restored ones.
 func (history desiredHistory) restore(ctx context.Context, failed, attempted, message string) (map[string]any, error) {
 	applied, err := history.revision(ctx, appliedRef)
 	if err != nil {
@@ -378,14 +378,18 @@ func (history desiredHistory) restore(ctx context.Context, failed, attempted, me
 	if err != nil {
 		return nil, err
 	}
+	refused := false
 	if failed != "" {
 		failedSnapshot, err := history.snapshot(ctx, failed)
 		if err != nil {
 			return nil, err
 		}
 		if !failedSnapshot.Equal(current.Files) {
-			return map[string]any{"ok": true, "changed": false, "superseded": true, "retry": current.Revision() != attempted, "failedCommit": failed,
-				"restoredFrom": nil, "applied": applied, "head": nullRevision(head)}, nil
+			if current.Revision() != attempted {
+				return map[string]any{"ok": true, "changed": false, "superseded": true, "retry": true, "failedCommit": failed,
+					"restoredFrom": nil, "applied": applied, "head": nullRevision(head)}, nil
+			}
+			refused = true
 		}
 	}
 	previous, err := history.revision(ctx, previousAppliedRef)
@@ -393,14 +397,14 @@ func (history desiredHistory) restore(ctx context.Context, failed, attempted, me
 		return nil, err
 	}
 	target := applied
-	if failed == applied && previous != "" {
+	if !refused && failed == applied && previous != "" {
 		target = previous
 	}
 	snapshot, err := history.snapshot(ctx, target)
 	if err != nil {
 		return nil, err
 	}
-	if failed == applied && previous == "" {
+	if !refused && failed == applied && previous == "" {
 		// The files are the ones that worked before, so the cause lies elsewhere.
 		return map[string]any{"ok": true, "changed": false, "superseded": false, "retry": false, "failedCommit": failed,
 			"restoredFrom": applied, "head": nullRevision(head)}, nil
@@ -421,6 +425,12 @@ func (history desiredHistory) restore(ctx context.Context, failed, attempted, me
 		}
 	}
 	changed := !current.Files.Equal(snapshot)
+	rejected := []string{}
+	if refused {
+		if rejected, err = current.SetAside(snapshot); err != nil {
+			return nil, err
+		}
+	}
 	restored := current
 	if changed {
 		if restored, err = current.Replace(snapshot); err != nil {
@@ -459,7 +469,7 @@ func (history desiredHistory) restore(ctx context.Context, failed, attempted, me
 		}
 	}
 	return map[string]any{"ok": true, "changed": changed || next != head, "superseded": false,
-		"retry": changed || next != head || target != applied, "failedCommit": nullRevision(failed),
+		"retry": changed || next != head || target != applied, "failedCommit": nullRevision(failed), "rejected": rejected,
 		"restoredFrom": target, "head": next}, nil
 }
 

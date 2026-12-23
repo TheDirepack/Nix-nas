@@ -62,7 +62,6 @@ type canonicalPlan struct {
 	SchemaVersion int                `json:"schemaVersion"`
 	Storage       canonicalStorage   `json:"storage"`
 	Accounts      []canonicalAccount `json:"accounts"`
-	Services      map[string]string  `json:"services"`
 }
 
 // canonicalSetupPlan renders config with the storage devices by path. With
@@ -91,10 +90,6 @@ func (s *Setup) canonicalSetupPlan(config *setupconfig.Config, captureDisks bool
 			Topology: config.Storage.Topology, WipeDevices: config.Storage.WipeDevices, Ashift: config.Storage.Ashift,
 		},
 		Accounts: []canonicalAccount{},
-		Services: map[string]string{},
-	}
-	for id, mode := range config.Services {
-		plan.Services[id] = mode
 	}
 	for _, account := range config.Accounts {
 		item, err := planFromConfig(account)

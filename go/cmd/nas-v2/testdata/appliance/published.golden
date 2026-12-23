@@ -75,38 +75,8 @@
       }
     }
   }
-  @v2_console_main_path_1 path "/console" "/console/*"
-  handle @v2_console_main_path_1 {
-    route {
-      request_header -Remote-User
-      request_header -Remote-Groups
-      request_header -Remote-Name
-      request_header -Remote-Email
-      request_header -Remote-UID
-      request_header -Remote-Role
-      request_header -X-Authentik-Username
-      request_header -X-Authentik-Groups
-      request_header -X-Authentik-Name
-      request_header -X-Authentik-Email
-      request_header -X-Authentik-Uid
-      request_header -X-Authentik-Jwt
-      request_header -X-Authentik-Entitlements
-      request_header -X-Authentik-Meta-Outpost
-      request_header -X-Authentik-Meta-App
-      request_header -X-Authentik-Meta-Provider
-      request_header -X-Authentik-Meta-User
-      request_header -X-Authentik-Meta-Is-Superuser
-      request_header -X-Authentik-Role
-      request_header -X-Authentik-Meta-Jwks
-      request_header -X-Authentik-Meta-Version
-      request_header -Remote_*
-      request_header -X_Authentik_*
-      reverse_proxy 127.0.0.1:9090 {
-      }
-    }
-  }
-  @v2_reports_main_path_2 path "/reports" "/reports/*"
-  handle @v2_reports_main_path_2 {
+  @v2_reports_main_path_1 path "/reports" "/reports/*"
+  handle @v2_reports_main_path_1 {
     route {
       request_header -Remote-User
       request_header -Remote-Groups
@@ -174,6 +144,79 @@
       request_header Remote-Email {http.request.header.X-Authentik-Email}
       request_header Remote-UID {http.request.header.X-Authentik-Uid}
       reverse_proxy 127.0.0.1:8070 {
+        stream_timeout 8h
+      }
+    }
+  }
+  @v2_office_main_path_2 path "/office" "/office/*"
+  handle @v2_office_main_path_2 {
+    route {
+      request_header -Remote-User
+      request_header -Remote-Groups
+      request_header -Remote-Name
+      request_header -Remote-Email
+      request_header -Remote-UID
+      request_header -Remote-Role
+      request_header -X-Authentik-Username
+      request_header -X-Authentik-Groups
+      request_header -X-Authentik-Name
+      request_header -X-Authentik-Email
+      request_header -X-Authentik-Uid
+      request_header -X-Authentik-Jwt
+      request_header -X-Authentik-Entitlements
+      request_header -X-Authentik-Meta-Outpost
+      request_header -X-Authentik-Meta-App
+      request_header -X-Authentik-Meta-Provider
+      request_header -X-Authentik-Meta-User
+      request_header -X-Authentik-Meta-Is-Superuser
+      request_header -X-Authentik-Role
+      request_header -X-Authentik-Meta-Jwks
+      request_header -X-Authentik-Meta-Version
+      request_header -Remote_*
+      request_header -X_Authentik_*
+      request_header -Remote-User
+      request_header -Remote-Groups
+      request_header -Remote-Name
+      request_header -Remote-Email
+      request_header -Remote-UID
+      request_header -Remote-Role
+      request_header -X-Authentik-Username
+      request_header -X-Authentik-Groups
+      request_header -X-Authentik-Name
+      request_header -X-Authentik-Email
+      request_header -X-Authentik-Uid
+      request_header -X-Authentik-Jwt
+      request_header -X-Authentik-Entitlements
+      request_header -X-Authentik-Meta-Outpost
+      request_header -X-Authentik-Meta-App
+      request_header -X-Authentik-Meta-Provider
+      request_header -X-Authentik-Meta-User
+      request_header -X-Authentik-Meta-Is-Superuser
+      request_header -X-Authentik-Role
+      request_header -X-Authentik-Meta-Jwks
+      request_header -X-Authentik-Meta-Version
+      request_header -Remote_*
+      request_header -X_Authentik_*
+      forward_auth 127.0.0.1:1022 {
+        uri "/outpost.goauthentik.io/auth/caddy"
+        header_up X-Original-URL {http.request.scheme}://{http.request.hostport}{http.request.orig_uri}
+        header_up X-Forwarded-Proto {scheme}
+        header_up X-Forwarded-Host {http.request.hostport}
+        header_up X-Forwarded-Uri {uri}
+        copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Name X-Authentik-Email X-Authentik-Uid
+      }
+      @v2_office_main_missing_identity not header X-Authentik-Username *
+      respond @v2_office_main_missing_identity 403
+      @v2_office_main_missing_capability {
+        not header_regexp X-Authentik-Groups "(^|[|])(application[.]office[.]access|nas_admin)([|]|$)"
+      }
+      respond @v2_office_main_missing_capability 403
+      request_header Remote-User {http.request.header.X-Authentik-Username}
+      request_header Remote-Groups {http.request.header.X-Authentik-Groups}
+      request_header Remote-Name {http.request.header.X-Authentik-Name}
+      request_header Remote-Email {http.request.header.X-Authentik-Email}
+      request_header Remote-UID {http.request.header.X-Authentik-Uid}
+      reverse_proxy unix//run/nas-control/activate/office-main.sock {
         stream_timeout 8h
       }
     }
@@ -256,7 +299,7 @@
   }
 }
 
-https://office.nas.test {
+https://console.nas.test {
   tls internal
   header {
     -Server
@@ -268,16 +311,8 @@ https://office.nas.test {
   handle @nas_probe {
     respond 405
   }
-  @authentik_outpost path "/outpost.goauthentik.io/*"
-  handle @authentik_outpost {
-    reverse_proxy 127.0.0.1:1022 {
-      header_up Host {http.request.host}
-      header_up X-Forwarded-Proto https
-      header_up X-Forwarded-For {remote_host}
-    }
-  }
-  @v2_office_main_hostpath_0 path "/*"
-  handle @v2_office_main_hostpath_0 {
+  @v2_console_main_hostpath_0 path "/*"
+  handle @v2_console_main_hostpath_0 {
     route {
       request_header -Remote-User
       request_header -Remote-Groups
@@ -302,50 +337,7 @@ https://office.nas.test {
       request_header -X-Authentik-Meta-Version
       request_header -Remote_*
       request_header -X_Authentik_*
-      request_header -Remote-User
-      request_header -Remote-Groups
-      request_header -Remote-Name
-      request_header -Remote-Email
-      request_header -Remote-UID
-      request_header -Remote-Role
-      request_header -X-Authentik-Username
-      request_header -X-Authentik-Groups
-      request_header -X-Authentik-Name
-      request_header -X-Authentik-Email
-      request_header -X-Authentik-Uid
-      request_header -X-Authentik-Jwt
-      request_header -X-Authentik-Entitlements
-      request_header -X-Authentik-Meta-Outpost
-      request_header -X-Authentik-Meta-App
-      request_header -X-Authentik-Meta-Provider
-      request_header -X-Authentik-Meta-User
-      request_header -X-Authentik-Meta-Is-Superuser
-      request_header -X-Authentik-Role
-      request_header -X-Authentik-Meta-Jwks
-      request_header -X-Authentik-Meta-Version
-      request_header -Remote_*
-      request_header -X_Authentik_*
-      forward_auth 127.0.0.1:1022 {
-        uri "/outpost.goauthentik.io/auth/caddy"
-        header_up X-Original-URL {http.request.scheme}://{http.request.hostport}{http.request.orig_uri}
-        header_up X-Forwarded-Proto {scheme}
-        header_up X-Forwarded-Host {http.request.hostport}
-        header_up X-Forwarded-Uri {uri}
-        copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Name X-Authentik-Email X-Authentik-Uid
-      }
-      @v2_office_main_missing_identity not header X-Authentik-Username *
-      respond @v2_office_main_missing_identity 403
-      @v2_office_main_missing_capability {
-        not header_regexp X-Authentik-Groups "(^|[|])(application[.]office[.]access|nas_admin)([|]|$)"
-      }
-      respond @v2_office_main_missing_capability 403
-      request_header Remote-User {http.request.header.X-Authentik-Username}
-      request_header Remote-Groups {http.request.header.X-Authentik-Groups}
-      request_header Remote-Name {http.request.header.X-Authentik-Name}
-      request_header Remote-Email {http.request.header.X-Authentik-Email}
-      request_header Remote-UID {http.request.header.X-Authentik-Uid}
-      reverse_proxy unix//run/nas-control/activate/office-main.sock {
-        stream_timeout 8h
+      reverse_proxy 127.0.0.1:9090 {
       }
     }
   }
@@ -408,7 +400,7 @@ https://share.nas.test {
       "category": "Other",
       "icon": "box",
       "order": 0,
-      "url": "/console",
+      "url": "https://console.nas.test/",
       "access": {
         "mode": "upstream",
         "allow": "any",
@@ -425,7 +417,7 @@ https://share.nas.test {
       "category": "Other",
       "icon": "box",
       "order": 0,
-      "url": "https://office.nas.test/",
+      "url": "/office",
       "access": {
         "mode": "groups",
         "allow": "groups",
@@ -2368,7 +2360,7 @@ entries:
       slug: "v2-office-main"
     attrs:
       name: "Office"
-      meta_launch_url: "https://office.nas.test/"
+      meta_launch_url: "https://nas.test/office"
       provider: null
   - model: authentik_policies.policybinding
     state: present

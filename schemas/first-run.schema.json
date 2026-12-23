@@ -11,10 +11,8 @@
       "additionalProperties": false,
       "properties": {
         "createPool": {"type": "boolean"},
-        "device": {"type": "string", "pattern": "^/dev/"},
         "devices": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^/dev/"}},
         "topology": {"enum": ["single", "stripe", "mirror", "raidz1", "raidz2", "raidz3"]},
-        "wipeDevice": {"type": "boolean"},
         "wipeDevices": {"type": "boolean"},
         "ashift": {"type": "integer", "minimum": 9, "maximum": 16}
       }
@@ -22,11 +20,6 @@
     "accounts": {
       "type": "array",
       "items": {"$ref": "#/$defs/setupAccount"}
-    },
-    "services": {
-      "type": "object",
-      "propertyNames": {"pattern": "^[a-z][a-z0-9-]{0,63}$"},
-      "additionalProperties": {"enum": ["off", "on-demand", "always"]}
     }
   },
   "$defs": {

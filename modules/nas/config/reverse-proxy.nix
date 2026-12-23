@@ -59,7 +59,6 @@ in
       @authentikOutpost path /outpost.goauthentik.io/*
       handle @authentikOutpost {
         reverse_proxy 127.0.0.1:${toString authentikOutpostPort} {
-          ${lib.optionalString (authentikOutpostPort == authentikPort) ''uri replace /outpost.goauthentik.io ${cfg.identity.authentikPath}outpost.goauthentik.io''}
           header_up Host {http.request.host}
           header_up X-Forwarded-Proto https
           header_up X-Forwarded-For {remote_host}

@@ -103,6 +103,7 @@ class RuntimeSelectAuthentikModeTests(unittest.TestCase):
             "${lib.escapeShellArg authentikRuntimeOutpostTokenFile}": str(runtime / "outpost-token"),
             "${lib.escapeShellArg authentikUnlockedEnvironmentFile}": str(runtime / "unlocked-environment"),
             "${lib.escapeShellArg authentikApiTokenFile}": str(root / "keepass-tree/api-token"),
+            '${lib.escapeShellArg "${secretRoot}/ready"}': str(root / "ready"),
             "/run/nas-authentik": str(runtime),
             "/var/lib/nas-setup/state.json": str(root / "state.json"),
             "${pkgs.coreutils}/bin/chown": "true",
@@ -140,6 +141,19 @@ class RuntimeSelectAuthentikModeTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual((root / "run/environment").resolve(), authentik / "environment")
             self.assertEqual((root / "run/api-token").resolve(), authentik / "api-token")
+
+    def test_an_unlocked_appliance_keeps_its_credentials(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = pathlib.Path(raw)
+            self.fixture(root, outpost=True)
+            (root / "ready").touch()
+            (root / "run").mkdir()
+            files = {name: f"{name} from KeePassXC" for name in ("environment", "api-token", "unlocked-environment")}
+            for name, content in files.items():
+                (root / "run" / name).write_text(content, encoding="utf-8")
+            result = self.run_selector(root, setup_complete=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual({path.name: path.read_text(encoding="utf-8") for path in (root / "run").iterdir()}, files)
 
     def test_locked_boot_uses_a_fresh_key_and_retires_the_superuser_token(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

@@ -194,6 +194,11 @@ func (runtime backupRuntime) prepareDump(ctx context.Context, resource backupRes
 	if err := staging.Mkdir(name, 0o700); err != nil {
 		return err
 	}
+	// The job writes as the user of its container. Only root passes the staging
+	// directory above, so no other user of the host reaches this one.
+	if err := staging.Chmod(name, 0o777); err != nil {
+		return err
+	}
 	if dump := (stagedNativeDump{nativeDump: *mapping, Source: resource.ID}); !slices.Contains(state.NativeDumps, dump) {
 		state.NativeDumps = append(state.NativeDumps, dump)
 	}

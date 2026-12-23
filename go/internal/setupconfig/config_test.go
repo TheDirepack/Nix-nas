@@ -2,6 +2,8 @@ package setupconfig
 
 import (
 	"encoding/json"
+	"errors"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -24,7 +26,6 @@ func base() map[string]any {
 		"schemaVersion": json.Number("2"),
 		"storage":       map[string]any{"createPool": false},
 		"accounts":      []any{},
-		"services":      map[string]any{},
 	}
 }
 
@@ -49,13 +50,12 @@ func wantError(t *testing.T, err error, substring string) {
 
 func TestConfigIsV2NativeAndRejectsFeatures(t *testing.T) {
 	raw := decode(t, `{"schemaVersion":2,"storage":{"createPool":false},
-		"accounts":[{"username":"alice","name":"Alice","email":"alice@example.test","groups":["nas_users"]}],
-		"services":{"syncthing":"on-demand"}}`)
+		"accounts":[{"username":"alice","name":"Alice","email":"alice@example.test","groups":["nas_users"]}]}`)
 	value, err := NormalizeConfig(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if value.SchemaVersion != 2 || !reflect.DeepEqual(value.Services, map[string]string{"syncthing": "on-demand"}) {
+	if value.SchemaVersion != 2 {
 		t.Fatalf("unexpected config %+v", value)
 	}
 	if !reflect.DeepEqual(value.Accounts[0].Groups, []string{"nas_users"}) {
@@ -302,27 +302,16 @@ func TestStorageTopologyMinimumsAndNonCreateOptions(t *testing.T) {
 	wantError(t, err, "unknown field")
 }
 
-func TestServicesContainerIdsAndModesAreClosed(t *testing.T) {
-	cases := []struct {
-		services any
-		message  string
-	}{
-		{[]any{}, "services must be an object"},
-		{map[string]any{" ": "always"}, "service id"},
-		{map[string]any{"demo": "sometimes"}, "must be one of: always, off, on-demand"},
-		{map[string]any{"syncthing": "sometimes"}, "always, off, on-demand"},
-		{map[string]any{"demo": nil}, "services.demo must be a non-empty string"},
-		{map[string]any{"demo": json.Number("1")}, "services.demo must be a non-empty string"},
+func TestTheShippedExamplesAreValid(t *testing.T) {
+	raw, err := os.ReadFile("../../../setup/first-run.example.json")
+	if errors.Is(err, os.ErrNotExist) {
+		t.Skip("the example is outside this source tree")
 	}
-	for _, c := range cases {
-		_, err := NormalizeConfig(with(func(m map[string]any) { m["services"] = c.services }))
-		wantError(t, err, c.message)
+	if err == nil {
+		_, err = ParseConfig(string(raw))
 	}
-	value, err := NormalizeConfig(with(func(m map[string]any) {
-		m["services"] = map[string]any{" demo ": " on-demand ", "b": "off", "c": "always"}
-	}))
-	if err != nil || !reflect.DeepEqual(value.Services, map[string]string{"demo": "on-demand", "b": "off", "c": "always"}) {
-		t.Fatalf("services = %v err=%v", value.Services, err)
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -350,7 +339,7 @@ func TestSetupUsernameAndDevicePayloadsFailClosed(t *testing.T) {
 }
 
 func TestParseConfigDecodesAndRejectsNonObjects(t *testing.T) {
-	value, err := ParseConfig(`{"schemaVersion":2,"storage":{"createPool":false},"accounts":[],"services":{}}`)
+	value, err := ParseConfig(`{"schemaVersion":2,"storage":{"createPool":false},"accounts":[]}`)
 	if err != nil || value.SchemaVersion != 2 {
 		t.Fatalf("value=%+v err=%v", value, err)
 	}
