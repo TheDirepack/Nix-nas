@@ -89,7 +89,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - `allowedEgress` also reaches addresses in the LAN. The rule for the LAN dropped them first.
-- A job that runs no longer blocks an edit of the applications; a changed job is stopped.
+- A job that runs no longer blocks an edit of the applications; a changed job starts again with its new definition.
 - A document that cannot be read is rolled back like any other bad edit. The run stopped before its rollback was armed.
 - An update of the NAS no longer restarts every virtual machine.
 - `nas-update` removes the record of an interrupted run when the requested version is already active.

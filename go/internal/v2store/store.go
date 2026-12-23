@@ -21,9 +21,6 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
 )
 
-// DefaultPath is the authority of an installed appliance.
-const DefaultPath = "/var/lib/nas-control/services"
-
 // Files maps file names in the authority to their exact bytes.
 type Files map[string][]byte
 

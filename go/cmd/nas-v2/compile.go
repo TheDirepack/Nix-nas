@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2store"
 )
@@ -41,7 +42,7 @@ func initialOfflineOptions() offlineOptions {
 		platform = ""
 	}
 	return offlineOptions{
-		spec:     environmentOr("NAS_V2_DESIRED", environmentOr("NAS_V2_SPEC", v2store.DefaultPath)),
+		spec:     environmentOr("NAS_V2_DESIRED", environmentOr("NAS_V2_SPEC", v2request.DefaultAuthority)),
 		schema:   environmentOr("NAS_V2_SCHEMA", "/etc/nas-control/managed-services-v3.schema.json"),
 		platform: platform,
 	}

@@ -468,7 +468,7 @@ func (systemctl reconcileSystemctl) state(ctx context.Context, unit string) stri
 
 // interruptible reports whether a unit that is starting has no stable state to
 // wait for: a job that runs, or a unit that fails and that systemd restarts. The
-// apply that changes it stops it.
+// apply that changes it restarts it.
 func (systemctl reconcileSystemctl) interruptible(ctx context.Context, unit string) bool {
 	output, _, code, err := systemctl.run(ctx, systemctlReconcileTimeout, "show", "--property=Type,ActiveState,SubState,NRestarts", unit)
 	if err != nil || code != 0 {

@@ -480,7 +480,7 @@ func runHistory(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	var history desiredHistory
 	flags := flag.NewFlagSet("history", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	flags.StringVar(&history.authority, "authority", v2store.DefaultPath, "desired-state authority")
+	flags.StringVar(&history.authority, "authority", v2request.DefaultAuthority, "desired-state authority")
 	flags.StringVar(&history.repository, "repository", "/var/lib/nas-control/config-history.git", "bare Git history repository")
 	flags.StringVar(&history.git, "git-bin", "git", "Git executable")
 	commit := flags.String("commit", "", "revision to mark or acknowledge")

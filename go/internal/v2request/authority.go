@@ -1,6 +1,8 @@
 package v2request
 
 const (
+	// DefaultAuthority is the desired state of an installed appliance.
+	DefaultAuthority  = "/var/lib/nas-control/services"
 	MaxAuthorityFiles = 256
 	authoritySuffix   = ".yaml"
 )

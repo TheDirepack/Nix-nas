@@ -350,7 +350,7 @@ func runEditor(args []string, input io.Reader, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("editor", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	var options offlineOptions
-	flags.StringVar(&options.spec, "authority", v2store.DefaultPath, "desired-state authority")
+	flags.StringVar(&options.spec, "authority", v2request.DefaultAuthority, "desired-state authority")
 	flags.StringVar(&options.schema, "schema", "/etc/nas-control/managed-services-v3.schema.json", "V3 schema path")
 	flags.StringVar(&options.platform, "platform", "", "platform capability file")
 	expected := flags.String("revision", "", "expected authority SHA-256")
