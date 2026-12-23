@@ -402,6 +402,18 @@ wait_active nas-cockpit-sso.service
 [[ -S /run/nas-cockpit-sso/ws.sock ]] || fail "Cockpit permissioned Unix listener is missing"
 ! ss -ltnp | grep -F 'cockpit-ws' || fail "Unauthenticated Cockpit root bridge opened a TCP listener"
 ! ss -tln | grep -E ':9092[[:space:]]' >/dev/null || fail "Unauthenticated root Cockpit TCP listener is exposed"
+cockpit_ws_pid="$(systemctl show nas-cockpit-sso.service --property=MainPID --value)"
+cockpit_bridge_pids="$(pgrep --full '/bin/\.?cockpit-bridge')" || fail "the shared Cockpit bridge is not running"
+# shellcheck disable=SC2086  # one word per process
+kill -KILL $cockpit_bridge_pids
+cockpit_deadline=$((SECONDS + TEST_TIMEOUT))
+until cockpit_new_pid="$(systemctl show nas-cockpit-sso.service --property=MainPID --value)" &&
+  [[ "$cockpit_new_pid" != 0 && "$cockpit_new_pid" != "$cockpit_ws_pid" ]] &&
+  pgrep --full '/bin/\.?cockpit-bridge' >/dev/null; do
+  ((SECONDS < cockpit_deadline)) || fail "Cockpit did not come back after its shared bridge died"
+  sleep 1
+done
+pass "a dead Cockpit bridge restarts the shared session"
 wait_active nas-first-start.service
 systemctl show nas-first-start.service --property=RemainAfterExit --value | grep -x yes >/dev/null
 jq -e '.schemaVersion == 2 and (.status | type == "string")' /var/lib/nas-first-start/status.json >/dev/null
