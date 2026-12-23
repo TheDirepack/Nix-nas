@@ -8,12 +8,7 @@ import {
   FormSelectOption,
   Label,
 } from "@patternfly/react-core";
-import {
-  MODE_LABELS,
-  managedServiceRuntimeText,
-  managedServiceUnitState,
-  mib,
-} from "../view-model.js";
+import {modeLabel, managedServiceRuntimeText, managedServiceUnitState, mib} from "../view-model.js";
 import {StatusLabel} from "./status-label.jsx";
 
 export function ServiceCard({service, onMode, disabled}) {
@@ -25,10 +20,8 @@ export function ServiceCard({service, onMode, disabled}) {
       </CardHeader>
       <CardBody>
         <div className="nas-card-row">
-          <StatusLabel ok={service.statusLevel === "ok"}>
-            {managedServiceUnitState(service)}
-          </StatusLabel>
-          <Label>{MODE_LABELS[service.requestedMode] || service.requestedMode || "unknown"}</Label>
+          <StatusLabel level={service.statusLevel}>{managedServiceUnitState(service)}</StatusLabel>
+          <Label>{modeLabel(service, service.requestedMode)}</Label>
         </div>
         <p>{service.description || service.id}</p>
         <p className="nas-muted">{managedServiceRuntimeText(service)}</p>
@@ -47,7 +40,7 @@ export function ServiceCard({service, onMode, disabled}) {
               onChange={(_event, value) => onMode(service.id, value)}
             >
               {modes.map((mode) => (
-                <FormSelectOption key={mode} value={mode} label={MODE_LABELS[mode] || mode} />
+                <FormSelectOption key={mode} value={mode} label={modeLabel(service, mode)} />
               ))}
             </FormSelect>
           </div>

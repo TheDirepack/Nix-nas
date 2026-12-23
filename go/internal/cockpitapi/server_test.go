@@ -878,6 +878,23 @@ func TestResumeRecoversActiveJobWithAFreshCapability(t *testing.T) {
 	}
 }
 
+func TestResumeKeepsAJobWhoseStatusCannotBeRead(t *testing.T) {
+	env := newTestEnv(t)
+	_, socket := liveServer(t, env)
+	job := jobID("a")
+	_ = env.app.recordActiveSetupJob(job)
+	// A directory in place of the status file fails like a transient read error.
+	if err := os.MkdirAll(filepath.Join(env.app.Cfg.JobsDir, job.String()+".json"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := exchange(t, socket, "POST", "/setup/api/first-start/resume", nil, "{}", ""); got.status < 400 || got.status == 404 {
+		t.Fatalf("%+v", got)
+	}
+	if _, ok := env.app.readActiveSetupJob(); !ok {
+		t.Fatal("the active job was forgotten")
+	}
+}
+
 func TestResumeOfACompletedSetupIssuesARebootCapability(t *testing.T) {
 	env := newTestEnv(t)
 	complete := env.completedPrepared(t)

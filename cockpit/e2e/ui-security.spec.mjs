@@ -599,7 +599,7 @@ test("privileged action failure stays recoverable and never becomes an uncaught 
   await expect(
     page.locator(".pf-v6-c-alert__title").filter({hasText: "Operation failed"}),
   ).toBeVisible();
-  await expect(page.getByText("simulated operation rejection", {exact: true})).toBeVisible();
+  await expect(page.getByRole("dialog").getByText("simulated operation rejection")).toBeVisible();
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.getByRole("button", {name: "Cancel"}).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);

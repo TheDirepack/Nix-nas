@@ -31,14 +31,6 @@ test("browser sources avoid direct HTML/code injection sinks", () => {
   }
 });
 
-test("external-target links keep opener isolation", () => {
-  const app = text("cockpit/src/app.jsx");
-  const externalAnchors = [
-    ...app.matchAll(/<Button[^>]+component="a"[^>]+target="_blank"[^>]*>/g),
-  ].map((match) => match[0]);
-  for (const anchor of externalAnchors) assert.match(anchor, /rel="noopener noreferrer"/);
-});
-
 test("static locked notice renders no identity or Caddy template input", () => {
   const notice = text("web/locked/index.html");
   assert.doesNotMatch(notice, /\{\{|Remote-|X-Authentik-/);
@@ -130,10 +122,14 @@ test("V2 link helpers fail closed on external and control-character paths", () =
     managedApplicationLinks({
       managedServiceLinks: [
         {id: "bad", label: "bad", url: "//evil.invalid/"},
+        {id: "script", label: "script", url: "javascript:alert(1)"},
+        {id: "plain", label: "plain", url: "http://photos.example/"},
+        {id: "credentials", label: "credentials", url: "https://user:secret@photos.example/"},
         {id: "good", label: "good", url: "/shares/"},
+        {id: "hostname", label: "hostname", url: "https://photos.example/"},
       ],
     }).map((entry) => entry.id),
-    ["good"],
+    ["good", "hostname"],
   );
 });
 

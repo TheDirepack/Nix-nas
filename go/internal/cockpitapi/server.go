@@ -569,6 +569,10 @@ func (a *App) handleResume(_ Authorized) (int, any, error) {
 		return 200, response, err
 	}
 	status, err := a.firstStartJobStatus(job)
+	if errors.Is(err, errJobUnreadable) {
+		// A live worker may still own the job, so keep its record.
+		return 0, nil, err
+	}
 	if err != nil {
 		a.clearActiveSetupJob()
 		a.RevokeJobCapabilities(job)

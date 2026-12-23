@@ -60,7 +60,7 @@ const (
 )
 
 // @ requires Activated <= o && o <= TimedOut
-// @ ensures o == Activated ==> res == http.StatusOK
+// @ ensures o == Activated || o == CommitCleanupFailed ==> res == http.StatusOK
 // @ ensures o == WrongPassword ==> res == http.StatusUnauthorized
 // @ ensures o == ActivationFailed || o == RecoveryRequired ==> res == http.StatusInternalServerError
 // @ ensures o == RolledBack ==> res == http.StatusInternalServerError
@@ -68,11 +68,11 @@ const (
 // @ decreases
 func (o Outcome) status() (res int) {
 	switch o {
-	case Activated:
+	case Activated, CommitCleanupFailed:
 		return http.StatusOK
 	case WrongPassword:
 		return http.StatusUnauthorized
-	case ActivationFailed, RecoveryRequired, RollbackIncomplete, CommitCleanupFailed:
+	case ActivationFailed, RecoveryRequired, RollbackIncomplete:
 		return http.StatusInternalServerError
 	case RolledBack:
 		return http.StatusInternalServerError
@@ -93,7 +93,7 @@ func (r Result) message() string {
 	case Activated:
 		return ""
 	case WrongPassword:
-		return "The KeePass database password was not accepted."
+		return "The KeePass database could not be opened. Check the password; if it is right, the database or its key file is damaged or missing."
 	case ActivationFailed:
 		return fmt.Sprintf("Activation failed before the transaction began (status %d). Inspect the appliance journal or use the recovery console.", r.Code)
 	case RecoveryRequired:
@@ -104,7 +104,7 @@ func (r Result) message() string {
 	case RollbackIncomplete:
 		return "Activation failed and rollback was incomplete. Use the recovery console and inspect the appliance journal."
 	case CommitCleanupFailed:
-		return "Activation committed, but cleanup failed. Use the recovery console and inspect the appliance journal."
+		return "The NAS is unlocked, but temporary files of the activation could not be removed. Inspect the appliance journal."
 	case TimedOut:
 		return "Unlock timed out; the recovery state is unknown. Inspect the appliance journal and use the recovery console."
 	}
@@ -279,8 +279,8 @@ func (h *Host) RestoreLockedIdentity(ctx context.Context) {
 	}
 }
 
-// Throttle is single-flight activation with exponential delay after
-// failures. KDBX key derivation already slows each guess; this bounds how
+// Throttle is single-flight activation with exponential delay after refused
+// passwords. KDBX key derivation already slows each guess; this bounds how
 // fast an authenticated session can drive guesses through root.
 type Throttle struct {
 	mu       sync.Mutex
@@ -493,8 +493,9 @@ type statusDocument struct {
 }
 
 type unlockedDocument struct {
-	Locked   bool `json:"locked"`
-	Unlocked bool `json:"unlocked"`
+	Locked   bool   `json:"locked"`
+	Unlocked bool   `json:"unlocked"`
+	Warning  string `json:"warning,omitempty"`
 }
 
 type errorDocument struct {
@@ -602,13 +603,18 @@ func (s *Server) activate(w http.ResponseWriter, r *http.Request) {
 	req.Destroy()
 	completedAt := time.Now()
 	switch result.Outcome {
-	case Activated:
+	case Activated, CommitCleanupFailed:
 		slot.Release(true, completedAt)
 		s.Host.Log.Notice(fmt.Sprintf("nas-unlock-api: unlocked by Authentik user %q", session.User()))
-		writeJSON(w, http.StatusOK, unlockedDocument{Locked: false, Unlocked: true}, 0)
-	case WrongPassword, ActivationFailed, RecoveryRequired, RolledBack, RollbackIncomplete, CommitCleanupFailed, TimedOut:
+		writeJSON(w, http.StatusOK, unlockedDocument{Locked: false, Unlocked: true, Warning: result.message()}, 0)
+	case WrongPassword:
 		s.Host.RestoreLockedIdentity(context.WithoutCancel(r.Context()))
 		slot.Release(false, completedAt)
+		writeError(w, reject(result.Outcome.status(), result.message()))
+	case ActivationFailed, RecoveryRequired, RolledBack, RollbackIncomplete, TimedOut:
+		// The password was accepted; only refused passwords earn a delay.
+		s.Host.RestoreLockedIdentity(context.WithoutCancel(r.Context()))
+		slot.abandon()
 		writeError(w, reject(result.Outcome.status(), result.message()))
 	}
 }

@@ -54,7 +54,8 @@ var hostJobs = map[string]syspath.Unit{
 	"zfs-replication":       syspath.MustUnit("nas-syncoid.service"),
 }
 
-// RunAction starts protected-restart, a job of the appliance or an enabled V2 job.
+// RunAction restarts the protected services, or starts a job of the appliance
+// or an enabled V2 job. A job can run for hours, so only its start is awaited.
 func (a *App) RunAction(name ActionName) (ActionResult, error) {
 	var command []string
 	var timeout int
@@ -67,7 +68,7 @@ func (a *App) RunAction(name ActionName) (ActionResult, error) {
 		}
 		command, timeout = []string{"systemctl", "start", "nas-protected-restart.service"}, 300
 	} else if unit, found := hostJobs[name.s]; found {
-		command, timeout = []string{"systemctl", "start", unit.String()}, 21600
+		command, timeout = []string{"systemctl", "start", "--no-block", unit.String()}, 60
 	} else {
 		var owner *syspath.Unit
 		for _, job := range a.managedServicesStatus().jobs {
@@ -80,7 +81,7 @@ func (a *App) RunAction(name ActionName) (ActionResult, error) {
 		if owner == nil {
 			return ActionResult{}, apiErrorf("Unknown action: %s", name)
 		}
-		command, timeout = []string{"systemctl", "start", owner.String()}, 21600
+		command, timeout = []string{"systemctl", "start", "--no-block", owner.String()}, 60
 	}
 	result, err := a.runChecked(command, nascommon.RunOptions{Timeout: seconds(timeout)})
 	if err != nil {

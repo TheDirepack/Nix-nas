@@ -10,7 +10,7 @@ export function useMutation(refresh) {
   const active = useRef(false);
 
   const mutate = useCallback(
-    async (operation, {uncertainOnError = false} = {}) => {
+    async (operation, {rejected = () => true, notice: done = "Operation completed."} = {}) => {
       if (active.current) throw new Error("Another operation is in progress.");
       active.current = true;
       setBusy(true);
@@ -23,11 +23,11 @@ export function useMutation(refresh) {
         try {
           result = await operation();
         } catch (reason) {
-          setOutcomeUnknown(uncertainOnError);
+          setOutcomeUnknown(!rejected(reason));
           setError(message(reason));
           throw reason;
         }
-        setNotice("Operation completed.");
+        setNotice(done);
         try {
           await refresh();
         } catch (reason) {

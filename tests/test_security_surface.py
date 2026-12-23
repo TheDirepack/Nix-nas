@@ -242,7 +242,8 @@ class SecuritySurfaceTests(unittest.TestCase):
         # interpolates proxy identity headers that would need escaping.
         pages = sorted((ROOT / "web").rglob("*.html"))
         self.assertEqual(
-            [page.relative_to(ROOT).as_posix() for page in pages], ["web/locked/index.html", "web/unlock/index.html"]
+            [page.relative_to(ROOT).as_posix() for page in pages],
+            ["web/locked/index.html", "web/locked/member.html", "web/unlock/index.html"],
         )
         for page in pages:
             content = page.read_text(encoding="utf-8")

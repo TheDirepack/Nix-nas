@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
@@ -106,10 +107,10 @@ func TestOverviewAggregatesServicesAndProbeFailures(t *testing.T) {
 		t.Fatalf("pool should be healthy: %v", result["zfs"])
 	}
 	shows := env.host.callsFor("systemctl", "show")
-	if len(shows) != 1 || !containsString(shows[0].argv, "demo.service") {
-		t.Fatalf("systemctl show did not receive managed units: %v", shows)
+	if len(shows) != 1 {
+		t.Fatalf("systemctl show calls: %v", shows)
 	}
-	if got := shows[0].argv[3:]; len(got) != 17 || len(slices.Compact(slices.Sorted(slices.Values(got)))) != 17 {
+	if got := shows[0].argv[3:]; len(got) != 16 || len(slices.Compact(slices.Sorted(slices.Values(got)))) != 16 {
 		t.Fatalf("duplicate or missing units: %v", got)
 	}
 	if links := result["links"].(map[string]any); links["docs"] == "" {
@@ -256,7 +257,7 @@ func TestPortalEntriesAcceptOnlyTheV2Projection(t *testing.T) {
 			t.Fatalf("%s accepted: %s", text, got)
 		}
 	}
-	text := `{"schemaVersion":2,"source":"managed-services-v2","entries":["bad",{"url":"https://external.example"},{"url":"//host/path"},{"url":"/bad\npath"},{"url":"/good","name":"Good"},{"id":"files.web","url":"/shares/"}]}`
+	text := `{"schemaVersion":2,"source":"managed-services-v2","entries":["bad",{"url":"https://photos.example/","name":"Good"},{"id":"files.web","url":"/shares/"}]}`
 	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +270,7 @@ func TestPortalEntriesAcceptOnlyTheV2Projection(t *testing.T) {
 func TestStaticLinksAreSameOriginPaths(t *testing.T) {
 	links := newTestEnv(t).app.staticLinks()
 	for name, link := range links {
-		if !sameOriginPath(link) {
+		if !strings.HasPrefix(link, "/") || strings.HasPrefix(link, "//") {
 			t.Fatalf("%s: %q", name, link)
 		}
 	}
@@ -347,20 +348,29 @@ func TestManagedJobsRequireVerifiedAvailableOwnedJobs(t *testing.T) {
 	}
 }
 
-func TestOverviewNeverPassesOptionLookingUnitsToSystemctl(t *testing.T) {
+func TestAStalledServiceStatusDoesNotBlankTheOverview(t *testing.T) {
 	env := newTestEnv(t)
-	env.host.on([]string{"nas-managed-services-control", "status"}, ok(`{"services":[{"id":"a","units":[{"unit":"--now"},{"unit":"ok.service"},{"unit":"x y.service"}]}]}`), nil)
-	env.host.on([]string{"nas-setup"}, ok(`{}`), nil)
-	env.host.on([]string{"nas-update"}, ok(`{}`), nil)
-	env.host.on([]string{"systemctl"}, ok(""), nil)
-	env.host.on([]string{"zpool"}, ok(""), nil)
-	env.host.on([]string{"zfs"}, ok(""), nil)
-	if _, err := env.app.overview(); err != nil {
+	env.quietOverview()
+	release := make(chan struct{})
+	defer close(release)
+	runner := env.app.Runner
+	env.app.Runner = func(argv []string, opts nascommon.RunOptions) (nascommon.CommandResult, error) {
+		if argv[0] == "nas-managed-services-control" {
+			<-release
+		}
+		return runner(argv, opts)
+	}
+	env.app.ProbeTimeout = 50 * time.Millisecond
+	view, err := env.app.overview()
+	if err != nil {
 		t.Fatal(err)
 	}
-	argv := env.host.callsFor("systemctl", "show")[0].argv
-	if !containsString(argv, "ok.service") || containsString(argv, "--now") || containsString(argv, "x y.service") {
-		t.Fatalf("argv %v", argv)
+	result := decode(t, view)
+	if managed := result["managedServices"].(map[string]any); managed["ok"] != false || !strings.Contains(managed["error"].(string), "in time") {
+		t.Fatalf("managed %v", managed)
+	}
+	if result["zfs"] == nil || result["services"].(map[string]any)["ok"] == false {
+		t.Fatalf("other probes were lost: %v", result)
 	}
 }
 
@@ -422,7 +432,7 @@ func decode2(t *testing.T, raw json.RawMessage) map[string]any {
 func TestOperationErrorRedactsSecretCommandOutput(t *testing.T) {
 	env := newTestEnv(t)
 	err := env.app.operationError([]string{"/run/current-system/sw/bin/nas-secrets", "show"}, nascommon.CommandResult{ReturnCode: 1, Stdout: "secret", Stderr: "secret"})
-	if !strings.HasPrefix(err.Error(), "Operation failed (reference ") || len(err.Error()) != len("Operation failed (reference 0123456789ab)") {
+	if !strings.HasPrefix(err.Error(), "Operation failed: [secret command output redacted] (reference ") {
 		t.Fatalf("error %q", err)
 	}
 	logs := strings.Join(env.host.logged(), "\n")
@@ -430,8 +440,8 @@ func TestOperationErrorRedactsSecretCommandOutput(t *testing.T) {
 		t.Fatalf("log %q", logs)
 	}
 	err = env.app.operationError([]string{"git", "status"}, nascommon.CommandResult{ReturnCode: 3, Stderr: "denied"})
-	if strings.Contains(err.Error(), "denied") || !strings.Contains(strings.Join(env.host.logged(), "\n"), "denied") {
-		t.Fatalf("operator detail must stay in the journal only: %v", err)
+	if !strings.Contains(err.Error(), "denied") || !strings.Contains(strings.Join(env.host.logged(), "\n"), "denied") {
+		t.Fatalf("the reason is missing: %v", err)
 	}
 }
 

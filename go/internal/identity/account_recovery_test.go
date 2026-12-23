@@ -16,8 +16,8 @@ func TestReviewAccountRecoveryAmbiguousOutcomes(t *testing.T) {
 			addManaged(f, 9, "alice", true, "nas_users")
 			f.users[1].Email = "secret-email@example.test"
 			plan := mustPlan(t, accountJSON(`password="sensitive-password"`), `"deactivateMissingManagedAccounts": true`)
-			doc := map[string]any{"schemaVersion": 1, "workflow": accountWorkflow, "fingerprint": plan.Fingerprint(), "status": "manual-recovery-required", "steps": map[string]any{
-				"reserved-groups": map[string]any{"status": "complete"}, step: map[string]any{"status": "manual-recovery-required", "error": "private-provider-error"},
+			doc := map[string]any{"schemaVersion": 1, "workflow": accountWorkflow, "fingerprint": plan.Fingerprint(), "status": "running", "steps": map[string]any{
+				"reserved-groups": map[string]any{"status": "complete"}, step: map[string]any{"status": "running", "error": "private-provider-error"},
 			}}
 			writeFile(t, cfg.AccountJournalPath.String(), asJSON(t, doc))
 			before := readFileString(t, cfg.AccountJournalPath.String())

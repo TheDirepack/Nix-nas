@@ -12,11 +12,16 @@
     status.dataset.kind = kind;
   };
 
-  const finishUnlocked = () => {
+  const finishUnlocked = (warning = "") => {
     form.hidden = true;
-    show("Unlocked. Protected services are starting; you will be asked to sign in again.", "ok");
-    window.setTimeout(() => window.location.assign("/"), 5000);
+    show(`Unlocked. Protected services are starting; you will be asked to sign in again. ${warning}`.trim(), "ok");
+    window.setTimeout(() => window.location.assign("/"), warning ? 15000 : 5000);
   };
+
+  const refusal = (response) =>
+    response.status === 403
+      ? "This account may not unlock the NAS. Sign in as an administrator."
+      : "Your sign-in expired. Reload the page to sign in again.";
 
   const readJson = async (response) => {
     if (response.type === "opaqueredirect") return null;
@@ -33,16 +38,27 @@
     try {
       const response = await fetch("/unlock/api/status", {credentials: "same-origin", redirect: "manual"});
       const body = await readJson(response);
-      if (!body) return;
-      if (body.locked === false) {
+      if (!body) {
+        // An unlock restarts sign-in, which ends this session as well.
+        if (button.disabled) window.location.reload();
+        else show(refusal(response), "error");
+      } else if (body.locked === false) {
         finishUnlocked();
       } else if (body.busy) {
-        show("An unlock attempt is already running.");
+        button.disabled = true;
+        show("An unlock is already running. This page follows its progress.");
+        window.setTimeout(refresh, 3000);
       } else if (body.retryAfterSeconds > 0) {
         show(`Too many failed attempts; retry in ${body.retryAfterSeconds} seconds.`, "error");
+        button.disabled = false;
+      } else if (button.disabled) {
+        button.disabled = false;
+        show("The other unlock did not succeed. Try again.", "error");
       }
     } catch (_error) {
-      // The submit path reports connectivity problems.
+      // The submit path reports connectivity problems; a followed unlock can
+      // drop this request when it reloads Caddy.
+      if (button.disabled) window.setTimeout(refresh, 3000);
     }
   };
 
@@ -64,9 +80,9 @@
       });
       const body = await readJson(response);
       if (!body) {
-        show("Your sign-in expired. Reload the page to sign in again.", "error");
+        show(refusal(response), "error");
       } else if (response.ok && body.unlocked) {
-        finishUnlocked();
+        finishUnlocked(body.warning);
         return;
       } else {
         show(body.error || `Unlock failed (HTTP ${response.status}).`, "error");

@@ -16,6 +16,7 @@ import (
 	"testing"
 	"testing/iotest"
 
+	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/crypto/scrypt"
 	"golang.org/x/sys/unix"
 
@@ -553,5 +554,22 @@ func TestPublishRecoveryKeyReplacesFileAndPreservesFailedDestination(t *testing.
 	defer dir.Close()
 	if names, err := dir.Readdirnames(-1); err != nil || len(names) != 2 {
 		t.Fatalf("publisher left staging files: %v (%v)", names, err)
+	}
+}
+
+func TestBcryptAcceptsPasswordsLongerThanItsInput(t *testing.T) {
+	for _, n := range []int{20, 72, 73, 4096} {
+		password := strings.Repeat("a1", n)[:n]
+		atom, err := NewAtom(FromBytes([]byte(password)), "password", 20, 4096)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hash, err := Bcrypt(atom)
+		if err != nil {
+			t.Fatalf("%d bytes: %v", n, err)
+		}
+		if err := bcrypt.CompareHashAndPassword(hash.s.bytes(), []byte(password)); err != nil {
+			t.Fatalf("%d bytes: %v", n, err)
+		}
 	}
 }

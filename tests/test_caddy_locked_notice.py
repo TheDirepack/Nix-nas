@@ -272,7 +272,7 @@ class LockedNoticeContentTests(unittest.TestCase):
                 auth = block.index("${caddyForwardAuth}")
                 gate = block.index("not header_regexp Remote-Groups ${adminGroupPattern}")
                 self.assertLess(auth, gate)
-                self.assertIn("respond @missingUnlock", block)
+                self.assertRegex(block, r"(respond|error) @missingUnlock\w+ 403")
                 served = block.index("reverse_proxy") if "reverse_proxy" in block else block.index("file_server")
                 self.assertLess(gate, served)
 

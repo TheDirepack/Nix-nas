@@ -244,17 +244,11 @@ in
         # prompt; restarting ws respawns the local session within seconds.
         Restart = "always";
         RestartSec = "2s";
-        NoNewPrivileges = true;
-        PrivateTmp = true;
-        ProtectSystem = "strict";
-        ProtectHome = true;
+        # No filesystem or address-family sandbox: the superuser bridge, Terminal, Files and
+        # service edits inherit it, and a bridge that can start any unit is not
+        # contained by one. The Authentik gate is the boundary.
         StateDirectory = "nas-cockpit-sso";
         StateDirectoryMode = "0700";
-        ReadOnlyPaths = [ "/var/lib/nas-setup/state.json" ];
-        # The superuser bridge inherits this sandbox; nas-cockpit-api opens the
-        # shared operation lock for admission and coordinator snapshots.
-        ReadWritePaths = [ "/var/lib/nas-cockpit-sso" "/run/nas-operations" ];
-        RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" ];
       };
     };
     systemd.services.nas-setup-api = {

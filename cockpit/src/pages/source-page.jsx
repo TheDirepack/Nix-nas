@@ -9,35 +9,28 @@ import {
   DescriptionListDescription,
   DescriptionListGroup,
   DescriptionListTerm,
-  Modal,
-  ModalBody,
-  ModalFooter,
-  ModalHeader,
-  ModalVariant,
   Spinner,
   Title,
 } from "@patternfly/react-core";
 import {apiInput} from "../api.js";
+import {ConfirmDialog} from "../components/confirm-dialog.jsx";
 import {OutputBlock} from "../components/output-block.jsx";
 import {pretty} from "../lib/format.js";
-import {revisionModel, updateApplyModel} from "../view-model.js";
+import {failedUpdates, revisionModel, updateApplyModel} from "../view-model.js";
 
 const READ_ONLY = ["status", "diff", "log"];
 const UPDATE_OPS = [
   {
     operation: "preview",
     label: "Validate candidate",
-    description: "Build without activation via nas-update",
   },
   {
     operation: "sync",
     label: "Fetch approved update",
-    description: "Fast-forward to upstream via nas-update --sync",
   },
   {
     operation: "apply",
     label: "Apply validated candidate",
-    description: "Test, health-check, and switch via nas-update --apply",
   },
 ];
 
@@ -51,11 +44,20 @@ export function SourcePage({data, mutate, busy}) {
     ? operations.busyClasses.includes("appliance") || operations.busyClasses.includes("update")
     : false;
   const [result, setResult] = useState(null);
-  const [confirmOperation, setConfirmOperation] = useState(null);
-  const runSource = async (operation) =>
-    setResult(await mutate(() => apiInput(["source-control"], {operation})));
-  const runUpdate = async (operation) =>
-    setResult(await mutate(() => apiInput(["update-control"], {operation})));
+  const [confirmApply, setConfirmApply] = useState(false);
+  const run = async (command, operation, options) => {
+    try {
+      setResult(await mutate(() => apiInput([command], {operation}), options));
+    } catch (_reason) {
+      // The shared mutation hook reports the error.
+    }
+  };
+  const runSource = (operation) => run("source-control", operation);
+  const runUpdate = ({operation, label}) =>
+    run("update-control", operation, {
+      notice: `Started: ${label}. This page reports a failure; details are in the system logs.`,
+    });
+  const failed = failedUpdates(data || {});
   return (
     <>
       <Title headingLevel="h2">Source & updates</Title>
@@ -109,6 +111,11 @@ export function SourcePage({data, mutate, busy}) {
               ) : null}
             </Alert>
           ) : null}
+          {failed.length && !applianceBusy ? (
+            <Alert variant="danger" isInline title="The last update operation failed">
+              Inspect {failed.join(", ")} in the system logs.
+            </Alert>
+          ) : null}
           {applianceBusy ? (
             <Alert variant="info" isInline title="Update in progress">
               nas-update is running. Progress, health checks, and journal are available in system
@@ -144,55 +151,36 @@ export function SourcePage({data, mutate, busy}) {
           )}
           <div className="nas-actions nas-actions--wrap">
             {UPDATE_OPS.map(({operation, label}) => (
-              <React.Fragment key={operation}>
-                <Button
-                  key={`${operation}-button`}
-                  variant="primary"
-                  isDisabled={
-                    busy || applianceBusy || (operation === "apply" && !applyModel.available)
-                  }
-                  onClick={() => setConfirmOperation(operation)}
-                >
-                  {label}
-                </Button>
-                {confirmOperation === operation ? (
-                  <Modal
-                    isOpen
-                    variant={ModalVariant.small}
-                    aria-label={`Confirm ${label}`}
-                    onClose={() => setConfirmOperation(null)}
-                  >
-                    <ModalHeader title={`Confirm ${label}`} titleIconVariant="warning" />
-                    <ModalBody>
-                      <p>
-                        Run <strong>{label}</strong>? This action can change appliance state and
-                        cannot be undone.
-                      </p>
-                    </ModalBody>
-                    <ModalFooter>
-                      <Button
-                        variant="danger"
-                        onClick={() => {
-                          setConfirmOperation(null);
-                          runUpdate(operation);
-                        }}
-                        isDisabled={busy}
-                      >
-                        Confirm
-                      </Button>
-                      <Button
-                        variant="link"
-                        onClick={() => setConfirmOperation(null)}
-                        isDisabled={busy}
-                      >
-                        Cancel
-                      </Button>
-                    </ModalFooter>
-                  </Modal>
-                ) : null}
-              </React.Fragment>
+              <Button
+                key={operation}
+                variant={operation === "apply" ? "primary" : "secondary"}
+                isDisabled={
+                  busy || applianceBusy || (operation === "apply" && !applyModel.available)
+                }
+                onClick={() =>
+                  operation === "apply" ? setConfirmApply(true) : runUpdate({operation, label})
+                }
+              >
+                {label}
+              </Button>
             ))}
           </div>
+          {confirmApply ? (
+            <ConfirmDialog
+              title="Confirm Apply validated candidate"
+              busy={busy}
+              onConfirm={() => {
+                setConfirmApply(false);
+                runUpdate(UPDATE_OPS.find(({operation}) => operation === "apply"));
+              }}
+              onCancel={() => setConfirmApply(false)}
+            >
+              <p>
+                The NAS switches to the validated candidate and restarts its services. If a health
+                check fails, it returns to the current system by itself.
+              </p>
+            </ConfirmDialog>
+          ) : null}
         </CardBody>
       </Card>
       {result ? (

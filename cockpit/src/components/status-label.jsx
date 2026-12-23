@@ -1,6 +1,8 @@
 import React from "react";
 import {Label} from "@patternfly/react-core";
 
-export function StatusLabel({ok, children}) {
-  return <Label color={ok ? "green" : "orange"}>{children}</Label>;
+const COLORS = {ok: "green", neutral: "grey"};
+
+export function StatusLabel({ok, level = ok ? "ok" : "warning", children}) {
+  return <Label color={COLORS[level] || "orange"}>{children}</Label>;
 }

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
 )
 
 type managedControl struct {
@@ -91,6 +92,8 @@ func parseUnitSnapshot(raw []byte) (map[string]map[string]string, error) {
 
 func controlStateLabel(states []string, unavailable, running bool, mode, kind string) (string, string) {
 	switch {
+	case mode == "off" && !slices.ContainsFunc(states, func(s string) bool { return s != "inactive" }):
+		return "Off", "neutral"
 	case unavailable || len(states) == 0 || slices.Contains(states, "unknown"):
 		return "Status unavailable", "warning"
 	case slices.Contains(states, "failed"):
@@ -195,7 +198,7 @@ func (control managedControl) status(ctx context.Context) (map[string]any, error
 
 func (control managedControl) complete(ctx context.Context, result map[string]any, observe bool) (map[string]any, error) {
 	if _, err := control.systemd(ctx, control.reconcileTimeout(), "start", "--", control.unit); err != nil {
-		return nil, err
+		return nil, uncertainError{fmt.Errorf("the desired state is saved, but applying it failed: %w", err)}
 	}
 	if observe {
 		status, err := control.status(ctx)
@@ -220,6 +223,14 @@ func controlInput(source string, stdin io.Reader) (io.Reader, *os.File, error) {
 
 func (control managedControl) command(ctx context.Context, args []string, stdin io.Reader) (map[string]any, error) {
 	action := args[0]
+	if controlArguments[action].changes {
+		// Updates, setup and state restores own the same lock.
+		operation, err := oplock.Acquire("managed-services", []string{"runtime"}, oplock.Options{})
+		if err != nil {
+			return nil, err
+		}
+		defer operation.Release()
+	}
 	switch action {
 	case "status":
 		return control.status(ctx)
@@ -291,13 +302,19 @@ const controlUsage = `usage: nas-managed-services-control COMMAND
   remove-application REVISION APPLICATION          remove one application file
   split REVISION                                   give each service its own file
 
-FILE can be - for standard input.`
+FILE can be - for standard input. Exit status 3 means that the desired state may
+have changed although the command failed; after status 1 it is unchanged.`
 
-// controlArguments maps each command to its argument counts and the position
-// of its revision, or 0.
-var controlArguments = map[string]struct{ min, max, revision int }{
-	"status": {1, 1, 0}, "reconcile": {1, 1, 0}, "apply": {1, 1, 0}, "document": {1, 1, 0}, "set": {3, 3, 0}, "set-many": {2, 2, 0},
-	"replace-document": {3, 4, 2}, "replace-json-document": {3, 4, 2}, "remove-application": {3, 3, 1}, "split": {2, 2, 1},
+// controlArguments maps each command to its argument counts, the position of
+// its revision, or 0, and whether it changes the appliance.
+var controlArguments = map[string]struct {
+	min, max, revision int
+	changes            bool
+}{
+	"status": {1, 1, 0, false}, "document": {1, 1, 0, false},
+	"reconcile": {1, 1, 0, true}, "apply": {1, 1, 0, true}, "set": {3, 3, 0, true}, "set-many": {2, 2, 0, true},
+	"replace-document": {3, 4, 2, true}, "replace-json-document": {3, 4, 2, true},
+	"remove-application": {3, 3, 1, true}, "split": {2, 2, 1, true},
 }
 
 func runManagedControl(ctx context.Context, args []string, input io.Reader, stdout, stderr io.Writer) int {
@@ -324,6 +341,9 @@ func runManagedControl(ctx context.Context, args []string, input io.Reader, stdo
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "nas-managed-services-control: %v\n", err)
+		if errors.As(err, new(uncertainError)) {
+			return 3
+		}
 		return 1
 	}
 	return 0

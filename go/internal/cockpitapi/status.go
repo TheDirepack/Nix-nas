@@ -78,7 +78,8 @@ func (a *App) managedServicesStatus() ManagedStatus {
 	return status
 }
 
-// portalEntries returns the V2 portal projection's same-origin links.
+// portalEntries returns the links of the V2 portal projection. The projection
+// and the page both refuse unsafe addresses.
 func (a *App) portalEntries() []json.RawMessage {
 	entries := []json.RawMessage{}
 	data, err := os.ReadFile(a.Cfg.PortalModel)
@@ -94,27 +95,11 @@ func (a *App) portalEntries() []json.RawMessage {
 		return entries
 	}
 	for _, raw := range model.Entries {
-		var entry struct {
-			URL string `json:"url"`
+		if isJSONObject(raw) {
+			entries = append(entries, raw)
 		}
-		if !isJSONObject(raw) || json.Unmarshal(raw, &entry) != nil || !sameOriginPath(entry.URL) {
-			continue
-		}
-		entries = append(entries, raw)
 	}
 	return entries
-}
-
-func sameOriginPath(url string) bool {
-	if len(url) == 0 || url[0] != '/' || (len(url) > 1 && url[1] == '/') {
-		return false
-	}
-	for i := 0; i < len(url); i++ {
-		if url[i] < 32 || url[i] == 127 {
-			return false
-		}
-	}
-	return true
 }
 
 func (a *App) staticLinks() map[string]string {
@@ -216,13 +201,16 @@ func (a *App) firstStartStatus() (PreparedStart, error) {
 	return parsePreparedStart(raw)
 }
 
+// errJobUnreadable is a read error, which says nothing about the job itself.
+var errJobUnreadable = apiErrorf("Unable to read first-start job status")
+
 func (a *App) firstStartJobStatus(id JobID) (JobStatus, error) {
 	data, err := readJobStatusFile(a.Cfg.JobsDir, id)
 	if os.IsNotExist(err) {
 		return JobStatus{raw: mustMarshal(map[string]any{"schemaVersion": 1, "jobId": id.String(), "status": "pending"}), ID: id, Status: "pending"}, nil
 	}
 	if err != nil {
-		return JobStatus{}, apiErrorf("Unable to read first-start job status: %v", err)
+		return JobStatus{}, fmt.Errorf("%w: %w", errJobUnreadable, err)
 	}
 	if !json.Valid(data) {
 		return JobStatus{}, apiErrorf("Unable to read first-start job status: invalid JSON")
@@ -326,7 +314,6 @@ func (a *App) collect(fn func() (any, error)) (any, error) {
 // overview aggregates the landing-page state. Probes are independent and run
 // concurrently; a failing probe contributes an error row, never an error.
 func (a *App) overview() (Overview, error) {
-	managed := a.managedServicesStatus()
 	units := []syspath.Unit{
 		syspath.MustUnit("nas-protected-services.target"),
 		syspath.MustUnit("postgresql.service"),
@@ -341,16 +328,6 @@ func (a *App) overview() (Overview, error) {
 		syspath.MustUnit("ntfy-sh.service"),
 	}
 	units = slices.AppendSeq(units, maps.Values(hostJobs))
-	seen := map[string]bool{}
-	for _, unit := range units {
-		seen[unit.String()] = true
-	}
-	for _, unit := range managed.units {
-		if !seen[unit.String()] {
-			seen[unit.String()] = true
-			units = append(units, unit)
-		}
-	}
 	command := func(argv ...string) func() (any, error) {
 		return func() (any, error) { return a.run(argv, nascommon.RunOptions{Timeout: seconds(20)}) }
 	}
@@ -363,6 +340,7 @@ func (a *App) overview() (Overview, error) {
 		{"setup", func() (any, error) { return a.setupStatus() }},
 		{"update", func() (any, error) { return a.updateStatus() }},
 		{"backup", func() (any, error) { return a.BackupStatus() }},
+		{"managed", func() (any, error) { return a.managedServicesStatus(), nil }},
 		{"services", func() (any, error) { return a.serviceStates(units) }},
 		{"zpool", command("zpool", "status", "-x", pool)},
 		{"zfs", command("zfs", "list", "-H", "-o", "name,used,avail,refer,mountpoint", dataset)},
@@ -406,6 +384,11 @@ func (a *App) overview() (Overview, error) {
 		}
 		value, ok := r.value.(nascommon.CommandResult)
 		return value, ok
+	}
+	managed, ok := results["managed"].value.(ManagedStatus)
+	if !ok {
+		a.probeFailure("managed", results["managed"].err)
+		managed = failedManaged("Managed Services V2 status did not answer in time.")
 	}
 	zpool, zpoolOK := command2("zpool")
 	zfs, zfsOK := command2("zfs")

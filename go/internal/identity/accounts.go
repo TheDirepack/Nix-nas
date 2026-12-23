@@ -48,24 +48,6 @@ func ReadAccountPlan(source string, stdin io.Reader) (AccountPlan, error) {
 	return ParseAccountPlan(data)
 }
 
-func recordAccountStepFailure(journal *opjournal.OperationJournal, step string, cause error) error {
-	if IsAmbiguous(cause) {
-		// The shared helper only escalates the operation status; the step
-		// itself must also be manual-recovery-required so cancellation never
-		// treats a possibly applied provider mutation as a reviewable failure.
-		if err := journal.FailStep(step, cause.Error(), true); err != nil {
-			return err
-		}
-		if steps, ok := journal.Value["steps"].(map[string]any); ok {
-			if record, ok := steps[step].(map[string]any); ok {
-				record["status"] = "manual-recovery-required"
-			}
-		}
-		return journal.Save()
-	}
-	return journal.FailStep(step, cause.Error(), false)
-}
-
 // runStep runs one journaled step unless it already completed.
 func runStep(journal *opjournal.OperationJournal, step string, result map[string]any, action func() error) error {
 	if journal.StepComplete(step) {
@@ -75,7 +57,7 @@ func runStep(journal *opjournal.OperationJournal, step string, result map[string
 		return err
 	}
 	if err := action(); err != nil {
-		if recordErr := recordAccountStepFailure(journal, step, err); recordErr != nil {
+		if recordErr := journal.FailStep(step, err.Error(), false); recordErr != nil {
 			return recordErr
 		}
 		return err
@@ -105,9 +87,9 @@ type cancellationRecord struct {
 	Steps           map[string]string `json:"steps"`
 }
 
-// CancelFailedAccountPlan explicitly abandons a failed plan without claiming
-// its effects were undone. Running, indeterminate and manual-recovery
-// operations cannot be abandoned. The original journal is archived verbatim
+// CancelFailedAccountPlan explicitly abandons an unfinished plan without
+// claiming its effects were undone; the identity operation lock proves that no
+// apply is still running. The original journal is archived verbatim
 // and the cancellation record is stored beside the archive so a corrected
 // plan cannot overwrite the operator's evidence.
 func CancelFailedAccountPlan(cfg Config, fingerprint, revision, note string) (CancelResult, error) {
@@ -147,13 +129,8 @@ func CancelFailedAccountPlan(cfg Config, fingerprint, revision, note string) (Ca
 		return CancelResult{}, syncErr("Account journal state changed after it was inspected; " +
 			"rerun account-journal and review the current steps before cancelling")
 	}
-	statuses := make([]string, 0, len(view.Steps))
-	for _, step := range view.Steps {
-		statuses = append(statuses, step.Status)
-	}
-	if !identityrule.Cancellable(view.Status, statuses) {
-		return CancelResult{}, syncErr("Only a failed account journal whose steps all completed or definitely failed may be cancelled; " +
-			"running or uncertain work needs manual recovery")
+	if !identityrule.Cancellable(view.Status) {
+		return CancelResult{}, syncErr("The account journal is already %s", view.Status)
 	}
 
 	disposition := "stopped-after-attempted-changes"
@@ -221,7 +198,9 @@ type ApplyResult struct {
 }
 
 // ApplyAccountPlan creates and updates Authentik accounts from a transient
-// plan, journaling every step so a retry resumes safely.
+// plan, journaling every step so a retry resumes safely. Each step reads the
+// live accounts before it writes, so one whose outcome is unknown, after a
+// crash or a dropped reply, is simply repeated.
 func ApplyAccountPlan(a Authentik, cfg Config, plan AccountPlan, confirmPasswordReapply bool) (ApplyResult, error) {
 	path := cfg.AccountJournalPath.String()
 	existing, err := opjournal.LoadJSON(path)
@@ -254,10 +233,8 @@ func ApplyAccountPlan(a Authentik, cfg Config, plan AccountPlan, confirmPassword
 		if errors.As(err, &journalErr) {
 			return ApplyResult{}, syncErr("%s", journalErr.Msg)
 		}
-		if journal.Value["status"] != "manual-recovery-required" {
-			if failErr := journal.Fail(err.Error(), IsAmbiguous(err)); failErr != nil {
-				return ApplyResult{}, journalAsSyncError(failErr)
-			}
+		if failErr := journal.Fail(err.Error(), false); failErr != nil {
+			return ApplyResult{}, journalAsSyncError(failErr)
 		}
 		return ApplyResult{}, err
 	}
@@ -497,7 +474,7 @@ func runAccountPlan(a Authentik, cfg Config, journal *opjournal.OperationJournal
 				return ApplyResult{}, err
 			}
 			if err := writePassword(a, account); err != nil {
-				if recordErr := recordAccountStepFailure(journal, passwordStep, err); recordErr != nil {
+				if recordErr := journal.FailStep(passwordStep, err.Error(), false); recordErr != nil {
 					return ApplyResult{}, recordErr
 				}
 				return ApplyResult{}, err
@@ -533,7 +510,17 @@ func runAccountPlan(a Authentik, cfg Config, journal *opjournal.OperationJournal
 	for _, name := range final.administrators {
 		observed[Username{s: name}] = struct{}{}
 	}
-	if len(observed) == 0 || !maps.Equal(observed, resulting) {
+	// Someone else may change other administrators while the plan runs.
+	matches := len(observed) > 0
+	for _, account := range plan.Accounts {
+		_, administers := observed[account.Username]
+		matches = matches && administers == (account.Active && account.Roles.Has(RoleAdmin()))
+	}
+	for _, name := range deactivated {
+		_, administers := observed[Username{s: name}]
+		matches = matches && !administers
+	}
+	if !matches {
 		return ApplyResult{}, syncErr("Account plan administrator read-back does not match the intended enabled nas_admin members")
 	}
 	managed := make([]string, 0, len(desiredNames))
@@ -681,7 +668,7 @@ func runStepWithResult(journal *opjournal.OperationJournal, step string, action 
 	}
 	result, err := action()
 	if err != nil {
-		if recordErr := recordAccountStepFailure(journal, step, err); recordErr != nil {
+		if recordErr := journal.FailStep(step, err.Error(), false); recordErr != nil {
 			return recordErr
 		}
 		return err

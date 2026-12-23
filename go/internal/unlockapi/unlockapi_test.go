@@ -129,7 +129,7 @@ func TestGroupHeaderParsing(t *testing.T) {
 }
 
 func TestOutcomeMappingIsExhaustive(t *testing.T) {
-	want := map[Outcome]int{Activated: 200, WrongPassword: 401, ActivationFailed: 500, RecoveryRequired: 500, RolledBack: 500, RollbackIncomplete: 500, CommitCleanupFailed: 500, TimedOut: 504}
+	want := map[Outcome]int{Activated: 200, WrongPassword: 401, ActivationFailed: 500, RecoveryRequired: 500, RolledBack: 500, RollbackIncomplete: 500, CommitCleanupFailed: 200, TimedOut: 504}
 	for o, status := range want {
 		if o.status() != status {
 			t.Errorf("%d -> %d", o, o.status())

@@ -97,6 +97,32 @@ export function replaceManagedServicesJsonDocument(
   return jsonResult(process);
 }
 
+// Status 1 means that the command changed nothing. Any other failure, such as a
+// lost connection, leaves the outcome open.
+export function changeRejected(reason) {
+  return reason?.exit_status === 1;
+}
+
+export function removeManagedServicesApplication(
+  revision,
+  application,
+  spawn = globalThis.cockpit?.spawn,
+) {
+  if (!isApplicationName(application)) {
+    throw new Error("Invalid Managed Services V2 application file name.");
+  }
+  const process = requireSpawn(spawn)(
+    [
+      "nas-managed-services-control",
+      "remove-application",
+      sha256(revision, "Revision"),
+      application,
+    ],
+    {superuser: "require", err: "message"},
+  );
+  return jsonResult(process);
+}
+
 export function splitManagedServices(revision, spawn = globalThis.cockpit?.spawn) {
   const process = requireSpawn(spawn)(
     ["nas-managed-services-control", "split", sha256(revision, "Revision")],

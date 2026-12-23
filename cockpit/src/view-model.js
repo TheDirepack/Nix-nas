@@ -1,8 +1,14 @@
-export const MODE_LABELS = {
+const MODE_LABELS = {
   off: "Off",
   "on-demand": "On demand",
   always: "Always on",
 };
+
+export function modeLabel(service, mode) {
+  // An enabled job runs on its schedule or when it is started.
+  if (mode === "always" && service?.workloadKind === "job") return "Enabled";
+  return MODE_LABELS[mode] || mode || "unknown";
+}
 
 export const LINK_LABELS = {
   identity: "Identity (Authentik)",
@@ -108,6 +114,18 @@ export function safeInternalPath(value) {
   return value;
 }
 
+// An application can have its own hostname, which the portal links to directly.
+function safeApplicationUrl(value) {
+  const path = safeInternalPath(value);
+  if (path || typeof value !== "string" || !value.startsWith("https://")) return path;
+  try {
+    const url = new URL(value);
+    return url.username || url.password ? null : url.href;
+  } catch (_error) {
+    return null;
+  }
+}
+
 export function staticLinks(data = {}) {
   const links =
     data?.links && typeof data.links === "object" && !Array.isArray(data.links) ? data.links : {};
@@ -129,12 +147,11 @@ export function managedApplicationLinks(data = {}) {
         typeof entry === "object" &&
         typeof entry.id === "string" &&
         typeof entry.label === "string" &&
-        typeof entry.url === "string" &&
-        safeInternalPath(entry.url),
+        safeApplicationUrl(entry.url),
     )
     .map((entry) => ({
       ...entry,
-      url: safeInternalPath(entry.url),
+      url: safeApplicationUrl(entry.url),
       category: typeof entry.category === "string" && entry.category ? entry.category : "Other",
       order: Number.isFinite(entry.order) ? entry.order : 0,
     }))
@@ -248,6 +265,25 @@ export function managedServiceOperationsBusy(data = {}) {
     ? data.operations.managedServicesConflicts
     : ["runtime", "appliance", "first-start"];
   return conflicts.some((item) => busy.has(item));
+}
+
+export function activeOperations(data = {}) {
+  const active = data?.operations?.active;
+  return (Array.isArray(active) ? active : []).map((entry) =>
+    String(entry?.action || entry?.diagnostic || "unknown operation"),
+  );
+}
+
+const UPDATE_UNIT = /^nas-update-(preview|sync|apply)\.service$/;
+
+export function failedUpdates(data = {}) {
+  return (Array.isArray(data?.failedUnits) ? data.failedUnits : [])
+    .map((line) =>
+      String(line)
+        .split(/\s+/)
+        .find((word) => UPDATE_UNIT.test(word)),
+    )
+    .filter(Boolean);
 }
 
 export function visibleOperations(data = {}) {

@@ -50,6 +50,9 @@ type Snapshot struct {
 	Files Files
 	// Split is true for a directory with one file per application.
 	Split bool
+	// Ignored names the entries that are not YAML files, such as a backup copy.
+	// A .yml file is refused instead, because its author expects it to apply.
+	Ignored []string
 
 	path string
 	info os.FileInfo
@@ -82,7 +85,7 @@ func readOnce(path string) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	snapshot := Snapshot{path: path, info: info, Split: info.IsDir()}
+	snapshot := Snapshot{path: path, info: info, Split: info.IsDir(), Ignored: []string{}}
 	if !snapshot.Split {
 		data, err := readRegular(filepath.Dir(path), filepath.Base(path))
 		snapshot.Files = Files{SingleName(path): data}
@@ -100,11 +103,15 @@ func readOnce(path string) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	snapshot.Files = Files{}
+	snapshot.Files, snapshot.Ignored = Files{}, []string{}
 	for _, entry := range entries {
 		name := entry.Name()
 		// Editors leave hidden and backup files next to the edited file.
 		if strings.HasPrefix(name, ".") || strings.HasSuffix(name, "~") {
+			continue
+		}
+		if extension := filepath.Ext(name); extension != ".yaml" && extension != ".yml" {
+			snapshot.Ignored = append(snapshot.Ignored, name)
 			continue
 		}
 		snapshot.Files[name], err = readRoot(root, name)

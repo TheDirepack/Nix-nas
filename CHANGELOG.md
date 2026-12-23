@@ -62,6 +62,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The first-run wizard names each disk with model, serial number and size, stores its `/dev/disk/by-id/` path, recommends a layout, checks each answer while you type, and shows the encryption choice as fixed when the build or existing storage already decides it.
 - Setup refuses an administrator name that a system account or group already has. It refused only after the storage was created.
 - ZFS replication counts as an independent backup copy only when its last run succeeded. A target in the pool that it copies is refused.
+- Unlocking: only a refused password delays the next attempt, a finished unlock whose cleanup failed is reported as unlocked, a long ntfy password no longer blocks it, and the page follows an unlock that already runs. A user who is not an administrator sees that the NAS is locked instead of an empty error.
+- Cockpit can write files again: service edits, Terminal and Files ran with a read-only system.
+- Services editor: a refused change keeps the edits, edits are discarded only on request and survive other pages, comments in the YAML stay, a broken file can be repaired, and an application can be deleted. Changes wait their turn: they are refused while an update, setup or restore runs.
+- Cockpit shows applications on their own hostname, opens applications in a new tab, refreshes while work runs, reports failed updates and the reason of a failed operation, and shows a service that is off as "Off".
+- An interrupted or uncertain account plan can be repeated or cancelled. It blocked every later plan.
 - A failed state restore is rolled back even when the disk is too full to update its journal.
 - A secret activation fails when the protected services start again while the files are exchanged.
 - Looking at the operation status no longer makes a simultaneous job fail with "Another privileged operation conflicts".

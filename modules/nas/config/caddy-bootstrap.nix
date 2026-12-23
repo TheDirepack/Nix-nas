@@ -46,7 +46,9 @@ let
   }
 '';
   lockedNotice = pkgs.runCommand "nas-locked-notice" { } ''
-    install -D -m 0444 ${../../../web/locked/index.html} "$out/share/nas-locked/index.html"
+    for file in index.html member.html; do
+      install -D -m 0444 ${../../../web/locked}/"$file" "$out/share/nas-locked/$file"
+    done
   '';
   unlockPage = pkgs.runCommand "nas-unlock-page" { } ''
     for file in index.html unlock.css unlock.js; do
@@ -114,7 +116,7 @@ ${caddySiteHeaders}
     route {
       ${caddyForwardAuth}
       @missingUnlockPageAdmin not header_regexp Remote-Groups ${adminGroupPattern}
-      respond @missingUnlockPageAdmin 403
+      error @missingUnlockPageAdmin 403
       header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
       uri strip_prefix /unlock
       root * ${unlockPage}/share/nas-unlock
@@ -123,6 +125,15 @@ ${caddySiteHeaders}
   }
   handle {
     redir * /unlock/ 303
+  }
+  handle_errors 403 {
+    header Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    root * ${lockedNotice}/share/nas-locked
+    rewrite * /member.html
+    file_server {
+      status 403
+      disable_canonical_uris
+    }
   }
   handle_errors 502 503 504 {
     header Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"

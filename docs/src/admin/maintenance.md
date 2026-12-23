@@ -120,8 +120,7 @@ use `-` to supply the plan on stdin). The result includes the exact journal
 revision, recorded step progress, a provider preview, and active/managed status
 without account details or passwords. Provider state can change after the
 review. The plan fingerprint identifies its non-password fields and whether a
-password was supplied; it does not verify password values. The review does not
-authorize resuming a journal that requires manual recovery.
+password was supplied; it does not verify password values.
 
 Run `export-account` for each username named in the journal steps and compare
 its active state, email, and base identity roles against the intended plan.
@@ -140,7 +139,7 @@ memberships are preserved. Repeating password changes on an incomplete plan
 still requires `--confirm-password-reapply`.
 
 Only after reviewing the completed and failed steps, explicitly abandon the
-**failed** journal using the exact fingerprint and journal revision reported
+unfinished journal using the exact fingerprint and journal revision reported
 above, plus a note:
 
 ```bash
@@ -161,9 +160,10 @@ separate `-cancellation.json` record holding the fingerprint, journal revision,
 timestamp, note, and archive path. The record survives a later corrected
 `apply-accounts`, which replaces only the active journal. Cancellation does
 **not** undo any Authentik changes, restore passwords, delete identities, or
-automatically replay the plan. Running, ambiguous, completed, and
-manual-recovery-required journals cannot be cancelled by this command. After
-cancellation, preview the corrected plan and apply it deliberately using the
+automatically replay the plan. Any unfinished journal can be cancelled, also one
+that a crash or a lost reply interrupted; the command refuses while another
+identity operation runs. After cancellation, preview the corrected plan and
+apply it deliberately using the
 normal workflow.
 
 ## Updates

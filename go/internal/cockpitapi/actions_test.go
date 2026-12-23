@@ -47,8 +47,7 @@ func TestV2JobsAreStartedThroughTheCompiledOwnerUnit(t *testing.T) {
 		t.Fatalf("%v %v", result, err)
 	}
 	starts := env.host.callsFor("systemctl", "start")
-	if len(starts) != 1 || !reflect.DeepEqual(starts[0].argv, []string{"systemctl", "start", "nas-zfs-manual-snapshot.service"}) ||
-		starts[0].opts.Timeout != 21600*time.Second {
+	if len(starts) != 1 || !reflect.DeepEqual(starts[0].argv, []string{"systemctl", "start", "--no-block", "nas-zfs-manual-snapshot.service"}) {
 		t.Fatalf("start %v", starts)
 	}
 	commands := result.Commands[0]
@@ -64,7 +63,7 @@ func TestApplianceJobsNeedNoDesiredState(t *testing.T) {
 		t.Fatal(err)
 	}
 	starts := env.host.callsFor("systemctl", "start")
-	if len(starts) != 1 || starts[0].argv[2] != "restic-backups-nas-boot-system.service" {
+	if len(starts) != 1 || starts[0].argv[3] != "restic-backups-nas-boot-system.service" {
 		t.Fatalf("starts %v", starts)
 	}
 	if len(env.host.callsFor("nas-managed-services-control")) != 0 {

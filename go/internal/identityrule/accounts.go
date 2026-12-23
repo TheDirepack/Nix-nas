@@ -53,25 +53,11 @@ func AnotherAdministrator(administrators []string, leaving string) (res bool /*@
 	return false /*@, 0 @*/
 }
 
-// Cancellable reports whether an account operation may be abandoned: it failed,
-// and every step either completed or definitely failed.
+// Cancellable reports whether an account operation may be abandoned: any that
+// has not already ended.
 //
-// @ requires forall i int :: { &steps[i] } 0 <= i && i < len(steps) ==> acc(&steps[i], 1/2)
-// @ ensures forall i int :: { &steps[i] } 0 <= i && i < len(steps) ==> acc(&steps[i], 1/2)
-// @ ensures res == (status == "failed" && forall i int :: { steps[i] } 0 <= i && i < len(steps) ==> steps[i] == "complete" || steps[i] == "failed")
+// @ ensures res == (status != "complete" && status != "cancelled")
 // @ decreases
-func Cancellable(status string, steps []string) (res bool) {
-	if status != "failed" {
-		return false
-	}
-	// @ invariant 0 <= i && i <= len(steps)
-	// @ invariant forall j int :: { &steps[j] } 0 <= j && j < len(steps) ==> acc(&steps[j], 1/2)
-	// @ invariant forall j int :: { steps[j] } 0 <= j && j < i ==> steps[j] == "complete" || steps[j] == "failed"
-	// @ decreases len(steps) - i
-	for i := 0; i < len(steps); i++ {
-		if steps[i] != "complete" && steps[i] != "failed" {
-			return false
-		}
-	}
-	return true
+func Cancellable(status string) (res bool) {
+	return status != "complete" && status != "cancelled"
 }

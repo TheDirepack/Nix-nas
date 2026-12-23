@@ -209,7 +209,7 @@ class UnlockApiTests(unittest.TestCase):
     def test_wrong_password_is_rejected_and_locked_identity_restarted(self) -> None:
         status, body, _ = self.request("POST", "/unlock/api/activate", "not the password")
         self.assertEqual(status, 401)
-        self.assertIn("not accepted", str(body["error"]))
+        self.assertIn("Check the password", str(body["error"]))
         self.assertIn(
             "systemctl start authentik-worker.service authentik.service nas-authentik-proxy-outpost.service",
             self.fixture.log(),
@@ -239,10 +239,17 @@ class UnlockApiTests(unittest.TestCase):
 
     def test_committed_cleanup_failure_is_reported(self) -> None:
         status, body, _ = self.request("POST", "/unlock/api/activate", "committed")
-        self.assertEqual(status, 500)
-        self.assertIn("committed, but cleanup failed", str(body["error"]))
+        self.assertEqual(status, 200)
+        self.assertTrue(body["unlocked"])
+        self.assertIn("could not be removed", str(body["warning"]))
 
-    def test_failures_back_off(self) -> None:
+    def test_failures_after_an_accepted_password_do_not_delay_the_next_attempt(self) -> None:
+        for password in ("explode", "rolled back"):
+            self.request("POST", "/unlock/api/activate", password)
+        status, body, _ = self.request("POST", "/unlock/api/activate", PASSWORD)
+        self.assertEqual(status, 200, body)
+
+    def test_refused_passwords_back_off(self) -> None:
         self.request("POST", "/unlock/api/activate", "wrong one")
         status, body, response = self.request("POST", "/unlock/api/activate", PASSWORD)
         self.assertEqual(status, 429, body)

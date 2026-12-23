@@ -22,10 +22,6 @@ func inspectDesiredDocument(path, schemaPath string) (map[string]any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("unable to read the desired authority: %w", err)
 	}
-	document, err := snapshot.Document()
-	if err != nil {
-		return nil, err
-	}
 	schema, err := readInstalledSchema(schemaPath)
 	if err != nil {
 		return nil, err
@@ -35,15 +31,22 @@ func inspectDesiredDocument(path, schemaPath string) (map[string]any, error) {
 	}
 	files := []map[string]any{}
 	for _, name := range slices.Sorted(maps.Keys(snapshot.Files)) {
-		content, err := v2spec.Parse(snapshot.Files[name])
-		if err != nil {
-			return nil, err
+		file := map[string]any{"application": strings.TrimSuffix(name, ".yaml"), "yaml": string(snapshot.Files[name])}
+		// The editor can repair a broken file only if it can open it.
+		if content, err := v2spec.Parse(snapshot.Files[name]); err != nil {
+			file["error"] = err.Error()
+		} else {
+			file["document"] = editableDocument(content)
 		}
-		files = append(files, map[string]any{"application": strings.TrimSuffix(name, ".yaml"),
-			"yaml": string(snapshot.Files[name]), "document": editableDocument(content)})
+		files = append(files, file)
 	}
 	result := map[string]any{"ok": true, "authority": path, "revision": snapshot.Revision(), "split": snapshot.Split,
-		"files": files, "document": editableDocument(document), "schema": json.RawMessage(schema)}
+		"files": files, "ignored": snapshot.Ignored, "schema": json.RawMessage(schema)}
+	if document, err := snapshot.Document(); err != nil {
+		result["error"] = err.Error()
+	} else {
+		result["document"] = editableDocument(document)
+	}
 	if !snapshot.Split {
 		result["yaml"] = files[0]["yaml"]
 	}

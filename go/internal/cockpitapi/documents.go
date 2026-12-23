@@ -66,9 +66,8 @@ type ManagedJob struct {
 
 // ManagedStatus is nas-managed-services-control status.
 type ManagedStatus struct {
-	raw   json.RawMessage
-	jobs  []ManagedJob
-	units []syspath.Unit
+	raw  json.RawMessage
+	jobs []ManagedJob
 }
 
 func (m ManagedStatus) MarshalJSON() ([]byte, error) {
@@ -124,7 +123,6 @@ func parseManagedStatus(text string) (ManagedStatus, error) {
 			if err != nil {
 				continue
 			}
-			status.units = append(status.units, valid)
 			if owner == nil && unit.Role == "owner" {
 				owner = &valid
 			}

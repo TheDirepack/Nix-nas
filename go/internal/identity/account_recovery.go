@@ -53,7 +53,7 @@ func ReviewAccountRecovery(a Authentik, cfg Config, plan AccountPlan) (AccountRe
 		return AccountRecoveryReview{}, syncErr("Account journal identity or plan fingerprint does not match; inspect the original plan")
 	}
 	switch view.Status {
-	case "pending", "running", "resuming", "failed", "manual-recovery-required":
+	case "pending", "running", "resuming", "failed":
 	default:
 		return AccountRecoveryReview{}, syncErr("Account journal is not an incomplete operation")
 	}
@@ -75,7 +75,7 @@ func ReviewAccountRecovery(a Authentik, cfg Config, plan AccountPlan) (AccountRe
 	}
 	result := AccountRecoveryReview{Fingerprint: view.Fingerprint, Revision: revision, Status: view.Status,
 		Completed: []string{}, Uncertain: []string{}, Outstanding: []string{}, Observations: []RecoveryObservation{},
-		PasswordOutcome: "unknown", Guidance: "Review is not authorization to resume. The preview does not verify profile fields or roles. Ambiguous mutations remain blocked; passwords cannot be read back and a retry requires explicit password reapply confirmation."}
+		PasswordOutcome: "unknown", Guidance: "Review is not authorization to resume. The preview does not verify profile fields or roles. A repeated plan reads the live accounts before each step; passwords cannot be read back and a retry requires explicit password reapply confirmation."}
 	for step, record := range view.Steps {
 		if !expected[step] {
 			kind, name, ok := strings.Cut(step, ":")
@@ -89,7 +89,7 @@ func ReviewAccountRecovery(a Authentik, cfg Config, plan AccountPlan) (AccountRe
 		switch record.Status {
 		case "complete":
 			result.Completed = append(result.Completed, step)
-		case "running", "manual-recovery-required":
+		case "running":
 			result.Uncertain = append(result.Uncertain, step)
 		case "failed":
 			result.Outstanding = append(result.Outstanding, step)

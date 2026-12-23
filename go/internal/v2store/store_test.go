@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -155,11 +156,13 @@ func TestReadRejectsUnexpectedEntries(t *testing.T) {
 		"directory":       func(d string) error { return os.Mkdir(filepath.Join(d, "b.yaml"), 0o700) },
 	} {
 		current := split(t, Files{"a.yaml": []byte("schemaVersion: 3\n")})
-		if err := os.WriteFile(filepath.Join(current.path, ".a.yaml.swp"), nil, 0o600); err != nil {
-			t.Fatal(err)
+		for _, other := range []string{".a.yaml.swp", "a.yaml.bak"} {
+			if err := os.WriteFile(filepath.Join(current.path, other), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
 		}
-		if _, err := Read(current.path); err != nil {
-			t.Fatalf("an editor file blocked the authority: %v", err)
+		if snapshot, err := Read(current.path); err != nil || !slices.Equal(snapshot.Ignored, []string{"a.yaml.bak"}) {
+			t.Fatalf("ignored %v: %v", snapshot.Ignored, err)
 		}
 		if err := prepare(current.path); err != nil {
 			t.Fatal(err)
@@ -221,5 +224,43 @@ func TestOneFileEditKeepsTheDirectory(t *testing.T) {
 func TestSingleFileRevisionIsItsDigest(t *testing.T) {
 	if got := single(t, "").Revision(); got != "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" {
 		t.Fatal(got)
+	}
+}
+
+func TestEditKeepsCommentsOfUnchangedValues(t *testing.T) {
+	wanted, err := v2spec.Parse([]byte(monolith))
+	if err != nil {
+		t.Fatal(err)
+	}
+	services := wanted["services"].(map[string]any)
+	photos := services["photos"].(map[string]any)
+	photos["name"] = "Family photos"
+	photos["storage"] = photos["storage"].([]any)[:1]
+	photos["description"] = "New"
+	delete(services, "music")
+	edited, ok := Edit([]byte(monolith), wanted)
+	if !ok {
+		t.Fatal("not expressed")
+	}
+	for _, text := range []string{"# header", "# photos for the family", "name: Family photos", "description: New",
+		"- {credential: photos-key, use: file}"} {
+		if !strings.Contains(string(edited), text) {
+			t.Errorf("lost %q in\n%s", text, edited)
+		}
+	}
+	if strings.Contains(string(edited), "music") {
+		t.Errorf("kept a removed service:\n%s", edited)
+	}
+}
+
+func TestEditRefusesAChangeThroughASharedAnchor(t *testing.T) {
+	raw := []byte("schemaVersion: 3\nservices:\n  a: &shared {name: A}\n  b: *shared\n")
+	wanted, err := v2spec.Parse(raw)
+	if err != nil {
+		t.Skip("anchors are refused by the parser")
+	}
+	wanted["services"].(map[string]any)["a"] = map[string]any{"name": "Changed"}
+	if edited, ok := Edit(raw, wanted); ok {
+		t.Fatalf("accepted\n%s", edited)
 	}
 }

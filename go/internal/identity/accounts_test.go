@@ -474,31 +474,30 @@ func TestPasswordResumeRequiresConfirmationEvenWithoutStructuralDrift(t *testing
 	}
 }
 
-func TestAmbiguousMutationIsRecordedAsManualRecovery(t *testing.T) {
+func TestAPlanResumesAfterAnUncertainReply(t *testing.T) {
 	cfg := accountConfig(t)
 	f := accountAK(t)
 	addUser(f, 1, "admin", true, "nas_admin")
+	lost := true
 	f.fail = func(op, _ string) error {
-		if op == "CreateUser" {
+		if op == "CreateUser" && lost {
+			lost = false
 			return &SyncError{Msg: "upstream mutation outcome is uncertain", Ambiguous: true}
 		}
 		return nil
 	}
 	plan := mustPlan(t, accountJSON())
-	_, err := ApplyAccountPlan(f, cfg, plan, false)
-	if !IsAmbiguous(err) {
+	if _, err := ApplyAccountPlan(f, cfg, plan, false); !IsAmbiguous(err) {
 		t.Fatalf("err = %v", err)
 	}
-	journal := readJournal(t, cfg.AccountJournalPath.String())
-	steps := journal["steps"].(map[string]any)
-	if journal["status"] != "manual-recovery-required" || steps["account:alice"].(map[string]any)["status"] != "manual-recovery-required" {
-		t.Fatalf("journal = %v", journal)
+	if status := journalStatus(t, cfg); status != "failed" {
+		t.Fatalf("journal = %v", status)
 	}
-	revision, _ := journalRevision(journal)
-	_, err = CancelFailedAccountPlan(cfg, journal["fingerprint"].(string), revision, "reviewed")
-	wantError(t, err, "Only a failed account journal")
-	_, err = ApplyAccountPlan(f, cfg, plan, false)
-	wantError(t, err, "requires explicit recovery acknowledgement")
+	// The lost request did create the account.
+	addUser(f, 2, "alice", true)
+	result, err := ApplyAccountPlan(f, cfg, plan, true)
+	noError(t, err)
+	wantJSON(t, result.Updated, `["alice"]`)
 }
 
 const failedFingerprint = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -611,9 +610,9 @@ func TestCancellationMetadataSurvivesACorrectedPlan(t *testing.T) {
 	}
 }
 
-func TestRunningUncertainCompletedAndWrongWorkflowAreRejected(t *testing.T) {
+func TestEndedAndForeignJournalsAreNotCancelled(t *testing.T) {
 	cfg := newCancelConfig(t)
-	for _, status := range []string{"running", "pending", "manual-recovery-required", "complete", "cancelled"} {
+	for _, status := range []string{"complete", "cancelled"} {
 		original := writeJournal(t, cfg, status, failedFingerprint, "failed")
 		if _, err := CancelFailedAccountPlan(cfg, failedFingerprint, currentRevision(t, cfg), cancelNote); err == nil {
 			t.Errorf("status %s cancelled", status)
@@ -622,11 +621,10 @@ func TestRunningUncertainCompletedAndWrongWorkflowAreRejected(t *testing.T) {
 			t.Errorf("status %s journal modified", status)
 		}
 	}
-	for _, step := range []string{"running", "manual-recovery-required"} {
-		original := writeJournal(t, cfg, "failed", failedFingerprint, step)
-		if _, err := CancelFailedAccountPlan(cfg, failedFingerprint, currentRevision(t, cfg), cancelNote); err == nil ||
-			!sameRecord(readJournal(t, cfg.AccountJournalPath.String()), original) {
-			t.Errorf("step status %s: err = %v", step, err)
+	for _, status := range []string{"pending", "running", "resuming"} {
+		writeJournal(t, cfg, status, failedFingerprint, "running")
+		if _, err := CancelFailedAccountPlan(cfg, failedFingerprint, currentRevision(t, cfg), cancelNote); err != nil {
+			t.Errorf("status %s: %v", status, err)
 		}
 	}
 	writeFile(t, cfg.AccountJournalPath.String(), `{"schemaVersion": 1, "workflow": "other", "fingerprint": "`+failedFingerprint+`", "status": "failed", "steps": {}}`)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import pathlib
@@ -25,6 +26,8 @@ def control_call(desired, effective, *args, systemctl: str | pathlib.Path = "/bi
             "NAS_V2_PLATFORM": str(desired.parent / "missing-platform"),
             "NAS_V2_SYSTEMD_STATE": str(desired.parent / "reconciled.json"),
             "NAS_V2_SYSTEMCTL": str(systemctl),
+            "NAS_OPERATION_ROOT": str(desired.parent / "operations"),
+            "NAS_STATE_ALLOW_UNPRIVILEGED": "1",
         },
         input=data,
         capture_output=True,
@@ -132,6 +135,52 @@ class ManagedServicesV2ControlTests(unittest.TestCase):
             result = control_call(desired, effective, "reconcile", systemctl=systemctl)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("systemctl show", json.loads(result.stdout)["statusWarning"])
+
+    def test_a_change_waits_for_no_other_privileged_operation(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = pathlib.Path(raw)
+            desired, effective = self.fixture(root)
+            before = desired.read_bytes()
+            operations = root / "operations"
+            operations.mkdir(mode=0o770)
+            lock = operations / "operation.lock"
+            with lock.open("w") as held:
+                lock.chmod(0o660)
+                fcntl.flock(held, fcntl.LOCK_EX)
+                refused = control_call(desired, effective, "set", "demo", "off")
+                readable = control_call(desired, effective, "document")
+            self.assertEqual(refused.returncode, 1)
+            self.assertIn("conflicts", refused.stderr)
+            self.assertEqual(desired.read_bytes(), before)
+            self.assertEqual(readable.returncode, 0, readable.stderr)
+
+    def test_status_3_marks_a_saved_change_that_was_not_applied(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = pathlib.Path(raw)
+            desired, effective = self.fixture(root)
+            failing = systemctl_fixture(root, fail="start")
+            result = control_call(desired, effective, "set", "demo", "off", systemctl=failing)
+            self.assertEqual(result.returncode, 3)
+            self.assertIn("saved, but applying it failed", result.stderr)
+            self.assertIn("enabled: false", desired.read_text())
+
+    def test_a_broken_file_can_still_be_opened_and_repaired(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = pathlib.Path(raw)
+            desired, effective = self.fixture(root)
+            desired.write_text("schemaVersion: 3\nservices: {\n")
+            document = json.loads(control_call(desired, effective, "document").stdout)
+            self.assertIn("error", document["files"][0])
+            self.assertNotIn("document", document["files"][0])
+            repaired = control_call(
+                desired,
+                effective,
+                "replace-document",
+                "-",
+                document["revision"],
+                data="schemaVersion: 3\nservices: {}\n",
+            )
+            self.assertEqual(repaired.returncode, 0, repaired.stderr)
 
     def test_document_and_replace_require_exact_revision(self):
         for command in ("replace-document", "replace-json-document"):

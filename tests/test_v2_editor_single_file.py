@@ -48,7 +48,7 @@ class V2SingleFileEditorTests(unittest.TestCase):
             self.assertIn("# operator comment survives field edits", text)
             self.assertIn("activation: on-demand", text)
 
-    def test_schema_form_replacement_emits_only_canonical_nix_nas_preamble(self) -> None:
+    def test_schema_form_replacement_keeps_existing_comments(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             root = pathlib.Path(raw)
             desired = self.desired(root)
@@ -61,9 +61,7 @@ class V2SingleFileEditorTests(unittest.TestCase):
                 platform_path=None,
             )
             text = desired.read_text(encoding="utf-8")
-            self.assertTrue(text.startswith("# Nix NAS Managed Services V2\n"))
-            self.assertIn("Git stores its history", text)
-            self.assertNotIn("operator comment survives field edits", text)
+            self.assertIn("operator comment survives field edits", text)
             self.assertIn("name: Changed", text)
 
     def test_directory_authority_needs_application_files(self) -> None:

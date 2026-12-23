@@ -146,12 +146,7 @@ func TestValidSurrogateEscapes(t *testing.T) {
 	}
 }
 
-func TestSameOriginPathAndRouteLabel(t *testing.T) {
-	for url, want := range map[string]bool{"/shares/": true, "/": true, "//host/x": false, "https://x": false, "": false, "/bad\npath": false, "/bad\x7f": false} {
-		if sameOriginPath(url) != want {
-			t.Errorf("%q", url)
-		}
-	}
+func TestRouteLabel(t *testing.T) {
 	capability := strings.Repeat("f", 48)
 	for target, want := range map[string]string{
 		"/setup/api/first-start/job?capability=" + capability: "/setup/api/first-start/job",

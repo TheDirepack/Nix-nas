@@ -43,6 +43,7 @@ function pageFromHash(hash) {
 export default function App() {
   const {data, loading, error, lastUpdated, refresh, refreshAfterMutation} = useOverview();
   const [page, setPage] = useState(() => pageFromHash(window.location.hash));
+  const [servicesOpened, setServicesOpened] = useState(page === "services");
   const {
     busy,
     error: mutationError,
@@ -58,6 +59,10 @@ export default function App() {
     window.addEventListener("hashchange", syncFromHash);
     return () => window.removeEventListener("hashchange", syncFromHash);
   }, []);
+
+  useEffect(() => {
+    if (page === "services") setServicesOpened(true);
+  }, [page]);
 
   const active = PAGES.find(([id]) => id === page) || PAGES[0];
   const ActivePage = active[2];
@@ -117,6 +122,11 @@ export default function App() {
             </Alert>
           ) : null}
           {notice ? <Alert variant="success" isInline title={notice} /> : null}
+          {data?.authentikTokenWarning ? (
+            <Alert variant="warning" isInline title="Replace the Authentik API token">
+              {data.authentikTokenWarning}
+            </Alert>
+          ) : null}
           {data && data.protectedReady === false ? (
             <Card>
               <CardHeader>
@@ -124,8 +134,12 @@ export default function App() {
               </CardHeader>
               <CardBody>
                 Cockpit never collects the KeePassXC database password. After setup, a locked NAS
-                offers <a href="/unlock/">browser unlock</a> to nas_admin members; the recovery
-                console runs <code>sudo nas-secrets activate</code>.
+                offers{" "}
+                <a href="/unlock/" target="_top">
+                  browser unlock
+                </a>{" "}
+                to nas_admin members; the recovery console runs{" "}
+                <code>sudo nas-secrets activate</code>.
               </CardBody>
             </Card>
           ) : null}
@@ -133,7 +147,17 @@ export default function App() {
             {loading && !data ? (
               <Spinner size="xl" aria-label="Loading NAS state" />
             ) : (
-              <ActivePage data={data} refresh={refresh} mutate={mutate} busy={busy} />
+              <>
+                {/* The editor stays mounted, so changing pages keeps its unsaved edits. */}
+                {servicesOpened ? (
+                  <div hidden={page !== "services"}>
+                    <ServicesPage data={data} mutate={mutate} busy={busy} />
+                  </div>
+                ) : null}
+                {page === "services" ? null : (
+                  <ActivePage data={data} refresh={refresh} mutate={mutate} busy={busy} />
+                )}
+              </>
             )}
           </StackItem>
         </Stack>
