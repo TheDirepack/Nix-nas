@@ -221,6 +221,24 @@ func TestOneFileEditKeepsTheDirectory(t *testing.T) {
 	}
 }
 
+func TestReplaceKeepsOtherFilesAndSkipsEqualContent(t *testing.T) {
+	current := split(t, Files{"a.yaml": []byte("schemaVersion: 3\n"), "b.yaml": []byte("schemaVersion: 3\n")})
+	same, err := current.Replace(current.Files)
+	if err != nil || !os.SameFile(current.info, same.info) {
+		t.Fatalf("equal content was published again: %v", err)
+	}
+	note := filepath.Join(current.path, "README")
+	if err := os.WriteFile(note, []byte("operator note"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := same.Replace(Files{"c.yaml": []byte("schemaVersion: 3\n")}); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(note); err != nil || string(data) != "operator note" {
+		t.Errorf("the note was lost: %v", err)
+	}
+}
+
 func TestSingleFileRevisionIsItsDigest(t *testing.T) {
 	if got := single(t, "").Revision(); got != "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" {
 		t.Fatal(got)

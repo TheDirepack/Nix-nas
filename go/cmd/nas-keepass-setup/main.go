@@ -341,6 +341,8 @@ func database(stdin *lineio.Stdin, args []string) (code int) {
 	if err != nil {
 		return die(exitFailure, err)
 	}
-	_ = json.NewEncoder(os.Stdout).Encode(res)
+	if err := json.NewEncoder(os.Stdout).Encode(res); err != nil {
+		return die(exitFailure, err)
+	}
 	return exitOK
 }

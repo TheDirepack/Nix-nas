@@ -21,17 +21,13 @@ func envOr(name, fallback string) string {
 	return fallback
 }
 
-// Base identity roles. Each may be overridden through its NAS_IDENTITY_*_GROUP
-// environment variable when the process starts.
-var (
-	// AdminGroup is the administrator role (NAS_IDENTITY_ADMIN_GROUP).
-	AdminGroup = envOr("NAS_IDENTITY_ADMIN_GROUP", "nas_admin")
-	// UserGroup is the ordinary user role (NAS_IDENTITY_USER_GROUP).
-	UserGroup = envOr("NAS_IDENTITY_USER_GROUP", "nas_users")
-	// GuestGroup is the guest role (NAS_IDENTITY_GUEST_GROUP).
-	GuestGroup = envOr("NAS_IDENTITY_GUEST_GROUP", "nas_guests")
-	// DisabledGroup marks a disabled account (NAS_IDENTITY_DISABLED_GROUP).
-	DisabledGroup = envOr("NAS_IDENTITY_DISABLED_GROUP", "nas_disabled")
+// Base identity roles. Caddy, CopyParty and the unlock API know the same names.
+const (
+	AdminGroup = "nas_admin"
+	UserGroup  = "nas_users"
+	GuestGroup = "nas_guests"
+	// DisabledGroup marks a disabled account.
+	DisabledGroup = "nas_disabled"
 )
 
 // DefaultCapability is the capability checked when a caller names none.

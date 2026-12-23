@@ -51,18 +51,6 @@ func TestCaddyGroupsPatternAgreesWithTheVerifiedGrant(t *testing.T) {
 	}
 }
 
-func TestCaddyProjectRefusesAdminGroupsThatSpanEntries(t *testing.T) {
-	dir := v2TestFixturePath(t, "NAS_V2_TEST_POLICY_DIR", "services/nas_policy")
-	for _, admin := range []string{"", "a|b"} {
-		args := []string{"caddy-project", "--identity-headers", filepath.Join(dir, "identity-headers.json"),
-			"--probe-policy", filepath.Join(dir, "proxy-probes.caddy"), "--admin-group", admin}
-		projectionOutput(t, 2, routeFixture, args...)
-	}
-	if !regexp.MustCompile(caddyGroupsPattern("application.demo.access", "")).MatchString("") {
-		t.Fatal("an empty administrator group no longer matches users without groups; update this regression")
-	}
-}
-
 func TestCaddyProjectRefusesRegistriesThatMissAWrittenHeader(t *testing.T) {
 	dir := v2TestFixturePath(t, "NAS_V2_TEST_POLICY_DIR", "services/nas_policy")
 	raw, err := os.ReadFile(filepath.Join(dir, "identity-headers.json"))
@@ -83,14 +71,14 @@ func TestCaddyProjectRefusesRegistriesThatMissAWrittenHeader(t *testing.T) {
 			t.Fatal(err)
 		}
 		projectionOutput(t, 1, routeFixture, "caddy-project", "--identity-headers", path,
-			"--probe-policy", filepath.Join(dir, "proxy-probes.caddy"), "--admin-group", "nas_admin")
+			"--probe-policy", filepath.Join(dir, "proxy-probes.caddy"))
 	}
 }
 
 func TestCaddyRoutesWriteOnlyRegisteredIdentityHeaders(t *testing.T) {
 	dir := v2TestFixturePath(t, "NAS_V2_TEST_POLICY_DIR", "services/nas_policy")
 	rendered := projectionOutput(t, 0, routeFixture, "caddy-project", "--identity-headers", filepath.Join(dir, "identity-headers.json"),
-		"--probe-policy", filepath.Join(dir, "proxy-probes.caddy"), "--admin-group", "nas_admin")
+		"--probe-policy", filepath.Join(dir, "proxy-probes.caddy"))
 	required := routerule.RequiredHeaders()
 	written := regexp.MustCompile(`(?m)^ +request_header ((?:Remote|X-Authentik)-[A-Za-z]+) `).FindAllStringSubmatch(rendered, -1)
 	if len(written) == 0 {

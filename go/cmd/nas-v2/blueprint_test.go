@@ -75,7 +75,6 @@ func stageBlueprint(t *testing.T, effectivePath, blueprintPath, manifestPath, st
 }
 
 func TestBlueprintRejectsControlCharactersBeforePublishing(t *testing.T) {
-	t.Setenv("NAS_IDENTITY_ADMIN_GROUP", "nas_admin")
 	for _, escaped := range []string{`\u007f`, `\u0080`, `\u009f`, `\u2028`, `\u2029`} {
 		t.Run(escaped, func(t *testing.T) {
 			effective, blueprint, manifest, staged := blueprintFixture(t)
@@ -96,7 +95,6 @@ func TestBlueprintRejectsControlCharactersBeforePublishing(t *testing.T) {
 }
 
 func TestBlueprintGenerationRetainsInterruptedApplyObjects(t *testing.T) {
-	t.Setenv("NAS_IDENTITY_ADMIN_GROUP", "nas_admin")
 	effectivePath, blueprintPath, manifestPath, stagedPath := blueprintFixture(t)
 	writeBlueprintSource(t, effectivePath, blueprintEffectiveSource())
 	stageBlueprint(t, effectivePath, blueprintPath, manifestPath, stagedPath)
@@ -147,7 +145,6 @@ func TestBlueprintGenerationRetainsInterruptedApplyObjects(t *testing.T) {
 }
 
 func TestStagedManifestRecordsTheObjectUnionForRecovery(t *testing.T) {
-	t.Setenv("NAS_IDENTITY_ADMIN_GROUP", "nas_admin")
 	effectivePath, blueprintPath, manifestPath, stagedPath := blueprintFixture(t)
 	writeBlueprintSource(t, effectivePath, blueprintEffectiveSource())
 	stageBlueprint(t, effectivePath, blueprintPath, manifestPath, stagedPath)

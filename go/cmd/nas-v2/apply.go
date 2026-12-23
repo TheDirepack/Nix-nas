@@ -71,7 +71,6 @@ func defaultManagedApply() managedApply {
 			upstream:         environmentOr("NAS_V2_AUTHENTIK_UPSTREAM", "127.0.0.1:1022"),
 			authentikPath:    environmentOr("NAS_V2_AUTHENTIK_PATH", "/identity/"),
 			lanHost:          environmentOr("NAS_V2_LAN_HOST", "nas.local"),
-			adminGroup:       environmentOr("NAS_IDENTITY_ADMIN_GROUP", "nas_admin"),
 			identityRegistry: environmentOr("NAS_V2_IDENTITY_HEADERS", "/etc/nas-control/identity-headers.json"),
 			probePolicy:      environmentOr("NAS_V2_PROBE_POLICY", "/etc/nas-control/proxy-probes.caddy"),
 		},
@@ -225,7 +224,7 @@ func collectApplyFiles(ctx context.Context, options managedApply, effective map[
 	if err != nil {
 		return nil, err
 	}
-	portal, err := applyPortalProjection(file.Data, options.output.portal, options.caddy.adminGroup)
+	portal, err := applyPortalProjection(file.Data, options.output.portal)
 	if err != nil {
 		return nil, err
 	}

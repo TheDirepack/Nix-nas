@@ -50,6 +50,7 @@ const O_WRONLY = 1
 const PR_SET_DUMPABLE = 4
 
 const RENAME_NOREPLACE = 1
+const RENAME_EXCHANGE = 2
 
 const RLIMIT_CORE = 4
 

@@ -3,6 +3,7 @@ package main
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -35,21 +36,17 @@ func fail(stderr io.Writer, usage bool, message string) int {
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
-	opts, usage := parseArgs(args)
-	if usage != nil {
-		if usage.help {
-			fmt.Fprint(stdout, helpText)
-			return 0
-		}
-		return fail(stderr, true, usage.message)
+	opts, err := parseArgs(args)
+	if errors.Is(err, flag.ErrHelp) {
+		printHelp(stdout)
+		return 0
+	}
+	if err != nil {
+		return fail(stderr, true, err.Error())
 	}
 	token := os.Getenv(oplock.CoordinationTokenEnv)
 	command := opts.command
-	if len(command) > 0 && command[0] == "--" {
-		command = command[1:]
-	}
-
-	switch oplockrule.Decide(opts.validateCurrent, len(opts.command) > 0, token != "", opts.hasAction && opts.action != "", len(command) > 0) {
+	switch oplockrule.Decide(opts.validateCurrent, len(command) > 0, token != "", opts.action != "", len(command) > 0) {
 	case oplockrule.PlanCommandNotAllowed:
 		return fail(stderr, true, "--validate-current does not accept a command")
 	case oplockrule.PlanNoParent:
@@ -95,14 +92,14 @@ func reportValidation(stderr io.Writer, err error) int {
 	return fail(stderr, false, err.Error())
 }
 
-// lookPath resolves name against the child's PATH, as Python's Popen does.
+// lookPath resolves name against the child's PATH.
 func lookPath(name string, environment []string) (string, error) {
 	candidates, direct := oplockrule.Candidates(name, environment)
 	if direct {
 		return candidates[0], nil
 	}
 	for _, candidate := range candidates {
-		if info, err := os.Stat(candidate); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 { // #nosec G703 -- candidates come from the child's PATH, as Popen resolves them
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 { // #nosec G703 -- candidates come from the child's PATH
 			return candidate, nil
 		}
 	}

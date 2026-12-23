@@ -128,7 +128,7 @@ class KeePassSetupCommandTests(unittest.TestCase):
     def test_database_preserves_old_file_if_creation_fails(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             root = pathlib.Path(raw)
-            env = {**install_fakes(root), "FAKE_DB_CREATE_FAIL": "1"}
+            env = {**install_fakes(root), "FAKE_DB_INFO_FAIL": "1", "FAKE_DB_CREATE_FAIL": "1"}
             db = root / "NAS.kdbx"
             db.write_text("recoverable contents", encoding="utf-8")
             result = self.invoke(
@@ -146,9 +146,8 @@ class KeePassSetupCommandTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertIn("KeePassXC could not create", result.stderr)
-            self.assertFalse(db.exists())
-            (preserved,) = root.glob("NAS.kdbx.replaced-*")
-            self.assertEqual(preserved.read_text(encoding="utf-8"), "recoverable contents")
+            self.assertEqual(db.read_text(encoding="utf-8"), "recoverable contents")
+            self.assertEqual(list(root.glob("NAS.kdbx.replaced-*")), [])
 
     def test_database_preserves_old_file_before_key_file_creation(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

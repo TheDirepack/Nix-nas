@@ -83,6 +83,21 @@ let
     printf '%s\n' 'CopyParty database dump' > .complete
   '';
 
+  v2BackupCleanup = lib.escapeShellArgs [
+    "${nasInternal.nasV2}/bin/nas-v2"
+    "backup-cleanup"
+    "--paths"
+    v2BackupRuntimePaths
+    "--state"
+    v2BackupRuntimeState
+    "--staging-root"
+    backupStage
+    "--zfs"
+    "${pkgs.zfs}/bin/zfs"
+    "--systemctl"
+    "${pkgs.systemd}/bin/systemctl"
+  ];
+
   recoveryPaths = [
     "/boot"
     "/etc/machine-id"
@@ -96,6 +111,8 @@ let
     "${cfg.zfsRoot}/nas-control"
     "/var/lib/nas-identity-sync"
     "/var/lib/nas-setup"
+    # The recovery login of the documented installation.
+    "/var/lib/nas/recovery-password-hash"
   ]
   ++ lib.optionals cfg.networking.enable [
     "/etc/NetworkManager/system-connections"
@@ -216,6 +233,8 @@ in
           for secret in ${lib.escapeShellArgs ([ cfg.backup.passwordFile ] ++ lib.optional (!usesLocalRepository) cfg.backup.repositoryFile)}; do
             [[ -s "$secret" ]] || { echo "The backup cannot run: $secret is missing or empty" >&2; exit 1; }
           done
+          # A power cut leaves the snapshots of the interrupted run.
+          ${v2BackupCleanup}
           backup_stage=${lib.escapeShellArg backupStage}
           test ! -L "$backup_stage"
           install -d -m 0700 "$backup_stage"
@@ -250,12 +269,7 @@ in
         backupCleanupCommand = ''
           #!${pkgs.runtimeShell}
           set -euo pipefail
-          ${nasInternal.nasV2}/bin/nas-v2 backup-cleanup \
-            --paths ${lib.escapeShellArg v2BackupRuntimePaths} \
-            --state ${lib.escapeShellArg v2BackupRuntimeState} \
-            --staging-root ${lib.escapeShellArg backupStage} \
-            --zfs ${pkgs.zfs}/bin/zfs \
-            --systemctl ${pkgs.systemd}/bin/systemctl
+          ${v2BackupCleanup}
           rm -rf ${lib.escapeShellArg backupStage}
         '';
         # schedules.nix has the timer; it runs only while the NAS is unlocked.

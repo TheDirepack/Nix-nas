@@ -197,6 +197,10 @@ in
         message = "nas.autoUpdate.apply requires nas.update.externalProbeCommand; unattended activation cannot persist without an independent management probe.";
       }
       {
+        assertion = !(cfg.autoUpdate.enable && cfg.autoUpdate.apply) || cfg.update.allowedSigners != [ ];
+        message = "nas.autoUpdate.apply requires nas.update.allowedSigners; otherwise everyone who can push to the upstream branch controls this appliance.";
+      }
+      {
         assertion = !cfg.installationReady || cfg.trustedInterfaces != [ ];
         message = "Set nas.trustedInterfaces to the actual LAN interface before installation.";
       }

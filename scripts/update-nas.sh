@@ -575,6 +575,8 @@ create_state_snapshot() {
   local state_tool=/run/current-system/sw/bin/nas-state
   [[ -x "$state_tool" ]] || { echo "Installed nas-state tool is unavailable; refusing mutable-state activation." >&2; return 1; }
   install -d -m 0700 "$update_state_root"
+  # A failed update keeps its snapshot, so make room here as well.
+  prune_state_snapshots
   state_snapshot="$update_state_root/pre-activation-$(date +%s)-$(printf '%s' "$candidate_commit$deployment_dir" | sha256sum | cut -c1-12).tar.gz"
   "$state_tool" export "$state_snapshot" --include-sensitive >/dev/null
   [[ -s "$state_snapshot" ]] || { echo "Pre-activation state snapshot is empty." >&2; return 1; }
@@ -586,7 +588,7 @@ restore_state_snapshot() {
   [[ -x "$state_tool" ]] || state_tool=/run/current-system/sw/bin/nas-state
   "$state_tool" restore "$state_snapshot" --apply \
     --confirm-host "$(cat /proc/sys/kernel/hostname)" \
-    --allow-partial --include-sensitive --restore-absence
+    --allow-partial --include-sensitive --restore-absence --allow-network-disconnect
 }
 
 mark_manual_recovery() {

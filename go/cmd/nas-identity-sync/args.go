@@ -29,7 +29,6 @@ var commands = []commandSpec{
 	{name: "bootstrap-runtime-token", help: "Issue the scoped runtime token using bootstrap authority", mutating: true},
 	{name: "retire-bootstrap", help: "Delete Authentik bootstrap administrator after replacement verification", positional: "administrator", mutating: true},
 	{name: "retire-setup-application", help: "Delete the one-time setup application using bootstrap authority", mutating: true},
-	{name: "sync", help: "Validate Authentik identity state and reconcile Syncthing when enabled", mutating: true},
 	{name: "status-fixture", help: "Report identity state from fixture JSON without touching services", positional: "fixture"},
 	{name: "sync-syncthing", help: "Reconcile only Authentik-owned Syncthing objects", mutating: true},
 	{name: "status", help: "Report the current Authentik identity model"},

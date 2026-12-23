@@ -28,6 +28,8 @@ let
     { port = "443"; protocol = "udp"; }
   ] ++ lib.optionals (cfg.power.ups.enable && cfg.power.ups.mode == "netserver") [
     { port = toString nasInternal.nutUpsdPort; protocol = "tcp"; }
+  ] ++ lib.optionals cfg.observability.ntfy.enable [
+    { port = toString cfg.observability.ntfy.publicPort; protocol = "tcp"; }
   ];
   ownedForwardPorts = [ ];
   zoneXml = pkgs.writeText "nas-owned-zone.xml" ''

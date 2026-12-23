@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -274,6 +275,10 @@ func (s *Setup) inventory() ([]blockDevice, error) {
 	}
 	for path := range swaps {
 		info, err := s.Stat(path)
+		// A deleted swap file, or a name that the kernel escaped, is not a device.
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}

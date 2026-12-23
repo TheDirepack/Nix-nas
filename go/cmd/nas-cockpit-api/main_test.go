@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"io"
 	"reflect"
@@ -24,7 +23,7 @@ func TestCLIRejectsBeforeDispatch(t *testing.T) {
 		code int
 		want string
 	}{
-		{[]string{"first-start"}, 1000, 1, "requires Cockpit superuser escalation"},
+		{[]string{"overview"}, 1000, 1, "requires Cockpit superuser escalation"},
 		{[]string{"action", "--", "--help"}, 1000, 1, "requires Cockpit superuser escalation"},
 		{nil, 0, 2, "usage:"},
 		{[]string{"feature", "ai", "always"}, 0, 2, "usage:"},
@@ -34,8 +33,6 @@ func TestCLIRejectsBeforeDispatch(t *testing.T) {
 		{[]string{"serve", "--port", "8080"}, 0, 2, "expected --socket-path"},
 		{[]string{"first-start-job-status", "../job"}, 0, 1, "Invalid first-start job identifier"},
 		{[]string{"action", "systemctl; reboot"}, 0, 1, "invalid V2 job identifier"},
-		{[]string{"managed-service", "copyparty;touch marker", "always"}, 0, 1, "Invalid Managed Services"},
-		{[]string{"managed-service", "demo", "enable"}, 0, 2, "Invalid service mode"},
 	} {
 		t.Run(strings.Join(test.args, " "), func(t *testing.T) {
 			var stderr bytes.Buffer
@@ -51,7 +48,7 @@ func TestCLIRejectsBeforeDispatch(t *testing.T) {
 }
 
 func TestCLIHelpWithoutRoot(t *testing.T) {
-	for _, args := range [][]string{{"--help"}, {"serve", "-h"}, {"managed-service", "--help"}} {
+	for _, args := range [][]string{{"--help"}, {"serve", "-h"}, {"action", "--help"}} {
 		var stdout, stderr bytes.Buffer
 		code := cli(args, 1000, unreadableInput{t}, &stdout, &stderr, nil)
 		if code != 0 || stderr.Len() != 0 || !strings.Contains(stdout.String(), "usage: nas-cockpit-api") {
@@ -75,13 +72,8 @@ func TestCLIRejectsInvalidJSON(t *testing.T) {
 		{"source-control", `{"Operation":"status"}`, "operation is required"},
 		{"source-control", `{"operation":"apply"}`, "Unsupported source-control operation"},
 		{"update-control", `{"operation":"diff"}`, "Unsupported update operation"},
-		{"first-start", `{"password":"\ud800secret"}`, "Invalid JSON"},
+		{"first-start-reconcile", `{"note":"\ud800secret"}`, "Invalid JSON"},
 		{"first-start-reconcile", `{"note":"secret\u0000"}`, "note must be a string"},
-		{"first-start", `{"password":"secret\n"}`, "password must be a single line"},
-		{"first-start", `{"password":"secret","planDigest":"ABC"}`, "Invalid first-start plan digest"},
-		{"first-start", firstStartJSON(`,"devices":["/dev/test","/dev/test"]`), "devices contain duplicates"},
-		{"first-start", firstStartJSON(`,"devices":[null]`), "devices must be a bounded list"},
-		{"first-start", firstStartJSON(`,"encryptStorage":null`), "flags must be boolean"},
 	} {
 		t.Run(test.want, func(t *testing.T) {
 			var stderr bytes.Buffer
@@ -93,13 +85,8 @@ func TestCLIRejectsInvalidJSON(t *testing.T) {
 	}
 }
 
-func firstStartJSON(extra string) string {
-	return `{"password":"test-only-secret","planDigest":"` + strings.Repeat("a", 64) + `"` + extra + "}"
-}
-
 func TestCLIDispatchesTypedPayloads(t *testing.T) {
 	t.Setenv("NAS_SETUP_SOCKET", "/run/custom.sock")
-	digest := strings.Repeat("a", 64)
 	for _, test := range []struct {
 		args  []string
 		input string
@@ -111,7 +98,7 @@ func TestCLIDispatchesTypedPayloads(t *testing.T) {
 		{args: []string{"first-start-job-status", strings.Repeat("f", 24)}, want: jobPayload{strings.Repeat("f", 24)}},
 		{args: []string{"action", "protected-restart"}, want: jobActionPayload{"protected-restart"}},
 		{args: []string{"action", "custom-job"}, want: jobActionPayload{"custom-job"}},
-		{args: []string{"managed-service", "--", "demo", "on-demand"}, want: servicePayload{"demo", "on-demand"}},
+		{args: []string{"action", "--", "demo"}, want: jobActionPayload{"demo"}},
 		{args: []string{"serve"}, want: socketPayload{"/run/custom.sock"}},
 		{args: []string{"serve", "--socket-path", "/run/explicit.sock"}, want: socketPayload{"/run/explicit.sock"}},
 		{args: []string{"serve", "--socket-path=/run/explicit.sock"}, want: socketPayload{"/run/explicit.sock"}},
@@ -119,13 +106,6 @@ func TestCLIDispatchesTypedPayloads(t *testing.T) {
 		{args: []string{"update-control"}, input: `{"operation":"apply"}`, want: operationPayload{"apply"}},
 		{args: []string{"first-start-reconcile"}, input: `{"note":"\ud83d\ude00 \\ud800"}`, want: reconcilePayload{"😀 \\ud800"}},
 		{args: []string{"first-start-reconcile"}, input: `{"note":"reviewed ✓"}`, want: reconcilePayload{"reviewed ✓"}},
-		{
-			args: []string{"first-start"}, input: firstStartJSON(`,"administrator":{"password":"another-test-secret"}`),
-			want: firstStartPayload{
-				Password: "test-only-secret", Administrator: json.RawMessage(`{"password":"another-test-secret"}`),
-				PlanDigest: digest, Devices: []string{}, EncryptStorage: true,
-			},
-		},
 	} {
 		t.Run(strings.Join(test.args, " "), func(t *testing.T) {
 			var stderr bytes.Buffer

@@ -9,7 +9,9 @@ let
     authentikCookieHeaders
     caddyAdminAddress
     caddyForwardAuth
+    caddyLog
     cfg
+    ntfyOrigin
     siteHost
     siteOrigin
   ;
@@ -45,18 +47,7 @@ in
       request_header -Remote_*
       request_header -X_Authentik_*
 
-      log {
-        output file ${config.services.caddy.logDir}/access.log {
-          mode 0640
-          roll_size 100MiB
-          roll_keep 10
-          roll_keep_for 720h
-        }
-        format filter {
-          request>headers>X-Nas-Setup-Capability delete
-          wrap json
-        }
-      }
+      ${caddyLog}
 
       # Authentik bootstrap/global routes remain static until Caddy itself moves
       # behind a non-cyclic V2 bootstrap boundary.
@@ -123,5 +114,20 @@ in
         redir * ${cfg.identity.authentikPath}if/user/ 303
       }
     '';
+    # ntfy has no sub-path support: its topics and web app need a whole origin.
+    # It checks its own credentials, so phones and scripts work without a browser.
+    virtualHosts.${lib.removePrefix "https://" ntfyOrigin} = lib.mkIf cfg.observability.ntfy.enable {
+      extraConfig = ''
+        tls internal
+        header {
+          -Server
+          Strict-Transport-Security "max-age=31536000"
+          X-Content-Type-Options "nosniff"
+          Referrer-Policy "no-referrer"
+        }
+        ${caddyLog}
+        reverse_proxy 127.0.0.1:${toString cfg.observability.ntfy.port}
+      '';
+    };
   };
 }

@@ -21,7 +21,7 @@ Cockpit is reachable only at `/cockpit/`. Managed Services V2 rejects any other 
 | `/metrics/` | `nas_admin` | Grafana dashboards. |
 | `/victoriametrics/` | `nas_admin` | VictoriaMetrics VMUI and PromQL-compatible APIs. |
 | `/alerts/` | `nas_admin` | Upstream Alertmanager UI for alerts and silences. |
-| `/notifications/` | Native ntfy credentials | ntfy UI and client API. |
+| `/notifications/` | Native ntfy credentials | Redirects to the ntfy UI and client API on port 2443. |
 | `/cockpit/` | `nas_admin` | Cockpit through Caddy after Authentik authentication and authorization. |
 | `/cockpit/cockpit/@localhost/nas/docs/index.html` (Cockpit navigation item) | `nas_admin` | Searchable manual generated for the deployed release, served through the authenticated Cockpit package route. |
 

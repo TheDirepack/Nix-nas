@@ -59,14 +59,11 @@ func TestExecuteRejectsUnvalidatedValuesEvenIfTheDispatcherLetsThemThrough(t *te
 	for name, request := range map[string]payload{
 		"source-control": operationPayload{"pull"}, "update-control": operationPayload{"reset"},
 		"action": jobActionPayload{"x;y"}, "first-start-job-status": jobPayload{"../etc"},
-		"managed-service": servicePayload{"BAD", "always"}, "first-start-reconcile": reconcilePayload{""},
+		"first-start-reconcile": reconcilePayload{""},
 	} {
 		if _, err := runExecute(t, app, name, request); err == nil {
 			t.Errorf("%s accepted", name)
 		}
-	}
-	if _, err := runExecute(t, app, "managed-service", servicePayload{"demo", "sometimes"}); err == nil {
-		t.Error("bad mode accepted")
 	}
 	if _, err := runExecute(t, app, "overview", operationPayload{"status"}); err == nil {
 		t.Error("mismatched payload accepted")
@@ -86,20 +83,6 @@ func TestExecuteFirstStartJobStatusAndAction(t *testing.T) {
 	}
 	if _, err := runExecute(t, app, "action", jobActionPayload{"snapshot"}); err == nil || !strings.Contains(err.Error(), "Unknown action") {
 		t.Fatalf("%v", err)
-	}
-}
-
-func TestExecuteFirstStartValidatesBeforeAnyCommand(t *testing.T) {
-	app, calls := testApp(t, nil)
-	_, err := runExecute(t, app, "first-start", firstStartPayload{
-		Password: "keepass fixture passphrase", Administrator: json.RawMessage(`{"username":"akadmin","name":"n","email":"a@b.test","password":"admin-password"}`),
-		PlanDigest: strings.Repeat("a", 64), Devices: []string{}, EncryptStorage: true,
-	})
-	if err == nil || !strings.Contains(err.Error(), "reserved bootstrap") || len(*calls) != 0 {
-		t.Fatalf("%v %v", err, *calls)
-	}
-	if strings.Contains(err.Error(), "admin-password") {
-		t.Fatal("secret reflected")
 	}
 }
 

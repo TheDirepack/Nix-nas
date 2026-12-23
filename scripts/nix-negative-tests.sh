@@ -59,6 +59,7 @@ cases=(
   'tests/nixos/invalid/backup-renamed-rclone-config-without-repository.nix|nas.backup.rcloneConfigFile is used only for an rclone: repository named by nas.backup.repositoryFile.'
   'tests/nixos/invalid/update-probe-relative.nix|nas.update.externalProbeCommand must start with an absolute executable path'
   'tests/nixos/invalid/auto-update-apply-without-probe.nix|nas.autoUpdate.apply requires nas.update.externalProbeCommand'
+  'tests/nixos/invalid/auto-update-apply-without-signers.nix|nas.autoUpdate.apply requires nas.update.allowedSigners'
 )
 valid_cases=(
   tests/nixos/valid/backup-repository-file.nix

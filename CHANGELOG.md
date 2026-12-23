@@ -29,12 +29,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A release is the tested `main` commit itself: the tag `v<VERSION>` names it. The workflow no longer changes the version or the console password in a separate commit.
 - Authentik gets the "NAS Setup" application only from `nas-identity-sync`; the second definition in a blueprint had no effect.
 - CI runs its checks in one job matrix and no longer waits for the proofs before it prepares the VM tests. Tests and scripts that searched source text, tested other tests, or repeated a check of Semgrep, gosec or Playwright are gone.
+- **Breaking:** ntfy has its own address, `https://<nas-hostname>:2443/`. It cannot run below a path, so `/notifications` never worked and now redirects. The option is `nas.observability.ntfy.publicPort`.
+- **Breaking:** `nas.autoUpdate.apply` requires `nas.update.allowedSigners`.
+- **Breaking:** `nas-v2 --admin-group`, `nas-cockpit-api first-start` and `managed-service`, and the name `nas-identity-sync sync` are gone. Use `sync-syncthing` for the last.
 - `nas-update` no longer runs a script of the fetched revision as `root`, and refuses an `http://` or `git://` upstream (#240).
 
 ### Added
 
 - `nas.update.allowedSigners`: SSH keys that may sign an update. `nas-update --sync` then accepts a fetched revision only with a signature of one of them on the commit or a tag (#408).
 - `nas-setup abandon-first-run` ends an unfinished first run that created no storage or accounts, so that another one can use other disks or passwords. The wizard can replace a storage plan until setup starts.
+- `nas-doctor` reports failed units, unhealthy ZFS pools, a full system disk, and backups that failed or are too old.
 - `nas.backup.prune`: set it to `false` for an append-only backup repository, which another machine prunes (#409).
 
 ### Security
@@ -89,6 +93,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - An application route cannot take over `/`, sign-in, setup, settings or unlock pages. A route at the root of its own hostname can have other routes below it. A disabled application no longer blocks its paths and ports.
 - `targetPort` works for isolated applications, as documented.
 - Isolated containers can resolve names. The firewall blocked Podman's resolver on the bridge.
+- A LAN port of an application no longer closes the ports that only the appliance zone opens, such as NUT.
+- Applying unchanged Managed Services writes nothing. Files beside the YAML files are kept, and an edit made while a new version is published is not lost.
+- First-run setup keeps a KeePassXC database that opens with the given password, and puts the old one back when it cannot create a new one.
+- A state restore replaces each file or directory in one step. A failed clean-up of old snapshots no longer reports a finished restore as failed.
+- A command that succeeds but leaves a process behind is no longer reported as failed.
+- The setup capability no longer appears in the Caddy access log.
+- Failures of the identity synchronization raise an alert.
+- The recovery password hash is part of the backup.
 - A `$` in a storage, credential or device path of a container is kept. systemd expanded it as a variable.
 
 - Stage Vaultwarden's native backup in the configured private Restic staging directory, including on appliances with the older Vaultwarden seed.

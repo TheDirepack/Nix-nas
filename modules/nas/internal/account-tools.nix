@@ -188,13 +188,13 @@ let
   nasDoctorScript = "${nasServiceCommands}/libexec/nas-doctor";
   nasDoctor = pkgs.writeShellApplication {
     name = "nas-doctor";
-    runtimeInputs = [ pkgs.coreutils pkgs.systemd ];
+    runtimeInputs = [ pkgs.coreutils pkgs.systemd config.boot.zfs.package ];
     text = ''
       export NAS_V2_GO_BIN=${nasV2}/bin/nas-v2
       export NAS_V2_SPEC=/var/lib/nas-control/services
       export NAS_V2_SCHEMA=/etc/nas-control/managed-services-v3.schema.json
-      export NAS_V2_PLATFORM=/etc/nas-control/platform-capabilities.json
       export NAS_V2_EFFECTIVE=/run/nas-control/effective.json
+      export NAS_BACKUP_POLICY=/etc/nas-control/backup-policy.json
       export NAS_SETUP_STATE=/var/lib/nas-setup/state.json
       export NAS_SETUP_JOURNAL=/var/lib/nas-setup/first-run-journal.json
       export NAS_FIRST_START_STATUS=/var/lib/nas-first-start/status.json

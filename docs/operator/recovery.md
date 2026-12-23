@@ -162,7 +162,7 @@ After login, confirm there is at least one enabled explicit `nas_admin` member a
 ```bash
 sudo nas-identity-sync verify-token
 sudo nas-identity-sync bootstrap
-sudo nas-identity-sync sync
+sudo nas-identity-sync sync-syncthing
 ```
 
 ## Lost Authentik database with intact filesystem data

@@ -3,6 +3,7 @@
 let
   inherit (nasInternal)
     cfg
+    ntfyOrigin
     siteHost
     siteOrigin
     observabilitySecretDir
@@ -511,9 +512,8 @@ in
         enable = true;
         environmentFile = "${observabilitySecretDir}/ntfy-environment";
         settings = {
-          base-url = siteOrigin;
+          base-url = ntfyOrigin;
           listen-http = "127.0.0.1:${toString obs.ntfy.port}";
-          web-root = "/notifications";
           behind-proxy = true;
           proxy-trusted-hosts = "127.0.0.1/32";
           upstream-base-url = "https://ntfy.sh";

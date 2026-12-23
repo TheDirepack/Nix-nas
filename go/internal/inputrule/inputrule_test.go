@@ -36,7 +36,6 @@ func TestNames(t *testing.T) {
 		"decimal": {Decimal, []string{"0", "-1.5e+3", "1_0.", "1._", ".5", "+.5_0E1_0"},
 			[]string{"", ".", "inf", "nan", "0x1", "1e", "1e+", "1ea", "_1", "1.2.3", "-", "1x", "._1"}},
 		"version": {Version, []string{"0.61.2", "1.2.3-rc.1"}, []string{"", "a", "1", "1.", "1.2", "1.2.", "1.2.3-", "1.2.3+a", "1.2.3-a_b", "1x2.3"}},
-		"number":  {NegativeNumber, []string{"-1", "-.5", "-1.5"}, []string{"", "-", "1", "-a", "-1.", "-1.5x"}},
 	} {
 		for _, s := range c.good {
 			if !c.accept(s) {

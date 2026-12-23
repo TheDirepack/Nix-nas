@@ -773,12 +773,6 @@ printf '%s' '{"operation":null}' | nas-cockpit-api source-control >/tmp/nas-cock
 [[ "$cockpit_api_rc" == 1 && ! -s /tmp/nas-cockpit-invalid.out ]]
 grep -q 'operation must be a string' /tmp/nas-cockpit-invalid.err
 pass "installed Cockpit API enforces root admission and preserves the CLI worker responses"
-rm -f /tmp/nas-command-injection-marker
-# shellcheck disable=SC2016
-if nas-cockpit-api managed-service 'copyparty;touch${IFS}/tmp/nas-command-injection-marker' always >/tmp/nas-bad-feature.out 2>/tmp/nas-bad-feature.err; then
-  fail "Cockpit API accepted a command-injection-shaped service identifier"
-fi
-[[ ! -e /tmp/nas-command-injection-marker ]] || fail "service identifier escaped into shell execution"
 if nas-setup account disable "' OR '1'='1" >/tmp/nas-bad-account.out 2>/tmp/nas-bad-account.err; then
   fail "account command accepted an SQL-injection-shaped username"
 fi
@@ -1638,6 +1632,9 @@ wait_http http://127.0.0.1:8428/victoriametrics/ping
 wait_http http://127.0.0.1:9093/-/ready
 wait_http http://127.0.0.1:3000/api/health
 assert_http_responsive "ntfy health endpoint" http://127.0.0.1:2586/v1/health
+curl --insecure --fail --silent --show-error --resolve "$PUBLIC_HOST:2443:127.0.0.1" \
+  "https://$PUBLIC_HOST:2443/v1/health" | jq -e '.healthy == true' >/dev/null || \
+  fail "ntfy is not reachable through its HTTPS origin"
 log "Notification dependency failure and recovery"
 alert_payload='[{"labels":{"alertname":"QemuNtfyDependency","severity":"warning","instance":"qemu"},"annotations":{"summary":"ntfy outage test"}}]'
 systemctl stop ntfy-sh.service

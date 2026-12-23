@@ -14,7 +14,7 @@ in
 {
   config = lib.mkMerge [
     (lib.mkIf (!cfg.testing.readOnlyPackageSet) {
-      nixpkgs.config.allowUnfreePredicate = lib.mkForce (package:
+      nixpkgs.config.allowUnfreePredicate = lib.mkDefault (package:
         let name = lib.getName package;
         in hasNvidiaGpu && lib.any (prefix: lib.hasPrefix prefix name) [
             "nvidia"

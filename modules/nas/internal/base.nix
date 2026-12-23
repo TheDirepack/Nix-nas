@@ -11,6 +11,7 @@ let
   # UI is a path under it. A port names an external forward to Caddy's 443.
   siteHost = builtins.head (lib.splitString ":" cfg.identity.publicHost);
   siteOrigin = "https://${cfg.identity.publicHost}";
+  ntfyOrigin = "https://${siteHost}:${toString cfg.observability.ntfy.publicPort}";
   identityAdminGroup = "nas_admin";
   secretRoot = "/run/nas-secret-runtime/live";
   authentikSecretDir = "${secretRoot}/authentik";
@@ -141,7 +142,7 @@ let
 in
 {
   inherit
-    cfg systemStateVersion siteHost siteOrigin identityAdminGroup secretRoot authentikSecretDir authentikEnvironmentFile
+    cfg systemStateVersion siteHost siteOrigin ntfyOrigin identityAdminGroup secretRoot authentikSecretDir authentikEnvironmentFile
     authentikRuntimeEnvironmentFile authentikRuntimeApiTokenFile authentikRuntimeOutpostTokenFile
     authentikUnlockedEnvironmentFile
     authentikApiTokenFile authentikBootstrapTokenFile authentikOutpostTokenFile copypartyUserConfigDir copypartyDataDir

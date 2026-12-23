@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/backupstatus"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/nasstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
@@ -27,6 +28,10 @@ func fixture(t *testing.T) (*Doctor, string) {
 	d := New(cfg)
 	d.operationState = func() (oplock.State, error) { return oplock.State{}, nil }
 	d.operationRoot = func() string { return filepath.Join(root, "operations") }
+	d.backup = func() backupstatus.Status {
+		return backupstatus.Status{Rows: []backupstatus.Row{{ID: "last-backup", State: "ok"}}}
+	}
+	d.freePercent = func(string) (uint64, error) { return 50, nil }
 	return d, root
 }
 
@@ -325,7 +330,15 @@ func TestUnifiedReportIsHealthyAndStatusFollowsWorstCheck(t *testing.T) {
 	write(t, d.cfg.FirstStart, `{"status":"complete"}`)
 	write(t, d.cfg.ManagedSpec, "x")
 	write(t, d.cfg.Effective, `{"generation":1}`)
-	d.run = compiler(`{"effective":{"generation":1}}`, 0, "")
+	d.run = func(argv []string, _ string, _ time.Duration) (nascommon.CommandResult, error) {
+		switch argv[0] {
+		case "zpool":
+			return nascommon.CommandResult{Stdout: "tank\tONLINE\t40%\n"}, nil
+		case "systemctl":
+			return nascommon.CommandResult{}, nil
+		}
+		return nascommon.CommandResult{Stdout: `{"effective":{"generation":1}}`}, nil
+	}
 	authority := filepath.Join(root, "authority")
 	if err := os.Mkdir(authority, 0o755); err != nil {
 		t.Fatal(err)

@@ -17,7 +17,6 @@ func TestIdentifierConstructors(t *testing.T) {
 		{"digest", func(s string) error { _, err := NewPlanDigest(s); return err }, []string{hex(64)}, []string{"", "bad", hex(63), strings.Repeat("A", 64), hex(65)}},
 		{"capability", func(s string) error { _, err := NewCapability(s); return err }, []string{hex(48)}, []string{"", "short", hex(47), hex(49), strings.Repeat("F", 48)}},
 		{"service", func(s string) error { _, err := NewServiceID(s); return err }, []string{"a", "grafana", "my-job-2", strings.Repeat("a", 64)}, []string{"", "BAD", "../escape", "1abc", "-a", "a_b", "a b", "a;b", strings.Repeat("a", 65), "copyparty;touch${IFS}/tmp/x", "a' OR '1'='1", "<script>alert(1)</script>", "a$(id)", "a`id`", "a|b", "a&b", "a\x00b", "a\nb", "..", "a/b", "%2e%2e"}},
-		{"mode", func(s string) error { _, err := NewServiceMode(s); return err }, []string{"off", "on-demand", "always"}, []string{"", "sometimes", "ALWAYS", "enable"}},
 		{"source operation", func(s string) error { _, err := NewSourceOperation(s); return err }, []string{"status", "diff", "log"}, []string{"pull", "rebuild", "pull-rebuild", "reset", "shell", ""}},
 		{"update operation", func(s string) error { _, err := NewUpdateOperation(s); return err }, []string{"preview", "sync", "apply"}, []string{"reset", "diff", "", "Apply"}},
 		{"note", func(s string) error { _, err := NewNote(s); return err }, []string{"fixed", strings.Repeat("é", 2048)}, []string{"", strings.Repeat("a", 2049), "a\x00b", "\xff"}},

@@ -260,7 +260,7 @@ class GoToolingTests(unittest.TestCase):
         # for each. A higher count adds something the proofs take on trust.
         expected = {
             "cmd/nas-cockpit-api/main.go": 7,
-            "cmd/nas-cockpit-api/payload.go": 5,
+            "cmd/nas-cockpit-api/payload.go": 4,
             "cmd/nas-cockpit-api/worker.go": 2,
             "cmd/nas-keepass-setup/main.go": 1,
             "cmd/nas-secrets/main.go": 2,
@@ -268,7 +268,7 @@ class GoToolingTests(unittest.TestCase):
             "cmd/nas-unlock-api/main.go": 3,
             "cmd/nas-zfs/lifecycle.go": 1,
             "cmd/nas-zfs/main.go": 4,
-            "internal/cmdexec/cmdexec.go": 21,
+            "internal/cmdexec/cmdexec.go": 22,
             "internal/config/config.go": 1,
             "internal/keepass/keepass.go": 8,
             "internal/nassecrets/activate.go": 4,

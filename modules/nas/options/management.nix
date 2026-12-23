@@ -95,6 +95,11 @@
           default = 2586;
           description = "Loopback ntfy HTTP port.";
         };
+        publicPort = lib.mkOption {
+          type = lib.types.port;
+          default = 2443;
+          description = "HTTPS port of ntfy on the appliance hostname. ntfy cannot run below a path, so it has its own port, open to the LAN zone.";
+        };
       };
       thresholds = {
         filesystemWarningPercent = lib.mkOption {

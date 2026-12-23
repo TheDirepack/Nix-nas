@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
@@ -33,8 +34,6 @@ const caddyPathSnippet = "nas_v2_managed_paths"
 // would match users without groups and a "|" would span two entries. Every
 // projection that admits a group entry shares this refusal, CLI and managed
 // apply alike.
-var errInvalidAdminGroup = errors.New(`invalid administrator group: it must be one nonempty group name without "|"`)
-
 type caddyEffective struct {
 	Services map[string]struct{ Enabled bool }
 	Derived  struct{ Routes []caddyRoute }
@@ -59,7 +58,6 @@ type caddyPolicy struct {
 	identityHeaders []string
 	probes          []string
 	upstream        string
-	adminGroup      string
 }
 
 type caddyPlacement struct {
@@ -274,7 +272,7 @@ func (policy caddyPolicy) writeRoute(out *strings.Builder, placement caddyPlacem
 			fmt.Fprintf(out, "      @%s not header X-Authentik-Username *\n      respond @%s 403\n", missingIdentity, missingIdentity)
 		case routerule.DenyWithoutCapability:
 			fmt.Fprintf(out, "      @%s {\n        not header_regexp X-Authentik-Groups %s\n      }\n      respond @%s 403\n",
-				missingCapability, tokens.quote(caddyGroupsPattern(route.RequiredCapability, policy.adminGroup)), missingCapability)
+				missingCapability, tokens.quote(caddyGroupsPattern(route.RequiredCapability, nascommon.AdminGroup)), missingCapability)
 		case routerule.SetRemoteHeaders:
 			out.WriteString(`      request_header Remote-User {http.request.header.X-Authentik-Username}
       request_header Remote-Groups {http.request.header.X-Authentik-Groups}
@@ -403,18 +401,13 @@ func runCaddyProject(args []string, input io.Reader, stdout, stderr io.Writer) i
 	flags.SetOutput(stderr)
 	upstream := flags.String("authentik-upstream", "127.0.0.1:1022", "Authentik outpost address")
 	identityPath := flags.String("authentik-path", "/identity/", "Authentik path")
-	admin := flags.String("admin-group", environmentOr("NAS_IDENTITY_ADMIN_GROUP", "nas_admin"), "administrator group")
 	lanHost := flags.String("lan-host", "nas.local", "appliance hostname")
 	identityRegistry := flags.String("identity-headers", "", "trusted identity header registry")
 	probePolicy := flags.String("probe-policy", "", "shared Caddy request probe policy")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
 		return 2
 	}
-	policy := caddyPolicy{upstream: *upstream, adminGroup: *admin}
-	if !routerule.AdminGroupOK(*admin) {
-		fmt.Fprintln(stderr, errInvalidAdminGroup)
-		return 2
-	}
+	policy := caddyPolicy{upstream: *upstream}
 	if !inputrule.Hostname(*lanHost) || !v2request.SafeCaddyWord(*upstream) ||
 		!strings.HasPrefix(*identityPath, "/") || !v2request.SafeDirectiveValue(*identityPath) {
 		fmt.Fprintln(stderr, "invalid appliance hostname, Authentik upstream or Authentik path")

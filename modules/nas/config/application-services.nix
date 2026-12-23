@@ -736,9 +736,13 @@ in
           unset bootstrap_password
           printf '%s\n' 'AUTHENTIK_BOOTSTRAP_EMAIL=${cfg.identity.bootstrapEmail}'
         } > "$temporary"
-        ${pkgs.coreutils}/bin/install -m 0640 -o root -g authentik "$temporary" "$environment"
         printf '%s' "$token" > "$token_file"
         ${pkgs.coreutils}/bin/install -m 0400 -o root -g root "$token_file" ${lib.escapeShellArg "${bootstrapAuthentikCredentialDir}/api-token"}
+        # The environment marks completion, so it comes last and appears whole.
+        ${pkgs.coreutils}/bin/chown root:authentik "$temporary"
+        ${pkgs.coreutils}/bin/chmod 0640 "$temporary"
+        ${pkgs.coreutils}/bin/sync "$temporary" ${lib.escapeShellArg "${bootstrapAuthentikCredentialDir}/api-token"}
+        ${pkgs.coreutils}/bin/mv -f "$temporary" "$environment"
         unset token
       '';
       UMask = "0077";

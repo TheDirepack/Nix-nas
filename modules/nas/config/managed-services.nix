@@ -138,10 +138,6 @@ in
         # reconcile after activating secrets, before publishing state.json.
         ConditionPathExists = [ "${nasInternal.secretRoot}/ready" ];
       };
-      # Nix passes the toolkit store path to the probe explicitly; this PATH
-      # entry and NAS_V2_NVIDIA_CTK_BIN keep a bare `nvidia-ctk` resolvable for
-      # manual runs without overriding the service's default PATH.
-      path = [ pkgs.nvidia-container-toolkit ];
       environment = {
         NAS_V2_DESIRED = desiredPath;
         NAS_V2_SCHEMA = schemaPath;
@@ -160,19 +156,19 @@ in
         NAS_V2_AUTHENTIK_UPSTREAM = "127.0.0.1:${toString authentikOutpostPort}";
         NAS_V2_AUTHENTIK_PATH = cfg.identity.authentikPath;
         NAS_V2_LAN_HOST = nasInternal.siteHost;
-        NAS_V2_NVIDIA_CTK_BIN = "${pkgs.nvidia-container-toolkit}/bin/nvidia-ctk";
         NAS_V2_SYSTEMD_ANALYZE_BIN = "${pkgs.systemd}/bin/systemd-analyze";
         NAS_V2_SYSTEMCTL_BIN = "${pkgs.systemd}/bin/systemctl";
         NAS_V2_GO_BIN = "${nasInternal.nasV2}/bin/nas-v2";
         NAS_V2_QUADLET_GENERATOR_BIN = "${pkgs.podman}/lib/systemd/system-generators/podman-system-generator";
         NAS_V2_PODMAN_BIN = "${pkgs.podman}/bin/podman";
-        NAS_V2_VIRSH_BIN = "${pkgs.libvirt}/bin/virsh";
-        NAS_V2_VIRT_XML_VALIDATE_BIN = "${pkgs.libvirt}/bin/virt-xml-validate";
         NAS_V2_LAN_ZONE = cfg.networking.firewall.zone;
         NAS_V2_FIREWALLD_ENABLED = if firewalldEnabled then "1" else "0";
         # Sealed generations must stay readable by the account group that
         # imports the managed Caddyfile; follow the configured Caddy group.
         NAS_V2_GENERATION_READER_GROUP = config.services.caddy.group;
+      } // lib.optionalAttrs cfg.virtualization.enable {
+        NAS_V2_VIRSH_BIN = "${pkgs.libvirt}/bin/virsh";
+        NAS_V2_VIRT_XML_VALIDATE_BIN = "${pkgs.libvirt}/bin/virt-xml-validate";
       };
       preStart = ''
         ${lib.escapeShellArgs platformProbeArgs}
@@ -195,7 +191,6 @@ in
           quadletRuntimePath
         ];
       };
-      environment.NAS_AUTHENTIK_OUTPOST_PORT = toString authentikOutpostPort;
     };
 
     systemd.paths.nas-managed-services-reconcile = {

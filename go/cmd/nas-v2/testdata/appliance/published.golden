@@ -1567,7 +1567,7 @@ WantedBy=timers.target
     {
       "kind": "policy",
       "name": "nv2i0bf501e01213",
-      "target": "DROP",
+      "target": "CONTINUE",
       "priority": -50,
       "ingress": "nas-lan",
       "egress": "HOST",

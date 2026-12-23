@@ -10,7 +10,7 @@ nas-doctor --json
 systemctl --failed
 ```
 
-`nas-doctor` combines setup state, Managed Services V2 desired/effective-state validation, state-authority health, and active privileged-operation status. Human output includes the next recovery action when one is known; use `--json` for automation.
+`nas-doctor` combines setup state, Managed Services V2 desired/effective-state validation, state-authority health, active privileged-operation status, failed units, ZFS pool health, free space on the system disk, and the age of the last successful backup. Human output includes the next recovery action when one is known; use `--json` for automation.
 
 ## First installation
 
@@ -49,7 +49,7 @@ sudo nas-secrets stop
 nas-setup account apply --username alice --password-stdin
 nas-setup account disable alice
 nas-identity-sync status
-nas-identity-sync sync
+nas-identity-sync sync-syncthing
 ```
 
 Authentik owns human identities, groups, and capability assignments. Managed Services V2 only ensures the `application.<service>.<capability>` objects referenced by the desired state.

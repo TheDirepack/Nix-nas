@@ -187,7 +187,7 @@ func execute(cmd *parsed, cfg identity.Config, stdin io.Reader) (any, error) {
 		}
 	}
 	switch cmd.command {
-	case "sync", "sync-syncthing":
+	case "sync-syncthing":
 		return identity.NewSyncthingReconciler(cfg).Reconcile(model)
 	case "capabilities":
 		return identity.CapabilityStatus(model, cfg.AuthentikURL.Path()), nil

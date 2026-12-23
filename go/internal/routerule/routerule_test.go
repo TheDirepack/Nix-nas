@@ -193,11 +193,3 @@ func TestGroupsGrantWholeEntriesOnly(t *testing.T) {
 		}
 	}
 }
-
-func TestAdminGroupOKRefusesWhatSpansEntries(t *testing.T) {
-	for name, want := range map[string]bool{"nas_admin": true, "": false, "a|b": false, "|": false, "a b": true} {
-		if AdminGroupOK(name) != want {
-			t.Errorf("AdminGroupOK(%q) = %v", name, !want)
-		}
-	}
-}

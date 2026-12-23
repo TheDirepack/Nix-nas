@@ -8,6 +8,8 @@ import (
 	"os"
 	"path"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 type pathPolicy struct {
@@ -242,30 +244,27 @@ func replaceAuthority(source, destination string, defaults pathPolicy) error {
 	if err := copyTree(src, workRoot, items, policies); err != nil {
 		return err
 	}
-	proposed, backup := path.Join(workName, "replacement"), path.Join(workName, "previous")
 	info, err := root.Lstat(name)
-	hadPrevious := err == nil
-	if hadPrevious {
-		if !info.IsDir() && !info.Mode().IsRegular() {
-			return fmt.Errorf("refusing to replace unsupported destination: %s", destination)
-		}
-		if err := root.Rename(name, backup); err != nil {
-			return err
-		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
+	flags := uint(unix.RENAME_EXCHANGE)
+	if errors.Is(err, fs.ErrNotExist) {
+		flags = unix.RENAME_NOREPLACE
+	} else if err != nil {
+		return err
+	} else if !info.IsDir() && !info.Mode().IsRegular() {
+		return fmt.Errorf("refusing to replace unsupported destination: %s", destination)
+	}
+	directory, err := root.Open(".")
+	if err != nil {
 		return err
 	}
-
-	if err := root.Rename(proposed, name); err != nil {
-		if hadPrevious {
-			err = errors.Join(err, root.Rename(backup, name))
-		}
+	defer directory.Close()
+	// One exchange, so a power cut never leaves the destination missing. The
+	// previous content is then in the work directory and removed with it.
+	fd := int(directory.Fd()) // #nosec G115 -- an open descriptor fits an int
+	if err := unix.Renameat2(fd, path.Join(workName, "replacement"), fd, name, flags); err != nil {
 		return err
 	}
-	if hadPrevious {
-		return workRoot.RemoveAll("previous")
-	}
-	return nil
+	return directory.Sync()
 }
 
 func removeAuthority(filename string) error {

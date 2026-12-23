@@ -1,33 +1,11 @@
 package cockpitapi
 
 import (
-	"encoding/json"
 	"os"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
-	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
-
-// managedApplyTimeout is the apply budget plus a margin; 330 seconds when
-// the budget is unavailable.
-func (a *App) managedApplyTimeout() int {
-	const fallback = 330
-	result, err := a.run([]string{
-		a.Cfg.V2Bin, "apply-budget", "--desired", a.Cfg.V2Authority,
-		"--state", "/run/nas-control/systemd-reconciled.json",
-	}, nascommon.RunOptions{Timeout: seconds(30)})
-	if err != nil || result.ReturnCode != 0 {
-		return fallback
-	}
-	var budget struct {
-		TransactionSeconds *int `json:"transactionSeconds"`
-	}
-	if json.Unmarshal([]byte(result.Stdout), &budget) != nil || budget.TransactionSeconds == nil || *budget.TransactionSeconds < 0 {
-		return fallback
-	}
-	return *budget.TransactionSeconds + 30
-}
 
 // CommandRecord is one executed command in an action result.
 type CommandRecord struct {
@@ -88,30 +66,6 @@ func (a *App) RunAction(name ActionName) (ActionResult, error) {
 		return ActionResult{}, err
 	}
 	return ActionResult{OK: true, Action: name.String(), Commands: []CommandRecord{{command, result.ReturnCode, result.Stdout, result.Stderr}}}, nil
-}
-
-// SetManagedService changes one V2 service's mode under the policy lock.
-func (a *App) SetManagedService(service ServiceID, mode ServiceMode) (json.RawMessage, error) {
-	command := []string{"nas-managed-services-control", "set", service.String(), mode.String()}
-	var result nascommon.CommandResult
-	err := a.WithOperation("managed-service-policy", []string{"runtime"}, func(active oplock.ActiveOperation) error {
-		var runErr error
-		result, runErr = a.run(command, nascommon.RunOptions{
-			Timeout: seconds(a.managedApplyTimeout() + 30),
-			Env:     map[string]string{oplock.CoordinationTokenEnv: active.CoordinationToken},
-		})
-		return runErr
-	})
-	if err != nil {
-		return nil, busyToAPIError(err)
-	}
-	if result.ReturnCode != 0 {
-		return nil, a.operationError(command, result)
-	}
-	if !isJSONObject([]byte(result.Stdout)) {
-		return nil, apiErrorf("Managed Services V2 control returned invalid JSON")
-	}
-	return json.RawMessage(result.Stdout), nil
 }
 
 func isDirectory(path string) bool {

@@ -9,6 +9,7 @@ let
     authentikCsp
     authentikCookieHeaders
     caddyForwardAuth
+    caddyLog
     cfg
     firstRunWizardStatic
     siteHost
@@ -20,15 +21,7 @@ let
   caddyGlobalOptions = ''
 {
   admin ${caddyAdminAddress}
-  log {
-    output file ${config.services.caddy.logDir}/access.log {
-      mode 0640
-      roll_size 100MiB
-      roll_keep 10
-      roll_keep_for 720h
-    }
-    format json
-  }
+  ${caddyLog}
 }
 '';
   caddySiteHeaders = ''

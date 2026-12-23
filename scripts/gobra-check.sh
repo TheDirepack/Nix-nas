@@ -675,7 +675,6 @@ if ((check_negative && !failed)); then
     check_mutation ids 's/Exact(s, inputrule.LowerHex, 24)/Exact(s, inputrule.Hex, 24)/' 'inputrule.ExactSpec(s, inputrule.LowerHex, 24)'
     check_mutation ids 's/Exact(s, inputrule.LowerHex, 64)/Exact(s, inputrule.Hex, 64)/' 'inputrule.ExactSpec(s, inputrule.LowerHex, 64)'
     check_mutation ids 's/Exact(s, inputrule.LowerHex, 48)/Exact(s, inputrule.LowerHex, 47)/' 'inputrule.ExactSpec(s, inputrule.LowerHex, 48)'
-    check_mutation ids 's/if s != "off" && s != "on-demand" && s != "always" {/if false {/' 'res.String() == "off" || res.String() == "on-demand" || res.String() == "always"'
     check_mutation ids 's/if len(items) > 256 {/if len(items) > 257 {/' 'len(res.list) <= 256'
     check_mutation ids '/^func NewServiceID/,/^}/ s/if !routerule.ValidID(s) {/if false {/' '(err == nil) == routerule.IDSpec(s)'
     check_mutation ids '/^func NewActionName/,/^}/ s/if !routerule.ValidID(s) {/if false {/' 's == protectedRestartName || routerule.IDSpec(s)'
@@ -1076,14 +1075,9 @@ if ((check_negative && !failed)); then
   fi
 
   if [[ "$negative_job" == cmd/nas-cockpit-api ]]; then
-    check_mutation main 's/rest\[1\] != "always"/false/' 'res[1] == "off" || res[1] == "on-demand" || res[1] == "always"'
     check_mutation main 's/if strings\.HasPrefix(arg, "-") && arg != "-" {/if false {/' '!strings.HasPrefix(args[j], "-") || args[j] == "-"' 'Loop invariant might not be preserved'
     check_mutation main '/^func actionArgs/,/^}/ s/if len(rest) != len(selected\.arguments) {/if len(rest) < len(selected.arguments) {/' 'len(res) == arity(name)'
     check_mutation payload 's/if len(data) > maxJSONInput {/if len(data) > maxJSONInput+1 {/' 'len(data) <= maxJSONInput' 'Assert might fail'
-    check_mutation payload "s/'a' <= s\[i\] && s\[i\] <= 'f'/'a' <= s[i] \\&\\& s[i] <= 'z'/" "'a' <= s[j] && s[j] <= 'f'" 'Loop invariant might not be preserved'
-    check_mutation payload '/^func parseFirstStart/,/^}/ s/hardening\.DisableDumps()/error(nil)/' 'acc(hardening.DumpsDisabled(), _)' 'Precondition of call readObject(.*) might not hold'
-    check_mutation payload 's/len(p\.PlanDigest) != 64 ||/len(p.PlanDigest) > 64 ||/' 'len(p.PlanDigest) == 64' 'Assert might fail'
-    check_mutation payload 's/string(raw) != "true" && string(raw) != "false"/false/' 'gRaw == "true" || gRaw == "false"'
     check_mutation main 's/^\tif uid != 0 {$/\tif false {/' 'uid == 0' 'Assert might fail'
     finish_negative
   fi

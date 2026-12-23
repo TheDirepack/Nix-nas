@@ -57,12 +57,14 @@ From the LAN firewalld zone (`nas.networking.firewall.zone`, default
 | 80/tcp | HTTP (Caddy redirects to HTTPS) |
 | 443/tcp, 443/udp | HTTPS and HTTP/3 through Caddy |
 | 5353/udp | mDNS (`<nas-hostname>.local`) |
+| 2443/tcp | ntfy through Caddy, with `nas.observability.ntfy.enable` (`nas.observability.ntfy.publicPort`) |
+| 3493/tcp | NUT, with `nas.power.ups.mode = "netserver"` |
 
 The paths `/`, `/identity`, `/flows`, `/setup`, `/settings`, `/unlock`,
 `/cockpit`, `/metrics`, `/victoriametrics`, `/alerts` and `/notifications` of the
 appliance hostname are reserved in the same way (`route-reserved`).
 
-These ports belong to the appliance. A Managed Services V2 listener cannot
+Ports 22, 80, 443 and 5353 belong to the appliance. A Managed Services V2 listener cannot
 expose one of them, and a host-network listener cannot redirect to one with
 `targetPort`; validation reports `listener-reserved`. An isolated application
 may list 80 or 443 in `network.allowedHostPorts` to reach Caddy (for example
@@ -127,7 +129,7 @@ the route grants host-to-container access to the translated container port.
 Without remapping, routes retain same-port publication.
 
 Choose unused host ports explicitly; there is no automatic port allocator.
-Validation rejects isolated route publications overlapping another V2 service's
+Do not use 2443 while ntfy is enabled. Validation rejects isolated route publications overlapping another V2 service's
 declared listener or local route backend, including disabled declarations.
 Save through the existing revision-checked editor so concurrent edits cannot
 silently replace one another. Ports occupied by software outside V2 are not

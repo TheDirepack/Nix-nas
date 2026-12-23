@@ -1,7 +1,6 @@
 package cockpitapi
 
 import (
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -78,10 +77,6 @@ func TestHostActionAdmitsWithoutHoldingTheWorkerLockAndReportsFailure(t *testing
 		admitted = append([]string{action}, classes...)
 		return oplock.OperationReservation{}, &oplock.OperationBusyError{Message: "busy"}
 	}
-	env.app.WithOperation = func(string, []string, func(oplock.ActiveOperation) error) error {
-		t.Fatal("protected-restart held the worker lock")
-		return nil
-	}
 	_, err := env.app.RunAction(action(t, "protected-restart"))
 	wantError(t, err, "busy")
 	if !reflect.DeepEqual(admitted, []string{"protected-restart", "identity", "runtime"}) || len(env.host.callsFor("systemctl")) != 0 {
@@ -94,85 +89,6 @@ func TestHostActionAdmitsWithoutHoldingTheWorkerLockAndReportsFailure(t *testing
 	starts := env.host.callsFor("systemctl", "start")
 	if len(starts) != 1 || starts[0].argv[2] != "nas-protected-restart.service" || starts[0].opts.Timeout != 300*time.Second {
 		t.Fatalf("starts %v", starts)
-	}
-}
-
-func setService(t *testing.T, env *testEnv, id, mode string) (json.RawMessage, error) {
-	t.Helper()
-	service, err := NewServiceID(id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	m, err := NewServiceMode(mode)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return env.app.SetManagedService(service, m)
-}
-
-func TestSetManagedServicePropagatesCoordination(t *testing.T) {
-	env := newTestEnv(t)
-	var lockArgs []string
-	env.app.WithOperation = func(action string, classes []string, fn func(oplock.ActiveOperation) error) error {
-		lockArgs = append([]string{action}, classes...)
-		return fn(oplock.ActiveOperation{CoordinationToken: "coord-token"})
-	}
-	env.host.on([]string{"nas-v2", "apply-budget"}, ok(`{"transactionSeconds":1204}`), nil)
-	env.host.on([]string{"nas-managed-services-control", "set"}, ok(`{"ok":true}`+"\n"), nil)
-	result, err := setService(t, env, "grafana", "on-demand")
-	if err != nil || decode2(t, result)["ok"] != true {
-		t.Fatalf("%s %v", result, err)
-	}
-	if !reflect.DeepEqual(lockArgs, []string{"managed-service-policy", "runtime"}) {
-		t.Fatalf("lock %v", lockArgs)
-	}
-	set := env.host.callsFor("nas-managed-services-control", "set")[0]
-	if !reflect.DeepEqual(set.argv, []string{"nas-managed-services-control", "set", "grafana", "on-demand"}) ||
-		set.opts.Env["NAS_OPERATION_COORDINATION_TOKEN"] != "coord-token" || set.opts.Timeout != 1264*time.Second {
-		t.Fatalf("set %+v", set)
-	}
-	budget := env.host.callsFor("nas-v2", "apply-budget")[0]
-	if !reflect.DeepEqual(budget.argv, []string{"nas-v2", "apply-budget", "--desired", "/var/lib/nas-control/services.yaml", "--state", "/run/nas-control/systemd-reconciled.json"}) {
-		t.Fatalf("budget %v", budget.argv)
-	}
-}
-
-func TestSetManagedServiceRejectsNonObjectOutputAndReportsFailures(t *testing.T) {
-	for _, stdout := range []string{"[]", "{", "null", ""} {
-		env := newTestEnv(t)
-		env.host.on([]string{"nas-v2"}, ok(`{"transactionSeconds":1}`), nil)
-		env.host.on([]string{"nas-managed-services-control", "set"}, ok(stdout), nil)
-		_, err := setService(t, env, "demo", "off")
-		wantError(t, err, "invalid JSON")
-	}
-	env := newTestEnv(t)
-	env.app.WithOperation = func(string, []string, func(oplock.ActiveOperation) error) error {
-		return &oplock.OperationBusyError{Message: "busy"}
-	}
-	_, err := setService(t, env, "demo", "off")
-	wantError(t, err, "busy")
-	env = newTestEnv(t)
-	env.host.on([]string{"nas-v2"}, nascommon.CommandResult{ReturnCode: 1}, nil)
-	env.host.on([]string{"nas-managed-services-control", "set"}, nascommon.CommandResult{ReturnCode: 2}, nil)
-	_, err = setService(t, env, "demo", "off")
-	wantError(t, err, "Operation failed")
-}
-
-func TestManagedApplyTimeoutFallsBackWhenTheBudgetIsUnavailable(t *testing.T) {
-	for name, result := range map[string]nascommon.CommandResult{
-		"nonzero": {ReturnCode: 1}, "invalid": ok("{"), "missing key": ok("{}"), "bool": ok(`{"transactionSeconds":true}`),
-		"string": ok(`{"transactionSeconds":"x"}`), "float": ok(`{"transactionSeconds":1.5}`), "negative": ok(`{"transactionSeconds":-5}`),
-	} {
-		env := newTestEnv(t)
-		env.host.on([]string{"nas-v2"}, result, nil)
-		if got := env.app.managedApplyTimeout(); got != 330 {
-			t.Fatalf("%s: %d", name, got)
-		}
-	}
-	env := newTestEnv(t)
-	env.host.on([]string{"nas-v2"}, nascommon.CommandResult{}, errors.New("missing"))
-	if got := env.app.managedApplyTimeout(); got != 330 {
-		t.Fatal(got)
 	}
 }
 

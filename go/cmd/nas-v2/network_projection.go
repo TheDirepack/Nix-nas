@@ -181,8 +181,8 @@ func (projection *nativeFirewallProjection) addPolicy(owner string, policy nativ
 
 var remoteAdminPolicy = firewallName("m", "remote-admin")
 
-// addRemoteAdmin keeps the appliance zone's ports reachable from the LAN ahead
-// of the DROP host-listener policy that application listeners project.
+// addRemoteAdmin keeps the management ports reachable from the LAN ahead of
+// every policy that application listeners project.
 func (projection *nativeFirewallProjection) addRemoteAdmin(lanZone string) error {
 	remote := projectedPolicy(remoteAdminPolicy, firewallrule.AdminTarget, firewallrule.AdminPriority, lanZone, firewallrule.HostZone)
 	for _, port := range firewallrule.ManagementPorts() {
@@ -414,7 +414,9 @@ func (projection *nativeFirewallProjection) serveIsolated(id, lanZone string, se
 }
 
 func (projection *nativeFirewallProjection) serveApplications(effective networkEffective, lanZone string) error {
-	host := projectedPolicy(firewallName("i", ":host-listeners"), "DROP", -50, lanZone, "HOST")
+	// CONTINUE leaves the other ports to the zone, which rejects what it does
+	// not list. DROP would close ports that only the zone opens, such as NUT.
+	host := projectedPolicy(firewallName("i", ":host-listeners"), "CONTINUE", -50, lanZone, "HOST")
 	var owners []string
 	for _, id := range effective.serviceIDs() {
 		service := effective.Services[id]

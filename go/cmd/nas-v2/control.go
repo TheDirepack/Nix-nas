@@ -196,8 +196,20 @@ func (control managedControl) status(ctx context.Context) (map[string]any, error
 	return result, nil
 }
 
+// reconcile applies the saved desired state. Starting a unit that already runs
+// only waits for that run, which may have read the state before this change.
+func (control managedControl) reconcile(ctx context.Context) error {
+	state, err := control.systemd(ctx, 30*time.Second, "show", "--property=ActiveState", "--value", "--", control.unit)
+	if err != nil || strings.TrimSpace(string(state)) == "activating" {
+		// The outcome of the earlier run does not matter here.
+		_, _ = control.systemd(ctx, control.reconcileTimeout(), "start", "--", control.unit)
+	}
+	_, err = control.systemd(ctx, control.reconcileTimeout(), "start", "--", control.unit)
+	return err
+}
+
 func (control managedControl) complete(ctx context.Context, result map[string]any, observe bool) (map[string]any, error) {
-	if _, err := control.systemd(ctx, control.reconcileTimeout(), "start", "--", control.unit); err != nil {
+	if err := control.reconcile(ctx); err != nil {
 		return nil, uncertainError{fmt.Errorf("the desired state is saved, but applying it failed: %w", err)}
 	}
 	if observe {

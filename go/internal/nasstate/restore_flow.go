@@ -2,6 +2,7 @@ package nasstate
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -242,7 +243,7 @@ func (m *Manager) restoreBundle(bundle string, options RestoreOptions) (RestoreR
 		return RestoreResult{}, m.compensate(original, stateMutated, rollback, snapshot, networkChange)
 	}
 	if err := m.pruneRollbacks(); err != nil {
-		return RestoreResult{}, err
+		fmt.Fprintf(os.Stderr, "warning: the state is restored, but old rollback bundles were not removed: %v\n", err)
 	}
 	return RestoreResult{OK: true, RestoreID: restoreID, RollbackBundle: rollback, Restored: bundle}, nil
 }

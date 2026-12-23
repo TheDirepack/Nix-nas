@@ -233,6 +233,10 @@ in
       partOf = [ "nas-protected-services.target" ];
       requires = [ "authentik.service" ];
       after = [ "authentik.service" ];
+      onFailure = failureAlert;
+      # A permanent error ends in the failed state instead of a retry loop.
+      startLimitIntervalSec = 300;
+      startLimitBurst = 10;
       unitConfig.ConditionPathExists = [
         "${secretRoot}/ready"
         authentikApiTokenFile

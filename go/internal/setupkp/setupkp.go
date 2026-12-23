@@ -266,13 +266,17 @@ func (d *Database) VerifyOrCreate(ctx context.Context, mode Mode, pw secret.KeeP
 	if present && dataset.holdsKey() {
 		if err := d.opens(ctx, pw); err != nil {
 			return Result{}, fmt.Errorf("The managed ZFS dataset is already encrypted with a key held in %s. "+
-				"Setup never replaces that database; retry with its password.", d.Path)
+				"Setup never replaces that database; retry with its password. (%w)", d.Path, err)
 		}
 		return result(Existing, nil), nil
 	}
 	strong, err := secret.NewStrongKeePassPassword(pw, admin)
 	if err != nil {
 		return Result{}, err
+	}
+	// An interrupted setup already created the database with this password.
+	if present && d.opens(ctx, pw) == nil {
+		return result(Existing, nil), nil
 	}
 	var preserved *syspath.Abs
 	// @ ghost var moved bool
@@ -295,6 +299,9 @@ func (d *Database) VerifyOrCreate(ctx context.Context, mode Mode, pw secret.KeeP
 	// @ assert mode != VerifyOnly && !(present && dataset != DatasetUnencrypted) && (present ==> moved)
 	// @ assert present ==> unix.NonReplacing()
 	if err := d.create(ctx, strong); err != nil {
+		if preserved != nil {
+			err = errors.Join(err, d.putBack(*preserved))
+		}
 		return Result{}, err
 	}
 	created, err := hostfs.Lstat(d.Path)
@@ -307,6 +314,17 @@ func (d *Database) VerifyOrCreate(ctx context.Context, mode Mode, pw secret.KeeP
 	}
 	// @ assert created.Mode&unix.S_IFMT == unix.S_IFREG && opened == nil
 	return result(Created, preserved), nil
+}
+
+// putBack restores the previous database after a failed creation. A partial new
+// file stays in the way, because only the operator can tell what it holds.
+//
+// @ requires acc(d, _) && d.Path.IsClean() && preserved.ZeroOrClean()
+func (d *Database) putBack(preserved syspath.Abs) error {
+	if err := hostfs.MoveDatabase(preserved, d.Path, d.Progress); err != nil {
+		return fmt.Errorf("the previous database is still at %s: %w", preserved, err)
+	}
+	return nil
 }
 
 // @ requires acc(d, _)

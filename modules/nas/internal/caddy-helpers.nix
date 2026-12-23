@@ -31,6 +31,21 @@ let
     # Preserve the native session cookie for cross-site SAML POST callbacks.
     header_down Set-Cookie "^authentik_device=(.*)$" "authentik_device=$1; Secure; HttpOnly"
   '';
+  # The setup capability authenticates its holder and must not reach a log.
+  caddyLog = ''
+    log {
+      output file ${args.config.services.caddy.logDir}/access.log {
+        mode 0640
+        roll_size 100MiB
+        roll_keep 10
+        roll_keep_for 720h
+      }
+      format filter {
+        request>headers>X-Nas-Setup-Capability delete
+        wrap json
+      }
+    }
+  '';
   # Authentik joins group names with "|" and nothing else.
   adminGroupPattern = "(^|[|])nas_admin([|]|$)";
   # A page of the appliance at /NAME that only administrators may open.
@@ -50,11 +65,12 @@ let
       }
     }
   '';
-  appliancePages = import ./appliance-pages.nix { inherit cfg adminPage; inherit (args) lib; };
+  appliancePages = import ./appliance-pages.nix { inherit cfg adminPage; inherit (args) lib ntfyOrigin; };
 in
 {
   inherit
     caddyForwardAuth
+    caddyLog
     authentikCsp
     authentikCookieHeaders
     adminGroupPattern

@@ -1,6 +1,5 @@
-# Pages of the appliance itself behind Caddy. All of them are for administrators
-# except ntfy, which checks its own credentials.
-{ cfg, lib, adminPage }:
+# Pages of the appliance itself behind Caddy, for administrators only.
+{ cfg, lib, adminPage, ntfyOrigin }:
 
 let
   obs = cfg.observability;
@@ -60,9 +59,7 @@ in
   handler = ''
     @page_notifications path /notifications /notifications/*
     handle @page_notifications {
-      reverse_proxy ${loopback obs.ntfy.port} {
-        header_down X-Frame-Options SAMEORIGIN
-      }
+      redir * ${ntfyOrigin}/
     }
   '';
 }

@@ -273,7 +273,7 @@ func TestFirewallProjectionIsolatesBridgesAndExposesListeners(t *testing.T) {
 		t.Fatalf("session projection = %+v %+v", sessionZone, sessionWorld)
 	}
 	aggregate := objects["policy/"+firewallName("i", ":host-listeners")]
-	if aggregate.Target != "DROP" || aggregate.Priority != -50 || aggregate.Ingress != "public" ||
+	if aggregate.Target != "CONTINUE" || aggregate.Priority != -50 || aggregate.Ingress != "public" ||
 		aggregate.Egress != "HOST" || !slices.Equal(aggregate.Ports, [][2]string{{"8443", "tcp"}}) ||
 		!slices.Equal(aggregate.ForwardPorts, [][3]string{{"8444", "tcp", "8443"}}) {
 		t.Fatalf("host listener policy = %+v", aggregate)

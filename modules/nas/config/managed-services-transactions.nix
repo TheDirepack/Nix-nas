@@ -207,6 +207,8 @@ in
       # observe a first-boot failure. The Python entrypoint repeats this check
       # under the authority lock before committing the desired revision.
       ${lib.escapeShellArgs historyArgs} bootstrap
+      # An older rollback target belongs to a run that already succeeded.
+      ${lib.escapeShellArgs historyArgs} clear-previous-applied
       ${guardUnitShell}
       ${pkgs.coreutils}/bin/mkdir -p ${lib.escapeShellArg guardStateDir}
       ${nasInternal.nasV2}/bin/nas-v2 apply-budget \

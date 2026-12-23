@@ -217,7 +217,8 @@ probe rolls the update back.
 - an application that Managed Services expects to run is down.
 
 **Source & updates** shows these reasons and disables Apply, and
-`nas.autoUpdate.apply` cannot be enabled without a probe. Validation and fetching
+`nas.autoUpdate.apply` cannot be enabled without a probe and
+`nas.update.allowedSigners`. Validation and fetching
 remain available. Status never launches the probe or contacts applications.
 `--allow-local-health-only` is a recovery-plane override for an absent probe, not
 permission to ignore an invalid one; Cockpit never passes it.

@@ -10,8 +10,6 @@ import shutil
 import subprocess
 from typing import Any
 
-ADMIN_GROUP = os.environ.get("NAS_IDENTITY_ADMIN_GROUP", "nas_admin")
-
 _POLICY = importlib.resources.files("nas_policy")
 IDENTITY_HEADERS = tuple(json.loads(_POLICY.joinpath("identity-headers.json").read_text()))
 TRUSTED_IDENTITY_HEADERS = frozenset(IDENTITY_HEADERS)
@@ -46,8 +44,6 @@ def generate_caddyfile(
                     authentik_path,
                     "--lan-host",
                     lan_host,
-                    "--admin-group",
-                    ADMIN_GROUP,
                     "--identity-headers",
                     str(registry),
                     "--probe-policy",
@@ -99,7 +95,7 @@ def portal_bytes(effective: dict[str, Any]) -> bytes:
         raise PortalProjectionError("V2 portal projector binary is unavailable")
     try:
         result = subprocess.run(
-            [runner, "portal-project", "--admin-group", ADMIN_GROUP],
+            [runner, "portal-project"],
             input=json.dumps(effective).encode(),
             capture_output=True,
             timeout=30,

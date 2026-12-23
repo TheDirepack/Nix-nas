@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/backupstatus"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/nasstate"
@@ -108,6 +109,8 @@ type Doctor struct {
 	run            func(argv []string, input string, timeout time.Duration) (nascommon.CommandResult, error)
 	operationState func() (oplock.State, error)
 	operationRoot  func() string
+	backup         func() backupstatus.Status
+	freePercent    func(path string) (uint64, error)
 	now            func() time.Time
 }
 
@@ -118,6 +121,8 @@ func New(cfg Config) *Doctor {
 		run:            runWithInput,
 		operationState: oplock.OperationState,
 		operationRoot:  func() string { return oplock.OperationRoot },
+		backup:         backupstatus.StatusFromEnvironment,
+		freePercent:    freePercent,
 		now:            time.Now,
 	}
 }
@@ -477,6 +482,7 @@ func (d *Doctor) Build(deep bool) Report {
 	checks := []Check{d.versionCheck()}
 	checks = append(checks, d.setupChecks()...)
 	checks = append(checks, d.managedServicesCheck())
+	checks = append(checks, d.healthChecks()...)
 	checks = append(checks, d.operationHygieneChecks(deep)...)
 	authority, digest := d.authorityChecks(deep)
 	checks = append(checks, authority...)

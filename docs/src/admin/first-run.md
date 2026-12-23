@@ -101,10 +101,11 @@ wizard asks separately for the KeePassXC database password because it only
 unlocks the appliance secret database; it is not an account credential.
 KeePassXC, Authentik, and PostgreSQL remain under
 `/var/lib/nas-control-plane` on the system partition so they are available at
-the unlock boundary. If a `NAS.kdbx` already exists, setup moves it aside to
+the unlock boundary. If a `NAS.kdbx` already exists and opens with the password
+entered in the wizard, setup keeps using it. Otherwise setup moves it aside to
 `NAS.kdbx.replaced-<UTC timestamp>` in the same directory and creates a fresh
-KeePassXC database with the password entered in the wizard. Setup never deletes
-a database. If the managed ZFS dataset is already encrypted, as after an
+database, and moves it back if the creation fails. Setup never deletes a
+database. If the managed ZFS dataset is already encrypted, as after an
 interrupted run, setup keeps the existing database because it holds the only
 copy of the dataset key, and refuses to continue unless you enter that
 database's password. Setup also discards the temporary Authentik/PostgreSQL

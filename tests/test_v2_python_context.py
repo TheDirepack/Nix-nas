@@ -23,7 +23,7 @@ class V2PythonContextTests(unittest.TestCase):
         drivers = {
             "managed-services": ("apply",),
             "managed-services-transactions": ("guard",),
-            "storage-monitoring": ("backup-prepare", "backup-cleanup", "backup-verify"),
+            "storage-monitoring": ("backup-prepare", "backup-verify"),
         }
         for module, commands in drivers.items():
             with self.subTest(module=module):
