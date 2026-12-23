@@ -46,36 +46,11 @@ The installer media cache contains only the downloaded ISO, keyed by its SHA-256
 
 Never cache mutable VM runtime state, including disks, overlays, PID files, logs used as inputs, temporary users, or credentials.
 
-## Nix outputs and per-run handoff
+## Nix build handoff
 
-The full QEMU system closure contains thousands of store paths. Fetching those paths independently on every runner is both slow and capable of exhausting per-path cache traffic. CI therefore separates **cross-run acceleration** from the **authoritative per-run handoff**.
+`scripts/nix-handoff.sh save` builds the VM systems and test drivers in the `prepare` job. It writes a list of the store paths that the public cache provides and an export of all others. The VM jobs `import` this: they fetch the listed paths from the signed upstream cache and load the export. Only what this repository builds moves between runners.
 
-`.github/actions/prepare-vm-handoff/action.yml` is the only place that restores the five granular cross-run package/test-driver bundle caches:
-
-- `core`;
-- `identity`;
-- `observability`;
-- `storage`; and
-- `vm-drivers`.
-
-The action evaluates each of the seven bundle/driver roots once to compute the unchanged five cache keys. It imports restored fragments and builds/exports only missing roots with `scripts/vm-bundles.sh save-missing`. A cached driver delta depends on all four base bundles, so independently evicted application roots are realized before importing that delta. These five granular caches remain cross-run acceleration only.
-
-After those reusable roots are available, `scripts/system-handoff.sh save` builds the exact `nas-ci-ready` and `nas-qemu` `system.build.toplevel` outputs, enumerates their complete Nix store closure, exports the closure as `system-closures.nar.gz`, and records both a path manifest and strict SHA-256 checksum. The producer verifies the package handoff and exact system handoff before publication.
-
-The action then publishes one `vm-bundle-handoff` artifact for the current workflow run containing both the reusable bundle fragments and exact system closure export. The NAR streams are already compressed, so the artifact transport does not recompress them. Downstream integration and installer runners verify and import **both** layers before executing. They do not independently restore the five package caches or cold-build the full system closure again; their remaining Nix work is limited to the test/configuration delta needed by that consumer.
-
-Downstream runners use `vm-bundles.sh import <dir> --consume`: verify the full
-package checksums, import core first, and verify each bundle's promised store
-paths before removing that bundle's compressed transport. This avoids retaining
-the compressed and expanded package closures together until the system import
-finishes. Failed imports or path verification retain the affected and subsequent
-archives. The cache producer uses ordinary `import`, which preserves its
-archives for cache saving and publication. Manifests and upstream artifacts are
-not removed by consuming an archive.
-
-The successful main CI run's handoff is also the immutable Nix input consumed by automated release preparation. Release stamping still rebuilds the configuration-dependent release delta after changing version/bootstrap source, but it does not refetch the qualified base closure cold.
-
-This keeps granular caches where they are useful across runs while making a single verified artifact the source of truth inside one run. The artifact contains Nix store closures only; it does not contain mutable VM state and does not represent a passed test by itself.
+The last build of `main` is kept as an Actions cache, so `prepare` builds only what changed. Pull requests read it and never write it. A missing cache costs time, not correctness.
 
 ## Qualification tiers
 
@@ -104,8 +79,4 @@ The workflow intentionally splits jobs where parallel execution shortens the cri
 
 ## Cache transport policy
 
-Use the native signed Nix binary substituters (normally `https://cache.nixos.org`) for individual packages. Do not install a GitHub Actions per-store-path cache proxy in CI or release preparation. GitHub Actions storage is reserved for reusable multi-path closure archives, immutable installer media, coverage reports, and package-manager download caches. The exact verified VM handoff remains authoritative inside each run and for release preparation.
-
-Run 47545067279 spent 17m44s in post-job cleanup after the explicit bundle and source archive saves; the duplicate per-path cache uploads hit GitHub's rate limit. Subsequent qualification runs also reported HTTP 429 and disabled the local cache substituter. Removing the proxy eliminates this request amplification, including in runners that already import the complete handoff. Native substituters and signature verification remain enabled; uncached custom derivations still build normally.
-
-Existing legacy per-path cache entries are not read by the new workflows and are left to GitHub's normal expiration policy. Do not invalidate the existing useful bundle cache schema merely because the proxy is removed. Measure warm/cold build time, transfer size, and actual substitution/build counts before adding any additional bulk cache.
+Use the native signed Nix binary substituters (normally `https://cache.nixos.org`) for individual packages. Do not install a proxy that stores single store paths in the GitHub Actions cache: run 47545067279 spent 17m44s uploading them and hit the rate limit.

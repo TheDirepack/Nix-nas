@@ -79,13 +79,6 @@ CI does not cache qualification pass markers. Dependency downloads, immutable in
 
 The Cockpit job builds and verifies the frontend artifacts. After the source gates pass, the preparation job consumes those artifacts, round-trips the source archive, and builds or imports the NixOS closure handoff. Browser qualification and KVM/QEMU integration run downstream. Reusing a verified build artifact does not qualify a source or runtime test.
 
-To qualify the cold handoff path on demand, dispatch the GitHub `CI` workflow with
-`test-tier=installer` and `force-cache-miss=true`. The run uses a unique cache
-namespace, so it must export every missing bundle, pass the signed handoff to
-the integration jobs, and report cache persistence without overwriting the
-normal reusable cache. A normal cache hit remains the default PR and scheduled
-path.
-
 ## 3. Static security and injection checks
 
 Semgrep applies the project rules in `.semgrep.yml`, Bandit scans the Python helpers, and `scripts/go-check.sh` runs gosec on the Go control plane.
@@ -248,16 +241,12 @@ verification observes the exact mount without repairing it.
 `tests/vm/timeout-budget.json` is the single phase manifest. The timeout
 contract executes the real `timeout-budget.sh` functions with slow fake
 commands, checks the phase-specific failure label, and verifies that the outer
-watchdog is derived from all phase budgets. Bundle consumers must run:
+watchdog is derived from all phase budgets.
 
-```bash
-./scripts/vm-bundles.sh verify-handoff <bundle-directory>
-```
-
-This checks every archive checksum, the complete manifest, and the
-`vm-drivers` closure-deduplication rule. Missing or corrupt handoffs fail
-closed; a missing reusable cache remains a functional cache miss and rebuilds
-the exact base as needed.
+`scripts/nix-handoff.sh` moves the build of a commit to the VM jobs. It exports
+the store paths that the commit builds itself and lists the others, which each
+runner fetches from the signed upstream cache. A missing or damaged handoff
+fails the job.
 
 Pull requests include deterministic browser, both native QEMU, and
 official-ISO install/reboot qualification after the source and handoff gates.

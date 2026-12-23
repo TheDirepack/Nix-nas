@@ -21,6 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Cockpit and Authentik run as nixpkgs builds them; the four Cockpit patches and the changed Authentik launcher are gone.
 - CI no longer scans or tests the pages of Authentik and Cockpit. ZAP and the separate VM job for it are removed; hostile arguments and forged identity headers are tested in the integration VM of every pull request (#349).
 - Gobra negative controls are in one file per package, so changing one repeats only that package's proofs. CI runs the black-box suites once, checks the unlock, Cockpit, lock and secret packages with the race detector, and tests one reboot instead of two. The `mkForce` allowlist is gone.
+- CI hands the Nix build to the VM jobs as one export of the paths the commit builds itself. The signed bundle archives with their manifests, deltas and separate cache keys are gone.
 - The installer test no longer rehearses a package upgrade from an older NixOS revision.
 - Every Gobra proof job checks the consistency of the encoding, except six that the pinned verifier cannot encode (#413).
 - The appliance is built from NixOS 26.11. NixOS 26.05 gets no security fixes after 2026-12-31 (#420). `system.stateVersion` stays as it is. This moves Authentik from 2025.12 to 2026.5; an existing database is not upgraded or tested across that step.

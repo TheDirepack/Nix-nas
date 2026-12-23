@@ -41,7 +41,7 @@ Retain results for:
 
 This must evaluate the appliance/reusable-profile matrix and prove every intentionally invalid fixture fails for its expected assertion. Then build the CI-ready and QEMU closures and run all native `runNixOSTest` checks.
 
-Record Nix version, runner architecture, result paths, and check names with the source/frontend digests. The CI producer exports the exact `nas-ci-ready` and `nas-qemu` system closures into the per-run handoff; later runners must verify/import that artifact rather than independently reconstructing the full closure cold.
+Record Nix version, runner architecture, result paths, and check names with the source/frontend digests. CI builds `nas-ci-ready` and `nas-qemu` once per run; the VM jobs import that build.
 
 Before install-ready qualification, prove the target configuration itself evaluates with `nas.installationReady = true`. That evaluation must use the target's reviewed/generated `hardware-configuration.nix`, a unique non-placeholder `networking.hostId`, non-empty reviewed `nas.trustedInterfaces`, and either a configured administrator SSH key or an explicitly verified console/hardware-KVM recovery path. If ZFS encryption is disabled, retain the operator's explicit unencrypted-storage acknowledgement.
 

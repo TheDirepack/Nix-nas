@@ -15,11 +15,6 @@ on:
         required: false
         default: fast
         options: [fast, installer]
-      force-cache-miss:
-        description: Run the full cache-miss bundle handoff and persistence path in an isolated cache namespace
-        type: boolean
-        required: false
-        default: false
 
 permissions:
   contents: read
@@ -33,7 +28,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  CI_CACHE_SCHEMA: ci-v8-fanout-npm-system-handoff
+  CI_CACHE_SCHEMA: ci-v9
 
 jobs:
   # Stage 1: run source contracts using the runner's existing tools.
@@ -281,25 +276,38 @@ jobs:
       installer-iso-sha256: ${{ steps.installer-media.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up Nix for packaging and reusable handoff
+      - name: Set up Nix
         uses: ./.github/actions/setup-nix-ci
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Select VM bundle cache namespace
-        id: vm-bundle-namespace
-        env:
-          FORCE_CACHE_MISS: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.force-cache-miss == 'true' }}
-        run: |
-          if [[ "$FORCE_CACHE_MISS" == true ]]; then
-            printf 'suffix=-forced-%s\n' "$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"
-          else
-            printf 'suffix=\n' >> "$GITHUB_OUTPUT"
-          fi
-      - name: Restore/build once and publish complete Nix handoff
-        uses: ./.github/actions/prepare-vm-handoff
+      # The previous main build, so only what changed is built again.
+      - name: Restore the last main build
+        id: previous
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          cache-schema: ${{ env.CI_CACHE_SCHEMA }}
-          cache-suffix: ${{ steps.vm-bundle-namespace.outputs.suffix }}
+          path: ${{ runner.temp }}/nix-handoff
+          key: ${{ env.CI_CACHE_SCHEMA }}-nix-build-${{ github.sha }}
+          restore-keys: ${{ env.CI_CACHE_SCHEMA }}-nix-build-
+      - name: Build the VM systems and drivers
+        run: |
+          if [[ -s "$RUNNER_TEMP/nix-handoff/local.nar.gz" ]]; then
+            ./scripts/nix-handoff.sh import "$RUNNER_TEMP/nix-handoff"
+          fi
+          ./scripts/nix-handoff.sh save "$RUNNER_TEMP/nix-handoff"
+      - name: Save this main build
+        if: github.ref == 'refs/heads/main' && steps.previous.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/nix-handoff
+          key: ${{ env.CI_CACHE_SCHEMA }}-nix-build-${{ github.sha }}
+      - name: Hand the build to the VM jobs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nix-handoff
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+          path: ${{ runner.temp }}/nix-handoff
       - name: Package the source release
         env:
           NAS_PREFLIGHT_SKIP_NIX: "1" # the static-nix check evaluates this commit
@@ -382,21 +390,15 @@ jobs:
       - run: git add -f cockpit/package-lock.json cockpit/dist setup/first-run-wizard/package-lock.json setup/first-run-wizard/dist
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: vm-bundle-handoff
-          path: ${{ runner.temp }}/vm-bundles
+          name: nix-handoff
+          path: ${{ runner.temp }}/nix-handoff
       - name: Set up Nix with KVM
         uses: ./.github/actions/setup-nix-ci
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           enable-kvm: "true"
-      - name: Verify and import prepared Nix handoff
-        run: |
-          df -h "$RUNNER_TEMP" /nix/store
-          ./scripts/vm-bundles.sh verify-handoff "$RUNNER_TEMP/vm-bundles"
-          bash scripts/system-handoff.sh verify "$RUNNER_TEMP/vm-bundles"
-          ./scripts/vm-bundles.sh import "$RUNNER_TEMP/vm-bundles" --consume
-          bash scripts/system-handoff.sh import "$RUNNER_TEMP/vm-bundles"
-          df -h "$RUNNER_TEMP" /nix/store
+      - name: Import the prepared build
+        run: ./scripts/nix-handoff.sh import "$RUNNER_TEMP/nix-handoff"
       - name: Run ${{ matrix.vm }} NixOS VM integration
         run: nix build ".#checks.x86_64-linux.${{ matrix.check }}" --show-trace -L
 
@@ -424,8 +426,8 @@ jobs:
       - run: git add -f cockpit/package-lock.json cockpit/dist setup/first-run-wizard/package-lock.json setup/first-run-wizard/dist
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: vm-bundle-handoff
-          path: ${{ runner.temp }}/vm-bundles
+          name: nix-handoff
+          path: ${{ runner.temp }}/nix-handoff
       - name: Restore immutable installer media
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -436,14 +438,8 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           enable-kvm: "true"
-      - name: Verify and import prepared Nix handoff
-        run: |
-          df -h "$RUNNER_TEMP" /nix/store
-          ./scripts/vm-bundles.sh verify-handoff "$RUNNER_TEMP/vm-bundles"
-          bash scripts/system-handoff.sh verify "$RUNNER_TEMP/vm-bundles"
-          ./scripts/vm-bundles.sh import "$RUNNER_TEMP/vm-bundles" --consume
-          bash scripts/system-handoff.sh import "$RUNNER_TEMP/vm-bundles"
-          df -h "$RUNNER_TEMP" /nix/store
+      - name: Import the prepared build
+        run: ./scripts/nix-handoff.sh import "$RUNNER_TEMP/nix-handoff"
       - uses: ./.github/actions/setup-playwright
       - name: Install from official NixOS media and qualify the selected lifecycle
         id: lifecycle
@@ -568,7 +564,6 @@ jobs:
             --jq '.actions_caches[] | [.id, .key, .last_accessed_at] | @tsv' > "$work/caches"
           default_cutoff="$(date -u -d '14 days ago' +%Y-%m-%dT%H:%M:%SZ)"
           media_cutoff="$(date -u -d '21 days ago' +%Y-%m-%dT%H:%M:%SZ)"
-          bundle_cutoff="$(date -u -d '30 days ago' +%Y-%m-%dT%H:%M:%SZ)"
           deleted_caches=0
           while IFS=$'\t' read -r cache_id key accessed_at; do
             [[ "$key" == ci-* ]] || continue
@@ -576,13 +571,10 @@ jobs:
             cutoff="$default_cutoff"
             if [[ "$key" != "$CI_CACHE_SCHEMA"-* ]]; then
               remove=true
-            elif [[ "$key" == *-forced-* ]]; then
-              remove=true
             else
               case "$key" in
                 "$CI_CACHE_SCHEMA"-playwright-*) cutoff="$default_cutoff" ;;
                 "$CI_CACHE_SCHEMA"-nixos-*-media-*) cutoff="$media_cutoff" ;;
-                "$CI_CACHE_SCHEMA"-vm-bundle-*) cutoff="$bundle_cutoff" ;;
               esac
               [[ -z "$accessed_at" || "$accessed_at" < "$cutoff" ]] && remove=true
             fi

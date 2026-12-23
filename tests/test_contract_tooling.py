@@ -59,7 +59,6 @@ class ContractTests(unittest.TestCase):
         external_uses = [item for item in uses if not item.startswith(("./", "$/"))]
         self.assertTrue(external_uses)
         self.assertTrue(all(re.fullmatch(r"[^@\s]+@[0-9a-f]{40}", item) for item in external_uses))
-        self.assertIn("./.github/actions/prepare-vm-handoff", workflow)
         self.assertIn("./.github/actions/setup-nix-ci", workflow)
         self.assertNotIn("web/settings", workflow)
         self.assertNotIn("web/portal/*.js", workflow)
