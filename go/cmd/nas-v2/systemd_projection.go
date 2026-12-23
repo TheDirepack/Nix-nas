@@ -18,6 +18,10 @@ import (
 
 type systemdProjectionOptions struct {
 	output, appRoot, runner, systemctl, virsh, podman string
+	// skipped holds applications that cannot run here. tolerated reports whether
+	// an application may be skipped when its projection fails.
+	skipped   map[string]string
+	tolerated func(id string) bool
 }
 
 type systemdProjection struct {
@@ -39,6 +43,7 @@ type systemdProjector struct {
 	files                                        map[string][]byte
 	links, quadletLinks, readiness, fingerprints map[string]string
 	owned, start, stop, protected                reconcileSet
+	members                                      map[string][]string
 	vm                                           vmProjectEffective
 	network                                      networkEffective
 	quadlet                                      quadletProjectionInput
@@ -162,17 +167,7 @@ func (projector *systemdProjector) vmUnit(id, owner, description string, depende
 	if err != nil {
 		return "", err
 	}
-	libvirt := "libvirtd.service"
-	if raw := projector.effective.Services["virtualization"]; raw != nil {
-		var service systemdService
-		if err := json.Unmarshal(raw, &service); err != nil {
-			return "", err
-		}
-		if unit := service.Runtime.Unit; strings.HasSuffix(unit, ".service") && safeReconcileUnit(unit) {
-			libvirt = unit
-		}
-	}
-	unit := slices.Concat([]string{description}, protectedStackLines, []string{"Requires=" + libvirt, "After=" + libvirt}, dependencies)
+	unit := slices.Concat([]string{description}, protectedStackLines, []string{"Requires=libvirtd.service", "After=libvirtd.service"}, dependencies)
 	commands := []string{"Type=oneshot", "RemainAfterExit=yes",
 		"ExecStart=" + systemdExecQuote(runner) + " vm-start --config " + systemdExecQuote(descriptor),
 		"ExecStop=" + systemdExecQuote(runner) + " vm-stop --config " + systemdExecQuote(descriptor),
@@ -180,7 +175,7 @@ func (projector *systemdProjector) vmUnit(id, owner, description string, depende
 	if err := projector.link(owner, renderSystemdSections(unit, commands), false); err != nil {
 		return "", err
 	}
-	return projectionFileHash(vm.Source)
+	return fmt.Sprintf("%x", sha256.Sum256(vm.XML)), nil
 }
 
 func (projector *systemdProjector) composeFiles(id, owner string, service systemdService) error {
@@ -202,10 +197,14 @@ func (projector *systemdProjector) composeFiles(id, owner string, service system
 			return err
 		}
 	}
+	projector.members[owner] = slices.Sorted(slices.Values(units))
 	for _, unit := range units {
 		projector.owned[unit] = true
-		if !networkEnabled(service.Enabled) {
+		switch {
+		case !networkEnabled(service.Enabled):
 			projector.stop[unit] = true
+		case networkEnabled(service.Managed) && service.Workload.Activation == "persistent":
+			projector.start[unit] = true
 		}
 	}
 	name, err := systemdDescription(service.Name, "Compose service name")
@@ -242,7 +241,8 @@ func (projector *systemdProjector) pythonBuild(id string, runtime systemdRuntime
 	if err != nil {
 		return "", err
 	}
-	return source.hash, projector.link("nas-v2-"+id+".build", []byte(unit), true)
+	hash := sha256.Sum256([]byte(source.hash + content))
+	return fmt.Sprintf("%x", hash), projector.link("nas-v2-"+id+".build", []byte(unit), true)
 }
 
 func (projector *systemdProjector) runtimeFiles(id, owner string, service systemdService, raw json.RawMessage) (map[string]any, error) {
@@ -284,17 +284,21 @@ func (projector *systemdProjector) runtimeFiles(id, owner string, service system
 		quadlet.ServiceLines = resourceDirectives(service.Resources)
 		if service.Workload.Kind == "job" {
 			quadlet.ServiceLines = append([]string{"Type=oneshot"}, quadlet.ServiceLines...)
+		} else if service.Runtime.Type == "oci" {
+			quadlet.ServiceLines = append(quadlet.ServiceLines, containerStartLimit)
 		}
 		if service.Runtime.Type == "python" {
 			hash, err := projector.pythonBuild(id, service.Runtime)
 			if err != nil {
 				return nil, err
 			}
+			extra["runtimeSourceSha256"] = hash
+		}
+		if service.Runtime.Type != "quadlet" {
 			restart, err := workloadRestart(service)
 			if err != nil {
 				return nil, err
 			}
-			extra["runtimeSourceSha256"] = hash
 			quadlet.ServiceLines = append(quadlet.ServiceLines, restart...)
 		}
 		content, err := projectQuadlet(quadlet, projector.network, projector.options.appRoot, id)
@@ -497,13 +501,36 @@ func (projector *systemdProjector) absent(id string) bool {
 		!networkEnabled(service.Enabled) && service.Runtime.Type != "systemd"
 }
 
+func (projector *systemdProjector) maps() []*map[string]string {
+	return []*map[string]string{&projector.links, &projector.quadletLinks, &projector.readiness, &projector.fingerprints}
+}
+
+func (projector *systemdProjector) sets() []*reconcileSet {
+	return []*reconcileSet{&projector.owned, &projector.start, &projector.stop, &projector.protected}
+}
+
+// snapshot returns a copy that shares no map with the projector.
+func (projector systemdProjector) snapshot() systemdProjector {
+	projector.files, projector.members = maps.Clone(projector.files), maps.Clone(projector.members)
+	for _, field := range projector.maps() {
+		*field = maps.Clone(*field)
+	}
+	for _, field := range projector.sets() {
+		*field = maps.Clone(*field)
+	}
+	return projector
+}
+
 func projectSystemd(raw []byte, options systemdProjectionOptions) (systemdProjection, error) {
 	var result systemdProjection
 	projector := systemdProjector{
 		options: options, files: map[string][]byte{}, links: map[string]string{}, quadletLinks: map[string]string{},
 		readiness: map[string]string{}, fingerprints: map[string]string{},
 		owned: reconcileSet{}, start: reconcileSet{}, stop: reconcileSet{}, protected: reconcileSet{},
+		members: map[string][]string{},
 	}
+	skipped := map[string]string{}
+	maps.Copy(skipped, options.skipped)
 	var budget struct{ Services map[string]budgetService }
 	for _, destination := range []any{
 		&projector.effective, &projector.network, &projector.quadlet, &projector.vm, &projector.attachments, &budget,
@@ -523,11 +550,15 @@ func projectSystemd(raw []byte, options systemdProjectionOptions) (systemdProjec
 		if projector.quadlet.Services[id].Workload.Kind == "session" {
 			continue
 		}
-		if projector.absent(id) {
+		if projector.absent(id) || skipped[id] != "" {
 			continue
 		}
+		before := projector.snapshot()
 		if err := projector.addService(id, projector.effective.Services[id]); err != nil {
-			return result, err
+			if options.tolerated == nil || !options.tolerated(id) {
+				return result, fmt.Errorf("service %q: %w", id, err)
+			}
+			projector, skipped[id] = before, err.Error()
 		}
 	}
 	if len(projector.protected) != 0 {
@@ -546,7 +577,8 @@ func projectSystemd(raw []byte, options systemdProjectionOptions) (systemdProjec
 	manifest := reconcileManifest{
 		reconcileLifecycle: reconcileLifecycle{SchemaVersion: 1, ActivationTimeoutSeconds: &seconds,
 			StartUnits: projector.start.sorted(), StopUnits: projector.stop.sorted(), OwnedUnits: projector.owned.sorted(),
-			ReadinessUnits: ready, ReadinessOwners: projector.readiness, Fingerprints: projector.fingerprints},
+			ReadinessUnits: ready, ReadinessOwners: projector.readiness, Fingerprints: projector.fingerprints,
+			Members: projector.members, Skipped: skipped},
 		Links: orderedProjectionLinks(projector.links), QuadletLinks: orderedProjectionLinks(projector.quadletLinks),
 	}
 	result = systemdProjection{Files: projector.files, Manifest: manifest}

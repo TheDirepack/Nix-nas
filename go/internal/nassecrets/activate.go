@@ -937,6 +937,9 @@ func (v *activation) prepareVaultwarden(ctx context.Context) error {
 // @ preserves acc(v.ro(), _) && v.heldMem() && v.filesMem() && acc(v.session().Mem(), 1/2)
 func (v *activation) prepareOptional(ctx context.Context) error {
 	// @ unfold acc(v.ro(), _)
+	if err := v.a.createApplicationSecrets(ctx, v.sess); err != nil {
+		return err
+	}
 	// @ unfold acc(v.a.Inv(), _)
 	f := v.a.S.Features
 	if f.Observability && f.Grafana {

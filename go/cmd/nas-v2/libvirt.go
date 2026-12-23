@@ -103,7 +103,15 @@ func (vm vmDescriptor) stop(ctx context.Context) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	return fmt.Errorf("VM %q did not shut down gracefully before the timeout", vm.Domain)
+	// A guest that ignores the request must not outlive its application.
+	fmt.Fprintf(os.Stderr, "nas-v2 vm-stop: VM %q did not shut down within %d seconds; powering it off\n", vm.Domain, vm.ShutdownTimeoutSeconds)
+	if _, err := vm.command(ctx, "destroy", vm.Domain); err != nil {
+		if stopped, _ := vm.stopped(ctx); stopped {
+			return nil
+		}
+		return err
+	}
+	return nil
 }
 
 func runVM(ctx context.Context, args []string, stderr io.Writer) int {

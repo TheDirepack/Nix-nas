@@ -97,8 +97,8 @@ export function replaceManagedServicesJsonDocument(
   return jsonResult(process);
 }
 
-// Status 1 means that the command changed nothing. Any other failure, such as a
-// lost connection, leaves the outcome open.
+// Status 1 means that the command refused the change or failed. Any other
+// failure, such as a lost connection, leaves the outcome open.
 export function changeRejected(reason) {
   return reason?.exit_status === 1;
 }

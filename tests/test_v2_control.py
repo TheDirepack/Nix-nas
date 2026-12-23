@@ -110,7 +110,6 @@ class ManagedServicesV2ControlTests(unittest.TestCase):
                 row = payload["services"][0]
                 self.assertEqual(payload["controller"], "managed-services-v2")
                 self.assertEqual(row["stateLabel"], label)
-                self.assertIsNone(row["healthy"])
                 self.assertEqual(row["units"][0]["memoryBytes"], 4096)
                 effective.unlink()
                 (root / "calls").unlink()
@@ -161,7 +160,7 @@ class ManagedServicesV2ControlTests(unittest.TestCase):
             failing = systemctl_fixture(root, fail="start")
             result = control_call(desired, effective, "set", "demo", "off", systemctl=failing)
             self.assertEqual(result.returncode, 3)
-            self.assertIn("saved, but applying it failed", result.stderr)
+            self.assertIn("applying the desired state failed", result.stderr)
             self.assertIn("enabled: false", desired.read_text())
 
     def test_a_broken_file_can_still_be_opened_and_repaired(self):

@@ -161,14 +161,11 @@ export function ServicesPage({data, mutate, busy}) {
     setSaving(true);
     setEditorError("");
     try {
-      await mutate(
-        async () => {
-          const receipt = await operation();
-          if (receipt?.ok !== true) throw new Error("The server did not confirm the save.");
-          return receipt;
-        },
-        {rejected: changeRejected},
-      );
+      await mutate(async () => {
+        const receipt = await operation();
+        if (receipt?.ok !== true) throw new Error("The server did not confirm the save.");
+        return receipt;
+      });
       setNeedsReload(true);
       try {
         await readDocument();
@@ -206,6 +203,11 @@ export function ServicesPage({data, mutate, busy}) {
           <p>{question.text}</p>
         </ConfirmDialog>
       ) : null}
+      {data?.managedServices?.error ? (
+        <Alert variant="danger" isInline title="Some application settings cannot be read">
+          {data.managedServices.error}
+        </Alert>
+      ) : null}
       {document ? <p className="nas-muted">Close the editor to change modes here.</p> : null}
       {!document && editorError ? <Alert variant="danger" isInline title={editorError} /> : null}
       <Gallery hasGutter>
@@ -214,11 +216,19 @@ export function ServicesPage({data, mutate, busy}) {
             <ServiceCard
               service={service}
               disabled={serviceBusy || document !== null}
-              onMode={(serviceId, mode) =>
-                mutate(() => setManagedServiceMode(serviceId, mode), {
-                  rejected: changeRejected,
-                }).catch(() => {})
-              }
+              onMode={(serviceId, mode) => {
+                const change = () =>
+                  mutate(() => setManagedServiceMode(serviceId, mode)).catch(() => {});
+                if (mode !== "off") {
+                  change();
+                  return;
+                }
+                setQuestion({
+                  title: `Turn off ${service.label || serviceId}?`,
+                  text: "It stops now, and nobody can use it until you turn it on again. Its data stays.",
+                  action: change,
+                });
+              }}
             />
           </GalleryItem>
         ))}

@@ -80,8 +80,8 @@ def acknowledge_pending(*, commit: str, pending: pathlib.Path, **paths: Any) -> 
     return _native_history("ack-pending", "--commit", commit, "--pending", str(pending), **paths)
 
 
-def restore_applied(*, failed_commit: str | None = None, **paths: Any) -> dict[str, Any]:
-    return _native_history("restore-applied", "--failed-commit", failed_commit or "", **paths)
+def restore_applied(*, failed_commit: str | None = None, attempted: str = "", **paths: Any) -> dict[str, Any]:
+    return _native_history("restore-applied", "--failed-commit", failed_commit or "", "--attempted", attempted, **paths)
 
 
 def history_status(**paths: Any) -> dict[str, Any]:

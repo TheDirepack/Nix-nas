@@ -332,7 +332,7 @@ func (s *Setup) firstStartStatus(configSource string) (firstStartStatus, error) 
 	}
 	accounts, services := len(config.Accounts), len(config.Services)
 	result := baseStatus("ready", configSource)
-	result.Message = "Enter the KeePassXC database password in Cockpit to continue setup."
+	result.Message = "Setup is ready to run. Open the setup wizard to continue."
 	result.PlanDigest = planDigest.String()
 	result.SetupJournal = journal
 	result.RequiresPassword = true

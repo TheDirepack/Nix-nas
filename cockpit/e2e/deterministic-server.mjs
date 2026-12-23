@@ -7,6 +7,10 @@ const cockpitRoot = resolve(here, "..", "dist");
 const wizardRoot = resolve(here, "..", "..", "setup", "first-run-wizard", "dist");
 const runtimeStub = readFileSync(join(here, "cockpit-runtime-stub.js"));
 const port = Number(process.env.PORT || 4173);
+// The policy of the appliance, so that a violation fails here.
+const wizardCsp = /wizardCsp = "([^"]+)"/.exec(
+  readFileSync(resolve(here, "../../modules/nas/config/caddy-bootstrap.nix"), "utf8"),
+)[1];
 const types = {
   ".css": "text/css; charset=utf-8",
   ".html": "text/html; charset=utf-8",
@@ -30,7 +34,7 @@ function assetFor(url) {
   const withinRoot = relative(root, asset);
   if (withinRoot.startsWith("..") || isAbsolute(withinRoot)) return null;
   try {
-    return statSync(asset).isFile() ? {asset} : null;
+    return statSync(asset).isFile() ? {asset, wizard: isWizard} : null;
   } catch (_error) {
     return null;
   }
@@ -56,6 +60,7 @@ const server = createServer((request, response) => {
   const body = target.stub ? runtimeStub : null;
   response.writeHead(200, {
     "Cache-Control": "no-store",
+    ...(target.wizard ? {"Content-Security-Policy": wizardCsp} : {}),
     "Content-Length": body ? body.length : statSync(target.asset).size,
     "Content-Type": body
       ? "application/javascript; charset=utf-8"

@@ -29,11 +29,10 @@ class V2BackupVerifyTests(unittest.TestCase):
             path.write_text(
                 """#!/bin/sh
 set -eu
-test "$1" = --list
+test "$1" = --file=/dev/null
 test "$#" = 2
 test -f "$2"
 if read -r input; then exit 1; fi
-echo '1; 0 0 TABLE public example postgres'
 """,
                 encoding="utf-8",
             )

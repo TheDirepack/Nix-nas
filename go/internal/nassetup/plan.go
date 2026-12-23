@@ -175,7 +175,7 @@ func (s *Setup) requireConfirmedPlan(config *setupconfig.Config, supplied PlanDi
 		return canonicalPlan{}, err
 	}
 	if !expected.Equal(supplied) {
-		return canonicalPlan{}, setupErrorf("The confirmed first-start plan digest no longer matches the normalized configuration; refresh Cockpit and review it again")
+		return canonicalPlan{}, setupErrorf("The confirmed first-start plan digest no longer matches the normalized configuration; refresh the page and review it again")
 	}
 	return reviewed, nil
 }
@@ -201,7 +201,7 @@ func (s *Setup) approveStorage(reviewed []setuprule.DeviceIdentity, check storag
 		return setuprule.ApprovedDevices{}, setupErrorf("ZFS pool %s does not exist. Configure storage.createPool/devices or create/import it before setup.", s.Cfg.ZFSPool)
 	case firststartrule.Empty, firststartrule.Changed:
 	}
-	return setuprule.ApprovedDevices{}, setupErrorf("The storage devices changed after the plan was confirmed; refresh Cockpit and review the plan again")
+	return setuprule.ApprovedDevices{}, setupErrorf("The storage devices changed after the plan was confirmed; refresh the page and review the plan again")
 }
 
 // FirstRunArgs are the execution controls of a first run. The choices that

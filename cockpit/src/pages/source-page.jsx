@@ -85,12 +85,10 @@ export function SourcePage({data, mutate, busy}) {
                   {revision.divergence}; checkout {revision.checkout}
                 </DescriptionListDescription>
               </DescriptionListGroup>
-              {update.candidateCommit ? (
-                <DescriptionListGroup>
-                  <DescriptionListTerm>Candidate</DescriptionListTerm>
-                  <DescriptionListDescription>{update.candidateCommit}</DescriptionListDescription>
-                </DescriptionListGroup>
-              ) : null}
+              <DescriptionListGroup>
+                <DescriptionListTerm>Last check for updates</DescriptionListTerm>
+                <DescriptionListDescription>{revision.checked}</DescriptionListDescription>
+              </DescriptionListGroup>
               {update.currentSystem ? (
                 <DescriptionListGroup>
                   <DescriptionListTerm>Current system</DescriptionListTerm>
@@ -99,7 +97,7 @@ export function SourcePage({data, mutate, busy}) {
               ) : null}
             </DescriptionList>
           )}
-          {manualRecovery?.status === "manual-recovery-required" ? (
+          {manualRecovery?.status === "manual-recovery-required" && !applianceBusy ? (
             <Alert variant="danger" isInline title="Manual recovery required">
               <p>{manualRecovery.reason || "Automatic rollback was incomplete."}</p>
               <p>
@@ -123,6 +121,12 @@ export function SourcePage({data, mutate, busy}) {
               {busy ? <Spinner size="sm" aria-label="Update in progress" /> : null}
             </Alert>
           ) : null}
+          {update.authorVerified === false ? (
+            <Alert variant="warning" isInline title="The author of updates is not verified">
+              Everyone who can push to the upstream branch can change this NAS. Set
+              nas.update.allowedSigners in the NixOS configuration.
+            </Alert>
+          ) : null}
           <Title headingLevel="h3">Inspection (read-only)</Title>
           <p>These operations never mutate source or system state.</p>
           <div className="nas-actions nas-actions--wrap">
@@ -139,8 +143,8 @@ export function SourcePage({data, mutate, busy}) {
           </div>
           <Title headingLevel="h3">Guarded deployment via nas-update</Title>
           <p>
-            Candidate preparation, health checks, state capture, rollback, and recovery evidence
-            belong exclusively to nas-update.
+            nas-update prepares the new system, captures the settings of applications, CopyParty and
+            the network, checks the result and returns to the current system if a check fails.
           </p>
           {applyModel.available ? null : (
             <Alert variant="warning" isInline title="Applying updates is unavailable">
@@ -177,7 +181,8 @@ export function SourcePage({data, mutate, busy}) {
             >
               <p>
                 The NAS switches to the validated candidate and restarts its services. If a health
-                check fails, it returns to the current system by itself.
+                check fails, it returns to the current system by itself. Databases are not returned:
+                if the new version changed one, restore it from the last backup.
               </p>
             </ConfirmDialog>
           ) : null}

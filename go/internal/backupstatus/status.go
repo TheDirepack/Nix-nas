@@ -78,6 +78,8 @@ const (
 	maxBackupAge = 72 * time.Hour
 	// The operator sets the replication schedule; this accepts a weekly one.
 	maxReplicationAge = 8 * 24 * time.Hour
+	// A hung upload never fails and blocks the runs after it.
+	maxRunTime = 48 * time.Hour
 )
 
 var now = time.Now
@@ -126,6 +128,10 @@ func runStatus(policy *Policy, name string) (*Record, *Attempt) {
 
 func runRow(id, label string, record *Record, successText, caveat string, pending *Attempt) Row {
 	if pending != nil {
+		if started, err := time.Parse(time.RFC3339, pending.StartedAt); err == nil && now().Sub(started) > maxRunTime {
+			return Row{id, label, "attention", "Not finished",
+				fmt.Sprintf("A run started at %s has no result. Check the unit status and journal.", pending.StartedAt)}
+		}
 		return Row{id, label, "unavailable", "Not recorded",
 			fmt.Sprintf("A run started at %s has no recorded result. It is still running, or its "+
 				"result could not be recorded; check the unit status and journal.", pending.StartedAt)}

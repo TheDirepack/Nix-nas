@@ -248,10 +248,7 @@ func checkEntryContract(entry Entry, authority Authority) error {
 		if entry.Payload.String() != PayloadRoot+"/"+name {
 			return stateErrorf("State authority payload path is not canonical: %s", name)
 		}
-		if authority.Kind() == KindDatabase && entry.ComparisonDigest == nil {
-			return stateErrorf("Database authority lacks a comparison digest: %s", name)
-		}
-		if authority.Kind() == KindPath && entry.ComparisonDigest != nil {
+		if entry.ComparisonDigest != nil {
 			return stateErrorf("Path authority unexpectedly contains a comparison digest: %s", name)
 		}
 	case StatusOmittedSensitive, StatusAbsent, StatusMissingRequired:

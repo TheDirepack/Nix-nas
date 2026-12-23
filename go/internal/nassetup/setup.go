@@ -85,15 +85,16 @@ type Setup struct {
 	Cfg    Config
 	Runner Runner
 
-	Euid       func() int
-	Username   func() string
-	LookupUser func(name string) (UserInfo, error)
-	Now        func() time.Time
-	Sleep      func(time.Duration)
-	Dial       func(address string, timeout time.Duration) error
-	Stat       func(path string) (FileStat, error)
-	Stdin      io.Reader
-	Stderr     io.Writer
+	Euid        func() int
+	Username    func() string
+	LookupUser  func(name string) (UserInfo, error)
+	GroupExists func(name string) (bool, error)
+	Now         func() time.Time
+	Sleep       func(time.Duration)
+	Dial        func(address string, timeout time.Duration) error
+	Stat        func(path string) (FileStat, error)
+	Stdin       io.Reader
+	Stderr      io.Writer
 	// Prompt reads a secret line from the controlling terminal without echo.
 	Prompt func(label string) (secret.Secret, error)
 
@@ -131,8 +132,15 @@ func NewSetup() (*Setup, error) {
 			return strconv.Itoa(os.Geteuid())
 		},
 		LookupUser: lookupUser,
-		Now:        time.Now,
-		Sleep:      time.Sleep,
+		GroupExists: func(name string) (bool, error) {
+			_, err := user.LookupGroup(name)
+			if errors.As(err, new(user.UnknownGroupError)) {
+				return false, nil
+			}
+			return err == nil, err
+		},
+		Now:   time.Now,
+		Sleep: time.Sleep,
 		Dial: func(address string, timeout time.Duration) error {
 			connection, err := net.DialTimeout("tcp", address, timeout)
 			if err != nil {

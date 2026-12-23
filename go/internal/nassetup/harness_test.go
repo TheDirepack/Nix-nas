@@ -182,6 +182,7 @@ func newTestSetup(t *testing.T) (*Setup, *fakeRunner, string) {
 		LookupUser: func(name string) (UserInfo, error) {
 			return UserInfo{Name: name, UID: 1002, GID: 100, Home: filepath.Join(cfg.LocalHomeRoot(), name)}, nil
 		},
+		GroupExists:       func(string) (bool, error) { return false, nil },
 		Now:               func() time.Time { return time.Unix(1_700_000_000, 0) },
 		Sleep:             func(time.Duration) {},
 		Dial:              func(string, time.Duration) error { return nil },

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -218,17 +219,13 @@ func TestExportCleanupRetainsPrimaryErrorAndAttemptsEveryUnit(t *testing.T) {
 				}
 				return result(0), true, nil
 			}
-			primary := errors.New("database preparation failed")
 			f.m.fn.exportUnits = func() ([]string, error) { return []string{"one.service", "two.service"}, nil }
 			f.m.fn.captureUnits = func([]string) (UnitSnapshot, error) {
 				return UnitSnapshot{{"one.service", true}, {"two.service", true}}, nil
 			}
 			f.m.fn.stopUnits = func(UnitSnapshot) error { return nil }
-			f.m.fn.prepareDatabase = func([]Authority, UnitSnapshot) error {
-				if withPrimary {
-					return primary
-				}
-				return nil
+			if withPrimary {
+				f.m.cfg.RuntimeRoot = filepath.Join(f.write("blocked", "", 0o600), "runtime")
 			}
 			quiesce := true
 			output := f.path("bundle.tar.gz")
@@ -244,10 +241,7 @@ func TestExportCleanupRetainsPrimaryErrorAndAttemptsEveryUnit(t *testing.T) {
 				}
 			}
 			if withPrimary {
-				mustFail(t, err, primary.Error())
-				if !errors.Is(err, primary) {
-					t.Fatal("primary error is not the cause")
-				}
+				mustFail(t, err, "State export failed", "not a directory")
 			} else if _, statErr := os.Stat(output); statErr != nil {
 				t.Fatal("bundle was not published despite the export itself succeeding")
 			}
@@ -311,7 +305,7 @@ func contains(items []string, want string) bool {
 	return false
 }
 
-func TestDatabasePreparationFailureRestoresStoppedUnits(t *testing.T) {
+func TestExportFailureRestoresStoppedUnits(t *testing.T) {
 	f := newFixture(t, "[]")
 	snapshot := UnitSnapshot{{"authentik.service", true}, {"postgresql.service", true}}
 	f.m.fn.exportUnits = func() ([]string, error) { return snapshot.units(), nil }
@@ -322,10 +316,10 @@ func TestDatabasePreparationFailureRestoresStoppedUnits(t *testing.T) {
 		}
 		return result(0), true, nil
 	}
-	f.m.fn.prepareDatabase = func([]Authority, UnitSnapshot) error { return stateErrorf("preparation failed") }
+	f.m.cfg.RuntimeRoot = filepath.Join(f.write("blocked", "", 0o600), "runtime")
 	quiesce := true
 	_, err := f.m.exportBundle(f.path("bundle.tar.gz"), true, &quiesce)
-	mustFail(t, err, "preparation failed")
+	mustFail(t, err, "not a directory")
 	want := []string{
 		"stop postgresql.service", "stop authentik.service", "is-active --quiet authentik.service", "start authentik.service",
 		"is-active --quiet postgresql.service", "start postgresql.service",
@@ -420,7 +414,7 @@ func TestRestoreUnitsHonorsGeneratedProfileList(t *testing.T) {
 	}
 	f.m.cfg.RestoreUnitsJSON = ""
 	units, _ = f.m.restoreUnits()
-	if len(units) != 5 || units[0] != "nas-protected-services.target" {
+	if len(units) != 4 || units[0] != "nas-protected-services.target" {
 		t.Fatalf("defaults = %v", units)
 	}
 }
@@ -494,7 +488,7 @@ func TestExportQuiesceUnitPolicy(t *testing.T) {
 	mustNotFail(t, err)
 	want := []string{
 		"authentik.service", "authentik-worker.service", "nas-authentik-proxy-outpost.service", "postgresql.service",
-		"nas-v2-timer-identity-sync-0.timer", "caddy.service", "one.service",
+		"caddy.service", "one.service",
 	}
 	if !reflect.DeepEqual(units, want) {
 		t.Fatalf("units = %v, want %v", units, want)
@@ -522,20 +516,5 @@ func TestExportQuiesceUnitPolicy(t *testing.T) {
 	f.m.cfg.QuiesceUnitsJSON = &bad
 	if _, err := f.m.exportQuiesceUnits(); !isStateError(err) {
 		t.Fatalf("invalid policy accepted: %v", err)
-	}
-}
-
-func TestDatabaseExportRestartsSnapshottedPostgreSQL(t *testing.T) {
-	f := newFixture(t, "")
-	registry := []Authority{authorityFor(t, databaseSpec())}
-	mustNotFail(t, f.m.prepareDatabaseExport(registry, UnitSnapshot{{"authentik.service", true}, {"postgresql.service", true}}))
-	if got := f.systemctlCalls(); !reflect.DeepEqual(got, []string{"start postgresql.service"}) {
-		t.Fatalf("calls = %v", got)
-	}
-	mustFail(t, f.m.prepareDatabaseExport(registry, UnitSnapshot{{"postgresql.service", false}}), "PostgreSQL was not active")
-	before := len(f.calls)
-	mustNotFail(t, f.m.prepareDatabaseExport([]Authority{authorityFor(t, pathSpec("p", f.path("p"), false, false, "0750"))}, nil))
-	if len(f.calls) != before {
-		t.Fatal("path-only registries must not touch PostgreSQL")
 	}
 }

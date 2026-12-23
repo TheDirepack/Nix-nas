@@ -195,7 +195,9 @@ class UnlockApiTests(unittest.TestCase):
     def test_status_reports_locked_state(self) -> None:
         status, body, response = self.request("GET", "/unlock/api/status")
         self.assertEqual(status, 200)
-        self.assertEqual(body, {"busy": False, "locked": True, "retryAfterSeconds": 0, "setupComplete": True})
+        self.assertEqual(
+            body, {"busy": False, "locked": True, "retryAfterSeconds": 0, "setupComplete": True, "lastFailure": ""}
+        )
         self.assertEqual(response.getheader("Cache-Control"), "no-store")
 
     def test_correct_password_unlocks_and_travels_only_on_stdin(self) -> None:

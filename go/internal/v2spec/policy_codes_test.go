@@ -97,6 +97,8 @@ func TestCompileRefusesWithTheDocumentedCode(t *testing.T) {
 		{"vm source traversal", policyHead, "services:\n  demo:\n    name: Demo\n    workload: {kind: daemon}\n    runtime: {type: vm, source: " + apps + "../other/vm.yaml}\n", "unsafe-path"},
 		{"compose storage target", policyHead, "services:\n  demo:\n    name: Demo\n    workload: {kind: daemon}\n    runtime: {type: compose, source: " + apps + "c.yaml}\n    storage: [{resource: data, mountPath: /a}]\n", "compose-target"},
 		{"removed exec runtime", policyHead, "services:\n  demo:\n    name: Demo\n    workload: {kind: daemon}\n    runtime: {type: exec, command: [/bin/true]}\n", "schema-validation"},
+		{"reserved service ID", policyHead, "services:\n  nas-backups:\n    name: Demo\n    workload: {kind: daemon}\n    runtime: {type: systemd, unit: demo.service}\n", "service-id"},
+		{"reserved operation ID", policyHead, "services:\n  protected-restart:\n    name: Demo\n    workload: {kind: daemon}\n    runtime: {type: systemd, unit: demo.service}\n", "service-id"},
 		{"systemd unit", policyHead, "services:\n  demo:\n    name: Demo\n    workload: {kind: daemon}\n    runtime: {type: systemd, unit: demo.slice}\n", "runtime-unit"},
 		{"reserved unit sshd.service", policyHead, "services:\n  demo:\n    name: Demo\n    workload: {kind: daemon}\n    runtime: {type: systemd, unit: sshd.service}\n", "runtime-unit"},
 		{"reserved unit caddy.service", policyHead, "services:\n  demo:\n    name: Demo\n    workload: {kind: daemon}\n    runtime: {type: systemd, unit: caddy.service}\n", "runtime-unit"},
@@ -277,4 +279,16 @@ func loadTestSchema(t *testing.T) *Schema {
 		t.Fatal(err)
 	}
 	return schema
+}
+
+func TestWorkloadPathAdmitsOnlyDumpDirectoriesOfTheBackup(t *testing.T) {
+	for path, admitted := range map[string]bool{
+		"/srv/photos": true, "/var/lib/nas-backup/staging/photos-dump": true,
+		"/var/lib/nas-backup/staging": false, "/var/lib/nas-backup": false, "/var/lib/nas-backup/repository-password": false,
+		"/var/lib/nas-backup/staging/../repository-password": false, "/var/lib": false,
+	} {
+		if err := CheckWorkloadPath(path); (err == nil) != admitted {
+			t.Errorf("%s: %v", path, err)
+		}
+	}
 }

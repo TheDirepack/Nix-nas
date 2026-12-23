@@ -244,11 +244,11 @@ func (s *Setup) requireUnusedAdministrator(username Username) error {
 	case !errors.As(err, &unknown):
 		return setupErrorf("Unable to look up the account %s: %v", name, err)
 	}
-	group, err := s.run([]string{"getent", "group", name}, RunOpts{NoCheck: true, Timeout: defaultProbe})
+	group, err := s.GroupExists(name)
 	if err != nil {
-		return err
+		return setupErrorf("Unable to look up the group %s: %v", name, err)
 	}
-	if group.ReturnCode == 0 {
+	if group {
 		return setupErrorf("%s is already a group of this system; choose another administrator name", name)
 	}
 	return nil

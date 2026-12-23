@@ -26,7 +26,7 @@ const StoragePlanForm = ({ onCreated, onRefresh, onCancel }) => {
     fetchJson('api/storage-options').then((value) => {
       if (!cancelled) setOptions(value);
     }).catch((reason) => {
-      if (!cancelled) setError(String(reason));
+      if (!cancelled) setError(reason.message);
     });
     return () => { cancelled = true; };
   }, []);
@@ -48,7 +48,7 @@ const StoragePlanForm = ({ onCreated, onRefresh, onCancel }) => {
       });
       onCreated(plan);
     } catch (reason) {
-      setError(String(reason));
+      setError(reason.message);
     } finally {
       setBusy(false);
     }

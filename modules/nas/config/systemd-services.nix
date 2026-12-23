@@ -20,6 +20,7 @@ let
     failureAlert
     nasAlert
     nasControl
+    nasDoctor
     nasIdentitySync
     nasSetup
     nasUpdate
@@ -630,6 +631,19 @@ in
         Type = "oneshot";
         # Monitor-only Sanoid otherwise permits a five-hour-old snapshot inventory.
         ExecStart = "${pkgs.sanoid}/bin/sanoid --monitor-snapshots --force-update --configdir ${sanoidMonitorConfig}";
+      };
+    };
+
+    # Finds what no unit reports as failed, such as a backup that never runs.
+    nas-doctor = {
+      onFailure = failureAlert;
+      description = "Check the NAS";
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = "${nasDoctor}/bin/nas-doctor";
+        # Warnings are for the reader; only a critical finding sends an alert.
+        SuccessExitStatus = 1;
+        TimeoutStartSec = "10min";
       };
     };
 

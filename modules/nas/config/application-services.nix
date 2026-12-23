@@ -589,7 +589,7 @@ in
         SSO_ALLOW_UNKNOWN_EMAIL_VERIFICATION = false;
         SSO_AUTHORITY = vaultwardenOidcAuthority;
         SSO_CLIENT_ID = vaultwardenOidcClientId;
-        SSO_SCOPES = "profile email groups offline_access";
+        SSO_SCOPES = "profile email offline_access";
         SSO_PKCE = true;
         SSO_AUTH_ONLY_NOT_SESSION = false;
         SSO_CLIENT_CACHE_EXPIRATION = 600;

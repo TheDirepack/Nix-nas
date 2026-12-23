@@ -56,6 +56,9 @@ func (c Check) remediation(text string) Check { c.Remediation = &text; return c 
 type Config struct {
 	VersionFile      string
 	SetupState       string
+	UpdateRecovery   string
+	Pool             string
+	Dataset          string
 	SetupJournal     string
 	FirstStart       string
 	ManagedSpec      string
@@ -88,6 +91,9 @@ func ConfigFromEnv(getenv Getenv) (Config, error) {
 	return Config{
 		VersionFile:      pick("NAS_VERSION_FILE", "VERSION"),
 		SetupState:       pick("NAS_SETUP_STATE", "/var/lib/nas-setup/state.json"),
+		UpdateRecovery:   pick("NAS_UPDATE_RECOVERY", "/var/lib/nas-update/manual-recovery-required.json"),
+		Pool:             pick("NAS_ZFS_POOL", ""),
+		Dataset:          pick("NAS_ZFS_DATASET", ""),
 		SetupJournal:     pick("NAS_SETUP_JOURNAL", "/var/lib/nas-setup/first-run-journal.json"),
 		FirstStart:       pick("NAS_FIRST_START_STATUS", "/var/lib/nas-first-start/status.json"),
 		ManagedSpec:      pick("NAS_V2_SPEC", v2store.DefaultPath),
@@ -408,7 +414,7 @@ func (d *Doctor) operationHygieneChecks(deep bool) []Check {
 	return append(checks, check("operations.root-policy", OK, "Operation coordinator runtime directory has the expected owner/group/mode"))
 }
 
-func (d *Doctor) authorityChecks(deep bool) ([]Check, *nasstate.Digest) {
+func (d *Doctor) authorityChecks() ([]Check, *nasstate.Digest) {
 	registry, err := d.cfg.State.Authorities()
 	var digest nasstate.Digest
 	if err == nil {
@@ -420,14 +426,6 @@ func (d *Doctor) authorityChecks(deep bool) ([]Check, *nasstate.Digest) {
 	checks := []Check{check("state.registry", OK, fmt.Sprintf("State authority registry contains %d entries", len(registry))).detail(digest.String())}
 	for _, authority := range registry {
 		id := "state.authority." + authority.Name().String()
-		if authority.Kind() == nasstate.KindDatabase {
-			if deep {
-				checks = append(checks, check(id, Info, "Database authority is registered for deep nas-state comparison").detail(authority.Source()))
-			} else {
-				checks = append(checks, check(id, Indeterminate, "Database authority requires an export/diff probe").detail(authority.Source()))
-			}
-			continue
-		}
 		info, err := os.Lstat(authority.Source())
 		switch {
 		case errors.Is(err, fs.ErrNotExist) && authority.Optional():
@@ -481,7 +479,7 @@ func (d *Doctor) Build(deep bool) Report {
 	checks = append(checks, d.managedServicesCheck())
 	checks = append(checks, d.healthChecks()...)
 	checks = append(checks, d.operationHygieneChecks(deep)...)
-	authority, digest := d.authorityChecks(deep)
+	authority, digest := d.authorityChecks()
 	checks = append(checks, authority...)
 
 	var operations any

@@ -31,7 +31,8 @@ rebuild() {
 check_doctor() {
   local report="$1" status=0
   nas-doctor --json >"$report" || status=$?
-  if [[ "$status" -ne 0 ]]; then
+  # 1 means warnings: the test NAS has no second copy of its data.
+  if ((status > 1)); then
     cat "$report" >&2
     return "$status"
   fi

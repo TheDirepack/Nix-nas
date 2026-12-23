@@ -194,7 +194,9 @@ func (runtime backupRuntime) prepareDump(ctx context.Context, resource backupRes
 	if err := staging.Mkdir(name, 0o700); err != nil {
 		return err
 	}
-	state.NativeDumps = append(state.NativeDumps, stagedNativeDump{nativeDump: *mapping, Source: resource.ID})
+	if dump := (stagedNativeDump{nativeDump: *mapping, Source: resource.ID}); !slices.Contains(state.NativeDumps, dump) {
+		state.NativeDumps = append(state.NativeDumps, dump)
+	}
 	if err := runtime.persist(*state); err != nil {
 		return err
 	}
@@ -249,7 +251,11 @@ func (runtime backupRuntime) removeDump(ctx context.Context, dump stagedNativeDu
 		return errors.New("invalid native dump state entry")
 	}
 	// A timed out systemctl client can leave its unit writing to the staging area.
-	if _, err := runBackupCommand(ctx, runtime.systemctl, "stop", dump.PreparationUnit); err != nil {
+	// systemctl exits with 5 for a unit that is not loaded, such as the job of a
+	// removed application: nothing runs there.
+	var status *exec.ExitError
+	if _, err := runBackupCommand(ctx, runtime.systemctl, "stop", dump.PreparationUnit); err != nil &&
+		(!errors.As(err, &status) || status.ExitCode() != 5) {
 		return err
 	}
 	staging, err := runtime.openStaging(false)
@@ -405,14 +411,14 @@ func (runtime backupRuntime) prepare(ctx context.Context) (backupPreparation, er
 	if err != nil && !unknown {
 		return backupPreparation{}, err
 	}
-	prior, _, err := runtime.readState()
+	// What an earlier run could not clean up stays listed for the next cleanup.
+	state, present, err := runtime.readState()
 	if err != nil {
 		return backupPreparation{}, err
 	}
-	if len(prior.Snapshots) != 0 || len(prior.NativeDumps) != 0 {
-		return backupPreparation{}, errors.New("V2 backup cleanup is required before preparing another backup")
+	if !present {
+		state = backupRuntimeState{SchemaVersion: 1, Snapshots: []backupSnapshot{}, NativeDumps: []stagedNativeDump{}}
 	}
-	state := backupRuntimeState{SchemaVersion: 1, Snapshots: []backupSnapshot{}, NativeDumps: []stagedNativeDump{}}
 	result, err := runtime.prepareResources(ctx, inventory, &state)
 	if err == nil {
 		if unknown {

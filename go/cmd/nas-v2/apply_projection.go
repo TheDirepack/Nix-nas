@@ -197,7 +197,7 @@ func applySourceWatches(ctx context.Context, projection *systemdProjection, netw
 	if err := json.Unmarshal(networkRaw, &state); err != nil {
 		return err
 	}
-	watches, err := sourceWatchUnits(options.appRoot, state.Services)
+	watches, err := sourceWatchUnits(options.appRoot, state.Services, projection.Manifest.Skipped)
 	if err != nil {
 		return err
 	}

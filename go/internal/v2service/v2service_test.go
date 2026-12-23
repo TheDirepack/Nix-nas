@@ -69,7 +69,7 @@ func TestSmallRules(t *testing.T) {
 		t.Error("ComposeTarget")
 	}
 	for unit, want := range map[string]bool{
-		"a.service": true, "a.timer": true, "a.target": true, "a.path": true, "a.socket": true, "a.mount": true,
+		"a.service": true, "a.timer": false, "a.target": true, "a.path": false, "a.socket": true, "a.mount": false,
 		"a.slice": false, "a": false, "": false, "-a.service": false, "a b.service": false, "a/b.service": false,
 		".service": false, "a.service.d": false,
 	} {
@@ -307,7 +307,7 @@ func TestPythonIdentity(t *testing.T) {
 
 func TestUnit(t *testing.T) {
 	for unit, want := range map[string]bool{
-		"demo.service": true, "demo.timer": true, "demo@x.service": true, "copyparty.service": true, "vaultwarden.service": true, "syncthing.service": true,
+		"demo.service": true, "demo.timer": false, "tank.mount": false, "zfs.target": false, "nscd.service": false, "demo@x.service": true, "copyparty.service": true, "vaultwarden.service": true, "syncthing.service": true,
 		"authentik.service": false, "nas-cockpit-sso.service": false, "libvirtd.service": false, "nas-zfs-mount-guard.service": false,
 		"podman-nut-webgui.service": true, "nas-metrics.service": false, "grafana.service": false,
 		"restic-backups-nas-boot-system.service": false, "NetworkManager.service": false,

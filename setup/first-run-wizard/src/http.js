@@ -1,17 +1,22 @@
+const failure = (message, status) => Object.assign(new Error(message), { status });
+
 export const fetchJson = async (input, init) => {
-  const response = await fetch(input, init);
+  // Only the sign-in page is ever a redirect target.
+  const response = await fetch(input, { ...init, redirect: 'manual' });
+  if (response.type === 'opaqueredirect') {
+    throw failure(
+      'Your sign-in expired. Sign in to the appliance again in another browser tab, then try again here; ' +
+        'this page keeps what you entered.',
+    );
+  }
   let value;
   try {
     value = await response.json();
   } catch (_error) {
-    const reason = new Error(`Setup service returned an invalid response (${response.status}).`);
-    reason.status = response.status;
-    throw reason;
+    throw failure(`Setup service returned an invalid response (${response.status}).`, response.status);
   }
   if (!response.ok || value?.error) {
-    const reason = new Error(value?.error || `Setup request failed (${response.status}).`);
-    reason.status = response.status;
-    throw reason;
+    throw failure(value?.error || `Setup request failed (${response.status}).`, response.status);
   }
   return value;
 };

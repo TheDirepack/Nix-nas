@@ -76,23 +76,22 @@ let
       }
     '') ownedForwardPorts)
   );
-  staleRuleChecks = lib.concatStringsSep "\n" (
+  # An owner can open a port in another zone on purpose, for example for a VPN.
+  # That must not close the web interface.
+  otherZoneWarnings = lib.concatStringsSep "\n" (
     (map (service: ''
       if ${firewallCmd} --zone="$other_zone" --query-service=${lib.escapeShellArg service} >/dev/null 2>&1; then
-        echo "NAS-owned service ${service} is unexpectedly exposed in zone $other_zone." >&2
-        exit 1
+        echo "Warning: NAS-owned service ${service} is also open in zone $other_zone." >&2
       fi
     '') ownedServices)
     ++ (map (entry: ''
       if ${firewallCmd} --zone="$other_zone" --query-port=${lib.escapeShellArg "${entry.port}/${entry.protocol}"} >/dev/null 2>&1; then
-        echo "NAS-owned port ${entry.port}/${entry.protocol} is unexpectedly exposed in zone $other_zone." >&2
-        exit 1
+        echo "Warning: NAS-owned port ${entry.port}/${entry.protocol} is also open in zone $other_zone." >&2
       fi
     '') ownedPorts)
     ++ (map (entry: ''
       if ${firewallCmd} --zone="$other_zone" --query-forward-port=${lib.escapeShellArg "port=${entry.port}:proto=${entry.protocol}:toport=${entry.toPort}"} >/dev/null 2>&1; then
-        echo "NAS-owned forward port ${entry.port}/${entry.protocol} is unexpectedly exposed in zone $other_zone." >&2
-        exit 1
+        echo "Warning: NAS-owned forward port ${entry.port}/${entry.protocol} is also open in zone $other_zone." >&2
       fi
     '') ownedForwardPorts)
   );
@@ -241,7 +240,7 @@ in
         ${requiredRuleChecks}
         while IFS= read -r other_zone; do
           [[ -n "$other_zone" && "$other_zone" != ${lib.escapeShellArg zone} ]] || continue
-          ${staleRuleChecks}
+          ${otherZoneWarnings}
         done < <(${firewallCmd} --get-active-zones | ${pkgs.gawk}/bin/awk '/^[^[:space:]]/ { print $1 }')
       '';
     };

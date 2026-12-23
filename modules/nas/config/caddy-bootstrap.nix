@@ -6,8 +6,7 @@ let
     appliancePages
     authentikOutpostPort
     authentikPort
-    authentikCsp
-    authentikCookieHeaders
+    authentikRoutes
     caddyForwardAuth
     caddyLog
     cfg
@@ -15,7 +14,6 @@ let
     siteHost
     secretRoot
   ;
-  authentikPathNoSlash = lib.removeSuffix "/" cfg.identity.authentikPath;
   activeCaddyPath = "/run/nas-control/caddy-active.conf";
   inherit (nasInternal) caddyAdminAddress;
   caddyGlobalOptions = ''
@@ -38,6 +36,8 @@ let
     Cross-Origin-Resource-Policy "same-origin"
   }
 '';
+  # The setup page asks for the same password as the unlock page.
+  wizardCsp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
   lockedNotice = pkgs.runCommand "nas-locked-notice" { } ''
     for file in index.html member.html; do
       install -D -m 0444 ${../../../web/locked}/"$file" "$out/share/nas-locked/$file"
@@ -59,34 +59,11 @@ https://${siteHost} {
 ${caddySiteHeaders}
   header Cache-Control "no-store"
 
-  handle ${authentikPathNoSlash} {
-    redir * ${cfg.identity.authentikPath}
-  }
   @authentikInterfaces path ${cfg.identity.authentikPath}if/admin* ${cfg.identity.authentikPath}if/user*
   handle @authentikInterfaces {
     redir * /unlock/ 303
   }
-  @authentikUi path ${cfg.identity.authentikPath}*
-  handle @authentikUi {
-    header ?Content-Security-Policy ${builtins.toJSON authentikCsp}
-    reverse_proxy 127.0.0.1:${toString authentikPort} {
-      ${authentikCookieHeaders}
-      header_up Host {http.request.host}
-      header_up X-Forwarded-Proto https
-      header_up X-Forwarded-For {remote_host}
-    }
-  }
-  @authentikFlows path /flows/*
-  handle @authentikFlows {
-    uri replace /flows ${cfg.identity.authentikPath}flows
-    header ?Content-Security-Policy ${builtins.toJSON authentikCsp}
-    reverse_proxy 127.0.0.1:${toString authentikPort} {
-      ${authentikCookieHeaders}
-      header_up Host {http.request.host}
-      header_up X-Forwarded-Proto https
-      header_up X-Forwarded-For {remote_host}
-    }
-  }
+  ${authentikRoutes { }}
   @authentikOutpost path /outpost.goauthentik.io/*
   handle @authentikOutpost {
     reverse_proxy 127.0.0.1:${toString authentikOutpostPort} {
@@ -182,6 +159,7 @@ ${caddySiteHeaders}
       ${caddyForwardAuth}
       @missingSetupPageAdmin not header_regexp Remote-Groups ${adminGroupPattern}
       respond @missingSetupPageAdmin 403
+      header Content-Security-Policy ${builtins.toJSON wizardCsp}
       @post method POST
       handle @post {
         redir * /setup/ 303
@@ -192,30 +170,7 @@ ${caddySiteHeaders}
     }
   }
 
-  handle ${authentikPathNoSlash} {
-    redir * ${cfg.identity.authentikPath}
-  }
-  @authentikUi path ${cfg.identity.authentikPath}*
-  handle @authentikUi {
-    header ?Content-Security-Policy ${builtins.toJSON authentikCsp}
-    reverse_proxy 127.0.0.1:${toString authentikPort} {
-      ${authentikCookieHeaders}
-      header_up Host {http.request.host}
-      header_up X-Forwarded-Proto https
-      header_up X-Forwarded-For {remote_host}
-    }
-  }
-  @authentikFlows path /flows/*
-  handle @authentikFlows {
-    uri replace /flows ${cfg.identity.authentikPath}flows
-    header ?Content-Security-Policy ${builtins.toJSON authentikCsp}
-    reverse_proxy 127.0.0.1:${toString authentikPort} {
-      ${authentikCookieHeaders}
-      header_up Host {http.request.host}
-      header_up X-Forwarded-Proto https
-      header_up X-Forwarded-For {remote_host}
-    }
-  }
+  ${authentikRoutes { }}
   @authentikOutpost path /outpost.goauthentik.io/*
   handle @authentikOutpost {
     reverse_proxy 127.0.0.1:${toString authentikOutpostPort} {

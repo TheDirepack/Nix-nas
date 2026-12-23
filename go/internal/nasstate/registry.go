@@ -48,29 +48,17 @@ func NewAuthority(spec AuthoritySpec) (Authority, error) {
 	if spec.Source == "" || strings.ContainsRune(spec.Source, 0) {
 		return Authority{}, stateErrorf("State authority %s has an invalid source", name)
 	}
-	switch spec.Kind {
-	case KindPath:
-		if spec.RestoreStrategy != StrategyPathPolicy {
-			return Authority{}, stateErrorf("Path authority %s must use path-policy restore", name)
-		}
-		if !filepath.IsAbs(spec.Source) || filepath.Clean(spec.Source) != spec.Source {
-			return Authority{}, stateErrorf("Path authority %s requires a clean absolute source", name)
-		}
-		if spec.Owner == nil || !validAccount(*spec.Owner) {
-			return Authority{}, stateErrorf("Path authority %s requires an owner", name)
-		}
-		if spec.Group == nil || !validAccount(*spec.Group) {
-			return Authority{}, stateErrorf("Path authority %s requires a group", name)
-		}
-		if spec.RootMode == nil || *spec.RootMode > 0o777 {
-			return Authority{}, stateErrorf("Path authority %s has an invalid root mode", name)
-		}
-	case KindDatabase:
-		if spec.RestoreStrategy != StrategyDatabaseNative || spec.Owner != nil || spec.Group != nil || spec.RootMode != nil {
-			return Authority{}, stateErrorf("Database authority %s has invalid restore policy fields", name)
-		}
-	default:
-		return Authority{}, stateErrorf("State authority %s has an invalid kind", name)
+	if !filepath.IsAbs(spec.Source) || filepath.Clean(spec.Source) != spec.Source {
+		return Authority{}, stateErrorf("Path authority %s requires a clean absolute source", name)
+	}
+	if spec.Owner == nil || !validAccount(*spec.Owner) {
+		return Authority{}, stateErrorf("Path authority %s requires an owner", name)
+	}
+	if spec.Group == nil || !validAccount(*spec.Group) {
+		return Authority{}, stateErrorf("Path authority %s requires a group", name)
+	}
+	if spec.RootMode == nil || *spec.RootMode > 0o777 {
+		return Authority{}, stateErrorf("Path authority %s has an invalid root mode", name)
 	}
 	return Authority{spec}, nil
 }

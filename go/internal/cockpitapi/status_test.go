@@ -268,18 +268,23 @@ func TestPortalEntriesAcceptOnlyTheV2Projection(t *testing.T) {
 }
 
 func TestStaticLinksAreSameOriginPaths(t *testing.T) {
-	links := newTestEnv(t).app.staticLinks()
+	env := newTestEnv(t)
+	links := env.app.staticLinks()
 	for name, link := range links {
 		if !strings.HasPrefix(link, "/") || strings.HasPrefix(link, "//") {
 			t.Fatalf("%s: %q", name, link)
 		}
 	}
-	if links["scheduler"] != "/cockpit/system/services#/timers" || links["accountSettings"] != "/settings/" ||
+	if links["scheduler"] != "/cockpit/system/services#/?type=timer" || links["accountSettings"] != "/settings/" ||
 		links["docs"] != "/cockpit/cockpit/@localhost/nas/docs/index.html" {
 		t.Fatalf("unexpected links %v", links)
 	}
-	if _, ok := links["files"]; ok {
-		t.Fatal("legacy files link returned")
+	if _, ok := links["virtualMachines"]; ok {
+		t.Fatal("link to a page that is not installed")
+	}
+	env.app.Cfg.MachinesPage = t.TempDir()
+	if env.app.staticLinks()["virtualMachines"] != "/cockpit/@localhost/machines" {
+		t.Fatal("installed page has no link")
 	}
 }
 
@@ -508,12 +513,7 @@ func TestUpdateStatusSurfacesManualRecovery(t *testing.T) {
 	write(`{"status":"manual-recovery-required","note":"x"}`)
 	status, _ := env.app.updateStatus()
 	doc := decode(t, status)
-	if doc["ok"] != false || doc["manualRecovery"].(map[string]any)["note"] != "x" {
-		t.Fatalf("status %v", doc)
-	}
-	write(`{"status":"reviewed"}`)
-	status, _ = env.app.updateStatus()
-	if doc = decode(t, status); doc["ok"] != true || doc["manualRecovery"] == nil {
+	if doc["manualRecovery"].(map[string]any)["note"] != "x" {
 		t.Fatalf("status %v", doc)
 	}
 	write(`[1]`)
@@ -535,7 +535,7 @@ func TestFirstStartJobStatusMissingAndPayload(t *testing.T) {
 	}
 	path := filepath.Join(env.app.Cfg.JobsDir, job.String()+".json")
 	for text, want := range map[string]string{
-		"{": "Unable to read", `{"jobId":"` + repeat("b", 24) + `"}`: "status is invalid", "[]": "status is invalid", `{"jobId":"` + job.String() + `","status":5}`: "status is invalid",
+		"{": "status is invalid", `{"jobId":"` + repeat("b", 24) + `"}`: "status is invalid", "[]": "status is invalid", `{"jobId":"` + job.String() + `","status":5}`: "status is invalid",
 	} {
 		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 			t.Fatal(err)

@@ -33,7 +33,14 @@ func (s *Setup) listExists(program, name string, timeout time.Duration) (bool, e
 	if err != nil {
 		return false, err
 	}
-	return result.ReturnCode == 0, nil
+	if result.ReturnCode == 0 {
+		return true, nil
+	}
+	reason := strings.TrimSpace(result.Stderr)
+	if result.ReturnCode == 1 && reason == "" || strings.Contains(reason, "no such pool") || strings.Contains(reason, "does not exist") {
+		return false, nil
+	}
+	return false, setupErrorf("Unable to tell whether %s exists: %s", name, reason)
 }
 
 func (s *Setup) poolExists(timeout time.Duration) (bool, error) {

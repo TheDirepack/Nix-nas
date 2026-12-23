@@ -16,7 +16,7 @@ import (
 )
 
 var unresolvedPhases = []string{
-	"manual-recovery-required", "preparing", "capturing-rollback", "rollback-captured", "quiescing", "quiesced",
+	"manual-recovery-required", "quiescing", "quiesced",
 	"state-applied", "rolling-back", "unknown-future-phase",
 }
 
@@ -84,7 +84,7 @@ func TestPruningPinsUnresolvedRecoveryBeyondAgeAndCount(t *testing.T) {
 			expendable := filepath.Join(f.cfg.RollbackRoot, "rollback-expendable.tar.gz")
 			mustNotFail(t, os.WriteFile(expendable, []byte("old"), 0o600))
 			f.m.cfg.RollbackRetainCount = 0
-			mustNotFail(t, f.m.pruneRollbacks())
+			mustNotFail(t, f.m.pruneRollbacks(""))
 			if _, err := os.Stat(rollback); err != nil {
 				t.Fatal("pinned rollback was pruned")
 			}
@@ -106,7 +106,7 @@ func TestCorruptOrUnrecognizedJournalBlocksRestoreAndPruning(t *testing.T) {
 			rollback, _ := f.seedRecovery("manual-recovery-required")
 			mustNotFail(t, os.WriteFile(f.cfg.RestoreJournal, []byte(value), 0o600))
 			f.m.cfg.RollbackRetainCount = 0
-			if err := f.m.pruneRollbacks(); !isStateError(err) {
+			if err := f.m.pruneRollbacks(""); !isStateError(err) {
 				t.Fatalf("prune error = %v", err)
 			}
 			if _, err := f.restore("missing", RestoreOptions{}); !isStateError(err) {
@@ -150,7 +150,7 @@ func TestAcknowledgementArchivesEvidenceAndAllowsNewRestore(t *testing.T) {
 		}
 	}
 	f.m.cfg.RollbackRetainCount = 0
-	mustNotFail(t, f.m.pruneRollbacks())
+	mustNotFail(t, f.m.pruneRollbacks(""))
 	if _, err := os.Stat(rollback); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("rollback bundle stayed pinned after acknowledgement")
 	}
@@ -189,7 +189,7 @@ func TestInterruptionPersistsRollbackAndUnitSnapshotBeforeActions(t *testing.T) 
 			}
 			if action == "stop" {
 				f.m.cfg.RollbackRetainCount = 0
-				mustNotFail(t, f.m.pruneRollbacks())
+				mustNotFail(t, f.m.pruneRollbacks(""))
 				if _, err := os.Stat(journal["rollbackBundle"].(string)); err != nil {
 					t.Fatal("interrupted restore lost its rollback bundle")
 				}
@@ -229,7 +229,7 @@ func TestInterruptionAfterPathApplyPinsValidRollback(t *testing.T) {
 	mustNotFail(t, os.WriteFile(old, nil, 0o600))
 	mustNotFail(t, os.Chtimes(old, time.Unix(1, 0), time.Unix(1, 0)))
 	f.m.cfg.RollbackRetainCount, f.m.cfg.RollbackRetainSeconds = 0, 1
-	mustNotFail(t, f.m.pruneRollbacks())
+	mustNotFail(t, f.m.pruneRollbacks(""))
 	if _, err := os.Stat(old); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("unpinned rollback was kept")
 	}
@@ -309,7 +309,7 @@ func TestFailedOrInterruptedArchiveSyncKeepsRecoveryBlockAndPin(t *testing.T) {
 				t.Fatal("recovery block was released")
 			}
 			f.m.cfg.RollbackRetainCount = 0
-			mustNotFail(t, f.m.pruneRollbacks())
+			mustNotFail(t, f.m.pruneRollbacks(""))
 			if _, err := os.Stat(rollback); err != nil {
 				t.Fatal("pinned rollback was pruned")
 			}

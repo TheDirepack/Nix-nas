@@ -193,7 +193,7 @@ async function installCockpitMock(page, behavior = {}) {
       const response = structuredClone(payload);
       const overviewOutputs = [...(configuredBehavior.overviewOutputs || [])];
       const rejected = (message) => {
-        const promise = Promise.reject(new Error(message));
+        const promise = Promise.reject(Object.assign(new Error(message), {exit_status: 1}));
         promise.input = () => {};
         promise.stream = () => promise;
         return promise;
@@ -560,7 +560,9 @@ for (const [name, output] of [
     expect(pageErrors).toEqual([]);
   });
 
-  test(`Cockpit ${name} action JSON reports failure and releases busy state`, async ({page}) => {
+  test(`Cockpit ${name} action JSON leaves the outcome open and releases busy state`, async ({
+    page,
+  }) => {
     const pageErrors = [];
     page.on("pageerror", (error) => pageErrors.push(String(error)));
     await openApp(page, {cockpitThenable: true, actionOutput: output});
@@ -568,7 +570,7 @@ for (const [name, output] of [
     await firstMaintenanceAction(page).click();
     await page.getByRole("button", {name: "Confirm", exact: true}).click();
     await expect(
-      page.locator(".pf-v6-c-alert__title").filter({hasText: "Operation failed"}),
+      page.locator(".pf-v6-c-alert__title").filter({hasText: "Operation outcome is unknown"}),
     ).toBeVisible();
     await expect(
       page.locator(".pf-v6-c-alert__title").filter({hasText: "Operation completed."}),
@@ -577,7 +579,7 @@ for (const [name, output] of [
     await expect(page.getByRole("button", {name: "Cancel", exact: true})).toBeEnabled();
     await page.getByRole("button", {name: "Cancel", exact: true}).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
-    await expect(page.getByRole("heading", {name: "Operation failed"})).toBeVisible();
+    await expect(page.getByRole("heading", {name: "Operation outcome is unknown"})).toBeVisible();
     expect(
       await page.evaluate(
         () => globalThis.__nas_spawn_calls.filter((args) => args[1] === "action").length,

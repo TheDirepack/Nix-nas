@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import pathlib
 import shutil
 import subprocess
@@ -376,6 +377,34 @@ class V2HistoryTests(unittest.TestCase):
             )
             self.assertFalse(superseded["current"])
             self.assertTrue(pending.exists())
+
+            # A changed application source is not part of the revision.
+            pending.write_text("source\n")
+            latest = history.record_desired(authority=authority, repository=repository)["head"]
+            history.acknowledge_pending(authority=authority, repository=repository, commit=latest, pending=pending)
+            self.assertTrue(pending.exists())
+
+    def test_retry_only_when_another_apply_can_succeed(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = pathlib.Path(raw)
+            authority = self.write_authority(root, "schemaVersion: 3\nservices: {}\n")
+            paths = {"authority": authority, "repository": root / "history.git"}
+            applied = history.record_desired(**paths)["head"]
+            history.mark_applied(**paths)
+            # A source or a native tool failed; the desired state is the applied one.
+            self.assertFalse(history.restore_applied(failed_commit=applied, **paths)["retry"])
+            # An edit that does not compile leaves no revision, only its digest.
+            authority.write_text("schemaVersion: 3\nservices: {broken: {}}\n", encoding="utf-8")
+            digest = hashlib.sha256(authority.read_bytes()).hexdigest()
+            invalid = history.restore_applied(failed_commit=applied, attempted=digest, **paths)
+            self.assertEqual((invalid["superseded"], invalid["retry"]), (True, False))
+            self.assertTrue(history.restore_applied(failed_commit=applied, attempted="0" * 64, **paths)["retry"])
+            self.assertIn("broken", authority.read_text(encoding="utf-8"))
+            # A failed revision is replaced, and that is worth one more apply.
+            failed = history.record_desired(**paths)["head"]
+            self.assertTrue(history.restore_applied(failed_commit=failed, **paths)["retry"])
+            again = history.history_status(**paths)["desired"]
+            self.assertFalse(history.restore_applied(failed_commit=again, **paths)["retry"])
 
     def test_restore_requires_last_applied_revision(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

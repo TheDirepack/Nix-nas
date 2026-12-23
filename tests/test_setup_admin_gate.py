@@ -48,6 +48,8 @@ class SetupAdministratorGateTests(unittest.TestCase):
         cookie_headers = nix_string(helpers, "authentikCookieHeaders =")
         policy = helpers.split('authentikCsp = "', 1)[1].split('";\n', 1)[0]
         policy = policy.replace('${args.lib.concatStringsSep " " cfg.identity.samlFormActionOrigins}', "").strip()
+        proxy = nix_string(helpers, "proxy =").replace("${csrf}", "")
+        routes = nix_string(helpers.split("proxy =", 1)[1].split("'';", 1)[1], "in").replace("${proxy}", proxy)
         page = nix_string(helpers, "adminPage =")
         cockpit = {
             "${name}": "cockpit",
@@ -66,14 +68,16 @@ class SetupAdministratorGateTests(unittest.TestCase):
             "https://${siteHost}": f"http://127.0.0.1:{self.port}",
             "${caddySiteHeaders}": "",
             "${caddyForwardAuth}": forward_auth,
+            "${authentikRoutes { }}": routes,
             "${authentikCookieHeaders}": cookie_headers,
             "${builtins.toJSON authentikCsp}": json.dumps(policy),
             "${cfg.identity.authentikPath}": "/identity/",
-            "${authentikPathNoSlash}": "/identity",
+            '${args.lib.removeSuffix "/" cfg.identity.authentikPath}': "/identity",
             "${toString authentikPort}": str(auth_port),
             "${toString authentikOutpostPort}": str(auth_port),
             "${adminGroupPattern}": helpers.split('adminGroupPattern = "', 1)[1].split('";\n', 1)[0],
             "${firstRunWizardStatic}": str(root),
+            "${builtins.toJSON wizardCsp}": "\"default-src 'none'\"",
             "unix//run/nas-setup-api/setup.sock": f"127.0.0.1:{backend_port}",
         }
         for key, value in substitutions.items():

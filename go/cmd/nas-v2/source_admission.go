@@ -118,9 +118,42 @@ func checkQuadletSource(text string, strict bool) error {
 // checkSources applies the admission of every enabled service to its source, so
 // that an update can refuse before it activates.
 func checkSources(effective map[string]any, appRoot string) error {
+	faults, err := sourceFaults(effective, appRoot)
+	if err != nil {
+		return err
+	}
+	ordered := make([]error, 0, len(faults))
+	for _, id := range slices.Sorted(maps.Keys(faults)) {
+		ordered = append(ordered, faults[id])
+	}
+	return errors.Join(ordered...)
+}
+
+// checkUnits generates the units of every application and discards them. An
+// edit that no apply can carry out is then refused before it is saved. An
+// application whose source is absent is skipped: the source may follow later.
+func checkUnits(effective map[string]any, appRoot string) error {
+	faults, err := sourceFaults(effective, appRoot)
+	if err != nil {
+		return err
+	}
 	raw, err := json.Marshal(effective)
 	if err != nil {
 		return err
+	}
+	const tools = "/run/current-system/sw/bin/"
+	_, err = projectSystemd(raw, systemdProjectionOptions{
+		output: "/run/nas-control/systemd", appRoot: appRoot,
+		runner: tools + "nas-v2", systemctl: tools + "systemctl", virsh: tools + "virsh", podman: tools + "podman",
+		tolerated: func(id string) bool { return faults[id] != nil },
+	})
+	return err
+}
+
+func sourceFaults(effective map[string]any, appRoot string) (map[string]error, error) {
+	raw, err := json.Marshal(effective)
+	if err != nil {
+		return nil, err
 	}
 	var state struct {
 		Services map[string]struct {
@@ -134,9 +167,9 @@ func checkSources(effective map[string]any, appRoot string) error {
 	}
 	var machines vmProjectEffective
 	if err := errors.Join(json.Unmarshal(raw, &state), json.Unmarshal(raw, &machines)); err != nil {
-		return err
+		return nil, err
 	}
-	var faults []error
+	faults := map[string]error{}
 	for _, id := range slices.Sorted(maps.Keys(state.Services)) {
 		service := state.Services[id]
 		if !service.Enabled {
@@ -160,10 +193,10 @@ func checkSources(effective map[string]any, appRoot string) error {
 			_, err = projectVM(machines, id, appRoot)
 		}
 		if err != nil {
-			faults = append(faults, fmt.Errorf("service %q: %w", id, err))
+			faults[id] = fmt.Errorf("service %q: %w", id, err)
 		}
 	}
-	return errors.Join(faults...)
+	return faults, nil
 }
 
 // vmForbidden are elements that give a guest, or the author of its XML, the

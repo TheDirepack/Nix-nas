@@ -84,10 +84,10 @@ func Repeatable(step string) (res bool) {
 // later step creates accounts or retires the bootstrap identity, so a journal
 // that holds one can only be finished.
 //
-// @ ensures res == (step == StepDatabase || step == StepAuthority || step == StepSecrets || step == StepStorage)
+// @ ensures res == (step == StepDatabase || step == StepAuthority || step == StepSecrets || step == StepStorage || step == StepRuntime)
 // @ decreases
 func Abandonable(step string) (res bool) {
-	return step == StepDatabase || step == StepAuthority || step == StepSecrets || step == StepStorage
+	return step == StepDatabase || step == StepAuthority || step == StepSecrets || step == StepStorage || step == StepRuntime
 }
 
 // @ preserves forall j int :: { &list[j] } 0 <= j && j < len(list) ==> acc(&list[j], 1/4)

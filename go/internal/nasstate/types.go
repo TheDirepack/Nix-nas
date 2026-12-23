@@ -147,18 +147,15 @@ func (r *RootMode) UnmarshalText(text []byte) (err error) {
 	return err
 }
 
-// Kind distinguishes file-tree authorities from the database.
+// Kind is what an authority consists of. Databases are not state authorities:
+// the backup jobs dump them.
 type Kind string
 
-const (
-	KindPath     Kind = "path"
-	KindDatabase Kind = "database"
-)
+const KindPath Kind = "path"
 
 func (k *Kind) UnmarshalText(text []byte) error {
-	switch Kind(text) {
-	case KindPath, KindDatabase:
-		*k = Kind(text)
+	if Kind(text) == KindPath {
+		*k = KindPath
 		return nil
 	}
 	return stateErrorf("invalid authority kind %q", text)
@@ -167,15 +164,11 @@ func (k *Kind) UnmarshalText(text []byte) error {
 // Strategy selects how an authority is restored.
 type Strategy string
 
-const (
-	StrategyPathPolicy     Strategy = "path-policy"
-	StrategyDatabaseNative Strategy = "database-native"
-)
+const StrategyPathPolicy Strategy = "path-policy"
 
 func (s *Strategy) UnmarshalText(text []byte) error {
-	switch Strategy(text) {
-	case StrategyPathPolicy, StrategyDatabaseNative:
-		*s = Strategy(text)
+	if Strategy(text) == StrategyPathPolicy {
+		*s = StrategyPathPolicy
 		return nil
 	}
 	return stateErrorf("invalid restore strategy %q", text)

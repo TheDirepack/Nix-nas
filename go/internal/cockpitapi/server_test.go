@@ -120,7 +120,7 @@ func (e *testEnv) submits(job JobID, calls *int) {
 		if calls != nil {
 			*calls++
 		}
-		return StartOutcome{submitted: &job}, nil
+		return StartOutcome{submitted: &job}, e.app.recordActiveSetupJob(job)
 	}
 }
 
@@ -499,8 +499,21 @@ func TestJobPollingRequiresAHeaderCapability(t *testing.T) {
 		}
 	}
 	token := issue(t, env, job.String())
+	env.idleHost()
+	for live, want := range map[bool]string{true: "running", false: "failed"} {
+		env.app.firstStartWorkerLiveFn = func(JobID) (bool, error) { return live, nil }
+		got := exchange(t, socket, "GET", "/setup/api/first-start/job", map[string]string{capabilityHeader: token}, "", "")
+		if got.status != 200 || got.body["status"] != want {
+			t.Fatalf("worker live %v: %+v", live, got)
+		}
+	}
+	// A worker that reports and exits between the two reads has not failed.
+	env.app.firstStartWorkerLiveFn = func(JobID) (bool, error) {
+		env.writeJob(t, job.String(), "complete")
+		return false, nil
+	}
 	got := exchange(t, socket, "GET", "/setup/api/first-start/job", map[string]string{capabilityHeader: token}, "", "")
-	if got.status != 200 || got.body["status"] != "running" {
+	if got.status != 200 || got.body["status"] != "complete" {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -545,6 +558,7 @@ func TestTerminalJobCanBeSupersededWithAFreshCapability(t *testing.T) {
 	job := jobID("a")
 	calls := 0
 	env.submits(job, &calls)
+	env.app.firstStartWorkerLiveFn = func(JobID) (bool, error) { return true, nil }
 	env.writeJob(t, job.String(), "running")
 	first := exchange(t, socket, "POST", "/setup/api/first-run", nil, submissionBody(t), "")
 	env.writeJob(t, job.String(), "failed")
@@ -626,7 +640,7 @@ func TestConcurrentSubmissionDoesNotReplaceRunningJobTracking(t *testing.T) {
 			close(entered)
 			<-release
 		}
-		return StartOutcome{submitted: &job}, nil
+		return StartOutcome{submitted: &job}, env.app.recordActiveSetupJob(job)
 	}
 	env.writeJob(t, repeat("a", 24), "running")
 	_, socket := liveServer(t, env)

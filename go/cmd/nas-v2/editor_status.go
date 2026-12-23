@@ -119,7 +119,10 @@ func subsetEqual(actual, desired any) bool {
 	return reflect.DeepEqual(actual, desired)
 }
 
-func nativeOwnerUnit(id string, runtime statusObject) string {
+func nativeOwnerUnit(id string, runtime, workload statusObject) string {
+	if workload["kind"] == "session" {
+		return "nas-v2-session-" + id + ".target"
+	}
 	switch runtime["type"] {
 	case "systemd":
 		return statusString(runtime["unit"], "")
@@ -135,7 +138,7 @@ func serviceStatusUnits(id string, desired, active, metadata statusObject) []sta
 		return nil
 	}
 	runtime, workload := statusMap(active["runtime"]), statusMap(active["workload"])
-	owner := nativeOwnerUnit(id, runtime)
+	owner := nativeOwnerUnit(id, runtime, workload)
 	if _, err := syspath.NewUnit(owner); err != nil || metadata["ownerUnit"] != owner ||
 		metadata["type"] != runtime["type"] || metadata["managed"] != active["managed"] {
 		return nil
@@ -179,9 +182,18 @@ func compiledStatus(path, schemaPath, effectivePath string) (map[string]any, err
 	if err != nil {
 		return nil, fmt.Errorf("unable to read the desired authority: %w", err)
 	}
-	document, err := snapshot.Document()
-	if err != nil {
-		return nil, err
+	document, broken := snapshot.Document()
+	if broken != nil {
+		// The other applications keep their rows while one file is repaired.
+		readable := snapshot
+		readable.Files = maps.Clone(snapshot.Files)
+		maps.DeleteFunc(readable.Files, func(_ string, content []byte) bool {
+			_, err := v2spec.Parse(content)
+			return err != nil
+		})
+		if document, err = readable.Document(); err != nil || len(readable.Files) == 0 {
+			return nil, broken
+		}
 	}
 	services := statusMap(document["services"])
 	if services == nil {
@@ -234,5 +246,9 @@ func compiledStatus(path, schemaPath, effectivePath string) (map[string]any, err
 			"allowedModes": allowedModes(service), "idleSeconds": workload["idleSeconds"], "units": units,
 		})
 	}
-	return map[string]any{"ok": true, "schemaVersion": document["schemaVersion"], "authority": path, "services": rows}, nil
+	result := map[string]any{"ok": true, "schemaVersion": document["schemaVersion"], "authority": path, "services": rows}
+	if broken != nil {
+		result["error"] = broken.Error()
+	}
+	return result, nil
 }

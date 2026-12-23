@@ -274,6 +274,12 @@ func TestPoolAndDatasetExistenceAreCommandStatus(t *testing.T) {
 			t.Fatalf("%v", got)
 		}
 	}
+	s, runner, _ := newTestSetup(t)
+	runner.handler = func([]string, RunOpts, string) (Completed, error) {
+		return Completed{ReturnCode: 1, Stderr: "Failed to initialize the libzfs library"}, nil
+	}
+	_, err := s.poolExists(defaultProbe)
+	mustErr(t, err, "Unable to tell whether tank exists")
 }
 
 func TestControlPlaneAuthoritiesAreBootSideAndNeverZFSPromoted(t *testing.T) {

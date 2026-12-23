@@ -142,12 +142,13 @@ func renderSourceWatch(serviceID string, paths []string) (string, error) {
 		}
 		fmt.Fprintf(&unit, "PathChanged=%s\n", value)
 	}
-	// Service-root watches also catch unrelated edits, so widen the trigger window.
-	unit.WriteString("Unit=nas-managed-services-reconcile.service\nTriggerLimitIntervalSec=60\nTriggerLimitBurst=100\n\n[Install]\nWantedBy=multi-user.target\n")
+	// An upload changes many files, some while an apply already runs. The marker
+	// that this unit writes keeps the later ones.
+	unit.WriteString("Unit=nas-managed-services-source-dirty.service\nTriggerLimitIntervalSec=60\nTriggerLimitBurst=100\n\n[Install]\nWantedBy=multi-user.target\n")
 	return unit.String(), nil
 }
 
-func sourceWatchUnits(root string, services map[string]sourceWatchService) (map[string]string, error) {
+func sourceWatchUnits(root string, services map[string]sourceWatchService, skipped map[string]string) (map[string]string, error) {
 	units := map[string]string{}
 	ids := make([]string, 0, len(services))
 	for id := range services {
@@ -178,7 +179,11 @@ func sourceWatchUnits(root string, services map[string]sourceWatchService) (map[
 			continue
 		}
 		if err != nil {
-			return nil, err
+			if skipped[id] == "" {
+				return nil, err
+			}
+			// Watch for the repair of an application that was left out.
+			configured, paths = serviceRoot, []string{serviceRoot}
 		}
 		parents, err := sourceLinkParents(serviceRoot, configured)
 		if err != nil {
@@ -244,7 +249,7 @@ func runSourceWatch(ctx context.Context, args []string, input io.Reader, stdout,
 		fmt.Fprintln(stderr, "invalid source-watch input")
 		return 1
 	}
-	units, err := sourceWatchUnits(rootPath.String(), state.Services)
+	units, err := sourceWatchUnits(rootPath.String(), state.Services, nil)
 	if err == nil && *analyzer != "" {
 		err = verifySourceWatchUnits(ctx, *analyzer, units)
 	}

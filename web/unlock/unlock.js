@@ -55,7 +55,10 @@
         button.disabled = false;
       } else if (button.disabled) {
         button.disabled = false;
-        show("The unlock did not succeed. Try again.", "error");
+        show(body.lastFailure || "The unlock did not succeed. Try again.", "error");
+      } else if (body.lastFailure) {
+        // A failed unlock can end the session, so the reason survives a sign-in.
+        show(`The last unlock failed: ${body.lastFailure}`, "error");
       }
     } catch (_error) {
       // An unlock restarts Caddy. The page would be lost if it reloaded before
@@ -67,7 +70,6 @@
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const password = input.value;
-    input.value = "";
     if (!password) return;
     button.disabled = true;
     show("Unlocking. Loading storage keys and starting services can take a few minutes…");
@@ -84,9 +86,12 @@
       if (!body) {
         show(refusal(response), "error");
       } else if (response.ok && body.unlocked) {
+        input.value = "";
         finishUnlocked(body.warning);
         return;
       } else {
+        // An attempt that was not made keeps the password: 409 and 429.
+        if (response.status !== 409 && response.status !== 429) input.value = "";
         show(body.error || `Unlock failed (HTTP ${response.status}).`, "error");
       }
     } catch (_error) {

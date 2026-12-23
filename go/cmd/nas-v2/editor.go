@@ -73,6 +73,14 @@ func changeDesiredState(options offlineOptions, expected string, change func(v2s
 		return nil, err
 	}
 	effective, err := compileDocument(document, options, false)
+	if err == nil && options.platform != "" {
+		var units map[string]any
+		// A GPU that is absent now is reported by the apply.
+		units, err = compileAvailable(document, options, true, func(string, error) bool { return true })
+		if err == nil {
+			err = checkUnits(units, environmentOr("NAS_V2_APP_ROOT", v2spec.AppRoot))
+		}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("desired-state update is invalid: %w", err)
 	}

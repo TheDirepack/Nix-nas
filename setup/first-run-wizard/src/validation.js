@@ -1,10 +1,15 @@
 // Answers that the setup command would refuse later. Keep the password rules in
 // sync with go/internal/setupconfig.
 
-const singleLine = (value) => !/[\r\n]/.test(value);
+const singleLine = (value) => !/\p{Cc}/u.test(value);
+
+// Authentik and the appliance own these names; see Reserved in
+// go/internal/identityrule.
+const RESERVED = /^(akadmin|nas-automation|root|ak-.*)$/;
 
 const usernameError = (username) => {
   if (!username) return 'Enter a username.';
+  if (RESERVED.test(username)) return 'This name is reserved. Choose another username.';
   return /^[a-z_][a-z0-9_-]{0,31}$/.test(username) ? '' : 'Use a valid administrator username.';
 };
 
@@ -14,7 +19,7 @@ const emailError = (email) => {
 };
 
 const passwordError = (password) => {
-  if (password.length < 12 || !singleLine(password)) {
+  if ([...password].length < 12 || !singleLine(password)) {
     return 'Use an administrator password with at least 12 single-line characters.';
   }
   return password.includes(':') ? 'The administrator password must not contain a colon.' : '';

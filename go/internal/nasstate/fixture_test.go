@@ -31,10 +31,6 @@ func pathSpec(name, source string, sensitive, optional bool, mode string) author
 	return authoritySpec{name, source, "path", sensitive, optional, "path-policy", str("root"), str("root"), str(mode)}
 }
 
-func databaseSpec() authoritySpec {
-	return authoritySpec{"authentik-database", "postgresql://authentik", "database", true, false, "database-native", nil, nil, nil}
-}
-
 func registryJSON(t testing.TB, specs ...authoritySpec) string {
 	t.Helper()
 	encoded, err := json.Marshal(specs)

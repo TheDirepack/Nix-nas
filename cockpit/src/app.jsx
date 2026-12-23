@@ -130,16 +130,14 @@ export default function App() {
           {data && data.protectedReady === false ? (
             <Card>
               <CardHeader>
-                <CardTitle>Protected services are locked</CardTitle>
+                <CardTitle>Setup is not finished</CardTitle>
               </CardHeader>
               <CardBody>
-                Cockpit never collects the KeePassXC database password. After setup, a locked NAS
-                offers{" "}
-                <a href="/unlock/" target="_top">
-                  browser unlock
+                Files, applications and accounts are available after the{" "}
+                <a href="/setup/" target="_top">
+                  setup wizard
                 </a>{" "}
-                to nas_admin members; the recovery console runs{" "}
-                <code>sudo nas-secrets activate</code>.
+                has completed.
               </CardBody>
             </Card>
           ) : null}

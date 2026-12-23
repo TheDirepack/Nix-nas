@@ -390,7 +390,7 @@ in
         ];
         configuration = {
           route = {
-            receiver = if obs.ntfy.enable then "ntfy" else "discard";
+            receiver = "ntfy";
             group_by = [ "..." ];
             # Batch simultaneous firings so a warning is not delivered before
             # its related critical alert has been observed by the same group.
@@ -419,19 +419,21 @@ in
               ];
             }
           ];
-          receivers = [ { name = "discard"; } ] ++ lib.optional obs.ntfy.enable {
-            name = "ntfy";
-            webhook_configs = [
-              {
-                url = "http://127.0.0.1:${toString obs.alertNtfyBridgePort}/hook";
-                send_resolved = true;
-              }
-            ];
-          };
+          receivers = [
+            {
+              name = "ntfy";
+              webhook_configs = [
+                {
+                  url = "http://127.0.0.1:${toString obs.alertNtfyBridgePort}/hook";
+                  send_resolved = true;
+                }
+              ];
+            }
+          ];
         };
       };
 
-      services.prometheus.alertmanager-ntfy = lib.mkIf (cfg.alerting.enable && obs.ntfy.enable) {
+      services.prometheus.alertmanager-ntfy = lib.mkIf cfg.alerting.enable {
         enable = true;
         settings = {
           http.addr = "127.0.0.1:${toString obs.alertNtfyBridgePort}";

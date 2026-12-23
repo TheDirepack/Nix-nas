@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "sourceSha256": "24a210e2f9d344156f49ce4189e6f574a219401c74b90de21c250e2d6dd77480",
+  "sourceSha256": "3e6faf45439fda219657583e3d1eb450606750a4895e2868a18dc1048633b13b",
   "inputs": [
     "node_modules/@patternfly/patternfly/assets/fonts/RedHatDisplay/RedHatDisplayVF-Italic.woff2",
     "node_modules/@patternfly/patternfly/assets/fonts/RedHatDisplay/RedHatDisplayVF.woff2",
@@ -850,6 +850,7 @@
     "src/steps/ConfirmStep.jsx",
     "src/steps/StoragePlanForm.jsx",
     "src/steps/StorageStep.jsx",
+    "src/use-setup-job.js",
     "src/validation.js",
     "src/wizard.css"
   ],
@@ -907,8 +908,8 @@
       "sha256": "fcfecfaacd430097d8513e48168ff9ae65558cdbd07fcb49ed5be4cb1f5f27e3"
     },
     "first-run-wizard.js": {
-      "bytes": 336426,
-      "sha256": "d834a0082e457139b409d0228ddcdbc1b74e720387393cef5a525c405975e487"
+      "bytes": 336917,
+      "sha256": "07d14373ed1e2afc96fe19e52efff1da36e3cf1d3871823b448adb51e7632c98"
     },
     "index.html": {
       "bytes": 374,

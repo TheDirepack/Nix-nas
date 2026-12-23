@@ -40,6 +40,10 @@ type reconcileLifecycle struct {
 	ReadinessUnits           []string          `json:"readinessUnits"`
 	ReadinessOwners          map[string]string `json:"readinessOwners"`
 	Fingerprints             map[string]string `json:"fingerprints"`
+	// Members maps the owner of a Compose application to its containers.
+	Members map[string][]string `json:"members,omitempty"`
+	// Skipped maps the applications that could not be projected to the reason.
+	Skipped map[string]string `json:"skipped,omitempty"`
 }
 
 type reconcileManifest struct {
@@ -70,6 +74,7 @@ type reconcileResult struct {
 	Changed  []string          `json:"changed"`
 	Started  []string          `json:"started"`
 	Failed   []string          `json:"failed,omitempty"`
+	Skipped  map[string]string `json:"skipped,omitempty"`
 	Noop     bool              `json:"noop"`
 	Recovery reconcileRecovery `json:"recovery"`
 }
@@ -351,14 +356,14 @@ func planSystemdReconcile(args reconcileArgs) (reconcilePlan, error) {
 
 func (plan *reconcilePlan) classifyChanges(systemd, quadlet projectedLinks) {
 	previous, next := plan.previous, plan.next
-	plan.topologyChanged = !maps.Equal(next.Links, previous.Links) || !maps.Equal(next.LinkHashes, previous.LinkHashes) ||
-		!maps.Equal(next.QuadletLinks, previous.QuadletLinks) || !maps.Equal(next.QuadletHashes, previous.QuadletHashes) ||
+	contentChanged := !maps.Equal(next.LinkHashes, previous.LinkHashes) || !maps.Equal(next.QuadletHashes, previous.QuadletHashes) ||
 		len(plan.staleSystemd) != 0 || len(plan.staleQuadlet) != 0 || systemd.drift || quadlet.drift
+	plan.topologyChanged = contentChanged || systemd.moved || quadlet.moved
 	units, prior := plan.units, plan.priorUnits
 	lifecycleChanged := !maps.Equal(units.owned, prior.owned) || !maps.Equal(units.start, prior.start) ||
 		!maps.Equal(units.stop, prior.stop) || !maps.Equal(units.readiness, prior.readiness) ||
-		!maps.Equal(next.ReadinessOwners, previous.ReadinessOwners)
-	plan.noop = plan.stateBytes != nil && !plan.topologyChanged && !lifecycleChanged && maps.Equal(next.Fingerprints, previous.Fingerprints)
+		!maps.Equal(next.ReadinessOwners, previous.ReadinessOwners) || !maps.Equal(next.Skipped, previous.Skipped)
+	plan.noop = plan.stateBytes != nil && !contentChanged && !lifecycleChanged && maps.Equal(next.Fingerprints, previous.Fingerprints)
 
 	plan.retired = prior.owned.without(units.owned)
 	plan.stop = maps.Clone(plan.retired)
@@ -464,19 +469,15 @@ func (systemctl reconcileSystemctl) state(ctx context.Context, unit string) stri
 // restarting reports whether systemd keeps restarting a unit that fails. Such a
 // unit has no stable state, and the apply that repairs it must not wait for one.
 func (systemctl reconcileSystemctl) restarting(ctx context.Context, unit string) bool {
-	output, _, code, err := systemctl.run(ctx, systemctlReconcileTimeout, "show", "--property=SubState", "--property=NRestarts", unit)
+	output, _, code, err := systemctl.run(ctx, systemctlReconcileTimeout, "show", "--property=ActiveState,SubState,NRestarts", unit)
 	if err != nil || code != 0 {
 		return false
 	}
-	for _, line := range strings.Split(output, "\n") {
-		if line == "SubState=auto-restart" {
-			return true
-		}
-		if count, found := strings.CutPrefix(line, "NRestarts="); found && count != "" && count != "0" {
-			return true
-		}
-	}
-	return false
+	properties := strings.Split(output, "\n")
+	return slices.Contains(properties, "SubState=auto-restart") ||
+		// Between two waits the unit starts again. NRestarts alone stays set after
+		// an old restart of a unit that runs now.
+		slices.Contains(properties, "ActiveState=activating") && !slices.Contains(properties, "NRestarts=0")
 }
 
 // queueExpectedUnits queues starts for expected units that are cleanly inactive.
@@ -757,7 +758,7 @@ func (tx *systemdTransaction) applyChanges(ctx context.Context, statePath string
 	exclude := maps.Clone(tx.stop)
 	exclude.add(start, restarted, tx.activated)
 	recovery := queueExpectedUnits(ctx, tx.systemctl, tx.units.start.sorted(), tx.next.ReadinessOwners, exclude, recoveryDeadline)
-	return reconcileResult{Stopped: tx.stop.sorted(), Changed: tx.changed.sorted(), Started: start.sorted(), Failed: tx.failed, Recovery: recovery}, nil
+	return reconcileResult{Stopped: tx.stop.sorted(), Changed: tx.changed.sorted(), Started: start.sorted(), Failed: tx.failed, Skipped: tx.next.Skipped, Recovery: recovery}, nil
 }
 
 func writeReconcileState(path string, raw []byte) error {
@@ -900,7 +901,7 @@ func reconcileSystemd(ctx context.Context, args reconcileArgs, commit func(strin
 	if plan.noop {
 		systemctl := reconcileSystemctl(args.systemctl)
 		recovery := queueExpectedUnits(ctx, systemctl, plan.units.start.sorted(), plan.next.ReadinessOwners, reconcileSet{}, recoveryDeadline)
-		return reconcileResult{Stopped: []string{}, Changed: []string{}, Started: []string{}, Noop: true, Recovery: recovery}, nil
+		return reconcileResult{Stopped: []string{}, Changed: []string{}, Started: []string{}, Noop: true, Skipped: plan.next.Skipped, Recovery: recovery}, nil
 	}
 	tx := systemdTransaction{reconcilePlan: plan, systemctl: reconcileSystemctl(args.systemctl),
 		initial: map[string]string{}, observed: map[string]string{}, activated: reconcileSet{},
@@ -937,6 +938,12 @@ func runSystemdReconcile(ctx context.Context, argv []string, stdout, stderr io.W
 		*path = safe.String()
 	}
 	result, err := reconcileSystemd(ctx, args, writeReconcileState)
+	for _, id := range slices.Sorted(maps.Keys(result.Skipped)) {
+		fmt.Fprintf(stderr, "nas-v2-systemd-reconcile: application %q was left out: %s\n", id, result.Skipped[id])
+	}
+	for _, failure := range result.Failed {
+		fmt.Fprintf(stderr, "nas-v2-systemd-reconcile: not started after the boot: %s\n", failure)
+	}
 	if err == nil {
 		err = json.NewEncoder(stdout).Encode(result)
 	}

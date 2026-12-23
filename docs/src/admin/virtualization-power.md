@@ -22,6 +22,8 @@ NUT owns UPS drivers, monitoring, network-server/client behavior, and shutdown p
 
 Vaultwarden owns per-user vault data and clients; Authentik provides OIDC. The admin route requires administrator MFA. Revoking NAS proxy access does not necessarily revoke an already-issued application session, so session revocation must also be performed in Authentik/Vaultwarden when required.
 
+The Bitwarden apps talk to Vaultwarden directly, without the sign-in of the NAS in front. To cut off a person, disable the account in Authentik and also select **Disable** for the user in `/vault/admin`. Removing `application.vaultwarden.access` alone only closes the web page.
+
 ## TFTP
 
 CopyParty provides the optional TFTP endpoint. It is disabled and anonymous read-only by default because TFTP has no login mechanism. CopyParty grants that access to its anonymous `*` VFS principal while the underlying directory stays owned by the service. Enabling anonymous writes is a significant trust decision and should be limited to an isolated trusted LAN.

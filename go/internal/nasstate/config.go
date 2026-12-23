@@ -59,9 +59,6 @@ type Config struct {
 	QuiesceUnitsJSON      *string
 	RestoreUnitsJSON      string
 	EffectivePath         string
-	PGDumpCommand         *string
-	PGRestoreCommand      *string
-	PGCompareCommand      *string
 }
 
 // Getenv looks up one environment variable.
@@ -127,9 +124,6 @@ func ConfigFromEnv(getenv Getenv) (Config, error) {
 	text("NAS_V2_EFFECTIVE", &cfg.EffectivePath)
 	cfg.RegistryJSON = optional("NAS_STATE_REGISTRY_JSON")
 	cfg.QuiesceUnitsJSON = optional("NAS_STATE_QUIESCE_UNITS_JSON")
-	cfg.PGDumpCommand = optional("NAS_STATE_PG_DUMP_COMMAND")
-	cfg.PGRestoreCommand = optional("NAS_STATE_PG_RESTORE_COMMAND")
-	cfg.PGCompareCommand = optional("NAS_STATE_PG_COMPARE_COMMAND")
 	if value, ok := getenv("NAS_STATE_RESTORE_UNITS_JSON"); ok {
 		cfg.RestoreUnitsJSON = value
 	}

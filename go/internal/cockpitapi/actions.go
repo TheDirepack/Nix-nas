@@ -45,7 +45,7 @@ func (a *App) RunAction(name ActionName) (ActionResult, error) {
 		if _, err := a.ReserveOperation(name.String(), protectedRestartConflicts); err != nil {
 			return ActionResult{}, busyToAPIError(err)
 		}
-		command, timeout = []string{"systemctl", "start", "nas-protected-restart.service"}, 300
+		command, timeout = []string{"systemctl", "start", "nas-protected-restart.service"}, 1200
 	} else if unit, found := hostJobs[name.s]; found {
 		command, timeout = []string{"systemctl", "start", "--no-block", unit.String()}, 60
 	} else {

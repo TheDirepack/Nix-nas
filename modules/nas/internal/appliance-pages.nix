@@ -42,6 +42,12 @@ in
   handler = adminPage {
     name = "victoriametrics";
     upstream = loopback obs.victoriaMetricsPort;
+    # These endpoints accept GET, so a link on another web page could delete the
+    # metrics of a signed-in administrator.
+    directives = ''
+      @victoriametrics_admin path */admin/* */internal/* */snapshot* */graphite/tags/*
+      respond @victoriametrics_admin 403
+    '';
   };
 }
 ++ lib.optional (obs.enable && cfg.alerting.enable) {

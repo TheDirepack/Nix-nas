@@ -32,7 +32,11 @@ in
     nas-zfs-pool-health = calendar "hourly" "5min";
     nas-zfs-capacity-health = daily;
     nas-zfs-snapshot-health = daily;
+    nas-doctor = daily;
     nas-identity-sync = every cfg.identity.syncInterval;
+  }
+  // lib.optionalAttrs cfg.virtualization.enable {
+    nas-podman-image-prune = calendar "weekly" "6h";
   }
   // lib.optionalAttrs cfg.syncthing.enable {
     nas-syncthing-sync = every cfg.identity.syncInterval;

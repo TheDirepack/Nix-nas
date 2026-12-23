@@ -61,7 +61,10 @@ the risk; it does not arm a timed connectivity rollback.
 
 6. Mount the target root and boot filesystems, then install from the restored flake/configuration.
 7. Before the first boot, restore the system state into the target root as described in [Restore the system state from Restic](#restore-the-system-state-from-restic). It includes `/var/lib/nas-setup`, which tells the NAS that setup is complete. Without it the NAS opens the setup wizard. The wizard refuses the pool of the old system, but do not run it: it is for a new NAS.
-8. Reboot. The NAS starts locked, as after every boot. Unlock it at `/unlock/` or with `sudo nas-secrets activate`, then restore the databases.
+8. Reboot and sign in on the console or over SSH with the recovery account. The NAS starts locked, and `/unlock/` cannot be used yet: the new Authentik database has no users.
+9. Restore the Authentik database as described in [Authentik PostgreSQL and media restore](#authentik-postgresql-and-media-restore). The dump is on the system disk, so this works while the NAS is locked.
+10. Run `sudo nas-secrets activate` on the console. This first unlock also renews the token that the sign-in page needs. From now on `/unlock/` works.
+11. Restore the databases of the other applications.
 
 A pool that must be read before the system state is back can be opened with the offline recovery key:
 
@@ -96,7 +99,7 @@ The repository must be reachable without the old system. A repository inside the
 
 3. Compare the files with the new system, then copy what it needs to the target root, keeping owners and modes (`cp -a`). At least `/var/lib/nas-control-plane/nas-secrets`, `/var/lib/nas-setup`, `/etc/machine-id`, `/etc/ssh`, `/var/lib/nixos`, `/var/lib/caddy` and the configuration directory belong there. Do not copy `/etc/passwd`: NixOS writes it. The administrator that setup created is therefore missing on the new system; sign in with the recovery account.
 
-4. The databases are dumps below the staging directory (`/var/lib/nas-backup/staging`). Restore them after the first unlock, as described for each application below.
+4. The databases are dumps below the staging directory (`/var/lib/nas-backup/staging`). Restore the Authentik database before the first unlock and the others after it, as described for each application below.
 
 User files are not in this repository. They are on the data pool and in its replica.
 
@@ -157,8 +160,6 @@ Restore the KDBX first. On a trusted local console:
 sudo nas-secrets show-zfs-key
 ```
 
-Do not run `nas-secrets init`: it is for a new database.
-
 Compare the key fingerprint to the offline record and the dataset property used by this project. Then load the key without echoing it into shell history. After activation:
 
 ```bash
@@ -172,7 +173,7 @@ Test restored keys against a clone or read-only recovery environment whenever po
 ## KeePassXC recovery
 
 1. Preserve the current KDBX and optional key file as private rollback material. For token-only recovery, restore only the matching `authentik-api-token` and `authentik-outpost-token` entries through the trusted stdin handoff in the [Authentik service-token recovery procedure](../src/admin/authentik.md#service-token). Preserve unrelated current ZFS keys and service secrets. Replace the entire KDBX and optional key file at the configured `nas.secrets` paths only when every affected secret has been verified against its service or encrypted dataset and the selected recovery point; matching Authentik tokens alone do not establish that.
-2. Check ownership and permissions; the database must not be writable by unrelated users. After bootstrap retirement, do not run `nas-secrets init` or restore retired bootstrap entries: initialization would create new bootstrap credentials rather than recover the retired authority.
+2. Check ownership and permissions; the database must not be writable by unrelated users. Do not restore retired bootstrap entries.
 3. Activate the restored credentials:
 
    ```bash
@@ -297,7 +298,11 @@ Import the destination pool read-only first when practical, inspect snapshots, a
 
 ## Failed Nix generation or deployment
 
-For an automatic update failure, `nas-update --apply` should restore the previous persistent generation. For manual rollback:
+When a check fails, `nas-update --apply` returns to the previous generation and restores the settings of applications, CopyParty and the network. It does not restore databases: if the new version changed the database of Authentik or an application, restore it from the last backup.
+
+`/var/lib/nas-update/manual-recovery-required.json` exists while an update runs. If it is still there afterwards, the update was interrupted, for example by a power cut, or its rollback failed. The file names the previous system, the captured settings and the reason; `/var/lib/nas-update/rollback.log` has the output of a rollback that a terminal started. Check the NAS, roll back by hand if necessary, and then delete the file.
+
+For manual rollback:
 
 ```bash
 sudo nixos-rebuild switch --rollback

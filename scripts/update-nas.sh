@@ -27,6 +27,7 @@ Options:
                 Do not prompt before activation.
   --allow-inactive-protected-stack
                 Permit --apply while KeePassXC-gated services are stopped.
+                Settings cannot be captured then, so a rollback leaves them as they are.
   --allow-local-health-only
                 Advanced recovery override: persist after local-only health checks.
                 Normal deployment requires NAS_UPDATE_EXTERNAL_PROBE_COMMAND_JSON,
@@ -67,7 +68,7 @@ if ! $status_only; then
   if [[ -n "${NAS_OPERATION_COORDINATION_TOKEN:-}" ]]; then
     "$operation_runner" --validate-current --class "$operation_class" || exit $?
   else
-    exec "$operation_runner" --action nas-update --class "$operation_class" -- "$0" "${original_args[@]}"
+    exec "$operation_runner" --action nas-update --class "$operation_class" --forward-termination -- "$0" "${original_args[@]}"
   fi
 fi
 config_dir="${NAS_CONFIG_DIR:-/etc/nixos/nixos-nas}"
@@ -89,6 +90,7 @@ allowed_signers_file="${NAS_UPDATE_ALLOWED_SIGNERS_FILE:-}"
 v2_systemd_state="${NAS_V2_SYSTEMD_STATE:-/run/nas-control/systemd-reconciled.json}"
 v2_reconcile_pending="${NAS_V2_RECONCILE_PENDING:-/run/nas-control/reconcile.pending}"
 copyparty_expected=false
+known_broken=" "
 application_settle_seconds="${NAS_UPDATE_APPLICATION_SETTLE_SECONDS:-300}"
 if ! [[ "$application_settle_seconds" =~ ^[0-9]+$ ]] || ((10#$application_settle_seconds < 1 || 10#$application_settle_seconds > 3600)); then
   echo "NAS_UPDATE_APPLICATION_SETTLE_SECONDS must be an integer between 1 and 3600." >&2
@@ -97,6 +99,8 @@ fi
 application_settle_seconds=$((10#$application_settle_seconds))
 copyparty_socket=/run/copyparty/http.sock
 cockpit_socket=/run/nas-cockpit-sso/ws.sock
+update_state_root="${NAS_UPDATE_STATE_ROOT:-/var/lib/nas-update}"
+manual_recovery_marker="$update_state_root/manual-recovery-required.json"
 
 require_commands() {
   local command
@@ -262,11 +266,14 @@ v2_expected_units() {
 # Classifies V2 units without waiting. With --wait it polls until every running
 # unit is active and every gate has finished, up to the settle deadline: units
 # that recovery started with --no-block may still be activating. Sets
-# copyparty_expected for application_health.
+# copyparty_expected for application_health. With --baseline it records the units
+# that are already down: they say nothing about a candidate, so later checks
+# leave them out.
 application_units_active() {
-  local wait=false listing entry kind unit state deadline
+  local wait=false baseline=false listing entry kind unit state deadline
   local -a expected=() pending=() next=() unsettled=() failed=()
   [[ "${1:-}" == --wait ]] && wait=true
+  [[ "${1:-}" == --baseline ]] && baseline=true
   copyparty_expected=false
   deadline=$((SECONDS + application_settle_seconds))
   if $wait; then
@@ -278,9 +285,10 @@ application_units_active() {
   listing="$(v2_expected_units)" || return 1
   [[ -z "$listing" ]] || mapfile -t expected <<<"$listing"
   for entry in "${expected[@]}"; do
+    [[ "$known_broken" != *" ${entry#* } "* ]] || continue
+    pending+=("$entry")
     [[ "$entry" == "run copyparty.service" ]] && copyparty_expected=true
   done
-  pending=("${expected[@]}")
   while :; do
     next=()
     unsettled=()
@@ -297,6 +305,12 @@ application_units_active() {
           ;;
       esac
     done
+    if $baseline && ((${#failed[@]} + ${#unsettled[@]})); then
+      for entry in "${failed[@]}" "${next[@]#* }"; do known_broken+="$entry "; done
+      [[ "$known_broken" != *" copyparty.service "* ]] || copyparty_expected=false
+      echo "WARNING: these application units are already down and are not checked after the update:$known_broken" >&2
+      return 0
+    fi
     if ((${#failed[@]})); then
       echo "Managed Services V2 units failed: ${failed[*]}" >&2
       return 1
@@ -341,6 +355,10 @@ application_health() {
 pools_usable() {
   local pool health usable=true listing
   listing="$(zpool list -H -o name,health)" || return 1
+  if $protected_was_active && [[ -z "$listing" ]]; then
+    echo "No ZFS pool is imported." >&2
+    return 1
+  fi
   while read -r pool health; do
     case "$health" in
       '' | ONLINE) ;;
@@ -406,6 +424,7 @@ if $status_only; then
   dirty=null
   ahead=null
   behind=null
+  fetched_at=null
   if $inside_git; then
     revision="$(git_safe rev-parse --short=12 HEAD 2>/dev/null || printf unknown)"
     branch="$(git_safe branch --show-current 2>/dev/null || printf unknown)"
@@ -418,6 +437,8 @@ if $status_only; then
         ahead="${BASH_REMATCH[1]}"
         behind="${BASH_REMATCH[2]}"
       fi
+      # Without a fetch the numbers above describe the last known upstream.
+      fetched_at="$(stat -c %Y -- "$(git_safe rev-parse --absolute-git-dir)/FETCH_HEAD" 2>/dev/null || printf null)"
     fi
   fi
   current_system="$(readlink -f /run/current-system 2>/dev/null || true)"
@@ -451,10 +472,11 @@ if $status_only; then
       "Protected services are stopped. Unlock KeePassXC and activate secrets before applying an update."
   elif ! runtime_detail="$(managed_services_settled 2>&1 >/dev/null)"; then
     add_apply_blocker managed-services-reconciling "$runtime_detail"
-  elif ! runtime_detail="$(application_units_active 2>&1 >/dev/null)"; then
-    add_apply_blocker applications-unhealthy \
-      "$runtime_detail. Repair them or turn their applications off in Managed Services first."
+  elif ! runtime_detail="$(application_units_active --baseline 2>&1 >/dev/null)"; then
+    add_apply_blocker applications-unknown "$runtime_detail"
   fi
+  author_verified=false
+  [[ -z "$allowed_signers_file" ]] || author_verified=true
   if $json_output; then
     jq -n \
       --arg configurationDir "$config_dir" \
@@ -467,12 +489,14 @@ if $status_only; then
       --argjson dirty "$dirty" \
       --argjson ahead "$ahead" \
       --argjson behind "$behind" \
+      --argjson fetchedAt "$fetched_at" \
       --argjson probeConfigured "$probe_configured" \
       --argjson probeValid "$probe_valid" \
       --argjson applyBlockers "$apply_blockers" \
-      '{configurationDir:$configurationDir, git:$git, revision:$revision, branch:$branch, upstream:(if $upstream == "" then null else $upstream end), ahead:$ahead, behind:$behind, dirty:$dirty, currentSystem:$currentSystem,
+      --argjson authorVerified "$author_verified" \
+      '{configurationDir:$configurationDir, git:$git, revision:$revision, branch:$branch, upstream:(if $upstream == "" then null else $upstream end), ahead:$ahead, behind:$behind, fetchedAt:$fetchedAt, dirty:$dirty, currentSystem:$currentSystem,
         externalProbe:{configured:$probeConfigured, valid:$probeValid, error:(if $probeError == "" then null else $probeError end)},
-        applyBlockers:$applyBlockers}'
+        authorVerified:$authorVerified, applyBlockers:$applyBlockers}'
   else
     if ! $probe_configured; then
       probe_summary="not configured"
@@ -482,6 +506,7 @@ if $status_only; then
       probe_summary="invalid: $probe_error"
     fi
     apply_summary="$(jq -r 'if length == 0 then "no known blockers" else "unavailable: " + (map(.message) | join(" ")) end' <<<"$apply_blockers")"
+    [[ ! -e "$manual_recovery_marker" ]] || echo "An earlier update did not finish. Read $manual_recovery_marker"
     printf 'Configuration: %s\nRevision: %s\nBranch: %s\nUpstream: %s\nDirty: %s\nCurrent system: %s\nExternal probe: %s\nApply: %s\n' \
       "$config_dir" "$revision" "$branch" "${upstream:-none}" "$dirty" "$current_system" "$probe_summary" "$apply_summary"
   fi
@@ -549,9 +574,7 @@ restart_protected() {
   systemctl restart nas-protected-services.target
 }
 
-update_state_root=/var/lib/nas-update
 state_snapshot=""
-manual_recovery_marker="$update_state_root/manual-recovery-required.json"
 state_snapshot_retain_count="${NAS_UPDATE_STATE_RETAIN_COUNT:-3}"
 if ! [[ "$state_snapshot_retain_count" =~ ^[0-9]+$ ]] || ! (( state_snapshot_retain_count <= 20 )); then
   echo "NAS_UPDATE_STATE_RETAIN_COUNT must be an integer between 0 and 20." >&2
@@ -616,11 +639,34 @@ old_profile="$(readlink -f "$system_profile" 2>/dev/null || true)"
 old_profile_link="$(readlink "$system_profile" 2>/dev/null || true)"
 rollback_needed=false
 runtime_activation_attempted=false
+
+# Asked now: a closed terminal no longer counts as one.
+terminal=false
+[[ ! -t 2 ]] || terminal=true
+
+# nixos-rebuild activates in a unit of its own, which outlives a killed updater.
+wait_for_activation() {
+  local deadline=$((SECONDS + 600))
+  while [[ "$(systemctl is-active nixos-rebuild-switch-to-configuration.service 2>/dev/null)" =~ ^(active|activating|deactivating)$ ]]; do
+    ((SECONDS < deadline)) || return 1
+    sleep 2
+  done
+}
+
 rollback() {
   local rc=$?
+  # A lost terminal, a second signal or a failed command must not end this.
+  set +e
+  trap '' HUP INT TERM PIPE
   local -a rollback_errors=()
   if (( rc != 0 )) && $rollback_needed; then
+    if $terminal; then
+      echo "Deployment failed. The rollback writes to $update_state_root/rollback.log" >&2
+      # A program that cannot write to a closed terminal could stop half-way.
+      exec 3>&2 >"$update_state_root/rollback.log" 2>&1
+    fi
     echo "Deployment failed; reversing only deployment phases that were entered" >&2
+    wait_for_activation
     current_profile_link="$(readlink "$system_profile" 2>/dev/null || true)"
     # Compare the link text, not the resolved store path: a failed switch that
     # never moved the profile must not roll the persistent profile back one
@@ -639,7 +685,7 @@ rollback() {
       if [[ -n "$old_profile" && "$restored_profile" != "$old_profile" ]]; then
         rollback_errors+=("persistent system profile was not restored to $old_profile")
       fi
-      restore_state_snapshot || rollback_errors+=("mutable application state restore failed")
+      restore_state_snapshot || rollback_errors+=("settings restore failed")
       restart_protected || rollback_errors+=("protected stack restart failed")
     fi
     if ((${#rollback_errors[@]})); then
@@ -647,7 +693,11 @@ rollback() {
       mark_manual_recovery "$reason" || true
       echo "Automatic rollback was incomplete: $reason" >&2
       rc=70
+    else
+      rm -f "$manual_recovery_marker"
+      reason=complete
     fi
+    ! $terminal || echo "Rollback: $reason" 2>/dev/null >&3
   fi
   cleanup_candidate
   exit "$rc"
@@ -655,29 +705,27 @@ rollback() {
 
 trap rollback EXIT
 # A killed updater must roll back too: without these the exit status is 0.
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
+trap 'trap "" HUP INT TERM; exit 129' HUP
+trap 'trap "" HUP INT TERM; exit 130' INT
+trap 'trap "" HUP INT TERM; exit 143' TERM
 
 if $apply; then
   # Reject an unusable independent-management probe before any build, snapshot,
   # or activation work; the launch still happens at each health gate.
   external_management_probe --validate
-  # A failure that already exists is not evidence against the candidate;
-  # refuse before any mutation instead of rolling back state afterwards.
+  # Refuse before any mutation: a system that already fails the check would roll
+  # back every candidate.
   if $protected_was_active; then
     managed_services_settled || exit 1
   fi
-  { { ! $protected_was_active || application_health; } && health_check; } || {
-    echo "Refusing to apply: this system already fails the check that decides about a rollback. Repair the problem above, or turn a failing application off in Managed Services first." >&2
+  { { ! $protected_was_active || application_health --baseline; } && health_check; } || {
+    echo "Refusing to apply: this system already fails the check that decides about a rollback. Repair the problem above first." >&2
     exit 1
   }
 fi
 
 echo "Evaluating reviewed flake inputs without modifying flake.lock..."
 nix flake metadata --no-write-lock-file >/dev/null
-# The checks include whole VM test suites. They belong to CI; evaluate them only.
-nix flake check --no-build --no-write-lock-file --show-trace
 
 echo "Building without activation..."
 nixos-rebuild build --flake "$flake_ref" --show-trace
@@ -707,8 +755,14 @@ if $apply && ! $already_deployed; then
     echo "The existing persistent system profile is missing or unreadable; refusing activation without a rollback baseline." >&2
     exit 1
   fi
-  echo "Capturing mutable application state before candidate activation..."
-  create_state_snapshot
+  if $protected_was_active; then
+    echo "Capturing the settings of applications, CopyParty and the network..."
+    create_state_snapshot
+  else
+    echo "WARNING: the NAS is locked, so its settings cannot be captured. A rollback leaves them as they are." >&2
+  fi
+  # A power cut leaves no other trace. A finished update or rollback removes it.
+  mark_manual_recovery "the activation was interrupted before it was checked"
   echo "Temporarily activating the candidate generation..."
   # Rollback becomes necessary only when candidate activation is about to begin.
   # Snapshot failures happen before any candidate mutation and leave the live

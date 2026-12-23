@@ -67,11 +67,6 @@ func (m *Manager) exportBundle(output string, includeSensitive bool, quiesce *bo
 			return nil, err
 		}
 	}
-	if len(quiescedUnits) > 0 {
-		if err := m.fn.prepareDatabase(registry, unitSnapshot); err != nil {
-			return nil, err
-		}
-	}
 	staging, cleanup, err := m.stateTempDir("nas-state-export.")
 	if err != nil {
 		return nil, err
@@ -136,41 +131,19 @@ func (m *Manager) captureAuthority(authority Authority, staging string, includeS
 		entry.Status = StatusOmittedSensitive
 		return entry, nil
 	}
-	var comparison *Digest
-	if authority.Kind() == KindDatabase {
-		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
-			return entry, err
+	exists, err := pathExists(authority.Source())
+	if err != nil {
+		return entry, err
+	}
+	if !exists {
+		entry.Status = StatusMissingRequired
+		if authority.Optional() {
+			entry.Status = StatusAbsent
 		}
-		if err := m.fn.dumpDatabase(target); err != nil {
-			return entry, err
-		}
-		if err := os.Chmod(target, 0o600); err != nil {
-			return entry, err
-		}
-		text, err := m.fn.databaseDigest()
-		if err != nil {
-			return entry, err
-		}
-		digest, err := NewDigest(text)
-		if err != nil {
-			return entry, err
-		}
-		comparison = &digest
-	} else {
-		exists, err := pathExists(authority.Source())
-		if err != nil {
-			return entry, err
-		}
-		if !exists {
-			entry.Status = StatusMissingRequired
-			if authority.Optional() {
-				entry.Status = StatusAbsent
-			}
-			return entry, nil
-		}
-		if err := copyAuthority(authority.Source(), target); err != nil {
-			return entry, err
-		}
+		return entry, nil
+	}
+	if err := copyAuthority(authority.Source(), target); err != nil {
+		return entry, err
 	}
 	text, err := hashPath(target)
 	if err != nil {
@@ -180,7 +153,7 @@ func (m *Manager) captureAuthority(authority Authority, staging string, includeS
 	if err != nil {
 		return entry, err
 	}
-	entry.Status, entry.Payload, entry.Digest, entry.ComparisonDigest = StatusCaptured, &payloadName, &digest, comparison
+	entry.Status, entry.Payload, entry.Digest = StatusCaptured, &payloadName, &digest
 	return entry, nil
 }
 

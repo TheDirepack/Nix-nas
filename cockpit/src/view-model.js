@@ -20,7 +20,6 @@ export const LINK_LABELS = {
   network: "Network and firewall",
   power: "Power",
   logs: "System logs",
-  softwareUpdates: "Software updates",
   terminal: "Terminal",
   scheduler: "Schedules",
 };
@@ -79,6 +78,10 @@ export function revisionModel(update = {}) {
     branch: update.branch || "unknown",
     upstream: update.upstream || "not configured",
     divergence,
+    checked:
+      Number.isInteger(update.fetchedAt) && update.fetchedAt > 0
+        ? new Date(update.fetchedAt * 1000).toLocaleString()
+        : "never",
     checkout,
   };
 }
@@ -291,7 +294,10 @@ export function visibleOperations(data = {}) {
   const jobs = Object.values(services)
     .filter(
       (service) =>
-        service?.managed === true && service?.workloadKind === "job" && service?.effective === true,
+        service?.workloadKind === "job" &&
+        ["managed", "effective", "verified", "available", "runtimeAvailable"].every(
+          (field) => service[field] === true,
+        ),
     )
     .map((service) => [service.id, service.label || service.id]);
   const hostJobs = HOST_JOBS.filter(([, , unit]) => unitInstalled(data, unit)).map(

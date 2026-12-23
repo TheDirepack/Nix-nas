@@ -260,25 +260,14 @@ func (a *App) initAuthority(ctx context.Context, s *keepass.Session) error {
 	return a.storeRandomIfEnabled(ctx, s, a.S.Features.ZFSEncryption, keepass.ZFSDatasetKey, "ZFS native encryption key", 32)
 }
 
-// @ requires ctx != nil && acc(a.Inv(), _)
-// @ preserves a.StdinMem()
-func (a *App) cmdInit(ctx context.Context) error {
-	lock, s, err := a.locked(ctx, FromTerminal, true)
-	if err != nil {
-		return err
-	}
-	defer release(s, lock)
+// createApplicationSecrets makes the missing secrets of the enabled
+// applications, so an application enabled after setup needs no separate step.
+//
+// @ requires ctx != nil && acc(a.Inv(), _) && s != nil
+// @ preserves acc(s.Mem(), 1/2)
+func (a *App) createApplicationSecrets(ctx context.Context, s *keepass.Session) error {
 	// @ unfold acc(a.Inv(), _)
 	f := a.S.Features
-	if a.rootTest(ctx, "-e", a.S.SetupState) {
-		// Setup retired the bootstrap account, and a new key opens no dataset.
-		a.say("Setup is complete: only missing application secrets are created. Restore the matching KeePassXC database if an Authentik entry or the ZFS key is missing.")
-	} else if err := a.initAuthority(ctx, s); err != nil {
-		return err
-	}
-	if err := a.storeRandomIfMissing(ctx, s, keepass.StateBundleSigningKey, "NAS state bundle HMAC signing key", 32); err != nil {
-		return err
-	}
 	if err := a.storeRandomIfEnabled(ctx, s, f.Observability && f.Grafana, keepass.GrafanaSecretKey, "Grafana signing and data-source secret key", 32); err != nil {
 		return err
 	}
@@ -294,7 +283,28 @@ func (a *App) cmdInit(ctx context.Context) error {
 	if err := a.storeRandomIfEnabled(ctx, s, f.Vaultwarden, keepass.VaultwardenOIDCClientSecret, "Vaultwarden Authentik OIDC client secret", 32); err != nil {
 		return err
 	}
-	if err := a.storeRandomIfEnabled(ctx, s, f.Vaultwarden, keepass.VaultwardenAdmin, "Vaultwarden admin token", 32); err != nil {
+	return a.storeRandomIfEnabled(ctx, s, f.Vaultwarden, keepass.VaultwardenAdmin, "Vaultwarden admin token", 32)
+}
+
+// @ requires ctx != nil && acc(a.Inv(), _)
+// @ preserves a.StdinMem()
+func (a *App) cmdInit(ctx context.Context) error {
+	lock, s, err := a.locked(ctx, FromTerminal, true)
+	if err != nil {
+		return err
+	}
+	defer release(s, lock)
+	// @ unfold acc(a.Inv(), _)
+	if a.rootTest(ctx, "-e", a.S.SetupState) {
+		// Setup retired the bootstrap account, and a new key opens no dataset.
+		a.say("Setup is complete: only missing application secrets are created. Restore the matching KeePassXC database if an Authentik entry or the ZFS key is missing.")
+	} else if err := a.initAuthority(ctx, s); err != nil {
+		return err
+	}
+	if err := a.storeRandomIfMissing(ctx, s, keepass.StateBundleSigningKey, "NAS state bundle HMAC signing key", 32); err != nil {
+		return err
+	}
+	if err := a.createApplicationSecrets(ctx, s); err != nil {
 		return err
 	}
 	a.say("\nSecret initialization complete. Human identity and access policy remain in Authentik.\nRun: nas-secrets activate")

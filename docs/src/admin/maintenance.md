@@ -215,8 +215,8 @@ probe rolls the update back.
 - the configured probe is invalid, including a first element that is not an
   existing executable;
 - protected services are stopped;
-- a Managed Services reconciliation is pending or running;
-- an application that Managed Services expects to run is down.
+- a Managed Services reconciliation is pending or running, or its state cannot
+  be read.
 
 **Source & updates** shows these reasons and disables Apply, and
 `nas.autoUpdate.apply` cannot be enabled without a probe and

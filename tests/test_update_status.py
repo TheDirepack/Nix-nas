@@ -296,16 +296,8 @@ class UpdateStatusTests(unittest.TestCase):
         self.environment["NAS_UPDATE_EXTERNAL_PROBE_COMMAND_JSON"] = json.dumps([str(probe)])
         cases = (
             ("stopped", None, [], False, "protected-services-stopped", "Protected services are stopped"),
-            (
-                "enabled-app-down",
-                ["copyparty.service", "syncthing.service"],
-                ["syncthing.service"],
-                False,
-                "applications-unhealthy",
-                "not active: copyparty.service",
-            ),
             ("reconciling", [], [], True, "managed-services-reconciling", "reconciliation is pending or running"),
-            ("missing-v2-state", "absent", [], False, "applications-unhealthy", "start state is unavailable"),
+            ("missing-v2-state", "absent", [], False, "applications-unknown", "start state is unavailable"),
         )
         for name, start_units, active, pending, code, message in cases:
             with self.subTest(case=name):
@@ -320,9 +312,21 @@ class UpdateStatusTests(unittest.TestCase):
                 self.assertIn(message, json.loads(result.stdout)["applyBlockers"][0]["message"])
                 self.assert_read_only()
                 (self.root / "reconcile.pending").unlink(missing_ok=True)
+        # An application that is already down does not stop an update of the system.
+        self.running_stack(["copyparty.service", "syncthing.service"], ["syncthing.service"])
+        self.assertEqual(self.blocker_codes(self.invoke("--status", "--json")), [])
         # A V2 owner may be a target; turning CopyParty off removes it from the requirement.
         self.running_stack(["nas-v2-wiki.target"], ["nas-v2-wiki.target"])
         self.assertEqual(self.blocker_codes(self.invoke("--status", "--json")), [])
+
+    def test_unfinished_update_and_unverified_author_are_reported(self) -> None:
+        root = self.root / "update-state"
+        root.mkdir()
+        self.environment["NAS_UPDATE_STATE_ROOT"] = str(root)
+        clean = json.loads(self.invoke("--status", "--json").stdout)
+        self.assertIs(clean["authorVerified"], False)
+        (root / "manual-recovery-required.json").write_text("{}")
+        self.assertIn("An earlier update did not finish", self.invoke("--status").stdout)
 
     def test_original_script_keeps_root_requirement(self) -> None:
         result = subprocess.run(

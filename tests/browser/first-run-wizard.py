@@ -4,8 +4,7 @@
 Drives the standalone First start wizard (behind the Authentik gate) exactly as an
 operator would: sign in with the documented bootstrap identity, review the
 prepared plan, submit the KeePassXC password plus administrator details, and
-wait for the submitted first-start job to finish. The resulting job document
-is written to --result-file so the VM fixture can assert the full report.
+wait until the page reports the completed setup.
 """
 
 from __future__ import annotations
@@ -14,7 +13,6 @@ import argparse
 import json
 import sys
 import time
-from typing import Any
 
 from selenium import webdriver
 from selenium.common.exceptions import NoSuchElementException, WebDriverException
@@ -101,41 +99,23 @@ def fill_wizard(
     click_button("Run setup")
 
 
-def read_job_document(driver: webdriver.Chrome) -> dict[str, Any]:
-    """Read the completed job document rendered by the wizard page.
-
-    The page polls with its own in-memory capability, so this probe never
-    handles job identifiers or capabilities itself.
-    """
-    try:
-        element = driver.find_element(By.CSS_SELECTOR, "#wizard-job-document")
-        text = element.get_attribute("textContent") or ""
-    except WebDriverException:
-        return {}
-    try:
-        value = json.loads(text)
-    except (json.JSONDecodeError, TypeError):
-        return {}
-    return value if isinstance(value, dict) else {}
-
-
-def wait_for_job(driver: webdriver.Chrome, timeout_seconds: int) -> dict[str, Any]:
+def wait_for_completion(driver: webdriver.Chrome, timeout_seconds: int) -> None:
     deadline = time.monotonic() + timeout_seconds
-    last_job: dict[str, Any] = {}
     while time.monotonic() < deadline:
-        danger_alerts = driver.find_elements(By.CSS_SELECTOR, ".pf-v6-c-alert.pf-m-danger")
-        errors = [alert.text.strip() for alert in danger_alerts if alert.is_displayed() and alert.text.strip()]
+        alerts = driver.find_elements(By.CSS_SELECTOR, ".pf-v6-c-alert")
+        shown = [
+            (alert.get_attribute("class") or "", alert.text.strip())
+            for alert in alerts
+            if alert.is_displayed() and alert.text.strip()
+        ]
+        errors = [text for classes, text in shown if "pf-m-danger" in classes]
         if errors:
-            raise RuntimeError(f"first-start submission failed: {' | '.join(errors)}")
-        last_job = read_job_document(driver)
-        if last_job.get("status") in {"complete", "failed"}:
-            return last_job
+            raise RuntimeError(f"first-start setup failed: {' | '.join(errors)}")
+        if any("Setup completed" in text for _classes, text in shown):
+            return
         time.sleep(2)
     details = json.dumps(browser_diagnostics(driver), indent=2, sort_keys=True)
-    raise RuntimeError(
-        f"first-start job did not finish within {timeout_seconds}s; last output: "
-        f"{json.dumps(last_job)[-2000:]}\n{details}"
-    )
+    raise RuntimeError(f"first-start job did not finish within {timeout_seconds}s\n{details}")
 
 
 def main() -> int:
@@ -153,7 +133,6 @@ def main() -> int:
     )
     parser.add_argument("--encrypt-storage", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--job-timeout-seconds", type=int, default=1200)
-    parser.add_argument("--result-file", help="Write the final job document JSON here")
     args = parser.parse_args()
 
     bootstrap_password = read_secret(args.bootstrap_password_file)
@@ -165,7 +144,7 @@ def main() -> int:
         login(driver, args.origin, "akadmin", bootstrap_password)
         wait = open_setup_page(driver, args.origin)
         fill_wizard(driver, wait, args, keepass_password, admin_password)
-        job = wait_for_job(driver, args.job_timeout_seconds)
+        wait_for_completion(driver, args.job_timeout_seconds)
     except Exception:
         try:
             print(json.dumps(browser_diagnostics(driver), indent=2, sort_keys=True), file=sys.stderr)
@@ -178,12 +157,7 @@ def main() -> int:
         except WebDriverException:
             pass
 
-    if job.get("status") != "complete":
-        raise RuntimeError(f"first-start job failed: {json.dumps(job, indent=2, sort_keys=True)}")
-    if args.result_file:
-        with open(args.result_file, "w", encoding="utf-8") as handle:
-            handle.write(json.dumps(job, indent=2, sort_keys=True) + "\n")
-    print("first-run wizard job completed:", job.get("jobId"))
+    print("first-run wizard setup completed")
     return 0
 
 

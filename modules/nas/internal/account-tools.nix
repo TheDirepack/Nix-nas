@@ -11,7 +11,6 @@ let
     copypartyUserConfigDir
     lib
     nasKeepass
-    nasKeepassSetup
     nasManagedServicesControl
     nasSecrets
     nasUpdate
@@ -81,7 +80,6 @@ let
     text = ''
       export PATH=/run/wrappers/bin:$PATH
       export NAS_SETUP_STORAGE_BIN=${nasSetupStorage}
-      export NAS_KEEPASS_SETUP_BIN=${nasKeepassSetup}/bin/nas-keepass-setup
       export NAS_KEEPASS_DATABASE=${lib.escapeShellArg cfg.secrets.keepassDatabase}
       export NAS_KEEPASS_KEY_FILE=${lib.escapeShellArg (if cfg.secrets.keepassKeyFile == null then "" else cfg.secrets.keepassKeyFile)}
       export NAS_ZFS_POOL=${lib.escapeShellArg cfg.zfsPool}
@@ -167,8 +165,7 @@ let
     text = ''
       # The binary runs as root: commands, roots and test switches come only
       # from this wrapper, never from the caller's environment.
-      unset NAS_STATE_PG_DUMP_COMMAND NAS_STATE_PG_RESTORE_COMMAND NAS_STATE_PG_COMPARE_COMMAND \
-        NAS_STATE_ALLOW_UNPRIVILEGED NAS_STATE_REGISTRY_JSON NAS_OPERATION_ROOT
+      unset NAS_STATE_ALLOW_UNPRIVILEGED NAS_STATE_REGISTRY_JSON NAS_OPERATION_ROOT
       export NAS_STATE_ROLLBACK_ROOT=/var/lib/nas-state
       export NAS_STATE_RESTORE_JOURNAL=/var/lib/nas-state/restore-operation.json
       export NAS_STATE_EXPORT_QUIESCE=1
@@ -193,6 +190,8 @@ let
       export NAS_V2_SCHEMA=/etc/nas-control/managed-services-v3.schema.json
       export NAS_V2_EFFECTIVE=/run/nas-control/effective.json
       export NAS_BACKUP_POLICY=/etc/nas-control/backup-policy.json
+      export NAS_ZFS_POOL=${lib.escapeShellArg cfg.zfsPool}
+      export NAS_ZFS_DATASET=${lib.escapeShellArg cfg.zfsDataset}
       export NAS_SETUP_STATE=/var/lib/nas-setup/state.json
       export NAS_SETUP_JOURNAL=/var/lib/nas-setup/first-run-journal.json
       export NAS_FIRST_START_STATUS=/var/lib/nas-first-start/status.json
@@ -279,7 +278,6 @@ let
       nasManagedServicesControl nasIdentitySync nasSetup nasUpdate
     ];
     text = ''
-      export NAS_KEEPASS_SETUP_BIN=${nasKeepassSetup}/bin/nas-keepass-setup
       export NAS_ZFS_POOL=${lib.escapeShellArg cfg.zfsPool}
       export NAS_ZFS_DATASET=${lib.escapeShellArg cfg.zfsDataset}
       export NAS_ZFS_ROOT=${lib.escapeShellArg cfg.zfsRoot}

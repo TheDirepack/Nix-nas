@@ -59,7 +59,7 @@ An Authentik administrator is not automatically a Linux/PAM administrator. Brows
 - Permanent human home directories and user/application data belong on the managed ZFS partition. Temporary first-start Linux home data is retired with the bootstrap identity.
 - New pool creation requires explicit destructive opt-in and exact confirmation of every unique block device. Mounted devices, swap devices, and their backing parents or active holders must be rejected before wiping or pool creation.
 - Dataset mount guards must verify the exact dataset and mountpoint before protected services start.
-- Snapshot restore creates a safety snapshot first.
+- A snapshot rollback in Cockpit destroys newer data. Afterwards the `zfs` wrapper creates a snapshot that marks what was restored; it is not a copy of the lost data.
 - Same-pool Restic is boot/appliance recovery, not independent whole-pool backup.
 - Native backup artifacts are confined to `nas.backup.stagingPath` in directories derived from resource identities. The backup runtime rejects paths outside that root and symlinked artifact directories. It removes stale artifacts before preparation, records each prepared directory in runtime state, and cleans it up on normal and partial-prepare failure paths.
 

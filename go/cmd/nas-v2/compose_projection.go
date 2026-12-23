@@ -201,12 +201,13 @@ func (project composeProject) lifecycle(name string, source composeContainer) (c
 	if project.awaited(name, "service_completed_successfully") {
 		service = append(service, "Type=oneshot", "RemainAfterExit=yes")
 	}
+	service = append(service, containerStartLimit)
 	switch source.Restart {
-	case "", "no", "false": // YAML 1.1 reads no as a boolean
+	case "no", "false": // YAML 1.1 reads no as a boolean
 	case "always", "unless-stopped":
-		service = append(service, "Restart=always")
-	case "on-failure":
-		service = append(service, "Restart=on-failure")
+		service = append(service, "Restart=always", restartDelay)
+	case "", "on-failure":
+		service = append(service, "Restart=on-failure", restartDelay)
 	default:
 		return nil, nil, fmt.Errorf("restart policy %q is not supported", source.Restart)
 	}

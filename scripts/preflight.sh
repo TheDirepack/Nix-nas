@@ -116,11 +116,8 @@ else
 fi
 
 if [[ "${NAS_PREFLIGHT_VERIFY_MANIFEST:-0}" == "1" ]]; then
-  if [[ -f MANIFEST.sha256 ]]; then
-    step "release manifest" sha256sum --check --quiet MANIFEST.sha256
-  else
-    skip release-manifest "MANIFEST.sha256 exists only in a release tree"
-  fi
+  # MANIFEST.sha256 exists only in a release tree.
+  step "release manifest" sha256sum --check --quiet MANIFEST.sha256
 fi
 
 if [[ "${NAS_PREFLIGHT_SKIP_TOOLING:-0}" == "1" ]]; then

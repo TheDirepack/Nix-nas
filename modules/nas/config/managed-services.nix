@@ -214,7 +214,6 @@ in
         "nas-identity-sync.service"
         "nas-managed-services-reconcile.service"
       ];
-      environment.PYTHONPATH = "${v2Source}";
       serviceConfig = {
         Type = "oneshot";
         UMask = "0077";

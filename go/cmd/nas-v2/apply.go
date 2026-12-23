@@ -126,12 +126,60 @@ func checkBudgetRevision(revision, path string) error {
 	return nil
 }
 
-func compileApplySnapshot(snapshot v2store.Snapshot, options offlineOptions) (effective, plan map[string]any, err error) {
+// appliedStateName is the file next to the generated files that records what
+// the last successful apply started.
+const appliedStateName = "systemd-reconciled.json"
+
+// readApplied returns the state of the last successful apply since the boot, or
+// nil. The file is absent until the first one succeeds.
+func (options managedApply) readApplied() (*reconcileState, error) {
+	var state reconcileState
+	raw, err := decodeReconcileFile(filepath.Join(filepath.Dir(options.output.effective), appliedStateName), false, &state)
+	if err != nil || raw == nil {
+		return nil, err
+	}
+	return &state, nil
+}
+
+// tolerate decides which applications may be left out. After a boot nothing
+// runs yet, and one application that is broken must not stop the others. Later
+// applies refuse a change that breaks an application, but still leave out the
+// ones that the boot could not start.
+func (options *managedApply) tolerate(applied *reconcileState) v2spec.Tolerate {
+	options.systemd.skipped = map[string]string{}
+	options.systemd.tolerated = func(id string) bool { return applied == nil || applied.Skipped[id] != "" }
+	return func(id string, reason error) bool {
+		if !options.systemd.tolerated(id) {
+			return false
+		}
+		options.systemd.skipped[id] = reason.Error()
+		return true
+	}
+}
+
+// generationsInUse names the generations that live units link to.
+func (state *reconcileState) generationsInUse(root string) reconcileSet {
+	used := reconcileSet{}
+	if state == nil {
+		return used
+	}
+	for _, links := range []map[string]string{state.Links, state.QuadletLinks} {
+		for _, source := range links {
+			if relative, err := filepath.Rel(root, source); err == nil && filepath.IsLocal(relative) {
+				name, _, _ := strings.Cut(relative, "/")
+				used[name] = true
+			}
+		}
+	}
+	return used
+}
+
+func compileApplySnapshot(snapshot v2store.Snapshot, options offlineOptions, tolerate v2spec.Tolerate) (effective, plan map[string]any, err error) {
 	source, err := snapshot.Document()
 	if err != nil {
 		return nil, nil, err
 	}
-	effective, err = compileDocument(source, options, true)
+	effective, err = compileAvailable(source, options, true, tolerate)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -400,7 +448,7 @@ func applyProjectionBundle(ctx context.Context, options managedApply, effective,
 	return v2apply.Run(ctx, request)
 }
 
-func (options managedApply) publish(ctx context.Context, effective, plan map[string]any, revision, snapshotDigest string, stderr io.Writer) (err error) {
+func (options managedApply) publish(ctx context.Context, effective, plan map[string]any, revision, snapshotDigest string, applied *reconcileState, stderr io.Writer) (err error) {
 	root := filepath.Dir(options.output.effective)
 	compatibility := map[string]string{}
 	for _, path := range options.output.paths() {
@@ -454,7 +502,11 @@ func (options managedApply) publish(ctx context.Context, effective, plan map[str
 		return err
 	}
 	published = true
-	if _, prune := pruneGenerations(generations, current, 3); prune != nil {
+	keep := applied.generationsInUse(generations)
+	if last, _ := selectedGeneration(filepath.Join(root, "applied"), false); last != "" {
+		keep[filepath.Base(last)] = true
+	}
+	if _, prune := pruneGenerations(generations, current, 3, keep); prune != nil {
 		fmt.Fprintf(stderr, "V2 reconcile: post-publication prune deferred: %v\n", prune)
 	}
 	return nil
@@ -473,7 +525,11 @@ func (options managedApply) run(ctx context.Context, stderr io.Writer) (err erro
 	if err := checkBudgetRevision(snapshot.Revision(), options.budget); err != nil {
 		return err
 	}
-	effective, plan, err := compileApplySnapshot(snapshot, options.offlineOptions)
+	applied, err := options.readApplied()
+	if err != nil {
+		return err
+	}
+	effective, plan, err := compileApplySnapshot(snapshot, options.offlineOptions, options.tolerate(applied))
 	if err != nil {
 		return err
 	}
@@ -498,7 +554,7 @@ func (options managedApply) run(ctx context.Context, stderr io.Writer) (err erro
 		return errors.New("Git history returned an invalid V2 desired revision")
 	}
 	plan["desiredRevision"] = revision
-	return options.publish(ctx, effective, plan, revision, snapshot.Revision(), stderr)
+	return options.publish(ctx, effective, plan, revision, snapshot.Revision(), applied, stderr)
 }
 
 func runManagedApply(ctx context.Context, args []string, stdout, stderr io.Writer) int {

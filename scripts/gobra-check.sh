@@ -167,7 +167,7 @@ if [[ "${1:-}" == --shard || "${1:-}" == --list-shard ]]; then
   units=()
   for package in "${negative_packages[@]}"; do
     if [[ ! -f "$package/gobra.json" ]]; then
-      printf 'gobra-check: negative_packages lists %s, which has no gobra.json\n' "$package" >&2
+      printf 'gobra-check: scripts/gobra-controls has controls for %s, which has no gobra.json\n' "$package" >&2
       exit 2
     fi
     units+=("negative $package")

@@ -88,6 +88,10 @@ class V2TransactionFaultTests(unittest.TestCase):
                         "lib.escapeShellArg caddyActivePath": shlex.quote(str(root / "caddy.conf")),
                         "lib.escapeShellArg reconcilePendingPath": shlex.quote(str(root / "pending")),
                         "lib.escapeShellArg guardCurrentFile": shlex.quote(str(root / "guard")),
+                        "nasInternal.nasV2": str(root / "tools"),
+                        "lib.escapeShellArg budgetFile": shlex.quote(str(root / "budget.json")),
+                        "lib.escapeShellArg currentLink": shlex.quote(str(root / "current")),
+                        "lib.escapeShellArg appliedLink": shlex.quote(str(root / "applied")),
                         "lib.escapeShellArg guardStateDir": shlex.quote(str(root / "guard-state")),
                         'lib.escapeShellArg "${pkgs.systemd}/bin/systemctl"': shlex.quote(
                             str(root / "tools/bin/systemctl")
@@ -106,6 +110,12 @@ class V2TransactionFaultTests(unittest.TestCase):
                     )
                     tools = root / "tools/bin"
                     tools.mkdir(parents=True)
+                    (tools / "nas-v2").symlink_to(binary("nas-v2"))
+                    running, trial = root / "generations" / ("a" * 40), root / "generations" / ("b" * 40)
+                    running.mkdir(parents=True)
+                    trial.mkdir()
+                    (root / "applied").symlink_to(running)
+                    (root / "current").symlink_to(trial)
 
                     def executable(name, body):
                         path = tools / name
@@ -119,7 +129,9 @@ class V2TransactionFaultTests(unittest.TestCase):
                             [
                                 sys.executable,
                                 "-c",
-                                "import json,sys;print(json.load(open(sys.argv[-1]))['desiredRevision'])",
+                                "import json,sys;query,*path=[a for a in sys.argv[1:] if a[0]!='-'];"
+                                "value=json.load(open(path[0]) if path else sys.stdin).get(query.split()[0].strip('.'));"
+                                "print('' if value is None else str(value).lower() if isinstance(value,bool) else value)",
                             ]
                         )
                         + ' "$@"\n',
@@ -167,11 +179,20 @@ guard_command() {{ dependency cancel; }}
                     self.assertNotEqual(compensation.returncode, 0)
                     self.assertEqual(authority.read_bytes(), baseline)
                     self.assertFalse(history.history_status(authority=authority, repository=repo)["inSync"])
-                    env.pop("FAIL_STAGE")
+                    self.assertEqual((root / "current").resolve(), running.resolve())
+                    # The state that worked before failed too: another rollback does not loop.
+                    (root / "calls").unlink()
                     result = subprocess.run(
                         ["bash", str(rollback_path)], env=env, capture_output=True, text=True, timeout=15
                     )
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertNotIn("restart", (root / "calls").read_text())
+                    env.pop("FAIL_STAGE")
+                    result = subprocess.run(
+                        ["bash", str(post_path)], env=env, capture_output=True, text=True, timeout=15
+                    )
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertEqual((root / "applied").resolve(), (root / "current").resolve())
                     self.assertEqual(authority.read_bytes(), baseline)
                     self.assertTrue(history.history_status(authority=authority, repository=repo)["inSync"])
 

@@ -181,6 +181,9 @@ func TestStartFirstStartSubmitsPrivateJob(t *testing.T) {
 	if err != nil || result.submitted == nil {
 		t.Fatalf("%v %v", result, err)
 	}
+	if active, found := env.app.readActiveSetupJob(); !found || active != *result.submitted {
+		t.Fatalf("active job %v", active)
+	}
 	doc := decode(t, result)
 	if doc["status"] != "submitted" || doc["schemaVersion"] != float64(1) {
 		t.Fatalf("%v", doc)
@@ -244,6 +247,19 @@ func TestStartFirstStartCancelsAndCleansUpOnFailure(t *testing.T) {
 	entries, _ := os.ReadDir(env.app.Cfg.RequestRoot)
 	if len(entries) != 0 {
 		t.Fatalf("staged secrets left behind: %v", entries)
+	}
+	if active, found := env.app.readActiveSetupJob(); found {
+		t.Fatalf("job %v is recorded although no worker started", active)
+	}
+}
+
+func TestStartFirstStartNeedsARecordedJob(t *testing.T) {
+	env, request := submitFixture(t)
+	env.app.writeReplaceFn = func(string, string) error { return errors.New("no space left on device") }
+	_, err := env.app.StartFirstStart(request)
+	wantError(t, err, "no space left")
+	if len(env.host.callsFor("systemd-run")) != 0 {
+		t.Fatal("an untracked worker was started")
 	}
 }
 

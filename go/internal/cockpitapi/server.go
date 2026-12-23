@@ -445,7 +445,7 @@ func (a *App) handleGet(_ Authorized, r *http.Request) (int, any, error) {
 		if err != nil {
 			return 0, nil, err
 		}
-		status, err := a.firstStartJobStatus(authority.Job())
+		status, err := a.liveJobStatus(authority.Job())
 		return 200, status, err
 	}
 	return 404, errorBody{"Not found"}, nil
@@ -527,9 +527,6 @@ func (a *App) handleFirstRun(_ Authorized, request FirstStartRequest) (int, any,
 	case outcome.submitted != nil:
 		job := *outcome.submitted
 		a.RevokeAllSetupCapabilities()
-		if err := a.recordActiveSetupJob(job); err != nil {
-			return 0, nil, err
-		}
 		capability, err := a.IssueSetupCapability(job)
 		if err != nil {
 			return 0, nil, err
@@ -553,6 +550,37 @@ func (a *App) handleFirstRun(_ Authorized, request FirstStartRequest) (int, any,
 	return 0, nil, errors.New("first-start produced no outcome")
 }
 
+// liveJobStatus reads the job's report and marks a job whose worker is gone as
+// failed. The report and the manual-recovery state on disk stay untouched;
+// Retry still rechecks worker, storage and journal safety.
+func (a *App) liveJobStatus(job JobID) (JobStatus, error) {
+	status, err := a.firstStartJobStatus(job)
+	if err != nil || status.terminal() {
+		return status, err
+	}
+	live, err := a.firstStartWorkerLive(job)
+	if err != nil || live {
+		return status, err
+	}
+	// The worker may have finished between the two reads.
+	status, err = a.firstStartJobStatus(job)
+	if err != nil || status.terminal() {
+		return status, err
+	}
+	storageActive, err := a.storageHostUnitsActive()
+	if err != nil {
+		return JobStatus{}, err
+	}
+	if storageActive {
+		return JobStatus{}, statusError(409, storageHostBusy)
+	}
+	return status.merge(
+		field{"status", "failed"}, field{"previousStatus", status.Status},
+		field{"message", "The setup worker stopped before reporting completion. " +
+			"Review the setup journal and any manual-recovery requirements before retrying."},
+	)
+}
+
 func (a *App) handleResume(_ Authorized) (int, any, error) {
 	job, ok := a.readActiveSetupJob()
 	if !ok {
@@ -568,41 +596,15 @@ func (a *App) handleResume(_ Authorized) (int, any, error) {
 		response, err := withFields(status.raw, field{"capability", capability.String()})
 		return 200, response, err
 	}
-	status, err := a.firstStartJobStatus(job)
-	if errors.Is(err, errJobUnreadable) {
-		// A live worker may still own the job, so keep its record.
-		return 0, nil, err
-	}
-	if err != nil {
+	status, err := a.liveJobStatus(job)
+	if errors.Is(err, errJobMalformed) {
 		a.clearActiveSetupJob()
 		a.RevokeJobCapabilities(job)
 		return 404, errorBody{"No active setup job"}, nil
 	}
-	if !status.terminal() {
-		live, err := a.firstStartWorkerLive(job)
-		if err != nil {
-			return 0, nil, err
-		}
-		if !live {
-			storageActive, err := a.storageHostUnitsActive()
-			if err != nil {
-				return 0, nil, err
-			}
-			if storageActive {
-				return 0, nil, statusError(409, storageHostBusy)
-			}
-			// The worker's durable report and manual-recovery state stay untouched;
-			// only this response marks the stopped owner. Retry still rechecks
-			// worker, storage and journal safety.
-			status, err = status.merge(
-				field{"status", "failed"}, field{"previousStatus", status.Status},
-				field{"message", "The setup worker stopped before reporting completion. " +
-					"Review the setup journal and any manual-recovery requirements before retrying."},
-			)
-			if err != nil {
-				return 0, nil, err
-			}
-		}
+	if err != nil {
+		// A live worker may still own the job, so keep its record.
+		return 0, nil, err
 	}
 	a.RevokeJobCapabilities(job)
 	capability, err := a.IssueSetupCapability(job)

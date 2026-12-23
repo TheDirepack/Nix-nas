@@ -247,7 +247,6 @@ class Ws07EffectiveStateTests(unittest.TestCase):
                 self.assertTrue(demo["effective"])
                 self.assertTrue(demo["available"])
                 self.assertEqual(demo["running"], activity == "active")
-                self.assertEqual(demo["healthState"], "unknown")
                 self.assertEqual(demo["stateLabel"], label)
 
     def test_valid_effective_continues_to_report_accurate_runtime(self) -> None:

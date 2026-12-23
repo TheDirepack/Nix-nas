@@ -40,20 +40,6 @@ func TestGeneratedRegistryIsRequired(t *testing.T) {
 }
 
 func TestRegistryValidationFailsClosed(t *testing.T) {
-	database := map[string]any{
-		"name": "db", "source": "postgresql://x", "kind": "database", "sensitive": true, "optional": false,
-		"restoreStrategy": "database-native", "owner": nil, "group": nil, "rootMode": nil,
-	}
-	databaseWith := func(changes map[string]any) map[string]any {
-		item := map[string]any{}
-		for k, v := range database {
-			item[k] = v
-		}
-		for k, v := range changes {
-			item[k] = v
-		}
-		return item
-	}
 	cases := []struct {
 		name, raw, fragment string
 	}{
@@ -78,9 +64,7 @@ func TestRegistryValidationFailsClosed(t *testing.T) {
 		{"mode not octal", registryOf(with(map[string]any{"rootMode": "0958"})), "Invalid state authority"},
 		{"mode with setuid", registryOf(with(map[string]any{"rootMode": "4755"})), "Invalid state authority"},
 		{"bad strategy", registryOf(with(map[string]any{"restoreStrategy": "raw-copy"})), "invalid restore strategy"},
-		{"path with native strategy", registryOf(with(map[string]any{"restoreStrategy": "database-native"})), "path-policy"},
-		{"database with owner", registryOf(databaseWith(map[string]any{"owner": "root"})), "invalid restore policy fields"},
-		{"database with path strategy", registryOf(databaseWith(map[string]any{"restoreStrategy": "path-policy"})), "invalid restore policy fields"},
+		{"database", registryOf(with(map[string]any{"kind": "database"})), "invalid authority kind"},
 		{"duplicates", registryOf(with(map[string]any{"name": "same"}), with(map[string]any{"name": "same"})), "must be unique"},
 		{"trailing data", registryOf(with(nil)) + " []", "Invalid state registry"},
 	}
@@ -97,11 +81,11 @@ func TestRegistryValidationFailsClosed(t *testing.T) {
 		})
 	}
 	cfg := DefaultConfig()
-	raw := registryOf(database, with(nil))
+	raw := registryOf(with(nil))
 	cfg.RegistryJSON = &raw
 	registry, err := cfg.Authorities()
 	mustNotFail(t, err)
-	if len(registry) != 2 || registry[0].Kind() != KindDatabase || registry[1].spec.Owner == nil || *registry[1].spec.Owner != "root" || registry[1].Name().String() != "ok" {
+	if len(registry) != 1 || registry[0].spec.Owner == nil || *registry[0].spec.Owner != "root" || registry[0].Name().String() != "ok" {
 		t.Fatalf("registry = %+v", registry)
 	}
 }
@@ -173,7 +157,7 @@ func TestConfigFromEnv(t *testing.T) {
 		"NAS_STATE_ROLLBACK_ROOT": "/r", "NAS_STATE_RUNTIME_ROOT": "/t", "NAS_STATE_RESTORE_JOURNAL": "/j",
 		"NAS_VERSION": "2.3.4", "NAS_SOURCE_REVISION": "abc", "NAS_STATE_SIGNING_KEY": "/k", "NAS_STATE_REGISTRY_FILE": "/reg",
 		"NAS_STATE_ALLOW_UNPRIVILEGED": "1", "NAS_STATE_EXPORT_QUIESCE": "0", "NAS_STATE_QUIESCE_UNITS_JSON": "[]",
-		"NAS_STATE_RESTORE_UNITS_JSON": `["a"]`, "NAS_V2_EFFECTIVE": "/e", "NAS_STATE_PG_DUMP_COMMAND": `["x"]`,
+		"NAS_STATE_RESTORE_UNITS_JSON": `["a"]`, "NAS_V2_EFFECTIVE": "/e",
 		"NAS_STATE_MAX_ARCHIVE_MEMBERS": "7", "NAS_STATE_MAX_ARCHIVE_BYTES": "99", "NAS_STATE_MAX_ARCHIVE_METADATA_BYTES": "5",
 		"NAS_STATE_ROLLBACK_RETAIN_COUNT": "1", "NAS_STATE_ROLLBACK_RETAIN_SECONDS": "0", "NAS_STATE_COMMAND_OUTPUT_BYTES": "4096",
 	}
@@ -182,7 +166,7 @@ func TestConfigFromEnv(t *testing.T) {
 	mustNotFail(t, err)
 	if cfg.RollbackRoot != "/r" || cfg.RuntimeRoot != "/t" || cfg.RestoreJournal != "/j" || cfg.ProducerVersion != "2.3.4" ||
 		cfg.SourceRevision != "abc" || cfg.SigningKeyPath != "/k" || cfg.RegistryFile != "/reg" || !cfg.AllowUnprivileged || cfg.ExportQuiesce ||
-		cfg.QuiesceUnitsJSON == nil || cfg.RestoreUnitsJSON != `["a"]` || cfg.EffectivePath != "/e" || cfg.PGDumpCommand == nil ||
+		cfg.QuiesceUnitsJSON == nil || cfg.RestoreUnitsJSON != `["a"]` || cfg.EffectivePath != "/e" ||
 		cfg.MaxArchiveMembers != 7 || cfg.MaxArchiveBytes != 99 || cfg.MaxMetadataBytes != 5 ||
 		cfg.RollbackRetainCount != 1 || cfg.RollbackRetainSeconds != 0 || cfg.CommandOutputLimit != 4096 {
 		t.Fatalf("cfg = %+v", cfg)

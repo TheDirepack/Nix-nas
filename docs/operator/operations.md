@@ -10,7 +10,7 @@ nas-doctor --json
 systemctl --failed
 ```
 
-`nas-doctor` combines setup state, Managed Services V2 desired/effective-state validation, state-authority health, active privileged-operation status, failed units, ZFS pool health, free space on the system disk, and the age of the last successful backup. Human output includes the next recovery action when one is known; use `--json` for automation.
+`nas-doctor` combines setup state, Managed Services V2 desired/effective-state validation, state-authority health, active privileged-operation status, failed units, the health of the ZFS pools and the NAS dataset, free space on the system disk, unfinished updates, and the backups. It exits with 0, 1 for warnings, or 2 for a critical finding. A timer runs it every day while the NAS is unlocked and sends an alert for a critical finding, such as a backup that never ran. Human output includes the next recovery action when one is known; use `--json` for automation.
 
 ## First installation
 

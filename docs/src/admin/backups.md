@@ -6,7 +6,7 @@ The appliance uses separate tools for separate recovery jobs. Do not treat a sam
 
 ## ZFS snapshots and replication
 
-Sanoid owns snapshot retention. Optional Syncoid replication copies `nas.zfsDataset` and child datasets to another ZFS target.
+Sanoid owns snapshot retention of the snapshots it makes. A snapshot that you create in Cockpit stays until you delete it, and keeps the space of files deleted since. Optional Syncoid replication copies `nas.zfsDataset` and child datasets to another ZFS target.
 
 ```nix
 nas.zfsReplication = {
@@ -164,7 +164,10 @@ For a recovery drill:
    datasets and independent backups separately; do not repurpose another
    application's data or destroy it as part of definition cleanup.
 
-`nas-state` migrates control configuration, not these application databases.
+`nas-state` migrates control configuration, not these application databases. A
+bundle restores only on a NAS with the same host name, the same application
+settings registry, the same major and minor version, and the signing key that
+made it. For a new or renamed NAS, restore the Restic backup instead.
 Use Restic, ZFS replication or application-native recovery for bulk state; a
 same-pool snapshot is not independent disaster recovery. GUI display sockets,
 viewer streams, input state and temporary session tokens are recreated, not

@@ -278,9 +278,9 @@ func TestReconcileReplacesACrashLoopingUnit(t *testing.T) {
 	started := filepath.Join(t.TempDir(), "started")
 	t.Setenv("NAS_TEST_SYSTEMD_RUNNING", started)
 	for name, properties := range map[string]string{
-		"between attempts":  "SubState=auto-restart\\nNRestarts=0",
-		"during an attempt": "SubState=start\\nNRestarts=4",
-		"first start":       "SubState=start\\nNRestarts=0",
+		"between attempts":  "ActiveState=activating\\nSubState=auto-restart\\nNRestarts=0",
+		"during an attempt": "ActiveState=activating\\nSubState=start\\nNRestarts=4",
+		"first start":       "ActiveState=activating\\nSubState=start\\nNRestarts=0",
 	} {
 		_ = os.Remove(started)
 		args := systemdReconcileFixture(t, `

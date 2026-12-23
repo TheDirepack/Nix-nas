@@ -135,7 +135,6 @@ func (a *App) startFirstStartUnit(job JobID, requestPath, passwordPath string, d
 		"--property=Environment=NAS_SETUP_ALLOW_ROOT=1",
 		"--property=Environment=NAS_PUBLIC_HOST="+a.Cfg.PublicHost,
 		"--property=Environment=NAS_AUTHENTIK_BOOTSTRAP_TOKEN_FILE=/run/nas-secrets/authentik/bootstrap-token",
-		"--property=TimeoutStartSec=6h",
 		"--",
 		a.setupEntry(),
 		"run-first-start-job",
@@ -301,7 +300,13 @@ func (a *App) StartFirstStart(request FirstStartRequest) (StartOutcome, error) {
 	if err != nil {
 		return fail(err)
 	}
+	// The record comes first, so that a worker that writes to disks can always be
+	// found again.
+	if err := a.recordActiveSetupJob(jobID); err != nil {
+		return fail(err)
+	}
 	if err := a.startFirstStartUnit(jobID, requestPath, passwordPath, request.devices); err != nil {
+		a.clearActiveSetupJob()
 		return fail(err)
 	}
 	return StartOutcome{submitted: &jobID}, nil

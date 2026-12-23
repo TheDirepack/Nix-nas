@@ -213,20 +213,30 @@ func resolveGPU(service object, request object, inventory Platform) (object, []G
 	return result, selectors, nil
 }
 
-func ResolveAccelerators(effective map[string]any, inventory Platform) error {
+// ResolveAccelerators selects the devices of every enabled application. An
+// application that tolerate accepts gets none when its GPU is absent.
+func ResolveAccelerators(effective map[string]any, inventory Platform, tolerate Tolerate) error {
 	services := effective["services"].(object)
 	resolved := make(object, len(services))
 	type selection struct{ resolved, resources []any }
 	results := make(map[string]selection, len(services))
 	for _, id := range slices.Sorted(maps.Keys(services)) {
 		service := services[id].(object)
-		requests := service["resources"].(object)
+		requests := items(service["resources"].(object), "accelerators")
+		if service["enabled"] == false {
+			requests = nil
+		}
 		gpus, materialized := make([]any, 0), make([]any, 0)
-		for index, value := range items(requests, "accelerators") {
+		for index, value := range requests {
 			result, selectors, err := resolveGPU(service, value.(object), inventory)
 			if err != nil {
 				path := fmt.Sprintf("$.services.%s.resources.accelerators[%d]", id, index)
-				return documentError("accelerator", path, err)
+				err = documentError("accelerator", path, err)
+				if tolerate != nil && tolerate(id, err) {
+					gpus, materialized = []any{}, []any{}
+					break
+				}
+				return err
 			}
 			if result == nil {
 				continue

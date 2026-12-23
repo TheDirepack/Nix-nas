@@ -305,7 +305,7 @@ func (policy caddyPolicy) writeRoute(out *strings.Builder, placement caddyPlacem
 }
 
 func (policy caddyPolicy) writeHostnameSite(out *strings.Builder, placements []caddyPlacement, start int) error {
-	fmt.Fprintf(out, "\nhttps://%s {\n  tls internal\n", placements[0].hostname)
+	fmt.Fprintf(out, "\nhttps://%s {\n  tls internal\n  header {\n    -Server\n    ?X-Content-Type-Options \"nosniff\"\n  }\n", placements[0].hostname)
 	for _, line := range policy.probes {
 		fmt.Fprintf(out, "  %s\n", line)
 	}

@@ -60,3 +60,21 @@ The file describes the containers only. Move the rest to the V2 document:
 | `networks`, `network_mode` | `network` |
 
 Write the values into the file: `${NAME}` is refused. Named volumes stay in the file, and must be listed under `volumes`. A field that is not supported is named in the error of `nas-managed-services-control`.
+
+## What the appliance does with your applications
+
+- A change is applied in one step. If a changed application does not start, all applications return to the version that ran before, and the error names the unit.
+- A container has 15 minutes to start, because the first start downloads the image. A container that crashes starts again; set `runtime.restart` to `no` to prevent that.
+- A virtual machine is asked to shut down. After three minutes it is powered off.
+- After a boot, an application that cannot start stays off and the others run. `nas-doctor` and the alert name it.
+- An ID that starts with `nas-` belongs to the appliance and is refused.
+- The runtime `systemd` accepts services, sockets and targets, and no unit of the appliance.
+- Removing an application removes its containers, its routes and its Authentik groups with their members. Its volumes, its images and `/var/lib/nas-control/apps/<id>/` stay; delete them yourself.
+- Turn an application off if it is not needed for a while: the groups then keep their members.
+
+## Back up the data of an application
+
+A storage resource with `backup: {enabled: true}` is part of the system backup. A database that runs must not be copied while it writes. Set `consistency: native-dump` for its resource, and add two things:
+
+- a second storage resource with `stateClass: derived` for the dump. Its path is a directory directly below `nas.backup.stagingPath` with the name of the resource, for example `/var/lib/nas-backup/staging/photos-dump` for the resource `photos-dump`;
+- one job (`workload.kind: job`) that reads the first resource and writes the dump into the second. The backup starts it, saves the dump, and removes it afterwards.

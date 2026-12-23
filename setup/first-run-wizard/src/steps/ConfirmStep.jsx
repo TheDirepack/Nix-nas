@@ -1,24 +1,8 @@
 import React from 'react';
 import { Alert, Button, Checkbox, useWizardContext } from '@patternfly/react-core';
-import { fetchJson } from '../http.js';
 import { plannedDevice } from '../disks.js';
 import { RecoveryAlert } from '../SetupNotice.jsx';
-import { canRetryFailedJob, jobRecoveryMessage, planProblem, recheckOutcome } from '../setup-state.js';
-
-const TERMINAL_STATUSES = new Set(['complete', 'failed']);
-const CAPABILITY_HEADER = 'X-NAS-Setup-Capability';
-
-// Split the server-issued reboot capability out of a job document. The
-// capability lives only in component state: it is never rendered, never
-// persisted to browser storage, and never placed in URLs.
-const splitJobDocument = (value) => {
-  if (!value || typeof value !== 'object') return { job: null, capability: null };
-  const { capability, ...job } = value;
-  return {
-    job: typeof job.status === 'string' ? job : null,
-    capability: typeof capability === 'string' && capability ? capability : null,
-  };
-};
+import { canRetryFailedJob, isTerminalJob, jobRecoveryMessage, planProblem, recheckOutcome } from '../setup-state.js';
 
 const ConfirmStep = ({
   administrator,
@@ -30,16 +14,9 @@ const ConfirmStep = ({
   planError,
   planSettled,
   onRefreshPlan,
+  setup,
 }) => {
-  const [busy, setBusy] = React.useState(false);
-  const [error, setError] = React.useState('');
-  const [job, setJob] = React.useState(null);
-  const [capability, setCapability] = React.useState(null);
-  const [pollingInterrupted, setPollingInterrupted] = React.useState(false);
-  const [resuming, setResuming] = React.useState(false);
-  const [resumeAttempted, setResumeAttempted] = React.useState(false);
-  const [rebooting, setRebooting] = React.useState(false);
-  const [rebootRequested, setRebootRequested] = React.useState(false);
+  const { job, authorized, error, busy, resuming, looked, interrupted, rebootRequested } = setup;
   const [confirmPasswordReapply, setConfirmPasswordReapply] = React.useState(false);
   // A failed job document is a snapshot; only a plan fetched after the
   // operator's acknowledgement can clear its recovery requirement.
@@ -51,41 +28,15 @@ const ConfirmStep = ({
   const jobId = job?.jobId;
   const jobStatus = job?.status;
   const isComplete = jobStatus === 'complete';
-  const isTerminal = TERMINAL_STATUSES.has(jobStatus);
+  const isTerminal = isTerminalJob(job);
   const recoveryMessage = recoveryCleared ? '' : jobRecoveryMessage(job);
   const retryAllowed = canRetryFailedJob(job, recoveryCleared);
-  const rebootAuthorized = Boolean(capability) && isComplete;
   const problem =
     accountProblem ||
     planProblem(plan) ||
     (plan.requiresDestructiveConfirmation && !allowDestructive
       ? 'Confirm the destructive storage creation on the Storage step.'
       : '');
-
-  const resume = React.useCallback(async () => {
-    setResuming(true);
-    setError('');
-    try {
-      const value = await fetchJson('api/first-start/resume', {
-        method: 'POST',
-        headers: { Accept: 'application/json' },
-      });
-      const { job: resumed, capability: resumedCapability } = splitJobDocument(value);
-      if (!resumed) throw new Error('The setup service returned an unusable job document.');
-      setJob(resumed);
-      setCapability(resumedCapability);
-    } catch (reason) {
-      if (reason?.status === 404) {
-        setJob(null);
-        setCapability(null);
-      } else {
-        setError(String(reason));
-      }
-    } finally {
-      setResuming(false);
-      setResumeAttempted(true);
-    }
-  }, []);
 
   React.useEffect(() => {
     if (!pendingRecheck || planSettled === pendingRecheck.settled) return;
@@ -105,116 +56,21 @@ const ConfirmStep = ({
     onRefreshPlan();
   };
 
-  // Recover the authorized active job after a refresh without resubmitting.
-  // This effect only resumes; destructive submission stays behind the button.
-  React.useEffect(() => {
-    if (job || resumeAttempted) return undefined;
-    resume();
-    return undefined;
-  }, [job, resumeAttempted, resume]);
-
-  React.useEffect(() => {
-    if (!capability || !jobId || isTerminal) return undefined;
-    let cancelled = false;
-    let timer;
-    let inFlight;
-    let consecutiveFailures = 0;
-    const poll = async () => {
-      // A stalled request must not outlive the step: abort it on unmount and
-      // after a deadline so a hung socket cannot block the next poll forever.
-      const controller = new AbortController();
-      inFlight = controller;
-      const deadline = window.setTimeout(() => controller.abort(), 15000);
-      try {
-        const value = await fetchJson('api/first-start/job', {
-          headers: { Accept: 'application/json', [CAPABILITY_HEADER]: capability },
-          signal: controller.signal,
-        });
-        const { job: polled } = splitJobDocument(value);
-        if (!cancelled && polled && polled.jobId === jobId) {
-          setJob(polled);
-          setPollingInterrupted(false);
-          consecutiveFailures = 0;
-        }
-      } catch (_reason) {
-        if (!cancelled) setPollingInterrupted(true);
-        consecutiveFailures = Math.min(consecutiveFailures + 1, 4);
-      } finally {
-        window.clearTimeout(deadline);
-        if (inFlight === controller) inFlight = undefined;
-        if (!cancelled) {
-          const delay = Math.min(30000, 2000 * 2 ** consecutiveFailures);
-          timer = window.setTimeout(poll, delay);
-        }
-      }
-    };
-    timer = window.setTimeout(poll, 2000);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-      inFlight?.abort();
-    };
-  }, [capability, jobId, isTerminal]);
-
-  const submit = async () => {
-    if (problem) {
-      setError(problem);
-      return;
-    }
-    setError('');
-    setBusy(true);
-    try {
-      const value = await fetchJson('api/first-run', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          password: keePassPassword,
-          administrator: {
-            username: administrator.username,
-            name: administrator.name,
-            email: administrator.email,
-            password: administrator.password,
-          },
-          planDigest: plan.planDigest,
-          devices: (plan.storage && plan.storage.devices) || [],
-          allowDestructiveStorage: allowDestructive,
-          encryptStorage,
-          confirmPasswordReapply,
-        }),
-      });
-      const { job: submitted, capability: submittedCapability } = splitJobDocument(value);
-      if (!submitted) throw new Error('The setup service returned an unusable job document.');
-      setJob(submitted);
-      setCapability(submittedCapability);
-    } catch (reason) {
-      setError(String(reason));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const reboot = async () => {
-    if (!capability) {
-      setError('Reboot needs a fresh setup authorization. Request reboot access first.');
-      return;
-    }
-    setRebooting(true);
-    setError('');
-    try {
-      await fetchJson('api/reboot', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', [CAPABILITY_HEADER]: capability },
-        body: JSON.stringify({}),
-      });
-      setRebootRequested(true);
-    } catch (reason) {
-      // An expired authorization offers the button that requests a new one.
-      if (reason?.status === 401) setCapability(null);
-      setError(String(reason));
-    } finally {
-      setRebooting(false);
-    }
-  };
+  const submit = () =>
+    setup.submit({
+      password: keePassPassword,
+      administrator: {
+        username: administrator.username,
+        name: administrator.name,
+        email: administrator.email,
+        password: administrator.password,
+      },
+      planDigest: plan.planDigest,
+      devices: (plan.storage && plan.storage.devices) || [],
+      allowDestructiveStorage: allowDestructive,
+      encryptStorage,
+      confirmPasswordReapply,
+    });
 
   const storage = (plan && plan.storage) || {};
   return (
@@ -233,15 +89,15 @@ const ConfirmStep = ({
           Devices: {(storage.devices || []).map((device) => plannedDevice(storage, device)).join(', ') || '(none)'}
         </li>
       </ul>
-      {!job && problem && <Alert variant="warning" isInline title={problem} />}
+      {!isComplete && (!job || retryAllowed) && problem && <Alert variant="warning" isInline title={problem} />}
       {error && <Alert variant="danger" isInline title={error} />}
-      {pollingInterrupted && !isComplete && (
+      {interrupted && !isComplete && (
         <Alert variant="warning" isInline title="Reconnecting to setup progress">
           Protected services are restarting. This page will keep checking the existing setup job without
           resubmitting it.
         </Alert>
       )}
-      {!job && resumeAttempted && !error && (
+      {!job && looked && !error && (
         <Alert variant="info" isInline title="No running setup job">
           No active setup job was found for this session. Starting setup below is the only way to create one.
         </Alert>
@@ -278,12 +134,13 @@ const ConfirmStep = ({
             every start: sign in with the new administrator and enter the KeePassXC database password.
           </p>
           <p>
-            Then copy the KeePassXC database to another device. It holds the only copy of the storage key, and without
-            it nobody can read the pool after a failure of the system disk. The installation guide has the commands.
+            Then copy the KeePassXC database to another device. It holds the only copy of every secret
+            {encryptStorage ? ', and without its storage key nobody can read the pool after a failure of the system disk' : ''}
+            . The installation guide has the commands.
           </p>
         </Alert>
       )}
-      {isComplete && !rebootAuthorized && !rebootRequested && (
+      {isComplete && !authorized && !rebootRequested && (
         <Alert variant="warning" isInline title="Reboot needs fresh authorization">
           <p>
             This page load has no reboot authorization for the completed job. Request reboot access to resume the
@@ -291,18 +148,13 @@ const ConfirmStep = ({
           </p>
         </Alert>
       )}
-      {isTerminal && (
-        <pre id="wizard-job-document" style={{ display: 'none' }}>
-          {JSON.stringify(job)}
-        </pre>
-      )}
       {rebootRequested && (
         <Alert variant="info" isInline title="Reboot requested">
           This page will disconnect while the appliance restarts.
         </Alert>
       )}
       <div className="nas-confirm-actions">
-        <Button variant="secondary" onClick={goToPrevStep} isDisabled={busy || rebooting || rebootRequested}>
+        <Button variant="secondary" onClick={goToPrevStep} isDisabled={busy || rebootRequested || (job && !isTerminal)}>
           Back
         </Button>
         {!job && (
@@ -315,8 +167,8 @@ const ConfirmStep = ({
             {busy ? 'Starting setup' : 'Run setup'}
           </Button>
         )}
-        {!job && resumeAttempted && (
-          <Button variant="secondary" onClick={resume} isDisabled={busy || resuming} isLoading={resuming}>
+        {((!job && looked) || (job && !isTerminal && !authorized)) && (
+          <Button variant="secondary" onClick={setup.resume} isDisabled={busy || resuming} isLoading={resuming}>
             {resuming ? 'Checking for setup' : 'Check for running setup'}
           </Button>
         )}
@@ -324,25 +176,25 @@ const ConfirmStep = ({
           <Button
             variant="primary"
             onClick={submit}
-            isDisabled={busy || !confirmPasswordReapply}
+            isDisabled={busy || !confirmPasswordReapply || Boolean(problem)}
             isLoading={busy}
           >
             {busy ? 'Retrying setup' : 'Retry setup'}
           </Button>
         )}
-        {isComplete && !rebootAuthorized && !rebootRequested && (
-          <Button variant="secondary" onClick={resume} isDisabled={resuming} isLoading={resuming}>
+        {isComplete && !authorized && !rebootRequested && (
+          <Button variant="secondary" onClick={setup.resume} isDisabled={resuming} isLoading={resuming}>
             {resuming ? 'Requesting access' : 'Request reboot access'}
           </Button>
         )}
-        {isComplete && rebootAuthorized && (
+        {isComplete && authorized && (
           <Button
             variant="primary"
-            onClick={reboot}
-            isDisabled={rebooting || rebootRequested}
-            isLoading={rebooting}
+            onClick={setup.reboot}
+            isDisabled={busy || rebootRequested}
+            isLoading={busy}
           >
-            {rebooting ? 'Rebooting' : rebootRequested ? 'Reboot requested' : 'Reboot now'}
+            {busy ? 'Rebooting' : rebootRequested ? 'Reboot requested' : 'Reboot now'}
           </Button>
         )}
       </div>

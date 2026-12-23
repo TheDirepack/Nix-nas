@@ -161,6 +161,13 @@ func sandboxDirectives(sandbox sessionSandbox) ([]string, error) {
 	return lines, nil
 }
 
+// containerStartLimit leaves time to download an image.
+var containerStartLimit = fmt.Sprintf("TimeoutStartSec=%d", containerStartSeconds)
+
+// restartDelay keeps a daemon that fails at once below the start limit, so that
+// it recovers when a dependency such as the network returns.
+const restartDelay = "RestartSec=10"
+
 func workloadRestart(service systemdService) ([]string, error) {
 	restart := cmp.Or(service.Runtime.Restart, "on-failure")
 	if service.onDemand() || restart == "no" {
@@ -172,7 +179,7 @@ func workloadRestart(service systemdService) ([]string, error) {
 	if restart != "always" && restart != "on-failure" {
 		return nil, fmt.Errorf("unsupported service restart policy %q", restart)
 	}
-	return []string{"Restart=" + restart}, nil
+	return []string{"Restart=" + restart, restartDelay}, nil
 }
 
 func renderSystemdSections(unit, service []string) []byte {

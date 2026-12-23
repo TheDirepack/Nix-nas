@@ -11,13 +11,13 @@ function text(name) {
 }
 
 test("browser sources avoid direct HTML/code injection sinks", () => {
-  const sources = [
-    "cockpit/src/app.jsx",
-    "cockpit/src/api.js",
-    "cockpit/src/view-model.js",
-    "web/locked/index.html",
-  ]
-    .map(text)
+  const sources = ["cockpit/src", "setup/first-run-wizard/src", "web"]
+    .flatMap((dir) =>
+      fs
+        .readdirSync(path.join(root, dir), {recursive: true})
+        .filter((name) => /\.(jsx?|html)$/.test(name))
+        .map((name) => text(path.join(dir, name))),
+    )
     .join("\n");
   for (const sink of [
     "dangerouslySetInnerHTML",

@@ -279,24 +279,19 @@ func TestAuthorityLstatErrorsAreReportedAndOthersContinue(t *testing.T) {
 	 {"name":"broken","source":"` + file + `/child","kind":"path","sensitive":false,"optional":false,"restoreStrategy":"path-policy","owner":"root","group":"root","rootMode":"0750"},
 	 {"name":"absent","source":"` + root + `/absent","kind":"path","sensitive":false,"optional":true,"restoreStrategy":"path-policy","owner":"root","group":"root","rootMode":"0750"},
 	 {"name":"required","source":"` + root + `/required","kind":"path","sensitive":false,"optional":false,"restoreStrategy":"path-policy","owner":"root","group":"root","rootMode":"0750"},
-	 {"name":"present","source":"` + file + `","kind":"path","sensitive":false,"optional":false,"restoreStrategy":"path-policy","owner":"root","group":"root","rootMode":"0750"},
-	 {"name":"db","source":"postgresql://x","kind":"database","sensitive":true,"optional":false,"restoreStrategy":"database-native","owner":null,"group":null,"rootMode":null}]`
+	 {"name":"present","source":"` + file + `","kind":"path","sensitive":false,"optional":false,"restoreStrategy":"path-policy","owner":"root","group":"root","rootMode":"0750"}]`
 	d.cfg.State.RegistryJSON = &registry
-	checks, digest := d.authorityChecks(false)
+	checks, digest := d.authorityChecks()
 	if digest == nil {
 		t.Fatal("no digest")
 	}
 	for id, status := range map[string]Status{
 		"state.authority.broken": Critical, "state.authority.absent": OK, "state.authority.required": Critical,
-		"state.authority.present": OK, "state.authority.db": Indeterminate, "state.registry": OK,
+		"state.authority.present": OK, "state.registry": OK,
 	} {
 		if got := find(checks, id); got == nil || got.Status != status {
 			t.Errorf("%s = %+v, want %s", id, got, status)
 		}
-	}
-	deep, _ := d.authorityChecks(true)
-	if got := find(deep, "state.authority.db"); got.Status != Info {
-		t.Fatalf("deep db = %+v", got)
 	}
 }
 
@@ -310,12 +305,12 @@ func TestAuthoritySymlinksAndInvalidRegistryAreCritical(t *testing.T) {
 	}
 	registry := `[{"name":"linked","source":"` + link + `","kind":"path","sensitive":false,"optional":false,"restoreStrategy":"path-policy","owner":"root","group":"root","rootMode":"0750"}]`
 	d.cfg.State.RegistryJSON = &registry
-	checks, _ := d.authorityChecks(false)
+	checks, _ := d.authorityChecks()
 	if got := find(checks, "state.authority.linked"); got == nil || got.Status != Critical || !strings.Contains(text(got.Detail), "symlink") {
 		t.Fatalf("link = %+v", got)
 	}
 	d.cfg.State = nasstate.DefaultConfig()
-	checks, digest := d.authorityChecks(false)
+	checks, digest := d.authorityChecks()
 	if digest != nil || len(checks) != 1 || checks[0].Status != Critical || checks[0].ID != "state.registry" {
 		t.Fatalf("missing registry: %+v", checks)
 	}

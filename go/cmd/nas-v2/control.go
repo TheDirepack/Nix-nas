@@ -23,6 +23,7 @@ import (
 type managedControl struct {
 	options                                offlineOptions
 	effective, reconciled, systemctl, unit string
+	journalctl                             string
 }
 
 func managedControlDefaults() managedControl {
@@ -35,6 +36,7 @@ func managedControlDefaults() managedControl {
 		options: options, effective: environmentOr("NAS_V2_EFFECTIVE", "/run/nas-control/effective.json"),
 		reconciled: environmentOr("NAS_V2_SYSTEMD_STATE", "/run/nas-control/systemd-reconciled.json"),
 		systemctl:  environmentOr("NAS_V2_SYSTEMCTL", "systemctl"),
+		journalctl: environmentOr("NAS_V2_JOURNALCTL", "journalctl"),
 		unit:       environmentOr("NAS_V2_RECONCILE_UNIT", "nas-managed-services-reconcile.service"),
 	}
 }
@@ -112,6 +114,8 @@ func controlStateLabel(states []string, unavailable, running bool, mode, kind st
 		return "Scheduled", "ok"
 	case mode == "on-demand":
 		return "Sleeping", "ok"
+	case kind == "job", kind == "session":
+		return "Idle", "ok"
 	default:
 		return "Stopped", "warning"
 	}
@@ -150,7 +154,10 @@ func enrichServiceStatus(row statusObject, states map[string]map[string]string, 
 	}
 	row["running"], row["resident"] = running, mode == "always"
 	row["stateLabel"], row["statusLevel"] = controlStateLabel(phases, unavailable, running, mode, kind)
-	row["checkedAt"], row["healthState"], row["healthy"] = at, "unknown", nil
+	if row["skipped"] != nil {
+		row["stateLabel"], row["statusLevel"] = "Left out", "warning"
+	}
+	row["checkedAt"] = at
 }
 
 func (control managedControl) status(ctx context.Context) (map[string]any, error) {
@@ -160,6 +167,25 @@ func (control managedControl) status(ctx context.Context) (map[string]any, error
 	}
 	servicesValue := result["services"]
 	rows := servicesValue.([]statusObject)
+	var applied reconcileState
+	if _, err := decodeReconcileFile(control.reconciled, false, &applied); err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		id := statusString(row["id"], "")
+		if reason := applied.Skipped[id]; reason != "" {
+			row["skipped"] = reason
+		}
+		rowUnits, _ := row["units"].([]statusObject)
+		if len(rowUnits) == 0 {
+			continue
+		}
+		// The target of a Compose application stays active without its containers.
+		for _, unit := range applied.Members[statusString(rowUnits[0]["unit"], "")] {
+			rowUnits = append(rowUnits, statusObject{"unit": unit, "role": "container"})
+		}
+		row["units"] = rowUnits
+	}
 	var units []string
 	seen := map[string]bool{}
 	for _, row := range rows {
@@ -192,7 +218,7 @@ func (control managedControl) status(ctx context.Context) (map[string]any, error
 	}
 	result["controller"] = "managed-services-v2"
 	result["authentikProjection"] = blueprintConvergenceStatus(
-		environmentOr("NAS_V2_BLUEPRINT_STATUS", blueprintConvergencePath), filepath.Join(filepath.Dir(control.effective), "current"))
+		environmentOr("NAS_V2_BLUEPRINT_STATUS", blueprintConvergencePath), filepath.Join(filepath.Dir(control.effective), "applied"))
 	return result, nil
 }
 
@@ -208,9 +234,37 @@ func (control managedControl) reconcile(ctx context.Context) error {
 	return err
 }
 
+// failure returns what the last run of the reconcile unit reported.
+func (control managedControl) failure(ctx context.Context) string {
+	invocation, err := control.systemd(ctx, 30*time.Second, "show", "--property=InvocationID", "--value", "--", control.unit)
+	id := strings.TrimSpace(string(invocation))
+	if err != nil || !inputrule.Exact(id, inputrule.LowerHex, 32) {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, control.journalctl, "--output=cat", "--no-pager", "--lines=200", "_SYSTEMD_INVOCATION_ID="+id).Output() // #nosec G204 G702 -- installed launcher pins journalctl; the ID is checked above
+	if err != nil {
+		return ""
+	}
+	var reasons []string
+	for _, line := range strings.Split(string(output), "\n") {
+		// Every V2 step names itself in front of its error.
+		if reason, found := strings.CutPrefix(line, "V2 reconcile failed: "); found {
+			reasons = append(reasons, reason)
+		} else if strings.HasPrefix(line, "nas-v2") || strings.HasPrefix(line, "Error: ") {
+			reasons = append(reasons, line)
+		}
+	}
+	return fmt.Sprintf("%.4000s", strings.Join(reasons, "; "))
+}
+
 func (control managedControl) complete(ctx context.Context, result map[string]any, observe bool) (map[string]any, error) {
 	if err := control.reconcile(ctx); err != nil {
-		return nil, uncertainError{fmt.Errorf("the desired state is saved, but applying it failed: %w", err)}
+		if reason := control.failure(ctx); reason != "" {
+			err = errors.New(reason)
+		}
+		return nil, uncertainError{fmt.Errorf("applying the desired state failed, so the appliance returns to the last one that worked: %w", err)}
 	}
 	if observe {
 		status, err := control.status(ctx)

@@ -177,7 +177,7 @@ test("anonymous clients see only the Authentik login boundary", async ({page}) =
   page.on("pageerror", (error) => errors.push(String(error)));
   const response = await page.goto("/cockpit/");
   expect(response).not.toBeNull();
-  expect(response.headers()["strict-transport-security"]).toBe("max-age=31536000");
+  expect(response.headers()["strict-transport-security"]).toBe("max-age=86400");
   expect(response.headers()["x-powered-by"]).toBeUndefined();
   await expectLogin(page);
   expect(errors).toEqual([]);

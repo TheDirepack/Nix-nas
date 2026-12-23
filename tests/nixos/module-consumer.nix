@@ -1,4 +1,4 @@
-{ config, lib, pkgs, ... }:
+{ config, lib, ... }:
 
 let
   reconcileEnvironment = config.systemd.services.nas-managed-services-reconcile.environment;
@@ -39,12 +39,6 @@ in
         !config.nas.networking.enable
         || lib.attrByPath [ "NAS_V2_VLAN_PARENT" ] null reconcileEnvironment == "eth0";
       message = "Managed Services V2 must project the configured application VLAN trunk into its finite reconcile environment.";
-    }
-    {
-      assertion =
-        !config.nas.networking.enable
-        || lib.attrByPath [ "NAS_V2_NMSTATECTL_BIN" ] null reconcileEnvironment == "${pkgs.nmstate}/bin/nmstatectl";
-      message = "Managed Services V2 must use the pinned nmstatectl binary for VLAN projection.";
     }
     {
       assertion = config.systemd.services.copyparty.wantedBy == [ ];

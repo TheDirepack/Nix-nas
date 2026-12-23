@@ -59,6 +59,7 @@ let
     name = "nas-managed-services-control";
     text = ''
       export NAS_V2_SYSTEMCTL=${pkgs.systemd}/bin/systemctl
+      export NAS_V2_JOURNALCTL=${pkgs.systemd}/bin/journalctl
       exec ${nasV2}/bin/nas-v2 control "$@"
     '';
   };

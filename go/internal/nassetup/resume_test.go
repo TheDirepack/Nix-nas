@@ -131,10 +131,10 @@ func TestAbandonFirstRun(t *testing.T) {
 		{"complete", journalDocument("complete", ""), false, false, "", "no unfinished first run"},
 		{"before storage", journalDocument("failed", "secret-initialization"), true, true, "", ""},
 		{"failed pool creation", journalDocument("manual-recovery-required", "storage", metadata("create")), false, false, "   pool: other\n", ""},
-		{"pool exists", journalDocument("manual-recovery-required", "storage", metadata("create")), true, false, "", "pool exists"},
-		{"pool not imported", journalDocument("failed", "storage", metadata("create")), false, false, "   pool: tank\n     id: 1\n", "pool exists"},
+		{"pool exists", journalDocument("manual-recovery-required", "storage", metadata("create")), true, false, "", "created the ZFS pool"},
+		{"pool not imported", journalDocument("failed", "storage", metadata("create")), false, false, "   pool: tank\n     id: 1\n", "created the ZFS pool"},
 		{"reused pool without dataset", journalDocument("failed", "storage", metadata("reuse")), true, false, "", ""},
-		{"reused pool with dataset", journalDocument("failed", "storage", metadata("reuse")), true, true, "", "pool exists"},
+		{"reused pool with dataset", journalDocument("failed", "storage", metadata("reuse"), steps("storage", "storage-runtime-preparation")), true, true, "", ""},
 		{"accounts changed", journalDocument("failed", "x", steps("storage", "local-administrator")), false, false, "", "changed accounts"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -179,7 +179,7 @@ func TestAbandonFirstRun(t *testing.T) {
 }
 
 func TestAdministratorNameMustNotBelongToTheSystem(t *testing.T) {
-	s, runner, _ := newTestSetup(t)
+	s, _, _ := newTestSetup(t)
 	home := "/var/lib/postgresql"
 	s.LookupUser = func(name string) (UserInfo, error) {
 		if home == "" {
@@ -191,7 +191,7 @@ func TestAdministratorNameMustNotBelongToTheSystem(t *testing.T) {
 	home = filepath.Join(s.Cfg.LocalHomeRoot(), "nasadmin")
 	mustOK(t, s.requireUnusedAdministrator(mustUser(t, "nasadmin")))
 	home = ""
-	mustErr(t, s.requireUnusedAdministrator(mustUser(t, "audio")), "already a group")
-	runner.handler = func([]string, RunOpts, string) (Completed, error) { return Completed{ReturnCode: 2}, nil }
 	mustOK(t, s.requireUnusedAdministrator(mustUser(t, "nasadmin")))
+	s.GroupExists = func(name string) (bool, error) { return name == "audio", nil }
+	mustErr(t, s.requireUnusedAdministrator(mustUser(t, "audio")), "already a group")
 }

@@ -217,7 +217,7 @@ func verifyBackupTool(ctx context.Context, binary, description, path string, exa
 		return fmt.Errorf("%s verification timed out or was canceled for %s: %w", description, path, deadline.Err())
 	}
 	output := strings.TrimSpace(stdout.String())
-	if err == nil && output != "" && (exact == "" || output == exact) {
+	if err == nil && (exact == "" || output == exact) {
 		return nil
 	}
 	detail := strings.TrimSpace(stderr.String())
@@ -261,7 +261,7 @@ func (verifier backupRestoreVerifier) checkNativeDump(ctx context.Context, path 
 		if err != nil {
 			return err
 		}
-		if err := verifyBackupTool(ctx, verifier.pgRestore, "PostgreSQL custom dump", resolved, "", "--list", resolved); err != nil {
+		if err := verifyBackupTool(ctx, verifier.pgRestore, "PostgreSQL custom dump", resolved, "", "--file=/dev/null", resolved); err != nil {
 			return err
 		}
 		checks.PostgreSQLCustom++

@@ -31,6 +31,33 @@ let
     # Preserve the native session cookie for cross-site SAML POST callbacks.
     header_down Set-Cookie "^authentik_device=(.*)$" "authentik_device=$1; Secure; HttpOnly"
   '';
+  # Authentik's interface and flows. csrf is a directive that gives Authentik its
+  # own CSRF header back where the site strips identity headers.
+  authentikRoutes = { csrf ? "" }: let
+    proxy = ''
+      header ?Content-Security-Policy ${builtins.toJSON authentikCsp}
+      reverse_proxy 127.0.0.1:${toString authentikPort} {
+        ${authentikCookieHeaders}
+        ${csrf}
+        header_up Host {http.request.host}
+        header_up X-Forwarded-Proto https
+        header_up X-Forwarded-For {remote_host}
+      }
+    '';
+  in ''
+    handle ${args.lib.removeSuffix "/" cfg.identity.authentikPath} {
+      redir * ${cfg.identity.authentikPath}
+    }
+    @authentikUi path ${cfg.identity.authentikPath}*
+    handle @authentikUi {
+      ${proxy}
+    }
+    @authentikFlows path /flows/*
+    handle @authentikFlows {
+      uri replace /flows ${cfg.identity.authentikPath}flows
+      ${proxy}
+    }
+  '';
   # The setup capability authenticates its holder and must not reach a log.
   caddyLog = ''
     log {
@@ -75,8 +102,7 @@ in
   inherit
     caddyForwardAuth
     caddyLog
-    authentikCsp
-    authentikCookieHeaders
+    authentikRoutes
     adminGroupPattern
     appliancePages
   ;

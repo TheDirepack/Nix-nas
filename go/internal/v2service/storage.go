@@ -204,6 +204,13 @@ pure func unitSuffixSpec(s string) bool {
 		strings.HasSuffix(s, ".path") || strings.HasSuffix(s, ".socket") || strings.HasSuffix(s, ".mount")
 }
 
+// RunnableSpec holds for the unit types that an application can run as.
+ghost
+decreases
+pure func RunnableSpec(s string) bool {
+	return strings.HasSuffix(s, ".service") || strings.HasSuffix(s, ".target") || strings.HasSuffix(s, ".socket")
+}
+
 ghost
 decreases
 pure func generatedSpec(s string) bool { return strings.HasPrefix(s, GeneratedPrefix) }
@@ -224,7 +231,13 @@ pure func ReservedUnitSpec(s string) bool {
 		strings.HasPrefix(s, "rescue.") || strings.HasPrefix(s, "sshd") || strings.HasPrefix(s, "ssh.") ||
 		strings.HasPrefix(s, "caddy") || strings.HasPrefix(s, "firewalld") || strings.HasPrefix(s, "nftables") ||
 		strings.HasPrefix(s, "cockpit") || strings.HasPrefix(s, "postgresql") || strings.HasPrefix(s, "podman.") ||
-		 strings.HasPrefix(s, "zfs-") || strings.HasPrefix(s, "authentik") ||
+		 strings.HasPrefix(s, "zfs") || strings.HasPrefix(s, "zpool") || strings.HasPrefix(s, "nscd") || strings.HasPrefix(s, "nsncd") ||
+		strings.HasPrefix(s, "nix-") || strings.HasPrefix(s, "nixos-") || strings.HasPrefix(s, "kexec.") || strings.HasPrefix(s, "umount.") ||
+		strings.HasPrefix(s, "final.") || strings.HasPrefix(s, "exit.") || strings.HasPrefix(s, "sleep.") || strings.HasPrefix(s, "suspend") ||
+		strings.HasPrefix(s, "hibernate") || strings.HasPrefix(s, "initrd") || strings.HasPrefix(s, "local.") || strings.HasPrefix(s, "audit") ||
+		strings.HasPrefix(s, "wpa_supplicant") || strings.HasPrefix(s, "dhcpcd") || strings.HasPrefix(s, "resolvconf") || strings.HasPrefix(s, "kmod") ||
+		strings.HasPrefix(s, "modprobe@") || strings.HasPrefix(s, "mdmonitor") || strings.HasPrefix(s, "cryptsetup") || strings.HasPrefix(s, "swap.") ||
+		 strings.HasPrefix(s, "authentik") ||
 		strings.HasPrefix(s, "nas-") || strings.HasPrefix(s, "libvirt") || strings.HasPrefix(s, "virt") ||
 		strings.HasPrefix(s, "restic-") || strings.HasPrefix(s, "backup-vaultwarden") || strings.HasPrefix(s, "sanoid") ||
 		strings.HasPrefix(s, "syncoid") || strings.HasPrefix(s, "grafana") || strings.HasPrefix(s, "victoriametrics") ||
@@ -252,7 +265,13 @@ func ReservedUnit(unit string) (res bool) {
 		strings.HasPrefix(unit, "rescue.") || strings.HasPrefix(unit, "sshd") || strings.HasPrefix(unit, "ssh.") ||
 		strings.HasPrefix(unit, "caddy") || strings.HasPrefix(unit, "firewalld") || strings.HasPrefix(unit, "nftables") ||
 		strings.HasPrefix(unit, "cockpit") || strings.HasPrefix(unit, "postgresql") || strings.HasPrefix(unit, "podman.") ||
-		strings.HasPrefix(unit, "zfs-") || strings.HasPrefix(unit, "authentik") ||
+		strings.HasPrefix(unit, "zfs") || strings.HasPrefix(unit, "zpool") || strings.HasPrefix(unit, "nscd") || strings.HasPrefix(unit, "nsncd") ||
+		strings.HasPrefix(unit, "nix-") || strings.HasPrefix(unit, "nixos-") || strings.HasPrefix(unit, "kexec.") || strings.HasPrefix(unit, "umount.") ||
+		strings.HasPrefix(unit, "final.") || strings.HasPrefix(unit, "exit.") || strings.HasPrefix(unit, "sleep.") || strings.HasPrefix(unit, "suspend") ||
+		strings.HasPrefix(unit, "hibernate") || strings.HasPrefix(unit, "initrd") || strings.HasPrefix(unit, "local.") || strings.HasPrefix(unit, "audit") ||
+		strings.HasPrefix(unit, "wpa_supplicant") || strings.HasPrefix(unit, "dhcpcd") || strings.HasPrefix(unit, "resolvconf") || strings.HasPrefix(unit, "kmod") ||
+		strings.HasPrefix(unit, "modprobe@") || strings.HasPrefix(unit, "mdmonitor") || strings.HasPrefix(unit, "cryptsetup") || strings.HasPrefix(unit, "swap.") ||
+		strings.HasPrefix(unit, "authentik") ||
 		strings.HasPrefix(unit, "nas-") || strings.HasPrefix(unit, "libvirt") || strings.HasPrefix(unit, "virt") ||
 		strings.HasPrefix(unit, "restic-") || strings.HasPrefix(unit, "backup-vaultwarden") || strings.HasPrefix(unit, "sanoid") ||
 		strings.HasPrefix(unit, "syncoid") || strings.HasPrefix(unit, "grafana") || strings.HasPrefix(unit, "victoriametrics") ||
@@ -261,14 +280,17 @@ func ReservedUnit(unit string) (res bool) {
 }
 
 // Unit admits the runtime unit of a systemd service: a syspath unit name of
-// one of the six unit types that is neither reserved for the appliance nor in
+// a type that an application can run as, neither reserved for the appliance nor in
 // the namespace of the units V2 generates. A document that names such a unit
 // would otherwise get a drop-in on it and its start and stop.
 //
-// @ ensures res == (syspath.UnitSpec(unit) && unitSuffixSpec(unit) && !ReservedUnitSpec(unit) && !generatedSpec(unit))
+// @ ensures res == (syspath.UnitSpec(unit) && unitSuffixSpec(unit) && RunnableSpec(unit) && !ReservedUnitSpec(unit) && !generatedSpec(unit))
 // @ decreases
 func Unit(unit string) (res bool) {
 	if _, err := syspath.NewUnit(unit); err != nil {
+		return false
+	}
+	if !strings.HasSuffix(unit, ".service") && !strings.HasSuffix(unit, ".target") && !strings.HasSuffix(unit, ".socket") {
 		return false
 	}
 	return !ReservedUnit(unit) && !strings.HasPrefix(unit, GeneratedPrefix)

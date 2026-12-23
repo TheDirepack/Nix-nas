@@ -101,7 +101,7 @@ func TestPlainPoolAndDataset(t *testing.T) {
 	want := []string{
 		"zpool list -H -o name", "verify", "wipefs --all -- /dev/a", "verify",
 		"zpool create -o ashift=13 -O compression=zstd -O atime=off -O xattr=sa -O acltype=posixacl -O mountpoint=none -m none tank /dev/a",
-		"zpool set autotrim=on tank", "zfs list -H -o name -r tank", "zfs create -o mountpoint=/tank tank/nas",
+		"zpool set autotrim=on tank", "zfs list -H -o name -r tank", "zfs create -p -o mountpoint=/tank tank/nas",
 		"zfs mount tank/nas", "nas-zfs-mount-check ",
 	}
 	if err != nil || !res.CreatedPool || !res.CreatedDataset || !slices.Equal(calls, want) {

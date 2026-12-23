@@ -6,11 +6,12 @@
       "d /run/nas-control/generations 0755 root root -"
     ];
 
-    # Effective state is now an immutable file reached through the atomically
-    # switched /run/nas-control/current generation pointer. Watch that pointer
-    # rather than relying on inotify behavior through a stable symlink.
+    # The applied link selects the generation of the last successful apply.
+    # Identity follows it and not the generation that is still being tried: an
+    # edit that fails must not delete the groups of an application, because the
+    # rollback cannot bring their members back.
     systemd.paths.nas-managed-services-authentik-reconcile.pathConfig = lib.mkForce {
-      PathChanged = "/run/nas-control/current";
+      PathChanged = "/run/nas-control/applied";
       Unit = "nas-managed-services-authentik-reconcile.service";
     };
 

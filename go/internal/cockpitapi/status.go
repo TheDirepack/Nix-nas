@@ -38,7 +38,7 @@ func (a *App) serviceStates(units []syspath.Unit) (map[string]ServiceState, erro
 		return nil, err
 	}
 	if result.ReturnCode != 0 {
-		return output, nil
+		return nil, fmt.Errorf("systemctl show failed: %s", strings.TrimSpace(result.Stderr))
 	}
 	for unit, row := range nascommon.ParseSystemdShow(result.Stdout) {
 		var memory *uint64
@@ -103,20 +103,22 @@ func (a *App) portalEntries() []json.RawMessage {
 }
 
 func (a *App) staticLinks() map[string]string {
-	return map[string]string{
+	links := map[string]string{
 		"identity":        a.Cfg.IdentityURL,
-		"scheduler":       "/cockpit/system/services#/timers",
-		"virtualMachines": "/cockpit/@localhost/machines",
+		"scheduler":       "/cockpit/system/services#/?type=timer",
 		"containers":      "/cockpit/podman",
 		"storage":         "/cockpit/storage",
 		"network":         "/cockpit/network",
 		"power":           "/cockpit/system",
 		"logs":            "/cockpit/system/logs",
-		"softwareUpdates": "/cockpit/system/software",
 		"terminal":        "/cockpit/system/terminal",
 		"docs":            "/cockpit/cockpit/@localhost/nas/docs/index.html",
 		"accountSettings": "/settings/",
 	}
+	if _, err := os.Stat(a.Cfg.MachinesPage); err == nil {
+		links["virtualMachines"] = "/cockpit/@localhost/machines"
+	}
+	return links
 }
 
 func (a *App) setupStatus() (json.RawMessage, error) {
@@ -129,16 +131,7 @@ func (a *App) updateStatus() (UpdateStatus, error) {
 		return UpdateStatus{}, err
 	}
 	if data, rerr := os.ReadFile(a.Cfg.UpdateManualRecovery); rerr == nil && isJSONObject(data) {
-		var recovery struct {
-			Status string `json:"status"`
-		}
-		_ = json.Unmarshal(data, &recovery)
-		fields := []field{{"manualRecovery", json.RawMessage(data)}}
-		// A failed rollback is never shown as success.
-		if recovery.Status == "manual-recovery-required" {
-			fields = append(fields, field{"ok", false})
-		}
-		if merged, merr := withFields(raw, fields...); merr == nil {
+		if merged, merr := withFields(raw, field{"manualRecovery", json.RawMessage(data)}); merr == nil {
 			raw = merged
 		}
 	}
@@ -201,8 +194,8 @@ func (a *App) firstStartStatus() (PreparedStart, error) {
 	return parsePreparedStart(raw)
 }
 
-// errJobUnreadable is a read error, which says nothing about the job itself.
-var errJobUnreadable = &APIError{Message: "Unable to read first-start job status"}
+// errJobMalformed is a report that no worker of this version wrote.
+var errJobMalformed = &APIError{Message: "First-start job status is invalid"}
 
 func (a *App) firstStartJobStatus(id JobID) (JobStatus, error) {
 	data, err := readJobStatusFile(a.Cfg.JobsDir, id)
@@ -210,17 +203,17 @@ func (a *App) firstStartJobStatus(id JobID) (JobStatus, error) {
 		return JobStatus{raw: mustMarshal(map[string]any{"schemaVersion": 1, "jobId": id.String(), "status": "pending"}), ID: id, Status: "pending"}, nil
 	}
 	if err != nil {
-		return JobStatus{}, fmt.Errorf("%w: %w", errJobUnreadable, err)
+		return JobStatus{}, fmt.Errorf("Unable to read first-start job status: %w", err)
 	}
 	if !json.Valid(data) {
-		return JobStatus{}, apiErrorf("Unable to read first-start job status: invalid JSON")
+		return JobStatus{}, errJobMalformed
 	}
 	var wire struct {
 		JobID  string `json:"jobId"`
 		Status string `json:"status"`
 	}
 	if !isJSONObject(data) || json.Unmarshal(data, &wire) != nil || wire.JobID != id.String() {
-		return JobStatus{}, apiErrorf("First-start job status is invalid")
+		return JobStatus{}, errJobMalformed
 	}
 	return JobStatus{raw: json.RawMessage(strings.TrimSpace(string(data))), ID: id, Status: wire.Status}, nil
 }

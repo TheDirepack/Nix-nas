@@ -204,19 +204,6 @@ http_code() {
     --connect-timeout 3 --max-time 20 "$@"
 }
 
-assert_http_responsive() {
-  local description=$1
-  shift
-  local code
-  code="$(http_code "$@" || true)"
-  case "$code" in
-    200)
-      pass "$description is responding (HTTP $code)"
-      ;;
-    *) fail "$description did not provide a usable HTTP response (${code:-none})" ;;
-  esac
-}
-
 assert_no_502_authentik_redirect() {
   local path=$1 description=$2 response
   response="$(curl --silent --show-error --insecure --output /dev/null \
@@ -612,10 +599,10 @@ timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" 
   --no-encrypt-storage \
   --create-plan \
   --device "$ZFS_DEVICE" \
-  --job-timeout-seconds "$(nas_vm_timeout_value firstRun)" \
-  --result-file /tmp/nas-first-run-job.json
+  --job-timeout-seconds "$(nas_vm_timeout_value firstRun)"
 cleanup_wizard_secrets
 wizard_secret_dir=""
+first_run_job="$(find /var/lib/nas-setup/jobs -maxdepth 1 -name '*.json')"
 if ! jq -e '
   .status == "complete" and
   .result.storage.createdPool == true and
@@ -624,9 +611,9 @@ if ! jq -e '
   (.result.accounts.created | sort) == ["nasadmin"] and
   (.result.identity.administrators | index("nasadmin")) != null and
   .result.localAdministrator.username == "nasadmin"
-' /tmp/nas-first-run-job.json >/dev/null; then
+' "$first_run_job" >/dev/null; then
   printf '%s\n' '--- first-run job report ---' >&2
-  jq . /tmp/nas-first-run-job.json >&2 || cat /tmp/nas-first-run-job.json >&2
+  jq . "$first_run_job" >&2 || cat -- "$first_run_job" >&2
   fail "GUI first-start job report did not contain the expected storage, account, and administrator state"
 fi
 
@@ -1258,6 +1245,17 @@ jq -e '.schemaVersion >= 1 and (.authorities | length > 0)' /tmp/nas-state-diff.
 ! nas-state restore /tmp/nas-qemu-state.tar.gz --confirm-host "$PUBLIC_HOST" >/tmp/nas-state-dry-restore.log 2>&1 || \
   fail "state restore mutated without --apply"
 grep -q 'Restore requires --apply' /tmp/nas-state-dry-restore.log
+# The rollback of an update depends on this command.
+state_drift=/var/lib/copyparty/user.d/90-vm-drift.conf
+printf '# written after the export\n' >"$state_drift"
+nas-state restore /tmp/nas-qemu-state.tar.gz --apply --confirm-host "$(uname -n)" --include-sensitive \
+  >/tmp/nas-state-restore.json || fail "state restore failed"
+[[ ! -e "$state_drift" ]] || fail "state restore kept a file that is not in the bundle"
+wait_active nas-protected-services.target
+wait_active authentik.service
+wait_active nas-authentik-proxy-outpost.service
+wait_active copyparty.service
+wait_active caddy.service
 rm -f /tmp/nas-qemu-state.tar.gz
 pass "all custom command surfaces succeeded"
 
@@ -1647,7 +1645,7 @@ done
 wait_http http://127.0.0.1:8428/victoriametrics/ping
 wait_http http://127.0.0.1:9093/-/ready
 wait_http http://127.0.0.1:3000/api/health
-assert_http_responsive "ntfy health endpoint" http://127.0.0.1:2586/v1/health
+curl --fail --silent --show-error --output /dev/null http://127.0.0.1:2586/v1/health || fail "ntfy is not healthy"
 curl --insecure --fail --silent --show-error --resolve "$PUBLIC_HOST:2443:127.0.0.1" \
   "https://$PUBLIC_HOST:2443/v1/health" | jq -e '.healthy == true' >/dev/null || \
   fail "ntfy is not reachable through its HTTPS origin"

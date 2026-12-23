@@ -25,7 +25,9 @@ let
       fi
 
       source_snapshot="''${!#}"
-      if "$real_zfs" "$@"; then
+      # An update, a restore or a backup must not run on data that is rolled back.
+      if /run/current-system/sw/bin/nas-operation-run --action zfs-rollback --class storage --class runtime -- \
+        "$real_zfs" "$@"; then
         :
       else
         rollback_status=$?

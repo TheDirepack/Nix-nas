@@ -265,7 +265,7 @@ class LockedNoticeContentTests(unittest.TestCase):
         locked = self.locked()
         self.assertEqual(
             sorted(set(re.findall(r"reverse_proxy (\$\{[^}]+\}|\S+)", locked.replace("127.0.0.1:", "")))),
-            ["${toString authentikOutpostPort}", "${toString authentikPort}", "unix//run/nas-unlock/unlock.sock"],
+            ["${toString authentikOutpostPort}", "unix//run/nas-unlock/unlock.sock"],
         )
         for absent in ("/cockpit", "/setup", "nas-setup-api", "nas-cockpit-sso", "caddy_config", "/shares"):
             self.assertNotIn(absent, locked)
@@ -289,7 +289,7 @@ class LockedNoticeContentTests(unittest.TestCase):
     def test_authentik_interfaces_are_withheld_until_unlock(self) -> None:
         locked = self.locked()
         interfaces = locked.index("handle @authentikInterfaces {")
-        self.assertLess(interfaces, locked.index("handle @authentikUi {"), "the interface redirect must win")
+        self.assertLess(interfaces, locked.index("${authentikRoutes { }}"), "the interface redirect must win")
         self.assertIn("if/admin*", locked)
         self.assertIn("if/user*", locked)
 

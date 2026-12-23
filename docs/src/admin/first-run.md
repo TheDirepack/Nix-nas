@@ -237,9 +237,14 @@ passwords, run this on the console or over SSH:
 sudo nas-setup abandon-first-run
 ```
 
-It deletes nothing. It refuses while the storage of the unfinished run exists,
-and after setup has created an account. Then finish the run, or destroy the new
-pool yourself before you try again.
+It deletes nothing. It refuses while a pool that the unfinished run created
+exists, and after setup has created an account. Then finish the run, or destroy
+the new pool yourself before you try again. A pool that existed before the run
+stays as it is, and the next run can use it.
+
+An encrypted dataset opens only with the KeePassXC database of the system that
+created it. Setup refuses such a pool until you copy that database to the path
+it names.
 
 Identity database regeneration pauses the timers that trigger identity and
 Syncthing synchronization and drains their pending jobs before stopping

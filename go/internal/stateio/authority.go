@@ -228,11 +228,15 @@ func replaceAuthority(source, destination string, defaults pathPolicy) error {
 	if err != nil {
 		return err
 	}
-	work, err := os.MkdirTemp(parent, "."+name+".nas-state-")
-	if err != nil {
+	// A fixed name, so the next restore removes what a power cut left behind.
+	// The caller holds the operation lock.
+	workName := "." + name + ".nas-state-work"
+	if err := root.RemoveAll(workName); err != nil {
 		return err
 	}
-	workName := path.Base(work)
+	if err := root.Mkdir(workName, 0o700); err != nil {
+		return err
+	}
 	workRoot, err := root.OpenRoot(workName)
 	if err != nil {
 		return err

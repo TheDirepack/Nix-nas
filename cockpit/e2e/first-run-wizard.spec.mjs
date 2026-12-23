@@ -313,7 +313,9 @@ test("validates entries, refreshes the plan, and safely retries a failed job", a
 });
 
 test("fits the viewport and has no serious accessibility violations", async ({page}) => {
-  await mockSetupApi(page, async () => plan);
+  await mockSetupApi(page, async ({pathname}) =>
+    pathname.endsWith("/first-start") ? plan : {statusCode: 404, body: {error: "Not found"}},
+  );
   await openWizard(page);
   const metrics = await page.evaluate(() => ({
     viewport: document.documentElement.clientWidth,
@@ -367,38 +369,46 @@ test("refreshing an already approved destructive plan requires fresh consent", a
   expect(submissions).toHaveLength(0);
 });
 
-test("leaving the job screen aborts a stalled status request", async ({page}) => {
-  // Record aborts from the client side: browsers disagree about whether an
-  // aborted fetch reaches the requestfailed listener.
-  await page.addInitScript(() => {
-    const original = window.fetch;
-    window.__abortedRequests = 0;
-    window.fetch = (input, init) => {
-      const pending = original(input, init);
-      pending.catch((error) => {
-        if (error && error.name === "AbortError") window.__abortedRequests += 1;
-      });
-      return pending;
-    };
-  });
-  let statusRequests = 0;
+test("a running job outlives the page and the authorization, and locks the other steps", async ({
+  page,
+}) => {
+  const jobId = "a".repeat(24);
+  const capabilities = ["d".repeat(48), "e".repeat(48), "f".repeat(48)];
+  let resumed = 0;
+  let finished = false;
   await mockSetupApi(page, async ({request, pathname}) => {
-    if (request.method() === "GET" && pathname.endsWith("/first-start")) return plan;
-    if (request.method() === "POST" && pathname.endsWith("/first-run")) {
-      return {jobId: "a".repeat(24), status: "running", capability: "d".repeat(48)};
+    if (pathname.endsWith("/first-start")) return plan;
+    if (pathname.endsWith("/first-start/resume")) {
+      return {jobId, status: "running", capability: capabilities[resumed++]};
     }
-    if (request.method() === "GET" && pathname.endsWith("/first-start/job")) {
-      statusRequests += 1;
-      // Never answer: only an abort can settle this request.
-      await new Promise(() => {});
+    if (pathname.endsWith("/first-start/job")) {
+      // The first authorization is refused, as after a long sleep.
+      if (request.headers()["x-nas-setup-capability"] === capabilities[0]) {
+        return {statusCode: 401, body: {error: "Setup capability is missing, invalid, or expired"}};
+      }
+      return {jobId, status: finished ? "complete" : "running"};
     }
     return {statusCode: 404, body: {error: "Not found"}};
   });
+  await page.goto("/setup/");
+  await expect(page.getByText(`Setup job ${jobId}: running`)).toBeVisible();
+  await expect(page.getByRole("button", {name: "Back"})).toBeDisabled();
+  await expect(page.getByRole("button", {name: "Run setup"})).toHaveCount(0);
+  await expect.poll(() => resumed, {timeout: 6_000}).toBe(2);
+  finished = true;
+  await expect(page.getByRole("button", {name: "Reboot now"})).toBeVisible({timeout: 6_000});
+});
+
+test("an expired sign-in is named and keeps the form", async ({page}) => {
+  await page.route("**/setup/api/**", (route) =>
+    route.request().url().endsWith("/first-start")
+      ? route.fulfill({contentType: "application/json", body: JSON.stringify(plan)})
+      : route.fulfill({status: 302, headers: {Location: "/setup/"}}),
+  );
   await openWizard(page);
   await fillAdministrator(page);
   await goToConfirmation(page);
   await page.getByRole("button", {name: "Run setup"}).click();
-  await expect.poll(() => statusRequests).toBeGreaterThan(0);
-  await page.getByRole("button", {name: "Back"}).click();
-  await expect.poll(() => page.evaluate(() => window.__abortedRequests)).toBe(1);
+  await expect(page.getByText("Your sign-in expired.", {exact: false})).toBeVisible();
+  await expect(page.getByRole("button", {name: "Run setup"})).toBeEnabled();
 });

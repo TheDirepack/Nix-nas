@@ -2,9 +2,8 @@
 
 let
   cfg = config.nas;
-  v2Source = nasInternal.v2Source;
   v2Go = "${nasInternal.nasV2}/bin/nas-v2";
-  effectivePath = "/run/nas-control/effective.json";
+  effectivePath = "/run/nas-control/applied/effective.json";
   blueprintDir = "${nasInternal.authentikDataDir}/blueprints";
   nativeBlueprintDir = "${nasInternal.nasAuthentikBlueprints}/share/authentik/blueprints";
   blueprintName = "nas-managed-services-v2.yaml";
@@ -26,7 +25,6 @@ let
   '';
   reconcileScript = pkgs.writeShellScript "nas-v2-authentik-blueprint-apply" ''
     set -euo pipefail
-    export PYTHONPATH=${lib.escapeShellArg (toString v2Source)}
     ${pkgs.coreutils}/bin/rm -f -- ${lib.escapeShellArg "${blueprintDir}/${blueprintName}"}
     record() {
       ${v2Go} authentik-blueprint record-convergence \
@@ -45,7 +43,7 @@ let
     # Persist possible object ownership before the importer runs (including reboot).
     for attempt in 1 2 3; do
       generation_name=""
-      if generation="$(${pkgs.coreutils}/bin/readlink -f /run/nas-control/current)" && [[ -f "$generation/effective.json" ]]; then
+      if generation="$(${pkgs.coreutils}/bin/readlink -f /run/nas-control/applied)" && [[ -f "$generation/effective.json" ]]; then
         generation_name="''${generation##*/}"
       else
         code=$?
@@ -75,7 +73,7 @@ let
         require_step commit ${v2Go} authentik-blueprint commit \
           --manifest ${lib.escapeShellArg objectManifest} \
           --next-manifest ${lib.escapeShellArg nextManifest}
-        if current="$(${pkgs.coreutils}/bin/readlink -f /run/nas-control/current)"; then
+        if current="$(${pkgs.coreutils}/bin/readlink -f /run/nas-control/applied)"; then
           if [[ "$generation" == "$current" ]]; then
             record converged
             exit 0
@@ -98,7 +96,8 @@ let
         fi
       fi
       if [[ "$attempt" != 3 ]]; then
-        ${pkgs.coreutils}/bin/sleep "$attempt"
+        # On a new appliance the worker first has to import Authentik's own flows.
+        ${pkgs.coreutils}/bin/sleep $((attempt * 30))
       fi
     done
     record exhausted "$phase" "$code"
@@ -158,13 +157,7 @@ in
       requires = [ "nas-authentik-blueprints.service" ];
       after = [ "nas-authentik-blueprints.service" ];
       unitConfig.ConditionPathExists = lib.mkOverride 900 [ effectivePath authentikEnvironment ];
-      environment = {
-        # mkOverride 900 matches the audited overlay priority above and keeps
-        # this definition winning over the identical base PYTHONPATH without
-        # reintroducing mkForce.
-        PYTHONPATH = lib.mkOverride 900 (toString v2Source);
-        AUTHENTIK_BLUEPRINTS_DIR = blueprintDir;
-      };
+      environment.AUTHENTIK_BLUEPRINTS_DIR = blueprintDir;
       serviceConfig = {
         ExecStart = lib.mkOverride 900 reconcileScript;
         EnvironmentFile = [ authentikEnvironment "-${nasInternal.authentikUnlockedEnvironmentFile}" ];

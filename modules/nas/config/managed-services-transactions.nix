@@ -13,6 +13,8 @@ let
   systemdManifestPath = "${systemdProjectionPath}/manifest.json";
   systemdStatePath = "/run/nas-control/systemd-reconciled.json";
   budgetFile = "/run/nas-control/apply-budget.json";
+  currentLink = "/run/nas-control/current";
+  appliedLink = "/run/nas-control/applied";
   guardStateDir = "/run/nas-control/rollback-guard";
   guardCurrentFile = "${guardStateDir}/current-guard-unit";
   firewalldProjectionPath = "/run/nas-control/firewalld";
@@ -77,6 +79,16 @@ let
     ${pkgs.systemd}/bin/systemctl stop nas-managed-services-reconcile.service >/dev/null 2>&1 || true
     ${pkgs.systemd}/bin/systemctl stop 'nas-v2-apply-rollback-*.timer' >/dev/null 2>&1 || true
 
+    # The restart below applies everything that is pending.
+    ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg reconcilePendingPath}
+
+    # The generated files go back first: status, portal, backup and identity
+    # must describe what runs, whatever becomes of the desired state.
+    if [ -L ${lib.escapeShellArg appliedLink} ]; then
+      ${nasInternal.nasV2}/bin/nas-v2 generation select \
+        --path ${lib.escapeShellArg appliedLink} --current ${lib.escapeShellArg currentLink} >/dev/null
+    fi
+
     # Prefer the exact compiled revision. If compilation failed before plan.json
     # was materialized, HEAD is the revision recorded under the authority lock.
     failed_head=""
@@ -95,18 +107,21 @@ let
       restore_args+=(--failed-commit "$failed_head")
     fi
 
-    if "''${restore_args[@]}"; then
-      # restore-applied refuses to overwrite a newer desired edit. In either
-      # case, restart once: restored state needs reprojection, while a newer
-      # edit needs its own finite transaction.
-      ${pkgs.systemd}/bin/systemctl restart nas-managed-services-reconcile.service
-      exit 0
+    # An edit that does not compile has no revision; its digest tells it apart
+    # from a newer edit.
+    attempted="$(${pkgs.jq}/bin/jq -r '.desiredSha256 // empty' ${lib.escapeShellArg budgetFile} 2>/dev/null || true)"
+    if [ -n "$attempted" ]; then
+      restore_args+=(--attempted "$attempted")
     fi
 
     # A missing applied revision is an unsafe history state, not a reason to
-    # guess at native cleanup. Bootstrap creation above makes this unreachable
-    # for a valid first transaction; leave all state untouched and fail closed.
-    exit 1
+    # guess at native cleanup: fail and leave all state untouched.
+    outcome="$("''${restore_args[@]}")"
+    printf '%s\n' "$outcome"
+    if [ "$(${pkgs.jq}/bin/jq -r .retry <<<"$outcome")" = true ]; then
+      # Restored state needs reprojection and a newer edit its own transaction.
+      ${pkgs.systemd}/bin/systemctl restart nas-managed-services-reconcile.service
+    fi
   '';
   clearGuardCurrent = pkgs.writeShellScript "nas-v2-clear-current-guard" ''
     set -euo pipefail
@@ -165,6 +180,23 @@ in
     systemd.services.nas-managed-services-reconcile.environment.NAS_V2_GIT_BIN = "${pkgs.git}/bin/git";
     systemd.services.nas-managed-services-reconcile.environment.NAS_V2_APPLY_BUDGET = budgetFile;
 
+    # The pending marker for application sources. Its content keeps ack-pending
+    # from clearing it: a source is not part of the desired revision.
+    systemd.services.nas-managed-services-source-dirty = {
+      description = "Queue Managed Services V2 reconciliation after a source change";
+      # An upload can trigger this many times in a row.
+      unitConfig.StartLimitIntervalSec = 0;
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = "${pkgs.util-linux}/bin/flock -x /run/lock/nas-secrets.lock ${pkgs.bash}/bin/bash -c 'if test -e ${nasInternal.secretRoot}/ready; then echo source > ${reconcilePendingPath}; fi'";
+        NoNewPrivileges = true;
+        PrivateTmp = true;
+        ProtectHome = true;
+        ProtectSystem = "strict";
+        ReadWritePaths = [ "/run/nas-control" "/run/lock" ];
+      };
+    };
+
     # Convert edge-triggered desired-state notifications into a level-triggered
     # pending marker. systemd.path rechecks PathExists when the oneshot exits,
     # so an edit that arrives while reconciliation is active cannot be lost.
@@ -198,11 +230,18 @@ in
       Unit = "nas-managed-services-reconcile.service";
     };
 
-    # Arm rollback before compilation. Remove the previous plan first so a
-    # compile failure cannot accidentally identify an older invocation as the
-    # failed revision.
+    # An interrupted apply first restores the units that it changed.
+    systemd.services.nas-managed-services-reconcile.serviceConfig.TimeoutStopSec = "10min";
+
+    # Arm rollback before compilation. Remove the previous plan and budget first
+    # so a compile failure cannot accidentally identify an older invocation as
+    # the failed revision. The pending marker goes too, whatever the outcome:
+    # this run reads everything that was written before it, and an edit that
+    # arrives from now on writes a new marker. A marker that outlived a failure
+    # would start this unit again at once, until systemd gives up on the path.
     systemd.services.nas-managed-services-reconcile.preStart = lib.mkBefore ''
-      ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg planPath}
+      ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg planPath} ${lib.escapeShellArg budgetFile} \
+        ${lib.escapeShellArg reconcilePendingPath}
       # Establish a real pre-mutation applied revision before the guard can
       # observe a first-boot failure. The apply repeats this check
       # under the authority lock before committing the desired revision.
@@ -271,10 +310,11 @@ in
       # started yet (bootstrap), it will read the newly generated import when it
       # starts, so no deferred V2 reload unit is necessary.
       if ${pkgs.systemd}/bin/systemctl is-active --quiet caddy.service; then
+        # Without --force Caddy keeps an unchanged configuration, and with it
+        # the open connections of every application.
         ${caddyPackage}/bin/caddy reload \
           --config ${lib.escapeShellArg caddyActivePath} \
-          --adapter caddyfile \
-          --force
+          --adapter caddyfile
       fi
 
       ${lib.escapeShellArgs historyArgs} mark-applied --commit "$desired_head"
@@ -294,6 +334,9 @@ in
         cancel
       ${clearGuardCurrent} "$guard_unit"
       ${lib.escapeShellArgs historyArgs} clear-previous-applied
+      # Last, so that a rollback always finds the generation before this one.
+      ${nasInternal.nasV2}/bin/nas-v2 generation select \
+        --path ${lib.escapeShellArg currentLink} --current ${lib.escapeShellArg appliedLink} >/dev/null
     '';
   };
 }

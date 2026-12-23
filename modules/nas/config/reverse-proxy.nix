@@ -2,11 +2,11 @@
 
 let
   inherit (nasInternal)
+    adminGroupPattern
     appliancePages
     authentikPort
     authentikOutpostPort
-    authentikCsp
-    authentikCookieHeaders
+    authentikRoutes
     caddyAdminAddress
     caddyForwardAuth
     caddyLog
@@ -15,7 +15,6 @@ let
     siteHost
     siteOrigin
   ;
-  authentikPathNoSlash = lib.removeSuffix "/" cfg.identity.authentikPath;
 in
 {
   config.services.caddy = {
@@ -32,7 +31,9 @@ in
       header {
         -Server
         -X-Powered-By
-        Strict-Transport-Security "max-age=31536000"
+        # The certificate authority is new after a reinstallation. A browser that
+        # remembers this header then offers no way past the warning.
+        Strict-Transport-Security "max-age=86400"
         X-Content-Type-Options "nosniff"
         Referrer-Policy "no-referrer"
         Permissions-Policy "camera=(), microphone=(), geolocation=()"
@@ -65,40 +66,25 @@ in
           header_down Location "^http://127.0.0.1:${toString authentikPort}${cfg.identity.authentikPath}(.*)$" "${siteOrigin}${cfg.identity.authentikPath}$1"
         }
       }
-      handle ${authentikPathNoSlash} {
-        redir * ${cfg.identity.authentikPath}
-      }
-      @authentikUi path ${cfg.identity.authentikPath}*
-      handle @authentikUi {
-        header ?Content-Security-Policy ${builtins.toJSON authentikCsp}
-        reverse_proxy 127.0.0.1:${toString authentikPort} {
-          ${authentikCookieHeaders}
-          header_up X-Authentik-Csrf {vars.authentik_csrf}
-          header_up Host {http.request.host}
-          header_up X-Forwarded-Proto https
-          header_up X-Forwarded-For {remote_host}
-        }
-      }
-      @authentikFlows path /flows/*
-      handle @authentikFlows {
-        header ?Content-Security-Policy ${builtins.toJSON authentikCsp}
-        uri replace /flows ${cfg.identity.authentikPath}flows
-        reverse_proxy 127.0.0.1:${toString authentikPort} {
-          ${authentikCookieHeaders}
-          header_up Host {http.request.host}
-          header_up X-Forwarded-Proto https
-          header_up X-Forwarded-For {remote_host}
-        }
-      }
+      ${authentikRoutes { csrf = "header_up X-Authentik-Csrf {vars.authentik_csrf}"; }}
       # Managed Services V2 adds the routes of the applications.
       ${lib.concatMapStringsSep "\n" (page: page.handler) appliancePages}
-      # Keep the already-issued setup capability usable across the final Caddy
+      # Keep the setup job of the open wizard page usable across the final Caddy
       # transition. The setup service is absent after the subsequent reboot.
       handle /setup/api/first-start/job {
         reverse_proxy unix//run/nas-setup-api/setup.sock
       }
       handle /setup/api/reboot {
         reverse_proxy unix//run/nas-setup-api/setup.sock
+      }
+      # A page that lost its capability asks for a new one here.
+      handle /setup/api/first-start/resume {
+        route {
+          ${caddyForwardAuth}
+          @missingSetupResumeAdmin not header_regexp Remote-Groups ${adminGroupPattern}
+          respond @missingSetupResumeAdmin 403
+          reverse_proxy unix//run/nas-setup-api/setup.sock
+        }
       }
       handle /settings/syncthing {
         route {
@@ -126,7 +112,7 @@ in
         tls internal
         header {
           -Server
-          Strict-Transport-Security "max-age=31536000"
+          Strict-Transport-Security "max-age=86400"
           X-Content-Type-Options "nosniff"
           Referrer-Policy "no-referrer"
         }

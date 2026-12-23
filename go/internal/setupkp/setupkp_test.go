@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -64,5 +65,25 @@ func TestMoveAsideCollisionKeepsBothDatabases(t *testing.T) {
 		if err != nil || string(data) != want {
 			t.Fatalf("database %s changed: %v", p, err)
 		}
+	}
+}
+
+func TestEncryptedDatasetNeedsItsOwnDatabase(t *testing.T) {
+	path, err := syspath.NewAbs(filepath.Join(t.TempDir(), "secrets.kdbx"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := Database{Path: path, Owner: usersGroup, Runner: prepareOnlyRunner{t: t}, Escalate: true}
+	pw, err := secret.NewKeePassPassword(secret.FromBytes([]byte("example fixture password")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pw.Destroy()
+	_, err = db.VerifyOrCreate(context.Background(), Create, pw, nil, DatasetEncrypted)
+	if err == nil || !strings.Contains(err.Error(), "Copy the database of the system") {
+		t.Fatalf("a new database cannot hold the key of an existing dataset: %v", err)
+	}
+	if _, err := os.Stat(path.String()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("database created: %v", err)
 	}
 }

@@ -123,16 +123,15 @@ class UpdateApplyAdmissionTests(unittest.TestCase):
         self.assertIn("Persistent deployment requires NAS_UPDATE_EXTERNAL_PROBE_COMMAND_JSON", result.stderr)
         self.assert_no_deployment()
 
-    def test_enabled_application_already_down_refuses_apply_before_build(self) -> None:
+    def test_application_already_down_does_not_stop_the_update(self) -> None:
         result = self.apply(
             probe=[str(self.probe)],
             start_units=["copyparty.service", "syncthing.service"],
             active=["syncthing.service"],
         )
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("not active: copyparty.service", result.stderr)
-        self.assertIn("Refusing to apply", result.stderr)
-        self.assert_no_deployment()
+        self.assertEqual(result.returncode, 99, result.stdout + result.stderr)
+        self.assertIn("already down and are not checked after the update: copyparty.service", result.stderr)
+        self.assertIn("nix", self.calls())
 
     def test_copyparty_turned_off_in_v2_reaches_the_build(self) -> None:
         result = self.apply(

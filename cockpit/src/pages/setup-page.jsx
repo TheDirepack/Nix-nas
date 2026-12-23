@@ -33,7 +33,7 @@ export function SetupPage({data, mutate, busy}) {
             </Button>
           </Form>
         ) : null}
-        {!model.complete ? (
+        {!model.complete && data?.protectedReady !== true ? (
           <Button component="a" href="/setup/" target="_top">
             Open setup wizard
           </Button>

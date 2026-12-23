@@ -35,7 +35,7 @@ class BlueprintConvergenceTests(unittest.TestCase):
                 current = root / "current"
                 current.symlink_to(first)
                 records = root / "records"
-                rendered = template.replace("/run/nas-control/current", shlex.quote(str(current)))
+                rendered = template.replace("/run/nas-control/applied", shlex.quote(str(current)))
                 rendered = rendered.replace("${v2Go}", "fixture_v2")
                 rendered = rendered.replace("${pkgs.util-linux}/bin/runuser", "fixture_runuser")
                 rendered = rendered.replace("${pkgs.coreutils}/bin/sleep", ":")

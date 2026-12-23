@@ -262,14 +262,15 @@ in
           for secret in ${lib.escapeShellArgs ([ cfg.backup.passwordFile ] ++ lib.optional (!usesLocalRepository) cfg.backup.repositoryFile)}; do
             [[ -s "$secret" ]] || { echo "The backup cannot run: $secret is missing or empty" >&2; exit 1; }
           done
-          # A power cut leaves the snapshots of the interrupted run.
-          ${v2BackupCleanup}
           backup_stage=${lib.escapeShellArg backupStage}
           test ! -L "$backup_stage"
           install -d -m 0700 "$backup_stage"
           # One broken part must not stop the backup of the rest. Each failure is
           # listed here, and backupComplete then fails the unit.
           : > ${lib.escapeShellArg backupFailures}
+          # A power cut leaves the snapshots of the interrupted run.
+          ${v2BackupCleanup} \
+            || echo "The snapshots or dumps of an earlier run could not be removed" >> ${lib.escapeShellArg backupFailures}
           # Without the KeePass database nothing else can be opened.
           [[ -s ${lib.escapeShellArg cfg.secrets.keepassDatabase} ]] \
             || echo ${lib.escapeShellArg "${cfg.secrets.keepassDatabase} is missing"} >> ${lib.escapeShellArg backupFailures}
@@ -309,8 +310,11 @@ in
         backupCleanupCommand = ''
           #!${pkgs.runtimeShell}
           set -euo pipefail
-          ${v2BackupCleanup}
+          status=0
+          ${v2BackupCleanup} || status=$?
+          # The dumps are plain copies of private data.
           rm -rf ${lib.escapeShellArg backupStage}
+          exit "$status"
         '';
         # schedules.nix has the timer; it runs only while the NAS is unlocked.
         timerConfig = null;
@@ -338,7 +342,6 @@ in
 
     systemd.services.nas-backup-authentik-dump = {
       description = "Create a consistent copy of the Authentik database";
-      onFailure = failureAlert;
       requires = [ "postgresql.service" ];
       after = [ "postgresql.service" ];
       serviceConfig = {
@@ -350,7 +353,6 @@ in
 
     systemd.services.nas-backup-copyparty-dump = {
       description = "Create consistent copies of the CopyParty databases";
-      onFailure = failureAlert;
       serviceConfig = {
         Type = "oneshot";
         ExecStart = copypartyDump;

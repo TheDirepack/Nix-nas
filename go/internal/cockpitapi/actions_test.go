@@ -87,7 +87,7 @@ func TestHostActionAdmitsWithoutHoldingTheWorkerLockAndReportsFailure(t *testing
 	_, err = env.app.RunAction(action(t, "protected-restart"))
 	wantError(t, err, "Operation failed")
 	starts := env.host.callsFor("systemctl", "start")
-	if len(starts) != 1 || starts[0].argv[2] != "nas-protected-restart.service" || starts[0].opts.Timeout != 300*time.Second {
+	if len(starts) != 1 || starts[0].argv[2] != "nas-protected-restart.service" || starts[0].opts.Timeout != 1200*time.Second {
 		t.Fatalf("starts %v", starts)
 	}
 }

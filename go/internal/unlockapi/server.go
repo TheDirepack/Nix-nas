@@ -288,11 +288,13 @@ type Throttle struct {
 	running  bool
 	failures int
 	until    time.Time
+	// The answer to a failed attempt can get lost.
+	lastFailure string
 }
 
 /*@
 pred ThrottleInv(t *Throttle) {
-	acc(&t.failures) && acc(&t.until) && acc(&t.running, 1/2) &&
+	acc(&t.failures) && acc(&t.until) && acc(&t.lastFailure) && acc(&t.running, 1/2) &&
 	(!t.running ==> acc(&t.running, 1/2)) && 0 <= t.failures && t.failures <= maxFailures
 }
 
@@ -360,6 +362,30 @@ func (t *Throttle) Busy() (res bool) {
 	defer t.mu.Unlock()
 	// @ unfold ThrottleInv{t}()
 	res = t.running
+	// @ fold ThrottleInv{t}()
+	return res
+}
+
+// SetLastFailure keeps the reason of a failed attempt for the page, which can
+// lose the answer: an unlock restarts the sign-in service.
+// @ requires acc(t.Ready(), _)
+func (t *Throttle) SetLastFailure(reason string) {
+	// @ unfold acc(t.Ready(), _)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	// @ unfold ThrottleInv{t}()
+	t.lastFailure = reason
+	// @ fold ThrottleInv{t}()
+}
+
+// LastFailure is the reason of the last failed attempt.
+// @ requires acc(t.Ready(), _)
+func (t *Throttle) LastFailure() (res string) {
+	// @ unfold acc(t.Ready(), _)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	// @ unfold ThrottleInv{t}()
+	res = t.lastFailure
 	// @ fold ThrottleInv{t}()
 	return res
 }
@@ -487,10 +513,11 @@ type Server struct {
 }
 
 type statusDocument struct {
-	Busy              bool `json:"busy"`
-	Locked            bool `json:"locked"`
-	RetryAfterSeconds int  `json:"retryAfterSeconds"`
-	SetupComplete     bool `json:"setupComplete"`
+	Busy              bool   `json:"busy"`
+	Locked            bool   `json:"locked"`
+	RetryAfterSeconds int    `json:"retryAfterSeconds"`
+	SetupComplete     bool   `json:"setupComplete"`
+	LastFailure       string `json:"lastFailure"`
 }
 
 type unlockedDocument struct {
@@ -545,6 +572,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, statusDocument{
 			Busy: s.Throttle.Busy(), Locked: s.Host.Locked(),
 			RetryAfterSeconds: s.Throttle.RetryAfter(time.Now()), SetupComplete: s.Host.SetupComplete(),
+			LastFailure: s.Throttle.LastFailure(),
 		}, 0)
 	case activationRoute(r.Method, r.URL.Path, r.URL.RawQuery):
 		s.activate(w, r)
@@ -603,6 +631,7 @@ func (s *Server) activate(w http.ResponseWriter, r *http.Request) {
 	result := s.Activator.Activate(context.WithoutCancel(r.Context()), req.Password())
 	req.Destroy()
 	completedAt := time.Now()
+	s.Throttle.SetLastFailure("")
 	switch result.Outcome {
 	case Activated, CommitCleanupFailed:
 		slot.Release(true, completedAt)
@@ -613,6 +642,7 @@ func (s *Server) activate(w http.ResponseWriter, r *http.Request) {
 		slot.Release(false, completedAt)
 		writeError(w, reject(result.Outcome.status(), result.message()))
 	case ActivationFailed, RecoveryRequired, RolledBack, RollbackIncomplete, TimedOut:
+		s.Throttle.SetLastFailure(result.message())
 		// The password was accepted; only refused passwords earn a delay.
 		s.Host.RestoreLockedIdentity(context.WithoutCancel(r.Context()))
 		slot.abandon()

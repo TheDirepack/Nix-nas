@@ -74,8 +74,9 @@ esac
 	if err != nil || len(result.Paths) != 1 || result.Paths[0] != artifact {
 		t.Fatalf("unexpected native dump result: %+v, %v", result, err)
 	}
-	if _, err := runtime.prepare(t.Context()); err == nil || !strings.Contains(err.Error(), "cleanup is required") {
-		t.Fatalf("expected retained cleanup requirement, got %v", err)
+	// A cleanup that did not happen must not stop the next backup.
+	if result, err := runtime.prepare(t.Context()); err != nil || len(result.NativeDumps) != 1 {
+		t.Fatalf("second preparation: %+v, %v", result, err)
 	}
 	if _, err := runtime.clean(t.Context()); err != nil {
 		t.Fatal(err)
@@ -87,7 +88,7 @@ esac
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "restart nas-v2-export.service\nstop nas-v2-export.service\nrestart nas-v2-export.service\nstop nas-v2-export.service\n"
+	want := "restart nas-v2-export.service\nstop nas-v2-export.service\nrestart nas-v2-export.service\nrestart nas-v2-export.service\nstop nas-v2-export.service\n"
 	if string(log) != want {
 		t.Fatalf("unexpected preparation and cleanup order: %s", log)
 	}
@@ -300,6 +301,24 @@ fi
 	}
 }
 
+func TestBackupCleanupAcceptsTheUnitOfARemovedApplication(t *testing.T) {
+	runtime := backupFixture(t)
+	resource := backupResourceFixture(runtime, "export")
+	if err := os.MkdirAll(resource.NativeDump.ArtifactPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	state := backupRuntimeState{SchemaVersion: 1, Snapshots: []backupSnapshot{},
+		NativeDumps: []stagedNativeDump{{nativeDump: *resource.NativeDump, Source: resource.ID}}}
+	if err := runtime.persist(state); err != nil {
+		t.Fatal(err)
+	}
+	runtime.systemctl = writeBackupTool(t, "echo 'Unit not loaded.' >&2\nexit 5\n")
+	if _, err := runtime.clean(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	backupPathsAbsent(t, resource.NativeDump.ArtifactPath, runtime.state)
+}
+
 func TestBackupRuntimeRetainsPendingWriterAcrossFailures(t *testing.T) {
 	for _, mode := range []string{"stop fails", "parent deadline", "cleanup canceled"} {
 		t.Run(mode, func(t *testing.T) {
@@ -363,9 +382,6 @@ test "$NAS_TEST_BACKUP_MODE" = retry
 			raw, err := os.ReadFile(filepath.Join(artifact, "dump"))
 			if err != nil || string(raw) != "partial" {
 				t.Fatalf("writer data was removed: %q, %v", raw, err)
-			}
-			if _, err := runtime.prepare(t.Context()); err == nil || !strings.Contains(err.Error(), "cleanup is required") {
-				t.Fatalf("another prepare was allowed: %v", err)
 			}
 			t.Setenv("NAS_TEST_BACKUP_MODE", "retry")
 			for range 2 {

@@ -263,6 +263,10 @@ func (d *Database) VerifyOrCreate(ctx context.Context, mode Mode, pw secret.KeeP
 		}
 		return result(Existing, nil), nil
 	}
+	if !present && dataset == DatasetEncrypted {
+		return Result{}, fmt.Errorf("The managed ZFS dataset is encrypted with a key that a KeePassXC database holds, but %s does not exist. "+
+			"Copy the database of the system that created the dataset there, then retry with its password", d.Path)
+	}
 	if present && dataset.holdsKey() {
 		if err := d.opens(ctx, pw); err != nil {
 			return Result{}, fmt.Errorf("The managed ZFS dataset is already encrypted with a key held in %s. "+

@@ -10,18 +10,9 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/staterule"
 )
 
-func hasCapturedDatabase(manifest *Manifest) bool {
-	for _, entry := range manifest.Entries {
-		if entry.Status == StatusCaptured && entry.Kind == KindDatabase {
-			return true
-		}
-	}
-	return false
-}
-
 // restoreDrift reports whether any authority differs from the bundle. A
 // restore of identical state would otherwise capture a rollback, quiesce
-// services and reload databases for no change.
+// services for no change.
 func (m *Manager) restoreDrift(staging *Staging, manifest *Manifest) (bool, error) {
 	registry, err := m.registryByName()
 	if err != nil {
@@ -33,18 +24,6 @@ func (m *Manager) restoreDrift(staging *Staging, manifest *Manifest) (bool, erro
 			return false, err
 		}
 		switch {
-		case entry.Status == StatusCaptured && authority.Kind() == KindDatabase:
-			active, err := m.unitActive("postgresql.service")
-			if err != nil || !active {
-				return true, err
-			}
-			digest, err := m.fn.databaseDigest()
-			if err != nil {
-				return false, err
-			}
-			if entry.ComparisonDigest == nil || digest != entry.ComparisonDigest.String() {
-				return true, nil
-			}
 		case entry.Status == StatusCaptured:
 			exists, err := pathExists(authority.Source())
 			if err != nil || !exists {
@@ -158,7 +137,7 @@ func (m *Manager) restoreBundle(bundle string, options RestoreOptions) (RestoreR
 			return err
 		}
 		applyManifest = restoreManifestForNetworkPolicy(manifest, networkChange)
-		if err := m.pruneRollbacks(); err != nil {
+		if err := m.pruneRollbacks(bundle); err != nil {
 			return err
 		}
 		rollback = filepath.Join(m.cfg.RollbackRoot, "rollback-"+strconv.FormatInt(m.now().Unix(), 10)+"-"+randomHex(4)+".tar.gz")
@@ -216,12 +195,6 @@ func (m *Manager) restoreBundle(bundle string, options RestoreOptions) (RestoreR
 			return err
 		}
 		stateMutated = true
-		// pg_restore fails against a stopped server.
-		if hasCapturedDatabase(manifest) {
-			if _, err := m.systemctl(true, "start", "postgresql.service"); err != nil {
-				return err
-			}
-		}
 		if err := m.fn.applyExtracted(staging, applyManifest, options.RestoreAbsence); err != nil {
 			return err
 		}
@@ -242,7 +215,7 @@ func (m *Manager) restoreBundle(bundle string, options RestoreOptions) (RestoreR
 	if original != nil {
 		return RestoreResult{}, m.compensate(original, stateMutated, rollback, snapshot, networkChange)
 	}
-	if err := m.pruneRollbacks(); err != nil {
+	if err := m.pruneRollbacks(bundle); err != nil {
 		fmt.Fprintf(os.Stderr, "warning: the state is restored, but old rollback bundles were not removed: %v\n", err)
 	}
 	return RestoreResult{OK: true, RestoreID: restoreID, RollbackBundle: rollback, Restored: bundle}, nil
@@ -316,14 +289,11 @@ func (m *Manager) applyRollback(rollback string, snapshot UnitSnapshot, networkC
 	if err != nil {
 		return err
 	}
-	// The rollback quiesce stopped PostgreSQL, so start it before applying a
-	// bundle that restores a database authority.
-	if hasCapturedDatabase(staging.manifest) {
-		if _, err := m.systemctl(true, "start", "postgresql.service"); err != nil {
-			return err
-		}
+	manifest := restoreManifestForNetworkPolicy(staging.manifest, networkChange)
+	if err := m.fn.applyExtracted(staging, manifest, true); err != nil {
+		return err
 	}
-	if err := m.fn.applyExtracted(staging, restoreManifestForNetworkPolicy(staging.manifest, networkChange), true); err != nil {
+	if err := m.fn.verifyRestored(staging, manifest); err != nil {
 		return err
 	}
 	return m.fn.reapplyConsumers(snapshot)

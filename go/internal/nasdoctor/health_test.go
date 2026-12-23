@@ -2,8 +2,10 @@ package nasdoctor
 
 import (
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/backupstatus"
 )
@@ -23,6 +25,11 @@ func TestHealthChecksReportTheRunningMachine(t *testing.T) {
 		{d.poolCheck, "tank\tONLINE\t93%\n", 0, Warning, "93% full"},
 		{d.poolCheck, "", 0, Info, ""},
 		{d.poolCheck, "", 1, Indeterminate, ""},
+		{d.datasetCheck, "yes\navailable\n", 0, OK, ""},
+		{d.datasetCheck, "yes\n-\n", 0, OK, ""},
+		{d.datasetCheck, "no\nunavailable\n", 0, Info, ""},
+		{d.datasetCheck, "no\navailable\n", 0, Critical, ""},
+		{d.datasetCheck, "", 1, Critical, ""},
 		{d.unitCheck, "", 0, OK, ""},
 		{d.unitCheck, "a.service loaded failed failed A\nb.service loaded failed failed B\n", 0, Warning, "a.service, b.service"},
 		{d.unitCheck, "", 1, Indeterminate, ""},
@@ -33,30 +40,61 @@ func TestHealthChecksReportTheRunningMachine(t *testing.T) {
 		}
 	}
 	d.freePercent = func(string) (uint64, error) { return 9, nil }
-	if got := d.spaceCheck(); got.Status != Warning {
+	if got := d.spaceCheck("/boot"); got.Status != Warning {
 		t.Errorf("low space: %+v", got)
 	}
 	d.freePercent = func(string) (uint64, error) { return 0, errors.New("no statfs") }
-	if got := d.spaceCheck(); got.Status != Indeterminate {
+	if got := d.spaceCheck("/boot"); got.Status != Indeterminate {
 		t.Errorf("unknown space: %+v", got)
 	}
 }
 
-func TestBackupCheckFollowsTheRecordedRuns(t *testing.T) {
+func TestMissingPoolIsCriticalAfterSetup(t *testing.T) {
+	d, _ := fixture(t)
+	d.cfg.Pool = "tank"
+	d.run = compiler("other\tONLINE\t4%\n", 0, "")
+	if got := d.poolCheck(); got.Status != OK {
+		t.Errorf("before setup: %+v", got)
+	}
+	write(t, d.cfg.SetupState, "{}")
+	if got := d.poolCheck(); got.Status != Critical || text(got.Detail) != "tank is not imported" {
+		t.Errorf("after setup: %+v", got)
+	}
+}
+
+func TestUnfinishedUpdateIsCritical(t *testing.T) {
+	d, root := fixture(t)
+	d.cfg.UpdateRecovery = filepath.Join(root, "marker")
+	if got := d.updateChecks(); got != nil {
+		t.Errorf("no update: %+v", got)
+	}
+	write(t, d.cfg.UpdateRecovery, `{"reason":"power"}`)
+	if got := d.updateChecks(); len(got) != 1 || got[0].Status != Critical || text(got[0].Detail) != "power" {
+		t.Errorf("unfinished: %+v", got)
+	}
+}
+
+func TestBackupCheckReportsEveryProblem(t *testing.T) {
+	d, _ := fixture(t)
 	row := func(id, state string) backupstatus.Row { return backupstatus.Row{ID: id, State: state, Label: id} }
-	for want, status := range map[Status]backupstatus.Status{
-		OK:      {Rows: []backupstatus.Row{row("repository", "attention"), row("last-backup", "ok"), row("replication", "ok")}},
-		Info:    {Rows: []backupstatus.Row{row("last-backup", "unavailable"), row("replication", "ok")}},
-		Warning: {Rows: []backupstatus.Row{row("last-backup", "unavailable"), row("replication", "attention")}},
-	} {
-		if got := backupCheck(status); got.Status != want {
-			t.Errorf("want %s: %+v", want, got)
+	record := &backupstatus.Record{}
+	expect := func(name string, status backupstatus.Status, want Status) {
+		t.Helper()
+		if got := d.backupCheck(status); got.Status != want {
+			t.Errorf("%s: want %s: %+v", name, want, got)
 		}
 	}
-	if got := backupCheck(backupstatus.Status{Error: "no policy"}); got.Status != Warning {
-		t.Errorf("unreadable policy: %+v", got)
-	}
-	if got := backupCheck(backupstatus.Status{}); got.Status != Info {
-		t.Errorf("nothing configured: %+v", got)
-	}
+	healthy := backupstatus.Status{Rows: []backupstatus.Row{row("last-backup", "ok"), row("replication", "ok"), row("independent-restore", "unavailable")}}
+	never := backupstatus.Status{Rows: []backupstatus.Row{row("last-backup", "unavailable")}}
+	running := backupstatus.Status{Rows: never.Rows, LastBackup: record}
+	expect("healthy", healthy, OK)
+	expect("no second copy", backupstatus.Status{Rows: append(healthy.Rows, row("user-files", "attention"))}, Warning)
+	expect("failed", backupstatus.Status{Rows: []backupstatus.Row{row("replication", "attention")}}, Critical)
+	expect("no policy", backupstatus.Status{Error: "no policy"}, Warning)
+	expect("new appliance", never, Info)
+	write(t, d.cfg.SetupState, "{}")
+	expect("just set up", never, Info)
+	d.now = func() time.Time { return time.Now().Add(firstBackupDeadline + time.Hour) }
+	expect("never ran", never, Critical)
+	expect("running now", running, Info)
 }

@@ -258,6 +258,10 @@
 
 https://office.nas.test {
   tls internal
+  header {
+    -Server
+    ?X-Content-Type-Options "nosniff"
+  }
   # A top-level route sorts after redir, so canonical redirects would answer
   # probes first. Matching handle blocks run in source order; keep this before them.
   @nas_probe expression `{method} == "TRACE" || {method} == "TRACK" || ({method} == "OPTIONS" && {header.Max-Forwards} != "")`
@@ -349,6 +353,10 @@ https://office.nas.test {
 
 https://share.nas.test {
   tls internal
+  header {
+    -Server
+    ?X-Content-Type-Options "nosniff"
+  }
   # A top-level route sorts after redir, so canonical redirects would answer
   # probes first. Matching handle blocks run in source order; keep this before them.
   @nas_probe expression `{method} == "TRACE" || {method} == "TRACK" || ({method} == "OPTIONS" && {header.Max-Forwards} != "")`
@@ -586,6 +594,11 @@ Pull=missing
 Network=nas-v2-net-camera.network
 ReadOnly=true
 NoNewPrivileges=true
+
+[Service]
+TimeoutStartSec=900
+Restart=on-failure
+RestartSec=10
 -- @ROOT@/runtime/systemd/quadlet/nas-v2-database.container 0644 --
 [Container]
 Image=example.invalid/database:1
@@ -623,6 +636,9 @@ NetworkAlias=cache
 [Service]
 CPUQuota=50%
 MemoryMax=3000000
+TimeoutStartSec=900
+Restart=on-failure
+RestartSec=10
 -- @ROOT@/runtime/systemd/quadlet/nas-v2-media-library.volume 0644 --
 [Unit]
 Description=Volume library of Managed Services V2 application media
@@ -653,6 +669,9 @@ CPUQuota=50%
 MemoryMax=3000000
 Type=oneshot
 RemainAfterExit=yes
+TimeoutStartSec=900
+Restart=on-failure
+RestartSec=10
 -- @ROOT@/runtime/systemd/quadlet/nas-v2-media-server.container 0644 --
 [Unit]
 Description=Container server of Managed Services V2 application media
@@ -686,7 +705,9 @@ NetworkAlias=server
 [Service]
 CPUQuota=50%
 MemoryMax=3000000
+TimeoutStartSec=900
 Restart=always
+RestartSec=10
 TimeoutStopSec=120
 -- @ROOT@/runtime/systemd/quadlet/nas-v2-migrate.container 0644 --
 [Unit]
@@ -704,6 +725,8 @@ NoNewPrivileges=true
 
 [Service]
 Type=oneshot
+Restart=on-failure
+RestartSec=10
 -- @ROOT@/runtime/systemd/quadlet/nas-v2-net-camera.network 0644 --
 [Unit]
 Description=Managed Services V2 isolated network for camera
@@ -830,6 +853,8 @@ NoNewPrivileges=true
 
 [Service]
 Type=oneshot
+Restart=on-failure
+RestartSec=10
 -- @ROOT@/runtime/systemd/quadlet/nas-v2-office.container 0644 --
 [Unit]
 Description=Office
@@ -847,6 +872,9 @@ PublishPort=127.0.0.1:8090:8090/tcp
 ReadOnly=true
 NoNewPrivileges=true
 AddDevice="/dev/dri/renderD128:rw"
+
+[Service]
+TimeoutStartSec=900
 -- @ROOT@/runtime/systemd/quadlet/nas-v2-photos.container 0644 --
 [Unit]
 Description=Photos
@@ -884,6 +912,9 @@ CPUQuota=150%
 MemoryHigh=1000000
 MemoryMax=2000000
 TasksMax=64
+TimeoutStartSec=900
+Restart=on-failure
+RestartSec=10
 -- @ROOT@/runtime/systemd/quadlet/nas-v2-reports.build 0644 --
 [Unit]
 Description=Image build of Managed Services V2 application reports
@@ -925,6 +956,7 @@ NoNewPrivileges=true
 
 [Service]
 Restart=on-failure
+RestartSec=10
 -- @ROOT@/runtime/systemd/quadlet/nas-v2-snet-desk.network 0644 --
 [Unit]
 Description=Managed Services V2 isolated network for desk
@@ -1053,7 +1085,7 @@ Description=Managed Services V2 source watch for database
 
 [Path]
 PathChanged=/var/lib/nas-control/apps/database/database.container
-Unit=nas-managed-services-reconcile.service
+Unit=nas-managed-services-source-dirty.service
 TriggerLimitIntervalSec=60
 TriggerLimitBurst=100
 
@@ -1065,7 +1097,7 @@ Description=Managed Services V2 source watch for media
 
 [Path]
 PathChanged=/var/lib/nas-control/apps/media/compose.yaml
-Unit=nas-managed-services-reconcile.service
+Unit=nas-managed-services-source-dirty.service
 TriggerLimitIntervalSec=60
 TriggerLimitBurst=100
 
@@ -1078,7 +1110,7 @@ Description=Managed Services V2 source watch for reports
 [Path]
 PathChanged=/var/lib/nas-control/apps/reports/src
 PathChanged=/var/lib/nas-control/apps/reports/src/bin
-Unit=nas-managed-services-reconcile.service
+Unit=nas-managed-services-source-dirty.service
 TriggerLimitIntervalSec=60
 TriggerLimitBurst=100
 
@@ -1090,7 +1122,7 @@ Description=Managed Services V2 source watch for sensor
 
 [Path]
 PathChanged=/var/lib/nas-control/apps/sensor/domain.xml
-Unit=nas-managed-services-reconcile.service
+Unit=nas-managed-services-source-dirty.service
 TriggerLimitIntervalSec=60
 TriggerLimitBurst=100
 
@@ -1132,7 +1164,7 @@ WantedBy=timers.target
 -- @ROOT@/runtime/systemd/manifest.json 0644 --
 {
   "schemaVersion": 1,
-  "activationTimeoutSeconds": 1520,
+  "activationTimeoutSeconds": 4810,
   "ownedUnits": [
     "console.service",
     "nas-v2-activate-office-main.service",
@@ -1165,6 +1197,9 @@ WantedBy=timers.target
     "nas-v2-activate-office-main.socket",
     "nas-v2-camera.service",
     "nas-v2-database.service",
+    "nas-v2-media-cache.service",
+    "nas-v2-media-migrate.service",
+    "nas-v2-media-server.service",
     "nas-v2-media.target",
     "nas-v2-photos.service",
     "nas-v2-ready-database.service",
@@ -1203,6 +1238,13 @@ WantedBy=timers.target
     "nas-v2-reports.service": "@SHA256@",
     "nas-v2-sensor.service": "@SHA256@",
     "nas-v2-session-desk.target": "@SHA256@"
+  },
+  "members": {
+    "nas-v2-media.target": [
+      "nas-v2-media-cache.service",
+      "nas-v2-media-migrate.service",
+      "nas-v2-media-server.service"
+    ]
   },
   "links": [
     {

@@ -61,6 +61,17 @@ in
         requires = [ "nas-containers-storage-check.service" ];
         after = [ "nas-containers-storage-check.service" ];
       };
+      # Only images that lost their tag to a newer pull. A stopped application
+      # keeps its image, because its registry can be unreachable.
+      systemd.services.nas-podman-image-prune = {
+        description = "Remove Podman images that a newer pull replaced";
+        requires = [ "nas-containers-storage-check.service" ];
+        after = [ "nas-containers-storage-check.service" ];
+        serviceConfig = {
+          Type = "oneshot";
+          ExecStart = "${pkgs.podman}/bin/podman image prune --force";
+        };
+      };
     })
 
     {

@@ -170,6 +170,10 @@ func PrepareStorageIn(ctx context.Context, root string, paths []string) error {
 }
 
 func prepareStorageDir(root *os.Root, relative string, gid int) error {
+	// Changing the attributes would trigger the source watch of the application.
+	if info, err := root.Stat(relative); err == nil && info != nil && info.IsDir() && info.Mode().Perm() == 0o750 {
+		return nil
+	}
 	if err := root.MkdirAll(relative, 0o777); err != nil { // #nosec G301 -- keep inherited umask for intermediate storage parents
 		return err
 	}

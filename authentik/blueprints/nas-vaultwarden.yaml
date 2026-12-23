@@ -7,6 +7,8 @@ metadata:
 entries:
   # Vaultwarden matches accounts by e-mail address and requires a verified one.
   # Only administrators set addresses here, so all of them count as verified.
+  # Keep Authentik's system setting "Allow users to change email" off: a user
+  # who sets another person's address would get that person's vault.
   - model: authentik_providers_oauth2.scopemapping
     id: email
     identifiers:

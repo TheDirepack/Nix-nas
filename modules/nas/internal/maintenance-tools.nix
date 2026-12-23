@@ -81,11 +81,14 @@ let
       flock 9
       shopt -s nullglob
       queued=("$queue"/*.pending)
-      # A NAS that nobody unlocks must not fill the system disk.
-      while (( ''${#queued[@]} > 500 )); do
-        rm -f -- "''${queued[0]}"
-        queued=("''${queued[@]:1}")
-      done
+      # A NAS that nobody unlocks must not fill the system disk. The oldest
+      # alerts name the cause and the newest the current state.
+      excess=$(( ''${#queued[@]} - 500 ))
+      if (( excess > 0 )); then
+        echo "The alert queue is full; $excess alerts from its middle are dropped." >&2
+        rm -f -- "''${queued[@]:250:excess}"
+        queued=("''${queued[@]:0:250}" "''${queued[@]:250+excess}")
+      fi
 
       if [[ ! -r "$password_file" || ! -r "$topic_file" ]]; then
         # nas-alert-pending runs when ntfy starts after the unlock.
@@ -113,21 +116,30 @@ let
       cat > "$curl_config" <<CURL_CONFIG
 url = "http://127.0.0.1:${toString cfg.observability.ntfy.port}/$topic"
 user = "admin:$password"
-fail
+output = "/dev/null"
+write-out = "%{http_code}"
 silent
 show-error
 max-time = 15
 CURL_CONFIG
       for pending in "''${queued[@]}"; do
         IFS= read -r title < "$pending"
-        tail -n +2 "$pending" | curl --config "$curl_config" \
+        status="$(tail -n +2 "$pending" | curl --config "$curl_config" \
           --header "Title: $title" \
           --header "Tags: warning" \
-          --data-binary @- || {
-          echo "ntfy did not accept the alert; it stays queued." >&2
-          [[ "''${1:-}" == --flush ]] || systemctl start --no-block nas-alert-pending.service
-          exit 1
-        }
+          --data-binary @-)" || status=000
+        case "$status" in
+          2??) ;;
+          400 | 413 | 422)
+            # ntfy never accepts this message, and it must not hold back the others.
+            echo "ntfy refused an alert (HTTP $status): $title" >&2
+            ;;
+          *)
+            echo "ntfy did not accept the alert (HTTP $status); it stays queued." >&2
+            [[ "''${1:-}" == --flush ]] || systemctl start --no-block nas-alert-pending.service
+            exit 1
+            ;;
+        esac
         rm -f -- "$pending"
       done
     '';

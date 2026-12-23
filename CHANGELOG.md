@@ -35,6 +35,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Breaking:** ntfy has its own address, `https://<nas-hostname>:2443/`. It cannot run below a path, so `/notifications` never worked and now redirects. The option is `nas.observability.ntfy.publicPort`.
 - **Breaking:** `nas.autoUpdate.apply` requires `nas.update.allowedSigners`.
 - **Breaking:** `nas-v2 --admin-group`, `nas-cockpit-api first-start` and `managed-service`, and the name `nas-identity-sync sync` are gone. Use `sync-syncthing` for the last.
+- A container gets `Restart=on-failure` unless `runtime.restart` says otherwise, and has 15 minutes for its first start, which downloads the image. A virtual machine that ignores the shutdown request is powered off after three minutes.
+- The runtime `systemd` admits only services, sockets and targets, and service IDs that start with `nas-` are reserved.
+- Browsers remember for one day instead of one year that the NAS uses HTTPS, so a lost certificate does not lock them out.
+- The installed zone guard only warns about other active firewall zones; it no longer stops the NAS.
+- `nas-state` contains no code for database bundles any more. No installed registry used it.
+- The setup page follows its job in one place, keeps its authorization while it is open, and signs in again when the session ended.
 - `nas-update` no longer runs a script of the fetched revision as `root`, and refuses an `http://` or `git://` upstream (#240).
 
 ### Added
@@ -45,7 +51,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `nas.observability.ntfy.upstreamBaseUrl` enables push messages to iPhones. It is off by default, because it sends a hash of the topic to an outside server.
 - SMART monitoring of the disks with alerts, and alerts for a UPS on battery.
 - The Backup card says when the shares and personal folders have no second copy. Restic does not save them.
-- `nas-doctor` reports failed units, unhealthy ZFS pools, a full system disk, and backups that failed or are too old.
+- `nas-doctor` reports failed units, unhealthy ZFS pools, a missing NAS dataset, a full system disk, unfinished updates, and backups that failed, never ran or are too old. It runs every day while the NAS is unlocked and sends an alert for a critical finding.
+- Images that a newer pull replaced are removed every week.
+- The unlock page keeps the password when another operation is running, and says why the last attempt failed.
+- Cockpit shows when updates were last checked, and which application file cannot be read.
 - `nas.backup.prune`: set it to `false` for an append-only backup repository, which another machine prunes (#409).
 
 ### Security
@@ -73,6 +82,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `nas-update` rolls back when a check after the activation fails, restores the application, CopyParty and network settings with the system, and keeps a record while it runs. A power cut during an update is reported instead of forgotten.
+- The recovery guide restores the Authentik database before the first unlock. In the old order nobody could sign in at `/unlock/`.
+- An application that cannot start after a boot stays off and is named; the others run. An edit of a source outside the YAML files is applied when it changes, and a refused source is refused when you save.
+- A version of the applications that is still in use is not pruned, and restoring an older version from the history can be repeated when it did not finish.
+- A state restore checks the rollback too before it starts the services again, keeps the bundle that it restores, and an interruption before it changed anything needs no recovery.
+- Setup stops when it cannot tell whether a pool or dataset exists, and records its job before it starts it.
+- A ZFS rollback in Cockpit waits for no other operation: it is refused while an update, a backup or a restore runs.
+- Cockpit reports "outcome unknown" only when an operation may have run, asks before it turns an application off, and starts no job of an application that is off.
+- A message that ntfy refuses no longer blocks the messages after it, and a full alert queue keeps the oldest and the newest alerts.
+- Applications on their own hostname get the `X-Content-Type-Options` header, and the administration endpoints of VictoriaMetrics that delete data are closed.
 - Stopping the secrets (`nas-secrets stop`, `nas-zfs-lock`) leaves the unlock page reachable. It took down Caddy and Authentik, so only the console could unlock the NAS again.
 - The setup wizard refuses a pool that is on the disks but not imported, as after a new installation of the system disk. It offered those disks for erasure.
 - Unlocking mounts the child datasets too. Applications wrote into the empty directories of unmounted ones.

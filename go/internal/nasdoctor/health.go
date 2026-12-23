@@ -1,7 +1,11 @@
 package nasdoctor
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"strconv"
 	"strings"
 	"syscall"
@@ -13,11 +17,29 @@ import (
 const (
 	poolFullPercent   = 90
 	systemDiskPercent = 10
+	// The longest schedule that the backup status accepts is a weekly one.
+	firstBackupDeadline = 8 * 24 * time.Hour
 )
+
+// setupAge is the time since the first-run setup finished; zero before that.
+func (d *Doctor) setupAge() time.Duration {
+	info, err := os.Stat(d.cfg.SetupState)
+	if err != nil {
+		return 0
+	}
+	return max(1, d.now().Sub(info.ModTime()))
+}
 
 // healthChecks looks at the running machine: pools, units, space and backups.
 func (d *Doctor) healthChecks() []Check {
-	return []Check{d.poolCheck(), d.unitCheck(), d.spaceCheck(), backupCheck(d.backup())}
+	checks := []Check{d.poolCheck(), d.unitCheck(), d.spaceCheck("/"), d.backupCheck(d.backup())}
+	if _, err := os.Stat("/boot"); err == nil {
+		checks = append(checks, d.spaceCheck("/boot"))
+	}
+	if d.cfg.Dataset != "" && d.setupAge() > 0 {
+		checks = append(checks, d.datasetCheck())
+	}
+	return append(checks, d.updateChecks()...)
 }
 
 // output runs a fixed command and returns its trimmed standard output.
@@ -38,7 +60,7 @@ func (d *Doctor) poolCheck() Check {
 	if err != nil {
 		return check(id, Indeterminate, "ZFS pools cannot be inspected").detail(err.Error())
 	}
-	status, problems, pools := OK, []string{}, 0
+	status, problems, pools, found := OK, []string{}, 0, false
 	for line := range strings.Lines(out) {
 		fields := strings.Fields(line)
 		if len(fields) != 3 {
@@ -46,6 +68,7 @@ func (d *Doctor) poolCheck() Check {
 		}
 		pools++
 		name, health := fields[0], fields[1]
+		found = found || name == d.cfg.Pool
 		switch health {
 		case "ONLINE":
 		case "DEGRADED":
@@ -60,6 +83,10 @@ func (d *Doctor) poolCheck() Check {
 			problems = append(problems, fmt.Sprintf("%s is %d%% full", name, used))
 		}
 	}
+	if d.cfg.Pool != "" && !found && d.setupAge() > 0 {
+		status = Critical
+		problems = append(problems, d.cfg.Pool+" is not imported")
+	}
 	if status != OK {
 		return check(id, status, "A ZFS pool needs attention").detail(strings.Join(problems, "; ")).
 			remediation("Run zpool status -x and replace failing disks or free space")
@@ -68,6 +95,39 @@ func (d *Doctor) poolCheck() Check {
 		return check(id, Info, "No ZFS pool is imported")
 	}
 	return check(id, OK, fmt.Sprintf("%d ZFS pool(s) are online with free space", pools))
+}
+
+// datasetCheck separates a locked dataset, which is normal after a boot, from
+// one that is missing or not mounted.
+func (d *Doctor) datasetCheck() Check {
+	const id = "storage.dataset"
+	out, err := d.output("zfs", "get", "-H", "-o", "value", "mounted,keystatus", d.cfg.Dataset)
+	values := strings.Fields(out)
+	switch {
+	case err != nil:
+		return check(id, Critical, "The NAS dataset cannot be read").detail(err.Error())
+	case len(values) != 2:
+		return check(id, Indeterminate, "The state of the NAS dataset is unknown").detail(out)
+	case values[1] == "unavailable":
+		return check(id, Info, "The NAS dataset is locked").remediation("Unlock the NAS at /unlock/")
+	case values[0] != "yes":
+		return check(id, Critical, "The NAS dataset is not mounted").detail(d.cfg.Dataset).
+			remediation("Run nas-secrets activate")
+	}
+	return check(id, OK, "The NAS dataset is unlocked and mounted")
+}
+
+func (d *Doctor) updateChecks() []Check {
+	raw, err := os.ReadFile(d.cfg.UpdateRecovery)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) {
+		return nil
+	}
+	var marker struct {
+		Reason string `json:"reason"`
+	}
+	_ = json.Unmarshal(raw, &marker)
+	return []Check{check("update.recovery", Critical, "A system update was not completed or rolled back").detail(marker.Reason).
+		remediation("Follow \"Failed Nix generation or deployment\" in the recovery guide")}
 }
 
 func worse(a, b Status) Status {
@@ -96,17 +156,20 @@ func (d *Doctor) unitCheck() Check {
 	return check(id, OK, "No systemd unit is in the failed state")
 }
 
-func (d *Doctor) spaceCheck() Check {
-	const id = "storage.system-disk"
-	available, err := d.freePercent("/")
+func (d *Doctor) spaceCheck(path string) Check {
+	id := "storage.system-disk"
+	if path != "/" {
+		id += strings.ReplaceAll(path, "/", ".")
+	}
+	available, err := d.freePercent(path)
 	if err != nil {
-		return check(id, Indeterminate, "Free space of the system disk is unknown").detail(err.Error())
+		return check(id, Indeterminate, "Free space of "+path+" is unknown").detail(err.Error())
 	}
 	if available < systemDiskPercent {
-		return check(id, Warning, fmt.Sprintf("The system disk has only %d%% free space", available)).
+		return check(id, Warning, fmt.Sprintf("%s has only %d%% free space", path, available)).
 			remediation("Remove old generations with nix-collect-garbage, or enlarge the disk")
 	}
-	return check(id, OK, fmt.Sprintf("The system disk has %d%% free space", available))
+	return check(id, OK, fmt.Sprintf("%s has %d%% free space", path, available))
 }
 
 func freePercent(path string) (uint64, error) {
@@ -117,30 +180,36 @@ func freePercent(path string) (uint64, error) {
 	return stat.Bavail * 100 / max(1, stat.Blocks), nil
 }
 
-// backupCheck reports the last backup and replication. A run that has not
-// happened yet is information, because a new appliance waits for its first one.
-func backupCheck(status backupstatus.Status) Check {
+// backupCheck reports every part of the backup that needs attention. A missing
+// first run is information only while the appliance is new.
+func (d *Doctor) backupCheck(status backupstatus.Status) Check {
 	const id = "backup.runs"
 	if status.Error != "" {
 		return check(id, Warning, "Backup status is unavailable").detail(status.Error)
 	}
-	result := check(id, OK, "The last backup and replication runs succeeded and are recent")
-	runs := 0
+	overdue := d.setupAge() > firstBackupDeadline
+	level, problems, waiting := OK, []string{}, []string{}
 	for _, row := range status.Rows {
-		if row.ID != "last-backup" && row.ID != "replication" {
-			continue
-		}
-		runs++
+		run := row.ID == "last-backup" || row.ID == "replication"
+		never := row.ID == "last-backup" && status.LastBackup == nil || row.ID == "replication" && status.LastReplication == nil
+		text := row.Label + ": " + row.Summary
 		switch {
+		case run && (row.State == "attention" || row.State != "ok" && never && overdue):
+			level = Critical
+			problems = append(problems, text)
 		case row.State == "attention":
-			return check(id, Warning, row.Label+": "+row.Summary).detail(row.Detail)
-		case row.State != "ok":
-			result = check(id, Info, row.Label+": "+row.Summary).detail(row.Detail)
+			level = worse(level, Warning)
+			problems = append(problems, text)
+		case run && row.State != "ok":
+			waiting = append(waiting, text)
 		}
 	}
-	if runs == 0 {
-		return check(id, Info, "No backup or replication is configured").
-			remediation("Set nas.backup or nas.zfsReplication")
+	switch {
+	case len(problems) != 0:
+		return check(id, level, "The backup needs attention").detail(strings.Join(problems, "; ")).
+			remediation("See Backups in Cockpit or run nas-backup-status")
+	case len(waiting) != 0:
+		return check(id, Info, "A backup run has no result yet").detail(strings.Join(waiting, "; "))
 	}
-	return result
+	return check(id, OK, "The last backup and replication runs succeeded and are recent")
 }
