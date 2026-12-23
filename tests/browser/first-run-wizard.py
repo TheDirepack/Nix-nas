@@ -128,7 +128,7 @@ def wait_for_job(driver: webdriver.Chrome, timeout_seconds: int) -> dict[str, An
         if errors:
             raise RuntimeError(f"first-start submission failed: {' | '.join(errors)}")
         last_job = read_job_document(driver)
-        if last_job.get("status") in {"complete", "complete-unverified", "failed"}:
+        if last_job.get("status") in {"complete", "failed"}:
             return last_job
         time.sleep(2)
     details = json.dumps(browser_diagnostics(driver), indent=2, sort_keys=True)

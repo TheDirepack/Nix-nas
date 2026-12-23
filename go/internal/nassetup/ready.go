@@ -185,11 +185,6 @@ func (s *Setup) verificationReady() bool {
 	return err == nil && check.ReturnCode == 0 && s.identityCommandReady([]string{"nas-identity-sync", "status"})
 }
 
-func (s *Setup) preflightReady() bool {
-	completed, err := s.run([]string{"nas-preflight"}, RunOpts{Env: InstalledPreflightEnv, NoCheck: true})
-	return err == nil && completed.ReturnCode == 0
-}
-
 // readState decodes the persisted completion report strictly.
 func (s *Setup) readState() (setupReport, error) {
 	raw, err := os.ReadFile(s.Cfg.StatePath)

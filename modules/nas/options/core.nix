@@ -28,7 +28,7 @@
     configurationDir = lib.mkOption {
       type = lib.types.str;
       default = "/etc/nixos/nixos-nas";
-      description = "Root-owned configuration tree used by nas-preflight and nas-update.";
+      description = "Root-owned configuration tree used by nas-update.";
     };
     firstStart = {
       enable = lib.mkOption {

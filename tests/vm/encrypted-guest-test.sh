@@ -211,7 +211,7 @@ if [[ "$SETUP_ENTRYPOINT" == api ]]; then
     if job_result="$(printf 'header = "X-NAS-Setup-Capability: %s"\n' "$job_capability" | \
       curl --config - --fail --silent --max-time 30 --unix-socket "$setup_sock" "$setup_api/first-start/job")"; then
       job_status="$(jq -er .status <<<"$job_result")"
-      [[ "$job_status" == complete || "$job_status" == complete-unverified || "$job_status" == failed ]] && break
+      [[ "$job_status" == complete || "$job_status" == failed ]] && break
     fi
     sleep 2
   done
@@ -227,7 +227,7 @@ else
       --secret-payload-stdin --encrypt-storage --confirm-plan-digest "$plan_digest" \
       --confirm-storage-device "$ZFS_DEVICE" --allow-destructive-storage >/tmp/nas-encrypted-setup.json
 fi
-jq -e '.status == "complete" and .storage.createdPool == true and .storage.encrypted == true and .preflight == true and .localAdministrator.username == "nasadmin"' \
+jq -e '.status == "complete" and .storage.createdPool == true and .storage.encrypted == true and .localAdministrator.username == "nasadmin"' \
   /tmp/nas-encrypted-setup.json >/dev/null || fail "encrypted CLI setup did not complete with verification"
 wait_oneshot_completed nas-managed-services-authentik-reconcile.service
 [[ "$(systemctl show nas-managed-services-authentik-reconcile.service --property=ConditionResult --value)" == yes ]] || \

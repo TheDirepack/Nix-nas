@@ -355,10 +355,6 @@ type (
 		policyApplied
 		identity json.RawMessage
 	}
-	preflightDone struct {
-		verified
-		ran bool
-	}
 )
 
 type passed struct {
@@ -610,26 +606,11 @@ func (r *firstRun) verification(prev policyApplied) (verified, error) {
 	return verified{prev, identity}, err
 }
 
-func (r *firstRun) preflight(prev verified) (preflightDone, error) {
-	_, ran := firstrunrule.FinalStatus(r.config.RunPreflight, r.args.SkipPreflight)
-	if !ran {
-		return preflightDone{prev, false}, nil
-	}
-	r.s.progress("running repository and host preflight validation")
-	_, err := runStage(r.journal, firstrunrule.StepPreflight, stage[passed]{postcondition: func(passed) bool { return r.s.preflightReady() }},
-		func() (passed, error) {
-			_, err := r.s.run([]string{"nas-preflight"}, RunOpts{Env: InstalledPreflightEnv})
-			return passed{err == nil}, err
-		})
-	return preflightDone{prev, true}, err
-}
-
-func (r *firstRun) finalState(prev preflightDone) (*setupReport, error) {
+func (r *firstRun) finalState(prev verified) (*setupReport, error) {
 	if _, err := r.s.runRoot([]string{"systemctl", "reset-failed", "nas-health-alert@authentik-migrate.service.service"}, RunOpts{NoCheck: true}); err != nil {
 		return nil, err
 	}
-	status, _ := firstrunrule.FinalStatus(r.config.RunPreflight, r.args.SkipPreflight)
-	if !firstrunrule.Complete(r.completedSteps(), r.s.Cfg.SyncthingEnabled, prev.ran) {
+	if !firstrunrule.Complete(r.completedSteps(), r.s.Cfg.SyncthingEnabled) {
 		if err := r.journal.Fail("Setup cannot complete: a required step is not recorded complete", true); err != nil {
 			return nil, err
 		}
@@ -637,13 +618,13 @@ func (r *firstRun) finalState(prev preflightDone) (*setupReport, error) {
 	}
 	completedAt := r.s.Now().Unix()
 	report := setupReport{
-		SchemaVersion: setupconfig.SchemaVersion, Status: status, PlanDigest: r.digest,
+		SchemaVersion: setupconfig.SchemaVersion, Status: "complete", PlanDigest: r.digest,
 		CompletedAt: completedAt, DurationSeconds: completedAt - r.started,
 		Database:           databaseReport{r.s.Cfg.KeepassDatabase, prev.outcome},
 		LocalAdministrator: prev.user, Storage: prev.stored,
 		IdentityBootstrap: prev.bootstrap, IdentityRuntimeToken: prev.token,
 		Accounts: prev.applied, ShareDirectories: prev.directories, Syncthing: prev.synced,
-		Services: prev.services, Identity: prev.identity, Preflight: prev.ran, Journal: r.s.Cfg.JournalPath,
+		Services: prev.services, Identity: prev.identity, Journal: r.s.Cfg.JournalPath,
 	}
 	recorded, err := toAny(report)
 	if err != nil {
@@ -759,11 +740,7 @@ func (r *firstRun) execute() (*setupReport, error) {
 	if err != nil {
 		return nil, err
 	}
-	preflight, err := r.preflight(checked)
-	if err != nil {
-		return nil, err
-	}
-	return r.finalState(preflight)
+	return r.finalState(checked)
 }
 
 // writeState publishes the final state. Administrators may read it; only root

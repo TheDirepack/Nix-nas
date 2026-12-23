@@ -162,11 +162,6 @@ func TestStartFirstStartRejectsStatusDigestDeviceAndDestructiveMismatches(t *tes
 	if err != nil || result.complete == nil || result.complete.Status != "complete" {
 		t.Fatalf("complete: %v %v", result, err)
 	}
-	env = newTestEnv(t)
-	env.prepare(map[string]any{"status": "complete-unverified", "planDigest": "x"})
-	if result, err = env.app.StartFirstStart(request); err != nil || result.complete == nil || result.complete.Status != "complete-unverified" {
-		t.Fatalf("complete-unverified: %v %v", result, err)
-	}
 }
 
 func submitFixture(t *testing.T) (*testEnv, FirstStartRequest) {

@@ -256,7 +256,6 @@ func (s *Setup) firstRunCommand(args []string, stderr io.Writer) (any, error) {
 	fs.BoolVar(&run.AllowDestructiveStorage, "allow-destructive-storage", false, "Permit creation of a new pool after every configured device is confirmed")
 	var digest string
 	fs.StringVar(&digest, "confirm-plan-digest", "", "SHA-256 digest returned by prepare-first-start for the complete normalized plan")
-	fs.BoolVar(&run.SkipPreflight, "skip-preflight", false, "")
 	fs.BoolVar(&run.ConfirmPasswordReapply, "confirm-password-reapply", false, "Permit repeating account password mutations while resuming an incomplete identity stage")
 	if _, err := parseFlags(fs, args, 0); err != nil {
 		return nil, err
@@ -368,7 +367,7 @@ func (s *Setup) createFirstStartPlan(configPath string, request planRequest) (fi
 	if s.Euid() != 0 {
 		return firstStartStatus{}, setupErrorf("Creating the initial plan requires root authorization through sudo or the setup API")
 	}
-	config, err := setupconfig.ParseConfig(`{"schemaVersion":2,"storage":` + string(request.Storage) + `,"runPreflight":true}`)
+	config, err := setupconfig.ParseConfig(`{"schemaVersion":2,"storage":` + string(request.Storage) + `}`)
 	if err != nil {
 		return firstStartStatus{}, err
 	}

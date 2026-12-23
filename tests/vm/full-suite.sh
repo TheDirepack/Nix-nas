@@ -94,9 +94,8 @@ if [[ "${GITHUB_ACTIONS:-false}" != "true" ]]; then
 fi
 NAS_PREFLIGHT_REQUIRE_COMPLETE=1 ./scripts/preflight.sh
 
-# First-start runs the installed preflight against this checkout. Remove the
-# source-suite dependency trees before crossing into appliance validation so
-# setup sees the same clean repository that a release installation provides.
+# The appliance suite rebuilds from this checkout, so it must be as clean as a
+# release: remove the dependency trees of the source suite.
 nas_vm_js_deps_cleanup
 unset NAS_PREFLIGHT_ALLOW_COCKPIT_NODE_MODULES
 

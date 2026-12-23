@@ -76,7 +76,7 @@ func (a *App) completedIdentity() (completedIdentity, bool) {
 		PlanDigest  string `json:"planDigest"`
 		CompletedAt *int64 `json:"completedAt"`
 	}
-	if json.Unmarshal(data, &state) != nil || !isCompleteStatus(state.Status) || state.CompletedAt == nil {
+	if json.Unmarshal(data, &state) != nil || state.Status != "complete" || state.CompletedAt == nil {
 		return completedIdentity{}, false
 	}
 	digest, err := NewPlanDigest(state.PlanDigest)
@@ -201,7 +201,7 @@ func (a *App) IssueCompletedSetupCapability(status PreparedStart) (Capability, e
 	})
 }
 
-var validJobStates = map[string]bool{"pending": true, "submitted": true, "running": true, "complete": true, "complete-unverified": true, "failed": true}
+var validJobStates = map[string]bool{"pending": true, "submitted": true, "running": true, "complete": true, "failed": true}
 
 // lookup validates a capability of the given scope, refreshes its inactivity
 // window and returns the record, or revokes it.

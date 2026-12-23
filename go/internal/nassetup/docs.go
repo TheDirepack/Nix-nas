@@ -108,7 +108,6 @@ type setupReport struct {
 	Syncthing            json.RawMessage   `json:"syncthing"`
 	Services             map[string]string `json:"services"`
 	Identity             json.RawMessage   `json:"identity"`
-	Preflight            bool              `json:"preflight"`
 	Journal              string            `json:"journal"`
 }
 
@@ -128,7 +127,6 @@ type firstStartStatus struct {
 	PreviousPlanDigest      string           `json:"previousPlanDigest,omitempty"`
 	CompletedAt             *int64           `json:"completedAt,omitempty"`
 	ProvisioningComplete    bool             `json:"provisioningComplete,omitempty"`
-	Verification            string           `json:"verification,omitempty"`
 	ProtectedServicesActive *bool            `json:"protectedServicesActive,omitempty"`
 	AuthorityHealth         *authorityHealth `json:"authorityHealth,omitempty"`
 	SetupJournal            *journalSummary  `json:"setupJournal,omitempty"`
@@ -139,7 +137,6 @@ type firstStartStatus struct {
 	Storage                         *statusStorage `json:"storage,omitempty"`
 	AccountCount                    *int           `json:"accountCount,omitempty"`
 	ServiceCount                    *int           `json:"serviceCount,omitempty"`
-	RunPreflight                    *bool          `json:"runPreflight,omitempty"`
 }
 
 type statusDeviceIdentity struct {

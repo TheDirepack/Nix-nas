@@ -267,10 +267,10 @@ func TestRebootRequiresCompletedSetupAndMatchingJob(t *testing.T) {
 func TestRebootReportsSystemdFailure(t *testing.T) {
 	env := newTestEnv(t)
 	job := jobID("b")
-	if err := os.WriteFile(env.app.Cfg.SetupState, []byte(`{"status":"complete-unverified","planDigest":"`+repeat("c", 64)+`","completedAt":1}`), 0o600); err != nil {
+	if err := os.WriteFile(env.app.Cfg.SetupState, []byte(`{"status":"complete","planDigest":"`+repeat("c", 64)+`","completedAt":1}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	env.writeJob(t, job.String(), "complete-unverified")
+	env.writeJob(t, job.String(), "complete")
 	env.host.on([]string{"systemctl", "reboot"}, nascommon.CommandResult{ReturnCode: 1}, nil)
 	_, err := env.app.reboot(jobReboot(JobAuthority{job}))
 	wantError(t, err, "Unable to schedule")

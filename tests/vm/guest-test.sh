@@ -373,7 +373,7 @@ verify_bootstrap_authentik_proxy() {
 
 require_commands \
   curl findmnt firewall-cmd getent git ip jq keepassxc-cli nas-alert nas-cockpit-api nas-managed-services-control \
-  nas-identity-sync nas-operation-run nas-preflight nas-secrets nas-setup nas-update nas-ups-init-password \
+  nas-identity-sync nas-operation-run nas-secrets nas-setup nas-update nas-ups-init-password \
   nas-zfs-create-encrypted-dataset nas-zfs-export-recovery-key nas-zfs-lock \
   nas-zfs-mount-check nas-zfs-unlock proxy python3 readlink ss systemctl zfs zpool
 
@@ -619,7 +619,6 @@ cleanup_wizard_secrets
 wizard_secret_dir=""
 if ! jq -e '
   .status == "complete" and
-  .result.preflight == true and
   .result.storage.createdPool == true and
   .result.storage.createdDataset == true and
   .result.storage.encrypted == false and
@@ -1242,8 +1241,7 @@ jq -e '.schemaVersion >= 1 and (.authorities | length > 0)' /tmp/nas-state-diff.
   fail "state restore mutated without --apply"
 grep -q 'Restore requires --apply' /tmp/nas-state-dry-restore.log
 rm -f /tmp/nas-qemu-state.tar.gz
-NAS_PREFLIGHT_VERIFY_MANIFEST=0 nas-preflight
-pass "all custom command surfaces and in-VM repository preflight succeeded"
+pass "all custom command surfaces succeeded"
 
 log "Unknown OCI service lifecycle"
 oci_dataset=tank/nas/vm-oci-state

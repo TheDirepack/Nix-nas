@@ -21,13 +21,11 @@ states in `nas-setup status`:
 - `configuration-changed`: the normalized plan differs from the plan that was
   completed and must be reviewed again;
 - `state-drift`: setup state exists but one or more live authority probes no
-  longer satisfy it;
-- `complete-unverified`: setup finished but final host preflight was explicitly
-  skipped through the CLI; or
+  longer satisfy it; or
 - `complete`: the completed plan and authority probes are verified.
 
-The status reports provisioning completion, final preflight, and observed
-protected-service activity separately. If activation fails after provisioning,
+The status reports provisioning completion and observed protected-service
+activity separately. If activation fails after provisioning,
 retry the same reviewed plan and digest from the console or SSH. When the
 completion evidence matches, this resumes activation and republishes status
 without recreating the KeePassXC database or repeating storage or account work.
@@ -268,7 +266,7 @@ The workflow prompts once for the KeePass database password. It then:
    accounts, leaving CopyParty ACLs and volumes authoritative;
 9. reconciles managed Syncthing objects when enabled;
 10. applies requested feature lifecycle modes;
-11. runs mount, identity, and optional repository preflight checks; and
+11. checks the mounts and the identity state; and
 12. writes a password-free completion report to
     `/var/lib/nas-setup/state.json`.
 

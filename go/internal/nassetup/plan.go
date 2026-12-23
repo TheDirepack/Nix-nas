@@ -64,7 +64,6 @@ type canonicalPlan struct {
 	Accounts                         []canonicalAccount `json:"accounts"`
 	DeactivateMissingManagedAccounts bool               `json:"deactivateMissingManagedAccounts"`
 	Services                         map[string]string  `json:"services"`
-	RunPreflight                     bool               `json:"runPreflight"`
 }
 
 // canonicalSetupPlan renders config with the storage devices by path. With
@@ -95,7 +94,6 @@ func (s *Setup) canonicalSetupPlan(config *setupconfig.Config, captureDisks bool
 		Accounts:                         []canonicalAccount{},
 		DeactivateMissingManagedAccounts: config.DeactivateMissingManagedAccounts,
 		Services:                         map[string]string{},
-		RunPreflight:                     config.RunPreflight,
 	}
 	for id, mode := range config.Services {
 		plan.Services[id] = mode
@@ -217,7 +215,6 @@ type FirstRunArgs struct {
 	AllowDestructiveStorage bool
 	EncryptStorage          bool
 	ConfirmPlanDigest       PlanDigest
-	SkipPreflight           bool
 	ConfirmPasswordReapply  bool
 
 	// KeepassPassword and Administrator arrive pre-validated from the
@@ -234,8 +231,7 @@ func setupFingerprint(configuration PlanDigest, args FirstRunArgs) (string, erro
 		Configuration      PlanDigest `json:"configuration"`
 		CreateDatabase     bool       `json:"createDatabase"`
 		EncryptStorage     bool       `json:"encryptStorage"`
-		SkipPreflight      bool       `json:"skipPreflight"`
-	}{4, configuration, args.CreateDatabase, args.EncryptStorage, args.SkipPreflight})
+	}{5, configuration, args.CreateDatabase, args.EncryptStorage})
 }
 
 func accountPasswords(plan *accountPlan) []secret.AccountPassword {

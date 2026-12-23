@@ -231,12 +231,12 @@ func TestSetupChecksCoverJournalAndStateConsistency(t *testing.T) {
 	}
 	digest := strings.Repeat("a", 64)
 	write(t, d.cfg.SetupJournal, `{"status":"failed","error":"retry"}`)
-	write(t, d.cfg.SetupState, `{"status":"complete-unverified","planDigest":"`+digest+`"}`)
+	write(t, d.cfg.SetupState, `{"status":"complete","planDigest":"`+digest+`"}`)
 	checks = d.setupChecks()
 	if got := find(checks, "setup.journal"); got.Status != Warning {
 		t.Fatalf("journal: %+v", got)
 	}
-	if got := find(checks, "setup.state"); !strings.Contains(got.Summary, "without final host preflight") {
+	if got := find(checks, "setup.state"); got.Status != OK {
 		t.Fatalf("state: %+v", got)
 	}
 	write(t, d.cfg.SetupJournal, `{"status":"running"}`)
@@ -429,13 +429,13 @@ func TestDeepOperationHygiene(t *testing.T) {
 }
 
 func TestHumanReportSurfacesSummaryAndRemediation(t *testing.T) {
-	detail, next := "final preflight was skipped", "Run the complete preflight"
+	detail, next := "a disk is missing", "Replace the disk"
 	report := Report{
 		Status: "degraded", Summary: Summary{OK: 2, Warning: 1, Info: 1},
 		Checks: []Check{{ID: "setup.state", Status: Warning, Summary: "Setup needs attention", Detail: &detail, Remediation: &next}},
 	}
 	rendered := Human(report)
-	for _, want := range []string{"NAS doctor: degraded", "Checks: 2 ok, 1 warning, 0 critical, 1 info", "Next: Run the complete preflight", "— final preflight was skipped"} {
+	for _, want := range []string{"NAS doctor: degraded", "Checks: 2 ok, 1 warning, 0 critical, 1 info", "Next: Replace the disk", "— a disk is missing"} {
 		if !strings.Contains(rendered, want) {
 			t.Errorf("%q missing from\n%s", want, rendered)
 		}

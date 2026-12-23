@@ -41,16 +41,6 @@ const (
 // OperationClasses are the lock classes held by first start.
 var OperationClasses = []string{"appliance", "first-start", "identity", "runtime", "secrets", "state", "storage", "update"}
 
-// InstalledPreflightEnv keeps release integrity checks but skips developer tooling.
-var InstalledPreflightEnv = map[string]string{
-	"NAS_PREFLIGHT_REQUIRE_COMPLETE":    "0",
-	"NAS_PREFLIGHT_SKIP_COCKPIT_BUNDLE": "1",
-	"NAS_PREFLIGHT_SKIP_NIX":            "1",
-	"NAS_PREFLIGHT_SKIP_TESTS":          "1",
-	"NAS_PREFLIGHT_SKIP_TOOLING":        "1",
-	"NAS_PREFLIGHT_VERIFY_MANIFEST":     "0",
-}
-
 // Config holds every path and policy value the wrapper exports.
 type Config struct {
 	AdminStatePath         string

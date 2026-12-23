@@ -43,6 +43,5 @@
     "syncthing": "on-demand",
     "grafana": "on-demand"
   },
-  "deactivateMissingManagedAccounts": false,
-  "runPreflight": true
+  "deactivateMissingManagedAccounts": false
 }

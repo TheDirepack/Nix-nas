@@ -188,7 +188,7 @@ export function setupModel(data = {}) {
     setup.firstStart && typeof setup.firstStart === "object" ? setup.firstStart : {};
   const stateStatus = setup.setupState?.status;
   const status = firstStart.status || stateStatus || "unknown";
-  const complete = status === "complete" || status === "complete-unverified";
+  const complete = status === "complete";
   return {
     complete,
     verified: status === "complete",

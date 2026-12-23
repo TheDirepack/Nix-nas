@@ -205,7 +205,7 @@ test("completes every first-start control through reboot", async ({page}) => {
     }
     if (request.method() === "GET" && pathname.endsWith("/first-start/job")) {
       expect(request.headers()["x-nas-setup-capability"]).toBe(capability);
-      return {schemaVersion: 1, jobId: "b".repeat(24), status: "complete-unverified"};
+      return {schemaVersion: 1, jobId: "b".repeat(24), status: "complete"};
     }
     if (request.method() === "POST" && pathname.endsWith("/reboot")) {
       expect(request.headers()["x-nas-setup-capability"]).toBe(capability);

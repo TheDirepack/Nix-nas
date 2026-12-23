@@ -152,7 +152,7 @@ type PreparedStart struct {
 
 func (p PreparedStart) MarshalJSON() ([]byte, error) { return p.raw, nil }
 
-func (p PreparedStart) Complete() bool { return isCompleteStatus(p.Status) }
+func (p PreparedStart) Complete() bool { return p.Status == "complete" }
 
 type preparedWire struct {
 	Status              string `json:"status"`
@@ -187,11 +187,7 @@ type JobStatus struct {
 func (j JobStatus) MarshalJSON() ([]byte, error) { return j.raw, nil }
 
 func (j JobStatus) terminal() bool {
-	return j.Status == "failed" || j.Status == "cancelled" || isCompleteStatus(j.Status)
-}
-
-func isCompleteStatus(status string) bool {
-	return status == "complete" || status == "complete-unverified"
+	return j.Status == "failed" || j.Status == "cancelled" || j.Status == "complete"
 }
 
 func (j JobStatus) merge(fields ...field) (JobStatus, error) {

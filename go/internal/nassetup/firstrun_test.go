@@ -13,7 +13,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/setupkp"
 )
 
-const testConfig = `{"schemaVersion":2,"storage":{"createPool":false},"accounts":[],"services":{"syncthing":"on-demand"},"runPreflight":true}`
+const testConfig = `{"schemaVersion":2,"storage":{"createPool":false},"accounts":[],"services":{"syncthing":"on-demand"}}`
 
 var testServiceStatus = `{"ok":true,"schemaVersion":3,"services":[
  {"id":"syncthing","available":true,"allowedModes":["off","on-demand","always"],"requestedMode":"on-demand"},
@@ -113,7 +113,7 @@ func TestFirstRunRunsEveryPhaseInOrderAndPublishesCompletion(t *testing.T) {
 	f := newFirstRunFixture(t)
 	report, err := f.s.FirstRun(f.args)
 	mustOK(t, err)
-	if report.Status != "complete" || !report.Preflight || report.LocalAdministrator.Username.String() != "nasadmin" || report.Database.Result != "existing" {
+	if report.Status != "complete" || report.LocalAdministrator.Username.String() != "nasadmin" || report.Database.Result != "existing" {
 		t.Fatalf("%+v", report)
 	}
 	journal := readJSON(t, f.s.Cfg.JournalPath)
@@ -125,7 +125,7 @@ func TestFirstRunRunsEveryPhaseInOrderAndPublishesCompletion(t *testing.T) {
 		"local-administrator", "identity-database-regeneration", "permanent-authentik-authority", "protected-service-activation",
 		"identity-bootstrap", "identity-runtime-token", "identity-accounts", "setup-application-retirement",
 		"bootstrap-authority-retirement", "bootstrap-linux-retirement", "share-directories", "managed-services-policy",
-		"verification", "preflight", "final-state"}
+		"verification", "final-state"}
 	var started []float64
 	for _, step := range order {
 		record, ok := steps[step].(map[string]any)
@@ -167,21 +167,10 @@ func TestFirstRunRunsEveryPhaseInOrderAndPublishesCompletion(t *testing.T) {
 	_ = started
 }
 
-func TestFirstRunSkippingPreflightCompletesUnverified(t *testing.T) {
-	f := newFirstRunFixture(t)
-	f.args.SkipPreflight = true
-	report, err := f.s.FirstRun(f.args)
-	mustOK(t, err)
-	if report.Status != "complete-unverified" || report.Preflight || f.runner.find("nas-preflight") != nil {
-		t.Fatalf("%+v", report)
-	}
-}
-
 func TestFirstRunRecoversCompletionWithoutReplayingProvisioning(t *testing.T) {
 	for _, boundary := range []string{"before-state", "after-final-state", "after-journal-complete"} {
 		t.Run(boundary, func(t *testing.T) {
 			f := newFirstRunFixture(t)
-			f.args.SkipPreflight = true
 			original, err := f.s.FirstRun(f.args)
 			mustOK(t, err)
 			journal := readJSON(t, f.s.Cfg.JournalPath)
@@ -201,7 +190,7 @@ func TestFirstRunRecoversCompletionWithoutReplayingProvisioning(t *testing.T) {
 			for range 2 {
 				result, err := f.s.FirstRun(f.args)
 				mustOK(t, err)
-				if result.CompletedAt != original.CompletedAt || result.Status != "complete-unverified" {
+				if result.CompletedAt != original.CompletedAt || result.Status != "complete" {
 					t.Fatalf("recovery produced a different completion: %+v", result)
 				}
 			}
@@ -213,7 +202,7 @@ func TestFirstRunRecoversCompletionWithoutReplayingProvisioning(t *testing.T) {
 				t.Fatal("recovery replayed provisioning")
 			}
 			if status := readJSON(t, f.s.Cfg.FirstStartStatusPath); status["provisioningComplete"] != true ||
-				status["verification"] != "preflight-skipped" || status["protectedServicesActive"] != true {
+				status["protectedServicesActive"] != true {
 				t.Fatalf("completion status = %v", status)
 			}
 		})
@@ -236,7 +225,7 @@ func TestFirstRunCanRetryActivationAfterProvisioningIsComplete(t *testing.T) {
 		t.Fatalf("first run error = %v, want activation failure", err)
 	}
 	if status := readJSON(t, f.s.Cfg.FirstStartStatusPath); status["provisioningComplete"] != true ||
-		status["verification"] != "preflight-passed" || status["protectedServicesActive"] != nil {
+		status["protectedServicesActive"] != nil {
 		t.Fatalf("activation was reported as confirmed: %v", status)
 	}
 	f.runner.handler, f.runner.calls = fixture, nil
@@ -359,9 +348,8 @@ func TestFingerprintBindsTheChoicesButNotTheConfirmations(t *testing.T) {
 	base, err := setupFingerprint(mustDigest("a"), args)
 	mustOK(t, err)
 	for name, change := range map[string]func(*FirstRunArgs){
-		"skip preflight": func(a *FirstRunArgs) { a.SkipPreflight = true },
-		"encryption":     func(a *FirstRunArgs) { a.EncryptStorage = true },
-		"database":       func(a *FirstRunArgs) { a.CreateDatabase = false },
+		"encryption": func(a *FirstRunArgs) { a.EncryptStorage = true },
+		"database":   func(a *FirstRunArgs) { a.CreateDatabase = false },
 	} {
 		changed := args
 		change(&changed)

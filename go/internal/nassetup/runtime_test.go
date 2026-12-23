@@ -276,25 +276,6 @@ func TestPoolAndDatasetExistenceAreCommandStatus(t *testing.T) {
 	}
 }
 
-func TestInstalledPreflightKeepsReleaseIntegrityChecksWithoutDeveloperTooling(t *testing.T) {
-	if InstalledPreflightEnv["NAS_PREFLIGHT_VERIFY_MANIFEST"] != "0" || InstalledPreflightEnv["NAS_PREFLIGHT_REQUIRE_COMPLETE"] != "0" {
-		t.Fatal("integrity flags changed")
-	}
-	for _, name := range []string{"COCKPIT_BUNDLE", "NIX", "TESTS", "TOOLING"} {
-		if InstalledPreflightEnv["NAS_PREFLIGHT_SKIP_"+name] != "1" {
-			t.Fatalf("%s must be skipped", name)
-		}
-	}
-	s, runner, _ := newTestSetup(t)
-	if !s.preflightReady() {
-		t.Fatal("preflight must be ready")
-	}
-	call := runner.calls[0]
-	if call.line() != "nas-preflight" || !call.opts.NoCheck || call.opts.Env["NAS_PREFLIGHT_SKIP_TESTS"] != "1" {
-		t.Fatalf("%+v", call)
-	}
-}
-
 func TestControlPlaneAuthoritiesAreBootSideAndNeverZFSPromoted(t *testing.T) {
 	for _, name := range []string{"NAS_BOOTSTRAP_RUNTIME_ROOT", "NAS_KEEPASS_DATABASE", "NAS_ZFS_ROOT", "NAS_SHARE_ROOT", "NAS_ADMIN_STATE"} {
 		t.Setenv(name, "")

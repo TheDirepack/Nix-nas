@@ -213,13 +213,10 @@ func (d *Doctor) setupChecks() []Check {
 	case state != nil:
 		stateStatus = state.Status
 		switch {
-		case stateStatus == "complete" || stateStatus == "complete-unverified":
+		case stateStatus == "complete":
 			switch {
 			case state.PlanDigest == nil || !setuprule.ValidDigest(*state.PlanDigest):
 				checks = append(checks, check("setup.state", Critical, "Completed setup state has no valid plan digest"))
-			case stateStatus == "complete-unverified":
-				checks = append(checks, check("setup.state", Warning, "Setup completed without final host preflight").
-					remediation("Run the complete preflight and refresh first-start readiness"))
 			default:
 				checks = append(checks, check("setup.state", OK, "Setup state is complete and bound to a plan digest"))
 			}
@@ -241,7 +238,7 @@ func (d *Doctor) setupChecks() []Check {
 			checks = append(checks, check("setup.state", Warning, "Setup state is absent and first-start readiness is unknown"))
 		}
 	}
-	if (stateStatus == "complete" || stateStatus == "complete-unverified") && journalStatus != "complete" {
+	if stateStatus == "complete" && journalStatus != "complete" {
 		checks = append(checks, check("setup.commit-consistency", Critical, "Durable setup state and journal commit disagree").
 			detail(fmt.Sprintf("state=%s, journal=%s", stateStatus, journalStatus)))
 	}

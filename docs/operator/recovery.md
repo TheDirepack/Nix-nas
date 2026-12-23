@@ -243,7 +243,7 @@ For an automatic update failure, `nas-update --apply` should restore the previou
 ```bash
 sudo nixos-rebuild switch --rollback
 sudo systemctl --failed
-sudo nas-preflight
+sudo nas-doctor
 ```
 
 An older generation can also be selected in the bootloader. Do not garbage-collect known-good generations until a recovery drill has succeeded.

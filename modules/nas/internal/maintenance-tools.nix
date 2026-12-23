@@ -109,34 +109,6 @@ CURL_CONFIG
     '';
   };
 
-  nasPreflight = pkgs.writeShellApplication {
-    name = "nas-preflight";
-    excludeShellChecks = [ "SC2015" "SC2016" ];
-    runtimeInputs = [
-      pkgs.bash
-      pkgs.coreutils
-      pkgs.diffutils
-      pkgs.findutils
-      pkgs.gawk
-      pkgs.git
-      pkgs.gnugrep
-      pkgs.gnused
-      pkgs.iproute2
-      pkgs.jq
-      pkgs.nix
-      pkgs.nixos-rebuild-ng
-      pkgs.skopeo
-      pkgs.systemd
-      pkgs.util-linux
-      pkgs.zfs
-    ];
-    text = ''
-      export NAS_CONFIG_DIR=${lib.escapeShellArg cfg.configurationDir}
-      export NAS_PREFLIGHT_INSTALLED=1
-      ${builtins.readFile ../../../scripts/preflight.sh}
-    '';
-  };
-
   # Empty means unconfigured; nas-update then refuses persistent deployment.
   updateExternalProbeJson =
     lib.optionalString (cfg.update.externalProbeCommand != [ ]) (builtins.toJSON cfg.update.externalProbeCommand);
@@ -195,7 +167,6 @@ in
     sanoidTemplateText
     sanoidMonitorConfig
     nasAlert
-    nasPreflight
     nasUpdate
     updateExternalProbeJson
   ;

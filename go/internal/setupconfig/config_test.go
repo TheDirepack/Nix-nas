@@ -50,7 +50,7 @@ func wantError(t *testing.T, err error, substring string) {
 func TestConfigIsV2NativeAndRejectsFeatures(t *testing.T) {
 	raw := decode(t, `{"schemaVersion":2,"storage":{"createPool":false},
 		"accounts":[{"username":"alice","name":"Alice","email":"alice@example.test","groups":["nas_users"]}],
-		"services":{"syncthing":"on-demand"},"runPreflight":true}`)
+		"services":{"syncthing":"on-demand"}}`)
 	value, err := NormalizeConfig(raw)
 	if err != nil {
 		t.Fatal(err)
@@ -61,7 +61,7 @@ func TestConfigIsV2NativeAndRejectsFeatures(t *testing.T) {
 	if !reflect.DeepEqual(value.Accounts[0].Groups, []string{"nas_users"}) {
 		t.Fatalf("groups = %v", value.Accounts[0].Groups)
 	}
-	if !value.RunPreflight || value.DeactivateMissingManagedAccounts {
+	if value.DeactivateMissingManagedAccounts {
 		t.Fatalf("flags = %+v", value)
 	}
 	raw["features"] = map[string]any{"ai": "always"}
@@ -330,15 +330,12 @@ func TestServicesContainerIdsAndModesAreClosed(t *testing.T) {
 }
 
 func TestTopLevelBooleansAreValidated(t *testing.T) {
-	for _, key := range []string{"deactivateMissingManagedAccounts", "runPreflight"} {
-		_, err := NormalizeConfig(with(func(m map[string]any) { m[key] = "yes" }))
-		wantError(t, err, "must be true or false")
-	}
+	_, err := NormalizeConfig(with(func(m map[string]any) { m["deactivateMissingManagedAccounts"] = "yes" }))
+	wantError(t, err, "must be true or false")
 	value, err := NormalizeConfig(with(func(m map[string]any) {
 		m["deactivateMissingManagedAccounts"] = true
-		m["runPreflight"] = false
 	}))
-	if err != nil || !value.DeactivateMissingManagedAccounts || value.RunPreflight {
+	if err != nil || !value.DeactivateMissingManagedAccounts {
 		t.Fatalf("flags = %+v err=%v", value, err)
 	}
 }

@@ -74,7 +74,6 @@ type Config struct {
 	Accounts                         []Account         `json:"accounts"`
 	Services                         map[string]string `json:"services"`
 	DeactivateMissingManagedAccounts bool              `json:"deactivateMissingManagedAccounts"`
-	RunPreflight                     bool              `json:"runPreflight"`
 }
 
 // object is a decoded JSON object. Inputs come from nascommon.JSONLoads.
@@ -362,7 +361,7 @@ func normalizeStorage(raw any) (Storage, error) {
 // nascommon.JSONLoads) and returns its canonical form. Unknown fields,
 // plaintext passwords, unsafe device paths and unsupported modes are rejected.
 func NormalizeConfig(raw map[string]any) (*Config, error) {
-	if err := rejectUnknownFields(raw, []string{"schemaVersion", "storage", "accounts", "services", "deactivateMissingManagedAccounts", "runPreflight"}, "setup configuration"); err != nil {
+	if err := rejectUnknownFields(raw, []string{"schemaVersion", "storage", "accounts", "services", "deactivateMissingManagedAccounts"}, "setup configuration"); err != nil {
 		return nil, err
 	}
 	schema := field(raw, "schemaVersion", SchemaVersion)
@@ -422,17 +421,12 @@ func NormalizeConfig(raw map[string]any) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	preflight, err := boolean(raw["runPreflight"], "runPreflight", true)
-	if err != nil {
-		return nil, err
-	}
 	return &Config{
 		SchemaVersion:                    SchemaVersion,
 		Storage:                          storage,
 		Accounts:                         accounts,
 		Services:                         services,
 		DeactivateMissingManagedAccounts: deactivate,
-		RunPreflight:                     preflight,
 	}, nil
 }
 

@@ -93,14 +93,6 @@ let
       export NAS_VM_TIMEOUT_BUDGET_FILE=/var/lib/nas-test/repo/tests/vm/timeout-budget.json
       ${builtins.readFile ../vm/timeout-budget.sh}
       ${builtins.readFile ../../scripts/lib/nas-vm-secret-input.sh}
-      # Dedicated CI jobs have already qualified source tests, tooling, the
-      # Cockpit production bundle, and Nix reference configurations before QEMU.
-      # Keep nas-preflight exercised in the installed VM without recursively
-      # rerunning those expensive owners during first-run and command smoke.
-      export NAS_PREFLIGHT_SKIP_TESTS=1
-      export NAS_PREFLIGHT_SKIP_TOOLING=1
-      export NAS_PREFLIGHT_SKIP_NIX=1
-      export NAS_PREFLIGHT_SKIP_COCKPIT_BUNDLE=1
 
       if [[ "''${1:-}" == "--oci-probe" ]]; then
         shift

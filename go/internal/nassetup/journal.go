@@ -254,12 +254,7 @@ func baseStatus(status, configSource string) firstStartStatus {
 func completionStatus(state stateStatus, configSource string) firstStartStatus {
 	result := baseStatus(state.Status, configSource)
 	result.PlanDigest, result.CompletedAt, result.ProvisioningComplete = state.PlanDigest, state.CompletedAt, true
-	result.Verification = "preflight-skipped"
-	result.Message = "Initial setup completed without final preflight verification."
-	if state.Status == "complete" {
-		result.Verification = "preflight-passed"
-		result.Message = "Initial appliance setup is complete."
-	}
+	result.Message = "Initial appliance setup is complete."
 	return result
 }
 
@@ -273,7 +268,7 @@ func (s *Setup) firstStartStatus(configSource string) (firstStartStatus, error) 
 	if err != nil {
 		return problem("state-invalid", err.Error())
 	}
-	setupComplete := state != nil && (state.Status == "complete" || state.Status == "complete-unverified")
+	setupComplete := state != nil && state.Status == "complete"
 	if s.Cfg.RequireEnrollment && state != nil && !setupComplete {
 		return problem("state-invalid", "Setup state has an unsupported status. Recover it from the console or SSH.")
 	}
@@ -335,7 +330,7 @@ func (s *Setup) firstStartStatus(configSource string) (firstStartStatus, error) 
 		result.PlanReplaceable = journal == nil
 		return result, nil
 	}
-	accounts, services, preflight := len(config.Accounts), len(config.Services), config.RunPreflight
+	accounts, services := len(config.Accounts), len(config.Services)
 	result := baseStatus("ready", configSource)
 	result.Message = "Enter the KeePassXC database password in Cockpit to continue setup."
 	result.PlanDigest = planDigest.String()
@@ -351,7 +346,7 @@ func (s *Setup) firstStartStatus(configSource string) (firstStartStatus, error) 
 		result.Storage.DeviceIdentities = statusIdentities(reviewed.Storage.Devices)
 	}
 	result.PlanReplaceable = journal == nil
-	result.AccountCount, result.ServiceCount, result.RunPreflight = &accounts, &services, &preflight
+	result.AccountCount, result.ServiceCount = &accounts, &services
 	return result, nil
 }
 
@@ -680,7 +675,7 @@ func (s *Setup) completedSetupReport() (*setupReport, error) {
 	if err := decodeLenient(raw, &status); err != nil {
 		return nil, setupErrorf("Setup state %s is corrupt: %v", s.Cfg.StatePath, err)
 	}
-	if status.Status != "complete" && status.Status != "complete-unverified" {
+	if status.Status != "complete" {
 		return nil, setupErrorf("Setup state %s has unsupported status %q", s.Cfg.StatePath, status.Status)
 	}
 	var report setupReport
@@ -738,8 +733,7 @@ func (s *Setup) completionFromJournal() (*setupReport, error) {
 	var report setupReport
 	if err != nil || decodeLenient(encoded, &report) != nil ||
 		report.SchemaVersion != setupconfig.SchemaVersion || report.PlanDigest.String() == "" || report.CompletedAt <= 0 ||
-		(report.Status != "complete" && report.Status != "complete-unverified") ||
-		report.Preflight != (report.Status == "complete") {
+		report.Status != "complete" {
 		return nil, setupErrorf("Completed first-run journal does not contain a usable completion report; recover it explicitly")
 	}
 	metadata, _ := raw["metadata"].(map[string]any)
@@ -834,7 +828,7 @@ func (s *Setup) rejectCompletedFirstRun() error {
 	// rewritten or truncated workflow must not turn the durable proof into
 	// permission to recreate the KeePassXC database.
 	identityOK := journalComplete && view.SchemaVersion == 1 && view.Workflow != ""
-	switch firstrunrule.Admit(stateErr != nil, state != nil, state != nil && (state.Status == "complete" || state.Status == "complete-unverified"),
+	switch firstrunrule.Admit(stateErr != nil, state != nil, state != nil && state.Status == "complete",
 		journalErr != nil, journalComplete, identityOK) {
 	case firstrunrule.Proceed:
 		// The code after the switch admits the run.

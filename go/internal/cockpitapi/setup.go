@@ -124,7 +124,7 @@ func (a *App) reboot(authority RebootAuthority) (RebootResult, error) {
 		if err != nil {
 			return RebootResult{}, err
 		}
-		if !isCompleteStatus(status.Status) {
+		if status.Status != "complete" {
 			return RebootResult{}, apiErrorf("A completed first-start job is required to reboot")
 		}
 	}

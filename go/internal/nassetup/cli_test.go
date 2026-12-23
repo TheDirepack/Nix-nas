@@ -337,7 +337,7 @@ func TestPlanCreationPublishesPrivatePlanWhenDisksAreValid(t *testing.T) {
 	mustOK(t, err)
 	var out firstStartStatus
 	mustOK(t, json.Unmarshal([]byte(stdout), &out))
-	if out.Status != "ready" || out.PlanDigest != digest.String() || out.Storage.Devices[0] != "/dev/vdb" || !saved.RunPreflight || len(saved.Accounts) != 0 {
+	if out.Status != "ready" || out.PlanDigest != digest.String() || out.Storage.Devices[0] != "/dev/vdb" || len(saved.Accounts) != 0 {
 		t.Fatalf("%s", stdout)
 	}
 	if !*out.RequiresDestructiveConfirmation {

@@ -29,6 +29,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A release is the tested `main` commit itself: the tag `v<VERSION>` names it. The workflow no longer changes the version or the console password in a separate commit.
 - Authentik gets the "NAS Setup" application only from `nas-identity-sync`; the second definition in a blueprint had no effect.
 - CI runs its checks in one job matrix and no longer waits for the proofs before it prepares the VM tests. Tests and scripts that searched source text, tested other tests, or repeated a check of Semgrep, gosec or Playwright are gone.
+- **Breaking:** the command `nas-preflight`, the setup option `runPreflight`, the flag `--skip-preflight` and the status `complete-unverified` are gone. The installed command skipped nearly every check. Setup still checks the storage and the identity state; use `nas-doctor` for a running NAS.
 - **Breaking:** ntfy has its own address, `https://<nas-hostname>:2443/`. It cannot run below a path, so `/notifications` never worked and now redirects. The option is `nas.observability.ntfy.publicPort`.
 - **Breaking:** `nas.autoUpdate.apply` requires `nas.update.allowedSigners`.
 - **Breaking:** `nas-v2 --admin-group`, `nas-cockpit-api first-start` and `managed-service`, and the name `nas-identity-sync sync` are gone. Use `sync-syncthing` for the last.

@@ -195,8 +195,8 @@ func TestFinalStateRequiresEveryStep(t *testing.T) {
 	f := newFirstRunFixture(t)
 	journal, err := opjournal.Open(f.s.Cfg.JournalPath, Workflow, "fingerprint", nil)
 	mustOK(t, err)
-	run := &firstRun{s: f.s, args: f.args, config: &setupconfig.Config{RunPreflight: true}, journal: journal}
-	_, err = run.finalState(preflightDone{ran: true})
+	run := &firstRun{s: f.s, args: f.args, config: &setupconfig.Config{}, journal: journal}
+	_, err = run.finalState(verified{})
 	mustErr(t, err, "required step")
 	if _, statErr := os.Stat(f.s.Cfg.StatePath); statErr == nil {
 		t.Fatal("completion state written from an incomplete journal")

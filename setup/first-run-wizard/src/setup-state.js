@@ -5,7 +5,7 @@
 export const RECOVERY_STATUSES = new Set(['manual-recovery-required', 'journal-invalid']);
 // Running or pending journals belong to an active worker that resume reports.
 const STOPPED_JOURNAL_STATUSES = new Set(['failed', 'reconciled', 'manual-recovery-required']);
-const SUBMITTABLE_STATUSES = new Set(['ready', 'complete', 'complete-unverified']);
+const SUBMITTABLE_STATUSES = new Set(['ready', 'complete']);
 
 export const recoveryNotice = (plan) => {
   if (!plan || !RECOVERY_STATUSES.has(plan.status)) return null;

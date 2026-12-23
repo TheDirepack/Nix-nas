@@ -974,7 +974,7 @@ func TestResumeQueryFailureOrDetachedStoragePreservesTrackingAndCapability(t *te
 }
 
 func TestResumeTerminalStatusDoesNotRequireAWorker(t *testing.T) {
-	for _, state := range []string{"failed", "complete", "complete-unverified"} {
+	for _, state := range []string{"failed", "complete"} {
 		env := newTestEnv(t)
 		job := jobID("a")
 		env.writeJob(t, job.String(), state)

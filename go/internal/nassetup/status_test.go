@@ -314,7 +314,7 @@ func TestFirstStartStatusHandlesInvalidChangedDriftAndComplete(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	mustOK(t, os.WriteFile(config, []byte(`{"schemaVersion":3}`), 0o600))
-	writeJSON(t, s.Cfg.StatePath, map[string]any{"status": "complete-unverified"})
+	writeJSON(t, s.Cfg.StatePath, map[string]any{"status": "complete"})
 	if got, _ := s.firstStartStatus(config); got.Status != "configuration-invalid" {
 		t.Fatalf("%+v", got)
 	}
@@ -341,11 +341,11 @@ func TestReadyStatusReportsADestructiveStoragePlan(t *testing.T) {
 		return FileStat{}, os.ErrNotExist
 	}
 	config := filepath.Join(root, "first-run.json")
-	mustOK(t, os.WriteFile(config, []byte(`{"schemaVersion":2,"storage":{"createPool":true,"devices":["/dev/a","/dev/b"],"topology":"mirror","wipeDevices":true,"ashift":13},"accounts":[{"username":"alice"}],"services":{"syncthing":"on-demand"},"runPreflight":false}`), 0o600))
+	mustOK(t, os.WriteFile(config, []byte(`{"schemaVersion":2,"storage":{"createPool":true,"devices":["/dev/a","/dev/b"],"topology":"mirror","wipeDevices":true,"ashift":13},"accounts":[{"username":"alice"}],"services":{"syncthing":"on-demand"}}`), 0o600))
 	got, err := s.firstStartStatus(config)
 	mustOK(t, err)
 	if got.Status != "ready" || !*got.RequiresDestructiveConfirmation || got.Storage.Topology != "mirror" || got.Storage.Ashift != 13 ||
-		*got.AccountCount != 1 || *got.ServiceCount != 1 || *got.RunPreflight {
+		*got.AccountCount != 1 || *got.ServiceCount != 1 {
 		t.Fatalf("%+v", got)
 	}
 	if len(got.Storage.DeviceIdentities) != 2 || got.Storage.DeviceIdentities[0].MajorMinor != "8:16" ||

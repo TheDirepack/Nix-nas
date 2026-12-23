@@ -17,7 +17,6 @@ let
     nasKeepassSetup
     nasManagedSession
     nasManagedServicesControl
-    nasPreflight
     nasSecrets
     nasSetup
     nasState
@@ -158,7 +157,6 @@ in
       nasDoctor
       nasIdentitySync
       nasCockpitApi
-      nasPreflight
       nasUpdate
       nasZfsMountCheck
       nasZfsUnlock

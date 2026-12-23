@@ -16,7 +16,6 @@ let
     nasSecrets
     nasUpdate
     nasV2
-    nasPreflight
     nasZfsCreateEncryptedDataset
     nasZfsMountCheck
     pkgs
@@ -75,7 +74,6 @@ let
       pkgs.zfs
       nasManagedServicesControl
       nasIdentitySync
-      nasPreflight
       nasSecrets
       nasZfsCreateEncryptedDataset
       nasZfsMountCheck

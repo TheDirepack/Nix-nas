@@ -5,8 +5,7 @@ import { plannedDevice } from '../disks.js';
 import { RecoveryAlert } from '../SetupNotice.jsx';
 import { canRetryFailedJob, jobRecoveryMessage, planProblem, recheckOutcome } from '../setup-state.js';
 
-const COMPLETE_STATUSES = new Set(['complete', 'complete-unverified']);
-const TERMINAL_STATUSES = new Set([...COMPLETE_STATUSES, 'failed']);
+const TERMINAL_STATUSES = new Set(['complete', 'failed']);
 const CAPABILITY_HEADER = 'X-NAS-Setup-Capability';
 
 // Split the server-issued reboot capability out of a job document. The
@@ -51,7 +50,7 @@ const ConfirmStep = ({
 
   const jobId = job?.jobId;
   const jobStatus = job?.status;
-  const isComplete = COMPLETE_STATUSES.has(jobStatus);
+  const isComplete = jobStatus === 'complete';
   const isTerminal = TERMINAL_STATUSES.has(jobStatus);
   const recoveryMessage = recoveryCleared ? '' : jobRecoveryMessage(job);
   const retryAllowed = canRetryFailedJob(job, recoveryCleared);
@@ -273,15 +272,6 @@ const ConfirmStep = ({
       {jobStatus === 'complete' && (
         <Alert variant="success" isInline title="Setup completed">
           <p>Reboot the appliance to start the full service stack with the new accounts.</p>
-        </Alert>
-      )}
-      {jobStatus === 'complete-unverified' && (
-        <Alert variant="warning" isInline title="Setup completed with unverified state">
-          <p>
-            The appliance reports completion, but the final state was not fully verified. Before rebooting,
-            compare the reviewed plan against the reported result, then run the recovery checks in the operator
-            manual. Reboot only when the completed state is confirmed.
-          </p>
         </Alert>
       )}
       {isComplete && !rebootAuthorized && !rebootRequested && (
