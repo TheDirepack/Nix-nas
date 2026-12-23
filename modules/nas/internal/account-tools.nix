@@ -240,8 +240,6 @@ let
       "$out/share/authentik/blueprints/nas-user-settings.yaml"
     install -m 0444 ${../../../authentik/blueprints/nas-automation.yaml} \
       "$out/share/authentik/blueprints/nas-automation.yaml"
-    install -m 0444 ${../../../authentik/blueprints/nas-setup.yaml} \
-      "$out/share/authentik/blueprints/nas-setup.yaml"
     install -m 0444 ${appliancePagesBlueprint} \
       "$out/share/authentik/blueprints/nas-appliance-pages.yaml"
   '';

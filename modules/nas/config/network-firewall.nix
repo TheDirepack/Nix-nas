@@ -128,7 +128,6 @@ in
 
     systemd.services.nas-firewall-baseline = lib.mkIf (
       cfg.networking.firewall.enable
-      && cfg.networking.firewall.seedDefaults
       && cfg.trustedInterfaces != [ ]
     ) {
       description = "Reconcile the exact NetworkManager and firewalld NAS baseline";

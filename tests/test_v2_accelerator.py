@@ -16,9 +16,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "services"))
 
 from tests.v2_accelerator_native import AcceleratorCompileError, compile_with_platform  # noqa: E402
-from tests.v2_reference import nas_v2_quadlet as quadlet  # noqa: E402
-from tests.v2_reference.nas_v2_systemd_attachments import SystemdAttachmentError  # noqa: E402
-from tests.v2_reference.nas_v2_systemd_native import attachment_lines  # noqa: E402
+from tests.v2_cli import nas_v2_quadlet as quadlet  # noqa: E402
+from tests.v2_cli.nas_v2_systemd_attachments import SystemdAttachmentError  # noqa: E402
+from tests.v2_cli.nas_v2_systemd_native import attachment_lines  # noqa: E402
 
 
 def service(runtime_type: str, request: dict[str, object]) -> dict[str, object]:

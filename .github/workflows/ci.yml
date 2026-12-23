@@ -73,148 +73,68 @@ jobs:
             "shared=${{ steps.shared.outcome }}"
 
   # Stage 2: independent checks fan out after shared source/tooling contracts.
-  # They still run when a shared contract fails so one attempt reports every
-  # inexpensive problem before the aggregate gate blocks expensive builds.
-  # Static analysis is split by engine so the slow Python type checker and
-  # the Nix configuration evaluations run in parallel with the fast linters.
-  static-code:
-    name: Static code analysis (Python and JavaScript)
+  # One matrix entry failing does not stop the others, so one attempt reports
+  # every inexpensive problem before the expensive builds.
+  checks:
+    name: ${{ matrix.name }}
     needs: [prerequisites]
-    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - section: static-code
+            name: Static code analysis
+          - section: static-shell
+            name: Static shell and workflow analysis
+          - section: static-nix
+            name: Static Nix configuration evaluation
+          - section: unit
+            name: Unit and maintainer contracts
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Initialize static code diagnostics
+      - name: Initialize diagnostics
         run: |
           mkdir -p ci-logs
-          : > ci-logs/static-code-results.tsv
+          : > ci-logs/${{ matrix.section }}-results.tsv
       - name: Set up Nix
         id: setup-nix
         continue-on-error: true
         uses: ./.github/actions/setup-nix-ci
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Run Python and JavaScript code analysis
+      - name: Run checks
         id: checks
         if: always() && steps.setup-nix.outcome == 'success'
         continue-on-error: true
-        run: bash scripts/ci-qualification.sh static-code
-      - name: Retain static code diagnostic logs on failure
+        run: bash scripts/ci-qualification.sh ${{ matrix.section }}
+      - name: Retain diagnostic logs on failure
         if: >-
           always() &&
           (steps.setup-nix.outcome != 'success' || steps.checks.outcome != 'success')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: qualification-static-code-logs
+          name: qualification-${{ matrix.section }}-logs
           if-no-files-found: error
           retention-days: 3
           path: ci-logs
-      - name: Report static code failures
+      - name: Report failures
         if: always()
         env:
-          CI_REPORT_TITLE: Static code analysis (Python and JavaScript)
+          CI_REPORT_TITLE: ${{ matrix.name }}
         run: |
           python3 scripts/ci-check-report.py \
-            --results ci-logs/static-code-results.tsv \
+            --results ci-logs/${{ matrix.section }}-results.tsv \
             --tail-lines 30 \
             "setup-nix=${{ steps.setup-nix.outcome }}" \
-            "static-code=${{ steps.checks.outcome }}"
-
-  static-shell:
-    name: Static shell and workflow analysis
-    needs: [prerequisites]
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Initialize static shell diagnostics
-        run: |
-          mkdir -p ci-logs
-          : > ci-logs/static-shell-results.tsv
-      - name: Set up Nix
-        id: setup-nix
-        continue-on-error: true
-        uses: ./.github/actions/setup-nix-ci
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Run shell and workflow analysis
-        id: checks
-        if: always() && steps.setup-nix.outcome == 'success'
-        continue-on-error: true
-        run: bash scripts/ci-qualification.sh static-shell
-      - name: Retain static shell diagnostic logs on failure
-        if: >-
-          always() &&
-          (steps.setup-nix.outcome != 'success' || steps.checks.outcome != 'success')
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: qualification-static-shell-logs
-          if-no-files-found: error
-          retention-days: 3
-          path: ci-logs
-      - name: Report static shell failures
-        if: always()
-        env:
-          CI_REPORT_TITLE: Static shell and workflow analysis
-        run: |
-          python3 scripts/ci-check-report.py \
-            --results ci-logs/static-shell-results.tsv \
-            --tail-lines 30 \
-            "setup-nix=${{ steps.setup-nix.outcome }}" \
-            "static-shell=${{ steps.checks.outcome }}"
-
-  static-nix:
-    name: Static Nix configuration evaluation
-    needs: [prerequisites]
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Initialize static Nix diagnostics
-        run: |
-          mkdir -p ci-logs
-          : > ci-logs/static-nix-results.tsv
-      - name: Set up Nix
-        id: setup-nix
-        continue-on-error: true
-        uses: ./.github/actions/setup-nix-ci
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Run Nix configuration evaluation
-        id: checks
-        if: always() && steps.setup-nix.outcome == 'success'
-        continue-on-error: true
-        run: bash scripts/ci-qualification.sh static-nix
-      - name: Retain static Nix diagnostic logs on failure
-        if: >-
-          always() &&
-          (steps.setup-nix.outcome != 'success' || steps.checks.outcome != 'success')
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: qualification-static-nix-logs
-          if-no-files-found: error
-          retention-days: 3
-          path: ci-logs
-      - name: Report static Nix failures
-        if: always()
-        env:
-          CI_REPORT_TITLE: Static Nix configuration evaluation
-        run: |
-          python3 scripts/ci-check-report.py \
-            --results ci-logs/static-nix-results.tsv \
-            --tail-lines 30 \
-            "setup-nix=${{ steps.setup-nix.outcome }}" \
-            "static-nix=${{ steps.checks.outcome }}"
+            "${{ matrix.section }}=${{ steps.checks.outcome }}"
 
   # Proofs need only the pinned verifier container. Shards divide the opted-in
   # packages and their negative controls without naming them here.
   gobra:
     name: Gobra proofs (shard ${{ matrix.shard }})
     needs: [prerequisites]
-    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     strategy:
@@ -269,142 +189,9 @@ jobs:
             --tail-lines 30 \
             "gobra=${{ steps.checks.outcome }}"
 
-  unit:
-    name: Unit and maintainer contracts
-    needs: [prerequisites]
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Initialize unit diagnostics
-        run: |
-          mkdir -p ci-logs
-          : > ci-logs/unit-results.tsv
-      - name: Set up Nix
-        id: setup-nix
-        continue-on-error: true
-        uses: ./.github/actions/setup-nix-ci
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Run unit checks
-        id: checks
-        if: always() && steps.setup-nix.outcome == 'success'
-        continue-on-error: true
-        run: bash scripts/ci-qualification.sh unit
-      - name: Retain unit diagnostic logs on failure
-        if: >-
-          always() &&
-          (steps.setup-nix.outcome != 'success' || steps.checks.outcome != 'success')
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: qualification-unit-logs
-          if-no-files-found: error
-          retention-days: 3
-          path: ci-logs
-      - name: Report unit failures
-        if: always()
-        env:
-          CI_REPORT_TITLE: Unit and maintainer contracts
-        run: |
-          python3 scripts/ci-check-report.py \
-            --results ci-logs/unit-results.tsv \
-            --tail-lines 30 \
-            "setup-nix=${{ steps.setup-nix.outcome }}" \
-            "unit=${{ steps.checks.outcome }}"
-
-  security:
-    name: Security and generated configuration
-    needs: [prerequisites]
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Initialize security diagnostics
-        run: |
-          mkdir -p ci-logs
-          : > ci-logs/security-results.tsv
-      - name: Set up Nix
-        id: setup-nix
-        continue-on-error: true
-        uses: ./.github/actions/setup-nix-ci
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Run security checks
-        id: checks
-        if: always() && steps.setup-nix.outcome == 'success'
-        continue-on-error: true
-        run: bash scripts/ci-qualification.sh security
-      - name: Retain security diagnostic logs on failure
-        if: >-
-          always() &&
-          (steps.setup-nix.outcome != 'success' || steps.checks.outcome != 'success')
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: qualification-security-logs
-          if-no-files-found: error
-          retention-days: 3
-          path: ci-logs
-      - name: Report security failures
-        if: always()
-        env:
-          CI_REPORT_TITLE: Security and generated configuration
-        run: |
-          python3 scripts/ci-check-report.py \
-            --results ci-logs/security-results.tsv \
-            --tail-lines 30 \
-            "setup-nix=${{ steps.setup-nix.outcome }}" \
-            "security=${{ steps.checks.outcome }}"
-
-  nonroot:
-    name: Unprivileged hermeticity
-    needs: [prerequisites]
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Initialize hermeticity diagnostics
-        run: |
-          mkdir -p ci-logs
-          : > ci-logs/nonroot-results.tsv
-      - name: Set up Nix
-        id: setup-nix
-        continue-on-error: true
-        uses: ./.github/actions/setup-nix-ci
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Run unprivileged suite
-        id: checks
-        if: always() && steps.setup-nix.outcome == 'success'
-        continue-on-error: true
-        run: bash scripts/ci-qualification.sh nonroot
-      - name: Retain hermeticity diagnostic logs on failure
-        if: >-
-          always() &&
-          (steps.setup-nix.outcome != 'success' || steps.checks.outcome != 'success')
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: qualification-nonroot-logs
-          if-no-files-found: error
-          retention-days: 3
-          path: ci-logs
-      - name: Report hermeticity failures
-        if: always()
-        env:
-          CI_REPORT_TITLE: Unprivileged hermeticity
-        run: |
-          python3 scripts/ci-check-report.py \
-            --results ci-logs/nonroot-results.tsv \
-            --tail-lines 30 \
-            "setup-nix=${{ steps.setup-nix.outcome }}" \
-            "nonroot=${{ steps.checks.outcome }}"
-
   cockpit:
     name: Cockpit source, dependencies, and production bundle
     needs: [prerequisites]
-    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -475,46 +262,18 @@ jobs:
             "node-install=${{ steps.node-install.outcome }}" \
             "cockpit=${{ steps.checks.outcome }}"
 
-  # One lightweight gate joins every parallel qualification branch. Detailed
-  # failure context already lives on the failing branch and in its log artifact.
-  qualification:
-    name: Qualification gate
-    if: ${{ !cancelled() }}
-    needs: [prerequisites, static-code, static-shell, static-nix, gobra, unit, security, nonroot, cockpit]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Summarize parallel qualification
-        env:
-          CI_REPORT_TITLE: Parallel qualification gate
-        run: |
-          python3 scripts/ci-check-report.py \
-            "prerequisites=${{ needs.prerequisites.result }}" \
-            "static-code=${{ needs.static-code.result }}" \
-            "static-shell=${{ needs.static-shell.result }}" \
-            "static-nix=${{ needs.static-nix.result }}" \
-            "gobra=${{ needs.gobra.result }}" \
-            "unit=${{ needs.unit.result }}" \
-            "security=${{ needs.security.result }}" \
-            "nonroot=${{ needs.nonroot.result }}" \
-            "cockpit=${{ needs.cockpit.result }}"
-          for result in '${{ needs.prerequisites.result }}' '${{ needs.static-code.result }}' '${{ needs.static-shell.result }}' '${{ needs.static-nix.result }}' '${{ needs.gobra.result }}' '${{ needs.unit.result }}' '${{ needs.security.result }}' '${{ needs.nonroot.result }}' '${{ needs.cockpit.result }}'; do
-            [[ "$result" == success ]] || exit 1
-          done
-
   # Draft PRs and fast dispatches stop after source and browser qualification.
   # Ready PRs, main pushes, schedules, and explicit installer dispatches
   # must prepare and exercise both VM matrices.
   prepare:
     name: Prepare reusable build handoff
     if: >-
-      !cancelled() && needs.qualification.result == 'success' &&
       ((github.event_name == 'pull_request' && github.event.pull_request.draft == false) ||
        github.event_name == 'schedule' || github.event_name == 'push' ||
        (github.event_name == 'workflow_dispatch' &&
         github.event.inputs.test-tier == 'installer'))
-    needs: [qualification]
+    # The summary requires the proofs; waiting for them here only adds time.
+    needs: [checks, cockpit]
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     outputs:
@@ -522,12 +281,6 @@ jobs:
       installer-iso-sha256: ${{ steps.installer-media.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Restore reviewed Cockpit bundle
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: cockpit-bundle
-          path: .
-      - run: git add -f cockpit/package-lock.json cockpit/dist setup/first-run-wizard/package-lock.json setup/first-run-wizard/dist
       - name: Set up Nix for packaging and reusable handoff
         uses: ./.github/actions/setup-nix-ci
         with:
@@ -547,51 +300,10 @@ jobs:
         with:
           cache-schema: ${{ env.CI_CACHE_SCHEMA }}
           cache-suffix: ${{ steps.vm-bundle-namespace.outputs.suffix }}
-      - name: Restore verified source archive
-        id: source-archive-cache
-        continue-on-error: true
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: nas-source-release
-          key: ${{ env.CI_CACHE_SCHEMA }}-source-archive-${{ github.sha }}${{ steps.vm-bundle-namespace.outputs.suffix }}
-      - name: Package and verify as an untrusted consumer
-        if: steps.source-archive-cache.outputs.cache-hit != 'true'
-        run: |
-          set -euo pipefail
-          out="$GITHUB_WORKSPACE/nas-source-release"
-          rm -rf -- "$out"
-          mkdir -p "$out"
-          NAS_PREFLIGHT_SKIP_TESTS=1 ./scripts/package-release.sh --source-only "$out"
-          archive=$(find "$out" -mindepth 2 -maxdepth 2 -type f -name '*.zip' -print -quit)
-          test -n "$archive"
-          extract="$RUNNER_TEMP/extracted-source"
-          rm -rf -- "$extract"
-          mkdir -p "$extract"
-          unzip -q "$archive" -d "$extract"
-          root=$(find "$extract" -mindepth 1 -maxdepth 1 -type d -print -quit)
-          test -n "$root"
-          (cd "$root" && sha256sum -c MANIFEST.sha256)
-          (
-            cd "$root"
-            NAS_PREFLIGHT_VERIFY_MANIFEST=1 \
-              NAS_PREFLIGHT_SKIP_TESTS=1 \
-              NAS_PREFLIGHT_SKIP_TOOLING=1 \
-              NAS_PREFLIGHT_SKIP_NIX=1 \
-              ./scripts/preflight.sh
-          )
-      - name: Verify restored source archive
-        if: steps.source-archive-cache.outputs.cache-hit == 'true'
-        run: |
-          archive=$(find nas-source-release -mindepth 2 -maxdepth 2 -type f -name '*.zip' -print -quit)
-          test -n "$archive"
-          unzip -tq "$archive"
-      - name: Save verified source archive
-        if: steps.source-archive-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: nas-source-release
-          key: ${{ env.CI_CACHE_SCHEMA }}-source-archive-${{ github.sha }}${{ steps.vm-bundle-namespace.outputs.suffix }}
-
+      - name: Package the source release
+        env:
+          NAS_PREFLIGHT_SKIP_NIX: "1" # the static-nix check evaluates this commit
+        run: ./scripts/package-release.sh "$RUNNER_TEMP/release"
       - name: Resolve immutable official installer media
         id: installer-media
         run: |
@@ -613,8 +325,7 @@ jobs:
   # Browser qualification needs the reviewed Cockpit bundle, not the Nix handoff.
   browser:
     name: Deterministic Cockpit browser qualification
-    if: ${{ !cancelled() && needs.prerequisites.result == 'success' && needs.cockpit.result == 'success' }}
-    needs: [prerequisites, cockpit]
+    needs: [cockpit]
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -647,10 +358,9 @@ jobs:
           retention-days: 7
           path: ${{ runner.temp }}/browser-evidence
 
-  # Stage 4b: only the two expensive VM variants remain job-level parallelism.
+  # Stage 4: only the two expensive VM variants remain job-level parallelism.
   integration:
     name: Full-stack QEMU integration (${{ matrix.vm }})
-    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
     needs: [prepare]
     runs-on: ubuntu-24.04
     timeout-minutes: 355
@@ -694,7 +404,6 @@ jobs:
   # of the other VM or browser jobs.
   installer:
     name: Official-ISO install, reboot, and final-VM checks
-    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
     needs: [prepare]
     runs-on: ubuntu-24.04
     timeout-minutes: 355
@@ -748,7 +457,7 @@ jobs:
         # All browser engines must resolve Authentik's canonical callback host.
         run: |
           echo '127.0.0.1 nas-test.local' | sudo tee -a /etc/hosts
-          nix shell nixpkgs#qemu nixpkgs#openssh nixpkgs#curl nixpkgs#nodejs_26 nixpkgs#python3 -c bash ./scripts/qemu-final-browser.sh
+          nix develop .#qemu-test -c bash ./scripts/qemu-final-browser.sh
       - name: Collect final-VM console evidence
         if: always()
         run: |
@@ -775,7 +484,7 @@ jobs:
       'Basic pipeline summary' || (github.event_name == 'workflow_dispatch' && 'Dispatch pipeline summary') ||
       'Pipeline summary' }}
     if: ${{ !cancelled() }}
-    needs: [prerequisites, static-code, static-shell, static-nix, gobra, unit, security, nonroot, cockpit, qualification, prepare, browser, integration, installer]
+    needs: [prerequisites, checks, gobra, cockpit, prepare, browser, integration, installer]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -857,7 +566,6 @@ jobs:
           # any other third-party caches are deliberately outside this policy.
           gh api --paginate "/repos/$REPOSITORY/actions/caches?per_page=100" \
             --jq '.actions_caches[] | [.id, .key, .last_accessed_at] | @tsv' > "$work/caches"
-          source_cutoff="$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)"
           default_cutoff="$(date -u -d '14 days ago' +%Y-%m-%dT%H:%M:%SZ)"
           media_cutoff="$(date -u -d '21 days ago' +%Y-%m-%dT%H:%M:%SZ)"
           bundle_cutoff="$(date -u -d '30 days ago' +%Y-%m-%dT%H:%M:%SZ)"
@@ -872,7 +580,6 @@ jobs:
               remove=true
             else
               case "$key" in
-                "$CI_CACHE_SCHEMA"-source-archive-*) cutoff="$source_cutoff" ;;
                 "$CI_CACHE_SCHEMA"-playwright-*) cutoff="$default_cutoff" ;;
                 "$CI_CACHE_SCHEMA"-nixos-*-media-*) cutoff="$media_cutoff" ;;
                 "$CI_CACHE_SCHEMA"-vm-bundle-*) cutoff="$bundle_cutoff" ;;

@@ -1,300 +1,87 @@
-name: Merge build and release
+name: Publish release
 
 on:
   workflow_dispatch:
 
 permissions:
-  actions: read
   contents: read
-  pull-requests: read
 
-# Only one manually requested publication can run at a time.
 concurrency:
   group: manual-release-main
   cancel-in-progress: false
 
 jobs:
-  eligibility:
-    name: Verify qualified merge source
+  package:
+    name: Package a qualified main commit
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    outputs:
-      eligible: ${{ steps.source.outputs.eligible }}
-      source_sha: ${{ steps.source.outputs.source_sha }}
-      ci_run_id: ${{ steps.source.outputs.ci_run_id }}
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
     steps:
-      - name: Verify the selected main commit and its successful CI run
-        id: source
+      - name: Require a successful CI run of this commit
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           SOURCE_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          printf 'source_sha=%s\n' "$SOURCE_SHA" >> "$GITHUB_OUTPUT"
-          merged_prs="$(
-            gh api \
-              -H 'Accept: application/vnd.github+json' \
-              "/repos/$REPOSITORY/commits/$SOURCE_SHA/pulls" \
-              --jq '[.[] | select(.merged_at != null and .base.ref == "main" and .merge_commit_sha == env.SOURCE_SHA)] | length'
-          )"
-          if (( merged_prs > 0 )); then
-            printf 'eligible=true\n' >> "$GITHUB_OUTPUT"
-            printf 'Qualified CI source %s is the merge result of %s main PR(s).\n' "$SOURCE_SHA" "$merged_prs"
-          else
-            echo "Release source must be the exact result of a merged main PR." >&2
-            exit 1
-          fi
-          ci_run_id="$(gh api "/repos/$REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SOURCE_SHA&event=push&status=success&per_page=100" \
-            --jq '[.workflow_runs[] | select(.head_sha == env.SOURCE_SHA and .head_branch == "main" and .conclusion == "success")] | sort_by(.created_at) | last | .id // empty')"
-          [[ -n "$ci_run_id" ]] || { echo "No successful main CI run exists for $SOURCE_SHA." >&2; exit 1; }
-          printf 'ci_run_id=%s\n' "$ci_run_id" >> "$GITHUB_OUTPUT" 
-
-  build:
-    name: Build release candidate from qualified source
-    needs: [eligibility]
-    if: needs.eligibility.outputs.eligible == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 360
-    permissions:
-      actions: read
-      contents: read
-    env:
-      SOURCE_SHA: ${{ needs.eligibility.outputs.source_sha }}
-    steps:
+          # The pipeline summary fails on a skipped or failed job, so a
+          # successful push run covers the installer and both VM suites.
+          runs="$(gh api "/repos/$REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SOURCE_SHA&event=push&status=success&per_page=100" \
+            --jq '[.workflow_runs[] | select(.head_sha == env.SOURCE_SHA and .head_branch == "main")] | length')"
+          ((runs > 0)) || { echo "No successful main CI run for $SOURCE_SHA." >&2; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.eligibility.outputs.source_sha }}
-          fetch-depth: 0
           persist-credentials: false
-      - name: Initialize release paths
-        run: |
-          {
-            echo "RELEASE_PUBLICATION=$RUNNER_TEMP/release-publication"
-            echo "RELEASE_METADATA=$RUNNER_TEMP/release-publication/release-metadata.json"
-            echo "RELEASE_NOTES=$RUNNER_TEMP/release-publication/release-notes.md"
-            echo "RELEASE_OUT=$RUNNER_TEMP/release-publication/release-out"
-          } >> "$GITHUB_ENV"
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - name: Package the source release
+        run: ./scripts/package-release.sh "$RUNNER_TEMP/release"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          node-version: 26
-          cache: npm
-          cache-dependency-path: |
-            cockpit/package-lock.json
-            setup/first-run-wizard/package-lock.json
-      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
-        with:
-          github_access_token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Restore the exact Nix handoff qualified by CI
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: vm-bundle-handoff
-          path: ${{ runner.temp }}/vm-bundles
-          github-token: ${{ github.token }}
-          run-id: ${{ needs.eligibility.outputs.ci_run_id }}
-      - name: Verify and import qualified CI build inputs
-        run: |
-          set -euo pipefail
-          ./scripts/vm-bundles.sh verify-handoff "$RUNNER_TEMP/vm-bundles"
-          bash scripts/system-handoff.sh verify "$RUNNER_TEMP/vm-bundles"
-          ./scripts/vm-bundles.sh import "$RUNNER_TEMP/vm-bundles"
-          bash scripts/system-handoff.sh import "$RUNNER_TEMP/vm-bundles"
-      - name: Fetch release tag history
-        run: git fetch --force --tags origin
-      - name: Stamp deterministic release version and Diceware bootstrap password
-        run: |
-          set -euo pipefail
-          rm -rf -- "$RELEASE_PUBLICATION"
-          mkdir -p "$RELEASE_OUT"
-          bootstrap_password=""
-          for _ in {1..20}; do
-            bootstrap_password="$(nix develop .#test -c diceware -n 5 -d - -w en_eff --caps -r system)"
-            if (( ${#bootstrap_password} >= 20 )); then
-              break
-            fi
-          done
-          (( ${#bootstrap_password} >= 20 ))
-          python3 scripts/prepare_release.py \
-            --source-sha "$SOURCE_SHA" \
-            --metadata-out "$RELEASE_METADATA" \
-            --password "$bootstrap_password"
-          unset bootstrap_password
-      - name: Build and verify release Cockpit bundle
-        run: |
-          set -euo pipefail
-          npm --prefix cockpit ci --no-audit --no-fund
-          npm --prefix cockpit run build
-          node cockpit/build.js --check
-          node --test tests/js/*.test.mjs
-      - name: Build and verify release wizard bundle
-        run: |
-          set -euo pipefail
-          npm --prefix setup/first-run-wizard ci --no-audit --no-fund
-          npm --prefix setup/first-run-wizard run build
-          node setup/first-run-wizard/build.js --check
-      - name: Validate release metadata and automation contracts
-        run: |
-          set -euo pipefail
-          python3 scripts/check-version.py
-          nix develop .#test -c actionlint .github/workflows/ci.yml .github/workflows/release.yml
-          nix develop .#test -c ./scripts/run-unit-tests.py --jobs 1 --pattern test_release_automation.py
-          ./scripts/nix-config-matrix.sh
-          ./scripts/evaluate-reference-configurations.sh
-      - name: Build release-specific NixOS closures from the qualified handoff
-        run: |
-          set -euo pipefail
-          nix build .#nixosConfigurations.nas-ci-ready.config.system.build.toplevel --show-trace -L --no-link
-          nix build .#nixosConfigurations.nas-qemu.config.system.build.toplevel --show-trace -L --no-link
-      - name: Commit or recover the exact release inputs
-        run: |
-          set -euo pipefail
-          version="$(python3 -c 'import json,os; print(json.load(open(os.environ["RELEASE_METADATA"]))["version"])')"
-          existing_tag="$(python3 -c 'import json,os; print(json.load(open(os.environ["RELEASE_METADATA"]))["existing_tag"])')"
-          git config user.name github-actions[bot]
-          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
-          if [[ -n "$existing_tag" ]]; then
-            tagged_source="$(git rev-parse "${existing_tag}^{commit}^1")"
-            [[ "$tagged_source" == "$SOURCE_SHA" ]]
-            git reset --hard "${existing_tag}^{commit}"
-            echo "Recovered the exact stamped commit for $existing_tag."
-          else
-            git add -A
-            git diff --cached --check
-            git commit -m "chore(release): v${version}"
-          fi
-      - name: Package and verify source release
-        run: |
-          set -euo pipefail
-          rm -rf -- "$RELEASE_OUT"
-          mkdir -p "$RELEASE_OUT"
-          NAS_PREFLIGHT_SKIP_TESTS=1 ./scripts/package-release.sh --source-only "$RELEASE_OUT"
-          mapfile -d '' assets < <(find "$RELEASE_OUT" -type f -print0 | sort -z)
-          ((${#assets[@]} >= 3))
-          printf 'Prepared %d release assets.\n' "${#assets[@]}"
-      - name: Inventory release closures and repository OCI pins
-        run: |
-          set -euo pipefail
-          for profile in nas-ci-ready nas-qemu; do
-            system_path="$(nix path-info ".#nixosConfigurations.$profile.config.system.build.toplevel")"
-            python3 scripts/release-inventory.py \
-              --system "$system_path" \
-              --revision "$(git rev-parse HEAD)" \
-              --output "$RELEASE_OUT/dependencies-$profile.json"
-          done
-      - name: Prepare release notes and immutable candidate bundle
-        env:
-          REPOSITORY: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-
-          metadata = json.loads(Path(os.environ["RELEASE_METADATA"]).read_text(encoding="utf-8"))
-          version = metadata["version"]
-          source_sha = metadata["source_sha"]
-          username = metadata["bootstrap_username"]
-          password = metadata["bootstrap_password"]
-          repository = os.environ["REPOSITORY"]
-          notes = f"""# NixOS NAS {version}
-
-          Manually published release from qualified main merge [`{source_sha[:12]}`](https://github.com/{repository}/commit/{source_sha}).
-
-          ## First console login
-
-          - Username: `{username}`
-          - Password: `{password}`
-
-          This five-word Diceware bootstrap credential is intentionally release-specific and public. It only signs in at the local Linux console before setup, and setup retires the account. The Authentik password for the setup page is random for each installation; the installation guide shows how to read it.
-
-          ## Artifact status
-
-          This is a **source-only development release**. The source merge completed the full CI pipeline before this workflow ran. This workflow then rebuilt the release-specific Cockpit and NixOS configuration deltas after stamping the release version and bootstrap credential, and packaged the exact release-only commit with its manifest, SHA-256 digest, and provenance metadata. The development branch keeps its fixed bootstrap password for repeatable testing.
-          """
-          Path(os.environ["RELEASE_NOTES"]).write_text(notes, encoding="utf-8")
-          PY
-          tag="$(python3 -c 'import json,os; print(json.load(open(os.environ["RELEASE_METADATA"]))["tag"])')"
-          candidate_ref="refs/release-candidate/$tag"
-          git update-ref "$candidate_ref" HEAD
-          git bundle create "$RELEASE_PUBLICATION/release-candidate.bundle" "$candidate_ref"
-      - name: Retain immutable release publication inputs
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-publication-${{ needs.eligibility.outputs.source_sha }}
+          name: release
           if-no-files-found: error
           retention-days: 1
-          path: ${{ runner.temp }}/release-publication
+          path: ${{ runner.temp }}/release
 
+  # The only job that can write runs no script of this repository.
   publish:
-    name: Publish verified release candidate
-    needs: [eligibility, build]
-    if: needs.build.result == 'success'
+    name: Tag and publish
+    needs: [package]
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 10
     permissions:
-      actions: read
       contents: write
-    env:
-      SOURCE_SHA: ${{ needs.eligibility.outputs.source_sha }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          ref: ${{ needs.eligibility.outputs.source_sha }}
-          fetch-depth: 0
-      - name: Initialize release paths
-        run: |
-          {
-            echo "RELEASE_PUBLICATION=$RUNNER_TEMP/release-publication"
-            echo "RELEASE_METADATA=$RUNNER_TEMP/release-publication/release-metadata.json"
-            echo "RELEASE_NOTES=$RUNNER_TEMP/release-publication/release-notes.md"
-            echo "RELEASE_OUT=$RUNNER_TEMP/release-publication/release-out"
-          } >> "$GITHUB_ENV"
-      - name: Download immutable release publication inputs
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: release-publication-${{ needs.eligibility.outputs.source_sha }}
-          path: ${{ runner.temp }}/release-publication
-      - name: Verify candidate commit and publish tag/release
+          name: release
+          path: release
+      - name: Create the tag and the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SOURCE_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          version="$(python3 -c 'import json,os; print(json.load(open(os.environ["RELEASE_METADATA"]))["version"])')"
-          tag="v${version}"
-          metadata_tag="$(python3 -c 'import json,os; print(json.load(open(os.environ["RELEASE_METADATA"]))["tag"])')"
-          [[ "$metadata_tag" == "$tag" ]]
-          candidate_ref="refs/release-candidate/$tag"
-          git fetch "$RELEASE_PUBLICATION/release-candidate.bundle" "$candidate_ref:$candidate_ref"
-          release_commit="$(git rev-parse "$candidate_ref^{commit}")"
-          tagged_source="$(git rev-parse "$candidate_ref^{commit}^1")"
-          [[ "$tagged_source" == "$SOURCE_SHA" ]]
-          [[ "$(git show "$release_commit:VERSION")" == "$version" ]]
+          version="$(jq -er .version release/*.provenance.json)"
+          tag="v$version"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+[0-9A-Za-z.-]*$ ]]
+          [[ "$(jq -er .gitCommit release/*.provenance.json)" == "$SOURCE_SHA" ]]
+          # Fails when the tag exists; the comparison then decides.
+          gh api "repos/$GH_REPO/git/refs" -f "ref=refs/tags/$tag" -f "sha=$SOURCE_SHA" || true
+          tagged="$(gh api "repos/$GH_REPO/commits/tags%2F$tag" --jq .sha)"
+          [[ "$tagged" == "$SOURCE_SHA" ]] || {
+            echo "$tag already names $tagged. Raise VERSION on main first." >&2
+            exit 1
+          }
+          cat > notes.md <<NOTES
+          Source-only development release of commit $SOURCE_SHA, which passed the full CI pipeline. It is not qualified as an install-ready appliance.
 
-          git fetch --force --tags origin
-          if git ls-remote --exit-code origin "refs/tags/$tag" >/dev/null 2>&1; then
-            tagged_commit="$(git rev-parse "${tag}^{commit}")"
-            tagged_source="$(git rev-parse "${tag}^{commit}^1")"
-            [[ "$tagged_commit" == "$release_commit" && "$tagged_source" == "$SOURCE_SHA" ]] || {
-              echo "Release tag $tag belongs to different release inputs." >&2
-              exit 1
-            }
-          else
-            git config user.name github-actions[bot]
-            git config user.email 41898282+github-actions[bot]@users.noreply.github.com
-            git tag -a "$tag" -m "NixOS NAS $version" "$release_commit"
-            git push origin "refs/tags/$tag"
-          fi
-
-          mapfile -d '' assets < <(find "$RELEASE_OUT" -type f -print0 | sort -z)
-          ((${#assets[@]} >= 3))
+          See CHANGELOG.md and the installation guide in the archive.
+          NOTES
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" "${assets[@]}" --clobber
-            gh release edit "$tag" --title "NixOS NAS $version" --notes-file "$RELEASE_NOTES"
+            gh release upload "$tag" release/* --clobber
           else
-            gh release create "$tag" "${assets[@]}" \
-              --title "NixOS NAS $version" \
-              --notes-file "$RELEASE_NOTES" \
-              --verify-tag
+            gh release create "$tag" release/* --verify-tag --title "NixOS NAS $version" --notes-file notes.md
           fi

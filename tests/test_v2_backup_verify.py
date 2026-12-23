@@ -14,7 +14,7 @@ SERVICES = ROOT / "services"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-from tests.v2_reference import nas_v2_backup as verifier  # noqa: E402
+from tests.v2_cli import nas_v2_backup as verifier  # noqa: E402
 
 
 class V2BackupVerifyTests(unittest.TestCase):

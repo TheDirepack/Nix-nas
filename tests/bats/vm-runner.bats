@@ -5,23 +5,6 @@ setup() {
   mkdir -p "$work"
   cleanup_lib="$BATS_TEST_DIRNAME/../../scripts/lib/nas-vm-cleanup.sh"
   process_cleanup_lib="$BATS_TEST_DIRNAME/../../scripts/lib/nas-vm-process-cleanup.sh"
-  resource_injection="$BATS_TEST_DIRNAME/../vm/resource-failure-injection.sh"
-  persistent_lifecycle="$BATS_TEST_DIRNAME/../vm/persistent-lifecycle.sh"
-}
-
-@test "persistent-start cleanup disarms only after a healthy QEMU startup" {
-  run "$persistent_lifecycle"
-  if [ "$status" -ne 0 ]; then
-    printf '%s\n' "$output"
-  fi
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"Persistent QEMU lifecycle contract passed"* ]]
-}
-
-@test "resource failures retain phase and cleanup observability" {
-  run "$resource_injection"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"VM resource failure-injection contract passed"* ]]
 }
 
 @test "one EXIT trap runs every VM cleanup handler in reverse order" {

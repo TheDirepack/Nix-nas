@@ -20,7 +20,7 @@ from tests.go_binaries import binary
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "services"))
-from tests.v2_reference import nas_v2_history as history  # noqa: E402
+from tests.v2_cli import nas_v2_history as history  # noqa: E402
 
 
 class V2TransactionFaultTests(unittest.TestCase):
@@ -126,7 +126,7 @@ class V2TransactionFaultTests(unittest.TestCase):
                     )
                     recompile = root / "recompile.py"
                     recompile.write_text(
-                        f"import sys,json,pathlib; sys.path[:0]=[{str(ROOT)!r},{str(ROOT / 'services')!r}]; from tests.v2_reference import nas_v2_history as h; result=h.record_desired(authority=pathlib.Path({str(authority)!r}),repository=pathlib.Path({str(repo)!r})); pathlib.Path({str(plan)!r}).write_text(json.dumps({{'desiredRevision':result['head']}}))\n"
+                        f"import sys,json,pathlib; sys.path[:0]=[{str(ROOT)!r},{str(ROOT / 'services')!r}]; from tests.v2_cli import nas_v2_history as h; result=h.record_desired(authority=pathlib.Path({str(authority)!r}),repository=pathlib.Path({str(repo)!r})); pathlib.Path({str(plan)!r}).write_text(json.dumps({{'desiredRevision':result['head']}}))\n"
                     )
                     executable(
                         "systemctl",

@@ -172,9 +172,6 @@ func (s *Setup) retireBootstrapRuntime(bootstrapRoot string, administrator Usern
 // retireSetupApplication removes the one-time setup application before
 // bootstrap authority retirement.
 func (s *Setup) retireSetupApplication() (retirementProof, error) {
-	if err := os.Remove(s.Cfg.SetupBlueprintPath()); err != nil && !os.IsNotExist(err) {
-		return retirementProof{}, setupErrorf("Unable to remove the mutable Authentik setup blueprint")
-	}
 	command, err := s.coordinatedChild([]string{"nas-identity-sync", "retire-setup-application"})
 	if err != nil {
 		return retirementProof{}, err

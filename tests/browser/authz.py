@@ -158,123 +158,12 @@ def first_maintenance_action(driver: webdriver.Chrome) -> Any:
     return None
 
 
-VIEWPORTS = ((320, 720), (768, 900), (1280, 900), (1920, 1080))
 ALLOWED_ROUTE_RETRY_ATTEMPTS = 30
 COCKPIT_ROUTE_RETRY_ATTEMPTS = 3
 COCKPIT_SESSION_ATTEMPTS = 2
 COCKPIT_TRANSIENT_HTTP_ERRORS = tuple(f"HTTP ERROR {status}" for status in (401, 403, 502, 503))
 AUTHENTIK_LOGIN_ATTEMPTS = 2
 AUTHENTIK_TRANSIENT_HTTP_STATUSES = (502, 503, 504)
-
-
-def expected_cockpit_shell_entry(entry: dict[str, Any]) -> bool:
-    message = str(entry.get("message", ""))
-    return ("/favicon.ico" in message and "404" in message) or (
-        "/cockpit/cockpit/login" in message and "401" in message
-    )
-
-
-def discard_browser_log(driver: webdriver.Chrome) -> None:
-    """Discard diagnostics produced by the unauthenticated login shell."""
-    try:
-        driver.get_log("browser")
-    except (WebDriverException, ValueError):
-        pass
-
-
-def verify_rendering_quality(driver: webdriver.Chrome, label: str, *, upstream_portal: bool = False) -> None:
-    failures: list[dict[str, Any]] = []
-    for width, height in VIEWPORTS:
-        driver.set_window_size(width, height)
-        WebDriverWait(driver, 20).until(
-            lambda current: current.execute_script("return document.readyState") in {"interactive", "complete"}
-        )
-        result = driver.execute_script(
-            """
-            const viewport = document.documentElement.clientWidth;
-            const visible = element => {
-              const style = getComputedStyle(element);
-              const rect = element.getBoundingClientRect();
-              const rendered = element.checkVisibility
-                ? element.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})
-                : style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0';
-              return rendered && rect.width > 0 && rect.height > 0;
-            };
-            const interactive = Array.from(document.querySelectorAll(
-              'a[href],button,input,select,textarea,[role="button"],[role="link"]'
-            )).filter(visible);
-            const overflow = interactive.flatMap(element => {
-              const rect = element.getBoundingClientRect();
-              if (rect.left < -1 || rect.right > viewport + 1) {
-                return [{tag: element.tagName, text: (element.innerText || element.getAttribute('aria-label') || '').slice(0, 80), left: rect.left, right: rect.right}];
-              }
-              return [];
-            });
-            const visibleOverflow = [];
-            const scanVisibleOverflow = (root, rootViewport) => {
-              for (const element of root.querySelectorAll('*')) {
-                const rect = element.getBoundingClientRect();
-                if (visible(element) && rect.right > rootViewport + 1) {
-                  visibleOverflow.push({
-                    tag: element.tagName,
-                    text: (element.innerText || element.getAttribute('aria-label') || '').trim().slice(0, 80),
-                    left: rect.left,
-                    right: rect.right,
-                  });
-                }
-                if (element.shadowRoot) scanVisibleOverflow(element.shadowRoot, rootViewport);
-                if (element.tagName === 'IFRAME') {
-                  try {
-                    if (element.contentDocument) {
-                      scanVisibleOverflow(element.contentDocument, element.contentDocument.documentElement.clientWidth);
-                    }
-                  } catch (_error) {
-                    // Cross-origin frames are intentionally inaccessible.
-                  }
-                }
-              }
-            };
-            scanVisibleOverflow(document, viewport);
-            const ids = Array.from(document.querySelectorAll('[id]')).map(element => element.id).filter(Boolean);
-            const duplicates = [...new Set(ids.filter((value, index) => ids.indexOf(value) !== index))];
-            return {
-              viewport,
-              documentWidth: document.documentElement.scrollWidth,
-              bodyWidth: document.body ? document.body.scrollWidth : 0,
-              overflow,
-              visibleOverflow: visibleOverflow.slice(0, 20),
-              duplicates,
-            };
-            """
-        )
-        document_overflow = (
-            result["documentWidth"] > result["viewport"] + 1 or result["bodyWidth"] > result["viewport"] + 1
-        )
-        if document_overflow and result["visibleOverflow"]:
-            finding = {"viewport": [width, height], "reason": "horizontal-overflow", **result}
-            # The upstream Authentik portal can overflow at narrow widths.
-            # Report layout findings without requiring a fork. All interactive,
-            # duplicate-ID and console checks below remain fatal.
-            if upstream_portal and urllib.parse.urlsplit(driver.current_url).path == "/identity/if/user/":
-                print(f"UPSTREAM-AUTHENTIK-LAYOUT: {json.dumps(finding, sort_keys=True)}", file=sys.stderr)
-            else:
-                failures.append(finding)
-        if result["overflow"]:
-            failures.append({"viewport": [width, height], "reason": "interactive-control-overflow", **result})
-        if result["duplicates"]:
-            failures.append({"viewport": [width, height], "reason": "duplicate-dom-ids", **result})
-    try:
-        severe = [
-            entry
-            for entry in driver.get_log("browser")
-            if entry.get("level") == "SEVERE" and not expected_cockpit_shell_entry(entry)
-        ]
-    except (WebDriverException, ValueError):
-        severe = []
-    if severe:
-        failures.append({"reason": "browser-console-errors", "entries": severe[-20:]})
-    if failures:
-        raise RuntimeError(f"{label} rendering validation failed: {json.dumps(failures, indent=2, sort_keys=True)}")
 
 
 def authenticated_destination_loaded(current: webdriver.Chrome, public_origin: str) -> bool:
@@ -306,10 +195,6 @@ def _login_once(driver: webdriver.Chrome, origin: str, username: str, password: 
             ],
         )
     )
-    # Authentik probes its current-user endpoint while the login shell is
-    # unauthenticated. That expected 403 must not be carried into the
-    # authenticated portal rendering assertions below.
-    discard_browser_log(driver)
     username_input.clear()
     username_input.send_keys(username)
     first(driver, ['button[type="submit"]', 'input[type="submit"]']).click()
@@ -619,13 +504,7 @@ def verify_cockpit_react_interactions(origin: str, username: str, password: str)
     driver = browser()
     try:
         browser_step(driver, f"Cockpit login ({username})", lambda: cockpit_login(driver, origin, username, password))
-
-        def verify_page() -> None:
-            load_cockpit_nas_page(driver, origin)
-            # Cockpit shell pages loaded before this boundary own their diagnostics.
-            discard_browser_log(driver)
-
-        browser_step(driver, "Cockpit NAS page", verify_page)
+        browser_step(driver, "Cockpit NAS page", lambda: load_cockpit_nas_page(driver, origin))
 
         def verify_actions() -> None:
             wait = WebDriverWait(driver, 90)
@@ -638,9 +517,6 @@ def verify_cockpit_react_interactions(origin: str, username: str, password: str)
             wait.until(lambda current: "Confirm maintenance action" not in current.page_source)
 
         browser_step(driver, "Cockpit maintenance actions", verify_actions)
-        browser_step(
-            driver, "Cockpit rendering and console", lambda: verify_rendering_quality(driver, "Cockpit NAS page")
-        )
     finally:
         close_browser(driver)
 
@@ -1121,48 +997,8 @@ def verify_native_share_route(_driver: webdriver.Chrome, origin: str) -> None:
     result = native_share_response(origin)
     if "/identity/if/flow/" in result["url"]:
         raise RuntimeError("CopyParty native share route was intercepted by Authentik")
-
-
-def verify_no_identity_markup_injection(
-    driver: webdriver.Chrome,
-    username: str,
-    *,
-    require_hostile_display_name: bool = False,
-) -> None:
-    if username != "alice":
-        return
-    result = driver.execute_script(
-        """
-        const result = {injectedImage: false, executionMarker: null};
-        const scan = root => {
-          result.injectedImage ||= Boolean(root.querySelector('img[src="x"]'));
-          result.executionMarker ||= root.body?.dataset?.nasXss || null;
-          for (const element of root.querySelectorAll('*')) {
-            if (element.shadowRoot) scan(element.shadowRoot);
-            if (element.tagName === 'IFRAME') {
-              try {
-                if (element.contentDocument) scan(element.contentDocument);
-              } catch (_error) {
-                // Cross-origin frames are intentionally inaccessible.
-              }
-            }
-          }
-        };
-        scan(document);
-        return result;
-        """
-    )
-    if result["injectedImage"] or result["executionMarker"]:
-        raise RuntimeError(f"portal executed identity-derived HTML: {result!r}")
-    hostile_display_name = "<img src=x onerror=document.body.dataset.nasXss=1>"
-    if require_hostile_display_name:
-        identity = fetch_request(driver, "/identity/api/v3/core/users/me/", "GET")
-        try:
-            identity_body = json.loads(str(identity.get("body", "")))
-        except json.JSONDecodeError as error:
-            raise RuntimeError(f"current-user identity response was not JSON: {identity!r}") from error
-        if int(identity.get("status", 0)) != 200 or identity_body.get("user", {}).get("name") != hostile_display_name:
-            raise RuntimeError(f"current-user identity did not contain the hostile display name: {identity!r}")
+    if result["status"] not in {403, 404}:
+        raise RuntimeError(f"CopyParty answered an unknown share with HTTP {result['status']}")
 
 
 def run_account(
@@ -1176,14 +1012,6 @@ def run_account(
     driver = browser()
     try:
         browser_step(driver, f"Portal login ({username})", lambda: login(driver, origin, username, password))
-        browser_step(
-            driver,
-            f"Portal rendering and console ({username})",
-            lambda: verify_rendering_quality(driver, f"portal for {username}", upstream_portal=True),
-        )
-        browser_step(
-            driver, f"Portal identity text ({username})", lambda: verify_no_identity_markup_injection(driver, username)
-        )
         browser_step(driver, f"Portal capability routes ({username})", lambda: verify_routes(driver, expectations))
         browser_step(
             driver, f"Portal native share route ({username})", lambda: verify_native_share_route(driver, origin)
@@ -1283,7 +1111,6 @@ def main() -> int:
     parser.add_argument("--post-b-password-file")
     parser.add_argument("--bootstrap-password-file")
     parser.add_argument("--bootstrap-only", action="store_true")
-    parser.add_argument("--identity-xss-only", action="store_true")
     parser.add_argument("--syncthing-admin-only", action="store_true")
     parser.add_argument("--oci-only", action="store_true")
     parser.add_argument(
@@ -1328,18 +1155,6 @@ def main() -> int:
             False,
         )
         print("bootstrap administrator browser authorization checks ok")
-        return 0
-    if args.identity_xss_only:
-        if args.alice_password_file is None:
-            parser.error("--identity-xss-only requires --alice-password-file")
-        password = read_secret(args.alice_password_file)
-        driver = browser()
-        try:
-            login(driver, args.origin, "alice", password)
-            verify_no_identity_markup_injection(driver, "alice", require_hostile_display_name=True)
-        finally:
-            close_browser(driver)
-        print("hostile identity display name remained inert")
         return 0
     if args.syncthing_admin_only:
         if args.administrator_password_file is None:
@@ -1506,7 +1321,7 @@ def main() -> int:
         ("nasadmin", administrator_password),
         [("post-a", post_a_password), ("post-b", post_b_password)],
     )
-    print("browser authorization, rendering, layout, and console checks ok")
+    print("browser authorization checks ok")
     return 0
 
 

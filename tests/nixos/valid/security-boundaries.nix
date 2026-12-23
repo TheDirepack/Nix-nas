@@ -1,0 +1,49 @@
+# Boundaries that hold because of a unit setting or a port number, which no
+# running test can tell from luck.
+{ config, lib, ... }:
+
+let
+  inherit (config.systemd) services sockets;
+  socket = sockets.nas-cockpit-sso.socketConfig;
+  cockpit = services.nas-cockpit-sso.serviceConfig;
+  bindsLowPort = unit: lib.elem "CAP_NET_BIND_SERVICE" (lib.toList (unit.serviceConfig.AmbientCapabilities or [ ]));
+  guard = config.networking.nftables.tables.nas-loopback-guard.content;
+  onlyGuarded = port: lib.hasInfix "tcp dport ${toString port} meta skuid != { 0," guard;
+in
+{
+  nas.syncthing.enable = lib.mkForce true;
+  nas.observability.enable = lib.mkForce true;
+  nas.observability.grafana.enable = lib.mkForce true;
+
+  assertions = [
+    {
+      assertion =
+        lib.hasPrefix "admin unix//run/caddy/" config.services.caddy.globalConfig
+        && services.caddy.serviceConfig.RuntimeDirectoryMode == "0700";
+      message = "boundary: Caddy's admin API can rewrite every route, so it must stay on a private Unix socket.";
+    }
+    {
+      # Forward-auth trusts whatever answers on this port.
+      assertion =
+        config.nas.identity.authentikOutpostPort < 1024
+        && bindsLowPort services.authentik
+        && bindsLowPort services.nas-authentik-proxy-outpost
+        && !(bindsLowPort services.authentik-worker);
+      message = "boundary: Authentik and its outpost need privileged ports, which local users cannot take over.";
+    }
+    {
+      assertion = onlyGuarded config.nas.observability.grafana.port && lib.hasInfix "reject with tcp reset" guard;
+      message = "boundary: loopback services without a login must refuse other local users.";
+    }
+    {
+      assertion =
+        !config.systemd.sockets.cockpit.enable
+        && socket.SocketUser == "root"
+        && socket.SocketGroup == config.services.caddy.group
+        && socket.SocketMode == "0660"
+        && lib.hasPrefix "/run/" (toString socket.ListenStream)
+        && cockpit.SocketBindDeny == "any";
+      message = "boundary: the root Cockpit session must be reachable only by Caddy.";
+    }
+  ];
+}

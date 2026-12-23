@@ -134,8 +134,6 @@ in
       "C ${copypartyUserConfigDir}/00-local-overrides.conf 0660 copyparty copyparty - ${copypartyUserSeed}"
       "d /var/lib/nas-identity-sync 0700 root root -"
       "d /var/lib/nas-setup 0750 root wheel -"
-      "d ${cfg.zfsRoot}/nas-control 0750 root nas-operations -"
-      "L+ /var/lib/nas-control - - - - ${cfg.zfsRoot}/nas-control"
       "d /run/nas-operations 2770 root nas-operations -"
       "d /run/nas-secret-runtime 0711 root root -"
       "L+ /run/nas-secrets - - - - /run/nas-secret-runtime/live"

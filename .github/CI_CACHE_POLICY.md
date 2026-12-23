@@ -10,9 +10,9 @@ Each shard restores its latest markers and saves the set again under a run-uniqu
 
 ## Qualification results are never pass-cached
 
-Shared source/test contracts, static/configuration checks, unit checks, security/Caddy checks, unprivileged hermeticity, Cockpit qualification, browser qualification, QEMU integration, installer checks, and fuzz/security workloads execute on every applicable run. A cache can supply dependencies or an immutable build product, but it cannot replace the check that consumes it.
+Shared source/test contracts, static/configuration checks, unit checks, Cockpit qualification, browser qualification, QEMU integration, installer checks, and fuzz/security workloads execute on every applicable run. A cache can supply dependencies or an immutable build product, but it cannot replace the check that consumes it.
 
-The qualification layer is split into one shared prerequisite job followed by independent parallel branches. Each branch uses `.github/ci-checks.sh` and `scripts/ci-check-report.py` to continue through its own subchecks, preserve complete logs, annotate exact failures, and fail once after reporting all failures found in that branch. The later qualification gate joins branch outcomes; it is not a cached pass marker.
+The qualification layer is split into one shared prerequisite job followed by independent parallel branches. Each branch uses `.github/ci-checks.sh` and `scripts/ci-check-report.py` to continue through its own subchecks, preserve complete logs, annotate exact failures, and fail once after reporting all failures found in that branch. The VM preparation job needs every branch except the proofs to succeed.
 
 `npm audit` always queries the current vulnerability database on applicable runs. Cached package-manager data may accelerate dependency installation, but no cached result replaces the audit.
 
@@ -36,13 +36,7 @@ The later `prepare` stage downloads that reviewed artifact instead of restoring 
 
 The artifact is not a pass marker. The Cockpit producer runs its own source/tests/audit/build checks, and every downstream consumer still runs the checks appropriate to its layer.
 
-## Verified source archive reuse
-
-The prepare stage caches the source-only archive by the exact commit SHA after package assembly and manifest verification have passed. A later run for the same SHA still checks the restored ZIP before publishing source evidence. A different commit always misses and must execute the producer path. Retain exact-revision archives for seven days after their last access, rather than deleting them immediately after the producing main run.
-
 `prepare` never restores `node_modules`, because the production Cockpit bundle arrives as an artifact. This keeps generated dependencies out of the packaging checkout by construction.
-
-This cache contains an immutable archive input, not a remembered qualification result.
 
 ## Immutable installer media
 
@@ -85,7 +79,7 @@ This keeps granular caches where they are useful across runs while making a sing
 
 ## Qualification tiers
 
-- Draft PR commits and explicit `fast` dispatches run source contracts, static/configuration checks, unit, security, hermeticity, Cockpit build, and the full deterministic browser suite. They do not prepare the Nix VM handoff or run appliance VMs.
+- Draft PR commits and explicit `fast` dispatches run source contracts, static/configuration checks, proofs, unit tests, Cockpit build, and the full deterministic browser suite. They do not prepare the Nix VM handoff or run appliance VMs.
 - Mark a draft PR ready for review to trigger merge preparation automatically. Both integration and both installer legs must pass. Further commits to ready PRs repeat that qualification; converting back to draft resumes basic checks.
 - Explicit `installer` dispatches also run the VM jobs.
 - Main pushes and schedules run the same jobs as a ready PR. Release eligibility still requires the successful exact main push CI run and its handoff.
@@ -99,13 +93,12 @@ A new commit cancels the running checks of its pull request, and closing or merg
 ## Pipeline ordering
 
 1. **Shared qualification prerequisites** — validate repository/test contracts without realizing a Nix test shell.
-2. **Parallel qualification fan-out** — static/configuration, unit, security/Caddy, unprivileged hermeticity, and Cockpit qualification run independently. Each branch owns only prerequisites that do not benefit the others and reports all of its subcheck failures before failing.
-3. **Qualification gate** — join the shared prerequisites and every inexpensive parallel qualification result. Expensive product preparation starts only after that layer succeeds. Gobra proofs run in parallel with preparation and runtime qualification rather than in front of them; the pipeline summary requires every proof shard, so no run qualifies without them.
-4. **Prepare reusable build handoff (merge preparation and release tiers only)** — consume the already-reviewed Cockpit artifact, restore/build the reusable Nix package set once, build/export the exact installable system closures once, publish the complete Nix handoff, and produce source-archive evidence.
-5. **Independent runtime qualification** — the deterministic browser suite starts as soon as shared prerequisites and the Cockpit bundle producer pass, without waiting for Nix preparation. Both QEMU integration legs and the official-media installer leg start after the prepared handoff, with independent runners and evidence. The fresh installer owns the full lifecycle and final browser/security checks.
-6. **Final qualification** — the pipeline summary joins every required result.
+2. **Parallel checks** — static analysis, Nix evaluation, unit tests and the Cockpit build run independently, and each reports all of its failures. Gobra proofs run beside them.
+3. **Prepare reusable build handoff (ready PRs, main, schedule and installer dispatches)** — starts when the parallel checks succeed, without waiting for the proofs. It restores or builds the reusable Nix package set and the system closures once, publishes the complete Nix handoff, and packages the source release as a check.
+4. **Independent runtime qualification** — the deterministic browser suite starts as soon as shared prerequisites and the Cockpit bundle producer pass, without waiting for Nix preparation. Both QEMU integration legs and the official-media installer leg start after the prepared handoff, with independent runners and evidence. The fresh installer owns the full lifecycle and final browser/security checks.
+5. **Final qualification** — the pipeline summary joins every required result, including every proof shard.
 
-Actual jobs use `!cancelled()` when they must run after dependency completion, so superseded/cancelled workflow runs terminate instead of spawning new work. `always()` is reserved for diagnostic/report/evidence steps inside an already-running job.
+`always()` is reserved for diagnostic/report/evidence steps inside an already-running job.
 
 The workflow intentionally splits jobs where parallel execution shortens the critical path or isolation matters, while keeping common prerequisites before the fan-out and branch-only preparation inside the branch that consumes it. It does not create separate runners merely to label individual lint rules, browser greps, or fuzz suites.
 

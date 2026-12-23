@@ -23,22 +23,14 @@ A green source run does not replace a green VM or installer run.
 ## Important test groups
 
 - `test_*.py` — fast unit, transaction, negative-path, protocol, and contract tests.
-- `test_adversarial_security.py` — explicit regressions for known hostile input classes.
-- `test_service_caddy_validate.py` — generated Caddy configuration validated with real Caddy when available.
-- `bats/` — fault injection around secret-tree transactions.
+- `test_v2_caddy_validate.py` — generated Caddy configuration validated with real Caddy when available.
+- `bats/` — cleanup handling of the VM scripts.
 - `browser/authz.py` — installed-system browser authorization and responsive-layout checks.
 - `cockpit/e2e/` — Playwright browser behavior, XSS, layout, and accessibility tests.
 - `nixos/` — native NixOS test-driver scenarios.
-- `vm/` — official-ISO installation, guest-side adversarial checks, and encrypted-storage lifecycle validation.
+- `vm/` — official-ISO installation, guest checks, and encrypted-storage lifecycle validation.
 
-## Matrix harness
-
-Use `./scripts/test-matrix.py list` to see which verification tiers are available
-on the current machine. `./scripts/test-matrix.py fast` runs source and security
-tiers with bounded subprocesses; `./scripts/test-matrix.py fuzz` runs the
-Go fuzz targets. `all --require-all` additionally requires
-Nix configuration, browser, native-QEMU, and installer tiers. JSON evidence can
-be retained with `--report`.
+## Persistent VM
 
 For a non-NixOS host that needs the whole source and appliance suite in one
 isolated guest, use the persistent QEMU wrappers:
@@ -55,12 +47,9 @@ device, or physical NIC. Runtime disks and logs stay outside the worktree.
 
 ## Security testing
 
-`scripts/run-security-tests.py` runs the project scanner, Python adversarial tests,
-JavaScript security tests, and browser-security-spec syntax as one bounded tier.
-`scripts/security-static-scan.py` is the offline project-specific guard for
-shell/code execution, dynamic SQL, unsafe deserialization/temp/archive patterns,
-and dangerous DOM/JavaScript sinks. CI additionally runs Semgrep, Bandit, and npm
-audit. Playwright and axe check the web pages of this repository.
+CI runs Semgrep with the project rules in `.semgrep.yml`, Bandit, gosec and npm
+audit. `tests/nixos/valid/security-boundaries.nix` asserts security properties of
+the evaluated appliance. Playwright and axe check the web pages of this repository.
 
 Automated security scans are regression barriers, not proof that the appliance is
 vulnerability-free. Release qualification still requires the QEMU, installer,

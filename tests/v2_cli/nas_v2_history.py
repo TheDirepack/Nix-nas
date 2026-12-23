@@ -68,10 +68,6 @@ def record_desired(*, message: str = "Update Managed Services V2 desired state",
     return _native_history("record", "--message", message, **paths)
 
 
-def record_desired_locked(*, lock_fd: int, **paths: Any) -> dict[str, Any]:
-    return record_desired(lock_fd=lock_fd, **paths)
-
-
 def mark_applied(*, commit: str | None = None, **paths: Any) -> dict[str, Any]:
     return _native_history("mark-applied", "--commit", commit or "", **paths)
 

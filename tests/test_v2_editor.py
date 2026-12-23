@@ -13,7 +13,7 @@ SCHEMA = ROOT / "schemas/managed-services-v3.schema.json"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-from tests.v2_reference import nas_v2_editor as editor  # noqa: E402
+from tests.v2_cli import nas_v2_editor as editor  # noqa: E402
 
 
 def runtime_cases() -> dict[str, dict]:

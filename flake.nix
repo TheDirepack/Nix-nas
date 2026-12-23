@@ -168,7 +168,6 @@
           packages = [
             (pkgs.python3.withPackages (pythonPackages: with pythonPackages; [
               bandit
-              diceware
               django
               django-csp
               jsonschema
@@ -209,6 +208,7 @@
             gnutar
             jq
             libarchive
+            nodejs_26
             openssh
             python3
             qemu

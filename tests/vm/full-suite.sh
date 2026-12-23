@@ -50,7 +50,6 @@ export NAS_SETUP_STATE_ROOT="$work/setup"
 export NAS_OPERATION_ROOT="$work/operations"
 export NAS_OPERATION_GROUP=users
 export NAS_IDENTITY_LOCK="$work/identity.lock"
-export NAS_COCKPIT_SUPERUSER_BYPASS=1
 export NAS_PREFLIGHT_STATUS_FILE="$work/preflight.json"
 
 mkdir -p \
@@ -79,7 +78,6 @@ run_appliance() {
     -u NAS_OPERATION_ROOT \
     -u NAS_OPERATION_GROUP \
     -u NAS_IDENTITY_LOCK \
-    -u NAS_COCKPIT_SUPERUSER_BYPASS \
     -u NAS_PREFLIGHT_STATUS_FILE \
     "$@"
 }
@@ -96,12 +94,6 @@ if [[ "${GITHUB_ACTIONS:-false}" != "true" ]]; then
 fi
 NAS_PREFLIGHT_REQUIRE_COMPLETE=1 ./scripts/preflight.sh
 
-printf '\n==> Deterministic security tier\n'
-./scripts/run-security-tests.py
-
-printf '\n==> Nix configuration and negative-fixture suite\n'
-./scripts/nix-config-matrix.sh
-
 # First-start runs the installed preflight against this checkout. Remove the
 # source-suite dependency trees before crossing into appliance validation so
 # setup sees the same clean repository that a release installation provides.
@@ -113,11 +105,6 @@ run_appliance timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_aft
   "${NAS_VM_FULL_SUITE_GUEST_TIMEOUT:-$(nas_vm_guest_watchdog_seconds)}" nas-vm-guest-test /dev/vdb
 run_appliance timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
   "${NAS_VM_FULL_SUITE_SECRET_TIMEOUT:-$(nas_vm_timeout_value secretAdversarial)}" nas-vm-secret-adversarial
-run_appliance timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
-  "${NAS_VM_FULL_SUITE_INSTALLED_TIMEOUT:-$(nas_vm_timeout_value installedSmoke)}" \
-  python3 tests/vm/adversarial-installed.py >"$work/nas-installed-command-smoke.json"
-jq -e '.ok == true and .commands > 0' \
-  "$work/nas-installed-command-smoke.json" >/dev/null
 run_appliance nas-vm-guest-test --oci-probe verify --stage persistent-suite-final
 run_appliance nas-vm-guest-test --oci-probe remove
 

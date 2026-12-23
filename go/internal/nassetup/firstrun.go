@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"time"
@@ -543,11 +542,7 @@ func (r *firstRun) accounts(prev runtimeTokenReady) (accountsApplied, error) {
 }
 
 func (r *firstRun) retireSetupApplication(prev accountsApplied) (setupAppRetired, error) {
-	_, err := runStage(r.journal, firstrunrule.StepSetupApplication, stage[retirementProof]{postcondition: func(proof retirementProof) bool {
-		// A boot before the final state installs the blueprint again.
-		_, err := os.Lstat(r.s.Cfg.SetupBlueprintPath())
-		return proof.retired() && errors.Is(err, fs.ErrNotExist)
-	}},
+	_, err := runStage(r.journal, firstrunrule.StepSetupApplication, stage[retirementProof]{postcondition: retirementProof.retired},
 		func() (retirementProof, error) { return r.s.retireSetupApplication() })
 	return setupAppRetired{prev}, err
 }

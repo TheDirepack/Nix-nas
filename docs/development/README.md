@@ -16,7 +16,7 @@ This directory documents how the appliance is built and validated. It is intenti
 - [ADR-0001: Authentik-only browser access](adr-0001-authentik-only-browser-access.md) — browser authentication and recovery boundary.
 - [ADR-0002: Keep index and UUID NVIDIA CDI device names](adr-0002-nvidia-cdi-device-names.md) — GPU CDI naming, probe preference, and quantity identity.
 - [Dependency policy](dependencies.md) — immutable-input and upstream-update constraints.
-- [Manually triggered source releases](automated-releases.md) — explicit operator dispatch, exact-main-CI qualification, release-only version stamping, Diceware bootstrap credentials, and safe reruns.
+- [Releases](automated-releases.md) — how an operator publishes a tested `main` commit.
 - [Release qualification checklist](release-checklist.md) — evidence required before an install-ready designation.
 - [First release scope](release-scope.md) — GUI-first appliance acceptance and explicit qualification boundaries.
 - [Design system](../../.interface-design/system.md) — Cockpit UI direction, PatternFly authority, and component rules.

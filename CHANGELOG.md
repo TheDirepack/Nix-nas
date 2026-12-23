@@ -25,6 +25,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The appliance is built from NixOS 26.11. NixOS 26.05 gets no security fixes after 2026-12-31 (#420). `system.stateVersion` stays as it is. This moves Authentik from 2025.12 to 2026.5; an existing database is not upgraded or tested across that step.
 - **Breaking:** Managed Services V2 holds only applications: CopyParty, Syncthing, Vaultwarden, the UPS web interface and what an administrator adds. Metrics, Grafana, alerts, notifications, backups, replication, ZFS jobs, identity synchronization and Cockpit are plain NixOS services with native timers. The options `nas.scheduler.*` are gone. V2 refuses units and paths of the appliance.
 - **Breaking:** `/cockpit` admits only `nas_admin`. The group `application.cockpit.admin` no longer exists.
+- **Breaking:** the options `nas.identity.userGroup`, `guestGroup`, `disabledGroup`, `nas.webdav.adminEnable` and `nas.networking.firewall.seedDefaults` are gone. Nothing read the first four, and the managed firewall always sets its baseline.
+- A release is the tested `main` commit itself: the tag `v<VERSION>` names it. The workflow no longer changes the version or the console password in a separate commit.
+- Authentik gets the "NAS Setup" application only from `nas-identity-sync`; the second definition in a blueprint had no effect.
+- CI runs its checks in one job matrix and no longer waits for the proofs before it prepares the VM tests. Tests and scripts that searched source text, tested other tests, or repeated a check of Semgrep, gosec or Playwright are gone.
 - `nas-update` no longer runs a script of the fetched revision as `root`, and refuses an `http://` or `git://` upstream (#240).
 
 ### Added

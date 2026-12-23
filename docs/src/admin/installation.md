@@ -185,7 +185,7 @@ reboot
 
 On first boot the NAS creates a temporary Linux login `akadmin` and a separate temporary Authentik login `akadmin`. Both are retired by setup.
 
-1. **Find the address.** At the NAS console sign in as `akadmin`. The Linux password is `nas-admin-first-boot` in a development checkout, or the release-specific password in the release notes; either way it is the value of `bootstrapPassword` in `modules/nas/internal/base.nix` of your copy. Linux forces you to choose a new password at this first login. Then run `ip -br addr` to see the IP address.
+1. **Find the address.** At the NAS console sign in as `akadmin`. The Linux password is `nas-admin-first-boot`, the value of `bootstrapPassword` in `modules/nas/internal/base.nix`. Linux forces you to choose a new password at this first login. Then run `ip -br addr` to see the IP address.
 
 2. **Make the name resolve.** Caddy answers only the hostname `nas.identity.publicHost` (default `<hostName>.local`, published by mDNS on the trusted interface). Browsing to the IP address does not work. If the second computer cannot resolve `nas.local`, add `<IP> nas.local` to its hosts file, or set `nas.identity.publicHost` to a name your DNS resolves and rebuild.
 

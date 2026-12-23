@@ -63,6 +63,7 @@ cases=(
 valid_cases=(
   tests/nixos/valid/backup-repository-file.nix
   tests/nixos/valid/backup-local-rollback.nix
+  tests/nixos/valid/security-boundaries.nix
 )
 
 # AllowGroups/DenyGroups wildcard and negation cases are decided by pattern

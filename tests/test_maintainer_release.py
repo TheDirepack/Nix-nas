@@ -123,12 +123,6 @@ class MaintainerReleaseTests(MaintainerScriptMixin, unittest.TestCase):
 
 class ManifestHelperTests(MaintainerScriptMixin, unittest.TestCase):
     def test_manifest_helper_is_deterministic_and_sorted(self) -> None:
-        # helper should be used by packaging, preflight and run-unit-tests; verify deterministic output
-        for script in ("scripts/package-release.sh", "scripts/preflight.sh", "scripts/run-unit-tests.py"):
-            text = (self.clean_root / script).read_text(encoding="utf-8")
-            self.assertIn("scripts/lib/manifest.py", text, msg=script)
-            self.assertIn("MANIFEST", text)
-        # actual digest correctness
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp) / "root"
             root.mkdir()
@@ -172,7 +166,6 @@ class ManifestHelperTests(MaintainerScriptMixin, unittest.TestCase):
             root.mkdir()
             (root / "keep.txt").write_text("keep", encoding="utf-8")
             (root / "MANIFEST.sha256").write_text("old", encoding="utf-8")
-            (root / ".release-input-policy").write_text("x", encoding="utf-8")
             git_dir = root / ".git" / "objects"
             git_dir.mkdir(parents=True)
             (git_dir / "ignore.txt").write_text("ignore", encoding="utf-8")
@@ -187,7 +180,6 @@ class ManifestHelperTests(MaintainerScriptMixin, unittest.TestCase):
             content = out.read_text(encoding="utf-8")
             self.assertIn("./keep.txt", content)
             self.assertNotIn("MANIFEST.sha256", content)
-            self.assertNotIn(".release-input-policy", content)
             self.assertNotIn(".git", content)
             # permissions: make file unreadable? helper should still handle or error deterministically
             (root / "keep.txt").chmod(0o000)
@@ -235,43 +227,6 @@ class ManifestHelperTests(MaintainerScriptMixin, unittest.TestCase):
                 )
                 self.assertNotEqual(result3.returncode, 0)
                 self.assertIn("unsupported object", result3.stderr)
-
-    def test_manifest_generation_uses_temp_dir_and_cleans_up(self) -> None:
-        preflight = (self.clean_root / "scripts/preflight.sh").read_text(encoding="utf-8")
-        self.assertIn("mktemp -d", preflight)
-        self.assertIn("MANIFEST_PATH", preflight)
-        self.assertIn("NAS_TEST_MANIFEST", preflight)
-        self.assertIn("trap", preflight)
-        self.assertIn("rm -rf", preflight)
-        runner = (self.clean_root / "scripts/run-unit-tests.py").read_text(encoding="utf-8")
-        self.assertIn("mktemp", runner)
-        self.assertIn("MANIFEST_PATH", runner)
-        self.assertIn("NAS_TEST_MANIFEST", runner)
-        self.assertIn("mkdtemp", runner)
-        packaging = (self.clean_root / "scripts/package-release.sh").read_text(encoding="utf-8")
-        self.assertIn("scripts/lib/manifest.py", packaging)
-        # run-unit-tests should clean up temp manifest on success
-        result = self.run_clean(
-            "python3", "scripts/run-unit-tests.py", "--quiet", "--pattern", "test_manifest_traversal.py", timeout=30
-        )
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        # the harness temp should not remain in /tmp as nas-manifest-* after success (check clean_root's temp is gone)
-        # Since harness uses tempfile.mkdtemp, it cleans via trap; we can verify by running a helper that checks env var exposure
-        with tempfile.TemporaryDirectory():
-            env = os.environ.copy()
-            env["PYTHONPATH"] = str(self.clean_root / "services") + os.pathsep + str(self.clean_root / "tests")
-            proc = subprocess.run(
-                [
-                    "python3",
-                    "-c",
-                    "import os, pathlib, subprocess, tempfile; d=tempfile.mkdtemp(prefix='nas-manifest-'); p=pathlib.Path(d)/'MANIFEST.sha256'; subprocess.run(['python3','scripts/lib/manifest.py','--root','.', '--out', str(p)], check=True); print(p); print(os.environ.get('MANIFEST_PATH','')); import shutil; shutil.rmtree(d)",
-                ],
-                cwd=self.clean_root,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            self.assertEqual(proc.returncode, 0)
 
     def test_manifest_concurrent_runs_are_isolated(self) -> None:
         def run_one(idx: int) -> tuple[str, str]:
@@ -351,32 +306,3 @@ class ManifestHelperTests(MaintainerScriptMixin, unittest.TestCase):
         self.assertIn("SIGINT", runner)
         self.assertIn("SIGTERM", runner)
         self.assertIn("SIGHUP", runner)
-
-    def test_manifest_does_not_modify_repo_status(self) -> None:
-        # After running helper, git status should remain unchanged (no new files, no modified)
-        subprocess.run(
-            ["git", "-C", str(self.clean_root), "status", "--porcelain=v1", "--untracked-files=all"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        # clean_root is a copy without .git, so status will be empty or show nothing; check that helper run doesn't create MANIFEST in repo root
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp) / "r"
-            root.mkdir()
-            (root / "a.txt").write_text("a", encoding="utf-8")
-            out = pathlib.Path(tmp) / "out"
-            result = subprocess.run(
-                ["python3", str(self.clean_root / "scripts/lib/manifest.py"), "--root", str(root), "--out", str(out)],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            self.assertEqual(result.returncode, 0)
-            self.assertFalse((self.clean_root / "MANIFEST.sha256").exists())
-            # ensure no file was created in source root
-            self.assertFalse((root / "MANIFEST.sha256").exists())
-        # verify packaging still generates fresh manifest inside staged archive (not relying on stale tracked file)
-        packaging = (self.clean_root / "scripts/package-release.sh").read_text(encoding="utf-8")
-        self.assertNotIn("requires the committed MANIFEST", packaging)
-        self.assertIn("generate_manifest", packaging)

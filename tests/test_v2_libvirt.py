@@ -18,9 +18,9 @@ SCHEMA = ROOT / "schemas" / "managed-services-v3.schema.json"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-from tests.v2_reference import nas_v2_libvirt as libvirt  # noqa: E402
+from tests.v2_cli import nas_v2_libvirt as libvirt  # noqa: E402
 from tests import v2_compile as v2  # noqa: E402
-from tests.v2_reference import nas_v2_systemd_native as systemd_native  # noqa: E402
+from tests.v2_cli import nas_v2_systemd_native as systemd_native  # noqa: E402
 
 systemd = systemd_native
 

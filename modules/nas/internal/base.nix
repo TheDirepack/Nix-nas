@@ -70,7 +70,6 @@ let
   caddyCaExportPath = "${caddyCaExportDir}/ca-bundle.crt";
   vaultwardenOidcClientId = "vaultwarden";
   vaultwardenOidcAuthority = "${siteOrigin}${cfg.identity.authentikPath}application/o/vaultwarden/";
-  vaultwardenOidcCallback = "${siteOrigin}/vault/identity/connect/oidc-signin";
   shareRoot = "${cfg.zfsRoot}/shares";
   copypartyMountRoot = "${copypartyDataDir}/shares";
   tftpMountRoot = "${copypartyMountRoot}/tftp";
@@ -154,7 +153,7 @@ in
     vaultwardenSecretDir zfsSecretDir observabilitySecretDir powerSecretDir
     zfsKeyPath zfsKeyFingerprintProperty vaultwardenBackupDir caddyInternalCaPath caddyAdminAddress
     caddyCaExportDir caddyCaExportPath vaultwardenOidcClientId vaultwardenOidcAuthority
-    vaultwardenOidcCallback shareRoot copypartyMountRoot tftpMountRoot
+    shareRoot copypartyMountRoot tftpMountRoot
     vmStoragePath upsUsesLocalDriver upsMonitorSystem syncthingDataDir syncthingConfigDir
     hostSystem isX86_64 supportedHostSystems failureAlert
     bootLoaderConfigured rootFilesystemConfigured caddyBackendUnits protectedServiceUnits

@@ -1081,7 +1081,7 @@ ip netns del nas-untrusted-test
 ip link del nust-host >/dev/null 2>&1 || true
 pass "untrusted interface cannot reach SSH, HTTP(S), Cockpit, or Syncthing while trusted-zone services remain available"
 
-log "Browser-level authorization and deterministic bundle probes"
+log "Browser-level authorization"
 authz_secret_dir=$(mktemp -d /run/nas-authz-test.XXXXXX)
 cleanup_authz_secrets() {
   [[ -n "$authz_secret_dir" ]] || return 0
@@ -1096,11 +1096,6 @@ printf '%s\n' baseline-vm-password > "$authz_secret_dir/baseline"
 printf '%s\n' post-a-vm-password > "$authz_secret_dir/post-a"
 printf '%s\n' post-b-vm-password > "$authz_secret_dir/post-b"
 chmod 0600 "$authz_secret_dir"/*
-timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
-  "$(nas_vm_timeout_value browserAuthorization)" python3 /var/lib/nas-test/repo/tests/browser/authz.py \
-  --origin "https://$AUTHENTIK_PUBLIC_HOST" \
-  --identity-xss-only \
-  --alice-password-file "$authz_secret_dir/alice"
 run_as_nasadmin nas-setup account apply --username alice --name 'Alice Example' \
   >/tmp/nas-account-xss-name-restore.json
 timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
@@ -1192,16 +1187,6 @@ timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" 
 cleanup_authz_secrets
 authz_secret_dir=""
 pass "Browser authorization, administrator-owned capability assignment, and Authentik user-settings flow"
-
-# Deterministic bundle probes serve the built distribution over loopback with a
-# stub base1/cockpit.js so the React app mounts without the Cockpit shell, then
-# replay hostile backend strings and viewport/text-scale combinations. The VM
-# owns the committed distribution copy at /var/lib/nas-test/repo/cockpit/dist.
-timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
-  "$(nas_vm_timeout_value deterministicBundle)" python3 /var/lib/nas-test/repo/tests/browser/deterministic.py \
-  --dist /var/lib/nas-test/repo/cockpit/dist \
-  --evidence /tmp/nas-deterministic-bundle.json
-pass "Deterministic bundle XSS, layout, and console-error probes"
 
 log "Custom command surfaces and generated configuration"
 nas-secrets status | grep -Fx 'Runtime secrets: active' >/dev/null

@@ -168,9 +168,4 @@ func (c Config) AuthentikOutpostToken() string {
 	return filepath.Join(c.AuthentikCredentials(), "outpost-token")
 }
 
-// SetupBlueprintPath is the mutable Authentik blueprint of the setup application.
-func (c Config) SetupBlueprintPath() string {
-	return filepath.Join(c.BootstrapRuntimeRoot, "authentik/blueprints/nas-setup.yaml")
-}
-
 func (c Config) jobsDir() string { return filepath.Join(filepath.Dir(c.StatePath), "jobs") }

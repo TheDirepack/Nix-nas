@@ -16,7 +16,7 @@ NixOS NAS is a NixOS-based NAS appliance that keeps storage, identity, secrets, 
 
 > **Release status:** 0.1.27 is a source-only development artifact. It is not an install-ready appliance image until its exact Cockpit frontend, Nix closures, VM tests, installer path, and hardware recovery drills are qualified; see [`docs/development/release-checklist.md`](docs/development/release-checklist.md).
 
-Releases are **manually started** from the GitHub Actions “Merge build and release” workflow on `main`. The workflow refuses publication unless the selected main commit is the exact result of a merged pull request and has already passed its push-triggered CI run. It then reuses that CI run's handoff artifacts, creates a separate release-only commit and tag, and publishes the source-only release. Ordinary merges and CI completion do not publish releases. See [manual releases](docs/development/automated-releases.md) for the qualification, versioning, credential, rerun, and publication policy.
+An operator starts each release by hand for a `main` commit whose CI run succeeded. See [releases](docs/development/automated-releases.md).
 
 **Version note:** `0.1.0` is the NixOS NAS project/release version. The `system.stateVersion = "26.05"` value in `local.nix` is the NixOS compatibility baseline for stateful module defaults; it is not the project version and must not be changed merely to match a project release.
 
@@ -71,12 +71,6 @@ Keep an offline copy of the recovery material listed in [`docs/operator/recovery
 ## Development and validation
 
 Development workflow, style, and release discipline are described in [`CONTRIBUTING.md`](CONTRIBUTING.md). `./scripts/preflight.sh` runs fast source checks before packaging.
-
-Run the fast source/security/fuzz matrix:
-
-```bash
-./scripts/test-matrix.py fast --report test-evidence/fast.json
-```
 
 Run full NixOS/QEMU validation on a capable Linux builder:
 

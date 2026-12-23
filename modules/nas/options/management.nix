@@ -28,11 +28,6 @@
           default = "nas-lan";
           description = "Initial firewalld zone assigned to trusted NAS interfaces and NetworkManager connections.";
         };
-        seedDefaults = lib.mkOption {
-          type = lib.types.bool;
-          default = true;
-          description = "Enforce the versioned mandatory firewalld baseline while preserving unrelated administrator additions.";
-        };
       };
     };
 

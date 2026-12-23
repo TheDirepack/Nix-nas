@@ -84,10 +84,9 @@ then retire the bootstrap identity. An incomplete upgrade with an older
 password-less boot environment must be recovered locally; it will not start
 Authentik's initial-setup flow anonymously.
 
-The separate **Linux bootstrap login** also uses username `akadmin`. Development
-builds use `nas-admin-first-boot`; tagged releases publish the temporary Linux
-password in their release notes. In either case it is the value of
-`bootstrapPassword` in `modules/nas/internal/base.nix` of the source you installed. The Linux login requires a password change at
+The separate **Linux bootstrap login** also uses username `akadmin`. Its
+password is `nas-admin-first-boot`, the value of `bootstrapPassword` in
+`modules/nas/internal/base.nix`. The Linux login requires a password change at
 first local console login. Do not use that Linux password to sign in to Authentik.
 
 The setup workflow creates the administrator you choose, verifies that account

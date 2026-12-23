@@ -13,23 +13,16 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
 )
 
-func retire(t *testing.T, stdout string) (retirementProof, *fakeRunner, string, error) {
+func retire(t *testing.T, stdout string) (retirementProof, *fakeRunner, error) {
 	t.Helper()
-	s, runner, root := newTestSetup(t)
-	blueprint := s.Cfg.SetupBlueprintPath()
-	mustOK(t, os.MkdirAll(filepath.Dir(blueprint), 0o755))
-	mustOK(t, os.WriteFile(blueprint, []byte("version: 1\n"), 0o600))
+	s, runner, _ := newTestSetup(t)
 	runner.handler = func([]string, RunOpts, string) (Completed, error) { return ok(stdout), nil }
 	proof, err := s.retireSetupApplication()
-	if _, statErr := os.Stat(blueprint); statErr == nil {
-		t.Fatal("the blueprint must not recreate the application")
-	}
-	_ = root
-	return proof, runner, blueprint, err
+	return proof, runner, err
 }
 
 func TestRetirementUsesTheIdentitySyncAuthentikClient(t *testing.T) {
-	proof, runner, _, err := retire(t, `{"absent": true, "removed": true, "slug": "nas-setup"}`)
+	proof, runner, err := retire(t, `{"absent": true, "removed": true, "slug": "nas-setup"}`)
 	mustOK(t, err)
 	if !proof.retired() || runner.calls[0].line() != "env "+oplockEnv()+" nas-identity-sync retire-setup-application" {
 		t.Fatalf("%+v %v", proof, runner.lines())
@@ -38,7 +31,7 @@ func TestRetirementUsesTheIdentitySyncAuthentikClient(t *testing.T) {
 
 func TestRetirementRejectsOutputWithoutCanonicalAbsenceProof(t *testing.T) {
 	for _, stdout := range []string{`{"removed": false, "reason": "not-found"}`, `{"slug": "nas-setup"}`, "[]", "not-json", `{"absent":"yes","slug":"nas-setup"}`} {
-		if _, _, _, err := retire(t, stdout); err == nil {
+		if _, _, err := retire(t, stdout); err == nil {
 			t.Errorf("%s accepted", stdout)
 		}
 	}

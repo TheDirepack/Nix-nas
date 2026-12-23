@@ -51,14 +51,9 @@
       algorithm = "aes-256-gcm";
     };
 
-    webdav.adminEnable = false;
-
     identity = {
       authentikPath = "/identity/";
       bootstrapEmail = "admin@nas.local";
-      userGroup = "nas_users";
-      guestGroup = "nas_guests";
-      disabledGroup = "nas_disabled";
       syncInterval = "5min";
     };
 

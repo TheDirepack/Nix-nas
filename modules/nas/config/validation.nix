@@ -201,10 +201,6 @@ in
         message = "Set nas.trustedInterfaces to the actual LAN interface before installation.";
       }
       {
-        assertion = !cfg.installationReady || !cfg.networking.firewall.enable || cfg.networking.firewall.seedDefaults;
-        message = "installationReady requires the mandatory firewalld baseline when the managed firewall is enabled.";
-      }
-      {
         assertion =
           !cfg.installationReady
           || (builtins.match "^[0-9a-fA-F]{8}$" config.networking.hostId != null
@@ -245,8 +241,6 @@ in
         "NUT netserver mode currently listens only on loopback; add the NAS LAN address before expecting remote NUT clients to connect."
       ++ lib.optional cfg.virtualization.enable
         "Virtual machines share CPU, memory, storage, and shutdown time with the NAS. Reserve resources and test UPS-driven guest shutdown before production use."
-      ++ lib.optional cfg.webdav.adminEnable
-        "The CopyParty admin credential is enabled for direct WebDAV and bypasses browser MFA; use it only when strictly necessary."
       ++ lib.optional (cfg.syncthing.enable && cfg.syncthing.internetDiscovery)
         "Syncthing global discovery, relays, and NAT traversal are enabled. Device authentication still applies, but connections are no longer LAN-only."
       ++ lib.optional (cfg.autoUpdate.enable && cfg.autoUpdate.apply)

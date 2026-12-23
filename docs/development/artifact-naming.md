@@ -27,25 +27,15 @@ nixos-nas-0.1.27-source-only-unverified/
 
 That internal name, `VERSION`, `README.md`, `CHANGELOG.md`, and the provenance JSON remain authoritative when exact release identity matters.
 
-## Qualified release archives
-
-Use:
-
-```text
-Nix OS NAS <display-version> release.zip
-```
-
-The word `source` means the artifact is a source package, not an install-ready appliance image. Source-only qualification state must remain explicit inside the archive and provenance even though the filename no longer carries the verbose `source-only-unverified` suffix.
-
 ## Companion files
 
-Use the same basename for checksum, manifest, provenance, and signatures:
+Use the same basename for checksum, manifest and provenance:
 
 ```text
-Nix OS NAS 2.2.14 source.zip
-Nix OS NAS 2.2.14 source.zip.sha256
-Nix OS NAS 2.2.6 source.MANIFEST.sha256
-Nix OS NAS 2.2.6 source.provenance.json
+Nix OS NAS 0.1.27 source.zip
+Nix OS NAS 0.1.27 source.zip.sha256
+Nix OS NAS 0.1.27 source.MANIFEST.sha256
+Nix OS NAS 0.1.27 source.provenance.json
 ```
 
 ## Version bump policy

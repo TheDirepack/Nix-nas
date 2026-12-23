@@ -36,20 +36,6 @@ NAS_COPY_NATIVE_SHARE_URL=https://nas.local/share/TEMPORARY_TOKEN \
 ./scripts/live-validation.sh copyparty
 ```
 
-## Authentik blueprint and browser authorization
-
-The command verifies the deployed blueprint through the Authentik API and runs the Chromium authorization matrix against administrator, selectively granted, and baseline accounts.
-
-```bash
-NAS_AUTHENTIK_ORIGIN=https://nas.local \
-NAS_AUTHENTIK_TOKEN_FILE=/run/nas-secrets/authentik/api-token \
-NAS_OPERATOR_PASSWORD_FILE=/run/keys/operator-password \
-NAS_ALICE_PASSWORD_FILE=/run/keys/alice-password \
-NAS_BASELINE_PASSWORD_FILE=/run/keys/baseline-password \
-NAS_SOURCE_ROOT=/etc/nixos \
-./scripts/live-validation.sh authentik
-```
-
 ## Syncoid replication and clone restore
 
 The drill creates a disposable child dataset, replicates it, clones the replicated snapshot, verifies a marker through the clone, and removes every temporary dataset. The destination is `$NAS_SYNCOID_TARGET/nas-live-<timestamp>`: that name must be free, and the drill takes it with an atomic `zfs create` before it replicates, so a dataset that appears there first makes the drill fail without touching it, and one that appears later cannot displace the drill's claim. Because Syncoid performs initial replication only into a non-existent dataset, the copy itself lands in `$NAS_SYNCOID_TARGET/nas-live-<timestamp>/replica`, and the clone restore is taken from the replica's `@validation` snapshot. `$NAS_SYNCOID_TARGET` must already exist on the receiving host. Cleanup destroys the source child and its snapshot, the clone, the replicated `@validation` snapshot, the replica, and the claim, all non-recursively. A failed replication leaves the claim and its partial replica in place for inspection rather than deleting them.

@@ -76,21 +76,6 @@
         default = "admin@nas.local";
         description = "Email used only when Authentik initially creates akadmin. Changing it later does not rename the existing account.";
       };
-      userGroup = lib.mkOption {
-        type = lib.types.str;
-        default = "nas_users";
-        description = "Baseline Authentik human-user group. It grants no NAS application permissions; assign the canonical application.<service>.<capability> groups in Authentik instead.";
-      };
-      guestGroup = lib.mkOption {
-        type = lib.types.str;
-        default = "nas_guests";
-        description = "Authentik group used for restricted guest identities.";
-      };
-      disabledGroup = lib.mkOption {
-        type = lib.types.str;
-        default = "nas_disabled";
-        description = "Authentik group whose members are denied NAS application access; CopyParty applies its own native ACL policy.";
-      };
       syncInterval = lib.mkOption {
         type = lib.types.strMatching "[1-9][0-9]*(min|m|h|d|w)";
         default = "5min";

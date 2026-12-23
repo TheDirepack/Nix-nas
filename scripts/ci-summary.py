@@ -6,22 +6,7 @@ import sys
 from typing import Any
 
 
-PARALLEL_QUALIFICATION_JOBS = {
-    "static-code",
-    "static-shell",
-    "static-nix",
-    "gobra",
-    "unit",
-    "security",
-    "nonroot",
-    "cockpit",
-}
-BASE_JOBS = {
-    "prerequisites",
-    *PARALLEL_QUALIFICATION_JOBS,
-    "qualification",
-    "browser",
-}
+BASE_JOBS = {"prerequisites", "checks", "gobra", "cockpit", "browser"}
 VM_JOBS = {"prepare", "integration", "installer"}
 KNOWN_JOBS = frozenset(BASE_JOBS | VM_JOBS)
 

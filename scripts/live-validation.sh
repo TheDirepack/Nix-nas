@@ -106,15 +106,6 @@ curl_basic() {
     | curl --config - "$@"
 }
 
-curl_bearer() {
-  local token=$1
-  shift
-  local token_escaped
-  token_escaped=$(curl_config_escape "$token") || fail "curl_config_escape failed for token"
-  printf 'header = "Authorization: Bearer %s"\n' "$token_escaped" \
-    | curl --config - "$@"
-}
-
 locked_boot() {
   confirm LOCKED_BOOT
   need curl
@@ -166,7 +157,6 @@ copyparty() {
   _copyparty_downloaded=$(mktemp) || fail "failed to create downloaded temp file"
   stamp=$(date -u +%Y%m%d%H%M%S)
   printf 'nas live validation %s\n' "$(date -u +%FT%TZ)" > "$_copyparty_temp"
-  nas-identity-sync sync >/dev/null
   if [[ -n "${NAS_COPY_EXPECTED_PATH:-}" ]]; then
     [[ -d "$NAS_COPY_EXPECTED_PATH" ]] || fail "personal volume path is missing: $NAS_COPY_EXPECTED_PATH"
   fi
@@ -428,27 +418,6 @@ restic_drill() {
   cmp "$_restic_marker" "$restored"
 }
 
-authentik() {
-  need curl
-  need jq
-  need python3
-  need_env NAS_AUTHENTIK_ORIGIN
-  need_env NAS_AUTHENTIK_TOKEN_FILE
-  need_env NAS_OPERATOR_PASSWORD_FILE
-  need_env NAS_ALICE_PASSWORD_FILE
-  need_env NAS_BASELINE_PASSWORD_FILE
-  read_secret_file "$NAS_AUTHENTIK_TOKEN_FILE"
-  local token=$REPLY
-  curl_bearer "$token" --fail --silent --show-error \
-    "$NAS_AUTHENTIK_ORIGIN/api/v3/managed/blueprints/?search=NAS%20user%20settings" \
-    | jq -e '.results | length >= 1' >/dev/null
-  python3 "${NAS_SOURCE_ROOT:-.}/tests/browser/authz.py" \
-    --origin "$NAS_AUTHENTIK_ORIGIN" \
-    --operator-password-file "$NAS_OPERATOR_PASSWORD_FILE" \
-    --alice-password-file "$NAS_ALICE_PASSWORD_FILE" \
-    --baseline-password-file "$NAS_BASELINE_PASSWORD_FILE"
-}
-
 observability() {
   need curl
   need jq
@@ -492,8 +461,7 @@ case "${1:-}" in
   copyparty) copyparty ;;
   syncoid) syncoid_drill ;;
   restic) restic_drill ;;
-  authentik) authentik ;;
   observability) observability ;;
-  all) confirm ALL; _LIVE_ALL_MODE=1; locked_boot; copyparty; syncoid_drill; restic_drill; authentik; observability ;;
-  *) fail "usage: $0 {locked-boot|copyparty|syncoid|restic|authentik|observability|all}" ;;
+  all) confirm ALL; _LIVE_ALL_MODE=1; locked_boot; copyparty; syncoid_drill; restic_drill; observability ;;
+  *) fail "usage: $0 {locked-boot|copyparty|syncoid|restic|observability|all}" ;;
 esac

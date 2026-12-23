@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 from tests.v2_apply_native import apply, apply_configuration
-from tests.v2_reference import nas_v2_generation as generation
+from tests.v2_cli import nas_v2_generation as generation
 
 
 class PublicationCleanupSeparationTests(unittest.TestCase):

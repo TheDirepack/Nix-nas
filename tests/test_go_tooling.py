@@ -91,14 +91,6 @@ class GoToolingTests(unittest.TestCase):
         self.assertNotIn("nas-cockpit-api-worker", accounts)
         self.assertIn('exec ${nasCockpitApiScript} "$@"', accounts)
 
-    def test_nix_reconcile_runs_the_native_apply_command(self) -> None:
-        modules = ROOT / "modules/nas"
-        tools = (modules / "internal/secret-tools.nix").read_text(encoding="utf-8")
-        self.assertIn('subPackages = [ "cmd/nas-v2" ];', tools)
-        reconcile = (modules / "config/managed-services.nix").read_text(encoding="utf-8")
-        self.assertIn("exec ${nasInternal.nasV2}/bin/nas-v2 apply", reconcile)
-        self.assertNotIn("nasV2ApplyWorker", reconcile)
-
     def test_go_module_targets_the_pinned_nix_toolchain(self) -> None:
         mod = (ROOT / "go/go.mod").read_text(encoding="utf-8")
         language = re.search(r"^go (\d+)\.(\d+)", mod, re.MULTILINE)

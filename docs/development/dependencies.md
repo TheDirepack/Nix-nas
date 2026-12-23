@@ -18,20 +18,6 @@ wizard, the generated configuration, and the routes and access rules of the prox
 
 ## Release inventory
 
-Release automation publishes `dependencies-nas-ci-ready.json` and
-`dependencies-nas-qemu.json` beside the source archive. Each records the stamped
-release commit, exact system store path, recursive Nix closure, and repository
-OCI pins. OCI entries describe source declarations, not proof that an image was
-installed. Empty digest slots remain visible. This inventory is informational;
-it is not a vulnerability scan or an install-ready qualification claim.
-
-For an already built system, run:
-
-```bash
-python3 scripts/release-inventory.py --system /nix/store/EXACT-SYSTEM \
-  --revision "$(git rev-parse HEAD)" --output /tmp/dependencies.json
-```
-
 ## Linux and OpenZFS
 
 Use a maintained Linux release supported by the locked OpenZFS release. The

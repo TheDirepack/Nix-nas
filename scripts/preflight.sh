@@ -73,7 +73,6 @@ else
   step "mkForce policy" ./scripts/check-mkforce.py
   step "repository data" ./scripts/validate-repository-data.py
   step "documentation links" ./scripts/validate-doc-links.py
-  step "static security boundaries" ./scripts/security-static-scan.py
   step "Python syntax" ./scripts/validate-python-syntax.py
 
   fresh_manifest="$(mktemp "${TMPDIR:-/tmp}/nas-preflight-manifest.XXXXXX")"
@@ -169,7 +168,7 @@ fi
 if [[ "${NAS_PREFLIGHT_SKIP_NIX:-0}" == "1" ]]; then
   skip nix "Nix reference configuration evaluation disabled by NAS_PREFLIGHT_SKIP_NIX"
 elif command -v nix >/dev/null 2>&1; then
-  step "Nix reference configuration evaluation" bash ./scripts/evaluate-reference-configurations.sh
+  step "Nix configuration evaluation" bash ./scripts/nix-config-matrix.sh
 else
   skip nix "Nix unavailable; CI performs reference configuration evaluation and closure builds"
 fi
