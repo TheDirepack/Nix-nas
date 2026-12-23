@@ -85,7 +85,7 @@ func TestRunInterruptedByARebootImportsItsPoolAndFinishes(t *testing.T) {
 
 	// Later disk changes concern neither the configuration nor the completion.
 	f.s.Stat = func(string) (FileStat, error) { return FileStat{}, os.ErrNotExist }
-	if status, err = f.s.firstStartStatus(f.args.Config); err != nil || status.Status == "configuration-changed" || status.Status == "configuration-invalid" {
+	if status, err = f.s.firstStartStatus(f.args.Config); err != nil || status.Status == "configuration-invalid" {
 		t.Fatalf("%+v %v", status, err)
 	}
 }

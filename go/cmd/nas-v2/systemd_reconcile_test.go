@@ -274,13 +274,14 @@ esac
 	}
 }
 
-func TestReconcileReplacesACrashLoopingUnit(t *testing.T) {
+func TestReconcileReplacesAStartingUnitThatNeverSettles(t *testing.T) {
 	started := filepath.Join(t.TempDir(), "started")
 	t.Setenv("NAS_TEST_SYSTEMD_RUNNING", started)
 	for name, properties := range map[string]string{
 		"between attempts":  "ActiveState=activating\\nSubState=auto-restart\\nNRestarts=0",
 		"during an attempt": "ActiveState=activating\\nSubState=start\\nNRestarts=4",
-		"first start":       "ActiveState=activating\\nSubState=start\\nNRestarts=0",
+		"running job":       "Type=oneshot\\nActiveState=activating\\nSubState=start\\nNRestarts=0",
+		"first start":       "Type=notify\\nActiveState=activating\\nSubState=start\\nNRestarts=0",
 	} {
 		_ = os.Remove(started)
 		args := systemdReconcileFixture(t, `

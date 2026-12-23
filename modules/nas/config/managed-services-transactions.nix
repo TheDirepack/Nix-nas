@@ -272,6 +272,8 @@ in
         ${pkgs.util-linux}/bin/flock -x 9
         ${pkgs.coreutils}/bin/printf '%s' "$guard_unit" > ${lib.escapeShellArg guardCurrentFile}
       ) 9>${lib.escapeShellArg "${guardCurrentFile}.lock"}
+      # A run that failed together with its rollback left its timer armed.
+      ${pkgs.systemd}/bin/systemctl stop 'nas-v2-apply-rollback-*.timer' >/dev/null 2>&1 || true
       ${nasInternal.nasV2}/bin/nas-v2 guard \
         --unit "$guard_unit" \
         --systemctl ${lib.escapeShellArg "${pkgs.systemd}/bin/systemctl"} \

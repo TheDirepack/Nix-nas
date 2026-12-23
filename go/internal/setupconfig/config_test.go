@@ -61,9 +61,6 @@ func TestConfigIsV2NativeAndRejectsFeatures(t *testing.T) {
 	if !reflect.DeepEqual(value.Accounts[0].Groups, []string{"nas_users"}) {
 		t.Fatalf("groups = %v", value.Accounts[0].Groups)
 	}
-	if value.DeactivateMissingManagedAccounts {
-		t.Fatalf("flags = %+v", value)
-	}
 	raw["features"] = map[string]any{"ai": "always"}
 	_, err = NormalizeConfig(raw)
 	wantError(t, err, "unknown field")
@@ -326,17 +323,6 @@ func TestServicesContainerIdsAndModesAreClosed(t *testing.T) {
 	}))
 	if err != nil || !reflect.DeepEqual(value.Services, map[string]string{"demo": "on-demand", "b": "off", "c": "always"}) {
 		t.Fatalf("services = %v err=%v", value.Services, err)
-	}
-}
-
-func TestTopLevelBooleansAreValidated(t *testing.T) {
-	_, err := NormalizeConfig(with(func(m map[string]any) { m["deactivateMissingManagedAccounts"] = "yes" }))
-	wantError(t, err, "must be true or false")
-	value, err := NormalizeConfig(with(func(m map[string]any) {
-		m["deactivateMissingManagedAccounts"] = true
-	}))
-	if err != nil || !value.DeactivateMissingManagedAccounts {
-		t.Fatalf("flags = %+v err=%v", value, err)
 	}
 }
 

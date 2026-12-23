@@ -393,7 +393,8 @@ func (projection *nativeFirewallProjection) serveIsolated(id, lanZone string, se
 	if policy.defaultEgress() == "allow" {
 		world.Target = "ACCEPT"
 	}
-	world.RichRules = rules
+	// The policy of the LAN comes first and drops what it does not list.
+	lan.RichRules, world.RichRules = rules, rules
 	policies := []nativePolicy{host, lan, world}
 	if len(routes) != 0 {
 		route := projectedPolicy(firewallName("r", id), "DROP", -50, "HOST", zone)

@@ -18,17 +18,12 @@ states in `nas-setup status`:
 - `manual-recovery-required`: a step stopped where only an operator can decide;
 - `ready`: review the exact non-secret storage, account, feature plan, and plan
   digest, then enter the KeePassXC database password;
-- `configuration-changed`: the normalized plan differs from the plan that was
-  completed and must be reviewed again;
-- `state-drift`: setup state exists but one or more live authority probes no
-  longer satisfy it; or
-- `complete`: the completed plan and authority probes are verified.
+- `complete`: setup has finished. This state stays; use `sudo nas-doctor` for the
+  health of the running NAS.
 
-The status reports provisioning completion and observed protected-service
-activity separately. If activation fails after provisioning,
-retry the same reviewed plan and digest from the console or SSH. When the
-completion evidence matches, this resumes activation and republishes status
-without recreating the KeePassXC database or repeating storage or account work.
+If the protected services do not start after provisioning, run the same reviewed
+plan and digest again from the console or SSH. That only starts the services; it
+does not repeat storage or account work.
 
 An installation-ready system requires matching installer records in
 `/etc/nas-setup` and `/var/lib/nas-setup` to start provisioning. Setup records
@@ -160,7 +155,7 @@ default. Password-file paths must be absolute.
 Validate the file before making changes:
 
 ```bash
-nas-setup validate-config /var/lib/nas-first-start/first-run.json
+sudo nas-setup validate-config /var/lib/nas-first-start/first-run.json
 ```
 
 ## Complete first start
@@ -184,8 +179,7 @@ If systemd confirms the worker stopped and no detached storage-host work
 remains, resume reports the interrupted job as failed instead of polling a
 stale `pending` or `running` record forever. The original durable progress
 and diagnostics are retained. Review the setup journal before choosing
-**Retry setup** and confirming possible password reapplication; this does not
-acknowledge or bypass a `manual-recovery-required` journal. An unavailable or
+**Retry setup**; this does not acknowledge or bypass a `manual-recovery-required` journal. An unavailable or
 ambiguous systemd query returns HTTP 503 and preserves the existing job and
 capability; repair the query failure rather than deleting tracking files.
 
@@ -214,7 +208,7 @@ a stale digest or mismatched device confirmation.
 Setup is resumable. Completed stages are reused only after their live
 postcondition probes still pass. A `manual-recovery-required` journal never
 automatically resumes; repair the reported authority and run
-`nas-setup reconcile-first-run --note 'what was repaired'`, or use Cockpit's
+`sudo nas-setup reconcile-first-run --note 'what was repaired'`, or use Cockpit's
 First start page, before retrying. The wizard shows this state, and the step
 that stopped, before you enter passwords, and it does not offer a retry until a
 refreshed plan shows the acknowledgement. An interrupted journal that can resume
@@ -291,8 +285,7 @@ Submit the workflow through the browser wizard. The submission path validates
 digest and every storage device, and runs the guarded first-start job as an
 authorized root operation without exposing the KeePass or administrator
 passwords to a shell. Any account `passwordFile` referenced by the JSON must
-exist when the job runs; remove that field after bootstrap when a rerun should
-preserve the current Authentik password.
+exist when the job runs.
 
 ## Browser bootstrap and locked boot
 
@@ -353,13 +346,10 @@ The short `/dev/vdb` form is used only by the disposable QEMU tests.
 
 After first-start, manage individual accounts with the runtime account commands described in [Accounts and access](accounts.md). Authentik remains authoritative; the NAS command is a guarded convenience for reserved NAS groups, password changes, and Syncthing reconciliation.
 
-## Idempotency and authority
+## After setup
 
-Rerunning the same first-run file updates only the declared reserved NAS group
-memberships while preserving unrelated Authentik groups. Accounts carry the
-`nasManagedBySetup` attribute so the optional
-`deactivateMissingManagedAccounts` mode can disable accounts removed from the
-file without touching manually managed Authentik accounts.
+The setup file is a one-time input. After setup is complete, a changed file has
+no effect; use the account commands above and the NixOS configuration.
 
 Successful setup provisions and verifies a scoped runtime Authentik token and
 retires the bootstrap authority. Routine post-setup token replacement is not

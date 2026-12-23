@@ -137,7 +137,7 @@ func execute(cmd *parsed, cfg identity.Config, stdin io.Reader) (any, error) {
 			return nil, err
 		}
 		return identity.RetireSetupApplication(a)
-	case "apply-accounts", "plan-accounts":
+	case "apply-accounts":
 		a, err := runtimeClient()
 		if err != nil {
 			return nil, err
@@ -145,9 +145,6 @@ func execute(cmd *parsed, cfg identity.Config, stdin io.Reader) (any, error) {
 		plan, err := identity.ReadAccountPlan(cmd.positional, stdin)
 		if err != nil {
 			return nil, err
-		}
-		if cmd.command == "plan-accounts" {
-			return identity.PreviewAccountPlan(a, plan)
 		}
 		return identity.ApplyAccountPlan(a, plan)
 	case "export-account":

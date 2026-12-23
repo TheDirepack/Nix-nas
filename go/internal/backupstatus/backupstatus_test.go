@@ -167,7 +167,7 @@ func newFixture(t *testing.T, root string, overrides map[string]any) *fixture {
 	f.policy = map[string]any{
 		"schemaVersion": 1, "enabled": true, "repositorySource": "repository-file",
 		"localRepository": "/tank/backups/restic-system", "repositoryFile": f.repository,
-		"allowSamePoolRepository": false, "replicationTarget": "", "restoreVerification": true,
+		"replicationTarget": "", "restoreVerification": true,
 		"zfsPool": "tank", "zfsRoot": "/tank", "recordDirectory": filepath.Join(root, "records"),
 	}
 	for key, value := range overrides {
@@ -590,7 +590,7 @@ func TestFailedBackupRunIsReportedAsFailed(t *testing.T) {
 func TestSamePoolRepositoryIsNeverReportedAsIndependent(t *testing.T) {
 	for name, overrides := range map[string]map[string]any{
 		"repository file": nil,
-		"local":           {"repositorySource": "local", "repositoryFile": nil, "allowSamePoolRepository": true},
+		"local":           {"repositorySource": "local", "repositoryFile": nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t, "", overrides)
@@ -608,7 +608,7 @@ func TestSamePoolRepositoryIsNeverReportedAsIndependent(t *testing.T) {
 }
 
 func TestReplicationSuppliesTheIndependentCopyForASamePoolRepository(t *testing.T) {
-	f := newFixture(t, "", map[string]any{"repositorySource": "local", "repositoryFile": nil, "allowSamePoolRepository": true, "replicationTarget": "backup@other:pool/nas"})
+	f := newFixture(t, "", map[string]any{"repositorySource": "local", "repositoryFile": nil, "replicationTarget": "backup@other:pool/nas"})
 	f.mustRun(success(), "record", "backup")
 	value := f.status()
 	rows := rowsOf(value)
@@ -778,7 +778,7 @@ func TestStatusFromEnvironmentUsesMountinfoEnvironment(t *testing.T) {
 }
 
 func TestReadinessMatrix(t *testing.T) {
-	local := map[string]any{"repositorySource": "local", "repositoryFile": nil, "allowSamePoolRepository": true}
+	local := map[string]any{"repositorySource": "local", "repositoryFile": nil}
 	cases := []struct {
 		name       string
 		overrides  map[string]any

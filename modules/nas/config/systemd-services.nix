@@ -39,20 +39,6 @@ let
     vmStoragePath
     zfsKeyPath
   ;
-  firstStartStatusService = {
-    Type = "oneshot";
-    StateDirectory = "nas-first-start";
-    StateDirectoryMode = "0755";
-    ExecStart = "${nasSetup}/bin/nas-setup prepare-first-start --config ${lib.escapeShellArg cfg.firstStart.configFile}";
-    NoNewPrivileges = true;
-    PrivateTmp = true;
-    ProtectSystem = "strict";
-    ProtectHome = true;
-    ReadOnlyPaths = [ "-${cfg.firstStart.configFile}" ];
-    ReadWritePaths = [ "/var/lib/nas-first-start" ];
-    RestrictAddressFamilies = [ "AF_UNIX" ];
-    UMask = "0022";
-  };
 in
 {
   config.systemd.services = {
@@ -92,15 +78,21 @@ in
       wantedBy = [ "multi-user.target" ];
       wants = [ "nas-bootstrap-administrator.service" ];
       after = [ "nas-bootstrap-administrator.service" "local-fs.target" ];
-      serviceConfig = firstStartStatusService // { RemainAfterExit = true; };
-    };
-
-    # The status written at boot describes a locked appliance without its pool.
-    nas-first-start-refresh = lib.mkIf cfg.firstStart.enable {
-      description = "Refresh the first-start status after the appliance was unlocked";
-      wantedBy = [ "nas-protected-services.target" ];
-      after = [ "nas-protected-services.target" ];
-      serviceConfig = firstStartStatusService;
+      serviceConfig = {
+        Type = "oneshot";
+        StateDirectory = "nas-first-start";
+        StateDirectoryMode = "0755";
+        ExecStart = "${nasSetup}/bin/nas-setup prepare-first-start --config ${lib.escapeShellArg cfg.firstStart.configFile}";
+        NoNewPrivileges = true;
+        PrivateTmp = true;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        ReadOnlyPaths = [ "-${cfg.firstStart.configFile}" ];
+        ReadWritePaths = [ "/var/lib/nas-first-start" ];
+        RestrictAddressFamilies = [ "AF_UNIX" ];
+        UMask = "0022";
+        RemainAfterExit = true;
+      };
     };
 
     nas-protected-restart = {

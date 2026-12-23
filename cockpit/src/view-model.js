@@ -207,7 +207,6 @@ export function setupModel(data = {}) {
     destructiveRequired: firstStart.requiresDestructiveConfirmation === true,
     journal:
       setup.setupJournal && typeof setup.setupJournal === "object" ? setup.setupJournal : null,
-    authorityHealth: firstStart.authorityHealth || null,
   };
 }
 

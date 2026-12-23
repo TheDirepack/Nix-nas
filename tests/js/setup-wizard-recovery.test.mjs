@@ -149,7 +149,7 @@ test("failed job documents gate retry on their recovery requirement", async () =
   assert.equal(state.jobRecoveryMessage({...blocked, status: "running"}), "");
   assert.equal(state.planProblem(READY), "");
   assert.equal(state.planProblem({...READY, status: "complete"}), "");
-  assert.match(state.planProblem({status: "state-drift", message: "drift"}), /drift/);
+  assert.match(state.planProblem({status: "state-invalid", message: "damaged"}), /damaged/);
   assert.match(state.planProblem(null), /not loaded/);
   assert.match(state.planProblem({status: "journal-invalid"}), /journal shown above is repaired/);
   assert.match(state.planProblem(BLOCKED), /recovery shown above is acknowledged/);

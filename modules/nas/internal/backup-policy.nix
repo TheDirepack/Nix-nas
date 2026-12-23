@@ -57,7 +57,6 @@ rec {
     enabled = backup.enable;
     inherit repositorySource localRepository;
     repositoryFile = if repositoryFileConfigured then backup.repositoryFile else null;
-    allowSamePoolRepository = backup.allowSamePoolRepository;
     replicationTarget = lib.optionalString cfg.zfsReplication.enable cfg.zfsReplication.target;
     restoreVerification = backup.enable && backup.restoreVerification.enable;
     zfsPool = cfg.zfsPool;

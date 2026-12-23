@@ -448,7 +448,7 @@ func runManagedApply(ctx context.Context, args []string, stdout, stderr io.Write
 	}
 	runner, err := os.Executable()
 	if err == nil {
-		options.systemd.runner = runner
+		options.systemd.runner = environmentOr("NAS_V2_RUNNER_BIN", runner)
 		if group, defined := os.LookupEnv("NAS_V2_GENERATION_READER_GROUP"); defined {
 			options.group = group
 		} else {

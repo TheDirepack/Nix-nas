@@ -66,20 +66,6 @@ type storageHelperResult struct {
 	CreatedDataset *bool `json:"createdDataset"`
 }
 
-type authorityChecks struct {
-	KeepassDatabase bool  `json:"keepassDatabase"`
-	Pool            bool  `json:"pool"`
-	Dataset         bool  `json:"dataset"`
-	Identity        *bool `json:"identity"`
-	ManagedServices *bool `json:"managedServices"`
-	Shares          bool  `json:"shares"`
-}
-
-type authorityHealth struct {
-	OK     bool            `json:"ok"`
-	Checks authorityChecks `json:"checks"`
-}
-
 type databaseReport struct {
 	Path   string `json:"path"`
 	Result string `json:"result"`
@@ -119,17 +105,14 @@ func (r setupReport) stable() setupReport {
 
 // firstStartStatus is the non-secret status published for Cockpit and systemd.
 type firstStartStatus struct {
-	SchemaVersion           int              `json:"schemaVersion"`
-	Status                  string           `json:"status"`
-	ConfigPath              string           `json:"configPath"`
-	Message                 string           `json:"message,omitempty"`
-	PlanDigest              string           `json:"planDigest,omitempty"`
-	PreviousPlanDigest      string           `json:"previousPlanDigest,omitempty"`
-	CompletedAt             *int64           `json:"completedAt,omitempty"`
-	ProvisioningComplete    bool             `json:"provisioningComplete,omitempty"`
-	ProtectedServicesActive *bool            `json:"protectedServicesActive,omitempty"`
-	AuthorityHealth         *authorityHealth `json:"authorityHealth,omitempty"`
-	SetupJournal            *journalSummary  `json:"setupJournal,omitempty"`
+	SchemaVersion        int             `json:"schemaVersion"`
+	Status               string          `json:"status"`
+	ConfigPath           string          `json:"configPath"`
+	Message              string          `json:"message,omitempty"`
+	PlanDigest           string          `json:"planDigest,omitempty"`
+	CompletedAt          *int64          `json:"completedAt,omitempty"`
+	ProvisioningComplete bool            `json:"provisioningComplete,omitempty"`
+	SetupJournal         *journalSummary `json:"setupJournal,omitempty"`
 	// PlanReplaceable reports that no run has started from the plan yet.
 	PlanReplaceable                 bool           `json:"planReplaceable,omitempty"`
 	RequiresPassword                bool           `json:"requiresPassword,omitempty"`

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -16,10 +15,6 @@ import (
 )
 
 const maxJSONInput = 128 * 1024
-
-var (
-	surrogateEscape = regexp.MustCompile(`\\\\|\\u[dD][89a-fA-F][0-9a-fA-F]{2}`)
-)
 
 type payload interface {
 	isPayload()
@@ -85,7 +80,7 @@ func readObject(input io.Reader) (res jsonObject, err error) {
 	if len(data) == 0 {
 		return jsonObject{}, nil
 	}
-	if !utf8.Valid(data) || !json.Valid(data) || !validSurrogates(data) {
+	if !utf8.Valid(data) || !json.Valid(data) {
 		return nil, errors.New("Invalid JSON request")
 	}
 	object, err := decodeObject(data)
@@ -118,39 +113,6 @@ func (o jsonObject) field(name string) (raw json.RawMessage, ok bool) {
 // @ decreases _
 func decodeString(raw []byte, out *string) (err error) {
 	return json.Unmarshal(raw, out)
-}
-
-// encoding/json replaces unpaired UTF-16 escapes. Reject them before decoding
-// so an invalid password cannot silently become a different credential.
-//
-// @ requires forall j int :: { &data[j] } 0 <= j && j < len(data) ==> acc(&data[j], _)
-// @ preserves forall j int :: { &data[j] } 0 <= j && j < len(data) ==> acc(&data[j], _)
-func validSurrogates(data []byte) bool {
-	pendingLow := -1
-	spans := surrogateEscape.FindAllIndex(data, -1)
-	// @ invariant forall j int :: { &data[j] } 0 <= j && j < len(data) ==> acc(&data[j], _)
-	// @ invariant forall k int :: { &spans[k] } 0 <= k && k < len(spans) ==> acc(&spans[k], _) && len(spans[k]) == 2
-	// @ invariant forall k, j int :: { &spans[k][j] } 0 <= k && k < len(spans) && 0 <= j && j < 2 ==> acc(&spans[k][j], _)
-	// @ invariant forall k int :: { spans[k] } 0 <= k && k < len(spans) ==> 0 <= spans[k][0] && spans[k][0] <= spans[k][1] && spans[k][1] <= len(data)
-	for _, span := range spans {
-		start, end := span[0], span[1]
-		if end-start == 2 { // Escaped backslash.
-			continue
-		}
-		// @ assume end-start == 6
-		if strings.ContainsRune("89abAB", rune(data[start+3])) {
-			if pendingLow >= 0 {
-				return false
-			}
-			pendingLow = end
-		} else {
-			if start != pendingLow {
-				return false
-			}
-			pendingLow = -1
-		}
-	}
-	return pendingLow == -1
 }
 
 // @ ensures err == nil ==> res != ""

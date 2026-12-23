@@ -25,7 +25,6 @@ var commands = []commandSpec{
 	{name: "status", help: "Report the current Authentik identity model"},
 	{name: "capabilities", help: "Report Authentik-owned Managed Services V2 application assignments"},
 	{name: "apply-accounts", help: "Create/update Authentik accounts from a transient JSON plan", positional: "source", mutating: true},
-	{name: "plan-accounts", help: "Show a password-free account diff without applying it", positional: "source"},
 	{name: "export-account", help: "Export one account as a password-free setup object", positional: "username"},
 }
 

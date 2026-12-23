@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/identityplan"
-	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
 )
 
 const maxAccountPlanBytes = 8 << 20
@@ -45,7 +44,6 @@ type ApplyResult struct {
 	Created          []string `json:"created"`
 	Updated          []string `json:"updated"`
 	PasswordsChanged []string `json:"passwordsChanged"`
-	Deactivated      []string `json:"deactivated"`
 	Administrators   []string `json:"administrators"`
 	Managed          []string `json:"managed"`
 	Note             string   `json:"note"`
@@ -61,7 +59,7 @@ func ApplyAccountPlan(a Authentik, plan AccountPlan) (ApplyResult, error) {
 	if err == nil {
 		return result, nil
 	}
-	if changed := slices.Concat(result.Created, result.Updated, result.Deactivated); len(changed) > 0 {
+	if changed := slices.Concat(result.Created, result.Updated); len(changed) > 0 {
 		return ApplyResult{}, syncErrFrom(err, "%s. Already changed: %s. Repeat the command to finish the rest",
 			err, strings.Join(sortedNames(changed), ", "))
 	}
@@ -129,10 +127,6 @@ func sortedPKList(set map[string]PK) []PK {
 	return out
 }
 
-func hasManagedMark(user UserRecord) bool {
-	return canonicalJSON(user.Attributes[managedAttribute]) == "true"
-}
-
 func sortedUsernames(set map[Username]struct{}) []string {
 	out := make([]string, 0, len(set))
 	for name := range set {
@@ -180,16 +174,6 @@ func applyAccountPlan(a Authentik, plan AccountPlan, result *ApplyResult) error 
 			delete(resulting, account.Username)
 		}
 	}
-	if plan.DeactivateMissing {
-		for _, username := range state.order {
-			if _, desired := desiredNames[username]; desired || identityrule.Reserved(username) {
-				continue
-			}
-			if hasManagedMark(state.byName[username]) {
-				delete(resulting, Username{s: username})
-			}
-		}
-	}
 	if len(resulting) == 0 {
 		return syncErr("Account plan would leave no enabled members of %s; add or retain at least one administrator", RoleAdmin())
 	}
@@ -229,18 +213,6 @@ func applyAccountPlan(a Authentik, plan AccountPlan, result *ApplyResult) error 
 		}
 	}
 
-	if plan.DeactivateMissing {
-		for _, username := range state.order {
-			if _, desired := desiredNames[username]; desired || identityrule.Reserved(username) || !hasManagedMark(state.byName[username]) {
-				continue
-			}
-			if err := deactivateAccount(a, username); err != nil {
-				return err
-			}
-			result.Deactivated = append(result.Deactivated, username)
-		}
-	}
-
 	final, err := readAccountState(a)
 	if err != nil {
 		return err
@@ -255,10 +227,6 @@ func applyAccountPlan(a Authentik, plan AccountPlan, result *ApplyResult) error 
 		_, administers := observed[account.Username]
 		matches = matches && administers == (account.Active && account.Roles.Has(RoleAdmin()))
 	}
-	for _, name := range result.Deactivated {
-		_, administers := observed[Username{s: name}]
-		matches = matches && !administers
-	}
 	if !matches {
 		return syncErr("Account plan administrator read-back does not match the intended enabled nas_admin members")
 	}
@@ -267,8 +235,8 @@ func applyAccountPlan(a Authentik, plan AccountPlan, result *ApplyResult) error 
 		managed = append(managed, name)
 	}
 	*result = ApplyResult{Created: sortedNames(result.Created), Updated: sortedNames(result.Updated),
-		PasswordsChanged: sortedNames(result.PasswordsChanged), Deactivated: sortedNames(result.Deactivated),
-		Administrators: sortedUsernames(observed), Managed: sortedNames(managed),
+		PasswordsChanged: sortedNames(result.PasswordsChanged),
+		Administrators:   sortedUsernames(observed), Managed: sortedNames(managed),
 		Note: "Passwords were accepted only in the transient account plan and are not returned."}
 	return nil
 }
@@ -373,88 +341,10 @@ func writePassword(a Authentik, account Account) error {
 	return a.SetPassword(ap, *account.Password)
 }
 
-// deactivateAccount disables an account that setup manages and the plan no
-// longer lists, if another enabled administrator remains.
-func deactivateAccount(a Authentik, username string) error {
-	fresh, err := readAccountState(a)
-	if err != nil {
-		return err
-	}
-	current, exists := fresh.byName[username]
-	if !exists {
-		return syncErr("Authentik user %s is missing", username)
-	}
-	kept := fresh.nonRolePKs(current)
-	disabled := fresh.groupByName[RoleDisabled()].PK
-	kept[disabled.String()] = disabled
-	pk, err := current.DetailPK()
-	if err != nil {
-		return err
-	}
-	ap, refusal := newRead().ApproveDeactivate(username, strconv.FormatInt(pk, 10), hasManagedMark(current), fresh.administrators)
-	if refusal != identityplan.Approved {
-		return accountRefusal(refusal, username)
-	}
-	inactive, groups := false, sortedPKList(kept)
-	return a.UpdateUser(ap, UserPatch{IsActive: &inactive, Groups: &groups})
-}
-
-// PreviewResult is a password-free account diff.
-type PreviewResult struct {
-	SchemaVersion  int      `json:"schemaVersion"`
-	Create         []string `json:"create"`
-	Update         []string `json:"update"`
-	PasswordChange []string `json:"passwordChange"`
-	Deactivate     []string `json:"deactivate"`
-	Applied        bool     `json:"applied"`
-}
-
-// PreviewAccountPlan shows the diff of plan against Authentik without applying it.
-func PreviewAccountPlan(a Authentik, plan AccountPlan) (PreviewResult, error) {
-	users, err := a.Users()
-	if err != nil {
-		return PreviewResult{}, err
-	}
-	return previewAccountUsers(users, plan), nil
-}
-
 func sortedNames(names []string) []string {
 	out := append([]string{}, names...)
 	sort.Strings(out)
 	return out
-}
-
-func previewAccountUsers(users []UserRecord, plan AccountPlan) PreviewResult {
-	existing := map[string]UserRecord{}
-	for _, user := range users {
-		existing[user.Username] = user
-	}
-	result := PreviewResult{SchemaVersion: 1, Create: []string{}, Update: []string{}, PasswordChange: []string{},
-		Deactivate: []string{}}
-	desired := map[string]struct{}{}
-	for _, account := range plan.Accounts {
-		name := account.Username.String()
-		desired[name] = struct{}{}
-		if _, ok := existing[name]; ok {
-			result.Update = append(result.Update, name)
-		} else {
-			result.Create = append(result.Create, name)
-		}
-		if account.Password != nil {
-			result.PasswordChange = append(result.PasswordChange, name)
-		}
-	}
-	if plan.DeactivateMissing {
-		for name, user := range existing {
-			if _, ok := desired[name]; !ok && !identityrule.Reserved(name) && hasManagedMark(user) {
-				result.Deactivate = append(result.Deactivate, name)
-			}
-		}
-	}
-	for _, list := range [][]string{result.Create, result.Update, result.PasswordChange, result.Deactivate} {
-		sort.Strings(list)
-	}
-	return result
 }
 
 // ExportResult is a password-free setup object of one account.

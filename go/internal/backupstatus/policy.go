@@ -45,9 +45,8 @@ func fail(message string) *Error { return &Error{Message: message} }
 
 // Policy is the validated runtime policy written by modules/nas/internal/backup-policy.nix.
 type Policy struct {
-	Enabled                 bool
-	AllowSamePoolRepository bool
-	RestoreVerification     bool
+	Enabled             bool
+	RestoreVerification bool
 	// ReplicationTarget is empty when ZFS replication is disabled.
 	ReplicationTarget string
 	// RepositoryFile is the zero Abs when the repository is the local one.
@@ -60,17 +59,16 @@ type Policy struct {
 
 // policyFile is the wire form: every field is required and has one type.
 type policyFile struct {
-	SchemaVersion           *int    `json:"schemaVersion"`
-	Enabled                 *bool   `json:"enabled"`
-	AllowSamePoolRepository *bool   `json:"allowSamePoolRepository"`
-	ReplicationTarget       *string `json:"replicationTarget"`
-	RestoreVerification     *bool   `json:"restoreVerification"`
-	RepositorySource        *string `json:"repositorySource"`
-	RepositoryFile          *string `json:"repositoryFile"`
-	ZFSPool                 *string `json:"zfsPool"`
-	ZFSRoot                 *string `json:"zfsRoot"`
-	LocalRepository         *string `json:"localRepository"`
-	RecordDirectory         *string `json:"recordDirectory"`
+	SchemaVersion       *int    `json:"schemaVersion"`
+	Enabled             *bool   `json:"enabled"`
+	ReplicationTarget   *string `json:"replicationTarget"`
+	RestoreVerification *bool   `json:"restoreVerification"`
+	RepositorySource    *string `json:"repositorySource"`
+	RepositoryFile      *string `json:"repositoryFile"`
+	ZFSPool             *string `json:"zfsPool"`
+	ZFSRoot             *string `json:"zfsRoot"`
+	LocalRepository     *string `json:"localRepository"`
+	RecordDirectory     *string `json:"recordDirectory"`
 }
 
 // readBounded reads at most limit bytes of valid UTF-8 from path.
@@ -118,9 +116,8 @@ func LoadPolicy(path string) (*Policy, error) {
 		value  *bool
 		target *bool
 	}{
-		"enabled":                 {file.Enabled, &policy.Enabled},
-		"allowSamePoolRepository": {file.AllowSamePoolRepository, &policy.AllowSamePoolRepository},
-		"restoreVerification":     {file.RestoreVerification, &policy.RestoreVerification},
+		"enabled":             {file.Enabled, &policy.Enabled},
+		"restoreVerification": {file.RestoreVerification, &policy.RestoreVerification},
 	} {
 		if field.value == nil {
 			return nil, fail("Backup policy field " + key + " must be a boolean")

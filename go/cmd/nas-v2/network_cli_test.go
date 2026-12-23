@@ -252,6 +252,9 @@ func TestFirewallProjectionIsolatesBridgesAndExposesListeners(t *testing.T) {
 		{"family": "ipv4", "destination": "10.0.0.0/8", "port": "443", "protocol": "tcp"},
 		{"family": "ipv4", "destination": "10.0.0.0/8", "port": "443", "protocol": "udp"},
 	}
+	if !slices.EqualFunc(lanPolicy.RichRules, wantRules, maps.Equal) {
+		t.Fatalf("the LAN policy drops an allowed destination: %+v", lanPolicy.RichRules)
+	}
 	if worldPolicy.Target != "DROP" || worldPolicy.Priority != 50 || worldPolicy.Ingress != zone.Name ||
 		worldPolicy.Egress != "ANY" || !slices.EqualFunc(worldPolicy.RichRules, wantRules, maps.Equal) {
 		t.Fatalf("isolated world policy = %+v", worldPolicy)

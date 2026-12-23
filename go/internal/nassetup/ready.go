@@ -7,8 +7,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-
-	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
 )
 
 // managedServicesStatus returns the Managed Services V2 status catalog.
@@ -205,44 +203,4 @@ func (s *Setup) setupStateMatches(report setupReport) bool {
 	left, errLeft := json.Marshal(current.stable())
 	right, errRight := json.Marshal(report.stable())
 	return errLeft == nil && errRight == nil && bytes.Equal(left, right)
-}
-
-func shareAccountsOfConfig(config *setupconfig.Config) ([]shareAccount, error) {
-	plan := &accountPlan{}
-	for _, account := range config.Accounts {
-		item, err := planFromConfig(account)
-		if err != nil {
-			return nil, err
-		}
-		plan.Accounts = append(plan.Accounts, item)
-	}
-	return shareAccountsOf(plan), nil
-}
-
-// setupAuthorityHealth checks every authority a completed setup depends on;
-// runtime authorities are deferred until the runtime secrets are active.
-func (s *Setup) setupAuthorityHealth(config *setupconfig.Config) (authorityHealth, error) {
-	pool, err := s.poolExists(defaultProbe)
-	if err != nil {
-		return authorityHealth{}, err
-	}
-	dataset, err := s.datasetExists(defaultProbe)
-	if err != nil {
-		return authorityHealth{}, err
-	}
-	shares, err := shareAccountsOfConfig(config)
-	if err != nil {
-		return authorityHealth{}, err
-	}
-	checks := authorityChecks{
-		KeepassDatabase: s.keepassDatabaseReady(), Pool: pool, Dataset: dataset, Shares: s.shareDirectoriesReady(shares),
-	}
-	ok := checks.KeepassDatabase && pool && dataset && checks.Shares
-	if s.runtimeSecretsReady() {
-		identity := s.identityCommandReady([]string{"nas-identity-sync", "status"})
-		services := s.servicePolicyReady(config.Services)
-		checks.Identity, checks.ManagedServices = &identity, &services
-		ok = ok && identity && services
-	}
-	return authorityHealth{OK: ok, Checks: checks}, nil
 }

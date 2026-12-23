@@ -72,7 +72,6 @@ func TestCLIRejectsInvalidJSON(t *testing.T) {
 		{"source-control", `{"Operation":"status"}`, "operation is required"},
 		{"source-control", `{"operation":"apply"}`, "Unsupported source-control operation"},
 		{"update-control", `{"operation":"diff"}`, "Unsupported update operation"},
-		{"first-start-reconcile", `{"note":"\ud800secret"}`, "Invalid JSON"},
 		{"first-start-reconcile", `{"note":"secret\u0000"}`, "note must be a string"},
 	} {
 		t.Run(test.want, func(t *testing.T) {

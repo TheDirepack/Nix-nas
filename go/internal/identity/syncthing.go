@@ -364,6 +364,9 @@ type reconcileJournal struct {
 	PreviousState   ownership  `json:"previousState"`
 	Desired         DesiredSet `json:"desired"`
 	RetainedDevices []DeviceID `json:"retainedDevices,omitempty"`
+	// Objects of an earlier interrupted run that neither state names.
+	InterruptedFolders []FolderID `json:"interruptedFolders,omitempty"`
+	InterruptedDevices []DeviceID `json:"interruptedDevices,omitempty"`
 }
 
 // loadOwnership reads the ownership state; an absent file is empty ownership.
@@ -575,7 +578,7 @@ func sortedFolderIDs(m map[FolderID]SyncthingFolder) []FolderID {
 	return out
 }
 
-func sortedDeviceIDs(m map[DeviceID]SyncthingDevice) []DeviceID {
+func sortedDeviceIDs[V any](m map[DeviceID]V) []DeviceID {
 	out := make([]DeviceID, 0, len(m))
 	for id := range m {
 		out = append(out, id)
@@ -699,7 +702,14 @@ func (r *SyncthingReconciler) InterruptedOwnership(state ownership) (map[string]
 		}
 		return nil, nil, syncErr("Syncthing reconciliation journal does not match committed ownership state")
 	}
-	return folderKeySet(journal.Desired.Folders), deviceKeySet(journal.Desired.Devices), nil
+	folders, devices := folderKeySet(journal.Desired.Folders), deviceKeySet(journal.Desired.Devices)
+	for _, id := range journal.InterruptedFolders {
+		folders[id.s] = struct{}{}
+	}
+	for _, id := range journal.InterruptedDevices {
+		devices[id] = struct{}{}
+	}
+	return folders, devices, nil
 }
 
 func (r *SyncthingReconciler) endpointError() error {
@@ -858,7 +868,10 @@ func (r *SyncthingReconciler) reconcile(plan syncPlanner) (ReconcileResult, erro
 		return ReconcileResult{}, err
 	}
 	journal := reconcileJournal{SchemaVersion: journalVersion, Phase: "prepared", Generation: generation,
-		PreviousState: state, Desired: desired}
+		PreviousState: state, Desired: desired, InterruptedDevices: sortedDeviceIDs(interruptedDevices)}
+	for _, id := range sortedKeys(interruptedFolders) {
+		journal.InterruptedFolders = append(journal.InterruptedFolders, FolderID{s: id})
+	}
 	if err := r.write(cfg.SyncthingJournalPath, journal); err != nil {
 		return ReconcileResult{}, err
 	}

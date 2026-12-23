@@ -43,6 +43,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `nas-v2 apply` needs the history repository.
 - The installed zone guard only warns about other active firewall zones; it no longer stops the NAS.
 - `nas-state` contains no code for database bundles any more. No installed registry used it.
+- **Breaking:** the setup file is read until setup is complete and has no effect afterwards. The states `configuration-changed` and `state-drift`, the service `nas-first-start-refresh`, the setting `deactivateMissingManagedAccounts` and the command `nas-identity-sync plan-accounts` are gone. `nas-doctor` checks a running NAS.
 - The setup page follows its job in one place, keeps its authorization while it is open, and signs in again when the session ended.
 - `nas-update` no longer runs a script of the fetched revision as `root`, and refuses an `http://` or `git://` upstream (#240).
 
@@ -87,6 +88,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `allowedEgress` also reaches addresses in the LAN. The rule for the LAN dropped them first.
+- A job that runs no longer blocks an edit of the applications; a changed job is stopped.
+- A document that cannot be read is rolled back like any other bad edit. The run stopped before its rollback was armed.
+- An update of the NAS no longer restarts every virtual machine.
+- `nas-update` removes the record of an interrupted run when the requested version is already active.
+- Syncthing objects of two interrupted synchronizations in a row stay under management.
 - `nas-update` rolls back when a check after the activation fails, restores the application, CopyParty and network settings with the system, and keeps a record while it runs. A power cut during an update is reported instead of forgotten.
 - The recovery guide restores the Authentik database before the first unlock. In the old order nobody could sign in at `/unlock/`.
 - An application that cannot start after a boot stays off and is named; the others run. An edit of a source outside the YAML files is applied when it changes, and a refused source is refused when you save.

@@ -23,7 +23,6 @@ func TestNames(t *testing.T) {
 			[]string{"a.service", "nas-v2-x@1.target"}, []string{"", "-a.service", ".service", "a.socket", "a", "a b.service", "a/b.service"}},
 		"interface":  {Interface, []string{"eno1", "bond0.4", "a", "br_x-1"}, []string{"", ".", "..", "-a", "a/b", "abcdefghijklmnop"}},
 		"file":       {func(s string) bool { return FileName(s, 8) }, []string{"a.pod", "...", "-"}, []string{"", ".", "..", "a/b", "123456789"}},
-		"identity":   {Identity, []string{"_x", "alice.b-1", "1000"}, []string{"", "1a", "-a", "12345678901", "a b"}},
 		"capability": {Capability, []string{"CAP_NET_ADMIN", "CAP_X2"}, []string{"", "CAP_", "CAP_x", "XCAP_A", "CAP_A B"}},
 		"binary":     {Binary, []string{"/nix/store/a-b+1/bin/x.y"}, []string{"", "/", "a", "/a b", "/a/../b", "/a$"}},
 		"dataset":    {Dataset, []string{"tank", "tank/apps/a.b:c%d"}, []string{"", "1a", "-a", "a//b", "a/", "a/..", "a/./b", "a@b", "a#b"}},

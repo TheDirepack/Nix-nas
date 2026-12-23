@@ -57,8 +57,7 @@ type planAccount struct {
 }
 
 type accountPlan struct {
-	Accounts          []*planAccount
-	DeactivateMissing bool
+	Accounts []*planAccount
 }
 
 // accountFields is the non-secret wire form of a planAccount.
@@ -121,7 +120,7 @@ func (p *accountPlan) destroyPasswords() {
 
 // identityPlan reads only the declared password files.
 func identityPlan(config *setupconfig.Config) (*accountPlan, error) {
-	plan := &accountPlan{DeactivateMissing: config.DeactivateMissingManagedAccounts}
+	plan := &accountPlan{}
 	for _, account := range config.Accounts {
 		item, err := planFromConfig(account)
 		if err != nil {
@@ -165,7 +164,7 @@ func accountPayload(plan *accountPlan) (secret.Payload, error) {
 		}
 		builder.Literal("}")
 	}
-	builder.Literal(`],"deactivateMissingManagedAccounts":` + strconv.FormatBool(plan.DeactivateMissing) + "}\n")
+	builder.Literal("]}\n")
 	return builder.Payload(), nil
 }
 
@@ -696,8 +695,7 @@ func (s *Setup) disableAccount(name string) (json.RawMessage, error) {
 	encoded, err := json.Marshal(struct {
 		SchemaVersion int                          `json:"schemaVersion"`
 		Accounts      []map[string]json.RawMessage `json:"accounts"`
-		Deactivate    bool                         `json:"deactivateMissingManagedAccounts"`
-	}{1, []map[string]json.RawMessage{existing}, false})
+	}{1, []map[string]json.RawMessage{existing}})
 	if err != nil {
 		return nil, err
 	}

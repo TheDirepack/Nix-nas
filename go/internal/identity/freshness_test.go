@@ -41,23 +41,6 @@ func TestAnAccountIsUpdatedFromItsGroupsAtTheTimeOfTheUpdate(t *testing.T) {
 	}
 }
 
-func TestAnAccountThatLostItsManagedMarkIsNotDeactivated(t *testing.T) {
-	f := accountAK(t)
-	addUser(f, 1, "admin", true, "nas_admin")
-	addManaged(f, 8, "old", true, "nas_users")
-	plan := mustPlan(t, accountJSON(`username="admin"`, `name="Admin"`, `email="admin@example.test"`, `groups=["nas_admin"]`))
-	plan.DeactivateMissing = true
-	f.afterOp = func(op, _ string) {
-		if op == "UpdateUser" {
-			f.users[1].Attributes = Attributes{}
-		}
-	}
-	_, err := ApplyAccountPlan(f, plan)
-	if err == nil || !f.users[1].Active {
-		t.Fatalf("a user without the managed mark was deactivated: err=%v active=%v", err, f.users[1].Active)
-	}
-}
-
 func TestAFolderCreatedAfterTheReadIsNotReplaced(t *testing.T) {
 	f := newST(t)
 	f.writeState(emptyOwnership())

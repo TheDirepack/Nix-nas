@@ -117,7 +117,6 @@ test("setup and revision models retain recovery distinctions", () => {
       serviceCount: 8,
       destructiveRequired: true,
       journal: null,
-      authorityHealth: null,
     },
   );
   assert.equal(revisionModel({dirty: true}).checkout, "dirty");

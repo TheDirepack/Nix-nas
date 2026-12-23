@@ -1713,7 +1713,20 @@ WantedBy=timers.target
       "egress": "nas-lan",
       "ports": [],
       "forwardPorts": [],
-      "richRules": []
+      "richRules": [
+        {
+          "destination": "192.0.2.0/24",
+          "family": "ipv4",
+          "port": "443",
+          "protocol": "tcp"
+        },
+        {
+          "destination": "192.0.2.0/24",
+          "family": "ipv4",
+          "port": "443",
+          "protocol": "udp"
+        }
+      ]
     },
     {
       "kind": "policy",
@@ -1724,7 +1737,20 @@ WantedBy=timers.target
       "egress": "nas-lan",
       "ports": [],
       "forwardPorts": [],
-      "richRules": []
+      "richRules": [
+        {
+          "destination": "192.0.2.0/24",
+          "family": "ipv4",
+          "port": "443",
+          "protocol": "tcp"
+        },
+        {
+          "destination": "192.0.2.0/24",
+          "family": "ipv4",
+          "port": "443",
+          "protocol": "udp"
+        }
+      ]
     },
     {
       "kind": "policy",
@@ -1735,7 +1761,20 @@ WantedBy=timers.target
       "egress": "nas-lan",
       "ports": [],
       "forwardPorts": [],
-      "richRules": []
+      "richRules": [
+        {
+          "destination": "192.0.2.0/24",
+          "family": "ipv4",
+          "port": "443",
+          "protocol": "tcp"
+        },
+        {
+          "destination": "192.0.2.0/24",
+          "family": "ipv4",
+          "port": "443",
+          "protocol": "udp"
+        }
+      ]
     },
     {
       "kind": "policy",

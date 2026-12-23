@@ -80,7 +80,7 @@ The **Backup** card on the Cockpit overview shows what `nas-backup-status status
 - **Restic repository**: where the configured repository is. *Off-pool* means a network backend or a local path outside the managed pool. *Same pool* is rollback storage only. *System disk* means the path is on the root filesystem; check that its intended disk is mounted. *Volatile* means a memory-backed filesystem such as `/run`. The repository string itself is never displayed.
 - **Last backup**: the result systemd recorded for the last `nas-boot-system` run against the current repository. A result recorded for a previous repository is not shown. *Not recorded* means a run started and has no result yet: it is still running, or its result could not be written.
 - **Restore verification**: the last isolated restore and validation, on this host, of the snapshot that was latest when verification started. The card says when later backups are not yet verified.
-- **User files**: whether the shares and personal folders have a copy at all. Restic does not save them; only replication does.
+- **User files**: whether the shares and personal folders have a copy at all. Restic does not save them; only replication does. The row appears while no replication is configured.
 - **Independent restore**: always *Not proven*. Only the boot-device replacement drill in the [Recovery runbook](../reference/project-RECOVERY.md) proves it.
 
 Start a backup or restore verification from **Operations**.
@@ -240,8 +240,8 @@ rollback named by an unresolved journal regardless of retention count or age.
 An unreadable or unrecognized journal stops restore and pruning for inspection.
 
 Review `status`, `unitSnapshot`, `primaryError` and `rollbackError`. An interrupted
-`preparing` phase may have changed nothing; `capturing-rollback` may name an
-incomplete bundle. Validate the rollback with `nas-state validate` before using
+`preparing` or `capturing-rollback` phase changed nothing and does not block a
+further restore; `capturing-rollback` may name an incomplete bundle. Validate the rollback with `nas-state validate` before using
 it. Later phases may have stopped services or partially applied state. Repair
 configuration and restore the recorded service state using the recovery plane,
 then verify application health. Acknowledgement itself performs no repair.

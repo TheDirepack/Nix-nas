@@ -130,28 +130,36 @@ func calculateApplyBudget(services map[string]budgetService, previous budgetPrev
 	return applyBudget{CommandSeconds: command, TransactionSeconds: transaction}, nil
 }
 
+func budgetServices(snapshot v2store.Snapshot) (map[string]budgetService, error) {
+	document, err := snapshot.Document()
+	if err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(document)
+	if err != nil {
+		return nil, err
+	}
+	var state struct{ Services map[string]budgetService }
+	return state.Services, json.Unmarshal(raw, &state)
+}
+
 func readDesiredBudget(desired, statePath string) (applyBudget, error) {
 	snapshot, err := v2store.Read(desired)
 	if err != nil {
 		return applyBudget{}, err
 	}
-	document, err := snapshot.Document()
-	if err != nil {
-		return applyBudget{}, err
-	}
-	raw, err := json.Marshal(document)
-	if err != nil {
-		return applyBudget{}, err
-	}
-	var state struct{ Services map[string]budgetService }
-	if err := json.Unmarshal(raw, &state); err != nil {
-		return applyBudget{}, fmt.Errorf("invalid desired apply budget input: %w", err)
-	}
+	services, invalid := budgetServices(snapshot)
 	var previous budgetPrevious
 	if err := readDescriptor(statePath, &previous); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return applyBudget{}, fmt.Errorf("invalid previous activation budget: %w", err)
 	}
-	budget, err := calculateApplyBudget(state.Services, previous)
+	budget, err := calculateApplyBudget(services, previous)
+	if invalid != nil || err != nil {
+		// The compiler refuses these files with its own message. That has to
+		// happen under the guard, which then restores the ones before them.
+		budget, err = calculateApplyBudget(nil, previous)
+		budget.TransactionSeconds = guardLimitSeconds
+	}
 	budget.DesiredSHA256 = snapshot.Revision()
 	return budget, err
 }

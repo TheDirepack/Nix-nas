@@ -141,11 +141,11 @@ func prepareStorageDir(root *os.Root, relative string, gid int) error {
 	if err := root.MkdirAll(relative, 0o777); err != nil { // #nosec G301 -- keep inherited umask for intermediate storage parents
 		return err
 	}
-	if err := root.Chmod(relative, 0o750); err != nil { // #nosec G302 -- service storage is shared with nas-operations.
-		return err
-	}
+	// The mode comes last: it marks a directory that is ready.
 	if gid >= 0 {
-		return root.Chown(relative, 0, gid)
+		if err := root.Chown(relative, 0, gid); err != nil {
+			return err
+		}
 	}
-	return nil
+	return root.Chmod(relative, 0o750) // #nosec G302 -- service storage is shared with nas-operations.
 }

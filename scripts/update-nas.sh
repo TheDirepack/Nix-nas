@@ -741,9 +741,16 @@ for desired_state in /var/lib/nas-control/services /var/lib/nas-control/services
 done
 
 candidate_system="$(readlink -f ./result)"
+interrupted="the activation was interrupted before it was checked"
 already_deployed=false
 if $apply && [[ "$candidate_system" == "$old_system" && "$candidate_system" == "$old_profile" ]]; then
   already_deployed=true
+  # An update that lost power after its switch ends here: the checks above
+  # passed on the new system. A failed rollback still needs its repair.
+  if jq -e --arg reason "$interrupted" '.reason == $reason' "$manual_recovery_marker" >/dev/null 2>&1; then
+    external_management_probe
+    rm -f "$manual_recovery_marker"
+  fi
 fi
 
 if $apply && ! $already_deployed; then
@@ -762,7 +769,7 @@ if $apply && ! $already_deployed; then
     echo "WARNING: the NAS is locked, so its settings cannot be captured. A rollback leaves them as they are." >&2
   fi
   # A power cut leaves no other trace. A finished update or rollback removes it.
-  mark_manual_recovery "the activation was interrupted before it was checked"
+  mark_manual_recovery "$interrupted"
   echo "Temporarily activating the candidate generation..."
   # Rollback becomes necessary only when candidate activation is about to begin.
   # Snapshot failures happen before any candidate mutation and leave the live

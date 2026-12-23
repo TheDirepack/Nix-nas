@@ -7,8 +7,6 @@ check_mutation authentik '/^func (r \*Read) ApproveCreateUser/,/^}/ s/^\tif pres
 check_mutation authentik '/^func (r \*Read) ApproveUpdateUser/,/^}/ s/if !active || !admin {/if false {/' 'administrators[at] != username'
 check_mutation authentik '/^func (r \*Read) ApproveUpdateUser/,/^}/ s/if !identityrule.ValidKey(ref) {/if false {/' 'identityrule.ValidKeySpec(ref) && (active || !admin)'
 check_mutation authentik '/^func (r \*Read) ApprovePassword/,/^}/ s/if identityrule.Reserved(username) {/if false {/' '!identityrule.ReservedSpec(username) && identityrule.ValidKeySpec(ref)'
-check_mutation authentik '/^func (r \*Read) ApproveDeactivate/,/^}/ s/if !managed {/if false {/' 'managed && identityrule.ValidKeySpec(ref)'
-check_mutation authentik '/^func (r \*Read) ApproveDeactivate/,/^}/ s/if !other {/if false {/' 'administrators[at] != username'
 check_mutation authentik 's/if !member(administrators, replacement) {/if false {/' 'replacement elem seq(administrators)'
 check_mutation authentik 's/if identityrule.Reserved(replacement) {/if false {/' '!identityrule.ReservedSpec(replacement)'
 check_mutation authentik 's/ || superuser != (name == administrators) {/ {/' 'superuser == (name == administrators)'

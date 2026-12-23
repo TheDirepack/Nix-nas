@@ -11,7 +11,6 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournal"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
-	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
 )
 
 // readyHost answers pool, dataset and mount probes and the service catalog.
@@ -278,7 +277,7 @@ func TestAcknowledgementRepublishesFirstStartStatus(t *testing.T) {
 	}
 }
 
-func TestFirstStartStatusHandlesInvalidChangedDriftAndComplete(t *testing.T) {
+func TestACompletedSetupStaysComplete(t *testing.T) {
 	s, runner, root := newTestSetup(t)
 	readyHost(runner, true)
 	config := filepath.Join(root, "first-run.json")
@@ -287,36 +286,17 @@ func TestFirstStartStatusHandlesInvalidChangedDriftAndComplete(t *testing.T) {
 	if got, _ := s.firstStartStatus(config); got.Status != "state-invalid" {
 		t.Fatalf("%s", got.Status)
 	}
-	parsed, err := setupconfig.ParseConfig(testConfig)
-	mustOK(t, err)
-	digest, err := s.configurationDigest(parsed)
-	mustOK(t, err)
-	writeJSON(t, s.Cfg.StatePath, map[string]any{"status": "complete", "planDigest": strings.Repeat("0", 64)})
-	if got, _ := s.firstStartStatus(config); got.Status != "configuration-changed" || got.PreviousPlanDigest != strings.Repeat("0", 64) || got.PlanDigest != digest.String() {
-		t.Fatalf("%+v", got)
-	}
-	writeJSON(t, s.Cfg.StatePath, map[string]any{"status": "complete", "planDigest": digest.String(), "completedAt": 5})
-	if got, _ := s.firstStartStatus(config); got.Status != "state-drift" || got.AuthorityHealth.Checks.KeepassDatabase || *got.CompletedAt != 5 {
-		t.Fatalf("%+v", got)
-	}
-	mustOK(t, os.MkdirAll(filepath.Dir(s.Cfg.KeepassDatabase), 0o755))
-	mustOK(t, os.WriteFile(s.Cfg.KeepassDatabase, []byte("kdbx"), 0o600))
-	base := runner.handler
-	runner.handler = func(argv []string, opts RunOpts, input string) (Completed, error) {
-		if argv[0] == "test" {
-			return Completed{ReturnCode: 1}, nil
+	// Neither a changed plan nor an unavailable pool undoes a finished setup.
+	digest := strings.Repeat("0", 64)
+	writeJSON(t, s.Cfg.StatePath, map[string]any{"status": "complete", "planDigest": digest, "completedAt": 5})
+	runner.handler = func([]string, RunOpts, string) (Completed, error) { return Completed{ReturnCode: 1}, nil }
+	for _, plan := range []string{testConfig, `{"schemaVersion":3}`} {
+		mustOK(t, os.WriteFile(config, []byte(plan), 0o600))
+		got, err := s.firstStartStatus(config)
+		mustOK(t, err)
+		if got.Status != "complete" || got.PlanDigest != digest || *got.CompletedAt != 5 || !strings.Contains(got.Message, "complete") {
+			t.Fatalf("%+v", got)
 		}
-		return base(argv, opts, input)
-	}
-	got, err := s.firstStartStatus(config)
-	mustOK(t, err)
-	if got.Status != "complete" || !got.AuthorityHealth.OK || got.AuthorityHealth.Checks.Identity != nil || !strings.Contains(got.Message, "complete") {
-		t.Fatalf("%+v", got)
-	}
-	mustOK(t, os.WriteFile(config, []byte(`{"schemaVersion":3}`), 0o600))
-	writeJSON(t, s.Cfg.StatePath, map[string]any{"status": "complete"})
-	if got, _ := s.firstStartStatus(config); got.Status != "configuration-invalid" {
-		t.Fatalf("%+v", got)
 	}
 }
 
@@ -351,39 +331,6 @@ func TestReadyStatusReportsADestructiveStoragePlan(t *testing.T) {
 	if len(got.Storage.DeviceIdentities) != 2 || got.Storage.DeviceIdentities[0].MajorMinor != "8:16" ||
 		got.Storage.DeviceIdentities[0].DiskSeq != "1" || got.Storage.DeviceIdentities[1].Size != "2048" {
 		t.Fatalf("reviewed disk identities are not published: %+v", got.Storage)
-	}
-}
-
-func TestSetupAuthorityHealthDefersRuntimeAuthoritiesUntilSecretsAreReady(t *testing.T) {
-	s, runner, _ := newTestSetup(t)
-	mustOK(t, os.MkdirAll(filepath.Dir(s.Cfg.KeepassDatabase), 0o755))
-	mustOK(t, os.WriteFile(s.Cfg.KeepassDatabase, []byte("x"), 0o600))
-	runner.handler = func(argv []string, _ RunOpts, _ string) (Completed, error) {
-		if hasInfix(argv, "/run/nas-secrets/ready") {
-			return Completed{ReturnCode: 1}, nil
-		}
-		return Completed{}, nil
-	}
-	config := &setupconfig.Config{Services: map[string]string{"demo": "always"}}
-	health, err := s.setupAuthorityHealth(config)
-	mustOK(t, err)
-	if !health.OK || health.Checks.Identity != nil || health.Checks.ManagedServices != nil {
-		t.Fatalf("%+v", health)
-	}
-	runner.handler = func(argv []string, _ RunOpts, _ string) (Completed, error) {
-		line := strings.Join(argv, " ")
-		switch {
-		case strings.Contains(line, "nas-identity-sync status"):
-			return ok(`{"ok":true}`), nil
-		case strings.Contains(line, "nas-managed-services-control status"):
-			return ok(`{"services":[{"id":"demo","requestedMode":"off"}]}`), nil
-		}
-		return Completed{}, nil
-	}
-	health, err = s.setupAuthorityHealth(config)
-	mustOK(t, err)
-	if health.OK || !*health.Checks.Identity || *health.Checks.ManagedServices {
-		t.Fatalf("%+v", health)
 	}
 }
 

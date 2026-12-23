@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/identity"
+	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
 )
 
 const outpostKey = "outpost-key-0123456789"
@@ -78,6 +79,32 @@ func TestRuntimeTokensAreHandedOverAsTwoLines(t *testing.T) {
 	lines := strings.Split(stdout, "\n")
 	if len(lines) != 3 || lines[1] != outpostKey || lines[2] != "" || key != `{"key":"`+lines[0]+`"}` {
 		t.Fatalf("stdout = %q, key request = %q", stdout, key)
+	}
+}
+
+func TestEachCommandUsesTheTokenOfItsAuthority(t *testing.T) {
+	dir := t.TempDir()
+	operations := filepath.Join(dir, "operations")
+	if err := os.Mkdir(operations, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NAS_AUTHENTIK_BOOTSTRAP_TOKEN_FILE", filepath.Join(dir, "bootstrap"))
+	t.Setenv("NAS_AUTHENTIK_TOKEN_FILE", filepath.Join(dir, "runtime"))
+	t.Setenv("NAS_STATE_ALLOW_UNPRIVILEGED", "1")
+	previous := oplock.OperationRoot
+	oplock.OperationRoot = operations
+	t.Cleanup(func() { oplock.OperationRoot = previous })
+	for authority, commands := range map[string][][]string{
+		"bootstrap": {{"bootstrap"}, {"bootstrap-runtime-token"}, {"retire-bootstrap", "alice"}, {"retire-setup-application"}},
+		"runtime":   {{"apply-accounts", "-"}, {"export-account", "alice"}, {"verify-token"}, {"status"}, {"capabilities"}, {"sync-syncthing"}},
+	} {
+		for _, args := range commands {
+			var stdout, stderr bytes.Buffer
+			code := run(args, strings.NewReader(""), &stdout, &stderr)
+			if code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "token is missing: "+filepath.Join(dir, authority)) {
+				t.Errorf("%v without the %s token: %d, stdout %q, stderr %q", args, authority, code, stdout.String(), stderr.String())
+			}
+		}
 	}
 }
 

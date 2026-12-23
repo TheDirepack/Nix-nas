@@ -795,13 +795,13 @@ func (s *Setup) FirstRun(args FirstRunArgs) (*setupReport, error) {
 	if _, err := s.completedSetupReport(); err != nil {
 		return nil, err
 	}
-	var result, recorded *setupReport
+	var result *setupReport
 	err := s.Acquire("first-start-v2", OperationClasses, false, func() error {
 		// Re-check under the lock: a pre-lock read can be stale, and the
 		// inherited-coordination path validates a parent lock instead of
 		// taking the flock itself.
-		var err error
-		if recorded, err = s.completedSetupReport(); err != nil {
+		recorded, err := s.completedSetupReport()
+		if err != nil {
 			return err
 		}
 		restoreState := recorded == nil
@@ -829,7 +829,7 @@ func (s *Setup) FirstRun(args FirstRunArgs) (*setupReport, error) {
 		case firstrunrule.Finish:
 			// The code after the switch restores state (if needed) and finishes the recorded run's journal.
 		case firstrunrule.RefuseDifferent:
-			return setupErrorf("Initial setup already completed with a different plan; reconcile the configuration before retrying")
+			return setupErrorf("Initial setup already completed with a different plan; a changed setup file has no effect after setup")
 		}
 		if restoreState {
 			if err := s.writeState(*recorded); err != nil {
@@ -849,41 +849,26 @@ func (s *Setup) FirstRun(args FirstRunArgs) (*setupReport, error) {
 		return nil, setupErrorf("First-run work finished without a completion report")
 	}
 	activationErr := s.activateProtectedServices()
-	if activationErr != nil || recorded == nil {
-		state := stateStatus{Status: result.Status, PlanDigest: result.PlanDigest.String(), CompletedAt: &result.CompletedAt}
-		published := completionStatus(state, s.configPathForJournal(args.Config))
-		if activationErr == nil {
-			active := true
-			published.ProtectedServicesActive = &active
-		} else {
-			published.Message = "Initial provisioning is complete. Protected service activation could not be confirmed."
-		}
-		if err := errors.Join(activationErr, s.publishFirstStartStatus(published)); err != nil {
-			return nil, err
-		}
-		return result, nil
+	state := stateStatus{Status: result.Status, PlanDigest: result.PlanDigest.String(), CompletedAt: &result.CompletedAt}
+	published := completionStatus(state, s.configPathForJournal(args.Config))
+	if activationErr != nil {
+		published.Message = "Initial provisioning is complete. Protected service activation could not be confirmed."
 	}
-	// Publish current configuration and authority health after recovery.
-	if _, err := s.prepareFirstStart(args.Config); err != nil {
+	if err := errors.Join(activationErr, s.publishFirstStartStatus(published)); err != nil {
 		return nil, err
 	}
 	return result, nil
-}
-
-func (s *Setup) protectedServicesActive() (bool, error) {
-	active, err := s.runRootNoninteractive([]string{"systemctl", "is-active", "--quiet", "nas-protected-services.target"}, RunOpts{NoCheck: true})
-	return active.ReturnCode == 0, err
 }
 
 func (s *Setup) activateProtectedServices() error {
 	if _, err := s.runRoot([]string{"systemctl", "start", "nas-protected-services.target"}, RunOpts{}); err != nil {
 		return err
 	}
-	active, err := s.protectedServicesActive()
+	active, err := s.runRootNoninteractive([]string{"systemctl", "is-active", "--quiet", "nas-protected-services.target"}, RunOpts{NoCheck: true})
 	if err != nil {
 		return err
 	}
-	if !active {
+	if active.ReturnCode != 0 {
 		return setupErrorf("Protected services did not become active after first-start released its locks")
 	}
 	return nil

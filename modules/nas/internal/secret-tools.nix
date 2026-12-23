@@ -42,6 +42,8 @@ let
   nasV2 = buildNasGoModule {
     pname = "nas-v2";
     subPackages = [ "cmd/nas-v2" ];
+    # The tests of `apply` record the revision in a history repository.
+    nativeCheckInputs = [ pkgs.gitMinimal ];
     preCheck = ''
       export NAS_V2_TEST_SCHEMA=${../../../schemas/managed-services-v3.schema.json}
       export NAS_V2_TEST_POLICY_DIR=${../../../services/nas_policy}

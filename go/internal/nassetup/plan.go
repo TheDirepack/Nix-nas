@@ -59,11 +59,10 @@ type canonicalStorage struct {
 // canonicalPlan is the reviewable, secret-free form of a plan that the
 // confirmation digest covers.
 type canonicalPlan struct {
-	SchemaVersion                    int                `json:"schemaVersion"`
-	Storage                          canonicalStorage   `json:"storage"`
-	Accounts                         []canonicalAccount `json:"accounts"`
-	DeactivateMissingManagedAccounts bool               `json:"deactivateMissingManagedAccounts"`
-	Services                         map[string]string  `json:"services"`
+	SchemaVersion int                `json:"schemaVersion"`
+	Storage       canonicalStorage   `json:"storage"`
+	Accounts      []canonicalAccount `json:"accounts"`
+	Services      map[string]string  `json:"services"`
 }
 
 // canonicalSetupPlan renders config with the storage devices by path. With
@@ -91,9 +90,8 @@ func (s *Setup) canonicalSetupPlan(config *setupconfig.Config, captureDisks bool
 			CreatePool: config.Storage.CreatePool, Devices: devices,
 			Topology: config.Storage.Topology, WipeDevices: config.Storage.WipeDevices, Ashift: config.Storage.Ashift,
 		},
-		Accounts:                         []canonicalAccount{},
-		DeactivateMissingManagedAccounts: config.DeactivateMissingManagedAccounts,
-		Services:                         map[string]string{},
+		Accounts: []canonicalAccount{},
+		Services: map[string]string{},
 	}
 	for id, mode := range config.Services {
 		plan.Services[id] = mode

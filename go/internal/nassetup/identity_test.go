@@ -562,7 +562,6 @@ func TestApplyAccountsValidatesTheResult(t *testing.T) {
 			Attributes map[string]any `json:"attributes"`
 			Password   string         `json:"password"`
 		} `json:"accounts"`
-		Deactivate bool `json:"deactivateMissingManagedAccounts"`
 	}
 	mustOK(t, decodeStrict([]byte(call.input), &sent))
 	if sent.Accounts[0].Password != `pa"ss\wörd` || sent.Accounts[0].Groups[0] != "nas_users" || sent.SchemaVersion != 1 {

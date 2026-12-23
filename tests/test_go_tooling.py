@@ -263,7 +263,7 @@ class GoToolingTests(unittest.TestCase):
         # for each. A higher count adds something the proofs take on trust.
         expected = {
             "cmd/nas-cockpit-api/main.go": 7,
-            "cmd/nas-cockpit-api/payload.go": 4,
+            "cmd/nas-cockpit-api/payload.go": 3,
             "cmd/nas-cockpit-api/worker.go": 2,
             "cmd/nas-secrets/main.go": 2,
             "cmd/nas-setup-storage/main.go": 1,
@@ -318,7 +318,6 @@ class GoToolingTests(unittest.TestCase):
     def test_input_is_admitted_by_proven_grammars_not_regular_expressions(self) -> None:
         # The listed files rewrite or locate text whose result is validated afterwards.
         transformations = {
-            "cmd/nas-cockpit-api/payload.go",
             "internal/identity/syncthing.go",
             "internal/nascommon/systemd.go",
         }

@@ -74,27 +74,6 @@ func TestApplyAccountPlanUpdatesUserAndPreservesApplicationAssignment(t *testing
 	}
 }
 
-func TestApplyAccountPlanDeactivatesOnlySetupManagedMissingUsers(t *testing.T) {
-	f := accountAK(t)
-	addUser(f, 1, "admin", true, "nas_admin")
-	addManaged(f, 8, "old-managed", true, "nas_users", "app")
-	addUser(f, 9, "manual", true, "nas_users")
-	plan := mustPlan(t, accountJSON(`username="admin"`, `name="Admin"`, `email="admin@example.test"`, `groups=["nas_admin"]`),
-		`"deactivateMissingManagedAccounts": true`)
-	plan.DeactivateMissing = true
-	result, err := ApplyAccountPlan(f, plan)
-	noError(t, err)
-	wantJSON(t, result.Deactivated, `["old-managed"]`)
-	managed := f.users[1]
-	if managed.Active || !slices.Contains(managed.GroupPKs, spk("nas_disabled")) || !slices.Contains(managed.GroupPKs, spk("app")) ||
-		slices.Contains(managed.GroupPKs, spk("nas_users")) {
-		t.Fatalf("managed = %+v", managed)
-	}
-	if !f.users[2].Active {
-		t.Fatal("an unmanaged account was deactivated")
-	}
-}
-
 func TestApplyAccountPlanRejectsAdminLockoutAndMissingReservedRoles(t *testing.T) {
 	f := accountAK(t)
 	addUser(f, 1, "admin", true, "nas_admin")
@@ -114,23 +93,6 @@ func TestApplyAccountPlanRejectsAdminLockoutAndMissingReservedRoles(t *testing.T
 	wantError(t, err, "Reserved groups are missing")
 }
 
-func TestPreviewAccountPlanClassifiesCreateUpdatePasswordAndDeactivate(t *testing.T) {
-	f := accountAK(t)
-	addUser(f, 1, "admin", true, "nas_admin")
-	addUser(f, 2, "alice", true)
-	addManaged(f, 3, "old", true)
-	addUser(f, 4, "manual", true)
-	plan := mustPlan(t, accountJSON(`password="new-secret"`)+", "+accountJSON(`username="bob"`))
-	plan.DeactivateMissing = true
-	result, err := PreviewAccountPlan(f, plan)
-	noError(t, err)
-	wantJSON(t, result, `{"schemaVersion": 1, "create": ["bob"], "update": ["alice"], "passwordChange": ["alice"],
-		"deactivate": ["old"], "applied": false}`)
-	if strings.Contains(fmt.Sprintf("%+v", result), "new-secret") || len(f.mutations()) != 0 {
-		t.Fatal("preview leaked a password or mutated")
-	}
-}
-
 func TestExportAccountReportsOnlyBaseRolesAndAttributes(t *testing.T) {
 	f := accountAK(t)
 	addUser(f, 7, "alice", true, "nas_users", "app")
@@ -145,19 +107,14 @@ func TestExportAccountReportsOnlyBaseRolesAndAttributes(t *testing.T) {
 	wantError(t, err, "not safe")
 }
 
-// replacement is a plan that promotes bob before it demotes or deactivates
+// replacement is a plan that promotes bob before it demotes
 // alice, the only administrator.
-func replacement(t *testing.T, deactivate bool) (*fakeAK, AccountPlan) {
+func replacement(t *testing.T) (*fakeAK, AccountPlan) {
 	t.Helper()
 	f := accountAK(t)
 	addManaged(f, 1, "alice", true, "nas_admin", "app")
 	addUser(f, 2, "bob", true, "nas_users", "app")
 	bob := accountJSON(`username="bob"`, `name="Bob"`, `email="bob@example.test"`, `groups=["nas_admin"]`, `password="replacement-secret"`)
-	if deactivate {
-		plan := mustPlan(t, bob)
-		plan.DeactivateMissing = true
-		return f, plan
-	}
 	return f, mustPlan(t, accountJSON()+", "+bob)
 }
 
@@ -172,45 +129,41 @@ func enabledAdministrators(f *fakeAK) []string {
 }
 
 func TestAnInterruptedReplacementKeepsAnAdministratorAndCanBeRepeated(t *testing.T) {
-	for _, deactivate := range []bool{false, true} {
-		f, plan := replacement(t, deactivate)
-		f.fail = func(op, arg string) error {
-			if op == "UpdateUser" && strings.HasPrefix(arg, "1 ") {
-				return syncErr("HTTP 400 update of alice rejected")
-			}
-			return nil
+	f, plan := replacement(t)
+	f.fail = func(op, arg string) error {
+		if op == "UpdateUser" && strings.HasPrefix(arg, "1 ") {
+			return syncErr("HTTP 400 update of alice rejected")
 		}
-		_, err := ApplyAccountPlan(f, plan)
-		wantError(t, err, "update of alice rejected. Already changed: bob. Repeat the command")
-		if got := enabledAdministrators(f); !reflect.DeepEqual(got, []string{"alice", "bob"}) {
-			t.Fatalf("administrators = %v", got)
-		}
-		f.fail = nil
-		result, err := ApplyAccountPlan(f, plan)
-		noError(t, err)
-		wantJSON(t, result.Administrators, `["bob"]`)
-		for _, user := range f.users {
-			if !slices.Contains(user.GroupPKs, spk("app")) {
-				t.Errorf("%s lost its application assignment", user.Username)
-			}
+		return nil
+	}
+	_, err := ApplyAccountPlan(f, plan)
+	wantError(t, err, "update of alice rejected. Already changed: bob. Repeat the command")
+	if got := enabledAdministrators(f); !reflect.DeepEqual(got, []string{"alice", "bob"}) {
+		t.Fatalf("administrators = %v", got)
+	}
+	f.fail = nil
+	result, err := ApplyAccountPlan(f, plan)
+	noError(t, err)
+	wantJSON(t, result.Administrators, `["bob"]`)
+	for _, user := range f.users {
+		if !slices.Contains(user.GroupPKs, spk("app")) {
+			t.Errorf("%s lost its application assignment", user.Username)
 		}
 	}
 }
 
-func TestUnappliedPromotionCannotAuthorizeDemotionOrDeactivation(t *testing.T) {
-	for _, deactivate := range []bool{false, true} {
-		f, plan := replacement(t, deactivate)
-		f.ignore = func(op, arg string) bool { return op == "UpdateUser" && strings.HasPrefix(arg, "2 ") }
-		_, err := ApplyAccountPlan(f, plan)
-		wantError(t, err, "no other enabled explicit nas_admin administrator")
-		if got := enabledAdministrators(f); !reflect.DeepEqual(got, []string{"alice"}) || len(f.called("UpdateUser 1 ")) != 0 {
-			t.Fatalf("administrators=%v calls=%v", got, f.calls)
-		}
+func TestUnappliedPromotionCannotAuthorizeDemotion(t *testing.T) {
+	f, plan := replacement(t)
+	f.ignore = func(op, arg string) bool { return op == "UpdateUser" && strings.HasPrefix(arg, "2 ") }
+	_, err := ApplyAccountPlan(f, plan)
+	wantError(t, err, "no other enabled explicit nas_admin administrator")
+	if got := enabledAdministrators(f); !reflect.DeepEqual(got, []string{"alice"}) || len(f.called("UpdateUser 1 ")) != 0 {
+		t.Fatalf("administrators=%v calls=%v", got, f.calls)
 	}
 }
 
 func TestFinalReadbackCannotReportAnAdministratorWhoLostAccess(t *testing.T) {
-	f, plan := replacement(t, false)
+	f, plan := replacement(t)
 	f.afterOp = func(op, arg string) {
 		if op == "UpdateUser" && strings.HasPrefix(arg, "1 ") {
 			f.users[1].GroupPKs = []PK{spk("nas_users"), spk("app")}

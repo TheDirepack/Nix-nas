@@ -3,6 +3,7 @@ package nassetup
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -201,8 +202,7 @@ func TestFirstRunRecoversCompletionWithoutReplayingProvisioning(t *testing.T) {
 				f.runner.findLine("nas-identity-sync apply-accounts") != nil {
 				t.Fatal("recovery replayed provisioning")
 			}
-			if status := readJSON(t, f.s.Cfg.FirstStartStatusPath); status["provisioningComplete"] != true ||
-				status["protectedServicesActive"] != true {
+			if status := readJSON(t, f.s.Cfg.FirstStartStatusPath); status["provisioningComplete"] != true {
 				t.Fatalf("completion status = %v", status)
 			}
 		})
@@ -225,7 +225,7 @@ func TestFirstRunCanRetryActivationAfterProvisioningIsComplete(t *testing.T) {
 		t.Fatalf("first run error = %v, want activation failure", err)
 	}
 	if status := readJSON(t, f.s.Cfg.FirstStartStatusPath); status["provisioningComplete"] != true ||
-		status["protectedServicesActive"] != nil {
+		!strings.Contains(fmt.Sprint(status["message"]), "activation could not be confirmed") {
 		t.Fatalf("activation was reported as confirmed: %v", status)
 	}
 	f.runner.handler, f.runner.calls = fixture, nil
@@ -234,7 +234,7 @@ func TestFirstRunCanRetryActivationAfterProvisioningIsComplete(t *testing.T) {
 	if f.runner.findLine("nas-secrets init") != nil {
 		t.Fatal("retry replayed provisioning")
 	}
-	if status := readJSON(t, f.s.Cfg.FirstStartStatusPath); status["protectedServicesActive"] != true {
+	if status := readJSON(t, f.s.Cfg.FirstStartStatusPath); strings.Contains(fmt.Sprint(status["message"]), "could not be confirmed") {
 		t.Fatalf("activation was not reported: %v", status)
 	}
 }

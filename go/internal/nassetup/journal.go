@@ -23,10 +23,10 @@ import (
 )
 
 // RecoveryGuidance is appended to every manual-recovery message.
-const RecoveryGuidance = "Inspect `nas-setup status` from the console or SSH and repair the failed step. Then acknowledge the " +
-	"recovery on Cockpit's First start page or with `nas-setup reconcile-first-run --note ...`, and reload " +
+const RecoveryGuidance = "Inspect `sudo nas-setup status` from the console or SSH and repair the failed step. Then acknowledge the " +
+	"recovery on Cockpit's First start page or with `sudo nas-setup reconcile-first-run --note ...`, and reload " +
 	"setup. Retrying uses the same administrator and KeePassXC passwords. To start over while no storage " +
-	"exists yet, run `nas-setup abandon-first-run` as root instead."
+	"exists yet, run `sudo nas-setup abandon-first-run` instead."
 
 var setupJournalStatuses = []string{"pending", "running", "resuming", "failed", "manual-recovery-required", "reconciled"}
 
@@ -268,40 +268,40 @@ func (s *Setup) firstStartStatus(configSource string) (firstStartStatus, error) 
 	if err != nil {
 		return problem("state-invalid", err.Error())
 	}
-	setupComplete := state != nil && state.Status == "complete"
-	if s.Cfg.RequireEnrollment && state != nil && !setupComplete {
+	if state != nil && state.Status == "complete" {
+		// The plan was a one-time input: neither a later edit nor the health of
+		// the appliance, which nas-doctor checks, changes what setup did.
+		return completionStatus(*state, configSource), nil
+	}
+	if s.Cfg.RequireEnrollment && state != nil {
 		return problem("state-invalid", "Setup state has an unsupported status. Recover it from the console or SSH.")
 	}
-	var journal *journalSummary
-	storageStarted := false
-	if !setupComplete {
-		// A journal the worker would refuse outranks plan problems: creating or
-		// editing a plan cannot proceed until the recorded run is recovered.
-		view, err := s.loadSetupJournal()
-		var unreadable *journalUnreadableError
-		var invalid *opjournal.JournalError
-		switch {
-		case errors.As(err, &unreadable):
-			return problem("journal-unreadable", "The root-only first-run journal could not be read ("+unreadable.msg+"). "+
-				"Run this command as root or as the configured local administrator with sudo.")
-		case errors.As(err, &invalid):
-			return problem("journal-invalid", invalid.Msg+". Repair it from the console or SSH before setup can continue.")
-		case err != nil:
-			return firstStartStatus{}, err
+	// A journal the worker would refuse outranks plan problems: creating or
+	// editing a plan cannot proceed until the recorded run is recovered.
+	view, err := s.loadSetupJournal()
+	var unreadable *journalUnreadableError
+	var invalid *opjournal.JournalError
+	switch {
+	case errors.As(err, &unreadable):
+		return problem("journal-unreadable", "The root-only first-run journal could not be read ("+unreadable.msg+"). "+
+			"Run this command as root or as the configured local administrator with sudo.")
+	case errors.As(err, &invalid):
+		return problem("journal-invalid", invalid.Msg+". Repair it from the console or SSH before setup can continue.")
+	case err != nil:
+		return firstStartStatus{}, err
+	}
+	if view == nil {
+		if err := s.requireFreshEnrollment(); err != nil {
+			return problem("manual-recovery-required", err.Error())
 		}
-		if view == nil {
-			if err := s.requireFreshEnrollment(); err != nil {
-				return problem("manual-recovery-required", err.Error())
-			}
-		}
-		journal = summarize(view)
-		storageStarted = view.storageStarted()
-		if blocker := setupJournalBlocker(journal); blocker != "" {
-			result := baseStatus("manual-recovery-required", configSource)
-			result.SetupJournal = journal
-			result.Message = blocker + " " + RecoveryGuidance
-			return result, nil
-		}
+	}
+	journal := summarize(view)
+	storageStarted := view.storageStarted()
+	if blocker := setupJournalBlocker(journal); blocker != "" {
+		result := baseStatus("manual-recovery-required", configSource)
+		result.SetupJournal = journal
+		result.Message = blocker + " " + RecoveryGuidance
+		return result, nil
 	}
 	if _, err := os.Stat(configSource); err != nil {
 		return problem("configuration-missing", "Create the storage plan in the first-start wizard, or supply a reviewed first-run JSON file.")
@@ -312,9 +312,6 @@ func (s *Setup) firstStartStatus(configSource string) (firstStartStatus, error) 
 	}
 	if err != nil {
 		return problem("configuration-invalid", err.Error())
-	}
-	if setupComplete {
-		return s.completedFirstStartStatus(configSource, config, state)
 	}
 	storage := config.Storage
 	poolPresent, err := s.poolExists(StatusStorageProbeSeconds * time.Second)
@@ -371,34 +368,6 @@ func (s *Setup) readStateStatus() (*stateStatus, error) {
 		return nil, errors.New("Invalid setup state: " + s.Cfg.StatePath)
 	}
 	return &state, nil
-}
-
-func (s *Setup) completedFirstStartStatus(configSource string, config *setupconfig.Config, state *stateStatus) (firstStartStatus, error) {
-	planDigest, err := s.configurationDigest(config)
-	if err != nil {
-		return firstStartStatus{}, err
-	}
-	if state.PlanDigest != planDigest.String() {
-		result := baseStatus("configuration-changed", configSource)
-		result.PlanDigest, result.PreviousPlanDigest = planDigest.String(), state.PlanDigest
-		result.Message = "The normalized first-start configuration changed after setup; review and reconcile the new plan."
-		return result, nil
-	}
-	health, err := s.setupAuthorityHealth(config)
-	if err != nil {
-		return firstStartStatus{}, err
-	}
-	result := completionStatus(*state, configSource)
-	result.AuthorityHealth = &health
-	active, err := s.protectedServicesActive()
-	if err == nil {
-		result.ProtectedServicesActive = &active
-	}
-	if !health.OK {
-		result.Status = "state-drift"
-		result.Message = "Setup state exists, but one or more appliance authorities no longer satisfy it."
-	}
-	return result, nil
 }
 
 // fixedEncryption is the encryption choice that is already made: by the

@@ -205,7 +205,7 @@ On first boot the NAS creates a temporary Linux login `akadmin` and a separate t
 
 7. **Step 3, Confirm and Reboot.** Review the summary (the wizard submits the plan digest and the exact device list itself), select **Run setup**, and wait for it to finish; it reports progress and can be resumed after a refresh. When it completes, select **Reboot now** (or **Request reboot access** first if the page was reloaded). If setup fails, see [First start](first-run.md) for the journal and recovery commands, and `sudo nas-setup status`.
 
-The wizard writes its storage plan to the root-owned `/var/lib/nas-first-start/first-run.json` and never overwrites an existing plan. For a preconfigured installation, set `nas.firstStart.configFile` to a reviewed root-owned file based on `setup/first-run.example.json` (see [First start](first-run.md)). The wizard still collects the passwords. Example mirror storage plan:
+The wizard writes its storage plan to the root-owned `/var/lib/nas-first-start/first-run.json`. Until setup starts, it replaces only the storage part of an existing plan. For a preconfigured installation, set `nas.firstStart.configFile` to a reviewed root-owned file based on `setup/first-run.example.json` (see [First start](first-run.md)). The wizard still collects the passwords. Example mirror storage plan:
 
 ```json
 {
