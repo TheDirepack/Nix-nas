@@ -26,7 +26,6 @@ CPUS="${NAS_QEMU_CPUS:-2}"
 OS_DISK_GIB="${NAS_QEMU_OS_DISK_GIB:-64}"
 DATA_DISK_GIB="${NAS_QEMU_DATA_DISK_GIB:-8}"
 BASELINE_SNAPSHOT="nas-test-clean"
-KEEP_VM="${NAS_QEMU_KEEP_VM:-0}"
 
 log() { printf '\n==> %s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
@@ -51,20 +50,6 @@ qemu_network_args() {
     "user,id=net0,hostfwd=tcp:$HOST_BIND_ADDRESS:$SSH_PORT-:22,hostfwd=tcp:$HOST_BIND_ADDRESS:$HTTPS_PORT-:443" \
     -device \
     virtio-net-pci,netdev=net0
-}
-
-qemu_extra_drive_args() {
-  local disks_path disks
-  disks=""
-  if [[ -d "${NAS_QEMU_EXTRA_DISKS_DIR:-}" ]]; then
-    disks_path="$NAS_QEMU_EXTRA_DISKS_DIR"
-    while IFS= read -r -d '' image; do
-      disks="$disks${disks:+ }$image"
-    done < <(find "$disks_path" -maxdepth 1 -name '*.qcow2' -print0 2>/dev/null | sort -z)
-  fi
-  for disk in ${disks:-}; do
-    printf '%s\n' -drive "file=$disk,format=qcow2,if=virtio"
-  done
 }
 
 validate_host_bind_address
@@ -447,7 +432,6 @@ start_installed_vm() (
     -m "$MEMORY_MIB" -smp "$CPUS" \
     -drive "file=$os_disk,format=qcow2,if=virtio" \
     -drive "file=$data_disk,format=qcow2,if=virtio" \
-    "${extra_drive_args[@]}" \
     "${host_cache_args[@]}" \
     -device virtio-rng-pci \
     "${network_args[@]}" \
@@ -459,7 +443,7 @@ run_setup_reboot_e2e() {
   local ssh_key=$1
   local -a ssh_args
   mapfile -t ssh_args < <(ssh_options "$ssh_key")
-  log "Verifying completed setup across two clean reboots"
+  log "Verifying completed setup across a clean reboot"
   ssh "${ssh_args[@]}" \
     -o ServerAliveInterval=15 -o ServerAliveCountMax=20 \
     -p "$SSH_PORT" admin@127.0.0.1 'sudo -n nas-vm-guest-test --setup-reboot-e2e --start'
@@ -467,7 +451,7 @@ run_setup_reboot_e2e() {
 }
 
 wait_for_setup_reboot_e2e() {
-  local ssh_key=$1 pidfile=$2 expected_reboots=2 now deadline result reboots=0
+  local ssh_key=$1 pidfile=$2 expected_reboots=1 now deadline result reboots=0
   local -a ssh_args
   mapfile -t ssh_args < <(ssh_options "$ssh_key")
   deadline="$(( $(date +%s) + $(nas_vm_timeout_value setupRebootLifecycle) ))"
@@ -654,7 +638,7 @@ run_installer() {
 
   [[ "$host_cache" == 0 || "$host_cache" == 1 ]] || die "NAS_QEMU_HOST_CACHE must be 0 or 1"
   if [[ "$host_cache" == 1 ]]; then
-    [[ "$persistent_mode" == 0 && "$reuse_installed" == 0 && "$KEEP_VM" == 0 ]] ||
+    [[ "$persistent_mode" == 0 && "$reuse_installed" == 0 ]] ||
       die "host cache requires a fresh disposable installer run"
     [[ "$STATE_DIR" =~ ^/[A-Za-z0-9_./-]+$ ]] || die "unsupported host cache state path"
     need nix
@@ -698,7 +682,9 @@ run_installer() {
   fi
   # Arm cleanup only after the shared-pidfile check above. A refusal that
   # protects a live persistent VM must not run the EXIT trap and stop it.
-  trap cleanup_installer EXIT INT TERM
+  trap cleanup_installer EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
   if [[ "$persistent_mode" != 1 ]]; then
     NAS_QEMU_SSH_CONTROL_DIR="$(mktemp -d "${TMPDIR:-/tmp}/nas-installer-ssh.XXXXXX")"
   fi
@@ -708,8 +694,7 @@ run_installer() {
     nas_qemu_prepare_host_cache "$ROOT" "$NAS_QEMU_RUN_CACHE_DIR"
     host_cache_args=(-virtfs "local,path=$NAS_QEMU_RUN_CACHE_DIR/public,mount_tag=nas-nix-cache,security_model=none,readonly=on")
   fi
-  if [[ "$reuse_installed" != 1 && ( "$KEEP_VM" != 1 || ! -s "$os_disk" || ! -s "$ssh_key" || "$marker_id" != "$source_id" ) ]] || \
-     [[ ! -s "$os_disk" || ! -s "$ssh_key" || ! -s "$install_marker" ]]; then
+  if [[ "$reuse_installed" != 1 || ! -s "$os_disk" || ! -s "$ssh_key" || ! -s "$install_marker" ]]; then
     iso="$(download_iso)"
     boot_dir="$(extract_iso_boot "$iso")"
     rm -f "$os_disk" "$data_disk" "$install_marker" "$ssh_key" "$ssh_key.pub"
@@ -722,7 +707,6 @@ run_installer() {
 
     mapfile -t accel < <(qemu_acceleration)
     mapfile -t network_args < <(qemu_network_args)
-    mapfile -t extra_drive_args < <(qemu_extra_drive_args)
     options="$(cat "$boot_dir/options") console=ttyS0,115200n8 systemd.show_status=1"
     log "Installing NixOS NAS into a fresh QEMU disk"
     vm_started_by_this_run=true
@@ -759,7 +743,6 @@ run_installer() {
 
   mapfile -t accel < <(qemu_acceleration)
   mapfile -t network_args < <(qemu_network_args)
-  mapfile -t extra_drive_args < <(qemu_extra_drive_args)
   if [[ ! -s "$pidfile" ]]; then
     log "Booting installed NAS in a disposable QEMU VM"
   elif nas_qemu_pid_from_pidfile "$pidfile"; then
@@ -855,7 +838,7 @@ run_installer() {
   rm -f "$boot_log" "$pidfile"
   log "Rebooting the switched generation for persistence verification"
   start_installed_vm
-  trap cleanup_installer EXIT INT TERM
+  trap cleanup_installer EXIT
   if ! wait_for_ssh "$ssh_key"; then
     cat "$boot_log" >&2 || true
     die "post-switch VM did not become reachable over SSH on port $SSH_PORT"

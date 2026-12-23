@@ -82,9 +82,10 @@ case "$section" in
       nix develop .#test -c pyright --project pyproject.toml || failed=1
     ci_run static-code go-static "Go vet, staticcheck, gosec and exhaustive" \
       nix develop .#test -c ./scripts/go-check.sh --static-only || failed=1
-    ci_run static-code go-v2-race "Go race detector for V2 reconciliation and policy" \
+    ci_run static-code go-v2-race "Go race detector for the concurrent packages" \
       nix develop .#test -c env CGO_ENABLED=1 go -C go test -race -count=2 \
-      ./cmd/nas-v2 ./internal/v2apply ./internal/v2spec || failed=1
+      ./cmd/nas-v2 ./internal/v2apply ./internal/v2spec ./internal/unlockapi \
+      ./internal/cockpitapi ./internal/oplock ./internal/nassecrets || failed=1
     # Ordinary `go test` runs every fuzz target on its seed corpus only, so a
     # short bounded engine search per target is the per-commit randomized
     # qualification for the Go implementations that replaced the retired Python
@@ -107,7 +108,7 @@ case "$section" in
       nix develop .#test -c bats tests/bats || failed=1
     ci_run static-shell shellcheck "ShellCheck" \
       nix develop .#test -c shellcheck -x \
-      .github/ci-checks.sh scripts/*.sh scripts/lib/*.sh tests/vm/*.sh || failed=1
+      .github/ci-checks.sh scripts/*.sh scripts/lib/*.sh scripts/gobra-controls/*/*.sh tests/vm/*.sh || failed=1
     ci_run static-shell actionlint "GitHub Actions lint" \
       nix develop .#test -c actionlint || failed=1
     ;;
@@ -129,12 +130,14 @@ case "$section" in
   unit)
     # KeePass black-box suites must not skip for lack of a Go toolchain.
     export NAS_REQUIRE_GO_BINARIES=1
+    # The black-box suites write coverage counters for the floors below.
+    blackbox_counters="$(mktemp -d)"
     ci_run unit fast-python "Fast Python unit tests" \
-      nix develop .#test -c ./scripts/run-unit-tests.py \
+      nix develop .#test -c env GOCOVERDIR="$blackbox_counters" ./scripts/run-unit-tests.py \
       --quiet --jobs 4 --group fast || failed=1
 
     ci_run unit go-coverage "Go unit and black-box coverage floor" \
-      nix develop .#test -c python3 scripts/go-coverage.py || failed=1
+      nix develop .#test -c python3 scripts/go-coverage.py --blackbox "$blackbox_counters" || failed=1
 
     for contract in \
       test_maintainer_release.py \

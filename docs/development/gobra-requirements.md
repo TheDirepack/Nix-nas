@@ -56,7 +56,7 @@ The invariants are quoted from [invariants.md](invariants.md) by heading and bul
 
 Each row names the protected boundary, the code, the property in Gobra terms, and what it trusts. Stub references use `pkg.Func` (§4). Assumptions `A-n` are listed in §4.3. Tiers are defined in §3. "Ghost" means spec-only state that is erased at compile time.
 
-The tiers describe required coverage. Every package with a `gobra.json` (§3.1) is verified in CI, and every one of them is in `negative_packages` of `scripts/gobra-check.sh` with deliberate-violation controls (§8). A negative run fails when a verified file that states a postcondition has no control, so a postcondition cannot be weakened unnoticed; the controls cover the listed mutations, not every clause. Requirement rows with no control are listed in §8.11, each with its reason. Caller and runtime evidence that the register marks as open (§7.1) is not an accepted proof result.
+The tiers describe required coverage. Every package with a `gobra.json` (§3.1) is verified in CI, and every one of them has deliberate-violation controls in `scripts/gobra-controls/` (§8). A negative run fails when a verified file that states a postcondition has no control, so a postcondition cannot be weakened unnoticed; the controls cover the listed mutations, not every clause. Requirement rows with no control are listed in §8.11, each with its reason. Caller and runtime evidence that the register marks as open (§7.1) is not an accepted proof result.
 
 ### 2.1 Path authority: `syspath` (group G2)
 

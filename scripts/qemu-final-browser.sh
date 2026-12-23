@@ -65,6 +65,9 @@ validate_state_path
 [[ -s "$OS_DISK" ]] || die "installed VM disk is missing; run qemu-test.sh installer first"
 [[ -s "$INSTALLED_DATA_DISK" ]] || die "installed data disk is missing; run qemu-test.sh installer first"
 [[ -s "$SSH_KEY" ]] || die "installer SSH key is missing; run qemu-test.sh installer first"
+# The overlays are only consistent while nobody writes the installed disks.
+nas_qemu_acquire_shared_state_lock "${CACHE_DIR}.shared-qemu.lock" ||
+  die "cannot run browser checks while another operation owns shared QEMU state"
 
 evidence_root="$(realpath -m -- "${NAS_FINAL_VM_EVIDENCE_DIR:-$CACHE_DIR/evidence}")"
 case "$evidence_root" in

@@ -722,11 +722,19 @@ def verify_personal_file_operations(driver: webdriver.Chrome, username: str) -> 
         raise RuntimeError(f"personal file deletion failed: {deleted!r}")
 
 
-def verify_cross_user_file_access_blocked(driver: webdriver.Chrome, origin: str, username: str) -> None:
+def verify_cross_user_file_access_blocked(
+    driver: webdriver.Chrome, origin: str, username: str, own_username: str
+) -> None:
+    # The copied session must be able to list its own directory, or every
+    # refusal below would only show that the request was not signed in.
+    own = f"/shares/users/{urllib.parse.quote(own_username, safe='')}/"
+    listing = authenticated_https_request(driver, origin, own, "GET")
+    if int(listing.get("status", 0)) != 200:
+        raise RuntimeError(f"{own_username} cannot list their own files: {listing!r}")
     path = f"/shares/users/{urllib.parse.quote(username, safe='')}/isolation-e2e.txt"
     for method, body in (("GET", None), ("PUT", "cross-user-overwrite"), ("DELETE", None)):
         result = authenticated_https_request(driver, origin, path, method, body)
-        if int(result.get("status", 0)) not in {401, 403, 404}:
+        if int(result.get("status", 0)) not in {403, 404}:
             raise RuntimeError(f"cross-user {method} unexpectedly succeeded: {result!r}")
 
 
@@ -831,7 +839,7 @@ def verify_copy_party_user_isolation(
                 browser_step(
                     driver,
                     f"Isolation peer denial ({attacker} -> {victim})",
-                    lambda: verify_cross_user_file_access_blocked(driver, origin, victim),
+                    lambda: verify_cross_user_file_access_blocked(driver, origin, victim, attacker),
                 )
             finally:
                 close_browser(driver)
@@ -1008,14 +1016,16 @@ def run_account(
     expectations: list[RouteExpectation],
     settings: bool,
     personal_files: bool = False,
+    native_share: bool = True,
 ) -> None:
     driver = browser()
     try:
         browser_step(driver, f"Portal login ({username})", lambda: login(driver, origin, username, password))
         browser_step(driver, f"Portal capability routes ({username})", lambda: verify_routes(driver, expectations))
-        browser_step(
-            driver, f"Portal native share route ({username})", lambda: verify_native_share_route(driver, origin)
-        )
+        if native_share:
+            browser_step(
+                driver, f"Portal native share route ({username})", lambda: verify_native_share_route(driver, origin)
+            )
         if personal_files:
             browser_step(
                 driver,
@@ -1111,6 +1121,7 @@ def main() -> int:
     parser.add_argument("--post-b-password-file")
     parser.add_argument("--bootstrap-password-file")
     parser.add_argument("--bootstrap-only", action="store_true")
+    parser.add_argument("--reboot-only", action="store_true")
     parser.add_argument("--syncthing-admin-only", action="store_true")
     parser.add_argument("--oci-only", action="store_true")
     parser.add_argument(
@@ -1153,8 +1164,30 @@ def main() -> int:
                 RouteExpectation("/cockpit/", True),
             ],
             False,
+            native_share=False,  # CopyParty starts after setup
         )
         print("bootstrap administrator browser authorization checks ok")
+        return 0
+    if args.reboot_only:
+        if args.administrator_password_file is None or args.alice_password_file is None:
+            parser.error("--reboot-only requires administrator and alice password files")
+        files = capability_routes()["files"]
+        run_account(
+            args.origin,
+            "nasadmin",
+            read_secret(args.administrator_password_file),
+            [RouteExpectation(files, True), RouteExpectation("/cockpit/", True)],
+            False,
+        )
+        run_account(
+            args.origin,
+            "alice",
+            read_secret(args.alice_password_file),
+            [RouteExpectation(files, True), RouteExpectation("/cockpit/", False)],
+            False,
+            True,
+        )
+        print("browser authorization checks after a reboot ok")
         return 0
     if args.syncthing_admin_only:
         if args.administrator_password_file is None:

@@ -49,7 +49,7 @@ need() { command -v "$1" >/dev/null 2>&1 || die "required command is missing: $1
 
 usage() {
   cat <<USAGE
-usage: $PROG <list|keys|save|save-missing|verify|verify-partial-handoff|verify-handoff|import> [dir]
+usage: $PROG <list|keys|save|save-missing|verify|verify-handoff|import> [dir]
 
 Build, cache, and restore reusable Nix store bundles for the QEMU integration
 VMs. The core bundle contains boot/unlock and common test packages; application
@@ -63,8 +63,6 @@ test drivers.
   save <dir>           build every bundle, export each as <dir>/<name>.nar.gz
   save-missing <dir>   build every bundle, export only archives absent in <dir>
   verify <dir>         verify the generated manifest has no closure duplicates
-  verify-partial-handoff <dir>
-                       verify a missing-only handoff artifact
   verify-handoff <dir> verify every archive checksum and the closure manifest
   import <dir> [--consume]
                        restore core (or rebuild it) then import cached deltas;
@@ -280,11 +278,7 @@ save() {
   # Submit only missing bundle roots together so Nix can schedule their shared
   # DAG once. Export order remains core-first and each archive keeps the same
   # delta shape.
-  if [[ ${NAS_BUNDLE_SKIP_BUILD:-0} == 1 ]]; then
-    printf '%s: reusing bundle roots built by the preceding CI build step\n' "$PROG" >&2
-  else
-    build_bundles "${targets[@]}"
-  fi
+  build_bundles "${targets[@]}"
   # Bundles whose archives are missing must not reuse a stale cached closure
   # manifest; closure_cached re-enumerates from Nix whenever the archive is
   # absent, which also covers every bundle in a full save run.
@@ -411,23 +405,6 @@ verify_handoff() {
   verify_manifest "$dir"
 }
 
-verify_partial_handoff() {
-  local dir=$1 archive
-  [[ -f "$dir/bundle-manifest.tsv" ]] || die "bundle manifest is missing: $dir/bundle-manifest.tsv"
-  [[ -f "$dir/bundle-handoff.partial.sha256" ]] || die "partial bundle checksum is missing: $dir/bundle-handoff.partial.sha256"
-  archive=0
-  for path in "$dir"/*.nar.gz; do
-    [[ -f "$path" ]] || continue
-    archive=1
-  done
-  ((archive == 1)) || die "partial bundle handoff contains no archives: $dir"
-  (
-    cd -- "$dir"
-    sha256sum --check --strict --quiet bundle-handoff.partial.sha256
-  ) || die "partial bundle handoff checksum validation failed: $dir"
-  verify_manifest "$dir"
-}
-
 import() {
   local dir=$1 consume=${2:-} name path dependency
   local -a batch=() missing=()
@@ -514,11 +491,6 @@ main() {
     verify)
       [[ $# -eq 1 ]] || die "verify requires exactly one directory argument"
       verify_manifest "$1"
-      ;;
-    verify-partial-handoff)
-      [[ $# -eq 1 ]] || die "verify-partial-handoff requires exactly one directory argument"
-      need sha256sum
-      verify_partial_handoff "$1"
       ;;
     verify-handoff)
       [[ $# -eq 1 ]] || die "verify-handoff requires exactly one directory argument"

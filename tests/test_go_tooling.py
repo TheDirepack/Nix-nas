@@ -24,6 +24,14 @@ def load_vendor_hash():
     return module
 
 
+def negative_controls() -> dict[str, str]:
+    controls = ROOT / "scripts/gobra-controls"
+    return {
+        path.relative_to(controls).with_suffix("").as_posix(): path.read_text(encoding="utf-8")
+        for path in controls.rglob("*.sh")
+    }
+
+
 class GoToolingTests(unittest.TestCase):
     def test_coverage_suites_exist(self) -> None:
         source = (ROOT / "scripts/go-coverage.py").read_text(encoding="utf-8")
@@ -204,10 +212,7 @@ class GoToolingTests(unittest.TestCase):
                         self.assertRegex(source, r"(?m)^// \+gobra$")
                 self.assertNotIn("input_files", config, "an input file filter can silently narrow proof coverage")
                 self.assertNotIn("exclude", config, "an exclusion can silently narrow proof coverage")
-        script = (ROOT / "scripts/gobra-check.sh").read_text(encoding="utf-8")
-        declared = re.search(r"negative_packages=\((.*?)\)", script, re.S)
-        assert declared is not None
-        self.assertTrue(minimum_files.keys() <= set(declared.group(1).split()))
+        self.assertTrue(minimum_files.keys() <= negative_controls().keys())
 
     def test_partial_gobra_jobs_keep_their_expected_files(self) -> None:
         go = ROOT / "go"
@@ -333,9 +338,7 @@ class GoToolingTests(unittest.TestCase):
     def test_ci_shards_run_every_proof_and_negative_control_once(self) -> None:
         go = ROOT / "go"
         script = (ROOT / "scripts/gobra-check.sh").read_text(encoding="utf-8")
-        declared = re.search(r"negative_packages=\((.*?)\)", script, re.S)
-        assert declared is not None
-        controls = set(declared.group(1).split())
+        controls = set(negative_controls())
         jobs = {
             path.parent.relative_to(go).as_posix()
             for path in go.rglob("gobra.json")
@@ -578,12 +581,9 @@ exit "$status"
 
     def test_every_postcondition_file_has_a_negative_control(self) -> None:
         go = ROOT / "go"
-        script = (ROOT / "scripts/gobra-check.sh").read_text(encoding="utf-8")
-        blocks = re.findall(r'if \[\[ "\$negative_job" == (\S+) \]\]; then\n(.*?)\n    finish_negative\n', script, re.S)
-        mutated = {name: set(re.findall(r"check_mutation (\w+) ", body)) for name, body in blocks}
-        declared = re.search(r"negative_packages=\((.*?)\)", script, re.S)
-        assert declared is not None
-        self.assertEqual(set(declared.group(1).split()), set(mutated), "every negative package needs one block")
+        mutated = {
+            name: set(re.findall(r"(?m)^\s*check_mutation (\w+) ", body)) for name, body in negative_controls().items()
+        }
         for package, sources in mutated.items():
             directory = go / package
             header_only = json.loads((directory / "gobra.json").read_text(encoding="utf-8")).get(
@@ -608,6 +608,8 @@ exit "$status"
             script = root / "scripts/gobra-check.sh"
             script.write_text((ROOT / "scripts/gobra-check.sh").read_text(encoding="utf-8"), encoding="utf-8")
             script.chmod(0o755)
+            (root / "scripts/gobra-controls/internal").mkdir(parents=True)
+            (root / "scripts/gobra-controls/internal/hardening.sh").touch()
             result = subprocess.run([script, "--list-shard", "0/1"], capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertIn("has no gobra.json", result.stderr)
@@ -649,7 +651,12 @@ exit "$status"
         with tempfile.TemporaryDirectory() as raw:
             tree = pathlib.Path(raw) / "go"
             subprocess.run(["cp", "-R", str(ROOT / "go"), str(tree)], check=True)
-            harness = f'{function}\nimage=pinned\nself={ROOT / "scripts/gobra-check.sh"}\nunit_key "$1" "$2"\n'
+            controls = pathlib.Path(raw) / "controls"
+            subprocess.run(["cp", "-R", str(ROOT / "scripts/gobra-controls"), str(controls)], check=True)
+            harness = (
+                f"{function}\nimage=pinned\nself={ROOT / 'scripts/gobra-check.sh'}\n"
+                f'controls={controls}\nunit_key "$1" "$2"\n'
+            )
 
             def key(kind: str = "baseline", package: str = "cmd/nas-setup-storage") -> str:
                 return subprocess.run(
@@ -659,6 +666,12 @@ exit "$status"
             original = key()
             self.assertRegex(original, r"^[0-9a-f]{64}$")
             self.assertNotEqual(original, key("negative"))
+            negative = key("negative")
+            (controls / "internal/hardening.sh").write_text("# changed\n", encoding="utf-8")
+            self.assertEqual(negative, key("negative"), "another package's controls do not invalidate the unit")
+            (controls / "cmd/nas-setup-storage.sh").write_text("# changed\n", encoding="utf-8")
+            self.assertNotEqual(negative, key("negative"))
+            self.assertEqual(original, key(), "controls are not inputs of a baseline proof")
             (tree / "internal/setuprule/zz_test.go").write_text("package setuprule\n", encoding="utf-8")
             self.assertEqual(original, key(), "tests are not verifier inputs")
             for changed in (

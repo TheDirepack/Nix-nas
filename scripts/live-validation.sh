@@ -114,9 +114,12 @@ locked_boot() {
   read_secret_file "$NAS_KEEPASS_PASSWORD_FILE"
   local keepass_password=$REPLY
   sudo -u "${NAS_ADMIN_USER:-admin}" nas-secrets stop
-  for unit in authentik.service copyparty.service caddy.service; do
+  for unit in nas-protected-services.target copyparty.service; do
     ! systemctl is-active --quiet "$unit" || fail "$unit remained active"
   done
+  # The locked appliance still serves sign-in and /unlock/.
+  timeout 180 sh -c 'until systemctl is-active --quiet caddy.service; do sleep 2; done' \
+    || fail "Caddy did not return with the locked routes"
   [[ ! -e /run/nas-secrets/ready ]] || fail "secret readiness marker remained after lock"
   trusted_cockpit_probe
   remote_probe

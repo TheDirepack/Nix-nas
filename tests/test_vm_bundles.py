@@ -220,34 +220,6 @@ class VmBundleScriptTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("checksum validation failed", result.stderr)
 
-    def test_verify_partial_handoff_accepts_only_missing_archives(self) -> None:
-        env, _, _ = self._fake_environment()
-        out_dir = self._root / "partial-handoff"
-        out_dir.mkdir()
-        (out_dir / "vm-drivers.nar.gz").write_bytes(b"driver-archive\n")
-        (out_dir / "bundle-manifest.tsv").write_text("vm-drivers\t/nix/store/driver\n", encoding="utf-8")
-        checksums = subprocess.run(
-            ["sha256sum", "vm-drivers.nar.gz", "bundle-manifest.tsv"],
-            cwd=out_dir,
-            text=True,
-            capture_output=True,
-            check=True,
-        )
-        (out_dir / "bundle-handoff.partial.sha256").write_text(checksums.stdout, encoding="utf-8")
-
-        result = self._run("verify-partial-handoff", str(out_dir), env=env)
-        self.assertEqual(result.returncode, 0, result.stderr)
-
-        (out_dir / "vm-drivers.nar.gz").write_bytes(b"corrupt\n")
-        result = self._run("verify-partial-handoff", str(out_dir), env=env)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("checksum validation failed", result.stderr)
-
-        (out_dir / "vm-drivers.nar.gz").unlink()
-        result = self._run("verify-partial-handoff", str(out_dir), env=env)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("contains no archives", result.stderr)
-
     def test_import_restores_core_before_application_and_driver_deltas(self) -> None:
         env, _, nix_store_log = self._fake_environment()
         in_dir = self._root / "bundles"

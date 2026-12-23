@@ -219,7 +219,7 @@ installer
         source = RUNNER.read_text(encoding="utf-8")
         begin = source.index("run_installer() {")
         guard = source.index("nas_qemu_guard_shared_installer_state", begin)
-        cleanup = source.index("trap cleanup_installer EXIT INT TERM", begin)
+        cleanup = source.index("trap cleanup_installer EXIT", begin)
         second_guard = source.index("nas_qemu_guard_shared_installer_state", guard + 1)
         disk_replace = source.index('rm -f "$os_disk" "$data_disk"', begin)
         self.assertLess(guard, second_guard)

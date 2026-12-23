@@ -19,15 +19,13 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 TESTS = ROOT / "tests"
 RAN_RE = re.compile(r"Ran (\d+) tests? in")
-# test_setup_admin_gate.py needs the real Caddy binary (its setUpClass skips the
-# whole class when absent), so generic source and non-root jobs discover no
-# test from it. The dedicated Caddy job runs it with the binary installed.
-ALLOWLIST_ZERO = frozenset({"test_setup_admin_gate.py"})
-# This file is also run by the dedicated Caddy CI job after installing the real
-# Caddy binary. Generic source/non-root jobs may lack that external executable,
-# so an all-skipped result there is allowed only for this explicit capability
-# test. Every other discovered test file must execute at least one real test.
-ALLOWLIST_ALL_SKIPPED = frozenset({"test_v2_caddy_validate.py"})
+# These need the real Caddy binary, which a bare source checkout may lack. The
+# CI unit job provides it and sets NAS_REQUIRE_GO_BINARIES, so there they run.
+CADDY_SUITES = (
+    frozenset()
+    if os.environ.get("NAS_REQUIRE_GO_BINARIES") == "1"
+    else frozenset({"test_setup_admin_gate.py", "test_v2_caddy_validate.py"})
+)
 FAILURES_RE = re.compile(r"failures=(\d+)")
 ERRORS_RE = re.compile(r"errors=(\d+)")
 SKIPPED_RE = re.compile(r"skipped=(\d+)")
@@ -236,14 +234,7 @@ def main() -> int:
         python_path.append(env["PYTHONPATH"])
     env["PYTHONPATH"] = os.pathsep.join(python_path)
 
-    # mktemp -d style unique temp dir for manifest (deterministic helper)
-    _manifest_tmp = pathlib.Path(tempfile.mkdtemp(prefix="nas-manifest-"))
-    _manifest_path = _manifest_tmp / "MANIFEST.sha256"
-    env["MANIFEST_PATH"] = str(_manifest_path)
-    env["NAS_TEST_MANIFEST"] = str(_manifest_path)
-
     def _cleanup_harness_temps() -> None:
-        shutil.rmtree(_manifest_tmp, ignore_errors=True)
         shutil.rmtree(_hermetic_tmp, ignore_errors=True)
 
     atexit.register(_cleanup_harness_temps)
@@ -261,27 +252,6 @@ def main() -> int:
             signal.signal(_sig, _handle_interrupt)
         except ValueError:
             pass
-
-    try:
-        result = subprocess.run(
-            [sys.executable, str(ROOT / "scripts/lib/manifest.py"), "--root", str(ROOT), "--out", str(_manifest_path)],
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
-        if result.returncode != 0:
-            print(result.stdout + result.stderr, file=sys.stderr)
-            _cleanup_harness_temps()
-            return result.returncode
-    except subprocess.TimeoutExpired:
-        print("manifest generation timed out", file=sys.stderr)
-        _cleanup_harness_temps()
-        return 124
-    except Exception as exc:  # noqa: BLE001
-        print(f"manifest generation failed: {exc}", file=sys.stderr)
-        _cleanup_harness_temps()
-        return 1
 
     try:
         total_ran = 0
@@ -398,7 +368,7 @@ def main() -> int:
                 _github_error(f"Unit test failure: {relative}", detail)
                 print(f"FAIL {relative}: rc={completed.returncode} after {elapsed:.1f}s", file=sys.stderr)
                 return
-            if ran == 0 and path.name not in ALLOWLIST_ZERO:
+            if ran == 0 and path.name not in CADDY_SUITES:
                 total_ran += ran
                 total_skipped += skip_c
                 detail = "no tests discovered\n" + (output or "")[-16000:]
@@ -406,7 +376,7 @@ def main() -> int:
                 _github_error(f"No tests discovered: {relative}", detail)
                 print(f"FAIL {relative}: no tests discovered after {elapsed:.1f}s", file=sys.stderr)
                 return
-            if ran > 0 and skip_c == ran and path.name not in ALLOWLIST_ALL_SKIPPED:
+            if ran > 0 and skip_c == ran and path.name not in CADDY_SUITES:
                 total_ran += ran
                 total_skipped += skip_c
                 detail = "all discovered tests were skipped\n" + (output or "")[-16000:]

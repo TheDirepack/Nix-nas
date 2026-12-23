@@ -20,7 +20,6 @@ JSON_FILES = (
     "schemas/first-run.schema.json",
     "schemas/account-plan.schema.json",
     "schemas/state-bundle.schema.json",
-    "policy/mkforce-allowlist.json",
 )
 
 

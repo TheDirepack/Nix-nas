@@ -136,7 +136,6 @@ The reconciler discards a failed unpublished candidate and leaves the current ge
 - `schemas/`: cross-process JSON schemas; `managed-services-v3.schema.json` is the V2 structural contract installed at `/etc/nas-control/`.
 - `spec/managed-services/`: the consolidated Managed Services V2 specification (README authority and examples).
 - `authentik/blueprints/`: repository-owned Authentik blueprints layered into the immutable runtime blueprint bundle.
-- `policy/mkforce-allowlist.json`: the reviewed `lib.mkForce` allowlist validated by preflight.
 - `installation/`: operator-facing disk-formatting examples (Disko) and pool layout guidance.
 - `setup/`: first-run configuration examples plus the committed first-run wizard bundle (`setup/first-run-wizard/`).
 - `web/locked/`: static fallback notice (no scripts, forms, or proxied routes); `web/unlock/`: the gated unlock page (same-origin script only).

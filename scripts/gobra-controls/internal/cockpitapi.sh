@@ -1,0 +1,12 @@
+# shellcheck shell=bash
+check_mutation auth '/^func (p PeerPolicy) Authorize/,/^}/ s/p\.haveCaddy && c\.uid == p\.caddyUID/c.uid == p.caddyUID/' 'c.uid == 0 || (p.haveCaddy && c.uid == p.caddyUID)'
+check_mutation ids 's/Exact(s, inputrule.LowerHex, 24)/Exact(s, inputrule.Hex, 24)/' 'inputrule.ExactSpec(s, inputrule.LowerHex, 24)'
+check_mutation ids 's/Exact(s, inputrule.LowerHex, 64)/Exact(s, inputrule.Hex, 64)/' 'inputrule.ExactSpec(s, inputrule.LowerHex, 64)'
+check_mutation ids 's/Exact(s, inputrule.LowerHex, 48)/Exact(s, inputrule.LowerHex, 47)/' 'inputrule.ExactSpec(s, inputrule.LowerHex, 48)'
+check_mutation ids 's/if len(items) > 256 {/if len(items) > 257 {/' 'len(res.list) <= 256'
+check_mutation ids '/^func NewServiceID/,/^}/ s/if !routerule.ValidID(s) {/if false {/' '(err == nil) == routerule.IDSpec(s)'
+check_mutation ids '/^func NewActionName/,/^}/ s/if !routerule.ValidID(s) {/if false {/' 's == protectedRestartName || routerule.IDSpec(s)'
+check_mutation ids 's/if s != "status" \&\& s != "diff" \&\& s != "log" {/if s == "" {/' 's == "status" || s == "diff" || s == "log"'
+check_mutation ids 's/if s != "preview" \&\& s != "sync" \&\& s != "apply" {/if s == "" {/' 's == "preview" || s == "sync" || s == "apply"'
+check_mutation ids '/^func NewNote/,/^}/ s/ || containsNUL(s) {/ {/' 'nulFree(s)'
+check_mutation ids '/^func NewDevice(/,/^}/ s/ || containsNUL(s) {/ {/' 'nulFree(s)'

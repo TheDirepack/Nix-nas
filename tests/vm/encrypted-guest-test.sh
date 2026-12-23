@@ -257,6 +257,8 @@ nas-setup status | jq -e '
   .setupState.storage.encrypted == true
 ' >/dev/null
 pass "nas-setup created and activated the encrypted storage stack"
+# The rest does not depend on how first start was submitted; the CLI guest runs it.
+[[ "$SETUP_ENTRYPOINT" == cli ]] || exit 0
 
 ! retry_on_operation_busy run_as_admin nas-zfs-create-encrypted-dataset >/tmp/nas-zfs-create-existing.log 2>&1 || \
   fail "direct encrypted-dataset command recreated an existing encryption root"

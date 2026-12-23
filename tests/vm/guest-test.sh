@@ -210,7 +210,7 @@ assert_http_responsive() {
   local code
   code="$(http_code "$@" || true)"
   case "$code" in
-    200|201|202|204|301|302|303|307|308|400|401|403|404|405)
+    200)
       pass "$description is responding (HTTP $code)"
       ;;
     *) fail "$description did not provide a usable HTTP response (${code:-none})" ;;
@@ -231,25 +231,24 @@ assert_no_502_authentik_redirect() {
   esac
 }
 
+# A missing route is no proof of protection, so 404 fails.
 assert_blocked() {
-  local path=$1 code
-  code="$(http_code --resolve "$PUBLIC_HOST:443:127.0.0.1" "https://$PUBLIC_HOST$path")"
-  case "$code" in
-    301|302|303|307|308|401|403|404) pass "unauthenticated $path is blocked, hidden, or redirected ($code)" ;;
-    *) fail "unauthenticated $path returned unexpected HTTP $code" ;;
+  local description=$1 path=$2 response
+  shift 2
+  response="$(curl --silent --show-error --insecure --output /dev/null \
+    --write-out '%{http_code} %{redirect_url}' --connect-timeout 3 --max-time 20 \
+    --resolve "$PUBLIC_HOST:443:127.0.0.1" "$@" "https://$PUBLIC_HOST$path" || true)"
+  case "$response" in
+    401*|403*|30[12378]\ https://"$PUBLIC_HOST"/identity/*|30[12378]\ https://"$AUTHENTIK_PUBLIC_HOST"/identity/*)
+      pass "$description $path is refused ($response)" ;;
+    *) fail "$description $path got an unexpected response ($response)" ;;
   esac
 }
 
 assert_spoof_blocked() {
-  local path=$1 code
-  code="$(http_code --resolve "$PUBLIC_HOST:443:127.0.0.1" \
+  assert_blocked "spoofed identity for" "$1" \
     -H 'Remote-User: akadmin' -H 'Remote-Groups: nas_admin|application.copyparty.files' \
-    -H 'X-authentik-username: akadmin' -H 'X-authentik-groups: nas_admin' \
-    "https://$PUBLIC_HOST$path")"
-  case "$code" in
-    301|302|303|307|308|401|403|404) pass "spoofed identity headers do not bypass $path ($code)" ;;
-    *) fail "spoofed identity headers bypassed or unexpectedly reached $path (HTTP $code)" ;;
-  esac
+    -H 'X-authentik-username: akadmin' -H 'X-authentik-groups: nas_admin'
 }
 
 setup_administrator() {
@@ -977,7 +976,7 @@ sign_in="$(curl --silent --show-error --insecure --output /dev/null --write-out 
   || fail "Vaultwarden does not offer the Authentik sign-in: ${sign_in:-no redirect}"
 
 for protected_path in /shares/ /shares/admin/ /cockpit/ /syncthing/ /vault/admin /metrics/ /alerts/; do
-  assert_blocked "$protected_path"
+  assert_blocked "unauthenticated" "$protected_path"
   assert_spoof_blocked "$protected_path"
 done
 
@@ -1075,16 +1074,23 @@ ip link set nust-host up
 ip netns exec nas-untrusted-test ip link set lo up
 ip netns exec nas-untrusted-test ip addr add 198.18.0.2/30 dev nust-peer
 ip netns exec nas-untrusted-test ip link set nust-peer up
-for port in 22 80 443 9092 22000; do
-  if ip netns exec nas-untrusted-test python3 -c \
+untrusted_reaches() {
+  ip netns exec nas-untrusted-test python3 -c \
     'import socket,sys; s=socket.socket(); s.settimeout(1.0); raise SystemExit(0 if s.connect_ex(("198.18.0.1", int(sys.argv[1]))) == 0 else 1)' \
-    "$port"; then
-    fail "untrusted namespace reached protected TCP port $port"
-  fi
+    "$1"
+}
+for port in 22 80 443 9092 22000; do
+  ! untrusted_reaches "$port" || fail "untrusted namespace reached protected TCP port $port"
 done
+# The same link must work once it is trusted, or the refusals above prove nothing.
+firewall-cmd --zone="$trusted_zone" --add-interface=nust-host >/dev/null
+for port in 22 443; do
+  untrusted_reaches "$port" || fail "trusted interface cannot reach TCP port $port"
+done
+firewall-cmd --zone="$trusted_zone" --remove-interface=nust-host >/dev/null
 ip netns del nas-untrusted-test
 ip link del nust-host >/dev/null 2>&1 || true
-pass "untrusted interface cannot reach SSH, HTTP(S), Cockpit, or Syncthing while trusted-zone services remain available"
+pass "untrusted interface cannot reach SSH, HTTP(S), Cockpit, or Syncthing while the trusted zone reaches SSH and HTTPS"
 
 log "Browser-level authorization"
 authz_secret_dir=$(mktemp -d /run/nas-authz-test.XXXXXX)

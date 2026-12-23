@@ -1,16 +1,13 @@
 from __future__ import annotations
 
-import hashlib
 import importlib.util
 import os
 import pathlib
-import shutil
-import subprocess
 import tempfile
 import unittest
 from unittest import mock
 
-from repo_test_utils import ROOT, text
+from repo_test_utils import ROOT
 
 SPEC = importlib.util.spec_from_file_location("manifest", ROOT / "scripts/lib/manifest.py")
 assert SPEC is not None and SPEC.loader is not None
@@ -19,37 +16,6 @@ SPEC.loader.exec_module(manifest)
 
 
 class ManifestTraversalTests(unittest.TestCase):
-    def test_preflight_fresh_manifest_uses_the_canonical_generator(self) -> None:
-        source = text("scripts/preflight.sh")
-        step = source.split('step "fresh manifest generation" ', 1)[1].split('\nstep "fresh manifest verification"', 1)[
-            0
-        ]
-        with tempfile.TemporaryDirectory() as raw:
-            root = pathlib.Path(raw) / "source"
-            root.mkdir()
-            (root / "keep.txt").write_text("keep")
-            (root / "scripts/lib").mkdir(parents=True)
-            shutil.copyfile(ROOT / "scripts/lib/manifest.py", root / "scripts/lib/manifest.py")
-            (root / ".ruff_cache").mkdir()
-            (root / ".ruff_cache/ignored-link").symlink_to(root / "keep.txt")
-            output = pathlib.Path(raw) / "fresh"
-            env = {**os.environ, "repo_root": str(root), "fresh_manifest": str(output)}
-            result = subprocess.run(
-                ["bash", "-c", step],
-                cwd=ROOT,
-                env=env,
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=10,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            expected = pathlib.Path(raw) / "expected"
-            manifest.generate_manifest(root, expected)
-            self.assertEqual(output.read_text(), expected.read_text())
-            self.assertIn(f"{hashlib.sha256(b'keep').hexdigest()}  ./keep.txt\n", output.read_text())
-        self.assertNotIn("import hashlib", step)
-
     def test_ignored_directories_are_pruned_before_enumeration(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             root = pathlib.Path(raw) / "source"

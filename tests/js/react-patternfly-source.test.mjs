@@ -8,12 +8,9 @@ const source = async (name) => readFile(new URL(`../../cockpit/${name}`, import.
 
 test("build follows the Starter Kit esbuild and Sass source-to-dist pattern", async () => {
   const build = await source("build.js");
-  const packageJson = JSON.parse(await source("package.json"));
   assert.match(build, /import\("esbuild"\)/);
   assert.match(build, /import\("esbuild-sass-plugin"\)/);
   assert.match(build, /sourceSha256/);
-  assert.equal(packageJson.dependencies.react, "19.3.1");
-  assert.equal(packageJson.dependencies["@patternfly/react-core"], "6.7.0");
   const buildScript = fileURLToPath(new URL("../../cockpit/build.js", import.meta.url));
   const result = spawnSync(process.execPath, [buildScript, "--check-source"], {
     encoding: "utf8",

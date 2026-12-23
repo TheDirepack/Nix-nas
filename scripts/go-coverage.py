@@ -114,12 +114,14 @@ GOBRA_PACKAGES = {"internal/v2request"}
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--go", default=os.environ.get("GO", "go"))
+    parser.add_argument(
+        "--blackbox", type=pathlib.Path, help="counters of a finished suite run instead of running the suites here"
+    )
     args = parser.parse_args(argv)
     with tempfile.TemporaryDirectory() as raw:
         unit = pathlib.Path(raw) / "unit"
-        blackbox = pathlib.Path(raw) / "blackbox"
+        blackbox = args.blackbox or pathlib.Path(raw) / "blackbox"
         unit.mkdir()
-        blackbox.mkdir()
         env = {**os.environ, "GOTOOLCHAIN": "local", "GOFLAGS": os.environ.get("GOFLAGS", "-mod=mod")}
         subprocess.run(
             [args.go, "test", "-count=1", "-cover", "-coverpkg=./...", "./...", "-args", f"-test.gocoverdir={unit}"],
@@ -127,16 +129,22 @@ def main(argv: list[str] | None = None) -> int:
             env=env,
             check=True,
         )
-        subprocess.run(
-            [sys.executable, "-m", "unittest", *BLACKBOX_SUITES],
-            cwd=ROOT,
-            env={
-                **{key: value for key, value in env.items() if key not in {"NAS_KEEPASS_SETUP_BIN", "NAS_GO_BIN_DIR"}},
-                "GOCOVERDIR": str(blackbox),
-                "NAS_REQUIRE_GO_BINARIES": "1",
-            },
-            check=True,
-        )
+        if args.blackbox is None:
+            blackbox.mkdir()
+            subprocess.run(
+                [sys.executable, "-m", "unittest", *BLACKBOX_SUITES],
+                cwd=ROOT,
+                env={
+                    **{
+                        key: value
+                        for key, value in env.items()
+                        if key not in {"NAS_KEEPASS_SETUP_BIN", "NAS_GO_BIN_DIR"}
+                    },
+                    "GOCOVERDIR": str(blackbox),
+                    "NAS_REQUIRE_GO_BINARIES": "1",
+                },
+                check=True,
+            )
         report = subprocess.run(
             [args.go, "tool", "covdata", "percent", f"-i={unit},{blackbox}"],
             cwd=ROOT / "go",

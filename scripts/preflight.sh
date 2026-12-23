@@ -7,10 +7,8 @@ require_complete="${NAS_PREFLIGHT_REQUIRE_COMPLETE:-0}"
 unit_test_timeout="${NAS_UNIT_TEST_TIMEOUT:-180}"
 incomplete=()
 identity_fixture_lock="${NAS_IDENTITY_LOCK:-}"
-fresh_manifest=""
 
 cleanup_preflight() {
-  [[ -z "$fresh_manifest" ]] || rm -f -- "$fresh_manifest"
   if [[ -z "${NAS_IDENTITY_LOCK:-}" && -n "$identity_fixture_lock" ]]; then
     rm -f -- "$identity_fixture_lock"
   fi
@@ -64,14 +62,10 @@ fi
 step "repository structure" ./scripts/validate-structure.py
 step "V2 architecture boundary" ./scripts/check-architecture-boundary.py
 step "version metadata" ./scripts/check-version.py
-step "mkForce policy" ./scripts/check-mkforce.py
 step "repository data" ./scripts/validate-repository-data.py
 step "documentation links" ./scripts/validate-doc-links.py
 step "Python syntax" ./scripts/validate-python-syntax.py
 
-fresh_manifest="$(mktemp "${TMPDIR:-/tmp}/nas-preflight-manifest.XXXXXX")"
-step "fresh manifest generation" python3 "$repo_root/scripts/lib/manifest.py" --root "$repo_root" --out "$fresh_manifest"
-step "fresh manifest verification" sha256sum --check --status "$fresh_manifest"
 if [[ "${NAS_PREFLIGHT_SKIP_TESTS:-0}" != "1" ]]; then
   step "Python behavior and contracts" ./scripts/run-unit-tests.py --quiet --timeout "$unit_test_timeout" --jobs "${NAS_UNIT_TEST_JOBS:-4}" --group fast
   step "Maintainer release integration tests" ./scripts/run-unit-tests.py --quiet --timeout "$unit_test_timeout" --jobs 1 --pattern 'test_maintainer_release.py'
@@ -122,13 +116,11 @@ else
 fi
 
 if [[ "${NAS_PREFLIGHT_VERIFY_MANIFEST:-0}" == "1" ]]; then
-  manifest_tmp="$(mktemp -d "${TMPDIR:-/tmp}/nas-manifest-preflight.XXXXXX")"
-  manifest_path="$manifest_tmp/MANIFEST.sha256"
-  export MANIFEST_PATH="$manifest_path"
-  export NAS_TEST_MANIFEST="$manifest_path"
-  trap 'cleanup_preflight; rm -rf -- "${manifest_tmp:-}"' EXIT INT TERM HUP
-  python3 "$repo_root/scripts/lib/manifest.py" --root "$repo_root" --out "$manifest_path"
-  step "release manifest" sha256sum -c "$manifest_path"
+  if [[ -f MANIFEST.sha256 ]]; then
+    step "release manifest" sha256sum --check --quiet MANIFEST.sha256
+  else
+    skip release-manifest "MANIFEST.sha256 exists only in a release tree"
+  fi
 fi
 
 if [[ "${NAS_PREFLIGHT_SKIP_TOOLING:-0}" == "1" ]]; then
