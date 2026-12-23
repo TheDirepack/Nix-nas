@@ -44,6 +44,10 @@ let
     name = "nas-vm-initialize-oci-snapshots";
     runtimeInputs = [ pkgs.sanoid ];
     text = ''
+      # The rollback test destroys snapshots that Sanoid's cache still lists,
+      # so read the live inventory and take what the policy misses.
+      sanoid --take-snapshots --force-update --configdir ${nasInternal.sanoidMonitorConfig} \
+        --cache-dir /var/cache/nas-vm-oci-sanoid --run-dir /run/nas-vm-oci-sanoid
       # Parent-recursive snapshots predate this late-created test dataset.
       # Bootstrap its real policy snapshots without changing the parent policy.
       sanoid --take-snapshots --force-update --configdir ${ociSnapshotConfig} \
