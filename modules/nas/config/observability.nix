@@ -541,13 +541,16 @@ in
       virtualisation.oci-containers.containers.nut-webgui = {
         autoStart = false;
         image = cfg.power.ups.web.image;
+        # The image's entrypoint writes /etc and changes users, which the
+        # read-only root and the dropped capabilities forbid. All settings
+        # come from the environment, so start the program directly.
+        entrypoint = "/usr/local/bin/nut_webgui";
+        cmd = [ "--allow-env" ];
         volumes = [
           "${cfg.power.ups.passwordFile}:/run/secrets/nut-password:ro"
           "${powerSecretDir}/nut-webgui-server-key:/run/secrets/nut-webgui-server-key:ro"
         ];
         environment = {
-          UID = "0";
-          GID = "0";
           NUTWG__HTTP_SERVER__BASE_PATH = "/ups";
           NUTWG__HTTP_SERVER__LISTEN = "127.0.0.1";
           NUTWG__HTTP_SERVER__PORT = toString cfg.power.ups.web.port;
@@ -556,7 +559,7 @@ in
           NUTWG__UPSD__PORT = toString cfg.power.ups.web.upsdPort;
           NUTWG__UPSD__USERNAME = cfg.power.ups.monitorUser;
           # nut_webgui reads an env value that names an existing file as that
-          # file's contents (v0.9.2 config/cfg_env.rs load_from_env). Point at
+          # file's contents (v0.11.0 config/cfg_env.rs load_from_env). Point at
           # the container-mounted secret so the password is read at runtime and
           # never enters the Nix store.
           NUTWG__UPSD__PASSWORD = "/run/secrets/nut-password";

@@ -84,7 +84,7 @@ serial capture, deterministic machine definition, and failure logs.
 The installer test proves the setup from an official NixOS installer rather
 than booting a test-driver machine directly. It:
 
-1. downloads the current minimal x86_64 ISO from the configured NixOS 26.05
+1. downloads the current minimal x86_64 ISO from the configured NixOS 26.11
    channel;
 2. downloads and verifies the ISO SHA-256 checksum;
 3. extracts the ISO kernel, initrd, and boot arguments for a reliable serial
@@ -99,25 +99,9 @@ than booting a test-driver machine directly. It:
 10. runs an in-place `nixos-rebuild test` from the staged source and checks `nas-doctor` again;
 11. powers the VM off after a successful run.
 
-In parallel, CI installs the pinned older NixOS package set, initializes real
-storage and first-run configuration, completes one locked reboot/unlock on the
-older generation to retire the first-boot Authentik key, then snapshots
-persistent state and switches once to the reviewed lock.
-The upgrade must activate a distinct system generation and change at least one
-tested core OS executable (systemd, Bash, coreutils, OpenSSH, Nix). It verifies
-SSH, storage health, the desired services document, KeePassXC database,
-first-run plan, administrator configuration, and boot/data persistence
-sentinels after the switch and after rebooting and unlocking the upgraded
-generation. The V2/OCI lifecycle, repeated installation, candidate rollback,
-and full browser/security suites belong to the fresh-install and integration
-legs; they are not repeated on the package-upgrade leg.
-Use `NAS_QEMU_PACKAGE_UPGRADE=1 ./scripts/qemu-test.sh installer` for this path.
-
 CI can set `NAS_QEMU_HOST_CACHE=1` after importing the verified system
 handoff. The disposable QEMU runner exports the already-realized current
-system closure as a run-local signed binary cache. The package-upgrade leg
-instead realizes the older and reviewed `nas-qemu-package-upgrade` closures
-on its host runner and exports both with the same signature. The official ISO and
+system closure as a run-local signed binary cache. The official ISO and
 installed guest mount it read-only over 9p and add the public key and
 substituter only for installation/rebuild commands. Missing paths use
 ordinary Nix substitutes/builds. No host daemon, store or private signing
@@ -235,7 +219,7 @@ and Nix store paths. QEMU user networking provides this by default.
 |---|---:|---|
 | `NAS_QEMU_CACHE_DIR` | `$XDG_CACHE_HOME/nixos-nas-qemu` | ISO, extracted boot files, disks, and logs. |
 | `NAS_QEMU_STATE_DIR` | `$NAS_QEMU_CACHE_DIR/state` | VM disks and console logs. |
-| `NAS_NIXOS_CHANNEL` | `nixos-26.05` | Installer channel. |
+| `NAS_NIXOS_CHANNEL` | `nixos-26.11` | Installer channel. |
 | `NAS_NIXOS_ISO_URL` | channel minimal ISO | Alternate official/local ISO URL. |
 | `NAS_NIXOS_ISO_SHA256` | downloaded sidecar | Explicit trusted ISO checksum. |
 | `NAS_QEMU_MEMORY_MIB` | `8192` | Installed VM memory. |

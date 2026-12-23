@@ -24,7 +24,17 @@ let
     syncthingGuiPort
   ;
 
-  authentikPackage = pkgs.authentik;
+  # `ak migrate` runs only the Django migrations. A new database also needs the
+  # tables of Authentik's own system migrations, which lifecycle.migrate runs first.
+  authentikPackage = pkgs.authentik.overrideAttrs (old: {
+    postPatch = (old.postPatch or "") + ''
+      substituteInPlace lifecycle/ak --replace-fail \
+        'elif [[ "$1" == "debug" ]]; then' \
+        'elif [[ "$1" == "migrate" ]]; then
+          exec python -m lifecycle.migrate
+      elif [[ "$1" == "debug" ]]; then'
+    '';
+  });
 
   # Wrapped by the shell applications below, so the unconfigured binaries stay
   # out of bin/ and cannot shadow the wrappers on PATH.

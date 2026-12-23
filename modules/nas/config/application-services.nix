@@ -54,8 +54,10 @@ let
       user = "authentik";
     };
     listen = {
-      http = "127.0.0.1:${toString authentikPort}";
-      https = "";
+      # The worker opens these listeners as well. Only the server gets one.
+      http = [ ];
+      https = [ ];
+      metrics = [ ];
       trusted_proxy_cidrs = [ "127.0.0.1/32" "::1/128" ];
     };
     web.path = cfg.identity.authentikPath;
@@ -90,6 +92,8 @@ let
     ProtectHome = true;
     ProtectSystem = "strict";
     ReadWritePaths = [ authentikDataDir "/var/lib/authentik" ];
+    # `ak` keeps its sockets here, and the worker and the server use the same names.
+    TemporaryFileSystem = "/dev/shm:mode=1777";
     Restart = "on-failure";
     RestartSec = "2s";
   };
@@ -331,7 +335,12 @@ in
         # systemd reads this root-only file as root after ExecStartPre has
         # written it; the authentik user never gets file access to the token.
         EnvironmentFile = "-${authentikOutpostCredentialDir}/environment";
-        ExecStartPre = "+${authentikOutpostPrepare}";
+        ExecStartPre = [
+          "+${authentikOutpostPrepare}"
+          # This process holds the identity of the embedded outpost, which
+          # redeems sign-in codes only over the server's socket in $TMPDIR.
+          "${pkgs.coreutils}/bin/ln -sfn /run/authentik-server/authentik.sock /tmp/authentik.sock"
+        ];
         ExecStart = "${pkgs.authentik-outposts.proxy}/bin/proxy";
         ExecStopPost = "+${pkgs.coreutils}/bin/rm -f -- ${authentikOutpostCredentialDir}/environment";
         AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];
@@ -451,10 +460,16 @@ in
       requires = [ "authentik-migrate.service" "authentik-worker.service" "nas-bootstrap-runtime-select.service" ];
       after = [ "authentik-migrate.service" "authentik-worker.service" "nas-bootstrap-runtime-select.service" ];
       unitConfig.RequiresMountsFor = [ ];
-      environment = authentikEnvironment;
+      environment = authentikEnvironment // {
+        AUTHENTIK_LISTEN__HTTP = "127.0.0.1:${toString authentikPort}";
+      };
       serviceConfig = authentikServiceConfig // {
         RuntimeDirectory = "authentik-server";
         RuntimeDirectoryMode = "0750";
+        # The outpost connects to the server's socket, so keep the sockets
+        # where a second unit of the same user can reach them.
+        TemporaryFileSystem = [ ];
+        BindPaths = "/run/authentik-server:/dev/shm";
         # Only the server binds the privileged listener; the worker and
         # migration units must not be able to take the forward-auth ports.
         AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];

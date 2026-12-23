@@ -121,7 +121,8 @@ func quadletValue(value, field string) (string, error) {
 	if !v2request.SafeDirectiveValue(value) {
 		return "", fmt.Errorf("%s contains a forbidden control character", field)
 	}
-	return strings.ReplaceAll(value, "%", "%%"), nil
+	// Quadlet copies the value into ExecStart=, where systemd expands both.
+	return strings.NewReplacer("%", "%%", "$", "$$").Replace(value), nil
 }
 
 func quadletPath(value, field string) (string, error) {
@@ -189,7 +190,7 @@ func quadletCredentialLines(state quadletProjectionInput, service sessionService
 			if !required {
 				return nil, fmt.Errorf("optional OCI environment credential %q is not representable yet", id)
 			}
-			lines = append(lines, "EnvironmentFile="+systemdAttachmentQuote(source))
+			lines = append(lines, "EnvironmentFile="+systemdExecQuote(source))
 		case "file":
 			if !required {
 				return nil, fmt.Errorf("optional OCI file credential %q is not representable yet", id)
@@ -422,6 +423,17 @@ func renderQuadletSections(unit, container, service []string) string {
 	return strings.Join(lines, "\n")
 }
 
+func quadletCommand(command []string) (string, error) {
+	argv := make([]string, 0, len(command))
+	for _, arg := range command {
+		if !v2request.SafeDirectiveValue(arg) {
+			return "", errors.New("container command argument contains a forbidden control character")
+		}
+		argv = append(argv, systemdExecQuote(arg))
+	}
+	return "Exec=" + strings.Join(argv, " "), nil
+}
+
 func projectQuadlet(state quadletProjectionInput, network networkEffective, appRoot, id string) (string, error) {
 	service, found := state.Services[id]
 	if !found || !routerule.ValidID(id) {
@@ -442,14 +454,17 @@ func projectQuadlet(state quadletProjectionInput, network networkEffective, appR
 		}
 		container := []string{"Image=" + systemdAttachmentQuote(service.Runtime.Image), "Pull=" + pull}
 		if len(service.Runtime.Command) != 0 {
-			argv := make([]string, 0, len(service.Runtime.Command))
-			for _, arg := range service.Runtime.Command {
-				if !v2request.SafeDirectiveValue(arg) {
-					return "", errors.New("OCI command argument contains a forbidden control character")
-				}
-				argv = append(argv, systemdExecQuote(arg))
+			command, err := quadletCommand(service.Runtime.Command)
+			if err != nil {
+				return "", err
 			}
-			container = append(container, "Exec="+strings.Join(argv, " "))
+			container = append(container, command)
+		}
+		return renderQuadletSections(state.UnitLines, append(container, policy...), state.ServiceLines), nil
+	case "python":
+		container, err := pythonContainerLines(id, service.Runtime.pythonRuntime)
+		if err != nil {
+			return "", err
 		}
 		return renderQuadletSections(state.UnitLines, append(container, policy...), state.ServiceLines), nil
 	case "quadlet":

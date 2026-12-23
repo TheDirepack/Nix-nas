@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -18,8 +17,7 @@ import (
 )
 
 type systemdProjectionOptions struct {
-	output, appRoot, runner, systemctl, uv, virsh string
-	compose                                       composeNativeTools
+	output, appRoot, runner, systemctl, virsh, podman string
 }
 
 type systemdProjection struct {
@@ -44,7 +42,6 @@ type systemdProjector struct {
 	vm                                           vmProjectEffective
 	network                                      networkEffective
 	quadlet                                      quadletProjectionInput
-	compose                                      composeProjectionInput
 	attachments                                  systemdAttachmentInput
 }
 
@@ -186,48 +183,72 @@ func (projector *systemdProjector) vmUnit(id, owner, description string, depende
 	return projectionFileHash(vm.Source)
 }
 
-func (projector *systemdProjector) composeFiles(ctx context.Context, id, owner string, service systemdService) (map[string]any, error) {
-	options := projector.options
-	projected, err := projectCompose(projector.compose, projector.network, id, options.appRoot)
+func (projector *systemdProjector) composeFiles(id, owner string, service systemdService) error {
+	model, err := readComposeSource(projector.options.appRoot, id, service.Runtime.Source)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	bundle, err := importCompose(ctx, id, options.appRoot, owner, protectedStackLines, options.compose, projected)
+	if service.Workload.Kind != "daemon" {
+		return fmt.Errorf("Compose application %q must be a daemon", id)
+	}
+	project := composeProject{id: id, owner: owner, model: model, state: projector.quadlet, network: projector.network}
+	project.state.UnitLines, project.state.ServiceLines = protectedStackLines, resourceDirectives(service.Resources)
+	files, units, err := project.files()
 	if err != nil {
-		return nil, err
+		return err
 	}
-	for _, name := range slices.Sorted(maps.Keys(bundle.Files)) {
-		if err := projector.link(name, bundle.Files[name], true); err != nil {
-			return nil, err
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		if err := projector.link(name, files[name], true); err != nil {
+			return err
 		}
 	}
-	entries := bundle.Manifest.EntryUnits
-	for i := 0; i < len(entries); i++ {
-		entry := entries[i]
-		projector.owned[entry] = true
+	for _, unit := range units {
+		projector.owned[unit] = true
 		if !networkEnabled(service.Enabled) {
-			projector.stop[entry] = true
+			projector.stop[unit] = true
 		}
 	}
 	name, err := systemdDescription(service.Name, "Compose service name")
 	if err != nil {
-		return nil, err
+		return err
 	}
-	dependencies, err := projector.dependencies(service, entries...)
+	dependencies, err := projector.dependencies(service, units...)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	header := slices.Concat([]string{"Description=" + name}, protectedStackLines, dependencies)
-	if err := projector.link(owner, renderSystemdSections(header, nil), false); err != nil {
-		return nil, err
-	}
-	return map[string]any{"composeImport": bundle.Manifest.Fingerprint}, nil
+	return projector.link(owner, renderSystemdSections(slices.Concat([]string{"Description=" + name}, protectedStackLines, dependencies), nil), false)
 }
 
-func (projector *systemdProjector) runtimeFiles(ctx context.Context, id, owner string, service systemdService, raw json.RawMessage) (map[string]any, error) {
+// pythonBuild adds the image build of a Python application and returns the hash
+// of its source, which restarts the application when it changes.
+func (projector *systemdProjector) pythonBuild(id string, runtime systemdRuntime) (string, error) {
+	// Quadlet names the unit of nas-v2-<id>.build nas-v2-<id>-build.service.
+	if _, taken := projector.effective.Services[id+"-build"]; taken {
+		return "", fmt.Errorf("service %q takes the unit name of the image build of Python service %q", id+"-build", id)
+	}
+	source, err := readPythonSource(projector.options.appRoot, id, runtime.Source)
+	if err != nil {
+		return "", err
+	}
+	content, err := source.containerfile(runtime.Image, runtime.pythonRuntime)
+	if err != nil {
+		return "", err
+	}
+	path := filepath.Join(projector.options.output, "descriptors", id+".Containerfile")
+	if err := projector.store(path, []byte(content)); err != nil {
+		return "", err
+	}
+	unit, err := pythonBuildUnit(id, path, source.path, protectedStackLines)
+	if err != nil {
+		return "", err
+	}
+	return source.hash, projector.link("nas-v2-"+id+".build", []byte(unit), true)
+}
+
+func (projector *systemdProjector) runtimeFiles(id, owner string, service systemdService, raw json.RawMessage) (map[string]any, error) {
 	extra := map[string]any{}
 	if service.Runtime.Type == "compose" {
-		return projector.composeFiles(ctx, id, owner, service)
+		return extra, projector.composeFiles(id, owner, service)
 	}
 	dependencies, err := projector.dependencies(service)
 	if err != nil {
@@ -240,47 +261,41 @@ func (projector *systemdProjector) runtimeFiles(ctx context.Context, id, owner s
 	description := "Description=" + name
 	header := slices.Concat([]string{description}, protectedStackLines, dependencies)
 	switch service.Runtime.Type {
-	case "exec", "python", "systemd":
+	case "systemd":
 		attachments, err := projector.serviceAttachments(raw)
 		if err != nil {
 			return nil, err
 		}
-		if service.Runtime.Type == "systemd" {
-			lines := slices.Concat(resourceDirectives(service.Resources), attachments)
-			if service.Sandbox.Mode == "strict" {
-				sandbox, err := sandboxDirectives(service.Sandbox)
-				if err != nil {
-					return nil, err
-				}
-				lines = append(lines, sandbox...)
-			}
-			if len(dependencies) != 0 || len(lines) != 0 {
-				return extra, projector.link(owner+".d/50-nas-v2.conf", renderSystemdSections(dependencies, lines), false)
-			}
-			return extra, nil
-		}
-		descriptor := ""
-		if service.Runtime.Type == "exec" {
-			descriptor, err = projector.descriptor(id+".exec.json", execDescriptor{Command: service.Runtime.Command, WorkingDirectory: service.Runtime.WorkingDirectory})
+		lines := slices.Concat(resourceDirectives(service.Resources), attachments)
+		if service.Sandbox.Mode == "strict" {
+			sandbox, err := sandboxDirectives(service.Sandbox)
 			if err != nil {
 				return nil, err
 			}
-			extra["runner"] = projector.options.runner
+			lines = append(lines, sandbox...)
 		}
-		rendered, hash, err := renderProcessUnit(id, service, header, attachments, projector.options, descriptor)
-		if err != nil {
-			return nil, err
+		if len(dependencies) != 0 || len(lines) != 0 {
+			return extra, projector.link(owner+".d/50-nas-v2.conf", renderSystemdSections(dependencies, lines), false)
 		}
-		if hash != "" {
-			extra["requirementsSha256"] = hash
-		}
-		return extra, projector.link(owner, rendered, false)
-	case "oci", "quadlet":
+		return extra, nil
+	case "oci", "python", "quadlet":
 		quadlet := projector.quadlet
-		quadlet.UnitLines = slices.Concat([]string{description}, protectedStackLines, dependencies)
+		quadlet.UnitLines = header
 		quadlet.ServiceLines = resourceDirectives(service.Resources)
 		if service.Workload.Kind == "job" {
 			quadlet.ServiceLines = append([]string{"Type=oneshot"}, quadlet.ServiceLines...)
+		}
+		if service.Runtime.Type == "python" {
+			hash, err := projector.pythonBuild(id, service.Runtime)
+			if err != nil {
+				return nil, err
+			}
+			restart, err := workloadRestart(service)
+			if err != nil {
+				return nil, err
+			}
+			extra["runtimeSourceSha256"] = hash
+			quadlet.ServiceLines = append(quadlet.ServiceLines, restart...)
 		}
 		content, err := projectQuadlet(quadlet, projector.network, projector.options.appRoot, id)
 		if err != nil {
@@ -382,7 +397,7 @@ func (projector *systemdProjector) activationUnits(id, owner string, service sys
 	return nil
 }
 
-func (projector *systemdProjector) addService(ctx context.Context, id string, raw json.RawMessage) error {
+func (projector *systemdProjector) addService(id string, raw json.RawMessage) error {
 	if !routerule.ValidID(id) {
 		return fmt.Errorf("invalid V2 systemd service identifier %q", id)
 	}
@@ -394,7 +409,7 @@ func (projector *systemdProjector) addService(ctx context.Context, id string, ra
 	if err != nil {
 		return err
 	}
-	extra, err := projector.runtimeFiles(ctx, id, owner, service, raw)
+	extra, err := projector.runtimeFiles(id, owner, service, raw)
 	if err != nil {
 		return err
 	}
@@ -457,7 +472,7 @@ func (projector *systemdProjector) recordLifecycle(owner, ready string, service 
 	if ready != "" {
 		projector.start[ready], projector.readiness[ready] = true, owner
 	}
-	if service.Runtime.Type == "oci" || service.Runtime.Type == "quadlet" {
+	if service.Runtime.Type == "oci" || service.Runtime.Type == "python" || service.Runtime.Type == "quadlet" {
 		projector.protected[owner] = true
 		if ready != "" {
 			projector.protected[ready] = true
@@ -473,7 +488,7 @@ func orderedProjectionLinks(links map[string]string) []reconcileLink {
 	return out
 }
 
-func projectSystemd(ctx context.Context, raw []byte, options systemdProjectionOptions) (systemdProjection, error) {
+func projectSystemd(raw []byte, options systemdProjectionOptions) (systemdProjection, error) {
 	var result systemdProjection
 	projector := systemdProjector{
 		options: options, files: map[string][]byte{}, links: map[string]string{}, quadletLinks: map[string]string{},
@@ -482,7 +497,7 @@ func projectSystemd(ctx context.Context, raw []byte, options systemdProjectionOp
 	}
 	var budget struct{ Services map[string]budgetService }
 	for _, destination := range []any{
-		&projector.effective, &projector.network, &projector.quadlet, &projector.vm, &projector.attachments, &projector.compose, &budget,
+		&projector.effective, &projector.network, &projector.quadlet, &projector.vm, &projector.attachments, &budget,
 	} {
 		if err := json.Unmarshal(raw, destination); err != nil {
 			return result, err
@@ -491,7 +506,7 @@ func projectSystemd(ctx context.Context, raw []byte, options systemdProjectionOp
 	if projector.effective.Services == nil {
 		return result, errors.New("effective systemd state is missing services")
 	}
-	sessions, err := projectSessions(projector.quadlet.sessionProjectionInput, projector.network, options.systemctl, options.compose.podman)
+	sessions, err := projectSessions(projector.quadlet.sessionProjectionInput, projector.network, options.systemctl, options.podman)
 	if err != nil {
 		return result, err
 	}
@@ -499,7 +514,7 @@ func projectSystemd(ctx context.Context, raw []byte, options systemdProjectionOp
 		if projector.quadlet.Services[id].Workload.Kind == "session" {
 			continue
 		}
-		if err := projector.addService(ctx, id, projector.effective.Services[id]); err != nil {
+		if err := projector.addService(id, projector.effective.Services[id]); err != nil {
 			return result, err
 		}
 	}
@@ -529,7 +544,7 @@ func projectSystemd(ctx context.Context, raw []byte, options systemdProjectionOp
 	return result, nil
 }
 
-func runSystemdProjection(ctx context.Context, args []string, input io.Reader, stdout, stderr io.Writer) int {
+func runSystemdProjection(args []string, input io.Reader, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("systemd-project", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	var options systemdProjectionOptions
@@ -537,11 +552,8 @@ func runSystemdProjection(ctx context.Context, args []string, input io.Reader, s
 	flags.StringVar(&options.appRoot, "app-root", "/var/lib/nas-control/apps", "root of managed application sources")
 	flags.StringVar(&options.runner, "runner", "", "pinned V2 executable inside generated units")
 	flags.StringVar(&options.systemctl, "systemctl", "", "pinned systemctl executable")
-	flags.StringVar(&options.uv, "uv", "", "pinned uv executable")
 	flags.StringVar(&options.virsh, "virsh", "", "pinned virsh executable")
-	flags.StringVar(&options.compose.podman, "podman", "", "pinned Podman executable")
-	flags.StringVar(&options.compose.provider, "compose-provider", "", "pinned Compose provider executable")
-	flags.StringVar(&options.compose.podlet, "podlet", "", "pinned Podlet executable")
+	flags.StringVar(&options.podman, "podman", "", "pinned Podman executable")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
 		return 2
 	}
@@ -559,7 +571,7 @@ func runSystemdProjection(ctx context.Context, args []string, input io.Reader, s
 	}
 	if err == nil {
 		var projection systemdProjection
-		projection, err = projectSystemd(ctx, raw, options)
+		projection, err = projectSystemd(raw, options)
 		if err == nil {
 			err = json.NewEncoder(stdout).Encode(projection)
 		}

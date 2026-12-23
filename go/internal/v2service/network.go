@@ -68,7 +68,7 @@ const (
 ghost
 decreases
 pure func ManagedBridgeSpec(managed bool, runtime string) bool {
-	return managed && (runtime == "oci" || runtime == "quadlet" || runtime == "compose")
+	return managed && (runtime == "oci" || runtime == "python" || runtime == "quadlet" || runtime == "compose")
 }
 
 ghost
@@ -84,13 +84,13 @@ pure func NetworkSpec(hasProfile, hasNetwork, known, vlan bool, mode string, bri
 }
 @*/
 
-// ManagedBridge reports whether a service runs a managed OCI, Quadlet or
-// Compose workload, the only runtimes that get a bridged network.
+// ManagedBridge reports whether a service runs a managed OCI, Python,
+// Quadlet or Compose workload, the only runtimes that get a bridged network.
 //
 // @ ensures res == ManagedBridgeSpec(managed, runtime)
 // @ decreases
 func ManagedBridge(managed bool, runtime string) (res bool) {
-	return managed && (runtime == "oci" || runtime == "quadlet" || runtime == "compose")
+	return managed && (runtime == "oci" || runtime == "python" || runtime == "quadlet" || runtime == "compose")
 }
 
 // ProfileVLAN reports whether a network profile that selects a VLAN is

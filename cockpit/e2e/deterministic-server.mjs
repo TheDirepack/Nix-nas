@@ -1,10 +1,8 @@
 import {createReadStream, readFileSync, statSync} from "node:fs";
 import {createServer} from "node:http";
 import {extname, isAbsolute, join, relative, resolve} from "node:path";
-import {fileURLToPath} from "node:url";
 
-// import.meta.dirname requires Node 20.11+; this project builds on Node 18.
-const here = fileURLToPath(new URL(".", import.meta.url));
+const here = import.meta.dirname;
 const cockpitRoot = resolve(here, "..", "dist");
 const wizardRoot = resolve(here, "..", "..", "setup", "first-run-wizard", "dist");
 const runtimeStub = readFileSync(join(here, "cockpit-runtime-stub.js"));

@@ -38,7 +38,7 @@ func TestProjectionRejectsDuplicateSystemdAndQuadletDestinations(t *testing.T) {
 }
 
 // systemdProjectionSpec exercises every runtime family the compiler emits:
-// exec and python daemons, a disabled systemd unit, an on-demand OCI service
+// Python daemons and jobs, a disabled systemd unit, an on-demand OCI service
 // with readiness and a route, a scheduled job with two timers, and a session.
 const systemdProjectionSpec = `
 schemaVersion: 3
@@ -68,11 +68,10 @@ services:
     name: Heartbeat
     workload: {kind: daemon}
     runtime:
-      type: exec
-      command: [/usr/local/bin/heartbeat, "--fast"]
+      type: python
+      entrypoint: {script: heartbeat.py, args: ["--fast"]}
       environment: {LOG_LEVEL: debug}
-      identity: {mode: existing, user: heartbeat, group: heartbeat}
-      restart: on-failure
+      uid: 1500
     readiness:
       timeoutSeconds: 30
       probes: [{type: tcp, host: 127.0.0.1, port: 8080}]
@@ -80,9 +79,6 @@ services:
       - {resource: media, mountPath: /media, access: read}
     credentials:
       - {credential: api-key, use: environment-file}
-    sandbox:
-      mode: strict
-      writablePaths: [/var/lib/heartbeat]
     dependencies:
       - {service: report, condition: completed}
   report:
@@ -95,7 +91,6 @@ services:
     runtime:
       type: python
       entrypoint: {module: report.main, args: [--fast]}
-      interpreter: /usr/bin/python3
     dependencies:
       - {service: web, condition: ready}
   legacy-proxy:
@@ -153,19 +148,32 @@ func compiledSystemdEffective(t *testing.T) []byte {
 	return raw
 }
 
+// withPythonSources moves the application sources in input below appRoot and
+// creates those of its Python services.
+func withPythonSources(t *testing.T, input []byte, appRoot string) []byte {
+	t.Helper()
+	for _, id := range []string{"heartbeat", "report"} {
+		source := filepath.Join(appRoot, id, "src")
+		if err := os.MkdirAll(source, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(source, "heartbeat.py"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return bytes.ReplaceAll(input, []byte(installedApps), []byte(appRoot))
+}
+
 // runSystemdProjectionFixture compiles fixture and runs the CLI against a
-// fresh output root and application root. The python job requires its app
-// directory to exist.
+// fresh output root and application root, which holds the Python sources.
 func runSystemdProjectionFixture(t *testing.T, input []byte) (systemdProjection, string, string) {
 	t.Helper()
 	root := t.TempDir()
 	appRoot := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(appRoot, "report"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	input = withPythonSources(t, input, appRoot)
 	args := []string{"systemd-project", "--output-dir", root, "--app-root", appRoot,
 		"--runner", "/usr/bin/nas-v2", "--systemctl", "/usr/bin/systemctl",
-		"--uv", "/usr/bin/uv", "--virsh", "/usr/bin/virsh", "--podman", "/usr/bin/podman"}
+		"--virsh", "/usr/bin/virsh", "--podman", "/usr/bin/podman"}
 	raw := projectionOutput(t, 0, string(input), args...)
 	var projection systemdProjection
 	if err := json.Unmarshal([]byte(raw), &projection); err != nil {
@@ -201,36 +209,38 @@ func TestSystemdProjectionCLI(t *testing.T) {
 	projection, root, appRoot := runSystemdProjectionFixture(t, compiledSystemdEffective(t))
 	files := projection.Files
 
-	// Exec runtime: resolved argv, existing-identity directives, environment,
-	// strict sandbox, attachments, and Requires on the dependency owner.
-	requireFileContains(t, files, root, "units/nas-v2-heartbeat.service",
-		"Type=simple",
-		"ExecStart=\"/usr/bin/nas-v2\" exec-runner --config ",
-		"User=heartbeat", "Group=heartbeat",
-		"Environment=\"LOG_LEVEL=debug\"",
-		"PrivateTmp=yes", "ProtectHome=yes", "NoNewPrivileges=yes", "ProtectSystem=strict",
-		"ReadWritePaths=\"/var/lib/heartbeat\"",
-		"BindReadOnlyPaths=\"/srv/media\":\"/media\"",
-		"EnvironmentFile=/run/nas-secrets/api-key",
+	// Python daemon: the container runs the image its build unit makes.
+	requireFileContains(t, files, root, "quadlet/nas-v2-heartbeat.container",
+		"Image=nas-v2-heartbeat.build", "Entrypoint=python",
+		`Exec="/app/heartbeat.py" "--fast"`,
+		"User=1500", "Group=65534", "DropCapability=all",
+		`Environment="LOG_LEVEL=debug"`,
+		"ReadOnly=true", "NoNewPrivileges=true",
+		"Volume=/srv/media:/media:ro",
+		"EnvironmentFile=\"/run/nas-secrets/api-key\"",
 		"Requires=nas-v2-report.service", "After=nas-v2-report.service",
 		"Restart=on-failure")
-	requireFileContains(t, files, root, "descriptors/heartbeat.exec.json", `"/usr/local/bin/heartbeat"`, `"--fast"`)
+	requireFileContains(t, files, root, "quadlet/nas-v2-heartbeat.build",
+		"PartOf=nas-protected-services.target", "ConditionPathExists=/run/nas-secrets/ready",
+		"ImageTag=localhost/nas-v2-python-heartbeat:latest",
+		"File="+filepath.Join(root, "descriptors", "heartbeat.Containerfile"),
+		"SetWorkingDirectory="+filepath.Join(appRoot, "heartbeat", "src"),
+		"TimeoutStartSec=900")
+	requireFileContains(t, files, root, "descriptors/heartbeat.Containerfile",
+		"FROM docker.io/library/python:3-slim\n", "COPY --chmod=a+rX . .\n")
 
-	// Exec readiness gate: owner reference, TimeoutStartSec = timeout+10.
+	// Readiness gate: owner reference, TimeoutStartSec = timeout+10.
 	requireFileContains(t, files, root, "units/nas-v2-ready-heartbeat.service",
 		"Description=Managed Services V2 readiness gate for heartbeat",
 		"Requires=nas-v2-heartbeat.service", "After=nas-v2-heartbeat.service", "PartOf=nas-v2-heartbeat.service",
 		"TimeoutStartSec=40",
 		"--systemctl \"/usr/bin/systemctl\"")
 
-	// Python job: module entrypoint, resolved no-project uv invocation,
-	// readiness-gated dependency on the on-demand web service.
-	requireFileContains(t, files, root, "units/nas-v2-report.service",
+	// Python job: module entrypoint and a readiness-gated dependency on the
+	// on-demand web service.
+	requireFileContains(t, files, root, "quadlet/nas-v2-report.container",
 		"Type=oneshot",
-		"\"--python\" \"/usr/bin/python3\" \"--no-project\" \"/usr/bin/python3\" \"-m\" \"report.main\" \"--fast\"",
-		"WorkingDirectory="+filepath.Join(appRoot, "report"),
-		"CacheDirectory=nas-v2-uv/report",
-		"Environment=UV_REQUIRE_HASHES=1",
+		`Exec="-m" "report.main" "--fast"`,
 		"Requires=nas-v2-ready-web.service nas-v2-web.service",
 		"After=nas-v2-ready-web.service")
 
@@ -327,22 +337,24 @@ func TestSystemdProjectionCLI(t *testing.T) {
 	}
 	for _, target := range []string{
 		"nas-v2-activate-web-main.service", "nas-v2-activate-web-main.socket",
-		"nas-v2-heartbeat.service", "nas-v2-ready-heartbeat.service", "nas-v2-ready-legacy-proxy.service",
-		"nas-v2-ready-web.service", "nas-v2-report.service", "nas-v2-session-agent.target",
+		"nas-v2-ready-heartbeat.service", "nas-v2-ready-legacy-proxy.service",
+		"nas-v2-ready-web.service", "nas-v2-session-agent.target",
 		"nas-v2-timer-report-0.timer", "nas-v2-timer-report-1.timer",
 	} {
 		if !slices.Contains(unitTargets, target) {
 			t.Errorf("unit links missing %q: %v", target, unitTargets)
 		}
 	}
-	if !slices.Equal(quadletTargets, []string{"nas-v2-web.container"}) {
+	if !slices.Equal(quadletTargets, []string{
+		"nas-v2-heartbeat.build", "nas-v2-heartbeat.container", "nas-v2-report.build", "nas-v2-report.container", "nas-v2-web.container",
+	}) {
 		t.Errorf("quadlet links = %v", quadletTargets)
 	}
 	for _, link := range append(manifest.Links, manifest.QuadletLinks...) {
 		if _, ok := files[link.Source]; !ok {
 			t.Errorf("link %q points at missing file %q", link.Target, link.Source)
 		}
-		if filepath.Base(filepath.FromSlash(link.Source)) != link.Target {
+		if !strings.HasSuffix(link.Source, "/"+link.Target) {
 			t.Errorf("link %q does not resolve to its source %q", link.Target, link.Source)
 		}
 	}
@@ -355,9 +367,6 @@ func TestSystemdProjectionCLI(t *testing.T) {
 		if _, ok := manifest.Fingerprints[target]; !ok {
 			t.Errorf("fingerprints missing %q: %v", target, manifest.Fingerprints)
 		}
-	}
-	if slices.Contains(quadletTargets, "nas-protected-services.target") {
-		t.Error("no persistent OCI/quadlet daemon exists, yet the protected target was linked")
 	}
 }
 
@@ -382,13 +391,14 @@ func TestSystemdProjectionCLIRejectsInvalidInput(t *testing.T) {
 		{"invalid derived owner unit", mutate(`"ownerUnit":"nas-v2-web.service"`, `"ownerUnit":"nas v2-web.service"`), "invalid owner unit"},
 		{"persistent readiness above 150s budget", mutate(`"timeoutSeconds":30`, `"timeoutSeconds":200`), "at most 150 within the apply budget"},
 		{"readiness above supported range", mutate(`"timeoutSeconds":25`, `"timeoutSeconds":3601`), "readiness timeout is outside its supported range"},
-		{"invalid service identifier", []byte(`{"services":{"BadID":{"runtime":{"type":"exec","command":["/bin/true"]},"workload":{"kind":"daemon"}}},"derived":{"runtime":{"BadID":{"ownerUnit":"nas-v2-bad.service"}}}}`), "invalid V2 systemd service identifier"},
+		{"invalid service identifier", []byte(`{"services":{"BadID":{"runtime":{"type":"oci","image":"example.invalid/web:1"},"workload":{"kind":"daemon"}}},"derived":{"runtime":{"BadID":{"ownerUnit":"nas-v2-bad.service"}}}}`), "invalid V2 systemd service identifier"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			args := []string{"systemd-project", "--output-dir", t.TempDir(), "--app-root", t.TempDir(),
-				"--runner", "/usr/bin/nas-v2", "--systemctl", "/usr/bin/systemctl", "--uv", "/usr/bin/uv",
+			appRoot := t.TempDir()
+			args := []string{"systemd-project", "--output-dir", t.TempDir(), "--app-root", appRoot,
+				"--runner", "/usr/bin/nas-v2", "--systemctl", "/usr/bin/systemctl",
 				"--podman", "/usr/bin/podman"}
-			diag := projectionOutput(t, 1, string(test.input), args...)
+			diag := projectionOutput(t, 1, string(withPythonSources(t, test.input, appRoot)), args...)
 			if test.wantErr != "" && !strings.Contains(diag, test.wantErr) {
 				t.Fatalf("stderr %q does not contain %q", diag, test.wantErr)
 			}
@@ -425,7 +435,7 @@ const attachmentsFixture = `{
     "cache": {"path": "/run/nas-secrets/cache%25bin", "required": true}
   },
   "service": {
-    "runtime": {"type": "exec", "identity": {"mode": "existing", "user": "svc"}},
+    "runtime": {"type": "systemd", "unit": "svc.service"},
     "sandbox": {"mode": "strict"},
     "storage": [
       {"resource": "media", "mountPath": "/media", "access": "read"}
@@ -457,7 +467,7 @@ func TestSystemdAttachmentsCLI(t *testing.T) {
 		t.Fatalf("directives = %v, want %v", lines, want)
 	}
 
-	// Writable storage requires an existing identity and renders BindPaths.
+	// Writable storage renders BindPaths.
 	writable := strings.NewReplacer(`"access": "read"`, `"access": "write"`).Replace(attachmentsFixture)
 	raw = projectionOutput(t, 0, writable, "systemd-attachments")
 	var writableLines []string
@@ -509,7 +519,7 @@ func TestSystemdAttachmentsCLIRejectsInvalidInput(t *testing.T) {
 			"token": map[string]any{"path": "/run/nas-secrets/token", "required": true},
 		},
 		"service": map[string]any{
-			"runtime":     map[string]any{"type": "exec", "identity": map[string]any{"mode": "existing", "user": "svc"}},
+			"runtime":     map[string]any{"type": "systemd", "unit": "svc.service"},
 			"sandbox":     map[string]any{"mode": "strict"},
 			"storage":     []any{},
 			"credentials": []any{},
@@ -563,10 +573,6 @@ func TestSystemdAttachmentsCLIRejectsInvalidInput(t *testing.T) {
 		{"storage mount with control character", mutate(only("storage", []any{map[string]any{"resource": "media", "mountPath": "/media\ninjected", "access": "read"}})), "control character"},
 		{"storage mount under protected home", mutate(only("storage", []any{map[string]any{"resource": "media", "mountPath": "/home/user/data", "access": "read"}})), "ProtectHome=yes"},
 		{"unsupported storage access", mutate(only("storage", []any{map[string]any{"resource": "media", "mountPath": "/media", "access": "execute"}})), `unsupported storage access mode "execute"`},
-		{"writable storage with dynamic identity", mutate(func(service map[string]any) {
-			service["runtime"] = map[string]any{"type": "exec", "identity": map[string]any{"mode": "dynamic"}}
-			service["storage"] = []any{map[string]any{"resource": "media", "mountPath": "/media", "access": "write"}}
-		}), "writable host storage requires runtime.identity.mode=existing"},
 		{"credential missing from state", mutate(only("credentials", []any{map[string]any{"credential": "missing", "use": "file", "mountPath": "/run/x"}})), `credential "missing" is missing from effective state`},
 		{"unsupported credential use", mutate(only("credentials", []any{map[string]any{"credential": "token", "use": "bogus"}})), `unsupported credential use "bogus"`},
 		{"optional native reference", func() string {
@@ -616,15 +622,6 @@ func TestSystemdAttachmentsCLIRejectsInvalidInput(t *testing.T) {
 		}(), "whitespace"},
 		{"accelerator not shared", mutate(only("resources", map[string]any{"accelerators": []any{map[string]any{"mode": "exclusive", "device": "/dev/dri/renderD128"}}})), "not resolved to shared device access"},
 		{"accelerator outside /dev", mutate(only("resources", map[string]any{"accelerators": []any{map[string]any{"mode": "shared", "device": "/run/dri/renderD128"}}})), "beneath /dev"},
-		{"accelerator with dynamic identity", func() string {
-			raw, _ := json.Marshal(map[string]any{
-				"service": map[string]any{
-					"runtime":   map[string]any{"type": "exec", "identity": map[string]any{"mode": "dynamic"}},
-					"resources": map[string]any{"accelerators": []any{map[string]any{"mode": "shared", "device": "/dev/dri/renderD128"}}},
-				},
-			})
-			return string(raw)
-		}(), "runtime.identity.mode=existing"},
 		{"malformed JSON", `{`, ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -661,22 +658,12 @@ func TestSystemdProjectionCLIComposeAndVM(t *testing.T) {
 		}
 	}
 	if err := os.WriteFile(filepath.Join(composeDir, "compose.yaml"),
-		[]byte("services:\n  web:\n    image: example.invalid/web:1\n"), 0o600); err != nil {
+		[]byte("services:\n  web:\n    image: example.invalid/web:1\n    volumes: [\"data:/cache\"]\nvolumes: {data: }\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(vmDir, "domain.xml"), []byte(vmDomainXML), 0o600); err != nil {
 		t.Fatal(err)
 	}
-
-	podman := writeProjectionTestTool(t, "cat\n")
-	provider := writeProjectionTestTool(t, "cat\n")
-	podlet := writeProjectionTestTool(t, `set -eu
-test "$1" = "--file"
-test "$3" = "compose"
-printf '[Network]\nNetworkName=default.network\n' > "$2/default.network"
-printf '[Volume]\nVolumeName=data.volume\n' > "$2/data.volume"
-printf '[Container]\nImage=example.invalid/web:1\nNetwork=default.network\nVolume=data.volume:/cache\n' > "$2/web.container"
-`)
 
 	document := map[string]any{
 		"schemaVersion": 3,
@@ -719,8 +706,8 @@ printf '[Container]\nImage=example.invalid/web:1\nNetwork=default.network\nVolum
 
 	root := t.TempDir()
 	args := []string{"systemd-project", "--output-dir", root, "--app-root", appRoot,
-		"--runner", "/usr/bin/nas-v2", "--systemctl", "/usr/bin/systemctl", "--uv", "/usr/bin/uv",
-		"--virsh", "/usr/bin/virsh", "--podman", podman, "--compose-provider", provider, "--podlet", podlet}
+		"--runner", "/usr/bin/nas-v2", "--systemctl", "/usr/bin/systemctl",
+		"--virsh", "/usr/bin/virsh", "--podman", "/usr/bin/podman"}
 	output := projectionOutput(t, 0, string(raw), args...)
 	var projection systemdProjection
 	if err := json.Unmarshal([]byte(output), &projection); err != nil {
@@ -728,18 +715,13 @@ printf '[Container]\nImage=example.invalid/web:1\nNetwork=default.network\nVolum
 	}
 	files := projection.Files
 
-	// Compose import: Podlet output is namespaced, relationship references are
-	// rewritten, and the bundle files land in the quadlet links.
 	requireFileContains(t, files, root, "quadlet/nas-v2-storefront-web.container",
-		"PartOf=nas-v2-storefront.target",
-		"Network=nas-v2-storefront-default.network",
-		"Volume=nas-v2-storefront-data.volume:/cache")
-	requireFileContains(t, files, root, "quadlet/nas-v2-storefront-default.network", "NetworkName=default.network")
-	requireFileContains(t, files, root, "quadlet/nas-v2-storefront-data.volume", "VolumeName=data.volume")
+		"PartOf=nas-v2-storefront.target", `Image="example.invalid/web:1"`, "Volume=nas-v2-storefront-data.volume:/cache")
+	requireFileContains(t, files, root, "quadlet/nas-v2-storefront-data.volume", "[Volume]")
 	requireFileContains(t, files, root, "units/nas-v2-storefront.target",
 		"Description=Storefront", "Requires=nas-v2-storefront-web.service")
 	if got := linkTargets(projection.Manifest.QuadletLinks); !slices.Equal(got,
-		[]string{"nas-v2-storefront-data.volume", "nas-v2-storefront-default.network", "nas-v2-storefront-web.container"}) {
+		[]string{"nas-v2-storefront-data.volume", "nas-v2-storefront-web.container"}) {
 		t.Errorf("quadlet links = %v", got)
 	}
 	if !slices.Contains(linkTargets(projection.Manifest.Links), "nas-v2-storefront.target") {

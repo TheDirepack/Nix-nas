@@ -19,7 +19,7 @@ const schema = JSON.parse(
 test("runtime choices are discovered from the canonical schema instead of app UI branches", () => {
   const runtime = schema.$defs.runtime;
   const options = variantOptions(schema, runtime);
-  assert.equal(options.length, 7);
+  assert.equal(options.length, 6);
   assert.ok(options.some((option) => option.label === "type: systemd"));
   assert.ok(options.some((option) => option.label === "type: compose"));
   assert.ok(options.some((option) => option.label === "type: oci"));
@@ -74,21 +74,20 @@ test("generic schema model contains no built-in application identifiers", () => 
 
 test("oneOf variant switching preserves compatible shared fields", () => {
   const runtime = schema.$defs.runtime;
-  const execVal = {
-    type: "exec",
+  const ociVal = {
+    type: "oci",
+    image: "example.invalid/demo:1",
     command: ["/bin/demo"],
-    environment: {FOO: "bar"},
-    workingDirectory: "/tmp",
   };
   const systemdIdx = variantOptions(schema, runtime).findIndex((o) => o.label === "type: systemd");
-  const preserved = migrateVariantValue(schema, runtime, execVal, systemdIdx);
-  // type discriminator should change to systemd, exec-specific fields removed, but no crash
+  const preserved = migrateVariantValue(schema, runtime, ociVal, systemdIdx);
+  // type discriminator should change to systemd, OCI-specific fields removed, but no crash
   assert.equal(preserved.type, "systemd");
   assert.equal(preserved.command, undefined);
-  // switching back to exec should get defaults for required fields
-  const execIdx = variantOptions(schema, runtime).findIndex((o) => o.label === "type: exec");
-  const back = migrateVariantValue(schema, runtime, preserved, execIdx);
-  assert.equal(back.type, "exec");
+  // switching back to OCI should get defaults for required fields
+  const ociIdx = variantOptions(schema, runtime).findIndex((o) => o.label === "type: oci");
+  const back = migrateVariantValue(schema, runtime, preserved, ociIdx);
+  assert.equal(back.type, "oci");
 });
 
 test("runtime discriminator oneOf keeps shared sandbox-compatible values", () => {
@@ -97,16 +96,16 @@ test("runtime discriminator oneOf keeps shared sandbox-compatible values", () =>
   service.sandbox = {mode: "strict"};
   const runtime = schema.$defs.runtime;
   const quadletIdx = variantOptions(schema, runtime).findIndex((o) => o.label === "type: quadlet");
-  const execIdx = variantOptions(schema, runtime).findIndex((o) => o.label === "type: exec");
+  const ociIdx = variantOptions(schema, runtime).findIndex((o) => o.label === "type: oci");
   const quadletVal = migrateVariantValue(
     schema,
     runtime,
-    {type: "exec", command: ["/bin/x"]},
+    {type: "oci", image: "example.invalid/x:1"},
     quadletIdx,
   );
   assert.equal(quadletVal.type, "quadlet");
-  const execVal = migrateVariantValue(schema, runtime, quadletVal, execIdx);
-  assert.equal(execVal.type, "exec");
+  const ociVal = migrateVariantValue(schema, runtime, quadletVal, ociIdx);
+  assert.equal(ociVal.type, "oci");
 });
 
 test("non-discriminator oneOf (schedule) preserves shared fields", () => {
@@ -131,11 +130,11 @@ test("non-discriminator oneOf (schedule) preserves shared fields", () => {
 
 test("obsolete branch-specific properties are removed", () => {
   const runtime = schema.$defs.runtime;
-  const execVal = {type: "exec", command: ["/bin/x"], workingDirectory: "/tmp"};
+  const ociVal = {type: "oci", image: "example.invalid/x:1", command: ["/bin/x"]};
   const systemdIdx = variantOptions(schema, runtime).findIndex((o) => o.label === "type: systemd");
-  const migrated = migrateVariantValue(schema, runtime, execVal, systemdIdx);
+  const migrated = migrateVariantValue(schema, runtime, ociVal, systemdIdx);
   assert.equal(migrated.command, undefined);
-  assert.equal(migrated.workingDirectory, undefined);
+  assert.equal(migrated.image, undefined);
   assert.equal(migrated.type, "systemd");
   assert.ok(typeof migrated.unit === "string");
 });

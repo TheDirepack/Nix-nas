@@ -10,13 +10,13 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
+	"github.com/TheDirepack/Nix-nas/go/internal/v2service"
 )
 
 type podmanNetworkProjection struct {
-	Reference  string `json:"reference"`
-	Owner      string `json:"owner"`
-	Source     string `json:"source"`
-	Dependency string `json:"dependency,omitempty"`
+	Reference string `json:"reference"`
+	Owner     string `json:"owner"`
+	Source    string `json:"source"`
 }
 
 func networkVRF(policy networkPolicy) (string, error) {
@@ -52,7 +52,7 @@ func podmanNetworkRef(id string, service networkService, policy networkPolicy, v
 		}
 		return "host", nil
 	case "isolated":
-		if !containerNetworkRuntime(service.Runtime.Type) {
+		if !v2service.ManagedBridge(true, service.Runtime.Type) {
 			return "", fmt.Errorf("isolated service %q requires a runtime with a stable V2 bridge", id)
 		}
 		if service.Workload.Kind == "session" {
@@ -93,7 +93,7 @@ func projectPodmanNetworks(effective networkEffective, firewalld bool) ([]podman
 	networks := []podmanNetworkProjection{}
 	for _, id := range effective.serviceIDs() {
 		service := effective.Services[id]
-		if !networkEnabled(service.Managed) || !containerNetworkRuntime(service.Runtime.Type) {
+		if !v2service.ManagedBridge(networkEnabled(service.Managed), service.Runtime.Type) {
 			continue
 		}
 		if !routerule.ValidID(id) {
@@ -126,13 +126,9 @@ func projectPodmanNetworks(effective networkEffective, firewalld bool) ([]podman
 		if !serviceOrTarget(owner) {
 			return nil, fmt.Errorf("isolated container service %q has an invalid owner unit", id)
 		}
-		entry := podmanNetworkProjection{
+		networks = append(networks, podmanNetworkProjection{
 			Reference: reference, Owner: owner, Source: podmanNetworkUnit(id, owner, name, vrf, !policy.externallyRoutable()),
-		}
-		if service.Runtime.Type == "compose" {
-			entry.Dependency = strings.TrimSuffix(reference, ".network") + "-network.service"
-		}
-		networks = append(networks, entry)
+		})
 	}
 	return networks, nil
 }

@@ -31,9 +31,7 @@ def generate_projection(
     *,
     output_dir: pathlib.Path,
     systemctl_bin: str,
-    uv_bin: str,
     podman_bin: str = "podman",
-    compose_provider_bin: str = "podman-compose",
     virsh_bin: str = "virsh",
 ) -> tuple[dict[pathlib.Path, bytes], dict[str, Any]]:
     runner = os.environ.get("NAS_V2_GO_BIN")
@@ -52,22 +50,15 @@ def generate_projection(
                 runner,
                 "--systemctl",
                 systemctl_bin,
-                "--uv",
-                uv_bin,
                 "--virsh",
                 virsh_bin,
                 "--podman",
                 podman_bin,
-                "--compose-provider",
-                compose_provider_bin,
-                "--podlet",
-                os.environ.get("NAS_V2_PODLET_BIN", "podlet"),
             ],
             input=json.dumps(effective),
             capture_output=True,
             text=True,
-            timeout=30
-            + 245 * sum(service["runtime"]["type"] == "compose" for service in effective["services"].values()),
+            timeout=30,
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as error:

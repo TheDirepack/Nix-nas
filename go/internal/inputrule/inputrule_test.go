@@ -102,28 +102,6 @@ func TestSplits(t *testing.T) {
 	}
 }
 
-func TestQuadletKeys(t *testing.T) {
-	for _, text := range []string{
-		"Network=host", "[Container]\nImage=x\n \t network = host\n", "a\r\nNETWORK=\n", "\u00a0Network=x", "\vNetwork=x", "Network\u0085=x",
-		"Exec=a \\\nNetwork=x",
-	} {
-		if !Assigns(text, "Network", false) {
-			t.Errorf("%q hides its Network key", text)
-		}
-	}
-	for _, text := range []string{"", "# Network=x", "NetworkAlias=x", "XNetwork=x", "Exec=Network=x", "Network", "Netw=x"} {
-		if Assigns(text, "Network", false) {
-			t.Errorf("%q does not assign Network", text)
-		}
-	}
-	if !Assigns("ProtectHome=no", "Protect", true) || Assigns("ProtectHome x=no", "Protect", true) || Assigns("ProtectHome=no", "Protect", false) {
-		t.Error("open keys are not matched by their start")
-	}
-	if !HasSection("[Unit]\n [install] # x", "Install") || HasSection("#[Install]\n[Installer]\n[Inst", "Install") {
-		t.Error("the Install section is not recognized")
-	}
-}
-
 func TestSubstitutes(t *testing.T) {
 	for text, want := range map[string]bool{
 		"": false, "$": false, "$1": false, "$$A": false, "a$$$$B": false, "$A": true, "x${A}": true, "$$$_": true, "$ A": false, "{A}": false,

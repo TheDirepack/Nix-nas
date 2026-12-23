@@ -71,7 +71,7 @@ Syncthing, NUT, TFTP, and other optional listeners are opened only when their fe
 
 ## Container network default
 
-OCI and Quadlet applications run on their own isolated Podman network unless
+OCI, Python, Quadlet and Compose applications run on their own isolated Podman network unless
 the service sets `network: {mode: host}`. A host-network container runs as
 root on the host's loopback interface and can reach every local management
 listener, so request host networking only for images you would trust as a

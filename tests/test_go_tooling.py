@@ -186,7 +186,7 @@ class GoToolingTests(unittest.TestCase):
 
     def test_v2_gobra_coverage_and_negative_controls_are_scheduled(self) -> None:
         minimum_files = {
-            "cmd/nas-v2": {"cleanup.go", "exec_runner.go"},
+            "cmd/nas-v2": {"cleanup.go"},
             "internal/v2apply": {"bundle.go", "files.go", "roots.go"},
             "internal/v2request": {
                 "blueprint.go",
@@ -222,7 +222,7 @@ class GoToolingTests(unittest.TestCase):
         go = ROOT / "go"
         expected = {
             "cmd/nas-unlock-api": {"main.go", "policy.go"},
-            "cmd/nas-v2": {"cleanup.go", "exec_runner.go"},
+            "cmd/nas-v2": {"cleanup.go"},
             "internal/cockpitapi": {"auth.go", "ids.go"},
         }
         selected = {}
@@ -243,44 +243,89 @@ class GoToolingTests(unittest.TestCase):
 
     def test_gobra_jobs_keep_consistency_checking_enabled(self) -> None:
         go = ROOT / "go"
-        expected = {"cmd/nas-v2"} | {
-            f"internal/{package}"
-            for package in (
-                "backuprule",
-                "config",
-                "firewallrule",
-                "firstrunrule",
-                "firststartrule",
-                "identityplan",
-                "identityrule",
-                "inputrule",
-                "nassecrets",
-                "opjournalrule",
-                "oplockrule",
-                "restorerule",
-                "routerule",
-                "setupkp",
-                "setuprule",
-                "staterule",
-                "txn",
-                "unlockapi",
-                "v2policy",
-                "v2request",
-                "v2service",
-            )
-        }
-        enabled = {
+        module = json.loads((go / "gobra-mod.json").read_text(encoding="utf-8"))
+        self.assertIs(module["default_job_cfg"]["check_consistency"], True)
+        # The pinned verifier reports "Local variable ... not found" for a
+        # deferred call that returns a value.
+        disabled = {
             job.parent.relative_to(go).as_posix()
             for job in go.glob("*/*/gobra.json")
-            if json.loads(job.read_text(encoding="utf-8")).get("check_consistency") is True
+            if json.loads(job.read_text(encoding="utf-8")).get("check_consistency", True) is not True
         }
-        self.assertLessEqual(expected, enabled)
+        self.assertEqual(
+            disabled,
+            {
+                "cmd/nas-setup-storage",
+                "cmd/nas-zfs",
+                "internal/hostfs",
+                "internal/secret",
+                "internal/stateio",
+                "internal/v2apply",
+            },
+        )
+
+    def test_every_unproved_assumption_is_listed(self) -> None:
+        # The register, docs/development/gobra-requirements.md, gives the reason
+        # for each. A higher count adds something the proofs take on trust.
+        expected = {
+            "cmd/nas-cockpit-api/main.go": 7,
+            "cmd/nas-cockpit-api/payload.go": 5,
+            "cmd/nas-cockpit-api/worker.go": 2,
+            "cmd/nas-keepass-setup/main.go": 1,
+            "cmd/nas-secrets/main.go": 2,
+            "cmd/nas-setup-storage/main.go": 1,
+            "cmd/nas-unlock-api/main.go": 3,
+            "cmd/nas-zfs/lifecycle.go": 1,
+            "cmd/nas-zfs/main.go": 4,
+            "internal/cmdexec/cmdexec.go": 21,
+            "internal/config/config.go": 1,
+            "internal/keepass/keepass.go": 8,
+            "internal/nassecrets/activate.go": 4,
+            "internal/nassecrets/app.go": 2,
+            "internal/stateio/authority.go": 2,
+            "internal/stateio/signature.go": 1,
+            "internal/syspath/syspath.go": 4,
+            "internal/unlockapi/server.go": 2,
+            "verification/stubs-unlock/net/ip.gobra": 1,
+            "verification/stubs/errors/errors.gobra": 1,
+            "verification/stubs/strconv/itoa.gobra": 1,
+        }
+        go = ROOT / "go"
+        escape = re.compile(r"(?m)^\s*(?://\s*@\s*|/\*@\s*)?(?:ghost\s+)?(?:trusted\s*$|assume\s|inhale\s)")
+        # A ghost function without a body is an axiom: the information-flow
+        # proofs use it to declare a value public. Every use counts as well.
+        axiom = re.compile(r"(?m)^\s*//\s*@\s*(?:ghost\s+)?func\s+(?:\([^)]*\)\s*)?(\w+)\([^{\n]*$")
+
+        def assumptions(path: pathlib.Path) -> int:
+            text = path.read_text(encoding="utf-8")
+            names = set(axiom.findall(text)) if path.suffix == ".go" else set()
+            uses = sum(len(re.findall(rf"(?m)^\s*//\s*@\s*{name}\(", text)) for name in names)
+            return len(escape.findall(text)) + len(names) + uses
+
+        found = {
+            path.relative_to(go).as_posix(): count
+            for directory in ("cmd", "internal", "verification")
+            for path in (go / directory).rglob("*")
+            if path.suffix in {".go", ".gobra"} and not path.name.endswith("_test.go")
+            if (count := assumptions(path))
+        }
+        self.assertEqual(found, expected)
+
+    def test_no_annotation_is_skipped_by_a_partial_job(self) -> None:
+        go = ROOT / "go"
+        for job in go.glob("*/*/gobra.json"):
+            if not json.loads(job.read_text(encoding="utf-8")).get("only_files_with_header"):
+                continue
+            for source in job.parent.glob("*.go"):
+                text = source.read_text(encoding="utf-8")
+                if source.name.endswith("_test.go") or re.search(r"(?m)^// \+gobra$", text):
+                    continue
+                self.assertNotRegex(text, r"(?m)^\s*(?://\s*@|/\*@)", f"{source}: Gobra never reads this annotation")
 
     def test_input_is_admitted_by_proven_grammars_not_regular_expressions(self) -> None:
         # The listed files rewrite or locate text whose result is validated afterwards.
         transformations = {
             "cmd/nas-cockpit-api/payload.go",
-            "cmd/nas-v2/compose_import.go",
             "internal/identity/syncthing.go",
             "internal/nascommon/systemd.go",
         }

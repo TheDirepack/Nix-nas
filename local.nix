@@ -18,11 +18,6 @@
   boot.loader.efi.canTouchEfiVariables = false;
 
   nas = {
-    hostPolicy = {
-      mutableLocalPasswords = true;
-      directCockpitRecovery = false;
-    };
-
     installationReady = false;
 
     configurationDir = "/etc/nixos/nixos-nas";
@@ -123,8 +118,9 @@
 
     backup = {
       enable = false;
-      repositoryFile = "/run/secrets/restic-repository";
-      passwordFile = "/run/secrets/restic-password";
+      # Root-owned 0600 files on the system disk. /run is empty after a boot.
+      repositoryFile = "/var/lib/nas-backup/restic-repository";
+      passwordFile = "/var/lib/nas-backup/restic-password";
       allowSamePoolRepository = false;
       stagingPath = "/var/lib/nas-backup/staging";
       restoreVerification = {

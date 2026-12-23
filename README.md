@@ -5,7 +5,7 @@ NixOS NAS is a NixOS-based NAS appliance that keeps storage, identity, secrets, 
 ## Features
 
 - ZFS pool management with snapshots and replication (Sanoid/Syncoid), plus Restic backups.
-- Single sign-on with MFA through Authentik.
+- Single sign-on through Authentik, which supports MFA. Turn MFA on for administrators after setup.
 - File sharing with volumes, ACLs, quotas, share links, and WebDAV through CopyParty.
 - Web administration through Cockpit and guided browser first-start setup.
 - Machine secrets in a KeePassXC database, staged under `/run` only while the system is unlocked.
@@ -24,7 +24,7 @@ Releases are **manually started** from the GitHub Actions “Merge build and rel
 
 You should be comfortable with Linux administration; NixOS basics help but are explained as they come up.
 
-1. Boot the NixOS 26.05 minimal installer, partition the OS disk, and generate `hardware-configuration.nix`.
+1. Boot the NixOS 26.11 minimal installer, partition the OS disk, and generate `hardware-configuration.nix`.
 2. Edit `local.nix` (host ID, trusted LAN interface, boot loader, recovery administrator) and run `nixos-install` from the flake target `.#nas`.
 3. Reboot and open `https://<hostname>.local/setup/`; sign in with the temporary `akadmin` Authentik password shown at the console.
 4. Complete the browser setup wizard (administrator, data disks and pool layout, KeePassXC password). Its CLI backend owns validation and privileged execution.

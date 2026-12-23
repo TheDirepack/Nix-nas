@@ -5,7 +5,8 @@
 Every retained patch needs its repaired boundary, focused regression and removal
 condition documented here. Review these conditions on every pinned input update:
 
-- Authentik: prefer the unmodified locked nixpkgs package. NAS uses the native
+- Authentik: prefer the locked nixpkgs package; only the `ak migrate`
+  launcher is changed. NAS uses the native
   importer through a checked local Django-shell adapter and route-scoped Caddy
   cookie/CSP configuration. Patch-specific fixtures are retired with the fork;
   real proxy and installed authentication/security tests remain authoritative.
@@ -42,13 +43,12 @@ NixOS default kernel and OpenZFS package select the matching ZFS module through
 the kernel package set. Keep that module and the utilities used by the initrd,
 mount guards, and backup tools on the same OpenZFS release. Review the upstream
 [Linux release status](https://www.kernel.org/) and the OpenZFS release's
-[`Linux-Maximum`](https://github.com/openzfs/zfs/blob/zfs-2.4.4/META) when
+[`Linux-Maximum`](https://github.com/openzfs/zfs/blob/zfs-2.4.5/META) when
 refreshing the reviewed Nixpkgs lock.
 
-The NixOS 26.05 release-branch revision in the lock provides Linux 6.18.64 and
-OpenZFS 2.4.4. Linux 7.3 is beyond that OpenZFS release's maximum. Linux 7.2 has
-reached end of life. Qualify both a fresh boot and a reboot after the existing
-package-upgrade rehearsal, including ZFS import and protected service readiness.
+The NixOS 26.11 release-branch revision in the lock provides Linux 6.18.70 and
+OpenZFS 2.4.5. That OpenZFS release
+supports Linux up to 7.3. Qualify both a fresh boot and a reboot, including ZFS import and protected service readiness.
 
 ## CopyParty
 
@@ -134,7 +134,7 @@ the active-scan user or suppressing the rule cannot qualify a scanner.
 
 ## Cockpit frontend
 
-The Cockpit UI uses the same React 18, PatternFly 6, esbuild, and Sass model as Cockpit Starter Kit. Direct dependency versions are exact in `cockpit/package.json`. Nix builds Cockpit and the first-run wizard from their reviewed npm lockfiles with `importNpmLock` and `buildNpmPackage`, then verifies their output with the existing build-integrity checks. Local `node_modules` and generated `dist` trees are excluded from derivation inputs. Release archives retain the compiled payload and source-hash metadata for browser qualification and source consumers; they are not the inputs to the installed frontend build. `nas-cockpit-api` remains the single privileged boundary, and backend response schemas and pure view-model tests remain mandatory.
+The Cockpit UI uses the same esbuild and Sass model as Cockpit Starter Kit, with React 19 and PatternFly 6. Direct dependency versions are exact in `cockpit/package.json`. Nix builds Cockpit and the first-run wizard from their reviewed npm lockfiles with `importNpmLock` and `buildNpmPackage`, then verifies their output with the existing build-integrity checks. CI, release builds and the Nix derivations (`nodejs_26`) use Node 26, the current LTS line, which is newer than the default `nodejs` of NixOS 26.11. Move them together. Local `node_modules` and generated `dist` trees are excluded from derivation inputs. Release archives retain the compiled payload and source-hash metadata for browser qualification and source consumers; they are not the inputs to the installed frontend build. `nas-cockpit-api` remains the single privileged boundary, and backend response schemas and pure view-model tests remain mandatory.
 
 Cockpit process results are thenables whose callbacks let thrown exceptions escape
 instead of rejecting the chained result. Assimilate them with the standard native
@@ -224,7 +224,18 @@ must remain ordered after this readiness boundary.
 
 ## Authentik upstream-package migration
 
-Use the locked upstream `pkgs.authentik`, with no source override. NAS V2 calls
+Use the locked upstream `pkgs.authentik` with one change to its `ak` launcher:
+`ak migrate` runs `lifecycle.migrate`. The launcher runs only the Django
+migrations, and since Authentik 2026.5 those fail on a new database without the
+tables that `lifecycle.migrate` creates first. `ak shell` cannot do this, because
+it needs a migrated database. Remove the change when `ak migrate` does it itself.
+
+The dedicated outpost uses the identity of the embedded outpost. Since Authentik
+2026.5 such an outpost redeems sign-in codes only over `$TMPDIR/authentik.sock`
+of the server. The server therefore keeps its sockets in `/run/authentik-server`,
+and the outpost links to that socket from its private `/tmp`.
+
+NAS V2 calls
 the native importer's validation and apply methods in the packaged Django shell
 and requires success before committing its object manifest. Generated files live
 outside native discovery; retire the old discoverable file before starting the
@@ -251,16 +262,6 @@ Upstream login accessibility findings are retained as informational evidence;
 NAS-owned accessibility requirements are unchanged. The scanner still fails
 on security warnings; classify any compatibility findings only from actual
 installed-scan evidence, never by globally disabling rules.
-
-## Upgrade qualification pin
-
-The official-ISO upgrade rehearsal pins nixpkgs revision
-`36f2e6c0b6b6de4e7269e8996cf2dbb9cb5a29ac` (NixOS 26.05, June 30,
-2026). It provides Syncthing 2.0.15, older than the reviewed lock's package.
-Keep the revision immutable so CI exercises the same old-to-new transition.
-The shared test declaration lives in `tests/vm/package-upgrade-baseline.sh`.
-Install and initialize that baseline before promoting to the reviewed lock;
-downgrading an already-migrated native database is not an upgrade rehearsal.
 
 ## Gobra verifier
 

@@ -184,16 +184,16 @@ func ComposeTarget(runtime string, hasTarget bool) (res bool) {
 	return runtime != "compose" || hasTarget
 }
 
-// Executable reports whether an exec runtime's command path is a clean
-// absolute path that names a file rather than the root directory.
+// Nobody is the user and group of a Python application that names none.
+const Nobody = 65534
+
+// PythonIdentity reports whether a Python application may run as uid and gid:
+// never as root, and as a user of its own when it writes host storage.
 //
-// @ ensures res == (syspath.CleanSpec(executable) && executable != "/")
+// @ ensures res == (0 < uid && 0 < gid && (writes ==> uid != Nobody))
 // @ decreases
-func Executable(executable string) (res bool) {
-	if _, err := syspath.NewAbs(executable); err != nil {
-		return false
-	}
-	return executable != "/"
+func PythonIdentity(uid, gid int, writes bool) (res bool) {
+	return 0 < uid && 0 < gid && (!writes || uid != Nobody)
 }
 
 /*@

@@ -33,11 +33,11 @@ does not constitute a passing installed-system run.
 
 - **T07 — custom builds and native Compose.** Build a tiny Containerfile from
    pinned offline inputs, register the resulting image through V2, and separately
-   exercise Compose-provider → Podlet → Quadlet with communicating services,
-   attachments and a route. Prove failed build/import preserves the applied
+   exercise a Compose source with services that find each other by name,
+   attachments and a route. Prove failed build or refused source preserves the applied
    generation. Decide the supported source-build interface before describing
    image-reference editing as a build service. Use the existing Podman authority.
-- **T08 — other runtime owners.** Add bounded installed exec/Python, source
+- **T08 — other runtime owners.** Add bounded installed source
    Quadlet, job and OCI-session fixtures. Use a separate virtualization-enabled
    profile for libvirt. Prove start/readiness, update, disable, remove and failure
    cleanup through production projections. Verify per-user/session separation.

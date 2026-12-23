@@ -15,15 +15,13 @@ const maxEffectiveBytes = 64 << 20
 func run(ctx context.Context, name string, args []string, input io.Reader, stdout, stderr io.Writer) int {
 	switch filepath.Base(name) {
 	case "nas-v2":
-		const usage = "usage: nas-v2 {validate|effective|plan|apply|exec-runner|readiness|platform-probe|firewalld-reconcile|nmstate-reconcile|authentik-blueprint|vm-start|vm-stop|vm-project|vm-validate|source-watches|activation-project|caddy-project|caddy-validate|portal-project|firewall-project|backup-project|backup-prepare|backup-cleanup|backup-verify|podman-networks|apply-budget|seed|session|generation|history|guard|compose-project|compose-import|quadlet-project|systemd-project|systemd-attachments|systemd-validate|systemd-reconcile|editor|control} [ARGS]"
+		const usage = "usage: nas-v2 {validate|effective|plan|apply|readiness|platform-probe|firewalld-reconcile|nmstate-reconcile|authentik-blueprint|vm-start|vm-stop|vm-project|vm-validate|source-watches|activation-project|caddy-project|caddy-validate|portal-project|firewall-project|backup-project|backup-prepare|backup-cleanup|backup-verify|podman-networks|apply-budget|seed|session|generation|history|guard|quadlet-project|systemd-project|systemd-attachments|systemd-validate|systemd-reconcile|editor|control} [ARGS]"
 		if len(args) > 0 {
 			switch args[0] {
 			case "validate", "effective", "plan", "compile-snapshot", "validate-snapshot":
 				return runOffline(args[0], args[1:], input, stdout, stderr)
 			case "apply":
 				return runManagedApply(ctx, args[1:], stdout, stderr)
-			case "exec-runner":
-				return runExecRunner(args[1:], stdout, stderr)
 			case "readiness":
 				return runReadiness(ctx, args[1:], stdout, stderr)
 			case "platform-probe":
@@ -72,12 +70,10 @@ func run(ctx context.Context, name string, args []string, input io.Reader, stdou
 				return runRollbackGuard(ctx, args[1:], stdout, stderr)
 			case "history":
 				return runHistory(ctx, args[1:], stdout, stderr)
-			case "compose-project", "compose-import":
-				return runComposeProjection(ctx, args[0], args[1:], input, stdout, stderr)
 			case "quadlet-project":
 				return runQuadletProjection(args[1:], input, stdout, stderr)
 			case "systemd-project":
-				return runSystemdProjection(ctx, args[1:], input, stdout, stderr)
+				return runSystemdProjection(args[1:], input, stdout, stderr)
 			case "systemd-validate":
 				return runSystemdValidation(ctx, args[1:], input, stderr)
 			case "systemd-reconcile":
@@ -107,7 +103,7 @@ func main() {
 	needsCancellation := false
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
-		case "apply", "readiness", "platform-probe", "firewalld-reconcile", "nmstate-reconcile", "vm-start", "vm-stop", "source-watches", "session", "history", "guard", "control", "compose-import", "caddy-validate", "vm-validate", "systemd-project", "systemd-validate", "systemd-reconcile", "backup-prepare", "backup-cleanup", "backup-verify":
+		case "apply", "readiness", "platform-probe", "firewalld-reconcile", "nmstate-reconcile", "vm-start", "vm-stop", "source-watches", "session", "history", "guard", "control", "caddy-validate", "vm-validate", "systemd-validate", "systemd-reconcile", "backup-prepare", "backup-cleanup", "backup-verify":
 			needsCancellation = true
 		}
 	}

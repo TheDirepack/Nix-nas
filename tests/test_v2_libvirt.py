@@ -230,7 +230,6 @@ class V2LibvirtTests(unittest.TestCase):
                     effective,
                     output_dir=output,
                     systemctl_bin="/run/current-system/sw/bin/systemctl",
-                    uv_bin="/nix/store/uv/bin/uv",
                     virsh_bin="/nix/store/libvirt/bin/virsh",
                 )
 

@@ -13,18 +13,13 @@
         global memory limit and does not include ZFS ARC.
       '';
     };
-    hostPolicy = {
-      mutableLocalPasswords = lib.mkOption {
-        type = lib.types.bool;
-        default = false;
-        description = "Allow runtime mutation of local Linux/PAM passwords. This is a host-wide NixOS policy and is disabled by default in the reusable module.";
-      };
-      directCockpitRecovery = lib.mkOption {
-        type = lib.types.bool;
-        default = false;
-        description = "Deprecated. Cockpit is only reachable through the Caddy reverse proxy (loopback-only listener); this option no longer exposes a direct Cockpit listener.";
-      };
-    };
+    # Older local.nix files set these. They never had an effect.
+    hostPolicy = lib.genAttrs [ "mutableLocalPasswords" "directCockpitRecovery" ] (_: lib.mkOption {
+      type = lib.types.nullOr lib.types.bool;
+      default = null;
+      visible = false;
+      description = "Has no effect.";
+    });
     installationReady = lib.mkOption {
       type = lib.types.bool;
       default = false;

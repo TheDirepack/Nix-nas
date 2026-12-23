@@ -59,13 +59,14 @@ type sessionService struct {
 	Runtime struct {
 		Type, Image, Pull, Source string
 		Command                   []string
+		pythonRuntime
 	}
 	Dependencies []sessionDependency
 	Readiness    json.RawMessage
 	Resources    sessionResources
 	Sandbox      sessionSandbox
-	Storage      []struct{ Resource, MountPath, Access string }
-	Credentials  []struct{ Credential, Use, MountPath string }
+	Storage      []struct{ Resource, MountPath, Access, Target string }
+	Credentials  []struct{ Credential, Use, MountPath, Target string }
 }
 
 type sessionDependency struct{ Service, Condition string }

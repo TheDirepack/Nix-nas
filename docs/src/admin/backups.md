@@ -32,11 +32,13 @@ Restic reads the repository from `nas.backup.repositoryFile`, a root-owned `0600
 ```nix
 nas.backup = {
   enable = true;
-  passwordFile = "/run/secrets/restic-password";
-  repositoryFile = "/run/secrets/restic-repository"; # contains e.g. rclone:gdrive:nas-backup
-  rcloneConfigFile = "/run/secrets/rclone.conf";     # only for rclone: repositories
+  passwordFile = "/var/lib/nas-backup/restic-password";
+  repositoryFile = "/var/lib/nas-backup/restic-repository"; # contains e.g. rclone:gdrive:nas-backup
+  rcloneConfigFile = "/var/lib/nas-backup/rclone.conf";     # only for rclone: repositories
 };
 ```
+
+Do not keep these files in `/run`: it is empty after every boot. A backup whose password or repository file is missing fails and raises an alert. Keep a copy of the password away from the appliance, because the backup cannot be opened without it.
 
 The job always backs up its complete profile. There is no partial or "config-only" mode.
 
@@ -47,6 +49,16 @@ The job always backs up its complete profile. There is no partial or "config-onl
 - `remote.rcloneConfigFile`: still accepted, with a warning, as `nas.backup.rcloneConfigFile`. It is valid only with `repositoryFile`.
 
 Remove any top-level `backup` block from the desired-state files. Set the Restic repository in the Nix configuration with `nas.backup.repositoryFile`.
+
+### Append-only repository
+
+An intruder with `root` on the appliance can delete every backup that the appliance can delete. To prevent that, use a repository that accepts new snapshots only, and prune it from another machine:
+
+1. Run the repository server with deletion turned off, for example `rest-server --append-only --private-repos`. For S3, use a bucket with object lock and a key that has no delete permission.
+2. Give the appliance credentials for that access only, and set `nas.backup.prune = false`. The appliance then never removes snapshots; without this setting the backup fails when it tries to prune.
+3. On the other machine, use separate credentials with full access, and run `restic forget --prune --group-by host,tags --tag nas-boot-system --keep-daily 14 --keep-weekly 8 --keep-monthly 12 --keep-yearly 3` on a schedule. Look at the list of snapshots before you prune: an intruder can add snapshots, and `forget` keeps the newest ones.
+
+ZFS snapshots on the appliance do not replace this, because `root` can destroy them. For replication, let the target pull, or give the appliance `zfs allow` permissions without `destroy` on the target.
 
 ### Status in Cockpit
 

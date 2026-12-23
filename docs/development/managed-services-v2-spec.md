@@ -12,7 +12,7 @@ Its job is to let an administrator describe an application once and have the sys
 
 - systemd;
 - Podman/Quadlet;
-- Podman Compose;
+- Compose files, translated to Quadlet;
 - direct OCI containers/sessions where dynamic runtime input makes static Quadlet unsuitable;
 - libvirt/QEMU;
 - per-service isolated Python virtual environments;
@@ -75,7 +75,7 @@ V2 compiles desired state into the systems that already own those concerns:
 | Users, groups, MFA, assignments | Authentik |
 | HTTP authentication and request authorization | Caddy + Authentik |
 | Per-user visible service routing/portal filtering | Caddy using Authentik results |
-| Service process lifetime | systemd / Podman / Compose / libvirt / application runtime |
+| Service process lifetime | systemd / Podman / libvirt / application runtime |
 | Timers | systemd timers |
 | Container networking | Podman/Netavark + firewalld |
 | Host firewall | firewalld |
@@ -433,8 +433,8 @@ Setup and secret activation therefore keep no unit lists of their own. A
 workload that fails to start is a V2 status failure, not a secret-activation
 failure.
 
-Generated workload owners (exec, Python, OCI/Quadlet, VM, Compose aggregates
-and each imported Compose container, pod, or kube unit), on-demand activation
+Generated workload owners (Python, OCI/Quadlet, VM, Compose aggregates
+and each container of a Compose application), on-demand activation
 sockets, and managed job timers are protected services. Each has
 `PartOf=nas-protected-services.target` and
 `ConditionPathExists=/run/nas-secrets/ready`. They stop with the target and
@@ -531,7 +531,7 @@ A systemd service can depend on a container, a VM can depend on a systemd servic
 
 V2 should compile the dependency graph into native systemd ordering/wrapper/target relationships where practical rather than keeping a resident dependency manager.
 
-Systemd is the preferred cross-runtime orchestration spine because Podman, Compose wrappers, libvirt actions, generated jobs, and native services can all be represented by or triggered from units.
+Systemd is the preferred cross-runtime orchestration spine because Podman, libvirt actions, generated jobs, and native services can all be represented by or triggered from units.
 
 ### 8.2 Core/platform dependencies
 
@@ -600,57 +600,49 @@ A document may adopt a unit only if the appliance does not own it. The compiler 
 
 One V2 service should have one lifecycle-owning unit. If several units represent meaningful independently ordered work, model them as separate service/job nodes or point at an appropriate systemd target.
 
-### 10.2 Generic executable
+### 10.2 Commands without a packaged unit
 
-```yaml
-runtime:
-  type: exec
-  command:
-    - /run/current-system/sw/bin/example
-    - --serve
-  workingDirectory: /var/lib/example
-  restart: on-failure
-```
+There is no runtime for a bare host command. A host program that needs a service
+is a NixOS unit, which a document adopts with `type: systemd`. Everything else
+runs in a container: `python` for a Python program, `oci` for an image.
 
-V2 materializes a generic systemd unit from data.
+### 10.3 Python application
 
-This path must support:
-
-- command and arguments;
-- working directory;
-- environment;
-- existing/dynamic identity;
-- restart policy;
-- storage;
-- credentials;
-- CPU/memory/PID limits;
-- sandboxing;
-- device/GPU ACLs.
-
-### 10.3 Isolated Python venv
-
-Each Python service gets a private venv derived from its service ID, for example:
-
-```text
-/var/lib/nas-control/venvs/<service-id>
-```
-
-The venv must never modify or share the control-plane Python environment.
-
-Example:
+A Python application is a source directory. V2 builds an image from it and runs
+that image through the same projection as an `oci` service, so storage,
+credentials, network, limits and sandbox behave the same.
 
 ```yaml
 runtime:
   type: python
-  interpreter: /run/current-system/sw/bin/python3
-  dependencies:
-    requirementsFile: /var/lib/nas-control/apps/example/requirements.lock
-    requireHashes: true
   entrypoint:
     module: example.server
 ```
 
-Requirements/project files must be constrained to the application's managed source area. One service's dependency environment cannot affect another service.
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `entrypoint` | required | `module`, or `script` as a path within the source, and `args` |
+| `source` | `/var/lib/nas-control/apps/<id>/src` | a directory below the application's own root |
+| `image` | `docker.io/library/python:3-slim` | base image; the default follows the latest stable Python |
+| `requireHashes` | `true` | `requirements.txt` must carry a hash for each package |
+| `uid`, `gid` | `65534` | never `0`; writable storage needs a `uid` of its own |
+| `environment` | empty | variables for the process |
+| `restart` | `on-failure` | `no`, `on-failure` or `always` |
+
+Dependencies come from `uv.lock` with `pyproject.toml`, or from
+`requirements.txt`. A `pyproject.toml` alone is refused, because it does not pin
+what is installed.
+
+The image is built by `nas-v2-<id>-build.service` before each start. An
+unchanged source reuses the cached layers, and the build picks up a newer base
+image if the registry can be reached. A build has 900 seconds, which the apply
+budget includes. The service ID `<id>-build` is refused next to a Python service
+`<id>`, because it would take the name of that unit. V2 watches the source: a
+change restarts the application with a new image. A link that leaves the source,
+or a file that is not regular, is refused.
+
+The container runs without capabilities and with the read-only root of the
+`strict` sandbox. The first build of an application needs a network.
 
 ### 10.4 Quadlet
 
@@ -676,7 +668,7 @@ V2 projects only generic additions such as:
 - resources;
 - sandbox policy where supported.
 
-Generated `Volume=` and `Tmpfs=` values are written verbatim: Quadlet forwards those keys to Podman without removing surrounding quotes, which Podman rejects. The projector therefore emits them unquoted and doubles `%` so systemd specifier expansion cannot rewrite a path. `AddDevice=` uses Quadlet's word-list parser and must quote each mapping to preserve spaces and embedded quotes. Keys that Quadlet does unquote (`EnvironmentFile=`, `PodmanArgs=`) and keys whose parser tolerates quoting (`Image=`, `Exec=`, `PublishPort=`) keep their existing form. Do not add quotes to verbatim keys to "escape" a path; fail closed instead if a future value cannot be represented.
+Generated `Volume=` and `Tmpfs=` values are written verbatim: Quadlet forwards those keys to Podman without removing surrounding quotes, which Podman rejects. The projector therefore emits them unquoted and doubles `%` and `$`, because systemd expands both in the generated `ExecStart=`. `AddDevice=` uses Quadlet's word-list parser and must quote each mapping to preserve spaces and embedded quotes. Keys that Quadlet does unquote (`EnvironmentFile=`, `PodmanArgs=`) and keys whose parser tolerates quoting (`Image=`, `Exec=`, `PublishPort=`) keep their existing form. Do not add quotes to verbatim keys to "escape" a path; fail closed instead if a future value cannot be represented.
 
 ### 10.5 Compose
 
@@ -686,15 +678,27 @@ runtime:
   source: /var/lib/nas-control/apps/example/compose.yaml
 ```
 
-The Compose file describes the containers. `admitCompose` checks it before the
-Compose provider reads it, in every sandbox mode: only listed fields, image
-references, named or anonymous volumes and `tmpfs`. Ports, host networking,
-bind mounts, devices, added capabilities, driver options, and `secrets` or
-`configs` are refused; the V2 document declares them.
+The Compose file describes the containers. V2 reads it into typed values
+(`cmd/nas-v2/compose_source.go`) and writes one Quadlet container
+`nas-v2-<id>-<service>` for each Compose service, and one volume
+`nas-v2-<id>-<volume>` for each named volume. No Compose provider runs.
 
-V2 generates a secondary override for generic resources/mounts/network/devices where needed.
+A field that the types do not have is refused, in every sandbox mode. That is
+so for ports, networks, bind mounts, devices, added capabilities, limits,
+driver options, `env_file`, `extends`, `include`, `secrets` and `configs`; the
+V2 document declares what they are for. Interpolation is refused, because V2 has
+no environment to take a value from. `$$` stands for `$`.
 
-Any V2 setting that targets one inner Compose service must name that target explicitly.
+- The containers share the network of the application and find each other by
+  their Compose service name. `isolated` is the default, as for `oci`.
+- `depends_on` orders the units. `service_healthy` waits for the healthcheck of
+  the other container, and `service_completed_successfully` runs it once.
+- Each container gets the sandbox and the limits of the V2 document. The strict
+  sandbox refuses a source that sets `read_only`, `cap_drop`, `security_opt` or
+  `tmpfs`.
+- Storage, credentials and accelerators name their container in `target`,
+  routes and listeners in `runtimeTarget`. A name that the source does not
+  define is refused.
 
 ### 10.6 libvirt VM
 
@@ -769,9 +773,9 @@ Supported concepts:
 
 Runtime lowering examples:
 
-- systemd/exec: device ACLs;
-- Quadlet/OCI: native device/CDI access;
-- Compose: target-scoped device/CDI override;
+- systemd: device ACLs;
+- Quadlet/OCI/Python: native device/CDI access;
+- Compose: native device/CDI access of the container that `target` names;
 - VM: explicit PCI hostdev passthrough.
 
 VM GPU requests use `passthrough` and name a PCI device. Other runtimes use
@@ -796,11 +800,19 @@ Generic service policy may include:
 - no-new-privileges;
 - runtime-specific isolation.
 
+`addCapabilities` takes only capabilities that stay inside the application
+(`capability-grant`, GOBRA-V2P-16). `CAP_NET_BIND_SERVICE`, `CAP_IPC_LOCK` and
+`CAP_SYS_NICE` are available to every runtime. Podman's default set, such as
+`CAP_CHOWN` and `CAP_SETUID`, needs a container. `CAP_NET_ADMIN` and
+`CAP_NET_RAW` need a container with `isolated` networking. No service gets
+`CAP_SYS_ADMIN`, `CAP_SYS_MODULE` or another capability that owns the host; a
+program that needs one belongs in the NixOS configuration.
+
 Do not use a generic `privileged: true` escape hatch when a narrow named host capability or specific device/capability is sufficient.
 
 Native existing services should default to `inherit` sandbox behavior so V2 does not unexpectedly rewrite carefully tuned NixOS hardening.
 
-Generated exec/Python/OCI workloads may use stricter safe defaults.
+Generated Python/OCI workloads may use stricter safe defaults.
 
 ## 13. Storage model
 
@@ -917,11 +929,16 @@ UDP. It may include the web front door (80 and 443) so a workload can reach
 Caddy, but never SSH (22) or mDNS (5353); either is rejected with
 `network-policy`.
 
-Direct OCI and Quadlet services default to `isolated`, including when a
+Podman's resolver answers on the host end of the bridge. V2 opens port 53 of the
+host to a workload that may reach other networks, and to a Compose application,
+whose containers use it to find each other. On a network without egress the
+resolver answers only for containers.
+
+Direct OCI, Python, Quadlet and Compose services default to `isolated`, including when a
 `network` block omits `mode`. Rootful containers on the host network share the
 loopback interface with control-plane listeners, so `host` must be requested
 explicitly and grants the container the same loopback reach as a root process.
-Native `exec`, `python`, and `systemd` services keep `host` as their default.
+Adopted `systemd` services keep `host` as their default.
 
 V2 may generate stable per-service Podman bridge networks and matching firewalld policy.
 

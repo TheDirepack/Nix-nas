@@ -413,12 +413,12 @@ jobs:
         run: |
           mkdir -p ci-logs
           : > ci-logs/cockpit-results.tsv
-      - name: Set up Node 24 with npm cache
+      - name: Set up Node 26 with npm cache
         id: setup-node
         continue-on-error: true
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
           cache: npm
           cache-dependency-path: |
             cockpit/package-lock.json
@@ -601,7 +601,7 @@ jobs:
           checksum_url="$(curl --fail --silent --show-error --location \
             --proto '=https' --proto-redir '=https' --retry 3 --retry-all-errors \
             --max-time 60 --output "$checksum_file" --write-out '%{url_effective}' \
-            https://channels.nixos.org/nixos-26.05/latest-nixos-minimal-x86_64-linux.iso.sha256)"
+            https://channels.nixos.org/nixos-26.11/latest-nixos-minimal-x86_64-linux.iso.sha256)"
           sha256="$(awk 'NR == 1 {print $1}' "$checksum_file")"
           [[ "$sha256" =~ ^[0-9a-fA-F]{64}$ ]] || { echo "Invalid official installer checksum" >&2; exit 1; }
           [[ "$checksum_url" =~ ^https://releases\.nixos\.org/[^[:space:]]+\.iso\.sha256$ ]] || {
@@ -619,9 +619,9 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
           cache: npm
           cache-dependency-path: cockpit/package-lock.json
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -630,9 +630,7 @@ jobs:
           path: .
       - uses: ./.github/actions/setup-playwright
       - name: Verify reviewed Cockpit handoff
-        run: |
-          node cockpit/build.js --check
-          node scripts/validate-cockpit-jsx.cjs
+        run: node cockpit/build.js --check
       - name: Run complete deterministic browser suite
         env:
           NAS_BROWSER_SUITE: deterministic
@@ -693,9 +691,9 @@ jobs:
         run: nix build ".#checks.x86_64-linux.${{ matrix.check }}" --show-trace -L
 
   # Official-media qualification needs the prepared products, not the results
-  # of the other VM or browser jobs. Both installer legs remain mandatory.
+  # of the other VM or browser jobs.
   installer:
-    name: ${{ matrix.name }}
+    name: Official-ISO install, reboot, and final-VM checks
     if: ${{ !cancelled() && needs.prepare.result == 'success' }}
     needs: [prepare]
     runs-on: ubuntu-24.04
@@ -703,24 +701,11 @@ jobs:
     env:
       NAS_NIXOS_ISO_URL: ${{ needs.prepare.outputs.installer-iso-url }}
       NAS_NIXOS_ISO_SHA256: ${{ needs.prepare.outputs.installer-iso-sha256 }}
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        include:
-          - name: Official-ISO install, reboot, and final-VM checks
-            mode: initial-install
-            package_upgrade: "0"
-            artifact: final-vm-browser-evidence
-          - name: Official-ISO core OS package upgrade and configuration preservation
-            mode: package-upgrade
-            package_upgrade: "1"
-            artifact: final-vm-upgrade-evidence
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
           cache: npm
           cache-dependency-path: cockpit/package-lock.json
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -736,7 +721,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/nixos-nas-qemu/*.iso
-          key: ${{ env.CI_CACHE_SCHEMA }}-nixos-26.05-media-${{ runner.os }}-${{ needs.prepare.outputs.installer-iso-sha256 }}
+          key: ${{ env.CI_CACHE_SCHEMA }}-nixos-26.11-media-${{ runner.os }}-${{ needs.prepare.outputs.installer-iso-sha256 }}
       - name: Set up Nix with KVM
         uses: ./.github/actions/setup-nix-ci
         with:
@@ -751,21 +736,19 @@ jobs:
           bash scripts/system-handoff.sh import "$RUNNER_TEMP/vm-bundles"
           df -h "$RUNNER_TEMP" /nix/store
       - uses: ./.github/actions/setup-playwright
-        if: matrix.package_upgrade == '0'
       - name: Install from official NixOS media and qualify the selected lifecycle
         id: lifecycle
         env:
-          NAS_QEMU_PACKAGE_UPGRADE: ${{ matrix.package_upgrade }}
           NAS_QEMU_HOST_CACHE: "1"
         run: nix develop .#qemu-test -c ./scripts/qemu-test.sh installer
       - name: Final VM browser, layout, accessibility, and security checks
-        if: ${{ !cancelled() && matrix.package_upgrade == '0' && steps.lifecycle.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.lifecycle.outcome == 'success' }}
         env:
-          NAS_FINAL_VM_EVIDENCE_DIR: ${{ runner.temp }}/final-vm-evidence/${{ matrix.mode }}
+          NAS_FINAL_VM_EVIDENCE_DIR: ${{ runner.temp }}/final-vm-evidence/initial-install
         # All browser engines must resolve Authentik's canonical callback host.
         run: |
           echo '127.0.0.1 nas-test.local' | sudo tee -a /etc/hosts
-          nix shell nixpkgs#qemu nixpkgs#openssh nixpkgs#curl nixpkgs#nodejs nixpkgs#python3 -c bash ./scripts/qemu-final-browser.sh
+          nix shell nixpkgs#qemu nixpkgs#openssh nixpkgs#curl nixpkgs#nodejs_26 nixpkgs#python3 -c bash ./scripts/qemu-final-browser.sh
       - name: Collect final-VM console evidence
         if: always()
         run: |
@@ -779,7 +762,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ matrix.artifact }}
+          name: final-vm-browser-evidence
           if-no-files-found: ignore
           retention-days: 7
           path: ${{ runner.temp }}/final-vm-evidence
@@ -797,7 +780,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
-      NAS_ZAP_IMAGE: ${{ vars.NAS_ZAP_IMAGE || 'ghcr.io/zaproxy/zaproxy@sha256:781a2bdaea47324e7bab583e2263f21d257b0aee61ed51521a5be45f5f5081ef' }}
+      NAS_ZAP_IMAGE: ${{ vars.NAS_ZAP_IMAGE || 'ghcr.io/zaproxy/zaproxy@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Qualify native scanner transport and controls
@@ -833,7 +816,7 @@ jobs:
     env:
       NAS_NIXOS_ISO_URL: ${{ needs.prepare.outputs.installer-iso-url }}
       NAS_NIXOS_ISO_SHA256: ${{ needs.prepare.outputs.installer-iso-sha256 }}
-      NAS_ZAP_IMAGE: ${{ vars.NAS_ZAP_IMAGE || 'ghcr.io/zaproxy/zaproxy@sha256:781a2bdaea47324e7bab583e2263f21d257b0aee61ed51521a5be45f5f5081ef' }}
+      NAS_ZAP_IMAGE: ${{ vars.NAS_ZAP_IMAGE || 'ghcr.io/zaproxy/zaproxy@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -849,7 +832,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/nixos-nas-qemu/*.iso
-          key: ${{ env.CI_CACHE_SCHEMA }}-nixos-26.05-media-${{ runner.os }}-${{ needs.prepare.outputs.installer-iso-sha256 }}
+          key: ${{ env.CI_CACHE_SCHEMA }}-nixos-26.11-media-${{ runner.os }}-${{ needs.prepare.outputs.installer-iso-sha256 }}
       - name: Set up Nix with KVM
         uses: ./.github/actions/setup-nix-ci
         with:

@@ -2,7 +2,7 @@
   description = "NixOS NAS 0.1.27 appliance with ZFS, Authentik, CopyParty, on-demand services, and integrated operations";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
 
     copyparty = {
       url = "github:9001/copyparty";
@@ -34,10 +34,6 @@
           ./tests/nixos/hardware-configuration.nix
           ./tests/nixos/module-consumer.nix
         ] ++ extraModules;
-      };
-      qemuSystem = nixpkgs.lib.nixosSystem {
-        system = "x86_64-linux";
-        modules = commonModules ++ [ ./tests/nixos/qemu-installed.nix ];
       };
     in
     {
@@ -72,10 +68,9 @@
         ];
       };
 
-      nixosConfigurations.nas-qemu = qemuSystem;
-
-      nixosConfigurations.nas-qemu-package-upgrade = qemuSystem.extendModules {
-        modules = [ ./tests/nixos/qemu-package-upgrade.nix ];
+      nixosConfigurations.nas-qemu = nixpkgs.lib.nixosSystem {
+        system = "x86_64-linux";
+        modules = commonModules ++ [ ./tests/nixos/qemu-installed.nix ];
       };
 
       nixosConfigurations.nas-module-consumer = mkConsumer [ ];
@@ -100,16 +95,6 @@
         let
           pkgs = mkPkgs "x86_64-linux";
           vaultwardenBundle = pkgs.vaultwarden.override { dbBackend = "sqlite"; };
-          cockpitZfsBuildPackages = pkgs.buildPackages // {
-            yarn-berry = pkgs.buildPackages.yarn-berry.override {
-              nodejs = pkgs.buildPackages.nodejs_22;
-            };
-          };
-          cockpitZfsBundle = pkgs.cockpit-zfs.override {
-            nodejs = pkgs.nodejs_22;
-            yarn-berry = pkgs.yarn-berry.override { nodejs = pkgs.nodejs_22; };
-            buildPackages = cockpitZfsBuildPackages;
-          };
           # The integration VM enables TFTP, which adds partftpy to the
           # CopyParty runtime. Keep the exported core root aligned with the
           # package used by the VM service rather than exporting an incomplete
@@ -135,7 +120,7 @@
               jq
               keepassxc
               linuxPackages.kernel
-              nodejs
+              nodejs_26
               openssh
               procps
               (python3.withPackages (pythonPackages: [ pythonPackages.selenium ]))
@@ -152,7 +137,7 @@
             ];
             identity = [ authentik postgresql vaultwardenBundle syncthing ];
             observability = [ grafana ntfy-sh ];
-            storage = [ restic sqlite cockpit-files cockpit-podman cockpitZfsBundle ];
+            storage = [ restic sqlite cockpit-files cockpit-podman cockpit-zfs ];
           };
         in {
           core = pkgs.buildEnv {
@@ -196,7 +181,7 @@
             pkgs.go
             pkgs.go-tools
             pkgs.gosec
-            pkgs.nodejs
+            pkgs.nodejs_26
             pkgs.pkg-config
             pkgs.prettier
             pkgs.pyright

@@ -31,8 +31,8 @@ def service(runtime_type: str, request: dict[str, object]) -> dict[str, object]:
         runtime = {"type": "vm", "source": "/var/lib/nas-control/apps/test/domain.xml"}
     elif runtime_type == "systemd":
         runtime = {"type": "systemd", "unit": "test.service"}
-    elif runtime_type in {"exec", "python"}:
-        runtime = {"type": runtime_type, "identity": {"mode": "existing", "user": "test"}}
+    elif runtime_type == "python":
+        runtime = {"type": "python", "entrypoint": {"module": "test"}}
     else:
         runtime = {"type": runtime_type, "image": "example.invalid/test:latest"}
     return {

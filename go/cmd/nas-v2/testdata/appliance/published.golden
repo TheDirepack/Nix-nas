@@ -67,6 +67,7 @@
       request_header Remote-Email {http.request.header.X-Authentik-Email}
       request_header Remote-UID {http.request.header.X-Authentik-Uid}
       reverse_proxy 127.0.0.1:8081 {
+        stream_timeout 8h
       }
     }
   }
@@ -98,8 +99,77 @@
       }
     }
   }
-  @v2_photos_main_path_2 path "/photos" "/photos/*"
-  handle @v2_photos_main_path_2 {
+  @v2_reports_main_path_2 path "/reports" "/reports/*"
+  handle @v2_reports_main_path_2 {
+    route {
+      request_header -Remote-User
+      request_header -Remote-Groups
+      request_header -Remote-Name
+      request_header -Remote-Email
+      request_header -Remote-UID
+      request_header -Remote-Role
+      request_header -X-Authentik-Username
+      request_header -X-Authentik-Groups
+      request_header -X-Authentik-Name
+      request_header -X-Authentik-Email
+      request_header -X-Authentik-Uid
+      request_header -X-Authentik-Jwt
+      request_header -X-Authentik-Entitlements
+      request_header -X-Authentik-Meta-Outpost
+      request_header -X-Authentik-Meta-App
+      request_header -X-Authentik-Meta-Provider
+      request_header -X-Authentik-Meta-User
+      request_header -X-Authentik-Meta-Is-Superuser
+      request_header -X-Authentik-Role
+      request_header -X-Authentik-Meta-Jwks
+      request_header -X-Authentik-Meta-Version
+      request_header -Remote-User
+      request_header -Remote-Groups
+      request_header -Remote-Name
+      request_header -Remote-Email
+      request_header -Remote-UID
+      request_header -Remote-Role
+      request_header -X-Authentik-Username
+      request_header -X-Authentik-Groups
+      request_header -X-Authentik-Name
+      request_header -X-Authentik-Email
+      request_header -X-Authentik-Uid
+      request_header -X-Authentik-Jwt
+      request_header -X-Authentik-Entitlements
+      request_header -X-Authentik-Meta-Outpost
+      request_header -X-Authentik-Meta-App
+      request_header -X-Authentik-Meta-Provider
+      request_header -X-Authentik-Meta-User
+      request_header -X-Authentik-Meta-Is-Superuser
+      request_header -X-Authentik-Role
+      request_header -X-Authentik-Meta-Jwks
+      request_header -X-Authentik-Meta-Version
+      forward_auth 127.0.0.1:1022 {
+        uri "/outpost.goauthentik.io/auth/caddy"
+        header_up X-Original-URL {http.request.scheme}://{http.request.hostport}{http.request.orig_uri}
+        header_up X-Forwarded-Proto {scheme}
+        header_up X-Forwarded-Host {http.request.hostport}
+        header_up X-Forwarded-Uri {uri}
+        copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Name X-Authentik-Email X-Authentik-Uid
+      }
+      @v2_reports_main_missing_identity not header X-Authentik-Username *
+      respond @v2_reports_main_missing_identity 403
+      @v2_reports_main_missing_capability {
+        not header_regexp X-Authentik-Groups "(^|[|])(application[.]reports[.]access|nas_admin)([|]|$)"
+      }
+      respond @v2_reports_main_missing_capability 403
+      request_header Remote-User {http.request.header.X-Authentik-Username}
+      request_header Remote-Groups {http.request.header.X-Authentik-Groups}
+      request_header Remote-Name {http.request.header.X-Authentik-Name}
+      request_header Remote-Email {http.request.header.X-Authentik-Email}
+      request_header Remote-UID {http.request.header.X-Authentik-Uid}
+      reverse_proxy 127.0.0.1:8070 {
+        stream_timeout 8h
+      }
+    }
+  }
+  @v2_photos_main_path_3 path "/photos" "/photos/*"
+  handle @v2_photos_main_path_3 {
     route {
       request_header -Remote-User
       request_header -Remote-Groups
@@ -166,6 +236,7 @@
       uri strip_prefix "/photos"
       reverse_proxy 127.0.0.1:8080 {
         header_down X-Frame-Options "DENY"
+        stream_timeout 8h
       }
     }
   }
@@ -252,6 +323,7 @@ https://office.nas.test {
       request_header Remote-Email {http.request.header.X-Authentik-Email}
       request_header Remote-UID {http.request.header.X-Authentik-Uid}
       reverse_proxy unix//run/nas-control/activate/office-main.sock {
+        stream_timeout 8h
       }
     }
   }
@@ -466,6 +538,15 @@ https://share.nas.test {
     }
   ]
 }
+-- @ROOT@/runtime/systemd/descriptors/reports.Containerfile 0644 --
+FROM docker.io/library/python:3-slim
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+WORKDIR /app
+RUN python -m pip install --no-cache-dir --root-user-action=ignore uv==0.14.0
+COPY pyproject.toml uv.lock ./
+RUN UV_PROJECT_ENVIRONMENT=/opt/venv UV_PYTHON_DOWNLOADS=never uv sync --locked --no-dev --no-install-project --no-cache
+ENV PATH=/opt/venv/bin:$PATH
+COPY --chmod=a+rX . .
 -- @ROOT@/runtime/systemd/descriptors/sensor.vm.json 0644 --
 {
   "domain": "sensor",
@@ -497,81 +578,96 @@ ConditionPathExists=/run/nas-secrets/ready
 [Container]
 Network=nas-v2-net-database.network
 Volume=/srv/scratch:/var/lib/db:rw
--- @ROOT@/runtime/systemd/quadlet/nas-v2-media-server.container 0644 --
+-- @ROOT@/runtime/systemd/quadlet/nas-v2-media-cache.container 0644 --
 [Unit]
+Description=Container cache of Managed Services V2 application media
 PartOf=nas-v2-media.target
 PartOf=nas-protected-services.target
 ConditionPathExists=/run/nas-secrets/ready
 
 [Container]
-Image=example.invalid/media:1
-# {
-#   "networks": {
-#     "nas_v2": {
-#       "external": true,
-#       "name": "nas-v2-media"
-#     }
-#   },
-#   "services": {
-#     "server": {
-#       "cpus": 0.5,
-#       "mem_limit": "3000000",
-#       "networks": [
-#         "nas_v2"
-#       ],
-#       "ports": [
-#         "9200:9200/tcp"
-#       ],
-#       "privileged": false,
-#       "read_only": true,
-#       "security_opt": [
-#         "no-new-privileges"
-#       ],
-#       "volumes": [
-#         {
-#           "target": "/tmp",
-#           "type": "tmpfs"
-#         },
-#         {
-#           "bind": {
-#             "create_host_path": false
-#           },
-#           "read_only": true,
-#           "source": "/srv/photos",
-#           "target": "/media",
-#           "type": "bind"
-#         },
-#         {
-#           "bind": {
-#             "create_host_path": false
-#           },
-#           "read_only": true,
-#           "source": "/run/nas-secrets/api-key",
-#           "target": "/run/secrets/api-key",
-#           "type": "bind"
-#         }
-#       ]
-#     },
-#     "worker": {
-#       "cpus": 0.5,
-#       "mem_limit": "3000000",
-#       "networks": [
-#         "nas_v2"
-#       ],
-#       "privileged": false,
-#       "read_only": true,
-#       "security_opt": [
-#         "no-new-privileges"
-#       ],
-#       "volumes": [
-#         {
-#           "target": "/tmp",
-#           "type": "tmpfs"
-#         }
-#       ]
-#     }
-#   }
-# }
+Image="example.invalid/cache:1"
+Pull=missing
+HealthCmd=["CMD-SHELL","cache-cli ping | grep \"PONG\""]
+HealthInterval=5s
+HealthRetries=3
+Notify=healthy
+Network=nas-v2-net-media.network
+PodmanArgs=--cpus=0.5
+Memory=3000000b
+ReadOnly=true
+NoNewPrivileges=true
+Tmpfs=/tmp
+NetworkAlias=cache
+
+[Service]
+CPUQuota=50%
+MemoryMax=3000000
+-- @ROOT@/runtime/systemd/quadlet/nas-v2-media-library.volume 0644 --
+[Unit]
+Description=Volume library of Managed Services V2 application media
+
+[Volume]
+-- @ROOT@/runtime/systemd/quadlet/nas-v2-media-migrate.container 0644 --
+[Unit]
+Description=Container migrate of Managed Services V2 application media
+PartOf=nas-v2-media.target
+PartOf=nas-protected-services.target
+ConditionPathExists=/run/nas-secrets/ready
+
+[Container]
+Image="example.invalid/media:1"
+Pull=missing
+Entrypoint=["media","migrate"]
+Volume=nas-v2-media-library.volume:/var/lib/media
+Network=nas-v2-net-media.network
+PodmanArgs=--cpus=0.5
+Memory=3000000b
+ReadOnly=true
+NoNewPrivileges=true
+Tmpfs=/tmp
+NetworkAlias=migrate
+
+[Service]
+CPUQuota=50%
+MemoryMax=3000000
+Type=oneshot
+RemainAfterExit=yes
+-- @ROOT@/runtime/systemd/quadlet/nas-v2-media-server.container 0644 --
+[Unit]
+Description=Container server of Managed Services V2 application media
+PartOf=nas-v2-media.target
+PartOf=nas-protected-services.target
+ConditionPathExists=/run/nas-secrets/ready
+Requires=nas-v2-media-cache.service
+After=nas-v2-media-cache.service
+Requires=nas-v2-media-migrate.service
+After=nas-v2-media-migrate.service
+
+[Container]
+Image="example.invalid/media:1"
+Pull=missing
+Exec="serve" "--title" "Home $$media"
+Environment="CACHE=cache:6379"
+Environment="RATE=50%%"
+Volume=nas-v2-media-library.volume:/var/lib/media
+StopTimeout=90
+Network=nas-v2-net-media.network
+PublishPort=9200:9200/tcp
+Volume=/srv/photos:/media:ro
+Volume=/run/nas-secrets/api-key:/run/secrets/api-key:ro
+PodmanArgs=--cpus=0.5
+Memory=3000000b
+ReadOnly=true
+NoNewPrivileges=true
+Tmpfs=/tmp
+NetworkAlias=server
+
+[Service]
+CPUQuota=50%
+MemoryMax=3000000
+Restart=always
+TimeoutStopSec=120
 -- @ROOT@/runtime/systemd/quadlet/nas-v2-migrate.container 0644 --
 [Unit]
 Description=Migrate
@@ -673,6 +769,18 @@ Driver=bridge
 Internal=false
 Options=isolate=strict
 NetworkDeleteOnStop=true
+-- @ROOT@/runtime/systemd/quadlet/nas-v2-net-reports.network 0644 --
+[Unit]
+Description=Managed Services V2 isolated network for reports
+PartOf=nas-v2-reports.service
+
+[Network]
+NetworkName=nas-v2-reports
+InterfaceName=nv27f26104f77a
+Driver=bridge
+Internal=false
+Options=isolate=strict
+NetworkDeleteOnStop=true
 -- @ROOT@/runtime/systemd/quadlet/nas-v2-net-retired.network 0644 --
 [Unit]
 Description=Managed Services V2 isolated network for retired
@@ -756,6 +864,47 @@ CPUQuota=150%
 MemoryHigh=1000000
 MemoryMax=2000000
 TasksMax=64
+-- @ROOT@/runtime/systemd/quadlet/nas-v2-reports.build 0644 --
+[Unit]
+Description=Image build of Managed Services V2 application reports
+PartOf=nas-protected-services.target
+ConditionPathExists=/run/nas-secrets/ready
+
+[Build]
+ImageTag=localhost/nas-v2-python-reports:latest
+Label=nas-v2-python=reports
+Pull=newer
+File=@ROOT@/runtime/systemd/descriptors/reports.Containerfile
+SetWorkingDirectory=/var/lib/nas-control/apps/reports/src
+
+[Service]
+RemainAfterExit=no
+TimeoutStartSec=900
+ExecStartPost=-/run/current-system/sw/bin/podman image prune --force --filter label=nas-v2-python=reports
+-- @ROOT@/runtime/systemd/quadlet/nas-v2-reports.container 0644 --
+[Unit]
+Description=Reports
+PartOf=nas-protected-services.target
+ConditionPathExists=/run/nas-secrets/ready
+Requires=nas-v2-database.service nas-v2-ready-database.service
+After=nas-v2-ready-database.service
+
+[Container]
+Image=nas-v2-reports.build
+Entrypoint=python
+Exec="/app/bin/reports.py" "--title" "50%% of $$HOME"
+User=1500
+Group=1500
+DropCapability=all
+Environment="REPORTS_TITLE=a \"b\" 100%%"
+Network=nas-v2-net-reports.network
+PublishPort=127.0.0.1:8070:8070/tcp
+Volume=/srv/dump:/dump:rw
+ReadOnly=true
+NoNewPrivileges=true
+
+[Service]
+Restart=on-failure
 -- @ROOT@/runtime/systemd/quadlet/nas-v2-retired.container 0644 --
 [Unit]
 Description=Retired
@@ -783,7 +932,7 @@ Options=isolate=strict
 NetworkDeleteOnStop=true
 -- @ROOT@/runtime/systemd/units/nas-protected-services.target.d/50-nas-v2.conf 0644 --
 [Unit]
-Wants=nas-v2-camera.service nas-v2-database.service nas-v2-photos.service nas-v2-ready-database.service nas-v2-ready-photos.service
+Wants=nas-v2-camera.service nas-v2-database.service nas-v2-photos.service nas-v2-ready-database.service nas-v2-ready-photos.service nas-v2-reports.service
 -- @ROOT@/runtime/systemd/units/nas-v2-activate-office-main.service 0644 --
 [Unit]
 Description=Managed Services V2 socket proxy for office.main
@@ -821,12 +970,8 @@ WantedBy=sockets.target
 Description=Media
 PartOf=nas-protected-services.target
 ConditionPathExists=/run/nas-secrets/ready
-Requires=nas-v2-media-server.service
-After=nas-v2-media-server.service
-
-[Unit]
-Requires=nas-v2-net-media-network.service
-After=nas-v2-net-media-network.service
+Requires=nas-v2-media-cache.service nas-v2-media-migrate.service nas-v2-media-server.service
+After=nas-v2-media-cache.service nas-v2-media-migrate.service nas-v2-media-server.service
 -- @ROOT@/runtime/systemd/units/nas-v2-ready-database.service 0644 --
 [Unit]
 Description=Managed Services V2 readiness gate for database
@@ -919,6 +1064,19 @@ TriggerLimitBurst=100
 
 [Install]
 WantedBy=multi-user.target
+-- @ROOT@/runtime/systemd/units/nas-v2-source-reports.path 0644 --
+[Unit]
+Description=Managed Services V2 source watch for reports
+
+[Path]
+PathChanged=/var/lib/nas-control/apps/reports/src
+PathChanged=/var/lib/nas-control/apps/reports/src/bin
+Unit=nas-managed-services-reconcile.service
+TriggerLimitIntervalSec=60
+TriggerLimitBurst=100
+
+[Install]
+WantedBy=multi-user.target
 -- @ROOT@/runtime/systemd/units/nas-v2-source-sensor.path 0644 --
 [Unit]
 Description=Managed Services V2 source watch for sensor
@@ -967,13 +1125,15 @@ WantedBy=timers.target
 -- @ROOT@/runtime/systemd/manifest.json 0644 --
 {
   "schemaVersion": 1,
-  "activationTimeoutSeconds": 1210,
+  "activationTimeoutSeconds": 1520,
   "ownedUnits": [
     "console.service",
     "nas-v2-activate-office-main.service",
     "nas-v2-activate-office-main.socket",
     "nas-v2-camera.service",
     "nas-v2-database.service",
+    "nas-v2-media-cache.service",
+    "nas-v2-media-migrate.service",
     "nas-v2-media-server.service",
     "nas-v2-media.target",
     "nas-v2-migrate.service",
@@ -983,11 +1143,13 @@ WantedBy=timers.target
     "nas-v2-ready-database.service",
     "nas-v2-ready-office.service",
     "nas-v2-ready-photos.service",
+    "nas-v2-reports.service",
     "nas-v2-retired.service",
     "nas-v2-sensor.service",
     "nas-v2-session-desk.target",
     "nas-v2-source-database.path",
     "nas-v2-source-media.path",
+    "nas-v2-source-reports.path",
     "nas-v2-source-sensor.path",
     "nas-v2-timer-nightly-0.timer",
     "nas-v2-timer-nightly-1.timer"
@@ -1001,9 +1163,11 @@ WantedBy=timers.target
     "nas-v2-photos.service",
     "nas-v2-ready-database.service",
     "nas-v2-ready-photos.service",
+    "nas-v2-reports.service",
     "nas-v2-sensor.service",
     "nas-v2-source-database.path",
     "nas-v2-source-media.path",
+    "nas-v2-source-reports.path",
     "nas-v2-source-sensor.path",
     "nas-v2-timer-nightly-0.timer",
     "nas-v2-timer-nightly-1.timer"
@@ -1032,6 +1196,7 @@ WantedBy=timers.target
     "nas-v2-ready-database.service": "@SHA256@",
     "nas-v2-ready-office.service": "@SHA256@",
     "nas-v2-ready-photos.service": "@SHA256@",
+    "nas-v2-reports.service": "@SHA256@",
     "nas-v2-retired.service": "@SHA256@",
     "nas-v2-sensor.service": "@SHA256@",
     "nas-v2-session-desk.target": "@SHA256@"
@@ -1082,6 +1247,10 @@ WantedBy=timers.target
       "source": "@ROOT@/runtime/systemd/units/nas-v2-source-media.path"
     },
     {
+      "target": "nas-v2-source-reports.path",
+      "source": "@ROOT@/runtime/systemd/units/nas-v2-source-reports.path"
+    },
+    {
       "target": "nas-v2-source-sensor.path",
       "source": "@ROOT@/runtime/systemd/units/nas-v2-source-sensor.path"
     },
@@ -1102,6 +1271,18 @@ WantedBy=timers.target
     {
       "target": "nas-v2-database.container",
       "source": "@ROOT@/runtime/systemd/quadlet/nas-v2-database.container"
+    },
+    {
+      "target": "nas-v2-media-cache.container",
+      "source": "@ROOT@/runtime/systemd/quadlet/nas-v2-media-cache.container"
+    },
+    {
+      "target": "nas-v2-media-library.volume",
+      "source": "@ROOT@/runtime/systemd/quadlet/nas-v2-media-library.volume"
+    },
+    {
+      "target": "nas-v2-media-migrate.container",
+      "source": "@ROOT@/runtime/systemd/quadlet/nas-v2-media-migrate.container"
     },
     {
       "target": "nas-v2-media-server.container",
@@ -1140,6 +1321,10 @@ WantedBy=timers.target
       "source": "@ROOT@/runtime/systemd/quadlet/nas-v2-net-photos.network"
     },
     {
+      "target": "nas-v2-net-reports.network",
+      "source": "@ROOT@/runtime/systemd/quadlet/nas-v2-net-reports.network"
+    },
+    {
       "target": "nas-v2-net-retired.network",
       "source": "@ROOT@/runtime/systemd/quadlet/nas-v2-net-retired.network"
     },
@@ -1154,6 +1339,14 @@ WantedBy=timers.target
     {
       "target": "nas-v2-photos.container",
       "source": "@ROOT@/runtime/systemd/quadlet/nas-v2-photos.container"
+    },
+    {
+      "target": "nas-v2-reports.build",
+      "source": "@ROOT@/runtime/systemd/quadlet/nas-v2-reports.build"
+    },
+    {
+      "target": "nas-v2-reports.container",
+      "source": "@ROOT@/runtime/systemd/quadlet/nas-v2-reports.container"
     },
     {
       "target": "nas-v2-retired.container",
@@ -1208,7 +1401,16 @@ WantedBy=timers.target
       "priority": -50,
       "ingress": "nv2z2a3b62b53ddb",
       "egress": "HOST",
-      "ports": [],
+      "ports": [
+        [
+          "53",
+          "tcp"
+        ],
+        [
+          "53",
+          "udp"
+        ]
+      ],
       "forwardPorts": [],
       "richRules": []
     },
@@ -1219,7 +1421,16 @@ WantedBy=timers.target
       "priority": -50,
       "ingress": "nv2z3549b0028b75",
       "egress": "HOST",
-      "ports": [],
+      "ports": [
+        [
+          "53",
+          "tcp"
+        ],
+        [
+          "53",
+          "udp"
+        ]
+      ],
       "forwardPorts": [],
       "richRules": []
     },
@@ -1230,7 +1441,16 @@ WantedBy=timers.target
       "priority": -50,
       "ingress": "nv2z3bc801a33ea8",
       "egress": "HOST",
-      "ports": [],
+      "ports": [
+        [
+          "53",
+          "tcp"
+        ],
+        [
+          "53",
+          "udp"
+        ]
+      ],
       "forwardPorts": [],
       "richRules": []
     },
@@ -1252,7 +1472,16 @@ WantedBy=timers.target
       "priority": -50,
       "ingress": "nv2z5cc3f82838ba",
       "egress": "HOST",
-      "ports": [],
+      "ports": [
+        [
+          "53",
+          "tcp"
+        ],
+        [
+          "53",
+          "udp"
+        ]
+      ],
       "forwardPorts": [],
       "richRules": []
     },
@@ -1263,7 +1492,36 @@ WantedBy=timers.target
       "priority": -50,
       "ingress": "nv2z721c9525ade2",
       "egress": "HOST",
-      "ports": [],
+      "ports": [
+        [
+          "53",
+          "tcp"
+        ],
+        [
+          "53",
+          "udp"
+        ]
+      ],
+      "forwardPorts": [],
+      "richRules": []
+    },
+    {
+      "kind": "policy",
+      "name": "nv2h7f26104f77a7",
+      "target": "DROP",
+      "priority": -50,
+      "ingress": "nv2z7f26104f77a7",
+      "egress": "HOST",
+      "ports": [
+        [
+          "53",
+          "tcp"
+        ],
+        [
+          "53",
+          "udp"
+        ]
+      ],
       "forwardPorts": [],
       "richRules": []
     },
@@ -1274,7 +1532,16 @@ WantedBy=timers.target
       "priority": -50,
       "ingress": "nv2z84a6dae49cf0",
       "egress": "HOST",
-      "ports": [],
+      "ports": [
+        [
+          "53",
+          "tcp"
+        ],
+        [
+          "53",
+          "udp"
+        ]
+      ],
       "forwardPorts": [],
       "richRules": []
     },
@@ -1285,7 +1552,16 @@ WantedBy=timers.target
       "priority": -50,
       "ingress": "nv2z89e8b9518d92",
       "egress": "HOST",
-      "ports": [],
+      "ports": [
+        [
+          "53",
+          "tcp"
+        ],
+        [
+          "53",
+          "udp"
+        ]
+      ],
       "forwardPorts": [],
       "richRules": []
     },
@@ -1406,6 +1682,17 @@ WantedBy=timers.target
     },
     {
       "kind": "policy",
+      "name": "nv2l7f26104f77a7",
+      "target": "DROP",
+      "priority": -100,
+      "ingress": "nv2z7f26104f77a7",
+      "egress": "nas-lan",
+      "ports": [],
+      "forwardPorts": [],
+      "richRules": []
+    },
+    {
+      "kind": "policy",
       "name": "nv2l84a6dae49cf0",
       "target": "DROP",
       "priority": -100,
@@ -1468,6 +1755,22 @@ WantedBy=timers.target
       "ports": [
         [
           "8090",
+          "tcp"
+        ]
+      ],
+      "forwardPorts": [],
+      "richRules": []
+    },
+    {
+      "kind": "policy",
+      "name": "nv2r7f26104f77a7",
+      "target": "DROP",
+      "priority": -50,
+      "ingress": "HOST",
+      "egress": "nv2z7f26104f77a7",
+      "ports": [
+        [
+          "8070",
           "tcp"
         ]
       ],
@@ -1575,6 +1878,30 @@ WantedBy=timers.target
     },
     {
       "kind": "policy",
+      "name": "nv2w7f26104f77a7",
+      "target": "DROP",
+      "priority": 50,
+      "ingress": "nv2z7f26104f77a7",
+      "egress": "ANY",
+      "ports": [],
+      "forwardPorts": [],
+      "richRules": [
+        {
+          "destination": "192.0.2.0/24",
+          "family": "ipv4",
+          "port": "443",
+          "protocol": "tcp"
+        },
+        {
+          "destination": "192.0.2.0/24",
+          "family": "ipv4",
+          "port": "443",
+          "protocol": "udp"
+        }
+      ]
+    },
+    {
+      "kind": "policy",
       "name": "nv2w84a6dae49cf0",
       "target": "DROP",
       "priority": 50,
@@ -1637,6 +1964,11 @@ WantedBy=timers.target
       "interface": "nv2721c9525ade",
       "kind": "zone",
       "name": "nv2z721c9525ade2"
+    },
+    {
+      "interface": "nv27f26104f77a",
+      "kind": "zone",
+      "name": "nv2z7f26104f77a7"
     },
     {
       "interface": "nv284a6dae49cf",
@@ -1801,6 +2133,26 @@ WantedBy=timers.target
     {
       "service": "photos",
       "target": "zones/nv2z84a6dae49cf0"
+    },
+    {
+      "service": "reports",
+      "target": "policies/nv2h7f26104f77a7"
+    },
+    {
+      "service": "reports",
+      "target": "policies/nv2l7f26104f77a7"
+    },
+    {
+      "service": "reports",
+      "target": "policies/nv2r7f26104f77a7"
+    },
+    {
+      "service": "reports",
+      "target": "policies/nv2w7f26104f77a7"
+    },
+    {
+      "service": "reports",
+      "target": "zones/nv2z7f26104f77a7"
     }
   ]
 }
@@ -1909,6 +2261,15 @@ entries:
       attributes:
         nasManagedCapability: true
         nasManagedService: "photos"
+  - model: authentik_core.group
+    state: present
+    identifiers:
+      name: "application.reports.access"
+    attrs:
+      is_superuser: false
+      attributes:
+        nasManagedCapability: true
+        nasManagedService: "reports"
   - model: authentik_core.group
     state: present
     identifiers:

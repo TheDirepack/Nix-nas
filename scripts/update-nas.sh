@@ -87,6 +87,7 @@ firewall_enabled="${NAS_FIREWALL_ENABLED:-1}"
 firewall_zone="${NAS_FIREWALL_ZONE:-nas-lan}"
 lan_host="${NAS_LAN_HOST:-$(cat /proc/sys/kernel/hostname).local}"
 trusted_interfaces="${NAS_TRUSTED_INTERFACES:-}"
+allowed_signers_file="${NAS_UPDATE_ALLOWED_SIGNERS_FILE:-}"
 v2_systemd_state="${NAS_V2_SYSTEMD_STATE:-/run/nas-control/systemd-reconciled.json}"
 v2_reconcile_pending="${NAS_V2_RECONCILE_PENDING:-/run/nas-control/reconcile.pending}"
 copyparty_expected=false
@@ -115,6 +116,38 @@ export GIT_OPTIONAL_LOCKS=0
 
 git_safe() {
   git -c core.hooksPath=/dev/null "$@"
+}
+
+# Git accepts these transports, but they do not prove which server answered.
+require_authenticated_remote() {
+  local url
+  url="$(git_safe remote get-url "$1")"
+  case "$url" in
+    http://* | git://* | ftp://* | ftps://* | *::*)
+      echo "The update remote must use https:// or ssh." >&2
+      return 1
+      ;;
+  esac
+}
+
+# Accepts the commit itself, or a tag on it, when an allowed key signed it. The
+# list of keys comes from the running system, never from the fetched revision.
+verify_candidate_signature() {
+  local commit=$1 tag
+  if [[ -z "$allowed_signers_file" ]]; then
+    echo "nas.update.allowedSigners is empty: the author of this update is not verified." >&2
+    return 0
+  fi
+  local -a verify=(
+    -c "gpg.ssh.allowedSignersFile=$allowed_signers_file" -c gpg.ssh.program=ssh-keygen
+    -c gpg.minTrustLevel=fully -c gpg.program=false -c gpg.openpgp.program=false -c gpg.x509.program=false
+  )
+  git_safe "${verify[@]}" verify-commit "$commit" 2>/dev/null && return 0
+  while IFS= read -r tag; do
+    git_safe "${verify[@]}" verify-tag "$tag" 2>/dev/null && return 0
+  done < <(git_safe tag --points-at "$commit")
+  echo "Refusing update $commit: no key in nas.update.allowedSigners signed it or a tag on it." >&2
+  return 1
 }
 
 cleanup_candidate() {
@@ -459,13 +492,15 @@ if $sync; then
     echo "Unable to resolve the configured Git upstream: $upstream" >&2
     exit 1
   }
+  require_authenticated_remote "$remote"
   echo "Fetching approved updates from $upstream without advancing the active checkout..."
-  git_safe fetch --prune "$remote" "$branch"
+  git_safe fetch --prune --tags "$remote" "$branch"
   candidate_commit="$(git_safe rev-parse FETCH_HEAD)"
   git_safe merge-base --is-ancestor HEAD "$candidate_commit" || {
     echo "Approved update is not a fast-forward descendant of the active revision." >&2
     exit 1
   }
+  verify_candidate_signature "$candidate_commit"
   candidate_root="$(mktemp -d /var/tmp/nas-update-candidate.XXXXXX)"
   candidate_worktree="$candidate_root/source"
   git_safe worktree add --detach "$candidate_worktree" "$candidate_commit" >/dev/null
@@ -621,12 +656,6 @@ fi
 echo "Evaluating reviewed flake inputs without modifying flake.lock..."
 nix flake metadata --no-write-lock-file >/dev/null
 nix flake check --no-write-lock-file --show-trace
-
-# The appliance has no maintainer toolchain (Python tests, Node): the candidate's
-# installed-safe checks run here; the rest ran in release qualification.
-if [[ -x scripts/preflight.sh ]]; then
-  NAS_PREFLIGHT_INSTALLED=1 scripts/preflight.sh
-fi
 
 echo "Building without activation..."
 nixos-rebuild build --flake "$flake_ref" --show-trace

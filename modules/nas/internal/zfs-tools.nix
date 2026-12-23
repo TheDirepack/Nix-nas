@@ -60,18 +60,7 @@ let
     '';
   };
 
-  # Work around NixOS/nixpkgs#530137 with Node 22.
-  cockpitZfsBuildPackages = pkgs.buildPackages // {
-    yarn-berry = pkgs.buildPackages.yarn-berry.override {
-      nodejs = pkgs.buildPackages.nodejs_22;
-    };
-  };
-  cockpitZfsBase = pkgs.cockpit-zfs.override {
-    nodejs = pkgs.nodejs_22;
-    yarn-berry = pkgs.yarn-berry.override { nodejs = pkgs.nodejs_22; };
-    buildPackages = cockpitZfsBuildPackages;
-  };
-  cockpitZfsPlugin = cockpitZfsBase.overrideAttrs (old: {
+  cockpitZfsPlugin = pkgs.cockpit-zfs.overrideAttrs (old: {
     passthru = (old.passthru or { }) // {
       # Override only the rollback command with the checkpoint wrapper.
       cockpitPath =

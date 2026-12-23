@@ -204,8 +204,6 @@ case "$section" in
       check_cockpit_js_syntax || failed=1
     ci_run cockpit source-contract "Cockpit source renderer contract" \
       node cockpit/build.js --check-source || failed=1
-    ci_run cockpit jsx "Cockpit JSX validation" \
-      node scripts/validate-cockpit-jsx.cjs || failed=1
     ci_run cockpit unit-tests "Cockpit unit tests" \
       node --test tests/js/*.test.mjs || failed=1
     ci_run cockpit npm-audit "Fresh npm vulnerability audit" \

@@ -11,8 +11,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Managed Services V2 has one file per application in `/var/lib/nas-control/services/`. One revision, one Git commit and one rollback cover all files, and a change of several files is published in one step. A new appliance starts with separate files. An existing `services.yaml` moves to the new path with its bytes, revision and history unchanged; `nas-managed-services-control split` or the Cockpit editor then gives each service its own file.
 - The Cockpit editor edits and adds one application at a time. `replace-document` takes the application name, and `remove-application` removes one.
 
+- **Breaking:** the Managed Services V2 runtime `python` runs in a container. V2 builds an image for each application from its source directory (default `/var/lib/nas-control/apps/<id>/src`) and installs the dependencies from `uv.lock` or `requirements.txt`. The base image is the latest stable Python unless `image` names another. The fields `interpreter`, `dependencies`, `identity` and `workingDirectory` are gone; `uid` and `gid` name the user. The first build of an application needs a network.
+- **Breaking:** the Managed Services V2 runtime `exec` is removed. Use `oci` or `python`, or package the program as a NixOS unit and adopt it with `systemd`. `nas-update` stops before it activates anything if the desired state still uses `exec` or an old `python` field.
+
+- **Breaking:** V2 translates a Compose file to Quadlet itself. Podman Compose, Podlet and the import cache are gone. The containers share one isolated network by default and find each other by their Compose service name. `depends_on` conditions, health checks, `restart` and stop times keep their meaning. `networks`, `network_mode`, `container_name`, `extends` and resource limits in the source are now refused; the V2 document has them.
+- Go is updated to 1.27.5 (#421) and the `golang.org/x` modules to their latest releases (#422). CopyParty is updated to 1.20.29 (#424).
+- The Cockpit page and the first-run wizard use React 19.3.1 and are built with Node 26. TypeScript and the separate JSX check are gone; the bundle build already rejects invalid JSX.
+- NUT Web GUI is updated to 0.11.0. Its new entrypoint cannot start in a read-only container without capabilities, so the unit starts the program directly.
+- The security scanner in CI is ZAP 2.17.1 with the add-ons of 2026-12-18.
+- The installer test no longer rehearses a package upgrade from an older NixOS revision.
+- Every Gobra proof job checks the consistency of the encoding, except six that the pinned verifier cannot encode (#413).
+- The appliance is built from NixOS 26.11. NixOS 26.05 gets no security fixes after 2026-12-31 (#420). `system.stateVersion` stays as it is. This moves Authentik from 2025.12 to 2026.5; an existing database is not upgraded or tested across that step.
+- `nas-update` no longer runs a script of the fetched revision as `root`, and refuses an `http://` or `git://` upstream (#240).
+
+### Added
+
+- `nas.update.allowedSigners`: SSH keys that may sign an update. `nas-update --sync` then accepts a fetched revision only with a signature of one of them on the commit or a tag (#408).
+- `nas.backup.prune`: set it to `false` for an append-only backup repository, which another machine prunes (#409).
+
 ### Security
 
+- Caddy closes a WebSocket of a route with sign-in after eight hours, so a user whose access was revoked cannot keep a Cockpit session open for longer (#407).
 - Two desired-state documents that define the same entry are rejected. The offline commands used the last one without a message.
 
 - Managed Services V2 checks what an application source may say, in every sandbox mode. `nas-update` checks all files with the new version before it activates anything, and stops with the list of refused services. `nas-v2 validate --sources` does the same check:
@@ -21,6 +40,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - VM: the domain name must be the service ID or `nas-v2-<id>`. Host devices, block devices, host directories, QEMU arguments, emulators, scripts and security labels are refused (#245).
   - Storage in or above `/boot`, `/dev`, `/etc`, `/nix`, `/proc`, `/root`, `/run`, `/sys` and the control plane cannot be attached to an application, and a service cannot run as `root` (#246).
   - `image` must be an image reference; it could add Podman options before (#247).
+- `sandbox.addCapabilities` takes only capabilities that stay inside the application. `CAP_SYS_ADMIN` and others that own the host are refused, `CAP_NET_ADMIN` and `CAP_NET_RAW` need `isolated` networking, and file capabilities need a container (#328).
 - The proxy that starts an on-demand service connects to it as `caddy` instead of `root` (#264).
 
 - Names, numbers and selectors from requests, configuration files and system output are admitted by grammars proved with Gobra instead of regular expressions. Some values are now refused: device paths with `//`, `.` or a trailing `/`; dataset names with a `.` or `..` component; interface names that start with `-`; account names that do not start with a letter, and names or addresses with control characters; host names longer than 253 characters. Refused keys in an imported Quadlet file are found with any letter case and any white space.
@@ -30,6 +50,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Serve uploaded CopyParty HTML as plain text, including files reached through existing volumes or share links.
 
 ### Fixed
+
+- A backup whose password or repository file is missing fails and raises an alert. It was skipped without a message. The shipped paths are in `/var/lib/nas-backup` instead of `/run/secrets`, which is empty after every boot (#405).
+- The UPS web interface can start. Its image tag did not exist in the registry; the image is now pinned by digest (#410).
+- `nas.hostPolicy.mutableLocalPasswords` and `directCockpitRecovery` never had an effect. They are ignored with a warning (#411).
+- Isolated containers can resolve names. The firewall blocked Podman's resolver on the bridge.
+- A `$` in a storage, credential or device path of a container is kept. systemd expanded it as a variable.
 
 - Stage Vaultwarden's native backup in the configured private Restic staging directory, including on appliances with the older Vaultwarden seed.
 

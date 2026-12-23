@@ -85,7 +85,6 @@ REQUIRED_FILES = {
     "scripts/validate-repository-data.py",
     "scripts/validate-doc-links.py",
     "scripts/validate-python-syntax.py",
-    "scripts/validate-cockpit-jsx.cjs",
     "setup/first-run.example.json",
     "cockpit/Makefile",
     "cockpit/README.md",

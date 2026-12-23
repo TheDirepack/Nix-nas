@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/firewallrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/v2service"
 )
 
 type networkPolicy struct {
@@ -40,6 +41,14 @@ type networkListener struct {
 	}
 }
 
+type networkRoute struct {
+	RuntimeTarget string
+	Target        struct {
+		Type, Host string
+		Port       int
+	}
+}
+
 type networkService struct {
 	Enabled, Managed *bool
 	Network          networkPolicy
@@ -47,13 +56,7 @@ type networkService struct {
 	Runtime          struct{ Type string }
 	Workload         struct{ Kind string }
 	Listeners        map[string]networkListener
-	Routes           map[string]struct {
-		RuntimeTarget string
-		Target        struct {
-			Type, Host string
-			Port       int
-		}
-	}
+	Routes           map[string]networkRoute
 }
 
 type networkEffective struct {
@@ -94,10 +97,6 @@ func (policy networkPolicy) needsIsolationFirewall(service networkService) bool 
 
 func networkEnabled(flag *bool) bool {
 	return flag == nil || *flag
-}
-
-func containerNetworkRuntime(runtime string) bool {
-	return runtime == "oci" || runtime == "quadlet" || runtime == "compose"
 }
 
 func (effective networkEffective) requiresFirewall() (bool, error) {
@@ -370,7 +369,7 @@ func (projection *nativeFirewallProjection) serveIsolated(id, lanZone string, se
 	if !networkEnabled(service.Managed) {
 		return fmt.Errorf("unmanaged isolated service %q has no V2-owned bridge to receive firewalld policy", id)
 	}
-	if !containerNetworkRuntime(service.Runtime.Type) {
+	if !v2service.ManagedBridge(true, service.Runtime.Type) {
 		return fmt.Errorf("isolated service %q requires a runtime with a stable V2 bridge", id)
 	}
 	listeners, _, err := service.firewallListeners(false)
@@ -390,7 +389,12 @@ func (projection *nativeFirewallProjection) serveIsolated(id, lanZone string, se
 		return err
 	}
 	host := projectedPolicy(firewallName("h", id), "DROP", -50, zone, "HOST")
-	for _, port := range uniquePorts(policy.AllowedHostPorts) {
+	allowed := policy.AllowedHostPorts
+	if policy.externallyRoutable() || service.Runtime.Type == "compose" {
+		// Podman's resolver answers on the bridge address of the host.
+		allowed = append([]int{53}, allowed...)
+	}
+	for _, port := range uniquePorts(allowed) {
 		if port < 1 || port > 65535 {
 			return errors.New("allowedHostPorts values are invalid")
 		}

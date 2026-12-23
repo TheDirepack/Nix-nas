@@ -20,10 +20,6 @@ type systemdAttachmentInput struct {
 		Required *bool
 	}
 	Service struct {
-		Runtime struct {
-			Type     string
-			Identity struct{ Mode string }
-		}
 		Sandbox     struct{ Mode string }
 		Storage     []struct{ Resource, MountPath, Access string }
 		Credentials []struct{ Credential, Use, MountPath string }
@@ -70,11 +66,6 @@ func systemdAttachmentLiteral(value, field string) (string, error) {
 	return strings.ReplaceAll(value, "%", "%%"), nil
 }
 
-func (input systemdAttachmentInput) dynamicIdentity() bool {
-	return (input.Service.Runtime.Type == "exec" || input.Service.Runtime.Type == "python") &&
-		input.Service.Runtime.Identity.Mode == "dynamic"
-}
-
 func (input systemdAttachmentInput) protectedHome(destination, label string) error {
 	if input.Service.Sandbox.Mode == "strict" {
 		for _, root := range []string{"/home", "/root", "/run/user"} {
@@ -108,9 +99,6 @@ func (input systemdAttachmentInput) storageLines(lines []string) ([]string, erro
 		case "read":
 			lines = append(lines, "BindReadOnlyPaths="+bind)
 		case "write":
-			if input.dynamicIdentity() {
-				return nil, errors.New("writable host storage requires runtime.identity.mode=existing; refusing DynamicUser writable bind")
-			}
 			lines = append(lines, "BindPaths="+bind)
 		default:
 			return nil, fmt.Errorf("unsupported storage access mode %q", attachment.Access)
@@ -182,9 +170,6 @@ func (input systemdAttachmentInput) credentialLines(lines []string) ([]string, e
 func (input systemdAttachmentInput) acceleratorLines(lines []string) ([]string, error) {
 	if len(input.Service.Resources.Accelerators) == 0 {
 		return lines, nil
-	}
-	if input.dynamicIdentity() {
-		return nil, errors.New("generated host workloads with GPU access require runtime.identity.mode=existing")
 	}
 	lines = append(lines, "DevicePolicy=closed")
 	seen := map[string]bool{}

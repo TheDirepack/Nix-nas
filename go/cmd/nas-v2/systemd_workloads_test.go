@@ -66,40 +66,6 @@ func TestActivationSocketsCarryTheProtectedScope(t *testing.T) {
 	}
 }
 
-func TestExecDescriptorLoadsAsACredential(t *testing.T) {
-	var service systemdService
-	service.Workload.Kind = "daemon"
-	service.Runtime.Type = "exec"
-	service.Runtime.Command = []string{"/bin/sh", "-c"}
-	service.Runtime.Identity.Mode = "dynamic"
-	var unit []string
-	rendered, _, err := renderProcessUnit("demo", service, unit, nil,
-		systemdProjectionOptions{runner: "/run/nas-v2/bin/nas-v2"},
-		"/run/nas-control/systemd/descriptors/demo.exec.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := string(rendered)
-	// Sealed generations are unreadable to the workload identity, so systemd
-	// loads the descriptor as root; LoadCredential= does not unquote its value.
-	credential := "LoadCredential=" + execDescriptorID + ":/run/nas-control/systemd/descriptors/demo.exec.json"
-	if !slices.Contains(strings.Split(text, "\n"), credential) {
-		t.Errorf("exec unit omitted %q:\n%s", credential, text)
-	}
-	var execStart string
-	for line := range strings.SplitSeq(text, "\n") {
-		if strings.HasPrefix(line, "ExecStart=") {
-			execStart = line
-		}
-	}
-	if !strings.HasSuffix(execStart, " --config %d/"+execDescriptorID) {
-		t.Errorf("ExecStart did not point at the credential: %q", execStart)
-	}
-	if strings.Contains(execStart, "descriptors/demo.exec.json") {
-		t.Errorf("ExecStart still names the generation path: %q", execStart)
-	}
-}
-
 func sp(value string) *string { return &value }
 
 // protectedScopeFixture compiles a desired document covering every generated
@@ -113,12 +79,6 @@ func protectedScopeFixture(t *testing.T) (string, systemdProjection) {
 	}
 	root := t.TempDir()
 	appRoot := filepath.Join(root, "apps")
-	if err := os.MkdirAll(filepath.Join(appRoot, "agent"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(appRoot, "script"), 0o700); err != nil {
-		t.Fatal(err)
-	}
 	document, err := v2spec.Parse(fmt.Appendf(nil, `
 schemaVersion: 3
 storageResources:
@@ -128,14 +88,6 @@ storageResources:
     scope: instance
     stateClass: authoritative
 services:
-  agent:
-    name: Exec daemon
-    workload: {kind: daemon, activation: persistent}
-    runtime: {type: exec, command: ["/bin/true"]}
-  script:
-    name: Python daemon
-    workload: {kind: daemon, activation: persistent}
-    runtime: {type: python, entrypoint: {module: "http.server"}}
   native:
     name: Native daemon
     workload: {kind: daemon, activation: persistent}
@@ -148,7 +100,7 @@ services:
   job:
     name: Scheduled job
     workload: {kind: job, schedules: [{calendar: daily}]}
-    runtime: {type: exec, command: ["/bin/true"]}
+    runtime: {type: oci, image: example.invalid/job:1}
 `, root))
 	if err != nil {
 		t.Fatal(err)
@@ -162,10 +114,10 @@ services:
 	if err != nil {
 		t.Fatal(err)
 	}
-	projection, err := projectSystemd(t.Context(), raw, systemdProjectionOptions{
+	projection, err := projectSystemd(raw, systemdProjectionOptions{
 		output: output, appRoot: appRoot, runner: "/run/nas-v2/bin/nas-v2",
-		systemctl: "/usr/bin/systemctl", uv: "/run/current-system/sw/bin/uv",
-		virsh: "/run/current-system/sw/bin/virsh",
+		systemctl: "/usr/bin/systemctl",
+		virsh:     "/run/current-system/sw/bin/virsh",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -187,12 +139,8 @@ func assertProtectedScope(t *testing.T, label, text string) {
 	}
 }
 
-func TestGeneratedOwnersTimersAndQuadletCarryTheProtectedScope(t *testing.T) {
+func TestGeneratedTimersAndQuadletCarryTheProtectedScope(t *testing.T) {
 	output, projection := protectedScopeFixture(t)
-	for _, unit := range []string{"nas-v2-agent.service", "nas-v2-script.service"} {
-		text := string(projection.Files[filepath.Join(output, "units", unit)])
-		assertProtectedScope(t, unit, unitSection(text, "[Service]"))
-	}
 	timer := string(projection.Files[filepath.Join(output, "units", "nas-v2-timer-job-0.timer")])
 	assertProtectedScope(t, "managed timer", unitSection(timer, "[Timer]"))
 	container := string(projection.Files[filepath.Join(output, "quadlet", "nas-v2-box.container")])

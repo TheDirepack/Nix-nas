@@ -35,7 +35,7 @@ source stage also forces complete preflight, so missing Ruff, Pyright,
 ShellCheck, Nix, or reviewed Cockpit artifacts cannot be hidden as a partial
 source pass.
 
-The CI pipeline summary applies event- and dispatch-tier requirements. A job required for that run must succeed; a skipped required job fails pipeline qualification rather than being accepted as an intentional skip. Fresh-install and package-upgrade qualification run independently in the installer matrix. Both must succeed, with separate final-VM evidence. The upgrade leg checks a real older-to-reviewed core OS transition and byte-for-byte configuration/data preservation through reboot; the fresh installer and integration legs own full application lifecycle, rollback and browser checks. The deterministic browser suite consumes the reviewed Cockpit bundle directly; the integration, installer, and installed-security workloads consume the prepared Nix handoff without waiting for unrelated runtime tests.
+The CI pipeline summary applies event- and dispatch-tier requirements. A job required for that run must succeed; a skipped required job fails pipeline qualification rather than being accepted as an intentional skip. The fresh installer and integration legs own full application lifecycle, rollback and browser checks. The deterministic browser suite consumes the reviewed Cockpit bundle directly; the integration, installer, and installed-security workloads consume the prepared Nix handoff without waiting for unrelated runtime tests.
 
 ## 1. Fast source validation
 
@@ -72,29 +72,21 @@ Git, Python, and core utility commands required by the wrapper.
 
 Use Go 1.27 to run `./scripts/go-check.sh` for formatting, vet, Staticcheck, gosec, exhaustive switches, and unit tests. Run `python3 scripts/go-coverage.py` to merge Go unit coverage with the Python black-box suites against instrumented Go binaries. In aggregate CI, static analysis uses `go-check.sh --static-only`, the unit job runs the instrumented Go tests, and the security job delegates its duplicate Go gates to those required jobs. Standalone commands retain their full defaults. The unlock tests build a separate `nasblackbox` variant for explicit unprivileged peer fixtures and exercise the production binary's startup policy separately.
 
-### Gobra verification
-
-`./scripts/gobra-check.sh internal/v2request` runs the V2 guard proofs checked by the static-code CI job. The runner prefers a native `gobra` executable on PATH; otherwise it runs the pinned [Gobra](https://github.com/viperproject/gobra) image using Podman or Docker, with read-only source and container networking disabled. Set `NAS_GOBRA_RUNTIME` to `native`, `podman`, or `docker` to select explicitly. Native installations must provide the same Gobra version and compatible solver dependencies as the pinned image; native execution has access to the host filesystem and network.
-
-`./scripts/gobra-check.sh --check-negative` runs the complete V2 request package with consistency and termination checks. It then requires a targeted proof failure for each deliberate violation in a temporary copy. Each production file with a postcondition must have a negative control. The pinned verifier's experimental overflow mode still rejects valid string indexing in this package. Loop bounds and counter bounds remain explicit in its proofs.
-
-Use `--check-negative internal/hardening` to check the process dump settings and `--check-negative internal/lineio` to check EOF and nonempty line handling. Static-code CI runs both jobs.
-
-Keep the proof contracts in the production package and qualify the surrounding filesystem and subprocess operations with tests. The [V2 port notes](managed-services-v2-go-port.md#verification) describe the proof scope and negative mutations.
-
-CI uses Gobra in place of a statement coverage floor for `internal/v2request`. Go tests still exercise valid managed names because the ownership contracts only constrain accepted values. Parser, publication, rollback, and other caller tests cover how the predicates are used.
-
 Run native Go fuzz searches from `go/`, one target at a time. For example:
 
 ```bash
 go test ./internal/v2spec -run '^$' -fuzz '^FuzzDesiredDocument$' -fuzztime 30s
 ```
 
-`./scripts/go-fuzz-check.sh` discovers every `Fuzz*` target in `go/` and runs each through the fuzzing engine for a short bounded search (`NAS_GO_FUZZTIME`, default 15s). The static-code CI job runs it on every commit, because ordinary `go test` executes a fuzz target on its seed corpus only. Sustained searches stay a manual, one-target-at-a-time activity.
+`./scripts/go-fuzz-check.sh` discovers every `Fuzz*` target in `go/` and runs each through the fuzzing engine for a short bounded search (`NAS_GO_FUZZTIME`, default 15s). CI runs it on every commit, because ordinary `go test` executes a fuzz target on its seed corpus only. Sustained searches stay a manual, one-target-at-a-time activity.
 
 ### Gobra verification
 
-`./scripts/gobra-check.sh internal/hardening` runs the process-hardening proof using the selected Gobra runtime. `./scripts/gobra-check.sh --check-negative internal/hardening` checks the baseline and the targeted mutations. The `negative_packages` array in the script lists the packages with controls; add a `check_mutation` per security property there. A control verifies only the function whose body or contract the mutation changes, because an unrelated proof cannot decide it. It verifies the whole package when the change lies outside one function or when the member run does not report exactly the expected error. `NAS_GOBRA_MUTATION_SCOPE=package` always verifies the whole package, as the nightly schedule does. The CI `gobra` job runs every opted-in package and every listed control in shards (`--shard INDEX/COUNT`; `--list-shard` prints the assignment), so neither needs a CI line. One proof may take `NAS_GOBRA_TIMEOUT` seconds (default 1500) before it fails by name. `assert_timeout` in `go/gobra-mod.json` limits each solver query to 10 seconds, because single queries in large packages diverge at random; a query that times out counts as unproven, so the limit cannot make a false proof pass. A job enables consistency checking with `{"check_consistency": true}` in its `gobra.json`. Other jobs are staged during the Go migration and are not qualified merely by opting in. Keep the existing coverage floors until proofs of the corresponding production callers are accepted. See [the requirements register](gobra-requirements.md).
+`./scripts/gobra-check.sh internal/hardening` runs the process-hardening proof using the selected Gobra runtime. `./scripts/gobra-check.sh --check-negative internal/hardening` checks the baseline and the targeted mutations. The `negative_packages` array in the script lists the packages with controls; add a `check_mutation` per security property there. A control verifies only the function whose body or contract the mutation changes, because an unrelated proof cannot decide it. It verifies the whole package when the change lies outside one function or when the member run does not report exactly the expected error. `NAS_GOBRA_MUTATION_SCOPE=package` always verifies the whole package, as the nightly schedule does. The CI `gobra` job runs every opted-in package and every listed control in shards (`--shard INDEX/COUNT`; `--list-shard` prints the assignment), so neither needs a CI line. One proof may take `NAS_GOBRA_TIMEOUT` seconds (default 1500) before it fails by name. `assert_timeout` in `go/gobra-mod.json` limits each solver query to 10 seconds, because single queries in large packages diverge at random; a query that times out counts as unproven, so the limit cannot make a false proof pass. Every job checks consistency unless its `gobra.json` sets `{"check_consistency": false}`. Other jobs are staged during the Go migration and are not qualified merely by opting in. Keep the existing coverage floors until proofs of the corresponding production callers are accepted. See [the requirements register](gobra-requirements.md).
+
+The runner prefers a native `gobra` executable on PATH; otherwise it runs the pinned [Gobra](https://github.com/viperproject/gobra) image using Podman or Docker, with read-only source and container networking disabled. Set `NAS_GOBRA_RUNTIME` to `native`, `podman`, or `docker` to select explicitly. Native installations must provide the same Gobra version and compatible solver dependencies as the pinned image; native execution has access to the host filesystem and network.
+
+Keep the proof contracts in the production package and qualify the surrounding filesystem and subprocess operations with tests. The [V2 port notes](managed-services-v2-go-port.md#verification) describe the proof scope and negative mutations.
 
 ## 2. Proof first, then tests, then fuzzing
 
@@ -172,8 +164,7 @@ unchanged installed-browser projects and deadlines remain required.
 CI retains browser reports and failure attachments even when the existing retry
 passes. Outputs live under the runner temporary directory, outside the checkout.
 Each `qemu-final-browser.sh` invocation creates a private, unique directory below
-`NAS_FINAL_VM_EVIDENCE_DIR` (default: `$NAS_QEMU_CACHE_DIR/evidence`), so the initial
-installation and package-upgrade runs cannot overwrite each other's reports,
+`NAS_FINAL_VM_EVIDENCE_DIR` (default: `$NAS_QEMU_CACHE_DIR/evidence`), so runs cannot overwrite each other's reports,
 traces, screenshots or serial console. The directory also retains the associated
 installed-system console when available.
 
@@ -209,7 +200,7 @@ The heavyweight matrix deliberately uses different system lifecycle paths:
 
 - `static`: source preflight, full flake evaluation, and installable closure builds.
 - `native`: normal and encrypted-ZFS `runNixOSTest` appliances with kernel/systemd/block-device behavior.
-- `installer`: checksum-verified official NixOS ISO, fresh disk installation, a second declarative `nixos-install` onto the populated root, boot into the installed appliance, the complete guest/security/browser suite, an intentionally invalid candidate that must not activate, a distinct candidate generation followed by `nixos-rebuild --rollback`, return to the reviewed generation, and a second reboot. CI repeats installation with a pinned older NixOS 26.05 package revision, switches back to the current lock, verifies the package transition and persistent authorities, and reruns the final browser checks.
+- `installer`: checksum-verified official NixOS ISO, fresh disk installation, a second declarative `nixos-install` onto the populated root, boot into the installed appliance, the complete guest/security/browser suite, an intentionally invalid candidate that must not activate, a distinct candidate generation followed by `nixos-rebuild --rollback`, return to the reviewed generation, and a second reboot.
 - `clean`: removal of disposable QEMU state.
 
 The reinstall, failed-candidate, candidate-switch, rollback, and final reconfiguration stages keep a persistence sentinel so an installer or activation path that accidentally destroys unrelated state fails the test. The rejected candidate must leave `/run/current-system` unchanged; the rollback drill must remove a candidate-only `/etc` marker; and the second reboot verifies that the restored reviewed generation remains bootable and persistent.

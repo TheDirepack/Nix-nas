@@ -94,13 +94,14 @@ let
         src = source;
         filter = path: type: !(builtins.elem (baseNameOf path) [ "node_modules" "dist" ]);
       };
-      stagedSource = pkgs.runCommandNoCC "${name}-source" { } ''
+      stagedSource = pkgs.runCommand "${name}-source" { } ''
         mkdir -p "$out"
         cp -R ${frontendSource}/. "$out/"
         chmod -R u+w "$out"
         cp ${../../../scripts/frontend-build-integrity.cjs} "$out/frontend-build-integrity.cjs"
       '';
     in pkgs.buildNpmPackage {
+      nodejs = pkgs.nodejs_26;
       pname = name;
       version = pkgs.lib.removeSuffix "\n" (builtins.readFile ../../../VERSION);
       src = stagedSource;

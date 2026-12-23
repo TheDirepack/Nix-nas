@@ -21,6 +21,7 @@
 
 # Storage and services
 
+- [Managed applications](admin/applications.md)
 - [CopyParty](admin/copyparty.md)
 - [Syncthing](admin/syncthing.md)
 - [Storage installation and recovery](admin/storage-recovery.md)

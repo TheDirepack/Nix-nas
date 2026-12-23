@@ -19,7 +19,6 @@ from tests.v2_reference import nas_v2_editor as editor  # noqa: E402
 def runtime_cases() -> dict[str, dict]:
     return {
         "systemd": {"type": "systemd", "unit": "demo.service"},
-        "exec": {"type": "exec", "command": ["/bin/true"]},
         "python": {"type": "python", "entrypoint": {"module": "demo.main"}},
         "quadlet": {"type": "quadlet", "source": "/var/lib/nas-control/apps/demo/demo.container"},
         "compose": {"type": "compose", "source": "/var/lib/nas-control/apps/demo/compose.yaml"},

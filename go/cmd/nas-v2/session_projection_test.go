@@ -55,8 +55,8 @@ func runSessionSystemdProjection(t *testing.T, effective map[string]any, output 
 	if err != nil {
 		t.Fatal(err)
 	}
-	projection, err := projectSystemd(t.Context(), raw, systemdProjectionOptions{
-		output: output, systemctl: "/usr/bin/systemctl", compose: composeNativeTools{podman: "/usr/bin/podman"},
+	projection, err := projectSystemd(raw, systemdProjectionOptions{
+		output: output, systemctl: "/usr/bin/systemctl", podman: "/usr/bin/podman",
 	})
 	if err != nil {
 		return projection, err
@@ -79,11 +79,6 @@ func readSessionProjection(t *testing.T, effective map[string]any, output string
 	var descriptor sessionDescriptor
 	if err := json.Unmarshal(data, &descriptor); err != nil {
 		t.Fatal(err)
-	}
-	for _, field := range []string{`"python"`, `"runner"`} {
-		if strings.Contains(string(data), field) {
-			t.Errorf("unexpected field %s in descriptor: %s", field, data)
-		}
 	}
 	return projection, descriptor
 }

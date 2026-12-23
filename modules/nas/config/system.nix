@@ -97,12 +97,12 @@ in
     # start. The SSO service is the sole Cockpit listener.
     systemd.sockets.cockpit.enable = false;
 
-    services.journald.extraConfig = ''
-      Storage=persistent
-      SystemMaxUse=2G
-      MaxRetentionSec=30day
-      Compress=yes
-    '';
+    services.journald.settings.Journal = {
+      Storage = "persistent";
+      SystemMaxUse = "2G";
+      MaxRetentionSec = "30day";
+      Compress = true;
+    };
     # The loopback guard protects local authority, not network exposure, so it
     # stays on when the operator disables the NAS firewall.
     networking.nftables.enable = lib.mkIf (cfg.networking.firewall.enable || loopbackClientGuards != [ ]) true;

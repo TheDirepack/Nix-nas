@@ -14,7 +14,7 @@ Have everything on this list before starting:
 - One boot disk for the operating system, plus separate, empty data disks for storage. Setup erases the data disks you select and never touches the others.
 - A second computer on the same LAN with a web browser.
 - The release source archive (`Nix OS NAS <version> source.zip`) or a `git clone` of the repository at the release tag, reachable from the installer environment (for example by `scp` from the second computer, or by downloading it on the installer).
-- The NixOS **26.05** minimal installer image for `x86_64-linux`, from [nixos.org/download](https://nixos.org/download/) (the tested image is `https://channels.nixos.org/nixos-26.05/latest-nixos-minimal-x86_64-linux.iso`; verify it against the `.sha256` file published next to it), written to a USB stick. Boot it in the same firmware mode you want to install: UEFI uses systemd-boot, legacy BIOS uses GRUB.
+- The NixOS **26.11** minimal installer image for `x86_64-linux`, from [nixos.org/download](https://nixos.org/download/) (the tested image is `https://channels.nixos.org/nixos-26.11/latest-nixos-minimal-x86_64-linux.iso`; verify it against the `.sha256` file published next to it), written to a USB stick. Boot it in the same firmware mode you want to install: UEFI uses systemd-boot, legacy BIOS uses GRUB.
 - Internet access from the installer. The install downloads the whole appliance from the NixOS binary cache and the flake inputs from GitHub.
 - An administrator SSH public key (for recovery access while the NAS is locked).
 - Somewhere offline, such as paper or an encrypted note, to record recovery material.
@@ -241,7 +241,7 @@ After the reboot the NAS is **locked** by design: only Authentik sign-in and the
 `nas.installationReady = true` is the strict production gate. It is not needed to run the appliance, and enabling it before setup breaks setup: its boot-time input check requires the KeePass database file to exist before the protected services start, and it requires `nas.zfsImportAtBoot = true` for a pool that setup has not created yet. Enable it only when all of this is true, then rebuild with `sudo nixos-rebuild switch --flake /etc/nixos/nixos-nas#nas`:
 
 - `networking.hostId` is a unique value other than the placeholder, `nas.trustedInterfaces` is set, a root filesystem and boot loader are declared, and `nas.zfsImportAtBoot = true`.
-- Backups are configured deliberately: an off-pool Restic repository (`nas.backup.enable = true` with `nas.backup.repositoryFile` and `nas.backup.passwordFile` pointing at private files that exist at boot; the shipped default paths are under `/run/secrets`, which is empty after every boot) or `nas.zfsReplication.enable`. See [Backups](backups.md#off-pool-repository).
+- Backups are configured deliberately: an off-pool Restic repository (`nas.backup.enable = true` with `nas.backup.repositoryFile` and `nas.backup.passwordFile` naming private files that exist at boot, by default in `/var/lib/nas-backup`) or `nas.zfsReplication.enable`. See [Backups](backups.md#off-pool-repository).
 - Recovery access exists: an administrator SSH key in Nix (Phase 3), or `nas.hostPolicy.consoleRecoveryVerified = true` after you tested console/KVM recovery.
 - If you turned ZFS encryption off, `nas.zfsEncryption.acknowledgeUnencrypted = true`.
 

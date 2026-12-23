@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,7 +25,6 @@ type sourceWatchService struct {
 	Enabled *bool
 	Runtime struct {
 		Type, Source string
-		Dependencies struct{ RequirementsFile *string }
 	}
 }
 
@@ -43,7 +43,9 @@ func beneathPath(root, path string) bool {
 	return err == nil && filepath.IsLocal(relativePath)
 }
 
-func managedSource(root, serviceID, value string) (string, error) {
+// managedPath admits an application source of one kind: a directory with
+// fs.ModeDir, a regular file with 0.
+func managedPath(root, serviceID, value string, kind fs.FileMode) (string, error) {
 	unavailable := fmt.Errorf("managed source for service %q must exist beneath its managed app root", serviceID)
 	safe, err := syspath.NewAbs(value)
 	if err != nil || !beneathPath(root, safe.String()) {
@@ -58,8 +60,12 @@ func managedSource(root, serviceID, value string) (string, error) {
 	if err != nil {
 		return "", unavailable
 	}
-	if !info.Mode().IsRegular() {
-		return "", fmt.Errorf("managed source for service %q must name a file", serviceID)
+	if info.Mode().Type() != kind {
+		name := "file"
+		if kind == fs.ModeDir {
+			name = "directory"
+		}
+		return "", fmt.Errorf("managed source for service %q must name a %s", serviceID, name)
 	}
 	return safe.String(), nil
 }
@@ -156,23 +162,21 @@ func sourceWatchUnits(root string, services map[string]sourceWatchService) (map[
 		if !routerule.ValidID(id) {
 			return nil, errors.New("invalid managed source service ID")
 		}
-		var source string
+		serviceRoot := filepath.Join(root, id)
+		var configured string
+		var paths []string
+		var err error
 		switch service.Runtime.Type {
 		case "compose", "vm", "quadlet":
-			source = service.Runtime.Source
-			if source == "" {
-				return nil, fmt.Errorf("runtime source for service %q is missing", id)
-			}
+			configured, err = managedPath(serviceRoot, id, service.Runtime.Source, 0)
+			paths = []string{configured}
 		case "python":
-			if service.Runtime.Dependencies.RequirementsFile == nil {
-				continue
-			}
-			source = *service.Runtime.Dependencies.RequirementsFile
+			var source pythonSource
+			source, err = readPythonSource(root, id, service.Runtime.Source)
+			configured, paths = source.path, source.directories
 		default:
 			continue
 		}
-		serviceRoot := filepath.Join(root, id)
-		configured, err := managedSource(serviceRoot, id, source)
 		if err != nil {
 			return nil, err
 		}
@@ -180,7 +184,7 @@ func sourceWatchUnits(root string, services map[string]sourceWatchService) (map[
 		if err != nil {
 			return nil, fmt.Errorf("unable to inspect managed source symlink parents: %w", err)
 		}
-		paths := append(parents, configured)
+		paths = append(paths, parents...)
 		slices.Sort(paths)
 		unit, err := renderSourceWatch(id, slices.Compact(paths))
 		if err != nil {

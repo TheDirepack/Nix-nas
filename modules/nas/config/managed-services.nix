@@ -165,10 +165,8 @@ in
         NAS_V2_SYSTEMD_ANALYZE_BIN = "${pkgs.systemd}/bin/systemd-analyze";
         NAS_V2_SYSTEMCTL_BIN = "${pkgs.systemd}/bin/systemctl";
         NAS_V2_GO_BIN = "${nasInternal.nasV2}/bin/nas-v2";
-        NAS_V2_UV_BIN = "${pkgs.uv}/bin/uv";
         NAS_V2_QUADLET_GENERATOR_BIN = "${pkgs.podman}/lib/systemd/system-generators/podman-system-generator";
         NAS_V2_PODMAN_BIN = "${pkgs.podman}/bin/podman";
-        NAS_V2_COMPOSE_PROVIDER_BIN = "${pkgs.podman-compose}/bin/podman-compose";
         NAS_V2_VIRSH_BIN = "${pkgs.libvirt}/bin/virsh";
         NAS_V2_VIRT_XML_VALIDATE_BIN = "${pkgs.libvirt}/bin/virt-xml-validate";
         NAS_V2_LAN_ZONE = cfg.networking.firewall.zone;

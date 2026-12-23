@@ -32,8 +32,9 @@ mode. Caddy's authentication and authorization checks protect access to it.
 - A WebSocket upgrade is one HTTP request. Subsequent messages on the upgraded
   connection do not repeat forward authentication. Revoking a group, disabling
   an account, or ending its Authentik session does not by itself close an
-  established Cockpit connection. There is no configured finite stream lifetime
-  or per-user connection-revocation mechanism.
+  established Cockpit connection. Caddy closes the connection after eight hours
+  (`stream_timeout`), and a new one passes the checks again. There is no
+  per-user connection-revocation mechanism.
 - Before setup completes, the bootstrap Authentik instance and authenticated
   setup wizard form the browser setup path. The `akadmin` password is randomly
   generated on first boot and obtained through the recovery plane. Setup

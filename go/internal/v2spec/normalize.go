@@ -3,7 +3,10 @@ package v2spec
 import (
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/v2service"
 )
 
 type object = map[string]any
@@ -29,8 +32,8 @@ func (s *Schema) Normalize(document map[string]any) (map[string]any, error) {
 	if err := normalizeProfiles(profiles, services); err != nil {
 		return nil, err
 	}
-	for _, service := range services {
-		normalizeService(service.(object))
+	for id, service := range services {
+		normalizeService(id, service.(object))
 	}
 	if err := s.Validate(result); err != nil {
 		return nil, err
@@ -79,9 +82,8 @@ func items(parent object, key string) []any {
 	return values
 }
 
-func isContainer(runtime string) bool {
-	return runtime == "oci" || runtime == "quadlet"
-}
+// defaultPythonImage follows the latest stable Python 3 release.
+const defaultPythonImage = "docker.io/library/python:3-slim"
 
 func normalizeProfiles(profiles, services object) error {
 	type profileUse struct{ container, native bool }
@@ -93,7 +95,7 @@ func normalizeProfiles(profiles, services object) error {
 			continue
 		}
 		use := uses[id]
-		if isContainer(service["runtime"].(object)["type"].(string)) {
+		if v2service.ManagedBridge(true, service["runtime"].(object)["type"].(string)) {
 			use.container = true
 		} else {
 			use.native = true
@@ -126,7 +128,7 @@ func normalizeNetwork(policy object) {
 	}
 }
 
-func normalizeService(service object) {
+func normalizeService(id string, service object) {
 	setDefaults(service, object{
 		"enabled": true, "managed": true, "dependencies": []any{},
 		"requiresCapabilities": []any{}, "storage": []any{}, "credentials": []any{},
@@ -140,11 +142,11 @@ func normalizeService(service object) {
 
 	runtime := service["runtime"].(object)
 	runtimeKind := runtime["type"].(string)
-	normalizeRuntime(runtime, runtimeKind)
+	normalizeRuntime(id, runtime, runtimeKind)
 	sandbox := child(service, "sandbox")
 	mode := "inherit"
 	switch runtimeKind {
-	case "exec", "python", "oci":
+	case "python", "oci":
 		mode = "strict"
 	}
 	setDefaults(sandbox, object{"mode": mode})
@@ -180,7 +182,7 @@ func normalizeService(service object) {
 		}
 	}
 
-	normalizeServiceNetwork(service, isContainer(runtimeKind), workload["kind"] == "session")
+	normalizeServiceNetwork(service, v2service.ManagedBridge(true, runtimeKind), workload["kind"] == "session")
 	for _, dependency := range items(service, "dependencies") {
 		setDefaults(dependency.(object), object{"condition": "ready"})
 	}
@@ -219,16 +221,14 @@ func normalizeServiceNetwork(service object, container, session bool) {
 	}
 }
 
-func normalizeRuntime(runtime object, kind string) {
+func normalizeRuntime(id string, runtime object, kind string) {
 	switch kind {
-	case "python", "exec":
-		if kind == "python" {
-			setDefaults(runtime, object{"interpreter": "/run/current-system/sw/bin/python3"})
-			setDefaults(child(runtime, "dependencies"), object{"requireHashes": true})
-			setDefaults(runtime["entrypoint"].(object), object{"args": []any{}})
-		}
-		setDefaults(runtime, object{"environment": object{}, "restart": "on-failure"})
-		setDefaults(child(runtime, "identity"), object{"mode": "dynamic"})
+	case "python":
+		setDefaults(runtime, object{
+			"image": defaultPythonImage, "source": filepath.Join(AppRoot, id, "src"), "requireHashes": true,
+			"environment": object{}, "uid": v2service.Nobody, "gid": v2service.Nobody, "restart": "on-failure",
+		})
+		setDefaults(runtime["entrypoint"].(object), object{"args": []any{}})
 	case "oci":
 		setDefaults(runtime, object{"command": []any{}, "pull": "missing"})
 	}

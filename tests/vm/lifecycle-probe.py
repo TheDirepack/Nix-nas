@@ -1,8 +1,8 @@
 """Installed V2 recovery checks across secret stop, activation and activation rollback.
 
 The fixture is declared once, before the OCI qualification baseline is recorded,
-and is never edited afterwards. Failure is injected through a runtime marker and
-a runtime systemd drop-in, both removed by ``repair``.
+and is never edited afterwards. Failure is injected through runtime systemd
+drop-ins, which ``repair`` removes.
 """
 
 from __future__ import annotations
@@ -21,11 +21,14 @@ JOB = "vm-lifecycle-job"
 UNITS = {name: f"nas-v2-{name}.service" for name in (HEALTHY, FLAKY, OFF, JOB)}
 GATE = f"nas-v2-ready-{HEALTHY}.service"
 TIMER = f"nas-v2-timer-{JOB}-0.timer"
-BROKEN_MARKER = pathlib.Path("/run/nas-vm-lifecycle-broken")
 OUTPOST = "nas-authentik-proxy-outpost.service"
-OUTPOST_FAILURE = pathlib.Path(f"/run/systemd/system/{OUTPOST}.d/90-vm-lifecycle-failure.conf")
 STATE = pathlib.Path("/var/lib/nas-test/lifecycle-probe.json")
-SH = "/run/current-system/sw/bin/sh"
+# The image has no registry behind it, so the Python application also proves
+# that its image builds without a network.
+IMAGE = "localhost/nas-v2-vm-probe:v1"
+SOURCE = pathlib.Path(f"/var/lib/nas-control/apps/{HEALTHY}/src/healthy.py")
+# PID 1 needs a TERM handler; a container killed at the stop timeout has failed.
+DAEMON = "trap 'exit 0' TERM; sleep 2147483647 & wait"
 
 
 def require(condition: bool, message: str) -> None:
@@ -78,29 +81,35 @@ def wait_for(description: str, predicate, timeout: float = 120.0) -> None:
         time.sleep(1)
 
 
-def daemon(name: str, script: str, *, enabled: bool = True) -> dict:
+def container(command: str) -> dict:
+    return {"type": "oci", "image": IMAGE, "pull": "never", "command": ["/bin/sh", "-c", command]}
+
+
+def daemon(name: str, runtime: dict, *, enabled: bool = True) -> dict:
     return {
         "name": name,
         "enabled": enabled,
         "workload": {"kind": "daemon", "activation": "persistent"},
-        "runtime": {"type": "exec", "command": [SH, "-c", script], "restart": "no"},
+        "runtime": runtime,
+        "network": {"mode": "host"},
     }
 
 
 def fixture() -> dict[str, dict]:
-    healthy = daemon("VM lifecycle healthy daemon", "exec /run/current-system/sw/bin/sleep infinity")
+    healthy = daemon(
+        "VM lifecycle healthy daemon",
+        {"type": "python", "image": IMAGE, "entrypoint": {"script": SOURCE.name}, "restart": "no"},
+    )
     healthy["readiness"] = {"timeoutSeconds": 30, "probes": [{"type": "systemd"}]}
     return {
         HEALTHY: healthy,
-        FLAKY: daemon(
-            "VM lifecycle flaky daemon",
-            f"test ! -e {BROKEN_MARKER} && exec /run/current-system/sw/bin/sleep infinity; exit 1",
-        ),
-        OFF: daemon("VM lifecycle off daemon", "exec /run/current-system/sw/bin/sleep infinity", enabled=False),
+        FLAKY: daemon("VM lifecycle flaky daemon", container(DAEMON)),
+        OFF: daemon("VM lifecycle off daemon", container(DAEMON), enabled=False),
         JOB: {
             "name": "VM lifecycle scheduled job",
             "workload": {"kind": "job", "schedules": [{"calendar": "*-01-01 00:00:00", "persistent": False}]},
-            "runtime": {"type": "exec", "command": [SH, "-c", "true"]},
+            "runtime": container("true"),
+            "network": {"mode": "host"},
         },
     }
 
@@ -117,13 +126,17 @@ def create() -> None:
     for name in fixture():
         require(name not in desired["services"], f"lifecycle service already exists: {name}")
     desired["services"].update(fixture())
+    SOURCE.parent.mkdir(parents=True, exist_ok=True)
+    # The image stands in for Python with a shell that carries its name.
+    SOURCE.write_text(DAEMON + "\n")
     command(
         "nas-managed-services-control",
         "replace-json-document",
         "-",
         value["revision"],
         input_text=json.dumps(desired),
-        timeout=400,
+        # The transaction allows a Python image build 900 seconds.
+        timeout=1300,
     )
     wait_for("healthy daemon", lambda: show(UNITS[HEALTHY], "ActiveState") == "active")
     wait_for("flaky daemon", lambda: show(UNITS[FLAKY], "ActiveState") == "active")
@@ -191,23 +204,31 @@ def recovered(*, flaky_failed: bool) -> None:
     )
 
 
+def failure(unit: str) -> pathlib.Path:
+    return pathlib.Path(f"/run/systemd/system/{unit}.d/90-vm-lifecycle-failure.conf")
+
+
+def fail_start(unit: str) -> None:
+    failure(unit).parent.mkdir(parents=True, exist_ok=True)
+    # Keep the injected failure from scheduling an automatic start during repair.
+    failure(unit).write_text("[Service]\nExecStartPre=/run/current-system/sw/bin/false\nRestart=no\n")
+    command("systemctl", "daemon-reload")
+
+
 def break_flaky() -> None:
-    BROKEN_MARKER.touch()
+    fail_start(UNITS[FLAKY])
     mark_recovery_window()
 
 
 def fail_outpost() -> None:
-    OUTPOST_FAILURE.parent.mkdir(parents=True, exist_ok=True)
-    # Keep the injected failure from scheduling an automatic start during repair.
-    OUTPOST_FAILURE.write_text("[Service]\nExecStartPre=/run/current-system/sw/bin/false\nRestart=no\n")
-    command("systemctl", "daemon-reload")
+    fail_start(OUTPOST)
     mark_recovery_window()
 
 
 def repair() -> None:
     command("systemctl", "stop", OUTPOST)
-    BROKEN_MARKER.unlink(missing_ok=True)
-    OUTPOST_FAILURE.unlink(missing_ok=True)
+    for unit in (OUTPOST, UNITS[FLAKY]):
+        failure(unit).unlink(missing_ok=True)
     command("systemctl", "daemon-reload")
     command("systemctl", "reset-failed", OUTPOST, UNITS[FLAKY], check=False)
     command("systemctl", "start", OUTPOST)

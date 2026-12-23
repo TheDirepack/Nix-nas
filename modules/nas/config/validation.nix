@@ -233,7 +233,9 @@ in
       }
     ];
     warnings =
-      lib.optional (cfg.installationReady && !cfg.observability.enable && !cfg.alerting.enable)
+      map (name: "nas.hostPolicy.${name} has no effect. Remove it from the configuration.")
+        (lib.filter (name: cfg.hostPolicy.${name} != null) [ "mutableLocalPasswords" "directCockpitRecovery" ])
+      ++ lib.optional (cfg.installationReady && !cfg.observability.enable && !cfg.alerting.enable)
         "NAS alerting is disabled; disk, pool, snapshot, update, and service failures will only appear in Cockpit/journald."
       ++ lib.optional (cfg.installationReady && !cfg.backup.enable)
         "Boot/system recovery backup is disabled. ZFS snapshots do not protect the boot device or appliance configuration."

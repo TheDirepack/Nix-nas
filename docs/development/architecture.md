@@ -13,8 +13,8 @@ NixOS NAS is designed as a single-host appliance with explicit authorities rathe
                            |
         +------------------+------------------+
         |                  |                  |
-      setup             feature            state/
-   orchestration        control            update
+      setup        Managed Services        state/
+   orchestration         V2                update
         |                  |                  |
         +------------ systemd / NixOS --------+
 

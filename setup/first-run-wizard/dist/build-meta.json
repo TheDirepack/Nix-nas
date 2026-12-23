@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "sourceSha256": "524c08c706b072170a8d2b9bfb6d3ac8c66bdcd2d5d2a4371a46583fd3a614ba",
+  "sourceSha256": "9e4275691010dcfb30d790bc847ee11adc2d2347c8cfb7e3f9fc0362e78987e8",
   "inputs": [
     "node_modules/@patternfly/patternfly/assets/fonts/RedHatDisplay/RedHatDisplayVF-Italic.woff2",
     "node_modules/@patternfly/patternfly/assets/fonts/RedHatDisplay/RedHatDisplayVF.woff2",
@@ -827,16 +827,17 @@
     "node_modules/prop-types/factoryWithThrowingShims.js",
     "node_modules/prop-types/index.js",
     "node_modules/prop-types/lib/ReactPropTypesSecret.js",
-    "node_modules/react-dom/cjs/react-dom.production.min.js",
+    "node_modules/react-dom/cjs/react-dom-client.production.js",
+    "node_modules/react-dom/cjs/react-dom.production.js",
     "node_modules/react-dom/client.js",
     "node_modules/react-dom/index.js",
     "node_modules/react-dropzone/dist/es/index.js",
     "node_modules/react-dropzone/dist/es/utils/index.js",
-    "node_modules/react/cjs/react-jsx-runtime.production.min.js",
-    "node_modules/react/cjs/react.production.min.js",
+    "node_modules/react/cjs/react-jsx-runtime.production.js",
+    "node_modules/react/cjs/react.production.js",
     "node_modules/react/index.js",
     "node_modules/react/jsx-runtime.js",
-    "node_modules/scheduler/cjs/scheduler.production.min.js",
+    "node_modules/scheduler/cjs/scheduler.production.js",
     "node_modules/scheduler/index.js",
     "node_modules/tabbable/dist/index.esm.js",
     "node_modules/tslib/tslib.es6.mjs",
@@ -904,8 +905,8 @@
       "sha256": "fcfecfaacd430097d8513e48168ff9ae65558cdbd07fcb49ed5be4cb1f5f27e3"
     },
     "first-run-wizard.js": {
-      "bytes": 254291,
-      "sha256": "a8a90f53c6e7f3a2e9102bfca4cff480619dde03619d486046685dd3cf0d4b2c"
+      "bytes": 334750,
+      "sha256": "e2e790f7647a35a56f0edbb1c4793b6475ad750b93743a5c6215a55298d47b51"
     },
     "index.html": {
       "bytes": 374,

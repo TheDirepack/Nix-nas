@@ -117,7 +117,6 @@ class V2VlanPlatformBindingTests(unittest.TestCase):
             "output_dir": pathlib.Path("/tmp/v2"),
             "systemd_analyze_bin": "systemd-analyze",
             "systemctl_bin": "systemctl",
-            "uv_bin": "uv",
         }
         with mock.patch.dict(os.environ, {"NAS_V2_VLAN_PARENT": "eno2"}, clear=False):
             projection = apply_v2.SystemdProjection(**kwargs)

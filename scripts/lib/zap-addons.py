@@ -14,11 +14,20 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
+from collections.abc import Collection
 from typing import Any
 from xml.parsers import expat
 
 LOCK = pathlib.Path(__file__).with_name("zap-addons.lock.json")
 RELEASE_ROOT = "https://github.com/zaproxy/zap-extensions/releases/download/"
+
+
+def patched_addons(archives: Collection[str]) -> list[str]:
+    """Return the network and ascanrulesBeta archives, which contain patched sources."""
+    found = [[name for name in archives if name.startswith(f"{addon}-")] for addon in ("network", "ascanrulesBeta")]
+    if any(len(names) != 1 for names in found):
+        raise ValueError("invalid ZAP source outputs")
+    return [names[0] for names in found]
 
 
 def load_source_build(recipe: Any, archives: set[str]) -> None:
@@ -33,7 +42,9 @@ def load_source_build(recipe: Any, archives: set[str]) -> None:
         or not all(isinstance(value, str) for value in core.values())
     ):
         raise ValueError("invalid ZAP source core")
-    if core["archive"] != "zap-2.17.0.jar" or not re.fullmatch(r"[0-9a-f]{64}", core["sha256"]):
+    if not re.fullmatch(r"zap-[0-9]+\.[0-9]+\.[0-9]+\.jar", core["archive"]) or not re.fullmatch(
+        r"[0-9a-f]{64}", core["sha256"]
+    ):
         raise ValueError("invalid ZAP source core identity/hash")
     patch = recipe["patch"]
     if (
@@ -45,8 +56,8 @@ def load_source_build(recipe: Any, archives: set[str]) -> None:
     if patch["file"] != "zap-cookie-probes.patch" or not re.fullmatch(r"[0-9a-f]{64}", patch["sha256"]):
         raise ValueError("invalid ZAP source patch path/hash")
     outputs = recipe["outputs"]
-    expected = {core["archive"], "network-beta-0.30.0.zap", "ascanrulesBeta-beta-67.zap"}
-    if not isinstance(outputs, dict) or set(outputs) != expected or not (expected - {core["archive"]}) <= archives:
+    expected = {core["archive"], *patched_addons(archives)}
+    if not isinstance(outputs, dict) or set(outputs) != expected:
         raise ValueError("invalid ZAP source outputs")
     if not all(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) for value in outputs.values()):
         raise ValueError("invalid ZAP source output hashes")
@@ -222,10 +233,11 @@ def build_sources(lock: dict[str, Any], installation: pathlib.Path, output: path
                     target = dependencies / f"{index}-{pathlib.PurePosixPath(info.filename).name}"
                     target.write_bytes(package.read(info))
                     classpath.append(str(target))
+        network, beta_rules = patched_addons([row["archive"] for row in lock["addons"]])
         artifacts = [
             ("zap/", core),
-            ("addOns/network/", directory / "plugin/network-beta-0.30.0.zap"),
-            ("addOns/ascanrulesBeta/", directory / "plugin/ascanrulesBeta-beta-67.zap"),
+            ("addOns/network/", directory / "plugin" / network),
+            ("addOns/ascanrulesBeta/", directory / "plugin" / beta_rules),
         ]
         compiled = directory / "compiled"
         compiled.mkdir()

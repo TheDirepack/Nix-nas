@@ -1,44 +1,55 @@
 Bundled license information:
 
-react/cjs/react.production.min.js:
+react/cjs/react.production.js:
   /**
    * @license React
-   * react.production.min.js
+   * react.production.js
    *
-   * Copyright (c) Facebook, Inc. and its affiliates.
+   * Copyright (c) Meta Platforms, Inc. and affiliates.
    *
    * This source code is licensed under the MIT license found in the
    * LICENSE file in the root directory of this source tree.
    */
 
-scheduler/cjs/scheduler.production.min.js:
+scheduler/cjs/scheduler.production.js:
   /**
    * @license React
-   * scheduler.production.min.js
+   * scheduler.production.js
    *
-   * Copyright (c) Facebook, Inc. and its affiliates.
+   * Copyright (c) Meta Platforms, Inc. and affiliates.
    *
    * This source code is licensed under the MIT license found in the
    * LICENSE file in the root directory of this source tree.
    */
 
-react-dom/cjs/react-dom.production.min.js:
+react-dom/cjs/react-dom.production.js:
   /**
    * @license React
-   * react-dom.production.min.js
+   * react-dom.production.js
    *
-   * Copyright (c) Facebook, Inc. and its affiliates.
+   * Copyright (c) Meta Platforms, Inc. and affiliates.
    *
    * This source code is licensed under the MIT license found in the
    * LICENSE file in the root directory of this source tree.
    */
 
-react/cjs/react-jsx-runtime.production.min.js:
+react-dom/cjs/react-dom-client.production.js:
   /**
    * @license React
-   * react-jsx-runtime.production.min.js
+   * react-dom-client.production.js
    *
-   * Copyright (c) Facebook, Inc. and its affiliates.
+   * Copyright (c) Meta Platforms, Inc. and affiliates.
+   *
+   * This source code is licensed under the MIT license found in the
+   * LICENSE file in the root directory of this source tree.
+   */
+
+react/cjs/react-jsx-runtime.production.js:
+  /**
+   * @license React
+   * react-jsx-runtime.production.js
+   *
+   * Copyright (c) Meta Platforms, Inc. and affiliates.
    *
    * This source code is licensed under the MIT license found in the
    * LICENSE file in the root directory of this source tree.
@@ -46,7 +57,7 @@ react/cjs/react-jsx-runtime.production.min.js:
 
 tabbable/dist/index.esm.js:
   /*!
-  * tabbable 6.5.2
+  * tabbable 6.5.3
   * @license MIT, https://github.com/focus-trap/tabbable/blob/master/LICENSE
   */
 

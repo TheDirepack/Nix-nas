@@ -99,12 +99,14 @@ in
       enable = true;
       nssmdns4 = true;
       openFirewall = false;
-      allowInterfaces = cfg.trustedInterfaces;
       wideArea = false;
-      publish = {
-        enable = true;
-        addresses = true;
-        workstation = true;
+      settings = {
+        server.allow-interfaces = cfg.trustedInterfaces;
+        publish = {
+          disable-publishing = false;
+          publish-addresses = true;
+          publish-workstation = true;
+        };
       };
       extraServiceFiles.nas-services = ''
         <?xml version="1.0" standalone='no'?>
@@ -199,6 +201,9 @@ in
         backupPrepareCommand = ''
           #!${pkgs.runtimeShell}
           set -euo pipefail
+          for secret in ${lib.escapeShellArgs ([ cfg.backup.passwordFile ] ++ lib.optional (!usesLocalRepository) cfg.backup.repositoryFile)}; do
+            [[ -s "$secret" ]] || { echo "The backup cannot run: $secret is missing or empty" >&2; exit 1; }
+          done
           backup_stage=${lib.escapeShellArg backupStage}
           test ! -L "$backup_stage"
           install -d -m 0700 "$backup_stage"
@@ -238,13 +243,14 @@ in
     };
 
     systemd.services.restic-backups-nas-boot-system = lib.mkIf cfg.backup.enable {
+      onFailure = failureAlert;
       requires = [ "nas-managed-services-reconcile.service" ]
         ++ lib.optional usesLocalRepository "nas-zfs-mount-guard.service";
       after = [ "nas-managed-services-reconcile.service" ]
         ++ lib.optional usesLocalRepository "nas-zfs-mount-guard.service";
       unitConfig = {
         RequiresMountsFor = [ backupStage ] ++ lib.optional usesLocalRepository cfg.zfsRoot;
-        ConditionPathExists = [ cfg.backup.passwordFile v2BackupInventory ];
+        ConditionPathExists = v2BackupInventory;
       };
       path = lib.mkIf rcloneRequired [ pkgs.rclone ];
       environment = rcloneEnvironment;
