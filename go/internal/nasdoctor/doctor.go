@@ -195,7 +195,7 @@ func (d *Doctor) setupChecks() []Check {
 				remediation("Use nas-setup status and reconcile-first-run before retrying"))
 		case "failed":
 			checks = append(checks, check("setup.journal", Warning, "First-start journal records a failed attempt").detail(failure))
-		case "running", "prepared":
+		case "running", "prepared", "cancelled":
 			checks = append(checks, check("setup.journal", Info, "First-start journal is "+journalStatus))
 		case "complete":
 			checks = append(checks, check("setup.journal", OK, "First-start journal is committed"))
@@ -227,8 +227,11 @@ func (d *Doctor) setupChecks() []Check {
 			status = first.Status
 		}
 		switch status {
-		case "ready", "configuration-invalid", "missing-config", "manual-recovery-required", "journal-invalid":
+		case "ready", "configuration-missing", "configuration-invalid", "configuration-changed":
 			checks = append(checks, check("setup.state", Info, fmt.Sprintf("Initial setup is not complete (%s)", status)))
+		case "manual-recovery-required", "journal-invalid", "journal-unreadable", "state-invalid", "state-drift":
+			checks = append(checks, check("setup.state", Warning, fmt.Sprintf("Initial setup needs attention (%s)", status)).
+				remediation("Run nas-setup status"))
 		default:
 			checks = append(checks, check("setup.state", Warning, "Setup state is absent and first-start readiness is unknown"))
 		}

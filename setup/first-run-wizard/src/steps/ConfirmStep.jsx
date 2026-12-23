@@ -1,58 +1,13 @@
 import React from 'react';
 import { Alert, Button, Checkbox, useWizardContext } from '@patternfly/react-core';
 import { fetchJson } from '../http.js';
+import { plannedDevice } from '../disks.js';
 import { RecoveryAlert } from '../SetupNotice.jsx';
 import { canRetryFailedJob, jobRecoveryMessage, planProblem, recheckOutcome } from '../setup-state.js';
 
 const COMPLETE_STATUSES = new Set(['complete', 'complete-unverified']);
 const TERMINAL_STATUSES = new Set([...COMPLETE_STATUSES, 'failed']);
 const CAPABILITY_HEADER = 'X-NAS-Setup-Capability';
-
-const validate = (administrator, keePassPassword, keePassPasswordConfirm, plan, allowDestructive) => {
-  if (!administrator.username || !administrator.name || !administrator.email) {
-    return 'Complete the administrator account details.';
-  }
-  if (!/^[a-z_][a-z0-9_-]{0,31}$/.test(administrator.username)) {
-    return 'Use a valid administrator username.';
-  }
-  if (![administrator.name, administrator.email].every((value) => !/[\r\n]/.test(value))) {
-    return 'Administrator details must be single-line values.';
-  }
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(administrator.email)) {
-    return 'Enter a valid administrator email address.';
-  }
-  if (!administrator.password || administrator.password !== administrator.confirm) {
-    return 'Enter and confirm the administrator password.';
-  }
-  if (administrator.password.length < 12 || /[\r\n]/.test(administrator.password)) {
-    return 'Use an administrator password with at least 12 single-line characters.';
-  }
-  if (!keePassPassword) {
-    return 'Enter the KeePassXC database password.';
-  }
-  if (/[\r\n]/.test(keePassPassword)) {
-    return 'KeePassXC database password must be a single line.';
-  }
-  if (keePassPassword !== keePassPasswordConfirm) {
-    return 'Enter and confirm the KeePassXC database password.';
-  }
-  // Keep in sync with ValidateKeePassPasswordStrength in go/internal/setupconfig.
-  if ([...keePassPassword].length < 16) {
-    return 'Use a KeePassXC database password with at least 16 characters.';
-  }
-  if (new Set(keePassPassword).size < 6) {
-    return 'Use at least 6 different characters in the KeePassXC database password.';
-  }
-  if (keePassPassword.toLowerCase() === administrator.password.toLowerCase()) {
-    return 'The KeePassXC database password must differ from the administrator password.';
-  }
-  const blocked = planProblem(plan);
-  if (blocked) return blocked;
-  if (plan.requiresDestructiveConfirmation && !allowDestructive) {
-    return 'Confirm the destructive storage creation on the Storage step.';
-  }
-  return '';
-};
 
 // Split the server-issued reboot capability out of a job document. The
 // capability lives only in component state: it is never rendered, never
@@ -68,8 +23,8 @@ const splitJobDocument = (value) => {
 
 const ConfirmStep = ({
   administrator,
+  accountProblem,
   keePassPassword,
-  keePassPasswordConfirm,
   allowDestructive,
   encryptStorage,
   plan,
@@ -101,13 +56,12 @@ const ConfirmStep = ({
   const recoveryMessage = recoveryCleared ? '' : jobRecoveryMessage(job);
   const retryAllowed = canRetryFailedJob(job, recoveryCleared);
   const rebootAuthorized = Boolean(capability) && isComplete;
-  const problem = validate(
-    administrator,
-    keePassPassword,
-    keePassPasswordConfirm,
-    plan,
-    allowDestructive,
-  );
+  const problem =
+    accountProblem ||
+    planProblem(plan) ||
+    (plan.requiresDestructiveConfirmation && !allowDestructive
+      ? 'Confirm the destructive storage creation on the Storage step.'
+      : '');
 
   const resume = React.useCallback(async () => {
     setResuming(true);
@@ -275,15 +229,7 @@ const ConfirmStep = ({
         <li>Pool: {storage.pool || '(plan pending)'}</li>
         <li>ZFS encryption: {encryptStorage ? 'Enabled' : 'Disabled'}</li>
         <li>
-          Devices:{' '}
-          {Array.isArray(storage.devices)
-            ? storage.devices
-                .map((device) => {
-                  const identity = (storage.deviceIdentities || []).find((item) => item.path === device);
-                  return identity ? `${device} (${identity.size} sectors, disk sequence ${identity.diskSeq})` : device;
-                })
-                .join(' ')
-            : ''}
+          Devices: {(storage.devices || []).map((device) => plannedDevice(storage, device)).join(', ') || '(none)'}
         </li>
       </ul>
       {!job && problem && <Alert variant="warning" isInline title={problem} />}

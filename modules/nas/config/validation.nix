@@ -174,10 +174,12 @@ in
         assertion =
           !cfg.zfsReplication.enable
           || (cfg.zfsReplication.target != ""
-            && cfg.zfsReplication.target != cfg.zfsDataset
+            # A colon marks a remote host.
+            && (lib.hasInfix ":" cfg.zfsReplication.target
+              || builtins.head (lib.splitString "/" cfg.zfsReplication.target) != cfg.zfsPool)
             && !(lib.hasPrefix "-" cfg.zfsReplication.target)
             && builtins.match "^[^[:space:]]+$" cfg.zfsReplication.target != null);
-        message = "nas.zfsReplication.enable requires a non-empty destination distinct from nas.zfsDataset, without whitespace or a leading dash.";
+        message = "nas.zfsReplication.enable requires a destination on another host or in another pool than nas.zfsPool, without whitespace or a leading dash.";
       }
       {
         assertion = lib.all (argument: argument != "" && !(lib.hasInfix "\n" argument)) cfg.zfsReplication.extraArgs;

@@ -167,7 +167,7 @@ func newFixture(t *testing.T, root string, overrides map[string]any) *fixture {
 	f.policy = map[string]any{
 		"schemaVersion": 1, "enabled": true, "repositorySource": "repository-file",
 		"localRepository": "/tank/backups/restic-system", "repositoryFile": f.repository,
-		"allowSamePoolRepository": false, "replication": false, "restoreVerification": true,
+		"allowSamePoolRepository": false, "replicationTarget": "", "restoreVerification": true,
 		"zfsPool": "tank", "zfsRoot": "/tank", "recordDirectory": filepath.Join(root, "records"),
 	}
 	for key, value := range overrides {
@@ -380,10 +380,10 @@ func TestRetryWithoutResultCannotReuseSuccessWhenClocksOverlap(t *testing.T) {
 	firstStart := utc(2026, 11, 9, 3, 0, 0, 100_000_000)
 	firstFinish := utc(2026, 11, 9, 3, 0, 0, 200_000_000)
 	for _, name := range RecordNames {
-		rowID := map[string]string{"backup": "last-backup", "restore-verify": "restore-verification"}[name]
+		rowID := map[string]string{"backup": "last-backup", "restore-verify": "restore-verification", "replication": "replication"}[name]
 		for _, retryStart := range []time.Time{utc(2026, 11, 9, 3, 0, 0, 900_000_000), utc(2026, 11, 8, 3, 0, 0, 100_000_000)} {
 			t.Run(fmt.Sprintf("%s/%s", name, retryStart.Format(time.RFC3339Nano)), func(t *testing.T) {
-				f := newFixture(t, "", nil)
+				f := newFixture(t, "", map[string]any{"replicationTarget": "backup@other:pool/nas"})
 				f.setRepository("b2:bucket:nas")
 				policy := f.loaded()
 				first := mustAttempt(t, policy, name, firstStart)
@@ -407,9 +407,9 @@ func TestRetryWithoutResultCannotReuseSuccessWhenClocksOverlap(t *testing.T) {
 
 func TestCompletedAttemptSurvivesResultWriteBeforeUnlinkWithBackwardClock(t *testing.T) {
 	for _, name := range RecordNames {
-		rowID := map[string]string{"backup": "last-backup", "restore-verify": "restore-verification"}[name]
+		rowID := map[string]string{"backup": "last-backup", "restore-verify": "restore-verification", "replication": "replication"}[name]
 		t.Run(name, func(t *testing.T) {
-			f := newFixture(t, "", nil)
+			f := newFixture(t, "", map[string]any{"replicationTarget": "backup@other:pool/nas"})
 			f.setRepository("b2:bucket:nas")
 			policy := f.loaded()
 			start := utc(2026, 11, 9, 3, 0, 0, 0)
@@ -444,11 +444,14 @@ func TestCompletedAttemptSurvivesResultWriteBeforeUnlinkWithBackwardClock(t *tes
 func TestStatusReportsTheSameResultItCorrelatesWithTheAttempt(t *testing.T) {
 	for _, name := range RecordNames {
 		rowID, key := "last-backup", "lastBackup"
-		if name == "restore-verify" {
+		switch name {
+		case "restore-verify":
 			rowID, key = "restore-verification", "lastRestoreVerification"
+		case "replication":
+			rowID, key = "replication", "lastReplication"
 		}
 		t.Run(name, func(t *testing.T) {
-			f := newFixture(t, "", nil)
+			f := newFixture(t, "", map[string]any{"replicationTarget": "backup@other:pool/nas"})
 			f.setRepository("b2:bucket:nas")
 			policy := f.loaded()
 			mustAttempt(t, policy, name, time.Time{})
@@ -605,11 +608,22 @@ func TestSamePoolRepositoryIsNeverReportedAsIndependent(t *testing.T) {
 }
 
 func TestReplicationSuppliesTheIndependentCopyForASamePoolRepository(t *testing.T) {
-	f := newFixture(t, "", map[string]any{"repositorySource": "local", "repositoryFile": nil, "allowSamePoolRepository": true, "replication": true})
+	f := newFixture(t, "", map[string]any{"repositorySource": "local", "repositoryFile": nil, "allowSamePoolRepository": true, "replicationTarget": "backup@other:pool/nas"})
 	f.mustRun(success(), "record", "backup")
 	value := f.status()
 	rows := rowsOf(value)
-	if value["independentCopyConfigured"] != true || value["ok"] != true || rows["replication"]["state"] != "ok" || rows["repository"]["summary"] != "Same pool" {
+	if value["independentCopyConfigured"] != true || value["ok"] != false || rows["replication"]["summary"] != "No run recorded" || rows["repository"]["summary"] != "Same pool" {
+		t.Fatalf("a replication that never ran is no independent copy: %v", value)
+	}
+	f.mustRun(success(), "start", "replication")
+	f.mustRun(success(), "record", "replication")
+	value = f.status()
+	if value["ok"] != true || rowsOf(value)["replication"]["state"] != "ok" {
+		t.Fatalf("%v", value)
+	}
+	f.mustRun(map[string]string{"SERVICE_RESULT": "exit-code"}, "record", "replication")
+	value = f.status()
+	if value["ok"] != false || rowsOf(value)["replication"]["state"] != "attention" {
 		t.Fatalf("%v", value)
 	}
 }
@@ -704,7 +718,7 @@ func TestPolicyErrorsFailClosed(t *testing.T) {
 		"relative file":       with("repositoryFile", "relative/file"),
 		"missing file":        with("repositoryFile", missing),
 		"unknown field":       with("extra", true),
-		"missing flag":        with("replication", missing),
+		"missing flag":        with("replicationTarget", missing),
 		"unclean root":        with("zfsRoot", "/tank/../srv"),
 		"option-like pool":    with("zfsPool", "-tank"),
 		"file with local":     with("repositorySource", "local"),
@@ -784,7 +798,7 @@ func TestReadinessMatrix(t *testing.T) {
 		{"tmpfs repository", nil, nil, "/run/restic", true, 1, "lost at reboot"},
 		{"unverifiable mount", nil, ptr(""), "/mnt/usb/restic", true, 1, "could not be determined"},
 		{"missing repository file", nil, nil, "", false, 1, "unreadable"},
-		{"replication covers same-pool", map[string]any{"replication": true}, nil, "/tank/backups/restic", true, 0, ""},
+		{"replication covers same-pool", map[string]any{"replicationTarget": "backup@other:pool/nas"}, nil, "/tank/backups/restic", true, 0, ""},
 		{"local repository without replication", local, nil, "", false, 1, "off-pool Restic repository"},
 		{"backup disabled without replication", map[string]any{"enabled": false, "repositorySource": "local", "repositoryFile": nil}, nil, "", false, 1, "off-pool Restic repository"},
 	}
@@ -990,15 +1004,15 @@ func TestThisHostReadinessAndStatusTextAreNotOffPool(t *testing.T) {
 func TestAnOldSuccessIsNotReportedAsAWorkingBackup(t *testing.T) {
 	finished := now().Add(-maxBackupAge)
 	record := &Record{Result: "success", FinishedAt: finished.Format(time.RFC3339)}
-	if staleBackup(record) {
+	if stale(record, maxBackupAge) {
 		t.Error("a backup within the allowed age is reported as out of date")
 	}
 	record.FinishedAt = finished.Add(-time.Second).Format(time.RFC3339)
-	if !staleBackup(record) {
+	if !stale(record, maxBackupAge) {
 		t.Error("a backup beyond the allowed age is reported as current")
 	}
 	record.FinishedAt = "unknown"
-	if !staleBackup(record) {
+	if !stale(record, maxBackupAge) {
 		t.Error("a backup without a readable time is reported as current")
 	}
 }

@@ -277,7 +277,7 @@ func TestCompletedStateRequiresAcknowledgementAndMatchingPlan(t *testing.T) {
 	_, err := f.s.FirstRun(f.args)
 	mustErr(t, err, "acknowledge manual recovery")
 	writeJSON(t, f.s.Cfg.JournalPath, journalDocument("running", ""))
-	f.args.ConfirmPlanDigest = mustDigest("b")
+	mustOK(t, os.WriteFile(f.args.Config, []byte(strings.Replace(testConfig, `"runPreflight":true`, `"runPreflight":false`, 1)), 0o600))
 	_, err = f.s.FirstRun(f.args)
 	mustErr(t, err, "different plan")
 }

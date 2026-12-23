@@ -3,8 +3,11 @@ package nassetup
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
+	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -176,7 +179,7 @@ func (s *Setup) applyAccounts(payload secret.Payload, confirmPasswordReapply boo
 	if confirmPasswordReapply {
 		command = append(command, "--confirm-password-reapply")
 	}
-	result, err := s.runRoot(command, RunOpts{Input: &payload})
+	result, err := s.runRoot(command, RunOpts{Input: &payload, OwnErrors: true})
 	if err != nil {
 		return nil, err
 	}
@@ -224,6 +227,31 @@ func (a administrator) plan() (*planAccount, error) {
 		Username: a.Username, Name: a.Name, Email: a.Email, Active: true,
 		Groups: []Group{roleAdmin}, Attributes: map[string]json.RawMessage{},
 	}, nil
+}
+
+// requireUnusedAdministrator refuses a name that belongs to another account or
+// group of the system. It runs before the journal opens: later the name is
+// bound to the run and the disks may already be overwritten.
+func (s *Setup) requireUnusedAdministrator(username Username) error {
+	name := username.String()
+	account, err := s.LookupUser(name)
+	var unknown user.UnknownUserError
+	switch {
+	case err == nil && account.Home == filepath.Join(s.Cfg.LocalHomeRoot(), name):
+		return nil
+	case err == nil:
+		return setupErrorf("%s is already an account of this system; choose another administrator name", name)
+	case !errors.As(err, &unknown):
+		return setupErrorf("Unable to look up the account %s: %v", name, err)
+	}
+	group, err := s.run([]string{"getent", "group", name}, RunOpts{NoCheck: true, Timeout: defaultProbe})
+	if err != nil {
+		return err
+	}
+	if group.ReturnCode == 0 {
+		return setupErrorf("%s is already a group of this system; choose another administrator name", name)
+	}
+	return nil
 }
 
 func (s *Setup) createLocalAdministrator(a administrator) (*planAccount, error) {
@@ -546,6 +574,13 @@ func (s *Setup) oneAccount(args AccountApplyArgs) (accountApplyResult, error) {
 		groups = []Group{roleDisabled}
 	} else if args.Administrator && !hasGroup(groups, roleAdmin) {
 		groups = append(groups, roleAdmin)
+	}
+	if args.Active != nil && *args.Active {
+		// Disabling removed the roles, so the earlier role is not known here.
+		groups = slices.DeleteFunc(groups, func(group Group) bool { return group == roleDisabled })
+		if len(groups) == 0 {
+			return accountApplyResult{}, setupErrorf("%s was disabled, which removed its roles. Combine --enabled with --group or --administrator", username)
+		}
 	}
 	name, email, active := username.String(), username.String()+"@invalid.local", true
 	attributes := map[string]any{}

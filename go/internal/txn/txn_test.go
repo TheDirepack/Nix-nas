@@ -906,6 +906,23 @@ func TestMemberStartedBeforeThePreviousTreeMovesAsideAbortsSwap(t *testing.T) {
 	w.must("root/old", "!previous", "!stage")
 }
 
+func TestTargetStartedBeforeThePreviousTreeMovesAsideAbortsSwap(t *testing.T) {
+	w := newWorld(t)
+	w.fs.onMove = func(src, dst syspath.Abs) {
+		if strings.HasSuffix(dst.String(), "previous") {
+			w.sd.active = true
+		}
+	}
+	s := w.simple()
+	if _, err := s.Swap(context.Background()); err == nil {
+		t.Fatal("swap must fail when the target starts between the move and the install")
+	}
+	if r := s.Abort(72); r.Status != 72 || !r.Complete {
+		t.Fatalf("%+v", r)
+	}
+	w.must("root/old", "!previous", "!stage")
+}
+
 func TestConsistOfParsingAndValidation(t *testing.T) {
 	got, err := parseConsistsOf(`tank-vm\x2doci\x2dpersist.mount nas-v2-app.service getty@tty1.service`)
 	if err != nil {

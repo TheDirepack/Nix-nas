@@ -26,18 +26,6 @@ const (
 	AcknowledgeNotAwaiting Acknowledge = 3
 )
 
-// Recover is the decision for completing a failed step after manual
-// verification.
-type Recover int
-
-const (
-	RecoverAllowed     Recover = 0
-	RecoverMissing     Recover = 1
-	RecoverForeign     Recover = 2
-	RecoverDiffers     Recover = 3
-	RecoverNotAwaiting Recover = 4
-)
-
 /*@
 ghost
 decreases
@@ -57,16 +45,6 @@ pure func AcknowledgeSpec(present, schemaOK, workflowOK, awaiting bool) Acknowle
 		!workflowOK || !schemaOK ? AcknowledgeForeign :
 		!awaiting ? AcknowledgeNotAwaiting :
 		AcknowledgeAllowed
-}
-
-ghost
-decreases
-pure func RecoverSpec(present, schemaOK, workflowOK, fingerprintOK, awaiting bool) Recover {
-	return !present ? RecoverMissing :
-		!schemaOK || !workflowOK ? RecoverForeign :
-		!fingerprintOK ? RecoverDiffers :
-		!awaiting ? RecoverNotAwaiting :
-		RecoverAllowed
 }
 @*/
 
@@ -119,27 +97,4 @@ func DecideAcknowledge(present, schemaOK, workflowOK, awaiting bool) (res Acknow
 		return AcknowledgeNotAwaiting
 	}
 	return AcknowledgeAllowed
-}
-
-// DecideRecover admits completing a failed step only for the journal of this
-// schema, workflow and fingerprint whose current step is that failed step
-// under manual recovery (awaiting).
-//
-// @ ensures res == RecoverSpec(present, schemaOK, workflowOK, fingerprintOK, awaiting)
-// @ ensures res == RecoverAllowed ==> present && schemaOK && workflowOK && fingerprintOK && awaiting
-// @ decreases
-func DecideRecover(present, schemaOK, workflowOK, fingerprintOK, awaiting bool) (res Recover) {
-	if !present {
-		return RecoverMissing
-	}
-	if !schemaOK || !workflowOK {
-		return RecoverForeign
-	}
-	if !fingerprintOK {
-		return RecoverDiffers
-	}
-	if !awaiting {
-		return RecoverNotAwaiting
-	}
-	return RecoverAllowed
 }

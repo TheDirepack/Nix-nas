@@ -85,8 +85,8 @@ const READY = {
 };
 const confirmProps = (plan) => ({
   administrator: ADMINISTRATOR,
+  accountProblem: "",
   keePassPassword: "database-password",
-  keePassPasswordConfirm: "database-password",
   allowDestructive: false,
   encryptStorage: true,
   plan,

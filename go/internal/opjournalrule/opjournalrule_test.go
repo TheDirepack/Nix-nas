@@ -48,25 +48,3 @@ func TestDecideAcknowledge(t *testing.T) {
 		})
 	}
 }
-
-func TestDecideRecover(t *testing.T) {
-	tests := []struct {
-		name                                                   string
-		present, schemaOK, workflowOK, fingerprintOK, awaiting bool
-		want                                                   Recover
-	}{
-		{"missing", false, true, true, true, true, RecoverMissing},
-		{"other schema", true, false, true, true, true, RecoverForeign},
-		{"other workflow", true, true, false, true, true, RecoverForeign},
-		{"other fingerprint", true, true, true, false, true, RecoverDiffers},
-		{"not awaiting", true, true, true, true, false, RecoverNotAwaiting},
-		{"allowed", true, true, true, true, true, RecoverAllowed},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := DecideRecover(tc.present, tc.schemaOK, tc.workflowOK, tc.fingerprintOK, tc.awaiting); got != tc.want {
-				t.Fatalf("DecideRecover = %v, want %v", got, tc.want)
-			}
-		})
-	}
-}

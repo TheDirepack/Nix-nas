@@ -44,6 +44,10 @@ type Completed struct {
 type RunOpts struct {
 	// Input carries secret stdin; it is consumed by the call.
 	Input *secret.Payload
+	// OwnErrors keeps the stderr of a program of this repository that reads
+	// Input: those hold secrets in types that never print. Any other program's
+	// stderr is dropped.
+	OwnErrors bool
 	// InputText carries non-secret stdin when HasInputText is set.
 	InputText    string
 	HasInputText bool

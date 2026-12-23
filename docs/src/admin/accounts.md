@@ -50,6 +50,12 @@ Disabling an account:
 - preserves unrelated custom Authentik groups; and
 - preserves the user's ZFS data.
 
+The earlier roles are gone, so name them when you enable the account again:
+
+```bash
+nas-setup account apply --username alice --enabled --group nas_users
+```
+
 ## Application capabilities
 
 `nas_users` is a baseline identity group, not an application-access grant. Managed Services V2 compiles one Authentik capability group per declared service capability, and the default V2 seed declares these ordinary-user access groups:

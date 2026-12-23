@@ -13,7 +13,7 @@ nas.zfsReplication = {
 };
 ```
 
-When replication is enabled, **NAS Overview** exposes **Replicate ZFS now** in the storage card.
+When replication is enabled, **NAS Overview** exposes **Replicate ZFS now** in the storage card. The backup card shows the last result. A replica counts as an independent copy only when the last run succeeded within eight days. A target without a host name must be in another pool than `nas.zfsPool`.
 
 ## Boot and appliance-state backup
 

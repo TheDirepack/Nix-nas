@@ -70,19 +70,36 @@ test("sets up a fresh appliance from disk discovery without a prepared JSON file
       return {
         poolPresent: false,
         devices: [
-          {path: "/dev/vda", type: "disk", available: false, model: "Boot disk", size: 64000},
           {
-            path: "/dev/disk/by-id/data-one",
+            path: "/dev/vda",
+            stablePath: "/dev/vda",
+            type: "disk",
+            available: false,
+            model: "Boot disk",
+            size: 64e9,
+          },
+          {
+            path: "/dev/vdb",
+            stablePath: "/dev/disk/by-id/data-one",
             type: "disk",
             available: true,
             model: "Data disk",
-            size: 32000,
+            serial: "ONE",
+            size: 4e12,
           },
         ],
       };
     if (pathname.endsWith("/first-start/plan")) {
       created.push(request.postDataJSON());
-      current = {...plan, storage: {...plan.storage, devices: ["/dev/disk/by-id/data-one"]}};
+      current = {
+        ...plan,
+        planReplaceable: true,
+        storage: {
+          ...plan.storage,
+          devices: ["/dev/disk/by-id/data-one"],
+          deviceIdentities: [{path: "/dev/disk/by-id/data-one", size: "7812500000"}],
+        },
+      };
       return current;
     }
     if (pathname.endsWith("/first-run")) {
@@ -97,7 +114,12 @@ test("sets up a fresh appliance from disk discovery without a prepared JSON file
   await expect(page.getByRole("heading", {name: "Create the storage plan"})).toBeVisible();
   await expect(page.getByLabel("/dev/vda", {exact: false})).toBeDisabled();
   await expect(page.getByRole("button", {name: "Review storage plan"})).toBeDisabled();
-  await page.getByLabel("/dev/disk/by-id/data-one", {exact: false}).check();
+  const disk = page.getByLabel("/dev/disk/by-id/data-one — Data disk — serial ONE — 4 TB");
+  await disk.check();
+  await page.getByLabel("Pool layout").selectOption("mirror");
+  await expect(page.getByText("This layout does not fit 1 selected disk.")).toBeVisible();
+  await expect(page.getByRole("button", {name: "Review storage plan"})).toBeDisabled();
+  await page.getByLabel("Pool layout").selectOption("single");
   await page.getByRole("button", {name: "Review storage plan"}).click();
   await expect
     .poll(() => created)
@@ -112,7 +134,10 @@ test("sets up a fresh appliance from disk discovery without a prepared JSON file
       },
     ]);
   expect(submissions).toHaveLength(0);
-  await expect(page.getByText("/dev/disk/by-id/data-one", {exact: true})).toBeVisible();
+  await expect(page.getByText("/dev/disk/by-id/data-one (4 TB)", {exact: true})).toBeVisible();
+  await page.getByRole("button", {name: "Change storage plan"}).click();
+  await expect(page.getByRole("heading", {name: "Create the storage plan"})).toBeVisible();
+  await page.getByRole("button", {name: "Keep the current plan"}).click();
   await expect(page.getByLabel("I understand the listed devices will be wiped")).not.toBeChecked();
   await page.getByLabel("I understand the listed devices will be wiped").check();
   await page.getByRole("button", {name: "Next"}).click();
@@ -130,7 +155,15 @@ test("plan creation failures preserve input and cannot enable setup", async ({pa
   await mockSetupApi(page, async ({pathname}) => {
     if (pathname.endsWith("/first-start")) return {status: "configuration-missing"};
     if (pathname.endsWith("/storage-options"))
-      return {poolPresent: false, devices: [{path: "/dev/vdb", type: "disk", available: true}]};
+      return {
+        poolPresent: false,
+        devices: ["/dev/vdb", "/dev/vdc"].map((path) => ({
+          path,
+          stablePath: path,
+          type: "disk",
+          available: true,
+        })),
+      };
     if (pathname.endsWith("/first-start/plan")) {
       attempts += 1;
       return {statusCode: 400, body: {error: "Configured storage device is in use"}};
@@ -150,7 +183,8 @@ test("plan creation failures preserve input and cannot enable setup", async ({pa
   await page.getByLabel("/dev/vdb", {exact: false}).check();
   await page.getByRole("button", {name: "Review storage plan"}).click();
   await expect(page.getByText("Configured storage device is in use", {exact: false})).toBeVisible();
-  await page.getByLabel("Pool layout").selectOption("mirror");
+  await page.getByLabel("/dev/vdc", {exact: false}).check();
+  await expect(page.getByLabel("Pool layout")).toHaveValue("mirror");
   await expect(page.getByText("Configured storage device is in use", {exact: false})).toBeHidden();
   await page.getByRole("button", {name: "Next"}).click();
   await expect(page.getByRole("button", {name: "Run setup"})).toBeDisabled();
@@ -245,19 +279,22 @@ test("validates entries, refreshes the plan, and safely retries a failed job", a
   await page.getByLabel("Username").fill("Invalid Name");
   await page.getByLabel("Full name").fill("NAS Administrator");
   await page.getByLabel("Email").fill("invalid");
-  await page.locator("#wizard-admin-password").fill("short");
+  await page.locator("#wizard-admin-password").fill("password:with-colon");
   await page.locator("#wizard-admin-password-confirm").fill("short");
+  for (const message of [
+    "Use a valid administrator username.",
+    "Enter a valid administrator email address.",
+    "The administrator password must not contain a colon.",
+    "The two administrator passwords differ.",
+  ])
+    await expect(page.getByText(message)).toBeVisible();
+  await expect(page.getByRole("button", {name: "Next"})).toBeDisabled();
+  await fillAdministrator(page);
   await page.getByRole("button", {name: "Next"}).click();
   await expect(page.getByText("Plan is still preparing")).toBeVisible();
   await page.getByRole("button", {name: "Refresh plan"}).click();
   await expect(page.getByText("/dev/disk/by-id/disk-one")).toBeVisible();
-  await page.getByRole("button", {name: "Next"}).click();
-  await expect(page.getByText("Use a valid administrator username.")).toBeVisible();
-  await expect(page.getByRole("button", {name: "Run setup"})).toBeDisabled();
-
   await page.getByRole("button", {name: "Back"}).click();
-  await page.getByRole("button", {name: "Back"}).click();
-  await fillAdministrator(page);
   await goToConfirmation(page);
   await page.getByRole("button", {name: "Run setup"}).click();
   await expect(page.getByText("Injected setup failure", {exact: true})).toBeVisible({

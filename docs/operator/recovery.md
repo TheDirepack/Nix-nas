@@ -188,7 +188,7 @@ sudo systemctl status copyparty.service
 
 Confirm:
 
-- `/shares` and `/shares/admin/copyparty-config` are visible only to `nas_admin`;
+- `/shares/admin/copyparty-config` is visible only to `nas_admin`, and `/shares` only to `nas_admin` and `application.copyparty.files`;
 - dynamic personal volumes resolve to the intended ZFS paths;
 - shared/group volumes reference the correct Authentik group names;
 - native share links and flags behave as expected;
@@ -238,7 +238,7 @@ Import the destination pool read-only first when practical, inspect snapshots, a
 
 ## Failed Nix generation or deployment
 
-For an automatic update failure, `nas-update apply` should restore the previous persistent generation. For manual rollback:
+For an automatic update failure, `nas-update --apply` should restore the previous persistent generation. For manual rollback:
 
 ```bash
 sudo nixos-rebuild switch --rollback

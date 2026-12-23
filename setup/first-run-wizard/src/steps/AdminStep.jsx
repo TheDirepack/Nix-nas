@@ -1,7 +1,16 @@
 import React from 'react';
 import { FormGroup, TextInput, HelperText, HelperTextItem } from '@patternfly/react-core';
 
+// An empty field is not reported: the operator may not have reached it yet.
+const FieldError = ({ value, error }) =>
+  value && error ? (
+    <HelperText>
+      <HelperTextItem variant="error">{error}</HelperTextItem>
+    </HelperText>
+  ) : null;
+
 const AdminStep = ({
+  errors,
   administrator,
   onAdministrator,
   keePassPassword,
@@ -29,12 +38,14 @@ const AdminStep = ({
         <HelperText>
           <HelperTextItem>Use lowercase letters, numbers, underscores, or hyphens. This name is used for sign-in.</HelperTextItem>
         </HelperText>
+        <FieldError value={administrator.username} error={errors.username} />
       </FormGroup>
       <FormGroup label="Full name" fieldId="wizard-admin-name" isRequired>
         <TextInput id="wizard-admin-name" value={administrator.name} onChange={update('name')} maxLength={256} />
         <HelperText>
           <HelperTextItem>Shown in Authentik and in operator-facing audit messages.</HelperTextItem>
         </HelperText>
+        <FieldError value={administrator.name} error={errors.name} />
       </FormGroup>
       <FormGroup label="Email" fieldId="wizard-admin-email" isRequired>
         <TextInput
@@ -48,6 +59,7 @@ const AdminStep = ({
         <HelperText>
           <HelperTextItem>Used for account recovery and notifications; it is not displayed publicly.</HelperTextItem>
         </HelperText>
+        <FieldError value={administrator.email} error={errors.email} />
       </FormGroup>
       <FormGroup label="Password" fieldId="wizard-admin-password" isRequired>
         <TextInput
@@ -59,8 +71,9 @@ const AdminStep = ({
           minLength={12}
         />
         <HelperText>
-          <HelperTextItem>Use at least 12 characters and avoid reusing a password from another service.</HelperTextItem>
+          <HelperTextItem>Use at least 12 characters without a colon, and avoid reusing a password from another service.</HelperTextItem>
         </HelperText>
+        <FieldError value={administrator.password} error={errors.password} />
       </FormGroup>
       <FormGroup label="Confirm password" fieldId="wizard-admin-password-confirm" isRequired>
         <TextInput
@@ -71,6 +84,7 @@ const AdminStep = ({
           autoComplete="new-password"
           minLength={12}
         />
+        <FieldError value={administrator.confirm} error={errors.confirm} />
       </FormGroup>
       <HelperText>
         <HelperTextItem>The KeePassXC password only unlocks the boot-side appliance secret database. It is not an account password.</HelperTextItem>
@@ -85,6 +99,7 @@ const AdminStep = ({
           autoComplete="new-password"
           minLength={16}
         />
+        <FieldError value={keePassPassword} error={errors.keePass} />
       </FormGroup>
       <FormGroup
         label="Confirm KeePassXC database password"
@@ -98,6 +113,7 @@ const AdminStep = ({
           onChange={(_event, value) => onKeePassPasswordConfirm(value)}
           autoComplete="new-password"
         />
+        <FieldError value={keePassPasswordConfirm} error={errors.keePassConfirm} />
       </FormGroup>
     </div>
   );

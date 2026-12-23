@@ -62,6 +62,35 @@ func ManualRecovery(step string) (res bool) {
 	return step == StepStorage || step == StepIdentityDatabases || step == StepBootstrapAuthority || step == StepBootstrapLinux
 }
 
+// Repeatable reports the steps that may run again on resume when their effect
+// no longer holds, for example because a reboot dropped the runtime secrets or
+// left the pool unimported. The database, the regenerated identity databases,
+// the first tokens and the retired bootstrap authority exist once: losing one
+// needs an operator.
+//
+// @ ensures res ==> step != StepDatabase && step != StepIdentityDatabases && step != StepToken
+// @ ensures res ==> step != StepAuthority && step != StepSecrets && step != StepPermanentAuthority
+// @ ensures res ==> step != StepBootstrapAuthority && step != StepFinal
+// @ decreases
+func Repeatable(step string) (res bool) {
+	switch step {
+	case StepStorage, StepRuntime, StepAdministrator, StepActivation, StepIdentityBootstrap, StepAccounts,
+		StepSetupApplication, StepBootstrapLinux, StepShares, StepSyncthing, StepPolicy, StepVerification, StepPreflight:
+		return true
+	}
+	return false
+}
+
+// Abandonable reports the steps whose effects a new first run replaces. Every
+// later step creates accounts or retires the bootstrap identity, so a journal
+// that holds one can only be finished.
+//
+// @ ensures res == (step == StepDatabase || step == StepAuthority || step == StepSecrets || step == StepStorage)
+// @ decreases
+func Abandonable(step string) (res bool) {
+	return step == StepDatabase || step == StepAuthority || step == StepSecrets || step == StepStorage
+}
+
 // @ preserves forall j int :: { &list[j] } 0 <= j && j < len(list) ==> acc(&list[j], 1/4)
 // @ ensures seq(list) == old(seq(list))
 // @ ensures res == (name elem seq(list))

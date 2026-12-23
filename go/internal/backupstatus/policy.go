@@ -34,7 +34,7 @@ const (
 )
 
 // RecordNames are the backup units whose runs are recorded.
-var RecordNames = []string{"backup", "restore-verify"}
+var RecordNames = []string{"backup", "restore-verify", "replication"}
 
 // Error reports an unusable backup policy, repository reference or record name.
 type Error struct{ Message string }
@@ -47,8 +47,9 @@ func fail(message string) *Error { return &Error{Message: message} }
 type Policy struct {
 	Enabled                 bool
 	AllowSamePoolRepository bool
-	Replication             bool
 	RestoreVerification     bool
+	// ReplicationTarget is empty when ZFS replication is disabled.
+	ReplicationTarget string
 	// RepositoryFile is the zero Abs when the repository is the local one.
 	RepositoryFile  syspath.Abs
 	ZFSPool         string
@@ -62,7 +63,7 @@ type policyFile struct {
 	SchemaVersion           *int    `json:"schemaVersion"`
 	Enabled                 *bool   `json:"enabled"`
 	AllowSamePoolRepository *bool   `json:"allowSamePoolRepository"`
-	Replication             *bool   `json:"replication"`
+	ReplicationTarget       *string `json:"replicationTarget"`
 	RestoreVerification     *bool   `json:"restoreVerification"`
 	RepositorySource        *string `json:"repositorySource"`
 	RepositoryFile          *string `json:"repositoryFile"`
@@ -119,7 +120,6 @@ func LoadPolicy(path string) (*Policy, error) {
 	}{
 		"enabled":                 {file.Enabled, &policy.Enabled},
 		"allowSamePoolRepository": {file.AllowSamePoolRepository, &policy.AllowSamePoolRepository},
-		"replication":             {file.Replication, &policy.Replication},
 		"restoreVerification":     {file.RestoreVerification, &policy.RestoreVerification},
 	} {
 		if field.value == nil {
@@ -131,6 +131,10 @@ func LoadPolicy(path string) (*Policy, error) {
 		return nil, fail("Backup policy field zfsPool must be a ZFS pool name")
 	}
 	policy.ZFSPool = *file.ZFSPool
+	if file.ReplicationTarget == nil {
+		return nil, fail("Backup policy field replicationTarget must be a string")
+	}
+	policy.ReplicationTarget = *file.ReplicationTarget
 	for key, field := range map[string]struct {
 		value  *string
 		target *syspath.Abs
@@ -214,4 +218,14 @@ func RepositoryFingerprint(policy *Policy) (string, bool) {
 	}
 	sum := sha256.Sum256([]byte("nas-backup-repository\x00" + policy.source() + "\x00" + reference))
 	return hex.EncodeToString(sum[:]), true
+}
+
+// destinationFingerprint identifies where the named unit writes, so that a
+// result recorded for another destination does not count for this one.
+func destinationFingerprint(policy *Policy, name string) (string, bool) {
+	if name != "replication" {
+		return RepositoryFingerprint(policy)
+	}
+	sum := sha256.Sum256([]byte("nas-replication-target\x00" + policy.ReplicationTarget))
+	return hex.EncodeToString(sum[:]), policy.ReplicationTarget != ""
 }

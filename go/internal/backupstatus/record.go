@@ -163,7 +163,7 @@ func WriteAttempt(policy *Policy, name string, now time.Time) (*Attempt, error) 
 	if err != nil {
 		return nil, err
 	}
-	attempt := &Attempt{RunID: runID, StartedAt: timestamp(now), Repository: optional(RepositoryFingerprint(policy))}
+	attempt := &Attempt{RunID: runID, StartedAt: timestamp(now), Repository: optional(destinationFingerprint(policy, name))}
 	if err := writePrivateJSON(path, attempt); err != nil {
 		return nil, err
 	}
@@ -205,7 +205,7 @@ func WriteRecord(policy *Policy, name string, environment map[string]string, now
 	if attempt != nil {
 		record.RunID, record.StartedAt, record.Repository = attempt.RunID, &attempt.StartedAt, attempt.Repository
 	} else {
-		record.Repository = optional(RepositoryFingerprint(policy))
+		record.Repository = optional(destinationFingerprint(policy, name))
 	}
 	if record.RunID == "" {
 		if record.RunID, err = newRunID(); err != nil {

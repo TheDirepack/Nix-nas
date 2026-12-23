@@ -25,7 +25,8 @@ import (
 // RecoveryGuidance is appended to every manual-recovery message.
 const RecoveryGuidance = "Inspect `nas-setup status` from the console or SSH and repair the failed step. Then acknowledge the " +
 	"recovery on Cockpit's First start page or with `nas-setup reconcile-first-run --note ...`, and reload " +
-	"setup. Retrying uses the same administrator and KeePassXC passwords."
+	"setup. Retrying uses the same administrator and KeePassXC passwords. To start over while no storage " +
+	"exists yet, run `nas-setup abandon-first-run` as root instead."
 
 var setupJournalStatuses = []string{"pending", "running", "resuming", "failed", "manual-recovery-required", "reconciled"}
 
@@ -38,18 +39,18 @@ func (e *journalUnreadableError) Error() string { return e.msg }
 // a field of an unexpected type reads as its zero value, which no check
 // accepts as a valid first-run journal.
 type journalView struct {
-	SchemaVersion      int
-	Workflow           string
-	Status             string
-	Fingerprint        string
-	CurrentStep        *string
-	UpdatedAt          *int64
-	StorageMutation    string
-	HasStorageStep     bool
-	StorageStepDone    bool
-	StorageCreatedPool bool
-	ConfigPath         string
-	Verifier           *secret.Verifier
+	SchemaVersion   int
+	Workflow        string
+	Status          string
+	Fingerprint     string
+	CurrentStep     *string
+	UpdatedAt       *int64
+	StorageMutation string
+	HasStorageStep  bool
+	ConfigPath      string
+	// EncryptStorage is the encryption choice the run started with.
+	EncryptStorage *bool
+	Verifier       *secret.Verifier
 	// Started means a step ran, so the passwords may already be in use.
 	Started bool
 }
@@ -74,19 +75,16 @@ func viewJournal(raw map[string]any) *journalView {
 	if metadata, ok := raw["metadata"].(map[string]any); ok {
 		view.StorageMutation, _ = metadata["storageMutation"].(string)
 		view.ConfigPath, _ = metadata["configPath"].(string)
+		if encrypt, ok := metadata["encryptStorage"].(bool); ok {
+			view.EncryptStorage = &encrypt
+		}
 		if _, present := metadata["storageMutation"]; present && view.StorageMutation == "" {
 			view.StorageMutation = "?"
 		}
 	}
 	if steps, ok := raw["steps"].(map[string]any); ok {
 		view.Started = len(steps) > 0
-		if record, ok := steps["storage"].(map[string]any); ok {
-			view.HasStorageStep = true
-			view.StorageStepDone = record["status"] == "complete"
-			if result, ok := record["result"].(map[string]any); ok {
-				view.StorageCreatedPool = result["createdPool"] == true
-			}
-		}
+		_, view.HasStorageStep = steps[firstrunrule.StepStorage].(map[string]any)
 	}
 	if verifier, ok := raw["passwordVerifier"].(map[string]any); ok {
 		v := secret.Verifier{}
@@ -115,6 +113,12 @@ func (v *journalView) firstRun() bool {
 	return v != nil && v.SchemaVersion == 1 && v.Workflow == Workflow
 }
 
+// storageStarted reports that this run already mutated the storage, so the
+// configured disks hold its pool and must never be offered for erasure again.
+func (v *journalView) storageStarted() bool {
+	return v.firstRun() && v.Status != "cancelled" && firststartrule.Started(v.StorageMutation, v.HasStorageStep)
+}
+
 // journalSummary is the non-secret state of an unfinished first run; step
 // errors stay in the journal.
 type journalSummary struct {
@@ -124,6 +128,7 @@ type journalSummary struct {
 	Step            *string `json:"step"`
 	UpdatedAt       *int64  `json:"updatedAt"`
 	StorageMutation string  `json:"storageMutation,omitempty"`
+	EncryptStorage  *bool   `json:"encryptStorage,omitempty"`
 }
 
 func summarize(view *journalView) *journalSummary {
@@ -132,7 +137,7 @@ func summarize(view *journalView) *journalSummary {
 	}
 	summary := &journalSummary{
 		SchemaVersion: view.SchemaVersion, Workflow: view.Workflow, Status: view.Status,
-		Step: view.CurrentStep, UpdatedAt: view.UpdatedAt,
+		Step: view.CurrentStep, UpdatedAt: view.UpdatedAt, EncryptStorage: view.EncryptStorage,
 	}
 	if view.CurrentStep != nil && *view.CurrentStep == firstrunrule.StepStorage && view.StorageMutation != "" {
 		summary.StorageMutation = view.StorageMutation
@@ -149,7 +154,7 @@ func (j *journalSummary) position() setuprule.JournalPosition {
 	if j == nil {
 		return setuprule.JournalPosition{}
 	}
-	position := setuprule.JournalPosition{FirstRun: j.firstRun(), Status: j.Status, Mutation: j.StorageMutation}
+	position := setuprule.JournalPosition{FirstRun: j.firstRun(), Status: j.Status}
 	if j.Step != nil {
 		position.Step = *j.Step
 	}
@@ -158,12 +163,9 @@ func (j *journalSummary) position() setuprule.JournalPosition {
 
 func storageInterrupted(j *journalSummary) bool { return j.position().StorageInterrupted() }
 
-func storageRecoveryPending(j *journalSummary) bool { return j.position().StorageRecoveryPending() }
-
 // setupJournalBlocker explains why a worker would refuse this journal, or
-// returns "" when submission can resume it. storageVerified nil probes the
-// storage within the status deadline.
-func (s *Setup) setupJournalBlocker(summary *journalSummary, storageVerified *bool) string {
+// returns "" when submission can resume it.
+func setupJournalBlocker(summary *journalSummary) string {
 	if summary == nil {
 		return ""
 	}
@@ -173,15 +175,7 @@ func (s *Setup) setupJournalBlocker(summary *journalSummary, storageVerified *bo
 	if !slices.Contains(setupJournalStatuses, summary.Status) {
 		return "The first-run journal has an unrecognized status " + strconv.Quote(summary.Status) + "."
 	}
-	verified := false
-	if storageRecoveryPending(summary) {
-		if storageVerified != nil {
-			verified = *storageVerified
-		} else {
-			verified = s.storageReady(StatusStorageProbeSeconds * time.Second)
-		}
-	}
-	if !summary.position().Blocked(verified) {
+	if !summary.position().Blocked() {
 		return ""
 	}
 	step := "final verification"
@@ -247,7 +241,7 @@ func (s *Setup) firstStartJobRecovery() (*journalSummary, *manualRecovery) {
 		return nil, &manualRecovery{true, err.Error() + ". " + RecoveryGuidance}
 	}
 	summary := summarize(view)
-	if blocker := s.setupJournalBlocker(summary, nil); blocker != "" {
+	if blocker := setupJournalBlocker(summary); blocker != "" {
 		return summary, &manualRecovery{true, blocker + " " + RecoveryGuidance}
 	}
 	return summary, nil
@@ -284,7 +278,7 @@ func (s *Setup) firstStartStatus(configSource string) (firstStartStatus, error) 
 		return problem("state-invalid", "Setup state has an unsupported status. Recover it from the console or SSH.")
 	}
 	var journal *journalSummary
-	storageVerified := false
+	storageStarted := false
 	if !setupComplete {
 		// A journal the worker would refuse outranks plan problems: creating or
 		// editing a plan cannot proceed until the recorded run is recovered.
@@ -300,16 +294,14 @@ func (s *Setup) firstStartStatus(configSource string) (firstStartStatus, error) 
 		case err != nil:
 			return firstStartStatus{}, err
 		}
-		if view == nil || (s.Cfg.RequireEnrollment && view.Status == "cancelled") {
+		if view == nil {
 			if err := s.requireFreshEnrollment(); err != nil {
 				return problem("manual-recovery-required", err.Error())
 			}
 		}
 		journal = summarize(view)
-		if storageRecoveryPending(journal) {
-			storageVerified = s.storageReady(StatusStorageProbeSeconds * time.Second)
-		}
-		if blocker := s.setupJournalBlocker(journal, &storageVerified); blocker != "" {
+		storageStarted = view.storageStarted()
+		if blocker := setupJournalBlocker(journal); blocker != "" {
 			result := baseStatus("manual-recovery-required", configSource)
 			result.SetupJournal = journal
 			result.Message = blocker + " " + RecoveryGuidance
@@ -323,27 +315,26 @@ func (s *Setup) firstStartStatus(configSource string) (firstStartStatus, error) 
 	if err == nil {
 		err = s.validateServiceRequest(config.Services)
 	}
-	var planDigest PlanDigest
-	var reviewed canonicalPlan
-	if err == nil {
-		reviewed, planDigest, err = s.setupPlan(config)
-	}
 	if err != nil {
 		return problem("configuration-invalid", err.Error())
 	}
 	if setupComplete {
-		return s.completedFirstStartStatus(configSource, config, state, planDigest)
+		return s.completedFirstStartStatus(configSource, config, state)
 	}
 	storage := config.Storage
-	// A verified storage recovery already proved the pool; probing again could
-	// push the status call past its deadline.
-	poolPresent := storageVerified
-	if !poolPresent {
-		if poolPresent, err = s.poolExists(defaultProbe); err != nil {
-			return firstStartStatus{}, err
-		}
+	poolPresent, err := s.poolExists(StatusStorageProbeSeconds * time.Second)
+	if err != nil {
+		return firstStartStatus{}, err
 	}
-	destructive := !poolPresent && storage.CreatePool
+	// The pool of an interrupted run is not imported after a reboot; its disks
+	// hold data, so they are neither reviewed nor confirmed for erasure again.
+	destructive := storage.CreatePool && !poolPresent && !storageStarted
+	reviewed, planDigest, err := s.setupPlan(config, destructive)
+	if err != nil {
+		result, _ := problem("configuration-invalid", err.Error())
+		result.PlanReplaceable = journal == nil
+		return result, nil
+	}
 	accounts, services, preflight := len(config.Accounts), len(config.Services), config.RunPreflight
 	result := baseStatus("ready", configSource)
 	result.Message = "Enter the KeePassXC database password in Cockpit to continue setup."
@@ -353,9 +344,13 @@ func (s *Setup) firstStartStatus(configSource string) (firstStartStatus, error) 
 	result.RequiresDestructiveConfirmation = &destructive
 	result.Storage = &statusStorage{
 		Pool: s.Cfg.ZFSPool, Dataset: s.Cfg.ZFSDataset, PoolPresent: poolPresent, CreatePool: storage.CreatePool,
-		Topology: storage.Topology, Devices: append([]string{}, storage.Devices...), DeviceIdentities: statusIdentities(reviewed.Storage.Devices),
-		WipeDevices: storage.WipeDevices, Ashift: storage.Ashift,
+		Topology: storage.Topology, Devices: append([]string{}, storage.Devices...),
+		WipeDevices: storage.WipeDevices, Ashift: storage.Ashift, Encryption: s.fixedEncryption(journal, poolPresent),
 	}
+	if destructive {
+		result.Storage.DeviceIdentities = statusIdentities(reviewed.Storage.Devices)
+	}
+	result.PlanReplaceable = journal == nil
 	result.AccountCount, result.ServiceCount, result.RunPreflight = &accounts, &services, &preflight
 	return result, nil
 }
@@ -374,16 +369,20 @@ func (s *Setup) readStateStatus() (*stateStatus, error) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, errors.New("Invalid operation journal: " + s.Cfg.StatePath)
+		return nil, errors.New("Unreadable setup state: " + s.Cfg.StatePath)
 	}
 	var state stateStatus
 	if err := decodeLenient(raw, &state); err != nil {
-		return nil, errors.New("Invalid operation journal: " + s.Cfg.StatePath)
+		return nil, errors.New("Invalid setup state: " + s.Cfg.StatePath)
 	}
 	return &state, nil
 }
 
-func (s *Setup) completedFirstStartStatus(configSource string, config *setupconfig.Config, state *stateStatus, planDigest PlanDigest) (firstStartStatus, error) {
+func (s *Setup) completedFirstStartStatus(configSource string, config *setupconfig.Config, state *stateStatus) (firstStartStatus, error) {
+	planDigest, err := s.configurationDigest(config)
+	if err != nil {
+		return firstStartStatus{}, err
+	}
 	if state.PlanDigest != planDigest.String() {
 		result := baseStatus("configuration-changed", configSource)
 		result.PlanDigest, result.PreviousPlanDigest = planDigest.String(), state.PlanDigest
@@ -405,6 +404,25 @@ func (s *Setup) completedFirstStartStatus(configSource string, config *setupconf
 		result.Message = "Setup state exists, but one or more appliance authorities no longer satisfy it."
 	}
 	return result, nil
+}
+
+// fixedEncryption is the encryption choice that is already made: by the
+// interrupted run, by this build, or by the existing dataset. Nil leaves it to
+// the operator.
+func (s *Setup) fixedEncryption(journal *journalSummary, poolPresent bool) *bool {
+	fixed := false
+	switch {
+	case journal != nil && journal.EncryptStorage != nil:
+		return journal.EncryptStorage
+	case !s.Cfg.ZFSEncryption:
+		return &fixed
+	case poolPresent:
+		if exists, err := s.datasetExists(StatusStorageProbeSeconds * time.Second); err == nil && exists {
+			fixed = s.managedDatasetEncrypted()
+			return &fixed
+		}
+	}
+	return nil
 }
 
 // statusIdentities is the review-time disk identity the confirmation digest
@@ -460,6 +478,18 @@ func (s *Setup) prepareFirstStart(configSource string) (firstStartStatus, error)
 	return status, s.publishFirstStartStatus(status)
 }
 
+// requireIdleStorageHost refuses while a storage mutation may still be running.
+func (s *Setup) requireIdleStorageHost() error {
+	units, err := s.runRoot([]string{"systemctl", "list-units", "--plain", "--no-legend", "--no-pager", "nas-storage-host-*.service"}, RunOpts{})
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(units.Stdout) != "" {
+		return setupErrorf("Wait for the first-start storage units to stop first")
+	}
+	return nil
+}
+
 type reconcileResult struct {
 	OK               bool    `json:"ok"`
 	Journal          string  `json:"journal"`
@@ -474,12 +504,8 @@ func (s *Setup) reconcileFirstRun(note string) (reconcileResult, error) {
 		return reconcileResult{}, err
 	}
 	if summary := summarize(view); summary != nil && storageInterrupted(summary) {
-		units, err := s.runRoot([]string{"systemctl", "list-units", "--plain", "--no-legend", "--no-pager", "nas-storage-host-*.service"}, RunOpts{})
-		if err != nil {
+		if err := s.requireIdleStorageHost(); err != nil {
 			return reconcileResult{}, err
-		}
-		if strings.TrimSpace(units.Stdout) != "" {
-			return reconcileResult{}, setupErrorf("Wait for the first-start storage units to stop before acknowledging recovery")
 		}
 		if firststartrule.ReconcilePoolRequired(summary.StorageMutation) {
 			exists, err := s.poolExists(defaultProbe)
@@ -552,7 +578,7 @@ func invalidDocument(path string) json.RawMessage {
 	encoded, _ := json.Marshal(struct {
 		Status string `json:"status"`
 		Error  string `json:"error"`
-	}{"invalid", "Invalid operation journal: " + path})
+	}{"invalid", "Invalid setup document: " + path})
 	return encoded
 }
 
@@ -838,9 +864,7 @@ func (s *Setup) rejectCompletedFirstRun() error {
 			(view.CurrentStep != nil && *view.CurrentStep == firstrunrule.StepFinal) {
 			return setupErrorf("%s", completed)
 		}
-		if view.Status != "cancelled" {
-			return nil
-		}
+		return nil
 	}
 	return s.requireFreshEnrollment()
 }

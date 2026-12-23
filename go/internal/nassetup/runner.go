@@ -47,8 +47,9 @@ func (r osRunner) Exec(argv []string, opts RunOpts) (Completed, error) {
 		Stdout(cmdexec.Capture).Stderr(cmdexec.Discard)
 	if opts.Input != nil {
 		command = command.WithStdin(*opts.Input)
-	} else {
-		// Without secret input there is nothing on stderr to protect.
+	}
+	showErrors := opts.Input == nil || opts.OwnErrors
+	if showErrors {
 		command = command.Stderr(cmdexec.Capture)
 	}
 	timeout := opts.Timeout
@@ -73,7 +74,7 @@ func (r osRunner) Exec(argv []string, opts RunOpts) (Completed, error) {
 		return Completed{Stderr: protectedTimeout, ReturnCode: 124}, nil
 	case err != nil:
 		return Completed{}, err
-	case result.Code != 0 && opts.Input == nil:
+	case result.Code != 0 && showErrors:
 		return Completed{Stderr: string(result.Stderr), ReturnCode: result.Code}, nil
 	case result.Code != 0:
 		return Completed{Stderr: protectedFailure, ReturnCode: result.Code}, nil

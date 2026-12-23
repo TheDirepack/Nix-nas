@@ -23,7 +23,8 @@ export const interruptedNotice = (plan) => {
     title: 'Previous setup attempt did not finish',
     message:
       `The setup journal stopped${step} (${journal.status}). Running setup resumes it; ` +
-      'enter the same administrator and KeePassXC passwords as before.',
+      'enter the same administrator and KeePassXC passwords as before. To start over with other answers, run ' +
+      'sudo nas-setup abandon-first-run on the console; it refuses once storage or accounts were created.',
   };
 };
 

@@ -208,6 +208,10 @@ func TestSetupChecksCoverJournalAndStateConsistency(t *testing.T) {
 	if got := find(d.setupChecks(), "setup.state"); got == nil || !strings.Contains(got.Summary, "Initial setup is not complete") {
 		t.Fatalf("ready: %+v", got)
 	}
+	write(t, d.cfg.FirstStart, `{"status":"state-drift"}`)
+	if got := find(d.setupChecks(), "setup.state"); got.Status != Warning || !strings.Contains(got.Summary, "state-drift") {
+		t.Fatalf("drift: %+v", got)
+	}
 	write(t, d.cfg.SetupJournal, `{"status":"manual-recovery-required","error":"boundary"}`)
 	write(t, d.cfg.SetupState, `{"status":"complete","planDigest":"bad"}`)
 	checks := d.setupChecks()

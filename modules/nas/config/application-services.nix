@@ -720,8 +720,8 @@ in
           exit 0
         fi
         if [[ -e "$environment" ]]; then
-          if [[ ! -e /var/lib/nas-setup/state.json ]] &&
-             ! ${pkgs.gnugrep}/bin/grep -Eq "^AUTHENTIK_BOOTSTRAP_PASSWORD=[[:xdigit:]]{48}$" "$environment"; then
+          # Setup leaves the comment when it retires the password.
+          if ! ${pkgs.gnugrep}/bin/grep -Eq "^(AUTHENTIK_BOOTSTRAP_PASSWORD=[[:xdigit:]]{48}|# bootstrap retired)$" "$environment"; then
             echo "Missing secure first-boot Authentik password; recover locally" >&2
             exit 1
           fi

@@ -9,6 +9,7 @@ import StorageStep from './steps/StorageStep.jsx';
 import ConfirmStep from './steps/ConfirmStep.jsx';
 import SetupNotice from './SetupNotice.jsx';
 import { fetchJson } from './http.js';
+import { accountErrors, firstError } from './validation.js';
 
 // @patternfly/react-core 6.1.0 builds wizard steps exclusively from
 // WizardStep children; the steps-array prop arrived in a later 6.x.
@@ -34,7 +35,7 @@ const App = () => {
   const [keePassPassword, setKeePassPassword] = React.useState('');
   const [keePassPasswordConfirm, setKeePassPasswordConfirm] = React.useState('');
   const [allowDestructive, setAllowDestructive] = React.useState(false);
-  const [encryptStorage, setEncryptStorage] = React.useState(true);
+  const [encryptionChoice, setEncryptionChoice] = React.useState(true);
   const [theme, setTheme] = React.useState(readThemePreference);
   const [plan, setPlan] = React.useState(null);
   const [planError, setPlanError] = React.useState('');
@@ -87,6 +88,13 @@ const App = () => {
     };
   }, [planRequest]);
 
+  const errors = accountErrors(administrator, keePassPassword, keePassPasswordConfirm);
+  const accountProblem = firstError(errors);
+  // The appliance reports the choice when an earlier run, the build, or an
+  // existing dataset has already made it.
+  const fixedEncryption = plan?.storage?.encryption ?? null;
+  const encryptStorage = fixedEncryption ?? encryptionChoice;
+
   return (
     <div className="nas-setup-shell">
       <header className="nas-setup-header">
@@ -116,8 +124,14 @@ const App = () => {
           mainAriaLabel="First-run setup content"
           footer={{ isCancelHidden: true }}
         >
-          <WizardStep id="wizard-admin" step={1} name="Admin Account">
+          <WizardStep
+            id="wizard-admin"
+            step={1}
+            name="Admin Account"
+            footer={{ isCancelHidden: true, isNextDisabled: Boolean(accountProblem) }}
+          >
             <AdminStep
+              errors={errors}
               administrator={administrator}
               onAdministrator={setAdministrator}
               keePassPassword={keePassPassword}
@@ -133,7 +147,8 @@ const App = () => {
               allowDestructive={allowDestructive}
               onAllowDestructive={setAllowDestructive}
               encryptStorage={encryptStorage}
-              onEncryptStorage={setEncryptStorage}
+              fixedEncryption={fixedEncryption}
+              onEncryptStorage={setEncryptionChoice}
               onCreated={(value) => {
                 setAllowDestructive(false);
                 setPlan(value);
@@ -144,8 +159,8 @@ const App = () => {
           <WizardStep id="wizard-confirm" step={3} name="Confirm and Reboot" footer={<></>}>
             <ConfirmStep
               administrator={administrator}
+              accountProblem={accountProblem}
               keePassPassword={keePassPassword}
-              keePassPasswordConfirm={keePassPasswordConfirm}
               allowDestructive={allowDestructive}
               encryptStorage={encryptStorage}
               plan={plan}

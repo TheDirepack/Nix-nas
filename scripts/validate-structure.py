@@ -104,7 +104,7 @@ REQUIRED_FILES = {
     "tests/nixos/invalid/trusted-duplicate.nix",
     "tests/nixos/invalid/zfs-dataset-root.nix",
     "tests/nixos/invalid/tftp-privileged-port.nix",
-    "tests/nixos/invalid/replication-same-dataset.nix",
+    "tests/nixos/invalid/replication-same-pool.nix",
     "tests/nixos/invalid/firewall-without-networking.nix",
     "tests/nixos/invalid/update-probe-relative.nix",
     "tests/nixos/invalid/auto-update-apply-without-probe.nix",

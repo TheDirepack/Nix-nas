@@ -80,7 +80,7 @@ func newFirstRunFixture(t *testing.T) *firstRunFixture {
 	mustOK(t, os.WriteFile(configPath, []byte(testConfig), 0o600))
 	config, err := s.readConfigSource(configPath)
 	mustOK(t, err)
-	digest, err := s.setupPlanDigest(config)
+	digest, err := s.configurationDigest(config)
 	mustOK(t, err)
 	mustOK(t, os.MkdirAll(filepath.Dir(s.Cfg.KeepassDatabase), 0o755))
 	mustOK(t, os.WriteFile(s.Cfg.KeepassDatabase, []byte("kdbx"), 0o600))
@@ -354,81 +354,27 @@ func TestPasswordVerifierIsSaltedAndBoundToTheInputs(t *testing.T) {
 	}
 }
 
-func TestFingerprintCarriesNoPasswordMaterialAndTracksExecutionControls(t *testing.T) {
-	s, _, _ := newTestSetup(t)
-	config, err := setupconfig.ParseConfig(testConfig)
-	mustOK(t, err)
+func TestFingerprintBindsTheChoicesButNotTheConfirmations(t *testing.T) {
 	args := FirstRunArgs{CreateDatabase: true}
-	base, err := s.setupFingerprint(config, args)
+	base, err := setupFingerprint(mustDigest("a"), args)
 	mustOK(t, err)
-	again, _ := s.setupFingerprint(config, args)
-	if base != again {
-		t.Fatal("the fingerprint is deterministic")
-	}
 	for name, change := range map[string]func(*FirstRunArgs){
 		"skip preflight": func(a *FirstRunArgs) { a.SkipPreflight = true },
-		"destructive":    func(a *FirstRunArgs) { a.AllowDestructiveStorage = true },
 		"encryption":     func(a *FirstRunArgs) { a.EncryptStorage = true },
 		"database":       func(a *FirstRunArgs) { a.CreateDatabase = false },
-		"devices":        func(a *FirstRunArgs) { a.ConfirmStorageDevice = []string{"/dev/a"} },
 	} {
 		changed := args
 		change(&changed)
-		if got, _ := s.setupFingerprint(config, changed); got == base {
+		if got, _ := setupFingerprint(mustDigest("a"), changed); got == base {
 			t.Errorf("%s must change the fingerprint", name)
 		}
 	}
-}
-
-func TestVerifiedStorageRetryReconcilesOnlyAHealthyMatchingJournal(t *testing.T) {
-	storage := setupconfig.Storage{CreatePool: true, Devices: []string{"/dev/vdb"}, Topology: "single", Ashift: 12, WipeDevices: true}
-	s, _, _ := newTestSetup(t)
-	writeJSON(t, s.Cfg.JournalPath, journalDocument("manual-recovery-required", "storage", func(d map[string]any) { d["fingerprint"] = "legacy-fingerprint" }))
-	got, err := s.reconcileVerifiedStorageRetry([]string{"current-fingerprint", "legacy-fingerprint"}, storage, false)
-	mustOK(t, err)
-	if got != "current-fingerprint" {
-		t.Fatalf("%q", got)
+	if got, _ := setupFingerprint(mustDigest("b"), args); got == base {
+		t.Error("the configuration must change the fingerprint")
 	}
-	journal := readJSON(t, s.Cfg.JournalPath)
-	record := journal["steps"].(map[string]any)["storage"].(map[string]any)
-	result := record["result"].(map[string]any)
-	if journal["status"] != "reconciled" || journal["fingerprint"] != "current-fingerprint" || record["status"] != "complete" ||
-		result["recoveredAfterVerification"] != true || result["createdPool"] != true || result["createdDataset"] != true {
-		t.Fatalf("%v", journal)
-	}
-	s, runner, _ := newTestSetup(t)
-	runner.handler = func([]string, RunOpts, string) (Completed, error) { return Completed{ReturnCode: 1}, nil }
-	got, err = s.reconcileVerifiedStorageRetry([]string{"fingerprint"}, storage, false)
-	mustOK(t, err)
-	if got != "" {
-		t.Fatal("unhealthy storage reconciles nothing")
-	}
-}
-
-func TestVerifiedStorageRetryMigratesConfirmationAfterALaterFailure(t *testing.T) {
-	s, _, _ := newTestSetup(t)
-	document := journalDocument("failed", "identity-bootstrap", func(d map[string]any) {
-		d["fingerprint"] = "legacy"
-		d["steps"] = map[string]any{
-			"storage":            map[string]any{"status": "complete", "result": map[string]any{"createdPool": true}},
-			"identity-bootstrap": map[string]any{"status": "failed"},
-		}
-	})
-	writeJSON(t, s.Cfg.JournalPath, document)
-	got, err := s.reconcileVerifiedStorageRetry([]string{"current", "legacy"}, setupconfig.Storage{}, false)
-	mustOK(t, err)
-	if got != "current" || readJSON(t, s.Cfg.JournalPath)["fingerprint"] != "current" {
-		t.Fatalf("%q", got)
-	}
-}
-
-func TestVerifiedStorageRetryRejectsAChangedTransaction(t *testing.T) {
-	s, _, _ := newTestSetup(t)
-	writeJSON(t, s.Cfg.JournalPath, journalDocument("manual-recovery-required", "storage", func(d map[string]any) { d["fingerprint"] = "different" }))
-	_, err := s.reconcileVerifiedStorageRetry([]string{"current", "legacy"}, setupconfig.Storage{CreatePool: true}, false)
-	mustErr(t, err, "different first-run-v2")
-	if readJSON(t, s.Cfg.JournalPath)["status"] != "manual-recovery-required" {
-		t.Fatal("the journal must not change")
+	args.AllowDestructiveStorage, args.ConfirmStorageDevice = true, []string{"/dev/a"}
+	if got, _ := setupFingerprint(mustDigest("a"), args); got != base {
+		t.Error("a confirmation is given again on every attempt")
 	}
 }
 

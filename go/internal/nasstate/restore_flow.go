@@ -1,6 +1,7 @@
 package nasstate
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -274,20 +275,23 @@ func (m *Manager) compensate(original error, stateMutated bool, rollback string,
 		}
 		return original
 	}
-	if err := m.journal("rolling-back", func(r *journalRecord) { r.PrimaryError = &primary }); err != nil {
-		return err
-	}
+	// The journal already says that the restore is in progress. A failure to
+	// record the next phase must not keep the half-restored state live.
+	journalErr := m.journal("rolling-back", func(r *journalRecord) { r.PrimaryError = &primary })
 	rollbackErr := m.applyRollback(rollback, snapshot, networkChange)
 	completed := m.now().Unix()
 	if rollbackErr != nil {
 		detail := rollbackErr.Error()
 		if err := m.journal("manual-recovery-required", func(r *journalRecord) { r.RollbackError, r.CompletedAt = &detail, &completed }); err != nil {
-			return err
+			rollbackErr = errors.Join(rollbackErr, err)
 		}
 		return causedErrorf(original, "Restore failed: %s; automatic rollback also failed; recover from %s: %s", original, rollback, rollbackErr)
 	}
 	if err := m.journal("failed-rolled-back", func(r *journalRecord) { r.CompletedAt = &completed }); err != nil {
-		return err
+		journalErr = errors.Join(journalErr, err)
+	}
+	if journalErr != nil {
+		return causedErrorf(original, "Restore failed and was rolled back: %s; the restore journal could not be updated: %s", original, journalErr)
 	}
 	return original
 }

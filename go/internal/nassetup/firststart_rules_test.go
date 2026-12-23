@@ -7,6 +7,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -181,7 +182,7 @@ func TestFailedDestructiveStepsStopForManualRecovery(t *testing.T) {
 			view, _, err := s.loadJournal()
 			mustOK(t, err)
 			summary := summarize(view)
-			if step == firstrunrule.StepStorage && (!storageInterrupted(summary) || !summary.position().Blocked(true)) {
+			if step == firstrunrule.StepStorage && (!storageInterrupted(summary) || !summary.position().Blocked()) {
 				t.Fatalf("a failed storage step with a recorded mutation must block: %+v", summary)
 			}
 		})
@@ -239,6 +240,23 @@ func TestReservedNamesAreRefusedBeforeAnyMutation(t *testing.T) {
 	}
 	if _, err := planFromConfig(setupconfig.Account{Username: "alice"}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestEnablingADisabledAccountNeedsARole(t *testing.T) {
+	s, runner, _ := newTestSetup(t)
+	runner.handler = func(command []string, _ RunOpts, _ string) (Completed, error) {
+		if slices.Contains(command, "export-account") {
+			return ok(`{"username":"alice","name":"Alice","email":"a@x","active":false,"groups":["nas_disabled"],"attributes":{}}`), nil
+		}
+		return ok(`{}`), nil
+	}
+	s.Cfg.AllowRoot = true
+	enabled := true
+	_, err := s.oneAccount(AccountApplyArgs{Username: "alice", Active: &enabled})
+	mustErr(t, err, "Combine --enabled with --group")
+	if joined := strings.Join(runner.lines(), "\n"); strings.Contains(joined, "apply-accounts") {
+		t.Fatalf("the account was changed: %s", joined)
 	}
 }
 

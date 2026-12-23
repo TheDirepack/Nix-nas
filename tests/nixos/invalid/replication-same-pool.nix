@@ -1,5 +1,5 @@
 { ... }:
 {
   nas.zfsReplication.enable = true;
-  nas.zfsReplication.target = "tank/nas";
+  nas.zfsReplication.target = "tank/replica";
 }

@@ -51,14 +51,13 @@ type creationRequest struct {
 }
 
 type storageResult struct {
-	Pool                       PoolName         `json:"pool"`
-	Dataset                    DatasetName      `json:"dataset"`
-	Root                       string           `json:"root"`
-	CreationRequest            *creationRequest `json:"creationRequest"`
-	CreatedPool                bool             `json:"createdPool"`
-	CreatedDataset             bool             `json:"createdDataset"`
-	Encrypted                  bool             `json:"encrypted"`
-	RecoveredAfterVerification bool             `json:"recoveredAfterVerification,omitempty"`
+	Pool            PoolName         `json:"pool"`
+	Dataset         DatasetName      `json:"dataset"`
+	Root            string           `json:"root"`
+	CreationRequest *creationRequest `json:"creationRequest"`
+	CreatedPool     bool             `json:"createdPool"`
+	CreatedDataset  bool             `json:"createdDataset"`
+	Encrypted       bool             `json:"encrypted"`
 }
 
 // storageHelperResult is the exact reply of nas-setup-storage.
@@ -121,24 +120,26 @@ func (r setupReport) stable() setupReport {
 
 // firstStartStatus is the non-secret status published for Cockpit and systemd.
 type firstStartStatus struct {
-	SchemaVersion                   int              `json:"schemaVersion"`
-	Status                          string           `json:"status"`
-	ConfigPath                      string           `json:"configPath"`
-	Message                         string           `json:"message,omitempty"`
-	PlanDigest                      string           `json:"planDigest,omitempty"`
-	PreviousPlanDigest              string           `json:"previousPlanDigest,omitempty"`
-	CompletedAt                     *int64           `json:"completedAt,omitempty"`
-	ProvisioningComplete            bool             `json:"provisioningComplete,omitempty"`
-	Verification                    string           `json:"verification,omitempty"`
-	ProtectedServicesActive         *bool            `json:"protectedServicesActive,omitempty"`
-	AuthorityHealth                 *authorityHealth `json:"authorityHealth,omitempty"`
-	SetupJournal                    *journalSummary  `json:"setupJournal,omitempty"`
-	RequiresPassword                bool             `json:"requiresPassword,omitempty"`
-	RequiresDestructiveConfirmation *bool            `json:"requiresDestructiveConfirmation,omitempty"`
-	Storage                         *statusStorage   `json:"storage,omitempty"`
-	AccountCount                    *int             `json:"accountCount,omitempty"`
-	ServiceCount                    *int             `json:"serviceCount,omitempty"`
-	RunPreflight                    *bool            `json:"runPreflight,omitempty"`
+	SchemaVersion           int              `json:"schemaVersion"`
+	Status                  string           `json:"status"`
+	ConfigPath              string           `json:"configPath"`
+	Message                 string           `json:"message,omitempty"`
+	PlanDigest              string           `json:"planDigest,omitempty"`
+	PreviousPlanDigest      string           `json:"previousPlanDigest,omitempty"`
+	CompletedAt             *int64           `json:"completedAt,omitempty"`
+	ProvisioningComplete    bool             `json:"provisioningComplete,omitempty"`
+	Verification            string           `json:"verification,omitempty"`
+	ProtectedServicesActive *bool            `json:"protectedServicesActive,omitempty"`
+	AuthorityHealth         *authorityHealth `json:"authorityHealth,omitempty"`
+	SetupJournal            *journalSummary  `json:"setupJournal,omitempty"`
+	// PlanReplaceable reports that no run has started from the plan yet.
+	PlanReplaceable                 bool           `json:"planReplaceable,omitempty"`
+	RequiresPassword                bool           `json:"requiresPassword,omitempty"`
+	RequiresDestructiveConfirmation *bool          `json:"requiresDestructiveConfirmation,omitempty"`
+	Storage                         *statusStorage `json:"storage,omitempty"`
+	AccountCount                    *int           `json:"accountCount,omitempty"`
+	ServiceCount                    *int           `json:"serviceCount,omitempty"`
+	RunPreflight                    *bool          `json:"runPreflight,omitempty"`
 }
 
 type statusDeviceIdentity struct {
@@ -158,6 +159,8 @@ type statusStorage struct {
 	DeviceIdentities []statusDeviceIdentity `json:"deviceIdentities,omitempty"`
 	WipeDevices      bool                   `json:"wipeDevices"`
 	Ashift           int                    `json:"ashift"`
+	// Encryption is the choice that is already made, or null.
+	Encryption *bool `json:"encryption"`
 }
 
 // exportedAccount is the nas-identity-sync export of one Authentik account.

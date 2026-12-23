@@ -180,7 +180,7 @@ func ConfiguredRepository(policy *Policy, mounts []Mount) Repository {
 // off-pool copy. ZFS replication satisfies the requirement on its own;
 // otherwise the Restic repository must be backuprule.Ready.
 func CheckReadiness(policy *Policy, mounts []Mount) []string {
-	if policy.Replication {
+	if policy.ReplicationTarget != "" {
 		return nil
 	}
 	if !policy.Enabled || !policy.UsesRepositoryFile() {

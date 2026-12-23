@@ -1,11 +1,23 @@
 import React from 'react';
-import { Alert, Button, Checkbox, FormGroup } from '@patternfly/react-core';
+import { Alert, Button, Checkbox, FormGroup, HelperText, HelperTextItem } from '@patternfly/react-core';
+import { LAYOUTS, diskSize, layoutFits, recommendedLayout } from '../disks.js';
 import { fetchJson } from '../http.js';
 
-const StoragePlanForm = ({ onCreated, onRefresh }) => {
+const diskLabel = (device) =>
+  [
+    device.stablePath,
+    device.model,
+    device.serial && `serial ${device.serial}`,
+    diskSize(device.size),
+    !device.available && 'unavailable (in use or read-only)',
+  ]
+    .filter(Boolean)
+    .join(' — ');
+
+const StoragePlanForm = ({ onCreated, onRefresh, onCancel }) => {
   const [options, setOptions] = React.useState(null);
   const [devices, setDevices] = React.useState([]);
-  const [topology, setTopology] = React.useState('single');
+  const [chosenLayout, setChosenLayout] = React.useState('');
   const [error, setError] = React.useState('');
   const [busy, setBusy] = React.useState(false);
 
@@ -18,6 +30,9 @@ const StoragePlanForm = ({ onCreated, onRefresh }) => {
     });
     return () => { cancelled = true; };
   }, []);
+
+  const topology = chosenLayout || recommendedLayout(devices.length);
+  const enoughDisks = layoutFits(LAYOUTS.find((layout) => layout.value === topology), devices.length);
 
   const create = async () => {
     setBusy(true);
@@ -50,34 +65,33 @@ const StoragePlanForm = ({ onCreated, onRefresh }) => {
       <FormGroup label="Data disks" fieldId="wizard-data-disks">
         <div id="wizard-data-disks">
           {(options.devices || []).filter((device) => device.type === 'disk').map((device, index) =>
-            <Checkbox key={device.path} id={`wizard-disk-${index}`}
-              label={`${device.path}${device.model ? ` — ${device.model}` : ''}${device.serial ? ` (${device.serial})` : ''}${device.size ? ` — ${device.size} bytes` : ''}${device.available ? '' : ' — unavailable (in use or read-only)'}`}
-              isDisabled={!device.available || busy} isChecked={devices.includes(device.path)}
+            <Checkbox key={device.path} id={`wizard-disk-${index}`} label={diskLabel(device)}
+              isDisabled={!device.available || busy} isChecked={devices.includes(device.stablePath)}
               onChange={(_event, checked) => {
                 setError('');
                 setDevices((current) => checked
-                  ? [...current, device.path] : current.filter((path) => path !== device.path));
+                  ? [...current, device.stablePath] : current.filter((path) => path !== device.stablePath));
               }} />)}
         </div>
       </FormGroup>
       <FormGroup label="Pool layout" fieldId="wizard-pool-topology">
         <select id="wizard-pool-topology" value={topology} disabled={busy} onChange={(event) => {
           setError('');
-          setTopology(event.target.value);
+          setChosenLayout(event.target.value);
         }}>
-          <option value="single">Single disk</option>
-          <option value="mirror">Mirror (at least 2 disks)</option>
-          <option value="raidz1">RAIDZ1 (at least 3 disks)</option>
-          <option value="raidz2">RAIDZ2 (at least 4 disks)</option>
-          <option value="raidz3">RAIDZ3 (at least 5 disks)</option>
-          <option value="stripe">Stripe without redundancy (at least 2 disks)</option>
+          {LAYOUTS.map((layout) => <option key={layout.value} value={layout.value}>{layout.label}</option>)}
         </select>
+        {devices.length > 0 && !enoughDisks && <HelperText>
+          <HelperTextItem variant="error">This layout does not fit {devices.length} selected disk{devices.length === 1 ? '' : 's'}.</HelperTextItem>
+        </HelperText>}
       </FormGroup>
     </>}
-    <Button onClick={create} isLoading={busy} isDisabled={busy || !options || (!options.poolPresent && devices.length === 0)}>
+    <Button onClick={create} isLoading={busy} isDisabled={busy || !options || (!options.poolPresent && !enoughDisks)}>
       Review storage plan
     </Button>
-    <Button variant="link" onClick={onRefresh} isDisabled={busy}>Refresh plan</Button>
+    {onCancel
+      ? <Button variant="link" onClick={onCancel} isDisabled={busy}>Keep the current plan</Button>
+      : <Button variant="link" onClick={onRefresh} isDisabled={busy}>Refresh plan</Button>}
   </div>;
 };
 

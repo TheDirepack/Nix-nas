@@ -92,83 +92,6 @@ func TestInterruptedStorageIsBlockedEvenWhenMountIsHealthy(t *testing.T) {
 	}
 }
 
-func TestVerifiableStorageRecoveryStaysSubmittable(t *testing.T) {
-	resumable, _, _ := statusFixture(t, journalDocument("manual-recovery-required", "storage"), true)
-	if resumable.Status != "ready" || resumable.SetupJournal.Status != "manual-recovery-required" {
-		t.Fatalf("%+v", resumable)
-	}
-	s, runner, root := newTestSetup(t)
-	readyHost(runner, true)
-	base := runner.handler
-	runner.handler = func(argv []string, opts RunOpts, input string) (Completed, error) {
-		if hasInfix(argv, "nas-zfs-mount-check") {
-			return Completed{ReturnCode: 1}, nil
-		}
-		return base(argv, opts, input)
-	}
-	config := filepath.Join(root, "first-run.json")
-	mustOK(t, os.WriteFile(config, []byte(testConfig), 0o600))
-	writeJSON(t, s.Cfg.JournalPath, journalDocument("manual-recovery-required", "storage"))
-	blocked, err := s.firstStartStatus(config)
-	mustOK(t, err)
-	if blocked.Status != "manual-recovery-required" {
-		t.Fatalf("%+v", blocked)
-	}
-}
-
-func TestStorageProofUsesTheWorkerMountVerification(t *testing.T) {
-	summary := summarize(journalFixture("manual-recovery-required", "storage"))
-	for _, tc := range []struct {
-		pool, dataset bool
-		mount         int
-		blocked       bool
-	}{{true, true, 0, false}, {true, true, 1, true}, {true, false, 0, true}, {false, false, 0, true}} {
-		s, runner, _ := newTestSetup(t)
-		runner.handler = func(argv []string, _ RunOpts, _ string) (Completed, error) {
-			switch argv[0] {
-			case "zpool":
-				return Completed{ReturnCode: map[bool]int{true: 0, false: 1}[tc.pool]}, nil
-			case "zfs":
-				return Completed{ReturnCode: map[bool]int{true: 0, false: 1}[tc.dataset]}, nil
-			}
-			return Completed{ReturnCode: tc.mount}, nil
-		}
-		if blocked := s.setupJournalBlocker(summary, nil) != ""; blocked != tc.blocked {
-			t.Errorf("%+v blocked=%v", tc, blocked)
-		}
-	}
-}
-
-func TestFullStatusPathWithSlowStorageProofFitsTheAPIDeadline(t *testing.T) {
-	s, runner, root := newTestSetup(t)
-	var budgets []int64
-	runner.handler = func(argv []string, opts RunOpts, _ string) (Completed, error) {
-		budgets = append(budgets, int64(opts.Timeout.Seconds()))
-		if strings.Contains(strings.Join(argv, " "), "nas-managed-services-control status") {
-			return ok(testServiceStatus), nil
-		}
-		return Completed{}, nil
-	}
-	config := filepath.Join(root, "first-run.json")
-	mustOK(t, os.WriteFile(config, []byte(testConfig), 0o600))
-	writeJSON(t, s.Cfg.JournalPath, journalDocument("manual-recovery-required", "storage"))
-	status, err := s.firstStartStatus(config)
-	mustOK(t, err)
-	if status.Status != "ready" || !status.Storage.PoolPresent {
-		t.Fatalf("%+v", status)
-	}
-	// zpool list, zfs list and the mount check are bounded; the service
-	// catalog read uses the default budget but is outside the storage proof.
-	storageProbes := budgets[:3]
-	var total int64
-	for _, budget := range storageProbes {
-		total += budget
-	}
-	if len(budgets) != 4 || total >= 60 {
-		t.Fatalf("budgets %v", budgets)
-	}
-}
-
 func TestInterruptedAndAcknowledgedJournalsRemainResumable(t *testing.T) {
 	for _, state := range []string{"failed", "reconciled", "running"} {
 		status, _, _ := statusFixture(t, journalDocument(state, "identity-accounts"), true)
@@ -366,7 +289,7 @@ func TestFirstStartStatusHandlesInvalidChangedDriftAndComplete(t *testing.T) {
 	}
 	parsed, err := setupconfig.ParseConfig(testConfig)
 	mustOK(t, err)
-	digest, err := s.setupPlanDigest(parsed)
+	digest, err := s.configurationDigest(parsed)
 	mustOK(t, err)
 	writeJSON(t, s.Cfg.StatePath, map[string]any{"status": "complete", "planDigest": strings.Repeat("0", 64)})
 	if got, _ := s.firstStartStatus(config); got.Status != "configuration-changed" || got.PreviousPlanDigest != strings.Repeat("0", 64) || got.PlanDigest != digest.String() {

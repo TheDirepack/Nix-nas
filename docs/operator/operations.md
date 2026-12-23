@@ -103,10 +103,10 @@ journalctl -b
 State-bundle operations:
 
 ```bash
-sudo nas-state export --output /path/to/nas-state.tar.gz --include-sensitive
+sudo nas-state export /path/to/nas-state.tar.gz --include-sensitive
 sudo nas-state validate /path/to/nas-state.tar.gz
 sudo nas-state diff /path/to/nas-state.tar.gz
-sudo nas-state restore /path/to/nas-state.tar.gz --confirm-host "$(hostname)" --include-sensitive
+sudo nas-state restore /path/to/nas-state.tar.gz --apply --confirm-host "$(hostname)" --include-sensitive
 ```
 
 The scheduled restore verifier is as important as the backup job itself; inspect its result before relying on a backup for recovery.

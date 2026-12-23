@@ -394,7 +394,9 @@ in
       };
       serviceConfig = {
         Type = "oneshot";
+        ExecStartPre = [ "-${nasBackupStatus}/bin/nas-backup-status start replication" ];
         ExecStart = "${pkgs.sanoid}/bin/syncoid ${lib.escapeShellArgs syncoidArgs}";
+        ExecStopPost = [ "-${nasBackupStatus}/bin/nas-backup-status record replication" ];
         Nice = 10;
         IOSchedulingClass = "best-effort";
         IOSchedulingPriority = 7;

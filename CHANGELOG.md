@@ -30,6 +30,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - `nas.update.allowedSigners`: SSH keys that may sign an update. `nas-update --sync` then accepts a fetched revision only with a signature of one of them on the commit or a tag (#408).
+- `nas-setup abandon-first-run` ends an unfinished first run that created no storage or accounts, so that another one can use other disks or passwords. The wizard can replace a storage plan until setup starts.
 - `nas.backup.prune`: set it to `false` for an append-only backup repository, which another machine prunes (#409).
 
 ### Security
@@ -57,6 +58,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- First-run setup survives a reboot. It imports the pool that it created, does not ask for the disks again, and repeats what the reboot removed. It stopped with a changed plan before.
+- The first-run wizard names each disk with model, serial number and size, stores its `/dev/disk/by-id/` path, recommends a layout, checks each answer while you type, and shows the encryption choice as fixed when the build or existing storage already decides it.
+- Setup refuses an administrator name that a system account or group already has. It refused only after the storage was created.
+- ZFS replication counts as an independent backup copy only when its last run succeeded. A target in the pool that it copies is refused.
+- A failed state restore is rolled back even when the disk is too full to update its journal.
+- A secret activation fails when the protected services start again while the files are exchanged.
+- Looking at the operation status no longer makes a simultaneous job fail with "Another privileged operation conflicts".
+- Enabling a disabled account needs a role. It became an ordinary user without a message.
+- The first-start status is refreshed after the unlock, so a normal locked boot no longer shows `state-drift`.
 - When Cockpit's shared session ends, Cockpit starts again. It showed a password page that nobody could use until the service was restarted by hand.
 - A backup whose password or repository file is missing fails and raises an alert. It was skipped without a message. The shipped paths are in `/var/lib/nas-backup` instead of `/run/secrets`, which is empty after every boot (#405).
 - The UPS web interface can start. Its image tag did not exist in the registry; the image is now pinned by digest (#410).

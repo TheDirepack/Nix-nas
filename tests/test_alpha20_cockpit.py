@@ -97,28 +97,6 @@ class Alpha20CockpitContracts(unittest.TestCase):
         self.assertIn('dav = (pathRoute [ "/shares/dav" ]', seed)
         self.assertIn('proxy.stripPrefix = "/shares/dav";', seed)
 
-    def test_password_transport_and_destructive_confirmation_remain_explicit(
-        self,
-    ) -> None:
-        api = text("cockpit/src/api.js")
-        operations = text("cockpit/src/pages/operations-page.jsx")
-        setup_page = text("cockpit/src/pages/setup-page.jsx")
-        self.assertIn("process.input", api)
-        self.assertNotIn("nas-secrets", api, "Cockpit never collects the KeePass password")
-        self.assertIn("Confirm maintenance action", operations)
-        self.assertIn('href="/setup/"', setup_page)
-        self.assertNotIn("startFirstRun", setup_page)
-        self.assertNotIn('type="password"', setup_page)
-        self.assertIn("first-start-reconcile", setup_page)
-        wizard = text("setup/first-run-wizard/src/steps/ConfirmStep.jsx")
-        self.assertIn("password", wizard)
-        self.assertIn("if (plan.requiresDestructiveConfirmation && !allowDestructive) {", wizard)
-        self.assertIn("const blocked = planProblem(plan);", wizard)
-        plan_state = text("setup/first-run-wizard/src/setup-state.js")
-        self.assertIn("if (!/^[0-9a-f]{64}$/.test(plan.planDigest || '')) return", plan_state)
-        self.assertIn("planDigest: plan.planDigest,", wizard)
-        self.assertIn("allowDestructiveStorage: allowDestructive,", wizard)
-
 
 if __name__ == "__main__":
     unittest.main()

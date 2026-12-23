@@ -66,7 +66,7 @@ func parseArguments(argv []string, policy, mountinfo string) (arguments, error) 
 			return args, usageError{"the following arguments are required: name"}
 		}
 		if !slices.Contains(RecordNames, rest[0]) {
-			return args, usageError{fmt.Sprintf("argument name: invalid choice: '%s' (choose from backup, restore-verify)", rest[0])}
+			return args, usageError{fmt.Sprintf("argument name: invalid choice: '%s' (choose from %s)", rest[0], strings.Join(RecordNames, ", "))}
 		}
 		if len(rest) > 1 {
 			return args, usageError{"unrecognized arguments: " + strings.Join(rest[1:], " ")}

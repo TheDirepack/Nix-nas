@@ -2,7 +2,9 @@ package nassetup
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -42,20 +44,21 @@ func TestRetirementRejectsOutputWithoutCanonicalAbsenceProof(t *testing.T) {
 	}
 }
 
-func TestResumedJournalDoesNotTrustALegacyNotFoundResult(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "journal.json")
-	journal, err := opjournal.Open(path, Workflow, strings.Repeat("f", 64), nil)
-	mustOK(t, err)
-	mustOK(t, journal.CompleteStep("setup-application-retirement", map[string]any{"removed": false, "reason": "not-found"}))
-	called := false
-	_, err = runStage(journal, "setup-application-retirement", stage[retirementProof]{postcondition: retirementProof.retired},
-		func() (retirementProof, error) { called = true; return retirementProof{}, nil })
-	mustErr(t, err, "explicit recovery")
-	if called {
-		t.Fatal("a completed step must not rerun")
-	}
-	if readJSON(t, path)["status"] != "manual-recovery-required" {
-		t.Fatal("the journal must stop for manual recovery")
+func TestResumedJournalRepeatsARetirementItCannotProve(t *testing.T) {
+	for _, recorded := range []map[string]any{
+		{"removed": false, "reason": "not-found"},
+		{"slug": "nas-setup", "absent": true, "surprise": 1},
+	} {
+		journal, err := opjournal.Open(filepath.Join(t.TempDir(), "journal.json"), Workflow, strings.Repeat("f", 64), nil)
+		mustOK(t, err)
+		mustOK(t, journal.CompleteStep("setup-application-retirement", recorded))
+		called := false
+		_, err = runStage(journal, "setup-application-retirement", stage[retirementProof]{postcondition: retirementProof.retired},
+			func() (retirementProof, error) { called = true; return retirementProof{}, nil })
+		mustOK(t, err)
+		if !called {
+			t.Fatalf("%v was accepted as proof", recorded)
+		}
 	}
 }
 
@@ -74,15 +77,6 @@ func TestResumedJournalAcceptsRecordedDeletions(t *testing.T) {
 			t.Fatalf("%+v", got)
 		}
 	}
-}
-
-func TestResumedJournalRejectsRecordsOfTheWrongShape(t *testing.T) {
-	journal, err := opjournal.Open(filepath.Join(t.TempDir(), "journal.json"), Workflow, strings.Repeat("f", 64), nil)
-	mustOK(t, err)
-	mustOK(t, journal.CompleteStep("setup-application-retirement", map[string]any{"slug": "nas-setup", "absent": true, "surprise": 1}))
-	_, err = runStage(journal, "setup-application-retirement", stage[retirementProof]{postcondition: retirementProof.retired},
-		func() (retirementProof, error) { return retirementProof{}, nil })
-	mustErr(t, err, "explicit recovery")
 }
 
 func writeAuthentikAuthority(t *testing.T, s *Setup, environment, token string) {
@@ -195,6 +189,18 @@ func TestBootstrapRetirementScrubsTheEnvironmentBeforeRestart(t *testing.T) {
 	scrub, activate := index(lines, "/^AUTHENTIK_BOOTSTRAP_/d"), index(lines, "activate-stdin")
 	if !(retireUser < retireSecret && retireSecret < scrub && scrub < activate) || retireUser < 0 {
 		t.Fatalf("order %v", lines)
+	}
+	directory := filepath.Join(root, "authentik-credentials")
+	mustOK(t, os.MkdirAll(directory, 0o700))
+	environment := filepath.Join(directory, "environment")
+	mustOK(t, os.WriteFile(environment, []byte("AUTHENTIK_SECRET_KEY=key\nAUTHENTIK_BOOTSTRAP_PASSWORD=secret\nAUTHENTIK_BOOTSTRAP_TOKEN=token\n"), 0o600))
+	argv := runner.calls[scrub].argv
+	argv = argv[slices.Index(argv, "sed"):]
+	mustOK(t, exec.Command(argv[0], argv[1:]...).Run())
+	left, err := os.ReadFile(environment)
+	mustOK(t, err)
+	if string(left) != "AUTHENTIK_SECRET_KEY=key\n# bootstrap retired\n" {
+		t.Fatalf("environment after the scrub: %q", left)
 	}
 }
 

@@ -12,7 +12,10 @@ states in `nas-setup status`:
 
 - `configuration-missing`: create the storage plan in the wizard or supply a reviewed JSON file;
 - `configuration-invalid`: correct the reported schema or policy error;
-- `state-invalid`: repair or recover the setup journal/state file;
+- `state-invalid`: `/var/lib/nas-setup/state.json` is damaged; restore it;
+- `journal-invalid` or `journal-unreadable`: the setup journal is damaged or
+  could not be read; repair it from the console;
+- `manual-recovery-required`: a step stopped where only an operator can decide;
 - `ready`: review the exact non-secret storage, account, feature plan, and plan
   digest, then enter the KeePassXC database password;
 - `configuration-changed`: the normalized plan differs from the plan that was
@@ -126,9 +129,9 @@ authority.
 
 On a fresh appliance, select data disks and a pool layout in the wizard and
 choose **Review storage plan**. The CLI validates device use and creates the
-missing root-owned plan without formatting disks. It refuses to replace an
-existing plan or one whose setup has started. The destructive confirmation
-remains a separate step.
+missing root-owned plan without formatting disks. Until setup has started,
+**Change storage plan** replaces the storage part of the plan and keeps its
+accounts and services. The destructive confirmation remains a separate step.
 
 For advanced preconfigured installations, copy `setup/first-run.example.json`
 and edit it outside the Nix store. The file
@@ -225,6 +228,21 @@ pool first. Setup will only resume against an existing pool after a recorded
 creation attempt.
 Keep the recovery terminal available until the protected stack is ready.
 
+A reboot during setup does not need the disks again. When the journal shows that
+storage work had started, setup imports the configured pool, does not ask for a
+second erasure, and repeats the steps whose effect the reboot removed.
+
+To start over with other disks, another encryption choice, or other names and
+passwords, run this on the console or over SSH:
+
+```bash
+sudo nas-setup abandon-first-run
+```
+
+It deletes nothing. It refuses while the storage of the unfinished run exists,
+and after setup has created an account. Then finish the run, or destroy the new
+pool yourself before you try again.
+
 Identity database regeneration pauses the timers that trigger identity and
 Syncthing synchronization and drains their pending jobs before stopping
 Authentik/PostgreSQL. Previously active timers resume only after regeneration
@@ -258,11 +276,11 @@ The workflow prompts once for the KeePass database password. It then:
 
 Review the prepared plan from the recovery plane as the configured local
 administrator (`akadmin` until setup completes, then the administrator you
-created), not as root:
+created). `prepare-first-start` writes the published status and needs `root`:
 
 ```bash
-nas-setup prepare-first-start --config /var/lib/nas-first-start/first-run.json
-nas-setup status
+sudo nas-setup prepare-first-start --config /var/lib/nas-first-start/first-run.json
+sudo nas-setup status
 ```
 
 Submit the workflow through the browser wizard. The submission path validates
@@ -293,7 +311,8 @@ still uses the reviewed device list and plan digest.
 ## New-pool safeguards
 
 Pool creation supports `single`, `stripe`, `mirror`, `raidz1`, `raidz2`, and
-`raidz3`. Use stable `/dev/disk/by-id/...` paths. The CLI sets `ashift=12` by
+`raidz3`. The wizard records stable `/dev/disk/by-id/...` paths; use them in a
+plan that you write yourself too. The CLI sets `ashift=12` by
 default, enables `compression=zstd`, disables `atime`, uses `xattr=sa` and
 `acltype=posixacl`, leaves the pool root unmounted, and enables pool autotrim.
 The `ashift` value can be changed in the setup file before creation.
@@ -323,9 +342,7 @@ traversal paths or multiple aliases for the same underlying disk.
 `wipeDevices` controls whether `wipefs` runs first; the destructive flag is
 required even when wiping is disabled because creating a pool writes ZFS labels.
 Existing pools and datasets are never destroyed or recreated by an idempotent
-rerun. The legacy singular `device`/`wipeDevice` fields remain accepted for old
-single-disk test configurations, but new files should use `devices` and
-`wipeDevices`.
+rerun.
 
 The short `/dev/vdb` form is used only by the disposable QEMU tests.
 

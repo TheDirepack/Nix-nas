@@ -46,7 +46,7 @@ cases=(
   'tests/nixos/invalid/trusted-duplicate.nix|nas.trustedInterfaces must not contain duplicate interface names.'
   'tests/nixos/invalid/zfs-dataset-root.nix|nas.zfsDataset must be a child dataset of nas.zfsPool'
   'tests/nixos/invalid/tftp-privileged-port.nix|nas.tftp.internalPort must be unprivileged'
-  'tests/nixos/invalid/replication-same-dataset.nix|nas.zfsReplication.enable requires a non-empty destination'
+  'tests/nixos/invalid/replication-same-pool.nix|nas.zfsReplication.enable requires a destination on another host or in another pool'
   'tests/nixos/invalid/firewall-without-networking.nix|nas.networking.firewall.enable requires nas.networking.enable.'
   'tests/nixos/invalid/installation-ready-empty-trusted-interfaces.nix|Set nas.trustedInterfaces to the actual LAN interface before installation.'
   'tests/nixos/invalid/installation-ready-zero-host-id.nix|networking.hostId must be a unique stable eight-hex-digit value.'

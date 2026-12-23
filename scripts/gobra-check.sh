@@ -921,8 +921,6 @@ if ((check_negative && !failed)); then
     check_mutation opjournalrule '/^func Decide(/,/^}/ s/if manual {/if false {/' 'res == OpenSpec('
     check_mutation opjournalrule '/^func Decide(/,/^}/ s/if !schemaOK {/if false {/' 'res == OpenSpec('
     check_mutation opjournalrule '/^func DecideAcknowledge/,/^}/ s/if !awaiting {/if false {/' 'res == AcknowledgeSpec('
-    check_mutation opjournalrule '/^func DecideRecover/,/^}/ s/if !fingerprintOK {/if false {/' 'res == RecoverSpec('
-    check_mutation opjournalrule '/^func DecideRecover/,/^}/ s/if !awaiting {/if false {/' 'res == RecoverSpec('
     finish_negative
   fi
 
@@ -979,6 +977,8 @@ if ((check_negative && !failed)); then
 
   if [[ "$negative_job" == internal/firstrunrule ]]; then
     check_mutation steps '/^func ManualRecovery/,/^}/ s/step == StepStorage || //' 'res == ManualRecoverySpec(step)'
+    check_mutation steps 's/case StepStorage, StepRuntime,/case StepStorage, StepRuntime, StepToken,/' 'res ==> step != StepDatabase && step != StepIdentityDatabases && step != StepToken'
+    check_mutation steps '/^func Abandonable/,/^}/ s/ || step == StepStorage/ || step == StepStorage || step == StepAccounts/' 'res == (step == StepDatabase'
     check_mutation steps 's/if !hasAll(done, StepRuntime, StepAdministrator, StepIdentityDatabases, StepPermanentAuthority) {/if false {/' 'res == CompleteSpec('
     check_mutation steps 's/return !preflight || contains(done, StepPreflight)/return true/' 'res == CompleteSpec('
     check_mutation steps 's/return contains(done, a) \&\& contains(done, b) \&\& contains(done, c) \&\& contains(done, d)/return contains(done, a) \&\& contains(done, b) \&\& contains(done, c)/' 'd elem seq(done)'

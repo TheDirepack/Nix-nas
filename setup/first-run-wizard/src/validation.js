@@ -1,0 +1,49 @@
+// Answers that the setup command would refuse later. Keep the password rules in
+// sync with go/internal/setupconfig.
+
+const singleLine = (value) => !/[\r\n]/.test(value);
+
+const usernameError = (username) => {
+  if (!username) return 'Enter a username.';
+  return /^[a-z_][a-z0-9_-]{0,31}$/.test(username) ? '' : 'Use a valid administrator username.';
+};
+
+const emailError = (email) => {
+  if (!email) return 'Enter an email address.';
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? '' : 'Enter a valid administrator email address.';
+};
+
+const passwordError = (password) => {
+  if (password.length < 12 || !singleLine(password)) {
+    return 'Use an administrator password with at least 12 single-line characters.';
+  }
+  return password.includes(':') ? 'The administrator password must not contain a colon.' : '';
+};
+
+const keePassError = (password, administratorPassword) => {
+  if (!password) return 'Enter the KeePassXC database password.';
+  if (!singleLine(password)) return 'KeePassXC database password must be a single line.';
+  if ([...password].length < 16) return 'Use a KeePassXC database password with at least 16 characters.';
+  if (new Set(password).size < 6) {
+    return 'Use at least 6 different characters in the KeePassXC database password.';
+  }
+  return password.toLowerCase() === administratorPassword.toLowerCase()
+    ? 'The KeePassXC database password must differ from the administrator password.'
+    : '';
+};
+
+export const accountErrors = (administrator, keePassPassword, keePassPasswordConfirm) => {
+  const { username, name, email, password, confirm } = administrator;
+  return {
+    username: usernameError(username),
+    name: name && singleLine(name) ? '' : 'Enter a full name.',
+    email: emailError(email),
+    password: passwordError(password),
+    confirm: password === confirm ? '' : 'The two administrator passwords differ.',
+    keePass: keePassError(keePassPassword, password),
+    keePassConfirm:
+      keePassPassword === keePassPasswordConfirm ? '' : 'The two KeePassXC database passwords differ.',
+  };
+};
+
+export const firstError = (errors) => Object.values(errors).find(Boolean) || '';

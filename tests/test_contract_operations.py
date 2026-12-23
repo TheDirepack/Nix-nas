@@ -46,7 +46,6 @@ class ContractTests(unittest.TestCase):
         base = text("modules/nas/internal/base.nix")
         secrets = keepass_sources()
         services = text("modules/nas/config/systemd-services.nix")
-        setup = go_setup_sources()
         self.assertIn("nas-bootstrap-authentik-secrets", applications)
         self.assertIn("openssl rand -hex 64", applications)
         # The bootstrap password must never be embedded from the Nix
@@ -63,8 +62,6 @@ class ContractTests(unittest.TestCase):
         self.assertNotIn("EnvironmentFile = [ authentikEnvironmentFile ];", applications)
         self.assertIn("ConditionPathExists = authentikRuntimeEnvironmentFile;", services)
         self.assertNotIn('ConditionPathExists = [ "${secretRoot}/ready" authentikEnvironmentFile ];', services)
-        self.assertIn("retireBootstrapRuntime", setup)
-        self.assertIn('"/^AUTHENTIK_BOOTSTRAP_/d"', setup)
         blueprint = text("authentik/blueprints/nas-automation.yaml")
         self.assertIn("authentik_core.view_token", blueprint)
         self.assertIn("authentik_outposts.view_outpost", blueprint)

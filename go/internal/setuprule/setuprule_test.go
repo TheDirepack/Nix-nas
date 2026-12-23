@@ -79,25 +79,22 @@ func TestSecretLineKeepsOneTerminator(t *testing.T) {
 }
 
 func TestJournalPositionBlocksUnfinishedStorage(t *testing.T) {
-	at := func(status, step, mutation string) JournalPosition {
-		return JournalPosition{FirstRun: true, Status: status, Step: step, Mutation: mutation}
+	at := func(status, step string) JournalPosition {
+		return JournalPosition{FirstRun: true, Status: status, Step: step}
 	}
 	for _, tc := range []struct {
-		position                         JournalPosition
-		interrupted, blocked, whenProven bool
+		position             JournalPosition
+		interrupted, blocked bool
 	}{
-		{at("running", "storage", ""), true, true, true},
-		{at("running", "storage", "create"), true, true, true},
-		{at("manual-recovery-required", "storage", "create"), true, true, true},
-		{at("manual-recovery-required", "storage", ""), false, true, false},
-		{at("manual-recovery-required", "identity-accounts", ""), false, true, true},
-		{at("reconciled", "storage", "create"), false, false, false},
-		{at("running", "identity-accounts", "create"), false, false, false},
-		{JournalPosition{Status: "running", Step: "storage"}, false, false, false},
+		{at("running", "storage"), true, true},
+		{at("manual-recovery-required", "storage"), true, true},
+		{at("manual-recovery-required", "identity-accounts"), false, true},
+		{at("reconciled", "storage"), false, false},
+		{at("running", "identity-accounts"), false, false},
+		{JournalPosition{Status: "running", Step: "storage"}, false, false},
 	} {
-		p := tc.position
-		if p.StorageInterrupted() != tc.interrupted || p.Blocked(false) != tc.blocked || p.Blocked(true) != tc.whenProven {
-			t.Errorf("%+v: %v %v %v", p, p.StorageInterrupted(), p.Blocked(false), p.Blocked(true))
+		if p := tc.position; p.StorageInterrupted() != tc.interrupted || p.Blocked() != tc.blocked {
+			t.Errorf("%+v: %v %v", p, p.StorageInterrupted(), p.Blocked())
 		}
 	}
 }

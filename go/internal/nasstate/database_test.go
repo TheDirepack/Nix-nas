@@ -281,6 +281,29 @@ func TestQuiesceHappensBeforeBothForwardAndRollbackApply(t *testing.T) {
 	}
 }
 
+func TestAnUnwritableJournalDoesNotPreventTheRollback(t *testing.T) {
+	f := newFixture(t, "")
+	public, _, _ := f.standard("bundle-public\n", "bundle-sensitive\n")
+	bundle := f.path("state.tar.gz")
+	f.export(bundle, true)
+	mustNotFail(t, os.WriteFile(public, []byte("mutated-public\n"), 0o640))
+	f.m.fn.verifyRestored = func(*Staging, *Manifest) error { return errors.New("digest mismatch") }
+	f.m.fn.reapplyConsumers = func(UnitSnapshot) error { return nil }
+	update := f.m.fn.journalUpdate
+	f.m.fn.journalUpdate = func(status string, apply func(*journalRecord)) error {
+		if status == "rolling-back" || status == "failed-rolled-back" {
+			return errors.New("no space left on device")
+		}
+		return update(status, apply)
+	}
+	_, err := f.restore(bundle, RestoreOptions{IncludeSensitive: true})
+	mustFail(t, err, "digest mismatch")
+	mustFail(t, err, "no space left on device")
+	if f.read(public) != "mutated-public\n" {
+		t.Fatalf("the restored state stayed live: %q", f.read(public))
+	}
+}
+
 func TestVerifyRestoredStateDetectsContentAndKindMismatch(t *testing.T) {
 	f := newFixture(t, "")
 	live := f.write("live", "restored", 0o640)
