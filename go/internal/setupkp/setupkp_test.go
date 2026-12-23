@@ -146,7 +146,7 @@ func TestVerifyOrCreateNeverLosesADatabase(t *testing.T) {
 		"not a file":                      {before: directory, mode: Create, refusal: "not a regular file"},
 		"opened again":                    {before: "good", mode: Create, dataset: DatasetEncrypted, result: "existing", after: "good"},
 		"holds the key of the dataset":    {before: "broken", mode: Create, dataset: DatasetEncrypted, refusal: "never replaces", after: "broken"},
-		"may hold the key of the dataset": {before: "broken", mode: Create, dataset: DatasetUnknown, refusal: "never replaces", after: "broken"},
+		"may hold the key of the dataset": {before: "broken", mode: Create, dataset: DatasetEncryption(2), refusal: "never replaces", after: "broken"},
 		"replaced by one with a key file": {before: "broken", mode: Create, key: true, result: "created", after: "fresh", preserved: 1},
 		"creation fails":                  {before: "broken", mode: Create, createFails: true, refusal: "could not create", after: "broken"},
 	} {

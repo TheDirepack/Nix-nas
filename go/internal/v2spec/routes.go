@@ -111,7 +111,7 @@ type routeRegistry struct {
 	hostnames map[string]map[string]string
 }
 
-func (registry routeRegistry) add(serviceID, routeID string, route object, capabilities []string) error {
+func (registry routeRegistry) add(serviceID, routeID string, route object, capabilities []string, enabled bool) error {
 	location := "$.services." + serviceID + ".routes." + routeID
 	auth := route["auth"].(object)
 	mode, _ := auth["mode"].(string)
@@ -152,7 +152,7 @@ func (registry routeRegistry) add(serviceID, routeID string, route object, capab
 		}
 		return nil
 	}
-	if mode == "identity" {
+	if enabled && mode == "identity" {
 		return policyError("route-auth", location+".auth.mode", "Authentik signs users in only on the hostname of the appliance: use a path exposure, or let the application sign its users in with the mode upstream")
 	}
 	pathLocation := location + ".exposure.path"
@@ -238,7 +238,7 @@ func validateRoutesAndListeners(services, profiles object, ids []string) error {
 		}
 		exposures := service["routes"].(object)
 		for _, routeID := range slices.Sorted(maps.Keys(exposures)) {
-			if err := registry.add(id, routeID, exposures[routeID].(object), capabilities); err != nil {
+			if err := registry.add(id, routeID, exposures[routeID].(object), capabilities, enabled); err != nil {
 				return err
 			}
 		}

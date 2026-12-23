@@ -41,7 +41,7 @@ func payloadText(payload secret.Payload) string {
 }
 
 func (f *fakeRunner) Exec(argv []string, opts RunOpts) (Completed, error) {
-	input := opts.InputText
+	var input string
 	if opts.Input != nil {
 		input = payloadText(*opts.Input)
 	}

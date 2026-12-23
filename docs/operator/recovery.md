@@ -97,7 +97,7 @@ The repository must be reachable without the old system. A repository inside the
      restore latest --tag nas-boot-system --target /root/restore/files
    ```
 
-3. Compare the files with the new system, then copy what it needs to the target root, keeping owners and modes (`cp -a`). At least `/var/lib/nas-control-plane/nas-secrets`, `/var/lib/nas-setup`, `/etc/machine-id`, `/etc/ssh`, `/var/lib/nixos`, `/var/lib/caddy` and the configuration directory belong there. Do not copy `/etc/passwd`: NixOS writes it. The administrator that setup created is therefore missing on the new system: sign in with the recovery account. After the first unlock, `sudo nas-setup account apply --username NAME --administrator --set-password` creates it again.
+3. Compare the files with the new system, then copy what it needs to the target root, keeping owners and modes (`cp -a`). At least `/var/lib/nas-control-plane/nas-secrets`, `/var/lib/nas-setup`, `/etc/machine-id`, `/etc/ssh`, `/var/lib/nixos`, `/var/lib/caddy` and the configuration directory belong there. Do not copy `/etc/passwd`: NixOS writes it. The administrator that setup created is therefore missing on the new system: sign in with the recovery account. After the first unlock, `sudo nas-setup account apply --username NAME --administrator --set-password`, with the name of that administrator, creates its login on the console and over SSH again and sets the password for both logins.
 
 4. The databases are dumps below the staging directory (`/var/lib/nas-backup/staging`). Restore the Authentik database before the first unlock and the others after it, as described for each application below.
 
@@ -319,7 +319,7 @@ When the pool of the NAS is lost, restore the replica into a new pool. A raw rep
    sudo zfs list -H -r -o name,encryptionroot tank/nas \
      | awk '$1 != "tank/nas" && $1 == $2 {print $1}' \
      | xargs -r -n 1 sudo zfs change-key -i
-   sudo zfs set keylocation=file:///run/nas-secrets/zfs/dataset-key tank/nas
+   sudo zfs set keylocation=file:///run/nas-secret-runtime/live/zfs/dataset-key tank/nas
    sudo zfs set org.nixos:keystore-sha256="$(sudo cat /root/zfs-recovery-key | tr -d '\n' | sha256sum | cut -d ' ' -f 1)" tank/nas
    ```
 

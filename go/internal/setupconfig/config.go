@@ -24,8 +24,6 @@ import (
 // SchemaVersion is the only supported setup configuration schema.
 const SchemaVersion = 2
 
-var ()
-
 // SetupError is an expected setup or configuration failure.
 type SetupError struct{ Msg string }
 

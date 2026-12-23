@@ -128,9 +128,6 @@ func (a *App) startFirstStartUnit(job JobID, requestPath, passwordPath string, d
 		"--property=RuntimeDirectoryPreserve=yes",
 		"--property=ReadWritePaths=/etc /var/lib/nas-control-plane /var/lib/nas-setup /var/lib/nas-first-start /run/nas-secret-runtime /run/nas-operations /run/lock /run/nas-first-start",
 		"--property=ReadWritePaths=-"+a.Cfg.ZFSRoot,
-		// The submitted job is the Cockpit-authorized root setup execution
-		// path; without this flag require_setup_operator fails closed for root.
-		"--property=Environment=NAS_SETUP_ALLOW_ROOT=1",
 		"--property=Environment=NAS_PUBLIC_HOST="+a.Cfg.PublicHost,
 		"--property=Environment=NAS_AUTHENTIK_BOOTSTRAP_TOKEN_FILE=/run/nas-secrets/authentik/bootstrap-token",
 		"--",

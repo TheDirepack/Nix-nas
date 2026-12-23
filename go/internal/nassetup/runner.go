@@ -28,8 +28,6 @@ func (r osRunner) Exec(argv []string, opts RunOpts) (Completed, error) {
 	if opts.Input == nil && !opts.SecretOutput {
 		result, err := nascommon.RunCommand(argv, nascommon.RunOptions{
 			Timeout:        opts.Timeout,
-			HasInput:       opts.HasInputText,
-			Input:          opts.InputText,
 			Env:            opts.Env,
 			MaxOutputBytes: r.maxOutput,
 			NoCapture:      opts.NoCapture,

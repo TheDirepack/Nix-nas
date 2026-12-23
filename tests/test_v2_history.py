@@ -440,7 +440,7 @@ class V2SplitHistoryTests(unittest.TestCase):
             (self.authority / f"{name}.yaml").write_text(f"# {comment}\nschemaVersion: 3\n", encoding="utf-8")
 
     def content(self) -> dict[str, str]:
-        return {path.stem: path.read_text(encoding="utf-8").splitlines()[0] for path in self.authority.iterdir()}
+        return {path.stem: path.read_text(encoding="utf-8").splitlines()[0] for path in self.authority.glob("*.yaml")}
 
     def command(self, action: str, *args: str) -> subprocess.CompletedProcess[str]:
         paths = ["--authority", str(self.authority), "--repository", str(self.root / "history.git")]
@@ -467,6 +467,10 @@ class V2SplitHistoryTests(unittest.TestCase):
         restored = self.run_history("restore-applied", "--failed-commit", str(failed["head"]))
         self.assertEqual(restored["restoredFrom"], applied)
         self.assertEqual(self.content(), {"photos": "# one", "music": "# one"})
+        kept = {
+            path.name: path.read_text(encoding="utf-8").splitlines()[0] for path in self.authority.glob("*.rejected")
+        }
+        self.assertEqual(kept, {"photos.yaml.rejected": "# two", "video.yaml.rejected": "# two"})
 
     def test_edit_of_any_file_supersedes_a_failed_revision(self) -> None:
         self.write(photos="one", music="one")

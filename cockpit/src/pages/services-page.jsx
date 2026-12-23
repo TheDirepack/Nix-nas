@@ -106,7 +106,7 @@ export function ServicesPage({data, mutate, busy}) {
       throw new Error("The server did not return a valid document revision.");
     }
     if (!Array.isArray(value.files) || value.files.length === 0) {
-      throw new Error("The server did not return the application files.");
+      throw new Error(value.error || "The server did not return the application files.");
     }
     const current = value.files.find((entry) => entry.application === application);
     if (keepEdits && dirty) {
@@ -295,7 +295,7 @@ export function ServicesPage({data, mutate, busy}) {
                   onClick={() =>
                     setQuestion({
                       title: `Delete ${application}.yaml?`,
-                      text: "Its services stop and disappear from the NAS. Their stored data stays.",
+                      text: "Its services stop and disappear from the NAS. Their stored data stays, but the NAS forgets who may use it. To stop it for a while, turn it off instead.",
                       action: removeApplication,
                     })
                   }

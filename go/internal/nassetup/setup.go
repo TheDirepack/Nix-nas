@@ -48,11 +48,8 @@ type RunOpts struct {
 	// Input: those hold secrets in types that never print. Any other program's
 	// stderr is dropped.
 	OwnErrors bool
-	// InputText carries non-secret stdin when HasInputText is set.
-	InputText    string
-	HasInputText bool
-	NoCheck      bool
-	NoCapture    bool
+	NoCheck   bool
+	NoCapture bool
 	// SecretOutput returns stdout as Completed.Secret instead of text.
 	SecretOutput bool
 	Env          map[string]string

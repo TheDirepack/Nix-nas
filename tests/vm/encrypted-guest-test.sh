@@ -385,6 +385,8 @@ guard_start="$(systemctl show nas-zfs-mount-guard.service --property=ExecMainSta
 target_start="$(systemctl show nas-protected-services.target --property=ActiveEnterTimestampMonotonic --value)"
 ((unlock_exit > 0 && unlock_exit <= guard_start && guard_start <= target_start)) || \
   fail "protected services started outside the unlock and mount-guard ordering"
+# Nothing here starts the applications: activation has to bring them back.
+wait_active copyparty.service
 pass "nas-zfs-lock and secret reactivation complete a full lock/unlock cycle"
 
 systemctl --failed --no-legend --plain | grep -Ev '(^$|nas-health-alert@)' >/tmp/nas-encrypted-failed || true

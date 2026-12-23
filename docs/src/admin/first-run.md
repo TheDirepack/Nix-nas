@@ -72,8 +72,9 @@ sudo sed -n 's/^AUTHENTIK_BOOTSTRAP_PASSWORD=//p' /var/lib/nas-control-plane/aut
 ```
 
 Do not share the full environment file: it also contains the signing secret and
-bootstrap API token. Record the password securely until first start completes,
-then retire the bootstrap identity. An incomplete upgrade with an older
+bootstrap API token. Setup replaces this password while it runs. If setup stops
+and asks you to sign in again, read the password again with the same command.
+Setup retires the bootstrap identity at the end. An incomplete upgrade with an older
 password-less boot environment must be recovered locally; it will not start
 Authentik's initial-setup flow anonymously.
 

@@ -470,7 +470,18 @@ func (r *firstRun) identityDatabases(prev adminReady) (identityDatabasesReady, e
 
 func (r *firstRun) authority(prev identityDatabasesReady) (authorityReady, error) {
 	_, err := runStage(r.journal, firstrunrule.StepPermanentAuthority, stage[adopted]{}, func() (adopted, error) {
-		return r.s.adoptBootstrapAuthentikAuthority(r.keepass)
+		result, err := r.s.adoptBootstrapAuthentikAuthority(r.keepass)
+		if err != nil || !r.s.runtimeSecretsReady() {
+			return result, err
+		}
+		// Publish the regenerated credentials in place of the active ones.
+		activate, err := r.s.coordinatedChild([]string{"nas-secrets", "activate-stdin"})
+		if err != nil {
+			return adopted{}, err
+		}
+		payload := secret.Lines(r.keepass)
+		_, err = r.s.runInteractivePrivileged(activate, RunOpts{Input: &payload, OwnErrors: true})
+		return result, err
 	})
 	return authorityReady{prev}, err
 }

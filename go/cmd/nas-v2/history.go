@@ -426,7 +426,7 @@ func (history desiredHistory) restore(ctx context.Context, failed, attempted, me
 	}
 	changed := !current.Files.Equal(snapshot)
 	rejected := []string{}
-	if refused {
+	if changed {
 		if rejected, err = current.SetAside(snapshot); err != nil {
 			return nil, err
 		}

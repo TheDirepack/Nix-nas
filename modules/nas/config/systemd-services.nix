@@ -596,11 +596,32 @@ in
     nas-zfs-pool-health = {
       after = [ "zfs.target" ];
       wants = [ "zfs.target" ];
-      onFailure = failureAlert;
       description = "Check ZFS pool health with Sanoid";
       serviceConfig = {
         Type = "oneshot";
-        ExecStart = "${pkgs.sanoid}/bin/sanoid --monitor-health --configdir ${sanoidMonitorConfig}";
+        ExecStart = pkgs.writeShellScript "nas-zfs-pool-health" ''
+          set -uo pipefail
+          if report="$(${pkgs.sanoid}/bin/sanoid --monitor-health --configdir ${sanoidMonitorConfig} 2>&1)"; then
+            printf '%s\n' "$report"
+            exit 0
+          fi
+          printf '%s\n' "$report" >&2
+          ${lib.optionalString cfg.alerting.enable ''
+            # The report holds sizes and progress. Send it again only when other
+            # devices are affected, and once a day until the pool is healthy.
+            devices="$(${pkgs.zfs}/bin/zpool status -P \
+              | ${pkgs.gawk}/bin/awk '$2 ~ /^(DEGRADED|FAULTED|UNAVAIL|REMOVED|OFFLINE|SUSPENDED)$/ {print $1 ": " $2}')"
+            sent="$RUNTIME_DIRECTORY/sent"
+            current="$(${pkgs.coreutils}/bin/date +%F) $devices"
+            if [[ "$(${pkgs.coreutils}/bin/cat "$sent" 2>/dev/null)" != "$current" ]]; then
+              ${nasAlert}/bin/nas-alert 'A ZFS pool needs attention' "$report"$'\n'"$devices" \
+                && printf '%s\n' "$current" > "$sent"
+            fi
+          ''}
+          exit 1
+        '';
+        RuntimeDirectory = "nas-zfs-pool-health";
+        RuntimeDirectoryPreserve = true;
       };
     };
 

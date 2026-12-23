@@ -34,7 +34,7 @@ const (
 )
 
 // DatasetEncryption is the caller's observation of the managed dataset;
-// Unknown is treated as encrypted.
+// any other value is treated as encrypted.
 type DatasetEncryption int
 
 const (
@@ -42,8 +42,6 @@ const (
 	DatasetUnencrypted DatasetEncryption = iota
 	// DatasetEncrypted means the dataset key lives in the database.
 	DatasetEncrypted
-	// DatasetUnknown fails closed.
-	DatasetUnknown
 )
 
 // @ ensures res == (d != DatasetUnencrypted)
@@ -52,7 +50,7 @@ func (d DatasetEncryption) holdsKey() (res bool) {
 	switch d {
 	case DatasetUnencrypted:
 		return false
-	case DatasetEncrypted, DatasetUnknown:
+	case DatasetEncrypted:
 		return true
 	}
 	return true

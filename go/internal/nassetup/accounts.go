@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/firstrunrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
@@ -266,7 +267,12 @@ func (s *Setup) createLocalAdministrator(a administrator) (*planAccount, error) 
 		return nil, err
 	}
 	if existing.ReturnCode != 0 {
-		if _, err := s.runRoot([]string{"useradd", "--home-dir", expectedHome, "--no-create-home", "--shell", "/run/current-system/sw/bin/bash", username}, RunOpts{}); err != nil {
+		command := []string{"useradd", "--home-dir", expectedHome, "--no-create-home", "--shell", "/run/current-system/sw/bin/bash"}
+		// A home on the pool outlives the system disk; its owner keeps the files.
+		if owner, ok := homeOwner(expectedHome); ok {
+			command = append(command, "--uid", strconv.Itoa(owner))
+		}
+		if _, err := s.runRoot(append(command, username), RunOpts{}); err != nil {
 			return nil, err
 		}
 	}
@@ -294,6 +300,38 @@ func (s *Setup) createLocalAdministrator(a administrator) (*planAccount, error) 
 		return nil, err
 	}
 	return details, nil
+}
+
+// homeOwner is the user that owns an existing home directory. System accounts
+// own none.
+func homeOwner(home string) (int, bool) {
+	info, err := os.Lstat(home)
+	if err != nil || !info.IsDir() {
+		return 0, false
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || stat.Uid < 1000 {
+		return 0, false
+	}
+	return int(stat.Uid), true
+}
+
+// restoreLocalAdministrator creates the Linux account of the administrator
+// again when the system disk that held it was replaced.
+func (s *Setup) restoreLocalAdministrator(item *planAccount) error {
+	username := item.Username.String()
+	if username != s.localAdministratorUsername() || !item.Active || !hasGroup(item.Groups, roleAdmin) {
+		return nil
+	}
+	existing, err := s.runRoot([]string{"id", "--user", username}, RunOpts{NoCheck: true})
+	if err != nil || existing.ReturnCode == 0 {
+		return err
+	}
+	if item.Password == nil {
+		return setupErrorf("%s has no login on this system. Add --set-password to create it again", username)
+	}
+	_, err = s.createLocalAdministrator(administrator{item.Username, item.Name, item.Email, *item.Password})
+	return err
 }
 
 // configuredAdministrator is the unique active administrator account that
@@ -363,22 +401,21 @@ func (s *Setup) finalizeLocalAdministrator(username Username) (adminState, error
 	if _, err := s.runRoot([]string{"chown", owner, s.Cfg.AdminStatePath}, RunOpts{}); err != nil {
 		return adminState{}, err
 	}
-	if name != BootstrapAdminUser {
-		existing, err := s.runRoot([]string{"id", "--user", BootstrapAdminUser}, RunOpts{NoCheck: true})
-		if err != nil {
-			return adminState{}, err
-		}
-		if existing.ReturnCode == 0 {
-			command := append(retirementUnit("nas-bootstrap-account-retirement.service", "read-only"), "--", "userdel", BootstrapAdminUser)
-			if _, err := s.runRoot(command, RunOpts{}); err != nil {
-				return adminState{}, err
-			}
-		}
-		command := retirementUnit("nas-bootstrap-home-retirement.service", "no", "--property=ReadWritePaths=/home")
-		command = append(command, "--", "rm", "--recursive", "--force", "--one-file-system", "--", "/home/"+BootstrapAdminUser)
+	existing, err := s.runRoot([]string{"id", "--user", BootstrapAdminUser}, RunOpts{NoCheck: true})
+	if err != nil {
+		return adminState{}, err
+	}
+	if existing.ReturnCode == 0 {
+		// The owner may still be logged in on the console with this account.
+		command := append(retirementUnit("nas-bootstrap-account-retirement.service", "read-only"), "--", "userdel", "--force", BootstrapAdminUser)
 		if _, err := s.runRoot(command, RunOpts{}); err != nil {
 			return adminState{}, err
 		}
+	}
+	command := retirementUnit("nas-bootstrap-home-retirement.service", "no", "--property=ReadWritePaths=/home")
+	command = append(command, "--", "rm", "--recursive", "--force", "--one-file-system", "--", "/home/"+BootstrapAdminUser)
+	if _, err := s.runRoot(command, RunOpts{}); err != nil {
+		return adminState{}, err
 	}
 	return state, nil
 }
@@ -531,6 +568,9 @@ func (s *Setup) oneAccount(args AccountApplyArgs) (accountApplyResult, error) {
 	if err != nil {
 		return accountApplyResult{}, err
 	}
+	if current == nil && args.Active != nil && !*args.Active {
+		return accountApplyResult{}, setupErrorf("%s has no account to disable", username)
+	}
 	var groups []Group
 	switch {
 	case len(explicit) > 0:
@@ -606,6 +646,9 @@ func (s *Setup) oneAccount(args AccountApplyArgs) (accountApplyResult, error) {
 			return accountApplyResult{}, err
 		}
 		item.Password = &password
+	}
+	if err := s.restoreLocalAdministrator(item); err != nil {
+		return accountApplyResult{}, err
 	}
 	result, err := s.applyPlan(plan)
 	if err != nil {

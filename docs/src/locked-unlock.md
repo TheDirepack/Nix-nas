@@ -43,7 +43,7 @@ Activation performs the following transaction:
 4. Install a complete new `/run/nas-secrets` tree atomically.
 5. Load the ZFS encryption key when enabled.
 6. Restart Authentik with the KeePass environment and start the protected service target.
-7. Validate Authentik API readiness, CopyParty's Unix socket, and required service state.
+7. Validate Authentik API readiness and the state of the sign-in services. The applications start afterwards; their page in Cockpit shows whether they run.
 8. Roll back to the previous secret tree and service state if validation fails.
 
 `activate-stdin` exists for trusted process integrations. Do not pipe passwords through shell history, command substitutions, or network tools.

@@ -32,7 +32,7 @@ const (
 ghost
 decreases
 pure func ManualRecoverySpec(step string) bool {
-	return step == StepStorage || step == StepIdentityDatabases || step == StepBootstrapAuthority || step == StepBootstrapLinux
+	return step == StepStorage || step == StepIdentityDatabases || step == StepBootstrapAuthority
 }
 
 // CompleteSpec: every step before the final state, plus Syncthing when it is
@@ -57,7 +57,7 @@ pure func CompleteSpec(done seq[string], syncthing bool) bool {
 // @ ensures res == ManualRecoverySpec(step)
 // @ decreases
 func ManualRecovery(step string) (res bool) {
-	return step == StepStorage || step == StepIdentityDatabases || step == StepBootstrapAuthority || step == StepBootstrapLinux
+	return step == StepStorage || step == StepIdentityDatabases || step == StepBootstrapAuthority
 }
 
 // Repeatable reports the steps that may run again on resume when their effect

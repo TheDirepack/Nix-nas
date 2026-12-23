@@ -259,6 +259,55 @@ func TestEnablingADisabledAccountNeedsARole(t *testing.T) {
 	}
 }
 
+func TestTheAdministratorOfALostSystemDiskGetsItsLoginBack(t *testing.T) {
+	s, runner, _ := newTestSetup(t)
+	mustOK(t, os.WriteFile(s.Cfg.AdminStatePath, []byte(`{"username":"alice"}`), 0o600))
+	missing := 1
+	runner.handler = func(command []string, _ RunOpts, _ string) (Completed, error) {
+		if hasPrefix(command, []string{"id", "--user"}) {
+			return Completed{ReturnCode: missing}, nil
+		}
+		return ok(`{}`), nil
+	}
+	password := newSecret("administrator-password")
+	item := &planAccount{Username: mustUser(t, "alice"), Active: true, Groups: []Group{roleAdmin}}
+	mustErr(t, s.restoreLocalAdministrator(item), "Add --set-password")
+	item.Password = &password
+	mustOK(t, s.restoreLocalAdministrator(item))
+	if runner.findLine("useradd") == nil || runner.find("chpasswd") == nil {
+		t.Fatalf("the login was not created: %v", runner.lines())
+	}
+	for name, change := range map[string]func(){
+		"another account":     func() { item.Username = mustUser(t, "bob") },
+		"an ordinary user":    func() { item.Username, item.Groups = mustUser(t, "alice"), []Group{roleUser} },
+		"an existing account": func() { item.Groups, missing = []Group{roleAdmin}, 0 },
+	} {
+		change()
+		runner.calls = nil
+		mustOK(t, s.restoreLocalAdministrator(item))
+		if runner.findLine("useradd") != nil {
+			t.Fatalf("%s got a login: %v", name, runner.lines())
+		}
+		item.Username, item.Groups, missing = mustUser(t, "alice"), []Group{roleAdmin}, 1
+	}
+	if _, ok := homeOwner(filepath.Join(t.TempDir(), "missing")); ok {
+		t.Fatal("a missing home has no owner")
+	}
+}
+
+func TestDisablingAnUnknownAccountIsRefused(t *testing.T) {
+	s, runner, _ := newTestSetup(t)
+	runner.handler = func(command []string, _ RunOpts, _ string) (Completed, error) {
+		if slices.Contains(command, "export-account") {
+			return Completed{ReturnCode: 1, Stderr: "alcie does not exist"}, nil
+		}
+		return ok(`{}`), nil
+	}
+	disabled := false
+	_, err := s.oneAccount(AccountApplyArgs{Username: "alcie", Active: &disabled})
+	mustErr(t, err, "no account to disable")
+}
+
 func TestAdministratorGetsExactlyTheDocumentedGroups(t *testing.T) {
 	f := newFirstRunFixture(t)
 	details, err := administrator{Username: mustUser(t, "nasadmin"), Password: newSecret("administrator-password")}.plan()

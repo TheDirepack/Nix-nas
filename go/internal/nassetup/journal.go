@@ -45,6 +45,7 @@ type journalView struct {
 	Fingerprint     string
 	CurrentStep     *string
 	UpdatedAt       *int64
+	Error           string
 	StorageMutation string
 	HasStorageStep  bool
 	ConfigPath      string
@@ -66,6 +67,7 @@ func viewJournal(raw map[string]any) *journalView {
 	view.Workflow, _ = raw["workflow"].(string)
 	view.Status, _ = raw["status"].(string)
 	view.Fingerprint, _ = raw["fingerprint"].(string)
+	view.Error, _ = raw["error"].(string)
 	if step, ok := raw["currentStep"].(string); ok {
 		view.CurrentStep = &step
 	}
@@ -119,14 +121,14 @@ func (v *journalView) storageStarted() bool {
 	return v.firstRun() && v.Status != "cancelled" && firststartrule.Started(v.StorageMutation, v.HasStorageStep)
 }
 
-// journalSummary is the non-secret state of an unfinished first run; step
-// errors stay in the journal.
+// journalSummary is the non-secret state of an unfinished first run.
 type journalSummary struct {
 	SchemaVersion   int     `json:"schemaVersion"`
 	Workflow        string  `json:"workflow"`
 	Status          string  `json:"status"`
 	Step            *string `json:"step"`
 	UpdatedAt       *int64  `json:"updatedAt"`
+	Error           string  `json:"error,omitempty"`
 	StorageMutation string  `json:"storageMutation,omitempty"`
 	EncryptStorage  *bool   `json:"encryptStorage,omitempty"`
 }
@@ -137,7 +139,7 @@ func summarize(view *journalView) *journalSummary {
 	}
 	summary := &journalSummary{
 		SchemaVersion: view.SchemaVersion, Workflow: view.Workflow, Status: view.Status,
-		Step: view.CurrentStep, UpdatedAt: view.UpdatedAt, EncryptStorage: view.EncryptStorage,
+		Step: view.CurrentStep, UpdatedAt: view.UpdatedAt, Error: view.Error, EncryptStorage: view.EncryptStorage,
 	}
 	if view.CurrentStep != nil && *view.CurrentStep == firstrunrule.StepStorage && view.StorageMutation != "" {
 		summary.StorageMutation = view.StorageMutation
@@ -521,6 +523,7 @@ type statusDocument struct {
 	RuntimeSecretsActive bool            `json:"runtimeSecretsActive"`
 	PoolPresent          bool            `json:"poolPresent"`
 	DatasetPresent       bool            `json:"datasetPresent"`
+	StorageError         string          `json:"storageError,omitempty"`
 	SetupState           json.RawMessage `json:"setupState"`
 	SetupJournal         json.RawMessage `json:"setupJournal"`
 	FirstStart           json.RawMessage `json:"firstStart"`
@@ -554,17 +557,17 @@ func (s *Setup) fileDocument(path string) (json.RawMessage, error) {
 
 func (s *Setup) statusReport() (statusDocument, error) {
 	pool, err := s.poolExists(defaultProbe)
-	if err != nil {
-		return statusDocument{}, err
-	}
-	dataset, err := s.datasetExists(defaultProbe)
-	if err != nil {
-		return statusDocument{}, err
+	dataset := false
+	if err == nil {
+		dataset, err = s.datasetExists(defaultProbe)
 	}
 	_, statErr := os.Stat(s.Cfg.KeepassDatabase)
 	report := statusDocument{
 		SchemaVersion: setupconfig.SchemaVersion, KeepassDatabase: statusKeepass{s.Cfg.KeepassDatabase, statErr == nil},
 		RuntimeSecretsActive: s.runtimeSecretsReady(), PoolPresent: pool, DatasetPresent: dataset,
+	}
+	if err != nil {
+		report.StorageError = err.Error()
 	}
 	for _, item := range []struct {
 		target  *json.RawMessage

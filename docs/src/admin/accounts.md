@@ -54,6 +54,8 @@ Disabling an account:
 
 It does not end the public share links that the user created in CopyParty: they work without a sign-in. Open `/shares/?shares` as an administrator and delete them.
 
+With Vaultwarden, also disable the user in `/vault/admin`: the Bitwarden apps sign in to Vaultwarden itself and not to Authentik. When you delete the account, delete the user there too.
+
 The earlier roles are gone, so name them when you enable the account again:
 
 ```bash

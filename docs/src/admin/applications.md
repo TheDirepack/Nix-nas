@@ -61,7 +61,7 @@ The file describes the containers only. Move the rest to the V2 document:
 | `mem_limit`, `cpus`, `pids_limit` | `resources`, for each container |
 | `networks`, `network_mode` | `network` |
 
-Write the values into the file: `${NAME}` is refused. Named volumes stay in the file, and must be listed under `volumes`. A field that is not supported is named in the error of `nas-managed-services-control`.
+Write the values into the file: `${NAME}` is refused. `credentials` can only name files that the NAS itself provides below `/run/nas-secrets`; an application cannot get a secret of its own from KeePassXC yet. Write such a secret into the Compose file, and make that file readable by `root` only. It is then stored unencrypted on the system disk and in the system backup. Named volumes stay in the file, and must be listed under `volumes`. A field that is not supported is named in the error of `nas-managed-services-control`.
 
 ## What the appliance does with your applications
 

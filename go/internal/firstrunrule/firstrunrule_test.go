@@ -31,7 +31,7 @@ func TestComplete(t *testing.T) {
 }
 
 func TestStepRules(t *testing.T) {
-	manual := map[string]bool{StepStorage: true, StepIdentityDatabases: true, StepBootstrapAuthority: true, StepBootstrapLinux: true}
+	manual := map[string]bool{StepStorage: true, StepIdentityDatabases: true, StepBootstrapAuthority: true}
 	for _, step := range append(allSteps(), StepSyncthing, StepFinal, "unknown") {
 		if ManualRecovery(step) != manual[step] {
 			t.Errorf("ManualRecovery(%s) = %v", step, !manual[step])

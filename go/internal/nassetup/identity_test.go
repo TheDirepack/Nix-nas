@@ -110,16 +110,6 @@ func TestBootstrapAdoptionCarriesTheActualRuntimePassword(t *testing.T) {
 	}
 }
 
-func TestBootstrapAdoptionReactivatesAnExistingRuntime(t *testing.T) {
-	s, runner, _ := newTestSetup(t)
-	writeAuthentikAuthority(t, s, "AUTHENTIK_SECRET_KEY="+strings.Repeat("a", 128)+"\nAUTHENTIK_BOOTSTRAP_PASSWORD="+strings.Repeat("c", 48)+"\n", strings.Repeat("b", 64)+"\n")
-	_, err := s.adoptBootstrapAuthentikAuthority(keepassPassword(t, "keepass phrase here"))
-	mustOK(t, err)
-	if activate := runner.findLine("nas-secrets activate-stdin"); activate == nil || activate.input != "keepass phrase here\n" {
-		t.Fatalf("%v", runner.lines())
-	}
-}
-
 func TestBootstrapAdoptionFailsClosedOnMalformedAuthority(t *testing.T) {
 	cases := []struct{ name, environment, token, want string }{
 		{"no password", "AUTHENTIK_SECRET_KEY=" + strings.Repeat("a", 128) + "\n", strings.Repeat("c", 64), "password is missing or malformed"},
@@ -472,7 +462,7 @@ func TestFinalizingLocalAdministratorRemovesBootstrapAndPersistsOnlyUsername(t *
 	}
 	retirement, cleanup := runner.calls[3].argv, runner.calls[4].argv
 	if retirement[0] != "systemd-run" || !hasInfix(retirement, "--property=ProtectHome=read-only") ||
-		strings.Join(retirement[len(retirement)-2:], " ") != "userdel akadmin" {
+		strings.Join(retirement[len(retirement)-3:], " ") != "userdel --force akadmin" {
 		t.Fatalf("retirement %v", retirement)
 	}
 	if !hasInfix(cleanup, "--property=ProtectHome=no") || !hasInfix(cleanup, "--property=ReadWritePaths=/home") ||

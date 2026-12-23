@@ -48,6 +48,8 @@ in
     # Podman from starting until the operator migrates.
     systemd.services.nas-containers-storage-check = {
       description = "Check for Podman storage left at the legacy graphroot";
+      requires = [ "nas-zfs-mount-guard.service" ];
+      after = [ "nas-zfs-mount-guard.service" ];
       before = [ "podman.service" "nas-managed-services-reconcile.service" ];
       unitConfig.AssertPathIsMountPoint = cfg.zfsRoot;
       serviceConfig = {

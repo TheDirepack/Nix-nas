@@ -291,15 +291,5 @@ func (s *Setup) adoptBootstrapAuthentikAuthority(keepass secret.KeePassPassword)
 	if _, err := s.runAdmin(adopt, RunOpts{Input: &payload, OwnErrors: true}); err != nil {
 		return adopted{}, err
 	}
-	if s.runtimeSecretsReady() {
-		activate, err := s.coordinatedChild([]string{"nas-secrets", "activate-stdin"})
-		if err != nil {
-			return adopted{}, err
-		}
-		payload = secret.Lines(keepass)
-		if _, err := s.runInteractivePrivileged(activate, RunOpts{Input: &payload, OwnErrors: true}); err != nil {
-			return adopted{}, err
-		}
-	}
 	return adopted{true}, nil
 }

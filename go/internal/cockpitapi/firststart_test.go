@@ -329,7 +329,7 @@ func TestFirstStartUnitUsesHardenedTransientUnit(t *testing.T) {
 		"--property=ProtectSystem=strict", "--property=ProtectHome=read-only", "--property=RuntimeDirectory=nas-secret-runtime",
 		"--property=RuntimeDirectoryMode=0700", "--property=RuntimeDirectoryPreserve=yes", "--property=DevicePolicy=closed",
 		"--property=DeviceAllow=/dev/zfs rw", "--property=DeviceAllow=/dev/disk/by-id/test-disk rw",
-		"--property=ReadWritePaths=-/tank", "--property=Environment=NAS_SETUP_ALLOW_ROOT=1", "--property=NoNewPrivileges=yes",
+		"--property=ReadWritePaths=-/tank", "--property=NoNewPrivileges=yes",
 		"--property=PrivateTmp=yes", "--property=Environment=NAS_PUBLIC_HOST=nas.example.test",
 		"--property=Environment=NAS_AUTHENTIK_BOOTSTRAP_TOKEN_FILE=/run/nas-secrets/authentik/bootstrap-token",
 		"--password-file", "--request-file", "--collect",
