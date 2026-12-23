@@ -571,6 +571,21 @@ def wait_for_page_text(driver: webdriver.Chrome, wait: WebDriverWait, text: str,
         raise RuntimeError(f"{label} did not render {text!r}:\n{details}") from error
 
 
+def load_cockpit_nas_page(driver: webdriver.Chrome, origin: str) -> None:
+    """Open the page, and reload it when Cockpit's shared session restarts."""
+    url = origin.rstrip("/") + "/cockpit/cockpit/@localhost/nas/index.html"
+    for _ in range(3):
+        driver.get(url)
+        try:
+            WebDriverWait(driver, 30).until(lambda current: "NAS Overview" in current.page_source)
+            break
+        except TimeoutException:
+            print("VM-BROWSER-RECOVERY: the Cockpit NAS page is not ready", file=sys.stderr, flush=True)
+    wait = WebDriverWait(driver, 90)
+    wait_for_page_text(driver, wait, "NAS Overview", "Cockpit NAS page")
+    wait_for_page_text(driver, wait, "Protected services:", "Cockpit NAS page")
+
+
 def rendered_text(driver: webdriver.Chrome) -> str:
     """Return document text, including open shadow roots and same-origin frames."""
     try:
@@ -606,10 +621,7 @@ def verify_cockpit_react_interactions(origin: str, username: str, password: str)
         browser_step(driver, f"Cockpit login ({username})", lambda: cockpit_login(driver, origin, username, password))
 
         def verify_page() -> None:
-            driver.get(origin.rstrip("/") + "/cockpit/cockpit/@localhost/nas/index.html")
-            wait = WebDriverWait(driver, 90)
-            wait_for_page_text(driver, wait, "NAS Overview", "Cockpit NAS page")
-            wait_for_page_text(driver, wait, "Protected services:", "Cockpit NAS page")
+            load_cockpit_nas_page(driver, origin)
             # Cockpit shell pages loaded before this boundary own their diagnostics.
             discard_browser_log(driver)
 
@@ -660,13 +672,6 @@ def protected_restart_outcome(text: str) -> str | None:
     return None
 
 
-def open_cockpit_nas_page(driver: webdriver.Chrome, origin: str) -> None:
-    driver.get(origin.rstrip("/") + "/cockpit/cockpit/@localhost/nas/index.html")
-    wait = WebDriverWait(driver, 90)
-    wait_for_page_text(driver, wait, "NAS Overview", "Cockpit NAS page")
-    wait_for_page_text(driver, wait, "Protected services:", "Cockpit NAS page")
-
-
 def run_cockpit_protected_restart(
     origin: str, username: str, password: str, *, outcome_seconds: int = 300, recovery_seconds: int = 600
 ) -> str:
@@ -674,7 +679,7 @@ def run_cockpit_protected_restart(
     driver = browser()
     try:
         browser_step(driver, f"Cockpit login ({username})", lambda: cockpit_login(driver, origin, username, password))
-        browser_step(driver, "Cockpit NAS page", lambda: open_cockpit_nas_page(driver, origin))
+        browser_step(driver, "Cockpit NAS page", lambda: load_cockpit_nas_page(driver, origin))
 
         def confirm_restart() -> None:
             nonlocal outcome
@@ -698,7 +703,7 @@ def run_cockpit_protected_restart(
         driver = browser()
         try:
             cockpit_login(driver, origin, username, password)
-            open_cockpit_nas_page(driver, origin)
+            load_cockpit_nas_page(driver, origin)
             WebDriverWait(driver, 90, poll_frequency=2).until(
                 lambda current: PROTECTED_READY_RE.search(rendered_text(current)) is not None
             )
