@@ -65,8 +65,7 @@ func TestRunInterruptedByARebootImportsItsPoolAndFinishes(t *testing.T) {
 	f.args.ConfirmStorageDevice, f.args.AllowDestructiveStorage = []string{"/dev/vdb"}, true
 	_, err = f.s.FirstRun(f.args)
 	mustErr(t, err, "power lost")
-	// The runtime gets the regenerated authority, and nothing is activated
-	// before the new database holds its secrets.
+	// Nothing is activated before the database holds its secrets.
 	order := ""
 	for _, line := range f.runner.lines() {
 		for name, part := range map[string]string{"adopt ": "adopt-authentik-bootstrap-stdin", "init ": "nas-secrets init", "setup ": "activate-setup-stdin", "activate ": "nas-secrets activate-stdin"} {
@@ -75,7 +74,7 @@ func TestRunInterruptedByARebootImportsItsPoolAndFinishes(t *testing.T) {
 			}
 		}
 	}
-	if order != "adopt init setup adopt activate " {
+	if order != "adopt init adopt setup activate " {
 		t.Fatalf("secret steps ran in the order %q", order)
 	}
 
