@@ -835,7 +835,7 @@ if ((check_negative && !failed)); then
     check_mutation devices 's/^\tif !destructive {/\tif false {/' 'destructive'
     check_mutation limits 's/return retain > 0 \&\& /return /' 'res == (retain > 0'
     check_mutation line 's/ || raw\[i\] == 0x7f {/ {/' 'raw[j] != 0x7f' 'Loop invariant might not be preserved'
-    check_mutation recovery 's/return p.Status == "running" ||/return/' '"running" ==> res'
+    check_mutation recovery 's/return p.StorageInterrupted() ||/return/' '"running" ==> res'
     check_mutation topology 's/^\t\treturn 4$/\t\treturn 3/' 'res == minimumSpec(topology)'
     check_mutation topology 's/case !create \&\& (devices != 0 || wipe):/case !create \&\& devices != 0:/' 'devices == 0 && !wipe'
     check_mutation topology 's/case devices < least:/case devices < 1:/' 'devices >= minimumSpec(topology)'
