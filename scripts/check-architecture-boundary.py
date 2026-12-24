@@ -24,7 +24,7 @@ APPLICATION_NAMES = (
 GENERIC_GO_PACKAGES = ("go/cmd/nas-v2", "go/internal/rootedfs", "go/internal/nativerule", "go/internal/appspec")
 REQUIRED_GO_FILES = (
     "go/cmd/nas-v2/main.go",
-    "go/cmd/nas-v2/apply.go",
+    "go/internal/apply/apply.go",
     "go/internal/appspec/compile.go",
     "go/internal/rootedfs/rootedfs.go",
     "go/internal/generationrule/publication.go",
