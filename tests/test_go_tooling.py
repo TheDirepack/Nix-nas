@@ -276,6 +276,7 @@ class GoToolingTests(unittest.TestCase):
             "internal/keepass/keepass.go": 8,
             "internal/nassecrets/activate.go": 4,
             "internal/nassecrets/app.go": 2,
+            "internal/nassecrets/sweep.go": 1,
             "internal/stateio/authority.go": 2,
             "internal/stateio/signature.go": 1,
             "internal/syspath/syspath.go": 4,

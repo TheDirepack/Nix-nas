@@ -448,6 +448,32 @@ class LifecycleTests(Base):
         )
         self.assertFalse(self.app.secret_root.exists())
 
+    def test_stop_and_activation_sweep_what_a_killed_activation_left(self) -> None:
+        staging, transactions = self.app.runtime / "staging", self.app.runtime / "transactions"
+        outside = self.app.root / "outside"
+        outside.mkdir()
+        (outside / "file").write_text("untouched")
+        for command in ("stop", "activate-stdin"):
+            with self.subTest(command=command):
+                left = [
+                    staging / "4711/nas-secrets.1",
+                    transactions / "transaction.1/new",
+                    transactions / "transaction.2/retired",
+                ]
+                kept = transactions / "transaction.3/previous"
+                for tree in (*left, kept):
+                    tree.mkdir(parents=True, exist_ok=True)
+                    (tree / "key").write_text("left behind")
+                (staging / "link").symlink_to(outside)
+                (transactions / "transaction.4").symlink_to(outside)
+                result = self.app.run(command, stdin=KEEPASS + "\n" if command != "stop" else "")
+                self.assert_ok(result)
+                self.assertEqual([tree for tree in left if tree.exists()], [])
+                self.assertEqual((kept / "key").read_text(), "left behind")
+                self.assertIn(f"sudo rm -rf -- {kept.parent}", result.stderr)
+                self.assertNotIn("transaction.1", result.stderr)
+                self.assertEqual((outside / "file").read_text(), "untouched")
+
     def test_stop_after_setup_brings_the_locked_sign_in_page_back(self) -> None:
         start = (
             "systemctl start --no-block authentik-worker.service authentik.service "

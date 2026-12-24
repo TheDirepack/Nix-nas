@@ -428,19 +428,18 @@ func (a *App) cmdStop(ctx context.Context) error {
 	if err := a.stopProtectedTarget(ctx); err != nil {
 		return err
 	}
-	if a.Escalates {
-		fs := txn.PrivilegedFS{Runner: a.R}
-		// @ fold fs.Mem()
-		err = fs.RemoveAll(ctx, a.S.SecretRoot)
-	} else {
-		fs := txn.DirectFS{}
-		// @ fold fs.Mem()
-		err = fs.RemoveAll(ctx, a.S.SecretRoot)
+	if err := a.txnFS().RemoveAll(ctx, a.S.SecretRoot); err != nil {
+		return err
 	}
+	kept, err := a.sweepRuntime(ctx)
 	if err != nil {
 		return err
 	}
-	a.say("Protected services stopped and runtime secrets removed. KeePassXC was not modified.")
+	if kept {
+		a.say("Protected services stopped and live runtime secrets removed, but the recovery trees named above still hold secrets. KeePassXC was not modified.")
+	} else {
+		a.say("Protected services stopped and runtime secrets removed. KeePassXC was not modified.")
+	}
 	// Sign-in and /unlock/ are the browser's only way back, as after a reboot.
 	if a.rootTest(ctx, "-e", a.S.SetupState) &&
 		!a.systemctl(ctx, unitArgs("start", []string{"--no-block"}, unitAuthentikWorker, unitAuthentik, unitOutpost, unitCaddy)...) {

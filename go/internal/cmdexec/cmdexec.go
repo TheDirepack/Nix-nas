@@ -173,6 +173,7 @@ const (
 	Cat       Program = "cat"
 	Runuser   Program = "runuser"
 	Env       Program = "env"
+	Ls        Program = "ls"
 )
 
 // Output selects what happens to a child stream; the variants are exhaustive.
