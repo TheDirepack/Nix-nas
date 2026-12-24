@@ -6,52 +6,48 @@ import (
 	"io"
 	"os"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/cockpitapi"
 )
 
-type action struct {
-	arguments []string
-	parse     func([]string, io.Reader) (payload, error)
+// worker carries out one admitted request. Its precondition is the admission
+// rule: root, a known action and the payload of that action.
+type worker interface {
+	// @ requires uid == 0 && admits(name, request)
+	run(name string, request payload /*@, ghost uid int @*/) (err error)
 }
 
-// @ trusted
-// @ decreases _
 func usage(out io.Writer, name string) {
-	if name != "" {
-		fmt.Fprintf(out, "usage: nas-cockpit-api %s [-h]", name)
-		for _, argument := range actions[name].arguments {
-			fmt.Fprint(out, " ", argument)
-		}
-		fmt.Fprintln(out)
+	if name == "" {
+		fmt.Fprintf(out, "usage: nas-cockpit-api [-h] {%s} ...\n", strings.Join(actionNames(), ","))
+		fmt.Fprintln(out, "\nAllow-listed privileged backend for the Cockpit NAS page.")
 		return
 	}
-	names := make([]string, 0, len(actions))
-	for name := range actions {
-		names = append(names, name)
+	argument, _ := lookupAction(name)
+	if argument != "" {
+		argument = " " + argument
 	}
-	sort.Strings(names)
-	fmt.Fprintf(out, "usage: nas-cockpit-api [-h] {%s} ...\n", strings.Join(names, ","))
-	fmt.Fprintln(out, "\nAllow-listed privileged backend for the Cockpit NAS page.")
+	fmt.Fprintf(out, "usage: nas-cockpit-api %s [-h]%s\n", name, argument)
 }
 
+// @ pure
+// @ decreases
 func isHelp(arg string) bool { return arg == "-h" || arg == "--help" }
 
+// @ requires target != nil
 // @ requires forall j int :: { &args[j] } 0 <= j && j < len(args) ==> acc(&args[j], _)
 // @ ensures res == 0 || res == 1 || res == 2 || res == exitUncertain
-func cli(args []string, uid int, stdin io.Reader, stdout, stderr io.Writer, run func(string, payload) error) (res int) {
+func cli(args []string, uid int, stdin io.Reader, stdout, stderr io.Writer, target worker) (res int) {
 	if len(args) != 0 && isHelp(args[0]) {
 		usage(stdout, "")
 		return 0
 	}
 	var name string
-	var selected action
 	var known bool
 	if len(args) > 0 {
 		name = args[0]
-		selected, known = lookupAction(name)
+		_, known = lookupAction(name)
 		options := args[1:]
 		// @ assert forall j int :: { &options[j] } 0 <= j && j < len(options) ==> &options[j] == &args[j+1]
 		// @ assert forall j int :: { &options[j] } 0 <= j && j < len(options) ==> acc(&options[j], _)
@@ -72,23 +68,18 @@ func cli(args []string, uid int, stdin io.Reader, stdout, stderr io.Writer, run 
 		fmt.Fprintln(stderr, "nas-cockpit-api: a supported command is required")
 		return 2
 	}
-	positional, err /*@, cut @*/ := actionArgs(name, selected, args[1:])
+	positional, err /*@, cut @*/ := actionArgs(name, args[1:])
 	if err != nil {
 		usage(stderr, name)
-		fmt.Fprintln(stderr, "nas-cockpit-api: "+err.Error())
+		fmt.Fprintln(stderr, "nas-cockpit-api:", err)
 		return 2
 	}
-	var request payload = emptyPayload{}
-	// @ assert uid == 0 && known && isAction(name)
-	if selected.parse != nil {
-		request, err = parseWith(selected, positional, stdin)
-	}
+	request, err := parseRequest(name, positional, stdin)
 	if err == nil {
-		// @ assert uid == 0 && known && isAction(name) && request != nil
-		err = dispatch(run, name, request)
+		err = target.run(name, request /*@, uid @*/)
 	}
 	if err != nil {
-		fmt.Fprintln(stderr, "nas-cockpit-api: "+err.Error())
+		fmt.Fprintln(stderr, "nas-cockpit-api:", err)
 		return failureStatus(err)
 	}
 	return 0
@@ -101,11 +92,10 @@ const exitUncertain = 3
 // failureStatus tells a refused request, which changed nothing, from a failure
 // after a change.
 //
-// @ trusted
 // @ ensures res == 1 || res == exitUncertain
-// @ decreases _
+// @ decreases
 func failureStatus(err error) (res int) {
-	if errors.As(err, new(*cockpitapi.UncertainError)) {
+	if isUncertain(err) {
 		return exitUncertain
 	}
 	return 1
@@ -140,48 +130,85 @@ func failureStatus(err error) (res int) {
 // @ }
 
 // @ trusted
-// @ ensures ok ==> isAction(name) && len(a.arguments) == arity(name)
-// @ ensures ok && name == "first-start-job-status" ==> a.parse != nil
 // @ decreases _
-func lookupAction(name string) (a action, ok bool) {
-	a, ok = actions[name]
-	return a, ok
+func isUncertain(err error) bool { return errors.As(err, new(*cockpitapi.UncertainError)) }
+
+// lookupAction is the allow-list. It returns the name of the one argument that
+// an action takes, or "".
+//
+// @ ensures known == isAction(name)
+// @ ensures (argument != "") == (arity(name) == 1)
+// @ decreases
+func lookupAction(name string) (argument string, known bool) {
+	switch name {
+	case "first-start-job-status":
+		return "job_id", true
+	case "action":
+		return "name", true
+	case "serve":
+		return "[--socket-path SOCKET_PATH]", true
+	case "overview", "operations", "first-start-status", "first-start-reconcile", "source-control", "update-control",
+		"services-document", "services-set", "services-replace", "services-review", "services-remove", "services-split":
+		return "", true
+	}
+	return "", false
 }
 
-// @ trusted
+// @ ensures len(res) == 15
+// @ ensures forall j int :: { &res[j] } 0 <= j && j < len(res) ==> acc(&res[j]) && isAction(res[j])
+// @ decreases
+func actionNames() (res []string) {
+	return []string{
+		"action", "first-start-job-status", "first-start-reconcile", "first-start-status", "operations", "overview",
+		"serve", "services-document", "services-remove", "services-replace", "services-review", "services-set",
+		"services-split", "source-control", "update-control",
+	}
+}
+
+// withoutIndex returns args without the element at i, in a new slice.
+//
 // @ requires 0 <= i && i < len(args)
-// @ requires forall j int :: { &args[j] } 0 <= j && j < len(args) ==> acc(&args[j], _)
-// @ ensures forall j int :: { &args[j] } 0 <= j && j < len(args) ==> acc(&args[j], _)
+// @ preserves forall j int :: { &args[j] } 0 <= j && j < len(args) ==> acc(&args[j], _)
 // @ ensures len(res) == len(args) - 1
 // @ ensures forall j int :: { &res[j] } 0 <= j && j < len(res) ==> acc(&res[j])
 // @ ensures forall j int :: { res[j] } 0 <= j && j < i ==> res[j] == args[j]
 // @ ensures forall j int :: { res[j] } i <= j && j < len(res) ==> res[j] == args[j+1]
-// @ decreases _
+// @ decreases
 func withoutIndex(args []string, i int) (res []string) {
-	return append(slices.Clone(args[:i]), args[i+1:]...)
+	res = make([]string, len(args)-1)
+	// @ invariant 0 <= n && n <= len(res) && len(res) == len(args) - 1
+	// @ invariant forall j int :: { &args[j] } 0 <= j && j < len(args) ==> acc(&args[j], _)
+	// @ invariant forall j int :: { &res[j] } 0 <= j && j < len(res) ==> acc(&res[j])
+	// @ invariant forall j int :: { res[j] } 0 <= j && j < n && j < i ==> res[j] == args[j]
+	// @ invariant forall j int :: { res[j] } i <= j && j < n ==> res[j] == args[j+1]
+	// @ decreases len(res) - n
+	for n := 0; n < len(res); n++ {
+		if n < i {
+			res[n] = args[n]
+		} else {
+			res[n] = args[n+1]
+		}
+	}
+	return res
 }
 
-// @ trusted
-// @ decreases _
-func containsHelp(options []string) bool { return slices.ContainsFunc(options, isHelp) }
-
-// @ trusted
-// @ ensures err == nil ==> res != nil
-// @ ensures err != nil ==> err.ErrorMem()
-// @ decreases _
-func parseWith(selected action, positional []string, stdin io.Reader) (res payload, err error) {
-	return selected.parse(positional, stdin)
-}
-
-// @ trusted
-// @ decreases _
-// @ ensures err != nil ==> err.ErrorMem()
-func dispatch(run func(string, payload) error, name string, request payload) (err error) {
-	return run(name, request)
+// @ preserves forall j int :: { &options[j] } 0 <= j && j < len(options) ==> acc(&options[j], _)
+// @ ensures res == exists j int :: { options[j] } 0 <= j && j < len(options) && (options[j] == "-h" || options[j] == "--help")
+// @ decreases
+func containsHelp(options []string) (res bool) {
+	// @ invariant 0 <= i && i <= len(options)
+	// @ invariant forall j int :: { &options[j] } 0 <= j && j < len(options) ==> acc(&options[j], _)
+	// @ invariant forall j int :: { options[j] } 0 <= j && j < i ==> options[j] != "-h" && options[j] != "--help"
+	// @ decreases len(options) - i
+	for i := 0; i < len(options); i++ {
+		if isHelp(options[i]) {
+			return true
+		}
+	}
+	return false
 }
 
 // @ requires forall j int :: { &args[j] } 0 <= j && j < len(args) ==> acc(&args[j], _)
-// @ requires len(selected.arguments) == arity(name)
 // @ ensures forall j int :: { &args[j] } 0 <= j && j < len(args) ==> acc(&args[j], _)
 // @ ensures err != nil ==> err.ErrorMem()
 // @ ensures err == nil ==> forall j int :: { &res[j] } 0 <= j && j < len(res) ==> acc(&res[j], _)
@@ -189,7 +216,7 @@ func dispatch(run func(string, payload) error, name string, request payload) (er
 // @ ensures err == nil && name != "serve" ==> 0 <= cut && cut <= len(res) && forall j int :: { res[j] } 0 <= j && j < cut ==> !strings.HasPrefix(res[j], "-") || res[j] == "-"
 // @ ensures err == nil && name != "serve" ==> cut <= len(args) && forall j int :: { res[j] } 0 <= j && j < cut ==> res[j] == args[j]
 // @ ensures err == nil && name == "serve" ==> len(res) <= 1
-func actionArgs(name string, selected action, args []string) (res []string, err error /*@, ghost cut int @*/) {
+func actionArgs(name string, args []string) (res []string, err error /*@, ghost cut int @*/) {
 	if name == "serve" {
 		if len(args) == 1 {
 			key, value, ok := strings.Cut(args[0], "=")
@@ -205,6 +232,10 @@ func actionArgs(name string, selected action, args []string) (res []string, err 
 			return []string(nil), error(nil) /*@, 0 @*/
 		}
 		return nil, errors.New("expected --socket-path SOCKET_PATH") /*@, 0 @*/
+	}
+	wanted := 0
+	if argument, _ := lookupAction(name); argument != "" {
+		wanted = 1
 	}
 	rest := args
 	// @ ghost c := len(args)
@@ -222,17 +253,24 @@ func actionArgs(name string, selected action, args []string) (res []string, err 
 			return nil, errors.New("unexpected option") /*@, 0 @*/
 		}
 	}
-	if len(rest) != len(selected.arguments) {
+	if len(rest) != wanted {
 		return nil, errors.New("incorrect number of arguments") /*@, 0 @*/
 	}
 	return rest, nil /*@, c @*/
 }
 
-// @ trusted
 // @ ensures forall j int :: { &res[j] } 0 <= j && j < len(res) ==> acc(&res[j], _)
-// @ decreases _
-func processArgs() (res []string) { return os.Args[1:] }
+func processArgs() (res []string) {
+	args := os.Args
+	// @ os.ArgsMem()
+	if len(args) == 0 {
+		return nil
+	}
+	res = args[1:]
+	// @ assert forall j int :: { &res[j] } 0 <= j && j < len(res) ==> &res[j] == &args[j+1]
+	return res
+}
 
 func main() {
-	os.Exit(cli(processArgs(), os.Geteuid(), os.Stdin, os.Stdout, os.Stderr, runWorker))
+	os.Exit(cli(processArgs(), os.Geteuid(), os.Stdin, os.Stdout, os.Stderr, processWorker{}))
 }

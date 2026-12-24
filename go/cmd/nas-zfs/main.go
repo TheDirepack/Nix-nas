@@ -171,12 +171,17 @@ func (e exitError) Duplicate() {
 // @ decreases
 func (e exitError) Error() string { return fmt.Sprintf("exit status %d", e) }
 
-// processArgs is trusted because Gobra cannot relate two reads of os.Args.
-//
-// @ trusted
 // @ ensures forall j int :: { &res[j] } 0 <= j && j < len(res) ==> acc(&res[j], _)
-// @ decreases _
-func processArgs() (res []string) { return os.Args[1:] }
+func processArgs() (res []string) {
+	args := os.Args
+	// @ os.ArgsMem()
+	if len(args) == 0 {
+		return nil
+	}
+	res = args[1:]
+	// @ assert forall j int :: { &res[j] } 0 <= j && j < len(res) ==> &res[j] == &args[j+1]
+	return res
+}
 
 func main() {
 	if err := hardening.DisableDumps(); err != nil {
@@ -235,8 +240,7 @@ func run(args []string) int {
 		return 0
 	}
 	fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
-	var status /*@@@*/ exitError
-	if errors.As(err, &status) {
+	if status, ok := asExit(err); ok {
 		return int(status)
 	}
 	return 1
@@ -275,8 +279,7 @@ func execute(name string, args []string) error {
 	default:
 		return exitError(2)
 	}
-	var status /*@@@*/ exitError
-	if errors.As(err, &status) && status == 125 {
+	if status, ok := asExit(err); ok && status == 125 {
 		return err
 	}
 	if cause := context.Cause(ctx); cause != nil {
@@ -306,7 +309,7 @@ func loadSettings() (s settings, err error) {
 // SIGHUP, SIGINT or SIGTERM.
 //
 // @ trusted
-// @ ensures ctx != nil
+// @ ensures ctx != nil && cancel != nil && cancel implements context.CancelCauseSpec
 // @ decreases _
 func watchSignals() (ctx context.Context, cancel context.CancelCauseFunc, signals chan os.Signal) {
 	ctx, cancel = context.WithCancelCause(context.Background())
@@ -324,11 +327,20 @@ func watchSignals() (ctx context.Context, cancel context.CancelCauseFunc, signal
 
 // releaseSignals stops signal delivery, then cancels the context.
 //
-// @ trusted
-// @ decreases _
+// @ requires cancel != nil && cancel implements context.CancelCauseSpec
 func releaseSignals(cancel context.CancelCauseFunc, signals chan os.Signal) {
 	signal.Stop(signals)
-	cancel(nil)
+	var cause error
+	cancel(cause) /*@ as context.CancelCauseSpec @*/
+}
+
+// asExit is errors.As for exitError.
+//
+// @ trusted
+// @ decreases _
+func asExit(err error) (status exitError, ok bool) {
+	ok = errors.As(err, &status)
+	return status, ok
 }
 
 // @ requires ctx != nil

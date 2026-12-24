@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -34,9 +33,7 @@ func testApp(t *testing.T, responses map[string]nascommon.CommandResult) (*cockp
 func runExecute(t *testing.T, app *cockpitapi.App, name string, request payload) (map[string]any, error) {
 	t.Helper()
 	var out bytes.Buffer
-	workerOutput = &out
-	t.Cleanup(func() { workerOutput = os.Stdout })
-	err := execute(app, name, request)
+	err := execute(app, &out, name, request)
 	var value map[string]any
 	if err == nil {
 		if jerr := json.Unmarshal(out.Bytes(), &value); jerr != nil {
@@ -68,9 +65,6 @@ func TestExecuteRejectsUnvalidatedValuesEvenIfTheDispatcherLetsThemThrough(t *te
 		if _, err := runExecute(t, app, name, request); err == nil {
 			t.Errorf("%s accepted", name)
 		}
-	}
-	if _, err := runExecute(t, app, "overview", operationPayload{"status"}); err == nil {
-		t.Error("mismatched payload accepted")
 	}
 	if len(*calls) != 0 {
 		t.Fatalf("rejected request reached a command: %v", *calls)

@@ -15,3 +15,5 @@ check_mutation topology 's/^\t\treturn 4$/\t\treturn 3/' 'res == minimumSpec(top
 check_mutation topology 's/case !create \&\& (devices != 0 || wipe):/case !create \&\& devices != 0:/' 'devices == 0 && !wipe'
 check_mutation topology 's/case devices < least:/case devices < 1:/' 'devices >= minimumSpec(topology)'
 check_mutation topology 's/ \&\& ashift <= 16 }/ \&\& ashift <= 17 }/' 'res == (9 <= ashift'
+check_mutation devices 's/if len(confirmed) != len(captured) {/if false {/' 'len(captured) == len(confirmed)'
+check_mutation recovery '/StorageInterrupted() (res bool) {/,/^}/ s/ || p.Status == "manual-recovery-required"//' 'p.Status == "manual-recovery-required"'

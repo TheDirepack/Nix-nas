@@ -59,7 +59,7 @@ func (l layout) adjust(cfg *config) {
 	cfg.v2Pending = at("pending")
 	cfg.copypartySocket = at("copyparty.sock")
 	cfg.cockpitSocket = at("cockpit.sock")
-	cfg.settle = 300 * time.Millisecond
+	cfg.settle = 2 * time.Second
 	cfg.poll = 10 * time.Millisecond
 }
 

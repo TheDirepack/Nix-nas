@@ -23,3 +23,4 @@ check_mutation address 's/ || s\[start:to\] == localName {/ {/' 'dnsSpec(s, from
 check_mutation address "s/if start == to || !('a' <= s\[start\] \&\& s\[start\] <= 'z') || /if start == to || /" 'dnsSpec(s, from, to, label)'
 check_mutation groups "s/ || c == '|' || c == ',' {/ || c == ',' {/" 'plainSpec(s[' 'Loop invariant might not be preserved'
 check_mutation ownership 's/if observed\[i\] != local \&\& !contains(wanted, observed\[i\]) {/if false {/' 'o[j] == local' 'Loop invariant might not be preserved'
+check_mutation address '/^func DialAddress(/,/^}/ s/ || !optionalPort(s, end+1) {/ {/' 'dialSpec(s, from, to, a, b, c)'

@@ -21,3 +21,4 @@ check_mutation route 's/if Contains(registered, canonical) {/if false {/' 'res =
 check_mutation route 's/^\t\tif !Declared(listed, capability) {/\t\tif false {/' 'res == AuthSpec(mode, named, capability, listed)'
 check_mutation route 's/^\tif named {/\tif false {/' 'res == AuthSpec(mode, named, capability, listed)'
 check_mutation path 's/if Beneath(roots\[i\], path) || Beneath(path, roots\[i\]) {/if Beneath(roots[i], path) {/' '!OverlapSpec(roots[j], path)' 'Loop invariant might not be preserved'
+check_mutation route '/^func Outpost(/,/^}/ s/return Beneath(OutpostPrefix, canonical)/return canonical == OutpostPrefix/' 'BeneathSpec(OutpostPrefix, canonical)'

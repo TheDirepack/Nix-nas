@@ -8,3 +8,4 @@ check_mutation activate 's/v.stage("authentik", "api-token", api, accRoot, accRo
 check_mutation activate '/^func (v \*activation) afterCommit/,/^}/ s/^\tif v.post == nil {$/\tif false {/' 'runtimeMode(v.mode)' 'Assert might fail'
 check_mutation activate 's/^\tif v.post.retireBootEnvironment {$/\tif true {/' 'v.post.retireBootEnvironment' 'Assert might fail'
 check_mutation sweep 's/if names\[i\] == previousTree {/if false {/' 'names[j] != previousTree' 'Loop invariant might not be preserved'
+check_mutation sweep '/^func entryNames/,/^}/ s/names\[i\] = entries\[i\].Name()/names[i] = entries[0].Name()/' 'names[j] == entries[j].Name()' 'Loop invariant might not be preserved'

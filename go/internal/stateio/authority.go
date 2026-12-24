@@ -26,10 +26,14 @@ type treeItem struct {
 	info     fs.FileInfo
 }
 
-// authorityTree hands a closure to fs.WalkDir.
+// @ ghost
+// @ requires info != nil
+// @ decreases
+// @ pure func Supported(info fs.FileInfo) bool { return info.IsDir() || info.Mode().IsRegular() }
+
+// authorityTree lists a tree that holds only directories and regular files.
 //
-// @ trusted
-// @ ensures err == nil ==> forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i]) && res[i].info != nil
+// @ ensures err == nil ==> forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i]) && res[i].info != nil && Supported(res[i].info)
 func authorityTree(root *os.Root, base string) (res []treeItem, err error) {
 	info, err := root.Lstat(base)
 	if err != nil {
@@ -38,6 +42,38 @@ func authorityTree(root *os.Root, base string) (res []treeItem, err error) {
 	if info.Mode()&fs.ModeSymlink != 0 {
 		return nil, fmt.Errorf("state authority may not be a symlink: %s", base)
 	}
+	items, err := listTree(root, base)
+	if err != nil {
+		return items, err
+	}
+	// @ invariant 0 <= i && i <= len(items)
+	// @ invariant forall j int :: { &items[j] } 0 <= j && j < len(items) ==> acc(&items[j]) && items[j].info != nil
+	// @ invariant forall j int :: { &items[j] } 0 <= j && j < i ==> Supported(items[j].info)
+	for i := 0; i < len(items); i++ {
+		if err := refuseUnsupported(items[i].name, items[i].info); err != nil {
+			return items, err
+		}
+	}
+	return items, nil
+}
+
+// @ requires info != nil
+// @ ensures (err == nil) == Supported(info)
+func refuseUnsupported(name string, info fs.FileInfo) (err error) {
+	if info.IsDir() || info.Mode().IsRegular() {
+		return nil
+	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		return fmt.Errorf("state authority contains a symlink: %s", name)
+	}
+	return fmt.Errorf("state authority contains an unsupported object: %s", name)
+}
+
+// listTree hands a closure to fs.WalkDir, which does not follow symlinks.
+//
+// @ trusted
+// @ ensures err == nil ==> forall i int :: { &res[i] } 0 <= i && i < len(res) ==> acc(&res[i]) && res[i].info != nil
+func listTree(root *os.Root, base string) (res []treeItem, err error) {
 	var items []treeItem
 	// WalkDir's lexical traversal matches pathlib's component-wise digest order.
 	err = fs.WalkDir(root.FS(), base, func(name string, entry fs.DirEntry, err error) error {
@@ -47,12 +83,6 @@ func authorityTree(root *os.Root, base string) (res []treeItem, err error) {
 		info, err := entry.Info()
 		if err != nil {
 			return err
-		}
-		if !info.IsDir() && !info.Mode().IsRegular() {
-			if info.Mode()&fs.ModeSymlink != 0 {
-				return fmt.Errorf("state authority contains a symlink: %s", name)
-			}
-			return fmt.Errorf("state authority contains an unsupported object: %s", name)
 		}
 		items = append(items, treeItem{name: name, relative: position(base, name), info: info})
 		return nil
@@ -139,7 +169,7 @@ func setPolicy(file *os.File, policy pathPolicy) error {
 	return file.Chmod(policy.Mode.Perm())
 }
 
-// @ requires item.info != nil
+// @ requires item.info != nil && item.info.Mode().IsRegular()
 func copyRegular(src, dst *os.Root, item treeItem, target string, policy pathPolicy) (err error) {
 	// @ share err
 	input, err := openRegular(src, item.name)
@@ -168,10 +198,10 @@ func closeInto(err *error, file *os.File) {
 }
 
 // @ requires acc(policies, _)
-// @ requires forall i int :: { &items[i] } 0 <= i && i < len(items) ==> acc(&items[i], _) && items[i].info != nil
+// @ requires forall i int :: { &items[i] } 0 <= i && i < len(items) ==> acc(&items[i], _) && items[i].info != nil && Supported(items[i].info)
 func copyTree(src, dst *os.Root, items []treeItem, policies map[string]pathPolicy) error {
 	// @ invariant acc(policies, _)
-	// @ invariant forall i int :: { &items[i] } 0 <= i && i < len(items) ==> acc(&items[i], _) && items[i].info != nil
+	// @ invariant forall i int :: { &items[i] } 0 <= i && i < len(items) ==> acc(&items[i], _) && items[i].info != nil && Supported(items[i].info)
 	for _, item := range items {
 		target := path.Join("replacement", item.relative)
 		if item.info.IsDir() {
@@ -183,7 +213,7 @@ func copyTree(src, dst *os.Root, items []treeItem, policies map[string]pathPolic
 		}
 	}
 	// @ invariant acc(policies, _) && -1 <= i && i < len(items)
-	// @ invariant forall j int :: { &items[j] } 0 <= j && j < len(items) ==> acc(&items[j], _) && items[j].info != nil
+	// @ invariant forall j int :: { &items[j] } 0 <= j && j < len(items) ==> acc(&items[j], _) && items[j].info != nil && Supported(items[j].info)
 	for i := len(items) - 1; i >= 0; i-- {
 		item := items[i]
 		if item.info.IsDir() {

@@ -40,7 +40,7 @@ pred (ipnet *IPNet) Mem() {
 
 // IPv4 returns the IP address (in 16-byte form) of the
 // IPv4 address a.b.c.d.
-ensures len(res) == 4 && forall i int :: 0 <= i && i < len(res) ==> acc(&res[i])
+ensures len(res) == IPv6len && forall i int :: 0 <= i && i < len(res) ==> acc(&res[i])
 func IPv4(a, b, c, d byte) (res IP)
 
 // IPv4Mask returns the IP mask (in 4-byte form) of the
@@ -151,7 +151,7 @@ func isZeros(s []byte) bool
 
 // To16 converts the IP address ip to a 16-byte representation.
 preserves forall i int :: 0 <= i && i < len(ip) ==> acc(&ip[i], 1/10000)
-ensures len(ip) == IPv4len ==> (len(res) == IPv4len && forall i int :: 0 <= i && i < len(res) ==> acc(&res[i]))
+ensures len(ip) == IPv4len ==> (len(res) == IPv6len && forall i int :: 0 <= i && i < len(res) ==> acc(&res[i]))
 ensures len(ip) == IPv6len ==> (len(res) == IPv6len && forall i int :: 0 <= i && i < len(res) ==> &ip[i] == &res[i])
 func (ip IP) To16() (res IP) {
 	if len(ip) == IPv4len {

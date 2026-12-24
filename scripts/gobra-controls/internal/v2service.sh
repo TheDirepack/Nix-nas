@@ -40,3 +40,4 @@ check_mutation service 's/^\tif enabled \&\& !targetEnabled {/\tif false {/' 're
 check_mutation service 's/^\tif !known {/\tif false {/' 'res == DependencySpec('
 check_mutation ports 's/claims\[i\].First <= c.Last \&\& c.First <= claims\[i\].Last/claims[i].First <= c.First \&\& c.First <= claims[i].Last/' '!overlaps(claims[j], c)' 'Loop invariant might not be preserved'
 check_mutation order 's/rank\[e.Target\] >= rank\[e.Service\]/rank[e.Target] > rank[e.Service]/' 'Precedes(rank, edges[j])' 'Loop invariant might not be preserved'
+check_mutation storage '/^func ComposeTarget/,/^}/ s/runtime != "compose" || hasTarget$/true/' 'res == (runtime != "compose" || hasTarget)'
