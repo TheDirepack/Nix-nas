@@ -1,3 +1,5 @@
+// +gobra
+
 // Package peercred reads which user is at the other end of a Unix socket.
 package peercred
 
