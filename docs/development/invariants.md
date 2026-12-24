@@ -64,6 +64,7 @@ An Authentik administrator is not automatically a Linux/PAM administrator. Brows
 - Dataset mount guards must verify the exact dataset and mountpoint before protected services start.
 - The backup destroys only snapshots that its runtime state lists, or that have the exact generated name on a dataset of the compiled backup inventory. It holds the backup lock and never uses a recursive or deferred `zfs destroy`.
 - A snapshot rollback in Cockpit destroys newer data. Afterwards the `zfs` wrapper creates a snapshot that marks what was restored; it is not a copy of the lost data.
+- The backup status answers configured, successful, current, independent, restore-verified and replacement-host-verified one by one. A missing observation is unknown, and no observation on this host may answer the last one.
 - Same-pool Restic is boot/appliance recovery, not independent whole-pool backup.
 - Native backup artifacts are confined to `nas.backup.stagingPath` in directories derived from resource identities. The backup runtime rejects paths outside that root and symlinked artifact directories. It removes stale artifacts before preparation, records each prepared directory in runtime state, and cleans it up on normal and partial-prepare failure paths.
 

@@ -189,6 +189,21 @@ let
     { name = "NasUpsBatteryLow"; flag = "LB"; after = "0m"; severity = "critical"; summary = "The UPS battery is nearly empty"; }
     { name = "NasUpsReplaceBattery"; flag = "RB"; after = "10m"; severity = "warning"; summary = "The UPS battery must be replaced"; }
   ];
+  # These timers run while the NAS is unlocked. One that stopped, or that never
+  # started, raises no failure of its own.
+  backupTimers = lib.optional cfg.backup.enable "restic-backups-nas-boot-system.timer"
+    ++ lib.optional (cfg.backup.enable && cfg.backup.restoreVerification.enable) "nas-backup-restore-verify.timer"
+    ++ lib.optional cfg.zfsReplication.enable "nas-syncoid.timer";
+  backupScheduleRules = lib.concatMapStrings (timer: lib.concatLines [
+    "      - alert: NasBackupScheduleStopped"
+    "        expr: absent(systemd_units_active_code{name=\"${timer}\"} == 0)"
+    "        for: 1h"
+    "        labels:"
+    "          severity: critical"
+    "        annotations:"
+    "          summary: \"${timer} does not run\""
+    "          description: \"No run is scheduled. Start it with systemctl start ${timer}, then read systemctl status ${timer} and the Backup card in Cockpit.\""
+  ]) backupTimers;
   rules = pkgs.writeText "nas-vmalert-rules.yml" ''
     groups:
       - name: nas-host
@@ -244,6 +259,7 @@ let
               summary: "Disk temperature is high"
               description: "{{ $labels.device }} is above ${toString obs.thresholds.diskTemperatureCelsius}°C."
     ${lib.optionalString cfg.power.ups.enable upsRules}
+    ${backupScheduleRules}
   '';
 in
 {
@@ -304,11 +320,18 @@ in
             processes = { };
             swap = { };
             system = { };
-            systemd_units = {
-              pattern = lib.concatStringsSep " " monitoredUnits;
+            systemd_units = [
+              {
+                pattern = lib.concatStringsSep " " monitoredUnits;
+                scope = "system";
+                collect_disabled_units = false;
+                details = false;
+                timeout = "5s";
+              }
+            ] ++ lib.optional (backupTimers != [ ]) {
+              pattern = lib.concatStringsSep " " backupTimers;
+              unittype = "timer";
               scope = "system";
-              collect_disabled_units = false;
-              details = false;
               timeout = "5s";
             };
             zfs = { };

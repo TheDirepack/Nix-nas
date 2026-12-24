@@ -84,13 +84,28 @@ ZFS snapshots on the appliance do not replace this, because `root` can destroy t
 The **Backup** card on the Cockpit overview shows what `nas-backup-status status` reports, as separate observations:
 
 - **Restic repository**: where the configured repository is. *Off-pool* means a network backend or a local path outside the managed pool. *Same pool* is rollback storage only. *System disk* means the path is on the root filesystem; check that its intended disk is mounted. *Volatile* means a memory-backed filesystem such as `/run`. The repository string itself is never displayed.
-- **Last backup**: the result systemd recorded for the last `nas-boot-system` run against the current repository. A result recorded for a previous repository is not shown. *Not recorded* means a run started and has no result yet: it is still running, or its result could not be written.
+- **Last backup**: the result systemd recorded for the last `nas-boot-system` run against the current repository. A result recorded for a previous repository is not shown. *Not recorded* means a run started and has no result yet: it is still running, or its result could not be written. A failed recording also sends an alert.
+- **Recent backup**: whether that run succeeded within the last three days. A finish time in the future counts as *Unknown*, because the clock was wrong then or is wrong now.
+- **Independent copy**: whether the repository, or a current replica, survives the loss of the managed pool and of the boot disk. A repository on the system disk or on this machine does not.
+- **Backup clean-up**: only shown when an earlier run left a temporary snapshot or dump behind. *Blocked* means that the list of them cannot be read; the row says what to do.
 - **Restore verification**: the last isolated restore and validation, on this host, of the snapshot that was latest when verification started. The card says when later backups are not yet verified.
 - **User files**: whether the shares and personal folders have a copy at all. Restic does not save them; only replication does. The row appears while no replication is configured.
 - **ZFS replication**: the target and the result of the last run, when replication is configured.
-- **Independent restore**: always *Not proven*. Only the boot-device replacement drill in the [Recovery runbook](../reference/project-RECOVERY.md) proves it.
+- **Restore on another host**: always *Not proven*. Only the boot-device replacement drill in the [Recovery runbook](../reference/project-RECOVERY.md) proves it.
+
+`nas-backup-status status` gives the same answers for scripts in `evidence`: `configured`, `successful`, `current`, `independent`, `restoreVerified` and `replacementHostVerified`, each `yes`, `no` or `unknown`. Nothing that was not observed is `yes`, and `replacementHostVerified` is always `unknown`.
 
 Start a backup or restore verification from **Operations**.
+
+### Alerts
+
+An alert is sent when a backup, a restore verification or a replication fails, when its result cannot be recorded, and once a day while `nas-doctor` finds no backup within three days or a clean-up that is blocked. With monitoring enabled, `NasBackupScheduleStopped` also reports a timer that is not active for an hour:
+
+1. Run `systemctl status restic-backups-nas-boot-system.timer`, with the name of the timer from the alert.
+2. Start it with `sudo systemctl start`, and look at the journal if it stops again.
+3. Run the backup from **Operations** and check the card.
+
+All these timers and checks run only while the NAS is unlocked. A NAS that stays locked makes no backups and sends no alert about it; the missed run starts after the unlock.
 
 Each new run has a unique identifier linking its start and result, so a rapid
 retry or a clock correction cannot make an earlier success stand in for it.

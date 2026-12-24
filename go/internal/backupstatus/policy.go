@@ -31,6 +31,8 @@ const (
 	maxPolicyBytes     = 64 * 1024
 	maxMountinfoBytes  = 16 << 20
 	maxRecordBytes     = 64 * 1024
+
+	maxRuntimeStateBytes = 16 << 20
 )
 
 // RecordNames are the backup units whose runs are recorded.
@@ -55,6 +57,8 @@ type Policy struct {
 	ZFSRoot         syspath.Abs
 	LocalRepository syspath.Abs
 	RecordDirectory syspath.Abs
+	// RuntimeState lists the snapshots and dumps that the backup must remove.
+	RuntimeState syspath.Abs
 }
 
 // policyFile is the wire form: every field is required and has one type.
@@ -69,6 +73,7 @@ type policyFile struct {
 	ZFSRoot             *string `json:"zfsRoot"`
 	LocalRepository     *string `json:"localRepository"`
 	RecordDirectory     *string `json:"recordDirectory"`
+	RuntimeState        *string `json:"runtimeState"`
 }
 
 // readBounded reads at most limit bytes of valid UTF-8 from path.
@@ -139,6 +144,7 @@ func LoadPolicy(path string) (*Policy, error) {
 		"zfsRoot":         {file.ZFSRoot, &policy.ZFSRoot},
 		"localRepository": {file.LocalRepository, &policy.LocalRepository},
 		"recordDirectory": {file.RecordDirectory, &policy.RecordDirectory},
+		"runtimeState":    {file.RuntimeState, &policy.RuntimeState},
 	} {
 		if field.value == nil {
 			return nil, fail("Backup policy field " + key + " must be a clean absolute path")

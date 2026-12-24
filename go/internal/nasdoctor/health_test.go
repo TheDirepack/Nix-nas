@@ -90,6 +90,8 @@ func TestBackupCheckReportsEveryProblem(t *testing.T) {
 	expect("healthy", healthy, OK)
 	expect("no second copy", backupstatus.Status{Rows: append(healthy.Rows, row("user-files", "attention"))}, Warning)
 	expect("failed", backupstatus.Status{Rows: []backupstatus.Row{row("replication", "attention")}}, Critical)
+	expect("backup too old", backupstatus.Status{Rows: append(healthy.Rows, row("backup-age", "attention"))}, Critical)
+	expect("blocked clean-up", backupstatus.Status{Rows: append(healthy.Rows, row("cleanup", "attention"))}, Critical)
 	expect("no policy", backupstatus.Status{Error: "no policy"}, Warning)
 	expect("new appliance", never, Info)
 	write(t, d.cfg.SetupState, "{}")

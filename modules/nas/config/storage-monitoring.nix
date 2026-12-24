@@ -29,9 +29,8 @@ let
     };
   v2BackupInventory = "/run/nas-control/backup-resources.json";
   v2BackupRuntimePaths = "/run/nas-control/restic-v2-runtime-paths";
-  # Names the ZFS snapshots that a run made, so it must survive a power cut.
-  v2BackupRuntimeState = "/var/lib/nas-backup/runtime-state.json";
   backupPolicy = import ../internal/backup-policy.nix { inherit lib; } cfg;
+  v2BackupRuntimeState = backupPolicy.runtime.runtimeState;
   localResticRepository = backupPolicy.localRepository;
   inherit (backupPolicy) usesLocalRepository;
   # Any repository file may name an rclone: repository, which Restic resolves
@@ -85,6 +84,17 @@ let
 
   backupInventoryCopy = "${backupStage}/applications.json";
   backupFailures = "${backupStage}/failures";
+  # A recording that fails must not change the result of the run, but the status
+  # then knows nothing about that run.
+  recordRun = verb: name: "-${pkgs.writeShellScript "nas-backup-status-${verb}-${name}" ''
+    ${nasBackupStatus}/bin/nas-backup-status ${verb} ${name} && exit 0
+    ${lib.optionalString cfg.alerting.enable ''
+      ${nasInternal.nasAlert}/bin/nas-alert \
+        ${lib.escapeShellArg "The result of a ${name} run is not recorded"} \
+        ${lib.escapeShellArg "The status of the ${name} on ${config.networking.hostName} is unknown until the next recorded run. Check the free space and the permissions of ${backupPolicy.runtime.recordDirectory}, read the journal of the unit, then start it again."}
+    ''}
+    exit 1
+  ''}";
   startDump = dump: ''
     ${pkgs.systemd}/bin/systemctl start ${dump.unit} \
       || echo ${lib.escapeShellArg "${dump.unit} failed"} >> ${lib.escapeShellArg backupFailures}
@@ -335,9 +345,9 @@ in
       environment = rcloneEnvironment;
       # Durable attempt/result for nas-backup-status; a recording failure must
       # not change the backup result.
-      serviceConfig.ExecStartPre = [ "-${nasBackupStatus}/bin/nas-backup-status start backup" ];
+      serviceConfig.ExecStartPre = [ (recordRun "start" "backup") ];
       serviceConfig.ExecStartPost = backupComplete;
-      serviceConfig.ExecStopPost = [ "-${nasBackupStatus}/bin/nas-backup-status record backup" ];
+      serviceConfig.ExecStopPost = [ (recordRun "record" "backup") ];
     };
 
     systemd.services.nas-backup-authentik-dump = {
@@ -397,8 +407,8 @@ in
         # restic needs a cache; this is the one of the backup itself.
         CacheDirectory = "restic-backups-nas-boot-system";
         CacheDirectoryMode = "0700";
-        ExecStartPre = [ "-${nasBackupStatus}/bin/nas-backup-status start restore-verify" ];
-        ExecStopPost = [ "-${nasBackupStatus}/bin/nas-backup-status record restore-verify" ];
+        ExecStartPre = [ (recordRun "start" "restore-verify") ];
+        ExecStopPost = [ (recordRun "record" "restore-verify") ];
       };
       path = [ pkgs.coreutils ] ++ lib.optional rcloneRequired pkgs.rclone;
       environment = rcloneEnvironment // {
@@ -458,9 +468,9 @@ in
       };
       serviceConfig = {
         Type = "oneshot";
-        ExecStartPre = [ "-${nasBackupStatus}/bin/nas-backup-status start replication" ];
+        ExecStartPre = [ (recordRun "start" "replication") ];
         ExecStart = "${pkgs.sanoid}/bin/syncoid ${lib.escapeShellArgs syncoidArgs}";
-        ExecStopPost = [ "-${nasBackupStatus}/bin/nas-backup-status record replication" ];
+        ExecStopPost = [ (recordRun "record" "replication") ];
         Nice = 10;
         IOSchedulingClass = "best-effort";
         IOSchedulingPriority = 7;
