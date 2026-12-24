@@ -161,10 +161,10 @@ waits up to five minutes in total, one shared deadline, for Managed Services
 reconciliation to settle and for each unit to become active. A unit that fails,
 or is still not active at the deadline, fails the check. A readiness gate, which runs once and then stops,
 only has to finish without failing.
-The same application check runs before building. If an enabled application is
-already down, or a Managed Services reconciliation is still pending or running,
-`--apply` refuses before any snapshot or activation. Repair the application,
-turn it off, or wait for reconciliation to settle first. If the V2 start state is missing or invalid
+The same application check runs before building. An application that is already
+down then gives a warning, and the check after the update leaves it out. If a
+Managed Services reconciliation is still pending or running, `--apply` refuses
+before any snapshot or activation; wait until it settles. If the V2 start state is missing or invalid
 while protected services run, `--apply` refuses rather than guessing.
 
 ## Schedules
