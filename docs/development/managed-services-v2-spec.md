@@ -377,7 +377,7 @@ mode `strict`:
 | Capabilities | `oci`: Podman's default set, less `dropCapabilities`, plus `addCapabilities`. `python`: none, plus `addCapabilities` |
 | System calls | Podman's default seccomp filter |
 | Privileges | `no-new-privileges`, unless `noNewPrivileges: false` |
-| Files | Read-only root. Writable are only `writablePaths`, `tmpfs` and attached storage |
+| Files | Read-only root. Writable are only `tmpfs` and attached storage; a container with `writablePaths` is refused |
 | Namespaces | PID, IPC, UTS and mount namespaces of its own; a network of its own unless `mode: host` |
 | Sockets and devices | No Podman socket and no host devices, except a declared accelerator |
 | Limits | `resources` as cgroup limits; without them only Podman's defaults apply |
