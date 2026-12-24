@@ -16,6 +16,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 	"github.com/TheDirepack/Nix-nas/go/internal/compiler"
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
+	"github.com/TheDirepack/Nix-nas/go/internal/history"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
@@ -279,7 +280,7 @@ func compiledStatus(path, schemaPath, effectivePath string) (map[string]any, err
 		})
 	}
 	result := map[string]any{"ok": true, "schemaVersion": document["schemaVersion"], "authority": path, "services": rows,
-		"revisions": map[string]any{"desired": snapshot.Revision(), "published": nullRevision(published)}}
+		"revisions": map[string]any{"desired": snapshot.Revision(), "published": history.NullRevision(published)}}
 	if broken != nil {
 		result["error"] = broken.Error()
 	}

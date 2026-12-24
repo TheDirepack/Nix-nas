@@ -20,6 +20,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/generation"
 	"github.com/TheDirepack/Nix-nas/go/internal/generationrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/history"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
@@ -390,14 +391,14 @@ func (options managedApply) run(ctx context.Context, stderr io.Writer) (err erro
 		return err
 	}
 
-	versions := desiredHistory{authority: options.Spec, repository: options.history, git: options.git}
-	if err := versions.ensureRepository(ctx); err != nil {
+	versions := history.History{Authority: options.Spec, Repository: options.history, Git: options.git}
+	if err := versions.EnsureRepository(ctx); err != nil {
 		return err
 	}
-	if _, err := versions.bootstrap(ctx); err != nil {
+	if _, err := versions.Bootstrap(ctx); err != nil {
 		return err
 	}
-	record, err := versions.recordSnapshot(ctx, snapshot.Files, recordMessage)
+	record, err := versions.RecordSnapshot(ctx, snapshot.Files, history.RecordMessage)
 	if err != nil {
 		return err
 	}
