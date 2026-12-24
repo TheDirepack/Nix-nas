@@ -45,6 +45,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - CI has one job matrix for the source checks, one build of both web pages with a comparison of the committed bundles, six proof shards, and two VM jobs that no longer repeat the same suite. It tests what this repository owns; the scans of Authentik and Cockpit pages are gone (#349). Every proof job checks the consistency of its encoding, except five that the pinned verifier cannot encode (#413).
 - `run-unit-tests.py --group` is gone; the runner starts one process for each test file.
 - The development documents describe the current state only. Finished plans and audits are removed.
+- A change of a bundle, a restore or an application configuration that took effect but could not finish its clean-up is reported as such and no longer rolled back.
+- `nas-state` calls the check of a bundle authentication by a shared key, not a signature. The manual explains the key and how to replace it.
+- Grafana listens on a Unix socket, and the option `nas.observability.grafana.port` is gone.
+- The NUT web interface runs as its own unprivileged user.
+- Setup keeps the existing KeePassXC database in place until the new one is complete, and reports where it kept the former one.
 
 ### Added
 
@@ -59,6 +64,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The unlock page keeps the password when another operation is running, and says why the last attempt failed.
 - Cockpit shows when updates were last checked, and which application file cannot be read.
 - `nas.backup.prune`: set it to `false` for an append-only backup repository, which another machine prunes (#409).
+- Each backup contains the control configuration and a description of itself, which the restore verification checks. The recovery runbook lists what each failure needs (#376).
+- The backup card shows separately whether a backup is recent, independent and cleaned up. Alerts report a stopped schedule, a result that was not recorded and a blocked clean-up (#374).
+- `nas-doctor` reports whether the data is encrypted, and the manual has a page on protection profiles and credentials (#361).
 
 ### Security
 
@@ -81,6 +89,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - CopyParty opens the administrators' share only to `nas_admin`. Every file user could read it.
 
 - Serve uploaded CopyParty HTML as plain text, including files reached through existing volumes or share links.
+- While the NAS is locked, Authentik answers only what a sign-in needs (#254).
+- Applications no longer receive the Authentik session cookies or forwarding headers that a client made up (#241, #281), and Vaultwarden sees the real client address (#260).
+- Local monitoring and application ports without a login admit only the services that need them (#258). Use `sudo` for `curl` to them.
+- The administration area of CopyParty needs the administrator capability over WebDAV too (#261).
+- Caddy logs no longer contain the setup capability or the ntfy login (#362).
+- The console login of the first start has a random password, shown only on the local console, instead of a published one (#256).
+- Unauthenticated clients can no longer block the setup API, and setup requests have size and time limits (#257).
+- Guessing passwords from an interrupted setup journal is much more expensive (#268).
+- `nas-secrets stop` and activation remove secrets that an interrupted activation left, and name the trees kept for recovery (#269).
 
 ### Fixed
 
@@ -170,6 +187,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The recovery password hash is part of the backup.
 - A `$` in a storage, credential or device path of a container is kept. systemd expanded it as a variable.
 - Stage Vaultwarden's native backup in the configured private Restic staging directory, including on appliances with the older Vaultwarden seed.
+- Backups remove temporary snapshots that an interrupted run left behind, also after a power cut (#267).
 
 ## 0.1.27 — 2026-12-19
 
