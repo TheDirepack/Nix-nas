@@ -152,14 +152,14 @@ func newTestSetup(t *testing.T) (*Setup, *fakeRunner, string) {
 	runner := &fakeRunner{}
 	cfg := Config{
 		AdminStatePath:         filepath.Join(root, "local-administrator.json"),
-		BootstrapRuntimeRoot:   filepath.Join(root, "control-plane"),
+		ControlPlaneRoot:       filepath.Join(root, "control-plane"),
 		KeepassDatabase:        filepath.Join(root, "control-plane/nas-secrets/NAS.kdbx"),
 		ZFSPool:                testPool,
 		ZFSDataset:             testDataset,
 		ZFSRoot:                filepath.Join(root, "tank"),
 		ShareRoot:              filepath.Join(root, "tank/shares"),
 		StatePath:              filepath.Join(root, "setup/state.json"),
-		JournalPath:            filepath.Join(root, "setup/first-run-journal.json"),
+		JournalPath:            filepath.Join(root, "setup/first-start-journal.json"),
 		FirstStartStatusPath:   filepath.Join(root, "first-start/status.json"),
 		ManagedServicesControl: "nas-managed-services-control",
 		ManagedServicesDesired: filepath.Join(root, "control/services.yaml"),
@@ -196,7 +196,7 @@ func newTestSetup(t *testing.T) (*Setup, *fakeRunner, string) {
 		CoordinationToken: func() (string, error) { return testToken, nil },
 		FS:                recordingFS{runner},
 	}
-	s.RunFirstRun = s.FirstRun
+	s.RunFirstStart = s.FirstStart
 	return s, runner, root
 }
 
@@ -261,7 +261,7 @@ func secretOutput(stdout string) Completed {
 func ok(stdout string) Completed             { return Completed{Stdout: stdout} }
 func exit(code int, stderr string) Completed { return Completed{ReturnCode: code, Stderr: stderr} }
 
-// journalFixture is the typed view of a first-run journal at one step.
+// journalFixture is the typed view of a first-start journal at one step.
 func journalFixture(status, step string, extra ...func(map[string]any)) *journalView {
 	return viewJournal(journalDocument(status, step, extra...))
 }

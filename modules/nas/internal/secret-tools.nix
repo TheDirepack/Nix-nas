@@ -7,7 +7,7 @@ let
     authentikRuntimeEnvironmentFile
     authentikRuntimeOutpostTokenFile
     authentikUnlockedEnvironmentFile
-    bootstrapAuthentikCredentialDir
+    authentikCredentialDir
     cfg
     lib
     pkgs
@@ -82,7 +82,7 @@ let
     lockFile = "/run/lock/nas-secrets.lock";
     setupState = "/var/lib/nas-setup/state.json";
     protectedTarget = "nas-protected-services.target";
-    bootstrapAuthentikDir = bootstrapAuthentikCredentialDir;
+    authentikCredentialDir = authentikCredentialDir;
     inherit authentikRuntimeEnvironmentFile authentikUnlockedEnvironmentFile authentikRuntimeOutpostTokenFile;
     authentikApiTokenFile = authentikApiTokenFile;
     authentikRuntimeApiTokenFile = authentikRuntimeApiTokenFile;

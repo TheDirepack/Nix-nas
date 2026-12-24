@@ -40,7 +40,7 @@ def main() -> int:
         fail("README release status does not match VERSION")
 
     require_package_version("cockpit/package.json")
-    require_package_version("setup/first-run-wizard/package.json")
+    require_package_version("setup/first-start-wizard/package.json")
 
     lock = json.loads((ROOT / "cockpit" / "package-lock.json").read_text(encoding="utf-8"))
     root_package = lock.get("packages", {}).get("")

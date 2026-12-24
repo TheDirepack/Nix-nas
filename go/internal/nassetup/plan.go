@@ -8,10 +8,10 @@ import (
 	"io"
 	"os"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/firststartrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
+	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
 
 // readConfigSource reads one setup JSON object from a file or, for "-", stdin.
@@ -21,7 +21,7 @@ func (s *Setup) readConfigSource(source string) (*setupconfig.Config, error) {
 	if source == "-" {
 		raw, err = io.ReadAll(s.Stdin)
 	} else {
-		// #nosec G304 -- source is an operator-selected first-run configuration file.
+		// #nosec G304 -- source is an operator-selected first-start configuration file.
 		raw, err = os.ReadFile(source)
 	}
 	if err != nil {
@@ -176,31 +176,31 @@ func (s *Setup) requireConfirmedPlan(config *setupconfig.Config, supplied PlanDi
 // approveStorage authorizes the disks a new pool would overwrite. The
 // reviewed identities come from the confirmed plan and the observed ones from
 // the recheck; an existing pool approves none.
-func (s *Setup) approveStorage(reviewed []setuprule.DeviceIdentity, check storageCheck, createPool bool, args FirstRunArgs, started bool) (setuprule.ApprovedDevices, error) {
-	approved, verdict := firststartrule.Authorize(check.poolPresent, createPool, firststartrule.Review(reviewed), check.observed,
+func (s *Setup) approveStorage(reviewed []setuprule.DeviceIdentity, check storageCheck, createPool bool, args FirstStartArgs, started bool) (setuprule.ApprovedDevices, error) {
+	approved, verdict := storageplanrule.Authorize(check.poolPresent, createPool, storageplanrule.Review(reviewed), check.observed,
 		args.ConfirmStorageDevice, args.AllowDestructiveStorage, started)
 	switch verdict {
-	case firststartrule.Reuse, firststartrule.Create:
+	case storageplanrule.Reuse, storageplanrule.Create:
 		return approved, nil
-	case firststartrule.Unconfirmed:
+	case storageplanrule.Unconfirmed:
 		return setuprule.ApprovedDevices{}, setupErrorf(storageUnconfirmed)
-	case firststartrule.NotDestructive:
+	case storageplanrule.NotDestructive:
 		return setuprule.ApprovedDevices{}, setupErrorf(storageNotDestructive)
-	case firststartrule.AlreadyStarted:
+	case storageplanrule.AlreadyStarted:
 		return setuprule.ApprovedDevices{}, setupErrorf("Recover or import the original ZFS pool %s; setup will not recreate it", s.Cfg.ZFSPool)
-	case firststartrule.Repeated:
+	case storageplanrule.Repeated:
 		return setuprule.ApprovedDevices{}, setupErrorf("The storage plan names the same disk twice")
-	case firststartrule.NoPool:
+	case storageplanrule.NoPool:
 		return setuprule.ApprovedDevices{}, setupErrorf("ZFS pool %s does not exist. Configure storage.createPool/devices or create/import it before setup.", s.Cfg.ZFSPool)
-	case firststartrule.Empty, firststartrule.Changed:
+	case storageplanrule.Empty, storageplanrule.Changed:
 	}
 	return setuprule.ApprovedDevices{}, setupErrorf("The storage devices changed after the plan was confirmed; refresh the page and review the plan again")
 }
 
-// FirstRunArgs are the execution controls of a first run. The choices that
+// FirstStartArgs are the execution controls of a first start. The choices that
 // shape the result are part of the journal fingerprint; the confirmations are
 // given again on every attempt and are not.
-type FirstRunArgs struct {
+type FirstStartArgs struct {
 	Config                  string
 	KeepassPasswordStdin    bool
 	CreateDatabase          bool
@@ -217,7 +217,7 @@ type FirstRunArgs struct {
 
 // setupFingerprint binds a journal to the configuration and the choices it was
 // started with.
-func setupFingerprint(configuration PlanDigest, args FirstRunArgs) (string, error) {
+func setupFingerprint(configuration PlanDigest, args FirstStartArgs) (string, error) {
 	return sha256Hex(struct {
 		FingerprintVersion int        `json:"fingerprintVersion"`
 		Configuration      PlanDigest `json:"configuration"`

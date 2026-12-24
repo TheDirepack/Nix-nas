@@ -69,8 +69,8 @@ let
 in
 {
   config.systemd.services = {
-    nas-bootstrap-administrator = lib.mkIf cfg.firstStart.enable {
-      description = "Create the disposable local administrator for first-run setup";
+    nas-first-login = lib.mkIf cfg.firstStart.enable {
+      description = "Create the disposable local administrator for first-start setup";
       wantedBy = [ "multi-user.target" ];
       # The console shows the password above its first login prompt.
       before = [ "nas-first-start.service" "systemd-user-sessions.service" ];
@@ -78,8 +78,8 @@ in
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
-        ExecCondition = "${nasSetup}/bin/nas-setup check-bootstrap-admission";
-        ExecStart = "${nasSetup}/bin/nas-setup prepare-bootstrap-login";
+        ExecCondition = "${nasSetup}/bin/nas-setup check-first-start-admission";
+        ExecStart = "${nasSetup}/bin/nas-setup prepare-first-login";
         NoNewPrivileges = false;
         UMask = "0077";
       };
@@ -88,8 +88,8 @@ in
     nas-first-start = lib.mkIf cfg.firstStart.enable {
       description = "Prepare the automatic NixOS NAS first-start workflow";
       wantedBy = [ "multi-user.target" ];
-      wants = [ "nas-bootstrap-administrator.service" ];
-      after = [ "nas-bootstrap-administrator.service" "local-fs.target" ];
+      wants = [ "nas-first-login.service" ];
+      after = [ "nas-first-login.service" "local-fs.target" ];
       serviceConfig = {
         Type = "oneshot";
         StateDirectory = "nas-first-start";
@@ -148,7 +148,7 @@ in
         Type = "oneshot";
         RemainAfterExit = true;
         ExecStart = "${nasZfsMountCheck}/bin/nas-zfs-mount-check";
-        # The dataset may be created after boot (first-run setup creates the
+        # The dataset may be created after boot (first-start setup creates the
         # pool and mounts it at runtime), in which case the boot-time tmpfiles
         # pass only materialized ${cfg.zfsRoot}/* as plain root-filesystem
         # directories that the new mount shadows. Re-apply the rules scoped to
@@ -163,8 +163,8 @@ in
       wantedBy = lib.mkOverride 90 [ ];
       partOf = [ "nas-protected-services.target" ];
       before = [ "authentik-migrate.service" ];
-      requires = [ "nas-bootstrap-runtime-select.service" ];
-      after = [ "nas-bootstrap-runtime-select.service" ];
+      requires = [ "nas-control-plane-prepare.service" ];
+      after = [ "nas-control-plane-prepare.service" ];
       unitConfig.RequiresMountsFor = [ ];
     };
 
@@ -173,7 +173,7 @@ in
     authentik-migrate = {
       onFailure = failureAlert;
       # The first-boot Authentik runtime exists before protected secrets are
-      # activated. Enable the bootstrap transaction directly so it cannot be
+      # activated. Enable the transaction directly so it cannot be
       # skipped when Caddy is already running during a generation switch.
       wantedBy = lib.mkOverride 90 [ "multi-user.target" ];
       partOf = [ "nas-protected-services.target" ];
@@ -211,7 +211,7 @@ in
       };
       serviceConfig = {
         Type = "oneshot";
-        ExecCondition = "${nasSetup}/bin/nas-setup check-bootstrap-admission";
+        ExecCondition = "${nasSetup}/bin/nas-setup check-first-start-admission";
         ExecStart = pkgs.writeShellScript "nas-identity-bootstrap" ''
           set -u
           ${nasControl}/bin/nas-operation-run \
@@ -260,7 +260,7 @@ in
         # that transient coordination conflict instead of leaving the target
         # failed until the next timer tick.
         # Bootstrap reconciliation runs pre-setup through
-        # nas-identity-bootstrap.service and inside the first-run transaction;
+        # nas-identity-bootstrap.service and inside the first-start transaction;
         # the bootstrap token is retired by setup, so steady-state validation
         # uses the scoped runtime token via status only.
         Restart = "on-failure";
@@ -587,13 +587,12 @@ in
       wantedBy = lib.mkOverride 90 [ "multi-user.target" ];
       partOf = [ "nas-protected-services.target" ];
       wants = caddyBackendUnits;
-      # The bootstrap-phase Caddy must come up before secret activation; the
-      # selector (nas-caddy-bootstrap.service) synchronously ensures reconcile
-      # is fresh post-secrets. Do not require reconcile here: pre-secrets it
+      # Caddy must come up before secret activation; nas-caddy-select.service
+      # synchronously ensures that reconcile is fresh after it. Do not require reconcile here: pre-secrets it
       # cannot run (ZFS mount guard) and would permanently block Caddy.
-      requires = [ "nas-caddy-bootstrap.service" ];
+      requires = [ "nas-caddy-select.service" ];
       after = caddyBackendUnits ++ [
-        "nas-caddy-bootstrap.service"
+        "nas-caddy-select.service"
       ];
     };
 

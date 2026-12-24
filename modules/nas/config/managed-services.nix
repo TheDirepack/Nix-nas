@@ -92,7 +92,7 @@ in
       wantedBy = [ "multi-user.target" ];
       before = [ "nas-managed-services-reconcile.service" ];
       # Never put durable desired state on the boot filesystem beneath an
-      # unmounted ZFS root. First-run storage preparation explicitly restarts
+      # unmounted ZFS root. First-start storage preparation explicitly restarts
       # this seed after mounting the new dataset; on normal boot it runs only
       # when the real data root is already mounted.
       unitConfig.ConditionPathIsMountPoint = cfg.zfsRoot;
@@ -247,7 +247,7 @@ in
       };
     };
 
-    # Reconciliation is optional during bootstrap. Caddy cannot require it:
+    # Reconciliation is optional before setup. Caddy cannot require it:
     # managed services may need Caddy's CA before their state is available.
     systemd.services.caddy.wants = [
       "nas-managed-services-reconcile.service"

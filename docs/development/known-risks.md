@@ -49,7 +49,7 @@ Failed first-start identity regeneration intentionally leaves its discovered
 identity/Syncthing timers stopped. Their prior active state is not persisted
 across a failed worker; manual recovery must restore the previously active
 timers after repairing the identity stack and completing setup. Timer names
-are recorded in the worker journal. See [First start](../src/admin/first-run.md).
+are recorded in the worker journal. See [First start](../src/admin/first-start.md).
 
 ## Required external evidence
 

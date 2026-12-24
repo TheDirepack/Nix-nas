@@ -13,6 +13,8 @@ import (
 	"net/url"
 	"sync"
 	"time"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/cockpitgaterule"
 )
 
 // Caddy sets these headers from the answer of forward-auth, and removes what a
@@ -23,13 +25,12 @@ const (
 )
 
 // Verdict is an answer of Authentik about one sign-in.
-type Verdict int
+type Verdict = cockpitgaterule.Verdict
 
 const (
-	// Unknown means that Authentik gave no usable answer.
-	Unknown Verdict = iota
-	Admin
-	Refused
+	Unknown = cockpitgaterule.Unknown
+	Admin   = cockpitgaterule.Admin
+	Refused = cockpitgaterule.Refused
 )
 
 // Options are the settings of a Gate.
@@ -178,15 +179,17 @@ func (g *Gate) valid(ctx context.Context, entry *signIn) bool {
 		// sign-in, which other requests share.
 		return false
 	}
-	if verdict == Unknown && entry.session == nil {
-		return false
+	now := time.Now()
+	allowed, settled := cockpitgaterule.Decide(entry.session != nil, verdict, int64(now.Sub(entry.admitted)), int64(g.options.Grace))
+	if settled {
+		entry.checked = now
 	}
-	entry.checked = time.Now()
-	switch {
-	case verdict == Admin:
-		entry.admitted, entry.session = entry.checked, session
-	case verdict == Refused, entry.checked.Sub(entry.admitted) >= g.options.Grace:
-		entry.session = nil
+	if verdict == Admin {
+		entry.admitted = now
 	}
-	return entry.session != nil
+	entry.session = nil
+	if allowed {
+		entry.session = session
+	}
+	return allowed
 }

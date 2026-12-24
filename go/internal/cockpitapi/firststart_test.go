@@ -204,7 +204,7 @@ func TestStartFirstStartSubmitsPrivateJob(t *testing.T) {
 	}
 	if job["encryptStorage"] != false || job["allowDestructiveStorage"] != true ||
 		job["planDigest"] != repeat("a", 64) || job["jobId"] != jobID ||
-		job["config"] != resolvePath(env.app.Cfg.FirstRunConfig) {
+		job["config"] != resolvePath(env.app.Cfg.FirstStartConfig) {
 		t.Fatalf("job %v", job)
 	}
 	if strings.Contains(string(jobText), "db keepass passphrase") || strings.Contains(string(jobText), "admin-password") {

@@ -38,7 +38,7 @@ func modelUser(uid string, groups []string, devices ...string) ModelUser {
 		Groups: gs, Attrs: attributes}
 }
 
-func deviceJSON(id, name string) string { return fmt.Sprintf(`{"id": %q, "name": %q}`, id, name) }
+func deviceJSON(id, name string) string { return fmt.Sprintf(`{"deviceID": %q, "name": %q}`, id, name) }
 
 // plan derives the desired set from model and the current use of devices.
 func plan(t *testing.T, model IdentityModel, root string, uses map[DeviceID]deviceUse) (DesiredSet, []SkippedSync) {
@@ -290,10 +290,10 @@ func TestCapabilityStatusMarksOnlyAdminRoleMembersAsAdministrators(t *testing.T)
 
 func TestUserDeviceValuesAcceptStringsObjectsAndArrays(t *testing.T) {
 	cases := map[string]int{
-		`{"nasSyncthingDevices": "[{\"id\": \"x\"}]"}`:        1,
-		`{"nasSyncthingDevices": [{"id": "x"}, {"id": "y"}]}`: 2,
-		`{"nasSyncthingDevice": {"id": "x"}}`:                 1,
-		`{}`:                                                  0,
+		`{"nasSyncthingDevices": "[{\"deviceID\": \"x\"}]"}`:              1,
+		`{"nasSyncthingDevices": [{"deviceID": "x"}, {"deviceID": "y"}]}`: 2,
+		`{"nasSyncthingDevices": {"deviceID": "x"}}`:                      1,
+		`{}`: 0,
 	}
 	for raw, want := range cases {
 		values, err := userDeviceValues(ModelUser{UID: uname("a"), Attrs: attrs(t, raw)})

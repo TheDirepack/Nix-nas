@@ -83,13 +83,13 @@ let
       "authentik.service"
       "caddy.service"
       "nas-authentik-blueprints.service"
-      "nas-bootstrap-authentik-secrets.service"
-      "nas-bootstrap-runtime-select.service"
-      "nas-caddy-bootstrap.service"
+      "nas-authentik-bootstrap-secrets.service"
+      "nas-control-plane-prepare.service"
+      "nas-caddy-select.service"
       "postgresql.service"
     ]
     # Only a disposable account of a NAS without setup; it is skipped afterwards.
-    ++ lib.optional config.nas.firstStart.enable "nas-bootstrap-administrator.service"
+    ++ lib.optional config.nas.firstStart.enable "nas-first-login.service"
     ++ lib.optional (systemd.services ? nas-installation-input-validation) "nas-installation-input-validation.service";
     "nas-managed-services-reconcile.service" = storage ++ [
       "firewalld.service"
@@ -97,7 +97,7 @@ let
       "nas-managed-services-seed.service"
     ];
     "copyparty.service" = storage ++ [ "nas-copyparty-share-root.service" ];
-    "caddy.service" = [ "nas-caddy-bootstrap.service" ];
+    "caddy.service" = [ "nas-caddy-select.service" ];
     "nas-cockpit-sso.service" = [ "nas-cockpit-sso.socket" ];
     "nas-cockpit-gate.service" = [ "nas-cockpit-gate.socket" ];
     "nas-unlock-api.service" = [ ];
@@ -106,7 +106,7 @@ let
   # that requires it starts anyway. These are the skips that are correct: before
   # setup, or behind the mount assertion of the guard.
   allowedConditions = {
-    "nas-bootstrap-administrator.service" = [ "ConditionPathExists" ];
+    "nas-first-login.service" = [ "ConditionPathExists" ];
     "nas-zfs-mount-guard.service" = [ "ConditionPathExists" ];
     "nas-zfs-unlock.service" = [ "ConditionPathExists" ];
     "nas-managed-services-reconcile.service" = [ "ConditionPathExists" ];

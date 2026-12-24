@@ -115,8 +115,8 @@ jobs:
           retention-days: 3
           path: ci-logs
 
-  # The bundles are committed. This job proves that they are what the sources
-  # build, so every later job uses the ones of its checkout.
+  # The browser tests run the bundles that this job builds. Nix builds the ones
+  # of the appliance from the same sources and lock files.
   frontend:
     name: Frontend bundles and browser tests
     runs-on: ubuntu-24.04
@@ -129,9 +129,9 @@ jobs:
           cache: npm
           cache-dependency-path: |
             cockpit/package-lock.json
-            setup/first-run-wizard/package-lock.json
+            setup/first-start-wizard/package-lock.json
       - uses: ./.github/actions/setup-playwright
-      - run: npm --prefix setup/first-run-wizard ci --no-audit --no-fund
+      - run: npm --prefix setup/first-start-wizard ci --no-audit --no-fund
       - name: Run checks
         run: bash scripts/ci-qualification.sh frontend
       - name: Run the browser tests

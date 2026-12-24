@@ -10,9 +10,9 @@ import (
 	"io"
 	"os"
 	"os/user"
+	"time"
 
 	"golang.org/x/sys/unix"
-	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/cmdexec"
 	"github.com/TheDirepack/Nix-nas/go/internal/hostfs"

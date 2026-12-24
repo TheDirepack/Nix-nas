@@ -36,7 +36,7 @@ type raw struct {
 	LockFile                         string      `json:"lockFile"`
 	SetupState                       string      `json:"setupState"`
 	ProtectedTarget                  string      `json:"protectedTarget"`
-	BootstrapAuthentikDir            string      `json:"bootstrapAuthentikDir"`
+	AuthentikCredentialDir           string      `json:"authentikCredentialDir"`
 	AuthentikRuntimeEnvironmentFile  string      `json:"authentikRuntimeEnvironmentFile"`
 	AuthentikUnlockedEnvironmentFile string      `json:"authentikUnlockedEnvironmentFile"`
 	AuthentikRuntimeOutpostTokenFile string      `json:"authentikRuntimeOutpostTokenFile"`
@@ -115,7 +115,7 @@ type Settings struct {
 	LockFile                         syspath.Abs
 	SetupState                       syspath.Abs
 	ProtectedTarget                  syspath.Target
-	BootstrapAuthentikDir            syspath.Abs
+	AuthentikCredentialDir           syspath.Abs
 	AuthentikRuntimeEnvironmentFile  syspath.Abs
 	AuthentikUnlockedEnvironmentFile syspath.Abs
 	AuthentikRuntimeOutpostTokenFile syspath.Abs
@@ -135,7 +135,7 @@ type Settings struct {
 // @ ensures err == nil ==> res.RuntimeRoot.IsClean()
 // @ ensures err == nil ==> res.LockFile.IsClean()
 // @ ensures err == nil ==> res.SetupState.IsClean()
-// @ ensures err == nil ==> res.BootstrapAuthentikDir.IsClean()
+// @ ensures err == nil ==> res.AuthentikCredentialDir.IsClean()
 // @ ensures err == nil ==> res.AuthentikRuntimeEnvironmentFile.IsClean()
 // @ ensures err == nil ==> res.AuthentikUnlockedEnvironmentFile.IsClean()
 // @ ensures err == nil ==> res.AuthentikRuntimeOutpostTokenFile.IsClean()
@@ -194,7 +194,7 @@ func decode(data []byte) (r raw, err error) {
 // @ ensures err == nil ==> res.RuntimeRoot.IsClean()
 // @ ensures err == nil ==> res.LockFile.IsClean()
 // @ ensures err == nil ==> res.SetupState.IsClean()
-// @ ensures err == nil ==> res.BootstrapAuthentikDir.IsClean()
+// @ ensures err == nil ==> res.AuthentikCredentialDir.IsClean()
 // @ ensures err == nil ==> res.AuthentikRuntimeEnvironmentFile.IsClean()
 // @ ensures err == nil ==> res.AuthentikUnlockedEnvironmentFile.IsClean()
 // @ ensures err == nil ==> res.AuthentikRuntimeOutpostTokenFile.IsClean()
@@ -222,7 +222,7 @@ func Parse(data []byte) (res *Settings, err error) {
 		RuntimeRoot:                      abs(&errs, "runtimeRoot", r.RuntimeRoot),
 		LockFile:                         abs(&errs, "lockFile", r.LockFile),
 		SetupState:                       abs(&errs, "setupState", r.SetupState),
-		BootstrapAuthentikDir:            abs(&errs, "bootstrapAuthentikDir", r.BootstrapAuthentikDir),
+		AuthentikCredentialDir:           abs(&errs, "authentikCredentialDir", r.AuthentikCredentialDir),
 		AuthentikRuntimeEnvironmentFile:  abs(&errs, "authentikRuntimeEnvironmentFile", r.AuthentikRuntimeEnvironmentFile),
 		AuthentikUnlockedEnvironmentFile: abs(&errs, "authentikUnlockedEnvironmentFile", r.AuthentikUnlockedEnvironmentFile),
 		AuthentikRuntimeOutpostTokenFile: abs(&errs, "authentikRuntimeOutpostTokenFile", r.AuthentikRuntimeOutpostTokenFile),

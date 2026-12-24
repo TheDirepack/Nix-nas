@@ -1,18 +1,18 @@
 package nassetup
 
 import (
-	"github.com/TheDirepack/Nix-nas/go/internal/firstrunrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/firststartrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournal"
+	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
 
-// abandonFirstRun ends an unfinished first run so that a new one may use other
+// abandonFirstStart ends an unfinished first start so that a new one may use other
 // disks, encryption, names or passwords. It destroys nothing: it refuses while
 // a pool that the run created exists and once accounts have been created. A
 // pool that existed before stays as it is, and the new run adopts it again.
-func (s *Setup) abandonFirstRun() (*firstStartStatus, error) {
+func (s *Setup) abandonFirstStart() (*firstStartStatus, error) {
 	if s.Euid() != 0 {
-		return nil, setupErrorf("Abandoning the first run requires root")
+		return nil, setupErrorf("Abandoning the first start requires root")
 	}
 	state, err := s.readStateStatus()
 	if err != nil {
@@ -22,17 +22,17 @@ func (s *Setup) abandonFirstRun() (*firstStartStatus, error) {
 	if err != nil {
 		return nil, err
 	}
-	if state != nil || !view.firstRun() || view.Status == "complete" || view.Status == "cancelled" {
-		return nil, setupErrorf("There is no unfinished first run to abandon")
+	if state != nil || !view.firstStart() || view.Status == "complete" || view.Status == "cancelled" {
+		return nil, setupErrorf("There is no unfinished first start to abandon")
 	}
 	journal := opjournal.Attach(s.Cfg.JournalPath, raw)
 	steps, _ := raw["steps"].(map[string]any)
 	for step := range steps {
-		if !firstrunrule.Abandonable(step) {
-			return nil, setupErrorf("The first run already reached %q and changed accounts; finish it, or reinstall the system to start over", step)
+		if !firststartrule.Abandonable(step) {
+			return nil, setupErrorf("The first start already reached %q and changed accounts; finish it, or reinstall the system to start over", step)
 		}
 	}
-	if view.storageStarted() && view.StorageMutation != firststartrule.MutationReuse {
+	if view.storageStarted() && view.StorageMutation != storageplanrule.MutationReuse {
 		if err := s.requireNoManagedPool(); err != nil {
 			return nil, err
 		}
@@ -60,7 +60,7 @@ func (s *Setup) requireNoManagedPool() error {
 		}
 	}
 	if present {
-		return setupErrorf("The first run created the ZFS pool %s. Finish the first run, or destroy the pool yourself if it holds nothing you need, then repeat this command", s.Cfg.ZFSPool)
+		return setupErrorf("The first start created the ZFS pool %s. Finish the first start, or destroy the pool yourself if it holds nothing you need, then repeat this command", s.Cfg.ZFSPool)
 	}
 	return nil
 }

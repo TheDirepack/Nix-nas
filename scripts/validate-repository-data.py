@@ -14,10 +14,10 @@ JSON_FILES = (
     "tests/fixtures/authentik-identity.json",
     "cockpit/src/manifest.json",
     "flake.lock",
-    "setup/first-run.example.json",
+    "setup/first-start.example.json",
     "setup/account-plan.example.json",
     "schemas/managed-services-v3.schema.json",
-    "schemas/first-run.schema.json",
+    "schemas/first-start.schema.json",
     "schemas/account-plan.schema.json",
     "schemas/state-bundle.schema.json",
 )
@@ -43,7 +43,7 @@ def main() -> int:
 
     expected_versions = {
         "schemas/managed-services-v3.schema.json": 3,
-        "schemas/first-run.schema.json": 2,
+        "schemas/first-start.schema.json": 2,
         "schemas/account-plan.schema.json": 1,
         "schemas/state-bundle.schema.json": 2,
     }

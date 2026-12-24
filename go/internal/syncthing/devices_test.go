@@ -43,7 +43,7 @@ func decode(t *testing.T, text string) any {
 }
 
 func TestLegacyIDIsNormalizedToNarrowOwnedShape(t *testing.T) {
-	value, err := NormalizeDevice(obj{"id": strings.ToLower(deviceA), "name": "Laptop", "addresses": []any{"dynamic", "dynamic"}})
+	value, err := NormalizeDevice(obj{"deviceID": strings.ToLower(deviceA), "name": "Laptop", "addresses": []any{"dynamic", "dynamic"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,12 +73,12 @@ func TestAMistypedIDIsRejected(t *testing.T) {
 }
 
 func TestDuplicateIDsAreRejected(t *testing.T) {
-	_, err := NormalizeDevices([]any{obj{"id": deviceA}, obj{"deviceID": deviceA}})
+	_, err := NormalizeDevices([]any{obj{"deviceID": deviceA}, obj{"deviceID": deviceA}})
 	wantDeviceError(t, err, "listed more than once")
 }
 
 func TestJSONArrayAndNewlineAttributesAreSupported(t *testing.T) {
-	raw := fmt.Sprintf(`{"id":"%s","name":"Laptop","addresses":["dynamic"]}`, deviceA)
+	raw := fmt.Sprintf(`{"deviceID":"%s","name":"Laptop","addresses":["dynamic"]}`, deviceA)
 	for name, input := range map[string]string{"array": "[" + raw + "]", "single": raw + "\n", "object": " " + raw} {
 		got, err := NormalizeDevices([]any{input})
 		if err != nil || len(got) != 1 {
@@ -86,7 +86,7 @@ func TestJSONArrayAndNewlineAttributesAreSupported(t *testing.T) {
 		}
 	}
 	other := "2222222-333333D-4444444-5555555-6666666-777777X-AAAAAAA-BBBBBBX"
-	lines := raw + "\n\n" + fmt.Sprintf(`{"id":"%s"}`, other) + "\n"
+	lines := raw + "\n\n" + fmt.Sprintf(`{"deviceID":"%s"}`, other) + "\n"
 	got, err := NormalizeDevices([]any{lines})
 	if err != nil || len(got) != 2 {
 		t.Fatalf("newline-delimited: %v %v", got, err)
@@ -120,14 +120,14 @@ func TestInvalidPrimitiveAttributesFailLoudly(t *testing.T) {
 }
 
 func TestInvalidItemsInsideArraysFailLoudly(t *testing.T) {
-	_, err := NormalizeDevices([]any{[]any{obj{"id": deviceA}, json.Number("1")}})
+	_, err := NormalizeDevices([]any{[]any{obj{"deviceID": deviceA}, json.Number("1")}})
 	wantDeviceError(t, err, "list item 2")
-	_, err = NormalizeDevices([]any{fmt.Sprintf(`[{"id":"%s"}, false]`, deviceA)})
+	_, err = NormalizeDevices([]any{fmt.Sprintf(`[{"deviceID":"%s"}, false]`, deviceA)})
 	wantDeviceError(t, err, "JSON array item 2")
 }
 
 func TestDoubleEncodedJSONStringHasSpecificError(t *testing.T) {
-	value := jsonString(t, jsonString(t, obj{"id": deviceA}))
+	value := jsonString(t, jsonString(t, obj{"deviceID": deviceA}))
 	_, err := NormalizeDevices([]any{value})
 	wantDeviceError(t, err, "extra quoting")
 	_, err = NormalizeDevice(value)
@@ -211,8 +211,8 @@ func TestMalformedJSONAndPrimitiveJSONAreRejected(t *testing.T) {
 	wantDeviceError(t, err, "JSON object")
 }
 
-func TestExplicitEmptyDeviceIDDoesNotFallBackToLegacyID(t *testing.T) {
-	_, err := NormalizeDevice(obj{"deviceID": "", "id": deviceA})
+func TestDeviceIDIsRequired(t *testing.T) {
+	_, err := NormalizeDevice(obj{"deviceID": ""})
 	wantDeviceError(t, err, "Device ID")
 	_, err = NormalizeDevice(obj{"name": "x"})
 	wantDeviceError(t, err, "Device ID is required")

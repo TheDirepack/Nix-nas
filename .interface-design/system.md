@@ -46,4 +46,4 @@ PatternFly global CSS vars only. No bespoke hex or px values.
 ## Build/deps constraints
 - Exact-pinned dependencies with reviewed lockfile; no new runtime deps
   (@patternfly/react-templates is beta — do not adopt).
-- dist/ is generated output only; never hand-edit.
+- dist/ is generated output only, and Git ignores it.

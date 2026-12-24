@@ -18,7 +18,7 @@ The NAS interface is a Cockpit Starter Kit-style React application built with Pa
 Destructive operations confirm through a danger PatternFly modal; form controls are
 PatternFly components only (no raw `select`/`input` elements).
 
-The page handles no passwords; `web/unlock/` and `setup/first-run-wizard/` do. Destructive and privileged operations require explicit confirmation.
+The page handles no passwords; `web/unlock/` and `setup/first-start-wizard/` do. Destructive and privileged operations require explicit confirmation.
 
 ## Build and test
 
@@ -31,4 +31,4 @@ npm test
 npm run build
 ```
 
-Commit the generated `dist/` with every source change: the browser tests and the release archive use it, and CI compares it with a fresh build. Nix builds its own copy from the source and `package-lock.json`.
+Git ignores `dist/`. Only the browser tests use it; Nix builds the bundle of the appliance from the source and `package-lock.json`.

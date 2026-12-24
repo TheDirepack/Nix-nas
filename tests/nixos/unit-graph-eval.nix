@@ -19,15 +19,15 @@ let
       nas-managed-services-reconcile = needs [
         "nas-managed-services-seed.service" "nas-containers-storage-check.service" "firewalld.service"
       ];
-      nas-caddy-bootstrap = unit;
-      caddy = needs [ "nas-caddy-bootstrap.service" ];
+      nas-caddy-select = unit;
+      caddy = needs [ "nas-caddy-select.service" ];
       nas-cockpit-sso = needs [ "nas-cockpit-sso.socket" ];
       nas-cockpit-gate = needs [ "nas-cockpit-gate.socket" ];
       nas-unlock-api = unit;
-      nas-bootstrap-authentik-secrets = unit;
-      nas-bootstrap-runtime-select = needs [ "nas-bootstrap-authentik-secrets.service" ];
+      nas-authentik-bootstrap-secrets = unit;
+      nas-control-plane-prepare = needs [ "nas-authentik-bootstrap-secrets.service" ];
       nas-authentik-blueprints = unit;
-      postgresql = needs [ "nas-bootstrap-runtime-select.service" ];
+      postgresql = needs [ "nas-control-plane-prepare.service" ];
       authentik-migrate = needs [ "postgresql.service" "nas-authentik-blueprints.service" ];
       authentik-worker = needs [ "authentik-migrate.service" ];
       authentik = needs [ "authentik-worker.service" ];
@@ -67,7 +67,7 @@ let
     lostRequirement = finds "copyparty.service no longer requires nas-zfs-mount-guard.service" {
       services.nas-copyparty-share-root.requires = [ ];
     };
-    unorderedRequirement = finds "caddy.service requires nas-caddy-bootstrap.service but may start before it" {
+    unorderedRequirement = finds "caddy.service requires nas-caddy-select.service but may start before it" {
       services.caddy.after = [ ];
     };
     silentSkip = finds "authentik.service hides a fault behind ConditionPathExists" {

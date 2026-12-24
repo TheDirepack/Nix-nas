@@ -16,7 +16,7 @@ import sys
 import urllib.parse
 from typing import Any
 
-NPM_LOCKS = ("cockpit/package-lock.json", "setup/first-run-wizard/package-lock.json")
+NPM_LOCKS = ("cockpit/package-lock.json", "setup/first-start-wizard/package-lock.json")
 
 
 def component(kind: str, name: str, version: str, **extra: Any) -> dict[str, Any]:

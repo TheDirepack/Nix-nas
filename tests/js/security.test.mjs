@@ -11,7 +11,7 @@ function text(name) {
 }
 
 test("browser sources avoid direct HTML/code injection sinks", () => {
-  const sources = ["cockpit/src", "setup/first-run-wizard/src", "web"]
+  const sources = ["cockpit/src", "setup/first-start-wizard/src", "web"]
     .flatMap((dir) =>
       fs
         .readdirSync(path.join(root, dir), {recursive: true})

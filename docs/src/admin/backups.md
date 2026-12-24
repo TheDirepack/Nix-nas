@@ -65,14 +65,6 @@ Do not keep these files in `/run`: it is empty after every boot. A backup whose 
 
 The job always backs up its complete profile. There is no partial or "config-only" mode.
 
-**Migrating from `nas.backup.remote.*`.** These options are retired, and evaluation stops until you remove them:
-
-- `remote.enable`, `remote.provider` and `remote.rcloneRemote`: write the repository to the file above. The old default was `rclone:<rcloneRemote>`, or `rclone:<provider>:nas-backup` when `rcloneRemote` was empty.
-- `remote.scope`: delete it. It never limited what was backed up.
-- `remote.rcloneConfigFile`: still accepted, with a warning, as `nas.backup.rcloneConfigFile`. It is valid only with `repositoryFile`.
-
-Remove any top-level `backup` block from the desired-state files. Set the Restic repository in the Nix configuration with `nas.backup.repositoryFile`.
-
 ### Append-only repository
 
 An intruder with `root` on the appliance can delete every backup that the appliance can delete. To prevent that, use a repository that accepts new snapshots only, and prune it from another machine:
@@ -115,7 +107,7 @@ Each new run has a unique identifier linking its start and result, so a rapid
 retry or a clock correction cannot make an earlier success stand in for it.
 A completed result remains usable if interruption leaves its matching start
 record behind. Older results remain visible for their repository when no start
-record is outstanding. An outstanding legacy start record without a run
+record is outstanding. An outstanding start record without a run
 identifier cannot be matched safely and reports *Not recorded*, even if an older
 success exists. Inspect the unit status and journal, then run the backup or
 verification again through **Operations** to obtain a newly correlated result.
@@ -198,51 +190,6 @@ same-pool snapshot is not independent disaster recovery. GUI display sockets,
 viewer streams, input state and temporary session tokens are recreated, not
 restored as durable application identity. Creator-scoped delegated lifecycle
 and cross-creator data restrictions are not implemented by this pattern.
-
-## Migrating pre-tag Restic snapshots
-
-The managed `nas-boot-system` profile selects its Restic parent by `host,tags` and applies retention only to snapshots carrying the `nas-boot-system` tag. Snapshots written before that tag existed are untagged, so `forget` skips them and `prune` cannot reclaim their data. Account for them before deploying the tag-filtered profile; a fresh installation has nothing to migrate.
-
-Run these commands with the configured `nas.backup.passwordFile` and repository: `--repository-file` when `nas.backup.repositoryFile` is set, otherwise `--repo` with `nas.backup.localRepository`, which defaults to `<nas.zfsRoot>/backups/restic-system`. The examples use the local repository and the current `keep-*` policy.
-
-List the untagged snapshots belonging to this job. Every `nas-boot-system` snapshot includes `/boot`, so the path filter scopes these commands to this profile:
-
-```console
-sudo RESTIC_PASSWORD_FILE=/path/to/restic-password \
-  restic --repo /tank/backups/restic-system snapshots --path /boot --json \
-  | jq -r '.[] | select((.tags // []) | index("nas-boot-system") | not) | "\(.short_id // .id) \(.hostname) \(.time)"'
-```
-
-Validate the future retention selection with the profile's grouping, tag, and `keep-*` values:
-
-```console
-sudo RESTIC_PASSWORD_FILE=/path/to/restic-password \
-  restic --repo /tank/backups/restic-system forget --dry-run \
-    --group-by host,tags --tag nas-boot-system \
-    --keep-daily 14 --keep-weekly 8 --keep-monthly 12 --keep-yearly 3
-```
-
-The dry run must list only `nas-boot-system` snapshots. Untagged snapshots stay outside that selection until they are retagged.
-
-Adopt them into the profile group:
-
-```console
-sudo RESTIC_PASSWORD_FILE=/path/to/restic-password \
-  restic --repo /tank/backups/restic-system tag \
-    --path /boot --tag '' --add nas-boot-system
-```
-
-`restic tag` rewrites snapshot metadata only; it moves no data and needs no prune. Confirm no untagged snapshots remain, then rerun the dry run above to see the migrated snapshots inside the retention selection:
-
-```console
-sudo RESTIC_PASSWORD_FILE=/path/to/restic-password \
-  restic --repo /tank/backups/restic-system snapshots --path /boot --json \
-  | jq '[.[] | select((.tags // []) | index("nas-boot-system") | not)] | length'
-```
-
-The count must be `0`. If the repository is shared with other Restic jobs that also back up `/boot`, do not use the path filter above; pass the exact snapshot IDs from the first listing to `restic tag` and verify each one.
-
-To discard the legacy snapshots instead of adopting them, pass their IDs to `restic forget`; the next successful profile run prunes the unreferenced data because the profile sets `prune = true`. Pruning takes the repository lock and cannot be undone, so keep it outside the backup window.
 
 ## Manual checks
 

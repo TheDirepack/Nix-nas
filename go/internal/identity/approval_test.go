@@ -279,13 +279,13 @@ func TestOnlyApprovedWritesReachTheHTTPClients(t *testing.T) {
 	if got := callsIn(t, "client.go", selectorCall("JSON")); !reflect.DeepEqual(got, []string{"AuthentikClient.get", "AuthentikClient.write"}) {
 		t.Fatalf("Authentik requests are sent from %v", got)
 	}
-	if got := callsIn(t, "syncthing.go", selectorCall("JSON")); !reflect.DeepEqual(got, []string{"SyncthingClient.request"}) {
+	if got := callsIn(t, "syncthing_client.go", selectorCall("JSON")); !reflect.DeepEqual(got, []string{"SyncthingClient.request"}) {
 		t.Fatalf("Syncthing requests are sent from %v", got)
 	}
-	if got := callsIn(t, "syncthing.go", selectorCall("request")); !reflect.DeepEqual(got, []string{"SyncthingClient.get", "SyncthingClient.write"}) {
+	if got := callsIn(t, "syncthing_client.go", selectorCall("request")); !reflect.DeepEqual(got, []string{"SyncthingClient.get", "SyncthingClient.write"}) {
 		t.Fatalf("Syncthing requests are built by %v", got)
 	}
-	for _, file := range []string{"client.go", "syncthing.go"} {
+	for _, file := range []string{"client.go", "syncthing_client.go"} {
 		parsed, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
 		noError(t, err)
 		ast.Inspect(parsed, func(node ast.Node) bool {
@@ -308,7 +308,7 @@ func TestOnlyApprovedWritesReachTheHTTPClients(t *testing.T) {
 	}
 	// Whatever calls send, sendSecret or write either receives the target of
 	// an approval or takes one itself.
-	for _, file := range []string{"client.go", "syncthing.go"} {
+	for _, file := range []string{"client.go", "syncthing_client.go"} {
 		parsed, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
 		noError(t, err)
 		for _, declaration := range parsed.Decls {

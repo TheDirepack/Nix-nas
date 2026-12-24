@@ -5,7 +5,7 @@ let
 in
 {
   config = {
-    # First-run creates the operator-selected local administrator. Nix must not
+    # First-start creates the operator-selected local administrator. Nix must not
     # recreate or overwrite that mutable identity on later activations.
     users.mutableUsers = true;
     users.groups.authentik = { };

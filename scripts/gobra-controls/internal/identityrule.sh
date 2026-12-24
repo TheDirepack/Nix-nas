@@ -24,3 +24,8 @@ check_mutation address "s/if start == to || !('a' <= s\[start\] \&\& s\[start\] 
 check_mutation groups "s/ || c == '|' || c == ',' {/ || c == ',' {/" 'plainSpec(s[' 'Loop invariant might not be preserved'
 check_mutation ownership 's/if observed\[i\] != local \&\& !contains(wanted, observed\[i\]) {/if false {/' 'o[j] == local' 'Loop invariant might not be preserved'
 check_mutation address '/^func DialAddress(/,/^}/ s/ || !optionalPort(s, end+1) {/ {/' 'dialSpec(s, from, to, a, b, c)'
+check_mutation accounts '/^func Assign(/,/^}/ s/^\t\tif grants || current.Admin {$/\t\tif current.Admin {/' '!change.Named'
+check_mutation accounts '/^func Assign(/,/^}/ s/^\tif known \&\& !active \&\& !change.Enable {$/\tif false {/' 'change.Enable'
+check_mutation accounts '/^func Assign(/,/^}/ s/^\t\twanted = change.Roles$/\t\twanted.Guest = true/' 'res.Admin == AdminSpec(known, current, change)'
+check_mutation interrupted 's/^\tcase !sameGeneration:$/\tcase !sameGeneration \&\& phase != Committed:/' 'res == AdoptCommitted ==> phase == Committed'
+check_mutation interrupted 's/^\tcase phase == Mutated \&\& nextIsState:$/\tcase phase == Mutated:/' 'res == DropFinished ==> phase == Mutated'

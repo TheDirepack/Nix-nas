@@ -21,7 +21,7 @@ const (
 	firstBackupDeadline = 8 * 24 * time.Hour
 )
 
-// setupAge is the time since the first-run setup finished; zero before that.
+// setupAge is the time since the first-start setup finished; zero before that.
 func (d *Doctor) setupAge() time.Duration {
 	info, err := os.Stat(d.cfg.SetupState)
 	if err != nil {
@@ -43,7 +43,7 @@ func (d *Doctor) storageChecks() []Check {
 
 // output runs a fixed command and returns its trimmed standard output.
 func (d *Doctor) output(argv ...string) (string, error) {
-	result, err := d.run(argv, "", 30*time.Second)
+	result, err := d.run(argv, 30*time.Second)
 	if err != nil {
 		return "", err
 	}
@@ -157,25 +157,6 @@ func worse(a, b Status) Status {
 	return a
 }
 
-func (d *Doctor) unitCheck() Check {
-	const id = "runtime.failed-units"
-	out, err := d.output("systemctl", "list-units", "--state=failed", "--plain", "--no-legend", "--full")
-	if err != nil {
-		return check(id, Indeterminate, "systemd units cannot be inspected").detail(err.Error())
-	}
-	var failed []string
-	for line := range strings.Lines(out) {
-		if fields := strings.Fields(line); len(fields) > 0 {
-			failed = append(failed, fields[0])
-		}
-	}
-	if len(failed) != 0 {
-		return check(id, Warning, fmt.Sprintf("%d systemd unit(s) failed", len(failed))).detail(strings.Join(failed, ", ")).
-			remediation("Read journalctl -u UNIT, then restart the unit")
-	}
-	return check(id, OK, "No systemd unit is in the failed state")
-}
-
 func (d *Doctor) spaceCheck(path string) Check {
 	id := "storage.system-disk"
 	if path != "/" {
@@ -201,7 +182,7 @@ func freePercent(path string) (uint64, error) {
 }
 
 // backupCheck reports every part of the backup that needs attention. A missing
-// first run is information only while the appliance is new.
+// first start is information only while the appliance is new.
 func (d *Doctor) backupCheck(status backupstatus.Status) Check {
 	const id = "backup.runs"
 	if status.Error != "" {

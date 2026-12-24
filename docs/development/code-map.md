@@ -10,14 +10,14 @@ Go tests are beside their package. Python tests in `tests/test_*.py` run the bui
 | Checks during evaluation | `config/validation.nix`, `config/install-readiness.nix` |
 | Units of the appliance | `config/systemd-services.nix`, `application-services.nix`, `schedules.nix`, `first-start-worker.nix` |
 | V2: seed, reconcile, generations, networks, backup | `config/managed-services*.nix`, `internal/v2-tools.nix`, `internal/v2-ports.nix` |
-| Proxy and pages of the appliance | `config/reverse-proxy.nix`, `config/caddy-bootstrap.nix`, `internal/caddy-helpers.nix`, `internal/setup-api-routes.nix`, `internal/appliance-pages.nix` |
+| Proxy and pages of the appliance | `config/reverse-proxy.nix`, `config/caddy-select.nix`, `internal/caddy-helpers.nix`, `internal/setup-api-routes.nix`, `internal/appliance-pages.nix` |
 | Firewall | `config/network-firewall.nix` |
 | Storage, snapshots, Restic, replication | `config/storage-monitoring.nix`, `internal/zfs-tools.nix`, `internal/backup-policy.nix` |
 | Metrics, alerts, notifications | `config/observability.nix`, `config/alertmanager-ntfy.nix` |
 | Vaultwarden sign-in | `config/vaultwarden-identity.nix` |
 | Packages of the commands | `internal/*-tools.nix` |
 
-`caddy-bootstrap.nix` chooses what Caddy serves: the first-start pages before setup; Authentik sign-in and `/unlock/` while the secrets are locked, or a static notice when Authentik is down; and the managed configuration after activation.
+`caddy-select.nix` chooses what Caddy serves: the first-start pages before setup; Authentik sign-in and `/unlock/` while the secrets are locked, or a static notice when Authentik is down; and the managed configuration after activation.
 
 `internal/default.nix` merges the internal files and refuses duplicate names. Keep a helper local until a second module needs it.
 
@@ -40,7 +40,7 @@ Go tests are beside their package. Python tests in `tests/test_*.py` run the bui
 | `nas-alertmanager-ntfy-config` | | Configuration of the alert bridge |
 | `nas-v2` | `v2spec`, `v2store`, `v2apply`, `v2request` | Managed Services V2, see below |
 
-Packages for all commands: `nascommon`, `naslog` (removes secrets from messages), `privfile` (reads private files), `hostfs` and `syspath` (paths and descriptors), `cmdexec` (starts programs), `secret`, `lineio` and `hardening` (secret input), `outcome` (a change that is in effect although a later step failed).
+Packages for all commands: `nascommon`, `naslog` (removes secrets from messages), `privfile` (reads private files), `peercred` (the user at the other end of a socket), `hostfs` and `syspath` (paths and descriptors), `cmdexec` (starts programs), `secret`, `lineio` and `hardening` (secret input), `outcome` (a change that is in effect although a later step failed).
 
 ## Verified rules (`go/internal/*rule`, `v2policy`, `v2service`)
 
@@ -50,10 +50,11 @@ These packages take facts and return a decision. They do no I/O. Another package
 |---|---|
 | `inputrule` | names, numbers, hosts and image references from outside |
 | `identityrule` | changes in Authentik and Syncthing |
-| `setuprule`, `firststartrule`, `firstrunrule` | disks, setup steps, resume and recovery |
+| `setuprule`, `storageplanrule`, `firststartrule` | disks, setup steps, resume and recovery |
 | `staterule`, `restorerule` | members of a state bundle and its restore |
 | `backuprule` | location of the backup repository, names of its snapshots, and what the records prove |
 | `healthrule` | whether a unit is in the state it must have, and the health of an area (`unitstate` supplies the facts from systemd) |
+| `cockpitgaterule` | who may use the root session of Cockpit, and what an outage of Authentik keeps open |
 | `oplockrule`, `opjournalrule` | which operations may run together, and recovery of the journal |
 | `osupdaterule` | steps of a system update, and what an interrupted one permits |
 | `firewallrule`, `routerule` | ports of the management plane, the addresses that count as local, and the order and guards of Caddy routes |
@@ -81,10 +82,10 @@ An apply takes the lock, compiles, prepares the storage, writes a new generation
 ## Web pages
 
 - `cockpit/src/`: the Cockpit page. `app.jsx` holds the shell and the list of sections, `pages/` one file for each section, `api.js` every call to a command, `view-model.js` the conversion for display, `schema-editor.jsx` and `schema-model.js` the editor from the JSON Schema. Decisions belong in `nas-cockpit-api`.
-- `setup/first-run-wizard/`: the first-start wizard.
+- `setup/first-start-wizard/`: the first-start wizard.
 - `web/unlock/`, `web/locked/`: the unlock page and the static notice.
 
-`dist/` directories are built files. Do not edit them; build and commit them with the source.
+`dist/` directories are built files that Git ignores.
 
 ## Other directories
 
