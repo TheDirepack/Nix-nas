@@ -158,6 +158,8 @@ that NixOS owns keep their NixOS lifecycle declarations; V2 adds only explicit
 drop-in policy to them. Transient session targets are not part of the target,
 because restarting a target cannot recreate their instances.
 
+The status gives `milestones` for each service (`published`, `applied`, `converged`, `healthy`; each `yes`, `no` or `unknown`) and `problems`, one sentence for each unit that was skipped, refused, failed or used up its start attempts, or for a definition that did not take effect. `converged` covers the units in `startUnits` only. `healthy` is `yes` only after a readiness gate passed for the running instance, or after a successful run of a job. [The architecture](architecture.md#how-far-a-change-of-an-application-got) says what of this survives a restart.
+
 ### 5.2 Dependencies
 
 ```yaml

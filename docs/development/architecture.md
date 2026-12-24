@@ -42,6 +42,58 @@ reinterpret process activity as application health. A running process has unknow
 application health until an appropriate health observation establishes it. Failed
 probes remain unavailable rather than becoming empty successful results.
 
+## Health
+
+`nas-doctor` is the only interpreter of the state of the appliance. It writes nothing. It reads what the owners report (`systemctl`, `nas-v2 control status`, `nas-backup-status`, `nas-update`, the setup state and the journals) and gives one answer for each of eight areas: access, secrets, storage, services, configuration, identity, backup and recovery. Cockpit shows `areas` of `nas-doctor --json` and derives nothing itself. A new source of facts becomes a check of the doctor with an area.
+
+An area is `ok`, `attention`, `failed`, `stale` (the last answer is too old) or `unknown` (nothing answered, for example because the NAS is locked). The worst check decides; `unknown` never becomes `ok`. The verified package `healthrule` holds this rule and the judgement of a unit; `unitstate` translates the properties of systemd for it.
+
+### How far a change of an application got
+
+`nas-managed-services-control status` answers four questions for each application, and lists the units with a problem:
+
+| Milestone | Means | Where it is kept |
+|---|---|---|
+| desired | The files in `/var/lib/nas-control/services`, with one revision for all of them | Data pool, with the Git history of applied revisions |
+| published | The generated state was compiled from this revision | `/run/nas-control/current`, lost at a restart |
+| applied | An apply of this revision ended successfully; `/run/nas-control/applied` is the last known good generation | `/run`, lost at a restart |
+| converged | Each expected unit has the state it must have now | Read from systemd each time |
+| healthy | A check passed after the last start: the readiness gate, or the last run of a job | Read from systemd each time |
+
+After a restart nothing is published or applied until the reconcile has run again; the durable parts are the desired state, its history and the convergence record of Authentik. An application without a readiness check stays `unknown` in the last row, whatever its process does. An idle on-demand application and a job that waits for its schedule are converged: their socket or timer is the expected unit.
+
+## Protected services
+
+`nas-protected-services.target` runs while the NAS is unlocked. The dependency says how much a member matters; there is no second list.
+
+| Members | Dependency | A failure |
+|---|---|---|
+| Mount guard and unlock of the dataset, PostgreSQL, the three Authentik units, Caddy | `Requires=` | fails the target, so the unlock fails and is rolled back |
+| Reconcile of the applications and its triggers, blueprint reconcile, outpost | `Wants=` | is an alert and a finding; the target stays |
+| Metrics, dashboards, alerts, notifications, virtual machines | `Wants=` | the same |
+| Backup, snapshots, health checks, identity and Syncthing synchronization | timers, `Wants=` | is an alert; the next run repeats it |
+| CopyParty, Syncthing, Vaultwarden and all other applications | only `PartOf=` | belongs to that application; the reconcile starts them by their mode |
+
+CopyParty needs the mount guard and its share directory, not Authentik, monitoring or another application. The target waits for the members it wants, but does not fail with them. One target is therefore enough.
+
+A failed `Condition…=` leaves a unit inactive with the result `success`, and a unit that requires it starts anyway. Use it on an essential unit only where the skip is correct, such as before setup. Use `Assert…=` where the missing thing is a fault.
+
+`tests/nixos/unit-graph.nix` checks this on the evaluated configuration of every supported profile: no ordering cycle, exactly the listed requirements for the essential units, an order for each requirement, and no unlisted condition. A new requirement of an essential unit must be added there on purpose.
+
+### Who defines the shared units
+
+| Unit | Defined in (`modules/nas/config/`) | Extended by |
+|---|---|---|
+| `caddy` | `reverse-proxy.nix` | `systemd-services.nix`: order, `PartOf=`, alert; `caddy-bootstrap.nix`: selection of the configuration, runtime directory; `managed-services.nix`: wants the reconcile; `observability.nix`: group of Grafana |
+| `postgresql`, `authentik-migrate`, `authentik-worker`, `authentik` | `application-services.nix` | `systemd-services.nix`: target, assertions, alert; `managed-services-authentik-blueprint.nix`: blueprints |
+| `nas-managed-services-reconcile` | `managed-services.nix` | `managed-services-transactions.nix`: steps before and after the apply; `managed-services-network-platform.nix`: network access |
+| `nas-managed-services-authentik-reconcile` | `managed-services.nix` | `managed-services-lifecycle.nix`: requirements; `managed-services-generations.nix`: path; `managed-services-authentik-blueprint.nix`: command |
+| `copyparty`, `syncthing`, `vaultwarden` | upstream modules, configured in `application-services.nix` | `systemd-services.nix`: storage, order, target |
+
+`systemd-services.nix` alone declares when a service of the appliance may run: its target, order and storage. The other modules declare what it runs.
+
+Only the first start skips dependencies on purpose. In setup mode `nas-secrets` starts Authentik, its worker and Caddy with `--job-mode=ignore-dependencies`, because their requirements describe a NAS that is already set up. Setup ends with a normal start of the target and requires it to be active, so the finished NAS never depends on such a start.
+
 ## Sources of truth
 
 | Concern | Authority |
@@ -99,6 +151,23 @@ Mutable application state remains with the owning service, and each kind has one
 - ZFS snapshots and replication save the datasets.
 
 These layers cover different failures; none replaces the others.
+
+### What each change guarantees
+
+A change goes through the steps plan, validate, capture, apply, observe, verify, compensate and report. No adapter has all of them.
+
+| Change | Before the change | After the change | Cannot be undone |
+|---|---|---|---|
+| Setup | Plan with a digest, exact disks, journal for each step | Each step is read back; an interrupted run resumes, or asks for manual recovery | Creating a pool or a dataset; removing the temporary identity |
+| Secret activation | New tree staged and validated, old tree kept | Services are observed; a failure swaps the old tree back (125 if that is incomplete) | Restart of Authentik ends all sessions |
+| Applications (`nas-v2`) | Compiled and validated offline; units, firewall and routes captured; guard armed | Readiness gates; a failure returns to the applied generation and reports what it could not restore | Deleting a capability group with its members; effects of a program on its own data |
+| Accounts (`nas-identity-sync`) | Plan from the live accounts, approval for each kind of deletion | Each object is read again; no compensation, a new run converges | Passwords and deleted accounts in Authentik |
+| Syncthing | Desired set in a journal | Read back; a new run converges | Deleting a `nas-*` folder from its configuration (the files stay) |
+| Restore (`nas-state`) | Authenticated bundle checked, writers stopped, rollback bundle made | Digests compared; a failure restores the rollback bundle | A cut connection after a network change |
+| Update (`nas-update`) | Candidate built, settings captured, probe required | Health checks and an outside probe; a failure returns to the old system | Migration of a database |
+| Snapshot rollback in Cockpit | ZFS only | ZFS reports it; a marker snapshot follows | All data written after the snapshot |
+
+An adapter that cannot compensate says so in its result, and [known-risks.md](known-risks.md) names the recovery. Do not wrap the adapters in a common transaction: none exists across ZFS, Authentik and systemd.
 
 ## Setup
 
