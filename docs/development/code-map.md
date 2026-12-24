@@ -13,6 +13,7 @@ Go tests are beside their package. Python tests in `tests/test_*.py` run the bui
 | Proxy and pages of the appliance | `config/reverse-proxy.nix`, `config/caddy-bootstrap.nix`, `internal/caddy-helpers.nix`, `internal/setup-api-routes.nix`, `internal/appliance-pages.nix` |
 | Firewall | `config/network-firewall.nix` |
 | Storage, snapshots, Restic, replication | `config/storage-monitoring.nix`, `internal/zfs-tools.nix`, `internal/backup-policy.nix` |
+| Cloud sync | `config/cloud-sync.nix` |
 | Metrics, alerts, notifications | `config/observability.nix`, `config/alertmanager-ntfy.nix` |
 | Vaultwarden sign-in | `config/vaultwarden-identity.nix` |
 | Packages of the commands | `internal/*-tools.nix` |
@@ -34,6 +35,7 @@ Go tests are beside their package. Python tests in `tests/test_*.py` run the bui
 | `nas-cockpit-api` | `cockpitapi` | The only privileged commands of the Cockpit page and of the setup wizard |
 | `nas-state` | `nasstate`, `stateio` | Authenticated export, comparison and restore of configuration |
 | `nas-backup-status` | `backupstatus` | Where the backup is and how the last runs ended |
+| `nas-cloud-sync` | `cloudsync` | One cloud sync task with rclone, and the record of its result |
 | `nas-doctor` | `nasdoctor` | Diagnosis of a running NAS, and the health areas that Cockpit shows |
 | `nas-update` | `osupdate` | Build, activation, check and rollback of a new system, with its journal |
 | `nas-operation-run` | `oplock`, `opjournal` | The lock and the journal of privileged operations |
@@ -53,6 +55,7 @@ These packages take facts and return a decision. They do no I/O. Another package
 | `setuprule`, `firststartrule`, `firstrunrule` | disks, setup steps, resume and recovery |
 | `staterule`, `restorerule` | members of a state bundle and its restore |
 | `backuprule` | location of the backup repository, names of its snapshots, and what the records prove |
+| `cloudsyncrule` | whether a cloud sync task may run, and how many files it may delete |
 | `healthrule` | whether a unit is in the state it must have, and the health of an area (`unitstate` supplies the facts from systemd) |
 | `oplockrule`, `opjournalrule` | which operations may run together, and recovery of the journal |
 | `osupdaterule` | steps of a system update, and what an interrupted one permits |

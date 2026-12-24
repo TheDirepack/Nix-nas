@@ -1,4 +1,4 @@
-{ lib, ... }:
+{ config, lib, ... }:
 
 let
   retiredRemote = [ "nas" "backup" "remote" ];
@@ -112,6 +112,75 @@ in
           description = "Disk-backed scratch directory used only for isolated restore verification.";
         };
       };
+    };
+
+    cloudSync.tasks = lib.mkOption {
+      default = { };
+      example = lib.literalExpression ''
+        {
+          photos = {
+            direction = "mirror";
+            folder = "family/photos";
+            remote = "encrypted:photos";
+          };
+        }
+      '';
+      description = ''
+        Folders of the share tree that rclone copies to a remote or from one,
+        each on its own schedule. A copy that follows every change is not a
+        backup. Store the rclone configuration with
+        `nas-secrets set-cloud-sync-config`.
+      '';
+      type = lib.types.attrsOf (lib.types.submodule {
+        options = {
+          direction = lib.mkOption {
+            type = lib.types.enum [ "push" "pull" "mirror" ];
+            description = ''
+              push copies new and changed files to the remote and deletes
+              nothing. pull does the same from the remote and keeps a local file
+              that is newer. mirror pushes and then deletes from the remote what
+              the folder no longer has.
+            '';
+          };
+          folder = lib.mkOption {
+            type = lib.types.addCheck (lib.types.strMatching "[^/\"\\[:cntrl:]]+(/[^/\"\\[:cntrl:]]+)*")
+              (folder: !lib.any (part: part == "." || part == "..") (lib.splitString "/" folder));
+            example = "family/photos";
+            description = "Folder below the share tree <nas.zfsRoot>/shares. No link may lead to it.";
+          };
+          remote = lib.mkOption {
+            type = lib.types.strMatching "[A-Za-z0-9_][A-Za-z0-9_. +@-]*:[^[:cntrl:]]*";
+            example = "b2:my-bucket/photos";
+            description = "Remote of the stored rclone configuration and the path on it. Options of the remote belong into the configuration, because this value is public.";
+          };
+          dataset = lib.mkOption {
+            type = lib.types.str;
+            default = config.nas.zfsDataset;
+            defaultText = lib.literalExpression "config.nas.zfsDataset";
+            description = "ZFS dataset that holds the folder. The task refuses to run while another file system is there.";
+          };
+          onCalendar = lib.mkOption {
+            type = lib.types.str;
+            default = "daily";
+            description = "systemd calendar expression of the task. Runs happen only while the NAS is unlocked.";
+          };
+          maxDelete = lib.mkOption {
+            type = lib.types.ints.unsigned;
+            default = 100;
+            description = "A mirror that would delete more files than this refuses to run.";
+          };
+          maxDeletePercent = lib.mkOption {
+            type = lib.types.ints.between 0 100;
+            default = 25;
+            description = "A mirror that would delete a larger share of the files on the remote refuses to run. Both limits hold.";
+          };
+          maxAgeDays = lib.mkOption {
+            type = lib.types.ints.between 1 3650;
+            default = 8;
+            description = "nas-doctor reports the task when its last success is older. Raise it for a task that runs less than weekly.";
+          };
+        };
+      });
     };
 
     autoUpdate = {

@@ -70,6 +70,8 @@ FLOORS = {
     "internal/healthrule": 100.0,
     "internal/routerule": 100.0,
     "internal/backupstatus": 92.0,
+    "internal/cloudsync": 85.0,
+    "internal/cloudsyncrule": 100.0,
     "internal/cmdexec": 85.0,
     "internal/cockpitapi": 80.0,
     "internal/cockpitgate": 90.0,

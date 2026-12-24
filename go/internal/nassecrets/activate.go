@@ -115,7 +115,8 @@ pure func inTable(f staged) bool {
 		(f.dir == "observability" && (f.name == "ntfy-topic" || f.name == "ntfy-admin-password") && f.owner == accObservability && f.group == accObservability) ||
 		(f.dir == "power" && f.name == "nut-webgui-server-key" && f.owner == accRoot && f.group == accRoot) ||
 		(f.dir == "zfs" && f.name == "dataset-key" && f.owner == accRoot && f.group == accRoot) ||
-		(f.dir == "vaultwarden" && f.name == "environment" && f.owner == accRoot && f.group == accRoot)
+		(f.dir == "vaultwarden" && f.name == "environment" && f.owner == accRoot && f.group == accRoot) ||
+		(f.dir == "cloud-sync" && f.name == "rclone-config" && f.owner == accRoot && f.group == accRoot)
 }
 
 ghost
@@ -569,7 +570,7 @@ func (v *activation) execute(ctx context.Context, tx *txn.Staged, rootStage sysp
 func (v *activation) initStagingDirs(ctx context.Context) error {
 	// @ unfold acc(v.ro(), _)
 	a := v.a
-	dirs := []string{"authentik", "vaultwarden", "zfs", "observability", "power", "state"}
+	dirs := []string{"authentik", "vaultwarden", "zfs", "observability", "power", "state", "cloud-sync"}
 	// @ invariant acc(v.ro(), _) && v.heldMem() && v.postMem() && acc(v.session().Mem(), 1/2)
 	// @ invariant acc(&v.local, _) && v.local != nil
 	// @ invariant forall i int :: { &dirs[i] } 0 <= i && i < len(dirs) ==> acc(&dirs[i])
@@ -940,6 +941,34 @@ func (v *activation) prepareVaultwarden(ctx context.Context) error {
 	return v.stage("vaultwarden", "environment", env, accRoot, accRoot)
 }
 
+const cloudSyncLabel = "Cloud sync configuration"
+
+// prepareCloudSync stages the configuration that the operator stored. Without
+// a usable one the tasks refuse to run, but the NAS still unlocks.
+//
+// @ requires ctx != nil
+// @ preserves acc(v.ro(), _) && v.heldMem() && v.filesMem() && acc(v.session().Mem(), 1/2)
+func (v *activation) prepareCloudSync(ctx context.Context) error {
+	raw, ok, err := v.optional(ctx, keepass.CloudSyncConfig)
+	if err != nil {
+		return err
+	}
+	// @ unfold acc(v.ro(), _)
+	if !ok {
+		v.a.warn("WARNING: No cloud sync configuration is stored. Run nas-secrets set-cloud-sync-config.")
+		return nil
+	}
+	// @ unfold acc(v.heldMem(), 1/8)
+	config, err := secret.NewAtom(raw, cloudSyncLabel, 1, secret.MaxLineRunes)
+	// @ fold acc(v.heldMem(), 1/8)
+	if err != nil {
+		v.a.warn("WARNING: The cloud sync configuration in KeePassXC is not one line of base64 text.")
+		return nil
+	}
+	// @ assert reveal inTable(staged{dir: "cloud-sync", name: "rclone-config", owner: accRoot, group: accRoot})
+	return v.stage("cloud-sync", "rclone-config", config, accRoot, accRoot)
+}
+
 // @ requires ctx != nil
 // @ preserves acc(v.ro(), _) && v.heldMem() && v.filesMem() && acc(v.session().Mem(), 1/2)
 func (v *activation) prepareOptional(ctx context.Context) error {
@@ -971,6 +1000,11 @@ func (v *activation) prepareOptional(ctx context.Context) error {
 	}
 	if f.Vaultwarden {
 		if err := v.prepareVaultwarden(ctx); err != nil {
+			return err
+		}
+	}
+	if f.CloudSync {
+		if err := v.prepareCloudSync(ctx); err != nil {
 			return err
 		}
 	}
@@ -1073,6 +1107,11 @@ func (a *App) prepareStageDirs(ctx context.Context, rootStage syspath.Abs) error
 	}
 	if f.Vaultwarden {
 		if err := a.mkdirStage(ctx, rootStage.Join(syspath.MustName("vaultwarden")), 0o700, accRoot); err != nil {
+			return err
+		}
+	}
+	if f.CloudSync {
+		if err := a.mkdirStage(ctx, rootStage.Join(syspath.MustName("cloud-sync")), 0o700, accRoot); err != nil {
 			return err
 		}
 	}

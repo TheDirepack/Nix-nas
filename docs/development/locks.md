@@ -37,6 +37,7 @@ Never put the token in an argument, a file or a log: every local user can read t
 | `nas-zfs-create-encrypted-dataset`, as root with `NAS_SETUP_ALLOW_ROOT=1` | The first-start worker holds the lock and runs it in a transient unit, which cannot inherit the token. |
 | `nas-managed-services-reconcile.service` and its rollback | The command that changed the desired state holds the lock and waits for them. They also start by themselves after an edit of a file. The lock of the desired state serializes them. |
 | Restic backup, replication, scrub and snapshot jobs | They can run for hours and only read or add. The `zfs rollback` wrapper refuses while a backup or a replication runs. |
+| Cloud sync tasks | They can run for hours, and change only a remote or add files to one folder. The `zfs rollback` wrapper refuses while one runs. |
 | Read-only commands (`status`, `document`, `validate`, `diff`) | They read files that are replaced by a rename. `v2store.Read` notices a directory that was exchanged while it read, and reads again. |
 
 A state restore replaces the desired state by exchanging the directory. It holds the operation lock with class `appliance`, and every command that edits the desired state needs that lock too. Someone who edits a file with an editor takes no lock: `Snapshot.Replace` compares the files again before it writes, and refuses when they changed.

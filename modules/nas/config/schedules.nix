@@ -3,7 +3,7 @@
 # The appliance's own timers. They run only while the NAS is unlocked and catch
 # up a run that was missed while it was off or locked.
 let
-  inherit (nasInternal) cfg protectedServiceUnits;
+  inherit (nasInternal) cfg cloudSyncUnit protectedServiceUnits;
   whileUnlocked = timerConfig: {
     wantedBy = [ "nas-protected-services.target" ];
     partOf = [ "nas-protected-services.target" ];
@@ -50,5 +50,6 @@ in
   }
   // lib.optionalAttrs (cfg.installationReady && cfg.autoUpdate.enable) {
     nas-auto-update = calendar cfg.autoUpdate.onCalendar "1h";
-  };
+  }
+  // lib.mapAttrs' (name: task: lib.nameValuePair (cloudSyncUnit name) (calendar task.onCalendar "1h")) cfg.cloudSync.tasks;
 }

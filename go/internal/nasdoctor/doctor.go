@@ -18,6 +18,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/backuprule"
 	"github.com/TheDirepack/Nix-nas/go/internal/backupstatus"
+	"github.com/TheDirepack/Nix-nas/go/internal/cloudsync"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/nasstate"
@@ -74,6 +75,7 @@ type Config struct {
 	Effective        string
 	OperationGroup   string
 	CompilerPath     string
+	CloudSync        string
 	InheritedToken   bool
 	State            nasstate.Config
 }
@@ -102,6 +104,7 @@ func ConfigFromEnv(getenv Getenv) (Config, error) {
 		TokenWarning:     pick("NAS_AUTHENTIK_TOKEN_WARNING", "/run/nas-secrets/authentik-token-warning"),
 		Pool:             pick("NAS_ZFS_POOL", ""),
 		Dataset:          pick("NAS_ZFS_DATASET", ""),
+		CloudSync:        pick(cloudsync.PolicyEnv, cloudsync.DefaultPolicyPath),
 		SetupJournal:     pick("NAS_SETUP_JOURNAL", "/var/lib/nas-setup/first-run-journal.json"),
 		FirstStart:       pick("NAS_FIRST_START_STATUS", "/var/lib/nas-first-start/status.json"),
 		ManagedSpec:      pick("NAS_V2_SPEC", v2request.DefaultAuthority),
@@ -506,6 +509,7 @@ func (d *Doctor) Build(deep bool) Report {
 	applications, access := d.applicationChecks()
 	checks = append(checks, d.unitChecks(seen)...)
 	add("services", d.unitCheck(), applications)
+	add("services", d.cloudSyncChecks()...)
 	add("identity", d.identitySyncCheck(seen), access)
 	add("backup", d.backupCheck(backup))
 	add("recovery", recoveryCheck(backuprule.Evidence(backup.Evidence.RestoreVerified)), d.updateCheck())

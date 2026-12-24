@@ -96,6 +96,7 @@ let
       nutWeb = cfg.power.ups.enable && cfg.power.ups.web.enable;
       zfsEncryption = cfg.zfsEncryption.enable;
       vaultwarden = cfg.vaultwarden.enable;
+      cloudSync = cfg.cloudSync.tasks != { };
     };
   });
 

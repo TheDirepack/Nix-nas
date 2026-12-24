@@ -292,6 +292,31 @@ class OptionalConsumerTests(Base):
                 self.assertNotIn(value, result.stderr)
 
 
+class CloudSyncTests(Base):
+    features = {"cloudSync": True}
+
+    def test_the_configuration_is_stored_and_staged_for_the_tasks(self) -> None:
+        refused = self.app.run("set-cloud-sync-config", stdin=KEEPASS + "\n[cloud] type = s3\n")
+        self.assertEqual(refused.returncode, 1)
+        self.assertNotIn("type = s3", refused.stderr)
+        self.assert_ok(self.app.run("set-cloud-sync-config", stdin=KEEPASS + "\nW2Nsb3VkXQo=\n"))
+        result = self.app.run("activate-stdin")
+        self.assert_ok(result)
+        self.assertNotIn("W2Nsb3VkXQo=", result.stdout + result.stderr)
+        staged = self.app.secret_root / "cloud-sync/rclone-config"
+        self.assertEqual(staged.read_text(encoding="utf-8"), "W2Nsb3VkXQo=")
+        self.assertEqual(staged.stat().st_mode & 0o777, 0o400)
+
+    def test_a_missing_or_malformed_configuration_does_not_keep_the_nas_locked(self) -> None:
+        for value, warning in ((None, "No cloud sync configuration"), ("not one word", "not one line of base64")):
+            with self.subTest(value=value):
+                self.app.write_store(entries(**{"cloud-sync-rclone-config": value}))
+                result = self.app.run("activate-stdin")
+                self.assert_ok(result)
+                self.assertIn(warning, result.stderr)
+                self.assertFalse((self.app.secret_root / "cloud-sync/rclone-config").exists())
+
+
 class PasswordInputTests(Base):
     def test_stdin_password_is_one_bounded_line(self) -> None:
         self.app.write_store(entries(), password="p" * 4096)

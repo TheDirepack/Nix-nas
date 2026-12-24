@@ -2,6 +2,7 @@ args:
 let
   inherit (args)
     cfg
+    cloudSyncUnit
     lib
     nasKeepass
     nasSecrets
@@ -10,6 +11,7 @@ let
     zfsKeyFingerprintProperty
     zfsKeyPath
   ;
+  rollbackBlockers = [ "restic-backups-nas-boot-system" "nas-syncoid" ] ++ map cloudSyncUnit (lib.attrNames cfg.cloudSync.tasks);
   zfsCockpitWrapper = pkgs.writeShellApplication {
     name = "zfs";
     runtimeInputs = [
@@ -27,8 +29,8 @@ let
 
       source_snapshot="''${!#}"
       # An update, a restore or a backup must not run on data that is rolled back.
-      # Backup and replication do not take the operation lock.
-      for unit in restic-backups-nas-boot-system.service nas-syncoid.service; do
+      # Backup, replication and cloud sync do not take the operation lock.
+      for unit in ${lib.concatMapStringsSep " " (unit: "${unit}.service") rollbackBlockers}; do
         if [[ "$(systemctl show --property=ActiveState --value "$unit")" == activating ]]; then
           echo "Refusing the rollback while $unit runs." >&2
           exit 1

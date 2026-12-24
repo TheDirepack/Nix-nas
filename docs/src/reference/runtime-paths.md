@@ -17,6 +17,7 @@
 | `/var/lib/syncthing` | Syncthing identity and configuration | Restic |
 | `/var/lib/nas-control` | Desired state of the applications (`services/`) and its history | Restic |
 | `/var/lib/nas-backup/staging` | Dumps, state bundle and `recovery-set.json` of the running backup | Exists only during the run; in each Restic snapshot |
+| `/var/lib/nas-cloud-sync` | Result of the last run of each cloud sync task | Disposable |
 | `/var/lib/victoriametrics` | Metrics history | Disposable or protect via dataset/backup policy |
 | `/var/lib/grafana/grafana.db` | Mutable Grafana dashboard/UI state | Restic when enabled |
 | `/var/lib/nas-alert` | Alerts that wait for the unlock or for ntfy | Disposable |

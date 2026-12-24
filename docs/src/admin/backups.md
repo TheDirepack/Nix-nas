@@ -2,7 +2,7 @@
 
 The appliance uses separate tools for separate recovery jobs. Do not treat a same-pool snapshot or backup as protection from loss of that pool.
 
-**The Restic job does not contain your files.** It saves the system and the state of the applications. The shares and personal folders are protected only by ZFS: by the redundancy of the pool, by snapshots, and by replication to another machine or pool. If you only set up Restic, losing the pool loses the photos.
+**The Restic job does not contain your files.** It saves the system and the state of the applications. The shares and personal folders are protected only by ZFS: by the redundancy of the pool, by snapshots, and by replication to another machine or pool. If you only set up Restic, losing the pool loses the photos. [Cloud sync](cloud-sync.md) copies a folder to a cloud, but it also copies every mistake and is no backup.
 
 ## ZFS snapshots and replication
 

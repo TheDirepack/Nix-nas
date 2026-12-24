@@ -27,6 +27,7 @@
 - [Syncthing](admin/syncthing.md)
 - [Storage installation and recovery](admin/storage-recovery.md)
 - [Snapshots, replication, and backups](admin/backups.md)
+- [Cloud sync](admin/cloud-sync.md)
 - [Networking and remote access](admin/networking.md)
 - [Observability and alerts](admin/observability.md)
 - [Maintenance, service policy, and updates](admin/maintenance.md)

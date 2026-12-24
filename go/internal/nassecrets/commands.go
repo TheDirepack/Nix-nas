@@ -35,20 +35,21 @@ const (
 	CmdShowZFSKey
 	CmdShowZFSKeyStdin
 	CmdShowAuthentikBootstrap
+	CmdSetCloudSyncConfig
 )
 
 // Usage is the historical usage line.
-const Usage = "Usage: nas-secrets {init|adopt-authentik-bootstrap-stdin|activate|activate-stdin|status|stop|set-authentik-token|set-authentik-token-stdin|set-authentik-runtime-stdin|retire-authentik-bootstrap-stdin|check-authentik-token|show-ntfy-password|show-zfs-key|show-zfs-key-stdin|show-authentik-bootstrap}"
+const Usage = "Usage: nas-secrets {init|adopt-authentik-bootstrap-stdin|activate|activate-stdin|status|stop|set-authentik-token|set-authentik-token-stdin|set-authentik-runtime-stdin|retire-authentik-bootstrap-stdin|check-authentik-token|show-ntfy-password|show-zfs-key|show-zfs-key-stdin|show-authentik-bootstrap|set-cloud-sync-config}"
 
 // ParseCommand maps argv[1].
 //
-// @ ensures ok ==> CmdInit <= c && c <= CmdShowAuthentikBootstrap
+// @ ensures ok ==> CmdInit <= c && c <= CmdSetCloudSyncConfig
 // @ ensures ok ==> name == "init" || name == "adopt-authentik-bootstrap-stdin" || name == "activate" ||
 // @ 	name == "activate-stdin" || name == "activate-stdin-report" || name == "activate-setup-stdin" || name == "status" ||
 // @ 	name == "stop" || name == "set-authentik-token" || name == "set-authentik-token-stdin" ||
 // @ 	name == "set-authentik-runtime-stdin" || name == "retire-authentik-bootstrap-stdin" || name == "check-authentik-token" ||
 // @ 	name == "show-ntfy-password" || name == "show-zfs-key" || name == "show-zfs-key-stdin" ||
-// @ 	name == "show-authentik-bootstrap"
+// @ 	name == "show-authentik-bootstrap" || name == "set-cloud-sync-config"
 // @ ensures !ok ==> c == 0
 // @ decreases
 func ParseCommand(name string) (c Command, ok bool) {
@@ -87,6 +88,8 @@ func ParseCommand(name string) (c Command, ok bool) {
 		return CmdShowZFSKeyStdin, true
 	case "show-authentik-bootstrap":
 		return CmdShowAuthentikBootstrap, true
+	case "set-cloud-sync-config":
+		return CmdSetCloudSyncConfig, true
 	}
 	return 0, false
 }
@@ -100,7 +103,8 @@ func ParseCommand(name string) (c Command, ok bool) {
 func (c Command) Coordinated() (res bool) {
 	switch c {
 	case CmdInit, CmdAdoptAuthentikBootstrapStdin, CmdActivate, CmdActivateStdin, CmdActivateSetupStdin, CmdStop,
-		CmdSetAuthentikToken, CmdSetAuthentikTokenStdin, CmdSetAuthentikRuntimeStdin, CmdRetireAuthentikBootstrapStdin:
+		CmdSetAuthentikToken, CmdSetAuthentikTokenStdin, CmdSetAuthentikRuntimeStdin, CmdRetireAuthentikBootstrapStdin,
+		CmdSetCloudSyncConfig:
 		return true
 	case CmdStatus, CmdCheckAuthentikToken, CmdShowNtfyPassword, CmdShowZFSKey, CmdShowZFSKeyStdin, CmdShowAuthentikBootstrap:
 		return false
@@ -135,6 +139,8 @@ func (a *App) Run(ctx context.Context, c Command) txn.Exit {
 		err = a.cmdSetToken(ctx, FromStdin)
 	case CmdSetAuthentikRuntimeStdin:
 		err = a.cmdSetRuntime(ctx)
+	case CmdSetCloudSyncConfig:
+		err = a.cmdSetCloudSyncConfig(ctx)
 	case CmdRetireAuthentikBootstrapStdin:
 		err = a.cmdRetire(ctx)
 	case CmdCheckAuthentikToken:
@@ -532,6 +538,36 @@ func (a *App) cmdSetToken(ctx context.Context, src PasswordSource) error {
 	} else {
 		a.say("Authentik API token stored. Run nas-secrets activate to stage it.")
 	}
+	return nil
+}
+
+// cmdSetCloudSyncConfig stores the rclone configuration as one line of base64
+// text, because an entry holds one line.
+//
+// @ requires ctx != nil && acc(a.Inv(), _)
+// @ preserves a.StdinMem()
+func (a *App) cmdSetCloudSyncConfig(ctx context.Context) error {
+	lock, s, err := a.locked(ctx, FromTerminal, true)
+	if err != nil {
+		return err
+	}
+	defer release(s, lock)
+	// @ unfold acc(a.Inv(), _)
+	// @ unfold a.StdinMem()
+	raw, err := a.In.Prompt("Output of base64 -w0 rclone.conf: ")
+	// @ fold a.StdinMem()
+	defer raw.Destroy()
+	if err != nil {
+		return fail(ExitFailure, "Unable to read the rclone configuration.")
+	}
+	config, err := secret.NewAtom(raw, cloudSyncLabel, 1, secret.MaxLineRunes)
+	if err != nil {
+		return formatFail(err)
+	}
+	if err := s.Store(ctx, keepass.CloudSyncConfig, config); err != nil {
+		return formatFail(err)
+	}
+	a.say("Cloud sync configuration stored. Run nas-secrets activate to stage it.")
 	return nil
 }
 

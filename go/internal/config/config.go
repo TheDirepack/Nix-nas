@@ -24,6 +24,7 @@ type rawFeatures struct {
 	NutWeb        bool `json:"nutWeb"`
 	ZFSEncryption bool `json:"zfsEncryption"`
 	Vaultwarden   bool `json:"vaultwarden"`
+	CloudSync     bool `json:"cloudSync"`
 }
 
 type raw struct {
@@ -50,7 +51,7 @@ type raw struct {
 
 // Features are the optional secret consumers.
 type Features struct {
-	Observability, Grafana, Ntfy, NutWeb, ZFSEncryption, Vaultwarden bool
+	Observability, Grafana, Ntfy, NutWeb, ZFSEncryption, Vaultwarden, CloudSync bool
 }
 
 // Email is a bootstrap address that renders safely inside single quotes.

@@ -70,6 +70,7 @@ To replace an entry that says *new entry*, delete it in KeePassXC, then run `sud
 | `ntfy-admin-password`, `ntfy-alert-topic` | ntfy and the alerts | New entry | Subscribe your devices again |
 | `nut-webgui-server-key` | The UPS page | New entry | Its sessions end |
 | `vaultwarden-oidc-client-secret` | Vaultwarden and Authentik | New entry | None after the activation |
+| `cloud-sync-rclone-config` | [Cloud sync](cloud-sync.md) | `sudo nas-secrets set-cloud-sync-config` | Tasks refuse to run while it is missing. Revoke the old keys at the provider. |
 | `vaultwarden-admin` | The administration page of Vaultwarden | New entry | None; the NAS passes on only a hash |
 
 ### Credentials on the system disk

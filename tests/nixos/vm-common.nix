@@ -80,6 +80,7 @@ let
         pythonPackages.selenium
       ]))
       procps
+      rclone
       systemd
       util-linux
       zfs
@@ -246,6 +247,12 @@ in
       allowSamePoolRepository = lib.mkForce true;
       repositoryFile = lib.mkForce "";
       passwordFile = "/var/lib/nas-backup/restic-password";
+    };
+    # tests/vm/cloud-sync.sh starts these tasks.
+    cloudSync.tasks = lib.mapAttrs (name: task: { onCalendar = "yearly"; folder = "vm-cloud/${name}"; } // task) {
+      push = { direction = "push"; remote = "cloud:shared"; };
+      pull = { direction = "pull"; remote = "cloud:shared"; };
+      mirror = { direction = "mirror"; remote = "secret:mirror"; maxDelete = 1; maxDeletePercent = 50; };
     };
     virtualization.enable = lib.mkForce false;
     tftp.enable = lib.mkForce false;
