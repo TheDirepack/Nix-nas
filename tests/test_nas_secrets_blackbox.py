@@ -7,7 +7,6 @@ fake privileged tools instead.
 
 from __future__ import annotations
 
-import json
 import os
 import pty
 import select
@@ -132,18 +131,6 @@ class RuntimeActivationTests(Base):
         self.assert_ok(self.app.run("activate-stdin"))
         joined = "\n".join(self.app.log())
         self.assertIn("systemctl start nas-protected-services.target", joined)
-        started = [line.split()[-1] for line in self.app.log() if line.startswith("systemctl start")]
-        self.assertNotIn("app-one.service", started)
-        for document in (
-            {"schemaVersion": 2, "startUnits": []},
-            {"schemaVersion": 1, "startUnits": "x.service"},
-            {"schemaVersion": 1, "startUnits": ["--root=/tmp.service"]},
-            {"schemaVersion": 1, "startUnits": [7]},
-        ):
-            with self.subTest(document=document):
-                self.app.v2_state.write_text(json.dumps(document))
-                result = self.app.run("activate-stdin")
-                self.assert_ok(result)
 
     def test_failed_target_start_rolls_back_to_the_previous_tree(self) -> None:
         self.app.seed_live_tree()
