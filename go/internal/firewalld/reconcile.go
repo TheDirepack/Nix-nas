@@ -204,7 +204,7 @@ func parseFirewallPolicy(raw json.RawMessage, result nativeObject) (nativeObject
 	return result, nil
 }
 
-func ReadManifest(path string) (map[string]nativeObject, error) {
+func readManifest(path string) (map[string]nativeObject, error) {
 	var manifest struct {
 		SchemaVersion int               `json:"schemaVersion"`
 		Objects       []json.RawMessage `json:"objects"`
@@ -416,7 +416,7 @@ func admitFirewall(objects []nativeObject, lan string) error {
 }
 
 func Reconcile(ctx context.Context, path, lan string, host Host) (map[string]any, error) {
-	objects, err := ReadManifest(path)
+	objects, err := readManifest(path)
 	if err != nil {
 		return nil, err
 	}

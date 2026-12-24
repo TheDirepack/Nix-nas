@@ -12,7 +12,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
 
-func BudgetServices(snapshot desiredstate.Snapshot) (map[string]unitplan.BudgetService, error) {
+func budgetServices(snapshot desiredstate.Snapshot) (map[string]unitplan.BudgetService, error) {
 	document, err := snapshot.Document()
 	if err != nil {
 		return nil, err
@@ -32,7 +32,7 @@ func ReadBudget(desired, statePath string) (unitplan.Budget, error) {
 	if err != nil {
 		return unitplan.Budget{}, err
 	}
-	services, invalid := BudgetServices(snapshot)
+	services, invalid := budgetServices(snapshot)
 	var previous unitplan.PreviousBudget
 	if err := statefile.ReadDescriptor(statePath, &previous); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return unitplan.Budget{}, fmt.Errorf("invalid previous activation budget: %w", err)
