@@ -38,7 +38,7 @@ type Control struct {
 func Installed() Control {
 	options := compiler.InstalledOptions()
 	options.Platform = cmp.Or(os.Getenv("NAS_V2_PLATFORM"), "/run/nas-control/platform-capabilities.json")
-	if info, err := os.Stat(options.Platform); err != nil || !info.Mode().IsRegular() {
+	if info, err := os.Stat(options.Platform); err != nil || !info.Mode().IsRegular() { // #nosec G703 -- the unit names the file, and only its presence is read
 		options.Platform = ""
 	}
 	return Control{
