@@ -15,6 +15,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/appsource"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/readiness"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/unittext"
@@ -40,7 +41,7 @@ type systemdProjectionEffective struct {
 		Routes  []appmodel.Route
 		// Readiness replaces the probes of an application whose container ports
 		// have a publication.
-		Readiness map[string]*readinessDescriptor
+		Readiness map[string]*readiness.Descriptor
 	}
 }
 
@@ -339,7 +340,7 @@ func (projector *systemdProjector) readinessUnit(id, owner string, service syste
 	}
 	probe := *service.Readiness
 	if probe.Probes != nil {
-		probes := make([]readinessProbe, len(probe.Probes))
+		probes := make([]readiness.Probe, len(probe.Probes))
 		copy(probes, probe.Probes)
 		probe.Probes = probes
 	}

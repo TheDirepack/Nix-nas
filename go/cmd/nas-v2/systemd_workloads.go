@@ -9,6 +9,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/readiness"
 	"github.com/TheDirepack/Nix-nas/go/internal/unittext"
 )
 
@@ -34,7 +35,7 @@ type systemdService struct {
 		Schedules        []systemdSchedule
 	}
 	Dependencies []appmodel.Dependency
-	Readiness    *readinessDescriptor
+	Readiness    *readiness.Descriptor
 	Routes       map[string]json.RawMessage
 	Resources    appmodel.Resources
 	Sandbox      appmodel.Sandbox
