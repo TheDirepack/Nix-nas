@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appbackup"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
 func runBackupRuntime(ctx context.Context, command string, argv []string, stdout, stderr io.Writer) int {
@@ -25,7 +26,7 @@ func runBackupRuntime(ctx context.Context, command string, argv []string, stdout
 		return 2
 	}
 	for _, value := range []*string{&runtime.Inventory, &runtime.Paths, &runtime.State, &runtime.Staging} {
-		safe, err := appbackup.SafePath(*value, "backup runtime path")
+		safe, err := statefile.SafePath(*value, "backup runtime path")
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 2

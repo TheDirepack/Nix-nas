@@ -70,7 +70,7 @@ type restoreVerifier struct {
 }
 
 func (verifier restoreVerifier) restoredPath(source, label string) (string, error) {
-	path, err := SafePath(source, label)
+	path, err := statefile.SafePath(source, label)
 	if err != nil {
 		return "", err
 	}

@@ -12,7 +12,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
-	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
 
@@ -71,14 +71,6 @@ type Projection struct {
 	Paths     string          `json:"paths"`
 }
 
-func SafePath(value, label string) (string, error) {
-	path, err := syspath.NewAbs(value)
-	if err != nil {
-		return "", fmt.Errorf("%s is not a safe absolute path", label)
-	}
-	return path.String(), nil
-}
-
 func (state State) ResolveNativeDump(sourceID string) (*NativeDump, error) {
 	if state.Services == nil || state.StorageResources == nil {
 		return nil, errors.New("compiled effective state is missing services or storageResources")
@@ -93,7 +85,7 @@ func (state State) ResolveNativeDump(sourceID string) (*NativeDump, error) {
 	if source.StateClass == nil || *source.StateClass != "authoritative" {
 		return nil, fmt.Errorf("native-dump source resource %q must be authoritative", sourceID)
 	}
-	sourcePath, err := SafePath(source.Path, fmt.Sprintf("native-dump source %q path", sourceID))
+	sourcePath, err := statefile.SafePath(source.Path, fmt.Sprintf("native-dump source %q path", sourceID))
 	if err != nil {
 		return nil, err
 	}
@@ -153,7 +145,7 @@ func (state State) ResolveNativeDump(sourceID string) (*NativeDump, error) {
 	if artifact.Backup != nil && artifact.Backup.Enabled {
 		return nil, fmt.Errorf("native-dump artifact resource %q must not be independently backup-enabled", prep.artifact)
 	}
-	artifactPath, err := SafePath(artifact.Path, fmt.Sprintf("native-dump artifact %q path", prep.artifact))
+	artifactPath, err := statefile.SafePath(artifact.Path, fmt.Sprintf("native-dump artifact %q path", prep.artifact))
 	if err != nil {
 		return nil, err
 	}
@@ -190,7 +182,7 @@ func Project(state State) (Projection, error) {
 		if resource.Backup == nil {
 			return projection, fmt.Errorf("compiled backup resource %q is invalid", id)
 		}
-		path, err := SafePath(resource.Path, fmt.Sprintf("compiled backup resource %q path", id))
+		path, err := statefile.SafePath(resource.Path, fmt.Sprintf("compiled backup resource %q path", id))
 		if err != nil {
 			return projection, err
 		}

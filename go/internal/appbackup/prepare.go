@@ -130,7 +130,7 @@ func (runtime Runtime) readState() (runtimeState, bool, error) {
 }
 
 func (runtime Runtime) artifactName(path string) (string, error) {
-	candidate, err := SafePath(path, "native-dump artifact path")
+	candidate, err := statefile.SafePath(path, "native-dump artifact path")
 	if err != nil {
 		return "", err
 	}
@@ -393,7 +393,7 @@ func (runtime Runtime) preparePath(ctx context.Context, resource backupResource,
 	if !routerule.ValidID(resource.ID) {
 		return "", errors.New("compiled V2 backup inventory contains an invalid resource id")
 	}
-	if _, err := SafePath(resource.Path, fmt.Sprintf("backup resource %q path", resource.ID)); err != nil {
+	if _, err := statefile.SafePath(resource.Path, fmt.Sprintf("backup resource %q path", resource.ID)); err != nil {
 		return "", err
 	}
 	switch resource.Consistency {

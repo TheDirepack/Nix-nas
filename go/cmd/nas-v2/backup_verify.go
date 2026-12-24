@@ -8,6 +8,7 @@ import (
 	"io"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appbackup"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
 func runBackupVerify(ctx context.Context, argv []string, stdout, stderr io.Writer) int {
@@ -20,7 +21,7 @@ func runBackupVerify(ctx context.Context, argv []string, stdout, stderr io.Write
 	recoverySet := flags.String("recovery-set", "", "restored recovery set to compare with the restored files")
 	var dumps []string
 	flags.Func("dump", "directory with database copies of the appliance (repeatable)", func(value string) error {
-		path, err := appbackup.SafePath(value, "dump directory")
+		path, err := statefile.SafePath(value, "dump directory")
 		dumps = append(dumps, path)
 		return err
 	})
@@ -28,7 +29,7 @@ func runBackupVerify(ctx context.Context, argv []string, stdout, stderr io.Write
 		return 2
 	}
 	for _, location := range []*string{root, inventory} {
-		path, err := appbackup.SafePath(*location, "backup inventory and restore root")
+		path, err := statefile.SafePath(*location, "backup inventory and restore root")
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 2

@@ -16,7 +16,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/appbackup"
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/guardrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
@@ -568,7 +567,26 @@ func (guard rollbackGuard) status(ctx context.Context) (any, error) {
 	return statusResult{guardRecord: snapshot, guardObservation: observed, Live: observed.Service, OK: true, StateDir: guard.directory}, nil
 }
 
-func (guard rollbackGuard) command(ctx context.Context, args []string, stderr io.Writer) (any, error) {
+// openGuard returns the guard of a unit and creates its state directory.
+func openGuard(unit, directory, systemctl string) (*rollbackGuard, error) {
+	unit, err := normalizeGuardUnit(unit)
+	if err != nil {
+		return nil, err
+	}
+	directory, err = statefile.SafePath(directory, "guard state directory")
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		return nil, err
+	}
+	if err := statefile.EnsureRealDirectory(directory); err != nil {
+		return nil, err
+	}
+	return &rollbackGuard{unit: unit, directory: directory, systemctl: systemctl}, nil
+}
+
+func runGuardVerb(ctx context.Context, armed rollbackGuard, args []string, stderr io.Writer) (any, error) {
 	verb := args[0]
 	switch verb {
 	case "arm", "fired":
@@ -582,7 +600,7 @@ func (guard rollbackGuard) command(ctx context.Context, args []string, stderr io
 		} else {
 			flags.IntVar(&seconds, "rollback-timeout", minimumRollbackSeconds, "rollback budget in seconds")
 			flags.BoolVar(&recoveryHook, "recovery-hook", false, "claim the rollback when no armed record exists (failure hook only)")
-			flags.StringVar(&guard.expectedArmedAt, "armed-at", "", "arming attempt associated with the transient timer")
+			flags.StringVar(&armed.expectedArmedAt, "armed-at", "", "arming attempt associated with the transient timer")
 		}
 		if err := flags.Parse(args[1:]); err != nil {
 			return nil, err
@@ -592,24 +610,24 @@ func (guard rollbackGuard) command(ctx context.Context, args []string, stderr io
 			return nil, err
 		}
 		if verb == "fired" {
-			return guard.fire(ctx, seconds, rollback, recoveryHook)
+			return armed.fire(ctx, seconds, rollback, recoveryHook)
 		}
 		executable, err := os.Executable()
 		if err != nil {
 			return nil, err
 		}
-		return guard.arm(ctx, seconds, launcher, executable, rollback)
+		return armed.arm(ctx, seconds, launcher, executable, rollback)
 	case "cancel", "collect", "status":
 		if len(args) != 1 {
 			return nil, fmt.Errorf("guard %s takes no arguments", verb)
 		}
 		switch verb {
 		case "cancel":
-			return guard.cancel(ctx)
+			return armed.cancel(ctx)
 		case "collect":
-			return guard.collect(ctx)
+			return armed.collect(ctx)
 		default:
-			return guard.status(ctx)
+			return armed.status(ctx)
 		}
 	default:
 		return nil, fmt.Errorf("unknown rollback guard action %q", verb)
@@ -619,32 +637,20 @@ func (guard rollbackGuard) command(ctx context.Context, args []string, stderr io
 func runRollbackGuard(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("guard", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	var armed rollbackGuard
-	flags.StringVar(&armed.unit, "unit", defaultGuardUnit, "guard unit")
-	flags.StringVar(&armed.systemctl, "systemctl", "", "pinned systemctl executable")
-	flags.StringVar(&armed.directory, "state-dir", defaultGuardDirectory, "guard state directory")
+	unit := flags.String("unit", defaultGuardUnit, "guard unit")
+	systemctl := flags.String("systemctl", "", "pinned systemctl executable")
+	directory := flags.String("state-dir", defaultGuardDirectory, "guard state directory")
 	if err := flags.Parse(args); err != nil || flags.NArg() == 0 {
 		return 2
 	}
-	unit, err := normalizeGuardUnit(armed.unit)
-	if err == nil {
-		armed.unit = unit
-		armed.directory, err = appbackup.SafePath(armed.directory, "guard state directory")
-	}
-	if err == nil {
-		err = os.MkdirAll(armed.directory, 0o700)
-	}
-	if err == nil {
-		err = statefile.EnsureRealDirectory(armed.directory)
+	armed, err := openGuard(*unit, *directory, *systemctl)
+	// The timer that fires does not ask systemd for anything.
+	if err == nil && flags.Arg(0) != "fired" {
+		_, err = statefile.SafePath(*systemctl, "guard systemctl executable")
 	}
 	var result any
 	if err == nil {
-		if flags.Arg(0) != "fired" {
-			armed.systemctl, err = appbackup.SafePath(armed.systemctl, "guard systemctl executable")
-		}
-	}
-	if err == nil {
-		result, err = armed.command(ctx, flags.Args(), stderr)
+		result, err = runGuardVerb(ctx, *armed, flags.Args(), stderr)
 	}
 	if err == nil {
 		err = json.NewEncoder(stdout).Encode(result)

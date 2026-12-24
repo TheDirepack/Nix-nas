@@ -154,7 +154,7 @@ func (set *RecoverySet) AddPart(value string, live bool) error {
 	if !ok || name == "" {
 		return errors.New("expected NAME=PATH")
 	}
-	path, err := SafePath(path, "recovery set part "+name)
+	path, err := statefile.SafePath(path, "recovery set part "+name)
 	set.Parts = append(set.Parts, recoveryPart{Name: name, Path: path, Live: live})
 	return err
 }

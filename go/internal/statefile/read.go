@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"syscall"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
 func ReadDescriptor(path string, descriptor any) error {
@@ -74,4 +76,13 @@ func Decode(path string, required bool, state any) ([]byte, error) {
 		return nil, fmt.Errorf("unable to read state file %s: %w", path, err)
 	}
 	return raw, nil
+}
+
+// SafePath returns value when it is a clean absolute path.
+func SafePath(value, label string) (string, error) {
+	path, err := syspath.NewAbs(value)
+	if err != nil {
+		return "", fmt.Errorf("%s is not a safe absolute path", label)
+	}
+	return path.String(), nil
 }
