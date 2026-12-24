@@ -144,13 +144,3 @@ func Complete(done []string, syncthing bool) (res bool) {
 	}
 	return !syncthing || contains(done, StepSyncthing)
 }
-
-// FinishInterrupted reports a journal that setup may finish from a published
-// completion state: one that was still running, never one stopped for manual
-// recovery or failed.
-//
-// @ ensures res == (status == "pending" || status == "running" || status == "resuming")
-// @ decreases
-func FinishInterrupted(status string) (res bool) {
-	return status == "pending" || status == "running" || status == "resuming"
-}

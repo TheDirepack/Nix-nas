@@ -65,6 +65,14 @@ func (s *Setup) completedSetupReport() (*setupReport, error) {
 	return &report, nil
 }
 
+// planDigestOf reads the plan digest of a journal record; an absent or malformed
+// one is empty, which matches no plan.
+func planDigestOf(record any) string {
+	fields, _ := record.(map[string]any)
+	digest, _ := fields["planDigest"].(string)
+	return digest
+}
+
 func (s *Setup) completionFromJournal() (*setupReport, error) {
 	view, raw, err := s.loadJournal()
 	if err != nil || view == nil {
@@ -72,37 +80,32 @@ func (s *Setup) completionFromJournal() (*setupReport, error) {
 	}
 	journal := opjournal.Attach(s.Cfg.JournalPath, raw)
 	pending, hasPending := raw["pendingCompletion"]
-	final := journal.StepComplete("final-state")
-	if view.Status != "complete" && !hasPending && !final {
-		return nil, nil
-	}
-	if !view.firstRun() {
-		return nil, setupErrorf("Setup completion evidence belongs to another operation; recover it explicitly")
-	}
+	final := journal.StepComplete(firstrunrule.StepFinal)
 	var evidence any
-	switch view.Status {
-	case "complete":
-		if !final {
-			return nil, setupErrorf("Completed first-run journal lacks a final-state checkpoint; recover it explicitly")
-		}
-		evidence = raw["result"]
-	case "pending", "running", "resuming", "reconciled", "failed":
-		evidence = pending
-		if final {
-			evidence = journal.Result("final-state")
-		}
-	default:
+	switch firstrunrule.FindEvidence(view.state(), view.firstRun(), final, hasPending, view.atFinal()) {
+	case firstrunrule.NoEvidence:
+		return nil, nil
+	case firstrunrule.EvidenceForeign:
+		return nil, setupErrorf("Setup completion evidence belongs to another operation; recover it explicitly")
+	case firstrunrule.EvidenceUnproved:
+		return nil, setupErrorf("Completed first-run journal lacks a final-state checkpoint; recover it explicitly")
+	case firstrunrule.EvidenceStopped:
 		return nil, setupErrorf("First-run completion stopped at %q; acknowledge manual recovery before retrying", view.Status)
-	}
-	if view.Status == "failed" && (view.CurrentStep == nil || *view.CurrentStep != "final-state") {
+	case firstrunrule.EvidenceEarly:
 		return nil, setupErrorf("First-run completion stopped before final-state; acknowledge manual recovery before retrying")
+	case firstrunrule.EvidenceResult:
+		evidence = raw["result"]
+	case firstrunrule.EvidenceStep:
+		evidence = journal.Result(firstrunrule.StepFinal)
+	case firstrunrule.EvidencePending:
+		evidence = pending
 	}
 	if value, ok := evidence.(map[string]any); ok {
 		if redacted, _ := value["identityRuntimeToken"].(string); redacted == naslog.Redacted {
 			// The journal redacts the report field by name. Its own step
 			// records only whether installation succeeded, never the token.
-			tokenStep, _ := journal.Result("identity-runtime-token").(map[string]any)
-			if installed, ok := tokenStep["installed"].(bool); ok && journal.StepComplete("identity-runtime-token") {
+			tokenStep, _ := journal.Result(firstrunrule.StepToken).(map[string]any)
+			if installed, ok := tokenStep["installed"].(bool); ok && journal.StepComplete(firstrunrule.StepToken) {
 				value = maps.Clone(value)
 				value["identityRuntimeToken"] = tokensInstalled{Installed: installed}
 				evidence = value
@@ -116,14 +119,12 @@ func (s *Setup) completionFromJournal() (*setupReport, error) {
 		report.Status != "complete" {
 		return nil, setupErrorf("Completed first-run journal does not contain a usable completion report; recover it explicitly")
 	}
-	metadata, _ := raw["metadata"].(map[string]any)
-	digest, _ := metadata["planDigest"].(string)
+	digest := planDigestOf(raw["metadata"])
 	if digest != report.PlanDigest.String() {
 		return nil, setupErrorf("Completed first-run journal contains conflicting plan evidence; recover it explicitly")
 	}
 	if final {
-		step, _ := journal.Result("final-state").(map[string]any)
-		if stepDigest, _ := step["planDigest"].(string); stepDigest != digest {
+		if planDigestOf(journal.Result(firstrunrule.StepFinal)) != digest {
 			return nil, setupErrorf("Completed first-run journal contains conflicting final-state evidence; recover it explicitly")
 		}
 	}
@@ -141,38 +142,22 @@ func (s *Setup) finishInterruptedSetupJournal(report *setupReport) error {
 	if view == nil {
 		return nil
 	}
-	if !view.firstRun() {
-		return setupErrorf("Setup state is complete but %s belongs to another operation; reconcile it", s.Cfg.JournalPath)
-	}
-	metadata, _ := raw["metadata"].(map[string]any)
-	if digest, present := metadata["planDigest"]; present {
-		if value, ok := digest.(string); !ok || value != report.PlanDigest.String() {
-			return setupErrorf("First-run journal does not match the completed setup report; inspect the journal and recover explicitly")
-		}
-	}
-	if view.Status == "complete" {
-		value, _ := raw["result"].(map[string]any)
-		if digest, present := value["planDigest"]; present {
-			if text, ok := digest.(string); !ok || text != report.PlanDigest.String() {
-				return setupErrorf("Completed first-run journal does not match the setup report; recover it explicitly")
-			}
-		}
-		return nil
-	}
-	if !firstrunrule.FinishInterrupted(view.Status) &&
-		view.Status != "reconciled" &&
-		!(view.Status == "failed" && view.CurrentStep != nil && *view.CurrentStep == firstrunrule.StepFinal) {
-		return setupErrorf("Setup state is complete but %s stopped at %q; acknowledge manual recovery before retrying", s.Cfg.JournalPath, view.Status)
-	}
 	journal := opjournal.Attach(s.Cfg.JournalPath, raw)
-	pending, _ := raw["pendingCompletion"].(map[string]any)
-	pendingDigest, _ := pending["planDigest"].(string)
-	if view.Status == "reconciled" || view.Status == "failed" {
-		if _, validDigest := metadata["planDigest"].(string); !validDigest ||
-			(!journal.StepComplete("final-state") && pendingDigest != report.PlanDigest.String() &&
-				(view.CurrentStep == nil || *view.CurrentStep != "final-state")) {
-			return setupErrorf("Acknowledged journal does not match the completed setup report; inspect the journal and recover explicitly")
-		}
+	plan := report.PlanDigest.String()
+	switch firstrunrule.Settle(view.state(), view.firstRun(), planDigestOf(raw["metadata"]) == plan, planDigestOf(raw["result"]) == plan,
+		journal.StepComplete(firstrunrule.StepFinal), planDigestOf(raw["pendingCompletion"]) == plan, view.atFinal()) {
+	case firstrunrule.SettleDone:
+		return nil
+	case firstrunrule.SettleNow:
+		// The code after the switch ends the journal.
+	case firstrunrule.SettleForeign:
+		return setupErrorf("Setup state is complete but %s belongs to another operation; reconcile it", s.Cfg.JournalPath)
+	case firstrunrule.SettleDiffers:
+		return setupErrorf("First-run journal does not match the completed setup report; inspect the journal and recover explicitly")
+	case firstrunrule.SettleStopped:
+		return setupErrorf("Setup state is complete but %s stopped at %q; acknowledge manual recovery before retrying", s.Cfg.JournalPath, view.Status)
+	case firstrunrule.SettleUnproved:
+		return setupErrorf("Acknowledged journal does not match the completed setup report; inspect the journal and recover explicitly")
 	}
 	value, err := toAny(report)
 	if err != nil {
@@ -217,22 +202,18 @@ func (s *Setup) rejectCompletedFirstRun() error {
 	case firstrunrule.StateComplete, firstrunrule.JournalComplete:
 		return setupErrorf("%s", completed)
 	}
-	if view != nil {
-		if view.SchemaVersion != 1 || view.Workflow != Workflow {
-			return setupErrorf("Cannot verify first-run journal safety at %s: unsupported journal identity", s.Cfg.JournalPath)
-		}
-		switch view.Status {
-		case "pending", "running", "resuming", "failed", "manual-recovery-required", "reconciled", "cancelled", "complete":
-		default:
-			return setupErrorf("Cannot verify first-run journal safety at %s: unsupported journal status", s.Cfg.JournalPath)
-		}
-		journal := opjournal.Attach(s.Cfg.JournalPath, raw)
-		_, pendingCompletion := raw["pendingCompletion"]
-		if pendingCompletion || journal.StepComplete(firstrunrule.StepFinal) ||
-			(view.CurrentStep != nil && *view.CurrentStep == firstrunrule.StepFinal) {
-			return setupErrorf("%s", completed)
-		}
+	_, pending := raw["pendingCompletion"]
+	final := view != nil && opjournal.Attach(s.Cfg.JournalPath, raw).StepComplete(firstrunrule.StepFinal)
+	switch firstrunrule.Enter(view != nil, view.state(), view.firstRun(), final, pending, view.atFinal()) {
+	case firstrunrule.EntryForeign:
+		return setupErrorf("Cannot verify first-run journal safety at %s: unsupported journal identity", s.Cfg.JournalPath)
+	case firstrunrule.EntryUnknown:
+		return setupErrorf("Cannot verify first-run journal safety at %s: unsupported journal status", s.Cfg.JournalPath)
+	case firstrunrule.EntryCompleted:
+		return setupErrorf("%s", completed)
+	case firstrunrule.EnterJournal:
 		return nil
+	case firstrunrule.EnterEnrolled:
 	}
 	return s.requireFreshEnrollment()
 }

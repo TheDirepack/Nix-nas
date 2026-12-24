@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -13,6 +12,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/firststartrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournal"
+	"github.com/TheDirepack/Nix-nas/go/internal/opjournalrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 )
@@ -22,8 +22,6 @@ const RecoveryGuidance = "Inspect `sudo nas-setup status` from the console or SS
 	"recovery on Cockpit's First start page or with `sudo nas-setup reconcile-first-run --note ...`, and reload " +
 	"setup. Retrying uses the same administrator and KeePassXC passwords. To start over while no storage " +
 	"exists yet, run `sudo nas-setup abandon-first-run` instead."
-
-var setupJournalStatuses = []string{"pending", "running", "resuming", "failed", "manual-recovery-required", "reconciled"}
 
 type journalUnreadableError struct{ msg string }
 
@@ -110,6 +108,19 @@ func (v *journalView) firstRun() bool {
 	return v != nil && v.SchemaVersion == 1 && v.Workflow == Workflow
 }
 
+// state is the status of the journal; a missing one has none.
+func (v *journalView) state() opjournalrule.State {
+	if v == nil {
+		return opjournalrule.Unknown
+	}
+	return opjournalrule.Parse(v.Status)
+}
+
+// atFinal reports that the final step is the current one.
+func (v *journalView) atFinal() bool {
+	return v != nil && v.CurrentStep != nil && *v.CurrentStep == firstrunrule.StepFinal
+}
+
 // storageStarted reports that this run already mutated the storage, so the
 // configured disks hold its pool and must never be offered for erasure again.
 func (v *journalView) storageStarted() bool {
@@ -169,7 +180,7 @@ func setupJournalBlocker(summary *journalSummary) string {
 	if !summary.firstRun() {
 		return "The first-run journal belongs to another operation or an unsupported version."
 	}
-	if !slices.Contains(setupJournalStatuses, summary.Status) {
+	if opjournalrule.Parse(summary.Status) == opjournalrule.Unknown {
 		return "The first-run journal has an unrecognized status " + strconv.Quote(summary.Status) + "."
 	}
 	if !summary.position().Blocked() {

@@ -3,6 +3,8 @@ package firstrunrule
 import (
 	"strings"
 	"testing"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/opjournalrule"
 )
 
 func allSteps() []string {
@@ -35,12 +37,6 @@ func TestStepRules(t *testing.T) {
 	for _, step := range append(allSteps(), StepSyncthing, StepFinal, "unknown") {
 		if ManualRecovery(step) != manual[step] {
 			t.Errorf("ManualRecovery(%s) = %v", step, !manual[step])
-		}
-	}
-	for status, want := range map[string]bool{"pending": true, "running": true, "resuming": true, "failed": false,
-		"manual-recovery-required": false, "reconciled": false, "complete": false, "": false} {
-		if FinishInterrupted(status) != want {
-			t.Errorf("FinishInterrupted(%q) = %v", status, !want)
 		}
 	}
 }
@@ -134,5 +130,36 @@ func TestAccounts(t *testing.T) {
 	}
 	if AdministratorLinuxGroups != "wheel,nas-administrators,nas-operations" {
 		t.Fatal(AdministratorLinuxGroups)
+	}
+}
+
+// The proofs cover every answer; this pins the ones that recovery depends on.
+func TestCompletionOfAnInterruptedRun(t *testing.T) {
+	const running, failed, reconciled = opjournalrule.Running, opjournalrule.Failed, opjournalrule.Reconciled
+	for _, c := range []struct{ got, want any }{
+		{FindEvidence(running, true, false, false, true), NoEvidence},
+		{FindEvidence(running, false, true, false, true), EvidenceForeign},
+		{FindEvidence(opjournalrule.Complete, true, false, true, false), EvidenceUnproved},
+		{FindEvidence(opjournalrule.Complete, true, true, false, false), EvidenceResult},
+		{FindEvidence(failed, true, false, true, false), EvidenceEarly},
+		{FindEvidence(opjournalrule.Manual, true, false, true, true), EvidenceStopped},
+		{FindEvidence(failed, true, true, true, true), EvidenceStep},
+		{FindEvidence(reconciled, true, false, true, false), EvidencePending},
+		{Settle(running, false, true, true, true, true, true), SettleForeign},
+		{Settle(running, true, false, true, true, true, true), SettleDiffers},
+		{Settle(opjournalrule.Complete, true, true, false, true, true, false), SettleDiffers},
+		{Settle(opjournalrule.Complete, true, true, true, true, false, false), SettleDone},
+		{Settle(failed, true, true, false, true, true, false), SettleStopped},
+		{Settle(reconciled, true, true, false, false, false, false), SettleUnproved},
+		{Settle(running, true, true, false, false, false, false), SettleNow},
+		{Enter(false, opjournalrule.Unknown, false, false, false, false), EnterEnrolled},
+		{Enter(true, running, false, false, false, false), EntryForeign},
+		{Enter(true, opjournalrule.Unknown, true, false, false, false), EntryUnknown},
+		{Enter(true, failed, true, false, false, true), EntryCompleted},
+		{Enter(true, failed, true, false, false, false), EnterJournal},
+	} {
+		if c.got != c.want {
+			t.Errorf("%T: %v, want %v", c.got, c.got, c.want)
+		}
 	}
 }

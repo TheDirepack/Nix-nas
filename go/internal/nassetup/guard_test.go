@@ -129,7 +129,7 @@ func mustUserPanic(name string) Username {
 func TestCrashBetweenStateWriteAndFinalStateRecordStillRecovers(t *testing.T) {
 	s, _, _ := newTestSetup(t)
 	report := completedReport("a")
-	_, err := opjournal.Open(s.Cfg.JournalPath, Workflow, "digest", nil)
+	_, err := opjournal.Open(s.Cfg.JournalPath, Workflow, "digest", map[string]any{"planDigest": report.PlanDigest.String()})
 	mustOK(t, err)
 	mustOK(t, s.finishInterruptedSetupJournal(&report))
 	finished := readJSON(t, s.Cfg.JournalPath)
@@ -248,6 +248,7 @@ func TestCompletedStateWithInterruptedJournalFinishesTheJournal(t *testing.T) {
 	encoded, _ := json.Marshal(report)
 	mustOK(t, os.WriteFile(f.s.Cfg.StatePath, encoded, 0o600))
 	writeJSON(t, f.s.Cfg.JournalPath, journalDocument("running", "final-state", func(d map[string]any) {
+		d["metadata"] = map[string]any{"planDigest": report.PlanDigest.String()}
 		d["steps"] = map[string]any{"final-state": map[string]any{"status": "complete", "result": map[string]any{}}}
 	}))
 	locked := 0
