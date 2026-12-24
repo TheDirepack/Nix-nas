@@ -8,7 +8,6 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 systems=(
   .#nixosConfigurations.nas-qemu.config.system.build.toplevel
   .#checks.x86_64-linux.nas-vm.driver
-  .#checks.x86_64-linux.nas-vm-encrypted.driver
 )
 
 usage() {

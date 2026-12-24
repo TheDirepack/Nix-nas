@@ -15,11 +15,11 @@ import sys
 import time
 
 from selenium import webdriver
-from selenium.common.exceptions import NoSuchElementException, WebDriverException
+from selenium.common.exceptions import StaleElementReferenceException
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 
-from authz import browser, browser_diagnostics, first, login, read_secret, search_roots
+from authz import browser, browser_diagnostics, close_browser, first, login, read_secret, search_roots
 
 
 def open_setup_page(driver: webdriver.Chrome, origin: str) -> WebDriverWait:
@@ -89,12 +89,10 @@ def fill_wizard(
     if encryption.is_selected() != args.encrypt_storage:
         encryption.click()
 
-    try:
-        destructive = first(driver, ["#wizard-destructive"])
-    except NoSuchElementException:
-        destructive = None
-    if destructive is not None and not destructive.is_selected():
-        destructive.click()
+    if args.device:
+        destructive = wait.until(lambda current: first(current, ["#wizard-destructive"]))
+        if not destructive.is_selected():
+            destructive.click()
     click_button("Next")
     click_button("Run setup")
 
@@ -103,11 +101,14 @@ def wait_for_completion(driver: webdriver.Chrome, timeout_seconds: int) -> None:
     deadline = time.monotonic() + timeout_seconds
     while time.monotonic() < deadline:
         alerts = driver.find_elements(By.CSS_SELECTOR, ".pf-v6-c-alert")
-        shown = [
-            (alert.get_attribute("class") or "", alert.text.strip())
-            for alert in alerts
-            if alert.is_displayed() and alert.text.strip()
-        ]
+        try:
+            shown = [
+                (alert.get_attribute("class") or "", alert.text.strip())
+                for alert in alerts
+                if alert.is_displayed() and alert.text.strip()
+            ]
+        except StaleElementReferenceException:
+            continue  # the page rendered again
         errors = [text for classes, text in shown if "pf-m-danger" in classes]
         if errors:
             raise RuntimeError(f"first-start setup failed: {' | '.join(errors)}")
@@ -146,16 +147,10 @@ def main() -> int:
         fill_wizard(driver, wait, args, keepass_password, admin_password)
         wait_for_completion(driver, args.job_timeout_seconds)
     except Exception:
-        try:
-            print(json.dumps(browser_diagnostics(driver), indent=2, sort_keys=True), file=sys.stderr)
-        finally:
-            driver.quit()
+        print(json.dumps(browser_diagnostics(driver), indent=2, sort_keys=True), file=sys.stderr)
         raise
     finally:
-        try:
-            driver.quit()
-        except WebDriverException:
-            pass
+        close_browser(driver)
 
     print("first-run wizard setup completed")
     return 0

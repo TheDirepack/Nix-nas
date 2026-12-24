@@ -8,30 +8,9 @@ AUTHENTIK_PUBLIC_HOST="${NAS_TEST_AUTHENTIK_PUBLIC_HOST:-nas-test.local:8443}"
 CONFIG_DIR="${NAS_CONFIG_DIR:-/var/lib/nas-test/repo}"
 TEST_TIMEOUT="${NAS_TEST_TIMEOUT:-$(nas_vm_ordinary_wait_seconds)}"
 AUTHENTIK_OUTPOST_PORT="${NAS_AUTHENTIK_OUTPOST_PORT:-1022}"
-AUTHENTIK_OUTPOST_PID=""
-AUTHENTIK_OUTPOST_LOG="/run/nas-authentik-vm-outpost.log"
 BROWSER_PORT_FORWARD_PID=""
 BROWSER_PORT_FORWARD_LOG="/run/nas-browser-port-forward.log"
 authz_secret_dir=""
-
-stop_authentik_vm_outpost() {
-  local cleanup_status=0
-  if [[ -n "$AUTHENTIK_OUTPOST_PID" ]] && kill -0 "$AUTHENTIK_OUTPOST_PID" >/dev/null 2>&1; then
-    if nas_vm_stop_process "$AUTHENTIK_OUTPOST_PID" "$(nas_vm_kill_after_seconds)"; then
-      :
-    else
-      cleanup_status=$?
-    fi
-  fi
-  AUTHENTIK_OUTPOST_PID=""
-  if rm -f -- "$AUTHENTIK_OUTPOST_LOG"; then
-    :
-  else
-    local remove_status=$?
-    ((cleanup_status != 0)) || cleanup_status=$remove_status
-  fi
-  return "$cleanup_status"
-}
 
 stop_browser_port_forward() {
   local cleanup_status=0
@@ -127,7 +106,6 @@ on_error() {
   exit "$rc"
 }
 trap on_error ERR
-nas_vm_cleanup_add stop_authentik_vm_outpost
 
 require_commands() {
   local missing=() command
@@ -361,7 +339,7 @@ require_commands \
   curl findmnt firewall-cmd getent git ip jq keepassxc-cli nas-alert nas-cockpit-api nas-managed-services-control \
   nas-identity-sync nas-operation-run nas-secrets nas-setup nas-update nas-ups-init-password \
   nas-zfs-create-encrypted-dataset nas-zfs-export-recovery-key nas-zfs-lock \
-  nas-zfs-mount-check nas-zfs-unlock proxy python3 readlink ss systemctl zfs zpool
+  nas-zfs-mount-check nas-zfs-unlock python3 readlink ss systemctl zfs zpool
 
 # The desired-state authority lives on the ZFS data root. Until first-run
 # storage preparation creates and mounts that pool, the seed unit is
@@ -1027,7 +1005,7 @@ auth_down_response="$(curl --silent --show-error --insecure --output /dev/null \
   -H 'Remote-User: akadmin' -H 'Remote-Groups: nas_admin|application.copyparty.files' \
   "https://$PUBLIC_HOST/shares/" || true)"
 case "$auth_down_response" in
-  4??|5??) : ;;
+  401*|403*|502*|503*|504*) : ;;
   000|"") fail "protected route lost its HTTP boundary while Authentik was unavailable" ;;
   301\ https://"$PUBLIC_HOST"/identity/*|302\ https://"$PUBLIC_HOST"/identity/*|303\ https://"$PUBLIC_HOST"/identity/*|307\ https://"$PUBLIC_HOST"/identity/*|308\ https://"$PUBLIC_HOST"/identity/*|301\ https://"$AUTHENTIK_PUBLIC_HOST"/identity/*|302\ https://"$AUTHENTIK_PUBLIC_HOST"/identity/*|303\ https://"$AUTHENTIK_PUBLIC_HOST"/identity/*|307\ https://"$AUTHENTIK_PUBLIC_HOST"/identity/*|308\ https://"$AUTHENTIK_PUBLIC_HOST"/identity/*) : ;;
   *) fail "protected route returned an invalid denial response while Authentik was unavailable: $auth_down_response" ;;
@@ -1148,7 +1126,7 @@ wait_syncthing_sync_success() {
 }
 rm -f /run/nas-vm-syncthing-lock-held
 nas-operation-run --action vm-syncthing-lock-collision --class runtime -- \
-  sh -c 'touch /run/nas-vm-syncthing-lock-held; sleep 10' &
+  sh -c 'touch /run/nas-vm-syncthing-lock-held; while [ -e /run/nas-vm-syncthing-lock-held ]; do sleep 1; done' &
 sync_lock_holder=$!
 timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
   "$TEST_TIMEOUT" bash -c 'until [[ -e /run/nas-vm-syncthing-lock-held ]]; do sleep 1; done'
@@ -1161,8 +1139,8 @@ while [[ "$(systemctl show nas-syncthing-sync.service --property=ExecMainStatus 
   }
   sleep 1
 done
-wait "$sync_lock_holder"
 rm -f /run/nas-vm-syncthing-lock-held
+wait "$sync_lock_holder"
 wait_syncthing_sync_success
 pass "scheduled Syncthing sync retries runtime-lock contention and recovers"
 if [[ -f /var/lib/syncthing/.config/syncthing/apikey ]]; then
@@ -1237,7 +1215,7 @@ pass "the recovery backup runs, restores in isolation, and is reported"
 
 doctor_status=0
 nas-doctor --json >/tmp/nas-doctor.json || doctor_status=$?
-(( doctor_status <= 2 )) || fail "nas-doctor failed unexpectedly with status $doctor_status"
+(( doctor_status <= 1 )) || { cat /tmp/nas-doctor.json >&2; fail "nas-doctor reports a critical finding"; }
 jq -e '.schemaVersion >= 1 and (.checks | type == "array")' /tmp/nas-doctor.json >/dev/null
 nas-state authorities >/tmp/nas-state-authorities.json
 jq -e '.schemaVersion >= 1 and (.authorities | length > 0)' /tmp/nas-state-authorities.json >/dev/null
@@ -1248,9 +1226,7 @@ wait_active nas-authentik-proxy-outpost.service
 wait_http "http://127.0.0.1:$AUTHENTIK_OUTPOST_PORT/outpost.goauthentik.io/ping"
 nas-state validate /tmp/nas-qemu-state.tar.gz >/tmp/nas-state-validate.json
 jq -e '.schemaVersion >= 1' /tmp/nas-state-validate.json >/dev/null
-diff_status=0
-nas-state diff /tmp/nas-qemu-state.tar.gz --json >/tmp/nas-state-diff.json || diff_status=$?
-(( diff_status <= 2 )) || fail "nas-state diff failed unexpectedly with status $diff_status"
+nas-state diff /tmp/nas-qemu-state.tar.gz --json >/tmp/nas-state-diff.json || { cat /tmp/nas-state-diff.json >&2; fail "the state differs right after its export"; }
 jq -e '.schemaVersion >= 1 and (.authorities | length > 0)' /tmp/nas-state-diff.json >/dev/null
 ! nas-state restore /tmp/nas-qemu-state.tar.gz --confirm-host "$PUBLIC_HOST" >/tmp/nas-state-dry-restore.log 2>&1 || \
   fail "state restore mutated without --apply"

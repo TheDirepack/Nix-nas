@@ -4,9 +4,6 @@ set -Eeuo pipefail
 ZFS_DEVICE="${1:-${NAS_TEST_ZFS_DEVICE:-/dev/vdb}}"
 KEEPASS_PASSWORD="${NAS_TEST_KEEPASS_PASSWORD:-nixos-nas-vm-test-password}"
 TEST_TIMEOUT="${NAS_TEST_TIMEOUT:-$(nas_vm_ordinary_wait_seconds)}"
-SETUP_ENTRYPOINT="${2:-cli}"
-
-[[ "$SETUP_ENTRYPOINT" == cli || "$SETUP_ENTRYPOINT" == api ]] || fail "unknown encrypted setup entrypoint"
 
 on_error() {
   local rc=$?
@@ -27,13 +24,19 @@ trap on_error ERR
 wait_active() {
   local unit=$1
   timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
-    "$TEST_TIMEOUT" bash -c "until systemctl is-active --quiet '$unit'; do sleep 2; done"
+    "$TEST_TIMEOUT" bash -c 'until systemctl is-active --quiet "$1"; do sleep 2; done' _ "$unit" || {
+    systemctl status "$unit" --no-pager >&2 || true
+    fail "timed out waiting for $unit"
+  }
 }
 
 wait_inactive() {
   local unit=$1
   timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
-    "$TEST_TIMEOUT" bash -c "until ! systemctl is-active --quiet '$unit'; do sleep 2; done"
+    "$TEST_TIMEOUT" bash -c 'until ! systemctl is-active --quiet "$1"; do sleep 2; done' _ "$unit" || {
+    systemctl status "$unit" --no-pager >&2 || true
+    fail "timed out waiting for $unit to stop"
+  }
 }
 
 wait_oneshot_completed() {
@@ -199,36 +202,31 @@ fi
 grep -qi 'no longer matches' /tmp/nas-cli-stale-plan.err
 [[ ! -e /var/lib/nas-control-plane/nas-secrets/NAS.kdbx ]] || fail "rejected CLI setup created secrets"
 ! zpool list -H tank >/dev/null 2>&1 || fail "rejected CLI setup created storage"
-if [[ "$SETUP_ENTRYPOINT" == api ]]; then
-  job_submission="$(nas_vm_run_with_secret_stdin "$KEEPASS_PASSWORD" make_setup_payload | \
-    make_setup_api_payload "$plan_digest" | \
-    curl --fail --silent --show-error --max-time 60 -H 'Content-Type: application/json' \
-      --data-binary @- --unix-socket "$setup_sock" "$setup_api/first-run")"
-  job_capability="$(jq -er '.capability | select(test("^[0-9a-f]{48}$"))' <<<"$job_submission")"
-  job_deadline=$((SECONDS + $(nas_vm_timeout_value encryptedFirstRun)))
-  job_status=pending
-  while ((SECONDS < job_deadline)); do
-    if job_result="$(printf 'header = "X-NAS-Setup-Capability: %s"\n' "$job_capability" | \
-      curl --config - --fail --silent --max-time 30 --unix-socket "$setup_sock" "$setup_api/first-start/job")"; then
-      job_status="$(jq -er .status <<<"$job_result")"
-      [[ "$job_status" == complete || "$job_status" == failed ]] && break
-    fi
-    sleep 2
-  done
-  [[ "$job_status" == complete ]] || fail "encrypted API setup did not complete (status $job_status)"
-  jq -e '.result | type == "object"' <<<"$job_result" >/dev/null
-  jq '.result' <<<"$job_result" >/tmp/nas-encrypted-setup.json
-  unset job_submission job_capability
-  pass "fresh encrypted setup API job completed"
-else
-  nas_vm_run_with_secret_stdin "$KEEPASS_PASSWORD" make_setup_payload | \
-    env NAS_SETUP_ALLOW_ROOT=1 timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
-      "$(nas_vm_timeout_value encryptedFirstRun)" nas-setup first-run --config "$plan_path" \
-      --secret-payload-stdin --encrypt-storage --confirm-plan-digest "$plan_digest" \
-      --confirm-storage-device "$ZFS_DEVICE" --allow-destructive-storage >/tmp/nas-encrypted-setup.json
-fi
+job_submission="$(nas_vm_run_with_secret_stdin "$KEEPASS_PASSWORD" make_setup_payload | \
+  make_setup_api_payload "$plan_digest" | \
+  curl --fail-with-body --silent --show-error --max-time 60 -H 'Content-Type: application/json' \
+    --data-binary @- --unix-socket "$setup_sock" "$setup_api/first-run")"
+job_capability="$(jq -er '.capability | select(test("^[0-9a-f]{48}$"))' <<<"$job_submission")"
+job_deadline=$((SECONDS + $(nas_vm_timeout_value encryptedFirstRun)))
+job_status=pending job_result=""
+while ((SECONDS < job_deadline)); do
+  if job_result="$(printf 'header = "X-NAS-Setup-Capability: %s"\n' "$job_capability" | \
+    curl --config - --fail-with-body --silent --show-error --max-time 30 --unix-socket "$setup_sock" \
+      "$setup_api/first-start/job" 2>&1)"; then
+    job_status="$(jq -er .status <<<"$job_result")"
+    [[ "$job_status" == complete || "$job_status" == failed ]] && break
+  fi
+  sleep 2
+done
+[[ "$job_status" == complete ]] || {
+  printf '%s\n' "$job_result" >&2
+  fail "encrypted setup did not complete (status $job_status)"
+}
+jq -e '.result | type == "object"' <<<"$job_result" >/dev/null
+jq '.result' <<<"$job_result" >/tmp/nas-encrypted-setup.json
+unset job_submission job_capability
 jq -e '.status == "complete" and .storage.createdPool == true and .storage.encrypted == true and .localAdministrator.username == "nasadmin"' \
-  /tmp/nas-encrypted-setup.json >/dev/null || fail "encrypted CLI setup did not complete with verification"
+  /tmp/nas-encrypted-setup.json >/dev/null || fail "encrypted setup did not complete with verification"
 wait_oneshot_completed nas-managed-services-authentik-reconcile.service
 [[ "$(systemctl show nas-managed-services-authentik-reconcile.service --property=ConditionResult --value)" == yes ]] || \
   fail "managed Authentik projection was skipped after secret activation"
@@ -238,7 +236,6 @@ nas-managed-services-control status | jq -e '.schemaVersion == 3 and (.services 
 nas-managed-services-control document | jq -e '.document.services | type == "object"' >/dev/null
 pass "nas-managed-services-control reports the seeded V2 authority"
 [[ "$(getent passwd akadmin)" == "" ]] || fail "bootstrap administrator was not retired after first run"
-pass "$SETUP_ENTRYPOINT first start created and activated the encrypted storage stack"
 wait_active nas-protected-services.target
 wait_active nas-zfs-unlock.service
 wait_active nas-zfs-mount-guard.service
@@ -257,8 +254,6 @@ nas-setup status | jq -e '
   .setupState.storage.encrypted == true
 ' >/dev/null
 pass "nas-setup created and activated the encrypted storage stack"
-# The rest does not depend on how first start was submitted; the CLI guest runs it.
-[[ "$SETUP_ENTRYPOINT" == cli ]] || exit 0
 
 ! retry_on_operation_busy run_as_admin nas-zfs-create-encrypted-dataset >/tmp/nas-zfs-create-existing.log 2>&1 || \
   fail "direct encrypted-dataset command recreated an existing encryption root"

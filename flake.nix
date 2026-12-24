@@ -86,9 +86,6 @@
           nas-vm = import ./tests/nixos/integration.nix {
             inherit pkgs self copyparty;
           };
-          nas-vm-encrypted = import ./tests/nixos/encrypted.nix {
-            inherit pkgs self copyparty;
-          };
         };
 
       devShells.x86_64-linux.test =

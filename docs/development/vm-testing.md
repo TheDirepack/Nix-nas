@@ -31,7 +31,7 @@ nix develop .#qemu-test -c ./scripts/qemu-test.sh MODE
 | Mode | Purpose |
 |---|---|
 | `static` | Preflight, flake evaluation, and the builds of `nas-ci-ready` and `nas-qemu`. |
-| `native` | Both NixOS VM tests. The same as `nix build .#checks.x86_64-linux.nas-vm .#checks.x86_64-linux.nas-vm-encrypted -L`. |
+| `native` | The NixOS VM test. The same as `nix build .#checks.x86_64-linux.nas-vm -L`. |
 | `installer` | Installs from the verified official ISO onto an empty disk and runs the whole life of an appliance. |
 | `all` | `static`, `native`, then `installer`. |
 | `persistent-start`, `-test`, `-stop`, `-reset` | What the `vm-*.sh` scripts call. |
@@ -49,7 +49,7 @@ The host needs Linux, `qemu-system-x86_64`, `qemu-img`, `expect`, `bsdtar`, `cur
 | `NAS_QEMU_STATE_DIR` | `state` in the cache directory | Disks and console logs. |
 | `NAS_NIXOS_CHANNEL` | `nixos-26.11` | Channel of the installer. |
 | `NAS_NIXOS_ISO_URL`, `NAS_NIXOS_ISO_SHA256` | from the channel | Another ISO and its checksum. |
-| `NAS_QEMU_MEMORY_MIB`, `NAS_QEMU_CPUS` | `8192`, `2` | Size of the VM. |
+| `NAS_QEMU_MEMORY_MIB`, `NAS_QEMU_CPUS` | `8192`, `4` | Size of the VM. |
 | `NAS_QEMU_OS_DISK_GIB`, `NAS_QEMU_DATA_DISK_GIB` | `64`, `8` | Size of the disks. Run `vm-reset.sh` after a change. |
 | `NAS_QEMU_SSH_PORT`, `NAS_QEMU_HTTPS_PORT` | `2222`, `8443` | Ports on the host. |
 | `NAS_QEMU_HOST_BIND_ADDRESS` | `127.0.0.1` | `0.0.0.0` lets other machines reach the VM. |

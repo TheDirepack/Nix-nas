@@ -211,18 +211,10 @@ jobs:
           printf 'url=%s\nsha256=%s\n' "${checksum_url%.sha256}" "${sha256,,}" >> "$GITHUB_OUTPUT"
 
   integration:
-    name: Full-stack QEMU integration (${{ matrix.vm }})
+    name: NixOS VM test
     needs: [prepare]
     runs-on: ubuntu-24.04
-    timeout-minutes: 355
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - vm: unencrypted
-            check: nas-vm
-          - vm: encrypted
-            check: nas-vm-encrypted
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -232,8 +224,8 @@ jobs:
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - name: Import the prepared build
         run: ./scripts/nix-handoff.sh import "$RUNNER_TEMP/nix-handoff"
-      - name: Run ${{ matrix.vm }} NixOS VM integration
-        run: nix build ".#checks.x86_64-linux.${{ matrix.check }}" --show-trace -L
+      - name: Run the NixOS VM test
+        run: nix build .#checks.x86_64-linux.nas-vm --show-trace -L
 
   # Installs from the official NixOS media and runs the whole life of an appliance.
   installer:
@@ -263,11 +255,11 @@ jobs:
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - name: Import the prepared build
         run: ./scripts/nix-handoff.sh import "$RUNNER_TEMP/nix-handoff"
-      - uses: ./.github/actions/setup-playwright
       - name: Install from the official NixOS media and run the lifecycle
         env:
           NAS_QEMU_HOST_CACHE: "1"
         run: nix develop .#qemu-test -c ./scripts/qemu-test.sh installer
+      - uses: ./.github/actions/setup-playwright
       - name: Browser checks of the installed system
         env:
           NAS_FINAL_VM_EVIDENCE_DIR: ${{ runner.temp }}/final-vm-evidence/initial-install

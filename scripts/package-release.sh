@@ -27,7 +27,7 @@ if git ls-files --stage | grep -v '^100'; then
 fi
 
 version="$(tr -d '[:space:]' < VERSION)"
-# docs/development/artifact-naming.md
+# docs/development/releases.md
 display_version="$version"
 if [[ "$version" =~ ^([0-9]+\.[0-9]+)\.0-alpha\.([0-9]+)$ ]]; then
   display_version="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"

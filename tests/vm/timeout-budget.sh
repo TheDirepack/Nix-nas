@@ -65,21 +65,10 @@ nas_vm_guest_watchdog_seconds() {
   nas_vm_phase_watchdog_seconds phases slackSeconds
 }
 
-nas_vm_encrypted_guest_watchdog_seconds() {
-  nas_vm_phase_watchdog_seconds encryptedPhases encryptedSlackSeconds
-}
-
 nas_vm_integration_timeout_seconds() {
   local guest
   guest=$(nas_vm_guest_watchdog_seconds)
   printf '%s\n' "$((guest + $(nas_vm_timeout_value secretAdversarial) + $(nas_vm_outer_value nativeBoot) + $(nas_vm_outer_value nativeShutdown) + $(nas_vm_outer_value slack)))"
-}
-
-nas_vm_encrypted_timeout_seconds() {
-  local guest
-  guest=$(nas_vm_encrypted_guest_watchdog_seconds)
-  # Both CLI and API guests execute sequentially in the native test driver.
-  printf '%s\n' "$((2 * (guest + $(nas_vm_kill_after_seconds) + $(nas_vm_outer_value nativeBoot) + $(nas_vm_outer_value nativeShutdown)) + $(nas_vm_outer_value slack)))"
 }
 
 nas_vm_installer_timeout_seconds() {
@@ -96,12 +85,4 @@ nas_vm_full_suite_timeout_seconds() {
 # it starts the in-VM full suite, so its outer deadline covers the rebuild too.
 nas_vm_persistent_test_timeout_seconds() {
   printf '%s\n' "$(( $(nas_vm_full_suite_timeout_seconds) + $(nas_vm_timeout_value reconfigureBuild) + $(nas_vm_outer_value slack) ))"
-}
-
-nas_vm_ci_integration_timeout_seconds() {
-  printf '%s\n' "$(( $(nas_vm_integration_timeout_seconds) + $(nas_vm_outer_value ciSetup) ))"
-}
-
-nas_vm_ci_installer_timeout_seconds() {
-  printf '%s\n' "$(( $(nas_vm_installer_timeout_seconds) + $(nas_vm_outer_value ciSetup) ))"
 }

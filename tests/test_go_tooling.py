@@ -164,7 +164,8 @@ class GoToolingTests(unittest.TestCase):
             subprocess.run(
                 command, env={**env, "NAS_GOBRA_RUNTIME": "docker"}, check=True, capture_output=True, text=True
             )
-            call = log.read_text().strip()
+            inspect, call = log.read_text().splitlines()
+            self.assertTrue(inspect.startswith("docker image inspect "), inspect)
             self.assertTrue(call.startswith("docker run "), call)
             self.assertIn("--network=none", call)
             self.assertIn("--config /src/internal/hardening", call)

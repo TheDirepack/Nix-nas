@@ -22,7 +22,7 @@ SSH_PORT="${NAS_QEMU_SSH_PORT:-2222}"
 HTTPS_PORT="${NAS_QEMU_HTTPS_PORT:-8443}"
 HOST_BIND_ADDRESS="${NAS_QEMU_HOST_BIND_ADDRESS:-127.0.0.1}"
 MEMORY_MIB="${NAS_QEMU_MEMORY_MIB:-8192}"
-CPUS="${NAS_QEMU_CPUS:-2}"
+CPUS="${NAS_QEMU_CPUS:-4}"
 OS_DISK_GIB="${NAS_QEMU_OS_DISK_GIB:-64}"
 DATA_DISK_GIB="${NAS_QEMU_DATA_DISK_GIB:-8}"
 BASELINE_SNAPSHOT="nas-test-clean"
@@ -75,7 +75,7 @@ Usage: scripts/qemu-test.sh [static|native|installer|persistent-start|persistent
   all        Run static, native, and installer paths (default).
   clean      Remove cached VM disks, extracted ISO boot files, and logs.
 
-Environment overrides are documented in docs/development/testing.md. Run through the supplied
+Environment overrides are documented in docs/development/vm-testing.md. Run through the supplied
 shell when host dependencies are missing:
   nix develop .#qemu-test -c ./scripts/qemu-test.sh all
 USAGE
@@ -151,7 +151,7 @@ run_static() {
 run_native() {
   need nix
   log "NixOS runNixOSTest full-stack QEMU test"
-  (cd "$ROOT" && nix build .#checks.x86_64-linux.nas-vm .#checks.x86_64-linux.nas-vm-encrypted --show-trace -L)
+  (cd "$ROOT" && nix build .#checks.x86_64-linux.nas-vm --show-trace -L)
 }
 
 download_iso() {
@@ -230,7 +230,7 @@ stage_source_tree() {
   local temporary="$STATE_DIR/.reviewed-source.$$"
   rm -rf "$temporary"
   mkdir -p "$temporary"
-  if ! python3 - "${1:-${NAS_QEMU_SOURCE_ROOT:-$ROOT}}" "$temporary" <<'PYSTAGE'
+  if ! python3 - "$ROOT" "$temporary" <<'PYSTAGE'
 from __future__ import annotations
 
 import json
@@ -350,10 +350,6 @@ for relative in sorted(selected, key=lambda value: value.as_posix()):
     shutil.copyfile(source, target, follow_symlinks=False)
     os.chmod(target, stat.S_IMODE(mode) & 0o777)
 
-(stage / ".nas-source-selection.json").write_text(
-    json.dumps({"policy": policy, "files": sorted(seen)}, sort_keys=True) + "\n",
-    encoding="utf-8",
-)
 PYSTAGE
   then
     rm -rf -- "$temporary"
@@ -451,7 +447,7 @@ run_setup_reboot_e2e() {
 }
 
 wait_for_setup_reboot_e2e() {
-  local ssh_key=$1 pidfile=$2 expected_reboots=1 now deadline result reboots=0
+  local ssh_key=$1 pidfile=$2 expected_reboots=1 now deadline result reboots=0 pid_status
   local -a ssh_args
   mapfile -t ssh_args < <(ssh_options "$ssh_key")
   deadline="$(( $(date +%s) + $(nas_vm_timeout_value setupRebootLifecycle) ))"
@@ -461,7 +457,11 @@ wait_for_setup_reboot_e2e() {
       setup_reboot_failure_diagnostics "$ssh_key"
       die "timed out waiting for the setup reboot E2E report"
     fi
-    if [[ ! -e "$pidfile" ]]; then
+    pid_status=0
+    nas_qemu_pid_from_pidfile "$pidfile" || pid_status=$?
+    ((pid_status != 2)) || die "the pidfile names another process: $pidfile"
+    if ((pid_status != 0)); then
+      rm -f "$pidfile"
       (( reboots < expected_reboots )) || die "installed VM exited after the final setup reboot"
       reboots=$((reboots + 1))
       log "Booting the installed VM after setup reboot $reboots of $expected_reboots"
@@ -488,7 +488,7 @@ sync_source_to_guest() {
   mapfile -t ssh_args < <(ssh_options "$ssh_key")
   log "Refreshing the current worktree inside the running VM"
   set +e
-  tar --exclude=./.nas-source-selection.json -C "$source_stage" -cf - . | \
+  tar -C "$source_stage" -cf - . | \
     ssh "${ssh_args[@]}" \
       -o ServerAliveInterval=15 -o ServerAliveCountMax=20 \
       -p "$SSH_PORT" admin@127.0.0.1 \
@@ -901,11 +901,6 @@ case "$MODE" in
     stop_persistent_vm
     ;;
   persistent-reset) reset_persistent_state ;;
-  stage-source)
-    ensure_cache_dir
-    validate_state_path
-    stage_source_tree "${NAS_QEMU_SOURCE_ROOT:-$ROOT}"
-    ;;
   all) run_static; run_native; run_installer_with_timeout installer ;;
   clean)
     require_cache_marker

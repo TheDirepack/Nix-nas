@@ -47,6 +47,8 @@ nas_qemu_guest_cache_options() {
   NAS_QEMU_GUEST_CACHE_OPTIONS=(
     --option extra-substituters "file://$cache_dir"
     --option extra-trusted-public-keys "$public_key"
+    # Also take the small derivations that nixpkgs prefers to build locally.
+    --option always-allow-substitutes true
   )
   printf 'Using signed read-only host Nix cache at %s\n' "$cache_dir"
 }

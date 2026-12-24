@@ -149,7 +149,8 @@ declare -A unit_seconds=(
   ["negative internal/unlockapi"]=301
   ["negative internal/v2apply"]=327
   ["negative internal/v2policy"]=298
-  ["negative internal/v2service"]=439
+  ["negative internal/v2service"]=995
+  ["negative internal/inputrule"]=313
   ["negative internal/v2request"]=163
 )
 
@@ -345,6 +346,14 @@ if (($#)); then
     fi
   done
   packages=("$@")
+fi
+
+if [[ "$runtime" != native ]] && ! "$runtime" image inspect "$image" >/dev/null 2>&1; then
+  for attempt in 1 2 3; do
+    "$runtime" pull --quiet "$image" >/dev/null && break
+    ((attempt < 3)) || { printf 'gobra-check: could not fetch %s\n' "$image" >&2; exit 1; }
+    sleep 10
+  done
 fi
 
 # run_gobra ROOT LABEL ARGUMENT... replaces "@SRC@" in each argument with the

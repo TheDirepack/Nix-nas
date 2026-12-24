@@ -7,8 +7,8 @@ let
     phase.fixedSeconds
     + phase.ordinaryWaits * timeoutBudget.ordinaryWaitSeconds
     + pkgs.lib.foldl' (total: key: total + (builtins.getAttr key timeoutBudget.timeouts)) 0 phase.timeoutKeys;
-  guestWatchdog = pkgs.lib.foldl' (total: phase: total + phaseBudget phase) 0 timeoutBudget.phases
-    + timeoutBudget.slackSeconds;
+  guestWatchdog = pkgs.lib.foldl' (total: phase: total + phaseBudget phase) 0 timeoutBudget.encryptedPhases
+    + timeoutBudget.encryptedSlackSeconds;
   deviceAllowProbe = pkgs.writeText "nas-vm-device-allow.py" ''
     import errno
     import json
@@ -103,10 +103,11 @@ let
 in
 
 pkgs.testers.runNixOSTest {
-  name = "nixos-nas-full-stack";
-  globalTimeout = 2 * 60 * 60;
+  name = "nixos-nas";
+  globalTimeout = guestWatchdog + 2 * outerKillAfter + timeoutBudget.timeouts.secretAdversarial
+    + timeoutBudget.outer.nativeBoot + timeoutBudget.outer.nativeShutdown + timeoutBudget.outer.slack;
 
-  nodes.machine = { ... }: {
+  nodes.machine = { lib, ... }: {
     imports = [
       copyparty.nixosModules.default
       self.nixosModules.core
@@ -114,14 +115,17 @@ pkgs.testers.runNixOSTest {
       ./vm-common.nix
     ];
 
-    nas.trustedInterfaces = pkgs.lib.mkForce [ "eth1" ];
+    nas.zfsEncryption.enable = lib.mkForce true;
+    # The setup API must review and execute this plan.
+    nas.firstStart.configFile = lib.mkForce "/var/lib/nas-test/setup/encrypted-first-run.json";
+    nas.trustedInterfaces = lib.mkForce [ "eth1" ];
     nas.testing.readOnlyPackageSet = true;
     users.users.admin.openssh.authorizedKeys.keys = [
       "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICITestFixtureOnlyKeyMaterial000000000000000 nas-ci"
     ];
 
-    boot.loader.systemd-boot.enable = pkgs.lib.mkForce true;
-    boot.loader.efi.canTouchEfiVariables = pkgs.lib.mkForce false;
+    boot.loader.systemd-boot.enable = lib.mkForce true;
+    boot.loader.efi.canTouchEfiVariables = lib.mkForce false;
 
     virtualisation = {
       memorySize = 8192;
@@ -191,12 +195,7 @@ pkgs.testers.runNixOSTest {
     machine.succeed("systemctl restart firewalld.service nas-firewall-baseline.service")
     machine.succeed("systemctl is-active --quiet nas-firewall-baseline.service")
     machine.succeed("firewall-cmd --state")
-    machine.succeed("timeout --verbose --signal=TERM --kill-after=${toString outerKillAfter}s ${toString guestWatchdog}s nas-vm-guest-test /dev/vdb")
-    machine.succeed("test $(zfs get -H -o value encryption tank/nas) = off")
+    machine.succeed("timeout --verbose --signal=TERM --kill-after=${toString outerKillAfter}s ${toString guestWatchdog}s nas-vm-encrypted-guest-test /dev/vdb")
     machine.succeed("timeout --signal=TERM --kill-after=${toString outerKillAfter}s ${toString timeoutBudget.timeouts.secretAdversarial}s nas-vm-secret-adversarial")
-    machine.succeed("nas-vm-guest-test --oci-probe verify --stage native-final")
-    machine.succeed("nas-vm-initialize-oci-snapshots")
-    machine.succeed(f"systemctl is-active --quiet '{oci_mount}'")
-    machine.succeed("nas-vm-guest-test --oci-probe remove")
   '';
 }

@@ -76,11 +76,10 @@ Use a browser only when the property needs one. Check status codes, headers and 
 
 ## VM tests
 
-[QEMU and installer tests](vm-testing.md) describes the VMs. Three jobs share `tests/vm/guest-test.sh`:
+[QEMU and installer tests](vm-testing.md) describes the VMs. Two jobs share the work, so no step runs twice:
 
-- **`nas-vm`**: the checks before secrets exist, then the browser setup without encryption, the whole guest suite, and hostile arguments to every installed command.
-- **`nas-vm-encrypted`**: setup with an encrypted dataset through the command line and through the API, interrupted dataset creation, the export of the recovery key, and locking and unlocking.
-- **the installer**: a real installation, the guest suite, a reboot, a configuration that must be refused, a switch and a rollback, a second reboot, and the browser tests against the installed system.
+- **`nas-vm`**: the units before secrets exist; setup of an encrypted dataset through the setup API; interrupted dataset creation; the export of the recovery key; locking and unlocking; and hostile values in the KeePass database.
+- **the installer**: a real installation; setup in the browser without encryption; the guest suite `tests/vm/guest-test.sh`; a reboot; a configuration that must be refused; a switch and a rollback; a second reboot; and the browser tests against the installed system.
 
 `tests/vm/timeout-budget.json` is the only place for time limits. Add a phase or a wait there.
 

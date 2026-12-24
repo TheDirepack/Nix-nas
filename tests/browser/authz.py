@@ -662,7 +662,7 @@ def verify_routes(driver: webdriver.Chrome, expectations: list[RouteExpectation]
             # failures for routes that should be reachable. The reload can
             # involve Authentik and indexing, so keep this bounded but longer
             # than the usual one-second proxy retry window.
-            if not expectation.allowed or result.get("status") not in {401, 403, 502, 503}:
+            if not expectation.allowed or result.get("status") not in {0, 401, 403, 502, 503}:
                 break
             time.sleep(1)
             result = fetch_status(driver, expectation.path)

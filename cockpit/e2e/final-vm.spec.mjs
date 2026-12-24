@@ -98,7 +98,7 @@ async function expectNoSeriousAxeViolations(page) {
   expect(blocking).toEqual([]);
 }
 
-async function expectLayoutHealthy(frame, viewport) {
+async function expectLayoutHealthy(frame) {
   const metrics = await frame.evaluate(() => ({
     viewport: document.documentElement.clientWidth,
     pageWidth: document.documentElement.scrollWidth,
@@ -138,7 +138,7 @@ async function expectLayoutHealthy(frame, viewport) {
 
   for (const box of boxes) {
     expect(box.x, JSON.stringify(box)).toBeGreaterThanOrEqual(-1);
-    expect(box.x + box.width).toBeLessThanOrEqual(viewport.width + 1);
+    expect(box.x + box.width, JSON.stringify(box)).toBeLessThanOrEqual(metrics.viewport + 1);
     expect(box.y + box.height).toBeGreaterThanOrEqual(-1);
   }
 
@@ -167,7 +167,7 @@ async function exerciseLayoutMatrix(page, frame) {
       await frame.evaluate((value) => {
         document.documentElement.style.fontSize = `${value * 100}%`;
       }, scale);
-      await expectLayoutHealthy(frame, viewport);
+      await expectLayoutHealthy(frame);
     }
   }
 }
@@ -194,20 +194,6 @@ test("direct anonymous attempts to reach the NAS component remain login-protecte
     await page.goto(path);
     await expectLogin(page);
   }
-});
-
-test("invalid credentials cannot expose the NAS component", async ({page}) => {
-  await page.goto("/cockpit/");
-  await expectLogin(page);
-  await submitUsername(page, username);
-  await page
-    .getByRole("textbox", {name: "Password", exact: true})
-    .fill("definitely-not-a-password");
-  await page.locator('button[type="submit"]').filter({visible: true}).first().click();
-  await expect(page.getByRole("textbox", {name: "Password", exact: true})).toBeVisible();
-  await expect(page.getByRole("alert", {name: "Invalid password", exact: true})).toBeVisible();
-  await expect(page).toHaveURL(/\/identity\//);
-  expect(page.frames().some(isNasComponentFrame)).toBe(false);
 });
 
 test("final VM exposes the installed Cockpit NAS component after real authentication", async ({

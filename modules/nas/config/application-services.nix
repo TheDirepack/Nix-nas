@@ -27,6 +27,7 @@ let
     copypartyDataDir
     copypartyMountRoot
     copypartyUserConfigDir
+    siteHost
     siteOrigin
     nasCockpitApi
     nasKeepass
@@ -614,7 +615,7 @@ in
     };
     # Vaultwarden reads the hosts file but not mDNS, and it calls Authentik at
     # the public name.
-    networking.hosts = lib.mkIf cfg.vaultwarden.enable { "127.0.0.1" = [ cfg.identity.publicHost ]; };
+    networking.hosts = lib.mkIf cfg.vaultwarden.enable { "127.0.0.1" = [ siteHost ]; };
     systemd.services.vaultwarden = lib.mkIf cfg.vaultwarden.enable {
       requires = [ "nas-zfs-mount-guard.service" ];
       wants = [ "authentik.service" ];

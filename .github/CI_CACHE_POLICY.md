@@ -8,7 +8,7 @@
 | `gobra` | All proofs and their negative controls, in six shards. | |
 | `frontend` | Builds both frontends, compares them with the committed bundles, audits the npm packages, and runs the browser tests against a mocked backend. | |
 | `prepare` | Builds the VM systems, hands them to the VM jobs, and packages the source release as a test. | `checks` |
-| `integration` | The two NixOS VM tests, one with and one without ZFS encryption. | `prepare` |
+| `integration` | The NixOS VM test `nas-vm`, with ZFS encryption. | `prepare` |
 | `installer` | Installs from the official NixOS ISO, reboots, updates, rolls back, and runs the browser tests against the installed system. | `prepare` |
 | `summary` | Fails when a job that this run needs failed or was skipped. | all |
 

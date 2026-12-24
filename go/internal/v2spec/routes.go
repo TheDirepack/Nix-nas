@@ -271,6 +271,9 @@ func checkPublications(services, profiles object, ids []string, claims []v2servi
 	var isolated []publication
 	for _, id := range ids {
 		service := services[id].(object)
+		if service["enabled"] == false {
+			continue
+		}
 		policy := servicePolicy(service, profiles)
 		mode, _ := policy["mode"].(string)
 		if mode == "" {
