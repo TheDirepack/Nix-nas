@@ -23,6 +23,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
+	"github.com/TheDirepack/Nix-nas/go/internal/projection"
 	"github.com/TheDirepack/Nix-nas/go/internal/rootedfs"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
@@ -41,9 +42,9 @@ func (output *applyOutputs) paths() []*string {
 type managedApply struct {
 	compiler.Options
 	output                                           applyOutputs
-	caddy                                            caddyApplyOptions
-	systemd                                          systemdProjectionOptions
-	validators                                       systemdValidationTools
+	caddy                                            projection.CaddyOptions
+	systemd                                          projection.Options
+	validators                                       projection.ValidationTools
 	history, git, budget, group, vlanParent, lanZone string
 	firewalld                                        bool
 	syncDirectory                                    func(string) error
@@ -73,24 +74,24 @@ func defaultManagedApply() managedApply {
 			resticPaths: cmp.Or(os.Getenv("NAS_V2_RESTIC_PATHS"), "/run/nas-control/restic-v2-paths"),
 			firewalld:   cmp.Or(os.Getenv("NAS_V2_FIREWALLD"), "/run/nas-control/firewalld"),
 		},
-		caddy: caddyApplyOptions{
-			executable:       absoluteTool(cmp.Or(os.Getenv("NAS_V2_CADDY_BIN"), "caddy")),
-			upstream:         cmp.Or(os.Getenv("NAS_V2_AUTHENTIK_UPSTREAM"), "127.0.0.1:1022"),
-			authentikPath:    cmp.Or(os.Getenv("NAS_V2_AUTHENTIK_PATH"), "/identity/"),
-			lanHost:          cmp.Or(os.Getenv("NAS_V2_LAN_HOST"), "nas.local"),
-			identityRegistry: cmp.Or(os.Getenv("NAS_V2_IDENTITY_HEADERS"), "/etc/nas-control/identity-headers.json"),
-			proxyPolicy:      cmp.Or(os.Getenv("NAS_V2_PROXY_POLICY"), "/etc/nas-control/proxy-policy.caddy"),
+		caddy: projection.CaddyOptions{
+			Executable:       absoluteTool(cmp.Or(os.Getenv("NAS_V2_CADDY_BIN"), "caddy")),
+			Upstream:         cmp.Or(os.Getenv("NAS_V2_AUTHENTIK_UPSTREAM"), "127.0.0.1:1022"),
+			AuthentikPath:    cmp.Or(os.Getenv("NAS_V2_AUTHENTIK_PATH"), "/identity/"),
+			LanHost:          cmp.Or(os.Getenv("NAS_V2_LAN_HOST"), "nas.local"),
+			IdentityRegistry: cmp.Or(os.Getenv("NAS_V2_IDENTITY_HEADERS"), "/etc/nas-control/identity-headers.json"),
+			ProxyPolicy:      cmp.Or(os.Getenv("NAS_V2_PROXY_POLICY"), "/etc/nas-control/proxy-policy.caddy"),
 		},
-		systemd: systemdProjectionOptions{
-			appRoot:   cmp.Or(os.Getenv("NAS_V2_APP_ROOT"), "/var/lib/nas-control/apps"),
-			systemctl: absoluteTool(cmp.Or(os.Getenv("NAS_V2_SYSTEMCTL_BIN"), "systemctl")),
-			virsh:     absoluteTool(cmp.Or(os.Getenv("NAS_V2_VIRSH_BIN"), "virsh")),
-			podman:    absoluteTool(cmp.Or(os.Getenv("NAS_V2_PODMAN_BIN"), "podman")),
+		systemd: projection.Options{
+			AppRoot:   cmp.Or(os.Getenv("NAS_V2_APP_ROOT"), "/var/lib/nas-control/apps"),
+			Systemctl: absoluteTool(cmp.Or(os.Getenv("NAS_V2_SYSTEMCTL_BIN"), "systemctl")),
+			Virsh:     absoluteTool(cmp.Or(os.Getenv("NAS_V2_VIRSH_BIN"), "virsh")),
+			Podman:    absoluteTool(cmp.Or(os.Getenv("NAS_V2_PODMAN_BIN"), "podman")),
 		},
-		validators: systemdValidationTools{
-			analyzer: absoluteTool(cmp.Or(os.Getenv("NAS_V2_SYSTEMD_ANALYZE_BIN"), "systemd-analyze")),
-			quadlet:  os.Getenv("NAS_V2_QUADLET_GENERATOR_BIN"),
-			libvirt:  os.Getenv("NAS_V2_VIRT_XML_VALIDATE_BIN"),
+		validators: projection.ValidationTools{
+			Analyzer: absoluteTool(cmp.Or(os.Getenv("NAS_V2_SYSTEMD_ANALYZE_BIN"), "systemd-analyze")),
+			Quadlet:  os.Getenv("NAS_V2_QUADLET_GENERATOR_BIN"),
+			Libvirt:  os.Getenv("NAS_V2_VIRT_XML_VALIDATE_BIN"),
 		},
 		history:    os.Getenv("NAS_V2_HISTORY_REPOSITORY"),
 		git:        cmp.Or(os.Getenv("NAS_V2_GIT_BIN"), "git"),
@@ -137,13 +138,13 @@ func (options managedApply) readApplied() (*unitplan.State, error) {
 // applies refuse a change that breaks an application, but still leave out the
 // ones that the boot could not start.
 func (options *managedApply) tolerate(applied *unitplan.State) appspec.Tolerate {
-	options.systemd.skipped = map[string]string{}
-	options.systemd.tolerated = func(id string) bool { return applied == nil || applied.Skipped[id] != "" }
+	options.systemd.Skipped = map[string]string{}
+	options.systemd.Tolerated = func(id string) bool { return applied == nil || applied.Skipped[id] != "" }
 	return func(id string, reason error) bool {
-		if !options.systemd.tolerated(id) {
+		if !options.systemd.Tolerated(id) {
 			return false
 		}
-		options.systemd.skipped[id] = reason.Error()
+		options.systemd.Skipped[id] = reason.Error()
 		return true
 	}
 }
@@ -221,7 +222,7 @@ func serviceStorageDirectories(effective map[string]any, root string) ([]string,
 }
 
 func collectApplyFiles(ctx context.Context, options managedApply, effective map[string]any) ([]rootedfs.File, error) {
-	file, err := projectionJSONFile(options.output.effective, 0o640, effective)
+	file, err := projection.JSONFile(options.output.effective, 0o640, effective)
 	if err != nil {
 		return nil, err
 	}
@@ -238,18 +239,18 @@ func collectApplyFiles(ctx context.Context, options managedApply, effective map[
 		return nil, errors.New("desired state requires V2 firewalld policy, but this apply transaction has no firewalld projection")
 	}
 	caddyOptions := options.caddy
-	caddyOptions.output = options.output.caddy
-	caddy, err := applyCaddyProjection(ctx, file.Data, caddyOptions)
+	caddyOptions.Output = options.output.caddy
+	caddy, err := projection.CaddyFile(ctx, file.Data, caddyOptions)
 	if err != nil {
 		return nil, err
 	}
-	portal, err := applyPortalProjection(file.Data, options.output.portal)
+	portal, err := projection.PortalFile(file.Data, options.output.portal)
 	if err != nil {
 		return nil, err
 	}
 	files = append(files, caddy, portal)
 
-	bound, err := bindVLANParent(effective, options.vlanParent)
+	bound, err := projection.BindVLANParent(effective, options.vlanParent)
 	if err != nil {
 		return nil, err
 	}
@@ -258,19 +259,19 @@ func collectApplyFiles(ctx context.Context, options managedApply, effective map[
 		return nil, err
 	}
 	systemdOptions := options.systemd
-	systemdOptions.output = options.output.systemd
-	systemd, err := applySystemdProjection(ctx, bound, boundNetwork, systemdOptions, options.validators, options.firewalld)
+	systemdOptions.Output = options.output.systemd
+	systemd, err := projection.SystemdFiles(ctx, bound, boundNetwork, systemdOptions, options.validators, options.firewalld)
 	if err != nil {
 		return nil, err
 	}
 	files = append(files, systemd...)
-	backup, err := applyBackupProjection(file.Data, options.output.inventory, options.output.resticPaths)
+	backup, err := projection.BackupFiles(file.Data, options.output.inventory, options.output.resticPaths)
 	if err != nil {
 		return nil, err
 	}
 	files = append(files, backup...)
 	if options.firewalld {
-		firewall, err := applyFirewalldProjection(network, options.output.firewalld, options.lanZone)
+		firewall, err := projection.FirewalldFiles(network, options.output.firewalld, options.lanZone)
 		if err != nil {
 			return nil, err
 		}
@@ -289,11 +290,11 @@ func (options managedApply) publish(ctx context.Context, effective, plan map[str
 		}
 		compatibility[*path] = relative
 	}
-	storage, err := serviceStorageDirectories(effective, options.systemd.appRoot)
+	storage, err := serviceStorageDirectories(effective, options.systemd.AppRoot)
 	if err != nil {
 		return err
 	}
-	if err := rootedfs.PrepareStorage(ctx, options.systemd.appRoot, storage); err != nil {
+	if err := rootedfs.PrepareStorage(ctx, options.systemd.AppRoot, storage); err != nil {
 		return err
 	}
 	generations, current := filepath.Join(root, "generations"), filepath.Join(root, "current")
@@ -316,7 +317,7 @@ func (options managedApply) publish(ctx context.Context, effective, plan map[str
 	if err != nil {
 		return err
 	}
-	planFile, err := projectionJSONFile(options.output.plan, 0o640, plan)
+	planFile, err := projection.JSONFile(options.output.plan, 0o640, plan)
 	if err != nil {
 		return err
 	}
@@ -447,7 +448,7 @@ func runManagedApply(ctx context.Context, args []string, stdout, stderr io.Write
 		fmt.Fprintln(stderr, "nas-v2 apply requires a history repository")
 		return 2
 	}
-	for _, path := range append(options.output.paths(), &options.Spec, &options.Schema, &options.systemd.appRoot, &options.history) {
+	for _, path := range append(options.output.paths(), &options.Spec, &options.Schema, &options.systemd.AppRoot, &options.history) {
 		absolute, err := filepath.Abs(*path)
 		if err != nil {
 			fmt.Fprintf(stderr, "invalid V2 path: %v\n", err)
@@ -457,7 +458,7 @@ func runManagedApply(ctx context.Context, args []string, stdout, stderr io.Write
 	}
 	runner, err := os.Executable()
 	if err == nil {
-		options.systemd.runner = cmp.Or(os.Getenv("NAS_V2_RUNNER_BIN"), runner)
+		options.systemd.Runner = cmp.Or(os.Getenv("NAS_V2_RUNNER_BIN"), runner)
 		if group, defined := os.LookupEnv("NAS_V2_GENERATION_READER_GROUP"); defined {
 			options.group = group
 		} else {

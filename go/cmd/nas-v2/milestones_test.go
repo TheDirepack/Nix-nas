@@ -28,7 +28,7 @@ type observedAppliance struct {
 func applied(t *testing.T) *observedAppliance {
 	t.Helper()
 	options, installed := referenceAppliance(t)
-	options.Spec = filepath.Join(filepath.Dir(options.systemd.appRoot), "services.yaml")
+	options.Spec = filepath.Join(filepath.Dir(options.systemd.AppRoot), "services.yaml")
 	files, err := collectApplyFiles(t.Context(), options, installed)
 	if err != nil {
 		t.Fatal(err)

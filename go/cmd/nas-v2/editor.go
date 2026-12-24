@@ -22,6 +22,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/documentrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
+	"github.com/TheDirepack/Nix-nas/go/internal/projection"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
@@ -66,7 +67,7 @@ func compileChange(options compiler.Options, current desiredstate.Snapshot, chan
 		// A GPU that is absent now is reported by the apply.
 		units, err = compiler.CompileAvailable(document, options, true, func(string, error) bool { return true })
 		if err == nil {
-			err = checkUnits(units, cmp.Or(os.Getenv("NAS_V2_APP_ROOT"), appspec.AppRoot))
+			err = projection.CheckUnits(units, cmp.Or(os.Getenv("NAS_V2_APP_ROOT"), appspec.AppRoot))
 		}
 	}
 	if err != nil {

@@ -5,12 +5,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/projection"
 )
 
 func TestCheckSourcesReportsEveryRefusedService(t *testing.T) {
 	options, effective := referenceAppliance(t)
-	root := options.systemd.appRoot
-	if err := checkSources(effective, root); err != nil {
+	root := options.systemd.AppRoot
+	if err := projection.CheckSources(effective, root); err != nil {
 		t.Fatal(err)
 	}
 	for name, content := range map[string]string{
@@ -22,7 +24,7 @@ func TestCheckSourcesReportsEveryRefusedService(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	err := checkSources(effective, root)
+	err := projection.CheckSources(effective, root)
 	for _, want := range []string{`"database"`, "PodmanArgs", `"media"`, `sets "privileged"`, `"sensor"`, "another owner"} {
 		requireRefusal(t, err, want)
 	}

@@ -7,148 +7,19 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"io/fs"
-	"maps"
-	"os"
-	"path/filepath"
-	"slices"
 	"strings"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/libvirt"
-	"github.com/TheDirepack/Nix-nas/go/internal/nativetool"
+	"github.com/TheDirepack/Nix-nas/go/internal/projection"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
-	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
-
-type systemdValidationTools struct {
-	analyzer, quadlet, libvirt string
-}
-
-func stageValidatorFiles(dir *os.Root, files map[string][]byte) error {
-	for _, path := range slices.Sorted(maps.Keys(files)) {
-		name := filepath.Base(path)
-		file, err := dir.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-		if errors.Is(err, os.ErrExist) {
-			return fmt.Errorf("generated unit conflicts with Quadlet output or another staged file: %s", name)
-		}
-		if err != nil {
-			return err
-		}
-		_, err = file.Write(files[path])
-		if err := errors.Join(err, file.Close()); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func validateQuadletSources(ctx context.Context, binary string, sources map[string][]byte, output string) (err error) {
-	if len(sources) == 0 {
-		return nil
-	}
-	if binary == "" {
-		return errors.New("Quadlet projection requires a Podman system generator binary")
-	}
-	dir, err := os.MkdirTemp("", "nas-v2-quadlet-verify-")
-	if err != nil {
-		return err
-	}
-	defer statefile.RemoveTreeInto(&err, dir)
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return err
-	}
-	defer statefile.CloseInto(&err, root)
-	if err := stageValidatorFiles(root, sources); err != nil {
-		return err
-	}
-	args := []string{"--dryrun"}
-	if output != "" {
-		args = []string{output, output, output}
-	}
-	return nativetool.Validate(ctx, binary, "Podman Quadlet generator rejected projection", dir, []string{"QUADLET_UNIT_DIRS=" + dir}, args...)
-}
-
-func verifyStagedUnits(ctx context.Context, tools systemdValidationTools, units, quadlets map[string][]byte) (err error) {
-	if len(units) == 0 && len(quadlets) == 0 {
-		return nil
-	}
-	dir, err := os.MkdirTemp("", "nas-v2-systemd-verify-")
-	if err != nil {
-		return err
-	}
-	defer statefile.RemoveTreeInto(&err, dir)
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return err
-	}
-	defer statefile.CloseInto(&err, root)
-
-	// Verify readiness and activation against the units emitted by the real generator.
-	if err := validateQuadletSources(ctx, tools.quadlet, quadlets, dir); err != nil {
-		return err
-	}
-	if err := stageValidatorFiles(root, units); err != nil {
-		return err
-	}
-	entries, err := fs.ReadDir(root.FS(), ".")
-	if err != nil {
-		return err
-	}
-	args := []string{"verify"}
-	for _, entry := range entries {
-		if !unitplan.IsUnit(entry.Name()) {
-			continue
-		}
-		if !entry.Type().IsRegular() {
-			return fmt.Errorf("generated unit is not a regular file: %s", entry.Name())
-		}
-		args = append(args, filepath.Join(dir, entry.Name()))
-	}
-	if len(args) == 1 {
-		return errors.New("Podman Quadlet generator returned no units")
-	}
-	return nativetool.Validate(ctx, tools.analyzer, "systemd-analyze rejected generated units", dir, nil, args...)
-}
-
-func verifySystemdProjection(ctx context.Context, tools systemdValidationTools, files map[string][]byte, quadletOnly bool) error {
-	units, quadlets := map[string][]byte{}, map[string][]byte{}
-	var domains []string
-	for path, content := range files {
-		switch {
-		case unitplan.IsUnit(path):
-			units[path] = content
-		case unitplan.IsQuadlet(path):
-			quadlets[path] = content
-		case filepath.Base(filepath.Dir(path)) == "vm" && filepath.Ext(path) == ".xml":
-			domains = append(domains, path)
-		}
-	}
-	if quadletOnly {
-		return validateQuadletSources(ctx, tools.quadlet, quadlets, "")
-	}
-	if err := verifyStagedUnits(ctx, tools, units, quadlets); err != nil {
-		return err
-	}
-	slices.Sort(domains)
-	for _, path := range domains {
-		if tools.libvirt == "" {
-			return errors.New("VM projection requires a virt-xml-validate binary")
-		}
-		if err := libvirt.Validate(ctx, tools.libvirt, files[path]); err != nil {
-			return fmt.Errorf("%s: %w", filepath.Base(path), err)
-		}
-	}
-	return nil
-}
 
 func runSystemdValidation(ctx context.Context, args []string, input io.Reader, stderr io.Writer) int {
 	flags := flag.NewFlagSet("systemd-validate", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	var tools systemdValidationTools
-	flags.StringVar(&tools.analyzer, "analyzer", "", "pinned systemd-analyze executable")
-	flags.StringVar(&tools.quadlet, "quadlet", "", "pinned Quadlet generator executable")
-	flags.StringVar(&tools.libvirt, "libvirt", "", "pinned virt-xml-validate executable")
+	var tools projection.ValidationTools
+	flags.StringVar(&tools.Analyzer, "analyzer", "", "pinned systemd-analyze executable")
+	flags.StringVar(&tools.Quadlet, "quadlet", "", "pinned Quadlet generator executable")
+	flags.StringVar(&tools.Libvirt, "libvirt", "", "pinned virt-xml-validate executable")
 	quadletOnly := flags.Bool("quadlet-only", false, "validate Quadlet definitions with the generator in dry-run mode")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
 		return 2
@@ -173,7 +44,7 @@ func runSystemdValidation(ctx context.Context, args []string, input io.Reader, s
 		}
 	}
 	if err == nil {
-		err = verifySystemdProjection(ctx, tools, files, *quadletOnly)
+		err = projection.VerifySystemd(ctx, tools, files, *quadletOnly)
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, err)

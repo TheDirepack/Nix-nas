@@ -1,4 +1,4 @@
-package main
+package projection
 
 import (
 	"encoding/json"
@@ -16,10 +16,104 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/unittext"
 )
 
+// pythonFixture writes files below the source directory of service "demo".
+func pythonFixture(t *testing.T, files ...string) (appRoot, directory string) {
+	t.Helper()
+	appRoot = t.TempDir()
+	directory = filepath.Join(appRoot, "demo", "src")
+	for _, name := range append([]string{"demo.py"}, files...) {
+		path := filepath.Join(directory, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return appRoot, directory
+}
+
+func TestPythonBuildUnitNameIsReserved(t *testing.T) {
+	appRoot, directory := pythonFixture(t)
+	input := strings.NewReplacer("SOURCE", directory).Replace(`{"services":{
+		"demo":{"name":"Demo","runtime":{"type":"python","image":"python:3-slim","source":"SOURCE","uid":1500,"gid":1500,"entrypoint":{"module":"demo"}},"workload":{"kind":"daemon"}},
+		"demo-build":{"name":"Other","runtime":{"type":"oci","image":"example"},"workload":{"kind":"daemon"}}},
+		"derived":{"runtime":{"demo":{"ownerUnit":"nas-v2-demo.service"},"demo-build":{"ownerUnit":"nas-v2-demo-build.service"}}}}`)
+	_, err := ProjectSystemd([]byte(input), Options{Output: t.TempDir(), AppRoot: appRoot})
+	if err == nil || !strings.Contains(err.Error(), "takes the unit name of the image build") {
+		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestReconcileRefusesApplianceUnits(t *testing.T) {
+	for unit, want := range map[string]bool{
+		"demo.service": true, "authentik.service": false, "nas-v2-demo.service": true,
+		"sshd.service": false, "caddy.service": false, "nas-protected-services.target": false, "systemd-logind.service": false,
+	} {
+		if unitplan.Ownable(unit) != want {
+			t.Errorf("reconcileOwnable(%q) = %v", unit, !want)
+		}
+	}
+	for _, field := range []string{"ownedUnits", "startUnits", "stopUnits", "readinessUnits"} {
+		lifecycle := unitplan.Lifecycle{}
+		switch field {
+		case "ownedUnits":
+			lifecycle.OwnedUnits = []string{"sshd.service"}
+		case "startUnits":
+			lifecycle.StartUnits = []string{"caddy.service"}
+		case "stopUnits":
+			lifecycle.StopUnits = []string{"nas-unlock-api.service"}
+		default:
+			lifecycle.ReadinessUnits = []string{"firewalld.service"}
+		}
+		if _, err := lifecycle.Sets(); err == nil {
+			t.Errorf("%s named an appliance unit", field)
+		}
+	}
+	if _, err := (unitplan.Lifecycle{Fingerprints: map[string]string{"sshd.service": "x"}}).Sets(); err == nil {
+		t.Error("fingerprint named an appliance unit")
+	}
+	if _, err := (unitplan.Lifecycle{ReadinessOwners: map[string]string{"nas-v2-ready-demo.service": "sshd.service"}}).Sets(); err == nil {
+		t.Error("readiness owner named an appliance unit")
+	}
+	projector := systemdProjector{}
+	projector.effective.Derived.Runtime = map[string]struct{ OwnerUnit string }{"demo": {"sshd.service"}, "ok": {"demo.service"}}
+	if _, err := projector.owner("demo"); err == nil {
+		t.Error("projection owner was an appliance unit")
+	}
+	if owner, err := projector.owner("ok"); err != nil || owner != "demo.service" {
+		t.Errorf("owner = %q, %v", owner, err)
+	}
+}
+
+func TestProjectionRejectsDuplicateSystemdAndQuadletDestinations(t *testing.T) {
+	for _, target := range []string{"example.service", "example.container"} {
+		t.Run(target, func(t *testing.T) {
+			projector := systemdProjector{
+				files:        map[string][]byte{},
+				links:        map[string]string{},
+				quadletLinks: map[string]string{},
+			}
+			quadlet := strings.HasSuffix(target, ".container")
+			if err := projector.link(target, []byte("first projection"), quadlet); err != nil {
+				t.Fatal(err)
+			}
+			if err := projector.link(target, []byte("second projection"), quadlet); err == nil {
+				t.Fatal("duplicate generated destination was accepted")
+			}
+			for _, contents := range projector.files {
+				if string(contents) != "first projection" {
+					t.Fatalf("duplicate replaced original output: %s", contents)
+				}
+			}
+		})
+	}
+}
+
 // protectedScopeFixture compiles a desired document covering every generated
 // workload adapter, so the protected stop and unlock scope can be checked where
 // each unit is actually rendered.
-func protectedScopeFixture(t *testing.T) (string, systemdProjection) {
+func protectedScopeFixture(t *testing.T) (string, Systemd) {
 	t.Helper()
 	schema, err := compiler.LoadSchema(v2TestFixturePath(t, "NAS_V2_TEST_SCHEMA", "schemas/managed-services-v3.schema.json"))
 	if err != nil {
@@ -62,10 +156,10 @@ services:
 	if err != nil {
 		t.Fatal(err)
 	}
-	projection, err := projectSystemd(raw, systemdProjectionOptions{
-		output: output, appRoot: appRoot, runner: "/run/nas-v2/bin/nas-v2",
-		systemctl: "/usr/bin/systemctl",
-		virsh:     "/run/current-system/sw/bin/virsh",
+	projection, err := ProjectSystemd(raw, Options{
+		Output: output, AppRoot: appRoot, Runner: "/run/nas-v2/bin/nas-v2",
+		Systemctl: "/usr/bin/systemctl",
+		Virsh:     "/run/current-system/sw/bin/virsh",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -118,9 +212,9 @@ func TestVMUnitCarriesTheProtectedScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	projector := systemdProjector{
-		options: systemdProjectionOptions{
-			output: filepath.Join(root, "systemd"), appRoot: appRoot,
-			runner: "/run/nas-v2/bin/nas-v2", virsh: "/run/current-system/sw/bin/virsh",
+		options: Options{
+			Output: filepath.Join(root, "systemd"), AppRoot: appRoot,
+			Runner: "/run/nas-v2/bin/nas-v2", Virsh: "/run/current-system/sw/bin/virsh",
 		},
 		files: map[string][]byte{}, links: map[string]string{}, quadletLinks: map[string]string{},
 		readiness: map[string]string{}, fingerprints: map[string]string{},
@@ -133,7 +227,7 @@ func TestVMUnitCarriesTheProtectedScope(t *testing.T) {
 	if _, err := projector.vmUnit("demo", "nas-v2-demo.service", "Description=Demo VM", nil); err != nil {
 		t.Fatal(err)
 	}
-	rendered := string(projector.files[filepath.Join(projector.options.output, "units", "nas-v2-demo.service")])
+	rendered := string(projector.files[filepath.Join(projector.options.Output, "units", "nas-v2-demo.service")])
 	assertProtectedScope(t, "VM workload", unitSection(rendered, "[Service]"))
 }
 

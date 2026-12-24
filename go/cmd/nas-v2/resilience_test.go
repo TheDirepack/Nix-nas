@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/projection"
 	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
 
@@ -19,8 +20,8 @@ const resilienceInput = `{"services":{
 "derived":{"runtime":{"good":{"ownerUnit":"nas-v2-good.service"},"broken":{"ownerUnit":"nas-v2-broken.target"}}}}`
 
 func TestBrokenApplicationIsLeftOutOnlyWhereItIsTolerated(t *testing.T) {
-	options := systemdProjectionOptions{output: t.TempDir(), appRoot: t.TempDir(), runner: "/bin/nas-v2", systemctl: "/bin/systemctl"}
-	if _, err := projectSystemd([]byte(resilienceInput), options); err == nil || !strings.Contains(err.Error(), `service "broken"`) {
+	options := projection.Options{Output: t.TempDir(), AppRoot: t.TempDir(), Runner: "/bin/nas-v2", Systemctl: "/bin/systemctl"}
+	if _, err := projection.ProjectSystemd([]byte(resilienceInput), options); err == nil || !strings.Contains(err.Error(), `service "broken"`) {
 		t.Fatalf("a change that breaks an application must be refused: %v", err)
 	}
 	for _, tc := range []struct {
@@ -34,7 +35,7 @@ func TestBrokenApplicationIsLeftOutOnlyWhereItIsTolerated(t *testing.T) {
 	} {
 		apply := managedApply{systemd: options}
 		apply.tolerate(tc.applied)
-		projection, err := projectSystemd([]byte(resilienceInput), apply.systemd)
+		projection, err := projection.ProjectSystemd([]byte(resilienceInput), apply.systemd)
 		if (err == nil) != tc.allowed {
 			t.Fatalf("%s: %v", tc.name, err)
 		}

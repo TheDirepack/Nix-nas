@@ -1,4 +1,4 @@
-package main
+package projection
 
 import (
 	"encoding/json"
@@ -52,14 +52,14 @@ services:
 
 const sessionProjectionTarget = "nas-v2-session-agent.target"
 
-func runSessionSystemdProjection(t *testing.T, effective map[string]any, output string) (systemdProjection, error) {
+func runSessionSystemdProjection(t *testing.T, effective map[string]any, output string) (Systemd, error) {
 	t.Helper()
 	raw, err := json.Marshal(effective)
 	if err != nil {
 		t.Fatal(err)
 	}
-	projected, err := projectSystemd(raw, systemdProjectionOptions{
-		output: output, systemctl: "/usr/bin/systemctl", podman: "/usr/bin/podman",
+	projected, err := ProjectSystemd(raw, Options{
+		Output: output, Systemctl: "/usr/bin/systemctl", Podman: "/usr/bin/podman",
 	})
 	if err != nil {
 		return projected, err
@@ -72,7 +72,7 @@ func runSessionSystemdProjection(t *testing.T, effective map[string]any, output 
 	return projected, err
 }
 
-func readSessionProjection(t *testing.T, effective map[string]any, output string) (systemdProjection, podman.SessionDescriptor) {
+func readSessionProjection(t *testing.T, effective map[string]any, output string) (Systemd, podman.SessionDescriptor) {
 	t.Helper()
 	projected, err := runSessionSystemdProjection(t, effective, output)
 	if err != nil {

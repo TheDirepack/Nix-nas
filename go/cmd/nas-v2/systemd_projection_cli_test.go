@@ -12,32 +12,9 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 	"github.com/TheDirepack/Nix-nas/go/internal/compiler"
+	"github.com/TheDirepack/Nix-nas/go/internal/projection"
 	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
-
-func TestProjectionRejectsDuplicateSystemdAndQuadletDestinations(t *testing.T) {
-	for _, target := range []string{"example.service", "example.container"} {
-		t.Run(target, func(t *testing.T) {
-			projector := systemdProjector{
-				files:        map[string][]byte{},
-				links:        map[string]string{},
-				quadletLinks: map[string]string{},
-			}
-			quadlet := strings.HasSuffix(target, ".container")
-			if err := projector.link(target, []byte("first projection"), quadlet); err != nil {
-				t.Fatal(err)
-			}
-			if err := projector.link(target, []byte("second projection"), quadlet); err == nil {
-				t.Fatal("duplicate generated destination was accepted")
-			}
-			for _, contents := range projector.files {
-				if string(contents) != "first projection" {
-					t.Fatalf("duplicate replaced original output: %s", contents)
-				}
-			}
-		})
-	}
-}
 
 // systemdProjectionSpec exercises every runtime family the compiler emits:
 // Python daemons and jobs, a disabled systemd unit, an on-demand OCI service
@@ -168,7 +145,7 @@ func withPythonSources(t *testing.T, input []byte, appRoot string) []byte {
 
 // runSystemdProjectionFixture compiles fixture and runs the CLI against a
 // fresh output root and application root, which holds the Python sources.
-func runSystemdProjectionFixture(t *testing.T, input []byte) (systemdProjection, string, string) {
+func runSystemdProjectionFixture(t *testing.T, input []byte) (projection.Systemd, string, string) {
 	t.Helper()
 	root := t.TempDir()
 	appRoot := t.TempDir()
@@ -177,7 +154,7 @@ func runSystemdProjectionFixture(t *testing.T, input []byte) (systemdProjection,
 		"--runner", "/usr/bin/nas-v2", "--systemctl", "/usr/bin/systemctl",
 		"--virsh", "/usr/bin/virsh", "--podman", "/usr/bin/podman"}
 	raw := projectionOutput(t, 0, string(input), args...)
-	var projection systemdProjection
+	var projection projection.Systemd
 	if err := json.Unmarshal([]byte(raw), &projection); err != nil {
 		t.Fatal(err)
 	}
@@ -711,7 +688,7 @@ func TestSystemdProjectionCLIComposeAndVM(t *testing.T) {
 		"--runner", "/usr/bin/nas-v2", "--systemctl", "/usr/bin/systemctl",
 		"--virsh", "/usr/bin/virsh", "--podman", "/usr/bin/podman"}
 	output := projectionOutput(t, 0, string(raw), args...)
-	var projection systemdProjection
+	var projection projection.Systemd
 	if err := json.Unmarshal([]byte(output), &projection); err != nil {
 		t.Fatal(err)
 	}

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/authentik"
+	"github.com/TheDirepack/Nix-nas/go/internal/projection"
 )
 
 // mutateDocument sets the value at a slash-separated path; a nil value deletes it.
@@ -38,13 +39,13 @@ type fields = map[string]any
 func TestProjectionsRefuseAlteredEffectiveState(t *testing.T) {
 	options, effective := referenceAppliance(t)
 	accept := v2TestExecutable(t, "true")
-	options.validators = systemdValidationTools{analyzer: accept, quadlet: accept, libvirt: accept}
-	options.caddy.executable = accept
+	options.validators = projection.ValidationTools{Analyzer: accept, Quadlet: accept, Libvirt: accept}
+	options.caddy.Executable = accept
 	pristine, err := json.Marshal(effective)
 	if err != nil {
 		t.Fatal(err)
 	}
-	outside, apps := t.TempDir(), options.systemd.appRoot
+	outside, apps := t.TempDir(), options.systemd.AppRoot
 	for _, name := range []string{"database/database.container", "media/compose.yaml", "sensor/domain.xml"} {
 		data, err := os.ReadFile(filepath.Join(apps, name))
 		if err != nil {

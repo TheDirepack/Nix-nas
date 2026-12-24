@@ -2,11 +2,14 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
+	"github.com/TheDirepack/Nix-nas/go/internal/compiler"
 	"github.com/TheDirepack/Nix-nas/go/internal/podman"
 )
 
@@ -78,3 +81,41 @@ func writeProjectionTestTool(t *testing.T, body string) string {
 	}
 	return path
 }
+
+func sessionProjectionFixture(t *testing.T, scope, root, variable string) map[string]any {
+	t.Helper()
+	schema, err := compiler.LoadSchema(v2TestFixturePath(t, "NAS_V2_TEST_SCHEMA", "schemas/managed-services-v3.schema.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	document, err := appspec.Parse(fmt.Appendf(nil, `
+schemaVersion: 3
+storageResources:
+  workspace:
+    path: %[1]s
+    pathTemplate: %[1]s/{%[2]s}
+    scope: %[3]s
+    stateClass: authoritative
+services:
+  agent:
+    name: Coding session
+    workload: {kind: session}
+    runtime: {type: oci, image: example.invalid/agent:1, command: [agent]}
+    storage:
+      - {resource: workspace, mountPath: /workspace, access: write}
+    network:
+      mode: isolated
+      outboundDefault: deny
+      lanAccess: false
+`, root, variable, scope))
+	if err != nil {
+		t.Fatal(err)
+	}
+	effective, err := schema.Compile(document, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return effective
+}
+
+const sessionProjectionTarget = "nas-v2-session-agent.target"

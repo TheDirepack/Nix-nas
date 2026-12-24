@@ -43,11 +43,11 @@ func referenceAppliance(t *testing.T) (managedApply, map[string]any) {
 
 	options := defaultManagedApply()
 	accept := v2TestExecutable(t, "true")
-	options.validators.quadlet = cmp.Or(os.Getenv("NAS_V2_QUADLET_GENERATOR_BIN"), "/usr/lib/systemd/system-generators/podman-system-generator")
-	if _, err := os.Stat(options.validators.quadlet); err != nil {
-		options.validators.quadlet = accept
+	options.validators.Quadlet = cmp.Or(os.Getenv("NAS_V2_QUADLET_GENERATOR_BIN"), "/usr/lib/systemd/system-generators/podman-system-generator")
+	if _, err := os.Stat(options.validators.Quadlet); err != nil {
+		options.validators.Quadlet = accept
 	} else if analyzer, err := exec.LookPath("systemd-analyze"); err == nil {
-		options.validators.analyzer = analyzer
+		options.validators.Analyzer = analyzer
 		units := t.TempDir()
 		for _, name := range []string{"console.service", "foreign.service", "libvirtd.service", "nas-protected-services.target", "nas-managed-services-reconcile.service"} {
 			body := "[Service]\nExecStart=" + accept + "\n"
@@ -61,12 +61,12 @@ func referenceAppliance(t *testing.T) (managedApply, map[string]any) {
 		t.Setenv("SYSTEMD_UNIT_PATH", units+":")
 	}
 	if caddy, err := exec.LookPath("caddy"); err == nil {
-		options.caddy.executable = caddy
+		options.caddy.Executable = caddy
 	}
-	options.systemd.runner = accept
-	options.systemd.systemctl = "/bin/systemctl"
-	options.systemd.podman = "/bin/podman"
-	options.systemd.virsh = "/bin/virsh"
+	options.systemd.Runner = accept
+	options.systemd.Systemctl = "/bin/systemctl"
+	options.systemd.Podman = "/bin/podman"
+	options.systemd.Virsh = "/bin/virsh"
 	snapshot, err := desiredstate.Read(desired)
 	if err != nil {
 		t.Fatal(err)
@@ -118,9 +118,9 @@ func TestReferenceApplianceProjection(t *testing.T) {
 	}
 	fmt.Fprintf(&published, "-- Authentik blueprint --\n%s", blueprint)
 	placeholders := strings.NewReplacer(
-		options.systemd.appRoot, installedApps,
-		filepath.Dir(options.systemd.appRoot), "@ROOT@",
-		options.systemd.runner, "/bin/nas-v2",
+		options.systemd.AppRoot, installedApps,
+		filepath.Dir(options.systemd.AppRoot), "@ROOT@",
+		options.systemd.Runner, "/bin/nas-v2",
 	)
 	got := regexp.MustCompile("[0-9a-f]{64}").ReplaceAllString(placeholders.Replace(published.String()), "@SHA256@")
 

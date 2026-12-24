@@ -1,4 +1,4 @@
-package main
+package projection
 
 import (
 	"encoding/json"
@@ -12,9 +12,9 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/libvirt"
 )
 
-// checkSources applies the admission of every enabled service to its source, so
+// CheckSources applies the admission of every enabled service to its source, so
 // that an update can refuse before it activates.
-func checkSources(effective map[string]any, appRoot string) error {
+func CheckSources(effective map[string]any, appRoot string) error {
 	faults, err := sourceFaults(effective, appRoot)
 	if err != nil {
 		return err
@@ -26,10 +26,10 @@ func checkSources(effective map[string]any, appRoot string) error {
 	return errors.Join(ordered...)
 }
 
-// checkUnits generates the units of every application and discards them. An
+// CheckUnits generates the units of every application and discards them. An
 // edit that no apply can carry out is then refused before it is saved. An
 // application whose source is absent is skipped: the source may follow later.
-func checkUnits(effective map[string]any, appRoot string) error {
+func CheckUnits(effective map[string]any, appRoot string) error {
 	faults, err := sourceFaults(effective, appRoot)
 	if err != nil {
 		return err
@@ -39,10 +39,10 @@ func checkUnits(effective map[string]any, appRoot string) error {
 		return err
 	}
 	const tools = "/run/current-system/sw/bin/"
-	_, err = projectSystemd(raw, systemdProjectionOptions{
-		output: "/run/nas-control/systemd", appRoot: appRoot,
-		runner: tools + "nas-v2", systemctl: tools + "systemctl", virsh: tools + "virsh", podman: tools + "podman",
-		tolerated: func(id string) bool { return faults[id] != nil },
+	_, err = ProjectSystemd(raw, Options{
+		Output: "/run/nas-control/systemd", AppRoot: appRoot,
+		Runner: tools + "nas-v2", Systemctl: tools + "systemctl", Virsh: tools + "virsh", Podman: tools + "podman",
+		Tolerated: func(id string) bool { return faults[id] != nil },
 	})
 	return err
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 	"github.com/TheDirepack/Nix-nas/go/internal/compiler"
+	"github.com/TheDirepack/Nix-nas/go/internal/projection"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
@@ -68,10 +69,10 @@ func runOffline(command string, args []string, input io.Reader, stdout, stderr i
 		effective, err = compiler.Compile(document, options, command != "validate-snapshot")
 	}
 	if err == nil && sources {
-		err = checkSources(effective, appRoot)
+		err = projection.CheckSources(effective, appRoot)
 	}
 	if err == nil && command == "validate" && options.Platform != "" {
-		err = checkUnits(effective, appRoot)
+		err = projection.CheckUnits(effective, appRoot)
 	}
 	if err == nil {
 		output := effective

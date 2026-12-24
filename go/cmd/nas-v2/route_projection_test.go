@@ -13,6 +13,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 	"github.com/TheDirepack/Nix-nas/go/internal/podman"
+	"github.com/TheDirepack/Nix-nas/go/internal/projection"
 	"github.com/TheDirepack/Nix-nas/go/internal/systemd"
 	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
@@ -59,7 +60,7 @@ func TestRouteProjections(t *testing.T) {
 	for before, after := range map[string]string{"{http.request.host}": "{env.SECRET}", "X-Origin": "remote-user", "/run/demo.sock": "/run/../demo.sock", `"authMode":"upstream"`: `"authMode":"identity","requiredCapability":"application.demo.access"`, "ui.example.test": "NAS.local", "/demo/admin/": "/Outpost.goauthentik.io/auth", "application.demo.access": "application.other.access", `"stripPrefix":"/demo"`: `"stripPrefix":"/{file.foo}"`, `"trustedIdentityHeaders":["Remote-User"]`: `"addPrefix":"/a?b"`} {
 		t.Run(before, func(t *testing.T) { projectionOutput(t, 1, strings.Replace(routeFixture, before, after, 1), args...) })
 	}
-	var portal portalProjection
+	var portal projection.PortalProjection
 	raw := projectionOutput(t, 0, routeFixture, "portal-project")
 	if err := json.Unmarshal([]byte(raw), &portal); err != nil || len(portal.Entries) != 2 || portal.Entries[0].URL != "https://ui.example.test/" || portal.Entries[1].URL != "/demo" || !slices.Equal(portal.Entries[1].Access.Groups, []string{"application.demo.access", "nas_admin"}) {
 		t.Fatal(raw, err)
@@ -126,7 +127,7 @@ func TestCompiledExamplesShareActivationAndNetworkTargets(t *testing.T) {
 	root := t.TempDir()
 	raw := projectionOutput(t, 0, effective, "systemd-project", "--output-dir", root,
 		"--systemctl", "/usr/bin/systemctl", "--runner", "/usr/bin/nas-v2")
-	var system systemdProjection
+	var system projection.Systemd
 	if err := json.Unmarshal([]byte(raw), &system); err != nil {
 		t.Fatal(err)
 	}

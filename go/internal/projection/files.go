@@ -1,4 +1,5 @@
-package main
+// Package projection turns the compiled state into every native file of a generation.
+package projection
 
 import (
 	"context"
@@ -33,25 +34,25 @@ func projectionJSON(value any) ([]byte, error) {
 	return append(raw, '\n'), nil
 }
 
-func projectionJSONFile(path string, mode fs.FileMode, value any) (rootedfs.File, error) {
+func JSONFile(path string, mode fs.FileMode, value any) (rootedfs.File, error) {
 	data, err := projectionJSON(value)
 	return rootedfs.File{Path: path, Data: data, Mode: mode}, err
 }
 
-type caddyApplyOptions struct {
-	output, executable, lanHost, upstream, authentikPath string
-	identityRegistry, proxyPolicy                        string
+type CaddyOptions struct {
+	Output, Executable, LanHost, Upstream, AuthentikPath string
+	IdentityRegistry, ProxyPolicy                        string
 }
 
 // readCaddyProjectionPolicy also returns the shared proxy policy, which the
 // generated file needs only for its validation.
-func readCaddyProjectionPolicy(options caddyApplyOptions) (caddy.Policy, []byte, error) {
-	policy := caddy.Policy{Upstream: options.upstream}
-	if !inputrule.Hostname(options.lanHost) || !nativerule.SafeCaddyWord(options.upstream) ||
-		!strings.HasPrefix(options.authentikPath, "/") || !nativerule.SafeDirectiveValue(options.authentikPath) {
+func readCaddyProjectionPolicy(options CaddyOptions) (caddy.Policy, []byte, error) {
+	policy := caddy.Policy{Upstream: options.Upstream}
+	if !inputrule.Hostname(options.LanHost) || !nativerule.SafeCaddyWord(options.Upstream) ||
+		!strings.HasPrefix(options.AuthentikPath, "/") || !nativerule.SafeDirectiveValue(options.AuthentikPath) {
 		return policy, nil, errors.New("invalid appliance hostname, Authentik upstream or Authentik path")
 	}
-	if err := statefile.ReadDescriptor(options.identityRegistry, &policy.IdentityHeaders); err != nil {
+	if err := statefile.ReadDescriptor(options.IdentityRegistry, &policy.IdentityHeaders); err != nil {
 		return policy, nil, err
 	}
 	if len(policy.IdentityHeaders) == 0 || !routerule.Covers(policy.IdentityHeaders) ||
@@ -60,7 +61,7 @@ func readCaddyProjectionPolicy(options caddyApplyOptions) (caddy.Policy, []byte,
 		}) {
 		return policy, nil, errors.New("invalid trusted identity header registry")
 	}
-	sharedPath, err := filepath.EvalSymlinks(options.proxyPolicy)
+	sharedPath, err := filepath.EvalSymlinks(options.ProxyPolicy)
 	if err != nil {
 		return policy, nil, err
 	}
@@ -68,7 +69,7 @@ func readCaddyProjectionPolicy(options caddyApplyOptions) (caddy.Policy, []byte,
 	return policy, shared, err
 }
 
-func applyCaddyProjection(ctx context.Context, raw []byte, config caddyApplyOptions) (rootedfs.File, error) {
+func CaddyFile(ctx context.Context, raw []byte, config CaddyOptions) (rootedfs.File, error) {
 	var state caddy.State
 	if err := json.Unmarshal(raw, &state); err != nil {
 		return rootedfs.File{}, err
@@ -77,30 +78,30 @@ func applyCaddyProjection(ctx context.Context, raw []byte, config caddyApplyOpti
 	if err != nil {
 		return rootedfs.File{}, err
 	}
-	source, err := policy.Render(state, config.lanHost)
+	source, err := policy.Render(state, config.LanHost)
 	if err != nil {
 		return rootedfs.File{}, err
 	}
 	content := []byte(source)
-	if err := caddy.Validate(ctx, config.executable, config.lanHost, shared, content); err != nil {
+	if err := caddy.Validate(ctx, config.Executable, config.LanHost, shared, content); err != nil {
 		return rootedfs.File{}, err
 	}
-	return rootedfs.File{Path: config.output, Data: content, Mode: 0o644}, nil
+	return rootedfs.File{Path: config.Output, Data: content, Mode: 0o644}, nil
 }
 
-func applyPortalProjection(raw []byte, path string) (rootedfs.File, error) {
-	var state portalEffective
+func PortalFile(raw []byte, path string) (rootedfs.File, error) {
+	var state PortalState
 	if err := json.Unmarshal(raw, &state); err != nil {
 		return rootedfs.File{}, err
 	}
-	portal, err := projectPortal(state)
+	portal, err := ProjectPortal(state)
 	if err != nil {
 		return rootedfs.File{}, err
 	}
-	return projectionJSONFile(path, 0o644, portal)
+	return JSONFile(path, 0o644, portal)
 }
 
-func applyBackupProjection(raw []byte, inventory, paths string) ([]rootedfs.File, error) {
+func BackupFiles(raw []byte, inventory, paths string) ([]rootedfs.File, error) {
 	effective, err := appbackup.Decode(raw)
 	if err != nil {
 		return nil, err
@@ -109,14 +110,14 @@ func applyBackupProjection(raw []byte, inventory, paths string) ([]rootedfs.File
 	if err != nil {
 		return nil, err
 	}
-	inventoryFile, err := projectionJSONFile(inventory, 0o640, projection.Inventory)
+	inventoryFile, err := JSONFile(inventory, 0o640, projection.Inventory)
 	if err != nil {
 		return nil, err
 	}
 	return []rootedfs.File{inventoryFile, {Path: paths, Data: []byte(projection.Paths), Mode: 0o640}}, nil
 }
 
-func applyFirewalldProjection(network appmodel.Network, path, zone string) ([]rootedfs.File, error) {
+func FirewalldFiles(network appmodel.Network, path, zone string) ([]rootedfs.File, error) {
 	if !firewalld.SafeZone(zone) {
 		return nil, fmt.Errorf("unsafe firewalld LAN zone name %q", zone)
 	}
@@ -127,14 +128,14 @@ func applyFirewalldProjection(network appmodel.Network, path, zone string) ([]ro
 	if err := projection.AddApplications(network, zone); err != nil {
 		return nil, err
 	}
-	manifest, err := projectionJSONFile(filepath.Join(path, "manifest.json"), 0o640, projection.Manifest())
+	manifest, err := JSONFile(filepath.Join(path, "manifest.json"), 0o640, projection.Manifest())
 	if err != nil {
 		return nil, err
 	}
 	return []rootedfs.File{manifest}, nil
 }
 
-func bindVLANParent(state map[string]any, parent string) ([]byte, error) {
+func BindVLANParent(state map[string]any, parent string) ([]byte, error) {
 	servicesValue := state["services"]
 	services, _ := servicesValue.(map[string]any)
 	networkProfilesValue := state["networkProfiles"]
@@ -177,7 +178,7 @@ func bindVLANParent(state map[string]any, parent string) ([]byte, error) {
 	return json.Marshal(modified)
 }
 
-func augmentV2Networks(projection *systemdProjection, network appmodel.Network, output string, firewall bool) error {
+func augmentV2Networks(projection *Systemd, network appmodel.Network, output string, firewall bool) error {
 	entries, err := podman.ProjectNetworks(network, firewall)
 	if err != nil {
 		return err
@@ -199,14 +200,14 @@ func sortProjectionLinks(links []unitplan.Link) {
 	slices.SortFunc(links, func(a, b unitplan.Link) int { return strings.Compare(a.Target, b.Target) })
 }
 
-func applySourceWatches(ctx context.Context, projection *systemdProjection, networkRaw []byte, options systemdProjectionOptions, analyzer string) error {
+func applySourceWatches(ctx context.Context, projection *Systemd, networkRaw []byte, options Options, analyzer string) error {
 	var state struct {
 		Services map[string]systemd.WatchedService
 	}
 	if err := json.Unmarshal(networkRaw, &state); err != nil {
 		return err
 	}
-	watches, err := systemd.SourceWatches(options.appRoot, state.Services, projection.Manifest.Skipped)
+	watches, err := systemd.SourceWatches(options.AppRoot, state.Services, projection.Manifest.Skipped)
 	if err != nil {
 		return err
 	}
@@ -216,7 +217,7 @@ func applySourceWatches(ctx context.Context, projection *systemdProjection, netw
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(watches)) {
-		path := filepath.Join(options.output, "units", name)
+		path := filepath.Join(options.Output, "units", name)
 		if _, present := projection.Files[path]; present {
 			return fmt.Errorf("duplicate systemd source watch target %q", name)
 		}
@@ -234,7 +235,7 @@ func applySourceWatches(ctx context.Context, projection *systemdProjection, netw
 	return nil
 }
 
-func appendSessionProjection(projection *systemdProjection, sessions []podman.ProjectedSession, output string) error {
+func appendSessionProjection(projection *Systemd, sessions []podman.ProjectedSession, output string) error {
 	manifest := &projection.Manifest
 	for _, entry := range sessions {
 		manifest.OwnedUnits = append(manifest.OwnedUnits, entry.Target)
@@ -263,26 +264,26 @@ func appendSessionProjection(projection *systemdProjection, sessions []podman.Pr
 	return nil
 }
 
-func applySystemdProjection(ctx context.Context, raw []byte, network appmodel.Network, options systemdProjectionOptions,
-	tools systemdValidationTools, firewalld bool) ([]rootedfs.File, error) {
-	projection, err := projectSystemd(raw, options)
+func SystemdFiles(ctx context.Context, raw []byte, network appmodel.Network, options Options,
+	tools ValidationTools, firewalld bool) ([]rootedfs.File, error) {
+	projection, err := ProjectSystemd(raw, options)
 	if err != nil {
 		return nil, err
 	}
-	if err := augmentV2Networks(&projection, network, options.output, firewalld); err != nil {
+	if err := augmentV2Networks(&projection, network, options.Output, firewalld); err != nil {
 		return nil, err
 	}
-	if err := applySourceWatches(ctx, &projection, raw, options, tools.analyzer); err != nil {
+	if err := applySourceWatches(ctx, &projection, raw, options, tools.Analyzer); err != nil {
 		return nil, err
 	}
-	if err := verifySystemdProjection(ctx, tools, projection.Files, false); err != nil {
+	if err := VerifySystemd(ctx, tools, projection.Files, false); err != nil {
 		return nil, err
 	}
 	files := make([]rootedfs.File, 0, len(projection.Files)+1)
 	for _, path := range slices.Sorted(maps.Keys(projection.Files)) {
 		files = append(files, rootedfs.File{Path: path, Data: projection.Files[path], Mode: 0o644})
 	}
-	manifest, err := projectionJSONFile(filepath.Join(options.output, "manifest.json"), 0o644, projection.Manifest)
+	manifest, err := JSONFile(filepath.Join(options.Output, "manifest.json"), 0o644, projection.Manifest)
 	if err != nil {
 		return nil, err
 	}
