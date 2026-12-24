@@ -184,9 +184,9 @@ func TestHostRootFSEscalatesWhenUnprivileged(t *testing.T) {
 		}
 	}
 	want := []string{
-		"sudo -n --preserve-env=NAS_OPERATION_COORDINATION_TOKEN -- nas-setup root-fs mkdir --owner copyparty --group copyparty --mode 2770 /srv/x",
-		"sudo -n --preserve-env=NAS_OPERATION_COORDINATION_TOKEN -- nas-setup root-fs chown --owner nasadmin --group users /srv/x",
-		"sudo -n --preserve-env=NAS_OPERATION_COORDINATION_TOKEN -- nas-setup root-fs clear /srv/x",
+		"sudo -n -- nas-setup root-fs mkdir --owner copyparty --group copyparty --mode 2770 /srv/x",
+		"sudo -n -- nas-setup root-fs chown --owner nasadmin --group users /srv/x",
+		"sudo -n -- nas-setup root-fs clear /srv/x",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("%q", got)

@@ -235,6 +235,11 @@ in
     };
 
     security.sudo.wheelNeedsPassword = true;
+    # nas-setup runs parts of its operation through sudo. They find the lock of
+    # the operation with this token, which must not be an argument.
+    security.sudo.extraConfig = ''
+      Defaults:%wheel env_keep += "NAS_OPERATION_COORDINATION_TOKEN"
+    '';
     boot.kernel.sysctl = {
       "kernel.yama.ptrace_scope" = 2;
       "kernel.kptr_restrict" = 2;
