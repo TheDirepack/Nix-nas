@@ -119,21 +119,6 @@ func checkBudgetRevision(revision, path string) error {
 	return nil
 }
 
-// AppliedStateName is the file next to the generated files that records what
-// the last successful apply started.
-const AppliedStateName = "systemd-reconciled.json"
-
-// readApplied returns the state of the last successful apply since the boot, or
-// nil. The file is absent until the first one succeeds.
-func (options Apply) readApplied() (*unitplan.State, error) {
-	var state unitplan.State
-	raw, err := statefile.Decode(filepath.Join(filepath.Dir(options.Output.Effective), AppliedStateName), false, &state)
-	if err != nil || raw == nil {
-		return nil, err
-	}
-	return &state, nil
-}
-
 // Tolerate decides which applications may be left out. After a boot nothing
 // runs yet, and one application that is broken must not stop the others. Later
 // applies refuse a change that breaks an application, but still leave out the
@@ -281,7 +266,7 @@ func Files(ctx context.Context, options Apply, effective map[string]any) ([]root
 	return files, nil
 }
 
-func (options Apply) publish(ctx context.Context, effective, plan map[string]any, revision, snapshotDigest string, applied *unitplan.State, stderr io.Writer) (err error) {
+func (options Apply) publish(ctx context.Context, effective, plan map[string]any, revision, snapshotDigest string, stderr io.Writer) (err error) {
 	root := filepath.Dir(options.Output.Effective)
 	compatibility := map[string]string{}
 	for _, path := range options.Output.Paths() {
@@ -348,11 +333,7 @@ func (options Apply) publish(ctx context.Context, effective, plan map[string]any
 		return err
 	}
 	published = true
-	keep := applied.GenerationsInUse(generations)
-	if last, _ := generation.Selected(filepath.Join(root, generation.AppliedLink), false); last != "" {
-		keep[filepath.Base(last)] = true
-	}
-	if _, prune := generation.Prune(generations, current, 3, keep); prune != nil {
+	if _, prune := generation.Prune(generations, current, 3); prune != nil {
 		fmt.Fprintf(stderr, "V2 reconcile: post-publication prune deferred: %v\n", prune)
 	}
 	return nil
@@ -382,7 +363,7 @@ func (options Apply) Run(ctx context.Context, stderr io.Writer) (err error) {
 	if err != nil {
 		fmt.Fprintf(stderr, "V2 reconcile: warning: the last applied generation is not confirmed: %v\n", err)
 	}
-	applied, err := options.readApplied()
+	applied, err := generation.ReadApplied(root)
 	if err != nil {
 		return err
 	}
@@ -408,5 +389,5 @@ func (options Apply) Run(ctx context.Context, stderr io.Writer) (err error) {
 		return errors.New("Git history returned an invalid V2 desired revision")
 	}
 	plan["desiredRevision"] = revision
-	return options.publish(ctx, effective, plan, revision, snapshot.Revision(), applied, stderr)
+	return options.publish(ctx, effective, plan, revision, snapshot.Revision(), stderr)
 }

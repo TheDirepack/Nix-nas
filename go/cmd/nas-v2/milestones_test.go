@@ -70,7 +70,7 @@ func applied(t *testing.T) *observedAppliance {
 		t.Fatal(err)
 	}
 	appliance.control = control.Control{Options: options.Options, Effective: filepath.Join(run, "effective.json"),
-		Reconciled: filepath.Join(run, apply.AppliedStateName), Systemctl: systemctl}
+		Reconciled: filepath.Join(run, generation.AppliedState), Systemctl: systemctl}
 	for _, unit := range appliance.state.OwnedUnits {
 		appliance.units[unit] = map[string]string{"LoadState": "loaded", "ActiveState": "inactive", "Result": "success",
 			"ConditionResult": "no", "AssertResult": "no"}

@@ -167,7 +167,7 @@ func runGeneration(args []string, input io.Reader, stdout, stderr io.Writer) int
 			result, err = publication.Publish(nascommon.FsyncDirectory)
 		}
 	case "prune":
-		result, err = generation.Prune(*root, *current, *retain, nil)
+		result, err = generation.Prune(*root, *current, *retain)
 	case "discard":
 		err = generation.Discard(*path, *current)
 	case "select":

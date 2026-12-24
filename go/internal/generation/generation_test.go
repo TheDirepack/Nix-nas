@@ -10,7 +10,6 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/generationrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
-	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
 
 func TestGenerationNameSlots(t *testing.T) {
@@ -159,10 +158,16 @@ func TestPruneKeepsTheGenerationOfLiveUnits(t *testing.T) {
 	if err := os.Symlink(filepath.Join(generations, strings.Repeat("d", 40)), current); err != nil {
 		t.Fatal(err)
 	}
-	live := strings.Repeat("a", 40)
-	state := &unitplan.State{QuadletLinks: map[string]string{"x.container": filepath.Join(generations, live, "systemd/quadlet/x.container")}}
-	removed, err := Prune(generations, current, 1, state.GenerationsInUse(generations))
-	if err != nil || len(removed) != 2 || slices.Contains(removed, filepath.Join(generations, live)) {
-		t.Fatalf("removed %q (%v)", removed, err)
+	live, applied := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	state := `{"quadletLinks":{"x.container":"` + filepath.Join(generations, live, "systemd/quadlet/x.container") + `"}}`
+	if err := os.WriteFile(filepath.Join(root, AppliedState), []byte(state), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(generations, applied), filepath.Join(root, AppliedLink)); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := Prune(generations, current, 1)
+	if want := []string{filepath.Join(generations, strings.Repeat("c", 40))}; err != nil || !slices.Equal(removed, want) {
+		t.Fatalf("removed %q (%v), want %q", removed, err, want)
 	}
 }

@@ -324,9 +324,41 @@ func Discard(path, current string) error {
 	return os.RemoveAll(path)
 }
 
-// Prune removes old generations, except those in use: the names in
-// used are the ones that live units link to and the last applied one.
-func Prune(root, current string, retain int, used unitplan.Set) ([]string, error) {
+// AppliedState is the file next to the current link that records what the last
+// successful apply started.
+const AppliedState = "systemd-reconciled.json"
+
+// ReadApplied returns the state of the last successful apply since the boot, or
+// nil. The file is absent until the first one succeeds.
+func ReadApplied(runtime string) (*unitplan.State, error) {
+	var state unitplan.State
+	raw, err := statefile.Decode(filepath.Join(runtime, AppliedState), false, &state)
+	if err != nil || raw == nil {
+		return nil, err
+	}
+	return &state, nil
+}
+
+// inUse names the generations that a removal would break: the ones that live
+// units link to, and the last applied one.
+func inUse(root, runtime string) (unitplan.Set, error) {
+	state, err := ReadApplied(runtime)
+	if err != nil {
+		return nil, err
+	}
+	used := state.GenerationsInUse(root)
+	last, err := Selected(filepath.Join(runtime, AppliedLink), false)
+	if err != nil {
+		return nil, fmt.Errorf("last applied generation: %w", err)
+	}
+	if last != "" {
+		used[filepath.Base(last)] = true
+	}
+	return used, nil
+}
+
+// Prune removes old generations, except the selected one and those in use.
+func Prune(root, current string, retain int) ([]string, error) {
 	if retain < 1 {
 		return nil, errors.New("generation retention must be at least one")
 	}
@@ -346,6 +378,10 @@ func Prune(root, current string, retain int, used unitplan.Set) ([]string, error
 	canonicalRoot, err = filepath.Abs(canonicalRoot)
 	if err != nil || filepath.Dir(selected) != canonicalRoot {
 		return nil, errors.New("current generation link does not resolve beneath the generation root")
+	}
+	used, err := inUse(root, filepath.Dir(current))
+	if err != nil {
+		return nil, err
 	}
 	entries, err := os.ReadDir(root)
 	if err != nil {
