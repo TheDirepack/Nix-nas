@@ -5,48 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
-	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
-	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
+	"github.com/TheDirepack/Nix-nas/go/internal/unittext"
 )
-
-// sandboxProtectedPrefixes are host paths a sandbox may never make writable or
-// mask with a tmpfs.
-var sandboxProtectedPrefixes = []string{
-	"/run/nas-control",
-	"/run/nas-secrets",
-	"/var/lib/nas-control",
-	"/var/lib/nas-secrets",
-	"/etc/nixos",
-	"/nix/store",
-	"/boot",
-}
-
-// validateSandboxPath rejects mount-option injection, traversal and host
-// control-plane paths in a sandbox writable path or tmpfs mount.
-func validateSandboxPath(label, value string) (string, error) {
-	if !nativerule.SafeSandboxMount(value) {
-		if value == "/" {
-			return "", fmt.Errorf("%s may not be the filesystem root", label)
-		}
-		return "", fmt.Errorf("%s must be absolute without parent traversal or colon", label)
-	}
-	absolute, err := syspath.NewAbs(value)
-	if err != nil {
-		return "", fmt.Errorf("%s must be absolute without parent traversal or colon", label)
-	}
-	path := absolute.String()
-	for _, prefix := range sandboxProtectedPrefixes {
-		if path == prefix || strings.HasPrefix(path, prefix+"/") {
-			return "", fmt.Errorf("%s may not include control-plane path %s", label, path)
-		}
-	}
-	return path, nil
-}
 
 type systemdSchedule struct {
 	Calendar               *string
@@ -80,38 +44,6 @@ func (service systemdService) onDemand() bool {
 	return appmodel.Enabled(service.Managed) && service.Workload.Kind == "daemon" && service.Workload.Activation == "on-demand"
 }
 
-func systemdDescription(value, label string) (string, error) {
-	if !nativerule.SafeDirectiveValue(value) {
-		return "", fmt.Errorf("%s contains a forbidden control character", label)
-	}
-	return strings.ReplaceAll(value, "%", "%%"), nil
-}
-
-func systemdExecutable(value, label string) (string, error) {
-	path, err := syspath.NewAbs(value)
-	if err != nil {
-		return "", fmt.Errorf("%s must be an absolute safe path", label)
-	}
-	return path.String(), nil
-}
-
-func resourceDirectives(resources appmodel.Resources) []string {
-	var lines []string
-	if resources.CPUQuotaPercent != nil {
-		lines = append(lines, "CPUQuota="+strconv.FormatFloat(*resources.CPUQuotaPercent, 'f', -1, 64)+"%")
-	}
-	if resources.MemoryHighBytes.String() != "" {
-		lines = append(lines, "MemoryHigh="+resources.MemoryHighBytes.String())
-	}
-	if resources.MemoryMaxBytes.String() != "" {
-		lines = append(lines, "MemoryMax="+resources.MemoryMaxBytes.String())
-	}
-	if resources.PidsMax.String() != "" {
-		lines = append(lines, "TasksMax="+resources.PidsMax.String())
-	}
-	return lines
-}
-
 func sandboxDirectives(sandbox appmodel.Sandbox) ([]string, error) {
 	if sandbox.Mode == "inherit" {
 		return nil, nil
@@ -125,14 +57,14 @@ func sandboxDirectives(sandbox appmodel.Sandbox) ([]string, error) {
 		lines = append(lines, "ProtectSystem=strict")
 	}
 	for _, value := range sandbox.WritablePaths {
-		path, err := validateSandboxPath("writablePaths entry", value)
+		path, err := unittext.SandboxPath("writablePaths entry", value)
 		if err != nil {
 			return nil, err
 		}
-		lines = append(lines, "ReadWritePaths="+systemdAttachmentQuote(path))
+		lines = append(lines, "ReadWritePaths="+unittext.Quote(path))
 	}
 	for _, mount := range sandbox.Tmpfs {
-		path, err := validateSandboxPath("tmpfs path", mount.Path)
+		path, err := unittext.SandboxPath("tmpfs path", mount.Path)
 		if err != nil {
 			return nil, err
 		}
@@ -140,7 +72,7 @@ func sandboxDirectives(sandbox appmodel.Sandbox) ([]string, error) {
 		if mount.SizeBytes.String() != "" {
 			value += ":size=" + mount.SizeBytes.String()
 		}
-		lines = append(lines, "TemporaryFileSystem="+systemdAttachmentQuote(value))
+		lines = append(lines, "TemporaryFileSystem="+unittext.Quote(value))
 	}
 	added, err := sandbox.Capabilities(false, false)
 	if err != nil {
@@ -184,42 +116,15 @@ func workloadRestart(service systemdService) ([]string, error) {
 	return []string{"Restart=" + restart, appmodel.RestartDelay}, nil
 }
 
-func renderSystemdSections(unit, service []string) []byte {
-	var out []string
-	if len(unit) != 0 {
-		out = append(out, "[Unit]")
-		out = append(out, unit...)
-	}
-	if len(service) != 0 {
-		if len(out) != 0 {
-			out = append(out, "")
-		}
-		out = append(out, "[Service]")
-		out = append(out, service...)
-	}
-	return []byte(strings.Join(out, "\n") + "\n")
-}
-
-// Generate workload owners, their managed timers, activation sockets and Compose
-// runtime units are protected services: they stop with the protected target when
-// secrets are swapped and are skipped while locked. A trigger outside the target
-// could otherwise start its workload, and the workload's dependencies, after a
-// transaction's member stops completed. The target-wanted reconcile restores the
-// expected ones after activation.
-var protectedStackLines = []string{
-	"PartOf=nas-protected-services.target",
-	"ConditionPathExists=/run/nas-secrets/ready",
-}
-
 func renderProjectionTimer(id, owner string, index int, schedule systemdSchedule, managed bool) (string, []byte, error) {
 	name := fmt.Sprintf("nas-v2-timer-%s-%d.timer", id, index)
 	header := []string{"[Unit]", fmt.Sprintf("Description=Managed Services V2 schedule %d for %s", index, id)}
 	if managed {
-		header = append(header, protectedStackLines...)
+		header = append(header, unittext.ProtectedLines...)
 	}
 	lines := append(header, "", "[Timer]", "Unit="+owner)
 	if schedule.Calendar != nil {
-		calendar, err := systemdDescription(*schedule.Calendar, "calendar schedule")
+		calendar, err := unittext.Description(*schedule.Calendar, "calendar schedule")
 		if err != nil {
 			return "", nil, err
 		}

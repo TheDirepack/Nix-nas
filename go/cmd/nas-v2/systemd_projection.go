@@ -16,6 +16,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
+	"github.com/TheDirepack/Nix-nas/go/internal/unittext"
 )
 
 type systemdProjectionOptions struct {
@@ -150,11 +151,11 @@ func (projector *systemdProjector) serviceAttachments(raw json.RawMessage) ([]st
 
 func (projector *systemdProjector) vmUnit(id, owner, description string, dependencies []string) (string, error) {
 	options := projector.options
-	runner, err := systemdExecutable(options.runner, "V2 VM lifecycle binary")
+	runner, err := unittext.Executable(options.runner, "V2 VM lifecycle binary")
 	if err != nil {
 		return "", err
 	}
-	virsh, err := systemdExecutable(options.virsh, fmt.Sprintf("VM service %q virsh binary", id))
+	virsh, err := unittext.Executable(options.virsh, fmt.Sprintf("VM service %q virsh binary", id))
 	if err != nil {
 		return "", err
 	}
@@ -172,12 +173,12 @@ func (projector *systemdProjector) vmUnit(id, owner, description string, depende
 	if err != nil {
 		return "", err
 	}
-	unit := slices.Concat([]string{description}, protectedStackLines, []string{"Requires=libvirtd.service", "After=libvirtd.service"}, dependencies)
+	unit := slices.Concat([]string{description}, unittext.ProtectedLines, []string{"Requires=libvirtd.service", "After=libvirtd.service"}, dependencies)
 	commands := []string{"Type=oneshot", "RemainAfterExit=yes",
-		"ExecStart=" + systemdExecQuote(runner) + " vm-start --config " + systemdExecQuote(descriptor),
-		"ExecStop=" + systemdExecQuote(runner) + " vm-stop --config " + systemdExecQuote(descriptor),
+		"ExecStart=" + unittext.QuoteExec(runner) + " vm-start --config " + unittext.QuoteExec(descriptor),
+		"ExecStop=" + unittext.QuoteExec(runner) + " vm-stop --config " + unittext.QuoteExec(descriptor),
 		"TimeoutStartSec=0", "TimeoutStopSec=240", "NoNewPrivileges=yes", "PrivateTmp=yes", "ProtectHome=yes", "ProtectSystem=strict"}
-	if err := projector.link(owner, renderSystemdSections(unit, commands), false); err != nil {
+	if err := projector.link(owner, unittext.Unit(unit, commands), false); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("%x", sha256.Sum256(vm.XML)), nil
@@ -192,7 +193,7 @@ func (projector *systemdProjector) composeFiles(id, owner string, service system
 		return fmt.Errorf("Compose application %q must be a daemon", id)
 	}
 	project := composeProject{id: id, owner: owner, model: model, state: projector.quadlet, network: projector.network}
-	project.state.UnitLines, project.state.ServiceLines = protectedStackLines, resourceDirectives(service.Resources)
+	project.state.UnitLines, project.state.ServiceLines = unittext.ProtectedLines, unittext.ResourceLines(service.Resources)
 	files, units, err := project.files()
 	if err != nil {
 		return err
@@ -212,7 +213,7 @@ func (projector *systemdProjector) composeFiles(id, owner string, service system
 			projector.start[unit] = true
 		}
 	}
-	name, err := systemdDescription(service.Name, "Compose service name")
+	name, err := unittext.Description(service.Name, "Compose service name")
 	if err != nil {
 		return err
 	}
@@ -220,7 +221,7 @@ func (projector *systemdProjector) composeFiles(id, owner string, service system
 	if err != nil {
 		return err
 	}
-	return projector.link(owner, renderSystemdSections(slices.Concat([]string{"Description=" + name}, protectedStackLines, dependencies), nil), false)
+	return projector.link(owner, unittext.Unit(slices.Concat([]string{"Description=" + name}, unittext.ProtectedLines, dependencies), nil), false)
 }
 
 // pythonBuild adds the image build of a Python application and returns the hash
@@ -242,7 +243,7 @@ func (projector *systemdProjector) pythonBuild(id string, runtime systemdRuntime
 	if err := projector.store(path, []byte(content)); err != nil {
 		return "", err
 	}
-	unit, err := pythonBuildUnit(id, path, source.path, protectedStackLines)
+	unit, err := pythonBuildUnit(id, path, source.path, unittext.ProtectedLines)
 	if err != nil {
 		return "", err
 	}
@@ -259,19 +260,19 @@ func (projector *systemdProjector) runtimeFiles(id, owner string, service system
 	if err != nil {
 		return nil, err
 	}
-	name, err := systemdDescription(service.Name, "service name")
+	name, err := unittext.Description(service.Name, "service name")
 	if err != nil {
 		return nil, err
 	}
 	description := "Description=" + name
-	header := slices.Concat([]string{description}, protectedStackLines, dependencies)
+	header := slices.Concat([]string{description}, unittext.ProtectedLines, dependencies)
 	switch service.Runtime.Type {
 	case "systemd":
 		attachments, err := projector.serviceAttachments(raw)
 		if err != nil {
 			return nil, err
 		}
-		lines := slices.Concat(resourceDirectives(service.Resources), attachments)
+		lines := slices.Concat(unittext.ResourceLines(service.Resources), attachments)
 		if service.Sandbox.Mode == "strict" {
 			sandbox, err := sandboxDirectives(service.Sandbox)
 			if err != nil {
@@ -280,13 +281,13 @@ func (projector *systemdProjector) runtimeFiles(id, owner string, service system
 			lines = append(lines, sandbox...)
 		}
 		if len(dependencies) != 0 || len(lines) != 0 {
-			return extra, projector.link(owner+".d/50-nas-v2.conf", renderSystemdSections(dependencies, lines), false)
+			return extra, projector.link(owner+".d/50-nas-v2.conf", unittext.Unit(dependencies, lines), false)
 		}
 		return extra, nil
 	case "oci", "python", "quadlet":
 		quadlet := projector.quadlet
 		quadlet.UnitLines = header
-		quadlet.ServiceLines = resourceDirectives(service.Resources)
+		quadlet.ServiceLines = unittext.ResourceLines(service.Resources)
 		if service.Workload.Kind == "job" {
 			quadlet.ServiceLines = append([]string{"Type=oneshot"}, quadlet.ServiceLines...)
 		} else if service.Runtime.Type == "oci" {
@@ -350,11 +351,11 @@ func (projector *systemdProjector) readinessUnit(id, owner string, service syste
 			probe.Probes[i].Unit = owner
 		}
 	}
-	runner, err := systemdExecutable(options.runner, "V2 readiness binary")
+	runner, err := unittext.Executable(options.runner, "V2 readiness binary")
 	if err != nil {
 		return "", err
 	}
-	control, err := systemdExecutable(options.systemctl, "systemctl binary")
+	control, err := unittext.Executable(options.systemctl, "systemctl binary")
 	if err != nil {
 		return "", err
 	}
@@ -365,9 +366,9 @@ func (projector *systemdProjector) readinessUnit(id, owner string, service syste
 	ready := appmodel.ReadinessUnit(id)
 	unit := []string{"Description=Managed Services V2 readiness gate for " + id, "Requires=" + owner, "After=" + owner, "PartOf=" + owner}
 	process := []string{"Type=oneshot", fmt.Sprintf("TimeoutStartSec=%d", timeout+10),
-		"ExecStart=" + systemdExecQuote(runner) + " readiness --config " + systemdExecQuote(descriptor) + " --systemctl " + systemdExecQuote(control),
+		"ExecStart=" + unittext.QuoteExec(runner) + " readiness --config " + unittext.QuoteExec(descriptor) + " --systemctl " + unittext.QuoteExec(control),
 		"NoNewPrivileges=yes", "PrivateTmp=yes", "ProtectHome=yes", "ProtectSystem=strict"}
-	if err := projector.link(ready, renderSystemdSections(unit, process), false); err != nil {
+	if err := projector.link(ready, unittext.Unit(unit, process), false); err != nil {
 		return "", err
 	}
 	projector.fingerprints[ready], err = projectionFingerprint(map[string]any{"probe": probe, "runner": runner, "systemctl": control})
@@ -610,7 +611,7 @@ func runSystemdProjection(args []string, input io.Reader, stdout, stderr io.Writ
 		return 2
 	}
 	for _, directory := range []*string{&options.output, &options.appRoot} {
-		path, err := systemdExecutable(*directory, "systemd projection directory")
+		path, err := unittext.Executable(*directory, "systemd projection directory")
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 2

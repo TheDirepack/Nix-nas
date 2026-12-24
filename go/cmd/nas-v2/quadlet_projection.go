@@ -22,6 +22,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
+	"github.com/TheDirepack/Nix-nas/go/internal/unittext"
 )
 
 type quadletProjectionInput struct {
@@ -154,7 +155,7 @@ func quadletCredentialLines(state quadletProjectionInput, service appmodel.Servi
 			if !required {
 				return nil, fmt.Errorf("optional OCI environment credential %q is not representable yet", id)
 			}
-			lines = append(lines, "EnvironmentFile="+systemdExecQuote(source))
+			lines = append(lines, "EnvironmentFile="+unittext.QuoteExec(source))
 		case "file":
 			if !required {
 				return nil, fmt.Errorf("optional OCI file credential %q is not representable yet", id)
@@ -229,7 +230,7 @@ func quadletSandboxLines(sandbox appmodel.Sandbox, isolated bool) ([]string, err
 		lines = append(lines, entry.key+"="+capabilities)
 	}
 	for _, mount := range sandbox.Tmpfs {
-		path, err := validateSandboxPath("tmpfs path", mount.Path)
+		path, err := unittext.SandboxPath("tmpfs path", mount.Path)
 		if err != nil {
 			return nil, err
 		}
@@ -272,7 +273,7 @@ func quadletAcceleratorLines(resources appmodel.Resources) ([]string, error) {
 			if accelerator.Target != nil {
 				return nil, errors.New("CDI accelerator selectors may not declare a device-path target")
 			}
-			lines = append(lines, "PodmanArgs=--device="+systemdAttachmentQuote(accelerator.Device))
+			lines = append(lines, "PodmanArgs=--device="+unittext.Quote(accelerator.Device))
 			continue
 		}
 		source, err := quadletDevicePath(accelerator.Device, "accelerator device")
@@ -374,30 +375,13 @@ func readQuadletSource(appRoot, id, source string) (string, error) {
 	return strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(string(raw)), nil
 }
 
-func renderQuadletSections(unit, container, service []string) string {
-	var lines []string
-	for _, section := range []struct {
-		name   string
-		values []string
-	}{
-		{"Unit", unit}, {"Container", container}, {"Service", service},
-	} {
-		if len(section.values) != 0 {
-			lines = append(lines, "["+section.name+"]")
-			lines = append(lines, section.values...)
-			lines = append(lines, "")
-		}
-	}
-	return strings.Join(lines, "\n")
-}
-
 func quadletCommand(command []string) (string, error) {
 	argv := make([]string, 0, len(command))
 	for _, arg := range command {
 		if !nativerule.SafeDirectiveValue(arg) {
 			return "", errors.New("container command argument contains a forbidden control character")
 		}
-		argv = append(argv, systemdExecQuote(arg))
+		argv = append(argv, unittext.QuoteExec(arg))
 	}
 	return "Exec=" + strings.Join(argv, " "), nil
 }
@@ -420,7 +404,7 @@ func projectQuadlet(state quadletProjectionInput, network appmodel.Network, appR
 		if pull != "missing" && pull != "always" && pull != "never" {
 			return "", errors.New("OCI pull policy is invalid")
 		}
-		container := []string{"Image=" + systemdAttachmentQuote(service.Runtime.Image), "Pull=" + pull}
+		container := []string{"Image=" + unittext.Quote(service.Runtime.Image), "Pull=" + pull}
 		if len(service.Runtime.Command) != 0 {
 			command, err := quadletCommand(service.Runtime.Command)
 			if err != nil {
@@ -428,13 +412,13 @@ func projectQuadlet(state quadletProjectionInput, network appmodel.Network, appR
 			}
 			container = append(container, command)
 		}
-		return renderQuadletSections(state.UnitLines, append(container, policy...), state.ServiceLines), nil
+		return unittext.Quadlet(state.UnitLines, append(container, policy...), state.ServiceLines), nil
 	case "python":
 		container, err := pythonContainerLines(id, service.Runtime.PythonRuntime)
 		if err != nil {
 			return "", err
 		}
-		return renderQuadletSections(state.UnitLines, append(container, policy...), state.ServiceLines), nil
+		return unittext.Quadlet(state.UnitLines, append(container, policy...), state.ServiceLines), nil
 	case "quadlet":
 		text, err := readQuadletSource(appRoot, id, service.Runtime.Source)
 		if err != nil {
@@ -446,7 +430,7 @@ func projectQuadlet(state quadletProjectionInput, network appmodel.Network, appR
 		if !strings.HasSuffix(text, "\n") {
 			text += "\n"
 		}
-		return text + "\n" + renderQuadletSections(state.UnitLines, policy, state.ServiceLines), nil
+		return text + "\n" + unittext.Quadlet(state.UnitLines, policy, state.ServiceLines), nil
 	default:
 		return "", fmt.Errorf("runtime %q is not a Quadlet runtime", service.Runtime.Type)
 	}

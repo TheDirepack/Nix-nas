@@ -18,6 +18,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
+	"github.com/TheDirepack/Nix-nas/go/internal/unittext"
 )
 
 func activationBackend(route appmodel.Route) (string, error) {
@@ -73,11 +74,6 @@ type activationInput struct {
 	DerivedRoutes  []appmodel.Route
 }
 
-func systemdExecQuote(value string) string {
-	// Exec directives expand dollars even inside quotes.
-	return string(nativerule.QuoteUnit(value, true))
-}
-
 func renderActivationRoute(input activationInput, proxyd string, route appmodel.Route) (activationUnits, error) {
 	var out activationUnits
 	if route.AuthMode == "upstream" {
@@ -130,7 +126,7 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectHome=yes
 ProtectSystem=strict
-`, input.Service, route.Route, deps, deps, out.SocketName, systemdExecQuote(proxyd), input.IdleSeconds, systemdExecQuote(backend))
+`, input.Service, route.Route, deps, deps, out.SocketName, unittext.QuoteExec(proxyd), input.IdleSeconds, unittext.QuoteExec(backend))
 	return out, nil
 }
 

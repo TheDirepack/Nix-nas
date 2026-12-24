@@ -11,6 +11,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
+	"github.com/TheDirepack/Nix-nas/go/internal/unittext"
 )
 
 func TestManagedTimersCarryTheProtectedScope(t *testing.T) {
@@ -24,7 +25,7 @@ func TestManagedTimersCarryTheProtectedScope(t *testing.T) {
 		t.Fatalf("timer name = %q", managed)
 	}
 	rendered := strings.SplitN(string(content), "[Timer]", 2)[0]
-	for _, line := range protectedStackLines {
+	for _, line := range unittext.ProtectedLines {
 		if !slices.Contains(strings.Split(rendered, "\n"), line) {
 			t.Errorf("managed timer omitted %q:\n%s", line, rendered)
 		}
@@ -60,7 +61,7 @@ func TestActivationSocketsCarryTheProtectedScope(t *testing.T) {
 	// A listening socket would otherwise accept requests and start the owner's
 	// dependencies while locked; it stops and gates like its owner.
 	socket := strings.SplitN(units[0].Socket, "[Socket]", 2)[0]
-	for _, line := range protectedStackLines {
+	for _, line := range unittext.ProtectedLines {
 		if !slices.Contains(strings.Split(socket, "\n"), line) {
 			t.Errorf("activation socket omitted %q:\n%s", line, units[0].Socket)
 		}
@@ -133,7 +134,7 @@ func unitSection(text, section string) string {
 
 func assertProtectedScope(t *testing.T, label, text string) {
 	t.Helper()
-	for _, line := range protectedStackLines {
+	for _, line := range unittext.ProtectedLines {
 		if !slices.Contains(strings.Split(text, "\n"), line) {
 			t.Errorf("%s omitted %q:\n%s", label, line, text)
 		}

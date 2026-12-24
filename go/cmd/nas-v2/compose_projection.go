@@ -12,6 +12,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
+	"github.com/TheDirepack/Nix-nas/go/internal/unittext"
 )
 
 // composeProject translates one Compose application to Quadlet files. Each
@@ -167,7 +168,7 @@ func (project composeProject) container(name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return renderQuadletSections(unit, slices.Concat(lines, stop, policy), service), nil
+	return unittext.Quadlet(unit, slices.Concat(lines, stop, policy), service), nil
 }
 
 func (project composeProject) awaited(name, condition string) bool {
@@ -216,7 +217,7 @@ func (project composeProject) settings(name string, source composeContainer) ([]
 	if pull == "" {
 		return nil, fmt.Errorf("pull policy %q is not supported", source.PullPolicy)
 	}
-	lines := []string{"Image=" + systemdAttachmentQuote(source.Image), "Pull=" + pull}
+	lines := []string{"Image=" + unittext.Quote(source.Image), "Pull=" + pull}
 	if source.Entrypoint != nil {
 		entrypoint, err := quadletJSON("Entrypoint", source.Entrypoint)
 		if err != nil {
@@ -359,7 +360,7 @@ func quadletPairs(key string, pairs map[string]string) ([]string, error) {
 		if !nativerule.SafeDirectiveValue(pairs[name]) {
 			return nil, fmt.Errorf("invalid %s value for %q", strings.ToLower(key), name)
 		}
-		lines = append(lines, key+"="+systemdExecQuote(name+"="+pairs[name]))
+		lines = append(lines, key+"="+unittext.QuoteExec(name+"="+pairs[name]))
 	}
 	return lines, nil
 }

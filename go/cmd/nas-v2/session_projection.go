@@ -19,6 +19,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
+	"github.com/TheDirepack/Nix-nas/go/internal/unittext"
 )
 
 type projectedSession struct {
@@ -175,7 +176,7 @@ func sessionSandboxArgs(sandbox appmodel.Sandbox, isolated bool) ([]string, erro
 		args = append(args, "--cap-drop", capability)
 	}
 	for _, mount := range sandbox.Tmpfs {
-		path, err := validateSandboxPath("tmpfs path", mount.Path)
+		path, err := unittext.SandboxPath("tmpfs path", mount.Path)
 		if err != nil {
 			return nil, err
 		}
