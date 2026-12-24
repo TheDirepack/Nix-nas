@@ -14,6 +14,7 @@ internal/backuprule evidence Configured Current Either OffAppliance Successful
 internal/cmdexec cmdexec Command.Argv OS.Run OS.run permitsSecretStdin
 internal/cockpitapi auth PeerPolicy.Authorize admit authorityEnd capabilityLive originPermitted sameOrigin surface.serves
 internal/cockpitapi ids NewActionName NewCapability NewDevice NewDevices NewJobID NewNote NewPlanDigest NewServiceID NewSourceOperation NewUpdateOperation
+internal/cockpitgaterule cockpitgaterule Account Both Decide Member Sessions Token
 internal/config config Parse abs newEmail
 internal/firewallrule egress LocalBlocks Reach
 internal/firewallrule firewallrule AdmitAdmin AdmitOther ClaimsManagement ClaimsSensitive Management ParsePort parseNumber

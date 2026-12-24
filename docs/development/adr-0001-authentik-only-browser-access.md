@@ -57,7 +57,7 @@ mode. Caddy's authentication and authorization checks protect access to it.
 
 Implementation authority lives in `application-services.nix`,
 `caddy-bootstrap.nix`, `caddy-helpers.nix`, `appliance-pages.nix`, and
-`go/internal/cockpitgate`. The behavioral Cockpit and Caddy tests cover their boundaries.
+`go/internal/cockpitgate`, whose decisions are in `go/internal/cockpitgaterule`. The behavioral Cockpit and Caddy tests cover their boundaries.
 
 ## Consequences
 

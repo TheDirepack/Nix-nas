@@ -7,6 +7,7 @@ baseline cmd/nas-zfs 96
 baseline internal/backuprule 9
 baseline internal/cmdexec 390
 baseline internal/cockpitapi 12
+baseline internal/cockpitgaterule 15
 baseline internal/config 52
 baseline internal/firewallrule 17
 baseline internal/firstrunrule 58
@@ -45,6 +46,7 @@ negative cmd/nas-zfs 300
 negative internal/backuprule 110
 negative internal/cmdexec 120
 negative internal/cockpitapi 45
+negative internal/cockpitgaterule 90
 negative internal/config 121
 negative internal/firewallrule 211
 negative internal/firstrunrule 369

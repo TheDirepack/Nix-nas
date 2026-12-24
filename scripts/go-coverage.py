@@ -73,6 +73,7 @@ FLOORS = {
     "internal/cmdexec": 85.0,
     "internal/cockpitapi": 80.0,
     "internal/cockpitgate": 90.0,
+    "internal/cockpitgaterule": 100.0,
     "internal/config": 67.0,
     "internal/hardening": 100.0,
     "internal/hostfs": 60.0,
