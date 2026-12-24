@@ -1,4 +1,4 @@
-package main
+package reconcile
 
 import (
 	"os"
@@ -8,6 +8,29 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
+
+func TestGenerationPathDoesNotCountAsAChange(t *testing.T) {
+	root := t.TempDir()
+	var hashes []string
+	for _, name := range []string{"one", "two"} {
+		generation := filepath.Join(root, name)
+		if err := os.MkdirAll(generation, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(generation, "nas-v2-vm.service")
+		if err := os.WriteFile(path, []byte("[Service]\nExecStart=/bin/nas-v2 vm-start --config "+generation+"/descriptors/vm.json\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		hash, err := generatedFileHash(path, []string{filepath.Join(root, "two"), filepath.Join(root, "one")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		hashes = append(hashes, hash)
+	}
+	if hashes[0] != hashes[1] {
+		t.Fatal("the same unit in another generation must not restart its service")
+	}
+}
 
 func TestRuntimeProjectionTargetsAndAffectedUnits(t *testing.T) {
 	for _, tc := range []struct {

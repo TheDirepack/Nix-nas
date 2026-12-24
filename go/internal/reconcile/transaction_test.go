@@ -1,4 +1,4 @@
-package main
+package reconcile
 
 import (
 	"bytes"
@@ -18,19 +18,19 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
 
-func systemdReconcileFixture(t *testing.T, systemctl string) reconcileArgs {
+func systemdReconcileFixture(t *testing.T, systemctl string) Args {
 	t.Helper()
 	root := t.TempDir()
-	args := reconcileArgs{
-		manifest: filepath.Join(root, "manifest.json"), projection: filepath.Join(root, "projection"),
-		state: filepath.Join(root, "state.json"), systemd: filepath.Join(root, "runtime"),
-		quadlet: filepath.Join(root, "quadlet"), systemctl: filepath.Join(root, "systemctl"),
+	args := Args{
+		Manifest: filepath.Join(root, "manifest.json"), Projection: filepath.Join(root, "projection"),
+		State: filepath.Join(root, "state.json"), Systemd: filepath.Join(root, "runtime"),
+		Quadlet: filepath.Join(root, "quadlet"), Systemctl: filepath.Join(root, "systemctl"),
 	}
 	unit := "nas-v2-demo.service"
-	if err := os.Mkdir(args.projection, 0o700); err != nil {
+	if err := os.Mkdir(args.Projection, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	source := filepath.Join(args.projection, unit)
+	source := filepath.Join(args.Projection, unit)
 	if err := os.WriteFile(source, []byte("[Service]\nExecStart=/bin/true\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -46,10 +46,10 @@ func systemdReconcileFixture(t *testing.T, systemctl string) reconcileArgs {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(args.manifest, raw, 0o600); err != nil {
+	if err := os.WriteFile(args.Manifest, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(args.systemctl, []byte("#!/bin/sh\nset -eu\n"+systemctl), 0o700); err != nil {
+	if err := os.WriteFile(args.Systemctl, []byte("#!/bin/sh\nset -eu\n"+systemctl), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	return args
@@ -86,18 +86,18 @@ if [ "$1" = is-active ]; then
     exit "$NAS_TEST_STATUS"
 fi
 `)
-			_, err := reconcileSystemd(t.Context(), args, statefile.WritePrivate)
+			_, err := Run(t.Context(), args, statefile.WritePrivate)
 			if tc.accepted {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if _, err := os.Stat(args.state); err != nil {
+				if _, err := os.Stat(args.State); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.Remove(args.state); err != nil {
+				if err := os.Remove(args.State); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := reconcileSystemd(t.Context(), args, func(string, []byte) error {
+				if _, err := Run(t.Context(), args, func(string, []byte) error {
 					return errors.New("commit failed")
 				}); err == nil || !strings.Contains(err.Error(), "commit failed") {
 					t.Fatalf("failed commit returned %v", err)
@@ -115,8 +115,8 @@ fi
 			if err == nil || !strings.Contains(err.Error(), "snapshot stable systemd state") {
 				t.Fatalf("invalid snapshot returned %v", err)
 			}
-			assertReconcilePathAbsent(t, args.state)
-			assertReconcilePathAbsent(t, filepath.Join(args.systemd, "nas-v2-demo.service"))
+			assertReconcilePathAbsent(t, args.State)
+			assertReconcilePathAbsent(t, filepath.Join(args.Systemd, "nas-v2-demo.service"))
 			calls, err := os.ReadFile(log)
 			if err != nil || strings.ReplaceAll(string(calls), "show\n", "") != "is-active\n" {
 				t.Fatalf("unexpected systemctl calls: %s (%v)", calls, err)
@@ -144,13 +144,13 @@ else
     exit 3
 fi
 `)
-	if _, err := reconcileSystemd(t.Context(), args, statefile.WritePrivate); err == nil ||
+	if _, err := Run(t.Context(), args, statefile.WritePrivate); err == nil ||
 		!strings.Contains(err.Error(), "state changed before mutation") {
 		t.Fatalf("changed snapshot returned %v", err)
 	}
 	assertReconcilePathAbsent(t, marker+".mutated")
-	assertReconcilePathAbsent(t, args.state)
-	assertReconcilePathAbsent(t, filepath.Join(args.systemd, "nas-v2-demo.service"))
+	assertReconcilePathAbsent(t, args.State)
+	assertReconcilePathAbsent(t, filepath.Join(args.Systemd, "nas-v2-demo.service"))
 }
 
 func TestSystemdReconcileRemovesFailedFirstStatePublication(t *testing.T) {
@@ -169,7 +169,7 @@ start|restart) touch "$NAS_TEST_SYSTEMD_RUNNING" ;;
 stop) rm -f "$NAS_TEST_SYSTEMD_RUNNING" ;;
 esac
 `)
-	_, err := reconcileSystemd(t.Context(), args, func(path string, raw []byte) error {
+	_, err := Run(t.Context(), args, func(path string, raw []byte) error {
 		if err := statefile.WritePrivate(path, raw); err != nil {
 			return err
 		}
@@ -178,21 +178,21 @@ esac
 	if err == nil || !strings.Contains(err.Error(), "simulated state sync failure") {
 		t.Fatalf("failed publication returned %v", err)
 	}
-	assertReconcilePathAbsent(t, args.state)
+	assertReconcilePathAbsent(t, args.State)
 	assertReconcilePathAbsent(t, running)
-	assertReconcilePathAbsent(t, filepath.Join(args.systemd, "nas-v2-demo.service"))
+	assertReconcilePathAbsent(t, filepath.Join(args.Systemd, "nas-v2-demo.service"))
 }
 
 func TestSystemdReconcileRestoresCommittedBytesAndActiveUnitAfterFailedStateSync(t *testing.T) {
 	root := t.TempDir()
-	args := reconcileArgs{
-		manifest: filepath.Join(root, "manifest.json"), projection: filepath.Join(root, "current"),
-		state: filepath.Join(root, "state.json"), systemd: filepath.Join(root, "runtime"),
-		quadlet: filepath.Join(root, "quadlet"), systemctl: filepath.Join(root, "systemctl"),
+	args := Args{
+		Manifest: filepath.Join(root, "manifest.json"), Projection: filepath.Join(root, "current"),
+		State: filepath.Join(root, "state.json"), Systemd: filepath.Join(root, "runtime"),
+		Quadlet: filepath.Join(root, "quadlet"), Systemctl: filepath.Join(root, "systemctl"),
 	}
 	running := filepath.Join(root, "running")
 	t.Setenv("NAS_TEST_SYSTEMD_RUNNING", running)
-	t.Setenv("NAS_TEST_SYSTEMD_LINKS", args.systemd)
+	t.Setenv("NAS_TEST_SYSTEMD_LINKS", args.Systemd)
 	script := `#!/bin/sh
 set -eu
 case "$1" in
@@ -207,7 +207,7 @@ restart|start) cat "$NAS_TEST_SYSTEMD_LINKS/$2" > "$NAS_TEST_SYSTEMD_RUNNING" ;;
 stop) rm -f "$NAS_TEST_SYSTEMD_RUNNING" ;;
 esac
 `
-	if err := os.WriteFile(args.systemctl, []byte(script), 0o700); err != nil {
+	if err := os.WriteFile(args.Systemctl, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	const unit = "nas-v2-test.service"
@@ -224,7 +224,7 @@ esac
 	}
 	selectProjection := func(projection, fingerprint string) {
 		t.Helper()
-		if err := statefile.ReplaceLink(args.projection, projection, nascommon.FsyncDirectory); err != nil {
+		if err := statefile.ReplaceLink(args.Projection, projection, nascommon.FsyncDirectory); err != nil {
 			t.Fatal(err)
 		}
 		manifest := unitplan.Manifest{
@@ -237,26 +237,26 @@ esac
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(args.manifest, raw, 0o600); err != nil {
+		if err := os.WriteFile(args.Manifest, raw, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	original := makeGeneration("old")
 	next := makeGeneration("new")
 	selectProjection(original, "old")
-	if _, err := reconcileSystemd(t.Context(), args, statefile.WritePrivate); err != nil {
+	if _, err := Run(t.Context(), args, statefile.WritePrivate); err != nil {
 		t.Fatal(err)
 	}
-	previous, err := os.ReadFile(args.state)
+	previous, err := os.ReadFile(args.State)
 	if err != nil {
 		t.Fatal(err)
 	}
 	previous = append(previous, ' ', '\n')
-	if err := os.WriteFile(args.state, previous, 0o600); err != nil {
+	if err := os.WriteFile(args.State, previous, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	selectProjection(next, "new")
-	_, err = reconcileSystemd(t.Context(), args, func(path string, raw []byte) error {
+	_, err = Run(t.Context(), args, func(path string, raw []byte) error {
 		if err := statefile.WritePrivate(path, raw); err != nil {
 			t.Fatal(err)
 		}
@@ -265,7 +265,7 @@ esac
 	if err == nil || !strings.Contains(err.Error(), "simulated post-rename sync failure") || strings.Contains(err.Error(), "manual recovery") {
 		t.Fatalf("expected a recovered commit failure, got %v", err)
 	}
-	link, err := os.Readlink(filepath.Join(args.systemd, unit))
+	link, err := os.Readlink(filepath.Join(args.Systemd, unit))
 	if err != nil || link != filepath.Join(original, unit) {
 		t.Fatalf("runtime link was not restored: %q, %v", link, err)
 	}
@@ -273,7 +273,7 @@ esac
 	if err != nil || string(run) != "old" {
 		t.Fatalf("previous unit was not restarted: %q, %v", run, err)
 	}
-	restored, err := os.ReadFile(args.state)
+	restored, err := os.ReadFile(args.State)
 	if err != nil || !bytes.Equal(previous, restored) {
 		t.Fatalf("previous state bytes were not restored: %q, %v", restored, err)
 	}
@@ -297,7 +297,7 @@ show) printf '`+properties+`\n' ;;
 start|restart) touch "$NAS_TEST_SYSTEMD_RUNNING" ;;
 esac
 `)
-		_, err := reconcileSystemd(t.Context(), args, statefile.WritePrivate)
+		_, err := Run(t.Context(), args, statefile.WritePrivate)
 		if refused := err != nil; refused != (name == "first start") {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -324,17 +324,17 @@ stop) rm -f "$NAS_TEST_SYSTEMD_RUNNING" gate-failed ;;
 reset-failed) rm -f gate-failed ;;
 esac
 `)
-	log := filepath.Join(filepath.Dir(args.state), "recovery.log")
+	log := filepath.Join(filepath.Dir(args.State), "recovery.log")
 	t.Setenv("NAS_TEST_RECONCILE_LOG", log)
 	// Prime state so the second run is an unchanged no-op.
-	if _, err := reconcileSystemd(t.Context(), args, statefile.WritePrivate); err != nil {
+	if _, err := Run(t.Context(), args, statefile.WritePrivate); err != nil {
 		t.Fatal(err)
 	}
 	_ = os.Remove(marker)
-	if err := os.WriteFile(filepath.Join(filepath.Dir(args.state), "gate-failed"), nil, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(filepath.Dir(args.State), "gate-failed"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	result, err := reconcileSystemd(t.Context(), args, statefile.WritePrivate)
+	result, err := Run(t.Context(), args, statefile.WritePrivate)
 	if err != nil || !result.Noop {
 		t.Fatalf("no-op reconcile = %+v (%v)", result, err)
 	}
@@ -360,12 +360,12 @@ start|restart) touch "$NAS_TEST_SYSTEMD_RUNNING" ;;
 stop) rm -f "$NAS_TEST_SYSTEMD_RUNNING" ;;
 esac
 `)
-	log := filepath.Join(filepath.Dir(args.state), "recovery.log")
+	log := filepath.Join(filepath.Dir(args.State), "recovery.log")
 	t.Setenv("NAS_TEST_RECONCILE_LOG", log)
-	if _, err := reconcileSystemd(t.Context(), args, statefile.WritePrivate); err != nil {
+	if _, err := Run(t.Context(), args, statefile.WritePrivate); err != nil {
 		t.Fatal(err)
 	}
-	result, err := reconcileSystemd(t.Context(), args, statefile.WritePrivate)
+	result, err := Run(t.Context(), args, statefile.WritePrivate)
 	if err != nil || !result.Noop {
 		t.Fatalf("no-op reconcile = %+v (%v)", result, err)
 	}
@@ -391,12 +391,12 @@ start|restart|try-restart) touch "$NAS_TEST_STARTED" ;;
 stop) rm -f "$NAS_TEST_STARTED" ;;
 esac
 `)
-	log := filepath.Join(filepath.Dir(args.state), "recovery.log")
+	log := filepath.Join(filepath.Dir(args.State), "recovery.log")
 	t.Setenv("NAS_TEST_RECONCILE_LOG", log)
-	if _, err := reconcileSystemd(t.Context(), args, statefile.WritePrivate); err != nil {
+	if _, err := Run(t.Context(), args, statefile.WritePrivate); err != nil {
 		t.Fatal(err)
 	}
-	result, err := reconcileSystemd(t.Context(), args, statefile.WritePrivate)
+	result, err := Run(t.Context(), args, statefile.WritePrivate)
 	if err != nil || !result.Noop {
 		t.Fatalf("unchanged reconcile = %+v (%v)", result, err)
 	}
@@ -425,10 +425,10 @@ start|restart|try-restart) touch "$NAS_TEST_STARTED" ;;
 stop) rm -f "$NAS_TEST_STARTED" ;;
 esac
 `)
-	if _, err := reconcileSystemd(t.Context(), args, statefile.WritePrivate); err != nil {
+	if _, err := Run(t.Context(), args, statefile.WritePrivate); err != nil {
 		t.Fatal(err)
 	}
-	result, err := reconcileSystemd(t.Context(), args, statefile.WritePrivate)
+	result, err := Run(t.Context(), args, statefile.WritePrivate)
 	if err != nil || !result.Noop {
 		t.Fatalf("unchanged reconcile = %+v (%v)", result, err)
 	}
@@ -448,7 +448,7 @@ func TestStoppedOwnerRerunsTheGateThatFailedForItsPreviousInstance(t *testing.T)
 	f.selectGeneration(t, healthy)
 	t.Setenv("NAS_TEST_RECONCILE_STAGE", "")
 	t.Setenv("NAS_TEST_RECONCILE_FAIL_RESTORE", "")
-	if _, err := reconcileSystemd(t.Context(), f.args, statefile.WritePrivate); err != nil {
+	if _, err := Run(t.Context(), f.args, statefile.WritePrivate); err != nil {
 		t.Fatal(err)
 	}
 	// The owner stopped while the gate failed for that instance.
@@ -459,7 +459,7 @@ func TestStoppedOwnerRerunsTheGateThatFailedForItsPreviousInstance(t *testing.T)
 	writeRollbackFixtureFile(t, filepath.Join(f.root, "gate-failed"), nil)
 	log := filepath.Join(f.root, "log")
 	writeRollbackFixtureFile(t, log, nil)
-	result, err := reconcileSystemd(t.Context(), f.args, statefile.WritePrivate)
+	result, err := Run(t.Context(), f.args, statefile.WritePrivate)
 	if err != nil || !result.Noop {
 		t.Fatalf("unchanged reconcile = %+v (%v)", result, err)
 	}
@@ -484,22 +484,22 @@ const (
 // recoveryUnitsFixture projects a persistent owner with its readiness gate, a
 // job timer, an activation socket and an explicitly stopped unit, so recovery's
 // candidates, gate pairing and exclusions are observable together.
-func recoveryUnitsFixture(t *testing.T, systemctl string) (reconcileArgs, unitplan.Manifest) {
+func recoveryUnitsFixture(t *testing.T, systemctl string) (Args, unitplan.Manifest) {
 	t.Helper()
 	root := t.TempDir()
-	args := reconcileArgs{
-		manifest: filepath.Join(root, "manifest.json"), projection: filepath.Join(root, "projection"),
-		state: filepath.Join(root, "state.json"), systemd: filepath.Join(root, "runtime"),
-		quadlet: filepath.Join(root, "quadlet"), systemctl: filepath.Join(root, "systemctl"),
+	args := Args{
+		Manifest: filepath.Join(root, "manifest.json"), Projection: filepath.Join(root, "projection"),
+		State: filepath.Join(root, "state.json"), Systemd: filepath.Join(root, "runtime"),
+		Quadlet: filepath.Join(root, "quadlet"), Systemctl: filepath.Join(root, "systemctl"),
 	}
-	if err := os.Mkdir(args.projection, 0o700); err != nil {
+	if err := os.Mkdir(args.Projection, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	owned := []string{recoveryOwner, recoveryTimer, recoverySocket, recoveryGate, recoveryStopped}
 	links := make([]unitplan.Link, 0, len(owned))
 	fingerprints := map[string]string{}
 	for _, unit := range owned {
-		source := filepath.Join(args.projection, unit)
+		source := filepath.Join(args.Projection, unit)
 		body := "[Unit]\nDescription=fixture\n[Service]\nExecStart=/bin/true\n"
 		if unit == recoveryGate {
 			body = fmt.Sprintf("[Unit]\nDescription=fixture\nRequires=%s\nAfter=%s\n[Service]\nExecStart=/bin/true\n",
@@ -524,10 +524,10 @@ func recoveryUnitsFixture(t *testing.T, systemctl string) (reconcileArgs, unitpl
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(args.manifest, raw, 0o600); err != nil {
+	if err := os.WriteFile(args.Manifest, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(args.systemctl, []byte("#!/bin/sh\nset -eu\n"+systemctl), 0o700); err != nil {
+	if err := os.WriteFile(args.Systemctl, []byte("#!/bin/sh\nset -eu\n"+systemctl), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	return args, manifest
@@ -542,7 +542,7 @@ func TestRecoveryNeverExceedsItsTimeBudget(t *testing.T) {
 printf '%s\n' "$*" >> "$NAS_TEST_LOG"
 if [ "$1" = is-active ]; then printf 'inactive\n'; exit 3; fi
 `)
-	recovery := queueExpectedUnits(t.Context(), nativetool.Systemctl(args.systemctl),
+	recovery := queueExpectedUnits(t.Context(), nativetool.Systemctl(args.Systemctl),
 		[]string{"nas-v2-demo.service"}, nil, nil, 0)
 	if !slices.Equal(recovery.Diagnostics,
 		[]string{"nas-v2-demo.service: recovery time budget exhausted; not queued"}) {
@@ -574,15 +574,15 @@ is-active)
     exit 3 ;;
 esac
 `)
-	log := filepath.Join(filepath.Dir(args.state), "recovery.log")
+	log := filepath.Join(filepath.Dir(args.State), "recovery.log")
 	t.Setenv("NAS_TEST_RECONCILE_LOG", log)
-	if _, err := reconcileSystemd(t.Context(), args, statefile.WritePrivate); err != nil {
+	if _, err := Run(t.Context(), args, statefile.WritePrivate); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(unhealthy, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	result, err := reconcileSystemd(t.Context(), args, statefile.WritePrivate)
+	result, err := Run(t.Context(), args, statefile.WritePrivate)
 	if err != nil || !result.Noop {
 		t.Fatalf("unchanged reconcile = %+v (%v)", result, err)
 	}
@@ -614,7 +614,7 @@ case "$1" in
 is-active) printf 'inactive\n'; exit 3 ;;
 esac
 `)
-	result, err := reconcileSystemd(t.Context(), args, statefile.WritePrivate)
+	result, err := Run(t.Context(), args, statefile.WritePrivate)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -644,9 +644,9 @@ is-active)
     exit 3 ;;
 esac
 `)
-	log := filepath.Join(filepath.Dir(args.state), "recovery.log")
+	log := filepath.Join(filepath.Dir(args.State), "recovery.log")
 	t.Setenv("NAS_TEST_RECONCILE_LOG", log)
-	if _, err := reconcileSystemd(t.Context(), args, statefile.WritePrivate); err != nil {
+	if _, err := Run(t.Context(), args, statefile.WritePrivate); err != nil {
 		t.Fatal(err)
 	}
 	// A reviewed change moves the persistent owner and its gate to stopUnits.
@@ -658,13 +658,13 @@ esac
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(args.manifest, raw, 0o600); err != nil {
+	if err := os.WriteFile(args.Manifest, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(recovered, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	result, err := reconcileSystemd(t.Context(), args, statefile.WritePrivate)
+	result, err := Run(t.Context(), args, statefile.WritePrivate)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -688,19 +688,19 @@ is-active) echo inactive; exit 3 ;;
 start|restart) echo "image not found" >&2; exit 1 ;;
 esac
 `)
-	result, err := reconcileSystemd(t.Context(), args, statefile.WritePrivate)
+	result, err := Run(t.Context(), args, statefile.WritePrivate)
 	if err != nil || len(result.Failed) != 1 || !strings.Contains(result.Failed[0], "image not found") {
 		t.Fatalf("first apply = %+v (%v), want one recorded failure", result, err)
 	}
-	if _, err := os.Stat(args.state); err != nil {
+	if _, err := os.Stat(args.State); err != nil {
 		t.Fatalf("the first apply did not record its state: %v", err)
 	}
 
-	source := filepath.Join(args.projection, "nas-v2-demo.service")
+	source := filepath.Join(args.Projection, "nas-v2-demo.service")
 	if err := os.WriteFile(source, []byte("[Service]\nExecStart=/bin/false\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := reconcileSystemd(t.Context(), args, statefile.WritePrivate); err == nil || !strings.Contains(err.Error(), "image not found") {
+	if _, err := Run(t.Context(), args, statefile.WritePrivate); err == nil || !strings.Contains(err.Error(), "image not found") {
 		t.Fatalf("later apply error = %v, want the failed start", err)
 	}
 }

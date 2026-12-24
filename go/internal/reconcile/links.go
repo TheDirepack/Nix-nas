@@ -1,4 +1,5 @@
-package main
+// Package reconcile moves systemd from the units of one generation to those of the next, and back when that fails.
+package reconcile
 
 import (
 	"bytes"

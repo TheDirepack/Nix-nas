@@ -1,4 +1,4 @@
-package main
+package reconcile
 
 import (
 	"bytes"
@@ -24,7 +24,7 @@ const (
 )
 
 type reconcileRollbackFixture struct {
-	args reconcileArgs
+	args Args
 	root string
 }
 
@@ -34,10 +34,10 @@ func newReconcileRollbackFixture(t *testing.T) reconcileRollbackFixture {
 	t.Setenv("NAS_TEST_RECONCILE", root)
 	fixture := reconcileRollbackFixture{
 		root: root,
-		args: reconcileArgs{
-			projection: filepath.Join(root, "current"), state: filepath.Join(root, "state.json"),
-			systemd: filepath.Join(root, "systemd"), quadlet: filepath.Join(root, "quadlet"),
-			systemctl: filepath.Join(root, "systemctl"),
+		args: Args{
+			Projection: filepath.Join(root, "current"), State: filepath.Join(root, "state.json"),
+			Systemd: filepath.Join(root, "systemd"), Quadlet: filepath.Join(root, "quadlet"),
+			Systemctl: filepath.Join(root, "systemctl"),
 		},
 	}
 	body := `#!/bin/sh
@@ -101,7 +101,7 @@ reset-failed)
     fi ;;
 esac
 `
-	if err := os.WriteFile(fixture.args.systemctl, []byte(body), 0o700); err != nil {
+	if err := os.WriteFile(fixture.args.Systemctl, []byte(body), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	return fixture
@@ -171,10 +171,10 @@ func (f reconcileRollbackFixture) generation(t *testing.T, name, image string, d
 
 func (f *reconcileRollbackFixture) selectGeneration(t *testing.T, projection string) {
 	t.Helper()
-	if err := statefile.ReplaceLink(f.args.projection, projection, nascommon.FsyncDirectory); err != nil {
+	if err := statefile.ReplaceLink(f.args.Projection, projection, nascommon.FsyncDirectory); err != nil {
 		t.Fatal(err)
 	}
-	f.args.manifest = filepath.Join(projection, "manifest.json")
+	f.args.Manifest = filepath.Join(projection, "manifest.json")
 }
 
 func TestSystemdReconcileRollsBackFailedCandidate(t *testing.T) {
@@ -202,11 +202,11 @@ func TestSystemdReconcileRollsBackFailedCandidate(t *testing.T) {
 					f.selectGeneration(t, healthy)
 					t.Setenv("NAS_TEST_RECONCILE_STAGE", "")
 					t.Setenv("NAS_TEST_RECONCILE_FAIL_RESTORE", "")
-					if _, err := reconcileSystemd(t.Context(), f.args, statefile.WritePrivate); err != nil {
+					if _, err := Run(t.Context(), f.args, statefile.WritePrivate); err != nil {
 						t.Fatal(err)
 					}
-					previous := append(readRollbackFixtureFile(t, f.args.state), ' ', '\n')
-					writeRollbackFixtureFile(t, f.args.state, previous)
+					previous := append(readRollbackFixtureFile(t, f.args.State), ' ', '\n')
+					writeRollbackFixtureFile(t, f.args.State, previous)
 					live := filepath.Join(f.root, "live")
 					if !initiallyActive {
 						if err := os.Remove(live); err != nil {
@@ -219,7 +219,7 @@ func TestSystemdReconcileRollsBackFailedCandidate(t *testing.T) {
 						writeRollbackFixtureFile(t, gateFailure, nil)
 					}
 					f.selectGeneration(t, candidate)
-					plan, err := planSystemdReconcile(f.args)
+					plan, err := planTransaction(f.args)
 					if err != nil || plan.timeout != 900*time.Second {
 						t.Fatalf("candidate reconcile timeout = %v (%v)", plan.timeout, err)
 					}
@@ -249,7 +249,7 @@ func TestSystemdReconcileRollsBackFailedCandidate(t *testing.T) {
 						}
 						return nil
 					}
-					_, err = reconcileSystemd(t.Context(), f.args, commit)
+					_, err = Run(t.Context(), f.args, commit)
 					if err == nil {
 						t.Fatal("candidate unexpectedly reconciled")
 					}
@@ -276,10 +276,10 @@ func TestSystemdReconcileRollsBackFailedCandidate(t *testing.T) {
 					if priorGateFailure && !strings.Contains(err.Error(), "readiness units already failed before apply: "+rollbackGate) {
 						t.Errorf("prior readiness failure omitted: %v", err)
 					}
-					if got := readRollbackFixtureFile(t, f.args.state); !bytes.Equal(got, previous) {
+					if got := readRollbackFixtureFile(t, f.args.State); !bytes.Equal(got, previous) {
 						t.Errorf("pre-apply state was changed: %s", got)
 					}
-					target := filepath.Join(f.args.quadlet, rollbackContainer)
+					target := filepath.Join(f.args.Quadlet, rollbackContainer)
 					if restored, err := os.Readlink(target); err != nil || restored != filepath.Join(healthy, rollbackContainer) {
 						t.Errorf("restored container link = %q (%v)", restored, err)
 					}
@@ -307,7 +307,7 @@ func TestSystemdReconcileRollsBackFailedCandidate(t *testing.T) {
 					log := filepath.Join(f.root, "log")
 					writeRollbackFixtureFile(t, log, nil)
 					f.selectGeneration(t, healthy)
-					result, err := reconcileSystemd(t.Context(), f.args, statefile.WritePrivate)
+					result, err := Run(t.Context(), f.args, statefile.WritePrivate)
 					if err != nil || !result.Noop {
 						t.Fatalf("previous generation reconcile = %+v (%v)", result, err)
 					}
@@ -332,7 +332,7 @@ func TestSystemdReconcileRollsBackFailedCandidate(t *testing.T) {
 						t.Setenv("NAS_TEST_RECONCILE_STAGE", "retry-probe")
 					}
 					f.selectGeneration(t, candidate)
-					if _, err := reconcileSystemd(t.Context(), f.args, statefile.WritePrivate); err != nil {
+					if _, err := Run(t.Context(), f.args, statefile.WritePrivate); err != nil {
 						t.Fatalf("retry of candidate failed: %v", err)
 					}
 					if got := readRollbackFixtureFile(t, live); string(got) != image {
