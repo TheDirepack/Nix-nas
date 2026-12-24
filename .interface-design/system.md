@@ -30,7 +30,12 @@ PatternFly global CSS vars only. No bespoke hex or px values.
 - Destructive/privileged confirmations: `Modal` variant="danger"
   (explicit verb button), never inline cards or window.confirm.
 - JSON/output dumps: single `<pre className="nas-pre">` via OutputBlock.
-- Status: `Label` color green/orange via shared StatusLabel.
+- Status: `Label` via shared StatusLabel: green ok, orange warning, red failed,
+  grey for an answer that is neither (stopped, not checked, unknown).
+- Confirmations: `useConfirm`. The dialog stays open while the action runs and
+  shows its error; an action of unknown outcome cannot be confirmed again.
+- An application shows runtime state, policy, desired state and health as
+  separate facts; never fold two of them into one label.
 
 ## Patterns
 - Page header pattern: `Title h2` + muted hint line + action row

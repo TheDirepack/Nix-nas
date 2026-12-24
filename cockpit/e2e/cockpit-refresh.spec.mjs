@@ -12,7 +12,12 @@ async function openServices(page, behavior) {
           if (command === "overview") {
             if (++overviewReads === 2 && behavior === "overview-failure")
               throw new Error("Overview unavailable");
-            return JSON.stringify({protectedReady: true});
+            return JSON.stringify({
+              protectedReady: true,
+              managedServices: {
+                services: [{id: "music", requestedMode: "always", allowedModes: ["off", "always"]}],
+              },
+            });
           }
           if (command === "document") {
             if (++documentReads === 2 && behavior === "document-failure")
@@ -38,6 +43,11 @@ async function openServices(page, behavior) {
               throw new Error("Connection closed");
             if (window.saveAttempts === 1 && behavior === "rejected")
               throw Object.assign(new Error("services: must be a mapping"), {exit_status: 1});
+            return JSON.stringify({ok: true});
+          }
+          if (command === "set") {
+            if (++window.saveAttempts === 1)
+              throw Object.assign(new Error("another change is running"), {exit_status: 1});
             return JSON.stringify({ok: true});
           }
           throw new Error(`Unexpected command ${command}`);
@@ -145,4 +155,17 @@ test("deleting an application asks first and names its file", async ({page}) => 
     "a".repeat(64),
     "music",
   ]);
+});
+
+test("a refused mode change stays in its dialog and can be confirmed again", async ({page}) => {
+  await openServices(page, "none");
+  await page.getByRole("button", {name: "Close", exact: true}).click();
+  await page.getByRole("combobox", {name: "music runtime policy"}).selectOption("off");
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", {name: "Confirm"}).click();
+  await expect(dialog.getByText("another change is running")).toBeVisible();
+  await dialog.getByRole("button", {name: "Confirm"}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText("Operation completed.")).toBeVisible();
+  expect(await page.evaluate(() => window.saveAttempts)).toBe(2);
 });

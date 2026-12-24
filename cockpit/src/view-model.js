@@ -208,6 +208,47 @@ export function setupModel(data = {}) {
   };
 }
 
+const HEALTH_LEVELS = {
+  ok: ["ok", "OK"],
+  attention: ["warning", "Needs attention"],
+  failed: ["failed", "Failed"],
+  stale: ["warning", "Out of date"],
+  unknown: ["neutral", "Unknown"],
+};
+
+// The areas that nas-doctor reports. An answer that is missing is unknown.
+export function healthAreas(data = {}) {
+  const areas = Array.isArray(data?.health?.areas) ? data.health.areas : [];
+  const rows = areas
+    .filter((area) => area && typeof area === "object" && typeof area.id === "string")
+    .map((area) => {
+      const [level, text] = Object.hasOwn(HEALTH_LEVELS, area.state)
+        ? HEALTH_LEVELS[area.state]
+        : HEALTH_LEVELS.unknown;
+      return {
+        id: area.id,
+        label: typeof area.label === "string" ? area.label : area.id,
+        level,
+        text,
+        summary: typeof area.summary === "string" ? area.summary : "",
+      };
+    });
+  if (rows.length) return rows;
+  const error = data?.health?.error;
+  return [
+    {
+      id: "unavailable",
+      label: "Health",
+      level: "neutral",
+      text: "Unknown",
+      summary:
+        typeof error === "string" && error
+          ? error
+          : "The health of the NAS is not available. Refresh to retry.",
+    },
+  ];
+}
+
 const BACKUP_ROW_STATES = new Set(["ok", "attention", "unavailable"]);
 
 export function backupRows(data = {}) {
@@ -240,6 +281,42 @@ export function backupRows(data = {}) {
 export function managedServiceUnitState(service = {}) {
   service = service && typeof service === "object" && !Array.isArray(service) ? service : {};
   return typeof service.stateLabel === "string" ? service.stateLabel : "Status unavailable";
+}
+
+function desiredStateFact({published, applied, converged}) {
+  if (published === "no") return ["warning", "Not published"];
+  if (applied === "no") return ["warning", "Not applied"];
+  if (converged === "no") return ["warning", "Partly in effect"];
+  if (converged === "yes") return ["ok", "In effect"];
+  return ["neutral", "Unknown"];
+}
+
+const HEALTH_FACTS = {yes: ["ok", "Healthy"], no: ["failed", "Not healthy"]};
+
+// What runs, what the administrator chose, how far that choice got, and whether
+// a check proved that the application works are separate answers.
+export function managedServiceFacts(service = {}) {
+  service = service && typeof service === "object" && !Array.isArray(service) ? service : {};
+  const milestones =
+    service.milestones && typeof service.milestones === "object" ? service.milestones : {};
+  const facts = [
+    ["Runtime", service.statusLevel, managedServiceUnitState(service)],
+    ["Policy", "neutral", modeLabel(service, service.requestedMode)],
+    ["Settings", ...desiredStateFact(milestones)],
+    [
+      "Health",
+      ...(Object.hasOwn(HEALTH_FACTS, milestones.healthy)
+        ? HEALTH_FACTS[milestones.healthy]
+        : ["neutral", "Not checked"]),
+    ],
+  ];
+  return facts.map(([term, level, text]) => ({term, level: String(level), text: String(text)}));
+}
+
+export function managedServiceProblems(service = {}) {
+  return (Array.isArray(service?.problems) ? service.problems : []).filter(
+    (problem) => typeof problem === "string" && problem,
+  );
 }
 
 export function managedServiceRuntimeText(service = {}) {

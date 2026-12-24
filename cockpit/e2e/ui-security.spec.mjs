@@ -326,12 +326,15 @@ test("unavailable CLI probes never render an empty successful health result", as
   await expect(page.getByText("Failed-unit status unavailable. Refresh to retry.")).toBeVisible();
   await expect(page.getByText("No failed units reported.")).toHaveCount(0);
   const card = (title) =>
-    page.locator(".pf-v6-c-card").filter({has: page.getByText(title, {exact: true})});
+    page
+      .locator(".pf-v6-c-card")
+      .filter({has: page.locator(".pf-v6-c-card__title").getByText(title, {exact: true})});
   await expect(card("ZFS").getByText("Status unavailable", {exact: true})).toBeVisible();
   const backup = card("Backup");
   await expect(backup.getByText("Status unavailable", {exact: true})).toBeVisible();
   await expect(backup.getByText("Backup policy is unavailable")).toBeVisible();
   await expect(backup.getByText("Succeeded")).toHaveCount(0);
+  await expect(card("Health").getByText("Unknown", {exact: true})).toBeVisible();
 });
 
 test("source page explains and disables an update apply that nas-update would refuse", async ({
@@ -575,9 +578,10 @@ for (const [name, output] of [
     await expect(
       page.locator(".pf-v6-c-alert__title").filter({hasText: "Operation completed."}),
     ).toHaveCount(0);
-    await expect(page.getByRole("button", {name: "Confirm", exact: true})).toBeEnabled();
-    await expect(page.getByRole("button", {name: "Cancel", exact: true})).toBeEnabled();
-    await page.getByRole("button", {name: "Cancel", exact: true}).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByText("It is unknown whether this took effect")).toBeVisible();
+    await expect(dialog.getByRole("button", {name: "Confirm", exact: true})).toHaveCount(0);
+    await dialog.locator("footer").getByRole("button", {name: "Close", exact: true}).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(page.getByRole("heading", {name: "Operation outcome is unknown"})).toBeVisible();
     expect(
