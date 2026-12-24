@@ -94,7 +94,16 @@ to bypass the error.
 
 ## Updates
 
-`nas-update` separates review/validation from deployment. It validates the candidate checkout, tests and builds the target generation, records update state, and retains NixOS rollback behavior.
+`nas-update` separates review/validation from deployment. Without `--apply` it only builds the candidate. With `--apply` it runs these steps and writes each one to `/var/lib/nas-update/journal.json` before it starts:
+
+1. `validate`: build the reviewed commit and check the application files against it;
+2. `capture`: save the settings of applications, CopyParty and the network;
+3. `apply`: activate the candidate until the next reboot;
+4. `verify`: check the NAS from inside and from outside;
+5. `persist`: make the candidate the system of the next boot;
+6. `confirm`: check again.
+
+A failure in the first two steps changes nothing. A failure after that starts the `rollback`. The exit status is 70 when the rollback was incomplete. The [Recovery runbook](../reference/project-RECOVERY.md) says what to do then, and after a power cut.
 
 Use `sudo nas-update --status --json` to inspect the source checkout and current
 generation link without requiring deployment tools. Status does not build,
@@ -112,8 +121,10 @@ nas.update.allowedSigners = [ "maintainer@example.org ssh-ed25519 AAAA..." ];
 
 The commit at the head of the branch, or a tag on it, must carry a signature of
 one of these keys. The list comes from the running system, so an update cannot
-change it for itself. An `http://` or `git://` upstream is always refused, and
-`nas-update` runs no script of the fetched revision before activation.
+change it for itself. Nix then builds this commit from the Git objects, not from
+the working tree, and only the system that was built is activated. An `http://`
+or `git://` upstream is always refused, and `nas-update` runs no script of the
+fetched revision before activation.
 
 Persistent deployment requires an independent management probe. Declare it in
 the NixOS configuration as an argument vector whose first element is an absolute
@@ -141,7 +152,8 @@ probe rolls the update back.
 - protected services are stopped;
 - a Managed Services reconciliation is pending or running, or its state cannot
   be read;
-- the list of applications cannot be read.
+- the list of applications cannot be read;
+- an earlier update left the NAS in a mixed state.
 
 **Source & updates** shows these reasons and disables Apply, and
 `nas.autoUpdate.apply` cannot be enabled without a probe and

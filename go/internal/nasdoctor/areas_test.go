@@ -138,7 +138,7 @@ func TestAreasAnswerWhatTheAuthoritiesSay(t *testing.T) {
 				return backupstatus.Status{Rows: []backupstatus.Row{{ID: "last-backup", State: "attention"}, {ID: "backup-age", State: "attention"}}, LastBackup: &backupstatus.Record{}}
 			}
 		}, map[string]string{"backup": "failed"}, "The backup needs attention"},
-		{"interrupted update", func(t *testing.T, d *Doctor, _ *host) { write(t, d.cfg.UpdateRecovery, `{"reason":"power"}`) },
+		{"interrupted update", func(t *testing.T, d *Doctor, _ *host) { write(t, d.cfg.Update.Journal, unfinishedUpdate) },
 			map[string]string{"recovery": "failed"}, "power"},
 	} {
 		t.Run(test.name, func(t *testing.T) {

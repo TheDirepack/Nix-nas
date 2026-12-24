@@ -53,6 +53,11 @@ for firewall zone checks, so package overrides match the configured service.
 Do not rely on an interactive/system profile or another package's interpreter.
 The inherited PATH remains available for administrator-supplied probe commands.
 
+The activation needs `nixos-rebuild --store-path`, which only `nixos-rebuild-ng`
+has, and the unit name `nixos-rebuild-switch-to-configuration` that it uses. The
+build names the revision as `git+file://...?rev=<commit>&shallow=1` and compares
+it with `.revision` of `nix flake metadata --json`.
+
 ## Cockpit frontend
 
 The Cockpit UI uses the same esbuild and Sass model as Cockpit Starter Kit, with React 19 and PatternFly 6. Direct dependency versions are exact in `cockpit/package.json`. Nix builds Cockpit and the first-run wizard from their reviewed npm lockfiles with `importNpmLock` and `buildNpmPackage`, then verifies their output with the existing build-integrity checks. CI, release builds and the Nix derivations (`nodejs_26`) use Node 26, the current LTS line, which is newer than the default `nodejs` of NixOS 26.11. Move them together. Local `node_modules` and generated `dist` trees are excluded from derivation inputs. Release archives retain the compiled payload and source-hash metadata for browser qualification and source consumers; they are not the inputs to the installed frontend build. `nas-cockpit-api` remains the single privileged boundary, and backend response schemas and pure view-model tests remain mandatory.
@@ -89,11 +94,6 @@ interface binding, so the policies of the applications would not apply until the
 next reload. `network-firewall.nix` therefore starts Netavark with an unusable
 bus address. Netavark's own nftables rules for NAT and port mapping stay.
 
-## Authentik upstream-package migration
-
-Use the locked upstream `pkgs.authentik`. Its `ak migrate` runs only the Django
-migrations, and since Authentik 2026.5 those fail on a new database without the
-tables that `lifecycle.migrate` creates first. The migration unit runs that
 ## Supported Authentik version
 
 This release supports **Authentik 2026.5**, with every patch release of it.
@@ -119,6 +119,11 @@ The VM test is the qualification: sign-in, groups, routes, an applied blueprint
 and an outpost. Raise the version, this section and the fixture
 `tests/nixos/invalid/authentik-unqualified-version.nix` together.
 
+## Authentik upstream-package migration
+
+Use the locked upstream `pkgs.authentik`. Its `ak migrate` runs only the Django
+migrations, and since Authentik 2026.5 those fail on a new database without the
+tables that `lifecycle.migrate` creates first. The migration unit runs that
 module instead. Return to `ak migrate` when it does both itself.
 
 The dedicated outpost uses the identity of the embedded outpost. Since Authentik

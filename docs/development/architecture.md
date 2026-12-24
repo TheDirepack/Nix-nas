@@ -164,7 +164,7 @@ A change goes through the steps plan, validate, capture, apply, observe, verify,
 | Accounts (`nas-identity-sync`) | Plan from the live accounts, approval for each kind of deletion | Each object is read again; no compensation, a new run converges | Passwords and deleted accounts in Authentik |
 | Syncthing | Desired set in a journal | Read back; a new run converges | Deleting a `nas-*` folder from its configuration (the files stay) |
 | Restore (`nas-state`) | Authenticated bundle checked, writers stopped, rollback bundle made | Digests compared; a failure restores the rollback bundle | A cut connection after a network change |
-| Update (`nas-update`) | Candidate built, settings captured, probe required | Health checks and an outside probe; a failure returns to the old system | Migration of a database |
+| Update (`nas-update`) | Candidate built from the verified revision, settings captured, probe required, journal for each step | Health checks and an outside probe; a failure returns to the old system; after an interruption the next start compares the journal with the systems | Migration of a database |
 | Snapshot rollback in Cockpit | ZFS only | ZFS reports it; a marker snapshot follows | All data written after the snapshot |
 
 An adapter that cannot compensate says so in its result, and [known-risks.md](known-risks.md) names the recovery. Do not wrap the adapters in a common transaction: none exists across ZFS, Authentik and systemd.

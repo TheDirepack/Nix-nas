@@ -130,11 +130,6 @@ func (a *App) updateStatus() (UpdateStatus, error) {
 	if err != nil {
 		return UpdateStatus{}, err
 	}
-	if data, rerr := os.ReadFile(a.Cfg.UpdateManualRecovery); rerr == nil && isJSONObject(data) {
-		if merged, merr := withFields(raw, field{"manualRecovery", json.RawMessage(data)}); merr == nil {
-			raw = merged
-		}
-	}
 	return parseUpdateStatus(raw), nil
 }
 

@@ -1,7 +1,6 @@
 package nasdoctor
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -12,6 +11,7 @@ import (
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/backupstatus"
+	"github.com/TheDirepack/Nix-nas/go/internal/osupdate"
 )
 
 const (
@@ -131,18 +131,22 @@ func (d *Doctor) datasetCheck() Check {
 }
 
 func (d *Doctor) updateCheck() Check {
-	raw, err := os.ReadFile(d.cfg.UpdateRecovery)
+	if state, err := d.operationState(); err == nil && osupdate.Running(state) {
+		return check("update.recovery", Info, "A system update is running")
+	}
+	pending, err := osupdate.Unfinished(d.cfg.Update)
+	reason := ""
 	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return check("update.recovery", OK, "No system update waits for recovery")
 	case errors.Is(err, fs.ErrPermission):
 		return check("update.recovery", Info, "Only root can see whether a system update waits for recovery").observed(MissingObservation)
+	case err != nil:
+		reason = err.Error()
+	case pending == nil:
+		return check("update.recovery", OK, "No system update waits for recovery")
+	default:
+		reason = pending.Reason
 	}
-	var marker struct {
-		Reason string `json:"reason"`
-	}
-	_ = json.Unmarshal(raw, &marker)
-	return check("update.recovery", Critical, "A system update was not completed or rolled back").detail(marker.Reason).
+	return check("update.recovery", Critical, "A system update was not completed or rolled back").detail(reason).
 		remediation("Follow \"Failed Nix generation or deployment\" in the recovery guide")
 }
 

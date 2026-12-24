@@ -66,6 +66,8 @@ Treat permission to edit these files as root on the appliance. V2 refuses the kn
 - sanitized Git environment;
 - clean-tree and upstream fast-forward checks;
 - signature verification of fetched revisions, when `nas.update.allowedSigners` names the keys;
+- a build of exactly the verified commit, and activation of exactly the built system;
+- a journal of the steps, so that an interrupted update is found at the next start;
 - release-manifest verification for packaged trees;
 - local tests and Nix build validation;
 - protected-service readiness checks, including every unit Managed Services V2 committed to start;
