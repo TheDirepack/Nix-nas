@@ -1471,6 +1471,7 @@ jq '.document
       "name": "VM OCI application on the same container port",
       "workload": {"kind": "daemon"},
       "runtime": {"type": "oci", "image": "localhost/nas-v2-vm-probe:v2", "pull": "never"},
+      "listeners": {"open": {"protocol": "tcp", "exposure": {"port": 18999}, "targetPort": 8080}},
       "routes": {
         "web": {
           "target": {"type": "http", "port": 8080},
@@ -1515,6 +1516,43 @@ wait_http "http://$oci_gateway:7777"
   fail "an isolated OCI application reached a port of the host"
 kill "$oci_host_server"
 pass "OCI applications share a container port behind Caddy, closed to each other and to local users"
+
+# One port of the NAS leads to the home network and to the internet, as behind a
+# home router. The namespace is both: a device, and a public address behind it.
+# The routes cover these two addresses alone, so SSH keeps its own.
+ip netns add nas-home-test
+ip link add nhome-host type veth peer name nhome-peer netns nas-home-test
+ip addr add 10.250.0.1/30 dev nhome-host
+ip link set nhome-host up
+ip -n nas-home-test link set lo up
+ip -n nas-home-test addr add 10.250.0.2/30 dev nhome-peer
+ip -n nas-home-test addr add 9.9.9.9/32 dev lo
+ip -n nas-home-test link set nhome-peer up
+ip route add 9.9.9.9/32 via 10.250.0.2
+firewall-cmd --zone="$trusted_zone" --add-interface=nhome-host >/dev/null
+ip netns exec nas-home-test python3 -m http.server --directory /var/empty 80 >/dev/null 2>&1 &
+home_server=$!
+wait_http http://9.9.9.9
+wait_http http://10.250.0.2
+wait_http http://127.0.0.1:18999
+podman exec systemd-nas-v2-vm-oci-twin /bin/wget -T 5 -q -O /dev/null http://9.9.9.9/ ||
+  fail "an application with the default network settings cannot reach the internet through the LAN port"
+! podman exec systemd-nas-v2-vm-oci-twin /bin/wget -T 3 -q -O /dev/null http://10.250.0.2/ ||
+  fail "an application without lanAccess reached a device of the local network"
+podman build --pull=never --no-cache --tag localhost/nas-v2-vm-build:test - <<OCI_BUILD ||
+FROM localhost/nas-v2-vm-probe:v2
+RUN grep -qx 'nameserver 10.88.0.1' /etc/resolv.conf
+RUN /bin/wget -T 5 -q -O /dev/null http://9.9.9.9/
+RUN ! /bin/wget -T 3 -q -O /dev/null http://10.250.0.2/
+RUN ! /bin/wget -T 3 -q -O /dev/null http://10.88.0.1:18999/
+RUN ! /bin/wget -T 3 -q -O /dev/null http://$oci_address:8080/
+OCI_BUILD
+  fail "an image build does not reach exactly the internet"
+podman image rm localhost/nas-v2-vm-build:test >/dev/null
+kill "$home_server"
+firewall-cmd --zone="$trusted_zone" --remove-interface=nhome-host >/dev/null
+ip netns del nas-home-test
+pass "applications and image builds reach the internet, but neither the local network nor published ports"
 oci_route_code="$(http_code --resolve "$PUBLIC_HOST:443:127.0.0.1" "https://$PUBLIC_HOST/vm-oci-probe/")"
 case "$oci_route_code" in
   301|302|303|307|308) ;;
