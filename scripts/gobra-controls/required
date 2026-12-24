@@ -45,9 +45,11 @@ internal/inputrule source Image NamedVolume UnknownKey skipGap
 internal/inputrule word Between Exact HexTail Revision UUID run
 internal/keepass keepass Database.Unlock Entry.Key NewGroup Session.EnsureGroup
 internal/lineio lineio Stdin.PlainLine Stdin.ReadByte requireEOF
-internal/nassecrets activate App.report activation.afterCommit activation.stageAuthentikFiles
+internal/nassecrets activate App.report
 internal/nassecrets app App.lock statusOf
+internal/nassecrets bootside activation.afterCommit
 internal/nassecrets commands Command.Coordinated ParseCommand
+internal/nassecrets stage activation.stageAuthentikFiles
 internal/nassecrets sweep entryNames keptForRecovery
 internal/opjournalrule opjournalrule Decide DecideAcknowledge
 internal/opjournalrule transition Next Parse
@@ -82,9 +84,13 @@ internal/staterule limits Admit Blocks RestoreSpace
 internal/staterule names LowerHex ValidAuthorityName ValidMemberName
 internal/syspath syspath Abs.Base Abs.Dir Abs.Join Abs.Overlaps NewAbs NewAccount NewMember NewName NewRel NewTarget NewUnit StartsComponent concatBytes hasUnitSuffix isControl slashByte sliceBytes validAccountName validUnitName
 internal/txn ops parseConsistsOf
-internal/txn txn NewPlan Staged.Swap Swapped.Commit core.abort core.rollback core.rollbackPostSwap observeTarget
+internal/txn target observeTarget
+internal/txn txn NewPlan Staged.Swap Swapped.Commit core.abort core.rollback core.rollbackPostSwap
+internal/unlockapi activation Host.Activate Outcome.status activationReport
+internal/unlockapi listener connectionCount.enter
 internal/unlockapi request GroupsIncludeAdmin adminSession authorize parseUnlockBody readUnlockRequest sameOrigin
-internal/unlockapi server Host.Activate Outcome.status Server.activate Throttle.Acquire activationReport activationRoute backoff ceilSeconds connectionCount.enter
+internal/unlockapi server Server.activate activationRoute
+internal/unlockapi throttle Throttle.Acquire backoff ceilSeconds
 internal/v2apply v2apply PrepareStorage relative
 internal/v2policy names Contains Declared
 internal/v2policy path Beneath Contained Path Protected
