@@ -393,6 +393,46 @@ test("a running job outlives the page and the authorization, and locks the other
   await expect(page.getByRole("button", {name: "Reboot now"})).toBeVisible({timeout: 6_000});
 });
 
+test("a lost answer to the submission is followed up instead of submitted again", async ({
+  page,
+}) => {
+  const jobId = "a".repeat(24);
+  let submissions = 0;
+  let looks = 0;
+  let polls = 0;
+  await mockSetupApi(page, async ({pathname}) => {
+    if (pathname.endsWith("/first-start")) return plan;
+    if (pathname.endsWith("/first-run")) {
+      submissions += 1;
+      return {statusCode: 502, body: {error: "The proxy lost the connection"}};
+    }
+    if (pathname.endsWith("/first-start/resume")) {
+      if (submissions === 0) return {statusCode: 404, body: {error: "No resumable setup state"}};
+      looks += 1;
+      if (looks === 1) return {statusCode: 503, body: {error: "Worker state is indeterminate"}};
+      return {jobId, status: "running", capability: "d".repeat(48)};
+    }
+    if (pathname.endsWith("/first-start/job")) {
+      polls += 1;
+      if (polls === 1) return {statusCode: 502, body: {error: "Restarting"}};
+      return {jobId, status: "complete"};
+    }
+    return {statusCode: 404, body: {error: "Not found"}};
+  });
+  await openWizard(page);
+  await fillAdministrator(page);
+  await goToConfirmation(page);
+  await page.getByRole("button", {name: "Run setup"}).click();
+  await expect(page.getByText("Setup may have started")).toBeVisible();
+  await expect(page.getByText("Worker state is indeterminate")).toBeVisible();
+  await expect(page.getByRole("button", {name: "Run setup"})).toHaveCount(0);
+  await page.getByRole("button", {name: "Check for running setup"}).click();
+  await expect(page.getByText(`Setup job ${jobId}: running`)).toBeVisible();
+  await expect(page.getByText("Reconnecting to setup progress")).toBeVisible({timeout: 6_000});
+  await expect(page.getByRole("button", {name: "Reboot now"})).toBeVisible({timeout: 10_000});
+  expect(submissions).toBe(1);
+});
+
 test("an expired sign-in is named and keeps the form", async ({page}) => {
   await page.route("**/setup/api/**", (route) =>
     route.request().url().endsWith("/first-start")
