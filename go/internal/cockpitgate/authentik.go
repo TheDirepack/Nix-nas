@@ -45,9 +45,12 @@ type Session struct {
 // administrator. The headers of forward-auth do not prove that: the outpost
 // repeats the groups from the time of the sign-in, and can miss a sign-out.
 func (a *Authentik) Admit(ctx context.Context, user, token string) (*Session, Verdict) {
-	// The list comes first. If the session ends between the two requests, the
-	// second one refuses the token.
+	// The token comes last. If the session or the account ends before, the last
+	// request refuses the token.
 	sessions, verdict := a.sessions(ctx, user)
+	if verdict == Admin {
+		verdict = cockpitgaterule.Both(verdict, a.administrator(ctx, user))
+	}
 	if verdict == Admin {
 		verdict = cockpitgaterule.Both(verdict, a.token(ctx, user, token))
 	}

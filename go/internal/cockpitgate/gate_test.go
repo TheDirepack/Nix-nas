@@ -235,6 +235,7 @@ func TestOnlyAConfirmedAdministratorIsForwarded(t *testing.T) {
 	}
 	for name, change := range map[string]func(*idp){
 		"another group": func(a *idp) { a.groups = []string{"nas_admin|x", "NAS_ADMIN"} },
+		"disabled":      func(a *idp) { a.inactive = true },
 		"no session":    func(a *idp) { a.sessions = nil },
 		"down":          func(a *idp) { a.down = true },
 	} {
