@@ -113,7 +113,7 @@ func applyFirewalldProjection(network networkEffective, path, zone string) ([]v2
 		return nil, fmt.Errorf("unsafe firewalld LAN zone name %q", zone)
 	}
 	projection := nativeFirewallProjection{objects: map[string]any{}, owners: []nativeOwner{}}
-	if err := projection.addRemoteAdmin(zone); err != nil {
+	if err := projection.addAppliance(zone); err != nil {
 		return nil, err
 	}
 	if err := projection.serveApplications(network, zone); err != nil {

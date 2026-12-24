@@ -122,6 +122,14 @@ in
     virtualisation.containers.containersConf.settings.engine.helper_binaries_dir =
       lib.mkIf cfg.networking.firewall.enable [ "${netavarkWithoutFirewalld}/bin" podmanHelpers ];
 
+    # Image builds and containers started by hand. Their zone and policies come
+    # from the V2 projection. The name server of the NAS is usually the router,
+    # which they cannot reach, so they need Podman's resolver.
+    virtualisation.podman.defaultNetwork.settings = {
+      dns_enabled = true;
+      options.isolate = "strict";
+    };
+
     systemd.services.firewalld = lib.mkIf cfg.networking.firewall.enable {
       restartTriggers = [ firewalldSeedConfig zoneXml ];
       serviceConfig = {

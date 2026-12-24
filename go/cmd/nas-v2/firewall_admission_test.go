@@ -39,20 +39,21 @@ func TestFirewallAdmissionCoversEveryPathToTheHost(t *testing.T) {
 	caddy := isolatedHost()
 	caddy.Ports = [][2]string{{"443", "tcp"}, {"443", "udp"}, {"8080", "tcp"}}
 	caddy.ForwardPorts = [][3]string{{"8443", "tcp", "443"}}
+	caddy.RichRules = []map[string]string{{"action": "drop", "family": "ipv4", "destination": "10.0.0.0/8"}}
 	if err := admitFirewall(admissionObjects(t, managementPolicy("nas-lan"), caddy), "nas-lan"); err != nil {
 		t.Fatalf("an isolated workload reaching Caddy was refused: %v", err)
 	}
 
 	richAdmin := managementPolicy("nas-lan")
-	richAdmin.RichRules = []map[string]string{{"family": "ipv4", "destination": "10.0.0.0/8", "port": "8080", "protocol": "tcp"}}
+	richAdmin.RichRules = []map[string]string{{"action": "accept", "family": "ipv4", "destination": "10.0.0.0/8", "port": "8080", "protocol": "tcp"}}
 	ssh := isolatedHost()
 	ssh.Ports = [][2]string{{"22", "tcp"}}
 	forwardToSSH := isolatedHost()
 	forwardToSSH.ForwardPorts = [][3]string{{"8443", "tcp", "22"}}
 	everyPort := isolatedHost()
-	everyPort.RichRules = []map[string]string{{"family": "ipv4", "destination": "10.0.0.1"}}
+	everyPort.RichRules = []map[string]string{{"action": "accept", "family": "ipv4", "destination": "10.0.0.1"}}
 	mdnsRule := isolatedHost()
-	mdnsRule.RichRules = []map[string]string{{"family": "ipv4", "destination": "10.0.0.1", "port": "5353", "protocol": "udp"}}
+	mdnsRule.RichRules = []map[string]string{{"action": "accept", "family": "ipv4", "destination": "10.0.0.1", "port": "5353", "protocol": "udp"}}
 	lanHTTP := projectedPolicy(firewallName("i", ":host-listeners"), "DROP", -50, "nas-lan", firewallrule.HostZone)
 	lanHTTP.Ports = [][2]string{{"80", "tcp"}}
 	for name, tc := range map[string]struct {

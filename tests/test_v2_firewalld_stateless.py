@@ -28,7 +28,10 @@ POLICY = {
     "egress": "HOST",
     "ports": [["443", "tcp"]],
     "forwardPorts": [],
-    "richRules": [{"family": "ipv4", "destination": "10.0.0.0/8", "port": "53", "protocol": "udp"}],
+    "richRules": [
+        {"action": "accept", "family": "ipv4", "destination": "10.0.0.0/8", "port": "53", "protocol": "udp"},
+        {"action": "drop", "family": "ipv4", "destination": "10.0.0.0/8"},
+    ],
 }
 ADMIN = {
     "kind": "policy",
@@ -172,6 +175,9 @@ class V2NativeFirewalldTests(unittest.TestCase):
                 ("destination", {"address": "10.0.0.0/8"}),
                 ("port", {"port": "53", "protocol": "udp"}),
                 ("accept", {}),
+                ("rule", {"family": "ipv4", "priority": "-5"}),
+                ("destination", {"address": "10.0.0.0/8"}),
+                ("drop", {}),
                 ("ingress-zone", {"name": ZONE["name"]}),
                 ("egress-zone", {"name": "HOST"}),
             ],
@@ -200,8 +206,13 @@ class V2NativeFirewalldTests(unittest.TestCase):
             ([{**POLICY, "priority": 0}], "priority"),
             ([{**POLICY, "ports": [["443", []]]}], "cannot unmarshal"),
             ([{**POLICY, "ports": [["65536", "tcp"]]}], "invalid native policy port"),
+            ([{**ZONE, "interface": "podman0"}], "invalid projected native zone"),
+            ([{**POLICY, "richRules": [{"family": "ipv4", "destination": "10.0.0.0/8"}]}], "rich-rule action"),
             ([{**POLICY, "ingress": "--evil"}], "unsafe projected policy zone"),
-            ([{**POLICY, "richRules": [{"family": "ipv4", "destination": "invalid"}]}], "rich-rule"),
+            (
+                [{**POLICY, "richRules": [{"action": "accept", "family": "ipv4", "destination": "invalid"}]}],
+                "rich-rule",
+            ),
         )
         for objects, expected in cases:
             with self.subTest(objects=objects):
@@ -219,12 +230,23 @@ class V2NativeFirewalldTests(unittest.TestCase):
             ([{**ADMIN, "ingress": "public"}, ZONE, POLICY], "configured LAN zone"),
             ([{**ADMIN, "ingress": "nv2z0123456789ab"}, ZONE, POLICY], "configured LAN zone"),
             (
-                [{**ADMIN, "richRules": [{"family": "ipv4", "destination": "10.0.0.0/8"}]}, ZONE, POLICY],
+                [
+                    {**ADMIN, "richRules": [{"action": "accept", "family": "ipv4", "destination": "10.0.0.0/8"}]},
+                    ZONE,
+                    POLICY,
+                ],
                 "rich rules",
             ),
             ([ADMIN, ZONE, {**POLICY, "ports": [["22", "tcp"]]}], "ssh or mDNS"),
             ([ADMIN, ZONE, {**POLICY, "forwardPorts": [["8443", "tcp", "22"]]}], "ssh or mDNS"),
-            ([ADMIN, ZONE, {**POLICY, "richRules": [{"family": "ipv4", "destination": "10.0.0.1"}]}], "ssh or mDNS"),
+            (
+                [
+                    ADMIN,
+                    ZONE,
+                    {**POLICY, "richRules": [{"action": "accept", "family": "ipv4", "destination": "10.0.0.1"}]},
+                ],
+                "ssh or mDNS",
+            ),
         ):
             with self.subTest(admin=objects[0]):
                 result = self.run_reconcile(objects, admin=False)

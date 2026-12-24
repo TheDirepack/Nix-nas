@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/firewallrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
 )
 
@@ -241,19 +242,17 @@ func TestFirewallProjectionIsolatesBridgesAndExposesListeners(t *testing.T) {
 		hostPolicy.Egress != "HOST" || !slices.Equal(hostPolicy.Ports, [][2]string{{"53", "tcp"}, {"53", "udp"}, {"443", "tcp"}, {"443", "udp"}, {"8443", "tcp"}, {"8443", "udp"}}) {
 		t.Fatalf("isolated host policy = %+v", hostPolicy)
 	}
-	lanPolicy := objects["policy/"+firewallName("l", "app")]
-	if lanPolicy.Target != "ACCEPT" || lanPolicy.Priority != -100 || lanPolicy.Ingress != zone.Name || lanPolicy.Egress != "public" {
-		t.Fatalf("isolated LAN policy = %+v", lanPolicy)
-	}
 	worldPolicy := objects["policy/"+firewallName("w", "app")]
 	wantRules := []map[string]string{
-		{"family": "ipv4", "destination": "10.0.0.0/8", "port": "80", "protocol": "tcp"},
-		{"family": "ipv4", "destination": "10.0.0.0/8", "port": "80", "protocol": "udp"},
-		{"family": "ipv4", "destination": "10.0.0.0/8", "port": "443", "protocol": "tcp"},
-		{"family": "ipv4", "destination": "10.0.0.0/8", "port": "443", "protocol": "udp"},
+		{"action": "accept", "family": "ipv4", "destination": "10.0.0.0/8", "port": "80", "protocol": "tcp"},
+		{"action": "accept", "family": "ipv4", "destination": "10.0.0.0/8", "port": "80", "protocol": "udp"},
+		{"action": "accept", "family": "ipv4", "destination": "10.0.0.0/8", "port": "443", "protocol": "tcp"},
+		{"action": "accept", "family": "ipv4", "destination": "10.0.0.0/8", "port": "443", "protocol": "udp"},
 	}
-	if !slices.EqualFunc(lanPolicy.RichRules, wantRules, maps.Equal) {
-		t.Fatalf("the LAN policy drops an allowed destination: %+v", lanPolicy.RichRules)
+	// lanAccess without the internet: the local ranges are accepted one by one.
+	for _, block := range firewallrule.LocalBlocks() {
+		wantRules = append(wantRules, map[string]string{"action": "accept", "family": "ipv4",
+			"destination": fmt.Sprintf("%d.%d.%d.0/%d", block.A, block.B, block.C, block.Bits)})
 	}
 	if worldPolicy.Target != "DROP" || worldPolicy.Priority != 50 || worldPolicy.Ingress != zone.Name ||
 		worldPolicy.Egress != "ANY" || !slices.EqualFunc(worldPolicy.RichRules, wantRules, maps.Equal) {
@@ -272,7 +271,7 @@ func TestFirewallProjectionIsolatesBridgesAndExposesListeners(t *testing.T) {
 	sessionZone := objects["zone/"+firewallName("z", "agent")]
 	sessionWorld := objects["policy/"+firewallName("w", "agent")]
 	if sessionZone.Kind != "zone" || sessionWorld.Target != "DROP" || sessionWorld.Egress != "ANY" ||
-		len(sessionWorld.RichRules) != 0 || objects["policy/"+firewallName("l", "agent")].Target != "DROP" {
+		len(sessionWorld.RichRules) != 0 {
 		t.Fatalf("session projection = %+v %+v", sessionZone, sessionWorld)
 	}
 	aggregate := objects["policy/"+firewallName("i", ":host-listeners")]
@@ -295,11 +294,10 @@ func TestFirewallProjectionIsolatesBridgesAndExposesListeners(t *testing.T) {
 		{"_remote-admin", "policies/" + firewallName("m", "remote-admin")},
 		{"agent", "zones/" + firewallName("z", "agent")},
 		{"agent", "policies/" + firewallName("h", "agent")},
-		{"agent", "policies/" + firewallName("l", "agent")},
 		{"agent", "policies/" + firewallName("w", "agent")},
 		{"app", "zones/" + firewallName("z", "app")},
 		{"app", "policies/" + firewallName("h", "app")},
-		{"app", "policies/" + firewallName("l", "app")},
+		{"_default-network", "zones/" + defaultNetworkZone},
 		{"app", "policies/" + firewallName("w", "app")},
 		{"app", "policies/" + firewallName("r", "app")},
 		{"app", "policies/" + firewallName("i", "app")},
@@ -314,7 +312,7 @@ func TestFirewallProjectionIsolatesBridgesAndExposesListeners(t *testing.T) {
 	}) {
 		t.Fatalf("owners are not sorted: %+v", owners)
 	}
-	if len(owners) != 12 {
+	if len(owners) != 13 {
 		t.Fatalf("owners = %+v", owners)
 	}
 	// Empty collections must render as arrays for the native reconciler.
@@ -332,12 +330,12 @@ func TestFirewallProjectionScopesAndZoneValidation(t *testing.T) {
 	appZone := "zone/" + firewallName("z", "app")
 
 	objects, owners := firewallProjectionManifest(t, effective, "--scope", "remote")
-	if len(objects) != 1 || objects["policy/"+remote].Kind != "policy" || len(owners) != 1 ||
-		owners[0] != (nativeOwner{"_remote-admin", "policies/" + remote}) {
+	if len(objects) != 4 || objects["policy/"+remote].Kind != "policy" || objects["zone/"+defaultNetworkZone].Interface != "podman0" ||
+		!slices.Contains(owners, nativeOwner{"_remote-admin", "policies/" + remote}) {
 		t.Fatalf("remote scope = %+v %+v", objects, owners)
 	}
 	objects, owners = firewallProjectionManifest(t, effective, "--scope", "applications")
-	if _, ok := objects["policy/"+remote]; ok || objects[appZone].Kind != "zone" || len(owners) != 11 {
+	if _, ok := objects["policy/"+remote]; ok || objects[appZone].Kind != "zone" || len(owners) != 9 {
 		t.Fatalf("applications scope = %+v %+v", objects, owners)
 	}
 	if raw := projectionOutput(t, 0, effective, "firewall-project", "--scope", "required"); raw != "true\n" {
@@ -350,7 +348,7 @@ func TestFirewallProjectionScopesAndZoneValidation(t *testing.T) {
 		t.Fatalf("empty required scope = %q", raw)
 	}
 	objects, _ = firewallProjectionManifest(t, effective, "--lan-zone", "trusted")
-	if objects["policy/"+remote].Ingress != "trusted" || objects["policy/"+firewallName("l", "app")].Egress != "trusted" ||
+	if objects["policy/"+remote].Ingress != "trusted" || objects["policy/"+firewallName("i", "app")].Ingress != "trusted" ||
 		objects["policy/"+firewallName("i", ":host-listeners")].Ingress != "trusted" {
 		t.Fatalf("custom LAN zone = %+v", objects)
 	}
@@ -695,17 +693,17 @@ func TestNetworkEgressRules(t *testing.T) {
 	}
 	rules, err = egressRules(networkPolicyJSON(t, `{"allowedEgress":[{"cidr":"10.0.0.0/8"},{"cidr":"2001:db8::/32"}]}`))
 	if err != nil || !slices.EqualFunc(rules, []map[string]string{
-		{"family": "ipv4", "destination": "10.0.0.0/8"},
-		{"family": "ipv6", "destination": "2001:db8::/32"},
+		{"action": "accept", "family": "ipv4", "destination": "10.0.0.0/8"},
+		{"action": "accept", "family": "ipv6", "destination": "2001:db8::/32"},
 	}, maps.Equal) {
 		t.Fatalf("destination rules = %v (%v)", rules, err)
 	}
 	rules, err = egressRules(networkPolicyJSON(t, `{"allowedEgress":[{"cidr":"10.0.0.0/8","ports":[443,80,443]}]}`))
 	want := []map[string]string{
-		{"family": "ipv4", "destination": "10.0.0.0/8", "port": "80", "protocol": "tcp"},
-		{"family": "ipv4", "destination": "10.0.0.0/8", "port": "80", "protocol": "udp"},
-		{"family": "ipv4", "destination": "10.0.0.0/8", "port": "443", "protocol": "tcp"},
-		{"family": "ipv4", "destination": "10.0.0.0/8", "port": "443", "protocol": "udp"},
+		{"action": "accept", "family": "ipv4", "destination": "10.0.0.0/8", "port": "80", "protocol": "tcp"},
+		{"action": "accept", "family": "ipv4", "destination": "10.0.0.0/8", "port": "80", "protocol": "udp"},
+		{"action": "accept", "family": "ipv4", "destination": "10.0.0.0/8", "port": "443", "protocol": "tcp"},
+		{"action": "accept", "family": "ipv4", "destination": "10.0.0.0/8", "port": "443", "protocol": "udp"},
 	}
 	if err != nil || !slices.EqualFunc(rules, want, maps.Equal) {
 		t.Fatalf("destination port rules = %v (%v)", rules, err)
@@ -862,10 +860,10 @@ func TestFirewallProjectionStructureAndIsolation(t *testing.T) {
 	if err := sealedProjection.serveIsolated("app", "public", service, sealed); err != nil {
 		t.Fatal(err)
 	}
-	if len(sealedProjection.objects) != 4 {
+	if len(sealedProjection.objects) != 3 {
 		t.Fatalf("sealed isolated objects = %v", slices.Sorted(maps.Keys(sealedProjection.objects)))
 	}
-	for _, name := range []string{firewallName("h", "app"), firewallName("l", "app"), firewallName("w", "app")} {
+	for _, name := range []string{firewallName("h", "app"), firewallName("w", "app")} {
 		if _, ok := sealedProjection.objects["policies/"+name]; !ok {
 			t.Fatalf("sealed isolated projection missing %s", name)
 		}
@@ -884,11 +882,10 @@ func TestFirewallProjectionStructureAndIsolation(t *testing.T) {
 	if err := openProjection.serveIsolated("app", "public", service, open); err != nil {
 		t.Fatal(err)
 	}
-	if openProjection.objects["policies/"+firewallName("w", "app")].(nativePolicy).Target != "ACCEPT" {
-		t.Fatalf("open egress policy = %+v", openProjection.objects["policies/"+firewallName("w", "app")])
-	}
-	if openProjection.objects["policies/"+firewallName("l", "app")].(nativePolicy).Target != "DROP" {
-		t.Fatalf("default LAN policy = %+v", openProjection.objects["policies/"+firewallName("l", "app")])
+	outbound := openProjection.objects["policies/"+firewallName("w", "app")].(nativePolicy)
+	if outbound.Target != "ACCEPT" || outbound.Egress != "ANY" || len(outbound.RichRules) != len(firewallrule.LocalBlocks())+1 ||
+		slices.ContainsFunc(outbound.RichRules, func(rule map[string]string) bool { return rule["action"] != "drop" }) {
+		t.Fatalf("default outbound policy = %+v", outbound)
 	}
 	ports := networkPolicyJSON(t, `{"mode":"isolated","allowedHostPorts":[70000]}`)
 	if err := want.serveIsolated("app", "public", service, ports); err == nil ||
@@ -967,8 +964,8 @@ func TestFirewallApplicationProjectionModes(t *testing.T) {
 }
 
 func TestFirewallObjectNamesFollowNativeConvention(t *testing.T) {
-	pattern := regexp.MustCompile(`^nv2[zhlwrim][0-9a-f]{12}$`)
-	for _, object := range [][2]string{{"z", "app"}, {"h", "app"}, {"l", "app"}, {"w", "app"}, {"r", "app"},
+	pattern := regexp.MustCompile(`^nv2[zhwrim][0-9a-f]{12}$`)
+	for _, object := range [][2]string{{"z", "app"}, {"h", "app"}, {"w", "app"}, {"r", "app"},
 		{"i", "app"}, {"i", ":host-listeners"}, {"m", "remote-admin"}} {
 		kind, id := object[0], object[1]
 		name := firewallName(kind, id)
