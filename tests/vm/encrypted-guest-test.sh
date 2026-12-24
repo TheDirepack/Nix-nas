@@ -23,6 +23,7 @@ trap on_error ERR
 
 wait_active() {
   local unit=$1
+  # shellcheck disable=SC2016
   timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
     "$TEST_TIMEOUT" bash -c 'until systemctl is-active --quiet "$1"; do sleep 2; done' _ "$unit" || {
     systemctl status "$unit" --no-pager >&2 || true
@@ -32,6 +33,7 @@ wait_active() {
 
 wait_inactive() {
   local unit=$1
+  # shellcheck disable=SC2016
   timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
     "$TEST_TIMEOUT" bash -c 'until ! systemctl is-active --quiet "$1"; do sleep 2; done' _ "$unit" || {
     systemctl status "$unit" --no-pager >&2 || true
