@@ -29,7 +29,6 @@ let
   # and KeePass must be available before the ZFS data pool can be unlocked.
   bootstrapRuntimeRoot = "/var/lib/nas-control-plane";
   bootstrapUsername = "akadmin";
-  bootstrapPassword = "nas-admin-first-boot";
   bootstrapAuthentikDataDir = "${bootstrapRuntimeRoot}/authentik";
   # Root consumes these boot-side credentials. They must not live in the
   # authentik-owned data directory, where that user could swap in symlinks.
@@ -151,7 +150,7 @@ in
     authentikPort cockpitPort syncthingGuiPort syncthingSyncPort syncthingDiscoveryPort vaultwardenPort nutUpsdPort
     authentikOutpostPort authentikOutpostPath caddyLoopbackAddress
     bootstrapRuntimeRoot bootstrapAuthentikDataDir bootstrapAuthentikCredentialDir bootstrapPostgresqlDataDir bootstrapSecretsDir
-    bootstrapUsername bootstrapPassword
+    bootstrapUsername
     authentikDataDir postgresqlDataDir vaultwardenDataDir vaultwardenStateDirectory
     vaultwardenSecretDir zfsSecretDir observabilitySecretDir powerSecretDir
     zfsKeyPath zfsKeyFingerprintProperty vaultwardenBackupDir caddyInternalCaPath caddyAdminAddress

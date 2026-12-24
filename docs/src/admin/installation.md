@@ -185,7 +185,7 @@ reboot
 
 On first boot the NAS creates a temporary Linux login `akadmin` and a separate temporary Authentik login `akadmin`. Both are retired by setup.
 
-1. **Find the address.** At the NAS console sign in as `akadmin`. The Linux password is `nas-admin-first-boot`, the value of `bootstrapPassword` in `modules/nas/internal/base.nix`. Linux forces you to choose a new password at this first login. Then run `ip -br addr` to see the IP address.
+1. **Find the address.** At the NAS console sign in as `akadmin`. The console shows the random Linux password above the login prompt. Linux forces you to choose a new password at this first login. Then run `ip -br addr` to see the IP address.
 
 2. **Make the name resolve.** Caddy answers only the hostname `nas.identity.publicHost` (default `<hostName>.local`, published by mDNS on the trusted interface). Browsing to the IP address does not work. If the second computer cannot resolve `nas.local`, add `<IP> nas.local` to its hosts file, or set `nas.identity.publicHost` to a name your DNS resolves and rebuild.
 
@@ -230,6 +230,7 @@ After the reboot the NAS is **locked** by design: only Authentik sign-in and the
 - `networking.hostId` is a unique value other than the placeholder, `nas.trustedInterfaces` is set, a root filesystem and boot loader are declared, and `nas.zfsImportAtBoot = true`.
 - Backups are configured deliberately: an off-pool Restic repository (`nas.backup.enable = true` with `nas.backup.repositoryFile` and `nas.backup.passwordFile` naming private files that exist at boot, by default in `/var/lib/nas-backup`) or `nas.zfsReplication.enable`. See [Backups](backups.md#off-pool-repository).
 - Recovery access exists: an administrator SSH key in Nix (Phase 3), or `nas.hostPolicy.consoleRecoveryVerified = true` after you tested console/KVM recovery.
+- You know what the chosen [protection profile](protection.md) does not cover, above all the system disk.
 - If you turned ZFS encryption off, `nas.zfsEncryption.acknowledgeUnencrypted = true`.
 
 Then see [Maintenance](maintenance.md#updates) before enabling automatic updates.

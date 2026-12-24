@@ -9,7 +9,6 @@ let
     bootstrapRuntimeRoot
     bootstrapSecretsDir
     bootstrapUsername
-    bootstrapPassword
     authentikUnlockedEnvironmentFile
     authentikRuntimeEnvironmentFile
     authentikRuntimeApiTokenFile
@@ -304,7 +303,8 @@ in
         # node admit the Caddy group; the backend additionally checks the
         # peer service identity. Caddy forward-auth gates plans and
         # submission; an unguessable completed-job capability gates polling
-        # and reboot.
+        # and reboot, which have capability.sock beside this one and
+        # connections of their own.
         RestrictAddressFamilies = [ "AF_UNIX" ];
         # prepare-first-start publishes the reviewable plan status for the
         # wizard from this unit. Submission additionally performs the shared

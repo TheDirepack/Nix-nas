@@ -11,8 +11,13 @@ let
   uid = name: toString config.users.users.${name}.uid;
   admits = port: users: lib.hasInfix "tcp dport ${toString port} meta skuid != { ${lib.concatStringsSep ", " ([ "0" ] ++ map uid users)} } reject with tcp reset" guard;
   obs = config.nas.observability;
+  # The units that bound the network before setup, and without V2 at all.
+  networkUnits = [ services.firewalld services.nas-firewall-baseline services.nas-management-network-guard ];
+  dependencies = unit: unit.requires ++ unit.requisite ++ unit.bindsTo ++ unit.wants ++ unit.after;
+  waitsForV2 = unit: lib.any (lib.hasPrefix "nas-managed-services") (dependencies unit);
 in
 {
+  nas.trustedInterfaces = lib.mkForce [ "enp1s0" ];
   nas.syncthing.enable = lib.mkForce true;
   nas.observability.enable = lib.mkForce true;
   nas.observability.grafana.enable = lib.mkForce true;
@@ -68,6 +73,21 @@ in
         && lib.hasPrefix "/run/" (toString socket.ListenStream)
         && cockpit.SocketBindDeny == "any";
       message = "boundary: the root Cockpit session must be reachable only by Caddy.";
+    }
+    {
+      assertion =
+        config.services.firewalld.settings.DefaultZone == "drop"
+        && lib.subtractLists [ 22 ] config.networking.firewall.allowedTCPPorts == [ ]
+        && config.networking.firewall.allowedUDPPorts == [ ]
+        && lib.elem "nas-management-network-guard.service" services.caddy.requires
+        && !(lib.any waitsForV2 networkUnits);
+      message = "boundary: before setup only the trusted interfaces reach Caddy, whether or not Managed Services V2 ever runs.";
+    }
+    {
+      assertion =
+        services.nas-setup-api.serviceConfig.RestrictAddressFamilies == [ "AF_UNIX" ]
+        && lib.elem "!/var/lib/nas-setup/state.json" services.nas-setup-api.unitConfig.ConditionPathExists;
+      message = "boundary: the setup API has no network listener and is gone once setup is complete.";
     }
   ];
 }

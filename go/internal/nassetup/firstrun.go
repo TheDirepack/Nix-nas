@@ -68,21 +68,21 @@ func runStage[T any](journal *opjournal.OperationJournal, step string, spec stag
 
 // verifyOrCreateDatabase opens or creates the KDBX. It never deletes an
 // existing database: it refuses to replace one while the managed dataset may
-// hold its key, and otherwise moves it aside.
-func (s *Setup) verifyOrCreateDatabase(keepass secret.KeePassPassword, create bool, administratorPassword *secret.Secret) (string, error) {
+// hold its key, and otherwise keeps it under another name.
+func (s *Setup) verifyOrCreateDatabase(keepass secret.KeePassPassword, create bool, administratorPassword *secret.Secret) (databaseResult, error) {
 	path, err := syspath.NewAbs(s.Cfg.KeepassDatabase)
 	if err != nil {
-		return "", setupErrorf("%v", err)
+		return databaseResult{}, setupErrorf("%v", err)
 	}
 	owner, err := syspath.NewAccount(s.localAdministratorUsername())
 	if err != nil {
-		return "", setupErrorf("%v", err)
+		return databaseResult{}, setupErrorf("%v", err)
 	}
 	database := &setupkp.Database{Path: path, Owner: owner, Progress: s.Stderr}
 	if s.Cfg.KeepassKeyFile != "" {
 		key, err := syspath.NewAbs(s.Cfg.KeepassKeyFile)
 		if err != nil {
-			return "", setupErrorf("%v", err)
+			return databaseResult{}, setupErrorf("%v", err)
 		}
 		database.KeyFile = &key
 	}
@@ -95,12 +95,12 @@ func (s *Setup) verifyOrCreateDatabase(keepass secret.KeePassPassword, create bo
 	}
 	result, err := s.VerifyDatabase(database, mode, keepass, administratorPassword, dataset)
 	if err != nil {
-		return "", setupErrorf("%s", err.Error())
+		return databaseResult{}, setupErrorf("%s", err.Error())
 	}
 	if result.Name != "created" && result.Name != "existing" {
-		return "", setupErrorf("KeePass setup returned an unexpected result")
+		return databaseResult{}, setupErrorf("KeePass setup returned an unexpected result")
 	}
-	return result.Name, nil
+	return databaseResult{Result: result.Name, Preserved: result.Kept}, nil
 }
 
 // verifyJournalPasswordInputs binds a resumed journal to the passwords it
@@ -307,7 +307,7 @@ func (s *Setup) firstRunLocked(args FirstRunArgs) (*setupReport, error) {
 // reached through the chain; the unexported fields prevent construction
 // outside the phase methods.
 type (
-	databaseReady struct{ outcome string }
+	databaseReady struct{ database databaseResult }
 	secretsReady  struct{ databaseReady }
 	storageReadyH struct {
 		secretsReady
@@ -361,16 +361,17 @@ type activated struct {
 }
 type databaseResult struct {
 	Result string `json:"result"`
+	// Preserved is where a database that did not open with the password was kept.
+	Preserved string `json:"preserved,omitempty"`
 }
 
 func (r *firstRun) database() (databaseReady, error) {
 	r.s.progress("verifying or creating the KeePassXC database")
-	outcome, err := runStage(r.journal, firstrunrule.StepDatabase, stage[databaseResult]{postcondition: func(databaseResult) bool { return r.s.keepassDatabaseReady() }},
+	result, err := runStage(r.journal, firstrunrule.StepDatabase, stage[databaseResult]{postcondition: func(databaseResult) bool { return r.s.keepassDatabaseReady() }},
 		func() (databaseResult, error) {
-			name, err := r.s.verifyOrCreateDatabase(r.keepass, r.args.CreateDatabase, &r.admin.Password)
-			return databaseResult{name}, err
+			return r.s.verifyOrCreateDatabase(r.keepass, r.args.CreateDatabase, &r.admin.Password)
 		})
-	return databaseReady{outcome.Result}, err
+	return databaseReady{result}, err
 }
 
 func (r *firstRun) secrets(prev databaseReady) (secretsReady, error) {
@@ -614,7 +615,7 @@ func (r *firstRun) finalState(prev verified) (*setupReport, error) {
 	report := setupReport{
 		SchemaVersion: setupconfig.SchemaVersion, Status: "complete", PlanDigest: r.digest,
 		CompletedAt: completedAt, DurationSeconds: completedAt - r.started,
-		Database:           databaseReport{r.s.Cfg.KeepassDatabase, prev.outcome},
+		Database:           databaseReport{r.s.Cfg.KeepassDatabase, prev.database},
 		LocalAdministrator: prev.user, Storage: prev.stored,
 		IdentityBootstrap: prev.bootstrap, IdentityRuntimeToken: prev.token,
 		Accounts: prev.applied, ShareDirectories: prev.directories, Syncthing: prev.synced,

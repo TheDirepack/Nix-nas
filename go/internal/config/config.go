@@ -36,7 +36,6 @@ type raw struct {
 	LockFile                         string      `json:"lockFile"`
 	SetupState                       string      `json:"setupState"`
 	ProtectedTarget                  string      `json:"protectedTarget"`
-	V2SystemdState                   string      `json:"v2SystemdState"`
 	BootstrapAuthentikDir            string      `json:"bootstrapAuthentikDir"`
 	AuthentikRuntimeEnvironmentFile  string      `json:"authentikRuntimeEnvironmentFile"`
 	AuthentikUnlockedEnvironmentFile string      `json:"authentikUnlockedEnvironmentFile"`
@@ -116,7 +115,6 @@ type Settings struct {
 	LockFile                         syspath.Abs
 	SetupState                       syspath.Abs
 	ProtectedTarget                  syspath.Target
-	V2SystemdState                   syspath.Abs
 	BootstrapAuthentikDir            syspath.Abs
 	AuthentikRuntimeEnvironmentFile  syspath.Abs
 	AuthentikUnlockedEnvironmentFile syspath.Abs
@@ -137,7 +135,6 @@ type Settings struct {
 // @ ensures err == nil ==> res.RuntimeRoot.IsClean()
 // @ ensures err == nil ==> res.LockFile.IsClean()
 // @ ensures err == nil ==> res.SetupState.IsClean()
-// @ ensures err == nil ==> res.V2SystemdState.IsClean()
 // @ ensures err == nil ==> res.BootstrapAuthentikDir.IsClean()
 // @ ensures err == nil ==> res.AuthentikRuntimeEnvironmentFile.IsClean()
 // @ ensures err == nil ==> res.AuthentikUnlockedEnvironmentFile.IsClean()
@@ -197,7 +194,6 @@ func decode(data []byte) (r raw, err error) {
 // @ ensures err == nil ==> res.RuntimeRoot.IsClean()
 // @ ensures err == nil ==> res.LockFile.IsClean()
 // @ ensures err == nil ==> res.SetupState.IsClean()
-// @ ensures err == nil ==> res.V2SystemdState.IsClean()
 // @ ensures err == nil ==> res.BootstrapAuthentikDir.IsClean()
 // @ ensures err == nil ==> res.AuthentikRuntimeEnvironmentFile.IsClean()
 // @ ensures err == nil ==> res.AuthentikUnlockedEnvironmentFile.IsClean()
@@ -226,7 +222,6 @@ func Parse(data []byte) (res *Settings, err error) {
 		RuntimeRoot:                      abs(&errs, "runtimeRoot", r.RuntimeRoot),
 		LockFile:                         abs(&errs, "lockFile", r.LockFile),
 		SetupState:                       abs(&errs, "setupState", r.SetupState),
-		V2SystemdState:                   abs(&errs, "v2SystemdState", r.V2SystemdState),
 		BootstrapAuthentikDir:            abs(&errs, "bootstrapAuthentikDir", r.BootstrapAuthentikDir),
 		AuthentikRuntimeEnvironmentFile:  abs(&errs, "authentikRuntimeEnvironmentFile", r.AuthentikRuntimeEnvironmentFile),
 		AuthentikUnlockedEnvironmentFile: abs(&errs, "authentikUnlockedEnvironmentFile", r.AuthentikUnlockedEnvironmentFile),

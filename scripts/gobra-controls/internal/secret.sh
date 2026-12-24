@@ -8,6 +8,7 @@ check_mutation password 's/case s.RuneCount() > MaxLineRunes:/case s.RuneCount()
 check_mutation password 's/if len(buf) == maxRunes\*utf8.UTFMax {/if len(buf) == maxRunes*utf8.UTFMax+1 {/' 'len(buf) <= maxRunes*utf8.UTFMax' 'Loop invariant might not be preserved'
 check_mutation password 's/if c == 0 {/if false {/' 'buf[i] != 0' 'Loop invariant might not be preserved'
 check_mutation verifier 's/salt := make(\[\]byte, 16)/salt := make([]byte, 8)/' 'len(res.Salt) == 32'
+check_mutation verifier '/^func NewVerifier/,/^}/ s/if len(accounts) == 0 {/if false {/' 'len(accounts) == 0 ==> err != nil'
 check_mutation verifier '/^func writeInputs/,/^}/ s/writeField(h, \[\]byte(a.Username))//' 'h.Written() == prefix ++ accountFields(accounts0[:i], all)' 'Loop invariant might not be preserved'
 check_mutation password 's/if eq {/if false {/' 'bytes.EqualFoldSpec('
 check_mutation password 's/if !utf8.Valid(buf) {/if false {/' 'res.ValidSpec()'

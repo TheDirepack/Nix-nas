@@ -6,12 +6,14 @@ package main
 import (
 	"fmt"
 	"os"
+	"syscall"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/hardening"
 	"github.com/TheDirepack/Nix-nas/go/internal/nassetup"
 )
 
 func main() {
+	syscall.Umask(0o077)
 	if err := hardening.DisableDumps(); err != nil {
 		fmt.Fprintln(os.Stderr, "nas-setup: unable to disable process dumps:", err)
 		os.Exit(1)

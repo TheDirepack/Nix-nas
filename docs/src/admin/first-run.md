@@ -78,9 +78,13 @@ password-less boot environment must be recovered locally; it will not start
 Authentik's initial-setup flow anonymously.
 
 The separate **Linux bootstrap login** also uses username `akadmin`. Its
-password is `nas-admin-first-boot`, the value of `bootstrapPassword` in
-`modules/nas/internal/base.nix`. The Linux login requires a password change at
-first local console login. Do not use that Linux password to sign in to Authentik.
+password is random and appears only on the local console (monitor or serial
+line), above the login prompt. Linux requires a new password at that first
+login. Until you chose one, every start of the NAS replaces the random password,
+so read it from the screen again after a restart. It is not in the release, the
+Nix store, the journal or a file on the disk; root can read it in
+`/run/issue.d/90-nas-first-login.issue`, which is in memory. Do not use the Linux
+password to sign in to Authentik.
 
 The setup workflow creates the administrator you choose, verifies that account
 as the first permanent Linux recovery administrator and as an enabled
@@ -95,10 +99,15 @@ unlocks the appliance secret database; it is not an account credential.
 KeePassXC, Authentik, and PostgreSQL remain under
 `/var/lib/nas-control-plane` on the system partition so they are available at
 the unlock boundary. If a `NAS.kdbx` already exists and opens with the password
-entered in the wizard, setup keeps using it. Otherwise setup moves it aside to
-`NAS.kdbx.replaced-<UTC timestamp>` in the same directory and creates a fresh
-database, and moves it back if the creation fails. Setup never deletes a
-database. If the managed ZFS dataset is already encrypted, as after an
+entered in the wizard, setup keeps using it. Otherwise setup first creates a
+fresh database as `NAS.kdbx.new`, and only when that one opens does it take the
+place of the existing one, which stays in the same directory as
+`NAS.kdbx.replaced-<UTC timestamp>`. An interruption or a failure before that
+moment leaves the existing database as it was; run setup again. Setup never
+deletes a database. Its completion report in `/var/lib/nas-setup/state.json`
+names the kept file as `database.preserved`. To go back to it, move it to
+`NAS.kdbx` again with `sudo mv --no-clobber`, after you moved the new database
+to a name of its own. If the managed ZFS dataset is already encrypted, as after an
 interrupted run, setup keeps the existing database because it holds the only
 copy of the dataset key, and refuses to continue unless you enter that
 database's password. Setup also discards the temporary Authentik/PostgreSQL

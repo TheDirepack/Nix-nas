@@ -21,6 +21,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 BOOTSTRAP_NIX = ROOT / "modules/nas/config/caddy-bootstrap.nix"
 HELPERS_NIX = ROOT / "modules/nas/internal/caddy-helpers.nix"
+SETUP_API_NIX = ROOT / "modules/nas/internal/setup-api-routes.nix"
 POLICY_DIR = ROOT / "services/nas_policy"
 IDENTITY_PATH = "/identity/"
 
@@ -62,8 +63,14 @@ def appliance_site(body: str, *, port: int, auth_port: int, backend_port: int, r
     log = log.replace("${args.config.services.caddy.logDir}", str(root))
     options = nix_string(source, "caddyGlobalOptions =").replace("${caddyLog}", log)
     options = options.replace("admin ${caddyAdminAddress}", "admin off\n auto_https off")
+    setup_api = SETUP_API_NIX.read_text()
+    capability_routes = nix_string(setup_api, "capabilityRoutes =")
     policy_file = "${builtins.readFile ../../../services/nas_policy/proxy-policy.caddy}"
     substitutions = {
+        "${setupApi.capabilityRoutes}": capability_routes.replace(
+            "${capabilityProxy}", nix_string(setup_api, "capabilityProxy =")
+        ),
+        "${setupApi.submissionProxy}": nix_string(setup_api, "submissionProxy ="),
         '${(lib.findFirst (page: page.name == "cockpit") null appliancePages).handler}': page,
         "${caddyGlobalOptions}": options.replace(policy_file, proxy_policy()),
         "https://${siteHost}": f"http://127.0.0.1:{port}",
@@ -88,6 +95,7 @@ def appliance_site(body: str, *, port: int, auth_port: int, backend_port: int, r
         "${lockedNotice}": str(root),
         "${builtins.toJSON wizardCsp}": "\"default-src 'none'\"",
         "unix//run/nas-setup-api/setup.sock": f"127.0.0.1:{backend_port}",
+        "unix//run/nas-setup-api/capability.sock": f"127.0.0.1:{backend_port}",
         "unix//run/nas-unlock/unlock.sock": f"127.0.0.1:{backend_port}",
     }
     for key, value in substitutions.items():

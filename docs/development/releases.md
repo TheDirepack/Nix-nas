@@ -8,7 +8,7 @@ An operator publishes a release with **Actions → Publish release → Run workf
 
 If the tag already names another commit, the workflow stops. A repeated run for the same commit replaces the files of the release. The job that runs repository scripts has read-only credentials; the job that can write runs no script of the repository.
 
-The public first-boot password of the console login is the same in every release: `bootstrapPassword` in `modules/nas/internal/base.nix`. It works only at the local console, must be changed at the first login, and setup retires the account.
+No release contains a password. The console login of the first start gets a random one on the machine itself.
 
 Releases are **source-only development artifacts** until the evidence in [the checklist](release-checklist.md) exists.
 

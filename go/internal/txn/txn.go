@@ -871,7 +871,19 @@ func (w *Swapped) Commit(ctx context.Context) (res Committed, cleanup *CommitCle
 	}
 	c.commit = true
 	c.phase = PhaseCommitting
-	if c.fs.RemoveAll(ctx, c.plan.previous) != nil {
+	// The name previous marks a tree kept for recovery. This one is not, also
+	// when its removal is interrupted.
+	retired := c.plan.previous
+	if c.oldMv {
+		retired = c.plan.previous.Dir().Join(syspath.MustName("retired"))
+		if c.fs.Move(ctx, c.plan.previous, retired) != nil {
+			c.phase = PhaseCommitCleanupFailed
+			// @ fold c.Mem()
+			// @ fold Committed{c: c}.Mem()
+			return Committed{c: c}, &CommitCleanupError{msg: c.report("committed new tree but could not retire previous tree").Error()}
+		}
+	}
+	if c.fs.RemoveAll(ctx, retired) != nil {
 		c.phase = PhaseCommitCleanupFailed
 		// @ fold c.Mem()
 		// @ fold Committed{c: c}.Mem()

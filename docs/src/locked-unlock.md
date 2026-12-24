@@ -76,3 +76,9 @@ shutdown is established, reconcile the retained trees and restore the known-good
 ready-marked tree before restarting previously active consumers. Retry
 `sudo nas-secrets activate` only after systemd state is stable and the prior
 failure has been reviewed.
+
+The next activation and `sudo nas-secrets stop` delete what an interrupted
+activation left behind. They keep every transaction directory that still holds
+the former live tree as `previous`, and print its path and the command that
+removes it. Such a tree contains secrets in plain text until you remove it or
+restart the NAS.

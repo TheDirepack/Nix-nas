@@ -21,22 +21,58 @@ func TestMoveRefusesExistingDestination(t *testing.T) {
 	if err := os.Symlink("missing", dst.String()); err != nil {
 		t.Fatal(err)
 	}
-	if err := MoveDatabase(src, dst, nil); !errors.Is(err, unix.EEXIST) {
+	if err := MoveNoReplace(src, dst); !errors.Is(err, unix.EEXIST) {
 		t.Fatalf("destination collision: %v", err)
 	}
 	if err := Unlink(dst); err != nil {
 		t.Fatal(err)
 	}
-	if err := MoveDatabase(src, dst, nil); err != nil {
+	if err := MoveNoReplace(src, dst); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(dst.String())
 	if err != nil || string(got) != "original" {
-		t.Fatalf("saved database: %q, %v", got, err)
+		t.Fatalf("moved file: %q, %v", got, err)
 	}
 	if _, err := Lstat(src); !errors.Is(err, unix.ENOENT) {
 		t.Fatalf("source still exists: %v", err)
 	}
+}
+
+func TestPublishDatabaseKeepsTheFormerOne(t *testing.T) {
+	dir := syspath.MustAbs(t.TempDir())
+	next, live, aside := dir.Join(syspath.MustName("next")), dir.Join(syspath.MustName("live")), dir.Join(syspath.MustName("aside"))
+	write := func(p syspath.Abs, content string) {
+		if err := os.WriteFile(p.String(), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(want map[syspath.Abs]string) {
+		t.Helper()
+		for p, content := range want {
+			if got, _ := os.ReadFile(p.String()); string(got) != content {
+				t.Fatalf("%s = %q, want %q", p, got, content)
+			}
+		}
+	}
+	write(next, "first")
+	if err := PublishDatabase(next, live, syspath.Abs{}); err != nil {
+		t.Fatal(err)
+	}
+	check(map[syspath.Abs]string{next: "", live: "first"})
+	write(next, "second")
+	if err := PublishDatabase(next, live, syspath.Abs{}); !errors.Is(err, unix.EEXIST) {
+		t.Fatalf("replaced a database without keeping it: %v", err)
+	}
+	if err := PublishDatabase(next, live, aside); err != nil {
+		t.Fatal(err)
+	}
+	check(map[syspath.Abs]string{next: "", live: "second", aside: "first"})
+	write(next, "third")
+	if err := PublishDatabase(next, live, aside); !errors.Is(err, unix.EEXIST) {
+		t.Fatalf("replaced a kept database: %v", err)
+	}
+	check(map[syspath.Abs]string{next: "third", live: "second", aside: "first"})
 }
 
 func TestMoveDoesNotTraverseSymlinkedParent(t *testing.T) {
@@ -64,29 +100,6 @@ func TestMoveDoesNotTraverseSymlinkedParent(t *testing.T) {
 	}
 	if err := MoveNoReplace(src, syspath.MustAbs(filepath.Join(dir, "next"))); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestLinkFallbackPreservesAnExistingDestination(t *testing.T) {
-	dir := syspath.MustAbs(t.TempDir())
-	for _, name := range []string{"from", "to"} {
-		if err := os.WriteFile(filepath.Join(dir.String(), name), []byte(name), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	fd, err := openDir(dir, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer unix.Close(fd)
-	if err := linkThenUnlink(fd, "from", fd, "to"); !errors.Is(err, unix.EEXIST) {
-		t.Fatalf("collision: %v", err)
-	}
-	if err := linkThenUnlink(fd, "from", fd, "preserved"); err != nil {
-		t.Fatal(err)
-	}
-	if data, err := os.ReadFile(filepath.Join(dir.String(), "preserved")); err != nil || string(data) != "from" {
-		t.Fatalf("preserved data: %q %v", data, err)
 	}
 }
 

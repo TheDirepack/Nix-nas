@@ -401,14 +401,24 @@ systemctl start nas-managed-services-authentik-reconcile.service
 [[ "$(systemctl show nas-managed-services-authentik-reconcile.service --property=ActiveState --value)" == inactive ]] || \
   fail "managed Authentik projection is not inactive while locked"
 wait_http http://127.0.0.1:1021/identity/-/health/ready/
-# nas-bootstrap-administrator expires the bootstrap password (chage -d 0), so
-# the first login must complete the forced change before the command runs.
+# The console shows a random password for the first login and nothing else may
+# hold it. It is expired, so the first login must complete the forced change
+# before the command runs.
 # Expect's default timeout action falls through to wait(1), which blocks
 # forever while su waits for input, so every branch terminates the child.
 # Prompt patterns must start with ".*": expect's gate keeper derives a
 # case-sensitive literal prefix from an inline (?i) option and would never
 # evaluate the regex against PAM's capitalised prompts.
-bootstrap_linux_password='nas-admin-first-boot'
+first_login_issue=/run/issue.d/90-nas-first-login.issue
+[[ "$(stat -c '%a %U' "$first_login_issue")" == "600 root" ]] || fail "the first-login password is readable by others"
+bootstrap_linux_password="$(sed -n 's/^    //p' "$first_login_issue")"
+[[ "$bootstrap_linux_password" =~ ^[a-z]{16}$ ]] || fail "the console does not show a first-login password"
+script -qec "agetty --show-issue" /dev/null </dev/null | \
+  grep -F -f <(printf '%s\n' "$bootstrap_linux_password") >/dev/null || \
+  fail "the console login does not print the first-login password"
+if journalctl --boot --output=json | grep -F -f <(printf '%s\n' "$bootstrap_linux_password") >/dev/null; then
+  fail "the journal holds the first-login password"
+fi
 rotated_linux_password='Rotated-VM-Password-2026'
 bootstrap_login_log=/tmp/nas-bootstrap-login.log
 rm -f -- "$bootstrap_login_log"
@@ -472,6 +482,9 @@ fi
 bootstrap_last_change="$(getent shadow akadmin | cut -d: -f3)"
 [[ "$bootstrap_last_change" =~ ^[0-9]+$ && "$bootstrap_last_change" != 0 ]] || \
   fail "the forced first-login password change was not recorded for akadmin"
+systemctl restart nas-bootstrap-administrator.service
+[[ ! -e "$first_login_issue" && "$(getent shadow akadmin | cut -d: -f3)" == "$bootstrap_last_change" ]] || \
+  fail "a later start replaced the password that the owner of akadmin chose"
 pass "the bootstrap Linux credential authenticates and its forced first-login password change succeeds"
 AUTHENTIK_BOOTSTRAP_TOKEN="$(< /run/nas-authentik/api-token)"
 # This credential is created at runtime, never stored in a fixed development

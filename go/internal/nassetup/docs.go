@@ -67,8 +67,8 @@ type storageHelperResult struct {
 }
 
 type databaseReport struct {
-	Path   string `json:"path"`
-	Result string `json:"result"`
+	Path string `json:"path"`
+	databaseResult
 }
 
 type adminReport struct {
