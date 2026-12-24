@@ -114,7 +114,8 @@ func Unit(unit, service []string) []byte {
 	return []byte(strings.Join(out, "\n") + "\n")
 }
 
-// Generate workload owners, their managed timers, activation sockets and Compose
+// ProtectedLines bind a generated unit to the protected target. Generated
+// workload owners, their managed timers, activation sockets and Compose
 // runtime units are protected services: they stop with the protected target when
 // secrets are swapped and are skipped while locked. A trigger outside the target
 // could otherwise start its workload, and the workload's dependencies, after a

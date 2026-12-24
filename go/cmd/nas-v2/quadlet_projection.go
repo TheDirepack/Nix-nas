@@ -7,18 +7,16 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
-	"unicode/utf8"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
+	"github.com/TheDirepack/Nix-nas/go/internal/appsource"
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
+	"github.com/TheDirepack/Nix-nas/go/internal/rootedfs"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
@@ -251,7 +249,7 @@ func quadletDevicePath(value, field string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !beneathPath("/dev", path) {
+	if !rootedfs.Beneath("/dev", path) {
 		return "", fmt.Errorf("OCI %s must be beneath /dev", field)
 	}
 	return path, nil
@@ -335,46 +333,6 @@ func quadletPolicyLines(state quadletProjectionInput, network appmodel.Network, 
 	return slices.Concat([]string{"Network=" + reference}, publication, storage, credentials, quadletResourceLines(service.Resources), sandbox, accelerators), nil
 }
 
-func readQuadletSource(appRoot, id, source string) (string, error) {
-	if filepath.Ext(source) != ".container" {
-		return "", errors.New("V2 quadlet runtime currently supports .container sources only")
-	}
-	absolute, err := syspath.NewAbs(source)
-	if err != nil {
-		return "", fmt.Errorf("Quadlet source must be an absolute safe path: %w", err)
-	}
-	resolved, err := filepath.EvalSymlinks(absolute.String())
-	if err != nil {
-		return "", fmt.Errorf("unable to read Quadlet source %s: %w", source, err)
-	}
-	serviceRoot := filepath.Join(appRoot, id)
-	if root, rootErr := filepath.EvalSymlinks(serviceRoot); rootErr == nil &&
-		(beneathPath(serviceRoot, absolute.String()) || beneathPath(root, absolute.String())) &&
-		!beneathPath(root, resolved) {
-		return "", fmt.Errorf("Quadlet source %s escapes its managed app root", source)
-	}
-	file, err := os.OpenFile(resolved, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) // #nosec G304 G703 -- compiled source path, resolved and constrained above
-	if err != nil {
-		return "", fmt.Errorf("unable to read Quadlet source %s: %w", source, err)
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return "", err
-	}
-	if !info.Mode().IsRegular() {
-		return "", fmt.Errorf("Quadlet source %s must name a file", source)
-	}
-	raw, err := io.ReadAll(io.LimitReader(file, statefile.MaxBytes+1))
-	if err != nil {
-		return "", fmt.Errorf("unable to read Quadlet source %s: %w", source, err)
-	}
-	if len(raw) > statefile.MaxBytes || !utf8.Valid(raw) {
-		return "", errors.New("Quadlet source must be bounded UTF-8")
-	}
-	return strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(string(raw)), nil
-}
-
 func quadletCommand(command []string) (string, error) {
 	argv := make([]string, 0, len(command))
 	for _, arg := range command {
@@ -420,11 +378,11 @@ func projectQuadlet(state quadletProjectionInput, network appmodel.Network, appR
 		}
 		return unittext.Quadlet(state.UnitLines, append(container, policy...), state.ServiceLines), nil
 	case "quadlet":
-		text, err := readQuadletSource(appRoot, id, service.Runtime.Source)
+		text, err := appsource.ReadQuadlet(appRoot, id, service.Runtime.Source)
 		if err != nil {
 			return "", err
 		}
-		if err := checkQuadletSource(text, service.Sandbox.Mode == "strict"); err != nil {
+		if err := appsource.CheckQuadlet(text, service.Sandbox.Mode == "strict"); err != nil {
 			return "", err
 		}
 		if !strings.HasSuffix(text, "\n") {

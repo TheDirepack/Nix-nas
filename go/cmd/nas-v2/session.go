@@ -20,6 +20,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
+	"github.com/TheDirepack/Nix-nas/go/internal/rootedfs"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
@@ -82,7 +83,7 @@ func (volume sessionVolume) validate() error {
 			return err
 		}
 	}
-	if !beneathPath(volume.Root, probe) {
+	if !rootedfs.Beneath(volume.Root, probe) {
 		return errors.New("session storage pathTemplate must remain beneath the resource path")
 	}
 	return nil
@@ -167,7 +168,7 @@ func sessionVolumeArgs(volumes []sessionVolume, instance sessionInstance) ([]str
 		if err != nil {
 			return nil, err
 		}
-		if !beneathPath(root, resolved) {
+		if !rootedfs.Beneath(root, resolved) {
 			return nil, errors.New("resolved session volume source escapes its declared storage root")
 		}
 		resolved, err = cleanSessionPath(resolved)

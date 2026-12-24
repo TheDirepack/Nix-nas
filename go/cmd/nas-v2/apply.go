@@ -220,11 +220,11 @@ func serviceStorageDirectories(effective map[string]any, root string) ([]string,
 		addStorageDirectory(&directories, seen, app)
 		switch service.Runtime.Type {
 		case "quadlet", "compose", "vm":
-			if parent := filepath.Dir(service.Runtime.Source); beneathPath(app, parent) {
+			if parent := filepath.Dir(service.Runtime.Source); rootedfs.Beneath(app, parent) {
 				addStorageDirectory(&directories, seen, parent)
 			}
 		case "python":
-			if beneathPath(app, service.Runtime.Source) {
+			if rootedfs.Beneath(app, service.Runtime.Source) {
 				addStorageDirectory(&directories, seen, service.Runtime.Source)
 			}
 		}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
+	"github.com/TheDirepack/Nix-nas/go/internal/appsource"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/unittext"
 )
@@ -19,7 +20,7 @@ import (
 // container gets the same V2 policy lines as an OCI service.
 type composeProject struct {
 	id, owner string
-	model     composeModel
+	model     appsource.ComposeModel
 	state     quadletProjectionInput
 	network   appmodel.Network
 }
@@ -44,7 +45,7 @@ func (project composeProject) files() (map[string][]byte, []string, error) {
 		}
 		files[project.unit(name)+".volume"] = []byte(strings.Join(lines, "\n") + "\n")
 	}
-	for _, name := range project.model.names() {
+	for _, name := range project.model.Names() {
 		content, err := project.container(name)
 		if err != nil {
 			return nil, nil, fmt.Errorf("Compose service %q of %q: %w", name, project.id, err)
@@ -181,7 +182,7 @@ func (project composeProject) awaited(name, condition string) bool {
 }
 
 // lifecycle returns the [Container] and [Service] lines for start and stop.
-func (project composeProject) lifecycle(name string, source composeContainer) (container, service []string, err error) {
+func (project composeProject) lifecycle(name string, source appsource.ComposeContainer) (container, service []string, err error) {
 	service = slices.Clone(project.state.ServiceLines)
 	restart := source.Restart
 	if project.awaited(name, "service_completed_successfully") {
@@ -212,7 +213,7 @@ func (project composeProject) lifecycle(name string, source composeContainer) (c
 }
 
 // settings translates the fields of the source.
-func (project composeProject) settings(name string, source composeContainer) ([]string, error) {
+func (project composeProject) settings(name string, source appsource.ComposeContainer) ([]string, error) {
 	pull := map[string]string{"": "missing", "missing": "missing", "if_not_present": "missing", "always": "always", "never": "never"}[source.PullPolicy]
 	if pull == "" {
 		return nil, fmt.Errorf("pull policy %q is not supported", source.PullPolicy)
@@ -234,7 +235,7 @@ func (project composeProject) settings(name string, source composeContainer) ([]
 	}
 	for _, pairs := range []struct {
 		key    string
-		values composePairs
+		values appsource.ComposePairs
 	}{{"Environment", source.Environment}, {"Label", source.Labels}} {
 		values, err := quadletPairs(pairs.key, pairs.values)
 		if err != nil {
@@ -288,22 +289,22 @@ func (project composeProject) settings(name string, source composeContainer) ([]
 	return slices.Concat(lines, volumes, health), nil
 }
 
-func (project composeProject) volumes(source composeContainer) ([]string, error) {
+func (project composeProject) volumes(source appsource.ComposeContainer) ([]string, error) {
 	var lines []string
 	for _, volume := range source.Volumes {
-		target, err := quadletPath(volume.target, "volume target")
+		target, err := quadletPath(volume.Target, "volume target")
 		if err != nil {
 			return nil, err
 		}
 		key, value := "Volume", target
 		switch {
-		case volume.tmpfs:
+		case volume.Tmpfs:
 			key = "Tmpfs"
-		case volume.name != "":
-			value = project.unit(volume.name) + ".volume:" + target
+		case volume.Name != "":
+			value = project.unit(volume.Name) + ".volume:" + target
 		}
-		if volume.options != "" {
-			value += ":" + volume.options
+		if volume.Options != "" {
+			value += ":" + volume.Options
 		}
 		escaped, err := quadletValue(value, "volume")
 		if err != nil {
@@ -314,7 +315,7 @@ func (project composeProject) volumes(source composeContainer) ([]string, error)
 	return lines, nil
 }
 
-func composeHealth(container composeContainer) ([]string, error) {
+func composeHealth(container appsource.ComposeContainer) ([]string, error) {
 	check := container.Healthcheck
 	if check == nil {
 		return nil, nil

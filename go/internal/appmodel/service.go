@@ -76,7 +76,7 @@ type State struct {
 	Services         map[string]Service
 }
 
-// capabilities returns the Linux capabilities of the classes in
+// Capabilities returns the Linux capabilities of the classes in
 // addCapabilities. A class that the compiler would refuse is refused here too.
 func (sandbox Sandbox) Capabilities(container, isolated bool) ([]string, error) {
 	var names []string

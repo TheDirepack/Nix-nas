@@ -9,6 +9,7 @@ import (
 	"unicode"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/rootedfs"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/unittext"
 )
@@ -38,7 +39,7 @@ func systemdBind(source, destination string) string {
 func (input systemdAttachmentInput) protectedHome(destination, label string) error {
 	if input.Service.Sandbox.Mode == "strict" {
 		for _, root := range []string{"/home", "/root", "/run/user"} {
-			if beneathPath(root, destination) {
+			if rootedfs.Beneath(root, destination) {
 				return fmt.Errorf("%s %s conflicts with generated ProtectHome=yes sandboxing", label, destination)
 			}
 		}
@@ -153,7 +154,7 @@ func (input systemdAttachmentInput) acceleratorLines(lines []string) ([]string, 
 		if err != nil {
 			return nil, err
 		}
-		if !beneathPath("/dev", path) {
+		if !rootedfs.Beneath("/dev", path) {
 			return nil, errors.New("systemd accelerators must resolve to device nodes beneath /dev")
 		}
 		if strings.IndexFunc(path, func(ch rune) bool { return unicode.IsSpace(ch) || unicode.IsControl(ch) }) >= 0 {

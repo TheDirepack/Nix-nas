@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,8 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/claimrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/appsource"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
+	"github.com/TheDirepack/Nix-nas/go/internal/rootedfs"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
@@ -37,37 +37,6 @@ func sourceWatchPathValue(path string) (string, error) {
 		return "", errors.New("managed source path has an ending systemd cannot preserve")
 	}
 	return strings.ReplaceAll(path, "%", "%%"), nil
-}
-
-func beneathPath(root, path string) bool {
-	return claimrule.Beneath(filepath.Clean(root), filepath.Clean(path))
-}
-
-// managedPath admits an application source of one kind: a directory with
-// fs.ModeDir, a regular file with 0.
-func managedPath(root, serviceID, value string, kind fs.FileMode) (string, error) {
-	unavailable := fmt.Errorf("managed source for service %q must exist beneath its managed app root", serviceID)
-	safe, err := syspath.NewAbs(value)
-	if err != nil || !beneathPath(root, safe.String()) {
-		return "", unavailable
-	}
-	resolvedRoot, rootErr := filepath.EvalSymlinks(root)
-	resolved, err := filepath.EvalSymlinks(safe.String())
-	if rootErr != nil || err != nil || !beneathPath(resolvedRoot, resolved) {
-		return "", unavailable
-	}
-	info, err := os.Stat(resolved)
-	if err != nil {
-		return "", unavailable
-	}
-	if info.Mode().Type() != kind {
-		name := "file"
-		if kind == fs.ModeDir {
-			name = "directory"
-		}
-		return "", fmt.Errorf("managed source for service %q must name a %s", serviceID, name)
-	}
-	return safe.String(), nil
 }
 
 // Keep parent segments for the kernel to resolve in symlink targets.
@@ -111,7 +80,7 @@ func sourceLinkParents(root, source string) ([]string, error) {
 				return nil, errors.New("too many managed source symlinks")
 			}
 			seen[link] = true
-			if beneathPath(resolvedRoot, link) {
+			if rootedfs.Beneath(resolvedRoot, link) {
 				directories[parent] = true
 			}
 			// Follow raw link targets to keep selectors reached through other links.
@@ -169,12 +138,12 @@ func sourceWatchUnits(root string, services map[string]sourceWatchService, skipp
 		var err error
 		switch service.Runtime.Type {
 		case "compose", "vm", "quadlet":
-			configured, err = managedPath(serviceRoot, id, service.Runtime.Source, 0)
+			configured, err = appsource.ManagedPath(serviceRoot, id, service.Runtime.Source, 0)
 			paths = []string{configured}
 		case "python":
-			var source pythonSource
-			source, err = readPythonSource(root, id, service.Runtime.Source)
-			configured, paths = source.path, source.directories
+			var source appsource.Python
+			source, err = appsource.ReadPython(root, id, service.Runtime.Source)
+			configured, paths = source.Path, source.Directories
 		default:
 			continue
 		}

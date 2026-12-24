@@ -1,4 +1,5 @@
-package main
+// Package appsource reads the files that the owner of an application supplies, and refuses what they may not contain.
+package appsource
 
 import (
 	"bytes"
@@ -16,24 +17,24 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
-// composeModel is the part of the Compose specification that V2 translates to
+// ComposeModel is the part of the Compose specification that V2 translates to
 // Quadlet. A field that is absent here is refused: host access, networks, ports
 // and limits belong to the V2 document.
-type composeModel struct {
+type ComposeModel struct {
 	Name, Version json.RawMessage
-	Services      map[string]composeContainer
-	Volumes       map[string]*struct{ Labels composePairs }
+	Services      map[string]ComposeContainer
+	Volumes       map[string]*struct{ Labels ComposePairs }
 }
 
-type composeContainer struct {
+type ComposeContainer struct {
 	Image               string
 	Command, Entrypoint composeWords
-	Environment, Labels composePairs
+	Environment, Labels ComposePairs
 	DependsOn           composeDependencies `json:"depends_on"`
 	Healthcheck         *composeHealthcheck
 	Volumes             []composeVolume
 	Ulimits             map[string]composeUlimit
-	ExtraHosts          composePairs `json:"extra_hosts"`
+	ExtraHosts          ComposePairs `json:"extra_hosts"`
 	Hostname            string
 	User                composeText
 	WorkingDir          string `json:"working_dir"`
@@ -124,12 +125,12 @@ func (test *composeTest) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
-// composePairs is a mapping, or a list of name=value entries. An entry without
+// ComposePairs is a mapping, or a list of name=value entries. An entry without
 // a value is refused: Compose would take it from its own environment.
-type composePairs map[string]string
+type ComposePairs map[string]string
 
-func (pairs *composePairs) UnmarshalJSON(raw []byte) error {
-	*pairs = composePairs{}
+func (pairs *ComposePairs) UnmarshalJSON(raw []byte) error {
+	*pairs = ComposePairs{}
 	var list []string
 	if json.Unmarshal(raw, &list) == nil {
 		for _, entry := range list {
@@ -198,8 +199,8 @@ func (limit *composeUlimit) UnmarshalJSON(raw []byte) error {
 
 // composeVolume is a named volume, an anonymous volume or a tmpfs mount.
 type composeVolume struct {
-	name, target, options string
-	tmpfs                 bool
+	Name, Target, Options string
+	Tmpfs                 bool
 }
 
 func (volume *composeVolume) UnmarshalJSON(raw []byte) error {
@@ -209,13 +210,13 @@ func (volume *composeVolume) UnmarshalJSON(raw []byte) error {
 			return err
 		}
 		if colon, named := inputrule.NamedVolume(text); named {
-			volume.name = text[:colon]
-			volume.target, volume.options, _ = strings.Cut(text[colon+1:], ":")
-		} else if volume.target = text; !strings.HasPrefix(text, "/") || strings.Contains(text, ":") {
+			volume.Name = text[:colon]
+			volume.Target, volume.Options, _ = strings.Cut(text[colon+1:], ":")
+		} else if volume.Target = text; !strings.HasPrefix(text, "/") || strings.Contains(text, ":") {
 			return fmt.Errorf("volume %q is not a named volume; attach host paths as V2 storage", text)
 		}
-		if volume.options != "" && volume.options != "ro" && volume.options != "rw" {
-			return fmt.Errorf("volume option %q is not supported", volume.options)
+		if volume.Options != "" && volume.Options != "ro" && volume.Options != "rw" {
+			return fmt.Errorf("volume option %q is not supported", volume.Options)
 		}
 		return nil
 	}
@@ -226,13 +227,13 @@ func (volume *composeVolume) UnmarshalJSON(raw []byte) error {
 	if err := strictJSON(raw, &long); err != nil {
 		return err
 	}
-	volume.tmpfs = long.Type == "tmpfs" && long.Source == ""
-	if !volume.tmpfs && (long.Type != "volume" || long.Source != "" && !inputrule.Word(long.Source, inputrule.Alnum, inputrule.FileBytes, 255)) {
+	volume.Tmpfs = long.Type == "tmpfs" && long.Source == ""
+	if !volume.Tmpfs && (long.Type != "volume" || long.Source != "" && !inputrule.Word(long.Source, inputrule.Alnum, inputrule.FileBytes, 255)) {
 		return fmt.Errorf("%s mount %q is not a named volume; attach host paths as V2 storage", long.Type, long.Source)
 	}
-	volume.name, volume.target = long.Source, long.Target
+	volume.Name, volume.Target = long.Source, long.Target
 	if long.ReadOnly {
-		volume.options = "ro"
+		volume.Options = "ro"
 	}
 	return nil
 }
@@ -321,15 +322,15 @@ func dropExtensions(fields any) {
 	maps.DeleteFunc(mapping, func(name string, _ any) bool { return strings.HasPrefix(name, "x-") })
 }
 
-func readComposeSource(appRoot, id, source string) (composeModel, error) {
-	var model composeModel
-	fault := func(err error) (composeModel, error) {
-		return composeModel{}, fmt.Errorf("Compose source of %q: %w", id, err)
+func ReadCompose(appRoot, id, source string) (ComposeModel, error) {
+	var model ComposeModel
+	fault := func(err error) (ComposeModel, error) {
+		return ComposeModel{}, fmt.Errorf("Compose source of %q: %w", id, err)
 	}
 	if extension := filepath.Ext(source); extension != ".yaml" && extension != ".yml" {
 		return fault(errors.New("must be a YAML file"))
 	}
-	path, err := managedPath(filepath.Join(appRoot, id), id, source, 0)
+	path, err := ManagedPath(filepath.Join(appRoot, id), id, source, 0)
 	if err != nil {
 		return fault(err)
 	}
@@ -368,7 +369,7 @@ func readComposeSource(appRoot, id, source string) (composeModel, error) {
 }
 
 // admit checks what the types cannot express: references between entries.
-func (model composeModel) admit() error {
+func (model ComposeModel) admit() error {
 	if len(model.Services) == 0 {
 		return errors.New("has no services")
 	}
@@ -377,7 +378,7 @@ func (model composeModel) admit() error {
 			return fmt.Errorf("volume name %q is not supported", name)
 		}
 	}
-	for _, name := range model.names() {
+	for _, name := range model.Names() {
 		container := model.Services[name]
 		fault := func(format string, values ...any) error {
 			return fmt.Errorf("service %q %w", name, fmt.Errorf(format, values...))
@@ -389,8 +390,8 @@ func (model composeModel) admit() error {
 			return fault("has no valid image reference")
 		}
 		for _, volume := range container.Volumes {
-			if _, declared := model.Volumes[volume.name]; volume.name != "" && !declared {
-				return fault("uses volume %q, which is not declared", volume.name)
+			if _, declared := model.Volumes[volume.Name]; volume.Name != "" && !declared {
+				return fault("uses volume %q, which is not declared", volume.Name)
 			}
 		}
 		for _, option := range container.SecurityOpt {
@@ -414,7 +415,7 @@ func (model composeModel) admit() error {
 }
 
 // refuseCycle starts the containers in turn until none is left to start.
-func (model composeModel) refuseCycle() error {
+func (model ComposeModel) refuseCycle() error {
 	started := map[string]bool{}
 	for len(started) < len(model.Services) {
 		before := len(started)
@@ -434,9 +435,9 @@ func (model composeModel) refuseCycle() error {
 	return nil
 }
 
-func (model composeModel) names() []string { return slices.Sorted(maps.Keys(model.Services)) }
+func (model ComposeModel) Names() []string { return slices.Sorted(maps.Keys(model.Services)) }
 
-func (container composeContainer) checked() bool {
+func (container ComposeContainer) checked() bool {
 	check := container.Healthcheck
 	return check != nil && !check.Disable && len(check.Test) != 0 && check.Test[0] != "NONE"
 }

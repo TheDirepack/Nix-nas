@@ -14,6 +14,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
+	"github.com/TheDirepack/Nix-nas/go/internal/rootedfs"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"github.com/TheDirepack/Nix-nas/go/internal/workloadrule"
@@ -85,7 +86,7 @@ func resolveGeneratedFile(source string, roots []string) (string, error) {
 		return "", fmt.Errorf("unable to resolve generated path %s: %w", source, err)
 	}
 	for _, root := range roots {
-		if !beneathPath(root, resolved) {
+		if !rootedfs.Beneath(root, resolved) {
 			continue
 		}
 		info, err := os.Lstat(resolved)
@@ -234,7 +235,7 @@ func generatedFileHash(path string, roots []string) (string, error) {
 		return "", err
 	}
 	for _, root := range roots {
-		if beneathPath(root, path) {
+		if rootedfs.Beneath(root, path) {
 			raw = bytes.ReplaceAll(raw, []byte(root+"/"), []byte("@generation@/"))
 			break
 		}

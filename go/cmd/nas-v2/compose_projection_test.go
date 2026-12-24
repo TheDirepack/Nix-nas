@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
+	"github.com/TheDirepack/Nix-nas/go/internal/appsource"
 )
 
 const composeWeb = "services:\n  web:\n    image: example.invalid/web:1\n    "
@@ -15,7 +16,7 @@ func projectComposeSource(t *testing.T, source string, change func(*composeProje
 	t.Helper()
 	root := t.TempDir()
 	path := writeRuntimeProjectionFixture(t, root, "app/compose.yaml", source)
-	model, err := readComposeSource(root, "app", path)
+	model, err := appsource.ReadCompose(root, "app", path)
 	if err != nil {
 		return nil, err
 	}

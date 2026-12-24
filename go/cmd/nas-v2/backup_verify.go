@@ -19,6 +19,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 	"github.com/TheDirepack/Nix-nas/go/internal/backuprule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativetool"
+	"github.com/TheDirepack/Nix-nas/go/internal/rootedfs"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
@@ -91,7 +92,7 @@ func (verifier backupRestoreVerifier) resolve(relative string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !beneathPath(verifier.resolved, resolved) {
+	if !rootedfs.Beneath(verifier.resolved, resolved) {
 		return "", fmt.Errorf("restored source %s escapes verification root %s", candidate, verifier.resolved)
 	}
 	return resolved, nil

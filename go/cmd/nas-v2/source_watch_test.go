@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/appsource"
 )
 
 func TestSourceWatchPathValue(t *testing.T) {
@@ -39,7 +41,7 @@ func TestSourceSymlinkLoopsAndMultipleParents(t *testing.T) {
 	if err != nil || !slices.Equal(parents, []string{root, selectors}) {
 		t.Fatalf("symlink parents = %v, %v", parents, err)
 	}
-	if _, err := managedPath(root, "demo", configured, 0); err == nil {
+	if _, err := appsource.ManagedPath(root, "demo", configured, 0); err == nil {
 		t.Fatal("cyclic managed source was accepted")
 	}
 }

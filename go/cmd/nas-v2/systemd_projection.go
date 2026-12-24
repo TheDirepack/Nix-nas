@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
+	"github.com/TheDirepack/Nix-nas/go/internal/appsource"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
@@ -185,7 +186,7 @@ func (projector *systemdProjector) vmUnit(id, owner, description string, depende
 }
 
 func (projector *systemdProjector) composeFiles(id, owner string, service systemdService) error {
-	model, err := readComposeSource(projector.options.appRoot, id, service.Runtime.Source)
+	model, err := appsource.ReadCompose(projector.options.appRoot, id, service.Runtime.Source)
 	if err != nil {
 		return err
 	}
@@ -231,11 +232,11 @@ func (projector *systemdProjector) pythonBuild(id string, runtime systemdRuntime
 	if _, taken := projector.effective.Services[id+"-build"]; taken {
 		return "", fmt.Errorf("service %q takes the unit name of the image build of Python service %q", id+"-build", id)
 	}
-	source, err := readPythonSource(projector.options.appRoot, id, runtime.Source)
+	source, err := appsource.ReadPython(projector.options.appRoot, id, runtime.Source)
 	if err != nil {
 		return "", err
 	}
-	content, err := source.containerfile(runtime.Image, runtime.PythonRuntime)
+	content, err := source.Containerfile(runtime.Image, runtime.PythonRuntime)
 	if err != nil {
 		return "", err
 	}
@@ -243,11 +244,11 @@ func (projector *systemdProjector) pythonBuild(id string, runtime systemdRuntime
 	if err := projector.store(path, []byte(content)); err != nil {
 		return "", err
 	}
-	unit, err := pythonBuildUnit(id, path, source.path, unittext.ProtectedLines)
+	unit, err := pythonBuildUnit(id, path, source.Path, unittext.ProtectedLines)
 	if err != nil {
 		return "", err
 	}
-	hash := sha256.Sum256([]byte(source.hash + content))
+	hash := sha256.Sum256([]byte(source.Hash + content))
 	return fmt.Sprintf("%x", hash), projector.link("nas-v2-"+id+".build", []byte(unit), true)
 }
 
