@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/nativetool"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
@@ -81,7 +82,7 @@ func validateQuadletSources(ctx context.Context, binary string, sources map[stri
 	if output != "" {
 		args = []string{output, output, output}
 	}
-	return runPinnedValidator(ctx, binary, "Podman Quadlet generator rejected projection", dir, []string{"QUADLET_UNIT_DIRS=" + dir}, args...)
+	return nativetool.Validate(ctx, binary, "Podman Quadlet generator rejected projection", dir, []string{"QUADLET_UNIT_DIRS=" + dir}, args...)
 }
 
 func verifyStagedUnits(ctx context.Context, tools systemdValidationTools, units, quadlets map[string][]byte) (err error) {
@@ -123,7 +124,7 @@ func verifyStagedUnits(ctx context.Context, tools systemdValidationTools, units,
 	if len(args) == 1 {
 		return errors.New("Podman Quadlet generator returned no units")
 	}
-	return runPinnedValidator(ctx, tools.analyzer, "systemd-analyze rejected generated units", dir, nil, args...)
+	return nativetool.Validate(ctx, tools.analyzer, "systemd-analyze rejected generated units", dir, nil, args...)
 }
 
 func verifySystemdProjection(ctx context.Context, tools systemdValidationTools, files map[string][]byte, quadletOnly bool) error {

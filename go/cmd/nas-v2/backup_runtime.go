@@ -19,6 +19,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/backuprule"
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/nativetool"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
@@ -85,7 +86,7 @@ func runBackupCommand(ctx context.Context, binary string, args ...string) (strin
 	defer cancel()
 	cmd := exec.CommandContext(deadline, tool.String(), []string(args)...) // #nosec G204 G702 -- pinned executable and fixed operands validated by the backup workflow
 	cmd.WaitDelay = time.Second
-	var output, diagnostic validatorDiagnostic
+	var output, diagnostic nativetool.Output
 	cmd.Stdout, cmd.Stderr = &output, &diagnostic
 	err = cmd.Run()
 	value := strings.TrimSpace(output.String())

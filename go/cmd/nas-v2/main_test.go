@@ -11,8 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"testing/synctest"
-	"time"
 )
 
 func TestMulticallRejectsUnknownCommandsAndApplets(t *testing.T) {
@@ -314,22 +312,4 @@ func TestApplyCLIRejectsLegacyPositionalAuthority(t *testing.T) {
 	if status != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "takes only options") {
 		t.Fatalf("unexpected treatment of positional authority: %d, %s, %s", status, &stdout, &stderr)
 	}
-}
-
-func TestWaitForPollHonorsIntervalAndCancellation(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		start := time.Now()
-		waitForPoll(t.Context(), 500*time.Millisecond)
-		if elapsed := time.Since(start); elapsed != 500*time.Millisecond {
-			t.Fatalf("interval elapsed %v", elapsed)
-		}
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		time.AfterFunc(time.Second, cancel)
-		start = time.Now()
-		waitForPoll(ctx, time.Minute)
-		if elapsed := time.Since(start); elapsed != time.Second {
-			t.Fatalf("cancellation elapsed %v", elapsed)
-		}
-	})
 }

@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
+	"github.com/TheDirepack/Nix-nas/go/internal/nativetool"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
@@ -540,7 +541,7 @@ func TestRecoveryNeverExceedsItsTimeBudget(t *testing.T) {
 printf '%s\n' "$*" >> "$NAS_TEST_LOG"
 if [ "$1" = is-active ]; then printf 'inactive\n'; exit 3; fi
 `)
-	recovery := queueExpectedUnits(t.Context(), reconcileSystemctl(args.systemctl),
+	recovery := queueExpectedUnits(t.Context(), nativetool.Systemctl(args.systemctl),
 		[]string{"nas-v2-demo.service"}, nil, nil, 0)
 	if !slices.Equal(recovery.Diagnostics,
 		[]string{"nas-v2-demo.service: recovery time budget exhausted; not queued"}) {

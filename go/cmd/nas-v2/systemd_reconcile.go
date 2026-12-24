@@ -10,12 +10,12 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"os/exec"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
+	"github.com/TheDirepack/Nix-nas/go/internal/nativetool"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
@@ -356,47 +356,8 @@ func (plan *reconcilePlan) classifyChanges(systemd, quadlet projectedLinks) {
 	}
 }
 
-type reconcileSystemctl string
-
-func (systemctl reconcileSystemctl) run(ctx context.Context, timeout time.Duration, args ...string) (stdout, detail string, status int, err error) {
-	deadline, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	cmd := exec.CommandContext(deadline, string(systemctl), []string(args)...) // #nosec G204 G702 -- pinned systemctl with validated verbs and unit names
-	cmd.WaitDelay = time.Second
-	var output, diagnostic validatorDiagnostic
-	cmd.Stdout, cmd.Stderr = &output, &diagnostic
-	err = cmd.Run()
-	stdout, detail = strings.TrimSpace(output.String()), strings.TrimSpace(diagnostic.String())
-	if detail == "" {
-		detail = stdout
-	}
-	if deadline.Err() != nil {
-		return stdout, detail, -1, fmt.Errorf("unable to execute systemctl %s: %w", strings.Join(args, " "), deadline.Err())
-	}
-	var exit *exec.ExitError
-	switch {
-	case err == nil:
-		return stdout, detail, 0, nil
-	case errors.As(err, &exit):
-		return stdout, detail, exit.ExitCode(), nil
-	default:
-		return stdout, detail, -1, fmt.Errorf("unable to execute systemctl %s: %w", strings.Join(args, " "), err)
-	}
-}
-
-func (systemctl reconcileSystemctl) checked(ctx context.Context, timeout time.Duration, args ...string) error {
-	_, output, code, err := systemctl.run(ctx, timeout, []string(args)...)
-	if err != nil {
-		return err
-	}
-	if code != 0 {
-		return fmt.Errorf("systemctl %s failed: %s", strings.Join(args, " "), output)
-	}
-	return nil
-}
-
-func unitStateWithin(ctx context.Context, systemctl reconcileSystemctl, unit string, timeout time.Duration) string {
-	state, _, code, err := systemctl.run(ctx, timeout, "is-active", unit)
+func unitStateWithin(ctx context.Context, systemctl nativetool.Systemctl, unit string, timeout time.Duration) string {
+	state, _, code, err := systemctl.Run(ctx, timeout, "is-active", unit)
 	if err != nil {
 		return ""
 	}
@@ -417,15 +378,15 @@ func unitStateWithin(ctx context.Context, systemctl reconcileSystemctl, unit str
 	return ""
 }
 
-func unitState(ctx context.Context, systemctl reconcileSystemctl, unit string) string {
+func unitState(ctx context.Context, systemctl nativetool.Systemctl, unit string) string {
 	return unitStateWithin(ctx, systemctl, unit, systemctlReconcileTimeout)
 }
 
 // interruptible reports whether a unit that is starting has no stable state to
 // wait for: a job that runs, or a unit that fails and that systemd restarts. The
 // apply that changes it restarts it.
-func interruptible(ctx context.Context, systemctl reconcileSystemctl, unit string) bool {
-	output, _, code, err := systemctl.run(ctx, systemctlReconcileTimeout, "show", "--property=Type,ActiveState,SubState,NRestarts", unit)
+func interruptible(ctx context.Context, systemctl nativetool.Systemctl, unit string) bool {
+	output, _, code, err := systemctl.Run(ctx, systemctlReconcileTimeout, "show", "--property=Type,ActiveState,SubState,NRestarts", unit)
 	if err != nil || code != 0 {
 		return false
 	}
@@ -443,7 +404,7 @@ func interruptible(ctx context.Context, systemctl reconcileSystemctl, unit strin
 // reported as diagnostics. A gate is queued only with an owner observed
 // stopped, even if the gate failed for the owner's previous instance; an owner
 // observed running never has its gate rerun here.
-func queueExpectedUnits(ctx context.Context, systemctl reconcileSystemctl, start []string, readinessOwners map[string]string, exclude reconcileSet, deadline time.Duration) reconcileRecovery {
+func queueExpectedUnits(ctx context.Context, systemctl nativetool.Systemctl, start []string, readinessOwners map[string]string, exclude reconcileSet, deadline time.Duration) reconcileRecovery {
 	recovery := reconcileRecovery{Queued: []string{}, Diagnostics: []string{}}
 	gates := map[string][]string{}
 	for gate, owner := range readinessOwners {
@@ -480,7 +441,7 @@ func queueExpectedUnits(ctx context.Context, systemctl reconcileSystemctl, start
 		unitGates := gates[unit]
 		batch := append([]string{unit}, unitGates...)
 		args := append([]string{"--no-block", "start"}, batch...)
-		_, detail, code, err := systemctl.run(ctx, recoveryCallTimeout, args...)
+		_, detail, code, err := systemctl.Run(ctx, recoveryCallTimeout, args...)
 		if err != nil {
 			recovery.Diagnostics = append(recovery.Diagnostics, unit+": "+err.Error())
 			continue
@@ -513,7 +474,7 @@ func activeUnitState(state string) bool {
 
 type systemdTransaction struct {
 	reconcilePlan
-	systemctl                                reconcileSystemctl
+	systemctl                                nativetool.Systemctl
 	initial, observed                        map[string]string
 	liveSystemd, liveQuadlet                 map[string]string
 	activated, disrupted, attemptedReadiness reconcileSet
@@ -587,7 +548,7 @@ func (tx *systemdTransaction) stopUnits(ctx context.Context) error {
 				tx.disrupted[unit] = true
 			}
 		}
-		_, detail, status, err := tx.systemctl.run(ctx, systemctlReconcileTimeout, "stop", unit)
+		_, detail, status, err := tx.systemctl.Run(ctx, systemctlReconcileTimeout, "stop", unit)
 		if err != nil {
 			return err
 		}
@@ -600,7 +561,7 @@ func (tx *systemdTransaction) stopUnits(ctx context.Context) error {
 		}
 	}
 	for _, unit := range tx.retired.sorted() {
-		if _, _, _, err := tx.systemctl.run(ctx, systemctlReconcileTimeout, "reset-failed", unit); err != nil {
+		if _, _, _, err := tx.systemctl.Run(ctx, systemctlReconcileTimeout, "reset-failed", unit); err != nil {
 			return err
 		}
 	}
@@ -643,7 +604,7 @@ func (tx *systemdTransaction) detectDependencyStarts(ctx context.Context, includ
 // a rollback would leave every application stopped because one cannot start. It
 // records the failure and continues instead.
 func (tx *systemdTransaction) activate(ctx context.Context, verb string, units ...string) error {
-	err := tx.systemctl.checked(ctx, tx.timeout, append([]string{verb}, units...)...)
+	err := tx.systemctl.Checked(ctx, tx.timeout, append([]string{verb}, units...)...)
 	if err == nil || tx.stateBytes != nil || ctx.Err() != nil {
 		return err
 	}
@@ -665,7 +626,7 @@ func (tx *systemdTransaction) applyChanges(ctx context.Context, statePath string
 		}
 	}
 	if tx.topologyChanged {
-		if err := tx.systemctl.checked(ctx, systemctlReconcileTimeout, "daemon-reload"); err != nil {
+		if err := tx.systemctl.Checked(ctx, systemctlReconcileTimeout, "daemon-reload"); err != nil {
 			return result, err
 		}
 	}
@@ -732,7 +693,7 @@ func restoreReconcileState(path string, initial []byte) error {
 func (tx *systemdTransaction) restoreLinks(ctx context.Context) error {
 	err := errors.Join(tx.systemd.updateLinks(tx.liveSystemd), tx.quadlet.updateLinks(tx.liveQuadlet))
 	if err == nil && tx.topologyChanged {
-		err = tx.systemctl.checked(ctx, systemctlReconcileTimeout, "daemon-reload")
+		err = tx.systemctl.Checked(ctx, systemctlReconcileTimeout, "daemon-reload")
 	}
 	return err
 }
@@ -755,7 +716,7 @@ func (tx *systemdTransaction) rollback(ctx context.Context, args reconcileArgs, 
 	if linksErr == nil {
 		for _, unit := range tx.activated.without(tx.disrupted).sorted() {
 			if activeUnitState(tx.initial[unit]) {
-				recordRollbackFailure(&failures, tx.systemctl.checked(ctx, tx.timeout, "restart", unit))
+				recordRollbackFailure(&failures, tx.systemctl.Checked(ctx, tx.timeout, "restart", unit))
 			}
 		}
 	}
@@ -781,7 +742,7 @@ func (tx *systemdTransaction) rollback(ctx context.Context, args reconcileArgs, 
 		if wasActive {
 			verb = "start"
 		}
-		recordRollbackFailure(&failures, tx.systemctl.checked(ctx, tx.timeout, verb, unit))
+		recordRollbackFailure(&failures, tx.systemctl.Checked(ctx, tx.timeout, verb, unit))
 	}
 	var priorFailures []string
 	for _, gate := range tx.attemptedReadiness.sorted() {
@@ -796,7 +757,7 @@ func (tx *systemdTransaction) rollback(ctx context.Context, args reconcileArgs, 
 		case "":
 			recordRollbackFailure(&failures, fmt.Errorf("unable to verify readiness rollback state for %s", gate))
 		case "failed":
-			recordRollbackFailure(&failures, tx.systemctl.checked(ctx, systemctlReconcileTimeout, "reset-failed", gate))
+			recordRollbackFailure(&failures, tx.systemctl.Checked(ctx, systemctlReconcileTimeout, "reset-failed", gate))
 		}
 	}
 	if tx.stateCommitAttempted {
@@ -832,11 +793,11 @@ func reconcileSystemd(ctx context.Context, args reconcileArgs, commit func(strin
 		return reconcileResult{}, err
 	}
 	if plan.noop {
-		systemctl := reconcileSystemctl(args.systemctl)
+		systemctl := nativetool.Systemctl(args.systemctl)
 		recovery := queueExpectedUnits(ctx, systemctl, plan.units.start.sorted(), plan.next.ReadinessOwners, reconcileSet{}, recoveryDeadline)
 		return reconcileResult{Stopped: []string{}, Changed: []string{}, Started: []string{}, Noop: true, Skipped: plan.next.Skipped, Recovery: recovery}, nil
 	}
-	tx := systemdTransaction{reconcilePlan: plan, systemctl: reconcileSystemctl(args.systemctl),
+	tx := systemdTransaction{reconcilePlan: plan, systemctl: nativetool.Systemctl(args.systemctl),
 		initial: map[string]string{}, observed: map[string]string{}, activated: reconcileSet{},
 		disrupted: reconcileSet{}, attemptedReadiness: reconcileSet{}, activeUnlinked: reconcileSet{}}
 	if err := tx.snapshot(ctx); err != nil {

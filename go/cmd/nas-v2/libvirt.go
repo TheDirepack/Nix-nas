@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/nativetool"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
@@ -99,7 +100,7 @@ func (vm vmDescriptor) stop(ctx context.Context) error {
 		if err != nil && deadline.Err() == nil {
 			return err
 		}
-		waitForPoll(deadline, 500*time.Millisecond)
+		nativetool.Wait(deadline, 500*time.Millisecond)
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()

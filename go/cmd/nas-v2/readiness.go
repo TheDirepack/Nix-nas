@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/nativetool"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
@@ -124,12 +125,6 @@ func (p readinessProbe) ready(ctx context.Context, systemctl string, client *htt
 	}
 }
 
-func waitForPoll(parent context.Context, interval time.Duration) {
-	tick, cancel := context.WithTimeout(parent, interval)
-	defer cancel()
-	<-tick.Done()
-}
-
 func (d readinessDescriptor) wait(parent context.Context, systemctl string) error {
 	if d.TimeoutSeconds < 1 || d.TimeoutSeconds > 3600 {
 		return errors.New("timeoutSeconds must be between 1 and 3600")
@@ -167,7 +162,7 @@ func (d readinessDescriptor) wait(parent context.Context, systemctl string) erro
 		if ready && ctx.Err() == nil {
 			return nil
 		}
-		waitForPoll(ctx, interval)
+		nativetool.Wait(ctx, interval)
 	}
 	if err := parent.Err(); err != nil {
 		return err

@@ -18,6 +18,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 	"github.com/TheDirepack/Nix-nas/go/internal/backuprule"
+	"github.com/TheDirepack/Nix-nas/go/internal/nativetool"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
@@ -214,7 +215,7 @@ func verifyBackupTool(ctx context.Context, binary, description, path string, exa
 	defer cancel()
 	cmd := exec.CommandContext(deadline, tool.String(), []string(argv)...) // #nosec G204 G702 -- pinned verifier, fixed options, and a confined restore path
 	cmd.WaitDelay = time.Second
-	var stdout, stderr validatorDiagnostic
+	var stdout, stderr nativetool.Output
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err = cmd.Run()
 	if deadline.Err() != nil {

@@ -19,6 +19,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/guardrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
+	"github.com/TheDirepack/Nix-nas/go/internal/nativetool"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
@@ -150,17 +151,17 @@ func (guard rollbackGuard) transaction(fn func(*guardRecord) error) (err error) 
 }
 
 func (guard rollbackGuard) describe(ctx context.Context, unit string) (guardLive, error) {
-	systemctl := reconcileSystemctl(guard.systemctl)
+	systemctl := nativetool.Systemctl(guard.systemctl)
 	var details guardLive
-	_, _, active, err := systemctl.run(ctx, 30*time.Second, "is-active", unit)
+	_, _, active, err := systemctl.Run(ctx, 30*time.Second, "is-active", unit)
 	if err != nil {
 		return details, err
 	}
-	_, _, failed, err := systemctl.run(ctx, 30*time.Second, "is-failed", unit)
+	_, _, failed, err := systemctl.Run(ctx, 30*time.Second, "is-failed", unit)
 	if err != nil {
 		return details, err
 	}
-	raw, detail, status, err := systemctl.run(ctx, 30*time.Second, "show", unit,
+	raw, detail, status, err := systemctl.Run(ctx, 30*time.Second, "show", unit,
 		"-p", "LoadState", "-p", "ActiveState", "-p", "SubState", "-p", "Result", "-p", "Job", "-p", "InvocationID")
 	if err != nil {
 		return details, err
@@ -369,7 +370,7 @@ func (guard rollbackGuard) cancel(ctx context.Context) (map[string]any, error) {
 		if err != nil {
 			return err
 		}
-		_, detail, code, err := reconcileSystemctl(guard.systemctl).run(ctx, 30*time.Second, "stop", guard.timer())
+		_, detail, code, err := nativetool.Systemctl(guard.systemctl).Run(ctx, 30*time.Second, "stop", guard.timer())
 		if err != nil {
 			return err
 		}
@@ -405,7 +406,7 @@ func guardCommand(ctx context.Context, duration time.Duration, executable string
 	defer cancel()
 	cmd := exec.CommandContext(deadline, binary.String(), []string(args)...) // #nosec G204 G702 -- pinned timer tool or armed rollback argv
 	cmd.WaitDelay = time.Second
-	var output validatorDiagnostic
+	var output nativetool.Output
 	cmd.Stderr, cmd.Stdout = &output, &output
 	err = cmd.Run()
 	value := strings.TrimSpace(output.String())
@@ -525,7 +526,7 @@ func (guard rollbackGuard) collect(ctx context.Context) (map[string]any, error) 
 			return fmt.Errorf("cannot collect guard (state=%s, condition=%s): %s", prior, observed.Condition, guard.unit)
 		}
 		if observed.Timer.active() {
-			if err := reconcileSystemctl(guard.systemctl).checked(ctx, 30*time.Second, "stop", guard.timer()); err != nil {
+			if err := nativetool.Systemctl(guard.systemctl).Checked(ctx, 30*time.Second, "stop", guard.timer()); err != nil {
 				return err
 			}
 		}

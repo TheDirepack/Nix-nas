@@ -1,21 +1,17 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strings"
-	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/nativetool"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
-	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
 func prepareCaddyValidation(dir *os.Root, hostname string, shared, content []byte) error {
@@ -35,16 +31,6 @@ func prepareCaddyValidation(dir *os.Root, hostname string, shared, content []byt
 	return dir.WriteFile("Caddyfile", []byte(wrapper), 0o600)
 }
 
-type validatorDiagnostic struct{ Buffer bytes.Buffer }
-
-func (out *validatorDiagnostic) String() string { return out.Buffer.String() }
-
-func (out *validatorDiagnostic) Write(data []byte) (int, error) {
-	n := min(len(data), max(0, 4000-out.Buffer.Len()))
-	_, _ = out.Buffer.Write(data[:n])
-	return len(data), nil
-}
-
 func validateCaddy(ctx context.Context, binary, hostname string, shared, content []byte) (err error) {
 	dir, err := os.MkdirTemp("", "nas-v2-validate-")
 	if err != nil {
@@ -60,7 +46,7 @@ func validateCaddy(ctx context.Context, binary, hostname string, shared, content
 		return err
 	}
 	env := []string{"XDG_DATA_HOME=" + filepath.Join(dir, "data"), "XDG_CONFIG_HOME=" + filepath.Join(dir, "config")}
-	return runPinnedValidator(ctx, binary, "Caddy rejected generated V2 configuration", dir, env,
+	return nativetool.Validate(ctx, binary, "Caddy rejected generated V2 configuration", dir, env,
 		"validate", "--config", filepath.Join(dir, "Caddyfile"), "--adapter", "caddyfile")
 }
 
@@ -74,26 +60,7 @@ func validateVMDomain(ctx context.Context, binary string, content []byte) (err e
 	if err := os.WriteFile(path, content, 0o600); err != nil {
 		return err
 	}
-	return runPinnedValidator(ctx, binary, "virt-xml-validate rejected derived domain XML", dir, nil, path)
-}
-
-func runPinnedValidator(ctx context.Context, binary, label, dir string, env []string, args ...string) error {
-	pinned, err := syspath.NewAbs(binary)
-	if err != nil {
-		return fmt.Errorf("native validator must be an absolute safe path: %w", err)
-	}
-	deadline, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(deadline, pinned.String(), []string(args)...) // #nosec G204 G702 -- pinned validator and private staged file paths
-	cmd.Dir = dir
-	cmd.Env = append(cmd.Environ(), env...)
-	cmd.WaitDelay = time.Second
-	var diagnostic validatorDiagnostic
-	cmd.Stdout, cmd.Stderr = &diagnostic, &diagnostic
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("%s: %w: %s", label, err, strings.TrimSpace(diagnostic.String()))
-	}
-	return nil
+	return nativetool.Validate(ctx, binary, "virt-xml-validate rejected derived domain XML", dir, nil, path)
 }
 
 func runNativeValidation(ctx context.Context, command string, args []string, input io.Reader, stderr io.Writer) int {
