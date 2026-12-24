@@ -84,6 +84,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- The scheduled restore verification of the backup works. restic stopped because it had no cache directory.
 - An application that is off no longer blocks a local port of another application.
 - Vaultwarden reaches Authentik when `nas.identity.publicHost` names a port.
 - A locked NAS no longer reports the container storage check as failed.
