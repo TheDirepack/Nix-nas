@@ -260,7 +260,7 @@ class GoToolingTests(unittest.TestCase):
         expected = {
             "cmd/nas-unlock-api": {"main.go", "policy.go"},
             "cmd/nas-v2": {"cleanup.go"},
-            "internal/cockpitapi": {"auth.go", "ids.go"},
+            "internal/cockpitapi": {"auth.go", "ids.go", "surrogates.go"},
         }
         selected = {}
         for job in sorted(go.glob("*/*/gobra.json")):
@@ -365,7 +365,7 @@ class GoToolingTests(unittest.TestCase):
     def test_input_is_admitted_by_proven_grammars_not_regular_expressions(self) -> None:
         # The listed files rewrite or locate text whose result is validated afterwards.
         transformations = {
-            "internal/identity/syncthing.go",
+            "internal/identity/syncthing_key.go",
             "internal/nascommon/systemd.go",
         }
         go = ROOT / "go"

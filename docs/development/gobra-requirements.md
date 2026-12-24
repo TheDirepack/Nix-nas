@@ -344,7 +344,7 @@ The trusted functions of each package are in §4.4.
 | `internal/v2apply` | B | none |
 | `internal/v2request` | A | none |
 | `internal/unlockapi` | B | embedded `net.Listener` and `net.Conn` (fails translation for every importer, §5.4; R10) |
-| `internal/cockpitapi` | B | only `auth.go` and `ids.go` are verified; the HTTP server and handlers are excluded with `"only_files_with_header": true` (§5.3) |
+| `internal/cockpitapi` | B | only `auth.go`, `ids.go` and `surrogates.go` are verified; the HTTP server and handlers are excluded with `"only_files_with_header": true` (§5.3) |
 | `internal/setupkp` | B | keyword `exists`, `for range` |
 | `internal/nassecrets` | B | keywords `get`, `rel`; closure slices; `select` |
 | `internal/setuprule` | A | none |

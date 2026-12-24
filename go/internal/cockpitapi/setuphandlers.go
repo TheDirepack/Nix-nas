@@ -1,0 +1,183 @@
+package cockpitapi
+
+import (
+	"errors"
+	"net/http"
+)
+
+func (a *App) handleGet(_ Authorized, r *http.Request) (int, any, error) {
+	switch r.RequestURI {
+	case routeFirstStart:
+		status, err := a.firstStartStatus()
+		return 200, status, err
+	case routeStorage:
+		options, err := a.commandDocument([]string{a.setupEntry(), "storage-options"}, false, seconds(60), nil)
+		return 200, options, err
+	}
+	return 404, errorBody{"Not found"}, nil
+}
+
+func (a *App) startFirstStartHTTP(request FirstStartRequest) (StartOutcome, error) {
+	if a.startFirstStartFn != nil {
+		return a.startFirstStartFn(request)
+	}
+	return a.StartFirstStart(request)
+}
+
+const storageHostBusy = "A storage-host operation is still active; retry after it exits"
+
+func (a *App) handlePost(auth Authorized, r *http.Request, body []byte) (int, any, error) {
+	switch r.RequestURI {
+	case routePlan:
+		input, err := objectBody(body)
+		if err != nil {
+			return 0, nil, err
+		}
+		plan, err := a.commandDocument([]string{a.setupEntry(), "create-first-start-plan", "--config", a.Cfg.FirstRunConfig}, false, seconds(60), &input)
+		return 200, plan, err
+	case routeFirstRun:
+		request, err := DecodeFirstStartBody(body)
+		if err != nil {
+			return 0, nil, err
+		}
+		return a.handleFirstRun(auth, request)
+	case routeResume:
+		if err := emptyBody(body); err != nil {
+			return 0, nil, err
+		}
+		return a.handleResume(auth)
+	}
+	if _, err := objectBody(body); err != nil {
+		return 0, nil, err
+	}
+	return 404, errorBody{"Not found"}, nil
+}
+
+func (a *App) handleFirstRun(_ Authorized, request FirstStartRequest) (int, any, error) {
+	if active, ok := a.readActiveSetupJob(); ok {
+		saved, err := a.firstStartJobStatus(active)
+		if err != nil {
+			return 0, nil, err
+		}
+		if !saved.terminal() {
+			live, err := a.firstStartWorkerLive(active)
+			if err != nil {
+				return 0, nil, err
+			}
+			if live {
+				return 0, nil, statusError(409, "A first-start job is already active; resume it instead")
+			}
+		}
+	}
+	storageActive, err := a.storageHostUnitsActive()
+	if err != nil {
+		return 0, nil, err
+	}
+	if storageActive {
+		return 0, nil, statusError(409, storageHostBusy)
+	}
+	outcome, err := a.startFirstStartHTTP(request)
+	if err != nil {
+		return 0, nil, err
+	}
+	switch {
+	case outcome.submitted != nil:
+		job := *outcome.submitted
+		a.RevokeAllSetupCapabilities()
+		capability, err := a.IssueSetupCapability(job)
+		if err != nil {
+			return 0, nil, err
+		}
+		raw, err := marshalPlain(outcome)
+		if err != nil {
+			return 0, nil, err
+		}
+		response, err := withFields(raw, field{"capability", capability.String()})
+		return 200, response, err
+	case outcome.complete != nil:
+		a.RevokeAllSetupCapabilities()
+		a.clearActiveSetupJob()
+		capability, err := a.IssueCompletedSetupCapability(*outcome.complete)
+		if err != nil {
+			return 0, nil, err
+		}
+		response, err := withFields(outcome.complete.raw, field{"capability", capability.String()})
+		return 200, response, err
+	}
+	return 0, nil, errors.New("first-start produced no outcome")
+}
+
+// liveJobStatus reads the job's report and marks a job whose worker is gone as
+// failed. The report and the manual-recovery state on disk stay untouched;
+// Retry still rechecks worker, storage and journal safety.
+func (a *App) liveJobStatus(job JobID) (JobStatus, error) {
+	status, err := a.firstStartJobStatus(job)
+	if err != nil || status.terminal() {
+		return status, err
+	}
+	live, err := a.firstStartWorkerLive(job)
+	if err != nil || live {
+		return status, err
+	}
+	// The worker may have finished between the two reads.
+	status, err = a.firstStartJobStatus(job)
+	if err != nil || status.terminal() {
+		return status, err
+	}
+	storageActive, err := a.storageHostUnitsActive()
+	if err != nil {
+		return JobStatus{}, err
+	}
+	if storageActive {
+		return JobStatus{}, statusError(409, storageHostBusy)
+	}
+	return status.merge(
+		field{"status", "failed"}, field{"previousStatus", status.Status},
+		field{"message", "The setup worker stopped before reporting completion. " +
+			"Review the setup journal and any manual-recovery requirements before retrying."},
+	)
+}
+
+func (a *App) handleResume(_ Authorized) (int, any, error) {
+	job, ok := a.readActiveSetupJob()
+	if !ok {
+		status, err := a.firstStartStatus()
+		if err != nil || !status.Complete() {
+			return 404, errorBody{"No resumable setup state"}, nil
+		}
+		a.RevokeAllSetupCapabilities()
+		capability, err := a.IssueCompletedSetupCapability(status)
+		if err != nil {
+			return 0, nil, err
+		}
+		response, err := withFields(status.raw, field{"capability", capability.String()})
+		return 200, response, err
+	}
+	status, err := a.liveJobStatus(job)
+	if errors.Is(err, errJobMalformed) {
+		a.clearActiveSetupJob()
+		a.RevokeJobCapabilities(job)
+		return 404, errorBody{"No active setup job"}, nil
+	}
+	if err != nil {
+		// A live worker may still own the job, so keep its record.
+		return 0, nil, err
+	}
+	a.RevokeJobCapabilities(job)
+	capability, err := a.IssueSetupCapability(job)
+	if err != nil {
+		return 0, nil, err
+	}
+	response, err := withFields(status.raw, field{"capability", capability.String()})
+	return 200, response, err
+}
+
+func (a *App) handleReboot(_ Authorized, authority RebootAuthority) (int, any, error) {
+	result, err := a.reboot(authority)
+	if err != nil {
+		return 0, nil, err
+	}
+	a.RevokeAllSetupCapabilities()
+	a.clearActiveSetupJob()
+	return 200, result, nil
+}
