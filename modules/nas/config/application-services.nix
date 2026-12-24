@@ -574,7 +574,9 @@ in
         e2dsa = true;
         e2ts = true;
         "re-maxage" = 300;
-        shr = "/share";
+        # Share links are at /shares/s/. The route to them asks for no sign-in.
+        "rp-loc" = "/shares";
+        shr = "/s";
         "shr-adm" = "@nas_admin";
         "idp-store" = 3;
       } // lib.optionalAttrs cfg.tftp.enable {

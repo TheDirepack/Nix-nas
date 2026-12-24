@@ -103,20 +103,23 @@ let
   copypartyUserSeed = pkgs.writeText "00-local-overrides.conf" ''
     # Mutable seed; edit through /shares/admin/copyparty-config and reload CopyParty.
 
-    [/shares]
+    # CopyParty serves these volumes below /shares: the volume /users is at the
+    # address /shares/users. The names /s, /dav and /admin at the root are taken.
+
+    [/]
       ${copypartyMountRoot}
       accs:
         r: @application.copyparty.files
         A: @nas_admin
 
     # A user's own volume exists only after CopyParty has seen that user in the
-    # group. Until then this volume keeps the read access of /shares out.
-    [/shares/users]
+    # group. Until then this volume keeps the read access of / out.
+    [/users]
       ${copypartyMountRoot}/users
       accs:
         A: @nas_admin
 
-    [/shares/users/''${u%+application.copyparty.files}]
+    [/users/''${u%+application.copyparty.files}]
       ${copypartyMountRoot}/users/''${u}
       accs:
         rwmd.: ''${u}
@@ -124,12 +127,12 @@ let
       flags:
         shr-who: auth
 
-    [/shares/admin]
+    [/admin]
       ${copypartyMountRoot}/admin
       accs:
         A: @nas_admin
 
-    [/shares/admin/copyparty-config]
+    [/admin/copyparty-config]
       ${copypartyUserConfigDir}
       accs:
         A: @nas_admin

@@ -197,7 +197,7 @@ func (u *updater) checkUnits() error {
 		units = waiting
 	}
 	if copyparty {
-		if err := u.request(unixClient(u.copypartySocket), "http://localhost/", http.StatusBadRequest); err != nil {
+		if err := u.request(unixClient(u.copypartySocket), "http://localhost/shares/", http.StatusBadRequest); err != nil {
 			return fmt.Errorf("CopyParty did not answer on its Unix listener: %w", err)
 		}
 	}
