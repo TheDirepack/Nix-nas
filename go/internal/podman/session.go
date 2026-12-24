@@ -156,10 +156,10 @@ func sessionSandboxArgs(sandbox appmodel.Sandbox, isolated bool) ([]string, erro
 		return nil, errors.New("direct-OCI session sandbox.writablePaths requires explicit storage/tmpfs projection")
 	}
 	var args []string
-	if sandbox.ReadOnlyRoot != nil && *sandbox.ReadOnlyRoot {
+	if appmodel.Enabled(sandbox.ReadOnlyRoot) {
 		args = append(args, "--read-only")
 	}
-	if sandbox.NoNewPrivileges != nil && *sandbox.NoNewPrivileges {
+	if appmodel.Enabled(sandbox.NoNewPrivileges) {
 		args = append(args, "--security-opt", "no-new-privileges")
 	}
 	added, err := sandbox.Capabilities(true, isolated)

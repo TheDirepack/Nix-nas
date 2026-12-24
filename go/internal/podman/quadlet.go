@@ -200,10 +200,10 @@ func quadletSandboxLines(sandbox appmodel.Sandbox, isolated bool) ([]string, err
 		return nil, errors.New("OCI sandbox.writablePaths requires explicit storage/tmpfs projection rather than implicit host access")
 	}
 	var lines []string
-	if sandbox.ReadOnlyRoot == nil || *sandbox.ReadOnlyRoot {
+	if appmodel.Enabled(sandbox.ReadOnlyRoot) {
 		lines = append(lines, "ReadOnly=true")
 	}
-	if sandbox.NoNewPrivileges == nil || *sandbox.NoNewPrivileges {
+	if appmodel.Enabled(sandbox.NoNewPrivileges) {
 		lines = append(lines, "NoNewPrivileges=true")
 	}
 	added, err := sandbox.Capabilities(true, isolated)

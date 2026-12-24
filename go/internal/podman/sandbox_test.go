@@ -61,6 +61,10 @@ func TestSandboxRendersSafeTmpfsAndWritablePaths(t *testing.T) {
 	if !slices.Contains(args, "--tmpfs") || !slices.Contains(args, "/var/tmp:size=67108864") {
 		t.Fatalf("OCI tmpfs was not rendered: %v", args)
 	}
+	// A setting that is absent has its safe value, as in a Quadlet.
+	if !slices.Contains(args, "--read-only") || !slices.Contains(args, "no-new-privileges") {
+		t.Fatalf("a session without explicit settings has an open sandbox: %v", args)
+	}
 	quadlet, err := quadletSandboxLines(withTmpfs("/var/tmp", "67108864"), true)
 	if err != nil {
 		t.Fatal(err)
