@@ -79,15 +79,15 @@ done < <(find scripts tests/vm -type f -name '*.sh' -print0 | sort -z)
 printf 'shell syntax ok\n'
 
 if command -v node >/dev/null 2>&1; then
-  printf '\n==> JavaScript source, Cockpit bundle, and behavior\n'
+  printf '\n==> JavaScript source and behavior\n'
   while IFS= read -r -d '' script; do
     node --check "$script"
   done < <(find cockpit/src -type f -name '*.js' -print0 | sort -z)
   while IFS= read -r -d '' script; do
     node --check "$script"
   done < <(find cockpit/e2e -type f -name '*.mjs' -print0 2>/dev/null | sort -z)
-  node cockpit/build.js --check
-  node setup/first-run-wizard/build.js --check
+  node cockpit/build.js --check-source
+  node setup/first-start-wizard/build.js --check-source
   if [[ "${NAS_PREFLIGHT_SKIP_TESTS:-0}" != "1" ]]; then
     node --test tests/js/*.test.mjs
   else

@@ -40,10 +40,12 @@ case "$section" in
     nix_check pyright pyright --project pyproject.toml
     nix_check go-static ./scripts/go-check.sh --static-only
     nix_check go-race env CGO_ENABLED=1 go -C go test -race -count=2 \
-      ./cmd/nas-v2 ./internal/v2apply ./internal/v2spec ./internal/unlockapi \
-      ./internal/cockpitapi ./internal/oplock ./internal/nassecrets
+      ./cmd/nas-v2 ./internal/appbackup ./internal/apply ./internal/control ./internal/editor \
+      ./internal/firewalld ./internal/guard ./internal/history ./internal/nativetool \
+      ./internal/projection ./internal/reconcile ./internal/rootedfs ./internal/appspec \
+      ./internal/unlockapi ./internal/cockpitapi ./internal/oplock ./internal/nassecrets
     nix_check go-fuzz ./scripts/go-fuzz-check.sh
-    nix_check semgrep semgrep --config .semgrep.yml --error scripts cockpit/src setup/first-run-wizard/src web
+    nix_check semgrep semgrep --config .semgrep.yml --error scripts cockpit/src setup/first-start-wizard/src web
     nix_check bandit bandit -q -c .bandit -r scripts -ll -ii
     nix_check prettier prettier --check \
       "cockpit/src/**/*.{js,jsx,scss}" "cockpit/e2e/*.mjs" "tests/js/*.mjs" prettier.config.mjs
@@ -73,14 +75,10 @@ case "$section" in
     ;;
   frontend)
     check javascript-tests node --test tests/js/*.test.mjs
-    for directory in cockpit setup/first-run-wizard; do
+    for directory in cockpit setup/first-start-wizard; do
       name=${directory##*/}
       check "$name-audit" npm --prefix "$directory" audit --audit-level=high
       check "$name-build" npm --prefix "$directory" run build
-      # Commit the output of `npm run build` together with a source change.
-      # shellcheck disable=SC2016
-      check "$name-committed" bash -c \
-        'changed="$(git status --porcelain -- "$1")" && printf "%s\n" "$changed" && [[ -z "$changed" ]]' _ "$directory/dist"
     done
     ;;
   *)

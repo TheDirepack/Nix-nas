@@ -770,7 +770,7 @@ func TestTwoInterruptedRunsKeepTheirObjectsOwned(t *testing.T) {
 	_, err = f.apply(second)
 	noError(t, err)
 	if len(f.api.folders) != 1 || len(f.api.devices) != 1 {
-		t.Fatalf("objects of the first run stayed: %v %v", f.api.folders, f.api.devices)
+		t.Fatalf("objects of the first start stayed: %v %v", f.api.folders, f.api.devices)
 	}
 }
 
@@ -842,9 +842,10 @@ func TestInterruptedOwnershipRejectsInvalidJournals(t *testing.T) {
 		"unsafe folder key": encode(func(m map[string]any) {
 			m["desired"].(map[string]any)["folders"] = map[string]any{"manual": map[string]any{}}
 		}),
-		"generation mismatch": encode(func(m map[string]any) { m["generation"] = "0" }),
-		"bad retained":        encode(func(m map[string]any) { m["retainedDevices"] = []any{1} }),
-		"not json":            `{`,
+		"generation mismatch":                 encode(func(m map[string]any) { m["generation"] = "0" }),
+		"committed for another configuration": encode(func(m map[string]any) { m["phase"], m["generation"] = "committed", "0" }),
+		"bad retained":                        encode(func(m map[string]any) { m["retainedDevices"] = []any{1} }),
+		"not json":                            `{`,
 	} {
 		f := newST(t)
 		writeFile(t, f.cfg.SyncthingJournalPath.String(), content)

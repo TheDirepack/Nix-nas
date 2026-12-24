@@ -16,8 +16,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"golang.org/x/text/cases"
-
 	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
@@ -130,8 +128,7 @@ func checked(deviceID string) bool {
 }
 
 // NormalizeDevice validates raw, either a JSON object string or a decoded
-// object, and returns the narrow device shape. "deviceID" takes precedence
-// over the legacy "id" key even when empty.
+// object, and returns the narrow device shape.
 func NormalizeDevice(raw any) (Device, error) {
 	value := raw
 	if encoded, ok := raw.(string); ok {
@@ -151,9 +148,7 @@ func NormalizeDevice(raw any) (Device, error) {
 
 	rawID, present := object["deviceID"]
 	if !present {
-		if rawID, present = object["id"]; !present {
-			return Device{}, deviceErrorf("Device ID is required")
-		}
+		return Device{}, deviceErrorf("Device ID is required")
 	}
 	deviceID, err := text(rawID, "Device ID", maxDeviceIDLength)
 	if err != nil {
@@ -299,9 +294,8 @@ func NormalizeDevices(values []any) ([]Device, error) {
 		seen[device.DeviceID] = struct{}{}
 		output = append(output, device)
 	}
-	caser := cases.Fold()
 	sort.SliceStable(output, func(i, j int) bool {
-		a, b := caser.String(output[i].Name), caser.String(output[j].Name)
+		a, b := strings.ToLower(output[i].Name), strings.ToLower(output[j].Name)
 		if a != b {
 			return a < b
 		}

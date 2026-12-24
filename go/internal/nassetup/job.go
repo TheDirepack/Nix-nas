@@ -8,7 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/firstrunrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/firststartrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournal"
 	"github.com/TheDirepack/Nix-nas/go/internal/privfile"
 	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
@@ -48,7 +48,7 @@ func writeJobDocument(path string, document jobDocument) error {
 	} else if !os.IsNotExist(err) {
 		existing = "?"
 	}
-	if !firstrunrule.JobWrite(existing, document.Status) {
+	if !firststartrule.JobWrite(existing, document.Status) {
 		return setupErrorf("The first-start job result %s is %q and cannot become %q", filepath.Base(path), existing, document.Status)
 	}
 	return opjournal.AtomicWriteJSON(path, document, 0o600)
@@ -143,7 +143,7 @@ func recoverJobIdentity(request []byte) string {
 	var identity struct {
 		JobID string `json:"jobId"`
 	}
-	if decodeLenient(request, &identity) != nil || !firstrunrule.ValidJobID(identity.JobID) {
+	if decodeLenient(request, &identity) != nil || !firststartrule.ValidJobID(identity.JobID) {
 		return ""
 	}
 	return identity.JobID
@@ -207,7 +207,7 @@ func (s *Setup) RunFirstStartJob(requestFile, passwordFile string) (result *setu
 	}
 	_ = os.Remove(passwordFile)
 	_ = os.Remove(requestFile)
-	args := FirstRunArgs{
+	args := FirstStartArgs{
 		Config:                  request.Config,
 		CreateDatabase:          true,
 		ConfirmStorageDevice:    append([]string(nil), request.Devices...),
@@ -221,7 +221,7 @@ func (s *Setup) RunFirstStartJob(requestFile, passwordFile string) (result *setu
 	if err = writeJobDocument(resultPath, jobDocument{SchemaVersion: 1, JobID: jobID, Status: "running", StartedAt: &started}); err != nil {
 		return nil, err
 	}
-	if result, err = s.RunFirstRun(args); err != nil {
+	if result, err = s.RunFirstStart(args); err != nil {
 		return nil, err
 	}
 	completed := s.Now().Unix()
@@ -233,7 +233,7 @@ func (s *Setup) RunFirstStartJob(requestFile, passwordFile string) (result *setu
 }
 
 // ParseSecretPayloadLine validates the one bounded JSON line accepted by
-// `first-run --secret-payload-stdin`.
+// `first-start --secret-payload-stdin`.
 func ParseSecretPayloadLine(reader io.Reader) (setupconfig.FirstStartSecrets, error) {
 	raw, err := io.ReadAll(io.LimitReader(reader, maxJobPasswordBytes+2))
 	if err != nil {

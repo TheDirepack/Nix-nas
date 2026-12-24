@@ -117,7 +117,7 @@ pkgs.testers.runNixOSTest {
 
     nas.zfsEncryption.enable = lib.mkForce true;
     # The setup API must review and execute this plan.
-    nas.firstStart.configFile = lib.mkForce "/var/lib/nas-test/setup/encrypted-first-run.json";
+    nas.firstStart.configFile = lib.mkForce "/var/lib/nas-test/setup/encrypted-first-start.json";
     nas.trustedInterfaces = lib.mkForce [ "eth1" ];
     nas.testing.readOnlyPackageSet = true;
     users.users.admin.openssh.authorizedKeys.keys = [

@@ -169,7 +169,7 @@ in
         set -euo pipefail
 
         # The complete zone file is installed before firewalld starts. Never add
-        # NAS rules to an interface's previous/default zone as a bootstrap shortcut.
+        # NAS rules to an interface's previous/default zone as a shortcut.
         ${firewallCmd} --check-config
         ${firewallCmd} --reload
 

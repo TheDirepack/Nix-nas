@@ -16,6 +16,23 @@ resort and needs a removal condition here. The two exceptions change no code:
 CI tests what this repository owns: our commands, the Cockpit page, the setup
 wizard, the generated configuration, and the routes and access rules of the proxy.
 
+## Libraries of our own code
+
+Add a library only for a format or an algorithm that we should not write: YAML,
+JSON Schema, password hashes, system calls, React and PatternFly. Use the standard
+library for the rest, and delete a dependency with its last use. A library that
+another one needs is not ours to list. The direct ones are:
+
+| Library | Used for |
+|---|---|
+| `go.yaml.in/yaml/v3` | desired-state files, with their positions and comments |
+| `santhosh-tekuri/jsonschema` | the check of those files against the schema |
+| `golang.org/x/crypto` | Argon2, bcrypt and scrypt |
+| `golang.org/x/sys` | system calls that `syscall` does not have |
+| `react`, `react-dom`, `@patternfly/patternfly`, `@patternfly/react-core` | the Cockpit page and the setup wizard |
+| `esbuild` | their bundles, at build time |
+| `@playwright/test`, `@axe-core/playwright` | browser tests |
+
 ## Linux and OpenZFS
 
 Use a maintained Linux release supported by the locked OpenZFS release. The
@@ -60,7 +77,7 @@ it with `.revision` of `nix flake metadata --json`.
 
 ## Cockpit frontend
 
-The Cockpit UI uses the same esbuild and Sass model as Cockpit Starter Kit, with React 19 and PatternFly 6. Direct dependency versions are exact in `cockpit/package.json`. Nix builds Cockpit and the first-run wizard from their reviewed npm lockfiles with `importNpmLock` and `buildNpmPackage`, then verifies their output with the existing build-integrity checks. CI, release builds and the Nix derivations (`nodejs_26`) use Node 26, the current LTS line, which is newer than the default `nodejs` of NixOS 26.11. Move them together. Local `node_modules` and generated `dist` trees are excluded from derivation inputs. Release archives retain the compiled payload and source-hash metadata for browser qualification and source consumers; they are not the inputs to the installed frontend build. `nas-cockpit-api` remains the single privileged boundary, and backend response schemas and pure view-model tests remain mandatory.
+The Cockpit UI is built with esbuild from React 19, PatternFly 6 and one plain stylesheet. Direct dependency versions are exact in `cockpit/package.json`. Nix builds Cockpit and the first-start wizard from their reviewed npm lockfiles with `importNpmLock` and `buildNpmPackage`. The build fails when a stylesheet names a missing asset or the bundle needs a module that a browser cannot load. CI, release builds and the Nix derivations (`nodejs_26`) use Node 26, the current LTS line, which is newer than the default `nodejs` of NixOS 26.11. Move them together. Local `node_modules` and generated `dist` trees are excluded from derivation inputs. Neither Git nor a release archive holds a bundle. `nas-cockpit-api` remains the single privileged boundary, and backend response schemas and pure view-model tests remain mandatory.
 
 Cockpit process results are thenables whose callbacks let thrown exceptions escape
 instead of rejecting the chained result. Assimilate them with the standard native
@@ -112,7 +129,7 @@ documented API of Authentik does not cover:
 - The script uses the settings and the database role of the server. It therefore
   runs as the user `authentik`, after the migrations, and while PostgreSQL runs.
 - The blueprints keep the format `version: 1`, and the models and fields that
-  `authentik/blueprints/` and `go/cmd/nas-v2/blueprint*.go` name.
+  `authentik/blueprints/` and `go/internal/authentik` name.
 - `nas-identity-sync` uses the REST API v3 (`go/internal/identity`).
 
 The VM test is the qualification: sign-in, groups, routes, an applied blueprint

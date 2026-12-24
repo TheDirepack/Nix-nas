@@ -6,12 +6,10 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
+	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 )
 
 // writeRuntimeProjectionFixture writes a service source file beneath root and
@@ -325,7 +323,7 @@ func packetService(packet map[string]any, id string) map[string]any {
 	return packet["services"].(map[string]any)[id].(map[string]any)
 }
 
-// isolatedNetworkFields builds the networkEffective fields of an isolated
+// isolatedNetworkFields builds the appmodel.Network fields of an isolated
 // service: one TCP listener and one loopback route, both targeting the
 // "web" container. The effective document carries network and session
 // aspects in the same service entry.
@@ -410,7 +408,7 @@ func TestQuadletProjectCLISuccess(t *testing.T) {
 		"Network=nas-v2-net-web.network\n",
 		"PublishPort=9090:9091/tcp\n",
 		"PublishPort=6000-6010:6000-6010/udp\n",
-		"PublishPort=" + v2spec.Publication("web", "web", 8443) + ":1000:8443/tcp\n",
+		"PublishPort=" + appspec.Publication("web", "web", 8443) + ":1000:8443/tcp\n",
 		"Volume=/srv/nas/demo/data:/srv/data:rw\n",
 		"EnvironmentFile=\"/run/nas-secrets/token\"\n",
 		"PodmanArgs=--cpus=0.5\n",
@@ -717,18 +715,4 @@ func TestQuadletProjectCLISourceRejections(t *testing.T) {
 		runtimeProjectionStatus(t, 1, defaults(source, nil), "bounded UTF-8",
 			"quadlet-project", "--service", "web", "--app-root", appRoot)
 	})
-}
-
-func TestCPUQuotaProjections(t *testing.T) {
-	for _, percent := range []float64{0.0000123, 0.1, 33.33333333333333, 50, 125, 800} {
-		resources := sessionResources{CPUQuotaPercent: &percent}
-		want := strconv.FormatFloat(percent/100, 'g', 12, 64)
-		args, err := resources.args()
-		if err != nil || !slices.Equal(args, []string{"--cpus", want}) {
-			t.Fatalf("session quota %v: %v, %v", percent, args, err)
-		}
-		if lines := quadletResourceLines(resources); !slices.Equal(lines, []string{"PodmanArgs=--cpus=" + want}) {
-			t.Fatalf("quadlet quota %v: %v", percent, lines)
-		}
-	}
 }

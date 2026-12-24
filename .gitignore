@@ -13,9 +13,13 @@ __pycache__/
 .ruff_cache/
 node_modules/
 
-# Local secrets and first-run input
+# Built by npm run build for the browser tests; Nix builds its own
+/cockpit/dist/
+/setup/first-start-wizard/dist/
+
+# Local secrets and first-start input
 secrets/
-setup/first-run.json
+setup/first-start.json
 
 # Agent runtime memory
 .opencode/

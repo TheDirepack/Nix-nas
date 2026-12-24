@@ -33,7 +33,7 @@ go -C go test ./...
 - `scripts/go-fuzz-check.sh`: every `Fuzz*` target for `NAS_GO_FUZZTIME` (15 seconds). Run longer searches by hand:
 
   ```bash
-  go -C go test ./internal/v2spec -run '^$' -fuzz '^FuzzDesiredDocument$' -fuzztime 10m
+  go -C go test ./internal/appspec -run '^$' -fuzz '^FuzzDesiredDocument$' -fuzztime 10m
   ```
 
 `go/cmd/nas-v2/appliance_test.go` projects one appliance with every runtime and compares all published files with `testdata/appliance/published.golden`. Add a feature to that fixture instead of a new test, regenerate the file with `NAS_V2_UPDATE_GOLDEN=1`, and review the difference. Where the real `systemd-analyze`, Quadlet generator and Caddy are installed, they validate the same files.
@@ -54,11 +54,11 @@ One proof may take `NAS_GOBRA_TIMEOUT` seconds (1500). `assert_timeout` in `go/g
 
 ### Frontend
 
-`cockpit/dist` and `setup/first-run-wizard/dist` are committed. After a change of the sources or of `package.json`, build and commit them:
+Git holds only the sources and the lock files of the two bundles. Nix builds the bundles of the appliance (`mkFrontendBundle` in `modules/nas/internal/documentation-tools.nix`). For the browser tests, build them here:
 
 ```bash
 npm --prefix cockpit ci && npm --prefix cockpit run build
-npm --prefix setup/first-run-wizard ci && npm --prefix setup/first-run-wizard run build
+npm --prefix setup/first-start-wizard ci && npm --prefix setup/first-start-wizard run build
 ```
 
 The browser tests in `cockpit/e2e` run the exact bundle against a mocked backend in Chromium, Firefox and WebKit, on desktop and mobile sizes. They check behaviour, inert rendering of hostile text, keyboard use, layout and accessibility with axe:

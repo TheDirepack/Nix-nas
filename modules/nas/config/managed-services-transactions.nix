@@ -326,7 +326,7 @@ in
 
       # When Caddy is already running, load the complete current active config
       # directly through Caddy's native Admin API client. If Caddy has not
-      # started yet (bootstrap), it will read the newly generated import when it
+      # started yet (before setup), it will read the newly generated import when it
       # starts, so no deferred V2 reload unit is necessary.
       if ${pkgs.systemd}/bin/systemctl is-active --quiet caddy.service; then
         # Without --force Caddy keeps an unchanged configuration, and with it

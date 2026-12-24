@@ -8,7 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
+	"github.com/TheDirepack/Nix-nas/go/internal/appbackup"
+	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
+	"github.com/TheDirepack/Nix-nas/go/internal/platform"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
 func TestBackupProjectionCLI(t *testing.T) {
@@ -20,7 +23,7 @@ func TestBackupProjectionCLI(t *testing.T) {
  "services":{"export":{"managed":true,"enabled":true,"workload":{"kind":"job"},"storage":[{"resource":"db","access":"read"},{"resource":"dump","access":"write"}]}},
  "derived":{"backupResources":["db","docs","media"],"runtime":{"export":{"ownerUnit":"export.service"}}}}`
 	raw := projectionOutput(t, 0, input, "backup-project")
-	var projection backupProjection
+	var projection appbackup.Projection
 	if err := json.Unmarshal([]byte(raw), &projection); err != nil || projection.Paths != "/data/docs\n" || len(projection.Inventory.Resources) != 3 {
 		t.Fatal(raw, err)
 	}
@@ -28,7 +31,7 @@ func TestBackupProjectionCLI(t *testing.T) {
 	if dump == nil || dump.PreparationUnit != "export.service" || dump.ArtifactResource != "dump" || projection.Inventory.Resources[2].ResticSource != nil {
 		t.Fatal(raw)
 	}
-	var standalone nativeDump
+	var standalone appbackup.NativeDump
 	raw = projectionOutput(t, 0, input, "backup-project", "--native-dump", "db")
 	if err := json.Unmarshal([]byte(raw), &standalone); err != nil || standalone != *dump {
 		t.Fatal(raw, err)
@@ -63,12 +66,12 @@ func TestPlatformInventoryCLI(t *testing.T) {
 	}
 	args := []string{"platform-probe", "--base", base, "--output", output, "--sys-class-drm", filepath.Join(root, "drm"), "--dev-root", filepath.Join(root, "dev"), "--proc-nvidia-gpus", filepath.Join(root, "driver"), "--nvidia-ctk-bin", filepath.Join(root, "missing")}
 	projectionOutput(t, 0, "", args...)
-	var inventory platformInventory
-	if err := readDescriptor(output, &inventory); err != nil {
+	var inventory platform.Inventory
+	if err := statefile.ReadDescriptor(output, &inventory); err != nil {
 		t.Fatal(err)
 	}
 	gpu := inventory.Accelerators["NVIDIA"]
-	if gpu == nil || len(gpu.Selectors) != 2 || gpu.Selectors[1].Value != v2spec.NVIDIASelectorPrefix+uuid || len(gpu.Selectors[0].Values) != 2 || len(inventory.Accelerators["AMD"].Selectors) != 1 {
+	if gpu == nil || len(gpu.Selectors) != 2 || gpu.Selectors[1].Value != appspec.NVIDIASelectorPrefix+uuid || len(gpu.Selectors[0].Values) != 2 || len(inventory.Accelerators["AMD"].Selectors) != 1 {
 		t.Fatalf("%+v", inventory)
 	}
 	writeProjectionFixture(t, root, "driver/pci1/information", metadata)
@@ -90,4 +93,20 @@ func TestSourceWatchesCLI(t *testing.T) {
 	outside := writeProjectionFixture(t, root, "other/compose.yaml", "services: {}")
 	projectionOutput(t, 1, strings.Replace(input, source, outside, 1), args...)
 	projectionOutput(t, 1, input, "source-watches", "--app-root", root, "--systemd-analyze", filepath.Join(root, "missing"))
+}
+
+func TestBackupRecoverySetCLI(t *testing.T) {
+	root := t.TempDir()
+	output := filepath.Join(root, "set.json")
+	args := []string{"backup-recovery-set", "--output", output, "--system", root, "--host-name", "nas",
+		"--state", filepath.Join(root, "state.json"), "--inventory", filepath.Join(root, "inventory.json")}
+	projectionOutput(t, 2, "", append(args, "--part", "relative")...)
+	missing := "lost=" + filepath.Join(root, "lost")
+	if text := projectionOutput(t, 1, "", append(args, "--part", "root="+root, "--live", missing)...); !strings.Contains(text, "lost cannot be read") {
+		t.Fatal(text)
+	}
+	raw, err := os.ReadFile(output)
+	if err != nil || !strings.Contains(string(raw), `"name": "nas"`) || !strings.Contains(string(raw), `"live": true`) {
+		t.Fatalf("incomplete set: %s (%v)", raw, err)
+	}
 }

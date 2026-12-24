@@ -20,3 +20,5 @@ check_mutation gate "s/return n > 0 \&\& n == m \&\& producer\[:n\] == current\[
 check_mutation gate "s/if a == 0 || a >= len(s) || s\[a\] != '\.' {/if a >= len(s) || s[a] != '.' {/" 'res == PrefixSpec(s)'
 check_mutation gate "s/s\[j\] > '9'/s[j] > 'a'/" 'digitEnd(s, i) == digitEnd(s, j)' 'Loop invariant might not be preserved'
 check_mutation gate '/^func Prune/,/^}/ s/return !pinned \&\& (index >= retain || expired)/return index >= retain || expired/' 'res == PruneSpec('
+check_mutation admission 's/^\tcase confirmed != host || origin != host:$/\tcase confirmed != host:/' 'res == Restore ==> confirmed == host'
+check_mutation admission 's/^\t\tPhaseFailed, PhaseFailedBeforeApply,/\t\tPhaseFailed, PhaseManual, PhaseFailedBeforeApply,/' 'res == SettledSpec(phase)'

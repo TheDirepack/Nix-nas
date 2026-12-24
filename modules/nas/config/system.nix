@@ -73,7 +73,7 @@ let
   upsWebRules = lib.optionalString (cfg.power.ups.enable && upsWeb.enable) ''
     meta skuid ${uidOf "nut-webgui"} ct state new meta l4proto . th dport != { tcp . ${toString upsWeb.upsdPort}${lib.optionalString upsWebNeedsDns ", udp . 53, tcp . 53"} } reject
   '';
-  # Caddy reaches a V2 container on a loopback address that v2spec.Publication
+  # Caddy reaches a V2 container on a loopback address that appspec.Publication
   # derives in Go. That address and the container's own skip the sign-in, so no
   # other local user may open them. Listeners stay open: Podman redirects them.
   publicationClients = "{ 0, ${uidOf caddyUser} }";

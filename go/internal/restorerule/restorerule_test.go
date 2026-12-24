@@ -202,3 +202,18 @@ func TestFormatAndPrune(t *testing.T) {
 		}
 	}
 }
+
+func TestAdmission(t *testing.T) {
+	for _, c := range []struct{ got, want any }{
+		{Admit("nas", "nas", "nas", true, false, false, false), Restore},
+		{Admit("nas", "", "nas", true, true, false, true), WrongHost},
+		{Admit("nas", "nas", "other", true, true, false, true), WrongHost},
+		{Admit("nas", "nas", "nas", false, false, false, true), Incomplete},
+		{Admit("nas", "nas", "nas", false, true, true, false), SensitiveUnconfirmed},
+		{Settled(PhaseCommitted), true}, {Settled(PhaseRollingBack), false}, {Settled("later"), false},
+	} {
+		if c.got != c.want {
+			t.Errorf("%T: %v, want %v", c.got, c.got, c.want)
+		}
+	}
+}

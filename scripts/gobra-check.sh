@@ -254,7 +254,7 @@ if ((check_negative)); then
     printf 'gobra-check: --check-negative takes at most one job\n' >&2
     exit 2
   fi
-  negative_job="${1:-internal/v2request}"
+  negative_job="${1:-internal/nativerule}"
   if [[ " ${negative_packages[*]} " != *" $negative_job "* ]]; then
     printf 'gobra-check: no negative controls for %s\n' "$negative_job" >&2
     exit 2

@@ -117,9 +117,9 @@ let
       first_start_config=${lib.escapeShellArg cfg.firstStart.configFile}
       # Only the fresh wizard-owned default may be absent. Existing plans and
       # interrupted setup retain the same required-file and ownership policy.
-      if [[ "$first_start_config" != /var/lib/nas-first-start/first-run.json ||
+      if [[ "$first_start_config" != /var/lib/nas-first-start/first-start.json ||
             -e "$first_start_config" || -L "$first_start_config" ||
-            -e /var/lib/nas-setup/state.json || -e /var/lib/nas-setup/first-run-journal.json ]]; then
+            -e /var/lib/nas-setup/state.json || -e /var/lib/nas-setup/first-start-journal.json ]]; then
         check_file "$first_start_config" "first-start configuration" root-config
       fi
     ''}
@@ -193,7 +193,7 @@ in
         "installationReady relies on the operator-attested console/KVM recovery path because no administrator SSH key recovery path is configured.";
 
     systemd.services.nas-installation-input-validation = lib.mkIf (cfg.installationReady && !nasInstallationReadyTestFixture) {
-      description = "Validate installation-ready NAS secret and bootstrap inputs";
+      description = "Validate installation-ready NAS secret and setup inputs";
       before = [ "nas-protected-services.target" ];
       serviceConfig = {
         Type = "oneshot";

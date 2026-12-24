@@ -42,7 +42,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Breaking:** a route with a `hostname` exposure cannot use `mode: identity`. Authentik signs users in only on the name of the NAS, so such a route never worked.
 - Container images and storage are on the data pool with or without `nas.virtualization.enable`, and unused images are removed in both cases.
 - `nas-setup` accepts `root`. After the loss of the system disk, the administrator that it asked for no longer exists.
-- CI has one job matrix for the source checks, one build of both web pages with a comparison of the committed bundles, six proof shards, and two VM jobs that no longer repeat the same suite. It tests what this repository owns; the scans of Authentik and Cockpit pages are gone (#349). Every proof job checks the consistency of its encoding, except five that the pinned verifier cannot encode (#413).
+- CI has one job matrix for the source checks, one build of both web pages, six proof shards, and two VM jobs that no longer repeat the same suite. It tests what this repository owns; the scans of Authentik and Cockpit pages are gone (#349). Every proof job checks the consistency of its encoding, except five that the pinned verifier cannot encode (#413).
 - `run-unit-tests.py --group` is gone; the runner starts one process for each test file.
 - The development documents describe the current state only. Finished plans and audits are removed.
 - A change of a bundle, a restore or an application configuration that took effect but could not finish its clean-up is reported as such and no longer rolled back.
@@ -58,6 +58,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A failed firewall or VLAN change returns to the previous state (#369).
 - The services page makes every change through one checked command and says when the outcome of a change is unknown (#357).
 - The operation journal refuses illegal state changes (#385).
+- **Breaking:** the setup of a new NAS is called first start everywhere: `nas-setup first-start`, `reconcile-first-start` and `abandon-first-start`, the journal, the schema and the example file (#378).
+- The code of the application control plane is split into packages with one subject each, in layers that a check enforces (#378, #386). Small packages are merged: the decisions of an apply share one package.
+- Nix alone builds the web pages; Git holds no bundles. The Sass compiler, two icon and style packages that nothing used and the Unicode library are no longer direct dependencies, which halves the npm packages of both pages.
+- An attribute of a Syncthing device has one form; `nasSyncthingDevice` and the key `id` are gone.
+- `nas-setup account apply` refuses roles for a disabled account instead of dropping them.
 - Failed confirmations in Cockpit stay open with their error, and the setup wizard checks for a running setup when a submission gets no answer (#388).
 - A failed first-start preparation no longer stops Cockpit, and Cockpit no longer says "Setup is not finished" when the NAS is only locked (#383).
 - Applications with a GPU no longer show "Status unavailable".
@@ -130,6 +135,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Cockpit refuses a disabled account at the first request, not up to one minute later.
+- A failed replacement of the secrets puts the live tree back also when its move was interrupted after the rename.
+- `nas-v2 generation prune` keeps the generations that running units use, and stops when it cannot read which ones they are.
+- Two applications whose generated units have the same name are refused. Before, one of them never started.
+- An application cannot get write access to a directory that contains the control plane, such as `/var/lib`.
+- A backup set reports a plan that it cannot read instead of looking complete without it.
 - The scheduled restore verification of the backup works. restic stopped because it had no cache directory.
 - An application that is off no longer blocks a local port of another application.
 - Vaultwarden reaches Authentik when `nas.identity.publicHost` names a port.

@@ -6,7 +6,7 @@ import path from "node:path";
 import {createRequire} from "node:module";
 import {fileURLToPath} from "node:url";
 
-const wizardRoot = fileURLToPath(new URL("../../setup/first-run-wizard/", import.meta.url));
+const wizardRoot = fileURLToPath(new URL("../../setup/first-start-wizard/", import.meta.url));
 const wizardRequire = createRequire(path.join(wizardRoot, "package.json"));
 const esbuildPath = wizardRequire.resolve("esbuild");
 const {build} = (await import(esbuildPath)).default ?? (await import(esbuildPath));
@@ -77,7 +77,7 @@ const BLOCKED = {
   status: "manual-recovery-required",
   setupJournal: {status: "manual-recovery-required", step: "identity-database-regeneration"},
   message:
-    "Setup stopped at identity-database-regeneration and needs manual recovery. Use nas-setup reconcile-first-run.",
+    "Setup stopped at identity-database-regeneration and needs manual recovery. Use nas-setup reconcile-first-start.",
 };
 const READY = {
   status: "ready",

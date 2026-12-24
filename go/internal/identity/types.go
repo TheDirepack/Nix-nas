@@ -57,12 +57,6 @@ func IsSyncError(err error) bool {
 	return errors.As(err, &target)
 }
 
-// IsAmbiguous reports whether err marks an uncertain mutation outcome.
-func IsAmbiguous(err error) bool {
-	var target *SyncError
-	return errors.As(err, &target) && target.Ambiguous
-}
-
 // HTTPStatus returns the upstream HTTP status carried by err, or 0.
 func HTTPStatus(err error) int {
 	var target *SyncError

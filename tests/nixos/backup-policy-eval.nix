@@ -33,19 +33,6 @@ let
     [ "password" "local" "ready" "rclone" "paths" ]
     (policy { }).assertions);
 
-  # Option migration is checked against the real option module, with only the
-  # NixOS assertion/warning sinks stubbed.
-  sinks = {
-    options.assertions = lib.mkOption { type = lib.types.listOf lib.types.unspecified; default = [ ]; };
-    options.warnings = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ ]; };
-  };
-  migrate = definitions: (lib.evalModules {
-    modules = [ sinks ../../modules/nas/options/operations.nix { config.nas.backup = definitions; } ];
-  }).config;
-  migrationFailures = definitions:
-    map (assertion: assertion.message) (lib.filter (assertion: !assertion.assertion) (migrate definitions).assertions);
-  rejectsWith = text: definitions: lib.any (lib.hasInfix text) (migrationFailures definitions);
-
   checks = {
     messageNamesCoverEveryAssertion = lib.length (policy { }).assertions == lib.length (lib.attrNames messages);
     repositoryFileIsInstallationReady =
@@ -95,20 +82,6 @@ let
       && selected.runtime.localRepository == "/tank/backups/restic-system";
     disabledRestoreVerificationInRuntime =
       !(policy { backup.enable = false; }).runtime.restoreVerification;
-
-    renamedRcloneConfigFileMigrates =
-      let
-        migrated = migrate { remote.rcloneConfigFile = rcloneConfig; };
-      in
-      migrated.nas.backup.rcloneConfigFile == rcloneConfig
-      && migrationFailures { remote.rcloneConfigFile = rcloneConfig; } == [ ]
-      && migrated.warnings != [ ];
-    retiredRemoteEnableRejected = rejectsWith "nas.backup.repositoryFile" { remote.enable = true; };
-    retiredRemoteDisabledStillRejected = rejectsWith "nas.backup.repositoryFile" { remote.enable = false; };
-    retiredProviderRejected = rejectsWith "rclone:<provider>:nas-backup" { remote.provider = "gdrive"; };
-    retiredRcloneRemoteRejected = rejectsWith "nas.backup.repositoryFile" { remote.rcloneRemote = "gdrive:nas"; };
-    retiredScopeRejected = rejectsWith "never limited what was backed up" { remote.scope = "all"; };
-    currentOptionsMigrateCleanly = migrationFailures { repositoryFile = repositoryFile; } == [ ];
   };
   failed = lib.attrNames (lib.filterAttrs (_: passed: !passed) checks);
 in

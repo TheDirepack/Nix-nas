@@ -1,15 +1,21 @@
-import {createReadStream, readFileSync, statSync} from "node:fs";
+import {createReadStream, existsSync, readFileSync, statSync} from "node:fs";
 import {createServer} from "node:http";
 import {extname, isAbsolute, join, relative, resolve} from "node:path";
 
 const here = import.meta.dirname;
 const cockpitRoot = resolve(here, "..", "dist");
-const wizardRoot = resolve(here, "..", "..", "setup", "first-run-wizard", "dist");
+const wizardRoot = resolve(here, "..", "..", "setup", "first-start-wizard", "dist");
 const runtimeStub = readFileSync(join(here, "cockpit-runtime-stub.js"));
+for (const root of [cockpitRoot, wizardRoot]) {
+  if (!existsSync(join(root, "index.html"))) {
+    console.error(`${root} is missing. Run npm ci and npm run build in the directory above it.`);
+    process.exit(1);
+  }
+}
 const port = Number(process.env.PORT || 4173);
 // The policy of the appliance, so that a violation fails here.
 const wizardCsp = /wizardCsp = "([^"]+)"/.exec(
-  readFileSync(resolve(here, "../../modules/nas/config/caddy-bootstrap.nix"), "utf8"),
+  readFileSync(resolve(here, "../../modules/nas/config/caddy-select.nix"), "utf8"),
 )[1];
 const types = {
   ".css": "text/css; charset=utf-8",

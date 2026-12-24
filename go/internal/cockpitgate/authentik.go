@@ -3,16 +3,15 @@ package cockpitgate
 import (
 	"context"
 	"encoding/json"
+	"github.com/TheDirepack/Nix-nas/go/internal/identity"
+	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
+	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 	"io"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"time"
-
-	"github.com/TheDirepack/Nix-nas/go/internal/identity"
-	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
-	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 )
 
 const (
@@ -45,60 +44,67 @@ type Session struct {
 // administrator. The headers of forward-auth do not prove that: the outpost
 // repeats the groups from the time of the sign-in, and can miss a sign-out.
 func (a *Authentik) Admit(ctx context.Context, user, token string) (*Session, Verdict) {
-	// The list comes first. If the session ends between the two requests, the
-	// second one refuses the token.
+	// The token comes last. If the session or the account ends before, the last
+	// request refuses the token.
 	sessions, verdict := a.sessions(ctx, user)
+	if verdict == Admin {
+		verdict = identityrule.Both(verdict, a.administrator(ctx, user))
+	}
+	if verdict == Admin {
+		verdict = identityrule.Both(verdict, a.token(ctx, user, token))
+	}
 	if verdict != Admin {
 		return nil, verdict
 	}
+	return &Session{user: user, sessions: sessions}, Admin
+}
+
+// token asks for the user and the groups behind an access token.
+func (a *Authentik) token(ctx context.Context, user, token string) Verdict {
 	var claims struct {
 		User   string   `json:"preferred_username"`
 		Groups []string `json:"groups"`
 	}
-	switch status := a.get(ctx, "/application/o/userinfo/", func(h http.Header) { h.Set("Authorization", bearer+token) }, &claims); {
-	case status == http.StatusUnauthorized || status == http.StatusForbidden:
-		return nil, Refused
-	case status != http.StatusOK:
-		return nil, Unknown
-	case claims.User != user || !slices.Contains(claims.Groups, nascommon.AdminGroup):
-		return nil, Refused
+	status := a.get(ctx, "/application/o/userinfo/", func(h http.Header) { h.Set("Authorization", bearer+token) }, &claims)
+	return identityrule.AccessToken(status, claims.User == user, identityrule.Member(claims.Groups, nascommon.AdminGroup))
+}
+
+// administrator asks whether the account is active and still an administrator.
+func (a *Authentik) administrator(ctx context.Context, user string) Verdict {
+	query := url.Values{"username": {user}, "is_active": {"true"}, "groups_by_name": {nascommon.AdminGroup}}
+	var found struct {
+		Results []struct {
+			Username string `json:"username"`
+		} `json:"results"`
 	}
-	return &Session{user: user, sessions: sessions}, Admin
+	answered := a.api(ctx, "core/users/", query, &found) && found.Results != nil
+	return identityrule.Account(answered, len(found.Results), len(found.Results) > 0 && found.Results[0].Username == user)
 }
 
 // Recheck asks again about a session. The access token does not help here: it
 // lasts one hour, and nothing renews it for an open connection.
 func (a *Authentik) Recheck(ctx context.Context, s *Session) Verdict {
-	query := url.Values{"username": {s.user}, "is_active": {"true"}, "groups_by_name": {nascommon.AdminGroup}}
-	var administrators struct {
-		Results []struct {
-			Username string `json:"username"`
-		} `json:"results"`
+	verdict := a.administrator(ctx, s.user)
+	if verdict != Admin {
+		return verdict
 	}
-	if !a.api(ctx, "core/users/", query, &administrators) || administrators.Results == nil {
+	current, answer := a.sessions(ctx, s.user)
+	if answer == Unknown {
 		return Unknown
 	}
-	if len(administrators.Results) != 1 || administrators.Results[0].Username != s.user {
-		return Refused
-	}
-	current, verdict := a.sessions(ctx, s.user)
-	if verdict == Unknown {
-		return Unknown
-	}
+	now := time.Now()
+	present, ended := make([]bool, 0, len(s.sessions)), make([]bool, 0, len(s.sessions))
 	for id, expires := range s.sessions {
-		if now, ok := current[id]; ok {
-			s.sessions[id] = now
-		} else if expires.IsZero() || time.Now().Before(expires) {
-			// It went before its time: a sign-out.
-			return Refused
-		} else {
+		renewed, ok := current[id]
+		over := !expires.IsZero() && !now.Before(expires)
+		present, ended = append(present, ok), append(ended, over)
+		if ok {
+			s.sessions[id] = renewed
+		} else if over {
 			delete(s.sessions, id)
 		}
 	}
-	if len(s.sessions) == 0 {
-		return Refused
-	}
-	return Admin
+	return identityrule.Both(verdict, identityrule.Sessions(present, ended))
 }
 
 // sessions lists the browser sessions of a user. Refused means that there are

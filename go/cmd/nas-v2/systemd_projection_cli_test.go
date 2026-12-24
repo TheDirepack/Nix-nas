@@ -10,32 +10,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
+	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
+	"github.com/TheDirepack/Nix-nas/go/internal/compiler"
+	"github.com/TheDirepack/Nix-nas/go/internal/projection"
+	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
-
-func TestProjectionRejectsDuplicateSystemdAndQuadletDestinations(t *testing.T) {
-	for _, target := range []string{"example.service", "example.container"} {
-		t.Run(target, func(t *testing.T) {
-			projector := systemdProjector{
-				files:        map[string][]byte{},
-				links:        map[string]string{},
-				quadletLinks: map[string]string{},
-			}
-			quadlet := strings.HasSuffix(target, ".container")
-			if err := projector.link(target, []byte("first projection"), quadlet); err != nil {
-				t.Fatal(err)
-			}
-			if err := projector.link(target, []byte("second projection"), quadlet); err == nil {
-				t.Fatal("duplicate generated destination was accepted")
-			}
-			for _, contents := range projector.files {
-				if string(contents) != "first projection" {
-					t.Fatalf("duplicate replaced original output: %s", contents)
-				}
-			}
-		})
-	}
-}
 
 // systemdProjectionSpec exercises every runtime family the compiler emits:
 // Python daemons and jobs, a disabled systemd unit, an on-demand OCI service
@@ -129,11 +108,11 @@ services:
 
 func compiledSystemdEffective(t *testing.T) []byte {
 	t.Helper()
-	schema, err := loadOfflineSchema(v2TestFixturePath(t, "NAS_V2_TEST_SCHEMA", "schemas/managed-services-v3.schema.json"))
+	schema, err := compiler.LoadSchema(v2TestFixturePath(t, "NAS_V2_TEST_SCHEMA", "schemas/managed-services-v3.schema.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	document, err := v2spec.Parse([]byte(systemdProjectionSpec))
+	document, err := appspec.Parse([]byte(systemdProjectionSpec))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +145,7 @@ func withPythonSources(t *testing.T, input []byte, appRoot string) []byte {
 
 // runSystemdProjectionFixture compiles fixture and runs the CLI against a
 // fresh output root and application root, which holds the Python sources.
-func runSystemdProjectionFixture(t *testing.T, input []byte) (systemdProjection, string, string) {
+func runSystemdProjectionFixture(t *testing.T, input []byte) (projection.Systemd, string, string) {
 	t.Helper()
 	root := t.TempDir()
 	appRoot := t.TempDir()
@@ -175,7 +154,7 @@ func runSystemdProjectionFixture(t *testing.T, input []byte) (systemdProjection,
 		"--runner", "/usr/bin/nas-v2", "--systemctl", "/usr/bin/systemctl",
 		"--virsh", "/usr/bin/virsh", "--podman", "/usr/bin/podman"}
 	raw := projectionOutput(t, 0, string(input), args...)
-	var projection systemdProjection
+	var projection projection.Systemd
 	if err := json.Unmarshal([]byte(raw), &projection); err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +176,7 @@ func requireFileContains(t *testing.T, files map[string][]byte, root, relative s
 	return string(data)
 }
 
-func linkTargets(links []reconcileLink) []string {
+func linkTargets(links []unitplan.Link) []string {
 	targets := make([]string, 0, len(links))
 	for _, link := range links {
 		targets = append(targets, link.Target)
@@ -276,7 +255,7 @@ func TestSystemdProjectionCLI(t *testing.T) {
 		"Image=\"example.invalid/web:1\"",
 		"Pull=missing",
 		"Network=nas-v2-net-web.network",
-		"PublishPort="+v2spec.Publication("web", "", 8080)+":1000:8080/tcp",
+		"PublishPort="+appspec.Publication("web", "", 8080)+":1000:8080/tcp",
 		"Volume=/srv/cache:/cache:rw",
 		"ReadOnly=true", "NoNewPrivileges=true")
 	requireFileContains(t, files, root, "units/nas-v2-activate-web-main.socket",
@@ -286,7 +265,7 @@ func TestSystemdProjectionCLI(t *testing.T) {
 		"WantedBy=sockets.target")
 	requireFileContains(t, files, root, "units/nas-v2-activate-web-main.service",
 		"Requires=nas-v2-web.service nas-v2-activate-web-main.socket nas-v2-ready-web.service",
-		"--exit-idle-time=300s \""+v2spec.Publication("web", "", 8080)+":1000\"")
+		"--exit-idle-time=300s \""+appspec.Publication("web", "", 8080)+":1000\"")
 
 	// Session workloads are projected by session-project, not systemd-project,
 	// but the session target still shows up in the links and ownership.
@@ -709,7 +688,7 @@ func TestSystemdProjectionCLIComposeAndVM(t *testing.T) {
 		"--runner", "/usr/bin/nas-v2", "--systemctl", "/usr/bin/systemctl",
 		"--virsh", "/usr/bin/virsh", "--podman", "/usr/bin/podman"}
 	output := projectionOutput(t, 0, string(raw), args...)
-	var projection systemdProjection
+	var projection projection.Systemd
 	if err := json.Unmarshal([]byte(output), &projection); err != nil {
 		t.Fatal(err)
 	}

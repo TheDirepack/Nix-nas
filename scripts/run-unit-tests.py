@@ -46,7 +46,7 @@ def hermetic_environment(root: pathlib.Path) -> dict[str, str]:
         "NAS_STATE_RESTORE_JOURNAL": str(root / "rollback/restore-operation.json"),
         "NAS_SECRET_ROOT": str(root / "secrets"),
         "NAS_SETUP_STATE": str(root / "setup/state.json"),
-        "NAS_SETUP_JOURNAL": str(root / "setup/first-run-journal.json"),
+        "NAS_SETUP_JOURNAL": str(root / "setup/first-start-journal.json"),
         "NAS_SETUP_STATE_ROOT": str(root / "setup"),
         "NAS_OPERATION_ROOT": str(root / "operations"),
         "NAS_OPERATION_GROUP": "users",

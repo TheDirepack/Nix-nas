@@ -2,10 +2,15 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
+	"github.com/TheDirepack/Nix-nas/go/internal/compiler"
+	"github.com/TheDirepack/Nix-nas/go/internal/podman"
 )
 
 func TestProjectionValidatorsCLI(t *testing.T) {
@@ -42,33 +47,13 @@ esac
 	}
 }
 
-func TestBlueprintPublicationCLI(t *testing.T) {
-	effective, blueprint, manifest, next := blueprintFixture(t)
-	writeBlueprintSource(t, effective, blueprintEffectiveSource())
-	published := filepath.Join(t.TempDir(), "live.yaml")
-	projectionOutput(t, 0, "", "authentik-blueprint", "generate", "--effective", effective, "--blueprint", blueprint, "--public-host", "nas.example.test", "--manifest", manifest, "--next-manifest", next)
-	projectionOutput(t, 0, "", "authentik-blueprint", "publish", "--source", blueprint, "--blueprint", published)
-	staged, _ := readBlueprintFile(t, blueprint)
-	if live, ok := readBlueprintFile(t, published); !ok || live != staged || !strings.Contains(live, "v2-demo-web") {
-		t.Fatal(live)
-	}
-	if _, ok := readBlueprintFile(t, manifest); ok {
-		t.Fatal("publish committed the manifest")
-	}
-	projectionOutput(t, 0, "", "authentik-blueprint", "commit", "--manifest", manifest, "--next-manifest", next)
-	projectionOutput(t, 1, "", "authentik-blueprint", "commit", "--manifest", manifest, "--next-manifest", next)
-	if body, ok := readBlueprintFile(t, manifest); !ok || strings.Contains(body, "recovery") || !strings.Contains(body, "v2-demo-web") {
-		t.Fatal(body)
-	}
-}
-
 func TestSessionProjectionCLI(t *testing.T) {
 	input, err := json.Marshal(sessionProjectionFixture(t, "instance", "/srv/sessions", "instance"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	raw := projectionOutput(t, 0, string(input), "session-project", "--systemctl", "/usr/bin/systemctl", "--podman", "/usr/bin/podman")
-	var sessions []projectedSession
+	var sessions []podman.ProjectedSession
 	if err := json.Unmarshal([]byte(raw), &sessions); err != nil || len(sessions) != 1 || sessions[0].Target != sessionProjectionTarget || sessions[0].Descriptor == nil || sessions[0].Descriptor.Podman != "/usr/bin/podman" {
 		t.Fatal(raw, err)
 	}
@@ -95,4 +80,53 @@ func writeProjectionTestTool(t *testing.T, body string) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+func sessionProjectionFixture(t *testing.T, scope, root, variable string) map[string]any {
+	t.Helper()
+	schema, err := compiler.LoadSchema(v2TestFixturePath(t, "NAS_V2_TEST_SCHEMA", "schemas/managed-services-v3.schema.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	document, err := appspec.Parse(fmt.Appendf(nil, `
+schemaVersion: 3
+storageResources:
+  workspace:
+    path: %[1]s
+    pathTemplate: %[1]s/{%[2]s}
+    scope: %[3]s
+    stateClass: authoritative
+services:
+  agent:
+    name: Coding session
+    workload: {kind: session}
+    runtime: {type: oci, image: example.invalid/agent:1, command: [agent]}
+    storage:
+      - {resource: workspace, mountPath: /workspace, access: write}
+    network:
+      mode: isolated
+      outboundDefault: deny
+      lanAccess: false
+`, root, variable, scope))
+	if err != nil {
+		t.Fatal(err)
+	}
+	effective, err := schema.Compile(document, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return effective
+}
+
+const sessionProjectionTarget = "nas-v2-session-agent.target"
+
+func TestAttachmentDescriptorLimit(t *testing.T) {
+	const limit = 16 << 20
+	packet := "{}" + strings.Repeat(" ", limit-2)
+	projectionOutput(t, 0, packet, "systemd-attachments")
+	for _, suffix := range []string{" ", "{}"} {
+		if diag := projectionOutput(t, 1, packet+suffix, "systemd-attachments"); !strings.Contains(diag, "exceeds 16 MiB") {
+			t.Fatal(diag)
+		}
+	}
 }

@@ -1,25 +1,24 @@
 package cockpitapi
 
 import (
+	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"os"
 	"time"
-
-	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 )
 
 // Config holds every path and name the worker consults. Production reads it
 // from the environment exported by the nas-cockpit-api wrapper; tests set
 // fields directly.
 type Config struct {
-	ZFSPool        string
-	ZFSDataset     string
-	ZFSRoot        string
-	ConfigDir      string
-	PortalModel    string
-	FirstRunConfig string
-	IdentityURL    string
-	PublicHost     string
-	SetupBin       string
+	ZFSPool          string
+	ZFSDataset       string
+	ZFSRoot          string
+	ConfigDir        string
+	PortalModel      string
+	FirstStartConfig string
+	IdentityURL      string
+	PublicHost       string
+	SetupBin         string
 
 	// V2Bin and V2Authority locate the nas-v2 apply-budget probe.
 	V2Bin       string
@@ -61,7 +60,7 @@ func ConfigFromLookup(lookup func(string) (string, bool)) Config {
 		authority = setting("NAS_V2_SPEC", "")
 	}
 	if authority == "" {
-		authority = v2request.DefaultAuthority
+		authority = inputrule.DefaultAuthority
 	}
 	diagnostics, _ := lookup("NAS_DIAGNOSTICS_STDERR")
 	// #nosec G101 -- the token warning setting names a runtime marker file.
@@ -71,7 +70,7 @@ func ConfigFromLookup(lookup func(string) (string, bool)) Config {
 		ZFSRoot:           setting("NAS_ZFS_ROOT", "/tank"),
 		ConfigDir:         setting("NAS_CONFIG_DIR", "/etc/nixos/nixos-nas"),
 		PortalModel:       setting("NAS_V2_PORTAL", "/run/nas-control/portal.json"),
-		FirstRunConfig:    setting("NAS_FIRST_RUN_CONFIG", "/var/lib/nas-first-start/first-run.json"),
+		FirstStartConfig:  setting("NAS_FIRST_START_CONFIG", "/var/lib/nas-first-start/first-start.json"),
 		IdentityURL:       setting("NAS_IDENTITY_URL", "/identity/if/user/"),
 		PublicHost:        setting("NAS_PUBLIC_HOST", ""),
 		SetupBin:          setting("NAS_SETUP_BIN", "nas-setup"),

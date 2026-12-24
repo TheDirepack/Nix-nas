@@ -33,7 +33,7 @@ func runningAppliance() *host {
 	}
 }
 
-func (h *host) run(argv []string, _ string, _ time.Duration) (nascommon.CommandResult, error) {
+func (h *host) run(argv []string, _ time.Duration) (nascommon.CommandResult, error) {
 	result := nascommon.CommandResult{}
 	switch {
 	case argv[0] == "zpool":

@@ -1,6 +1,6 @@
 """Installed-appliance setup persistence test.
 
-This runner is deliberately stateful: the normal first-run guest suite creates
+This runner is deliberately stateful: the normal first-start guest suite creates
 the pool and accounts, then this program proves that the completed appliance
 survives an independently booted service stack.  It is invoked through the
 VM test wrapper so its Selenium dependencies stay out of the appliance image.

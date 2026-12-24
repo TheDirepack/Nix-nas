@@ -18,6 +18,7 @@ import (
 type fakeFS struct {
 	moves     int
 	failMove  int
+	lateFail  int
 	failRm    func(p string) bool
 	realpathE func(p string) error
 	onMove    func(src, dst syspath.Abs)
@@ -58,6 +59,9 @@ func (f *fakeFS) Move(_ context.Context, src, dst syspath.Abs) error {
 	}
 	if f.onMove != nil {
 		f.onMove(src, dst)
+	}
+	if f.moves == f.lateFail {
+		return &StepError{Argv: []string{"mv"}, Code: 143}
 	}
 	return nil
 }
@@ -716,6 +720,22 @@ func TestFirstMoveFailurePreservesOldTreeAndRestarts(t *testing.T) {
 	w.must("root/old", "!previous", "!stage")
 	if !w.sd.started() {
 		t.Fatal("prior consumers must restart")
+	}
+}
+
+func TestMoveThatFailsAfterTheRenameIsRolledBack(t *testing.T) {
+	for _, move := range []int{1, 2} {
+		w := newWorld(t)
+		w.sd.active = false
+		w.fs.lateFail = move
+		s := w.withTx()
+		if _, err := s.Swap(context.Background()); err == nil {
+			t.Fatal("swap must fail")
+		}
+		if r := s.Abort(143); r.Status != 143 || !r.Complete {
+			t.Fatalf("move %d: %+v", move, r)
+		}
+		w.must("root/old", "!root/new", "!tx")
 	}
 }
 

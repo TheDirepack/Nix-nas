@@ -113,13 +113,13 @@ in
     # tmpfiles runs before the selector installs the compatibility symlink, so
     # it must target the dataset directory rather than /var/lib/authentik.
     systemd.tmpfiles.rules = [
-      "d ${nasInternal.bootstrapAuthentikDataDir}/blueprints 0750 authentik authentik -"
+      "d ${nasInternal.controlPlaneAuthentikDir}/blueprints 0750 authentik authentik -"
     ];
 
     systemd.services.nas-authentik-blueprints = {
       description = "Populate the Authentik blueprint root";
-      requires = [ "nas-bootstrap-runtime-select.service" ];
-      after = [ "nas-bootstrap-runtime-select.service" ];
+      requires = [ "nas-control-plane-prepare.service" ];
+      after = [ "nas-control-plane-prepare.service" ];
       before = [ "authentik-migrate.service" "authentik-worker.service" "authentik.service" ];
       serviceConfig = {
         Type = "oneshot";

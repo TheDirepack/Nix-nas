@@ -7,6 +7,6 @@ check_mutation txn 's/if v.IsRoot() {/if false {/' 'paths[j].IsClean() && !paths
 check_mutation ops 's/^\t\t\treturn nil, err$/\t\t\treturn res, err/' 'err != nil ==> res == nil'
 check_mutation txn 's/^\tc.phase = PhaseCommitted$/\tc.phase = PhaseCommitCleanupFailed/' 'cleanup == nil ==> res.Phase() == PhaseCommitted'
 check_mutation txn 's/^\tc.phase = PhaseStopped$//' 'c.phase == PhaseStopped' 'Assert might fail'
-check_mutation txn 's/if load == "loaded" \&\& job == "" {/if load == "loaded" {/' 'job == ""' 'Assert might fail'
+check_mutation target 's/if load == "loaded" \&\& job == "" {/if load == "loaded" {/' 'job == ""' 'Assert might fail'
 check_mutation txn 's/if c.prior == priorUnknown {/if false {/' 'c.prior != priorUnknown' 'Assert might fail'
 check_mutation txn 's/if _, err := c.stopTarget(ctx); err != nil {/if false {/' 'c.stopConfirmed()' 'Assert might fail'

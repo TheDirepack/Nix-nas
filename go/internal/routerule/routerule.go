@@ -1,7 +1,7 @@
 // +gobra
 
-// Package routerule decides what a projected Caddy route may do. The caller in
-// cmd/nas-v2 renders directives; this package fixes which directives exist and
+// Package routerule decides what a projected Caddy route may do. The package
+// caddy renders directives; this package fixes which directives exist and
 // in which order, so a route can neither skip the identity strip, reach its
 // upstream before the identity gates, nor carry a header that spoofs a trusted
 // identity. Every function is pure and verified with Gobra.

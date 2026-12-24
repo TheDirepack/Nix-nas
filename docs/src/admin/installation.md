@@ -195,7 +195,7 @@ On first boot the NAS creates a temporary Linux login `akadmin` and a separate t
    sudo sed -n 's/^AUTHENTIK_BOOTSTRAP_PASSWORD=//p' /var/lib/nas-control-plane/authentik-credentials/environment
    ```
 
-   Do not share the whole file; see [First start](first-run.md) for what it contains.
+   Do not share the whole file; see [First start](first-start.md) for what it contains.
 
 4. **Open the wizard.** Browse to `https://nas.local/setup/` (use your hostname). The certificate comes from Caddy's internal CA, so the browser warns on first visit. Install the NAS CA certificate as a trusted root on the second computer **before** signing in: copy `/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt` to that computer over a trusted channel (SSH to the recovery account from Phase 3, with `sudo` if needed), then import it into that computer's trust store. Every other device that opens the NAS needs the same file: on iOS and iPadOS send it with AirDrop or a USB stick, install the profile, and enable it under Settings > General > About > Certificate Trust Settings; on Android install it under Settings > Security > Encryption & credentials > CA certificate. Do not accept the warning instead: an attacker on the LAN can impersonate the NAS, and the wizard submits the Authentik and KeePassXC passwords on this connection. Sign in to Authentik as `akadmin` with the password from step 3.
 
@@ -203,9 +203,9 @@ On first boot the NAS creates a temporary Linux login `akadmin` and a separate t
 
 6. **Step 2, Storage.** Tick the data disks, choose the pool layout (single, mirror, raidz1/2/3, stripe), and select **Review storage plan**. Mounted, swap-backed and read-only disks are unavailable. Check the listed devices, keep **encrypt the ZFS data partition** ticked (recommended), and tick the destructive confirmation. Nothing is formatted until step 3.
 
-7. **Step 3, Confirm and Reboot.** Review the summary (the wizard submits the plan digest and the exact device list itself), select **Run setup**, and wait for it to finish; it reports progress and can be resumed after a refresh. When it completes, select **Reboot now** (or **Request reboot access** first if the page was reloaded). If setup fails, see [First start](first-run.md) for the journal and recovery commands, and `sudo nas-setup status`.
+7. **Step 3, Confirm and Reboot.** Review the summary (the wizard submits the plan digest and the exact device list itself), select **Run setup**, and wait for it to finish; it reports progress and can be resumed after a refresh. When it completes, select **Reboot now** (or **Request reboot access** first if the page was reloaded). If setup fails, see [First start](first-start.md) for the journal and recovery commands, and `sudo nas-setup status`.
 
-The wizard writes its storage plan to the root-owned `/var/lib/nas-first-start/first-run.json`. Until setup starts, it replaces only the storage part of an existing plan. For a preconfigured installation, set `nas.firstStart.configFile` to a reviewed root-owned file based on `setup/first-run.example.json` (see [First start](first-run.md)). The wizard still collects the passwords.
+The wizard writes its storage plan to the root-owned `/var/lib/nas-first-start/first-start.json`. Until setup starts, it replaces only the storage part of an existing plan. For a preconfigured installation, set `nas.firstStart.configFile` to a reviewed root-owned file based on `setup/first-start.example.json` (see [First start](first-start.md)). The wizard still collects the passwords.
 
 Setup rebuilds Authentik and PostgreSQL on the system partition, creates your permanent Authentik and ZFS-backed Linux administrator, and removes both temporary identities. The permanent administrator's home is `/tank/homes/<username>`.
 
@@ -238,7 +238,7 @@ Then see [Maintenance](maintenance.md#updates) before enabling automatic updates
 ## Where to go next
 
 - [Administrator configuration](configuration.md) — option behavior notes for encryption, Syncthing, backups, and more.
-- [First start](first-run.md) — the complete setup-state reference, commands, and safeguards.
+- [First start](first-start.md) — the complete setup-state reference, commands, and safeguards.
 - [Storage installation and recovery](storage-recovery.md) — Disko examples and the rules to follow before formatting anything.
 - [Locked-state unlock](../locked-unlock.md) — the everyday unlock transaction.
 - [Configuration and management map](service-map.md) — which interface owns which setting.

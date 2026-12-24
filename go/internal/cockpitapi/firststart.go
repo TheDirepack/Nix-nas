@@ -237,7 +237,7 @@ func (a *App) StartFirstStart(request FirstStartRequest) (StartOutcome, error) {
 	if err != nil {
 		return StartOutcome{}, err
 	}
-	if err := a.OperationFree("first-start-v2"); err != nil {
+	if err := a.OperationFree("first-start"); err != nil {
 		return StartOutcome{}, busyToAPIError(err)
 	}
 	// The worker takes the lock and opens the journal itself; checking the plan
@@ -268,7 +268,7 @@ func (a *App) StartFirstStart(request FirstStartRequest) (StartOutcome, error) {
 	jobText, err := jsonLine(map[string]any{
 		"schemaVersion":           1,
 		"jobId":                   jobID.String(),
-		"config":                  resolvePath(a.Cfg.FirstRunConfig),
+		"config":                  resolvePath(a.Cfg.FirstStartConfig),
 		"planDigest":              request.digest.String(),
 		"devices":                 request.devices.Strings(),
 		"allowDestructiveStorage": request.allow,
@@ -311,7 +311,7 @@ func busyToAPIError(err error) error {
 
 // ReconcileFirstStart records an operator's manual-recovery note through nas-setup.
 func (a *App) ReconcileFirstStart(note Note) (json.RawMessage, error) {
-	argv := []string{a.setupEntry(), "reconcile-first-run", "--note", note.String()}
+	argv := []string{a.setupEntry(), "reconcile-first-start", "--note", note.String()}
 	result, err := a.run(argv, nascommon.RunOptions{Timeout: seconds(60)})
 	if err != nil {
 		return nil, err

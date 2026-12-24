@@ -12,7 +12,7 @@ import (
 // the disks. The interrupted run must import its pool, repeat what the reboot
 // undid and finish without asking for the disks again.
 func TestRunInterruptedByARebootImportsItsPoolAndFinishes(t *testing.T) {
-	f := newFirstRunFixture(t)
+	f := newFirstStartFixture(t)
 	mustOK(t, os.MkdirAll(f.s.Cfg.SysBlockRoot, 0o755))
 	reviewedDisk(t, f.s, f.root, "/dev/vdb", 8, 16, "41", "2048")
 	mustOK(t, os.WriteFile(f.args.Config, []byte(strings.Replace(testConfig, `{"createPool":false}`,
@@ -63,7 +63,7 @@ func TestRunInterruptedByARebootImportsItsPoolAndFinishes(t *testing.T) {
 	f.args.ConfirmPlanDigest, err = NewPlanDigest(status.PlanDigest)
 	mustOK(t, err)
 	f.args.ConfirmStorageDevice, f.args.AllowDestructiveStorage = []string{"/dev/vdb"}, true
-	_, err = f.s.FirstRun(f.args)
+	_, err = f.s.FirstStart(f.args)
 	mustErr(t, err, "power lost")
 	// Nothing is activated before the database holds its secrets.
 	order := ""
@@ -89,7 +89,7 @@ func TestRunInterruptedByARebootImportsItsPoolAndFinishes(t *testing.T) {
 	mustOK(t, err)
 	f.args.AllowDestructiveStorage = false
 	f.refreshSecrets(t)
-	report, err := f.s.FirstRun(f.args)
+	report, err := f.s.FirstStart(f.args)
 	mustOK(t, err)
 	if report.Status != "complete" || !report.Storage.CreatedPool || !report.Storage.CreatedDataset || !activated {
 		t.Fatalf("%+v activated=%v", report, activated)
@@ -103,7 +103,7 @@ func TestRunInterruptedByARebootImportsItsPoolAndFinishes(t *testing.T) {
 }
 
 func TestStepsThatExistOnceStopInsteadOfRepeating(t *testing.T) {
-	f := newFirstRunFixture(t)
+	f := newFirstStartFixture(t)
 	base := f.runner.handler
 	f.runner.handler = func(argv []string, opts RunOpts, input string) (Completed, error) {
 		if strings.Contains(strings.Join(argv, " "), "apply-accounts") {
@@ -111,15 +111,15 @@ func TestStepsThatExistOnceStopInsteadOfRepeating(t *testing.T) {
 		}
 		return base(argv, opts, input)
 	}
-	_, err := f.s.FirstRun(f.args)
+	_, err := f.s.FirstStart(f.args)
 	mustErr(t, err, "stop here")
 	mustOK(t, os.Remove(f.s.Cfg.KeepassDatabase))
 	f.refreshSecrets(t)
-	_, err = f.s.FirstRun(f.args)
+	_, err = f.s.FirstStart(f.args)
 	mustErr(t, err, "Completed setup step keepass-database no longer matches")
 }
 
-func TestAbandonFirstRun(t *testing.T) {
+func TestAbandonFirstStart(t *testing.T) {
 	steps := func(names ...string) func(map[string]any) {
 		return func(d map[string]any) {
 			recorded := map[string]any{}
@@ -139,8 +139,8 @@ func TestAbandonFirstRun(t *testing.T) {
 		importable    string
 		want          string
 	}{
-		{"no run", nil, false, false, "", "no unfinished first run"},
-		{"complete", journalDocument("complete", ""), false, false, "", "no unfinished first run"},
+		{"no run", nil, false, false, "", "no unfinished first start"},
+		{"complete", journalDocument("complete", ""), false, false, "", "no unfinished first start"},
 		{"before storage", journalDocument("failed", "secret-initialization"), true, true, "", ""},
 		{"failed pool creation", journalDocument("manual-recovery-required", "storage", metadata("create")), false, false, "   pool: other\n", ""},
 		{"pool exists", journalDocument("manual-recovery-required", "storage", metadata("create")), true, false, "", "created the ZFS pool"},
@@ -170,10 +170,10 @@ func TestAbandonFirstRun(t *testing.T) {
 					recorded = map[string]any{}
 					tc.journal["metadata"] = recorded
 				}
-				recorded["configPath"] = filepath.Join(root, "first-run.json")
+				recorded["configPath"] = filepath.Join(root, "first-start.json")
 				writeJSON(t, s.Cfg.JournalPath, tc.journal)
 			}
-			status, err := s.abandonFirstRun()
+			status, err := s.abandonFirstStart()
 			if tc.want != "" {
 				mustErr(t, err, tc.want)
 				return
@@ -185,7 +185,7 @@ func TestAbandonFirstRun(t *testing.T) {
 			if journal := readJSON(t, s.Cfg.JournalPath); journal["status"] != "cancelled" || journal["passwordVerifier"] != nil {
 				t.Fatalf("%v", journal)
 			}
-			mustOK(t, s.rejectCompletedFirstRun())
+			mustOK(t, s.rejectCompletedFirstStart())
 		})
 	}
 }

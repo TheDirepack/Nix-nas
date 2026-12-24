@@ -24,7 +24,7 @@ A change that is in effect and then fails a directory sync or its clean-up is an
 
 Local console, SSH, or hardware KVM and a local PAM administrator are the recovery plane. CopyParty, Cockpit, and protected services remain stopped until secret activation and storage validation succeed.
 
-After setup, a locked boot runs Authentik in a reduced mode as the first layer in front of unlock. Its secret key is generated per boot under `/run/nas-authentik` and never written to disk. Its only boot-side credential is the least-privilege embedded-outpost token. Caddy serves only Authentik sign-in and the `/unlock/` page and API; both sit behind forward-auth and an explicit `nas_admin` check. Authentik answers only on the paths a sign-in needs (`signInMatcher` in `modules/nas/config/caddy-bootstrap.nix`): the flow pages and their executor, static files, branding, the entry and exit of the sign-in flow, and the two addresses the outpost sends the browser to. Every other path, its user and admin interfaces and the rest of its API included, redirects to `/unlock/`. Extend that list only after checking the Authentik source of the pinned version.
+After setup, a locked boot runs Authentik in a reduced mode as the first layer in front of unlock. Its secret key is generated per boot under `/run/nas-authentik` and never written to disk. Its only boot-side credential is the least-privilege embedded-outpost token. Caddy serves only Authentik sign-in and the `/unlock/` page and API; both sit behind forward-auth and an explicit `nas_admin` check. Authentik answers only on the paths a sign-in needs (`signInMatcher` in `modules/nas/config/caddy-select.nix`): the flow pages and their executor, static files, branding, the entry and exit of the sign-in flow, and the two addresses the outpost sends the browser to. Every other path, its user and admin interfaces and the rest of its API included, redirects to `/unlock/`. Extend that list only after checking the Authentik source of the pinned version.
 
 `nas-unlock-api` accepts one bounded password as the raw request body, requires a same-origin request, serializes attempts, backs off after failures, and passes the password to `nas-secrets activate-stdin` on stdin. Activation layers the KeePass environment over the boot key and restarts Authentik, which ends every pre-unlock session. If Authentik or the outpost is unavailable, Caddy falls back to the static notice that points to the recovery console.
 
@@ -59,7 +59,7 @@ An Authentik administrator is not automatically a Linux/PAM administrator. Brows
 - No container opens a port that another container publishes. firewalld and Netavark accept redirected connections unseen, so `nas-loopback-guard` drops them.
 - `nas-v2 firewalld-reconcile` exchanges the whole firewalld configuration at once and keeps the previous one until the running rules are verified. It changes only objects in the V2 namespace.
 - An application asks for named classes of capabilities. No class may contain a capability that owns the host (GOBRA-V2P-16).
-- The access that a change adds is computed by the compiler (`v2spec.Review`) and shown before it is saved. JavaScript does not derive it.
+- The access that a change adds is computed by the compiler (`appspec.Review`) and shown before it is saved. JavaScript does not derive it.
 
 ## Secrets and privileged input
 
