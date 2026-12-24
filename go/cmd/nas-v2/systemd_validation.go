@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/libvirt"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativetool"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
@@ -134,7 +135,7 @@ func verifySystemdProjection(ctx context.Context, tools systemdValidationTools, 
 		if tools.libvirt == "" {
 			return errors.New("VM projection requires a virt-xml-validate binary")
 		}
-		if err := validateVMDomain(ctx, tools.libvirt, files[path]); err != nil {
+		if err := libvirt.Validate(ctx, tools.libvirt, files[path]); err != nil {
 			return fmt.Errorf("%s: %w", filepath.Base(path), err)
 		}
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/appsource"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/libvirt"
 	"github.com/TheDirepack/Nix-nas/go/internal/podman"
 	"github.com/TheDirepack/Nix-nas/go/internal/readiness"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
@@ -55,7 +56,7 @@ type systemdProjector struct {
 	links, quadletLinks, readiness, fingerprints map[string]string
 	owned, start, stop, protected                unitplan.Set
 	members                                      map[string][]string
-	vm                                           vmProjectEffective
+	vm                                           libvirt.State
 	network                                      appmodel.Network
 	quadlet                                      podman.QuadletInput
 	attachments                                  systemd.AttachmentInput
@@ -164,7 +165,7 @@ func (projector *systemdProjector) vmUnit(id, owner, description string, depende
 	if err != nil {
 		return "", err
 	}
-	vm, err := projectVM(projector.vm, id, options.appRoot)
+	vm, err := libvirt.Project(projector.vm, id, options.appRoot)
 	if err != nil {
 		return "", err
 	}

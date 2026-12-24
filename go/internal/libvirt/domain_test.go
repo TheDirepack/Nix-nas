@@ -1,4 +1,4 @@
-package main
+package libvirt
 
 import (
 	"context"
@@ -8,13 +8,13 @@ import (
 	"testing"
 )
 
-func fakeVirsh(t *testing.T, script string) vmDescriptor {
+func fakeVirsh(t *testing.T, script string) Descriptor {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "virsh")
 	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	return vmDescriptor{Virsh: path, Domain: "guest", XML: "/x.xml", ShutdownTimeoutSeconds: 1}
+	return Descriptor{Virsh: path, Domain: "guest", XML: "/x.xml", ShutdownTimeoutSeconds: 1}
 }
 
 func TestStoppedIsDefiniteOnly(t *testing.T) {
@@ -37,11 +37,23 @@ func TestStoppedIsDefiniteOnly(t *testing.T) {
 }
 
 func TestStopDoesNotTreatAnOutageAsStopped(t *testing.T) {
-	err := fakeVirsh(t, `echo "error: failed to connect to the hypervisor" >&2; exit 1`).stop(context.Background())
+	err := fakeVirsh(t, `echo "error: failed to connect to the hypervisor" >&2; exit 1`).Stop(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "failed to connect") {
 		t.Fatalf("%v", err)
 	}
-	if err := fakeVirsh(t, `echo "error: Domain not found: no domain" >&2; exit 1`).stop(context.Background()); err != nil {
+	if err := fakeVirsh(t, `echo "error: Domain not found: no domain" >&2; exit 1`).Stop(context.Background()); err != nil {
 		t.Fatalf("an absent domain is stopped: %v", err)
+	}
+}
+
+func TestStopPowersOffAGuestThatIgnoresTheRequest(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "calls")
+	vm := fakeVirsh(t, `echo "$1" >> `+log+`; if [ "$1" = domstate ]; then echo running; fi`)
+	if err := vm.Stop(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	calls, _ := os.ReadFile(log)
+	if !strings.HasSuffix(string(calls), "destroy\n") {
+		t.Fatalf("calls %q", calls)
 	}
 }

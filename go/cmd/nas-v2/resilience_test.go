@@ -95,18 +95,6 @@ func TestPruneKeepsTheGenerationOfLiveUnits(t *testing.T) {
 	}
 }
 
-func TestStopPowersOffAGuestThatIgnoresTheRequest(t *testing.T) {
-	log := filepath.Join(t.TempDir(), "calls")
-	vm := fakeVirsh(t, `echo "$1" >> `+log+`; if [ "$1" = domstate ]; then echo running; fi`)
-	if err := vm.stop(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	calls, _ := os.ReadFile(log)
-	if !strings.HasSuffix(string(calls), "destroy\n") {
-		t.Fatalf("calls %q", calls)
-	}
-}
-
 func TestFailedApplyReportsItsCause(t *testing.T) {
 	dir := t.TempDir()
 	journal := filepath.Join(dir, "journalctl")

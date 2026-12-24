@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/libvirt"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativetool"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
@@ -50,19 +51,6 @@ func validateCaddy(ctx context.Context, binary, hostname string, shared, content
 		"validate", "--config", filepath.Join(dir, "Caddyfile"), "--adapter", "caddyfile")
 }
 
-func validateVMDomain(ctx context.Context, binary string, content []byte) (err error) {
-	dir, err := os.MkdirTemp("", "nas-v2-validate-")
-	if err != nil {
-		return err
-	}
-	defer statefile.RemoveTreeInto(&err, dir)
-	path := filepath.Join(dir, "domain.xml")
-	if err := os.WriteFile(path, content, 0o600); err != nil {
-		return err
-	}
-	return nativetool.Validate(ctx, binary, "virt-xml-validate rejected derived domain XML", dir, nil, path)
-}
-
 func runNativeValidation(ctx context.Context, command string, args []string, input io.Reader, stderr io.Writer) int {
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -93,7 +81,7 @@ func runNativeValidation(ctx context.Context, command string, args []string, inp
 		if command == "caddy-validate" {
 			err = validateCaddy(ctx, *binary, *hostname, shared, content)
 		} else {
-			err = validateVMDomain(ctx, *binary, content)
+			err = libvirt.Validate(ctx, *binary, content)
 		}
 	}
 	if err != nil {
