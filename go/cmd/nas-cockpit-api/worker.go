@@ -50,14 +50,6 @@ func execute(app *cockpitapi.App, name string, request payload) error {
 		if action, err = cockpitapi.NewActionName(p.name); err == nil {
 			result, err = app.RunAction(action)
 		}
-	case servicePayload:
-		var id cockpitapi.ServiceID
-		var mode cockpitapi.ServiceMode
-		if id, err = cockpitapi.NewServiceID(p.id); err == nil {
-			if mode, err = cockpitapi.NewServiceMode(p.mode); err == nil {
-				result, err = app.SetManagedService(id, mode)
-			}
-		}
 	case operationPayload:
 		switch name {
 		case "source-control":
@@ -77,13 +69,6 @@ func execute(app *cockpitapi.App, name string, request payload) error {
 		var note cockpitapi.Note
 		if note, err = cockpitapi.NewNote(p.Note); err == nil {
 			result, err = app.ReconcileFirstStart(note)
-		}
-	case firstStartPayload:
-		var submission cockpitapi.FirstStartRequest
-		submission, err = cockpitapi.NewFirstStartRequest(p.Password, p.Administrator, p.PlanDigest, p.Devices,
-			p.AllowDestructive, p.ConfirmPasswordReapply, p.EncryptStorage)
-		if err == nil {
-			result, err = app.StartFirstStart(submission)
 		}
 	case socketPayload:
 		if err = hardening.DisableDumps(); err != nil {

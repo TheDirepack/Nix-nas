@@ -213,44 +213,6 @@ func TestManualRecoveryAcknowledgementIsStrictAndDurable(t *testing.T) {
 	}
 }
 
-func TestVerifiedStepRecoveryRequiresExactTransactionAndFailedStep(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "journal.json")
-	_, err := CompleteVerifiedRecoveryStep(path, "setup", "same", "storage", nil, "")
-	wantJournalError(t, err, "No operation journal")
-	writeJSON(t, path, obj{
-		"schemaVersion": 1, "workflow": "setup", "fingerprint": "same", "status": "manual-recovery-required",
-		"currentStep": "storage", "steps": obj{"storage": obj{"status": "failed", "error": "mount check failed"}},
-	})
-	_, err = CompleteVerifiedRecoveryStep(path, "other", "same", "storage", obj{}, "")
-	wantJournalError(t, err, "Another operation requires reconciliation")
-	_, err = CompleteVerifiedRecoveryStep(path, "setup", "different", "storage", obj{"pool": "tank"}, "")
-	wantJournalError(t, err, "different setup")
-	_, err = CompleteVerifiedRecoveryStep(path, "setup", "same", "identity", obj{"ok": true}, "")
-	wantJournalError(t, err, "not awaiting verified recovery of identity")
-	recovered, err := CompleteVerifiedRecoveryStep(path, "setup", "same", "storage", obj{"pool": "tank"}, "current")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if recovered.Value["status"] != "reconciled" || recovered.Value["currentStep"] != nil ||
-		!recovered.StepComplete("storage") || recovered.Value["fingerprint"] != "current" {
-		t.Fatalf("%v", recovered.Value)
-	}
-	if !reflect.DeepEqual(recovered.Result("storage"), obj{"pool": "tank"}) {
-		t.Fatalf("result %v", recovered.Result("storage"))
-	}
-	if _, has := recovered.Value["steps"].(obj)["storage"].(obj)["error"]; has {
-		t.Fatal("stale error kept")
-	}
-	again, err := LoadJSON(path)
-	if err != nil || again["verifiedRecoveryAt"] == nil {
-		t.Fatalf("not persisted: %v %v", again, err)
-	}
-	kept, err := Open(path, "setup", "current", nil)
-	if err != nil || kept.Value["status"] != "resuming" {
-		t.Fatalf("%v %v", kept, err)
-	}
-}
-
 func TestStepAndWorkflowLifecycleClearsStaleErrors(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "journal.json")
 	journal, err := Open(path, "setup", "a", nil)

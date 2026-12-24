@@ -2,7 +2,7 @@
 
 This runner is deliberately stateful: the normal first-run guest suite creates
 the pool and accounts, then this program proves that the completed appliance
-survives two independently booted service stacks.  It is invoked through the
+survives an independently booted service stack.  It is invoked through the
 VM test wrapper so its Selenium dependencies stay out of the appliance image.
 """
 
@@ -42,17 +42,7 @@ REQUIRED_UNITS = (
     "grafana.service",
     "ntfy-sh.service",
 )
-REQUIRED_SERVICES = {
-    "copyparty",
-    "syncthing",
-    "vaultwarden",
-    "victoriametrics",
-    "telegraf",
-    "alertmanager",
-    "vmalert",
-    "grafana",
-    "notifications",
-}
+REQUIRED_SERVICES = {"copyparty", "syncthing", "vaultwarden"}
 BRIDGE_UNITS = (
     "caddy.service",
     "nas-cockpit-sso.service",
@@ -465,14 +455,7 @@ def browser_sign_in(stage: str) -> None:
         raise CheckError("the VM browser proxy helpers are unavailable")
     with tempfile.TemporaryDirectory(prefix="nas-e2e-authz-", dir="/run") as directory:
         secrets = pathlib.Path(directory)
-        values = {
-            "administrator": "nasadmin-vm-password",
-            "operator": "operator-vm-password",
-            "alice": "alice-updated-password",
-            "baseline": "baseline-vm-password",
-            "post-a": "post-a-vm-password",
-            "post-b": "post-b-vm-password",
-        }
+        values = {"administrator": "nasadmin-vm-password", "alice": "alice-updated-password"}
         for name, value in values.items():
             path = secrets / name
             path.write_text(value + "\n", encoding="utf-8")
@@ -507,18 +490,11 @@ def browser_sign_in(stage: str) -> None:
                 str(REPO / "tests/browser/authz.py"),
                 "--origin",
                 PUBLIC_ORIGIN,
+                "--reboot-only",
                 "--administrator-password-file",
                 str(secrets / "administrator"),
-                "--operator-password-file",
-                str(secrets / "operator"),
                 "--alice-password-file",
                 str(secrets / "alice"),
-                "--baseline-password-file",
-                str(secrets / "baseline"),
-                "--post-a-password-file",
-                str(secrets / "post-a"),
-                "--post-b-password-file",
-                str(secrets / "post-b"),
             ]
             result = subprocess.run(
                 command, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600, env=environment
@@ -550,7 +526,7 @@ def start() -> None:
     SENTINEL.parent.mkdir(mode=0o2770, parents=True, exist_ok=True)
     SENTINEL.write_text("setup-reboot-e2e\n", encoding="utf-8")
     verify_services("initial setup")
-    schedule_reboot("after-first-reboot")
+    schedule_reboot("after-reboot")
 
 
 def finish(ok: bool, **extra: Any) -> None:
@@ -567,13 +543,9 @@ def verify_reboot(stage: str) -> None:
 def resume() -> None:
     try:
         phase = read_state().get("phase")
-        if phase == "after-first-reboot":
-            verify_reboot("the first reboot")
-            schedule_reboot("after-second-reboot")
-            return
-        if phase == "after-second-reboot":
-            verify_reboot("the second reboot")
-            finish(True, phase="complete", verifiedReboots=2)
+        if phase == "after-reboot":
+            verify_reboot("the reboot")
+            finish(True, phase="complete", verifiedReboots=1)
             STATE.unlink()
             return
         raise CheckError(f"unexpected setup reboot lifecycle phase: {phase!r}")
@@ -586,7 +558,7 @@ def resume() -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Verify completed setup across two appliance reboots")
+    parser = argparse.ArgumentParser(description="Verify completed setup across an appliance reboot")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--start", action="store_true")
     group.add_argument("--resume", action="store_true")

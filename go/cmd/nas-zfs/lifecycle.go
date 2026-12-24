@@ -196,8 +196,56 @@ func (a *app) unlock(ctx context.Context) error {
 			return err
 		}
 	}
+	if err := a.mountChildren(ctx); err != nil {
+		return err
+	}
 	result, err := a.run(ctx, cmdexec.New(a.cfg().MountpointTool, words([]string{"--quiet", "--", a.cfg().Mountpoint})...))
 	return commandError(err, result)
+}
+
+// mountChildren mounts the datasets below the managed one. An application that
+// writes to the empty directory of an unmounted child hides its data.
+//
+// @ requires ctx != nil
+// @ preserves acc(a.RunnerMem(), _)
+func (a *app) mountChildren(ctx context.Context) error {
+	result, err := a.runRoot(ctx, cmdexec.Root(a.cfg().ZFS, words([]string{
+		"list", "-H", "-r", "-t", "filesystem", "-o", "canmount,mounted,keystatus,mountpoint,name", a.cfg().Dataset,
+	})...).Stdout(cmdexec.Capture).Stderr(cmdexec.Inherit))
+	if err := commandError(err, result); err != nil {
+		return fmt.Errorf("list the datasets below %s: %w", a.cfg().Dataset, err)
+	}
+	children := unmountedChildren(string(result.Stdout))
+	// @ invariant 0 <= i && i <= len(children) && acc(a.RunnerMem(), _)
+	// @ invariant forall j int :: { &children[j] } 0 <= j && j < len(children) ==> acc(&children[j])
+	// @ decreases len(children) - i
+	for i := 0; i < len(children); i++ {
+		if err := a.root(ctx, a.cfg().ZFS, "mount", children[i]); err != nil {
+			return fmt.Errorf("mount %s: %w", children[i], err)
+		}
+	}
+	return nil
+}
+
+// unmountedChildren selects the datasets that zfs mount accepts. Datasets with
+// a key of their own, without a mount point or with canmount=off or noauto stay
+// as their owner left them.
+//
+// @ ensures forall i int :: { &names[i] } 0 <= i && i < len(names) ==> acc(&names[i])
+// @ decreases
+func unmountedChildren(listing string) (names []string) {
+	lines := strings.Split(listing, "\n")
+	// @ invariant 0 <= i && i <= len(lines)
+	// @ invariant forall j int :: { &lines[j] } 0 <= j && j < len(lines) ==> acc(&lines[j])
+	// @ invariant forall j int :: { &names[j] } 0 <= j && j < len(names) ==> acc(&names[j])
+	// @ decreases len(lines) - i
+	for i := 0; i < len(lines); i++ {
+		fields := strings.Split(lines[i], "\t")
+		if len(fields) == 5 && fields[0] == "on" && fields[1] == "no" && fields[2] != "unavailable" && strings.HasPrefix(fields[3], "/") {
+			names = append( /*@ perm(1/2), @*/ names, fields[4])
+		}
+	}
+	return names
 }
 
 // @ requires ctx != nil
@@ -212,9 +260,6 @@ func (a *app) lock(ctx context.Context) error {
 	if err := a.evictKey(ctx); err != nil {
 		return err
 	}
-	if err := a.root(ctx, a.cfg().Remove, "-f", "--", a.cfg().KeyFile); err != nil {
-		return err
-	}
 	fmt.Println("ZFS dataset unmounted and key unloaded. Run nas-secrets activate to unlock it again.")
 	return nil
 }
@@ -225,7 +270,9 @@ func (a *app) stopServices(ctx context.Context) error {
 	if err := a.root(ctx, a.cfg().Systemctl, "stop", "nas-managed-services-dirty.path", "nas-managed-services-reconcile.path"); err != nil {
 		return err
 	}
-	return a.root(ctx, a.cfg().Systemctl, "stop", "nas-protected-services.target")
+	// It also removes the staged key and brings the locked sign-in page back.
+	result, err := a.run(ctx, cmdexec.New(a.cfg().NasSecrets, cmdexec.Word("stop")).Stderr(cmdexec.Inherit))
+	return commandError(err, result)
 }
 
 // @ requires ctx != nil

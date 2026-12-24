@@ -11,7 +11,7 @@ SCHEMA = ROOT / "schemas" / "managed-services-v3.schema.json"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-from tests.v2_reference import nas_v2_editor as editor  # noqa: E402
+from tests.v2_cli import nas_v2_editor as editor  # noqa: E402
 
 
 class V2SingleFileEditorTests(unittest.TestCase):
@@ -48,7 +48,7 @@ class V2SingleFileEditorTests(unittest.TestCase):
             self.assertIn("# operator comment survives field edits", text)
             self.assertIn("activation: on-demand", text)
 
-    def test_schema_form_replacement_emits_only_canonical_nix_nas_preamble(self) -> None:
+    def test_schema_form_replacement_keeps_existing_comments(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             root = pathlib.Path(raw)
             desired = self.desired(root)
@@ -61,17 +61,16 @@ class V2SingleFileEditorTests(unittest.TestCase):
                 platform_path=None,
             )
             text = desired.read_text(encoding="utf-8")
-            self.assertTrue(text.startswith("# Nix NAS Managed Services V2\n"))
-            self.assertIn("Git stores its history", text)
-            self.assertNotIn("operator comment survives field edits", text)
+            self.assertIn("operator comment survives field edits", text)
             self.assertIn("name: Changed", text)
 
-    def test_directory_authority_needs_application_files(self) -> None:
+    def test_an_empty_directory_can_be_opened_and_says_why_it_does_not_apply(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             desired = pathlib.Path(raw) / "services"
             desired.mkdir()
-            with self.assertRaisesRegex(editor.ManagedServicesEditorError, "contains no YAML files"):
-                editor.read_document(desired_path=desired, schema_path=SCHEMA)
+            result = editor.read_document(desired_path=desired, schema_path=SCHEMA)
+            self.assertEqual(result["files"], [])
+            self.assertIn("contains no YAML files", result["error"])
 
 
 if __name__ == "__main__":

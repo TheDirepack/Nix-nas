@@ -268,18 +268,46 @@ func TestDifferentLiveOwnerTokenIsRejected(t *testing.T) {
 func TestOwnerHandoffBeforeProbeRejectsOldMetadata(t *testing.T) {
 	root := setup(t)
 	parent := acquire(t, "parent", "state")
-	original := tryLock
-	defer func() { tryLock = original }()
-	tryLock = func(file *os.File, blocking bool) error {
+	original := lockFile
+	defer func() { lockFile = original }()
+	lockFile = func(file *os.File, flags int) error {
 		replacement := Metadata(strings.Repeat("b", 32), "new-owner", []string{"state"}, os.Getpid())
 		if err := os.WriteFile(filepath.Join(root, LockPathName), []byte(replacement), 0o660); err != nil {
 			t.Fatal(err)
 		}
-		return original(file, blocking)
+		return original(file, flags)
 	}
 	err := ValidateCoordinationToken(parent.Active.CoordinationToken, []string{"state"})
 	if busyErr(err) == nil || !strings.Contains(err.Error(), "different operation") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestProbesDoNotConflictAndAcquireRetriesAProbe(t *testing.T) {
+	setup(t)
+	probe, err := openLock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer probe.Close()
+	if err := flock(probe, probeFlags); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := OperationState(); err != nil || len(state.Active) != 0 {
+		t.Fatalf("a probe was reported as an operation: %+v, %v", state, err)
+	}
+	original := lockFile
+	defer func() { lockFile = original }()
+	attempts := 0
+	lockFile = func(file *os.File, flags int) error {
+		attempts++
+		err := original(file, flags)
+		unlock(probe)
+		return err
+	}
+	acquire(t, "job", "state")
+	if attempts != 2 {
+		t.Fatalf("attempts = %d", attempts)
 	}
 }
 

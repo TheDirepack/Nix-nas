@@ -1,33 +1,33 @@
 import React, {useState} from "react";
-import {
-  Button,
-  Card,
-  CardBody,
-  CardHeader,
-  CardTitle,
-  Modal,
-  ModalBody,
-  ModalFooter,
-  ModalHeader,
-  ModalVariant,
-  Title,
-} from "@patternfly/react-core";
+import {Button, Card, CardBody, CardHeader, CardTitle, Title} from "@patternfly/react-core";
 import {api} from "../api.js";
+import {ConfirmDialog} from "../components/confirm-dialog.jsx";
 import {OutputBlock} from "../components/output-block.jsx";
-import {pretty} from "../lib/format.js";
-import {visibleOperations} from "../view-model.js";
+import {message, pretty} from "../lib/format.js";
+import {activeOperations, visibleOperations} from "../view-model.js";
 
 export function OperationsPage({data, mutate, busy}) {
   const operations = visibleOperations(data || {});
+  const active = activeOperations(data || {});
   const [pending, setPending] = useState(null);
+  const [error, setError] = useState("");
   const [lastResult, setLastResult] = useState(null);
-  const run = async (id) => {
+  const ask = (operation) => {
+    setError("");
+    setPending(operation);
+  };
+  const run = async ({id, label}) => {
+    setError("");
     try {
-      const result = await mutate(() => api(["action", id]));
+      const restart = id === "protected-restart";
+      const result = await mutate(
+        () => api(["action", id]),
+        restart ? {} : {notice: `Started: ${label}. A failure appears on the Overview page.`},
+      );
       setPending(null);
       setLastResult(result);
-    } catch (_reason) {
-      // The shared mutation hook keeps the failed action visible and reports its error.
+    } catch (reason) {
+      setError(message(reason));
     }
   };
   return (
@@ -35,45 +35,31 @@ export function OperationsPage({data, mutate, busy}) {
       <Title headingLevel="h2">Operations</Title>
       <div className="nas-actions nas-actions--wrap">
         {operations.map(([id, label]) => (
-          <Button
-            key={id}
-            variant="secondary"
-            onClick={() => setPending({id, label})}
-            isDisabled={busy}
-          >
+          <Button key={id} variant="secondary" onClick={() => ask({id, label})} isDisabled={busy}>
             {label}
           </Button>
         ))}
       </div>
       {pending ? (
-        <Modal
-          isOpen
-          variant={ModalVariant.small}
-          aria-label="Confirm maintenance action"
-          onClose={() => setPending(null)}
+        <ConfirmDialog
+          title="Confirm maintenance action"
+          error={error}
+          busy={busy}
+          onConfirm={() => run(pending)}
+          onCancel={() => setPending(null)}
         >
-          <ModalHeader title="Confirm maintenance action" titleIconVariant="warning" />
-          <ModalBody>
-            <p>
-              Run <strong>{pending.label}</strong>? This action can change appliance state.
-            </p>
-          </ModalBody>
-          <ModalFooter>
-            <Button variant="danger" onClick={() => run(pending.id)} isDisabled={busy}>
-              Confirm
-            </Button>
-            <Button variant="link" onClick={() => setPending(null)} isDisabled={busy}>
-              Cancel
-            </Button>
-          </ModalFooter>
-        </Modal>
+          <p>
+            Run <strong>{pending.label}</strong>? This action can change appliance state.
+          </p>
+        </ConfirmDialog>
       ) : null}
       <Card>
         <CardHeader>
           <CardTitle>Operation coordinator</CardTitle>
         </CardHeader>
         <CardBody>
-          <OutputBlock>{pretty(data?.operations || {})}</OutputBlock>
+          {data?.operations?.error ? <p>{data.operations.error}</p> : null}
+          <p>{active.length ? `Running: ${active.join(", ")}` : "No privileged operation runs."}</p>
         </CardBody>
       </Card>
       {lastResult ? (

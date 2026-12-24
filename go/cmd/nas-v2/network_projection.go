@@ -9,12 +9,10 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"net"
 	"net/netip"
 	"slices"
 	"sort"
 	"strconv"
-	"strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/firewallrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2service"
@@ -183,8 +181,8 @@ func (projection *nativeFirewallProjection) addPolicy(owner string, policy nativ
 
 var remoteAdminPolicy = firewallName("m", "remote-admin")
 
-// addRemoteAdmin keeps the appliance zone's ports reachable from the LAN ahead
-// of the DROP host-listener policy that application listeners project.
+// addRemoteAdmin keeps the management ports reachable from the LAN ahead of
+// every policy that application listeners project.
 func (projection *nativeFirewallProjection) addRemoteAdmin(lanZone string) error {
 	remote := projectedPolicy(remoteAdminPolicy, firewallrule.AdminTarget, firewallrule.AdminPriority, lanZone, firewallrule.HostZone)
 	for _, port := range firewallrule.ManagementPorts() {
@@ -208,24 +206,6 @@ func parseNetworkCIDR(raw string) (netip.Prefix, error) {
 	prefix, err := netip.ParsePrefix(raw)
 	if err == nil {
 		return prefix.Masked(), nil
-	}
-	if ip, mask, present := strings.Cut(raw, "/"); present {
-		address, addressErr := netip.ParseAddr(ip)
-		parsed, maskErr := netip.ParseAddr(mask)
-		if addressErr == nil && maskErr == nil && address.Is4() && parsed.Is4() {
-			octets := parsed.As4()
-			ones, bits := net.IPMask(octets[:]).Size()
-			if bits == 0 {
-				// IPv4 policies can express the prefix as a contiguous wildcard mask.
-				for i := range octets {
-					octets[i] = ^octets[i]
-				}
-				ones, bits = net.IPMask(octets[:]).Size()
-			}
-			if bits == 32 {
-				return netip.PrefixFrom(address, ones).Masked(), nil
-			}
-		}
 	}
 	address, err := netip.ParseAddr(raw)
 	if err != nil || address.Zone() != "" {
@@ -320,11 +300,16 @@ func (service networkService) firewallListeners(host bool) ([][2]string, [][3]st
 			return nil, nil, err
 		}
 		if listener.TargetPort != nil {
-			if !host || listener.Exposure.Port == nil {
-				return nil, nil, errors.New("listener targetPort is valid only with a single exposed port on a host network")
+			if listener.Exposure.Port == nil {
+				return nil, nil, errors.New("listener targetPort is valid only with a single exposed port")
 			}
 			if *listener.TargetPort < 1 || *listener.TargetPort > 65535 {
 				return nil, nil, errors.New("listener targetPort is invalid")
+			}
+			if !host {
+				// Podman redirects before the forward policy, which sees the container port.
+				ports = append(ports, [2]string{strconv.Itoa(*listener.TargetPort), listener.Protocol})
+				continue
 			}
 			if firewallrule.ClaimsManagement(*listener.TargetPort, *listener.TargetPort, listener.Protocol) {
 				return nil, nil, fmt.Errorf("listener targetPort %d/%s belongs to the appliance management plane", *listener.TargetPort, listener.Protocol)
@@ -408,7 +393,8 @@ func (projection *nativeFirewallProjection) serveIsolated(id, lanZone string, se
 	if policy.defaultEgress() == "allow" {
 		world.Target = "ACCEPT"
 	}
-	world.RichRules = rules
+	// The policy of the LAN comes first and drops what it does not list.
+	lan.RichRules, world.RichRules = rules, rules
 	policies := []nativePolicy{host, lan, world}
 	if len(routes) != 0 {
 		route := projectedPolicy(firewallName("r", id), "DROP", -50, "HOST", zone)
@@ -429,7 +415,9 @@ func (projection *nativeFirewallProjection) serveIsolated(id, lanZone string, se
 }
 
 func (projection *nativeFirewallProjection) serveApplications(effective networkEffective, lanZone string) error {
-	host := projectedPolicy(firewallName("i", ":host-listeners"), "DROP", -50, lanZone, "HOST")
+	// CONTINUE leaves the other ports to the zone, which rejects what it does
+	// not list. DROP would close ports that only the zone opens, such as NUT.
+	host := projectedPolicy(firewallName("i", ":host-listeners"), "CONTINUE", -50, lanZone, "HOST")
 	var owners []string
 	for _, id := range effective.serviceIDs() {
 		service := effective.Services[id]

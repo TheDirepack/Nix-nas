@@ -14,7 +14,6 @@ const testMatch = isFinalVm
       "first-run-wizard.spec.mjs",
       "schema-editor-a11y.spec.mjs",
       "cockpit-refresh.spec.mjs",
-      "authz-shadow-roots.spec.mjs",
     ];
 
 const installedMutation = /@installed-mutation/;

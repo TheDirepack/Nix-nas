@@ -31,7 +31,6 @@ let
     pname = "nas-keepass";
     subPackages = [
       "cmd/nas-alertmanager-ntfy-config"
-      "cmd/nas-keepass-setup"
       "cmd/nas-secrets"
       "cmd/nas-setup-storage"
       "cmd/nas-unlock-api"
@@ -43,6 +42,8 @@ let
   nasV2 = buildNasGoModule {
     pname = "nas-v2";
     subPackages = [ "cmd/nas-v2" ];
+    # The tests of `apply` record the revision in a history repository.
+    nativeCheckInputs = [ pkgs.gitMinimal ];
     preCheck = ''
       export NAS_V2_TEST_SCHEMA=${../../../schemas/managed-services-v3.schema.json}
       export NAS_V2_TEST_POLICY_DIR=${../../../services/nas_policy}
@@ -59,6 +60,7 @@ let
     name = "nas-managed-services-control";
     text = ''
       export NAS_V2_SYSTEMCTL=${pkgs.systemd}/bin/systemctl
+      export NAS_V2_JOURNALCTL=${pkgs.systemd}/bin/journalctl
       exec ${nasV2}/bin/nas-v2 control "$@"
     '';
   };
@@ -111,20 +113,7 @@ let
       exec ${nasKeepass}/bin/nas-secrets "$@"
     '';
   };
-
-  nasKeepassSetup = pkgs.writeShellApplication {
-    name = "nas-keepass-setup";
-    runtimeInputs = [
-      pkgs.coreutils
-      pkgs.keepassxc
-      pkgs.util-linux
-    ];
-    text = ''
-      export PATH=/run/wrappers/bin:$PATH
-      exec ${nasKeepass}/bin/nas-keepass-setup "$@"
-    '';
-  };
 in
 {
-  inherit buildNasGoModule nasKeepass nasKeepassSetup nasSecrets nasSecretsConfig nasV2 nasManagedSession nasManagedServicesControl;
+  inherit buildNasGoModule nasKeepass nasSecrets nasSecretsConfig nasV2 nasManagedSession nasManagedServicesControl;
 }

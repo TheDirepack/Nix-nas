@@ -75,7 +75,6 @@ func stageBlueprint(t *testing.T, effectivePath, blueprintPath, manifestPath, st
 }
 
 func TestBlueprintRejectsControlCharactersBeforePublishing(t *testing.T) {
-	t.Setenv("NAS_IDENTITY_ADMIN_GROUP", "nas_admin")
 	for _, escaped := range []string{`\u007f`, `\u0080`, `\u009f`, `\u2028`, `\u2029`} {
 		t.Run(escaped, func(t *testing.T) {
 			effective, blueprint, manifest, staged := blueprintFixture(t)
@@ -95,28 +94,7 @@ func TestBlueprintRejectsControlCharactersBeforePublishing(t *testing.T) {
 	}
 }
 
-func TestBlueprintMarksOnlyCockpitAdminAsRootEquivalent(t *testing.T) {
-	var effective blueprintEffective
-	if err := json.Unmarshal([]byte(strings.ReplaceAll(blueprintEffectiveSource(), "demo", "cockpit")), &effective); err != nil {
-		t.Fatal(err)
-	}
-	raw, _, err := renderBlueprint(effective, "nas.example.test", "nas_admin", blueprintManifest{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	const marker = "nasPrivilege: host-root-equivalent"
-	if strings.Count(string(raw), marker) != 1 {
-		t.Fatalf("expected exactly one root-equivalent group:\n%s", raw)
-	}
-	for _, entry := range strings.Split(string(raw), "  - model: ") {
-		if strings.Contains(entry, marker) && !strings.Contains(entry, `name: "application.cockpit.admin"`) {
-			t.Fatalf("root-equivalent grant attached to the wrong group: %s", entry)
-		}
-	}
-}
-
 func TestBlueprintGenerationRetainsInterruptedApplyObjects(t *testing.T) {
-	t.Setenv("NAS_IDENTITY_ADMIN_GROUP", "nas_admin")
 	effectivePath, blueprintPath, manifestPath, stagedPath := blueprintFixture(t)
 	writeBlueprintSource(t, effectivePath, blueprintEffectiveSource())
 	stageBlueprint(t, effectivePath, blueprintPath, manifestPath, stagedPath)
@@ -167,7 +145,6 @@ func TestBlueprintGenerationRetainsInterruptedApplyObjects(t *testing.T) {
 }
 
 func TestStagedManifestRecordsTheObjectUnionForRecovery(t *testing.T) {
-	t.Setenv("NAS_IDENTITY_ADMIN_GROUP", "nas_admin")
 	effectivePath, blueprintPath, manifestPath, stagedPath := blueprintFixture(t)
 	writeBlueprintSource(t, effectivePath, blueprintEffectiveSource())
 	stageBlueprint(t, effectivePath, blueprintPath, manifestPath, stagedPath)

@@ -22,13 +22,12 @@ type FirstStartRequest struct {
 	PlanDigest              string
 	Devices                 []string
 	AllowDestructiveStorage bool
-	ConfirmPasswordReapply  bool
 	EncryptStorage          bool
 }
 
 var firstStartRequestKeys = []string{
 	"schemaVersion", "jobId", "reservationToken", "config", "planDigest",
-	"devices", "allowDestructiveStorage", "confirmPasswordReapply", "encryptStorage",
+	"devices", "allowDestructiveStorage", "encryptStorage",
 }
 
 // ParseFirstStartRequest validates the exact request contract. A request with
@@ -88,7 +87,6 @@ func ParseFirstStartRequest(text string) (*FirstStartRequest, error) {
 		dst *bool
 	}{
 		{"allowDestructiveStorage", &request.AllowDestructiveStorage},
-		{"confirmPasswordReapply", &request.ConfirmPasswordReapply},
 		{"encryptStorage", &request.EncryptStorage},
 	}
 	for _, flag := range flags {

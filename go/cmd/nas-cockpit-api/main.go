@@ -100,10 +100,8 @@ func cli(args []string, uid int, stdin io.Reader, stdout, stderr io.Writer, run 
 // @ 		name == "operations" ||
 // @ 		name == "first-start-status" ||
 // @ 		name == "first-start-job-status" ||
-// @ 		name == "first-start" ||
 // @ 		name == "first-start-reconcile" ||
 // @ 		name == "action" ||
-// @ 		name == "managed-service" ||
 // @ 		name == "source-control" ||
 // @ 		name == "update-control" ||
 // @ 		name == "serve"
@@ -113,12 +111,12 @@ func cli(args []string, uid int, stdin io.Reader, stdout, stderr io.Writer, run 
 // @ pure
 // @ decreases
 // @ func arity(name string) int {
-// @ 	return name == "first-start-job-status" || name == "action" || name == "serve" ? 1 : (name == "managed-service" ? 2 : 0)
+// @ 	return name == "first-start-job-status" || name == "action" || name == "serve" ? 1 : 0
 // @ }
 
 // @ trusted
 // @ ensures ok ==> isAction(name) && len(a.arguments) == arity(name)
-// @ ensures ok && (name == "first-start" || name == "first-start-job-status") ==> a.parse != nil
+// @ ensures ok && name == "first-start-job-status" ==> a.parse != nil
 // @ decreases _
 func lookupAction(name string) (a action, ok bool) {
 	a, ok = actions[name]
@@ -163,7 +161,6 @@ func dispatch(run func(string, payload) error, name string, request payload) (er
 // @ ensures err != nil ==> err.ErrorMem()
 // @ ensures err == nil ==> forall j int :: { &res[j] } 0 <= j && j < len(res) ==> acc(&res[j], _)
 // @ ensures err == nil && name != "serve" ==> len(res) == arity(name)
-// @ ensures err == nil && name == "managed-service" ==> res[1] == "off" || res[1] == "on-demand" || res[1] == "always"
 // @ ensures err == nil && name != "serve" ==> 0 <= cut && cut <= len(res) && forall j int :: { res[j] } 0 <= j && j < cut ==> !strings.HasPrefix(res[j], "-") || res[j] == "-"
 // @ ensures err == nil && name != "serve" ==> cut <= len(args) && forall j int :: { res[j] } 0 <= j && j < cut ==> res[j] == args[j]
 // @ ensures err == nil && name == "serve" ==> len(res) <= 1
@@ -202,9 +199,6 @@ func actionArgs(name string, selected action, args []string) (res []string, err 
 	}
 	if len(rest) != len(selected.arguments) {
 		return nil, errors.New("incorrect number of arguments") /*@, 0 @*/
-	}
-	if name == "managed-service" && rest[1] != "off" && rest[1] != "on-demand" && rest[1] != "always" {
-		return nil, errors.New("Invalid service mode") /*@, 0 @*/
 	}
 	return rest, nil /*@, c @*/
 }

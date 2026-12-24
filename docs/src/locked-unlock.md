@@ -15,7 +15,7 @@ After setup, a locked NAS still runs Authentik so that you must sign in before a
 3. Enter the KeePass database password and select **Unlock**. Loading storage keys and starting services can take a few minutes.
 4. When the page reports success, Authentik restarts with its KeePass configuration. Sign in again to reach the portal.
 
-The page sends the password once, over HTTPS, to a root-only Unix socket that passes it to `nas-secrets activate-stdin` on standard input. Nothing stores it. Only one attempt runs at a time, and each failure doubles a delay that starts at 5 seconds and is capped at 5 minutes. `journalctl -t nas-unlock-api` records which Authentik user made each attempt.
+The page sends the password once, over HTTPS, to a root-only Unix socket that passes it to `nas-secrets activate-stdin` on standard input. Nothing stores it. Only one attempt runs at a time, and each failure doubles a delay that starts at 5 seconds and is capped at 5 minutes. `journalctl -t nas-unlock-api` records which Authentik user made each attempt. If the last attempt in the browser failed, the page shows why.
 
 The delay is shared across all browser users, rather than assigned to a source address or account. This protects the single activation operation but means one user's failures delay other users too. Use the local recovery console if browser attempts are blocked by the shared delay.
 
@@ -43,7 +43,7 @@ Activation performs the following transaction:
 4. Install a complete new `/run/nas-secrets` tree atomically.
 5. Load the ZFS encryption key when enabled.
 6. Restart Authentik with the KeePass environment and start the protected service target.
-7. Validate Authentik API readiness, CopyParty's Unix socket, and required service state.
+7. Validate Authentik API readiness and the state of the sign-in services. The applications start afterwards; their page in Cockpit shows whether they run.
 8. Roll back to the previous secret tree and service state if validation fails.
 
 `activate-stdin` exists for trusted process integrations. Do not pipe passwords through shell history, command substitutions, or network tools.

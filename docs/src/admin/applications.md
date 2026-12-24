@@ -13,6 +13,8 @@ Each application is one YAML file in `/var/lib/nas-control/services/`. Edit it i
 | `vm` | A virtual machine |
 | `systemd` | A unit that the NixOS configuration already provides |
 
+Only files with the name `<id>.yaml` are read; others are ignored with a warning. When an edit cannot be applied, the last working version comes back and your edit is kept beside it as `<id>.yaml.rejected`.
+
 A command that is none of these belongs in the NixOS configuration as a unit.
 
 ## Add a Python application
@@ -59,4 +61,22 @@ The file describes the containers only. Move the rest to the V2 document:
 | `mem_limit`, `cpus`, `pids_limit` | `resources`, for each container |
 | `networks`, `network_mode` | `network` |
 
-Write the values into the file: `${NAME}` is refused. Named volumes stay in the file, and must be listed under `volumes`. A field that is not supported is named in the error of `nas-managed-services-control`.
+Write the values into the file: `${NAME}` is refused. `credentials` can only name files that the NAS itself provides below `/run/nas-secrets`; an application cannot get a secret of its own from KeePassXC yet. Write such a secret into the Compose file, and make that file readable by `root` only. It is then stored unencrypted on the system disk and in the system backup. Named volumes stay in the file, and must be listed under `volumes`. A field that is not supported is named in the error of `nas-managed-services-control`.
+
+## What the appliance does with your applications
+
+- A change is applied in one step. If a changed application does not start, all applications return to the version that ran before, and the error names the unit.
+- A container has 15 minutes to start, because the first start downloads the image. A container that crashes starts again after ten seconds; set `runtime.restart` to `no` to prevent that. A job that fails waits for its next schedule. In a Compose file `restart` decides, and in a Quadlet file `Restart` and `TimeoutStartSec`.
+- A virtual machine is asked to shut down. After three minutes it is powered off.
+- After a boot, an application that cannot start stays off and the others run. `nas-doctor` and the alert name it.
+- An ID that starts with `nas-` belongs to the appliance and is refused.
+- The runtime `systemd` accepts services, sockets and targets, and no unit of the appliance.
+- Removing an application removes its containers, its routes and its Authentik groups with their members. Its volumes, its images and `/var/lib/nas-control/apps/<id>/` stay; delete them yourself.
+- Turn an application off if it is not needed for a while: the groups then keep their members.
+
+## Back up the data of an application
+
+A storage resource with `backup: {enabled: true}` is part of the system backup. A database that runs must not be copied while it writes. Set `consistency: native-dump` for its resource, and add two things:
+
+- a second storage resource with `stateClass: derived` for the dump. Its path is a directory directly below `nas.backup.stagingPath` with the name of the resource, for example `/var/lib/nas-backup/staging/photos-dump` for the resource `photos-dump`;
+- one job (`workload.kind: job`) that reads the first resource and writes the dump into the second. The backup starts it, saves the dump, and removes it afterwards.

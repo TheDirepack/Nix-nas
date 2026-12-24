@@ -54,7 +54,7 @@ def generate_manifest(root: pathlib.Path, output: pathlib.Path) -> pathlib.Path:
         relative = path.relative_to(root)
         if ".git" in relative.parts:
             continue
-        if relative.as_posix() in {"MANIFEST.sha256", ".release-input-policy"}:
+        if relative.as_posix() == "MANIFEST.sha256":
             continue
         if _is_ignored(relative):
             continue

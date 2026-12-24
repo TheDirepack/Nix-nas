@@ -6,6 +6,7 @@ from pathlib import Path
 import shlex
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -62,9 +63,7 @@ class UpdateRuntimeTests(unittest.TestCase):
         self.old_profile_expression = 'old_profile="$(readlink -f "$system_profile" 2>/dev/null || true)"'
         self.assertIn(self.old_profile_expression, source)
         guard_start = source.index("# Reject a dangling system profile before activation")
-        guard_end = source.index(
-            'echo "Capturing mutable application state before candidate activation..."', guard_start
-        )
+        guard_end = source.index('  if $protected_was_active; then\n    echo "Capturing', guard_start)
         self.profile_guard = source[guard_start:guard_end]
 
     @staticmethod
@@ -106,7 +105,7 @@ class UpdateRuntimeTests(unittest.TestCase):
             "set -Eeuo pipefail\n"
             'trusted_interfaces=fixture0\nfirewall_enabled="${FIREWALL_ENABLED:-1}"\n'
             'firewall_zone="${FIREWALL_ZONE:-nas-lan}"\nprotected_was_active=false\n'
-            "allow_local_health_only=false\n" + self.functions + "\n" + function + "\n"
+            "allow_local_health_only=false\nknown_broken=' '\n" + self.functions + "\n" + function + "\n"
         )
         return subprocess.run(
             [self.bash, "--noprofile", "--norc", "-c", command],
@@ -262,6 +261,7 @@ class UpdateRuntimeTests(unittest.TestCase):
         readiness: list[str] | None = None,
         pending: bool = False,
         settle_seconds: int = 1,
+        before: str = ":",
     ):
         """Run the unchanged health_check against a fake V2 start set and live units.
 
@@ -296,6 +296,7 @@ class UpdateRuntimeTests(unittest.TestCase):
             "ss",
             "printf 'LISTEN 0 128 0.0.0.0:22 0.0.0.0:*\\nLISTEN 0 128 0.0.0.0:443 0.0.0.0:*\\n'\n",
         )
+        self.stub("pkgs.zfs", "zpool", "printf 'tank\\tONLINE\\n'\n")
         self.stub(
             "pkgs.curl", "curl", 'for argument; do [[ $argument == "%{http_code}" ]] && printf 200; done; exit 0\n'
         )
@@ -334,7 +335,7 @@ class UpdateRuntimeTests(unittest.TestCase):
             "lan_host=fixture.invalid\nauthentik_port=9000\nauthentik_path=/identity/\n"
         )
         return self.run_function(
-            prelude + "health_check",
+            prelude + before + "\nhealth_check",
             ACTIVE_UNITS=" ".join(active),
             UNIT_STATES=str(sequences),
             FIREWALL_ENABLED="0",
@@ -348,7 +349,7 @@ class UpdateRuntimeTests(unittest.TestCase):
         ]
 
     def test_v2_disabled_copyparty_is_not_required_after_update(self):
-        units = ["syncthing.service", "nas-v2-timer-identity-sync-0.timer"]
+        units = ["syncthing.service", "nas-v2-timer-media-scan-0.timer"]
         result = self.protected_health(units, [*self.SUBSTRATE_UNITS, *units])
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn("copyparty", self.trace.read_text())
@@ -399,6 +400,26 @@ class UpdateRuntimeTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Managed Services V2 units failed: nas-v2-photos.service", result.stderr)
         self.assertEqual(self.is_active_queries().count("nas-v2-photos.service"), 1)
+
+    def test_application_that_was_down_before_the_update_is_not_checked_after_it(self):
+        units = ["copyparty.service", "nas-v2-photos.service", "syncthing.service"]
+        states = {"nas-v2-photos.service": ["failed"], "copyparty.service": ["inactive"]}
+        result = self.protected_health(
+            units,
+            [*self.SUBSTRATE_UNITS, "syncthing.service"],
+            states=states,
+            before="application_health --baseline",
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("already down", result.stderr)
+        self.assertEqual(self.is_active_queries().count("nas-v2-photos.service"), 1)
+        self.assertEqual(self.is_active_queries().count("syncthing.service"), 2)
+
+    def test_missing_pool_fails_health(self):
+        self.stub("pkgs.zfs", "zpool")
+        result = self.run_function("protected_was_active=true\npools_usable")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("No ZFS pool is imported", result.stderr)
 
     def test_readiness_gates_need_only_to_have_not_failed(self):
         units = ["nas-v2-ready-metrics.service", "victoriametrics.service"]
@@ -614,20 +635,19 @@ class UpdateRuntimeTests(unittest.TestCase):
                 with tempfile.TemporaryDirectory() as folder:
                     location = Path(folder)
                     system_profile = location / "system"
-                    system_profile.symlink_to("generation-2" if changed else "generation-1")
+                    system_profile.symlink_to("system-2-link" if changed else "system-1-link")
                     log = location / "rollback.log"
                     command = (
                         "set -euo pipefail\n"
                         f"system_profile={shlex.quote(str(system_profile))}\n"
                         f"trace={shlex.quote(str(log))}\n"
-                        'old_profile_link="generation-1"\n'
+                        'old_profile_link="system-1-link"\n'
                         'old_profile=""\n'
                         "rollback_needed=true\n"
                         "runtime_activation_attempted=false\n"
-                        "source_promoted=false\n"
-                        'original_source_commit=""\n'
-                        "cleanup_candidate() { :; }\n"
-                        'nixos-rebuild() { printf "%s\\n" "$*" >> "$trace"; ln -sfn generation-1 "$system_profile"; }\n'
+                        "terminal=false\ncleanup_candidate() { :; }\nwait_for_activation() { :; }\n"
+                        "update_state_root=. manual_recovery_marker=./marker\n"
+                        'nix-env() { printf "%s\\n" "$*" >> "$trace"; ln -sfn system-1-link "$system_profile"; }\n'
                         + rollback_source
                         + "\nset +e\nfalse\nrollback\n"
                     )
@@ -640,11 +660,50 @@ class UpdateRuntimeTests(unittest.TestCase):
                         check=False,
                     )
                     self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                    self.assertEqual(system_profile.readlink(), Path("generation-1"))
+                    self.assertEqual(system_profile.readlink(), Path("system-1-link"))
                     if changed:
-                        self.assertIn("--rollback switch", log.read_text(encoding="utf-8"))
+                        self.assertIn("--switch-generation 1", log.read_text(encoding="utf-8"))
                     else:
                         self.assertFalse(log.exists(), "unchanged profile must not trigger rollback")
+
+    def test_rollback_survives_a_closed_terminal_and_more_signals(self):
+        source = text("scripts/update-nas.sh")
+        rollback_source = source.split("# Asked now:", 1)[1].split("\nif $apply; then", 1)[0]
+        script = self.root / "updater.sh"
+        script.write_text(
+            "set -Eeuo pipefail\n"
+            f"update_state_root={shlex.quote(str(self.root))}\n"
+            'manual_recovery_marker="$update_state_root/marker"\ntouch "$manual_recovery_marker"\n'
+            "system_profile=$update_state_root/system old_profile_link= old_profile=\n"
+            "old_system=$update_state_root/old rollback_needed=true runtime_activation_attempted=true\n"
+            "cleanup_candidate() { :; }\nsystemctl() { :; }\n"
+            "restore_state_snapshot() { kill -TERM $$; kill -HUP $$; echo restored; }\n"
+            'restart_protected() { : > "$update_state_root/restarted"; }\n'
+            "# " + rollback_source + "\n"
+            "echo ready\nwhile :; do read -r -t 1 _ < <(:) || :; done\n"
+        )
+        switch = self.root / "old/bin/switch-to-configuration"
+        switch.parent.mkdir(parents=True)
+        # Like the real program, it stops when it cannot write.
+        switch.write_text(f"#!{self.bash}\nset -e\necho switching >&2\n: > {shlex.quote(str(self.root))}/switched\n")
+        switch.chmod(0o755)
+        controller, terminal = os.openpty()
+        process = subprocess.Popen(
+            [self.bash, "--noprofile", "--norc", str(script)],
+            stdin=terminal,
+            stdout=terminal,
+            stderr=terminal,
+            start_new_session=True,
+        )
+        os.close(terminal)
+        self.assertIn(b"ready", os.read(controller, 100))
+        os.close(controller)
+        process.send_signal(signal.SIGHUP)
+        self.assertEqual(process.wait(timeout=20), 129)
+        self.assertTrue((self.root / "switched").exists())
+        self.assertTrue((self.root / "restarted").exists())
+        self.assertIn("restored", (self.root / "rollback.log").read_text())
+        self.assertFalse((self.root / "marker").exists())
 
     def run_profile_guard(self, system_profile: Path) -> subprocess.CompletedProcess[str]:
         command = (

@@ -10,7 +10,7 @@ nas-doctor --json
 systemctl --failed
 ```
 
-`nas-doctor` combines setup state, Managed Services V2 desired/effective-state validation, state-authority health, and active privileged-operation status. Human output includes the next recovery action when one is known; use `--json` for automation.
+`nas-doctor` combines setup state, Managed Services V2 desired/effective-state validation, state-authority health, active privileged-operation status, failed units, the health of the ZFS pools and the NAS dataset, free space on the system disk, unfinished updates, and the backups. It exits with 0, 1 for warnings, or 2 for a critical finding. A timer runs it every day while the NAS is unlocked and sends an alert for a critical finding, such as a backup that never ran. Human output includes the next recovery action when one is known; use `--json` for automation.
 
 ## First installation
 
@@ -49,7 +49,7 @@ sudo nas-secrets stop
 nas-setup account apply --username alice --password-stdin
 nas-setup account disable alice
 nas-identity-sync status
-nas-identity-sync sync
+nas-identity-sync sync-syncthing
 ```
 
 Authentik owns human identities, groups, and capability assignments. Managed Services V2 only ensures the `application.<service>.<capability>` objects referenced by the desired state.
@@ -61,7 +61,7 @@ Authentik owns human identities, groups, and capability assignments. Managed Ser
 ```bash
 nas-managed-services-control status
 nas-managed-services-control document
-nas-managed-services-control set grafana always
+nas-managed-services-control set syncthing always
 nas-managed-services-control set syncthing on-demand
 nas-managed-services-control reconcile
 systemctl status nas-managed-services-reconcile.service
@@ -103,10 +103,10 @@ journalctl -b
 State-bundle operations:
 
 ```bash
-sudo nas-state export --output /path/to/nas-state.tar.gz --include-sensitive
+sudo nas-state export /path/to/nas-state.tar.gz --include-sensitive
 sudo nas-state validate /path/to/nas-state.tar.gz
 sudo nas-state diff /path/to/nas-state.tar.gz
-sudo nas-state restore /path/to/nas-state.tar.gz --confirm-host "$(hostname)" --include-sensitive
+sudo nas-state restore /path/to/nas-state.tar.gz --apply --confirm-host "$(hostname)" --include-sensitive
 ```
 
 The scheduled restore verifier is as important as the backup job itself; inspect its result before relying on a backup for recovery.

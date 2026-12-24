@@ -192,14 +192,14 @@ func (m *Manager) restoreUnits() ([]string, error) {
 		return parseUnitList(m.cfg.RestoreUnitsJSON, "NAS_STATE_RESTORE_UNITS_JSON")
 	}
 	return []string{
-		"nas-protected-services.target", "nas-managed-services-seed.service", "nas-v2-timer-identity-sync-0.timer",
+		"nas-protected-services.target", "nas-managed-services-seed.service",
 		"NetworkManager.service", "firewalld.service",
 	}, nil
 }
 
 var defaultQuiesceUnits = []string{
 	"authentik.service", "authentik-worker.service", "nas-authentik-proxy-outpost.service", "postgresql.service",
-	"nas-v2-timer-identity-sync-0.timer", "copyparty.service", "syncthing.service", "vaultwarden.service", "caddy.service",
+	"copyparty.service", "syncthing.service", "vaultwarden.service", "caddy.service",
 }
 
 // exportQuiesceUnits lists the units stopped around a consistent export.
@@ -271,7 +271,7 @@ func (m *Manager) effectiveQuiesceUnits() ([]string, bool, error) {
 	}
 	units := []string{
 		"authentik.service", "authentik-worker.service", "nas-authentik-proxy-outpost.service",
-		"postgresql.service", "nas-v2-timer-identity-sync-0.timer", "caddy.service",
+		"postgresql.service", "caddy.service",
 	}
 	for _, section := range derived {
 		if section.key != "runtime" {
@@ -307,21 +307,4 @@ func (m *Manager) effectiveQuiesceUnits() ([]string, bool, error) {
 
 func (m *Manager) shouldQuiesceExport() bool {
 	return m.euid() == 0 && !m.cfg.AllowUnprivileged && m.cfg.ExportQuiesce
-}
-
-// prepareDatabaseExport starts PostgreSQL again after the application
-// quiesce when a database authority is exported.
-func (m *Manager) prepareDatabaseExport(registry []Authority, snapshot UnitSnapshot) error {
-	hasDatabase := false
-	for _, authority := range registry {
-		hasDatabase = hasDatabase || authority.Kind() == KindDatabase
-	}
-	if !hasDatabase {
-		return nil
-	}
-	if !snapshot.get("postgresql.service") {
-		return stateErrorf("PostgreSQL was not active before state export quiesce")
-	}
-	_, err := m.systemctl(true, "start", "postgresql.service")
-	return err
 }

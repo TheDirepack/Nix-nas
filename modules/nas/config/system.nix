@@ -14,10 +14,8 @@ let
     nasDoctor
     nasIdentitySync
     nasKeepass
-    nasKeepassSetup
     nasManagedSession
     nasManagedServicesControl
-    nasPreflight
     nasSecrets
     nasSetup
     nasState
@@ -57,6 +55,13 @@ let
         r: @application.copyparty.files
         A: @nas_admin
 
+    # A user's own volume exists only after CopyParty has seen that user in the
+    # group. Until then this volume keeps the read access of /shares out.
+    [/shares/users]
+      ${copypartyMountRoot}/users
+      accs:
+        A: @nas_admin
+
     [/shares/users/''${u%+application.copyparty.files}]
       ${copypartyMountRoot}/users/''${u}
       accs:
@@ -65,6 +70,11 @@ let
       flags:
         shr-who: auth
 
+    [/shares/admin]
+      ${copypartyMountRoot}/admin
+      accs:
+        A: @nas_admin
+
     [/shares/admin/copyparty-config]
       ${copypartyUserConfigDir}
       accs:
@@ -72,21 +82,6 @@ let
       flags:
         noidx: .*
         nohtml
-
-    ${lib.optionalString cfg.tftp.enable ''
-    [/tftp]
-      ${copypartyMountRoot}/tftp
-      accs:
-        # CopyParty evaluates TFTP as anonymous `*`.
-        ${if cfg.tftp.writable then "rw" else "r"}: *
-      flags:
-        noidx: .*
-        nohtml
-        no-readme
-        no-logues
-        chmod_f: 660
-        chmod_d: 770
-    ''}
 
   '';
 
@@ -126,18 +121,14 @@ in
       "d ${copypartyUserConfigDir} 0770 copyparty copyparty -"
       "C ${copypartyUserConfigDir}/00-local-overrides.conf 0660 copyparty copyparty - ${copypartyUserSeed}"
       "d /var/lib/nas-identity-sync 0700 root root -"
-      "d /var/lib/nas-setup 0770 root wheel -"
-      "d ${cfg.zfsRoot}/nas-control 0750 root nas-operations -"
-      "L+ /var/lib/nas-control - - - - ${cfg.zfsRoot}/nas-control"
+      "d /var/lib/nas-setup 0750 root wheel -"
       "d /run/nas-operations 2770 root nas-operations -"
       "d /run/nas-secret-runtime 0711 root root -"
       "L+ /run/nas-secrets - - - - /run/nas-secret-runtime/live"
       "d /run/nas-first-start 0700 root root -"
       "d /run/nas-state 0700 root root -"
       "d /var/log/journal 2755 root systemd-journal -"
-      "f /run/lock/nas-update.lock 0660 root wheel -"
       "f /run/lock/nas-secrets.lock 0660 root wheel -"
-      "f /run/lock/nas-identity-sync.lock 0660 root wheel -"
     ];
 
     environment.systemPackages = with pkgs; [
@@ -145,7 +136,6 @@ in
       nasControl
       (lib.lowPrio nasKeepass)
       keepassxc
-      nasKeepassSetup
       nasManagedSession
       nasManagedServicesControl
       nasV2
@@ -155,7 +145,6 @@ in
       nasDoctor
       nasIdentitySync
       nasCockpitApi
-      nasPreflight
       nasUpdate
       nasZfsMountCheck
       nasZfsUnlock

@@ -198,15 +198,18 @@ func (project composeProject) awaited(name, condition string) bool {
 // lifecycle returns the [Container] and [Service] lines for start and stop.
 func (project composeProject) lifecycle(name string, source composeContainer) (container, service []string, err error) {
 	service = slices.Clone(project.state.ServiceLines)
+	restart := source.Restart
 	if project.awaited(name, "service_completed_successfully") {
 		service = append(service, "Type=oneshot", "RemainAfterExit=yes")
+		restart = cmp.Or(restart, "no")
 	}
-	switch source.Restart {
-	case "", "no", "false": // YAML 1.1 reads no as a boolean
+	service = append(service, containerStartLimit)
+	switch restart {
+	case "no", "false": // YAML 1.1 reads no as a boolean
 	case "always", "unless-stopped":
-		service = append(service, "Restart=always")
-	case "on-failure":
-		service = append(service, "Restart=on-failure")
+		service = append(service, "Restart=always", restartDelay)
+	case "", "on-failure":
+		service = append(service, "Restart=on-failure", restartDelay)
 	default:
 		return nil, nil, fmt.Errorf("restart policy %q is not supported", source.Restart)
 	}
@@ -277,9 +280,13 @@ func (project composeProject) settings(name string, source composeContainer) ([]
 	if err := errors.Join(limits...); err != nil {
 		return nil, err
 	}
-	for key, set := range map[string]bool{"RunInit": source.Init, "ReadOnly": source.ReadOnly, "NoNewPrivileges": len(source.SecurityOpt) != 0} {
-		if set {
-			lines = append(lines, key+"=true")
+	// The unit text is compared to find changes, so its order must be stable.
+	for _, option := range []struct {
+		key string
+		set bool
+	}{{"RunInit", source.Init}, {"ReadOnly", source.ReadOnly}, {"NoNewPrivileges", len(source.SecurityOpt) != 0}} {
+		if option.set {
+			lines = append(lines, option.key+"=true")
 		}
 	}
 	volumes, err := project.volumes(source)

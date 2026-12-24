@@ -1,6 +1,7 @@
 args:
 let
   inherit (args)
+    appliancePages
     authentikApiTokenFile
     authentikBootstrapTokenFile
     authentikPort
@@ -10,12 +11,10 @@ let
     copypartyUserConfigDir
     lib
     nasKeepass
-    nasKeepassSetup
     nasManagedServicesControl
     nasSecrets
     nasUpdate
     nasV2
-    nasPreflight
     nasZfsCreateEncryptedDataset
     nasZfsMountCheck
     pkgs
@@ -23,18 +22,6 @@ let
     syncthingConfigDir
     syncthingGuiPort
   ;
-
-  # `ak migrate` runs only the Django migrations. A new database also needs the
-  # tables of Authentik's own system migrations, which lifecycle.migrate runs first.
-  authentikPackage = pkgs.authentik.overrideAttrs (old: {
-    postPatch = (old.postPatch or "") + ''
-      substituteInPlace lifecycle/ak --replace-fail \
-        'elif [[ "$1" == "debug" ]]; then' \
-        'elif [[ "$1" == "migrate" ]]; then
-          exec python -m lifecycle.migrate
-      elif [[ "$1" == "debug" ]]; then'
-    '';
-  });
 
   # Wrapped by the shell applications below, so the unconfigured binaries stay
   # out of bin/ and cannot shadow the wrappers on PATH.
@@ -86,7 +73,6 @@ let
       pkgs.zfs
       nasManagedServicesControl
       nasIdentitySync
-      nasPreflight
       nasSecrets
       nasZfsCreateEncryptedDataset
       nasZfsMountCheck
@@ -94,7 +80,6 @@ let
     text = ''
       export PATH=/run/wrappers/bin:$PATH
       export NAS_SETUP_STORAGE_BIN=${nasSetupStorage}
-      export NAS_KEEPASS_SETUP_BIN=${nasKeepassSetup}/bin/nas-keepass-setup
       export NAS_KEEPASS_DATABASE=${lib.escapeShellArg cfg.secrets.keepassDatabase}
       export NAS_KEEPASS_KEY_FILE=${lib.escapeShellArg (if cfg.secrets.keepassKeyFile == null then "" else cfg.secrets.keepassKeyFile)}
       export NAS_ZFS_POOL=${lib.escapeShellArg cfg.zfsPool}
@@ -154,13 +139,7 @@ let
       rootMode = "0700";
     })
   ]
-  ++ lib.optionals (cfg.scheduler.backend == "cockpit-scheduler") [
-    (mkPathAuthority {
-      name = "scheduler";
-      source = "/var/lib/cockpit-scheduler";
-      optional = true;
-    })
-  ];
+;
 
   # Exporting these file authorities does not require stopping application
   # databases or user workloads. Restore still restarts the native owners that
@@ -169,7 +148,6 @@ let
 
   stateRestoreUnits = [
     "nas-protected-services.target"
-    "nas-v2-timer-identity-sync-0.timer"
   ]
   ++ lib.optional cfg.networking.enable "NetworkManager.service"
   ++ lib.optional (cfg.networking.enable && cfg.networking.firewall.enable) "firewalld.service";
@@ -187,8 +165,7 @@ let
     text = ''
       # The binary runs as root: commands, roots and test switches come only
       # from this wrapper, never from the caller's environment.
-      unset NAS_STATE_PG_DUMP_COMMAND NAS_STATE_PG_RESTORE_COMMAND NAS_STATE_PG_COMPARE_COMMAND \
-        NAS_STATE_ALLOW_UNPRIVILEGED NAS_STATE_REGISTRY_JSON NAS_OPERATION_ROOT
+      unset NAS_STATE_ALLOW_UNPRIVILEGED NAS_STATE_REGISTRY_JSON NAS_OPERATION_ROOT
       export NAS_STATE_ROLLBACK_ROOT=/var/lib/nas-state
       export NAS_STATE_RESTORE_JOURNAL=/var/lib/nas-state/restore-operation.json
       export NAS_STATE_EXPORT_QUIESCE=1
@@ -206,13 +183,15 @@ let
   nasDoctorScript = "${nasServiceCommands}/libexec/nas-doctor";
   nasDoctor = pkgs.writeShellApplication {
     name = "nas-doctor";
-    runtimeInputs = [ pkgs.coreutils pkgs.systemd ];
+    runtimeInputs = [ pkgs.coreutils pkgs.systemd config.boot.zfs.package ];
     text = ''
       export NAS_V2_GO_BIN=${nasV2}/bin/nas-v2
       export NAS_V2_SPEC=/var/lib/nas-control/services
       export NAS_V2_SCHEMA=/etc/nas-control/managed-services-v3.schema.json
-      export NAS_V2_PLATFORM=/etc/nas-control/platform-capabilities.json
       export NAS_V2_EFFECTIVE=/run/nas-control/effective.json
+      export NAS_BACKUP_POLICY=/etc/nas-control/backup-policy.json
+      export NAS_ZFS_POOL=${lib.escapeShellArg cfg.zfsPool}
+      export NAS_ZFS_DATASET=${lib.escapeShellArg cfg.zfsDataset}
       export NAS_SETUP_STATE=/var/lib/nas-setup/state.json
       export NAS_SETUP_JOURNAL=/var/lib/nas-setup/first-run-journal.json
       export NAS_FIRST_START_STATUS=/var/lib/nas-first-start/status.json
@@ -222,16 +201,50 @@ let
     '';
   };
 
+  # Launcher entries for administrators. The appliance's Caddy routes check the
+  # group again.
+  appliancePagesBlueprint = pkgs.writeText "nas-appliance-pages.yaml" (''
+    # yaml-language-server: $schema=https://goauthentik.io/blueprints/schema.json
+    version: 1
+    metadata:
+      name: NAS appliance pages
+      labels:
+        blueprints.goauthentik.io/instantiate: "true"
+    entries:
+  '' + lib.concatMapStrings (page: ''
+      - model: authentik_core.application
+        identifiers:
+          slug: nas-${page.name}
+        attrs:
+          name: ${page.title}
+          group: NAS administration
+          meta_launch_url: https://${cfg.identity.publicHost}/${page.name}/
+      - model: authentik_policies.policybinding
+        identifiers:
+          target: !Find [authentik_core.application, [slug, nas-${page.name}]]
+          order: 0
+        attrs:
+          group: !Find [authentik_core.group, [name, nas_admin]]
+          enabled: true
+          negate: false
+  '') appliancePages);
+
   nasAuthentikBlueprints = pkgs.runCommand "nas-authentik-blueprints" { } ''
     mkdir -p "$out/share/authentik/blueprints"
-    cp -a ${authentikPackage.src}/blueprints/. "$out/share/authentik/blueprints/"
+    cp -a ${pkgs.authentik.src}/blueprints/. "$out/share/authentik/blueprints/"
     chmod -R u+w "$out/share/authentik/blueprints"
     install -m 0444 ${../../../authentik/blueprints/syncthing/nas-syncthing-user-settings.yaml} \
       "$out/share/authentik/blueprints/nas-user-settings.yaml"
     install -m 0444 ${../../../authentik/blueprints/nas-automation.yaml} \
       "$out/share/authentik/blueprints/nas-automation.yaml"
-    install -m 0444 ${../../../authentik/blueprints/nas-setup.yaml} \
-      "$out/share/authentik/blueprints/nas-setup.yaml"
+    install -m 0444 ${appliancePagesBlueprint} \
+      "$out/share/authentik/blueprints/nas-appliance-pages.yaml"
+  '';
+
+  # Applies the blueprint of NAS_AUTHENTIK_BLUEPRINT_PATH. The stock CLI discards
+  # apply results; the adapter checks them.
+  nasApplyAuthentikBlueprint = pkgs.writeShellScript "nas-apply-authentik-blueprint" ''
+    exec ${pkgs.authentik}/bin/ak shell --command ${lib.escapeShellArg ((builtins.readFile ../../../scripts/authentik-apply-blueprint.py) + "\nmain()\n")}
   '';
 
   nasControl = buildNasGoModule {
@@ -265,7 +278,6 @@ let
       nasManagedServicesControl nasIdentitySync nasSetup nasUpdate
     ];
     text = ''
-      export NAS_KEEPASS_SETUP_BIN=${nasKeepassSetup}/bin/nas-keepass-setup
       export NAS_ZFS_POOL=${lib.escapeShellArg cfg.zfsPool}
       export NAS_ZFS_DATASET=${lib.escapeShellArg cfg.zfsDataset}
       export NAS_ZFS_ROOT=${lib.escapeShellArg cfg.zfsRoot}
@@ -283,9 +295,8 @@ let
 in
 {
   inherit
-    authentikPackage
     nasIdentitySyncScript nasIdentitySync
-    nasSetupScript nasSetup nasStateScript nasState nasDoctorScript nasDoctor nasAuthentikBlueprints
+    nasSetupScript nasSetup nasStateScript nasState nasDoctorScript nasDoctor nasAuthentikBlueprints nasApplyAuthentikBlueprint
     nasCockpitApiScript nasCockpitApi nasBackupStatus nasControl
   ;
 }

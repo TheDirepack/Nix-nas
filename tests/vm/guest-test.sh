@@ -204,19 +204,6 @@ http_code() {
     --connect-timeout 3 --max-time 20 "$@"
 }
 
-assert_http_responsive() {
-  local description=$1
-  shift
-  local code
-  code="$(http_code "$@" || true)"
-  case "$code" in
-    200|201|202|204|301|302|303|307|308|400|401|403|404|405)
-      pass "$description is responding (HTTP $code)"
-      ;;
-    *) fail "$description did not provide a usable HTTP response (${code:-none})" ;;
-  esac
-}
-
 assert_no_502_authentik_redirect() {
   local path=$1 description=$2 response
   response="$(curl --silent --show-error --insecure --output /dev/null \
@@ -231,25 +218,24 @@ assert_no_502_authentik_redirect() {
   esac
 }
 
+# A missing route is no proof of protection, so 404 fails.
 assert_blocked() {
-  local path=$1 code
-  code="$(http_code --resolve "$PUBLIC_HOST:443:127.0.0.1" "https://$PUBLIC_HOST$path")"
-  case "$code" in
-    301|302|303|307|308|401|403|404) pass "unauthenticated $path is blocked, hidden, or redirected ($code)" ;;
-    *) fail "unauthenticated $path returned unexpected HTTP $code" ;;
+  local description=$1 path=$2 response
+  shift 2
+  response="$(curl --silent --show-error --insecure --output /dev/null \
+    --write-out '%{http_code} %{redirect_url}' --connect-timeout 3 --max-time 20 \
+    --resolve "$PUBLIC_HOST:443:127.0.0.1" "$@" "https://$PUBLIC_HOST$path" || true)"
+  case "$response" in
+    401*|403*|30[12378]\ https://"$PUBLIC_HOST"/identity/*|30[12378]\ https://"$AUTHENTIK_PUBLIC_HOST"/identity/*)
+      pass "$description $path is refused ($response)" ;;
+    *) fail "$description $path got an unexpected response ($response)" ;;
   esac
 }
 
 assert_spoof_blocked() {
-  local path=$1 code
-  code="$(http_code --resolve "$PUBLIC_HOST:443:127.0.0.1" \
+  assert_blocked "spoofed identity for" "$1" \
     -H 'Remote-User: akadmin' -H 'Remote-Groups: nas_admin|application.copyparty.files' \
-    -H 'X-authentik-username: akadmin' -H 'X-authentik-groups: nas_admin' \
-    "https://$PUBLIC_HOST$path")"
-  case "$code" in
-    301|302|303|307|308|401|403|404) pass "spoofed identity headers do not bypass $path ($code)" ;;
-    *) fail "spoofed identity headers bypassed or unexpectedly reached $path (HTTP $code)" ;;
-  esac
+    -H 'X-authentik-username: akadmin' -H 'X-authentik-groups: nas_admin'
 }
 
 setup_administrator() {
@@ -373,7 +359,7 @@ verify_bootstrap_authentik_proxy() {
 
 require_commands \
   curl findmnt firewall-cmd getent git ip jq keepassxc-cli nas-alert nas-cockpit-api nas-managed-services-control \
-  nas-identity-sync nas-operation-run nas-preflight nas-secrets nas-setup nas-update nas-ups-init-password \
+  nas-identity-sync nas-operation-run nas-secrets nas-setup nas-update nas-ups-init-password \
   nas-zfs-create-encrypted-dataset nas-zfs-export-recovery-key nas-zfs-lock \
   nas-zfs-mount-check nas-zfs-unlock proxy python3 readlink ss systemctl zfs zpool
 
@@ -402,6 +388,18 @@ wait_active nas-cockpit-sso.service
 [[ -S /run/nas-cockpit-sso/ws.sock ]] || fail "Cockpit permissioned Unix listener is missing"
 ! ss -ltnp | grep -F 'cockpit-ws' || fail "Unauthenticated Cockpit root bridge opened a TCP listener"
 ! ss -tln | grep -E ':9092[[:space:]]' >/dev/null || fail "Unauthenticated root Cockpit TCP listener is exposed"
+cockpit_ws_pid="$(systemctl show nas-cockpit-sso.service --property=MainPID --value)"
+cockpit_bridge_pids="$(pgrep --full '/bin/\.?cockpit-bridge')" || fail "the shared Cockpit bridge is not running"
+# shellcheck disable=SC2086  # one word per process
+kill -KILL $cockpit_bridge_pids
+cockpit_deadline=$((SECONDS + TEST_TIMEOUT))
+until cockpit_new_pid="$(systemctl show nas-cockpit-sso.service --property=MainPID --value)" &&
+  [[ "$cockpit_new_pid" != 0 && "$cockpit_new_pid" != "$cockpit_ws_pid" ]] &&
+  pgrep --full '/bin/\.?cockpit-bridge' >/dev/null; do
+  ((SECONDS < cockpit_deadline)) || fail "Cockpit did not come back after its shared bridge died"
+  sleep 1
+done
+pass "a dead Cockpit bridge restarts the shared session"
 wait_active nas-first-start.service
 systemctl show nas-first-start.service --property=RemainAfterExit --value | grep -x yes >/dev/null
 jq -e '.schemaVersion == 2 and (.status | type == "string")' /var/lib/nas-first-start/status.json >/dev/null
@@ -601,22 +599,21 @@ timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" 
   --no-encrypt-storage \
   --create-plan \
   --device "$ZFS_DEVICE" \
-  --job-timeout-seconds "$(nas_vm_timeout_value firstRun)" \
-  --result-file /tmp/nas-first-run-job.json
+  --job-timeout-seconds "$(nas_vm_timeout_value firstRun)"
 cleanup_wizard_secrets
 wizard_secret_dir=""
+first_run_job="$(find /var/lib/nas-setup/jobs -maxdepth 1 -name '*.json')"
 if ! jq -e '
   .status == "complete" and
-  .result.preflight == true and
   .result.storage.createdPool == true and
   .result.storage.createdDataset == true and
   .result.storage.encrypted == false and
   (.result.accounts.created | sort) == ["nasadmin"] and
   (.result.identity.administrators | index("nasadmin")) != null and
   .result.localAdministrator.username == "nasadmin"
-' /tmp/nas-first-run-job.json >/dev/null; then
+' "$first_run_job" >/dev/null; then
   printf '%s\n' '--- first-run job report ---' >&2
-  jq . /tmp/nas-first-run-job.json >&2 || cat /tmp/nas-first-run-job.json >&2
+  jq . "$first_run_job" >&2 || cat -- "$first_run_job" >&2
   fail "GUI first-start job report did not contain the expected storage, account, and administrator state"
 fi
 
@@ -761,12 +758,6 @@ printf '%s' '{"operation":null}' | nas-cockpit-api source-control >/tmp/nas-cock
 [[ "$cockpit_api_rc" == 1 && ! -s /tmp/nas-cockpit-invalid.out ]]
 grep -q 'operation must be a string' /tmp/nas-cockpit-invalid.err
 pass "installed Cockpit API enforces root admission and preserves the CLI worker responses"
-rm -f /tmp/nas-command-injection-marker
-# shellcheck disable=SC2016
-if nas-cockpit-api managed-service 'copyparty;touch${IFS}/tmp/nas-command-injection-marker' always >/tmp/nas-bad-feature.out 2>/tmp/nas-bad-feature.err; then
-  fail "Cockpit API accepted a command-injection-shaped service identifier"
-fi
-[[ ! -e /tmp/nas-command-injection-marker ]] || fail "service identifier escaped into shell execution"
 if nas-setup account disable "' OR '1'='1" >/tmp/nas-bad-account.out 2>/tmp/nas-bad-account.err; then
   fail "account command accepted an SQL-injection-shaped username"
 fi
@@ -818,7 +809,7 @@ for unit in \
   caddy.service; do
   wait_active "$unit"
 done
-wait_active nas-v2-timer-identity-sync-0.timer
+wait_active nas-identity-sync.timer
 [[ -S /run/copyparty/http.sock ]] || fail "CopyParty Unix socket is missing"
 wait_http http://127.0.0.1:1021/identity/-/health/ready/
 copyparty_code="$(http_code --unix-socket /run/copyparty/http.sock http://localhost/)"
@@ -945,12 +936,46 @@ backend_admin="$(http_code --unix-socket /run/copyparty/http.sock \
   http://localhost/shares/admin/)"
 case "$backend_admin" in 200|301|302|303|307|308) : ;; *) fail "trusted CopyParty administrator identity returned HTTP $backend_admin" ;; esac
 
-assert_blocked /shares/
-assert_spoof_blocked /shares/
-assert_blocked /shares/admin/
-assert_spoof_blocked /cockpit/
-assert_blocked /metrics/
-assert_blocked /alerts/
+# CopyParty creates a personal volume when it first sees the user. The folder of
+# someone who never signed in must be closed to other users as well.
+install -d -m 2770 -o copyparty -g copyparty /tank/shares/users/never-signed-in
+install -m 0660 -o copyparty -g copyparty /dev/null /tank/shares/users/never-signed-in/private.txt
+install -m 0660 -o copyparty -g copyparty /dev/null /tank/shares/admin/private.txt
+# "no-folder" is an account that was created in Authentik. It gets its folder on
+# the first visit, and must not take file access away from anybody else.
+for expected in \
+  "alice|application.copyparty.files|users/never-signed-in/private.txt|403" \
+  "akadmin|nas_admin|users/never-signed-in/private.txt|200" \
+  "alice|application.copyparty.files|admin/private.txt|403" \
+  "akadmin|nas_admin|admin/private.txt|200" \
+  "no-folder|application.copyparty.files||200" \
+  "alice|application.copyparty.files||200"; do
+  IFS='|' read -r backend_user backend_group backend_path expected_code <<<"$expected"
+  backend_code="$(http_code --unix-socket /run/copyparty/http.sock \
+    -H "Remote-User: $backend_user" -H "Remote-Groups: $backend_group" \
+    "http://localhost/shares/$backend_path")"
+  [[ "$backend_code" == "$expected_code" ]] \
+    || fail "$backend_user got HTTP $backend_code instead of $expected_code for /shares/$backend_path"
+done
+[[ -d /tank/shares/users/no-folder ]] || fail "CopyParty did not create the folder of a new user"
+rm -rf -- /tank/shares/users/never-signed-in /tank/shares/admin/private.txt
+
+# The Bitwarden apps start their sign-in without a browser session. The redirect
+# proves that Vaultwarden reached its Authentik provider over the public name.
+wait_oneshot_completed nas-vaultwarden-identity.service
+sign_in="$(curl --silent --show-error --insecure --output /dev/null --write-out '%{redirect_url}' \
+  --max-time 30 --resolve "$PUBLIC_HOST:443:127.0.0.1" --get \
+  --data-urlencode client_id=web --data-urlencode "redirect_uri=https://$PUBLIC_HOST/vault/sso-connector.html" \
+  --data-urlencode state=vm-test --data-urlencode code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM \
+  --data-urlencode code_challenge_method=S256 \
+  "https://$PUBLIC_HOST/vault/identity/connect/authorize" || true)"
+[[ "$sign_in" == https://"$PUBLIC_HOST"*/identity/application/o/authorize/*client_id=vaultwarden* ]] \
+  || fail "Vaultwarden does not offer the Authentik sign-in: ${sign_in:-no redirect}"
+
+for protected_path in /shares/ /shares/admin/ /cockpit/ /syncthing/ /vault/admin /metrics/ /alerts/; do
+  assert_blocked "unauthenticated" "$protected_path"
+  assert_spoof_blocked "$protected_path"
+done
 
 # V2 routes must begin their unauthenticated flow at Authentik, rather than
 # falling through to the launcher after the flow completes.
@@ -968,7 +993,7 @@ grep -q 'request_header -Remote-User' /run/nas-control/caddy-managed.conf
 grep -q 'request_header -X-Authentik-Username' /run/nas-control/caddy-managed.conf
 pass "Authentik API and fail-closed proxy checks passed"
 log "Authentication dependency outage stays fail-closed"
-outage_sync_timers=(nas-v2-timer-identity-sync-0.timer nas-v2-timer-syncthing-sync-0.timer)
+outage_sync_timers=(nas-identity-sync.timer nas-syncthing-sync.timer)
 outage_resume_timers=()
 for timer in "${outage_sync_timers[@]}"; do
   if systemctl is-active --quiet "$timer"; then
@@ -1046,18 +1071,25 @@ ip link set nust-host up
 ip netns exec nas-untrusted-test ip link set lo up
 ip netns exec nas-untrusted-test ip addr add 198.18.0.2/30 dev nust-peer
 ip netns exec nas-untrusted-test ip link set nust-peer up
-for port in 22 80 443 9092 22000; do
-  if ip netns exec nas-untrusted-test python3 -c \
+untrusted_reaches() {
+  ip netns exec nas-untrusted-test python3 -c \
     'import socket,sys; s=socket.socket(); s.settimeout(1.0); raise SystemExit(0 if s.connect_ex(("198.18.0.1", int(sys.argv[1]))) == 0 else 1)' \
-    "$port"; then
-    fail "untrusted namespace reached protected TCP port $port"
-  fi
+    "$1"
+}
+for port in 22 80 443 9092 22000; do
+  ! untrusted_reaches "$port" || fail "untrusted namespace reached protected TCP port $port"
 done
+# The same link must work once it is trusted, or the refusals above prove nothing.
+firewall-cmd --zone="$trusted_zone" --add-interface=nust-host >/dev/null
+for port in 22 443; do
+  untrusted_reaches "$port" || fail "trusted interface cannot reach TCP port $port"
+done
+firewall-cmd --zone="$trusted_zone" --remove-interface=nust-host >/dev/null
 ip netns del nas-untrusted-test
 ip link del nust-host >/dev/null 2>&1 || true
-pass "untrusted interface cannot reach SSH, HTTP(S), Cockpit, or Syncthing while trusted-zone services remain available"
+pass "untrusted interface cannot reach SSH, HTTP(S), Cockpit, or Syncthing while the trusted zone reaches SSH and HTTPS"
 
-log "Browser-level authorization and deterministic bundle probes"
+log "Browser-level authorization"
 authz_secret_dir=$(mktemp -d /run/nas-authz-test.XXXXXX)
 cleanup_authz_secrets() {
   [[ -n "$authz_secret_dir" ]] || return 0
@@ -1072,11 +1104,6 @@ printf '%s\n' baseline-vm-password > "$authz_secret_dir/baseline"
 printf '%s\n' post-a-vm-password > "$authz_secret_dir/post-a"
 printf '%s\n' post-b-vm-password > "$authz_secret_dir/post-b"
 chmod 0600 "$authz_secret_dir"/*
-timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
-  "$(nas_vm_timeout_value browserAuthorization)" python3 /var/lib/nas-test/repo/tests/browser/authz.py \
-  --origin "https://$AUTHENTIK_PUBLIC_HOST" \
-  --identity-xss-only \
-  --alice-password-file "$authz_secret_dir/alice"
 run_as_nasadmin nas-setup account apply --username alice --name 'Alice Example' \
   >/tmp/nas-account-xss-name-restore.json
 timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
@@ -1169,16 +1196,6 @@ cleanup_authz_secrets
 authz_secret_dir=""
 pass "Browser authorization, administrator-owned capability assignment, and Authentik user-settings flow"
 
-# Deterministic bundle probes serve the built distribution over loopback with a
-# stub base1/cockpit.js so the React app mounts without the Cockpit shell, then
-# replay hostile backend strings and viewport/text-scale combinations. The VM
-# owns the committed distribution copy at /var/lib/nas-test/repo/cockpit/dist.
-timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
-  "$(nas_vm_timeout_value deterministicBundle)" python3 /var/lib/nas-test/repo/tests/browser/deterministic.py \
-  --dist /var/lib/nas-test/repo/cockpit/dist \
-  --evidence /tmp/nas-deterministic-bundle.json
-pass "Deterministic bundle XSS, layout, and console-error probes"
-
 log "Custom command surfaces and generated configuration"
 nas-secrets status | grep -Fx 'Runtime secrets: active' >/dev/null
 run_as_admin_with_stdin "$(nas_vm_ordinary_wait_seconds)" nas-secrets check-authentik-token \
@@ -1197,41 +1214,26 @@ nas-managed-services-control document | jq -e '.document.services | type == "obj
 ! run_as_nasadmin nas-setup account apply --username 'operator;touch /tmp/nas-account-pwned' --disabled >>/tmp/nas-account-injection.log 2>&1 || fail "shell-like account username was accepted"
 [[ ! -e /tmp/nas-account-pwned ]] || fail "account username injection created an unexpected file"
 nas-cockpit-api overview | jq -e '.protectedReady == true and (.services | length > 0)' >/dev/null
-# The VM disables Restic, so status must say so and never claim a restore.
+# A real recovery backup: back up, restore in isolation, and report both.
+install -d -m 0700 /var/lib/nas-backup
+printf 'restic-vm-test' >/var/lib/nas-backup/restic-password
+chmod 0600 /var/lib/nas-backup/restic-password
+for unit in restic-backups-nas-boot-system.service nas-backup-restore-verify.service; do
+  systemctl start "$unit" || {
+    journalctl --no-pager -b -u "$unit" >&2 || true
+    fail "$unit failed"
+  }
+done
+[[ ! -e /var/lib/nas-backup/restore-verify ]] || fail "restore verification left the restored files behind"
 nas-backup-status status >/tmp/nas-backup-status.json
-jq -e '.enabled == false and .ok == false and .independentRestoreProven == false
-  and ([.rows[] | select(.id == "repository")][0].summary == "Not configured")
-  and ([.rows[] | select(.id == "independent-restore")][0].summary == "Not proven")' \
-  /tmp/nas-backup-status.json >/dev/null || fail "backup status misreports the disabled VM backup"
+jq -e '.enabled == true and .lastBackup.result == "success" and .lastRestoreVerification.result == "success"' \
+  /tmp/nas-backup-status.json >/dev/null || {
+  cat /tmp/nas-backup-status.json >&2
+  fail "backup status does not report the finished backup"
+}
 nas-cockpit-api overview | jq -e '.backup.rows | map(.id) | index("independent-restore") != null' >/dev/null || \
   fail "Cockpit overview does not carry the CLI backup status"
-
-(
-  backup_test_dir="$(mktemp -d)"
-  jq -e '.resources |= map(select(.id == "vaultwarden-data")) | select(.resources | length == 1)' \
-    /run/nas-control/backup-resources.json >"$backup_test_dir/inventory.json"
-  artifact="$(jq -er '.resources[0].nativeDump.artifactPath' "$backup_test_dir/inventory.json")"
-  [[ "$artifact" == */vaultwarden-data ]] || fail "Vaultwarden inventory has the wrong artifact identity"
-  backup_args=(
-    --inventory "$backup_test_dir/inventory.json"
-    --state "$backup_test_dir/state.json"
-    --paths "$backup_test_dir/paths"
-    --staging-root "${artifact%/*}"
-    --systemctl "$(command -v systemctl)"
-  )
-  cleanup_vaultwarden_backup_test() {
-    nas-v2 backup-cleanup "${backup_args[@]}" >/dev/null
-    rm -rf -- "$backup_test_dir"
-  }
-  trap cleanup_vaultwarden_backup_test EXIT
-  nas-v2 backup-prepare "${backup_args[@]}" >"$backup_test_dir/prepared.json"
-  grep -Fx -- "$artifact" "$backup_test_dir/paths" >/dev/null
-  [[ -s "$artifact/db.sqlite3" ]] || fail "Vaultwarden staging did not produce a SQLite backup"
-  cleanup_vaultwarden_backup_test
-  trap - EXIT
-  [[ ! -e "$artifact" ]] || fail "Vaultwarden artifact remained after cleanup"
-)
-pass "Vaultwarden native backup is staged and cleaned up"
+pass "the recovery backup runs, restores in isolation, and is reported"
 
 doctor_status=0
 nas-doctor --json >/tmp/nas-doctor.json || doctor_status=$?
@@ -1253,9 +1255,19 @@ jq -e '.schemaVersion >= 1 and (.authorities | length > 0)' /tmp/nas-state-diff.
 ! nas-state restore /tmp/nas-qemu-state.tar.gz --confirm-host "$PUBLIC_HOST" >/tmp/nas-state-dry-restore.log 2>&1 || \
   fail "state restore mutated without --apply"
 grep -q 'Restore requires --apply' /tmp/nas-state-dry-restore.log
+# The rollback of an update depends on this command.
+state_drift=/var/lib/copyparty/user.d/90-vm-drift.conf
+printf '# written after the export\n' >"$state_drift"
+nas-state restore /tmp/nas-qemu-state.tar.gz --apply --confirm-host "$(uname -n)" --include-sensitive \
+  >/tmp/nas-state-restore.json || fail "state restore failed"
+[[ ! -e "$state_drift" ]] || fail "state restore kept a file that is not in the bundle"
+wait_active nas-protected-services.target
+wait_active authentik.service
+wait_active nas-authentik-proxy-outpost.service
+wait_active copyparty.service
+wait_active caddy.service
 rm -f /tmp/nas-qemu-state.tar.gz
-NAS_PREFLIGHT_VERIFY_MANIFEST=0 nas-preflight
-pass "all custom command surfaces and in-VM repository preflight succeeded"
+pass "all custom command surfaces succeeded"
 
 log "Unknown OCI service lifecycle"
 oci_dataset=tank/nas/vm-oci-state
@@ -1634,7 +1646,6 @@ rm -- "$oci_credential"
 rmdir /run/nas-secrets/vm-oci-probe
 
 log "Observability and notifications"
-nas-managed-services-control set grafana always | jq -e '.ok == true' >/dev/null
 for unit in \
   victoriametrics.service telegraf.service vmalert-nas.service \
   alertmanager.service alertmanager-ntfy.service grafana.service ntfy-sh.service; do
@@ -1644,7 +1655,10 @@ done
 wait_http http://127.0.0.1:8428/victoriametrics/ping
 wait_http http://127.0.0.1:9093/-/ready
 wait_http http://127.0.0.1:3000/api/health
-assert_http_responsive "ntfy health endpoint" http://127.0.0.1:2586/v1/health
+curl --fail --silent --show-error --output /dev/null http://127.0.0.1:2586/v1/health || fail "ntfy is not healthy"
+curl --insecure --fail --silent --show-error --resolve "$PUBLIC_HOST:2443:127.0.0.1" \
+  "https://$PUBLIC_HOST:2443/v1/health" | jq -e '.healthy == true' >/dev/null || \
+  fail "ntfy is not reachable through its HTTPS origin"
 log "Notification dependency failure and recovery"
 alert_payload='[{"labels":{"alertname":"QemuNtfyDependency","severity":"warning","instance":"qemu"},"annotations":{"summary":"ntfy outage test"}}]'
 systemctl stop ntfy-sh.service

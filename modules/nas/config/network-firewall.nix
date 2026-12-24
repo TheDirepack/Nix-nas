@@ -3,7 +3,6 @@
 let
   inherit (nasInternal)
     cfg
-    cockpitPort
   ;
   zone = cfg.networking.firewall.zone;
   firewallCmd = "${config.services.firewalld.package}/bin/firewall-cmd";
@@ -18,23 +17,41 @@ let
     LogDenied=off
     NftablesTableOwner=yes
   '';
+  # Without a connection the interface stays in the default zone, which drops
+  # everything. That is no error: the port can be unplugged.
+  trustInterface = pkgs.writeShellScript "nas-firewall-trust-interface" ''
+    set -euo pipefail
+    interface=$1
+    connection="$(${nmcli} -g GENERAL.CONNECTION device show "$interface" 2>/dev/null | ${pkgs.coreutils}/bin/head -n1 || true)"
+    if [[ -z "$connection" || "$connection" == "--" ]]; then
+      echo "$interface has no NetworkManager connection; it is not opened." >&2
+      exit 0
+    fi
+    if [[ "$(${nmcli} -g connection.zone connection show "$connection")" != ${lib.escapeShellArg zone} ]]; then
+      ${nmcli} connection modify "$connection" connection.zone ${lib.escapeShellArg zone}
+      ${nmcli} device reapply "$interface" >/dev/null
+    fi
+    ${firewallCmd} --zone=${lib.escapeShellArg zone} --change-interface="$interface"
+  '';
   trustedInterfacesArgs = lib.concatMapStringsSep " " lib.escapeShellArg cfg.trustedInterfaces;
   ownedServices = [ "ssh" "http" "https" "mdns" ];
-  # The NAS-owned zone exposes exactly the management plane: SSH plus the Caddy
-  # HTTPS front door (Caddy is the only host on the default HTTPS port).
+  # The NAS-owned zone exposes SSH, mDNS, the Caddy front door (port 80 only
+  # redirects), and the enabled NUT server and ntfy.
   # Cockpit is reachable only through Caddy at /cockpit on loopback and never
   # opens a LAN firewall port.
   ownedPorts = [
     { port = "443"; protocol = "udp"; }
+  ] ++ lib.optionals (cfg.power.ups.enable && cfg.power.ups.mode == "netserver") [
+    { port = toString nasInternal.nutUpsdPort; protocol = "tcp"; }
+  ] ++ lib.optionals cfg.observability.ntfy.enable [
+    { port = toString cfg.observability.ntfy.publicPort; protocol = "tcp"; }
   ];
-  ownedForwardPorts = [ ];
   zoneXml = pkgs.writeText "nas-owned-zone.xml" ''
     <zone target="default">
       <short>NixOS NAS trusted management</short>
       <description>Exact NixOS NAS owned rule set. Local mutable additions belong in a separate zone.</description>
       ${lib.concatMapStringsSep "\n" (service: ''<service name="${service}"/>'') ownedServices}
       ${lib.concatMapStringsSep "\n" (entry: ''<port port="${entry.port}" protocol="${entry.protocol}"/>'') ownedPorts}
-      ${lib.concatMapStringsSep "\n" (entry: ''<forward-port port="${entry.port}" protocol="${entry.protocol}" to-port="${entry.toPort}"/>'') ownedForwardPorts}
     </zone>
   '';
   requiredRuleChecks = lib.concatStringsSep "\n" (
@@ -50,32 +67,20 @@ let
         exit 1
       }
     '') ownedPorts)
-    ++ (map (entry: ''
-      ${firewallCmd} --zone=${lib.escapeShellArg zone} --query-forward-port=${lib.escapeShellArg "port=${entry.port}:proto=${entry.protocol}:toport=${entry.toPort}"} >/dev/null || {
-        echo "Required forward port ${entry.port}/${entry.protocol} is missing from ${zone}." >&2
-        exit 1
-      }
-    '') ownedForwardPorts)
   );
-  staleRuleChecks = lib.concatStringsSep "\n" (
+  # An owner can open a port in another zone on purpose, for example for a VPN.
+  # That must not close the web interface.
+  otherZoneWarnings = lib.concatStringsSep "\n" (
     (map (service: ''
       if ${firewallCmd} --zone="$other_zone" --query-service=${lib.escapeShellArg service} >/dev/null 2>&1; then
-        echo "NAS-owned service ${service} is unexpectedly exposed in zone $other_zone." >&2
-        exit 1
+        echo "Warning: NAS-owned service ${service} is also open in zone $other_zone." >&2
       fi
     '') ownedServices)
     ++ (map (entry: ''
       if ${firewallCmd} --zone="$other_zone" --query-port=${lib.escapeShellArg "${entry.port}/${entry.protocol}"} >/dev/null 2>&1; then
-        echo "NAS-owned port ${entry.port}/${entry.protocol} is unexpectedly exposed in zone $other_zone." >&2
-        exit 1
+        echo "Warning: NAS-owned port ${entry.port}/${entry.protocol} is also open in zone $other_zone." >&2
       fi
     '') ownedPorts)
-    ++ (map (entry: ''
-      if ${firewallCmd} --zone="$other_zone" --query-forward-port=${lib.escapeShellArg "port=${entry.port}:proto=${entry.protocol}:toport=${entry.toPort}"} >/dev/null 2>&1; then
-        echo "NAS-owned forward port ${entry.port}/${entry.protocol} is unexpectedly exposed in zone $other_zone." >&2
-        exit 1
-      fi
-    '') ownedForwardPorts)
   );
 in
 {
@@ -126,7 +131,6 @@ in
 
     systemd.services.nas-firewall-baseline = lib.mkIf (
       cfg.networking.firewall.enable
-      && cfg.networking.firewall.seedDefaults
       && cfg.trustedInterfaces != [ ]
     ) {
       description = "Reconcile the exact NetworkManager and firewalld NAS baseline";
@@ -144,7 +148,6 @@ in
       path = [ pkgs.coreutils pkgs.gnugrep pkgs.networkmanager config.services.firewalld.package ];
       script = ''
         set -euo pipefail
-        missing_profile=false
 
         # The complete zone file is installed before firewalld starts. Never add
         # NAS rules to an interface's previous/default zone as a bootstrap shortcut.
@@ -152,22 +155,26 @@ in
         ${firewallCmd} --reload
 
         for interface in ${trustedInterfacesArgs}; do
-          connection="$(${nmcli} -g GENERAL.CONNECTION device show "$interface" 2>/dev/null | head -n1 || true)"
-          if [[ -n "$connection" && "$connection" != "--" ]]; then
-            ${nmcli} connection modify "$connection" connection.zone ${lib.escapeShellArg zone}
-            ${nmcli} device reapply "$interface" >/dev/null
-            ${firewallCmd} --zone=${lib.escapeShellArg zone} --change-interface="$interface"
-          else
-            echo "No NetworkManager connection profile exists for $interface; refusing to open management services." >&2
-            missing_profile=true
-          fi
+          ${trustInterface} "$interface"
         done
-
-        if $missing_profile; then
-          exit 1
-        fi
       '';
     };
+
+    # A port that gets its cable after the baseline ran.
+    networking.networkmanager.dispatcherScripts = lib.mkIf (
+      cfg.networking.firewall.enable
+      && cfg.trustedInterfaces != [ ]
+    ) [
+      {
+        type = "basic";
+        source = pkgs.writeShellScript "nas-firewall-late-interface" ''
+          [[ "$2" == up ]] || exit 0
+          for interface in ${trustedInterfacesArgs}; do
+            [[ "$1" != "$interface" ]] || exec ${trustInterface} "$interface"
+          done
+        '';
+      }
+    ];
 
     systemd.services.nas-management-network-guard = lib.mkIf (
       cfg.networking.firewall.enable
@@ -178,18 +185,25 @@ in
       wants = [ "network-online.target" ];
       requires = [ "firewalld.service" "nas-firewall-baseline.service" ];
       after = [ "firewalld.service" "nas-firewall-baseline.service" "NetworkManager.service" "network-online.target" ];
+      # After a power cut the switch or the DHCP server can be slower than this
+      # host. Retry, and start Caddy once the network is ready.
+      unitConfig.StartLimitIntervalSec = 0;
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
+        Restart = "on-failure";
+        RestartSec = "15s";
+        ExecStartPost = "${config.systemd.package}/bin/systemctl start --no-block caddy.service";
       };
       path = [ pkgs.coreutils pkgs.gnugrep pkgs.iproute2 pkgs.networkmanager config.services.firewalld.package ];
       script = ''
         set -euo pipefail
+        usable=0
         for interface in ${trustedInterfacesArgs}; do
-          ip link show "$interface" >/dev/null
-          ip -o address show dev "$interface" scope global | grep . >/dev/null || {
-            echo "Trusted interface $interface has no global address." >&2
-            exit 1
+          # An unplugged second port must not close the NAS on the first one.
+          ip -o address show dev "$interface" scope global 2>/dev/null | grep . >/dev/null || {
+            echo "Trusted interface $interface has no global address; it is not in use." >&2
+            continue
           }
           connection="$(${nmcli} -g GENERAL.CONNECTION device show "$interface")"
           [[ -n "$connection" && "$connection" != "--" ]] || {
@@ -206,12 +220,14 @@ in
             echo "Trusted interface $interface is assigned to $current_zone instead of ${zone}." >&2
             exit 1
           }
+          usable=$((usable + 1))
         done
+        (( usable > 0 )) || { echo "No trusted interface has an address yet." >&2; exit 1; }
 
         ${requiredRuleChecks}
         while IFS= read -r other_zone; do
           [[ -n "$other_zone" && "$other_zone" != ${lib.escapeShellArg zone} ]] || continue
-          ${staleRuleChecks}
+          ${otherZoneWarnings}
         done < <(${firewallCmd} --get-active-zones | ${pkgs.gawk}/bin/awk '/^[^[:space:]]/ { print $1 }')
       '';
     };

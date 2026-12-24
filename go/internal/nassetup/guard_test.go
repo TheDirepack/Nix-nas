@@ -25,7 +25,6 @@ func TestCompletedFirstRunGuard(t *testing.T) {
 		block   bool
 	}{
 		{"complete state", map[string]any{"schemaVersion": 2, "status": "complete"}, nil, false, true},
-		{"unverified state", map[string]any{"schemaVersion": 2, "status": "complete-unverified"}, nil, false, true},
 		{"completed journal without state", nil, complete(), false, true},
 		{"completed journal other workflow", nil, complete(func(d map[string]any) { d["workflow"] = "other-workflow" }), false, true},
 		{"completed journal missing workflow", nil, complete(func(d map[string]any) { delete(d, "workflow") }), false, true},
@@ -277,7 +276,7 @@ func TestCompletedStateRequiresAcknowledgementAndMatchingPlan(t *testing.T) {
 	_, err := f.s.FirstRun(f.args)
 	mustErr(t, err, "acknowledge manual recovery")
 	writeJSON(t, f.s.Cfg.JournalPath, journalDocument("running", ""))
-	f.args.ConfirmPlanDigest = mustDigest("b")
+	mustOK(t, os.WriteFile(f.args.Config, []byte(strings.Replace(testConfig, `"createPool":false`, `"createPool":false,"ashift":13`, 1)), 0o600))
 	_, err = f.s.FirstRun(f.args)
 	mustErr(t, err, "different plan")
 }

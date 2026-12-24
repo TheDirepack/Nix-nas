@@ -6,8 +6,8 @@
 |---|---|---|
 | Options | `modules/nas/options/*.nix` | Public appliance configuration contract. |
 | Validation | `modules/nas/config/validation.nix` | Evaluation-time safety assertions. |
-| Core services | `modules/nas/config/systemd-services.nix`, `application-services.nix` | Native upstream applications and appliance units. |
-| Managed Services V2 | `managed-services.nix`, `managed-services-seed-v2.nix`, `managed-services-helpers.nix`, `managed-services-lifecycle.nix`, `managed-services-authentik-blueprint.nix`, `managed-services-backup-profile.nix`, `managed-services-generations.nix`, `managed-services-network-platform.nix`, `managed-services-transactions.nix` (all under `modules/nas/config/`) | Single complete V3 seed (baseline + operations + backup + platform), seed-once bootstrap, finite reconciliation; no continuous regeneration. Shared helpers (`daemon`, `job`, `portListener`, etc.) live once in `managed-services-helpers.nix`; generations, transactions, backup, network, and blueprint fragments are split per concern but aggregated in the seed. |
+| Core services | `modules/nas/config/systemd-services.nix`, `application-services.nix`, `vaultwarden-identity.nix` | Native upstream applications and appliance units. |
+| Managed Services V2 | `managed-services.nix`, `managed-services-seed-v2.nix`, `managed-services-lifecycle.nix`, `managed-services-authentik-blueprint.nix`, `managed-services-backup-profile.nix`, `managed-services-generations.nix`, `managed-services-network-platform.nix`, `managed-services-transactions.nix` (all under `modules/nas/config/`) | V3 seed with the shipped applications only (CopyParty, Syncthing, Vaultwarden, UPS web interface), seed-once bootstrap, finite reconciliation; no continuous regeneration. Generations, transactions, backup, network, and blueprint fragments are split per concern. The appliance's own timers are in `schedules.nix`, its own pages in `modules/nas/internal/appliance-pages.nix`. |
 | Proxy/auth | `modules/nas/config/reverse-proxy.nix`, `caddy-bootstrap.nix`, `modules/nas/internal/caddy-helpers.nix`, `go/cmd/nas-v2/caddy.go` | Caddy + Authentik trusted-header and request-time authorization boundary. `caddy-bootstrap.nix` selects the Authentik-gated first-start routes before setup, Authentik sign-in plus the `nas_admin`-gated `/unlock/` page after setup while secrets are inactive (falling back to a static notice when Authentik is down), and the managed configuration after activation; app routes are data in the desired state, not Caddy branches. |
 | Storage | `modules/nas/config/storage-monitoring.nix`, `modules/nas/internal/zfs-tools.nix`, `modules/nas/internal/backup-policy.nix` | ZFS, snapshots, restore verification, replication, and Restic integration. `backup-policy.nix` is the one repository/readiness policy shared by validation, the Restic units, and `nas-backup-status`. |
 | Observability | `modules/nas/config/observability.nix`, `alertmanager-ntfy.nix`, `go/cmd/nas-alertmanager-ntfy-config/` | VictoriaMetrics, Telegraf, vmalert, upstream Alertmanager, optional Grafana/ntfy bridge and runtime credentials. |
@@ -17,7 +17,7 @@
 
 `modules/nas/internal/default.nix` merges internal contexts with duplicate-name detection. New helpers should stay local unless multiple configuration modules consume them.
 
-Managed Services V2 has one mutable desired-state authority: the directory `/var/lib/nas-control/services/` with one YAML file per application (one revision covers the exact bytes of all files). `JSON Schema` at `/etc/nas-control/managed-services-v3.schema.json` is the structural/UI contract. The baseline, operation, backup, and platform declarations are all aggregated into `managed-services-seed-v2.nix` with shared data/helper definitions in `managed-services-helpers.nix` (imported, not duplicated); the restic timer override and native-dump services live beside the Restic service in `storage-monitoring.nix`. `features.json` is gone.
+Managed Services V2 has one mutable desired-state authority: the directory `/var/lib/nas-control/services/` with one YAML file per application (one revision covers the exact bytes of all files). `JSON Schema` at `/etc/nas-control/managed-services-v3.schema.json` is the structural/UI contract. The shipped applications are declared in `managed-services-seed-v2.nix`; the database dumps for the recovery backup are beside the Restic service in `storage-monitoring.nix`.
 
 ## Appliance services
 
@@ -42,7 +42,7 @@ Managed Services V2 has one mutable desired-state authority: the directory `/var
 | `go/internal/nascommon`, `naslog`, `opjournal`, `syncthing`, `setupconfig`, `privfile` | Shared identity policy and subprocess helpers, log redaction, operation journal, Syncthing device validation, setup schema/first-start request validation, and the checked reader of private request and secret files | package tests |
 | `go/internal/v2spec` | YAML 1.2 parsing (rejects empty/null), V3 schema validation, normalization, semantic validation, and effective-state compilation | `appliance_test.go` |
 | `go/internal/v2store` | Desired-state authority: snapshots, revision, lock, atomic replacement of one or several files, and distribution of a document over application files | `v2store/store_test.go`, `test_v2_history.py` |
-| `go/cmd/nas-v2/bootstrap.go` | Seed-once: validates the complete V3 seed and creates the application files in one step; adopts a former one-file authority | `test_v2_bootstrap.py` |
+| `go/cmd/nas-v2/bootstrap.go` | Seed-once: validates the complete V3 seed and creates the application files in one step | `test_v2_bootstrap.py` |
 | `go/internal/v2spec/compile.go`, `go/cmd/nas-v2/apply_budget.go` | Deterministic plans and dependency-derived apply deadlines | `test_v2_plan_apply.py`, `test_v2_apply_budget.py` |
 | `go/cmd/nas-v2/main.go`, `apply.go`, `apply_projection.go` | Multicall dispatch, offline compilation, and locked reconciliation | `test_v2_native_apply.py`, `test_v2_boundary.py` |
 | `go/cmd/nas-v2/control.go`, `go/cmd/nas-v2/editor.go` | Finite status/document/edit/reconcile API, revision-safe CAS (sha256), comment-preserving atomic edits | `test_v2_editor.py`, `test_v2_revision.py` |
@@ -109,15 +109,15 @@ Pure Cockpit API and view-model behavior has direct Node coverage. JSX component
 
 ## Managed Services file transactions
 
-`go/cmd/nas-v2/` provides the Go multicall binary. The installed systemd unit invokes `nas-v2 apply` by Nix store path. The command holds the desired-state flock from reading the source through storage preparation, staging, and generation publication. It calls `go/internal/v2apply/` in-process for file replacement and removal, read-back verification, directory sync, and direct-output rollback.
+`go/cmd/nas-v2/` provides the Go multicall binary. The installed systemd unit invokes `nas-v2 apply` by Nix store path. The command holds the desired-state flock from reading the source through storage preparation, staging, and generation publication. It calls `go/internal/v2apply/` in-process to create the storage directories and to write the files of a new generation. It never replaces a file.
 
-The reconciler discards a failed unpublished candidate and leaves the current generation selected. Direct output restores prior file contents and modes on handled errors. If restoration fails, the error names the affected path and any retained recovery copy. Interruption during a direct-output write can require reapplying the desired document.
+The reconciler discards a failed candidate and leaves the current generation selected.
 
 ## KeePass control plane
 
 - `go/cmd/nas-secrets/`, `go/internal/nassecrets/` and `go/internal/txn/` own secret activation, protected-stack restart, and rollback.
-- `go/cmd/nas-keepass-setup/` and `go/internal/setupkp/` own KDBX verification and creation. The Go secret package owns strength checks and scrypt verification, including the legacy migration check called by the setup worker.
-- `modules/nas/internal/secret-tools.nix` packages the three commands and generates the activation configuration from Nix options.
+- `go/internal/setupkp/` owns KDBX verification and creation for the setup worker. The Go secret package owns strength checks and scrypt verification.
+- `modules/nas/internal/secret-tools.nix` packages the commands and generates the activation configuration from Nix options.
 - `go/internal/stateio/` is the library behind `nasstate`: extraction writes, HMAC and payload digest verification, and per-authority replace/remove, linked into `nas-state` with its Gobra job intact.
 
 ## Validation
@@ -126,7 +126,7 @@ The reconciler discards a failed unpublished candidate and leaves the current ge
 - `scripts/validate-structure.py`: generic repository shape/version checks.
 - `scripts/validate-repository-data.py`: JSON/TOML/schema checks.
 - `tests/test_contract_*.py`: cross-file architecture and security contracts.
-- `tests/test_browser_authz.py`, `tests/browser/authz.py`, `tests/browser/first-run-wizard.py`, `tests/vm/guest-test.sh`: browser authorization, no-direct-Cockpit, GUI first-start, and locked-boot recovery checks.
+- `tests/browser/authz.py`, `tests/browser/first-run-wizard.py`, `tests/vm/guest-test.sh`: browser authorization, no-direct-Cockpit, GUI first-start, and locked-boot recovery checks.
 - `tests/test_v2_*.py`: V3 compiler, adapter, reconciliation, resource, session, and authority contracts.
 - `scripts/qemu-test.sh`: native NixOS tests and full ISO install/reboot test.
 - `scripts/gobra-check.sh` runs every Gobra job (`go/**/gobra.json`) and its negative controls in CI shards; the contracts are the `// @` annotations in each verified package and the trusted stubs are under `go/verification/`. See [gobra-requirements.md](gobra-requirements.md).
@@ -134,9 +134,8 @@ The reconciler discards a failed unpublished candidate and leaves the current ge
 ## Top-level data and specification directories
 
 - `schemas/`: cross-process JSON schemas; `managed-services-v3.schema.json` is the V2 structural contract installed at `/etc/nas-control/`.
-- `spec/managed-services/`: the consolidated Managed Services V2 specification (README authority, examples, and the mirrored schema copy kept byte-identical by `test_v2_reference.py`).
+- `spec/managed-services/`: the consolidated Managed Services V2 specification (README authority and examples).
 - `authentik/blueprints/`: repository-owned Authentik blueprints layered into the immutable runtime blueprint bundle.
-- `policy/mkforce-allowlist.json`: the reviewed `lib.mkForce` allowlist validated by preflight.
 - `installation/`: operator-facing disk-formatting examples (Disko) and pool layout guidance.
 - `setup/`: first-run configuration examples plus the committed first-run wizard bundle (`setup/first-run-wizard/`).
 - `web/locked/`: static fallback notice (no scripts, forms, or proxied routes); `web/unlock/`: the gated unlock page (same-origin script only).

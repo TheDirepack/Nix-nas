@@ -2,7 +2,6 @@
 
 let
   inherit (nasInternal)
-    authentikPackage
     authentikDataDir
     bootstrapAuthentikCredentialDir
     bootstrapAuthentikDataDir
@@ -26,6 +25,7 @@ let
     cockpitZfsPlugin
     cfg
     copypartyDataDir
+    copypartyMountRoot
     copypartyUserConfigDir
     siteOrigin
     nasCockpitApi
@@ -40,7 +40,6 @@ let
     syncthingGuiPort
     vaultwardenBackupDir
     vaultwardenDataDir
-    vaultwardenLegacyBackupDir
     vaultwardenOidcAuthority
     vaultwardenOidcClientId
     vaultwardenPort
@@ -77,6 +76,14 @@ let
     AUTHENTIK_ENV = "production";
     HOME = authentikDataDir;
   };
+  # `ak migrate` runs only the Django migrations. A new database also needs the
+  # tables of Authentik's own system migrations, which this module runs first.
+  # Only the launcher's environment is needed, so reuse it with another command.
+  authentikMigrate = pkgs.runCommand "nas-authentik-migrate" { } ''
+    sed 's|^exec .*|exec python -m lifecycle.migrate|' ${pkgs.authentik}/bin/ak >"$out"
+    grep -qx 'exec python -m lifecycle.migrate' "$out"
+    chmod +x "$out"
+  '';
   authentikServiceConfig = {
     User = "authentik";
     Group = "authentik";
@@ -97,38 +104,22 @@ let
     Restart = "on-failure";
     RestartSec = "2s";
   };
-  # cockpit's Python bridge dies on sd_bus_attach_event returning EINVAL
-  # (libsystemd variant mismatch under Nix); upstream only tolerates EBUSY.
-  # Patch the installed bridge after Cockpit has copied it into site-packages.
-  # Tolerating EINVAL turns a fatal shared-session crash into a per-channel
-  # error, keeping the Authentik-gated session alive.
-  cockpitPatched = pkgs.cockpit.overrideAttrs (old: {
-    patches = (old.patches or [ ]) ++ [
-      ../../../cockpit/patches/cockpit-frame-ancestors.patch
-      ../../../cockpit/patches/cockpit-error-csp.patch
-      ../../../cockpit/patches/cockpit-dbus-readiness.patch
-      ../../../cockpit/patches/cockpit-default-bus-cache.patch
-    ];
-    postFixup =
-      (old.postFixup or "")
-      + ''
-        dbus_py="$(find "$out/lib" -path '*/site-packages/cockpit/channels/dbus.py' -type f -print -quit)"
-        test -n "$dbus_py"
-        substituteInPlace "$dbus_py" \
-          --replace-fail 'if err.errno != errno.EBUSY:' 'if err.errno not in (errno.EBUSY, errno.EINVAL):'
-      '';
-  });
-
   # systemd passes the permissioned Unix listener to the service main process.
   # A supervisor shell would make LISTEN_PID refer to the shell, so cockpit-ws
   # would not see the inherited socket and would fall back to binding
   # 0.0.0.0:9090. Starting the binary directly keeps LISTEN_PID correct, and
   # Restart=always still respawns ws (and therefore the local-session bridge).
-  cockpitWebService = "${cockpitPatched}/libexec/cockpit-ws";
+  cockpitWebService = "${pkgs.cockpit}/libexec/cockpit-ws";
+  # When the bridge dies, cockpit-ws keeps running and shows its own password
+  # page, which nobody can use here. Ending cockpit-ws lets systemd start both.
+  cockpitSharedBridge = pkgs.writeShellScript "nas-cockpit-shared-session" ''
+    ${pkgs.cockpit}/bin/cockpit-bridge
+    kill -TERM "$PPID"
+  '';
   cockpitWebServiceArgs = [
     "--no-tls"
     "--local-session"
-    "${cockpitPatched}/bin/cockpit-bridge"
+    "${cockpitSharedBridge}"
   ];
 
   # Expects $target to hold the control-plane root. Releases before the
@@ -184,6 +175,22 @@ let
     unset outpost_token
     ${pkgs.coreutils}/bin/mv -f -T -- "$temporary" ${authentikOutpostCredentialDir}/environment
   '';
+  # Not in the editable CopyParty files: the options must be able to take the
+  # anonymous access back.
+  tftpVolume = pkgs.writeText "nas-tftp.conf" ''
+    [/tftp]
+      ${copypartyMountRoot}/tftp
+      accs:
+        # CopyParty evaluates TFTP as anonymous `*`.
+        ${if cfg.tftp.writable then "rw" else "r"}: *
+      flags:
+        noidx: .*
+        nohtml
+        no-readme
+        no-logues
+        chmod_f: 660
+        chmod_d: 770
+  '';
 in
 {
   config = {
@@ -201,7 +208,7 @@ in
         cockpitNasPlugin
       ]
       ++ lib.optional cfg.virtualization.enable pkgs.cockpit-machines
-      ++ lib.optional (cfg.scheduler.backend == "cockpit-scheduler" && cfg.scheduler.package != null) cfg.scheduler.package;
+;
       # Caddy's /cockpit route on the appliance site is the only way in.
       allowed-origins = [ siteOrigin ];
       settings.WebService = {
@@ -228,20 +235,27 @@ in
       };
     };
 
+    users.users.root.linger = true;
     systemd.services.nas-cockpit-sso = {
       description = "Cockpit web service behind the Caddy Authentik gate";
       # The shared superuser bridge resolves every cockpit.spawn() command on
       # this PATH, not the system profile.
       path = [ nasCockpitApi nasManagedServicesControl nasSecrets ];
       wantedBy = [ "multi-user.target" ];
-      after = [ "nas-first-start.service" "nas-cockpit-sso.socket" ];
-      requires = [ "nas-first-start.service" "nas-cockpit-sso.socket" ];
+      after = [ "nas-first-start.service" "nas-cockpit-sso.socket" "user@0.service" ];
+      wants = [ "user@0.service" ];
+      requires = [ "nas-cockpit-sso.socket" ]
+        ++ lib.optional cfg.firstStart.enable "nas-first-start.service";
       # NixOS activation restarts first-start while switching generations;
       # propagate that restart so the shared Cockpit bridge is not left dead.
       partOf = [ "nas-first-start.service" ];
       # The shared bridge runs unauthenticated-by-design behind the Caddy
       # Authentik gate; it needs a writable HOME for agent/ssh state.
       environment.HOME = "/var/lib/nas-cockpit-sso";
+      # Cockpit pages open the session bus. Without one the bridge crashes at
+      # the second attempt, and the browser shows "Disconnected".
+      environment.XDG_RUNTIME_DIR = "/run/user/0";
+      environment.DBUS_SESSION_BUS_ADDRESS = "unix:path=/run/user/0/bus";
       serviceConfig = {
         Sockets = [ "nas-cockpit-sso.socket" ];
         # Fail closed if Cockpit loses its activation FD: it must never
@@ -253,17 +267,11 @@ in
         # prompt; restarting ws respawns the local session within seconds.
         Restart = "always";
         RestartSec = "2s";
-        NoNewPrivileges = true;
-        PrivateTmp = true;
-        ProtectSystem = "strict";
-        ProtectHome = true;
+        # No filesystem or address-family sandbox: the superuser bridge, Terminal, Files and
+        # service edits inherit it, and a bridge that can start any unit is not
+        # contained by one. The Authentik gate is the boundary.
         StateDirectory = "nas-cockpit-sso";
         StateDirectoryMode = "0700";
-        ReadOnlyPaths = [ "/var/lib/nas-setup/state.json" ];
-        # The superuser bridge inherits this sandbox; nas-cockpit-api opens the
-        # shared operation lock for admission and coordinator snapshots.
-        ReadWritePaths = [ "/var/lib/nas-cockpit-sso" "/run/nas-operations" ];
-        RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" ];
       };
     };
     systemd.services.nas-setup-api = {
@@ -395,10 +403,7 @@ in
       "d ${syncthingConfigDir} 0700 syncthing copyparty -"
       "L+ /var/lib/syncthing - - - - ${syncthingDataDir}"
       "d ${vaultwardenDataDir} 0700 vaultwarden vaultwarden -"
-      # Existing desired-state documents still bind this directory.
-      "d ${vaultwardenLegacyBackupDir} 0700 vaultwarden vaultwarden -"
       "L+ /var/lib/${if lib.versionOlder config.system.stateVersion "24.11" then "bitwarden_rs" else "vaultwarden"} - - - - ${vaultwardenDataDir}"
-      "L+ /var/backup/vaultwarden - - - - ${vaultwardenLegacyBackupDir}"
       "d ${copypartyDataDir} 0750 copyparty copyparty -"
       "d ${copypartyDataDir}/shares 2770 copyparty copyparty -"
       "L+ /var/lib/copyparty - - - - ${copypartyDataDir}"
@@ -433,7 +438,7 @@ in
         RemainAfterExit = true;
         Restart = "on-failure";
         ExecStartPre = "${pkgs.coreutils}/bin/mkdir -p ${authentikDataDir}/data";
-        ExecStart = "${authentikPackage}/bin/ak migrate";
+        ExecStart = authentikMigrate;
         # An interrupted squashed migration leaves a schema that no later run
         # can repair. A stop therefore waits for the migration to finish:
         # SIGCONT does nothing to a running process, and PostgreSQL, ordered
@@ -452,7 +457,7 @@ in
         RuntimeDirectory = "authentik-worker";
         RuntimeDirectoryMode = "0750";
         ExecStartPre = "${pkgs.coreutils}/bin/mkdir -p ${authentikDataDir}/data";
-        ExecStart = "${authentikPackage}/bin/ak worker";
+        ExecStart = "${pkgs.authentik}/bin/ak worker";
       };
     };
     systemd.services.authentik = {
@@ -475,7 +480,7 @@ in
         AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];
         CapabilityBoundingSet = [ "CAP_NET_BIND_SERVICE" ];
         ExecStartPre = "${pkgs.coreutils}/bin/mkdir -p ${authentikDataDir}/data";
-        ExecStart = "${authentikPackage}/bin/ak server";
+        ExecStart = "${pkgs.authentik}/bin/ak server";
         # The server and worker each run Authentik's startup migration check,
         # serialized on a database lock; on slow CPUs that alone has taken
         # three minutes before the server listens.
@@ -503,7 +508,6 @@ in
         i = "unix:660:copyparty:/run/copyparty/http.sock";
         hist = "/var/cache/copyparty";
         "dav-auth" = true;
-        "vol-or-crash" = true;
         "no-robots" = true;
         "no-html" = true;
         "idp-h-usr" = "Remote-User";
@@ -525,14 +529,16 @@ in
         "idp-store" = 3;
       } // lib.optionalAttrs cfg.tftp.enable {
         tftp = cfg.tftp.internalPort;
-        # The HTTP endpoint is intentionally Unix-socket-only. TFTP is a
-        # separate UDP listener, so bind it to loopback explicitly instead of
-        # inheriting the Unix socket and silently disabling TFTP.
-        "tftp-i" = "127.0.0.1";
+        # The firewall redirects the public port to this one at the address of
+        # the LAN interface; a listener on loopback gets nothing. The port
+        # itself stays closed.
+        "tftp-i" = "0.0.0.0";
         "tftp-pr" = "${toString cfg.tftp.responsePortStart}-${toString cfg.tftp.responsePortEnd}";
       };
       globalExtraConfig = ''
         % ${copypartyUserConfigDir}
+      '' + lib.optionalString cfg.tftp.enable ''
+        % ${tftpVolume}
       '';
       accounts = { };
       groups = { };
@@ -582,7 +588,7 @@ in
         SSO_ALLOW_UNKNOWN_EMAIL_VERIFICATION = false;
         SSO_AUTHORITY = vaultwardenOidcAuthority;
         SSO_CLIENT_ID = vaultwardenOidcClientId;
-        SSO_SCOPES = "profile email groups offline_access";
+        SSO_SCOPES = "profile email offline_access";
         SSO_PKCE = true;
         SSO_AUTH_ONLY_NOT_SESSION = false;
         SSO_CLIENT_CACHE_EXPIRATION = 600;
@@ -606,9 +612,13 @@ in
       after = [ "nas-zfs-mount-guard.service" ];
       unitConfig.RequiresMountsFor = [ cfg.zfsRoot syncthingDataDir ];
     };
+    # Vaultwarden reads the hosts file but not mDNS, and it calls Authentik at
+    # the public name.
+    networking.hosts = lib.mkIf cfg.vaultwarden.enable { "127.0.0.1" = [ cfg.identity.publicHost ]; };
     systemd.services.vaultwarden = lib.mkIf cfg.vaultwarden.enable {
       requires = [ "nas-zfs-mount-guard.service" ];
-      after = [ "nas-zfs-mount-guard.service" ];
+      wants = [ "authentik.service" ];
+      after = [ "nas-zfs-mount-guard.service" "authentik.service" ];
       unitConfig.RequiresMountsFor = [ cfg.zfsRoot vaultwardenDataDir ];
       serviceConfig.StateDirectory = lib.mkForce "";
       serviceConfig.ReadWritePaths = [ vaultwardenDataDir ];
@@ -647,7 +657,11 @@ in
             '.username | strings | select(test("\\A[a-z_][a-z0-9_-]{0,31}\\z"))' \
             /var/lib/nas-setup/local-administrator.json)"
         fi
-        ${pkgs.coreutils}/bin/id -u "$secret_owner" >/dev/null
+        # A restored state names an account that the new system disk lacks.
+        if ! ${pkgs.coreutils}/bin/id -u "$secret_owner" >/dev/null 2>&1; then
+          echo "The administrator $secret_owner has no account on this system; root owns the secrets directory." >&2
+          secret_owner=root
+        fi
         ${pkgs.coreutils}/bin/install -d -m 0750 -o authentik -g authentik "$target/authentik"
         ${pkgs.coreutils}/bin/install -d -m 0700 -o postgres -g postgres "$target/postgresql"
         ${pkgs.coreutils}/bin/install -d -m 0700 -o "$secret_owner" -g users "$target/nas-secrets"
@@ -679,6 +693,11 @@ in
           ${pkgs.coreutils}/bin/ln -s "$target/$name" "$link_root/$name"
         done
         ${pkgs.coreutils}/bin/install -d -m 0750 -o root -g authentik /run/nas-authentik
+        # An update can run this unit again on an unlocked appliance. Activation
+        # already selected the credentials that Authentik uses.
+        if [[ -e ${lib.escapeShellArg "${secretRoot}/ready"} && -e ${lib.escapeShellArg authentikRuntimeEnvironmentFile} ]]; then
+          exit 0
+        fi
         ${pkgs.coreutils}/bin/rm -f -- \
           ${lib.escapeShellArg authentikRuntimeEnvironmentFile} \
           ${lib.escapeShellArg authentikRuntimeApiTokenFile} \
@@ -731,8 +750,8 @@ in
           exit 0
         fi
         if [[ -e "$environment" ]]; then
-          if [[ ! -e /var/lib/nas-setup/state.json ]] &&
-             ! ${pkgs.gnugrep}/bin/grep -Eq "^AUTHENTIK_BOOTSTRAP_PASSWORD=[[:xdigit:]]{48}$" "$environment"; then
+          # Setup leaves the comment when it retires the password.
+          if ! ${pkgs.gnugrep}/bin/grep -Eq "^(AUTHENTIK_BOOTSTRAP_PASSWORD=[[:xdigit:]]{48}|# bootstrap retired)$" "$environment"; then
             echo "Missing secure first-boot Authentik password; recover locally" >&2
             exit 1
           fi
@@ -751,11 +770,15 @@ in
           bootstrap_password="$(${pkgs.openssl}/bin/openssl rand -hex 24)"
           printf '%s\n' 'AUTHENTIK_BOOTSTRAP_PASSWORD='"$bootstrap_password"
           unset bootstrap_password
-          printf '%s\n' 'AUTHENTIK_BOOTSTRAP_EMAIL=${cfg.identity.bootstrapEmail}'
+          printf '%s\n' ${lib.escapeShellArg "AUTHENTIK_BOOTSTRAP_EMAIL=${cfg.identity.bootstrapEmail}"}
         } > "$temporary"
-        ${pkgs.coreutils}/bin/install -m 0640 -o root -g authentik "$temporary" "$environment"
         printf '%s' "$token" > "$token_file"
         ${pkgs.coreutils}/bin/install -m 0400 -o root -g root "$token_file" ${lib.escapeShellArg "${bootstrapAuthentikCredentialDir}/api-token"}
+        # The environment marks completion, so it comes last and appears whole.
+        ${pkgs.coreutils}/bin/chown root:authentik "$temporary"
+        ${pkgs.coreutils}/bin/chmod 0640 "$temporary"
+        ${pkgs.coreutils}/bin/sync "$temporary" ${lib.escapeShellArg "${bootstrapAuthentikCredentialDir}/api-token"}
+        ${pkgs.coreutils}/bin/mv -f "$temporary" "$environment"
         unset token
       '';
       UMask = "0077";

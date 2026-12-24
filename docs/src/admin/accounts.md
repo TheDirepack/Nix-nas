@@ -20,6 +20,8 @@ When an account already exists, omitted name, email, enabled state, groups, and 
 
 Use `--enabled` or `--disabled` only when you intend to change the account state.
 
+A command that is refused changes nothing. One that stops halfway names the accounts it already changed; correct the cause and repeat it. If setting a password failed, set it again, because Authentik never shows which one is in effect.
+
 ## Grant administrator access
 
 Administrator membership is intentionally explicit:
@@ -46,9 +48,29 @@ Disabling an account:
 - removes reserved NAS administrator and identity-role groups;
 - marks the Authentik account inactive;
 - adds `nas_disabled`;
-- reconciles managed Syncthing state;
+- stops the synchronization of the devices of the account;
 - preserves unrelated custom Authentik groups; and
 - preserves the user's ZFS data.
+
+It does not end the public share links that the user created in CopyParty: they work without a sign-in. Open `/shares/?shares` as an administrator and delete them.
+
+With Vaultwarden, also disable the user in `/vault/admin`: the Bitwarden apps sign in to Vaultwarden itself and not to Authentik. When you delete the account, delete the user there too.
+
+The earlier roles are gone, so name them when you enable the account again:
+
+```bash
+nas-setup account apply --username alice --enabled --group nas_users
+```
+
+## Delete or rename an account
+
+Files belong to the user name, not to the account: whoever gets the name `alice` later also gets the folder `/tank/shares/users/alice`. So:
+
+1. Disable the account and delete its share links, as above.
+2. Move the folder of the user away, or delete it, with `sudo mv` or `sudo rm -r`.
+3. Delete the account in Authentik under **Directory > Users**.
+
+To rename a user, change the user name in Authentik and rename the folder to the new name before that user opens `/shares` again. Syncthing makes new folders for the new name, and the user must accept them on each device.
 
 ## Application capabilities
 
@@ -59,7 +81,7 @@ Disabling an account:
 - `application.syncthing.access`
 - `application.vaultwarden.access`
 
-That list is not the complete seed: each application the seed includes also declares an administrator capability group (`application.copyparty.admin`, `application.syncthing.admin`, `application.vaultwarden.admin`, `application.cockpit.admin`), and any service added to the desired state adds its own names. [Account and permission model](../permissions.md) lists both sets and the routes they satisfy.
+That list is not the complete seed: each application the seed includes also declares an administrator capability group (`application.copyparty.admin`, `application.syncthing.admin`, `application.vaultwarden.admin`), and any service added to the desired state adds its own names. [Account and permission model](../permissions.md) lists both sets and the routes they satisfy.
 
 Assign those groups in Authentik, not through `nas-setup account apply`. The retired `nas_allow_*` and `nas_deny_*` groups are not V2 authorization rules.
 
@@ -76,12 +98,12 @@ Prefer Authentik's UI for normal password changes and MFA recovery. When using N
 ## Revoke an existing console session
 
 Cockpit access grants root-equivalent appliance administration through a
-shared host session. Both `nas_admin` and `application.cockpit.admin` permit
-access. Assign either grant only to trusted NAS administrators.
-Removing a grant, disabling the account, or signing out of Authentik does not
+shared host session. Only members of `nas_admin` have
+access; add only trusted NAS administrators to it.
+Removing the membership, disabling the account, or signing out of Authentik does not
 close an already-open Cockpit WebSocket connection.
 
-For immediate disconnection, first remove the unwanted account's console grants
+For immediate disconnection, first remove the unwanted account from `nas_admin`
 or disable the account, and end its sessions in Authentik. From a trusted local
 console or authorized SSH recovery session, run:
 
@@ -96,4 +118,5 @@ connection does not undo changes or necessarily stop independent jobs.
 Applications served under paths on the same hostname as Cockpit and Authentik
 share their browser origin. Treat those applications as trusted browser code;
 path-specific access groups do not isolate their scripts. Use separate V2
-hostname exposures for applications that need a different browser trust boundary.
+hostname exposures for applications that need a different browser trust boundary;
+those applications sign their users in themselves.

@@ -166,6 +166,12 @@ func TestValidIDMatchesTheServiceGrammar(t *testing.T) {
 	}
 }
 
+func TestNoPipe(t *testing.T) {
+	if !NoPipe("nas_admin") || !NoPipe("") || NoPipe("a|b") {
+		t.Fatal("NoPipe")
+	}
+}
+
 func TestGroupsGrantWholeEntriesOnly(t *testing.T) {
 	const capability, admin = "application.photos.access", "nas_admin"
 	for groups, want := range map[string]bool{
@@ -190,14 +196,6 @@ func TestGroupsGrantWholeEntriesOnly(t *testing.T) {
 	} {
 		if got := GroupsGrant(groups, capability, admin); got != want {
 			t.Errorf("GroupsGrant(%q) = %v, want %v", groups, got, want)
-		}
-	}
-}
-
-func TestAdminGroupOKRefusesWhatSpansEntries(t *testing.T) {
-	for name, want := range map[string]bool{"nas_admin": true, "": false, "a|b": false, "|": false, "a b": true} {
-		if AdminGroupOK(name) != want {
-			t.Errorf("AdminGroupOK(%q) = %v", name, !want)
 		}
 	}
 }

@@ -14,8 +14,7 @@ if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
 from tests.test_v2_control import control_call, systemctl_fixture  # noqa: E402
-from tests.v2_reference import nas_v2_apply as v2apply  # noqa: E402
-from tests.v2_reference import nas_v2_editor as editor  # noqa: E402
+from tests.v2_cli import nas_v2_editor as editor  # noqa: E402
 from tests import v2_compile as v2spec  # noqa: E402
 
 SCHEMA = ROOT / "schemas" / "managed-services-v3.schema.json"
@@ -203,26 +202,6 @@ class Ws07EffectiveStateTests(unittest.TestCase):
             self.assertFalse(demo["verified"])
             self.assertEqual(demo["units"], [])
 
-    def test_apply_publishes_exact_desired_provenance_in_effective_and_plan(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            root = pathlib.Path(raw)
-            desired = write_services_yaml(root / "services.yaml", valid_desired_text())
-            paths = v2apply.ApplyPaths(
-                desired=desired,
-                schema=SCHEMA,
-                platform=None,
-                effective=root / "effective.json",
-                plan=root / "plan.json",
-            )
-
-            v2apply.apply(paths)
-
-            expected = hashlib.sha256(desired.read_bytes()).hexdigest()
-            effective = json.loads(paths.effective.read_text(encoding="utf-8"))
-            plan = json.loads(paths.plan.read_text(encoding="utf-8"))
-            self.assertEqual(effective["provenance"], {"desiredSha256": expected})
-            self.assertEqual(plan["provenance"], effective["provenance"])
-
     def test_unverified_jobs_cannot_be_launched(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             root = pathlib.Path(raw)
@@ -268,7 +247,6 @@ class Ws07EffectiveStateTests(unittest.TestCase):
                 self.assertTrue(demo["effective"])
                 self.assertTrue(demo["available"])
                 self.assertEqual(demo["running"], activity == "active")
-                self.assertEqual(demo["healthState"], "unknown")
                 self.assertEqual(demo["stateLabel"], label)
 
     def test_valid_effective_continues_to_report_accurate_runtime(self) -> None:

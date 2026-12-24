@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -307,50 +306,22 @@ func TestStorageReadinessFailsClosed(t *testing.T) {
 		ready         bool
 	}{{true, true, 0, true}, {true, true, 1, false}, {true, false, 0, false}, {false, false, 0, false}} {
 		s, runner := probe(tc.pool, tc.dataset, tc.mount)
-		if got := s.storageReady(StatusStorageProbeSeconds * time.Second); got != tc.ready {
+		if got := s.storageReady(); got != tc.ready {
 			t.Fatalf("%+v: ready=%v", tc, got)
 		}
 		if tc.pool && tc.dataset {
 			last := runner.calls[len(runner.calls)-1]
-			if !strings.HasSuffix(last.line(), "nas-zfs-mount-check") || last.opts.Timeout != StatusStorageProbeSeconds*time.Second || !last.opts.NoCheck {
+			if !strings.HasSuffix(last.line(), "nas-zfs-mount-check") || last.opts.Timeout != s.Cfg.CommandTimeout || !last.opts.NoCheck {
 				t.Fatalf("mount check must be bounded: %+v", last)
 			}
 		}
 	}
 	s, runner := probe(true, true, 1)
-	if s.storageReady(0) {
+	if s.storageReady() {
 		t.Fatal("a failing mount check is not ready")
 	}
 	if last := runner.calls[len(runner.calls)-1]; hasInfix(last.argv, "--property=RuntimeMaxSec=900") || last.opts.Timeout != s.Cfg.CommandTimeout {
 		t.Fatalf("unbounded probe: %+v", last)
-	}
-}
-
-func TestStorageProofStaysWithinTheStatusDeadline(t *testing.T) {
-	s, runner, _ := newTestSetup(t)
-	runner.handler = func(argv []string, opts RunOpts, _ string) (Completed, error) {
-		return Completed{ReturnCode: 124}, nil
-	}
-	summary := summarize(journalFixture("manual-recovery-required", "storage"))
-	if s.setupJournalBlocker(summary, nil) == "" {
-		t.Fatal("a hung probe must keep the journal blocked")
-	}
-	if got := runner.calls[0].opts.Timeout; got != StatusStorageProbeSeconds*time.Second {
-		t.Fatalf("the pool probe is bounded by %v", got)
-	}
-	runner.calls = nil
-	runner.handler = func(argv []string, opts RunOpts, _ string) (Completed, error) {
-		if argv[0] == "zpool" || argv[0] == "zfs" {
-			return Completed{}, nil
-		}
-		return Completed{ReturnCode: 124}, nil
-	}
-	if s.setupJournalBlocker(summary, nil) == "" {
-		t.Fatal("a hung mount check must keep the journal blocked")
-	}
-	last := runner.calls[len(runner.calls)-1]
-	if !hasInfix(last.argv, "--property=RuntimeMaxSec=12") || last.opts.Timeout != StatusStorageProbeSeconds*time.Second {
-		t.Fatalf("the transient unit must be bounded too: %+v", last)
 	}
 }
 

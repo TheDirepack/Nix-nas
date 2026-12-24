@@ -29,11 +29,9 @@ type backupStorageResource struct {
 type backupAttachment struct{ Resource, Access string }
 
 type backupEffective struct {
-	artifactRelocations map[string]nativeDump
-	stagingRoot         string
-	SchemaVersion       int
-	StorageResources    map[string]backupStorageResource
-	Services            map[string]struct {
+	SchemaVersion    int
+	StorageResources map[string]backupStorageResource
+	Services         map[string]struct {
 		Enabled, Managed *bool
 		Workload         struct{ Kind string }
 		Storage          []backupAttachment
@@ -166,12 +164,6 @@ func (state backupEffective) resolveNativeDump(sourceID string) (*nativeDump, er
 		return nil, fmt.Errorf("native-dump preparation job %q is missing a concrete systemd owner unit", prep.service)
 	}
 	dump := nativeDump{PreparationService: prep.service, PreparationUnit: owner, ArtifactResource: prep.artifact, ArtifactPath: artifactPath}
-	if legacy, ok := state.artifactRelocations[sourceID]; ok && legacy == dump {
-		dump.ArtifactPath, err = backupPath(filepath.Join(state.stagingRoot, sourceID), "relocated native-dump artifact path")
-		if err != nil {
-			return nil, err
-		}
-	}
 	return &dump, nil
 }
 
@@ -257,10 +249,6 @@ func decodeBackupEffective(raw []byte) (backupEffective, error) {
 	var state backupEffective
 	if err := json.Unmarshal(raw, &state); err != nil {
 		return state, err
-	}
-	state.stagingRoot = environmentOr("NAS_V2_BACKUP_STAGING", backupStagingPath)
-	if err := json.Unmarshal([]byte(environmentOr("NAS_V2_BACKUP_ARTIFACT_RELOCATIONS", "{}")), &state.artifactRelocations); err != nil {
-		return state, fmt.Errorf("invalid platform backup artifact relocations: %w", err)
 	}
 	return state, nil
 }

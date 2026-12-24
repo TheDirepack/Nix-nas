@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-const device = "AAAAAAA-BBBBBBB-CCCCCCC-DDDDDDD-EEEEEEE-FFFFFFF-2222222-7777777"
+const device = "AAAAAAA-BBBBBBX-CCCCCCC-DDDDDDR-EEEEEEE-FFFFFFL-2222222-7777777"
 
 func expect(t *testing.T, name string, accepts func(string) bool, good, bad []string) {
 	t.Helper()
@@ -116,10 +116,6 @@ func TestAccountRules(t *testing.T) {
 	}
 	if AnotherAdministrator(nil, "a") || AnotherAdministrator([]string{"a"}, "a") || !AnotherAdministrator([]string{"a", "b"}, "a") {
 		t.Error("AnotherAdministrator is wrong")
-	}
-	if !Cancellable("failed", []string{"complete", "failed"}) || Cancellable("running", nil) ||
-		Cancellable("failed", []string{"complete", "manual-recovery-required"}) {
-		t.Error("Cancellable is wrong")
 	}
 }
 

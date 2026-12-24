@@ -109,6 +109,26 @@ func asList(v any) ([]any, bool) {
 	return out, true
 }
 
+const deviceAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+
+// checked verifies the check character that ends each quarter of a device ID.
+// Syncthing refuses a mistyped ID, and with it every later change of the run.
+func checked(deviceID string) bool {
+	characters := strings.ReplaceAll(deviceID, "-", "")
+	for quarter := range slices.Chunk([]byte(characters), 14) {
+		sum, factor := 0, 1
+		for _, c := range quarter[:len(quarter)-1] {
+			product := factor * strings.IndexByte(deviceAlphabet, c)
+			sum += product/32 + product%32
+			factor = 3 - factor
+		}
+		if quarter[len(quarter)-1] != deviceAlphabet[(32-sum%32)%32] {
+			return false
+		}
+	}
+	return true
+}
+
 // NormalizeDevice validates raw, either a JSON object string or a decoded
 // object, and returns the narrow device shape. "deviceID" takes precedence
 // over the legacy "id" key even when empty.
@@ -140,7 +160,7 @@ func NormalizeDevice(raw any) (Device, error) {
 		return Device{}, err
 	}
 	deviceID = strings.ToUpper(deviceID)
-	if !identityrule.ValidDevice(deviceID) {
+	if !identityrule.ValidDevice(deviceID) || !checked(deviceID) {
 		return Device{}, deviceErrorf("Device ID is not a valid Syncthing device ID")
 	}
 	rawName := object["name"]

@@ -15,11 +15,11 @@
 | CopyParty databases | Shares, sessions, indexes where configured | SQLite-consistent Restic staging |
 | `<zfsRoot>/shares` | User and shared file data | ZFS snapshots and Syncoid; not duplicated by Restic |
 | `/var/lib/syncthing` | Syncthing identity and configuration | Restic |
-| `/var/lib/nas-control` | Feature-mode state | Restic |
+| `/var/lib/nas-control` | Desired state of the applications (`services/`) and its history | Restic |
 | `/var/lib/victoriametrics` | Metrics history | Disposable or protect via dataset/backup policy |
 | `/var/lib/grafana/grafana.db` | Mutable Grafana dashboard/UI state | Restic when enabled |
 | `/var/lib/ntfy-sh` | Notification state | Restic when enabled |
 | `<zfsRoot>/virtual-machines` | VM images | ZFS snapshots/Syncoid |
 | `/boot`, `/etc/nixos`, `/etc/ssh`, machine identity | Boot and reconstruction state | `nas-boot-system` Restic job |
 
-A Restic repository on the same ZFS pool protects against boot-device failure and accidental file loss but not total pool loss. Syncoid or another independent off-pool copy is required for that failure mode.
+A Restic repository on the same ZFS pool protects against accidental changes but not against loss of the pool. When the pool is encrypted it also needs the key from the KeePassXC database, so it helps after a failure of the system disk only if a copy of that file exists elsewhere. Syncoid or another independent off-pool copy is required for that failure mode.

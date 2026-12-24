@@ -493,16 +493,6 @@ func NoPipe(s string) (res bool) {
 	return true
 }
 
-// AdminGroupOK admits an administrator group name that is one entry: nonempty
-// and without the separator. An empty name would match every user with no
-// groups.
-//
-// @ ensures res == (len(admin) > 0 && pipeFree(admin))
-// @ decreases
-func AdminGroupOK(admin string) (res bool) {
-	return len(admin) > 0 && NoPipe(admin)
-}
-
 // OwnCapability extracts id from the capability "application.<service>.<id>"
 // of this very service and refuses anything else. The literal prefix is not
 // visible to the verifier byte by byte, so the absence of "|" is checked on the

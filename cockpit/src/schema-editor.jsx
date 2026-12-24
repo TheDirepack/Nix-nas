@@ -50,6 +50,28 @@ function replaceObjectKey(value, oldKey, newKey) {
   return result;
 }
 
+function NumberInput({id, label, schema, integer, value, onChange}) {
+  // The text is kept while it is not a number, so a field can be cleared and retyped.
+  const [draft, setDraft] = useState(null);
+  return (
+    <TextInput
+      id={id}
+      aria-label={label}
+      type="number"
+      value={draft ?? value ?? ""}
+      min={schema.minimum}
+      max={schema.maximum}
+      step={integer ? 1 : "any"}
+      onChange={(_event, next) => {
+        setDraft(next);
+        const parsed = integer ? Number.parseInt(next, 10) : Number(next);
+        if (next !== "" && Number.isFinite(parsed)) onChange(parsed);
+      }}
+      onBlur={() => setDraft(null)}
+    />
+  );
+}
+
 function ScalarEditor({root, schema, value, onChange, id, label}) {
   const resolved = resolveSchema(root, schema);
   if (Object.hasOwn(resolved, "const")) return <code>{String(resolved.const)}</code>;
@@ -58,12 +80,19 @@ function ScalarEditor({root, schema, value, onChange, id, label}) {
       <FormSelect
         id={id}
         aria-label={label}
-        value={value ?? ""}
+        value={value === undefined ? "" : String(value)}
         onChange={(event) => {
           const option = resolved.enum.find((entry) => String(entry) === event.target.value);
           onChange(option);
         }}
       >
+        {resolved.enum.includes(value) ? null : (
+          <FormSelectOption
+            value={value === undefined ? "" : String(value)}
+            label={value === undefined ? "Not set" : `${value} (unknown value)`}
+            isDisabled
+          />
+        )}
         {resolved.enum.map((entry) => (
           <FormSelectOption key={String(entry)} value={String(entry)} label={String(entry)} />
         ))}
@@ -84,19 +113,13 @@ function ScalarEditor({root, schema, value, onChange, id, label}) {
   }
   if (type === "integer" || type === "number") {
     return (
-      <TextInput
+      <NumberInput
         id={id}
-        aria-label={label}
-        type="number"
-        value={value ?? ""}
-        min={resolved.minimum}
-        max={resolved.maximum}
-        step={type === "integer" ? 1 : "any"}
-        onChange={(_event, next) => {
-          if (next === "") return onChange(undefined);
-          const parsed = type === "integer" ? Number.parseInt(next, 10) : Number(next);
-          onChange(Number.isFinite(parsed) ? parsed : value);
-        }}
+        label={label}
+        schema={resolved}
+        integer={type === "integer"}
+        value={value}
+        onChange={onChange}
       />
     );
   }
@@ -268,6 +291,7 @@ function ObjectEditor({root, schema, value, onChange, path}) {
               path={`${path}.${name}`}
               label={name}
               required={required.has(name)}
+              missing={!present}
             />
             {!required.has(name) ? (
               <Button variant="link" size="sm" onClick={() => setProperty(name, undefined)}>
@@ -369,6 +393,7 @@ function SchemaNode({
   path,
   label,
   required = false,
+  missing = false,
   keyLabel = null,
 }) {
   const resolved = resolveSchema(root, schema);
@@ -383,7 +408,12 @@ function SchemaNode({
   return (
     <fieldset className={`nas-schema-node nas-schema-node--${type}`}>
       <legend>
-        {legend} {required ? <Label isCompact>required</Label> : null}
+        {legend} {required ? <Label isCompact>required</Label> : null}{" "}
+        {missing ? (
+          <Label isCompact color="orange">
+            not set
+          </Label>
+        ) : null}
       </legend>
       {description(active)}
       {options.length ? (

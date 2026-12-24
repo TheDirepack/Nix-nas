@@ -18,9 +18,9 @@ SCHEMA = ROOT / "schemas" / "managed-services-v3.schema.json"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-from tests.v2_reference import nas_v2_libvirt as libvirt  # noqa: E402
+from tests.v2_cli import nas_v2_libvirt as libvirt  # noqa: E402
 from tests import v2_compile as v2  # noqa: E402
-from tests.v2_reference import nas_v2_systemd_native as systemd_native  # noqa: E402
+from tests.v2_cli import nas_v2_systemd_native as systemd_native  # noqa: E402
 
 systemd = systemd_native
 
@@ -207,12 +207,13 @@ class V2LibvirtTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(commands, ["create /run/demo.xml"])
 
-    def test_stop_times_out_without_force_destroy(self):
+    def test_stop_powers_off_only_after_the_time_limit(self):
         result, commands = self.run_vm("vm-stop")
-        self.assertEqual(result.returncode, 2)
-        self.assertIn("did not shut down gracefully", result.stderr)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("did not shut down within 1 seconds", result.stderr)
         self.assertEqual(commands[:2], ["domstate demo", "shutdown demo"])
-        self.assertTrue(all(command == "domstate demo" for command in commands[2:]))
+        self.assertTrue(all(command == "domstate demo" for command in commands[2:-1]))
+        self.assertEqual(commands[-1], "destroy demo")
 
     def test_option_shaped_domain_is_rejected_before_invoking_virsh(self):
         result, commands = self.run_vm("vm-stop", domain="--help")
@@ -272,13 +273,6 @@ grep -qx '<domain><name>demo</name></domain>' "$1"
                     systemd_analyze_bin="systemd-analyze",
                     virt_xml_validate_bin=str(validator),
                 )
-
-    def test_nix_runtime_module_pins_libvirt_tools(self):
-        module = (ROOT / "modules/nas/config/managed-services.nix").read_text(encoding="utf-8")
-        self.assertIn('NAS_V2_VIRSH_BIN = "${pkgs.libvirt}/bin/virsh";', module)
-        self.assertIn('NAS_V2_VIRT_XML_VALIDATE_BIN = "${pkgs.libvirt}/bin/virt-xml-validate";', module)
-        self.assertNotIn('"--virsh-bin"', module)
-        self.assertNotIn('"--virt-xml-validate-bin"', module)
 
 
 if __name__ == "__main__":

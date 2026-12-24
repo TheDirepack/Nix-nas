@@ -21,10 +21,10 @@ export const RecoveryAlert = ({ title, message, onRefresh, status }) => (
   </Alert>
 );
 
-const SetupNotice = ({ plan, onRefresh }) => {
+const SetupNotice = ({ plan, idle, onRefresh }) => {
   const recovery = recoveryNotice(plan);
   if (recovery) return <RecoveryAlert {...recovery} onRefresh={onRefresh} />;
-  const interrupted = interruptedNotice(plan);
+  const interrupted = idle ? interruptedNotice(plan) : null;
   if (interrupted) {
     return (
       <Alert variant="info" isInline title={interrupted.title} className="nas-setup-notice" id="wizard-setup-resume">

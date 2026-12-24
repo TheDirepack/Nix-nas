@@ -116,6 +116,15 @@ func TestApplyBudgetPreviousGenerationSharesTheBudget(t *testing.T) {
 		current.DesiredSHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(document))) {
 		t.Fatalf("previous generation not charged: initial %+v current %+v", initial, current)
 	}
+	for _, broken := range []string{"services: {demo: : }\n", `{"schemaVersion":3,"services":{"demo":[]}}`} {
+		if err := os.WriteFile(desired, []byte(broken), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if budget := read(); budget.TransactionSeconds != guardLimitSeconds || budget.CommandSeconds != 900 ||
+			budget.DesiredSHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(broken))) {
+			t.Fatalf("%s: no guard for a refused document: %+v", broken, budget)
+		}
+	}
 	if err := os.WriteFile(state, []byte(`{"activationTimeoutSeconds":true}`), 0o600); err != nil {
 		t.Fatal(err)
 	}

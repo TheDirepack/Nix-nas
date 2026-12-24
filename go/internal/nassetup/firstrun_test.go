@@ -3,6 +3,7 @@ package nassetup
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,14 +14,10 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/setupkp"
 )
 
-const testConfig = `{"schemaVersion":2,"storage":{"createPool":false},"accounts":[],"services":{"syncthing":"on-demand"},"runPreflight":true}`
-
-var testServiceStatus = `{"ok":true,"schemaVersion":3,"services":[
- {"id":"syncthing","available":true,"allowedModes":["off","on-demand","always"],"requestedMode":"on-demand"},
- {"id":"copyparty","available":true,"allowedModes":["off","always"],"requestedMode":"always"}]}`
+const testConfig = `{"schemaVersion":2,"storage":{"createPool":false},"accounts":[]}`
 
 // applianceRunner simulates the host well enough for a complete first run:
-// every command succeeds, install copies files, and the catalog answers.
+// every command succeeds, install copies files.
 func applianceRunner(t *testing.T, s *Setup, runner *fakeRunner) {
 	t.Helper()
 	runner.handler = func(argv []string, opts RunOpts, input string) (Completed, error) {
@@ -39,8 +36,6 @@ func applianceRunner(t *testing.T, s *Setup, runner *fakeRunner) {
 			mustOK(t, os.WriteFile(dst, data, 0o640))
 		case strings.HasSuffix(line, "-- nas-setup-storage"):
 			return ok(`{"createdPool":false,"createdDataset":false}`), nil
-		case strings.Contains(line, "nas-managed-services-control status"):
-			return ok(testServiceStatus), nil
 		case strings.Contains(line, "nas-identity-sync bootstrap-runtime-token"):
 			return secretOutput("runtime-token-0123456789\noutpost-token-0123456789\n"), nil
 		case strings.Contains(line, "nas-identity-sync retire-setup-application"):
@@ -74,13 +69,12 @@ type firstRunFixture struct {
 func newFirstRunFixture(t *testing.T) *firstRunFixture {
 	t.Helper()
 	s, runner, root := newTestSetup(t)
-	s.Cfg.AllowRoot = true
 	applianceRunner(t, s, runner)
 	configPath := filepath.Join(root, "first-run.json")
 	mustOK(t, os.WriteFile(configPath, []byte(testConfig), 0o600))
 	config, err := s.readConfigSource(configPath)
 	mustOK(t, err)
-	digest, err := s.setupPlanDigest(config)
+	digest, err := s.configurationDigest(config)
 	mustOK(t, err)
 	mustOK(t, os.MkdirAll(filepath.Dir(s.Cfg.KeepassDatabase), 0o755))
 	mustOK(t, os.WriteFile(s.Cfg.KeepassDatabase, []byte("kdbx"), 0o600))
@@ -113,7 +107,7 @@ func TestFirstRunRunsEveryPhaseInOrderAndPublishesCompletion(t *testing.T) {
 	f := newFirstRunFixture(t)
 	report, err := f.s.FirstRun(f.args)
 	mustOK(t, err)
-	if report.Status != "complete" || !report.Preflight || report.LocalAdministrator.Username.String() != "nasadmin" || report.Database.Result != "existing" {
+	if report.Status != "complete" || report.LocalAdministrator.Username.String() != "nasadmin" || report.Database.Result != "existing" {
 		t.Fatalf("%+v", report)
 	}
 	journal := readJSON(t, f.s.Cfg.JournalPath)
@@ -124,8 +118,8 @@ func TestFirstRunRunsEveryPhaseInOrderAndPublishesCompletion(t *testing.T) {
 	order := []string{"keepass-database", "bootstrap-authentik-authority", "secret-initialization", "storage", "storage-runtime-preparation",
 		"local-administrator", "identity-database-regeneration", "permanent-authentik-authority", "protected-service-activation",
 		"identity-bootstrap", "identity-runtime-token", "identity-accounts", "setup-application-retirement",
-		"bootstrap-authority-retirement", "bootstrap-linux-retirement", "share-directories", "managed-services-policy",
-		"verification", "preflight", "final-state"}
+		"bootstrap-authority-retirement", "bootstrap-linux-retirement", "share-directories",
+		"verification", "final-state"}
 	var started []float64
 	for _, step := range order {
 		record, ok := steps[step].(map[string]any)
@@ -167,21 +161,10 @@ func TestFirstRunRunsEveryPhaseInOrderAndPublishesCompletion(t *testing.T) {
 	_ = started
 }
 
-func TestFirstRunSkippingPreflightCompletesUnverified(t *testing.T) {
-	f := newFirstRunFixture(t)
-	f.args.SkipPreflight = true
-	report, err := f.s.FirstRun(f.args)
-	mustOK(t, err)
-	if report.Status != "complete-unverified" || report.Preflight || f.runner.find("nas-preflight") != nil {
-		t.Fatalf("%+v", report)
-	}
-}
-
 func TestFirstRunRecoversCompletionWithoutReplayingProvisioning(t *testing.T) {
 	for _, boundary := range []string{"before-state", "after-final-state", "after-journal-complete"} {
 		t.Run(boundary, func(t *testing.T) {
 			f := newFirstRunFixture(t)
-			f.args.SkipPreflight = true
 			original, err := f.s.FirstRun(f.args)
 			mustOK(t, err)
 			journal := readJSON(t, f.s.Cfg.JournalPath)
@@ -201,7 +184,7 @@ func TestFirstRunRecoversCompletionWithoutReplayingProvisioning(t *testing.T) {
 			for range 2 {
 				result, err := f.s.FirstRun(f.args)
 				mustOK(t, err)
-				if result.CompletedAt != original.CompletedAt || result.Status != "complete-unverified" {
+				if result.CompletedAt != original.CompletedAt || result.Status != "complete" {
 					t.Fatalf("recovery produced a different completion: %+v", result)
 				}
 			}
@@ -212,8 +195,7 @@ func TestFirstRunRecoversCompletionWithoutReplayingProvisioning(t *testing.T) {
 				f.runner.findLine("nas-identity-sync apply-accounts") != nil {
 				t.Fatal("recovery replayed provisioning")
 			}
-			if status := readJSON(t, f.s.Cfg.FirstStartStatusPath); status["provisioningComplete"] != true ||
-				status["verification"] != "preflight-skipped" || status["protectedServicesActive"] != true {
+			if status := readJSON(t, f.s.Cfg.FirstStartStatusPath); status["provisioningComplete"] != true {
 				t.Fatalf("completion status = %v", status)
 			}
 		})
@@ -236,7 +218,7 @@ func TestFirstRunCanRetryActivationAfterProvisioningIsComplete(t *testing.T) {
 		t.Fatalf("first run error = %v, want activation failure", err)
 	}
 	if status := readJSON(t, f.s.Cfg.FirstStartStatusPath); status["provisioningComplete"] != true ||
-		status["verification"] != "preflight-passed" || status["protectedServicesActive"] != nil {
+		!strings.Contains(fmt.Sprint(status["message"]), "activation could not be confirmed") {
 		t.Fatalf("activation was reported as confirmed: %v", status)
 	}
 	f.runner.handler, f.runner.calls = fixture, nil
@@ -245,7 +227,7 @@ func TestFirstRunCanRetryActivationAfterProvisioningIsComplete(t *testing.T) {
 	if f.runner.findLine("nas-secrets init") != nil {
 		t.Fatal("retry replayed provisioning")
 	}
-	if status := readJSON(t, f.s.Cfg.FirstStartStatusPath); status["protectedServicesActive"] != true {
+	if status := readJSON(t, f.s.Cfg.FirstStartStatusPath); strings.Contains(fmt.Sprint(status["message"]), "could not be confirmed") {
 		t.Fatalf("activation was not reported: %v", status)
 	}
 }
@@ -354,81 +336,26 @@ func TestPasswordVerifierIsSaltedAndBoundToTheInputs(t *testing.T) {
 	}
 }
 
-func TestFingerprintCarriesNoPasswordMaterialAndTracksExecutionControls(t *testing.T) {
-	s, _, _ := newTestSetup(t)
-	config, err := setupconfig.ParseConfig(testConfig)
-	mustOK(t, err)
+func TestFingerprintBindsTheChoicesButNotTheConfirmations(t *testing.T) {
 	args := FirstRunArgs{CreateDatabase: true}
-	base, err := s.setupFingerprint(config, args)
+	base, err := setupFingerprint(mustDigest("a"), args)
 	mustOK(t, err)
-	again, _ := s.setupFingerprint(config, args)
-	if base != again {
-		t.Fatal("the fingerprint is deterministic")
-	}
 	for name, change := range map[string]func(*FirstRunArgs){
-		"skip preflight": func(a *FirstRunArgs) { a.SkipPreflight = true },
-		"destructive":    func(a *FirstRunArgs) { a.AllowDestructiveStorage = true },
-		"encryption":     func(a *FirstRunArgs) { a.EncryptStorage = true },
-		"database":       func(a *FirstRunArgs) { a.CreateDatabase = false },
-		"devices":        func(a *FirstRunArgs) { a.ConfirmStorageDevice = []string{"/dev/a"} },
+		"encryption": func(a *FirstRunArgs) { a.EncryptStorage = true },
+		"database":   func(a *FirstRunArgs) { a.CreateDatabase = false },
 	} {
 		changed := args
 		change(&changed)
-		if got, _ := s.setupFingerprint(config, changed); got == base {
+		if got, _ := setupFingerprint(mustDigest("a"), changed); got == base {
 			t.Errorf("%s must change the fingerprint", name)
 		}
 	}
-}
-
-func TestVerifiedStorageRetryReconcilesOnlyAHealthyMatchingJournal(t *testing.T) {
-	storage := setupconfig.Storage{CreatePool: true, Devices: []string{"/dev/vdb"}, Topology: "single", Ashift: 12, WipeDevices: true}
-	s, _, _ := newTestSetup(t)
-	writeJSON(t, s.Cfg.JournalPath, journalDocument("manual-recovery-required", "storage", func(d map[string]any) { d["fingerprint"] = "legacy-fingerprint" }))
-	got, err := s.reconcileVerifiedStorageRetry([]string{"current-fingerprint", "legacy-fingerprint"}, storage, false)
-	mustOK(t, err)
-	if got != "current-fingerprint" {
-		t.Fatalf("%q", got)
+	if got, _ := setupFingerprint(mustDigest("b"), args); got == base {
+		t.Error("the configuration must change the fingerprint")
 	}
-	journal := readJSON(t, s.Cfg.JournalPath)
-	record := journal["steps"].(map[string]any)["storage"].(map[string]any)
-	result := record["result"].(map[string]any)
-	if journal["status"] != "reconciled" || journal["fingerprint"] != "current-fingerprint" || record["status"] != "complete" ||
-		result["recoveredAfterVerification"] != true || result["createdPool"] != true || result["createdDataset"] != true {
-		t.Fatalf("%v", journal)
-	}
-	s, runner, _ := newTestSetup(t)
-	runner.handler = func([]string, RunOpts, string) (Completed, error) { return Completed{ReturnCode: 1}, nil }
-	got, err = s.reconcileVerifiedStorageRetry([]string{"fingerprint"}, storage, false)
-	mustOK(t, err)
-	if got != "" {
-		t.Fatal("unhealthy storage reconciles nothing")
-	}
-}
-
-func TestVerifiedStorageRetryMigratesConfirmationAfterALaterFailure(t *testing.T) {
-	s, _, _ := newTestSetup(t)
-	document := journalDocument("failed", "identity-bootstrap", func(d map[string]any) {
-		d["fingerprint"] = "legacy"
-		d["steps"] = map[string]any{
-			"storage":            map[string]any{"status": "complete", "result": map[string]any{"createdPool": true}},
-			"identity-bootstrap": map[string]any{"status": "failed"},
-		}
-	})
-	writeJSON(t, s.Cfg.JournalPath, document)
-	got, err := s.reconcileVerifiedStorageRetry([]string{"current", "legacy"}, setupconfig.Storage{}, false)
-	mustOK(t, err)
-	if got != "current" || readJSON(t, s.Cfg.JournalPath)["fingerprint"] != "current" {
-		t.Fatalf("%q", got)
-	}
-}
-
-func TestVerifiedStorageRetryRejectsAChangedTransaction(t *testing.T) {
-	s, _, _ := newTestSetup(t)
-	writeJSON(t, s.Cfg.JournalPath, journalDocument("manual-recovery-required", "storage", func(d map[string]any) { d["fingerprint"] = "different" }))
-	_, err := s.reconcileVerifiedStorageRetry([]string{"current", "legacy"}, setupconfig.Storage{CreatePool: true}, false)
-	mustErr(t, err, "different first-run-v2")
-	if readJSON(t, s.Cfg.JournalPath)["status"] != "manual-recovery-required" {
-		t.Fatal("the journal must not change")
+	args.AllowDestructiveStorage, args.ConfirmStorageDevice = true, []string{"/dev/a"}
+	if got, _ := setupFingerprint(mustDigest("a"), args); got != base {
+		t.Error("a confirmation is given again on every attempt")
 	}
 }
 
@@ -438,7 +365,7 @@ func TestSetupStateMatchesIgnoresOnlyTimestamps(t *testing.T) {
 	report := setupReport{SchemaVersion: 2, Status: "complete", PlanDigest: mustDigest("a"), CompletedAt: 1, DurationSeconds: 2,
 		Storage:            storageResult{Pool: testPool, Dataset: testDataset},
 		LocalAdministrator: adminReport{Username: mustUser(t, "nasadmin")},
-		IdentityBootstrap:  json.RawMessage(`{"ok":true}`), Services: map[string]string{"demo": "always"}, ShareDirectories: []string{}}
+		IdentityBootstrap:  json.RawMessage(`{"ok":true}`), ShareDirectories: []string{}}
 	if s.setupStateMatches(report) {
 		t.Fatal("an absent state matches nothing")
 	}
@@ -449,7 +376,7 @@ func TestSetupStateMatchesIgnoresOnlyTimestamps(t *testing.T) {
 		t.Fatal("timestamps are volatile")
 	}
 	other := report
-	other.Services = map[string]string{"demo": "off"}
+	other.ShareDirectories = []string{"/tank/shares/users/other"}
 	if s.setupStateMatches(other) {
 		t.Fatal("stable fields must match")
 	}

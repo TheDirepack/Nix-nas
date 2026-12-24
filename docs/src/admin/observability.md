@@ -17,7 +17,7 @@ Telegraf normally runs unprivileged. SMART collection is the deliberate exceptio
 
 ## Dashboards
 
-Grafana is optional and can run on demand. Its declarative VictoriaMetrics datasource points directly to the local VictoriaMetrics service. Nix generates the baseline dashboards. Dashboards created in the Grafana UI remain in Grafana's mutable state.
+Grafana is optional and runs while the NAS is unlocked. Its declarative VictoriaMetrics datasource points directly to the local VictoriaMetrics service. Nix generates the baseline dashboards. Dashboards created in the Grafana UI remain in Grafana's mutable state.
 
 ## Alerts
 
@@ -35,7 +35,7 @@ It does not clear failed units or retry notification publication.
 - **Alerts/status:** `/alerts/`
 - **Grafana:** `/metrics/`
 - **VictoriaMetrics:** `/victoriametrics/`
-- **Notifications:** `/notifications/`
+- **Notifications:** `https://<nas-hostname>:2443/` (`/notifications/` redirects there). ntfy cannot run below a path, so it has its own port, `nas.observability.ntfy.publicPort`. Use this address as the server in the ntfy app.
 
 There is no separate NAS alert-router database or custom deduplication state. Alertmanager owns alert-routing state, and ntfy owns notification-server state.
 

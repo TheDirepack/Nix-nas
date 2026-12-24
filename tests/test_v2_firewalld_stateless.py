@@ -15,7 +15,7 @@ SERVICES = ROOT / "services"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-from tests.v2_reference import nas_v2_network as network  # noqa: E402
+from tests.v2_cli import nas_v2_network as network  # noqa: E402
 
 ZONE = {"kind": "zone", "name": "nv2z0123456789ab", "interface": "nv20123456789a"}
 POLICY = {

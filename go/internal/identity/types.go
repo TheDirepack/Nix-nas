@@ -307,17 +307,6 @@ func (a Attributes) Equal(b Attributes) bool {
 	return true
 }
 
-// Includes reports whether every key of want holds the same value in a.
-func (a Attributes) Includes(want Attributes) bool {
-	for key, value := range want {
-		other, ok := a[key]
-		if !ok || canonicalJSON(other) != canonicalJSON(value) {
-			return false
-		}
-	}
-	return true
-}
-
 func decodeOne(data []byte, out any, strict bool) error {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	if strict {

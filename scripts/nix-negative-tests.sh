@@ -46,7 +46,7 @@ cases=(
   'tests/nixos/invalid/trusted-duplicate.nix|nas.trustedInterfaces must not contain duplicate interface names.'
   'tests/nixos/invalid/zfs-dataset-root.nix|nas.zfsDataset must be a child dataset of nas.zfsPool'
   'tests/nixos/invalid/tftp-privileged-port.nix|nas.tftp.internalPort must be unprivileged'
-  'tests/nixos/invalid/replication-same-dataset.nix|nas.zfsReplication.enable requires a non-empty destination'
+  'tests/nixos/invalid/replication-same-pool.nix|nas.zfsReplication.enable requires a destination on another host or in another pool'
   'tests/nixos/invalid/firewall-without-networking.nix|nas.networking.firewall.enable requires nas.networking.enable.'
   'tests/nixos/invalid/installation-ready-empty-trusted-interfaces.nix|Set nas.trustedInterfaces to the actual LAN interface before installation.'
   'tests/nixos/invalid/installation-ready-zero-host-id.nix|networking.hostId must be a unique stable eight-hex-digit value.'
@@ -59,10 +59,12 @@ cases=(
   'tests/nixos/invalid/backup-renamed-rclone-config-without-repository.nix|nas.backup.rcloneConfigFile is used only for an rclone: repository named by nas.backup.repositoryFile.'
   'tests/nixos/invalid/update-probe-relative.nix|nas.update.externalProbeCommand must start with an absolute executable path'
   'tests/nixos/invalid/auto-update-apply-without-probe.nix|nas.autoUpdate.apply requires nas.update.externalProbeCommand'
+  'tests/nixos/invalid/auto-update-apply-without-signers.nix|nas.autoUpdate.apply requires nas.update.allowedSigners'
 )
 valid_cases=(
   tests/nixos/valid/backup-repository-file.nix
   tests/nixos/valid/backup-local-rollback.nix
+  tests/nixos/valid/security-boundaries.nix
 )
 
 # AllowGroups/DenyGroups wildcard and negation cases are decided by pattern

@@ -28,11 +28,6 @@
           default = "nas-lan";
           description = "Initial firewalld zone assigned to trusted NAS interfaces and NetworkManager connections.";
         };
-        seedDefaults = lib.mkOption {
-          type = lib.types.bool;
-          default = true;
-          description = "Enforce the versioned mandatory firewalld baseline while preserving unrelated administrator additions.";
-        };
       };
     };
 
@@ -100,6 +95,17 @@
           default = 2586;
           description = "Loopback ntfy HTTP port.";
         };
+        publicPort = lib.mkOption {
+          type = lib.types.port;
+          default = 2443;
+          description = "HTTPS port of ntfy on the appliance hostname. ntfy cannot run below a path, so it has its own port, open to the LAN zone.";
+        };
+        upstreamBaseUrl = lib.mkOption {
+          type = lib.types.str;
+          default = "";
+          example = "https://ntfy.sh";
+          description = "Public ntfy server that wakes the iPhone app. It gets a hash of the topic address and the message ID, not the text. Empty contacts nobody; then the iPhone app shows messages late.";
+        };
       };
       thresholds = {
         filesystemWarningPercent = lib.mkOption {
@@ -120,22 +126,5 @@
       };
     };
 
-    scheduler = {
-      backend = lib.mkOption {
-        type = lib.types.enum [ "systemd" "cockpit-scheduler" ];
-        default = "systemd";
-        description = "Scheduling authority. cockpit-scheduler requires a packaged 45Drives plugin and disables duplicate built-in timers.";
-      };
-      package = lib.mkOption {
-        type = lib.types.nullOr lib.types.package;
-        default = null;
-        description = "Optional packaged 45Drives Cockpit Scheduler plugin. Kept explicit until a reproducible Nix package is available.";
-      };
-      seedDefaults = lib.mkOption {
-        type = lib.types.bool;
-        default = true;
-        description = "Import the NAS default snapshot, scrub, SMART, health, and update schedules when Cockpit Scheduler is first enabled.";
-      };
-    };
   };
 }

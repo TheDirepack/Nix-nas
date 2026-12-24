@@ -61,7 +61,7 @@ A new feature should extend an existing authority whenever possible. It should n
 
 ## KeePass runtime
 
-The Go `nas-unlock-api` checks Unix peer credentials and browser authorization before accepting an unlock body. It feeds one password line into `nas-secrets activate-stdin`. The activation command stages a private runtime tree, swaps it into place, and validates the protected stack before committing. The first-start worker calls `nas-keepass-setup` over stdin for KDBX creation and verification, password strength checks, and journal verifier operations.
+The Go `nas-unlock-api` checks Unix peer credentials and browser authorization before accepting an unlock body. It feeds one password line into `nas-secrets activate-stdin`. The activation command stages a private runtime tree, swaps it into place, and validates the protected stack before committing. The first-start worker creates and verifies the KDBX file, checks the password strength and keeps the journal verifier in its own process.
 
 Root activation uses Linux descriptor-relative operations for staging, swapping, and removing transaction trees. It pins parent directories before inspecting or changing their entries. The console path retains the pre-authorized sudo backend when the process runs as the local administrator. Both paths reject an occupied swap destination. The same operation coordinator serializes setup and activation. On browser unlock timeout it forwards SIGTERM and keeps its lock until activation finishes rollback. Forced termination after the grace period cleans up the activation process group.
 
@@ -69,7 +69,7 @@ Root activation uses Linux descriptor-relative operations for staging, swapping,
 
 Authentik authenticates users and owns group membership. Caddy removes client-supplied identity headers, performs forward authentication, and applies generated capability checks at the edge. Applications keep their own native authorization where applicable. Browser visibility is convenience only; server-side policy is the security boundary.
 
-Capability definitions come from V2 `application.<service>.<capability>` objects (generated in the native Authentik blueprint, never assigned by V2) and fail closed when a protected route references an unknown capability. Caddy strips forged `Remote-*` / `X-Authentik-*` headers, forward-authenticates to Authentik, then checks `X-Authentik-Groups` for `nas_admin` or `application.<service>.<capability>`.
+Capability definitions come from V2 `application.<service>.<capability>` objects (generated in the native Authentik blueprint, never assigned by V2) and fail closed when a protected route references an unknown capability. Caddy strips forged `Remote-*` / `X-Authentik-*` headers, forward-authenticates to Authentik, then checks `X-Authentik-Groups` for `nas_admin` or `application.<service>.<capability>`. The appliance's own pages (Cockpit, metrics, alerts) admit only `nas_admin`; they are defined in `modules/nas/internal/appliance-pages.nix`, not in V2.
 
 ## Locked boot and secrets
 

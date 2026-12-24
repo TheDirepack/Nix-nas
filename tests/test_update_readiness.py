@@ -60,6 +60,10 @@ class UpdateApplyAdmissionTests(unittest.TestCase):
         source = (ROOT / "scripts/update-nas.sh").read_text(encoding="utf-8")
         predicate = "(( EUID == 0 ))"
         self.assertEqual(source.count(predicate), 1)
+        # The host checks need a real NAS; test_update_runtime covers them.
+        host_checks = " && health_check; }"
+        self.assertEqual(source.count(host_checks), 1)
+        source = source.replace(host_checks, "; }", 1)
         self.script = self.root / "updater.sh"
         self.script.write_text(source.replace(predicate, "true", 1), encoding="utf-8")
 
@@ -119,16 +123,15 @@ class UpdateApplyAdmissionTests(unittest.TestCase):
         self.assertIn("Persistent deployment requires NAS_UPDATE_EXTERNAL_PROBE_COMMAND_JSON", result.stderr)
         self.assert_no_deployment()
 
-    def test_enabled_application_already_down_refuses_apply_before_build(self) -> None:
+    def test_application_already_down_does_not_stop_the_update(self) -> None:
         result = self.apply(
             probe=[str(self.probe)],
             start_units=["copyparty.service", "syncthing.service"],
             active=["syncthing.service"],
         )
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("not active: copyparty.service", result.stderr)
-        self.assertIn("Refusing to apply", result.stderr)
-        self.assert_no_deployment()
+        self.assertEqual(result.returncode, 99, result.stdout + result.stderr)
+        self.assertIn("already down and are not checked after the update: copyparty.service", result.stderr)
+        self.assertIn("nix", self.calls())
 
     def test_copyparty_turned_off_in_v2_reaches_the_build(self) -> None:
         result = self.apply(

@@ -2,31 +2,24 @@
 
 let
   inherit (nasInternal)
+    adminGroupPattern
+    appliancePages
     authentikOutpostPort
     authentikPort
-    authentikCsp
-    authentikCookieHeaders
+    authentikRoutes
     caddyForwardAuth
+    caddyLog
     cfg
     firstRunWizardStatic
     siteHost
     secretRoot
   ;
-  authentikPathNoSlash = lib.removeSuffix "/" cfg.identity.authentikPath;
   activeCaddyPath = "/run/nas-control/caddy-active.conf";
   inherit (nasInternal) caddyAdminAddress;
   caddyGlobalOptions = ''
 {
   admin ${caddyAdminAddress}
-  log {
-    output file ${config.services.caddy.logDir}/access.log {
-      mode 0640
-      roll_size 100MiB
-      roll_keep 10
-      roll_keep_for 720h
-    }
-    format json
-  }
+  ${caddyLog}
 }
 '';
   caddySiteHeaders = ''
@@ -43,16 +36,18 @@ let
     Cross-Origin-Resource-Policy "same-origin"
   }
 '';
+  # The setup page asks for the same password as the unlock page.
+  wizardCsp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
   lockedNotice = pkgs.runCommand "nas-locked-notice" { } ''
-    install -D -m 0444 ${../../../web/locked/index.html} "$out/share/nas-locked/index.html"
+    for file in index.html member.html; do
+      install -D -m 0444 ${../../../web/locked}/"$file" "$out/share/nas-locked/$file"
+    done
   '';
   unlockPage = pkgs.runCommand "nas-unlock-page" { } ''
     for file in index.html unlock.css unlock.js; do
       install -D -m 0444 ${../../../web/unlock}/"$file" "$out/share/nas-unlock/$file"
     done
   '';
-  # Authentik joins group names with "|" and nothing else.
-  adminGroupPattern = "(^|[|])nas_admin([|]|$)";
   # Completed setup with inactive secrets. Authentik runs on a boot-scoped key
   # so a nas_admin can sign in and submit the KeePass password to
   # nas-unlock-api. Nothing else is proxied; the user and admin interfaces are
@@ -64,34 +59,11 @@ https://${siteHost} {
 ${caddySiteHeaders}
   header Cache-Control "no-store"
 
-  handle ${authentikPathNoSlash} {
-    redir * ${cfg.identity.authentikPath}
-  }
   @authentikInterfaces path ${cfg.identity.authentikPath}if/admin* ${cfg.identity.authentikPath}if/user*
   handle @authentikInterfaces {
     redir * /unlock/ 303
   }
-  @authentikUi path ${cfg.identity.authentikPath}*
-  handle @authentikUi {
-    header ?Content-Security-Policy ${builtins.toJSON authentikCsp}
-    reverse_proxy 127.0.0.1:${toString authentikPort} {
-      ${authentikCookieHeaders}
-      header_up Host {http.request.host}
-      header_up X-Forwarded-Proto https
-      header_up X-Forwarded-For {remote_host}
-    }
-  }
-  @authentikFlows path /flows/*
-  handle @authentikFlows {
-    uri replace /flows ${cfg.identity.authentikPath}flows
-    header ?Content-Security-Policy ${builtins.toJSON authentikCsp}
-    reverse_proxy 127.0.0.1:${toString authentikPort} {
-      ${authentikCookieHeaders}
-      header_up Host {http.request.host}
-      header_up X-Forwarded-Proto https
-      header_up X-Forwarded-For {remote_host}
-    }
-  }
+  ${authentikRoutes { }}
   @authentikOutpost path /outpost.goauthentik.io/*
   handle @authentikOutpost {
     reverse_proxy 127.0.0.1:${toString authentikOutpostPort} {
@@ -114,7 +86,7 @@ ${caddySiteHeaders}
     route {
       ${caddyForwardAuth}
       @missingUnlockPageAdmin not header_regexp Remote-Groups ${adminGroupPattern}
-      respond @missingUnlockPageAdmin 403
+      error @missingUnlockPageAdmin 403
       header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
       uri strip_prefix /unlock
       root * ${unlockPage}/share/nas-unlock
@@ -123,6 +95,15 @@ ${caddySiteHeaders}
   }
   handle {
     redir * /unlock/ 303
+  }
+  handle_errors 403 {
+    header Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    root * ${lockedNotice}/share/nas-locked
+    rewrite * /member.html
+    file_server {
+      status 403
+      disable_canonical_uris
+    }
   }
   handle_errors 502 503 504 {
     header Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
@@ -178,6 +159,7 @@ ${caddySiteHeaders}
       ${caddyForwardAuth}
       @missingSetupPageAdmin not header_regexp Remote-Groups ${adminGroupPattern}
       respond @missingSetupPageAdmin 403
+      header Content-Security-Policy ${builtins.toJSON wizardCsp}
       @post method POST
       handle @post {
         redir * /setup/ 303
@@ -188,30 +170,7 @@ ${caddySiteHeaders}
     }
   }
 
-  handle ${authentikPathNoSlash} {
-    redir * ${cfg.identity.authentikPath}
-  }
-  @authentikUi path ${cfg.identity.authentikPath}*
-  handle @authentikUi {
-    header ?Content-Security-Policy ${builtins.toJSON authentikCsp}
-    reverse_proxy 127.0.0.1:${toString authentikPort} {
-      ${authentikCookieHeaders}
-      header_up Host {http.request.host}
-      header_up X-Forwarded-Proto https
-      header_up X-Forwarded-For {remote_host}
-    }
-  }
-  @authentikFlows path /flows/*
-  handle @authentikFlows {
-    uri replace /flows ${cfg.identity.authentikPath}flows
-    header ?Content-Security-Policy ${builtins.toJSON authentikCsp}
-    reverse_proxy 127.0.0.1:${toString authentikPort} {
-      ${authentikCookieHeaders}
-      header_up Host {http.request.host}
-      header_up X-Forwarded-Proto https
-      header_up X-Forwarded-For {remote_host}
-    }
-  }
+  ${authentikRoutes { }}
   @authentikOutpost path /outpost.goauthentik.io/*
   handle @authentikOutpost {
     reverse_proxy 127.0.0.1:${toString authentikOutpostPort} {
@@ -219,23 +178,7 @@ ${caddySiteHeaders}
       header_up X-Forwarded-Proto https
     }
   }
-  @cockpit path /cockpit /cockpit/*
-  handle @cockpit {
-    route {
-      ${caddyForwardAuth}
-      # Match V2's case-sensitive grants; similarly named Authentik groups
-      # must not gain console authority during bootstrap or fallback.
-      @missingCockpitAdmin not header_regexp Remote-Groups (^|[|])(application[.]cockpit[.]admin|nas_admin)([|]|$)
-      respond @missingCockpitAdmin 403
-      reverse_proxy unix//run/nas-cockpit-sso/ws.sock {
-        # Must match identityStreamLimit in go/cmd/nas-v2/caddy.go.
-        stream_timeout 8h
-        header_up X-Forwarded-Proto https
-        header_up X-Forwarded-Prefix /cockpit
-      }
-    }
-  }
-
+  ${(lib.findFirst (page: page.name == "cockpit") null appliancePages).handler}
   handle {
     redir * ${cfg.identity.authentikPath}if/user/ 303
   }
@@ -350,11 +293,10 @@ EOCF
       exit 0
     fi
 
-    # Load bootstrap before checking unlock state or invoking reconciliation.
-    # A failed reload cannot safely leave full routes in memory, so stop Caddy.
-    reload_bootstrap
-
+    # An unlocked NAS that already serves the full configuration keeps it while
+    # the next one is prepared; every other state starts from bootstrap.
     if [[ -f ${secretRoot}/ready && -f /var/lib/nas-setup/state.json ]]; then
+      [[ "$(${pkgs.coreutils}/bin/cat "$activeCaddyPath" 2>/dev/null || true)" == "$fullImport" ]] || reload_bootstrap
       if ${pkgs.systemd}/bin/systemctl start nas-managed-services-reconcile.service; then
         # Share the editor/compiler authority lock while proving and loading the
         # revision so a concurrent desired-state edit cannot race publication.
@@ -375,7 +317,15 @@ EOCF
           ${pkgs.coreutils}/bin/sleep "$attempt"
         done
       fi
+      # A desired state that does not apply must not take down the applications
+      # that Caddy still serves from the last configuration that did.
+      if [[ "$(${pkgs.coreutils}/bin/cat "$activeCaddyPath")" == "$fullImport" ]] && managed_is_valid; then
+        echo "The desired state did not apply; the previous application routes stay in use." >&2
+        exit 0
+      fi
+      echo "The application routes are not current; serving only the sign-in routes." >&2
     fi
+    reload_bootstrap
   '';
 in
 {

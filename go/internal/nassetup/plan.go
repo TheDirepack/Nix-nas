@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"io"
 	"os"
-	"sort"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/firststartrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
@@ -60,22 +59,28 @@ type canonicalStorage struct {
 // canonicalPlan is the reviewable, secret-free form of a plan that the
 // confirmation digest covers.
 type canonicalPlan struct {
-	SchemaVersion                    int                `json:"schemaVersion"`
-	Storage                          canonicalStorage   `json:"storage"`
-	Accounts                         []canonicalAccount `json:"accounts"`
-	DeactivateMissingManagedAccounts bool               `json:"deactivateMissingManagedAccounts"`
-	Services                         map[string]string  `json:"services"`
-	RunPreflight                     bool               `json:"runPreflight"`
+	SchemaVersion int                `json:"schemaVersion"`
+	Storage       canonicalStorage   `json:"storage"`
+	Accounts      []canonicalAccount `json:"accounts"`
 }
 
-func (s *Setup) canonicalSetupPlan(config *setupconfig.Config) (canonicalPlan, error) {
+// canonicalSetupPlan renders config with the storage devices by path. With
+// captureDisks it also records the identity the kernel gave each disk. Those
+// numbers change on every boot, so only a review that is confirmed before the
+// disks are overwritten may contain them.
+func (s *Setup) canonicalSetupPlan(config *setupconfig.Config, captureDisks bool) (canonicalPlan, error) {
 	devices := []setuprule.DeviceIdentity{}
 	if config.Storage.CreatePool {
-		captured, err := s.canonicalStorageDevices(config.Storage.Devices)
-		if err != nil {
-			return canonicalPlan{}, err
+		for _, path := range config.Storage.Devices {
+			devices = append(devices, setuprule.DeviceIdentity{Path: path})
 		}
-		devices = captured
+		if captureDisks {
+			captured, err := s.canonicalStorageDevices(config.Storage.Devices)
+			if err != nil {
+				return canonicalPlan{}, err
+			}
+			devices = captured
+		}
 	}
 	plan := canonicalPlan{
 		SchemaVersion: setupconfig.SchemaVersion,
@@ -84,13 +89,7 @@ func (s *Setup) canonicalSetupPlan(config *setupconfig.Config) (canonicalPlan, e
 			CreatePool: config.Storage.CreatePool, Devices: devices,
 			Topology: config.Storage.Topology, WipeDevices: config.Storage.WipeDevices, Ashift: config.Storage.Ashift,
 		},
-		Accounts:                         []canonicalAccount{},
-		DeactivateMissingManagedAccounts: config.DeactivateMissingManagedAccounts,
-		Services:                         map[string]string{},
-		RunPreflight:                     config.RunPreflight,
-	}
-	for id, mode := range config.Services {
-		plan.Services[id] = mode
+		Accounts: []canonicalAccount{},
 	}
 	for _, account := range config.Accounts {
 		item, err := planFromConfig(account)
@@ -143,8 +142,8 @@ func (s *Setup) canonicalStorageDevices(paths []string) ([]setuprule.DeviceIdent
 	return devices, nil
 }
 
-func (s *Setup) setupPlan(config *setupconfig.Config) (canonicalPlan, PlanDigest, error) {
-	plan, err := s.canonicalSetupPlan(config)
+func (s *Setup) setupPlan(config *setupconfig.Config, captureDisks bool) (canonicalPlan, PlanDigest, error) {
+	plan, err := s.canonicalSetupPlan(config, captureDisks)
 	if err != nil {
 		return canonicalPlan{}, PlanDigest{}, err
 	}
@@ -156,20 +155,22 @@ func (s *Setup) setupPlan(config *setupconfig.Config) (canonicalPlan, PlanDigest
 	return plan, value, err
 }
 
-func (s *Setup) setupPlanDigest(config *setupconfig.Config) (PlanDigest, error) {
-	_, digest, err := s.setupPlan(config)
+// configurationDigest identifies the configuration itself. It survives a reboot
+// and a replaced disk, so the journal and the completion state record it.
+func (s *Setup) configurationDigest(config *setupconfig.Config) (PlanDigest, error) {
+	_, digest, err := s.setupPlan(config, false)
 	return digest, err
 }
 
-func (s *Setup) requireConfirmedPlan(config *setupconfig.Config, supplied PlanDigest) (canonicalPlan, PlanDigest, error) {
-	reviewed, expected, err := s.setupPlan(config)
+func (s *Setup) requireConfirmedPlan(config *setupconfig.Config, supplied PlanDigest, captureDisks bool) (canonicalPlan, error) {
+	reviewed, expected, err := s.setupPlan(config, captureDisks)
 	if err != nil {
-		return canonicalPlan{}, PlanDigest{}, err
+		return canonicalPlan{}, err
 	}
 	if !expected.Equal(supplied) {
-		return canonicalPlan{}, PlanDigest{}, setupErrorf("The confirmed first-start plan digest no longer matches the normalized configuration; refresh Cockpit and review it again")
+		return canonicalPlan{}, setupErrorf("The confirmed first-start plan digest no longer matches the normalized configuration; refresh the page and review it again")
 	}
-	return reviewed, expected, nil
+	return reviewed, nil
 }
 
 // approveStorage authorizes the disks a new pool would overwrite. The
@@ -193,11 +194,12 @@ func (s *Setup) approveStorage(reviewed []setuprule.DeviceIdentity, check storag
 		return setuprule.ApprovedDevices{}, setupErrorf("ZFS pool %s does not exist. Configure storage.createPool/devices or create/import it before setup.", s.Cfg.ZFSPool)
 	case firststartrule.Empty, firststartrule.Changed:
 	}
-	return setuprule.ApprovedDevices{}, setupErrorf("The storage devices changed after the plan was confirmed; refresh Cockpit and review the plan again")
+	return setuprule.ApprovedDevices{}, setupErrorf("The storage devices changed after the plan was confirmed; refresh the page and review the plan again")
 }
 
-// FirstRunArgs are the execution controls of a first run. They are part of
-// the journal fingerprint so a resume cannot silently change them.
+// FirstRunArgs are the execution controls of a first run. The choices that
+// shape the result are part of the journal fingerprint; the confirmations are
+// given again on every attempt and are not.
 type FirstRunArgs struct {
 	Config                  string
 	KeepassPasswordStdin    bool
@@ -206,8 +208,6 @@ type FirstRunArgs struct {
 	AllowDestructiveStorage bool
 	EncryptStorage          bool
 	ConfirmPlanDigest       PlanDigest
-	SkipPreflight           bool
-	ConfirmPasswordReapply  bool
 
 	// KeepassPassword and Administrator arrive pre-validated from the
 	// first-start job or --secret-payload-stdin.
@@ -215,26 +215,15 @@ type FirstRunArgs struct {
 	Administrator   *setupconfig.Administrator
 }
 
-// setupFingerprint fingerprints the non-secret request.
-func (s *Setup) setupFingerprint(config *setupconfig.Config, args FirstRunArgs) (string, error) {
-	digest, err := s.setupPlanDigest(config)
-	if err != nil {
-		return "", err
-	}
-	devices := append([]string{}, args.ConfirmStorageDevice...)
-	sort.Strings(devices)
+// setupFingerprint binds a journal to the configuration and the choices it was
+// started with.
+func setupFingerprint(configuration PlanDigest, args FirstRunArgs) (string, error) {
 	return sha256Hex(struct {
-		SchemaVersion           int                 `json:"schemaVersion"`
-		Config                  *setupconfig.Config `json:"config"`
-		PlanDigest              PlanDigest          `json:"planDigest"`
-		FingerprintVersion      int                 `json:"fingerprintVersion"`
-		CreateDatabase          bool                `json:"createDatabase"`
-		ConfirmedStorageDevices []string            `json:"confirmedStorageDevices"`
-		AllowDestructiveStorage bool                `json:"allowDestructiveStorage"`
-		EncryptStorage          bool                `json:"encryptStorage"`
-		SkipPreflight           bool                `json:"skipPreflight"`
-	}{setupconfig.SchemaVersion, config, digest, 3, args.CreateDatabase, devices,
-		args.AllowDestructiveStorage, args.EncryptStorage, args.SkipPreflight})
+		FingerprintVersion int        `json:"fingerprintVersion"`
+		Configuration      PlanDigest `json:"configuration"`
+		CreateDatabase     bool       `json:"createDatabase"`
+		EncryptStorage     bool       `json:"encryptStorage"`
+	}{5, configuration, args.CreateDatabase, args.EncryptStorage})
 }
 
 func accountPasswords(plan *accountPlan) []secret.AccountPassword {

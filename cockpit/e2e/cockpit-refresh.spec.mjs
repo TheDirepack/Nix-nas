@@ -29,11 +29,15 @@ async function openServices(page, behavior) {
               schema: {type: "object"},
             });
           }
-          if (command === "replace-json-document") {
+          if (
+            ["replace-json-document", "replace-document", "remove-application"].includes(command)
+          ) {
             window.saveAttempts++;
             window.savedArguments = args;
             if (window.saveAttempts === 1 && behavior === "unknown")
               throw new Error("Connection closed");
+            if (window.saveAttempts === 1 && behavior === "rejected")
+              throw Object.assign(new Error("services: must be a mapping"), {exit_status: 1});
             return JSON.stringify({ok: true});
           }
           throw new Error(`Unexpected command ${command}`);
@@ -82,7 +86,7 @@ test("a successful save survives an overview failure", async ({page}) => {
 });
 
 for (const [behavior, expected] of [
-  ["unknown", "Save outcome is unknown"],
+  ["unknown", "The outcome of the save is unknown"],
   ["document-failure", "Save confirmed"],
 ]) {
   test(`${behavior} prevents another save until a readback succeeds`, async ({page}) => {
@@ -91,7 +95,54 @@ for (const [behavior, expected] of [
     await expect(page.getByText(expected, {exact: false})).toBeVisible();
     await expect(save).toBeDisabled();
     expect(await page.evaluate(() => window.saveAttempts)).toBe(1);
-    await page.getByRole("button", {name: "Reload current revision"}).click();
+    await page.getByRole("button", {name: "Load current revision"}).click();
     await expect(save).toBeEnabled();
   });
 }
+
+test("a refused change keeps the edits and can be corrected at once", async ({page}) => {
+  const save = await openServices(page, "rejected");
+  await page.getByRole("button", {name: "Advanced YAML"}).click();
+  const yaml = page.locator(".nas-editor-card textarea");
+  await yaml.fill("services: []\n");
+  await save.click();
+  await expect(page.getByText("services: must be a mapping").first()).toBeVisible();
+  await expect(yaml).toHaveValue("services: []\n");
+  await yaml.fill("services: {}\n");
+  await save.click();
+  await expect(page.getByText("Operation completed.")).toBeVisible();
+  expect(await page.evaluate(() => window.saveAttempts)).toBe(2);
+});
+
+test("unsaved edits survive other pages and are discarded only on request", async ({page}) => {
+  await openServices(page, "none");
+  await page.getByRole("button", {name: "Advanced YAML"}).click();
+  const yaml = page.locator(".nas-editor-card textarea");
+  await yaml.fill("# draft\n");
+  await expect(page.getByRole("button", {name: "Schema form"})).toBeDisabled();
+  await page.locator(".pf-v6-c-nav").getByText("Overview", {exact: true}).click();
+  await expect(yaml).toBeHidden();
+  await page.locator(".pf-v6-c-nav").getByText("Managed services", {exact: true}).click();
+  await expect(yaml).toHaveValue("# draft\n");
+  const files = page.getByRole("combobox", {name: "Application file"});
+  await files.selectOption("photos");
+  await page.getByRole("dialog").getByRole("button", {name: "Cancel"}).click();
+  await expect(yaml).toHaveValue("# draft\n");
+  await files.selectOption("photos");
+  await page.getByRole("dialog").getByRole("button", {name: "Confirm"}).click();
+  await expect(yaml).toHaveValue(/# photos/);
+});
+
+test("deleting an application asks first and names its file", async ({page}) => {
+  await openServices(page, "none");
+  await page.getByRole("button", {name: "Delete application"}).click();
+  await expect(page.getByRole("dialog")).toContainText("Delete music.yaml?");
+  await page.getByRole("dialog").getByRole("button", {name: "Confirm"}).click();
+  await expect(page.getByText("Operation completed.")).toBeVisible();
+  expect(await page.evaluate(() => window.savedArguments)).toEqual([
+    "nas-managed-services-control",
+    "remove-application",
+    "a".repeat(64),
+    "music",
+  ]);
+});

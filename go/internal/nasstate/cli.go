@@ -283,7 +283,7 @@ func execute(m *Manager, parsed *parsedArgs, getenv Getenv, stdout io.Writer) (i
 			if result.Before, err = m.rollbackInventory(); err != nil {
 				return err
 			}
-			if err = m.pruneRollbacks(); err != nil {
+			if err = m.pruneRollbacks(""); err != nil {
 				return err
 			}
 			result.After, err = m.rollbackInventory()

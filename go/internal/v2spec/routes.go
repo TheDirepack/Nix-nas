@@ -15,108 +15,11 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/firewallrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2policy"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2service"
 )
 
-const (
-	cockpitService = "cockpit"
-	cockpitSocket  = "/run/nas-cockpit-sso"
-)
-
-// A route the seed once placed outside its per-application prefix. Only the
-// exact seeded shape is moved; an administrator's own edits stay for validation.
-type legacyRoutePath struct {
-	service, route, from, to string
-	strips                   bool
-}
-
-var legacyRoutePaths = []legacyRoutePath{
-	{service: cockpitService, route: "console", from: "/console", to: v2request.CockpitPath},
-	{route: "dav", from: "/dav", to: "/shares/dav", strips: true},
-}
-
-// retireLegacyRoutePaths moves seeded root-level routes under their application
-// prefix. The declared document is returned unchanged when nothing is seeded.
-func retireLegacyRoutePaths(document map[string]any) map[string]any {
-	services, ok := document["services"].(object)
-	if !ok {
-		return document
-	}
-	migrations := legacyRouteMigrations(services)
-	if len(migrations) == 0 {
-		return document
-	}
-	migrated := cloneValue(document).(object)
-	for _, migration := range migrations {
-		service, ok := migrated["services"].(object)[migration.service].(object)
-		if !ok {
-			continue
-		}
-		route, ok := service["routes"].(object)[migration.route].(object)
-		if !ok {
-			continue
-		}
-		moveLegacyRoute(route, migration.path)
-	}
-	return migrated
-}
-
-type legacyRouteMigration struct {
-	service, route string
-	path           legacyRoutePath
-}
-
-func legacyRouteMigrations(services object) []legacyRouteMigration {
-	var migrations []legacyRouteMigration
-	for serviceID, value := range services {
-		service, ok := value.(object)
-		if !ok {
-			continue
-		}
-		routes, ok := service["routes"].(object)
-		if !ok {
-			continue
-		}
-		for _, path := range legacyRoutePaths {
-			if path.service != "" && path.service != serviceID {
-				continue
-			}
-			if route, ok := routes[path.route].(object); ok && seededLegacyRouteShape(route, path) {
-				migrations = append(migrations, legacyRouteMigration{service: serviceID, route: path.route, path: path})
-			}
-		}
-	}
-	return migrations
-}
-
-func moveLegacyRoute(route object, path legacyRoutePath) {
-	route["exposure"].(object)["paths"] = []any{path.to}
-	if proxy, ok := route["proxy"].(object); ok {
-		if proxy["stripPrefix"] == path.from {
-			proxy["stripPrefix"] = path.to
-		}
-		if headers, ok := proxy["requestHeaders"].(object); ok && headers["X-Forwarded-Prefix"] == path.from {
-			headers["X-Forwarded-Prefix"] = path.to
-		}
-	}
-}
-
-func seededLegacyRouteShape(route object, path legacyRoutePath) bool {
-	exposure, ok := route["exposure"].(object)
-	if !ok || exposure["type"] != "path" {
-		return false
-	}
-	paths, ok := exposure["paths"].([]any)
-	if !ok || len(paths) != 1 || paths[0] != path.from {
-		return false
-	}
-	if !path.strips {
-		return true
-	}
-	proxy, ok := route["proxy"].(object)
-	return ok && proxy["stripPrefix"] == path.from
-}
+// cockpitSocket leads to a root session without a password.
+const cockpitSocket = "/run/nas-cockpit-sso"
 
 func canonicalRoute(value, location string) (string, error) {
 	decoded, err := url.PathUnescape(value)
@@ -142,14 +45,18 @@ func canonicalRoute(value, location string) (string, error) {
 
 // CheckRoutePath applies the route-path rules of validation to a path that a
 // projection is about to render: encoding, forbidden bytes, dot segments, the
-// Authentik outpost prefix and, unless cockpit, the Cockpit prefix.
-func CheckRoutePath(path string, cockpit bool) error {
+// Authentik outpost prefix and, on the main site, the appliance's own paths.
+func CheckRoutePath(path string, mainSite bool) error {
 	canonical, err := canonicalRoute(path, "route path")
 	if err != nil {
 		return err
 	}
-	if v2policy.Reserved(v2request.CockpitPath, canonical, cockpit) {
-		return policyError("route-reserved", "route path", "route uses the reserved Cockpit prefix")
+	return checkAppliancePath(canonical, "route path", mainSite)
+}
+
+func checkAppliancePath(canonical, location string, mainSite bool) error {
+	if mainSite && v2policy.Appliance(canonical) {
+		return policyError("route-reserved", location, "route uses a path of the appliance itself, such as / or /cockpit")
 	}
 	return nil
 }
@@ -178,8 +85,6 @@ func registerRoute(paths map[string]string, canonical, owner, location string) e
 	case v2policy.RegisterOK: // the route is claimed below
 	case v2policy.RegisterConflict:
 		return documentError("route-conflict", location, fmt.Errorf("route already used by %s", paths[canonical]))
-	case v2policy.RegisterOverlap:
-		return policyError("route-overlap", location, "a root route overlaps another route on the same site")
 	}
 	paths[canonical] = owner
 	return nil
@@ -197,12 +102,16 @@ func declareCapabilities(service object, location string) ([]string, error) {
 	return listed, nil
 }
 
+func newRouteRegistry() routeRegistry {
+	return routeRegistry{site: make(map[string]string), hostnames: make(map[string]map[string]string)}
+}
+
 type routeRegistry struct {
 	site      map[string]string
 	hostnames map[string]map[string]string
 }
 
-func (registry routeRegistry) add(serviceID, routeID string, route object, capabilities []string) error {
+func (registry routeRegistry) add(serviceID, routeID string, route object, capabilities []string, enabled bool) error {
 	location := "$.services." + serviceID + ".routes." + routeID
 	auth := route["auth"].(object)
 	mode, _ := auth["mode"].(string)
@@ -221,20 +130,11 @@ func (registry routeRegistry) add(serviceID, routeID string, route object, capab
 	if err != nil {
 		return err
 	}
+	if cockpit {
+		return policyError("cockpit-route", location, "the Cockpit socket belongs to the appliance")
+	}
 	exposure := route["exposure"].(object)
 	paths := items(exposure, "paths")
-	if cockpit {
-		request := v2request.CockpitRoute{
-			Service: serviceID, Exposure: exposure["type"].(string), AuthMode: auth["mode"].(string), PathCount: len(paths),
-		}
-		request.Capability, _ = auth["capability"].(string)
-		if len(paths) == 1 {
-			request.Path = paths[0].(string)
-		}
-		if !request.Allowed() {
-			return policyError("cockpit-route", location, "Cockpit requires its platform path and identity admin capability")
-		}
-	}
 	owner := serviceID + ":" + routeID
 	if exposure["type"] == "path" {
 		pathLocation := location + ".exposure.paths"
@@ -243,14 +143,17 @@ func (registry routeRegistry) add(serviceID, routeID string, route object, capab
 			if err != nil {
 				return err
 			}
-			if v2policy.Reserved(v2request.CockpitPath, canonical, cockpit) {
-				return policyError("route-reserved", pathLocation, "route uses the reserved Cockpit prefix")
+			if err := checkAppliancePath(canonical, pathLocation, true); err != nil {
+				return err
 			}
 			if err := registerRoute(registry.site, canonical, owner, pathLocation); err != nil {
 				return err
 			}
 		}
 		return nil
+	}
+	if enabled && mode == "identity" {
+		return policyError("route-auth", location+".auth.mode", "Authentik signs users in only on the hostname of the appliance: use a path exposure, or let the application sign its users in with the mode upstream")
 	}
 	pathLocation := location + ".exposure.path"
 	canonical, err := canonicalRoute(exposure["path"].(string), pathLocation)
@@ -317,7 +220,7 @@ func registerListener(claims []v2service.PortClaim, listener object, service, id
 }
 
 func validateRoutesAndListeners(services, profiles object, ids []string) error {
-	routes := routeRegistry{site: make(map[string]string), hostnames: make(map[string]map[string]string)}
+	enabledRoutes := newRouteRegistry()
 	var claims []v2service.PortClaim
 	for _, id := range ids {
 		service := services[id].(object)
@@ -326,9 +229,16 @@ func validateRoutesAndListeners(services, profiles object, ids []string) error {
 		if err != nil {
 			return err
 		}
+		// A disabled application publishes nothing, so it blocks no path and no
+		// port of the application that replaces it.
+		registry, serviceClaims := enabledRoutes, claims
+		enabled := service["enabled"] != false
+		if !enabled {
+			registry, serviceClaims = newRouteRegistry(), nil
+		}
 		exposures := service["routes"].(object)
 		for _, routeID := range slices.Sorted(maps.Keys(exposures)) {
-			if err := routes.add(id, routeID, exposures[routeID].(object), capabilities); err != nil {
+			if err := registry.add(id, routeID, exposures[routeID].(object), capabilities, enabled); err != nil {
 				return err
 			}
 		}
@@ -336,10 +246,13 @@ func validateRoutesAndListeners(services, profiles object, ids []string) error {
 		mode := servicePolicy(service, profiles)["mode"]
 		hostNetwork := mode != "isolated" && mode != "none"
 		for _, listenerID := range slices.Sorted(maps.Keys(bindings)) {
-			claims, err = registerListener(claims, bindings[listenerID].(object), id, listenerID, location+".listeners."+listenerID, hostNetwork)
+			serviceClaims, err = registerListener(serviceClaims, bindings[listenerID].(object), id, listenerID, location+".listeners."+listenerID, hostNetwork)
 			if err != nil {
 				return err
 			}
+		}
+		if enabled {
+			claims = serviceClaims
 		}
 	}
 	return checkPublications(services, profiles, ids, claims)

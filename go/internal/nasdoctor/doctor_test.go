@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/backupstatus"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/nasstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
@@ -27,6 +28,10 @@ func fixture(t *testing.T) (*Doctor, string) {
 	d := New(cfg)
 	d.operationState = func() (oplock.State, error) { return oplock.State{}, nil }
 	d.operationRoot = func() string { return filepath.Join(root, "operations") }
+	d.backup = func() backupstatus.Status {
+		return backupstatus.Status{Rows: []backupstatus.Row{{ID: "last-backup", State: "ok"}}}
+	}
+	d.freePercent = func(string) (uint64, error) { return 50, nil }
 	return d, root
 }
 
@@ -208,6 +213,10 @@ func TestSetupChecksCoverJournalAndStateConsistency(t *testing.T) {
 	if got := find(d.setupChecks(), "setup.state"); got == nil || !strings.Contains(got.Summary, "Initial setup is not complete") {
 		t.Fatalf("ready: %+v", got)
 	}
+	write(t, d.cfg.FirstStart, `{"status":"state-invalid"}`)
+	if got := find(d.setupChecks(), "setup.state"); got.Status != Warning || !strings.Contains(got.Summary, "state-invalid") {
+		t.Fatalf("drift: %+v", got)
+	}
 	write(t, d.cfg.SetupJournal, `{"status":"manual-recovery-required","error":"boundary"}`)
 	write(t, d.cfg.SetupState, `{"status":"complete","planDigest":"bad"}`)
 	checks := d.setupChecks()
@@ -222,12 +231,12 @@ func TestSetupChecksCoverJournalAndStateConsistency(t *testing.T) {
 	}
 	digest := strings.Repeat("a", 64)
 	write(t, d.cfg.SetupJournal, `{"status":"failed","error":"retry"}`)
-	write(t, d.cfg.SetupState, `{"status":"complete-unverified","planDigest":"`+digest+`"}`)
+	write(t, d.cfg.SetupState, `{"status":"complete","planDigest":"`+digest+`"}`)
 	checks = d.setupChecks()
 	if got := find(checks, "setup.journal"); got.Status != Warning {
 		t.Fatalf("journal: %+v", got)
 	}
-	if got := find(checks, "setup.state"); !strings.Contains(got.Summary, "without final host preflight") {
+	if got := find(checks, "setup.state"); got.Status != OK {
 		t.Fatalf("state: %+v", got)
 	}
 	write(t, d.cfg.SetupJournal, `{"status":"running"}`)
@@ -270,24 +279,19 @@ func TestAuthorityLstatErrorsAreReportedAndOthersContinue(t *testing.T) {
 	 {"name":"broken","source":"` + file + `/child","kind":"path","sensitive":false,"optional":false,"restoreStrategy":"path-policy","owner":"root","group":"root","rootMode":"0750"},
 	 {"name":"absent","source":"` + root + `/absent","kind":"path","sensitive":false,"optional":true,"restoreStrategy":"path-policy","owner":"root","group":"root","rootMode":"0750"},
 	 {"name":"required","source":"` + root + `/required","kind":"path","sensitive":false,"optional":false,"restoreStrategy":"path-policy","owner":"root","group":"root","rootMode":"0750"},
-	 {"name":"present","source":"` + file + `","kind":"path","sensitive":false,"optional":false,"restoreStrategy":"path-policy","owner":"root","group":"root","rootMode":"0750"},
-	 {"name":"db","source":"postgresql://x","kind":"database","sensitive":true,"optional":false,"restoreStrategy":"database-native","owner":null,"group":null,"rootMode":null}]`
+	 {"name":"present","source":"` + file + `","kind":"path","sensitive":false,"optional":false,"restoreStrategy":"path-policy","owner":"root","group":"root","rootMode":"0750"}]`
 	d.cfg.State.RegistryJSON = &registry
-	checks, digest := d.authorityChecks(false)
+	checks, digest := d.authorityChecks()
 	if digest == nil {
 		t.Fatal("no digest")
 	}
 	for id, status := range map[string]Status{
 		"state.authority.broken": Critical, "state.authority.absent": OK, "state.authority.required": Critical,
-		"state.authority.present": OK, "state.authority.db": Indeterminate, "state.registry": OK,
+		"state.authority.present": OK, "state.registry": OK,
 	} {
 		if got := find(checks, id); got == nil || got.Status != status {
 			t.Errorf("%s = %+v, want %s", id, got, status)
 		}
-	}
-	deep, _ := d.authorityChecks(true)
-	if got := find(deep, "state.authority.db"); got.Status != Info {
-		t.Fatalf("deep db = %+v", got)
 	}
 }
 
@@ -301,12 +305,12 @@ func TestAuthoritySymlinksAndInvalidRegistryAreCritical(t *testing.T) {
 	}
 	registry := `[{"name":"linked","source":"` + link + `","kind":"path","sensitive":false,"optional":false,"restoreStrategy":"path-policy","owner":"root","group":"root","rootMode":"0750"}]`
 	d.cfg.State.RegistryJSON = &registry
-	checks, _ := d.authorityChecks(false)
+	checks, _ := d.authorityChecks()
 	if got := find(checks, "state.authority.linked"); got == nil || got.Status != Critical || !strings.Contains(text(got.Detail), "symlink") {
 		t.Fatalf("link = %+v", got)
 	}
 	d.cfg.State = nasstate.DefaultConfig()
-	checks, digest := d.authorityChecks(false)
+	checks, digest := d.authorityChecks()
 	if digest != nil || len(checks) != 1 || checks[0].Status != Critical || checks[0].ID != "state.registry" {
 		t.Fatalf("missing registry: %+v", checks)
 	}
@@ -321,7 +325,15 @@ func TestUnifiedReportIsHealthyAndStatusFollowsWorstCheck(t *testing.T) {
 	write(t, d.cfg.FirstStart, `{"status":"complete"}`)
 	write(t, d.cfg.ManagedSpec, "x")
 	write(t, d.cfg.Effective, `{"generation":1}`)
-	d.run = compiler(`{"effective":{"generation":1}}`, 0, "")
+	d.run = func(argv []string, _ string, _ time.Duration) (nascommon.CommandResult, error) {
+		switch argv[0] {
+		case "zpool":
+			return nascommon.CommandResult{Stdout: "tank\tONLINE\t40%\n"}, nil
+		case "systemctl":
+			return nascommon.CommandResult{}, nil
+		}
+		return nascommon.CommandResult{Stdout: `{"effective":{"generation":1}}`}, nil
+	}
 	authority := filepath.Join(root, "authority")
 	if err := os.Mkdir(authority, 0o755); err != nil {
 		t.Fatal(err)
@@ -412,13 +424,13 @@ func TestDeepOperationHygiene(t *testing.T) {
 }
 
 func TestHumanReportSurfacesSummaryAndRemediation(t *testing.T) {
-	detail, next := "final preflight was skipped", "Run the complete preflight"
+	detail, next := "a disk is missing", "Replace the disk"
 	report := Report{
 		Status: "degraded", Summary: Summary{OK: 2, Warning: 1, Info: 1},
 		Checks: []Check{{ID: "setup.state", Status: Warning, Summary: "Setup needs attention", Detail: &detail, Remediation: &next}},
 	}
 	rendered := Human(report)
-	for _, want := range []string{"NAS doctor: degraded", "Checks: 2 ok, 1 warning, 0 critical, 1 info", "Next: Run the complete preflight", "— final preflight was skipped"} {
+	for _, want := range []string{"NAS doctor: degraded", "Checks: 2 ok, 1 warning, 0 critical, 1 info", "Next: Replace the disk", "— a disk is missing"} {
 		if !strings.Contains(rendered, want) {
 			t.Errorf("%q missing from\n%s", want, rendered)
 		}

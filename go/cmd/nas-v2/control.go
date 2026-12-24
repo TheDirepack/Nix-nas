@@ -17,11 +17,13 @@ import (
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
 )
 
 type managedControl struct {
 	options                                offlineOptions
 	effective, reconciled, systemctl, unit string
+	journalctl                             string
 }
 
 func managedControlDefaults() managedControl {
@@ -34,6 +36,7 @@ func managedControlDefaults() managedControl {
 		options: options, effective: environmentOr("NAS_V2_EFFECTIVE", "/run/nas-control/effective.json"),
 		reconciled: environmentOr("NAS_V2_SYSTEMD_STATE", "/run/nas-control/systemd-reconciled.json"),
 		systemctl:  environmentOr("NAS_V2_SYSTEMCTL", "systemctl"),
+		journalctl: environmentOr("NAS_V2_JOURNALCTL", "journalctl"),
 		unit:       environmentOr("NAS_V2_RECONCILE_UNIT", "nas-managed-services-reconcile.service"),
 	}
 }
@@ -91,6 +94,8 @@ func parseUnitSnapshot(raw []byte) (map[string]map[string]string, error) {
 
 func controlStateLabel(states []string, unavailable, running bool, mode, kind string) (string, string) {
 	switch {
+	case mode == "off" && !slices.ContainsFunc(states, func(s string) bool { return s != "inactive" }):
+		return "Off", "neutral"
 	case unavailable || len(states) == 0 || slices.Contains(states, "unknown"):
 		return "Status unavailable", "warning"
 	case slices.Contains(states, "failed"):
@@ -109,6 +114,8 @@ func controlStateLabel(states []string, unavailable, running bool, mode, kind st
 		return "Scheduled", "ok"
 	case mode == "on-demand":
 		return "Sleeping", "ok"
+	case kind == "job", kind == "session":
+		return "Idle", "ok"
 	default:
 		return "Stopped", "warning"
 	}
@@ -147,7 +154,10 @@ func enrichServiceStatus(row statusObject, states map[string]map[string]string, 
 	}
 	row["running"], row["resident"] = running, mode == "always"
 	row["stateLabel"], row["statusLevel"] = controlStateLabel(phases, unavailable, running, mode, kind)
-	row["checkedAt"], row["healthState"], row["healthy"] = at, "unknown", nil
+	if row["skipped"] != nil {
+		row["stateLabel"], row["statusLevel"] = "Left out", "warning"
+	}
+	row["checkedAt"] = at
 }
 
 func (control managedControl) status(ctx context.Context) (map[string]any, error) {
@@ -157,6 +167,25 @@ func (control managedControl) status(ctx context.Context) (map[string]any, error
 	}
 	servicesValue := result["services"]
 	rows := servicesValue.([]statusObject)
+	var applied reconcileState
+	if _, err := decodeReconcileFile(control.reconciled, false, &applied); err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		id := statusString(row["id"], "")
+		if reason := applied.Skipped[id]; reason != "" {
+			row["skipped"] = reason
+		}
+		rowUnits, _ := row["units"].([]statusObject)
+		if len(rowUnits) == 0 {
+			continue
+		}
+		// The target of a Compose application stays active without its containers.
+		for _, unit := range applied.Members[statusString(rowUnits[0]["unit"], "")] {
+			rowUnits = append(rowUnits, statusObject{"unit": unit, "role": "container"})
+		}
+		row["units"] = rowUnits
+	}
 	var units []string
 	seen := map[string]bool{}
 	for _, row := range rows {
@@ -189,13 +218,53 @@ func (control managedControl) status(ctx context.Context) (map[string]any, error
 	}
 	result["controller"] = "managed-services-v2"
 	result["authentikProjection"] = blueprintConvergenceStatus(
-		environmentOr("NAS_V2_BLUEPRINT_STATUS", blueprintConvergencePath), filepath.Join(filepath.Dir(control.effective), "current"))
+		environmentOr("NAS_V2_BLUEPRINT_STATUS", blueprintConvergencePath), filepath.Join(filepath.Dir(control.effective), "applied"))
 	return result, nil
 }
 
+// reconcile applies the saved desired state. Starting a unit that already runs
+// only waits for that run, which may have read the state before this change.
+func (control managedControl) reconcile(ctx context.Context) error {
+	state, err := control.systemd(ctx, 30*time.Second, "show", "--property=ActiveState", "--value", "--", control.unit)
+	if err != nil || strings.TrimSpace(string(state)) == "activating" {
+		// The outcome of the earlier run does not matter here.
+		_, _ = control.systemd(ctx, control.reconcileTimeout(), "start", "--", control.unit)
+	}
+	_, err = control.systemd(ctx, control.reconcileTimeout(), "start", "--", control.unit)
+	return err
+}
+
+// failure returns what the last run of the reconcile unit reported.
+func (control managedControl) failure(ctx context.Context) string {
+	invocation, err := control.systemd(ctx, 30*time.Second, "show", "--property=InvocationID", "--value", "--", control.unit)
+	id := strings.TrimSpace(string(invocation))
+	if err != nil || !inputrule.Exact(id, inputrule.LowerHex, 32) {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, control.journalctl, "--output=cat", "--no-pager", "--lines=200", "_SYSTEMD_INVOCATION_ID="+id).Output() // #nosec G204 G702 -- installed launcher pins journalctl; the ID is checked above
+	if err != nil {
+		return ""
+	}
+	var reasons []string
+	for _, line := range strings.Split(string(output), "\n") {
+		// Every V2 step names itself in front of its error.
+		if reason, found := strings.CutPrefix(line, "V2 reconcile failed: "); found {
+			reasons = append(reasons, reason)
+		} else if strings.HasPrefix(line, "nas-v2") || strings.HasPrefix(line, "Error: ") {
+			reasons = append(reasons, line)
+		}
+	}
+	return fmt.Sprintf("%.4000s", strings.Join(reasons, "; "))
+}
+
 func (control managedControl) complete(ctx context.Context, result map[string]any, observe bool) (map[string]any, error) {
-	if _, err := control.systemd(ctx, control.reconcileTimeout(), "start", "--", control.unit); err != nil {
-		return nil, err
+	if err := control.reconcile(ctx); err != nil {
+		if reason := control.failure(ctx); reason != "" {
+			err = errors.New(reason)
+		}
+		return nil, uncertainError{fmt.Errorf("applying the desired state failed, so the appliance returns to the last one that worked: %w", err)}
 	}
 	if observe {
 		status, err := control.status(ctx)
@@ -220,6 +289,14 @@ func controlInput(source string, stdin io.Reader) (io.Reader, *os.File, error) {
 
 func (control managedControl) command(ctx context.Context, args []string, stdin io.Reader) (map[string]any, error) {
 	action := args[0]
+	if controlArguments[action].changes {
+		// Updates, setup and state restores own the same lock.
+		operation, err := oplock.Acquire("managed-services", []string{"runtime"}, oplock.Options{})
+		if err != nil {
+			return nil, err
+		}
+		defer operation.Release()
+	}
 	switch action {
 	case "status":
 		return control.status(ctx)
@@ -256,17 +333,6 @@ func (control managedControl) command(ctx context.Context, args []string, stdin 
 	if inputFile != nil {
 		defer inputFile.Close()
 	}
-	if action == "set-many" {
-		var modes map[string]string
-		if err := decodeDescriptor(io.LimitReader(input, 16<<20), &modes); err != nil || modes == nil {
-			return nil, errors.New("service mode document must map service identifiers to string modes")
-		}
-		result, err := editDesiredModes(modes, control.options)
-		if err != nil {
-			return nil, err
-		}
-		return control.complete(ctx, result, true)
-	}
 	request := documentInput{revision: args[2], json: action == "replace-json-document"}
 	if len(args) == 4 {
 		request.application = args[3]
@@ -284,20 +350,25 @@ const controlUsage = `usage: nas-managed-services-control COMMAND
   reconcile                                        apply the desired state
   document                                         print the desired state and its revision
   set SERVICE MODE                                 change one service mode
-  set-many FILE                                    change modes from a JSON object
   replace-document FILE REVISION [APPLICATION]     replace the YAML of one application
   replace-json-document FILE REVISION [APPLICATION]
                                                    replace one application, or everything, from JSON
   remove-application REVISION APPLICATION          remove one application file
   split REVISION                                   give each service its own file
 
-FILE can be - for standard input.`
+FILE can be - for standard input. Exit status 3 means that the desired state may
+have changed although the command failed; after status 1 it is unchanged.`
 
-// controlArguments maps each command to its argument counts and the position
-// of its revision, or 0.
-var controlArguments = map[string]struct{ min, max, revision int }{
-	"status": {1, 1, 0}, "reconcile": {1, 1, 0}, "apply": {1, 1, 0}, "document": {1, 1, 0}, "set": {3, 3, 0}, "set-many": {2, 2, 0},
-	"replace-document": {3, 4, 2}, "replace-json-document": {3, 4, 2}, "remove-application": {3, 3, 1}, "split": {2, 2, 1},
+// controlArguments maps each command to its argument counts, the position of
+// its revision, or 0, and whether it changes the appliance.
+var controlArguments = map[string]struct {
+	min, max, revision int
+	changes            bool
+}{
+	"status": {1, 1, 0, false}, "document": {1, 1, 0, false},
+	"reconcile": {1, 1, 0, true}, "apply": {1, 1, 0, true}, "set": {3, 3, 0, true},
+	"replace-document": {3, 4, 2, true}, "replace-json-document": {3, 4, 2, true},
+	"remove-application": {3, 3, 1, true}, "split": {2, 2, 1, true},
 }
 
 func runManagedControl(ctx context.Context, args []string, input io.Reader, stdout, stderr io.Writer) int {
@@ -324,6 +395,9 @@ func runManagedControl(ctx context.Context, args []string, input io.Reader, stdo
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "nas-managed-services-control: %v\n", err)
+		if errors.As(err, new(uncertainError)) {
+			return 3
+		}
 		return 1
 	}
 	return 0

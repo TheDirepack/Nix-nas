@@ -232,16 +232,21 @@ func statUID(info fs.FileInfo) int {
 	return -1
 }
 
-// tryLock is replaceable so tests can interleave an owner handoff.
+// lockFile is replaceable so tests can interleave an owner handoff.
 // It is a named reference rather than a function literal because the
 // Gobra frontend crashes on function literals in package-level initializers.
-var tryLock = flock
+var lockFile = flock
 
-func flock(file *os.File, blocking bool) error {
-	flags := syscall.LOCK_EX
-	if !blocking {
-		flags |= syscall.LOCK_NB
-	}
+// probeFlags test the lock without conflicting with other probes. A probe can
+// still make a simultaneous acquisition fail; Acquire retries for that.
+const probeFlags = syscall.LOCK_SH | syscall.LOCK_NB
+
+const (
+	acquireAttempts = 5
+	acquireDelay    = 20 * time.Millisecond
+)
+
+func flock(file *os.File, flags int) error {
 	for {
 		err := syscall.Flock(int(file.Fd()), flags)
 		if err != syscall.EINTR {
@@ -320,7 +325,7 @@ func ValidateCoordinationToken(token string, classes []string) error {
 	}
 	defer file.Close()
 	lockHeld := false
-	if err := tryLock(file, false); err == nil {
+	if err := lockFile(file, probeFlags); err == nil {
 		unlock(file)
 	} else if !isWouldBlock(err) {
 		return err
@@ -399,7 +404,7 @@ func ReserveOperation(action string, classes []string) (OperationReservation, er
 	if err != nil {
 		return OperationReservation{}, err
 	}
-	err = tryLock(file, false)
+	err = lockFile(file, probeFlags)
 	if err == nil {
 		unlock(file)
 	}
@@ -462,7 +467,16 @@ func Acquire(action string, classes []string, options Options) (*Operation, erro
 	if err != nil {
 		return nil, err
 	}
-	if err := tryLock(file, options.Blocking); err != nil {
+	flags := syscall.LOCK_EX | syscall.LOCK_NB
+	if options.Blocking {
+		flags = syscall.LOCK_EX
+	}
+	err = lockFile(file, flags)
+	for attempt := 1; isWouldBlock(err) && attempt < acquireAttempts; attempt++ {
+		time.Sleep(acquireDelay)
+		err = lockFile(file, flags)
+	}
+	if err != nil {
 		_ = file.Close()
 		if isWouldBlock(err) {
 			return nil, busy("Another privileged operation conflicts with %s", action)
@@ -571,7 +585,7 @@ func OperationState() (State, error) {
 	defer file.Close()
 	value := readMetadata(file)
 	state := State{BusyClasses: []string{}, Active: []ActiveInfo{}}
-	if err := tryLock(file, false); err != nil {
+	if err := lockFile(file, probeFlags); err != nil {
 		if !isWouldBlock(err) {
 			return State{}, err
 		}

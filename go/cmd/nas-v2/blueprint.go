@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 )
@@ -213,15 +214,12 @@ func blueprintObjects(effective blueprintEffective, publicHost string) (map[stri
 	return groups, applications, nil
 }
 
-func renderBlueprint(effective blueprintEffective, publicHost, adminGroup string, previous blueprintManifest) ([]byte, blueprintManifest, error) {
-	if !routerule.AdminGroupOK(adminGroup) {
-		return nil, blueprintManifest{}, errInvalidAdminGroup
-	}
+func renderBlueprint(effective blueprintEffective, publicHost string, previous blueprintManifest) ([]byte, blueprintManifest, error) {
 	groups, applications, err := blueprintObjects(effective, publicHost)
 	if err != nil {
 		return nil, blueprintManifest{}, err
 	}
-	admin, err := quotedBlueprint(adminGroup)
+	admin, err := quotedBlueprint(nascommon.AdminGroup)
 	if err != nil {
 		return nil, blueprintManifest{}, err
 	}
@@ -258,10 +256,6 @@ func renderBlueprint(effective blueprintEffective, publicHost, adminGroup string
         nasManagedCapability: true
         nasManagedService: %s
 `, group, name)
-		if v2request.CockpitRootGrant(group) {
-			rendered.WriteString("        nasPrivilege: host-root-equivalent\n")
-			rendered.WriteString("        nasGrantGuidance: Grant only to trusted NAS administrators.\n")
-		}
 	}
 	for _, slug := range manifest.Applications {
 		app := applications[slug]
@@ -321,8 +315,7 @@ func generateBlueprint(effectivePath, blueprint, manifestPath, next, host string
 	if err != nil {
 		return err
 	}
-	adminGroup := environmentOr("NAS_IDENTITY_ADMIN_GROUP", "nas_admin")
-	raw, manifest, err := renderBlueprint(effective, host, adminGroup, previous)
+	raw, manifest, err := renderBlueprint(effective, host, previous)
 	if err != nil {
 		return err
 	}
@@ -340,7 +333,7 @@ func generateBlueprint(effectivePath, blueprint, manifestPath, next, host string
 		}
 		recovered.Groups = unionBlueprintObjects(previous.Groups, pending.Groups, recovery.Groups)
 		recovered.Applications = unionBlueprintObjects(previous.Applications, pending.Applications, recovery.Applications)
-		if raw, manifest, err = renderBlueprint(effective, host, adminGroup, recovered); err != nil {
+		if raw, manifest, err = renderBlueprint(effective, host, recovered); err != nil {
 			return err
 		}
 	}

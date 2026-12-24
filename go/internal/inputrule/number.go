@@ -210,22 +210,6 @@ func Integer(s string) (base, from int, ok bool) {
 	return kind, start, true
 }
 
-// NegativeNumber accepts -D+ or -D*.D+, which argparse reads as a value and
-// not as an option.
-//
-// @ ensures res == (0 < len(s) && s[0] == '-' && (let whole := skip(s, 1, Digits, false) in (whole == len(s) ? 1 < len(s) : (s[whole] == '.' && digitAt(s, whole+1) && skip(s, whole+1, Digits, false) == len(s)))))
-// @ decreases
-func NegativeNumber(s string) (res bool) {
-	if len(s) == 0 || s[0] != '-' {
-		return false
-	}
-	whole := runEnd(s, 1, Digits, false)
-	if whole == len(s) {
-		return len(s) > 1
-	}
-	return s[whole] == '.' && hasDigit(s, whole+1) && runEnd(s, whole+1, Digits, false) == len(s)
-}
-
 // Version accepts a release version, major.minor.patch with an optional
 // pre-release suffix.
 //

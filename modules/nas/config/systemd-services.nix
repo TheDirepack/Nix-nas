@@ -20,6 +20,7 @@ let
     failureAlert
     nasAlert
     nasControl
+    nasDoctor
     nasIdentitySync
     nasSetup
     nasUpdate
@@ -58,10 +59,13 @@ in
               [[ "$rc" -eq 9 ]] || exit "$rc"
             }
           fi
-          printf '%s\n' '${bootstrapUsername}:${bootstrapPassword}' | ${pkgs.shadow}/bin/chpasswd
-          # Force a password change at the first local console/KVM login so the
-          # publicly-known development bootstrap password is not durable.
-          ${pkgs.shadow}/bin/chage -d 0 ${bootstrapUsername}
+          # Only a new account gets the published password, and the first console
+          # login must change it. A later boot keeps what the owner chose.
+          status="$(${pkgs.shadow}/bin/passwd -S ${bootstrapUsername})"
+          if [[ "$status" != *" P "* ]]; then
+            printf '%s\n' '${bootstrapUsername}:${bootstrapPassword}' | ${pkgs.shadow}/bin/chpasswd
+            ${pkgs.shadow}/bin/chage -d 0 ${bootstrapUsername}
+          fi
           ${pkgs.shadow}/bin/usermod --append --groups wheel,nas-administrators,nas-operations ${bootstrapUsername}
         '';
         NoNewPrivileges = false;
@@ -76,7 +80,6 @@ in
       after = [ "nas-bootstrap-administrator.service" "local-fs.target" ];
       serviceConfig = {
         Type = "oneshot";
-        RemainAfterExit = true;
         StateDirectory = "nas-first-start";
         StateDirectoryMode = "0755";
         ExecStart = "${nasSetup}/bin/nas-setup prepare-first-start --config ${lib.escapeShellArg cfg.firstStart.configFile}";
@@ -88,6 +91,7 @@ in
         ReadWritePaths = [ "/var/lib/nas-first-start" ];
         RestrictAddressFamilies = [ "AF_UNIX" ];
         UMask = "0022";
+        RemainAfterExit = true;
       };
     };
 
@@ -225,6 +229,10 @@ in
       partOf = [ "nas-protected-services.target" ];
       requires = [ "authentik.service" ];
       after = [ "authentik.service" ];
+      onFailure = failureAlert;
+      # A permanent error ends in the failed state instead of a retry loop.
+      startLimitIntervalSec = 300;
+      startLimitBurst = 10;
       unitConfig.ConditionPathExists = [
         "${secretRoot}/ready"
         authentikApiTokenFile
@@ -312,7 +320,7 @@ in
 
     nas-vm-storage-pool = lib.mkIf cfg.virtualization.enable {
       description = "Define the ZFS-backed libvirt storage pool";
-      wantedBy = lib.mkOverride 90 [ ];
+      wantedBy = lib.mkOverride 90 [ "nas-protected-services.target" ];
       requires = [ "nas-vm-storage.service" ];
       after = [ "libvirtd.service" "nas-vm-storage.service" ];
       serviceConfig = {
@@ -340,7 +348,7 @@ in
 
     libvirtd = lib.mkIf cfg.virtualization.enable {
       onFailure = failureAlert;
-      wantedBy = lib.mkOverride 90 [ ];
+      wantedBy = lib.mkOverride 90 [ "nas-protected-services.target" ];
       partOf = [ "nas-protected-services.target" ];
       unitConfig = {
         RequiresMountsFor = lib.optional (!cfg.zfsEncryption.enable) cfg.zfsRoot;
@@ -381,6 +389,7 @@ in
 
     nas-syncthing-sync = lib.mkIf cfg.syncthing.enable {
       description = "Reconcile Authentik-owned Syncthing folders and devices";
+      onFailure = failureAlert;
       wantedBy = lib.mkOverride 90 [ ];
       partOf = [ "nas-protected-services.target" ];
       requires = [ "authentik.service" "syncthing.service" ];
@@ -464,7 +473,7 @@ in
 
     grafana = lib.mkIf (cfg.observability.enable && cfg.observability.grafana.enable) {
       onFailure = failureAlert;
-      wantedBy = lib.mkOverride 90 [ ];
+      wantedBy = lib.mkOverride 90 [ "nas-protected-services.target" ];
       partOf = [ "nas-protected-services.target" ];
       unitConfig.ConditionPathExists = [ "${secretRoot}/ready" "${observabilitySecretDir}/grafana-secret-key" ];
       serviceConfig = {
@@ -475,7 +484,7 @@ in
 
     victoriametrics = lib.mkIf cfg.observability.enable {
       onFailure = failureAlert;
-      wantedBy = lib.mkOverride 90 [ ];
+      wantedBy = lib.mkOverride 90 [ "nas-protected-services.target" ];
       partOf = [ "nas-protected-services.target" ];
       postStart = lib.mkOverride 90 ''
         ${pkgs.coreutils}/bin/timeout 90s ${pkgs.curl}/bin/curl \
@@ -488,7 +497,7 @@ in
 
     vmalert-nas = lib.mkIf (cfg.observability.enable && cfg.alerting.enable) {
       onFailure = failureAlert;
-      wantedBy = lib.mkOverride 90 [ ];
+      wantedBy = lib.mkOverride 90 [ "nas-protected-services.target" ];
       partOf = [ "nas-protected-services.target" ];
       after = [ "victoriametrics.service" "alertmanager.service" ];
       requires = [ "victoriametrics.service" "alertmanager.service" ];
@@ -496,7 +505,7 @@ in
 
     ntfy-sh = lib.mkIf cfg.observability.ntfy.enable {
       onFailure = failureAlert;
-      wantedBy = lib.mkOverride 90 [ ];
+      wantedBy = lib.mkOverride 90 [ "nas-protected-services.target" ];
       partOf = [ "nas-protected-services.target" ];
       unitConfig.ConditionPathExists = "${observabilitySecretDir}/ntfy-environment";
       # After= includes ExecStartPost; the upstream simple service can start
@@ -511,7 +520,7 @@ in
 
     telegraf = lib.mkIf cfg.observability.enable {
       onFailure = failureAlert;
-      wantedBy = lib.mkOverride 90 [ ];
+      wantedBy = lib.mkOverride 90 [ "nas-protected-services.target" ];
       partOf = [ "nas-protected-services.target" ];
     };
 
@@ -542,9 +551,9 @@ in
       ];
     };
 
-    sanoid = lib.mkIf (cfg.scheduler.backend == "systemd") { onFailure = failureAlert; };
-    zfs-scrub = lib.mkIf (cfg.scheduler.backend == "systemd") { onFailure = failureAlert; };
-    zpool-trim = lib.mkIf (cfg.zfsTrimEnable && cfg.scheduler.backend == "systemd") { onFailure = failureAlert; };
+    sanoid.onFailure = failureAlert;
+    zfs-scrub.onFailure = failureAlert;
+    zpool-trim = lib.mkIf cfg.zfsTrimEnable { onFailure = failureAlert; };
 
     restic-backups-nas-boot-system = lib.mkIf cfg.backup.enable {
       onFailure = failureAlert;
@@ -557,17 +566,19 @@ in
     };
 
     nas-zfs-manual-snapshot = {
-      description = "Take an administrator-requested Sanoid snapshot";
+      description = "Take an administrator-requested ZFS snapshot";
       after = [ "zfs.target" ];
       wants = [ "zfs.target" ];
       onFailure = failureAlert;
       serviceConfig = {
         Type = "oneshot";
-        ExecStart = "${pkgs.sanoid}/bin/sanoid --take-snapshots --configdir ${sanoidMonitorConfig}";
-        Nice = 10;
-        IOSchedulingClass = "idle";
-        TimeoutStartSec = "2h";
+        TimeoutStartSec = "5min";
       };
+      # Sanoid takes only the snapshots that are due and never prunes this name.
+      script = ''
+        exec ${pkgs.zfs}/bin/zfs snapshot -r \
+          ${lib.escapeShellArg cfg.zfsDataset}@manual-"$(${pkgs.coreutils}/bin/date -u +%Y-%m-%dT%H-%M-%SZ)"
+      '';
     };
 
     nas-zfs-manual-scrub = {
@@ -585,11 +596,32 @@ in
     nas-zfs-pool-health = {
       after = [ "zfs.target" ];
       wants = [ "zfs.target" ];
-      onFailure = failureAlert;
       description = "Check ZFS pool health with Sanoid";
       serviceConfig = {
         Type = "oneshot";
-        ExecStart = "${pkgs.sanoid}/bin/sanoid --monitor-health --configdir ${sanoidMonitorConfig}";
+        ExecStart = pkgs.writeShellScript "nas-zfs-pool-health" ''
+          set -uo pipefail
+          if report="$(${pkgs.sanoid}/bin/sanoid --monitor-health --configdir ${sanoidMonitorConfig} 2>&1)"; then
+            printf '%s\n' "$report"
+            exit 0
+          fi
+          printf '%s\n' "$report" >&2
+          ${lib.optionalString cfg.alerting.enable ''
+            # The report holds sizes and progress. Send it again only when other
+            # devices are affected, and once a day until the pool is healthy.
+            devices="$(${pkgs.zfs}/bin/zpool status -P \
+              | ${pkgs.gawk}/bin/awk '$2 ~ /^(DEGRADED|FAULTED|UNAVAIL|REMOVED|OFFLINE|SUSPENDED)$/ {print $1 ": " $2}')"
+            sent="$RUNTIME_DIRECTORY/sent"
+            current="$(${pkgs.coreutils}/bin/date +%F) $devices"
+            if [[ "$(${pkgs.coreutils}/bin/cat "$sent" 2>/dev/null)" != "$current" ]]; then
+              ${nasAlert}/bin/nas-alert 'A ZFS pool needs attention' "$report"$'\n'"$devices" \
+                && printf '%s\n' "$current" > "$sent"
+            fi
+          ''}
+          exit 1
+        '';
+        RuntimeDirectory = "nas-zfs-pool-health";
+        RuntimeDirectoryPreserve = true;
       };
     };
 
@@ -616,10 +648,23 @@ in
       };
     };
 
+    # Finds what no unit reports as failed, such as a backup that never runs.
+    nas-doctor = {
+      onFailure = failureAlert;
+      description = "Check the NAS";
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = "${nasDoctor}/bin/nas-doctor";
+        # Warnings are for the reader; only a critical finding sends an alert.
+        SuccessExitStatus = 1;
+        TimeoutStartSec = "10min";
+      };
+    };
+
     "nas-health-alert@" = lib.mkIf cfg.alerting.enable {
       description = "Send a NAS health failure notification for %i";
-      # Order after ntfy but never start it: V2 owns its lifecycle, and units
-      # failing during a protected stop must not restart it over swapping secrets.
+      # Order after ntfy but never start it: a unit that fails during a protected
+      # stop must not restart it over secrets that are being replaced.
       after = [ "ntfy-sh.service" ];
       serviceConfig = {
         Type = "oneshot";
@@ -627,7 +672,22 @@ in
       };
     };
 
-    nas-update-preview = lib.mkIf cfg.installationReady {
+    nas-alert-pending = lib.mkIf (cfg.alerting.enable && cfg.observability.ntfy.enable) {
+      description = "Send the alerts that ntfy did not get";
+      wantedBy = [ "ntfy-sh.service" ];
+      after = [ "ntfy-sh.service" ];
+      startLimitIntervalSec = 0;
+      unitConfig.ConditionPathExistsGlob = "/var/lib/nas-alert/*.pending";
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = "${nasAlert}/bin/nas-alert --flush";
+        Restart = "on-failure";
+        RestartSec = "1min";
+      };
+    };
+
+    nas-update-preview = {
+      restartIfChanged = false;
       description = "Preview and validate the reviewed NAS configuration update candidate";
       wants = [ "network-online.target" ];
       after = [ "network-online.target" ];
@@ -637,12 +697,13 @@ in
         ExecStart = "${nasUpdate}/bin/nas-update";
         Environment = [ "NAS_CONFIG_DIR=${cfg.configurationDir}" ];
         WorkingDirectory = cfg.configurationDir;
-        TimeoutStartSec = "10min";
+        TimeoutStartSec = "6h";
         UMask = "0077";
       };
     };
 
-    nas-update-sync = lib.mkIf cfg.installationReady {
+    nas-update-sync = {
+      restartIfChanged = false;
       description = "Fast-forward the reviewed NAS configuration";
       wants = [ "network-online.target" ];
       after = [ "network-online.target" ];
@@ -658,7 +719,9 @@ in
       };
     };
 
-    nas-update-apply = lib.mkIf cfg.installationReady {
+    nas-update-apply = {
+      # A new generation must not stop the updater that activates it.
+      restartIfChanged = false;
       description = "Apply the reviewed NAS configuration";
       wants = [ "network-online.target" ];
       after = [ "network-online.target" ];
@@ -675,6 +738,7 @@ in
     };
 
     nas-auto-update = lib.mkIf (cfg.autoUpdate.enable && cfg.installationReady) {
+      restartIfChanged = false;
       description = "Guarded automatic NAS configuration update";
       wants = [ "network-online.target" ];
       after = [ "network-online.target" ];

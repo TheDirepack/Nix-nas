@@ -129,7 +129,7 @@ func TestGroupHeaderParsing(t *testing.T) {
 }
 
 func TestOutcomeMappingIsExhaustive(t *testing.T) {
-	want := map[Outcome]int{Activated: 200, WrongPassword: 401, ActivationFailed: 500, RecoveryRequired: 500, RolledBack: 500, RollbackIncomplete: 500, CommitCleanupFailed: 500, TimedOut: 504}
+	want := map[Outcome]int{Activated: 200, WrongPassword: 401, ActivationFailed: 500, RecoveryRequired: 500, RolledBack: 500, RollbackIncomplete: 500, CommitCleanupFailed: 200, TimedOut: 504}
 	for o, status := range want {
 		if o.status() != status {
 			t.Errorf("%d -> %d", o, o.status())
@@ -372,7 +372,7 @@ func TestActivatorMapsStatusesAndLogsOnlyTheTail(t *testing.T) {
 		{cmdexec.Result{Code: 71, Stdout: []byte("pre-transaction\ntransaction-started\nrolled-back\n")}, nil, RecoveryRequired},
 		{cmdexec.Result{Code: 71, Stdout: []byte("pre-transaction\ntransaction-started\nrolled-back\ncomplete\nextra\n")}, nil, RecoveryRequired},
 		{cmdexec.Result{Code: 0, Stdout: []byte("pre-transaction\ntransaction-started\nrolled-back\ncomplete\n")}, nil, RecoveryRequired},
-		{cmdexec.Result{Code: 71, Stdout: []byte("pre-transaction\ntransaction-started\ncommitting\ncommitted\ncomplete\n")}, nil, RecoveryRequired},
+		{cmdexec.Result{Code: 71, Stdout: []byte("pre-transaction\ntransaction-started\ncommitting\ncommitted\ncomplete\n")}, nil, CommitCleanupFailed},
 		{cmdexec.Result{Code: 143, Stdout: []byte("pre-transaction\ntransaction-started\nrolled-back\ncomplete\n")}, nil, RecoveryRequired},
 		{cmdexec.Result{Code: 0}, nil, RecoveryRequired},
 		{cmdexec.Result{Code: 125}, nil, RecoveryRequired},

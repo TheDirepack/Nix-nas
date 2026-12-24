@@ -1,5 +1,6 @@
 import React from 'react';
 import { Alert, Button, FormGroup, Checkbox, Label, HelperText, HelperTextItem } from '@patternfly/react-core';
+import { plannedDevice } from '../disks.js';
 import StoragePlanForm from './StoragePlanForm.jsx';
 
 const StorageStep = ({
@@ -8,10 +9,12 @@ const StorageStep = ({
   allowDestructive,
   onAllowDestructive,
   encryptStorage,
+  fixedEncryption,
   onEncryptStorage,
   onRefresh,
   onCreated,
 }) => {
+  const [changing, setChanging] = React.useState(false);
   if (planError) {
     return (
       <div className="nas-wizard-step nas-wizard-message">
@@ -38,8 +41,17 @@ const StorageStep = ({
   if (!plan) {
     return <p className="nas-wizard-step nas-wizard-message">Loading the storage plan...</p>;
   }
-  if (plan.status === 'configuration-missing') {
-    return <StoragePlanForm onCreated={onCreated} onRefresh={onRefresh} />;
+  if (plan.status === 'configuration-missing' || (changing && plan.planReplaceable)) {
+    return (
+      <StoragePlanForm
+        onCreated={(value) => {
+          setChanging(false);
+          onCreated(value);
+        }}
+        onRefresh={onRefresh}
+        onCancel={changing ? () => setChanging(false) : undefined}
+      />
+    );
   }
   const storage = plan.storage || {};
   return (
@@ -50,8 +62,16 @@ const StorageStep = ({
       </p>
       <div className="nas-storage-actions">
         <h2>Need to change the disk layout?</h2>
-        <p>Use Cockpit to partition disks or import an existing pool, then come back and refresh this plan.</p>
+        <p>
+          {plan.planReplaceable ? 'Choose other disks or another pool layout here, or use ' : 'Use '}
+          Cockpit to partition disks or import an existing pool, then come back and refresh this plan.
+        </p>
         <div className="nas-storage-links">
+          {plan.planReplaceable && (
+            <Button variant="secondary" onClick={() => setChanging(true)}>
+              Change storage plan
+            </Button>
+          )}
           <Button component="a" href="/cockpit/storage" target="_blank" rel="noreferrer">
             Open Storage
           </Button>
@@ -65,6 +85,11 @@ const StorageStep = ({
       </div>
       <FormGroup label="Status" fieldId="wizard-plan-status">
         <Label color={plan.status === 'ready' ? 'green' : 'orange'}>{plan.status}</Label>
+        {plan.status !== 'ready' && plan.message && (
+          <HelperText>
+            <HelperTextItem variant="warning">{plan.message}</HelperTextItem>
+          </HelperText>
+        )}
       </FormGroup>
       <FormGroup label="Pool" fieldId="wizard-plan-pool">
         <div id="wizard-plan-pool" className="nas-readonly-value">{storage.pool || 'Not specified'}</div>
@@ -76,25 +101,20 @@ const StorageStep = ({
         id="wizard-encrypt-storage"
         label="Encrypt the ZFS data partition using the key stored in KeePassXC"
         isChecked={encryptStorage}
+        isDisabled={fixedEncryption !== null}
         onChange={(_event, checked) => onEncryptStorage(checked)}
       />
       <HelperText>
         <HelperTextItem>
-          Recommended. KeePassXC stays on the system partition so it can provide the key before the ZFS data partition is unlocked.
+          {fixedEncryption === null
+            ? 'Recommended. KeePassXC stays on the system partition so it can provide the key before the ZFS data partition is unlocked.'
+            : 'This choice is fixed by the existing storage, the interrupted setup, or the appliance configuration.'}
         </HelperTextItem>
       </HelperText>
       <FormGroup label="Devices" fieldId="wizard-plan-devices">
         <ul id="wizard-plan-devices" className="nas-device-list">
           {Array.isArray(storage.devices) && storage.devices.length ? (
-            storage.devices.map((device) => {
-              const identity = (storage.deviceIdentities || []).find((item) => item.path === device);
-              return (
-                <li key={device}>
-                  {device}
-                  {identity ? ` (${identity.size} sectors, disk sequence ${identity.diskSeq})` : ''}
-                </li>
-              );
-            })
+            storage.devices.map((device) => <li key={device}>{plannedDevice(storage, device)}</li>)
           ) : (
             <li>No block devices are listed in the current plan.</li>
           )}

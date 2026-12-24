@@ -38,11 +38,6 @@ pure func DatasetSpec(s string) bool {
 		forall i int :: { s[i] } 0 <= i && i < len(s) && s[i] == '/' ==> syspath.ComponentSpec(s, i+1)
 }
 
-ghost
-decreases
-pure func identitySpec(s string) bool {
-	return WordSpec(s, LettersUnder, FileBytes, 64) || WordSpec(s, Digits, Digits, 10)
-}
 @*/
 
 // @ ensures res == dotName(s)
@@ -93,14 +88,6 @@ func Interface(s string) (res bool) {
 // @ decreases
 func FileName(s string, limit int) (res bool) {
 	return 0 < len(s) && len(s) <= limit && run(s, 0, len(s), FileBytes) && !isDotName(s)
-}
-
-// Identity accepts a user or group for User= and Group=: a name or a number.
-//
-// @ ensures res == identitySpec(s)
-// @ decreases
-func Identity(s string) (res bool) {
-	return Word(s, LettersUnder, FileBytes, 64) || Word(s, Digits, Digits, 10)
 }
 
 // Capability accepts a Linux capability name.

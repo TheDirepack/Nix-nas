@@ -27,8 +27,6 @@
 
     observability.retentionTime = "30d";
 
-    scheduler.backend = "systemd";
-
     desktop.enable = false;
 
     hardware = {
@@ -53,14 +51,9 @@
       algorithm = "aes-256-gcm";
     };
 
-    webdav.adminEnable = false;
-
     identity = {
       authentikPath = "/identity/";
       bootstrapEmail = "admin@nas.local";
-      userGroup = "nas_users";
-      guestGroup = "nas_guests";
-      disabledGroup = "nas_disabled";
       syncInterval = "5min";
     };
 
@@ -131,7 +124,7 @@
     };
 
     autoUpdate = {
-      enable = true;
+      enable = false;
       onCalendar = "Mon 03:00";
       apply = false;
     };

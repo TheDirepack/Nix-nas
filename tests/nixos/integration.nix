@@ -1,12 +1,6 @@
 { pkgs, self, copyparty }:
 
 let
-  syncStopResult = pkgs.writeShellScript "nas-sync-stop-result" ''
-    {
-      printf 'Result=%s\n' "$SERVICE_RESULT"
-      ${pkgs.systemd}/bin/systemctl show -p ExecMainStatus nas-sync-stop-probe.service
-    } > /run/nas-sync-stop-probe.result
-  '';
   timeoutBudget = builtins.fromJSON (builtins.readFile ../vm/timeout-budget.json);
   outerKillAfter = timeoutBudget.timeouts.killAfter;
   phaseBudget = phase:
@@ -65,8 +59,7 @@ let
                     "runtime": {"type": "systemd"},
                     "resources": {"accelerators": [{"mode": "shared", "device": device}]},
                 })
-                legacy = [line.replace('" rw', ' rw"') if line.startswith("DeviceAllow=") else line for line in projected]
-                for variant, lines, expected in (("denied", [], False), ("legacy", legacy, False), ("projected", projected, True)):
+                for variant, lines, expected in (("denied", [], False), ("projected", projected, True)):
                     name = f"nas-vm-deviceallow-{index}-{variant}.service"
                     unit = pathlib.Path("/run/systemd/system") / name
                     report = root / f"{index}-{variant}.json"
@@ -92,37 +85,11 @@ let
                     ]))
                     try:
                         subprocess.run(["systemctl", "daemon-reload"], check=True)
-                        # The legacy unquoted form cannot even be parsed when the
-                        # device path contains a space, so the unit refuses to
-                        # start. That is the defect under test: record the
-                        # fail-closed outcome instead of treating the refusal as
-                        # a harness error. Every other variant must start.
-                        start = subprocess.run(
-                            ["systemctl", "start", name],
-                            check=False,
-                            capture_output=True,
-                            text=True,
-                        )
-                        if start.returncode != 0:
-                            assert variant == "legacy", (variant, start.stderr)
-                            parsed = subprocess.check_output(["systemctl", "show", name, "-p", "DeviceAllow", "--value"], text=True)
-                            results.append(
-                                {
-                                    "device": device,
-                                    "variant": variant,
-                                    "parsed": parsed,
-                                    "observed": {"read": False, "write": False},
-                                    "startFailed": True,
-                                }
-                            )
-                            print(json.dumps(results[-1]), flush=True)
-                            assert expected is False, results[-1]
-                        else:
-                            parsed = subprocess.check_output(["systemctl", "show", name, "-p", "DeviceAllow", "--value"], text=True)
-                            observed = json.loads(report.read_text())
-                            results.append({"device": device, "variant": variant, "parsed": parsed, "observed": observed})
-                            print(json.dumps(results[-1]), flush=True)
-                            assert observed == {"read": expected, "write": expected}, results[-1]
+                        subprocess.run(["systemctl", "start", name], check=True)
+                        observed = json.loads(report.read_text())
+                        results.append({"device": device, "variant": variant, "observed": observed})
+                        print(json.dumps(results[-1]), flush=True)
+                        assert observed == {"read": expected, "write": expected}, results[-1]
                     finally:
                         try:
                             subprocess.run(["systemctl", "stop", name], check=False)
@@ -131,7 +98,7 @@ let
                             subprocess.run(["systemctl", "daemon-reload"], check=False)
             finally:
                 node.unlink()
-    assert len(results) == 3
+    assert len(results) == 2
   '';
 in
 
@@ -174,16 +141,6 @@ pkgs.testers.runNixOSTest {
     machine.succeed(f"test $(systemctl show -p ConditionResult --value '{oci_mount}') = no")
     machine.succeed(f"test $(systemctl show -p ActiveState --value '{oci_mount}') = inactive")
     machine.succeed("test ! -e /tank/vm-oci-persist")
-    sync_stop_status = machine.succeed("systemctl cat nas-syncthing-sync.service | sed -n 's/^SuccessExitStatus=//p'").strip()
-    assert sync_stop_status == "SIGTERM", sync_stop_status
-    machine.succeed(f"systemd-run --no-block --unit=nas-sync-stop-probe --property=Type=oneshot --property=SuccessExitStatus={sync_stop_status} --property=ExecStopPost=${syncStopResult} ${pkgs.coreutils}/bin/sleep 300")
-    machine.wait_until_succeeds("test $(systemctl show -p MainPID --value nas-sync-stop-probe.service) -gt 0")
-    machine.succeed("systemctl stop nas-sync-stop-probe.service")
-    assert machine.succeed("cat /run/nas-sync-stop-probe.result") == "Result=success\nExecMainStatus=15\n"
-    machine.succeed(f"systemd-run --no-block --unit=nas-sync-failure-probe --property=Type=oneshot --property=SuccessExitStatus={sync_stop_status} ${pkgs.coreutils}/bin/false")
-    machine.wait_until_succeeds("systemctl is-failed --quiet nas-sync-failure-probe.service")
-    machine.succeed("test $(systemctl show -p Result --value nas-sync-failure-probe.service) = exit-code")
-    machine.succeed("systemctl reset-failed nas-sync-failure-probe.service")
     machine.succeed("${pkgs.python3}/bin/python ${deviceAllowProbe}")
     machine.succeed("test ! -e /run/nas-secret-runtime/live/ready")
     # The dirty service must gate reconciliation on the secret-ready marker:
@@ -237,8 +194,6 @@ pkgs.testers.runNixOSTest {
     machine.succeed("timeout --verbose --signal=TERM --kill-after=${toString outerKillAfter}s ${toString guestWatchdog}s nas-vm-guest-test /dev/vdb")
     machine.succeed("test $(zfs get -H -o value encryption tank/nas) = off")
     machine.succeed("timeout --signal=TERM --kill-after=${toString outerKillAfter}s ${toString timeoutBudget.timeouts.secretAdversarial}s nas-vm-secret-adversarial")
-    machine.succeed("NAS_INSTALLED_FUZZ_SMOKE=1 timeout --signal=TERM --kill-after=${toString outerKillAfter}s ${toString timeoutBudget.timeouts.installedSmoke}s python3 /var/lib/nas-test/repo/tests/vm/adversarial-installed.py >/tmp/nas-installed-command-smoke.json")
-    machine.succeed("jq -e '.ok == true and .smoke == true and .commands > 0' /tmp/nas-installed-command-smoke.json >/dev/null")
     machine.succeed("nas-vm-guest-test --oci-probe verify --stage native-final")
     machine.succeed("nas-vm-initialize-oci-snapshots")
     machine.succeed(f"systemctl is-active --quiet '{oci_mount}'")

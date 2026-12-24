@@ -24,9 +24,7 @@ const (
 	StepBootstrapLinux     = "bootstrap-linux-retirement"
 	StepShares             = "share-directories"
 	StepSyncthing          = "syncthing"
-	StepPolicy             = "managed-services-policy"
 	StepVerification       = "verification"
-	StepPreflight          = "preflight"
 	StepFinal              = "final-state"
 )
 
@@ -34,21 +32,21 @@ const (
 ghost
 decreases
 pure func ManualRecoverySpec(step string) bool {
-	return step == StepStorage || step == StepIdentityDatabases || step == StepBootstrapAuthority || step == StepBootstrapLinux
+	return step == StepStorage || step == StepIdentityDatabases || step == StepBootstrapAuthority
 }
 
-// CompleteSpec: every step before the final state, plus Syncthing and
-// preflight when they are part of the run, is recorded complete.
+// CompleteSpec: every step before the final state, plus Syncthing when it is
+// part of the run, is recorded complete.
 ghost
 decreases
-pure func CompleteSpec(done seq[string], syncthing, preflight bool) bool {
+pure func CompleteSpec(done seq[string], syncthing bool) bool {
 	return StepDatabase elem done && StepAuthority elem done && StepSecrets elem done && StepStorage elem done &&
 		StepRuntime elem done && StepAdministrator elem done && StepIdentityDatabases elem done &&
 		StepPermanentAuthority elem done && StepActivation elem done && StepIdentityBootstrap elem done &&
 		StepToken elem done && StepAccounts elem done && StepSetupApplication elem done &&
 		StepBootstrapAuthority elem done && StepBootstrapLinux elem done && StepShares elem done &&
-		StepPolicy elem done && StepVerification elem done &&
-		(!syncthing || StepSyncthing elem done) && (!preflight || StepPreflight elem done)
+		StepVerification elem done &&
+		(!syncthing || StepSyncthing elem done)
 }
 @*/
 
@@ -59,7 +57,36 @@ pure func CompleteSpec(done seq[string], syncthing, preflight bool) bool {
 // @ ensures res == ManualRecoverySpec(step)
 // @ decreases
 func ManualRecovery(step string) (res bool) {
-	return step == StepStorage || step == StepIdentityDatabases || step == StepBootstrapAuthority || step == StepBootstrapLinux
+	return step == StepStorage || step == StepIdentityDatabases || step == StepBootstrapAuthority
+}
+
+// Repeatable reports the steps that may run again on resume when their effect
+// no longer holds, for example because a reboot dropped the runtime secrets or
+// left the pool unimported. The database, the regenerated identity databases,
+// the first tokens and the retired bootstrap authority exist once: losing one
+// needs an operator.
+//
+// @ ensures res ==> step != StepDatabase && step != StepIdentityDatabases && step != StepToken
+// @ ensures res ==> step != StepAuthority && step != StepSecrets && step != StepPermanentAuthority
+// @ ensures res ==> step != StepBootstrapAuthority && step != StepFinal
+// @ decreases
+func Repeatable(step string) (res bool) {
+	switch step {
+	case StepStorage, StepRuntime, StepAdministrator, StepActivation, StepIdentityBootstrap, StepAccounts,
+		StepSetupApplication, StepBootstrapLinux, StepShares, StepSyncthing, StepVerification:
+		return true
+	}
+	return false
+}
+
+// Abandonable reports the steps whose effects a new first run replaces. Every
+// later step creates accounts or retires the bootstrap identity, so a journal
+// that holds one can only be finished.
+//
+// @ ensures res == (step == StepDatabase || step == StepAuthority || step == StepSecrets || step == StepStorage || step == StepRuntime)
+// @ decreases
+func Abandonable(step string) (res bool) {
+	return step == StepDatabase || step == StepAuthority || step == StepSecrets || step == StepStorage || step == StepRuntime
 }
 
 // @ preserves forall j int :: { &list[j] } 0 <= j && j < len(list) ==> acc(&list[j], 1/4)
@@ -97,9 +124,9 @@ func hasAll(done []string, a, b, c, d string) (res bool) {
 // listed: it records the publication.
 //
 // @ preserves forall j int :: { &done[j] } 0 <= j && j < len(done) ==> acc(&done[j], 1/4)
-// @ ensures res == CompleteSpec(seq(done), syncthing, preflight)
+// @ ensures res == CompleteSpec(seq(done), syncthing)
 // @ decreases
-func Complete(done []string, syncthing, preflight bool) (res bool) {
+func Complete(done []string, syncthing bool) (res bool) {
 	if !hasAll(done, StepDatabase, StepAuthority, StepSecrets, StepStorage) {
 		return false
 	}
@@ -112,27 +139,10 @@ func Complete(done []string, syncthing, preflight bool) (res bool) {
 	if !hasAll(done, StepSetupApplication, StepBootstrapAuthority, StepBootstrapLinux, StepShares) {
 		return false
 	}
-	if !contains(done, StepPolicy) || !contains(done, StepVerification) {
+	if !contains(done, StepVerification) {
 		return false
 	}
-	if syncthing && !contains(done, StepSyncthing) {
-		return false
-	}
-	return !preflight || contains(done, StepPreflight)
-}
-
-// FinalStatus is the status a completed run publishes: "complete" only when
-// the final preflight ran.
-//
-// @ ensures ran == (runPreflight && !skip)
-// @ ensures ran ==> status == "complete"
-// @ ensures !ran ==> status == "complete-unverified"
-// @ decreases
-func FinalStatus(runPreflight, skip bool) (status string, ran bool) {
-	if runPreflight && !skip {
-		return "complete", true
-	}
-	return "complete-unverified", false
+	return !syncthing || contains(done, StepSyncthing)
 }
 
 // FinishInterrupted reports a journal that setup may finish from a published

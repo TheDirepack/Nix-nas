@@ -656,8 +656,10 @@ func (r *OS) run(ctx context.Context, argv []string, stdin *secret.Payload, stdo
 	if werr != nil {
 		isExit = errors.As(werr, &exitErr)
 	}
+	leftOpen := errors.Is(werr, exec.ErrWaitDelay)
 	// @ declassify(werr == nil)
 	// @ declassify(isExit)
+	// @ declassify(leftOpen)
 	switch {
 	case werr == nil:
 	case isExit:
@@ -672,6 +674,8 @@ func (r *OS) run(ctx context.Context, argv []string, stdin *secret.Payload, stdo
 				killGroup(cmd)
 			}
 		}
+	case leftOpen:
+		// The command succeeded; a process it left behind kept the output open.
 	default:
 		return secret.Empty(), Result{Code: 127}, werr
 	}

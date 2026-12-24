@@ -1,16 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
@@ -44,7 +43,8 @@ type runtimeProjection struct {
 
 type projectedLinks struct {
 	sources, hashes, affected map[string]string
-	drift                     bool
+	// moved: a live link selects another generation. drift: its content differs too.
+	moved, drift bool
 }
 
 func ownedProjectionRoots(projection string) ([]string, error) {
@@ -222,17 +222,21 @@ func (runtime runtimeProjection) updateLinks(links map[string]string) error {
 	return nil
 }
 
-func projectionFileHash(path string) (sum string, err error) {
-	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) // #nosec G304 G703 -- validated immutable generation file
+// generatedFileHash hashes a generated unit without the path of its generation.
+// The descriptors that a unit names move with every generation; their content
+// is part of the fingerprint of the unit.
+func generatedFileHash(path string, roots []string) (string, error) {
+	raw, err := readReconcileFile(path, true)
 	if err != nil {
 		return "", err
 	}
-	defer closeInto(&err, file)
-	hash := sha256.New()
-	if _, err := io.Copy(hash, file); err != nil {
-		return "", err
+	for _, root := range roots {
+		if beneathPath(root, path) {
+			raw = bytes.ReplaceAll(raw, []byte(root+"/"), []byte("@generation@/"))
+			break
+		}
 	}
-	return fmt.Sprintf("%x", hash.Sum(nil)), nil
+	return fmt.Sprintf("%x", sha256.Sum256(raw)), nil
 }
 
 func (runtime runtimeProjection) parseLinks(links []reconcileLink) (projectedLinks, error) {
@@ -249,7 +253,7 @@ func (runtime runtimeProjection) parseLinks(links []reconcileLink) (projectedLin
 		if err != nil {
 			return data, err
 		}
-		digest, err := projectionFileHash(source)
+		digest, err := generatedFileHash(source, runtime.generationRoots)
 		if err != nil {
 			return data, err
 		}
@@ -258,7 +262,17 @@ func (runtime runtimeProjection) parseLinks(links []reconcileLink) (projectedLin
 			return data, err
 		}
 		data.sources[entry.Target], data.hashes[entry.Target], data.affected[entry.Target] = source, digest, unit
-		data.drift = data.drift || live != source
+		data.moved = data.moved || live != source
+		if live == source {
+			continue
+		}
+		liveDigest := ""
+		if live != "" {
+			if liveDigest, err = generatedFileHash(live, runtime.generationRoots); err != nil {
+				return data, err
+			}
+		}
+		data.drift = data.drift || liveDigest != digest
 	}
 	return data, nil
 }

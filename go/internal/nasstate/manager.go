@@ -34,12 +34,8 @@ type hooks struct {
 	stopUnits        func(snapshot UnitSnapshot) error
 	restoreUnits     func(snapshot UnitSnapshot) error
 	reapplyConsumers func(snapshot UnitSnapshot) error
-	prepareDatabase  func(registry []Authority, snapshot UnitSnapshot) error
 	applyExtracted   func(staging *Staging, manifest *Manifest, restoreAbsence bool) error
 	verifyRestored   func(staging *Staging, manifest *Manifest) error
-	dumpDatabase     func(target string) error
-	restoreDatabase  func(source string) error
-	databaseDigest   func() (string, error)
 	networkAck       func(staging *Staging, manifest *Manifest, allowed bool) (bool, error)
 	journalUpdate    func(status string, apply func(*journalRecord)) error
 	syncDirectory    func(path string) error
@@ -71,12 +67,8 @@ func New(cfg Config) *Manager {
 		stopUnits:        m.stopActiveUnits,
 		restoreUnits:     m.restoreUnitState,
 		reapplyConsumers: m.reapplyRuntimeConsumers,
-		prepareDatabase:  m.prepareDatabaseExport,
 		applyExtracted:   m.applyExtracted,
 		verifyRestored:   m.verifyRestoredState,
-		dumpDatabase:     m.dumpDatabase,
-		restoreDatabase:  m.restoreDatabase,
-		databaseDigest:   m.databaseComparisonDigest,
 		networkAck:       m.requireNetworkRestoreAcknowledgement,
 		journalUpdate:    m.restoreJournalUpdate,
 		syncDirectory:    nascommon.FsyncDirectory,

@@ -22,7 +22,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
-const deviceCarol = "QQQQQQQ-RRRRRRR-SSSSSSS-TTTTTTT-UUUUUUU-VVVVVVV-WWWWWWW-XXXXXXX"
+const deviceCarol = "QQQQQQQ-RRRRRRB-SSSSSSS-TTTTTT3-UUUUUUU-VVVVVVV-WWWWWWW-XXXXXXP"
 
 func testFolder(name string, devices ...string) SyncthingFolder {
 	refs := []FolderDevice{}
@@ -744,6 +744,33 @@ func TestReconcileRecordsRepairedStateAsPreviousStateSoRetryResumes(t *testing.T
 	noError(t, err)
 	if result.Folders != 1 || result.Devices != 1 || f.journalExists() || !ownershipEqual(f.readState(), committed) {
 		t.Fatalf("result=%+v state=%+v", result, f.readState())
+	}
+}
+
+func TestTwoInterruptedRunsKeepTheirObjectsOwned(t *testing.T) {
+	f := newST(t)
+	first := desiredOf([]SyncthingFolder{testFolder("alice", deviceAlice)}, []SyncthingDevice{testDevice(deviceAlice, "Alice")})
+	second := desiredOf([]SyncthingFolder{testFolder("bob", deviceBob)}, []SyncthingDevice{testDevice(deviceBob, "Bob")})
+	interruptAt := func(phase string) {
+		f.r.WriteJSON = func(path string, value any) error {
+			err := opjournal.AtomicWriteJSON(path, value, 0o600)
+			if journal, ok := value.(reconcileJournal); ok && journal.Phase == phase {
+				return errors.New("interrupted while " + phase)
+			}
+			return err
+		}
+	}
+	interruptAt("mutated")
+	_, err := f.apply(first)
+	wantError(t, err, "interrupted while mutated")
+	interruptAt("prepared")
+	_, err = f.apply(second)
+	wantError(t, err, "interrupted while prepared")
+	f.r.WriteJSON = nil
+	_, err = f.apply(second)
+	noError(t, err)
+	if len(f.api.folders) != 1 || len(f.api.devices) != 1 {
+		t.Fatalf("objects of the first run stayed: %v %v", f.api.folders, f.api.devices)
 	}
 }
 

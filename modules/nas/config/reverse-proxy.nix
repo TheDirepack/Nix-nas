@@ -2,18 +2,19 @@
 
 let
   inherit (nasInternal)
+    adminGroupPattern
+    appliancePages
     authentikPort
     authentikOutpostPort
-    authentikCsp
-    authentikCookieHeaders
+    authentikRoutes
     caddyAdminAddress
     caddyForwardAuth
-    caddyOnDemandTransport
+    caddyLog
     cfg
+    ntfyOrigin
     siteHost
     siteOrigin
   ;
-  authentikPathNoSlash = lib.removeSuffix "/" cfg.identity.authentikPath;
 in
 {
   config.services.caddy = {
@@ -30,7 +31,9 @@ in
       header {
         -Server
         -X-Powered-By
-        Strict-Transport-Security "max-age=31536000"
+        # The certificate authority is new after a reinstallation. A browser that
+        # remembers this header then offers no way past the warning.
+        Strict-Transport-Security "max-age=86400"
         X-Content-Type-Options "nosniff"
         Referrer-Policy "no-referrer"
         Permissions-Policy "camera=(), microphone=(), geolocation=()"
@@ -39,79 +42,48 @@ in
         Cross-Origin-Resource-Policy "same-origin"
       }
 
-      # Recreate identity headers only from Authentik forward-auth.
-      request_header -Remote-User
-      request_header -Remote-Groups
-      request_header -Remote-Name
-      request_header -Remote-Email
-      request_header -Remote-Role
-      request_header -X-Authentik-Username
-      request_header -X-Authentik-Groups
-      request_header -X-Authentik-Name
-      request_header -X-Authentik-Email
+      # Authentik's own web interface sends its CSRF token in a header that the
+      # next lines remove. Only the route to Authentik gets it back.
+      vars authentik_csrf {http.request.header.X-Authentik-Csrf}
 
-      log {
-        output file ${config.services.caddy.logDir}/access.log {
-          mode 0640
-          roll_size 100MiB
-          roll_keep 10
-          roll_keep_for 720h
-        }
-        format filter {
-          request>headers>X-Nas-Setup-Capability delete
-          wrap json
-        }
-      }
+      # Recreate identity headers only from Authentik forward-auth.
+      request_header -Remote-*
+      request_header -X-Authentik-*
+      request_header -Remote_*
+      request_header -X_Authentik_*
+
+      ${caddyLog}
 
       # Authentik bootstrap/global routes remain static until Caddy itself moves
       # behind a non-cyclic V2 bootstrap boundary.
       @authentikOutpost path /outpost.goauthentik.io/*
       handle @authentikOutpost {
         reverse_proxy 127.0.0.1:${toString authentikOutpostPort} {
-          ${lib.optionalString (authentikOutpostPort == authentikPort) ''uri replace /outpost.goauthentik.io ${cfg.identity.authentikPath}outpost.goauthentik.io''}
           header_up Host {http.request.host}
           header_up X-Forwarded-Proto https
           header_up X-Forwarded-For {remote_host}
           header_down Location "^http://127.0.0.1:${toString authentikPort}${cfg.identity.authentikPath}(.*)$" "${siteOrigin}${cfg.identity.authentikPath}$1"
         }
       }
-      handle ${authentikPathNoSlash} {
-        redir * ${cfg.identity.authentikPath}
-      }
-      @authentikUi path ${cfg.identity.authentikPath}*
-      handle @authentikUi {
-        header ?Content-Security-Policy ${builtins.toJSON authentikCsp}
-        reverse_proxy 127.0.0.1:${toString authentikPort} {
-          ${authentikCookieHeaders}
-          header_up Host {http.request.host}
-          header_up X-Forwarded-Proto https
-          header_up X-Forwarded-For {remote_host}
-        }
-      }
-      @authentikFlows path /flows/*
-      handle @authentikFlows {
-        header ?Content-Security-Policy ${builtins.toJSON authentikCsp}
-        uri replace /flows ${cfg.identity.authentikPath}flows
-        reverse_proxy 127.0.0.1:${toString authentikPort} {
-          ${authentikCookieHeaders}
-          header_up Host {http.request.host}
-          header_up X-Forwarded-Proto https
-          header_up X-Forwarded-For {remote_host}
-        }
-      }
-      # V2 owns all application routes; no app-specific Caddy redirects are needed.
-      # Trailing-slash canonicalization and route handling are defined in the V2
-      # seed (managed-services-seed-v2.nix) and applied via generic Caddy primitives.
-
-      # V2 application routes handle prefix stripping, headers, and lifecycle
-      # without app-specific Caddy branches.
-      # Keep the already-issued setup capability usable across the final Caddy
+      ${authentikRoutes { csrf = "header_up X-Authentik-Csrf {vars.authentik_csrf}"; }}
+      # Managed Services V2 adds the routes of the applications.
+      ${lib.concatMapStringsSep "\n" (page: page.handler) appliancePages}
+      # Keep the setup job of the open wizard page usable across the final Caddy
       # transition. The setup service is absent after the subsequent reboot.
       handle /setup/api/first-start/job {
         reverse_proxy unix//run/nas-setup-api/setup.sock
       }
       handle /setup/api/reboot {
         reverse_proxy unix//run/nas-setup-api/setup.sock
+      }
+      # A page that lost its capability asks for a new one here.
+      handle /setup/api/first-start/resume {
+        route {
+          ${caddyForwardAuth}
+          @missingSetupResumeAdmin not header_regexp Remote-Groups ${adminGroupPattern}
+          respond @missingSetupResumeAdmin 403
+          reverse_proxy unix//run/nas-setup-api/setup.sock
+        }
       }
       handle /settings/syncthing {
         route {
@@ -132,5 +104,20 @@ in
         redir * ${cfg.identity.authentikPath}if/user/ 303
       }
     '';
+    # ntfy has no sub-path support: its topics and web app need a whole origin.
+    # It checks its own credentials, so phones and scripts work without a browser.
+    virtualHosts.${lib.removePrefix "https://" ntfyOrigin} = lib.mkIf cfg.observability.ntfy.enable {
+      extraConfig = ''
+        tls internal
+        header {
+          -Server
+          Strict-Transport-Security "max-age=86400"
+          X-Content-Type-Options "nosniff"
+          Referrer-Policy "no-referrer"
+        }
+        ${caddyLog}
+        reverse_proxy 127.0.0.1:${toString cfg.observability.ntfy.port}
+      '';
+    };
   };
 }

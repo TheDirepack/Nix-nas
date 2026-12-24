@@ -23,7 +23,9 @@ Some global settings require a service restart.
 ## Seeded volumes
 
 - `/shares`: read access to the share tree for `application.copyparty.files`; administrators retain full access.
+- `/shares/users`: administrators only. This volume keeps personal folders private while CopyParty does not know their owner yet, or after the owner lost file access. Keep it.
 - `/shares/users/${u%+application.copyparty.files}`: dynamic per-user volume.
+- `/shares/admin`: administrators only. Without this volume every reader of `/shares` could read it, also through WebDAV.
 - `/shares/admin/copyparty-config`: administrator-only configuration volume.
 - `/tftp`: optional anonymous read-only TFTP volume; an administrator may explicitly enable unauthenticated writes on a tightly trusted provisioning LAN.
 

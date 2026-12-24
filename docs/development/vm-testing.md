@@ -99,8 +99,8 @@ than booting a test-driver machine directly. It:
 10. runs an in-place `nixos-rebuild test` from the staged source and checks `nas-doctor` again;
 11. powers the VM off after a successful run.
 
-CI can set `NAS_QEMU_HOST_CACHE=1` after importing the verified system
-handoff. The disposable QEMU runner exports the already-realized current
+CI can set `NAS_QEMU_HOST_CACHE=1` after importing the prepared
+build. The disposable QEMU runner exports the already-realized current
 system closure as a run-local signed binary cache. The official ISO and
 installed guest mount it read-only over 9p and add the public key and
 substituter only for installation/rebuild commands. Missing paths use
@@ -180,7 +180,7 @@ guests and the same CI preparation allowance.
 - CopyParty Unix-socket reachability, anonymous TFTP reads, default read-only TFTP write rejection, and Authentik health;
 - all custom `nas-*` command surfaces, including in-VM repository preflight, Python tests, Node tests, JSON/TOML checks, and flake evaluation;
 - an unknown post-install OCI service lifecycle using VM-only offline images: revision-safe creation, native Quadlet and identity-route projection, live image update, failed-update rollback, and complete removal cleanup;
-- adversarial command-shaped identifiers, SQL-like account names, traversal-shaped setup paths, and malformed alert HTTP bodies fail closed without side effects or tracebacks;
+- command-shaped identifiers, SQL-like account names, traversal-shaped setup paths, and malformed alert HTTP bodies fail closed without side effects or tracebacks;
 - a repeated declarative installation preserves unrelated persistent state and the booted system survives an in-place rebuild/test;
 - Syncthing and Grafana in Always, Off, and On-demand/wake modes;
 - VictoriaMetrics, Telegraf, vmalert, Alertmanager, alertmanager-ntfy, Grafana, ntfy, Syncthing, Vaultwarden,
@@ -229,20 +229,9 @@ and Nix store paths. QEMU user networking provides this by default.
 | `NAS_QEMU_SSH_PORT` | `2222` | Loopback SSH forwarding port. |
 | `NAS_QEMU_HTTPS_PORT` | `8443` | Host port forwarded to guest HTTPS port 443. |
 | `NAS_QEMU_HOST_BIND_ADDRESS` | `127.0.0.1` | Host IPv4 address used for SSH and HTTPS forwarding. |
-| `NAS_QEMU_KEEP_VM` | `0` | Legacy disposable-mode reuse switch; the persistent wrappers manage reuse and baseline restore explicitly. |
 | `NAS_QEMU_PERSISTENT_REBUILD_TIMEOUT` | manifest `reconfigureBuild` | Guest `nixos-rebuild switch` deadline for the persistent wrapper. |
 | `NAS_QEMU_SOURCE_SUITE_TIMEOUT` | manifest-derived | Host-side deadline for the full source/appliance suite in the persistent VM. |
 | `NAS_QEMU_GUEST_TEST_TIMEOUT` | manifest-derived | Host-side limit for the installed guest suite; it is the sum of every declared guest phase plus slack. |
-
-The qualified build exports `bundle-manifest.tsv` beside the NAR archives. It
-records the store paths owned by the core and application archives plus the
-configuration-sensitive `vm-drivers` delta, rejecting overlap between bundle
-deltas when a path is claimed by `vm-drivers`. Application closures may share
-ordinary transitive dependencies. The core archive contains boot/unlock and common test tooling; the
-identity, observability, and storage application archives remain separate.
-The cache persistence job is intentionally non-authoritative: a cache upload
-warning is printed in the CI summary, while the exact bundle handoff remains
-the source of truth for the QEMU jobs.
 
 The installer harness creates an ephemeral Ed25519 key under the private VM
 state directory, injects only its public key, disables password and

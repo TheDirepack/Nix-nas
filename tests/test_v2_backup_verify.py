@@ -14,7 +14,7 @@ SERVICES = ROOT / "services"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-from tests.v2_reference import nas_v2_backup as verifier  # noqa: E402
+from tests.v2_cli import nas_v2_backup as verifier  # noqa: E402
 
 
 class V2BackupVerifyTests(unittest.TestCase):
@@ -29,11 +29,10 @@ class V2BackupVerifyTests(unittest.TestCase):
             path.write_text(
                 """#!/bin/sh
 set -eu
-test "$1" = --list
+test "$1" = --file=/dev/null
 test "$#" = 2
 test -f "$2"
 if read -r input; then exit 1; fi
-echo '1; 0 0 TABLE public example postgres'
 """,
                 encoding="utf-8",
             )

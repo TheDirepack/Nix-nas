@@ -137,11 +137,7 @@ func execute(cmd *parsed, cfg identity.Config, stdin io.Reader) (any, error) {
 			return nil, err
 		}
 		return identity.RetireSetupApplication(a)
-	case "account-journal":
-		return identity.AccountJournalStatus(cfg)
-	case "cancel-failed-accounts":
-		return identity.CancelFailedAccountPlan(cfg, cmd.values["--fingerprint"], cmd.values["--revision"], cmd.values["--note"])
-	case "apply-accounts", "plan-accounts", "review-account-recovery":
+	case "apply-accounts":
 		a, err := runtimeClient()
 		if err != nil {
 			return nil, err
@@ -150,13 +146,7 @@ func execute(cmd *parsed, cfg identity.Config, stdin io.Reader) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		if cmd.command == "plan-accounts" {
-			return identity.PreviewAccountPlan(a, plan)
-		}
-		if cmd.command == "review-account-recovery" {
-			return identity.ReviewAccountRecovery(a, cfg, plan)
-		}
-		return identity.ApplyAccountPlan(a, cfg, plan, cmd.flags["--confirm-password-reapply"])
+		return identity.ApplyAccountPlan(a, plan)
 	case "export-account":
 		a, err := runtimeClient()
 		if err != nil {
@@ -187,7 +177,7 @@ func execute(cmd *parsed, cfg identity.Config, stdin io.Reader) (any, error) {
 		}
 	}
 	switch cmd.command {
-	case "sync", "sync-syncthing":
+	case "sync-syncthing":
 		return identity.NewSyncthingReconciler(cfg).Reconcile(model)
 	case "capabilities":
 		return identity.CapabilityStatus(model, cfg.AuthentikURL.Path()), nil

@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import hashlib
 import pathlib
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from typing import Any
 import json
 import shlex
 
@@ -16,7 +18,7 @@ SERVICES = ROOT / "services"
 if str(SERVICES) not in sys.path:
     sys.path.insert(0, str(SERVICES))
 
-from tests.v2_reference import nas_v2_history as history  # noqa: E402
+from tests.v2_cli import nas_v2_history as history  # noqa: E402
 
 APPLIED_REF = "refs/nas/applied"
 PREVIOUS_APPLIED_REF = "refs/nas/previous-applied"
@@ -377,6 +379,39 @@ class V2HistoryTests(unittest.TestCase):
             self.assertFalse(superseded["current"])
             self.assertTrue(pending.exists())
 
+            # A changed application source is not part of the revision.
+            pending.write_text("source\n")
+            latest = history.record_desired(authority=authority, repository=repository)["head"]
+            history.acknowledge_pending(authority=authority, repository=repository, commit=latest, pending=pending)
+            self.assertTrue(pending.exists())
+
+    def test_retry_only_when_another_apply_can_succeed(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = pathlib.Path(raw)
+            authority = self.write_authority(root, "schemaVersion: 3\nservices: {}\n")
+            paths: dict[str, Any] = {"authority": authority, "repository": root / "history.git"}
+            applied = history.record_desired(**paths)["head"]
+            history.mark_applied(**paths)
+            # A source or a native tool failed; the desired state is the applied one.
+            self.assertFalse(history.restore_applied(failed_commit=applied, **paths)["retry"])
+            # An edit that does not compile leaves no revision, only its digest.
+            authority.write_text("schemaVersion: 3\nservices: {broken: {}}\n", encoding="utf-8")
+            digest = hashlib.sha256(authority.read_bytes()).hexdigest()
+            invalid = history.restore_applied(failed_commit=applied, attempted=digest, **paths)
+            self.assertEqual((invalid["superseded"], invalid["retry"]), (False, True))
+            self.assertNotIn("broken", authority.read_text(encoding="utf-8"))
+            self.assertIn("broken", (root / invalid["rejected"][0]).read_text(encoding="utf-8"))
+            # A newer edit stays.
+            authority.write_text("schemaVersion: 3\nservices: {broken: {}}\n", encoding="utf-8")
+            newer = history.restore_applied(failed_commit=applied, attempted="0" * 64, **paths)
+            self.assertEqual((newer["superseded"], newer["retry"]), (True, True))
+            self.assertIn("broken", authority.read_text(encoding="utf-8"))
+            # A failed revision is replaced, and that is worth one more apply.
+            failed = history.record_desired(**paths)["head"]
+            self.assertTrue(history.restore_applied(failed_commit=failed, **paths)["retry"])
+            again = history.history_status(**paths)["desired"]
+            self.assertFalse(history.restore_applied(failed_commit=again, **paths)["retry"])
+
     def test_restore_requires_last_applied_revision(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             root = pathlib.Path(raw)
@@ -405,7 +440,7 @@ class V2SplitHistoryTests(unittest.TestCase):
             (self.authority / f"{name}.yaml").write_text(f"# {comment}\nschemaVersion: 3\n", encoding="utf-8")
 
     def content(self) -> dict[str, str]:
-        return {path.stem: path.read_text(encoding="utf-8").splitlines()[0] for path in self.authority.iterdir()}
+        return {path.stem: path.read_text(encoding="utf-8").splitlines()[0] for path in self.authority.glob("*.yaml")}
 
     def command(self, action: str, *args: str) -> subprocess.CompletedProcess[str]:
         paths = ["--authority", str(self.authority), "--repository", str(self.root / "history.git")]
@@ -432,6 +467,10 @@ class V2SplitHistoryTests(unittest.TestCase):
         restored = self.run_history("restore-applied", "--failed-commit", str(failed["head"]))
         self.assertEqual(restored["restoredFrom"], applied)
         self.assertEqual(self.content(), {"photos": "# one", "music": "# one"})
+        kept = {
+            path.name: path.read_text(encoding="utf-8").splitlines()[0] for path in self.authority.glob("*.rejected")
+        }
+        self.assertEqual(kept, {"photos.yaml.rejected": "# two", "video.yaml.rejected": "# two"})
 
     def test_edit_of_any_file_supersedes_a_failed_revision(self) -> None:
         self.write(photos="one", music="one")

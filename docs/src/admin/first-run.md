@@ -12,22 +12,18 @@ states in `nas-setup status`:
 
 - `configuration-missing`: create the storage plan in the wizard or supply a reviewed JSON file;
 - `configuration-invalid`: correct the reported schema or policy error;
-- `state-invalid`: repair or recover the setup journal/state file;
-- `ready`: review the exact non-secret storage, account, feature plan, and plan
+- `state-invalid`: `/var/lib/nas-setup/state.json` is damaged; restore it;
+- `journal-invalid` or `journal-unreadable`: the setup journal is damaged or
+  could not be read; repair it from the console;
+- `manual-recovery-required`: a step stopped where only an operator can decide;
+- `ready`: review the exact non-secret storage and account plan and the plan
   digest, then enter the KeePassXC database password;
-- `configuration-changed`: the normalized plan differs from the plan that was
-  completed and must be reviewed again;
-- `state-drift`: setup state exists but one or more live authority probes no
-  longer satisfy it;
-- `complete-unverified`: setup finished but final host preflight was explicitly
-  skipped through the CLI; or
-- `complete`: the completed plan and authority probes are verified.
+- `complete`: setup has finished. This state stays; use `sudo nas-doctor` for the
+  health of the running NAS.
 
-The status reports provisioning completion, final preflight, and observed
-protected-service activity separately. If activation fails after provisioning,
-retry the same reviewed plan and digest from the console or SSH. When the
-completion evidence matches, this resumes activation and republishes status
-without recreating the KeePassXC database or repeating storage or account work.
+If the protected services do not start after provisioning, run the same reviewed
+plan and digest again from the console or SSH. That only starts the services; it
+does not repeat storage or account work.
 
 An installation-ready system requires matching installer records in
 `/etc/nas-setup` and `/var/lib/nas-setup` to start provisioning. Setup records
@@ -62,8 +58,8 @@ returns the appliance to its bootstrap routes. Job polling and the completed-job
 reboot action use the wizard's temporary capability so setup can finish while
 Authentik's bootstrap identity is being replaced.
 
-Group names are case sensitive. The bootstrap console accepts the same
-`application.cockpit.admin` or `nas_admin` grants as the Managed Services console.
+Group names are case sensitive. Cockpit admits only members of
+`nas_admin`, before and after setup.
 
 The first-boot Authentik setup identity is `akadmin`. Its **Authentik password is
 randomly generated on first boot**, independently of the Linux bootstrap login.
@@ -76,15 +72,15 @@ sudo sed -n 's/^AUTHENTIK_BOOTSTRAP_PASSWORD=//p' /var/lib/nas-control-plane/aut
 ```
 
 Do not share the full environment file: it also contains the signing secret and
-bootstrap API token. Record the password securely until first start completes,
-then retire the bootstrap identity. An incomplete upgrade with an older
+bootstrap API token. Setup replaces this password while it runs. If setup stops
+and asks you to sign in again, read the password again with the same command.
+Setup retires the bootstrap identity at the end. An incomplete upgrade with an older
 password-less boot environment must be recovered locally; it will not start
 Authentik's initial-setup flow anonymously.
 
-The separate **Linux bootstrap login** also uses username `akadmin`. Development
-builds use `nas-admin-first-boot`; tagged releases publish the temporary Linux
-password in their release notes. In either case it is the value of
-`bootstrapPassword` in `modules/nas/internal/base.nix` of the source you installed. The Linux login requires a password change at
+The separate **Linux bootstrap login** also uses username `akadmin`. Its
+password is `nas-admin-first-boot`, the value of `bootstrapPassword` in
+`modules/nas/internal/base.nix`. The Linux login requires a password change at
 first local console login. Do not use that Linux password to sign in to Authentik.
 
 The setup workflow creates the administrator you choose, verifies that account
@@ -99,10 +95,11 @@ wizard asks separately for the KeePassXC database password because it only
 unlocks the appliance secret database; it is not an account credential.
 KeePassXC, Authentik, and PostgreSQL remain under
 `/var/lib/nas-control-plane` on the system partition so they are available at
-the unlock boundary. If a `NAS.kdbx` already exists, setup moves it aside to
+the unlock boundary. If a `NAS.kdbx` already exists and opens with the password
+entered in the wizard, setup keeps using it. Otherwise setup moves it aside to
 `NAS.kdbx.replaced-<UTC timestamp>` in the same directory and creates a fresh
-KeePassXC database with the password entered in the wizard. Setup never deletes
-a database. If the managed ZFS dataset is already encrypted, as after an
+database, and moves it back if the creation fails. Setup never deletes a
+database. If the managed ZFS dataset is already encrypted, as after an
 interrupted run, setup keeps the existing database because it holds the only
 copy of the dataset key, and refuses to continue unless you enter that
 database's password. Setup also discards the temporary Authentik/PostgreSQL
@@ -126,14 +123,14 @@ authority.
 
 On a fresh appliance, select data disks and a pool layout in the wizard and
 choose **Review storage plan**. The CLI validates device use and creates the
-missing root-owned plan without formatting disks. It refuses to replace an
-existing plan or one whose setup has started. The destructive confirmation
-remains a separate step.
+missing root-owned plan without formatting disks. Until setup has started,
+**Change storage plan** replaces the storage part of the plan and keeps its
+accounts and services. The destructive confirmation remains a separate step.
 
 For advanced preconfigured installations, copy `setup/first-run.example.json`
 and edit it outside the Nix store. The file
-may define storage creation, Authentik accounts, reserved NAS groups, and initial
-feature modes.
+may define storage creation, Authentik accounts and reserved NAS groups. Turn
+applications on or off in Cockpit after setup.
 
 Do not place plaintext passwords in the JSON file. Each account can reference a
 private password file:
@@ -159,7 +156,7 @@ default. Password-file paths must be absolute.
 Validate the file before making changes:
 
 ```bash
-nas-setup validate-config /var/lib/nas-first-start/first-run.json
+sudo nas-setup validate-config /var/lib/nas-first-start/first-run.json
 ```
 
 ## Complete first start
@@ -183,8 +180,7 @@ If systemd confirms the worker stopped and no detached storage-host work
 remains, resume reports the interrupted job as failed instead of polling a
 stale `pending` or `running` record forever. The original durable progress
 and diagnostics are retained. Review the setup journal before choosing
-**Retry setup** and confirming possible password reapplication; this does not
-acknowledge or bypass a `manual-recovery-required` journal. An unavailable or
+**Retry setup**; this does not acknowledge or bypass a `manual-recovery-required` journal. An unavailable or
 ambiguous systemd query returns HTTP 503 and preserves the existing job and
 capability; repair the query failure rather than deleting tracking files.
 
@@ -213,7 +209,7 @@ a stale digest or mismatched device confirmation.
 Setup is resumable. Completed stages are reused only after their live
 postcondition probes still pass. A `manual-recovery-required` journal never
 automatically resumes; repair the reported authority and run
-`nas-setup reconcile-first-run --note 'what was repaired'`, or use Cockpit's
+`sudo nas-setup reconcile-first-run --note 'what was repaired'`, or use Cockpit's
 First start page, before retrying. The wizard shows this state, and the step
 that stopped, before you enter passwords, and it does not offer a retry until a
 refreshed plan shows the acknowledgement. An interrupted journal that can resume
@@ -224,6 +220,26 @@ recovery. If pool creation was interrupted, recover or import the intended
 pool first. Setup will only resume against an existing pool after a recorded
 creation attempt.
 Keep the recovery terminal available until the protected stack is ready.
+
+A reboot during setup does not need the disks again. When the journal shows that
+storage work had started, setup imports the configured pool, does not ask for a
+second erasure, and repeats the steps whose effect the reboot removed.
+
+To start over with other disks, another encryption choice, or other names and
+passwords, run this on the console or over SSH:
+
+```bash
+sudo nas-setup abandon-first-run
+```
+
+It deletes nothing. It refuses while a pool that the unfinished run created
+exists, and after setup has created an account. Then finish the run, or destroy
+the new pool yourself before you try again. A pool that existed before the run
+stays as it is, and the next run can use it.
+
+An encrypted dataset opens only with the KeePassXC database of the system that
+created it. Setup refuses such a pool until you copy that database to the path
+it names.
 
 Identity database regeneration pauses the timers that trigger identity and
 Syncthing synchronization and drains their pending jobs before stopping
@@ -249,20 +265,19 @@ The workflow prompts once for the KeePass database password. It then:
 8. creates only the ZFS-backed personal directories required by file-enabled
    accounts, leaving CopyParty ACLs and volumes authoritative;
 9. reconciles managed Syncthing objects when enabled;
-10. applies requested feature lifecycle modes;
-11. runs mount, identity, and optional repository preflight checks; and
-12. writes a password-free completion report to
+10. checks the mounts and the identity state; and
+11. writes a password-free completion report to
     `/var/lib/nas-setup/state.json`.
 
 ## First-start commands and automation
 
 Review the prepared plan from the recovery plane as the configured local
 administrator (`akadmin` until setup completes, then the administrator you
-created), not as root:
+created). `prepare-first-start` writes the published status and needs `root`:
 
 ```bash
-nas-setup prepare-first-start --config /var/lib/nas-first-start/first-run.json
-nas-setup status
+sudo nas-setup prepare-first-start --config /var/lib/nas-first-start/first-run.json
+sudo nas-setup status
 ```
 
 Submit the workflow through the browser wizard. The submission path validates
@@ -270,8 +285,7 @@ Submit the workflow through the browser wizard. The submission path validates
 digest and every storage device, and runs the guarded first-start job as an
 authorized root operation without exposing the KeePass or administrator
 passwords to a shell. Any account `passwordFile` referenced by the JSON must
-exist when the job runs; remove that field after bootstrap when a rerun should
-preserve the current Authentik password.
+exist when the job runs.
 
 ## Browser bootstrap and locked boot
 
@@ -293,7 +307,8 @@ still uses the reviewed device list and plan digest.
 ## New-pool safeguards
 
 Pool creation supports `single`, `stripe`, `mirror`, `raidz1`, `raidz2`, and
-`raidz3`. Use stable `/dev/disk/by-id/...` paths. The CLI sets `ashift=12` by
+`raidz3`. The wizard records stable `/dev/disk/by-id/...` paths; use them in a
+plan that you write yourself too. The CLI sets `ashift=12` by
 default, enables `compression=zstd`, disables `atime`, uses `xattr=sa` and
 `acltype=posixacl`, leaves the pool root unmounted, and enables pool autotrim.
 The `ashift` value can be changed in the setup file before creation.
@@ -323,9 +338,7 @@ traversal paths or multiple aliases for the same underlying disk.
 `wipeDevices` controls whether `wipefs` runs first; the destructive flag is
 required even when wiping is disabled because creating a pool writes ZFS labels.
 Existing pools and datasets are never destroyed or recreated by an idempotent
-rerun. The legacy singular `device`/`wipeDevice` fields remain accepted for old
-single-disk test configurations, but new files should use `devices` and
-`wipeDevices`.
+rerun.
 
 The short `/dev/vdb` form is used only by the disposable QEMU tests.
 
@@ -333,13 +346,10 @@ The short `/dev/vdb` form is used only by the disposable QEMU tests.
 
 After first-start, manage individual accounts with the runtime account commands described in [Accounts and access](accounts.md). Authentik remains authoritative; the NAS command is a guarded convenience for reserved NAS groups, password changes, and Syncthing reconciliation.
 
-## Idempotency and authority
+## After setup
 
-Rerunning the same first-run file updates only the declared reserved NAS group
-memberships while preserving unrelated Authentik groups. Accounts carry the
-`nasManagedBySetup` attribute so the optional
-`deactivateMissingManagedAccounts` mode can disable accounts removed from the
-file without touching manually managed Authentik accounts.
+The setup file is a one-time input. After setup is complete, a changed file has
+no effect; use the account commands above and the NixOS configuration.
 
 Successful setup provisions and verifies a scoped runtime Authentik token and
 retires the bootstrap authority. Routine post-setup token replacement is not

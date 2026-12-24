@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"os"
 	"time"
@@ -13,9 +14,18 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/v2store"
 )
 
-const minimumActivationSeconds = 180
+const (
+	minimumActivationSeconds = 180
+	// containerStartSeconds is the start limit of a container unit. Podman
+	// downloads a missing image within that start.
+	containerStartSeconds = 900
+	// guardLimitSeconds bounds the guard timer. Every step of an apply has its
+	// own limit; the timer only has to notice an apply that hangs.
+	guardLimitSeconds = 7200
+)
 
 type budgetService struct {
+	Enabled      *bool
 	Runtime      struct{ Type string }
 	Dependencies []struct{ Service, Condition string }
 	Readiness    *struct{ TimeoutSeconds *int64 }
@@ -53,8 +63,11 @@ func dependencyCost(services map[string]budgetService, root string) int64 {
 			continue
 		}
 		visited[name] = true
-		if service.Runtime.Type == "python" {
+		switch service.Runtime.Type {
+		case "python":
 			cost += pythonBuildSeconds
+		case "oci", "compose", "quadlet":
+			cost += containerStartSeconds
 		}
 		for _, edge := range service.Dependencies {
 			if edge.Condition == "" || edge.Condition == "ready" {
@@ -85,6 +98,8 @@ func calculateApplyBudget(services map[string]budgetService, previous budgetPrev
 	}
 	var total, probes, schedules int64
 	command := int64(minimumActivationSeconds)
+	services = maps.Clone(services)
+	maps.DeleteFunc(services, func(_ string, service budgetService) bool { return !networkEnabled(service.Enabled) })
 	for _, service := range services {
 		if service.Readiness != nil {
 			seconds := service.probeSeconds()
@@ -107,14 +122,25 @@ func calculateApplyBudget(services map[string]budgetService, previous budgetPrev
 	}
 	transaction := int64(300) + 2*total + minimumActivationSeconds*(priorUnits+2*schedules) +
 		command + 2*probes + priorUnits*previousCommand
+	command = max(command+probes, previousCommand)
+	transaction = min(transaction, max(guardLimitSeconds, 600+2*command))
 	if transaction > maxSeconds {
 		return applyBudget{}, errors.New("desired apply budget exceeds the supported duration")
 	}
-	command += probes
-	if previousCommand > command {
-		command = previousCommand
-	}
 	return applyBudget{CommandSeconds: command, TransactionSeconds: transaction}, nil
+}
+
+func budgetServices(snapshot v2store.Snapshot) (map[string]budgetService, error) {
+	document, err := snapshot.Document()
+	if err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(document)
+	if err != nil {
+		return nil, err
+	}
+	var state struct{ Services map[string]budgetService }
+	return state.Services, json.Unmarshal(raw, &state)
 }
 
 func readDesiredBudget(desired, statePath string) (applyBudget, error) {
@@ -122,23 +148,18 @@ func readDesiredBudget(desired, statePath string) (applyBudget, error) {
 	if err != nil {
 		return applyBudget{}, err
 	}
-	document, err := snapshot.Document()
-	if err != nil {
-		return applyBudget{}, err
-	}
-	raw, err := json.Marshal(document)
-	if err != nil {
-		return applyBudget{}, err
-	}
-	var state struct{ Services map[string]budgetService }
-	if err := json.Unmarshal(raw, &state); err != nil {
-		return applyBudget{}, fmt.Errorf("invalid desired apply budget input: %w", err)
-	}
+	services, invalid := budgetServices(snapshot)
 	var previous budgetPrevious
 	if err := readDescriptor(statePath, &previous); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return applyBudget{}, fmt.Errorf("invalid previous activation budget: %w", err)
 	}
-	budget, err := calculateApplyBudget(state.Services, previous)
+	budget, err := calculateApplyBudget(services, previous)
+	if invalid != nil || err != nil {
+		// The compiler refuses these files with its own message. That has to
+		// happen under the guard, which then restores the ones before them.
+		budget, err = calculateApplyBudget(nil, previous)
+		budget.TransactionSeconds = guardLimitSeconds
+	}
 	budget.DesiredSHA256 = snapshot.Revision()
 	return budget, err
 }

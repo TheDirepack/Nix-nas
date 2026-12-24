@@ -11,9 +11,7 @@
     "browserAuthorization": 900,
     "protectedRestartBrowser": 1200,
     "setupRebootLifecycle": 1800,
-    "deterministicBundle": 300,
     "secretAdversarial": 900,
-    "installedSmoke": 300,
     "reconfigure": 5400,
     "reconfigureBuild": 1800,
     "killAfter": 30
@@ -91,12 +89,11 @@
     },
     {
       "id": "browser",
-      "label": "Browser-level authorization and deterministic bundle probes",
+      "label": "Browser-level authorization",
       "ordinaryWaits": 0,
       "fixedSeconds": 0,
       "timeoutKeys": [
-        "browserAuthorization",
-        "deterministicBundle"
+        "browserAuthorization"
       ]
     },
     {

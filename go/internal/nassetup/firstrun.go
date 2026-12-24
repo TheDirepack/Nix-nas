@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/firstrunrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/firststartrule"
@@ -24,10 +25,11 @@ type stage[T any] struct {
 	postcondition func(result T) bool
 }
 
-// runStage runs one journaled step exactly once. A completed step is reused
-// only while its postcondition still holds; otherwise the journal stops for
-// manual recovery. Results are typed: they are encoded into the journal and
-// decoded strictly on resume, so a damaged record can never satisfy a phase.
+// runStage runs one journaled step. A completed step is reused only while its
+// postcondition still holds. Otherwise a repeatable step runs again and any
+// other step stops the journal for manual recovery. Results are typed: they are
+// encoded into the journal and decoded strictly on resume, so a damaged record
+// can never satisfy a phase.
 func runStage[T any](journal *opjournal.OperationJournal, step string, spec stage[T], action func() (T, error)) (T, error) {
 	var zero T
 	if journal.StepComplete(step) {
@@ -37,10 +39,12 @@ func runStage[T any](journal *opjournal.OperationJournal, step string, spec stag
 		if valid && (spec.postcondition == nil || spec.postcondition(previous)) {
 			return previous, nil
 		}
-		if err := journal.FailStep(step, "The completed step no longer satisfies its appliance postcondition", true); err != nil {
-			return zero, err
+		if !firstrunrule.Repeatable(step) {
+			if err := journal.FailStep(step, "The completed step no longer satisfies its appliance postcondition", true); err != nil {
+				return zero, err
+			}
+			return zero, setupErrorf("Completed setup step %s no longer matches the appliance; explicit recovery is required", step)
 		}
-		return zero, setupErrorf("Completed setup step %s no longer matches the appliance; explicit recovery is required", step)
 	}
 	if err := journal.StartStep(step); err != nil {
 		return zero, err
@@ -126,65 +130,6 @@ func (s *Setup) verifyJournalPasswordInputs(plan *accountPlan, keepass secret.Ke
 	return nil
 }
 
-// reconcileVerifiedStorageRetry resumes a journal whose storage side effects
-// completed but were not recorded. It returns the fingerprint to continue
-// with, or "" when nothing was reconciled.
-func (s *Setup) reconcileVerifiedStorageRetry(fingerprints []string, storage setupconfig.Storage, encrypt bool) (string, error) {
-	storageVerified := s.storageReady(0)
-	view, raw, err := s.loadJournal()
-	if err != nil {
-		return "", err
-	}
-	reconciledCreate := view != nil && view.Status == "reconciled" && view.StorageMutation == "create"
-	if !storageVerified {
-		if !reconciledCreate {
-			return "", nil
-		}
-		pool, err := s.poolExists(defaultProbe)
-		if err != nil {
-			return "", err
-		}
-		if !pool {
-			return "", nil
-		}
-	}
-	if view == nil || len(fingerprints) == 0 {
-		return "", nil
-	}
-	known := false
-	for _, candidate := range fingerprints {
-		known = known || candidate == view.Fingerprint
-	}
-	if !known {
-		return "", &opjournal.JournalError{Msg: "A different first-run-v2 operation is incomplete; reconcile " + s.Cfg.JournalPath + " before retrying and do not delete it"}
-	}
-	primary := fingerprints[0]
-	if view.Status == "manual-recovery-required" && view.CurrentStep != nil && *view.CurrentStep == firstrunrule.StepStorage && view.StorageMutation == "" {
-		result, err := toAny(storageResult{
-			Pool: s.Cfg.ZFSPool, Dataset: s.Cfg.ZFSDataset, Root: s.Cfg.ZFSRoot, CreationRequest: newCreationRequest(storage),
-			CreatedPool: storage.CreatePool, CreatedDataset: true, Encrypted: encrypt, RecoveredAfterVerification: true,
-		})
-		if err != nil {
-			return "", err
-		}
-		if _, err := opjournal.CompleteVerifiedRecoveryStep(s.Cfg.JournalPath, Workflow, view.Fingerprint, firstrunrule.StepStorage, result, primary); err != nil {
-			return "", err
-		}
-		s.progress("verified the completed storage side effects and resumed the existing setup transaction")
-		return primary, nil
-	}
-	storageCreated := view.HasStorageStep && view.StorageStepDone && view.StorageCreatedPool
-	if view.Fingerprint != primary && (storageCreated || reconciledCreate) {
-		raw["fingerprint"] = primary
-		if err := (&opjournal.OperationJournal{Path: s.Cfg.JournalPath, Value: raw}).Save(); err != nil {
-			return "", err
-		}
-		s.progress("updated the completed storage transaction for non-destructive retry")
-		return primary, nil
-	}
-	return "", nil
-}
-
 func (s *Setup) configPathForJournal(config string) string {
 	if absolutePath, err := filepath.Abs(config); err == nil {
 		if resolved, err := filepath.EvalSymlinks(absolutePath); err == nil {
@@ -213,7 +158,7 @@ type firstRun struct {
 	journal  *opjournal.OperationJournal
 	keepass  secret.KeePassPassword
 	admin    administrator
-	digest   PlanDigest
+	digest   PlanDigest // of the configuration
 	approved setuprule.ApprovedDevices
 	started  int64
 }
@@ -229,9 +174,29 @@ func (s *Setup) firstRunLocked(args FirstRunArgs) (*setupReport, error) {
 	if err != nil {
 		return nil, err
 	}
-	reviewed, digest, err := s.requireConfirmedPlan(config, args.ConfirmPlanDigest)
+	view, _, err := s.loadJournal()
 	if err != nil {
 		return nil, err
+	}
+	if storageInterrupted(summarize(view)) {
+		return nil, setupErrorf("Setup stopped during storage mutation. %s", RecoveryGuidance)
+	}
+	poolPresent, err := s.poolExists(defaultProbe)
+	if err != nil {
+		return nil, err
+	}
+	storageStarted := view.storageStarted()
+	digest, err := s.configurationDigest(config)
+	if err != nil {
+		return nil, err
+	}
+	// Once the disks are written no review can authorize more; the journal
+	// fingerprint binds the rest of the run to the same configuration.
+	var reviewed canonicalPlan
+	if !storageStarted {
+		if reviewed, err = s.requireConfirmedPlan(config, args.ConfirmPlanDigest, !poolPresent); err != nil {
+			return nil, err
+		}
 	}
 	if args.Config != "-" {
 		if err := nascommon.FsyncDirectory(filepath.Dir(args.Config)); err != nil {
@@ -244,23 +209,19 @@ func (s *Setup) firstRunLocked(args FirstRunArgs) (*setupReport, error) {
 	}
 	defer release()
 
-	view, _, err := s.loadJournal()
-	if err != nil {
-		return nil, err
-	}
-	if storageInterrupted(summarize(view)) {
-		return nil, setupErrorf("Setup stopped during storage mutation. %s", RecoveryGuidance)
+	if storageStarted && !poolPresent {
+		// Nothing imports the pool at boot before setup has completed.
+		s.progress("importing the ZFS pool of the interrupted setup")
+		if _, err := s.runStorageHost([]string{"zpool", "import", "-N", s.Cfg.ZFSPool.String()}, RunOpts{}, ""); err != nil {
+			return nil, setupErrorf("Recover or import the original ZFS pool %s; setup will not recreate it: %v", s.Cfg.ZFSPool, err)
+		}
 	}
 	check, err := s.validateStorageRequest(config.Storage, args.ConfirmStorageDevice, args.AllowDestructiveStorage)
 	if err != nil {
 		return nil, err
 	}
-	mutated := view != nil && firststartrule.Started(view.StorageMutation, view.HasStorageStep)
-	approved, err := s.approveStorage(reviewed.Storage.Devices, check, config.Storage.CreatePool, args, mutated)
+	approved, err := s.approveStorage(reviewed.Storage.Devices, check, config.Storage.CreatePool, args, storageStarted)
 	if err != nil {
-		return nil, err
-	}
-	if err := s.validateServiceRequest(config.Services); err != nil {
 		return nil, err
 	}
 	plan, err := identityPlan(config)
@@ -302,31 +263,22 @@ func (s *Setup) firstRunLocked(args FirstRunArgs) (*setupReport, error) {
 		run.keepass = strong.Password()
 	}
 
-	fingerprint, err := s.setupFingerprint(config, args)
-	if err != nil {
-		return nil, err
-	}
-	retry := args
-	retry.AllowDestructiveStorage = !args.AllowDestructiveStorage
-	retryFingerprint, err := s.setupFingerprint(config, retry)
+	fingerprint, err := setupFingerprint(digest, args)
 	if err != nil {
 		return nil, err
 	}
 	if err := s.verifyJournalPasswordInputs(plan, run.keepass); err != nil {
 		return nil, err
 	}
-	reconciled, err := s.reconcileVerifiedStorageRetry([]string{fingerprint, retryFingerprint}, config.Storage, args.EncryptStorage)
-	if err != nil {
+	if err := s.requireUnusedAdministrator(run.admin.Username); err != nil {
 		return nil, err
-	}
-	if reconciled != "" {
-		fingerprint = reconciled
 	}
 	run.journal, err = opjournal.Open(s.Cfg.JournalPath, Workflow, fingerprint, map[string]any{
 		"configPath":     s.configPathForJournal(args.Config),
 		"storagePool":    s.Cfg.ZFSPool.String(),
 		"storageDataset": s.Cfg.ZFSDataset.String(),
 		"planDigest":     digest.String(),
+		"encryptStorage": args.EncryptStorage,
 	})
 	if err != nil {
 		return nil, err
@@ -392,17 +344,9 @@ type (
 		sharesReady
 		synced json.RawMessage
 	}
-	policyApplied struct {
-		syncthingDone
-		services map[string]string
-	}
 	verified struct {
-		policyApplied
+		syncthingDone
 		identity json.RawMessage
-	}
-	preflightDone struct {
-		verified
-		ran bool
 	}
 )
 
@@ -442,7 +386,7 @@ func (r *firstRun) secrets(prev databaseReady) (secretsReady, error) {
 			return initialized{}, err
 		}
 		payload := secret.Lines(r.keepass)
-		_, err = r.s.runAdmin(init, RunOpts{Input: &payload})
+		_, err = r.s.runAdmin(init, RunOpts{Input: &payload, OwnErrors: true})
 		return initialized{err == nil}, err
 	})
 	return secretsReady{prev}, err
@@ -475,10 +419,18 @@ func (r *firstRun) storage(prev secretsReady) (storageReadyH, error) {
 			}
 		}
 	}
-	result, err := runStage(r.journal, firstrunrule.StepStorage, stage[storageResult]{postcondition: func(storageResult) bool { return r.s.storageReady(0) }},
-		func() (storageResult, error) {
-			return r.s.setupStorage(r.config.Storage, r.keepass, r.args.EncryptStorage, r.approved)
-		})
+	var previous storageResult
+	result, err := runStage(r.journal, firstrunrule.StepStorage, stage[storageResult]{postcondition: func(done storageResult) bool {
+		previous = done
+		return r.s.storageReady()
+	}}, func() (storageResult, error) {
+		stored, err := r.s.setupStorage(r.config.Storage, r.keepass, r.args.EncryptStorage, r.approved)
+		// A repeated step finds the storage in place; the report keeps what
+		// this setup created.
+		stored.CreatedPool = stored.CreatedPool || previous.CreatedPool
+		stored.CreatedDataset = stored.CreatedDataset || previous.CreatedDataset
+		return stored, err
+	})
 	return storageReadyH{prev, result}, err
 }
 
@@ -518,7 +470,18 @@ func (r *firstRun) identityDatabases(prev adminReady) (identityDatabasesReady, e
 
 func (r *firstRun) authority(prev identityDatabasesReady) (authorityReady, error) {
 	_, err := runStage(r.journal, firstrunrule.StepPermanentAuthority, stage[adopted]{}, func() (adopted, error) {
-		return r.s.adoptBootstrapAuthentikAuthority(r.keepass)
+		result, err := r.s.adoptBootstrapAuthentikAuthority(r.keepass)
+		if err != nil || !r.s.runtimeSecretsReady() {
+			return result, err
+		}
+		// Publish the regenerated credentials in place of the active ones.
+		activate, err := r.s.coordinatedChild([]string{"nas-secrets", "activate-stdin"})
+		if err != nil {
+			return adopted{}, err
+		}
+		payload := secret.Lines(r.keepass)
+		_, err = r.s.runInteractivePrivileged(activate, RunOpts{Input: &payload, OwnErrors: true})
+		return result, err
 	})
 	return authorityReady{prev}, err
 }
@@ -532,7 +495,7 @@ func (r *firstRun) activation(prev authorityReady) (servicesActive, error) {
 				return activated{}, err
 			}
 			payload := secret.Lines(r.keepass)
-			_, err = r.s.runInteractivePrivileged(activate, RunOpts{Input: &payload})
+			_, err = r.s.runInteractivePrivileged(activate, RunOpts{Input: &payload, OwnErrors: true})
 			return activated{err == nil}, err
 		})
 	return servicesActive{prev}, err
@@ -559,14 +522,22 @@ func (r *firstRun) identityBootstrap(prev servicesActive) (identityBootstrapped,
 func (r *firstRun) runtimeToken(prev identityBootstrapped) (runtimeTokenReady, error) {
 	r.s.progress("creating the chosen Authentik administrator")
 	result, err := runStage(r.journal, firstrunrule.StepToken, stage[tokensInstalled]{postcondition: func(tokensInstalled) bool {
-		return r.s.identityCommandReady([]string{"nas-identity-sync", "verify-token"})
+		// The token cannot be issued twice, and after a reboot Authentik may
+		// still be starting: wait before calling it lost.
+		for attempt := 0; attempt < 30; attempt++ {
+			if r.s.identityCommandReady([]string{"nas-identity-sync", "verify-token"}) {
+				return true
+			}
+			r.s.Sleep(2 * time.Second)
+		}
+		return false
 	}}, func() (tokensInstalled, error) { return r.s.installRuntimeIdentityToken(r.keepass) })
 	return runtimeTokenReady{prev, result}, err
 }
 
 func (r *firstRun) accounts(prev runtimeTokenReady) (accountsApplied, error) {
 	result, err := runStage(r.journal, firstrunrule.StepAccounts, stage[json.RawMessage]{postcondition: func(json.RawMessage) bool { return r.s.accountPlanReady(r.plan) }},
-		func() (json.RawMessage, error) { return r.s.applyPlan(r.plan, r.args.ConfirmPasswordReapply) })
+		func() (json.RawMessage, error) { return r.s.applyPlan(r.plan) })
 	return accountsApplied{prev, result}, err
 }
 
@@ -598,10 +569,7 @@ func (r *firstRun) linuxRetirement(prev bootstrapRetiredH) (linuxRetired, error)
 
 func (r *firstRun) shares(prev linuxRetired) (sharesReady, error) {
 	r.s.progress("provisioning CopyParty-backed personal directories")
-	accounts, err := shareAccountsOfConfig(r.config)
-	if err != nil {
-		return sharesReady{}, err
-	}
+	accounts := shareAccountsOf(r.plan)
 	directories, err := runStage(r.journal, firstrunrule.StepShares, stage[[]string]{postcondition: func([]string) bool { return r.s.shareDirectoriesReady(accounts) }},
 		func() ([]string, error) { return r.s.provisionShareDirectories(accounts) })
 	return sharesReady{prev, directories}, err
@@ -616,14 +584,7 @@ func (r *firstRun) syncthing(prev sharesReady) (syncthingDone, error) {
 	return syncthingDone{prev, result}, err
 }
 
-func (r *firstRun) servicePolicy(prev syncthingDone) (policyApplied, error) {
-	r.s.progress("applying Managed Services V2 lifecycle modes")
-	services, err := runStage(r.journal, firstrunrule.StepPolicy, stage[map[string]string]{postcondition: func(map[string]string) bool { return r.s.servicePolicyReady(r.config.Services) }},
-		func() (map[string]string, error) { return r.s.applyServices(r.config.Services) })
-	return policyApplied{prev, services}, err
-}
-
-func (r *firstRun) verification(prev policyApplied) (verified, error) {
+func (r *firstRun) verification(prev syncthingDone) (verified, error) {
 	r.s.progress("verifying storage and identity state")
 	identity, err := runStage(r.journal, firstrunrule.StepVerification, stage[json.RawMessage]{postcondition: func(json.RawMessage) bool { return r.s.verificationReady() }},
 		func() (json.RawMessage, error) {
@@ -639,26 +600,11 @@ func (r *firstRun) verification(prev policyApplied) (verified, error) {
 	return verified{prev, identity}, err
 }
 
-func (r *firstRun) preflight(prev verified) (preflightDone, error) {
-	_, ran := firstrunrule.FinalStatus(r.config.RunPreflight, r.args.SkipPreflight)
-	if !ran {
-		return preflightDone{prev, false}, nil
-	}
-	r.s.progress("running repository and host preflight validation")
-	_, err := runStage(r.journal, firstrunrule.StepPreflight, stage[passed]{postcondition: func(passed) bool { return r.s.preflightReady() }},
-		func() (passed, error) {
-			_, err := r.s.run([]string{"nas-preflight"}, RunOpts{Env: InstalledPreflightEnv})
-			return passed{err == nil}, err
-		})
-	return preflightDone{prev, true}, err
-}
-
-func (r *firstRun) finalState(prev preflightDone) (*setupReport, error) {
+func (r *firstRun) finalState(prev verified) (*setupReport, error) {
 	if _, err := r.s.runRoot([]string{"systemctl", "reset-failed", "nas-health-alert@authentik-migrate.service.service"}, RunOpts{NoCheck: true}); err != nil {
 		return nil, err
 	}
-	status, _ := firstrunrule.FinalStatus(r.config.RunPreflight, r.args.SkipPreflight)
-	if !firstrunrule.Complete(r.completedSteps(), r.s.Cfg.SyncthingEnabled, prev.ran) {
+	if !firstrunrule.Complete(r.completedSteps(), r.s.Cfg.SyncthingEnabled) {
 		if err := r.journal.Fail("Setup cannot complete: a required step is not recorded complete", true); err != nil {
 			return nil, err
 		}
@@ -666,13 +612,13 @@ func (r *firstRun) finalState(prev preflightDone) (*setupReport, error) {
 	}
 	completedAt := r.s.Now().Unix()
 	report := setupReport{
-		SchemaVersion: setupconfig.SchemaVersion, Status: status, PlanDigest: r.digest,
+		SchemaVersion: setupconfig.SchemaVersion, Status: "complete", PlanDigest: r.digest,
 		CompletedAt: completedAt, DurationSeconds: completedAt - r.started,
 		Database:           databaseReport{r.s.Cfg.KeepassDatabase, prev.outcome},
 		LocalAdministrator: prev.user, Storage: prev.stored,
 		IdentityBootstrap: prev.bootstrap, IdentityRuntimeToken: prev.token,
 		Accounts: prev.applied, ShareDirectories: prev.directories, Syncthing: prev.synced,
-		Services: prev.services, Identity: prev.identity, Preflight: prev.ran, Journal: r.s.Cfg.JournalPath,
+		Identity: prev.identity, Journal: r.s.Cfg.JournalPath,
 	}
 	recorded, err := toAny(report)
 	if err != nil {
@@ -780,24 +726,15 @@ func (r *firstRun) execute() (*setupReport, error) {
 	if err != nil {
 		return nil, err
 	}
-	policy, err := r.servicePolicy(syncthing)
+	checked, err := r.verification(syncthing)
 	if err != nil {
 		return nil, err
 	}
-	checked, err := r.verification(policy)
-	if err != nil {
-		return nil, err
-	}
-	preflight, err := r.preflight(checked)
-	if err != nil {
-		return nil, err
-	}
-	return r.finalState(preflight)
+	return r.finalState(checked)
 }
 
-// writeState publishes the final state through root so the administrator
-// process can still resume and finish its journal. The directory's
-// wheel-group write bit follows the declared first-run authority policy.
+// writeState publishes the final state. Administrators may read it; only root
+// writes it, because boot decides from it whether setup is complete.
 func (s *Setup) writeState(report setupReport) error {
 	encoded, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {
@@ -805,7 +742,7 @@ func (s *Setup) writeState(report setupReport) error {
 	}
 	encoded = append(bytes.TrimRight(encoded, "\n"), '\n')
 	directory := filepath.Dir(s.Cfg.StatePath)
-	if _, err := s.runRoot([]string{"install", "-d", "-m", "0770", "-o", "root", "-g", "wheel", directory}, RunOpts{}); err != nil {
+	if _, err := s.runRoot([]string{"install", "-d", "-m", "0750", "-o", "root", "-g", "wheel", directory}, RunOpts{}); err != nil {
 		return err
 	}
 	temporary, err := os.CreateTemp("", "nas-setup-state-*")
@@ -851,13 +788,13 @@ func (s *Setup) FirstRun(args FirstRunArgs) (*setupReport, error) {
 	if _, err := s.completedSetupReport(); err != nil {
 		return nil, err
 	}
-	var result, recorded *setupReport
+	var result *setupReport
 	err := s.Acquire("first-start-v2", OperationClasses, false, func() error {
 		// Re-check under the lock: a pre-lock read can be stale, and the
 		// inherited-coordination path validates a parent lock instead of
 		// taking the flock itself.
-		var err error
-		if recorded, err = s.completedSetupReport(); err != nil {
+		recorded, err := s.completedSetupReport()
+		if err != nil {
 			return err
 		}
 		restoreState := recorded == nil
@@ -866,14 +803,26 @@ func (s *Setup) FirstRun(args FirstRunArgs) (*setupReport, error) {
 				return err
 			}
 		}
-		switch firstrunrule.Resume(recorded != nil, recorded != nil && recorded.PlanDigest.Equal(args.ConfirmPlanDigest)) {
+		same := false
+		if recorded != nil {
+			config, err := s.readConfigSource(args.Config)
+			if err != nil {
+				return err
+			}
+			digest, err := s.configurationDigest(config)
+			if err != nil {
+				return err
+			}
+			same = recorded.PlanDigest.Equal(digest)
+		}
+		switch firstrunrule.Resume(recorded != nil, same) {
 		case firstrunrule.Run:
 			result, err = s.firstRunLocked(args)
 			return err
 		case firstrunrule.Finish:
 			// The code after the switch restores state (if needed) and finishes the recorded run's journal.
 		case firstrunrule.RefuseDifferent:
-			return setupErrorf("Initial setup already completed with a different plan; reconcile the configuration before retrying")
+			return setupErrorf("Initial setup already completed with a different plan; a changed setup file has no effect after setup")
 		}
 		if restoreState {
 			if err := s.writeState(*recorded); err != nil {
@@ -893,41 +842,26 @@ func (s *Setup) FirstRun(args FirstRunArgs) (*setupReport, error) {
 		return nil, setupErrorf("First-run work finished without a completion report")
 	}
 	activationErr := s.activateProtectedServices()
-	if activationErr != nil || recorded == nil {
-		state := stateStatus{Status: result.Status, PlanDigest: result.PlanDigest.String(), CompletedAt: &result.CompletedAt}
-		published := completionStatus(state, s.configPathForJournal(args.Config))
-		if activationErr == nil {
-			active := true
-			published.ProtectedServicesActive = &active
-		} else {
-			published.Message = "Initial provisioning is complete. Protected service activation could not be confirmed."
-		}
-		if err := errors.Join(activationErr, s.publishFirstStartStatus(published)); err != nil {
-			return nil, err
-		}
-		return result, nil
+	state := stateStatus{Status: result.Status, PlanDigest: result.PlanDigest.String(), CompletedAt: &result.CompletedAt}
+	published := completionStatus(state, s.configPathForJournal(args.Config))
+	if activationErr != nil {
+		published.Message = "Initial provisioning is complete. Protected service activation could not be confirmed."
 	}
-	// Publish current configuration and authority health after recovery.
-	if _, err := s.prepareFirstStart(args.Config); err != nil {
+	if err := errors.Join(activationErr, s.publishFirstStartStatus(published)); err != nil {
 		return nil, err
 	}
 	return result, nil
-}
-
-func (s *Setup) protectedServicesActive() (bool, error) {
-	active, err := s.runRootNoninteractive([]string{"systemctl", "is-active", "--quiet", "nas-protected-services.target"}, RunOpts{NoCheck: true})
-	return active.ReturnCode == 0, err
 }
 
 func (s *Setup) activateProtectedServices() error {
 	if _, err := s.runRoot([]string{"systemctl", "start", "nas-protected-services.target"}, RunOpts{}); err != nil {
 		return err
 	}
-	active, err := s.protectedServicesActive()
+	active, err := s.runRootNoninteractive([]string{"systemctl", "is-active", "--quiet", "nas-protected-services.target"}, RunOpts{NoCheck: true})
 	if err != nil {
 		return err
 	}
-	if !active {
+	if active.ReturnCode != 0 {
 		return setupErrorf("Protected services did not become active after first-start released its locks")
 	}
 	return nil

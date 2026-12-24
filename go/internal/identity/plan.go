@@ -1,7 +1,6 @@
 package identity
 
 import (
-	"encoding/json"
 	"sort"
 	"strings"
 
@@ -22,9 +21,8 @@ type accountEntry struct {
 }
 
 type planFile struct {
-	SchemaVersion                    *int            `json:"schemaVersion"`
-	Accounts                         *[]accountEntry `json:"accounts"`
-	DeactivateMissingManagedAccounts *bool           `json:"deactivateMissingManagedAccounts"`
+	SchemaVersion *int            `json:"schemaVersion"`
+	Accounts      *[]accountEntry `json:"accounts"`
 }
 
 // Account is one validated account of a plan.
@@ -53,8 +51,7 @@ func roleSet(roles identityrule.Roles) GroupSet {
 
 // AccountPlan is a validated, duplicate-free account plan.
 type AccountPlan struct {
-	Accounts          []Account
-	DeactivateMissing bool
+	Accounts []Account
 }
 
 // newAccount validates the index-th entry of a plan.
@@ -73,9 +70,6 @@ func newAccount(entry accountEntry, index int) (Account, error) {
 	name, email := strings.TrimSpace(*entry.Name), strings.TrimSpace(*entry.Email)
 	if name == "" {
 		return Account{}, syncErr("accounts[%d].name must be a non-empty string", index)
-	}
-	if email == "" {
-		return Account{}, syncErr("accounts[%d].email must be a non-empty string", index)
 	}
 	var wanted identityrule.Roles
 	var extra []string
@@ -126,13 +120,13 @@ func ParseAccountPlan(data []byte) (AccountPlan, error) {
 	if err := decodeStrict(data, &file); err != nil {
 		return AccountPlan{}, syncErrFrom(err, "Invalid account plan: %s", err)
 	}
-	if file.SchemaVersion == nil || file.Accounts == nil || file.DeactivateMissingManagedAccounts == nil {
-		return AccountPlan{}, syncErr("Account plan must define schemaVersion, accounts and deactivateMissingManagedAccounts")
+	if file.SchemaVersion == nil || file.Accounts == nil {
+		return AccountPlan{}, syncErr("Account plan must define schemaVersion and accounts")
 	}
 	if *file.SchemaVersion != 1 {
 		return AccountPlan{}, syncErr("Unsupported account-plan schemaVersion")
 	}
-	plan := AccountPlan{Accounts: make([]Account, 0, len(*file.Accounts)), DeactivateMissing: *file.DeactivateMissingManagedAccounts}
+	plan := AccountPlan{Accounts: make([]Account, 0, len(*file.Accounts))}
 	seen := map[Username]struct{}{}
 	var duplicates []string
 	for index, entry := range *file.Accounts {
@@ -151,42 +145,4 @@ func ParseAccountPlan(data []byte) (AccountPlan, error) {
 		return AccountPlan{}, syncErr("Duplicate account-plan usernames: %s", strings.Join(duplicates, ", "))
 	}
 	return plan, nil
-}
-
-type fingerprintAccount struct {
-	Username    string     `json:"username"`
-	Name        string     `json:"name"`
-	Email       string     `json:"email"`
-	Active      bool       `json:"active"`
-	Groups      []string   `json:"groups"`
-	Attributes  Attributes `json:"attributes"`
-	HasPassword bool       `json:"hasPassword"`
-}
-
-// Fingerprint identifies the plan without its passwords.
-func (p AccountPlan) Fingerprint() string {
-	view := struct {
-		Accounts          []fingerprintAccount `json:"accounts"`
-		DeactivateMissing bool                 `json:"deactivateMissing"`
-	}{Accounts: []fingerprintAccount{}, DeactivateMissing: p.DeactivateMissing}
-	for _, account := range p.Accounts {
-		view.Accounts = append(view.Accounts, fingerprintAccount{
-			Username: account.Username.String(), Name: account.Name, Email: account.Email, Active: account.Active,
-			Groups: account.Roles.Strings(), Attributes: account.Attributes, HasPassword: account.Password != nil,
-		})
-	}
-	encoded, err := json.Marshal(view)
-	if err != nil {
-		return ""
-	}
-	return sha256Hex(encoded)
-}
-
-func (p AccountPlan) usernames() []string {
-	names := make([]string, len(p.Accounts))
-	for i, account := range p.Accounts {
-		names[i] = account.Username.String()
-	}
-	sort.Strings(names)
-	return names
 }

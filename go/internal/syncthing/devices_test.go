@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-const deviceA = "AAAAAAA-BBBBBBB-CCCCCCC-DDDDDDD-EEEEEEE-FFFFFFF-GGGGGGG-HHHHHHH"
+const deviceA = "AAAAAAA-BBBBBBX-CCCCCCC-DDDDDDR-EEEEEEE-FFFFFFL-GGGGGGG-HHHHHHF"
 
 type obj = map[string]any
 
@@ -61,6 +61,17 @@ func TestLegacyIDIsNormalizedToNarrowOwnedShape(t *testing.T) {
 	}
 }
 
+func TestAMistypedIDIsRejected(t *testing.T) {
+	const id = "MFZWI3D-BONSGYC-YLTMRWG-C43ENR5-QXGZDMM-FZWI3DP-BONSGYY-LTMRWAD"
+	if _, err := NormalizeDevice(obj{"deviceID": id}); err != nil {
+		t.Fatal(err)
+	}
+	for _, typo := range []string{strings.Replace(id, "Z", "X", 1), strings.Replace(id, "LTMRWAD", "LTMRWAE", 1)} {
+		_, err := NormalizeDevice(obj{"deviceID": typo})
+		wantDeviceError(t, err, "not a valid Syncthing device ID")
+	}
+}
+
 func TestDuplicateIDsAreRejected(t *testing.T) {
 	_, err := NormalizeDevices([]any{obj{"id": deviceA}, obj{"deviceID": deviceA}})
 	wantDeviceError(t, err, "listed more than once")
@@ -74,7 +85,7 @@ func TestJSONArrayAndNewlineAttributesAreSupported(t *testing.T) {
 			t.Errorf("%s: %v %v", name, got, err)
 		}
 	}
-	other := "2222222-3333333-4444444-5555555-6666666-7777777-AAAAAAA-BBBBBBB"
+	other := "2222222-333333D-4444444-5555555-6666666-777777X-AAAAAAA-BBBBBBX"
 	lines := raw + "\n\n" + fmt.Sprintf(`{"id":"%s"}`, other) + "\n"
 	got, err := NormalizeDevices([]any{lines})
 	if err != nil || len(got) != 2 {
@@ -124,7 +135,7 @@ func TestDoubleEncodedJSONStringHasSpecificError(t *testing.T) {
 }
 
 func TestMixedMappingAndJSONArrayInputsNormalizeDeterministically(t *testing.T) {
-	deviceB := "2222222-3333333-4444444-5555555-6666666-7777777-AAAAAAA-BBBBBBB"
+	deviceB := "2222222-333333D-4444444-5555555-6666666-777777X-AAAAAAA-BBBBBBX"
 	values := []any{
 		obj{"deviceID": deviceA, "name": "zeta"},
 		jsonString(t, []any{obj{"deviceID": deviceB, "name": "Alpha"}}),
@@ -154,16 +165,20 @@ func TestControlCharactersAreRejectedInNamesAndAddresses(t *testing.T) {
 }
 
 func TestDeviceLimitBoundaryIsEnforced(t *testing.T) {
-	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+	id := func(i int) string {
+		high, low := i/32, i%32
+		return "AAAAAAA-AAA" + string(deviceAlphabet[high]) + "A" + string(deviceAlphabet[low]) +
+			string(deviceAlphabet[(64-high-low)%32]) + strings.Repeat("-AAAAAAA", 6)
+	}
 	var values []any
 	for i := 0; i < MaxDevicesPerUser; i++ {
-		values = append(values, obj{"deviceID": strings.TrimSuffix(strings.Repeat(strings.Repeat(string(alphabet[i%32]), 7)+"-", 8), "-"), "name": fmt.Sprintf("device-%02d", i)})
+		values = append(values, obj{"deviceID": id(i), "name": fmt.Sprintf("device-%02d", i)})
 	}
 	got, err := NormalizeDevices(values)
 	if err != nil || len(got) != MaxDevicesPerUser {
 		t.Fatalf("%d %v", len(got), err)
 	}
-	values = append(values, obj{"deviceID": strings.TrimSuffix(strings.Repeat(strings.Repeat("A", 6)+"2-", 8), "-"), "name": "too-many"})
+	values = append(values, obj{"deviceID": id(MaxDevicesPerUser), "name": "too-many"})
 	_, err = NormalizeDevices(values)
 	wantDeviceError(t, err, "At most")
 }

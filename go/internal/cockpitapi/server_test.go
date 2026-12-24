@@ -111,7 +111,7 @@ func submissionBody(t *testing.T) string {
 	t.Helper()
 	return mustJSON(t, map[string]any{
 		"password": keepassFixture, "administrator": json.RawMessage(administrator()), "planDigest": repeat("a", 64),
-		"devices": []string{}, "allowDestructiveStorage": false, "encryptStorage": true, "confirmPasswordReapply": false,
+		"devices": []string{}, "allowDestructiveStorage": false, "encryptStorage": true,
 	})
 }
 
@@ -120,7 +120,7 @@ func (e *testEnv) submits(job JobID, calls *int) {
 		if calls != nil {
 			*calls++
 		}
-		return StartOutcome{submitted: &job}, nil
+		return StartOutcome{submitted: &job}, e.app.recordActiveSetupJob(job)
 	}
 }
 
@@ -499,8 +499,21 @@ func TestJobPollingRequiresAHeaderCapability(t *testing.T) {
 		}
 	}
 	token := issue(t, env, job.String())
+	env.idleHost()
+	for live, want := range map[bool]string{true: "running", false: "failed"} {
+		env.app.firstStartWorkerLiveFn = func(JobID) (bool, error) { return live, nil }
+		got := exchange(t, socket, "GET", "/setup/api/first-start/job", map[string]string{capabilityHeader: token}, "", "")
+		if got.status != 200 || got.body["status"] != want {
+			t.Fatalf("worker live %v: %+v", live, got)
+		}
+	}
+	// A worker that reports and exits between the two reads has not failed.
+	env.app.firstStartWorkerLiveFn = func(JobID) (bool, error) {
+		env.writeJob(t, job.String(), "complete")
+		return false, nil
+	}
 	got := exchange(t, socket, "GET", "/setup/api/first-start/job", map[string]string{capabilityHeader: token}, "", "")
-	if got.status != 200 || got.body["status"] != "running" {
+	if got.status != 200 || got.body["status"] != "complete" {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -545,6 +558,7 @@ func TestTerminalJobCanBeSupersededWithAFreshCapability(t *testing.T) {
 	job := jobID("a")
 	calls := 0
 	env.submits(job, &calls)
+	env.app.firstStartWorkerLiveFn = func(JobID) (bool, error) { return true, nil }
 	env.writeJob(t, job.String(), "running")
 	first := exchange(t, socket, "POST", "/setup/api/first-run", nil, submissionBody(t), "")
 	env.writeJob(t, job.String(), "failed")
@@ -626,7 +640,7 @@ func TestConcurrentSubmissionDoesNotReplaceRunningJobTracking(t *testing.T) {
 			close(entered)
 			<-release
 		}
-		return StartOutcome{submitted: &job}, nil
+		return StartOutcome{submitted: &job}, env.app.recordActiveSetupJob(job)
 	}
 	env.writeJob(t, repeat("a", 24), "running")
 	_, socket := liveServer(t, env)
@@ -878,6 +892,23 @@ func TestResumeRecoversActiveJobWithAFreshCapability(t *testing.T) {
 	}
 }
 
+func TestResumeKeepsAJobWhoseStatusCannotBeRead(t *testing.T) {
+	env := newTestEnv(t)
+	_, socket := liveServer(t, env)
+	job := jobID("a")
+	_ = env.app.recordActiveSetupJob(job)
+	// A directory in place of the status file fails like a transient read error.
+	if err := os.MkdirAll(filepath.Join(env.app.Cfg.JobsDir, job.String()+".json"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := exchange(t, socket, "POST", "/setup/api/first-start/resume", nil, "{}", ""); got.status < 400 || got.status == 404 {
+		t.Fatalf("%+v", got)
+	}
+	if _, ok := env.app.readActiveSetupJob(); !ok {
+		t.Fatal("the active job was forgotten")
+	}
+}
+
 func TestResumeOfACompletedSetupIssuesARebootCapability(t *testing.T) {
 	env := newTestEnv(t)
 	complete := env.completedPrepared(t)
@@ -957,7 +988,7 @@ func TestResumeQueryFailureOrDetachedStoragePreservesTrackingAndCapability(t *te
 }
 
 func TestResumeTerminalStatusDoesNotRequireAWorker(t *testing.T) {
-	for _, state := range []string{"failed", "complete", "complete-unverified"} {
+	for _, state := range []string{"failed", "complete"} {
 		env := newTestEnv(t)
 		job := jobID("a")
 		env.writeJob(t, job.String(), state)

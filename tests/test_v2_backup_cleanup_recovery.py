@@ -116,8 +116,11 @@ class Ws03CleanupRecoveryTests(unittest.TestCase):
                 "backup-prepare", inventory_path, paths_path, state_path, staging, zfs_fake, ctl_fake
             )
             self.assertEqual(result.returncode, 2)
-            self.assertEqual(result.stdout, "")
-            self.assertIn("simulated preparation failure", result.stderr)
+            self.assertIn("simulated preparation failure", json.dumps(json.loads(result.stdout)["failures"]))
+            cleaned = self.run_backup(
+                "backup-cleanup", inventory_path, paths_path, state_path, staging, zfs_fake, ctl_fake
+            )
+            self.assertEqual(cleaned.returncode, 0, cleaned.stderr)
             entry = {"source": "database", **_native_inventory(artifact)["resources"][0]["nativeDump"]}
             self.assertEqual(
                 [json.loads(line) for line in log.read_text().splitlines()],

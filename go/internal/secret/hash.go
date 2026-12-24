@@ -78,6 +78,11 @@ func (p PHC) secret() (res Secret) { return p.s }
 // BcryptHash is an encoded bcrypt digest for ntfy's NTFY_AUTH_USERS.
 type BcryptHash struct{ s Secret }
 
+// bcryptMaxInput is what bcrypt itself reads. The Go package refuses longer
+// input when hashing but ignores the excess when verifying, so the hash of the
+// first 72 bytes still accepts the whole password.
+const bcryptMaxInput = 72
+
 // Bcrypt hashes a validated atom at cost 12.
 //
 // @ requires acc(a.Inner().Mem(), 1/16)
@@ -87,6 +92,9 @@ type BcryptHash struct{ s Secret }
 func Bcrypt(a Atom) (res BcryptHash, err error) {
 	value := a.s.bytes()
 	// @ unfold acc(a.s.Mem(), 1/16)
+	if len(value) > bcryptMaxInput {
+		value = value[:bcryptMaxInput]
+	}
 	out, err := bcrypt.GenerateFromPassword(value, bcryptCost)
 	// @ fold acc(a.s.Mem(), 1/16)
 	if err != nil {

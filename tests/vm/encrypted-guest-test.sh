@@ -169,7 +169,7 @@ make_setup_payload() {
     /var/lib/nas-test/setup/nasadmin.password
 }
 make_setup_api_payload() {
-  python3 -c 'import json,sys; value=json.load(sys.stdin); value["password"]=value.pop("keepass"); value.update(planDigest=sys.argv[2], devices=[sys.argv[1]], allowDestructiveStorage=True, encryptStorage=True, confirmPasswordReapply=False); json.dump(value,sys.stdout)' \
+  python3 -c 'import json,sys; value=json.load(sys.stdin); value["password"]=value.pop("keepass"); value.update(planDigest=sys.argv[2], devices=[sys.argv[1]], allowDestructiveStorage=True, encryptStorage=True); json.dump(value,sys.stdout)' \
     "$ZFS_DEVICE" "$1"
 }
 wait_active nas-setup-api.service
@@ -211,7 +211,7 @@ if [[ "$SETUP_ENTRYPOINT" == api ]]; then
     if job_result="$(printf 'header = "X-NAS-Setup-Capability: %s"\n' "$job_capability" | \
       curl --config - --fail --silent --max-time 30 --unix-socket "$setup_sock" "$setup_api/first-start/job")"; then
       job_status="$(jq -er .status <<<"$job_result")"
-      [[ "$job_status" == complete || "$job_status" == complete-unverified || "$job_status" == failed ]] && break
+      [[ "$job_status" == complete || "$job_status" == failed ]] && break
     fi
     sleep 2
   done
@@ -227,7 +227,7 @@ else
       --secret-payload-stdin --encrypt-storage --confirm-plan-digest "$plan_digest" \
       --confirm-storage-device "$ZFS_DEVICE" --allow-destructive-storage >/tmp/nas-encrypted-setup.json
 fi
-jq -e '.status == "complete" and .storage.createdPool == true and .storage.encrypted == true and .preflight == true and .localAdministrator.username == "nasadmin"' \
+jq -e '.status == "complete" and .storage.createdPool == true and .storage.encrypted == true and .localAdministrator.username == "nasadmin"' \
   /tmp/nas-encrypted-setup.json >/dev/null || fail "encrypted CLI setup did not complete with verification"
 wait_oneshot_completed nas-managed-services-authentik-reconcile.service
 [[ "$(systemctl show nas-managed-services-authentik-reconcile.service --property=ConditionResult --value)" == yes ]] || \
@@ -257,6 +257,8 @@ nas-setup status | jq -e '
   .setupState.storage.encrypted == true
 ' >/dev/null
 pass "nas-setup created and activated the encrypted storage stack"
+# The rest does not depend on how first start was submitted; the CLI guest runs it.
+[[ "$SETUP_ENTRYPOINT" == cli ]] || exit 0
 
 ! retry_on_operation_busy run_as_admin nas-zfs-create-encrypted-dataset >/tmp/nas-zfs-create-existing.log 2>&1 || \
   fail "direct encrypted-dataset command recreated an existing encryption root"
@@ -383,6 +385,8 @@ guard_start="$(systemctl show nas-zfs-mount-guard.service --property=ExecMainSta
 target_start="$(systemctl show nas-protected-services.target --property=ActiveEnterTimestampMonotonic --value)"
 ((unlock_exit > 0 && unlock_exit <= guard_start && guard_start <= target_start)) || \
   fail "protected services started outside the unlock and mount-guard ordering"
+# Nothing here starts the applications: activation has to bring them back.
+wait_active copyparty.service
 pass "nas-zfs-lock and secret reactivation complete a full lock/unlock cycle"
 
 systemctl --failed --no-legend --plain | grep -Ev '(^$|nas-health-alert@)' >/tmp/nas-encrypted-failed || true

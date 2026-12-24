@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -161,9 +160,21 @@ func sandboxDirectives(sandbox sessionSandbox) ([]string, error) {
 	return lines, nil
 }
 
+// containerStartLimit leaves time to download an image.
+var containerStartLimit = fmt.Sprintf("TimeoutStartSec=%d", containerStartSeconds)
+
+// restartDelay keeps a daemon that fails at once below the start limit, so that
+// it recovers when a dependency such as the network returns.
+const restartDelay = "RestartSec=10"
+
+// workloadRestart leaves a failed job for its next schedule, unless the
+// application asks for more.
 func workloadRestart(service systemdService) ([]string, error) {
-	restart := cmp.Or(service.Runtime.Restart, "on-failure")
-	if service.onDemand() || restart == "no" {
+	restart := service.Runtime.Restart
+	if restart == "" && service.Workload.Kind != "job" {
+		restart = "on-failure"
+	}
+	if service.onDemand() || restart == "" || restart == "no" {
 		return nil, nil
 	}
 	if restart == "always" && service.Workload.Kind == "job" {
@@ -172,7 +183,7 @@ func workloadRestart(service systemdService) ([]string, error) {
 	if restart != "always" && restart != "on-failure" {
 		return nil, fmt.Errorf("unsupported service restart policy %q", restart)
 	}
-	return []string{"Restart=" + restart}, nil
+	return []string{"Restart=" + restart, restartDelay}, nil
 }
 
 func renderSystemdSections(unit, service []string) []byte {
@@ -221,7 +232,7 @@ func renderProjectionTimer(id, owner string, index int, schedule systemdSchedule
 		lines = append(lines, "OnCalendar="+calendar, "Persistent="+persistent)
 	} else {
 		interval := schedule.IntervalSeconds.String()
-		lines = append(lines, "OnBootSec="+interval+"s", "OnUnitActiveSec="+interval+"s")
+		lines = append(lines, "OnActiveSec="+interval+"s", "OnUnitActiveSec="+interval+"s")
 	}
 	if delay := schedule.RandomizedDelaySeconds.String(); delay != "" && delay != "0" {
 		lines = append(lines, "RandomizedDelaySec="+delay+"s")

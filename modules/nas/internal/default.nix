@@ -30,6 +30,5 @@ let
   with_accounts = mergeChecked "maintenance and account tools" with_maintenance account_tools;
   documentation_tools = import ./documentation-tools.nix (common // with_accounts);
   with_documentation = mergeChecked "account and documentation tools" with_accounts documentation_tools;
-  share_firewall = import ./share-firewall.nix (common // with_documentation);
 in
-  mergeChecked "documentation and share/firewall tools" with_documentation share_firewall
+  with_documentation

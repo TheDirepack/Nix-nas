@@ -386,12 +386,11 @@ func TestEverySyncthingRequestFollowsItsOwnRead(t *testing.T) {
 }
 
 func TestEveryAccountRequestFollowsItsOwnRead(t *testing.T) {
-	cfg := accountConfig(t)
 	f := accountAK(t)
 	addUser(f, 1, "admin", true, "nas_admin")
 	addUser(f, 7, "bob", true, "nas_users")
 	plan := mustPlan(t, accountJSON(`password="one-secret"`)+","+accountJSON(`username="bob"`, `name="Bob"`, `email="bob@example.test"`, `password="two-secret"`))
-	_, err := ApplyAccountPlan(f, cfg, plan, false)
+	_, err := ApplyAccountPlan(f, plan)
 	noError(t, err)
 	fresh, requests := false, 0
 	for _, call := range f.calls {

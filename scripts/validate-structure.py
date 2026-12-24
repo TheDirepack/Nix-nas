@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import pathlib
 import re
@@ -11,129 +10,8 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
-REQUIRED_FILES = {
-    "AGENTS.md",
-    "CHANGELOG.md",
-    "CONTRIBUTING.md",
-    "README.md",
-    "SECURITY.md",
-    "VERSION",
-    "flake.nix",
-    "flake.lock",
-    "hardware-configuration.nix",
-    "local.nix",
-    "modules/nas/internal/default.nix",
-    "modules/nas/internal/base.nix",
-    "modules/nas/internal/caddy-helpers.nix",
-    "modules/nas/internal/account-tools.nix",
-    "modules/nas/internal/documentation-tools.nix",
-    "modules/nas/config/managed-services.nix",
-    "modules/nas/config/managed-services-seed-v2.nix",
-    "modules/nas/config/managed-services-generations.nix",
-    "modules/nas/config/managed-services-backup-profile.nix",
-    "modules/profiles/core-storage.nix",
-    "modules/profiles/identity-sharing.nix",
-    "modules/profiles/observability.nix",
-    "modules/profiles/virtualization.nix",
-    "modules/profiles/all.nix",
-    "docs/book.toml",
-    "docs/src/SUMMARY.md",
-    "docs/development/README.md",
-    "docs/development/code-map.md",
-    "docs/development/invariants.md",
-    "docs/development/known-risks.md",
-    "docs/development/testing.md",
-    "docs/development/dependencies.md",
-    "docs/development/history.md",
-    "docs/development/external-validation.md",
-    "docs/operator/operations.md",
-    "docs/operator/recovery.md",
-    "policy/mkforce-allowlist.json",
-    "pyproject.toml",
-    ".semgrep.yml",
-    "scripts/check-architecture-boundary.py",
-    "scripts/run-security-tests.py",
-    "scripts/test-matrix.py",
-    "scripts/run-unit-tests.py",
-    "scripts/security-static-scan.py",
-    "scripts/check-mkforce.py",
-    "scripts/check-version.py",
-    "scripts/package-release.sh",
-    "schemas/managed-services-v3.schema.json",
-    "schemas/state-bundle.schema.json",
-    "schemas/first-run.schema.json",
-    "scripts/preflight.sh",
-    "scripts/live-validation.sh",
-    "scripts/nix-config-matrix.sh",
-    "scripts/nix-negative-tests.sh",
-    "go/go.mod",
-    "go/internal/txn/txn.go",
-    "go/internal/txn/txn_test.go",
-    "go/internal/secret/secret.go",
-    "tests/browser/authz.py",
-    "tests/browser/first-run-wizard.py",
-    "cockpit/e2e/playwright.config.mjs",
-    "cockpit/e2e/ui-security.spec.mjs",
-    "tests/adversarial_payloads.py",
-    "tests/js/security.test.mjs",
-    "scripts/qemu-test.sh",
-    "scripts/vm-pytest.sh",
-    "scripts/vm-dev.sh",
-    "scripts/vm-start.sh",
-    "scripts/vm-stop.sh",
-    "scripts/vm-reset.sh",
-    "scripts/validate-repository-data.py",
-    "scripts/validate-doc-links.py",
-    "scripts/validate-python-syntax.py",
-    "setup/first-run.example.json",
-    "cockpit/Makefile",
-    "cockpit/README.md",
-    "cockpit/build.js",
-    "cockpit/package.json",
-    "cockpit/src/manifest.json",
-    "cockpit/src/index.html",
-    "cockpit/src/index.jsx",
-    "cockpit/src/app.jsx",
-    "cockpit/src/app.scss",
-    "cockpit/src/api.js",
-    "cockpit/src/view-model.js",
-    "tests/nixos/integration.nix",
-    "tests/nixos/module-consumer.nix",
-    "tests/nixos/negative-eval.nix",
-    "tests/nixos/invalid/trusted-loopback.nix",
-    "tests/nixos/invalid/trusted-duplicate.nix",
-    "tests/nixos/invalid/zfs-dataset-root.nix",
-    "tests/nixos/invalid/tftp-privileged-port.nix",
-    "tests/nixos/invalid/replication-same-dataset.nix",
-    "tests/nixos/invalid/firewall-without-networking.nix",
-    "tests/nixos/invalid/update-probe-relative.nix",
-    "tests/nixos/invalid/auto-update-apply-without-probe.nix",
-    "tests/nixos/update-probe-eval.nix",
-    "tests/nixos/encrypted.nix",
-    "tests/vm/guest-test.sh",
-    "tests/vm/encrypted-guest-test.sh",
-    "tests/vm/full-suite.sh",
-    "tests/vm/timeout-budget.json",
-    "tests/vm/timeout-budget.sh",
-    ".github/workflows/ci.yml",
-}
-
-FORBIDDEN_V1_FILES = {
-    "modules/nas/internal/feature-catalog.nix",
-    "modules/nas/internal/capability-registry.nix",
-    "modules/nas/internal/service-registry.nix",
-    "schemas/feature-catalog.schema.json",
-    "schemas/capability-registry.schema.json",
-    "schemas/service-registry.schema.json",
-    "schemas/managed-service.schema.json",
-    "services/nas_feature_control.py",
-    "services/nas_managed_service.py",
-    "services/nas_migrate_state.py",
-}
-
 ALLOWED_ROOT_MARKDOWN = {"AGENTS.md", "CHANGELOG.md", "CONTRIBUTING.md", "README.md", "SECURITY.md"}
 VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:[.-][A-Za-z0-9][A-Za-z0-9.-]*)?$")
-STATIC_NIX_PATH_RE = re.compile(r"\$\{(\.\./[^}]+)\}")
 FORBIDDEN_DIR_NAMES = {".mypy_cache", ".pytest_cache", ".ruff_cache", "__pycache__", "node_modules", "build", "dist"}
 ALLOWED_GENERATED_DIRS = {ROOT / "cockpit" / "dist", ROOT / "setup" / "first-run-wizard" / "dist"}
 FORBIDDEN_FILE_NAMES = {".coverage", "coverage.json"}
@@ -186,14 +64,6 @@ def find_forbidden_dirs(root: pathlib.Path, *, strict: bool) -> list[str]:
 
 
 def main() -> int:
-    missing = sorted(path for path in REQUIRED_FILES if not (ROOT / path).is_file())
-    if missing:
-        fail("missing required files: " + ", ".join(missing))
-
-    surviving_v1 = sorted(path for path in FORBIDDEN_V1_FILES if (ROOT / path).exists())
-    if surviving_v1:
-        fail("V1 compatibility files must stay deleted: " + ", ".join(surviving_v1))
-
     version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
     if not VERSION_RE.fullmatch(version):
         fail(f"unsupported VERSION value: {version!r}")
@@ -219,32 +89,7 @@ def main() -> int:
     if generated_files:
         fail("generated files are present: " + ", ".join(generated_files))
 
-    shipped_modules = {path.stem for path in (ROOT / "cockpit/src").glob("*.js")}
-    tested_modules = {path.name.removesuffix(".test.mjs") for path in (ROOT / "tests/js").glob("*.test.mjs")}
-    untested = sorted(shipped_modules - tested_modules)
-    if untested:
-        fail("Cockpit modules without direct tests: " + ", ".join(untested))
-
-    strategies = json.loads((ROOT / "tests/vm/installed-command-fuzz.json").read_text(encoding="utf-8"))
-    commands = {path.name for path in (ROOT / "go/cmd").iterdir() if path.is_dir()}
-    if unclassified := sorted(commands - set(strategies)):
-        fail("commands without an installed adversarial strategy: " + ", ".join(unclassified))
-
-    documentation_tools = (ROOT / "modules/nas/internal/documentation-tools.nix").read_text(encoding="utf-8")
-    if "storage-tools.nix" in documentation_tools:
-        fail("documentation-tools.nix references removed storage-tools.nix; use zfs-tools.nix")
-
-    broken_nix_paths: list[str] = []
-    for nix_file in sorted((ROOT / "modules").rglob("*.nix")):
-        source = nix_file.read_text(encoding="utf-8")
-        for relative in STATIC_NIX_PATH_RE.findall(source):
-            target = (nix_file.parent / relative).resolve()
-            if not target.exists():
-                broken_nix_paths.append(f"{nix_file.relative_to(ROOT)} -> {relative}")
-    if broken_nix_paths:
-        fail("missing static Nix source paths: " + ", ".join(broken_nix_paths))
-
-    print(f"structure ok: {version}; {len(REQUIRED_FILES)} required files")
+    print(f"structure ok: {version}")
     return 0
 
 

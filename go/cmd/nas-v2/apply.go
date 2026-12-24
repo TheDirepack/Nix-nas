@@ -1,14 +1,12 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,7 +37,7 @@ type managedApply struct {
 	systemd                                          systemdProjectionOptions
 	validators                                       systemdValidationTools
 	history, git, budget, group, vlanParent, lanZone string
-	firewalld, projections                           bool
+	firewalld                                        bool
 }
 
 func absoluteTool(path string) string {
@@ -71,7 +69,6 @@ func defaultManagedApply() managedApply {
 			upstream:         environmentOr("NAS_V2_AUTHENTIK_UPSTREAM", "127.0.0.1:1022"),
 			authentikPath:    environmentOr("NAS_V2_AUTHENTIK_PATH", "/identity/"),
 			lanHost:          environmentOr("NAS_V2_LAN_HOST", "nas.local"),
-			adminGroup:       environmentOr("NAS_IDENTITY_ADMIN_GROUP", "nas_admin"),
 			identityRegistry: environmentOr("NAS_V2_IDENTITY_HEADERS", "/etc/nas-control/identity-headers.json"),
 			probePolicy:      environmentOr("NAS_V2_PROBE_POLICY", "/etc/nas-control/proxy-probes.caddy"),
 		},
@@ -86,31 +83,13 @@ func defaultManagedApply() managedApply {
 			quadlet:  os.Getenv("NAS_V2_QUADLET_GENERATOR_BIN"),
 			libvirt:  os.Getenv("NAS_V2_VIRT_XML_VALIDATE_BIN"),
 		},
-		history:     os.Getenv("NAS_V2_HISTORY_REPOSITORY"),
-		git:         environmentOr("NAS_V2_GIT_BIN", "git"),
-		budget:      os.Getenv("NAS_V2_APPLY_BUDGET"),
-		vlanParent:  os.Getenv("NAS_V2_VLAN_PARENT"),
-		lanZone:     environmentOr("NAS_V2_LAN_ZONE", "nas-lan"),
-		firewalld:   os.Getenv("NAS_V2_FIREWALLD_ENABLED") == "1",
-		projections: true,
+		history:    os.Getenv("NAS_V2_HISTORY_REPOSITORY"),
+		git:        environmentOr("NAS_V2_GIT_BIN", "git"),
+		budget:     os.Getenv("NAS_V2_APPLY_BUDGET"),
+		vlanParent: os.Getenv("NAS_V2_VLAN_PARENT"),
+		lanZone:    environmentOr("NAS_V2_LAN_ZONE", "nas-lan"),
+		firewalld:  os.Getenv("NAS_V2_FIREWALLD_ENABLED") == "1",
 	}
-}
-
-// applyRoots lists the directories the apply worker may write beneath. The
-// worker refuses every destination outside them.
-func (options managedApply) applyRoots() []string {
-	roots := []string{
-		options.systemd.appRoot,
-		options.output.systemd,
-		options.output.firewalld,
-	}
-	for _, path := range []string{
-		options.output.effective, options.output.plan, options.output.caddy, options.output.portal,
-		options.output.inventory, options.output.resticPaths,
-	} {
-		roots = append(roots, filepath.Dir(path))
-	}
-	return roots
 }
 
 func checkBudgetRevision(revision, path string) error {
@@ -127,12 +106,60 @@ func checkBudgetRevision(revision, path string) error {
 	return nil
 }
 
-func compileApplySnapshot(snapshot v2store.Snapshot, options offlineOptions) (effective, plan map[string]any, err error) {
+// appliedStateName is the file next to the generated files that records what
+// the last successful apply started.
+const appliedStateName = "systemd-reconciled.json"
+
+// readApplied returns the state of the last successful apply since the boot, or
+// nil. The file is absent until the first one succeeds.
+func (options managedApply) readApplied() (*reconcileState, error) {
+	var state reconcileState
+	raw, err := decodeReconcileFile(filepath.Join(filepath.Dir(options.output.effective), appliedStateName), false, &state)
+	if err != nil || raw == nil {
+		return nil, err
+	}
+	return &state, nil
+}
+
+// tolerate decides which applications may be left out. After a boot nothing
+// runs yet, and one application that is broken must not stop the others. Later
+// applies refuse a change that breaks an application, but still leave out the
+// ones that the boot could not start.
+func (options *managedApply) tolerate(applied *reconcileState) v2spec.Tolerate {
+	options.systemd.skipped = map[string]string{}
+	options.systemd.tolerated = func(id string) bool { return applied == nil || applied.Skipped[id] != "" }
+	return func(id string, reason error) bool {
+		if !options.systemd.tolerated(id) {
+			return false
+		}
+		options.systemd.skipped[id] = reason.Error()
+		return true
+	}
+}
+
+// generationsInUse names the generations that live units link to.
+func (state *reconcileState) generationsInUse(root string) reconcileSet {
+	used := reconcileSet{}
+	if state == nil {
+		return used
+	}
+	for _, links := range []map[string]string{state.Links, state.QuadletLinks} {
+		for _, source := range links {
+			if relative, err := filepath.Rel(root, source); err == nil && filepath.IsLocal(relative) {
+				name, _, _ := strings.Cut(relative, "/")
+				used[name] = true
+			}
+		}
+	}
+	return used
+}
+
+func compileApplySnapshot(snapshot v2store.Snapshot, options offlineOptions, tolerate v2spec.Tolerate) (effective, plan map[string]any, err error) {
 	source, err := snapshot.Document()
 	if err != nil {
 		return nil, nil, err
 	}
-	effective, err = compileDocument(source, options, true)
+	effective, err = compileAvailable(source, options, true, tolerate)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -216,16 +243,13 @@ func collectApplyFiles(ctx context.Context, options managedApply, effective map[
 	if firewall && !options.firewalld {
 		return nil, errors.New("desired state requires V2 firewalld policy, but this apply transaction has no firewalld projection")
 	}
-	if !options.projections {
-		return files, nil
-	}
 	caddyOptions := options.caddy
 	caddyOptions.output = options.output.caddy
 	caddy, err := applyCaddyProjection(ctx, file.Data, caddyOptions)
 	if err != nil {
 		return nil, err
 	}
-	portal, err := applyPortalProjection(file.Data, options.output.portal, options.caddy.adminGroup)
+	portal, err := applyPortalProjection(file.Data, options.output.portal)
 	if err != nil {
 		return nil, err
 	}
@@ -261,147 +285,7 @@ func collectApplyFiles(ctx context.Context, options managedApply, effective map[
 	return files, nil
 }
 
-func staleProjectionName(relative string) bool {
-	path := strings.Split(filepath.ToSlash(relative), "/")
-	for _, parent := range path[:len(path)-1] {
-		switch parent {
-		case "units", "descriptors", "networks", "policies", "zones", "quadlet", "compose", "vm":
-			return true
-		}
-	}
-	if strings.HasPrefix(filepath.Base(relative), "nas-v2-") {
-		return true
-	}
-	switch filepath.Ext(relative) {
-	case ".service", ".timer", ".target", ".path", ".network", ".container", ".json":
-		return true
-	default:
-		return false
-	}
-}
-
-func applyStaleProjection(root string, current map[string]bool) ([]string, error) {
-	var stale []string
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if entry.IsDir() {
-			return nil
-		}
-		if path == root || !entry.Type().IsRegular() {
-			return fmt.Errorf("unexpected non-regular entry in V2 projection root: %s", path)
-		}
-		relative, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		if !current[path] && staleProjectionName(relative) {
-			stale = append(stale, path)
-		}
-		return nil
-	})
-	return stale, err
-}
-
-func projectionFileChanged(candidate v2apply.File) (bool, error) {
-	info, err := os.Lstat(candidate.Path)
-	if errors.Is(err, os.ErrNotExist) {
-		return true, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if !info.Mode().IsRegular() {
-		return false, fmt.Errorf("unexpected non-regular projection destination: %s", candidate.Path)
-	}
-	if info.Mode().Perm() != candidate.Mode.Perm() || info.Size() != int64(len(candidate.Data)) {
-		return true, nil
-	}
-	raw, err := readReconcileFile(candidate.Path, true)
-	return !bytes.Equal(raw, candidate.Data), err
-}
-
-func applyProjectionBundle(ctx context.Context, options managedApply, effective, plan map[string]any, unpublished bool) error {
-	dirs, err := serviceStorageDirectories(effective, options.systemd.appRoot)
-	if err != nil {
-		return err
-	}
-	if err := v2apply.PrepareStorageIn(ctx, options.systemd.appRoot, dirs); err != nil {
-		return err
-	}
-	files, err := collectApplyFiles(ctx, options, effective)
-	if err != nil {
-		return err
-	}
-	request := v2apply.Request{Files: files, Unpublished: unpublished, Roots: options.applyRoots()}
-	changed := reconcileSet{}
-	for _, file := range files {
-		if unpublished {
-			changed[file.Path] = true
-			continue
-		}
-		differs, err := projectionFileChanged(file)
-		if err != nil {
-			return err
-		}
-		if differs {
-			changed[file.Path] = true
-		}
-	}
-	if !unpublished && options.projections {
-		current := map[string]bool{}
-		for _, file := range files {
-			current[file.Path] = true
-		}
-		request.Remove, err = applyStaleProjection(options.output.systemd, current)
-		if err != nil {
-			return err
-		}
-		for _, path := range request.Remove {
-			changed[path] = true
-		}
-	}
-	if unpublished {
-		changed[options.output.plan] = true
-	}
-	plan["changedFiles"] = changed.sorted()
-	publishedPlan, err := projectionJSONFile(options.output.plan, 0o640, plan)
-	if err != nil {
-		return err
-	}
-	if !unpublished {
-		differs, err := projectionFileChanged(publishedPlan)
-		if err != nil {
-			return err
-		}
-		if differs {
-			changed[options.output.plan] = true
-			plan["changedFiles"] = changed.sorted()
-			withPlan, err := projectionJSONFile(options.output.plan, 0o640, plan)
-			if err != nil {
-				return err
-			}
-			differs, err := projectionFileChanged(withPlan)
-			if err != nil {
-				return err
-			}
-			if differs {
-				publishedPlan = withPlan
-			} else {
-				plan["changedFiles"] = changed.without(reconcileSet{options.output.plan: true}).sorted()
-			}
-		}
-	}
-	request.Files = append(request.Files, publishedPlan)
-	request.Changed = changed.sorted()
-	return v2apply.Run(ctx, request)
-}
-
-func (options managedApply) publish(ctx context.Context, effective, plan map[string]any, revision, snapshotDigest string, stderr io.Writer) (err error) {
+func (options managedApply) publish(ctx context.Context, effective, plan map[string]any, revision, snapshotDigest string, applied *reconcileState, stderr io.Writer) (err error) {
 	root := filepath.Dir(options.output.effective)
 	compatibility := map[string]string{}
 	for _, path := range options.output.paths() {
@@ -411,8 +295,12 @@ func (options managedApply) publish(ctx context.Context, effective, plan map[str
 		}
 		compatibility[*path] = relative
 	}
-	if !options.projections {
-		return errors.New("history publication requires complete runtime projections")
+	storage, err := serviceStorageDirectories(effective, options.systemd.appRoot)
+	if err != nil {
+		return err
+	}
+	if err := v2apply.PrepareStorage(ctx, options.systemd.appRoot, storage); err != nil {
+		return err
 	}
 	generations, current := filepath.Join(root, "generations"), filepath.Join(root, "current")
 	allocated, err := reserveGeneration(generations, revision)
@@ -430,10 +318,15 @@ func (options managedApply) publish(ctx context.Context, effective, plan map[str
 	for _, target := range options.output.paths() {
 		*target = filepath.Join(allocated, compatibility[*target])
 	}
-	if err := applyProjectionBundle(ctx, options, effective, plan, true); err != nil {
+	files, err := collectApplyFiles(ctx, options, effective)
+	if err != nil {
 		return err
 	}
-	if err := ctx.Err(); err != nil {
+	planFile, err := projectionJSONFile(options.output.plan, 0o640, plan)
+	if err != nil {
+		return err
+	}
+	if err := v2apply.Write(ctx, allocated, append(files, planFile)); err != nil {
 		return err
 	}
 	publication := generationPublication{Generation: allocated, Root: generations, Current: current,
@@ -455,7 +348,11 @@ func (options managedApply) publish(ctx context.Context, effective, plan map[str
 		return err
 	}
 	published = true
-	if _, prune := pruneGenerations(generations, current, 3); prune != nil {
+	keep := applied.generationsInUse(generations)
+	if last, _ := selectedGeneration(filepath.Join(root, "applied"), false); last != "" {
+		keep[filepath.Base(last)] = true
+	}
+	if _, prune := pruneGenerations(generations, current, 3, keep); prune != nil {
 		fmt.Fprintf(stderr, "V2 reconcile: post-publication prune deferred: %v\n", prune)
 	}
 	return nil
@@ -471,15 +368,19 @@ func (options managedApply) run(ctx context.Context, stderr io.Writer) (err erro
 	if err != nil {
 		return err
 	}
+	if len(snapshot.Ignored) != 0 {
+		fmt.Fprintf(stderr, "V2 reconcile: ignored %s in %s; an application file is a regular file with a name like my-app.yaml\n", strings.Join(snapshot.Ignored, ", "), options.spec)
+	}
 	if err := checkBudgetRevision(snapshot.Revision(), options.budget); err != nil {
 		return err
 	}
-	effective, plan, err := compileApplySnapshot(snapshot, options.offlineOptions)
+	applied, err := options.readApplied()
 	if err != nil {
 		return err
 	}
-	if options.history == "" {
-		return applyProjectionBundle(ctx, options, effective, plan, false)
+	effective, plan, err := compileApplySnapshot(snapshot, options.offlineOptions, options.tolerate(applied))
+	if err != nil {
+		return err
 	}
 
 	history := desiredHistory{authority: options.spec, repository: options.history, git: options.git}
@@ -499,7 +400,7 @@ func (options managedApply) run(ctx context.Context, stderr io.Writer) (err erro
 		return errors.New("Git history returned an invalid V2 desired revision")
 	}
 	plan["desiredRevision"] = revision
-	return options.publish(ctx, effective, plan, revision, snapshot.Revision(), stderr)
+	return options.publish(ctx, effective, plan, revision, snapshot.Revision(), applied, stderr)
 }
 
 func runManagedApply(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -510,7 +411,7 @@ func runManagedApply(ctx context.Context, args []string, stdout, stderr io.Write
 	flags.StringVar(&options.schema, "schema", options.schema, "V3 schema")
 	flags.StringVar(&options.platform, "platform", options.platform, "platform capability inventory")
 	flags.StringVar(&options.output.effective, "output", options.output.effective, "effective state output")
-	flags.StringVar(&options.history, "history-repository", options.history, "enable immutable generations and Git history")
+	flags.StringVar(&options.history, "history-repository", options.history, "Git history of the desired state")
 	flags.StringVar(&options.git, "git-bin", options.git, "pinned Git executable")
 	noPlatform := flags.Bool("no-platform", false, "compile without platform capabilities")
 	if err := flags.Parse(args); err != nil {
@@ -536,11 +437,11 @@ func runManagedApply(ctx context.Context, args []string, stdout, stderr io.Write
 		fmt.Fprintln(stderr, "nas-v2 apply requires a platform capability inventory: without one every requiresCapabilities check is skipped")
 		return 2
 	}
-	paths := append(options.output.paths(), &options.spec, &options.schema, &options.systemd.appRoot)
-	if options.history != "" {
-		paths = append(paths, &options.history)
+	if options.history == "" {
+		fmt.Fprintln(stderr, "nas-v2 apply requires a history repository")
+		return 2
 	}
-	for _, path := range paths {
+	for _, path := range append(options.output.paths(), &options.spec, &options.schema, &options.systemd.appRoot, &options.history) {
 		absolute, err := filepath.Abs(*path)
 		if err != nil {
 			fmt.Fprintf(stderr, "invalid V2 path: %v\n", err)
@@ -550,7 +451,7 @@ func runManagedApply(ctx context.Context, args []string, stdout, stderr io.Write
 	}
 	runner, err := os.Executable()
 	if err == nil {
-		options.systemd.runner = runner
+		options.systemd.runner = environmentOr("NAS_V2_RUNNER_BIN", runner)
 		if group, defined := os.LookupEnv("NAS_V2_GENERATION_READER_GROUP"); defined {
 			options.group = group
 		} else {

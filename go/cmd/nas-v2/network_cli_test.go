@@ -252,6 +252,9 @@ func TestFirewallProjectionIsolatesBridgesAndExposesListeners(t *testing.T) {
 		{"family": "ipv4", "destination": "10.0.0.0/8", "port": "443", "protocol": "tcp"},
 		{"family": "ipv4", "destination": "10.0.0.0/8", "port": "443", "protocol": "udp"},
 	}
+	if !slices.EqualFunc(lanPolicy.RichRules, wantRules, maps.Equal) {
+		t.Fatalf("the LAN policy drops an allowed destination: %+v", lanPolicy.RichRules)
+	}
 	if worldPolicy.Target != "DROP" || worldPolicy.Priority != 50 || worldPolicy.Ingress != zone.Name ||
 		worldPolicy.Egress != "ANY" || !slices.EqualFunc(worldPolicy.RichRules, wantRules, maps.Equal) {
 		t.Fatalf("isolated world policy = %+v", worldPolicy)
@@ -273,7 +276,7 @@ func TestFirewallProjectionIsolatesBridgesAndExposesListeners(t *testing.T) {
 		t.Fatalf("session projection = %+v %+v", sessionZone, sessionWorld)
 	}
 	aggregate := objects["policy/"+firewallName("i", ":host-listeners")]
-	if aggregate.Target != "DROP" || aggregate.Priority != -50 || aggregate.Ingress != "public" ||
+	if aggregate.Target != "CONTINUE" || aggregate.Priority != -50 || aggregate.Ingress != "public" ||
 		aggregate.Egress != "HOST" || !slices.Equal(aggregate.Ports, [][2]string{{"8443", "tcp"}}) ||
 		!slices.Equal(aggregate.ForwardPorts, [][3]string{{"8444", "tcp", "8443"}}) {
 		t.Fatalf("host listener policy = %+v", aggregate)
@@ -375,8 +378,6 @@ func TestFirewallProjectionRejectsUnsafeEffectiveState(t *testing.T) {
 		name, from, to, want string
 	}{
 		{"missing profile", `"networkProfile":"lan"`, `"networkProfile":"lost"`, "compiled network profile is missing"},
-		{"isolated remap", `"exposure":{"port":18443},"firewall":true`,
-			`"exposure":{"port":18443},"targetPort":8443`, "targetPort is valid only with a single exposed port on a host network"},
 		{"unix route", `"target":{"type":"http","host":"127.0.0.1","port":9443}`,
 			`"target":{"type":"unix-http","socket":"/run/app.sock"}`, "cannot use a host Unix-socket target"},
 		{"host port range", `"allowedHostPorts":[8443]`, `"allowedHostPorts":[70000]`, "allowedHostPorts values are invalid"},
@@ -669,9 +670,6 @@ func TestNetworkCIDRParsing(t *testing.T) {
 	for _, tc := range []struct{ raw, want string }{
 		{"10.0.0.0/8", "10.0.0.0/8"},
 		{"10.1.2.3/8", "10.0.0.0/8"},
-		{"10.0.0.0/255.0.0.0", "10.0.0.0/8"},
-		{"10.1.2.3/0.255.255.255", "10.0.0.0/8"},
-		{"192.168.0.0/255.255.255.0", "192.168.0.0/24"},
 		{"8.8.8.8", "8.8.8.8/32"},
 		{"0.0.0.0/0", "0.0.0.0/0"},
 		{"2001:db8::/32", "2001:db8::/32"},
@@ -683,7 +681,7 @@ func TestNetworkCIDRParsing(t *testing.T) {
 		}
 	}
 	for _, raw := range []string{"", "nonsense", "10.0.0.0/33", "10.0.0.0/104", "10.0.0.0/",
-		"10.0.0.0/0.255.0.255", "fe80::1%eth0", "10.0.0.0/255.0.0.0.0", "2001:db8::/129"} {
+		"10.0.0.0/0.255.0.255", "10.0.0.0/255.0.0.0", "10.0.0.0/0.0.0.0", "fe80::1%eth0", "10.0.0.0/255.0.0.0.0", "2001:db8::/129"} {
 		if _, err := parseNetworkCIDR(raw); err == nil {
 			t.Errorf("parseNetworkCIDR(%q) accepted an invalid CIDR", raw)
 		}
@@ -766,12 +764,12 @@ func TestNetworkListenerFirewallEntries(t *testing.T) {
 		t.Fatalf("host listeners = %v %v (%v)", ports, forwards, err)
 	}
 	isolated := networkServiceJSON(t, `{"listeners":{
-      "site":{"protocol":"tcp","exposure":{"port":8443}},
+      "site":{"protocol":"tcp","exposure":{"port":8022},"targetPort":22},
       "range":{"protocol":"udp","exposure":{"start":30000,"end":30002}},
       "private":{"protocol":"tcp","exposure":{"port":9000},"firewall":false},
       "duplicate":{"protocol":"tcp","exposure":{"port":8443}}}}`)
 	ports, _, err = isolated.firewallListeners(false)
-	if err != nil || !slices.Equal(ports, [][2]string{{"30000-30002", "udp"}, {"8443", "tcp"}}) {
+	if err != nil || !slices.Equal(ports, [][2]string{{"22", "tcp"}, {"30000-30002", "udp"}, {"8443", "tcp"}}) {
 		t.Fatalf("isolated listeners = %v (%v)", ports, err)
 	}
 	for _, raw := range []string{`{"protocol":"sctp","exposure":{"port":8443}}`, `{"protocol":"tcp"}`} {
@@ -783,24 +781,23 @@ func TestNetworkListenerFirewallEntries(t *testing.T) {
 			}
 		}
 	}
-	for _, tc := range []struct{ raw, hostWant, isolatedWant string }{
+	for _, tc := range []struct{ raw, want string }{
 		{`{"protocol":"tcp","exposure":{"start":30000,"end":30002},"targetPort":8443}`,
-			"listener targetPort is valid only with a single exposed port on a host network",
-			"listener targetPort is valid only with a single exposed port on a host network"},
-		{`{"protocol":"tcp","exposure":{"port":8444},"targetPort":0}`, "listener targetPort is invalid",
-			"listener targetPort is valid only with a single exposed port on a host network"},
-		{`{"protocol":"tcp","exposure":{"port":8444},"targetPort":70000}`, "listener targetPort is invalid",
-			"listener targetPort is valid only with a single exposed port on a host network"},
-		{`{"protocol":"tcp","exposure":{"port":8022},"targetPort":22}`, "listener targetPort 22/tcp belongs to the appliance management plane",
-			"listener targetPort is valid only with a single exposed port on a host network"},
+			"listener targetPort is valid only with a single exposed port"},
+		{`{"protocol":"tcp","exposure":{"port":8444},"targetPort":0}`, "listener targetPort is invalid"},
+		{`{"protocol":"tcp","exposure":{"port":8444},"targetPort":70000}`, "listener targetPort is invalid"},
 	} {
-		remap := networkServiceJSON(t, `{"listeners":{"remap":`+tc.raw+`}}`)
-		if _, _, err := remap.firewallListeners(true); err == nil || err.Error() != tc.hostWant {
-			t.Errorf("%s host listeners error = %v, want %q", tc.raw, err, tc.hostWant)
+		for _, host := range []bool{true, false} {
+			remap := networkServiceJSON(t, `{"listeners":{"remap":`+tc.raw+`}}`)
+			if _, _, err := remap.firewallListeners(host); err == nil || err.Error() != tc.want {
+				t.Errorf("%s firewallListeners(%v) error = %v, want %q", tc.raw, host, err, tc.want)
+			}
 		}
-		if _, _, err := remap.firewallListeners(false); err == nil || err.Error() != tc.isolatedWant {
-			t.Errorf("%s isolated listeners error = %v, want %q", tc.raw, err, tc.isolatedWant)
-		}
+	}
+	remap := networkServiceJSON(t, `{"listeners":{"remap":{"protocol":"tcp","exposure":{"port":8022},"targetPort":22}}}`)
+	if _, _, err := remap.firewallListeners(true); err == nil ||
+		err.Error() != "listener targetPort 22/tcp belongs to the appliance management plane" {
+		t.Errorf("a host listener redirected to a management port: %v", err)
 	}
 }
 

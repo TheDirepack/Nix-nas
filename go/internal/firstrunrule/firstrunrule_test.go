@@ -8,44 +8,33 @@ import (
 func allSteps() []string {
 	return []string{StepDatabase, StepAuthority, StepSecrets, StepStorage, StepRuntime, StepAdministrator, StepIdentityDatabases,
 		StepPermanentAuthority, StepActivation, StepIdentityBootstrap, StepToken, StepAccounts, StepSetupApplication,
-		StepBootstrapAuthority, StepBootstrapLinux, StepShares, StepPolicy, StepVerification}
+		StepBootstrapAuthority, StepBootstrapLinux, StepShares, StepVerification}
 }
 
 func TestComplete(t *testing.T) {
 	required := allSteps()
 	for skip := range required {
 		done := append(append([]string(nil), required[:skip]...), required[skip+1:]...)
-		if Complete(done, false, false) {
+		if Complete(done, false) {
 			t.Errorf("complete without %s", required[skip])
 		}
 	}
-	if !Complete(required, false, false) || !Complete(append(required, StepFinal, "other"), false, false) {
+	if !Complete(required, false) || !Complete(append(required, StepFinal, "other"), false) {
 		t.Fatal("a full run must complete")
 	}
-	if Complete(required, true, false) || !Complete(append(required, StepSyncthing), true, false) {
+	if Complete(required, true) || !Complete(append(required, StepSyncthing), true) {
 		t.Fatal("Syncthing is required exactly when it is enabled")
 	}
-	if Complete(required, false, true) || !Complete(append(required, StepPreflight), false, true) {
-		t.Fatal("preflight is required exactly when it ran")
-	}
-	if Complete(nil, false, false) {
+	if Complete(nil, false) {
 		t.Fatal("an empty journal completed")
 	}
 }
 
 func TestStepRules(t *testing.T) {
-	manual := map[string]bool{StepStorage: true, StepIdentityDatabases: true, StepBootstrapAuthority: true, StepBootstrapLinux: true}
-	for _, step := range append(allSteps(), StepSyncthing, StepPreflight, StepFinal, "unknown") {
+	manual := map[string]bool{StepStorage: true, StepIdentityDatabases: true, StepBootstrapAuthority: true}
+	for _, step := range append(allSteps(), StepSyncthing, StepFinal, "unknown") {
 		if ManualRecovery(step) != manual[step] {
 			t.Errorf("ManualRecovery(%s) = %v", step, !manual[step])
-		}
-	}
-	if status, ran := FinalStatus(true, false); status != "complete" || !ran {
-		t.Fatal("preflight ran")
-	}
-	for _, c := range [][2]bool{{true, true}, {false, false}, {false, true}} {
-		if status, ran := FinalStatus(c[0], c[1]); status != "complete-unverified" || ran {
-			t.Fatalf("%v", c)
 		}
 	}
 	for status, want := range map[string]bool{"pending": true, "running": true, "resuming": true, "failed": false,

@@ -51,34 +51,19 @@ type creationRequest struct {
 }
 
 type storageResult struct {
-	Pool                       PoolName         `json:"pool"`
-	Dataset                    DatasetName      `json:"dataset"`
-	Root                       string           `json:"root"`
-	CreationRequest            *creationRequest `json:"creationRequest"`
-	CreatedPool                bool             `json:"createdPool"`
-	CreatedDataset             bool             `json:"createdDataset"`
-	Encrypted                  bool             `json:"encrypted"`
-	RecoveredAfterVerification bool             `json:"recoveredAfterVerification,omitempty"`
+	Pool            PoolName         `json:"pool"`
+	Dataset         DatasetName      `json:"dataset"`
+	Root            string           `json:"root"`
+	CreationRequest *creationRequest `json:"creationRequest"`
+	CreatedPool     bool             `json:"createdPool"`
+	CreatedDataset  bool             `json:"createdDataset"`
+	Encrypted       bool             `json:"encrypted"`
 }
 
 // storageHelperResult is the exact reply of nas-setup-storage.
 type storageHelperResult struct {
 	CreatedPool    *bool `json:"createdPool"`
 	CreatedDataset *bool `json:"createdDataset"`
-}
-
-type authorityChecks struct {
-	KeepassDatabase bool  `json:"keepassDatabase"`
-	Pool            bool  `json:"pool"`
-	Dataset         bool  `json:"dataset"`
-	Identity        *bool `json:"identity"`
-	ManagedServices *bool `json:"managedServices"`
-	Shares          bool  `json:"shares"`
-}
-
-type authorityHealth struct {
-	OK     bool            `json:"ok"`
-	Checks authorityChecks `json:"checks"`
 }
 
 type databaseReport struct {
@@ -94,23 +79,21 @@ type adminReport struct {
 
 // setupReport is the persisted completion state of first start.
 type setupReport struct {
-	SchemaVersion        int               `json:"schemaVersion"`
-	Status               string            `json:"status"`
-	PlanDigest           PlanDigest        `json:"planDigest"`
-	CompletedAt          int64             `json:"completedAt"`
-	DurationSeconds      int64             `json:"durationSeconds"`
-	Database             databaseReport    `json:"database"`
-	LocalAdministrator   adminReport       `json:"localAdministrator"`
-	Storage              storageResult     `json:"storage"`
-	IdentityBootstrap    json.RawMessage   `json:"identityBootstrap"`
-	IdentityRuntimeToken tokensInstalled   `json:"identityRuntimeToken"`
-	Accounts             json.RawMessage   `json:"accounts"`
-	ShareDirectories     []string          `json:"shareDirectories"`
-	Syncthing            json.RawMessage   `json:"syncthing"`
-	Services             map[string]string `json:"services"`
-	Identity             json.RawMessage   `json:"identity"`
-	Preflight            bool              `json:"preflight"`
-	Journal              string            `json:"journal"`
+	SchemaVersion        int             `json:"schemaVersion"`
+	Status               string          `json:"status"`
+	PlanDigest           PlanDigest      `json:"planDigest"`
+	CompletedAt          int64           `json:"completedAt"`
+	DurationSeconds      int64           `json:"durationSeconds"`
+	Database             databaseReport  `json:"database"`
+	LocalAdministrator   adminReport     `json:"localAdministrator"`
+	Storage              storageResult   `json:"storage"`
+	IdentityBootstrap    json.RawMessage `json:"identityBootstrap"`
+	IdentityRuntimeToken tokensInstalled `json:"identityRuntimeToken"`
+	Accounts             json.RawMessage `json:"accounts"`
+	ShareDirectories     []string        `json:"shareDirectories"`
+	Syncthing            json.RawMessage `json:"syncthing"`
+	Identity             json.RawMessage `json:"identity"`
+	Journal              string          `json:"journal"`
 }
 
 // stable is the report without the fields that change on every resume.
@@ -121,24 +104,20 @@ func (r setupReport) stable() setupReport {
 
 // firstStartStatus is the non-secret status published for Cockpit and systemd.
 type firstStartStatus struct {
-	SchemaVersion                   int              `json:"schemaVersion"`
-	Status                          string           `json:"status"`
-	ConfigPath                      string           `json:"configPath"`
-	Message                         string           `json:"message,omitempty"`
-	PlanDigest                      string           `json:"planDigest,omitempty"`
-	PreviousPlanDigest              string           `json:"previousPlanDigest,omitempty"`
-	CompletedAt                     *int64           `json:"completedAt,omitempty"`
-	ProvisioningComplete            bool             `json:"provisioningComplete,omitempty"`
-	Verification                    string           `json:"verification,omitempty"`
-	ProtectedServicesActive         *bool            `json:"protectedServicesActive,omitempty"`
-	AuthorityHealth                 *authorityHealth `json:"authorityHealth,omitempty"`
-	SetupJournal                    *journalSummary  `json:"setupJournal,omitempty"`
-	RequiresPassword                bool             `json:"requiresPassword,omitempty"`
-	RequiresDestructiveConfirmation *bool            `json:"requiresDestructiveConfirmation,omitempty"`
-	Storage                         *statusStorage   `json:"storage,omitempty"`
-	AccountCount                    *int             `json:"accountCount,omitempty"`
-	ServiceCount                    *int             `json:"serviceCount,omitempty"`
-	RunPreflight                    *bool            `json:"runPreflight,omitempty"`
+	SchemaVersion        int             `json:"schemaVersion"`
+	Status               string          `json:"status"`
+	ConfigPath           string          `json:"configPath"`
+	Message              string          `json:"message,omitempty"`
+	PlanDigest           string          `json:"planDigest,omitempty"`
+	CompletedAt          *int64          `json:"completedAt,omitempty"`
+	ProvisioningComplete bool            `json:"provisioningComplete,omitempty"`
+	SetupJournal         *journalSummary `json:"setupJournal,omitempty"`
+	// PlanReplaceable reports that no run has started from the plan yet.
+	PlanReplaceable                 bool           `json:"planReplaceable,omitempty"`
+	RequiresPassword                bool           `json:"requiresPassword,omitempty"`
+	RequiresDestructiveConfirmation *bool          `json:"requiresDestructiveConfirmation,omitempty"`
+	Storage                         *statusStorage `json:"storage,omitempty"`
+	AccountCount                    *int           `json:"accountCount,omitempty"`
 }
 
 type statusDeviceIdentity struct {
@@ -158,6 +137,8 @@ type statusStorage struct {
 	DeviceIdentities []statusDeviceIdentity `json:"deviceIdentities,omitempty"`
 	WipeDevices      bool                   `json:"wipeDevices"`
 	Ashift           int                    `json:"ashift"`
+	// Encryption is the choice that is already made, or null.
+	Encryption *bool `json:"encryption"`
 }
 
 // exportedAccount is the nas-identity-sync export of one Authentik account.
@@ -168,18 +149,6 @@ type exportedAccount struct {
 	Active     bool                       `json:"active"`
 	Groups     []Group                    `json:"groups"`
 	Attributes map[string]json.RawMessage `json:"attributes"`
-}
-
-// serviceCatalog is the Managed Services V2 status document.
-type serviceCatalog struct {
-	Services []catalogService `json:"services"`
-}
-
-type catalogService struct {
-	ID            string   `json:"id"`
-	Available     bool     `json:"available"`
-	AllowedModes  []string `json:"allowedModes"`
-	RequestedMode string   `json:"requestedMode"`
 }
 
 // retirementProof is the identity-sync proof that the setup application is gone.

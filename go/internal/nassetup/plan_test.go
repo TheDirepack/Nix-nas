@@ -37,7 +37,10 @@ func TestReviewedStorageIdentityIsBoundToThePlanDigest(t *testing.T) {
 	config, err := setupconfig.ParseConfig(`{"schemaVersion":2,"storage":{"createPool":true,"devices":["/dev/vdb"],"topology":"single","ashift":12}}`)
 	mustOK(t, err)
 
-	confirmed, digest, err := s.requireConfirmedPlan(config, planDigestFor(t, config, s))
+	digest := planDigestFor(t, config, s)
+	confirmed, err := s.requireConfirmedPlan(config, digest, true)
+	mustOK(t, err)
+	configuration, err := s.configurationDigest(config)
 	mustOK(t, err)
 	if confirmed.Storage.Devices[0].DiskSeq != "41" || confirmed.Storage.Devices[0].Size != "2048" {
 		t.Fatalf("the plan did not record the reviewed identity: %+v", confirmed.Storage.Devices)
@@ -46,13 +49,13 @@ func TestReviewedStorageIdentityIsBoundToThePlanDigest(t *testing.T) {
 	// The same /dev path now names a different physical disk. The confirmation
 	// digest must change so a stale submission is refused.
 	reviewedDisk(t, s, root, "/dev/vdb", 8, 16, "99", "4096")
-	if _, _, err := s.requireConfirmedPlan(config, digest); err == nil {
+	if _, err := s.requireConfirmedPlan(config, digest, true); err == nil {
 		t.Fatal("a replacement disk accepted the confirmed plan digest")
 	}
-	current, replacement, err := s.requireConfirmedPlan(config, planDigestFor(t, config, s))
+	current, err := s.requireConfirmedPlan(config, planDigestFor(t, config, s), true)
 	mustOK(t, err)
-	if replacement.Equal(digest) {
-		t.Fatal("replacement identity produced the old digest")
+	if after, _ := s.configurationDigest(config); !after.Equal(configuration) {
+		t.Fatal("the recorded configuration must not depend on the disk behind the path")
 	}
 	args := FirstRunArgs{ConfirmStorageDevice: []string{"/dev/vdb"}, AllowDestructiveStorage: true}
 	if _, err := s.approveStorage(current.Storage.Devices, storageCheck{observed: firststartrule.Observe(confirmed.Storage.Devices)}, true, args, false); err == nil {
@@ -67,7 +70,7 @@ func TestReviewedStorageIdentityIsBoundToThePlanDigest(t *testing.T) {
 
 func planDigestFor(t *testing.T, config *setupconfig.Config, s *Setup) PlanDigest {
 	t.Helper()
-	digest, err := s.setupPlanDigest(config)
+	_, digest, err := s.setupPlan(config, true)
 	mustOK(t, err)
 	return digest
 }

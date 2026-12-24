@@ -7,6 +7,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -181,7 +182,7 @@ func TestFailedDestructiveStepsStopForManualRecovery(t *testing.T) {
 			view, _, err := s.loadJournal()
 			mustOK(t, err)
 			summary := summarize(view)
-			if step == firstrunrule.StepStorage && (!storageInterrupted(summary) || !summary.position().Blocked(true)) {
+			if step == firstrunrule.StepStorage && (!storageInterrupted(summary) || !summary.position().Blocked()) {
 				t.Fatalf("a failed storage step with a recorded mutation must block: %+v", summary)
 			}
 		})
@@ -194,8 +195,8 @@ func TestFinalStateRequiresEveryStep(t *testing.T) {
 	f := newFirstRunFixture(t)
 	journal, err := opjournal.Open(f.s.Cfg.JournalPath, Workflow, "fingerprint", nil)
 	mustOK(t, err)
-	run := &firstRun{s: f.s, args: f.args, config: &setupconfig.Config{RunPreflight: true}, journal: journal}
-	_, err = run.finalState(preflightDone{ran: true})
+	run := &firstRun{s: f.s, args: f.args, config: &setupconfig.Config{}, journal: journal}
+	_, err = run.finalState(verified{})
 	mustErr(t, err, "required step")
 	if _, statErr := os.Stat(f.s.Cfg.StatePath); statErr == nil {
 		t.Fatal("completion state written from an incomplete journal")
@@ -240,6 +241,71 @@ func TestReservedNamesAreRefusedBeforeAnyMutation(t *testing.T) {
 	if _, err := planFromConfig(setupconfig.Account{Username: "alice"}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestEnablingADisabledAccountNeedsARole(t *testing.T) {
+	s, runner, _ := newTestSetup(t)
+	runner.handler = func(command []string, _ RunOpts, _ string) (Completed, error) {
+		if slices.Contains(command, "export-account") {
+			return ok(`{"username":"alice","name":"Alice","email":"a@x","active":false,"groups":["nas_disabled"],"attributes":{}}`), nil
+		}
+		return ok(`{}`), nil
+	}
+	enabled := true
+	_, err := s.oneAccount(AccountApplyArgs{Username: "alice", Active: &enabled})
+	mustErr(t, err, "Combine --enabled with --group")
+	if joined := strings.Join(runner.lines(), "\n"); strings.Contains(joined, "apply-accounts") {
+		t.Fatalf("the account was changed: %s", joined)
+	}
+}
+
+func TestTheAdministratorOfALostSystemDiskGetsItsLoginBack(t *testing.T) {
+	s, runner, _ := newTestSetup(t)
+	mustOK(t, os.WriteFile(s.Cfg.AdminStatePath, []byte(`{"username":"alice"}`), 0o600))
+	missing := 1
+	runner.handler = func(command []string, _ RunOpts, _ string) (Completed, error) {
+		if hasPrefix(command, []string{"id", "--user"}) {
+			return Completed{ReturnCode: missing}, nil
+		}
+		return ok(`{}`), nil
+	}
+	password := newSecret("administrator-password")
+	item := &planAccount{Username: mustUser(t, "alice"), Active: true, Groups: []Group{roleAdmin}}
+	mustErr(t, s.restoreLocalAdministrator(item), "Add --set-password")
+	item.Password = &password
+	mustOK(t, s.restoreLocalAdministrator(item))
+	if runner.findLine("useradd") == nil || runner.find("chpasswd") == nil {
+		t.Fatalf("the login was not created: %v", runner.lines())
+	}
+	for name, change := range map[string]func(){
+		"another account":     func() { item.Username = mustUser(t, "bob") },
+		"an ordinary user":    func() { item.Username, item.Groups = mustUser(t, "alice"), []Group{roleUser} },
+		"an existing account": func() { item.Groups, missing = []Group{roleAdmin}, 0 },
+	} {
+		change()
+		runner.calls = nil
+		mustOK(t, s.restoreLocalAdministrator(item))
+		if runner.findLine("useradd") != nil {
+			t.Fatalf("%s got a login: %v", name, runner.lines())
+		}
+		item.Username, item.Groups, missing = mustUser(t, "alice"), []Group{roleAdmin}, 1
+	}
+	if _, ok := homeOwner(filepath.Join(t.TempDir(), "missing")); ok {
+		t.Fatal("a missing home has no owner")
+	}
+}
+
+func TestDisablingAnUnknownAccountIsRefused(t *testing.T) {
+	s, runner, _ := newTestSetup(t)
+	runner.handler = func(command []string, _ RunOpts, _ string) (Completed, error) {
+		if slices.Contains(command, "export-account") {
+			return Completed{ReturnCode: 1, Stderr: "alcie does not exist"}, nil
+		}
+		return ok(`{}`), nil
+	}
+	disabled := false
+	_, err := s.oneAccount(AccountApplyArgs{Username: "alcie", Active: &disabled})
+	mustErr(t, err, "no account to disable")
 }
 
 func TestAdministratorGetsExactlyTheDocumentedGroups(t *testing.T) {

@@ -226,7 +226,7 @@ func normalizeRuntime(id string, runtime object, kind string) {
 	case "python":
 		setDefaults(runtime, object{
 			"image": defaultPythonImage, "source": filepath.Join(AppRoot, id, "src"), "requireHashes": true,
-			"environment": object{}, "uid": v2service.Nobody, "gid": v2service.Nobody, "restart": "on-failure",
+			"environment": object{}, "uid": v2service.Nobody, "gid": v2service.Nobody,
 		})
 		setDefaults(runtime["entrypoint"].(object), object{"args": []any{}})
 	case "oci":

@@ -107,9 +107,6 @@ func TestAttributesEqualityIgnoresFormattingNotValues(t *testing.T) {
 	if a.Equal(attrs(t, `{"x": {"a": 1, "b": [1, 3]}, "y": "s"}`)) || a.Equal(attrs(t, `{"x": {"a": 1, "b": [1, 2]}}`)) {
 		t.Fatal("different attributes compared equal")
 	}
-	if !a.Includes(attrs(t, `{"y": "s"}`)) || a.Includes(attrs(t, `{"y": "t"}`)) || a.Includes(attrs(t, `{"z": 1}`)) {
-		t.Fatal("Includes is wrong")
-	}
 	if attrs(t, `{"n": 1}`).Equal(attrs(t, `{"n": 1.5}`)) {
 		t.Fatal("distinct numbers compared equal")
 	}

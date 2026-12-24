@@ -12,11 +12,11 @@ Managed Services V2 applications can expose one or more runtime modes:
 
 `/var/lib/nas-control/services/` is the only mutable application desired-state authority. Each application has its own YAML file. The finite V2 compiler validates dependencies/readiness and projects lifecycle into native systemd units, timers, targets, and drop-ins; there is no resident feature controller or idle reaper. Caddy + Authentik perform request-time authorization before the socket-activated wake helper acquires an on-demand lease.
 
-NixOS still decides which native platform services and packages are installed. VictoriaMetrics remains resident for continuous history; Grafana can sleep independently.
+NixOS still decides which native platform services and packages are installed. Metrics, dashboards, alerts, notifications, backups and the ZFS jobs belong to the appliance: Nix options turn them on or off, not Managed Services.
 
 ## Maintenance actions
 
-Depending on installed services, Cockpit can run health checks, identity validation, snapshots, ZFS scrub, backup, replication, Syncthing reconciliation, protected-stack restart, and update workflows.
+Depending on installed services, Cockpit can start a ZFS snapshot, scrub or replication, a backup or its restore verification, the jobs of the applications, a restart of the protected services, and the update workflows.
 
 For direct diagnosis, use the generated command reference and systemd journal rather than bypassing the fixed action boundary. Use `nas-managed-services-control status` to compare V2 requested/effective lifecycle state with native unit state.
 
@@ -46,7 +46,8 @@ that were terminated may need operator recovery.
 Generated applications stop with the protected-service target when secrets are
 locked. This covers OCI, executable, Python, VM and Compose applications.
 `nas-secrets stop` removes runtime secrets only after every protected unit has
-finished stopping. A generated application owner cannot start without the
+finished stopping. It then starts Authentik and Caddy again with the locked
+routes, so the NAS can be unlocked in the browser as after a reboot. A generated application owner cannot start without the
 runtime secret-ready marker. When the target starts again after secret
 activation, a failed activation's rollback, or a protected restart, Managed
 Services queues every enabled application that is stopped. Applications set to
@@ -67,7 +68,8 @@ sudo journalctl -b -u nas-v2-ready-APP.service -u nas-managed-services-reconcile
 Check the declared endpoint, path or native-unit probe and the workload's own
 logs. Correct the application definition or its dependency, then retry through
 Services. An affected unit that is starting, stopping or reloading must settle
-before a safe snapshot can be taken. A changed state detected immediately before
+before a safe snapshot can be taken. A unit that fails and is restarted again and again
+counts as failed and does not block the edit that repairs it. A changed state detected immediately before
 mutation also rejects the apply. Keep lifecycle changes on the coordinated
 Cockpit/CLI path; avoid direct concurrent `systemctl` changes during an apply.
 The final state recheck narrows the race but cannot lock arbitrary root actions. If the error reports manual recovery,
@@ -96,76 +98,6 @@ to bypass the error.
 
 A failed replication or verification is deliberately left in place for inspection: the claim dataset and any replica, complete or partial, beneath it remain on the receiving host. Review the Syncoid error or the failed marker check before destroying them manually; the drill does not retry or clean a failed target.
 
-## Failed identity account-plan recovery
-
-An interrupted `nas-identity-sync apply-accounts` can leave the durable
-account-plan journal in `failed` status. A corrected plan with a different
-fingerprint is intentionally blocked until the operator reviews the partial
-changes: some earlier Authentik user or password operations may already have
-succeeded, even when the entire plan failed.
-
-Inspect the password-free journal summary, the live identity model, and every
-account the failed plan touched. `nas-identity-sync status` lists usernames
-only; it does not show an account's active state, email, or group membership:
-
-```bash
-sudo nas-identity-sync account-journal
-sudo nas-identity-sync status
-sudo nas-identity-sync export-account USERNAME
-```
-
-For a read-only recovery review against the original transient plan, run
-`sudo nas-identity-sync review-account-recovery /secure/path/to/plan.json` (or
-use `-` to supply the plan on stdin). The result includes the exact journal
-revision, recorded step progress, a provider preview, and active/managed status
-without account details or passwords. Provider state can change after the
-review. The plan fingerprint identifies its non-password fields and whether a
-password was supplied; it does not verify password values. The review does not
-authorize resuming a journal that requires manual recovery.
-
-Run `export-account` for each username named in the journal steps and compare
-its active state, email, and base identity roles against the intended plan.
-The journal and exports never return passwords. If the failed plan included a
-password change, verify the account's actual credential in Authentik (Users >
-account > set or reset password) before assuming the old or new password is in
-effect, and record what you verified in the cancellation note.
-
-Resuming the same plan rechecks completed account updates and deactivations
-against live Authentik state before continuing. The retry stops before further
-account changes if a completed update has drifted or a completed deactivation
-no longer matches its expected inactive, setup-managed state and disabled role.
-Reconcile that account with the intended plan, or review and
-cancel the failed plan before submitting a corrected one. Application capability
-memberships are preserved. Repeating password changes on an incomplete plan
-still requires `--confirm-password-reapply`.
-
-Only after reviewing the completed and failed steps, explicitly abandon the
-**failed** journal using the exact fingerprint and journal revision reported
-above, plus a note:
-
-```bash
-sudo nas-identity-sync cancel-failed-accounts \
-  --fingerprint FINGERPRINT_FROM_ACCOUNT_JOURNAL \
-  --revision REVISION_FROM_ACCOUNT_JOURNAL \
-  --note "Reviewed partial account changes and prepared a corrected plan"
-```
-
-The revision covers the whole journal state, not just the plan. If another
-operator resumes the same plan and it fails after further steps, the previous
-revision no longer matches and cancellation is refused until the new state is
-inspected.
-
-Cancellation preserves an owner-private verbatim copy of the cancelled journal
-under `/var/lib/nas-identity-sync/account-plan-history/`, together with a
-separate `-cancellation.json` record holding the fingerprint, journal revision,
-timestamp, note, and archive path. The record survives a later corrected
-`apply-accounts`, which replaces only the active journal. Cancellation does
-**not** undo any Authentik changes, restore passwords, delete identities, or
-automatically replay the plan. Running, ambiguous, completed, and
-manual-recovery-required journals cannot be cancelled by this command. After
-cancellation, preview the corrected plan and apply it deliberately using the
-normal workflow.
-
 ## Updates
 
 `nas-update` separates review/validation from deployment. It validates the candidate checkout, tests and builds the target generation, records update state, and retains NixOS rollback behavior.
@@ -174,7 +106,7 @@ Use `sudo nas-update --status --json` to inspect the source checkout and current
 generation link without requiring deployment tools. Status does not build,
 activate a generation, or establish appliance health.
 
-Use **Preview and validate updates** before deployment. After applying an update, verify Cockpit, storage, authentication, and protected-service readiness before considering the deployment complete.
+Use the preview on the **Source & updates** page before deployment. After applying an update, verify Cockpit, storage, authentication, and protected-service readiness before considering the deployment complete.
 
 By default, `nas-update --sync` accepts any fast-forward of the upstream branch, so
 everyone who can push to that branch can change this appliance. To accept only
@@ -213,11 +145,12 @@ probe rolls the update back.
 - the configured probe is invalid, including a first element that is not an
   existing executable;
 - protected services are stopped;
-- a Managed Services reconciliation is pending or running;
-- an application that Managed Services expects to run is down.
+- a Managed Services reconciliation is pending or running, or its state cannot
+  be read.
 
 **Source & updates** shows these reasons and disables Apply, and
-`nas.autoUpdate.apply` cannot be enabled without a probe. Validation and fetching
+`nas.autoUpdate.apply` cannot be enabled without a probe and
+`nas.update.allowedSigners`. Validation and fetching
 remain available. Status never launches the probe or contacts applications.
 `--allow-local-health-only` is a recovery-plane override for an absent probe, not
 permission to ignore an invalid one; Cockpit never passes it.
@@ -241,7 +174,7 @@ while protected services run, `--apply` refuses rather than guessing.
 
 ## Schedules
 
-Managed Services V2 job schedules compile to native systemd timers. Do not create a parallel timer for the same V2-owned job. The optional Cockpit Scheduler integration remains available for host tasks that are not owned by V2.
+The appliance's own jobs run from native systemd timers. They run only while the NAS is unlocked; a run missed while it was off or locked follows after the next unlock. The schedules of application jobs in Managed Services V2 compile to native timers as well.
 
 Common scheduled work includes:
 
@@ -249,8 +182,8 @@ Common scheduled work includes:
 - ZFS scrub and trim;
 - Syncoid replication;
 - Restic backup and restore verification;
-- SMART tests;
+- SMART monitoring of the disks;
 - identity reconciliation and health checks; and
 - optional update validation/application.
 
-Check **Maintenance timers** in Cockpit or `systemctl list-timers` when troubleshooting missed work.
+Check the schedules in Cockpit or `systemctl list-timers` when troubleshooting missed work.

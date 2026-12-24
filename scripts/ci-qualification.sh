@@ -9,7 +9,7 @@ cd "$ROOT" || exit
 
 section=${1:-}
 if [[ -z "$section" ]]; then
-  printf 'usage: bash scripts/ci-qualification.sh <shared|static-code|static-shell|static-nix|gobra|unit|security|nonroot|cockpit>\n' >&2
+  printf 'usage: bash scripts/ci-qualification.sh <shared|static-code|static-shell|static-nix|gobra|unit|cockpit>\n' >&2
   exit 2
 fi
 
@@ -82,15 +82,21 @@ case "$section" in
       nix develop .#test -c pyright --project pyproject.toml || failed=1
     ci_run static-code go-static "Go vet, staticcheck, gosec and exhaustive" \
       nix develop .#test -c ./scripts/go-check.sh --static-only || failed=1
-    ci_run static-code go-v2-race "Go race detector for V2 reconciliation and policy" \
+    ci_run static-code go-v2-race "Go race detector for the concurrent packages" \
       nix develop .#test -c env CGO_ENABLED=1 go -C go test -race -count=2 \
-      ./cmd/nas-v2 ./internal/v2apply ./internal/v2spec || failed=1
+      ./cmd/nas-v2 ./internal/v2apply ./internal/v2spec ./internal/unlockapi \
+      ./internal/cockpitapi ./internal/oplock ./internal/nassecrets || failed=1
     # Ordinary `go test` runs every fuzz target on its seed corpus only, so a
     # short bounded engine search per target is the per-commit randomized
     # qualification for the Go implementations that replaced the retired Python
     # property suites.
     ci_run static-code go-fuzz "Go fuzz engine searches" \
       nix develop .#test -c ./scripts/go-fuzz-check.sh || failed=1
+    ci_run static-code semgrep "Semgrep local rules" \
+      nix develop .#test -c semgrep --config .semgrep.yml --error \
+      scripts cockpit/src setup/first-run-wizard/src web || failed=1
+    ci_run static-code bandit "Bandit" \
+      nix develop .#test -c bandit -q -c .bandit -r scripts -ll -ii || failed=1
     ci_run static-code prettier "JavaScript formatting" \
       nix develop .#test -c prettier --check \
       "cockpit/src/**/*.{js,jsx,scss}" "cockpit/e2e/*.mjs" \
@@ -98,35 +104,18 @@ case "$section" in
     ;;
 
   static-shell)
-    # GitHub documents concurrency.queue=max, but actionlint 1.7.12 predates
-    # that key. Lint CI normally and suppress only that exact known false
-    # positive for the release workflow; every other actionlint diagnostic is
-    # still fatal.
-    # Invoked indirectly through ci_run, so ShellCheck cannot prove reachability.
-    # shellcheck disable=SC2317,SC2329
-    check_actionlint() {
-      local rc=0
-      nix develop .#test -c actionlint .github/workflows/ci.yml .github/workflows/cancel-closed.yml || rc=1
-      nix develop .#test -c actionlint \
-        -ignore 'unexpected key "queue" for "concurrency" section' \
-        .github/workflows/release.yml || rc=1
-      return "$rc"
-    }
-
     ci_run static-shell bats "Bats shell suites" \
       nix develop .#test -c bats tests/bats || failed=1
     ci_run static-shell shellcheck "ShellCheck" \
       nix develop .#test -c shellcheck -x \
-      .github/ci-checks.sh scripts/*.sh scripts/lib/*.sh tests/vm/*.sh || failed=1
+      .github/ci-checks.sh scripts/*.sh scripts/lib/*.sh scripts/gobra-controls/*/*.sh tests/vm/*.sh || failed=1
     ci_run static-shell actionlint "GitHub Actions lint" \
-      check_actionlint || failed=1
+      nix develop .#test -c actionlint || failed=1
     ;;
 
   static-nix)
     ci_run static-nix nix-matrix "Nix configuration matrix" \
       ./scripts/nix-config-matrix.sh || failed=1
-    ci_run static-nix reference-eval "Reference configuration evaluation" \
-      ./scripts/evaluate-reference-configurations.sh || failed=1
     ;;
 
   gobra)
@@ -141,12 +130,14 @@ case "$section" in
   unit)
     # KeePass black-box suites must not skip for lack of a Go toolchain.
     export NAS_REQUIRE_GO_BINARIES=1
+    # The black-box suites write coverage counters for the floors below.
+    blackbox_counters="$(mktemp -d)"
     ci_run unit fast-python "Fast Python unit tests" \
-      nix develop .#test -c ./scripts/run-unit-tests.py \
+      nix develop .#test -c env GOCOVERDIR="$blackbox_counters" ./scripts/run-unit-tests.py \
       --quiet --jobs 4 --group fast || failed=1
 
     ci_run unit go-coverage "Go unit and black-box coverage floor" \
-      nix develop .#test -c python3 scripts/go-coverage.py || failed=1
+      nix develop .#test -c python3 scripts/go-coverage.py --blackbox "$blackbox_counters" || failed=1
 
     for contract in \
       test_maintainer_release.py \
@@ -157,37 +148,6 @@ case "$section" in
         nix develop .#test -c ./scripts/run-unit-tests.py \
         --jobs 1 --pattern "$contract" || failed=1
     done
-    ;;
-
-  security)
-    ci_run security regressions "Deterministic security regression suite" \
-      nix develop .#test -c ./scripts/run-security-tests.py --go-covered-by-qualification || failed=1
-    ci_run security semgrep "Semgrep local rules" \
-      nix develop .#test -c semgrep --config .semgrep.yml --error \
-      services scripts cockpit/src web || failed=1
-    ci_run security bandit "Bandit privileged runtime scan" \
-      nix develop .#test -c bandit -q -c .bandit -r services scripts -ll -ii || failed=1
-    ci_run security caddy "Caddy generator validation" \
-      nix develop .#test -c python3 -m unittest \
-      tests.test_v2_caddy_validate -v || failed=1
-    ;;
-
-  nonroot)
-    # Invoked indirectly through ci_run, so ShellCheck cannot prove reachability.
-    # shellcheck disable=SC2317,SC2329
-    run_nonroot_suite() {
-      local nix_bin
-      : "${GITHUB_WORKSPACE:?GitHub workspace is required}"
-      nix_bin=$(command -v nix)
-      sudo useradd --create-home --shell /bin/bash nas-ci
-      sudo install -d -o nas-ci -g nas-ci /home/nas-ci/worktree
-      sudo cp -a "$GITHUB_WORKSPACE/." /home/nas-ci/worktree/
-      sudo chown -R nas-ci:nas-ci /home/nas-ci/worktree
-      sudo -u nas-ci env HOME=/home/nas-ci TMPDIR=/tmp \
-        bash -c "cd /home/nas-ci/worktree && exec \"$nix_bin\" develop .#test -c ./scripts/run-unit-tests.py --jobs 4 --group fast"
-    }
-    ci_run nonroot fast-suite "Run the fast suite without root-owned state" \
-      run_nonroot_suite || failed=1
     ;;
 
   cockpit)

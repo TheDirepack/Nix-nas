@@ -118,7 +118,7 @@ func applyCLIFixture(t *testing.T) (root, desired, schema, effective string) {
 		"NAS_V2_RESTIC_PATHS":            filepath.Join(runtime, "restic-v2-paths"),
 		"NAS_V2_FIREWALLD":               filepath.Join(runtime, "firewalld"),
 		"NAS_V2_FIREWALLD_ENABLED":       "0",
-		"NAS_V2_HISTORY_REPOSITORY":      "",
+		"NAS_V2_HISTORY_REPOSITORY":      filepath.Join(root, "history.git"),
 		"NAS_V2_GENERATION_READER_GROUP": "",
 		"NAS_V2_APPLY_BUDGET":            "",
 		"NAS_V2_CADDY_BIN":               truePath,
@@ -129,6 +129,18 @@ func applyCLIFixture(t *testing.T) (root, desired, schema, effective string) {
 	} {
 		t.Setenv(key, value)
 	}
+	// A published generation is read-only, which stops t.TempDir's own cleanup.
+	t.Cleanup(func() {
+		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+			if err == nil && entry.IsDir() {
+				return os.Chmod(path, 0o700)
+			}
+			return err
+		})
+		if err != nil {
+			t.Error(err)
+		}
+	})
 	return root, desired, schema, effective
 }
 
@@ -164,9 +176,17 @@ func TestApplyCLIUsesExplicitAuthorityAndProjectionOptions(t *testing.T) {
 		t.Setenv("NAS_V2_PLATFORM", inherited)
 	})
 
-	t.Run("no inherited platform", func(t *testing.T) {
+	t.Run("explicit options", func(t *testing.T) {
+		git, err := exec.LookPath("git")
+		if err != nil {
+			t.Skip("Git is required for history publication")
+		}
+		t.Setenv("NAS_V2_GIT_BIN", filepath.Join(root, "inherited-git"))
+		t.Setenv("NAS_V2_HISTORY_REPOSITORY", filepath.Join(root, "inherited-history.git"))
+		history := filepath.Join(root, "history.git")
 		var stdout, stderr bytes.Buffer
-		args := []string{"apply", "--spec", desired, "--schema", schema, "--platform", platform, "--output", effective}
+		args := []string{"apply", "--spec", desired, "--schema", schema, "--platform", platform,
+			"--output", effective, "--history-repository", history, "--git-bin", git}
 		if status := run(t.Context(), "nas-v2", args, nil, &stdout, &stderr); status != 0 {
 			t.Fatalf("apply returned %d: %s", status, &stderr)
 		}
@@ -178,49 +198,16 @@ func TestApplyCLIUsesExplicitAuthorityAndProjectionOptions(t *testing.T) {
 		if err := json.Unmarshal(stdout.Bytes(), &result); err != nil || !result.OK || result.Command != "apply" || result.Spec != desired {
 			t.Fatalf("unexpected apply result %s: %v", &stdout, err)
 		}
-		if _, err := os.Stat(effective); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := os.Stat(os.Getenv("NAS_V2_EFFECTIVE")); !errors.Is(err, fs.ErrNotExist) {
-			t.Fatalf("inherited output was used: %v", err)
-		}
-		if got := os.Getenv("NAS_V2_PLATFORM"); got != inherited {
-			t.Fatalf("apply altered platform environment: %q", got)
-		}
-	})
-
-	t.Run("history and explicit platform", func(t *testing.T) {
-		git, err := exec.LookPath("git")
-		if err != nil {
-			t.Skip("Git is required for history publication")
-		}
-		t.Setenv("NAS_V2_GIT_BIN", filepath.Join(root, "inherited-git"))
-		history := filepath.Join(root, "history.git")
-		var stdout, stderr bytes.Buffer
-		args := []string{"apply", "--spec", desired, "--schema", schema, "--platform", platform,
-			"--output", effective, "--history-repository", history, "--git-bin", git}
-		if status := run(t.Context(), "nas-v2", args, nil, &stdout, &stderr); status != 0 {
-			t.Fatalf("apply returned %d: %s", status, &stderr)
-		}
-		if _, err := os.Stat(filepath.Join(history, "HEAD")); err != nil {
-			t.Fatal(err)
-		}
-		current := filepath.Join(filepath.Dir(effective), "current")
-		generation, err := filepath.EvalSymlinks(current)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() {
-			err := filepath.WalkDir(generation, func(path string, entry fs.DirEntry, err error) error {
-				if err == nil && entry.IsDir() {
-					return os.Chmod(path, 0o700)
-				}
-				return err
-			})
-			if err != nil {
-				t.Error(err)
+		for _, path := range []string{effective, filepath.Join(history, "HEAD"), filepath.Join(filepath.Dir(effective), "current")} {
+			if _, err := os.Stat(path); err != nil {
+				t.Fatal(err)
 			}
-		})
+		}
+		for _, name := range []string{"NAS_V2_EFFECTIVE", "NAS_V2_HISTORY_REPOSITORY"} {
+			if _, err := os.Stat(os.Getenv(name)); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("the inherited %s was used: %v", name, err)
+			}
+		}
 	})
 }
 
@@ -290,7 +277,7 @@ func TestApplyCLIUsesConfiguredFirewalldAndPlatformParent(t *testing.T) {
 	if err := os.WriteFile(desired, []byte("schemaVersion: 3\nservices: {}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	firewall := filepath.Join(root, "missing-parent", "firewall")
+	firewall := filepath.Join(filepath.Dir(effective), "selected-firewalld")
 	t.Setenv("NAS_V2_FIREWALLD", firewall)
 	t.Setenv("NAS_V2_LAN_ZONE", "fixture-lan")
 	t.Setenv("NAS_V2_VLAN_PARENT", "eno2")
@@ -315,7 +302,7 @@ func TestApplyCLIUsesConfiguredFirewalldAndPlatformParent(t *testing.T) {
 				t.Fatalf("disabled firewall published a manifest: %s, %v", raw, err)
 			}
 			if enabled == "1" && err != nil {
-				t.Fatalf("enabled firewall did not publish into a newly created directory: %v", err)
+				t.Fatalf("enabled firewall did not publish a manifest: %v", err)
 			}
 		})
 	}

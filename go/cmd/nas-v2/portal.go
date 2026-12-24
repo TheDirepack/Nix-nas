@@ -11,7 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
+	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 )
 
 type compiledExposure struct {
@@ -93,11 +93,11 @@ func portalURL(exposure compiledExposure, explicit string) (string, error) {
 	return address, nil
 }
 
-func portalRouteAccess(mode, capability, adminGroup string) (portalAccess, error) {
+func portalRouteAccess(mode, capability string) (portalAccess, error) {
 	switch mode {
 	case "identity":
 		if capability != "" {
-			return portalAccess{Mode: "groups", Allow: "groups", Groups: []string{capability, adminGroup}, Users: []string{}}, nil
+			return portalAccess{Mode: "groups", Allow: "groups", Groups: []string{capability, nascommon.AdminGroup}, Users: []string{}}, nil
 		}
 	case "public", "upstream":
 		return portalAccess{Mode: mode, Allow: "any", Groups: []string{}, Users: []string{}}, nil
@@ -119,10 +119,7 @@ func portalOrder(order json.Number) (*big.Int, error) {
 	return nil, errors.New("invalid portal order")
 }
 
-func projectPortal(state portalEffective, adminGroup string) (portalProjection, error) {
-	if !routerule.AdminGroupOK(adminGroup) {
-		return portalProjection{}, errInvalidAdminGroup
-	}
+func projectPortal(state portalEffective) (portalProjection, error) {
 	if state.SchemaVersion != 3 {
 		return portalProjection{}, errors.New("effective state must use schema version 3")
 	}
@@ -146,7 +143,7 @@ func projectPortal(state portalEffective, adminGroup string) (portalProjection, 
 		if err != nil {
 			return portalProjection{}, fmt.Errorf("route %s: %w", id, err)
 		}
-		access, err := portalRouteAccess(route.AuthMode, route.RequiredCapability, adminGroup)
+		access, err := portalRouteAccess(route.AuthMode, route.RequiredCapability)
 		if err != nil {
 			return portalProjection{}, fmt.Errorf("route %s: %w", id, err)
 		}
@@ -176,7 +173,6 @@ func projectPortal(state portalEffective, adminGroup string) (portalProjection, 
 func runPortal(args []string, input io.Reader, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("portal-project", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	adminGroup := flags.String("admin-group", environmentOr("NAS_IDENTITY_ADMIN_GROUP", "nas_admin"), "administrator group")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
 		return 2
 	}
@@ -186,7 +182,7 @@ func runPortal(args []string, input io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "invalid portal projection input")
 		return 1
 	}
-	result, err := projectPortal(state, *adminGroup)
+	result, err := projectPortal(state)
 	if err == nil {
 		encoder := json.NewEncoder(stdout)
 		encoder.SetIndent("", "  ")

@@ -16,9 +16,11 @@ def apply_blueprint(path, tenants, importer_factory):
     for tenant in tenants:
         with tenant:
             importer = importer_factory.from_string(content)
-            valid, _logs = importer.validate()
+            valid, logs = importer.validate()
             if not valid:
-                raise RuntimeError("Authentik blueprint validation failed")
+                # Attributes can hold secrets, so only the messages are reported.
+                events = "; ".join(str(getattr(log, "event", "")) for log in logs)
+                raise RuntimeError(f"Authentik blueprint validation failed: {events}")
             if not importer.apply():
                 raise RuntimeError("Authentik blueprint application failed")
             applied += 1
@@ -33,5 +35,6 @@ def main():
     try:
         apply_blueprint(os.environ["NAS_AUTHENTIK_BLUEPRINT_PATH"], Tenant.objects.filter(ready=True), Importer)
     except Exception as exc:
-        print(f"nas-authentik-blueprint: {type(exc).__name__}", file=sys.stderr)
+        reason = f": {exc}" if type(exc) is RuntimeError else ""
+        print(f"nas-authentik-blueprint: {type(exc).__name__}{reason}", file=sys.stderr)
         raise SystemExit(1) from exc

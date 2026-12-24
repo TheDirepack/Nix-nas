@@ -6,12 +6,12 @@ import tempfile
 import unittest
 
 from tests.v2_apply_native import apply, apply_configuration
-from tests.v2_reference import nas_v2_generation as generation
+from tests.v2_cli import nas_v2_generation as generation
 
 
 class PublicationCleanupSeparationTests(unittest.TestCase):
     def initial_generation(self, root: pathlib.Path) -> tuple[dict[str, str], pathlib.Path, pathlib.Path]:
-        env, desired = apply_configuration(root, history=True)
+        env, desired = apply_configuration(root)
         result = apply(env)
         self.assertEqual(result.returncode, 0, result.stderr)
         current = root / "runtime/current"

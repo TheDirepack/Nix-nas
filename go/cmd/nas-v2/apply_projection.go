@@ -31,15 +31,12 @@ func projectionJSONFile(path string, mode fs.FileMode, value any) (v2apply.File,
 }
 
 type caddyApplyOptions struct {
-	output, executable, lanHost, upstream, authentikPath, adminGroup string
-	identityRegistry, probePolicy                                    string
+	output, executable, lanHost, upstream, authentikPath string
+	identityRegistry, probePolicy                        string
 }
 
 func readCaddyProjectionPolicy(options caddyApplyOptions) (caddyPolicy, []byte, error) {
-	policy := caddyPolicy{upstream: options.upstream, adminGroup: options.adminGroup}
-	if !routerule.AdminGroupOK(options.adminGroup) {
-		return policy, nil, errInvalidAdminGroup
-	}
+	policy := caddyPolicy{upstream: options.upstream}
 	if !inputrule.Hostname(options.lanHost) || !v2request.SafeCaddyWord(options.upstream) ||
 		!strings.HasPrefix(options.authentikPath, "/") || !v2request.SafeDirectiveValue(options.authentikPath) {
 		return policy, nil, errors.New("invalid appliance hostname, Authentik upstream or Authentik path")
@@ -84,12 +81,12 @@ func applyCaddyProjection(ctx context.Context, raw []byte, config caddyApplyOpti
 	return v2apply.File{Path: config.output, Data: content, Mode: 0o644}, nil
 }
 
-func applyPortalProjection(raw []byte, path, adminGroup string) (v2apply.File, error) {
+func applyPortalProjection(raw []byte, path string) (v2apply.File, error) {
 	var state portalEffective
 	if err := json.Unmarshal(raw, &state); err != nil {
 		return v2apply.File{}, err
 	}
-	portal, err := projectPortal(state, adminGroup)
+	portal, err := projectPortal(state)
 	if err != nil {
 		return v2apply.File{}, err
 	}
@@ -200,7 +197,7 @@ func applySourceWatches(ctx context.Context, projection *systemdProjection, netw
 	if err := json.Unmarshal(networkRaw, &state); err != nil {
 		return err
 	}
-	watches, err := sourceWatchUnits(options.appRoot, state.Services)
+	watches, err := sourceWatchUnits(options.appRoot, state.Services, projection.Manifest.Skipped)
 	if err != nil {
 		return err
 	}

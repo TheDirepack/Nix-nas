@@ -12,10 +12,16 @@
     status.dataset.kind = kind;
   };
 
-  const finishUnlocked = () => {
+  const finishUnlocked = (warning = "") => {
     form.hidden = true;
-    show("Unlocked. Protected services are starting; you will be asked to sign in again.", "ok");
-    window.setTimeout(() => window.location.assign("/"), 5000);
+    show(`Unlocked. Protected services are starting; you will be asked to sign in again. ${warning}`.trim(), "ok");
+    window.setTimeout(() => window.location.assign("/"), warning ? 15000 : 5000);
+  };
+
+  const refusal = (response) => {
+    if (response.status === 403) return "This account may not unlock the NAS. Sign in as an administrator.";
+    if (response.status >= 500) return "The unlock service does not answer. Reload the page to try again.";
+    return "Your sign-in expired. Reload the page to sign in again.";
   };
 
   const readJson = async (response) => {
@@ -33,23 +39,37 @@
     try {
       const response = await fetch("/unlock/api/status", {credentials: "same-origin", redirect: "manual"});
       const body = await readJson(response);
-      if (!body) return;
-      if (body.locked === false) {
+      if (!body) {
+        // An unlock restarts sign-in, which ends this session as well.
+        if (button.disabled && response.status < 500) window.location.reload();
+        else if (button.disabled) window.setTimeout(refresh, 3000);
+        else show(refusal(response), "error");
+      } else if (body.locked === false) {
         finishUnlocked();
       } else if (body.busy) {
-        show("An unlock attempt is already running.");
+        button.disabled = true;
+        show("An unlock is already running. This page follows its progress.");
+        window.setTimeout(refresh, 3000);
       } else if (body.retryAfterSeconds > 0) {
         show(`Too many failed attempts; retry in ${body.retryAfterSeconds} seconds.`, "error");
+        button.disabled = false;
+      } else if (button.disabled) {
+        button.disabled = false;
+        show(body.lastFailure || "The unlock did not succeed. Try again.", "error");
+      } else if (body.lastFailure) {
+        // A failed unlock can end the session, so the reason survives a sign-in.
+        show(`The last unlock failed: ${body.lastFailure}`, "error");
       }
     } catch (_error) {
-      // The submit path reports connectivity problems.
+      // An unlock restarts Caddy. The page would be lost if it reloaded before
+      // Caddy answers again.
+      if (button.disabled) window.setTimeout(refresh, 3000);
     }
   };
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const password = input.value;
-    input.value = "";
     if (!password) return;
     button.disabled = true;
     show("Unlocking. Loading storage keys and starting services can take a few minutes…");
@@ -64,21 +84,23 @@
       });
       const body = await readJson(response);
       if (!body) {
-        show("Your sign-in expired. Reload the page to sign in again.", "error");
+        show(refusal(response), "error");
       } else if (response.ok && body.unlocked) {
-        finishUnlocked();
+        input.value = "";
+        finishUnlocked(body.warning);
         return;
       } else {
+        // An attempt that was not made keeps the password: 409 and 429.
+        if (response.status !== 409 && response.status !== 429) input.value = "";
         show(body.error || `Unlock failed (HTTP ${response.status}).`, "error");
       }
     } catch (_error) {
-      // A completed unlock reloads Caddy, which can drop this response.
-      show("The connection was interrupted. Checking the appliance state…");
-      window.setTimeout(() => window.location.reload(), 5000);
+      // An unlock restarts Caddy, which drops this response.
+      show("Services are restarting. This page follows the unlock…");
+      window.setTimeout(refresh, 3000);
       return;
-    } finally {
-      button.disabled = false;
     }
+    button.disabled = false;
     input.focus();
   });
 

@@ -53,12 +53,8 @@ in
         message = "nas.tftp.internalPort must be unprivileged because CopyParty does not run as root.";
       }
       {
-        assertion =
-          let
-            helpers = import ./managed-services-helpers.nix { inherit lib config nasInternal; };
-          in
-          !cfg.tftp.enable
-          || !(lib.elem cfg.tftp.internalPort ([ 443 5353 ] ++ lib.optionals cfg.syncthing.enable [ helpers.syncthingDiscoveryPort helpers.syncthingSyncPort ]));
+        assertion = !cfg.tftp.enable
+          || !(lib.elem cfg.tftp.internalPort ([ 443 5353 ] ++ lib.optionals cfg.syncthing.enable [ nasInternal.syncthingDiscoveryPort nasInternal.syncthingSyncPort ]));
         message = "nas.tftp.internalPort conflicts with HTTPS/HTTP3, mDNS, or an enabled Syncthing UDP port.";
       }
       {
@@ -118,16 +114,22 @@ in
         message = "nas.observability.serviceGid collides with another declared group: ${lib.concatStringsSep ", " observabilityGidCollisions}.";
       }
       {
+        assertion = !cfg.observability.ntfy.enable
+          || !(lib.elem cfg.observability.ntfy.publicPort ([ 22 80 443 ]
+            ++ lib.optional cfg.syncthing.enable nasInternal.syncthingSyncPort));
+        message = "nas.observability.ntfy.publicPort is used by SSH, HTTPS or Syncthing.";
+      }
+      {
+        assertion = builtins.stringLength cfg.networking.firewall.zone <= 17;
+        message = "nas.networking.firewall.zone may have at most 17 characters; firewalld refuses longer names.";
+      }
+      {
         assertion = loopbackServicePorts == lib.unique loopbackServicePorts;
         message = "NAS loopback listeners must use unique ports across Cockpit, identity, observability, UPS, Syncthing, and Vaultwarden.";
       }
       {
         assertion = cfg.observability.thresholds.filesystemCriticalPercent < cfg.observability.thresholds.filesystemWarningPercent;
         message = "The critical filesystem threshold must be lower than the warning threshold.";
-      }
-      {
-        assertion = cfg.scheduler.backend != "cockpit-scheduler" || cfg.scheduler.package != null;
-        message = "nas.scheduler.backend = cockpit-scheduler requires a reproducibly packaged plugin in nas.scheduler.package.";
       }
       {
         assertion = lib.elem hostSystem supportedHostSystems;
@@ -182,10 +184,12 @@ in
         assertion =
           !cfg.zfsReplication.enable
           || (cfg.zfsReplication.target != ""
-            && cfg.zfsReplication.target != cfg.zfsDataset
+            # A colon before the first slash marks a remote host.
+            && (builtins.match "[^/]*:.*" cfg.zfsReplication.target != null
+              || builtins.head (lib.splitString "/" cfg.zfsReplication.target) != cfg.zfsPool)
             && !(lib.hasPrefix "-" cfg.zfsReplication.target)
             && builtins.match "^[^[:space:]]+$" cfg.zfsReplication.target != null);
-        message = "nas.zfsReplication.enable requires a non-empty destination distinct from nas.zfsDataset, without whitespace or a leading dash.";
+        message = "nas.zfsReplication.enable requires a destination on another host or in another pool than nas.zfsPool, without whitespace or a leading dash.";
       }
       {
         assertion = lib.all (argument: argument != "" && !(lib.hasInfix "\n" argument)) cfg.zfsReplication.extraArgs;
@@ -203,12 +207,12 @@ in
         message = "nas.autoUpdate.apply requires nas.update.externalProbeCommand; unattended activation cannot persist without an independent management probe.";
       }
       {
-        assertion = !cfg.installationReady || cfg.trustedInterfaces != [ ];
-        message = "Set nas.trustedInterfaces to the actual LAN interface before installation.";
+        assertion = !(cfg.autoUpdate.enable && cfg.autoUpdate.apply) || cfg.update.allowedSigners != [ ];
+        message = "nas.autoUpdate.apply requires nas.update.allowedSigners; otherwise everyone who can push to the upstream branch controls this appliance.";
       }
       {
-        assertion = !cfg.installationReady || !cfg.networking.firewall.enable || cfg.networking.firewall.seedDefaults;
-        message = "installationReady requires the mandatory firewalld baseline when the managed firewall is enabled.";
+        assertion = !cfg.installationReady || cfg.trustedInterfaces != [ ];
+        message = "Set nas.trustedInterfaces to the actual LAN interface before installation.";
       }
       {
         assertion =
@@ -235,12 +239,14 @@ in
     warnings =
       map (name: "nas.hostPolicy.${name} has no effect. Remove it from the configuration.")
         (lib.filter (name: cfg.hostPolicy.${name} != null) [ "mutableLocalPasswords" "directCockpitRecovery" ])
-      ++ lib.optional (cfg.installationReady && !cfg.observability.enable && !cfg.alerting.enable)
+      ++ lib.optional (cfg.installationReady && !(cfg.observability.enable && cfg.alerting.enable))
         "NAS alerting is disabled; disk, pool, snapshot, update, and service failures will only appear in Cockpit/journald."
       ++ lib.optional (cfg.installationReady && !cfg.backup.enable)
         "Boot/system recovery backup is disabled. ZFS snapshots do not protect the boot device or appliance configuration."
       ++ lib.optional (cfg.backup.enable && cfg.backup.repositoryFile == "")
         "The explicitly permitted same-pool Restic repository is local rollback only and does not protect against pool loss."
+      ++ lib.optional (cfg.autoUpdate.enable && !cfg.installationReady)
+        "nas.autoUpdate.enable has no effect until nas.installationReady is true."
       ++ lib.optional cfg.tftp.writable
         "Writable CopyParty TFTP is unauthenticated. Enable it only temporarily on a tightly trusted provisioning interface."
       ++ lib.optional cfg.zfsEncryption.enable
@@ -251,8 +257,6 @@ in
         "NUT netserver mode currently listens only on loopback; add the NAS LAN address before expecting remote NUT clients to connect."
       ++ lib.optional cfg.virtualization.enable
         "Virtual machines share CPU, memory, storage, and shutdown time with the NAS. Reserve resources and test UPS-driven guest shutdown before production use."
-      ++ lib.optional cfg.webdav.adminEnable
-        "The CopyParty admin credential is enabled for direct WebDAV and bypasses browser MFA; use it only when strictly necessary."
       ++ lib.optional (cfg.syncthing.enable && cfg.syncthing.internetDiscovery)
         "Syncthing global discovery, relays, and NAT traversal are enabled. Device authentication still applies, but connections are no longer LAN-only."
       ++ lib.optional (cfg.autoUpdate.enable && cfg.autoUpdate.apply)

@@ -12,7 +12,7 @@ from typing import Any
 from ruamel.yaml import YAML
 
 from tests.go_binaries import binary
-from tests.v2_reference.nas_v2_compiler import ManagedServicesV2Error
+from tests.v2_cli.nas_v2_compiler import ManagedServicesV2Error
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SCHEMA = ROOT / "schemas/managed-services-v3.schema.json"
@@ -29,10 +29,6 @@ def load_schema(path: pathlib.Path = SCHEMA) -> dict[str, Any]:
 def parse_yaml_text(text: str) -> dict[str, Any]:
     """Load trusted fixture YAML; compile_yaml checks the compiler's own parser."""
     return YAML(typ="safe").load(text)
-
-
-def parse_yaml(path: pathlib.Path) -> dict[str, Any]:
-    return parse_yaml_text(path.read_text(encoding="utf-8"))
 
 
 @functools.cache

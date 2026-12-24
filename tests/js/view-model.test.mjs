@@ -27,7 +27,18 @@ test("managed service and application link models follow V2 state", () => {
           workloadKind: "job",
           effective: true,
           available: true,
+          verified: true,
+          runtimeAvailable: true,
           effectiveMode: "always",
+        },
+        {
+          id: "waiting",
+          managed: true,
+          workloadKind: "job",
+          effective: true,
+          available: false,
+          verified: false,
+          runtimeAvailable: false,
         },
         {id: "vaultwarden", available: true, effectiveMode: "off"},
       ],
@@ -49,10 +60,16 @@ test("managed service and application link models follow V2 state", () => {
       .sort(),
     ["accountSettings", "identity"],
   );
-  assert.equal(
-    visibleOperations(data).some(([id]) => id === "snapshot"),
-    true,
+  data.services = {
+    "nas-zfs-manual-scrub.service": {loadState: "loaded"},
+    "nas-syncoid.service": {loadState: "not-found"},
+    "grafana.service": {loadState: "loaded"},
+  };
+  assert.deepEqual(
+    visibleOperations(data).map(([id]) => id),
+    ["nas-zfs-manual-scrub", "snapshot", "protected-restart"],
   );
+  assert.equal(staticLinks(data).at(-1).url, "/metrics/");
 });
 
 test("service runtime and memory formatting are deterministic", () => {
@@ -82,7 +99,6 @@ test("setup and revision models retain recovery distinctions", () => {
           message: "ready",
           requiresDestructiveConfirmation: true,
           accountCount: 3,
-          serviceCount: 8,
         },
       },
     }),
@@ -97,10 +113,8 @@ test("setup and revision models retain recovery distinctions", () => {
       planDigest: "",
       storage: {},
       accountCount: 3,
-      serviceCount: 8,
       destructiveRequired: true,
       journal: null,
-      authorityHealth: null,
     },
   );
   assert.equal(revisionModel({dirty: true}).checkout, "dirty");

@@ -171,7 +171,7 @@ func TestBlueprintRefusesAlteredAuthorization(t *testing.T) {
 			if err := json.Unmarshal(raw, &state); err != nil {
 				t.Fatal(err)
 			}
-			if _, _, err := renderBlueprint(state, "nas.test", "nas_admin", blueprintManifest{}); err == nil || !strings.Contains(err.Error(), tc.want) {
+			if _, _, err := renderBlueprint(state, "nas.test", blueprintManifest{}); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("%v: error = %v, want %q", tc.value, err, tc.want)
 			}
 		})

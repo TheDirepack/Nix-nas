@@ -367,7 +367,7 @@ func ensureDataset(encrypted bool, cfg settings, password *secret.Payload, targe
 		if encrypted {
 			_, err = target.run(password, "nas-zfs-create-encrypted-dataset")
 		} else {
-			_, err = target.run(nil, "zfs", "create", "-o", "mountpoint="+cfg.Root, cfg.Dataset)
+			_, err = target.run(nil, "zfs", "create", "-p", "-o", "mountpoint="+cfg.Root, cfg.Dataset)
 		}
 		if err != nil {
 			return false, err
@@ -417,8 +417,9 @@ func createPool(p plan, pool string, target host) error {
 	if err := target.create(options, p.Devices); err != nil {
 		return err
 	}
-	_, err := target.run(nil, "zpool", "set", "autotrim=on", pool)
-	return err
+	// The pool exists now, so an optional setting must not fail the step.
+	_, _ = target.run(nil, "zpool", "set", "autotrim=on", pool)
+	return nil
 }
 
 // choice reads a line that must be one of two words.

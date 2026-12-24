@@ -51,11 +51,17 @@ type backupPreparation struct {
 	Paths       []string           `json:"paths"`
 	Snapshots   []backupSnapshot   `json:"snapshots"`
 	NativeDumps []stagedNativeDump `json:"nativeDumps"`
+	// Failures names what is not in Paths. The rest is still backed up.
+	Failures []string `json:"failures,omitempty"`
 }
 
 type backupRuntime struct {
 	inventory, paths, state, staging, zfs, systemctl string
 }
+
+// Dumping a large database, copying attachments and freeing a snapshot take as
+// long as the data needs. The limit only ends a command that hangs.
+const backupCommandTimeout = 2 * time.Hour
 
 type backupCommandFailure struct {
 	detail string
@@ -73,7 +79,7 @@ func runBackupCommand(ctx context.Context, binary string, args ...string) (strin
 	if err != nil {
 		return "", fmt.Errorf("native backup command must use a pinned executable: %w", err)
 	}
-	deadline, cancel := context.WithTimeout(ctx, time.Minute)
+	deadline, cancel := context.WithTimeout(ctx, backupCommandTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(deadline, tool.String(), []string(args)...) // #nosec G204 G702 -- pinned executable and fixed operands validated by the backup workflow
 	cmd.WaitDelay = time.Second
@@ -188,7 +194,14 @@ func (runtime backupRuntime) prepareDump(ctx context.Context, resource backupRes
 	if err := staging.Mkdir(name, 0o700); err != nil {
 		return err
 	}
-	state.NativeDumps = append(state.NativeDumps, stagedNativeDump{nativeDump: *mapping, Source: resource.ID})
+	// The job writes as the user of its container. Only root passes the staging
+	// directory above, so no other user of the host reaches this one.
+	if err := staging.Chmod(name, 0o777); err != nil {
+		return err
+	}
+	if dump := (stagedNativeDump{nativeDump: *mapping, Source: resource.ID}); !slices.Contains(state.NativeDumps, dump) {
+		state.NativeDumps = append(state.NativeDumps, dump)
+	}
 	if err := runtime.persist(*state); err != nil {
 		return err
 	}
@@ -243,7 +256,11 @@ func (runtime backupRuntime) removeDump(ctx context.Context, dump stagedNativeDu
 		return errors.New("invalid native dump state entry")
 	}
 	// A timed out systemctl client can leave its unit writing to the staging area.
-	if _, err := runBackupCommand(ctx, runtime.systemctl, "stop", dump.PreparationUnit); err != nil {
+	// systemctl exits with 5 for a unit that is not loaded, such as the job of a
+	// removed application: nothing runs there.
+	var status *exec.ExitError
+	if _, err := runBackupCommand(ctx, runtime.systemctl, "stop", dump.PreparationUnit); err != nil &&
+		(!errors.As(err, &status) || status.ExitCode() != 5) {
 		return err
 	}
 	staging, err := runtime.openStaging(false)
@@ -339,33 +356,40 @@ func (runtime backupRuntime) snapshotPath(ctx context.Context, resource backupRe
 	return path, nil
 }
 
+func (runtime backupRuntime) preparePath(ctx context.Context, resource backupResource, state *backupRuntimeState, snapshotPaths map[string]string) (string, error) {
+	if !routerule.ValidID(resource.ID) {
+		return "", errors.New("compiled V2 backup inventory contains an invalid resource id")
+	}
+	if _, err := backupPath(resource.Path, fmt.Sprintf("backup resource %q path", resource.ID)); err != nil {
+		return "", err
+	}
+	switch resource.Consistency {
+	case "filesystem", "none":
+		return resource.Path, nil
+	case "native-dump":
+		if err := runtime.prepareDump(ctx, resource, state); err != nil {
+			return "", err
+		}
+		return resource.NativeDump.ArtifactPath, nil
+	case "zfs-snapshot":
+		return runtime.snapshotPath(ctx, resource, state, snapshotPaths)
+	default:
+		return "", fmt.Errorf("unsupported consistency %q", resource.Consistency)
+	}
+}
+
 func (runtime backupRuntime) prepareResources(ctx context.Context, inventory backupInventory, state *backupRuntimeState) (backupPreparation, error) {
 	var result backupPreparation
 	snapshotPaths := map[string]string{}
 	uniquePaths := map[string]bool{}
 	for _, resource := range inventory.Resources {
-		if !routerule.ValidID(resource.ID) {
-			return result, errors.New("compiled V2 backup inventory contains an invalid resource id")
+		path, err := runtime.preparePath(ctx, resource, state, snapshotPaths)
+		if ctx.Err() != nil {
+			return result, ctx.Err()
 		}
-		if _, err := backupPath(resource.Path, fmt.Sprintf("backup resource %q path", resource.ID)); err != nil {
-			return result, err
-		}
-		path := resource.Path
-		switch resource.Consistency {
-		case "filesystem", "none":
-		case "native-dump":
-			if err := runtime.prepareDump(ctx, resource, state); err != nil {
-				return result, err
-			}
-			path = resource.NativeDump.ArtifactPath
-		case "zfs-snapshot":
-			var err error
-			path, err = runtime.snapshotPath(ctx, resource, state, snapshotPaths)
-			if err != nil {
-				return result, err
-			}
-		default:
-			return result, fmt.Errorf("backup resource %q has unsupported consistency %q", resource.ID, resource.Consistency)
+		if err != nil {
+			result.Failures = append(result.Failures, fmt.Sprintf("backup resource %q: %v", resource.ID, err))
+			continue
 		}
 		uniquePaths[path] = true
 	}
@@ -382,24 +406,29 @@ func (runtime backupRuntime) prepareResources(ctx context.Context, inventory bac
 	if err := runtime.persist(*state); err != nil {
 		return result, err
 	}
-	return backupPreparation{Paths: paths, Snapshots: state.Snapshots, NativeDumps: state.NativeDumps}, nil
+	result.Paths, result.Snapshots, result.NativeDumps = paths, state.Snapshots, state.NativeDumps
+	return result, nil
 }
 
 func (runtime backupRuntime) prepare(ctx context.Context) (backupPreparation, error) {
 	inventory, err := loadBackupInventory(runtime.inventory)
+	unknown := errors.Is(err, fs.ErrNotExist)
+	if err != nil && !unknown {
+		return backupPreparation{}, err
+	}
+	// What an earlier run could not clean up stays listed for the next cleanup.
+	state, present, err := runtime.readState()
 	if err != nil {
 		return backupPreparation{}, err
 	}
-	prior, _, err := runtime.readState()
-	if err != nil {
-		return backupPreparation{}, err
+	if !present {
+		state = backupRuntimeState{SchemaVersion: 1, Snapshots: []backupSnapshot{}, NativeDumps: []stagedNativeDump{}}
 	}
-	if len(prior.Snapshots) != 0 || len(prior.NativeDumps) != 0 {
-		return backupPreparation{}, errors.New("V2 backup cleanup is required before preparing another backup")
-	}
-	state := backupRuntimeState{SchemaVersion: 1, Snapshots: []backupSnapshot{}, NativeDumps: []stagedNativeDump{}}
 	result, err := runtime.prepareResources(ctx, inventory, &state)
 	if err == nil {
+		if unknown {
+			result.Failures = append(result.Failures, "the application data is unknown: Managed Services did not apply since the start")
+		}
 		return result, nil
 	}
 
@@ -449,14 +478,22 @@ func (runtime backupRuntime) withLock(ctx context.Context, command string, stdou
 		return err
 	}
 	defer closeInto(&err, lock)
-	var result any
-	if command == "backup-prepare" {
-		result, err = runtime.prepare(ctx)
-	} else {
-		result, err = runtime.clean(ctx)
+	if command != "backup-prepare" {
+		result, err := runtime.clean(ctx)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(stdout).Encode(result)
 	}
+	result, err := runtime.prepare(ctx)
 	if err != nil {
 		return err
 	}
-	return json.NewEncoder(stdout).Encode(result)
+	if err := json.NewEncoder(stdout).Encode(result); err != nil {
+		return err
+	}
+	if len(result.Failures) != 0 {
+		return fmt.Errorf("the prepared list is incomplete: %s", strings.Join(result.Failures, "; "))
+	}
+	return nil
 }

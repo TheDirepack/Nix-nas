@@ -1,0 +1,10 @@
+# shellcheck shell=bash
+check_mutation hostfs 's/child, err := unix\.Openat(fd, part, directoryFlags, 0)/child, err := unix.Openat(fd, part, unix.O_PATH, 0)/' 'unix.OpenFlags(fd) == requiredDirectoryFlags' 'Loop invariant might not be preserved'
+check_mutation hostfs '/^func openParent/,/^func / s/p\.IsZero() || p\.IsRoot()/p.IsZero()/' '!p.IsRoot()'
+check_mutation hostfs '/^func move/,/^func / s/if dst\.IsZero() || dst\.IsRoot() {/if false {/' 'a.IsClean()' 'Precondition of call dst.Dir\(\) might not hold'
+check_mutation hostfs 's/return move(src, dst, nil)/return nil/' 'unix.NonReplacing()'
+check_mutation hostfs '/^func RemoveAll/,/^}/ s/if p\.IsZero() || p\.IsRoot() {/if false {/' 'p.IsZero() || p.IsRoot() ==> err != nil'
+check_mutation hostfs '/^func Unlink/,/^}/ s/if p\.IsZero() || p\.IsRoot() {/if false {/' 'p.IsZero() || p.IsRoot() ==> err != nil'
+check_mutation hostfs '/^func CheckDir/,/^}/ s/return err$/return nil/' 'p.IsZero() ==> err != nil'
+check_mutation hostfs '/^func MkdirExisting/,/^}/ s/Openat(parent, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|/Openat(parent, name, unix.O_RDONLY|unix.O_DIRECTORY|/' 'unix.OpenFlags(dir) ==' 'Assert might fail'
+check_mutation hostfs 's/if initial\.Mode&unix\.S_IFMT != unix\.S_IFREG/if false/' 'initial.Mode&unix.S_IFMT == unix.S_IFREG' 'Assert might fail'

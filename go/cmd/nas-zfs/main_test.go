@@ -52,18 +52,17 @@ func TestLockStopsWritersBeforeUnmountAndUnload(t *testing.T) {
 	assertTrace(t, trace, []string{
 		"zfs get -H -o value encryption tank/nas",
 		"systemctl stop nas-managed-services-dirty.path nas-managed-services-reconcile.path",
-		"systemctl stop nas-protected-services.target",
+		"nas-secrets stop",
 		"zfs get -H -o value mounted tank/nas",
 		"zfs unmount tank/nas",
 		"zfs get -H -o value mounted tank/nas",
 		"zfs get -H -o value keystatus tank/nas",
 		"zfs unload-key -r tank/nas",
 		"zfs get -H -o value keystatus tank/nas",
-		"rm -f -- " + a.KeyFile,
 	})
 }
 
-func TestLockPreservesStagedKeyWhenStateCannotBeConfirmed(t *testing.T) {
+func TestLockFailsWhenStateCannotBeConfirmed(t *testing.T) {
 	for _, tc := range []struct{ name, property, state, unchanged string }{
 		{"unknown mount", "mounted", "unknown", ""},
 		{"empty mount", "mounted", "", ""},
@@ -75,19 +74,12 @@ func TestLockPreservesStagedKeyWhenStateCannotBeConfirmed(t *testing.T) {
 		{"unload had no effect", "keystatus", "available", "unload-key"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			a, trace := fixture(t)
+			a, _ := fixture(t)
 			t.Setenv("NAS_ZFS_TEST_PROPERTY", tc.property)
 			t.Setenv("NAS_ZFS_TEST_VALUE", tc.state)
 			t.Setenv("NAS_ZFS_TEST_UNCHANGED", tc.unchanged)
 			if err := a.lock(context.Background()); err == nil || !strings.Contains(err.Error(), tc.property) {
 				t.Fatalf("want a %s error, got %v", tc.property, err)
-			}
-			data, err := os.ReadFile(trace)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if strings.Contains(string(data), "rm -f") {
-				t.Fatal("lock attempted to remove the staged key")
 			}
 		})
 	}
@@ -104,10 +96,9 @@ func TestLockAcceptsAnAlreadyUnmountedDatasetWithNoLoadedKey(t *testing.T) {
 	assertTrace(t, trace, []string{
 		"zfs get -H -o value encryption tank/nas",
 		"systemctl stop nas-managed-services-dirty.path nas-managed-services-reconcile.path",
-		"systemctl stop nas-protected-services.target",
+		"nas-secrets stop",
 		"zfs get -H -o value mounted tank/nas",
 		"zfs get -H -o value keystatus tank/nas",
-		"rm -f -- " + a.KeyFile,
 	})
 }
 
@@ -137,8 +128,29 @@ func TestUnlockMountsUnencryptedDatasetWithoutAKey(t *testing.T) {
 		"zfs get -H -o value mountpoint tank/nas",
 		"zfs get -H -o value mounted tank/nas",
 		"zfs mount tank/nas",
+		"zfs list -H -r -t filesystem -o canmount,mounted,keystatus,mountpoint,name tank/nas",
 		"mountpoint --quiet -- /tank",
 	})
+}
+
+func TestUnlockMountsChildDatasets(t *testing.T) {
+	a, trace := fixture(t)
+	t.Setenv("NAS_ZFS_TEST_ENCRYPTION", "off")
+	t.Setenv("NAS_ZFS_TEST_CHILDREN", "on\tyes\tavailable\t/tank\ttank/nas\n"+
+		"on\tno\tavailable\t/tank/photos\ttank/nas/photos\n"+
+		"on\tno\tunavailable\t/tank/private\ttank/nas/private\n"+
+		"noauto\tno\tavailable\t/tank/old\ttank/nas/old\n"+
+		"on\tno\tavailable\tlegacy\ttank/nas/legacy")
+	if err := a.unlock(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	calls, err := os.ReadFile(trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mounts := strings.Count(string(calls), "zfs mount "); mounts != 1 || !strings.Contains(string(calls), "zfs mount tank/nas/photos\n") {
+		t.Fatalf("calls:\n%s", calls)
+	}
 }
 
 func TestUnlockImportsAnExportedPoolWithoutMountingOrForcing(t *testing.T) {
@@ -154,6 +166,7 @@ func TestUnlockImportsAnExportedPoolWithoutMountingOrForcing(t *testing.T) {
 		"zfs get -H -o value encryption tank/nas",
 		"zfs get -H -o value mountpoint tank/nas",
 		"zfs get -H -o value mounted tank/nas",
+		"zfs list -H -r -t filesystem -o canmount,mounted,keystatus,mountpoint,name tank/nas",
 		"mountpoint --quiet -- /tank",
 	})
 }
@@ -174,6 +187,7 @@ func TestUnlockTreatsConcurrentImportAsSuccess(t *testing.T) {
 		"zfs get -H -o value encryption tank/nas",
 		"zfs get -H -o value mountpoint tank/nas",
 		"zfs get -H -o value mounted tank/nas",
+		"zfs list -H -r -t filesystem -o canmount,mounted,keystatus,mountpoint,name tank/nas",
 		"mountpoint --quiet -- /tank",
 	})
 }
@@ -208,7 +222,7 @@ func fixture(t *testing.T) (app, string) {
 	for _, tool := range []struct {
 		name string
 		p    *cmdexec.Program
-	}{{"zfs", &s.ZFS}, {"zpool", &s.Zpool}, {"systemctl", &s.Systemctl}, {"rm", &s.Remove}, {"mountpoint", &s.MountpointTool}} {
+	}{{"zfs", &s.ZFS}, {"zpool", &s.Zpool}, {"systemctl", &s.Systemctl}, {"nas-secrets", &s.NasSecrets}, {"mountpoint", &s.MountpointTool}} {
 		path := filepath.Join(dir, tool.name)
 		script := `#!/bin/sh
 printf '%s %s\n' "${0##*/}" "$*" >> "$NAS_ZFS_TEST_TRACE"
@@ -221,6 +235,7 @@ if [ "${0##*/}" = zfs ] && [ "$1" = get ] && [ "$5" = "$NAS_ZFS_TEST_PROPERTY" ]
   printf '%s\n' "$NAS_ZFS_TEST_VALUE"
   exit 0
 fi
+[ "${0##*/}:$1" = zfs:list ] && printf '%s\n' "$NAS_ZFS_TEST_CHILDREN"
 case "$1:$5" in
   get:encryption) echo "${NAS_ZFS_TEST_ENCRYPTION:-aes-256-gcm}" ;;
   get:mounted) if [ -f "$NAS_ZFS_TEST_TRACE.unmounted" ]; then echo no; else echo "${NAS_ZFS_TEST_MOUNTED:-yes}"; fi ;;

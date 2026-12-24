@@ -115,40 +115,6 @@ func (r *Read) ApprovePassword(username, ref string) (ap *Approval, refusal Refu
 	return r.grant(SetPassword, username, ref, "", false)
 }
 
-// ApproveDeactivate approves disabling an account that the appliance manages
-// and is missing from the plan. It needs another enabled administrator in the
-// reading.
-//
-// @ requires acc(r)
-// @ requires forall i int :: { &administrators[i] } 0 <= i && i < len(administrators) ==> acc(&administrators[i], 1/2)
-// @ ensures acc(r)
-// @ ensures forall i int :: { &administrators[i] } 0 <= i && i < len(administrators) ==> acc(&administrators[i], 1/2)
-// @ ensures (ap != nil) == (refusal == Approved)
-// @ ensures ap == nil ==> r.spent == old(r.spent)
-// @ ensures ap != nil ==> !old(r.spent) && r.spent && acc(ap) && ap.target.kind == UpdateUser && ap.target.subject == username && ap.target.ref == ref
-// @ ensures ap != nil ==> !identityrule.ReservedSpec(username) && managed && identityrule.ValidKeySpec(ref)
-// @ ensures ap != nil ==> 0 <= at && at < len(administrators) && administrators[at] != username
-// @ decreases
-func (r *Read) ApproveDeactivate(username, ref string, managed bool, administrators []string) (ap *Approval, refusal Refusal /*@, ghost at int @*/) {
-	if identityrule.Reserved(username) {
-		return nil, Reserved /*@, 0 @*/
-	}
-	if !managed {
-		return nil, Foreign /*@, 0 @*/
-	}
-	if !identityrule.ValidKey(ref) {
-		return nil, Invalid /*@, 0 @*/
-	}
-	//lint:ignore S1021 Gobra assigns the ghost index only through a declared variable
-	var other bool
-	other /*@, at @*/ = identityrule.AnotherAdministrator(administrators, username)
-	if !other {
-		return nil, NoOtherAdministrator /*@, 0 @*/
-	}
-	ap, refusal = r.grant(UpdateUser, username, ref, "", false)
-	return ap, refusal /*@, at @*/
-}
-
 // ApproveRetireBootstrap approves deleting the bootstrap account once the
 // reading shows the replacement as an enabled administrator that is not
 // reserved.

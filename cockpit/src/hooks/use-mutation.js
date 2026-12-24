@@ -1,4 +1,5 @@
 import {useCallback, useRef, useState} from "react";
+import {changeRejected} from "../api.js";
 import {message} from "../lib/format.js";
 
 export function useMutation(refresh) {
@@ -10,7 +11,7 @@ export function useMutation(refresh) {
   const active = useRef(false);
 
   const mutate = useCallback(
-    async (operation, {uncertainOnError = false} = {}) => {
+    async (operation, {notice: done = "Operation completed."} = {}) => {
       if (active.current) throw new Error("Another operation is in progress.");
       active.current = true;
       setBusy(true);
@@ -23,11 +24,11 @@ export function useMutation(refresh) {
         try {
           result = await operation();
         } catch (reason) {
-          setOutcomeUnknown(uncertainOnError);
+          setOutcomeUnknown(!changeRejected(reason));
           setError(message(reason));
           throw reason;
         }
-        setNotice("Operation completed.");
+        setNotice(done);
         try {
           await refresh();
         } catch (reason) {

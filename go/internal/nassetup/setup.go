@@ -44,11 +44,12 @@ type Completed struct {
 type RunOpts struct {
 	// Input carries secret stdin; it is consumed by the call.
 	Input *secret.Payload
-	// InputText carries non-secret stdin when HasInputText is set.
-	InputText    string
-	HasInputText bool
-	NoCheck      bool
-	NoCapture    bool
+	// OwnErrors keeps the stderr of a program of this repository that reads
+	// Input: those hold secrets in types that never print. Any other program's
+	// stderr is dropped.
+	OwnErrors bool
+	NoCheck   bool
+	NoCapture bool
 	// SecretOutput returns stdout as Completed.Secret instead of text.
 	SecretOutput bool
 	Env          map[string]string
@@ -81,15 +82,16 @@ type Setup struct {
 	Cfg    Config
 	Runner Runner
 
-	Euid       func() int
-	Username   func() string
-	LookupUser func(name string) (UserInfo, error)
-	Now        func() time.Time
-	Sleep      func(time.Duration)
-	Dial       func(address string, timeout time.Duration) error
-	Stat       func(path string) (FileStat, error)
-	Stdin      io.Reader
-	Stderr     io.Writer
+	Euid        func() int
+	Username    func() string
+	LookupUser  func(name string) (UserInfo, error)
+	GroupExists func(name string) (bool, error)
+	Now         func() time.Time
+	Sleep       func(time.Duration)
+	Dial        func(address string, timeout time.Duration) error
+	Stat        func(path string) (FileStat, error)
+	Stdin       io.Reader
+	Stderr      io.Writer
 	// Prompt reads a secret line from the controlling terminal without echo.
 	Prompt func(label string) (secret.Secret, error)
 
@@ -127,8 +129,15 @@ func NewSetup() (*Setup, error) {
 			return strconv.Itoa(os.Geteuid())
 		},
 		LookupUser: lookupUser,
-		Now:        time.Now,
-		Sleep:      time.Sleep,
+		GroupExists: func(name string) (bool, error) {
+			_, err := user.LookupGroup(name)
+			if errors.As(err, new(user.UnknownGroupError)) {
+				return false, nil
+			}
+			return err == nil, err
+		},
+		Now:   time.Now,
+		Sleep: time.Sleep,
 		Dial: func(address string, timeout time.Duration) error {
 			connection, err := net.DialTimeout("tcp", address, timeout)
 			if err != nil {
@@ -274,7 +283,7 @@ func (s *Setup) runAdmin(argv []string, opts RunOpts) (Completed, error) {
 }
 
 func (s *Setup) runInteractivePrivileged(argv []string, opts RunOpts) (Completed, error) {
-	if s.Euid() == 0 && s.Cfg.AllowRoot {
+	if s.Euid() == 0 {
 		return s.run(append([]string{"env", "--chdir=" + dirOf(s.Cfg.StatePath)}, argv...), opts)
 	}
 	return s.runAdmin(argv, opts)
@@ -319,17 +328,16 @@ func (s *Setup) runRootNoninteractive(argv []string, opts RunOpts) (Completed, e
 	return s.run(append([]string{"sudo", "-n", "--"}, argv...), opts)
 }
 
-// requireSetupOperator admits only the configured administrator, or root on
-// the Cockpit-authorized worker path.
+// requireSetupOperator admits root, which needs no further authority, and the
+// configured administrator, who can be missing on a new system disk.
 func (s *Setup) requireSetupOperator() error {
-	current := s.currentUsername()
-	if s.Euid() == 0 && s.Cfg.AllowRoot {
-		s.progress("using Cockpit-authorized root setup execution")
+	if s.Euid() == 0 {
 		return nil
 	}
+	current := s.currentUsername()
 	administrator := s.localAdministratorUsername()
 	if current != administrator {
-		return setupErrorf("Run mutating nas-setup commands as the configured local administrator %q, not %q.", administrator, current)
+		return setupErrorf("Run mutating nas-setup commands as root or as the configured local administrator %q, not %q.", administrator, current)
 	}
 	s.progress("validating local administrator sudo authorization")
 	_, err := s.run([]string{"sudo", "-v"}, RunOpts{NoCapture: true})

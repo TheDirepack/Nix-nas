@@ -21,9 +21,6 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
 )
 
-// DefaultPath is the authority of an installed appliance.
-const DefaultPath = "/var/lib/nas-control/services"
-
 // Files maps file names in the authority to their exact bytes.
 type Files map[string][]byte
 
@@ -35,7 +32,7 @@ func (files Files) check() error {
 		return errors.New("desired authority contains no YAML files")
 	}
 	if len(files) > v2request.MaxAuthorityFiles {
-		return fmt.Errorf("desired authority has more than %d files", v2request.MaxAuthorityFiles)
+		return errTooMany
 	}
 	for name := range files {
 		if !v2request.AuthorityFile(name) {
@@ -45,14 +42,22 @@ func (files Files) check() error {
 	return nil
 }
 
+var errTooMany = fmt.Errorf("desired authority has more than %d files", v2request.MaxAuthorityFiles)
+
 // Snapshot is the authority as it was read once.
 type Snapshot struct {
 	Files Files
 	// Split is true for a directory with one file per application.
 	Split bool
+	// Ignored names the entries that are not application files: a backup copy,
+	// but also a name or a link that the authority does not admit. Refusing them
+	// would stop every application because of one stray file.
+	Ignored []string
 
-	path string
-	info os.FileInfo
+	// hidden names the files of editors. They are kept but not reported.
+	hidden []string
+	path   string
+	info   os.FileInfo
 }
 
 // SingleName is the name that a one-file authority has in snapshots and history.
@@ -82,7 +87,7 @@ func readOnce(path string) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	snapshot := Snapshot{path: path, info: info, Split: info.IsDir()}
+	snapshot := Snapshot{path: path, info: info, Split: info.IsDir(), Ignored: []string{}}
 	if !snapshot.Split {
 		data, err := readRegular(filepath.Dir(path), filepath.Base(path))
 		snapshot.Files = Files{SingleName(path): data}
@@ -100,11 +105,16 @@ func readOnce(path string) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	snapshot.Files = Files{}
+	snapshot.Files, snapshot.Ignored = Files{}, []string{}
 	for _, entry := range entries {
 		name := entry.Name()
 		// Editors leave hidden and backup files next to the edited file.
 		if strings.HasPrefix(name, ".") || strings.HasSuffix(name, "~") {
+			snapshot.hidden = append(snapshot.hidden, name)
+			continue
+		}
+		if !v2request.AuthorityFile(name) || !entry.Type().IsRegular() {
+			snapshot.Ignored = append(snapshot.Ignored, name)
 			continue
 		}
 		snapshot.Files[name], err = readRoot(root, name)
@@ -115,7 +125,10 @@ func readOnce(path string) (Snapshot, error) {
 			return Snapshot{}, fmt.Errorf("%s: %w", name, err)
 		}
 	}
-	return snapshot, snapshot.Files.check()
+	if len(snapshot.Files) > v2request.MaxAuthorityFiles {
+		return Snapshot{}, errTooMany
+	}
+	return snapshot, nil
 }
 
 func readRegular(directory, name string) ([]byte, error) {
@@ -178,6 +191,9 @@ func (snapshot Snapshot) Replace(next Files) (Snapshot, error) {
 	if err != nil || !os.SameFile(snapshot.info, current.info) || !current.Files.Equal(snapshot.Files) {
 		return Snapshot{}, errors.New("desired authority changed before replacement")
 	}
+	if next.Equal(snapshot.Files) {
+		return current, nil
+	}
 	uid, gid := owner(snapshot.info)
 	single := SingleName(snapshot.path)
 	if _, same := next[single]; !snapshot.Split && same && len(next) == 1 {
@@ -191,6 +207,26 @@ func (snapshot Snapshot) Replace(next Files) (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	return Read(snapshot.path)
+}
+
+// SetAside copies the files that next drops or changes to names that the
+// authority ignores, and returns those names.
+func (snapshot Snapshot) SetAside(next Files) ([]string, error) {
+	directory := snapshot.path
+	if !snapshot.Split {
+		directory = filepath.Dir(directory)
+	}
+	uid, gid := owner(snapshot.info)
+	copies := []string{}
+	for _, name := range slices.Sorted(maps.Keys(snapshot.Files)) {
+		if data := snapshot.Files[name]; !bytes.Equal(data, next[name]) {
+			if err := publish(filepath.Join(directory, name+".rejected"), snapshot.info.Mode().Perm()&^0o111, uid, gid, data); err != nil {
+				return nil, err
+			}
+			copies = append(copies, name+".rejected")
+		}
+	}
+	return copies, nil
 }
 
 // onlyChange returns the one file that next adds or rewrites. A single file is
@@ -226,7 +262,29 @@ func (snapshot Snapshot) swap(next Files, uid, gid int) error {
 	if err := unix.Renameat2(unix.AT_FDCWD, staging, unix.AT_FDCWD, snapshot.path, unix.RENAME_EXCHANGE); err != nil {
 		return fmt.Errorf("unable to publish the desired authority: %w", err)
 	}
-	return syncDirectory(filepath.Dir(snapshot.path))
+	// An editor does not take the lock, so it can save between the last read and
+	// the exchange. Its file is now in the staging directory.
+	previous, err := Read(staging)
+	if err != nil || previous.Revision() != snapshot.Revision() {
+		err := unix.Renameat2(unix.AT_FDCWD, staging, unix.AT_FDCWD, snapshot.path, unix.RENAME_EXCHANGE)
+		return errors.Join(errors.New("desired authority changed before replacement"), err)
+	}
+	for _, name := range append(previous.hidden, previous.Ignored...) {
+		if err := os.Rename(filepath.Join(staging, name), filepath.Join(snapshot.path, name)); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: %s was not kept in the desired authority: %v\n", name, err)
+		}
+	}
+	syncPublished(filepath.Dir(snapshot.path))
+	return nil
+}
+
+// syncPublished runs after the new authority is visible. Reporting a failure
+// here as a failed change would be wrong: after a power cut either version is
+// complete.
+func syncPublished(directory string) {
+	if err := syncDirectory(directory); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: the desired authority is saved but not yet durable: %v\n", err)
+	}
 }
 
 // Create publishes a new split authority. It fails if the path exists.
@@ -239,9 +297,7 @@ func Create(path string, files Files, gid int) (Snapshot, error) {
 	if err := unix.Renameat2(unix.AT_FDCWD, staging, unix.AT_FDCWD, path, unix.RENAME_NOREPLACE); err != nil {
 		return Snapshot{}, fmt.Errorf("unable to create the desired authority: %w", err)
 	}
-	if err := syncDirectory(filepath.Dir(path)); err != nil {
-		return Snapshot{}, err
-	}
+	syncPublished(filepath.Dir(path))
 	return Read(path)
 }
 
@@ -252,16 +308,8 @@ func stage(path string, files Files, mode os.FileMode, uid, gid int) (string, er
 		return "", err
 	}
 	parent, prefix := filepath.Dir(path), "."+filepath.Base(path)+".next-"
-	entries, err := os.ReadDir(parent)
-	if err != nil {
+	if err := removeStaging(parent, prefix); err != nil {
 		return "", err
-	}
-	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), prefix) {
-			if err := os.RemoveAll(filepath.Join(parent, entry.Name())); err != nil {
-				return "", err
-			}
-		}
 	}
 	staging, err := os.MkdirTemp(parent, prefix)
 	if err != nil {
@@ -281,9 +329,23 @@ func stage(path string, files Files, mode os.FileMode, uid, gid int) (string, er
 	return staging, nil
 }
 
+// removeStaging deletes what interrupted runs left. The caller holds the lock.
+func removeStaging(directory, prefix string) error {
+	entries, err := os.ReadDir(directory)
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), prefix) {
+			err = errors.Join(err, os.RemoveAll(filepath.Join(directory, entry.Name())))
+		}
+	}
+	return err
+}
+
 func publish(path string, mode os.FileMode, uid, gid int, data []byte) error {
-	directory := filepath.Dir(path)
-	staging, err := os.CreateTemp(directory, ".nas-v2-authority-")
+	directory, prefix := filepath.Dir(path), ".nas-v2-authority-"
+	if err := removeStaging(directory, prefix); err != nil {
+		return err
+	}
+	staging, err := os.CreateTemp(directory, prefix)
 	if err != nil {
 		return err
 	}
@@ -294,7 +356,8 @@ func publish(path string, mode os.FileMode, uid, gid int, data []byte) error {
 	if err := os.Rename(staging.Name(), path); err != nil {
 		return err
 	}
-	return syncDirectory(directory)
+	syncPublished(directory)
+	return nil
 }
 
 func writeFile(path string, mode os.FileMode, uid, gid int, data []byte) error {

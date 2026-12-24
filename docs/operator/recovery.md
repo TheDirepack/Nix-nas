@@ -9,7 +9,9 @@ Record and update these after every storage or identity change:
 - `networking.hostId` and NAS hostname;
 - boot-disk and pool member `/dev/disk/by-id/...` paths;
 - exact pool topology, ashift, feature flags, dataset hierarchy, mountpoints, encryption roots, and key fingerprints;
-- KeePassXC database/key-file locations and an independent copy of the KDBX password;
+- a copy of the KeePassXC database file itself (`/var/lib/nas-control-plane/nas-secrets/NAS.kdbx`), of its key file when one is configured, and of its password. The file on the system disk is the only copy of the ZFS key: without another copy, losing the system disk loses the whole encrypted pool;
+- the raw ZFS key as a second way in: `sudo nas-zfs-export-recovery-key /root/zfs-recovery-key`, then move the file to the offline medium and delete it from the NAS. Whoever has it can read the pool;
+- the password of the Restic repository and access to it;
 - latest successful backup snapshot IDs and repository access procedure;
 - Authentik hostname, bootstrap email, provider/application names, outpost assignment, and MFA recovery material;
 - Syncthing local device ID and the location of its backed-up config directory.
@@ -47,19 +49,75 @@ the risk; it does not arm a timed connectivity rollback.
 2. Restore the repository to the intended configuration path.
 3. Restore `hardware-configuration.nix`, `local.nix`, and the exact recorded `networking.hostId`.
 4. Partition/format only the replacement boot disk. The example in `installation/disko-os-disk-example.nix` is destructive and must contain the exact replacement `/dev/disk/by-id/...` path before use.
-5. Import the existing pool without formatting any data disk:
+5. Import the existing pool without formatting or mounting any data disk:
 
    ```bash
    sudo zpool import
    sudo zpool import -N -f tank
-   sudo zfs mount -a
    sudo zpool status -v tank
    ```
 
    Replace `tank` with `nas.zfsPool`. Omit `-f` unless the previous host failed to export cleanly and the pool identity has been verified.
 
 6. Mount the target root and boot filesystems, then install from the restored flake/configuration.
-7. Reboot, verify the pool and dataset mountpoint, then restore secrets and application state as described below.
+7. Before the first boot, restore the system state into the target root as described in [Restore the system state from Restic](#restore-the-system-state-from-restic). It includes `/var/lib/nas-setup`, which tells the NAS that setup is complete. Without it the NAS opens the setup wizard. The wizard refuses the pool of the old system, but do not run it: it is for a new NAS.
+8. Reboot and sign in on the console or over SSH with the recovery account. The NAS starts locked, and `/unlock/` cannot be used yet: the new Authentik database has no users.
+9. Restore the Authentik database as described in [Authentik PostgreSQL and media restore](#authentik-postgresql-and-media-restore). The dump is on the system disk, so this works while the NAS is locked.
+10. Run `sudo nas-secrets activate` on the console. This first unlock also renews the token that the sign-in page needs. From now on `/unlock/` works.
+11. Restore the databases of the other applications.
+
+A pool that must be read before the system state is back can be opened with the offline recovery key:
+
+```bash
+sudo zfs load-key -L file:///path/to/zfs-recovery-key tank/nas
+sudo zfs mount -a
+```
+
+## Restore the system state from Restic
+
+The repository must be reachable without the old system. A repository inside the encrypted dataset opens only with the ZFS key, so it is of no use when the only copy of the key was on the lost disk.
+
+1. Write the password and the repository string to private files:
+
+   ```bash
+   umask 077
+   mkdir -p /root/restore
+   cat > /root/restore/password      # paste the password, then Ctrl-D
+   cat > /root/restore/repository    # for example rest:https://user:password@backup.example/nas/
+   ```
+
+   An `rclone:` repository also needs its `rclone.conf`; name it in `RCLONE_CONFIG`.
+
+2. Restore the newest backup to an empty directory:
+
+   ```bash
+   restic --repository-file /root/restore/repository --password-file /root/restore/password \
+     snapshots --tag nas-boot-system
+   restic --repository-file /root/restore/repository --password-file /root/restore/password \
+     restore latest --tag nas-boot-system --target /root/restore/files
+   ```
+
+3. Compare the files with the new system, then copy what it needs to the target root, keeping owners and modes (`cp -a`). At least `/var/lib/nas-control-plane/nas-secrets`, `/var/lib/nas-setup`, `/etc/machine-id`, `/etc/ssh`, `/var/lib/nixos`, `/var/lib/caddy` and the configuration directory belong there. Do not copy `/etc/passwd`: NixOS writes it. The administrator that setup created is therefore missing on the new system: sign in with the recovery account. After the first unlock, `sudo nas-setup account apply --username NAME --administrator --set-password`, with the name of that administrator, creates its login on the console and over SSH again and sets the password for both logins.
+
+4. The databases are dumps below the staging directory (`/var/lib/nas-backup/staging`). Restore the Authentik database before the first unlock and the others after it, as described for each application below.
+
+User files are not in this repository. They are on the data pool and in its replica.
+
+## Replace a failed disk
+
+1. Find the disk. `sudo zpool status -v tank` names the member; `ls -l /dev/disk/by-id/` and the serial number on the label identify the drive.
+2. A disk that still answers can be taken out of use first: `sudo zpool offline tank OLD_MEMBER`. Do this only when the layout has redundancy left.
+3. Replace the drive. The new one must be at least as large. Check with `lsblk` that it is empty, because the next command overwrites it.
+4. Start the replacement, with the member name exactly as `zpool status` shows it:
+
+   ```bash
+   sudo zpool replace tank OLD_MEMBER /dev/disk/by-id/NEW_DISK
+   ```
+
+5. Follow the resilver with `zpool status`. The pool stays usable and has less redundancy until it ends. Do not restart or replace another disk meanwhile.
+6. Afterwards the pool must be `ONLINE` without errors. Then run `sudo systemctl start nas-zfs-manual-scrub.service` and update the offline records.
+
+If the drive only lost its connection, reconnect it and run `sudo zpool online tank MEMBER`, then `sudo zpool clear tank`. A single-disk or striped pool cannot be repaired this way: restore it from the replica.
 
 ## Complete host replacement
 
@@ -99,7 +157,6 @@ The expected appliance dataset is `nas.zfsDataset` mounted exactly at `nas.zfsRo
 Restore the KDBX first. On a trusted local console:
 
 ```bash
-sudo nas-secrets init
 sudo nas-secrets show-zfs-key
 ```
 
@@ -116,15 +173,16 @@ Test restored keys against a clone or read-only recovery environment whenever po
 ## KeePassXC recovery
 
 1. Preserve the current KDBX and optional key file as private rollback material. For token-only recovery, restore only the matching `authentik-api-token` and `authentik-outpost-token` entries through the trusted stdin handoff in the [Authentik service-token recovery procedure](../src/admin/authentik.md#service-token). Preserve unrelated current ZFS keys and service secrets. Replace the entire KDBX and optional key file at the configured `nas.secrets` paths only when every affected secret has been verified against its service or encrypted dataset and the selected recovery point; matching Authentik tokens alone do not establish that.
-2. Check ownership and permissions; the database must not be writable by unrelated users. After bootstrap retirement, do not run `nas-secrets init` or restore retired bootstrap entries: initialization would create new bootstrap credentials rather than recover the retired authority.
-3. For **every** restored API token, synchronize the existing boot-side API-token file using the linked procedure's root-only stdin handoff **before activation or reboot**, even when no bootstrap-token warning is present. A scoped token can still differ from the boot-side key. If synchronization fails, stop and repair the handoff before continuing.
-4. After both credential stores agree, run:
+2. Check ownership and permissions; the database must not be writable by unrelated users. Do not restore retired bootstrap entries.
+3. Activate the restored credentials:
 
    ```bash
    sudo nas-secrets status
    sudo nas-secrets activate
    sudo nas-secrets check-authentik-token
    ```
+
+   Do not write the API token to the system disk. After setup only the outpost token belongs there, and the activation renews that copy.
 
 Complete the linked procedure's role checks, runtime read probe, outpost restart and fresh browser sign-in. A missing bootstrap-token warning alone does not prove the token has the required permissions or the outpost can restart. Interrupted first-start recovery must retain its existing journal and authority checks; do not initialize replacement bootstrap credentials to bypass them.
 
@@ -142,11 +200,10 @@ Restore Authentik media to its backed-up path with original ownership. Restore t
 ```bash
 sudo -u postgres dropdb --if-exists authentik
 sudo -u postgres createdb -O authentik authentik
-sudo -u postgres pg_restore \
-  --dbname=authentik \
-  --clean --if-exists --no-owner --no-privileges \
-  /path/to/authentik.dump
+sudo cat /root/restore/files/var/lib/nas-backup/staging/authentik-database/database.pgdump | sudo -u postgres pg_restore --dbname=authentik --exit-on-error
 ```
+
+The dump is read by root and passed on, because the `postgres` user cannot open files below `/root`. Do not add `--no-owner`: every table would then belong to `postgres`, and Authentik could not use its database.
 
 The exact database/user names must match the installed module configuration and backup metadata. Then run migrations before the worker/server:
 
@@ -161,19 +218,21 @@ After login, confirm there is at least one enabled explicit `nas_admin` member a
 
 ```bash
 sudo nas-identity-sync verify-token
-sudo nas-identity-sync bootstrap
-sudo nas-identity-sync sync
+sudo nas-identity-sync status
+sudo nas-identity-sync sync-syncthing
 ```
 
 ## Lost Authentik database with intact filesystem data
 
-1. Bootstrap a new Authentik database using the staged bootstrap credentials.
+Restore the dump from the Restic backup when there is one, as described above. Rebuilding Authentik without it has no tested procedure: setup retired the bootstrap credentials, so `nas-identity-sync bootstrap` cannot run. An administrator then has to do it by hand in Authentik:
+
+1. Open the new database with the recovery tools of Authentik itself.
 2. Recreate the NAS proxy provider/application, embedded-outpost assignment, authorization/MFA flows, and application bindings.
 3. Keep at least one enabled explicit account in `nas_admin`; recreate any additional trusted administrators and ordinary users with the same usernames and memberships.
 4. Verify that the bundled `nas-user-settings` blueprint/flow is present.
 5. Restore each user's `nasSyncthingDevices` attribute when that feature is used.
 6. Install a scoped runtime token and verify it.
-7. Run `nas-identity-sync bootstrap` and `nas-identity-sync status`.
+7. Run `nas-identity-sync status`.
 
 CopyParty access does not need to be regenerated from Authentik. Its native volume/ACL configuration remains authoritative; restoring matching usernames/groups reconnects ACL references without rewriting share definitions.
 
@@ -188,7 +247,7 @@ sudo systemctl status copyparty.service
 
 Confirm:
 
-- `/shares` and `/shares/admin/copyparty-config` are visible only to `nas_admin`;
+- `/shares/admin/copyparty-config` is visible only to `nas_admin`, and `/shares` only to `nas_admin` and `application.copyparty.files`;
 - dynamic personal volumes resolve to the intended ZFS paths;
 - shared/group volumes reference the correct Authentik group names;
 - native share links and flags behave as expected;
@@ -212,7 +271,7 @@ Check that only reserved `nas-` folders/devices were reconciled. The global `/sy
 
 `nas-state` contains only runtime-editable control configuration: Managed Services
 desired state, CopyParty administrator configuration, enabled NetworkManager
-profiles, and optional Cockpit Scheduler state. It does not contain KeePass,
+profiles. It does not contain KeePass,
 Authentik databases/media, Syncthing identity, application databases, or VM data.
 Recover those separately from Restic/native dumps, ZFS snapshots/replication,
 or the application's own backup. Exporting the control bundle does not stop
@@ -230,20 +289,62 @@ sudo nas-state diff /path/to/nas-state.tar.gz
 
 The `nas-boot-system` repository contains `/boot`, machine and SSH identity, the Nix configuration, KeePass, Authentik media/database dump, CopyParty mutable configuration plus staged native share-link databases, Syncthing identity, and selected service state.
 
-When the repository is on the same ZFS pool, import/mount the pool before using Restic. Restore the boot/configuration paths to a staging directory first, compare them, and then copy the required files to the new boot device. A same-pool repository does not help when that pool is lost; use the Syncoid replica or an external Restic repository in that scenario.
+When the repository is on the same ZFS pool, import, unlock and mount the pool before using Restic. Restore the boot/configuration paths to a staging directory first, compare them, and then copy the required files to the new boot device. A same-pool repository does not help when that pool is lost, or when the pool is encrypted and its key was lost with the system disk; use the Syncoid replica or an external Restic repository in that scenario.
 
 ## Syncoid replica recovery
 
-Import the destination pool read-only first when practical, inspect snapshots, and select the intended recovery point. Replicate or clone into a new dataset rather than overwriting the only surviving copy. After verifying the recovered dataset tree and the embedded Restic repository, update `nas.zfsDataset`/mount configuration as necessary and perform the normal full verification checklist.
+Import the destination pool read-only first when practical, inspect snapshots, and select the intended recovery point. Replicate or clone into a new dataset rather than overwriting the only surviving copy.
+
+When the pool of the NAS is lost, restore the replica into a new pool. A raw replica of an encrypted dataset carries the encryption, but not the mount point and the properties by which `nas-secrets activate` recognizes the dataset, so these are set again. The commands use the default names `tank`, `tank/nas` and `/tank`; replace them with `nas.zfsPool`, `nas.zfsDataset` and `nas.zfsRoot`. You need the raw ZFS key from the offline record, here as `/root/zfs-recovery-key`.
+
+1. Create the pool on the new disks, with the layout you want:
+
+   ```bash
+   sudo zpool create -o ashift=12 -O compression=zstd -O atime=off -O xattr=sa \
+     -O acltype=posixacl -O mountpoint=none tank \
+     mirror /dev/disk/by-id/DISK1 /dev/disk/by-id/DISK2
+   ```
+
+2. Copy the newest snapshot back, without mounting it:
+
+   ```bash
+   ssh backup-nas zfs list -t snapshot -o name -s creation tank/replicas/nas | tail -1
+   ssh backup-nas zfs send -w -R tank/replicas/nas@SNAPSHOT | sudo zfs receive -u tank/nas
+   ```
+
+3. For an encrypted dataset, load the key and record it. A child dataset that was replicated on its own has its own key location; the second command makes it follow its parent again:
+
+   ```bash
+   sudo zfs load-key -r -L file:///root/zfs-recovery-key tank/nas
+   sudo zfs list -H -r -o name,encryptionroot tank/nas \
+     | awk '$1 != "tank/nas" && $1 == $2 {print $1}' \
+     | xargs -r -n 1 sudo zfs change-key -i
+   sudo zfs set keylocation=file:///run/nas-secret-runtime/live/zfs/dataset-key tank/nas
+   sudo zfs set org.nixos:keystore-sha256="$(sudo cat /root/zfs-recovery-key | tr -d '\n' | sha256sum | cut -d ' ' -f 1)" tank/nas
+   ```
+
+4. Set the mount point and mount the datasets with their key from KeePassXC:
+
+   ```bash
+   sudo zfs set mountpoint=/tank tank/nas
+   sudo nas-secrets activate
+   sudo zfs list -r -o name,mountpoint,mounted,keystatus tank/nas
+   ```
+
+Delete `/root/zfs-recovery-key` afterwards, and perform the full verification checklist below. The automated tests do not cover these steps: practise them in the restore drill, with a spare disk as the new pool.
 
 ## Failed Nix generation or deployment
 
-For an automatic update failure, `nas-update apply` should restore the previous persistent generation. For manual rollback:
+When a check fails, `nas-update --apply` returns to the previous generation and restores the settings of applications, CopyParty and the network. It does not restore databases: if the new version changed the database of Authentik or an application, restore it from the last backup.
+
+`/var/lib/nas-update/manual-recovery-required.json` exists while an update runs. If it is still there afterwards, the update was interrupted, for example by a power cut, or its rollback failed. The file names the previous system, the captured settings and the reason; `/var/lib/nas-update/rollback.log` has the output of a rollback that a terminal started. Check the NAS, roll back by hand if necessary, and then delete the file.
+
+For manual rollback:
 
 ```bash
 sudo nixos-rebuild switch --rollback
 sudo systemctl --failed
-sudo nas-preflight
+sudo nas-doctor
 ```
 
 An older generation can also be selected in the bootloader. Do not garbage-collect known-good generations until a recovery drill has succeeded.

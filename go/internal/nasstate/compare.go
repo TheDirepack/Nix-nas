@@ -37,22 +37,17 @@ type DiffReport struct {
 // AuthorityDiff is one row of a DiffReport. The digest field that applies to
 // the authority kind is always present, null when the live state is absent.
 type AuthorityDiff struct {
-	Name                    AuthorityName `json:"name"`
-	Status                  string        `json:"status"`
-	Comparison              string        `json:"comparison"`
-	CurrentDigest           *string       `json:"-"`
-	CurrentComparisonDigest *string       `json:"-"`
-	reportsDigest           bool
-	reportsComparison       bool
+	Name          AuthorityName `json:"name"`
+	Status        string        `json:"status"`
+	Comparison    string        `json:"comparison"`
+	CurrentDigest *string       `json:"-"`
+	reportsDigest bool
 }
 
 func (d AuthorityDiff) MarshalJSON() ([]byte, error) {
 	row := map[string]any{"name": d.Name, "status": d.Status, "comparison": d.Comparison}
 	if d.reportsDigest {
 		row["currentDigest"] = d.CurrentDigest
-	}
-	if d.reportsComparison {
-		row["currentComparisonDigest"] = d.CurrentComparisonDigest
 	}
 	return json.Marshal(row)
 }
@@ -83,11 +78,9 @@ func (m *Manager) compareBundle(bundle string) (CompareResult, error) {
 		var rowStatus string
 		switch {
 		case entry.Status == StatusAbsent:
-			exists := true
-			if authority.Kind() == KindPath {
-				if exists, err = pathExists(authority.Source()); err != nil {
-					return CompareResult{}, err
-				}
+			exists, err := pathExists(authority.Source())
+			if err != nil {
+				return CompareResult{}, err
 			}
 			rowStatus = "match-absent"
 			if exists {
@@ -95,15 +88,6 @@ func (m *Manager) compareBundle(bundle string) (CompareResult, error) {
 			}
 		case entry.Status != StatusCaptured:
 			rowStatus, comparison = string(entry.Status), "indeterminate"
-		case authority.Kind() == KindDatabase:
-			digest, err := m.fn.databaseDigest()
-			if err != nil {
-				return CompareResult{}, err
-			}
-			current, rowStatus = &digest, "drift"
-			if entry.ComparisonDigest != nil && digest == entry.ComparisonDigest.String() {
-				rowStatus = "match"
-			}
 		default:
 			exists, err := pathExists(authority.Source())
 			if err != nil {
@@ -127,10 +111,8 @@ func (m *Manager) compareBundle(bundle string) (CompareResult, error) {
 			overall = "indeterminate"
 		}
 		row := AuthorityDiff{Name: entry.Name, Status: rowStatus, Comparison: comparison}
-		if entry.Status == StatusCaptured && authority.Kind() == KindPath {
+		if entry.Status == StatusCaptured {
 			row.CurrentDigest, row.reportsDigest = current, true
-		} else if entry.Status == StatusCaptured && authority.Kind() == KindDatabase {
-			row.CurrentComparisonDigest, row.reportsComparison = current, true
 		}
 		rows = append(rows, row)
 	}

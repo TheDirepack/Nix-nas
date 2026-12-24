@@ -1,6 +1,6 @@
 args:
 let
-  inherit (args) authentikPort authentikOutpostPort authentikOutpostPath cfg vaultwardenPort;
+  inherit (args) authentikPort authentikOutpostPort authentikOutpostPath cfg;
   identityHeaders = builtins.fromJSON (builtins.readFile ../../../services/nas_policy/identity-headers.json);
   caddyForwardAuth = ''
     ${args.lib.concatMapStringsSep "\n" (header: "request_header -${header}") identityHeaders}
@@ -31,29 +31,79 @@ let
     # Preserve the native session cookie for cross-site SAML POST callbacks.
     header_down Set-Cookie "^authentik_device=(.*)$" "authentik_device=$1; Secure; HttpOnly"
   '';
-  caddyOnDemandTransport = ''
-    transport http {
-      # Allow idle on-demand backends to stop promptly.
-      keepalive 5s
+  # Authentik's interface and flows. csrf is a directive that gives Authentik its
+  # own CSRF header back where the site strips identity headers.
+  authentikRoutes = { csrf ? "" }: let
+    proxy = ''
+      header ?Content-Security-Policy ${builtins.toJSON authentikCsp}
+      reverse_proxy 127.0.0.1:${toString authentikPort} {
+        ${authentikCookieHeaders}
+        ${csrf}
+        header_up Host {http.request.host}
+        header_up X-Forwarded-Proto https
+        header_up X-Forwarded-For {remote_host}
+      }
+    '';
+  in ''
+    handle ${args.lib.removeSuffix "/" cfg.identity.authentikPath} {
+      redir * ${cfg.identity.authentikPath}
+    }
+    @authentikUi path ${cfg.identity.authentikPath}*
+    handle @authentikUi {
+      ${proxy}
+    }
+    @authentikFlows path /flows/*
+    handle @authentikFlows {
+      uri replace /flows ${cfg.identity.authentikPath}flows
+      ${proxy}
     }
   '';
-  copypartySsoProxy = ''
-    reverse_proxy unix//run/copyparty/http.sock
-  '';
-  vaultwardenProxy = ''
-    reverse_proxy 127.0.0.1:${toString vaultwardenPort} {
-      header_up X-Real-IP {remote_host}
-      header_up X-Forwarded-Proto https
+  # The setup capability authenticates its holder and must not reach a log.
+  caddyLog = ''
+    log {
+      output file ${args.config.services.caddy.logDir}/access.log {
+        mode 0640
+        roll_size 100MiB
+        roll_keep 10
+        roll_keep_for 720h
+      }
+      format filter {
+        request>headers>X-Nas-Setup-Capability delete
+        # ntfy clients that cannot set a header send their login here.
+        request>uri query {
+          replace auth REDACTED
+        }
+        wrap json
+      }
     }
   '';
+  # Authentik joins group names with "|" and nothing else.
+  adminGroupPattern = "(^|[|])nas_admin([|]|$)";
+  # A page of the appliance at /NAME that only administrators may open.
+  adminPage = { name, upstream, directives ? "", proxy ? "" }: ''
+    @page_${name} path /${name} /${name}/*
+    handle @page_${name} {
+      route {
+        ${caddyForwardAuth}
+        @page_${name}_denied not header_regexp Remote-Groups ${adminGroupPattern}
+        respond @page_${name}_denied 403
+        ${directives}
+        reverse_proxy ${upstream} {
+          # Must match identityStreamLimit in go/cmd/nas-v2/caddy.go.
+          stream_timeout 8h
+          ${proxy}
+        }
+      }
+    }
+  '';
+  appliancePages = import ./appliance-pages.nix { inherit cfg adminPage; inherit (args) lib ntfyOrigin; };
 in
 {
   inherit
     caddyForwardAuth
-    authentikCsp
-    authentikCookieHeaders
-    caddyOnDemandTransport
-    copypartySsoProxy
-    vaultwardenProxy
+    caddyLog
+    authentikRoutes
+    adminGroupPattern
+    appliancePages
   ;
 }

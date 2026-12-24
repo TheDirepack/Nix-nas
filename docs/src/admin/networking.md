@@ -20,7 +20,11 @@ change it, for example to a DNS name or to `name:port` when a router forwards
 an external port to the appliance's HTTPS port. Caddy, Authentik redirects and
 Cockpit's allowed origin all follow that setting, and Caddy answers no other
 name. A Managed Services V2 route with a `hostname` exposure is the only way to
-serve an application on an additional name.
+serve an application on an additional name. Authentik signs users in only on the
+name of the appliance, so such a route cannot use `mode: identity`: validation
+reports `route-auth`. The application then signs its users in itself
+(`mode: upstream`), or everyone on the network may use it (`mode: public`). An
+on-demand application needs `mode: identity` and therefore a path.
 
 Cockpit is served only at `/cockpit/`; it has no TCP listener and no other
 route. CopyParty share links stay at `/share/` because CopyParty requires its
@@ -57,8 +61,14 @@ From the LAN firewalld zone (`nas.networking.firewall.zone`, default
 | 80/tcp | HTTP (Caddy redirects to HTTPS) |
 | 443/tcp, 443/udp | HTTPS and HTTP/3 through Caddy |
 | 5353/udp | mDNS (`<nas-hostname>.local`) |
+| 2443/tcp | ntfy through Caddy, with `nas.observability.ntfy.enable` (`nas.observability.ntfy.publicPort`) |
+| 3493/tcp | NUT, with `nas.power.ups.mode = "netserver"` |
 
-These ports belong to the appliance. A Managed Services V2 listener cannot
+The paths `/`, `/identity`, `/flows`, `/setup`, `/settings`, `/unlock`,
+`/cockpit`, `/metrics`, `/victoriametrics`, `/alerts` and `/notifications` of the
+appliance hostname are reserved in the same way (`route-reserved`).
+
+Ports 22, 80, 443 and 5353 belong to the appliance. A Managed Services V2 listener cannot
 expose one of them, and a host-network listener cannot redirect to one with
 `targetPort`; validation reports `listener-reserved`. An isolated application
 may list 80 or 443 in `network.allowedHostPorts` to reach Caddy (for example
@@ -107,14 +117,13 @@ services:
     routes:
       web:
         target: {type: http, host: 127.0.0.1, port: 18080}
-        exposure: {type: hostname, hostnames: [alpha.example.test]}
+        exposure: {type: path, paths: [/alpha]}
         auth: {mode: identity}
 ```
 
 Configure the application's native server to listen on `8080`; V2 does not
 change its native listening port. For a second application, use a different
-service ID, hostname, and host port (for example `beta`, `beta.example.test`,
-and `18081`), retaining `targetPort: 8080`. Assign the appropriate
+service ID, path, and host port (for example `beta`, `/beta`, and `18081`), retaining `targetPort: 8080`. Assign the appropriate
 `application.<service>.access` group in Authentik as usual.
 
 This produces one loopback-only mapping per app (`127.0.0.1:18080:8080/tcp`
@@ -123,7 +132,7 @@ the route grants host-to-container access to the translated container port.
 Without remapping, routes retain same-port publication.
 
 Choose unused host ports explicitly; there is no automatic port allocator.
-Validation rejects isolated route publications overlapping another V2 service's
+Do not use 2443 while ntfy is enabled. Validation rejects isolated route publications overlapping another V2 service's
 declared listener or local route backend, including disabled declarations.
 Save through the existing revision-checked editor so concurrent edits cannot
 silently replace one another. Ports occupied by software outside V2 are not

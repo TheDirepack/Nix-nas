@@ -44,6 +44,10 @@ let
     name = "nas-vm-initialize-oci-snapshots";
     runtimeInputs = [ pkgs.sanoid ];
     text = ''
+      # The rollback test destroys snapshots that Sanoid's cache still lists,
+      # so read the live inventory and take what the policy misses.
+      sanoid --take-snapshots --force-update --configdir ${nasInternal.sanoidMonitorConfig} \
+        --cache-dir /var/cache/nas-vm-oci-sanoid --run-dir /run/nas-vm-oci-sanoid
       # Parent-recursive snapshots predate this late-created test dataset.
       # Bootstrap its real policy snapshots without changing the parent policy.
       sanoid --take-snapshots --force-update --configdir ${ociSnapshotConfig} \
@@ -89,14 +93,6 @@ let
       export NAS_VM_TIMEOUT_BUDGET_FILE=/var/lib/nas-test/repo/tests/vm/timeout-budget.json
       ${builtins.readFile ../vm/timeout-budget.sh}
       ${builtins.readFile ../../scripts/lib/nas-vm-secret-input.sh}
-      # Dedicated CI jobs have already qualified source tests, tooling, the
-      # Cockpit production bundle, and Nix reference configurations before QEMU.
-      # Keep nas-preflight exercised in the installed VM without recursively
-      # rerunning those expensive owners during first-run and command smoke.
-      export NAS_PREFLIGHT_SKIP_TESTS=1
-      export NAS_PREFLIGHT_SKIP_TOOLING=1
-      export NAS_PREFLIGHT_SKIP_NIX=1
-      export NAS_PREFLIGHT_SKIP_COCKPIT_BUNDLE=1
 
       if [[ "''${1:-}" == "--oci-probe" ]]; then
         shift
@@ -247,7 +243,12 @@ in
     zfsImportAtBoot = lib.mkForce false;
     zfsEncryption.acknowledgeUnencrypted = lib.mkForce true;
     autoUpdate.enable = lib.mkForce false;
-    backup.enable = lib.mkForce false;
+    backup = {
+      enable = lib.mkForce true;
+      allowSamePoolRepository = lib.mkForce true;
+      repositoryFile = lib.mkForce "";
+      passwordFile = "/var/lib/nas-backup/restic-password";
+    };
     virtualization.enable = lib.mkForce false;
     tftp.enable = lib.mkForce false;
     alerting.enable = lib.mkForce true;

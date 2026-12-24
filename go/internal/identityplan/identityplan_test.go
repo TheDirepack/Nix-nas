@@ -3,8 +3,8 @@ package identityplan
 import "testing"
 
 const (
-	deviceA = "AAAAAAA-BBBBBBB-CCCCCCC-DDDDDDD-EEEEEEE-FFFFFFF-2222222-7777777"
-	deviceB = "BBBBBBB-BBBBBBB-CCCCCCC-DDDDDDD-EEEEEEE-FFFFFFF-2222222-7777777"
+	deviceA = "AAAAAAA-BBBBBBX-CCCCCCC-DDDDDDR-EEEEEEE-FFFFFFL-2222222-7777777"
+	deviceB = "BBBBBBB-BBBBBBN-CCCCCCC-DDDDDDR-EEEEEEE-FFFFFFL-2222222-7777777"
 )
 
 type decision func(*Read) (*Approval, Refusal)
@@ -59,11 +59,6 @@ func TestAccountDecisions(t *testing.T) {
 		"password":            {func(r *Read) (*Approval, Refusal) { return r.ApprovePassword("alice", "5") }, Approved, SetPassword},
 		"password reserved":   {func(r *Read) (*Approval, Refusal) { return r.ApprovePassword("nas-automation", "5") }, Reserved, SetPassword},
 		"password bad key":    {func(r *Read) (*Approval, Refusal) { return r.ApprovePassword("alice", "5/set") }, Invalid, SetPassword},
-		"deactivate":          {func(r *Read) (*Approval, Refusal) { return r.ApproveDeactivate("bob", "6", true, admins) }, Approved, UpdateUser},
-		"deactivate reserved": {func(r *Read) (*Approval, Refusal) { return r.ApproveDeactivate("akadmin", "6", true, admins) }, Reserved, UpdateUser},
-		"deactivate foreign":  {func(r *Read) (*Approval, Refusal) { return r.ApproveDeactivate("bob", "6", false, admins) }, Foreign, UpdateUser},
-		"deactivate bad key":  {func(r *Read) (*Approval, Refusal) { return r.ApproveDeactivate("bob", "", true, admins) }, Invalid, UpdateUser},
-		"deactivate last":     {func(r *Read) (*Approval, Refusal) { return r.ApproveDeactivate("alice", "6", true, alone) }, NoOtherAdministrator, UpdateUser},
 		"retire":              {func(r *Read) (*Approval, Refusal) { return r.ApproveRetireBootstrap("1", "alice", admins) }, Approved, DeleteUser},
 		"retire to reserved": {func(r *Read) (*Approval, Refusal) {
 			return r.ApproveRetireBootstrap("1", "akadmin", []string{"akadmin"})

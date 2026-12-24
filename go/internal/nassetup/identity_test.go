@@ -2,7 +2,9 @@ package nassetup
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,23 +13,16 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
 )
 
-func retire(t *testing.T, stdout string) (retirementProof, *fakeRunner, string, error) {
+func retire(t *testing.T, stdout string) (retirementProof, *fakeRunner, error) {
 	t.Helper()
-	s, runner, root := newTestSetup(t)
-	blueprint := s.Cfg.SetupBlueprintPath()
-	mustOK(t, os.MkdirAll(filepath.Dir(blueprint), 0o755))
-	mustOK(t, os.WriteFile(blueprint, []byte("version: 1\n"), 0o600))
+	s, runner, _ := newTestSetup(t)
 	runner.handler = func([]string, RunOpts, string) (Completed, error) { return ok(stdout), nil }
 	proof, err := s.retireSetupApplication()
-	if _, statErr := os.Stat(blueprint); statErr == nil {
-		t.Fatal("the blueprint must not recreate the application")
-	}
-	_ = root
-	return proof, runner, blueprint, err
+	return proof, runner, err
 }
 
 func TestRetirementUsesTheIdentitySyncAuthentikClient(t *testing.T) {
-	proof, runner, _, err := retire(t, `{"absent": true, "removed": true, "slug": "nas-setup"}`)
+	proof, runner, err := retire(t, `{"absent": true, "removed": true, "slug": "nas-setup"}`)
 	mustOK(t, err)
 	if !proof.retired() || runner.calls[0].line() != "env "+oplockEnv()+" nas-identity-sync retire-setup-application" {
 		t.Fatalf("%+v %v", proof, runner.lines())
@@ -36,26 +31,27 @@ func TestRetirementUsesTheIdentitySyncAuthentikClient(t *testing.T) {
 
 func TestRetirementRejectsOutputWithoutCanonicalAbsenceProof(t *testing.T) {
 	for _, stdout := range []string{`{"removed": false, "reason": "not-found"}`, `{"slug": "nas-setup"}`, "[]", "not-json", `{"absent":"yes","slug":"nas-setup"}`} {
-		if _, _, _, err := retire(t, stdout); err == nil {
+		if _, _, err := retire(t, stdout); err == nil {
 			t.Errorf("%s accepted", stdout)
 		}
 	}
 }
 
-func TestResumedJournalDoesNotTrustALegacyNotFoundResult(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "journal.json")
-	journal, err := opjournal.Open(path, Workflow, strings.Repeat("f", 64), nil)
-	mustOK(t, err)
-	mustOK(t, journal.CompleteStep("setup-application-retirement", map[string]any{"removed": false, "reason": "not-found"}))
-	called := false
-	_, err = runStage(journal, "setup-application-retirement", stage[retirementProof]{postcondition: retirementProof.retired},
-		func() (retirementProof, error) { called = true; return retirementProof{}, nil })
-	mustErr(t, err, "explicit recovery")
-	if called {
-		t.Fatal("a completed step must not rerun")
-	}
-	if readJSON(t, path)["status"] != "manual-recovery-required" {
-		t.Fatal("the journal must stop for manual recovery")
+func TestResumedJournalRepeatsARetirementItCannotProve(t *testing.T) {
+	for _, recorded := range []map[string]any{
+		{"removed": false, "reason": "not-found"},
+		{"slug": "nas-setup", "absent": true, "surprise": 1},
+	} {
+		journal, err := opjournal.Open(filepath.Join(t.TempDir(), "journal.json"), Workflow, strings.Repeat("f", 64), nil)
+		mustOK(t, err)
+		mustOK(t, journal.CompleteStep("setup-application-retirement", recorded))
+		called := false
+		_, err = runStage(journal, "setup-application-retirement", stage[retirementProof]{postcondition: retirementProof.retired},
+			func() (retirementProof, error) { called = true; return retirementProof{}, nil })
+		mustOK(t, err)
+		if !called {
+			t.Fatalf("%v was accepted as proof", recorded)
+		}
 	}
 }
 
@@ -74,15 +70,6 @@ func TestResumedJournalAcceptsRecordedDeletions(t *testing.T) {
 			t.Fatalf("%+v", got)
 		}
 	}
-}
-
-func TestResumedJournalRejectsRecordsOfTheWrongShape(t *testing.T) {
-	journal, err := opjournal.Open(filepath.Join(t.TempDir(), "journal.json"), Workflow, strings.Repeat("f", 64), nil)
-	mustOK(t, err)
-	mustOK(t, journal.CompleteStep("setup-application-retirement", map[string]any{"slug": "nas-setup", "absent": true, "surprise": 1}))
-	_, err = runStage(journal, "setup-application-retirement", stage[retirementProof]{postcondition: retirementProof.retired},
-		func() (retirementProof, error) { return retirementProof{}, nil })
-	mustErr(t, err, "explicit recovery")
 }
 
 func writeAuthentikAuthority(t *testing.T, s *Setup, environment, token string) {
@@ -120,16 +107,6 @@ func TestBootstrapAdoptionCarriesTheActualRuntimePassword(t *testing.T) {
 				t.Fatalf("a secret reached argv: %s", line)
 			}
 		}
-	}
-}
-
-func TestBootstrapAdoptionReactivatesAnExistingRuntime(t *testing.T) {
-	s, runner, _ := newTestSetup(t)
-	writeAuthentikAuthority(t, s, "AUTHENTIK_SECRET_KEY="+strings.Repeat("a", 128)+"\nAUTHENTIK_BOOTSTRAP_PASSWORD="+strings.Repeat("c", 48)+"\n", strings.Repeat("b", 64)+"\n")
-	_, err := s.adoptBootstrapAuthentikAuthority(keepassPassword(t, "keepass phrase here"))
-	mustOK(t, err)
-	if activate := runner.findLine("nas-secrets activate-stdin"); activate == nil || activate.input != "keepass phrase here\n" {
-		t.Fatalf("%v", runner.lines())
 	}
 }
 
@@ -195,6 +172,18 @@ func TestBootstrapRetirementScrubsTheEnvironmentBeforeRestart(t *testing.T) {
 	scrub, activate := index(lines, "/^AUTHENTIK_BOOTSTRAP_/d"), index(lines, "activate-stdin")
 	if !(retireUser < retireSecret && retireSecret < scrub && scrub < activate) || retireUser < 0 {
 		t.Fatalf("order %v", lines)
+	}
+	directory := filepath.Join(root, "authentik-credentials")
+	mustOK(t, os.MkdirAll(directory, 0o700))
+	environment := filepath.Join(directory, "environment")
+	mustOK(t, os.WriteFile(environment, []byte("AUTHENTIK_SECRET_KEY=key\nAUTHENTIK_BOOTSTRAP_PASSWORD=secret\nAUTHENTIK_BOOTSTRAP_TOKEN=token\n"), 0o600))
+	argv := runner.calls[scrub].argv
+	argv = argv[slices.Index(argv, "sed"):]
+	mustOK(t, exec.Command(argv[0], argv[1:]...).Run())
+	left, err := os.ReadFile(environment)
+	mustOK(t, err)
+	if string(left) != "AUTHENTIK_SECRET_KEY=key\n# bootstrap retired\n" {
+		t.Fatalf("environment after the scrub: %q", left)
 	}
 }
 
@@ -473,7 +462,7 @@ func TestFinalizingLocalAdministratorRemovesBootstrapAndPersistsOnlyUsername(t *
 	}
 	retirement, cleanup := runner.calls[3].argv, runner.calls[4].argv
 	if retirement[0] != "systemd-run" || !hasInfix(retirement, "--property=ProtectHome=read-only") ||
-		strings.Join(retirement[len(retirement)-2:], " ") != "userdel akadmin" {
+		strings.Join(retirement[len(retirement)-3:], " ") != "userdel --force akadmin" {
 		t.Fatalf("retirement %v", retirement)
 	}
 	if !hasInfix(cleanup, "--property=ProtectHome=no") || !hasInfix(cleanup, "--property=ReadWritePaths=/home") ||
@@ -538,18 +527,18 @@ func TestIncludeLocalAdministratorReplacesTheMatchingPlannedAccount(t *testing.T
 	}
 }
 
-func TestApplyAccountsValidatesResultAndConfirmationFlag(t *testing.T) {
+func TestApplyAccountsValidatesTheResult(t *testing.T) {
 	s, runner, _ := newTestSetup(t)
 	runner.handler = func([]string, RunOpts, string) (Completed, error) { return ok(`{"created":[]}`), nil }
 	pw := newSecret(`pa"ss\wörd`)
 	plan := &accountPlan{Accounts: []*planAccount{{Username: mustUser(t, "alice"), Name: "Alice", Email: "a@x", Active: true, Groups: []Group{roleUser}, Password: &pw}}}
-	result, err := s.applyPlan(plan, true)
+	result, err := s.applyPlan(plan)
 	mustOK(t, err)
 	if string(result) != `{"created":[]}` {
 		t.Fatalf("%s", result)
 	}
 	call := runner.calls[0]
-	if !strings.HasSuffix(call.line(), "nas-identity-sync apply-accounts - --confirm-password-reapply") {
+	if !strings.HasSuffix(call.line(), "nas-identity-sync apply-accounts -") {
 		t.Fatalf("%s", call.line())
 	}
 	var sent struct {
@@ -563,7 +552,6 @@ func TestApplyAccountsValidatesResultAndConfirmationFlag(t *testing.T) {
 			Attributes map[string]any `json:"attributes"`
 			Password   string         `json:"password"`
 		} `json:"accounts"`
-		Deactivate bool `json:"deactivateMissingManagedAccounts"`
 	}
 	mustOK(t, decodeStrict([]byte(call.input), &sent))
 	if sent.Accounts[0].Password != `pa"ss\wörd` || sent.Accounts[0].Groups[0] != "nas_users" || sent.SchemaVersion != 1 {
@@ -571,7 +559,7 @@ func TestApplyAccountsValidatesResultAndConfirmationFlag(t *testing.T) {
 	}
 	for _, stdout := range []string{"{", "[]", "null", `"x"`} {
 		runner.handler = func([]string, RunOpts, string) (Completed, error) { return ok(stdout), nil }
-		if _, err := s.applyPlan(&accountPlan{}, false); err == nil {
+		if _, err := s.applyPlan(&accountPlan{}); err == nil {
 			t.Errorf("%s accepted", stdout)
 		}
 	}

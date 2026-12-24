@@ -83,10 +83,5 @@
         description = "Additional reviewed Syncoid arguments. Source and target are appended automatically.";
       };
     };
-    webdav.adminEnable = lib.mkOption {
-      type = lib.types.bool;
-      default = false;
-      description = "Enable use of the CopyParty admin credential over direct WebDAV. Disabled by default because protocol login cannot enforce browser MFA.";
-    };
   };
 }

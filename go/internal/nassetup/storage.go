@@ -5,8 +5,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -31,11 +33,54 @@ func (s *Setup) listExists(program, name string, timeout time.Duration) (bool, e
 	if err != nil {
 		return false, err
 	}
-	return result.ReturnCode == 0, nil
+	if result.ReturnCode == 0 {
+		return true, nil
+	}
+	reason := strings.TrimSpace(result.Stderr)
+	if result.ReturnCode == 1 && reason == "" || strings.Contains(reason, "no such pool") || strings.Contains(reason, "does not exist") {
+		return false, nil
+	}
+	return false, setupErrorf("Unable to tell whether %s exists: %s", name, reason)
 }
 
 func (s *Setup) poolExists(timeout time.Duration) (bool, error) {
 	return s.listExists("zpool", s.Cfg.ZFSPool.String(), timeout)
+}
+
+// poolImportable reports whether the disks hold the configured pool although it
+// is not imported, as after a new installation of the system disk.
+func (s *Setup) poolImportable() (bool, error) {
+	// zpool import without a name only lists, and exits 1 when nothing is
+	// available.
+	listed, err := s.runStorageHost([]string{"zpool", "import"}, RunOpts{NoCheck: true, Timeout: s.Cfg.CommandTimeout}, "")
+	if err != nil {
+		return false, err
+	}
+	if listed.ReturnCode > 1 {
+		return false, setupErrorf("Unable to list importable ZFS pools: %s", strings.TrimSpace(listed.Stderr))
+	}
+	return slices.ContainsFunc(strings.Split(listed.Stdout, "\n"), func(line string) bool {
+		fields := strings.Fields(line)
+		return len(fields) >= 2 && fields[0] == "pool:" && fields[1] == s.Cfg.ZFSPool.String()
+	}), nil
+}
+
+// poolPresentOrAbsent is poolExists for a caller that may offer the disks for a
+// new pool: a pool that is only not imported is an error, not an absence.
+func (s *Setup) poolPresentOrAbsent() (bool, error) {
+	present, err := s.poolExists(defaultProbe)
+	if err != nil || present {
+		return present, err
+	}
+	importable, err := s.poolImportable()
+	if err != nil {
+		return false, err
+	}
+	if importable {
+		pool := s.Cfg.ZFSPool.String()
+		return false, setupErrorf("The disks already hold a ZFS pool named %s, which is not imported. To keep its data, import it with `zpool import -N %s` and open this page again. Setup does not erase it; destroy it yourself if it holds nothing you need", pool, pool)
+	}
+	return false, nil
 }
 
 func (s *Setup) datasetExists(timeout time.Duration) (bool, error) {
@@ -90,7 +135,7 @@ type storageCheck struct {
 // validateStorageRequest rechecks the devices a new pool would be created on
 // and captures their identities; an existing pool captures none.
 func (s *Setup) validateStorageRequest(storage setupconfig.Storage, confirmed []string, allowDestructive bool) (storageCheck, error) {
-	exists, err := s.poolExists(defaultProbe)
+	exists, err := s.poolPresentOrAbsent()
 	if err != nil {
 		return storageCheck{}, err
 	}
@@ -195,6 +240,7 @@ func (s *Setup) storageDeviceIdentity(device string, number uint64) (setuprule.D
 
 type lsblkNode struct {
 	Path        string      `json:"path"`
+	IDLink      *string     `json:"id-link"`
 	MajMin      string      `json:"maj:min"`
 	Type        string      `json:"type"`
 	Mountpoints []*string   `json:"mountpoints"`
@@ -206,13 +252,16 @@ type lsblkNode struct {
 }
 
 type blockDevice struct {
-	Path      string  `json:"path"`
-	Identity  string  `json:"identity"`
-	Type      string  `json:"type"`
-	Size      *uint64 `json:"size"`
-	Model     string  `json:"model"`
-	Serial    string  `json:"serial"`
-	Available bool    `json:"available"`
+	Path string `json:"path"`
+	// StablePath names the disk by model and serial and survives a reboot; it
+	// is Path for a disk without such a name.
+	StablePath string  `json:"stablePath"`
+	Identity   string  `json:"identity"`
+	Type       string  `json:"type"`
+	Size       *uint64 `json:"size"`
+	Model      string  `json:"model"`
+	Serial     string  `json:"serial"`
+	Available  bool    `json:"available"`
 }
 
 // storageDeviceInventory lists block devices and marks those that are in use:
@@ -240,7 +289,7 @@ func isMajorMinor(value string) bool {
 }
 
 func (s *Setup) inventory() ([]blockDevice, error) {
-	lsblk, err := s.runStorageHost([]string{"lsblk", "--json", "--bytes", "--paths", "--tree", "--output", "PATH,MAJ:MIN,TYPE,MOUNTPOINTS,SIZE,MODEL,SERIAL,RO"}, RunOpts{}, "")
+	lsblk, err := s.runStorageHost([]string{"lsblk", "--json", "--bytes", "--paths", "--tree", "--output", "PATH,ID-LINK,MAJ:MIN,TYPE,MOUNTPOINTS,SIZE,MODEL,SERIAL,RO"}, RunOpts{}, "")
 	if err != nil {
 		return nil, err
 	}
@@ -270,6 +319,10 @@ func (s *Setup) inventory() ([]blockDevice, error) {
 	}
 	for path := range swaps {
 		info, err := s.Stat(path)
+		// A deleted swap file, or a name that the kernel escaped, is not a device.
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -288,7 +341,10 @@ func (s *Setup) inventory() ([]blockDevice, error) {
 			return errors.New("invalid device mount information")
 		}
 		chain := append(append([]string(nil), parents...), node.MajMin)
-		row := blockDevice{Path: node.Path, Identity: node.MajMin, Type: node.Type, Size: node.Size}
+		row := blockDevice{Path: node.Path, StablePath: node.Path, Identity: node.MajMin, Type: node.Type, Size: node.Size}
+		if node.IDLink != nil && *node.IDLink != "" {
+			row.StablePath = "/dev/disk/by-id/" + *node.IDLink
+		}
 		if node.Model != nil {
 			row.Model = *node.Model
 		}
@@ -375,7 +431,7 @@ func (s *Setup) setupStorage(storage setupconfig.Storage, keepass secret.KeePass
 		holders = append(holders, keepass)
 	}
 	payload := secret.Lines(holders...)
-	completed, err := s.runStorageHost([]string{s.Cfg.StorageBin}, RunOpts{Input: &payload, Timeout: s.Cfg.CommandTimeout}, StorageMutationUnit)
+	completed, err := s.runStorageHost([]string{s.Cfg.StorageBin}, RunOpts{Input: &payload, OwnErrors: true, Timeout: s.Cfg.CommandTimeout}, StorageMutationUnit)
 	if err != nil {
 		return storageResult{}, err
 	}
@@ -404,7 +460,7 @@ func (s *Setup) prepareStorageRuntime(keepass secret.KeePassPassword, encrypt bo
 			return runtimePrepared{}, err
 		}
 		payload := secret.Lines(keepass)
-		if _, err := s.runInteractivePrivileged(activate, RunOpts{Input: &payload}); err != nil {
+		if _, err := s.runInteractivePrivileged(activate, RunOpts{Input: &payload, OwnErrors: true}); err != nil {
 			return runtimePrepared{}, err
 		}
 		if _, err := s.runRoot([]string{"systemctl", "start", "nas-zfs-unlock.service"}, RunOpts{}); err != nil {
@@ -427,29 +483,21 @@ func (s *Setup) prepareStorageRuntime(keepass secret.KeePassPassword, encrypt bo
 
 // storageReady proves the pool, the dataset and the worker mount check. Any
 // probe failure or timeout counts as not ready.
-func (s *Setup) storageReady(probeTimeout time.Duration) bool {
-	listTimeout := defaultProbe
-	if probeTimeout > 0 {
-		listTimeout = probeTimeout
-	}
-	pool, err := s.poolExists(listTimeout)
+func (s *Setup) storageReady() bool {
+	pool, err := s.poolExists(defaultProbe)
 	if err != nil || !pool {
 		return false
 	}
-	dataset, err := s.datasetExists(listTimeout)
+	dataset, err := s.datasetExists(defaultProbe)
 	if err != nil || !dataset {
 		return false
 	}
-	opts := RunOpts{NoCheck: true}
-	if probeTimeout > 0 {
-		opts.Timeout = probeTimeout
-	}
-	check, err := s.runStorageHost([]string{"nas-zfs-mount-check"}, opts, "")
+	check, err := s.runStorageHost([]string{"nas-zfs-mount-check"}, RunOpts{NoCheck: true}, "")
 	return err == nil && check.ReturnCode == 0
 }
 
 func (s *Setup) storageRuntimeReady() bool {
-	if !s.storageReady(0) {
+	if !s.storageReady() {
 		return false
 	}
 	info, err := os.Stat(filepath.Join(s.Cfg.ZFSRoot, "nas-control"))

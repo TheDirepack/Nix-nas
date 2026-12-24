@@ -6,12 +6,14 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
+	"github.com/TheDirepack/Nix-nas/go/internal/opjournal"
 	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
 )
 
@@ -26,11 +28,13 @@ commands:
   check-bootstrap-admission    Check durable setup evidence before bootstrap mutations
   storage-options               Inspect storage choices without changing disks
   create-first-start-plan --config FILE
-                                Create a missing initial plan from non-secret stdin JSON
+                                Create the initial plan, or replace its storage until a run
+                                starts, from non-secret stdin JSON
   first-run --config FILE --confirm-plan-digest DIGEST [options]
                                 Perform idempotent first-time appliance setup
   reconcile-first-run --note TEXT
                                 Acknowledge a manually repaired first-run journal before resuming
+  abandon-first-run             Give up an unfinished first run whose storage was never created
   account apply --username NAME [options]
                                 Create or update one Authentik account
   account disable NAME          Disable one managed account without deleting it
@@ -170,14 +174,14 @@ func (s *Setup) dispatch(args []string, stdout, stderr io.Writer) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		pool, err := s.poolExists(defaultProbe)
+		pool, err := s.poolPresentOrAbsent()
 		if err != nil {
 			return nil, err
 		}
 		return map[string]any{"devices": devices, "poolPresent": pool}, nil
 	case "create-first-start-plan":
 		fs := newFlagSet(command, stderr)
-		config := fs.String("config", "", "Initial setup JSON destination; never overwrites a file")
+		config := fs.String("config", "", "Initial setup JSON destination")
 		if _, err := parseFlags(fs, rest, 0); err != nil {
 			return nil, err
 		}
@@ -213,6 +217,16 @@ func (s *Setup) dispatch(args []string, stdout, stderr io.Writer) (any, error) {
 			return err
 		})
 		return result, err
+	case "abandon-first-run":
+		if _, err := parseFlags(newFlagSet(command, stderr), rest, 0); err != nil {
+			return nil, err
+		}
+		var status *firstStartStatus
+		err := s.Acquire(command, OperationClasses, false, func() (err error) {
+			status, err = s.abandonFirstRun()
+			return err
+		})
+		return status, err
 	case "account":
 		return s.accountCommand(rest, stderr)
 	case "root-fs":
@@ -234,16 +248,14 @@ func (s *Setup) firstRunCommand(args []string, stderr io.Writer) (any, error) {
 	fs.StringVar(&run.Config, "config", "", "Setup JSON file")
 	fs.BoolVar(&run.KeepassPasswordStdin, "keepass-password-stdin", false, "Read one KeePass password line from stdin")
 	fs.BoolVar(&secretPayload, "secret-payload-stdin", false, "Read bounded first-start KeePass/administrator JSON from trusted process stdin")
-	fs.Var(boolSetter{&run.CreateDatabase, true}, "create-database", "Replace any pre-existing KeePassXC database with a fresh setup database")
-	fs.Var(boolSetter{&run.CreateDatabase, false}, "no-create-database", "")
+	fs.Var(boolSetter{&run.CreateDatabase, true}, "create-database", "Create the KeePassXC database when none exists; one that the password opens is kept")
+	fs.Var(boolSetter{&run.CreateDatabase, false}, "no-create-database", "Require an existing KeePassXC database")
 	fs.Var(boolSetter{&run.EncryptStorage, true}, "encrypt-storage", "Create the managed ZFS dataset with KeePassXC-backed native encryption")
-	fs.Var(boolSetter{&run.EncryptStorage, false}, "no-encrypt-storage", "")
+	fs.Var(boolSetter{&run.EncryptStorage, false}, "no-encrypt-storage", "Create the managed ZFS dataset without encryption")
 	fs.Var(&devices, "confirm-storage-device", "Exact configured device path; repeat once per device before creating a new pool")
 	fs.BoolVar(&run.AllowDestructiveStorage, "allow-destructive-storage", false, "Permit creation of a new pool after every configured device is confirmed")
 	var digest string
 	fs.StringVar(&digest, "confirm-plan-digest", "", "SHA-256 digest returned by prepare-first-start for the complete normalized plan")
-	fs.BoolVar(&run.SkipPreflight, "skip-preflight", false, "")
-	fs.BoolVar(&run.ConfirmPasswordReapply, "confirm-password-reapply", false, "Permit repeating account password mutations while resuming an incomplete identity stage")
 	if _, err := parseFlags(fs, args, 0); err != nil {
 		return nil, err
 	}
@@ -347,13 +359,14 @@ type planRequest struct {
 	Storage json.RawMessage `json:"storage"`
 }
 
-// createFirstStartPlan writes a missing initial plan from non-secret storage
-// input and publishes its review status. It never replaces an existing plan.
+// createFirstStartPlan writes the initial plan from non-secret storage input
+// and publishes its review status. Until a run has started it may also replace
+// the storage of an existing plan; everything else in that plan stays.
 func (s *Setup) createFirstStartPlan(configPath string, request planRequest) (firstStartStatus, error) {
 	if s.Euid() != 0 {
 		return firstStartStatus{}, setupErrorf("Creating the initial plan requires root authorization through sudo or the setup API")
 	}
-	config, err := setupconfig.ParseConfig(`{"schemaVersion":2,"storage":` + string(request.Storage) + `,"runPreflight":true}`)
+	config, err := setupconfig.ParseConfig(`{"schemaVersion":2,"storage":` + string(request.Storage) + `}`)
 	if err != nil {
 		return firstStartStatus{}, err
 	}
@@ -363,13 +376,26 @@ func (s *Setup) createFirstStartPlan(configPath string, request planRequest) (fi
 	}
 	var status firstStartStatus
 	err = s.Acquire("create-first-start-plan", OperationClasses, false, func() error {
-		for _, path := range []string{s.Cfg.StatePath, s.Cfg.JournalPath} {
-			if _, err := os.Lstat(path); err == nil {
-				return setupErrorf("First-run already started; recover the original plan instead of creating another")
-			}
+		view, _, err := s.loadJournal()
+		if err != nil {
+			return err
 		}
-		if _, err := os.Lstat(configPath); err == nil {
-			return setupErrorf("First-run configuration already exists; refresh and review it")
+		if _, err := os.Lstat(s.Cfg.StatePath); err == nil || (view != nil && view.Status != "cancelled") {
+			return setupErrorf("First-run already started; recover the original plan instead of creating another")
+		}
+		switch info, err := os.Lstat(configPath); {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			return err
+		case !info.Mode().IsRegular():
+			return setupErrorf("The first-run configuration is not a regular file; change it where it is managed")
+		default:
+			existing, err := s.readConfigSource(configPath)
+			if err != nil {
+				return err
+			}
+			existing.Storage = config.Storage
+			config = existing
 		}
 		if _, err := s.validateStorageRequest(config.Storage, config.Storage.Devices, true); err != nil {
 			return err
@@ -378,10 +404,9 @@ func (s *Setup) createFirstStartPlan(configPath string, request planRequest) (fi
 		if err := os.MkdirAll(parent, 0o755); err != nil {
 			return err
 		}
-		if err := publishPlan(configPath, config); err != nil {
+		if err := opjournal.AtomicWriteJSON(configPath, config, 0o600); err != nil {
 			return err
 		}
-		var err error
 		status, err = s.prepareFirstStart(configPath)
 		return err
 	})
@@ -398,34 +423,4 @@ func resolveNonStrict(path string) string {
 		return path
 	}
 	return filepath.Join(resolveNonStrict(parent), filepath.Base(path))
-}
-
-// publishPlan links complete bytes into place atomically; the link cannot
-// replace a plan created concurrently by another administrator.
-func publishPlan(path string, config *setupconfig.Config) error {
-	encoded, err := nascommon.MarshalIndentJSON(config)
-	if err != nil {
-		return err
-	}
-	dir := filepath.Dir(path)
-	temporary, err := os.CreateTemp(dir, ".first-run-")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(temporary.Name())
-	if _, err := temporary.Write(encoded); err != nil {
-		_ = temporary.Close()
-		return err
-	}
-	if err := temporary.Sync(); err != nil {
-		_ = temporary.Close()
-		return err
-	}
-	if err := temporary.Close(); err != nil {
-		return err
-	}
-	if err := os.Link(temporary.Name(), path); err != nil {
-		return err
-	}
-	return nascommon.FsyncDirectory(dir)
 }

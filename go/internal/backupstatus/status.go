@@ -67,9 +67,31 @@ type Status struct {
 	IndependentCopyConfigured bool              `json:"independentCopyConfigured"`
 	Repository                *RepositoryReport `json:"repository"`
 	LastBackup                *Record           `json:"lastBackup"`
+	LastReplication           *Record           `json:"lastReplication"`
 	LastRestoreVerification   *Record           `json:"lastRestoreVerification"`
 	IndependentRestoreProven  bool              `json:"independentRestoreProven"`
 	Rows                      []Row             `json:"rows"`
+}
+
+const (
+	// The backup runs daily. Three missed runs mean that nothing starts it.
+	maxBackupAge = 72 * time.Hour
+	// The operator sets the replication schedule; this accepts a weekly one.
+	maxReplicationAge = 8 * 24 * time.Hour
+	// A hung upload never fails and blocks the runs after it.
+	maxRunTime = 48 * time.Hour
+)
+
+var now = time.Now
+
+func stale(record *Record, maxAge time.Duration) bool {
+	finished, ok := finishedAt(record)
+	return !ok || now().Sub(finished) > maxAge
+}
+
+// current reports whether the last run is known, finished, successful and recent.
+func current(record *Record, pending *Attempt, maxAge time.Duration) bool {
+	return pending == nil && record != nil && record.Result == "success" && !stale(record, maxAge)
 }
 
 func finishedAt(record *Record) (time.Time, bool) {
@@ -91,7 +113,8 @@ func unrecordedAttempt(attempt *Attempt, record *Record) *Attempt {
 	return attempt
 }
 
-func runStatus(policy *Policy, name, fingerprint string, haveFingerprint bool) (*Record, *Attempt) {
+func runStatus(policy *Policy, name string) (*Record, *Attempt) {
+	fingerprint, haveFingerprint := destinationFingerprint(policy, name)
 	// The writer publishes the result before removing the attempt. Read in the
 	// opposite order and use the same result for correlation and reporting.
 	attempt, _ := readAttemptFunc(policy, name)
@@ -105,6 +128,10 @@ func runStatus(policy *Policy, name, fingerprint string, haveFingerprint bool) (
 
 func runRow(id, label string, record *Record, successText, caveat string, pending *Attempt) Row {
 	if pending != nil {
+		if started, err := time.Parse(time.RFC3339, pending.StartedAt); err == nil && now().Sub(started) > maxRunTime {
+			return Row{id, label, "attention", "Not finished",
+				fmt.Sprintf("A run started at %s has no result. Check the unit status and journal.", pending.StartedAt)}
+		}
 		return Row{id, label, "unavailable", "Not recorded",
 			fmt.Sprintf("A run started at %s has no recorded result. It is still running, or its "+
 				"result could not be recorded; check the unit status and journal.", pending.StartedAt)}
@@ -118,6 +145,15 @@ func runRow(id, label string, record *Record, successText, caveat string, pendin
 	}
 	return Row{id, label, "attention", "Failed",
 		fmt.Sprintf("The last run ended with result %s at %s. Inspect the unit journal.", record.Result, record.FinishedAt)}
+}
+
+// outOfDate marks the row of a successful run that is too old.
+func outOfDate(row Row, record *Record, maxAge time.Duration, detail string) Row {
+	if row.State == "ok" && stale(record, maxAge) {
+		row.State, row.Summary = "attention", "Out of date"
+		row.Detail += detail
+	}
+	return row
 }
 
 // BackupStatus returns separate configured, completed and restore-verified
@@ -136,22 +172,33 @@ func BackupStatus(policy *Policy, mounts []Mount) Status {
 		status.Rows = append(status.Rows, Row{"repository", "Restic repository", "attention", "Not configured",
 			"Restic recovery backup is disabled (nas.backup.enable = false)."})
 	}
-	status.IndependentCopyConfigured = resticIndependent || policy.Replication
-	if policy.Replication {
-		status.Rows = append(status.Rows, Row{"replication", "ZFS replication", "ok", "Configured",
-			"nas.zfsReplication copies the managed dataset to another ZFS target."})
+	replicationCurrent := false
+	if policy.ReplicationTarget != "" {
+		var pending *Attempt
+		status.LastReplication, pending = runStatus(policy, "replication")
+		replicationCurrent = current(status.LastReplication, pending, maxReplicationAge)
+		row := runRow("replication", "ZFS replication", status.LastReplication,
+			"nas.zfsReplication copies the managed dataset to another ZFS target. The last copy completed at", "", pending)
+		status.Rows = append(status.Rows, outOfDate(row, status.LastReplication, maxReplicationAge,
+			" Check why no later replication succeeded."))
 	}
-	var fingerprint string
-	var haveFingerprint bool
-	var backupPending *Attempt
+	if policy.ReplicationTarget == "" {
+		status.Rows = append(status.Rows, Row{"user-files", "User files", "attention", "No second copy",
+			"The shares and personal folders are not in the Restic backup. Only nas.zfsReplication copies them."})
+	}
+	status.IndependentCopyConfigured = resticIndependent || policy.ReplicationTarget != ""
+	backupCurrent := false
 	if policy.Enabled {
-		fingerprint, haveFingerprint = RepositoryFingerprint(policy)
-		status.LastBackup, backupPending = runStatus(policy, "backup", fingerprint, haveFingerprint)
-		status.Rows = append(status.Rows, runRow("last-backup", "Last backup", status.LastBackup, "The last backup completed at", "", backupPending))
+		var pending *Attempt
+		status.LastBackup, pending = runStatus(policy, "backup")
+		backupCurrent = current(status.LastBackup, pending, maxBackupAge)
+		row := runRow("last-backup", "Last backup", status.LastBackup, "The last backup completed at", "", pending)
+		status.Rows = append(status.Rows, outOfDate(row, status.LastBackup, maxBackupAge,
+			" Backups are scheduled daily; check why no later run succeeded."))
 	}
 	if policy.RestoreVerification {
 		var verifyPending *Attempt
-		status.LastRestoreVerification, verifyPending = runStatus(policy, "restore-verify", fingerprint, haveFingerprint)
+		status.LastRestoreVerification, verifyPending = runStatus(policy, "restore-verify")
 		caveat := ""
 		if verify, backup := status.LastRestoreVerification, status.LastBackup; verify != nil && backup != nil && backup.Result == "success" {
 			backupTime, backupOK := finishedAt(backup)
@@ -170,7 +217,7 @@ func BackupStatus(policy *Policy, mounts []Mount) Status {
 	status.Rows = append(status.Rows, Row{"independent-restore", "Independent restore", "unavailable", "Not proven",
 		"The appliance cannot prove disaster recovery. Run the boot-device replacement drill with " +
 			"independently stored KeePass material."})
-	status.OK = status.IndependentCopyConfigured && backupPending == nil && status.LastBackup != nil && status.LastBackup.Result == "success"
+	status.OK = backupCurrent && (resticIndependent || replicationCurrent)
 	return status
 }
 

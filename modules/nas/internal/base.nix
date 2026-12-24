@@ -11,6 +11,7 @@ let
   # UI is a path under it. A port names an external forward to Caddy's 443.
   siteHost = builtins.head (lib.splitString ":" cfg.identity.publicHost);
   siteOrigin = "https://${cfg.identity.publicHost}";
+  ntfyOrigin = "https://${siteHost}:${toString cfg.observability.ntfy.publicPort}";
   identityAdminGroup = "nas_admin";
   secretRoot = "/run/nas-secret-runtime/live";
   authentikSecretDir = "${secretRoot}/authentik";
@@ -44,7 +45,6 @@ let
     if lib.versionOlder systemStateVersion "24.11" then "bitwarden_rs" else "vaultwarden";
   vaultwardenDataDir = "${cfg.zfsRoot}/${vaultwardenStateDirectory}";
   vaultwardenBackupDir = "/run/nas-vaultwarden-backup";
-  vaultwardenLegacyBackupDir = "${cfg.zfsRoot}/vaultwarden/backup";
 
   # Core appliance integration constants. Managed Services V2 owns the
   # service/route model; Authentik and Cockpit are platform substrate.
@@ -71,7 +71,6 @@ let
   caddyCaExportPath = "${caddyCaExportDir}/ca-bundle.crt";
   vaultwardenOidcClientId = "vaultwarden";
   vaultwardenOidcAuthority = "${siteOrigin}${cfg.identity.authentikPath}application/o/vaultwarden/";
-  vaultwardenOidcCallback = "${siteOrigin}/vault/identity/connect/oidc-signin";
   shareRoot = "${cfg.zfsRoot}/shares";
   copypartyMountRoot = "${copypartyDataDir}/shares";
   tftpMountRoot = "${copypartyMountRoot}/tftp";
@@ -143,7 +142,7 @@ let
 in
 {
   inherit
-    cfg systemStateVersion siteHost siteOrigin identityAdminGroup secretRoot authentikSecretDir authentikEnvironmentFile
+    cfg systemStateVersion siteHost siteOrigin ntfyOrigin identityAdminGroup secretRoot authentikSecretDir authentikEnvironmentFile
     authentikRuntimeEnvironmentFile authentikRuntimeApiTokenFile authentikRuntimeOutpostTokenFile
     authentikUnlockedEnvironmentFile
     authentikApiTokenFile authentikBootstrapTokenFile authentikOutpostTokenFile copypartyUserConfigDir copypartyDataDir
@@ -153,9 +152,9 @@ in
     bootstrapUsername bootstrapPassword
     authentikDataDir postgresqlDataDir vaultwardenDataDir vaultwardenStateDirectory
     vaultwardenSecretDir zfsSecretDir observabilitySecretDir powerSecretDir
-    zfsKeyPath zfsKeyFingerprintProperty vaultwardenBackupDir vaultwardenLegacyBackupDir caddyInternalCaPath caddyAdminAddress
+    zfsKeyPath zfsKeyFingerprintProperty vaultwardenBackupDir caddyInternalCaPath caddyAdminAddress
     caddyCaExportDir caddyCaExportPath vaultwardenOidcClientId vaultwardenOidcAuthority
-    vaultwardenOidcCallback shareRoot copypartyMountRoot tftpMountRoot
+    shareRoot copypartyMountRoot tftpMountRoot
     vmStoragePath upsUsesLocalDriver upsMonitorSystem syncthingDataDir syncthingConfigDir
     hostSystem isX86_64 supportedHostSystems failureAlert
     bootLoaderConfigured rootFilesystemConfigured caddyBackendUnits protectedServiceUnits

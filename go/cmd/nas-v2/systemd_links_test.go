@@ -90,7 +90,7 @@ func TestReconcileSystemctlHonorsCommandTimeout(t *testing.T) {
 
 func TestReconcileRefusesApplianceUnits(t *testing.T) {
 	for unit, want := range map[string]bool{
-		"demo.service": true, "authentik.service": true, "nas-v2-demo.service": true,
+		"demo.service": true, "authentik.service": false, "nas-v2-demo.service": true,
 		"sshd.service": false, "caddy.service": false, "nas-protected-services.target": false, "systemd-logind.service": false,
 	} {
 		if reconcileOwnable(unit) != want {

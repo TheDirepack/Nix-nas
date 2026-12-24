@@ -500,7 +500,8 @@ func (c *core) stopTarget(ctx context.Context) (res []syspath.Member, err error)
 // @ requires forall i int :: { &members[i] } 0 <= i && i < len(members) ==> acc(&members[i])
 // @ ensures acc(&c.sd, _) && acc(&c.log, _) && acc(&c.plan, _) && acc(c.sd.Mem(), _)
 func (c *core) stillStopped(ctx context.Context, members []syspath.Member) error {
-	if _, err := observeTarget(ctx, c.sd, c.plan.target, c.log); err != nil {
+	state, err := observeTarget(ctx, c.sd, c.plan.target, c.log)
+	if err != nil || state == TargetActive {
 		return c.report("protected target started before the previous secrets were moved aside")
 	}
 	return membersStopped(ctx, c.sd, members, c.log)

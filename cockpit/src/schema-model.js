@@ -149,8 +149,9 @@ export function variantOptions(root, schema) {
 
 export function defaultValue(root, schema) {
   const resolved = resolveSchema(root, schema);
-  if (Object.hasOwn(resolved, "default")) return clone(resolved.default);
+  // A variant narrows a property to a const and keeps the default of its base.
   if (Object.hasOwn(resolved, "const")) return clone(resolved.const);
+  if (Object.hasOwn(resolved, "default")) return clone(resolved.default);
   if (Array.isArray(resolved.enum) && resolved.enum.length) return clone(resolved.enum[0]);
   if (Array.isArray(resolved.oneOf) && resolved.oneOf.length) {
     return defaultValue(root, selectedSchema(root, resolved, undefined, 0));
@@ -200,7 +201,8 @@ export function migrateVariantValue(root, schema, current, targetIndex) {
     if (Object.hasOwn(current, name)) {
       const currentVal = current[name];
       const expectedType = schemaType(root, child);
-      if (typeMatches(expectedType, currentVal)) {
+      const allowed = !Array.isArray(child.enum) || child.enum.includes(currentVal);
+      if (allowed && typeMatches(expectedType, currentVal)) {
         // For nested oneOf, recurse if needed? Keep as-is if type matches; deeper variant
         // preservation will be handled when that nested node is rendered.
         result[name] = clone(currentVal);

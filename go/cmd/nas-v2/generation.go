@@ -363,7 +363,9 @@ func discardGeneration(path, current string) error {
 	return os.RemoveAll(path)
 }
 
-func pruneGenerations(root, current string, retain int) ([]string, error) {
+// pruneGenerations removes old generations, except those in use: the names in
+// keep are the ones that live units link to and the last applied one.
+func pruneGenerations(root, current string, retain int, keep reconcileSet) ([]string, error) {
 	if retain < 1 {
 		return nil, errors.New("generation retention must be at least one")
 	}
@@ -397,7 +399,7 @@ func pruneGenerations(root, current string, retain int) ([]string, error) {
 		if _, _, ok := parseGenerationName(entry.Name()); !entry.IsDir() || !ok {
 			continue
 		}
-		if filepath.Join(canonicalRoot, entry.Name()) == selected {
+		if filepath.Join(canonicalRoot, entry.Name()) == selected || keep[entry.Name()] {
 			continue
 		}
 		info, err := entry.Info()
@@ -410,11 +412,10 @@ func pruneGenerations(root, current string, retain int) ([]string, error) {
 		return cmp.Or(b.modified.Compare(a.modified), cmp.Compare(b.name, a.name))
 	})
 	removed := []string{}
-	keep := retain - 1
-	if keep >= len(candidates) {
+	if retain > len(candidates) {
 		return removed, nil
 	}
-	for _, candidate := range candidates[keep:] {
+	for _, candidate := range candidates[retain-1:] {
 		path := filepath.Join(root, candidate.name)
 		if err := discardGeneration(path, current); err != nil {
 			return nil, fmt.Errorf("unable to prune old generation %s: %w", path, err)
@@ -428,7 +429,7 @@ func runGeneration(args []string, input io.Reader, stdout, stderr io.Writer) int
 	flags := flag.NewFlagSet("generation", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	root := flags.String("root", "", "generation root")
-	path := flags.String("path", "", "one generation")
+	path := flags.String("path", "", "one generation, or for select the link that names it")
 	current := flags.String("current", "", "current generation link")
 	revision := flags.String("revision", "", "desired Git revision")
 	readerGroup := flags.String("reader-group", "", "reader group for sealed files")
@@ -437,8 +438,8 @@ func runGeneration(args []string, input io.Reader, stdout, stderr io.Writer) int
 		return 2
 	}
 	if (args[0] == "allocate" || args[0] == "prune") && *root == "" ||
-		(args[0] == "discard" || args[0] == "seal") && *path == "" ||
-		(args[0] == "prune" || args[0] == "discard") && *current == "" {
+		(args[0] == "discard" || args[0] == "seal" || args[0] == "select") && *path == "" ||
+		(args[0] == "prune" || args[0] == "discard" || args[0] == "select") && *current == "" {
 		fmt.Fprintln(stderr, "missing paths for V2 generation operation")
 		return 2
 	}
@@ -455,9 +456,17 @@ func runGeneration(args []string, input io.Reader, stdout, stderr io.Writer) int
 			result, err = publication.publish(syncArtifactDirectory)
 		}
 	case "prune":
-		result, err = pruneGenerations(*root, *current, *retain)
+		result, err = pruneGenerations(*root, *current, *retain, nil)
 	case "discard":
 		err = discardGeneration(*path, *current)
+	case "select":
+		// Record the generation of one link in another one.
+		var selected string
+		if selected, err = selectedGeneration(*path, true); err == nil {
+			if selected, err = filepath.Rel(filepath.Dir(*current), selected); err == nil {
+				err = replaceGenerationLink(*current, selected, syncArtifactDirectory)
+			}
+		}
 	case "seal":
 		var gid int
 		gid, err = generationReaderGID(*readerGroup)

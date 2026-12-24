@@ -1,6 +1,6 @@
 // +gobra
 
-// @ dup pkgInvariant errJobID != nil && errPlanDigest != nil && errCapability != nil && errServiceID != nil && errActionName != nil && errServiceMode != nil && errDevices != nil && errSourceOperation != nil && errUpdateOperation != nil && errNoteMissing != nil && errNote != nil
+// @ dup pkgInvariant errJobID != nil && errPlanDigest != nil && errCapability != nil && errServiceID != nil && errActionName != nil && errDevices != nil && errSourceOperation != nil && errUpdateOperation != nil && errNoteMissing != nil && errNote != nil
 
 package cockpitapi
 
@@ -17,12 +17,11 @@ import (
 // capability and a service name can never be exchanged by accident.
 
 var (
-	errJobID       = errors.New("Invalid first-start job identifier")
-	errPlanDigest  = errors.New("Invalid first-start plan digest")
-	errCapability  = errors.New("Invalid setup capability")
-	errServiceID   = errors.New("Invalid Managed Services V2 service identifier")
-	errActionName  = errors.New("Unknown action: invalid V2 job identifier")
-	errServiceMode = errors.New("Invalid service mode")
+	errJobID      = errors.New("Invalid first-start job identifier")
+	errPlanDigest = errors.New("Invalid first-start plan digest")
+	errCapability = errors.New("Invalid setup capability")
+	errServiceID  = errors.New("Invalid Managed Services V2 service identifier")
+	errActionName = errors.New("Unknown action: invalid V2 job identifier")
 
 	errSourceOperation = errors.New("Unsupported source-control operation")
 	errUpdateOperation = errors.New("Unsupported update operation")
@@ -146,27 +145,6 @@ func NewActionName(s string) (res ActionName, err error) {
 func (n ActionName) String() string {
 	return n.s
 }
-
-// ServiceMode is a Managed Services V2 policy mode.
-type ServiceMode struct{ s string }
-
-// NewServiceMode validates a Managed Services V2 policy mode.
-//
-// @ ensures err == nil ==> res.String() == "off" || res.String() == "on-demand" || res.String() == "always"
-// @ decreases
-func NewServiceMode(s string) (res ServiceMode, err error) {
-	// @ openDupPkgInv
-	if s != "off" && s != "on-demand" && s != "always" {
-		return ServiceMode{}, errServiceMode
-	}
-	return ServiceMode{s}, nil
-}
-
-// String returns the policy mode.
-//
-// @ pure
-// @ decreases
-func (m ServiceMode) String() string { return m.s }
 
 // SourceOperation is a read-only inspection of the configuration repository.
 type SourceOperation struct{ s string }

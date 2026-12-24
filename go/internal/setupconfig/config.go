@@ -24,17 +24,6 @@ import (
 // SchemaVersion is the only supported setup configuration schema.
 const SchemaVersion = 2
 
-// Service lifecycle modes accepted in Config.Services.
-const (
-	ModeOff      = "off"
-	ModeOnDemand = "on-demand"
-	ModeAlways   = "always"
-)
-
-var (
-	serviceModes = []string{ModeAlways, ModeOff, ModeOnDemand}
-)
-
 // SetupError is an expected setup or configuration failure.
 type SetupError struct{ Msg string }
 
@@ -69,12 +58,9 @@ type Account struct {
 
 // Config is the normalized setup configuration.
 type Config struct {
-	SchemaVersion                    int               `json:"schemaVersion"`
-	Storage                          Storage           `json:"storage"`
-	Accounts                         []Account         `json:"accounts"`
-	Services                         map[string]string `json:"services"`
-	DeactivateMissingManagedAccounts bool              `json:"deactivateMissingManagedAccounts"`
-	RunPreflight                     bool              `json:"runPreflight"`
+	SchemaVersion int       `json:"schemaVersion"`
+	Storage       Storage   `json:"storage"`
+	Accounts      []Account `json:"accounts"`
 }
 
 // object is a decoded JSON object. Inputs come from nascommon.JSONLoads.
@@ -186,9 +172,12 @@ func NormalizeAccount(raw any, index int) (Account, error) {
 	if err != nil {
 		return fail(err)
 	}
-	email, err := nonEmptyString(field(m, "email", username+"@invalid.local"), fmt.Sprintf("accounts[%d].email", index))
-	if err != nil {
-		return fail(err)
+	// An account in Authentik may have no address.
+	email := ""
+	if value := field(m, "email", username+"@invalid.local"); value != "" {
+		if email, err = nonEmptyString(value, fmt.Sprintf("accounts[%d].email", index)); err != nil {
+			return fail(err)
+		}
 	}
 
 	groupsRaw := field(m, "groups", []any{nascommon.UserGroup})
@@ -362,7 +351,7 @@ func normalizeStorage(raw any) (Storage, error) {
 // nascommon.JSONLoads) and returns its canonical form. Unknown fields,
 // plaintext passwords, unsafe device paths and unsupported modes are rejected.
 func NormalizeConfig(raw map[string]any) (*Config, error) {
-	if err := rejectUnknownFields(raw, []string{"schemaVersion", "storage", "accounts", "services", "deactivateMissingManagedAccounts", "runPreflight"}, "setup configuration"); err != nil {
+	if err := rejectUnknownFields(raw, []string{"schemaVersion", "storage", "accounts"}, "setup configuration"); err != nil {
 		return nil, err
 	}
 	schema := field(raw, "schemaVersion", SchemaVersion)
@@ -393,46 +382,10 @@ func NormalizeConfig(raw map[string]any) (*Config, error) {
 		return nil, err
 	}
 
-	servicesRaw, ok := field(raw, "services", object{}).(object)
-	if !ok {
-		return nil, setupErrorf("services must be an object mapping V2 service IDs to lifecycle modes")
-	}
-	ids := make([]string, 0, len(servicesRaw))
-	for id := range servicesRaw {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	services := make(map[string]string, len(ids))
-	for _, id := range ids {
-		name, err := nonEmptyString(id, "service id")
-		if err != nil {
-			return nil, err
-		}
-		mode, err := nonEmptyString(servicesRaw[id], "services."+name)
-		if err != nil {
-			return nil, err
-		}
-		if !slices.Contains(serviceModes, mode) {
-			return nil, setupErrorf("services.%s must be one of: %s", name, strings.Join(serviceModes, ", "))
-		}
-		services[name] = mode
-	}
-
-	deactivate, err := boolean(raw["deactivateMissingManagedAccounts"], "deactivateMissingManagedAccounts", false)
-	if err != nil {
-		return nil, err
-	}
-	preflight, err := boolean(raw["runPreflight"], "runPreflight", true)
-	if err != nil {
-		return nil, err
-	}
 	return &Config{
-		SchemaVersion:                    SchemaVersion,
-		Storage:                          storage,
-		Accounts:                         accounts,
-		Services:                         services,
-		DeactivateMissingManagedAccounts: deactivate,
-		RunPreflight:                     preflight,
+		SchemaVersion: SchemaVersion,
+		Storage:       storage,
+		Accounts:      accounts,
 	}, nil
 }
 

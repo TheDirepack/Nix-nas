@@ -16,7 +16,7 @@ func validRequest() map[string]any {
 		"schemaVersion": 1, "jobId": strings.Repeat("a", 24), "reservationToken": strings.Repeat("b", 32),
 		"config": "/etc/nas-control/setup.json", "planDigest": strings.Repeat("c", 64),
 		"devices": []any{"/dev/disk/by-id/example"}, "allowDestructiveStorage": false,
-		"confirmPasswordReapply": false, "encryptStorage": true,
+		"encryptStorage": true,
 	}
 }
 

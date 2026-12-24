@@ -77,7 +77,6 @@ type App struct {
 	OperationState    func() (oplock.State, error)
 	ReserveOperation  func(action string, classes []string) (oplock.OperationReservation, error)
 	CancelReservation func(token string) error
-	WithOperation     func(action string, classes []string, fn func(oplock.ActiveOperation) error) error
 	Hostname          func() (string, error)
 	// Now is a monotonic clock in nanoseconds.
 	Now func() int64
@@ -107,13 +106,10 @@ func New(cfg Config) *App {
 		OperationState:    oplock.OperationState,
 		ReserveOperation:  oplock.ReserveOperation,
 		CancelReservation: oplock.CancelReservation,
-		WithOperation: func(action string, classes []string, fn func(oplock.ActiveOperation) error) error {
-			return oplock.WithOperation(action, classes, oplock.Options{}, fn)
-		},
-		Hostname:     os.Hostname,
-		Now:          monotonicNanos,
-		ProbeTimeout: 35 * time.Second,
-		Syslog:       defaultSyslog().write,
+		Hostname:          os.Hostname,
+		Now:               monotonicNanos,
+		ProbeTimeout:      35 * time.Second,
+		Syslog:            defaultSyslog().write,
 	}
 	a.Policy = a.defaultPolicy
 	return a
@@ -207,7 +203,13 @@ func (a *App) operationError(command []string, result nascommon.CommandResult) e
 		}
 	}
 	a.diagnostic(fmt.Sprintf("nas-cockpit-api reference=%s command=%q rc=%d detail=%q", reference, command, result.ReturnCode, detail))
-	return apiErrorf("Operation failed (reference %s)", reference)
+	// Every caller is an administrator, so the reason need not stay in the journal.
+	lines := strings.Split(detail, "\n")
+	reason := truncateRunes(lines[len(lines)-1], 300)
+	if reason == "" {
+		reason = fmt.Sprintf("%s ended with status %d", command[0], result.ReturnCode)
+	}
+	return apiErrorf("Operation failed: %s (reference %s)", reason, reference)
 }
 
 func (a *App) run(argv []string, opts nascommon.RunOptions) (nascommon.CommandResult, error) {

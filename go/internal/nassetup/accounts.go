@@ -3,10 +3,14 @@ package nassetup
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
+	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/firstrunrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
@@ -54,8 +58,7 @@ type planAccount struct {
 }
 
 type accountPlan struct {
-	Accounts          []*planAccount
-	DeactivateMissing bool
+	Accounts []*planAccount
 }
 
 // accountFields is the non-secret wire form of a planAccount.
@@ -118,7 +121,7 @@ func (p *accountPlan) destroyPasswords() {
 
 // identityPlan reads only the declared password files.
 func identityPlan(config *setupconfig.Config) (*accountPlan, error) {
-	plan := &accountPlan{DeactivateMissing: config.DeactivateMissingManagedAccounts}
+	plan := &accountPlan{}
 	for _, account := range config.Accounts {
 		item, err := planFromConfig(account)
 		if err != nil {
@@ -162,21 +165,18 @@ func accountPayload(plan *accountPlan) (secret.Payload, error) {
 		}
 		builder.Literal("}")
 	}
-	builder.Literal(`],"deactivateMissingManagedAccounts":` + strconv.FormatBool(plan.DeactivateMissing) + "}\n")
+	builder.Literal("]}\n")
 	return builder.Payload(), nil
 }
 
 // applyAccounts hands the plan to nas-identity-sync and returns its result object.
-func (s *Setup) applyAccounts(payload secret.Payload, confirmPasswordReapply bool) (json.RawMessage, error) {
+func (s *Setup) applyAccounts(payload secret.Payload) (json.RawMessage, error) {
 	command, err := s.coordinatedChild([]string{"nas-identity-sync", "apply-accounts", "-"})
 	if err != nil {
 		payload.Destroy()
 		return nil, err
 	}
-	if confirmPasswordReapply {
-		command = append(command, "--confirm-password-reapply")
-	}
-	result, err := s.runRoot(command, RunOpts{Input: &payload})
+	result, err := s.runRoot(command, RunOpts{Input: &payload, OwnErrors: true})
 	if err != nil {
 		return nil, err
 	}
@@ -187,12 +187,12 @@ func (s *Setup) applyAccounts(payload secret.Payload, confirmPasswordReapply boo
 	return value, nil
 }
 
-func (s *Setup) applyPlan(plan *accountPlan, confirmPasswordReapply bool) (json.RawMessage, error) {
+func (s *Setup) applyPlan(plan *accountPlan) (json.RawMessage, error) {
 	payload, err := accountPayload(plan)
 	if err != nil {
 		return nil, err
 	}
-	return s.applyAccounts(payload, confirmPasswordReapply)
+	return s.applyAccounts(payload)
 }
 
 // administrator is the first-start administrator account.
@@ -226,6 +226,31 @@ func (a administrator) plan() (*planAccount, error) {
 	}, nil
 }
 
+// requireUnusedAdministrator refuses a name that belongs to another account or
+// group of the system. It runs before the journal opens: later the name is
+// bound to the run and the disks may already be overwritten.
+func (s *Setup) requireUnusedAdministrator(username Username) error {
+	name := username.String()
+	account, err := s.LookupUser(name)
+	var unknown user.UnknownUserError
+	switch {
+	case err == nil && account.Home == filepath.Join(s.Cfg.LocalHomeRoot(), name):
+		return nil
+	case err == nil:
+		return setupErrorf("%s is already an account of this system; choose another administrator name", name)
+	case !errors.As(err, &unknown):
+		return setupErrorf("Unable to look up the account %s: %v", name, err)
+	}
+	group, err := s.GroupExists(name)
+	if err != nil {
+		return setupErrorf("Unable to look up the group %s: %v", name, err)
+	}
+	if group {
+		return setupErrorf("%s is already a group of this system; choose another administrator name", name)
+	}
+	return nil
+}
+
 func (s *Setup) createLocalAdministrator(a administrator) (*planAccount, error) {
 	details, err := a.plan()
 	if err != nil {
@@ -242,7 +267,12 @@ func (s *Setup) createLocalAdministrator(a administrator) (*planAccount, error) 
 		return nil, err
 	}
 	if existing.ReturnCode != 0 {
-		if _, err := s.runRoot([]string{"useradd", "--home-dir", expectedHome, "--no-create-home", "--shell", "/run/current-system/sw/bin/bash", username}, RunOpts{}); err != nil {
+		command := []string{"useradd", "--home-dir", expectedHome, "--no-create-home", "--shell", "/run/current-system/sw/bin/bash"}
+		// A home on the pool outlives the system disk; its owner keeps the files.
+		if owner, ok := homeOwner(expectedHome); ok {
+			command = append(command, "--uid", strconv.Itoa(owner))
+		}
+		if _, err := s.runRoot(append(command, username), RunOpts{}); err != nil {
 			return nil, err
 		}
 	}
@@ -270,6 +300,38 @@ func (s *Setup) createLocalAdministrator(a administrator) (*planAccount, error) 
 		return nil, err
 	}
 	return details, nil
+}
+
+// homeOwner is the user that owns an existing home directory. System accounts
+// own none.
+func homeOwner(home string) (int, bool) {
+	info, err := os.Lstat(home)
+	if err != nil || !info.IsDir() {
+		return 0, false
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || stat.Uid < 1000 {
+		return 0, false
+	}
+	return int(stat.Uid), true
+}
+
+// restoreLocalAdministrator creates the Linux account of the administrator
+// again when the system disk that held it was replaced.
+func (s *Setup) restoreLocalAdministrator(item *planAccount) error {
+	username := item.Username.String()
+	if username != s.localAdministratorUsername() || !item.Active || !hasGroup(item.Groups, roleAdmin) {
+		return nil
+	}
+	existing, err := s.runRoot([]string{"id", "--user", username}, RunOpts{NoCheck: true})
+	if err != nil || existing.ReturnCode == 0 {
+		return err
+	}
+	if item.Password == nil {
+		return setupErrorf("%s has no login on this system. Add --set-password to create it again", username)
+	}
+	_, err = s.createLocalAdministrator(administrator{item.Username, item.Name, item.Email, *item.Password})
+	return err
 }
 
 // configuredAdministrator is the unique active administrator account that
@@ -339,22 +401,21 @@ func (s *Setup) finalizeLocalAdministrator(username Username) (adminState, error
 	if _, err := s.runRoot([]string{"chown", owner, s.Cfg.AdminStatePath}, RunOpts{}); err != nil {
 		return adminState{}, err
 	}
-	if name != BootstrapAdminUser {
-		existing, err := s.runRoot([]string{"id", "--user", BootstrapAdminUser}, RunOpts{NoCheck: true})
-		if err != nil {
-			return adminState{}, err
-		}
-		if existing.ReturnCode == 0 {
-			command := append(retirementUnit("nas-bootstrap-account-retirement.service", "read-only"), "--", "userdel", BootstrapAdminUser)
-			if _, err := s.runRoot(command, RunOpts{}); err != nil {
-				return adminState{}, err
-			}
-		}
-		command := retirementUnit("nas-bootstrap-home-retirement.service", "no", "--property=ReadWritePaths=/home")
-		command = append(command, "--", "rm", "--recursive", "--force", "--one-file-system", "--", "/home/"+BootstrapAdminUser)
+	existing, err := s.runRoot([]string{"id", "--user", BootstrapAdminUser}, RunOpts{NoCheck: true})
+	if err != nil {
+		return adminState{}, err
+	}
+	if existing.ReturnCode == 0 {
+		// The owner may still be logged in on the console with this account.
+		command := append(retirementUnit("nas-bootstrap-account-retirement.service", "read-only"), "--", "userdel", "--force", BootstrapAdminUser)
 		if _, err := s.runRoot(command, RunOpts{}); err != nil {
 			return adminState{}, err
 		}
+	}
+	command := retirementUnit("nas-bootstrap-home-retirement.service", "no", "--property=ReadWritePaths=/home")
+	command = append(command, "--", "rm", "--recursive", "--force", "--one-file-system", "--", "/home/"+BootstrapAdminUser)
+	if _, err := s.runRoot(command, RunOpts{}); err != nil {
+		return adminState{}, err
 	}
 	return state, nil
 }
@@ -437,29 +498,6 @@ func (s *Setup) shareDirectoriesReady(accounts []shareAccount) bool {
 	return true
 }
 
-func (s *Setup) applyServices(services map[string]string) (map[string]string, error) {
-	out := make(map[string]string, len(services))
-	for key, value := range services {
-		out[key] = value
-	}
-	if len(services) == 0 {
-		return out, nil
-	}
-	command, err := s.coordinatedChild([]string{s.Cfg.ManagedServicesControl, "set-many", "-"})
-	if err != nil {
-		return nil, err
-	}
-	encoded, err := json.Marshal(services)
-	if err != nil {
-		return nil, err
-	}
-	payload := secret.Lines(secret.FromBytes(encoded))
-	if _, err := s.runRoot(command, RunOpts{Input: &payload}); err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 // existingAccount returns the exported Authentik account, or nil when it
 // does not exist.
 func (s *Setup) existingAccount(username Username) (*exportedAccount, error) {
@@ -530,6 +568,9 @@ func (s *Setup) oneAccount(args AccountApplyArgs) (accountApplyResult, error) {
 	if err != nil {
 		return accountApplyResult{}, err
 	}
+	if current == nil && args.Active != nil && !*args.Active {
+		return accountApplyResult{}, setupErrorf("%s has no account to disable", username)
+	}
 	var groups []Group
 	switch {
 	case len(explicit) > 0:
@@ -546,6 +587,13 @@ func (s *Setup) oneAccount(args AccountApplyArgs) (accountApplyResult, error) {
 		groups = []Group{roleDisabled}
 	} else if args.Administrator && !hasGroup(groups, roleAdmin) {
 		groups = append(groups, roleAdmin)
+	}
+	if args.Active != nil && *args.Active {
+		// Disabling removed the roles, so the earlier role is not known here.
+		groups = slices.DeleteFunc(groups, func(group Group) bool { return group == roleDisabled })
+		if len(groups) == 0 {
+			return accountApplyResult{}, setupErrorf("%s was disabled, which removed its roles. Combine --enabled with --group or --administrator", username)
+		}
 	}
 	name, email, active := username.String(), username.String()+"@invalid.local", true
 	attributes := map[string]any{}
@@ -599,7 +647,10 @@ func (s *Setup) oneAccount(args AccountApplyArgs) (accountApplyResult, error) {
 		}
 		item.Password = &password
 	}
-	result, err := s.applyPlan(plan, false)
+	if err := s.restoreLocalAdministrator(item); err != nil {
+		return accountApplyResult{}, err
+	}
+	result, err := s.applyPlan(plan)
 	if err != nil {
 		return accountApplyResult{}, err
 	}
@@ -607,12 +658,21 @@ func (s *Setup) oneAccount(args AccountApplyArgs) (accountApplyResult, error) {
 	if err != nil {
 		return accountApplyResult{}, err
 	}
-	if s.Cfg.SyncthingEnabled {
-		if _, err := s.syncSyncthingChild(); err != nil {
-			return accountApplyResult{}, err
-		}
+	if err := s.syncChangedAccount(); err != nil {
+		return accountApplyResult{}, err
 	}
 	return accountApplyResult{Account: result, ShareDirectories: shares}, nil
+}
+
+// syncChangedAccount hands a change that Authentik already has to Syncthing.
+func (s *Setup) syncChangedAccount() error {
+	if !s.Cfg.SyncthingEnabled {
+		return nil
+	}
+	if _, err := s.syncSyncthingChild(); err != nil {
+		return setupErrorf("The account was changed in Authentik, but not yet in Syncthing: %v. nas-syncthing-sync.service repeats this", err)
+	}
+	return nil
 }
 
 func (s *Setup) syncSyncthingChild() (json.RawMessage, error) {
@@ -655,19 +715,16 @@ func (s *Setup) disableAccount(name string) (json.RawMessage, error) {
 	encoded, err := json.Marshal(struct {
 		SchemaVersion int                          `json:"schemaVersion"`
 		Accounts      []map[string]json.RawMessage `json:"accounts"`
-		Deactivate    bool                         `json:"deactivateMissingManagedAccounts"`
-	}{1, []map[string]json.RawMessage{existing}, false})
+	}{1, []map[string]json.RawMessage{existing}})
 	if err != nil {
 		return nil, err
 	}
-	result, err := s.applyAccounts(secret.Lines(secret.FromBytes(encoded)), false)
+	result, err := s.applyAccounts(secret.Lines(secret.FromBytes(encoded)))
 	if err != nil {
 		return nil, err
 	}
-	if s.Cfg.SyncthingEnabled {
-		if _, err := s.syncSyncthingChild(); err != nil {
-			return nil, err
-		}
+	if err := s.syncChangedAccount(); err != nil {
+		return nil, err
 	}
 	return result, nil
 }

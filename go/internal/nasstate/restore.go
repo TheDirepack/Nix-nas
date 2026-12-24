@@ -161,7 +161,7 @@ func (m *Manager) applyExtracted(staging *Staging, manifest *Manifest, restoreAb
 			if err != nil {
 				return err
 			}
-			if authority.Kind() == KindPath && exists && restoreAbsence {
+			if exists && restoreAbsence {
 				if err := removePath(authority.Source()); err != nil {
 					return err
 				}
@@ -171,12 +171,7 @@ func (m *Manager) applyExtracted(staging *Staging, manifest *Manifest, restoreAb
 			if err != nil {
 				return err
 			}
-			if authority.Kind() == KindDatabase {
-				err = m.fn.restoreDatabase(payload)
-			} else {
-				err = m.restorePath(payload, authority.Source(), authority)
-			}
-			if err != nil {
+			if err := m.restorePath(payload, authority.Source(), authority); err != nil {
 				return err
 			}
 		case StatusOmittedSensitive, StatusMissingRequired, StatusSkipped:
@@ -299,16 +294,6 @@ func (m *Manager) verifyRestoredState(staging *Staging, manifest *Manifest) erro
 		authority, err := registry.lookup(entry.Name)
 		if err != nil {
 			return err
-		}
-		if authority.Kind() == KindDatabase {
-			current, err := m.fn.databaseDigest()
-			if err != nil {
-				return err
-			}
-			if entry.ComparisonDigest == nil || current != entry.ComparisonDigest.String() {
-				return stateErrorf("Post-restore validation failed for %s: database comparison digest mismatch", entry.Name)
-			}
-			continue
 		}
 		exists, err := pathExists(authority.Source())
 		if err != nil {
@@ -449,6 +434,8 @@ type journalRecord struct {
 }
 
 var restoreTerminalStatuses = map[string]bool{
+	// Nothing on the appliance changes before the writers are stopped.
+	"preparing": true, "capturing-rollback": true, "rollback-captured": true,
 	"failed": true, "failed-before-apply": true, "failed-rolled-back": true, "skipped-unchanged": true,
 	"committed": true, "recovery-acknowledged": true,
 }
@@ -593,12 +580,15 @@ func resolved(path string) string {
 	return path
 }
 
-func (m *Manager) pruneRollbacks() error {
+func (m *Manager) pruneRollbacks(keep string) error {
 	journal, err := m.loadRestoreJournal()
 	if err != nil {
 		return err
 	}
 	pinned := ""
+	if keep != "" {
+		pinned = resolved(keep)
+	}
 	if journal.unresolved() && journal.RollbackBundle != nil && *journal.RollbackBundle != "" {
 		pinned = resolved(*journal.RollbackBundle)
 	}

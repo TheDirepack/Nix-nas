@@ -9,6 +9,8 @@ import StorageStep from './steps/StorageStep.jsx';
 import ConfirmStep from './steps/ConfirmStep.jsx';
 import SetupNotice from './SetupNotice.jsx';
 import { fetchJson } from './http.js';
+import { useSetupJob } from './use-setup-job.js';
+import { accountErrors, firstError } from './validation.js';
 
 // @patternfly/react-core 6.1.0 builds wizard steps exclusively from
 // WizardStep children; the steps-array prop arrived in a later 6.x.
@@ -34,13 +36,15 @@ const App = () => {
   const [keePassPassword, setKeePassPassword] = React.useState('');
   const [keePassPasswordConfirm, setKeePassPasswordConfirm] = React.useState('');
   const [allowDestructive, setAllowDestructive] = React.useState(false);
-  const [encryptStorage, setEncryptStorage] = React.useState(true);
+  const [encryptionChoice, setEncryptionChoice] = React.useState(true);
   const [theme, setTheme] = React.useState(readThemePreference);
   const [plan, setPlan] = React.useState(null);
   const [planError, setPlanError] = React.useState('');
   const [planRequest, setPlanRequest] = React.useState(0);
   // Counts plan fetches that settled, so callers can wait for a fresh answer.
   const [planSettled, setPlanSettled] = React.useState(0);
+
+  const setup = useSetupJob();
 
   React.useEffect(() => {
     const media = window.matchMedia?.('(prefers-color-scheme: dark)');
@@ -79,13 +83,20 @@ const App = () => {
       })
       .catch((reason) => {
         if (cancelled) return;
-        setPlanError(String(reason));
+        setPlanError(reason.message);
         setPlanSettled((count) => count + 1);
       });
     return () => {
       cancelled = true;
     };
   }, [planRequest]);
+
+  const errors = accountErrors(administrator, keePassPassword, keePassPasswordConfirm);
+  const accountProblem = firstError(errors);
+  // The appliance reports the choice when an earlier run, the build, or an
+  // existing dataset has already made it.
+  const fixedEncryption = plan?.storage?.encryption ?? null;
+  const encryptStorage = fixedEncryption ?? encryptionChoice;
 
   return (
     <div className="nas-setup-shell">
@@ -109,15 +120,25 @@ const App = () => {
         </label>
       </header>
       <main className="nas-setup-main" ref={nameWizardToggleFromVisibleStep}>
-        <SetupNotice plan={plan} onRefresh={refreshPlan} />
+        <SetupNotice plan={plan} idle={setup.looked && !setup.job} onRefresh={refreshPlan} />
         <Wizard
+          // A job found after a page load opens on the step that follows it.
+          key={setup.job ? 'job' : 'form'}
+          startIndex={setup.job ? 3 : 1}
           className="nas-setup-wizard"
           navAriaLabel="First-run setup steps"
           mainAriaLabel="First-run setup content"
           footer={{ isCancelHidden: true }}
         >
-          <WizardStep id="wizard-admin" step={1} name="Admin Account">
+          <WizardStep
+            id="wizard-admin"
+            step={1}
+            isDisabled={setup.running}
+            name="Admin Account"
+            footer={{ isCancelHidden: true, isNextDisabled: Boolean(accountProblem) }}
+          >
             <AdminStep
+              errors={errors}
               administrator={administrator}
               onAdministrator={setAdministrator}
               keePassPassword={keePassPassword}
@@ -126,14 +147,15 @@ const App = () => {
               onKeePassPasswordConfirm={setKeePassPasswordConfirm}
             />
           </WizardStep>
-          <WizardStep id="wizard-storage" step={2} name="Storage">
+          <WizardStep id="wizard-storage" step={2} name="Storage" isDisabled={setup.running}>
             <StorageStep
               plan={plan}
               planError={planError}
               allowDestructive={allowDestructive}
               onAllowDestructive={setAllowDestructive}
               encryptStorage={encryptStorage}
-              onEncryptStorage={setEncryptStorage}
+              fixedEncryption={fixedEncryption}
+              onEncryptStorage={setEncryptionChoice}
               onCreated={(value) => {
                 setAllowDestructive(false);
                 setPlan(value);
@@ -144,14 +166,15 @@ const App = () => {
           <WizardStep id="wizard-confirm" step={3} name="Confirm and Reboot" footer={<></>}>
             <ConfirmStep
               administrator={administrator}
+              accountProblem={accountProblem}
               keePassPassword={keePassPassword}
-              keePassPasswordConfirm={keePassPasswordConfirm}
               allowDestructive={allowDestructive}
               encryptStorage={encryptStorage}
               plan={plan}
               planError={planError}
               planSettled={planSettled}
               onRefreshPlan={refreshPlan}
+              setup={setup}
             />
           </WizardStep>
         </Wizard>

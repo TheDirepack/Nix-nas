@@ -113,7 +113,7 @@ fi
 			assertReconcilePathAbsent(t, args.state)
 			assertReconcilePathAbsent(t, filepath.Join(args.systemd, "nas-v2-demo.service"))
 			calls, err := os.ReadFile(log)
-			if err != nil || string(calls) != "is-active\n" {
+			if err != nil || strings.ReplaceAll(string(calls), "show\n", "") != "is-active\n" {
 				t.Fatalf("unexpected systemctl calls: %s (%v)", calls, err)
 			}
 		})
@@ -124,6 +124,9 @@ func TestSystemdReconcileRejectsChangedSnapshotBeforeMutation(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "queried")
 	t.Setenv("NAS_TEST_QUERY", marker)
 	args := systemdReconcileFixture(t, `
+if [ "$1" = show ]; then
+    exit 0
+fi
 if [ "$1" != is-active ]; then
     touch "${NAS_TEST_QUERY}.mutated"
     exit 1
@@ -268,6 +271,31 @@ esac
 	restored, err := os.ReadFile(args.state)
 	if err != nil || !bytes.Equal(previous, restored) {
 		t.Fatalf("previous state bytes were not restored: %q, %v", restored, err)
+	}
+}
+
+func TestReconcileReplacesAStartingUnitThatNeverSettles(t *testing.T) {
+	started := filepath.Join(t.TempDir(), "started")
+	t.Setenv("NAS_TEST_SYSTEMD_RUNNING", started)
+	for name, properties := range map[string]string{
+		"between attempts":  "ActiveState=activating\\nSubState=auto-restart\\nNRestarts=0",
+		"during an attempt": "ActiveState=activating\\nSubState=start\\nNRestarts=4",
+		"running job":       "Type=oneshot\\nActiveState=activating\\nSubState=start\\nNRestarts=0",
+		"first start":       "Type=notify\\nActiveState=activating\\nSubState=start\\nNRestarts=0",
+	} {
+		_ = os.Remove(started)
+		args := systemdReconcileFixture(t, `
+case "$1" in
+is-active)
+    if [ -f "$NAS_TEST_SYSTEMD_RUNNING" ]; then echo active; else echo activating; exit 3; fi ;;
+show) printf '`+properties+`\n' ;;
+start|restart) touch "$NAS_TEST_SYSTEMD_RUNNING" ;;
+esac
+`)
+		_, err := reconcileSystemd(t.Context(), args, writeReconcileState)
+		if refused := err != nil; refused != (name == "first start") {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }
 
@@ -643,5 +671,31 @@ esac
 	}
 	if len(result.Recovery.Queued) != 0 {
 		t.Fatalf("recovery restarted a unit the apply stopped: %q", result.Recovery.Queued)
+	}
+}
+
+// One application that cannot start must not take the others down at boot, when
+// there is no earlier state to return to. Later it still rolls back its change.
+func TestOnlyALaterApplyRollsBackAUnitThatCannotStart(t *testing.T) {
+	args := systemdReconcileFixture(t, `
+case "$1" in
+is-active) echo inactive; exit 3 ;;
+start|restart) echo "image not found" >&2; exit 1 ;;
+esac
+`)
+	result, err := reconcileSystemd(t.Context(), args, writeReconcileState)
+	if err != nil || len(result.Failed) != 1 || !strings.Contains(result.Failed[0], "image not found") {
+		t.Fatalf("first apply = %+v (%v), want one recorded failure", result, err)
+	}
+	if _, err := os.Stat(args.state); err != nil {
+		t.Fatalf("the first apply did not record its state: %v", err)
+	}
+
+	source := filepath.Join(args.projection, "nas-v2-demo.service")
+	if err := os.WriteFile(source, []byte("[Service]\nExecStart=/bin/false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reconcileSystemd(t.Context(), args, writeReconcileState); err == nil || !strings.Contains(err.Error(), "image not found") {
+		t.Fatalf("later apply error = %v, want the failed start", err)
 	}
 }

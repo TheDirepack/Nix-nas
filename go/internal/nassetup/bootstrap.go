@@ -149,10 +149,12 @@ func (s *Setup) retireBootstrapRuntime(bootstrapRoot string, administrator Usern
 		return bootstrapRetired{}, err
 	}
 	payload := secret.Lines(keepass)
-	if _, err := s.runAdmin(retireSecret, RunOpts{Input: &payload}); err != nil {
+	if _, err := s.runAdmin(retireSecret, RunOpts{Input: &payload, OwnErrors: true}); err != nil {
 		return bootstrapRetired{}, err
 	}
-	scrub := []string{"sed", "--in-place", "/^AUTHENTIK_BOOTSTRAP_/d", filepath.Join(bootstrapRoot, "authentik-credentials/environment")}
+	// nas-bootstrap-authentik-secrets accepts the comment in place of the
+	// password, so a reboot before the final state still starts Authentik.
+	scrub := []string{"sed", "--in-place", "s/^AUTHENTIK_BOOTSTRAP_PASSWORD=.*/# bootstrap retired/;/^AUTHENTIK_BOOTSTRAP_/d", filepath.Join(bootstrapRoot, "authentik-credentials/environment")}
 	if _, err := s.runRoot(scrub, RunOpts{}); err != nil {
 		return bootstrapRetired{}, err
 	}
@@ -161,7 +163,7 @@ func (s *Setup) retireBootstrapRuntime(bootstrapRoot string, administrator Usern
 		return bootstrapRetired{}, err
 	}
 	payload = secret.Lines(keepass)
-	if _, err := s.runInteractivePrivileged(activate, RunOpts{Input: &payload}); err != nil {
+	if _, err := s.runInteractivePrivileged(activate, RunOpts{Input: &payload, OwnErrors: true}); err != nil {
 		return bootstrapRetired{}, err
 	}
 	return bootstrapRetired{true}, nil
@@ -170,9 +172,6 @@ func (s *Setup) retireBootstrapRuntime(bootstrapRoot string, administrator Usern
 // retireSetupApplication removes the one-time setup application before
 // bootstrap authority retirement.
 func (s *Setup) retireSetupApplication() (retirementProof, error) {
-	if err := os.Remove(s.Cfg.SetupBlueprintPath()); err != nil && !os.IsNotExist(err) {
-		return retirementProof{}, setupErrorf("Unable to remove the mutable Authentik setup blueprint")
-	}
 	command, err := s.coordinatedChild([]string{"nas-identity-sync", "retire-setup-application"})
 	if err != nil {
 		return retirementProof{}, err
@@ -220,7 +219,7 @@ func (s *Setup) installRuntimeIdentityToken(keepass secret.KeePassPassword) (tok
 		return tokensInstalled{}, err
 	}
 	payload := secret.Lines(keepass, token, outpost)
-	if _, err := s.runAdmin(set, RunOpts{Input: &payload}); err != nil {
+	if _, err := s.runAdmin(set, RunOpts{Input: &payload, OwnErrors: true}); err != nil {
 		return tokensInstalled{}, err
 	}
 	for _, item := range []struct {
@@ -239,7 +238,7 @@ func (s *Setup) installRuntimeIdentityToken(keepass secret.KeePassPassword) (tok
 		return tokensInstalled{}, err
 	}
 	payload = secret.Lines(keepass)
-	if _, err := s.runInteractivePrivileged(activate, RunOpts{Input: &payload}); err != nil {
+	if _, err := s.runInteractivePrivileged(activate, RunOpts{Input: &payload, OwnErrors: true}); err != nil {
 		return tokensInstalled{}, err
 	}
 	return tokensInstalled{true}, nil
@@ -289,18 +288,8 @@ func (s *Setup) adoptBootstrapAuthentikAuthority(keepass secret.KeePassPassword)
 		return adopted{}, err
 	}
 	payload := secret.Lines(keepass, secretKey, token, password)
-	if _, err := s.runAdmin(adopt, RunOpts{Input: &payload}); err != nil {
+	if _, err := s.runAdmin(adopt, RunOpts{Input: &payload, OwnErrors: true}); err != nil {
 		return adopted{}, err
-	}
-	if s.runtimeSecretsReady() {
-		activate, err := s.coordinatedChild([]string{"nas-secrets", "activate-stdin"})
-		if err != nil {
-			return adopted{}, err
-		}
-		payload = secret.Lines(keepass)
-		if _, err := s.runInteractivePrivileged(activate, RunOpts{Input: &payload}); err != nil {
-			return adopted{}, err
-		}
 	}
 	return adopted{true}, nil
 }

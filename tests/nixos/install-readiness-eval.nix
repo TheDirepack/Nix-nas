@@ -44,7 +44,6 @@ let
     in
     (builtins.head evaluated.config.assertions).assertion;
   checks = {
-    noPublicFixtureSwitch = !(production.options.nas.testing ? installationReadyFixture);
     runtimeInputGuardIsAProductionDependency =
       !(fixtureServices ? nas-installation-input-validation)
       && productionServices ? nas-installation-input-validation

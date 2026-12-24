@@ -72,7 +72,7 @@ nas_vm_encrypted_guest_watchdog_seconds() {
 nas_vm_integration_timeout_seconds() {
   local guest
   guest=$(nas_vm_guest_watchdog_seconds)
-  printf '%s\n' "$((guest + $(nas_vm_timeout_value secretAdversarial) + $(nas_vm_timeout_value installedSmoke) + $(nas_vm_outer_value nativeBoot) + $(nas_vm_outer_value nativeShutdown) + $(nas_vm_outer_value slack)))"
+  printf '%s\n' "$((guest + $(nas_vm_timeout_value secretAdversarial) + $(nas_vm_outer_value nativeBoot) + $(nas_vm_outer_value nativeShutdown) + $(nas_vm_outer_value slack)))"
 }
 
 nas_vm_encrypted_timeout_seconds() {

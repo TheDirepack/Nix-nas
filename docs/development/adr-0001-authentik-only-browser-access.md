@@ -17,8 +17,8 @@ mode. Caddy's authentication and authorization checks protect access to it.
 ## Decision
 
 - Network browser access to Cockpit passes through Caddy and Authentik. The
-  bootstrap proxy and generated V2 route require `application.cockpit.admin`
-  membership or `nas_admin` before connecting to Cockpit.
+  bootstrap proxy and the installed proxy require membership of `nas_admin`
+  before connecting to Cockpit.
 - Cockpit listens only on `/run/nas-cockpit-sso/ws.sock`, owned by root and the
   Caddy group with mode `0660`. It inherits this socket from systemd and may not
   bind TCP listeners. The packaged Cockpit TCP socket is disabled.
@@ -27,7 +27,7 @@ mode. Caddy's authentication and authorization checks protect access to it.
   different Unix account/session for each browser user. The permissioned Unix
   socket and Caddy are the authentication boundary.
 - Caddy removes client-supplied identity headers, obtains identity from the
-  Authentik outpost, and checks the route's capability on each HTTP request.
+  Authentik outpost, and checks the route's groups on each HTTP request.
   V2 generates capabilities and routes but never assigns human memberships.
 - A WebSocket upgrade is one HTTP request. Subsequent messages on the upgraded
   connection do not repeat forward authentication. Revoking a group, disabling
@@ -47,7 +47,7 @@ mode. Caddy's authentication and authorization checks protect access to it.
   authorized SSH, or hardware KVM.
 
 Implementation authority lives in `application-services.nix`,
-`caddy-bootstrap.nix`, `caddy-helpers.nix`, the V2 cockpit seed, and
+`caddy-bootstrap.nix`, `caddy-helpers.nix`, `appliance-pages.nix`, and
 `nas_v2_caddy.py`. The behavioral Cockpit and Caddy tests cover their boundaries.
 
 ## Consequences

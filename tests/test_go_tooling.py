@@ -24,6 +24,14 @@ def load_vendor_hash():
     return module
 
 
+def negative_controls() -> dict[str, str]:
+    controls = ROOT / "scripts/gobra-controls"
+    return {
+        path.relative_to(controls).with_suffix("").as_posix(): path.read_text(encoding="utf-8")
+        for path in controls.rglob("*.sh")
+    }
+
+
 class GoToolingTests(unittest.TestCase):
     def test_coverage_suites_exist(self) -> None:
         source = (ROOT / "scripts/go-coverage.py").read_text(encoding="utf-8")
@@ -32,7 +40,7 @@ class GoToolingTests(unittest.TestCase):
         self.assertEqual([name for name in suites if not (ROOT / f"tests/{name}.py").is_file()], [])
 
     def test_installed_command_help_and_unknown_option_contract(self) -> None:
-        for command in ("nas-keepass-setup", "nas-unlock-api"):
+        for command in ("nas-unlock-api", "nas-setup-storage"):
             executable = binary(command)
             for argument, status in (("--help", 0), ("--fuzz-unknown-option", 2)):
                 with self.subTest(command=command, argument=argument):
@@ -90,14 +98,6 @@ class GoToolingTests(unittest.TestCase):
         self.assertNotIn("main.workerPath", accounts)
         self.assertNotIn("nas-cockpit-api-worker", accounts)
         self.assertIn('exec ${nasCockpitApiScript} "$@"', accounts)
-
-    def test_nix_reconcile_runs_the_native_apply_command(self) -> None:
-        modules = ROOT / "modules/nas"
-        tools = (modules / "internal/secret-tools.nix").read_text(encoding="utf-8")
-        self.assertIn('subPackages = [ "cmd/nas-v2" ];', tools)
-        reconcile = (modules / "config/managed-services.nix").read_text(encoding="utf-8")
-        self.assertIn("exec ${nasInternal.nasV2}/bin/nas-v2 apply", reconcile)
-        self.assertNotIn("nasV2ApplyWorker", reconcile)
 
     def test_go_module_targets_the_pinned_nix_toolchain(self) -> None:
         mod = (ROOT / "go/go.mod").read_text(encoding="utf-8")
@@ -187,13 +187,11 @@ class GoToolingTests(unittest.TestCase):
     def test_v2_gobra_coverage_and_negative_controls_are_scheduled(self) -> None:
         minimum_files = {
             "cmd/nas-v2": {"cleanup.go"},
-            "internal/v2apply": {"bundle.go", "files.go", "roots.go"},
+            "internal/v2apply": {"v2apply.go"},
             "internal/v2request": {
                 "blueprint.go",
-                "cockpit.go",
                 "directive.go",
                 "firewall.go",
-                "install.go",
                 "limits.go",
                 "placeholder.go",
                 "publication.go",
@@ -213,10 +211,7 @@ class GoToolingTests(unittest.TestCase):
                         self.assertRegex(source, r"(?m)^// \+gobra$")
                 self.assertNotIn("input_files", config, "an input file filter can silently narrow proof coverage")
                 self.assertNotIn("exclude", config, "an exclusion can silently narrow proof coverage")
-        script = (ROOT / "scripts/gobra-check.sh").read_text(encoding="utf-8")
-        declared = re.search(r"negative_packages=\((.*?)\)", script, re.S)
-        assert declared is not None
-        self.assertTrue(minimum_files.keys() <= set(declared.group(1).split()))
+        self.assertTrue(minimum_files.keys() <= negative_controls().keys())
 
     def test_partial_gobra_jobs_keep_their_expected_files(self) -> None:
         go = ROOT / "go"
@@ -260,7 +255,6 @@ class GoToolingTests(unittest.TestCase):
                 "internal/hostfs",
                 "internal/secret",
                 "internal/stateio",
-                "internal/v2apply",
             },
         )
 
@@ -269,15 +263,14 @@ class GoToolingTests(unittest.TestCase):
         # for each. A higher count adds something the proofs take on trust.
         expected = {
             "cmd/nas-cockpit-api/main.go": 7,
-            "cmd/nas-cockpit-api/payload.go": 5,
+            "cmd/nas-cockpit-api/payload.go": 3,
             "cmd/nas-cockpit-api/worker.go": 2,
-            "cmd/nas-keepass-setup/main.go": 1,
             "cmd/nas-secrets/main.go": 2,
             "cmd/nas-setup-storage/main.go": 1,
             "cmd/nas-unlock-api/main.go": 3,
             "cmd/nas-zfs/lifecycle.go": 1,
             "cmd/nas-zfs/main.go": 4,
-            "internal/cmdexec/cmdexec.go": 21,
+            "internal/cmdexec/cmdexec.go": 22,
             "internal/config/config.go": 1,
             "internal/keepass/keepass.go": 8,
             "internal/nassecrets/activate.go": 4,
@@ -325,7 +318,6 @@ class GoToolingTests(unittest.TestCase):
     def test_input_is_admitted_by_proven_grammars_not_regular_expressions(self) -> None:
         # The listed files rewrite or locate text whose result is validated afterwards.
         transformations = {
-            "cmd/nas-cockpit-api/payload.go",
             "internal/identity/syncthing.go",
             "internal/nascommon/systemd.go",
         }
@@ -342,9 +334,7 @@ class GoToolingTests(unittest.TestCase):
     def test_ci_shards_run_every_proof_and_negative_control_once(self) -> None:
         go = ROOT / "go"
         script = (ROOT / "scripts/gobra-check.sh").read_text(encoding="utf-8")
-        declared = re.search(r"negative_packages=\((.*?)\)", script, re.S)
-        assert declared is not None
-        controls = set(declared.group(1).split())
+        controls = set(negative_controls())
         jobs = {
             path.parent.relative_to(go).as_posix()
             for path in go.rglob("gobra.json")
@@ -587,12 +577,9 @@ exit "$status"
 
     def test_every_postcondition_file_has_a_negative_control(self) -> None:
         go = ROOT / "go"
-        script = (ROOT / "scripts/gobra-check.sh").read_text(encoding="utf-8")
-        blocks = re.findall(r'if \[\[ "\$negative_job" == (\S+) \]\]; then\n(.*?)\n    finish_negative\n', script, re.S)
-        mutated = {name: set(re.findall(r"check_mutation (\w+) ", body)) for name, body in blocks}
-        declared = re.search(r"negative_packages=\((.*?)\)", script, re.S)
-        assert declared is not None
-        self.assertEqual(set(declared.group(1).split()), set(mutated), "every negative package needs one block")
+        mutated = {
+            name: set(re.findall(r"(?m)^\s*check_mutation (\w+) ", body)) for name, body in negative_controls().items()
+        }
         for package, sources in mutated.items():
             directory = go / package
             header_only = json.loads((directory / "gobra.json").read_text(encoding="utf-8")).get(
@@ -617,6 +604,8 @@ exit "$status"
             script = root / "scripts/gobra-check.sh"
             script.write_text((ROOT / "scripts/gobra-check.sh").read_text(encoding="utf-8"), encoding="utf-8")
             script.chmod(0o755)
+            (root / "scripts/gobra-controls/internal").mkdir(parents=True)
+            (root / "scripts/gobra-controls/internal/hardening.sh").touch()
             result = subprocess.run([script, "--list-shard", "0/1"], capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertIn("has no gobra.json", result.stderr)
@@ -658,7 +647,12 @@ exit "$status"
         with tempfile.TemporaryDirectory() as raw:
             tree = pathlib.Path(raw) / "go"
             subprocess.run(["cp", "-R", str(ROOT / "go"), str(tree)], check=True)
-            harness = f'{function}\nimage=pinned\nself={ROOT / "scripts/gobra-check.sh"}\nunit_key "$1" "$2"\n'
+            controls = pathlib.Path(raw) / "controls"
+            subprocess.run(["cp", "-R", str(ROOT / "scripts/gobra-controls"), str(controls)], check=True)
+            harness = (
+                f"{function}\nimage=pinned\nself={ROOT / 'scripts/gobra-check.sh'}\n"
+                f'controls={controls}\nunit_key "$1" "$2"\n'
+            )
 
             def key(kind: str = "baseline", package: str = "cmd/nas-setup-storage") -> str:
                 return subprocess.run(
@@ -668,6 +662,12 @@ exit "$status"
             original = key()
             self.assertRegex(original, r"^[0-9a-f]{64}$")
             self.assertNotEqual(original, key("negative"))
+            negative = key("negative")
+            (controls / "internal/hardening.sh").write_text("# changed\n", encoding="utf-8")
+            self.assertEqual(negative, key("negative"), "another package's controls do not invalidate the unit")
+            (controls / "cmd/nas-setup-storage.sh").write_text("# changed\n", encoding="utf-8")
+            self.assertNotEqual(negative, key("negative"))
+            self.assertEqual(original, key(), "controls are not inputs of a baseline proof")
             (tree / "internal/setuprule/zz_test.go").write_text("package setuprule\n", encoding="utf-8")
             self.assertEqual(original, key(), "tests are not verifier inputs")
             for changed in (

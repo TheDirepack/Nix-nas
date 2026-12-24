@@ -69,7 +69,7 @@ func referenceAppliance(t *testing.T) (managedApply, map[string]any) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	effective, _, err := compileApplySnapshot(snapshot, options.offlineOptions)
+	effective, _, err := compileApplySnapshot(snapshot, options.offlineOptions, options.tolerate(&reconcileState{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestReferenceApplianceProjection(t *testing.T) {
 	if err := json.Unmarshal(raw, &identity); err != nil {
 		t.Fatal(err)
 	}
-	blueprint, _, err := renderBlueprint(identity, "nas.test", "nas_admin", blueprintManifest{})
+	blueprint, _, err := renderBlueprint(identity, "nas.test", blueprintManifest{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
 )
 
 func runCLI(t *testing.T, s *Setup, stdin string, args ...string) (int, string, string) {
@@ -22,7 +24,7 @@ func runCLI(t *testing.T, s *Setup, stdin string, args ...string) (int, string, 
 func TestValidateConfigCLIOutputsSchemaTwo(t *testing.T) {
 	s, _, root := newTestSetup(t)
 	path := filepath.Join(root, "config.json")
-	mustOK(t, os.WriteFile(path, []byte(`{"schemaVersion":2,"storage":{"createPool":false},"accounts":[],"services":{}}`), 0o600))
+	mustOK(t, os.WriteFile(path, []byte(`{"schemaVersion":2,"storage":{"createPool":false},"accounts":[]}`), 0o600))
 	code, stdout, stderr := runCLI(t, s, "", "validate-config", path)
 	if code != 0 || stderr != "" {
 		t.Fatalf("%d %s", code, stderr)
@@ -143,7 +145,6 @@ func sentAccount(t *testing.T, runner *fakeRunner) (map[string]any, string) {
 
 func TestAccountApplyCreatesWithDefaultsAndPasswordFromStdin(t *testing.T) {
 	s, runner, _ := newTestSetup(t)
-	s.Cfg.AllowRoot = true
 	accountHost(runner, "")
 	code, stdout, stderr := runCLI(t, s, "alice-password-1\n", "account", "apply", "--username", "alice", "--password-stdin")
 	if code != 0 {
@@ -170,7 +171,6 @@ func TestAccountApplyCreatesWithDefaultsAndPasswordFromStdin(t *testing.T) {
 
 func TestAccountApplyKeepsExistingRolesAndAddsAdministrator(t *testing.T) {
 	s, runner, _ := newTestSetup(t)
-	s.Cfg.AllowRoot = true
 	accountHost(runner, `{"username":"alice","name":"Alice","email":"a@example.test","active":true,"groups":["nas_users"],"attributes":{}}`)
 	code, _, stderr := runCLI(t, s, "", "account", "apply", "--username", "alice", "--administrator")
 	if code != 0 {
@@ -185,7 +185,6 @@ func TestAccountApplyKeepsExistingRolesAndAddsAdministrator(t *testing.T) {
 
 func TestAccountApplyDisabledCollapsesRolesAndRejectsCombinations(t *testing.T) {
 	s, runner, _ := newTestSetup(t)
-	s.Cfg.AllowRoot = true
 	accountHost(runner, `{"username":"alice","name":"Alice","email":"a@example.test","active":true,"groups":["nas_users"],"attributes":{}}`)
 	code, _, stderr := runCLI(t, s, "", "account", "apply", "--username", "alice", "--disabled")
 	if code != 0 {
@@ -213,7 +212,6 @@ func TestAccountApplyDisabledCollapsesRolesAndRejectsCombinations(t *testing.T) 
 
 func TestAccountDisablePreservesUnknownFieldsAndDisablesTheAccount(t *testing.T) {
 	s, runner, _ := newTestSetup(t)
-	s.Cfg.AllowRoot = true
 	accountHost(runner, `{"username":"alice","name":"Alice","email":"a@example.test","active":true,"groups":["nas_users"],"attributes":{},"pk":7}`)
 	code, stdout, stderr := runCLI(t, s, "", "account", "disable", "alice")
 	var disabled struct {
@@ -331,10 +329,11 @@ func TestPlanCreationPublishesPrivatePlanWhenDisksAreValid(t *testing.T) {
 	}
 	saved, err := s.readConfigSource(path)
 	mustOK(t, err)
-	digest, _ := s.setupPlanDigest(saved)
+	_, digest, err := s.setupPlan(saved, true)
+	mustOK(t, err)
 	var out firstStartStatus
 	mustOK(t, json.Unmarshal([]byte(stdout), &out))
-	if out.Status != "ready" || out.PlanDigest != digest.String() || out.Storage.Devices[0] != "/dev/vdb" || !saved.RunPreflight || len(saved.Accounts) != 0 {
+	if out.Status != "ready" || out.PlanDigest != digest.String() || out.Storage.Devices[0] != "/dev/vdb" || len(saved.Accounts) != 0 {
 		t.Fatalf("%s", stdout)
 	}
 	if !*out.RequiresDestructiveConfirmation {
@@ -346,23 +345,28 @@ func TestPlanCreationPublishesPrivatePlanWhenDisksAreValid(t *testing.T) {
 	if runner.findLine("nas-secrets") != nil {
 		t.Fatal("plan creation never runs setup")
 	}
-	// A second attempt must neither replace nor re-create it.
-	before, _ := os.ReadFile(path)
-	code, _, stderr = createPlan(t, s, path, planRequestBody)
-	if code != 1 || !strings.Contains(stderr, "already exists") {
+	if !out.PlanReplaceable {
+		t.Fatal("no run has started from the plan")
+	}
+	// Until a run starts, another storage choice replaces only the storage.
+	saved.Accounts = []setupconfig.Account{{Username: "alice", Name: "Alice", Email: "a@example.test", Active: true, Groups: []string{"nas_users"}, Attributes: map[string]any{}}}
+	writeJSON(t, path, saved)
+	code, _, stderr = createPlan(t, s, path, strings.Replace(planRequestBody, `"wipeDevices":true`, `"wipeDevices":false`, 1))
+	if code != 0 {
 		t.Fatalf("%d %s", code, stderr)
 	}
-	after, _ := os.ReadFile(path)
-	if !bytes.Equal(before, after) {
-		t.Fatal("the plan was replaced")
+	replaced, err := s.readConfigSource(path)
+	mustOK(t, err)
+	if replaced.Storage.WipeDevices || len(replaced.Accounts) != 1 || replaced.Accounts[0].Username != "alice" {
+		t.Fatalf("%+v", replaced)
 	}
 }
 
-func TestExistingPlanAndSymlinkAreNeverReplaced(t *testing.T) {
+func TestDamagedPlanAndSymlinkAreNeverReplaced(t *testing.T) {
 	s, _, path := planFixture(t)
 	mustOK(t, os.WriteFile(path, []byte("preserve existing configuration"), 0o600))
 	code, _, stderr := createPlan(t, s, path, planRequestBody)
-	if code != 1 || !strings.Contains(stderr, "already exists") {
+	if code != 1 || !strings.Contains(stderr, "Unable to read") {
 		t.Fatalf("%d %s", code, stderr)
 	}
 	if got, _ := os.ReadFile(path); string(got) != "preserve existing configuration" {
@@ -372,7 +376,7 @@ func TestExistingPlanAndSymlinkAreNeverReplaced(t *testing.T) {
 	target := filepath.Join(filepath.Dir(path), "target")
 	mustOK(t, os.Symlink(target, path))
 	code, _, stderr = createPlan(t, s, path, planRequestBody)
-	if code != 1 || !strings.Contains(stderr, "already exists") {
+	if code != 1 || !strings.Contains(stderr, "not a regular file") {
 		t.Fatalf("%d %s", code, stderr)
 	}
 	if _, err := os.Stat(target); err == nil {

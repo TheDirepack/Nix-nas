@@ -1,4 +1,4 @@
-import React, {useRef, useState} from "react";
+import React, {useEffect, useRef, useState} from "react";
 import {
   Alert,
   Button,
@@ -14,8 +14,10 @@ import {
   TextInput,
 } from "@patternfly/react-core";
 import {
+  changeRejected,
   isApplicationName,
   managedServicesDocument,
+  removeManagedServicesApplication,
   replaceManagedServicesDocument,
   replaceManagedServicesJsonDocument,
   setManagedServiceMode,
@@ -23,9 +25,14 @@ import {
 } from "../api.js";
 import {SchemaEditor} from "../schema-editor.jsx";
 import {ServiceCard} from "../components/service-card.jsx";
+import {ConfirmDialog} from "../components/confirm-dialog.jsx";
 import {SectionHeader} from "../components/section-header.jsx";
 import {message} from "../lib/format.js";
 import {managedServiceOperationsBusy, managedServiceRows} from "../view-model.js";
+
+const REJECTED = "The change was refused and nothing was saved.";
+const UNKNOWN =
+  "The outcome of the save is unknown. Load the current revision before you save again.";
 
 export function ServicesPage({data, mutate, busy}) {
   const services = managedServiceRows(data || {});
@@ -36,41 +43,84 @@ export function ServicesPage({data, mutate, busy}) {
   const [formValue, setFormValue] = useState(null);
   const [yaml, setYaml] = useState("");
   const [editorMode, setEditorMode] = useState("form");
+  const [dirty, setDirty] = useState(false);
   const [editorError, setEditorError] = useState("");
   const [saving, setSaving] = useState(false);
   const [needsReload, setNeedsReload] = useState(false);
+  const [question, setQuestion] = useState(null);
   const editorRequest = useRef(false);
 
+  useEffect(() => {
+    if (!dirty) return undefined;
+    const warn = (event) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
+  const file = document?.files.find((entry) => entry.application === application);
+
   const showApplication = (value, name) => {
-    const file = value.files.find((entry) => entry.application === name) || value.files[0];
-    setApplication(file.application);
-    setFormValue(file.document || null);
-    setYaml(file.yaml || "");
+    const shown = value.files.find((entry) => entry.application === name) || value.files[0];
+    setApplication(shown.application);
+    setFormValue(shown.document || null);
+    setYaml(shown.yaml || "");
+    if (!shown.document) setEditorMode("yaml");
     setNewApplication("");
     setEditorError("");
+    setDirty(false);
+  };
+
+  const discarding = (action) => {
+    if (!dirty) return action();
+    setQuestion({
+      title: "Discard unsaved edits?",
+      text: `The edits in ${application}.yaml are not saved.`,
+      action,
+    });
+  };
+
+  const edit = (setter) => (value) => {
+    setter(value);
+    setDirty(true);
   };
 
   const addApplication = () => {
-    const file = {
+    const added = {
       application: newApplication,
       document: {schemaVersion: 3, services: {}},
       yaml: "schemaVersion: 3\nservices: {}\n",
+      unsaved: true,
     };
-    const next = {...document, files: [...document.files, file]};
+    const next = {
+      ...document,
+      files: [...document.files.filter((entry) => !entry.unsaved), added],
+    };
     setDocument(next);
-    showApplication(next, file.application);
+    showApplication(next, added.application);
   };
 
-  const readDocument = async () => {
+  // Loads the current revision. Unsaved edits stay when keepEdits is set.
+  const readDocument = async ({keepEdits = false} = {}) => {
     const value = await managedServicesDocument();
     if (value?.ok !== true || !/^[0-9a-f]{64}$/.test(value.revision)) {
       throw new Error("The server did not return a valid document revision.");
     }
     if (!Array.isArray(value.files) || value.files.length === 0) {
-      throw new Error("The server did not return the application files.");
+      throw new Error(value.error || "The server did not return the application files.");
     }
-    setDocument(value);
-    showApplication(value, application);
+    const current = value.files.find((entry) => entry.application === application);
+    if (keepEdits && dirty) {
+      if (!current && file) value.files.push({...file, unsaved: true});
+      setDocument(value);
+      setEditorError(
+        current?.yaml === file?.yaml
+          ? ""
+          : `${application}.yaml changed since you opened it. Saving replaces that change with your edits.`,
+      );
+    } else {
+      setDocument(value);
+      showApplication(value, application);
+    }
     setNeedsReload(false);
   };
 
@@ -78,8 +128,8 @@ export function ServicesPage({data, mutate, busy}) {
     if (editorRequest.current) return;
     editorRequest.current = true;
     try {
-      await readDocument();
       if (!document) setEditorMode("form");
+      await readDocument({keepEdits: true});
     } catch (reason) {
       setEditorError(message(reason));
     } finally {
@@ -88,12 +138,21 @@ export function ServicesPage({data, mutate, busy}) {
   };
 
   const saveDocument = () => {
-    const file = document.split ? application : null;
+    const name = document.split ? application : null;
     return submit(
       editorMode === "form"
-        ? () => replaceManagedServicesJsonDocument(formValue, document.revision, file)
-        : () => replaceManagedServicesDocument(yaml, document.revision, file),
+        ? () => replaceManagedServicesJsonDocument(formValue, document.revision, name)
+        : () => replaceManagedServicesDocument(yaml, document.revision, name),
     );
+  };
+
+  const removeApplication = () => {
+    if (!file.unsaved) {
+      return submit(() => removeManagedServicesApplication(document.revision, application));
+    }
+    const next = {...document, files: document.files.filter((entry) => entry !== file)};
+    setDocument(next);
+    showApplication(next, "");
   };
 
   const submit = async (operation) => {
@@ -101,25 +160,22 @@ export function ServicesPage({data, mutate, busy}) {
     editorRequest.current = true;
     setSaving(true);
     setEditorError("");
-    setNeedsReload(true);
     try {
-      await mutate(
-        async () => {
-          const receipt = await operation();
-          if (receipt?.ok !== true) throw new Error("The server did not confirm the save.");
-          return receipt;
-        },
-        {uncertainOnError: true},
-      );
+      await mutate(async () => {
+        const receipt = await operation();
+        if (receipt?.ok !== true) throw new Error("The server did not confirm the save.");
+        return receipt;
+      });
+      setNeedsReload(true);
       try {
         await readDocument();
       } catch (reason) {
-        setEditorError(`Save confirmed. Unable to reload the current revision. ${message(reason)}`);
+        setEditorError(`Save confirmed. Unable to load the current revision. ${message(reason)}`);
       }
     } catch (reason) {
-      setEditorError(
-        `Save outcome is unknown. Reload the current revision before saving again. ${message(reason)}`,
-      );
+      const rejected = changeRejected(reason);
+      setNeedsReload(!rejected);
+      setEditorError(`${rejected ? REJECTED : UNKNOWN} ${message(reason)}`);
     } finally {
       editorRequest.current = false;
       setSaving(false);
@@ -133,16 +189,46 @@ export function ServicesPage({data, mutate, busy}) {
         hint="/var/lib/nas-control/services is the sole mutable lifecycle authority. Each application has its own file."
         actionLabel="Edit services"
         onAction={loadDocument}
-        actionDisabled={saving}
+        actionDisabled={saving || document !== null}
       />
+      {question ? (
+        <ConfirmDialog
+          title={question.title}
+          onConfirm={() => {
+            setQuestion(null);
+            question.action();
+          }}
+          onCancel={() => setQuestion(null)}
+        >
+          <p>{question.text}</p>
+        </ConfirmDialog>
+      ) : null}
+      {data?.managedServices?.error ? (
+        <Alert variant="danger" isInline title="Some application settings cannot be read">
+          {data.managedServices.error}
+        </Alert>
+      ) : null}
+      {document ? <p className="nas-muted">Close the editor to change modes here.</p> : null}
       {!document && editorError ? <Alert variant="danger" isInline title={editorError} /> : null}
       <Gallery hasGutter>
         {services.map((service) => (
           <GalleryItem key={service.id}>
             <ServiceCard
               service={service}
-              disabled={serviceBusy}
-              onMode={(serviceId, mode) => mutate(() => setManagedServiceMode(serviceId, mode))}
+              disabled={serviceBusy || document !== null}
+              onMode={(serviceId, mode) => {
+                const change = () =>
+                  mutate(() => setManagedServiceMode(serviceId, mode)).catch(() => {});
+                if (mode !== "off") {
+                  change();
+                  return;
+                }
+                setQuestion({
+                  title: `Turn off ${service.label || serviceId}?`,
+                  text: "It stops now, and nobody can use it until you turn it on again. Its data stays.",
+                  action: change,
+                });
+              }}
             />
           </GalleryItem>
         ))}
@@ -160,13 +246,23 @@ export function ServicesPage({data, mutate, busy}) {
             {editorError ? (
               <Alert variant={needsReload ? "warning" : "danger"} isInline title={editorError} />
             ) : null}
+            {file?.error ? (
+              <Alert variant="danger" isInline title={`${application}.yaml cannot be read`}>
+                {file.error}
+              </Alert>
+            ) : null}
+            {document.ignored?.length ? (
+              <Alert variant="warning" isInline title="Ignored files next to the application files">
+                {document.ignored.join(", ")}
+              </Alert>
+            ) : null}
             {document.split ? (
               <div className="nas-actions">
                 <FormSelect
                   aria-label="Application file"
                   value={application}
                   isDisabled={saving || needsReload}
-                  onChange={(_event, value) => showApplication(document, value)}
+                  onChange={(_event, value) => discarding(() => showApplication(document, value))}
                 >
                   {document.files.map((file) => (
                     <FormSelectOption
@@ -184,7 +280,7 @@ export function ServicesPage({data, mutate, busy}) {
                 />
                 <Button
                   variant="secondary"
-                  onClick={addApplication}
+                  onClick={() => discarding(addApplication)}
                   isDisabled={
                     saving ||
                     needsReload ||
@@ -193,6 +289,19 @@ export function ServicesPage({data, mutate, busy}) {
                   }
                 >
                   Add application
+                </Button>
+                <Button
+                  variant="danger"
+                  onClick={() =>
+                    setQuestion({
+                      title: `Delete ${application}.yaml?`,
+                      text: "Its services stop and disappear from the NAS. Their stored data stays, but the NAS forgets who may use it. To stop it for a while, turn it off instead.",
+                      action: removeApplication,
+                    })
+                  }
+                  isDisabled={saving || serviceBusy || needsReload || document.files.length === 1}
+                >
+                  Delete application
                 </Button>
               </div>
             ) : (
@@ -210,22 +319,32 @@ export function ServicesPage({data, mutate, busy}) {
               <Button
                 variant={editorMode === "form" ? "primary" : "secondary"}
                 onClick={() => setEditorMode("form")}
+                isDisabled={editorMode !== "form" && (dirty || !formValue)}
               >
                 Schema form
               </Button>
               <Button
                 variant={editorMode === "yaml" ? "primary" : "secondary"}
                 onClick={() => setEditorMode("yaml")}
+                isDisabled={editorMode !== "yaml" && dirty}
               >
                 Advanced YAML
               </Button>
+              {dirty ? (
+                <span className="nas-muted">Save or discard to change the view.</span>
+              ) : null}
             </div>
             {editorMode === "form" && formValue ? (
-              <SchemaEditor schema={document.schema} value={formValue} onChange={setFormValue} />
+              <SchemaEditor
+                schema={document.schema}
+                value={formValue}
+                onChange={edit(setFormValue)}
+              />
             ) : (
               <TextArea
                 value={yaml}
-                onChange={(_event, value) => setYaml(value)}
+                aria-label={`YAML of ${application}`}
+                onChange={(_event, value) => edit(setYaml)(value)}
                 rows={24}
                 resizeOrientation="vertical"
               />
@@ -243,12 +362,31 @@ export function ServicesPage({data, mutate, busy}) {
               >
                 Validate, save, and reconcile
               </Button>
-              {needsReload ? (
+              {editorError ? (
                 <Button variant="secondary" onClick={loadDocument} isDisabled={saving}>
-                  Reload current revision
+                  Load current revision
                 </Button>
               ) : null}
-              <Button variant="link" onClick={() => setDocument(null)} isDisabled={saving}>
+              {dirty ? (
+                <Button
+                  variant="secondary"
+                  onClick={() => showApplication(document, application)}
+                  isDisabled={saving}
+                >
+                  Discard edits
+                </Button>
+              ) : null}
+              <Button
+                variant="link"
+                onClick={() =>
+                  discarding(() => {
+                    setDocument(null);
+                    setDirty(false);
+                    setNeedsReload(false);
+                  })
+                }
+                isDisabled={saving}
+              >
                 Close
               </Button>
             </div>

@@ -1,8 +1,14 @@
-export const MODE_LABELS = {
+const MODE_LABELS = {
   off: "Off",
   "on-demand": "On demand",
   always: "Always on",
 };
+
+export function modeLabel(service, mode) {
+  // An enabled job runs on its schedule or when it is started.
+  if (mode === "always" && service?.workloadKind === "job") return "Enabled";
+  return MODE_LABELS[mode] || mode || "unknown";
+}
 
 export const LINK_LABELS = {
   identity: "Identity (Authentik)",
@@ -14,12 +20,29 @@ export const LINK_LABELS = {
   network: "Network and firewall",
   power: "Power",
   logs: "System logs",
-  softwareUpdates: "Software updates",
   terminal: "Terminal",
   scheduler: "Schedules",
 };
 
-export const HOST_OPERATIONS = [["protected-restart", "Restart protected services"]];
+// Jobs and pages of the appliance itself. Those whose unit is not installed
+// are not offered.
+const HOST_JOBS = [
+  ["nas-backups", "Back up now", "restic-backups-nas-boot-system.service"],
+  ["nas-backup-restore-verify", "Verify the latest backup", "nas-backup-restore-verify.service"],
+  ["nas-zfs-manual-snapshot", "Create a ZFS snapshot", "nas-zfs-manual-snapshot.service"],
+  ["nas-zfs-manual-scrub", "Start a ZFS scrub", "nas-zfs-manual-scrub.service"],
+  ["nas-zfs-replication", "Replicate ZFS now", "nas-syncoid.service"],
+];
+const HOST_PAGES = [
+  ["Grafana", "/metrics/", "grafana.service"],
+  ["VictoriaMetrics", "/victoriametrics/", "victoriametrics.service"],
+  ["Alerts", "/alerts/", "alertmanager.service"],
+  ["Notifications", "/notifications/", "ntfy-sh.service"],
+];
+
+function unitInstalled(data, unit) {
+  return data?.services?.[unit]?.loadState === "loaded";
+}
 
 export function managedServiceMap(data = {}) {
   const services = Array.isArray(data?.managedServices?.services)
@@ -55,6 +78,10 @@ export function revisionModel(update = {}) {
     branch: update.branch || "unknown",
     upstream: update.upstream || "not configured",
     divergence,
+    checked:
+      Number.isInteger(update.fetchedAt) && update.fetchedAt > 0
+        ? new Date(update.fetchedAt * 1000).toLocaleString()
+        : "never",
     checkout,
   };
 }
@@ -90,12 +117,28 @@ export function safeInternalPath(value) {
   return value;
 }
 
+// An application can have its own hostname, which the portal links to directly.
+function safeApplicationUrl(value) {
+  const path = safeInternalPath(value);
+  if (path || typeof value !== "string" || !value.startsWith("https://")) return path;
+  try {
+    const url = new URL(value);
+    return url.username || url.password ? null : url.href;
+  } catch (_error) {
+    return null;
+  }
+}
+
 export function staticLinks(data = {}) {
   const links =
     data?.links && typeof data.links === "object" && !Array.isArray(data.links) ? data.links : {};
+  const pages = HOST_PAGES.filter(([, , unit]) => unitInstalled(data, unit)).map(
+    ([label, url, unit]) => ({key: unit, label, url}),
+  );
   return Object.entries(links)
     .map(([key, url]) => ({key, label: LINK_LABELS[key] || key, url: safeInternalPath(url)}))
-    .filter((entry) => entry.url);
+    .filter((entry) => entry.url)
+    .concat(pages);
 }
 
 export function managedApplicationLinks(data = {}) {
@@ -107,12 +150,11 @@ export function managedApplicationLinks(data = {}) {
         typeof entry === "object" &&
         typeof entry.id === "string" &&
         typeof entry.label === "string" &&
-        typeof entry.url === "string" &&
-        safeInternalPath(entry.url),
+        safeApplicationUrl(entry.url),
     )
     .map((entry) => ({
       ...entry,
-      url: safeInternalPath(entry.url),
+      url: safeApplicationUrl(entry.url),
       category: typeof entry.category === "string" && entry.category ? entry.category : "Other",
       order: Number.isFinite(entry.order) ? entry.order : 0,
     }))
@@ -140,7 +182,6 @@ export function setupModel(data = {}) {
       planDigest: "",
       storage: {},
       accountCount: 0,
-      serviceCount: 0,
       destructiveRequired: false,
       journal: null,
     };
@@ -149,7 +190,7 @@ export function setupModel(data = {}) {
     setup.firstStart && typeof setup.firstStart === "object" ? setup.firstStart : {};
   const stateStatus = setup.setupState?.status;
   const status = firstStart.status || stateStatus || "unknown";
-  const complete = status === "complete" || status === "complete-unverified";
+  const complete = status === "complete";
   return {
     complete,
     verified: status === "complete",
@@ -161,11 +202,9 @@ export function setupModel(data = {}) {
     planDigest: firstStart.planDigest || setup.setupState?.planDigest || "",
     storage: firstStart.storage || {},
     accountCount: Number(firstStart.accountCount || 0),
-    serviceCount: Number(firstStart.serviceCount || 0),
     destructiveRequired: firstStart.requiresDestructiveConfirmation === true,
     journal:
       setup.setupJournal && typeof setup.setupJournal === "object" ? setup.setupJournal : null,
-    authorityHealth: firstStart.authorityHealth || null,
   };
 }
 
@@ -228,15 +267,40 @@ export function managedServiceOperationsBusy(data = {}) {
   return conflicts.some((item) => busy.has(item));
 }
 
+export function activeOperations(data = {}) {
+  const active = data?.operations?.active;
+  return (Array.isArray(active) ? active : []).map((entry) =>
+    String(entry?.action || entry?.diagnostic || "unknown operation"),
+  );
+}
+
+const UPDATE_UNIT = /^nas-update-(preview|sync|apply)\.service$/;
+
+export function failedUpdates(data = {}) {
+  return (Array.isArray(data?.failedUnits) ? data.failedUnits : [])
+    .map((line) =>
+      String(line)
+        .split(/\s+/)
+        .find((word) => UPDATE_UNIT.test(word)),
+    )
+    .filter(Boolean);
+}
+
 export function visibleOperations(data = {}) {
   const services = managedServiceMap(data);
   const jobs = Object.values(services)
     .filter(
       (service) =>
-        service?.managed === true && service?.workloadKind === "job" && service?.effective === true,
+        service?.workloadKind === "job" &&
+        ["managed", "effective", "verified", "available", "runtimeAvailable"].every(
+          (field) => service[field] === true,
+        ),
     )
     .map((service) => [service.id, service.label || service.id]);
-  return [...jobs, ...HOST_OPERATIONS];
+  const hostJobs = HOST_JOBS.filter(([, , unit]) => unitInstalled(data, unit)).map(
+    ([id, label]) => [id, label],
+  );
+  return [...hostJobs, ...jobs, ["protected-restart", "Restart protected services"]];
 }
 
 export function mib(bytes) {

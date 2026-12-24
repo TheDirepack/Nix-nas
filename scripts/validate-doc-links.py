@@ -16,7 +16,10 @@ SOURCES = [
     ROOT / "SECURITY.md",
     *sorted((ROOT / "docs/development").glob("*.md")),
     *sorted((ROOT / "docs/operator").glob("*.md")),
+    *sorted((ROOT / "docs/src").rglob("*.md")),
 ]
+# The installed handbook adds these pages at build time.
+GENERATED = (ROOT / "modules/nas/internal/documentation-tools.nix").read_text(encoding="utf-8")
 
 
 def main() -> int:
@@ -37,6 +40,8 @@ def main() -> int:
                 destination.relative_to(ROOT)
             except ValueError:
                 errors.append(f"{source.relative_to(ROOT)}: link escapes repository: {target}")
+                continue
+            if destination.parent == ROOT / "docs/src/reference" and destination.name in GENERATED:
                 continue
             if not destination.exists():
                 errors.append(f"{source.relative_to(ROOT)}: missing target: {target}")

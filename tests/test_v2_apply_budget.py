@@ -18,7 +18,7 @@ class ApplyBudgetTests(unittest.TestCase):
     def test_changed_authority_is_rejected_before_compilation(self):
         with tempfile.TemporaryDirectory() as raw:
             root = pathlib.Path(raw)
-            env, desired = apply_configuration(root, history=False)
+            env, desired = apply_configuration(root)
             packet = root / "budget.json"
             effective_path = pathlib.Path(env["NAS_V2_EFFECTIVE"])
             env["NAS_V2_APPLY_BUDGET"] = str(packet)
@@ -37,7 +37,7 @@ class ApplyBudgetTests(unittest.TestCase):
     def test_budget_race_preserves_newer_authority_and_history(self):
         with tempfile.TemporaryDirectory() as raw:
             root = pathlib.Path(raw)
-            env, desired = apply_configuration(root, history=True)
+            env, desired = apply_configuration(root)
             applied = native_apply(env)
             self.assertEqual(applied.returncode, 0, applied.stderr)
             command = ["git", "--git-dir", env["NAS_V2_HISTORY_REPOSITORY"], "rev-parse", "HEAD"]

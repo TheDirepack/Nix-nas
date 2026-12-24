@@ -3,9 +3,7 @@
 // these helpers only choose what the wizard shows.
 
 export const RECOVERY_STATUSES = new Set(['manual-recovery-required', 'journal-invalid']);
-// Running or pending journals belong to an active worker that resume reports.
-const STOPPED_JOURNAL_STATUSES = new Set(['failed', 'reconciled', 'manual-recovery-required']);
-const SUBMITTABLE_STATUSES = new Set(['ready', 'complete', 'complete-unverified']);
+const SUBMITTABLE_STATUSES = new Set(['ready', 'complete']);
 
 export const recoveryNotice = (plan) => {
   if (!plan || !RECOVERY_STATUSES.has(plan.status)) return null;
@@ -15,17 +13,22 @@ export const recoveryNotice = (plan) => {
   };
 };
 
+// Shown only when no job is tracked. A power loss leaves the journal "running"
+// although nothing runs.
 export const interruptedNotice = (plan) => {
   const journal = plan?.status === 'ready' ? plan.setupJournal : null;
-  if (!journal || typeof journal !== 'object' || !STOPPED_JOURNAL_STATUSES.has(journal.status)) return null;
+  if (!journal || typeof journal !== 'object' || !journal.status || journal.status === 'complete') return null;
   const step = journal.step ? ` at ${journal.step}` : '';
   return {
     title: 'Previous setup attempt did not finish',
     message:
       `The setup journal stopped${step} (${journal.status}). Running setup resumes it; ` +
-      'enter the same administrator and KeePassXC passwords as before.',
+      'enter the same administrator and KeePassXC passwords as before. To start over with other answers, run ' +
+      'sudo nas-setup abandon-first-run on the console; it refuses once storage or accounts were created.',
   };
 };
+
+export const isTerminalJob = (job) => job?.status === 'complete' || job?.status === 'failed';
 
 export const planProblem = (plan) => {
   if (!plan) return 'The storage plan has not loaded yet.';

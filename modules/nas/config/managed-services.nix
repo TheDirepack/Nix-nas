@@ -120,13 +120,13 @@ in
       requires = [
         "nas-managed-services-seed.service"
         "nas-zfs-mount-guard.service"
-      ] ++ lib.optional cfg.virtualization.enable "nas-containers-storage-check.service"
-        ++ lib.optional firewalldEnabled "firewalld.service";
+        "nas-containers-storage-check.service"
+      ] ++ lib.optional firewalldEnabled "firewalld.service";
       after = [
         "nas-managed-services-seed.service"
         "nas-zfs-mount-guard.service"
-      ] ++ lib.optional cfg.virtualization.enable "nas-containers-storage-check.service"
-        ++ lib.optional firewalldEnabled "firewalld.service"
+        "nas-containers-storage-check.service"
+      ] ++ lib.optional firewalldEnabled "firewalld.service"
         ++ lib.optional (nasInternal.hasNvidiaGpu && cfg.hardware.nvidia.containerToolkit)
           "nvidia-container-toolkit-cdi-generator.service";
       wants = lib.optional (nasInternal.hasNvidiaGpu && cfg.hardware.nvidia.containerToolkit)
@@ -138,10 +138,6 @@ in
         # reconcile after activating secrets, before publishing state.json.
         ConditionPathExists = [ "${nasInternal.secretRoot}/ready" ];
       };
-      # Nix passes the toolkit store path to the probe explicitly; this PATH
-      # entry and NAS_V2_NVIDIA_CTK_BIN keep a bare `nvidia-ctk` resolvable for
-      # manual runs without overriding the service's default PATH.
-      path = [ pkgs.nvidia-container-toolkit ];
       environment = {
         NAS_V2_DESIRED = desiredPath;
         NAS_V2_SCHEMA = schemaPath;
@@ -152,28 +148,31 @@ in
         NAS_V2_CADDY = caddyManagedPath;
         NAS_V2_SYSTEMD = systemdProjectionPath;
         NAS_V2_BACKUP_INVENTORY = backupInventoryPath;
-        NAS_V2_BACKUP_STAGING = cfg.backup.stagingPath;
         NAS_V2_RESTIC_PATHS = resticPathsPath;
         NAS_V2_FIREWALLD = firewalldProjectionPath;
-        NAS_V2_CADDY_BIN = "${pkgs.caddy}/bin/caddy";
+        NAS_V2_CADDY_BIN = "${config.services.caddy.package}/bin/caddy";
         NAS_V2_IDENTITY_HEADERS = "${v2Source}/nas_policy/identity-headers.json";
         NAS_V2_PROBE_POLICY = "${v2Source}/nas_policy/proxy-probes.caddy";
         NAS_V2_AUTHENTIK_UPSTREAM = "127.0.0.1:${toString authentikOutpostPort}";
         NAS_V2_AUTHENTIK_PATH = cfg.identity.authentikPath;
         NAS_V2_LAN_HOST = nasInternal.siteHost;
-        NAS_V2_NVIDIA_CTK_BIN = "${pkgs.nvidia-container-toolkit}/bin/nvidia-ctk";
         NAS_V2_SYSTEMD_ANALYZE_BIN = "${pkgs.systemd}/bin/systemd-analyze";
         NAS_V2_SYSTEMCTL_BIN = "${pkgs.systemd}/bin/systemctl";
-        NAS_V2_GO_BIN = "${nasInternal.nasV2}/bin/nas-v2";
+        # Generated units name this path. With a store path in them, every release
+        # would restart the virtual machines.
+        NAS_V2_RUNNER_BIN = "/run/current-system/sw/bin/nas-v2";
         NAS_V2_QUADLET_GENERATOR_BIN = "${pkgs.podman}/lib/systemd/system-generators/podman-system-generator";
         NAS_V2_PODMAN_BIN = "${pkgs.podman}/bin/podman";
-        NAS_V2_VIRSH_BIN = "${pkgs.libvirt}/bin/virsh";
-        NAS_V2_VIRT_XML_VALIDATE_BIN = "${pkgs.libvirt}/bin/virt-xml-validate";
         NAS_V2_LAN_ZONE = cfg.networking.firewall.zone;
         NAS_V2_FIREWALLD_ENABLED = if firewalldEnabled then "1" else "0";
         # Sealed generations must stay readable by the account group that
         # imports the managed Caddyfile; follow the configured Caddy group.
         NAS_V2_GENERATION_READER_GROUP = config.services.caddy.group;
+      } // lib.optionalAttrs cfg.virtualization.enable {
+        # The unit of a running VM keeps this path, also after an update has
+        # removed the libvirt that started it.
+        NAS_V2_VIRSH_BIN = "/run/current-system/sw/bin/virsh";
+        NAS_V2_VIRT_XML_VALIDATE_BIN = "${pkgs.libvirt}/bin/virt-xml-validate";
       };
       preStart = ''
         ${lib.escapeShellArgs platformProbeArgs}
@@ -196,7 +195,6 @@ in
           quadletRuntimePath
         ];
       };
-      environment.NAS_AUTHENTIK_OUTPOST_PORT = toString authentikOutpostPort;
     };
 
     systemd.paths.nas-managed-services-reconcile = {
@@ -220,7 +218,6 @@ in
         "nas-identity-sync.service"
         "nas-managed-services-reconcile.service"
       ];
-      environment.PYTHONPATH = "${v2Source}";
       serviceConfig = {
         Type = "oneshot";
         UMask = "0077";

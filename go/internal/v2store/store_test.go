@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -147,7 +148,7 @@ func TestDuplicateOwnersAreRejected(t *testing.T) {
 	}
 }
 
-func TestReadRejectsUnexpectedEntries(t *testing.T) {
+func TestReadIgnoresWhatIsNoApplicationFile(t *testing.T) {
 	for name, prepare := range map[string]func(string) error{
 		"wrong extension": func(d string) error { return os.WriteFile(filepath.Join(d, "b.yml"), nil, 0o600) },
 		"upper case":      func(d string) error { return os.WriteFile(filepath.Join(d, "B.yaml"), nil, 0o600) },
@@ -155,17 +156,19 @@ func TestReadRejectsUnexpectedEntries(t *testing.T) {
 		"directory":       func(d string) error { return os.Mkdir(filepath.Join(d, "b.yaml"), 0o700) },
 	} {
 		current := split(t, Files{"a.yaml": []byte("schemaVersion: 3\n")})
-		if err := os.WriteFile(filepath.Join(current.path, ".a.yaml.swp"), nil, 0o600); err != nil {
-			t.Fatal(err)
+		for _, other := range []string{".a.yaml.swp", "a.yaml.bak"} {
+			if err := os.WriteFile(filepath.Join(current.path, other), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
 		}
-		if _, err := Read(current.path); err != nil {
-			t.Fatalf("an editor file blocked the authority: %v", err)
+		if snapshot, err := Read(current.path); err != nil || !slices.Equal(snapshot.Ignored, []string{"a.yaml.bak"}) {
+			t.Fatalf("ignored %v: %v", snapshot.Ignored, err)
 		}
 		if err := prepare(current.path); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Read(current.path); err == nil {
-			t.Errorf("%s: accepted", name)
+		if snapshot, err := Read(current.path); err != nil || len(snapshot.Ignored) != 2 || !snapshot.Files.Equal(current.Files) {
+			t.Errorf("%s: read %+v, %v", name, snapshot, err)
 		}
 	}
 	link := filepath.Join(t.TempDir(), "services")
@@ -218,8 +221,64 @@ func TestOneFileEditKeepsTheDirectory(t *testing.T) {
 	}
 }
 
+func TestReplaceKeepsOtherFilesAndSkipsEqualContent(t *testing.T) {
+	current := split(t, Files{"a.yaml": []byte("schemaVersion: 3\n"), "b.yaml": []byte("schemaVersion: 3\n")})
+	same, err := current.Replace(current.Files)
+	if err != nil || !os.SameFile(current.info, same.info) {
+		t.Fatalf("equal content was published again: %v", err)
+	}
+	note := filepath.Join(current.path, "README")
+	if err := os.WriteFile(note, []byte("operator note"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := same.Replace(Files{"c.yaml": []byte("schemaVersion: 3\n")}); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(note); err != nil || string(data) != "operator note" {
+		t.Errorf("the note was lost: %v", err)
+	}
+}
+
 func TestSingleFileRevisionIsItsDigest(t *testing.T) {
 	if got := single(t, "").Revision(); got != "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" {
 		t.Fatal(got)
+	}
+}
+
+func TestEditKeepsCommentsOfUnchangedValues(t *testing.T) {
+	wanted, err := v2spec.Parse([]byte(monolith))
+	if err != nil {
+		t.Fatal(err)
+	}
+	services := wanted["services"].(map[string]any)
+	photos := services["photos"].(map[string]any)
+	photos["name"] = "Family photos"
+	photos["storage"] = photos["storage"].([]any)[:1]
+	photos["description"] = "New"
+	delete(services, "music")
+	edited, ok := Edit([]byte(monolith), wanted)
+	if !ok {
+		t.Fatal("not expressed")
+	}
+	for _, text := range []string{"# header", "# photos for the family", "name: Family photos", "description: New",
+		"- {credential: photos-key, use: file}"} {
+		if !strings.Contains(string(edited), text) {
+			t.Errorf("lost %q in\n%s", text, edited)
+		}
+	}
+	if strings.Contains(string(edited), "music") {
+		t.Errorf("kept a removed service:\n%s", edited)
+	}
+}
+
+func TestEditRefusesAChangeThroughASharedAnchor(t *testing.T) {
+	raw := []byte("schemaVersion: 3\nservices:\n  a: &shared {name: A}\n  b: *shared\n")
+	wanted, err := v2spec.Parse(raw)
+	if err != nil {
+		t.Skip("anchors are refused by the parser")
+	}
+	wanted["services"].(map[string]any)["a"] = map[string]any{"name": "Changed"}
+	if edited, ok := Edit(raw, wanted); ok {
+		t.Fatalf("accepted\n%s", edited)
 	}
 }

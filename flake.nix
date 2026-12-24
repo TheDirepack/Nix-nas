@@ -91,84 +91,12 @@
           };
         };
 
-      packages.x86_64-linux =
-        let
-          pkgs = mkPkgs "x86_64-linux";
-          vaultwardenBundle = pkgs.vaultwarden.override { dbBackend = "sqlite"; };
-          # The integration VM enables TFTP, which adds partftpy to the
-          # CopyParty runtime. Keep the exported core root aligned with the
-          # package used by the VM service rather than exporting an incomplete
-          # unconfigured CopyParty closure.
-          copypartyBundle = pkgs.copyparty.overridePythonAttrs (old: {
-            dependencies = old.dependencies ++ [ pkgs.python3Packages.partftpy ];
-          });
-          bundlePaths = with pkgs; {
-            core = [
-              bash
-              cacert
-              caddy
-              chromium
-              coreutils
-              curl
-              diffutils
-              findutils
-              gawk
-              git
-              gnugrep
-              gnused
-              iproute2
-              jq
-              keepassxc
-              linuxPackages.kernel
-              nodejs_26
-              openssh
-              procps
-              (python3.withPackages (pythonPackages: [ pythonPackages.selenium ]))
-              sanoid
-              smartmontools
-              pciutils
-              vim
-              skopeo
-              systemd
-              util-linux
-              zfs
-              copypartyBundle
-              chromedriver
-            ];
-            identity = [ authentik postgresql vaultwardenBundle syncthing ];
-            observability = [ grafana ntfy-sh ];
-            storage = [ restic sqlite cockpit-files cockpit-podman cockpit-zfs ];
-          };
-        in {
-          core = pkgs.buildEnv {
-            name = "nas-vm-bundle-core";
-            paths = bundlePaths.core;
-          };
-          identity = pkgs.buildEnv {
-            name = "nas-vm-bundle-identity";
-            paths = bundlePaths.identity;
-          };
-          observability = pkgs.buildEnv {
-            name = "nas-vm-bundle-observability";
-            paths = bundlePaths.observability;
-          };
-          storage = pkgs.buildEnv {
-            name = "nas-vm-bundle-storage";
-            paths = bundlePaths.storage;
-          };
-          vm-drivers = pkgs.buildEnv {
-            name = "nas-vm-bundle-vm-drivers";
-            paths = [ ];
-          };
-        };
-
       devShells.x86_64-linux.test =
         let pkgs = mkPkgs "x86_64-linux";
         in pkgs.mkShell {
           packages = [
             (pkgs.python3.withPackages (pythonPackages: with pythonPackages; [
               bandit
-              diceware
               django
               django-csp
               jsonschema
@@ -191,8 +119,6 @@
             pkgs.sqlite
             pkgs.systemd
           ];
-          buildInputs = [ pkgs.glib pkgs.json-glib ];
-          LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [ pkgs.systemd ];
           NAS_V2_QUADLET_GENERATOR_BIN = "${pkgs.podman}/lib/systemd/system-generators/podman-system-generator";
           shellHook = ''
             echo "NixOS NAS security and test tools are available." >&2
@@ -211,6 +137,7 @@
             gnutar
             jq
             libarchive
+            nodejs_26
             openssh
             python3
             qemu

@@ -39,6 +39,11 @@ func createDesiredFile(path string, raw []byte) error {
 	return syncArtifactDirectory(filepath.Dir(path))
 }
 
+// uncertainError marks a failure after the desired state may have changed.
+type uncertainError struct{ error }
+
+func (e uncertainError) Unwrap() error { return e.error }
+
 // changeDesiredState publishes a complete validated set of files. The revision
 // must be the one that the caller edited.
 func changeDesiredState(options offlineOptions, expected string, change func(v2store.Snapshot) (v2store.Files, error)) (map[string]any, error) {
@@ -68,6 +73,14 @@ func changeDesiredState(options offlineOptions, expected string, change func(v2s
 		return nil, err
 	}
 	effective, err := compileDocument(document, options, false)
+	if err == nil && options.platform != "" {
+		var units map[string]any
+		// A GPU that is absent now is reported by the apply.
+		units, err = compileAvailable(document, options, true, func(string, error) bool { return true })
+		if err == nil {
+			err = checkUnits(units, environmentOr("NAS_V2_APP_ROOT", v2spec.AppRoot))
+		}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("desired-state update is invalid: %w", err)
 	}
@@ -80,7 +93,7 @@ func changeDesiredState(options offlineOptions, expected string, change func(v2s
 		current, err = current.Replace(files)
 	}
 	if err != nil {
-		return nil, err
+		return nil, uncertainError{err}
 	}
 	return map[string]any{"ok": true, "authority": path, "revision": current.Revision(),
 		"schemaVersion": effective["schemaVersion"], "services": len(statusMap(effective["services"]))}, nil
@@ -281,13 +294,22 @@ func replaceDesiredInput(input io.Reader, options offlineOptions, request docume
 	if err != nil {
 		return nil, err
 	}
+	// JSON carries no comments, so apply its values to the YAML that is there.
+	render := func(previous []byte) []byte {
+		if request.json && previous != nil {
+			if edited, ok := v2store.Edit(previous, document); ok {
+				return edited
+			}
+		}
+		return raw
+	}
 	return changeDesiredState(options, request.revision, func(current v2store.Snapshot) (v2store.Files, error) {
 		single := v2store.SingleName(options.spec)
 		if !current.Split {
 			if request.application != "" && request.application+".yaml" != single {
 				return nil, errors.New("the desired state is one file; split it before editing application files")
 			}
-			return v2store.Files{single: raw}, nil
+			return v2store.Files{single: render(current.Files[single])}, nil
 		}
 		if request.application == "" {
 			if !request.json {
@@ -300,7 +322,7 @@ func replaceDesiredInput(input io.Reader, options offlineOptions, request docume
 			return nil, err
 		}
 		files := maps.Clone(current.Files)
-		files[name] = raw
+		files[name] = render(files[name])
 		return files, nil
 	})
 }
@@ -328,7 +350,7 @@ func runEditor(args []string, input io.Reader, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("editor", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	var options offlineOptions
-	flags.StringVar(&options.spec, "authority", v2store.DefaultPath, "desired-state authority")
+	flags.StringVar(&options.spec, "authority", v2request.DefaultAuthority, "desired-state authority")
 	flags.StringVar(&options.schema, "schema", "/etc/nas-control/managed-services-v3.schema.json", "V3 schema path")
 	flags.StringVar(&options.platform, "platform", "", "platform capability file")
 	expected := flags.String("revision", "", "expected authority SHA-256")

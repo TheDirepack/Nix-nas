@@ -34,7 +34,7 @@ const (
 )
 
 // RecordNames are the backup units whose runs are recorded.
-var RecordNames = []string{"backup", "restore-verify"}
+var RecordNames = []string{"backup", "restore-verify", "replication"}
 
 // Error reports an unusable backup policy, repository reference or record name.
 type Error struct{ Message string }
@@ -45,10 +45,10 @@ func fail(message string) *Error { return &Error{Message: message} }
 
 // Policy is the validated runtime policy written by modules/nas/internal/backup-policy.nix.
 type Policy struct {
-	Enabled                 bool
-	AllowSamePoolRepository bool
-	Replication             bool
-	RestoreVerification     bool
+	Enabled             bool
+	RestoreVerification bool
+	// ReplicationTarget is empty when ZFS replication is disabled.
+	ReplicationTarget string
 	// RepositoryFile is the zero Abs when the repository is the local one.
 	RepositoryFile  syspath.Abs
 	ZFSPool         string
@@ -59,17 +59,16 @@ type Policy struct {
 
 // policyFile is the wire form: every field is required and has one type.
 type policyFile struct {
-	SchemaVersion           *int    `json:"schemaVersion"`
-	Enabled                 *bool   `json:"enabled"`
-	AllowSamePoolRepository *bool   `json:"allowSamePoolRepository"`
-	Replication             *bool   `json:"replication"`
-	RestoreVerification     *bool   `json:"restoreVerification"`
-	RepositorySource        *string `json:"repositorySource"`
-	RepositoryFile          *string `json:"repositoryFile"`
-	ZFSPool                 *string `json:"zfsPool"`
-	ZFSRoot                 *string `json:"zfsRoot"`
-	LocalRepository         *string `json:"localRepository"`
-	RecordDirectory         *string `json:"recordDirectory"`
+	SchemaVersion       *int    `json:"schemaVersion"`
+	Enabled             *bool   `json:"enabled"`
+	ReplicationTarget   *string `json:"replicationTarget"`
+	RestoreVerification *bool   `json:"restoreVerification"`
+	RepositorySource    *string `json:"repositorySource"`
+	RepositoryFile      *string `json:"repositoryFile"`
+	ZFSPool             *string `json:"zfsPool"`
+	ZFSRoot             *string `json:"zfsRoot"`
+	LocalRepository     *string `json:"localRepository"`
+	RecordDirectory     *string `json:"recordDirectory"`
 }
 
 // readBounded reads at most limit bytes of valid UTF-8 from path.
@@ -117,10 +116,8 @@ func LoadPolicy(path string) (*Policy, error) {
 		value  *bool
 		target *bool
 	}{
-		"enabled":                 {file.Enabled, &policy.Enabled},
-		"allowSamePoolRepository": {file.AllowSamePoolRepository, &policy.AllowSamePoolRepository},
-		"replication":             {file.Replication, &policy.Replication},
-		"restoreVerification":     {file.RestoreVerification, &policy.RestoreVerification},
+		"enabled":             {file.Enabled, &policy.Enabled},
+		"restoreVerification": {file.RestoreVerification, &policy.RestoreVerification},
 	} {
 		if field.value == nil {
 			return nil, fail("Backup policy field " + key + " must be a boolean")
@@ -131,6 +128,10 @@ func LoadPolicy(path string) (*Policy, error) {
 		return nil, fail("Backup policy field zfsPool must be a ZFS pool name")
 	}
 	policy.ZFSPool = *file.ZFSPool
+	if file.ReplicationTarget == nil {
+		return nil, fail("Backup policy field replicationTarget must be a string")
+	}
+	policy.ReplicationTarget = *file.ReplicationTarget
 	for key, field := range map[string]struct {
 		value  *string
 		target *syspath.Abs
@@ -214,4 +215,14 @@ func RepositoryFingerprint(policy *Policy) (string, bool) {
 	}
 	sum := sha256.Sum256([]byte("nas-backup-repository\x00" + policy.source() + "\x00" + reference))
 	return hex.EncodeToString(sum[:]), true
+}
+
+// destinationFingerprint identifies where the named unit writes, so that a
+// result recorded for another destination does not count for this one.
+func destinationFingerprint(policy *Policy, name string) (string, bool) {
+	if name != "replication" {
+		return RepositoryFingerprint(policy)
+	}
+	sum := sha256.Sum256([]byte("nas-replication-target\x00" + policy.ReplicationTarget))
+	return hex.EncodeToString(sum[:]), policy.ReplicationTarget != ""
 }

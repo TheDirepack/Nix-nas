@@ -2,9 +2,8 @@ args:
 let
   inherit (args)
     authentikPort
-    caddyCaExportPath
+    caddyInternalCaPath
     cfg
-    cockpitPort
     config
     siteHost
     lib
@@ -56,6 +55,8 @@ let
     runtimeInputs = [
       pkgs.coreutils
       pkgs.curl
+      pkgs.systemd
+      pkgs.util-linux
     ];
     text = ''
       set -euo pipefail
@@ -68,8 +69,30 @@ let
       password_file=/run/nas-secrets/observability/ntfy-admin-password
       topic_file=/run/nas-secrets/observability/ntfy-topic
 
+      # Every alert waits in the queue until ntfy accepted it.
+      queue=/var/lib/nas-alert
+      install -d -m 0700 "$queue"
+      if [[ "''${1:-}" != --flush ]]; then
+        entry="$(mktemp "$queue/$(date +%s%N).XXXXXX")"
+        printf '%s\n%s (at %s)' "$title" "$body" "$(date '+%F %T')" > "$entry"
+        mv -- "$entry" "$entry.pending"
+      fi
+      exec 9>"$queue/lock"
+      flock 9
+      shopt -s nullglob
+      queued=("$queue"/*.pending)
+      # A NAS that nobody unlocks must not fill the system disk. The oldest
+      # alerts name the cause and the newest the current state.
+      excess=$(( ''${#queued[@]} - 500 ))
+      if (( excess > 0 )); then
+        echo "The alert queue is full; $excess alerts from its middle are dropped." >&2
+        rm -f -- "''${queued[@]:250:excess}"
+        queued=("''${queued[@]:0:250}" "''${queued[@]:250+excess}")
+      fi
+
       if [[ ! -r "$password_file" || ! -r "$topic_file" ]]; then
-        echo "ntfy runtime credentials are unavailable; alert was not sent." >&2
+        # nas-alert-pending runs when ntfy starts after the unlock.
+        echo "The NAS is locked; the alert is sent after the unlock." >&2
         exit 0
       fi
 
@@ -77,8 +100,11 @@ let
       topic="$(cat "$topic_file")"
       [[ -n "$password" && -n "$topic" ]] || {
         echo "ntfy runtime credentials are empty; alert was not sent." >&2
-        exit 0
+        exit 1
       }
+      # curl reads a quoted value with backslash escapes.
+      password="''${password//\\/\\\\}"
+      password="''${password//\"/\\\"}"
 
       curl_config="$(mktemp /run/nas-alert-curl.XXXXXX)"
       cleanup() {
@@ -90,43 +116,32 @@ let
       cat > "$curl_config" <<CURL_CONFIG
 url = "http://127.0.0.1:${toString cfg.observability.ntfy.port}/$topic"
 user = "admin:$password"
-fail
+output = "/dev/null"
+write-out = "%{http_code}"
 silent
 show-error
 max-time = 15
 CURL_CONFIG
-      printf '%s' "$body" | curl --config "$curl_config" \
-        --header "Title: $title" \
-        --header "Tags: warning" \
-        --data-binary @-
-    '';
-  };
-
-  nasPreflight = pkgs.writeShellApplication {
-    name = "nas-preflight";
-    excludeShellChecks = [ "SC2015" "SC2016" ];
-    runtimeInputs = [
-      pkgs.bash
-      pkgs.coreutils
-      pkgs.diffutils
-      pkgs.findutils
-      pkgs.gawk
-      pkgs.git
-      pkgs.gnugrep
-      pkgs.gnused
-      pkgs.iproute2
-      pkgs.jq
-      pkgs.nix
-      pkgs.nixos-rebuild-ng
-      pkgs.skopeo
-      pkgs.systemd
-      pkgs.util-linux
-      pkgs.zfs
-    ];
-    text = ''
-      export NAS_CONFIG_DIR=${lib.escapeShellArg cfg.configurationDir}
-      export NAS_PREFLIGHT_INSTALLED=1
-      ${builtins.readFile ../../../scripts/preflight.sh}
+      for pending in "''${queued[@]}"; do
+        IFS= read -r title < "$pending"
+        status="$(tail -n +2 "$pending" | curl --config "$curl_config" \
+          --header "Title: $title" \
+          --header "Tags: warning" \
+          --data-binary @-)" || status=000
+        case "$status" in
+          2??) ;;
+          400 | 413 | 422)
+            # ntfy never accepts this message, and it must not hold back the others.
+            echo "ntfy refused an alert (HTTP $status): $title" >&2
+            ;;
+          *)
+            echo "ntfy did not accept the alert (HTTP $status); it stays queued." >&2
+            [[ "''${1:-}" == --flush ]] || systemctl start --no-block nas-alert-pending.service
+            exit 1
+            ;;
+        esac
+        rm -f -- "$pending"
+      done
     '';
   };
 
@@ -169,8 +184,7 @@ CURL_CONFIG
       export NAS_CONFIG_DIR=${lib.escapeShellArg cfg.configurationDir}
       export NAS_AUTHENTIK_PORT=${toString authentikPort}
       export NAS_AUTHENTIK_PATH=${lib.escapeShellArg cfg.identity.authentikPath}
-      export NAS_CADDY_CA_FILE=${lib.escapeShellArg caddyCaExportPath}
-      export NAS_COCKPIT_PORT=${toString cockpitPort}
+      export NAS_CADDY_CA_FILE=${lib.escapeShellArg caddyInternalCaPath}
       export NAS_FIREWALL_ENABLED=${if cfg.networking.enable && cfg.networking.firewall.enable then "1" else "0"}
       export NAS_FIREWALL_ZONE=${lib.escapeShellArg cfg.networking.firewall.zone}
       export NAS_LAN_HOST=${lib.escapeShellArg siteHost}
@@ -188,7 +202,6 @@ in
     sanoidTemplateText
     sanoidMonitorConfig
     nasAlert
-    nasPreflight
     nasUpdate
     updateExternalProbeJson
   ;

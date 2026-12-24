@@ -185,49 +185,6 @@ func AcknowledgeManualRecovery(path, workflow, note string) (*OperationJournal, 
 	return journal, journal.Save()
 }
 
-// CompleteVerifiedRecoveryStep marks the failed step of a
-// manual-recovery-required journal complete after the operator verified it.
-// A non-empty replacementFingerprint replaces the journal's fingerprint.
-func CompleteVerifiedRecoveryStep(path, workflow, fingerprint, step string, result any, replacementFingerprint string) (*OperationJournal, error) {
-	existing, err := LoadJSON(path)
-	if err != nil {
-		return nil, err
-	}
-	steps, _ := existing["steps"].(map[string]any)
-	record, isRecord := steps[step].(map[string]any)
-	switch opjournalrule.DecideRecover(
-		existing != nil,
-		existing != nil && nascommon.EqualsInt(existing["schemaVersion"], SchemaVersion),
-		existing != nil && existing["workflow"] == workflow,
-		existing != nil && existing["fingerprint"] == fingerprint,
-		existing != nil && existing["status"] == "manual-recovery-required" && existing["currentStep"] == step &&
-			isRecord && record["status"] == "failed",
-	) {
-	case opjournalrule.RecoverMissing:
-		return nil, journalErrorf("No operation journal exists: %s", path)
-	case opjournalrule.RecoverForeign:
-		return nil, journalErrorf("Another operation requires reconciliation: %s", path)
-	case opjournalrule.RecoverDiffers:
-		return nil, journalErrorf("A different %s operation is incomplete; reconcile %s before retrying and do not delete it", workflow, path)
-	case opjournalrule.RecoverNotAwaiting:
-		return nil, journalErrorf("%s is not awaiting verified recovery of %s: %s", workflow, step, path)
-	case opjournalrule.RecoverAllowed:
-	}
-	now := nowUnix()
-	record["status"] = "complete"
-	record["completedAt"] = now
-	record["result"] = journalValue(result)
-	delete(record, "error")
-	existing["currentStep"] = nil
-	existing["status"] = "reconciled"
-	if replacementFingerprint != "" {
-		existing["fingerprint"] = replacementFingerprint
-	}
-	existing["verifiedRecoveryAt"] = now
-	journal := &OperationJournal{path, existing}
-	return journal, journal.Save()
-}
-
 // Save stamps updatedAt and atomically writes the journal with mode 0600.
 func (j *OperationJournal) Save() error {
 	j.Value["updatedAt"] = nowUnix()
@@ -330,6 +287,16 @@ func (j *OperationJournal) Fail(message string, manualRecovery bool) error {
 	j.Value["status"] = failureStatus(manualRecovery)
 	j.Value["error"] = journalValue(message)
 	j.Value["failedAt"] = nowUnix()
+	return j.Save()
+}
+
+// Cancel ends the operation without a result and persists. Like a complete
+// journal it never resumes, so any password verifier is dropped.
+func (j *OperationJournal) Cancel() error {
+	delete(j.Value, "passwordVerifier")
+	j.Value["status"] = "cancelled"
+	j.Value["cancelledAt"] = nowUnix()
+	j.Value["currentStep"] = nil
 	return j.Save()
 }
 

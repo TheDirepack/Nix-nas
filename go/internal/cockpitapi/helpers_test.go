@@ -126,9 +126,6 @@ func newTestEnv(t *testing.T) *testEnv {
 		return oplock.OperationReservation{Action: action, Classes: classes, Token: strings.Repeat("r", 32)}, nil
 	}
 	app.CancelReservation = func(string) error { return nil }
-	app.WithOperation = func(_ string, _ []string, fn func(oplock.ActiveOperation) error) error {
-		return fn(oplock.ActiveOperation{CoordinationToken: "coord-token"})
-	}
 	app.Hostname = func() (string, error) { return "nas-host", nil }
 	app.BackupStatus = func() (json.RawMessage, error) { return json.RawMessage(`{"ok":true}`), nil }
 	return env

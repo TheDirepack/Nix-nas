@@ -6,7 +6,7 @@ import (
 )
 
 func planWith(accounts string, extra ...string) string {
-	body := `{"schemaVersion": 1, "accounts": [` + accounts + `], "deactivateMissingManagedAccounts": false`
+	body := `{"schemaVersion": 1, "accounts": [` + accounts + `]`
 	for _, field := range extra {
 		body += ", " + field
 	}
@@ -36,7 +36,7 @@ func TestParseAccountPlanAcceptsAWellFormedPlan(t *testing.T) {
 	noError(t, err)
 	account := plan.Accounts[0]
 	if account.Username != uname("alice") || account.Name != "Alice" || !account.Active || !account.Roles.Has(RoleUser()) ||
-		account.Password != nil || plan.DeactivateMissing {
+		account.Password != nil {
 		t.Fatalf("plan = %+v", plan)
 	}
 }
@@ -45,14 +45,12 @@ func TestParseAccountPlanRejectsLooseInput(t *testing.T) {
 	cases := map[string]string{
 		"not an object":            `[]`,
 		"unknown plan field":       planWith(accountJSON(), `"extra": 1`),
-		"missing schema version":   `{"accounts": [], "deactivateMissingManagedAccounts": false}`,
-		"float schema version":     `{"schemaVersion": 1.0, "accounts": [], "deactivateMissingManagedAccounts": false}`,
-		"schema version 2":         `{"schemaVersion": 2, "accounts": [], "deactivateMissingManagedAccounts": false}`,
-		"bool schema version":      `{"schemaVersion": true, "accounts": [], "deactivateMissingManagedAccounts": false}`,
-		"missing accounts":         `{"schemaVersion": 1, "deactivateMissingManagedAccounts": false}`,
-		"missing deactivate flag":  `{"schemaVersion": 1, "accounts": []}`,
-		"accounts is an object":    `{"schemaVersion": 1, "accounts": {}, "deactivateMissingManagedAccounts": false}`,
-		"string deactivate flag":   `{"schemaVersion": 1, "accounts": [], "deactivateMissingManagedAccounts": "no"}`,
+		"missing schema version":   `{"accounts": []}`,
+		"float schema version":     `{"schemaVersion": 1.0, "accounts": []}`,
+		"schema version 2":         `{"schemaVersion": 2, "accounts": []}`,
+		"bool schema version":      `{"schemaVersion": true, "accounts": []}`,
+		"missing accounts":         `{"schemaVersion": 1}`,
+		"accounts is an object":    `{"schemaVersion": 1, "accounts": {}}`,
 		"trailing data":            planWith(accountJSON()) + ` {}`,
 		"account is null":          planWith(`null`),
 		"account is a string":      planWith(`"alice"`),
@@ -70,7 +68,6 @@ func TestParseAccountPlanRejectsLooseInput(t *testing.T) {
 		"outpost account":          planWith(accountJSON(`username="ak-outpost-1"`)),
 		"empty name":               planWith(accountJSON(`name="  "`)),
 		"null name":                planWith(accountJSON(`name=null`)),
-		"empty email":              planWith(accountJSON(`email=""`)),
 		"string active":            planWith(accountJSON(`active="yes"`)),
 		"number active":            planWith(accountJSON(`active=1`)),
 		"groups is a string":       planWith(accountJSON(`groups="nas_users"`)),
@@ -125,24 +122,6 @@ func TestParseAccountPlanRoleTransitions(t *testing.T) {
 		if got := strings.Join(role(tc.fields...), " "); got != tc.want {
 			t.Errorf("%v: roles = %q, want %q", tc.fields, got, tc.want)
 		}
-	}
-}
-
-func TestAccountPlanFingerprintIgnoresPasswordsButNotContent(t *testing.T) {
-	fingerprint := func(fields ...string) string {
-		plan, err := ParseAccountPlan([]byte(planWith(accountJSON(fields...))))
-		noError(t, err)
-		return plan.Fingerprint()
-	}
-	one, two, none := fingerprint(`password="one"`), fingerprint(`password="two"`), fingerprint()
-	if one != two || one == none || len(one) != 64 {
-		t.Fatalf("fingerprints %s %s %s", one, two, none)
-	}
-	if fingerprint(`name="Other"`) == none || fingerprint(`attributes={"a": 1}`) == none {
-		t.Fatal("fingerprint ignored plan content")
-	}
-	if fingerprint(`attributes={"a": 1, "b": 2}`) != fingerprint(`attributes={"b": 2, "a": 1}`) {
-		t.Fatal("fingerprint depends on key order")
 	}
 }
 

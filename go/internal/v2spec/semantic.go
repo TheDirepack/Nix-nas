@@ -95,9 +95,15 @@ func checkHostPath(root, value, location string) error {
 // protectedRoots hold the operating system, the secrets and the authority of
 // the control plane. A workload that can write there is root.
 var protectedRoots = []string{
-	"/boot", "/dev", "/etc", "/nix", "/proc", "/root", "/run", "/sys",
-	"/var/lib/nas-control", "/var/lib/nas-control-plane",
+	"/boot", "/dev", "/etc", "/nix", "/proc", "/root", "/run", "/sys", "/usr", "/bin",
+	"/var/lib/authentik", "/var/lib/caddy", "/var/lib/containers", "/var/lib/libvirt", "/var/lib/nixos",
+	"/var/lib/nas-backup", "/var/lib/nas-control", "/var/lib/nas-control-plane", "/var/lib/nas-secrets",
+	"/var/lib/nas-setup", "/var/lib/nas-update", "/var/lib/postgresql", "/var/lib/systemd",
 }
+
+// dumpRoot is the default nas.backup.stagingPath. An application writes the dump
+// for a native-dump backup into a directory of its own below it.
+const dumpRoot = "/var/lib/nas-backup/staging"
 
 // CheckWorkloadPath refuses a host path that lies in a protected directory or
 // contains one, by its spelling and after symbolic links are followed.
@@ -105,6 +111,9 @@ func CheckWorkloadPath(path string) error {
 	resolved, err := ResolveExisting(path)
 	if err != nil {
 		return err
+	}
+	if resolved != dumpRoot && beneath(dumpRoot, resolved) {
+		return nil
 	}
 	roots := slices.Clone(protectedRoots)
 	for _, root := range protectedRoots {
@@ -172,6 +181,10 @@ func checkImage(runtime object, location string) error {
 
 func validateRuntime(id string, runtime object) error {
 	location := "$.services." + id + ".runtime"
+	// Cockpit starts a job by its ID, and the appliance's own jobs use these.
+	if id == "protected-restart" || strings.HasPrefix(id, "nas-") {
+		return policyError("service-id", "$.services."+id, "the prefix nas- and the name protected-restart belong to the appliance")
+	}
 	root := filepath.Join(AppRoot, id)
 	switch runtime["type"] {
 	case "vm", "quadlet", "compose":
@@ -298,6 +311,10 @@ func validateAttachments(location string, service, resources, credentials object
 		if err != nil {
 			return err
 		}
+		// Each container of a Compose application has its own file system.
+		if target, _ := attachment["target"].(string); target != "" {
+			mount = target + ":" + mount
+		}
 		switch v2service.Attach(runtime, mounts, mount, attachment["target"] != nil, attachment["mountTag"] != nil) {
 		case v2service.AttachOK: // the mount is accepted
 		case v2service.AttachConflict:
@@ -350,6 +367,20 @@ func validateAttachments(location string, service, resources, credentials object
 	return nil
 }
 
+// requireCapabilities checks an enabled service. A disabled one may name
+// hardware that is no longer present.
+func requireCapabilities(location string, service object, platform map[string]bool) error {
+	if platform == nil || service["enabled"] == false {
+		return nil
+	}
+	for _, value := range items(service, "requiresCapabilities") {
+		if capability := value.(string); !platform[capability] {
+			return documentError("platform-capability", location+".requiresCapabilities", fmt.Errorf("unavailable platform capability %q", capability))
+		}
+	}
+	return nil
+}
+
 func validateSemantics(document object, platform map[string]bool) error {
 	resources, credentials := document["storageResources"].(object), document["credentials"].(object)
 	if err := validateResources(resources, credentials); err != nil {
@@ -374,12 +405,8 @@ func validateSemantics(document object, platform map[string]bool) error {
 		if err := validateWorkload(location+".workload", service["workload"].(object), runtime["type"].(string)); err != nil {
 			return err
 		}
-		if platform != nil {
-			for _, value := range items(service, "requiresCapabilities") {
-				if capability := value.(string); !platform[capability] {
-					return documentError("platform-capability", location+".requiresCapabilities", fmt.Errorf("unavailable platform capability %q", capability))
-				}
-			}
+		if err := requireCapabilities(location, service, platform); err != nil {
+			return err
 		}
 		if err := validateServicePolicy(location, service, profiles); err != nil {
 			return err

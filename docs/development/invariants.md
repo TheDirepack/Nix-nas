@@ -7,6 +7,7 @@
 - KeePassXC owns machine secrets. Its database password is operator input and is never persisted by the project.
 - CopyParty owns volumes, paths, ACLs, flags, quotas, share links, WebDAV, and file policy.
 - Syncthing owns its runtime configuration; the reconciler modifies only reserved `nas-*` objects.
+- Only applications are V2 services. The appliance's own services, timers and administrator pages are plain NixOS configuration; V2 refuses to adopt their units or claim their paths.
 - The V2 desired state, one YAML file per application in `/var/lib/nas-control/services/`, owns application lifecycle mode and on-demand idle timestamps (seed-once, then YAML/Cockpit is authority; Nix never regenerates it).
 
 Do not introduce another account database, share database, secret database, or mutable desired-state database. `JSON Schema` at `/etc/nas-control/managed-services-v3.schema.json` is the sole structural/UI contract.
@@ -34,7 +35,7 @@ An Authentik administrator is not automatically a Linux/PAM administrator. Brows
 - Cockpit privileged actions use a fixed allow-list and validated arguments.
 - Caddy's admin API listens only on a Unix socket in a caddy-only runtime directory, never on TCP.
 - The browser front door is one hostname (`nas.identity.publicHost`) with each interface under its own path. Additional names exist only as explicit V2 `hostname` routes.
-- Cockpit's root bridge is reachable only through the platform V2 route at `/cockpit` with the Cockpit admin capability. The V2 compiler rejects every other route to its socket and every other route under `/cockpit`; cockpit-ws accepts only the site origin and never binds TCP.
+- Cockpit's root bridge is reachable only through the appliance's own Caddy page at `/cockpit`, for members of `nas_admin`. The V2 compiler rejects every route to its socket and every route under `/cockpit`; cockpit-ws accepts only the site origin and never binds TCP.
 - Listeners whose answers or clients are trusted by source address stay out of reach of other local users: forward-auth and Authentik bind ports below 1024, and the `nas-loopback-guard` nftables table limits who may connect to credential-less loopback admin APIs.
 - Direct OCI and Quadlet services default to an isolated Podman network; a host-network container is trusted like a local root process and must be requested explicitly.
 
@@ -58,7 +59,7 @@ An Authentik administrator is not automatically a Linux/PAM administrator. Brows
 - Permanent human home directories and user/application data belong on the managed ZFS partition. Temporary first-start Linux home data is retired with the bootstrap identity.
 - New pool creation requires explicit destructive opt-in and exact confirmation of every unique block device. Mounted devices, swap devices, and their backing parents or active holders must be rejected before wiping or pool creation.
 - Dataset mount guards must verify the exact dataset and mountpoint before protected services start.
-- Snapshot restore creates a safety snapshot first.
+- A snapshot rollback in Cockpit destroys newer data. Afterwards the `zfs` wrapper creates a snapshot that marks what was restored; it is not a copy of the lost data.
 - Same-pool Restic is boot/appliance recovery, not independent whole-pool backup.
 - Native backup artifacts are confined to `nas.backup.stagingPath` in directories derived from resource identities. The backup runtime rejects paths outside that root and symlinked artifact directories. It removes stale artifacts before preparation, records each prepared directory in runtime state, and cleans it up on normal and partial-prepare failure paths.
 

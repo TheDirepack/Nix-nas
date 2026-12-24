@@ -16,12 +16,13 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/backupstatus"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/nasstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2store"
+	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 )
 
 // Status is the outcome of one check.
@@ -55,6 +56,9 @@ func (c Check) remediation(text string) Check { c.Remediation = &text; return c 
 type Config struct {
 	VersionFile      string
 	SetupState       string
+	UpdateRecovery   string
+	Pool             string
+	Dataset          string
 	SetupJournal     string
 	FirstStart       string
 	ManagedSpec      string
@@ -87,9 +91,12 @@ func ConfigFromEnv(getenv Getenv) (Config, error) {
 	return Config{
 		VersionFile:      pick("NAS_VERSION_FILE", "VERSION"),
 		SetupState:       pick("NAS_SETUP_STATE", "/var/lib/nas-setup/state.json"),
+		UpdateRecovery:   pick("NAS_UPDATE_RECOVERY", "/var/lib/nas-update/manual-recovery-required.json"),
+		Pool:             pick("NAS_ZFS_POOL", ""),
+		Dataset:          pick("NAS_ZFS_DATASET", ""),
 		SetupJournal:     pick("NAS_SETUP_JOURNAL", "/var/lib/nas-setup/first-run-journal.json"),
 		FirstStart:       pick("NAS_FIRST_START_STATUS", "/var/lib/nas-first-start/status.json"),
-		ManagedSpec:      pick("NAS_V2_SPEC", v2store.DefaultPath),
+		ManagedSpec:      pick("NAS_V2_SPEC", v2request.DefaultAuthority),
 		ManagedSchema:    pick("NAS_V2_SCHEMA", "/etc/nas-control/managed-services-v3.schema.json"),
 		Platform:         pick("NAS_V2_PLATFORM", "/run/nas-control/platform-capabilities.json"),
 		PlatformFallback: "/etc/nas-control/platform-capabilities.json",
@@ -108,6 +115,8 @@ type Doctor struct {
 	run            func(argv []string, input string, timeout time.Duration) (nascommon.CommandResult, error)
 	operationState func() (oplock.State, error)
 	operationRoot  func() string
+	backup         func() backupstatus.Status
+	freePercent    func(path string) (uint64, error)
 	now            func() time.Time
 }
 
@@ -118,6 +127,8 @@ func New(cfg Config) *Doctor {
 		run:            runWithInput,
 		operationState: oplock.OperationState,
 		operationRoot:  func() string { return oplock.OperationRoot },
+		backup:         backupstatus.StatusFromEnvironment,
+		freePercent:    freePercent,
 		now:            time.Now,
 	}
 }
@@ -192,10 +203,10 @@ func (d *Doctor) setupChecks() []Check {
 				detail = *journal.Error
 			}
 			checks = append(checks, check("setup.journal", Critical, "First-start requires manual recovery").detail(detail).
-				remediation("Use nas-setup status and reconcile-first-run before retrying"))
+				remediation("Use sudo nas-setup status and sudo nas-setup reconcile-first-run before retrying"))
 		case "failed":
 			checks = append(checks, check("setup.journal", Warning, "First-start journal records a failed attempt").detail(failure))
-		case "running", "prepared":
+		case "running", "prepared", "cancelled":
 			checks = append(checks, check("setup.journal", Info, "First-start journal is "+journalStatus))
 		case "complete":
 			checks = append(checks, check("setup.journal", OK, "First-start journal is committed"))
@@ -208,13 +219,10 @@ func (d *Doctor) setupChecks() []Check {
 	case state != nil:
 		stateStatus = state.Status
 		switch {
-		case stateStatus == "complete" || stateStatus == "complete-unverified":
+		case stateStatus == "complete":
 			switch {
 			case state.PlanDigest == nil || !setuprule.ValidDigest(*state.PlanDigest):
 				checks = append(checks, check("setup.state", Critical, "Completed setup state has no valid plan digest"))
-			case stateStatus == "complete-unverified":
-				checks = append(checks, check("setup.state", Warning, "Setup completed without final host preflight").
-					remediation("Run the complete preflight and refresh first-start readiness"))
 			default:
 				checks = append(checks, check("setup.state", OK, "Setup state is complete and bound to a plan digest"))
 			}
@@ -227,13 +235,16 @@ func (d *Doctor) setupChecks() []Check {
 			status = first.Status
 		}
 		switch status {
-		case "ready", "configuration-invalid", "missing-config", "manual-recovery-required", "journal-invalid":
+		case "ready", "configuration-missing", "configuration-invalid":
 			checks = append(checks, check("setup.state", Info, fmt.Sprintf("Initial setup is not complete (%s)", status)))
+		case "manual-recovery-required", "journal-invalid", "journal-unreadable", "state-invalid":
+			checks = append(checks, check("setup.state", Warning, fmt.Sprintf("Initial setup needs attention (%s)", status)).
+				remediation("Run sudo nas-setup status"))
 		default:
 			checks = append(checks, check("setup.state", Warning, "Setup state is absent and first-start readiness is unknown"))
 		}
 	}
-	if (stateStatus == "complete" || stateStatus == "complete-unverified") && journalStatus != "complete" {
+	if stateStatus == "complete" && journalStatus != "complete" {
 		checks = append(checks, check("setup.commit-consistency", Critical, "Durable setup state and journal commit disagree").
 			detail(fmt.Sprintf("state=%s, journal=%s", stateStatus, journalStatus)))
 	}
@@ -403,7 +414,7 @@ func (d *Doctor) operationHygieneChecks(deep bool) []Check {
 	return append(checks, check("operations.root-policy", OK, "Operation coordinator runtime directory has the expected owner/group/mode"))
 }
 
-func (d *Doctor) authorityChecks(deep bool) ([]Check, *nasstate.Digest) {
+func (d *Doctor) authorityChecks() ([]Check, *nasstate.Digest) {
 	registry, err := d.cfg.State.Authorities()
 	var digest nasstate.Digest
 	if err == nil {
@@ -415,14 +426,6 @@ func (d *Doctor) authorityChecks(deep bool) ([]Check, *nasstate.Digest) {
 	checks := []Check{check("state.registry", OK, fmt.Sprintf("State authority registry contains %d entries", len(registry))).detail(digest.String())}
 	for _, authority := range registry {
 		id := "state.authority." + authority.Name().String()
-		if authority.Kind() == nasstate.KindDatabase {
-			if deep {
-				checks = append(checks, check(id, Info, "Database authority is registered for deep nas-state comparison").detail(authority.Source()))
-			} else {
-				checks = append(checks, check(id, Indeterminate, "Database authority requires an export/diff probe").detail(authority.Source()))
-			}
-			continue
-		}
 		info, err := os.Lstat(authority.Source())
 		switch {
 		case errors.Is(err, fs.ErrNotExist) && authority.Optional():
@@ -474,8 +477,9 @@ func (d *Doctor) Build(deep bool) Report {
 	checks := []Check{d.versionCheck()}
 	checks = append(checks, d.setupChecks()...)
 	checks = append(checks, d.managedServicesCheck())
+	checks = append(checks, d.healthChecks()...)
 	checks = append(checks, d.operationHygieneChecks(deep)...)
-	authority, digest := d.authorityChecks(deep)
+	authority, digest := d.authorityChecks()
 	checks = append(checks, authority...)
 
 	var operations any

@@ -10,7 +10,7 @@ func (s *Schema) Compile(document map[string]any, capabilities map[string]bool) 
 	if err != nil {
 		return nil, err
 	}
-	effective, err := s.Normalize(retireLegacyRoutePaths(document))
+	effective, err := s.Normalize(document)
 	if err != nil {
 		return nil, err
 	}
@@ -18,6 +18,26 @@ func (s *Schema) Compile(document map[string]any, capabilities map[string]bool) 
 		return nil, err
 	}
 	derive(effective)
+	return effective, nil
+}
+
+// Tolerate reports whether an enabled application that this appliance cannot
+// run is left out instead of refusing the whole document.
+type Tolerate func(id string, reason error) bool
+
+// CompileAvailable compiles like Compile, but lets the caller leave out an
+// application whose capability is absent.
+func (s *Schema) CompileAvailable(document map[string]any, capabilities map[string]bool, tolerate Tolerate) (map[string]any, error) {
+	effective, err := s.Compile(document, nil)
+	if err != nil {
+		return nil, err
+	}
+	services := effective["services"].(object)
+	for _, id := range slices.Sorted(maps.Keys(services)) {
+		if err := requireCapabilities("$.services."+id, services[id].(object), capabilities); err != nil && !tolerate(id, err) {
+			return nil, err
+		}
+	}
 	return effective, nil
 }
 
@@ -42,6 +62,9 @@ func derive(effective object) {
 			owner = runtime["unit"].(string)
 		case "compose":
 			owner = "nas-v2-" + serviceID + ".target"
+		}
+		if service["workload"].(object)["kind"] == "session" {
+			owner = "nas-v2-session-" + serviceID + ".target"
 		}
 		runtimes[serviceID] = object{"type": runtime["type"], "ownerUnit": owner, "managed": service["managed"]}
 		workload := service["workload"].(object)

@@ -11,13 +11,13 @@ function text(name) {
 }
 
 test("browser sources avoid direct HTML/code injection sinks", () => {
-  const sources = [
-    "cockpit/src/app.jsx",
-    "cockpit/src/api.js",
-    "cockpit/src/view-model.js",
-    "web/locked/index.html",
-  ]
-    .map(text)
+  const sources = ["cockpit/src", "setup/first-run-wizard/src", "web"]
+    .flatMap((dir) =>
+      fs
+        .readdirSync(path.join(root, dir), {recursive: true})
+        .filter((name) => /\.(jsx?|html)$/.test(name))
+        .map((name) => text(path.join(dir, name))),
+    )
     .join("\n");
   for (const sink of [
     "dangerouslySetInnerHTML",
@@ -29,14 +29,6 @@ test("browser sources avoid direct HTML/code injection sinks", () => {
   ]) {
     assert.equal(sources.includes(sink), false, sink);
   }
-});
-
-test("external-target links keep opener isolation", () => {
-  const app = text("cockpit/src/app.jsx");
-  const externalAnchors = [
-    ...app.matchAll(/<Button[^>]+component="a"[^>]+target="_blank"[^>]*>/g),
-  ].map((match) => match[0]);
-  for (const anchor of externalAnchors) assert.match(anchor, /rel="noopener noreferrer"/);
 });
 
 test("static locked notice renders no identity or Caddy template input", () => {
@@ -130,10 +122,14 @@ test("V2 link helpers fail closed on external and control-character paths", () =
     managedApplicationLinks({
       managedServiceLinks: [
         {id: "bad", label: "bad", url: "//evil.invalid/"},
+        {id: "script", label: "script", url: "javascript:alert(1)"},
+        {id: "plain", label: "plain", url: "http://photos.example/"},
+        {id: "credentials", label: "credentials", url: "https://user:secret@photos.example/"},
         {id: "good", label: "good", url: "/shares/"},
+        {id: "hostname", label: "hostname", url: "https://photos.example/"},
       ],
     }).map((entry) => entry.id),
-    ["good"],
+    ["good", "hostname"],
   );
 });
 

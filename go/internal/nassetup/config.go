@@ -21,7 +21,7 @@ import (
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
-	"github.com/TheDirepack/Nix-nas/go/internal/v2store"
+	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 )
 
 const (
@@ -40,16 +40,6 @@ const (
 
 // OperationClasses are the lock classes held by first start.
 var OperationClasses = []string{"appliance", "first-start", "identity", "runtime", "secrets", "state", "storage", "update"}
-
-// InstalledPreflightEnv keeps release integrity checks but skips developer tooling.
-var InstalledPreflightEnv = map[string]string{
-	"NAS_PREFLIGHT_REQUIRE_COMPLETE":    "0",
-	"NAS_PREFLIGHT_SKIP_COCKPIT_BUNDLE": "1",
-	"NAS_PREFLIGHT_SKIP_NIX":            "1",
-	"NAS_PREFLIGHT_SKIP_TESTS":          "1",
-	"NAS_PREFLIGHT_SKIP_TOOLING":        "1",
-	"NAS_PREFLIGHT_VERIFY_MANIFEST":     "0",
-}
 
 // Config holds every path and policy value the wrapper exports.
 type Config struct {
@@ -76,8 +66,6 @@ type Config struct {
 	CommandMaxOutput       int
 	StorageBin             string
 	SysBlockRoot           string
-	// AllowRoot is NAS_SETUP_ALLOW_ROOT=1: the Cockpit-authorized root execution path.
-	AllowRoot bool
 }
 
 func envString(name, fallback string) string {
@@ -136,14 +124,13 @@ func ConfigFromEnv() (Config, error) {
 		RequireEnrollment:      os.Getenv("NAS_REQUIRE_INSTALLATION_ENROLLMENT") == "1",
 		FirstStartStatusPath:   envString("NAS_FIRST_START_STATUS", "/var/lib/nas-first-start/status.json"),
 		ManagedServicesControl: envString("NAS_MANAGED_SERVICES_CONTROL", "nas-managed-services-control"),
-		ManagedServicesDesired: envString("NAS_V2_DESIRED", v2store.DefaultPath),
+		ManagedServicesDesired: envString("NAS_V2_DESIRED", v2request.DefaultAuthority),
 		JobRetainCount:         int(retainCount),
 		JobRetainSeconds:       retainSeconds,
 		CommandTimeout:         time.Duration(timeout) * time.Second,
 		CommandMaxOutput:       int(maxOutput),
 		StorageBin:             envString("NAS_SETUP_STORAGE_BIN", "nas-setup-storage"),
 		SysBlockRoot:           "/sys/dev/block",
-		AllowRoot:              os.Getenv("NAS_SETUP_ALLOW_ROOT") == "1",
 	}, nil
 }
 
@@ -166,11 +153,6 @@ func (c Config) AuthentikToken() string { return filepath.Join(c.AuthentikCreden
 // AuthentikOutpostToken is the least-privilege token locked boots use.
 func (c Config) AuthentikOutpostToken() string {
 	return filepath.Join(c.AuthentikCredentials(), "outpost-token")
-}
-
-// SetupBlueprintPath is the mutable Authentik blueprint of the setup application.
-func (c Config) SetupBlueprintPath() string {
-	return filepath.Join(c.BootstrapRuntimeRoot, "authentik/blueprints/nas-setup.yaml")
 }
 
 func (c Config) jobsDir() string { return filepath.Join(filepath.Dir(c.StatePath), "jobs") }

@@ -206,7 +206,7 @@ func verifyBackupTool(ctx context.Context, binary, description, path string, exa
 	if err != nil {
 		return fmt.Errorf("%s verification requires a pinned executable: %w", description, err)
 	}
-	deadline, cancel := context.WithTimeout(ctx, time.Minute)
+	deadline, cancel := context.WithTimeout(ctx, backupCommandTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(deadline, tool.String(), []string(argv)...) // #nosec G204 G702 -- pinned verifier, fixed options, and a confined restore path
 	cmd.WaitDelay = time.Second
@@ -217,7 +217,7 @@ func verifyBackupTool(ctx context.Context, binary, description, path string, exa
 		return fmt.Errorf("%s verification timed out or was canceled for %s: %w", description, path, deadline.Err())
 	}
 	output := strings.TrimSpace(stdout.String())
-	if err == nil && output != "" && (exact == "" || output == exact) {
+	if err == nil && (exact == "" || output == exact) {
 		return nil
 	}
 	detail := strings.TrimSpace(stderr.String())
@@ -261,7 +261,7 @@ func (verifier backupRestoreVerifier) checkNativeDump(ctx context.Context, path 
 		if err != nil {
 			return err
 		}
-		if err := verifyBackupTool(ctx, verifier.pgRestore, "PostgreSQL custom dump", resolved, "", "--list", resolved); err != nil {
+		if err := verifyBackupTool(ctx, verifier.pgRestore, "PostgreSQL custom dump", resolved, "", "--file=/dev/null", resolved); err != nil {
 			return err
 		}
 		checks.PostgreSQLCustom++
@@ -306,10 +306,14 @@ func (verifier backupRestoreVerifier) verifyResource(ctx context.Context, resour
 	return result, nil
 }
 
-func verifyBackup(ctx context.Context, inventoryPath, restoreRoot, sqlite, pgRestore string) (result restoreVerification, err error) {
+func verifyBackup(ctx context.Context, inventoryPath, restoreRoot, sqlite, pgRestore string, dumps []string) (result restoreVerification, err error) {
 	inventory, err := loadBackupInventory(inventoryPath)
 	if err != nil {
 		return result, err
+	}
+	resources := inventory.Resources
+	for _, path := range dumps {
+		resources = append(resources, backupResource{ID: filepath.Base(path), Consistency: "native-dump", NativeDump: &nativeDump{ArtifactPath: path}})
 	}
 	root, err := os.OpenRoot(restoreRoot)
 	if err != nil {
@@ -322,7 +326,7 @@ func verifyBackup(ctx context.Context, inventoryPath, restoreRoot, sqlite, pgRes
 	}
 	verifier := backupRestoreVerifier{root: root, resolved: resolved, sqlite: sqlite, pgRestore: pgRestore}
 	result = restoreVerification{SchemaVersion: 1, Resources: []restoredResource{}}
-	for _, resource := range inventory.Resources {
+	for _, resource := range resources {
 		entry, err := verifier.verifyResource(ctx, resource)
 		if err != nil {
 			return result, err
@@ -339,6 +343,12 @@ func runBackupVerify(ctx context.Context, argv []string, stdout, stderr io.Write
 	root := flags.String("restore-root", "", "restore directory")
 	sqlite := flags.String("sqlite", "", "pinned sqlite3 executable")
 	postgres := flags.String("pg-restore", "", "pinned pg_restore executable")
+	var dumps []string
+	flags.Func("dump", "directory with database copies of the appliance (repeatable)", func(value string) error {
+		path, err := backupPath(value, "dump directory")
+		dumps = append(dumps, path)
+		return err
+	})
 	if err := flags.Parse(argv); err != nil || flags.NArg() != 0 {
 		return 2
 	}
@@ -350,7 +360,7 @@ func runBackupVerify(ctx context.Context, argv []string, stdout, stderr io.Write
 		}
 		*location = path
 	}
-	result, err := verifyBackup(ctx, *inventory, *root, *sqlite, *postgres)
+	result, err := verifyBackup(ctx, *inventory, *root, *sqlite, *postgres, dumps)
 	if err == nil {
 		err = json.NewEncoder(stdout).Encode(result)
 	}

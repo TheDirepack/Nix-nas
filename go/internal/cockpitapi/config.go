@@ -4,7 +4,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/v2store"
+	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 )
 
 // Config holds every path and name the worker consults. Production reads it
@@ -28,6 +28,7 @@ type Config struct {
 	UpdateManualRecovery string
 	SetupState           string
 	SetupActiveJob       string
+	MachinesPage         string
 	CapabilityDir        string
 	CaddyUser            string
 	CaddyGroup           string
@@ -61,7 +62,7 @@ func ConfigFromLookup(lookup func(string) (string, bool)) Config {
 		authority = setting("NAS_V2_SPEC", "")
 	}
 	if authority == "" {
-		authority = v2store.DefaultPath
+		authority = v2request.DefaultAuthority
 	}
 	diagnostics, _ := lookup("NAS_DIAGNOSTICS_STDERR")
 	// #nosec G101 -- the token warning setting names a runtime marker file.
@@ -79,6 +80,7 @@ func ConfigFromLookup(lookup func(string) (string, bool)) Config {
 		V2Authority:          authority,
 		UpdateManualRecovery: setting("NAS_UPDATE_MANUAL_RECOVERY", "/var/lib/nas-update/manual-recovery-required.json"),
 		SetupState:           setting("NAS_SETUP_STATE", "/var/lib/nas-setup/state.json"),
+		MachinesPage:         "/run/current-system/sw/share/cockpit/machines/manifest.json",
 		SetupActiveJob:       setting("NAS_SETUP_ACTIVE_JOB", "/run/nas-first-start/active-job.json"),
 		CapabilityDir:        setting("NAS_SETUP_CAPABILITY_DIR", "/run/nas-first-start/capabilities"),
 		CaddyUser:            setting("NAS_CADDY_USER", "caddy"),

@@ -1,4 +1,4 @@
-{ config, lib, pkgs, ... }:
+{ config, lib, ... }:
 
 let
   reconcileEnvironment = config.systemd.services.nas-managed-services-reconcile.environment;
@@ -41,12 +41,6 @@ in
       message = "Managed Services V2 must project the configured application VLAN trunk into its finite reconcile environment.";
     }
     {
-      assertion =
-        !config.nas.networking.enable
-        || lib.attrByPath [ "NAS_V2_NMSTATECTL_BIN" ] null reconcileEnvironment == "${pkgs.nmstate}/bin/nmstatectl";
-      message = "Managed Services V2 must use the pinned nmstatectl binary for VLAN projection.";
-    }
-    {
       assertion = config.systemd.services.copyparty.wantedBy == [ ];
       message = "CopyParty must not retain a static NixOS boot target while Managed Services V2 owns its lifecycle.";
     }
@@ -60,11 +54,11 @@ in
     }
     {
       assertion = !lib.elem "nas-identity-sync.service" config.systemd.targets.nas-protected-services.requires;
-      message = "Secret activation must not bypass the Managed Services V2 identity-sync job lifecycle.";
+      message = "Secret activation must not start the identity synchronization directly.";
     }
     {
       assertion = config.systemd.services.nas-managed-services-authentik-reconcile.requires == [ "authentik.service" "nas-identity-bootstrap.service" ];
-      message = "The Authentik capability projection must wait for the first-boot identity bootstrap without starting the V2-managed identity-sync job.";
+      message = "The Authentik capability projection must wait for the first-boot identity bootstrap without starting the identity synchronization.";
     }
     {
       assertion =

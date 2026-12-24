@@ -185,6 +185,17 @@ class LockedSelectionTests(unittest.TestCase):
         self.assertEqual(harness.active.read_text(encoding="utf-8"), "import BOOTSTRAP\n")
         self.assertFalse(any("import FULL" in call for call in harness.calls()))
 
+    def test_a_failed_reconcile_keeps_the_routes_in_use(self) -> None:
+        harness = self.harness(reconcile_status=0)
+        harness.publish_generated_revision()
+        harness.run(setup_complete=True, unlocked=True)
+        (harness.root / "services/photos.yaml").write_text("# unrecorded edit\nschemaVersion: 3\n", encoding="utf-8")
+        completed = harness.run(setup_complete=True, unlocked=True)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn("stay in use", completed.stderr)
+        self.assertEqual(harness.active.read_text(encoding="utf-8"), "import FULL\n")
+        self.assertFalse(any("reload" in call for call in harness.calls()))
+
     def test_failed_locked_reload_stops_caddy(self) -> None:
         harness = self.harness(reload_status=1)
         completed = harness.run(setup_complete=True, unlocked=False)
@@ -255,7 +266,7 @@ class LockedNoticeContentTests(unittest.TestCase):
         locked = self.locked()
         self.assertEqual(
             sorted(set(re.findall(r"reverse_proxy (\$\{[^}]+\}|\S+)", locked.replace("127.0.0.1:", "")))),
-            ["${toString authentikOutpostPort}", "${toString authentikPort}", "unix//run/nas-unlock/unlock.sock"],
+            ["${toString authentikOutpostPort}", "unix//run/nas-unlock/unlock.sock"],
         )
         for absent in ("/cockpit", "/setup", "nas-setup-api", "nas-cockpit-sso", "caddy_config", "/shares"):
             self.assertNotIn(absent, locked)
@@ -272,16 +283,14 @@ class LockedNoticeContentTests(unittest.TestCase):
                 auth = block.index("${caddyForwardAuth}")
                 gate = block.index("not header_regexp Remote-Groups ${adminGroupPattern}")
                 self.assertLess(auth, gate)
-                self.assertIn("respond @missingUnlock", block)
+                self.assertRegex(block, r"(respond|error) @missingUnlock\w+ 403")
                 served = block.index("reverse_proxy") if "reverse_proxy" in block else block.index("file_server")
                 self.assertLess(gate, served)
-        source = BOOTSTRAP_NIX.read_text(encoding="utf-8")
-        self.assertIn('adminGroupPattern = "(^|[|])nas_admin([|]|$)";', source)
 
     def test_authentik_interfaces_are_withheld_until_unlock(self) -> None:
         locked = self.locked()
         interfaces = locked.index("handle @authentikInterfaces {")
-        self.assertLess(interfaces, locked.index("handle @authentikUi {"), "the interface redirect must win")
+        self.assertLess(interfaces, locked.index("${authentikRoutes { }}"), "the interface redirect must win")
         self.assertIn("if/admin*", locked)
         self.assertIn("if/user*", locked)
 

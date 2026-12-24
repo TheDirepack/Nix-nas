@@ -33,7 +33,7 @@ const routeFixture = `{
  "proxy":{"requestHeaders":{"X-Origin":"{http.request.host}"},"responseHeaders":{"X-Frame-Options":"DENY"},
  "requireHeaders":{"X-Test":"yes"},"removeRequestHeaders":["X-Untrusted"],"trustedIdentityHeaders":["Remote-User"],"stripPrefix":"/demo"},
  "portal":{"visible":true,"order":2}},
- {"service":"demo","route":"ui","authMode":"identity","requiredCapability":"application.demo.access",
+ {"service":"demo","route":"ui","authMode":"upstream",
  "exposure":{"type":"hostname","hostnames":["ui.example.test"],"path":"/"},"target":{"type":"unix-http","socket":"/run/demo.sock"},
  "portal":{"visible":true,"order":1,"title":"UI"}},
  {"service":"off","route":"unused","portal":{"visible":true}}
@@ -41,7 +41,7 @@ const routeFixture = `{
 
 func TestRouteProjections(t *testing.T) {
 	dir := v2TestFixturePath(t, "NAS_V2_TEST_POLICY_DIR", "services/nas_policy")
-	args := []string{"caddy-project", "--identity-headers", filepath.Join(dir, "identity-headers.json"), "--probe-policy", filepath.Join(dir, "proxy-probes.caddy"), "--admin-group", "nas_admin"}
+	args := []string{"caddy-project", "--identity-headers", filepath.Join(dir, "identity-headers.json"), "--probe-policy", filepath.Join(dir, "proxy-probes.caddy")}
 	rendered := projectionOutput(t, 0, routeFixture, args...)
 	for _, part := range []string{`path "/demo/admin/" "/demo/admin" "/demo/admin/*"`, "request_header -Remote-User", "forward_auth 127.0.0.1:1022", "not header_regexp X-Authentik-Groups", "reverse_proxy [::1]:8443", "transport http", "https://ui.example.test", "reverse_proxy unix//run/demo.sock", "request_header -X-Untrusted", `header_down X-Frame-Options "DENY"`, `not header X-Test "yes"`} {
 		if !strings.Contains(rendered, part) {
@@ -51,11 +51,11 @@ func TestRouteProjections(t *testing.T) {
 	if strings.Index(rendered, `path "/demo/admin/"`) >= strings.Index(rendered, `path "/demo"`) || strings.Index(rendered, "request_header -Remote-User") >= strings.Index(rendered, "forward_auth") || strings.Contains(rendered, "unused") {
 		t.Fatal(rendered)
 	}
-	for before, after := range map[string]string{"{http.request.host}": "{env.SECRET}", "X-Origin": "remote-user", "/run/demo.sock": "/run/../demo.sock", "ui.example.test": "NAS.local", "/demo/admin/": "/Outpost.goauthentik.io/auth", "application.demo.access": "application.other.access", `"stripPrefix":"/demo"`: `"stripPrefix":"/{file.foo}"`} {
+	for before, after := range map[string]string{"{http.request.host}": "{env.SECRET}", "X-Origin": "remote-user", "/run/demo.sock": "/run/../demo.sock", `"authMode":"upstream"`: `"authMode":"identity","requiredCapability":"application.demo.access"`, "ui.example.test": "NAS.local", "/demo/admin/": "/Outpost.goauthentik.io/auth", "application.demo.access": "application.other.access", `"stripPrefix":"/demo"`: `"stripPrefix":"/{file.foo}"`} {
 		t.Run(before, func(t *testing.T) { projectionOutput(t, 1, strings.Replace(routeFixture, before, after, 1), args...) })
 	}
 	var portal portalProjection
-	raw := projectionOutput(t, 0, routeFixture, "portal-project", "--admin-group", "nas_admin")
+	raw := projectionOutput(t, 0, routeFixture, "portal-project")
 	if err := json.Unmarshal([]byte(raw), &portal); err != nil || len(portal.Entries) != 2 || portal.Entries[0].URL != "https://ui.example.test/" || portal.Entries[1].URL != "/demo" || !slices.Equal(portal.Entries[1].Access.Groups, []string{"application.demo.access", "nas_admin"}) {
 		t.Fatal(raw, err)
 	}
@@ -71,7 +71,7 @@ func TestUnicodeChildMatcherPrecedesPublicParent(t *testing.T) {
 	dir := v2TestFixturePath(t, "NAS_V2_TEST_POLICY_DIR", "services/nas_policy")
 	output := projectionOutput(t, 0, packet, "caddy-project",
 		"--identity-headers", filepath.Join(dir, "identity-headers.json"),
-		"--probe-policy", filepath.Join(dir, "proxy-probes.caddy"), "--admin-group", "nas_admin")
+		"--probe-policy", filepath.Join(dir, "proxy-probes.caddy"))
 	child := strings.Index(output, `path "/demo/café" "/demo/café/*"`)
 	parent := strings.Index(output, `path "/demo" "/demo/*"`)
 	if child < 0 || parent <= child || !strings.Contains(output[child:parent], "forward_auth") {

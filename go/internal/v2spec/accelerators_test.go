@@ -84,7 +84,7 @@ func TestResolveAcceleratorsMaterializesWithoutPartialSuccess(t *testing.T) {
 		"resources": object{"accelerators": []any{request}},
 	}
 	effective := object{"services": object{"exec": service}, "derived": object{}}
-	if err := ResolveAccelerators(effective, Platform{}); err != nil {
+	if err := ResolveAccelerators(effective, Platform{}, nil); err != nil {
 		t.Fatal(err)
 	}
 	resources := items(service["resources"].(object), "accelerators")
@@ -95,7 +95,7 @@ func TestResolveAcceleratorsMaterializesWithoutPartialSuccess(t *testing.T) {
 	invalid["device"] = "not-a-selector"
 	service["resources"] = object{"accelerators": []any{request, invalid}}
 	original := service["resources"].(object)
-	if err := ResolveAccelerators(effective, Platform{}); err == nil {
+	if err := ResolveAccelerators(effective, Platform{}, nil); err == nil {
 		t.Fatal("invalid selector was accepted")
 	}
 	if len(items(original, "accelerators")) != 2 {

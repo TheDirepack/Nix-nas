@@ -189,9 +189,12 @@ func TestReservedPrefixes(t *testing.T) {
 			t.Errorf("Outpost(%q) = %v, want %v", path, got, want)
 		}
 	}
-	if !Reserved("/cockpit", "/cockpit/x", false) || Reserved("/cockpit", "/cockpit/x", true) ||
-		Reserved("/cockpit", "/cockpitx", false) || !Reserved("/cockpit", "/cockpit", false) {
-		t.Error("Reserved does not exempt exactly the owner")
+	for path, want := range map[string]bool{
+		"/": true, "/cockpit": true, "/cockpit/x": true, "/metrics": true, "/unlock/api": true, "/cockpitx": false, "/x/cockpit": false,
+	} {
+		if got := Appliance(path); got != want {
+			t.Errorf("Appliance(%q) = %v, want %v", path, got, want)
+		}
 	}
 }
 
@@ -207,9 +210,8 @@ func TestRegister(t *testing.T) {
 		{[]string{"/a"}, "/a/b", RegisterOK},
 		{[]string{"/a"}, "/a", RegisterConflict},
 		{[]string{"/"}, "/", RegisterConflict},
-		{[]string{"/a"}, "/", RegisterOverlap},
-		{[]string{"/"}, "/a", RegisterOverlap},
-		{[]string{"/", "/b"}, "/a", RegisterOverlap},
+		{[]string{"/a"}, "/", RegisterOK},
+		{[]string{"/"}, "/a", RegisterOK},
 	} {
 		if got := Register(c.registered, c.canonical); got != c.want {
 			t.Errorf("Register(%v, %q) = %d, want %d", c.registered, c.canonical, got, c.want)

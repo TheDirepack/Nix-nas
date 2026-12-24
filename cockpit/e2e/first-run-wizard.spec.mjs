@@ -70,19 +70,36 @@ test("sets up a fresh appliance from disk discovery without a prepared JSON file
       return {
         poolPresent: false,
         devices: [
-          {path: "/dev/vda", type: "disk", available: false, model: "Boot disk", size: 64000},
           {
-            path: "/dev/disk/by-id/data-one",
+            path: "/dev/vda",
+            stablePath: "/dev/vda",
+            type: "disk",
+            available: false,
+            model: "Boot disk",
+            size: 64e9,
+          },
+          {
+            path: "/dev/vdb",
+            stablePath: "/dev/disk/by-id/data-one",
             type: "disk",
             available: true,
             model: "Data disk",
-            size: 32000,
+            serial: "ONE",
+            size: 4e12,
           },
         ],
       };
     if (pathname.endsWith("/first-start/plan")) {
       created.push(request.postDataJSON());
-      current = {...plan, storage: {...plan.storage, devices: ["/dev/disk/by-id/data-one"]}};
+      current = {
+        ...plan,
+        planReplaceable: true,
+        storage: {
+          ...plan.storage,
+          devices: ["/dev/disk/by-id/data-one"],
+          deviceIdentities: [{path: "/dev/disk/by-id/data-one", size: "7812500000"}],
+        },
+      };
       return current;
     }
     if (pathname.endsWith("/first-run")) {
@@ -97,7 +114,12 @@ test("sets up a fresh appliance from disk discovery without a prepared JSON file
   await expect(page.getByRole("heading", {name: "Create the storage plan"})).toBeVisible();
   await expect(page.getByLabel("/dev/vda", {exact: false})).toBeDisabled();
   await expect(page.getByRole("button", {name: "Review storage plan"})).toBeDisabled();
-  await page.getByLabel("/dev/disk/by-id/data-one", {exact: false}).check();
+  const disk = page.getByLabel("/dev/disk/by-id/data-one — Data disk — serial ONE — 4 TB");
+  await disk.check();
+  await page.getByLabel("Pool layout").selectOption("mirror");
+  await expect(page.getByText("This layout does not fit 1 selected disk.")).toBeVisible();
+  await expect(page.getByRole("button", {name: "Review storage plan"})).toBeDisabled();
+  await page.getByLabel("Pool layout").selectOption("single");
   await page.getByRole("button", {name: "Review storage plan"}).click();
   await expect
     .poll(() => created)
@@ -112,7 +134,10 @@ test("sets up a fresh appliance from disk discovery without a prepared JSON file
       },
     ]);
   expect(submissions).toHaveLength(0);
-  await expect(page.getByText("/dev/disk/by-id/data-one", {exact: true})).toBeVisible();
+  await expect(page.getByText("/dev/disk/by-id/data-one (4 TB)", {exact: true})).toBeVisible();
+  await page.getByRole("button", {name: "Change storage plan"}).click();
+  await expect(page.getByRole("heading", {name: "Create the storage plan"})).toBeVisible();
+  await page.getByRole("button", {name: "Keep the current plan"}).click();
   await expect(page.getByLabel("I understand the listed devices will be wiped")).not.toBeChecked();
   await page.getByLabel("I understand the listed devices will be wiped").check();
   await page.getByRole("button", {name: "Next"}).click();
@@ -130,7 +155,15 @@ test("plan creation failures preserve input and cannot enable setup", async ({pa
   await mockSetupApi(page, async ({pathname}) => {
     if (pathname.endsWith("/first-start")) return {status: "configuration-missing"};
     if (pathname.endsWith("/storage-options"))
-      return {poolPresent: false, devices: [{path: "/dev/vdb", type: "disk", available: true}]};
+      return {
+        poolPresent: false,
+        devices: ["/dev/vdb", "/dev/vdc"].map((path) => ({
+          path,
+          stablePath: path,
+          type: "disk",
+          available: true,
+        })),
+      };
     if (pathname.endsWith("/first-start/plan")) {
       attempts += 1;
       return {statusCode: 400, body: {error: "Configured storage device is in use"}};
@@ -150,7 +183,8 @@ test("plan creation failures preserve input and cannot enable setup", async ({pa
   await page.getByLabel("/dev/vdb", {exact: false}).check();
   await page.getByRole("button", {name: "Review storage plan"}).click();
   await expect(page.getByText("Configured storage device is in use", {exact: false})).toBeVisible();
-  await page.getByLabel("Pool layout").selectOption("mirror");
+  await page.getByLabel("/dev/vdc", {exact: false}).check();
+  await expect(page.getByLabel("Pool layout")).toHaveValue("mirror");
   await expect(page.getByText("Configured storage device is in use", {exact: false})).toBeHidden();
   await page.getByRole("button", {name: "Next"}).click();
   await expect(page.getByRole("button", {name: "Run setup"})).toBeDisabled();
@@ -171,7 +205,7 @@ test("completes every first-start control through reboot", async ({page}) => {
     }
     if (request.method() === "GET" && pathname.endsWith("/first-start/job")) {
       expect(request.headers()["x-nas-setup-capability"]).toBe(capability);
-      return {schemaVersion: 1, jobId: "b".repeat(24), status: "complete-unverified"};
+      return {schemaVersion: 1, jobId: "b".repeat(24), status: "complete"};
     }
     if (request.method() === "POST" && pathname.endsWith("/reboot")) {
       expect(request.headers()["x-nas-setup-capability"]).toBe(capability);
@@ -204,7 +238,6 @@ test("completes every first-start control through reboot", async ({page}) => {
     devices: plan.storage.devices,
     allowDestructiveStorage: true,
     encryptStorage: true,
-    confirmPasswordReapply: false,
   });
   await page.getByRole("button", {name: "Reboot now"}).click();
   await expect(
@@ -236,7 +269,7 @@ test("validates entries, refreshes the plan, and safely retries a failed job", a
     if (request.method() === "GET" && pathname.endsWith("/first-start/job")) {
       expect(request.headers()["x-nas-setup-capability"]).toBe(failedCapability);
       jobRequests += 1;
-      return {jobId: "c".repeat(24), status: "failed", message: "Injected setup failure"};
+      return {jobId: "c".repeat(24), status: "failed", error: "Injected setup failure"};
     }
     return {statusCode: 404, body: {error: "Not found"}};
   });
@@ -245,38 +278,38 @@ test("validates entries, refreshes the plan, and safely retries a failed job", a
   await page.getByLabel("Username").fill("Invalid Name");
   await page.getByLabel("Full name").fill("NAS Administrator");
   await page.getByLabel("Email").fill("invalid");
-  await page.locator("#wizard-admin-password").fill("short");
+  await page.locator("#wizard-admin-password").fill("password:with-colon");
   await page.locator("#wizard-admin-password-confirm").fill("short");
+  for (const message of [
+    "Use a valid administrator username.",
+    "Enter a valid administrator email address.",
+    "The administrator password must not contain a colon.",
+    "The two administrator passwords differ.",
+  ])
+    await expect(page.getByText(message)).toBeVisible();
+  await expect(page.getByRole("button", {name: "Next"})).toBeDisabled();
+  await fillAdministrator(page);
   await page.getByRole("button", {name: "Next"}).click();
   await expect(page.getByText("Plan is still preparing")).toBeVisible();
   await page.getByRole("button", {name: "Refresh plan"}).click();
   await expect(page.getByText("/dev/disk/by-id/disk-one")).toBeVisible();
-  await page.getByRole("button", {name: "Next"}).click();
-  await expect(page.getByText("Use a valid administrator username.")).toBeVisible();
-  await expect(page.getByRole("button", {name: "Run setup"})).toBeDisabled();
-
   await page.getByRole("button", {name: "Back"}).click();
-  await page.getByRole("button", {name: "Back"}).click();
-  await fillAdministrator(page);
   await goToConfirmation(page);
   await page.getByRole("button", {name: "Run setup"}).click();
   await expect(page.getByText("Injected setup failure", {exact: true})).toBeVisible({
     timeout: 6_000,
   });
-  const retry = page.getByRole("button", {name: "Retry setup"});
-  await expect(retry).toBeDisabled();
-  await page
-    .getByLabel("I understand retrying may reapply administrator and account passwords")
-    .check();
-  await retry.click();
+  await page.getByRole("button", {name: "Retry setup"}).click();
   await expect(page.getByRole("button", {name: "Reboot now"})).toBeVisible();
   expect(jobRequests).toBeGreaterThan(0);
   expect(submissions).toHaveLength(2);
-  expect(submissions[1].confirmPasswordReapply).toBe(true);
+  expect(submissions[1]).toEqual(submissions[0]);
 });
 
 test("fits the viewport and has no serious accessibility violations", async ({page}) => {
-  await mockSetupApi(page, async () => plan);
+  await mockSetupApi(page, async ({pathname}) =>
+    pathname.endsWith("/first-start") ? plan : {statusCode: 404, body: {error: "Not found"}},
+  );
   await openWizard(page);
   const metrics = await page.evaluate(() => ({
     viewport: document.documentElement.clientWidth,
@@ -330,38 +363,46 @@ test("refreshing an already approved destructive plan requires fresh consent", a
   expect(submissions).toHaveLength(0);
 });
 
-test("leaving the job screen aborts a stalled status request", async ({page}) => {
-  // Record aborts from the client side: browsers disagree about whether an
-  // aborted fetch reaches the requestfailed listener.
-  await page.addInitScript(() => {
-    const original = window.fetch;
-    window.__abortedRequests = 0;
-    window.fetch = (input, init) => {
-      const pending = original(input, init);
-      pending.catch((error) => {
-        if (error && error.name === "AbortError") window.__abortedRequests += 1;
-      });
-      return pending;
-    };
-  });
-  let statusRequests = 0;
+test("a running job outlives the page and the authorization, and locks the other steps", async ({
+  page,
+}) => {
+  const jobId = "a".repeat(24);
+  const capabilities = ["d".repeat(48), "e".repeat(48), "f".repeat(48)];
+  let resumed = 0;
+  let finished = false;
   await mockSetupApi(page, async ({request, pathname}) => {
-    if (request.method() === "GET" && pathname.endsWith("/first-start")) return plan;
-    if (request.method() === "POST" && pathname.endsWith("/first-run")) {
-      return {jobId: "a".repeat(24), status: "running", capability: "d".repeat(48)};
+    if (pathname.endsWith("/first-start")) return plan;
+    if (pathname.endsWith("/first-start/resume")) {
+      return {jobId, status: "running", capability: capabilities[resumed++]};
     }
-    if (request.method() === "GET" && pathname.endsWith("/first-start/job")) {
-      statusRequests += 1;
-      // Never answer: only an abort can settle this request.
-      await new Promise(() => {});
+    if (pathname.endsWith("/first-start/job")) {
+      // The first authorization is refused, as after a long sleep.
+      if (request.headers()["x-nas-setup-capability"] === capabilities[0]) {
+        return {statusCode: 401, body: {error: "Setup capability is missing, invalid, or expired"}};
+      }
+      return {jobId, status: finished ? "complete" : "running"};
     }
     return {statusCode: 404, body: {error: "Not found"}};
   });
+  await page.goto("/setup/");
+  await expect(page.getByText(`Setup job ${jobId}: running`)).toBeVisible();
+  await expect(page.getByRole("button", {name: "Back"})).toBeDisabled();
+  await expect(page.getByRole("button", {name: "Run setup"})).toHaveCount(0);
+  await expect.poll(() => resumed, {timeout: 6_000}).toBe(2);
+  finished = true;
+  await expect(page.getByRole("button", {name: "Reboot now"})).toBeVisible({timeout: 6_000});
+});
+
+test("an expired sign-in is named and keeps the form", async ({page}) => {
+  await page.route("**/setup/api/**", (route) =>
+    route.request().url().endsWith("/first-start")
+      ? route.fulfill({contentType: "application/json", body: JSON.stringify(plan)})
+      : route.continue(),
+  );
   await openWizard(page);
   await fillAdministrator(page);
   await goToConfirmation(page);
   await page.getByRole("button", {name: "Run setup"}).click();
-  await expect.poll(() => statusRequests).toBeGreaterThan(0);
-  await page.getByRole("button", {name: "Back"}).click();
-  await expect.poll(() => page.evaluate(() => window.__abortedRequests)).toBe(1);
+  await expect(page.getByText("Your sign-in expired.", {exact: false})).toBeVisible();
+  await expect(page.getByRole("button", {name: "Run setup"})).toBeEnabled();
 });

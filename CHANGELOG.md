@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- Managed Services V2 has one file per application in `/var/lib/nas-control/services/`. One revision, one Git commit and one rollback cover all files, and a change of several files is published in one step. A new appliance starts with separate files. An existing `services.yaml` moves to the new path with its bytes, revision and history unchanged; `nas-managed-services-control split` or the Cockpit editor then gives each service its own file.
+- Managed Services V2 has one file per application in `/var/lib/nas-control/services/`. One revision, one Git commit and one rollback cover all files, and a change of several files is published in one step. A new appliance starts with separate files.
 - The Cockpit editor edits and adds one application at a time. `replace-document` takes the application name, and `remove-application` removes one.
 
 - **Breaking:** the Managed Services V2 runtime `python` runs in a container. V2 builds an image for each application from its source directory (default `/var/lib/nas-control/apps/<id>/src`) and installs the dependencies from `uv.lock` or `requirements.txt`. The base image is the latest stable Python unless `image` names another. The fields `interpreter`, `dependencies`, `identity` and `workingDirectory` are gone; `uid` and `gid` name the user. The first build of an application needs a network.
@@ -18,20 +18,60 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Go is updated to 1.27.5 (#421) and the `golang.org/x` modules to their latest releases (#422). CopyParty is updated to 1.20.29 (#424).
 - The Cockpit page and the first-run wizard use React 19.3.1 and are built with Node 26. TypeScript and the separate JSX check are gone; the bundle build already rejects invalid JSX.
 - NUT Web GUI is updated to 0.11.0. Its new entrypoint cannot start in a read-only container without capabilities, so the unit starts the program directly.
-- The security scanner in CI is ZAP 2.17.1 with the add-ons of 2026-12-18.
+- Cockpit and Authentik run as nixpkgs builds them; the four Cockpit patches and the changed Authentik launcher are gone.
+- CI no longer scans or tests the pages of Authentik and Cockpit. ZAP and the separate VM job for it are removed; hostile arguments and forged identity headers are tested in the integration VM of every pull request (#349).
+- Gobra negative controls are in one file per package, so changing one repeats only that package's proofs. CI runs the black-box suites once, checks the unlock, Cockpit, lock and secret packages with the race detector, and tests one reboot instead of two. The `mkForce` allowlist is gone.
+- CI hands the Nix build to the VM jobs as one export of the paths the commit builds itself. The signed bundle archives with their manifests, deltas and separate cache keys are gone.
 - The installer test no longer rehearses a package upgrade from an older NixOS revision.
-- Every Gobra proof job checks the consistency of the encoding, except six that the pinned verifier cannot encode (#413).
+- Every Gobra proof job checks the consistency of the encoding, except five that the pinned verifier cannot encode (#413).
 - The appliance is built from NixOS 26.11. NixOS 26.05 gets no security fixes after 2026-12-31 (#420). `system.stateVersion` stays as it is. This moves Authentik from 2025.12 to 2026.5; an existing database is not upgraded or tested across that step.
+- **Breaking:** Managed Services V2 holds only applications: CopyParty, Syncthing, Vaultwarden, the UPS web interface and what an administrator adds. Metrics, Grafana, alerts, notifications, backups, replication, ZFS jobs, identity synchronization and Cockpit are plain NixOS services with native timers. The options `nas.scheduler.*` are gone. V2 refuses units and paths of the appliance.
+- **Breaking:** `/cockpit` admits only `nas_admin`. The group `application.cockpit.admin` no longer exists.
+- **Breaking:** the options `nas.identity.userGroup`, `guestGroup`, `disabledGroup`, `nas.webdav.adminEnable` and `nas.networking.firewall.seedDefaults` are gone. Nothing read the first four, and the managed firewall always sets its baseline.
+- A release is the tested `main` commit itself: the tag `v<VERSION>` names it. The workflow no longer changes the version or the console password in a separate commit.
+- Authentik gets the "NAS Setup" application only from `nas-identity-sync`; the second definition in a blueprint had no effect.
+- CI runs its checks in one job matrix and no longer waits for the proofs before it prepares the VM tests. Tests and scripts that searched source text, tested other tests, or repeated a check of Semgrep, gosec or Playwright are gone.
+- **Breaking:** the command `nas-preflight`, the setup option `runPreflight`, the flag `--skip-preflight` and the status `complete-unverified` are gone. The installed command skipped nearly every check. Setup still checks the storage and the identity state; use `nas-doctor` for a running NAS.
+- **Breaking:** ntfy has its own address, `https://<nas-hostname>:2443/`. It cannot run below a path, so `/notifications` never worked and now redirects. The option is `nas.observability.ntfy.publicPort`.
+- **Breaking:** `nas.autoUpdate.apply` requires `nas.update.allowedSigners`.
+- **Breaking:** `nas-v2 --admin-group`, `nas-cockpit-api first-start` and `managed-service`, and the name `nas-identity-sync sync` are gone. Use `sync-syncthing` for the last.
+- A container of the runtimes `oci`, `python` and `compose` gets `Restart=on-failure` unless `runtime.restart` or the Compose file says otherwise, and has 15 minutes for its first start, which downloads the image. A virtual machine that ignores the shutdown request is powered off after three minutes.
+- The runtime `systemd` admits only services, sockets and targets, and service IDs that start with `nas-` are reserved.
+- Browsers remember for one day instead of one year that the NAS uses HTTPS, so a lost certificate does not lock them out.
+- **Breaking:** the account journal is gone, with `nas-identity-sync account-journal`, `review-account-recovery` and `cancel-failed-accounts` and the option `--confirm-password-reapply`. `nas-keepass-setup` is gone too; `nas-setup` creates the database.
+- A job of an application is not started again after a failure unless it sets `restart`. A Compose service that another one waits for with `service_completed_successfully` runs once.
+- `nas-v2 apply` needs the history repository.
+- The installed zone guard only warns about other active firewall zones; it no longer stops the NAS.
+- `nas-state` contains no code for database bundles any more. No installed registry used it.
+- **Breaking:** the setup file is read until setup is complete and has no effect afterwards. The states `configuration-changed` and `state-drift`, the service `nas-first-start-refresh`, the setting `deactivateMissingManagedAccounts` and the command `nas-identity-sync plan-accounts` are gone. `nas-doctor` checks a running NAS.
+- The setup page follows its job in one place, keeps its authorization while it is open, and signs in again when the session ended.
 - `nas-update` no longer runs a script of the fetched revision as `root`, and refuses an `http://` or `git://` upstream (#240).
+- **Breaking:** the setup file has no `services`. Applications are added after setup, each in its own file.
+- The first administrator's Linux login can be recreated on a new system disk with `nas-setup account apply`. `--disabled` refuses an unknown account.
+- **Breaking:** a route with a `hostname` exposure cannot use `mode: identity`. Authentik signs users in only on the name of the NAS, so such a route never worked.
+- Container images and storage are on the data pool with or without `nas.virtualization.enable`, and unused images are removed in both cases.
+- `nas-setup` accepts `root`. After the loss of the system disk, the administrator that it asked for no longer exists.
 
 ### Added
 
 - `nas.update.allowedSigners`: SSH keys that may sign an update. `nas-update --sync` then accepts a fetched revision only with a signature of one of them on the commit or a tag (#408).
+- `nas-setup abandon-first-run` ends an unfinished first run that created no storage or accounts, so that another one can use other disks or passwords. The wizard can replace a storage plan until setup starts.
+- Vaultwarden can be used. Nothing created its sign-in in Authentik before, and the Bitwarden apps were stopped by the browser sign-in in front of it.
+- `nas.observability.ntfy.upstreamBaseUrl` enables push messages to iPhones. It is off by default, because it sends a hash of the topic to an outside server.
+- SMART monitoring of the disks with alerts, and alerts for a UPS on battery.
+- The Backup card says when the shares and personal folders have no second copy. Restic does not save them.
+- `nas-doctor` reports failed units, unhealthy ZFS pools, a missing NAS dataset, a full system disk, unfinished updates, and backups that failed, never ran or are too old. It runs every day while the NAS is unlocked and sends an alert for a critical finding.
+- Images that a newer pull replaced are removed every week.
+- The unlock page keeps the password when another operation is running, and says why the last attempt failed.
+- Cockpit shows when updates were last checked, and which application file cannot be read.
 - `nas.backup.prune`: set it to `false` for an append-only backup repository, which another machine prunes (#409).
 
 ### Security
 
 - Caddy closes a WebSocket of a route with sign-in after eight hours, so a user whose access was revoked cannot keep a Cockpit session open for longer (#407).
+- The private folder of a user who never signed in was readable by every file user. Only administrators can open it now.
+- ZFS replication sends encrypted datasets as raw streams, so the target never sees plain data.
+- `Remote_User` and similar headers with an underscore are removed from requests like their hyphenated forms.
 - Two desired-state documents that define the same entry are rejected. The offline commands used the last one without a message.
 
 - Managed Services V2 checks what an application source may say, in every sandbox mode. `nas-update` checks all files with the new version before it activates anything, and stops with the list of refused services. `nas-v2 validate --sources` does the same check:
@@ -47,14 +87,94 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Keep browser unlock disabled until its submit handler is ready and block native form submissions so the KeePass password stays in the activation request body.
 
+- CopyParty opens the administrators' share only to `nas_admin`. Every file user could read it.
+
 - Serve uploaded CopyParty HTML as plain text, including files reached through existing volumes or share links.
 
 ### Fixed
 
+- `allowedEgress` also reaches addresses in the LAN. The rule for the LAN dropped them first.
+- A job that runs no longer blocks an edit of the applications; a changed job starts again with its new definition.
+- A document that cannot be read is rolled back like any other bad edit. The run stopped before its rollback was armed.
+- An edit that cannot be applied is kept beside the restored version as `<name>.rejected`.
+- A file in `/var/lib/nas-control/services/` that is not an application file, such as `notes.yml`, is ignored with a warning. It stopped every application.
+- The recovery guide restores the Authentik database with its owner; Authentik could not use it otherwise. It also says how to unlock a replica in a new pool.
+- A backup job of the runtime `python`, or of an image with its own user, can write its dump.
+- Attachments in Vaultwarden can be downloaded with the Bitwarden apps.
+- An update on an unlocked NAS no longer gives Authentik the credentials of a locked one.
+- The proxy starts when the applications could not be applied but the previous ones still run.
+- The shipped example setup files are valid.
+- Setup finishes while somebody is still logged in on the console as `akadmin`. It stopped near the end for manual recovery.
+- `nas-setup status` says why setup stopped, also when ZFS does not answer.
+- An alert about a ZFS pool names the pool and the disk, and comes once a day instead of every hour.
+- The application editor sets the right type after a change of the variant.
+- An update of the NAS no longer restarts every virtual machine.
+- `nas-update` removes the record of an interrupted run when the requested version is already active.
+- Syncthing objects of two interrupted synchronizations in a row stay under management.
+- `nas-update` rolls back when a check after the activation fails, restores the application, CopyParty and network settings with the system, and keeps a record while it runs. A power cut during an update is reported instead of forgotten.
+- The recovery guide restores the Authentik database before the first unlock. In the old order nobody could sign in at `/unlock/`.
+- An application that cannot start after a boot stays off and is named; the others run. An edit of a source outside the YAML files is applied when it changes, and a refused source is refused when you save.
+- A version of the applications that is still in use is not pruned, and restoring an older version from the history can be repeated when it did not finish.
+- A state restore checks the rollback too before it starts the services again, keeps the bundle that it restores, and an interruption before it changed anything needs no recovery.
+- Setup stops when it cannot tell whether a pool or dataset exists, and records its job before it starts it.
+- A ZFS rollback in Cockpit waits for no other operation: it is refused while an update, a backup or a restore runs.
+- Cockpit reports "outcome unknown" only when an operation may have run, asks before it turns an application off, and starts no job of an application that is off.
+- A message that ntfy refuses no longer blocks the messages after it, and a full alert queue keeps the oldest and the newest alerts.
+- Applications on their own hostname get the `X-Content-Type-Options` header, and the administration endpoints of VictoriaMetrics that delete data are closed.
+- Stopping the secrets (`nas-secrets stop`, `nas-zfs-lock`) leaves the unlock page reachable. It took down Caddy and Authentik, so only the console could unlock the NAS again.
+- The setup wizard refuses a pool that is on the disks but not imported, as after a new installation of the system disk. It offered those disks for erasure.
+- Unlocking mounts the child datasets too. Applications wrote into the empty directories of unmounted ones.
+- One application that cannot be backed up no longer stops the backup of everything else. The run names it and ends as failed.
+- The system backup also contains the first-start records, the KeePassXC key file, and the list of applications that the restore check compares with. A local repository on a disk that is not mounted is no longer created on the system disk.
+- An interrupted `nas-update --apply` rolls back, and an applied update restarts the applications once instead of twice.
+- An application that crashes again and again no longer blocks the edit that repairs it, and a desired state that does not apply no longer takes the other applications offline.
+- Alerts raised while the NAS is locked are kept and sent after the next unlock.
+- An unplugged trusted port no longer fails the firewall setup, and a port that is plugged in later is checked.
+- Cockpit starts the jobs of the appliance under names of their own. An application with a job named `backups` started the system backup instead.
+- A mistyped Syncthing device ID is refused for that user. It stopped the synchronization of all users before.
+- The buttons under **Source & updates** work without `nas.installationReady`.
+- Hidden files of an editor in the desired-state directory survive a change made in Cockpit.
+- First-run setup survives a reboot. It imports the pool that it created, does not ask for the disks again, and repeats what the reboot removed. It stopped with a changed plan before.
+- The first-run wizard names each disk with model, serial number and size, stores its `/dev/disk/by-id/` path, recommends a layout, checks each answer while you type, and shows the encryption choice as fixed when the build or existing storage already decides it.
+- Setup refuses an administrator name that a system account or group already has. It refused only after the storage was created.
+- ZFS replication counts as an independent backup copy only when its last run succeeded. A target in the pool that it copies is refused.
+- Unlocking: only a refused password delays the next attempt, a finished unlock whose cleanup failed is reported as unlocked, a long ntfy password no longer blocks it, and the page follows an unlock that already runs. A user who is not an administrator sees that the NAS is locked instead of an empty error.
+- Changes in Authentik's web interface work again: the proxy removed its CSRF header and Authentik refused each one.
+- Cockpit no longer shows "Disconnected" after some page changes: its session has a user bus.
+- Cockpit can write files again: service edits, Terminal and Files ran with a read-only system.
+- Services editor: a refused change keeps the edits, edits are discarded only on request and survive other pages, comments in the YAML stay, a broken file can be repaired, and an application can be deleted. Changes wait their turn: they are refused while an update, setup or restore runs.
+- Cockpit shows applications on their own hostname, opens applications in a new tab, refreshes while work runs, reports failed updates and the reason of a failed operation, and shows a service that is off as "Off".
+- An account plan that failed halfway is repeated with the same command. An interrupted one blocked every later plan.
+- A failed state restore is rolled back even when the disk is too full to update its journal.
+- A secret activation fails when the protected services start again while the files are exchanged.
+- Looking at the operation status no longer makes a simultaneous job fail with "Another privileged operation conflicts".
+- Enabling a disabled account needs a role. It became an ordinary user without a message.
+- The first-start status is refreshed after the unlock, so a normal locked boot no longer shows `state-drift`.
+- When Cockpit's shared session ends, Cockpit starts again. It showed a password page that nobody could use until the service was restarted by hand.
 - A backup whose password or repository file is missing fails and raises an alert. It was skipped without a message. The shipped paths are in `/var/lib/nas-backup` instead of `/run/secrets`, which is empty after every boot (#405).
 - The UPS web interface can start. Its image tag did not exist in the registry; the image is now pinned by digest (#410).
 - `nas.hostPolicy.mutableLocalPasswords` and `directCockpitRecovery` never had an effect. They are ignored with a warning (#411).
+- Backups work: `nas.backup` no longer fails on a path that does not exist on this appliance, keeps its runtime state across a restart, and also stores what symbolic links in the recovery paths point to. The restore verification checks the size and the Authentik data. A last success older than three days is shown as out of date.
+- A broken backup or UPS setting no longer keeps the whole NAS offline; it is reported and the unit that needs it fails.
+- After a power cut the NAS waits for the network and then starts Caddy, and one unplugged trusted port does not close the others.
+- At boot, one application that cannot start no longer stops all others.
+- `nas-update` rolls back to the generation that ran before, reports "already deployed" when nothing changed, and accepts a degraded but working pool with a warning.
+- Alerts raised while the NAS is locked are sent after the unlock.
+- An application route cannot take over `/`, sign-in, setup, settings or unlock pages. A route at the root of its own hostname can have other routes below it. A disabled application no longer blocks its paths and ports.
+- An edit made while an update of the applications is rolled back is kept and applied afterwards.
+- CopyParty starts when one of its folders is missing, and a new user gets the personal share in Syncthing too.
+- `runtime.restart` works for `oci`, and a virtual machine can keep its disks in `/var/lib/libvirt/images`.
+- The setup page shows why setup failed. It kept saying that the status was unavailable.
+- `targetPort` works for isolated applications, as documented.
 - Isolated containers can resolve names. The firewall blocked Podman's resolver on the bridge.
+- A LAN port of an application no longer closes the ports that only the appliance zone opens, such as NUT.
+- Applying unchanged Managed Services writes nothing. Files beside the YAML files are kept, and an edit made while a new version is published is not lost.
+- First-run setup keeps a KeePassXC database that opens with the given password, and puts the old one back when it cannot create a new one.
+- A state restore replaces each file or directory in one step. A failed clean-up of old snapshots no longer reports a finished restore as failed.
+- A command that succeeds but leaves a process behind is no longer reported as failed.
+- The setup capability no longer appears in the Caddy access log.
+- Failures of the identity synchronization raise an alert.
+- The recovery password hash is part of the backup.
 - A `$` in a storage, credential or device path of a container is kept. systemd expanded it as a variable.
 
 - Stage Vaultwarden's native backup in the configured private Restic staging directory, including on appliances with the older Vaultwarden seed.

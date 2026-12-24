@@ -16,7 +16,7 @@ import (
 )
 
 type seedOptions struct {
-	Desired, Source, Legacy, Group, Schema, Platform string
+	Desired, Source, Group, Schema, Platform string
 }
 
 type seedResult struct {
@@ -48,12 +48,6 @@ func seedAuthority(options seedOptions) (seedResult, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return seedResult{}, err
 	}
-	if options.Legacy != "" {
-		moved, err := adoptLegacyAuthority(options.Legacy, options.Desired)
-		if err != nil || moved {
-			return seedResult{Changed: moved, Reason: "legacy-authority-adopted"}, err
-		}
-	}
 	gid := os.Getegid()
 	if options.Group != "" {
 		group, err := user.LookupGroup(options.Group)
@@ -83,32 +77,12 @@ func seedAuthority(options seedOptions) (seedResult, error) {
 	return seedResult{Changed: true, Reason: "initial-seed", Services: &services}, nil
 }
 
-// adoptLegacyAuthority moves the former one-file authority to the current path.
-// Its bytes, and so its revision and history, stay the same.
-func adoptLegacyAuthority(legacy, desired string) (bool, error) {
-	info, err := os.Lstat(legacy)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if !info.Mode().IsRegular() {
-		return false, errors.New("the former desired authority must be a regular file")
-	}
-	if err := os.Rename(legacy, desired); err != nil {
-		return false, err
-	}
-	return true, syncArtifactDirectory(filepath.Dir(desired))
-}
-
 func runSeed(args []string, stdout, stderr io.Writer) int {
 	var options seedOptions
 	flags := flag.NewFlagSet("seed", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.StringVar(&options.Desired, "desired", "", "desired authority directory")
 	flags.StringVar(&options.Source, "seed", "", "baseline seed YAML file")
-	flags.StringVar(&options.Legacy, "legacy", "", "former one-file authority to adopt")
 	flags.StringVar(&options.Group, "group", "", "group that may read the new authority")
 	flags.StringVar(&options.Schema, "schema", "", "V3 JSON Schema file")
 	flags.StringVar(&options.Platform, "platform", "", "platform capabilities file")
@@ -116,9 +90,6 @@ func runSeed(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	paths := []string{options.Desired, options.Source, options.Schema}
-	if options.Legacy != "" {
-		paths = append(paths, options.Legacy)
-	}
 	for _, value := range paths {
 		if _, err := syspath.NewAbs(value); err != nil {
 			fmt.Fprintf(stderr, "nas-v2 seed: %v\n", err)

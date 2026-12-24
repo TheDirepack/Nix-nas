@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2store"
 )
@@ -41,13 +42,19 @@ func initialOfflineOptions() offlineOptions {
 		platform = ""
 	}
 	return offlineOptions{
-		spec:     environmentOr("NAS_V2_DESIRED", environmentOr("NAS_V2_SPEC", v2store.DefaultPath)),
+		spec:     environmentOr("NAS_V2_DESIRED", environmentOr("NAS_V2_SPEC", v2request.DefaultAuthority)),
 		schema:   environmentOr("NAS_V2_SCHEMA", "/etc/nas-control/managed-services-v3.schema.json"),
 		platform: platform,
 	}
 }
 
 func compileDocument(document map[string]any, options offlineOptions, resolveDevices bool) (map[string]any, error) {
+	return compileAvailable(document, options, resolveDevices, func(string, error) bool { return false })
+}
+
+// compileAvailable leaves out the applications that tolerate accepts when the
+// platform lacks a capability or a GPU that they need.
+func compileAvailable(document map[string]any, options offlineOptions, resolveDevices bool, tolerate v2spec.Tolerate) (map[string]any, error) {
 	schema, err := loadOfflineSchema(options.schema)
 	if err != nil {
 		return nil, err
@@ -61,12 +68,12 @@ func compileDocument(document map[string]any, options offlineOptions, resolveDev
 			return nil, errors.New("platform capability inventory must be a schemaVersion 1 object with capabilities")
 		}
 	}
-	effective, err := schema.Compile(document, inventory.Capabilities)
+	effective, err := schema.CompileAvailable(document, inventory.Capabilities, tolerate)
 	if err != nil {
 		return nil, err
 	}
 	if resolveDevices && options.platform != "" {
-		if err := v2spec.ResolveAccelerators(effective, inventory); err != nil {
+		if err := v2spec.ResolveAccelerators(effective, inventory, tolerate); err != nil {
 			return nil, err
 		}
 	}
@@ -174,6 +181,9 @@ func runOffline(command string, args []string, input io.Reader, stdout, stderr i
 	}
 	if err == nil && sources {
 		err = checkSources(effective, appRoot)
+	}
+	if err == nil && command == "validate" && options.platform != "" {
+		err = checkUnits(effective, appRoot)
 	}
 	if err == nil {
 		output := effective

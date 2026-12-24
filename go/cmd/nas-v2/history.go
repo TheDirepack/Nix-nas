@@ -91,11 +91,19 @@ func (history desiredHistory) ensureRepository(ctx context.Context) error {
 	if err := os.MkdirAll(filepath.Dir(history.repository), 0o750); err != nil {
 		return err
 	}
-	_, _, err = history.gitCommand(ctx, false, nil, "init", "--bare", "--initial-branch=main", "--", history.repository)
+	// An interrupted init must not leave a directory that no later apply accepts.
+	staging := history.repository + ".new"
+	if err := os.RemoveAll(staging); err != nil {
+		return err
+	}
+	_, _, err = history.gitCommand(ctx, false, nil, "init", "--bare", "--initial-branch=main", "--", staging)
 	if err != nil {
 		return err
 	}
-	return os.Chmod(history.repository, 0o750) // #nosec G302 -- private history has group traversal and no access for others
+	if err := os.Chmod(staging, 0o750); err != nil { // #nosec G302 -- private history has group traversal and no access for others
+		return err
+	}
+	return os.Rename(staging, history.repository)
 }
 
 func historyObject(output []byte) (string, error) {
@@ -325,7 +333,13 @@ func (history desiredHistory) acknowledge(ctx context.Context, commit, pending s
 	if err != nil {
 		return nil, err
 	}
-	if current {
+	// The marker has content when an application source changed. That is not
+	// part of the revision, so another apply has to look at it.
+	marker, err := readReconcileFile(pending, false)
+	if err != nil {
+		return nil, err
+	}
+	if current && len(marker) == 0 {
 		if err := removeDurableMarker(pending); err != nil {
 			return nil, err
 		}
@@ -344,7 +358,11 @@ func (history desiredHistory) readRefs(ctx context.Context) (historyRefs, error)
 	return historyRefs{desired: head, applied: applied, previous: previous}, errors.Join(headErr, appliedErr, previousErr)
 }
 
-func (history desiredHistory) restore(ctx context.Context, failed, message string) (map[string]any, error) {
+// restore returns the authority to the last applied revision. The result says
+// in retry whether another apply can do better than the failed one. attempted
+// is the digest of the files that the failed apply read. An edit that did not
+// compile has no revision, so its files are kept next to the restored ones.
+func (history desiredHistory) restore(ctx context.Context, failed, attempted, message string) (map[string]any, error) {
 	applied, err := history.revision(ctx, appliedRef)
 	if err != nil {
 		return nil, err
@@ -360,14 +378,18 @@ func (history desiredHistory) restore(ctx context.Context, failed, message strin
 	if err != nil {
 		return nil, err
 	}
+	refused := false
 	if failed != "" {
 		failedSnapshot, err := history.snapshot(ctx, failed)
 		if err != nil {
 			return nil, err
 		}
 		if !failedSnapshot.Equal(current.Files) {
-			return map[string]any{"ok": true, "changed": false, "superseded": true, "failedCommit": failed,
-				"restoredFrom": nil, "applied": applied, "head": nullRevision(head)}, nil
+			if current.Revision() != attempted {
+				return map[string]any{"ok": true, "changed": false, "superseded": true, "retry": true, "failedCommit": failed,
+					"restoredFrom": nil, "applied": applied, "head": nullRevision(head)}, nil
+			}
+			refused = true
 		}
 	}
 	previous, err := history.revision(ctx, previousAppliedRef)
@@ -375,15 +397,17 @@ func (history desiredHistory) restore(ctx context.Context, failed, message strin
 		return nil, err
 	}
 	target := applied
-	if failed == applied && previous != "" {
+	if !refused && failed == applied && previous != "" {
 		target = previous
 	}
 	snapshot, err := history.snapshot(ctx, target)
 	if err != nil {
 		return nil, err
 	}
-	if failed == applied && previous == "" && !snapshot.Equal(history.bootstrapFiles()) {
-		return nil, errors.New("applied revision matches the failed transaction but no previous rollback target exists")
+	if !refused && failed == applied && previous == "" {
+		// The files are the ones that worked before, so the cause lies elsewhere.
+		return map[string]any{"ok": true, "changed": false, "superseded": false, "retry": false, "failedCommit": failed,
+			"restoredFrom": applied, "head": nullRevision(head)}, nil
 	}
 	committed, err := history.snapshot(ctx, head)
 	if err != nil {
@@ -401,6 +425,12 @@ func (history desiredHistory) restore(ctx context.Context, failed, message strin
 		}
 	}
 	changed := !current.Files.Equal(snapshot)
+	rejected := []string{}
+	if changed {
+		if rejected, err = current.SetAside(snapshot); err != nil {
+			return nil, err
+		}
+	}
 	restored := current
 	if changed {
 		if restored, err = current.Replace(snapshot); err != nil {
@@ -438,7 +468,8 @@ func (history desiredHistory) restore(ctx context.Context, failed, message strin
 			}
 		}
 	}
-	return map[string]any{"ok": true, "changed": changed || next != head, "superseded": false, "failedCommit": nullRevision(failed),
+	return map[string]any{"ok": true, "changed": changed || next != head, "superseded": false,
+		"retry": changed || next != head || target != applied, "failedCommit": nullRevision(failed), "rejected": rejected,
 		"restoredFrom": target, "head": next}, nil
 }
 
@@ -459,11 +490,12 @@ func runHistory(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	var history desiredHistory
 	flags := flag.NewFlagSet("history", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	flags.StringVar(&history.authority, "authority", v2store.DefaultPath, "desired-state authority")
+	flags.StringVar(&history.authority, "authority", v2request.DefaultAuthority, "desired-state authority")
 	flags.StringVar(&history.repository, "repository", "/var/lib/nas-control/config-history.git", "bare Git history repository")
 	flags.StringVar(&history.git, "git-bin", "git", "Git executable")
 	commit := flags.String("commit", "", "revision to mark or acknowledge")
 	failed := flags.String("failed-commit", "", "revision that failed reconciliation")
+	attempted := flags.String("attempted", "", "digest of the files that failed reconciliation")
 	message := flags.String("message", "", "commit message")
 	pending := flags.String("pending", "", "reconciliation pending marker")
 	inherited := flags.Int("lock-fd", -1, "inherited authority lock descriptor")
@@ -484,7 +516,7 @@ func runHistory(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		fmt.Fprintln(stderr, "ack-pending requires --commit and --pending")
 		return 2
 	}
-	result, err := history.perform(ctx, action, *inherited, *commit, *failed, *message, *pending)
+	result, err := history.perform(ctx, action, *inherited, *commit, *failed, *attempted, *message, *pending)
 	if err == nil {
 		err = json.NewEncoder(stdout).Encode(result)
 	}
@@ -495,7 +527,7 @@ func runHistory(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	return 0
 }
 
-func (history desiredHistory) perform(ctx context.Context, action string, inherited int, commit, failed, message, pending string) (map[string]any, error) {
+func (history desiredHistory) perform(ctx context.Context, action string, inherited int, commit, failed, attempted, message, pending string) (map[string]any, error) {
 	switch action {
 	case "status":
 		return history.status(ctx)
@@ -534,7 +566,7 @@ func (history desiredHistory) perform(ctx context.Context, action string, inheri
 		if message == "" {
 			message = restoreMessage
 		}
-		return history.restore(ctx, failed, message)
+		return history.restore(ctx, failed, attempted, message)
 	case "clear-previous-applied":
 		return history.clear(ctx)
 	case "ack-pending":

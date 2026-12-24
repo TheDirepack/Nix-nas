@@ -60,7 +60,7 @@ const (
 )
 
 // @ requires Activated <= o && o <= TimedOut
-// @ ensures o == Activated ==> res == http.StatusOK
+// @ ensures o == Activated || o == CommitCleanupFailed ==> res == http.StatusOK
 // @ ensures o == WrongPassword ==> res == http.StatusUnauthorized
 // @ ensures o == ActivationFailed || o == RecoveryRequired ==> res == http.StatusInternalServerError
 // @ ensures o == RolledBack ==> res == http.StatusInternalServerError
@@ -68,11 +68,11 @@ const (
 // @ decreases
 func (o Outcome) status() (res int) {
 	switch o {
-	case Activated:
+	case Activated, CommitCleanupFailed:
 		return http.StatusOK
 	case WrongPassword:
 		return http.StatusUnauthorized
-	case ActivationFailed, RecoveryRequired, RollbackIncomplete, CommitCleanupFailed:
+	case ActivationFailed, RecoveryRequired, RollbackIncomplete:
 		return http.StatusInternalServerError
 	case RolledBack:
 		return http.StatusInternalServerError
@@ -93,7 +93,7 @@ func (r Result) message() string {
 	case Activated:
 		return ""
 	case WrongPassword:
-		return "The KeePass database password was not accepted."
+		return "The KeePass database could not be opened. Check the password; if it is right, the database or its key file is damaged or missing."
 	case ActivationFailed:
 		return fmt.Sprintf("Activation failed before the transaction began (status %d). Inspect the appliance journal or use the recovery console.", r.Code)
 	case RecoveryRequired:
@@ -104,7 +104,7 @@ func (r Result) message() string {
 	case RollbackIncomplete:
 		return "Activation failed and rollback was incomplete. Use the recovery console and inspect the appliance journal."
 	case CommitCleanupFailed:
-		return "Activation committed, but cleanup failed. Use the recovery console and inspect the appliance journal."
+		return "The NAS is unlocked, but the activation could not finish its clean-up. Inspect the appliance journal."
 	case TimedOut:
 		return "Unlock timed out; the recovery state is unknown. Inspect the appliance journal and use the recovery console."
 	}
@@ -252,7 +252,8 @@ func activationReport(stdout []byte, code int) (res Outcome, ok bool) {
 		if code == 0 {
 			return Activated, true
 		}
-		return RecoveryRequired, true
+		// The new secrets are live; only the work after the commit failed.
+		return CommitCleanupFailed, true
 	}
 	return RecoveryRequired, false
 }
@@ -261,8 +262,8 @@ func activationReport(stdout []byte, code int) (res Outcome, ok bool) {
 // @ decreases _
 func release(cancel context.CancelFunc) { cancel() }
 
-// RestoreLockedIdentity restarts the pre-unlock Authentik layer, which a
-// rolled-back activation stops through PartOf= on the protected target.
+// RestoreLockedIdentity restarts the pre-unlock Authentik layer and Caddy, which
+// a rolled-back activation stops through PartOf= on the protected target.
 // @ requires acc(h.Mem(), _)
 func (h *Host) RestoreLockedIdentity(ctx context.Context) {
 	if !h.Locked() {
@@ -273,25 +274,27 @@ func (h *Host) RestoreLockedIdentity(ctx context.Context) {
 	// @ unfold acc(h.Mem(), _)
 	result, err := h.Runner.Run(ctx, cmdexec.New(h.Systemctl, cmdexec.Word("start"),
 		syspath.MustUnit("authentik-worker.service"), syspath.MustUnit("authentik.service"),
-		syspath.MustUnit("nas-authentik-proxy-outpost.service")))
+		syspath.MustUnit("nas-authentik-proxy-outpost.service"), syspath.MustUnit("caddy.service")))
 	if err != nil || !result.OK() {
 		h.Log.Notice("nas-unlock-api: failed to restore locked identity services")
 	}
 }
 
-// Throttle is single-flight activation with exponential delay after
-// failures. KDBX key derivation already slows each guess; this bounds how
+// Throttle is single-flight activation with exponential delay after refused
+// passwords. KDBX key derivation already slows each guess; this bounds how
 // fast an authenticated session can drive guesses through root.
 type Throttle struct {
 	mu       sync.Mutex
 	running  bool
 	failures int
 	until    time.Time
+	// The answer to a failed attempt can get lost.
+	lastFailure string
 }
 
 /*@
 pred ThrottleInv(t *Throttle) {
-	acc(&t.failures) && acc(&t.until) && acc(&t.running, 1/2) &&
+	acc(&t.failures) && acc(&t.until) && acc(&t.lastFailure) && acc(&t.running, 1/2) &&
 	(!t.running ==> acc(&t.running, 1/2)) && 0 <= t.failures && t.failures <= maxFailures
 }
 
@@ -359,6 +362,30 @@ func (t *Throttle) Busy() (res bool) {
 	defer t.mu.Unlock()
 	// @ unfold ThrottleInv{t}()
 	res = t.running
+	// @ fold ThrottleInv{t}()
+	return res
+}
+
+// SetLastFailure keeps the reason of a failed attempt for the page, which can
+// lose the answer: an unlock restarts the sign-in service.
+// @ requires acc(t.Ready(), _)
+func (t *Throttle) SetLastFailure(reason string) {
+	// @ unfold acc(t.Ready(), _)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	// @ unfold ThrottleInv{t}()
+	t.lastFailure = reason
+	// @ fold ThrottleInv{t}()
+}
+
+// LastFailure is the reason of the last failed attempt.
+// @ requires acc(t.Ready(), _)
+func (t *Throttle) LastFailure() (res string) {
+	// @ unfold acc(t.Ready(), _)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	// @ unfold ThrottleInv{t}()
+	res = t.lastFailure
 	// @ fold ThrottleInv{t}()
 	return res
 }
@@ -486,15 +513,17 @@ type Server struct {
 }
 
 type statusDocument struct {
-	Busy              bool `json:"busy"`
-	Locked            bool `json:"locked"`
-	RetryAfterSeconds int  `json:"retryAfterSeconds"`
-	SetupComplete     bool `json:"setupComplete"`
+	Busy              bool   `json:"busy"`
+	Locked            bool   `json:"locked"`
+	RetryAfterSeconds int    `json:"retryAfterSeconds"`
+	SetupComplete     bool   `json:"setupComplete"`
+	LastFailure       string `json:"lastFailure"`
 }
 
 type unlockedDocument struct {
-	Locked   bool `json:"locked"`
-	Unlocked bool `json:"unlocked"`
+	Locked   bool   `json:"locked"`
+	Unlocked bool   `json:"unlocked"`
+	Warning  string `json:"warning,omitempty"`
 }
 
 type errorDocument struct {
@@ -543,6 +572,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, statusDocument{
 			Busy: s.Throttle.Busy(), Locked: s.Host.Locked(),
 			RetryAfterSeconds: s.Throttle.RetryAfter(time.Now()), SetupComplete: s.Host.SetupComplete(),
+			LastFailure: s.Throttle.LastFailure(),
 		}, 0)
 	case activationRoute(r.Method, r.URL.Path, r.URL.RawQuery):
 		s.activate(w, r)
@@ -601,14 +631,21 @@ func (s *Server) activate(w http.ResponseWriter, r *http.Request) {
 	result := s.Activator.Activate(context.WithoutCancel(r.Context()), req.Password())
 	req.Destroy()
 	completedAt := time.Now()
+	s.Throttle.SetLastFailure("")
 	switch result.Outcome {
-	case Activated:
+	case Activated, CommitCleanupFailed:
 		slot.Release(true, completedAt)
 		s.Host.Log.Notice(fmt.Sprintf("nas-unlock-api: unlocked by Authentik user %q", session.User()))
-		writeJSON(w, http.StatusOK, unlockedDocument{Locked: false, Unlocked: true}, 0)
-	case WrongPassword, ActivationFailed, RecoveryRequired, RolledBack, RollbackIncomplete, CommitCleanupFailed, TimedOut:
+		writeJSON(w, http.StatusOK, unlockedDocument{Locked: false, Unlocked: true, Warning: result.message()}, 0)
+	case WrongPassword:
 		s.Host.RestoreLockedIdentity(context.WithoutCancel(r.Context()))
 		slot.Release(false, completedAt)
+		writeError(w, reject(result.Outcome.status(), result.message()))
+	case ActivationFailed, RecoveryRequired, RolledBack, RollbackIncomplete, TimedOut:
+		s.Throttle.SetLastFailure(result.message())
+		// The password was accepted; only refused passwords earn a delay.
+		s.Host.RestoreLockedIdentity(context.WithoutCancel(r.Context()))
+		slot.abandon()
 		writeError(w, reject(result.Outcome.status(), result.message()))
 	}
 }

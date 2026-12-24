@@ -1,6 +1,6 @@
 name: Setup Nix CI
 
-description: Install Nix with its native signed binary substituters; CI caches only reusable closure bundles.
+description: Install Nix with its native signed binary substituters.
 
 inputs:
   github-token:
