@@ -14,6 +14,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournal"
 	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
+	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
 
 type manualRecovery struct {
@@ -140,7 +141,7 @@ func (s *Setup) fixedEncryption(journal *journalSummary, poolPresent bool) *bool
 	switch {
 	case journal != nil && journal.EncryptStorage != nil:
 		return journal.EncryptStorage
-	case !s.Cfg.ZFSEncryption:
+	case !storageplanrule.AllowEncryption(s.Cfg.StorageBackend, true, s.Cfg.ZFSEncryption):
 		return &fixed
 	case poolPresent:
 		if exists, err := s.datasetExists(StatusStorageProbeSeconds * time.Second); err == nil && exists {

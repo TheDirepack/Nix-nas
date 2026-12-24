@@ -1278,6 +1278,11 @@ doctor_status=0
 nas-doctor --json >/tmp/nas-doctor.json || doctor_status=$?
 (( doctor_status <= 1 )) || { cat /tmp/nas-doctor.json >&2; fail "nas-doctor reports a critical finding"; }
 jq -e '.schemaVersion >= 1 and (.checks | type == "array")' /tmp/nas-doctor.json >/dev/null
+jq -e '.pool | .backend == "zfs" and .capabilities.snapshots == "zfs-snapshot" and .redundancy == "none" and
+  (.disks | length == 1 and .[0].zones == "conventional")' /tmp/nas-doctor.json >/dev/null || {
+  jq .pool /tmp/nas-doctor.json >&2
+  fail "nas-doctor does not describe the pool"
+}
 nas-state authorities >/tmp/nas-state-authorities.json
 jq -e '.schemaVersion >= 1 and (.authorities | length > 0)' /tmp/nas-state-authorities.json >/dev/null
 rm -f /tmp/nas-qemu-state.tar.gz

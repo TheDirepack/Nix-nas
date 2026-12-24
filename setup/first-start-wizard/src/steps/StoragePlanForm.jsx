@@ -1,18 +1,7 @@
 import React from 'react';
 import { Alert, Button, Checkbox, FormGroup, HelperText, HelperTextItem } from '@patternfly/react-core';
-import { LAYOUTS, diskSize, layoutFits, recommendedLayout } from '../disks.js';
+import { LAYOUTS, diskLabel, diskUsable, layoutFits, recommendedLayout } from '../disks.js';
 import { fetchJson } from '../http.js';
-
-const diskLabel = (device) =>
-  [
-    device.stablePath,
-    device.model,
-    device.serial && `serial ${device.serial}`,
-    diskSize(device.size),
-    !device.available && 'unavailable (in use or read-only)',
-  ]
-    .filter(Boolean)
-    .join(' — ');
 
 const StoragePlanForm = ({ onCreated, onRefresh, onCancel }) => {
   const [options, setOptions] = React.useState(null);
@@ -66,7 +55,7 @@ const StoragePlanForm = ({ onCreated, onRefresh, onCancel }) => {
         <div id="wizard-data-disks">
           {(options.devices || []).filter((device) => device.type === 'disk').map((device, index) =>
             <Checkbox key={device.path} id={`wizard-disk-${index}`} label={diskLabel(device)}
-              isDisabled={!device.available || busy} isChecked={devices.includes(device.stablePath)}
+              isDisabled={!diskUsable(device) || busy} isChecked={devices.includes(device.stablePath)}
               onChange={(_event, checked) => {
                 setError('');
                 setDevices((current) => checked

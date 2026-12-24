@@ -3,7 +3,6 @@ package nassetup
 import (
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -147,12 +146,7 @@ func TestPoolCreationPassesTheValidatedDiskSnapshotToAHostUnit(t *testing.T) {
 	s, runner, root := newTestSetup(t)
 	device := "/dev/disk/by-id/confirmed"
 	number := deviceNumber(8, 16)
-	sysDisk := filepath.Join(root, "sys/devices/disk0")
-	mustOK(t, os.MkdirAll(sysDisk, 0o755))
-	mustOK(t, os.MkdirAll(s.Cfg.SysBlockRoot, 0o755))
-	mustOK(t, os.Symlink(sysDisk, filepath.Join(s.Cfg.SysBlockRoot, "8:16")))
-	mustOK(t, os.WriteFile(filepath.Join(sysDisk, "diskseq"), []byte("11\n"), 0o644))
-	mustOK(t, os.WriteFile(filepath.Join(sysDisk, "size"), []byte("2048\n"), 0o644))
+	disk := sysDisk(t, s, root, number, "11", "2048")
 	s.Stat = blockStat(number)
 	inventory := map[string]any{"blockdevices": []any{map[string]any{
 		"path": device, "maj:min": "8:16", "type": "disk", "mountpoints": []any{nil}, "ro": false,
@@ -192,7 +186,7 @@ func TestPoolCreationPassesTheValidatedDiskSnapshotToAHostUnit(t *testing.T) {
 		t.Fatalf("helper argv: %v", mutation.argv)
 	}
 	want := strings.Join([]string{"unencrypted", "create", "single", "12", "keep", "1",
-		device, "8:16", sysDisk, "11", "-", "2048", ""}, "\n")
+		device, "8:16", disk, "11", "-", "2048", ""}, "\n")
 	if mutation.input != want {
 		t.Fatalf("plan %q, want %q", mutation.input, want)
 	}

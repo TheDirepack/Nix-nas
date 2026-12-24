@@ -213,27 +213,6 @@ func command(stdin *secret.Payload, name string, args []string) (output []byte, 
 	return outcome.Stdout, nil
 }
 
-// minimumDevices is zero for an unknown topology.
-//
-// @ ensures 0 <= res && res <= 5
-// @ ensures res > 0 ==> topology == "single" || topology == "stripe" || topology == "mirror" || topology == "raidz1" || topology == "raidz2" || topology == "raidz3"
-// @ decreases
-func minimumDevices(topology string) (res int) {
-	switch topology {
-	case "single":
-		return 1
-	case "stripe", "mirror":
-		return 2
-	case "raidz1":
-		return 3
-	case "raidz2":
-		return 4
-	case "raidz3":
-		return 5
-	}
-	return 0
-}
-
 // @ ensures res ==> syspath.CleanSpec(path) && strings.HasPrefix(path, prefix)
 // @ decreases
 func cleanUnder(path, prefix string) (res bool) {
@@ -255,7 +234,7 @@ func (p plan) validate() (err error) {
 		}
 		return nil
 	}
-	minimum := minimumDevices(p.Topology)
+	minimum := setuprule.MinimumDevices(p.Topology)
 	if minimum == 0 || len(p.Devices) < minimum || (p.Topology == "single" && len(p.Devices) != 1) || p.Ashift < 9 || p.Ashift > 16 {
 		return errors.New("invalid pool topology, device count, or ashift")
 	}

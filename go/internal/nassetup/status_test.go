@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -301,14 +300,8 @@ func TestACompletedSetupStaysComplete(t *testing.T) {
 func TestReadyStatusReportsADestructiveStoragePlan(t *testing.T) {
 	s, runner, root := newTestSetup(t)
 	readyHost(runner, false)
-	mustOK(t, os.MkdirAll(s.Cfg.SysBlockRoot, 0o755))
-	for index, identity := range []struct{ major, minor uint32 }{{8, 16}, {8, 32}} {
-		sysDisk := filepath.Join(root, "sys/devices", "disk"+strconv.Itoa(index))
-		mustOK(t, os.MkdirAll(sysDisk, 0o755))
-		mustOK(t, os.Symlink(sysDisk, filepath.Join(s.Cfg.SysBlockRoot, majorMinor(deviceNumber(identity.major, identity.minor)))))
-		mustOK(t, os.WriteFile(filepath.Join(sysDisk, "diskseq"), []byte(strconv.Itoa(index+1)+"\n"), 0o644))
-		mustOK(t, os.WriteFile(filepath.Join(sysDisk, "size"), []byte("2048\n"), 0o644))
-	}
+	sysDisk(t, s, root, deviceNumber(8, 16), "1", "2048")
+	sysDisk(t, s, root, deviceNumber(8, 32), "2", "2048")
 	s.Stat = func(path string) (FileStat, error) {
 		switch path {
 		case "/dev/a":

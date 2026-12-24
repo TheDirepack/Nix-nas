@@ -183,6 +183,37 @@ printf '%s\n' 'nasadmin-vm-password' >/var/lib/nas-test/setup/nasadmin.password
 chmod 0600 /var/lib/nas-test/setup/nasadmin.password
 plan_path=/var/lib/nas-test/setup/encrypted-first-start.json
 [[ ! -e "$plan_path" ]] || fail "encrypted setup unexpectedly has a prepared plan"
+
+plan_refused() {
+  local reason=$1 topology=$2 error=/tmp/nas-refused-plan.log
+  shift 2
+  if jq -cn --arg topology "$topology" '{storage:{createPool:true,devices:$ARGS.positional,topology:$topology,wipeDevices:true}}' \
+    --args "$@" | nas-setup create-first-start-plan --config "$plan_path" >/dev/null 2>"$error"; then
+    fail "setup accepted a $topology that ZFS cannot build on $*"
+  fi
+  grep -qF "$reason" "$error" || { cat "$error" >&2; fail "setup did not say why it refused $*"; }
+  [[ ! -e "$plan_path" ]] || fail "a refused plan was written"
+}
+modprobe null_blk nr_devices=1 zoned=1 gb=1 zone_size=64
+udevadm settle
+nas-setup storage-options >/tmp/nas-storage-options.json
+jq -e --arg device "$(readlink -f "$ZFS_DEVICE")" '
+  (.devices[] | select(.path == "/dev/nullb0") | .refusal | contains("host-managed SMR")) and
+  (.devices[] | select(.path == $device) | has("refusal") | not)' /tmp/nas-storage-options.json >/dev/null || {
+  cat /tmp/nas-storage-options.json >&2
+  fail "the storage options do not tell an SMR disk from a conventional one"
+}
+plan_refused "/dev/nullb0 cannot be used for the pool: it is a host-managed SMR disk" single /dev/nullb0
+modprobe -r null_blk
+truncate -s 128M /tmp/nas-small-disk
+truncate -s 192M /tmp/nas-large-disk
+small_disk="$(losetup --find --show /tmp/nas-small-disk)"
+large_disk="$(losetup --find --show /tmp/nas-large-disk)"
+plan_refused "its size differs by more than 16 MiB" mirror "$small_disk" "$large_disk"
+losetup --detach "$small_disk" "$large_disk"
+rm -f /tmp/nas-small-disk /tmp/nas-large-disk
+pass "setup refuses disks that ZFS cannot use and says why"
+
 jq -cn --arg device "$ZFS_DEVICE" \
   '{storage:{createPool:true,devices:[$device],wipeDevices:true}}' | \
   nas-setup create-first-start-plan --config "$plan_path" >/tmp/nas-encrypted-plan.json

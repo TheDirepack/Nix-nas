@@ -9,11 +9,13 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
 /*@
-// diskChecked is evidence that disk was unclaimed, writable and unchanged.
+// diskChecked is evidence that disk was unclaimed, writable, conventional and
+// unchanged.
 pred diskChecked(disk device)
 
 // attest is the only source of that evidence.
@@ -21,10 +23,10 @@ ghost
 requires acc(unix.Fd(fd), 1/4) && unix.OpenFlags(fd) == unix.O_RDONLY|unix.O_EXCL|unix.O_NONBLOCK|unix.O_CLOEXEC
 requires unix.FileType(fd) == unix.S_IFBLK
 requires observed.MajorMinor == numberSpec(unix.FileDevice(fd))
-requires writable && observed == disk
+requires writable && observed == disk && zones == storageplanrule.Conventional
 ensures acc(unix.Fd(fd), 1/4) && diskChecked(disk)
 decreases
-func attest(fd int, writable bool, observed, disk device)
+func attest(fd int, writable bool, zones storageplanrule.Zones, observed, disk device)
 
 ghost
 decreases
@@ -97,7 +99,7 @@ func verifyDisk(disk device) (err error) {
 	if st.Mode&unix.S_IFMT != unix.S_IFBLK {
 		return errors.New("not a block device")
 	}
-	observed, writable, err := observe(disk.Path, st.Rdev)
+	observed, writable, zones, err := observe(disk.Path, st.Rdev)
 	if err != nil {
 		return err
 	}
@@ -107,7 +109,10 @@ func verifyDisk(disk device) (err error) {
 	if observed != disk {
 		return errors.New("device identity changed after confirmation")
 	}
-	// @ attest(fd, writable, observed, disk)
+	if storageplanrule.AllowDisk(storageplanrule.ZFS, zones) != storageplanrule.PoolAllowed {
+		return errors.New("ZFS cannot use a host-managed SMR disk or one of an unknown kind")
+	}
+	// @ attest(fd, writable, zones, observed, disk)
 	return nil
 }
 
@@ -115,23 +120,23 @@ func verifyDisk(disk device) (err error) {
 //
 // @ ensures err == nil ==> res.Path == path && res.MajorMinor == numberSpec(number)
 // @ decreases
-func observe(path string, number uint64) (res device, writable bool, err error) {
+func observe(path string, number uint64) (res device, writable bool, zones storageplanrule.Zones, err error) {
 	id := strconv.Itoa(int(unix.Major(number))) + ":" + strconv.Itoa(int(unix.Minor(number)))
 	link, err := os.Readlink("/sys/dev/block/" + id)
 	if err != nil {
-		return device{}, false, err
+		return device{}, false, "", err
 	}
 	dir, err := syspath.NewAbs("/sys/" + strings.TrimPrefix(link, "../../"))
 	if err != nil {
-		return device{}, false, err
+		return device{}, false, "", err
 	}
 	readOnly, err := attribute(dir, syspath.MustName("ro"))
 	if err != nil {
-		return device{}, false, err
+		return device{}, false, "", err
 	}
 	size, err := attribute(dir, syspath.MustName("size"))
 	if err != nil {
-		return device{}, false, err
+		return device{}, false, "", err
 	}
 	// Only a partition has a start, and its sequence number is the disk's.
 	whole := dir
@@ -139,13 +144,17 @@ func observe(path string, number uint64) (res device, writable bool, err error) 
 	if err == nil {
 		whole = dir.Dir()
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return device{}, false, err
+		return device{}, false, "", err
 	}
 	sequence, err := attribute(whole, syspath.MustName("diskseq"))
 	if err != nil {
-		return device{}, false, err
+		return device{}, false, "", err
 	}
-	return device{Path: path, MajorMinor: id, SysPath: dir.String(), DiskSeq: sequence, Start: start, Size: size}, readOnly == "0", nil
+	zoned, err := attribute(whole.Join(syspath.MustName("queue")), syspath.MustName("zoned"))
+	if err != nil {
+		return device{}, false, "", err
+	}
+	return device{Path: path, MajorMinor: id, SysPath: dir.String(), DiskSeq: sequence, Start: start, Size: size}, readOnly == "0", storageplanrule.ParseZones(zoned), nil
 }
 
 // attribute is a one-line sysfs value, or empty with an error.

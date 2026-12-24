@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/storage"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
@@ -262,31 +263,34 @@ func (u *updater) managementRoute() error {
 // may wait days for a new disk. In any other state the pool can lose what the
 // update writes.
 func (u *updater) checkPools() error {
-	listing, err := u.output("zpool", "list", "-H", "-o", "name,health")
+	pools, err := u.storage().Pools()
 	if err != nil {
 		return err
 	}
-	if u.protected && listing == "" {
+	if u.protected && len(pools) == 0 {
 		return errors.New("No ZFS pool is imported.")
 	}
 	unusable := []string{}
-	for line := range strings.Lines(listing) {
-		fields := strings.Fields(line)
-		if len(fields) != 2 {
-			return fmt.Errorf("Unexpected answer of zpool: %q", line)
-		}
-		switch fields[1] {
-		case "ONLINE":
-		case "DEGRADED":
-			u.warn("WARNING: ZFS pool %s is degraded; replace the failed disk.", fields[0])
+	for _, pool := range pools {
+		switch pool.Condition {
+		case storage.Online:
+		case storage.Degraded:
+			u.warn("WARNING: ZFS pool %s is degraded; replace the failed disk.", pool.Name)
 		default:
-			unusable = append(unusable, fmt.Sprintf("ZFS pool %s is %s.", fields[0], fields[1]))
+			unusable = append(unusable, fmt.Sprintf("ZFS pool %s is %s.", pool.Name, pool.State))
 		}
 	}
 	if len(unusable) > 0 {
 		return errors.New(strings.Join(unusable, " "))
 	}
-	return u.quiet("zfs", "list")
+	return u.storage().ListVolumes()
+}
+
+func (u *updater) storage() storage.Backend {
+	return storage.Open(u.storageBackend, func(argv ...string) (storage.Result, error) {
+		out, err := u.output(argv[0], argv[1:]...)
+		return storage.Result{Stdout: out}, err
+	})
 }
 
 func (u *updater) checkInterfaces() error {

@@ -108,6 +108,7 @@ internal/stateio signature verifySignature
 internal/stateio verify decodeKey
 internal/staterule limits Admit Blocks RestoreSpace
 internal/staterule names LowerHex ValidAuthorityName ValidMemberName
+internal/storageplanrule pool AllowDisk AllowEncryption AllowPool CapabilitiesOf LayoutRedundancy ParseZones
 internal/storageplanrule storage Authorize Mutation Observe PlanLines ReconcilePoolRequired Started putDisk
 internal/syspath syspath Abs.Base Abs.Dir Abs.Join Abs.Overlaps NewAbs NewAccount NewMember NewName NewRel NewTarget NewUnit StartsComponent concatBytes hasUnitSuffix isControl slashByte sliceBytes validAccountName validUnitName
 internal/txn ops parseConsistsOf

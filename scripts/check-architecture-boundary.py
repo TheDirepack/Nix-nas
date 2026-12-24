@@ -42,7 +42,7 @@ FOUNDATIONS = {
     "unitplan",
     "unittext",
 }
-ADAPTERS = {"authentik", "caddy", "firewalld", "libvirt", "nmstate", "platform", "podman", "systemd"}
+ADAPTERS = {"authentik", "caddy", "firewalld", "libvirt", "nmstate", "platform", "podman", "storage", "systemd"}
 WORKFLOWS = ("appbackup", "projection", "reconcile", "guard", "history", "editor", "apply", "control")
 APPLICATION_PACKAGES = FOUNDATIONS | ADAPTERS | set(WORKFLOWS)
 # What a rule may use beside other rules: strings and paths without effects.

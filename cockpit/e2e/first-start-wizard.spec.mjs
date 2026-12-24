@@ -157,11 +157,12 @@ test("plan creation failures preserve input and cannot enable setup", async ({pa
     if (pathname.endsWith("/storage-options"))
       return {
         poolPresent: false,
-        devices: ["/dev/vdb", "/dev/vdc"].map((path) => ({
+        devices: ["/dev/vdb", "/dev/vdc", "/dev/vdd"].map((path) => ({
           path,
           stablePath: path,
           type: "disk",
           available: true,
+          refusal: path === "/dev/vdd" ? "it is a host-managed SMR disk" : undefined,
         })),
       };
     if (pathname.endsWith("/first-start/plan")) {
@@ -173,6 +174,7 @@ test("plan creation failures preserve input and cannot enable setup", async ({pa
   await openWizard(page);
   await fillAdministrator(page);
   await page.getByRole("button", {name: "Next"}).click();
+  await expect(page.getByLabel("cannot be used: it is a host-managed SMR disk")).toBeDisabled();
   await page.getByLabel("/dev/vdb", {exact: false}).check();
   await page.getByRole("button", {name: "Review storage plan"}).click();
   await expect(page.getByText("Configured storage device is in use", {exact: false})).toBeVisible();

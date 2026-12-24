@@ -166,7 +166,7 @@ func (s *Setup) firstStartLocked(args FirstStartArgs) (*setupReport, error) {
 	if err := s.rejectCompletedFirstStart(); err != nil {
 		return nil, err
 	}
-	if args.EncryptStorage && !s.Cfg.ZFSEncryption {
+	if !storageplanrule.AllowEncryption(s.Cfg.StorageBackend, args.EncryptStorage, s.Cfg.ZFSEncryption) {
 		return nil, setupErrorf("This system build does not include KeePassXC-backed ZFS encryption support")
 	}
 	config, err := s.readConfigSource(args.Config)
@@ -211,7 +211,7 @@ func (s *Setup) firstStartLocked(args FirstStartArgs) (*setupReport, error) {
 	if storageStarted && !poolPresent {
 		// Nothing imports the pool at boot before setup has completed.
 		s.progress("importing the ZFS pool of the interrupted setup")
-		if _, err := s.runStorageHost([]string{"zpool", "import", "-N", s.Cfg.ZFSPool.String()}, RunOpts{}, ""); err != nil {
+		if err := s.storage(true, 0).ImportPool(s.Cfg.ZFSPool.String()); err != nil {
 			return nil, setupErrorf("Recover or import the original ZFS pool %s; setup will not recreate it: %v", s.Cfg.ZFSPool, err)
 		}
 	}

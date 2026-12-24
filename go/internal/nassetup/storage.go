@@ -8,8 +8,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,6 +18,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
+	"github.com/TheDirepack/Nix-nas/go/internal/storage"
 	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
 
@@ -28,41 +29,28 @@ const (
 	storageNotDestructive = "Creating a new ZFS pool requires --allow-destructive-storage"
 )
 
-func (s *Setup) listExists(program, name string, timeout time.Duration) (bool, error) {
-	result, err := s.run([]string{program, "list", "-H", name}, RunOpts{NoCheck: true, Timeout: timeout})
-	if err != nil {
-		return false, err
-	}
-	if result.ReturnCode == 0 {
-		return true, nil
-	}
-	reason := strings.TrimSpace(result.Stderr)
-	if result.ReturnCode == 1 && reason == "" || strings.Contains(reason, "no such pool") || strings.Contains(reason, "does not exist") {
-		return false, nil
-	}
-	return false, setupErrorf("Unable to tell whether %s exists: %s", name, reason)
+// storage asks the backend. Questions about disks, and those that change a
+// pool, need the devices of the host.
+func (s *Setup) storage(host bool, timeout time.Duration) storage.Backend {
+	return storage.Open(s.Cfg.StorageBackend, func(argv ...string) (storage.Result, error) {
+		opts := RunOpts{NoCheck: true, Timeout: timeout}
+		var completed Completed
+		var err error
+		if host {
+			completed, err = s.runStorageHost(argv, opts, "")
+		} else {
+			completed, err = s.run(argv, opts)
+		}
+		return storage.Result{Code: completed.ReturnCode, Stdout: completed.Stdout, Stderr: completed.Stderr}, err
+	})
 }
 
 func (s *Setup) poolExists(timeout time.Duration) (bool, error) {
-	return s.listExists("zpool", s.Cfg.ZFSPool.String(), timeout)
+	return s.storage(false, timeout).PoolPresent(s.Cfg.ZFSPool.String())
 }
 
-// poolImportable reports whether the disks hold the configured pool although it
-// is not imported, as after a new installation of the system disk.
 func (s *Setup) poolImportable() (bool, error) {
-	// zpool import without a name only lists, and exits 1 when nothing is
-	// available.
-	listed, err := s.runStorageHost([]string{"zpool", "import"}, RunOpts{NoCheck: true, Timeout: s.Cfg.CommandTimeout}, "")
-	if err != nil {
-		return false, err
-	}
-	if listed.ReturnCode > 1 {
-		return false, setupErrorf("Unable to list importable ZFS pools: %s", strings.TrimSpace(listed.Stderr))
-	}
-	return slices.ContainsFunc(strings.Split(listed.Stdout, "\n"), func(line string) bool {
-		fields := strings.Fields(line)
-		return len(fields) >= 2 && fields[0] == "pool:" && fields[1] == s.Cfg.ZFSPool.String()
-	}), nil
+	return s.storage(true, s.Cfg.CommandTimeout).PoolImportable(s.Cfg.ZFSPool.String())
 }
 
 // poolPresentOrAbsent is poolExists for a caller that may offer the disks for a
@@ -84,7 +72,7 @@ func (s *Setup) poolPresentOrAbsent() (bool, error) {
 }
 
 func (s *Setup) datasetExists(timeout time.Duration) (bool, error) {
-	return s.listExists("zfs", s.Cfg.ZFSDataset.String(), timeout)
+	return s.storage(false, timeout).VolumePresent(s.Cfg.ZFSDataset.String())
 }
 
 // runStorageHost runs argv in a transient root unit in the host device
@@ -134,7 +122,7 @@ type storageCheck struct {
 
 // validateStorageRequest rechecks the devices a new pool would be created on
 // and captures their identities; an existing pool captures none.
-func (s *Setup) validateStorageRequest(storage setupconfig.Storage, confirmed []string, allowDestructive bool) (storageCheck, error) {
+func (s *Setup) validateStorageRequest(request setupconfig.Storage, confirmed []string, allowDestructive bool) (storageCheck, error) {
 	exists, err := s.poolPresentOrAbsent()
 	if err != nil {
 		return storageCheck{}, err
@@ -142,10 +130,10 @@ func (s *Setup) validateStorageRequest(storage setupconfig.Storage, confirmed []
 	if exists {
 		return storageCheck{poolPresent: true}, nil
 	}
-	if !storage.CreatePool {
+	if !request.CreatePool {
 		return storageCheck{}, setupErrorf("ZFS pool %s does not exist. Configure storage.createPool/devices or create/import it before setup.", s.Cfg.ZFSPool.String())
 	}
-	devices := append([]string(nil), storage.Devices...)
+	devices := append([]string(nil), request.Devices...)
 	sortedConfirmed := append([]string(nil), confirmed...)
 	sortedDevices := append([]string(nil), devices...)
 	sort.Strings(sortedConfirmed)
@@ -198,7 +186,36 @@ func (s *Setup) validateStorageRequest(storage setupconfig.Storage, confirmed []
 		}
 		snapshot = append(snapshot, identity)
 	}
+	if err := s.requireUsableDisks(request.Topology, snapshot); err != nil {
+		return storageCheck{}, err
+	}
 	return storageCheck{observed: storageplanrule.Observe(snapshot)}, nil
+}
+
+// requireUsableDisks refuses a layout that the backend cannot build on these
+// disks, before anything is erased.
+func (s *Setup) requireUsableDisks(topology string, devices []setuprule.DeviceIdentity) error {
+	disks := make([]storageplanrule.Disk, 0, len(devices))
+	for _, device := range devices {
+		zones, err := storage.ReadZones(s.Cfg.SysBlockRoot, device.MajorMinor)
+		if err != nil {
+			return setupErrorf("Unable to read the zone model of %s: %v", device.Path, err)
+		}
+		sectors, err := strconv.Atoi(device.Size)
+		if err != nil {
+			return setupErrorf("Unable to read the size of %s: %v", device.Path, err)
+		}
+		disks = append(disks, storageplanrule.Disk{Zones: zones, Sectors: sectors})
+	}
+	verdict, at := storageplanrule.AllowPool(s.Cfg.StorageBackend, topology, disks)
+	switch verdict {
+	case storageplanrule.PoolAllowed:
+		return nil
+	case storageplanrule.DiskHostManaged, storageplanrule.DiskZonesUnknown, storageplanrule.SizesDiffer:
+		return setupErrorf("%s cannot be used for the pool: %s", devices[at].Path, storage.Explain(verdict))
+	case storageplanrule.BackendUnknown, storageplanrule.LayoutRefused:
+	}
+	return setupErrorf("The pool cannot be created: %s", storage.Explain(verdict))
 }
 
 func majorMinor(number uint64) string {
@@ -262,6 +279,8 @@ type blockDevice struct {
 	Model      string  `json:"model"`
 	Serial     string  `json:"serial"`
 	Available  bool    `json:"available"`
+	// Refusal says why the storage backend cannot use the disk at all.
+	Refusal string `json:"refusal,omitempty"`
 }
 
 // storageDeviceInventory lists block devices and marks those that are in use:
@@ -377,6 +396,9 @@ func (s *Setup) inventory() ([]blockDevice, error) {
 	}
 	for i := range rows {
 		rows[i].Available = !unsafe[rows[i].Identity]
+		// A disk whose zone model cannot be read is refused as unknown.
+		zones, _ := storage.ReadZones(s.Cfg.SysBlockRoot, rows[i].Identity)
+		rows[i].Refusal = storage.Explain(storageplanrule.AllowDisk(s.Cfg.StorageBackend, zones))
 	}
 	return rows, nil
 }
@@ -413,11 +435,8 @@ func (s *Setup) managedDatasetEncrypted() bool {
 	if !exists {
 		return false
 	}
-	completed, err := s.runStorageHost([]string{"zfs", "get", "-H", "-o", "value", "encryption", s.Cfg.ZFSDataset.String()}, RunOpts{NoCheck: true}, "")
-	if err != nil {
-		return true
-	}
-	return completed.ReturnCode != 0 || strings.TrimSpace(completed.Stdout) != "off"
+	cipher, err := s.storage(true, 0).VolumeEncryption(s.Cfg.ZFSDataset.String())
+	return err != nil || cipher != ""
 }
 
 // setupStorage hands the approved disks to the host storage unit. The helper
