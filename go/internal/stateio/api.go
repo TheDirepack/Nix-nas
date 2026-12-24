@@ -17,7 +17,9 @@ func RemoveAuthority(filename string) error { return removeAuthority(filename) }
 
 // ReplaceAuthority atomically replaces destination with a copy of source,
 // preserving the local ownership and modes of paths that already exist and
-// applying the supplied root policy to the rest.
+// applying the supplied root policy to the rest. A failure after the exchange is
+// an outcome.Error: the new content is live and only its durability or the
+// removal of the previous content is in doubt.
 func ReplaceAuthority(source, destination string, uid, gid int, rootMode fs.FileMode, sensitive bool) error {
 	return replaceAuthority(source, destination, pathPolicy{UID: uid, GID: gid, Mode: rootMode, Sensitive: sensitive})
 }

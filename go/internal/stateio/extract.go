@@ -147,24 +147,23 @@ func (e *Extraction) Commit() (err error) {
 	}
 	if err != nil {
 		// @ fold e.Mem()
-		e.Abort()
-		return err
+		return errors.Join(err, e.Abort())
 	}
 	return e.root.Close()
 }
 
 // Abort removes everything the extraction created, newest first, and closes
-// the root.
+// the root. An error names what remains.
 //
 // @ requires e.Mem()
-func (e *Extraction) Abort() {
+func (e *Extraction) Abort() (err error) {
 	// @ unfold e.Mem()
 	// @ invariant acc(&e.root) && acc(&e.created) && -1 <= i && i < len(e.created)
 	// @ invariant forall j int :: { &e.created[j] } 0 <= j && j < len(e.created) ==> acc(&e.created[j])
 	for i := len(e.created) - 1; i >= 0; i-- {
-		_ = e.root.Remove(e.created[i])
+		err = errors.Join(err, e.root.Remove(e.created[i]))
 	}
-	_ = e.root.Close()
+	return errors.Join(err, e.root.Close())
 }
 
 // @ requires file != nil && 0 <= size

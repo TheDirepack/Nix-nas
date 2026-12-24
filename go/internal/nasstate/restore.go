@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournal"
+	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
 	"github.com/TheDirepack/Nix-nas/go/internal/restorerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
 	"github.com/TheDirepack/Nix-nas/go/internal/stateio"
@@ -61,10 +62,11 @@ func (m *Manager) restorePath(source, destination string, authority Authority) e
 	if err != nil {
 		return err
 	}
-	if err := stateio.ReplaceAuthority(source, destination, policy.uid, policy.gid, policy.mode, policy.sensitive); err != nil {
-		return causedErrorf(err, "%s", err.Error())
+	err = stateio.ReplaceAuthority(source, destination, policy.uid, policy.gid, policy.mode, policy.sensitive)
+	if err == nil || outcome.IsCommitted(err) {
+		return err
 	}
-	return nil
+	return causedErrorf(err, "%s", err.Error())
 }
 
 func removePath(path string) error {
@@ -142,7 +144,10 @@ func payloadPath(staging *Staging, entry Entry) (string, error) {
 	return filepath.Join(staging.dir, filepath.FromSlash(entry.Payload.String())), nil
 }
 
+// applyExtracted returns an outcome.Error when every authority is replaced and
+// only a clean-up or a directory sync failed.
 func (m *Manager) applyExtracted(staging *Staging, manifest *Manifest, restoreAbsence bool) error {
+	var residue error
 	if err := m.preflightRestoreAbsence(manifest, restoreAbsence); err != nil {
 		return err
 	}
@@ -171,8 +176,10 @@ func (m *Manager) applyExtracted(staging *Staging, manifest *Manifest, restoreAb
 			if err != nil {
 				return err
 			}
-			if err := m.restorePath(payload, authority.Source(), authority); err != nil {
-				return err
+			if err := m.restorePath(payload, authority.Source(), authority); outcome.IsCommitted(err) {
+				residue = errors.Join(residue, err)
+			} else if err != nil {
+				return errors.Join(err, residue)
 			}
 		case StatusOmittedSensitive, StatusMissingRequired, StatusSkipped:
 			continue
@@ -180,7 +187,7 @@ func (m *Manager) applyExtracted(staging *Staging, manifest *Manifest, restoreAb
 			return stateErrorf("Unknown status in restore authority: %s", entry.Name)
 		}
 	}
-	return nil
+	return outcome.Committed("the state", residue)
 }
 
 func openNoFollow(path string) (*os.File, error) {
@@ -427,6 +434,7 @@ type journalRecord struct {
 	RollbackBundle         *string         `json:"rollbackBundle,omitempty"`
 	UnitSnapshot           map[string]bool `json:"unitSnapshot,omitempty"`
 	Errors                 []string        `json:"errors,omitempty"`
+	Outcome                *outcome.Result `json:"outcome,omitempty"`
 	PrimaryError           *string         `json:"primaryError,omitempty"`
 	RollbackError          *string         `json:"rollbackError,omitempty"`
 	RecoveryAcknowledgedAt *int64          `json:"recoveryAcknowledgedAt,omitempty"`

@@ -296,9 +296,9 @@ func copyAuthority(source, target string) error {
 
 // removeTree deletes a staging tree whose extracted directories may have
 // restrictive modes.
-func removeTree(path string) {
+func removeTree(path string) error {
 	if os.RemoveAll(path) == nil {
-		return
+		return nil
 	}
 	_ = filepath.WalkDir(path, func(item string, entry fs.DirEntry, err error) error {
 		if entry != nil && entry.IsDir() {
@@ -307,5 +307,5 @@ func removeTree(path string) {
 		}
 		return nil
 	})
-	_ = os.RemoveAll(path)
+	return os.RemoveAll(path)
 }

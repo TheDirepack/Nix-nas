@@ -246,7 +246,15 @@ key and any relevant update recovery marker. `nas-state prune-rollbacks` pins th
 rollback named by an unresolved journal regardless of retention count or age.
 An unreadable or unrecognized journal stops restore and pruning for inspection.
 
-Review `status`, `unitSnapshot`, `primaryError` and `rollbackError`. An interrupted
+Review `status`, `unitSnapshot`, `primaryError`, `rollbackError` and `outcome`.
+`outcome` separates four facts: `committed` (the bundle is in effect), `rollback`
+(`none`, `attempted` or `confirmed`; confirmed means the previous state was read
+back and compared), `cleanupComplete` and `recoveryRequired`. A restore whose
+clean-up failed is complete and is not rolled back: the command succeeds and
+prints a warning that names what remains. The next restore removes a leftover
+work directory by itself. The authorities are replaced one after the other, so
+a power cut during a restore can leave some replaced and some not; the journal
+then blocks further restores. An interrupted
 `preparing` or `capturing-rollback` phase changed nothing and does not block a
 further restore; `capturing-rollback` may name an incomplete bundle. Validate the rollback with `nas-state validate` before using
 it. Later phases may have stopped services or partially applied state. Repair

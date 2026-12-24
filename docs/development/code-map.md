@@ -40,7 +40,7 @@ Go tests are beside their package. Python tests in `tests/test_*.py` run the bui
 
 `nas-update` is the shell script `scripts/update-nas.sh`.
 
-Packages for all commands: `nascommon`, `naslog` (removes secrets from messages), `privfile` (reads private files), `hostfs` and `syspath` (paths and descriptors), `cmdexec` (starts programs), `secret`, `lineio` and `hardening` (secret input).
+Packages for all commands: `nascommon`, `naslog` (removes secrets from messages), `privfile` (reads private files), `hostfs` and `syspath` (paths and descriptors), `cmdexec` (starts programs), `secret`, `lineio` and `hardening` (secret input), `outcome` (a change that is in effect although a later step failed).
 
 ## Verified rules (`go/internal/*rule`, `v2policy`, `v2service`)
 
