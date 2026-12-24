@@ -235,6 +235,46 @@ func TestThirdSystemWaitsForTheAdministrator(t *testing.T) {
 	h.ended(h.apply(), 1, "running", "Refusing to apply.")
 }
 
+// TestJournalThatOnlyMissesItsEnd stops an update between its last step and the
+// end of its journal. Nothing is left to do or to report.
+func TestJournalThatOnlyMissesItsEnd(t *testing.T) {
+	for name, test := range map[string]struct {
+		probe, ended string
+		code         int
+	}{
+		"finished":    {":", "complete", 0},
+		"rolled back": {"exit 5", "cancelled", 5},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHost(t)
+			h.hook("probe", test.probe)
+			h.ended(h.apply(), test.code, test.ended)
+			raw, err := os.ReadFile(h.at("state/journal.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.write("state/journal.json", strings.Replace(string(raw), `"status": "`+test.ended+`"`, `"status": "running"`, 1))
+			if h.journal()["status"] != "running" {
+				t.Fatal("the journal was not reopened")
+			}
+			if left := h.status().ManualRecovery; left != nil {
+				t.Errorf("waits for the administrator: %+v", left)
+			}
+			h.hook("probe", ":")
+			h.ended(h.apply(), 0, "complete")
+			h.runs(h.new, h.new)
+		})
+	}
+}
+
+func TestMissingProfileWaitsForTheAdministrator(t *testing.T) {
+	h := newHost(t)
+	h.hook("probe", "kill -KILL $PPID; sleep 0.1")
+	h.killed()
+	h.link("system-9-link", "profiles/system")
+	h.ended(h.apply(), 1, "running", "Refusing to apply.", "the next start uses another system")
+}
+
 func TestUnconfirmedCandidateMustPassTheChecks(t *testing.T) {
 	h := newHost(t)
 	h.hook("probe", `[ "$(readlink "$R/profiles/system")" = system-7-link ] || { kill -KILL $PPID; sleep 0.1; }`)
