@@ -10,21 +10,24 @@ func TestReviewNamesExposureAndPrivilegeOfEveryRuntime(t *testing.T) {
 		service string
 		kinds   []string
 	}{
-		"plain container": {"runtime: {type: oci, image: example}\n    routes: {web: {target: {type: http, port: 8080}, exposure: {type: path, paths: [/web]}, auth: {mode: identity}}}", nil},
+		"plain container": {"runtime: {type: oci, image: example}\n    routes: {web: {target: {type: http, port: 8080}, exposure: {type: path, paths: [/web]}, auth: {mode: identity}}}", []string{"internet"}},
 		"public": {"runtime: {type: oci, image: example}\n    routes: {web: {target: {type: http, port: 8080}, exposure: {type: path, paths: [/web]}, auth: {mode: public}}}",
-			[]string{"public-route"}},
+			[]string{"public-route", "internet"}},
 		"own login": {"runtime: {type: oci, image: example}\n    routes: {web: {target: {type: http, port: 8080}, exposure: {type: hostname, hostnames: [web.example]}, auth: {mode: upstream}}}",
-			[]string{"upstream-route"}},
+			[]string{"upstream-route", "internet"}},
 		"listeners": {"runtime: {type: oci, image: example}\n    listeners: {open: {protocol: udp, exposure: {start: 7000, end: 7010}}, closed: {protocol: tcp, exposure: {port: 7100}, firewall: false}}",
-			[]string{"open-port"}},
+			[]string{"open-port", "internet"}},
 		"extra rights": {"runtime: {type: oci, image: example}\n    sandbox: {addCapabilities: [own-files], noNewPrivileges: false}\n    resources: {accelerators: [{kind: gpu}]}",
-			[]string{"extra-capabilities", "new-privileges", "gpu"}},
+			[]string{"internet", "extra-capabilities", "new-privileges", "gpu"}},
 		"python on the host network": {"runtime: {type: python, entrypoint: {module: app}}\n    network: {mode: host}", []string{"host-network"}},
-		"container without sandbox":  {"runtime: {type: oci, image: example}\n    sandbox: {mode: inherit}", []string{"own-sandbox"}},
-		"quadlet":                    {"runtime: {type: quadlet, source: /var/lib/nas-control/apps/demo/app.container}", []string{"own-sandbox"}},
-		"compose":                    {"runtime: {type: compose, source: /var/lib/nas-control/apps/demo/compose.yaml}", []string{"own-sandbox"}},
-		"systemd":                    {"runtime: {type: systemd, unit: example.service}", []string{"host-unit"}},
-		"vm":                         {"runtime: {type: vm, source: /var/lib/nas-control/apps/demo/vm.xml}", []string{"virtual-machine"}},
+		"sealed network":             {"runtime: {type: oci, image: example}\n    network: {outboundDefault: deny}", nil},
+		"open network": {"runtime: {type: oci, image: example}\n    network: {outboundDefault: deny, lanAccess: true, allowedHostPorts: [8080], allowedEgress: [{cidr: 192.0.2.0/24, ports: [443]}]}",
+			[]string{"lan-access", "allowed-address", "host-port"}},
+		"container without sandbox": {"runtime: {type: oci, image: example}\n    sandbox: {mode: inherit}", []string{"own-sandbox", "internet"}},
+		"quadlet":                   {"runtime: {type: quadlet, source: /var/lib/nas-control/apps/demo/app.container}", []string{"own-sandbox", "internet"}},
+		"compose":                   {"runtime: {type: compose, source: /var/lib/nas-control/apps/demo/compose.yaml}", []string{"own-sandbox", "internet"}},
+		"systemd":                   {"runtime: {type: systemd, unit: example.service}", []string{"host-unit"}},
+		"vm":                        {"runtime: {type: vm, source: /var/lib/nas-control/apps/demo/vm.xml}", []string{"virtual-machine"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			document, err := Parse([]byte("schemaVersion: 3\nservices:\n  demo:\n    name: Demo\n    workload: {kind: daemon}\n    " + test.service + "\n"))

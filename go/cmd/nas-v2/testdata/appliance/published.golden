@@ -1596,6 +1596,26 @@ WantedBy=timers.target
     },
     {
       "kind": "policy",
+      "name": "nv2hf5054b842440",
+      "target": "DROP",
+      "priority": -50,
+      "ingress": "nv2zf5054b842440",
+      "egress": "HOST",
+      "ports": [
+        [
+          "53",
+          "tcp"
+        ],
+        [
+          "53",
+          "udp"
+        ]
+      ],
+      "forwardPorts": [],
+      "richRules": []
+    },
+    {
+      "kind": "policy",
       "name": "nv2i0bf501e01213",
       "target": "CONTINUE",
       "priority": -50,
@@ -1640,144 +1660,6 @@ WantedBy=timers.target
           "tcp"
         ]
       ],
-      "forwardPorts": [],
-      "richRules": []
-    },
-    {
-      "kind": "policy",
-      "name": "nv2l2a3b62b53ddb",
-      "target": "DROP",
-      "priority": -100,
-      "ingress": "nv2z2a3b62b53ddb",
-      "egress": "nas-lan",
-      "ports": [],
-      "forwardPorts": [],
-      "richRules": []
-    },
-    {
-      "kind": "policy",
-      "name": "nv2l3549b0028b75",
-      "target": "DROP",
-      "priority": -100,
-      "ingress": "nv2z3549b0028b75",
-      "egress": "nas-lan",
-      "ports": [],
-      "forwardPorts": [],
-      "richRules": []
-    },
-    {
-      "kind": "policy",
-      "name": "nv2l3bc801a33ea8",
-      "target": "DROP",
-      "priority": -100,
-      "ingress": "nv2z3bc801a33ea8",
-      "egress": "nas-lan",
-      "ports": [],
-      "forwardPorts": [],
-      "richRules": []
-    },
-    {
-      "kind": "policy",
-      "name": "nv2l49be417ad740",
-      "target": "DROP",
-      "priority": -100,
-      "ingress": "nv2z49be417ad740",
-      "egress": "nas-lan",
-      "ports": [],
-      "forwardPorts": [],
-      "richRules": []
-    },
-    {
-      "kind": "policy",
-      "name": "nv2l5cc3f82838ba",
-      "target": "DROP",
-      "priority": -100,
-      "ingress": "nv2z5cc3f82838ba",
-      "egress": "nas-lan",
-      "ports": [],
-      "forwardPorts": [],
-      "richRules": []
-    },
-    {
-      "kind": "policy",
-      "name": "nv2l721c9525ade2",
-      "target": "DROP",
-      "priority": -100,
-      "ingress": "nv2z721c9525ade2",
-      "egress": "nas-lan",
-      "ports": [],
-      "forwardPorts": [],
-      "richRules": [
-        {
-          "destination": "192.0.2.0/24",
-          "family": "ipv4",
-          "port": "443",
-          "protocol": "tcp"
-        },
-        {
-          "destination": "192.0.2.0/24",
-          "family": "ipv4",
-          "port": "443",
-          "protocol": "udp"
-        }
-      ]
-    },
-    {
-      "kind": "policy",
-      "name": "nv2l7f26104f77a7",
-      "target": "DROP",
-      "priority": -100,
-      "ingress": "nv2z7f26104f77a7",
-      "egress": "nas-lan",
-      "ports": [],
-      "forwardPorts": [],
-      "richRules": [
-        {
-          "destination": "192.0.2.0/24",
-          "family": "ipv4",
-          "port": "443",
-          "protocol": "tcp"
-        },
-        {
-          "destination": "192.0.2.0/24",
-          "family": "ipv4",
-          "port": "443",
-          "protocol": "udp"
-        }
-      ]
-    },
-    {
-      "kind": "policy",
-      "name": "nv2l84a6dae49cf0",
-      "target": "DROP",
-      "priority": -100,
-      "ingress": "nv2z84a6dae49cf0",
-      "egress": "nas-lan",
-      "ports": [],
-      "forwardPorts": [],
-      "richRules": [
-        {
-          "destination": "192.0.2.0/24",
-          "family": "ipv4",
-          "port": "443",
-          "protocol": "tcp"
-        },
-        {
-          "destination": "192.0.2.0/24",
-          "family": "ipv4",
-          "port": "443",
-          "protocol": "udp"
-        }
-      ]
-    },
-    {
-      "kind": "policy",
-      "name": "nv2l89e8b9518d92",
-      "target": "ACCEPT",
-      "priority": -100,
-      "ingress": "nv2z89e8b9518d92",
-      "egress": "nas-lan",
-      "ports": [],
       "forwardPorts": [],
       "richRules": []
     },
@@ -1874,7 +1756,88 @@ WantedBy=timers.target
       "egress": "ANY",
       "ports": [],
       "forwardPorts": [],
-      "richRules": []
+      "richRules": [
+        {
+          "action": "drop",
+          "destination": "0.0.0.0/8",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "10.0.0.0/8",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "100.64.0.0/10",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "127.0.0.0/8",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "169.254.0.0/16",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "172.16.0.0/12",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "192.0.0.0/24",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "192.0.2.0/24",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "192.88.99.0/24",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "192.168.0.0/16",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "198.18.0.0/15",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "198.51.100.0/24",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "203.0.113.0/24",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "224.0.0.0/4",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "240.0.0.0/4",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "::/0",
+          "family": "ipv6"
+        }
+      ]
     },
     {
       "kind": "policy",
@@ -1885,7 +1848,88 @@ WantedBy=timers.target
       "egress": "ANY",
       "ports": [],
       "forwardPorts": [],
-      "richRules": []
+      "richRules": [
+        {
+          "action": "drop",
+          "destination": "0.0.0.0/8",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "10.0.0.0/8",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "100.64.0.0/10",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "127.0.0.0/8",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "169.254.0.0/16",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "172.16.0.0/12",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "192.0.0.0/24",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "192.0.2.0/24",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "192.88.99.0/24",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "192.168.0.0/16",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "198.18.0.0/15",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "198.51.100.0/24",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "203.0.113.0/24",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "224.0.0.0/4",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "240.0.0.0/4",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "::/0",
+          "family": "ipv6"
+        }
+      ]
     },
     {
       "kind": "policy",
@@ -1896,7 +1940,88 @@ WantedBy=timers.target
       "egress": "ANY",
       "ports": [],
       "forwardPorts": [],
-      "richRules": []
+      "richRules": [
+        {
+          "action": "drop",
+          "destination": "0.0.0.0/8",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "10.0.0.0/8",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "100.64.0.0/10",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "127.0.0.0/8",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "169.254.0.0/16",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "172.16.0.0/12",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "192.0.0.0/24",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "192.0.2.0/24",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "192.88.99.0/24",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "192.168.0.0/16",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "198.18.0.0/15",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "198.51.100.0/24",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "203.0.113.0/24",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "224.0.0.0/4",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "240.0.0.0/4",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "::/0",
+          "family": "ipv6"
+        }
+      ]
     },
     {
       "kind": "policy",
@@ -1918,7 +2043,88 @@ WantedBy=timers.target
       "egress": "ANY",
       "ports": [],
       "forwardPorts": [],
-      "richRules": []
+      "richRules": [
+        {
+          "action": "drop",
+          "destination": "0.0.0.0/8",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "10.0.0.0/8",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "100.64.0.0/10",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "127.0.0.0/8",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "169.254.0.0/16",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "172.16.0.0/12",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "192.0.0.0/24",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "192.0.2.0/24",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "192.88.99.0/24",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "192.168.0.0/16",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "198.18.0.0/15",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "198.51.100.0/24",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "203.0.113.0/24",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "224.0.0.0/4",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "240.0.0.0/4",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "::/0",
+          "family": "ipv6"
+        }
+      ]
     },
     {
       "kind": "policy",
@@ -1931,12 +2137,14 @@ WantedBy=timers.target
       "forwardPorts": [],
       "richRules": [
         {
+          "action": "accept",
           "destination": "192.0.2.0/24",
           "family": "ipv4",
           "port": "443",
           "protocol": "tcp"
         },
         {
+          "action": "accept",
           "destination": "192.0.2.0/24",
           "family": "ipv4",
           "port": "443",
@@ -1955,12 +2163,14 @@ WantedBy=timers.target
       "forwardPorts": [],
       "richRules": [
         {
+          "action": "accept",
           "destination": "192.0.2.0/24",
           "family": "ipv4",
           "port": "443",
           "protocol": "tcp"
         },
         {
+          "action": "accept",
           "destination": "192.0.2.0/24",
           "family": "ipv4",
           "port": "443",
@@ -1979,12 +2189,14 @@ WantedBy=timers.target
       "forwardPorts": [],
       "richRules": [
         {
+          "action": "accept",
           "destination": "192.0.2.0/24",
           "family": "ipv4",
           "port": "443",
           "protocol": "tcp"
         },
         {
+          "action": "accept",
           "destination": "192.0.2.0/24",
           "family": "ipv4",
           "port": "443",
@@ -2002,6 +2214,98 @@ WantedBy=timers.target
       "ports": [],
       "forwardPorts": [],
       "richRules": []
+    },
+    {
+      "kind": "policy",
+      "name": "nv2wf5054b842440",
+      "target": "ACCEPT",
+      "priority": 50,
+      "ingress": "nv2zf5054b842440",
+      "egress": "ANY",
+      "ports": [],
+      "forwardPorts": [],
+      "richRules": [
+        {
+          "action": "drop",
+          "destination": "0.0.0.0/8",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "10.0.0.0/8",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "100.64.0.0/10",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "127.0.0.0/8",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "169.254.0.0/16",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "172.16.0.0/12",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "192.0.0.0/24",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "192.0.2.0/24",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "192.88.99.0/24",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "192.168.0.0/16",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "198.18.0.0/15",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "198.51.100.0/24",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "203.0.113.0/24",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "224.0.0.0/4",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "240.0.0.0/4",
+          "family": "ipv4"
+        },
+        {
+          "action": "drop",
+          "destination": "::/0",
+          "family": "ipv6"
+        }
+      ]
     },
     {
       "interface": "nv22a3b62b53dd",
@@ -2047,9 +2351,26 @@ WantedBy=timers.target
       "interface": "nv289e8b9518d9",
       "kind": "zone",
       "name": "nv2z89e8b9518d92"
+    },
+    {
+      "interface": "podman0",
+      "kind": "zone",
+      "name": "nv2zf5054b842440"
     }
   ],
   "owners": [
+    {
+      "service": "_default-network",
+      "target": "policies/nv2hf5054b842440"
+    },
+    {
+      "service": "_default-network",
+      "target": "policies/nv2wf5054b842440"
+    },
+    {
+      "service": "_default-network",
+      "target": "zones/nv2zf5054b842440"
+    },
     {
       "service": "_remote-admin",
       "target": "policies/nv2m71d0c4a9cc93"
@@ -2057,10 +2378,6 @@ WantedBy=timers.target
     {
       "service": "camera",
       "target": "policies/nv2h89e8b9518d92"
-    },
-    {
-      "service": "camera",
-      "target": "policies/nv2l89e8b9518d92"
     },
     {
       "service": "camera",
@@ -2080,10 +2397,6 @@ WantedBy=timers.target
     },
     {
       "service": "database",
-      "target": "policies/nv2l3549b0028b75"
-    },
-    {
-      "service": "database",
       "target": "policies/nv2w3549b0028b75"
     },
     {
@@ -2093,10 +2406,6 @@ WantedBy=timers.target
     {
       "service": "desk",
       "target": "policies/nv2h49be417ad740"
-    },
-    {
-      "service": "desk",
-      "target": "policies/nv2l49be417ad740"
     },
     {
       "service": "desk",
@@ -2116,10 +2425,6 @@ WantedBy=timers.target
     },
     {
       "service": "media",
-      "target": "policies/nv2l721c9525ade2"
-    },
-    {
-      "service": "media",
       "target": "policies/nv2w721c9525ade2"
     },
     {
@@ -2129,10 +2434,6 @@ WantedBy=timers.target
     {
       "service": "migrate",
       "target": "policies/nv2h3bc801a33ea8"
-    },
-    {
-      "service": "migrate",
-      "target": "policies/nv2l3bc801a33ea8"
     },
     {
       "service": "migrate",
@@ -2148,10 +2449,6 @@ WantedBy=timers.target
     },
     {
       "service": "nightly",
-      "target": "policies/nv2l2a3b62b53ddb"
-    },
-    {
-      "service": "nightly",
       "target": "policies/nv2w2a3b62b53ddb"
     },
     {
@@ -2161,10 +2458,6 @@ WantedBy=timers.target
     {
       "service": "office",
       "target": "policies/nv2h5cc3f82838ba"
-    },
-    {
-      "service": "office",
-      "target": "policies/nv2l5cc3f82838ba"
     },
     {
       "service": "office",
@@ -2188,10 +2481,6 @@ WantedBy=timers.target
     },
     {
       "service": "photos",
-      "target": "policies/nv2l84a6dae49cf0"
-    },
-    {
-      "service": "photos",
       "target": "policies/nv2r84a6dae49cf0"
     },
     {
@@ -2205,10 +2494,6 @@ WantedBy=timers.target
     {
       "service": "reports",
       "target": "policies/nv2h7f26104f77a7"
-    },
-    {
-      "service": "reports",
-      "target": "policies/nv2l7f26104f77a7"
     },
     {
       "service": "reports",

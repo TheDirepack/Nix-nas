@@ -39,7 +39,8 @@ type firewallRuleXML struct {
 	Priority    int                `xml:"priority,attr"`
 	Destination firewallAddressXML `xml:"destination"`
 	Port        *firewallPortXML   `xml:"port"`
-	Accept      struct{}           `xml:"accept"`
+	Accept      *struct{}          `xml:"accept"`
+	Drop        *struct{}          `xml:"drop"`
 }
 
 type firewallZoneXML struct {

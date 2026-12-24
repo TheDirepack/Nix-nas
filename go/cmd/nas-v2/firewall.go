@@ -41,6 +41,7 @@ func validPort(port, protocol string) bool {
 }
 
 type richFirewallRule struct {
+	Action      string  `json:"action"`
 	Family      string  `json:"family"`
 	Destination string  `json:"destination"`
 	Port        *string `json:"port"`
@@ -60,7 +61,16 @@ func (rule richFirewallRule) config() (firewallRuleXML, error) {
 	if err != nil || addr.Zone() != "" || rule.Family != family {
 		return firewallRuleXML{}, errors.New("invalid native rich-rule destination or family")
 	}
-	config := firewallRuleXML{Family: family, Priority: -10, Destination: firewallAddressXML{rule.Destination}}
+	config := firewallRuleXML{Family: family, Destination: firewallAddressXML{rule.Destination}}
+	// A destination that an application lists wins over the range that holds it.
+	switch rule.Action {
+	case "accept":
+		config.Priority, config.Accept = -10, &struct{}{}
+	case "drop":
+		config.Priority, config.Drop = -5, &struct{}{}
+	default:
+		return firewallRuleXML{}, errors.New("invalid native rich-rule action")
+	}
 	if (rule.Port == nil) != (rule.Protocol == nil) {
 		return firewallRuleXML{}, errors.New("invalid native rich-rule port")
 	}
@@ -96,7 +106,8 @@ func parseFirewallObject(raw json.RawMessage) (firewallObject, error) {
 		if err := strictFirewallObject(raw, &zone); err != nil {
 			return firewallObject{}, err
 		}
-		if header.Name[3] != 'z' || !inputrule.HexTail(zone.Interface, "nv2", 11) {
+		if header.Name[3] != 'z' || (!inputrule.HexTail(zone.Interface, "nv2", 11) &&
+			(header.Name != defaultNetworkZone || zone.Interface != defaultNetworkBridge)) {
 			return firewallObject{}, errors.New("invalid projected native zone")
 		}
 		result.config = firewallZoneXML{Interface: firewallNameXML{zone.Interface}}
@@ -176,6 +187,9 @@ func parseFirewallPolicy(raw json.RawMessage, result firewallObject) (firewallOb
 		}
 		config.Rules = append(config.Rules, ruleConfig)
 		result.richRules++
+		if ruleConfig.Drop != nil {
+			continue
+		}
 		if rule.Port == nil {
 			result.toHost = append(result.toHost, firewallrule.Port{First: 1, Last: 65535, Protocol: "tcp"}, firewallrule.Port{First: 1, Last: 65535, Protocol: "udp"})
 		} else {

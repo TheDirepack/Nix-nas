@@ -83,6 +83,46 @@ root on the host's loopback interface and can reach every local management
 listener, so request host networking only for images you would trust as a
 local root process.
 
+### What an isolated application can reach
+
+Two settings under `network` decide about outgoing connections. They do not
+depend on each other:
+
+| Setting | Decides about | Default |
+|---|---|---|
+| `outboundDefault: allow` or `deny` | public IPv4 addresses, which means the internet | `allow` (`deny` for a coding session) |
+| `lanAccess: true` or `false` | every other IPv4 address: your home network, networks behind your router or a VPN, virtual machines, `100.64.0.0/10`, link-local addresses and multicast | `false` |
+
+With the defaults an application reaches the internet, but not your router, your
+television or another computer at home. It can still look up names: Podman's
+resolver on the NAS asks for it. To open a single device, list it. An entry
+works with every combination of the two settings:
+
+```yaml
+network:
+  allowedEgress:
+    - {cidr: 192.168.1.20/32, ports: [1883]}
+```
+
+- The NAS itself is not part of the local network here. `allowedHostPorts` lists
+  the ports of the NAS that the application may open.
+- Applications never reach each other, not even through a listener that is open
+  to the local network. Put programs that belong together into one Compose
+  application.
+- The address decides, not the cable. A device at home with a public IPv4
+  address counts as the internet, and so does the public address of your router.
+- Application networks carry only IPv4. An application that sets up IPv6 itself
+  gets through only with `outboundDefault: allow` and `lanAccess: true`, because
+  devices at home have public IPv6 addresses.
+
+### Image builds and containers started by hand
+
+The image build of a Python application, `podman build`, and a container that you
+start with `podman run` use Podman's own network. They reach the internet and
+Podman's resolver. They reach no other port of the NAS, no private address and no
+application. This applies once the applications were set up for the first time. A
+network that you create with `podman network create` has no access at all.
+
 ## Isolated applications sharing a container port
 
 Applications on isolated networks can listen on the same container port. In

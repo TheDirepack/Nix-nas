@@ -53,6 +53,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Breaking:** `target.port` of an application is the port inside its container. Applications on isolated networks can use the same one (#140).
 - **Breaking:** `sandbox.addCapabilities` takes named classes instead of `CAP_*` names (#328).
 - An isolated application without outbound access is reachable through its route.
+- Applications reach the internet again when the NAS has one network port. `lanAccess: false` still keeps them away from the home network.
+- Image builds and containers started by hand reach the internet, and nothing else.
 - A failed firewall or VLAN change returns to the previous state (#369).
 - The services page makes every change through one checked command and says when the outcome of a change is unknown (#357).
 - The operation journal refuses illegal state changes (#385).
@@ -78,13 +80,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `nas-doctor` reports whether the data is encrypted, and the manual has a page on protection profiles and credentials (#361).
 - Cockpit and `nas-doctor` show one health answer each for access, secrets, storage, services, configuration, identity, backup and recovery (#373).
 - Each application shows runtime, policy, settings and health separately, and names units that were skipped, failed or ran out of start attempts (#365).
-- Cockpit shows new public access and extra rights of an application and asks for a confirmation before it saves them (#364).
+- Cockpit shows new public access, network access and extra rights of an application and asks for a confirmation before it saves them (#364).
 
 ### Security
 
 - Caddy closes a WebSocket of a route with sign-in after eight hours, so a user whose access was revoked cannot keep a session open for longer (#407).
 - Signing out, disabling an account or removing it from `nas_admin` ends open Cockpit connections within one minute, or eleven while Authentik is down (#407).
 - Firewall rules of applications apply from the moment a container starts.
+- `outboundDefault: deny` with `lanAccess: true` no longer opens the internet.
+- Containers no longer reach ports that other containers publish.
 - The identity and Syncthing reconcilers run in a systemd sandbox (#279).
 - The operation lock file no longer contains the coordination token (#375).
 - The private folder of a user who never signed in was readable by every file user. Only administrators can open it now.

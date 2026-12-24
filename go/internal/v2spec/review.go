@@ -11,7 +11,7 @@ import (
 
 // Review lists what a person should know before accepting the document: who can
 // reach an application without the sign-in of the appliance, and which rights
-// it has beyond an isolated container. It refuses nothing.
+// it has beyond a container without a network. It refuses nothing.
 func Review(effective map[string]any) []map[string]string {
 	facts := []map[string]string{}
 	services, profiles := effective["services"].(object), effective["networkProfiles"].(object)
@@ -25,6 +25,10 @@ func Review(effective map[string]any) []map[string]string {
 	}
 	return facts
 }
+
+// ReachesInternet is the kind of the fact that an isolated application may open
+// connections to public addresses.
+const ReachesInternet = "internet"
 
 type addFact func(kind, format string, arguments ...any)
 
@@ -87,6 +91,9 @@ func reviewPrivilege(service, network object, add addFact) {
 	if v2service.ManagedBridge(true, kind) && network["mode"] == "host" {
 		add("host-network", "It shares the network of the NAS, so it also reaches services that listen only on the NAS itself.")
 	}
+	if network["mode"] == "isolated" {
+		reviewNetwork(network, add)
+	}
 	if classes := stringItems(sandbox, "addCapabilities"); len(classes) != 0 {
 		add("extra-capabilities", "It gets extra rights: %s.", strings.Join(classes, ", "))
 	}
@@ -95,5 +102,27 @@ func reviewPrivilege(service, network object, add addFact) {
 	}
 	for _, value := range items(service["resources"].(object), "accelerators") {
 		add("gpu", "It gets direct access to a graphics card (%s).", value.(object)["mode"])
+	}
+}
+
+// reviewNetwork names what the two switches and the lists of an isolated
+// network open. firewallrule.Reach decides how they work together.
+func reviewNetwork(network object, add addFact) {
+	if network["outboundDefault"] == "allow" {
+		add(ReachesInternet, "It can reach public addresses on the internet.")
+	}
+	if network["lanAccess"] == true {
+		add("lan-access", "It can reach the devices of the local network and every other private address.")
+	}
+	for _, value := range items(network, "allowedEgress") {
+		allowed := value.(object)
+		ports := "all ports"
+		if listed := items(allowed, "ports"); len(listed) != 0 {
+			ports = "ports " + strings.Trim(fmt.Sprint(listed), "[]")
+		}
+		add("allowed-address", "It can reach %s (%s).", allowed["cidr"], ports)
+	}
+	for _, port := range items(network, "allowedHostPorts") {
+		add("host-port", "It can reach port %v of the NAS.", port)
 	}
 }
