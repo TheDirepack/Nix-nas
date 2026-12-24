@@ -1,6 +1,7 @@
 package main
 
 import (
+	"flag"
 	"io"
 	"net"
 	"net/http"
@@ -29,6 +30,10 @@ func gate(t *testing.T, script string) *exec.Cmd {
 	command := exec.Command("/bin/sh", "-c", script, self)
 	command.Env = append(os.Environ(), "NAS_TEST_GATE=1",
 		"NAS_TEST_ARGS=--cockpit-socket /nonexistent/ws.sock --authentik-url http://127.0.0.1:1/identity --token-file /nonexistent/token")
+	// scripts/go-coverage.py collects the counters here; the child would not know.
+	if directory := flag.Lookup("test.gocoverdir").Value.String(); directory != "" {
+		command.Env = append(command.Env, "GOCOVERDIR="+directory)
+	}
 	return command
 }
 
