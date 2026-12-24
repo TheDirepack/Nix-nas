@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appbackup"
 	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/caddy"
 	"github.com/TheDirepack/Nix-nas/go/internal/firewalld"
@@ -100,11 +101,11 @@ func applyPortalProjection(raw []byte, path string) (rootedfs.File, error) {
 }
 
 func applyBackupProjection(raw []byte, inventory, paths string) ([]rootedfs.File, error) {
-	effective, err := decodeBackupEffective(raw)
+	effective, err := appbackup.Decode(raw)
 	if err != nil {
 		return nil, err
 	}
-	projection, err := projectBackup(effective)
+	projection, err := appbackup.Project(effective)
 	if err != nil {
 		return nil, err
 	}

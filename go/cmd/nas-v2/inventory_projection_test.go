@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appbackup"
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 	"github.com/TheDirepack/Nix-nas/go/internal/platform"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
@@ -22,7 +23,7 @@ func TestBackupProjectionCLI(t *testing.T) {
  "services":{"export":{"managed":true,"enabled":true,"workload":{"kind":"job"},"storage":[{"resource":"db","access":"read"},{"resource":"dump","access":"write"}]}},
  "derived":{"backupResources":["db","docs","media"],"runtime":{"export":{"ownerUnit":"export.service"}}}}`
 	raw := projectionOutput(t, 0, input, "backup-project")
-	var projection backupProjection
+	var projection appbackup.Projection
 	if err := json.Unmarshal([]byte(raw), &projection); err != nil || projection.Paths != "/data/docs\n" || len(projection.Inventory.Resources) != 3 {
 		t.Fatal(raw, err)
 	}
@@ -30,7 +31,7 @@ func TestBackupProjectionCLI(t *testing.T) {
 	if dump == nil || dump.PreparationUnit != "export.service" || dump.ArtifactResource != "dump" || projection.Inventory.Resources[2].ResticSource != nil {
 		t.Fatal(raw)
 	}
-	var standalone nativeDump
+	var standalone appbackup.NativeDump
 	raw = projectionOutput(t, 0, input, "backup-project", "--native-dump", "db")
 	if err := json.Unmarshal([]byte(raw), &standalone); err != nil || standalone != *dump {
 		t.Fatal(raw, err)

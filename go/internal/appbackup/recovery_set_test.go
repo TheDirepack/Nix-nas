@@ -1,4 +1,4 @@
-package main
+package appbackup
 
 import (
 	"encoding/json"
@@ -10,12 +10,12 @@ import (
 
 func TestRecoverySetDescribesAndChecksTheBackup(t *testing.T) {
 	runtime := backupFixture(t)
-	root := filepath.Dir(runtime.state)
+	root := filepath.Dir(runtime.State)
 	dataset := "tank/data"
 	setBackupInventory(t, runtime,
 		backupResource{ID: "data", Dataset: &dataset, Path: "/tank/data", Consistency: "zfs-snapshot"},
 		backupResourceFixture(runtime, "export"))
-	if err := runtime.persist(backupRuntimeState{SchemaVersion: 1, NativeDumps: []stagedNativeDump{},
+	if err := runtime.persist(runtimeState{SchemaVersion: 1, NativeDumps: []stagedNativeDump{},
 		Snapshots: []backupSnapshot{{Dataset: dataset, Name: "nas-v2-restic-1-1"}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -36,17 +36,17 @@ func TestRecoverySetDescribesAndChecksTheBackup(t *testing.T) {
 	write(plan, `{"desiredRevision":"abc","schemaVersion":1}`)
 	output := filepath.Join(root, "set.json")
 	create := func() error {
-		set := newRecoverySet()
+		set := NewRecoverySet()
 		set.Host, set.System.Version = recoverySetHost{Name: "nas", ID: "0a0b0c0d"}, "1.0.0"
 		for _, part := range []struct {
 			value string
 			live  bool
 		}{{"control-state=" + state, false}, {"database=" + dump, false}, {"keepass=" + database, true}} {
-			if err := set.addPart(part.value, part.live); err != nil {
+			if err := set.AddPart(part.value, part.live); err != nil {
 				t.Fatal(err)
 			}
 		}
-		return set.writeTo(output, recoverySources{System: root, Plan: plan, Inventory: runtime.inventory, State: runtime.state})
+		return set.Write(output, RecoverySources{System: root, Plan: plan, Inventory: runtime.Inventory, State: runtime.State})
 	}
 
 	if err := create(); err != nil {
@@ -56,7 +56,7 @@ func TestRecoverySetDescribesAndChecksTheBackup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var set recoverySet
+	var set RecoverySet
 	if err := json.Unmarshal(raw, &set); err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func TestRecoverySetDescribesAndChecksTheBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	verify := func() ([]string, error) {
-		return backupRestoreVerifier{resolved: restored}.verifyRecoverySet(output)
+		return restoreVerifier{resolved: restored}.verifyRecoverySet(output)
 	}
 	if notes, err := verify(); err != nil || len(notes) != 0 {
 		t.Fatalf("untouched restore: %q, %v", notes, err)

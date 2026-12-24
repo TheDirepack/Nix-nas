@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/appbackup"
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/guardrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
@@ -628,7 +629,7 @@ func runRollbackGuard(ctx context.Context, args []string, stdout, stderr io.Writ
 	unit, err := normalizeGuardUnit(armed.unit)
 	if err == nil {
 		armed.unit = unit
-		armed.directory, err = backupPath(armed.directory, "guard state directory")
+		armed.directory, err = appbackup.SafePath(armed.directory, "guard state directory")
 	}
 	if err == nil {
 		err = os.MkdirAll(armed.directory, 0o700)
@@ -639,7 +640,7 @@ func runRollbackGuard(ctx context.Context, args []string, stdout, stderr io.Writ
 	var result any
 	if err == nil {
 		if flags.Arg(0) != "fired" {
-			armed.systemctl, err = backupPath(armed.systemctl, "guard systemctl executable")
+			armed.systemctl, err = appbackup.SafePath(armed.systemctl, "guard systemctl executable")
 		}
 	}
 	if err == nil {
