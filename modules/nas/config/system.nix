@@ -88,6 +88,18 @@ let
       oifname "nv2*" meta l4proto tcp ct state new meta skuid != ${publicationClients} reject with tcp reset
     }
   '';
+  # firewalld and Netavark both accept every connection that Podman redirects,
+  # before they look at the zone or the isolation of a network. A container
+  # would reach what other containers publish. A VLAN device comes in through
+  # the VRF, and replies are not new.
+  publishedPortRules = ''
+    chain published-ports {
+      type filter hook forward priority filter; policy accept;
+      iifname "nv2vrf*" accept
+      iifname "nv2*" ct state new ct status dnat drop
+      iifname "podman*" ct state new ct status dnat drop
+    }
+  '';
   copypartyUserSeed = pkgs.writeText "00-local-overrides.conf" ''
     # Mutable seed; edit through /shares/admin/copyparty-config and reload CopyParty.
 
@@ -153,6 +165,7 @@ in
           ${upsWebRules}
         }
         ${publicationRules}
+        ${publishedPortRules}
       '';
     };
 
