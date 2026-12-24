@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/backuprule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2spec"
 )
@@ -132,7 +133,7 @@ func (verifier backupRestoreVerifier) nonemptySnapshots(path, id string) ([]stri
 	}
 	var candidates []string
 	for _, entry := range entries {
-		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), "nas-v2-restic-") {
+		if !entry.IsDir() || !backuprule.SnapshotName(entry.Name()) {
 			continue
 		}
 		candidate := filepath.Join(snapshotRoot, entry.Name())

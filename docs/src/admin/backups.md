@@ -27,6 +27,12 @@ CopyParty SQLite databases are staged with online backups instead of copying the
 
 The databases of Authentik and Vaultwarden are dumped the same way before Restic runs, and the dumps are removed after the run.
 
+#### Leftovers of an interrupted run
+
+An application with `consistency: zfs-snapshot` is copied from a temporary snapshot named `nas-v2-restic-<time>-<process>`. The run writes the name to `/var/lib/nas-backup/runtime-state.json` before it takes the snapshot, so the next run removes it even after a power cut. If that file was lost, the next run finds such snapshots by their name on the datasets that an application lists for snapshot backups, and removes them. It never touches a snapshot with another name, another dataset or a replica.
+
+A snapshot with a hold or a clone is not removed. The backup is still made, but the unit fails and names the snapshot. Look at `zfs holds SNAPSHOT` and `zfs get clones SNAPSHOT`, then release the hold or remove the clone, or rename the snapshot to keep it. If the message says that the runtime state itself cannot be read, move `runtime-state.json` away and run the backup again: the search by name then does the cleaning.
+
 ### Off-pool repository
 
 Restic reads the repository from `nas.backup.repositoryFile`, a root-owned `0600` file holding one repository string. The boot check warns about the file, and a `nas.backup.rcloneConfigFile`, unless root owns them and they grant no group or other access. It also warns about a repository on the managed pool, a memory-backed filesystem, or a filesystem it cannot identify, a network backend whose endpoint is this host (loopback, a local address or hostname, or `rclone:local:`), and a backend with no destination. The warning is in the journal; a backup that cannot run fails and raises an alert. Any Restic backend works, including `sftp:`, `rest:`, `s3:`, `b2:` and `rclone:<remote>:<path>`. Keep the file out of Git and the Nix store, because a repository string can contain credentials.
