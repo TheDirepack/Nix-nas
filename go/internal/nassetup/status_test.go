@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/diskid"
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournal"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 )
@@ -305,7 +306,7 @@ func TestReadyStatusReportsADestructiveStoragePlan(t *testing.T) {
 	for index, identity := range []struct{ major, minor uint32 }{{8, 16}, {8, 32}} {
 		sysDisk := filepath.Join(root, "sys/devices", "disk"+strconv.Itoa(index))
 		mustOK(t, os.MkdirAll(sysDisk, 0o755))
-		mustOK(t, os.Symlink(sysDisk, filepath.Join(s.Cfg.SysBlockRoot, majorMinor(deviceNumber(identity.major, identity.minor)))))
+		mustOK(t, os.Symlink(sysDisk, filepath.Join(s.Cfg.SysBlockRoot, diskid.Number(deviceNumber(identity.major, identity.minor)))))
 		mustOK(t, os.WriteFile(filepath.Join(sysDisk, "diskseq"), []byte(strconv.Itoa(index+1)+"\n"), 0o644))
 		mustOK(t, os.WriteFile(filepath.Join(sysDisk, "size"), []byte("2048\n"), 0o644))
 	}

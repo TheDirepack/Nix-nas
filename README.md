@@ -22,10 +22,8 @@ An operator starts each release by hand for a `main` commit whose CI run succeed
 
 ## Getting started
 
-You should be comfortable with Linux administration; NixOS basics help but are explained as they come up.
-
-1. Boot the NixOS 26.11 minimal installer, partition the OS disk, and generate `hardware-configuration.nix`.
-2. Edit `local.nix` (host ID, trusted LAN interface, boot loader, recovery administrator) and run `nixos-install` from the flake target `.#nas`.
+1. Write the installer image of the [newest release](https://github.com/TheDirepack/Nix-nas/releases) to a USB stick and start the machine from it.
+2. Answer its questions: system disk, network interface, name, recovery administrator. It erases only the disk that you name and confirm.
 3. Reboot and open `https://<hostname>.local/setup/`; sign in with the temporary `akadmin` Authentik password shown at the console.
 4. Complete the browser setup wizard (administrator, data disks and pool layout, KeePassXC password). Its CLI backend owns validation and privileged execution.
 5. Reboot, import the pool, unlock, and record your offline recovery material.

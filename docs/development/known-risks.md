@@ -58,6 +58,6 @@ applications; the cross-origin isolation headers of the proxy do not split them.
 The policy for Authentik's pages allows inline scripts, as Authentik requires.
 
 A source-only release is not hardware evidence. Nix evaluation, closure builds,
-the native NixOS tests, evaluated service-user ownership tests, the official-ISO
+the native NixOS tests, evaluated service-user ownership tests, the installer image
 install/reboot harness, firewall behavior, and applicable live drills must pass
 before an install-ready designation.

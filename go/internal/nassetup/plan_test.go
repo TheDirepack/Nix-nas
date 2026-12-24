@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/diskid"
 	"github.com/TheDirepack/Nix-nas/go/internal/firststartrule"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
@@ -17,7 +18,7 @@ func reviewedDisk(t *testing.T, s *Setup, root, path string, major, minor uint32
 	sysDisk := filepath.Join(root, "sys/devices", "disk-"+diskSeq)
 	mustOK(t, os.MkdirAll(sysDisk, 0o755))
 	number := deviceNumber(major, minor)
-	link := filepath.Join(s.Cfg.SysBlockRoot, majorMinor(number))
+	link := filepath.Join(s.Cfg.SysBlockRoot, diskid.Number(number))
 	_ = os.Remove(link)
 	mustOK(t, os.Symlink(sysDisk, link))
 	mustOK(t, os.WriteFile(filepath.Join(sysDisk, "diskseq"), []byte(diskSeq+"\n"), 0o644))

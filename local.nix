@@ -8,20 +8,20 @@
     ./modules/profiles/observability.nix
   ];
 
-  system.stateVersion = "26.05";
+  # Begin of the settings of this machine. The installer image replaces them.
   networking.hostId = "00000000";
-
-  boot.loader.systemd-boot = {
-    enable = false;
-    configurationLimit = 20;
-  };
+  nas.trustedInterfaces = [ ];
+  boot.loader.systemd-boot.enable = false;
   boot.loader.efi.canTouchEfiVariables = false;
+  # End of the settings of this machine.
+
+  system.stateVersion = "26.05";
+  boot.loader.systemd-boot.configurationLimit = 20;
 
   nas = {
     installationReady = false;
 
     configurationDir = "/etc/nixos/nixos-nas";
-    trustedInterfaces = [ ];
 
     networking.firewall.zone = "nas-lan";
 

@@ -25,6 +25,7 @@ Go tests are beside their package. Python tests in `tests/test_*.py` run the bui
 
 | Command | Packages | Purpose |
 |---|---|---|
+| `nas-installer` | `installer`, `diskid` | The dialogue of the installer image: choice of the system disk, partitions, `local.nix`, installation |
 | `nas-setup`, `nas-setup-storage` | `nassetup`, `setupconfig`, `setupkp` | First start with its journal, pool creation, accounts, KeePass database |
 | `nas-secrets` | `nassecrets`, `txn`, `keepass`, `config` | Unlock, stop and replace the secrets, with rollback |
 | `nas-unlock-api` | `unlockapi` | Backend of the `/unlock/` page on a Unix socket |
@@ -50,6 +51,7 @@ These packages take facts and return a decision. They do no I/O. Another package
 |---|---|
 | `inputrule` | names, numbers, hosts and image references from outside |
 | `identityrule` | changes in Authentik and Syncthing |
+| `installrule` | the disk that the installer may erase, and the answers that may enter `local.nix` |
 | `setuprule`, `firststartrule`, `firstrunrule` | disks, setup steps, resume and recovery |
 | `staterule`, `restorerule` | members of a state bundle and its restore |
 | `backuprule` | location of the backup repository, names of its snapshots, and what the records prove |
@@ -92,6 +94,7 @@ An apply takes the lock, compiles, prepares the storage, writes a new generation
 - `services/nas_policy/`: data that Nix and Go share.
 - `spec/managed-services/examples/`: example documents, used by the tests.
 - `authentik/blueprints/`: our Authentik blueprints.
+- `modules/installer/`: the installer image, `packages.x86_64-linux.installer-iso`. It carries this source, the flake inputs and `prebuiltPackages`, the packages that no binary cache has; the rest comes from cache.nixos.org during the installation.
 - `installation/`: examples for disk layout.
 - `go/verification/`: trusted stubs for Gobra.
 - `scripts/`: checks, packaging, VM tools. `preflight.sh` runs the source checks, `gobra-check.sh` the proofs, `qemu-test.sh` the VM tests.

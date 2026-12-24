@@ -60,6 +60,19 @@
         modules = commonModules ++ [ ./hardware-configuration.nix ];
       };
 
+      nixosConfigurations.installer = nixpkgs.lib.nixosSystem {
+        inherit system;
+        modules = [
+          (import ./modules/installer/image.nix {
+            inherit self;
+            inputs = [ nixpkgs copyparty ];
+            inherit (self.nixosConfigurations.nas.config._module.args) nasInternal;
+            version = nixpkgs.lib.fileContents ./VERSION;
+          })
+        ];
+      };
+      packages.x86_64-linux.installer-iso = self.nixosConfigurations.installer.config.system.build.isoImage;
+
       nixosConfigurations.nas-ci-ready = nixpkgs.lib.nixosSystem {
         inherit system;
         modules = commonModules ++ [
@@ -125,6 +138,8 @@
       devShells.x86_64-linux.qemu-test =
         let pkgs = mkPkgs "x86_64-linux";
         in pkgs.mkShell {
+          NAS_QEMU_OVMF_CODE = "${pkgs.OVMF.fd}/FV/OVMF_CODE.fd";
+          NAS_QEMU_OVMF_VARS = "${pkgs.OVMF.fd}/FV/OVMF_VARS.fd";
           packages = with pkgs; [
             bats
             coreutils

@@ -2,12 +2,14 @@
 set -Eeuo pipefail
 
 DISK="${NAS_INSTALL_DISK:-/dev/vda}"
-ROOT_PARTITION="${DISK}1"
 SOURCE="${NAS_INSTALL_SOURCE:-/mnt-source}"
 TARGET="${NAS_INSTALL_TARGET:-/mnt}"
 SSH_PUBLIC_KEY="${NAS_INSTALL_SSH_PUBLIC_KEY:-}"
 FLAKE="${NAS_INSTALL_FLAKE:-nas-qemu}"
 HOST_CACHE="${NAS_INSTALL_HOST_CACHE:-0}"
+# With 1, the disk already holds the system of the installer image, and this
+# script only adds a generation with the test fixtures.
+KEEP_DISK="${NAS_INSTALL_KEEP_DISK:-0}"
 
 [[ -b "$DISK" ]] || { echo "Installer disk is missing: $DISK" >&2; exit 2; }
 [[ -f "$SOURCE/flake.nix" ]] || { echo "NAS source flake is missing: $SOURCE" >&2; exit 2; }
@@ -16,15 +18,17 @@ HOST_CACHE="${NAS_INSTALL_HOST_CACHE:-0}"
 
 swapoff -a || true
 umount -R "$TARGET" 2>/dev/null || true
-wipefs --all --force "$DISK"
-parted --script "$DISK" \
-  mklabel msdos \
-  mkpart primary ext4 1MiB 100% \
-  set 1 boot on
-udevadm settle
-mkfs.ext4 -F -L NIXOS_QEMU_ROOT "${DISK}1"
+if [[ "$KEEP_DISK" != 1 ]]; then
+  wipefs --all --force "$DISK"
+  parted --script "$DISK" \
+    mklabel msdos \
+    mkpart primary ext4 1MiB 100% \
+    set 1 boot on
+  udevadm settle
+  mkfs.ext4 -F -L nixos "${DISK}1"
+fi
 install -d -m 0755 "$TARGET"
-mount -t ext4 "$ROOT_PARTITION" "$TARGET"
+mount -t ext4 /dev/disk/by-label/nixos "$TARGET"
 
 # Building the complete appliance closure can briefly exceed the installer
 # VM's physical memory. Provide guest-local swap instead of reducing coverage.
@@ -50,7 +54,9 @@ nixos-install \
   --option cores 0 \
   --option warn-dirty false
 
-bash "$SOURCE/scripts/enroll-installation.sh" "$TARGET"
+if [[ "$KEEP_DISK" != 1 ]]; then
+  bash "$SOURCE/scripts/enroll-installation.sh" "$TARGET"
+fi
 
 # Later stages check that no activation path loses unrelated state.
 install -d -m 0755 "$TARGET/var/lib/nas-install-test"

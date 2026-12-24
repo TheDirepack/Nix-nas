@@ -147,5 +147,5 @@ let
   '';
 in
 {
-  inherit nasDocumentation cockpitNasPlugin firstRunWizardStatic;
+  inherit nasDocumentation cockpitBundle cockpitNasPlugin firstRunWizardStatic;
 }

@@ -74,12 +74,14 @@ FLOORS = {
     "internal/cockpitapi": 80.0,
     "internal/cockpitgate": 90.0,
     "internal/config": 67.0,
+    "internal/diskid": 65.0,
     "internal/hardening": 100.0,
     "internal/hostfs": 60.0,
     "internal/identity": 80.0,
     "internal/identityplan": 100.0,
     "internal/identityrule": 99.0,
     "internal/inputrule": 100.0,
+    "internal/installer": 60.0,
     "internal/keepass": 83.0,
     "internal/lineio": 80.0,
     "internal/nasdoctor": 80.0,
@@ -114,7 +116,7 @@ FLOORS = {
     "internal/v2spec": 75.0,
     "internal/v2store": 77.0,
 }
-GOBRA_PACKAGES = {"internal/v2request"}
+GOBRA_PACKAGES = {"internal/installrule", "internal/v2request"}
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -198,6 +198,7 @@ in
     sanoidMonitorConfig
     nasAlert
     nasUpdate
+    nasUpdateBinary
     updateExternalProbeJson
   ;
 }

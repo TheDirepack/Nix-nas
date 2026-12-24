@@ -1,0 +1,71 @@
+#!/usr/bin/env expect
+# Answers the dialogue of the installer image on the serial console, with a few
+# wrong answers on the way.
+set timeout 300
+log_user 1
+proc fail {message} {
+  puts stderr "\ninstaller dialogue: $message"
+  exit 1
+}
+proc await {what pattern} {
+  expect {
+    -re $pattern { return }
+    -re {nas-installer: [^\r\n]*} { fail "the installer stopped before: $what" }
+    timeout { fail "timed out waiting for: $what" }
+    eof { fail "QEMU ended before: $what" }
+  }
+}
+proc answer {what pattern text} {
+  await $what $pattern
+  send -- "$text\r"
+}
+
+set serial $env(NAS_INSTALL_DISK_SERIAL)
+spawn -noecho {*}$argv
+
+answer "the start" {Press Enter to begin[^\r\n]*: } ""
+
+# Entries look like "  1  68.7 GB  unknown  serial NASQEMUOS".
+set system ""
+set stick ""
+expect {
+  -re {\n  ([0-9]+)  [^\r\n]* serial ([^\r\n]*)\r\n[^\r\n]*\r\n     ([^\r\n]*)\r\n} {
+    if {$expect_out(2,string) eq $serial} { set system $expect_out(1,string) }
+    if {[string match "*installer image*" $expect_out(3,string)]} { set stick $expect_out(1,string) }
+    exp_continue
+  }
+  -re {Number of the system disk: } { }
+  timeout { fail "timed out waiting for the list of disks" }
+  eof { fail "QEMU ended before the list of disks" }
+}
+if {$system eq "" || $stick eq ""} { fail "the list lacks the system disk or the installer stick" }
+send -- "$stick\r"
+await "the refusal of the installer stick" {This disk is not available: holds an installer image}
+answer "the list of disks" {Number of the system disk: } $system
+answer "the interface" {Number of the interface[^\r\n]*: } 1
+answer "the name" {Name of the NAS [^\r\n]*: } "Not A Name"
+answer "the name again" {Name of the NAS [^\r\n]*: } nas-test
+answer "the administrator" {Name of the recovery administrator [^\r\n]*: } ""
+answer "the password" {Password, at least[^\r\n]*: } $env(NAS_INSTALL_PASSWORD)
+answer "the password again" {The same password again: } $env(NAS_INSTALL_PASSWORD)
+answer "the key" {Public SSH key[^\r\n]*: } $env(NAS_INSTALL_KEY)
+
+# The evaluation of the whole system comes first.
+set timeout 1200
+answer "the confirmation" {Type  ERASE [^\r\n]*: } "ERASE vda"
+await "the refusal of a wrong confirmation" {does not match. Nothing was erased}
+answer "the confirmation again" {Type  ERASE [^\r\n]*: } "ERASE $serial"
+
+set timeout $env(NAS_INSTALL_TIMEOUT)
+await "the end of the installation" {The NAS is installed}
+set timeout 120
+answer "the restart" {Press Enter to restart[^\r\n]*: } q
+await "the shell" {root@nas-installer[^\r\n]*# }
+# Nothing on the image may accept a connection from the network.
+send -- "ss --no-header --listening --tcp --numeric | grep -vcE '(127\\.0\\.0\\.\[0-9\]+|\\\[::1\\\])(%lo)?:'\r"
+await "the open ports" {\n0\r\n}
+send -- "systemctl reboot\r"
+expect {
+  eof { }
+  timeout { fail "the machine did not restart" }
+}

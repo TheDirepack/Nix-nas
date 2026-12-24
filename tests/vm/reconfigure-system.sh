@@ -44,7 +44,7 @@ check_doctor() {
 source "$SOURCE/scripts/lib/nas-qemu-cache.sh"
 nas_qemu_guest_cache_options "$HOST_CACHE" /run/nas-qemu-cache
 
-# The official ISO test creates a fresh pool shortly before the generation
+# The installer test creates a fresh pool shortly before the generation
 # drills. If the real 06:00 health timer fires before Sanoid's first hourly
 # snapshot, its valid "no snapshots" alarm also makes nixos-rebuild report an
 # unrelated failed unit. Establish a real snapshot baseline rather than

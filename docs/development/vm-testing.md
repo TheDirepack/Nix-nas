@@ -32,7 +32,8 @@ nix develop .#qemu-test -c ./scripts/qemu-test.sh MODE
 |---|---|
 | `static` | Preflight, flake evaluation, and the builds of `nas-ci-ready` and `nas-qemu`. |
 | `native` | The NixOS VM test. The same as `nix build .#checks.x86_64-linux.nas-vm -L`. |
-| `installer` | Installs from the verified official ISO onto an empty disk and runs the whole life of an appliance. |
+| `installer` | Starts the installer image as a USB stick with legacy BIOS, answers its dialogue over the serial console, checks the first boot, and then runs the whole life of an appliance on that disk. |
+| `installer-uefi` | The same dialogue with OVMF firmware. Stops after the first boot and the first-start page. |
 | `all` | `static`, `native`, then `installer`. |
 | `persistent-start`, `-test`, `-stop`, `-reset` | What the `vm-*.sh` scripts call. |
 | `clean` | Deletes the cache directory with its disks, ISO and logs. |
@@ -47,7 +48,9 @@ The host needs Linux, `qemu-system-x86_64`, `qemu-img`, `expect`, `bsdtar`, `cur
 |---|---|---|
 | `NAS_QEMU_CACHE_DIR` | `~/.cache/nixos-nas-qemu` | ISO, boot files, disks and logs. Must be a directory of its own. |
 | `NAS_QEMU_STATE_DIR` | `state` in the cache directory | Disks and console logs. |
-| `NAS_NIXOS_CHANNEL` | `nixos-26.11` | Channel of the installer. |
+| `NAS_INSTALLER_IMAGE` | built from the source | The installer image to test. Without it, the two installer modes need Nix. |
+| `NAS_QEMU_OVMF_CODE`, `NAS_QEMU_OVMF_VARS` | from the development shell | UEFI firmware and its empty variables. |
+| `NAS_NIXOS_CHANNEL` | `nixos-26.11` | Channel of the official ISO, which only the development VM uses. |
 | `NAS_NIXOS_ISO_URL`, `NAS_NIXOS_ISO_SHA256` | from the channel | Another ISO and its checksum. |
 | `NAS_QEMU_MEMORY_MIB`, `NAS_QEMU_CPUS` | `8192`, `4` | Size of the VM. |
 | `NAS_QEMU_OS_DISK_GIB`, `NAS_QEMU_DATA_DISK_GIB` | `64`, `8` | Size of the disks. Run `vm-reset.sh` after a change. |

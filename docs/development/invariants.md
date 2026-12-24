@@ -67,6 +67,7 @@ An Authentik administrator is not automatically a Linux/PAM administrator. Brows
 - After setup, the only Authentik credential on the system partition is the embedded-outpost token. The superuser API token and the Authentik secret key resolve through the KeePass tree; activation retires the first-boot plaintext copies.
 - The KeePass database password is at least 16 characters, uses at least 6 distinct characters, and differs from the administrator password. Setup never deletes an existing KDBX: it keeps it under another name, and refuses outright when the managed dataset is already encrypted.
 - Resumable setup journals bind passwords only through a per-journal salted scrypt verifier (N = 2^17), which completion removes. The verifier always covers an account password as well, so it never helps to guess the KeePass password alone.
+- An answer enters `local.nix` only as an `installrule.Literal`. `Quote` refuses a byte with a meaning in a Nix string; it does not escape it. The recovery password never enters the configuration, only its hash in a root-only file on the system disk.
 - Secret stdin is one bounded nonempty line.
 - Password files are absolute, private, regular, non-symlink files and are opened once.
 - Root never follows a path inside a directory that a less-privileged service owns. Root-consumed credentials live in root-owned directories, and root reads of service-owned trees use descriptor walks with `O_NOFOLLOW` or drop to the owning account first.
@@ -82,6 +83,8 @@ An Authentik administrator is not automatically a Linux/PAM administrator. Brows
 - KeePassXC, Authentik, and PostgreSQL are unlock/control-plane authorities and remain on the system partition under `/var/lib/nas-control-plane`; they must never be promoted into the managed ZFS data root.
 - Permanent human home directories and user/application data belong on the managed ZFS partition. Temporary first-start Linux home data is retired with the bootstrap identity.
 - New pool creation requires explicit destructive opt-in and exact confirmation of every unique block device. Mounted devices, swap devices, and their backing parents or active holders must be rejected before wiping or pool creation.
+- The installer erases one disk: the one whose recorded identity was reviewed, that is not the installer medium, not in use and not read-only when it is read again directly before the first write, and whose serial number (or stable path) was typed. A member of a pool, array or volume group needs a second confirmation. `installrule.Authorize` alone permits it.
+- The installer has no answers file, no kernel parameter and no other way to erase a disk without a person or a test that types on its console. It opens no network port.
 - Dataset mount guards must verify the exact dataset and mountpoint before protected services start.
 - The backup destroys only snapshots that its runtime state lists, or that have the exact generated name on a dataset of the compiled backup inventory. It holds the backup lock and never uses a recursive or deferred `zfs destroy`.
 - A snapshot rollback in Cockpit destroys newer data. Afterwards the `zfs` wrapper creates a snapshot that marks what was restored; it is not a copy of the lost data.
