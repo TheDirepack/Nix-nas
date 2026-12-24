@@ -23,6 +23,8 @@ func fixture(t *testing.T) (*Doctor, string) {
 		SetupJournal: filepath.Join(root, "setup-journal.json"), FirstStart: filepath.Join(root, "first-start.json"),
 		ManagedSpec: filepath.Join(root, "services.yaml"), ManagedSchema: filepath.Join(root, "schema.json"),
 		Platform: filepath.Join(root, "platform.json"), PlatformFallback: filepath.Join(root, "platform-fallback.json"),
+		Ready: filepath.Join(root, "ready"), TokenWarning: filepath.Join(root, "token-warning"),
+		UpdateRecovery: filepath.Join(root, "update-recovery.json"),
 		Effective: filepath.Join(root, "effective.json"), OperationGroup: "nas-operations", CompilerPath: "/nonexistent/nas-v2",
 	}
 	d := New(cfg)
@@ -147,6 +149,10 @@ func TestManagedServicesCheckReportsCompilerFailures(t *testing.T) {
 
 func TestManagedServicesCheckReportsUnreadableAuthorityAndBadEffective(t *testing.T) {
 	d, _ := fixture(t)
+	if got := d.managedServicesCheck(); got.Status != Info || got.Observation != MissingObservation {
+		t.Fatalf("a locked NAS has no readable desired state: %+v", got)
+	}
+	write(t, d.cfg.Ready, "")
 	d.run = compiler(`{"effective":{"generation":1}}`, 0, "")
 	got := d.managedServicesCheck()
 	if got.Status != Critical || !strings.Contains(got.Summary, "unreadable") {
@@ -285,6 +291,11 @@ func TestAuthorityLstatErrorsAreReportedAndOthersContinue(t *testing.T) {
 	if digest == nil {
 		t.Fatal("no digest")
 	}
+	if got := find(checks, "state.authority.required"); got.Status != Info || got.Observation != MissingObservation {
+		t.Errorf("absent while locked: %+v", got)
+	}
+	write(t, d.cfg.Ready, "")
+	checks, _ = d.authorityChecks()
 	for id, status := range map[string]Status{
 		"state.authority.broken": Critical, "state.authority.absent": OK, "state.authority.required": Critical,
 		"state.authority.present": OK, "state.registry": OK,
@@ -325,15 +336,8 @@ func TestUnifiedReportIsHealthyAndStatusFollowsWorstCheck(t *testing.T) {
 	write(t, d.cfg.FirstStart, `{"status":"complete"}`)
 	write(t, d.cfg.ManagedSpec, "x")
 	write(t, d.cfg.Effective, `{"generation":1}`)
-	d.run = func(argv []string, _ string, _ time.Duration) (nascommon.CommandResult, error) {
-		switch argv[0] {
-		case "zpool":
-			return nascommon.CommandResult{Stdout: "tank\tONLINE\t40%\n"}, nil
-		case "systemctl":
-			return nascommon.CommandResult{}, nil
-		}
-		return nascommon.CommandResult{Stdout: `{"effective":{"generation":1}}`}, nil
-	}
+	write(t, d.cfg.Ready, "")
+	d.run = runningAppliance().run
 	authority := filepath.Join(root, "authority")
 	if err := os.Mkdir(authority, 0o755); err != nil {
 		t.Fatal(err)
@@ -349,7 +353,7 @@ func TestUnifiedReportIsHealthyAndStatusFollowsWorstCheck(t *testing.T) {
 	}
 	d.operationState = func() (oplock.State, error) { return oplock.State{BusyClasses: []string{"state"}}, nil }
 	busy := d.Build(false)
-	if busy.Status != "healthy" || find(busy.Checks, "operations.coordinator").Status != Info || busy.Summary.Info != 1 {
+	if busy.Status != "healthy" || find(busy.Checks, "operations.coordinator").Status != Info || busy.Summary.Info != report.Summary.Info+1 {
 		t.Fatalf("busy = %+v", busy)
 	}
 	write(t, d.cfg.VersionFile, "bad")

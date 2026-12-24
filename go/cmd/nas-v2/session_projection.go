@@ -259,7 +259,7 @@ func sessionDependencyUnits(state sessionProjectionInput, network networkEffecti
 			if !routerule.ValidID(dependency.Service) {
 				return nil, nil, fmt.Errorf("invalid readiness dependency for %q", id)
 			}
-			ready := "nas-v2-ready-" + dependency.Service + ".service"
+			ready := readinessUnitName(dependency.Service)
 			requiredUnits[ready], after[ready] = true, true
 		} else {
 			after[owner] = true

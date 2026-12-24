@@ -58,7 +58,21 @@ class DoctorCommandTests(unittest.TestCase):
             "NAS_STATE_REGISTRY_JSON": json.dumps(registry),
             "NAS_VERSION_FILE": str(self.root / "VERSION"),
             "NAS_OPERATION_ROOT": str(operations),
+            "NAS_SECRETS_READY": str(self.root / "ready"),
         }
+        # Every unit runs, so that the result does not depend on the test host.
+        tools = self.root / "tools"
+        tools.mkdir()
+        systemctl = tools / "systemctl"
+        systemctl.write_text(
+            "#!/bin/sh\n"
+            '[ "$1" = show ] || exit 0\n'
+            'while [ "$1" != -- ]; do shift; done; shift\n'
+            'for unit; do state=active; case $unit in *.target) state=inactive;; esac; '
+            'printf "Id=%s\\nActiveState=%s\\n\\n" "$unit" "$state"; done\n'
+        )
+        systemctl.chmod(0o700)
+        self.env["PATH"] = f"{tools}:{self.env['PATH']}"
 
     def run_doctor(self, *args: str, env: dict[str, str] | None = None):
         return subprocess.run(
@@ -78,7 +92,7 @@ class DoctorCommandTests(unittest.TestCase):
         return next(item for item in report["checks"] if item["id"] == check_id)
 
     def test_report_has_no_critical_check_when_desired_effective_and_authorities_agree(self) -> None:
-        # Pools, units and free space are those of the test host.
+        # Pools and free space are those of the test host.
         code, report = self.report()
         self.assertIn(code, {0, 1}, report)
         self.assertEqual(0, report["summary"]["critical"])
@@ -87,6 +101,10 @@ class DoctorCommandTests(unittest.TestCase):
         self.assertNotIn("migrations", report)
         self.assertIn("0 services", self.check(report, "runtime.managed-services")["summary"])
         self.assertEqual(report["registryDigest"], self.check(report, "state.registry")["detail"])
+        areas = {area["id"]: area for area in report["areas"]}
+        self.assertEqual("ok", areas["access"]["state"])
+        self.assertEqual("The NAS is locked", areas["secrets"]["summary"])
+        self.assertEqual("unknown", areas["backup"]["state"], "a missing policy is no healthy backup")
 
     def test_invalid_desired_state_is_critical_with_compiler_detail(self) -> None:
         self.desired.write_bytes(b"schemaVersion: 999\nservices: {}\n")
