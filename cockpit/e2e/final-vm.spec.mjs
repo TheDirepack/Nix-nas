@@ -465,6 +465,8 @@ test("installed Services editor reconciles form changes and preserves rejected e
     await editor.save.click();
   };
   const editedName = "VM OCI edited through installed Cockpit";
+  // A warning about ignored files next to the application files is not an error.
+  const editorErrors = ".nas-editor-card .pf-v6-c-alert.pf-m-danger";
   observeTransport(page, "rename");
   let original;
   let primaryError;
@@ -486,14 +488,14 @@ test("installed Services editor reconciles form changes and preserves rejected e
     observeTransport(probe, "validation");
     const reconciled = await openEditorEventually(probe);
     await expect(reconciled.name).toHaveValue(editedName);
-    await expect(reconciled.frame.locator(".nas-editor-card .pf-v6-c-alert")).toHaveCount(0);
+    await expect(reconciled.frame.locator(editorErrors)).toHaveCount(0);
 
     await reconciled.frame.getByRole("button", {name: "Advanced YAML", exact: true}).click();
     const yaml = reconciled.frame.locator(".nas-editor-card textarea");
     const invalid = "schemaVersion: 3\nservices: []\n";
     await yaml.fill(invalid);
     await submitEdit(reconciled, "invalid YAML");
-    await expect(reconciled.frame.locator(".nas-editor-card .pf-v6-c-alert")).toContainText(
+    await expect(reconciled.frame.locator(editorErrors)).toContainText(
       /\$\.services: must be a mapping/,
       {
         timeout: 60_000,
