@@ -115,6 +115,11 @@ let
     "nas-copyparty-share-root.service" = [ "ConditionPathIsMountPoint" ];
     "copyparty.service" = [ "ConditionPathExists" "ConditionPathIsMountPoint" ];
   };
+  # The programs of the seed. Managed Services V2 decides whether they run, so
+  # only a helper that starts with the program may pull it in.
+  applications = [ "copyparty.service" "syncthing.service" "vaultwarden.service" "podman-nut-webgui.service" ];
+  wantedOf = name: units.${name}.wanted ++ (wantedBy.${name} or [ ]);
+  startersOf = name: lib.filter (other: lib.elem name (requiredOf other ++ wantedOf other)) (lib.attrNames units);
   roots = lib.filter (root: units ? ${root}) (lib.attrNames essential);
   essentialUnits = lib.unique (lib.concatMap (root: [ root ] ++ requirements root) roots);
 
@@ -130,5 +135,7 @@ let
     (lib.filter (name: units ? ${name}) essentialUnits);
   silentSkips = lib.concatMap (name: map (condition: "${name} hides a fault behind ${condition}; use the matching Assert")
     (lib.subtractLists (allowedConditions.${name} or [ ]) (units.${name}.conditions or [ ]))) essentialUnits;
+  applicationStarts = lib.concatMap (name: map (starter: "${starter} would start ${name} after an administrator turned it off")
+    (lib.filter (starter: startersOf starter != [ name ]) (startersOf name))) applications;
 in
-cycles ++ missingRoots ++ dependencyProblems ++ unordered ++ silentSkips
+cycles ++ missingRoots ++ dependencyProblems ++ unordered ++ silentSkips ++ applicationStarts

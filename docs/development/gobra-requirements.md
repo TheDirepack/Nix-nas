@@ -256,7 +256,7 @@ The tiers describe required coverage. Every package with a `gobra.json` (§3.1) 
 | GOBRA-STO-04 | input bounds and order | `readPlan`, `readDisk`, `choice`, `number`, `execute`, `run` | the plan is plain lines, at most 64 devices and 1024 bytes a line; numbers are canonical decimals in range; argv and euid 0 are checked, then `DisableDumps`, before any stdin read | HARD-02, LINE-03 | A |
 | GOBRA-STO-05 | meaning of a device check | `verifyDevices`, `verifyDisk`, `observe` | the evidence for each disk requires a descriptor opened with `O_EXCL`, whose file is a block device, whose kernel device number is the reviewed one, that is writable, and whose whole identity equals the reviewed one | A-12; `os.Readlink` and `os.ReadFile` on sysfs | A |
 
-### 2.7 Privileged-operation admission: `oplockrule`, `opjournalrule`
+### 2.7 Privileged-operation admission: `oplockrule`, `opjournalrule`, `osupdaterule`
 
 | ID | Protects | Code | Property | Trusts | Tier |
 |---|---|---|---|---|---|
@@ -271,8 +271,10 @@ The tiers describe required coverage. Every package with a `gobra.json` (§3.1) 
 | GOBRA-OP-09 | journal acknowledgement | `opjournalrule.DecideAcknowledge`; `opjournal.AcknowledgeManualRecovery` | acknowledgement is allowed only for an existing journal of this schema and workflow awaiting recovery | the caller derives the facts from the decoded JSON | A |
 | GOBRA-OP-11 | journal transitions | `opjournalrule.Next`, `Parse`, `Name`; every method of `opjournal.OperationJournal` that writes | an event is legal exactly when `LegalSpec` holds: nothing leaves a finished, cancelled or unknown state; an operation awaiting an operator can only be cancelled (or acknowledged, OP-09); a step starts only when none runs, except that a reopened operation repeats the step it was interrupted in; only the running step ends; an operation finishes only without an open step; a refused event changes nothing | the caller derives the facts from the decoded JSON; `Settle` trusts the caller's check of the published result | A |
 | GOBRA-OP-10 | lock directory trust | `oplockrule.TrustedRoot`, `OverrideAllowed`; `oplock.EnsureRoot`, `rootFromEnv` | `TrustedRoot` holds exactly when the owner and group equal the expected ids and the permission bits are exactly `02770`; `OverrideAllowed` holds exactly for a non-root caller or the explicit unprivileged test mode, so a root process always takes `/run/nas-operations` and checks it as `root:nas-operations` | the caller reads `Stat_t` and the `nas-operations` group lookup | A |
+| GOBRA-UPD-01 | steps of a system update | `osupdaterule.Next`; `osupdate.transaction.execute` | a candidate is activated only after `capture`, persistent only after `verify`, and the update finished only after `confirm`; a failure in or after activation leads to the rollback and nowhere else, one before it stops; an incomplete rollback ends in `Recovery` | the caller reports the result of each step truthfully | A |
+| GOBRA-UPD-02 | start after an interrupted update | `osupdaterule.Locate`, `Assess`, `Admits`, `Pending`; `osupdate.open` | `Completed` and `Returned` need the finished last step; `Reverted` needs the previous system in both places and `Unconfirmed` the candidate in both; an unfinished rollback and two different systems are always `Manual`; a new update is refused exactly for `Manual` | the journal and the two links are read by unverified code | A |
 
-Not verified: the flock, the owner-record file, `exec.Cmd` and the journal's JSON maps and persistence.
+Not verified: the flock, the owner-record file, `exec.Cmd`, the journal's JSON maps and persistence, and the tools that an update starts.
 
 ### 2.8 V2 policy compilation: `v2policy`, `v2service`
 
@@ -356,6 +358,7 @@ Text from outside the control plane is admitted by these scanners and not by reg
 | `internal/v2policy` | A | none | none |
 | `internal/v2service` | A | none | none |
 | `internal/opjournalrule` | A | none | keyword `exists` as a parameter name |
+| `internal/osupdaterule` | A | none | none |
 | `cmd/nas-unlock-api` | B | `closeOnSignal` (signal goroutine), `usage` (`FlagSet.Usage` function field) | build-tagged duplicate declarations |
 | `cmd/nas-secrets` | B | signal goroutine, `syscall.Exec` path | `range` over a channel in a goroutine |
 | `cmd/nas-cockpit-api` | B | `usage`, `lookupAction` (map of function values; contract restates the literal's keys and arities), `containsHelp` (`ContainsFunc` callback), `parseWith`, `dispatch` (function values), `withoutIndex` (`append`/`Clone` over a wildcard-readable slice), `runWorker` and `execute` (native worker boundary, proof pending; the response is encoded with `nascommon.MarshalIndentJSON` inside the trusted body), `decodeObject`, `decodeString`, `decodeStrings`, `jsonObject.field` (opaque decoder; decoded `RawMessage` values are complete, hence non-empty, JSON values), `processArgs`, `services` (closure over the application), `failureStatus` (`errors.As`) | keywords `in`, `match`; map of function values; closures returned by `parseOperation` (R4: named functions) |

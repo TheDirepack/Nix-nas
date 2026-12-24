@@ -2,6 +2,7 @@ args:
 let
   inherit (args)
     authentikPort
+    buildNasGoModule
     caddyInternalCaPath
     cfg
     config
@@ -154,29 +155,23 @@ CURL_CONFIG
     toString (pkgs.writeText "nas-update-allowed-signers" (lib.concatLines cfg.update.allowedSigners))
   );
 
+  nasUpdateBinary = buildNasGoModule {
+    pname = "nas-update-binary";
+    subPackages = [ "cmd/nas-update" ];
+    meta.mainProgram = "nas-update";
+  };
+
   nasUpdate = pkgs.writeShellApplication {
     name = "nas-update";
-    excludeShellChecks = [ "SC1007" "SC2086" ];
     runtimeInputs = [
       config.services.firewalld.package
       pkgs.coreutils
-      pkgs.curl
-      pkgs.diffutils
-      pkgs.findutils
-      pkgs.gawk
       pkgs.git
-      pkgs.gnugrep
-      pkgs.gnused
       pkgs.iproute2
-      pkgs.jq
-      pkgs.libxml2
       pkgs.nix
       pkgs.nixos-rebuild-ng
-      pkgs.nut
       pkgs.openssh
-      pkgs.skopeo
       pkgs.systemd
-      pkgs.util-linux
       pkgs.zfs
     ];
     text = ''
@@ -191,7 +186,7 @@ CURL_CONFIG
       export NAS_TRUSTED_INTERFACES=${lib.escapeShellArg (lib.concatStringsSep " " cfg.trustedInterfaces)}
       export NAS_UPDATE_EXTERNAL_PROBE_COMMAND_JSON=${lib.escapeShellArg updateExternalProbeJson}
       export NAS_UPDATE_ALLOWED_SIGNERS_FILE=${lib.escapeShellArg updateAllowedSigners}
-      ${builtins.readFile ../../../scripts/update-nas.sh}
+      exec ${nasUpdateBinary}/bin/nas-update "$@"
     '';
   };
 in

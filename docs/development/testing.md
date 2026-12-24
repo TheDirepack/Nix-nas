@@ -74,7 +74,7 @@ Use a browser only when the property needs one. Check status codes, headers and 
 
 `scripts/nix-config-matrix.sh` evaluates the appliance and every reusable profile. It also requires that each configuration in `tests/nixos/invalid/` fails with its own assertion, and that those in `tests/nixos/valid/` evaluate. `valid/security-boundaries.nix` asserts security properties of the evaluated appliance.
 
-The same run checks the unit graph of each configuration with `tests/nixos/unit-graph.nix`: ordering cycles, the requirements of the essential units, and conditions that would hide a fault. `unit-graph-eval.nix` proves that each of these rules can fail.
+The same run checks the unit graph of each configuration with `tests/nixos/unit-graph.nix`: ordering cycles, the requirements of the essential units, conditions that would hide a fault, and units that would start a seeded application. `unit-graph-eval.nix` proves that each of these rules can fail.
 
 ## VM tests
 

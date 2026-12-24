@@ -112,7 +112,6 @@ class MaintainerReleaseTests(MaintainerScriptMixin, unittest.TestCase):
         safe = (
             ("bash", "scripts/package-release.sh", "--help"),
             ("bash", "scripts/qemu-test.sh", "--help"),
-            ("bash", "scripts/update-nas.sh", "--help"),
         )
         for command in safe:
             with self.subTest(help=command[1]):

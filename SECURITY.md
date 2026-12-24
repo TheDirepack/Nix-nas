@@ -4,6 +4,8 @@
 
 Do not open a public issue for a vulnerability. Use **Report a vulnerability** on the [Security tab](https://github.com/TheDirepack/Nix-nas/security) of the repository, which sends a private report to the maintainers. Say which release or commit is affected and how to reproduce the problem.
 
+Only the newest release is supported. [Releases](https://github.com/TheDirepack/Nix-nas/blob/main/docs/development/releases.md) describes supported versions, emergency updates, and how to verify a download.
+
 ## Trust boundaries
 
 - Authentik is authoritative for users, credentials, MFA, groups, and application policy.
@@ -64,6 +66,8 @@ Treat permission to edit these files as root on the appliance. V2 refuses the kn
 - sanitized Git environment;
 - clean-tree and upstream fast-forward checks;
 - signature verification of fetched revisions, when `nas.update.allowedSigners` names the keys;
+- a build of exactly the verified commit, and activation of exactly the built system;
+- a journal of the steps, so that an interrupted update is found at the next start;
 - release-manifest verification for packaged trees;
 - local tests and Nix build validation;
 - protected-service readiness checks, including every unit Managed Services V2 committed to start;

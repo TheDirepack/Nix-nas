@@ -53,6 +53,11 @@ for firewall zone checks, so package overrides match the configured service.
 Do not rely on an interactive/system profile or another package's interpreter.
 The inherited PATH remains available for administrator-supplied probe commands.
 
+The activation needs `nixos-rebuild --store-path`, which only `nixos-rebuild-ng`
+has, and the unit name `nixos-rebuild-switch-to-configuration` that it uses. The
+build names the revision as `git+file://...?rev=<commit>&shallow=1` and compares
+it with `.revision` of `nix flake metadata --json`.
+
 ## Cockpit frontend
 
 The Cockpit UI uses the same esbuild and Sass model as Cockpit Starter Kit, with React 19 and PatternFly 6. Direct dependency versions are exact in `cockpit/package.json`. Nix builds Cockpit and the first-run wizard from their reviewed npm lockfiles with `importNpmLock` and `buildNpmPackage`, then verifies their output with the existing build-integrity checks. CI, release builds and the Nix derivations (`nodejs_26`) use Node 26, the current LTS line, which is newer than the default `nodejs` of NixOS 26.11. Move them together. Local `node_modules` and generated `dist` trees are excluded from derivation inputs. Release archives retain the compiled payload and source-hash metadata for browser qualification and source consumers; they are not the inputs to the installed frontend build. `nas-cockpit-api` remains the single privileged boundary, and backend response schemas and pure view-model tests remain mandatory.
@@ -88,6 +93,31 @@ without a setting to prevent it (2.1.0). A source binding wins over an
 interface binding, so the policies of the applications would not apply until the
 next reload. `network-firewall.nix` therefore starts Netavark with an unusable
 bus address. Netavark's own nftables rules for NAT and port mapping stay.
+
+## Supported Authentik version
+
+This release supports **Authentik 2026.5**, with every patch release of it.
+`modules/nas/config/validation.nix` refuses another major or minor version, so an
+update of nixpkgs that brings one fails the evaluation in CI. Before you raise
+the version there, read its release notes and check these assumptions, which the
+documented API of Authentik does not cover:
+
+- `scripts/authentik-apply-blueprint.py` runs in the process of `ak shell`. It
+  needs `Importer.from_string`, `validate()` that returns a result and logs, and
+  `apply()` that returns a boolean (`authentik.blueprints.v1.importer`).
+- `validate()` leaves the database unchanged, and `apply()` writes all entries
+  in one transaction or none.
+- `Tenant.objects.filter(ready=True)` lists the tenants, and each is a context
+  manager that selects its schema (`authentik.tenants.models`).
+- The script uses the settings and the database role of the server. It therefore
+  runs as the user `authentik`, after the migrations, and while PostgreSQL runs.
+- The blueprints keep the format `version: 1`, and the models and fields that
+  `authentik/blueprints/` and `go/cmd/nas-v2/blueprint*.go` name.
+- `nas-identity-sync` uses the REST API v3 (`go/internal/identity`).
+
+The VM test is the qualification: sign-in, groups, routes, an applied blueprint
+and an outpost. Raise the version, this section and the fixture
+`tests/nixos/invalid/authentik-unqualified-version.nix` together.
 
 ## Authentik upstream-package migration
 

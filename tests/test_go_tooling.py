@@ -92,8 +92,9 @@ class GoToolingTests(unittest.TestCase):
         nix = (ROOT / "modules/nas/internal/secret-tools.nix").read_text(encoding="utf-8")
         self.assertRegex(nix, r'vendorHash = "sha256-[A-Za-z0-9+/]{43}=";')
         accounts = (ROOT / "modules/nas/internal/account-tools.nix").read_text(encoding="utf-8")
+        maintenance = (ROOT / "modules/nas/internal/maintenance-tools.nix").read_text(encoding="utf-8")
         for command in sorted(os.listdir(ROOT / "go/cmd")):
-            self.assertIn(f'"cmd/{command}"', nix + accounts)
+            self.assertIn(f'"cmd/{command}"', nix + accounts + maintenance)
         self.assertIn("nasCockpitDispatch = buildNasGoModule", accounts)
         self.assertNotIn("main.workerPath", accounts)
         self.assertNotIn("nas-cockpit-api-worker", accounts)

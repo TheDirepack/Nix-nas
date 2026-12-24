@@ -19,11 +19,47 @@ Nix OS NAS 0.1.27 source.zip
 Nix OS NAS 0.1.27 source.zip.sha256
 Nix OS NAS 0.1.27 source.MANIFEST.sha256
 Nix OS NAS 0.1.27 source.provenance.json
+Nix OS NAS 0.1.27 source.cdx.json
 ```
 
 The archive holds the committed files and `MANIFEST.sha256` below `nixos-nas-<VERSION>-source-only-unverified/`. The provenance names the commit, the tree and the hashes. `flake.lock` fixes every dependency.
 
+The `.cdx.json` file is an SBOM in CycloneDX format. `scripts/lib/sbom.py` writes it from the lock files: Go modules, npm packages (`excluded` marks tools of the build) and flake inputs. The packages of the installed system are not in it, because the `nixpkgs` revision and the configuration of the host decide about them. For a host, ask Nix: `nix path-info --recursive /run/current-system`.
+
 `VERSION` is the only source of the version. In a file name, `X.Y.0-alpha.N` becomes `X.Y.N`.
+
+## Attestations
+
+The workflow signs two statements with the identity of the workflow and stores them at GitHub: that it made each file from this commit, and the SBOM of the archive. No long-lived key exists. To check a download:
+
+```bash
+gh attestation verify <archive>.zip --repo TheDirepack/Nix-nas \
+  --signer-workflow TheDirepack/Nix-nas/.github/workflows/release.yml --source-ref refs/heads/main
+gh attestation verify <archive>.zip --repo TheDirepack/Nix-nas \
+  --predicate-type https://cyclonedx.org/bom
+```
+
+The checksum file alone only finds a damaged download: whoever can replace the archive can replace it as well.
+
+An installed NAS does not use the archive or its attestations. `nas-update` follows Git and checks the SSH signature of the commit against `nas.update.allowedSigners`; it then builds exactly that commit.
+
+## Supported versions
+
+- Only the newest release gets fixes. There are no maintenance branches: the fix is the next release.
+- A release is supported until the next one appears. An administrator should install it within 30 days, and an emergency update at once.
+- NixOS and the applications come from one stable NixOS channel. The project moves to the next channel before the present one loses its support, about seven months after its release.
+- The supported Authentik version is in [dependencies.md](dependencies.md#supported-authentik-version).
+
+## Emergency updates
+
+An emergency update closes a hole that is exploited or public, in this project or in a component that the NAS exposes: Caddy, Authentik, Cockpit, OpenSSH, CopyParty or the kernel.
+
+1. Raise the affected input alone, usually `nix flake update nixpkgs`, or commit the fix. Take nothing else into the change.
+2. If the channel has no fixed package yet, turn the component off by default or restrict its access, and say so in the advisory. Do not patch upstream here.
+3. Raise `VERSION` and publish as above. The full CI run stays mandatory: it is what keeps an urgent update from locking administrators out.
+4. Publish a GitHub security advisory that names the affected versions, the release with the fix, and what to do until it is installed.
+
+A NAS with `nas.autoUpdate.apply` installs the signed commit at its next scheduled run. Others run `nas-update --sync --apply`.
 
 ## When to raise the version
 

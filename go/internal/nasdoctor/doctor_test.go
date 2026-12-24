@@ -13,6 +13,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/nasstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
+	"github.com/TheDirepack/Nix-nas/go/internal/osupdate"
 )
 
 func fixture(t *testing.T) (*Doctor, string) {
@@ -24,8 +25,8 @@ func fixture(t *testing.T) (*Doctor, string) {
 		ManagedSpec: filepath.Join(root, "services.yaml"), ManagedSchema: filepath.Join(root, "schema.json"),
 		Platform: filepath.Join(root, "platform.json"), PlatformFallback: filepath.Join(root, "platform-fallback.json"),
 		Ready: filepath.Join(root, "ready"), TokenWarning: filepath.Join(root, "token-warning"),
-		UpdateRecovery: filepath.Join(root, "update-recovery.json"),
-		Effective:      filepath.Join(root, "effective.json"), OperationGroup: "nas-operations", CompilerPath: "/nonexistent/nas-v2",
+		Update:    osupdate.Paths{Journal: filepath.Join(root, "update-journal.json")},
+		Effective: filepath.Join(root, "effective.json"), OperationGroup: "nas-operations", CompilerPath: "/nonexistent/nas-v2",
 	}
 	d := New(cfg)
 	d.operationState = func() (oplock.State, error) { return oplock.State{}, nil }

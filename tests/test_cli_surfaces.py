@@ -60,9 +60,9 @@ class CliSurfaceTests(unittest.TestCase):
             self.assertIn("unknown mode", result.stderr)
             self.assertEqual(list(pathlib.Path(tmp).iterdir()), [])
 
-    def test_update_wrapper_help_is_non_mutating(self) -> None:
+    def test_update_help_needs_no_root(self) -> None:
         result = subprocess.run(
-            [str(ROOT / "scripts" / "update-nas.sh"), "--help"],
+            [str(binary("nas-update")), "--help"],
             cwd=ROOT,
             capture_output=True,
             text=True,

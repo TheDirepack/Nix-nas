@@ -26,7 +26,7 @@ Known gaps in the automated tests:
 - Creating an application only through the Cockpit form, and a reconnect during an apply.
 - Routes of new applications: disabled accounts, open sessions, and probes from a second machine.
 - Credential rotation, scheduled backups, and recovery onto an empty appliance.
-- A failed rollback of an update, and a safe repeat after it.
+- An update of a running VM: activation, rollback and a power cut in each step. The Go tests cover them with stand-ins for the tools.
 - Installed Quadlet, VM and session applications; Python builds.
 - Network policy seen from several peers, with IPv6.
 - Load on limits, and simultaneous wake, stop and apply.

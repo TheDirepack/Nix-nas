@@ -387,7 +387,29 @@ Delete `/root/zfs-recovery-key` afterwards, and perform the full verification ch
 
 When a check fails, `nas-update --apply` returns to the previous generation and restores the settings of applications, CopyParty and the network. It does not restore databases: if the new version changed the database of Authentik or an application, restore it from the last backup.
 
-`/var/lib/nas-update/manual-recovery-required.json` exists while an update runs. If it is still there afterwards, the update was interrupted, for example by a power cut, or its rollback failed. The file names the previous system, the captured settings and the reason; `/var/lib/nas-update/rollback.log` has the output of a rollback that a terminal started. Check the NAS, roll back by hand if necessary, and then delete the file.
+If the rollback fails, or if a power cut stops the update, `sudo nas-update --status`, `nas-doctor` and Cockpit say so. They compare `/var/lib/nas-update/journal.json` with the running system and the system of the next boot:
+
+| Stopped during | After a reboot the NAS runs | What to do |
+|---|---|---|
+| `validate`, `capture` | the previous system, unchanged | Start the update again. |
+| `apply`, `verify` | the previous system, but settings that the new system changed remain | Check the NAS. Restore the captured settings if necessary, or start the update again. |
+| `persist`, `confirm` | the previous or the new system, whichever the profile names | If it is the new one, run the same command again: it repeats the checks and closes the update. Or return to the previous system. |
+| `rollback`, or the rollback failed | possibly a mixture | `--apply` refuses. Repair the NAS as described below. |
+
+Without a reboot the new system can still run although it is not persistent. `--apply` then refuses as well; reboot to return to the previous system.
+
+The journal names the previous system (`previousSystem`), the new one (`candidateSystem`) and the captured settings (`stateSnapshot`). `/var/lib/nas-update/rollback.log` has the output of a rollback that a terminal started. To restore the settings, first look at the differences:
+
+```bash
+sudo nas-state diff /var/lib/nas-update/pre-activation-<...>.tar.gz
+sudo nas-state restore /var/lib/nas-update/pre-activation-<...>.tar.gz --apply --include-sensitive --allow-partial --confirm-host <hostname>
+```
+
+When the NAS works, close the update. The command repairs nothing:
+
+```bash
+sudo nas-update --acknowledge-recovery
+```
 
 For manual rollback:
 

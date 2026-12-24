@@ -185,6 +185,25 @@ A probe checks a systemd unit, a TCP port, an HTTP status or a path. Probes run 
 
 ## 6. Runtimes
 
+The schema accepts six runtime types. The VM test runs three of them on an installed NAS:
+
+| Runtime | Runs in the VM test | Otherwise |
+| --- | --- | --- |
+| `systemd` | CopyParty, Syncthing, Vaultwarden | |
+| `oci` | A daemon and a scheduled job: start, change, failed change, removal, lock and unlock | `session` is only projected |
+| `python` | A daemon, built without a network | The installation of packages is only projected |
+| `quadlet` | No | Projected; the Quadlet generator checks the unit |
+| `compose` | No | Projected; the Quadlet generator checks the units |
+| `vm` | No | Projected; `virsh` is a stand-in |
+
+"Projected" means that Go tests compile the document and compare or validate the
+units, but start nothing. V2 treats these types like the others: it validates,
+applies, checks the readiness and rolls back. Nobody has shown that such an
+application starts, stops with a lock, and survives an update, so try it on the
+NAS and give it a readiness probe. A host without the needed program refuses the
+apply and keeps the applied generation. A type that the schema does not name is
+refused before anything changes.
+
 ### 6.1 systemd
 
 ```yaml

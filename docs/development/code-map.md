@@ -35,11 +35,10 @@ Go tests are beside their package. Python tests in `tests/test_*.py` run the bui
 | `nas-state` | `nasstate`, `stateio` | Authenticated export, comparison and restore of configuration |
 | `nas-backup-status` | `backupstatus` | Where the backup is and how the last runs ended |
 | `nas-doctor` | `nasdoctor` | Diagnosis of a running NAS, and the health areas that Cockpit shows |
+| `nas-update` | `osupdate` | Build, activation, check and rollback of a new system, with its journal |
 | `nas-operation-run` | `oplock`, `opjournal` | The lock and the journal of privileged operations |
 | `nas-alertmanager-ntfy-config` | | Configuration of the alert bridge |
 | `nas-v2` | `v2spec`, `v2store`, `v2apply`, `v2request` | Managed Services V2, see below |
-
-`nas-update` is the shell script `scripts/update-nas.sh`.
 
 Packages for all commands: `nascommon`, `naslog` (removes secrets from messages), `privfile` (reads private files), `hostfs` and `syspath` (paths and descriptors), `cmdexec` (starts programs), `secret`, `lineio` and `hardening` (secret input), `outcome` (a change that is in effect although a later step failed).
 
@@ -56,6 +55,7 @@ These packages take facts and return a decision. They do no I/O. Another package
 | `backuprule` | location of the backup repository, names of its snapshots, and what the records prove |
 | `healthrule` | whether a unit is in the state it must have, and the health of an area (`unitstate` supplies the facts from systemd) |
 | `oplockrule`, `opjournalrule` | which operations may run together, and recovery of the journal |
+| `osupdaterule` | steps of a system update, and what an interrupted one permits |
 | `firewallrule`, `routerule` | ports of the management plane, the addresses that count as local, and the order and guards of Caddy routes |
 | `v2policy`, `v2service` | paths, devices, networks, routes and units of applications |
 
