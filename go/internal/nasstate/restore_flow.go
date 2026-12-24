@@ -11,45 +11,6 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/staterule"
 )
 
-// restoreDrift reports whether any authority differs from the bundle. A
-// restore of identical state would otherwise capture a rollback, quiesce
-// services for no change.
-func (m *Manager) restoreDrift(staging *Staging, manifest *Manifest) (bool, error) {
-	registry, err := m.registryByName()
-	if err != nil {
-		return false, err
-	}
-	for _, entry := range manifest.Entries {
-		authority, err := registry.lookup(entry.Name)
-		if err != nil {
-			return false, err
-		}
-		switch {
-		case entry.Status == StatusCaptured:
-			exists, err := pathExists(authority.Source())
-			if err != nil || !exists {
-				return true, err
-			}
-			payload, err := payloadPath(staging, entry)
-			if err != nil {
-				return false, err
-			}
-			// Restore keeps the destination's local ownership and mode policy,
-			// so only content counts as drift.
-			matches, err := m.fn.contentMatches(authority.Source(), payload)
-			if err != nil || !matches {
-				return true, err
-			}
-		case entry.Status == StatusAbsent && authority.Kind() == KindPath:
-			exists, err := pathExists(authority.Source())
-			if err != nil || exists {
-				return true, err
-			}
-		}
-	}
-	return false, nil
-}
-
 // RestoreResult reports a finished restore.
 type RestoreResult struct {
 	OK             bool      `json:"ok"`

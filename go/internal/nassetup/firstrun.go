@@ -1,7 +1,6 @@
 package nassetup
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -716,54 +715,6 @@ func (r *firstRun) execute() (*setupReport, error) {
 		return nil, err
 	}
 	return r.finalState(checked)
-}
-
-// writeState publishes the final state. Administrators may read it; only root
-// writes it, because boot decides from it whether setup is complete.
-func (s *Setup) writeState(report setupReport) error {
-	encoded, err := json.MarshalIndent(report, "", "  ")
-	if err != nil {
-		return err
-	}
-	encoded = append(bytes.TrimRight(encoded, "\n"), '\n')
-	directory := filepath.Dir(s.Cfg.StatePath)
-	if _, err := s.runRoot([]string{"install", "-d", "-m", "0750", "-o", "root", "-g", "wheel", directory}, RunOpts{}); err != nil {
-		return err
-	}
-	temporary, err := os.CreateTemp("", "nas-setup-state-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(temporary.Name())
-	if _, err := temporary.Write(encoded); err != nil {
-		_ = temporary.Close()
-		return err
-	}
-	if err := temporary.Close(); err != nil {
-		return err
-	}
-	staged, err := os.CreateTemp(directory, ".first-run-state-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(staged.Name())
-	if err := staged.Close(); err != nil {
-		return err
-	}
-	if _, err := s.runRoot([]string{"install", "-m", "0640", "-o", "root", "-g", "wheel", temporary.Name(), staged.Name()}, RunOpts{}); err != nil {
-		return err
-	}
-	file, err := os.Open(staged.Name())
-	if err != nil {
-		return err
-	}
-	if err := errors.Join(file.Sync(), file.Close()); err != nil {
-		return err
-	}
-	if err := os.Rename(staged.Name(), s.Cfg.StatePath); err != nil {
-		return err
-	}
-	return nascommon.FsyncDirectory(directory)
 }
 
 // FirstRun performs the idempotent first-time appliance setup.

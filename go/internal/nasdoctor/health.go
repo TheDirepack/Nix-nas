@@ -157,25 +157,6 @@ func worse(a, b Status) Status {
 	return a
 }
 
-func (d *Doctor) unitCheck() Check {
-	const id = "runtime.failed-units"
-	out, err := d.output("systemctl", "list-units", "--state=failed", "--plain", "--no-legend", "--full")
-	if err != nil {
-		return check(id, Indeterminate, "systemd units cannot be inspected").detail(err.Error())
-	}
-	var failed []string
-	for line := range strings.Lines(out) {
-		if fields := strings.Fields(line); len(fields) > 0 {
-			failed = append(failed, fields[0])
-		}
-	}
-	if len(failed) != 0 {
-		return check(id, Warning, fmt.Sprintf("%d systemd unit(s) failed", len(failed))).detail(strings.Join(failed, ", ")).
-			remediation("Read journalctl -u UNIT, then restart the unit")
-	}
-	return check(id, OK, "No systemd unit is in the failed state")
-}
-
 func (d *Doctor) spaceCheck(path string) Check {
 	id := "storage.system-disk"
 	if path != "/" {
