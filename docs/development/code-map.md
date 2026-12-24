@@ -67,7 +67,7 @@ These packages take facts and return a decision. They do no I/O. Another package
 | `generation.go`, `activation.go`, `cleanup.go` | Generations and their removal |
 | `source_admission.go`, `native_validation.go` | What a Quadlet, Compose or VM source may contain |
 | `systemd_*.go`, `quadlet_projection.go`, `python_projection.go`, `compose_*.go`, `libvirt*.go`, `session*.go` | One runtime each |
-| `network_projection.go`, `podman_network.go`, `firewall.go`, `nmstate.go`, `platform_probe.go` | Networks, firewall and devices |
+| `network_projection.go`, `podman_network.go`, `firewall.go`, `firewall_store.go`, `nmstate.go`, `platform_probe.go` | Networks, firewall and devices |
 | `caddy.go`, `portal.go`, `blueprint*.go` | Routes, start page and Authentik objects |
 | `backup_*.go` | Backup list, preparation, clean-up, recovery set and check |
 
