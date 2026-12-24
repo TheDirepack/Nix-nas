@@ -25,7 +25,7 @@ func fixture(t *testing.T) (*Doctor, string) {
 		Platform: filepath.Join(root, "platform.json"), PlatformFallback: filepath.Join(root, "platform-fallback.json"),
 		Ready: filepath.Join(root, "ready"), TokenWarning: filepath.Join(root, "token-warning"),
 		UpdateRecovery: filepath.Join(root, "update-recovery.json"),
-		Effective: filepath.Join(root, "effective.json"), OperationGroup: "nas-operations", CompilerPath: "/nonexistent/nas-v2",
+		Effective:      filepath.Join(root, "effective.json"), OperationGroup: "nas-operations", CompilerPath: "/nonexistent/nas-v2",
 	}
 	d := New(cfg)
 	d.operationState = func() (oplock.State, error) { return oplock.State{}, nil }

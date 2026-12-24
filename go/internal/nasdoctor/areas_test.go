@@ -24,7 +24,7 @@ func runningAppliance() *host {
 	return &host{
 		units: map[string]string{
 			"nas-managed-services-reconcile.service": "ActiveState=inactive Type=oneshot Result=success ExecMainStartTimestampMonotonic=9",
-			identitySync: "ActiveState=inactive Type=oneshot Result=success ExecMainStartTimestampMonotonic=9",
+			identitySync:                             "ActiveState=inactive Type=oneshot Result=success ExecMainStartTimestampMonotonic=9",
 		},
 		requires: "nas-zfs-mount-guard.service postgresql.service authentik.service caddy.service",
 		wants:    "network-online.target grafana.service nas-doctor.timer nas-managed-services-reconcile.service",
