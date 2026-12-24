@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
+	"github.com/TheDirepack/Nix-nas/go/internal/generation"
 	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
 
@@ -53,10 +54,10 @@ func applied(t *testing.T) *observedAppliance {
 			}
 		}
 	}
-	if err := os.Mkdir(filepath.Join(run, appliedLinkName), 0o700); err != nil {
+	if err := os.Mkdir(filepath.Join(run, generation.AppliedLink), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"effective.json", appliedLinkName + "/effective.json"} {
+	for _, name := range []string{"effective.json", generation.AppliedLink + "/effective.json"} {
 		if err := os.WriteFile(filepath.Join(run, name), raw, 0o600); err != nil {
 			t.Fatal(err)
 		}

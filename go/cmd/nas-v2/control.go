@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/generation"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
@@ -225,7 +226,7 @@ func (control managedControl) status(ctx context.Context) (map[string]any, error
 	}
 	revisionsValue := result["revisions"]
 	revisions := revisionsValue.(map[string]any)
-	appliedLink := filepath.Join(filepath.Dir(control.effective), appliedLinkName)
+	appliedLink := filepath.Join(filepath.Dir(control.effective), generation.AppliedLink)
 	_, appliedRevision := readEffective(filepath.Join(appliedLink, filepath.Base(control.effective)))
 	revisions["applied"] = nullRevision(appliedRevision)
 	checkTime := time.Now().UTC().Format(time.RFC3339Nano)

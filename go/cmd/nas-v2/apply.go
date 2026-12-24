@@ -17,6 +17,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
+	"github.com/TheDirepack/Nix-nas/go/internal/generation"
 	"github.com/TheDirepack/Nix-nas/go/internal/generationrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
@@ -118,10 +119,6 @@ func checkBudgetRevision(revision, path string) error {
 // appliedStateName is the file next to the generated files that records what
 // the last successful apply started.
 const appliedStateName = "systemd-reconciled.json"
-
-// appliedLinkName is the link to the last generation that was started
-// completely. The unit selects it as its last step.
-const appliedLinkName = "applied"
 
 // readApplied returns the state of the last successful apply since the boot, or
 // nil. The file is absent until the first one succeeds.
@@ -299,15 +296,15 @@ func (options managedApply) publish(ctx context.Context, effective, plan map[str
 		return err
 	}
 	generations, current := filepath.Join(root, "generations"), filepath.Join(root, "current")
-	allocated, err := reserveGeneration(generations, revision)
+	allocated, err := generation.Reserve(generations, revision)
 	if err != nil {
 		return err
 	}
 	published := false
 	defer func() {
 		if !published {
-			if selected, _ := selectedGeneration(current, false); selected != allocated {
-				err = errors.Join(err, discardGeneration(allocated, current))
+			if selected, _ := generation.Selected(current, false); selected != allocated {
+				err = errors.Join(err, generation.Discard(allocated, current))
 			}
 		}
 	}()
@@ -325,7 +322,7 @@ func (options managedApply) publish(ctx context.Context, effective, plan map[str
 	if err := rootedfs.Write(ctx, allocated, append(files, planFile)); err != nil {
 		return err
 	}
-	publication := generationPublication{Generation: allocated, Root: generations, Current: current,
+	publication := generation.Publication{Generation: allocated, Root: generations, Current: current,
 		ExpectedRevision: revision, DesiredRevision: revision, ReaderGroup: options.group, Compatibility: compatibility}
 	checkAuthority := func() error {
 		if err := ctx.Err(); err != nil {
@@ -340,7 +337,7 @@ func (options managedApply) publish(ctx context.Context, effective, plan map[str
 		}
 		return nil
 	}
-	if _, err := publication.publishChecked(options.syncDirectory, checkAuthority); outcome.IsCommitted(err) {
+	if _, err := publication.PublishChecked(options.syncDirectory, checkAuthority); outcome.IsCommitted(err) {
 		// The generation is selected. Rolling it back would undo a valid apply,
 		// and the next one repeats the sync.
 		fmt.Fprintf(stderr, "V2 reconcile: warning: %v\n", err)
@@ -349,10 +346,10 @@ func (options managedApply) publish(ctx context.Context, effective, plan map[str
 	}
 	published = true
 	keep := applied.GenerationsInUse(generations)
-	if last, _ := selectedGeneration(filepath.Join(root, appliedLinkName), false); last != "" {
+	if last, _ := generation.Selected(filepath.Join(root, generation.AppliedLink), false); last != "" {
 		keep[filepath.Base(last)] = true
 	}
-	if _, prune := pruneGenerations(generations, current, 3, keep); prune != nil {
+	if _, prune := generation.Prune(generations, current, 3, keep); prune != nil {
 		fmt.Fprintf(stderr, "V2 reconcile: post-publication prune deferred: %v\n", prune)
 	}
 	return nil
@@ -375,7 +372,7 @@ func (options managedApply) run(ctx context.Context, stderr io.Writer) (err erro
 		return err
 	}
 	root := filepath.Dir(options.output.effective)
-	reselected, err := reselectApplied(filepath.Join(root, "current"), filepath.Join(root, appliedLinkName), options.syncDirectory)
+	reselected, err := generation.ReselectApplied(filepath.Join(root, "current"), filepath.Join(root, generation.AppliedLink), options.syncDirectory)
 	if reselected != "" {
 		fmt.Fprintf(stderr, "V2 reconcile: an earlier apply did not finish; selected the last applied generation %s again\n", filepath.Base(reselected))
 	}

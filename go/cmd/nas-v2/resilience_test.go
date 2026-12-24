@@ -75,26 +75,6 @@ func TestGenerationPathDoesNotCountAsAChange(t *testing.T) {
 	}
 }
 
-func TestPruneKeepsTheGenerationOfLiveUnits(t *testing.T) {
-	root := t.TempDir()
-	generations := filepath.Join(root, "generations")
-	for _, letter := range []string{"a", "b", "c", "d"} {
-		if err := os.MkdirAll(filepath.Join(generations, strings.Repeat(letter, 40)), 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	current := filepath.Join(root, "current")
-	if err := os.Symlink(filepath.Join(generations, strings.Repeat("d", 40)), current); err != nil {
-		t.Fatal(err)
-	}
-	live := strings.Repeat("a", 40)
-	state := &unitplan.State{QuadletLinks: map[string]string{"x.container": filepath.Join(generations, live, "systemd/quadlet/x.container")}}
-	removed, err := pruneGenerations(generations, current, 1, state.GenerationsInUse(generations))
-	if err != nil || len(removed) != 2 || slices.Contains(removed, filepath.Join(generations, live)) {
-		t.Fatalf("removed %q (%v)", removed, err)
-	}
-}
-
 func TestFailedApplyReportsItsCause(t *testing.T) {
 	dir := t.TempDir()
 	journal := filepath.Join(dir, "journalctl")
