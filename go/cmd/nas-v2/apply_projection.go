@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
+	"github.com/TheDirepack/Nix-nas/go/internal/firewalld"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/podman"
@@ -114,17 +115,17 @@ func applyBackupProjection(raw []byte, inventory, paths string) ([]rootedfs.File
 }
 
 func applyFirewalldProjection(network appmodel.Network, path, zone string) ([]rootedfs.File, error) {
-	if !firewallZone(zone) {
+	if !firewalld.SafeZone(zone) {
 		return nil, fmt.Errorf("unsafe firewalld LAN zone name %q", zone)
 	}
-	projection := nativeFirewallProjection{objects: map[string]any{}, owners: []nativeOwner{}}
-	if err := projection.addAppliance(zone); err != nil {
+	projection := firewalld.New()
+	if err := projection.AddAppliance(zone); err != nil {
 		return nil, err
 	}
-	if err := projection.serveApplications(network, zone); err != nil {
+	if err := projection.AddApplications(network, zone); err != nil {
 		return nil, err
 	}
-	manifest, err := projectionJSONFile(filepath.Join(path, "manifest.json"), 0o640, projection.output())
+	manifest, err := projectionJSONFile(filepath.Join(path, "manifest.json"), 0o640, projection.Manifest())
 	if err != nil {
 		return nil, err
 	}

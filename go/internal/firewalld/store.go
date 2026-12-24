@@ -1,4 +1,4 @@
-package main
+package firewalld
 
 import (
 	"cmp"
@@ -134,7 +134,7 @@ func ownedFirewallFile(name string) bool {
 }
 
 // withObjects returns the tree with exactly the given objects of V2.
-func (tree firewallTree) withObjects(objects []firewallObject) (firewallTree, error) {
+func (tree firewallTree) withObjects(objects []nativeObject) (firewallTree, error) {
 	next := maps.Clone(tree)
 	maps.DeleteFunc(next, func(name string, _ firewallEntry) bool { return ownedFirewallFile(name) })
 	for _, object := range objects {

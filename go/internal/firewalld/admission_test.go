@@ -1,4 +1,4 @@
-package main
+package firewalld
 
 import (
 	"encoding/json"
@@ -8,9 +8,9 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/firewallrule"
 )
 
-func admissionObjects(t *testing.T, policies ...nativePolicy) []firewallObject {
+func admissionObjects(t *testing.T, policies ...policyObject) []nativeObject {
 	t.Helper()
-	objects := make([]firewallObject, 0, len(policies))
+	objects := make([]nativeObject, 0, len(policies))
 	for _, policy := range policies {
 		raw, err := json.Marshal(policy)
 		if err != nil {
@@ -25,16 +25,16 @@ func admissionObjects(t *testing.T, policies ...nativePolicy) []firewallObject {
 	return objects
 }
 
-func managementPolicy(ingress string) nativePolicy {
+func managementPolicy(ingress string) policyObject {
 	remote := projectedPolicy(remoteAdminPolicy, firewallrule.AdminTarget, firewallrule.AdminPriority, ingress, firewallrule.HostZone)
 	remote.Ports = [][2]string{{"22", "tcp"}, {"80", "tcp"}, {"443", "tcp"}, {"443", "udp"}, {"5353", "udp"}}
 	return remote
 }
 
 func TestFirewallAdmissionCoversEveryPathToTheHost(t *testing.T) {
-	isolatedZone := firewallName("z", "demo")
-	isolatedHost := func() nativePolicy {
-		return projectedPolicy(firewallName("h", "demo"), "DROP", -50, isolatedZone, firewallrule.HostZone)
+	isolatedZone := objectName("z", "demo")
+	isolatedHost := func() policyObject {
+		return projectedPolicy(objectName("h", "demo"), "DROP", -50, isolatedZone, firewallrule.HostZone)
 	}
 	caddy := isolatedHost()
 	caddy.Ports = [][2]string{{"443", "tcp"}, {"443", "udp"}, {"8080", "tcp"}}
@@ -54,22 +54,22 @@ func TestFirewallAdmissionCoversEveryPathToTheHost(t *testing.T) {
 	everyPort.RichRules = []map[string]string{{"action": "accept", "family": "ipv4", "destination": "10.0.0.1"}}
 	mdnsRule := isolatedHost()
 	mdnsRule.RichRules = []map[string]string{{"action": "accept", "family": "ipv4", "destination": "10.0.0.1", "port": "5353", "protocol": "udp"}}
-	lanHTTP := projectedPolicy(firewallName("i", ":host-listeners"), "DROP", -50, "nas-lan", firewallrule.HostZone)
+	lanHTTP := projectedPolicy(objectName("i", ":host-listeners"), "DROP", -50, "nas-lan", firewallrule.HostZone)
 	lanHTTP.Ports = [][2]string{{"80", "tcp"}}
 	for name, tc := range map[string]struct {
 		lan      string
-		policies []nativePolicy
+		policies []policyObject
 		want     string
 	}{
-		"management from public":      {"nas-lan", []nativePolicy{managementPolicy("public")}, "configured LAN zone"},
-		"management from a V2 zone":   {"nas-lan", []nativePolicy{managementPolicy(isolatedZone)}, "configured LAN zone"},
-		"management with a rich rule": {"nas-lan", []nativePolicy{richAdmin}, "rich rules"},
-		"isolated workload opens ssh": {"nas-lan", []nativePolicy{managementPolicy("nas-lan"), ssh}, "ssh or mDNS"},
-		"forward target is host ssh":  {"nas-lan", []nativePolicy{managementPolicy("nas-lan"), forwardToSSH}, "ssh or mDNS"},
-		"portless rich rule to host":  {"nas-lan", []nativePolicy{managementPolicy("nas-lan"), everyPort}, "ssh or mDNS"},
-		"rich rule to host mdns":      {"nas-lan", []nativePolicy{managementPolicy("nas-lan"), mdnsRule}, "ssh or mDNS"},
-		"LAN listener shadows http":   {"nas-lan", []nativePolicy{managementPolicy("nas-lan"), lanHTTP}, "management port"},
-		"manifest for another LAN":    {"office", []nativePolicy{managementPolicy("nas-lan")}, "configured LAN zone"},
+		"management from public":      {"nas-lan", []policyObject{managementPolicy("public")}, "configured LAN zone"},
+		"management from a V2 zone":   {"nas-lan", []policyObject{managementPolicy(isolatedZone)}, "configured LAN zone"},
+		"management with a rich rule": {"nas-lan", []policyObject{richAdmin}, "rich rules"},
+		"isolated workload opens ssh": {"nas-lan", []policyObject{managementPolicy("nas-lan"), ssh}, "ssh or mDNS"},
+		"forward target is host ssh":  {"nas-lan", []policyObject{managementPolicy("nas-lan"), forwardToSSH}, "ssh or mDNS"},
+		"portless rich rule to host":  {"nas-lan", []policyObject{managementPolicy("nas-lan"), everyPort}, "ssh or mDNS"},
+		"rich rule to host mdns":      {"nas-lan", []policyObject{managementPolicy("nas-lan"), mdnsRule}, "ssh or mDNS"},
+		"LAN listener shadows http":   {"nas-lan", []policyObject{managementPolicy("nas-lan"), lanHTTP}, "management port"},
+		"manifest for another LAN":    {"office", []policyObject{managementPolicy("nas-lan")}, "configured LAN zone"},
 	} {
 		err := admitFirewall(admissionObjects(t, tc.policies...), tc.lan)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
