@@ -565,10 +565,17 @@ func execute(reader *lineio.Stdin, cfg settings) error {
 
 const usage = "usage: nas-setup-storage POOL DATASET MOUNTPOINT (reads the validated setup plan on stdin)"
 
-// @ trusted
 // @ ensures forall j int :: { &res[j] } 0 <= j && j < len(res) ==> acc(&res[j], _)
-// @ decreases _
-func processArgs() (res []string) { return os.Args[1:] }
+func processArgs() (res []string) {
+	args := os.Args
+	// @ os.ArgsMem()
+	if len(args) == 0 {
+		return nil
+	}
+	res = args[1:]
+	// @ assert forall j int :: { &res[j] } 0 <= j && j < len(res) ==> &res[j] == &args[j+1]
+	return res
+}
 
 // @ ensures err == nil ==> syspath.CleanSpec(res.Root)
 // @ decreases

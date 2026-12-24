@@ -113,9 +113,11 @@ func run() txn.Exit {
 	return app.Run(ctx, cmd)
 }
 
-// @ trusted
-// @ decreases _
-func stopContext(cancel context.CancelCauseFunc) { cancel(nil) }
+// @ requires cancel != nil && cancel implements context.CancelCauseSpec
+func stopContext(cancel context.CancelCauseFunc) {
+	var cause error
+	cancel(cause) /*@ as context.CancelCauseSpec @*/
+}
 
 // forwardSignals cancels ctx with a *SignalExit cause on HUP, INT or TERM.
 //

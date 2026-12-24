@@ -19,6 +19,7 @@ func Cause(c Context) (r0 error)
 
 // "returns a derived context"
 ensures ctx != nil
+ensures cancel != nil && cancel implements CancelCauseSpec
 decreases _
 func WithCancelCause(parent Context) (ctx Context, cancel CancelCauseFunc)
 
@@ -39,6 +40,9 @@ decreases _
 func WithoutCancel(parent Context) (r0 Context)
 
 type CancelCauseFunc = func(cause error)
+
+decreases _
+func CancelCauseSpec(cause error)
 
 decreases _
 func CancelSpec()
