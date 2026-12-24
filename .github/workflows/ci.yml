@@ -89,6 +89,7 @@ jobs:
         env:
           GOBRA_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           NAS_GOBRA_CACHE_DIR: ${{ runner.temp }}/gobra-verified
+          NAS_GOBRA_REPORT: ${{ runner.temp }}/gobra-units-${{ matrix.shard }}.tsv
           NAS_GOBRA_MUTATION_SCOPE: ${{ github.event_name == 'schedule' && 'package' || 'member' }}
         run: bash scripts/ci-qualification.sh gobra
       - name: Retain verified proof units
@@ -97,6 +98,14 @@ jobs:
         with:
           path: ${{ runner.temp }}/gobra-verified
           key: ${{ env.CI_CACHE_SCHEMA }}-gobra-proofs-shard${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Publish what each unit proved or took from the cache
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gobra-units-${{ matrix.shard }}
+          if-no-files-found: ignore
+          retention-days: 30
+          path: ${{ runner.temp }}/gobra-units-${{ matrix.shard }}.tsv
       - name: Retain logs on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -256,8 +256,9 @@ func (r *Root) Name() string
 decreases _
 func Getpid() int
 
+ensures forall i int :: { &r0[i] } 0 <= i && i < len(r0) ==> acc(&r0[i]) && r0[i] != nil
 decreases _
-func ReadDir(name string) ([]fs.DirEntry, error)
+func ReadDir(name string) (r0 []fs.DirEntry, r1 error)
 
 decreases _
 func (f *File) ReadDir(n int) ([]fs.DirEntry, error)

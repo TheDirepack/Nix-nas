@@ -47,11 +47,19 @@ func (a *App) listDir(ctx context.Context, p syspath.Abs) (names []string, err e
 	return names, nil
 }
 
-// @ trusted
-// @ ensures forall i int :: { &names[i] } 0 <= i && i < len(names) ==> acc(&names[i])
+// @ preserves forall i int :: { &entries[i] } 0 <= i && i < len(entries) ==> acc(&entries[i], 1/2) && entries[i] != nil
+// @ ensures len(names) == len(entries)
+// @ ensures forall i int :: { &names[i] } 0 <= i && i < len(names) ==> acc(&names[i]) && names[i] == entries[i].Name()
+// @ decreases
 func entryNames(entries []os.DirEntry) (names []string) {
-	for _, entry := range entries {
-		names = append(names, entry.Name())
+	names = make([]string, len(entries))
+	// @ invariant 0 <= i && i <= len(entries) && len(names) == len(entries)
+	// @ invariant forall j int :: { &entries[j] } 0 <= j && j < len(entries) ==> acc(&entries[j], 1/2) && entries[j] != nil
+	// @ invariant forall j int :: { &names[j] } 0 <= j && j < len(names) ==> acc(&names[j])
+	// @ invariant forall j int :: { &names[j] } 0 <= j && j < i ==> names[j] == entries[j].Name()
+	// @ decreases len(entries) - i
+	for i := 0; i < len(entries); i++ {
+		names[i] = entries[i].Name()
 	}
 	return names
 }

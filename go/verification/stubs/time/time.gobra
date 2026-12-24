@@ -142,7 +142,7 @@ pure func (t Time) Nanosecond() (res int)
 
 // YearDay returns the day of the year specified by t, in the range [1,365] for non-leap years,
 // and [1,366] in leap years.
-ensures 1 <= res && res <= 365
+ensures 1 <= res && res <= 366
 decreases
 func (t Time) YearDay() (res int)
 

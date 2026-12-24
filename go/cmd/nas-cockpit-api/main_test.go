@@ -18,6 +18,10 @@ func (in unreadableInput) Read([]byte) (int, error) {
 	return 0, io.EOF
 }
 
+type workerFunc func(string, payload) error
+
+func (f workerFunc) run(name string, request payload) error { return f(name, request) }
+
 func TestCLIRejectsBeforeDispatch(t *testing.T) {
 	for _, test := range []struct {
 		args []string
@@ -38,10 +42,10 @@ func TestCLIRejectsBeforeDispatch(t *testing.T) {
 	} {
 		t.Run(strings.Join(test.args, " "), func(t *testing.T) {
 			var stderr bytes.Buffer
-			code := cli(test.args, test.uid, unreadableInput{t}, io.Discard, &stderr, func(string, payload) error {
+			code := cli(test.args, test.uid, unreadableInput{t}, io.Discard, &stderr, workerFunc(func(string, payload) error {
 				t.Fatal("rejected request reached the worker")
 				return nil
-			})
+			}))
 			if code != test.code || !strings.Contains(stderr.String(), test.want) {
 				t.Fatalf("exit %d, stderr %q", code, stderr.String())
 			}
@@ -127,13 +131,13 @@ func TestCLIDispatchesTypedPayloads(t *testing.T) {
 		t.Run(strings.Join(test.args, " "), func(t *testing.T) {
 			var stderr bytes.Buffer
 			called := false
-			code := cli(test.args, 0, strings.NewReader(test.input), io.Discard, &stderr, func(name string, p payload) error {
+			code := cli(test.args, 0, strings.NewReader(test.input), io.Discard, &stderr, workerFunc(func(name string, p payload) error {
 				called = true
 				if name != test.args[0] || !reflect.DeepEqual(p, test.want) {
 					t.Fatalf("unexpected action %q or payload %#v", name, p)
 				}
 				return nil
-			})
+			}))
 			if !called || code != 0 {
 				t.Fatalf("worker called %t, exit %d, stderr %q", called, code, stderr.String())
 			}
@@ -147,9 +151,9 @@ func TestCLIWorkerFailure(t *testing.T) {
 		3: &cockpitapi.UncertainError{Message: "worker failed"},
 	} {
 		var stderr bytes.Buffer
-		code := cli([]string{"overview"}, 0, unreadableInput{t}, io.Discard, &stderr, func(string, payload) error {
+		code := cli([]string{"overview"}, 0, unreadableInput{t}, io.Discard, &stderr, workerFunc(func(string, payload) error {
 			return failure
-		})
+		}))
 		if code != want || stderr.String() != "nas-cockpit-api: worker failed\n" {
 			t.Fatalf("exit %d, want %d, stderr %q", code, want, stderr.String())
 		}

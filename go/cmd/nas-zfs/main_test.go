@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/cmdexec"
@@ -287,5 +288,20 @@ func TestRecoveryPublisherPreservesPreviousKeyOnInvalidInput(t *testing.T) {
 func TestRecoveryPublisherRejectsRelativePath(t *testing.T) {
 	if code := run([]string{"--publish-recovery-key", "relative"}); code != 1 {
 		t.Fatalf("publisher exit = %d", code)
+	}
+}
+
+func TestTerminationEndsTheRetryWithTheSignalStatus(t *testing.T) {
+	ctx, cancel, signals := watchSignals()
+	defer releaseSignals(cancel, signals)
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	<-ctx.Done()
+	if status, ok := asExit(context.Cause(ctx)); !ok || status != 128+exitError(syscall.SIGTERM) {
+		t.Fatalf("cause: %v", context.Cause(ctx))
+	}
+	if err := waitRetry(ctx); err == nil {
+		t.Fatal("a cancelled wait must not ask for another attempt")
 	}
 }
