@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
 )
@@ -467,7 +468,7 @@ func runGeneration(args []string, input io.Reader, stdout, stderr io.Writer) int
 		var publication generationPublication
 		err = decodeDescriptor(io.LimitReader(input, 1<<20), &publication)
 		if err == nil {
-			result, err = publication.publish(syncArtifactDirectory)
+			result, err = publication.publish(nascommon.FsyncDirectory)
 		}
 	case "prune":
 		result, err = pruneGenerations(*root, *current, *retain, nil)
@@ -478,7 +479,7 @@ func runGeneration(args []string, input io.Reader, stdout, stderr io.Writer) int
 		var selected string
 		if selected, err = selectedGeneration(*path, true); err == nil {
 			if selected, err = filepath.Rel(filepath.Dir(*current), selected); err == nil {
-				err = replaceGenerationLink(*current, selected, syncArtifactDirectory)
+				err = replaceGenerationLink(*current, selected, nascommon.FsyncDirectory)
 			}
 		}
 	case "seal":

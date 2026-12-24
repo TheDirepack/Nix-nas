@@ -42,7 +42,7 @@ func TestRuntimeProjectionTargetsAndAffectedUnits(t *testing.T) {
 			if err != nil || target != filepath.Join(runtime.path, tc.target) {
 				t.Fatalf("target = %q, error = %v", target, err)
 			}
-			unit, err := runtime.unit(tc.target)
+			unit, err := affectedUnit(tc.target, tc.quadlet)
 			if err != nil || unit != tc.unit {
 				t.Fatalf("unit = %q, want %q: %v", unit, tc.unit, err)
 			}

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 )
 
 const (
@@ -167,7 +169,7 @@ func (f reconcileRollbackFixture) generation(t *testing.T, name, image string, d
 
 func (f *reconcileRollbackFixture) selectGeneration(t *testing.T, projection string) {
 	t.Helper()
-	if err := replaceGenerationLink(f.args.projection, projection, syncArtifactDirectory); err != nil {
+	if err := replaceGenerationLink(f.args.projection, projection, nascommon.FsyncDirectory); err != nil {
 		t.Fatal(err)
 	}
 	f.args.manifest = filepath.Join(projection, "manifest.json")

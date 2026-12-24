@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -26,13 +27,6 @@ type offlineOptions struct {
 	output   string
 }
 
-func environmentOr(key, fallback string) string {
-	if value := os.Getenv(key); value != "" {
-		return value
-	}
-	return fallback
-}
-
 func initialOfflineOptions() offlineOptions {
 	platform, present := os.LookupEnv("NAS_V2_PLATFORM")
 	if !present {
@@ -42,8 +36,8 @@ func initialOfflineOptions() offlineOptions {
 		platform = ""
 	}
 	return offlineOptions{
-		spec:     environmentOr("NAS_V2_DESIRED", environmentOr("NAS_V2_SPEC", documentrule.DefaultAuthority)),
-		schema:   environmentOr("NAS_V2_SCHEMA", "/etc/nas-control/managed-services-v3.schema.json"),
+		spec:     cmp.Or(os.Getenv("NAS_V2_DESIRED"), os.Getenv("NAS_V2_SPEC"), documentrule.DefaultAuthority),
+		schema:   cmp.Or(os.Getenv("NAS_V2_SCHEMA"), "/etc/nas-control/managed-services-v3.schema.json"),
 		platform: platform,
 	}
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -28,16 +29,16 @@ type managedControl struct {
 
 func managedControlDefaults() managedControl {
 	options := initialOfflineOptions()
-	options.platform = environmentOr("NAS_V2_PLATFORM", "/run/nas-control/platform-capabilities.json")
+	options.platform = cmp.Or(os.Getenv("NAS_V2_PLATFORM"), "/run/nas-control/platform-capabilities.json")
 	if info, err := os.Stat(options.platform); err != nil || !info.Mode().IsRegular() {
 		options.platform = ""
 	}
 	return managedControl{
-		options: options, effective: environmentOr("NAS_V2_EFFECTIVE", "/run/nas-control/effective.json"),
-		reconciled: environmentOr("NAS_V2_SYSTEMD_STATE", "/run/nas-control/systemd-reconciled.json"),
-		systemctl:  environmentOr("NAS_V2_SYSTEMCTL", "systemctl"),
-		journalctl: environmentOr("NAS_V2_JOURNALCTL", "journalctl"),
-		unit:       environmentOr("NAS_V2_RECONCILE_UNIT", "nas-managed-services-reconcile.service"),
+		options: options, effective: cmp.Or(os.Getenv("NAS_V2_EFFECTIVE"), "/run/nas-control/effective.json"),
+		reconciled: cmp.Or(os.Getenv("NAS_V2_SYSTEMD_STATE"), "/run/nas-control/systemd-reconciled.json"),
+		systemctl:  cmp.Or(os.Getenv("NAS_V2_SYSTEMCTL"), "systemctl"),
+		journalctl: cmp.Or(os.Getenv("NAS_V2_JOURNALCTL"), "journalctl"),
+		unit:       cmp.Or(os.Getenv("NAS_V2_RECONCILE_UNIT"), "nas-managed-services-reconcile.service"),
 	}
 }
 
@@ -232,7 +233,7 @@ func (control managedControl) status(ctx context.Context) (map[string]any, error
 	}
 	result["controller"] = "managed-services-v2"
 	result["authentikProjection"] = blueprintConvergenceStatus(
-		environmentOr("NAS_V2_BLUEPRINT_STATUS", blueprintConvergencePath), appliedLink)
+		cmp.Or(os.Getenv("NAS_V2_BLUEPRINT_STATUS"), blueprintConvergencePath), appliedLink)
 	return result, nil
 }
 

@@ -12,6 +12,7 @@ import (
 	"strconv"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
+	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
@@ -33,7 +34,7 @@ func removeDurableMarker(path string) error {
 	if err != nil {
 		return err
 	}
-	return syncArtifactDirectory(filepath.Dir(path))
+	return nascommon.FsyncDirectory(filepath.Dir(path))
 }
 
 // seedAuthority creates the first authority. An existing one always wins.

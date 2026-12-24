@@ -342,7 +342,7 @@ func uniquePortPairs(ports [][2]string) [][2]string {
 	return slices.Compact(result)
 }
 
-func (service networkService) firewallListeners(host bool) ([][2]string, [][3]string, error) {
+func firewallListeners(service networkService, host bool) ([][2]string, [][3]string, error) {
 	ports := [][2]string{}
 	forwards := [][3]string{}
 	for _, listener := range service.Listeners {
@@ -378,7 +378,7 @@ func (service networkService) firewallListeners(host bool) ([][2]string, [][3]st
 	return uniquePortPairs(ports), forwards, nil
 }
 
-func (service networkService) firewallRoutes() ([][2]string, error) {
+func firewallRoutes(service networkService) ([][2]string, error) {
 	ports := [][2]string{}
 	for _, id := range service.routeIDs() {
 		target := service.Routes[id].Target
@@ -401,11 +401,11 @@ func (projection *nativeFirewallProjection) serveIsolated(id, lanZone string, se
 	if !workloadrule.ManagedBridge(true, service.Runtime.Type) {
 		return fmt.Errorf("isolated service %q requires a runtime with a stable V2 bridge", id)
 	}
-	listeners, _, err := service.firewallListeners(false)
+	listeners, _, err := firewallListeners(service, false)
 	if err != nil {
 		return err
 	}
-	routes, err := service.firewallRoutes()
+	routes, err := firewallRoutes(service)
 	if err != nil {
 		return err
 	}
@@ -469,7 +469,7 @@ func (projection *nativeFirewallProjection) serveApplications(effective networkE
 				return err
 			}
 		case "host":
-			ports, forwards, err := service.firewallListeners(true)
+			ports, forwards, err := firewallListeners(service, true)
 			if err != nil {
 				return err
 			}
@@ -479,7 +479,7 @@ func (projection *nativeFirewallProjection) serveApplications(effective networkE
 				owners = append(owners, id)
 			}
 		case "none":
-			ports, _, err := service.firewallListeners(false)
+			ports, _, err := firewallListeners(service, false)
 			if err != nil {
 				return err
 			}

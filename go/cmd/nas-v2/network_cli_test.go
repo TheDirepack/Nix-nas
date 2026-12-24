@@ -756,7 +756,7 @@ func TestNetworkListenerFirewallEntries(t *testing.T) {
       "range":{"protocol":"udp","exposure":{"start":30000,"end":30002}},
       "private":{"protocol":"tcp","exposure":{"port":9000},"firewall":false},
       "duplicate":{"protocol":"tcp","exposure":{"port":8443}}}}`)
-	ports, forwards, err := service.firewallListeners(true)
+	ports, forwards, err := firewallListeners(service, true)
 	wantPorts := [][2]string{{"30000-30002", "udp"}, {"8443", "tcp"}}
 	if err != nil || !slices.Equal(ports, wantPorts) || !slices.Equal(forwards, [][3]string{{"8444", "tcp", "8443"}}) {
 		t.Fatalf("host listeners = %v %v (%v)", ports, forwards, err)
@@ -766,14 +766,14 @@ func TestNetworkListenerFirewallEntries(t *testing.T) {
       "range":{"protocol":"udp","exposure":{"start":30000,"end":30002}},
       "private":{"protocol":"tcp","exposure":{"port":9000},"firewall":false},
       "duplicate":{"protocol":"tcp","exposure":{"port":8443}}}}`)
-	ports, _, err = isolated.firewallListeners(false)
+	ports, _, err = firewallListeners(isolated, false)
 	if err != nil || !slices.Equal(ports, [][2]string{{"22", "tcp"}, {"30000-30002", "udp"}, {"8443", "tcp"}}) {
 		t.Fatalf("isolated listeners = %v (%v)", ports, err)
 	}
 	for _, raw := range []string{`{"protocol":"sctp","exposure":{"port":8443}}`, `{"protocol":"tcp"}`} {
 		broken := networkServiceJSON(t, `{"listeners":{"site":`+raw+`}}`)
 		for _, host := range []bool{true, false} {
-			if _, _, err := broken.firewallListeners(host); err == nil ||
+			if _, _, err := firewallListeners(broken, host); err == nil ||
 				err.Error() != "compiled listener exposure or protocol is invalid" {
 				t.Errorf("%s firewallListeners(%v) error = %v", raw, host, err)
 			}
@@ -787,13 +787,13 @@ func TestNetworkListenerFirewallEntries(t *testing.T) {
 	} {
 		for _, host := range []bool{true, false} {
 			remap := networkServiceJSON(t, `{"listeners":{"remap":`+tc.raw+`}}`)
-			if _, _, err := remap.firewallListeners(host); err == nil || err.Error() != tc.want {
+			if _, _, err := firewallListeners(remap, host); err == nil || err.Error() != tc.want {
 				t.Errorf("%s firewallListeners(%v) error = %v, want %q", tc.raw, host, err, tc.want)
 			}
 		}
 	}
 	remap := networkServiceJSON(t, `{"listeners":{"remap":{"protocol":"tcp","exposure":{"port":8022},"targetPort":22}}}`)
-	if _, _, err := remap.firewallListeners(true); err == nil ||
+	if _, _, err := firewallListeners(remap, true); err == nil ||
 		err.Error() != "listener targetPort 22/tcp belongs to the appliance management plane" {
 		t.Errorf("a host listener redirected to a management port: %v", err)
 	}
@@ -807,7 +807,7 @@ func TestNetworkRouteFirewallPorts(t *testing.T) {
       "web":{"target":{"type":"http","host":"127.0.0.1","port":9443}},
       "metrics":{"target":{"type":"https","host":"::1","port":9443}},
       "dns":{"target":{"type":"http","host":"127.0.0.1","port":9000}}}}`)
-	ports, err := service.firewallRoutes()
+	ports, err := firewallRoutes(service)
 	if err != nil || !slices.Equal(ports, [][2]string{{"9000", "tcp"}, {"9443", "tcp"}}) {
 		t.Fatalf("route ports = %v (%v)", ports, err)
 	}
@@ -817,7 +817,7 @@ func TestNetworkRouteFirewallPorts(t *testing.T) {
 		{`{"routes":{"web":{"target":{"type":"http","host":"127.0.0.1","port":70000}}}}`, `compiled route "web" is missing a TCP port`},
 	} {
 		broken := networkServiceJSON(t, tc.raw)
-		if _, err := broken.firewallRoutes(); err == nil || err.Error() != tc.want {
+		if _, err := firewallRoutes(broken); err == nil || err.Error() != tc.want {
 			t.Errorf("%s routes error = %v, want %q", tc.raw, err, tc.want)
 		}
 	}

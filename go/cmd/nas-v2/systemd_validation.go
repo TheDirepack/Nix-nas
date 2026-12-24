@@ -148,7 +148,7 @@ func verifySystemdProjection(ctx context.Context, tools systemdValidationTools, 
 		if tools.libvirt == "" {
 			return errors.New("VM projection requires a virt-xml-validate binary")
 		}
-		if err := validateNativeArtifact(ctx, tools.libvirt, "vm-validate", "", nil, files[path]); err != nil {
+		if err := validateVMDomain(ctx, tools.libvirt, files[path]); err != nil {
 			return fmt.Errorf("%s: %w", filepath.Base(path), err)
 		}
 	}

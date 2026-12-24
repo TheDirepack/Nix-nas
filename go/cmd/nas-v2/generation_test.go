@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
 )
 
@@ -181,7 +182,7 @@ func TestApplyKeepsASelectionThatIsNotSyncedAndStartsFromTheLastApplied(t *testi
 		return selected, stderr.String()
 	}
 	first, _ := apply()
-	if err := replaceGenerationLink(applied, first, syncArtifactDirectory); err != nil {
+	if err := replaceGenerationLink(applied, first, nascommon.FsyncDirectory); err != nil {
 		t.Fatal(err)
 	}
 
@@ -197,7 +198,7 @@ func TestApplyKeepsASelectionThatIsNotSyncedAndStartsFromTheLastApplied(t *testi
 	}
 
 	// The second apply was never confirmed, as after a crash of the unit.
-	options.syncDirectory = syncArtifactDirectory
+	options.syncDirectory = nascommon.FsyncDirectory
 	if err := os.WriteFile(desired, []byte("schemaVersion: 99\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}

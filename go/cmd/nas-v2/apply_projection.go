@@ -74,7 +74,7 @@ func applyCaddyProjection(ctx context.Context, raw []byte, config caddyApplyOpti
 		return rootedfs.File{}, err
 	}
 	content := []byte(source)
-	if err := validateNativeArtifact(ctx, config.executable, "caddy-validate", config.lanHost, shared, content); err != nil {
+	if err := validateCaddy(ctx, config.executable, config.lanHost, shared, content); err != nil {
 		return rootedfs.File{}, err
 	}
 	return rootedfs.File{Path: config.output, Data: content, Mode: 0o644}, nil

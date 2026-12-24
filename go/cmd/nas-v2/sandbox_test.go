@@ -30,7 +30,7 @@ func TestSandboxRejectsMountOptionInjectionAndHostRoots(t *testing.T) {
 		if _, err := sandboxDirectives(sandbox); err == nil {
 			t.Errorf("%s: systemd sandbox accepted an unsafe path", name)
 		}
-		if _, err := sandbox.args(true); err == nil {
+		if _, err := sessionSandboxArgs(sandbox, true); err == nil {
 			t.Errorf("%s: OCI sandbox accepted an unsafe path", name)
 		}
 		if _, err := quadletSandboxLines(sandbox, true); err == nil {
@@ -51,7 +51,7 @@ func TestSandboxRendersSafeTmpfsAndWritablePaths(t *testing.T) {
 			t.Errorf("missing %q in %v", expected, lines)
 		}
 	}
-	args, err := withTmpfs("/var/tmp", "67108864").args(true)
+	args, err := sessionSandboxArgs(withTmpfs("/var/tmp", "67108864"), true)
 	if err != nil {
 		t.Fatal(err)
 	}

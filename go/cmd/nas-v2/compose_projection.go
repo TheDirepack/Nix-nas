@@ -276,7 +276,7 @@ func (project composeProject) settings(name string, source composeContainer) ([]
 	if err != nil {
 		return nil, err
 	}
-	health, err := source.health()
+	health, err := composeHealth(source)
 	if err != nil {
 		return nil, err
 	}
@@ -312,7 +312,7 @@ func (project composeProject) volumes(source composeContainer) ([]string, error)
 	return lines, nil
 }
 
-func (container composeContainer) health() ([]string, error) {
+func composeHealth(container composeContainer) ([]string, error) {
 	check := container.Healthcheck
 	if check == nil {
 		return nil, nil

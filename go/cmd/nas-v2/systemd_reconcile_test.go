@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 )
 
 func systemdReconcileFixture(t *testing.T, systemctl string) reconcileArgs {
@@ -219,7 +221,7 @@ esac
 	}
 	selectProjection := func(projection, fingerprint string) {
 		t.Helper()
-		if err := replaceGenerationLink(args.projection, projection, syncArtifactDirectory); err != nil {
+		if err := replaceGenerationLink(args.projection, projection, nascommon.FsyncDirectory); err != nil {
 			t.Fatal(err)
 		}
 		manifest := reconcileManifest{

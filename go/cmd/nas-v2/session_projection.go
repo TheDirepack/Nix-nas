@@ -161,7 +161,7 @@ func sessionCredentials(state sessionProjectionInput, service sessionService) ([
 	return args, bindings, nil
 }
 
-func (resources sessionResources) args() ([]string, error) {
+func sessionResourceArgs(resources sessionResources) ([]string, error) {
 	var args []string
 	if resources.CPUQuotaPercent != nil {
 		args = append(args, "--cpus", strconv.FormatFloat(*resources.CPUQuotaPercent/100, 'g', 12, 64))
@@ -221,7 +221,7 @@ func (sandbox sessionSandbox) capabilities(container, isolated bool) ([]string, 
 	return names, nil
 }
 
-func (sandbox sessionSandbox) args(isolated bool) ([]string, error) {
+func sessionSandboxArgs(sandbox sessionSandbox, isolated bool) ([]string, error) {
 	if sandbox.Mode == "inherit" {
 		return nil, nil
 	}
@@ -338,11 +338,11 @@ func projectSession(state sessionProjectionInput, network networkEffective, proj
 	if err != nil {
 		return err
 	}
-	resources, err := service.Resources.args()
+	resources, err := sessionResourceArgs(service.Resources)
 	if err != nil {
 		return err
 	}
-	sandbox, err := service.Sandbox.args(policy.mode() == "isolated")
+	sandbox, err := sessionSandboxArgs(service.Sandbox, policy.mode() == "isolated")
 	if err != nil {
 		return err
 	}

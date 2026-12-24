@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"github.com/TheDirepack/Nix-nas/go/internal/workloadrule"
@@ -98,8 +99,9 @@ func resolveGeneratedFile(source string, roots []string) (string, error) {
 	return "", fmt.Errorf("generated source is outside V2 systemd generation roots: %s", source)
 }
 
-func (runtime runtimeProjection) unit(relative string) (string, error) {
-	if !runtime.quadlet {
+// affectedUnit names the unit that a generated file changes.
+func affectedUnit(relative string, quadlet bool) (string, error) {
+	if !quadlet {
 		if reconcileOwnable(relative) {
 			return relative, nil
 		}
@@ -131,7 +133,7 @@ func (runtime runtimeProjection) unit(relative string) (string, error) {
 }
 
 func (runtime runtimeProjection) target(relative string) (string, error) {
-	if _, err := runtime.unit(relative); err != nil {
+	if _, err := affectedUnit(relative, runtime.quadlet); err != nil {
 		return "", err
 	}
 	target := filepath.Join(runtime.path, relative)
@@ -210,7 +212,7 @@ func (runtime runtimeProjection) setLink(relative, source string) error {
 	if err := os.MkdirAll(parent, 0o755); err != nil { // #nosec G301 -- native runtime directories contain references to immutable generations
 		return err
 	}
-	return replaceGenerationLink(target, source, syncArtifactDirectory)
+	return replaceGenerationLink(target, source, nascommon.FsyncDirectory)
 }
 
 func (runtime runtimeProjection) updateLinks(links map[string]string) error {
@@ -242,7 +244,7 @@ func generatedFileHash(path string, roots []string) (string, error) {
 func (runtime runtimeProjection) parseLinks(links []reconcileLink) (projectedLinks, error) {
 	data := projectedLinks{sources: map[string]string{}, hashes: map[string]string{}, affected: map[string]string{}}
 	for _, entry := range links {
-		unit, err := runtime.unit(entry.Target)
+		unit, err := affectedUnit(entry.Target, runtime.quadlet)
 		if err != nil {
 			return data, err
 		}
@@ -297,7 +299,7 @@ func (runtime runtimeProjection) staleLinks(previous, requested map[string]strin
 		name := entry.Name()
 		if entry.IsDir() && !runtime.quadlet {
 			name += "/50-nas-v2.conf"
-			if _, err := runtime.unit(name); err != nil {
+			if _, err := affectedUnit(name, runtime.quadlet); err != nil {
 				continue
 			}
 			info, err := os.Lstat(filepath.Join(runtime.path, name))
@@ -307,7 +309,7 @@ func (runtime runtimeProjection) staleLinks(previous, requested map[string]strin
 		} else if entry.Type()&os.ModeSymlink == 0 || !strings.HasPrefix(name, "nas-v2-") {
 			continue
 		}
-		if _, err := runtime.unit(name); err != nil {
+		if _, err := affectedUnit(name, runtime.quadlet); err != nil {
 			continue
 		}
 		if _, found := requested[name]; !found {

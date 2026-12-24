@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -274,7 +275,7 @@ func runSession(ctx context.Context, args []string, input io.Reader, stdout, std
 	flags := flag.NewFlagSet("nas-managed-session "+action, flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.StringVar(&instance.User, "user", "", "authenticated user identifier for scoped storage")
-	projection := flags.String("projection-root", environmentOr("NAS_V2_PROJECTION_ROOT", "/run/nas-control/systemd"), "systemd projection root")
+	projection := flags.String("projection-root", cmp.Or(os.Getenv("NAS_V2_PROJECTION_ROOT"), "/run/nas-control/systemd"), "systemd projection root")
 	config := flags.String("config", "", "generated session descriptor")
 	explicitInstance := flags.String("instance", "", "session instance identifier")
 	operands := args[1:]

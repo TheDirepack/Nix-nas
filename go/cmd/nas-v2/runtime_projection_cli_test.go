@@ -723,7 +723,7 @@ func TestCPUQuotaProjections(t *testing.T) {
 	for _, percent := range []float64{0.0000123, 0.1, 33.33333333333333, 50, 125, 800} {
 		resources := sessionResources{CPUQuotaPercent: &percent}
 		want := strconv.FormatFloat(percent/100, 'g', 12, 64)
-		args, err := resources.args()
+		args, err := sessionResourceArgs(resources)
 		if err != nil || !slices.Equal(args, []string{"--cpus", want}) {
 			t.Fatalf("session quota %v: %v, %v", percent, args, err)
 		}

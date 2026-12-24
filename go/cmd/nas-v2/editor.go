@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -19,6 +20,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/documentrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 )
 
@@ -36,7 +38,7 @@ func createDesiredFile(path string, raw []byte) error {
 	if err := os.Link(staging.Name(), path); err != nil {
 		return err
 	}
-	return syncArtifactDirectory(filepath.Dir(path))
+	return nascommon.FsyncDirectory(filepath.Dir(path))
 }
 
 // uncertainError marks a failure after the desired state may have changed.
@@ -62,7 +64,7 @@ func compileChange(options offlineOptions, current desiredstate.Snapshot, change
 		// A GPU that is absent now is reported by the apply.
 		units, err = compileAvailable(document, options, true, func(string, error) bool { return true })
 		if err == nil {
-			err = checkUnits(units, environmentOr("NAS_V2_APP_ROOT", appspec.AppRoot))
+			err = checkUnits(units, cmp.Or(os.Getenv("NAS_V2_APP_ROOT"), appspec.AppRoot))
 		}
 	}
 	if err != nil {

@@ -17,6 +17,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 )
 
 type gpuSelector = appspec.GPUSelector
@@ -244,15 +245,7 @@ func publishArtifact(path string, mode os.FileMode, write func(*os.File) error) 
 	if err := os.Rename(file.Name(), path); err != nil {
 		return err
 	}
-	return syncArtifactDirectory(parent)
-}
-
-func syncArtifactDirectory(parent string) error {
-	dir, err := os.Open(parent) // #nosec G304 -- synchronize the parent of the published artifact
-	if err != nil {
-		return err
-	}
-	return errors.Join(dir.Sync(), dir.Close())
+	return nascommon.FsyncDirectory(parent)
 }
 
 func runPlatformProbe(ctx context.Context, args []string, stdout, stderr io.Writer) int {

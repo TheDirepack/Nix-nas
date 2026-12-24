@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/claimrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
@@ -39,8 +40,7 @@ func sourceWatchPathValue(path string) (string, error) {
 }
 
 func beneathPath(root, path string) bool {
-	relativePath, err := filepath.Rel(root, path)
-	return err == nil && filepath.IsLocal(relativePath)
+	return claimrule.Beneath(filepath.Clean(root), filepath.Clean(path))
 }
 
 // managedPath admits an application source of one kind: a directory with

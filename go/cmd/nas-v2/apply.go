@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/generationrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
 	"github.com/TheDirepack/Nix-nas/go/internal/rootedfs"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
@@ -57,42 +59,42 @@ func defaultManagedApply() managedApply {
 	return managedApply{
 		offlineOptions: initialOfflineOptions(),
 		output: applyOutputs{
-			effective:   environmentOr("NAS_V2_EFFECTIVE", "/run/nas-control/effective.json"),
-			plan:        environmentOr("NAS_V2_PLAN", "/run/nas-control/plan.json"),
-			caddy:       environmentOr("NAS_V2_CADDY", "/run/nas-control/caddy-managed.conf"),
-			portal:      environmentOr("NAS_V2_PORTAL", "/run/nas-control/portal.json"),
-			systemd:     environmentOr("NAS_V2_SYSTEMD", "/run/nas-control/systemd"),
-			inventory:   environmentOr("NAS_V2_BACKUP_INVENTORY", "/run/nas-control/backup-resources.json"),
-			resticPaths: environmentOr("NAS_V2_RESTIC_PATHS", "/run/nas-control/restic-v2-paths"),
-			firewalld:   environmentOr("NAS_V2_FIREWALLD", "/run/nas-control/firewalld"),
+			effective:   cmp.Or(os.Getenv("NAS_V2_EFFECTIVE"), "/run/nas-control/effective.json"),
+			plan:        cmp.Or(os.Getenv("NAS_V2_PLAN"), "/run/nas-control/plan.json"),
+			caddy:       cmp.Or(os.Getenv("NAS_V2_CADDY"), "/run/nas-control/caddy-managed.conf"),
+			portal:      cmp.Or(os.Getenv("NAS_V2_PORTAL"), "/run/nas-control/portal.json"),
+			systemd:     cmp.Or(os.Getenv("NAS_V2_SYSTEMD"), "/run/nas-control/systemd"),
+			inventory:   cmp.Or(os.Getenv("NAS_V2_BACKUP_INVENTORY"), "/run/nas-control/backup-resources.json"),
+			resticPaths: cmp.Or(os.Getenv("NAS_V2_RESTIC_PATHS"), "/run/nas-control/restic-v2-paths"),
+			firewalld:   cmp.Or(os.Getenv("NAS_V2_FIREWALLD"), "/run/nas-control/firewalld"),
 		},
 		caddy: caddyApplyOptions{
-			executable:       absoluteTool(environmentOr("NAS_V2_CADDY_BIN", "caddy")),
-			upstream:         environmentOr("NAS_V2_AUTHENTIK_UPSTREAM", "127.0.0.1:1022"),
-			authentikPath:    environmentOr("NAS_V2_AUTHENTIK_PATH", "/identity/"),
-			lanHost:          environmentOr("NAS_V2_LAN_HOST", "nas.local"),
-			identityRegistry: environmentOr("NAS_V2_IDENTITY_HEADERS", "/etc/nas-control/identity-headers.json"),
-			proxyPolicy:      environmentOr("NAS_V2_PROXY_POLICY", "/etc/nas-control/proxy-policy.caddy"),
+			executable:       absoluteTool(cmp.Or(os.Getenv("NAS_V2_CADDY_BIN"), "caddy")),
+			upstream:         cmp.Or(os.Getenv("NAS_V2_AUTHENTIK_UPSTREAM"), "127.0.0.1:1022"),
+			authentikPath:    cmp.Or(os.Getenv("NAS_V2_AUTHENTIK_PATH"), "/identity/"),
+			lanHost:          cmp.Or(os.Getenv("NAS_V2_LAN_HOST"), "nas.local"),
+			identityRegistry: cmp.Or(os.Getenv("NAS_V2_IDENTITY_HEADERS"), "/etc/nas-control/identity-headers.json"),
+			proxyPolicy:      cmp.Or(os.Getenv("NAS_V2_PROXY_POLICY"), "/etc/nas-control/proxy-policy.caddy"),
 		},
 		systemd: systemdProjectionOptions{
-			appRoot:   environmentOr("NAS_V2_APP_ROOT", "/var/lib/nas-control/apps"),
-			systemctl: absoluteTool(environmentOr("NAS_V2_SYSTEMCTL_BIN", "systemctl")),
-			virsh:     absoluteTool(environmentOr("NAS_V2_VIRSH_BIN", "virsh")),
-			podman:    absoluteTool(environmentOr("NAS_V2_PODMAN_BIN", "podman")),
+			appRoot:   cmp.Or(os.Getenv("NAS_V2_APP_ROOT"), "/var/lib/nas-control/apps"),
+			systemctl: absoluteTool(cmp.Or(os.Getenv("NAS_V2_SYSTEMCTL_BIN"), "systemctl")),
+			virsh:     absoluteTool(cmp.Or(os.Getenv("NAS_V2_VIRSH_BIN"), "virsh")),
+			podman:    absoluteTool(cmp.Or(os.Getenv("NAS_V2_PODMAN_BIN"), "podman")),
 		},
 		validators: systemdValidationTools{
-			analyzer: absoluteTool(environmentOr("NAS_V2_SYSTEMD_ANALYZE_BIN", "systemd-analyze")),
+			analyzer: absoluteTool(cmp.Or(os.Getenv("NAS_V2_SYSTEMD_ANALYZE_BIN"), "systemd-analyze")),
 			quadlet:  os.Getenv("NAS_V2_QUADLET_GENERATOR_BIN"),
 			libvirt:  os.Getenv("NAS_V2_VIRT_XML_VALIDATE_BIN"),
 		},
 		history:    os.Getenv("NAS_V2_HISTORY_REPOSITORY"),
-		git:        environmentOr("NAS_V2_GIT_BIN", "git"),
+		git:        cmp.Or(os.Getenv("NAS_V2_GIT_BIN"), "git"),
 		budget:     os.Getenv("NAS_V2_APPLY_BUDGET"),
 		vlanParent: os.Getenv("NAS_V2_VLAN_PARENT"),
-		lanZone:    environmentOr("NAS_V2_LAN_ZONE", "nas-lan"),
+		lanZone:    cmp.Or(os.Getenv("NAS_V2_LAN_ZONE"), "nas-lan"),
 		firewalld:  os.Getenv("NAS_V2_FIREWALLD_ENABLED") == "1",
 
-		syncDirectory: syncArtifactDirectory,
+		syncDirectory: nascommon.FsyncDirectory,
 	}
 }
 
@@ -471,7 +473,7 @@ func runManagedApply(ctx context.Context, args []string, stdout, stderr io.Write
 	}
 	runner, err := os.Executable()
 	if err == nil {
-		options.systemd.runner = environmentOr("NAS_V2_RUNNER_BIN", runner)
+		options.systemd.runner = cmp.Or(os.Getenv("NAS_V2_RUNNER_BIN"), runner)
 		if group, defined := os.LookupEnv("NAS_V2_GENERATION_READER_GROUP"); defined {
 			options.group = group
 		} else {

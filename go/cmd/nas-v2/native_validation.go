@@ -43,7 +43,7 @@ func (out *validatorDiagnostic) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
-func validateNativeArtifact(ctx context.Context, binary, command, hostname string, shared, content []byte) (err error) {
+func validateCaddy(ctx context.Context, binary, hostname string, shared, content []byte) (err error) {
 	dir, err := os.MkdirTemp("", "nas-v2-validate-")
 	if err != nil {
 		return err
@@ -54,29 +54,25 @@ func validateNativeArtifact(ctx context.Context, binary, command, hostname strin
 		return err
 	}
 	defer closeInto(&err, root)
-
-	var args []string
-	var label string
-	if command == "caddy-validate" {
-		if err := prepareCaddyValidation(root, hostname, shared, content); err != nil {
-			return err
-		}
-		args = []string{"validate", "--config", filepath.Join(dir, "Caddyfile"), "--adapter", "caddyfile"}
-		label = "Caddy rejected generated V2 configuration"
-	} else {
-		vmDomain := filepath.Join(dir, "domain.xml")
-		if err := root.WriteFile("domain.xml", content, 0o600); err != nil {
-			return err
-		}
-		args = []string{vmDomain}
-		label = "virt-xml-validate rejected derived domain XML"
+	if err := prepareCaddyValidation(root, hostname, shared, content); err != nil {
+		return err
 	}
+	env := []string{"XDG_DATA_HOME=" + filepath.Join(dir, "data"), "XDG_CONFIG_HOME=" + filepath.Join(dir, "config")}
+	return runPinnedValidator(ctx, binary, "Caddy rejected generated V2 configuration", dir, env,
+		"validate", "--config", filepath.Join(dir, "Caddyfile"), "--adapter", "caddyfile")
+}
 
-	var env []string
-	if command == "caddy-validate" {
-		env = []string{"XDG_DATA_HOME=" + filepath.Join(dir, "data"), "XDG_CONFIG_HOME=" + filepath.Join(dir, "config")}
+func validateVMDomain(ctx context.Context, binary string, content []byte) (err error) {
+	dir, err := os.MkdirTemp("", "nas-v2-validate-")
+	if err != nil {
+		return err
 	}
-	return runPinnedValidator(ctx, binary, label, dir, env, args...)
+	defer removeTreeInto(&err, dir)
+	path := filepath.Join(dir, "domain.xml")
+	if err := os.WriteFile(path, content, 0o600); err != nil {
+		return err
+	}
+	return runPinnedValidator(ctx, binary, "virt-xml-validate rejected derived domain XML", dir, nil, path)
 }
 
 func runPinnedValidator(ctx context.Context, binary, label, dir string, env []string, args ...string) error {
@@ -125,7 +121,11 @@ func runNativeValidation(ctx context.Context, command string, args []string, inp
 		err = errors.New("generated validation input exceeds its size limit")
 	}
 	if err == nil {
-		err = validateNativeArtifact(ctx, *binary, command, *hostname, shared, content)
+		if command == "caddy-validate" {
+			err = validateCaddy(ctx, *binary, *hostname, shared, content)
+		} else {
+			err = validateVMDomain(ctx, *binary, content)
+		}
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, err)

@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
@@ -206,7 +207,7 @@ func decodeReconcileFile(path string, required bool, state any) ([]byte, error) 
 	return raw, nil
 }
 
-func (plan reconcileManifest) validateReadiness(units reconcileUnits, links projectedLinks) error {
+func validateReadiness(plan reconcileManifest, units reconcileUnits, links projectedLinks) error {
 	if len(units.start.without(units.owned)) != 0 || len(units.stop.without(units.owned)) != 0 {
 		return errors.New("startUnits and stopUnits must be owned units")
 	}
@@ -325,7 +326,7 @@ func planSystemdReconcile(args reconcileArgs) (reconcilePlan, error) {
 	if err != nil {
 		return plan, err
 	}
-	if err := manifest.validateReadiness(plan.units, systemd); err != nil {
+	if err := validateReadiness(manifest, plan.units, systemd); err != nil {
 		return plan, err
 	}
 	plan.staleSystemd, err = plan.systemd.staleLinks(plan.previous.Links, systemd.sources)
@@ -440,7 +441,7 @@ func (systemctl reconcileSystemctl) checked(ctx context.Context, timeout time.Du
 	return nil
 }
 
-func (systemctl reconcileSystemctl) stateWithin(ctx context.Context, unit string, timeout time.Duration) string {
+func unitStateWithin(ctx context.Context, systemctl reconcileSystemctl, unit string, timeout time.Duration) string {
 	state, _, code, err := systemctl.run(ctx, timeout, "is-active", unit)
 	if err != nil {
 		return ""
@@ -462,14 +463,14 @@ func (systemctl reconcileSystemctl) stateWithin(ctx context.Context, unit string
 	return ""
 }
 
-func (systemctl reconcileSystemctl) state(ctx context.Context, unit string) string {
-	return systemctl.stateWithin(ctx, unit, systemctlReconcileTimeout)
+func unitState(ctx context.Context, systemctl reconcileSystemctl, unit string) string {
+	return unitStateWithin(ctx, systemctl, unit, systemctlReconcileTimeout)
 }
 
 // interruptible reports whether a unit that is starting has no stable state to
 // wait for: a job that runs, or a unit that fails and that systemd restarts. The
 // apply that changes it restarts it.
-func (systemctl reconcileSystemctl) interruptible(ctx context.Context, unit string) bool {
+func interruptible(ctx context.Context, systemctl reconcileSystemctl, unit string) bool {
 	output, _, code, err := systemctl.run(ctx, systemctlReconcileTimeout, "show", "--property=Type,ActiveState,SubState,NRestarts", unit)
 	if err != nil || code != 0 {
 		return false
@@ -511,7 +512,7 @@ func queueExpectedUnits(ctx context.Context, systemctl reconcileSystemctl, start
 			recovery.Diagnostics = append(recovery.Diagnostics, unit+": recovery time budget exhausted; not queued")
 			continue
 		}
-		state := systemctl.stateWithin(ctx, unit, recoveryCallTimeout)
+		state := unitStateWithin(ctx, systemctl, unit, recoveryCallTimeout)
 		if state == "" {
 			recovery.Diagnostics = append(recovery.Diagnostics, unit+": state unavailable; not queued")
 			continue
@@ -576,8 +577,8 @@ func (tx *systemdTransaction) snapshot(ctx context.Context) error {
 	}
 	var unstable []string
 	for _, unit := range all.sorted() {
-		state := tx.systemctl.state(ctx, unit)
-		if state == "activating" && tx.systemctl.interruptible(ctx, unit) {
+		state := unitState(ctx, tx.systemctl, unit)
+		if state == "activating" && interruptible(ctx, tx.systemctl, unit) {
 			state = "failed"
 		}
 		tx.initial[unit] = state
@@ -591,7 +592,7 @@ func (tx *systemdTransaction) snapshot(ctx context.Context) error {
 	maps.Copy(tx.observed, tx.initial)
 	for _, unit := range plan.units.owned.sorted() {
 		if _, checked := tx.observed[unit]; !checked {
-			tx.observed[unit] = tx.systemctl.state(ctx, unit)
+			tx.observed[unit] = unitState(ctx, tx.systemctl, unit)
 		}
 	}
 	for unit := range plan.changed {
@@ -610,8 +611,8 @@ func (tx *systemdTransaction) snapshot(ctx context.Context) error {
 		return err
 	}
 	for _, unit := range slices.Sorted(maps.Keys(tx.initial)) {
-		if tx.systemctl.state(ctx, unit) != tx.initial[unit] {
-			if tx.systemctl.interruptible(ctx, unit) {
+		if unitState(ctx, tx.systemctl, unit) != tx.initial[unit] {
+			if interruptible(ctx, tx.systemctl, unit) {
 				tx.initial[unit], tx.observed[unit] = "failed", "failed"
 				continue
 			}
@@ -658,7 +659,7 @@ func (tx *systemdTransaction) detectDependencyStarts(ctx context.Context, includ
 		if initial != "inactive" && initial != "failed" && initial != "unknown" {
 			continue
 		}
-		now := tx.systemctl.state(ctx, owner)
+		now := unitState(ctx, tx.systemctl, owner)
 		if now == "" {
 			tx.initial[owner] = initial
 			return fmt.Errorf("unable to inspect dependency activation: %s", owner)
@@ -784,7 +785,7 @@ func writeV2StateFile(path string, raw []byte, mode os.FileMode) error {
 	if err := os.Rename(file.Name(), path); err != nil {
 		return err
 	}
-	return syncArtifactDirectory(dir)
+	return nascommon.FsyncDirectory(dir)
 }
 
 func restoreReconcileState(path string, initial []byte) error {
@@ -833,7 +834,7 @@ func (tx *systemdTransaction) rollback(ctx context.Context, args reconcileArgs, 
 			continue
 		}
 		wasActive := activeUnitState(tx.initial[unit])
-		now := tx.systemctl.state(ctx, unit)
+		now := unitState(ctx, tx.systemctl, unit)
 		activating := !wasActive && tx.activated[unit] && now == "activating"
 		if !stableUnitState(now) && !activating {
 			recordRollbackFailure(&failures, fmt.Errorf("unable to verify rollback active state for %s", unit))
@@ -861,7 +862,7 @@ func (tx *systemdTransaction) rollback(ctx context.Context, args reconcileArgs, 
 		if len(failures) != 0 || activeUnitState(tx.initial[gate]) {
 			continue
 		}
-		switch state := tx.systemctl.state(ctx, gate); state {
+		switch state := unitState(ctx, tx.systemctl, gate); state {
 		case "":
 			recordRollbackFailure(&failures, fmt.Errorf("unable to verify readiness rollback state for %s", gate))
 		case "failed":
