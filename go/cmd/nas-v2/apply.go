@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2apply"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
@@ -38,6 +39,7 @@ type managedApply struct {
 	validators                                       systemdValidationTools
 	history, git, budget, group, vlanParent, lanZone string
 	firewalld                                        bool
+	syncDirectory                                    func(string) error
 }
 
 func absoluteTool(path string) string {
@@ -89,6 +91,8 @@ func defaultManagedApply() managedApply {
 		vlanParent: os.Getenv("NAS_V2_VLAN_PARENT"),
 		lanZone:    environmentOr("NAS_V2_LAN_ZONE", "nas-lan"),
 		firewalld:  os.Getenv("NAS_V2_FIREWALLD_ENABLED") == "1",
+
+		syncDirectory: syncArtifactDirectory,
 	}
 }
 
@@ -109,6 +113,10 @@ func checkBudgetRevision(revision, path string) error {
 // appliedStateName is the file next to the generated files that records what
 // the last successful apply started.
 const appliedStateName = "systemd-reconciled.json"
+
+// appliedLinkName is the link to the last generation that was started
+// completely. The unit selects it as its last step.
+const appliedLinkName = "applied"
 
 // readApplied returns the state of the last successful apply since the boot, or
 // nil. The file is absent until the first one succeeds.
@@ -344,12 +352,16 @@ func (options managedApply) publish(ctx context.Context, effective, plan map[str
 		}
 		return nil
 	}
-	if _, err := publication.publishChecked(syncArtifactDirectory, checkAuthority); err != nil {
+	if _, err := publication.publishChecked(options.syncDirectory, checkAuthority); outcome.IsCommitted(err) {
+		// The generation is selected. Rolling it back would undo a valid apply,
+		// and the next one repeats the sync.
+		fmt.Fprintf(stderr, "V2 reconcile: warning: %v\n", err)
+	} else if err != nil {
 		return err
 	}
 	published = true
 	keep := applied.generationsInUse(generations)
-	if last, _ := selectedGeneration(filepath.Join(root, "applied"), false); last != "" {
+	if last, _ := selectedGeneration(filepath.Join(root, appliedLinkName), false); last != "" {
 		keep[filepath.Base(last)] = true
 	}
 	if _, prune := pruneGenerations(generations, current, 3, keep); prune != nil {
@@ -373,6 +385,14 @@ func (options managedApply) run(ctx context.Context, stderr io.Writer) (err erro
 	}
 	if err := checkBudgetRevision(snapshot.Revision(), options.budget); err != nil {
 		return err
+	}
+	root := filepath.Dir(options.output.effective)
+	reselected, err := reselectApplied(filepath.Join(root, "current"), filepath.Join(root, appliedLinkName), options.syncDirectory)
+	if reselected != "" {
+		fmt.Fprintf(stderr, "V2 reconcile: an earlier apply did not finish; selected the last applied generation %s again\n", filepath.Base(reselected))
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "V2 reconcile: warning: the last applied generation is not confirmed: %v\n", err)
 	}
 	applied, err := options.readApplied()
 	if err != nil {

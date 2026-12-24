@@ -73,7 +73,7 @@ These packages take facts and return a decision. They do no I/O. Another package
 
 `v2spec` parses, validates and normalizes the documents; `v2store` reads and replaces the files under a lock.
 
-An apply takes the lock, compiles, prepares the storage, writes a new generation, and selects it. A failed candidate is discarded. `apply` reports a failure as text on stderr with exit status 1; `validate`, `effective` and `plan` report JSON with exit status 2.
+An apply takes the lock, compiles, prepares the storage, writes a new generation, and selects it. A failed candidate is discarded. A generation whose link was renamed but whose directory could not be synced stays selected, with a warning. `applied` names the last generation that was started completely; the next apply selects it again when an earlier one ended before that point. The links and generations are in `/run`, so a reboot starts without them and compiles the desired state anew. `apply` reports a failure as text on stderr with exit status 1; `validate`, `effective` and `plan` report JSON with exit status 2.
 
 ## Web pages
 
