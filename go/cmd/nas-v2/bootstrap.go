@@ -10,6 +10,7 @@ import (
 	"os/user"
 	"strconv"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/compiler"
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
@@ -46,11 +47,11 @@ func seedAuthority(options seedOptions) (seedResult, error) {
 			return seedResult{}, err
 		}
 	}
-	baseline, _, err := readOfflineDocument(options.Source)
+	baseline, _, err := compiler.ReadDocument(options.Source)
 	if err != nil {
 		return seedResult{}, err
 	}
-	effective, err := compileDocument(baseline, offlineOptions{schema: options.Schema, platform: options.Platform}, false)
+	effective, err := compiler.Compile(baseline, compiler.Options{Schema: options.Schema, Platform: options.Platform}, false)
 	if err != nil {
 		return seedResult{}, err
 	}

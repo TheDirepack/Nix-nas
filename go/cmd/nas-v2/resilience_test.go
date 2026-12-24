@@ -109,10 +109,10 @@ func TestStatusShowsTheContainersOfAComposeApplication(t *testing.T) {
 
 func TestStatusKeepsTheRowsOfReadableApplications(t *testing.T) {
 	options := splitEditorFixture(t)
-	if err := os.WriteFile(filepath.Join(options.spec, "beta.yaml"), []byte("services: [\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(options.Spec, "beta.yaml"), []byte("services: [\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	result, err := compiledStatus(options.spec, options.schema, "")
+	result, err := compiledStatus(options.Spec, options.Schema, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -18,6 +18,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
+	"github.com/TheDirepack/Nix-nas/go/internal/compiler"
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/documentrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
@@ -50,7 +51,7 @@ func (e uncertainError) Unwrap() error { return e.error }
 type desiredChange func(desiredstate.Snapshot) (desiredstate.Files, error)
 
 // compileChange checks the complete desired state that a change would make.
-func compileChange(options offlineOptions, current desiredstate.Snapshot, change desiredChange) (desiredstate.Files, map[string]any, error) {
+func compileChange(options compiler.Options, current desiredstate.Snapshot, change desiredChange) (desiredstate.Files, map[string]any, error) {
 	files, err := change(current)
 	if err != nil {
 		return nil, nil, err
@@ -59,11 +60,11 @@ func compileChange(options offlineOptions, current desiredstate.Snapshot, change
 	if err != nil {
 		return nil, nil, err
 	}
-	effective, err := compileDocument(document, options, false)
-	if err == nil && options.platform != "" {
+	effective, err := compiler.Compile(document, options, false)
+	if err == nil && options.Platform != "" {
 		var units map[string]any
 		// A GPU that is absent now is reported by the apply.
-		units, err = compileAvailable(document, options, true, func(string, error) bool { return true })
+		units, err = compiler.CompileAvailable(document, options, true, func(string, error) bool { return true })
 		if err == nil {
 			err = checkUnits(units, cmp.Or(os.Getenv("NAS_V2_APP_ROOT"), appspec.AppRoot))
 		}
@@ -76,8 +77,8 @@ func compileChange(options offlineOptions, current desiredstate.Snapshot, change
 
 // reviewDesiredChange compiles a change without saving it and returns the facts
 // that the saved desired state does not have yet.
-func reviewDesiredChange(options offlineOptions, expected string, change desiredChange) (map[string]any, error) {
-	current, err := desiredstate.Read(options.spec)
+func reviewDesiredChange(options compiler.Options, expected string, change desiredChange) (map[string]any, error) {
+	current, err := desiredstate.Read(options.Spec)
 	if err != nil {
 		return nil, err
 	}
@@ -92,7 +93,7 @@ func reviewDesiredChange(options offlineOptions, expected string, change desired
 	services := map[string]any{}
 	// A saved state that no longer compiles has no accepted facts.
 	if document, err := current.Document(); err == nil {
-		if saved, err := compileDocument(document, options, false); err == nil {
+		if saved, err := compiler.Compile(document, options, false); err == nil {
 			known = appspec.Review(saved)
 			services = saved["services"].(map[string]any)
 		}
@@ -110,8 +111,8 @@ func reviewDesiredChange(options offlineOptions, expected string, change desired
 
 // changeDesiredState publishes a complete validated set of files. The revision
 // must be the one that the caller edited.
-func changeDesiredState(options offlineOptions, expected string, change desiredChange) (map[string]any, error) {
-	path := options.spec
+func changeDesiredState(options compiler.Options, expected string, change desiredChange) (map[string]any, error) {
+	path := options.Spec
 	lock, err := desiredstate.Lock(path, -1)
 	if err != nil {
 		return nil, err
@@ -257,13 +258,13 @@ func editModesInFile(raw []byte, modes map[string]string, seen map[string]bool) 
 	return rendered, nil
 }
 
-func editDesiredModes(modes map[string]string, options offlineOptions) (map[string]any, error) {
+func editDesiredModes(modes map[string]string, options compiler.Options) (map[string]any, error) {
 	ids := slices.Sorted(maps.Keys(modes))
-	result := map[string]any{"ok": true, "authority": options.spec, "changed": ids}
+	result := map[string]any{"ok": true, "authority": options.Spec, "changed": ids}
 	if len(ids) == 0 {
 		return result, nil
 	}
-	current, err := desiredstate.Read(options.spec)
+	current, err := desiredstate.Read(options.Spec)
 	if err != nil {
 		return nil, err
 	}
@@ -328,7 +329,7 @@ type documentInput struct {
 	json                  bool
 }
 
-func replaceDesiredInput(input io.Reader, options offlineOptions, request documentInput) (map[string]any, error) {
+func replaceDesiredInput(input io.Reader, options compiler.Options, request documentInput) (map[string]any, error) {
 	change, err := replacement(input, options, request)
 	if err != nil {
 		return nil, err
@@ -337,7 +338,7 @@ func replaceDesiredInput(input io.Reader, options offlineOptions, request docume
 }
 
 // replacement reads the new content of one file or of the whole document.
-func replacement(input io.Reader, options offlineOptions, request documentInput) (desiredChange, error) {
+func replacement(input io.Reader, options compiler.Options, request documentInput) (desiredChange, error) {
 	raw, err := appspec.ReadYAML(input)
 	if err != nil {
 		return nil, err
@@ -361,7 +362,7 @@ func replacement(input io.Reader, options offlineOptions, request documentInput)
 		return raw
 	}
 	return func(current desiredstate.Snapshot) (desiredstate.Files, error) {
-		single := desiredstate.SingleName(options.spec)
+		single := desiredstate.SingleName(options.Spec)
 		if !current.Split {
 			if request.application != "" && request.application+".yaml" != single {
 				return nil, errors.New("the desired state is one file; split it before editing application files")
@@ -384,7 +385,7 @@ func replacement(input io.Reader, options offlineOptions, request documentInput)
 	}, nil
 }
 
-func removeDesiredApplication(options offlineOptions, revision, application string) (map[string]any, error) {
+func removeDesiredApplication(options compiler.Options, revision, application string) (map[string]any, error) {
 	name, err := applicationFile(application)
 	if err != nil {
 		return nil, err
@@ -399,30 +400,30 @@ func removeDesiredApplication(options offlineOptions, revision, application stri
 	})
 }
 
-func splitDesiredState(options offlineOptions, revision string) (map[string]any, error) {
+func splitDesiredState(options compiler.Options, revision string) (map[string]any, error) {
 	return changeDesiredState(options, revision, desiredstate.Snapshot.SplitByApplication)
 }
 
 func runEditor(args []string, input io.Reader, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("editor", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	var options offlineOptions
-	flags.StringVar(&options.spec, "authority", documentrule.DefaultAuthority, "desired-state authority")
-	flags.StringVar(&options.schema, "schema", "/etc/nas-control/managed-services-v3.schema.json", "V3 schema path")
-	flags.StringVar(&options.platform, "platform", "", "platform capability file")
+	var options compiler.Options
+	flags.StringVar(&options.Spec, "authority", documentrule.DefaultAuthority, "desired-state authority")
+	flags.StringVar(&options.Schema, "schema", "/etc/nas-control/managed-services-v3.schema.json", "V3 schema path")
+	flags.StringVar(&options.Platform, "platform", "", "platform capability file")
 	expected := flags.String("revision", "", "expected authority SHA-256")
 	application := flags.String("application", "", "application file to edit")
 	effectivePath := flags.String("effective", "", "last generated effective model")
-	if len(args) == 0 || flags.Parse(args[1:]) != nil || flags.NArg() != 0 || !filepath.IsAbs(options.spec) {
+	if len(args) == 0 || flags.Parse(args[1:]) != nil || flags.NArg() != 0 || !filepath.IsAbs(options.Spec) {
 		return 2
 	}
 	var result map[string]any
 	var err error
 	switch args[0] {
 	case "document":
-		result, err = inspectDesiredDocument(options.spec, options.schema)
+		result, err = inspectDesiredDocument(options.Spec, options.Schema)
 	case "status":
-		result, err = compiledStatus(options.spec, options.schema, *effectivePath)
+		result, err = compiledStatus(options.Spec, options.Schema, *effectivePath)
 	case "set-modes":
 		var modes map[string]string
 		if err = statefile.DecodeDescriptor(io.LimitReader(input, 16<<20), &modes); err == nil && modes != nil {

@@ -28,16 +28,16 @@ type observedAppliance struct {
 func applied(t *testing.T) *observedAppliance {
 	t.Helper()
 	options, installed := referenceAppliance(t)
-	options.spec = filepath.Join(filepath.Dir(options.systemd.appRoot), "services.yaml")
+	options.Spec = filepath.Join(filepath.Dir(options.systemd.appRoot), "services.yaml")
 	files, err := collectApplyFiles(t.Context(), options, installed)
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := desiredstate.Read(options.spec)
+	snapshot, err := desiredstate.Read(options.Spec)
 	if err != nil {
 		t.Fatal(err)
 	}
-	effective, _, err := compileApplySnapshot(snapshot, options.offlineOptions, options.tolerate(&unitplan.State{}))
+	effective, _, err := compileApplySnapshot(snapshot, options.Options, options.tolerate(&unitplan.State{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func applied(t *testing.T) *observedAppliance {
 	if err := os.WriteFile(systemctl, []byte("#!/bin/sh\ncat "+appliance.path+"\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	appliance.control = managedControl{options: options.offlineOptions, effective: filepath.Join(run, "effective.json"),
+	appliance.control = managedControl{options: options.Options, effective: filepath.Join(run, "effective.json"),
 		reconciled: filepath.Join(run, appliedStateName), systemctl: systemctl}
 	for _, unit := range appliance.state.OwnedUnits {
 		appliance.units[unit] = map[string]string{"LoadState": "loaded", "ActiveState": "inactive", "Result": "success",

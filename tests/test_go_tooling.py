@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import unittest
 
-from tests.go_binaries import binary
+from tests.go_binaries import SCHEMA_DIGEST, binary
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -225,6 +225,23 @@ class GoToolingTests(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertIn("not available" if runtime == "native" else "invalid NAS_GOBRA_RUNTIME", result.stderr)
+
+    def test_nas_v2_accepts_only_the_schema_of_its_build(self) -> None:
+        self.assertIn(f'"-X {SCHEMA_DIGEST}=', (ROOT / "modules/nas/internal/secret-tools.nix").read_text())
+        schema = (ROOT / "schemas/managed-services-v3.schema.json").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as raw:
+            changed = pathlib.Path(raw) / "schema.json"
+            for text, status in ((schema, 0), (schema + "\n", 2)):
+                changed.write_text(text, encoding="utf-8")
+                result = subprocess.run(
+                    [binary("nas-v2"), "validate", "--no-platform", "--schema", changed],
+                    env={"NAS_V2_SPEC": str(ROOT / "spec/managed-services/examples/minimal.yaml")},
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertEqual("differs from the installed schema" in result.stderr, status != 0, result.stderr)
 
     def test_v2_gobra_coverage_and_negative_controls_are_scheduled(self) -> None:
         minimum_files = {

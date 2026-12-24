@@ -1,8 +1,6 @@
 package main
 
 import (
-	"bytes"
-	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -10,129 +8,24 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
-	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
-	"github.com/TheDirepack/Nix-nas/go/internal/documentrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/compiler"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
-var managedSchemaSHA256 string
-
-type offlineOptions struct {
-	spec     string
-	schema   string
-	platform string
-	output   string
-}
-
-func initialOfflineOptions() offlineOptions {
-	platform, present := os.LookupEnv("NAS_V2_PLATFORM")
-	if !present {
-		platform = "/etc/nas-control/platform-capabilities.json"
-	}
-	if info, err := os.Stat(platform); err != nil || !info.Mode().IsRegular() {
-		platform = ""
-	}
-	return offlineOptions{
-		spec:     cmp.Or(os.Getenv("NAS_V2_DESIRED"), os.Getenv("NAS_V2_SPEC"), documentrule.DefaultAuthority),
-		schema:   cmp.Or(os.Getenv("NAS_V2_SCHEMA"), "/etc/nas-control/managed-services-v3.schema.json"),
-		platform: platform,
-	}
-}
-
-func compileDocument(document map[string]any, options offlineOptions, resolveDevices bool) (map[string]any, error) {
-	return compileAvailable(document, options, resolveDevices, func(string, error) bool { return false })
-}
-
-// compileAvailable leaves out the applications that tolerate accepts when the
-// platform lacks a capability or a GPU that they need.
-func compileAvailable(document map[string]any, options offlineOptions, resolveDevices bool, tolerate appspec.Tolerate) (map[string]any, error) {
-	schema, err := loadOfflineSchema(options.schema)
-	if err != nil {
-		return nil, err
-	}
-	var inventory appspec.Platform
-	if options.platform != "" {
-		if err := statefile.ReadDescriptor(options.platform, &inventory); err != nil {
-			return nil, fmt.Errorf("unable to read platform capability inventory: %w", err)
-		}
-		if inventory.SchemaVersion != 1 || inventory.Capabilities == nil {
-			return nil, errors.New("platform capability inventory must be a schemaVersion 1 object with capabilities")
-		}
-	}
-	effective, err := schema.CompileAvailable(document, inventory.Capabilities, tolerate)
-	if err != nil {
-		return nil, err
-	}
-	if resolveDevices && options.platform != "" {
-		if err := appspec.ResolveAccelerators(effective, inventory, tolerate); err != nil {
-			return nil, err
-		}
-	}
-	return effective, nil
-}
-
-func loadOfflineSchema(path string) (*appspec.Schema, error) {
-	raw, err := readInstalledSchema(path)
-	if err != nil {
-		return nil, err
-	}
-	return appspec.LoadSchema(bytes.NewReader(raw))
-}
-
-func readInstalledSchema(path string) ([]byte, error) {
-	file, err := os.Open(path) // #nosec G304 -- schema path is explicitly selected by --schema
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-	const maxSchemaBytes = 1 << 20
-	raw, err := io.ReadAll(io.LimitReader(file, maxSchemaBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(raw) > maxSchemaBytes {
-		return nil, errors.New("V3 JSON Schema exceeds 1 MiB")
-	}
-	if managedSchemaSHA256 != "" {
-		digest := sha256.Sum256(raw)
-		if hex.EncodeToString(digest[:]) != managedSchemaSHA256 {
-			return nil, errors.New("V3 JSON Schema differs from the installed schema")
-		}
-	}
-	return raw, nil
-}
-
-// readOfflineDocument accepts the same files as the live authority. The
-// selected path itself may be a symbolic link, such as a Nix build result.
-func readOfflineDocument(path string) (map[string]any, string, error) {
-	resolved, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return nil, "", err
-	}
-	snapshot, err := desiredstate.Read(resolved)
-	if err != nil {
-		return nil, "", err
-	}
-	document, err := snapshot.Document()
-	return document, snapshot.Revision(), err
-}
-
 func runOffline(command string, args []string, input io.Reader, stdout, stderr io.Writer) int {
-	options := initialOfflineOptions()
+	options := compiler.InstalledOptions()
 	flags := flag.NewFlagSet("nas-v2 "+command, flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	fromStdin := command == "compile-snapshot" || command == "validate-snapshot"
 	if fromStdin {
-		options.spec = ""
+		options.Spec = ""
 	}
-	flags.StringVar(&options.spec, "spec", options.spec, "path to desired YAML or a directory of documents")
-	flags.StringVar(&options.schema, "schema", options.schema, "path to the V3 JSON Schema")
-	flags.StringVar(&options.platform, "platform", options.platform, "path to the platform capability inventory")
-	flags.StringVar(&options.output, "output", "", "output JSON file")
+	flags.StringVar(&options.Spec, "spec", options.Spec, "path to desired YAML or a directory of documents")
+	flags.StringVar(&options.Schema, "schema", options.Schema, "path to the V3 JSON Schema")
+	flags.StringVar(&options.Platform, "platform", options.Platform, "path to the platform capability inventory")
+	flags.StringVar(&options.Output, "output", "", "output JSON file")
 	var sources bool
 	var appRoot string
 	if command == "validate" {
@@ -151,7 +44,7 @@ func runOffline(command string, args []string, input io.Reader, stdout, stderr i
 		flags.Visit(func(parsed *flag.Flag) {
 			conflicting = conflicting || parsed.Name == "platform"
 		})
-		options.platform = ""
+		options.Platform = ""
 	}
 	if conflicting || flags.NArg() != 0 {
 		fmt.Fprintln(stderr, "invalid arguments: --platform and --no-platform are mutually exclusive")
@@ -160,7 +53,7 @@ func runOffline(command string, args []string, input io.Reader, stdout, stderr i
 	var document map[string]any
 	var revision string
 	var err error
-	if options.spec == "" {
+	if options.Spec == "" {
 		var raw []byte
 		if raw, err = appspec.ReadYAML(input); err == nil {
 			digest := sha256.Sum256(raw)
@@ -168,16 +61,16 @@ func runOffline(command string, args []string, input io.Reader, stdout, stderr i
 			document, err = appspec.Parse(raw)
 		}
 	} else {
-		document, revision, err = readOfflineDocument(options.spec)
+		document, revision, err = compiler.ReadDocument(options.Spec)
 	}
 	var effective map[string]any
 	if err == nil {
-		effective, err = compileDocument(document, options, command != "validate-snapshot")
+		effective, err = compiler.Compile(document, options, command != "validate-snapshot")
 	}
 	if err == nil && sources {
 		err = checkSources(effective, appRoot)
 	}
-	if err == nil && command == "validate" && options.platform != "" {
+	if err == nil && command == "validate" && options.Platform != "" {
 		err = checkUnits(effective, appRoot)
 	}
 	if err == nil {
@@ -194,12 +87,12 @@ func runOffline(command string, args []string, input io.Reader, stdout, stderr i
 			plan["provenance"] = provenance
 			output = map[string]any{"effective": effective, "plan": plan}
 		}
-		if options.output == "" {
+		if options.Output == "" {
 			encoder := json.NewEncoder(stdout)
 			encoder.SetIndent("", "  ")
 			err = encoder.Encode(output)
 		} else {
-			err = statefile.WriteJSON(options.output, output, 0o600)
+			err = statefile.WriteJSON(options.Output, output, 0o600)
 		}
 	}
 	if err != nil {

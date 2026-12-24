@@ -52,7 +52,7 @@ let
     ldflags = [
       "-s"
       "-w"
-      "-X main.managedSchemaSHA256=${builtins.hashFile "sha256" ../../../schemas/managed-services-v3.schema.json}"
+      "-X github.com/TheDirepack/Nix-nas/go/internal/compiler.managedSchemaSHA256=${builtins.hashFile "sha256" ../../../schemas/managed-services-v3.schema.json}"
     ];
     meta.mainProgram = "nas-v2";
   };

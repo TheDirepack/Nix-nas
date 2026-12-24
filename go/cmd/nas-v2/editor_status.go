@@ -14,6 +14,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
+	"github.com/TheDirepack/Nix-nas/go/internal/compiler"
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
@@ -23,7 +24,7 @@ func inspectDesiredDocument(path, schemaPath string) (map[string]any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("unable to read the desired authority: %w", err)
 	}
-	schema, err := readInstalledSchema(schemaPath)
+	schema, err := compiler.ReadSchema(schemaPath)
 	if err != nil {
 		return nil, err
 	}
@@ -226,7 +227,7 @@ func compiledStatus(path, schemaPath, effectivePath string) (map[string]any, err
 	if services == nil {
 		return nil, errors.New("managed services authority is missing its services mapping")
 	}
-	schema, err := loadOfflineSchema(schemaPath)
+	schema, err := compiler.LoadSchema(schemaPath)
 	if err != nil {
 		return nil, err
 	}

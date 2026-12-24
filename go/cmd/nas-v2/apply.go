@@ -16,6 +16,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
+	"github.com/TheDirepack/Nix-nas/go/internal/compiler"
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/generation"
 	"github.com/TheDirepack/Nix-nas/go/internal/generationrule"
@@ -38,7 +39,7 @@ func (output *applyOutputs) paths() []*string {
 }
 
 type managedApply struct {
-	offlineOptions
+	compiler.Options
 	output                                           applyOutputs
 	caddy                                            caddyApplyOptions
 	systemd                                          systemdProjectionOptions
@@ -61,7 +62,7 @@ func absoluteTool(path string) string {
 
 func defaultManagedApply() managedApply {
 	return managedApply{
-		offlineOptions: initialOfflineOptions(),
+		Options: compiler.InstalledOptions(),
 		output: applyOutputs{
 			effective:   cmp.Or(os.Getenv("NAS_V2_EFFECTIVE"), "/run/nas-control/effective.json"),
 			plan:        cmp.Or(os.Getenv("NAS_V2_PLAN"), "/run/nas-control/plan.json"),
@@ -147,12 +148,12 @@ func (options *managedApply) tolerate(applied *unitplan.State) appspec.Tolerate 
 	}
 }
 
-func compileApplySnapshot(snapshot desiredstate.Snapshot, options offlineOptions, tolerate appspec.Tolerate) (effective, plan map[string]any, err error) {
+func compileApplySnapshot(snapshot desiredstate.Snapshot, options compiler.Options, tolerate appspec.Tolerate) (effective, plan map[string]any, err error) {
 	source, err := snapshot.Document()
 	if err != nil {
 		return nil, nil, err
 	}
-	effective, err = compileAvailable(source, options, true, tolerate)
+	effective, err = compiler.CompileAvailable(source, options, true, tolerate)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -328,7 +329,7 @@ func (options managedApply) publish(ctx context.Context, effective, plan map[str
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		latest, err := desiredstate.Read(options.spec)
+		latest, err := desiredstate.Read(options.Spec)
 		if err != nil {
 			return err
 		}
@@ -356,17 +357,17 @@ func (options managedApply) publish(ctx context.Context, effective, plan map[str
 }
 
 func (options managedApply) run(ctx context.Context, stderr io.Writer) (err error) {
-	lock, err := desiredstate.Lock(options.spec, -1)
+	lock, err := desiredstate.Lock(options.Spec, -1)
 	if err != nil {
 		return err
 	}
 	defer statefile.CloseInto(&err, lock)
-	snapshot, err := desiredstate.Read(options.spec)
+	snapshot, err := desiredstate.Read(options.Spec)
 	if err != nil {
 		return err
 	}
 	if len(snapshot.Ignored) != 0 {
-		fmt.Fprintf(stderr, "V2 reconcile: ignored %s in %s; an application file is a regular file with a name like my-app.yaml\n", strings.Join(snapshot.Ignored, ", "), options.spec)
+		fmt.Fprintf(stderr, "V2 reconcile: ignored %s in %s; an application file is a regular file with a name like my-app.yaml\n", strings.Join(snapshot.Ignored, ", "), options.Spec)
 	}
 	if err := checkBudgetRevision(snapshot.Revision(), options.budget); err != nil {
 		return err
@@ -383,12 +384,12 @@ func (options managedApply) run(ctx context.Context, stderr io.Writer) (err erro
 	if err != nil {
 		return err
 	}
-	effective, plan, err := compileApplySnapshot(snapshot, options.offlineOptions, options.tolerate(applied))
+	effective, plan, err := compileApplySnapshot(snapshot, options.Options, options.tolerate(applied))
 	if err != nil {
 		return err
 	}
 
-	versions := desiredHistory{authority: options.spec, repository: options.history, git: options.git}
+	versions := desiredHistory{authority: options.Spec, repository: options.history, git: options.git}
 	if err := versions.ensureRepository(ctx); err != nil {
 		return err
 	}
@@ -412,9 +413,9 @@ func runManagedApply(ctx context.Context, args []string, stdout, stderr io.Write
 	options := defaultManagedApply()
 	flags := flag.NewFlagSet("apply", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	flags.StringVar(&options.spec, "spec", options.spec, "desired V2 authority")
-	flags.StringVar(&options.schema, "schema", options.schema, "V3 schema")
-	flags.StringVar(&options.platform, "platform", options.platform, "platform capability inventory")
+	flags.StringVar(&options.Spec, "spec", options.Spec, "desired V2 authority")
+	flags.StringVar(&options.Schema, "schema", options.Schema, "V3 schema")
+	flags.StringVar(&options.Platform, "platform", options.Platform, "platform capability inventory")
 	flags.StringVar(&options.output.effective, "output", options.output.effective, "effective state output")
 	flags.StringVar(&options.history, "history-repository", options.history, "Git history of the desired state")
 	flags.StringVar(&options.git, "git-bin", options.git, "pinned Git executable")
@@ -436,9 +437,9 @@ func runManagedApply(ctx context.Context, args []string, stdout, stderr io.Write
 			fmt.Fprintln(stderr, "--platform and --no-platform are mutually exclusive")
 			return 2
 		}
-		options.platform = ""
+		options.Platform = ""
 	}
-	if options.platform == "" {
+	if options.Platform == "" {
 		fmt.Fprintln(stderr, "nas-v2 apply requires a platform capability inventory: without one every requiresCapabilities check is skipped")
 		return 2
 	}
@@ -446,7 +447,7 @@ func runManagedApply(ctx context.Context, args []string, stdout, stderr io.Write
 		fmt.Fprintln(stderr, "nas-v2 apply requires a history repository")
 		return 2
 	}
-	for _, path := range append(options.output.paths(), &options.spec, &options.schema, &options.systemd.appRoot, &options.history) {
+	for _, path := range append(options.output.paths(), &options.Spec, &options.Schema, &options.systemd.appRoot, &options.history) {
 		absolute, err := filepath.Abs(*path)
 		if err != nil {
 			fmt.Fprintf(stderr, "invalid V2 path: %v\n", err)
@@ -468,7 +469,7 @@ func runManagedApply(ctx context.Context, args []string, stdout, stderr io.Write
 		fmt.Fprintf(stderr, "V2 reconcile failed: %v\n", err)
 		return 1
 	}
-	if err := json.NewEncoder(stdout).Encode(map[string]any{"ok": true, "command": "apply", "spec": options.spec}); err != nil {
+	if err := json.NewEncoder(stdout).Encode(map[string]any{"ok": true, "command": "apply", "spec": options.Spec}); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}

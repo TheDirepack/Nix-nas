@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/compiler"
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
 )
 
@@ -15,18 +16,18 @@ const (
 	editorBeta  = "# beta notes\nschemaVersion: 3\nservices:\n  beta: {name: Beta, workload: {kind: daemon}, runtime: {type: systemd, unit: beta.service}}\n"
 )
 
-func splitEditorFixture(t *testing.T) offlineOptions {
+func splitEditorFixture(t *testing.T) compiler.Options {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "services")
 	if _, err := desiredstate.Create(path, desiredstate.Files{"alpha.yaml": []byte(editorAlpha), "beta.yaml": []byte(editorBeta)}, os.Getegid()); err != nil {
 		t.Fatal(err)
 	}
-	return offlineOptions{spec: path, schema: v2TestFixturePath(t, "NAS_V2_TEST_SCHEMA", "schemas/managed-services-v3.schema.json")}
+	return compiler.Options{Spec: path, Schema: v2TestFixturePath(t, "NAS_V2_TEST_SCHEMA", "schemas/managed-services-v3.schema.json")}
 }
 
-func editorRevision(t *testing.T, options offlineOptions) string {
+func editorRevision(t *testing.T, options compiler.Options) string {
 	t.Helper()
-	snapshot, err := desiredstate.Read(options.spec)
+	snapshot, err := desiredstate.Read(options.Spec)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +35,7 @@ func editorRevision(t *testing.T, options offlineOptions) string {
 }
 
 func TestWritingDesiredStateRequiresTheRevisionOfAnExistingFile(t *testing.T) {
-	options := offlineOptions{spec: filepath.Join(t.TempDir(), "services.yaml"), schema: v2TestFixturePath(t, "NAS_V2_TEST_SCHEMA", "schemas/managed-services-v3.schema.json")}
+	options := compiler.Options{Spec: filepath.Join(t.TempDir(), "services.yaml"), Schema: v2TestFixturePath(t, "NAS_V2_TEST_SCHEMA", "schemas/managed-services-v3.schema.json")}
 	first, second := "schemaVersion: 3\nservices: {}\n", "schemaVersion: 3\nservices: {}\ngeneration: 2\n"
 	replace := func(raw, revision string) (map[string]any, error) {
 		return replaceDesiredInput(strings.NewReader(raw), options, documentInput{revision: revision})
@@ -49,14 +50,14 @@ func TestWritingDesiredStateRequiresTheRevisionOfAnExistingFile(t *testing.T) {
 	if _, err := replace(second, strings.Repeat("0", 64)); err == nil || !strings.Contains(err.Error(), "revision conflict") {
 		t.Fatalf("%v", err)
 	}
-	if got, _ := os.ReadFile(options.spec); string(got) != first {
+	if got, _ := os.ReadFile(options.Spec); string(got) != first {
 		t.Fatalf("authority changed: %q", got)
 	}
 	result, err := replace(second, editorRevision(t, options))
 	if err != nil || result["revision"] != editorRevision(t, options) {
 		t.Fatalf("%v %v", result, err)
 	}
-	if got, _ := os.ReadFile(options.spec); string(got) != second {
+	if got, _ := os.ReadFile(options.Spec); string(got) != second {
 		t.Fatalf("authority not replaced: %q", got)
 	}
 }
@@ -68,7 +69,7 @@ func TestApplicationEditChangesOnlyItsFile(t *testing.T) {
 	if _, err := replaceDesiredInput(strings.NewReader(edited), options, documentInput{revision: stale, application: "alpha"}); err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := desiredstate.Read(options.spec)
+	snapshot, err := desiredstate.Read(options.Spec)
 	if err != nil || string(snapshot.Files["alpha.yaml"]) != edited || string(snapshot.Files["beta.yaml"]) != editorBeta {
 		t.Fatalf("%v %q", err, snapshot.Files)
 	}
@@ -103,7 +104,7 @@ func TestModeEditSpansApplicationFiles(t *testing.T) {
 	if _, err := editDesiredModes(map[string]string{"alpha": "off", "beta": "off"}, options); err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := desiredstate.Read(options.spec)
+	snapshot, err := desiredstate.Read(options.Spec)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +121,7 @@ func TestModeEditSpansApplicationFiles(t *testing.T) {
 
 func TestWholeJSONReplacementKeepsUnchangedApplicationFiles(t *testing.T) {
 	options := splitEditorFixture(t)
-	inspected, err := inspectDesiredDocument(options.spec, options.schema)
+	inspected, err := inspectDesiredDocument(options.Spec, options.Schema)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +137,7 @@ func TestWholeJSONReplacementKeepsUnchangedApplicationFiles(t *testing.T) {
 	if _, err := replaceDesiredInput(strings.NewReader(string(raw)), options, documentInput{revision: revision, json: true}); err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := desiredstate.Read(options.spec)
+	snapshot, err := desiredstate.Read(options.Spec)
 	if err != nil || len(snapshot.Files) != 3 || string(snapshot.Files["beta.yaml"]) != editorBeta ||
 		!strings.Contains(string(snapshot.Files["alpha.yaml"]), "Renamed") || !strings.Contains(string(snapshot.Files["gamma.yaml"]), "Gamma") {
 		t.Fatalf("%v %q", err, snapshot.Files)
@@ -151,7 +152,7 @@ func TestRemovingAnApplicationNeedsItsFileAndRevision(t *testing.T) {
 	if _, err := removeDesiredApplication(options, editorRevision(t, options), "alpha"); err != nil {
 		t.Fatal(err)
 	}
-	if entries, err := os.ReadDir(options.spec); err != nil || len(entries) != 1 || entries[0].Name() != "beta.yaml" {
+	if entries, err := os.ReadDir(options.Spec); err != nil || len(entries) != 1 || entries[0].Name() != "beta.yaml" {
 		t.Fatalf("%v %v", entries, err)
 	}
 	if _, err := removeDesiredApplication(options, editorRevision(t, options), "beta"); err == nil {

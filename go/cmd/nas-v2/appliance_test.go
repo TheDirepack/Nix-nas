@@ -71,7 +71,7 @@ func referenceAppliance(t *testing.T) (managedApply, map[string]any) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	effective, _, err := compileApplySnapshot(snapshot, options.offlineOptions, options.tolerate(&unitplan.State{}))
+	effective, _, err := compileApplySnapshot(snapshot, options.Options, options.tolerate(&unitplan.State{}))
 	if err != nil {
 		t.Fatal(err)
 	}

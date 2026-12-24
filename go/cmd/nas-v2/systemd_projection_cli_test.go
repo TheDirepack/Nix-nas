@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
+	"github.com/TheDirepack/Nix-nas/go/internal/compiler"
 	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
 
@@ -130,7 +131,7 @@ services:
 
 func compiledSystemdEffective(t *testing.T) []byte {
 	t.Helper()
-	schema, err := loadOfflineSchema(v2TestFixturePath(t, "NAS_V2_TEST_SCHEMA", "schemas/managed-services-v3.schema.json"))
+	schema, err := compiler.LoadSchema(v2TestFixturePath(t, "NAS_V2_TEST_SCHEMA", "schemas/managed-services-v3.schema.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

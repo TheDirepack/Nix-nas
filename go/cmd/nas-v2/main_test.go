@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/compiler"
 )
 
 func TestMulticallRejectsUnknownCommandsAndApplets(t *testing.T) {
@@ -48,10 +50,10 @@ func TestCLIUsesDesiredAuthorityPrecedence(t *testing.T) {
 	} {
 		t.Setenv("NAS_V2_DESIRED", tc.desired)
 		t.Setenv("NAS_V2_SPEC", tc.legacy)
-		if got := initialOfflineOptions().spec; got != tc.want {
+		if got := compiler.InstalledOptions().Spec; got != tc.want {
 			t.Errorf("offline authority = %q, want %q", got, tc.want)
 		}
-		if got := defaultManagedApply().spec; got != tc.want {
+		if got := defaultManagedApply().Spec; got != tc.want {
 			t.Errorf("reconcile authority = %q, want %q", got, tc.want)
 		}
 	}

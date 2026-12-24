@@ -25,7 +25,7 @@ func TestApplyKeepsASelectionThatIsNotSyncedAndStartsFromTheLastApplied(t *testi
 		t.Fatal(err)
 	}
 	options := defaultManagedApply()
-	options.spec, options.schema, options.platform, options.output.effective = desired, schema, platform, effective
+	options.Spec, options.Schema, options.Platform, options.output.effective = desired, schema, platform, effective
 	runtime := filepath.Dir(effective)
 	current, applied := filepath.Join(runtime, "current"), filepath.Join(runtime, generation.AppliedLink)
 	apply := func() (string, string) {

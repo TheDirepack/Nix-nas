@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/authentik"
+	"github.com/TheDirepack/Nix-nas/go/internal/compiler"
 	"github.com/TheDirepack/Nix-nas/go/internal/generation"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
@@ -26,16 +27,16 @@ import (
 )
 
 type managedControl struct {
-	options                                offlineOptions
+	options                                compiler.Options
 	effective, reconciled, systemctl, unit string
 	journalctl                             string
 }
 
 func managedControlDefaults() managedControl {
-	options := initialOfflineOptions()
-	options.platform = cmp.Or(os.Getenv("NAS_V2_PLATFORM"), "/run/nas-control/platform-capabilities.json")
-	if info, err := os.Stat(options.platform); err != nil || !info.Mode().IsRegular() {
-		options.platform = ""
+	options := compiler.InstalledOptions()
+	options.Platform = cmp.Or(os.Getenv("NAS_V2_PLATFORM"), "/run/nas-control/platform-capabilities.json")
+	if info, err := os.Stat(options.Platform); err != nil || !info.Mode().IsRegular() {
+		options.Platform = ""
 	}
 	return managedControl{
 		options: options, effective: cmp.Or(os.Getenv("NAS_V2_EFFECTIVE"), "/run/nas-control/effective.json"),
@@ -65,7 +66,7 @@ func (control managedControl) systemd(ctx context.Context, duration time.Duratio
 }
 
 func (control managedControl) reconcileTimeout() time.Duration {
-	budget, err := readDesiredBudget(control.options.spec, control.reconciled)
+	budget, err := readDesiredBudget(control.options.Spec, control.reconciled)
 	if err != nil {
 		return 330 * time.Second
 	}
@@ -174,7 +175,7 @@ func enrichServiceStatus(row statusObject, states map[string]map[string]string, 
 }
 
 func (control managedControl) status(ctx context.Context) (map[string]any, error) {
-	result, err := compiledStatus(control.options.spec, control.options.schema, control.effective)
+	result, err := compiledStatus(control.options.Spec, control.options.Schema, control.effective)
 	if err != nil {
 		return nil, err
 	}
@@ -320,7 +321,7 @@ func (control managedControl) command(ctx context.Context, args []string, stdin 
 	case "status":
 		return control.status(ctx)
 	case "document":
-		return inspectDesiredDocument(control.options.spec, control.options.schema)
+		return inspectDesiredDocument(control.options.Spec, control.options.Schema)
 	case "reconcile", "apply":
 		return control.complete(ctx, map[string]any{"ok": true}, true)
 	case "split", "remove-application":
@@ -342,7 +343,7 @@ func (control managedControl) command(ctx context.Context, args []string, stdin 
 		}
 		effectiveModesValue := result["effectiveModes"]
 		mode := effectiveModesValue.(map[string]string)[args[1]]
-		return control.complete(ctx, map[string]any{"ok": true, "authority": control.options.spec,
+		return control.complete(ctx, map[string]any{"ok": true, "authority": control.options.Spec,
 			"service": args[1], "requestedMode": args[2], "effectiveMode": mode}, true)
 	}
 	input, inputFile, err := controlInput(args[1], stdin)
