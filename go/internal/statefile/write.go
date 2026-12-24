@@ -30,38 +30,9 @@ func WriteJSON(path string, value any, mode os.FileMode) error {
 	})
 }
 
+// Publish replaces a file that other users may read.
 func Publish(path string, mode os.FileMode, write func(io.Writer) error) error {
-	return publishFile(path, mode, func(file *os.File) error { return write(file) })
-}
-
-func publishFile(path string, mode os.FileMode, write func(*os.File) error) error {
-	parent := filepath.Dir(path)
-	if err := os.MkdirAll(parent, 0o755); err != nil { // #nosec G301 -- the runtime inventory is public
-		return err
-	}
-	file, err := os.CreateTemp(parent, ".nas-v2-*.json")
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	defer os.Remove(file.Name())
-	err = write(file)
-	if err != nil {
-		return err
-	}
-	if err := file.Chmod(mode); err != nil { // #nosec G302 -- caller selects the output policy
-		return err
-	}
-	if err := file.Sync(); err != nil {
-		return err
-	}
-	if err := file.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(file.Name(), path); err != nil {
-		return err
-	}
-	return nascommon.FsyncDirectory(parent)
+	return replace(path, 0o755, mode, write)
 }
 
 func WritePrivate(path string, raw []byte) error {
@@ -69,21 +40,30 @@ func WritePrivate(path string, raw []byte) error {
 }
 
 func Write(path string, raw []byte, mode os.FileMode) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	return replace(path, 0o700, mode, func(file io.Writer) error {
+		_, err := file.Write(raw)
+		return err
+	})
+}
+
+// replace writes a file next to path, syncs it and renames it into place.
+// directory is the mode of a parent that does not exist yet.
+func replace(path string, directory, mode os.FileMode, write func(io.Writer) error) error {
+	parent := filepath.Dir(path)
+	if err := os.MkdirAll(parent, directory); err != nil {
 		return err
 	}
-	file, err := os.CreateTemp(dir, ".nas-v2-reconciled-")
+	file, err := os.CreateTemp(parent, ".nas-v2-")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(file.Name())
-	_, writeErr := file.Write(raw)
-	if err := errors.Join(writeErr, file.Chmod(mode), file.Sync(), file.Close()); err != nil {
+	err = write(file)
+	if err := errors.Join(err, file.Chmod(mode), file.Sync(), file.Close()); err != nil {
 		return err
 	}
 	if err := os.Rename(file.Name(), path); err != nil {
 		return err
 	}
-	return nascommon.FsyncDirectory(dir)
+	return nascommon.FsyncDirectory(parent)
 }
