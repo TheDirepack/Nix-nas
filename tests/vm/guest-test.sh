@@ -482,7 +482,8 @@ fi
 bootstrap_last_change="$(getent shadow akadmin | cut -d: -f3)"
 [[ "$bootstrap_last_change" =~ ^[0-9]+$ && "$bootstrap_last_change" != 0 ]] || \
   fail "the forced first-login password change was not recorded for akadmin"
-systemctl restart nas-bootstrap-administrator.service
+# A restart of the unit would also restart Authentik, which depends on it.
+nas-setup prepare-bootstrap-login
 [[ ! -e "$first_login_issue" && "$(getent shadow akadmin | cut -d: -f3)" == "$bootstrap_last_change" ]] || \
   fail "a later start replaced the password that the owner of akadmin chose"
 pass "the bootstrap Linux credential authenticates and its forced first-login password change succeeds"
