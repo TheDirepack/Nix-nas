@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"io"
 	"net"
@@ -37,7 +38,7 @@ func gate(t *testing.T, script string) *exec.Cmd {
 	return command
 }
 
-func TestItServesTheListenerOfSystemd(t *testing.T) {
+func TestInheritedListener(t *testing.T) {
 	socket := filepath.Join(t.TempDir(), "gate.sock")
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
 	if err != nil {
@@ -56,7 +57,7 @@ func TestItServesTheListenerOfSystemd(t *testing.T) {
 	}
 	defer func() { _ = command.Process.Kill(); _ = command.Wait() }()
 
-	client := &http.Client{Transport: &http.Transport{Dial: func(string, string) (net.Conn, error) { return net.Dial("unix", socket) }}}
+	client := &http.Client{Transport: &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) { return net.Dial("unix", socket) }}}
 	response, err := client.Get("http://nas/cockpit/")
 	if err != nil {
 		t.Fatal(err)

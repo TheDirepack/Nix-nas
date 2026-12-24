@@ -1128,6 +1128,15 @@ func (v *activation) installFile(ctx context.Context, root *os.Root, rootStage s
 		cmdexec.Word("-o"), file.owner, cmdexec.Word("-g"), file.group, cmdexec.Word("--"), src, dst))
 }
 
+// installReady creates the empty marker that ends an installation. It is not part
+// of install, whose loop facts make the prover unreliable for this call.
+//
+// @ requires ctx != nil && acc(a.Inv(), _) && rootStage.IsClean()
+func (a *App) installReady(ctx context.Context, rootStage syspath.Abs) error {
+	return a.root(ctx, cmdexec.Root(cmdexec.Install, cmdexec.Word("-m"), cmdexec.Mode(0o400), cmdexec.Word("-o"), accRoot,
+		cmdexec.Word("-g"), accRoot, syspath.MustAbs("/dev/null"), rootStage.Join(syspath.MustName("ready"))))
+}
+
 // @ requires ctx != nil && acc(v.ro(), _) && acc(v.filesMem(), _) && rootStage.IsClean()
 func (v *activation) install(ctx context.Context, rootStage syspath.Abs) error {
 	// @ unfold acc(v.ro(), _)
@@ -1161,8 +1170,7 @@ func (v *activation) install(ctx context.Context, rootStage syspath.Abs) error {
 	if root != nil {
 		return secret.InstallPrivateFile(nil, "", root, "ready", 0, 0, false)
 	}
-	return a.root(ctx, cmdexec.Root(cmdexec.Install, cmdexec.Word("-m"), cmdexec.Mode(0o400), cmdexec.Word("-o"), accRoot,
-		cmdexec.Word("-g"), accRoot, syspath.MustAbs("/dev/null"), rootStage.Join(syspath.MustName("ready"))))
+	return a.installReady(ctx, rootStage)
 }
 
 // @ requires ctx != nil && acc(a.Inv(), _)

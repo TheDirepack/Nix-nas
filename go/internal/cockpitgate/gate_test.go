@@ -88,7 +88,12 @@ func start(t *testing.T, grace time.Duration) (*idp, string) {
 	idpServer := httptest.NewServer(authentik)
 	t.Cleanup(idpServer.Close)
 
-	root := t.TempDir()
+	// The name of a test would make the path too long for a socket.
+	root, err := os.MkdirTemp("", "gate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
 	tokenFile := filepath.Join(root, "api-token")
 	if err := os.WriteFile(tokenFile, []byte(applianceToken+"\n"), 0o600); err != nil {
 		t.Fatal(err)

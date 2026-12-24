@@ -19,7 +19,7 @@ import (
 // client sends under their names.
 const (
 	UserHeader  = "X-Authentik-Username"
-	TokenHeader = "X-Authentik-Jwt"
+	TokenHeader = "X-Authentik-Jwt" // #nosec G101 -- a header name, not a credential
 )
 
 // Verdict is an answer of Authentik about one sign-in.

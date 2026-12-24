@@ -29,11 +29,8 @@ const (
 	maxJSONInputBytes      = 128 * 1024
 )
 
-var (
-	firstStartOps = []string{"appliance", "first-start", "identity", "runtime", "secrets", "state", "storage", "update"}
-	// protectedRestartConflicts are the operation classes protected-restart admits against.
-	protectedRestartConflicts = []string{"identity", "runtime"}
-)
+// protectedRestartConflicts are the operation classes protected-restart admits against.
+var protectedRestartConflicts = []string{"identity", "runtime"}
 
 // APIError is an expected appliance operation failure. Status is the HTTP
 // status used by the setup API; zero means 400.

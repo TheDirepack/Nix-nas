@@ -107,13 +107,14 @@ func readFirewallTree(root string) (firewallTree, error) {
 			return err
 		}
 		entry := firewallEntry{mode: info.Mode()}
+		//exhaustive:ignore
 		switch entry.mode.Type() {
 		case fs.ModeDir:
 		case fs.ModeSymlink:
 			entry.data, err = os.Readlink(path)
 		case 0:
 			var data []byte
-			data, err = os.ReadFile(path) // #nosec G304 -- walks the configuration directory of firewalld, which only root writes
+			data, err = os.ReadFile(path) // #nosec G304 G122 -- walks the configuration directory of firewalld, which only root writes
 			entry.data = string(data)
 		default:
 			err = fmt.Errorf("%s is not a file of a firewalld configuration", path)
@@ -157,6 +158,7 @@ func (tree firewallTree) write(root string) error {
 	for _, name := range slices.Sorted(maps.Keys(tree)) {
 		entry, path := tree[name], filepath.Join(root, name)
 		var err error
+		//exhaustive:ignore
 		switch entry.mode.Type() {
 		case fs.ModeDir:
 			directories = append(directories, path)

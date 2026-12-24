@@ -237,7 +237,7 @@ func TestStepAndWorkflowLifecycleClearsStaleErrors(t *testing.T) {
 	if journal.value["status"] != "manual-recovery-required" || journal.StepComplete("storage") {
 		t.Fatalf("%v", journal.value)
 	}
-	journal, err = AcknowledgeManualRecovery(path, "setup", "pool checked")
+	_, err = AcknowledgeManualRecovery(path, "setup", "pool checked")
 	must(err)
 	journal, err = Open(path, "setup", "a", nil)
 	must(err)
