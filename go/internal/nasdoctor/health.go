@@ -37,7 +37,7 @@ func (d *Doctor) healthChecks() []Check {
 		checks = append(checks, d.spaceCheck("/boot"))
 	}
 	if d.cfg.Dataset != "" && d.setupAge() > 0 {
-		checks = append(checks, d.datasetCheck())
+		checks = append(checks, d.datasetCheck(), d.encryptionCheck())
 	}
 	return append(checks, d.updateChecks()...)
 }
@@ -99,6 +99,20 @@ func (d *Doctor) poolCheck() Check {
 
 // datasetCheck separates a locked dataset, which is normal after a boot, from
 // one that is missing or not mounted.
+// encryptionCheck says what a stolen disk gives away. The system disk holds the
+// KeePass database, the identities and the logs, and ZFS never encrypts it.
+func (d *Doctor) encryptionCheck() Check {
+	const id = "storage.encryption"
+	out, err := d.output("zfs", "get", "-H", "-o", "value", "encryption", d.cfg.Dataset)
+	switch {
+	case err != nil:
+		return check(id, Indeterminate, "The encryption of the NAS dataset is unknown").detail(err.Error())
+	case out == "off":
+		return check(id, Info, "The NAS dataset is not encrypted: anyone who takes a data disk can read it")
+	}
+	return check(id, OK, "The NAS dataset is encrypted ("+out+"); this does not cover the system disk")
+}
+
 func (d *Doctor) datasetCheck() Check {
 	const id = "storage.dataset"
 	out, err := d.output("zfs", "get", "-H", "-o", "value", "mounted,keystatus", d.cfg.Dataset)
