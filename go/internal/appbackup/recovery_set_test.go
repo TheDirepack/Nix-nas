@@ -2,6 +2,7 @@ package appbackup
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,6 +49,21 @@ func TestRecoverySetDescribesAndChecksTheBackup(t *testing.T) {
 		}
 		return set.Write(output, RecoverySources{System: root, Plan: plan, Inventory: runtime.Inventory, State: runtime.State})
 	}
+
+	contents, err := os.ReadFile(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(os.Remove(plan), create()); err != nil {
+		t.Fatalf("a set before the first apply: %v", err)
+	}
+	if err := errors.Join(os.Mkdir(plan, 0o700), create()); err == nil || !strings.Contains(err.Error(), "plan.json") {
+		t.Fatalf("a plan that cannot be read is not reported: %v", err)
+	}
+	if err := os.Remove(plan); err != nil {
+		t.Fatal(err)
+	}
+	write(plan, string(contents))
 
 	if err := create(); err != nil {
 		t.Fatal(err)

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -169,6 +170,9 @@ func (set *RecoverySet) Write(output string, sources RecoverySources) error {
 		var applied struct{ DesiredRevision string }
 		failures = append(failures, json.Unmarshal(raw, &applied))
 		set.System.DesiredRevision = applied.DesiredRevision
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		// Without an applied state there is no plan. Any other error hides one.
+		failures = append(failures, err)
 	}
 	prepared, _, err := Runtime{State: sources.State}.readState()
 	failures = append(failures, err, set.describe(sources.Inventory, prepared))
