@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
+	"github.com/TheDirepack/Nix-nas/go/internal/editor"
 	"github.com/TheDirepack/Nix-nas/go/internal/generation"
 	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
@@ -118,7 +119,7 @@ func (appliance *observedAppliance) row(t *testing.T, id string) map[string]any 
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, row := range result["services"].([]statusObject) {
+	for _, row := range result["services"].([]editor.Object) {
 		if row["id"] == id {
 			return row
 		}
@@ -136,7 +137,7 @@ func TestEveryExpectedUnitBelongsToAnApplication(t *testing.T) {
 		if row["verified"] != true {
 			t.Errorf("%s has no verified row", id)
 		}
-		for _, unit := range row["units"].([]statusObject) {
+		for _, unit := range row["units"].([]editor.Object) {
 			shown[unit["unit"].(string)] = true
 		}
 	}
@@ -145,7 +146,7 @@ func TestEveryExpectedUnitBelongsToAnApplication(t *testing.T) {
 			t.Errorf("the status hides %s", unit)
 		}
 	}
-	if result["milestones"].(statusObject)["converged"] != milestoneYes {
+	if result["milestones"].(editor.Object)["converged"] != "yes" {
 		t.Errorf("a sleeping application is reported as not converged: %v", result)
 	}
 }
@@ -222,9 +223,9 @@ func TestMilestonesTellApartHowFarAnApplicationGot(t *testing.T) {
 				test.change(appliance)
 			}
 			row := appliance.row(t, test.id)
-			want := statusObject{"published": test.published, "applied": test.applied, "converged": test.converged, "healthy": test.health}
+			want := editor.Object{"published": test.published, "applied": test.applied, "converged": test.converged, "healthy": test.health}
 			problems := strings.Join(row["problems"].([]string), "\n")
-			if got := row["milestones"].(statusObject); !maps.Equal(got, want) {
+			if got := row["milestones"].(editor.Object); !maps.Equal(got, want) {
 				t.Errorf("milestones %v, want %v (%s)", got, want, problems)
 			}
 			if test.problem == "" && problems != "" || !strings.Contains(problems, test.problem) {

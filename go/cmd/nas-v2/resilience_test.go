@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/editor"
 	"github.com/TheDirepack/Nix-nas/go/internal/projection"
 	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
@@ -72,7 +73,7 @@ func TestFailedApplyReportsItsCause(t *testing.T) {
 }
 
 func TestStatusShowsTheContainersOfAComposeApplication(t *testing.T) {
-	row := statusObject{"effectiveMode": "always", "workloadKind": "daemon", "units": []statusObject{
+	row := editor.Object{"effectiveMode": "always", "workloadKind": "daemon", "units": []editor.Object{
 		{"unit": "nas-v2-a.target", "role": "owner"}, {"unit": "nas-v2-a-web.service", "role": "container"},
 	}}
 	enrichServiceStatus(row, map[string]map[string]string{
@@ -82,20 +83,5 @@ func TestStatusShowsTheContainersOfAComposeApplication(t *testing.T) {
 	if row["stateLabel"] != "Failed" {
 		raw, _ := json.Marshal(row)
 		t.Fatalf("a dead container is hidden: %s", raw)
-	}
-}
-
-func TestStatusKeepsTheRowsOfReadableApplications(t *testing.T) {
-	options := splitEditorFixture(t)
-	if err := os.WriteFile(filepath.Join(options.Spec, "beta.yaml"), []byte("services: [\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	result, err := compiledStatus(options.Spec, options.Schema, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	rows := result["services"].([]statusObject)
-	if len(rows) != 1 || rows[0]["id"] != "alpha" || !strings.Contains(result["error"].(string), "beta") {
-		t.Fatalf("%v", result)
 	}
 }

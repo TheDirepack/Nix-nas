@@ -1,4 +1,4 @@
-package main
+package editor
 
 import (
 	"bytes"
@@ -20,7 +20,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
-func inspectDesiredDocument(path, schemaPath string) (map[string]any, error) {
+func Inspect(path, schemaPath string) (map[string]any, error) {
 	snapshot, err := desiredstate.Read(path)
 	if err != nil {
 		return nil, fmt.Errorf("unable to read the desired authority: %w", err)
@@ -64,10 +64,10 @@ func editableDocument(document map[string]any) map[string]any {
 	return document
 }
 
-type statusObject = map[string]any
+type Object = map[string]any
 
-func statusMap(value any) statusObject {
-	result, _ := value.(statusObject)
+func statusMap(value any) Object {
+	result, _ := value.(Object)
 	return result
 }
 
@@ -76,14 +76,14 @@ func statusList(value any) []any {
 	return result
 }
 
-func statusString(value any, fallback string) string {
+func String(value any, fallback string) string {
 	if s, ok := value.(string); ok {
 		return s
 	}
 	return fallback
 }
 
-func desiredMode(service statusObject) string {
+func desiredMode(service Object) string {
 	if service["enabled"] == false {
 		return "off"
 	}
@@ -93,7 +93,7 @@ func desiredMode(service statusObject) string {
 	return "always"
 }
 
-func allowedModes(service statusObject) []string {
+func allowedModes(service Object) []string {
 	workload := statusMap(service["workload"])
 	idleSecondsValue := workload["idleSeconds"]
 	idle, ok := idleSecondsValue.(json.Number)
@@ -106,7 +106,7 @@ func allowedModes(service statusObject) []string {
 }
 
 func subsetEqual(actual, desired any) bool {
-	if expected, ok := desired.(statusObject); ok {
+	if expected, ok := desired.(Object); ok {
 		provided := statusMap(actual)
 		if provided == nil {
 			return false
@@ -122,13 +122,13 @@ func subsetEqual(actual, desired any) bool {
 	return reflect.DeepEqual(actual, desired)
 }
 
-func nativeOwnerUnit(id string, runtime, workload statusObject) string {
+func nativeOwnerUnit(id string, runtime, workload Object) string {
 	if workload["kind"] == "session" {
 		return "nas-v2-session-" + id + ".target"
 	}
 	switch runtime["type"] {
 	case "systemd":
-		return statusString(runtime["unit"], "")
+		return String(runtime["unit"], "")
 	case "compose":
 		return "nas-v2-" + id + ".target"
 	default:
@@ -138,7 +138,7 @@ func nativeOwnerUnit(id string, runtime, workload statusObject) string {
 
 // withoutDevices drops the GPU requests, which the compiler replaces by the
 // devices of this appliance.
-func withoutDevices(service statusObject) statusObject {
+func withoutDevices(service Object) Object {
 	result := maps.Clone(service)
 	if resources := maps.Clone(statusMap(service["resources"])); resources != nil {
 		delete(resources, "accelerators")
@@ -147,7 +147,7 @@ func withoutDevices(service statusObject) statusObject {
 	return result
 }
 
-func serviceStatusUnits(id string, desired, active, metadata statusObject) []statusObject {
+func serviceStatusUnits(id string, desired, active, metadata Object) []Object {
 	if active == nil || !subsetEqual(active, withoutDevices(desired)) || metadata == nil {
 		return nil
 	}
@@ -157,28 +157,28 @@ func serviceStatusUnits(id string, desired, active, metadata statusObject) []sta
 		metadata["type"] != runtime["type"] || metadata["managed"] != active["managed"] {
 		return nil
 	}
-	units := []statusObject{{"unit": owner, "role": roleOwner}}
+	units := []Object{{"unit": owner, "role": RoleOwner}}
 	if workload["kind"] == "job" {
 		for index := range statusList(workload["schedules"]) {
-			units = append(units, statusObject{"unit": fmt.Sprintf("nas-v2-timer-%s-%d.timer", id, index), "role": roleSchedule})
+			units = append(units, Object{"unit": fmt.Sprintf("nas-v2-timer-%s-%d.timer", id, index), "role": roleSchedule})
 		}
 	}
 	if desiredMode(active) == "on-demand" {
 		for _, route := range slices.Sorted(maps.Keys(statusMap(active["routes"]))) {
 			if name, err := appmodel.ActivationName(id, route); err == nil {
-				units = append(units, statusObject{"unit": "nas-v2-activate-" + name + ".socket", "role": roleActivation})
+				units = append(units, Object{"unit": "nas-v2-activate-" + name + ".socket", "role": RoleActivation})
 			}
 		}
 	}
 	if active["readiness"] != nil {
-		units = append(units, statusObject{"unit": appmodel.ReadinessUnit(id), "role": roleReadiness})
+		units = append(units, Object{"unit": appmodel.ReadinessUnit(id), "role": RoleReadiness})
 	}
 	return units
 }
 
-// readEffective returns the generated state at path and the revision of the
+// ReadEffective returns the generated state at path and the revision of the
 // desired state that it was compiled from, or nothing if it is not readable.
-func readEffective(path string) (statusObject, string) {
+func ReadEffective(path string) (Object, string) {
 	if path == "" {
 		return nil, ""
 	}
@@ -187,16 +187,16 @@ func readEffective(path string) (statusObject, string) {
 		return nil, ""
 	}
 	defer file.Close()
-	var value statusObject
+	var value Object
 	decoder := json.NewDecoder(io.LimitReader(file, 64<<20))
 	decoder.UseNumber()
 	if decoder.Decode(&value) != nil || decoder.Decode(new(any)) != io.EOF || value["schemaVersion"] != json.Number("3") {
 		return nil, ""
 	}
-	return value, statusString(statusMap(value["provenance"])["desiredSha256"], "")
+	return value, String(statusMap(value["provenance"])["desiredSha256"], "")
 }
 
-func effectiveStatus(value, desiredServices statusObject) (statusObject, statusObject) {
+func effectiveStatus(value, desiredServices Object) (Object, Object) {
 	services := statusMap(value["services"])
 	runtimes := statusMap(statusMap(value["derived"])["runtime"])
 	want := slices.Sorted(maps.Keys(desiredServices))
@@ -206,7 +206,7 @@ func effectiveStatus(value, desiredServices statusObject) (statusObject, statusO
 	return services, runtimes
 }
 
-func compiledStatus(path, schemaPath, effectivePath string) (map[string]any, error) {
+func Status(path, schemaPath, effectivePath string) (map[string]any, error) {
 	snapshot, err := desiredstate.Read(path)
 	if err != nil {
 		return nil, fmt.Errorf("unable to read the desired authority: %w", err)
@@ -245,18 +245,18 @@ func compiledStatus(path, schemaPath, effectivePath string) (map[string]any, err
 	if err != nil {
 		return nil, err
 	}
-	var expected statusObject
+	var expected Object
 	decoder := json.NewDecoder(bytes.NewReader(converted))
 	decoder.UseNumber()
 	if err := decoder.Decode(&expected); err != nil {
 		return nil, err
 	}
-	generated, published := readEffective(effectivePath)
-	var active, runtime statusObject
+	generated, published := ReadEffective(effectivePath)
+	var active, runtime Object
 	if published == snapshot.Revision() {
 		active, runtime = effectiveStatus(generated, expected)
 	}
-	rows := []statusObject{}
+	rows := []Object{}
 	for _, id := range slices.Sorted(maps.Keys(services)) {
 		service, running := statusMap(services[id]), statusMap(active[id])
 		units := serviceStatusUnits(id, statusMap(expected[id]), running, statusMap(runtime[id]))
@@ -269,11 +269,11 @@ func compiledStatus(path, schemaPath, effectivePath string) (map[string]any, err
 			enabled = running["enabled"] == true
 			workload = statusMap(running["workload"])
 		} else {
-			units = []statusObject{}
+			units = []Object{}
 		}
-		rows = append(rows, statusObject{
-			"id": id, "label": statusString(service["name"], id),
-			"description": statusString(service["description"], ""), "requestedMode": desiredMode(service),
+		rows = append(rows, Object{
+			"id": id, "label": String(service["name"], id),
+			"description": String(service["description"], ""), "requestedMode": desiredMode(service),
 			"effectiveMode": mode, "effective": enabled, "available": verified, "runtimeAvailable": verified,
 			"verified": verified, "managed": service["managed"] != false, "workloadKind": workload["kind"],
 			"allowedModes": allowedModes(service), "idleSeconds": workload["idleSeconds"], "units": units,
@@ -286,3 +286,12 @@ func compiledStatus(path, schemaPath, effectivePath string) (map[string]any, err
 	}
 	return result, nil
 }
+
+// The units of an application by what they do for it.
+const (
+	RoleOwner      = "owner"
+	roleSchedule   = "schedule"
+	RoleContainer  = "container"
+	RoleActivation = "activation"
+	RoleReadiness  = "readiness"
+)

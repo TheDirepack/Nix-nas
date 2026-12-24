@@ -19,6 +19,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/authentik"
 	"github.com/TheDirepack/Nix-nas/go/internal/compiler"
+	"github.com/TheDirepack/Nix-nas/go/internal/editor"
 	"github.com/TheDirepack/Nix-nas/go/internal/generation"
 	"github.com/TheDirepack/Nix-nas/go/internal/history"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
@@ -130,11 +131,11 @@ func controlStateLabel(states []string, unavailable, running bool, mode, kind st
 	}
 }
 
-func enrichServiceStatus(row statusObject, states map[string]map[string]string, at string) {
-	mode := statusString(row["effectiveMode"], "")
-	kind := statusString(row["workloadKind"], "")
+func enrichServiceStatus(row editor.Object, states map[string]map[string]string, at string) {
+	mode := editor.String(row["effectiveMode"], "")
+	kind := editor.String(row["workloadKind"], "")
 	unitsValue := row["units"]
-	units := unitsValue.([]statusObject)
+	units := unitsValue.([]editor.Object)
 	var phases []string
 	var unavailable, running bool
 	for _, unit := range units {
@@ -152,18 +153,18 @@ func enrichServiceStatus(row statusObject, states map[string]map[string]string, 
 		}
 		loadFailed := load == "not-found" || load == "error" || load == "bad-setting"
 		active := phase == "active" && !loadFailed
-		if unit["role"] == roleReadiness {
+		if unit["role"] == editor.RoleReadiness {
 			// The result of the gate is the health answer, not the state.
 			loadFailed = false
 		}
 		unavailable = unavailable || loadFailed || (mode == "on-demand" && load == "masked" && phase == "inactive")
-		running = running || active && unit["role"] == roleOwner
+		running = running || active && unit["role"] == editor.RoleOwner
 		unit["active"], unit["loadState"], unit["activeState"], unit["subState"] = active, load, phase, sub
 		unit["memoryBytes"] = nil
 		if memory, err := strconv.ParseUint(state["MemoryCurrent"], 10, 64); err == nil && memory != math.MaxUint64 {
 			unit["memoryBytes"] = memory
 		}
-		if unit["role"] != roleReadiness && unit["role"] != roleActivation {
+		if unit["role"] != editor.RoleReadiness && unit["role"] != editor.RoleActivation {
 			phases = append(phases, phase)
 		}
 	}
@@ -176,28 +177,28 @@ func enrichServiceStatus(row statusObject, states map[string]map[string]string, 
 }
 
 func (control managedControl) status(ctx context.Context) (map[string]any, error) {
-	result, err := compiledStatus(control.options.Spec, control.options.Schema, control.effective)
+	result, err := editor.Status(control.options.Spec, control.options.Schema, control.effective)
 	if err != nil {
 		return nil, err
 	}
 	servicesValue := result["services"]
-	rows := servicesValue.([]statusObject)
+	rows := servicesValue.([]editor.Object)
 	var applied unitplan.State
 	if _, err := statefile.Decode(control.reconciled, false, &applied); err != nil {
 		return nil, err
 	}
 	for _, row := range rows {
-		id := statusString(row["id"], "")
+		id := editor.String(row["id"], "")
 		if reason := applied.Skipped[id]; reason != "" {
 			row["skipped"] = reason
 		}
-		rowUnits, _ := row["units"].([]statusObject)
+		rowUnits, _ := row["units"].([]editor.Object)
 		if len(rowUnits) == 0 {
 			continue
 		}
 		// The target of a Compose application stays active without its containers.
-		for _, unit := range applied.Members[statusString(rowUnits[0]["unit"], "")] {
-			rowUnits = append(rowUnits, statusObject{"unit": unit, "role": roleContainer})
+		for _, unit := range applied.Members[editor.String(rowUnits[0]["unit"], "")] {
+			rowUnits = append(rowUnits, editor.Object{"unit": unit, "role": editor.RoleContainer})
 		}
 		row["units"] = rowUnits
 	}
@@ -205,7 +206,7 @@ func (control managedControl) status(ctx context.Context) (map[string]any, error
 	seen := map[string]bool{}
 	for _, row := range rows {
 		unitsValue := row["units"]
-		rowUnits := unitsValue.([]statusObject)
+		rowUnits := unitsValue.([]editor.Object)
 		for _, unit := range rowUnits {
 			unitValue := unit["unit"]
 			name := unitValue.(string)
@@ -230,7 +231,7 @@ func (control managedControl) status(ctx context.Context) (map[string]any, error
 	revisionsValue := result["revisions"]
 	revisions := revisionsValue.(map[string]any)
 	appliedLink := filepath.Join(filepath.Dir(control.effective), generation.AppliedLink)
-	_, appliedRevision := readEffective(filepath.Join(appliedLink, filepath.Base(control.effective)))
+	_, appliedRevision := editor.ReadEffective(filepath.Join(appliedLink, filepath.Base(control.effective)))
 	revisions["applied"] = history.NullRevision(appliedRevision)
 	checkTime := time.Now().UTC().Format(time.RFC3339Nano)
 	for _, row := range rows {
@@ -285,7 +286,7 @@ func (control managedControl) complete(ctx context.Context, result map[string]an
 		if reason := control.failure(ctx); reason != "" {
 			err = errors.New(reason)
 		}
-		return nil, uncertainError{fmt.Errorf("applying the desired state failed, so the appliance returns to the last one that worked: %w", err)}
+		return nil, editor.UncertainError{Err: fmt.Errorf("applying the desired state failed, so the appliance returns to the last one that worked: %w", err)}
 	}
 	if observe {
 		status, err := control.status(ctx)
@@ -322,23 +323,23 @@ func (control managedControl) command(ctx context.Context, args []string, stdin 
 	case "status":
 		return control.status(ctx)
 	case "document":
-		return inspectDesiredDocument(control.options.Spec, control.options.Schema)
+		return editor.Inspect(control.options.Spec, control.options.Schema)
 	case "reconcile", "apply":
 		return control.complete(ctx, map[string]any{"ok": true}, true)
 	case "split", "remove-application":
 		var result map[string]any
 		var err error
 		if action == "split" {
-			result, err = splitDesiredState(control.options, args[1])
+			result, err = editor.Split(control.options, args[1])
 		} else {
-			result, err = removeDesiredApplication(control.options, args[1], args[2])
+			result, err = editor.RemoveApplication(control.options, args[1], args[2])
 		}
 		if err != nil {
 			return nil, err
 		}
 		return control.complete(ctx, result, false)
 	case "set":
-		result, err := editDesiredModes(map[string]string{args[1]: args[2]}, control.options)
+		result, err := editor.EditModes(map[string]string{args[1]: args[2]}, control.options)
 		if err != nil {
 			return nil, err
 		}
@@ -354,18 +355,18 @@ func (control managedControl) command(ctx context.Context, args []string, stdin 
 	if inputFile != nil {
 		defer inputFile.Close()
 	}
-	request := documentInput{revision: args[2], json: strings.HasSuffix(action, "-json-document")}
+	request := editor.Input{Revision: args[2], JSON: strings.HasSuffix(action, "-json-document")}
 	if len(args) == 4 {
-		request.application = args[3]
+		request.Application = args[3]
 	}
 	if strings.HasPrefix(action, "review-") {
-		change, err := replacement(input, control.options, request)
+		change, err := editor.Replacement(input, control.options, request)
 		if err != nil {
 			return nil, err
 		}
-		return reviewDesiredChange(control.options, request.revision, change)
+		return editor.Review(control.options, request.Revision, change)
 	}
-	result, err := replaceDesiredInput(input, control.options, request)
+	result, err := editor.Replace(input, control.options, request)
 	if err != nil {
 		return nil, err
 	}
@@ -428,7 +429,7 @@ func runManagedControl(ctx context.Context, args []string, input io.Reader, stdo
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "nas-managed-services-control: %v\n", err)
-		if errors.As(err, new(uncertainError)) {
+		if errors.As(err, new(editor.UncertainError)) {
 			return 3
 		}
 		return 1
