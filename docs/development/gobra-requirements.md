@@ -1,6 +1,6 @@
 # Gobra verification requirements
 
-This document specifies what the Gobra phase must prove about the Go control plane in `go/`, what it may trust, and how the work is split. The verifier setup, including the pinned image and module configuration, is described in [testing.md](testing.md#gobra-verification). Statements marked *probe* were checked against the pinned Gobra v26.09 image while this document was written.
+This document specifies what Gobra must prove about the Go control plane in `go/` and what it may trust. The verifier setup, including the pinned image and module configuration, is described in [testing.md](testing.md#gobra-verification). Statements marked *probe* were checked against the pinned Gobra v26.09 image while this document was written.
 
 Terms used below:
 
@@ -56,9 +56,9 @@ The invariants are quoted from [invariants.md](invariants.md) by heading and bul
 
 Each row names the protected boundary, the code, the property in Gobra terms, and what it trusts. Stub references use `pkg.Func` (§4). Assumptions `A-n` are listed in §4.3. Tiers are defined in §3. "Ghost" means spec-only state that is erased at compile time.
 
-The tiers describe required coverage. Every package with a `gobra.json` (§3.1) is verified in CI, and every one of them has deliberate-violation controls in `scripts/gobra-controls/` (§8). A negative run fails when a verified file that states a postcondition has no control, so a postcondition cannot be weakened unnoticed; the controls cover the listed mutations, not every clause. Requirement rows with no control are listed in §8.11, each with its reason. Caller and runtime evidence that the register marks as open (§7.1) is not an accepted proof result.
+The tiers describe required coverage. Every package with a `gobra.json` (§3.1) is verified in CI, and every one of them has deliberate-violation controls in `scripts/gobra-controls/`. A negative run fails when a verified file that states a postcondition has no control, so a postcondition cannot be weakened unnoticed; the controls cover the listed mutations, not every clause. Requirement rows with no control are listed in §7, each with its reason. Caller and runtime evidence that the register marks as open (§6.1) is not an accepted proof result.
 
-### 2.1 Path authority: `syspath` (group G2)
+### 2.1 Path authority: `syspath`
 
 | ID | Protects | Code | Property | Trusts | Tier |
 |---|---|---|---|---|---|
@@ -69,7 +69,7 @@ The tiers describe required coverage. Every package with a `gobra.json` (§3.1) 
 | GOBRA-PATH-06 | clean relative path | `NewRel` | `(err == nil) == RelSpec(s)`: nonempty, no leading, trailing or doubled `/`, no `.` or `..` component, no control character, so joining it below a directory never names that directory or anything outside it | none | A |
 | GOBRA-PATH-05 | transaction disjointness | `Abs.Overlaps` | `pure`, `opaque`; `a == b ==> Overlaps`; either side `"/"` `==> Overlaps`; the lemma `OverlapsExact` states the exact characterisation `Overlaps(a, b) == (a == b \|\| a.IsRoot() \|\| b.IsRoot() \|\| AncestorSpec(b, a) \|\| AncestorSpec(a, b))`, where `AncestorSpec(p, s)` is a byte prefix of `s` ending at a component boundary (`s[len(p)] == '/'`); symmetry (`OverlapsSymmetric`) follows from it. The prefix test is the recursive pure `prefixFrom`, proved equal to the byte-wise definition by induction (`prefixFromSpec`), so `strings.HasPrefix` is no longer trusted | none | A |
 
-### 2.2 Secret values: `secret`, `lineio`, `hardening` (group G1)
+### 2.2 Secret values: `secret`, `lineio`, `hardening`
 
 | ID | Protects | Code | Property | Trusts | Tier |
 |---|---|---|---|---|---|
@@ -92,9 +92,9 @@ The tiers describe required coverage. Every package with a `gobra.json` (§3.1) 
 | GOBRA-LINE-03 | bounded non-secret line | `Stdin.PlainLine` | performs at most 1025 calls to the byte reader; `err == nil ==> 1 <= len <= 1024`, no byte `< 0x20` or `0x7f`, `utf8.ValidString(res)` (A-13) | `utf8.ValidString` (A-13) | A |
 | GOBRA-LINE-04 | echo restoration attempted | `Stdin.Prompt`, `Stdin.IsTerminal` | after disabling echo, `Prompt` requests restoration even when the read fails. On restoration failure it destroys the line and returns the ioctl error together with any read error. The kernel contract does not model terminal state. | `unix.IoctlGetTermios/IoctlSetTermios`, `io.WriteString` | A |
 | GOBRA-HARD-01 | core dumps disabled | `DisableDumps` | `err == nil ==>` `Setrlimit(RLIMIT_CORE, &Rlimit{0, 0})` and `Prctl(PR_SET_DUMPABLE, 0, …)` both returned nil | `unix.Setrlimit/Prctl`, `errors.Join` | A |
-| GOBRA-HARD-02 | dumps disabled **before** secret input | `DisableDumps`; `lineio.Stdin.Line/Prompt`; mains of `nas-secrets`, `nas-zfs`, `nas-setup-storage`, `nas-unlock-api`; `nas-cockpit-api` `parseFirstStart` | abstract ghost predicate `hardening.DumpsDisabled()` produced only by `DisableDumps` on success. `Line` and `Prompt` require `acc(DumpsDisabled(), _)`, so every caller chain must obtain it first (carried in an `App`/`Stdin` invariant or a ghost parameter) | none beyond HARD-01 | B |
+| GOBRA-HARD-02 | dumps disabled **before** secret input | `DisableDumps`; `lineio.Stdin.Line/Prompt`; mains of `nas-secrets`, `nas-zfs`, `nas-setup-storage`, `nas-unlock-api` | abstract ghost predicate `hardening.DumpsDisabled()` produced only by `DisableDumps` on success. `Line` and `Prompt` require `acc(DumpsDisabled(), _)`, so every caller chain must obtain it first (carried in an `App`/`Stdin` invariant or a ghost parameter) | none beyond HARD-01 | B |
 
-### 2.3 Command construction: `cmdexec`, `keepass`, `config` (group G2)
+### 2.3 Command construction: `cmdexec`, `keepass`, `config`
 
 | ID | Protects | Code | Property | Trusts | Tier |
 |---|---|---|---|---|---|
@@ -110,7 +110,7 @@ The tiers describe required coverage. Every package with a `gobra.json` (§3.1) 
 | GOBRA-KP-05 | fail-closed reads and removal | `Session.Get/GetOptional/Has/Remove/Store` | `Get` `err == nil ==> !value.Empty()`, and the captured value is destroyed on failure; `Has` matches whole lines only; `Remove` on an absent entry runs no `rm`; `Store` selects `edit` iff `Has` returned true | `bytes.Split` | A |
 | GOBRA-CFG-01 | validated non-secret settings | `config.Parse`, `newEmail` | `err == nil ==>` `res != nil`; every `syspath.Abs` field is non-zero; `KeyFile == nil \|\| !KeyFile.IsZero()`; `ProtectedTarget` came from `NewTarget`; `AuthentikReadyURL.Scheme == "http" && Host != "" && User == nil`; the bootstrap email has no space, control character, quote or backslash, so it cannot leave its quotes in the environment file. The `abs` closure is refactored (R4). JSON decoding is opaque, so properties hold for any decoded value | `json.Decoder` (opaque), `url.Parse` (opaque) | A |
 
-### 2.4 Filesystem authority and transactions: `hostfs`, `txn`, `stateio`, `v2apply` (group G3)
+### 2.4 Filesystem authority and transactions: `hostfs`, `txn`, `stateio`, `v2apply`
 
 | ID | Protects | Code | Property | Trusts | Tier |
 |---|---|---|---|---|---|
@@ -172,7 +172,7 @@ The tiers describe required coverage. Every package with a `gobra.json` (§3.1) 
 | GOBRA-V2-20 | Caddyfile values | `v2request.QuoteCaddy`, used for every quoted token in `caddy.go` | the result is one quoted token and `CaddyReads` holds: Caddy takes exactly the given value and then meets the closing mark at the end. A value holding both a backslash and a backquote is refused. | `CaddyReads` models `lexer.next` in Caddy v2.10. Placeholders inside the value are GOBRA-V2-15. | A |
 | GOBRA-V2-21 | Caddyfile addresses and header names | `v2request.SafeCaddyWord`, `v2request.SafeHeaderName`, used by `caddy.go` and `apply_projection.go` | `SafeCaddyWord` accepts exactly nonempty printable ASCII without quotes, backslash, `#` or braces. `SafeHeaderName` accepts exactly a letter or digit followed by letters, digits, `-`, `_` and `.`, so no name carries a header operator (`+`, `-`, `?`, `>`) or opens a quoted token. | none | A |
 
-### 2.5 Unlock API, Cockpit dispatcher and setup (group G5)
+### 2.5 Unlock API, Cockpit dispatcher and setup
 
 | ID | Protects | Code | Property | Trusts | Tier |
 |---|---|---|---|---|---|
@@ -189,8 +189,8 @@ The tiers describe required coverage. Every package with a `gobra.json` (§3.1) 
 | GOBRA-UNL-11 | service start-up | `cmd/nas-unlock-api` `run`, `policy.go` | before `net.Listen`: flags parsed, no positional args, the socket passes `NewAbs`, `requireRoot` (euid 0) succeeded; `allowedUIDs` ⊆ {0, the uid of `NAS_CADDY_USER`}; socket mode `0660`. The job uses `only_files_with_header` to exclude `policy_blackbox.go` (§5.3) | `os.*`, `user.Lookup`; signal goroutine trusted | B |
 | GOBRA-UNL-12 | activation request dispatch (#259) | `activationRoute`, `Server.activate` | activation requires a POST to the exact activation path with an empty query. The handler call must discharge that precondition. | Go HTTP request parsing. The browser form and CSP are covered separately by CI. | A |
 | GOBRA-CKP-01 | fixed action allow-list | `cli` | `uid != 0 ==> 1` before any parse or run (help excepted); unknown action gives 2; `run` is invoked only with a name from `actions` and positional args validated by `actionArgs` | map pkg invariant; closure spec for `parse`, else a trusted wrapper | B |
-| GOBRA-CKP-02 | argument validation | `actionArgs` | for non-`serve` actions, no `-`-prefixed arg except `-` and the first `--`; arity equals the declared arity; `managed-service` mode ∈ {off, on-demand, always}; `serve` accepts only `--socket-path` | `strings.Cut/HasPrefix`, `slices.Index/Clone` | A |
-| GOBRA-CKP-03 | typed payloads | `parseOperation`, `parseReconcile`, `parseFirstStart`, `requiredString` | operation allow-lists are exactly {status, diff, log} and {preview, sync, apply}; `parseFirstStart` calls `DisableDumps` before `readObject` (HARD-02); password `<= 4096` runes with no NUL, CR or LF; `planDigest` is 64 characters of `[0-9a-f]`; devices: `<= 256` items, unique, nonempty, `<= 256` runes, no NUL; flags are exactly `true`/`false` | `json.*` (opaque), `utf8.RuneCountInString` | A |
+| GOBRA-CKP-02 | argument validation | `actionArgs` | for non-`serve` actions, no `-`-prefixed arg except `-` and the first `--`; arity equals the declared arity; `serve` accepts only `--socket-path` | `strings.Cut/HasPrefix`, `slices.Index/Clone` | A |
+| GOBRA-CKP-03 | typed payloads | `parseOperation`, `parseReconcile` | operation allow-lists are exactly {status, diff, log} and {preview, sync, apply} | `json.*` (opaque), `utf8.RuneCountInString` | A |
 | GOBRA-CKP-04 | JSON size | `readObject` | input `<= 128 KiB` | none | B |
 | GOBRA-CKP-05 | native worker dispatch | `runWorker`, `execute` | the accepted action and payload select the corresponding native handler. Each handler receives validated worker types before effects occur. | validation constructors; in-process worker currently trusted | B |
 | GOBRA-CKP-06 | values of the Cockpit API | constructors in `cockpitapi/ids.go` | a job ID, plan digest or capability is exactly 24, 64 or 48 lowercase hex digits; a service ID or action name satisfies `routerule.IDSpec` (or is `protected-restart`); the operation sets are exact; a note or device is nonempty without NUL; every value is returned unchanged | `unicode/utf8` for the length in characters | A |
@@ -222,9 +222,8 @@ The tiers describe required coverage. Every package with a `gobra.json` (§3.1) 
 | GOBRA-IDN-11 | groups, providers, applications, outposts | `Read.ApproveGroup/Provider/Application/Outpost` | a group name is a role or the administrators group and only the administrators group is a superuser group; a provider or application is one of the three fixed launcher objects; only the embedded outpost is updated | fixed names only: these approvals claim no live-state freshness | A |
 | GOBRA-IDN-12 | Syncthing mutations | `Read.ApprovePutFolder/PutDevice/DeleteFolder/DeleteDevice/Restart` | a put needs a managed folder or valid device ID and never replaces an object that exists without being owned; a delete needs `MayDelete` (owned, existing and no longer desired); a restart needs a pending configuration change | `identity` reads the live objects before each put and delete | A |
 | GOBRA-IDN-13 | the HTTP clients accept only approvals | `identity.AuthentikClient`, `SyncthingClient` write methods | every mutating method takes an `*identityplan.Approval` and sends exactly the request its target describes; the zero target and a used or foreign approval send nothing | not Gobra: `identity` is outside what Gobra translates (closures, maps, generics), so this is the Go type checker plus `TestOnlyApprovedWritesReachTheHTTPClients` and the approval tests | C-20 |
-| C-21 | SEC-06 six distinct characters; LINE-01 "a successful read consumed exactly one byte" and LINE-02 on the methods `ReadByte` and `ExpectEOF` | the distinct count needs the rune value of `utf8.DecodeRune`, which the stub does not define, and a model of `os.File.Read`; `requireEOF` carries the LINE-02 contract and `ExpectEOF` is a one-line delegation | `TestStrengthFloor`, `TestStdinReadsOneByte`, lineio tests |
 
-### 2.6 Secret activation and remaining entry points (G4; ZFS/storage in G2)
+### 2.6 Secret activation and remaining entry points
 
 | ID | Protects | Code | Property | Trusts | Tier |
 |---|---|---|---|---|---|
@@ -251,8 +250,7 @@ The tiers describe required coverage. Every package with a `gobra.json` (§3.1) 
 | GOBRA-STO-04 | input bounds and order | `readPlan`, `readDisk`, `choice`, `number`, `execute`, `run` | the plan is plain lines, at most 64 devices and 1024 bytes a line; numbers are canonical decimals in range; argv and euid 0 are checked, then `DisableDumps`, before any stdin read | HARD-02, LINE-03 | A |
 | GOBRA-STO-05 | meaning of a device check | `verifyDevices`, `verifyDisk`, `observe` | the evidence for each disk requires a descriptor opened with `O_EXCL`, whose file is a block device, whose kernel device number is the reviewed one, that is writable, and whose whole identity equals the reviewed one | A-12; `os.Readlink` and `os.ReadFile` on sysfs | A |
 
-**Counts:** 98 tier-A and 24 tier-B requirements; 21 tier-C exclusions (§3.2).
-### 2.7 Privileged-operation admission: `oplockrule`, `opjournalrule` (group G3)
+### 2.7 Privileged-operation admission: `oplockrule`, `opjournalrule`
 
 | ID | Protects | Code | Property | Trusts | Tier |
 |---|---|---|---|---|---|
@@ -269,14 +267,14 @@ The tiers describe required coverage. Every package with a `gobra.json` (§3.1) 
 
 Not verified: the flock, the owner-record file, `exec.Cmd` and the journal's JSON maps and persistence; step state writes in `opjournal` (`StartStep`, `CompleteStep`, `FailStep`) are unconditional map updates with no legality check, so they have no decision to verify.
 
-### 2.8 V2 policy compilation: `v2policy`, `v2service` (group G3)
+### 2.8 V2 policy compilation: `v2policy`, `v2service`
 
 `internal/v2spec` gathers facts from the validated document and acts only on the `v2policy` (names: host paths, route paths, references) and `v2service` (service shape: storage, runtime, listeners, networks, GPUs, dependencies) verdicts, keeping its `policyError` codes and messages. Every verdict below is a pure function proved equal to its `*Spec` predicate; the first failing condition names the verdict, in the order the compiler used before the rules moved.
 
 | ID | Protects | Code | Property | Trusts | Tier |
 |---|---|---|---|---|---|
 | GOBRA-V2P-01 | host paths a service may name | `v2policy.Path`, `Beneath`, `Contained`; `v2spec.absolutePath`, `beneath`, `checkHostPath` | `Path == PathSpec(value)`: a control byte is `PathControl`, a path not starting with `/` is `PathRelative`, and every other path syspath refuses is `PathUnclean`; `PathOK` means `syspath.CleanSpec`. `Beneath == BeneathSpec(root, path)` for a clean root (`requires syspath.CleanSpec(root)`; `Contained` carries the same precondition): `path` is `root` or continues it at a `/`, so `/a/bc` is not below `/a/b`. `Contained == PathOK` implies a clean path (no empty, `.` or `..` component, so no traversal; `!HasDotSegmentSpec`) that is below the root; control, relative and unclean are reported before `PathOutside` | `syspath.NewAbs` (verified); symlink resolution (`ResolveExisting`, `symlink-escape`) is unverified filesystem code | A |
-| GOBRA-V2P-02 | storage resources and attachments | `v2service.Resource`, `Attach`, `CredentialFile`, `ComposeTarget`; `v2spec.validateResources`, `validateAttachments` | `Resource == ResourceSpec(...)`: `user` and `instance` scoped storage names `{user}` or `{instance}` in its template (`storage-template`), cache and ephemeral state is never backed up, and ZFS snapshot consistency needs a dataset. `Attach == AttachSpec(...)`: `AttachOK` implies the mount target is not among the service's earlier targets (`storage-conflict`), a Compose attachment names its service and a VM attachment its virtiofs tag (`vm-storage`); a file credential needs a mount path (`credential-attachment`) | the mount list is the order of declaration; cross-service overlap of resource paths is not a rule of the compiler (see §7.1) | A |
+| GOBRA-V2P-02 | storage resources and attachments | `v2service.Resource`, `Attach`, `CredentialFile`, `ComposeTarget`; `v2spec.validateResources`, `validateAttachments` | `Resource == ResourceSpec(...)`: `user` and `instance` scoped storage names `{user}` or `{instance}` in its template (`storage-template`), cache and ephemeral state is never backed up, and ZFS snapshot consistency needs a dataset. `Attach == AttachSpec(...)`: `AttachOK` implies the mount target is not among the service's earlier targets (`storage-conflict`), a Compose attachment names its service and a VM attachment its virtiofs tag (`vm-storage`); a file credential needs a mount path (`credential-attachment`) | the mount list is the order of declaration; cross-service overlap of resource paths is not a rule of the compiler (see §6.1) | A |
 | GOBRA-V2P-03 | runtime, workload and unit shape | `v2service.PythonIdentity`, `Unit`, `Workload`; `v2spec.validateRuntime`, `validateWorkload` | `PythonIdentity`: a Python application never runs as user or group 0, and one that writes host storage runs as a user of its own (`runtime-identity`); `Unit` is exact (see V2P-12); `Workload == WorkloadSpec(...)`: the kind is `daemon`, `job` or `session` and any other kind is `WorkloadKind` (`workload-kind`), an on-demand daemon needs `idleSeconds` and no daemon has schedules, a job has no activation or idle field, and a session has no lifecycle field and runs as direct OCI (`runtime-session`) | `syspath.NewUnit` | A |
 | GOBRA-V2P-04 | listener ports | `v2service.Listener`; `v2spec.registerListener` | `Listener == ListenerSpec(...)` and requires ordered port bounds in 1..65535 and equal bounds for a single port (`listener-range`); only TCP and UDP are accepted (`listener-protocol`); only a single port may be remapped to a target port (`listener-target-port`); `ListenerOK` implies that no port from first to last satisfies `firewallrule.ManagementSpec` on that protocol (`listener-reserved`, through `firewallrule.ClaimsManagement`) | the JSON schema also bounds ports and selects the protocol; `portNumber` converts decoded numbers | A |
 | GOBRA-V2P-05 | network isolation | `v2service.Network`, `ManagedBridge`, `ProfileVLAN`; `v2spec.validateServicePolicy` | `Network == NetworkSpec(...)`: a service names a profile or carries its own network, never both, and the profile exists; `NetworkOK` implies that a VLAN needs `isolated` on a managed OCI, Python, Quadlet or Compose runtime, that an isolated session exposes no route or listener, and that every other isolated service runs on a managed bridged runtime. A profile VLAN needs `isolated` | `normalize.go` supplies the default modes | A |
@@ -285,8 +283,8 @@ Not verified: the flock, the owner-record file, `exec.Cmd` and the journal's JSO
 | GOBRA-V2P-08 | route registry | `v2policy.Register`; `v2spec.registerRoute` | `Register == RegisterSpec(...)`: the same path twice is `route-conflict`; admission preserves `RegistryInv` (a site holds each path once). `Appliance == ApplianceSpec`: no application route may take `/`, sign-in, setup, settings or unlock paths of the main site | the registry is a map keyed by canonical path, one per site and per hostname | A |
 | GOBRA-V2P-09 | route authentication and capability references | `v2policy.RouteAuth`, `Declared`, `Contains`; `v2spec.declareCapabilities`, `routeRegistry.add` | `RouteAuth == AuthSpec(...)`: the mode is one of `routerule.ModeSpec`, an identity route names a capability the service lists or the implicit `access` (`capability-reference`), no other route names one (`route-auth`). `Contains == ContainsSpec`: a repeated capability id is `capability-duplicate`; a credential, storage resource or network profile is referenced only when declared (`missing-reference`) | the schema requires an `auth` object | A |
 | GOBRA-V2P-10 | GPU passthrough | `v2service.Accelerator`; `v2spec.validateAttachments` | `Accelerator == AcceleratorSpec(...)`: a VM gets a GPU only by `passthrough` of a full PCI address `pci:DDDD:BB:SS.F` (four, two and two hexadecimal digits and a function 0 to 7, the grammar of the libvirt projection, `pciAt`; `gpu-passthrough`), a Compose request names its target, and every non-VM request requires shared mode (`gpu-mode`) | none | A |
-| GOBRA-V2P-11 | dependency edges | `v2service.Dependency`; `v2spec.validateDependencies` | `Dependency == DependencySpec(...)`: `DependencyOK` implies the target is not the service itself, not among its earlier targets, declared, enabled when the service is, a condition of `started`, `ready` or `completed` (any other is `DependencyCondition`), a job for `completed`, and a non-job with readiness probes for `ready` | the cycle check (`dependency-cycle`) remains the unverified Kahn pass in `v2spec` (see §7.1) | A |
-| GOBRA-V2P-12 | units a document may own | `v2service.Unit`, `Owned`, `ReservedUnit`; `v2spec.validateRuntime`; `cmd/nas-v2` `reconcileOwnable`, `systemdProjector.owner`, `runtimeProjection.unit`, `reconcileLifecycle.units` | `Unit == (syspath.UnitSpec(u) && unitSuffixSpec(u) && !ReservedUnitSpec(u) && !generatedSpec(u))`: a `runtime.type: systemd` unit is a valid unit name of the six types that is neither reserved for the appliance (the init system, remote access, networking, `caddy`, Cockpit, Authentik, PostgreSQL, ZFS, libvirt, monitoring, backups, the UPS daemon and every `nas-` unit) nor in the `nas-v2-` namespace of generated units (`runtime-unit`). `Owned == (valid && (generated || !reserved))`: the projection and the reconciler link, start and stop only units for which `Owned` holds, and only `nas-protected-services.target` is additionally allowed as a drop-in target | `syspath.NewUnit` (verified); the denylist is a list of prefixes, so a new appliance unit must be added to `ReservedUnitSpec` and `ReservedUnit` together; an allowlist is not possible because `runtime.type: systemd` admits any packaged native unit (`managed-services-v2-spec.md` §10.1) | A |
+| GOBRA-V2P-11 | dependency edges | `v2service.Dependency`; `v2spec.validateDependencies` | `Dependency == DependencySpec(...)`: `DependencyOK` implies the target is not the service itself, not among its earlier targets, declared, enabled when the service is, a condition of `started`, `ready` or `completed` (any other is `DependencyCondition`), a job for `completed`, and a non-job with readiness probes for `ready` | the cycle check (`dependency-cycle`) remains the unverified Kahn pass in `v2spec` (see §6.1) | A |
+| GOBRA-V2P-12 | units a document may own | `v2service.Unit`, `Owned`, `ReservedUnit`; `v2spec.validateRuntime`; `cmd/nas-v2` `reconcileOwnable`, `systemdProjector.owner`, `runtimeProjection.unit`, `reconcileLifecycle.units` | `Unit == (syspath.UnitSpec(u) && unitSuffixSpec(u) && !ReservedUnitSpec(u) && !generatedSpec(u))`: a `runtime.type: systemd` unit is a valid unit name of the six types that is neither reserved for the appliance (the init system, remote access, networking, `caddy`, Cockpit, Authentik, PostgreSQL, ZFS, libvirt, monitoring, backups, the UPS daemon and every `nas-` unit) nor in the `nas-v2-` namespace of generated units (`runtime-unit`). `Owned == (valid && (generated || !reserved))`: the projection and the reconciler link, start and stop only units for which `Owned` holds, and only `nas-protected-services.target` is additionally allowed as a drop-in target | `syspath.NewUnit` (verified); the denylist is a list of prefixes, so a new appliance unit must be added to `ReservedUnitSpec` and `ReservedUnit` together; an allowlist is not possible because `runtime.type: systemd` admits any packaged native unit (`managed-services-v2-spec.md` §6.1) | A |
 | GOBRA-V2P-13 | one listener per host port | `v2service.Overlap`, `OtherOwner`; `v2spec.registerListener`, `checkPublications` | `Overlap < 0` implies no port of the new range is held by an earlier claim of the same protocol; `OtherOwner < 0` implies every claim that holds the route port belongs to the same service | `v2spec` collects the claims | A |
 | GOBRA-V2P-14 | start order without cycles | `v2service.Ordered`; `v2spec.validateDependencies` | `Ordered < 0` implies every dependency goes to a strictly smaller nonnegative rank, so no cycle exists; the search that proposes the ranks is not trusted | `v2spec` lists every declared edge | A |
 | GOBRA-V2P-15 | host paths of the appliance | `v2policy.Protected`; `v2spec.CheckWorkloadPath`, `validateAttachments`; `nas-v2` `admitVMPath` | `Protected < 0` implies the path neither lies in nor contains any of the given roots | `v2spec` holds the list of roots and resolves symbolic links before the check | A |
@@ -294,9 +292,9 @@ Not verified: the flock, the owner-record file, `exec.Cmd` and the journal's JSO
 
 Not verified: symlink resolution of host paths, the percent-decoding and case folding of route paths, and JSON schema validation.
 
-### 2.9 Input grammars: `inputrule` (group G5)
+### 2.9 Input grammars: `inputrule`
 
-Text from outside the control plane is admitted by these scanners and not by regular expressions. `tests/test_go_tooling.py` refuses a new regular expression outside the four files that only rewrite or locate text.
+Text from outside the control plane is admitted by these scanners and not by regular expressions. `tests/test_go_tooling.py` refuses a new regular expression outside the two files that only rewrite or locate text.
 
 | ID | Protects | Code | Property | Trusts | Tier |
 |---|---|---|---|---|---|
@@ -309,8 +307,6 @@ Text from outside the control plane is admitted by these scanners and not by reg
 | GOBRA-IN-08 | keys of an application's Quadlet source | `UnknownKey`; `nas-v2` `checkQuadletSource` | the result 0, 0 implies that no line assigns a key outside the given list, whatever blanks surround it and even if a parser reads the line as a continuation | `nas-v2` splits the source into sections and holds the lists | A |
 | GOBRA-IN-09 | images and volumes | `Image`, `NamedVolume` | an image reference starts with a letter or digit, holds only the bytes of a reference and no transport such as `dir:/path`; a volume name before `:` is a word and never a path | none | A |
 
-**Counts (all of §2):** 156 tier-A and 25 tier-B requirements, 1 requirement (GOBRA-IDN-13) in tier C and 1 retired row (GOBRA-STATE-02); 20 tier-C exclusions (§3.2).
-
 ## 3. Feasibility tiers
 
 - **A**: fully verified. Only §4 stub contracts are trusted, plus the existing `Must*` constructors.
@@ -319,45 +315,45 @@ Text from outside the control plane is admitted by these scanners and not by reg
 
 ### 3.1 Per package
 
-| Package | Group | Tier | Trusted wrappers (body moved verbatim, R7) | Blocking constructs found by probe |
-|---|---|---|---|---|
-| `internal/syspath` | G2 | A | `refuse` (the panic behind `Must*`, `ensures false`; `tests/test_go_tooling.py` allows only valid literals there); ghost lemmas `sliceBytes`, `concatBytes`, `slashByte` (the bytes of a substring, a concatenation and `"/"`, which Gobra does not model) | none |
-| `internal/secret` | G1 | B | none | `clear`, closures (`fail`), range over a string, range over variadic, keyword `in` |
-| `internal/lineio` | G1 | A | none | keyword `old`, deferred closure |
-| `internal/hardening` | G1 | A | none | none |
-| `internal/cmdexec` | G2 | B | `spawnAndWait` (goroutine, `Cancel` closure), `killGroup` (`exec.Cmd.Process`) | goroutine with closure, `defer func`, `Cmd.Cancel` |
-| `internal/keepass` | G2 | A (+B hyper, proven) | none | none |
-| `internal/config` | G2 | B | `decode` (opaque `json.Decoder`; the contract grants no knowledge of the decoded fields. Without it the stub left `raw` at its zero value and every path after the schema check was unreachable, so the proof was vacuous) | `abs` closure |
-| `internal/hostfs` | G3 | A | none | keyword `before` |
-| `internal/txn` | G3 | B | none | `strings.SplitSeq` (range over func) |
-| `internal/stateio` | G3 | B | `authorityTree` (WalkDir callback), `manifestMAC` (passes the `sha256.New` function value) | `defer func`, keyword `exists`, range over a string, function values |
-| `internal/v2apply` | G3 | B | none (C-19 tracks OS semantics) | none |
-| `internal/v2request` | G3 | A | none | none |
-| `internal/unlockapi` | G5 | B | `peerUID` (`SO_PEERCRED` through a `RawConn.Control` closure), `release` (calls a `context.CancelFunc`) | embedded `net.Listener` and `net.Conn` (fails translation for every importer, §5.4; R10) |
-| `internal/cockpitapi` | G5 | B | HTTP handler/server files (`actions.go`, `capability.go`, `firststart.go`, `server.go`, `status.go`, `types.go`) excluded via `"only_files_with_header": true` (§5.3) | verifies `auth.go` (`PeerPolicy.Authorize` requires a known credential for success and binds the valid result to its UID; socket lookup and dispatch checks are outside this proof) and `ids.go` (every constructor of a validated type, and `Devices.Strings`) |
-| `internal/setupkp` | G5 | B | none | keyword `exists`, `for range` |
-| `internal/nassecrets` | G4 | B | `waitReady` (select, HTTP), `asFail`, `asSignal` and `asStep` (`errors.As` targets), `decodeV2State` (opaque decoder), `sprintf` and `fprintln` (variadic forwarding) | keywords `get`, `rel`; closure slices; `select` |
-| `internal/setuprule` | G5 | A | none | none |
-| `internal/inputrule` | G5 | A | none | keywords `in`, `none`; named results assigned inside a loop are forgotten after it |
-| `internal/firststartrule` | G5 | A | none | `seq(slice)` in code, quantified permissions through a pure call and index arithmetic quantifiers (the proofs use per-element ghost predicates) |
-| `internal/firstrunrule` | G5 | A | none | long `&&` chains of `contains` (grouped in `hasAll`) |
-| `internal/identityrule` | G5 | A | none | keyword `exists` as a parameter name |
-| `internal/identityplan` | G5 | A | none | keyword `exists` as a parameter name |
-| `internal/staterule` | G3 | A | none | none |
-| `internal/backuprule` | G3 | A | none | none |
-| `internal/firewallrule` | G3 | A | none | none |
-| `internal/routerule` | G3 | A | none | none |
-| `internal/oplockrule` | G3 | A | none | none |
-| `internal/restorerule` | G3 | A | none | none |
-| `internal/v2policy` | G3 | A | none | none |
-| `internal/v2service` | G3 | A | none | none |
-| `internal/opjournalrule` | G3 | A | none | keyword `exists` as a parameter name |
-| `cmd/nas-unlock-api` | G5 | B | `closeOnSignal` (signal goroutine), `usage` (`FlagSet.Usage` function field) | build-tagged duplicate declarations |
-| `cmd/nas-secrets` | G4 | B | signal goroutine, `syscall.Exec` path | `range` over a channel in a goroutine |
-| `cmd/nas-cockpit-api` | G5 | B | `usage`, `lookupAction` (map of function values; contract restates the literal's keys and arities), `containsHelp` (`ContainsFunc` callback), `parseWith`, `dispatch` (function values), `withoutIndex` (`append`/`Clone` over a wildcard-readable slice), `runWorker` and `execute` (native worker boundary, proof pending; the response is encoded with `nascommon.MarshalIndentJSON` inside the trusted body), `decodeObject`, `decodeString`, `decodeStrings`, `jsonObject.field` (opaque decoder; decoded `RawMessage` values are complete, hence non-empty, JSON values), `processArgs` | keywords `in`, `match`; map of function values; closures returned by `parseOperation` (R4: named functions) |
-| `cmd/nas-zfs` | G2 | B | `loadSettings` (opaque `json.Decoder`; grants no knowledge of the fields), `watchSignals` and `releaseSignals` (signal goroutine), `waitRetry` (`select`), `processArgs` | keywords `get`, `in`; `select`; `defer func` |
-| `cmd/nas-setup-storage` | G2 | A | `processArgs`; ghost `attest` (turns the facts of STO-05 into evidence) | keywords `apply`, `seq`, `exclusive`; constants inside functions |
-| `cmd/nas-v2` | G3 | B | `readDescriptor`, `decodeDescriptor` (opaque `json.Decoder`); non-`+gobra` orchestration files excluded via `"only_files_with_header": true` (§5.3) | Gobra v26.09 aborts during desugaring (`MapT`/`interface{}` casts in type switches) on the full orchestration package, so `"only_files_with_header": true` scopes verification to `cleanup.go`. |
+| Package | Tier | Trusted wrappers (body moved verbatim, R7) | Blocking constructs found by probe |
+|---|---|---|---|
+| `internal/syspath` | A | `refuse` (the panic behind `Must*`, `ensures false`; `tests/test_go_tooling.py` allows only valid literals there); ghost lemmas `sliceBytes`, `concatBytes`, `slashByte` (the bytes of a substring, a concatenation and `"/"`, which Gobra does not model) | none |
+| `internal/secret` | B | none | `clear`, closures (`fail`), range over a string, range over variadic, keyword `in` |
+| `internal/lineio` | A | none | keyword `old`, deferred closure |
+| `internal/hardening` | A | none | none |
+| `internal/cmdexec` | B | `spawnAndWait` (goroutine, `Cancel` closure), `killGroup` (`exec.Cmd.Process`) | goroutine with closure, `defer func`, `Cmd.Cancel` |
+| `internal/keepass` | A (+B hyper, proven) | none | none |
+| `internal/config` | B | `decode` (opaque `json.Decoder`; the contract grants no knowledge of the decoded fields. Without it the stub left `raw` at its zero value and every path after the schema check was unreachable, so the proof was vacuous) | `abs` closure |
+| `internal/hostfs` | A | none | keyword `before` |
+| `internal/txn` | B | none | `strings.SplitSeq` (range over func) |
+| `internal/stateio` | B | `authorityTree` (WalkDir callback), `manifestMAC` (passes the `sha256.New` function value) | `defer func`, keyword `exists`, range over a string, function values |
+| `internal/v2apply` | B | none (C-19 tracks OS semantics) | none |
+| `internal/v2request` | A | none | none |
+| `internal/unlockapi` | B | `peerUID` (`SO_PEERCRED` through a `RawConn.Control` closure), `release` (calls a `context.CancelFunc`) | embedded `net.Listener` and `net.Conn` (fails translation for every importer, §5.4; R10) |
+| `internal/cockpitapi` | B | HTTP handler/server files (`actions.go`, `capability.go`, `firststart.go`, `server.go`, `status.go`, `types.go`) excluded via `"only_files_with_header": true` (§5.3) | verifies `auth.go` (`PeerPolicy.Authorize` requires a known credential for success and binds the valid result to its UID; socket lookup and dispatch checks are outside this proof) and `ids.go` (every constructor of a validated type, and `Devices.Strings`) |
+| `internal/setupkp` | B | none | keyword `exists`, `for range` |
+| `internal/nassecrets` | B | `waitReady` (select, HTTP), `asFail`, `asSignal` and `asStep` (`errors.As` targets), `decodeV2State` (opaque decoder), `sprintf` and `fprintln` (variadic forwarding) | keywords `get`, `rel`; closure slices; `select` |
+| `internal/setuprule` | A | none | none |
+| `internal/inputrule` | A | none | keywords `in`, `none`; named results assigned inside a loop are forgotten after it |
+| `internal/firststartrule` | A | none | `seq(slice)` in code, quantified permissions through a pure call and index arithmetic quantifiers (the proofs use per-element ghost predicates) |
+| `internal/firstrunrule` | A | none | long `&&` chains of `contains` (grouped in `hasAll`) |
+| `internal/identityrule` | A | none | keyword `exists` as a parameter name |
+| `internal/identityplan` | A | none | keyword `exists` as a parameter name |
+| `internal/staterule` | A | none | none |
+| `internal/backuprule` | A | none | none |
+| `internal/firewallrule` | A | none | none |
+| `internal/routerule` | A | none | none |
+| `internal/oplockrule` | A | none | none |
+| `internal/restorerule` | A | none | none |
+| `internal/v2policy` | A | none | none |
+| `internal/v2service` | A | none | none |
+| `internal/opjournalrule` | A | none | keyword `exists` as a parameter name |
+| `cmd/nas-unlock-api` | B | `closeOnSignal` (signal goroutine), `usage` (`FlagSet.Usage` function field) | build-tagged duplicate declarations |
+| `cmd/nas-secrets` | B | signal goroutine, `syscall.Exec` path | `range` over a channel in a goroutine |
+| `cmd/nas-cockpit-api` | B | `usage`, `lookupAction` (map of function values; contract restates the literal's keys and arities), `containsHelp` (`ContainsFunc` callback), `parseWith`, `dispatch` (function values), `withoutIndex` (`append`/`Clone` over a wildcard-readable slice), `runWorker` and `execute` (native worker boundary, proof pending; the response is encoded with `nascommon.MarshalIndentJSON` inside the trusted body), `decodeObject`, `decodeString`, `decodeStrings`, `jsonObject.field` (opaque decoder; decoded `RawMessage` values are complete, hence non-empty, JSON values), `processArgs` | keywords `in`, `match`; map of function values; closures returned by `parseOperation` (R4: named functions) |
+| `cmd/nas-zfs` | B | `loadSettings` (opaque `json.Decoder`; grants no knowledge of the fields), `watchSignals` and `releaseSignals` (signal goroutine), `waitRetry` (`select`), `processArgs` | keywords `get`, `in`; `select`; `defer func` |
+| `cmd/nas-setup-storage` | A | `processArgs`; ghost `attest` (turns the facts of STO-05 into evidence) | keywords `apply`, `seq`, `exclusive`; constants inside functions |
+| `cmd/nas-v2` | B | `readDescriptor`, `decodeDescriptor` (opaque `json.Decoder`); non-`+gobra` orchestration files excluded via `"only_files_with_header": true` (§5.3) | Gobra v26.09 aborts during desugaring (`MapT`/`interface{}` casts in type switches) on the full orchestration package, so `"only_files_with_header": true` scopes verification to `cleanup.go`. |
 
 ### 3.2 Tier C exclusions
 
@@ -407,45 +403,45 @@ Docs: `pkg.go.dev/<path>`, or man pages at `man7.org`. "Decl" means declaration 
 
 | Import path | Root (owner) | Functions and types | Minimal contract (documented behaviour) |
 |---|---|---|---|
-| `fmt` (existing) | `stubs` (G2) | `Errorf`, `Sprint`, `Sprintf`, `Fprintf`, `Fprintln`, `Fprint`, `Printf`, `Println`, `Appendf`, `State` | `Errorf`: non-nil error ("returns the string as a value that satisfies error"); others decl |
-| `errors` (override) | `stubs` (G2) | bundled `New/Is/As/Unwrap` plus `Join` | `Join`: result nil iff every argument is nil ("Join returns nil if every value in errs is nil"; it otherwise "returns an error that wraps the given errors") |
-| `strings` (override) | `stubs` (G2) | bundled set plus `NewReader`, `Reader.Read`, `Builder` (`WriteString`, `WriteByte`, `WriteRune`, `Write`, `String`, `Len`, `Grow`, `Reset`), `Cut`, `CutPrefix`, `Compare`, `NewReplacer`, `(*Replacer).Replace` | `ContainsAny(s, chars)` false `==>` no byte of `s` is an ASCII byte of `chars`; `Split(s, sep)`, `sep != ""`: no element contains `sep`, and `len == 1` if `s` lacks `sep`; `HasPrefix/HasSuffix` pure (bundled) |
-| `bytes` (override) | `stubs` (G2) | bundled `Equal`; `Buffer` (`Bytes`, `String`, `Len`, `WriteString`, `WriteByte`), `HasSuffix`, `Join`, `Split`, `Contains`, `TrimSpace`, `Trim`, `HasPrefix`, `NewReader`, `Compare`, `EqualFold` | `Equal` pure (bundled); `EqualFold` true for equal contents; others decl |
-| `path` (existing) | `stubs` (G2) | `Clean`, `Dir`, `Base`, `Join` | existing; add: input starting `/` `==>` result starts `/` for `Clean` and `Dir` (Clean rule 4: rooted path) |
-| `regexp` (existing) | `stubs` (G2) | `MustCompile`, `QuoteMeta`, `ReplaceAllStringFunc`, `MatchString`, `FindStringSubmatch`, `FindAllIndex`, `NumSubexp` | `FindStringSubmatch`: `nil` or `len == 1 + NumSubexp()`; `FindAllIndex`: pairs with `0 <= start <= end <= len(b)`; no matching semantics |
-| `slices` | `stubs` (G2) | `Contains([]string, string)`, `Index([]string, string)`, `Clone([]string)`, `Equal([]string, []string)`, `Sort([]string)`, `Reverse([]string)`, `Sorted`, `Compact`, `Concat` (string slices), `SortStableFunc([]int, func(int, int) int)` | `Index` ∈ `[-1, len)`; `Clone` same length and elements; `Contains` iff some element equals; `SortStableFunc` preserves valid permutation bounds `0 <= x[i] < len(x)` when initialized to indices. `SortFunc` and `Clone([]AccountPassword)` are not declared: a stub cannot import `secret`, so they stay in the `sortedInputs` wrapper |
-| `sort` | `stubs` (G2) | `Strings`, `Ints` | decl |
-| `math` | `stubs` (G2) | integer-limit constants, `NaN`, `Inf`, `IsNaN`, `IsInf`, `Signbit` | decl |
-| `math/big` | `stubs` (G2) | `Rat` (`NewRat`, `SetString`, `Cmp`), `Int` (`SetString`, `Cmp`), `Float` (`NewFloat`, `Int`), `Accuracy` (`Below`, `Exact`, `Above`) | decl |
-| `reflect` | `stubs` (G2) | `Value`, `Type`, `MapIter`, the `Kind*` constants, `ValueOf`, `TypeOf`, `DeepEqual` | decl |
-| `time` (override) | `stubs` (G2) | bundled set plus `After`, `NewTimer`, `Timer.Stop`, `RFC3339Nano`, `Duration.Seconds`, `Time.Format`, `Time.Compare` | bundled; others decl |
-| `context` | `stubs` (G2) | `Context`, `CancelFunc`, `CancelCauseFunc`, `Background`, `WithTimeout`, `WithDeadline`, `WithCancelCause`, `WithoutCancel`, `Cause`, `DeadlineExceeded` | `WithTimeout` returns a non-nil cancellation function implementing `CancelSpec`. `Background`, `WithoutCancel`: non-nil ("returns a non-nil … Context") |
-| `unicode`, `unicode/utf8`, `unicode/utf16` | `stubs` (G2) | `IsControl`, `IsSpace`; `Valid`, `ValidString`, `RuneCount`, `RuneCountInString`, `DecodeRune`, `DecodeRuneInString`, `AppendRune`, `RuneError`, `UTFMax`; `IsSurrogate`, `DecodeRune`, `EncodeRune` | `Valid(p) == ValidSeq(seq(p))` and `ValidString(s) == ValidSeq(bytes of s)` (both pure; A-13); `DecodeRune`: `len(p) == 0 ==> size == 0`, else `1 <= size <= min(4, len(p))`; `RuneCount <= len(p)`; `AppendRune` appends 1 to 4 bytes; `IsSurrogate(r) == (0xd800 <= r < 0xe000)` |
-| `encoding/json` | `stubs` (G2) | `Unmarshal`, `UnmarshalTypeError.Field`, `Marshal`, `MarshalIndent`, `Valid`, `RawMessage`, `Number` (`Float64`, `Int64`, `String`), `NewDecoder` (`Decode`, `UseNumber`, `DisallowUnknownFields`), `NewEncoder` (`Encode`, `SetIndent`, `SetEscapeHTML`) | decl (decoded values are arbitrary); `RawMessage = []byte` is an alias because Gobra rejects `string(RawMessage)` on a named slice |
-| `flag` | `stubs` (G2) | `NewFlagSet`, `FlagSet` (`String`, `StringVar`, `Bool`, `Int`, `IntVar`, `Parse`, `Arg`, `Args`, `NArg`, `Usage`, `Visit`, `SetOutput`, `PrintDefaults`), `ContinueOnError`, `ErrHelp` | `NewFlagSet` initializes a callable `Usage` implementing `UsageSpec`. Flag getters return non-nil pointers ("returns the address of a … variable") |
-| `sync` (override) | `stubs` (G2) | bundled `Mutex`, `WaitGroup` plus `Once` | bundled; `Once` decl |
-| `os/exec`, `net/url` | `stubs-exec` (G2) | `Cmd` (fields used, `Output`, `CombinedOutput`, `Environ`), `Command`, `CommandContext`, `LookPath`, `ExitError` (`Stderr`, `ExitCode`, `Sys`); `URL{Scheme, Host, User}`, `Parse`, `(*URL).String`, `Port`, `Hostname` | `ExitError.ExitCode`: -1 if signalled ("returns -1 if the process hasn't exited or was terminated by a signal"); others decl |
-| `crypto/hmac` | `stubs-secret` (G1) | `Equal`, `New` | `Equal`: pure, true iff the contents are equal; `New` decl |
-| `crypto/subtle` | `stubs-secret` (G1) | `ConstantTimeCompare` | result ∈ {0, 1}; 1 iff the lengths and contents are equal |
-| `crypto/rand` | `stubs-secret` (G1) | `Read`, `Text` | `Read`: writes `b`, `err == nil && n == len(b)` ("never returns an error, and always fills b entirely", Go ≥ 1.24); `Text`: nonempty, RFC 4648 base32 alphabet (no `/`) |
-| `crypto/sha256`, `hash` | `stubs-secret` (G1) | `New`, `Sum256`; `Hash` | `Write` appends to the ghost value `Written()` and never fails ("It never returns an error") |
-| `encoding/hex`, `encoding/base64` | `stubs-secret` (G1) | `EncodeToString`, `DecodeString`, `Encode`, `EncodedLen`; `RawStdEncoding.EncodeToString` | `EncodedLen(n) == 2*n`; `len(EncodeToString(b)) == 2*len(b)`; `DecodeString` `err == nil ==> len == len(s)/2`. Output digits are `0-9a-f` |
-| `golang.org/x/crypto/{argon2,bcrypt,scrypt}` | `stubs-secret` (G1) | `IDKey`, `Version`; `GenerateFromPassword`; `Key` | `IDKey`, `Key`: result length `keyLen` ("returning a byte slice of length keyLen") |
-| `golang.org/x/text/cases` | `stubs-secret` (G1) | `Fold`, `Caser.Bytes`, `Caser.String` | decl |
-| `log/slog` | `stubs-secret` (G1) | `Value`, `StringValue` | decl |
-| `os` | `stubs-fs` (G3) | `DirEntry`, `File` (`Read`, `ReadDir`, `Write`, `Close`, `Fd`, `Stat`, `Chmod`, `Chown`, `Sync`, `Seek`, `Name`), `Root` (all methods used), `OpenRoot`, `OpenFile`, `Open`, `Pipe`, `NewFile`, `Stat`, `Lstat`, `Remove`, `Rename`, `Link`, `Symlink`, `Chdir`, `Mkdir`, `MkdirAll`, `MkdirTemp`, `CreateTemp`, `Chmod`, `Chown`, `ReadFile`, `WriteFile`, `ReadDir`, `SameFile`, `ErrExist`, `Readlink`, `Getenv`, `LookupEnv`, `Environ`, `Executable`, `Geteuid`, `Getuid`, `Getgid`, `Getpid`, `Getppid`, `Exit`, `Args`, `Stdin/Stdout/Stderr` (with `dup pkgInvariant` read access), `FileInfo`, `FileMode`, `Mode*`, `O_*`, `PathError`, `ErrNotExist`, `Interrupt`, `Signal` | `Read`: `0 <= n <= len(p)` (io.Reader doc); `Write`: `n < len(p) ==> err != nil` (io.Writer doc); `err == nil ==> res != nil` for constructors; `Exit` ensures `false` |
-| `cmp`, `maps` | `stubs-fs` (G3) | String `Compare` and `Or`, object-map `Keys` and `Clone`, string-to-string map `Equal` and `Copy` | decl |
-| `encoding/xml` | `stubs-fs` (G3) | XML decoder, token types, element copy and escaping | decl |
+| `fmt` (existing) | `stubs` | `Errorf`, `Sprint`, `Sprintf`, `Fprintf`, `Fprintln`, `Fprint`, `Printf`, `Println`, `Appendf`, `State` | `Errorf`: non-nil error ("returns the string as a value that satisfies error"); others decl |
+| `errors` (override) | `stubs` | bundled `New/Is/As/Unwrap` plus `Join` | `Join`: result nil iff every argument is nil ("Join returns nil if every value in errs is nil"; it otherwise "returns an error that wraps the given errors") |
+| `strings` (override) | `stubs` | bundled set plus `NewReader`, `Reader.Read`, `Builder` (`WriteString`, `WriteByte`, `WriteRune`, `Write`, `String`, `Len`, `Grow`, `Reset`), `Cut`, `CutPrefix`, `Compare`, `NewReplacer`, `(*Replacer).Replace` | `ContainsAny(s, chars)` false `==>` no byte of `s` is an ASCII byte of `chars`; `Split(s, sep)`, `sep != ""`: no element contains `sep`, and `len == 1` if `s` lacks `sep`; `HasPrefix/HasSuffix` pure (bundled) |
+| `bytes` (override) | `stubs` | bundled `Equal`; `Buffer` (`Bytes`, `String`, `Len`, `WriteString`, `WriteByte`), `HasSuffix`, `Join`, `Split`, `Contains`, `TrimSpace`, `Trim`, `HasPrefix`, `NewReader`, `Compare`, `EqualFold` | `Equal` pure (bundled); `EqualFold` true for equal contents; others decl |
+| `path` (existing) | `stubs` | `Clean`, `Dir`, `Base`, `Join` | existing; add: input starting `/` `==>` result starts `/` for `Clean` and `Dir` (Clean rule 4: rooted path) |
+| `regexp` (existing) | `stubs` | `MustCompile`, `QuoteMeta`, `ReplaceAllStringFunc`, `MatchString`, `FindStringSubmatch`, `FindAllIndex`, `NumSubexp` | `FindStringSubmatch`: `nil` or `len == 1 + NumSubexp()`; `FindAllIndex`: pairs with `0 <= start <= end <= len(b)`; no matching semantics |
+| `slices` | `stubs` | `Contains([]string, string)`, `Index([]string, string)`, `Clone([]string)`, `Equal([]string, []string)`, `Sort([]string)`, `Reverse([]string)`, `Sorted`, `Compact`, `Concat` (string slices), `SortStableFunc([]int, func(int, int) int)` | `Index` ∈ `[-1, len)`; `Clone` same length and elements; `Contains` iff some element equals; `SortStableFunc` preserves valid permutation bounds `0 <= x[i] < len(x)` when initialized to indices. `SortFunc` and `Clone([]AccountPassword)` are not declared: a stub cannot import `secret`, so they stay in the `sortedInputs` wrapper |
+| `sort` | `stubs` | `Strings`, `Ints` | decl |
+| `math` | `stubs` | integer-limit constants, `NaN`, `Inf`, `IsNaN`, `IsInf`, `Signbit` | decl |
+| `math/big` | `stubs` | `Rat` (`NewRat`, `SetString`, `Cmp`), `Int` (`SetString`, `Cmp`), `Float` (`NewFloat`, `Int`), `Accuracy` (`Below`, `Exact`, `Above`) | decl |
+| `reflect` | `stubs` | `Value`, `Type`, `MapIter`, the `Kind*` constants, `ValueOf`, `TypeOf`, `DeepEqual` | decl |
+| `time` (override) | `stubs` | bundled set plus `After`, `NewTimer`, `Timer.Stop`, `RFC3339Nano`, `Duration.Seconds`, `Time.Format`, `Time.Compare` | bundled; others decl |
+| `context` | `stubs` | `Context`, `CancelFunc`, `CancelCauseFunc`, `Background`, `WithTimeout`, `WithDeadline`, `WithCancelCause`, `WithoutCancel`, `Cause`, `DeadlineExceeded` | `WithTimeout` returns a non-nil cancellation function implementing `CancelSpec`. `Background`, `WithoutCancel`: non-nil ("returns a non-nil … Context") |
+| `unicode`, `unicode/utf8`, `unicode/utf16` | `stubs` | `IsControl`, `IsSpace`; `Valid`, `ValidString`, `RuneCount`, `RuneCountInString`, `DecodeRune`, `DecodeRuneInString`, `AppendRune`, `RuneError`, `UTFMax`; `IsSurrogate`, `DecodeRune`, `EncodeRune` | `Valid(p) == ValidSeq(seq(p))` and `ValidString(s) == ValidSeq(bytes of s)` (both pure; A-13); `DecodeRune`: `len(p) == 0 ==> size == 0`, else `1 <= size <= min(4, len(p))`; `RuneCount <= len(p)`; `AppendRune` appends 1 to 4 bytes; `IsSurrogate(r) == (0xd800 <= r < 0xe000)` |
+| `encoding/json` | `stubs` | `Unmarshal`, `UnmarshalTypeError.Field`, `Marshal`, `MarshalIndent`, `Valid`, `RawMessage`, `Number` (`Float64`, `Int64`, `String`), `NewDecoder` (`Decode`, `UseNumber`, `DisallowUnknownFields`), `NewEncoder` (`Encode`, `SetIndent`, `SetEscapeHTML`) | decl (decoded values are arbitrary); `RawMessage = []byte` is an alias because Gobra rejects `string(RawMessage)` on a named slice |
+| `flag` | `stubs` | `NewFlagSet`, `FlagSet` (`String`, `StringVar`, `Bool`, `Int`, `IntVar`, `Parse`, `Arg`, `Args`, `NArg`, `Usage`, `Visit`, `SetOutput`, `PrintDefaults`), `ContinueOnError`, `ErrHelp` | `NewFlagSet` initializes a callable `Usage` implementing `UsageSpec`. Flag getters return non-nil pointers ("returns the address of a … variable") |
+| `sync` (override) | `stubs` | bundled `Mutex`, `WaitGroup` plus `Once` | bundled; `Once` decl |
+| `os/exec`, `net/url` | `stubs-exec` | `Cmd` (fields used, `Output`, `CombinedOutput`, `Environ`), `Command`, `CommandContext`, `LookPath`, `ExitError` (`Stderr`, `ExitCode`, `Sys`); `URL{Scheme, Host, User}`, `Parse`, `(*URL).String`, `Port`, `Hostname` | `ExitError.ExitCode`: -1 if signalled ("returns -1 if the process hasn't exited or was terminated by a signal"); others decl |
+| `crypto/hmac` | `stubs-secret` | `Equal`, `New` | `Equal`: pure, true iff the contents are equal; `New` decl |
+| `crypto/subtle` | `stubs-secret` | `ConstantTimeCompare` | result ∈ {0, 1}; 1 iff the lengths and contents are equal |
+| `crypto/rand` | `stubs-secret` | `Read`, `Text` | `Read`: writes `b`, `err == nil && n == len(b)` ("never returns an error, and always fills b entirely", Go ≥ 1.24); `Text`: nonempty, RFC 4648 base32 alphabet (no `/`) |
+| `crypto/sha256`, `hash` | `stubs-secret` | `New`, `Sum256`; `Hash` | `Write` appends to the ghost value `Written()` and never fails ("It never returns an error") |
+| `encoding/hex`, `encoding/base64` | `stubs-secret` | `EncodeToString`, `DecodeString`, `Encode`, `EncodedLen`; `RawStdEncoding.EncodeToString` | `EncodedLen(n) == 2*n`; `len(EncodeToString(b)) == 2*len(b)`; `DecodeString` `err == nil ==> len == len(s)/2`. Output digits are `0-9a-f` |
+| `golang.org/x/crypto/{argon2,bcrypt,scrypt}` | `stubs-secret` | `IDKey`, `Version`; `GenerateFromPassword`; `Key` | `IDKey`, `Key`: result length `keyLen` ("returning a byte slice of length keyLen") |
+| `golang.org/x/text/cases` | `stubs-secret` | `Fold`, `Caser.Bytes`, `Caser.String` | decl |
+| `log/slog` | `stubs-secret` | `Value`, `StringValue` | decl |
+| `os` | `stubs-fs` | `DirEntry`, `File` (`Read`, `ReadDir`, `Write`, `Close`, `Fd`, `Stat`, `Chmod`, `Chown`, `Sync`, `Seek`, `Name`), `Root` (all methods used), `OpenRoot`, `OpenFile`, `Open`, `Pipe`, `NewFile`, `Stat`, `Lstat`, `Remove`, `Rename`, `Link`, `Symlink`, `Chdir`, `Mkdir`, `MkdirAll`, `MkdirTemp`, `CreateTemp`, `Chmod`, `Chown`, `ReadFile`, `WriteFile`, `ReadDir`, `SameFile`, `ErrExist`, `Readlink`, `Getenv`, `LookupEnv`, `Environ`, `Executable`, `Geteuid`, `Getuid`, `Getgid`, `Getpid`, `Getppid`, `Exit`, `Args`, `Stdin/Stdout/Stderr` (with `dup pkgInvariant` read access), `FileInfo`, `FileMode`, `Mode*`, `O_*`, `PathError`, `ErrNotExist`, `Interrupt`, `Signal` | `Read`: `0 <= n <= len(p)` (io.Reader doc); `Write`: `n < len(p) ==> err != nil` (io.Writer doc); `err == nil ==> res != nil` for constructors; `Exit` ensures `false` |
+| `cmp`, `maps` | `stubs-fs` | String `Compare` and `Or`, object-map `Keys` and `Clone`, string-to-string map `Equal` and `Copy` | decl |
+| `encoding/xml` | `stubs-fs` | XML decoder, token types, element copy and escaping | decl |
 | `net/netip` | `stubs-unlock` | Address and prefix parsing, IPv6 detection, masking and formatting | decl |
-| `go.yaml.in/yaml/v3`, `github.com/santhosh-tekuri/jsonschema/v6` | `stubs-fs` (G3) | YAML nodes (including `Node.Encode`), encoder and decoder; JSON schema loading, compilation and validation | decl |
-| `os/user` | `stubs-fs` (G3) | `Lookup`, `LookupGroup`, `LookupGroupId`, `Current`, `User`, `Group` | `err == nil ==> res != nil` |
-| `io`, `io/fs` | `stubs-fs` (G3) | `Reader`, `Writer`, `ByteReader`, `EOF`, `ErrUnexpectedEOF`, `ReadFull`, `ReadAll`, `Copy`, `CopyN`, `Discard`, `WriteString`, `LimitReader`, `LimitedReader`, `SeekStart`; `FileMode` (`Perm`, `IsDir`, `IsRegular`), `FileInfo`, `DirEntry`, `ReadDir`, `ValidPath`, `WalkDir`, `WalkDirFunc`, `ErrExist`, `ErrNotExist`, `ModeSymlink`, `ModePerm` | `ReadFull`: `n == len(buf)` iff `err == nil`; `ReadAll`: on success the result is a fresh, caller-owned slice (full permission); `Perm` is `pure` (`m & ModePerm`); `ValidPath(n) ==> n != "" && n[0] != '/'` |
-| `path/filepath` | `stubs-fs` (G3) | `Separator`, `WalkDir`, `Abs`, `Ext`, `IsAbs`, `IsLocal`, `Clean`, `Dir`, `Base`, `Join`, `Rel`, `EvalSymlinks`, `ToSlash` | `IsLocal(p) ==> p != "" && p[0] != '/'`; `ToSlash` decl |
-| `golang.org/x/sys/unix` | `stubs-fs` (G3) | `Open`, `Openat`, `Close`, `Fstat`, `Flock`, `Fstatat`, `Lstat`, `Stat`, `Mkdirat`, `Fchown`, `Fchmod`, `Linkat`, `Unlinkat`, `Renameat`, `Renameat2`, `Symlinkat`, `Setrlimit`, `Prctl`, `IoctlGetTermios`, `IoctlSetTermios`, `MemfdCreate`, `Dup3`, `Exec`, `Major`, `Minor`, `Stat_t`, `Rlimit`, `Termios`, `Errno`, constants | `Open/Openat/MemfdCreate` yield a nonnegative owned descriptor on success. `Close` consumes `Fd(fd)`. `F*stat*` require and return `acc(st)`. Successful `Setrlimit` issues `CoreLimitZero` for `RLIMIT_CORE` with both limits zero. Successful `Prctl` issues `ProcessNotDumpable` for `PR_SET_DUMPABLE` with argument zero. These tokens model the operating system effects of the calls. |
-| `syscall`, `bufio`, `runtime` | `stubs-fs` (G3) | `Stat_t`, `Flock`, `CloseOnExec`, `Umask`, `Kill`, `Exec`, `SIG*`, `Signal`, `SysProcAttr`, `WaitStatus`, `Ucred`, `GetsockoptUcred`, `SOL_SOCKET`, `SO_PEERCRED`, `RawSyscall6`, `SYS_PRCTL`, `PR_SET_PDEATHSIG`, `O_NOFOLLOW`, `O_NONBLOCK`; `NewScanner`, `Scanner` (`Scan`, `Text`, `Err`), `NewReaderSize`, `Reader.ReadSlice`; `LockOSThread` | decl |
-| `os/signal` | `stubs-activation` (G4) | `Notify`, `NotifyContext`, `Stop` | `NotifyContext` returns a non-nil stop function implementing `context.CancelSpec` |
-| `log`, `log/slog`, `log/syslog` | `stubs-unlock` (G5) | `New`, `Logger`; `slog.Value`, `slog.StringValue`; `syslog.New`, `Writer.Notice`, `LOG_*` | decl |
-| `net` (override), `net/http` | `stubs-unlock` (G5) | bundled `net` plus `UnixConn` (`SyscallConn`), `Listen`, `JoinHostPort`, `Dialer.DialContext`; `Request{Method, URL, Host, Header, Body, ContentLength, TransferEncoding}`, `Header` (`Values`, `Get`, `Set`), `ResponseWriter`, `Handler`, `Server`, `SetKeepAlivesEnabled`, `ErrServerClosed`, `Client` (including `CheckRedirect`), `RoundTripper`, `Transport`, `ErrUseLastResponse`, `Do`, `NewRequestWithContext`, `Method*`, `Status*` | `Status*` constants hold the RFC 9110 values; `Header.Values` returns a slice with read access; others decl |
+| `go.yaml.in/yaml/v3`, `github.com/santhosh-tekuri/jsonschema/v6` | `stubs-fs` | YAML nodes (including `Node.Encode`), encoder and decoder; JSON schema loading, compilation and validation | decl |
+| `os/user` | `stubs-fs` | `Lookup`, `LookupGroup`, `LookupGroupId`, `Current`, `User`, `Group` | `err == nil ==> res != nil` |
+| `io`, `io/fs` | `stubs-fs` | `Reader`, `Writer`, `ByteReader`, `EOF`, `ErrUnexpectedEOF`, `ReadFull`, `ReadAll`, `Copy`, `CopyN`, `Discard`, `WriteString`, `LimitReader`, `LimitedReader`, `SeekStart`; `FileMode` (`Perm`, `IsDir`, `IsRegular`), `FileInfo`, `DirEntry`, `ReadDir`, `ValidPath`, `WalkDir`, `WalkDirFunc`, `ErrExist`, `ErrNotExist`, `ModeSymlink`, `ModePerm` | `ReadFull`: `n == len(buf)` iff `err == nil`; `ReadAll`: on success the result is a fresh, caller-owned slice (full permission); `Perm` is `pure` (`m & ModePerm`); `ValidPath(n) ==> n != "" && n[0] != '/'` |
+| `path/filepath` | `stubs-fs` | `Separator`, `WalkDir`, `Abs`, `Ext`, `IsAbs`, `IsLocal`, `Clean`, `Dir`, `Base`, `Join`, `Rel`, `EvalSymlinks`, `ToSlash` | `IsLocal(p) ==> p != "" && p[0] != '/'`; `ToSlash` decl |
+| `golang.org/x/sys/unix` | `stubs-fs` | `Open`, `Openat`, `Close`, `Fstat`, `Flock`, `Fstatat`, `Lstat`, `Stat`, `Mkdirat`, `Fchown`, `Fchmod`, `Linkat`, `Unlinkat`, `Renameat`, `Renameat2`, `Symlinkat`, `Setrlimit`, `Prctl`, `IoctlGetTermios`, `IoctlSetTermios`, `MemfdCreate`, `Dup3`, `Exec`, `Major`, `Minor`, `Stat_t`, `Rlimit`, `Termios`, `Errno`, constants | `Open/Openat/MemfdCreate` yield a nonnegative owned descriptor on success. `Close` consumes `Fd(fd)`. `F*stat*` require and return `acc(st)`. Successful `Setrlimit` issues `CoreLimitZero` for `RLIMIT_CORE` with both limits zero. Successful `Prctl` issues `ProcessNotDumpable` for `PR_SET_DUMPABLE` with argument zero. These tokens model the operating system effects of the calls. |
+| `syscall`, `bufio`, `runtime` | `stubs-fs` | `Stat_t`, `Flock`, `CloseOnExec`, `Umask`, `Kill`, `Exec`, `SIG*`, `Signal`, `SysProcAttr`, `WaitStatus`, `Ucred`, `GetsockoptUcred`, `SOL_SOCKET`, `SO_PEERCRED`, `RawSyscall6`, `SYS_PRCTL`, `PR_SET_PDEATHSIG`, `O_NOFOLLOW`, `O_NONBLOCK`; `NewScanner`, `Scanner` (`Scan`, `Text`, `Err`), `NewReaderSize`, `Reader.ReadSlice`; `LockOSThread` | decl |
+| `os/signal` | `stubs-activation` | `Notify`, `NotifyContext`, `Stop` | `NotifyContext` returns a non-nil stop function implementing `context.CancelSpec` |
+| `log`, `log/slog`, `log/syslog` | `stubs-unlock` | `New`, `Logger`; `slog.Value`, `slog.StringValue`; `syslog.New`, `Writer.Notice`, `LOG_*` | decl |
+| `net` (override), `net/http` | `stubs-unlock` | bundled `net` plus `UnixConn` (`SyscallConn`), `Listen`, `JoinHostPort`, `Dialer.DialContext`; `Request{Method, URL, Host, Header, Body, ContentLength, TransferEncoding}`, `Header` (`Values`, `Get`, `Set`), `ResponseWriter`, `Handler`, `Server`, `SetKeepAlivesEnabled`, `ErrServerClosed`, `Client` (including `CheckRedirect`), `RoundTripper`, `Transport`, `ErrUseLastResponse`, `Do`, `NewRequestWithContext`, `Method*`, `Status*` | `Status*` constants hold the RFC 9110 values; `Header.Values` returns a slice with read access; others decl |
 
 ### 4.3 Assumption register
 
@@ -470,7 +466,7 @@ Each entry is the only allowed `assume` or semantic trust of its kind. Adding on
 
 | Kind | Change | Condition |
 |---|---|---|
-| R1 | Rename an identifier that is a Gobra keyword (§6.1 list) | local identifiers and unexported names only |
+| R1 | Rename an identifier that is a Gobra keyword (`acc adt apply as assert asserting assume atomic axiom before by contra critical decreases dict domain dup elem ensures exclusive exhale exists fold forall friendPkg get ghost gpointer implements importRequires in inhale intersection invariant isComparable let low lowContext match mayInit mset noPerm none old opaque openDupPkgInv opensInvariants option outline pkgInvariant pred predicate preserves proof pure refute rel requires reveal seq set setminus share shared some subset trusted typeOf unfold unfolding union with writePerm`) | local identifiers and unexported names only |
 | R2 | Replace `clear(x)` with an explicit zeroing loop helper, and `min(a, b)` with `if` | identical result |
 | R3 | `for range n` → counted loop; range over variadic → index loop; `strings.SplitSeq` → `strings.Split`; range over a string → a `utf8.DecodeRune(InString)` loop, or a byte loop when the predicate is over ASCII bytes (`c < 0x20`, `'0'..'9'`) | rune decoding equals Go's range semantics (`RuneError`, width 1) |
 | R4 | A local closure called directly → a named function or method; `defer func(){…}()` → `defer f(&x, …)`; a slice of closures run in order → sequential calls with the same early return | no captured variable is reassigned after the `defer` except through the passed pointers; deferred functions that write named results take a pointer to them |
@@ -492,7 +488,7 @@ Forbidden: changing error text, exit codes, argv, syscall flags, file modes, che
 
 ### 5.3 Job configuration
 
-- **Phase 0 sets the module default** `go/gobra-mod.json` `includes` to `["verification/stubs", "verification/stubs-secret", "verification/stubs-fs", "verification/stubs-unlock", "verification/stubs-activation", "verification/stubs-exec", "."]`, resolved against `go/`. The order is required by the directory rule in §4.1. Each package's `gobra.json` is then `{}`, plus `"other"` for hyper jobs. *Probe:* a job that sets only `other` inherits the module includes.
+- `go/gobra-mod.json` sets the module default `includes` to `["verification/stubs", "verification/stubs-secret", "verification/stubs-fs", "verification/stubs-unlock", "verification/stubs-activation", "verification/stubs-exec", "."]`, resolved against `go/`. The order is required by the directory rule in §4.1. Each package's `gobra.json` is then `{}`, plus `"other"` for hyper jobs. *Probe:* a job that sets only `other` inherits the module includes.
 - If a job sets `includes`, the list **replaces** the module list and resolves relative to the `gobra.json` directory. From `internal/x` or `cmd/x` it must be `["../../verification/stubs", "../../verification/stubs-secret", "../../verification/stubs-fs", "../../verification/stubs-unlock", "../../verification/stubs-activation", "../../verification/stubs-exec", "../.."]` (*probe*).
 - Expanding the `cmd/nas-v2` proof from its selected files to the full orchestration package still requires addressing parser errors in its `internal/v2spec` dependency.
 - The module default `assert_timeout` of 10 s bounds each solver query. `internal/secret`, `cmd/nas-setup-storage`, `internal/setuprule`, `internal/firststartrule`, and `internal/firstrunrule` use 30 s, because slower CI runners once reported provable permissions or `sameDevices` assertions as missing. Before raising another limit, move the failing call into a function without the surrounding quantified facts.
@@ -507,62 +503,22 @@ Forbidden: changing error text, exit codes, argv, syscall flags, file modes, che
 
 ### 5.5 Evidence per requirement
 
-- **Mutation check:** after the proof passes, make one minimal code change that violates the property, such as dropping a check, flipping a comparison or swapping a flag. Confirm Gobra reports an error at or for that requirement, then revert. Record the result in §8 under your group as `ID | mutation | reported error (file:line, message)`.
+- **Mutation check:** after the proof passes, make one minimal code change that violates the property, such as dropping a check, flipping a comparison or swapping a flag. Confirm Gobra reports an error at or for that requirement, then revert. Add it as a `check_mutation` with the expected assertion in `scripts/gobra-controls/`.
 - **Dependencies and reachability:** record the supplying contracts, the assumptions and the production effect that consumes each guarantee. A provisional supplier permits development but does not qualify a consumer. Test that valid inputs reach the effect and invalid inputs cannot reach it, including through alternate dispatch paths. Record the checked commit, verifier image digest and result, including timeouts and unsupported encodings.
 - **Automated V2 controls:** `scripts/gobra-check.sh --check-negative` verifies an untouched snapshot before checking each independent mutation using the same job and module configuration. Each mutation must fail on its expected assertion.
 - Go stays `gofmt -l`-clean, `go vet ./...` clean and `go test ./...` green. Use the VM path in [AGENTS.md](../../AGENTS.md) or CI for Nix checks. Run `./scripts/preflight.sh`.
 - Annotations follow the comment policy: `// @` specs are machine directives. Add no narrative comments.
-- The refactors are Go behaviour-preserving code changes, so the next `VERSION` bump applies once at integration, per AGENTS.md packaging. Groups do not edit `VERSION`.
 
-## 6. Work split
-
-### 6.1 Phase 0 (one agent, before parallel work)
-
-1. **Keyword renames (R1)**. Any collision is a parse error that breaks every importer (*probe*). Locations: `hostfs.go` `before`; `secret/sink.go` and `secret/verifier.go` `in`; `lineio.go` `old`; `stateio/authority.go` `exists`; `setupkp.go` `exists`; `nassecrets/activate.go` `get`, `rel`; `cmd/nas-zfs` `get`, `in`; `cmd/nas-cockpit-api` `in`, `match`; `cmd/nas-setup-storage` `apply`, `seq`; `internal/setupconfig` `integer` (renamed to `integerValue`). Full keyword list: `acc adt apply as assert asserting assume atomic axiom before by contra critical decreases dict domain dup elem ensures exclusive exhale exists fold forall friendPkg get ghost gpointer implements importRequires in inhale intersection invariant isComparable let low lowContext match mayInit mset noPerm none old opaque openDupPkgInv opensInvariants option outline pkgInvariant pred predicate preserves proof pure refute rel requires reveal seq set setminus share shared some subset trusted typeOf unfold unfolding union with writePerm`.
-2. `syspath.Must*` terminate without trust: their only trusted step is `refuse`.
-3. Create every stub root and, per §4.2, every stub package with **declarations for all identifiers that appear in any package's signatures, struct fields or globals**, plus all functions called from verified bodies. Contracts may be left to the owners.
-4. Set the module includes (§5.3), and add a `gobra.json` to every package in §3.1, plus the `nas-unlock-api` headers on its import closure.
-5. Exit criterion: `scripts/gobra-check.sh` reports no error located in another package or in a stub for any job. Errors inside a job's own bodies (unsupported constructs, failed proofs) are expected.
-
-### 6.2 Groups
-
-| Group | Packages (exclusive edit rights) | Stub root (exclusive) | Requirements |
-|---|---|---|---|
-| G1 `secret` | `internal/secret`, `internal/lineio`, `internal/hardening` | `go/verification/stubs-secret/` | SEC-*, LINE-*, HARD-* |
-| G2 `exec` | `internal/syspath`, `internal/cmdexec`, `internal/keepass`, `internal/config`, `cmd/nas-zfs`, `cmd/nas-setup-storage` | `go/verification/stubs/` (common) and `go/verification/stubs-exec/` | PATH-*, EXEC-*, KP-*, CFG-*, ZFS-*, STO-* |
-| G3 `fs` | `internal/hostfs`, `internal/txn`, `internal/stateio`, `internal/v2apply`, `internal/v2request`, `cmd/nas-v2`, `internal/oplockrule`, `internal/opjournalrule`, `internal/restorerule`, `internal/v2policy`, `internal/v2service`, `internal/staterule`, `internal/backuprule`, `internal/firewallrule`, `internal/routerule` | `go/verification/stubs-fs/` | FS-*, TXN-*, STATE-*, V2-*, OP-*, V2P-*, BKP-*, FW-*, RT-* |
-| G4 `activation` | `internal/nassecrets`, `cmd/nas-secrets` | `go/verification/stubs-activation/` | ACT-* |
-| G5 `unlock` | `internal/unlockapi`, `internal/cockpitapi`, `cmd/nas-unlock-api`, `cmd/nas-cockpit-api`, `internal/setupkp`, `internal/setuprule`, `internal/firststartrule`, `internal/firstrunrule`, `internal/identityrule`, `internal/identityplan`, `internal/inputrule` | `go/verification/stubs-unlock/` | UNL-*, CKP-*, SKP-*, SET-*, IDN-*, IN-* |
-
-### 6.3 Cross-group dependencies
-
-| Consumer | Imports from | Needs (spec) |
-|---|---|---|
-| G2 `cmdexec`, `keepass` | G1 `secret` | `Payload`/`Holder` predicates, `Lines` spec (SEC-04), `KeePassPassword.Destroy` |
-| G2 `nas-zfs`, `nas-setup-storage` | G1 `lineio`, `hardening`, `secret`; G4 `nassecrets` | HARD-02 token; `App.ReadZFSKey` postcondition (64-hex key) |
-| G3 `hostfs`, `txn` | G2 `syspath`, `cmdexec` | PATH-01/05 (pure `Overlaps`), `Must*` termination, `Runner.RunRoot` and `Privileged.Argv` specs |
-| G4 `nassecrets`, `nas-secrets` | G1, G2 (`cmdexec`, `keepass`, `config`, `syspath`), G3 (`txn`, `hostfs`) | TXN-02 tokens and phase specs, KP-02/05, CFG-01, FS-02, HARD-02 |
-| G5 `unlockapi`, `setupkp`, cmds | G1, G2 (`cmdexec`, `keepass` constant, `syspath`), G3 (`hostfs`) | EXEC-01, FS-04, HARD-02, SEC-06/07 |
-
-Coordination rules:
-
-- **Contract first.** Each group's first milestone publishes specs for its exported functions consumed in §6.3. Until a body is proven, it may carry a temporary `// @ trusted`, tracked as open in that group's §8 list; acceptance requires none to remain.
-- After that milestone, exported preconditions may only be weakened and postconditions only strengthened without asking dependents. Any other change is agreed with the consuming groups first.
-- **Keep every file parseable and type-correct at all times.** Importers parse your declarations, so a syntax or type error in your package fails their jobs. Before saving a stub or an exported signature change, run Gobra on your package and on one importing job.
-- Stub edits by non-owners are not allowed. Request them from the owner (§6.2). Adding a missing declaration does not break anyone. A new precondition on a stub function needs agreement from every group whose packages call it (`grep -r`).
-- Suggested order: G1 and G2 publish contracts first, then G3, then G5, then G4. All groups start at once after Phase 0, and G4 begins with SetupMode/RuntimeMode and table properties (ACT-01, 02, 04, 05) that need no foreign specs.
-- During development, run Gobra on single packages (command in [testing.md](testing.md#gobra-verification)). Run the full script before handing off.
-
-## 7. Acceptance criteria
+## 6. Acceptance criteria
 
 1. `./scripts/gobra-check.sh` exits 0, and every tier A/B package in §3.1 has a `gobra.json`. A package that is not listed has no job.
 2. Every requirement in §2 is proven, or is explicitly downgraded in this document with its reason and covering test (moved to §3.2). No temporary `trusted` remains.
 3. Every `trusted` and `assume` in `go/` maps to §3.1, §4.2 or §4.3.
-4. §8 holds a mutation record for every requirement in §2 that a verified postcondition, assertion or precondition states; each other requirement is listed in §8.11 with the reason it has no negative control and its covering evidence. `scripts/gobra-check.sh` additionally fails when a verified file with a `// @ ensures` has no mutation.
+4. Every requirement in §2 that a verified postcondition, assertion or precondition states has a control in `scripts/gobra-controls/`; each other requirement is listed in §7 with the reason and its covering evidence. `scripts/gobra-check.sh` fails when a verified file with a `// @ ensures` has no mutation.
 5. `gofmt -l go` is empty; `go vet ./...` and `go test ./...` pass, including `TestTypestateRejectsMisuseAtCompileTime`; `./scripts/preflight.sh` and `python3 -m unittest discover -s tests -p 'test_*.py'` pass.
-6. [testing.md](testing.md) and [code-map.md](code-map.md) reflect the stub roots and job conventions; [dependencies.md](dependencies.md) records the hyper-mode and keyword constraints.
+6. [testing.md](testing.md) and [code-map.md](code-map.md) reflect the stub roots and job conventions.
 
-### 7.1 Open effect-boundary work
+### 6.1 Open effect-boundary work
 
 | Boundary | Required evidence |
 |---|---|
@@ -572,467 +528,25 @@ Coordination rules:
 | First-start storage | Closed for the decisions by FSR-01..06: `nassetup` passes `Approve` only identities captured by `validateStorageRequest` (opaque `Reviewed` and `Observed` types, AST-pinned call sites), sends the worker exactly the approved set, keeps manual-recovery state for failed destructive steps and publishes completion only when every required step succeeded. Still open: the sysfs capture itself, the effect code, and the job capability check in `cockpitapi` (float-second windows). |
 | Identity reconciliation | Closed by IDN-09..13: `identityplan` (verified) issues single-use approvals from the IDN-01..08 decisions, one per reading, and the `identity` HTTP clients' mutating methods accept only those. Still open: Gobra cannot translate `identity`, so that every reading is minted right after its own fresh reads, and that the launcher and automation approvals (fixed names only) follow live state, rest on `freshness_test.go` and `approval_test.go`; the window between a read and its request has no etag; journal and state-file writes are not HTTP requests and are not covered. |
 
-## 8. Mutation evidence
+### 6.2 Open review findings
 
-Each group edits only its own subsection. Format: `ID | mutation | reported error`. Rows named `cmd/nas-v2 helper (no register ID)` are controls for helpers in `cmd/nas-v2` that §2 does not name; they are not requirements.
+These come from two reviews of the proof boundary. None showed a way to break the appliance; each names a guarantee that rests on tests or on an assumption.
 
-### 8.1 G1 `secret`
+- **Disk identity.** The storage worker checks a device through a descriptor and then calls tools by path. The proof cannot show that the path still names the same device.
+- **Directory identity.** The `unix` stubs record flags, not which directory, child or rename endpoints a call used.
+- **Password files.** `privfile` checks the immediate parent and the file. It does not establish who controls every earlier path component, and has no Gobra job.
+- **Argument confidentiality.** EXEC-04 holds under assumption A-11: callers pass public values.
+- **Terminal state.** LINE-04 reports a failed restore, but no contract models the terminal.
+- **Secret delivery.** A child that exits with success does not prove that it read its input. Callers that install a secret must check the result.
+- **State bundles.** `nasstate` verifies an archive and opens it again to extract it. The payload digests are checked after extraction, before anything live changes.
+- **Rollback.** The result of a failed rollback in `txn` does not state which trees remain.
+- **Identity requests.** An approval binds the operation and the target, not the fields of the request body.
+- **Inherited operations.** A nested operation relies on its owner outliving it; `oplock` checks admission only once.
+- **Controls.** `gobra-check.sh` requires one control for each verified file, not for each obligation.
 
-| ID | Mutation | Reported error |
-|---|---|---|
-| GOBRA-HARD-01, core limit | Set the soft core limit to one | Cannot fold `dumpsDisabled` because `unix.CoreLimitZero()` is unavailable. |
-| GOBRA-HARD-01, dumpability | Set `PR_SET_DUMPABLE` to one | Cannot fold `dumpsDisabled` because `unix.ProcessNotDumpable()` is unavailable. |
-| GOBRA-LINE-02, trailing input | Return success for a successful byte read | The EOF-equivalence postcondition fails in `requireEOF`. |
-| GOBRA-LINE-03, nonempty result | Allow an empty line to reach the successful return | The result-length postcondition fails in `PlainLine`. |
-| GOBRA-LINE-03, UTF-8 validity | The `utf8.ValidString` check removed from `PlainLine` | Postcondition might not hold: `utf8.ValidString(res)`. Checked by `--check-negative`. |
-| GOBRA-SEC-01, redaction | `String` returns `""` instead of `Redacted` | Postcondition might not hold: `res == Redacted`. Checked by `--check-negative`. |
-| GOBRA-SEC-02, trim | `TrimTrailingNewlines` loop tests `'x'` instead of `'\n'` | Postcondition might not hold: no trailing `\n`. Checked by `--check-negative`. |
-| GOBRA-SEC-03, atom alphabet | Accept a space in `atomByte` | Postcondition might not hold: `res == atomSpec(c)`. Checked by `--check-negative`. |
-| GOBRA-SEC-03, hex length | `len(b) > digits` instead of `!=` in `NewHexKey` | Postcondition might not hold: `len(s.View()) == digits`. Checked by `--check-negative`. |
-| GOBRA-SEC-06, strength floor | Floor lowered by one character | Postcondition might not hold: `RuneCountSpec() >= KeePassMinLength`. Checked by `--check-negative`. |
-| GOBRA-SEC-06, length bound | `RuneCount` bound raised by one | Postcondition might not hold: `RuneCountSpec() <= MaxLineRunes`. Checked by `--check-negative`. |
-| GOBRA-SEC-05, line bound | Buffer limit raised by one byte in `ReadLine` | Loop invariant might not be preserved: `len(buf) <= maxRunes*utf8.UTFMax`. Checked by `--check-negative`. |
-| GOBRA-SEC-05, NUL rejection | NUL check removed in `ReadLine` | Loop invariant might not be preserved: `buf[i] != 0`. Checked by `--check-negative`. |
-| GOBRA-SEC-05, UTF-8 validity | The `utf8.Valid` check removed from `ReadLine` | Postcondition might not hold: `res.ValidSpec()`. Checked by `--check-negative`. |
-| GOBRA-SEC-05, zeroised discard | `zero(buf)` removed from `failLine` | Postcondition might not hold: `buf[i] == 0`. Checked by `--check-negative`. |
-| GOBRA-SEC-05, zeroised replaced buffer | `zero(dst)` removed from `grow` | Postcondition might not hold: `dst[i] == 0`. Checked by `--check-negative`. |
-| GOBRA-SEC-12, output buffer | `Collector.Wipe` leaves the bytes | Postcondition might not hold: `c.wiped()`. Checked by `--check-negative`. |
-| GOBRA-SEC-13, line split | Split at `x` instead of the newline | Precondition of call `splitLine(…)` might not hold: `v[at] == '\n'`. Checked by `--check-negative`. |
-| GOBRA-SEC-07, JSON escape | `appendEscaped` copies `"` unescaped | Assert might fail: `escaped(value0[:i+1]) == done ++ seq[byte]{ c }`. Checked by `--check-negative`. |
-| GOBRA-SEC-07, second login record | `LoginLine` accepts any password | Postcondition might not hold: `(err == nil) == password.TextSpec()`. Checked by `--check-negative`. |
-| GOBRA-SEC-08, salt length | 8-byte salt instead of 16 | Postcondition might not hold: `len(res.Salt) == 32`. Checked by `--check-negative`. |
-| GOBRA-SEC-08, bound names | `writeInputs` skips the username | Loop invariant might not be preserved: `h.Written() == prefix ++ accountFields(accounts0[:i], all)`. Checked by `--check-negative`. |
-| GOBRA-SEC-06, administrator password | Ignore the comparison with the administrator password | Postcondition might not hold: `!bytes.EqualFoldSpec(…)`. Checked by `--check-negative`. |
-| GOBRA-SEC-10, staged key | `O_NOFOLLOW` dropped from `ReadStagedZFSKey` | Assert might fail: `unix.OpenFlags(fd) == …`. Checked by `--check-negative`. |
-| GOBRA-SEC-14, fingerprint length | `Fingerprint` encodes 31 of the 32 digest bytes | Postcondition might not hold: `len(res) == 64`. Checked by `--check-negative`. |
-| GOBRA-SEC-14, digest evidence | `Argon2idPHC` returns a zero `PHC` | Postcondition might not hold: `res.Inner().Mem()`. Checked by `--check-negative`. |
-| GOBRA-SEC-04, line terminator | `Lines` ends each line with `\r` | Loop invariant might not be preserved: `seq(out) == linesView(seq(hs)[:i], all)`. Checked by `--check-negative`. |
-| GOBRA-SEC-09, wiped disclosure | `DiscloseToStdout` leaves its buffer unzeroed | Assert might fail: `forall i … out[i] == 0`. Checked by `--check-negative`. |
-| GOBRA-SEC-11, no-follow read | `InstallPrivateFile` opens its source without `O_NOFOLLOW` | Assert might fail: `unix.OpenFlags(fd) == …`. Checked by `--check-negative`. |
-| GOBRA-SEC-11, staging directory mode | `PublishRecoveryKey` skips the `0700` mode check | Assert might fail: `stat.Mode&0o777 == 0o700`. Checked by `--check-negative`. |
-| GOBRA-LINE-01, byte cleared | `Stdin.ReadByte` leaves the byte it read in `one` | Fold might fail: `s.one[0] == 0`. Checked by `--check-negative`. |
+## 7. Requirements without a negative control
 
-### 8.2 G2 `exec`
-
-| ID | Mutation | Reported error |
-|---|---|---|
-| GOBRA-PATH-01/03, rooted path | Accept a path without a leading `/` | Postcondition might not hold: `res.IsClean()`. Checked by `--check-negative`. |
-| GOBRA-PATH-01, clean components | Skip the component check in `NewAbs` | Postcondition might not hold: `res.IsClean()`. Checked by `--check-negative`. |
-| GOBRA-PATH-01, control characters | `isControl` accepts DEL | Postcondition might not hold: `res == ControlSpec(c)`. Checked by `--check-negative`. |
-| GOBRA-PATH-01, dot components | `StartsComponent` accepts `.` and `..` | Postcondition might not hold: `res == ComponentSpec(s, i)`. Checked by `--check-negative`. |
-| GOBRA-PATH-02, single component | Accept `/` in `NewName` | Loop invariant might not be preserved: `s[j] != '/'`. Checked by `--check-negative`. |
-| GOBRA-PATH-04, account start | Drop the leading-letter check in `validAccountName` | Postcondition might not hold: `res == AccountSpec(s)`. Checked by `--check-negative`. |
-| GOBRA-PATH-04, unit option prefix | Accept a leading `-` in `validUnitName` | Postcondition might not hold: `res == UnitSpec(s)`. Checked by `--check-negative`. |
-| GOBRA-PATH-04, target suffix | Drop `strings.HasSuffix(s, ".target")` check in `NewTarget` | Postcondition might not hold: `strings.HasSuffix(s, ".target")`. Checked by `--check-negative`. |
-| GOBRA-PATH-06, relative start | Drop the first-component check in `NewRel` | Postcondition might not hold: `res.String() == s && res.IsValid()`. Checked by `--check-negative`. |
-| GOBRA-PATH-05, ancestry in one direction | Drop the `descends(b.p, a.p)` term in `Abs.Overlaps` | Postcondition might not hold: `OverlapsExact` (`AncestorSpec(b.p, a.p)`). Checked by `--check-negative`. |
-| GOBRA-PATH-05, ancestry | Drop both `descends` terms in `Abs.Overlaps` | Postcondition might not hold: `OverlapsExact`. Checked by `--check-negative`. |
-| GOBRA-PATH-01, `Join` | `Join` appends below `"/"` instead of `a + "/"` | Postcondition might not hold: `res.String() == a.String() + "/" + n.String()`. Checked by `--check-negative`. |
-| GOBRA-PATH-01, `Dir` | `Dir` always returns the root | Postcondition might not hold: `ParentSpec(a.String(), res.String())`. Checked by `--check-negative`. |
-| GOBRA-PATH-01, `Base` | `Base` keeps the leading slash | Assert might fail: `!a.IsRoot() ==> reveal NameSpec(res)`. Checked by `--check-negative`. |
-| GOBRA-PATH-01, `Base` final component | `Base` keeps the leading slash, with the `NameSpec` assertion removed | Postcondition might not hold: `FinalSpec(a.String(), res)`. Checked by `--check-negative`. |
-| GOBRA-CFG-01, URL userinfo | Drop the `u.User != nil` rejection | Postcondition might not hold: `User == nil`. Checked by `--check-negative`. |
-| GOBRA-CFG-01, URL scheme | Accept `https` instead of `http` | Postcondition might not hold: `Scheme == "http"`. Checked by `--check-negative`. |
-| GOBRA-CFG-01, path fields | `abs` ignores the `NewAbs` error | Postcondition might not hold: `res.IsClean()`. Checked by `--check-negative`. |
-| GOBRA-CFG-01, email quotes | `newEmail` accepts quotes | Loop invariant might not be preserved: `emailByteSpec(s[j])`. Checked by `--check-negative`. |
-| GOBRA-STO-01, ashift bound | Drop the upper bound in `plan.validate` | Postcondition might not hold: `p.Ashift <= 16`. Checked by `--check-negative`. |
-| GOBRA-STO-05, exclusive open | Drop `O_EXCL` from the device open | Precondition of `attest` might not hold: `unix.OpenFlags(fd) == …`. Checked by `--check-negative`. |
-| GOBRA-STO-05, identity | Skip the comparison with the reviewed identity | Precondition of `attest` might not hold: `observed == disk`. Checked by `--check-negative`. |
-| GOBRA-STO-05, read-only device | Ignore the `ro` attribute | Precondition of `attest` might not hold: `writable`. Checked by `--check-negative`. |
-| GOBRA-STO-02, check before create | Remove the `verify` before `zpool create` | Precondition of call might not hold: permission to `Checked(disks)`. Checked by `--check-negative`. |
-| GOBRA-STO-02, check before wipe | Remove the `verify` before each `wipefs` | Precondition of call might not hold: permission to `Checked(disks)`. Checked by `--check-negative`. |
-| GOBRA-ZFS-01, dataset | Validate only the pool | Postcondition might not hold: `len(s.Dataset) <= 255`. Checked by `--check-negative`. |
-| GOBRA-ZFS-01, property option prefix | Drop the leading-letter check in `validProperty` | Postcondition might not hold: `'a' <= s[0]`. Checked by `--check-negative`. |
-| GOBRA-ZFS-04, fingerprint before load | Skip the fingerprint comparison in `unlock` | Assert might fail: `stored == fingerprint`. Checked by `--check-negative`. |
-| GOBRA-ZFS-06, fingerprint before export | Skip the fingerprint comparison in `export` | Assert might fail: `fingerprint == stored`. Checked by `--check-negative`. |
-| GOBRA-EXEC-01, argv program | `Command.Argv` renders an empty program name | Loop invariant might not be established: `out[0] == string(c.prog)` (`cmdexec.go:329`). Checked by `--check-negative`. |
-| GOBRA-EXEC-03, sudo prompt | `permitsSecretStdin` admits a sudo command without `-n` | Postcondition might not hold: `argv[1] == "-n"`. Checked by `--check-negative`. |
-| GOBRA-EXEC-04, argv lowness | `OS.Run` no longer assumes its command is public (`publicCommand` removed) | Precondition of call `c.Argv()` might not hold: `low(…)`. Checked by `--check-negative`. |
-| GOBRA-EXEC-05, secret stdout | `run` keeps stdout for every command | Postcondition might not hold: `secretOut ==> res.Stdout == nil`. Checked by `--check-negative`. |
-| GOBRA-KP-01, entry title | `Entry.Key` returns the bootstrap-token title for the secret-key entry | Postcondition might not hold: `res == e.KeySpec()`. Checked by `--check-negative`. |
-| GOBRA-KP-02, unlocked session | `Unlock` returns a session although `db-info` failed | Assert might fail: `res.OK()`. Checked by `--check-negative`. |
-| GOBRA-KP-03, secret-derived argument | A `mkdir` argument derived from the listing output (`len(lsRes.Stdout)`) | Precondition of call `s.cli(…)` might not hold: `low(extra[i].ArgValue())`. Checked by `--check-negative`. |
-| GOBRA-KP-04, group address | `NewGroup` stores an empty name | Postcondition might not hold: `res.ArgValue() == s`. Checked by `--check-negative`. |
-| GOBRA-STO-04, plan numbers | `number` drops the upper bound | Postcondition might not hold: `res <= limit`. Checked by `--check-negative`. |
-| GOBRA-ZFS-02, export argument count | `run` stops counting the export arguments | Call might fail: permission to `args[0]` might not suffice. Checked by `--check-negative`. |
-| GOBRA-ZFS-03, creation result | `bootstrap` drops the error of a failed key installation | Postcondition might not hold: `err == nil ==> created`. Checked by `--check-negative`. |
-| GOBRA-ZFS-03, cleanup verdict | `cleanupCreate` returns nil for a failed creation | Postcondition might not hold: `cause != nil ==> err != nil`. Checked by `--check-negative`. |
-| GOBRA-ZFS-05, retry bound | `retryZFS` gives up at attempt 121 | Loop invariant might not be preserved: `attempt <= 120`. Checked by `--check-negative`. |
-
-### 8.3 G3 `fs`
-
-| ID | Mutation | Reported error |
-|---|---|---|
-| GOBRA-FS-02, existing directory | `O_NOFOLLOW` dropped from `MkdirExisting` | Assert might fail: `unix.OpenFlags(dir) == …`. Checked by `--check-negative`. |
-| GOBRA-FS-01, directory walk | Omit `O_NOFOLLOW` / `O_DIRECTORY` flags on `unix.Openat` in `openDir` (`unix.O_PATH` only) | Loop invariant might not be preserved: `unix.OpenFlags(fd) == requiredDirectoryFlags`. Checked by `--check-negative`. |
-| GOBRA-FS-02, parent guard | Drop `!p.IsRoot()` rejection from `openParent` | Postcondition might not hold: `!p.IsRoot()`. Checked by `--check-negative`. |
-| GOBRA-FS-03, non-replacing swap | Return `nil` directly from `MoveNoReplace` without calling `move` / `Renameat2(RENAME_NOREPLACE)` | Postcondition might not hold: permission to `unix.NonReplacing()` might not suffice. Checked by `--check-negative`. |
-| GOBRA-FS-04, KDBX move-aside | Bypass `S_IFREG` check in `linkThenUnlink` | Assert might fail: `initial.Mode&unix.S_IFMT == unix.S_IFREG`. Checked by `--check-negative`. |
-| GOBRA-FS-02, move destination | `move` accepts an empty or root destination | Precondition of call `dst.Dir()` might not hold: `a.IsClean()`. Checked by `--check-negative`. |
-| GOBRA-FS-02, `RemoveAll` guard | Root and zero guard removed from `RemoveAll` | Postcondition might not hold: `p.IsZero() \|\| p.IsRoot() ==> err != nil`. Checked by `--check-negative`. |
-| GOBRA-FS-02, `Unlink` guard | Root and zero guard removed from `Unlink` | Postcondition might not hold: `p.IsZero() \|\| p.IsRoot() ==> err != nil`. Checked by `--check-negative`. |
-| GOBRA-FS-02, `CheckDir` zero path | `CheckDir` returns nil when `openDir` fails | Postcondition might not hold: `p.IsZero() ==> err != nil`. Checked by `--check-negative`. |
-| GOBRA-V2-01, local path confinement | `relative` drops `!filepath.IsLocal` | Postcondition might not hold: `res[0] != '/'`. Checked by `--check-negative`. |
-| GOBRA-V2-04, negative storage gid | `PrepareStorage` accepts `gid == -1` as root | Assert might fail: `!strict \|\| gid >= 0`. Checked by `--check-negative`. |
-| cmd/nas-v2 helper (no register ID), cleanup error join | `closeInto` overwrites `*result` instead of joining it | Postcondition might not hold: `*result == nil ==> old(*result) == nil` (`cleanup.go:13`). Checked by `--check-negative`. |
-| GOBRA-V2-05, desired-state snapshot | Accept a nonempty compiled digest when the observed digest differs | The equality postcondition fails. Checked by `--check-negative`. |
-| GOBRA-V2-06, traversal budget | Admit a node without decrementing the remaining budget | Postcondition might not hold, `decision == NodeAccepted ==> next == remaining-1`. |
-| GOBRA-V2-08, firewall ownership | Drop the `name[2] != '2'` test, so the `nv2` prefix is not checked in full | Postcondition might not hold: `owned ==> len(name) == 16 && …`. Checked by `--check-negative`. |
-| GOBRA-V2-09, Authentik blueprint ownership | Drop the hyphen check from the owned slug prefix | Gobra rejects the postcondition at `go/internal/v2request/blueprint.go:5`. |
-| GOBRA-V2-10, directive values | `SafeDirectiveValue` returns `false` after a clean scan | Postcondition might not hold: `(forall … value[i] != 13) ==> safe`. Checked by `--check-negative`. |
-| GOBRA-V2-11, session instances | Increase the accepted instance length from 48 to 49 bytes | Gobra rejects the length postcondition. |
-| GOBRA-V2-13, systemctl unit arguments | Remove the leading hyphen check | Gobra rejects the operand postcondition. |
-| GOBRA-V2-14, rollback claim | Accept every armed command | Gobra rejects the command-match postcondition. |
-| GOBRA-V2-14, execution after persistence | Permit execution after claiming without successful persistence | The execution admission postcondition fails. Checked by `--check-negative`. |
-| GOBRA-V2-18, desired-state file names | Accept a name that starts below `a`; accept `/` in the stem | Postcondition `'a' <= name[0]` might not hold; the character invariant might not be preserved. Checked by `--check-negative`. |
-| GOBRA-V2-19, unit quoting | Drop the `%`, the Exec `$` or the `"` escape from `QuoteUnit` | Assert might fail: `unitText(value, i+1, exec) == …`. Checked by `--check-negative`. |
-| GOBRA-V2-20, Caddy quoting | Drop the quote escape from `QuoteCaddy`, or use backquotes for a value that holds one | Assert might fail: `caddyText(value, i+1, mark) == …`, and the precondition `plainFor(v[j], mark)`. Checked by `--check-negative`. |
-| GOBRA-V2-21, Caddy words | Accept `#` in an address, or any first byte in a header name | The exact postconditions fail. Checked by `--check-negative`. |
-| GOBRA-STATE-04, member name | `Member` skips `ValidMemberName` | Postcondition might not hold: `err == nil ==> syspath.RelSpec(name) && …`. Checked by `--check-negative`. |
-| GOBRA-STATE-04, duplicate member | `Member` skips the duplicate check | Postcondition might not hold: `… && !old(e.Seen(name))`. Checked by `--check-negative`. |
-| GOBRA-STATE-04, negative size | `Member` accepts `size < 0` | Precondition of call `finishFile(…)` might not hold: `0 <= size`. Checked by `--check-negative`. |
-| GOBRA-STATE-03, signature | Ignore `hmac.Equal` | Assert might fail: `hmac.Equal(sum, expected)`. Checked by `--check-negative`. |
-| GOBRA-STATE-03, key length | Accept a key shorter than 64 digits | Assert might fail: `64 <= len(raw) && …`. Checked by `--check-negative`. |
-| GOBRA-STATE-04, name length | `ValidMemberName` skips the length check | Postcondition might not hold: `len(s) <= MaxMemberNameBytes`. Checked by `--check-negative`. |
-| GOBRA-STATE-04, clean path | `ValidMemberName` skips `NewRel` | Postcondition might not hold: `syspath.RelSpec(s)`. Checked by `--check-negative`. |
-| GOBRA-STATE-08, hex digits | `LowerHex` refuses `a`–`f` | Postcondition might not hold: `res == (len(s) == n && …)`. Checked by `--check-negative`. |
-| GOBRA-STATE-08, authority name | Drop the leading-letter check | Postcondition might not hold: `'a' <= s[0] && …`. Checked by `--check-negative`. |
-| GOBRA-STATE-07, size total | `Admit` drops the limit check | Postcondition might not hold: `ok == (0 <= size && size <= limit-total)`. Checked by `--check-negative`. |
-| GOBRA-STATE-07, restore space | Saturate only above `4*MaxArchiveBytes` | Assert might fail: `expanded+3*bundle <= 4*MaxArchiveBytes`. Checked by `--check-negative`. |
-| GOBRA-STATE-07, block count | Round the block count down | Postcondition might not hold: `res*blockSize >= required`. Checked by `--check-negative`. |
-| GOBRA-BKP-01, pool path | Ignore `underPool` | Postcondition might not hold: `underPool ==> res == SamePool`. Checked by `--check-negative`. |
-| GOBRA-BKP-01, pool mount | Ignore a ZFS mount from the pool | Postcondition might not hold: `… zfsOnPool ==> res == SamePool`. Checked by `--check-negative`. |
-| GOBRA-BKP-01, component boundary | `Under` accepts `/tankfoo` below `/tank` | Postcondition might not hold: `res == UnderSpec(p, root)`. Checked by `--check-negative`. |
-| GOBRA-BKP-02, escape bounds | Decode `\ooo` with only two bytes left | Precondition of call might not hold (index `field[i+3]`). Checked by `--check-negative`. |
-| GOBRA-BKP-04, this host | `NetworkLocation` ignores `thisHost` | Postcondition might not hold: `thisHost ==> res == ThisHost`. Checked by `--check-negative`. |
-| GOBRA-BKP-03, readiness | Accept every location but `Invalid` | Postcondition might not hold: `res == (l == Network \|\| l == OffPool \|\| l == SystemDisk)`. Checked by `--check-negative`. |
-| GOBRA-TXN-05, incomplete rollback | Report the primary status instead of 125 | Postcondition might not hold: `!res.Complete ==> res.Status == ExitManualRecovery`. Checked by `--check-negative`. |
-| GOBRA-TXN-05, success without commit | Skip the `primary == 0` branch | Postcondition might not hold: `primary == 0 ==> res.Status == ExitManualRecovery`. Checked by `--check-negative`. |
-| GOBRA-TXN-06, rollback after commit | Drop the `c.commit` refusal in `rollback` | Precondition of call `rollbackPreSwap` might not hold: `!c.commit`. Checked by `--check-negative`. |
-| GOBRA-TXN-01, disjoint plan | Accept overlapping root and stage | Postcondition might not hold: `!root.Overlaps(stage)`. Checked by `--check-negative`. |
-| GOBRA-TXN-01, non-root plan | Accept `/` as a plan path | Loop invariant might not be preserved: `paths[j].IsClean() && !paths[j].IsRoot()`. Checked by `--check-negative`. |
-| GOBRA-FW-01, management set | Drop UDP 5353 from `Management` | Postcondition might not hold: `res == ManagementSpec(port, protocol)`. Checked by `--check-negative`. |
-| GOBRA-FW-01, range claim | Drop TCP 22 from `ClaimsManagement` | Postcondition might not hold: `res == ClaimsSpec(first, last, protocol)`. Checked by `--check-negative`. |
-| GOBRA-FW-02, port bound | Let `parseNumber` accept 65536 | Loop invariant might not be preserved: `value <= maxPort`. Checked by `--check-negative`. |
-| GOBRA-FW-03, admin precedence | Drop the priority check from `AdmitAdmin` | Postcondition might not hold: `p.Priority == AdminPriority`. Checked by `--check-negative`. |
-| GOBRA-FW-03, admin ports | Compare only the first port of the mDNS entry | Postcondition might not hold: `ports[4] == managementAt(4)`. Checked by `--check-negative`. |
-| GOBRA-FW-03, other precedence | Let another policy share priority -300 | Postcondition might not hold: `p.Priority > AdminPriority`. Checked by `--check-negative`. |
-| GOBRA-FW-03, LAN ingress | Accept a host policy from any zone | Postcondition might not hold: `p.Ingress == lan`. Checked by `--check-negative`. |
-| GOBRA-TXN-08, member list | `parseConsistsOf` returns the members read so far when one is invalid | Postcondition might not hold: `err != nil ==> res == nil`. Checked by `--check-negative`. |
-| GOBRA-TXN-02, commit evidence | `Commit` reports `PhaseCommitCleanupFailed` after a clean commit | Postcondition might not hold: `cleanup == nil ==> res.Phase() == PhaseCommitted`. Checked by `--check-negative`. |
-| GOBRA-TXN-03, stop before move | `Swap` skips the `PhaseStopped` step before moving the live tree | Assert might fail: `c.phase == PhaseStopped`. Checked by `--check-negative`. |
-| GOBRA-TXN-07, stable observation | `observeTarget` ignores a queued job | Assert might fail: `job == ""`. Checked by `--check-negative`. |
-| GOBRA-TXN-04, unknown prior state | `rollbackPostSwap` proceeds when the prior state is unknown | Assert might fail: `c.prior != priorUnknown`. Checked by `--check-negative`. |
-| GOBRA-TXN-04, unconfirmed stop | `rollbackPostSwap` skips the stop | Assert might fail: `c.stopConfirmed()`. Checked by `--check-negative`. |
-| GOBRA-STATE-05, policy capture | `capturePolicies` uses the item list after a listing error | Assignment might fail: permission to invariant `acc(policies)`. Checked by `--check-negative`. |
-| GOBRA-V2-15, header placeholders | `SafeHeaderValue` accepts every `{` | Loop invariant might not be preserved: `RequestPlaceholderAt(value, j)`. Checked by `--check-negative`. |
-| GOBRA-FW-03, admin ingress | Let the management policy name any ingress zone | Postcondition might not hold: `p.Ingress == lan`. Checked by `--check-negative`. |
-| GOBRA-FW-03, admin rich rules | Let the management policy carry rich rules | Postcondition might not hold: `richRules == 0`. Checked by `--check-negative`. |
-| GOBRA-FW-05, sensitive set | Drop UDP 5353 from `ClaimsSensitive` | Postcondition might not hold: `res == SensitiveSpec(first, last, protocol)`. Checked by `--check-negative`. |
-| GOBRA-FW-05, isolated reach | Let a V2 zone reach SSH on the host | Assert might fail: `hostSafe(p.Ingress, toHost[k])`. Checked by `--check-negative`. |
-| GOBRA-FW-05, LAN reach | Let a LAN policy open a management port to the host | Assert might fail: `hostSafe(p.Ingress, toHost[k])`. Checked by `--check-negative`. |
-| GOBRA-FW-05, host egress | Skip the host-reach check entirely | Postcondition might not hold: `hostSafe(p.Ingress, toHost[k])`. Checked by `--check-negative`. |
-
-### 8.4 G4 `activation`
-
-| ID | Mutation | Reported error |
-|---|---|---|
-| GOBRA-ACT-01, command set | Drop `show-zfs-key` from the non-coordinated set | Postcondition might not hold: `!res == (c == CmdStatus || …)`. Checked by `--check-negative`. |
-| GOBRA-ACT-01, closed names | `ParseCommand` returns a command for an unknown name | Postcondition might not hold: `ok ==> name == "init" || …`. Checked by `--check-negative`. |
-| GOBRA-ACT-02, status floor | `statusOf` maps 0 to `Exit(0)` | Postcondition might not hold: `1 <= res`. Checked by `--check-negative`. |
-| GOBRA-ACT-03, lock | `lock` drops `LOCK_EX` | Postcondition might not hold: permission to `unix.Flocked()`. Checked by `--check-negative`. |
-| GOBRA-ACT-02, signal status | `report` returns 0 on cancellation | Postcondition might not hold: `1 <= res`. Checked by `--check-negative`. |
-| GOBRA-ACT-04, post-setup authority | `afterCommit` no longer returns early without post-setup state | Assert might fail: `runtimeMode(v.mode)`. Checked by `--check-negative`. |
-| GOBRA-ACT-05, staged secret table | The Authentik API token is staged as `authentik:authentik` instead of `root:root` | Precondition of call `v.stage(…)` might not hold: `inTable(…)`. Checked by `--check-negative`. |
-| GOBRA-ACT-09, boot environment retirement | `afterCommit` removes the boot environment whether or not it was rotated | Assert might fail: `v.post.retireBootEnvironment`. Checked by `--check-negative`. |
-| GOBRA-ACT-11, coordinator return | `enterCoordinator` reports a nonzero code when it did not finish | Postcondition might not hold: `!done ==> code == 0`. Checked by `--check-negative`. |
-| GOBRA-ACT-11, coordinator exit range | Strengthen the type-derived `exec` range postcondition to `false` | Postcondition might not hold: `false`. Checked by `--check-negative`. |
-| GOBRA-ACT-11, forward termination | `coordinatorArgs` never forwards termination for `activate-stdin` | Postcondition might not hold: `name == "activate-stdin" ==> len(res) == 11 && …`. Checked by `--check-negative`. |
-| GOBRA-ACT-11, command position | `coordinatorArgs` swaps the executable and the command name | Postcondition might not hold: `res[len(res)-2] == self`. Checked by `--check-negative`. |
-
-### 8.5 G5 `unlock`
-
-| ID | Mutation | Reported error |
-|---|---|---|
-| GOBRA-UNL-02, host required | Accept an empty `Host` | Postcondition might not hold: `r.Host != ""`. Checked by `--check-negative`. |
-| GOBRA-UNL-02, origin match | Accept any single origin | Postcondition might not hold: `origin == "https://"+r.Host`. Checked by `--check-negative`. |
-| GOBRA-UNL-03, group match | Prefix match instead of exact `nas_admin` | Assert might fail: `SplitSpec(header, "\|")[i] == AdminGroup`. Checked by `--check-negative`. |
-| GOBRA-UNL-01, one group header | Accept several `Remote-Groups` headers | Postcondition might not hold: `nGroups == 1`. Checked by `--check-negative`. |
-| GOBRA-UNL-04, size limit | Allow `MaxBodyBytes+1` | Postcondition might not hold: `r.ContentLength <= MaxBodyBytes`. Checked by `--check-negative`. |
-| GOBRA-UNL-04, length required | Accept a zero length | Postcondition might not hold: `0 < r.ContentLength`. Checked by `--check-negative`. |
-| GOBRA-UNL-05, control characters | Drop the `HasControl` rejection | Postcondition might not hold: `!HasControlSpec()`. Checked by `--check-negative`. |
-| GOBRA-UNL-08, status mapping | `WrongPassword` maps to 403 | Postcondition might not hold: `o == WrongPassword ==> res == http.StatusUnauthorized`. Checked by `--check-negative`. |
-| GOBRA-UNL-07, backoff | Sixth failure waits 80 s instead of 160 s | Postcondition might not hold: `res == FailureBackoffBase * pow2(failures-1)`. Checked by `--check-negative`. |
-| GOBRA-UNL-07, retry-after | Round down instead of up | Postcondition might not hold: `1 <= res && res <= 300`. Checked by `--check-negative`. |
-| GOBRA-UNL-07, throttle | Throttle only waits longer than 1 ns | Postcondition might not hold: `gWait > 0 ==> aerr != nil && …`. Checked by `--check-negative`. |
-| GOBRA-UNL-10, connection limit | Count `<=` instead of `<` `MaxConnections` places in `enter` | Fold might fail: `c.n <= MaxConnections` (the mutex invariant). Checked by `--check-negative`. |
-| GOBRA-SKP-01, key-holding database | `holdsKey` branch disabled | Assert might fail: `dataset == DatasetUnencrypted` before `MoveDatabase`. Checked by `--check-negative`. |
-| GOBRA-SKP-01, move before create | `MoveDatabase` not called | Assert might fail: permission to `unix.NonReplacing()`. Checked by `--check-negative`. |
-| GOBRA-SKP-01, created database | Skip the post-create regular-file check | Assert might fail: `created.Mode&unix.S_IFMT == unix.S_IFREG`. Checked by `--check-negative`. |
-| GOBRA-SKP-02, owner switch | `asOwner` accepts euid 1 | Postcondition might not hold: `euid == 0`. Checked by `--check-negative`. |
-| GOBRA-SET-01, username length | Allow 65 characters | Postcondition might not hold: `len(s) <= 64`. Checked by `--check-negative`. |
-| GOBRA-SET-01, leading letter | Accept any first character in `identifier` | Postcondition might not hold: `res == (1 <= len(s) …`. Checked by `--check-negative`. |
-| GOBRA-SET-01, reserved pool | Accept the pool name `log` | Postcondition might not hold: `!reservedPool(s)`. Checked by `--check-negative`. |
-| GOBRA-SET-02, one disk under two paths | Compare only the device path in `sameDisk` | Postcondition might not hold: `res == (a.Path == b.Path \|\| a.MajorMinor == b.MajorMinor)`. Checked by `--check-negative`. |
-| GOBRA-SET-01, component after a slash | Skip the component check after `/` | Loop invariant might not be preserved: `syspath.ComponentSpec(s, j+1)`. Checked by `--check-negative`. |
-| GOBRA-SET-02, disk identity | Compare only the device path | Postcondition might not hold: `res == (a == b)`. Checked by `--check-negative`. |
-| GOBRA-SET-02, confirmation | Treat any first confirmed path as a match | Postcondition might not hold: `res == confirms(confirmed, path)`. Checked by `--check-negative`. |
-| GOBRA-SET-02, earlier mutation | Ignore `started` | Postcondition might not hold: `!started`. Checked by `--check-negative`. |
-| GOBRA-SET-02, destructive opt-in | Ignore `destructive` | Postcondition might not hold: `destructive`. Checked by `--check-negative`. |
-| GOBRA-SET-03, zero retention | Expire entries when `retain` is zero | Postcondition might not hold: `res == (retain > 0 …`. Checked by `--check-negative`. |
-| GOBRA-SET-04, DEL byte | Accept 0x7f in `SecretLine` | Loop invariant might not be preserved: `raw[j] != 0x7f`. Checked by `--check-negative`. |
-| GOBRA-SET-05, running mutation | Ignore the `running` status | Postcondition might not hold: `"running" ==> res`. Checked by `--check-negative`. |
-| GOBRA-IDN-01, reserved accounts | Leave the automation account out of `Reserved` | Postcondition might not hold: `res == ReservedSpec(s)`. Checked by `--check-negative`. |
-| GOBRA-IDN-01, key alphabet | Accept `.` in `ValidKey` | Loop invariant might not be preserved: `keySpec(s[j])`. Checked by `--check-negative`. |
-| GOBRA-IDN-01, device groups | Accept any separator in `ValidDevice` | Loop invariant might not be preserved: `deviceSpec(j, s[j])`. Checked by `--check-negative`. |
-| GOBRA-IDN-02, folder owner | Skip the username check in `ManagedFolder` | Postcondition might not hold: `len(user) <= 64`. Checked by `--check-negative`. |
-| GOBRA-IDN-03, port overflow | Skip the port limit while reading digits | Loop invariant might not be preserved: `value <= maxPort`. Checked by `--check-negative`. |
-| GOBRA-IDN-03, port range | Skip the upper limit in `LocalEndpoint` | Postcondition might not hold: `e.Loopback()`. Checked by `--check-negative`. |
-| GOBRA-IDN-03, path alphabet | Accept `@` in an endpoint path | Loop invariant might not be preserved: `pathSpec(path[j])`. Checked by `--check-negative`. |
-| GOBRA-IDN-03, public host | Accept `/` in a public host | Loop invariant might not be preserved: `hostSpec(s[j])`. Checked by `--check-negative`. |
-| GOBRA-IDN-04, backoff | Return 0 after the third attempt | Postcondition might not hold: `minDelay <= res`. Checked by `--check-negative`. |
-| GOBRA-IDN-04, uncertain change | Count 408 as a refusal | Postcondition might not hold: `!readOnly && res == Refused ==> …`. Checked by `--check-negative`. |
-| GOBRA-IDN-04, repeated change | Ignore `readOnly` in `MayResend` | Postcondition might not hold: `res == (readOnly && …`. Checked by `--check-negative`. |
-| GOBRA-IDN-05, disabled marker | Keep the disabled marker on an active account | Postcondition might not hold: `!res.Disabled`. Checked by `--check-negative`. |
-| GOBRA-IDN-05, last administrator | Report another administrator when none is left | Postcondition might not hold: `administrators[at] != leaving`. Checked by `--check-negative`. |
-| GOBRA-IDN-05, cancellation | Ignore the operation status | Postcondition might not hold: `res == (status == "failed" && …`. Checked by `--check-negative`. |
-| GOBRA-IDN-06, foreign object | Ignore ownership in `Foreign` | Postcondition might not hold: `!(res elem seq(owned))`. Checked by `--check-negative`. |
-| GOBRA-IDN-06, deletion | Ignore ownership in `MayDelete` | Postcondition might not hold: `res == ((name elem seq(owned)) && …`. Checked by `--check-negative`. |
-| GOBRA-IDN-06, extra device | Ignore unexpected devices in `SharedExactly` | Loop invariant might not be preserved: `o[j] == local \|\| …`. Checked by `--check-negative`. |
-| GOBRA-IDN-06, foreign device | Ignore `foreign` in `DeviceOwner` | Postcondition might not hold: `ok ==> !foreign && …`. Checked by `--check-negative`. |
-| GOBRA-IDN-06, contested device | Give a contested device to the first claimant | Postcondition might not hold: `len(claimants) != 1 ==> owner == holder`. Checked by `--check-negative`. |
-| GOBRA-IDN-09, spent reading | Ignore `spent` in `grant` | Postcondition might not hold: `(ap == nil) == old(r.spent)`. Checked by `--check-negative`. |
-| GOBRA-IDN-09, reused approval | Ignore `used` in `Take` | Postcondition might not hold: `a != nil && !old(a.used)`. Checked by `--check-negative`. |
-| GOBRA-IDN-09, wrong kind | Ignore the kind in `Take` | Postcondition might not hold: `old(a.target.kind) == kind`. Checked by `--check-negative`. |
-| GOBRA-IDN-10, reserved account | Skip the `Reserved` check in `ApproveCreateUser` and `ApprovePassword` | Postcondition might not hold: `!identityrule.ReservedSpec(username) && …`. Checked by `--check-negative`. |
-| GOBRA-IDN-10, existing account | Skip the existence check in `ApproveCreateUser` | Postcondition might not hold: `!identityrule.ReservedSpec(username) && !present`. Checked by `--check-negative`. |
-| GOBRA-IDN-10, last administrator | Skip `AnotherAdministrator` in `ApproveUpdateUser` | Postcondition might not hold: `administrators[at] != username`. Checked by `--check-negative`. |
-| GOBRA-IDN-10, bootstrap retirement | Skip the replacement checks in `ApproveRetireBootstrap` or the zero-administrator check in `ApproveBootstrapMember` | Postcondition might not hold: `replacement elem seq(administrators)`, `!identityrule.ReservedSpec(replacement)`, `enabledAdministrators == 0`. Checked by `--check-negative`. |
-| GOBRA-IDN-10, automation role and token | Grant the role to a non-service or inactive account; accept a token of another user | Postcondition might not hold: `userType == ServiceAccountType && active`, `tokenUser == userRef`. Checked by `--check-negative`. |
-| GOBRA-IDN-11, superuser group | Let any group be a superuser group | Postcondition might not hold: `superuser == (name == administrators)`. Checked by `--check-negative`. |
-| GOBRA-IDN-11, launcher objects | Accept a provider or application other than the three fixed ones; update a non-embedded outpost | Postcondition might not hold in the `ApproveProvider`, `ApproveApplication` and `ApproveOutpost` contracts. Checked by `--check-negative`. |
-| GOBRA-IDN-12, foreign Syncthing object | Replace an existing unowned folder or device | Postcondition might not hold: `!(id elem seq(observed)) \|\| (id elem seq(owned))`. Checked by `--check-negative`. |
-| GOBRA-IDN-12, foreign deletion | Skip `MayDelete` when deleting a folder or device | Postcondition might not hold: `(id elem seq(owned)) && (id elem seq(observed))`. Checked by `--check-negative`. |
-| GOBRA-IDN-12, restart | Approve a restart that is not needed | Postcondition might not hold: `required`. Checked by `--check-negative`. |
-| GOBRA-IDN-07, IPv4 | Accept 127/8; accept 169.254/16 | Postcondition might not hold: `v4Spec(…)`. Checked by `--check-negative`. |
-| GOBRA-IDN-07, IPv6 | Accept every first group with `c` or `d` as its second digit, or starting with `f` | Postcondition might not hold: `v6Spec(…)`. Checked by `--check-negative`. |
-| GOBRA-IDN-07, names | Accept `localhost`; accept a numeric last label | Postcondition might not hold: `dnsSpec(…)`. Checked by `--check-negative`. |
-| GOBRA-IDN-08, separator | Accept `\|` in a group name | Loop invariant might not be preserved: `plainSpec(s[j])`. Checked by `--check-negative`. |
-| GOBRA-CKP-02, managed-service mode | Allow any non-`"always"` mode in `actionArgs` (`main.go`) | Postcondition might not hold: `res[1] == "off" \|\| res[1] == "on-demand" \|\| res[1] == "always"` (`main.go:166`). Checked by `--check-negative`. |
-| GOBRA-CKP-02, leading flags | Accept `-`-prefixed args without `--` separator (`main.go`) | Loop invariant might not be preserved: `!strings.HasPrefix(args[j], "-") \|\| args[j] == "-"` (`main.go:192`). Checked by `--check-negative`. |
-| GOBRA-CKP-02, action arity | Admit extra trailing positional args in `actionArgs` (`main.go`) | Postcondition might not hold: `len(res) == arity(name)` (`main.go:165`). Checked by `--check-negative`. |
-| GOBRA-CKP-04, JSON size limit | Admit `maxJSONInput+1` bytes in `readObject` (`payload.go`) | Assert might fail: `len(data) <= maxJSONInput` (`payload.go:98`). Checked by `--check-negative`. |
-| GOBRA-CKP-03, hex digest alphabet | Accept `g`–`z` in `isLowerHex` (`payload.go`) | Loop invariant might not be preserved: `'a' <= s[j] && s[j] <= 'f'` (`payload.go:149`). Checked by `--check-negative`. |
-| GOBRA-CKP-03 / HARD-02, dump guard | Omit `hardening.DisableDumps()` before `readObject` in `parseFirstStart` (`payload.go`) | Precondition of call `readObject(input , true )` might not hold: `acc(hardening.DumpsDisabled(), _)` (`payload.go:271`). Checked by `--check-negative`. |
-| GOBRA-CKP-03, plan digest length | Admit plan digests shorter than 64 chars (`payload.go`) | Assert might fail: `len(p.PlanDigest) == 64` (`payload.go:291`). Checked by `--check-negative`. |
-| GOBRA-CKP-03, boolean flag literal | Accept non-boolean string in `boolFlag` (`payload.go`) | Postcondition might not hold: `gRaw == "true" \|\| gRaw == "false"` (`payload.go:327`). Checked by `--check-negative`. |
-| GOBRA-CKP, peer authorization | Admit Caddy peer UID when `!p.haveCaddy` in `PeerPolicy.Authorize` (`auth.go`) | Postcondition might not hold: `c.uid == 0 \|\| (p.haveCaddy && c.uid == p.caddyUID)`. Checked by `--check-negative`. |
-| GOBRA-CKP-03, job ID length | Accept uppercase digits in `NewJobID` (`ids.go`) | Postcondition might not hold: `(err == nil) == inputrule.ExactSpec(s, inputrule.LowerHex, 24)`. Checked by `--check-negative`. |
-| GOBRA-CKP-03, plan digest length | Accept uppercase digits in `NewPlanDigest` (`ids.go`) | Postcondition might not hold: `(err == nil) == inputrule.ExactSpec(s, inputrule.LowerHex, 64)`. Checked by `--check-negative`. |
-| GOBRA-CKP-02, service mode set | Accept arbitrary mode in `NewServiceMode` (`ids.go`) | Postcondition might not hold: `res.String() == "off" \|\| res.String() == "on-demand" \|\| res.String() == "always"`. Checked by `--check-negative`. |
-| GOBRA-CKP-03, device list limit | Accept 257 devices in `NewDevices` (`ids.go`) | Postcondition might not hold: `len(res.list) <= 256`. Checked by `--check-negative`. |
-| GOBRA-UNL-06, setup before unlock | `activate` skips the setup-complete refusal | Assert might fail: `setupComplete`. Checked by `--check-negative`. |
-| GOBRA-UNL-06, locked before unlock | `activate` skips the already-unlocked answer | Assert might fail: `locked`. Checked by `--check-negative`. |
-| GOBRA-UNL-09, outcome range | `Activate` returns an outcome beyond `TimedOut` | Postcondition might not hold: `res.Outcome <= TimedOut`. Checked by `--check-negative`. |
-| GOBRA-UNL-11, root start-up | `requireRoot` accepts euid 1 | Postcondition might not hold: `euid == 0`. Checked by `--check-negative`. |
-| GOBRA-UNL-11, peer uids | `caddyUIDs` also admits uid 1 | Postcondition might not hold: `k == 0 || k == caddy`. Checked by `--check-negative`. |
-| GOBRA-CKP-01, root before dispatch | `cli` skips the `uid != 0` refusal | Assert might fail: `uid == 0`. Checked by `--check-negative`. |
-| GOBRA-HARD-02, dump guard | `parseFirstStart` omits `hardening.DisableDumps()` before reading (same mutation as CKP-03) | Precondition of call `readObject(…)` might not hold: `acc(hardening.DumpsDisabled(), _)`. Checked by `--check-negative`. |
-
-### 8.6 G3 `routerule`
-
-| ID | Mutation | Reported error |
-|---|---|---|
-| GOBRA-RT-02, strip first | `At` skips the leading `StripIdentity` | Postcondition might not hold: `res == atSpec(s, k)`. Checked by `--check-negative`. |
-| GOBRA-RT-02, single forward-auth | The identity block starts with a second `ForwardAuth` (specification and `At` together) | Postcondition might not hold: `k == s.Require + 2` in `planFacts`. Checked by `--check-negative`. |
-| GOBRA-RT-01, closed modes | `ParseAuth` accepts `upstreamx` instead of `upstream` | Postcondition might not hold: `ok == ModeSpec(mode)`. Checked by `--check-negative`. |
-| GOBRA-RT-03, spoofable static header | `Admit` skips the registry lookup | Assert might fail: `staticSpec(fixed[i], registry)`. Checked by `--check-negative`. |
-| GOBRA-RT-03, leading `?` | `Admit` accepts a static header starting with `?` | Assert might fail: `staticSpec(fixed[i], registry)`. Checked by `--check-negative`. |
-| GOBRA-RT-03, case folding | `foldEqual` compares bytes exactly | Postcondition might not hold: `res == foldSpec(a, b)`. Checked by `--check-negative`. |
-| GOBRA-RT-03, lower-case map | `lower` adds 31 instead of 32 | Postcondition might not hold: `res == lowerSpec(c)`. Checked by `--check-negative`. |
-| GOBRA-RT-03, trusted headers on public routes | `Admit` skips the identity-auth requirement | Postcondition might not hold: `len(claimed) == 0 \|\| s.Auth == Identity`. Checked by `--check-negative`. |
-| GOBRA-RT-03, unregistered trusted header | `Admit` skips the registry lookup | Loop invariant might not be preserved: `hasExact(registry, claimed[j])`. Checked by `--check-negative`. |
-| GOBRA-RT-04, on-demand upstream | `Admit` ignores `onDemand` | Postcondition might not hold: `!(onDemand && s.Auth == Upstream)`. Checked by `--check-negative`. |
-| GOBRA-RT-05, own capability | `OwnCapability` skips the separator check | Postcondition might not hold: `pipeFree(required)`. Checked by `--check-negative`. |
-| GOBRA-RT-05, identifier grammar | `ValidID` rejects `-` | Postcondition might not hold: `res == IDSpec(s)`. Checked by `--check-negative`. |
-| GOBRA-RT-05, group entries | `GroupsGrant` ignores the administrator group | Loop invariant might not be preserved: `!entryGrants(strings.SplitSpec(groups, "\|")[j], capability, admin)`. Checked by `--check-negative`. |
-| GOBRA-RT-05, separator scan | `NoPipe` ignores `\|` | Loop invariant might not be preserved: `s[j] != '\|'`. Checked by `--check-negative`. |
-| GOBRA-RT-05, empty administrator group | `AdminGroupOK` accepts the empty name | Postcondition might not hold: `res == (len(admin) > 0 && pipeFree(admin))`. Checked by `--check-negative`. |
-| GOBRA-RT-06, registry coverage | `Covers` skips the last required header | Postcondition might not hold: `hasFold(registry, requiredAt(k))`. Checked by `--check-negative`. |
-
-### 8.7 G3 `oplockrule` and `opjournalrule`
-
-| ID | Mutation | Reported error |
-|---|---|---|
-| GOBRA-OP-01, closed class set | `Known` rejects `update` | Postcondition might not hold: `res == KnownSpec(name)`. Checked by `--check-negative`. |
-| GOBRA-OP-01, sorted listing | `Classes` swaps `first-start` and `identity` | Postcondition might not hold: `res[k] == knownAt(k)`. Checked by `--check-negative`. |
-| GOBRA-OP-01, unknown class | `Normalize` stops rejecting unknown classes | Loop invariant might not be preserved: `KnownSpec(classes[j])`. Checked by `--check-negative`. |
-| GOBRA-OP-01, wrong name | `sortedNames` writes the first class instead of the marked one | Loop invariant might not be preserved: `entry[RankSpec(slots[j])]`. Checked by `--check-negative`. |
-| GOBRA-OP-01, unrequested class | `sortedNames` lists every class | Loop invariant might not be preserved: `entry[RankSpec(slots[j])]`. Checked by `--check-negative`. |
-| GOBRA-OP-01, presence | `presence` marks every class as requested | Loop invariant might not be preserved: `present[j] == (knownAt(j) elem entry)`. Checked by `--check-negative`. |
-| GOBRA-OP-02, length | `TokenValid` accepts 31 bytes | Postcondition might not hold: `res == TokenSpec(token)`. Checked by `--check-negative`. |
-| GOBRA-OP-02, uppercase | `TokenValid` accepts `A-F` | Loop invariant might not be preserved: `hexSpec(token[j])`. Checked by `--check-negative`. |
-| GOBRA-OP-03, appliance | `Covers` drops the `appliance` shortcut | Postcondition might not hold: `res == CoverSpec(seq(held), seq(requested))`. Checked by `--check-negative`. |
-| GOBRA-OP-03, every class | `Covers` skips the held-class lookup | Loop invariant might not be preserved: `seq(requested)[j] elem seq(held)`. Checked by `--check-negative`. |
-| GOBRA-OP-04, token mismatch | `Admit` ignores `recordToken != token` | Postcondition might not hold: `res == AdmitSpec(`. Checked by `--check-negative`. |
-| GOBRA-OP-04, lock free | `Admit` ignores `!lockHeld` | Postcondition might not hold: `res == AdmitSpec(`. Checked by `--check-negative`. |
-| GOBRA-OP-04, malformed class list | `Admit` ignores `!heldOK` | Postcondition might not hold: `res == AdmitSpec(`. Checked by `--check-negative`. |
-| GOBRA-OP-10, lock directory mode | `TrustedRoot` ignores the mode | Postcondition might not hold: `res == TrustedRootSpec(`. Checked by `--check-negative`. |
-| GOBRA-OP-10, root override | `OverrideAllowed` honours the environment for every caller | Postcondition might not hold: `res == OverrideSpec(`. Checked by `--check-negative`. |
-| GOBRA-OP-05, inherited token | `Decide` acquires the lock although a token is present | Postcondition might not hold: `res == PlanSpec(`. Checked by `--check-negative`. |
-| GOBRA-OP-05, empty command | `Decide` launches without a command | Postcondition might not hold: `res == PlanSpec(`. Checked by `--check-negative`. |
-| GOBRA-OP-06, repeated key | `ReplaceEnv` keeps every inherited key entry | Loop invariant might not be preserved: `!prefixed(out[j], prefix)`. Checked by `--check-negative`. |
-| GOBRA-OP-06, dropped entries | `ReplaceEnv` drops every inherited entry | Loop invariant might not be preserved: `environment[j] elem seq(out)[:n]`. Checked by `--check-negative`. |
-| GOBRA-OP-07, default path | `SearchPath` falls back to the empty path | Postcondition might not hold: `res == PathSpec(seq(environment))`. Checked by `--check-negative`. |
-| GOBRA-OP-07, slash | `HasSlash` ignores `/` | Loop invariant might not be preserved: `name[j] != '/'`. Checked by `--check-negative`. |
-| GOBRA-OP-07, empty element | `Candidates` reads an empty `PATH` element as the root of the name | Loop invariant might not be preserved: `out[j] == DirSpec(dirs[j]) + "/" + name`. Checked by `--check-negative`. |
-| GOBRA-OP-07, direct names | `Candidates` searches `PATH` for a name containing `/` | Postcondition might not hold: `direct == SlashSpec(name)`. Checked by `--check-negative`. |
-| GOBRA-OP-08, fingerprint | `Decide` resumes a journal of another fingerprint | Postcondition might not hold: `res == OpenSpec(`. Checked by `--check-negative`. |
-| GOBRA-OP-08, manual recovery | `Decide` resumes a journal awaiting manual recovery | Postcondition might not hold: `res == OpenSpec(`. Checked by `--check-negative`. |
-| GOBRA-OP-08, finished schema | `Decide` replaces a finished journal of an unknown schema | Postcondition might not hold: `res == OpenSpec(`. Checked by `--check-negative`. |
-| GOBRA-OP-09, acknowledgement | `DecideAcknowledge` acknowledges a journal that is not awaiting recovery | Postcondition might not hold: `res == AcknowledgeSpec(`. Checked by `--check-negative`. |
-
-### 8.8 G3 `restorerule`
-
-| ID | Mutation | Reported error |
-|---|---|---|
-| GOBRA-STATE-09, symlink and other types | `Member` also admits type flag `2` (symlink) | Postcondition might not hold: res == MemberSpec(. Checked by `--check-negative`. |
-| GOBRA-STATE-09, sparse | `Member` ignores a sparse record | Postcondition might not hold: res == MemberSpec(. Checked by `--check-negative`. |
-| GOBRA-STATE-09, duplicate | `Member` ignores a repeated name | Postcondition might not hold: res == MemberSpec(. Checked by `--check-negative`. |
-| GOBRA-STATE-09, member count | `Member` ignores the member limit | Postcondition might not hold: res == MemberSpec(. Checked by `--check-negative`. |
-| GOBRA-STATE-09, unsafe name | `Member` ignores an invalid name | Postcondition might not hold: res == MemberSpec(. Checked by `--check-negative`. |
-| GOBRA-STATE-09, size limit | `Member` ignores the refused size total | Postcondition might not hold: res == MemberSpec(. Checked by `--check-negative`. |
-| GOBRA-STATE-09, directory name | `MemberKey` keeps the trailing slash | Postcondition might not hold: res == name[:len(name)-1]. Checked by `--check-negative`. |
-| GOBRA-STATE-10, unique registry | `Unique` never reports a repeat | Loop invariant might not be preserved: `!(entry[j] elem entry[:j])`. Checked by `--check-negative`. |
-| GOBRA-STATE-10, wrong authority | `Resolve` returns position 0 for a match | Postcondition might not hold: names[idx] == name. Checked by `--check-negative`. |
-| GOBRA-STATE-10, unknown authority | `Resolve` maps an unknown name to position 0 | Postcondition might not hold: names[idx] == name. Checked by `--check-negative`. |
-| GOBRA-STATE-11, payload length | `SameSet` skips the length comparison | Postcondition might not hold: res == SameSetSpec(. Checked by `--check-negative`. |
-| GOBRA-STATE-11, undeclared payload | `SameSet` skips the present-in-manifest check | Loop invariant might not be preserved: `actualAtEntry[j] elem expectedAtEntry`. Checked by `--check-negative`. |
-| GOBRA-STATE-11, missing payload | `SameSet` skips the manifest-in-present check | Loop invariant might not be preserved: `expectedAtEntry[j] elem actualAtEntry`. Checked by `--check-negative`. |
-| GOBRA-STATE-11, top level | `TopLevel` accepts any pair ending in `manifest.json` | Postcondition might not hold: res == TopLevelSpec(. Checked by `--check-negative`. |
-| GOBRA-STATE-12, digest | `FirstFailure` skips the digest comparison | Loop invariant might not be preserved: `VerifiedSpec(...)`. Checked by `--check-negative`. |
-| GOBRA-STATE-12, existence | `FirstFailure` skips the existence check | Loop invariant might not be preserved: `VerifiedSpec(...)`. Checked by `--check-negative`. |
-| GOBRA-STATE-13, format | `SupportedFormat` accepts an older schema | Postcondition might not hold: res == (schema == wantSchema. Checked by `--check-negative`. |
-| GOBRA-STATE-13, producer | `CompatibleVersion` skips the prefix comparison | Postcondition might not hold: res == CompatibleSpec(. Checked by `--check-negative`. |
-| GOBRA-STATE-13, version prefix | `prefix` accepts a leading dot | Postcondition might not hold: res == PrefixSpec(s). Checked by `--check-negative`. |
-| GOBRA-STATE-13, digit run | `digits` accepts letters | Loop invariant might not be preserved: `digitEnd(s, i) == digitEnd(s, j)`. Checked by `--check-negative`. |
-| GOBRA-STATE-13, pinned rollback | `Prune` removes a pinned bundle | Postcondition might not hold: res == PruneSpec(. Checked by `--check-negative`. |
-
-### 8.9 G3 `v2policy`
-
-| ID | Mutation | Reported error |
-|---|---|---|
-| GOBRA-V2P-12, unit syntax | `Unit` skips the unit-name check | Postcondition might not hold: `res == (syspath.UnitSpec(unit) && unitSuffixSpec(unit) && !ReservedUnitSpec(unit) ...`. Checked by `--check-negative`. |
-| GOBRA-V2P-12, reserved units | `Unit` admits a reserved appliance unit | Postcondition might not hold: `res == (syspath.UnitSpec(unit) ...`. Checked by `--check-negative`. |
-| GOBRA-V2P-12, reserved list | `ReservedUnit` omits `sshd` | Postcondition might not hold: `res == ReservedUnitSpec(unit)`. Checked by `--check-negative`. |
-| GOBRA-V2P-12, generated units | `Owned` refuses a generated `nas-v2-` unit | Postcondition might not hold: `res == (syspath.UnitSpec(unit) && ... generatedSpec(unit) ...)`. Checked by `--check-negative`. |
-| GOBRA-V2P-03, Python identity | `PythonIdentity` accepts user 0, or a writer as `Nobody` | Postcondition might not hold: `res == (0 < uid && 0 < gid && (writes ==> uid != Nobody))`. Checked by `--check-negative`. |
-| GOBRA-V2P-03, workload kind | `Workload` admits an unknown kind | Postcondition might not hold: `res == WorkloadSpec(...)`. Checked by `--check-negative`. |
-| GOBRA-V2P-04, inverted range | `Listener` ignores an inverted range | Postcondition might not hold: `res == ListenerSpec(...)`. Checked by `--check-negative`. |
-| GOBRA-V2P-04, single port | `Listener` accepts a single port with different bounds | Postcondition might not hold: `res == ListenerSpec(...)`. Checked by `--check-negative`. |
-| GOBRA-V2P-04, port bounds | `Listener` admits ports outside 1..65535 | Postcondition might not hold: `res == ListenerSpec(...)`. Checked by `--check-negative`. |
-| GOBRA-V2P-04, protocol | `Listener` admits protocols other than TCP or UDP | Postcondition might not hold: `res == ListenerSpec(...)`. Checked by `--check-negative`. |
-| GOBRA-V2P-10, PCI length | `PCISelector` admits a longer selector | Postcondition might not hold: `res == pciAt(s)`. Checked by `--check-negative`. |
-| GOBRA-V2P-10, PCI hex digit | `isHexByte` rejects uppercase digits | Postcondition might not hold: `res == hexByteSpec(c)`. Checked by `--check-negative`. |
-| GOBRA-V2P-10, PCI grammar | `Accelerator` drops the mode requirement of a VM | Postcondition might not hold: `res == AcceleratorSpec(...)`. Checked by `--check-negative`. |
-| GOBRA-V2P-11, unknown condition | `Dependency` admits an unknown condition | Postcondition might not hold: `res == DependencySpec(...)`. Checked by `--check-negative`. |
-| GOBRA-V2P-06/07, clean root | `Outpost` stops establishing that its prefix is clean | Precondition of call might not hold: `syspath.CleanSpec(root)`. Checked by `--check-negative`. |
-| GOBRA-PATH-04, unit suffix | `NewUnit` ignores the suffix | Postcondition might not hold: `(err == nil) == (UnitSpec(s) && ...)`. Checked by `--check-negative`. |
-| GOBRA-PATH-04, suffix list | `hasUnitSuffix` forgets `.mount` | Postcondition might not hold: `res == (strings.HasSuffix(s, ".service") ...)`. Checked by `--check-negative`. |
-| GOBRA-V2-14, recovery hook | `ClaimRollback` claims without a record for any caller | Postcondition might not hold: `claimed == (recordExists ? ... : fromRecoveryHook)`. Checked by `--check-negative`. |
-| GOBRA-V2-06, exhausted budget | `ReserveNode` accepts a negative budget | Postcondition might not hold: `(decision == NodesExceeded) == (depth <= MaxYAMLDepth && remaining <= 0)`. Checked by `--check-negative`. |
-| GOBRA-V2P-01, control bytes | `Path` ignores control bytes | Loop invariant might not be preserved: `!syspath.ControlSpec(value[j])`. Checked by `--check-negative`. |
-| GOBRA-V2P-01, absolute | `Path` accepts a relative path as clean input | Postcondition might not hold: `res == PathSpec(value)`. Checked by `--check-negative`. |
-| GOBRA-V2P-01, component compare | `Beneath` skips the byte comparison | Loop invariant might not be preserved: `path[j] == root[j]`. Checked by `--check-negative`. |
-| GOBRA-V2P-01, component boundary | `Beneath` accepts `/a/bc` below `/a/b` | Postcondition might not hold: `res == BeneathSpec(root, path)`. Checked by `--check-negative`. |
-| GOBRA-V2P-01, containment | `Contained` skips the below-root test | Postcondition might not hold: `res == ContainedSpec(root, value)`. Checked by `--check-negative`. |
-| GOBRA-V2P-01, no traversal | `Contained` drops the clean-path lemma | Postcondition might not hold: `!HasDotSegmentSpec(value)`. Checked by `--check-negative`. |
-| GOBRA-V2P-09, declared reference | `Contains` never finds a name | Loop invariant might not be preserved: `items[j] != s`. Checked by `--check-negative`. |
-| GOBRA-V2P-09, implicit access | `Declared` drops the implicit `access` capability | Postcondition might not hold: `res == (capability == AccessCapability ...`. Checked by `--check-negative`. |
-| GOBRA-V2P-06, wildcard | `unsafeByte` accepts `#` | Postcondition might not hold: `res == unsafeAt(s, i)`. Checked by `--check-negative`. |
-| GOBRA-V2P-06, Unicode space | `unsafeByte` accepts `E3 80` as a space | Postcondition might not hold: `res == unsafeAt(s, i)`. Checked by `--check-negative`. |
-| GOBRA-V2P-06, placeholder brace | `unsafeByte` accepts `{` | Postcondition might not hold: `res == unsafeAt(s, i)`. Checked by `--check-negative`. |
-| GOBRA-V2P-06, scan | `Unsafe` ignores every byte | Loop invariant might not be preserved: `!unsafeAt(s, j)`. Checked by `--check-negative`. |
-| GOBRA-V2P-06, dot segment | `DotSegment` misses `.` before a slash | Loop invariant might not be preserved: `!DotSegmentAt(s, j)`. Checked by `--check-negative`. |
-| GOBRA-V2P-06, encoding | `Route` skips the decoding failure | Postcondition might not hold: `res == RouteSpec(raw, decoded, decodeOK)`. Checked by `--check-negative`. |
-| GOBRA-V2P-06, decoded form | `Route` skips the decoded-form check | Postcondition might not hold: `res == RouteSpec(raw, decoded, decodeOK)`. Checked by `--check-negative`. |
-| GOBRA-V2P-07, outpost | `Outpost` swaps its arguments | Precondition of call might not hold: `syspath.CleanSpec(root)` (the canonical route is not a clean root). Checked by `--check-negative`. |
-| GOBRA-V2P-07, appliance prefix | `Appliance` leaves out `/cockpit` | Postcondition might not hold: `res == ApplianceSpec(canonical)`. Checked by `--check-negative`. |
-| GOBRA-V2P-08, duplicate route | `Register` ignores a registered path | Postcondition might not hold: `res == RegisterSpec(registered, canonical)`. Checked by `--check-negative`. |
-| GOBRA-V2P-09, undeclared capability | `RouteAuth` skips the declared check | Postcondition might not hold: `res == AuthSpec(mode, named, capability, listed)`. Checked by `--check-negative`. |
-| GOBRA-V2P-09, capability on a public route | `RouteAuth` skips the named-capability check | Postcondition might not hold: `res == AuthSpec(mode, named, capability, listed)`. Checked by `--check-negative`. |
-
-### 8.10 G3 `v2service`
-
-| ID | Mutation | Reported error |
-|---|---|---|
-| GOBRA-V2P-02, template variable | `hasUser` accepts `{user` without the closing brace | Assert might fail: `userAt(s, i)`. Checked by `--check-negative`. |
-| GOBRA-V2P-02, cache backup | `Resource` lets ephemeral state be backed up | Postcondition might not hold: `res == ResourceSpec(...)`. Checked by `--check-negative`. |
-| GOBRA-V2P-02, snapshot dataset | `Resource` skips the dataset requirement | Postcondition might not hold: `res == ResourceSpec(...)`. Checked by `--check-negative`. |
-| GOBRA-V2P-02, mount conflict | `Attach` admits a repeated mount target | Postcondition might not hold: `res == AttachSpec(...)`. Checked by `--check-negative`. |
-| GOBRA-V2P-02, VM tag | `Attach` skips the virtiofs tag | Postcondition might not hold: `res == AttachSpec(...)`. Checked by `--check-negative`. |
-| GOBRA-V2P-02, file credential | `CredentialFile` accepts a file credential without a path | Postcondition might not hold: `res == (use != "file" \|\| hasMount)`. Checked by `--check-negative`. |
-| GOBRA-V2P-03, unit type | `Unit` skips the suffix check | Postcondition might not hold: `res ==> syspath.UnitSpec(unit) && unitSuffixSpec(unit)`. Checked by `--check-negative`. |
-| GOBRA-V2P-04, reserved range | `Listener` checks only the first port of a range | Postcondition might not hold: `res == ListenerSpec(...)`. Checked by `--check-negative`. |
-| GOBRA-V2P-04, remapped range | `Listener` admits a remapped range | Postcondition might not hold: `res == ListenerSpec(...)`. Checked by `--check-negative`. |
-| GOBRA-V2P-05, VLAN runtime | `Network` admits a VLAN on a native runtime | Postcondition might not hold: `res == NetworkSpec(...)`. Checked by `--check-negative`. |
-| GOBRA-V2P-05, isolated runtime | `Network` admits isolated networking on a native runtime | Postcondition might not hold: `res == NetworkSpec(...)`. Checked by `--check-negative`. |
-| GOBRA-V2P-05, session endpoints | `Network` admits a route or listener on an isolated session | Postcondition might not hold: `res == NetworkSpec(...)`. Checked by `--check-negative`. |
-| GOBRA-V2P-05, bridged runtime | `ManagedBridge` leaves out Compose | Postcondition might not hold: `res == ManagedBridgeSpec(managed, runtime)`. Checked by `--check-negative`. |
-| GOBRA-V2P-10, VM passthrough | `Accelerator` admits a shared GPU on a VM | Postcondition might not hold: `res == AcceleratorSpec(...)`. Checked by `--check-negative`. |
-| GOBRA-V2P-10, passthrough outside a VM | `Accelerator` admits passthrough on a container | Postcondition might not hold: `res == AcceleratorSpec(...)`. Checked by `--check-negative`. |
-| GOBRA-V2P-10, unknown GPU mode | `Accelerator` admits unknown modes outside a VM | Postcondition might not hold: `res == AcceleratorSpec(...)`. Checked by `--check-negative`. |
-| GOBRA-V2P-03, session lifecycle | `Workload` admits a session with a schedule list | Postcondition might not hold: `res == WorkloadSpec(...)`. Checked by `--check-negative`. |
-| GOBRA-V2P-03, session runtime | `Workload` admits a session on a non-OCI runtime | Postcondition might not hold: `res == WorkloadSpec(...)`. Checked by `--check-negative`. |
-| GOBRA-V2P-11, self | `Dependency` admits a self edge | Postcondition might not hold: `res == DependencySpec(...)`. Checked by `--check-negative`. |
-| GOBRA-V2P-11, duplicate | `Dependency` admits a repeated target | Postcondition might not hold: `res == DependencySpec(...)`. Checked by `--check-negative`. |
-| GOBRA-V2P-11, disabled | `Dependency` admits an enabled service on a disabled one | Postcondition might not hold: `res == DependencySpec(...)`. Checked by `--check-negative`. |
-| GOBRA-V2P-11, unknown | `Dependency` admits an undeclared target | Postcondition might not hold: `res == DependencySpec(...)`. Checked by `--check-negative`. |
-| GOBRA-IN-01, class | `member` gives `UserBytes` a space for `@` | Postcondition might not hold: `res == In(c, b)`. Checked by `--check-negative`. |
-| GOBRA-IN-01, bytes | `run` accepts every byte | Loop invariant might not be preserved: `In(c, s[j])`. Checked by `--check-negative`. |
-| GOBRA-IN-01, suffix | `Between` ignores the suffix | Postcondition might not hold: `BetweenSpec(s, prefix, suffix, middle)`. Checked by `--check-negative`. |
-| GOBRA-IN-02, service | `Generated` returns an invalid service ID | Postcondition might not hold: `routerule.IDSpec(service)`. Checked by `--check-negative`. |
-| GOBRA-IN-02, option | `Interface` admits a leading `-` | Postcondition might not hold: `s[0] != '-'`. Checked by `--check-negative`. |
-| GOBRA-IN-02, dots | `FileName` admits `..` | Postcondition might not hold: `!dotName(s)`. Checked by `--check-negative`. |
-| GOBRA-IN-02, executable | `Binary` admits any byte | Postcondition might not hold: `RunSpec(s, 0, len(s), BinaryBytes)`. Checked by `--check-negative`. |
-| GOBRA-IN-02, component | `Dataset` admits an empty or dot component | Loop invariant might not be preserved: `syspath.ComponentSpec(s, j+1)`. Checked by `--check-negative`. |
-| GOBRA-IN-02, label | `Hostname` admits a label that starts with `-` | Loop invariant might not be preserved: `In(Alnum, s[j+1])`. Checked by `--check-negative`. |
-| GOBRA-IN-03, exponent | `exponent` admits an exponent without digits | Postcondition might not hold: `res == exponentSpec(s, i)`. Checked by `--check-negative`. |
-| GOBRA-IN-03, base | `Integer` admits a digit outside its base | Loop invariant might not be preserved: `baseByte(kind, s[j])`. Checked by `--check-negative`. |
-| GOBRA-IN-03, version | `Version` admits any separator before the suffix | Postcondition might not hold: `res == VersionSpec(s)`. Checked by `--check-negative`. |
-| GOBRA-IN-04, vendor | `CDI` skips the vendor | Postcondition might not hold: `CDISpec(s, slash, equals)`. Checked by `--check-negative`. |
-| GOBRA-IN-04, device path | `DevicePath` admits a path outside `/dev` | Postcondition might not hold: `res == (syspath.CleanSpec(s) && 5 < len(s) ...`. Checked by `--check-negative`. |
-| GOBRA-IN-06, escape | `Substitutes` reads `$$` as an open dollar | Loop invariant might not be preserved: `dollars(s, i)%2 == 1`. Checked by `--check-negative`. |
-| GOBRA-IN-07, control byte | `Line` admits DEL | Loop invariant might not be preserved: `lineByte(s[j])`. Checked by `--check-negative`. |
-| GOBRA-IN-07, separator | `BasicPassword` admits `:` | Postcondition might not hold: `absent(s, ':', 0, len(s))`. Checked by `--check-negative`. |
-| GOBRA-IN-07, second sign | `Mail` admits a second `@` | Postcondition might not hold: `MailSpec(s, at, dot)`. Checked by `--check-negative`. |
-| GOBRA-V2P-13, range | `Overlap` compares only the first port | Loop invariant might not be preserved: `!overlaps(claims[j], c)`. Checked by `--check-negative`. |
-| GOBRA-V2P-13, owner | `OtherOwner` returns a claim of the same service | Postcondition might not hold: `claims[res].Service != service`. Checked by `--check-negative`. |
-| GOBRA-V2P-14, order | `Ordered` admits an edge to the same rank | Loop invariant might not be preserved: `Precedes(rank, edges[j])`. Checked by `--check-negative`. |
-| GOBRA-SET-06, redundancy | `MinimumDevices` admits three disks for `raidz2` | Postcondition might not hold: `res == minimumSpec(topology)`. Checked by `--check-negative`. |
-| GOBRA-SET-06, wipe | `PoolShape` admits a wipe without a pool | Postcondition might not hold: `devices == 0 && !wipe`. Checked by `--check-negative`. |
-| GOBRA-SET-06, count | `PoolShape` admits one disk for each layout | Postcondition might not hold: `devices >= minimumSpec(topology)`. Checked by `--check-negative`. |
-| GOBRA-SET-06, sector size | `ValidAshift` admits 17 | Postcondition might not hold: `res == (9 <= ashift && ashift <= 16)`. Checked by `--check-negative`. |
-| GOBRA-CKP-06, capability | `NewCapability` admits 47 digits | Postcondition might not hold: `(err == nil) == inputrule.ExactSpec(s, inputrule.LowerHex, 48)`. Checked by `--check-negative`. |
-| GOBRA-CKP-06, service | `NewServiceID` admits every name | Postcondition might not hold: `(err == nil) == routerule.IDSpec(s)`. Checked by `--check-negative`. |
-| GOBRA-CKP-06, action | `NewActionName` admits every name | Postcondition might not hold: `s == protectedRestartName \|\| routerule.IDSpec(s)`. Checked by `--check-negative`. |
-| GOBRA-CKP-06, source operation | `NewSourceOperation` admits every nonempty name | Postcondition might not hold: `s == "status" \|\| s == "diff" \|\| s == "log"`. Checked by `--check-negative`. |
-| GOBRA-CKP-06, update operation | `NewUpdateOperation` admits every nonempty name | Postcondition might not hold: `s == "preview" \|\| s == "sync" \|\| s == "apply"`. Checked by `--check-negative`. |
-| GOBRA-CKP-06, note | `NewNote` admits NUL | Postcondition might not hold: `nulFree(s)`. Checked by `--check-negative`. |
-| GOBRA-CKP-06, device | `NewDevice` admits NUL | Postcondition might not hold: `nulFree(s)`. Checked by `--check-negative`. |
-| GOBRA-IN-08, blanks | `skipGap` stops at DEL | Postcondition might not hold: `res == gapEnd(s, i)`. Checked by `--check-negative`. |
-| GOBRA-IN-08, later line | `UnknownKey` reads only the first line | Loop invariant might not be preserved: `!foreignAt(s, j, known)`. Checked by `--check-negative`. |
-| GOBRA-IN-09, space | `Image` admits a space | Loop invariant might not be preserved: `imageByte(s[j])`. Checked by `--check-negative`. |
-| GOBRA-IN-09, transport | `Image` admits `dir:/path` | Loop invariant might not be preserved: `s[j-1] != ':' && s[j-1] != '/'`. Checked by `--check-negative`. |
-| GOBRA-IN-09, host path | `NamedVolume` admits a path as the name | Postcondition might not hold: `WordInSpec(s, 0, colon, Alnum, FileBytes)`. Checked by `--check-negative`. |
-| GOBRA-V2P-15, containing path | `Protected` admits a directory above a protected one | Loop invariant might not be preserved: `!OverlapSpec(roots[j], path)`. Checked by `--check-negative`. |
-| GOBRA-V2P-16, host unit | `Capability` grants file capabilities to a host unit | Postcondition might not hold: `res == CapabilitySpec(...)`. Checked by `--check-negative`. |
-| GOBRA-V2P-16, host network | `Capability` grants network capabilities on the host network | Postcondition might not hold: `res == CapabilitySpec(...)`. Checked by `--check-negative`. |
-| GOBRA-V2P-16, unlisted | `Capability` grants an unlisted capability | Postcondition might not hold: `res == CapabilitySpec(...)`. Checked by `--check-negative`. |
-
-### 8.11 Requirements without a negative control
-
-A row here has no `check_mutation` because no postcondition, assertion or precondition of a verified body states it, so a mutation could not make the verifier fail on it. The reason and the covering evidence are given instead. Do not read these requirements as proven by §8.
+A row here has no `check_mutation` because no postcondition, assertion or precondition of a verified body states it, so a mutation could not make the verifier fail on it. The reason and the covering evidence are given instead. Do not read these requirements as proven.
 
 | ID | No negative control: reason | Covering evidence |
 |---|---|---|

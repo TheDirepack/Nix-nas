@@ -48,7 +48,7 @@ mode. Caddy's authentication and authorization checks protect access to it.
 
 Implementation authority lives in `application-services.nix`,
 `caddy-bootstrap.nix`, `caddy-helpers.nix`, `appliance-pages.nix`, and
-`nas_v2_caddy.py`. The behavioral Cockpit and Caddy tests cover their boundaries.
+`go/cmd/nas-v2/caddy.go`. The behavioral Cockpit and Caddy tests cover their boundaries.
 
 ## Consequences
 

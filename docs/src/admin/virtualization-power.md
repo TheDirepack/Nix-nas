@@ -18,7 +18,7 @@ Adjust the destination to the configured ZFS root; `/tank` is the default.
 
 ## UPS
 
-NUT owns UPS drivers, monitoring, network-server/client behavior, and shutdown policy. The optional NUT Web UI is administrative and can remain monitoring-only. The monitor credential must be boot-available because safe shutdown cannot depend on the KeePass database already being unlocked.
+NUT owns UPS drivers, monitoring, network-server/client behavior, and shutdown policy. The optional NUT Web UI is administrative and can remain monitoring-only. The monitor credential must be boot-available because safe shutdown cannot depend on the KeePass database already being unlocked. Create it with `sudo nas-ups-init-password` before you enable the UPS on a running NAS; a network client uses the password of its server instead.
 
 ## Vaultwarden
 

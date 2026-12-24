@@ -12,9 +12,9 @@ Read:
 
 Then find the closest existing test and command surface. If a change appears to require a new database, daemon, identity model, share model, secret store, feature registry, or authorization layer, first verify that the existing authority cannot represent it safely.
 
-## Versioning discipline
+## Versions
 
-Documentation-only edits may remain on the current version. Repackaging unchanged source may also retain the current version. Any code-bearing change—including Nix module/configuration logic, Python/shell/JavaScript code, service definitions, tests that change executable qualification behavior, or release/packaging tooling—must increment `VERSION` and add a matching `CHANGELOG.md` entry before publication.
+Every published change of code, Nix, scripts, UI or tests raises `VERSION` and adds an entry to `CHANGELOG.md`. A change of documentation does not. See [releases](docs/development/releases.md).
 
 ## Development workflow
 
@@ -28,7 +28,7 @@ Documentation-only edits may remain on the current version. Repackaging unchange
 Useful commands:
 
 ```bash
-python3 -m unittest discover -s tests -p 'test_*.py'
+./scripts/run-unit-tests.py --quiet
 node --test tests/js/*.test.mjs
 ./scripts/preflight.sh
 nix develop .#qemu-test -c ./scripts/qemu-test.sh all

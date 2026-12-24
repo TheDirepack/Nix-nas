@@ -4,7 +4,7 @@ The NAS interface is a Cockpit Starter Kit-style React application built with Pa
 
 ## Layout
 
-- `src/app.jsx` — single-page shell: section registry, PatternFly nav, alerts, secrets unlock.
+- `src/app.jsx` — single-page shell: section registry, PatternFly nav, alerts.
 - `src/pages/` — one module per section; add a section with one file plus one registry entry.
 - `src/components/` — shared presentation components (status labels, output blocks, cards).
 - `src/hooks/` — overview fetch and mutation (busy/error/notice) state hooks.
@@ -18,7 +18,7 @@ The NAS interface is a Cockpit Starter Kit-style React application built with Pa
 Destructive operations confirm through a danger PatternFly modal; form controls are
 PatternFly components only (no raw `select`/`input` elements).
 
-Passwords are cleared from React state after submission and sent only over process standard input. Destructive and privileged operations require explicit confirmation.
+The page handles no passwords; `web/unlock/` and `setup/first-run-wizard/` do. Destructive and privileged operations require explicit confirmation.
 
 ## Build and test
 
@@ -31,6 +31,4 @@ npm test
 npm run build
 ```
 
-An installable release must retain the exact `package-lock.json` together with the generated `dist/index.js`, `dist/index.css`, `dist/index.html`, `dist/manifest.json`, and `dist/build-meta.json`. The Nix package intentionally rejects a source-only placeholder.
-
-If a development archive does not contain the lockfile, restore/generate it on a controlled network-enabled builder before attempting release qualification; do not silently substitute `npm install` in the release path.
+Commit the generated `dist/` with every source change: the browser tests and the release archive use it, and CI compares it with a fresh build. Nix builds its own copy from the source and `package-lock.json`.

@@ -29,7 +29,7 @@ The databases of Authentik and Vaultwarden are dumped the same way before Restic
 
 ### Off-pool repository
 
-Restic reads the repository from `nas.backup.repositoryFile`, a root-owned `0600` file holding one repository string. Installation readiness rejects the file, and a `nas.backup.rcloneConfigFile`, unless root owns them and they grant no group or other access. It also rejects a repository on the managed pool, a memory-backed filesystem, or a filesystem it cannot identify, a network backend whose endpoint is this host (loopback, a local address or hostname, or `rclone:local:`), and a backend with no destination. Any Restic backend works, including `sftp:`, `rest:`, `s3:`, `b2:` and `rclone:<remote>:<path>`. Keep the file out of Git and the Nix store, because a repository string can contain credentials.
+Restic reads the repository from `nas.backup.repositoryFile`, a root-owned `0600` file holding one repository string. The boot check warns about the file, and a `nas.backup.rcloneConfigFile`, unless root owns them and they grant no group or other access. It also warns about a repository on the managed pool, a memory-backed filesystem, or a filesystem it cannot identify, a network backend whose endpoint is this host (loopback, a local address or hostname, or `rclone:local:`), and a backend with no destination. The warning is in the journal; a backup that cannot run fails and raises an alert. Any Restic backend works, including `sftp:`, `rest:`, `s3:`, `b2:` and `rclone:<remote>:<path>`. Keep the file out of Git and the Nix store, because a repository string can contain credentials.
 
 ```nix
 nas.backup = {
@@ -81,6 +81,7 @@ The **Backup** card on the Cockpit overview shows what `nas-backup-status status
 - **Last backup**: the result systemd recorded for the last `nas-boot-system` run against the current repository. A result recorded for a previous repository is not shown. *Not recorded* means a run started and has no result yet: it is still running, or its result could not be written.
 - **Restore verification**: the last isolated restore and validation, on this host, of the snapshot that was latest when verification started. The card says when later backups are not yet verified.
 - **User files**: whether the shares and personal folders have a copy at all. Restic does not save them; only replication does. The row appears while no replication is configured.
+- **ZFS replication**: the target and the result of the last run, when replication is configured.
 - **Independent restore**: always *Not proven*. Only the boot-device replacement drill in the [Recovery runbook](../reference/project-RECOVERY.md) proves it.
 
 Start a backup or restore verification from **Operations**.

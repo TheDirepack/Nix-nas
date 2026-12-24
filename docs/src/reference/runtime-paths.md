@@ -18,6 +18,7 @@
 | `/var/lib/nas-control` | Desired state of the applications (`services/`) and its history | Restic |
 | `/var/lib/victoriametrics` | Metrics history | Disposable or protect via dataset/backup policy |
 | `/var/lib/grafana/grafana.db` | Mutable Grafana dashboard/UI state | Restic when enabled |
+| `/var/lib/nas-alert` | Alerts that wait for the unlock or for ntfy | Disposable |
 | `/var/lib/ntfy-sh` | Notification state | Restic when enabled |
 | `<zfsRoot>/virtual-machines` | VM images | ZFS snapshots/Syncoid |
 | `/boot`, `/etc/nixos`, `/etc/ssh`, machine identity | Boot and reconstruction state | `nas-boot-system` Restic job |

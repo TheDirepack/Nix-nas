@@ -16,8 +16,6 @@ resort and needs a removal condition here. The two exceptions change no code:
 CI tests what this repository owns: our commands, the Cockpit page, the setup
 wizard, the generated configuration, and the routes and access rules of the proxy.
 
-## Release inventory
-
 ## Linux and OpenZFS
 
 Use a maintained Linux release supported by the locked OpenZFS release. The
@@ -44,31 +42,16 @@ including `rclone:`. Do not add a provider list, an rclone wrapper or a second
 destination setting. `nas-backup-status` reads the repository file the way Restic
 does: one trimmed line, a Restic backend scheme, or an absolute or `local:` path.
 It classifies only the location and never prints the string. When Restic adds a
-backend scheme, add it to `NETWORK_BACKENDS` and to `networkBackends` in
-`go/internal/backupstatus/classify.go`, each with a classification test.
-
-## Python runtime validation
-
-The privileged control plane uses the Python standard library, immutable dataclasses at internal boundaries, and committed closed JSON Schemas for external payloads. A runtime framework such as Pydantic is not required for the current recovery plane and would add a new boot-critical dependency. Reconsider only when schema generation or cross-process model reuse clearly exceeds the existing validators.
+backend scheme, add it to `networkBackends` in
+`go/internal/backupstatus/classify.go` with a test.
 
 ## Updater runtime tools
 
 `nas-update` declares its deployment tools in `maintenance-tools.nix` through
 `writeShellApplication.runtimeInputs`. Include `config.services.firewalld.package`
-for firewall zone checks, so package overrides match the configured service, and
-`pkgs.python3` for the independent management probe's JSON-to-argv validation.
+for firewall zone checks, so package overrides match the configured service.
 Do not rely on an interactive/system profile or another package's interpreter.
 The inherited PATH remains available for administrator-supplied probe commands.
-Source-derived PATH fixtures are not Nix wrapper, package or installed-deployment
-qualification; changes still require those tiers before release.
-
-## Test-only property and fuzz engines
-
-Byte-level coverage-guided fuzzing may use Atheris/libFuzzer only for a target that actually consumes opaque or binary input. Do not add it merely to fuzz structured JSON, identifiers, paths, or configuration objects that property strategies can model more efficiently.
-
-## Browser and HTTP test tools
-
-Playwright is the browser-behavior layer for checks that require a browser engine: DOM execution/XSS regressions, layout, interaction, accessibility, and real login flows. Browser engines are allowed for generated tests when those semantics matter. Request/response-level behavior that only needs HTTP status, headers, paths, redirects, or authorization responses should use curl instead, because launching and rendering a browser adds cost without increasing fidelity for those invariants.
 
 ## Cockpit frontend
 
@@ -79,11 +62,6 @@ instead of rejecting the chained result. Assimilate them with the standard nativ
 `Promise` before JSON decoding, so empty or malformed output reaches the caller's
 error handling and clears loading/busy state. Do not replace malformed output with
 success, retry privileged commands automatically, or change stdin-only payloads.
-
-Systemd resource-accounting properties such as `MemoryCurrent` belong to the
-unit-type interface (`Service`, `Scope`, `Slice`, etc.), not the generic `Unit`
-interface. Derive that interface from the final unit-name suffix when reading
-memory over Cockpit D-Bus; unavailable properties remain `null`.
 
 Cockpit menu paths are package-qualified components, not paths relative to the
 declaring manifest. The shell normalizes a trailing `/index`, so NAS Help targets
@@ -142,6 +120,6 @@ form-action origins are configured explicitly.
 
 ## KeePass Go module
 
-The NAS Go packages use the official precompiled Go 1.27 toolchain pinned in `go/toolchain.nix`, with platform-specific SHA-256 hashes from https://go.dev/dl/. No compiler bootstrap is required. The derivation verifies the compiler version, GOROOT and a native CGO-disabled smoke build. The module retains Go 1.26 language compatibility for the analyzers in the pinned test shell. Refresh the fixed output hash with `scripts/go-vendor-hash.py` after updating `go.mod` or `go.sum`. The Go libraries are pinned in those files. The KDBX format and command behavior remain owned by the packaged KeePassXC CLI.
+The NAS Go packages use the official precompiled Go 1.27 toolchain pinned in `go/toolchain.nix`, with platform-specific SHA-256 hashes from https://go.dev/dl/. The derivation verifies the compiler version, GOROOT and a native CGO-disabled smoke build. The module retains Go 1.26 language compatibility for the analyzers in the pinned test shell. Refresh the fixed output hash with `scripts/go-vendor-hash.py` after updating `go.mod` or `go.sum`. The Go libraries are pinned in those files. The KDBX format and command behavior remain owned by the packaged KeePassXC CLI.
 
 The unprivileged `nas-secrets` console path uses GNU Coreutils `mv -T --no-copy --update=none-fail` under sudo. Both options are required so a swap refuses an occupied destination or a move that would copy between filesystems.

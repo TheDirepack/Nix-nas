@@ -3,8 +3,7 @@
 `nas-first-start.service` runs automatically at each installed boot when
 `nas.firstStart.enable` is true. It inspects the configured setup file and
 publishes a password-free state document. It prepares the resumable workflow;
-it does not expose Cockpit while KeePassXC secrets, ZFS, and protected services
-are locked.
+after setup, Cockpit stays closed until the NAS is unlocked.
 
 The service does not silently create a pool, read a KeePassXC password, or make
 identity changes. It prepares the resumable workflow and shows one of these
@@ -125,7 +124,7 @@ On a fresh appliance, select data disks and a pool layout in the wizard and
 choose **Review storage plan**. The CLI validates device use and creates the
 missing root-owned plan without formatting disks. Until setup has started,
 **Change storage plan** replaces the storage part of the plan and keeps its
-accounts and services. The destructive confirmation remains a separate step.
+accounts. The destructive confirmation remains a separate step.
 
 For advanced preconfigured installations, copy `setup/first-run.example.json`
 and edit it outside the Nix store. The file

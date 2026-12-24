@@ -1,82 +1,36 @@
-# CI cache policy
+# CI pipeline and caches
 
-CI caches reusable dependencies and immutable build inputs. It does not cache qualification pass markers, with one exception: Gobra proof verdicts.
+`.github/workflows/ci.yml` has these jobs:
 
-## Gobra proof verdicts
+| Job | What it does | Starts after |
+|---|---|---|
+| `checks` | `scripts/ci-qualification.sh` with the sections `source`, `code`, `nix` and `unit`. | |
+| `gobra` | All proofs and their negative controls, in six shards. | |
+| `frontend` | Builds both frontends, compares them with the committed bundles, audits the npm packages, and runs the browser tests against a mocked backend. | |
+| `prepare` | Builds the VM systems, hands them to the VM jobs, and packages the source release as a test. | `checks` |
+| `integration` | The two NixOS VM tests, one with and one without ZFS encryption. | `prepare` |
+| `installer` | Installs from the official NixOS ISO, reboots, updates, rolls back, and runs the browser tests against the installed system. | `prepare` |
+| `summary` | Fails when a job that this run needs failed or was skipped. | all |
 
-A Gobra verdict is a deterministic function of what the verifier reads: the package, the in-module packages it imports, the trusted stubs under `go/verification`, the job configuration, `scripts/gobra-check.sh`, for a negative unit the package's mutations in `scripts/gobra-controls/`, and the digest-pinned verifier image. `gobra-check.sh --shard` names a marker after a SHA-256 over exactly those inputs and writes it only after the unit passes. A marker with the same name therefore replays a proof of byte-identical inputs; any change to an input is a different name and is proved again. Tests are not verifier inputs and do not invalidate markers.
+A section runs all of its checks and fails once at the end. The job summary shows the end of each failed log, and the whole logs are an artifact.
 
-Each shard restores its latest markers and saves the set again under a run-unique key. Pull requests can read markers from `main`; `main` never reads a pull request's markers. The nightly schedule skips the restore and proves every unit from scratch, so verifier or solver drift still surfaces within a day. It also verifies the whole package for every negative control, where other runs verify only the mutated member.
+## Which runs start the VM jobs
 
-## Qualification results are never pass-cached
+- A draft pull request and a dispatch with the tier `fast` stop before `prepare` and publish `Basic pipeline summary`.
+- A pull request that is ready for review, a push to `main` and the nightly schedule run everything and publish `Pipeline summary`. Only this check qualifies a merge.
+- A dispatch with the tier `installer` runs everything and publishes `Dispatch pipeline summary`.
 
-Shared source/test contracts, static/configuration checks, unit checks, Cockpit qualification, browser qualification, QEMU integration, installer checks, and fuzz/security workloads execute on every applicable run. A cache can supply dependencies or an immutable build product, but it cannot replace the check that consumes it.
+A new commit cancels the running checks of its pull request, and so does closing it (`cancel-closed.yml`). On `main` one run finishes while only the newest commit waits. A release needs the successful run of its exact commit.
 
-The qualification layer is split into one shared prerequisite job followed by independent parallel branches. Each branch uses `.github/ci-checks.sh` and `scripts/ci-check-report.py` to continue through its own subchecks, preserve complete logs, annotate exact failures, and fail once after reporting all failures found in that branch. The VM preparation job needs every branch except the proofs to succeed.
+## What a cache may do
 
-`npm audit` always queries the current vulnerability database on applicable runs. Cached package-manager data may accelerate dependency installation, but no cached result replaces the audit.
+A cache supplies downloads and build products. It never replaces a check, with one exception.
 
-## Shared source prerequisites
+- **Gobra verdicts.** `gobra-check.sh --shard` names a marker after a hash of everything the verdict depends on: the package and what it imports, the stubs, the job configuration, the script, the controls and the pinned verifier image. The marker is written only after the unit passed, so the same name means the same proof. The nightly run ignores the markers and proves everything again.
+- **The last build of `main`** (`scripts/nix-handoff.sh`). `prepare` builds only what changed. Pull requests read this cache and never write it. The export holds only what the repository builds; every runner fetches the other paths from the signed cache of NixOS.
+- **The installer ISO**, named by its checksum, which is verified again before use.
+- **npm downloads, browser engines and their Ubuntu packages.** `npm ci` and `apt` check them again. Without the last one, a slow mirror turned one minute into 46.
 
-The shared prerequisite job runs source preflight using the runner's existing Python, Node and shell tools. Successful preflight already validates syntax and test inventory; separate diagnostic checks run only when preflight fails. The CI helper's shell syntax is checked independently. Nix-dependent branches retain their pinned toolchain and own setup.
+Do not cache `node_modules`, VM disks, logs or credentials. Do not install a proxy that stores single store paths in the Actions cache: it once spent 17 minutes uploading them and hit the rate limit.
 
-Do not warm the complete test shell on the shared runner: that serializes otherwise independent work. Nix-dependent branches use the native Nix binary cache for individual public packages and build only unavailable derivations. Compare qualification wall time and actual local builds; cold cache behavior must not be inferred from warm timings.
-
-## JavaScript dependency caches
-
-CI does **not** cache executable `node_modules` trees. `actions/setup-node` caches npm's package-manager download cache, keyed through `cockpit/package-lock.json`, and every runner executes `npm ci` to reconstruct the exact dependency tree from the reviewed lockfile before running project JavaScript.
-
-Playwright browser engines are cached by `package-lock.json`, runner operating system, and `CI_CACHE_SCHEMA`. The `.deb` files that `playwright install-deps` downloads are cached by runner image version and `package-lock.json`; apt still checks each one against the signed package index and downloads any other version. Without this cache a slow Ubuntu mirror turned a one-minute step into 46 minutes. `.github/actions/setup-playwright` owns both caches.
-
-## Cockpit build handoff
-
-The parallel Cockpit qualification branch owns the exact Node dependency environment needed to validate the UI. It therefore runs source validation, JavaScript tests, the live vulnerability audit, the production build, and `cockpit/build.js --check` in one runner. If that branch qualifies, it publishes `cockpit-bundle`.
-
-The later `prepare` stage downloads that reviewed artifact instead of restoring Node dependencies and compiling Cockpit again. Browser, integration, installer, and installed-system jobs consume the same artifact. Browser-capable consumers still run `npm ci` for their test tooling; they do not rebuild the production Cockpit bundle.
-
-The artifact is not a pass marker. The Cockpit producer runs its own source/tests/audit/build checks, and every downstream consumer still runs the checks appropriate to its layer.
-
-`prepare` never restores `node_modules`, because the production Cockpit bundle arrives as an artifact. This keeps generated dependencies out of the packaging checkout by construction.
-
-## Immutable installer media
-
-The prepare job resolves the official NixOS channel checksum to its immutable release URL once per applicable run and publishes the URL and SHA-256 as job outputs. Every installer consumer uses those same values.
-
-The installer media cache contains only the downloaded ISO, keyed by its SHA-256, runner operating system, media release, and `CI_CACHE_SCHEMA`. There is no weekly rotation, script-hash invalidation, or stale-media fallback. Each consumer independently verifies the ISO against the resolved checksum and re-extracts the kernel, initrd, and boot options from the verified image. Cold-cache consumers may download the same immutable image concurrently; no cache hit substitutes for installation or runtime qualification.
-
-Never cache mutable VM runtime state, including disks, overlays, PID files, logs used as inputs, temporary users, or credentials.
-
-## Nix build handoff
-
-`scripts/nix-handoff.sh save` builds the VM systems and test drivers in the `prepare` job. It writes a list of the store paths that the public cache provides and an export of all others. The VM jobs `import` this: they fetch the listed paths from the signed upstream cache and load the export. Only what this repository builds moves between runners.
-
-The last build of `main` is kept as an Actions cache, so `prepare` builds only what changed. Pull requests read it and never write it. A missing cache costs time, not correctness.
-
-## Qualification tiers
-
-- Draft PR commits and explicit `fast` dispatches run source contracts, static/configuration checks, proofs, unit tests, Cockpit build, and the full deterministic browser suite. They do not prepare the Nix VM handoff or run appliance VMs.
-- Mark a draft PR ready for review to trigger merge preparation automatically. Both integration and both installer legs must pass. Further commits to ready PRs repeat that qualification; converting back to draft resumes basic checks.
-- Explicit `installer` dispatches also run the VM jobs.
-- Main pushes and schedules run the same jobs as a ready PR. Release eligibility still requires the successful exact main push CI run and its handoff.
-
-Basic success is not merge qualification. Draft and fast runs publish `Basic pipeline summary`; other manual dispatches publish `Dispatch pipeline summary`. Ready PRs and automatic main/scheduled runs publish `Pipeline summary`. Require the latter exact check in branch protection and the ready-for-review run for the current PR revision before merging; repository branch-protection configuration is separate from the workflow.
-
-## Superseded runs
-
-A new commit cancels the running checks of its pull request, and closing or merging the pull request cancels what is left of them (`cancel-closed.yml`). Runs for main share one queue: the running one finishes and only the newest commit waits. A release needs the successful CI run of the exact main head, so runs for commits in between are dropped.
-
-## Pipeline ordering
-
-1. **Shared qualification prerequisites** — validate repository/test contracts without realizing a Nix test shell.
-2. **Parallel checks** — static analysis, Nix evaluation, unit tests and the Cockpit build run independently, and each reports all of its failures. Gobra proofs run beside them.
-3. **Prepare reusable build handoff (ready PRs, main, schedule and installer dispatches)** — starts when the parallel checks succeed, without waiting for the proofs. It restores or builds the reusable Nix package set and the system closures once, publishes the complete Nix handoff, and packages the source release as a check.
-4. **Independent runtime qualification** — the deterministic browser suite starts as soon as shared prerequisites and the Cockpit bundle producer pass, without waiting for Nix preparation. Both QEMU integration legs and the official-media installer leg start after the prepared handoff, with independent runners and evidence. The fresh installer owns the full lifecycle and final browser/security checks.
-5. **Final qualification** — the pipeline summary joins every required result, including every proof shard.
-
-`always()` is reserved for diagnostic/report/evidence steps inside an already-running job.
-
-The workflow intentionally splits jobs where parallel execution shortens the critical path or isolation matters, while keeping common prerequisites before the fan-out and branch-only preparation inside the branch that consumes it. It does not create separate runners merely to label individual lint rules, browser greps, or fuzz suites.
-
-## Cache transport policy
-
-Use the native signed Nix binary substituters (normally `https://cache.nixos.org`) for individual packages. Do not install a proxy that stores single store paths in the GitHub Actions cache: run 47545067279 spent 17m44s uploading them and hit the rate limit.
+Keys start with `CI_CACHE_SCHEMA`. Raise it when the format of a cached directory changes. GitHub removes caches that nothing used for a week.
