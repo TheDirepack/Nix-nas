@@ -68,7 +68,7 @@ class DoctorCommandTests(unittest.TestCase):
             "#!/bin/sh\n"
             '[ "$1" = show ] || exit 0\n'
             'while [ "$1" != -- ]; do shift; done; shift\n'
-            'for unit; do state=active; case $unit in *.target) state=inactive;; esac; '
+            "for unit; do state=active; case $unit in *.target) state=inactive;; esac; "
             'printf "Id=%s\\nActiveState=%s\\n\\n" "$unit" "$state"; done\n'
         )
         systemctl.chmod(0o700)

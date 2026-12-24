@@ -20,3 +20,9 @@ func TestAreaTakesTheWorstAnswer(t *testing.T) {
 		}
 	}
 }
+
+func TestJudgeRefusesAPhaseItDoesNotKnow(t *testing.T) {
+	if got := Judge(Unit{Phase: Stopping + 1, Expected: true, Finite: true, Ran: true}); got != NotObserved {
+		t.Errorf("got %d", got)
+	}
+}
