@@ -22,6 +22,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/documentrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
 func createDesiredFile(path string, raw []byte) error {
@@ -424,7 +425,7 @@ func runEditor(args []string, input io.Reader, stdout, stderr io.Writer) int {
 		result, err = compiledStatus(options.spec, options.schema, *effectivePath)
 	case "set-modes":
 		var modes map[string]string
-		if err = decodeDescriptor(io.LimitReader(input, 16<<20), &modes); err == nil && modes != nil {
+		if err = statefile.DecodeDescriptor(io.LimitReader(input, 16<<20), &modes); err == nil && modes != nil {
 			result, err = editDesiredModes(modes, options)
 		} else if err == nil {
 			err = errors.New("service modes must be a JSON object")

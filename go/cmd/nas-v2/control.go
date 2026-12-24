@@ -19,6 +19,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/oplock"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
 type managedControl struct {
@@ -177,7 +178,7 @@ func (control managedControl) status(ctx context.Context) (map[string]any, error
 	servicesValue := result["services"]
 	rows := servicesValue.([]statusObject)
 	var applied reconcileState
-	if _, err := decodeReconcileFile(control.reconciled, false, &applied); err != nil {
+	if _, err := statefile.Decode(control.reconciled, false, &applied); err != nil {
 		return nil, err
 	}
 	for _, row := range rows {

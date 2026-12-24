@@ -20,6 +20,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/firewallrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
 type firewallObject struct {
@@ -209,7 +210,7 @@ func readFirewallManifest(path string) (map[string]firewallObject, error) {
 		SchemaVersion int               `json:"schemaVersion"`
 		Objects       []json.RawMessage `json:"objects"`
 	}
-	if err := readDescriptor(path, &manifest); err != nil {
+	if err := statefile.ReadDescriptor(path, &manifest); err != nil {
 		return nil, err
 	}
 	if manifest.SchemaVersion != 2 || manifest.Objects == nil {

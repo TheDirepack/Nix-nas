@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
 const (
@@ -150,7 +151,7 @@ func readDesiredBudget(desired, statePath string) (applyBudget, error) {
 	}
 	services, invalid := budgetServices(snapshot)
 	var previous budgetPrevious
-	if err := readDescriptor(statePath, &previous); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := statefile.ReadDescriptor(statePath, &previous); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return applyBudget{}, fmt.Errorf("invalid previous activation budget: %w", err)
 	}
 	budget, err := calculateApplyBudget(services, previous)
@@ -199,7 +200,7 @@ func runApplyBudget(args []string, input io.Reader, stdout, stderr io.Writer) in
 		if *output == "" {
 			err = json.NewEncoder(stdout).Encode(budget)
 		} else {
-			err = writeJSONFile(*output, budget, 0o600)
+			err = statefile.WriteJSON(*output, budget, 0o600)
 		}
 	}
 	if err != nil {

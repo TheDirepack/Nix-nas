@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
 const (
@@ -169,7 +170,7 @@ func (f reconcileRollbackFixture) generation(t *testing.T, name, image string, d
 
 func (f *reconcileRollbackFixture) selectGeneration(t *testing.T, projection string) {
 	t.Helper()
-	if err := replaceGenerationLink(f.args.projection, projection, nascommon.FsyncDirectory); err != nil {
+	if err := statefile.ReplaceLink(f.args.projection, projection, nascommon.FsyncDirectory); err != nil {
 		t.Fatal(err)
 	}
 	f.args.manifest = filepath.Join(projection, "manifest.json")
@@ -200,7 +201,7 @@ func TestSystemdReconcileRollsBackFailedCandidate(t *testing.T) {
 					f.selectGeneration(t, healthy)
 					t.Setenv("NAS_TEST_RECONCILE_STAGE", "")
 					t.Setenv("NAS_TEST_RECONCILE_FAIL_RESTORE", "")
-					if _, err := reconcileSystemd(t.Context(), f.args, writeReconcileState); err != nil {
+					if _, err := reconcileSystemd(t.Context(), f.args, statefile.WritePrivate); err != nil {
 						t.Fatal(err)
 					}
 					previous := append(readRollbackFixtureFile(t, f.args.state), ' ', '\n')
@@ -239,7 +240,7 @@ func TestSystemdReconcileRollsBackFailedCandidate(t *testing.T) {
 							}
 							return errors.New("simulated state publication failure")
 						}
-						if err := writeReconcileState(path, raw); err != nil {
+						if err := statefile.WritePrivate(path, raw); err != nil {
 							return err
 						}
 						if stage == "publish" {
@@ -305,7 +306,7 @@ func TestSystemdReconcileRollsBackFailedCandidate(t *testing.T) {
 					log := filepath.Join(f.root, "log")
 					writeRollbackFixtureFile(t, log, nil)
 					f.selectGeneration(t, healthy)
-					result, err := reconcileSystemd(t.Context(), f.args, writeReconcileState)
+					result, err := reconcileSystemd(t.Context(), f.args, statefile.WritePrivate)
 					if err != nil || !result.Noop {
 						t.Fatalf("previous generation reconcile = %+v (%v)", result, err)
 					}
@@ -330,7 +331,7 @@ func TestSystemdReconcileRollsBackFailedCandidate(t *testing.T) {
 						t.Setenv("NAS_TEST_RECONCILE_STAGE", "retry-probe")
 					}
 					f.selectGeneration(t, candidate)
-					if _, err := reconcileSystemd(t.Context(), f.args, writeReconcileState); err != nil {
+					if _, err := reconcileSystemd(t.Context(), f.args, statefile.WritePrivate); err != nil {
 						t.Fatalf("retry of candidate failed: %v", err)
 					}
 					if got := readRollbackFixtureFile(t, live); string(got) != image {

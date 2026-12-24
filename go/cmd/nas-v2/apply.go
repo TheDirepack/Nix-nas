@@ -22,6 +22,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
 	"github.com/TheDirepack/Nix-nas/go/internal/rootedfs"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
 type applyOutputs struct {
@@ -103,7 +104,7 @@ func checkBudgetRevision(revision, path string) error {
 		return nil
 	}
 	var budget applyBudget
-	if err := readDescriptor(path, &budget); err != nil {
+	if err := statefile.ReadDescriptor(path, &budget); err != nil {
 		return err
 	}
 	if budget.DesiredSHA256 != revision {
@@ -124,7 +125,7 @@ const appliedLinkName = "applied"
 // nil. The file is absent until the first one succeeds.
 func (options managedApply) readApplied() (*reconcileState, error) {
 	var state reconcileState
-	raw, err := decodeReconcileFile(filepath.Join(filepath.Dir(options.output.effective), appliedStateName), false, &state)
+	raw, err := statefile.Decode(filepath.Join(filepath.Dir(options.output.effective), appliedStateName), false, &state)
 	if err != nil || raw == nil {
 		return nil, err
 	}
@@ -377,7 +378,7 @@ func (options managedApply) run(ctx context.Context, stderr io.Writer) (err erro
 	if err != nil {
 		return err
 	}
-	defer closeInto(&err, lock)
+	defer statefile.CloseInto(&err, lock)
 	snapshot, err := desiredstate.Read(options.spec)
 	if err != nil {
 		return err

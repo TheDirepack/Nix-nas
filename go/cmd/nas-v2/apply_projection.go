@@ -15,6 +15,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/rootedfs"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
 func projectionJSON(value any) ([]byte, error) {
@@ -43,7 +44,7 @@ func readCaddyProjectionPolicy(options caddyApplyOptions) (caddyPolicy, []byte, 
 		!strings.HasPrefix(options.authentikPath, "/") || !nativerule.SafeDirectiveValue(options.authentikPath) {
 		return policy, nil, errors.New("invalid appliance hostname, Authentik upstream or Authentik path")
 	}
-	if err := readDescriptor(options.identityRegistry, &policy.identityHeaders); err != nil {
+	if err := statefile.ReadDescriptor(options.identityRegistry, &policy.identityHeaders); err != nil {
 		return policy, nil, err
 	}
 	if len(policy.identityHeaders) == 0 || !routerule.Covers(policy.identityHeaders) ||
@@ -56,7 +57,7 @@ func readCaddyProjectionPolicy(options caddyApplyOptions) (caddyPolicy, []byte, 
 	if err != nil {
 		return policy, nil, err
 	}
-	shared, err := readReconcileFile(sharedPath, true)
+	shared, err := statefile.Read(sharedPath, true)
 	return policy, shared, err
 }
 

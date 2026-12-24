@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
 type vlanPolicy struct {
@@ -333,7 +334,7 @@ func runNMState(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		return 2
 	}
 	var effective vlanEffective
-	err := readDescriptor(*path, &effective)
+	err := statefile.ReadDescriptor(*path, &effective)
 	if err == nil {
 		var result map[string]any
 		result, err = reconcileVLANs(ctx, effective, *parent, *binary)

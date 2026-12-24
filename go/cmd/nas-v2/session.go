@@ -20,6 +20,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
@@ -101,7 +102,7 @@ func readSessionDescriptor(path string) (sessionDescriptor, error) {
 		return sessionDescriptor{}, errors.New("session descriptor must be a bounded regular file")
 	}
 	var descriptor sessionDescriptor
-	if err := decodeDescriptor(io.LimitReader(file, maxBytes), &descriptor); err != nil {
+	if err := statefile.DecodeDescriptor(io.LimitReader(file, maxBytes), &descriptor); err != nil {
 		return sessionDescriptor{}, fmt.Errorf("session descriptor or volume template fields are invalid: %w", err)
 	}
 	if descriptor.SchemaVersion != 3 || !routerule.ValidID(descriptor.ServiceID) || descriptor.RequiresUser == nil ||

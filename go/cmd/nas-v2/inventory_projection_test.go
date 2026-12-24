@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
 func TestBackupProjectionCLI(t *testing.T) {
@@ -64,7 +65,7 @@ func TestPlatformInventoryCLI(t *testing.T) {
 	args := []string{"platform-probe", "--base", base, "--output", output, "--sys-class-drm", filepath.Join(root, "drm"), "--dev-root", filepath.Join(root, "dev"), "--proc-nvidia-gpus", filepath.Join(root, "driver"), "--nvidia-ctk-bin", filepath.Join(root, "missing")}
 	projectionOutput(t, 0, "", args...)
 	var inventory platformInventory
-	if err := readDescriptor(output, &inventory); err != nil {
+	if err := statefile.ReadDescriptor(output, &inventory); err != nil {
 		t.Fatal(err)
 	}
 	gpu := inventory.Accelerators["NVIDIA"]

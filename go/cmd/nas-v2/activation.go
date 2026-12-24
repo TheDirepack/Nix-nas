@@ -17,6 +17,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
@@ -195,8 +196,8 @@ func runActivationProjection(args []string, input io.Reader, stdout, stderr io.W
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
 		return 2
 	}
-	raw, err := io.ReadAll(io.LimitReader(input, maxEffectiveBytes+1))
-	if err == nil && len(raw) > maxEffectiveBytes {
+	raw, err := io.ReadAll(io.LimitReader(input, statefile.MaxBytes+1))
+	if err == nil && len(raw) > statefile.MaxBytes {
 		err = errors.New("activation input exceeds its size limit")
 	}
 	var state activationInput

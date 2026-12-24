@@ -8,11 +8,9 @@ import (
 	"io"
 	"os"
 	"os/user"
-	"path/filepath"
 	"strconv"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
-	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
@@ -24,17 +22,6 @@ type seedResult struct {
 	Changed  bool   `json:"changed"`
 	Reason   string `json:"reason"`
 	Services *int   `json:"services,omitempty"`
-}
-
-func removeDurableMarker(path string) error {
-	err := os.Remove(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	return nascommon.FsyncDirectory(filepath.Dir(path))
 }
 
 // seedAuthority creates the first authority. An existing one always wins.

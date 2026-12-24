@@ -5,7 +5,6 @@ cmd/nas-secrets main coordinatorArgs enterCoordinator
 cmd/nas-setup-storage devices verifyDisk
 cmd/nas-setup-storage main createPool number plan.validate
 cmd/nas-unlock-api policy caddyUIDs policy.requireRoot
-cmd/nas-v2 cleanup closeInto
 cmd/nas-zfs create app.bootstrap app.cleanupCreate
 cmd/nas-zfs lifecycle app.export app.retryZFS app.unlock
 cmd/nas-zfs main run settings.validate validProperty
@@ -90,6 +89,7 @@ internal/setuprule line SecretLine
 internal/setuprule names ValidDataset ValidPool ValidUsername identifier
 internal/setuprule recovery JournalPosition.Blocked JournalPosition.StorageInterrupted
 internal/setuprule topology MinimumDevices PoolShape ValidAshift
+internal/statefile cleanup CloseInto
 internal/stateio authority authorityTree capturePolicies refuseUnsupported
 internal/stateio extract Extraction.Member
 internal/stateio signature verifySignature

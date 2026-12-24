@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"time"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
 const blueprintConvergencePath = "/var/lib/nas-control/authentik-v2-convergence.json"
@@ -20,7 +22,7 @@ type blueprintConvergence struct {
 
 func readBlueprintConvergence(path string) (*blueprintConvergence, error) {
 	var observation blueprintConvergence
-	raw, err := decodeReconcileFile(path, false, &observation)
+	raw, err := statefile.Decode(path, false, &observation)
 	if err != nil || raw == nil {
 		return nil, err
 	}
@@ -72,7 +74,7 @@ func recordBlueprintConvergence(path string, observation blueprintConvergence, p
 	if err != nil {
 		return err
 	}
-	return writeReconcileState(path, raw)
+	return statefile.WritePrivate(path, raw)
 }
 
 func blueprintConvergenceStatus(path, current string) map[string]any {

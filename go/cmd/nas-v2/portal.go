@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
 type compiledExposure struct {
@@ -177,8 +178,8 @@ func runPortal(args []string, input io.Reader, stdout, stderr io.Writer) int {
 		return 2
 	}
 	var state portalEffective
-	raw, err := io.ReadAll(io.LimitReader(input, maxEffectiveBytes+1))
-	if err != nil || len(raw) > maxEffectiveBytes || json.Unmarshal(raw, &state) != nil {
+	raw, err := io.ReadAll(io.LimitReader(input, statefile.MaxBytes+1))
+	if err != nil || len(raw) > statefile.MaxBytes || json.Unmarshal(raw, &state) != nil {
 		fmt.Fprintln(stderr, "invalid portal projection input")
 		return 1
 	}

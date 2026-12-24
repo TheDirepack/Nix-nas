@@ -16,6 +16,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
 type blueprintManifest struct {
@@ -27,7 +28,7 @@ type blueprintManifest struct {
 
 func readBlueprintManifest(path string, optional bool) (blueprintManifest, error) {
 	var manifest blueprintManifest
-	err := readDescriptor(path, &manifest)
+	err := statefile.ReadDescriptor(path, &manifest)
 	if optional && errors.Is(err, os.ErrNotExist) {
 		return blueprintManifest{}, nil
 	}
@@ -304,7 +305,7 @@ func renderBlueprint(effective blueprintEffective, publicHost string, previous b
 
 func generateBlueprint(effectivePath, blueprint, manifestPath, next, host string) error {
 	var effective blueprintEffective
-	if err := readDescriptor(effectivePath, &effective); err != nil {
+	if err := statefile.ReadDescriptor(effectivePath, &effective); err != nil {
 		var field *json.UnmarshalTypeError
 		if errors.As(err, &field) && strings.Contains(strings.ToLower(field.Field), ".routes") {
 			return errors.New("compiled routes must contain objects")
@@ -342,10 +343,10 @@ func generateBlueprint(effectivePath, blueprint, manifestPath, next, host string
 		Groups:        unionBlueprintObjects(recovered.Groups, manifest.Groups),
 		Applications:  unionBlueprintObjects(recovered.Applications, manifest.Applications),
 	}
-	if err := writeJSONFile(next, manifest, 0o640); err != nil {
+	if err := statefile.WriteJSON(next, manifest, 0o640); err != nil {
 		return err
 	}
-	return writeArtifact(blueprint, 0o644, func(writer io.Writer) error {
+	return statefile.Publish(blueprint, 0o644, func(writer io.Writer) error {
 		_, err := writer.Write(raw)
 		return err
 	})
@@ -357,7 +358,7 @@ func commitBlueprint(next, manifestPath string) error {
 		return err
 	}
 	manifest.Recovery = nil
-	if err := writeJSONFile(manifestPath, manifest, 0o640); err != nil {
+	if err := statefile.WriteJSON(manifestPath, manifest, 0o640); err != nil {
 		return err
 	}
 	if err := os.Remove(next); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -372,7 +373,7 @@ func publishBlueprint(source, destination string) error {
 		return err
 	}
 	defer file.Close()
-	return writeArtifact(destination, 0o644, func(writer io.Writer) error {
+	return statefile.Publish(destination, 0o644, func(writer io.Writer) error {
 		_, err := io.Copy(writer, file)
 		return err
 	})

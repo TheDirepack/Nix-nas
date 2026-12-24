@@ -19,6 +19,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/guardrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
@@ -85,9 +86,11 @@ type rollbackGuard struct {
 	expectedArmedAt            string
 }
 
-func (guard rollbackGuard) timer() string   { return guard.unit + ".timer" }
+func (guard rollbackGuard) timer() string { return guard.unit + ".timer" }
+
 func (guard rollbackGuard) service() string { return guard.unit + ".service" }
-func (guard rollbackGuard) path() string    { return filepath.Join(guard.directory, guard.unit+".json") }
+
+func (guard rollbackGuard) path() string { return filepath.Join(guard.directory, guard.unit+".json") }
 
 func guardTime() string { return time.Now().UTC().Format(time.RFC3339Nano) }
 
@@ -106,7 +109,7 @@ func normalizeGuardUnit(unit string) (string, error) {
 }
 
 func (guard rollbackGuard) read() (*guardRecord, error) {
-	raw, err := readReconcileFile(guard.path(), false)
+	raw, err := statefile.Read(guard.path(), false)
 	if err != nil || raw == nil {
 		return nil, err
 	}
@@ -127,7 +130,7 @@ func (guard rollbackGuard) write(record *guardRecord) error {
 	if err != nil {
 		return err
 	}
-	if err := writeReconcileState(guard.path(), append(raw, '\n')); err != nil {
+	if err := statefile.WritePrivate(guard.path(), append(raw, '\n')); err != nil {
 		return fmt.Errorf("unable to persist guard state %s: %w", guard.path(), err)
 	}
 	return nil
@@ -138,7 +141,7 @@ func (guard rollbackGuard) transaction(fn func(*guardRecord) error) (err error) 
 	if err != nil {
 		return err
 	}
-	defer closeInto(&err, lock)
+	defer statefile.CloseInto(&err, lock)
 	record, err := guard.read()
 	if err != nil {
 		return err
@@ -630,7 +633,7 @@ func runRollbackGuard(ctx context.Context, args []string, stdout, stderr io.Writ
 		err = os.MkdirAll(armed.directory, 0o700)
 	}
 	if err == nil {
-		err = ensureRealDirectory(armed.directory)
+		err = statefile.EnsureRealDirectory(armed.directory)
 	}
 	var result any
 	if err == nil {

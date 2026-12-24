@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/stateio"
 )
 
@@ -81,7 +82,7 @@ func (part *recoveryPart) measure(root string) error {
 // verifyRecoverySet compares the restored parts with the set. A live part that
 // changed during the backup is returned as a note.
 func (verifier backupRestoreVerifier) verifyRecoverySet(path string) (notes []string, err error) {
-	raw, err := readReconcileFile(path, true)
+	raw, err := statefile.Read(path, true)
 	if err != nil {
 		return nil, fmt.Errorf("unable to read the recovery set: %w", err)
 	}
@@ -191,7 +192,7 @@ func runBackupRecoverySet(argv []string, stderr io.Writer) int {
 	slices.SortFunc(set.Parts, func(a, b recoveryPart) int { return strings.Compare(a.Name, b.Name) })
 	raw, err := json.MarshalIndent(set, "", "  ")
 	if err == nil {
-		err = writeV2StateFile(*output, append(raw, '\n'), 0o600)
+		err = statefile.Write(*output, append(raw, '\n'), 0o600)
 	}
 	if err := errors.Join(append(failures, err)...); err != nil {
 		fmt.Fprintf(stderr, "nas-v2-backup-recovery-set: %v\n", err)

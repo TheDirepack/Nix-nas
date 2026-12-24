@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
@@ -37,6 +38,7 @@ func prepareCaddyValidation(dir *os.Root, hostname string, shared, content []byt
 type validatorDiagnostic struct{ Buffer bytes.Buffer }
 
 func (out *validatorDiagnostic) String() string { return out.Buffer.String() }
+
 func (out *validatorDiagnostic) Write(data []byte) (int, error) {
 	n := min(len(data), max(0, 4000-out.Buffer.Len()))
 	_, _ = out.Buffer.Write(data[:n])
@@ -48,12 +50,12 @@ func validateCaddy(ctx context.Context, binary, hostname string, shared, content
 	if err != nil {
 		return err
 	}
-	defer removeTreeInto(&err, dir)
+	defer statefile.RemoveTreeInto(&err, dir)
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
-	defer closeInto(&err, root)
+	defer statefile.CloseInto(&err, root)
 	if err := prepareCaddyValidation(root, hostname, shared, content); err != nil {
 		return err
 	}
@@ -67,7 +69,7 @@ func validateVMDomain(ctx context.Context, binary string, content []byte) (err e
 	if err != nil {
 		return err
 	}
-	defer removeTreeInto(&err, dir)
+	defer statefile.RemoveTreeInto(&err, dir)
 	path := filepath.Join(dir, "domain.xml")
 	if err := os.WriteFile(path, content, 0o600); err != nil {
 		return err
@@ -116,8 +118,8 @@ func runNativeValidation(ctx context.Context, command string, args []string, inp
 			return 1
 		}
 	}
-	content, err := io.ReadAll(io.LimitReader(input, maxEffectiveBytes+1))
-	if err == nil && len(content) > maxEffectiveBytes {
+	content, err := io.ReadAll(io.LimitReader(input, statefile.MaxBytes+1))
+	if err == nil && len(content) > statefile.MaxBytes {
 		err = errors.New("generated validation input exceeds its size limit")
 	}
 	if err == nil {

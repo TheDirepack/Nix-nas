@@ -10,15 +10,12 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
@@ -163,50 +160,6 @@ func (lifecycle reconcileLifecycle) timeout() (time.Duration, error) {
 	return time.Duration(value) * time.Second, nil
 }
 
-func readReconcileFile(path string, required bool) (raw []byte, err error) {
-	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) // #nosec G304 G703 -- selected reconcile manifest or state
-	if !required && errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer closeInto(&err, file)
-	info, err := file.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("reconcile file must be regular: %s", path)
-	}
-	raw, err = io.ReadAll(io.LimitReader(file, maxEffectiveBytes+1))
-	if err == nil && len(raw) > maxEffectiveBytes {
-		err = fmt.Errorf("reconcile file exceeds its size limit: %s", path)
-	}
-	return raw, err
-}
-
-func decodeReconcileFile(path string, required bool, state any) ([]byte, error) {
-	raw, err := readReconcileFile(path, required)
-	if err != nil || raw == nil {
-		return raw, err
-	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
-		return nil, fmt.Errorf("state file %s must contain an object", path)
-	}
-	for _, key := range []string{"activationTimeoutSeconds", "ownedUnits", "startUnits", "stopUnits", "readinessUnits",
-		"readinessOwners", "fingerprints", "links", "linkHashes", "quadletLinks", "quadletHashes"} {
-		if bytes.Equal(fields[key], []byte("null")) {
-			return nil, fmt.Errorf("reconcile file %s contains a null %s field", path, key)
-		}
-	}
-	if err := json.Unmarshal(raw, state); err != nil {
-		return nil, fmt.Errorf("unable to read state file %s: %w", path, err)
-	}
-	return raw, nil
-}
-
 func validateReadiness(plan reconcileManifest, units reconcileUnits, links projectedLinks) error {
 	if len(units.start.without(units.owned)) != 0 || len(units.stop.without(units.owned)) != 0 {
 		return errors.New("startUnits and stopUnits must be owned units")
@@ -234,7 +187,7 @@ func validateReadiness(plan reconcileManifest, units reconcileUnits, links proje
 }
 
 func validateGateDependencies(path, owner string) error {
-	raw, err := readReconcileFile(path, true)
+	raw, err := statefile.Read(path, true)
 	if err != nil {
 		return err
 	}
@@ -282,11 +235,11 @@ type reconcilePlan struct {
 func planSystemdReconcile(args reconcileArgs) (reconcilePlan, error) {
 	var plan reconcilePlan
 	var manifest reconcileManifest
-	if _, err := decodeReconcileFile(args.manifest, true, &manifest); err != nil {
+	if _, err := statefile.Decode(args.manifest, true, &manifest); err != nil {
 		return plan, err
 	}
 	var err error
-	plan.stateBytes, err = decodeReconcileFile(args.state, false, &plan.previous)
+	plan.stateBytes, err = statefile.Decode(args.state, false, &plan.previous)
 	if err != nil {
 		return plan, fmt.Errorf("previous reconcile state: %w", err)
 	}
@@ -764,39 +717,15 @@ func (tx *systemdTransaction) applyChanges(ctx context.Context, statePath string
 	return reconcileResult{Stopped: tx.stop.sorted(), Changed: tx.changed.sorted(), Started: start.sorted(), Failed: tx.failed, Skipped: tx.next.Skipped, Recovery: recovery}, nil
 }
 
-func writeReconcileState(path string, raw []byte) error {
-	return writeV2StateFile(path, raw, 0o600)
-}
-
-func writeV2StateFile(path string, raw []byte, mode os.FileMode) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	file, err := os.CreateTemp(dir, ".nas-v2-reconciled-")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(file.Name())
-	_, writeErr := file.Write(raw)
-	if err := errors.Join(writeErr, file.Chmod(mode), file.Sync(), file.Close()); err != nil {
-		return err
-	}
-	if err := os.Rename(file.Name(), path); err != nil {
-		return err
-	}
-	return nascommon.FsyncDirectory(dir)
-}
-
 func restoreReconcileState(path string, initial []byte) error {
-	current, err := readReconcileFile(path, false)
+	current, err := statefile.Read(path, false)
 	if err != nil || bytes.Equal(current, initial) {
 		return err
 	}
 	if initial == nil {
-		return removeDurableMarker(path)
+		return statefile.Remove(path)
 	}
-	return writeReconcileState(path, initial)
+	return statefile.WritePrivate(path, initial)
 }
 
 func (tx *systemdTransaction) restoreLinks(ctx context.Context) error {
@@ -940,7 +869,7 @@ func runSystemdReconcile(ctx context.Context, argv []string, stdout, stderr io.W
 		}
 		*path = safe.String()
 	}
-	result, err := reconcileSystemd(ctx, args, writeReconcileState)
+	result, err := reconcileSystemd(ctx, args, statefile.WritePrivate)
 	for _, id := range slices.Sorted(maps.Keys(result.Skipped)) {
 		fmt.Fprintf(stderr, "nas-v2-systemd-reconcile: application %q was left out: %s\n", id, result.Skipped[id])
 	}

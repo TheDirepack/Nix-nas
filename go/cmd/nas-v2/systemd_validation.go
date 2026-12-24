@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
 type systemdValidationTools struct {
@@ -66,12 +68,12 @@ func validateQuadletSources(ctx context.Context, binary string, sources map[stri
 	if err != nil {
 		return err
 	}
-	defer removeTreeInto(&err, dir)
+	defer statefile.RemoveTreeInto(&err, dir)
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
-	defer closeInto(&err, root)
+	defer statefile.CloseInto(&err, root)
 	if err := stageValidatorFiles(root, sources); err != nil {
 		return err
 	}
@@ -90,12 +92,12 @@ func verifyStagedUnits(ctx context.Context, tools systemdValidationTools, units,
 	if err != nil {
 		return err
 	}
-	defer removeTreeInto(&err, dir)
+	defer statefile.RemoveTreeInto(&err, dir)
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
-	defer closeInto(&err, root)
+	defer statefile.CloseInto(&err, root)
 
 	// Verify readiness and activation against the units emitted by the real generator.
 	if err := validateQuadletSources(ctx, tools.quadlet, quadlets, dir); err != nil {
@@ -166,8 +168,8 @@ func runSystemdValidation(ctx context.Context, args []string, input io.Reader, s
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
 		return 2
 	}
-	raw, err := io.ReadAll(io.LimitReader(input, maxEffectiveBytes+1))
-	if err == nil && len(raw) > maxEffectiveBytes {
+	raw, err := io.ReadAll(io.LimitReader(input, statefile.MaxBytes+1))
+	if err == nil && len(raw) > statefile.MaxBytes {
 		err = errors.New("generated systemd validation input exceeds its size limit")
 	}
 	var files map[string][]byte

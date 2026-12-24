@@ -10,6 +10,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
@@ -217,7 +218,7 @@ func runSystemdAttachments(args []string, input io.Reader, stdout, stderr io.Wri
 	}
 	var state systemdAttachmentInput
 	limited := &io.LimitedReader{R: input, N: (16 << 20) + 1}
-	err := decodeDescriptor(limited, &state)
+	err := statefile.DecodeDescriptor(limited, &state)
 	if limited.N == 0 {
 		err = errors.New("systemd attachment descriptor exceeds 16 MiB")
 	}

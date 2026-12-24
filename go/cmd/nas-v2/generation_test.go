@@ -10,6 +10,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
 func TestGenerationNameSlots(t *testing.T) {
@@ -182,7 +183,7 @@ func TestApplyKeepsASelectionThatIsNotSyncedAndStartsFromTheLastApplied(t *testi
 		return selected, stderr.String()
 	}
 	first, _ := apply()
-	if err := replaceGenerationLink(applied, first, nascommon.FsyncDirectory); err != nil {
+	if err := statefile.ReplaceLink(applied, first, nascommon.FsyncDirectory); err != nil {
 		t.Fatal(err)
 	}
 

@@ -16,6 +16,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/documentrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
 var managedSchemaSHA256 string
@@ -55,7 +56,7 @@ func compileAvailable(document map[string]any, options offlineOptions, resolveDe
 	}
 	var inventory appspec.Platform
 	if options.platform != "" {
-		if err := readDescriptor(options.platform, &inventory); err != nil {
+		if err := statefile.ReadDescriptor(options.platform, &inventory); err != nil {
 			return nil, fmt.Errorf("unable to read platform capability inventory: %w", err)
 		}
 		if inventory.SchemaVersion != 1 || inventory.Capabilities == nil {
@@ -198,7 +199,7 @@ func runOffline(command string, args []string, input io.Reader, stdout, stderr i
 			encoder.SetIndent("", "  ")
 			err = encoder.Encode(output)
 		} else {
-			err = writeJSONFile(options.output, output, 0o600)
+			err = statefile.WriteJSON(options.output, output, 0o600)
 		}
 	}
 	if err != nil {

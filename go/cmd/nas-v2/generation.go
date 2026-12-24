@@ -22,6 +22,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
 const maxGenerationSlot = 9999
@@ -48,17 +49,6 @@ func parseGenerationName(name string) (revision string, slot int, ok bool) {
 	return revision, slot, true
 }
 
-func ensureRealDirectory(path string) error {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("generation path is not a real directory: %s", path)
-	}
-	return nil
-}
-
 func reserveGeneration(root, revision string) (string, error) {
 	if !inputrule.Revision(revision) {
 		return "", fmt.Errorf("invalid desired-state Git revision %q", revision)
@@ -66,7 +56,7 @@ func reserveGeneration(root, revision string) (string, error) {
 	if err := os.MkdirAll(root, 0o755); err != nil { // #nosec G301 -- consumer groups traverse the generation parent
 		return "", err
 	}
-	if err := ensureRealDirectory(root); err != nil {
+	if err := statefile.EnsureRealDirectory(root); err != nil {
 		return "", err
 	}
 	for slot := 1; slot <= maxGenerationSlot; slot++ {
@@ -76,7 +66,7 @@ func reserveGeneration(root, revision string) (string, error) {
 		} else if !errors.Is(err, os.ErrExist) {
 			return "", err
 		}
-		if err := ensureRealDirectory(path); err != nil {
+		if err := statefile.EnsureRealDirectory(path); err != nil {
 			return "", err
 		}
 	}
@@ -115,7 +105,7 @@ func setGenerationMode(root *os.Root, name string, gid int, mode fs.FileMode) er
 }
 
 func sealGeneration(path string, gid int) error {
-	if err := ensureRealDirectory(path); err != nil {
+	if err := statefile.EnsureRealDirectory(path); err != nil {
 		return err
 	}
 	root, err := os.OpenRoot(path)
@@ -165,33 +155,6 @@ func sealGeneration(path string, gid int) error {
 	return nil
 }
 
-// replaceGenerationLink returns an outcome.Error when the link names the target
-// and only the sync of its directory failed.
-func replaceGenerationLink(path, target string, syncDirectory func(string) error) error {
-	parent := filepath.Dir(path)
-	staging, err := os.MkdirTemp(parent, ".nas-v2-link-")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(staging)
-	candidate := filepath.Join(staging, "link")
-	if err := os.Symlink(target, candidate); err != nil {
-		return err
-	}
-	defer os.Remove(candidate)
-	info, err := os.Lstat(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if info != nil && info.Mode()&os.ModeSymlink == 0 && !info.Mode().IsRegular() {
-		return fmt.Errorf("invalid generation link destination %s", path)
-	}
-	if err := os.Rename(candidate, path); err != nil {
-		return err
-	}
-	return outcome.Committed("generation link "+path, syncDirectory(parent))
-}
-
 // reselectApplied runs before an apply, under the lock of the authority. A run
 // that ended between the selection of its generation and its confirmation left
 // current on a generation that was never fully started. Until the new one is
@@ -208,7 +171,7 @@ func reselectApplied(current, applied string, syncDirectory func(string) error) 
 	if err != nil {
 		return "", err
 	}
-	return good, replaceGenerationLink(current, target, syncDirectory)
+	return good, statefile.ReplaceLink(current, target, syncDirectory)
 }
 
 type generationPublication struct {
@@ -239,7 +202,7 @@ func (publication generationPublication) publishChecked(syncDirectory func(strin
 	if revision, _, ok := parseGenerationName(filepath.Base(generation)); !ok || revision != publication.ExpectedRevision {
 		return "", errors.New("generation directory is not keyed by the expected desired-state revision")
 	}
-	if err := ensureRealDirectory(root); err != nil {
+	if err := statefile.EnsureRealDirectory(root); err != nil {
 		return "", err
 	}
 	parent := filepath.Dir(current)
@@ -286,7 +249,7 @@ func (publication generationPublication) publishChecked(syncDirectory func(strin
 	var unsynced error
 	for _, stable := range links {
 		target := filepath.Join(filepath.Base(current), publication.Compatibility[stable])
-		if err := replaceGenerationLink(stable, target, syncDirectory); outcome.IsCommitted(err) {
+		if err := statefile.ReplaceLink(stable, target, syncDirectory); outcome.IsCommitted(err) {
 			unsynced = errors.Join(unsynced, err)
 		} else if err != nil {
 			return "", err
@@ -302,7 +265,7 @@ func (publication generationPublication) publishChecked(syncDirectory func(strin
 			return "", err
 		}
 	}
-	if err := replaceGenerationLink(current, target, syncDirectory); outcome.IsCommitted(err) {
+	if err := statefile.ReplaceLink(current, target, syncDirectory); outcome.IsCommitted(err) {
 		unsynced = errors.Join(unsynced, err)
 	} else if err != nil {
 		return "", err
@@ -322,7 +285,7 @@ func selectedGeneration(current string, required bool) (string, error) {
 	if err != nil {
 		return "", errors.New("current generation link cannot be resolved safely")
 	}
-	if err := ensureRealDirectory(resolved); err != nil {
+	if err := statefile.EnsureRealDirectory(resolved); err != nil {
 		return "", errors.New("current generation link cannot be resolved safely")
 	}
 	return filepath.Abs(resolved)
@@ -332,7 +295,7 @@ func discardGeneration(path, current string) error {
 	if _, _, ok := parseGenerationName(filepath.Base(path)); !ok {
 		return fmt.Errorf("invalid generation to discard %s", path)
 	}
-	if err := ensureRealDirectory(path); err != nil {
+	if err := statefile.EnsureRealDirectory(path); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
@@ -384,7 +347,7 @@ func pruneGenerations(root, current string, retain int, keep reconcileSet) ([]st
 	if retain < 1 {
 		return nil, errors.New("generation retention must be at least one")
 	}
-	if err := ensureRealDirectory(root); errors.Is(err, os.ErrNotExist) {
+	if err := statefile.EnsureRealDirectory(root); errors.Is(err, os.ErrNotExist) {
 		return []string{}, nil
 	} else if err != nil {
 		return nil, err
@@ -466,7 +429,7 @@ func runGeneration(args []string, input io.Reader, stdout, stderr io.Writer) int
 		result, err = reserveGeneration(*root, *revision)
 	case "publish":
 		var publication generationPublication
-		err = decodeDescriptor(io.LimitReader(input, 1<<20), &publication)
+		err = statefile.DecodeDescriptor(io.LimitReader(input, 1<<20), &publication)
 		if err == nil {
 			result, err = publication.publish(nascommon.FsyncDirectory)
 		}
@@ -479,7 +442,7 @@ func runGeneration(args []string, input io.Reader, stdout, stderr io.Writer) int
 		var selected string
 		if selected, err = selectedGeneration(*path, true); err == nil {
 			if selected, err = filepath.Rel(filepath.Dir(*current), selected); err == nil {
-				err = replaceGenerationLink(*current, selected, nascommon.FsyncDirectory)
+				err = statefile.ReplaceLink(*current, selected, nascommon.FsyncDirectory)
 			}
 		}
 	case "seal":

@@ -14,6 +14,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"github.com/TheDirepack/Nix-nas/go/internal/workloadrule"
 )
@@ -55,7 +56,7 @@ func ownedProjectionRoots(projection string) ([]string, error) {
 	}
 	roots := []string{current}
 	generations := filepath.Join(filepath.Dir(projection), "generations")
-	if ensureRealDirectory(generations) != nil {
+	if statefile.EnsureRealDirectory(generations) != nil {
 		return roots, nil
 	}
 	entries, err := os.ReadDir(generations)
@@ -67,7 +68,7 @@ func ownedProjectionRoots(projection string) ([]string, error) {
 			continue
 		}
 		path := filepath.Join(generations, entry.Name(), "systemd")
-		if path != current && ensureRealDirectory(path) == nil {
+		if path != current && statefile.EnsureRealDirectory(path) == nil {
 			roots = append(roots, path)
 		}
 	}
@@ -212,7 +213,7 @@ func (runtime runtimeProjection) setLink(relative, source string) error {
 	if err := os.MkdirAll(parent, 0o755); err != nil { // #nosec G301 -- native runtime directories contain references to immutable generations
 		return err
 	}
-	return replaceGenerationLink(target, source, nascommon.FsyncDirectory)
+	return statefile.ReplaceLink(target, source, nascommon.FsyncDirectory)
 }
 
 func (runtime runtimeProjection) updateLinks(links map[string]string) error {
@@ -228,7 +229,7 @@ func (runtime runtimeProjection) updateLinks(links map[string]string) error {
 // The descriptors that a unit names move with every generation; their content
 // is part of the fingerprint of the unit.
 func generatedFileHash(path string, roots []string) (string, error) {
-	raw, err := readReconcileFile(path, true)
+	raw, err := statefile.Read(path, true)
 	if err != nil {
 		return "", err
 	}
@@ -286,7 +287,7 @@ func (runtime runtimeProjection) staleLinks(previous, requested map[string]strin
 			stale[name] = ""
 		}
 	}
-	if err := ensureRealDirectory(runtime.path); errors.Is(err, os.ErrNotExist) {
+	if err := statefile.EnsureRealDirectory(runtime.path); errors.Is(err, os.ErrNotExist) {
 		return stale, nil
 	} else if err != nil {
 		return nil, err

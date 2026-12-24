@@ -20,6 +20,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
@@ -420,7 +421,7 @@ func runCaddyProject(args []string, input io.Reader, stdout, stderr io.Writer) i
 		fmt.Fprintln(stderr, "invalid appliance hostname, Authentik upstream or Authentik path")
 		return 2
 	}
-	err := readDescriptor(*identityRegistry, &policy.identityHeaders)
+	err := statefile.ReadDescriptor(*identityRegistry, &policy.identityHeaders)
 	if err == nil && (!routerule.Covers(policy.identityHeaders) || slices.ContainsFunc(policy.identityHeaders, func(header string) bool {
 		return !nativerule.SafeHeaderName(header)
 	})) {
@@ -428,8 +429,8 @@ func runCaddyProject(args []string, input io.Reader, stdout, stderr io.Writer) i
 	}
 	var state caddyEffective
 	if err == nil {
-		raw, readErr := io.ReadAll(io.LimitReader(input, maxEffectiveBytes+1))
-		if readErr != nil || len(raw) > maxEffectiveBytes || json.Unmarshal(raw, &state) != nil {
+		raw, readErr := io.ReadAll(io.LimitReader(input, statefile.MaxBytes+1))
+		if readErr != nil || len(raw) > statefile.MaxBytes || json.Unmarshal(raw, &state) != nil {
 			err = errors.New("invalid Caddy projection input")
 		}
 	}

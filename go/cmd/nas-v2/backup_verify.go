@@ -18,6 +18,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 	"github.com/TheDirepack/Nix-nas/go/internal/backuprule"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
@@ -48,7 +49,7 @@ func loadBackupInventory(path string) (backupInventory, error) {
 	if err != nil {
 		return inventory, fmt.Errorf("unable to resolve compiled backup inventory %s: %w", path, err)
 	}
-	raw, err := readReconcileFile(resolved, true)
+	raw, err := statefile.Read(resolved, true)
 	if err != nil {
 		return inventory, fmt.Errorf("unable to read compiled backup inventory %s: %w", path, err)
 	}
@@ -188,7 +189,7 @@ func (verifier backupRestoreVerifier) header(path string) (raw []byte, err error
 	if err != nil {
 		return nil, err
 	}
-	defer closeInto(&err, file)
+	defer statefile.CloseInto(&err, file)
 	info, err := file.Stat()
 	if err != nil {
 		return nil, err
@@ -322,7 +323,7 @@ func verifyBackup(ctx context.Context, inventoryPath, restoreRoot, sqlite, pgRes
 	if err != nil {
 		return result, fmt.Errorf("restore root does not exist or is not a directory: %s: %w", restoreRoot, err)
 	}
-	defer closeInto(&err, root)
+	defer statefile.CloseInto(&err, root)
 	resolved, err := filepath.EvalSymlinks(restoreRoot)
 	if err != nil {
 		return result, err

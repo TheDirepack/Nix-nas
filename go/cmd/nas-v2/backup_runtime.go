@@ -20,6 +20,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
@@ -106,12 +107,12 @@ func (runtime backupRuntime) persist(state backupRuntimeState) error {
 	if err != nil {
 		return err
 	}
-	return writeReconcileState(runtime.state, append(raw, '\n'))
+	return statefile.WritePrivate(runtime.state, append(raw, '\n'))
 }
 
 func (runtime backupRuntime) readState() (backupRuntimeState, bool, error) {
 	var state backupRuntimeState
-	raw, err := readReconcileFile(runtime.state, false)
+	raw, err := statefile.Read(runtime.state, false)
 	if err != nil || raw == nil {
 		return state, false, err
 	}
@@ -148,7 +149,7 @@ func (runtime backupRuntime) openStaging(create bool) (*os.Root, error) {
 			return nil, err
 		}
 	}
-	if err := ensureRealDirectory(runtime.staging); err != nil {
+	if err := statefile.EnsureRealDirectory(runtime.staging); err != nil {
 		return nil, err
 	}
 	return os.OpenRoot(runtime.staging)
@@ -178,7 +179,7 @@ func (runtime backupRuntime) prepareDump(ctx context.Context, resource backupRes
 	if err != nil {
 		return fmt.Errorf("unable to prepare backup staging root: %w", err)
 	}
-	defer closeInto(&err, staging)
+	defer statefile.CloseInto(&err, staging)
 	if err := staging.Chmod(".", 0o700); err != nil {
 		return err
 	}
@@ -271,7 +272,7 @@ func (runtime backupRuntime) removeDump(ctx context.Context, dump stagedNativeDu
 	if err != nil {
 		return err
 	}
-	defer closeInto(&err, staging)
+	defer statefile.CloseInto(&err, staging)
 	return staging.RemoveAll(name)
 }
 
@@ -318,11 +319,11 @@ func (runtime backupRuntime) clean(ctx context.Context) (map[string][]string, er
 		if err != nil {
 			return nil, fmt.Errorf("failed to clean V2 backup snapshot(s)/artifact(s): %w", err)
 		}
-		if err := removeDurableMarker(runtime.state); err != nil {
+		if err := statefile.Remove(runtime.state); err != nil {
 			return nil, err
 		}
 	}
-	if err := removeDurableMarker(runtime.paths); err != nil {
+	if err := statefile.Remove(runtime.paths); err != nil {
 		return nil, err
 	}
 	return map[string][]string{"destroyed": destroyed}, nil
@@ -431,7 +432,7 @@ func (runtime backupRuntime) prepareResources(ctx context.Context, inventory bac
 	} else {
 		list = strings.Join(paths, "\n") + "\n"
 	}
-	if err := writeV2StateFile(runtime.paths, []byte(list), 0o640); err != nil {
+	if err := statefile.Write(runtime.paths, []byte(list), 0o640); err != nil {
 		return result, err
 	}
 	if err := runtime.persist(*state); err != nil {
@@ -466,11 +467,11 @@ func (runtime backupRuntime) prepare(ctx context.Context) (backupPreparation, er
 	}
 
 	_, cleanup := runtime.cleanObligations(context.WithoutCancel(ctx), &state)
-	cleanup = errors.Join(cleanup, removeDurableMarker(runtime.paths))
+	cleanup = errors.Join(cleanup, statefile.Remove(runtime.paths))
 	if cleanup != nil {
 		return result, fmt.Errorf("backup preparation failed (%w); failed to clean snapshot(s)/artifact(s): %w", err, cleanup)
 	}
-	return result, errors.Join(err, removeDurableMarker(runtime.state))
+	return result, errors.Join(err, statefile.Remove(runtime.state))
 }
 
 func runBackupRuntime(ctx context.Context, command string, argv []string, stdout, stderr io.Writer) int {
@@ -510,7 +511,7 @@ func (runtime backupRuntime) withLock(ctx context.Context, command string, stdou
 	if err != nil {
 		return err
 	}
-	defer closeInto(&err, lock)
+	defer statefile.CloseInto(&err, lock)
 	if command != "backup-prepare" {
 		result, err := runtime.clean(ctx)
 		if err != nil {

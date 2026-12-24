@@ -20,6 +20,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/documentrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
 const (
@@ -336,12 +337,12 @@ func (history desiredHistory) acknowledge(ctx context.Context, commit, pending s
 	}
 	// The marker has content when an application source changed. That is not
 	// part of the revision, so another apply has to look at it.
-	marker, err := readReconcileFile(pending, false)
+	marker, err := statefile.Read(pending, false)
 	if err != nil {
 		return nil, err
 	}
 	if current && len(marker) == 0 {
-		if err := removeDurableMarker(pending); err != nil {
+		if err := statefile.Remove(pending); err != nil {
 			return nil, err
 		}
 	}

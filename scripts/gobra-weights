@@ -2,7 +2,6 @@ baseline cmd/nas-cockpit-api 73
 baseline cmd/nas-secrets 182
 baseline cmd/nas-setup-storage 78
 baseline cmd/nas-unlock-api 44
-baseline cmd/nas-v2 24
 baseline cmd/nas-zfs 96
 baseline internal/backuprule 9
 baseline internal/claimrule 23
@@ -33,6 +32,7 @@ baseline internal/routerule 12
 baseline internal/secret 123
 baseline internal/setupkp 31
 baseline internal/setuprule 141
+baseline internal/statefile 24
 baseline internal/stateio 29
 baseline internal/staterule 16
 baseline internal/syspath 14
@@ -43,7 +43,6 @@ negative cmd/nas-cockpit-api 355
 negative cmd/nas-secrets 182
 negative cmd/nas-setup-storage 168
 negative cmd/nas-unlock-api 52
-negative cmd/nas-v2 93
 negative cmd/nas-zfs 300
 negative internal/backuprule 110
 negative internal/claimrule 298
@@ -75,6 +74,7 @@ negative internal/routerule 222
 negative internal/secret 918
 negative internal/setupkp 82
 negative internal/setuprule 511
+negative internal/statefile 93
 negative internal/stateio 114
 negative internal/staterule 93
 negative internal/syspath 217

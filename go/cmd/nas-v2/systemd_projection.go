@@ -14,6 +14,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
 type systemdProjectionOptions struct {
@@ -617,8 +618,8 @@ func runSystemdProjection(args []string, input io.Reader, stdout, stderr io.Writ
 		}
 		*directory = path
 	}
-	raw, err := io.ReadAll(io.LimitReader(input, maxEffectiveBytes+1))
-	if err == nil && len(raw) > maxEffectiveBytes {
+	raw, err := io.ReadAll(io.LimitReader(input, statefile.MaxBytes+1))
+	if err == nil && len(raw) > statefile.MaxBytes {
 		err = errors.New("effective systemd state exceeds its size limit")
 	}
 	if err == nil {

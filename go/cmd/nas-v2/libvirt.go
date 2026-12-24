@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
@@ -133,7 +134,7 @@ func runVM(ctx context.Context, args []string, stderr io.Writer) int {
 		return 2
 	}
 	vm := vmDescriptor{ShutdownTimeoutSeconds: 180}
-	err := readDescriptor(*path, &vm)
+	err := statefile.ReadDescriptor(*path, &vm)
 	if err == nil {
 		err = vm.validate()
 	}

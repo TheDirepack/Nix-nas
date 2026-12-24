@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -17,11 +16,13 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
-	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 )
 
 type gpuSelector = appspec.GPUSelector
+
 type gpuInventory = appspec.GPUInventory
+
 type platformInventory = appspec.Platform
 
 func listedCDIDevices(ctx context.Context, binary string) map[string]bool {
@@ -100,7 +101,7 @@ func loadBasePlatform(path string) (platformInventory, error) {
 		SchemaVersion int              `json:"schemaVersion"`
 		Capabilities  map[string]*bool `json:"capabilities"`
 	}
-	if err := readDescriptor(path, &raw); err != nil {
+	if err := statefile.ReadDescriptor(path, &raw); err != nil {
 		return platformInventory{}, err
 	}
 	if raw.SchemaVersion != 1 || raw.Capabilities == nil {
@@ -206,48 +207,6 @@ func probePlatform(ctx context.Context, base platformInventory, drmRoot, devRoot
 	return base, nil
 }
 
-func writeJSONFile(path string, value any, mode os.FileMode) error {
-	return writeArtifact(path, mode, func(writer io.Writer) error {
-		encoder := json.NewEncoder(writer)
-		encoder.SetIndent("", "  ")
-		return encoder.Encode(value)
-	})
-}
-
-func writeArtifact(path string, mode os.FileMode, write func(io.Writer) error) error {
-	return publishArtifact(path, mode, func(file *os.File) error { return write(file) })
-}
-
-func publishArtifact(path string, mode os.FileMode, write func(*os.File) error) error {
-	parent := filepath.Dir(path)
-	if err := os.MkdirAll(parent, 0o755); err != nil { // #nosec G301 -- the runtime inventory is public
-		return err
-	}
-	file, err := os.CreateTemp(parent, ".nas-v2-*.json")
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	defer os.Remove(file.Name())
-	err = write(file)
-	if err != nil {
-		return err
-	}
-	if err := file.Chmod(mode); err != nil { // #nosec G302 -- caller selects the output policy
-		return err
-	}
-	if err := file.Sync(); err != nil {
-		return err
-	}
-	if err := file.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(file.Name(), path); err != nil {
-		return err
-	}
-	return nascommon.FsyncDirectory(parent)
-}
-
 func runPlatformProbe(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("nas-v2 platform-probe", flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -279,7 +238,7 @@ func runPlatformProbe(ctx context.Context, args []string, stdout, stderr io.Writ
 	}
 	if err == nil {
 		if err = ctx.Err(); err == nil {
-			err = writeJSONFile(*output, inventory, 0o644)
+			err = statefile.WriteJSON(*output, inventory, 0o644)
 		}
 	}
 	if err != nil {

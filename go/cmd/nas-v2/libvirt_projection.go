@@ -15,6 +15,7 @@ import (
 	"syscall"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 	"github.com/TheDirepack/Nix-nas/go/internal/workloadrule"
 )
@@ -341,7 +342,7 @@ func runVMProject(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 		return 2
 	}
 	var effective vmProjectEffective
-	err := decodeDescriptor(stdin, &effective)
+	err := statefile.DecodeDescriptor(stdin, &effective)
 	if err == nil {
 		var result vmProjectResult
 		result, err = projectVM(effective, *id, *root)

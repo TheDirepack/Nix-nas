@@ -19,6 +19,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
@@ -362,11 +363,11 @@ func readQuadletSource(appRoot, id, source string) (string, error) {
 	if !info.Mode().IsRegular() {
 		return "", fmt.Errorf("Quadlet source %s must name a file", source)
 	}
-	raw, err := io.ReadAll(io.LimitReader(file, maxEffectiveBytes+1))
+	raw, err := io.ReadAll(io.LimitReader(file, statefile.MaxBytes+1))
 	if err != nil {
 		return "", fmt.Errorf("unable to read Quadlet source %s: %w", source, err)
 	}
-	if len(raw) > maxEffectiveBytes || !utf8.Valid(raw) {
+	if len(raw) > statefile.MaxBytes || !utf8.Valid(raw) {
 		return "", errors.New("Quadlet source must be bounded UTF-8")
 	}
 	return strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(string(raw)), nil
@@ -461,9 +462,9 @@ func runQuadletProjection(args []string, input io.Reader, stdout, stderr io.Writ
 	root, err := syspath.NewAbs(*appRoot)
 	var raw []byte
 	if err == nil {
-		raw, err = io.ReadAll(io.LimitReader(input, maxEffectiveBytes+1))
+		raw, err = io.ReadAll(io.LimitReader(input, statefile.MaxBytes+1))
 	}
-	if err == nil && len(raw) > maxEffectiveBytes {
+	if err == nil && len(raw) > statefile.MaxBytes {
 		err = errors.New("effective Quadlet state exceeds its size limit")
 	}
 	var state quadletProjectionInput

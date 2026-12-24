@@ -228,7 +228,7 @@ class GoToolingTests(unittest.TestCase):
 
     def test_v2_gobra_coverage_and_negative_controls_are_scheduled(self) -> None:
         minimum_files = {
-            "cmd/nas-v2": {"cleanup.go"},
+            "internal/statefile": {"cleanup.go"},
             "internal/rootedfs": {"rootedfs.go"},
             "internal/documentrule": {"authority.go", "limits.go"},
             "internal/generationrule": {"publication.go"},
@@ -259,7 +259,7 @@ class GoToolingTests(unittest.TestCase):
         go = ROOT / "go"
         expected = {
             "cmd/nas-unlock-api": {"main.go", "policy.go"},
-            "cmd/nas-v2": {"cleanup.go"},
+            "internal/statefile": {"cleanup.go"},
             "internal/cockpitapi": {"auth.go", "ids.go"},
         }
         selected = {}

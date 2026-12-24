@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
@@ -192,7 +193,7 @@ func runReadiness(ctx context.Context, args []string, stdout, stderr io.Writer) 
 		return 2
 	}
 	descriptor := &readinessDescriptor{TimeoutSeconds: 60, IntervalMilliseconds: 500}
-	err := readDescriptor(*path, &descriptor)
+	err := statefile.ReadDescriptor(*path, &descriptor)
 	switch {
 	case err != nil:
 		err = fmt.Errorf("unable to read readiness descriptor: %w", err)
