@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
+	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
 
 const applianceFixture = "testdata/appliance"
@@ -69,7 +70,7 @@ func referenceAppliance(t *testing.T) (managedApply, map[string]any) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	effective, _, err := compileApplySnapshot(snapshot, options.offlineOptions, options.tolerate(&reconcileState{}))
+	effective, _, err := compileApplySnapshot(snapshot, options.offlineOptions, options.tolerate(&unitplan.State{}))
 	if err != nil {
 		t.Fatal(err)
 	}

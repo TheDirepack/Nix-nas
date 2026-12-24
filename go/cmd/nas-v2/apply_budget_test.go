@@ -13,11 +13,12 @@ import (
 	"testing"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
+	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
 
-func documentBudget(t *testing.T, document string) applyBudget {
+func documentBudget(t *testing.T, document string) unitplan.Budget {
 	t.Helper()
-	var budget applyBudget
+	var budget unitplan.Budget
 	raw := projectionOutput(t, 0, `{"document":`+document+`,"previous":{}}`, "apply-budget", "--document-stdin")
 	if err := json.Unmarshal([]byte(raw), &budget); err != nil {
 		t.Fatal(raw, err)
@@ -98,8 +99,8 @@ func TestApplyBudgetPreviousGenerationSharesTheBudget(t *testing.T) {
 	if err := os.WriteFile(desired, []byte(document), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	read := func() applyBudget {
-		var budget applyBudget
+	read := func() unitplan.Budget {
+		var budget unitplan.Budget
 		raw := projectionOutput(t, 0, "", "apply-budget", "--desired", desired, "--state", state)
 		if err := json.Unmarshal([]byte(raw), &budget); err != nil {
 			t.Fatal(raw, err)

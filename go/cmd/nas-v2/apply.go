@@ -24,6 +24,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/rootedfs"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
+	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
 
 type applyOutputs struct {
@@ -104,7 +105,7 @@ func checkBudgetRevision(revision, path string) error {
 	if path == "" {
 		return nil
 	}
-	var budget applyBudget
+	var budget unitplan.Budget
 	if err := statefile.ReadDescriptor(path, &budget); err != nil {
 		return err
 	}
@@ -124,8 +125,8 @@ const appliedLinkName = "applied"
 
 // readApplied returns the state of the last successful apply since the boot, or
 // nil. The file is absent until the first one succeeds.
-func (options managedApply) readApplied() (*reconcileState, error) {
-	var state reconcileState
+func (options managedApply) readApplied() (*unitplan.State, error) {
+	var state unitplan.State
 	raw, err := statefile.Decode(filepath.Join(filepath.Dir(options.output.effective), appliedStateName), false, &state)
 	if err != nil || raw == nil {
 		return nil, err
@@ -137,7 +138,7 @@ func (options managedApply) readApplied() (*reconcileState, error) {
 // runs yet, and one application that is broken must not stop the others. Later
 // applies refuse a change that breaks an application, but still leave out the
 // ones that the boot could not start.
-func (options *managedApply) tolerate(applied *reconcileState) appspec.Tolerate {
+func (options *managedApply) tolerate(applied *unitplan.State) appspec.Tolerate {
 	options.systemd.skipped = map[string]string{}
 	options.systemd.tolerated = func(id string) bool { return applied == nil || applied.Skipped[id] != "" }
 	return func(id string, reason error) bool {
@@ -147,23 +148,6 @@ func (options *managedApply) tolerate(applied *reconcileState) appspec.Tolerate 
 		options.systemd.skipped[id] = reason.Error()
 		return true
 	}
-}
-
-// generationsInUse names the generations that live units link to.
-func (state *reconcileState) generationsInUse(root string) reconcileSet {
-	used := reconcileSet{}
-	if state == nil {
-		return used
-	}
-	for _, links := range []map[string]string{state.Links, state.QuadletLinks} {
-		for _, source := range links {
-			if relative, err := filepath.Rel(root, source); err == nil && filepath.IsLocal(relative) {
-				name, _, _ := strings.Cut(relative, "/")
-				used[name] = true
-			}
-		}
-	}
-	return used
 }
 
 func compileApplySnapshot(snapshot desiredstate.Snapshot, options offlineOptions, tolerate appspec.Tolerate) (effective, plan map[string]any, err error) {
@@ -297,7 +281,7 @@ func collectApplyFiles(ctx context.Context, options managedApply, effective map[
 	return files, nil
 }
 
-func (options managedApply) publish(ctx context.Context, effective, plan map[string]any, revision, snapshotDigest string, applied *reconcileState, stderr io.Writer) (err error) {
+func (options managedApply) publish(ctx context.Context, effective, plan map[string]any, revision, snapshotDigest string, applied *unitplan.State, stderr io.Writer) (err error) {
 	root := filepath.Dir(options.output.effective)
 	compatibility := map[string]string{}
 	for _, path := range options.output.paths() {
@@ -364,7 +348,7 @@ func (options managedApply) publish(ctx context.Context, effective, plan map[str
 		return err
 	}
 	published = true
-	keep := applied.generationsInUse(generations)
+	keep := applied.GenerationsInUse(generations)
 	if last, _ := selectedGeneration(filepath.Join(root, appliedLinkName), false); last != "" {
 		keep[filepath.Base(last)] = true
 	}

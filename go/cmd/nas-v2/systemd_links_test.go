@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
 
 func TestRuntimeProjectionTargetsAndAffectedUnits(t *testing.T) {
@@ -39,7 +41,7 @@ func TestRuntimeProjectionTargetsAndAffectedUnits(t *testing.T) {
 			if err != nil || target != filepath.Join(runtime.path, tc.target) {
 				t.Fatalf("target = %q, error = %v", target, err)
 			}
-			unit, err := affectedUnit(tc.target, tc.quadlet)
+			unit, err := unitplan.AffectedUnit(tc.target, tc.quadlet)
 			if err != nil || unit != tc.unit {
 				t.Fatalf("unit = %q, want %q: %v", unit, tc.unit, err)
 			}
@@ -75,12 +77,12 @@ func TestReconcileRefusesApplianceUnits(t *testing.T) {
 		"demo.service": true, "authentik.service": false, "nas-v2-demo.service": true,
 		"sshd.service": false, "caddy.service": false, "nas-protected-services.target": false, "systemd-logind.service": false,
 	} {
-		if reconcileOwnable(unit) != want {
+		if unitplan.Ownable(unit) != want {
 			t.Errorf("reconcileOwnable(%q) = %v", unit, !want)
 		}
 	}
 	for _, field := range []string{"ownedUnits", "startUnits", "stopUnits", "readinessUnits"} {
-		lifecycle := reconcileLifecycle{}
+		lifecycle := unitplan.Lifecycle{}
 		switch field {
 		case "ownedUnits":
 			lifecycle.OwnedUnits = []string{"sshd.service"}
@@ -91,14 +93,14 @@ func TestReconcileRefusesApplianceUnits(t *testing.T) {
 		default:
 			lifecycle.ReadinessUnits = []string{"firewalld.service"}
 		}
-		if _, err := lifecycle.units(); err == nil {
+		if _, err := lifecycle.Sets(); err == nil {
 			t.Errorf("%s named an appliance unit", field)
 		}
 	}
-	if _, err := (reconcileLifecycle{Fingerprints: map[string]string{"sshd.service": "x"}}).units(); err == nil {
+	if _, err := (unitplan.Lifecycle{Fingerprints: map[string]string{"sshd.service": "x"}}).Sets(); err == nil {
 		t.Error("fingerprint named an appliance unit")
 	}
-	if _, err := (reconcileLifecycle{ReadinessOwners: map[string]string{"nas-v2-ready-demo.service": "sshd.service"}}).units(); err == nil {
+	if _, err := (unitplan.Lifecycle{ReadinessOwners: map[string]string{"nas-v2-ready-demo.service": "sshd.service"}}).Sets(); err == nil {
 		t.Error("readiness owner named an appliance unit")
 	}
 	projector := systemdProjector{}

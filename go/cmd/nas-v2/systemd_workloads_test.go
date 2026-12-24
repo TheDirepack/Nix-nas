@@ -11,6 +11,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
+	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 	"github.com/TheDirepack/Nix-nas/go/internal/unittext"
 )
 
@@ -187,7 +188,7 @@ func TestVMUnitCarriesTheProtectedScope(t *testing.T) {
 		},
 		files: map[string][]byte{}, links: map[string]string{}, quadletLinks: map[string]string{},
 		readiness: map[string]string{}, fingerprints: map[string]string{},
-		owned: reconcileSet{}, start: reconcileSet{}, stop: reconcileSet{}, protected: reconcileSet{},
+		owned: unitplan.Set{}, start: unitplan.Set{}, stop: unitplan.Set{}, protected: unitplan.Set{},
 	}
 	projector.vm.Services = map[string]vmProjectService{
 		"demo": {

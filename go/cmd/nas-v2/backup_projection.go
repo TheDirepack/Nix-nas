@@ -15,6 +15,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
+	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
 
 type backupPolicy struct {
@@ -162,7 +163,7 @@ func (state backupEffective) resolveNativeDump(sourceID string) (*nativeDump, er
 		return nil, errors.New("native-dump artifact path must differ from its authoritative source path")
 	}
 	owner := state.Derived.Runtime[prep.service].OwnerUnit
-	if !safeReconcileUnit(owner) || !strings.HasSuffix(owner, ".service") {
+	if !unitplan.SafeUnit(owner) || !strings.HasSuffix(owner, ".service") {
 		return nil, fmt.Errorf("native-dump preparation job %q is missing a concrete systemd owner unit", prep.service)
 	}
 	dump := nativeDump{PreparationService: prep.service, PreparationUnit: owner, ArtifactResource: prep.artifact, ArtifactPath: artifactPath}

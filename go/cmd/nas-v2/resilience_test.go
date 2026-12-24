@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
+	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
 
 const resilienceInput = `{"services":{
@@ -25,12 +25,12 @@ func TestBrokenApplicationIsLeftOutOnlyWhereItIsTolerated(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name    string
-		applied *reconcileState
+		applied *unitplan.State
 		allowed bool
 	}{
 		{"first apply after a boot", nil, true},
-		{"left out by the boot", &reconcileState{reconcileLifecycle: reconcileLifecycle{Skipped: map[string]string{"broken": "x"}}}, true},
-		{"ran before", &reconcileState{}, false},
+		{"left out by the boot", &unitplan.State{Lifecycle: unitplan.Lifecycle{Skipped: map[string]string{"broken": "x"}}}, true},
+		{"ran before", &unitplan.State{}, false},
 	} {
 		apply := managedApply{systemd: options}
 		apply.tolerate(tc.applied)
@@ -88,29 +88,10 @@ func TestPruneKeepsTheGenerationOfLiveUnits(t *testing.T) {
 		t.Fatal(err)
 	}
 	live := strings.Repeat("a", 40)
-	state := &reconcileState{QuadletLinks: map[string]string{"x.container": filepath.Join(generations, live, "systemd/quadlet/x.container")}}
-	removed, err := pruneGenerations(generations, current, 1, state.generationsInUse(generations))
+	state := &unitplan.State{QuadletLinks: map[string]string{"x.container": filepath.Join(generations, live, "systemd/quadlet/x.container")}}
+	removed, err := pruneGenerations(generations, current, 1, state.GenerationsInUse(generations))
 	if err != nil || len(removed) != 2 || slices.Contains(removed, filepath.Join(generations, live)) {
 		t.Fatalf("removed %q (%v)", removed, err)
-	}
-}
-
-func TestBudgetCountsImagesButBoundsTheGuard(t *testing.T) {
-	services := map[string]budgetService{}
-	for _, id := range strings.Split("abcdefghijklmnopqrst", "") {
-		service := budgetService{}
-		service.Runtime.Type = "oci"
-		services[id] = service
-	}
-	budget, err := calculateApplyBudget(services, budgetPrevious{})
-	if err != nil || budget.CommandSeconds < appmodel.ContainerStartSeconds || budget.TransactionSeconds != appmodel.GuardLimitSeconds {
-		t.Fatalf("%+v %v", budget, err)
-	}
-	disabled := budgetService{Enabled: new(bool)}
-	disabled.Runtime.Type = "oci"
-	budget, err = calculateApplyBudget(map[string]budgetService{"off": disabled}, budgetPrevious{})
-	if err != nil || budget.CommandSeconds != appmodel.MinimumActivationSeconds {
-		t.Fatalf("a disabled application was charged: %+v %v", budget, err)
 	}
 }
 

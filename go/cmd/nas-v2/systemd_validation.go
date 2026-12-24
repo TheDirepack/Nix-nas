@@ -16,28 +16,11 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/nativetool"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
+	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
 
 type systemdValidationTools struct {
 	analyzer, quadlet, libvirt string
-}
-
-func projectionUnit(name string) bool {
-	switch filepath.Ext(name) {
-	case ".service", ".timer", ".target", ".socket", ".path":
-		return true
-	default:
-		return false
-	}
-}
-
-func projectionQuadlet(name string) bool {
-	switch filepath.Ext(name) {
-	case ".container", ".volume", ".network", ".pod", ".kube", ".image", ".build":
-		return true
-	default:
-		return false
-	}
 }
 
 func stageValidatorFiles(dir *os.Root, files map[string][]byte) error {
@@ -113,7 +96,7 @@ func verifyStagedUnits(ctx context.Context, tools systemdValidationTools, units,
 	}
 	args := []string{"verify"}
 	for _, entry := range entries {
-		if !projectionUnit(entry.Name()) {
+		if !unitplan.IsUnit(entry.Name()) {
 			continue
 		}
 		if !entry.Type().IsRegular() {
@@ -132,9 +115,9 @@ func verifySystemdProjection(ctx context.Context, tools systemdValidationTools, 
 	var domains []string
 	for path, content := range files {
 		switch {
-		case projectionUnit(path):
+		case unitplan.IsUnit(path):
 			units[path] = content
-		case projectionQuadlet(path):
+		case unitplan.IsQuadlet(path):
 			quadlets[path] = content
 		case filepath.Base(filepath.Dir(path)) == "vm" && filepath.Ext(path) == ".xml":
 			domains = append(domains, path)

@@ -23,6 +23,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
+	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
 
 const maxGenerationSlot = 9999
@@ -343,7 +344,7 @@ func discardGeneration(path, current string) error {
 
 // pruneGenerations removes old generations, except those in use: the names in
 // keep are the ones that live units link to and the last applied one.
-func pruneGenerations(root, current string, retain int, keep reconcileSet) ([]string, error) {
+func pruneGenerations(root, current string, retain int, keep unitplan.Set) ([]string, error) {
 	if retain < 1 {
 		return nil, errors.New("generation retention must be at least one")
 	}

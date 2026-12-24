@@ -18,6 +18,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/readiness"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
+	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 	"github.com/TheDirepack/Nix-nas/go/internal/unittext"
 )
 
@@ -31,7 +32,7 @@ type systemdProjectionOptions struct {
 
 type systemdProjection struct {
 	Files    map[string][]byte `json:"files"`
-	Manifest reconcileManifest `json:"manifest"`
+	Manifest unitplan.Manifest `json:"manifest"`
 }
 
 type systemdProjectionEffective struct {
@@ -50,7 +51,7 @@ type systemdProjector struct {
 	effective                                    systemdProjectionEffective
 	files                                        map[string][]byte
 	links, quadletLinks, readiness, fingerprints map[string]string
-	owned, start, stop, protected                reconcileSet
+	owned, start, stop, protected                unitplan.Set
 	members                                      map[string][]string
 	vm                                           vmProjectEffective
 	network                                      appmodel.Network
@@ -60,7 +61,7 @@ type systemdProjector struct {
 
 func (projector *systemdProjector) owner(id string) (string, error) {
 	owner := projector.effective.Derived.Runtime[id].OwnerUnit
-	if !inputrule.Unit(owner, ".service", ".target", ".socket") || !reconcileOwnable(owner) {
+	if !inputrule.Unit(owner, ".service", ".target", ".socket") || !unitplan.Ownable(owner) {
 		return "", fmt.Errorf("invalid owner unit for %q: %q", id, owner)
 	}
 	return owner, nil
@@ -106,7 +107,7 @@ func projectionFingerprint(value any) (string, error) {
 }
 
 func (projector *systemdProjector) dependencies(service systemdService, entries ...string) ([]string, error) {
-	requiredUnits, after := reconcileSet{}, reconcileSet{}
+	requiredUnits, after := unitplan.Set{}, unitplan.Set{}
 	for i := 0; i < len(entries); i++ {
 		entry := entries[i]
 		requiredUnits[entry], after[entry] = true, true
@@ -135,10 +136,10 @@ func (projector *systemdProjector) dependencies(service systemdService, entries 
 		result = append(result, "StopWhenUnneeded=yes")
 	}
 	if len(requiredUnits) != 0 {
-		result = append(result, "Requires="+strings.Join(requiredUnits.sorted(), " "))
+		result = append(result, "Requires="+strings.Join(requiredUnits.Sorted(), " "))
 	}
 	if len(after) != 0 {
-		result = append(result, "After="+strings.Join(after.sorted(), " "))
+		result = append(result, "After="+strings.Join(after.Sorted(), " "))
 	}
 	return result, nil
 }
@@ -495,10 +496,10 @@ func (projector *systemdProjector) recordLifecycle(owner, ready string, service 
 	}
 }
 
-func orderedProjectionLinks(links map[string]string) []reconcileLink {
-	out := make([]reconcileLink, 0, len(links))
+func orderedProjectionLinks(links map[string]string) []unitplan.Link {
+	out := make([]unitplan.Link, 0, len(links))
 	for _, name := range slices.Sorted(maps.Keys(links)) {
-		out = append(out, reconcileLink{Target: name, Source: links[name]})
+		out = append(out, unitplan.Link{Target: name, Source: links[name]})
 	}
 	return out
 }
@@ -516,8 +517,8 @@ func (projector *systemdProjector) maps() []*map[string]string {
 	return []*map[string]string{&projector.links, &projector.quadletLinks, &projector.readiness, &projector.fingerprints}
 }
 
-func (projector *systemdProjector) sets() []*reconcileSet {
-	return []*reconcileSet{&projector.owned, &projector.start, &projector.stop, &projector.protected}
+func (projector *systemdProjector) sets() []*unitplan.Set {
+	return []*unitplan.Set{&projector.owned, &projector.start, &projector.stop, &projector.protected}
 }
 
 // snapshot returns a copy that shares no map with the projector.
@@ -537,12 +538,14 @@ func projectSystemd(raw []byte, options systemdProjectionOptions) (systemdProjec
 	projector := systemdProjector{
 		options: options, files: map[string][]byte{}, links: map[string]string{}, quadletLinks: map[string]string{},
 		readiness: map[string]string{}, fingerprints: map[string]string{},
-		owned: reconcileSet{}, start: reconcileSet{}, stop: reconcileSet{}, protected: reconcileSet{},
+		owned: unitplan.Set{}, start: unitplan.Set{}, stop: unitplan.Set{}, protected: unitplan.Set{},
 		members: map[string][]string{},
 	}
 	skipped := map[string]string{}
 	maps.Copy(skipped, options.skipped)
-	var budget struct{ Services map[string]budgetService }
+	var budget struct {
+		Services map[string]unitplan.BudgetService
+	}
 	for _, destination := range []any{
 		&projector.effective, &projector.network, &projector.quadlet, &projector.vm, &projector.attachments, &budget,
 	} {
@@ -573,21 +576,21 @@ func projectSystemd(raw []byte, options systemdProjectionOptions) (systemdProjec
 		}
 	}
 	if len(projector.protected) != 0 {
-		content := "[Unit]\nWants=" + strings.Join(projector.protected.sorted(), " ") + "\n"
+		content := "[Unit]\nWants=" + strings.Join(projector.protected.Sorted(), " ") + "\n"
 		if err := projector.link("nas-protected-services.target.d/50-nas-v2.conf", []byte(content), false); err != nil {
 			return result, err
 		}
 	}
-	timeout, err := calculateApplyBudget(budget.Services, budgetPrevious{})
+	timeout, err := unitplan.CalculateBudget(budget.Services, unitplan.PreviousBudget{})
 	if err != nil {
 		return result, err
 	}
 	seconds := int(timeout.CommandSeconds)
 	ready := make([]string, 0, len(projector.readiness))
 	ready = append(ready, slices.Sorted(maps.Keys(projector.readiness))...)
-	manifest := reconcileManifest{
-		reconcileLifecycle: reconcileLifecycle{SchemaVersion: 1, ActivationTimeoutSeconds: &seconds,
-			StartUnits: projector.start.sorted(), StopUnits: projector.stop.sorted(), OwnedUnits: projector.owned.sorted(),
+	manifest := unitplan.Manifest{
+		Lifecycle: unitplan.Lifecycle{SchemaVersion: 1, ActivationTimeoutSeconds: &seconds,
+			StartUnits: projector.start.Sorted(), StopUnits: projector.stop.Sorted(), OwnedUnits: projector.owned.Sorted(),
 			ReadinessUnits: ready, ReadinessOwners: projector.readiness, Fingerprints: projector.fingerprints,
 			Members: projector.members, Skipped: skipped},
 		Links: orderedProjectionLinks(projector.links), QuadletLinks: orderedProjectionLinks(projector.quadletLinks),

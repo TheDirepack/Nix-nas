@@ -13,6 +13,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
+	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
 
 const (
@@ -131,18 +132,18 @@ func (f reconcileRollbackFixture) generation(t *testing.T, name, image string, d
 	container := filepath.Join(projection, rollbackContainer)
 	writeRollbackFixtureFile(t, container, fmt.Appendf(nil, "[Container]\nImage=%s\n", image))
 	budget := 900
-	manifest := reconcileManifest{
-		reconcileLifecycle: reconcileLifecycle{
+	manifest := unitplan.Manifest{
+		Lifecycle: unitplan.Lifecycle{
 			SchemaVersion: 1, ActivationTimeoutSeconds: &budget,
 			OwnedUnits: []string{rollbackOwner}, StartUnits: []string{rollbackOwner}, StopUnits: []string{},
 			ReadinessUnits: []string{}, ReadinessOwners: map[string]string{}, Fingerprints: map[string]string{rollbackOwner: image},
 		},
-		Links: []reconcileLink{}, QuadletLinks: []reconcileLink{{Source: container, Target: rollbackContainer}},
+		Links: []unitplan.Link{}, QuadletLinks: []unitplan.Link{{Source: container, Target: rollbackContainer}},
 	}
 	if gated {
 		gate := filepath.Join(projection, rollbackGate)
 		writeRollbackFixtureFile(t, gate, fmt.Appendf(nil, "[Unit]\nRequires=%s\nAfter=%s\n[Service]\nExecStart=/bin/true\n", rollbackOwner, rollbackOwner))
-		manifest.Links = append(manifest.Links, reconcileLink{Source: gate, Target: rollbackGate})
+		manifest.Links = append(manifest.Links, unitplan.Link{Source: gate, Target: rollbackGate})
 		manifest.OwnedUnits = append(manifest.OwnedUnits, rollbackGate)
 		manifest.StartUnits = append(manifest.StartUnits, rollbackGate)
 		manifest.ReadinessUnits = append(manifest.ReadinessUnits, rollbackGate)
@@ -155,7 +156,7 @@ func (f reconcileRollbackFixture) generation(t *testing.T, name, image string, d
 	if dependency {
 		trigger := filepath.Join(projection, rollbackTrigger)
 		writeRollbackFixtureFile(t, trigger, fmt.Appendf(nil, "[Unit]\nRequires=%s\n[Service]\nExecStart=/bin/true\n", rollbackOwner))
-		manifest.Links = append(manifest.Links, reconcileLink{Source: trigger, Target: rollbackTrigger})
+		manifest.Links = append(manifest.Links, unitplan.Link{Source: trigger, Target: rollbackTrigger})
 		manifest.OwnedUnits = append(manifest.OwnedUnits, rollbackTrigger)
 		manifest.StartUnits = append(manifest.StartUnits, rollbackTrigger)
 		manifest.Fingerprints[rollbackTrigger] = "new-trigger"

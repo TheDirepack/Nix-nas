@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
+	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
 
 func TestProjectionRejectsDuplicateSystemdAndQuadletDestinations(t *testing.T) {
@@ -197,7 +198,7 @@ func requireFileContains(t *testing.T, files map[string][]byte, root, relative s
 	return string(data)
 }
 
-func linkTargets(links []reconcileLink) []string {
+func linkTargets(links []unitplan.Link) []string {
 	targets := make([]string, 0, len(links))
 	for _, link := range links {
 		targets = append(targets, link.Target)

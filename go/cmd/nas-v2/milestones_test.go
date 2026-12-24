@@ -11,12 +11,13 @@ import (
 	"testing"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
+	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
 
 // observedAppliance is the reference appliance after one complete apply.
 type observedAppliance struct {
 	control managedControl
-	state   reconcileLifecycle
+	state   unitplan.Lifecycle
 	units   map[string]map[string]string
 	path    string
 	// rebooted means that no apply ran since the boot.
@@ -35,7 +36,7 @@ func applied(t *testing.T) *observedAppliance {
 	if err != nil {
 		t.Fatal(err)
 	}
-	effective, _, err := compileApplySnapshot(snapshot, options.offlineOptions, options.tolerate(&reconcileState{}))
+	effective, _, err := compileApplySnapshot(snapshot, options.offlineOptions, options.tolerate(&unitplan.State{}))
 	if err != nil {
 		t.Fatal(err)
 	}

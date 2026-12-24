@@ -23,6 +23,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
+	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
 
 const backupStagingPath = "/run/nas-control/backup-staging"
@@ -157,7 +158,7 @@ func (runtime backupRuntime) openStaging(create bool) (*os.Root, error) {
 }
 
 func nativeDumpUnit(unit string) bool {
-	return safeReconcileUnit(unit) && strings.HasSuffix(unit, ".service")
+	return unitplan.SafeUnit(unit) && strings.HasSuffix(unit, ".service")
 }
 
 func (runtime backupRuntime) prepareDump(ctx context.Context, resource backupResource, state *backupRuntimeState) (err error) {

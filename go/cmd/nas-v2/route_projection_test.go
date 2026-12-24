@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
+	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
 
 func projectionOutput(t *testing.T, status int, input string, args ...string) string {
@@ -100,14 +101,14 @@ func TestApplyBudgetSnapshotCLI(t *testing.T) {
 	if err := os.WriteFile(desired, []byte(document), 0600); err != nil {
 		t.Fatal(err)
 	}
-	var budget applyBudget
+	var budget unitplan.Budget
 	raw := projectionOutput(t, 0, "", "apply-budget", "--desired", desired, "--state", state)
 	if err := json.Unmarshal([]byte(raw), &budget); err != nil || budget.DesiredSHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(document))) || budget.CommandSeconds != 420 || budget.TransactionSeconds != 1890 {
 		t.Fatal(raw, err)
 	}
 	packet := `{"document":` + document + `,"previous":{"ownedUnits":["old.service"],"activationTimeoutSeconds":500}}`
 	raw = projectionOutput(t, 0, packet, "apply-budget", "--document-stdin")
-	var next applyBudget
+	var next unitplan.Budget
 	if err := json.Unmarshal([]byte(raw), &next); err != nil || next.CommandSeconds != 500 || next.TransactionSeconds != budget.TransactionSeconds+680 || next.DesiredSHA256 != "" {
 		t.Fatal(raw, err)
 	}

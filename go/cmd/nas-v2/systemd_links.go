@@ -11,32 +11,12 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
-	"github.com/TheDirepack/Nix-nas/go/internal/nativerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/rootedfs"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
-	"github.com/TheDirepack/Nix-nas/go/internal/workloadrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
-
-func safeReconcileUnit(unit string) bool {
-	return projectionUnit(unit) && len(unit) > len(filepath.Ext(unit)) && nativerule.SafeSystemdUnitToken(unit)
-}
-
-// protectedTarget is the one appliance unit the projection itself drops into.
-const protectedTarget = "nas-protected-services.target"
-
-// reconcileOwnable reports whether the reconciler may link, start or stop the
-// unit: one V2 generated or a document adopted, never an appliance unit.
-func reconcileOwnable(unit string) bool {
-	return safeReconcileUnit(unit) && workloadrule.Owned(unit)
-}
-
-type reconcileLink struct {
-	Target string `json:"target"`
-	Source string `json:"source"`
-}
 
 type runtimeProjection struct {
 	path            string
@@ -101,41 +81,8 @@ func resolveGeneratedFile(source string, roots []string) (string, error) {
 	return "", fmt.Errorf("generated source is outside V2 systemd generation roots: %s", source)
 }
 
-// affectedUnit names the unit that a generated file changes.
-func affectedUnit(relative string, quadlet bool) (string, error) {
-	if !quadlet {
-		if reconcileOwnable(relative) {
-			return relative, nil
-		}
-		unit, ok := inputrule.Between(relative, "", ".d/50-nas-v2.conf")
-		if ok && inputrule.Unit(unit, ".service", ".timer", ".target") && (reconcileOwnable(unit) || unit == protectedTarget) {
-			return unit, nil
-		}
-		return "", fmt.Errorf("unsafe generated systemd target %q", relative)
-	}
-	if id, ok := inputrule.Generated(relative, "nas-v2-", ".container"); ok {
-		return "nas-v2-" + id + ".service", nil
-	}
-	if id, ok := inputrule.Generated(relative, "nas-v2-net-", ".network"); ok {
-		return "nas-v2-" + id + ".service", nil
-	}
-	if id, ok := inputrule.Generated(relative, "nas-v2-snet-", ".network"); ok {
-		return "nas-v2-session-" + id + ".target", nil
-	}
-	if !projectionQuadlet(relative) || !strings.HasPrefix(relative, "nas-v2-") || !nativerule.SafeSystemdUnitToken(relative) {
-		return "", fmt.Errorf("unsafe generated Quadlet target %q", relative)
-	}
-	suffix := filepath.Ext(relative)
-	name := strings.TrimSuffix(relative, suffix)
-	switch suffix {
-	case ".network", ".pod", ".volume", ".image", ".build":
-		name += "-" + suffix[1:]
-	}
-	return name + ".service", nil
-}
-
 func (runtime runtimeProjection) target(relative string) (string, error) {
-	if _, err := affectedUnit(relative, runtime.quadlet); err != nil {
+	if _, err := unitplan.AffectedUnit(relative, runtime.quadlet); err != nil {
 		return "", err
 	}
 	target := filepath.Join(runtime.path, relative)
@@ -243,10 +190,10 @@ func generatedFileHash(path string, roots []string) (string, error) {
 	return fmt.Sprintf("%x", sha256.Sum256(raw)), nil
 }
 
-func (runtime runtimeProjection) parseLinks(links []reconcileLink) (projectedLinks, error) {
+func (runtime runtimeProjection) parseLinks(links []unitplan.Link) (projectedLinks, error) {
 	data := projectedLinks{sources: map[string]string{}, hashes: map[string]string{}, affected: map[string]string{}}
 	for _, entry := range links {
-		unit, err := affectedUnit(entry.Target, runtime.quadlet)
+		unit, err := unitplan.AffectedUnit(entry.Target, runtime.quadlet)
 		if err != nil {
 			return data, err
 		}
@@ -301,7 +248,7 @@ func (runtime runtimeProjection) staleLinks(previous, requested map[string]strin
 		name := entry.Name()
 		if entry.IsDir() && !runtime.quadlet {
 			name += "/50-nas-v2.conf"
-			if _, err := affectedUnit(name, runtime.quadlet); err != nil {
+			if _, err := unitplan.AffectedUnit(name, runtime.quadlet); err != nil {
 				continue
 			}
 			info, err := os.Lstat(filepath.Join(runtime.path, name))
@@ -311,7 +258,7 @@ func (runtime runtimeProjection) staleLinks(previous, requested map[string]strin
 		} else if entry.Type()&os.ModeSymlink == 0 || !strings.HasPrefix(name, "nas-v2-") {
 			continue
 		}
-		if _, err := affectedUnit(name, runtime.quadlet); err != nil {
+		if _, err := unitplan.AffectedUnit(name, runtime.quadlet); err != nil {
 			continue
 		}
 		if _, found := requested[name]; !found {

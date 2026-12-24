@@ -18,9 +18,8 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/nativetool"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
+	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
-
-const systemctlReconcileTimeout = 180 * time.Second
 
 const (
 	// Recovery only observes and enqueues; it must not consume the guarded
@@ -29,35 +28,6 @@ const (
 	recoveryCallTimeout = 15 * time.Second
 	recoveryDeadline    = 90 * time.Second
 )
-
-type reconcileLifecycle struct {
-	SchemaVersion            int               `json:"schemaVersion"`
-	ActivationTimeoutSeconds *int              `json:"activationTimeoutSeconds,omitempty"`
-	OwnedUnits               []string          `json:"ownedUnits"`
-	StartUnits               []string          `json:"startUnits"`
-	StopUnits                []string          `json:"stopUnits"`
-	ReadinessUnits           []string          `json:"readinessUnits"`
-	ReadinessOwners          map[string]string `json:"readinessOwners"`
-	Fingerprints             map[string]string `json:"fingerprints"`
-	// Members maps the owner of a Compose application to its containers.
-	Members map[string][]string `json:"members,omitempty"`
-	// Skipped maps the applications that could not be projected to the reason.
-	Skipped map[string]string `json:"skipped,omitempty"`
-}
-
-type reconcileManifest struct {
-	reconcileLifecycle
-	Links        []reconcileLink `json:"links"`
-	QuadletLinks []reconcileLink `json:"quadletLinks"`
-}
-
-type reconcileState struct {
-	reconcileLifecycle
-	Links         map[string]string `json:"links"`
-	LinkHashes    map[string]string `json:"linkHashes"`
-	QuadletLinks  map[string]string `json:"quadletLinks"`
-	QuadletHashes map[string]string `json:"quadletHashes"`
-}
 
 type reconcileArgs struct {
 	manifest, state, projection, systemd, quadlet, systemctl string
@@ -78,102 +48,19 @@ type reconcileResult struct {
 	Recovery reconcileRecovery `json:"recovery"`
 }
 
-type reconcileSet map[string]bool
-
-func (members reconcileSet) sorted() []string {
-	if len(members) == 0 {
-		return []string{}
-	}
-	return slices.Sorted(maps.Keys(members))
-}
-
-func (members reconcileSet) without(others ...reconcileSet) reconcileSet {
-	result := maps.Clone(members)
-	for _, other := range others {
-		for unit := range other {
-			delete(result, unit)
-		}
-	}
-	return result
-}
-
-func (members reconcileSet) intersect(other reconcileSet) reconcileSet {
-	result := reconcileSet{}
-	for unit := range members {
-		if other[unit] {
-			result[unit] = true
-		}
-	}
-	return result
-}
-
-func (members reconcileSet) add(others ...reconcileSet) {
-	for _, other := range others {
-		maps.Copy(members, other)
-	}
-}
-
-type reconcileUnits struct {
-	owned, start, stop, readiness reconcileSet
-}
-
-func (lifecycle reconcileLifecycle) units() (reconcileUnits, error) {
-	var sets reconcileUnits
-	fields := []struct {
-		name    string
-		values  []string
-		members *reconcileSet
-	}{
-		{"ownedUnits", lifecycle.OwnedUnits, &sets.owned}, {"startUnits", lifecycle.StartUnits, &sets.start},
-		{"stopUnits", lifecycle.StopUnits, &sets.stop}, {"readinessUnits", lifecycle.ReadinessUnits, &sets.readiness},
-	}
-	for _, field := range fields {
-		members := reconcileSet{}
-		for _, unit := range field.values {
-			if !reconcileOwnable(unit) {
-				return sets, fmt.Errorf("manifest field %s must contain safe unit names", field.name)
-			}
-			members[unit] = true
-		}
-		*field.members = members
-	}
-	for unit := range lifecycle.Fingerprints {
-		if !reconcileOwnable(unit) {
-			return sets, errors.New("manifest contains an invalid runtime fingerprint")
-		}
-	}
-	for gate, owner := range lifecycle.ReadinessOwners {
-		if !reconcileOwnable(gate) || !reconcileOwnable(owner) {
-			return sets, errors.New("manifest field readinessOwners must name safe units")
-		}
-	}
-	return sets, nil
-}
-
-func (lifecycle reconcileLifecycle) timeout() (time.Duration, error) {
-	if lifecycle.ActivationTimeoutSeconds == nil {
-		return systemctlReconcileTimeout, nil
-	}
-	value := *lifecycle.ActivationTimeoutSeconds
-	if value < 180 || int64(value) > int64((1<<63-1)/time.Second) {
-		return 0, errors.New("invalid activationTimeoutSeconds")
-	}
-	return time.Duration(value) * time.Second, nil
-}
-
-func validateReadiness(plan reconcileManifest, units reconcileUnits, links projectedLinks) error {
-	if len(units.start.without(units.owned)) != 0 || len(units.stop.without(units.owned)) != 0 {
+func validateReadiness(plan unitplan.Manifest, units unitplan.Units, links projectedLinks) error {
+	if len(units.Start.Without(units.Owned)) != 0 || len(units.Stop.Without(units.Owned)) != 0 {
 		return errors.New("startUnits and stopUnits must be owned units")
 	}
-	if len(units.readiness.without(units.start)) != 0 {
+	if len(units.Readiness.Without(units.Start)) != 0 {
 		return errors.New("readinessUnits must be started owned units")
 	}
-	if len(plan.ReadinessOwners) != len(units.readiness) {
+	if len(plan.ReadinessOwners) != len(units.Readiness) {
 		return errors.New("readinessOwners must map each gate to a started owner")
 	}
-	for _, gate := range units.readiness.sorted() {
+	for _, gate := range units.Readiness.Sorted() {
 		owner := plan.ReadinessOwners[gate]
-		if !units.start[owner] || units.readiness[owner] {
+		if !units.Start[owner] || units.Readiness[owner] {
 			return errors.New("readinessOwners must map each gate to a started owner")
 		}
 		path := links.sources[gate]
@@ -223,11 +110,11 @@ func validateGateDependencies(path, owner string) error {
 }
 
 type reconcilePlan struct {
-	next, previous                                        reconcileState
-	units, priorUnits                                     reconcileUnits
+	next, previous                                        unitplan.State
+	units, priorUnits                                     unitplan.Units
 	systemd, quadlet                                      runtimeProjection
 	staleSystemd, staleQuadlet                            map[string]string
-	stop, changed, retired, changedSessions, runReadiness reconcileSet
+	stop, changed, retired, changedSessions, runReadiness unitplan.Set
 	timeout                                               time.Duration
 	topologyChanged, noop                                 bool
 	stateBytes                                            []byte
@@ -235,7 +122,7 @@ type reconcilePlan struct {
 
 func planSystemdReconcile(args reconcileArgs) (reconcilePlan, error) {
 	var plan reconcilePlan
-	var manifest reconcileManifest
+	var manifest unitplan.Manifest
 	if _, err := statefile.Decode(args.manifest, true, &manifest); err != nil {
 		return plan, err
 	}
@@ -247,22 +134,22 @@ func planSystemdReconcile(args reconcileArgs) (reconcilePlan, error) {
 	if manifest.SchemaVersion != 1 {
 		return plan, errors.New("unsupported systemd projection manifest version")
 	}
-	plan.timeout, err = manifest.timeout()
+	plan.timeout, err = manifest.Timeout()
 	if err != nil {
 		return plan, err
 	}
-	priorTimeout, err := plan.previous.timeout()
+	priorTimeout, err := plan.previous.Timeout()
 	if err != nil {
 		return plan, fmt.Errorf("previous reconcile state: %w", err)
 	}
 	if priorTimeout > plan.timeout {
 		plan.timeout = priorTimeout
 	}
-	plan.units, err = manifest.units()
+	plan.units, err = manifest.Sets()
 	if err != nil {
 		return plan, err
 	}
-	plan.priorUnits, err = plan.previous.units()
+	plan.priorUnits, err = plan.previous.Sets()
 	if err != nil {
 		return plan, fmt.Errorf("previous reconcile state: %w", err)
 	}
@@ -291,14 +178,14 @@ func planSystemdReconcile(args reconcileArgs) (reconcilePlan, error) {
 	if err != nil {
 		return plan, err
 	}
-	plan.next = reconcileState{reconcileLifecycle: manifest.reconcileLifecycle,
+	plan.next = unitplan.State{Lifecycle: manifest.Lifecycle,
 		Links: systemd.sources, LinkHashes: systemd.hashes, QuadletLinks: quadlet.sources, QuadletHashes: quadlet.hashes}
 	if plan.next.ActivationTimeoutSeconds == nil {
-		seconds := int(systemctlReconcileTimeout / time.Second)
+		seconds := int(unitplan.DefaultTimeout / time.Second)
 		plan.next.ActivationTimeoutSeconds = &seconds
 	}
-	plan.next.OwnedUnits, plan.next.StartUnits = plan.units.owned.sorted(), plan.units.start.sorted()
-	plan.next.StopUnits, plan.next.ReadinessUnits = plan.units.stop.sorted(), plan.units.readiness.sorted()
+	plan.next.OwnedUnits, plan.next.StartUnits = plan.units.Owned.Sorted(), plan.units.Start.Sorted()
+	plan.next.StopUnits, plan.next.ReadinessUnits = plan.units.Stop.Sorted(), plan.units.Readiness.Sorted()
 	if plan.next.ReadinessOwners == nil {
 		plan.next.ReadinessOwners = map[string]string{}
 	}
@@ -315,15 +202,15 @@ func (plan *reconcilePlan) classifyChanges(systemd, quadlet projectedLinks) {
 		len(plan.staleSystemd) != 0 || len(plan.staleQuadlet) != 0 || systemd.drift || quadlet.drift
 	plan.topologyChanged = contentChanged || systemd.moved || quadlet.moved
 	units, prior := plan.units, plan.priorUnits
-	lifecycleChanged := !maps.Equal(units.owned, prior.owned) || !maps.Equal(units.start, prior.start) ||
-		!maps.Equal(units.stop, prior.stop) || !maps.Equal(units.readiness, prior.readiness) ||
+	lifecycleChanged := !maps.Equal(units.Owned, prior.Owned) || !maps.Equal(units.Start, prior.Start) ||
+		!maps.Equal(units.Stop, prior.Stop) || !maps.Equal(units.Readiness, prior.Readiness) ||
 		!maps.Equal(next.ReadinessOwners, previous.ReadinessOwners) || !maps.Equal(next.Skipped, previous.Skipped)
 	plan.noop = plan.stateBytes != nil && !contentChanged && !lifecycleChanged && maps.Equal(next.Fingerprints, previous.Fingerprints)
 
-	plan.retired = prior.owned.without(units.owned)
+	plan.retired = prior.Owned.Without(units.Owned)
 	plan.stop = maps.Clone(plan.retired)
-	plan.stop.add(prior.start.without(units.start), units.stop)
-	plan.changed, plan.changedSessions = reconcileSet{}, reconcileSet{}
+	plan.stop.Add(prior.Start.Without(units.Start), units.Stop)
+	plan.changed, plan.changedSessions = unitplan.Set{}, unitplan.Set{}
 	for target, digest := range next.LinkHashes {
 		if previous.LinkHashes[target] != digest {
 			plan.changed[systemd.affected[target]] = true
@@ -345,11 +232,11 @@ func (plan *reconcilePlan) classifyChanges(systemd, quadlet projectedLinks) {
 		}
 	}
 
-	activations := plan.changed.intersect(units.owned).without(units.readiness, plan.changedSessions)
-	activations.add(units.start.without(prior.start, units.readiness))
-	plan.runReadiness = reconcileSet{}
+	activations := plan.changed.Intersect(units.Owned).Without(units.Readiness, plan.changedSessions)
+	activations.Add(units.Start.Without(prior.Start, units.Readiness))
+	plan.runReadiness = unitplan.Set{}
 	for gate, owner := range next.ReadinessOwners {
-		if !prior.readiness[gate] || next.Fingerprints[gate] != previous.Fingerprints[gate] ||
+		if !prior.Readiness[gate] || next.Fingerprints[gate] != previous.Fingerprints[gate] ||
 			owner != previous.ReadinessOwners[gate] || activations[owner] {
 			plan.runReadiness[gate] = true
 		}
@@ -379,14 +266,14 @@ func unitStateWithin(ctx context.Context, systemctl nativetool.Systemctl, unit s
 }
 
 func unitState(ctx context.Context, systemctl nativetool.Systemctl, unit string) string {
-	return unitStateWithin(ctx, systemctl, unit, systemctlReconcileTimeout)
+	return unitStateWithin(ctx, systemctl, unit, unitplan.DefaultTimeout)
 }
 
 // interruptible reports whether a unit that is starting has no stable state to
 // wait for: a job that runs, or a unit that fails and that systemd restarts. The
 // apply that changes it restarts it.
 func interruptible(ctx context.Context, systemctl nativetool.Systemctl, unit string) bool {
-	output, _, code, err := systemctl.Run(ctx, systemctlReconcileTimeout, "show", "--property=Type,ActiveState,SubState,NRestarts", unit)
+	output, _, code, err := systemctl.Run(ctx, unitplan.DefaultTimeout, "show", "--property=Type,ActiveState,SubState,NRestarts", unit)
 	if err != nil || code != 0 {
 		return false
 	}
@@ -404,7 +291,7 @@ func interruptible(ctx context.Context, systemctl nativetool.Systemctl, unit str
 // reported as diagnostics. A gate is queued only with an owner observed
 // stopped, even if the gate failed for the owner's previous instance; an owner
 // observed running never has its gate rerun here.
-func queueExpectedUnits(ctx context.Context, systemctl nativetool.Systemctl, start []string, readinessOwners map[string]string, exclude reconcileSet, deadline time.Duration) reconcileRecovery {
+func queueExpectedUnits(ctx context.Context, systemctl nativetool.Systemctl, start []string, readinessOwners map[string]string, exclude unitplan.Set, deadline time.Duration) reconcileRecovery {
 	recovery := reconcileRecovery{Queued: []string{}, Diagnostics: []string{}}
 	gates := map[string][]string{}
 	for gate, owner := range readinessOwners {
@@ -414,7 +301,7 @@ func queueExpectedUnits(ctx context.Context, systemctl nativetool.Systemctl, sta
 	for owner := range gates {
 		slices.Sort(gates[owner])
 	}
-	isGate := reconcileSet{}
+	isGate := unitplan.Set{}
 	for gate := range readinessOwners {
 		isGate[gate] = true
 	}
@@ -477,8 +364,8 @@ type systemdTransaction struct {
 	systemctl                                nativetool.Systemctl
 	initial, observed                        map[string]string
 	liveSystemd, liveQuadlet                 map[string]string
-	activated, disrupted, attemptedReadiness reconcileSet
-	activeUnlinked                           reconcileSet
+	activated, disrupted, attemptedReadiness unitplan.Set
+	activeUnlinked                           unitplan.Set
 	stateCommitAttempted                     bool
 	failed                                   []string
 }
@@ -486,12 +373,12 @@ type systemdTransaction struct {
 func (tx *systemdTransaction) snapshot(ctx context.Context) error {
 	plan := tx.reconcilePlan
 	all := maps.Clone(plan.stop)
-	all.add(plan.changed.intersect(plan.units.owned), plan.units.start.without(plan.priorUnits.start), plan.runReadiness)
+	all.Add(plan.changed.Intersect(plan.units.Owned), plan.units.Start.Without(plan.priorUnits.Start), plan.runReadiness)
 	for gate := range plan.runReadiness {
 		all[plan.next.ReadinessOwners[gate]] = true
 	}
 	var unstable []string
-	for _, unit := range all.sorted() {
+	for _, unit := range all.Sorted() {
 		state := unitState(ctx, tx.systemctl, unit)
 		if state == "activating" && interruptible(ctx, tx.systemctl, unit) {
 			state = "failed"
@@ -505,7 +392,7 @@ func (tx *systemdTransaction) snapshot(ctx context.Context) error {
 		return fmt.Errorf("unable to snapshot stable systemd state: %s", strings.Join(unstable, ", "))
 	}
 	maps.Copy(tx.observed, tx.initial)
-	for _, unit := range plan.units.owned.sorted() {
+	for _, unit := range plan.units.Owned.Sorted() {
 		if _, checked := tx.observed[unit]; !checked {
 			tx.observed[unit] = unitState(ctx, tx.systemctl, unit)
 		}
@@ -538,17 +425,17 @@ func (tx *systemdTransaction) snapshot(ctx context.Context) error {
 }
 
 func (tx *systemdTransaction) stopUnits(ctx context.Context) error {
-	for _, unit := range tx.stop.sorted() {
+	for _, unit := range tx.stop.Sorted() {
 		if appmodel.IsSessionTarget(unit) {
 			if tx.previous.Links[unit] == "" && tx.next.Links[unit] == "" {
 				continue
 			}
-			if tx.priorUnits.owned[unit] || tx.activeUnlinked[unit] {
+			if tx.priorUnits.Owned[unit] || tx.activeUnlinked[unit] {
 				// Stopping a session target may terminate instances that rollback cannot recreate.
 				tx.disrupted[unit] = true
 			}
 		}
-		_, detail, status, err := tx.systemctl.Run(ctx, systemctlReconcileTimeout, "stop", unit)
+		_, detail, status, err := tx.systemctl.Run(ctx, unitplan.DefaultTimeout, "stop", unit)
 		if err != nil {
 			return err
 		}
@@ -560,8 +447,8 @@ func (tx *systemdTransaction) stopUnits(ctx context.Context) error {
 			}
 		}
 	}
-	for _, unit := range tx.retired.sorted() {
-		if _, _, _, err := tx.systemctl.Run(ctx, systemctlReconcileTimeout, "reset-failed", unit); err != nil {
+	for _, unit := range tx.retired.Sorted() {
+		if _, _, _, err := tx.systemctl.Run(ctx, unitplan.DefaultTimeout, "reset-failed", unit); err != nil {
 			return err
 		}
 	}
@@ -569,7 +456,7 @@ func (tx *systemdTransaction) stopUnits(ctx context.Context) error {
 }
 
 func (tx *systemdTransaction) detectDependencyStarts(ctx context.Context, includeReadiness bool) error {
-	for _, owner := range tx.units.owned.without(tx.units.readiness, tx.activated).sorted() {
+	for _, owner := range tx.units.Owned.Without(tx.units.Readiness, tx.activated).Sorted() {
 		initial := tx.observed[owner]
 		if initial != "inactive" && initial != "failed" && initial != "unknown" {
 			continue
@@ -626,24 +513,24 @@ func (tx *systemdTransaction) applyChanges(ctx context.Context, statePath string
 		}
 	}
 	if tx.topologyChanged {
-		if err := tx.systemctl.Checked(ctx, systemctlReconcileTimeout, "daemon-reload"); err != nil {
+		if err := tx.systemctl.Checked(ctx, unitplan.DefaultTimeout, "daemon-reload"); err != nil {
 			return result, err
 		}
 	}
 
-	restarted := reconcileSet{}
-	for _, unit := range tx.changed.intersect(tx.units.owned).without(tx.units.readiness, tx.changedSessions).sorted() {
+	restarted := unitplan.Set{}
+	for _, unit := range tx.changed.Intersect(tx.units.Owned).Without(tx.units.Readiness, tx.changedSessions).Sorted() {
 		tx.activated[unit] = true
 		verb := "try-restart"
-		if tx.units.start[unit] {
+		if tx.units.Start[unit] {
 			verb, restarted[unit] = "restart", true
 		}
 		if err := tx.activate(ctx, verb, unit); err != nil {
 			return result, err
 		}
 	}
-	start := tx.units.start.without(tx.priorUnits.start, restarted, tx.units.readiness)
-	for _, unit := range start.sorted() {
+	start := tx.units.Start.Without(tx.priorUnits.Start, restarted, tx.units.Readiness)
+	for _, unit := range start.Sorted() {
 		tx.activated[unit] = true
 		if err := tx.activate(ctx, "start", unit); err != nil {
 			return result, err
@@ -653,11 +540,11 @@ func (tx *systemdTransaction) applyChanges(ctx context.Context, statePath string
 		return result, err
 	}
 	if len(tx.runReadiness) != 0 {
-		tx.attemptedReadiness.add(tx.runReadiness)
-		if err := tx.activate(ctx, "restart", tx.runReadiness.sorted()...); err != nil {
+		tx.attemptedReadiness.Add(tx.runReadiness)
+		if err := tx.activate(ctx, "restart", tx.runReadiness.Sorted()...); err != nil {
 			return result, err
 		}
-		restarted.add(tx.runReadiness)
+		restarted.Add(tx.runReadiness)
 	}
 	raw, err := json.MarshalIndent(tx.next, "", "  ")
 	if err != nil {
@@ -668,15 +555,15 @@ func (tx *systemdTransaction) applyChanges(ctx context.Context, statePath string
 	if err != nil {
 		return result, err
 	}
-	start.add(restarted)
+	start.Add(restarted)
 	// The apply committed. Expected units that are merely stopped (for example
 	// by a protected-target stop or a locked-boot condition skip) are queued
 	// outside the transaction; their outcome is reported by V2 status, never
 	// by this apply's success or rollback.
 	exclude := maps.Clone(tx.stop)
-	exclude.add(start, restarted, tx.activated)
-	recovery := queueExpectedUnits(ctx, tx.systemctl, tx.units.start.sorted(), tx.next.ReadinessOwners, exclude, recoveryDeadline)
-	return reconcileResult{Stopped: tx.stop.sorted(), Changed: tx.changed.sorted(), Started: start.sorted(), Failed: tx.failed, Skipped: tx.next.Skipped, Recovery: recovery}, nil
+	exclude.Add(start, restarted, tx.activated)
+	recovery := queueExpectedUnits(ctx, tx.systemctl, tx.units.Start.Sorted(), tx.next.ReadinessOwners, exclude, recoveryDeadline)
+	return reconcileResult{Stopped: tx.stop.Sorted(), Changed: tx.changed.Sorted(), Started: start.Sorted(), Failed: tx.failed, Skipped: tx.next.Skipped, Recovery: recovery}, nil
 }
 
 func restoreReconcileState(path string, initial []byte) error {
@@ -693,7 +580,7 @@ func restoreReconcileState(path string, initial []byte) error {
 func (tx *systemdTransaction) restoreLinks(ctx context.Context) error {
 	err := errors.Join(tx.systemd.updateLinks(tx.liveSystemd), tx.quadlet.updateLinks(tx.liveQuadlet))
 	if err == nil && tx.topologyChanged {
-		err = tx.systemctl.Checked(ctx, systemctlReconcileTimeout, "daemon-reload")
+		err = tx.systemctl.Checked(ctx, unitplan.DefaultTimeout, "daemon-reload")
 	}
 	return err
 }
@@ -714,7 +601,7 @@ func (tx *systemdTransaction) rollback(ctx context.Context, args reconcileArgs, 
 	linksErr := tx.restoreLinks(ctx)
 	recordRollbackFailure(&failures, linksErr)
 	if linksErr == nil {
-		for _, unit := range tx.activated.without(tx.disrupted).sorted() {
+		for _, unit := range tx.activated.Without(tx.disrupted).Sorted() {
 			if activeUnitState(tx.initial[unit]) {
 				recordRollbackFailure(&failures, tx.systemctl.Checked(ctx, tx.timeout, "restart", unit))
 			}
@@ -745,7 +632,7 @@ func (tx *systemdTransaction) rollback(ctx context.Context, args reconcileArgs, 
 		recordRollbackFailure(&failures, tx.systemctl.Checked(ctx, tx.timeout, verb, unit))
 	}
 	var priorFailures []string
-	for _, gate := range tx.attemptedReadiness.sorted() {
+	for _, gate := range tx.attemptedReadiness.Sorted() {
 		if tx.initial[gate] == "failed" {
 			priorFailures = append(priorFailures, gate)
 			continue
@@ -757,7 +644,7 @@ func (tx *systemdTransaction) rollback(ctx context.Context, args reconcileArgs, 
 		case "":
 			recordRollbackFailure(&failures, fmt.Errorf("unable to verify readiness rollback state for %s", gate))
 		case "failed":
-			recordRollbackFailure(&failures, tx.systemctl.Checked(ctx, systemctlReconcileTimeout, "reset-failed", gate))
+			recordRollbackFailure(&failures, tx.systemctl.Checked(ctx, unitplan.DefaultTimeout, "reset-failed", gate))
 		}
 	}
 	if tx.stateCommitAttempted {
@@ -778,7 +665,7 @@ func (tx *systemdTransaction) rollback(ctx context.Context, args reconcileArgs, 
 		detail += "; rollback failed: " + strings.Join(messages, "; ")
 	}
 	if len(tx.disrupted) != 0 {
-		detail += "; transient instances may have been terminated under " + strings.Join(tx.disrupted.sorted(), ", ") +
+		detail += "; transient instances may have been terminated under " + strings.Join(tx.disrupted.Sorted(), ", ") +
 			" and cannot be recreated by target restart"
 	}
 	if len(failures) != 0 || len(tx.disrupted) != 0 {
@@ -794,12 +681,12 @@ func reconcileSystemd(ctx context.Context, args reconcileArgs, commit func(strin
 	}
 	if plan.noop {
 		systemctl := nativetool.Systemctl(args.systemctl)
-		recovery := queueExpectedUnits(ctx, systemctl, plan.units.start.sorted(), plan.next.ReadinessOwners, reconcileSet{}, recoveryDeadline)
+		recovery := queueExpectedUnits(ctx, systemctl, plan.units.Start.Sorted(), plan.next.ReadinessOwners, unitplan.Set{}, recoveryDeadline)
 		return reconcileResult{Stopped: []string{}, Changed: []string{}, Started: []string{}, Noop: true, Skipped: plan.next.Skipped, Recovery: recovery}, nil
 	}
 	tx := systemdTransaction{reconcilePlan: plan, systemctl: nativetool.Systemctl(args.systemctl),
-		initial: map[string]string{}, observed: map[string]string{}, activated: reconcileSet{},
-		disrupted: reconcileSet{}, attemptedReadiness: reconcileSet{}, activeUnlinked: reconcileSet{}}
+		initial: map[string]string{}, observed: map[string]string{}, activated: unitplan.Set{},
+		disrupted: unitplan.Set{}, attemptedReadiness: unitplan.Set{}, activeUnlinked: unitplan.Set{}}
 	if err := tx.snapshot(ctx); err != nil {
 		return reconcileResult{}, err
 	}

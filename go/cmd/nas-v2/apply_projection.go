@@ -17,6 +17,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/rootedfs"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
+	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
 
 func projectionJSON(value any) ([]byte, error) {
@@ -183,14 +184,14 @@ func augmentV2Networks(projection *systemdProjection, network appmodel.Network, 
 			return fmt.Errorf("duplicate Quadlet network target %q", entry.Reference)
 		}
 		projection.Files[path] = []byte(entry.Source)
-		projection.Manifest.QuadletLinks = append(projection.Manifest.QuadletLinks, reconcileLink{Target: entry.Reference, Source: path})
+		projection.Manifest.QuadletLinks = append(projection.Manifest.QuadletLinks, unitplan.Link{Target: entry.Reference, Source: path})
 	}
 	sortProjectionLinks(projection.Manifest.QuadletLinks)
 	return nil
 }
 
-func sortProjectionLinks(links []reconcileLink) {
-	slices.SortFunc(links, func(a, b reconcileLink) int { return strings.Compare(a.Target, b.Target) })
+func sortProjectionLinks(links []unitplan.Link) {
+	slices.SortFunc(links, func(a, b unitplan.Link) int { return strings.Compare(a.Target, b.Target) })
 }
 
 func applySourceWatches(ctx context.Context, projection *systemdProjection, networkRaw []byte, options systemdProjectionOptions, analyzer string) error {
@@ -214,7 +215,7 @@ func applySourceWatches(ctx context.Context, projection *systemdProjection, netw
 		}
 		projection.Files[path] = []byte(watches[name])
 		manifest := &projection.Manifest
-		manifest.Links = append(manifest.Links, reconcileLink{Target: name, Source: path})
+		manifest.Links = append(manifest.Links, unitplan.Link{Target: name, Source: path})
 		manifest.OwnedUnits = append(manifest.OwnedUnits, name)
 		manifest.StartUnits = append(manifest.StartUnits, name)
 	}
@@ -246,7 +247,7 @@ func appendSessionProjection(projection *systemdProjection, sessions []projected
 			return err
 		}
 		projection.Files[target], projection.Files[descriptor] = []byte(entry.Unit), data
-		manifest.Links = append(manifest.Links, reconcileLink{Target: entry.Target, Source: target})
+		manifest.Links = append(manifest.Links, unitplan.Link{Target: entry.Target, Source: target})
 		manifest.Fingerprints[entry.Target] = entry.Fingerprint
 	}
 	sortProjectionLinks(manifest.Links)

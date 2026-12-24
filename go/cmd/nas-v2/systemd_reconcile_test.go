@@ -15,6 +15,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/nativetool"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
+	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
 
 func systemdReconcileFixture(t *testing.T, systemctl string) reconcileArgs {
@@ -33,13 +34,13 @@ func systemdReconcileFixture(t *testing.T, systemctl string) reconcileArgs {
 	if err := os.WriteFile(source, []byte("[Service]\nExecStart=/bin/true\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	manifest := reconcileManifest{
-		reconcileLifecycle: reconcileLifecycle{
+	manifest := unitplan.Manifest{
+		Lifecycle: unitplan.Lifecycle{
 			SchemaVersion: 1, OwnedUnits: []string{unit}, StartUnits: []string{unit}, StopUnits: []string{},
 			ReadinessUnits: []string{}, ReadinessOwners: map[string]string{}, Fingerprints: map[string]string{},
 		},
-		Links:        []reconcileLink{{Target: unit, Source: source}},
-		QuadletLinks: []reconcileLink{},
+		Links:        []unitplan.Link{{Target: unit, Source: source}},
+		QuadletLinks: []unitplan.Link{},
 	}
 	raw, err := json.Marshal(manifest)
 	if err != nil {
@@ -226,11 +227,11 @@ esac
 		if err := statefile.ReplaceLink(args.projection, projection, nascommon.FsyncDirectory); err != nil {
 			t.Fatal(err)
 		}
-		manifest := reconcileManifest{
-			reconcileLifecycle: reconcileLifecycle{SchemaVersion: 1, OwnedUnits: []string{unit}, StartUnits: []string{unit},
+		manifest := unitplan.Manifest{
+			Lifecycle: unitplan.Lifecycle{SchemaVersion: 1, OwnedUnits: []string{unit}, StartUnits: []string{unit},
 				StopUnits: []string{}, ReadinessUnits: []string{}, ReadinessOwners: map[string]string{}, Fingerprints: map[string]string{unit: fingerprint}},
-			Links:        []reconcileLink{{Target: unit, Source: filepath.Join(projection, unit)}},
-			QuadletLinks: []reconcileLink{},
+			Links:        []unitplan.Link{{Target: unit, Source: filepath.Join(projection, unit)}},
+			QuadletLinks: []unitplan.Link{},
 		}
 		raw, err := json.Marshal(manifest)
 		if err != nil {
@@ -483,7 +484,7 @@ const (
 // recoveryUnitsFixture projects a persistent owner with its readiness gate, a
 // job timer, an activation socket and an explicitly stopped unit, so recovery's
 // candidates, gate pairing and exclusions are observable together.
-func recoveryUnitsFixture(t *testing.T, systemctl string) (reconcileArgs, reconcileManifest) {
+func recoveryUnitsFixture(t *testing.T, systemctl string) (reconcileArgs, unitplan.Manifest) {
 	t.Helper()
 	root := t.TempDir()
 	args := reconcileArgs{
@@ -495,7 +496,7 @@ func recoveryUnitsFixture(t *testing.T, systemctl string) (reconcileArgs, reconc
 		t.Fatal(err)
 	}
 	owned := []string{recoveryOwner, recoveryTimer, recoverySocket, recoveryGate, recoveryStopped}
-	links := make([]reconcileLink, 0, len(owned))
+	links := make([]unitplan.Link, 0, len(owned))
 	fingerprints := map[string]string{}
 	for _, unit := range owned {
 		source := filepath.Join(args.projection, unit)
@@ -507,17 +508,17 @@ func recoveryUnitsFixture(t *testing.T, systemctl string) (reconcileArgs, reconc
 		if err := os.WriteFile(source, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		links = append(links, reconcileLink{Target: unit, Source: source})
+		links = append(links, unitplan.Link{Target: unit, Source: source})
 		fingerprints[unit] = "v1"
 	}
-	manifest := reconcileManifest{
-		reconcileLifecycle: reconcileLifecycle{
+	manifest := unitplan.Manifest{
+		Lifecycle: unitplan.Lifecycle{
 			SchemaVersion: 1, OwnedUnits: owned,
 			StartUnits: []string{recoveryOwner, recoveryTimer, recoverySocket, recoveryGate},
 			StopUnits:  []string{recoveryStopped}, ReadinessUnits: []string{recoveryGate},
 			ReadinessOwners: map[string]string{recoveryGate: recoveryOwner}, Fingerprints: fingerprints,
 		},
-		Links: links, QuadletLinks: []reconcileLink{},
+		Links: links, QuadletLinks: []unitplan.Link{},
 	}
 	raw, err := json.Marshal(manifest)
 	if err != nil {
