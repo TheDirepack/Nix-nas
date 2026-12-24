@@ -78,7 +78,7 @@ CopyParty needs the mount guard and its share directory, not Authentik, monitori
 
 A failed `Condition…=` leaves a unit inactive with the result `success`, and a unit that requires it starts anyway. Use it on an essential unit only where the skip is correct, such as before setup. Use `Assert…=` where the missing thing is a fault.
 
-`tests/nixos/unit-graph.nix` checks this on the evaluated configuration of every supported profile: no ordering cycle, exactly the listed requirements for the essential units, an order for each requirement, and no unlisted condition. A new requirement of an essential unit must be added there on purpose.
+`tests/nixos/unit-graph.nix` checks this on the evaluated configuration of every supported profile: no ordering cycle, exactly the listed requirements for the essential units, an order for each requirement, no unlisted condition, and no unit that would start an application which an administrator turned off. A new requirement of an essential unit must be added there on purpose.
 
 ### Who defines the shared units
 

@@ -396,8 +396,10 @@ in
       };
     };
 
+    # It writes services.syncthing.settings into the running program.
     syncthing-init = lib.mkIf cfg.syncthing.enable {
-      wantedBy = lib.mkOverride 90 [ ];
+      onFailure = failureAlert;
+      wantedBy = lib.mkOverride 90 [ "syncthing.service" ];
       partOf = [ "nas-protected-services.target" ];
       requires = [ "syncthing.service" ];
       after = [ "syncthing.service" ];
@@ -409,11 +411,14 @@ in
       onFailure = failureAlert;
       wantedBy = lib.mkOverride 90 [ ];
       partOf = [ "nas-protected-services.target" ];
-      requires = [ "authentik.service" "syncthing.service" ];
+      # Managed Services V2 decides whether Syncthing runs. Requires= would start
+      # it again after an administrator turned it off.
+      requires = [ "authentik.service" ];
       after = [ "authentik.service" "syncthing.service" ];
       unitConfig.ConditionPathExists = authentikApiTokenFile;
       serviceConfig = {
         Type = "oneshot";
+        ExecCondition = "+${pkgs.systemd}/bin/systemctl is-active --quiet syncthing.service";
         ExecStartPre = pkgs.writeShellScript "wait-for-syncthing" ''
           exec ${pkgs.curl}/bin/curl \
             --fail --silent --show-error \

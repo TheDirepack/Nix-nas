@@ -31,6 +31,8 @@ let
       authentik-migrate = needs [ "postgresql.service" "nas-authentik-blueprints.service" ];
       authentik-worker = needs [ "authentik-migrate.service" ];
       authentik = needs [ "authentik-worker.service" ];
+      syncthing = unit;
+      syncthing-init = needs [ "syncthing.service" ] // { wantedBy = [ "syncthing.service" ]; };
       grafana = unit // { wantedBy = [ "nas-protected-services.target" ]; };
     };
     sockets = { nas-cockpit-sso = unit; nas-cockpit-gate = unit; };
@@ -70,6 +72,9 @@ let
     };
     silentSkip = finds "authentik.service hides a fault behind ConditionPathExists" {
       services.authentik.unitConfig.ConditionPathExists = "/run/nas-authentik/environment";
+    };
+    applicationStart = finds "nas-syncthing-sync.service would start syncthing.service" {
+      services.nas-syncthing-sync = needs [ "syncthing.service" ];
     };
     missingUnit = finds "essential unit nas-unlock-api.service is not defined" {
       services.nas-unlock-api.enable = false;
