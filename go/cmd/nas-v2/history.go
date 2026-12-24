@@ -488,37 +488,94 @@ func (history desiredHistory) status(ctx context.Context) (map[string]any, error
 		"applied": nullRevision(applied), "inSync": desired != "" && desired == applied}, err
 }
 
+// historyRequest is one action on the history. LockFD names an inherited lock of
+// the authority, or -1.
+type historyRequest struct {
+	Action, Commit, Failed, Attempted, Message, Pending string
+	LockFD                                              int
+}
+
+func (history desiredHistory) perform(ctx context.Context, request historyRequest) (map[string]any, error) {
+	switch request.Action {
+	case "status":
+		return history.status(ctx)
+	case "matches":
+		// The caller holds the authority lock across its own use of the answer.
+		current, err := history.matches(ctx, request.Commit)
+		if err == nil && !current {
+			err = errors.New("the desired authority differs from the revision")
+		}
+		return map[string]any{"ok": true, "commit": request.Commit}, err
+	case "bootstrap", "init", "record", "mark-applied", "restore-applied", "clear-previous-applied", "ack-pending":
+	default:
+		return nil, errors.New("invalid history action")
+	}
+	lock, err := desiredstate.Lock(history.authority, request.LockFD)
+	if err != nil {
+		return nil, err
+	}
+	defer lock.Close()
+	if err := history.ensureRepository(ctx); err != nil {
+		return nil, err
+	}
+	switch request.Action {
+	case "init":
+		return map[string]any{"ok": true}, nil
+	case "bootstrap":
+		return history.bootstrap(ctx)
+	case "record":
+		if request.Message == "" {
+			request.Message = recordMessage
+		}
+		return history.record(ctx, request.Message)
+	case "mark-applied":
+		return history.mark(ctx, request.Commit)
+	case "restore-applied":
+		if request.Message == "" {
+			request.Message = restoreMessage
+		}
+		return history.restore(ctx, request.Failed, request.Attempted, request.Message)
+	case "clear-previous-applied":
+		return history.clear(ctx)
+	case "ack-pending":
+		return history.acknowledge(ctx, request.Commit, request.Pending)
+	default:
+		return nil, errors.New("invalid history action")
+	}
+}
+
 func runHistory(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	var history desiredHistory
+	var versions desiredHistory
+	var request historyRequest
 	flags := flag.NewFlagSet("history", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	flags.StringVar(&history.authority, "authority", documentrule.DefaultAuthority, "desired-state authority")
-	flags.StringVar(&history.repository, "repository", "/var/lib/nas-control/config-history.git", "bare Git history repository")
-	flags.StringVar(&history.git, "git-bin", "git", "Git executable")
-	commit := flags.String("commit", "", "revision to mark or acknowledge")
-	failed := flags.String("failed-commit", "", "revision that failed reconciliation")
-	attempted := flags.String("attempted", "", "digest of the files that failed reconciliation")
-	message := flags.String("message", "", "commit message")
-	pending := flags.String("pending", "", "reconciliation pending marker")
-	inherited := flags.Int("lock-fd", -1, "inherited authority lock descriptor")
+	flags.StringVar(&versions.authority, "authority", documentrule.DefaultAuthority, "desired-state authority")
+	flags.StringVar(&versions.repository, "repository", "/var/lib/nas-control/config-history.git", "bare Git history repository")
+	flags.StringVar(&versions.git, "git-bin", "git", "Git executable")
+	flags.StringVar(&request.Commit, "commit", "", "revision to mark or acknowledge")
+	flags.StringVar(&request.Failed, "failed-commit", "", "revision that failed reconciliation")
+	flags.StringVar(&request.Attempted, "attempted", "", "digest of the files that failed reconciliation")
+	flags.StringVar(&request.Message, "message", "", "commit message")
+	flags.StringVar(&request.Pending, "pending", "", "reconciliation pending marker")
+	flags.IntVar(&request.LockFD, "lock-fd", -1, "inherited authority lock descriptor")
 	if flags.Parse(args) != nil || flags.NArg() == 0 {
 		return 2
 	}
-	action, operands := flags.Arg(0), flags.Args()[1:]
-	if flags.Parse(operands) != nil || flags.NArg() != 0 {
+	request.Action = flags.Arg(0)
+	if flags.Parse(flags.Args()[1:]) != nil || flags.NArg() != 0 {
 		return 2
 	}
-	for _, path := range []string{history.authority, history.repository} {
+	for _, path := range []string{versions.authority, versions.repository} {
 		if !filepath.IsAbs(path) || filepath.Clean(path) == "/" || !nativerule.SafeDirectiveValue(path) {
 			fmt.Fprintln(stderr, "invalid V2 history path")
 			return 2
 		}
 	}
-	if action == "ack-pending" && (*commit == "" || !filepath.IsAbs(*pending) || !nativerule.SafeDirectiveValue(*pending)) {
+	if request.Action == "ack-pending" && (request.Commit == "" || !filepath.IsAbs(request.Pending) || !nativerule.SafeDirectiveValue(request.Pending)) {
 		fmt.Fprintln(stderr, "ack-pending requires --commit and --pending")
 		return 2
 	}
-	result, err := history.perform(ctx, action, *inherited, *commit, *failed, *attempted, *message, *pending)
+	result, err := versions.perform(ctx, request)
 	if err == nil {
 		err = json.NewEncoder(stdout).Encode(result)
 	}
@@ -527,53 +584,4 @@ func runHistory(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		return 1
 	}
 	return 0
-}
-
-func (history desiredHistory) perform(ctx context.Context, action string, inherited int, commit, failed, attempted, message, pending string) (map[string]any, error) {
-	switch action {
-	case "status":
-		return history.status(ctx)
-	case "matches":
-		// The caller holds the authority lock across its own use of the answer.
-		current, err := history.matches(ctx, commit)
-		if err == nil && !current {
-			err = errors.New("the desired authority differs from the revision")
-		}
-		return map[string]any{"ok": true, "commit": commit}, err
-	case "bootstrap", "init", "record", "mark-applied", "restore-applied", "clear-previous-applied", "ack-pending":
-	default:
-		return nil, errors.New("invalid history action")
-	}
-	lock, err := desiredstate.Lock(history.authority, inherited)
-	if err != nil {
-		return nil, err
-	}
-	defer lock.Close()
-	if err := history.ensureRepository(ctx); err != nil {
-		return nil, err
-	}
-	switch action {
-	case "init":
-		return map[string]any{"ok": true}, nil
-	case "bootstrap":
-		return history.bootstrap(ctx)
-	case "record":
-		if message == "" {
-			message = recordMessage
-		}
-		return history.record(ctx, message)
-	case "mark-applied":
-		return history.mark(ctx, commit)
-	case "restore-applied":
-		if message == "" {
-			message = restoreMessage
-		}
-		return history.restore(ctx, failed, attempted, message)
-	case "clear-previous-applied":
-		return history.clear(ctx)
-	case "ack-pending":
-		return history.acknowledge(ctx, commit, pending)
-	default:
-		return nil, errors.New("invalid history action")
-	}
 }
