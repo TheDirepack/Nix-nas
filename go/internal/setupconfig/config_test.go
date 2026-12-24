@@ -303,7 +303,7 @@ func TestStorageTopologyMinimumsAndNonCreateOptions(t *testing.T) {
 }
 
 func TestTheShippedExamplesAreValid(t *testing.T) {
-	raw, err := os.ReadFile("../../../setup/first-run.example.json")
+	raw, err := os.ReadFile("../../../setup/first-start.example.json")
 	if errors.Is(err, os.ErrNotExist) {
 		t.Skip("the example is outside this source tree")
 	}

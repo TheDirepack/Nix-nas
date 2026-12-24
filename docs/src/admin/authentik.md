@@ -40,7 +40,7 @@ generation again. Configured health alerting reports failed reconciliation.
 
 Successful first-start setup provisions the `nas-automation` service account with the `NAS automation` role, stores both its scoped API token and the embedded outpost token in KeePassXC, and retires the bootstrap authority. Routine post-setup token replacement is not required.
 
-Run `sudo nas-secrets status` to inspect the runtime token warning. For interrupted first-start setup, follow [First start](first-run.md) and its journal recovery procedure before resuming. Keep bootstrap authority available until both runtime credentials and browser access have been recovered.
+Run `sudo nas-secrets status` to inspect the runtime token warning. For interrupted first-start setup, follow [First start](first-start.md) and its journal recovery procedure before resuming. Keep bootstrap authority available until both runtime credentials and browser access have been recovered.
 
 If the outpost token is missing **and bootstrap authority is still retained**, use the existing setup runtime-token handoff through an authorized recovery integration. Keep out-of-band access available and do not reboot or start another setup/identity operation during this handoff:
 

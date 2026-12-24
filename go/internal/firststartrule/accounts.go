@@ -1,4 +1,4 @@
-package firstrunrule
+package firststartrule
 
 import (
 	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"

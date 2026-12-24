@@ -31,8 +31,8 @@ Inspect `sudo nas-setup status` and preserve any diagnostics before choosing a
 recovery source. Do not create fresh-install evidence, delete a journal, or
 re-run storage creation to make an existing appliance pass admission.
 
-The completion report is `/var/lib/nas-setup/state.json` and the first-run
-journal is `/var/lib/nas-setup/first-run-journal.json` on the OS filesystem.
+The completion report is `/var/lib/nas-setup/state.json` and the first-start
+journal is `/var/lib/nas-setup/first-start-journal.json` on the OS filesystem.
 Choose a trusted recovery point from the same appliance and compare its host,
 plan and completion history against the surviving storage and identity state:
 
@@ -53,11 +53,11 @@ plan and completion history against the surviving storage and identity state:
 
 A `nas-state` bundle covers runtime-editable control configuration, not these
 setup files. Its `nas-state validate` and `nas-state diff` commands are useful
-for assessing that separate recovery set, but do not establish first-run
+for assessing that separate recovery set, but do not establish first-start
 completion. Restore any setup files only from a trusted matching OS backup,
 preserving root ownership and restrictive permissions. Then inspect
 `sudo nas-setup status`, the journal and storage health; follow the existing
-first-run recovery instructions for an incomplete or contradictory journal.
+first-start recovery instructions for an incomplete or contradictory journal.
 Verify identity, secrets activation, storage mounts and the normal browser
 route using the runbook before resuming operation. If no trustworthy evidence
 survives, keep setup blocked and investigate through the recovery plane;

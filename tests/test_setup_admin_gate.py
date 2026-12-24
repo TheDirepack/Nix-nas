@@ -143,7 +143,7 @@ class SetupAdministratorGateTests(unittest.TestCase):
                 ("/setup/", "GET"),
                 ("/setup/api/first-start", "GET"),
                 ("/setup/api/first-start/plan", "POST"),
-                ("/setup/api/first-run", "POST"),
+                ("/setup/api/first-start/run", "POST"),
                 ("/setup/api/first-start/resume", "POST"),
             ):
                 with self.subTest(groups=groups, path=path):
@@ -194,8 +194,8 @@ class SetupAdministratorGateTests(unittest.TestCase):
 
     def test_setup_routes_refuse_bodies_the_api_never_takes(self) -> None:
         administrator = {"groups": "nas_admin", "method": "POST"}
-        self.assertEqual(self.request("/setup/api/first-run", body=b"x" * 128 * 1024, **administrator), 200)
-        self.assertEqual(self.request("/setup/api/first-run", body=b"x" * (128 * 1024 + 1), **administrator), 413)
+        self.assertEqual(self.request("/setup/api/first-start/run", body=b"x" * 128 * 1024, **administrator), 200)
+        self.assertEqual(self.request("/setup/api/first-start/run", body=b"x" * (128 * 1024 + 1), **administrator), 413)
         self.assertEqual(self.request("/setup/api/reboot", method="POST", body=b"{}"), 413)
 
 

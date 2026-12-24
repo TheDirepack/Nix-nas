@@ -69,7 +69,7 @@ func (d *Doctor) setupChecks() []Check {
 				detail = *journal.Error
 			}
 			checks = append(checks, check("setup.journal", Critical, "First-start requires manual recovery").detail(detail).
-				remediation("Use sudo nas-setup status and sudo nas-setup reconcile-first-run before retrying"))
+				remediation("Use sudo nas-setup status and sudo nas-setup reconcile-first-start before retrying"))
 		case "failed":
 			checks = append(checks, check("setup.journal", Warning, "First-start journal records a failed attempt").detail(failure))
 		case "pending", "running", "resuming", "cancelled":

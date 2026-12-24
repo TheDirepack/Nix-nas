@@ -8,20 +8,20 @@ import (
 	"strings"
 	"time"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/firstrunrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/firststartrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournal"
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournalrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
+	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
 
 // RecoveryGuidance is appended to every manual-recovery message.
 const RecoveryGuidance = "Inspect `sudo nas-setup status` from the console or SSH and repair the failed step. Then acknowledge the " +
-	"recovery on Cockpit's First start page or with `sudo nas-setup reconcile-first-run --note ...`, and reload " +
+	"recovery on Cockpit's First start page or with `sudo nas-setup reconcile-first-start --note ...`, and reload " +
 	"setup. Retrying uses the same administrator and KeePassXC passwords. To start over while no storage " +
-	"exists yet, run `sudo nas-setup abandon-first-run` instead."
+	"exists yet, run `sudo nas-setup abandon-first-start` instead."
 
 type journalUnreadableError struct{ msg string }
 
@@ -30,7 +30,7 @@ func (e *journalUnreadableError) Error() string { return e.msg }
 // journalView is the typed projection of the journal document that the
 // opjournal package stores as a generic object. The projection happens once;
 // a field of an unexpected type reads as its zero value, which no check
-// accepts as a valid first-run journal.
+// accepts as a valid first-start journal.
 type journalView struct {
 	SchemaVersion   int
 	Workflow        string
@@ -79,7 +79,7 @@ func viewJournal(raw map[string]any) *journalView {
 	}
 	if steps, ok := raw["steps"].(map[string]any); ok {
 		view.Started = len(steps) > 0
-		_, view.HasStorageStep = steps[firstrunrule.StepStorage].(map[string]any)
+		_, view.HasStorageStep = steps[firststartrule.StepStorage].(map[string]any)
 	}
 	if verifier, ok := raw["passwordVerifier"].(map[string]any); ok {
 		v := secret.Verifier{}
@@ -104,7 +104,7 @@ func integerOf(value any) (int64, bool) {
 	return 0, false
 }
 
-func (v *journalView) firstRun() bool {
+func (v *journalView) firstStart() bool {
 	return v != nil && v.SchemaVersion == 1 && v.Workflow == Workflow
 }
 
@@ -118,16 +118,16 @@ func (v *journalView) state() opjournalrule.State {
 
 // atFinal reports that the final step is the current one.
 func (v *journalView) atFinal() bool {
-	return v != nil && v.CurrentStep != nil && *v.CurrentStep == firstrunrule.StepFinal
+	return v != nil && v.CurrentStep != nil && *v.CurrentStep == firststartrule.StepFinal
 }
 
 // storageStarted reports that this run already mutated the storage, so the
 // configured disks hold its pool and must never be offered for erasure again.
 func (v *journalView) storageStarted() bool {
-	return v.firstRun() && v.Status != "cancelled" && firststartrule.Started(v.StorageMutation, v.HasStorageStep)
+	return v.firstStart() && v.Status != "cancelled" && storageplanrule.Started(v.StorageMutation, v.HasStorageStep)
 }
 
-// journalSummary is the non-secret state of an unfinished first run.
+// journalSummary is the non-secret state of an unfinished first start.
 type journalSummary struct {
 	SchemaVersion   int     `json:"schemaVersion"`
 	Workflow        string  `json:"workflow"`
@@ -147,22 +147,22 @@ func summarize(view *journalView) *journalSummary {
 		SchemaVersion: view.SchemaVersion, Workflow: view.Workflow, Status: view.Status,
 		Step: view.CurrentStep, UpdatedAt: view.UpdatedAt, Error: view.Error, EncryptStorage: view.EncryptStorage,
 	}
-	if view.CurrentStep != nil && *view.CurrentStep == firstrunrule.StepStorage && view.StorageMutation != "" {
+	if view.CurrentStep != nil && *view.CurrentStep == firststartrule.StepStorage && view.StorageMutation != "" {
 		summary.StorageMutation = view.StorageMutation
 	}
 	return summary
 }
 
-func (j *journalSummary) firstRun() bool {
+func (j *journalSummary) firstStart() bool {
 	return j != nil && j.SchemaVersion == 1 && j.Workflow == Workflow
 }
 
-// position is the verified-rule view of j; a nil summary is no first run.
+// position is the verified-rule view of j; a nil summary is no first start.
 func (j *journalSummary) position() setuprule.JournalPosition {
 	if j == nil {
 		return setuprule.JournalPosition{}
 	}
-	position := setuprule.JournalPosition{FirstRun: j.firstRun(), Status: j.Status}
+	position := setuprule.JournalPosition{FirstStart: j.firstStart(), Status: j.Status}
 	if j.Step != nil {
 		position.Step = *j.Step
 	}
@@ -177,11 +177,11 @@ func setupJournalBlocker(summary *journalSummary) string {
 	if summary == nil {
 		return ""
 	}
-	if !summary.firstRun() {
-		return "The first-run journal belongs to another operation or an unsupported version."
+	if !summary.firstStart() {
+		return "The first-start journal belongs to another operation or an unsupported version."
 	}
 	if opjournalrule.Parse(summary.Status) == opjournalrule.Unknown {
-		return "The first-run journal has an unrecognized status " + strconv.Quote(summary.Status) + "."
+		return "The first-start journal has an unrecognized status " + strconv.Quote(summary.Status) + "."
 	}
 	if !summary.position().Blocked() {
 		return ""
@@ -193,7 +193,7 @@ func setupJournalBlocker(summary *journalSummary) string {
 	return "Setup stopped at " + step + " and needs manual recovery."
 }
 
-// loadJournal reads the first-run journal as a typed view plus the raw
+// loadJournal reads the first-start journal as a typed view plus the raw
 // document the opjournal package mutates.
 func (s *Setup) loadJournal() (*journalView, map[string]any, error) {
 	raw, err := opjournal.LoadJSON(s.Cfg.JournalPath)
@@ -214,7 +214,7 @@ func (s *Setup) loadSetupJournal() (*journalView, error) {
 	if completed.ReturnCode != 0 {
 		detail := strings.TrimSpace(completed.Stderr)
 		if detail == "" {
-			detail = "privileged read of the first-run journal is unavailable"
+			detail = "privileged read of the first-start journal is unavailable"
 		}
 		return nil, &journalUnreadableError{detail}
 	}

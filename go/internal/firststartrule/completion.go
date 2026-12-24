@@ -1,4 +1,4 @@
-package firstrunrule
+package firststartrule
 
 import "github.com/TheDirepack/Nix-nas/go/internal/opjournalrule"
 
@@ -29,7 +29,7 @@ func ending(state opjournalrule.State, atFinal bool) (res bool) {
 		state == opjournalrule.Reconciled || (state == opjournalrule.Failed && atFinal)
 }
 
-// Evidence says where a journal holds the report of a finished first run.
+// Evidence says where a journal holds the report of a finished first start.
 type Evidence int
 
 const (
@@ -52,18 +52,18 @@ const (
 // file lacks. final says that the final step is recorded complete, pending that
 // a report was prepared, and atFinal that the final step is the current one.
 //
-// @ ensures res == EvidenceResult ==> firstRun && final && state == opjournalrule.Complete
-// @ ensures res == EvidenceStep ==> firstRun && final && EndingSpec(state, atFinal)
-// @ ensures res == EvidencePending ==> firstRun && pending && !final && EndingSpec(state, atFinal)
+// @ ensures res == EvidenceResult ==> firstStart && final && state == opjournalrule.Complete
+// @ ensures res == EvidenceStep ==> firstStart && final && EndingSpec(state, atFinal)
+// @ ensures res == EvidencePending ==> firstStart && pending && !final && EndingSpec(state, atFinal)
 // @ ensures res == NoEvidence ==> state != opjournalrule.Complete && !final && !pending
 // @ ensures state != opjournalrule.Complete && !final && !pending ==> res == NoEvidence
 // @ decreases
-func FindEvidence(state opjournalrule.State, firstRun, final, pending, atFinal bool) (res Evidence) {
+func FindEvidence(state opjournalrule.State, firstStart, final, pending, atFinal bool) (res Evidence) {
 	complete := state == opjournalrule.Complete
 	switch {
 	case !complete && !final && !pending:
 		return NoEvidence
-	case !firstRun:
+	case !firstStart:
 		return EvidenceForeign
 	case complete && !final:
 		return EvidenceUnproved
@@ -102,14 +102,14 @@ const (
 // and samePending the one of its prepared report. A run that failed or was
 // acknowledged ends only with evidence of its final step.
 //
-// @ ensures res == SettleDone ==> firstRun && samePlan && sameResult && state == opjournalrule.Complete
-// @ ensures res == SettleNow ==> firstRun && samePlan && EndingSpec(state, atFinal)
+// @ ensures res == SettleDone ==> firstStart && samePlan && sameResult && state == opjournalrule.Complete
+// @ ensures res == SettleNow ==> firstStart && samePlan && EndingSpec(state, atFinal)
 // @ ensures res == SettleNow && !OpenSpec(state) ==> final || samePending || atFinal
 // @ ensures state == opjournalrule.Manual || state == opjournalrule.Unknown || state == opjournalrule.Cancelled ==> res != SettleNow && res != SettleDone
 // @ decreases
-func Settle(state opjournalrule.State, firstRun, samePlan, sameResult, final, samePending, atFinal bool) (res Settlement) {
+func Settle(state opjournalrule.State, firstStart, samePlan, sameResult, final, samePending, atFinal bool) (res Settlement) {
 	switch {
-	case !firstRun:
+	case !firstStart:
 		return SettleForeign
 	case state != opjournalrule.Complete && !ending(state, atFinal):
 		return SettleStopped
@@ -141,18 +141,18 @@ const (
 	EntryCompleted
 )
 
-// Enter admits a run beside an existing journal only when that is a first-run
+// Enter admits a run beside an existing journal only when that is a first-start
 // journal of a known status that never came to its final step.
 //
 // @ ensures res == EnterEnrolled ==> !present
 // @ ensures !present ==> res == EnterEnrolled
-// @ ensures res == EnterJournal ==> firstRun && state != opjournalrule.Unknown && !final && !pending && !atFinal
+// @ ensures res == EnterJournal ==> firstStart && state != opjournalrule.Unknown && !final && !pending && !atFinal
 // @ decreases
-func Enter(present bool, state opjournalrule.State, firstRun, final, pending, atFinal bool) (res Entry) {
+func Enter(present bool, state opjournalrule.State, firstStart, final, pending, atFinal bool) (res Entry) {
 	switch {
 	case !present:
 		return EnterEnrolled
-	case !firstRun:
+	case !firstStart:
 		return EntryForeign
 	case state == opjournalrule.Unknown:
 		return EntryUnknown

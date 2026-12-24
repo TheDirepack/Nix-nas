@@ -102,7 +102,7 @@ test("sets up a fresh appliance from disk discovery without a prepared JSON file
       };
       return current;
     }
-    if (pathname.endsWith("/first-run")) {
+    if (pathname.endsWith("/first-start/run")) {
       submissions.push(request.postDataJSON());
       return {jobId: "b".repeat(24), status: "complete", capability: "d".repeat(48)};
     }
@@ -199,7 +199,7 @@ test("completes every first-start control through reboot", async ({page}) => {
   await mockSetupApi(page, async ({request, pathname}) => {
     requestedPaths.push(pathname);
     if (request.method() === "GET" && pathname.endsWith("/first-start")) return plan;
-    if (request.method() === "POST" && pathname.endsWith("/first-run")) {
+    if (request.method() === "POST" && pathname.endsWith("/first-start/run")) {
       submissions.push(request.postDataJSON());
       return {schemaVersion: 1, jobId: "b".repeat(24), status: "submitted", capability};
     }
@@ -259,7 +259,7 @@ test("validates entries, refreshes the plan, and safely retries a failed job", a
       if (planRequests === 1) return {statusCode: 503, body: {error: "Plan is still preparing"}};
       return plan;
     }
-    if (request.method() === "POST" && pathname.endsWith("/first-run")) {
+    if (request.method() === "POST" && pathname.endsWith("/first-start/run")) {
       submissions.push(request.postDataJSON());
       if (submissions.length === 1) {
         return {jobId: "c".repeat(24), status: "submitted", capability: failedCapability};
@@ -339,7 +339,7 @@ test("refreshing an already approved destructive plan requires fresh consent", a
       requests += 1;
       return requests === 1 ? plan : secondPlan;
     }
-    if (request.method() === "POST" && pathname.endsWith("/first-run")) {
+    if (request.method() === "POST" && pathname.endsWith("/first-start/run")) {
       submissions.push(request.postDataJSON());
       return {jobId: "a".repeat(24), status: "submitted", capability: "d".repeat(48)};
     }
@@ -402,7 +402,7 @@ test("a lost answer to the submission is followed up instead of submitted again"
   let polls = 0;
   await mockSetupApi(page, async ({pathname}) => {
     if (pathname.endsWith("/first-start")) return plan;
-    if (pathname.endsWith("/first-run")) {
+    if (pathname.endsWith("/first-start/run")) {
       submissions += 1;
       return {statusCode: 502, body: {error: "The proxy lost the connection"}};
     }

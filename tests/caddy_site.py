@@ -90,7 +90,7 @@ def appliance_site(body: str, *, port: int, auth_port: int, backend_port: int, r
         "${toString authentikOutpostPort}": str(auth_port),
         "${authentikOutpostPath}": "/outpost.goauthentik.io/auth/caddy",
         "${adminGroupPattern}": helpers.split('adminGroupPattern = "', 1)[1].split('";\n', 1)[0],
-        "${firstRunWizardStatic}": str(root),
+        "${firstStartWizardStatic}": str(root),
         "${unlockPage}": str(root),
         "${lockedNotice}": str(root),
         "${builtins.toJSON wizardCsp}": "\"default-src 'none'\"",

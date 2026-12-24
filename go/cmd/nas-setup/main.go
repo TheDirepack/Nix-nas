@@ -1,4 +1,4 @@
-// Command nas-setup is the first-run and account provisioning CLI of the NAS
+// Command nas-setup is the first-start and account provisioning CLI of the NAS
 // appliance. It sequences KeePassXC, ZFS storage, Authentik identity and
 // Managed Services V2; it owns none of those authorities.
 package main

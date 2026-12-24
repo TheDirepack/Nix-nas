@@ -253,7 +253,7 @@ run_as_admin() {
   runuser -u "$administrator" -- env -C / HOME="$home" PATH="$PATH" "$@"
 }
 
-# After first run completes, the wizard-created administrator (nasadmin) is
+# After first start completes, the wizard-created administrator (nasadmin) is
 # the configured local administrator and the only account allowed to run
 # mutating nas-setup commands.
 run_as_nasadmin() {
@@ -341,7 +341,7 @@ require_commands \
   nas-zfs-create-encrypted-dataset nas-zfs-export-recovery-key nas-zfs-lock \
   nas-zfs-mount-check nas-zfs-unlock python3 readlink ss systemctl zfs zpool
 
-# The desired-state authority lives on the ZFS data root. Until first-run
+# The desired-state authority lives on the ZFS data root. Until first-start
 # storage preparation creates and mounts that pool, the seed unit is
 # condition-skipped so nothing is written beneath the unmounted mountpoint.
 # The read-only CLI must fail closed instead of reporting a phantom authority;
@@ -544,7 +544,7 @@ done
 [[ -b "$ZFS_DEVICE" ]] || fail "ZFS test disk did not appear: $ZFS_DEVICE"
 keepass_database='/var/lib/nas-control-plane/nas-secrets/NAS.kdbx'
 [[ ! -e "$keepass_database" ]] || fail "fresh setup unexpectedly has a KeePass database"
-[[ ! -e /var/lib/nas-first-start/first-run.json ]] || fail "fresh setup unexpectedly has a prepared plan"
+[[ ! -e /var/lib/nas-first-start/first-start.json ]] || fail "fresh setup unexpectedly has a prepared plan"
 install -d -m 0700 -o akadmin -g users /var/lib/nas-test/setup
 printf '%s\n' 'alice-vm-password' >/var/lib/nas-test/setup/alice.password
 printf '%s\n' 'operator-vm-password' >/var/lib/nas-test/setup/operator.password
@@ -580,10 +580,10 @@ fi
   --unix-socket "$setup_sock" "$setup_api/first-start/job/aaaaaaaaaaaaaaaaaaaaaaaa")" == 404 ]] || \
   fail "legacy job-id URL did not fail closed"
 pass "setup API rejects local unprivileged peers and legacy job-id URLs"
-first_run_phase_budget="$(nas_vm_phase_metadata "Run the complete first-time setup GUI")"
+first_start_phase_budget="$(nas_vm_phase_metadata "Run the complete first-time setup GUI")"
 timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" \
-  "${first_run_phase_budget#*$'\t'}" \
-  python3 /var/lib/nas-test/repo/tests/browser/first-run-wizard.py \
+  "${first_start_phase_budget#*$'\t'}" \
+  python3 /var/lib/nas-test/repo/tests/browser/first-start-wizard.py \
   --origin "https://$AUTHENTIK_PUBLIC_HOST" \
   --bootstrap-password-file "$wizard_secret_dir/akadmin" \
   --keepass-password-file "$wizard_secret_dir/keepass" \
@@ -594,10 +594,10 @@ timeout --foreground --signal=TERM --kill-after="$(nas_vm_kill_after_seconds)s" 
   --no-encrypt-storage \
   --create-plan \
   --device "$ZFS_DEVICE" \
-  --job-timeout-seconds "$(nas_vm_timeout_value firstRun)"
+  --job-timeout-seconds "$(nas_vm_timeout_value firstStart)"
 cleanup_wizard_secrets
 wizard_secret_dir=""
-first_run_job="$(find /var/lib/nas-setup/jobs -maxdepth 1 -name '*.json')"
+first_start_job="$(find /var/lib/nas-setup/jobs -maxdepth 1 -name '*.json')"
 if ! jq -e '
   .status == "complete" and
   .result.storage.createdPool == true and
@@ -606,9 +606,9 @@ if ! jq -e '
   (.result.accounts.created | sort) == ["nasadmin"] and
   (.result.identity.administrators | index("nasadmin")) != null and
   .result.localAdministrator.username == "nasadmin"
-' "$first_run_job" >/dev/null; then
-  printf '%s\n' '--- first-run job report ---' >&2
-  jq . "$first_run_job" >&2 || cat -- "$first_run_job" >&2
+' "$first_start_job" >/dev/null; then
+  printf '%s\n' '--- first-start job report ---' >&2
+  jq . "$first_start_job" >&2 || cat -- "$first_start_job" >&2
   fail "GUI first-start job report did not contain the expected storage, account, and administrator state"
 fi
 
@@ -617,7 +617,7 @@ wait_oneshot_completed nas-managed-services-authentik-reconcile.service
   fail "managed Authentik projection was skipped after secret activation"
 [[ -s /var/lib/nas-control/authentik-v2-objects.json ]] || fail "managed Authentik projection did not commit its object manifest"
 pass "managed Authentik projection executes after secret activation"
-[[ "$(getent passwd akadmin)" == "" ]] || fail "the setup administrator was not retired after first run"
+[[ "$(getent passwd akadmin)" == "" ]] || fail "the setup administrator was not retired after first start"
 # Capability bytes must never reach backend or proxy logs.
 if journalctl -u nas-setup-api --no-pager 2>/dev/null | grep -Eo '[0-9a-f]{48}' | grep . >/dev/null; then
   fail "setup capability bytes reached the backend log"
@@ -704,9 +704,9 @@ for account in operator alice baseline; do
 done
 run_as_admin nas-setup account apply --username guest --group nas_guests >/dev/null
 chown -R nasadmin:users /var/lib/nas-test/setup
-nas-setup prepare-first-start --config /var/lib/nas-first-start/first-run.json \
+nas-setup prepare-first-start --config /var/lib/nas-first-start/first-start.json \
   >/tmp/nas-first-start-status.json
-if ! jq -e '.status == "complete" and .configPath == "/var/lib/nas-first-start/first-run.json"' \
+if ! jq -e '.status == "complete" and .configPath == "/var/lib/nas-first-start/first-start.json"' \
   /tmp/nas-first-start-status.json >/dev/null; then
   printf '%s\n' '--- first-start status ---' >&2
   jq . /tmp/nas-first-start-status.json >&2 || cat /tmp/nas-first-start-status.json >&2
@@ -723,7 +723,7 @@ if ! nas-setup status | jq -e '
 fi
 if [[ ! -d /tank/shares/users/alice || ! -d /tank/shares/users/operator ]]; then
   find /tank/shares/users -maxdepth 1 -mindepth 1 -printf '%M %u:%g %p\n' >&2 || true
-  fail "first-run did not create both expected personal share directories"
+  fail "first-start did not create both expected personal share directories"
 fi
 if [[ "$(stat -c '%a:%U:%G' /tank/shares/users/alice)" != "2770:copyparty:copyparty" ]]; then
   stat -c '%a:%U:%G %n' /tank/shares/users/alice >&2 || true
@@ -796,8 +796,8 @@ grep -q 'already exists' /tmp/nas-zfs-create-disabled.log || {
 grep -q 'Enable nas.power.ups' /tmp/nas-ups-disabled.log
 pass "the wizard's unencrypted choice is honored and cannot be changed destructively afterward"
 
-log "Verify first-run protected services and account population"
-[[ -f /run/nas-secrets/ready ]] || fail "first-run setup did not commit runtime secrets"
+log "Verify first-start protected services and account population"
+[[ -f /run/nas-secrets/ready ]] || fail "first-start setup did not commit runtime secrets"
 for unit in \
   nas-protected-services.target postgresql.service authentik-worker.service \
   authentik.service copyparty.service \

@@ -26,10 +26,10 @@ func useRealLock(t *testing.T, s *Setup) {
 func TestRealWorkerAcquiresTheFlockAfterNonbindingAdmission(t *testing.T) {
 	f := newJobFixture(t, validRequest(), validSecrets)
 	useRealLock(t, f.s)
-	mustOK(t, oplock.CheckFree("first-start-v2"))
+	mustOK(t, oplock.CheckFree("first-start"))
 	var observed oplock.State
-	f.s.RunFirstRun = func(args FirstRunArgs) (*setupReport, error) {
-		err := f.s.Acquire("first-start-v2", OperationClasses, false, func() error {
+	f.s.RunFirstStart = func(args FirstStartArgs) (*setupReport, error) {
+		err := f.s.Acquire("first-start", OperationClasses, false, func() error {
 			token, err := oplock.CurrentCoordinationToken()
 			if err != nil {
 				return err
@@ -45,7 +45,7 @@ func TestRealWorkerAcquiresTheFlockAfterNonbindingAdmission(t *testing.T) {
 	}
 	_, err := f.s.RunFirstStartJob(f.request, f.password)
 	mustOK(t, err)
-	if len(observed.Active) != 1 || observed.Active[0].Action != "first-start-v2" || strings.Join(observed.BusyClasses, ",") != "appliance,first-start,identity,runtime,secrets,state,storage,update" {
+	if len(observed.Active) != 1 || observed.Active[0].Action != "first-start" || strings.Join(observed.BusyClasses, ",") != "appliance,first-start,identity,runtime,secrets,state,storage,update" {
 		t.Fatalf("%+v", observed)
 	}
 	after, err := oplock.OperationState()
@@ -66,15 +66,15 @@ func TestRealWorkerAcquiresTheFlockAfterNonbindingAdmission(t *testing.T) {
 func TestRealWorkerFailsClosedIfAnotherOwnerWinsAfterAdmission(t *testing.T) {
 	f := newJobFixture(t, validRequest(), validSecrets)
 	useRealLock(t, f.s)
-	mustOK(t, oplock.CheckFree("first-start-v2"))
+	mustOK(t, oplock.CheckFree("first-start"))
 	competing, err := oplock.Acquire("competing-operation", []string{"appliance"}, oplock.Options{})
 	mustOK(t, err)
 	defer competing.Release()
 	// The competitor is another process: it does not leak its token into ours.
 	_ = os.Unsetenv(oplock.CoordinationTokenEnv)
 	mutated := false
-	f.s.RunFirstRun = func(FirstRunArgs) (*setupReport, error) {
-		err := f.s.Acquire("first-start-v2", OperationClasses, false, func() error { mutated = true; return nil })
+	f.s.RunFirstStart = func(FirstStartArgs) (*setupReport, error) {
+		err := f.s.Acquire("first-start", OperationClasses, false, func() error { mutated = true; return nil })
 		return nil, err
 	}
 	_, err = f.s.RunFirstStartJob(f.request, f.password)

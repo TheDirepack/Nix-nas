@@ -1,9 +1,9 @@
 package nassetup
 
 import (
-	"github.com/TheDirepack/Nix-nas/go/internal/firstrunrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/firststartrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournal"
+	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
 
 type reconcileResult struct {
@@ -14,7 +14,7 @@ type reconcileResult struct {
 	Message          string  `json:"message"`
 }
 
-func (s *Setup) reconcileFirstRun(note string) (reconcileResult, error) {
+func (s *Setup) reconcileFirstStart(note string) (reconcileResult, error) {
 	view, raw, err := s.loadJournal()
 	if err != nil {
 		return reconcileResult{}, err
@@ -23,7 +23,7 @@ func (s *Setup) reconcileFirstRun(note string) (reconcileResult, error) {
 		if err := s.requireIdleStorageHost(); err != nil {
 			return reconcileResult{}, err
 		}
-		if firststartrule.ReconcilePoolRequired(summary.StorageMutation) {
+		if storageplanrule.ReconcilePoolRequired(summary.StorageMutation) {
 			exists, err := s.poolExists(defaultProbe)
 			if err != nil {
 				return reconcileResult{}, err
@@ -39,10 +39,10 @@ func (s *Setup) reconcileFirstRun(note string) (reconcileResult, error) {
 				raw["metadata"] = metadata
 			}
 			if _, set := metadata["storageMutation"]; !set {
-				metadata["storageMutation"] = firststartrule.MutationCreate
+				metadata["storageMutation"] = storageplanrule.MutationCreate
 			}
 			journal := opjournal.Attach(s.Cfg.JournalPath, raw)
-			if err := journal.FailStep(firstrunrule.StepStorage, "Storage mutation was interrupted", true); err != nil {
+			if err := journal.FailStep(firststartrule.StepStorage, "Storage mutation was interrupted", true); err != nil {
 				return reconcileResult{}, err
 			}
 		}
@@ -60,5 +60,5 @@ func (s *Setup) reconcileFirstRun(note string) (reconcileResult, error) {
 		}
 	}
 	return reconcileResult{OK: true, Journal: s.Cfg.JournalPath, Status: viewJournal(journal.Document()).Status, FirstStartStatus: republished,
-		Message: "Manual recovery was acknowledged. Re-run first-run with the original inputs to resume."}, nil
+		Message: "Manual recovery was acknowledged. Run first-start again with the original inputs to resume."}, nil
 }

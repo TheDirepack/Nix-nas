@@ -21,7 +21,7 @@ const (
 	firstBackupDeadline = 8 * 24 * time.Hour
 )
 
-// setupAge is the time since the first-run setup finished; zero before that.
+// setupAge is the time since the first-start setup finished; zero before that.
 func (d *Doctor) setupAge() time.Duration {
 	info, err := os.Stat(d.cfg.SetupState)
 	if err != nil {
@@ -182,7 +182,7 @@ func freePercent(path string) (uint64, error) {
 }
 
 // backupCheck reports every part of the backup that needs attention. A missing
-// first run is information only while the appliance is new.
+// first start is information only while the appliance is new.
 func (d *Doctor) backupCheck(status backupstatus.Status) Check {
 	const id = "backup.runs"
 	if status.Error != "" {

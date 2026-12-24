@@ -16,7 +16,7 @@ import (
 
 const testConfig = `{"schemaVersion":2,"storage":{"createPool":false},"accounts":[]}`
 
-// applianceRunner simulates the host well enough for a complete first run:
+// applianceRunner simulates the host well enough for a complete first start:
 // every command succeeds, install copies files.
 func applianceRunner(t *testing.T, s *Setup, runner *fakeRunner) {
 	t.Helper()
@@ -58,19 +58,19 @@ func applianceRunner(t *testing.T, s *Setup, runner *fakeRunner) {
 	}
 }
 
-type firstRunFixture struct {
+type firstStartFixture struct {
 	s       *Setup
 	runner  *fakeRunner
 	root    string
-	args    FirstRunArgs
+	args    FirstStartArgs
 	secrets setupconfig.FirstStartSecrets
 }
 
-func newFirstRunFixture(t *testing.T) *firstRunFixture {
+func newFirstStartFixture(t *testing.T) *firstStartFixture {
 	t.Helper()
 	s, runner, root := newTestSetup(t)
 	applianceRunner(t, s, runner)
-	configPath := filepath.Join(root, "first-run.json")
+	configPath := filepath.Join(root, "first-start.json")
 	mustOK(t, os.WriteFile(configPath, []byte(testConfig), 0o600))
 	config, err := s.readConfigSource(configPath)
 	mustOK(t, err)
@@ -89,13 +89,13 @@ func newFirstRunFixture(t *testing.T) *firstRunFixture {
 	}
 	secrets, err := setupconfig.ParseFirstStartSecrets([]byte(`{"keepass":"correct horse battery staple","administrator":{"username":"nasadmin","name":"NAS Administrator","email":"admin@example.test","password":"administrator-password"}}`))
 	mustOK(t, err)
-	args := FirstRunArgs{Config: configPath, CreateDatabase: true, ConfirmPlanDigest: digest,
+	args := FirstStartArgs{Config: configPath, CreateDatabase: true, ConfirmPlanDigest: digest,
 		KeepassPassword: &secrets.KeePass, Administrator: &secrets.Administrator}
-	return &firstRunFixture{s, runner, root, args, secrets}
+	return &firstStartFixture{s, runner, root, args, secrets}
 }
 
 // refreshSecrets rebuilds the secret inputs: a run wipes the ones it was given.
-func (f *firstRunFixture) refreshSecrets(t *testing.T) {
+func (f *firstStartFixture) refreshSecrets(t *testing.T) {
 	t.Helper()
 	secrets, err := setupconfig.ParseFirstStartSecrets([]byte(`{"keepass":"correct horse battery staple","administrator":{"username":"nasadmin","name":"NAS Administrator","email":"admin@example.test","password":"administrator-password"}}`))
 	mustOK(t, err)
@@ -103,9 +103,9 @@ func (f *firstRunFixture) refreshSecrets(t *testing.T) {
 	f.args.KeepassPassword, f.args.Administrator = &f.secrets.KeePass, &f.secrets.Administrator
 }
 
-func TestFirstRunRunsEveryPhaseInOrderAndPublishesCompletion(t *testing.T) {
-	f := newFirstRunFixture(t)
-	report, err := f.s.FirstRun(f.args)
+func TestFirstStartRunsEveryPhaseInOrderAndPublishesCompletion(t *testing.T) {
+	f := newFirstStartFixture(t)
+	report, err := f.s.FirstStart(f.args)
 	mustOK(t, err)
 	if report.Status != "complete" || report.LocalAdministrator.Username.String() != "nasadmin" || report.Database.Result != "existing" {
 		t.Fatalf("%+v", report)
@@ -161,11 +161,11 @@ func TestFirstRunRunsEveryPhaseInOrderAndPublishesCompletion(t *testing.T) {
 	_ = started
 }
 
-func TestFirstRunRecoversCompletionWithoutReplayingProvisioning(t *testing.T) {
+func TestFirstStartRecoversCompletionWithoutReplayingProvisioning(t *testing.T) {
 	for _, boundary := range []string{"before-state", "after-final-state", "after-journal-complete"} {
 		t.Run(boundary, func(t *testing.T) {
-			f := newFirstRunFixture(t)
-			original, err := f.s.FirstRun(f.args)
+			f := newFirstStartFixture(t)
+			original, err := f.s.FirstStart(f.args)
 			mustOK(t, err)
 			journal := readJSON(t, f.s.Cfg.JournalPath)
 			switch boundary {
@@ -182,7 +182,7 @@ func TestFirstRunRecoversCompletionWithoutReplayingProvisioning(t *testing.T) {
 			mustOK(t, os.Remove(f.s.Cfg.FirstStartStatusPath))
 			f.runner.calls = nil
 			for range 2 {
-				result, err := f.s.FirstRun(f.args)
+				result, err := f.s.FirstStart(f.args)
 				mustOK(t, err)
 				if result.CompletedAt != original.CompletedAt || result.Status != "complete" {
 					t.Fatalf("recovery produced a different completion: %+v", result)
@@ -202,8 +202,8 @@ func TestFirstRunRecoversCompletionWithoutReplayingProvisioning(t *testing.T) {
 	}
 }
 
-func TestFirstRunCanRetryActivationAfterProvisioningIsComplete(t *testing.T) {
-	f := newFirstRunFixture(t)
+func TestFirstStartCanRetryActivationAfterProvisioningIsComplete(t *testing.T) {
+	f := newFirstStartFixture(t)
 	activationErr := errors.New("simulated failure starting protected target")
 	fixture := f.runner.handler
 	f.runner.handler = func(argv []string, opts RunOpts, input string) (Completed, error) {
@@ -214,15 +214,15 @@ func TestFirstRunCanRetryActivationAfterProvisioningIsComplete(t *testing.T) {
 		}
 		return fixture(argv, opts, input)
 	}
-	if _, err := f.s.FirstRun(f.args); !errors.Is(err, activationErr) {
-		t.Fatalf("first run error = %v, want activation failure", err)
+	if _, err := f.s.FirstStart(f.args); !errors.Is(err, activationErr) {
+		t.Fatalf("first start error = %v, want activation failure", err)
 	}
 	if status := readJSON(t, f.s.Cfg.FirstStartStatusPath); status["provisioningComplete"] != true ||
 		!strings.Contains(fmt.Sprint(status["message"]), "activation could not be confirmed") {
 		t.Fatalf("activation was reported as confirmed: %v", status)
 	}
 	f.runner.handler, f.runner.calls = fixture, nil
-	_, err := f.s.FirstRun(f.args)
+	_, err := f.s.FirstStart(f.args)
 	mustOK(t, err)
 	if f.runner.findLine("nas-secrets init") != nil {
 		t.Fatal("retry replayed provisioning")
@@ -232,29 +232,29 @@ func TestFirstRunCanRetryActivationAfterProvisioningIsComplete(t *testing.T) {
 	}
 }
 
-func TestFirstRunRejectsAStalePlanDigest(t *testing.T) {
-	f := newFirstRunFixture(t)
+func TestFirstStartRejectsAStalePlanDigest(t *testing.T) {
+	f := newFirstStartFixture(t)
 	f.args.ConfirmPlanDigest, _ = NewPlanDigest(strings.Repeat("0", 64))
-	_, err := f.s.FirstRun(f.args)
+	_, err := f.s.FirstStart(f.args)
 	mustErr(t, err, "no longer matches")
 	if f.runner.findLine("nas-secrets") != nil {
 		t.Fatal("no secret work may start for a stale plan")
 	}
 }
 
-func TestFirstRunRefusesUnsupportedEncryptionAndMissingAdministrator(t *testing.T) {
-	f := newFirstRunFixture(t)
+func TestFirstStartRefusesUnsupportedEncryptionAndMissingAdministrator(t *testing.T) {
+	f := newFirstStartFixture(t)
 	f.args.EncryptStorage = true
-	_, err := f.s.FirstRun(f.args)
+	_, err := f.s.FirstStart(f.args)
 	mustErr(t, err, "does not include KeePassXC-backed ZFS encryption")
-	f = newFirstRunFixture(t)
+	f = newFirstStartFixture(t)
 	f.args.Administrator = nil
-	_, err = f.s.FirstRun(f.args)
+	_, err = f.s.FirstStart(f.args)
 	mustErr(t, err, "administrator details are missing")
 }
 
-func TestFirstRunStopsForManualRecoveryAndResumeKeepsCompletedPhases(t *testing.T) {
-	f := newFirstRunFixture(t)
+func TestFirstStartStopsForManualRecoveryAndResumeKeepsCompletedPhases(t *testing.T) {
+	f := newFirstStartFixture(t)
 	base := f.runner.handler
 	failing := true
 	f.runner.handler = func(argv []string, opts RunOpts, input string) (Completed, error) {
@@ -263,7 +263,7 @@ func TestFirstRunStopsForManualRecoveryAndResumeKeepsCompletedPhases(t *testing.
 		}
 		return base(argv, opts, input)
 	}
-	_, err := f.s.FirstRun(f.args)
+	_, err := f.s.FirstStart(f.args)
 	mustErr(t, err, "authentik unavailable")
 	journal := readJSON(t, f.s.Cfg.JournalPath)
 	if journal["status"] != "failed" || journal["currentStep"] != "identity-runtime-token" {
@@ -272,7 +272,7 @@ func TestFirstRunStopsForManualRecoveryAndResumeKeepsCompletedPhases(t *testing.
 	failing = false
 	f.runner.calls = nil
 	f.refreshSecrets(t)
-	report, err := f.s.FirstRun(f.args)
+	report, err := f.s.FirstStart(f.args)
 	mustOK(t, err)
 	if report.Status != "complete" {
 		t.Fatalf("%+v", report)
@@ -283,7 +283,7 @@ func TestFirstRunStopsForManualRecoveryAndResumeKeepsCompletedPhases(t *testing.
 }
 
 func TestResumeWithDifferentPasswordsIsRefusedWithoutSuggestingDeletion(t *testing.T) {
-	f := newFirstRunFixture(t)
+	f := newFirstStartFixture(t)
 	base := f.runner.handler
 	f.runner.handler = func(argv []string, opts RunOpts, input string) (Completed, error) {
 		if strings.Contains(strings.Join(argv, " "), "nas-identity-sync bootstrap-runtime-token") {
@@ -291,12 +291,12 @@ func TestResumeWithDifferentPasswordsIsRefusedWithoutSuggestingDeletion(t *testi
 		}
 		return base(argv, opts, input)
 	}
-	_, err := f.s.FirstRun(f.args)
+	_, err := f.s.FirstStart(f.args)
 	mustErr(t, err, "stop here")
 	other, err := setupconfig.ParseFirstStartSecrets([]byte(`{"keepass":"another strong passphrase","administrator":{"username":"nasadmin","name":"NAS Administrator","email":"admin@example.test","password":"administrator-password"}}`))
 	mustOK(t, err)
 	f.args.KeepassPassword, f.args.Administrator = &other.KeePass, &other.Administrator
-	_, err = f.s.FirstRun(f.args)
+	_, err = f.s.FirstStart(f.args)
 	mustErr(t, err, "different passwords")
 	if strings.Contains(err.Error(), "clear") || strings.Contains(err.Error(), "delete") {
 		t.Fatalf("%v", err)
@@ -339,12 +339,12 @@ func TestPasswordVerifierIsSaltedAndBoundToTheInputs(t *testing.T) {
 }
 
 func TestFingerprintBindsTheChoicesButNotTheConfirmations(t *testing.T) {
-	args := FirstRunArgs{CreateDatabase: true}
+	args := FirstStartArgs{CreateDatabase: true}
 	base, err := setupFingerprint(mustDigest("a"), args)
 	mustOK(t, err)
-	for name, change := range map[string]func(*FirstRunArgs){
-		"encryption": func(a *FirstRunArgs) { a.EncryptStorage = true },
-		"database":   func(a *FirstRunArgs) { a.CreateDatabase = false },
+	for name, change := range map[string]func(*FirstStartArgs){
+		"encryption": func(a *FirstStartArgs) { a.EncryptStorage = true },
+		"database":   func(a *FirstStartArgs) { a.CreateDatabase = false },
 	} {
 		changed := args
 		change(&changed)
@@ -408,7 +408,7 @@ func TestFailedSetupStateWriteLeavesExistingReportIntact(t *testing.T) {
 	if !s.setupStateMatches(original) {
 		t.Fatal("a partial copy changed the prior completion report")
 	}
-	staged, err := filepath.Glob(filepath.Join(filepath.Dir(s.Cfg.StatePath), ".first-run-state-*"))
+	staged, err := filepath.Glob(filepath.Join(filepath.Dir(s.Cfg.StatePath), ".first-start-state-*"))
 	if err != nil || len(staged) != 0 {
 		t.Fatalf("staged setup state left behind: %v, %v", staged, err)
 	}
@@ -422,12 +422,12 @@ func mustDigest(char string) PlanDigest {
 	return digest
 }
 
-func TestFirstRunLeavesApplicationStartToTheProtectedTarget(t *testing.T) {
+func TestFirstStartLeavesApplicationStartToTheProtectedTarget(t *testing.T) {
 	// The protected target wants the V2 reconcile, which is the only start
-	// authority for expected units; first run keeps no application list of its
+	// authority for expected units; first start keeps no application list of its
 	// own, so a reviewed "off" application is never overridden.
-	f := newFirstRunFixture(t)
-	report, err := f.s.FirstRun(f.args)
+	f := newFirstStartFixture(t)
+	report, err := f.s.FirstStart(f.args)
 	mustOK(t, err)
 	if report.Status != "complete" {
 		t.Fatalf("%+v", report)
@@ -447,6 +447,6 @@ func TestFirstRunLeavesApplicationStartToTheProtectedTarget(t *testing.T) {
 		}
 	}
 	if len(applications) != 0 {
-		t.Fatalf("first run started applications itself: %v", applications)
+		t.Fatalf("first start started applications itself: %v", applications)
 	}
 }

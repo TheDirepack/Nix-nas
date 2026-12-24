@@ -93,7 +93,7 @@ func TestRouteLabel(t *testing.T) {
 	capability := strings.Repeat("f", 48)
 	for target, want := range map[string]string{
 		"/setup/api/first-start/job?capability=" + capability: "/setup/api/first-start/job",
-		"/setup/api/first-run#x":                              "/setup/api/first-run",
+		"/setup/api/first-start/run#x":                        "/setup/api/first-start/run",
 		"/setup/api/nope":                                     "unknown",
 		"/secret/path/" + capability:                          "unknown",
 	} {

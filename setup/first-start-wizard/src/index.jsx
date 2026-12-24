@@ -128,8 +128,8 @@ const App = () => {
           key={job ? 'job' : 'form'}
           startIndex={job ? 3 : 1}
           className="nas-setup-wizard"
-          navAriaLabel="First-run setup steps"
-          mainAriaLabel="First-run setup content"
+          navAriaLabel="First-start setup steps"
+          mainAriaLabel="First-start setup content"
           footer={{ isCancelHidden: true }}
         >
           <WizardStep

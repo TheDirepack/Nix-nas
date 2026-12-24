@@ -15,11 +15,11 @@ node_modules/
 
 # Built by npm run build for the browser tests; Nix builds its own
 /cockpit/dist/
-/setup/first-run-wizard/dist/
+/setup/first-start-wizard/dist/
 
-# Local secrets and first-run input
+# Local secrets and first-start input
 secrets/
-setup/first-run.json
+setup/first-start.json
 
 # Agent runtime memory
 .opencode/

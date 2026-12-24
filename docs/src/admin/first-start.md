@@ -34,12 +34,8 @@ The defaults are:
 
 ```nix
 nas.firstStart.enable = true;
-nas.firstStart.configFile = "/var/lib/nas-first-start/first-run.json";
+nas.firstStart.configFile = "/var/lib/nas-first-start/first-start.json";
 ```
-
-To retain a plan previously stored at `/etc/nixos/nixos-nas/first-run.json`,
-set `nas.firstStart.configFile` to that path explicitly before upgrading.
-Existing plans are never imported or overwritten automatically.
 
 Installation readiness permits the default plan to be absent before setup starts,
 so the wizard can create it. An explicit custom path must already contain a
@@ -133,7 +129,7 @@ missing root-owned plan without formatting disks. Until setup has started,
 **Change storage plan** replaces the storage part of the plan and keeps its
 accounts. The destructive confirmation remains a separate step.
 
-For advanced preconfigured installations, copy `setup/first-run.example.json`
+For advanced preconfigured installations, copy `setup/first-start.example.json`
 and edit it outside the Nix store. The file
 may define storage creation, Authentik accounts and reserved NAS groups. Turn
 applications on or off in Cockpit after setup.
@@ -162,7 +158,7 @@ default. Password-file paths must be absolute.
 Validate the file before making changes:
 
 ```bash
-sudo nas-setup validate-config /var/lib/nas-first-start/first-run.json
+sudo nas-setup validate-config /var/lib/nas-first-start/first-start.json
 ```
 
 ## Complete first start
@@ -203,7 +199,7 @@ the detached worker. Refresh and resume to recover its progress.
 The browser wizard is the primary first-start interface. Cockpit links to this
 same wizard instead of maintaining a second setup form. CLI commands own plan,
 identity and storage validation, authorization, locking, journal and execution.
-For trusted backend/recovery integrations, `nas-setup first-run` also accepts
+For trusted backend/recovery integrations, `nas-setup first-start` also accepts
 `--secret-payload-stdin`: one bounded JSON line containing `keepass` and the
 administrator's `username`, `name`, `email`, and `password`. The same secret
 validator runs in the API and detached worker. This input does not bypass the
@@ -219,7 +215,7 @@ a stale digest or mismatched device confirmation.
 Setup is resumable. Completed stages are reused only after their live
 postcondition probes still pass. A `manual-recovery-required` journal never
 automatically resumes; repair the reported authority and run
-`sudo nas-setup reconcile-first-run --note 'what was repaired'`, or use Cockpit's
+`sudo nas-setup reconcile-first-start --note 'what was repaired'`, or use Cockpit's
 First start page, before retrying. The wizard shows this state, and the step
 that stopped, before you enter passwords, and it does not offer a retry until a
 refreshed plan shows the acknowledgement. An interrupted journal that can resume
@@ -239,7 +235,7 @@ To start over with other disks, another encryption choice, or other names and
 passwords, run this on the console or over SSH:
 
 ```bash
-sudo nas-setup abandon-first-run
+sudo nas-setup abandon-first-start
 ```
 
 It deletes nothing. It refuses while a pool that the unfinished run created
@@ -286,7 +282,7 @@ administrator (`akadmin` until setup completes, then the administrator you
 created). `prepare-first-start` writes the published status and needs `root`:
 
 ```bash
-sudo nas-setup prepare-first-start --config /var/lib/nas-first-start/first-run.json
+sudo nas-setup prepare-first-start --config /var/lib/nas-first-start/first-start.json
 sudo nas-setup status
 ```
 

@@ -50,7 +50,7 @@ These packages take facts and return a decision. They do no I/O. Another package
 |---|---|
 | `inputrule` | names, numbers, hosts and image references from outside |
 | `identityrule` | changes in Authentik and Syncthing |
-| `setuprule`, `firststartrule`, `firstrunrule` | disks, setup steps, resume and recovery |
+| `setuprule`, `storageplanrule`, `firststartrule` | disks, setup steps, resume and recovery |
 | `staterule`, `restorerule` | members of a state bundle and its restore |
 | `backuprule` | location of the backup repository, names of its snapshots, and what the records prove |
 | `healthrule` | whether a unit is in the state it must have, and the health of an area (`unitstate` supplies the facts from systemd) |
@@ -82,7 +82,7 @@ An apply takes the lock, compiles, prepares the storage, writes a new generation
 ## Web pages
 
 - `cockpit/src/`: the Cockpit page. `app.jsx` holds the shell and the list of sections, `pages/` one file for each section, `api.js` every call to a command, `view-model.js` the conversion for display, `schema-editor.jsx` and `schema-model.js` the editor from the JSON Schema. Decisions belong in `nas-cockpit-api`.
-- `setup/first-run-wizard/`: the first-start wizard.
+- `setup/first-start-wizard/`: the first-start wizard.
 - `web/unlock/`, `web/locked/`: the unlock page and the static notice.
 
 `dist/` directories are built files that Git ignores.

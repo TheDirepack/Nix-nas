@@ -93,7 +93,7 @@ func ConfigFromEnv(getenv Getenv) (Config, error) {
 		TokenWarning:     pick("NAS_AUTHENTIK_TOKEN_WARNING", "/run/nas-secrets/authentik-token-warning"),
 		Pool:             pick("NAS_ZFS_POOL", ""),
 		Dataset:          pick("NAS_ZFS_DATASET", ""),
-		SetupJournal:     pick("NAS_SETUP_JOURNAL", "/var/lib/nas-setup/first-run-journal.json"),
+		SetupJournal:     pick("NAS_SETUP_JOURNAL", "/var/lib/nas-setup/first-start-journal.json"),
 		FirstStart:       pick("NAS_FIRST_START_STATUS", "/var/lib/nas-first-start/status.json"),
 		ManagedSpec:      pick("NAS_V2_SPEC", v2request.DefaultAuthority),
 		ManagedSchema:    pick("NAS_V2_SCHEMA", "/etc/nas-control/managed-services-v3.schema.json"),

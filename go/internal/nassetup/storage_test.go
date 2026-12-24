@@ -168,7 +168,7 @@ func TestPoolCreationPassesTheValidatedDiskSnapshotToAHostUnit(t *testing.T) {
 	mustOK(t, err)
 	reviewed, err := s.canonicalStorageDevices(storage.Devices)
 	mustOK(t, err)
-	approved, err := s.approveStorage(reviewed, captured, true, FirstRunArgs{ConfirmStorageDevice: []string{device}, AllowDestructiveStorage: true}, false)
+	approved, err := s.approveStorage(reviewed, captured, true, FirstStartArgs{ConfirmStorageDevice: []string{device}, AllowDestructiveStorage: true}, false)
 	mustOK(t, err)
 	result, err := s.setupStorage(storage, keepassPassword(t, "unused password text"), false, approved)
 	mustOK(t, err)

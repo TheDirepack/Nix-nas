@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/firstrunrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/firststartrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournal"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
@@ -68,7 +68,7 @@ func (s *Setup) prepareFirstLogin() error {
 	} else if err != nil {
 		return err
 	}
-	if _, err := s.run([]string{"usermod", "--append", "--groups", firstrunrule.AdministratorLinuxGroups, SetupAdministrator}, RunOpts{}); err != nil {
+	if _, err := s.run([]string{"usermod", "--append", "--groups", firststartrule.AdministratorLinuxGroups, SetupAdministrator}, RunOpts{}); err != nil {
 		return err
 	}
 	if err := os.Remove(s.Cfg.FirstLoginIssue); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -88,7 +88,7 @@ func (s *Setup) prepareFirstLogin() error {
 	if markerErr != nil && !errors.Is(markerErr, fs.ErrNotExist) {
 		return markerErr
 	}
-	if !firstrunrule.FirstLoginOpen(hash, lastChange, markerErr == nil) {
+	if !firststartrule.FirstLoginOpen(hash, lastChange, markerErr == nil) {
 		return nil
 	}
 	password, err := firstLoginPassword()

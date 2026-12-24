@@ -4,7 +4,7 @@ import {extname, isAbsolute, join, relative, resolve} from "node:path";
 
 const here = import.meta.dirname;
 const cockpitRoot = resolve(here, "..", "dist");
-const wizardRoot = resolve(here, "..", "..", "setup", "first-run-wizard", "dist");
+const wizardRoot = resolve(here, "..", "..", "setup", "first-start-wizard", "dist");
 const runtimeStub = readFileSync(join(here, "cockpit-runtime-stub.js"));
 for (const root of [cockpitRoot, wizardRoot]) {
   if (!existsSync(join(root, "index.html"))) {

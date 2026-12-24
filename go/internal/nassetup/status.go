@@ -71,7 +71,7 @@ func (s *Setup) firstStartStatus(configSource string) (firstStartStatus, error) 
 	var invalid *opjournal.JournalError
 	switch {
 	case errors.As(err, &unreadable):
-		return problem("journal-unreadable", "The root-only first-run journal could not be read ("+unreadable.msg+"). "+
+		return problem("journal-unreadable", "The root-only first-start journal could not be read ("+unreadable.msg+"). "+
 			"Run this command as root or as the configured local administrator with sudo.")
 	case errors.As(err, &invalid):
 		return problem("journal-invalid", invalid.Msg+". Repair it from the console or SSH before setup can continue.")
@@ -92,7 +92,7 @@ func (s *Setup) firstStartStatus(configSource string) (firstStartStatus, error) 
 		return result, nil
 	}
 	if _, err := os.Stat(configSource); err != nil {
-		return problem("configuration-missing", "Create the storage plan in the first-start wizard, or supply a reviewed first-run JSON file.")
+		return problem("configuration-missing", "Create the storage plan in the first-start wizard, or supply a reviewed first-start JSON file.")
 	}
 	config, err := s.readConfigSource(configSource)
 	if err != nil {

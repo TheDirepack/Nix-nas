@@ -10,8 +10,7 @@ baseline internal/cockpitapi 12
 baseline internal/cockpitgaterule 15
 baseline internal/config 52
 baseline internal/firewallrule 17
-baseline internal/firstrunrule 58
-baseline internal/firststartrule 64
+baseline internal/firststartrule 58
 baseline internal/hardening 8
 baseline internal/healthrule 9
 baseline internal/hostfs 20
@@ -30,6 +29,7 @@ baseline internal/setupkp 31
 baseline internal/setuprule 141
 baseline internal/stateio 29
 baseline internal/staterule 16
+baseline internal/storageplanrule 64
 baseline internal/syspath 14
 baseline internal/txn 59
 baseline internal/unlockapi 73
@@ -49,8 +49,7 @@ negative internal/cockpitapi 45
 negative internal/cockpitgaterule 90
 negative internal/config 121
 negative internal/firewallrule 211
-negative internal/firstrunrule 369
-negative internal/firststartrule 266
+negative internal/firststartrule 369
 negative internal/hardening 12
 negative internal/healthrule 45
 negative internal/hostfs 90
@@ -70,6 +69,7 @@ negative internal/setupkp 82
 negative internal/setuprule 511
 negative internal/stateio 114
 negative internal/staterule 93
+negative internal/storageplanrule 266
 negative internal/syspath 217
 negative internal/txn 278
 negative internal/unlockapi 301

@@ -1,8 +1,8 @@
-// Package firststartrule decides which disks the first-start storage worker may
+// Package storageplanrule decides which disks the first-start storage worker may
 // overwrite, what plan it receives and which storage intent a journal records.
 // Every function is pure over its inputs and verified with Gobra; nassetup
 // performs the effects and acts only on these verdicts.
-package firststartrule
+package storageplanrule
 
 import (
 	"strconv"

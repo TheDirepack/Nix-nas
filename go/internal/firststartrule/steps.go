@@ -1,11 +1,11 @@
-// Package firstrunrule decides how a first run proceeds and ends: which steps
+// Package firststartrule decides how a first start proceeds and ends: which steps
 // need manual recovery when they fail, when the final state may be published,
 // which runs and job documents are admitted, and which administrator names may
 // be created. Every function is pure over its inputs and verified with Gobra;
 // nassetup performs the effects and acts only on these verdicts.
-package firstrunrule
+package firststartrule
 
-// The journaled steps of one first run.
+// The journaled steps of one first start.
 const (
 	StepDatabase           = "keepass-database"
 	StepAuthority          = "bootstrap-authentik-authority"
@@ -79,7 +79,7 @@ func Repeatable(step string) (res bool) {
 	return false
 }
 
-// Abandonable reports the steps whose effects a new first run replaces. Every
+// Abandonable reports the steps whose effects a new first start replaces. Every
 // later step creates accounts or retires the bootstrap identity, so a journal
 // that holds one can only be finished.
 //

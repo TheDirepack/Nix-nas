@@ -18,7 +18,7 @@ The NAS interface is a Cockpit Starter Kit-style React application built with Pa
 Destructive operations confirm through a danger PatternFly modal; form controls are
 PatternFly components only (no raw `select`/`input` elements).
 
-The page handles no passwords; `web/unlock/` and `setup/first-run-wizard/` do. Destructive and privileged operations require explicit confirmation.
+The page handles no passwords; `web/unlock/` and `setup/first-start-wizard/` do. Destructive and privileged operations require explicit confirmation.
 
 ## Build and test
 

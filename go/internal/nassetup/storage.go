@@ -15,10 +15,10 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/firststartrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
+	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
 
 const (
@@ -129,7 +129,7 @@ func newCreationRequest(storage setupconfig.Storage) *creationRequest {
 // the recheck inspected.
 type storageCheck struct {
 	poolPresent bool
-	observed    firststartrule.Observed
+	observed    storageplanrule.Observed
 }
 
 // validateStorageRequest rechecks the devices a new pool would be created on
@@ -198,7 +198,7 @@ func (s *Setup) validateStorageRequest(storage setupconfig.Storage, confirmed []
 		}
 		snapshot = append(snapshot, identity)
 	}
-	return storageCheck{observed: firststartrule.Observe(snapshot)}, nil
+	return storageCheck{observed: storageplanrule.Observe(snapshot)}, nil
 }
 
 func majorMinor(number uint64) string {
@@ -425,7 +425,7 @@ func (s *Setup) managedDatasetEncrypted() bool {
 // follows the plan on stdin only when the dataset is encrypted.
 func (s *Setup) setupStorage(storage setupconfig.Storage, keepass secret.KeePassPassword, encrypt bool, approved setuprule.ApprovedDevices) (storageResult, error) {
 	request := newCreationRequest(storage)
-	plan := firststartrule.PlanLines(encrypt, storage.Topology, storage.Ashift, storage.WipeDevices, approved)
+	plan := storageplanrule.PlanLines(encrypt, storage.Topology, storage.Ashift, storage.WipeDevices, approved)
 	holders := []secret.Holder{secret.FromBytes([]byte(strings.Join(plan, "\n")))}
 	if encrypt {
 		holders = append(holders, keepass)

@@ -152,7 +152,7 @@ def main() -> int:
     finally:
         close_browser(driver)
 
-    print("first-run wizard setup completed")
+    print("first-start wizard setup completed")
     return 0
 
 

@@ -58,7 +58,7 @@ Git holds only the sources and the lock files of the two bundles. Nix builds the
 
 ```bash
 npm --prefix cockpit ci && npm --prefix cockpit run build
-npm --prefix setup/first-run-wizard ci && npm --prefix setup/first-run-wizard run build
+npm --prefix setup/first-start-wizard ci && npm --prefix setup/first-start-wizard run build
 ```
 
 The browser tests in `cockpit/e2e` run the exact bundle against a mocked backend in Chromium, Firefox and WebKit, on desktop and mobile sizes. They check behaviour, inert rendering of hostile text, keyboard use, layout and accessibility with axe:

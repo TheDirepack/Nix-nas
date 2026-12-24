@@ -770,7 +770,7 @@ func TestTwoInterruptedRunsKeepTheirObjectsOwned(t *testing.T) {
 	_, err = f.apply(second)
 	noError(t, err)
 	if len(f.api.folders) != 1 || len(f.api.devices) != 1 {
-		t.Fatalf("objects of the first run stayed: %v %v", f.api.folders, f.api.devices)
+		t.Fatalf("objects of the first start stayed: %v %v", f.api.folders, f.api.devices)
 	}
 }
 

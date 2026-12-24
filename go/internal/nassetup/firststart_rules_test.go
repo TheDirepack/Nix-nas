@@ -11,19 +11,19 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/firstrunrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/firststartrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournal"
 	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
+	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 )
 
 func approvedDisk(t *testing.T) setuprule.ApprovedDevices {
 	t.Helper()
 	disk := setuprule.DeviceIdentity{Path: "/dev/vdb", MajorMinor: "8:16", SysPath: "/sys/devices/vdb", DiskSeq: "1", Size: "2048"}
-	approved, verdict := firststartrule.Authorize(false, true, firststartrule.Review([]setuprule.DeviceIdentity{disk}),
-		firststartrule.Observe([]setuprule.DeviceIdentity{disk}), []string{"/dev/vdb"}, true, false)
-	if verdict != firststartrule.Create {
+	approved, verdict := storageplanrule.Authorize(false, true, storageplanrule.Review([]setuprule.DeviceIdentity{disk}),
+		storageplanrule.Observe([]setuprule.DeviceIdentity{disk}), []string{"/dev/vdb"}, true, false)
+	if verdict != storageplanrule.Create {
 		t.Fatalf("verdict %v", verdict)
 	}
 	return approved
@@ -35,40 +35,40 @@ func TestStorageApprovalBindsTheObservedDisks(t *testing.T) {
 	s, _, _ := newTestSetup(t)
 	reviewed := []setuprule.DeviceIdentity{{Path: "/dev/vdb", MajorMinor: "8:16", SysPath: "/sys/devices/vdb", DiskSeq: "1", Size: "2048"}}
 	replaced := []setuprule.DeviceIdentity{{Path: "/dev/vdb", MajorMinor: "8:16", SysPath: "/sys/devices/vdb", DiskSeq: "2", Size: "2048"}}
-	args := FirstRunArgs{ConfirmStorageDevice: []string{"/dev/vdb"}, AllowDestructiveStorage: true}
-	approved, err := s.approveStorage(reviewed, storageCheck{observed: firststartrule.Observe(replaced)}, true, args, false)
+	args := FirstStartArgs{ConfirmStorageDevice: []string{"/dev/vdb"}, AllowDestructiveStorage: true}
+	approved, err := s.approveStorage(reviewed, storageCheck{observed: storageplanrule.Observe(replaced)}, true, args, false)
 	mustErr(t, err, "changed after the plan was confirmed")
 	if len(approved.Devices()) != 0 {
 		t.Fatal("a replaced disk was approved")
 	}
-	approved, err = s.approveStorage(reviewed, storageCheck{observed: firststartrule.Observe(reviewed)}, true, args, false)
+	approved, err = s.approveStorage(reviewed, storageCheck{observed: storageplanrule.Observe(reviewed)}, true, args, false)
 	mustOK(t, err)
 	if len(approved.Devices()) != 1 || approved.Devices()[0] != reviewed[0] {
 		t.Fatalf("approved %+v", approved.Devices())
 	}
-	approved, err = s.approveStorage(reviewed, storageCheck{poolPresent: true}, true, FirstRunArgs{}, true)
+	approved, err = s.approveStorage(reviewed, storageCheck{poolPresent: true}, true, FirstStartArgs{}, true)
 	if err != nil || len(approved.Devices()) != 0 {
 		t.Fatalf("an existing pool must approve no disk: %v %v", approved, err)
 	}
 	for name, c := range map[string]struct {
-		args    FirstRunArgs
+		args    FirstStartArgs
 		started bool
 		pool    bool
 		want    string
 	}{
-		"unconfirmed":     {FirstRunArgs{AllowDestructiveStorage: true}, false, true, "confirm-storage-device"},
-		"not destructive": {FirstRunArgs{ConfirmStorageDevice: []string{"/dev/vdb"}}, false, true, "allow-destructive"},
+		"unconfirmed":     {FirstStartArgs{AllowDestructiveStorage: true}, false, true, "confirm-storage-device"},
+		"not destructive": {FirstStartArgs{ConfirmStorageDevice: []string{"/dev/vdb"}}, false, true, "allow-destructive"},
 		"started":         {args, true, true, "will not recreate"},
 		"no pool":         {args, false, false, "does not exist"},
 	} {
-		_, err := s.approveStorage(reviewed, storageCheck{observed: firststartrule.Observe(reviewed)}, c.pool, c.args, c.started)
+		_, err := s.approveStorage(reviewed, storageCheck{observed: storageplanrule.Observe(reviewed)}, c.pool, c.args, c.started)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
 	twice := append(reviewed, reviewed[0])
-	_, err = s.approveStorage(twice, storageCheck{observed: firststartrule.Observe(twice)}, true,
-		FirstRunArgs{ConfirmStorageDevice: []string{"/dev/vdb", "/dev/vdb"}, AllowDestructiveStorage: true}, false)
+	_, err = s.approveStorage(twice, storageCheck{observed: storageplanrule.Observe(twice)}, true,
+		FirstStartArgs{ConfirmStorageDevice: []string{"/dev/vdb", "/dev/vdb"}, AllowDestructiveStorage: true}, false)
 	mustErr(t, err, "same disk twice")
 }
 
@@ -102,7 +102,7 @@ func TestStorageApprovalHasOneCapturePath(t *testing.T) {
 					return true
 				}
 				if selector, ok := call.Fun.(*ast.SelectorExpr); ok {
-					if pkg, ok := selector.X.(*ast.Ident); ok && (pkg.Name == "firststartrule" || pkg.Name == "setuprule") {
+					if pkg, ok := selector.X.(*ast.Ident); ok && (pkg.Name == "storageplanrule" || pkg.Name == "setuprule") {
 						key := pkg.Name + "." + selector.Sel.Name
 						callers[key] = append(callers[key], function.Name.Name)
 					}
@@ -112,10 +112,10 @@ func TestStorageApprovalHasOneCapturePath(t *testing.T) {
 		}
 	}
 	want := map[string][]string{
-		"firststartrule.Observe":   {"validateStorageRequest"},
-		"firststartrule.Review":    {"approveStorage"},
-		"firststartrule.Authorize": {"approveStorage"},
-		"firststartrule.PlanLines": {"setupStorage"},
+		"storageplanrule.Observe":   {"validateStorageRequest"},
+		"storageplanrule.Review":    {"approveStorage"},
+		"storageplanrule.Authorize": {"approveStorage"},
+		"storageplanrule.PlanLines": {"setupStorage"},
 	}
 	for call, functions := range want {
 		if got := callers[call]; len(got) != len(functions) || got[0] != functions[0] {
@@ -133,15 +133,15 @@ func TestStorageApprovalHasOneCapturePath(t *testing.T) {
 // the pool this run creates: acknowledging an interrupted create must still
 // require the pool.
 func TestStorageIntentFollowsTheDecisionBeforeTheStepStarts(t *testing.T) {
-	f := newFirstRunFixture(t)
-	journal, err := opjournal.Open(f.s.Cfg.JournalPath, Workflow, "fingerprint", map[string]any{"storageMutation": firststartrule.MutationReuse})
+	f := newFirstStartFixture(t)
+	journal, err := opjournal.Open(f.s.Cfg.JournalPath, Workflow, "fingerprint", map[string]any{"storageMutation": storageplanrule.MutationReuse})
 	mustOK(t, err)
-	run := &firstRun{s: f.s, args: f.args, config: &setupconfig.Config{Storage: setupconfig.Storage{CreatePool: true, Devices: []string{"/dev/vdb"}, Topology: "single", Ashift: 12}},
+	run := &firstStart{s: f.s, args: f.args, config: &setupconfig.Config{Storage: setupconfig.Storage{CreatePool: true, Devices: []string{"/dev/vdb"}, Topology: "single", Ashift: 12}},
 		journal: journal, approved: approvedDisk(t)}
 	run.keepass = f.args.KeepassPassword.Password()
 	_, err = run.storage(secretsReady{})
 	mustOK(t, err)
-	if got := readJSON(t, f.s.Cfg.JournalPath)["metadata"].(map[string]any)["storageMutation"]; got != firststartrule.MutationCreate {
+	if got := readJSON(t, f.s.Cfg.JournalPath)["metadata"].(map[string]any)["storageMutation"]; got != storageplanrule.MutationCreate {
 		t.Fatalf("recorded intent %v, want create", got)
 	}
 }
@@ -150,7 +150,7 @@ func TestUnrecognizedStorageIntentCountsAsStarted(t *testing.T) {
 	view := journalFixture("failed", "storage", func(d map[string]any) {
 		d["metadata"] = map[string]any{"storageMutation": 7}
 	})
-	if view.StorageMutation != "?" || !firststartrule.Started(view.StorageMutation, view.HasStorageStep) {
+	if view.StorageMutation != "?" || !storageplanrule.Started(view.StorageMutation, view.HasStorageStep) {
 		t.Fatalf("%+v", view)
 	}
 	summary := summarize(journalFixture("manual-recovery-required", "storage", func(d map[string]any) {
@@ -162,8 +162,8 @@ func TestUnrecognizedStorageIntentCountsAsStarted(t *testing.T) {
 }
 
 func TestFailedDestructiveStepsStopForManualRecovery(t *testing.T) {
-	steps := []string{firstrunrule.StepDatabase, firstrunrule.StepStorage, firstrunrule.StepAccounts, firstrunrule.StepIdentityDatabases,
-		firstrunrule.StepBootstrapAuthority, firstrunrule.StepFirstLogin, firstrunrule.StepShares}
+	steps := []string{firststartrule.StepDatabase, firststartrule.StepStorage, firststartrule.StepAccounts, firststartrule.StepIdentityDatabases,
+		firststartrule.StepBootstrapAuthority, firststartrule.StepFirstLogin, firststartrule.StepShares}
 	for _, step := range steps {
 		t.Run(step, func(t *testing.T) {
 			s, _, _ := newTestSetup(t)
@@ -173,7 +173,7 @@ func TestFailedDestructiveStepsStopForManualRecovery(t *testing.T) {
 			mustErr(t, err, "boom")
 			document := readJSON(t, s.Cfg.JournalPath)
 			want := "failed"
-			if firstrunrule.ManualRecovery(step) {
+			if firststartrule.ManualRecovery(step) {
 				want = "manual-recovery-required"
 			}
 			if document["status"] != want {
@@ -182,7 +182,7 @@ func TestFailedDestructiveStepsStopForManualRecovery(t *testing.T) {
 			view, _, err := s.loadJournal()
 			mustOK(t, err)
 			summary := summarize(view)
-			if step == firstrunrule.StepStorage && (!storageInterrupted(summary) || !summary.position().Blocked()) {
+			if step == firststartrule.StepStorage && (!storageInterrupted(summary) || !summary.position().Blocked()) {
 				t.Fatalf("a failed storage step with a recorded mutation must block: %+v", summary)
 			}
 		})
@@ -192,10 +192,10 @@ func TestFailedDestructiveStepsStopForManualRecovery(t *testing.T) {
 // The final state is published only when every required step is recorded
 // complete; otherwise nothing is written and recovery is required.
 func TestFinalStateRequiresEveryStep(t *testing.T) {
-	f := newFirstRunFixture(t)
+	f := newFirstStartFixture(t)
 	journal, err := opjournal.Open(f.s.Cfg.JournalPath, Workflow, "fingerprint", nil)
 	mustOK(t, err)
-	run := &firstRun{s: f.s, args: f.args, config: &setupconfig.Config{}, journal: journal}
+	run := &firstStart{s: f.s, args: f.args, config: &setupconfig.Config{}, journal: journal}
 	_, err = run.finalState(verified{})
 	mustErr(t, err, "required step")
 	if _, statErr := os.Stat(f.s.Cfg.StatePath); statErr == nil {
@@ -309,7 +309,7 @@ func TestDisablingAnUnknownAccountIsRefused(t *testing.T) {
 }
 
 func TestAdministratorGetsExactlyTheDocumentedGroups(t *testing.T) {
-	f := newFirstRunFixture(t)
+	f := newFirstStartFixture(t)
 	details, err := administrator{Username: mustUser(t, "nasadmin"), Password: newSecret("administrator-password")}.plan()
 	mustOK(t, err)
 	if len(details.Groups) != 1 || details.Groups[0] != roleAdmin {

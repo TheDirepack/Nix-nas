@@ -10,7 +10,7 @@ let
     caddyForwardAuth
     caddyLog
     cfg
-    firstRunWizardStatic
+    firstStartWizardStatic
     siteHost
     secretRoot
   ;
@@ -165,7 +165,7 @@ ${caddySiteHeaders}
         redir * /setup/ 303
       }
       uri strip_prefix /setup
-      root * ${firstRunWizardStatic}/share/nas-portal-wizard
+      root * ${firstStartWizardStatic}/share/nas-portal-wizard
       file_server
     }
   }

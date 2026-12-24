@@ -33,8 +33,8 @@ def _dev_allowed_prefixes(root: pathlib.Path) -> set[pathlib.Path]:
     return {
         root / "cockpit" / "node_modules",
         root / "cockpit" / "dist",
-        root / "setup" / "first-run-wizard" / "node_modules",
-        root / "setup" / "first-run-wizard" / "dist",
+        root / "setup" / "first-start-wizard" / "node_modules",
+        root / "setup" / "first-start-wizard" / "dist",
         root / ".ruff_cache",
     }
 

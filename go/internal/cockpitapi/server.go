@@ -16,7 +16,7 @@ const (
 	routeStorage    = "/setup/api/storage-options"
 	routePlan       = "/setup/api/first-start/plan"
 	routeResume     = "/setup/api/first-start/resume"
-	routeFirstRun   = "/setup/api/first-run"
+	routeRun        = "/setup/api/first-start/run"
 )
 
 // routeLabel maps a request target to a log-safe route name without paths or queries.
@@ -25,7 +25,7 @@ func routeLabel(target string) string {
 		target = target[:i]
 	}
 	switch target {
-	case routeFirstStart, routeStorage, routePlan, routeJob, routeResume, routeFirstRun, routeReboot:
+	case routeFirstStart, routeStorage, routePlan, routeJob, routeResume, routeRun, routeReboot:
 		return target
 	}
 	return "unknown"

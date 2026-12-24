@@ -1,0 +1,11 @@
+# shellcheck shell=bash
+check_mutation storage 's/^\tif !createPool {$/\tif false {/' '!poolPresent && createPool && destructive && !started'
+check_mutation storage 's/^\tif poolPresent {$/\tif false {/' 'v == NoPool ==> !poolPresent && !createPool'
+check_mutation storage 's/return approved, Create \/\*@, approved.Devices() @\*\//return setuprule.ApprovedDevices{}, Create \/*@, nil @*\//' 'len(disks) > 0 && len(disks) == len(o.disks)'
+check_mutation storage 's/return Observed{disks: copyDisks(captured)}/return Observed{disks: copyDisks(captured[:0])}/' 'len(res.disks) == len(captured)'
+check_mutation storage 's/^\t\tres\[base+4\] = "-"$/\t\tres[base+4] = ""/' 'wrote(res, base, disk)'
+check_mutation storage 's/res\[5\] = strconv.Itoa(len(d))/res[5] = strconv.Itoa(len(d) - 1)/' 'res[5] == strconv.ItoaSpec(len(d))' 'Loop invariant might not be established'
+check_mutation storage 's/putDisk(res, 6+6\*i, d\[i\])/putDisk(res, 6+6*i, d[0])/' 'wrote(res, 6+6*j, d[j])' 'Loop invariant might not be preserved'
+check_mutation storage 's/^\tif stepStarted \&\& recorded != "" {$/\tif recorded != "" {/' 'approved > 0 ==> res == MutationCreate'
+check_mutation storage 's/return hasStep \&\& recorded != ""/return hasStep \&\& recorded == MutationCreate/' 'res == (hasStep && recorded != "")'
+check_mutation storage 's/recorded != MutationReuse }/recorded == MutationCreate }/' 'res == (recorded != MutationReuse)'

@@ -113,7 +113,7 @@ let
     };
 
   cockpitBundle = mkFrontendBundle "cockpit-nas-bundle" ../../../cockpit;
-  wizardBundle = mkFrontendBundle "first-run-wizard-bundle" ../../../setup/first-run-wizard;
+  wizardBundle = mkFrontendBundle "first-start-wizard-bundle" ../../../setup/first-start-wizard;
 
   cockpitNasPlugin =
     let
@@ -127,11 +127,11 @@ let
       passthru.cockpitPath = [ plugin ];
     };
 
-  firstRunWizardStatic = pkgs.runCommand "first-run-wizard-static" { } ''
+  firstStartWizardStatic = pkgs.runCommand "first-start-wizard-static" { } ''
     install -d "$out/share/nas-portal-wizard"
     cp -R ${wizardBundle}/. "$out/share/nas-portal-wizard/"
   '';
 in
 {
-  inherit nasDocumentation cockpitNasPlugin firstRunWizardStatic;
+  inherit nasDocumentation cockpitNasPlugin firstStartWizardStatic;
 }

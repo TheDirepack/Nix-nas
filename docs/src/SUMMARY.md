@@ -6,7 +6,7 @@
 
 - [Install and set up](admin/installation.md)
 - [Administrator configuration](admin/configuration.md)
-  - [First start](admin/first-run.md)
+  - [First start](admin/first-start.md)
   - [Locked-state unlock](locked-unlock.md)
   - [Configuration and management map](admin/service-map.md)
 

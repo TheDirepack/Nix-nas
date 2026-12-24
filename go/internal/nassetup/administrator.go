@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"syscall"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/firstrunrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/firststartrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/opjournal"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
@@ -38,7 +38,7 @@ func (a administrator) plan() (*planAccount, error) {
 	if _, err := syspath.NewAccount(a.Username.String()); err != nil {
 		return nil, setupErrorf("Administrator username is unsafe: %v", err)
 	}
-	if !firstrunrule.AdministratorOK(a.Username.String()) {
+	if !firststartrule.AdministratorOK(a.Username.String()) {
 		return nil, setupErrorf("Administrator username is the reserved bootstrap identity")
 	}
 	return &planAccount{
@@ -117,7 +117,7 @@ func (s *Setup) createLocalAdministrator(a administrator) (*planAccount, error) 
 	if _, err := s.runRoot([]string{"chpasswd"}, RunOpts{Input: &payload}); err != nil {
 		return nil, err
 	}
-	if _, err := s.runRoot([]string{"usermod", "--append", "--groups", firstrunrule.AdministratorLinuxGroups, username}, RunOpts{}); err != nil {
+	if _, err := s.runRoot([]string{"usermod", "--append", "--groups", firststartrule.AdministratorLinuxGroups, username}, RunOpts{}); err != nil {
 		return nil, err
 	}
 	return details, nil

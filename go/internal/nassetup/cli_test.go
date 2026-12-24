@@ -45,10 +45,10 @@ func TestValidateConfigCLIOutputsSchemaTwo(t *testing.T) {
 func TestCLIUsageErrorsExitWithStatusTwo(t *testing.T) {
 	s, _, _ := newTestSetup(t)
 	for _, args := range [][]string{
-		{}, {"bogus"}, {"first-run"}, {"first-run", "--config", "x"}, {"first-run", "--config", "x", "--confirm-plan-digest", "short"},
-		{"first-run", "--config", "x", "--confirm-plan-digest", strings.Repeat("a", 64), "--keepass-password-stdin", "--secret-payload-stdin"},
-		{"validate-config"}, {"reconcile-first-run"}, {"account"}, {"account", "apply"}, {"account", "bogus"}, {"account", "disable"},
-		{"status", "extra"}, {"prepare-first-start"}, {"first-run", "--no-such-flag"},
+		{}, {"bogus"}, {"first-start"}, {"first-start", "--config", "x"}, {"first-start", "--config", "x", "--confirm-plan-digest", "short"},
+		{"first-start", "--config", "x", "--confirm-plan-digest", strings.Repeat("a", 64), "--keepass-password-stdin", "--secret-payload-stdin"},
+		{"validate-config"}, {"reconcile-first-start"}, {"account"}, {"account", "apply"}, {"account", "bogus"}, {"account", "disable"},
+		{"status", "extra"}, {"prepare-first-start"}, {"first-start", "--no-such-flag"},
 	} {
 		if code, _, stderr := runCLI(t, s, "", args...); code != 2 || !strings.Contains(stderr, "usage: nas-setup") {
 			t.Errorf("%v: %d %q", args, code, stderr)
@@ -60,15 +60,15 @@ func TestCLIHelpExitsZero(t *testing.T) {
 	s, _, _ := newTestSetup(t)
 	for _, args := range [][]string{{"--help"}, {"-h"}} {
 		code, stdout, _ := runCLI(t, s, "", args...)
-		if code != 0 || !strings.Contains(stdout, "first-run") || !strings.Contains(stdout, "account apply") {
+		if code != 0 || !strings.Contains(stdout, "first-start") || !strings.Contains(stdout, "account apply") {
 			t.Errorf("%v: %d %q", args, code, stdout)
 		}
 	}
 }
 
-func TestFirstRunCLISecretInputUsesTheSameBackendContract(t *testing.T) {
+func TestFirstStartCLISecretInputUsesTheSameBackendContract(t *testing.T) {
 	digest := strings.Repeat("a", 64)
-	argv := []string{"first-run", "--config", "/config.json", "--confirm-plan-digest", digest, "--secret-payload-stdin"}
+	argv := []string{"first-start", "--config", "/config.json", "--confirm-plan-digest", digest, "--secret-payload-stdin"}
 	for _, tc := range []struct {
 		payload  string
 		accepted bool
@@ -80,7 +80,7 @@ func TestFirstRunCLISecretInputUsesTheSameBackendContract(t *testing.T) {
 		{"x" + strings.Repeat("y", 8192), false},
 	} {
 		s, _, _ := newTestSetup(t)
-		var got *FirstRunArgs
+		var got *FirstStartArgs
 		s.Acquire = func(string, []string, bool, func() error) error { return nil }
 		// Intercept at the lock: the secrets are parsed before it is taken.
 		called := false
@@ -88,7 +88,7 @@ func TestFirstRunCLISecretInputUsesTheSameBackendContract(t *testing.T) {
 		code, stdout, stderr := runCLI(t, s, tc.payload, argv...)
 		if tc.accepted {
 			if !called {
-				t.Errorf("accepted payload did not reach first run: %d %s", code, stderr)
+				t.Errorf("accepted payload did not reach first start: %d %s", code, stderr)
 			}
 		} else if code != 1 || called {
 			t.Errorf("%.30q: code %d called %v", tc.payload, code, called)
@@ -260,7 +260,7 @@ func TestReconcileAndPrepareCommandsUseTheirLocks(t *testing.T) {
 		actions = append(actions, action+":"+strings.Join(classes, ",")+":"+map[bool]string{true: "blocking", false: "try"}[blocking])
 		return fn()
 	}
-	config := filepath.Join(root, "first-run.json")
+	config := filepath.Join(root, "first-start.json")
 	mustOK(t, os.WriteFile(config, []byte(testConfig), 0o600))
 	code, stdout, stderr := runCLI(t, s, "", "prepare-first-start", "--config", config)
 	if code != 0 || !strings.Contains(stdout, `"status": "ready"`) {
@@ -270,13 +270,13 @@ func TestReconcileAndPrepareCommandsUseTheirLocks(t *testing.T) {
 		t.Fatalf("%v", published)
 	}
 	writeJSON(t, s.Cfg.JournalPath, journalDocument("manual-recovery-required", "identity-accounts"))
-	code, stdout, stderr = runCLI(t, s, "", "reconcile-first-run", "--note", "fixed it")
+	code, stdout, stderr = runCLI(t, s, "", "reconcile-first-start", "--note", "fixed it")
 	if code != 0 || !strings.Contains(stdout, `"status": "reconciled"`) {
 		t.Fatalf("%d %s %s", code, stdout, stderr)
 	}
 	code, _, _ = runCLI(t, s, "", "account", "disable", "alice")
 	_ = code
-	want := []string{"reconcile-first-run:first-start,state:try", "account-disable:identity,runtime:blocking"}
+	want := []string{"reconcile-first-start:first-start,state:try", "account-disable:identity,runtime:blocking"}
 	if strings.Join(actions, ";") != strings.Join(want, ";") {
 		t.Fatalf("%v", actions)
 	}
@@ -310,7 +310,7 @@ func planFixture(t *testing.T) (*Setup, *fakeRunner, string) {
 		}
 		return Completed{}, nil
 	}
-	return s, runner, filepath.Join(root, "first-run.json")
+	return s, runner, filepath.Join(root, "first-start.json")
 }
 
 const planRequestBody = `{"storage":{"createPool":true,"devices":["/dev/vdb"],"topology":"single","wipeDevices":true}}`
@@ -455,7 +455,7 @@ func TestPlanCreationRequiresRootAndASafeDestination(t *testing.T) {
 	s.Euid = func() int { return 0 }
 	link := filepath.Join(filepath.Dir(path), "link")
 	mustOK(t, os.Symlink(t.TempDir(), link))
-	for _, destination := range []string{"relative.json", filepath.Join(link, "first-run.json"), filepath.Dir(path) + "/../first-run.json"} {
+	for _, destination := range []string{"relative.json", filepath.Join(link, "first-start.json"), filepath.Dir(path) + "/../first-start.json"} {
 		if code, _, stderr := createPlan(t, s, destination, planRequestBody); code != 1 || !strings.Contains(stderr, "no symlink parents") {
 			t.Errorf("%s: %d %s", destination, code, stderr)
 		}

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://nixos-nas.local/schemas/first-run.schema.json",
-  "title": "NixOS NAS first-run configuration",
+  "$id": "https://nixos-nas.local/schemas/first-start.schema.json",
+  "title": "NixOS NAS first-start configuration",
   "type": "object",
   "additionalProperties": false,
   "properties": {

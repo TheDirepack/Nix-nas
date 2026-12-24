@@ -107,7 +107,7 @@ func (u *updater) status() error {
 	return nil
 }
 
-// runtimeBlocker reports the first runtime state that apply would refuse. It
+// runtimeBlocker reports the first starttime state that apply would refuse. It
 // neither runs the probe nor contacts an application.
 func (u *updater) runtimeBlocker(block func(code, message string)) {
 	if _, err := exec.LookPath("systemctl"); err != nil {

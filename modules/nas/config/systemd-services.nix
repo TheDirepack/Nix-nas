@@ -70,7 +70,7 @@ in
 {
   config.systemd.services = {
     nas-first-login = lib.mkIf cfg.firstStart.enable {
-      description = "Create the disposable local administrator for first-run setup";
+      description = "Create the disposable local administrator for first-start setup";
       wantedBy = [ "multi-user.target" ];
       # The console shows the password above its first login prompt.
       before = [ "nas-first-start.service" "systemd-user-sessions.service" ];
@@ -148,7 +148,7 @@ in
         Type = "oneshot";
         RemainAfterExit = true;
         ExecStart = "${nasZfsMountCheck}/bin/nas-zfs-mount-check";
-        # The dataset may be created after boot (first-run setup creates the
+        # The dataset may be created after boot (first-start setup creates the
         # pool and mounts it at runtime), in which case the boot-time tmpfiles
         # pass only materialized ${cfg.zfsRoot}/* as plain root-filesystem
         # directories that the new mount shadows. Re-apply the rules scoped to
@@ -260,7 +260,7 @@ in
         # that transient coordination conflict instead of leaving the target
         # failed until the next timer tick.
         # Bootstrap reconciliation runs pre-setup through
-        # nas-identity-bootstrap.service and inside the first-run transaction;
+        # nas-identity-bootstrap.service and inside the first-start transaction;
         # the bootstrap token is retired by setup, so steady-state validation
         # uses the scoped runtime token via status only.
         Restart = "on-failure";

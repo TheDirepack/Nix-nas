@@ -1,4 +1,4 @@
-// Package nassetup is the first-run and account provisioning orchestrator of
+// Package nassetup is the first-start and account provisioning orchestrator of
 // the NAS appliance (nas-setup). It sequences other authorities and owns none
 // of them:
 //
@@ -33,8 +33,8 @@ const (
 	SetupAdministrator = identityrule.BootstrapUser
 	// StorageMutationUnit is the fixed systemd unit of the pool/dataset mutation.
 	StorageMutationUnit = "nas-storage-host-first-start.service"
-	// Workflow names the first-run journal.
-	Workflow = "first-run-v2"
+	// Workflow names the first-start journal.
+	Workflow = "first-start"
 	// StatusStorageProbeSeconds bounds each probe of the status path: three
 	// probes plus status work must finish inside Cockpit's 60 s call.
 	StatusStorageProbeSeconds = 12
@@ -124,7 +124,7 @@ func ConfigFromEnv() (Config, error) {
 		ShareRoot:              envString("NAS_SHARE_ROOT", filepath.Join(zfsRoot, "shares")),
 		SyncthingEnabled:       os.Getenv("NAS_SYNCTHING_ENABLE") == "1",
 		StatePath:              envString("NAS_SETUP_STATE", "/var/lib/nas-setup/state.json"),
-		JournalPath:            envString("NAS_SETUP_JOURNAL", "/var/lib/nas-setup/first-run-journal.json"),
+		JournalPath:            envString("NAS_SETUP_JOURNAL", "/var/lib/nas-setup/first-start-journal.json"),
 		InstallationEvidence:   [2]string{"/etc/nas-setup", "/var/lib/nas-setup"},
 		RequireEnrollment:      os.Getenv("NAS_REQUIRE_INSTALLATION_ENROLLMENT") == "1",
 		FirstStartStatusPath:   envString("NAS_FIRST_START_STATUS", "/var/lib/nas-first-start/status.json"),

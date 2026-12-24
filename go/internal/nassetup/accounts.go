@@ -3,7 +3,7 @@ package nassetup
 import (
 	"encoding/json"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/firstrunrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/firststartrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
@@ -76,7 +76,7 @@ func planFromConfig(account setupconfig.Account) (*planAccount, error) {
 	if err != nil {
 		return nil, setupErrorf("Account username is unsafe: %v", err)
 	}
-	if !firstrunrule.AccountOK(account.Username) {
+	if !firststartrule.AccountOK(account.Username) {
 		return nil, setupErrorf("Account username %s is reserved for Authentik or the appliance", username)
 	}
 	item := &planAccount{Username: username, Name: account.Name, Email: account.Email, Active: account.Active,

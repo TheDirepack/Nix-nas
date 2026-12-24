@@ -33,14 +33,14 @@ func (a *App) handlePost(auth Authorized, r *http.Request, body []byte) (int, an
 		if err != nil {
 			return 0, nil, err
 		}
-		plan, err := a.commandDocument([]string{a.setupEntry(), "create-first-start-plan", "--config", a.Cfg.FirstRunConfig}, false, seconds(60), &input)
+		plan, err := a.commandDocument([]string{a.setupEntry(), "create-first-start-plan", "--config", a.Cfg.FirstStartConfig}, false, seconds(60), &input)
 		return 200, plan, err
-	case routeFirstRun:
+	case routeRun:
 		request, err := DecodeFirstStartBody(body)
 		if err != nil {
 			return 0, nil, err
 		}
-		return a.handleFirstRun(auth, request)
+		return a.handleRun(auth, request)
 	case routeResume:
 		if err := emptyBody(body); err != nil {
 			return 0, nil, err
@@ -53,7 +53,7 @@ func (a *App) handlePost(auth Authorized, r *http.Request, body []byte) (int, an
 	return 404, errorBody{"Not found"}, nil
 }
 
-func (a *App) handleFirstRun(_ Authorized, request FirstStartRequest) (int, any, error) {
+func (a *App) handleRun(_ Authorized, request FirstStartRequest) (int, any, error) {
 	if active, ok := a.readActiveSetupJob(); ok {
 		saved, err := a.firstStartJobStatus(active)
 		if err != nil {

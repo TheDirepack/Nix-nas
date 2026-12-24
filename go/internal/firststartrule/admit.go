@@ -1,4 +1,4 @@
-package firstrunrule
+package firststartrule
 
 // Admission is what first start does at entry.
 type Admission int
@@ -46,7 +46,7 @@ func Admit(stateUnreadable, statePresent, stateComplete, journalUnreadable, jour
 	return Proceed
 }
 
-// Resumption is what FirstRun does with the recorded completion.
+// Resumption is what FirstStart does with the recorded completion.
 type Resumption int
 
 // Resumptions.

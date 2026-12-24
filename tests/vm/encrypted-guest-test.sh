@@ -181,7 +181,7 @@ log "Run first-time setup through the encrypted-ZFS path"
 install -d -m 0700 -o admin -g users /var/lib/nas-test/setup
 printf '%s\n' 'nasadmin-vm-password' >/var/lib/nas-test/setup/nasadmin.password
 chmod 0600 /var/lib/nas-test/setup/nasadmin.password
-plan_path=/var/lib/nas-test/setup/encrypted-first-run.json
+plan_path=/var/lib/nas-test/setup/encrypted-first-start.json
 [[ ! -e "$plan_path" ]] || fail "encrypted setup unexpectedly has a prepared plan"
 jq -cn --arg device "$ZFS_DEVICE" \
   '{storage:{createPool:true,devices:[$device],wipeDevices:true}}' | \
@@ -205,7 +205,7 @@ jq -e --arg digest "$plan_digest" '.status == "ready" and .planDigest == $digest
 stale_code="$(nas_vm_run_with_secret_stdin "$KEEPASS_PASSWORD" make_setup_payload | \
   make_setup_api_payload "$(printf '0%.0s' {1..64})" | \
   curl --silent --show-error --max-time 60 -o /tmp/nas-api-stale-plan.json -w '%{http_code}' \
-    -H 'Content-Type: application/json' --data-binary @- --unix-socket "$setup_sock" "$setup_api/first-run")"
+    -H 'Content-Type: application/json' --data-binary @- --unix-socket "$setup_sock" "$setup_api/first-start/run")"
 [[ "$stale_code" == 400 ]] || fail "setup API accepted a stale plan digest (HTTP $stale_code)"
 jq -e '.error | contains("plan is stale")' /tmp/nas-api-stale-plan.json >/dev/null || \
   fail "setup API stale plan rejection was not diagnostic"
@@ -213,7 +213,7 @@ jq -e '.error | contains("plan is stale")' /tmp/nas-api-stale-plan.json >/dev/nu
 ! zpool list -H tank >/dev/null 2>&1 || fail "rejected API setup created storage"
 pass "setup API rejects a stale plan digest before mutation"
 if nas_vm_run_with_secret_stdin "$KEEPASS_PASSWORD" make_setup_payload | \
-  env NAS_SETUP_ALLOW_ROOT=1 nas-setup first-run --config "$plan_path" \
+  env NAS_SETUP_ALLOW_ROOT=1 nas-setup first-start --config "$plan_path" \
     --secret-payload-stdin --encrypt-storage --confirm-plan-digest "$(printf '0%.0s' {1..64})" \
     --confirm-storage-device "$ZFS_DEVICE" --allow-destructive-storage \
     >/tmp/nas-cli-stale-plan.json 2>/tmp/nas-cli-stale-plan.err; then
@@ -225,9 +225,9 @@ grep -qi 'no longer matches' /tmp/nas-cli-stale-plan.err
 job_submission="$(nas_vm_run_with_secret_stdin "$KEEPASS_PASSWORD" make_setup_payload | \
   make_setup_api_payload "$plan_digest" | \
   curl --fail-with-body --silent --show-error --max-time 60 -H 'Content-Type: application/json' \
-    --data-binary @- --unix-socket "$setup_sock" "$setup_api/first-run")"
+    --data-binary @- --unix-socket "$setup_sock" "$setup_api/first-start/run")"
 job_capability="$(jq -er '.capability | select(test("^[0-9a-f]{48}$"))' <<<"$job_submission")"
-job_deadline=$((SECONDS + $(nas_vm_timeout_value encryptedFirstRun)))
+job_deadline=$((SECONDS + $(nas_vm_timeout_value encryptedFirstStart)))
 job_status=pending job_result=""
 while ((SECONDS < job_deadline)); do
   if job_result="$(printf 'header = "X-NAS-Setup-Capability: %s"\n' "$job_capability" | \
@@ -255,7 +255,7 @@ pass "managed Authentik projection executes after secret activation"
 nas-managed-services-control status | jq -e '.schemaVersion == 3 and (.services | length > 0)' >/dev/null
 nas-managed-services-control document | jq -e '.document.services | type == "object"' >/dev/null
 pass "nas-managed-services-control reports the seeded V2 authority"
-[[ "$(getent passwd akadmin)" == "" ]] || fail "the setup administrator was not retired after first run"
+[[ "$(getent passwd akadmin)" == "" ]] || fail "the setup administrator was not retired after first start"
 wait_active nas-protected-services.target
 wait_active nas-zfs-unlock.service
 wait_active nas-zfs-mount-guard.service

@@ -1,7 +1,7 @@
 {
-  "name": "first-run-wizard",
+  "name": "first-start-wizard",
   "version": "0.1.27",
-  "description": "Standalone React PatternFly wizard for Nix-nas first-run setup",
+  "description": "Standalone React PatternFly wizard for Nix-nas first-start setup",
   "private": true,
   "scripts": {
     "build": "NODE_ENV=production node build.js",

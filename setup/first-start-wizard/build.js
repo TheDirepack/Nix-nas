@@ -45,7 +45,7 @@ function esbuildOptions() {
     platform: 'browser',
     target: 'es2020',
     outdir: OUTDIR,
-    entryNames: 'first-run-wizard',
+    entryNames: 'first-start-wizard',
     assetNames: 'assets/[name]-[hash]',
     loader: {
       '.jsx': 'jsx',
@@ -79,7 +79,7 @@ async function build() {
     const context = await esbuild.context(esbuildOptions());
     await context.watch();
     copyAssets();
-    console.log('Watching setup/first-run-wizard/src and rebuilding dist/');
+    console.log('Watching setup/first-start-wizard/src and rebuilding dist/');
     await new Promise(() => {});
     return;
   }
@@ -92,7 +92,7 @@ async function main() {
     if (MODE === '--check-source') sourceCheck();
     else await build();
   } catch (err) {
-    console.error(`first-run-wizard: ${err.message}`);
+    console.error(`first-start-wizard: ${err.message}`);
     process.exit(1);
   }
 }

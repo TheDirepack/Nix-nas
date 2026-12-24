@@ -126,7 +126,7 @@ class LogTests(CaddyTestCase):
         site = site.split("cat <<'EOCF'\n", 1)[1].rsplit("\nEOCF", 1)[0]
         self.start_caddy(appliance_site(site, port=port, auth_port=closed, backend_port=closed, root=root), [port])
         response, _body = self.fetch(
-            "/setup/api/first-run?auth=synthetic-query",
+            "/setup/api/first-start/run?auth=synthetic-query",
             method="POST",
             headers=[
                 ("Cookie", "authentik_proxy_1a2b3c4d=synthetic-session"),
@@ -139,8 +139,8 @@ class LogTests(CaddyTestCase):
         # Caddy writes the entry after the response.
         for _ in range(100):
             log = (root / "access.log").read_text()
-            if "/setup/api/first-run" in log:
+            if "/setup/api/first-start/run" in log:
                 break
             time.sleep(0.02)
-        self.assertIn("/setup/api/first-run", log)
+        self.assertIn("/setup/api/first-start/run", log)
         self.assertNotIn("synthetic", log)

@@ -89,7 +89,7 @@ export const useSetupJob = () => {
   const submit = async (submission) => {
     dispatch({ type: 'request', request: 'submit' });
     try {
-      const value = await fetchJson('api/first-run', {
+      const value = await fetchJson('api/first-start/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(submission),

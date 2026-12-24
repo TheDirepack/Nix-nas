@@ -129,9 +129,9 @@ jobs:
           cache: npm
           cache-dependency-path: |
             cockpit/package-lock.json
-            setup/first-run-wizard/package-lock.json
+            setup/first-start-wizard/package-lock.json
       - uses: ./.github/actions/setup-playwright
-      - run: npm --prefix setup/first-run-wizard ci --no-audit --no-fund
+      - run: npm --prefix setup/first-start-wizard ci --no-audit --no-fund
       - name: Run checks
         run: bash scripts/ci-qualification.sh frontend
       - name: Run the browser tests

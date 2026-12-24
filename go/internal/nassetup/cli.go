@@ -19,10 +19,10 @@ import (
 
 const usageText = `usage: nas-setup <command> [options]
 
-First-run and account provisioning for the NixOS NAS appliance.
+First-start and account provisioning for the NixOS NAS appliance.
 
 commands:
-  validate-config <config>      Validate and normalize a first-run JSON file
+  validate-config <config>      Validate and normalize a first-start JSON file
   prepare-first-start --config FILE
                                 Publish non-secret first-start state for Cockpit and systemd
   check-first-start-admission   Refuse when setup is complete or its evidence is damaged
@@ -31,15 +31,15 @@ commands:
   create-first-start-plan --config FILE
                                 Create the initial plan, or replace its storage until a run
                                 starts, from non-secret stdin JSON
-  first-run --config FILE --confirm-plan-digest DIGEST [options]
+  first-start --config FILE --confirm-plan-digest DIGEST [options]
                                 Perform idempotent first-time appliance setup
-  reconcile-first-run --note TEXT
-                                Acknowledge a manually repaired first-run journal before resuming
-  abandon-first-run             Give up an unfinished first run whose storage was never created
+  reconcile-first-start --note TEXT
+                                Acknowledge a manually repaired first-start journal before resuming
+  abandon-first-start           Give up an unfinished first start whose storage was never created
   account apply --username NAME [options]
                                 Create or update one Authentik account
   account disable NAME          Disable one managed account without deleting it
-  status                        Report first-run, storage, identity, and Managed Services V2 status
+  status                        Report first-start, storage, identity, and Managed Services V2 status
 `
 
 // usageError is a command-line mistake, reported with exit status 2.
@@ -166,7 +166,7 @@ func (s *Setup) dispatch(args []string, stdout, stderr io.Writer) (any, error) {
 		if _, err := parseFlags(newFlagSet(command, stderr), rest, 0); err != nil {
 			return nil, err
 		}
-		return nil, s.rejectCompletedFirstRun()
+		return nil, s.rejectCompletedFirstStart()
 	case "prepare-first-login":
 		if _, err := parseFlags(newFlagSet(command, stderr), rest, 0); err != nil {
 			return nil, err
@@ -195,8 +195,8 @@ func (s *Setup) dispatch(args []string, stdout, stderr io.Writer) (any, error) {
 			return nil, err
 		}
 		return s.createFirstStartPlanFromStdin(*config)
-	case "first-run":
-		return s.firstRunCommand(rest, stderr)
+	case "first-start":
+		return s.firstStartCommand(rest, stderr)
 	case "run-first-start-job":
 		fs := newFlagSet(command, stderr)
 		requestFile := fs.String("request-file", "", "")
@@ -208,7 +208,7 @@ func (s *Setup) dispatch(args []string, stdout, stderr io.Writer) (any, error) {
 			return nil, &usageError{strings.ReplaceAll(err.Error(), "\n", "; ")}
 		}
 		return s.RunFirstStartJob(*requestFile, *passwordFile)
-	case "reconcile-first-run":
+	case "reconcile-first-start":
 		fs := newFlagSet(command, stderr)
 		note := fs.String("note", "", "Operator recovery note recorded in the journal")
 		if _, err := parseFlags(fs, rest, 0); err != nil {
@@ -218,18 +218,18 @@ func (s *Setup) dispatch(args []string, stdout, stderr io.Writer) (any, error) {
 			return nil, err
 		}
 		var result reconcileResult
-		err := s.Acquire("reconcile-first-run", []string{"first-start", "state"}, false, func() (err error) {
-			result, err = s.reconcileFirstRun(*note)
+		err := s.Acquire("reconcile-first-start", []string{"first-start", "state"}, false, func() (err error) {
+			result, err = s.reconcileFirstStart(*note)
 			return err
 		})
 		return result, err
-	case "abandon-first-run":
+	case "abandon-first-start":
 		if _, err := parseFlags(newFlagSet(command, stderr), rest, 0); err != nil {
 			return nil, err
 		}
 		var status *firstStartStatus
 		err := s.Acquire(command, OperationClasses, false, func() (err error) {
-			status, err = s.abandonFirstRun()
+			status, err = s.abandonFirstStart()
 			return err
 		})
 		return status, err
@@ -246,9 +246,9 @@ func (s *Setup) dispatch(args []string, stdout, stderr io.Writer) (any, error) {
 	return nil, &usageError{fmt.Sprintf("argument command: invalid choice: %s", strconv.Quote(command))}
 }
 
-func (s *Setup) firstRunCommand(args []string, stderr io.Writer) (any, error) {
-	fs := newFlagSet("first-run", stderr)
-	run := FirstRunArgs{CreateDatabase: true, EncryptStorage: s.Cfg.ZFSEncryption}
+func (s *Setup) firstStartCommand(args []string, stderr io.Writer) (any, error) {
+	fs := newFlagSet("first-start", stderr)
+	run := FirstStartArgs{CreateDatabase: true, EncryptStorage: s.Cfg.ZFSEncryption}
 	var devices stringList
 	var secretPayload bool
 	fs.StringVar(&run.Config, "config", "", "Setup JSON file")
@@ -289,7 +289,7 @@ func (s *Setup) firstRunCommand(args []string, stderr io.Writer) (any, error) {
 		defer secrets.Administrator.Password.Destroy()
 		run.KeepassPassword, run.Administrator = &secrets.KeePass, &secrets.Administrator
 	}
-	return s.FirstRun(run)
+	return s.FirstStart(run)
 }
 
 func (s *Setup) accountCommand(args []string, stderr io.Writer) (any, error) {
@@ -387,14 +387,14 @@ func (s *Setup) createFirstStartPlan(configPath string, request planRequest) (fi
 			return err
 		}
 		if _, err := os.Lstat(s.Cfg.StatePath); err == nil || (view != nil && view.Status != "cancelled") {
-			return setupErrorf("First-run already started; recover the original plan instead of creating another")
+			return setupErrorf("First-start already started; recover the original plan instead of creating another")
 		}
 		switch info, err := os.Lstat(configPath); {
 		case errors.Is(err, fs.ErrNotExist):
 		case err != nil:
 			return err
 		case !info.Mode().IsRegular():
-			return setupErrorf("The first-run configuration is not a regular file; change it where it is managed")
+			return setupErrorf("The first-start configuration is not a regular file; change it where it is managed")
 		default:
 			existing, err := s.readConfigSource(configPath)
 			if err != nil {

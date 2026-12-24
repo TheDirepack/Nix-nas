@@ -24,7 +24,7 @@ modules/       NixOS options, implementation fragments, internal registries
 services/      policy data shared between processes: identity headers and shared Caddy rules
 go/            the control plane: every nas-* command and its proofs
 cockpit/       Cockpit page (React, PatternFly)
-setup/         first-run wizard and example setup files
+setup/         first-start wizard and example setup files
 web/           unlock page and the notice of a locked NAS
 schemas/       JSON schemas; managed-services-v3.schema.json is the V2 contract
 scripts/       validation, packaging, update, and VM tooling

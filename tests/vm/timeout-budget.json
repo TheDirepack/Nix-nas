@@ -6,8 +6,8 @@
   "timeouts": {
     "secretActivation": 600,
     "secretActivationRollback": 1200,
-    "firstRun": 1560,
-    "encryptedFirstRun": 2040,
+    "firstStart": 1560,
+    "encryptedFirstStart": 2040,
     "browserAuthorization": 900,
     "protectedRestartBrowser": 1200,
     "setupRebootLifecycle": 1800,
@@ -36,12 +36,12 @@
       ]
     },
     {
-      "id": "first-run",
+      "id": "first-start",
       "label": "Run the complete first-time setup GUI",
       "ordinaryWaits": 0,
       "fixedSeconds": 60,
       "timeoutKeys": [
-        "firstRun"
+        "firstStart"
       ]
     },
     {
@@ -60,7 +60,7 @@
     },
     {
       "id": "protected-services",
-      "label": "Verify first-run protected services and account population",
+      "label": "Verify first-start protected services and account population",
       "ordinaryWaits": 9,
       "fixedSeconds": 120,
       "timeoutKeys": []
@@ -170,12 +170,12 @@
       "timeoutKeys": []
     },
     {
-      "id": "encrypted-first-run",
+      "id": "encrypted-first-start",
       "label": "Run first-time setup through the encrypted-ZFS path",
       "ordinaryWaits": 1,
       "fixedSeconds": 120,
       "timeoutKeys": [
-        "encryptedFirstRun"
+        "encryptedFirstStart"
       ]
     },
     {

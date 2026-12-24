@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/firststartrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/storageplanrule"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
 	"github.com/TheDirepack/Nix-nas/go/internal/setuprule"
@@ -57,11 +57,11 @@ func TestReviewedStorageIdentityIsBoundToThePlanDigest(t *testing.T) {
 	if after, _ := s.configurationDigest(config); !after.Equal(configuration) {
 		t.Fatal("the recorded configuration must not depend on the disk behind the path")
 	}
-	args := FirstRunArgs{ConfirmStorageDevice: []string{"/dev/vdb"}, AllowDestructiveStorage: true}
-	if _, err := s.approveStorage(current.Storage.Devices, storageCheck{observed: firststartrule.Observe(confirmed.Storage.Devices)}, true, args, false); err == nil {
+	args := FirstStartArgs{ConfirmStorageDevice: []string{"/dev/vdb"}, AllowDestructiveStorage: true}
+	if _, err := s.approveStorage(current.Storage.Devices, storageCheck{observed: storageplanrule.Observe(confirmed.Storage.Devices)}, true, args, false); err == nil {
 		t.Fatal("a stale snapshot matched the replacement review")
 	}
-	approved, err := s.approveStorage(current.Storage.Devices, storageCheck{observed: firststartrule.Observe(current.Storage.Devices)}, true, args, false)
+	approved, err := s.approveStorage(current.Storage.Devices, storageCheck{observed: storageplanrule.Observe(current.Storage.Devices)}, true, args, false)
 	mustOK(t, err)
 	if len(approved.Devices()) != 1 || approved.Devices()[0].DiskSeq != "99" {
 		t.Fatalf("approved %+v", approved.Devices())

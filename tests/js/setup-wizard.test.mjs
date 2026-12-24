@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 
 const wizard = async (name) =>
-  readFile(new URL(`../../setup/first-run-wizard/${name}`, import.meta.url), "utf8");
+  readFile(new URL(`../../setup/first-start-wizard/${name}`, import.meta.url), "utf8");
 
 test("wizard shell references only relative, locally served assets", async () => {
   const html = await wizard("index.html");
-  assert.match(html, /src="\.\/first-run-wizard\.js"/);
-  assert.match(html, /href="\.\/first-run-wizard\.css"/);
+  assert.match(html, /src="\.\/first-start-wizard\.js"/);
+  assert.match(html, /href="\.\/first-start-wizard\.css"/);
   assert.doesNotMatch(html, /https?:\/\//, "wizard shell must not depend on CDN assets");
 });
 

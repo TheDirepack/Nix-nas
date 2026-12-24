@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/firstrunrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/firststartrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
@@ -83,7 +83,7 @@ func (s *Setup) oneAccount(args AccountApplyArgs) (accountApplyResult, error) {
 	if err != nil {
 		return accountApplyResult{}, setupErrorf("Account username is unsafe: %v", err)
 	}
-	if !firstrunrule.AccountOK(username.String()) {
+	if !firststartrule.AccountOK(username.String()) {
 		return accountApplyResult{}, setupErrorf("%s is Authentik's bootstrap account or reserved for the appliance and is not managed by nas-setup", username)
 	}
 	explicit := make([]Group, 0, len(args.Groups))
