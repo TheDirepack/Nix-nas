@@ -18,6 +18,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/peercred"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
@@ -42,22 +43,11 @@ func (a *App) defaultPolicy() PeerPolicy {
 }
 
 func peerCredential(conn net.Conn) PeerCredential {
-	unixConn, ok := conn.(*net.UnixConn)
+	uid, ok := peercred.UID(conn)
 	if !ok {
 		return PeerCredential{}
 	}
-	raw, err := unixConn.SyscallConn()
-	if err != nil {
-		return PeerCredential{}
-	}
-	var credentials *unix.Ucred
-	var sockErr error
-	if err := raw.Control(func(fd uintptr) {
-		credentials, sockErr = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
-	}); err != nil || sockErr != nil || credentials == nil {
-		return PeerCredential{}
-	}
-	return NewPeerCredential(credentials.Uid)
+	return NewPeerCredential(uid)
 }
 
 // gatedListener drops unauthorized peers without a response, bounds the

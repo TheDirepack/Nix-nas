@@ -89,6 +89,7 @@ FLOORS = {
     "internal/nassetup": 80.0,
     "internal/naslog": 85.0,
     "internal/nassecrets": 75.0,
+    "internal/peercred": 80.0,
     "internal/opjournal": 85.0,
     "internal/opjournalrule": 100.0,
     "internal/oplock": 78.0,

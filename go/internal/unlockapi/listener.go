@@ -5,8 +5,9 @@ package unlockapi
 import (
 	"net"
 	"sync"
-	"syscall"
 	"time"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/peercred"
 )
 
 // MaxConnections bounds the open connections of one listener.
@@ -114,28 +115,6 @@ func NewPeerListener(l net.Listener, allowed map[uint32]bool) (res *PeerListener
 	res = &PeerListener{Listener: l, Allowed: allowed, open: newConnectionCount()}
 	// @ fold res.Mem()
 	return res
-}
-
-// @ trusted
-// @ ensures ok ==> c != nil
-// @ decreases _
-func peerUID(c net.Conn) (uid uint32, ok bool) {
-	uc, ok := c.(*net.UnixConn)
-	if !ok {
-		return 0, false
-	}
-	raw, err := uc.SyscallConn()
-	if err != nil {
-		return 0, false
-	}
-	var cred *syscall.Ucred
-	var serr error
-	if err := raw.Control(func(fd uintptr) {
-		cred, serr = syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED) // #nosec -- fd fits int
-	}); err != nil || serr != nil {
-		return 0, false
-	}
-	return cred.Uid, true
 }
 
 type gatedConn struct {
@@ -257,7 +236,7 @@ func (l *PeerListener) Accept() (res net.Conn, err error) {
 			// @ fold l.Mem()
 			return nil, err
 		}
-		uid, ok := peerUID(c)
+		uid, ok := peercred.UID(c)
 		if !ok || !l.Allowed[uid] {
 			_ = c.Close()
 			continue

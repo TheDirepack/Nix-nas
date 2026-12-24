@@ -40,7 +40,7 @@ Go tests are beside their package. Python tests in `tests/test_*.py` run the bui
 | `nas-alertmanager-ntfy-config` | | Configuration of the alert bridge |
 | `nas-v2` | `v2spec`, `v2store`, `v2apply`, `v2request` | Managed Services V2, see below |
 
-Packages for all commands: `nascommon`, `naslog` (removes secrets from messages), `privfile` (reads private files), `hostfs` and `syspath` (paths and descriptors), `cmdexec` (starts programs), `secret`, `lineio` and `hardening` (secret input), `outcome` (a change that is in effect although a later step failed).
+Packages for all commands: `nascommon`, `naslog` (removes secrets from messages), `privfile` (reads private files), `peercred` (the user at the other end of a socket), `hostfs` and `syspath` (paths and descriptors), `cmdexec` (starts programs), `secret`, `lineio` and `hardening` (secret input), `outcome` (a change that is in effect although a later step failed).
 
 ## Verified rules (`go/internal/*rule`, `v2policy`, `v2service`)
 
