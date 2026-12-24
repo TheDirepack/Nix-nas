@@ -1210,6 +1210,9 @@ for unit in restic-backups-nas-boot-system.service nas-backup-restore-verify.ser
     fail "$unit failed"
   }
 done
+restic-nas-boot-system dump latest /var/lib/nas-backup/staging/recovery-set.json >/tmp/nas-recovery-set.json
+jq -e '.host.id != "" and .system.desiredRevision != "" and (.parts | length >= 4 and all(.digest != ""))' \
+  /tmp/nas-recovery-set.json >/dev/null || { cat /tmp/nas-recovery-set.json >&2; fail "the backup does not describe itself"; }
 [[ ! -e /var/lib/nas-backup/restore-verify ]] || fail "restore verification left the restored files behind"
 nas-backup-status status >/tmp/nas-backup-status.json
 jq -e '.enabled == true and .lastBackup.result == "success" and .lastRestoreVerification.result == "success"' \

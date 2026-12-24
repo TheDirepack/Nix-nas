@@ -334,7 +334,7 @@ func TestCoordinationUsesParentProofOrApplianceLock(t *testing.T) {
 	ran := 0
 	none := func(string) (string, bool) { return "", false }
 
-	mustNotFail(t, coordinated(none, "state-export", func() error {
+	mustNotFail(t, coordinated(none, "state-export", oplock.Options{}, func() error {
 		ran++
 		state, err := oplock.OperationState()
 		if err != nil || !reflect.DeepEqual(state.BusyClasses, []string{"appliance"}) {
@@ -347,9 +347,9 @@ func TestCoordinationUsesParentProofOrApplianceLock(t *testing.T) {
 	mustNotFail(t, err)
 	defer holder.Release()
 	token := func(string) (string, bool) { return holder.Active.CoordinationToken, true }
-	mustNotFail(t, coordinated(token, "state-restore", func() error { ran++; return nil }))
+	mustNotFail(t, coordinated(token, "state-restore", oplock.Options{}, func() error { ran++; return nil }))
 	forged := func(string) (string, bool) { return "00000000000000000000000000000000", true }
-	err = coordinated(forged, "state-export", func() error { t.Fatal("ran with a forged proof"); return nil })
+	err = coordinated(forged, "state-export", oplock.Options{}, func() error { t.Fatal("ran with a forged proof"); return nil })
 	if err == nil {
 		t.Fatal("forged coordination proof accepted")
 	}
@@ -402,4 +402,30 @@ func TestRecoveryAndPruningCommandsHoldApplianceLock(t *testing.T) {
 func sameJSON(left, right string) bool {
 	var a, b any
 	return json.Unmarshal([]byte(left), &a) == nil && json.Unmarshal([]byte(right), &b) == nil && reflect.DeepEqual(a, b)
+}
+
+func TestExportWaitsOnlyWhenAsked(t *testing.T) {
+	root := useOperationRoot(t)
+	t.Setenv(oplock.CoordinationTokenEnv, "")
+	f := newFixture(t, "")
+	registry := registryJSON(t, pathSpec("live", f.write("live", "x", 0o640), false, false, "0640"))
+	env := func(key string) (string, bool) {
+		value, ok := map[string]string{
+			"NAS_STATE_RUNTIME_ROOT": f.cfg.RuntimeRoot, "NAS_STATE_ALLOW_UNPRIVILEGED": "1",
+			"NAS_STATE_SIGNING_KEY": f.cfg.SigningKeyPath, "NAS_STATE_REGISTRY_JSON": registry, "NAS_STATE_EXPORT_QUIESCE": "0",
+		}[key]
+		return value, ok
+	}
+	lock, err := os.OpenFile(filepath.Join(root, oplock.LockPathName), os.O_RDWR|os.O_CREATE, 0o660)
+	mustNotFail(t, err)
+	mustNotFail(t, unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB))
+	bundle := f.path("bundle.tar.gz")
+	var stdout, stderr bytes.Buffer
+	if code := Run([]string{"export", bundle}, env, &stdout, &stderr); code != 1 {
+		t.Fatalf("export beside another operation: %d %s", code, &stderr)
+	}
+	time.AfterFunc(100*time.Millisecond, func() { _ = lock.Close() })
+	if code := Run([]string{"export", "--wait", bundle}, env, &stdout, &stderr); code != 0 {
+		t.Fatalf("export --wait: %d %s", code, &stderr)
+	}
 }

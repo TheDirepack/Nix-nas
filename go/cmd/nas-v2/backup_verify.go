@@ -37,6 +37,8 @@ type restoredResource struct {
 type restoreVerification struct {
 	SchemaVersion int                `json:"schemaVersion"`
 	Resources     []restoredResource `json:"resources"`
+	// Notes are differences that a running system explains.
+	Notes []string `json:"notes,omitempty"`
 }
 
 func loadBackupInventory(path string) (backupInventory, error) {
@@ -307,7 +309,7 @@ func (verifier backupRestoreVerifier) verifyResource(ctx context.Context, resour
 	return result, nil
 }
 
-func verifyBackup(ctx context.Context, inventoryPath, restoreRoot, sqlite, pgRestore string, dumps []string) (result restoreVerification, err error) {
+func verifyBackup(ctx context.Context, inventoryPath, restoreRoot, sqlite, pgRestore, recoverySet string, dumps []string) (result restoreVerification, err error) {
 	inventory, err := loadBackupInventory(inventoryPath)
 	if err != nil {
 		return result, err
@@ -327,6 +329,12 @@ func verifyBackup(ctx context.Context, inventoryPath, restoreRoot, sqlite, pgRes
 	}
 	verifier := backupRestoreVerifier{root: root, resolved: resolved, sqlite: sqlite, pgRestore: pgRestore}
 	result = restoreVerification{SchemaVersion: 1, Resources: []restoredResource{}}
+	// First, because a check that opens a database can leave files beside it.
+	if recoverySet != "" {
+		if result.Notes, err = verifier.verifyRecoverySet(recoverySet); err != nil {
+			return result, err
+		}
+	}
 	for _, resource := range resources {
 		entry, err := verifier.verifyResource(ctx, resource)
 		if err != nil {
@@ -344,6 +352,7 @@ func runBackupVerify(ctx context.Context, argv []string, stdout, stderr io.Write
 	root := flags.String("restore-root", "", "restore directory")
 	sqlite := flags.String("sqlite", "", "pinned sqlite3 executable")
 	postgres := flags.String("pg-restore", "", "pinned pg_restore executable")
+	recoverySet := flags.String("recovery-set", "", "restored recovery set to compare with the restored files")
 	var dumps []string
 	flags.Func("dump", "directory with database copies of the appliance (repeatable)", func(value string) error {
 		path, err := backupPath(value, "dump directory")
@@ -361,7 +370,7 @@ func runBackupVerify(ctx context.Context, argv []string, stdout, stderr io.Write
 		}
 		*location = path
 	}
-	result, err := verifyBackup(ctx, *inventory, *root, *sqlite, *postgres, dumps)
+	result, err := verifyBackup(ctx, *inventory, *root, *sqlite, *postgres, *recoverySet, dumps)
 	if err == nil {
 		err = json.NewEncoder(stdout).Encode(result)
 	}

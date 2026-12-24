@@ -15,7 +15,7 @@ const maxEffectiveBytes = 64 << 20
 func run(ctx context.Context, name string, args []string, input io.Reader, stdout, stderr io.Writer) int {
 	switch filepath.Base(name) {
 	case "nas-v2":
-		const usage = "usage: nas-v2 {validate|effective|plan|apply|readiness|platform-probe|firewalld-reconcile|nmstate-reconcile|authentik-blueprint|vm-start|vm-stop|vm-project|vm-validate|source-watches|activation-project|caddy-project|caddy-validate|portal-project|firewall-project|backup-project|backup-prepare|backup-cleanup|backup-verify|podman-networks|apply-budget|seed|session|generation|history|guard|quadlet-project|systemd-project|systemd-attachments|systemd-validate|systemd-reconcile|editor|control} [ARGS]"
+		const usage = "usage: nas-v2 {validate|effective|plan|apply|readiness|platform-probe|firewalld-reconcile|nmstate-reconcile|authentik-blueprint|vm-start|vm-stop|vm-project|vm-validate|source-watches|activation-project|caddy-project|caddy-validate|portal-project|firewall-project|backup-project|backup-prepare|backup-cleanup|backup-recovery-set|backup-verify|podman-networks|apply-budget|seed|session|generation|history|guard|quadlet-project|systemd-project|systemd-attachments|systemd-validate|systemd-reconcile|editor|control} [ARGS]"
 		if len(args) > 0 {
 			switch args[0] {
 			case "validate", "effective", "plan", "compile-snapshot", "validate-snapshot":
@@ -54,6 +54,8 @@ func run(ctx context.Context, name string, args []string, input io.Reader, stdou
 				return runBackupProjection(args[1:], input, stdout, stderr)
 			case "backup-prepare", "backup-cleanup":
 				return runBackupRuntime(ctx, args[0], args[1:], stdout, stderr)
+			case "backup-recovery-set":
+				return runBackupRecoverySet(args[1:], stderr)
 			case "backup-verify":
 				return runBackupVerify(ctx, args[1:], stdout, stderr)
 			case "apply-budget":

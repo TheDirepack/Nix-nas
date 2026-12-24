@@ -27,6 +27,10 @@ CopyParty SQLite databases are staged with online backups instead of copying the
 
 The databases of Authentik and Vaultwarden are dumped the same way before Restic runs, and the dumps are removed after the run.
 
+Each backup also holds a `nas-state` bundle of the control configuration (`control-state.tar.gz`) and a description of itself (`recovery-set.json`): host, version, system generation, revision of the desired state, digests of its parts, and what it does not contain. The restore verification compares the restored parts with these digests. If the bundle or the description cannot be made, the rest is still stored, but the unit fails and names the missing part. The backup waits up to 30 minutes for another operation of the NAS before it gives up on the bundle.
+
+The [Recovery runbook](../reference/project-RECOVERY.md#the-recovery-set) lists what you need after which failure and how much can be lost.
+
 #### Leftovers of an interrupted run
 
 An application with `consistency: zfs-snapshot` is copied from a temporary snapshot named `nas-v2-restic-<time>-<process>`. The run writes the name to `/var/lib/nas-backup/runtime-state.json` before it takes the snapshot, so the next run removes it even after a power cut. If that file was lost, the next run finds such snapshots by their name on the datasets that an application lists for snapshot backups, and removes them. It never touches a snapshot with another name, another dataset or a replica.

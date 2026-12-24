@@ -45,8 +45,8 @@ type commandSpec struct {
 }
 
 var commands = map[string]commandSpec{
-	"export": {"usage: nas-state export [-h] [--include-sensitive] output\n", []string{"output"},
-		map[string]string{"--include-sensitive": "bool"}, nil},
+	"export": {"usage: nas-state export [-h] [--include-sensitive] [--wait] output\n", []string{"output"},
+		map[string]string{"--include-sensitive": "bool", "--wait": "bool"}, nil},
 	"validate": {"usage: nas-state validate [-h] bundle\n", []string{"bundle"}, nil, nil},
 	"diff":     {"usage: nas-state diff [-h] [--json] bundle\n", []string{"bundle"}, map[string]string{"--json": "bool"}, nil},
 	"restore": {
@@ -154,18 +154,18 @@ func printJSON(stdout io.Writer, value any) error {
 
 // coordinated runs fn under the appliance operation lock, or on a valid
 // parent coordination token.
-func coordinated(getenv Getenv, action string, fn func() error) error {
+func coordinated(getenv Getenv, action string, options oplock.Options, fn func() error) error {
 	if token, _ := getenv(oplock.CoordinationTokenEnv); token != "" {
 		if err := oplock.ValidateCoordinationToken(token, []string{"appliance"}); err != nil {
 			return err
 		}
 		return fn()
 	}
-	return locked(action, fn)
+	return locked(action, options, fn)
 }
 
-func locked(action string, fn func() error) error {
-	return oplock.WithOperation(action, []string{"appliance"}, oplock.Options{}, func(oplock.ActiveOperation) error { return fn() })
+func locked(action string, options oplock.Options, fn func() error) error {
+	return oplock.WithOperation(action, []string{"appliance"}, options, func(oplock.ActiveOperation) error { return fn() })
 }
 
 // Run is the nas-state command line.
@@ -210,7 +210,9 @@ func execute(m *Manager, parsed *parsedArgs, getenv Getenv, stdout io.Writer) (i
 	switch parsed.command {
 	case "export":
 		var manifest *Manifest
-		err := coordinated(getenv, "state-export", func() (err error) {
+		// The nightly backup waits its turn instead of failing beside another operation.
+		options := oplock.Options{Blocking: parsed.flags["--wait"]}
+		err := coordinated(getenv, "state-export", options, func() (err error) {
 			manifest, err = m.exportBundle(parsed.positional[0], parsed.flags["--include-sensitive"], nil)
 			return err
 		})
@@ -256,7 +258,7 @@ func execute(m *Manager, parsed *parsedArgs, getenv Getenv, stdout io.Writer) (i
 			AllowNetworkDisconnect: parsed.flags["--allow-network-disconnect"],
 		}
 		var result RestoreResult
-		err := coordinated(getenv, "state-restore", func() (err error) {
+		err := coordinated(getenv, "state-restore", oplock.Options{}, func() (err error) {
 			result, err = m.restoreBundle(parsed.positional[0], options)
 			return err
 		})
@@ -266,7 +268,7 @@ func execute(m *Manager, parsed *parsedArgs, getenv Getenv, stdout io.Writer) (i
 		return 0, printJSON(stdout, result)
 	case "acknowledge-recovery":
 		var result AckResult
-		err := locked("state-recovery-acknowledge", func() (err error) {
+		err := locked("state-recovery-acknowledge", oplock.Options{}, func() (err error) {
 			result, err = m.acknowledgeRestoreRecovery(parsed.values["--restore-id"], parsed.values["--confirm-host"])
 			return err
 		})
@@ -282,7 +284,7 @@ func execute(m *Manager, parsed *parsedArgs, getenv Getenv, stdout io.Writer) (i
 		return 0, printJSON(stdout, result)
 	case "prune-rollbacks":
 		var result pruneReport
-		err := locked("state-prune-rollbacks", func() error {
+		err := locked("state-prune-rollbacks", oplock.Options{}, func() error {
 			var err error
 			if result.Before, err = m.rollbackInventory(); err != nil {
 				return err

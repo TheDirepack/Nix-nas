@@ -69,7 +69,7 @@ These packages take facts and return a decision. They do no I/O. Another package
 | `systemd_*.go`, `quadlet_projection.go`, `python_projection.go`, `compose_*.go`, `libvirt*.go`, `session*.go` | One runtime each |
 | `network_projection.go`, `podman_network.go`, `firewall.go`, `nmstate.go`, `platform_probe.go` | Networks, firewall and devices |
 | `caddy.go`, `portal.go`, `blueprint*.go` | Routes, start page and Authentik objects |
-| `backup_*.go` | Backup list, preparation, clean-up and check |
+| `backup_*.go` | Backup list, preparation, clean-up, recovery set and check |
 
 `v2spec` parses, validates and normalizes the documents; `v2store` reads and replaces the files under a lock.
 

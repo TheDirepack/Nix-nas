@@ -83,6 +83,8 @@ let
   '';
 
   backupInventoryCopy = "${backupStage}/applications.json";
+  controlStateBundle = "${backupStage}/control-state.tar.gz";
+  recoverySet = "${backupStage}/recovery-set.json";
   backupFailures = "${backupStage}/failures";
   # A recording that fails must not change the result of the run, but the status
   # then knows nothing about that run.
@@ -156,8 +158,8 @@ let
   ]
   ++ lib.optional cfg.syncthing.enable syncthingConfigDir
   ++ lib.optional (cfg.secrets.keepassKeyFile != null) cfg.secrets.keepassKeyFile
-  # The restore check compares the backup with its own list of applications.
-  ++ [ backupInventoryCopy ]
+  # The restore check compares the backup with its own lists.
+  ++ [ backupInventoryCopy controlStateBundle recoverySet ]
   ++ map (dump: dump.artifact) databaseDumps;
 
   syncoidArgs =
@@ -316,6 +318,26 @@ in
             --zfs ${pkgs.zfs}/bin/zfs \
             --systemctl ${pkgs.systemd}/bin/systemctl \
             || echo "Application data; see the messages above" >> ${lib.escapeShellArg backupFailures}
+
+          # The desired state is also in the encrypted dataset, which a new host
+          # cannot open at first. Another operation may hold the lock.
+          rm -f ${lib.escapeShellArg controlStateBundle}
+          { ${pkgs.coreutils}/bin/timeout 30m ${nasInternal.nasState}/bin/nas-state export --wait --include-sensitive ${lib.escapeShellArg controlStateBundle} \
+              | ${pkgs.jq}/bin/jq -e .complete >/dev/null \
+            && ${nasInternal.nasState}/bin/nas-state validate ${lib.escapeShellArg controlStateBundle} >/dev/null; } \
+            || echo "The control state (nas-state)" >> ${lib.escapeShellArg backupFailures}
+          rm -f ${lib.escapeShellArg recoverySet}
+          ${nasInternal.nasV2}/bin/nas-v2 backup-recovery-set \
+            --output ${lib.escapeShellArg recoverySet} \
+            --inventory ${lib.escapeShellArg v2BackupInventory} \
+            --state ${lib.escapeShellArg v2BackupRuntimeState} \
+            --host-name ${lib.escapeShellArg config.networking.hostName} \
+            --host-id ${lib.escapeShellArg (toString config.networking.hostId)} \
+            --version ${lib.escapeShellArg (lib.removeSuffix "\n" (builtins.readFile ../../../VERSION))} \
+            --part ${lib.escapeShellArg "control-state=${controlStateBundle}"} \
+            ${lib.concatMapStringsSep " " (dump: "--part ${lib.escapeShellArg "${baseNameOf dump.artifact}=${dump.artifact}"}") databaseDumps} \
+            --live ${lib.escapeShellArg "keepass-database=${cfg.secrets.keepassDatabase}"} \
+            || echo "The recovery set; see the messages above" >> ${lib.escapeShellArg backupFailures}
         '';
         backupCleanupCommand = ''
           #!${pkgs.runtimeShell}
@@ -443,6 +465,7 @@ in
         ${nasInternal.nasV2}/bin/nas-v2 backup-verify \
           --inventory "$restore_root"${lib.escapeShellArg backupInventoryCopy} \
           --restore-root "$restore_root" \
+          --recovery-set "$restore_root"${lib.escapeShellArg recoverySet} \
           ${lib.concatMapStringsSep " " (dump: "--dump ${lib.escapeShellArg dump.artifact}") databaseDumps} \
           --sqlite ${pkgs.sqlite}/bin/sqlite3 \
           --pg-restore ${config.services.postgresql.package}/bin/pg_restore
