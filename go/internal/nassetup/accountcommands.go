@@ -3,11 +3,11 @@ package nassetup
 import (
 	"bytes"
 	"encoding/json"
-	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/firstrunrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/secret"
 	"github.com/TheDirepack/Nix-nas/go/internal/setupconfig"
@@ -58,6 +58,26 @@ type accountApplyResult struct {
 	ShareDirectories []string        `json:"shareDirectories"`
 }
 
+func rolesOf(groups []Group) identityrule.Roles {
+	return identityrule.Roles{
+		Admin: hasGroup(groups, roleAdmin), User: hasGroup(groups, roleUser),
+		Guest: hasGroup(groups, roleGuest), Disabled: hasGroup(groups, roleDisabled),
+	}
+}
+
+func groupsOf(roles identityrule.Roles) []any {
+	var groups []any
+	for _, role := range []struct {
+		granted bool
+		group   Group
+	}{{roles.Admin, roleAdmin}, {roles.User, roleUser}, {roles.Guest, roleGuest}, {roles.Disabled, roleDisabled}} {
+		if role.granted {
+			groups = append(groups, role.group.String())
+		}
+	}
+	return groups
+}
+
 func (s *Setup) oneAccount(args AccountApplyArgs) (accountApplyResult, error) {
 	username, err := NewUsername(args.Username)
 	if err != nil {
@@ -72,6 +92,9 @@ func (s *Setup) oneAccount(args AccountApplyArgs) (accountApplyResult, error) {
 		if err != nil {
 			return accountApplyResult{}, setupErrorf("--group %q: %v", name, err)
 		}
+		if !nascommon.ReservedGroups().Has(name) {
+			return accountApplyResult{}, setupErrorf("--group %s is not an identity role; assign application.<service>.<capability> groups in Authentik after V2 reconciliation", name)
+		}
 		explicit = append(explicit, group)
 	}
 	release, err := s.maintainedSudoAuthorization()
@@ -83,37 +106,34 @@ func (s *Setup) oneAccount(args AccountApplyArgs) (accountApplyResult, error) {
 	if err != nil {
 		return accountApplyResult{}, err
 	}
-	if current == nil && args.Active != nil && !*args.Active {
+	var known, wasActive bool
+	var held identityrule.Roles
+	if current != nil {
+		known, wasActive = true, current.Active
+		held = rolesOf(current.Groups)
+	}
+	roles, active, verdict := identityrule.Assign(known, wasActive, held, identityrule.RoleChange{
+		Named: len(explicit) > 0, Roles: rolesOf(explicit), Administrator: args.Administrator,
+		Enable: args.Active != nil && *args.Active, Disable: args.Active != nil && !*args.Active,
+	})
+	switch verdict {
+	case identityrule.RolesAssigned:
+		// The code after the switch applies the roles.
+	case identityrule.RolesNoAccount:
 		return accountApplyResult{}, setupErrorf("%s has no account to disable", username)
+	case identityrule.RolesConflict:
+		return accountApplyResult{}, setupErrorf("Do not combine --disabled with --group or --administrator")
+	case identityrule.RolesMarker:
+		return accountApplyResult{}, setupErrorf("%s is not a role; use --disabled", nascommon.DisabledGroup)
+	case identityrule.RolesInactive:
+		return accountApplyResult{}, setupErrorf("%s is disabled. Combine the change with --enabled", username)
+	case identityrule.RolesUnknown:
+		return accountApplyResult{}, setupErrorf("%s was disabled, which removed its roles. Combine --enabled with --group or --administrator", username)
 	}
-	var groups []Group
-	switch {
-	case len(explicit) > 0:
-		groups = explicit
-	case current != nil:
-		groups = append(groups, current.Groups...)
-	default:
-		groups = []Group{roleUser}
-	}
-	if args.Active != nil && !*args.Active {
-		if len(explicit) > 0 || args.Administrator {
-			return accountApplyResult{}, setupErrorf("Do not combine --disabled with --group or --administrator")
-		}
-		groups = []Group{roleDisabled}
-	} else if args.Administrator && !hasGroup(groups, roleAdmin) {
-		groups = append(groups, roleAdmin)
-	}
-	if args.Active != nil && *args.Active {
-		// Disabling removed the roles, so the earlier role is not known here.
-		groups = slices.DeleteFunc(groups, func(group Group) bool { return group == roleDisabled })
-		if len(groups) == 0 {
-			return accountApplyResult{}, setupErrorf("%s was disabled, which removed its roles. Combine --enabled with --group or --administrator", username)
-		}
-	}
-	name, email, active := username.String(), username.String()+"@invalid.local", true
+	name, email := username.String(), username.String()+"@invalid.local"
 	attributes := map[string]any{}
 	if current != nil {
-		name, email, active = current.Name, current.Email, current.Active
+		name, email = current.Name, current.Email
 		for key, raw := range current.Attributes {
 			value, err := nascommon.JSONLoads(string(raw))
 			if err != nil {
@@ -128,16 +148,9 @@ func (s *Setup) oneAccount(args AccountApplyArgs) (accountApplyResult, error) {
 	if args.Email != "" {
 		email = args.Email
 	}
-	if args.Active != nil {
-		active = *args.Active
-	}
-	rawGroups := make([]any, len(groups))
-	for i, group := range groups {
-		rawGroups[i] = group.String()
-	}
 	normalized, err := setupconfig.NormalizeAccount(map[string]any{
 		"username": username.String(), "name": name, "email": email, "active": active,
-		"groups": rawGroups, "attributes": attributes,
+		"groups": groupsOf(roles), "attributes": attributes,
 	}, 0)
 	if err != nil {
 		return accountApplyResult{}, err

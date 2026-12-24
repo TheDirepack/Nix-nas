@@ -210,6 +210,29 @@ func TestAccountApplyDisabledCollapsesRolesAndRejectsCombinations(t *testing.T) 
 	}
 }
 
+func TestADisabledAccountGetsNoRoleBeforeItIsEnabled(t *testing.T) {
+	s, runner, _ := newTestSetup(t)
+	accountHost(runner, `{"username":"alice","name":"Alice","email":"a@example.test","active":false,"groups":["nas_disabled"],"attributes":{}}`)
+	for wanted, arguments := range map[string][]string{
+		"--enabled":            {"--group", "nas_users"},
+		"alice is disabled":    {"--administrator"},
+		"use --disabled":       {"--group", "nas_disabled"},
+		"removed its roles":    {"--enabled"},
+		"not an identity role": {"--group", "application.files.use"},
+	} {
+		code, _, stderr := runCLI(t, s, "", append([]string{"account", "apply", "--username", "alice"}, arguments...)...)
+		if code != 1 || !strings.Contains(stderr, wanted) || runner.findLine("apply-accounts") != nil {
+			t.Errorf("%v: %d %s", arguments, code, stderr)
+		}
+	}
+	if code, _, stderr := runCLI(t, s, "", "account", "apply", "--username", "alice", "--name", "Al"); code != 0 {
+		t.Fatal(stderr)
+	}
+	if account, _ := sentAccount(t, runner); account["active"] != false || account["groups"].([]any)[0] != "nas_disabled" {
+		t.Fatalf("a new name enabled the account: %v", account)
+	}
+}
+
 func TestAccountDisablePreservesUnknownFieldsAndDisablesTheAccount(t *testing.T) {
 	s, runner, _ := newTestSetup(t)
 	accountHost(runner, `{"username":"alice","name":"Alice","email":"a@example.test","active":true,"groups":["nas_users"],"attributes":{},"pk":7}`)
