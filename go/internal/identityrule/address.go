@@ -77,13 +77,22 @@ ghost
 decreases
 pure func schemeSpec(s string) bool { return s == tcpScheme || s == quicScheme }
 
-// dialSpec holds when s is a TCP or QUIC URL whose host is exactly s[from:to].
+// portSpec holds when nothing, or ":" and decimal digits, follow at.
+ghost
+requires 0 <= at && at <= len(s)
+decreases
+pure func portSpec(s string, at int) bool {
+	return at == len(s) || (s[at] == ':' && at+1 < len(s) && forall i int :: { s[i] } at < i && i < len(s) ==> digitSpec(s[i]))
+}
+
+// dialSpec holds when s is a TCP or QUIC URL whose host is exactly s[from:to]
+// and that has nothing but an optional port after it.
 ghost
 decreases
 pure func dialSpec(s string, from, to, a, b, c int) bool {
 	return 0 < from && from < to && to <= len(s) &&
-		((s[from-1] == '[' && schemeSpec(s[:from-1]) && to < len(s) && s[to] == ']' && v6Spec(s, from, to)) ||
-		(schemeSpec(s[:from]) && (to == len(s) || s[to] == ':') && (v4Spec(s, from, to, a, b, c) || dnsSpec(s, from, to, a))))
+		((s[from-1] == '[' && schemeSpec(s[:from-1]) && to < len(s) && s[to] == ']' && portSpec(s, to+1) && v6Spec(s, from, to)) ||
+		(schemeSpec(s[:from]) && portSpec(s, to) && (v4Spec(s, from, to, a, b, c) || dnsSpec(s, from, to, a))))
 }
 @*/
 
@@ -261,8 +270,7 @@ func DialAddress(s string) (ok bool /*@, ghost from int, ghost to int, ghost a i
 // optionalPort accepts an empty rest or ":" and a port.
 //
 // @ requires 0 <= at && at <= len(s)
-// @ ensures ok && at < len(s) ==> s[at] == ':' && at+1 < len(s)
-// @ ensures ok ==> forall i int :: { s[i] } at < i && i < len(s) ==> digitSpec(s[i])
+// @ ensures ok ==> portSpec(s, at)
 // @ decreases
 func optionalPort(s string, at int) (ok bool) {
 	if at == len(s) {

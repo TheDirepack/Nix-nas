@@ -26,3 +26,6 @@ check_mutation sink '/^func Lines/,/^}/ s/grow(out, 1), '"'"'\\n'"'"')/grow(out,
 check_mutation sink '/^func DiscloseToStdout/,/^}/ s/^\tzero(out)$//' 'out[i] == 0' 'Assert might fail'
 check_mutation sink '/^func InstallPrivateFile/,/^}/ s/unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)/unix.O_NONBLOCK|unix.O_CLOEXEC, 0)/' 'unix.OpenFlags(fd) ==' 'Assert might fail'
 check_mutation sink 's/if stat.Mode\&0o777 != 0o700 || int(stat.Uid) != uid {/if int(stat.Uid) != uid {/' 'stat.Mode&0o777 == 0o700' 'Assert might fail'
+check_mutation verifier '/^func (v Verifier) Matches/,/^}/ s/v.Algorithm != VerifierAlgorithm || //' 'v.Algorithm != VerifierAlgorithm ==> !ok'
+check_mutation validate '/^func NewAPIToken/,/^}/ s/len(b) < 20/len(b) < 19/' '20 <= len(s.View())'
+check_mutation validate '/^func NewNtfyTopic/,/^}/ s/len(b) > 128/len(b) > 129/' 'len(s.View()) <= 128'

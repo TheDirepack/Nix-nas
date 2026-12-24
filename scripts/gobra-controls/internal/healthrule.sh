@@ -5,3 +5,4 @@ check_mutation healthrule '/^func Area/,/^}/ s/return Unknown/return OK/' 'len(a
 check_mutation unit '/^func Judge/,/^}/ s/case u.Phase == Unobserved:/case false:/' 'u.Phase == Unobserved && !u.Restarting ==> res == NotObserved'
 check_mutation unit '/^func Judge/,/^}/ s/return WasSkipped/return Fine/' 'res == Fine && u.Expected ==>'
 check_mutation unit '/^func Judge/,/^}/ s/case u.Finite \&\& u.Ran:/case u.Finite:/' 'res == Fine && u.Expected ==>'
+check_mutation unit '/^func Broken(/,/^}/ s/ || v == IsExhausted//' 'v == IsExhausted'

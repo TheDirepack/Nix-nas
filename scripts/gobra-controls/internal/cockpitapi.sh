@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-check_mutation auth '/^func (p PeerPolicy) Authorize/,/^}/ s/p\.haveCaddy && c\.uid == p\.caddyUID/c.uid == p.caddyUID/' 'c.uid == 0 || (p.haveCaddy && c.uid == p.caddyUID)'
+check_mutation auth '/^func (p PeerPolicy) Authorize/,/^}/ s/p\.haveCaddy && c\.uid == p\.caddyUID/c.uid == p.caddyUID/' 'ok == (c.known && (c.uid == 0 || (p.haveCaddy && c.uid == p.caddyUID)))'
 check_mutation auth '/^func (s surface) serves/,/^}/ s/target == routeJob || target == routeReboot)/target == routeJob)/' 'target == routeJob || target == routeReboot'
 check_mutation ids 's/Exact(s, inputrule.LowerHex, 24)/Exact(s, inputrule.Hex, 24)/' 'inputrule.ExactSpec(s, inputrule.LowerHex, 24)'
 check_mutation ids 's/Exact(s, inputrule.LowerHex, 64)/Exact(s, inputrule.Hex, 64)/' 'inputrule.ExactSpec(s, inputrule.LowerHex, 64)'
@@ -11,3 +11,11 @@ check_mutation ids 's/if s != "status" \&\& s != "diff" \&\& s != "log" {/if s =
 check_mutation ids 's/if s != "preview" \&\& s != "sync" \&\& s != "apply" {/if s == "" {/' 's == "preview" || s == "sync" || s == "apply"'
 check_mutation ids '/^func NewNote/,/^}/ s/ || containsNUL(s) {/ {/' 'nulFree(s)'
 check_mutation ids '/^func NewDevice(/,/^}/ s/ || containsNUL(s) {/ {/' 'nulFree(s)'
+check_mutation auth '/^func admit(/,/^}/ s/case !s.serves(target):/case false:/' '(res == admitRead) == (peer.valid && s == forwardAuthSurface'
+check_mutation auth '/^func admit(/,/^}/ s/case !peer.valid:/case false:/' '(res == refusePeer) == !peer.valid'
+check_mutation auth '/^func admit(/,/^}/ s/case !originPermitted(host, origins):/case false:/' 'OriginSpec(host, seq(origins))'
+check_mutation auth '/^func capabilityLive/,/^}/ s/ \&\& used <= now \&\&/ \&\&/' 'res == (scope == wanted && 0 <= issued'
+check_mutation auth '/^func capabilityLive/,/^}/ s/now-issued <= capabilityLifetime/now-used <= capabilityLifetime/' 'res == (scope == wanted && 0 <= issued'
+check_mutation auth '/^func originPermitted/,/^}/ s/if len(origins) != 1 {/if len(origins) > 2 {/' 'OriginSpec(host, seq(origins))'
+check_mutation auth '/^func authorityEnd/,/^}/ s/ || !digits(s, end+1) {/ {/' 'AuthoritySpec(s, res)'
+check_mutation auth '/^func sameOrigin/,/^}/ s/return len(origin) == 8+len(host) \&\& /return len(origin) >= 8+len(host) \&\& /' 'sameOriginSpec(origin, host, end)'

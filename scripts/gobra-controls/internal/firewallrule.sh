@@ -12,3 +12,4 @@ check_mutation firewallrule 's/if isolated \&\& ClaimsSensitive(/if false \&\& C
 check_mutation firewallrule 's/if !isolated \&\& ClaimsManagement(t.First/if false \&\& ClaimsManagement(t.First/' 'hostSafe(p.Ingress, toHost[k])' 'Assert might fail'
 check_mutation firewallrule 's/ || (protocol == "udp" \&\& first <= 5353 \&\& 5353 <= last)$//' 'res == SensitiveSpec(first, last, protocol)'
 check_mutation firewallrule 's/if p.Egress != HostZone {/if true {/' 'hostSafe(p.Ingress, toHost[k])'
+check_mutation firewallrule '/^func ParsePort(/,/^}/ s/if last < first {/if false {/' 'validSpec(res)'
