@@ -269,7 +269,7 @@ runtime:
 ```
 
 The native Quadlet describes the container itself, in every sandbox mode only
-with the keys listed in `quadletSourceKeys` (`cmd/nas-v2/source_admission.go`).
+with the keys listed in `quadletSourceKeys` (`internal/appsource/quadlet.go`).
 A key outside the list is refused, among them `Exec*` in `[Service]`,
 `PodmanArgs`, `GlobalArgs`, `ContainersConfModule`, `Pod`, `AddDevice`,
 `AddCapability`, `EnvironmentFile` and `Secret`. `Volume=` takes a named volume,
@@ -289,7 +289,7 @@ runtime:
 ```
 
 The Compose file describes the containers. V2 reads it into typed values
-(`cmd/nas-v2/compose_source.go`) and writes one Quadlet container
+(`internal/appsource/compose.go`) and writes one Quadlet container
 `nas-v2-<id>-<service>` for each Compose service, and one volume
 `nas-v2-<id>-<volume>` for each named volume. No Compose provider runs.
 

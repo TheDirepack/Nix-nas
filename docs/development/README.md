@@ -14,7 +14,7 @@ This directory documents how the appliance is built and validated. It is intenti
 - [Known risks](known-risks.md): failure boundaries that are still open.
 - [Dependency policy](dependencies.md).
 - [Releases](releases.md), the [checklist for an install-ready release](release-checklist.md), and [external validation](external-validation.md) on real hardware.
-- [ADR-0001: Authentik-only browser access](adr-0001-authentik-only-browser-access.md) and [ADR-0002: NVIDIA CDI device names](adr-0002-nvidia-cdi-device-names.md).
+- [ADR-0001: Authentik-only browser access](adr-0001-authentik-only-browser-access.md), [ADR-0002: NVIDIA CDI device names](adr-0002-nvidia-cdi-device-names.md) and [ADR-0003: packages of the application control plane](adr-0003-application-packages.md).
 - [Design system](../../.interface-design/system.md) of the Cockpit page.
 
 ## Repository shape
