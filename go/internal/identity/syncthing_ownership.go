@@ -9,13 +9,22 @@ import (
 	"slices"
 	"sort"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/identityrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 )
 
 const (
 	ownershipVersion = 2
 	journalVersion   = 1
+
+	phasePrepared  = "prepared"
+	phaseMutated   = "mutated"
+	phaseCommitted = "committed"
 )
+
+var journalPhases = map[string]identityrule.Phase{
+	phasePrepared: identityrule.Prepared, phaseMutated: identityrule.Mutated, phaseCommitted: identityrule.Committed,
+}
 
 // ownership records which Syncthing objects this appliance owns.
 type ownership struct {
@@ -98,9 +107,7 @@ func loadReconcileJournal(cfg Config) (*reconcileJournal, error) {
 		journal.PreviousState.Devices == nil {
 		return nil, invalid
 	}
-	switch journal.Phase {
-	case "prepared", "mutated", "committed":
-	default:
+	if _, known := journalPhases[journal.Phase]; !known {
 		return nil, invalid
 	}
 	return &journal, nil
@@ -128,45 +135,39 @@ func SyncthingGeneration(desired DesiredSet) (string, error) {
 // InterruptedOwnership returns objects recorded by an interrupted run and
 // repairs the state file when the journal committed before the state did.
 func (r *SyncthingReconciler) InterruptedOwnership(state ownership) (map[string]struct{}, map[DeviceID]struct{}, error) {
-	empty := func() (map[string]struct{}, map[DeviceID]struct{}, error) {
-		return map[string]struct{}{}, map[DeviceID]struct{}{}, nil
-	}
 	journal, err := loadReconcileJournal(r.Cfg)
 	if err != nil {
 		return nil, nil, err
 	}
 	if journal == nil {
-		return empty()
-	}
-	if journal.Phase == "committed" {
-		// The journal commits before the state write, so a crash here leaves
-		// the journal authoritative and the state stale.
-		expected := ownershipOf(journal.Generation, journal.Desired, journal.RetainedDevices)
-		if !ownershipEqual(state, expected) {
-			if err := r.write(r.Cfg.StatePath, expected); err != nil {
-				return nil, nil, err
-			}
-		}
-		return folderKeySet(journal.Desired.Folders), deviceKeySet(journal.Desired.Devices), nil
+		return map[string]struct{}{}, map[DeviceID]struct{}{}, nil
 	}
 	generation, err := SyncthingGeneration(journal.Desired)
 	if err != nil {
 		return nil, nil, err
 	}
-	if journal.Generation != generation {
-		return nil, nil, syncErr("Syncthing reconciliation journal generation does not match its desired configuration")
-	}
-	if !ownershipEqual(journal.PreviousState, state) {
-		if journal.Phase == "mutated" &&
-			ownershipEqual(state, ownershipOf(journal.Generation, journal.Desired, journal.RetainedDevices)) {
-			// State is durable before the final journal write; recover only an
-			// exact committed ownership snapshot, not a generation label.
-			if err := removeFileDurable(r.Cfg.SyncthingJournalPath.String()); err != nil {
+	next := ownershipOf(journal.Generation, journal.Desired, journal.RetainedDevices)
+	written := ownershipEqual(state, next)
+	switch identityrule.DecideInterrupted(journalPhases[journal.Phase], journal.Generation == generation, ownershipEqual(journal.PreviousState, state), written) {
+	case identityrule.AdoptCommitted:
+		// The journal commits before the state write, so a crash between them
+		// leaves the state stale.
+		if !written {
+			if err := r.write(r.Cfg.StatePath, next); err != nil {
 				return nil, nil, err
 			}
-			return empty()
 		}
+		return folderKeySet(journal.Desired.Folders), deviceKeySet(journal.Desired.Devices), nil
+	case identityrule.DropFinished:
+		if err := removeFileDurable(r.Cfg.SyncthingJournalPath.String()); err != nil {
+			return nil, nil, err
+		}
+		return map[string]struct{}{}, map[DeviceID]struct{}{}, nil
+	case identityrule.RefuseGeneration:
+		return nil, nil, syncErr("Syncthing reconciliation journal generation does not match its desired configuration")
+	case identityrule.RefuseState:
 		return nil, nil, syncErr("Syncthing reconciliation journal does not match committed ownership state")
+	case identityrule.ResumeInterrupted:
 	}
 	folders, devices := folderKeySet(journal.Desired.Folders), deviceKeySet(journal.Desired.Devices)
 	for _, id := range journal.InterruptedFolders {

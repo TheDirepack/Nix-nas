@@ -408,7 +408,7 @@ func (r *SyncthingReconciler) reconcile(plan syncPlanner) (ReconcileResult, erro
 	if err != nil {
 		return ReconcileResult{}, err
 	}
-	journal := reconcileJournal{SchemaVersion: journalVersion, Phase: "prepared", Generation: generation,
+	journal := reconcileJournal{SchemaVersion: journalVersion, Phase: phasePrepared, Generation: generation,
 		PreviousState: state, Desired: desired, InterruptedDevices: sortedDeviceIDs(interruptedDevices)}
 	for _, id := range sortedKeys(interruptedFolders) {
 		journal.InterruptedFolders = append(journal.InterruptedFolders, FolderID{s: id})
@@ -502,7 +502,7 @@ func (r *SyncthingReconciler) reconcile(plan syncPlanner) (ReconcileResult, erro
 			return ReconcileResult{}, err
 		}
 	}
-	journal.Phase = "mutated"
+	journal.Phase = phaseMutated
 	journal.RetainedDevices = retained
 	if err := r.write(cfg.SyncthingJournalPath, journal); err != nil {
 		return ReconcileResult{}, err
@@ -523,7 +523,7 @@ func (r *SyncthingReconciler) reconcile(plan syncPlanner) (ReconcileResult, erro
 			return ReconcileResult{}, err
 		}
 	}
-	journal.Phase = "committed"
+	journal.Phase = phaseCommitted
 	if err := r.write(cfg.SyncthingJournalPath, journal); err != nil {
 		return ReconcileResult{}, err
 	}
