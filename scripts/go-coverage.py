@@ -88,6 +88,7 @@ FLOORS = {
     "internal/opjournalrule": 100.0,
     "internal/oplock": 78.0,
     "internal/oplockrule": 100.0,
+    "internal/outcome": 100.0,
     "internal/privfile": 80.0,
     "internal/restorerule": 100.0,
     "internal/secret": 81.0,

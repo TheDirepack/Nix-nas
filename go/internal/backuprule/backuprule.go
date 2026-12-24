@@ -132,3 +132,87 @@ func Independent(l Location) (res bool) { return l == Network || l == OffPool }
 // @ ensures res == (l == Network || l == OffPool || l == SystemDisk)
 // @ decreases
 func Ready(l Location) (res bool) { return l == Network || l == OffPool || l == SystemDisk }
+
+// snapshotPrefix starts the name of every snapshot a backup run takes.
+const snapshotPrefix = "nas-v2-restic-"
+
+/*@
+// numberSpec holds when s[from:to] is a decimal number as %d prints a positive
+// one: no sign, no leading zero, at most 20 digits.
+ghost
+decreases
+pure func numberSpec(s string, from, to int) bool {
+	return 0 <= from && from < to && to <= len(s) && to-from <= 20 && s[from] != '0' &&
+		forall i int :: { s[i] } from <= i && i < to ==> '0' <= s[i] && s[i] <= '9'
+}
+
+// SnapshotNameSpec is nas-v2-restic-<time>-<process>, with the second dash at dash.
+ghost
+decreases
+pure func SnapshotNameSpec(s string, dash int) bool {
+	return 14 < dash && dash < len(s) && s[:14] == snapshotPrefix && s[dash] == '-' &&
+		numberSpec(s, 14, dash) && numberSpec(s, dash+1, len(s))
+}
+@*/
+
+// @ requires 0 <= from && from <= len(s)
+// @ ensures from <= end && end <= len(s)
+// @ ensures ok ==> numberSpec(s, from, end)
+// @ ensures ok ==> end == len(s) || s[end] < '0' || '9' < s[end]
+// @ decreases
+func number(s string, from int) (end int, ok bool) {
+	end = from
+	// @ invariant from <= end && end <= len(s)
+	// @ invariant forall i int :: { s[i] } from <= i && i < end ==> '0' <= s[i] && s[i] <= '9'
+	// @ decreases len(s) - end
+	for end < len(s) && '0' <= s[end] && s[end] <= '9' {
+		end++
+	}
+	return end, from < end && end-from <= 20 && s[from] != '0'
+}
+
+// @ ensures res ==> SnapshotNameSpec(s, dash)
+// @ decreases
+func snapshotName(s string) (res bool /*@, ghost dash int @*/) {
+	if len(s) <= len(snapshotPrefix) || s[:len(snapshotPrefix)] != snapshotPrefix {
+		return false /*@, 0 @*/
+	}
+	middle, ok := number(s, len(snapshotPrefix))
+	if !ok || middle == len(s) || s[middle] != '-' {
+		return false /*@, middle @*/
+	}
+	end, ok := number(s, middle+1)
+	return ok && end == len(s) /*@, middle @*/
+}
+
+// SnapshotName reports whether a backup run made the name: only then may a
+// snapshot be destroyed without an entry in the state of the run.
+//
+// @ ensures res ==> exists dash int :: { s[dash] } SnapshotNameSpec(s, dash)
+// @ decreases
+func SnapshotName(s string) (res bool) {
+	// @ ghost var dash int
+	res /*@, dash @*/ = snapshotName(s)
+	return res
+}
+
+// OwnSnapshot reads a line of zfs list: the name of a snapshot of exactly this
+// dataset that a backup run made. A bookmark, a snapshot of a child dataset and
+// a name of another program are refused.
+//
+// @ ensures ok ==> len(reference) == len(dataset)+1+len(name) && reference[:len(dataset)] == dataset
+// @ ensures ok ==> reference[len(dataset)] == '@' && reference[len(dataset)+1:] == name
+// @ ensures ok ==> exists dash int :: { name[dash] } SnapshotNameSpec(name, dash)
+// @ ensures !ok ==> name == ""
+// @ decreases
+func OwnSnapshot(reference, dataset string) (name string, ok bool) {
+	at := len(dataset)
+	if len(reference) <= at || reference[:at] != dataset || reference[at] != '@' {
+		return "", false
+	}
+	name = reference[at+1:]
+	if !SnapshotName(name) {
+		return "", false
+	}
+	return name, true
+}

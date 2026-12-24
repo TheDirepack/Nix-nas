@@ -31,7 +31,7 @@ Go tests are beside their package. Python tests in `tests/test_*.py` run the bui
 | `nas-zfs` | | Lock and unlock, encrypted datasets, export of the recovery key |
 | `nas-identity-sync` | `identity`, `identityplan`, `syncthing` | Accounts and groups in Authentik, users and devices in Syncthing |
 | `nas-cockpit-api` | `cockpitapi` | The only privileged commands of the Cockpit page and of the setup wizard |
-| `nas-state` | `nasstate`, `stateio` | Signed export, comparison and restore of configuration |
+| `nas-state` | `nasstate`, `stateio` | Authenticated export, comparison and restore of configuration |
 | `nas-backup-status` | `backupstatus` | Where the backup is and how the last runs ended |
 | `nas-doctor` | `nasdoctor` | Diagnosis of a running NAS |
 | `nas-operation-run` | `oplock`, `opjournal` | The lock and the journal of privileged operations |
@@ -40,7 +40,7 @@ Go tests are beside their package. Python tests in `tests/test_*.py` run the bui
 
 `nas-update` is the shell script `scripts/update-nas.sh`.
 
-Packages for all commands: `nascommon`, `naslog` (removes secrets from messages), `privfile` (reads private files), `hostfs` and `syspath` (paths and descriptors), `cmdexec` (starts programs), `secret`, `lineio` and `hardening` (secret input).
+Packages for all commands: `nascommon`, `naslog` (removes secrets from messages), `privfile` (reads private files), `hostfs` and `syspath` (paths and descriptors), `cmdexec` (starts programs), `secret`, `lineio` and `hardening` (secret input), `outcome` (a change that is in effect although a later step failed).
 
 ## Verified rules (`go/internal/*rule`, `v2policy`, `v2service`)
 
@@ -52,7 +52,7 @@ These packages take facts and return a decision. They do no I/O. Another package
 | `identityrule` | changes in Authentik and Syncthing |
 | `setuprule`, `firststartrule`, `firstrunrule` | disks, setup steps, resume and recovery |
 | `staterule`, `restorerule` | members of a state bundle and its restore |
-| `backuprule` | location of the backup repository |
+| `backuprule` | location of the backup repository, names of its snapshots, and what the records prove |
 | `oplockrule`, `opjournalrule` | which operations may run together, and recovery of the journal |
 | `firewallrule`, `routerule` | ports of the management plane, and the order and guards of Caddy routes |
 | `v2policy`, `v2service` | paths, devices, networks, routes and units of applications |
@@ -69,11 +69,11 @@ These packages take facts and return a decision. They do no I/O. Another package
 | `systemd_*.go`, `quadlet_projection.go`, `python_projection.go`, `compose_*.go`, `libvirt*.go`, `session*.go` | One runtime each |
 | `network_projection.go`, `podman_network.go`, `firewall.go`, `nmstate.go`, `platform_probe.go` | Networks, firewall and devices |
 | `caddy.go`, `portal.go`, `blueprint*.go` | Routes, start page and Authentik objects |
-| `backup_*.go` | Backup list, preparation, clean-up and check |
+| `backup_*.go` | Backup list, preparation, clean-up, recovery set and check |
 
 `v2spec` parses, validates and normalizes the documents; `v2store` reads and replaces the files under a lock.
 
-An apply takes the lock, compiles, prepares the storage, writes a new generation, and selects it. A failed candidate is discarded. `apply` reports a failure as text on stderr with exit status 1; `validate`, `effective` and `plan` report JSON with exit status 2.
+An apply takes the lock, compiles, prepares the storage, writes a new generation, and selects it. A failed candidate is discarded. A generation whose link was renamed but whose directory could not be synced stays selected, with a warning. `applied` names the last generation that was started completely; the next apply selects it again when an earlier one ended before that point. The links and generations are in `/run`, so a reboot starts without them and compiles the desired state anew. `apply` reports a failure as text on stderr with exit status 1; `validate`, `effective` and `plan` report JSON with exit status 2.
 
 ## Web pages
 

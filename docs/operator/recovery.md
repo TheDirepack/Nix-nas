@@ -18,6 +18,41 @@ Record and update these after every storage or identity change:
 
 The `installation/` directory contains a destructive fresh-install Disko example and a pool-layout worksheet. They are specifications for recovery, not runtime modules.
 
+## The recovery set
+
+Four parts together rebuild the appliance. None of them replaces another:
+
+1. **The offline records** above: the KeePassXC database with its password, the raw ZFS key, `networking.hostId`, the pool layout, and the password and address of the Restic repository. No backup job makes these copies.
+2. **The Restic backup `nas-boot-system`** in a repository that survives the failure: configuration, identities, the KeePassXC database, database dumps and the state of the applications that declare a backup.
+3. **The data pool or its replica**: shares, personal folders and all other application data. They are not in Restic.
+4. **The configuration repository or a verified release**, from which Nix builds the system again. The backup holds the configuration, not the packages, so the rebuild needs the network or a cache.
+
+Each Restic backup describes itself in two files below the staging directory (`/var/lib/nas-backup/staging`):
+
+- `recovery-set.json` names the host, its host ID, the version, the system generation, the revision of the desired state, each part with a digest, the copy of each application, and what is not included. The digests cover the state bundle, the database dumps and the KeePassXC database. The restore verification compares them with the restored files.
+- `control-state.tar.gz` is a `nas-state` bundle of the control configuration, made and validated in the same run. It contains secrets.
+
+The digests show that a restored file is the one that was backed up. They do not show who made it: whoever can write to the repository can replace a file and its digest.
+
+### What to use after which failure
+
+| Failure | Needed | Newest possible state | Tested by |
+|---|---|---|---|
+| A file was deleted or overwritten | A ZFS snapshot on the NAS | The last hourly snapshot | Automated test of a snapshot rollback |
+| A wrong setting | A `nas-state` bundle and the key that made it | The last export; `control-state.tar.gz` is as old as the backup | Automated tests on the same host |
+| Broken system generation | The previous generation | No loss, but a database that was migrated needs its dump | Automated test of a rollback to the previous generation |
+| One pool disk, with redundancy | A new disk | No loss | Not tested by the project |
+| System disk | Offline records and a Restic repository that opens without that disk; the pool keeps the files | System and identities: the last backup. Files on the pool: no loss | Not tested by the project; practise it |
+| The whole pool | The raw ZFS key and a replica | Files and application data: the last replication. Vaultwarden and the databases with a dump: the last backup outside the pool, if newer | Not tested by the project; practise it |
+| The whole machine | Everything above, away from the machine | The last backup and the last replication | Not tested by the project; practise it |
+| Lost KeePassXC database, NAS still unlocked | Its copy in the offline records or in Restic | The last copy; newer passwords are lost | Not tested by the project |
+| Password of the KeePassXC database lost | The raw ZFS key opens the pool; the other secrets must be made again | Files: no loss | Not tested by the project |
+| Intruder with `root` | An append-only repository and a replica that the NAS cannot delete | The last copy made before the intrusion | Not tested by the project |
+
+**How much can be lost.** With the default schedules, a backup and a replication each run once a day, so up to about a day of changes is lost, plus the delay of the timer and the run itself. This holds only while the runs succeed and the NAS is unlocked: a locked NAS makes neither. The card shows a backup as recent for three days and a replica as current for eight days, so an outage can cost that much before the card changes. Without replication there is no copy of the files at all, and losing the pool loses them.
+
+**How long it takes.** The project gives no time, because none was measured. It depends on the amount of data, the connection to the copies, new hardware and the build of the system. Measure it in your restore drill and write it down.
+
 ## First response
 
 Network-affecting `nas-state restore` rejects changed NetworkManager/firewall
@@ -293,7 +328,7 @@ or the application's own backup. Exporting the control bundle does not stop
 application workloads. Perform network-profile restores from an out-of-band
 console because they can interrupt remote access.
 
-Before a full restore, validate and compare a current state bundle when one is available:
+Before a full restore, validate and compare a current state bundle when one is available. Each Restic backup holds one as `control-state.tar.gz` in the staging directory. It restores only on a NAS with the same host name and application settings registry, the same major and minor version, and the key from the KeePassXC database of that time, so restore the KeePassXC database first and activate it. When one of these differs, use the files in the backup instead:
 
 ```bash
 sudo nas-state validate /path/to/nas-state.tar.gz

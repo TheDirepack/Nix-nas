@@ -4,6 +4,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
 )
 
 func (m *Manager) exportBundle(output string, includeSensitive bool, quiesce *bool) (manifest *Manifest, err error) {
@@ -188,5 +190,5 @@ func (m *Manager) publishBundle(staging, output string) (err error) {
 	if err = os.Rename(temporary, output); err != nil {
 		return err
 	}
-	return m.fn.syncDirectory(filepath.Dir(output))
+	return outcome.Committed(output, m.fn.syncDirectory(filepath.Dir(output)))
 }

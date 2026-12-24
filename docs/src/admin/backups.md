@@ -27,6 +27,16 @@ CopyParty SQLite databases are staged with online backups instead of copying the
 
 The databases of Authentik and Vaultwarden are dumped the same way before Restic runs, and the dumps are removed after the run.
 
+Each backup also holds a `nas-state` bundle of the control configuration (`control-state.tar.gz`) and a description of itself (`recovery-set.json`): host, version, system generation, revision of the desired state, digests of its parts, and what it does not contain. The restore verification compares the restored parts with these digests. If the bundle or the description cannot be made, the rest is still stored, but the unit fails and names the missing part. The backup waits up to 30 minutes for another operation of the NAS before it gives up on the bundle.
+
+The [Recovery runbook](../reference/project-RECOVERY.md#the-recovery-set) lists what you need after which failure and how much can be lost.
+
+#### Leftovers of an interrupted run
+
+An application with `consistency: zfs-snapshot` is copied from a temporary snapshot named `nas-v2-restic-<time>-<process>`. The run writes the name to `/var/lib/nas-backup/runtime-state.json` before it takes the snapshot, so the next run removes it even after a power cut. If that file was lost, the next run finds such snapshots by their name on the datasets that an application lists for snapshot backups, and removes them. It never touches a snapshot with another name, another dataset or a replica.
+
+A snapshot with a hold or a clone is not removed. The backup is still made, but the unit fails and names the snapshot. Look at `zfs holds SNAPSHOT` and `zfs get clones SNAPSHOT`, then release the hold or remove the clone, or rename the snapshot to keep it. If the message says that the runtime state itself cannot be read, move `runtime-state.json` away and run the backup again: the search by name then does the cleaning.
+
 ### Off-pool repository
 
 Restic reads the repository from `nas.backup.repositoryFile`, a root-owned `0600` file holding one repository string. The boot check warns about the file, and a `nas.backup.rcloneConfigFile`, unless root owns them and they grant no group or other access. It also warns about a repository on the managed pool, a memory-backed filesystem, or a filesystem it cannot identify, a network backend whose endpoint is this host (loopback, a local address or hostname, or `rclone:local:`), and a backend with no destination. The warning is in the journal; a backup that cannot run fails and raises an alert. Any Restic backend works, including `sftp:`, `rest:`, `s3:`, `b2:` and `rclone:<remote>:<path>`. Keep the file out of Git and the Nix store, because a repository string can contain credentials.
@@ -78,13 +88,28 @@ ZFS snapshots on the appliance do not replace this, because `root` can destroy t
 The **Backup** card on the Cockpit overview shows what `nas-backup-status status` reports, as separate observations:
 
 - **Restic repository**: where the configured repository is. *Off-pool* means a network backend or a local path outside the managed pool. *Same pool* is rollback storage only. *System disk* means the path is on the root filesystem; check that its intended disk is mounted. *Volatile* means a memory-backed filesystem such as `/run`. The repository string itself is never displayed.
-- **Last backup**: the result systemd recorded for the last `nas-boot-system` run against the current repository. A result recorded for a previous repository is not shown. *Not recorded* means a run started and has no result yet: it is still running, or its result could not be written.
+- **Last backup**: the result systemd recorded for the last `nas-boot-system` run against the current repository. A result recorded for a previous repository is not shown. *Not recorded* means a run started and has no result yet: it is still running, or its result could not be written. A failed recording also sends an alert.
+- **Recent backup**: whether that run succeeded within the last three days. A finish time in the future counts as *Unknown*, because the clock was wrong then or is wrong now.
+- **Independent copy**: whether the repository, or a current replica, survives the loss of the managed pool and of the boot disk. A repository on the system disk or on this machine does not.
+- **Backup clean-up**: only shown when an earlier run left a temporary snapshot or dump behind. *Blocked* means that the list of them cannot be read; the row says what to do.
 - **Restore verification**: the last isolated restore and validation, on this host, of the snapshot that was latest when verification started. The card says when later backups are not yet verified.
 - **User files**: whether the shares and personal folders have a copy at all. Restic does not save them; only replication does. The row appears while no replication is configured.
 - **ZFS replication**: the target and the result of the last run, when replication is configured.
-- **Independent restore**: always *Not proven*. Only the boot-device replacement drill in the [Recovery runbook](../reference/project-RECOVERY.md) proves it.
+- **Restore on another host**: always *Not proven*. Only the boot-device replacement drill in the [Recovery runbook](../reference/project-RECOVERY.md) proves it.
+
+`nas-backup-status status` gives the same answers for scripts in `evidence`: `configured`, `successful`, `current`, `independent`, `restoreVerified` and `replacementHostVerified`, each `yes`, `no` or `unknown`. Nothing that was not observed is `yes`, and `replacementHostVerified` is always `unknown`.
 
 Start a backup or restore verification from **Operations**.
+
+### Alerts
+
+An alert is sent when a backup, a restore verification or a replication fails, when its result cannot be recorded, and once a day while `nas-doctor` finds no backup within three days or a clean-up that is blocked. With monitoring enabled, `NasBackupScheduleStopped` also reports a timer that is not active for an hour:
+
+1. Run `systemctl status restic-backups-nas-boot-system.timer`, with the name of the timer from the alert.
+2. Start it with `sudo systemctl start`, and look at the journal if it stops again.
+3. Run the backup from **Operations** and check the card.
+
+All these timers and checks run only while the NAS is unlocked. A NAS that stays locked makes no backups and sends no alert about it; the missed run starts after the unlock.
 
 Each new run has a unique identifier linking its start and result, so a rapid
 retry or a clock correction cannot make an earlier success stand in for it.
@@ -167,8 +192,7 @@ For a recovery drill:
 
 `nas-state` migrates control configuration, not these application databases. A
 bundle restores only on a NAS with the same host name, the same application
-settings registry, the same major and minor version, and the signing key that
-made it. For a new or renamed NAS, restore the Restic backup instead.
+settings registry, the same major and minor version, and the key that made it. For a new or renamed NAS, restore the Restic backup instead.
 Use Restic, ZFS replication or application-native recovery for bulk state; a
 same-pool snapshot is not independent disaster recovery. GUI display sockets,
 viewer streams, input state and temporary session tokens are recreated, not
@@ -231,16 +255,48 @@ Also verify the scheduled restore-check service. A backup is not considered prov
 
 For disaster-recovery order and independent-storage requirements, use the [Recovery runbook](../reference/project-RECOVERY.md).
 
+## The key of the state bundles
+
+`nas-state` authenticates each bundle with HMAC-SHA256 and one shared key. That shows that a bundle was made with this key and was not changed since. It is not a signature: whoever has the key can make a bundle that this NAS accepts, and the check does not tell who made it. It also does not hide the content. A bundle made with `--include-sensitive` contains secrets in plain text; keep it as private as the KeePassXC database.
+
+**Where it is.** The key is the entry `state-bundle-signing-key` in the KeePassXC database, 32 random bytes that `nas-secrets init` or the setup creates. While the NAS is unlocked, `/run/nas-secrets/state/bundle-signing-key` holds a copy that only `root` can read. It is on no other disk and in no bundle. So `root` on the unlocked NAS and everybody who can open a copy of the KeePassXC database can make a bundle.
+
+**Without the key** every bundle is refused before any of its content is extracted, including the automatic rollback bundles. To recover, restore the KeePassXC database from its offline copy or from the Restic backup, and run `sudo nas-secrets activate`. If the database is lost, the bundles are lost with it: use the files in the Restic backup instead.
+
+**Replace the key** when somebody else could have read it. Do it while no restore and no update is unfinished, because their rollback bundles need the old key:
+
+1. Rename the old entry, so that its value is kept:
+
+   ```bash
+   sudo keepassxc-cli edit --title state-bundle-key-until-2027-01 \
+     /var/lib/nas-control-plane/nas-secrets/NAS.kdbx '/NixOS NAS/state-bundle-signing-key'
+   ```
+
+   The paths are `nas.secrets.keepassDatabase` and `nas.secrets.keepassGroup`; add `--key-file` when a key file is configured.
+2. Run `sudo nas-secrets init`, which creates the missing entry, and `sudo nas-secrets activate`, which restarts the protected services.
+3. Make a new bundle with `nas-state export` and check it with `nas-state validate`. Update the offline copy of the KeePassXC database.
+4. Delete the old bundles and `/var/lib/nas-state/rollback-*.tar.gz`, unless you need one of them.
+
+The NAS uses exactly one key and refuses bundles of the old one. To open an old bundle that you trust, put the old value back into the entry, activate, restore the bundle, and then return to the new key. If the old key leaked, do not do that with a bundle that left your hands.
+
 ## Interrupted control-configuration restore
 
 A failed automatic rollback or an interrupted `nas-state restore` blocks further
 restores. Inspect `/var/lib/nas-state/restore-operation.json` from a local
-administrator console or recovery SSH session (use `NAS_STATE_RESTORE_JOURNAL` if overridden). Preserve the journal, its `rollbackBundle`, the signing
-key and any relevant update recovery marker. `nas-state prune-rollbacks` pins the
+administrator console or recovery SSH session (use `NAS_STATE_RESTORE_JOURNAL` if overridden). Preserve the journal, its `rollbackBundle`, the
+[key of the state bundles](#the-key-of-the-state-bundles) and any relevant update recovery marker. `nas-state prune-rollbacks` pins the
 rollback named by an unresolved journal regardless of retention count or age.
 An unreadable or unrecognized journal stops restore and pruning for inspection.
 
-Review `status`, `unitSnapshot`, `primaryError` and `rollbackError`. An interrupted
+Review `status`, `unitSnapshot`, `primaryError`, `rollbackError` and `outcome`.
+`outcome` separates four facts: `committed` (the bundle is in effect), `rollback`
+(`none`, `attempted` or `confirmed`; confirmed means the previous state was read
+back and compared), `cleanupComplete` and `recoveryRequired`. A restore whose
+clean-up failed is complete and is not rolled back: the command succeeds and
+prints a warning that names what remains. The next restore removes a leftover
+work directory by itself. The authorities are replaced one after the other, so
+a power cut during a restore can leave some replaced and some not; the journal
+then blocks further restores. An interrupted
 `preparing` or `capturing-rollback` phase changed nothing and does not block a
 further restore; `capturing-rollback` may name an incomplete bundle. Validate the rollback with `nas-state validate` before using
 it. Later phases may have stopped services or partially applied state. Repair

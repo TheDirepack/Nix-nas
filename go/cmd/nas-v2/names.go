@@ -18,11 +18,6 @@ func isSessionTarget(unit string) bool {
 	return ok
 }
 
-func validSnapshotName(name string) bool {
-	tag, ok := inputrule.Between(name, "nas-v2-restic-", "")
-	return ok && inputrule.Word(tag, inputrule.NameBytes, inputrule.NameBytes, 255)
-}
-
 // capabilityGroup admits application.<service>.<capability>. A service ID has
 // no dot, so the group belongs to exactly one service.
 func capabilityGroup(group string) bool {

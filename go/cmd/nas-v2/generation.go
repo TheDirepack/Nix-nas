@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
+	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
 	"github.com/TheDirepack/Nix-nas/go/internal/v2request"
 )
 
@@ -163,6 +164,8 @@ func sealGeneration(path string, gid int) error {
 	return nil
 }
 
+// replaceGenerationLink returns an outcome.Error when the link names the target
+// and only the sync of its directory failed.
 func replaceGenerationLink(path, target string, syncDirectory func(string) error) error {
 	parent := filepath.Dir(path)
 	staging, err := os.MkdirTemp(parent, ".nas-v2-link-")
@@ -179,28 +182,32 @@ func replaceGenerationLink(path, target string, syncDirectory func(string) error
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	legacy := filepath.Join(staging, "previous")
-	if info != nil && info.IsDir() {
-		if err := os.Rename(path, legacy); err != nil {
-			return err
-		}
-	} else if info != nil && info.Mode()&os.ModeSymlink == 0 && !info.Mode().IsRegular() {
+	if info != nil && info.Mode()&os.ModeSymlink == 0 && !info.Mode().IsRegular() {
 		return fmt.Errorf("invalid generation link destination %s", path)
 	}
 	if err := os.Rename(candidate, path); err != nil {
-		if info != nil && info.IsDir() {
-			err = errors.Join(err, os.Rename(legacy, path))
-		}
 		return err
 	}
-	err = syncDirectory(parent)
+	return outcome.Committed("generation link "+path, syncDirectory(parent))
+}
+
+// reselectApplied runs before an apply, under the lock of the authority. A run
+// that ended between the selection of its generation and its confirmation left
+// current on a generation that was never fully started. Until the new one is
+// published, status, portal and backup must describe the last known good.
+func reselectApplied(current, applied string, syncDirectory func(string) error) (string, error) {
+	good, err := selectedGeneration(applied, false)
+	if err != nil || good == "" {
+		return "", err
+	}
+	if selected, err := selectedGeneration(current, true); err == nil && selected == good {
+		return "", syncDirectory(filepath.Dir(current))
+	}
+	target, err := filepath.Rel(filepath.Dir(current), good)
 	if err != nil {
-		return fmt.Errorf("generation link %s was replaced but its directory sync failed: %w", path, err)
+		return "", err
 	}
-	if info != nil && info.IsDir() {
-		_ = os.RemoveAll(legacy)
-	}
-	return nil
+	return good, replaceGenerationLink(current, target, syncDirectory)
 }
 
 type generationPublication struct {
@@ -212,6 +219,8 @@ func (publication generationPublication) publish(syncDirectory func(string) erro
 	return publication.publishChecked(syncDirectory, nil)
 }
 
+// publishChecked returns an outcome.Error together with the generation when it
+// is selected and only a directory sync failed.
 func (publication generationPublication) publishChecked(syncDirectory func(string) error, checkAuthority func() error) (string, error) {
 	if publication.Root == "" || publication.Generation == "" || publication.Current == "" {
 		return "", errors.New("generation publication requires its root, candidate, and current link")
@@ -273,9 +282,12 @@ func (publication generationPublication) publishChecked(syncDirectory func(strin
 		return "", err
 	}
 	// Stable paths always traverse current; select the sealed generation last.
+	var unsynced error
 	for _, stable := range links {
 		target := filepath.Join(filepath.Base(current), publication.Compatibility[stable])
-		if err := replaceGenerationLink(stable, target, syncDirectory); err != nil {
+		if err := replaceGenerationLink(stable, target, syncDirectory); outcome.IsCommitted(err) {
+			unsynced = errors.Join(unsynced, err)
+		} else if err != nil {
 			return "", err
 		}
 	}
@@ -289,10 +301,12 @@ func (publication generationPublication) publishChecked(syncDirectory func(strin
 			return "", err
 		}
 	}
-	if err := replaceGenerationLink(current, target, syncDirectory); err != nil {
+	if err := replaceGenerationLink(current, target, syncDirectory); outcome.IsCommitted(err) {
+		unsynced = errors.Join(unsynced, err)
+	} else if err != nil {
 		return "", err
 	}
-	return generation, nil
+	return generation, outcome.Committed("generation "+filepath.Base(generation), unsynced)
 }
 
 func selectedGeneration(current string, required bool) (string, error) {
@@ -476,6 +490,10 @@ func runGeneration(args []string, input io.Reader, stdout, stderr io.Writer) int
 	default:
 		fmt.Fprintln(stderr, "invalid V2 generation operation")
 		return 2
+	}
+	if outcome.IsCommitted(err) {
+		fmt.Fprintf(stderr, "warning: %v\n", err)
+		err = nil
 	}
 	if err == nil {
 		err = json.NewEncoder(stdout).Encode(result)

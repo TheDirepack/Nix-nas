@@ -14,11 +14,11 @@ import (
 func readKey(keyPath string) (res []byte, err error) {
 	raw, err := os.ReadFile(keyPath) // #nosec G304 G703 -- the configuration selects the local signing key path
 	if err != nil {
-		return nil, fmt.Errorf("State bundle signing key is unavailable: %s", keyPath)
+		return nil, fmt.Errorf("State bundle authentication key is unavailable: %s", keyPath)
 	}
 	key, err := decodeKey(raw)
 	if err != nil {
-		return nil, fmt.Errorf("State bundle signing key at %s: %w", keyPath, err)
+		return nil, fmt.Errorf("State bundle authentication key at %s: %w", keyPath, err)
 	}
 	return key, nil
 }
@@ -48,7 +48,7 @@ func verifySignature(keyPath, signature string, manifest io.Reader) error {
 	}
 	expected, err := hex.DecodeString(signature)
 	if err != nil || !hmac.Equal(sum, expected) {
-		return errors.New("State bundle signature verification failed")
+		return errors.New("State bundle authentication failed: the bundle was changed or made with another key")
 	}
 	// @ assert hmac.Equal(sum, expected)
 	return nil

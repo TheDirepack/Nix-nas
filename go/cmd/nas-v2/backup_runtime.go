@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/backuprule"
 	"github.com/TheDirepack/Nix-nas/go/internal/inputrule"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
@@ -30,7 +31,7 @@ type backupSnapshot struct {
 }
 
 func (snapshot backupSnapshot) reference() (string, error) {
-	if !inputrule.Dataset(snapshot.Dataset) || !validSnapshotName(snapshot.Name) {
+	if !inputrule.Dataset(snapshot.Dataset) || !backuprule.SnapshotName(snapshot.Name) {
 		return "", errors.New("invalid or unowned snapshot state entry")
 	}
 	return snapshot.Dataset + "@" + snapshot.Name, nil
@@ -327,6 +328,36 @@ func (runtime backupRuntime) clean(ctx context.Context) (map[string][]string, er
 	return map[string][]string{"destroyed": destroyed}, nil
 }
 
+// sweepSnapshots destroys what a run left behind when its state was lost, for
+// example with the system disk. The caller holds the lock and every snapshot of
+// a run is in the state before it exists, so one that is not listed belongs to
+// no run. zfs destroy without a flag refuses a snapshot with a hold or a clone.
+func (runtime backupRuntime) sweepSnapshots(ctx context.Context, inventory backupInventory, state backupRuntimeState) (failures []string) {
+	datasets := map[string]bool{}
+	for _, resource := range inventory.Resources {
+		if resource.Consistency == "zfs-snapshot" && resource.Dataset != nil && inputrule.Dataset(*resource.Dataset) {
+			datasets[*resource.Dataset] = true
+		}
+	}
+	for _, dataset := range slices.Sorted(maps.Keys(datasets)) {
+		listed, err := runBackupCommand(ctx, runtime.zfs, "list", "-H", "-o", "name", "-t", "snapshot", "-d", "1", dataset)
+		if err != nil {
+			failures = append(failures, fmt.Sprintf("the old backup snapshots of %s cannot be listed: %v", dataset, err))
+			continue
+		}
+		for reference := range strings.Lines(listed) {
+			name, own := backuprule.OwnSnapshot(strings.TrimSuffix(reference, "\n"), dataset)
+			if !own || slices.Contains(state.Snapshots, backupSnapshot{Dataset: dataset, Name: name}) {
+				continue
+			}
+			if err := runtime.destroySnapshot(ctx, dataset+"@"+name); err != nil {
+				failures = append(failures, fmt.Sprintf("an old backup snapshot remains; release its hold or remove its clone: %v", err))
+			}
+		}
+	}
+	return failures
+}
+
 func (runtime backupRuntime) snapshotPath(ctx context.Context, resource backupResource, state *backupRuntimeState, snapshotPaths map[string]string) (string, error) {
 	if resource.Dataset == nil || !inputrule.Dataset(*resource.Dataset) {
 		return "", fmt.Errorf("backup resource %q requires a valid dataset for zfs-snapshot consistency", resource.ID)
@@ -424,8 +455,10 @@ func (runtime backupRuntime) prepare(ctx context.Context) (backupPreparation, er
 	if !present {
 		state = backupRuntimeState{SchemaVersion: 1, Snapshots: []backupSnapshot{}, NativeDumps: []stagedNativeDump{}}
 	}
+	swept := runtime.sweepSnapshots(ctx, inventory, state)
 	result, err := runtime.prepareResources(ctx, inventory, &state)
 	if err == nil {
+		result.Failures = append(result.Failures, swept...)
 		if unknown {
 			result.Failures = append(result.Failures, "the application data is unknown: Managed Services did not apply since the start")
 		}
@@ -446,7 +479,7 @@ func runBackupRuntime(ctx context.Context, command string, argv []string, stdout
 	var runtime backupRuntime
 	flags.StringVar(&runtime.inventory, "inventory", "/run/nas-control/backup-resources.json", "compiled backup inventory")
 	flags.StringVar(&runtime.paths, "paths", "/run/nas-control/restic-v2-runtime-paths", "prepared Restic list")
-	flags.StringVar(&runtime.state, "state", "/run/nas-control/backup-runtime-state.json", "pending backup operations")
+	flags.StringVar(&runtime.state, "state", "/var/lib/nas-backup/runtime-state.json", "pending backup operations")
 	flags.StringVar(&runtime.staging, "staging-root", backupStagingPath, "native-dump staging directory")
 	flags.StringVar(&runtime.zfs, "zfs", "", "pinned ZFS executable")
 	flags.StringVar(&runtime.systemctl, "systemctl", "", "pinned systemctl executable")

@@ -9,6 +9,7 @@ import (
 	"path"
 	"syscall"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
 	"golang.org/x/sys/unix"
 )
 
@@ -241,34 +242,42 @@ func replaceAuthority(source, destination string, defaults pathPolicy) error {
 	if err != nil {
 		return err
 	}
-	defer workRoot.Close()
-	defer root.Remove(workName)
-	defer workRoot.RemoveAll("replacement")
-
-	if err := copyTree(src, workRoot, items, policies); err != nil {
-		return err
+	err = copyTree(src, workRoot, items, policies)
+	replaced := false
+	if err == nil {
+		replaced, err = exchange(root, workName, name)
 	}
+	// After the exchange the work directory holds the previous content.
+	err = errors.Join(err, workRoot.RemoveAll("replacement"), workRoot.Close(), root.Remove(workName))
+	if replaced {
+		return outcome.Committed(destination, err)
+	}
+	return err
+}
+
+// exchange puts the replacement at name. An error with replaced set came after
+// that: the new content is visible, but a power cut can still undo it.
+func exchange(root *os.Root, workName, name string) (replaced bool, err error) {
 	info, err := root.Lstat(name)
 	flags := uint(unix.RENAME_EXCHANGE)
 	if errors.Is(err, fs.ErrNotExist) {
 		flags = unix.RENAME_NOREPLACE
 	} else if err != nil {
-		return err
+		return false, err
 	} else if !info.IsDir() && !info.Mode().IsRegular() {
-		return fmt.Errorf("refusing to replace unsupported destination: %s", destination)
+		return false, fmt.Errorf("refusing to replace unsupported destination: %s", name)
 	}
 	directory, err := root.Open(".")
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer directory.Close()
-	// One exchange, so a power cut never leaves the destination missing. The
-	// previous content is then in the work directory and removed with it.
+	// One exchange, so a power cut never leaves the destination missing.
 	fd := int(directory.Fd()) // #nosec G115 -- an open descriptor fits an int
 	if err := unix.Renameat2(fd, path.Join(workName, "replacement"), fd, name, flags); err != nil {
-		return err
+		return false, err
 	}
-	return directory.Sync()
+	return true, directory.Sync()
 }
 
 func removeAuthority(filename string) error {

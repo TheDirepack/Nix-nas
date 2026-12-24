@@ -6,7 +6,7 @@ let
   verifyUnit = config.systemd.services.nas-backup-restore-verify;
   hooked = hook: verb: name: unit:
     lib.any
-      (command: lib.hasPrefix "-" command && lib.hasSuffix "/bin/nas-backup-status ${verb} ${name}" command)
+      (command: lib.hasPrefix "-" command && lib.hasSuffix "-nas-backup-status-${verb}-${name}" command)
       (map toString (lib.toList (unit.serviceConfig.${hook} or [ ])));
   records = name: unit: hooked "ExecStartPre" "start" name unit && hooked "ExecStopPost" "record" name unit;
 in

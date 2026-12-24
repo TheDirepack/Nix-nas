@@ -195,7 +195,7 @@ func (m *Manager) checkManifest(manifest *Manifest) error {
 		seenUnits[unit] = true
 	}
 	if manifest.SignatureAlgorithm != "hmac-sha256" {
-		return stateErrorf("State bundle signature metadata is invalid")
+		return stateErrorf("State bundle authentication metadata is invalid")
 	}
 	if !restorerule.CompatibleVersion(manifest.ProducerVersion, m.cfg.ProducerVersion) {
 		return stateErrorf("State bundle producer %s is incompatible with %s", manifest.ProducerVersion, m.cfg.ProducerVersion)

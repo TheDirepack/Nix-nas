@@ -16,6 +16,10 @@ Do not introduce another account database, share database, secret database, or m
 
 Runtime-managed upstream state is authoritative in appliance-managed mode. `nas-state` is the versioned export, diff, validation, and guarded restore boundary. Sensitive authorities require explicit inclusion; restore creates and validates a rollback bundle before applying changes. Nix remains authoritative for packages, units, listeners, and immutable defaults.
 
+A bundle is authenticated with a key shared by the maker and the reader. Text for operators must not call that a signature or claim that it names the maker.
+
+A change that is in effect and then fails a directory sync or its clean-up is an `outcome.Error`, not an ordinary failure. A caller reports it and goes on; it must not undo the change. An ordinary failure means that this step changed nothing. No restore or apply is atomic across several authorities, and none may claim it.
+
 ## Locked boot
 
 Local console, SSH, or hardware KVM and a local PAM administrator are the recovery plane. CopyParty, Cockpit, and protected services remain stopped until secret activation and storage validation succeed.
@@ -60,7 +64,10 @@ An Authentik administrator is not automatically a Linux/PAM administrator. Brows
 - Permanent human home directories and user/application data belong on the managed ZFS partition. Temporary first-start Linux home data is retired with the bootstrap identity.
 - New pool creation requires explicit destructive opt-in and exact confirmation of every unique block device. Mounted devices, swap devices, and their backing parents or active holders must be rejected before wiping or pool creation.
 - Dataset mount guards must verify the exact dataset and mountpoint before protected services start.
+- The backup destroys only snapshots that its runtime state lists, or that have the exact generated name on a dataset of the compiled backup inventory. It holds the backup lock and never uses a recursive or deferred `zfs destroy`.
 - A snapshot rollback in Cockpit destroys newer data. Afterwards the `zfs` wrapper creates a snapshot that marks what was restored; it is not a copy of the lost data.
+- The backup status answers configured, successful, current, independent, restore-verified and replacement-host-verified one by one. A missing observation is unknown, and no observation on this host may answer the last one.
+- `recovery-set.json` describes the backup that contains it. A part that could not be made is recorded without a digest, fails the backup unit and never passes the restore check. Its digests detect damage, not an author.
 - Same-pool Restic is boot/appliance recovery, not independent whole-pool backup.
 - Native backup artifacts are confined to `nas.backup.stagingPath` in directories derived from resource identities. The backup runtime rejects paths outside that root and symlinked artifact directories. It removes stale artifacts before preparation, records each prepared directory in runtime state, and cleans it up on normal and partial-prepare failure paths.
 

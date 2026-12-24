@@ -103,14 +103,14 @@ func TestBackupCleanupTouchesOnlyOwnedSnapshotsAndCheckpointsCompletedWork(t *te
 set -eu
 printf '%s\n' "$*" >> "$NAS_TEST_BACKUP_LOG"
 test "$1" = destroy
-test "$2" = tank/data@nas-v2-restic-good
+test "$2" = tank/data@nas-v2-restic-1-1
 `
 	if err := os.WriteFile(runtime.zfs, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	state := backupRuntimeState{SchemaVersion: 1, Snapshots: []backupSnapshot{
 		{Dataset: "tank/data", Name: "operator-snapshot"},
-		{Dataset: "tank/data", Name: "nas-v2-restic-good"},
+		{Dataset: "tank/data", Name: "nas-v2-restic-1-1"},
 	}, NativeDumps: []stagedNativeDump{}}
 	if err := runtime.persist(state); err != nil {
 		t.Fatal(err)
@@ -125,7 +125,7 @@ test "$2" = tank/data@nas-v2-restic-good
 		t.Fatalf("completed state was not checkpointed: %+v, %v", remaining, err)
 	}
 	log, err := os.ReadFile(filepath.Join(root, "log"))
-	if err != nil || string(log) != "destroy tank/data@nas-v2-restic-good\n" {
+	if err != nil || string(log) != "destroy tank/data@nas-v2-restic-1-1\n" {
 		t.Fatalf("unexpected ZFS operations: %q, %v", log, err)
 	}
 }
@@ -412,7 +412,7 @@ func TestBackupCleanupDistinguishesMissingProgramsAndAbsentSnapshots(t *testing.
 			case "snapshot still present":
 				runtime.zfs = writeBackupTool(t, `test "$1" = list`)
 			}
-			_, err := runBackupCommand(t.Context(), runtime.zfs, "destroy", "tank/data@nas-v2-restic-test")
+			_, err := runBackupCommand(t.Context(), runtime.zfs, "destroy", "tank/data@nas-v2-restic-1-1")
 			if name == "missing executable" && !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("missing executable error = %v", err)
 			}
@@ -425,7 +425,7 @@ func TestBackupCleanupDistinguishesMissingProgramsAndAbsentSnapshots(t *testing.
 				t.Fatal(err)
 			}
 			state := backupRuntimeState{SchemaVersion: 1,
-				Snapshots:   []backupSnapshot{{Dataset: "tank/data", Name: "nas-v2-restic-test"}},
+				Snapshots:   []backupSnapshot{{Dataset: "tank/data", Name: "nas-v2-restic-1-1"}},
 				NativeDumps: []stagedNativeDump{{nativeDump: *resource.NativeDump, Source: resource.ID}}}
 			if err := runtime.persist(state); err != nil {
 				t.Fatal(err)
@@ -433,13 +433,13 @@ func TestBackupCleanupDistinguishesMissingProgramsAndAbsentSnapshots(t *testing.
 			result, err := runtime.clean(t.Context())
 			backupPathsAbsent(t, artifact)
 			if name == "snapshot absent" {
-				if err != nil || !slices.Equal(result["destroyed"], []string{"tank/data@nas-v2-restic-test"}) {
+				if err != nil || !slices.Equal(result["destroyed"], []string{"tank/data@nas-v2-restic-1-1"}) {
 					t.Fatalf("absent snapshot was not checkpointed as done: %+v, %v", result, err)
 				}
 				backupPathsAbsent(t, runtime.state)
 				return
 			}
-			if err == nil || !strings.Contains(err.Error(), "tank/data@nas-v2-restic-test") {
+			if err == nil || !strings.Contains(err.Error(), "tank/data@nas-v2-restic-1-1") {
 				t.Fatalf("unverified snapshot was treated as absent: %v", err)
 			}
 			if name != "snapshot still present" && !strings.Contains(err.Error(), "absence probe failed") {
@@ -496,7 +496,7 @@ destroy)
     exit 1
   fi
   ;;
-list) echo "$2" ;;
+list) test "$2" = -H || echo "$2" ;;
 *) exit 9 ;;
 esac
 `)
@@ -647,5 +647,48 @@ func TestBackupPrepareWithoutAnInventoryReportsIt(t *testing.T) {
 	}
 	if _, err := os.Stat(runtime.paths); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestBackupPrepareSweepsOnlySnapshotsOfLostRuns(t *testing.T) {
+	runtime := backupFixture(t)
+	data, other := "tank/data", "tank/other"
+	setBackupInventory(t, runtime,
+		backupResource{ID: "data", Dataset: &data, Path: "/tank/data", Consistency: "zfs-snapshot"},
+		backupResource{ID: "same", Dataset: &data, Path: "/tank/data", Consistency: "zfs-snapshot"},
+		backupResource{ID: "live", Dataset: &other, Path: "/tank/other", Consistency: "filesystem"})
+	if err := runtime.persist(backupRuntimeState{SchemaVersion: 1, NativeDumps: []stagedNativeDump{},
+		Snapshots: []backupSnapshot{{Dataset: data, Name: "nas-v2-restic-7-7"}}}); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(t.TempDir(), "log")
+	t.Setenv("NAS_TEST_BACKUP_LOG", log)
+	runtime.zfs = writeBackupTool(t, `
+case "$1" in
+get) printf '/%s\n' "$6" ;;
+list)
+  if [ "$2" != -H ]; then exit 0; fi
+  test "$8" = 1
+  for name in nas-v2-restic-1-1 nas-v2-restic-2-2 nas-v2-restic-7-7 nas-v2-restic-keep nas-v2-restic-3-3x autosnap_1; do
+    printf '%s@%s\n' "$9" "$name"
+  done
+  printf '%s/child@nas-v2-restic-4-4\n' "$9"
+  ;;
+destroy)
+  printf '%s\n' "$*" >> "$NAS_TEST_BACKUP_LOG"
+  if [ "$2" = tank/data@nas-v2-restic-2-2 ]; then echo "snapshot has dependent clones" >&2; exit 1; fi
+  ;;
+esac
+`)
+	result, err := runtime.prepare(t.Context())
+	if err != nil || len(result.Paths) != 2 {
+		t.Fatalf("result = %+v: %v", result, err)
+	}
+	if len(result.Failures) != 1 || !strings.Contains(result.Failures[0], "dependent clones") {
+		t.Fatalf("failures = %q", result.Failures)
+	}
+	raw, err := os.ReadFile(log)
+	if err != nil || string(raw) != "destroy tank/data@nas-v2-restic-1-1\ndestroy tank/data@nas-v2-restic-2-2\n" {
+		t.Fatalf("destroyed = %q: %v", raw, err)
 	}
 }

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	"github.com/TheDirepack/Nix-nas/go/internal/outcome"
 )
 
 func TestRollbackSnapshotIsCapturedBeforeQuiesce(t *testing.T) {
@@ -111,4 +113,49 @@ func TestVerifyRestoredStateDetectsContentAndKindMismatch(t *testing.T) {
 	mustFail(t, f.m.verifyRestoredState(staging, manifest), "kind mismatch")
 	mustNotFail(t, os.Remove(live))
 	mustFail(t, f.m.verifyRestoredState(staging, manifest), "restored path is missing")
+}
+
+func TestIncompleteCleanupIsReportedWithoutARollback(t *testing.T) {
+	f := newFixture(t, "")
+	public, _, _ := f.standard("bundle-public\n", "bundle-sensitive\n")
+	bundle := f.path("state.tar.gz")
+	f.export(bundle, true)
+	mustNotFail(t, os.WriteFile(public, []byte("mutated-public\n"), 0o640))
+	f.m.fn.applyExtracted = func(staging *Staging, manifest *Manifest, absence bool) error {
+		mustNotFail(t, f.m.applyExtracted(staging, manifest, absence))
+		return outcome.Committed("the state", errors.New("old content remains"))
+	}
+	result, err := f.restore(bundle, RestoreOptions{IncludeSensitive: true})
+	mustNotFail(t, err)
+	want := outcome.Result{Committed: true, Rollback: outcome.None}
+	if result.Outcome != want || len(result.Warnings) != 1 || f.read(public) != "bundle-public\n" {
+		t.Fatalf("result = %+v, public = %q", result, f.read(public))
+	}
+	if record := f.journal(); record["status"] != "committed" ||
+		!reflect.DeepEqual(record["outcome"], map[string]any{"committed": true, "rollback": "none", "cleanupComplete": false, "recoveryRequired": false}) {
+		t.Fatalf("journal = %v", record)
+	}
+
+	// A real failure still rolls back, and the journal says that it did.
+	mustNotFail(t, os.WriteFile(public, []byte("mutated-public\n"), 0o640))
+	f.rejectFirstVerification()
+	_, err = f.restore(bundle, RestoreOptions{IncludeSensitive: true})
+	mustFail(t, err, "digest mismatch")
+	if record := f.journal(); f.read(public) != "mutated-public\n" || !reflect.DeepEqual(record["outcome"],
+		map[string]any{"committed": false, "rollback": "confirmed", "cleanupComplete": false, "recoveryRequired": false}) {
+		t.Fatalf("journal = %v, public = %q", record, f.read(public))
+	}
+}
+
+func TestExportSaysThatTheBundleIsInPlaceWhenOnlyTheSyncFailed(t *testing.T) {
+	f := newFixture(t, "")
+	f.standard("public\n", "sensitive\n")
+	bundle := f.path("state.tar.gz")
+	f.m.fn.syncDirectory = func(string) error { return errors.New("sync failed") }
+	if _, err := f.m.exportBundle(bundle, true, nil); !outcome.IsCommitted(err) {
+		t.Fatalf("export error = %v", err)
+	}
+	if _, err := f.m.validateBundle(bundle); err != nil {
+		t.Fatal(err)
+	}
 }

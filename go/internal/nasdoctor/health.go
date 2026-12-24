@@ -191,10 +191,12 @@ func (d *Doctor) backupCheck(status backupstatus.Status) Check {
 	level, problems, waiting := OK, []string{}, []string{}
 	for _, row := range status.Rows {
 		run := row.ID == "last-backup" || row.ID == "replication"
+		// A backup that is too old or cannot clean up does not repair itself.
+		blocked := row.State == "attention" && (row.ID == "backup-age" || row.ID == "cleanup")
 		never := row.ID == "last-backup" && status.LastBackup == nil || row.ID == "replication" && status.LastReplication == nil
 		text := row.Label + ": " + row.Summary
 		switch {
-		case run && (row.State == "attention" || row.State != "ok" && never && overdue):
+		case blocked || run && (row.State == "attention" || row.State != "ok" && never && overdue):
 			level = Critical
 			problems = append(problems, text)
 		case row.State == "attention":
