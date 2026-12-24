@@ -12,15 +12,6 @@ test("wizard shell references only relative, locally served assets", async () =>
   assert.doesNotMatch(html, /https?:\/\//, "wizard shell must not depend on CDN assets");
 });
 
-test("dist index.html matches the reviewed source shell", async () => {
-  const [source, dist] = await Promise.all([wizard("index.html"), wizard("dist/index.html")]);
-  assert.equal(
-    dist,
-    source,
-    "dist/index.html is stale; run node build.js in setup/first-run-wizard/",
-  );
-});
-
 test("wizard pins the same PatternFly generation as the cockpit plugin", async () => {
   const [wizardPkg, cockpitPkg] = await Promise.all([
     wizard("package.json").then(JSON.parse),

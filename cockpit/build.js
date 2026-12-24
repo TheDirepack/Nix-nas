@@ -1,48 +1,24 @@
 #!/usr/bin/env node
-import {copyFileSync, existsSync, mkdirSync, readFileSync, rmSync} from "node:fs";
+import {copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync} from "node:fs";
 import {join, resolve} from "node:path";
-import {createRequire} from "node:module";
 import process from "node:process";
 
 const root = import.meta.dirname;
 const source = join(root, "src");
 const output = join(root, "dist");
 const mode = process.argv[2] || "build";
-const validModes = new Set(["build", "watch", "--watch", "check", "--check", "check-source", "--check-source"]);
+const validModes = new Set(["build", "--watch", "--check-source"]);
 if (!validModes.has(mode) || process.argv.length > 3) {
-  console.error("Usage: node build.js [build|--watch|--check|--check-source]");
+  console.error("Usage: node build.js [build|--watch|--check-source]");
   process.exit(2);
 }
 
-// Source hashing and bundle verification are shared with the first-run
-// wizard through scripts/frontend-build-integrity.cjs. The Nix sandbox
-// overrides the location because only selected paths enter the store.
-const require = createRequire(import.meta.url);
-const integrity = require(
-  process.env.NAS_FRONTEND_INTEGRITY_HELPER || join(root, "..", "scripts", "frontend-build-integrity.cjs"),
-);
-
-function files(directory) {
-  return integrity.listFiles(directory);
-}
-
-function sourceHash() {
-  const inputs = [...files(source), join(root, "package.json"), join(root, "build.js")];
-  const lock = join(root, "package-lock.json");
-  if (existsSync(lock)) inputs.push(lock);
-  return integrity.sourceHash(root, inputs);
-}
-
-function fileDigest(path) {
-  return integrity.fileDigest(path);
-}
-
-function outputRecords() {
-  return integrity.outputRecords(output, ["README.md"]);
-}
-
-function verifyReferencedAssets() {
-  for (const path of files(output).filter(item => item.endsWith(".css"))) {
+function verifyOutput() {
+  if (readFileSync(join(output, "index.js"), "utf8").includes("Dynamic require of")) {
+    throw new Error("Cockpit bundle requires a module that the browser cannot load");
+  }
+  for (const name of readdirSync(output, {recursive: true}).filter(item => item.endsWith(".css"))) {
+    const path = join(output, name);
     const css = readFileSync(path, "utf8");
     for (const match of css.matchAll(/url\((?:["']?)([^"')]+)(?:["']?)\)/g)) {
       const reference = match[1];
@@ -69,6 +45,8 @@ function sourceCheck() {
   if (!index.includes("createRoot") || !index.includes("@patternfly/patternfly/patternfly.css")) {
     throw new Error("Cockpit entry point is not a React/PatternFly entry point");
   }
+  const html = readFileSync(join(source, "index.html"), "utf8");
+  if (!html.includes('src="index.js"') || !html.includes('href="index.css"')) throw new Error("Cockpit page does not load its bundle");
   if (!app.includes('from "@patternfly/react-core"')) throw new Error("Cockpit application does not use PatternFly React");
   for (const forbidden of ["innerHTML", "document.querySelector", "document.createElement", "window.confirm"]) {
     if (app.includes(forbidden)) throw new Error(`Cockpit React application contains forbidden legacy DOM API: ${forbidden}`);
@@ -84,9 +62,6 @@ function copyAssets() {
 
 async function build() {
   sourceCheck();
-  if (!existsSync(join(root, "package-lock.json"))) {
-    throw new Error("cockpit/package-lock.json is missing. Run npm ci before building an installable bundle.");
-  }
   let esbuild;
   let sassPlugin;
   try {
@@ -112,48 +87,19 @@ async function build() {
     sourcemap: process.env.NODE_ENV === "production" ? false : "linked",
     target: ["es2020"],
     plugins: [sassPlugin({loadPaths: [join(root, "node_modules")], quietDeps: true})],
-    metafile: true,
   };
-  if (mode === "--watch" || mode === "watch") {
+  if (mode === "--watch") {
     const context = await esbuild.context(options);
     await context.watch();
     copyAssets();
     console.log("Watching cockpit/src and rebuilding cockpit/dist");
     await new Promise(() => {});
   } else {
-    const result = await esbuild.build(options);
+    await esbuild.build(options);
     copyAssets();
-    verifyReferencedAssets();
-    integrity.writeBuildMeta({
-      outputDir: output,
-      schemaVersion: 2,
-      sourceSha256: sourceHash(),
-      inputs: Object.keys(result.metafile.inputs).sort(),
-      outputFiles: outputRecords(),
-    });
+    verifyOutput();
   }
 }
 
-function check() {
-  sourceCheck();
-  if (!existsSync(join(root, "package-lock.json"))) throw new Error("cockpit/package-lock.json is required for a complete bundle check");
-  integrity.checkBundle({
-    label: "cockpit",
-    sourceSha256: sourceHash(),
-    outputDir: output,
-    schemaVersion: 2,
-    requiredAssets: ["index.html", "manifest.json", "index.js", "index.css", "build-meta.json"],
-    exclude: ["README.md"],
-    missingHint: "run npm ci && npm run build",
-    staleHint: "rebuild the React/PatternFly bundle",
-    extraVerify: () => {
-      verifyReferencedAssets();
-      const html = readFileSync(join(output, "index.html"), "utf8");
-      if (!html.includes('src="index.js"') || !html.includes('href="index.css"')) throw new Error("Cockpit distribution entry point is invalid");
-    },
-  });
-}
-
-if (mode === "--check-source" || mode === "check-source") sourceCheck();
-else if (mode === "--check" || mode === "check") check();
+if (mode === "--check-source") sourceCheck();
 else await build();

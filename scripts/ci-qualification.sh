@@ -77,10 +77,6 @@ case "$section" in
       name=${directory##*/}
       check "$name-audit" npm --prefix "$directory" audit --audit-level=high
       check "$name-build" npm --prefix "$directory" run build
-      # Commit the output of `npm run build` together with a source change.
-      # shellcheck disable=SC2016
-      check "$name-committed" bash -c \
-        'changed="$(git status --porcelain -- "$1")" && printf "%s\n" "$changed" && [[ -z "$changed" ]]' _ "$directory/dist"
     done
     ;;
   *)

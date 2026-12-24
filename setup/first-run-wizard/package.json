@@ -5,7 +5,7 @@
   "private": true,
   "scripts": {
     "build": "NODE_ENV=production node build.js",
-    "check": "node build.js --check",
+    "check": "node build.js --check-source",
     "watch": "node build.js --watch"
   },
   "dependencies": {

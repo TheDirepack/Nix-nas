@@ -13,6 +13,10 @@ __pycache__/
 .ruff_cache/
 node_modules/
 
+# Built by npm run build for the browser tests; Nix builds its own
+/cockpit/dist/
+/setup/first-run-wizard/dist/
+
 # Local secrets and first-run input
 secrets/
 setup/first-run.json

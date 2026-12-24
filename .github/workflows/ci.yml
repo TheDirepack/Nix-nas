@@ -115,8 +115,8 @@ jobs:
           retention-days: 3
           path: ci-logs
 
-  # The bundles are committed. This job proves that they are what the sources
-  # build, so every later job uses the ones of its checkout.
+  # The browser tests run the bundles that this job builds. Nix builds the ones
+  # of the appliance from the same sources and lock files.
   frontend:
     name: Frontend bundles and browser tests
     runs-on: ubuntu-24.04

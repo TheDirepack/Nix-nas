@@ -14,7 +14,7 @@ This directory documents how the appliance is built and validated. It is intenti
 - [Known risks](known-risks.md): failure boundaries that are still open.
 - [Dependency policy](dependencies.md).
 - [Releases](releases.md), the [checklist for an install-ready release](release-checklist.md), and [external validation](external-validation.md) on real hardware.
-- [ADR-0001: Authentik-only browser access](adr-0001-authentik-only-browser-access.md) and [ADR-0002: NVIDIA CDI device names](adr-0002-nvidia-cdi-device-names.md).
+- [ADR-0001: Authentik-only browser access](adr-0001-authentik-only-browser-access.md), [ADR-0002: NVIDIA CDI device names](adr-0002-nvidia-cdi-device-names.md) and [ADR-0003: Nix builds the frontend bundles](adr-0003-frontend-bundles-built-by-nix.md).
 - [Design system](../../.interface-design/system.md) of the Cockpit page.
 
 ## Repository shape
@@ -23,7 +23,7 @@ This directory documents how the appliance is built and validated. It is intenti
 modules/       NixOS options, implementation fragments, internal registries
 services/      policy data shared between processes: identity headers and shared Caddy rules
 go/            the control plane: every nas-* command and its proofs
-cockpit/       Cockpit page (React, PatternFly) with its committed bundle
+cockpit/       Cockpit page (React, PatternFly)
 setup/         first-run wizard and example setup files
 web/           unlock page and the notice of a locked NAS
 schemas/       JSON schemas; managed-services-v3.schema.json is the V2 contract

@@ -94,30 +94,16 @@ let
         src = source;
         filter = path: type: !(builtins.elem (baseNameOf path) [ "node_modules" "dist" ]);
       };
-      stagedSource = pkgs.runCommand "${name}-source" { } ''
-        mkdir -p "$out"
-        cp -R ${frontendSource}/. "$out/"
-        chmod -R u+w "$out"
-        cp ${../../../scripts/frontend-build-integrity.cjs} "$out/frontend-build-integrity.cjs"
-      '';
     in pkgs.buildNpmPackage {
       nodejs = pkgs.nodejs_26;
       pname = name;
       version = pkgs.lib.removeSuffix "\n" (builtins.readFile ../../../VERSION);
-      src = stagedSource;
+      src = frontendSource;
       npmDeps = pkgs.importNpmLock { npmRoot = frontendSource; };
       npmConfigHook = pkgs.importNpmLock.npmConfigHook;
       NODE_ENV = "production";
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD = "1";
       npmFlags = [ "--include=dev" ];
-      dontNpmBuild = true;
-      buildPhase = ''
-        runHook preBuild
-        export NAS_FRONTEND_INTEGRITY_HELPER="$PWD/frontend-build-integrity.cjs"
-        npm run build
-        node build.js --check
-        runHook postBuild
-      '';
       installPhase = ''
         runHook preInstall
         mkdir -p "$out"

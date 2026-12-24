@@ -13,11 +13,10 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 ALLOWED_ROOT_MARKDOWN = {"AGENTS.md", "CHANGELOG.md", "CONTRIBUTING.md", "README.md", "SECURITY.md"}
 VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:[.-][A-Za-z0-9][A-Za-z0-9.-]*)?$")
 FORBIDDEN_DIR_NAMES = {".mypy_cache", ".pytest_cache", ".ruff_cache", "__pycache__", "node_modules", "build", "dist"}
-ALLOWED_GENERATED_DIRS = {ROOT / "cockpit" / "dist", ROOT / "setup" / "first-run-wizard" / "dist"}
 FORBIDDEN_FILE_NAMES = {".coverage", "coverage.json"}
 
 # Development validation tolerates only known generated locations, which the
-# documented workflows create (frontend `npm ci` for both frontends,
+# documented workflows create (`npm ci` and `npm run build` for both frontends,
 # `python -m unittest` bytecode caches, local `ruff` cache). See
 # _dev_allowed_prefixes and the `__pycache__` rule in _is_dev_allowed.
 # Anything else with a forbidden name still fails. Strict release staging
@@ -33,7 +32,9 @@ def fail(message: str) -> None:
 def _dev_allowed_prefixes(root: pathlib.Path) -> set[pathlib.Path]:
     return {
         root / "cockpit" / "node_modules",
+        root / "cockpit" / "dist",
         root / "setup" / "first-run-wizard" / "node_modules",
+        root / "setup" / "first-run-wizard" / "dist",
         root / ".ruff_cache",
     }
 
@@ -49,7 +50,7 @@ def _is_dev_allowed(root: pathlib.Path, path: pathlib.Path) -> bool:
 
 def find_forbidden_dirs(root: pathlib.Path, *, strict: bool) -> list[str]:
     ignored_dir_parts = {".git", ".opencode", ".direnv", ".venv"}
-    allowed_generated_dirs = set(ALLOWED_GENERATED_DIRS)
+    allowed_generated_dirs = set()
     if os.environ.get("NAS_PREFLIGHT_ALLOW_COCKPIT_NODE_MODULES") == "1":
         allowed_generated_dirs.add(ROOT / "cockpit" / "node_modules")
     return sorted(

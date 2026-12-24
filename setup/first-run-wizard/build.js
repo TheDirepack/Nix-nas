@@ -1,15 +1,4 @@
-/**
- * first-run-wizard build script.
- * Bundles the React/PatternFly wizard into dist/ for Nix packaging.
- * The Nix derivation (nasInternal firstRunWizardStatic) verifies and
- * installs these assets; nothing is written outside this directory.
- *
- * Source-bound reproducible contract shared with Cockpit through
- * scripts/frontend-build-integrity.cjs: `node build.js` rebuilds dist/
- * with fresh build-meta.json, while `node build.js --check` verifies the
- * committed output without writing anything. A source change without a
- * rebuild, or missing/stale/tampered output, fails check mode.
- */
+// Bundles the first-start wizard into dist/. Nix runs it for the appliance.
 
 const fs = require('fs');
 const path = require('path');
@@ -19,39 +8,12 @@ const SRC = path.resolve(ROOT, 'src');
 const ENTRY = path.resolve(SRC, 'index.jsx');
 const INDEX_HTML = path.resolve(ROOT, 'index.html');
 const OUTDIR = path.resolve(ROOT, 'dist');
-// The Nix sandbox overrides the helper location because only selected
-// paths enter the store. Otherwise the helper is located by walking up
-// toward the repository root so staged copies keep working.
-function resolveHelper() {
-  if (process.env.NAS_FRONTEND_INTEGRITY_HELPER) return process.env.NAS_FRONTEND_INTEGRITY_HELPER;
-  let dir = ROOT;
-  for (let depth = 0; depth < 5; depth++) {
-    const candidate = path.join(dir, 'scripts', 'frontend-build-integrity.cjs');
-    if (fs.existsSync(candidate)) return candidate;
-    const parent = path.dirname(dir);
-    if (parent === dir) break;
-    dir = parent;
-  }
-  return path.resolve(ROOT, '..', '..', 'scripts', 'frontend-build-integrity.cjs');
-}
-const integrity = require(resolveHelper());
 
 const MODE = process.argv[2] || 'build';
-const VALID_MODES = new Set(['build', 'watch', '--watch', 'check', '--check', 'check-source', '--check-source']);
+const VALID_MODES = new Set(['build', '--watch', '--check-source']);
 if (!VALID_MODES.has(MODE) || process.argv.length > 3) {
-  console.error('Usage: node build.js [build|--watch|--check|--check-source]');
+  console.error('Usage: node build.js [build|--watch|--check-source]');
   process.exit(2);
-}
-
-function inputPaths() {
-  const inputs = [...integrity.listFiles(SRC), INDEX_HTML, path.join(ROOT, 'package.json'), path.join(ROOT, 'build.js')];
-  const lock = path.join(ROOT, 'package-lock.json');
-  if (fs.existsSync(lock)) inputs.push(lock);
-  return inputs;
-}
-
-function sourceHash() {
-  return integrity.sourceHash(ROOT, inputPaths());
 }
 
 function sourceCheck() {
@@ -75,7 +37,7 @@ function sourceCheck() {
   if (!index.includes('<WizardStep')) throw new Error('Wizard entry point does not declare WizardStep children');
 }
 
-function esbuildOptions(metafile) {
+function esbuildOptions() {
   return {
     entryPoints: [ENTRY],
     bundle: true,
@@ -92,7 +54,6 @@ function esbuildOptions(metafile) {
     },
     jsx: 'automatic',
     logLevel: 'info',
-    metafile,
   };
 }
 
@@ -111,57 +72,24 @@ function copyAssets() {
 
 async function build() {
   sourceCheck();
-  if (!fs.existsSync(path.join(ROOT, 'package-lock.json'))) {
-    throw new Error('setup/first-run-wizard/package-lock.json is missing. Run npm ci before building an installable bundle.');
-  }
   const esbuild = loadEsbuild();
   fs.rmSync(OUTDIR, { recursive: true, force: true });
   fs.mkdirSync(OUTDIR, { recursive: true });
-  if (MODE === 'watch' || MODE === '--watch') {
-    const context = await esbuild.context(esbuildOptions(false));
+  if (MODE === '--watch') {
+    const context = await esbuild.context(esbuildOptions());
     await context.watch();
     copyAssets();
     console.log('Watching setup/first-run-wizard/src and rebuilding dist/');
     await new Promise(() => {});
     return;
   }
-  const result = await esbuild.build(esbuildOptions(true));
+  await esbuild.build(esbuildOptions());
   copyAssets();
-  integrity.writeBuildMeta({
-    outputDir: OUTDIR,
-    schemaVersion: 2,
-    sourceSha256: sourceHash(),
-    inputs: Object.keys(result.metafile.inputs).sort(),
-    outputFiles: integrity.outputRecords(OUTDIR),
-  });
-}
-
-function check() {
-  sourceCheck();
-  if (!fs.existsSync(path.join(ROOT, 'package-lock.json'))) {
-    throw new Error('setup/first-run-wizard/package-lock.json is required for a complete bundle check');
-  }
-  integrity.checkBundle({
-    label: 'setup/first-run-wizard',
-    sourceSha256: sourceHash(),
-    outputDir: OUTDIR,
-    schemaVersion: 2,
-    requiredAssets: ['index.html', 'first-run-wizard.js', 'first-run-wizard.css', 'build-meta.json'],
-    missingHint: 'run npm ci and node build.js in setup/first-run-wizard/',
-    staleHint: 'rebuild the wizard bundle with node build.js in setup/first-run-wizard/',
-    extraVerify: (outputDir) => {
-      const html = fs.readFileSync(path.join(outputDir, 'index.html'), 'utf8');
-      if (!html.includes('src="./first-run-wizard.js"') || !html.includes('href="./first-run-wizard.css"')) {
-        throw new Error('Wizard distribution entry point is invalid');
-      }
-    },
-  });
 }
 
 async function main() {
   try {
-    if (MODE === 'check-source' || MODE === '--check-source') sourceCheck();
-    else if (MODE === 'check' || MODE === '--check') check();
+    if (MODE === '--check-source') sourceCheck();
     else await build();
   } catch (err) {
     console.error(`first-run-wizard: ${err.message}`);

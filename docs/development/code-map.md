@@ -85,7 +85,7 @@ An apply takes the lock, compiles, prepares the storage, writes a new generation
 - `setup/first-run-wizard/`: the first-start wizard.
 - `web/unlock/`, `web/locked/`: the unlock page and the static notice.
 
-`dist/` directories are built files. Do not edit them; build and commit them with the source.
+`dist/` directories are built files that Git ignores.
 
 ## Other directories
 

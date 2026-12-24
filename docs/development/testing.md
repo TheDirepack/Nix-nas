@@ -54,7 +54,7 @@ One proof may take `NAS_GOBRA_TIMEOUT` seconds (1500). `assert_timeout` in `go/g
 
 ### Frontend
 
-`cockpit/dist` and `setup/first-run-wizard/dist` are committed. After a change of the sources or of `package.json`, build and commit them:
+Git holds only the sources and the lock files of the two bundles. Nix builds the bundles of the appliance (`mkFrontendBundle` in `modules/nas/internal/documentation-tools.nix`). For the browser tests, build them here:
 
 ```bash
 npm --prefix cockpit ci && npm --prefix cockpit run build

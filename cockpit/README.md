@@ -31,4 +31,4 @@ npm test
 npm run build
 ```
 
-Commit the generated `dist/` with every source change: the browser tests and the release archive use it, and CI compares it with a fresh build. Nix builds its own copy from the source and `package-lock.json`.
+Git ignores `dist/`. Only the browser tests use it; Nix builds the bundle of the appliance from the source and `package-lock.json`.

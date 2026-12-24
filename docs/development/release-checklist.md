@@ -33,13 +33,11 @@ Known gaps in the automated tests:
 - A power cut or a full disk at selected points of an apply.
 - Resource use on the smallest supported host.
 
-## 1. Freeze the source and frontend artifact
+## 1. Freeze the source and the lock files
 
 - Record the qualifying commit and `flake.lock` digest.
-- Retain the exact `cockpit/package-lock.json`.
-- Build Cockpit with the locked dependency graph (`npm ci`, then project checks/build).
-- Retain the exact compiled `cockpit/dist/` bytes and build metadata.
-- Require the committed `dist` directories to equal a fresh build. CI fails on a difference.
+- Retain the exact `package-lock.json` of both frontends.
+- Build both with the locked dependency graph (`npm ci`, `npm run check`, `npm run build`).
 - Run `python3 scripts/check-version.py` and require `VERSION`, the README heading, `flake.nix`, `CHANGELOG.md`, Cockpit/package metadata, and generated release metadata to agree before publication.
 
 ## 2. Run source validation
