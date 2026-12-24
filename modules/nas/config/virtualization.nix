@@ -51,13 +51,15 @@ in
       requires = [ "nas-zfs-mount-guard.service" ];
       after = [ "nas-zfs-mount-guard.service" ];
       before = [ "podman.service" "nas-managed-services-reconcile.service" ];
-      unitConfig.AssertPathIsMountPoint = cfg.zfsRoot;
+      # A locked appliance has nothing to check, and that is no failure.
+      unitConfig.ConditionPathIsMountPoint = cfg.zfsRoot;
       serviceConfig = {
         Type = "oneshot";
         ExecStart = containersStorageCheck;
       };
     };
     systemd.services.podman = {
+      unitConfig.AssertPathIsMountPoint = cfg.zfsRoot;
       requires = [ "nas-containers-storage-check.service" ];
       after = [ "nas-containers-storage-check.service" ];
     };
@@ -65,6 +67,7 @@ in
     # keeps its image, because its registry can be unreachable.
     systemd.services.nas-podman-image-prune = {
       description = "Remove Podman images that a newer pull replaced";
+      unitConfig.ConditionPathIsMountPoint = cfg.zfsRoot;
       requires = [ "nas-containers-storage-check.service" ];
       after = [ "nas-containers-storage-check.service" ];
       serviceConfig = {

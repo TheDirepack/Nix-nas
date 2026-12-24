@@ -178,6 +178,7 @@ func TestCompileRefusesWithTheDocumentedCode(t *testing.T) {
 		{"isolated route takes a native upstream", policyHead, publicationPair("isolated", routeOn("127.0.0.1", 8080), "host", routeOn("LocalHost", 8080)), "route-port-conflict"},
 		{"isolated route takes a listener", policyHead, publicationPair("isolated", routeOn("127.0.0.1", 8080), "host", "    listeners: {a: {protocol: tcp, exposure: {start: 8070, end: 8090}, firewall: false}}\n"), "route-port-conflict"},
 		{"isolated route takes a listener target", policyHead, publicationPair("isolated", routeOn("127.0.0.1", 8080), "host", "    listeners: {a: {protocol: tcp, exposure: {port: 9000}, targetPort: 8080}}\n"), "route-port-conflict"},
+		{"isolated route beside a disabled application", policyHead, strings.Replace(publicationPair("isolated", routeOn("127.0.0.1", 8080), "host", routeOn("127.0.0.1", 8080)), "  two:\n", "  two:\n    enabled: false\n", 1), ""},
 		{"isolated route beside a UDP listener", policyHead, publicationPair("isolated", routeOn("127.0.0.1", 8080), "host", "    listeners: {a: {protocol: udp, exposure: {port: 8080}}}\n"), ""},
 		{"isolated route beside a remote upstream", policyHead, publicationPair("isolated", routeOn("127.0.0.1", 8080), "host", routeOn("192.0.2.1", 8080)), ""},
 		{"native routes share an upstream", policyHead, publicationPair("host", routeOn("127.0.0.1", 8080), "host", routeOn("127.0.0.1", 8080)), ""},

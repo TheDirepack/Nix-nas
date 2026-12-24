@@ -1,328 +1,92 @@
-# Testing and validation
+# Testing
 
-Source checks reject malformed input, unsafe code patterns, and missing test contracts before CI starts Nix builds, browser engines, or full QEMU installation tests.
-
-## What CI runs
-
-Draft pull requests run source, coverage, proof, configuration and deterministic
-browser checks.
-Mark a PR ready for review to trigger both full-stack QEMU integration legs
-and both official-ISO installer legs; subsequent commits to ready PRs repeat
-merge qualification. Draft and fast runs report `Basic pipeline summary`, while
-other manual dispatches report `Dispatch pipeline summary`. Only ready PRs and
-automatic main/scheduled runs publish `Pipeline summary`. Require that exact
-check for merging; basic or manual success alone is not merge qualification.
-An explicit `installer` dispatch, a schedule and a push to main run the VM jobs
-as well.
-
-The CI pipeline summary applies event- and dispatch-tier requirements. A job required for that run must succeed; a skipped required job fails pipeline qualification rather than being accepted as an intentional skip. The fresh installer and integration legs own full application lifecycle, rollback and browser checks. The deterministic browser suite consumes the reviewed Cockpit bundle directly; the integration and installer workloads consume the prepared Nix handoff without waiting for unrelated runtime tests.
-
-## 1. Fast source validation
-
-```bash
-./scripts/preflight.sh
-```
-
-Preflight checks repository structure and data, version and policy contracts, documentation links, Python syntax and behavior, shell syntax, JavaScript/JSX source contracts, the Cockpit bundle when available, and the Authentik fixture. Nix, Ruff, Pyright, ShellCheck, and complete Cockpit bundle checks run when their tools or artifacts are available.
-
-The offline Authentik fixture uses a private temporary identity lock unless the caller supplies an explicit lock path, keeping source validation isolated from host runtime state.
-
-Useful focused commands:
-
-```bash
-./scripts/run-unit-tests.py --jobs 4
-node --test tests/js/*.test.mjs
-node cockpit/build.js --check-source
-```
-
-Workflow syntax is checked with `actionlint` in the static CI job. It is also
-included in the `.#test` development shell for local validation:
-
-```bash
-nix develop .#test -c actionlint .github/workflows/ci.yml
-```
-
-The `qemu-test` development shell includes the host-side QEMU, SSH, archive,
-Git, Python, and core utility commands required by the wrapper.
-
-## KeePass Go checks
-
-Use Go 1.27 to run `./scripts/go-check.sh` for formatting, vet, Staticcheck, gosec, exhaustive switches, and unit tests. Run `python3 scripts/go-coverage.py` to merge Go unit coverage with the Python black-box suites against instrumented Go binaries. In aggregate CI, static analysis uses `go-check.sh --static-only`, the unit job runs the instrumented Go tests, and the security job delegates its duplicate Go gates to those required jobs. Standalone commands retain their full defaults. The unlock tests build a separate `nasblackbox` variant for explicit unprivileged peer fixtures and exercise the production binary's startup policy separately.
-
-Run native Go fuzz searches from `go/`, one target at a time. For example:
-
-```bash
-go test ./internal/v2spec -run '^$' -fuzz '^FuzzDesiredDocument$' -fuzztime 30s
-```
-
-`./scripts/go-fuzz-check.sh` discovers every `Fuzz*` target in `go/` and runs each through the fuzzing engine for a short bounded search (`NAS_GO_FUZZTIME`, default 15s). CI runs it on every commit, because ordinary `go test` executes a fuzz target on its seed corpus only. Sustained searches stay a manual, one-target-at-a-time activity.
-
-### Gobra verification
-
-`./scripts/gobra-check.sh internal/hardening` runs the process-hardening proof using the selected Gobra runtime. `./scripts/gobra-check.sh --check-negative internal/hardening` checks the baseline and the targeted mutations. The controls of a package are in `scripts/gobra-controls/PACKAGE.sh`; add a `check_mutation` per security property there. A control verifies only the function whose body or contract the mutation changes, because an unrelated proof cannot decide it. It verifies the whole package when the change lies outside one function or when the member run does not report exactly the expected error. `NAS_GOBRA_MUTATION_SCOPE=package` always verifies the whole package, as the nightly schedule does. The CI `gobra` job runs every opted-in package and every listed control in shards (`--shard INDEX/COUNT`; `--list-shard` prints the assignment), so neither needs a CI line. One proof may take `NAS_GOBRA_TIMEOUT` seconds (default 1500) before it fails by name. `assert_timeout` in `go/gobra-mod.json` limits each solver query to 10 seconds, because single queries in large packages diverge at random; a query that times out counts as unproven, so the limit cannot make a false proof pass. Every job checks consistency unless its `gobra.json` sets `{"check_consistency": false}`. Other jobs are staged during the Go migration and are not qualified merely by opting in. Keep the existing coverage floors until proofs of the corresponding production callers are accepted. See [the requirements register](gobra-requirements.md).
-
-The runner prefers a native `gobra` executable on PATH; otherwise it runs the pinned [Gobra](https://github.com/viperproject/gobra) image using Podman or Docker, with read-only source and container networking disabled. Set `NAS_GOBRA_RUNTIME` to `native`, `podman`, or `docker` to select explicitly. Native installations must provide the same Gobra version and compatible solver dependencies as the pinned image; native execution has access to the host filesystem and network.
-
-Keep the proof contracts in the production package and qualify the surrounding filesystem and subprocess operations with tests. The [V2 port notes](managed-services-v2-go-port.md#verification) describe the proof scope and negative mutations.
-
-## 2. Proof first, then tests, then fuzzing
+## Proof first, then tests, then fuzzing
 
 Use the strongest method that fits, and only that one:
 
 1. **Gobra** for a pure rule with an exact contract: path, name and quoting rules, authorization decisions, state transitions. A proved rule needs no table of accepted and rejected values and no fuzz target, because the contract covers every input.
-2. **A test** for what a proof cannot see: the caller passes the right values, a file or process operation has the right effect, a third-party tool reads the output as intended.
-3. **A fuzz target** only for unproved code that decodes untrusted bytes, such as the desired-state YAML reader. Remove the target when the decoder is proved.
+2. **A test** for what a proof cannot see: the caller passes the right values, a file or process operation has the right effect, another tool reads the output as intended.
+3. **A fuzz target** only for unproved code that decodes untrusted bytes, such as the reader of the desired-state YAML. Remove the target when the decoder is proved.
 
 Do not add a test that searches source, Nix or workflow text for a string that is already there. It fails on harmless edits and passes on real defects. A text check is justified only for a security boundary that no evaluation, proof or installed test covers.
 
-CI does not cache qualification pass markers. Dependency downloads, immutable installer media, and incremental Nix build outputs may be cached because they accelerate execution without replacing test evidence.
+Test what this repository owns. Authentik, Cockpit and other upstream programs are not scanned, fuzzed or tested.
 
-The Cockpit job builds and verifies the frontend artifacts. After the source gates pass, the preparation job consumes those artifacts, round-trips the source archive, and builds or imports the NixOS closure handoff. Browser qualification and KVM/QEMU integration run downstream. Reusing a verified build artifact does not qualify a source or runtime test.
+Say which checks ran. Do not claim a Nix, VM, browser, ZFS or hardware result that nobody produced.
 
-## 3. Static security and injection checks
-
-Semgrep applies the project rules in `.semgrep.yml`, Bandit scans the Python helpers, and `scripts/go-check.sh` runs gosec on the Go control plane.
+## Local checks
 
 ```bash
-nix develop .#test -c semgrep --config .semgrep.yml --error services scripts cockpit/src web
-nix develop .#test -c bandit -q -r services scripts -ll -ii
-npm --prefix cockpit audit --audit-level=high
+./scripts/preflight.sh                      # everything that the installed tools allow
+./scripts/run-unit-tests.py --quiet         # Python tests, one process per file
+./scripts/run-unit-tests.py --pattern 'test_v2_*.py'
+node --test tests/js/*.test.mjs
+go -C go test ./...
 ```
 
-Static scanners are not proof that an interface is safe; proofs and behavioral tests are the primary contracts for input handling. `tests/nixos/valid/security-boundaries.nix` asserts security properties of the evaluated appliance, such as the private Caddy admin socket and the loopback guard.
+`nix develop .#test` provides the pinned tools, and `.#qemu-test` those of the VM scripts. [The CI page](../../.github/CI_CACHE_POLICY.md) lists the jobs; `scripts/ci-qualification.sh` holds their commands.
 
-## 4. Coverage regression gates
+### Go
 
-The control plane is Go. `python3 scripts/go-coverage.py` enforces a per-package statement-coverage floor over the merged Go unit and instrumented black-box profiles. Floors are regression guards rather than quality scores: raise them after adding behavioral coverage, not by excluding difficult branches.
+- `scripts/go-check.sh`: formatting, vet, Staticcheck, gosec, exhaustive switches and unit tests. `--static-only` leaves out the tests.
+- `scripts/go-coverage.py`: a floor for the statement coverage of each package, over the unit tests and the Python black-box tests. Raise a floor after adding tests; do not exclude branches.
+- `scripts/go-fuzz-check.sh`: every `Fuzz*` target for `NAS_GO_FUZZTIME` (15 seconds). Run longer searches by hand:
 
-`go/cmd/nas-v2/appliance_test.go` projects one appliance that uses each runtime and compares every published file with `testdata/appliance/published.golden`. Where the real `systemd-analyze`, Quadlet generator and Caddy are installed, they validate the same files. It replaces substring checks per adapter: add a feature to the fixture, regenerate the golden file with `NAS_V2_UPDATE_GOLDEN=1`, and review the difference. It does not apply or launch the native adapters. The guest suite additionally loads offline OCI images and tests live create/update/removal, SQLite durability, credential binding, isolation and quiesced ZFS snapshot recovery. It also rejects a running candidate that fails HTTP readiness, checking the candidate's startup witness, readiness timeout and restored desired bytes/live state.
+  ```bash
+  go -C go test ./internal/v2spec -run '^$' -fuzz '^FuzzDesiredDocument$' -fuzztime 10m
+  ```
 
-A separate `vm-oci-persist` fixture remains installed for secret lock/unlock, reboot and Nix generation/package transitions. Its verifier observes revision, image, HTTP, exact dataset mount, content/ownership and actual CPU/memory/PID limits without restarting the workload. The native test removes it after qualification; the installer retains it for final browser qualification, which removes it in its disposable overlay after the browser suite. The installed Chromium project alone mutates its metadata through the Services form/YAML editor, including stale-save and invalid-input rejection; the other browser projects share the appliance and keep their existing rendering/authentication responsibilities. See the [testing work list](testing-worklist.md) for remaining gaps.
+`go/cmd/nas-v2/appliance_test.go` projects one appliance with every runtime and compares all published files with `testdata/appliance/published.golden`. Add a feature to that fixture instead of a new test, regenerate the file with `NAS_V2_UPDATE_GOLDEN=1`, and review the difference. Where the real `systemd-analyze`, Quadlet generator and Caddy are installed, they validate the same files.
 
-## 5. Browser, rendering, layout, XSS, and accessibility
-
-The exact compiled Cockpit bundle is tested with lockfile-pinned Playwright and axe dependencies. CI installs Playwright-managed Chromium, Firefox, and WebKit engines and runs desktop and mobile projects.
+### Gobra verification
 
 ```bash
-npm --prefix cockpit ci --no-audit --no-fund
-npm --prefix cockpit run build
+./scripts/gobra-check.sh internal/hardening                    # prove one package
+./scripts/gobra-check.sh --check-negative internal/hardening   # and its negative controls
+./scripts/gobra-check.sh --list-shard 0/6                      # what a CI shard does
+```
+
+The script uses a native `gobra` or runs the pinned image with Podman or Docker, without network and with read-only source. `NAS_GOBRA_RUNTIME` selects `native`, `podman` or `docker`.
+
+A package takes part when it has a `gobra.json`; CI needs no other line. Its controls are in `scripts/gobra-controls/PACKAGE.sh`: each `check_mutation` breaks one security property and must fail with exactly the expected error. A control verifies only the function that it changes, and the whole package when that is not enough or with `NAS_GOBRA_MUTATION_SCOPE=package`, as every night.
+
+One proof may take `NAS_GOBRA_TIMEOUT` seconds (1500). `assert_timeout` in `go/gobra-mod.json` limits a single solver query to 10 seconds; a query that times out counts as unproved. [The register](gobra-requirements.md) lists what is proved, what is trusted, and the rules for changing a verified package.
+
+### Frontend
+
+`cockpit/dist` and `setup/first-run-wizard/dist` are committed. After a change of the sources or of `package.json`, build and commit them:
+
+```bash
+npm --prefix cockpit ci && npm --prefix cockpit run build
+npm --prefix setup/first-run-wizard ci && npm --prefix setup/first-run-wizard run build
+```
+
+The browser tests in `cockpit/e2e` run the exact bundle against a mocked backend in Chromium, Firefox and WebKit, on desktop and mobile sizes. They check behaviour, inert rendering of hostile text, keyboard use, layout and accessibility with axe:
+
+```bash
 npm --prefix cockpit exec -- playwright install chromium firefox webkit
 npm --prefix cockpit run test:browser
 ```
 
-Playwright is used whenever the invariant depends on actual browser semantics: DOM execution/XSS behavior, rendering, interaction, focus, layout, accessibility, or real login flows. Fixed XSS/HTML/URL strings are regression examples, not a pretend fuzzer. Generated browser tests are still appropriate when the property itself requires a browser engine.
+Use a browser only when the property needs one. Check status codes, headers and redirects with curl, as `tests/vm/guest-test.sh` does.
 
-HTTP request/response properties that do **not** depend on DOM or browser behavior should use curl or another protocol-aware client instead. In the integration VM, `tests/vm/guest-test.sh` uses curl for response-status checks and for forged identity headers on every protected route. This avoids paying browser startup and rendering cost for tests that only need HTTP semantics.
+### Nix configuration
 
-The browser suite verifies that hostile backend strings remain inert, no executable markup appears, controls work with keyboard focus, serious/critical automated accessibility findings are absent, and the page avoids document-level horizontal overflow across small phones through large desktop viewports. It also repeats layout checks at 200% font scaling and with oversized hostile status text.
+`scripts/nix-config-matrix.sh` evaluates the appliance and every reusable profile. It also requires that each configuration in `tests/nixos/invalid/` fails with its own assertion, and that those in `tests/nixos/valid/` evaluate. `valid/security-boundaries.nix` asserts security properties of the evaluated appliance.
 
-The installed-system browser suite separately uses the running Cockpit, Caddy, and Authentik stack. It checks real login and authorization identities, capability grants and denials, personal files and shares. This gives the project both a deterministic mocked-backend browser layer and a real-appliance browser layer.
+## VM tests
 
-The negative login case must observe Authentik's rendered `Invalid password` alert
-before it asserts the rejection. An unchanged URL or a password field that is still
-visible does not prove that the submission completed.
+[QEMU and installer tests](vm-testing.md) describes the VMs. Two jobs share the work, so no step runs twice:
 
-CI retains browser reports and failure attachments even when the existing retry
-passes. Outputs live under the runner temporary directory, outside the checkout.
-Each `qemu-final-browser.sh` invocation creates a private, unique directory below
-`NAS_FINAL_VM_EVIDENCE_DIR` (default: `$NAS_QEMU_CACHE_DIR/evidence`), so runs cannot overwrite each other's reports,
-traces, screenshots or serial console. The directory also retains the associated
-installed-system console when available.
+- **`nas-vm`**: the units before secrets exist; setup of an encrypted dataset through the setup API; interrupted dataset creation; the export of the recovery key; locking and unlocking; and hostile values in the KeePass database.
+- **the installer**: a real installation; setup in the browser without encryption; the guest suite `tests/vm/guest-test.sh`; a reboot; a configuration that must be refused; a switch and a rollback; a second reboot; and the browser tests against the installed system.
 
-Before closing SSH or removing overlays, the final-VM wrapper makes one bounded,
-read-only guest diagnostic collection: failed units, selected migration/notifier
-unit properties and their boot journal plus the authentication/proxy gate journal.
-`result.tsv` records the original workload exit, diagnostic exit and cleanup exit
-separately. Diagnostic failure never replaces an existing workload failure;
-missing SSH readiness is recorded as diagnostic exit 125. A successful collection
-is not a clean-health assertion. Treat traces and journals as potentially
-credential-bearing evidence: keep local directories private and review them
-before redistribution. CI artifacts expire after seven days; archive evidence
-needed for a merge decision before expiry.
+`tests/vm/timeout-budget.json` is the only place for time limits. Add a phase or a wait there.
 
-Automated accessibility and layout checks cannot detect every visual or usability defect; manual review remains part of release qualification.
+A failed browser run leaves its report, traces, serial console and `guest-diagnostics.log` in `NAS_FINAL_VM_EVIDENCE_DIR`. Traces and journals can contain credentials; read them before you pass them on.
 
-## 6. Packaged-source consumer test
+The fixture application `vm-oci-persist` lives through locking, reboots and system generations. The tests check its data, credentials, limits and isolation, and that a rejected new version leaves the old one running.
 
-CI builds the guarded source archive, validates it as an untrusted consumer, rejects duplicate, traversing, or non-regular ZIP members, then extracts with a Unix-mode-preserving tool. Release assembly separately verifies that each archived file mode matches the staged file, which prevents executable maintenance scripts from silently becoming non-executable in distribution. The consumer then verifies every manifest digest, reruns manifest-aware preflight from the extracted tree, and runs the valid/invalid Nix configuration matrix from that packaged copy. The matrix evaluates every bootable reference configuration while proving the operator hardware placeholder remains non-bootable for the expected missing-root and boot-loader assertions. This catches errors that only appear after file selection, permission encoding, extraction, or archive assembly rather than testing the checkout alone.
+## Hardware
 
-## 7. NixOS, QEMU, and installation matrix
-
-Before building closures, CI evaluates the appliance plus each reusable profile and runs intentionally-invalid fixtures that must fail with the exact expected safety assertion:
-
-```bash
-./scripts/nix-config-matrix.sh
-nix develop .#qemu-test -c ./scripts/qemu-test.sh all
-```
-
-The negative fixtures currently cover loopback/duplicate trusted interfaces, invalid ZFS dataset roots, privileged TFTP ports, same-dataset replication destinations, firewall/networking contradictions, retired `nas.backup.remote.*` options and unacknowledged local Restic repositories. A fixture that evaluates successfully—or fails for some unrelated reason—is a test failure. `tests/nixos/valid/` holds paired fixtures that must evaluate and whose own assertions check the generated Restic units and runtime backup policy. `tests/nixos/backup-policy-eval.nix` evaluates the pure backup policy and option migration as a positive/negative matrix.
-
-The heavyweight matrix deliberately uses different system lifecycle paths:
-
-- `static`: source preflight, full flake evaluation, and installable closure builds.
-- `native`: normal and encrypted-ZFS `runNixOSTest` appliances with kernel/systemd/block-device behavior.
-- `installer`: checksum-verified official NixOS ISO, fresh disk installation, boot into the installed appliance, the complete guest/security/browser suite, an intentionally invalid candidate that must not activate, a distinct candidate generation followed by `nixos-rebuild --rollback`, return to the reviewed generation, and a final reboot.
-- `clean`: removal of disposable QEMU state.
-
-The failed-candidate, candidate-switch, rollback, and final reconfiguration stages keep a persistence sentinel so an installer or activation path that accidentally destroys unrelated state fails the test. The rejected candidate must leave `/run/current-system` unchanged; the rollback drill must remove a candidate-only `/etc` marker; and the final reboot verifies that the restored reviewed generation remains bootable and persistent.
-
-The guest suite deliberately checks states that must never occur: protected services running while secrets are locked; a Cockpit listener or browser management route available while locked; unauthenticated or spoofed identities receiving protected access; destructive setup without exact confirmation; hostile identifiers reaching shell execution; SQL-shaped usernames passing account validation; traversal-shaped device paths; malformed alert requests producing tracebacks; unsafe state/archive members; stale operation residue; and recovery/rollback inconsistencies. It must also prove that initial static setup guidance cannot unlock secrets or create an authenticated Cockpit session, and that post-activation Cockpit access passes through Caddy and Authentik.
-
-Both native guest legs require the managed Authentik projection to remain
-condition-skipped and unexecuted before secret activation, with no compiled
-effective state. After setup activates secrets, they require that same job to
-execute successfully and commit its object manifest. A skipped job is not a
-completed oneshot; bootstrap identity reconciliation remains a separate owner.
-
-`tests/test_ntfy_readiness.py` executes ntfy's native service post-start check
-against delayed, unavailable, unresponsive and error-returning HTTP listeners.
-The delayed-listener fixture assembles a complete stderr line within its original
-five-second deadline and isolates the probe in an owned process group for cleanup.
-Regression cases force one-byte pipe reads and a failed activation with a live
-descendant, without relaxing the connection-refusal or health assertions.
-The readiness check must fail closed within its bound and must never publish a
-notification. NixOS/installer qualification is still required for the packaged
-unit, protected-target lifecycle and notification delivery.
-
-The installed guest also exercises a service identifier absent from the Nix seed. It loads two VM-only BusyBox images from the Nix store, creates an identity-protected routed OCI service with revision-CAS document replacement, updates the running image, verifies that an offline missing-image activation restores both desired and live applied state, and removes the service and its Quadlet, systemd, Caddy, Authentik, and container projections.
-
-Those VM-only images include SQLite for the OCI durability drill. The fixture
-creates an authoritative child dataset and a test-only credential, writes an
-application identity and task records through finite container-side SQLite/WAL
-connections, verifies a new container ID after restart, and checks data and
-credential binding after image replacement and failed-update rollback. It stops
-the app before taking a consistent snapshot, restores that snapshot into a clone
-while retaining the current dataset and a safety snapshot, then activates the
-same V2 service/resource identity against the clone. Database integrity, logical
-records, numeric owner/mode and credential bytes must match. Definition removal
-must retain both datasets and the credential source; explicit fixture cleanup
-runs only after these assertions succeed. Cleanup creates an extra snapshot on
-each fixture and destroys the clone before the original with `zfs destroy -r`,
-so scheduled Sanoid snapshots cannot make cleanup depend on wall-clock timing.
-It never uses `-R` to destroy dependent clones outside the fixture, and a cleanup
-failure stops before deleting the credential source. A failed guest run leaves
-its remaining fixture data available for diagnosis; the guest refuses reuse of
-occupied fixture paths.
-Inspect or preserve that data before rerunning `persistent-test`: the wrapper
-restores both disks to the clean baseline before invoking the guest again, so
-the occupied-path check cannot preserve data across that reset. Disposable CI
-VMs also do not retain guest disks indefinitely; preserve the required evidence
-before their teardown.
-
-Only a successful exact-head unencrypted QEMU/installer run qualifies the drill.
-
-The same installed drill records the effective isolation of the V2 OCI app: the
-inspection config must stay non-privileged, read-only-rooted, free of added
-capabilities and host PID sharing, attached only to its declared isolated network
-and exactly the two declared bind mounts (writable state, read-only credential),
-with no Podman socket. Inside the container, the guest checks UID, `NoNewPrivs`,
-active seccomp, effective/bounding capability equality, absence of a full
-capability mask, read-only `/etc`, and writable state plus tmpfs. This fixture is
-a system-level Quadlet, so it runs rootful with container UID 0; the assertions
-pin that baseline and record it as a limitation. They are not user-namespace or
-rootless isolation evidence, and do not qualify #141 by themselves.
-`tests/test_vm_oci_isolation.py` mutates each inspected field and container probe
-locally to prove the assertions reject drift without needing Podman.
-Concurrent-writer crash recovery, missing/locked credentials, database migration
-compatibility, reboot recovery and #139 creator-isolated archive/restore remain
-separate qualification obligations. No timeout or retry budget is raised.
-The official-installer path additionally runs `tests/vm/setup-reboot-e2e.py` after the first-run guest suite. It writes a ZFS-backed sentinel, checks the completed V2 service set (including CopyParty and Syncthing), reboots, and repeats those storage and service checks with a short browser check: an administrator reaches Cockpit and a user reaches only their files. The Python runner writes one machine-readable result for the QEMU wrapper; no interactive continuation is required.
-
-The disposable OCI persistence dataset has a native mount in `vm-common.nix`.
-After the reboot harness imports the pool with `-N`, that mount starts after the
-root dataset guard and before reconciliation or the OCI owner. It follows the
-protected target through stop/reactivation and is conditional on the completed
-fixture baseline, so initial setup does not require a nonexistent dataset.
-V2 storage declarations do not create or mount host datasets, and persistence
-verification observes the exact mount without repairing it.
-
-### VM failure and handoff contracts
-
-`tests/vm/timeout-budget.json` is the single phase manifest. The timeout
-contract executes the real `timeout-budget.sh` functions with slow fake
-commands, checks the phase-specific failure label, and verifies that the outer
-watchdog is derived from all phase budgets.
-
-`scripts/nix-handoff.sh` moves the build of a commit to the VM jobs. It exports
-the store paths that the commit builds itself and lists the others, which each
-runner fetches from the signed upstream cache. A missing or damaged handoff
-fails the job.
-
-Pull requests include deterministic browser, both native QEMU, and
-official-ISO install/reboot qualification after the source and handoff gates.
-The `installer` tier selects the installer path without qualifying the full
-release matrix. The pipeline summary rejects skipped or failed jobs required
-by the selected event and tier. Cache persistence warnings do not qualify
-source or runtime behavior.
-
-The prepare job restores five content-keyed VM bundles and exports only
-missing fragments. It always publishes one verified per-run handoff containing
-the reusable package closures and the exact system-only closure delta; VM and
-release consumers import that handoff rather than independently restoring
-cross-run caches. Individual public packages use Nix's signed binary cache.
-See [CI cache policy](../../.github/CI_CACHE_POLICY.md)
-for the authoritative cache and handoff design.
-
-Detailed VM behavior and environment overrides are in [`vm-testing.md`](vm-testing.md).
-
-### Interactive VM testing
-
-For hands-on browser testing of a worktree, use the dev wrapper. It starts (or
-reuses) the persistent VM, refreshes the current worktree into it, waits until
-Caddy, Authentik, the proxy outpost, and Cockpit SSO are active, probes the
-Console redirect, and prints the testing URLs:
-
-```bash
-./scripts/vm-dev.sh
-```
-
-- Launcher/setup: `https://nas-test.local:8443/`
-- Authentik: `https://nas-test.local:8443/identity/`
-- Cockpit console: `https://nas-test.local:8443/cockpit/`
-
-Before first-run setup completes, sign in as `akadmin` with the random password
-that `scripts/vm-dev.sh` tells you how to read (`nas-admin-first-boot` is the
-password of the Linux console); setup retires the account after verifying the
-chosen administrator (see [`../src/admin/first-run.md`](../src/admin/first-run.md)).
-Run one-off guest commands with `scripts/vm-run.sh '<command>'`. The host
-needs QEMU/KVM; Nix runs inside the guest, so host-side Nix is not required.
-
-## 8. Dynamic web security
-
-The Playwright suite covers the Cockpit page and the setup wizard. The integration
-VM sends hostile arguments to every installed NAS command and forged identity
-headers to every protected route. There is no generic web scan: it would mostly
-crawl the pages of Authentik and Cockpit, which are not ours to change.
-
-## Evidence policy
-
-Do not claim Nix, QEMU, browser-engine, ZFS, systemd, installer, static-tool, or hardware validation unless that environment actually ran. Source-only artifacts may report locally executed tests and must list every heavyweight tier that remains unexecuted.
-
-The `run-unit-tests.py --group fast` selector is the single authoritative set of
-fast-suite exclusions. Preflight, CI unit qualification, and the non-root CI
-run all use that selector; targeted integration and tooling tests still run
-separately. `--pattern` and `--exclude` remain available for focused runs.
-
-### Fresh first-start qualification
-
-The default plan is `/var/lib/nas-first-start/first-run.json`. The unencrypted
-installed guest starts without that file or a KeePass database. Its browser
-creates the plan from discovered disks, reviews it, confirms erasure and submits
-setup. It then verifies the permanent administrator and exercises the account
-CLI for ordinary users. It does not restart the proxy outpost to make login work.
-Encrypted native qualification uses two fresh guests sequentially. Each creates
-its custom plan through `nas-setup create-first-start-plan` and rejects stale
-digests through both the API and CLI. One completes `first-run
---secret-payload-stdin` through the authorized-root integration; the other
-submits a matching encrypted API request and waits for the detached job. Both
-require preflight, encrypted storage and the remaining locked-boot, identity,
-secret and service assertions. The CLI guest shuts down before the API guest
-starts to keep the memory budget bounded.
-
-Run the wizard interaction tests with `npm --prefix cockpit run test:browser --
-first-run-wizard.spec.mjs`. These use
-controlled API responses; only a successful native/installer run establishes
-actual Authentik, systemd and ZFS setup. For hardware acceptance, use the
-installation walkthrough unchanged: do not pre-create the default plan, insert
-runtime secrets, patch units, or manually restart failed setup components.
-Capture the setup journal and repair the owning implementation if that path fails.
+[External validation](external-validation.md) has the drills that need real disks, a second machine or a real backup target.

@@ -8,7 +8,7 @@ Cockpit is reachable only at `/cockpit/`. Managed Services V2 rejects any other 
 |---|---|---|
 | `/setup/` | `nas_admin` (the bootstrap `akadmin` on a fresh appliance), until setup completes | First-start wizard; replaced by the locked-boot routes once setup is complete. |
 | `/unlock/` | `nas_admin`, while locked | KeePass password entry for the locked appliance; see [Locked-state unlock](../locked-unlock.md). |
-| `/` | Authenticated users | Lightweight Caddy-rendered application launcher; links are filtered but are not the authorization boundary. |
+| `/` | Authenticated users | Redirects to the application list of Authentik. The list is filtered, but Caddy makes the decision for each request. |
 | `/identity/` | Users/admins | Authentik account, MFA, session, directory, provider, and application administration. |
 | `/settings/` | Users | Authentik native user settings. |
 | `/settings/syncthing` | `application.syncthing.access` | Authentik flow for the signed-in user's device declarations. |
@@ -17,7 +17,8 @@ Cockpit is reachable only at `/cockpit/`. Managed Services V2 rejects any other 
 | `/share/…` | Share recipient | CopyParty native token/password share links; authorization is controlled by CopyParty. |
 | `/shares/dav/` | `application.copyparty.webdav` | CopyParty WebDAV endpoint. |
 | `/syncthing/` | `application.syncthing.admin` or `nas_admin` | Global upstream Syncthing UI. |
-| `/vault/` | `application.vaultwarden.access` | Vaultwarden web vault. The paths of the Bitwarden apps (`/vault/api`, `/vault/identity`, `/vault/icons`, `/vault/notifications`) are authenticated by Vaultwarden itself. |
+| `/vault/` | `application.vaultwarden.access` | Vaultwarden web vault. The paths of the Bitwarden apps (`/vault/api`, `/vault/attachments`, `/vault/identity`, `/vault/icons`, `/vault/notifications`) are authenticated by Vaultwarden itself. |
+| `/ups/` | `application.ups-web.admin` or `nas_admin` | NUT web interface, when enabled. |
 | `/metrics/` | `nas_admin` | Grafana dashboards. |
 | `/victoriametrics/` | `nas_admin` | VictoriaMetrics VMUI and PromQL-compatible APIs. |
 | `/alerts/` | `nas_admin` | Upstream Alertmanager UI for alerts and silences. |

@@ -17,12 +17,8 @@ const testMatch = isFinalVm
     ];
 
 const installedMutation = /@installed-mutation/;
-const finalVmProjects = [
-  {name: "chromium-final-vm", use: {...devices["Desktop Chrome"]}},
-  {name: "firefox-final-vm", use: {...devices["Desktop Firefox"]}},
-  {name: "webkit-final-vm", use: {...devices["Desktop Safari"]}},
-  {name: "chromium-mobile-final-vm", use: {...devices["Pixel 7"]}},
-];
+// The deterministic suite covers the other engines and the phone layout.
+const desktopChrome = {...devices["Desktop Chrome"]};
 
 export default defineConfig({
   testDir: ".",
@@ -53,17 +49,17 @@ export default defineConfig({
       },
   projects: isFinalVm
     ? [
-        ...finalVmProjects.map((project) => ({...project, grepInvert: installedMutation})),
+        {name: "chromium-final-vm", use: desktopChrome, grepInvert: installedMutation},
         {
           name: "chromium-final-vm-mutation",
-          use: {...devices["Desktop Chrome"]},
+          use: desktopChrome,
           grep: installedMutation,
           // Reconcile reloads Caddy and closes other tests' Cockpit connections.
-          dependencies: finalVmProjects.map(({name}) => name),
+          dependencies: ["chromium-final-vm"],
         },
       ]
     : [
-        {name: "chromium-desktop", use: {...devices["Desktop Chrome"]}},
+        {name: "chromium-desktop", use: desktopChrome},
         {name: "firefox-desktop", use: {...devices["Desktop Firefox"]}},
         {name: "webkit-desktop", use: {...devices["Desktop Safari"]}},
         {name: "chromium-mobile", use: {...devices["Pixel 7"]}},

@@ -32,6 +32,7 @@ The default V2 seed declares one administrator capability group for each applica
 | `application.copyparty.admin` | `/shares/admin` route check; the seeded configuration-volume ACL still admits only `nas_admin` |
 | `application.syncthing.admin` | `/syncthing` global Syncthing UI |
 | `application.vaultwarden.admin` | `/vault/admin` |
+| `application.ups-web.admin` | `/ups/` |
 
 Membership in these groups is an Authentik assignment like any other capability; CopyParty ACLs remain the authority for file access.
 

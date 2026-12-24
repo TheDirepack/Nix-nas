@@ -1,6 +1,6 @@
 # External validation
 
-The QEMU tests cover appliance behavior with virtual disks and loopback services. `scripts/live-validation.sh` covers hardware, remote reachability, independent storage, and deployed credentials. Destructive drills require an exact `NAS_LIVE_CONFIRM` value. The value is matched against one drill name, so a confirmation prepared for one drill never authorizes another and a comma-separated list authorizes nothing. `./scripts/live-validation.sh all` runs every drill in sequence and does not consult a per-drill value.
+The QEMU tests cover appliance behavior with virtual disks and loopback services. `scripts/live-validation.sh` covers hardware, remote reachability, independent storage, and deployed credentials. Destructive drills require an exact `NAS_LIVE_CONFIRM` value. The value is matched against one drill name, so a confirmation prepared for one drill never authorizes another and a comma-separated list authorizes nothing. `./scripts/live-validation.sh all` runs every drill in sequence and needs only `NAS_LIVE_CONFIRM=ALL`.
 
 ## Locked boot and unlock
 

@@ -394,11 +394,16 @@ in
         IOSchedulingClass = "idle";
         TimeoutStartSec = "6h";
         UMask = "0077";
+        # restic needs a cache; this is the one of the backup itself.
+        CacheDirectory = "restic-backups-nas-boot-system";
+        CacheDirectoryMode = "0700";
         ExecStartPre = [ "-${nasBackupStatus}/bin/nas-backup-status start restore-verify" ];
         ExecStopPost = [ "-${nasBackupStatus}/bin/nas-backup-status record restore-verify" ];
       };
       path = [ pkgs.coreutils ] ++ lib.optional rcloneRequired pkgs.rclone;
-      environment = rcloneEnvironment;
+      environment = rcloneEnvironment // {
+        RESTIC_CACHE_DIR = "/var/cache/restic-backups-nas-boot-system";
+      };
       script = ''
         set -euo pipefail
         verify_root=${lib.escapeShellArg restoreVerifyPath}

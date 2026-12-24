@@ -16,7 +16,7 @@ NixOS NAS is a NixOS-based NAS appliance that keeps storage, identity, secrets, 
 
 > **Release status:** 0.1.27 is a source-only development artifact. It is not an install-ready appliance image until its exact Cockpit frontend, Nix closures, VM tests, installer path, and hardware recovery drills are qualified; see [`docs/development/release-checklist.md`](docs/development/release-checklist.md).
 
-An operator starts each release by hand for a `main` commit whose CI run succeeded. See [releases](docs/development/automated-releases.md).
+An operator starts each release by hand for a `main` commit whose CI run succeeded. See [releases](docs/development/releases.md).
 
 **Version note:** `VERSION` holds the project/release version. The `system.stateVersion = "26.05"` value in `local.nix` is the NixOS compatibility baseline for stateful module defaults; it is not the project version and must not be changed merely to match a project release.
 

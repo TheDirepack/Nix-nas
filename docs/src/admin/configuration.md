@@ -2,7 +2,7 @@
 
 `nas_admin` is the trusted appliance-superuser group. Administrative configuration is split by authority:
 
-- **Cockpit:** appliance status, feature policy, ZFS, services, networking, updates, schedules, and searchable help.
+- **Cockpit:** appliance status, applications, ZFS, services, networking, updates, schedules, and searchable help.
 - **Authentik:** users, groups, MFA, application/provider policy, user attributes, application bindings, and superuser accounts.
 - **CopyParty:** mutable volumes, paths, ACLs, flags, quotas, indexes, and share links.
 - **Syncthing:** global device/folder inspection and advanced settings.
@@ -18,11 +18,14 @@ The base NAS module keeps optional applications disabled. Import the focused pro
 
 - An empty virtualization storage root uses its ZFS default.
 - `hardware.cpuVendor = "auto"` selects the portable profile. Declared GPU vendors must match installed hardware and architecture.
-- The model downloader stays disabled until immutable image digests are populated or a native package replaces it.
+- `memoryProfile` is `balanced`, `performance` or `low-memory`. It sets caches and intervals, not a limit.
+- `networking.applicationVlanParent` names the trunk interface for applications with a `vlanId`.
+- `identity.samlFormActionOrigins` lists external SAML providers that a sign-in form may post to.
+- `desktop.enable` installs a local XFCE session. Nothing needs it.
 - Native ZFS encryption stores its key in KeePassXC and stages it under `/run` only while unlocked.
 - Syncthing is LAN-oriented by default. User devices are managed through Authentik; the global Syncthing interface remains administrative.
 - Vaultwarden defaults to sign-in through Authentik only. The Bitwarden apps use the same sign-in: enter `https://<nas-hostname>/vault` as the self-hosted server and choose single sign-on.
-- `syncthing.enable`, `vaultwarden.enable` and `power.ups.web.enable` install the program. The application entry that gives it a route is created only on the first start of the NAS. When you turn one on later, add the application in Cockpit under **Services**; before you turn one off, remove its application there.
+- `syncthing.enable`, `vaultwarden.enable` and `power.ups.web.enable` install the program. The application entry that gives it a route is created only on the first start of the NAS. When you turn one on later, add the application in Cockpit under **Managed services**; before you turn one off, remove its application there.
 - TFTP is anonymous and disabled by default. Enabling writes is appropriate only on an isolated provisioning network.
 - The NUT monitor password must be readable at boot because UPS shutdown cannot depend on KeePassXC activation.
 - `autoUpdate.apply = false` fetches and validates reviewed revisions without deploying them automatically.

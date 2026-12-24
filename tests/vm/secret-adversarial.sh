@@ -20,7 +20,8 @@ administrator_home="$(getent passwd "$administrator" | cut -d: -f6)"
 
 run_as_administrator() {
   (
-    cd "$administrator_home"
+    # A working directory on the pool would keep the dataset mounted.
+    cd /
     runuser -u "$administrator" -- env HOME="$administrator_home" PATH="$PATH" "$@"
   )
 }

@@ -253,7 +253,22 @@ Confirm:
 - native share links and flags behave as expected;
 - TFTP policy is correct when enabled.
 
-Search Cockpit **NAS Help** for the exact installed CopyParty `--help` and `--help-flags` output when rebuilding configuration.
+The volume flags are in the `--help-flags` text of the CopyParty documentation.
+
+## Vaultwarden recovery
+
+The Restic backup holds a consistent copy of the data directory in `/var/lib/nas-backup/staging/vaultwarden-data`: the database `db.sqlite3`, the keys, the attachments and the settings. Unlock the NAS first. The data directory is `vaultwarden` below the ZFS root, `/tank` by default (`sudo systemctl show -p ReadWritePaths vaultwarden.service` names it).
+
+```bash
+sudo systemctl stop vaultwarden.service
+sudo mv /tank/vaultwarden /tank/vaultwarden.before-restore
+sudo cp -a /root/restore/files/var/lib/nas-backup/staging/vaultwarden-data /tank/vaultwarden
+sudo chown -R vaultwarden:vaultwarden /tank/vaultwarden
+sudo chmod 0700 /tank/vaultwarden
+sudo systemctl start vaultwarden.service
+```
+
+Sign in and open an entry with an attachment. Then delete the old directory.
 
 ## Syncthing identity recovery
 
@@ -376,7 +391,7 @@ Then confirm:
 - a test snapshot and restore-safety snapshot can be created;
 - a small test file can be restored from backup;
 - alert delivery works; and
-- Cockpit **NAS Help** loads and search returns generated command/CopyParty help and the final ownership document;
+- Cockpit **NAS Help** loads and search finds the command help;
 - the `nas-boot-system` Restic restore and Syncoid replica recovery have both been tested.
 
 Perform a quarterly restore drill against disposable media or a VM and record the date, backup snapshot, commands used, failures, and corrective actions.

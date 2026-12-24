@@ -47,7 +47,7 @@ nixos-install \
   --no-root-passwd \
   --option accept-flake-config true \
   --option max-jobs 1 \
-  --option cores 2 \
+  --option cores 0 \
   --option warn-dirty false
 
 bash "$SOURCE/scripts/enroll-installation.sh" "$TARGET"

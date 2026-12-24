@@ -1,113 +1,31 @@
-# Managed Services V2 consolidated specification
+# Managed Services V2 specification
 
-Status: architecture/specification authority for the V2 implementation.
-
-This document supersedes the earlier wrapper-first, feature-controller, object-capability, and identity-aware-session variants of Managed Services V2. It incorporates the workload audit, implementation feedback, and all later boundary corrections.
+This is the contract for applications. The [JSON Schema](../../schemas/managed-services-v3.schema.json) defines the fields; this page defines their meaning. "V2" names the architecture; the documents have `schemaVersion: 3`. The [examples](../../spec/managed-services/examples/) are part of the tests.
 
 ## 1. Purpose
 
-Managed Services V2 is the generic, GUI-first application definition and provisioning layer for NixOS NAS.
+An administrator describes an application once, and V2 configures the systems that run it. V2 is a compiler that runs and exits. It is not a supervisor, a scheduler, a proxy or an identity service.
 
-Its job is to let an administrator describe an application once and have the system configure the existing native subsystems required to run it:
-
-- systemd;
-- Podman/Quadlet;
-- Compose files, translated to Quadlet;
-- direct OCI containers/sessions where dynamic runtime input makes static Quadlet unsuitable;
-- libvirt/QEMU;
-- per-service isolated Python virtual environments;
-- Caddy;
-- Authentik capability objects;
-- firewalld;
-- CopyParty storage projection where appropriate;
-- Restic/ZFS backup inventory;
-- native systemd timers/jobs;
-- GPU/device access;
-- resource limits and sandboxing.
-
-V2 is primarily a **configuration compiler and provisioner**. It is not intended to become a permanent application supervisor, authentication service, authorization database, routing daemon, scheduler daemon, backup daemon, storage daemon, or general-purpose orchestration control plane.
-
-The design goal is:
-
-> If a new application uses runtime and platform primitives V2 already supports, adding it must require only a V2 definition plus the application's own native configuration/artifact. It must not require a new application-specific Python branch, NixOS lifecycle module, Caddy branch, Cockpit form, authorization implementation, backup implementation, or service controller.
-
-A future application must be able to use the same primitives as Grafana, VictoriaMetrics, Vaultwarden, CopyParty, Syncthing, or any user-added service.
-
-## 2. Primary design rules
-
-### 2.1 GUI first
-
-Cockpit is the primary editing surface for V2.
-
-The stored V2 document exists as a durable, inspectable backing format and for import/export/recovery, but administrators should normally configure services through the GUI.
-
-The GUI must be generated from the same schema that validates the stored document. There must not be a second hand-maintained application settings model in Cockpit.
-
-### 2.2 Applications are data
-
-Application names must not appear in generic lifecycle, routing, dependency, device, network, backup, authorization-projection, or GUI code.
-
-Bad:
-
-```python
-if service_id == "grafana":
-    ...
-```
-
-Good:
-
-```yaml
-resources:
-  accelerators:
-    - kind: gpu
-      required: false
-      vendor: any
-```
-
-The only acceptable reason to add generic implementation code for a new application is that the application exposes a genuinely new reusable runtime or platform capability that other applications may also need.
-
-### 2.3 Use native systems instead of replacing them
-
-V2 compiles desired state into the systems that already own those concerns:
-
-| Concern | Authority |
+| Concern | Owner |
 |---|---|
 | Users, groups, MFA, assignments | Authentik |
-| HTTP authentication and request authorization | Caddy + Authentik |
-| Per-user visible service routing/portal filtering | Caddy using Authentik results |
-| Service process lifetime | systemd / Podman / libvirt / application runtime |
-| Timers | systemd timers |
-| Container networking | Podman/Netavark + firewalld |
-| Host firewall | firewalld |
-| VM execution | libvirt/QEMU |
-| File browser and file-transfer ACLs | CopyParty |
-| Backup repository and retention | Restic |
-| ZFS snapshots/replication | ZFS/Sanoid/Syncoid/native tools |
-| App-native settings | The application/native config format |
-| V2 desired-state editing | Cockpit + V2 schema |
+| Sign-in and authorization of a request | Caddy with Authentik |
+| Processes and timers | systemd, Podman, libvirt |
+| Networks and ports | Podman and firewalld |
+| Files and their access rules | CopyParty |
+| Backups and snapshots | Restic and ZFS |
+| Settings of an application | the application |
 
-V2 should generate or reconcile configuration for these systems, then get out of the way.
+Rules:
 
-### 2.4 No resident V2 controller daemon
+1. **Applications are data.** No code may test the name of an application. A new application needs a document and its own configuration. New code is right only for a runtime or platform ability that others can use too.
+2. **One schema.** The Cockpit editor is generated from the schema that validates the document. There are no forms for single applications.
+3. **No resident controller.** V2 runs when an administrator saves or applies, when a watched source changes, and when the protected services start.
+4. **Only applications.** A service is something that an administrator can turn off, replace or add. The seed holds CopyParty, Syncthing, Vaultwarden and the UPS web interface. The appliance's own services, timers and pages are plain NixOS configuration.
 
-There must be no permanently running V2 controller simply to keep applications configured.
+## 2. Files
 
-V2 should normally run when:
-
-- the GUI saves desired state;
-- installation/upgrade seeds or migrates desired state;
-- an administrator explicitly applies/validates a definition;
-- a systemd path unit notices the authority file changed;
-- a native timer invokes a generated V2 job;
-- an already-authorized Caddy route needs a minimal socket-activated wake action for an on-demand service.
-
-That wake action is plumbing, not an authorization or policy engine.
-
-Once configuration has been materialized, normal service operation belongs to native subsystems.
-
-## 3. Authority files
-
-### 3.1 Desired state
+### 2.1 Desired state
 
 Canonical mutable authority, a directory with one file per application:
 
@@ -131,281 +49,62 @@ The files are one desired state:
 
 The authority can also be one YAML file. The revision is then the SHA-256 of its bytes. An appliance from before the split keeps its `services.yaml` content this way until an administrator runs `nas-managed-services-control split REVISION`.
 
-Authoring format: YAML 1.2.
+The files are YAML 1.2. The shipped files are written once, when no desired state exists. Nix never writes them again.
 
-Why YAML:
+### 2.2 Other files
 
-- practical for human inspection;
-- comments survive;
-- clean diffs;
-- easy import/export;
-- JSON is still valid input-compatible data;
-- no need to invent a custom DSL.
+| Path | Content |
+|---|---|
+| `/etc/nas-control/managed-services-v3.schema.json` | JSON Schema 2020-12. Its defaults are annotations; the normalizer applies them. |
+| `/etc/nas-control/platform-capabilities.json`, `/run/nas-control/platform-capabilities.json` | What the host offers, such as `podman`, `kvm` or `zfs-mounted`, and the live result of the probe. An application names what it needs in `requiresCapabilities`. This is not a permission of a user. |
+| `/run/nas-control/effective.json` | The compiled result. It is derived, never a source. |
 
-### 3.2 Structural and GUI contract
+## 3. Processing
 
-Canonical structural contract:
+1. Parse strictly; reject duplicate keys.
+2. Validate against the schema and apply the defaults.
+3. Check the meaning: references, dependency cycles, paths, ports, routes, devices, host capabilities.
+4. Compile one effective document and the native configuration.
+5. Validate the native configuration where a tool exists.
+6. Publish it as a generation, and reload only what changed.
+7. Restore the previous generation if a step fails, and report the reason.
 
-```text
-/etc/nas-control/managed-services-v3.schema.json
-```
+V2 checks configurations. It does not check users, groups or sessions.
 
-Format: JSON Schema 2020-12.
+## 4. Authorization
 
-The JSON Schema is used for:
-
-- field types;
-- enums;
-- required fields;
-- conditional fields;
-- limits/ranges;
-- titles and descriptions;
-- GUI form generation;
-- schema-aware import validation;
-- editor autocomplete/documentation.
-
-JSON Schema defaults are annotations only. A deterministic normalizer must apply actual defaults.
-
-### 3.3 Platform capability inventory
-
-NixOS publishes immutable platform facts/capabilities, for example:
-
-```text
-/etc/nas-control/platform-capabilities.json
-```
-
-This describes capabilities supplied by the host rather than application desired state.
-
-Examples:
-
-- `network-online`;
-- `zfs-mounted`;
-- `podman`;
-- `libvirt`;
-- `kvm`;
-- `smart-readonly`;
-- GPU drivers/runtime support;
-- other narrowly defined privileged helper capabilities.
-
-An application may require these capabilities but does not configure the kernel, driver stack, host packages, or privileged helper itself.
-
-### 3.4 Effective state
-
-Compiled runtime view:
-
-```text
-/run/nas-control/effective.json
-```
-
-or the compatible current effective path during migration.
-
-This is derived state, not authority. It may contain:
-
-- normalized defaults;
-- resolved storage paths;
-- resolved GPU/device selectors;
-- native unit/container/domain names;
-- compiled route metadata;
-- backup resource inventory;
-- generated file locations.
-
-It must never be treated as the user's source of truth.
-
-## 4. Processing model
-
-The canonical apply pipeline is:
-
-1. Parse YAML 1.2 strictly.
-2. Reject duplicate mapping keys.
-3. Validate against JSON Schema 2020-12.
-4. Apply deterministic defaults.
-5. Perform semantic validation.
-6. Resolve host/platform resources.
-7. Build one normalized effective document.
-8. Produce plans for native subsystems.
-9. Validate generated native configuration where possible.
-10. Apply configuration transactionally.
-11. Reload/reconcile only the native systems whose generated configuration changed.
-12. Exit.
-
-There is no continuous V2 reconciliation loop.
-
-### 4.1 Semantic validation
-
-The semantic validation phase handles only configuration correctness, for example:
-
-- references to missing services/resources/credentials/network profiles;
-- dependency cycles;
-- impossible dependency conditions;
-- invalid runtime-target references;
-- unsafe filesystem paths;
-- invalid GPU/runtime combinations;
-- Compose target ambiguity;
-- VM passthrough without an explicit PCI device;
-- duplicate Caddy route paths/hostnames;
-- duplicate direct listener exposure;
-- conflicting storage mount targets;
-- unavailable declared host capabilities.
-
-It must **not** validate users, group membership, MFA state, login sessions, or whether a subject is authorized.
-
-## 5. Authentication and authorization boundary
-
-This is a hard architecture boundary.
-
-### 5.1 Authentik owns identity and assignments
-
-Authentik is the master database for:
-
-- users;
-- groups;
-- MFA;
-- identity lifecycle;
-- application/service capability assignment.
-
-V2 does not maintain a duplicate user/group/permission database.
-
-### 5.2 Each V2 service becomes an assignable auth object
-
-Every V2 service automatically exposes a stable service-level access capability.
-
-Recommended canonical identity:
-
-```text
-application.<service-id>.access
-```
-
-A service may also declare additional **service-scoped capabilities** where the application genuinely has multiple permission levels, for example:
+Every service gets the capability `application.<service>.access`. A service with several levels of permission declares more:
 
 ```yaml
 authorization:
   capabilities:
-    - id: retention
-      title: Manage retention
-    - id: ingest
-      title: Submit data
     - id: admin
       title: Application administration
 ```
 
-These resolve to stable Authentik-managed capability/group objects such as:
+V2 creates one Authentik group for each capability and never assigns a user to it. Routes, listeners, storage and timers get no capabilities of their own.
 
-```text
-application.metrics-runtime.access
-application.metrics-runtime.retention
-application.some-service.admin
-```
+For a route with `auth.mode: identity`, Caddy:
 
-The exact Authentik implementation may use deterministic managed groups or another native Authentik construct, but assignments remain Authentik-owned.
+1. removes identity headers that the client sent;
+2. signs the user in through Authentik;
+3. checks the capability that the route names, and refuses the request without it;
+4. wakes an on-demand service;
+5. forwards the request with the headers from Authentik.
 
-V2 may create/update the capability objects required by the service definition. It must not assign users to them.
+`/` leads to the application list of Authentik, which follows the same groups; Cockpit lists all applications. With `auth.mode: upstream` the application checks its own users or keys.
 
-### 5.3 Do not create capabilities for every V2 implementation object
+## 5. Workloads
 
-V2 must **not** create a parallel authorization universe for every route, listener, storage record, credential object, network profile, timer, or internal implementation detail.
+`workload.kind` is one of:
 
-Only service-level access and explicitly declared service capabilities are user-facing authorization concepts.
+- `daemon`: runs all the time (`activation: persistent`), or starts on a request and stops after `idleSeconds` (`activation: on-demand`). The wake is a socket that Caddy opens after the authorization. It receives a service name only.
+- `job`: runs once, or on its `schedules` (`calendar` or `intervalSeconds`, with `randomizedDelaySeconds`). It becomes a oneshot unit and a timer. A job is not started again after a failure unless it sets `restart`.
+- `session`: a disposable container for one use. Needs the runtime `oci`. The caller authorizes the user.
 
-Native systems retain their own finer-grained policy where appropriate:
+There are no hooks before or after a start. Use a job and a dependency.
 
-- CopyParty handles share/file ACLs;
-- application-native roles remain application-native;
-- administrative editing of V2 remains an administrator/Cockpit permission;
-- firewall/network management remains an administrator operation.
-
-### 5.4 Caddy performs request-time enforcement
-
-For identity-protected HTTP routes, generated Caddy configuration performs the full request-time flow:
-
-1. Strip any forged incoming identity headers.
-2. Authenticate through Authentik forward-auth/outpost.
-3. Receive trusted Authentik identity/group/capability data.
-4. Check the capability required by the service/route.
-5. Deny the request if the required capability is absent.
-6. If the service is on-demand, invoke the minimal wake mechanism **after** authorization succeeds.
-7. Proxy the request.
-
-V2 itself is not called to decide whether a request is allowed.
-
-### 5.5 Caddy owns the user-visible application list
-
-The dynamic landing page/service list is generated from V2 route/portal metadata, but Caddy filters the result using the same trusted Authentik capability information.
-
-A user should see only services/routes they are allowed to access.
-
-There must not be a separate V2 daemon that queries user identity and constructs a second filtered portal.
-
-### 5.6 Upstream-native authentication remains upstream-native
-
-Some services may intentionally use their own authentication or API-key mechanism.
-
-V2 should represent this as routing policy such as `upstream`/native auth, not implement another secret checker.
-
-If Caddy/Authentiк already supports the desired auth policy, use that. Otherwise let the upstream application enforce its native credential policy.
-
-## 6. Service object model
-
-A service is the main V2 unit of application configuration.
-
-Conceptual shape:
-
-```yaml
-services:
-  example:
-    name: Example
-    description: Example application
-    enabled: true
-    managed: true
-
-    workload: ...
-    runtime: ...
-    dependencies: ...
-    readiness: ...
-    requiresCapabilities: ...
-    authorization: ...
-    resources: ...
-    sandbox: ...
-    storage: ...
-    credentials: ...
-    network: ...
-    routes: ...
-    listeners: ...
-    backup: ...
-    portal: ...
-```
-
-The GUI must be able to create/edit all meaningful fields without application-specific UI code.
-
-## 7. Workload model
-
-Workload kind and activation are separate concepts.
-
-### 7.1 Daemon
-
-Long-running service.
-
-```yaml
-workload:
-  kind: daemon
-  activation: persistent
-```
-
-or:
-
-```yaml
-workload:
-  kind: daemon
-  activation: on-demand
-  idleSeconds: 600
-```
-
-Persistent means the native runtime keeps the service running while enabled.
-
-On-demand means V2 generates native configuration so an already-authorized request/action can start the workload and native systemd/timer behavior can stop it after inactivity where supported.
-
-V2 must not run a permanent central reaper.
-
-### 7.1.1 Expected units and protected-stack recovery
+### 5.1 Expected units and recovery
 
 The systemd projection's `startUnits` is the only start authority for enabled
 V2 workloads: persistent owners, on-demand activation sockets, and job timers.
@@ -459,105 +158,17 @@ that NixOS owns keep their NixOS lifecycle declarations; V2 adds only explicit
 drop-in policy to them. Transient session targets are not part of the target,
 because restarting a target cannot recreate their instances.
 
-### 7.2 Job
-
-Finite operation.
-
-```yaml
-workload:
-  kind: job
-  schedules:
-    - calendar: daily
-      randomizedDelaySeconds: 900
-```
-
-or:
-
-```yaml
-workload:
-  kind: job
-  schedules:
-    - intervalSeconds: 3600
-```
-
-Jobs cover:
-
-- migrations;
-- configuration preparation;
-- Syncthing reconciliation;
-- backup execution;
-- restore verification;
-- replication;
-- update checks;
-- one-shot preparation.
-
-Do not add generic `preStart`/`postStart` hook mini-languages. Model meaningful finite operations as jobs and dependencies.
-
-### 7.3 Session
-
-A session is an explicitly created finite runtime instance, useful for disposable per-use workloads such as one-shot conversion or import containers.
-
-The V2 definition describes how to provision/session-template the runtime, resources, mounts, network, and dependencies.
-
-Session workloads require the direct OCI runtime. Other runtime adapters represent shared or persistent owners and cannot provide the per-instance lifecycle boundary required by sessions.
-
-Authentication, identity validation, and permission to start a session remain outside V2 and are enforced by the authenticated launch path.
-
-V2 must not maintain an identity/session authorization database.
-
-Prefer native templated/transient systemd/Podman mechanisms and native cleanup timers over a central session daemon.
-
-## 8. Dependencies
-
-Dependencies are first-class service data and must be runtime-neutral.
+### 5.2 Dependencies
 
 ```yaml
 dependencies:
-  - service: postgresql
-    condition: started
-  - service: victoriametrics
+  - service: database
     condition: ready
 ```
 
-Conditions:
+`started` waits for the activation, `ready` for the readiness probes, `completed` for the success of a job. Dependencies work across runtimes, because each runtime ends in systemd units.
 
-- `started` — dependency runtime was activated;
-- `ready` — dependency passed generic readiness probes;
-- `completed` — dependency is a job and completed successfully.
-
-A systemd service can depend on a container, a VM can depend on a systemd service, a Compose application can depend on a job, and so on.
-
-### 8.1 Native lowering
-
-V2 should compile the dependency graph into native systemd ordering/wrapper/target relationships where practical rather than keeping a resident dependency manager.
-
-Systemd is the preferred cross-runtime orchestration spine because Podman, libvirt actions, generated jobs, and native services can all be represented by or triggered from units.
-
-### 8.2 Core/platform dependencies
-
-Some dependencies are platform/control-plane substrates and are not owned by V2 lifecycle, for example:
-
-- mounted ZFS;
-- Authentik;
-- Caddy;
-- Podman;
-- libvirt;
-- network-online.
-
-V2 may reference/check/order against them but must not assume it owns their shutdown lifecycle.
-
-## 9. Readiness
-
-Readiness is generic and declarative.
-
-Supported probes:
-
-- systemd active state;
-- TCP connect;
-- HTTP status range;
-- filesystem path existence.
-
-Example:
+### 5.3 Readiness
 
 ```yaml
 readiness:
@@ -566,27 +177,13 @@ readiness:
   probes:
     - type: http
       url: http://127.0.0.1:8080/health
-      acceptStatusMin: 200
-      acceptStatusMax: 399
 ```
 
-Dependencies use readiness data; there are no application-specific health callbacks.
-Readiness definitions are administrator configuration and execute in the host
-namespace to probe local published listeners and native services. Application
-access grants do not authorize editing V2 definitions.
+A probe checks a systemd unit, a TCP port, an HTTP status or a path. Probes run in the network of the host. An apply runs the gate of a service that it starts or whose probes changed, and a failed gate rejects the change. A service that did not change is not probed again.
 
-Persistent daemon applies run declared readiness gates after owner activation and
-before committing runtime state when their owner is activated or their probe changes.
-An unrelated apply does not rerun an unchanged workload’s gate. A failed gate rejects the candidate. On-demand
-readiness remains part of the native wake path.
+## 6. Runtimes
 
-Where possible, readiness should be compiled into native systemd gating/oneshot checks rather than requiring a permanent V2 process.
-
-## 10. Runtime model
-
-Runtime adapters are thin translators. They do not contain application identities.
-
-### 10.1 Existing systemd
+### 6.1 systemd
 
 ```yaml
 runtime:
@@ -594,19 +191,17 @@ runtime:
   unit: existing.service
 ```
 
-Use for already-packaged native NixOS units.
+For a unit that NixOS already packages.
 
 A document may adopt a unit only if the appliance does not own it. The compiler refuses (`runtime-unit`) a unit that is reserved for the appliance: the init system (`systemd-*`, `dbus`, `getty@`, the boot targets), remote access and network control (`sshd`, `firewalld`, `nftables`, `network*`), the reverse proxy (`caddy`), Cockpit, PostgreSQL, Podman's own service, ZFS (`zfs-*`, Sanoid, Syncoid), Authentik, monitoring and notifications (Telegraf, VictoriaMetrics, vmalert, Alertmanager, Grafana, ntfy), backups (`restic-*`), libvirt, the UPS daemon, and every unit whose name starts with `nas-`. A unit in the `nas-v2-` namespace is generated by V2 and is never adopted. The projection and the reconciler apply the same rule (`v2service.Owned`) before they write a drop-in for, start or stop any unit, so a hand-edited projection cannot reach a reserved unit either. The rule is GOBRA-V2P-12.
 
-One V2 service should have one lifecycle-owning unit. If several units represent meaningful independently ordered work, model them as separate service/job nodes or point at an appropriate systemd target.
-
-### 10.2 Commands without a packaged unit
+One service names one unit that owns its lifecycle. Model independently ordered work as separate services, or name a systemd target.
 
 There is no runtime for a bare host command. A host program that needs a service
 is a NixOS unit, which a document adopts with `type: systemd`. Everything else
 runs in a container: `python` for a Python program, `oci` for an image.
 
-### 10.3 Python application
+### 6.2 python
 
 A Python application is a source directory. V2 builds an image from it and runs
 that image through the same projection as an `oci` service, so storage,
@@ -644,7 +239,7 @@ or a file that is not regular, is refused.
 The container runs without capabilities and with the read-only root of the
 `strict` sandbox. The first build of an application needs a network.
 
-### 10.4 Quadlet
+### 6.3 quadlet
 
 ```yaml
 runtime:
@@ -660,17 +255,11 @@ A key outside the list is refused, among them `Exec*` in `[Service]`,
 never a host path. A continuation line may not look like a key, a section or a
 comment, because systemd and Podman could read it differently.
 
-V2 projects only generic additions such as:
-
-- storage;
-- network;
-- devices/GPU;
-- resources;
-- sandbox policy where supported.
+V2 adds storage, network, devices, limits and the sandbox.
 
 Generated `Volume=` and `Tmpfs=` values are written verbatim: Quadlet forwards those keys to Podman without removing surrounding quotes, which Podman rejects. The projector therefore emits them unquoted and doubles `%` and `$`, because systemd expands both in the generated `ExecStart=`. `AddDevice=` uses Quadlet's word-list parser and must quote each mapping to preserve spaces and embedded quotes. Keys that Quadlet does unquote (`EnvironmentFile=`, `PodmanArgs=`) and keys whose parser tolerates quoting (`Image=`, `Exec=`, `PublishPort=`) keep their existing form. Do not add quotes to verbatim keys to "escape" a path; fail closed instead if a future value cannot be represented.
 
-### 10.5 Compose
+### 6.4 compose
 
 ```yaml
 runtime:
@@ -700,7 +289,7 @@ no environment to take a value from. `$$` stands for `$`.
   routes and listeners in `runtimeTarget`. A name that the source does not
   define is refused.
 
-### 10.6 libvirt VM
+### 6.5 vm
 
 ```yaml
 runtime:
@@ -708,15 +297,7 @@ runtime:
   source: /var/lib/nas-control/apps/example/domain.xml
 ```
 
-Native domain XML remains authority.
-
-V2 may project:
-
-- virtiofs storage attachments;
-- explicit PCI passthrough;
-- generic startup/shutdown relationships.
-
-V2 must never infer that removing a service means deleting persistent VM disks.
+The domain XML describes the machine. V2 adds storage attachments (virtiofs) and PCI devices. It never deletes a disk of a machine.
 
 The domain is named after the service, `<id>` or `nas-v2-<id>`, so V2 cannot stop
 another owner's machine. Host devices, host directories, QEMU arguments, an
@@ -725,32 +306,11 @@ XML; attach storage and PCI devices in V2. No path in the XML may lie in or
 contain a protected directory (GOBRA-V2P-15). The backing file that a disk image
 names in its own header is not checked.
 
-### 10.7 Direct OCI
+### 6.6 oci
 
-Direct OCI execution exists for cases where static Quadlet is insufficient, especially dynamically parameterized disposable sessions.
+An image and its arguments, for a persistent service, a job or a session. V2 writes the Quadlet file itself.
 
-All `workload.kind: session` definitions must use `runtime.type: oci`.
-
-It must remain generic and minimal.
-
-Use native Podman flags derived from schema data for:
-
-- image/command;
-- storage;
-- credentials;
-- resource limits;
-- read-only root/tmpfs;
-- GPU/CDI;
-- network;
-- per-instance container names.
-
-Prefer Quadlet for ordinary persistent container services.
-
-## 11. GPU and device access
-
-GPU access is a generic resource request, not an AI-specific feature.
-
-Example:
+## 7. Devices
 
 ```yaml
 resources:
@@ -762,43 +322,11 @@ resources:
       mode: shared
 ```
 
-Supported concepts:
+A container gets the device through CDI or a device node, a systemd unit through a device rule. A Compose application names the container in `target`. A virtual machine needs `mode: passthrough` and an explicit PCI device; V2 never chooses a GPU to detach. With `required: false` the application starts without a GPU.
 
-- vendor: any/NVIDIA/AMD/Intel;
-- quantity or all;
-- optional vs required;
-- shared vs passthrough;
-- explicit device selector where needed;
-- Compose target when ambiguous.
+## 8. Limits and sandbox
 
-Runtime lowering examples:
-
-- systemd: device ACLs;
-- Quadlet/OCI/Python: native device/CDI access;
-- Compose: native device/CDI access of the container that `target` names;
-- VM: explicit PCI hostdev passthrough.
-
-VM GPU requests use `passthrough` and name a PCI device. Other runtimes use
-`shared` mode.
-
-VM passthrough must require an explicit PCI device and passthrough mode. `auto` must never detach an arbitrary host GPU into a VM.
-
-Any GPU-accelerated application should be able to request an optional GPU and fall back to CPU. Every future application must use exactly the same mechanism.
-
-## 12. Resource limits and sandboxing
-
-Generic service policy may include:
-
-- CPU limit/quota;
-- `memoryHighBytes`;
-- `memoryMaxBytes`;
-- PID limit;
-- read-only root;
-- tmpfs mounts;
-- writable paths;
-- Linux capability drop/add policy;
-- no-new-privileges;
-- runtime-specific isolation.
+`resources` limits CPU, memory and the number of processes. `sandbox` sets a read-only root, temporary file systems, writable paths and capabilities. The runtimes `python` and `oci` use the mode `strict` by default. The others use `inherit`, which keeps what the unit or the source says.
 
 `addCapabilities` takes only capabilities that stay inside the application
 (`capability-grant`, GOBRA-V2P-16). `CAP_NET_BIND_SERVICE`, `CAP_IPC_LOCK` and
@@ -808,79 +336,38 @@ Generic service policy may include:
 `CAP_SYS_ADMIN`, `CAP_SYS_MODULE` or another capability that owns the host; a
 program that needs one belongs in the NixOS configuration.
 
-Do not use a generic `privileged: true` escape hatch when a narrow named host capability or specific device/capability is sufficient.
+There is no switch for a privileged container.
 
-Native existing services should default to `inherit` sandbox behavior so V2 does not unexpectedly rewrite carefully tuned NixOS hardening.
-
-Generated Python/OCI workloads may use stricter safe defaults.
-
-## 13. Storage model
-
-Storage is represented as named resources plus service attachments.
-
-Example resource:
+## 9. Storage
 
 ```yaml
 storageResources:
   projects:
     path: /tank/projects
     dataset: tank/projects
-    scope: system
     stateClass: authoritative
-    capabilities:
-      - read
-      - write
-      - move
-      - delete
-      - admin
+    capabilities: [read, write]
     backup:
       enabled: true
       consistency: zfs-snapshot
     fileBrowser:
       visible: true
+
+services:
+  editor:
+    storage:
+      - resource: projects
+        mountPath: /workspace
+        access: write
 ```
 
-State classes:
+`stateClass` is `authoritative`, `derived`, `cache` or `ephemeral`. The last two are not backed up. `backup.consistency` is `filesystem`, `zfs-snapshot`, `native-dump` or `none`; Restic reads the compiled list. CopyParty can show a resource, and keeps its own access rules.
 
-- `authoritative`;
-- `derived`;
-- `cache`;
-- `ephemeral`.
+Paths of the appliance and of the system, such as `/etc`, `/nix`, `/run` and the control plane, cannot be attached.
 
-Cache/ephemeral data must not be backed up as authoritative state.
+## 10. Credentials
 
-Attachment:
-
-```yaml
-storage:
-  - resource: projects
-    mountPath: /workspace
-    access: write
-```
-
-Runtime-specific target is supplied only when needed, for example Compose inner-service target or libvirt virtiofs mount tag.
-
-### 13.1 User-specific filesystem authorization
-
-V2 does not authenticate a user and does not decide whether the user is allowed to access a filesystem location.
-
-Where user-scoped file access is needed, use the native identity/file system that already owns it:
-
-- CopyParty for browsable/file-transfer resources and ACLs;
-- an authenticated application/session-launch path for application-specific workspace selection;
-- trusted Authentik identity propagated by Caddy where the target system supports it.
-
-V2 may provision path templates or runtime templates, but it must not become a subject validator or membership checker.
-
-Filesystem path containment/safety checks remain appropriate when V2 writes or mounts a path; those are filesystem-safety checks, not authorization decisions.
-
-## 14. Credentials and secrets
-
-Secret values never appear in the V2 YAML.
-
-Credentials are file references, normally under `/run/nas-secrets`.
-
-Example:
+A document names files, never values. The files normally come from `/run/nas-secrets`:
 
 ```yaml
 credentials:
@@ -889,21 +376,11 @@ credentials:
     required: true
 ```
 
-Service attachments may consume credentials as:
+A service gets a credential as a file or as an environment file.
 
-- mounted files;
-- environment files;
-- native application file references.
+`files` holds small configuration files without secrets, with their content in the document. V2 writes them into the generation and mounts them read-only.
 
-Avoid secret-to-inline-environment expansion where possible.
-
-Request-time API credential verification does not belong in V2. Use Caddy/Authentiк where appropriate or upstream-native auth.
-
-## 15. Network model
-
-V2 describes application network intent; native networking systems implement it.
-
-Example:
+## 11. Networks
 
 ```yaml
 network:
@@ -940,17 +417,9 @@ loopback interface with control-plane listeners, so `host` must be requested
 explicitly and grants the container the same loopback reach as a root process.
 Adopted `systemd` services keep `host` as their default.
 
-V2 may generate stable per-service Podman bridge networks and matching firewalld policy.
+## 12. Listeners
 
-Host trusted-zone identity is a platform setting, not application data.
-
-## 16. Direct listeners
-
-Direct listeners are separate from HTTP reverse-proxy routes.
-
-This is required for services such as Syncthing, TFTP, NUT server, and other TCP/UDP protocols.
-
-Example:
+A listener is a TCP or UDP port that clients reach without the proxy, such as Syncthing's.
 
 ```yaml
 listeners:
@@ -973,25 +442,17 @@ listeners:
     firewall: true
 ```
 
-V2 compiles these into firewalld/native listener policy.
-
 The appliance management ports (22/tcp, 80/tcp, 443/tcp, 443/udp and 5353/udp)
 are never available to a listener: an `exposure` that includes one is rejected
 with `listener-reserved`, and so is a `targetPort` naming one on the host
 network, where remapping becomes a firewalld forward to a host port. In an
 isolated network `targetPort` is the container's own port and is unrestricted.
 
-A listener is not an authorization object for normal users. Firewall editing is an administrator operation.
-
 Listeners use TCP or UDP. An exposed port is in 1–65535. A range has
 inclusive, ordered bounds. Only a single-port exposure can remap to a target
 port.
 
-## 17. HTTP/HTTPS routes and Caddy
-
-Routes describe reverse-proxy behavior and portal metadata.
-
-Conceptual example:
+## 13. Routes
 
 ```yaml
 routes:
@@ -1015,8 +476,6 @@ routes:
       icon: app
 ```
 
-The route's identity capability is service-scoped. `capability: access` means the service's standard access capability. Another declared service capability may be named when needed.
-
 For isolated OCI/Quadlet runtimes, `target.port` remains the host-side Caddy
 endpoint. An existing TCP listener with the same `exposure.port` may map it to
 a different container `targetPort`; that mapping is published only once and
@@ -1025,411 +484,13 @@ must not claim another service's listener or local backend port. Host ports
 are explicitly selected in the existing authority, not allocated by a second
 registry. See the [operator mapping example](../src/admin/networking.md#isolated-applications-sharing-a-container-port).
 
-### 17.1 Route requirements
-
-The generic route model must cover the current stack without application-specific Caddy snippets:
-
-- path prefixes;
-- multiple path aliases;
-- hostnames/subdomains;
-- HTTP/HTTPS upstreams;
-- Unix HTTP sockets;
-- WebSockets through normal reverse_proxy behavior;
-- prefix stripping;
-- static request headers;
-- trusted identity headers from Authentik;
-- request-header removal;
-- response headers;
-- origin/referrer/header match constraints when required by applications emitting absolute assets/API paths;
-- portal visibility metadata;
-- public/authenticated/upstream-native policy;
-- on-demand wake after authorization.
-
 On the appliance's own site the paths `/`, `/identity`, `/flows`, `/setup`,
 `/settings`, `/unlock`, `/cockpit`, `/metrics`, `/victoriametrics`, `/alerts`,
 `/notifications` and everything beneath the named ones belong to the appliance; a route that claims one is rejected with `route-reserved`. A disabled
 service reserves neither paths nor ports.
 
-### 17.2 Header security
+Routes support several paths, host names, WebSockets, Unix sockets, HTTPS upstreams, removed prefixes, and request and response headers. `portal` describes the entry in the lists of applications. A route with a host name cannot use `mode: identity`, because Authentik signs users in only on the name of the NAS.
 
-Caddy must remove externally supplied identity headers before Authentik handling and only forward trusted identity headers generated by Authentik.
+## 14. Editor
 
-V2 does not inspect those headers afterward for authorization.
-
-## 18. Dynamic landing page / portal
-
-Every route may include portal metadata:
-
-- visible;
-- title;
-- description;
-- category;
-- icon;
-- order;
-- URL/path.
-
-The route/service capability determines who may access it.
-
-Caddy's landing-page integration uses Authentik claims/groups to hide entries the current user cannot access.
-
-The displayed service set and the actual route authorization must use the same capability source so UI hiding is never the security boundary by itself.
-
-## 19. On-demand wake and idle shutdown
-
-On-demand services are supported, but V2 must not become a permanent request-time controller.
-
-### 19.1 Wake
-
-Generated Caddy flow:
-
-1. Authentik authentication.
-2. Caddy capability check.
-3. Minimal socket-activated wake call.
-4. Native service start/dependency activation.
-5. Readiness wait or native startup gate where required.
-6. Proxy.
-
-The wake endpoint:
-
-- receives a service identity only;
-- trusts Caddy's prior authorization;
-- does not receive/validate user/group identity;
-- contains no application-specific branches;
-- should ideally be socket activated and absent from memory when unused.
-
-### 19.2 Idle stop
-
-Prefer generated native systemd timers/oneshots or runtime-native idle mechanisms.
-
-There should be no permanently running central V2 reaper daemon.
-
-Where dependencies need idle coordination, compile the dependency relationships into native units/timers/state files with the smallest generic helper necessary. The helper must manage runtime state only, not authorization.
-
-## 20. Jobs and scheduling
-
-V2 jobs compile to native systemd oneshot services and timers.
-
-Supported scheduling concepts:
-
-- calendar;
-- fixed interval;
-- randomized delay;
-- persistent catch-up behavior.
-
-There is no V2 scheduling daemon.
-
-Examples of workloads to model this way:
-
-- Authentik migrations where V2-managed;
-- Syncthing reconciliation;
-- Restic backup;
-- restore verification;
-- Syncoid replication;
-- update checks.
-
-Native ZFS platform maintenance may remain outside V2 if it is host substrate policy rather than an application.
-
-## 21. Backup model
-
-Backup is resource-oriented, not application-name-oriented.
-
-Each storage resource declares whether it is backed up and the required consistency method.
-
-Supported consistency concepts include:
-
-- filesystem;
-- ZFS snapshot;
-- native dump/job;
-- none.
-
-Restic consumes the compiled backup resource inventory.
-
-Database consistency work is represented by native tooling or declarative jobs. Do not add backup code such as `if app == vaultwarden` to a central V2 backup engine.
-
-Generated config/cache data should be regenerated, not backed up as authoritative state.
-
-## 22. CopyParty integration
-
-CopyParty remains the file browser/file-transfer/ACL authority.
-
-V2 may project resources marked visible into CopyParty configuration.
-
-V2 must not replace CopyParty's:
-
-- users/groups;
-- volumes;
-- ACL semantics;
-- WebDAV/TFTP access decisions;
-- quotas;
-- file permission model.
-
-Identity/group assignments continue to originate in Authentik and the existing identity integration.
-
-## 23. Native application configuration
-
-V2 is not a universal application configuration language.
-
-It should not learn the internal config schema of Grafana, Syncthing, Vaultwarden, VictoriaMetrics, etc.
-
-Application-specific configuration remains:
-
-- native app config files;
-- native app UI/API;
-- referenced artifacts;
-- existing Nix package defaults when still platform-owned.
-
-V2 configures how the application is run, connected, exposed, isolated, backed up, and integrated.
-
-If a generated application config file is needed, prefer a generic file/materialization primitive or an ordinary job rather than application-specific Python in the core engine.
-
-## 24. Host/platform capabilities
-
-V2 application definitions may require named platform capabilities.
-
-Example:
-
-```yaml
-requiresCapabilities:
-  - zfs-mounted
-  - smart-readonly
-```
-
-Capabilities represent things only NixOS/host setup should provide:
-
-- installed runtime substrate;
-- kernel feature;
-- hardware driver;
-- narrowly scoped privileged helper;
-- host-level storage/network facility.
-
-They are not user authorization permissions.
-
-This distinction is important:
-
-- **platform capability**: host can perform SMART read through a restricted helper;
-- **service authorization capability**: user may access/manage a V2 service.
-
-Do not mix the two namespaces.
-
-## 25. GUI contract
-
-The Cockpit GUI is the primary editor and must expose the complete practical V2 model.
-
-### 25.1 Generic sections
-
-At minimum:
-
-- identity: name, description, enabled state;
-- workload kind and activation;
-- schedule;
-- runtime type/source;
-- dependencies and dependency conditions;
-- readiness;
-- required platform capabilities;
-- service authorization capabilities;
-- CPU/memory/PIDs;
-- GPU/device requests;
-- sandbox/security policy;
-- storage resources/attachments;
-- credential references;
-- network profile/policy;
-- direct listeners;
-- Caddy routes;
-- portal metadata;
-- backup policy;
-- advanced native-runtime fields.
-
-### 25.2 No application-specific forms
-
-The frontend may have generic widgets such as:
-
-- service picker;
-- runtime picker;
-- GPU selector;
-- mount editor;
-- route editor;
-- capability editor;
-- dependency graph display;
-- timer editor.
-
-It must not have a bespoke `if app == grafana` form.
-
-### 25.3 Validation UX
-
-Schema validation errors should map directly to GUI fields and include:
-
-- readable field path;
-- error message;
-- invalid value where safe;
-- dependency-cycle explanation;
-- unavailable platform capability;
-- route/listener conflict;
-- runtime-specific invalid combination.
-
-The GUI should validate before save and the backend must validate again before apply.
-
-### 25.4 Transactional save/apply
-
-The GUI workflow should be:
-
-1. Edit draft.
-2. Validate schema/semantics.
-3. Show apply plan when meaningful.
-4. Atomically write desired state.
-5. Apply native projections.
-6. If projection validation fails, retain/recover the previous valid desired/native configuration where safe.
-7. Surface the exact failure in Cockpit.
-
-## 26. Seed-once migration from Nix options
-
-During installation/upgrade, NixOS may generate initial V2 desired state from existing options.
-
-Rules:
-
-1. Seed only when no V2 desired-state authority exists.
-2. Convert values to resolved YAML values.
-3. Never continuously regenerate the file from Nix options.
-4. After seed, Cockpit/V2 YAML is the application desired-state authority.
-5. Existing Nix app options become compatibility inputs/read-only/deprecated during migration.
-6. Remove them once the compatibility window closes.
-
-This avoids two mutable application configuration databases.
-
-## 27. Built-in workload mapping
-
-The following existing services must be expressible without per-application V2 controller code.
-
-### 27.1 Core/platform outside normal V2 ownership
-
-Remain platform/control-plane substrates where necessary:
-
-- ZFS unlock/mount guard;
-- PostgreSQL required by Authentik;
-- Authentik core server/worker where needed for V2/Cockpit access;
-- Caddy ingress;
-- Cockpit recovery/admin shell;
-- Podman runtime;
-- libvirt/QEMU runtime;
-- required secret-unlock/bootstrap machinery;
-- metrics, dashboards, alerting and notifications;
-- backup, restore verification, replication, ZFS maintenance and update jobs, which run from native timers;
-- the synchronization jobs for identities and Syncthing.
-
-They may appear as referenceable dependency nodes/capabilities, but V2 does not own their shutdown lifecycle.
-
-### 27.2 Application workloads to represent in V2
-
-Only an application that an administrator can turn off, replace or add is a V2
-service. The seed contains:
-
-- CopyParty;
-- Syncthing;
-- Vaultwarden;
-- the UPS web interface.
-
-## 28. Minimal example: metrics runtime + dashboards
-
-Illustrative only; exact fields follow the canonical JSON Schema.
-
-```yaml
-schemaVersion: 3
-
-services:
-  metrics-storage:
-    name: Metrics storage preparation
-    enabled: true
-    workload:
-      kind: job
-    runtime:
-      type: systemd
-      unit: metrics-storage.service
-
-  metrics-runtime:
-    name: Metrics database
-    enabled: true
-    workload:
-      kind: daemon
-      activation: on-demand
-      idleSeconds: 600
-    runtime:
-      type: systemd
-      unit: metrics.service
-    dependencies:
-      - service: metrics-storage
-        condition: completed
-    resources:
-      accelerators:
-        - kind: gpu
-          vendor: any
-          quantity: 1
-          required: false
-          mode: shared
-    readiness:
-      probes:
-        - type: tcp
-          host: 127.0.0.1
-          port: 8080
-    authorization:
-      capabilities:
-        - id: retention
-          title: Manage retention
-    routes:
-      ui:
-        target:
-          type: http
-          host: 127.0.0.1
-          port: 8080
-        exposure:
-          type: path
-          paths:
-            - /graphs/admin/
-        auth:
-          mode: identity
-          capability: access
-        portal:
-          visible: true
-          category: Monitoring
-      api:
-        target:
-          type: http
-          host: 127.0.0.1
-          port: 8080
-        exposure:
-          type: path
-          paths:
-            - /graphs/api/
-        auth:
-          mode: upstream
-
-  dashboards:
-    name: Dashboards
-    enabled: true
-    workload:
-      kind: daemon
-      activation: on-demand
-      idleSeconds: 600
-    runtime:
-      type: systemd
-      unit: dashboards.service
-    dependencies:
-      - service: metrics-runtime
-        condition: ready
-    routes:
-      main:
-        target:
-          type: http
-          host: 127.0.0.1
-          port: 3000
-        exposure:
-          type: path
-          paths:
-            - /graphs/
-        auth:
-          mode: identity
-          capability: access
-        portal:
-          visible: true
-          category: Monitoring
-```
-
-Nothing in the generic compiler needs to know what the metrics database or the dashboard application is.
+Cockpit edits one application at a time. It validates a draft, shows the plan, writes the file with the expected revision, and applies it. The backend validates again. An error names the field, and a refused change keeps the draft.

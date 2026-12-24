@@ -24,7 +24,7 @@ For offline checks before installation or while debugging, use `nas-v2 validate`
 
 ## Rejected application updates
 
-Saving an always-on application's definition in Cockpit Services runs its declared
+Saving an always-on application's definition in Cockpit under **Managed services** runs its declared
 readiness probes after activating an affected runtime. Persistent-daemon
 readiness budgets are limited to 150 seconds; longer budgets are rejected during
 projection validation before runtime activation. The generated gate includes
@@ -44,7 +44,7 @@ merely because the previous definition is visible again. Transient sessions
 that were terminated may need operator recovery.
 
 Generated applications stop with the protected-service target when secrets are
-locked. This covers OCI, executable, Python, VM and Compose applications.
+locked. This covers OCI, Python, VM and Compose applications.
 `nas-secrets stop` removes runtime secrets only after every protected unit has
 finished stopping. It then starts Authentik and Caddy again with the locked
 routes, so the NAS can be unlocked in the browser as after a reboot. A generated application owner cannot start without the
@@ -57,7 +57,7 @@ application that was already failed keeps its failed state for diagnosis.
 Queued is not the same as healthy: check the application's status and journal.
 An application that fails to start does not make secret activation fail.
 
-Use the Services error and read-only status and journal information to identify
+Use the error on that page and read-only status and journal information to identify
 the failed gate. Replace `APP` with the service identifier:
 
 ```bash
@@ -66,8 +66,8 @@ sudo journalctl -b -u nas-v2-ready-APP.service -u nas-managed-services-reconcile
 ```
 
 Check the declared endpoint, path or native-unit probe and the workload's own
-logs. Correct the application definition or its dependency, then retry through
-Services. An affected unit that is starting, stopping or reloading must settle
+logs. Correct the application definition or its dependency, then retry on
+that page. An affected unit that is starting, stopping or reloading must settle
 before a safe snapshot can be taken. A unit that fails and is restarted again and again
 counts as failed and does not block the edit that repairs it. A changed state detected immediately before
 mutation also rejects the apply. Keep lifecycle changes on the coordinated
@@ -91,12 +91,6 @@ this preexisting state. Restore verified matching history from backup or have
 an administrator establish the actual last-applied state before repairing the
 refs. Do not delete the repository or mark the desired revision applied merely
 to bypass the error.
-
-## Replication drill cleanup
-
-`./scripts/live-validation.sh syncoid` creates a disposable child dataset under `NAS_SYNCOID_SOURCE` and claims `<NAS_SYNCOID_TARGET>/nas-live-<timestamp>` on the receiving host. A successful drill destroys the source child and its snapshot, the clone, the replicated `@validation` snapshot, the replica, and the claim, all non-recursively. No replicated target dataset remains after a successful drill.
-
-A failed replication or verification is deliberately left in place for inspection: the claim dataset and any replica, complete or partial, beneath it remain on the receiving host. Review the Syncoid error or the failed marker check before destroying them manually; the drill does not retry or clean a failed target.
 
 ## Updates
 
@@ -146,7 +140,8 @@ probe rolls the update back.
   existing executable;
 - protected services are stopped;
 - a Managed Services reconciliation is pending or running, or its state cannot
-  be read.
+  be read;
+- the list of applications cannot be read.
 
 **Source & updates** shows these reasons and disables Apply, and
 `nas.autoUpdate.apply` cannot be enabled without a probe and
@@ -166,10 +161,10 @@ waits up to five minutes in total, one shared deadline, for Managed Services
 reconciliation to settle and for each unit to become active. A unit that fails,
 or is still not active at the deadline, fails the check. A readiness gate, which runs once and then stops,
 only has to finish without failing.
-The same application check runs before building. If an enabled application is
-already down, or a Managed Services reconciliation is still pending or running,
-`--apply` refuses before any snapshot or activation. Repair the application,
-turn it off, or wait for reconciliation to settle first. If the V2 start state is missing or invalid
+The same application check runs before building. An application that is already
+down then gives a warning, and the check after the update leaves it out. If a
+Managed Services reconciliation is still pending or running, `--apply` refuses
+before any snapshot or activation; wait until it settles. If the V2 start state is missing or invalid
 while protected services run, `--apply` refuses rather than guessing.
 
 ## Schedules
@@ -183,7 +178,9 @@ Common scheduled work includes:
 - Syncoid replication;
 - Restic backup and restore verification;
 - SMART monitoring of the disks;
-- identity reconciliation and health checks; and
+- identity reconciliation;
+- the daily check with `nas-doctor`;
+- the weekly removal of unused container images, and of system generations older than 30 days; and
 - optional update validation/application.
 
 Check the schedules in Cockpit or `systemctl list-timers` when troubleshooting missed work.

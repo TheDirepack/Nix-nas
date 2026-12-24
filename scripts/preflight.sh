@@ -67,9 +67,7 @@ step "documentation links" ./scripts/validate-doc-links.py
 step "Python syntax" ./scripts/validate-python-syntax.py
 
 if [[ "${NAS_PREFLIGHT_SKIP_TESTS:-0}" != "1" ]]; then
-  step "Python behavior and contracts" ./scripts/run-unit-tests.py --quiet --timeout "$unit_test_timeout" --jobs "${NAS_UNIT_TEST_JOBS:-4}" --group fast
-  step "Maintainer release integration tests" ./scripts/run-unit-tests.py --quiet --timeout "$unit_test_timeout" --jobs 1 --pattern 'test_maintainer_release.py'
-  step "Tooling contract tests" ./scripts/run-unit-tests.py --quiet --timeout "$unit_test_timeout" --jobs 1 --pattern 'test_contract_tooling.py'
+  step "Python tests" ./scripts/run-unit-tests.py --quiet --timeout "$unit_test_timeout" --jobs "${NAS_UNIT_TEST_JOBS:-4}"
 else
   skip python-tests "Python behavior tests disabled by NAS_PREFLIGHT_SKIP_TESTS"
 fi
@@ -88,14 +86,8 @@ if command -v node >/dev/null 2>&1; then
   while IFS= read -r -d '' script; do
     node --check "$script"
   done < <(find cockpit/e2e -type f -name '*.mjs' -print0 2>/dev/null | sort -z)
-  node cockpit/build.js --check-source
-  if [[ "${NAS_PREFLIGHT_SKIP_COCKPIT_BUNDLE:-0}" == "1" ]]; then
-    skip cockpit-bundle "Cockpit distribution validation deferred to the production bundle build"
-  elif [[ -s cockpit/package-lock.json && -s cockpit/dist/index.js && -s cockpit/dist/index.css && -s cockpit/dist/build-meta.json ]]; then
-    node cockpit/build.js --check
-  else
-    skip cockpit-bundle "React/PatternFly distribution or lockfile is absent; restore the reviewed lockfile, run npm ci, and build the bundle on a controlled builder"
-  fi
+  node cockpit/build.js --check
+  node setup/first-run-wizard/build.js --check
   if [[ "${NAS_PREFLIGHT_SKIP_TESTS:-0}" != "1" ]]; then
     node --test tests/js/*.test.mjs
   else
@@ -124,8 +116,8 @@ if [[ "${NAS_PREFLIGHT_SKIP_TOOLING:-0}" == "1" ]]; then
   skip tooling "Ruff, Pyright, and ShellCheck are owned by dedicated CI steps"
 else
   if command -v ruff >/dev/null 2>&1; then
-    step "Ruff" ruff check --no-cache services tests scripts
-    step "Ruff format" ruff format --check --no-cache services tests scripts
+    step "Ruff" ruff check --no-cache tests scripts
+    step "Ruff format" ruff format --check --no-cache tests scripts
   else
     skip ruff "Ruff unavailable; CI runs it"
   fi

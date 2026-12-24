@@ -4,36 +4,30 @@ This directory documents how the appliance is built and validated. It is intenti
 
 ## Start here
 
-- [Managed Services V2 specification](managed-services-v2-spec.md) — the V2 application-definition and provisioning contract.
-- [Managed Services V2 Go port](managed-services-v2-go-port.md) — multicall layout and verification gates.
-- [Architecture](architecture.md) — major components, trust boundaries, and data flow.
-- [Non-negotiable invariants](invariants.md) — rules that code and configuration must preserve.
-- [Code map](code-map.md) — where a change belongs.
-- [Testing and validation](testing.md) — local, NixOS, VM, browser, and hardware validation.
-- [Testing work list](testing-worklist.md) — installed custom-app qualification and remaining workload/failure coverage.
-- [Known risks](known-risks.md) — unresolved multi-step failure boundaries and recovery expectations.
-- [State bundle scope](state-bundle-scope.md) — boundary between small control-configuration bundles and Restic/ZFS/native application recovery.
-- [ADR-0001: Authentik-only browser access](adr-0001-authentik-only-browser-access.md) — browser authentication and recovery boundary.
-- [ADR-0002: Keep index and UUID NVIDIA CDI device names](adr-0002-nvidia-cdi-device-names.md) — GPU CDI naming, probe preference, and quantity identity.
-- [Dependency policy](dependencies.md) — immutable-input and upstream-update constraints.
-- [Releases](automated-releases.md) — how an operator publishes a tested `main` commit.
-- [Release qualification checklist](release-checklist.md) — evidence required before an install-ready designation.
-- [First release scope](release-scope.md) — GUI-first appliance acceptance and explicit qualification boundaries.
-- [Design system](../../.interface-design/system.md) — Cockpit UI direction, PatternFly authority, and component rules.
-
-Historical context lives in [decision history](history.md). Release-specific implementation records are evidence, not design documents.
+- [Invariants](invariants.md): rules that every change must keep.
+- [Architecture](architecture.md): components, trust boundaries and data flow.
+- [Code map](code-map.md): where a change belongs.
+- [Managed Services V2 specification](managed-services-v2-spec.md): the contract for applications.
+- [Testing](testing.md) and [QEMU and installer tests](vm-testing.md); [CI pipeline and caches](../../.github/CI_CACHE_POLICY.md).
+- [Gobra requirements](gobra-requirements.md): what is proved and what is trusted.
+- [Known risks](known-risks.md): failure boundaries that are still open.
+- [Dependency policy](dependencies.md).
+- [Releases](releases.md), the [checklist for an install-ready release](release-checklist.md), and [external validation](external-validation.md) on real hardware.
+- [ADR-0001: Authentik-only browser access](adr-0001-authentik-only-browser-access.md) and [ADR-0002: NVIDIA CDI device names](adr-0002-nvidia-cdi-device-names.md).
+- [Design system](../../.interface-design/system.md) of the Cockpit page.
 
 ## Repository shape
 
 ```text
 modules/       NixOS options, implementation fragments, internal registries
-services/      cross-process policy data (identity headers, Caddy probe policy); Go owns the control plane
-go/            Cockpit CLI dispatch and KeePass activation, unlock API, and setup helper
-cockpit/       React/PatternFly Cockpit package (build via `npm --prefix cockpit ci && npm --prefix cockpit run build`)
-schemas/       cross-process JSON schemas (V3 at `schemas/managed-services-v3.schema.json`)
+services/      policy data shared between processes: identity headers and Caddy probes
+go/            the control plane: every nas-* command and its proofs
+cockpit/       Cockpit page (React, PatternFly) with its committed bundle
+setup/         first-run wizard and example setup files
+web/           unlock page and the notice of a locked NAS
+schemas/       JSON schemas; managed-services-v3.schema.json is the V2 contract
 scripts/       validation, packaging, update, and VM tooling
 tests/         unit, contract, browser, NixOS, and guest tests
-./tmp/         local packaging/VM artifacts (inside project, not /tmp; ignored)
 docs/src/      deployed operator manual
 docs/operator/ long-form recovery/operations runbooks
 docs/development/ maintainer architecture and validation material
@@ -61,18 +55,6 @@ Keep one current explanation of each concern:
 - `docs/development/`: architecture, risks, code map, dependency policy, validation, and release evidence.
 - `CHANGELOG.md`: user-visible changes by release.
 
-Do not keep raw audit transcripts, duplicated implementation plans, or stale review prose in active operator documentation.
+Delete a plan, an audit or a review when its work is done. Git keeps it.
 
-## Comment policy
-
-Executable comments explain only local constraints that would otherwise be easy to break: security, concurrency, kernel behavior, upstream compatibility, or generated-file semantics. Architecture and rationale belong here; user workflows belong in `docs/src/`.
-
-Useful supporting records:
-
-- [Gobra security audit](gobra-security-audit.md)
-- [External validation](external-validation.md)
-- [Privileged-service audit](root-service-audit.md)
-- [Setup ownership](setup-simplification.md)
-- [QEMU and installer validation](vm-testing.md)
-- [Artifact naming](artifact-naming.md)
-- [Managed Services V2 spec](managed-services-v2-spec.md) is the single V2 authority; historical V2 drafts and superseded bootstrap plans have been removed.
+Comments follow the policy in [AGENTS.md](../../AGENTS.md#comment-policy).

@@ -74,14 +74,7 @@ To rename a user, change the user name in Authentik and rename the folder to the
 
 ## Application capabilities
 
-`nas_users` is a baseline identity group, not an application-access grant. Managed Services V2 compiles one Authentik capability group per declared service capability, and the default V2 seed declares these ordinary-user access groups:
-
-- `application.copyparty.files`
-- `application.copyparty.webdav`
-- `application.syncthing.access`
-- `application.vaultwarden.access`
-
-That list is not the complete seed: each application the seed includes also declares an administrator capability group (`application.copyparty.admin`, `application.syncthing.admin`, `application.vaultwarden.admin`), and any service added to the desired state adds its own names. [Account and permission model](../permissions.md) lists both sets and the routes they satisfy.
+`nas_users` is a baseline identity group, not an application-access grant. Managed Services V2 compiles one Authentik capability group per declared service capability, such as `application.copyparty.files`. [Account and permission model](../permissions.md) lists the groups of the shipped applications and what they open.
 
 Assign those groups in Authentik, not through `nas-setup account apply`. The retired `nas_allow_*` and `nas_deny_*` groups are not V2 authorization rules.
 

@@ -28,7 +28,7 @@ jobs:
         run: |
           set -euo pipefail
           # The pipeline summary fails on a skipped or failed job, so a
-          # successful push run covers the installer and both VM suites.
+          # successful push run covers the installer and the VM test.
           runs="$(gh api "/repos/$REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SOURCE_SHA&event=push&status=success&per_page=100" \
             --jq '[.workflow_runs[] | select(.head_sha == env.SOURCE_SHA and .head_branch == "main")] | length')"
           ((runs > 0)) || { echo "No successful main CI run for $SOURCE_SHA." >&2; exit 1; }
@@ -68,8 +68,10 @@ jobs:
           tag="v$version"
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+[0-9A-Za-z.-]*$ ]]
           [[ "$(jq -er .gitCommit release/*.provenance.json)" == "$SOURCE_SHA" ]]
-          # Fails when the tag exists; the comparison then decides.
-          gh api "repos/$GH_REPO/git/refs" -f "ref=refs/tags/$tag" -f "sha=$SOURCE_SHA" || true
+          if ! created="$(gh api "repos/$GH_REPO/git/refs" -f "ref=refs/tags/$tag" -f "sha=$SOURCE_SHA" 2>&1)"; then
+            # The comparison below decides about a tag that exists.
+            [[ "$created" == *"Reference already exists"* ]] || { printf '%s\n' "$created" >&2; exit 1; }
+          fi
           tagged="$(gh api "repos/$GH_REPO/commits/tags%2F$tag" --jq .sha)"
           [[ "$tagged" == "$SOURCE_SHA" ]] || {
             echo "$tag already names $tagged. Raise VERSION on main first." >&2

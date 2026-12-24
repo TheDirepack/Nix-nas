@@ -11,20 +11,19 @@ Use this as the compact handoff for making changes. Current requirements live in
 5. The tests covering the subsystem you intend to change.
 6. [`docs/development/known-risks.md`](docs/development/known-risks.md) when touching setup, identity, secrets, state restore, updates, or other multi-step privileged workflows.
 
-Use `CHANGELOG.md` and `docs/development/history.md` only when historical context is actually needed.
-
 ## Quality gates
 
 ```bash
 ./scripts/preflight.sh
-python3 -m unittest discover -s tests -p 'test_*.py'
+./scripts/run-unit-tests.py --quiet
 node --test tests/js/*.test.mjs
+go -C go vet ./... && go -C go test ./...
 nix develop .#qemu-test -c ./scripts/qemu-test.sh all
 ```
 
-The QEMU command requires Linux, Nix, QEMU/KVM, and network access for the installer image.
+The last command needs Linux, Nix, KVM and the network. [`docs/development/testing.md`](docs/development/testing.md) describes the focused checks and when to write a proof, a test or a fuzz target.
 
-> **Host Nix note (2026-08-15):** The host Nix store (`/nix/store`) is not writable/available on this developer host — `nix develop` and `nix eval` fail with `Permission denied` / `No such file`. Do not retry host Nix. Use the VM wrapper from PR33 (`scripts/qemu-test.sh` / `scripts/vm-start.sh` + `persistent-test`) which runs evaluation and the full suite inside the NixOS VM where Nix is correctly provisioned. CI also runs the same `qemu-test` path.
+> **Host without Nix:** the developer host has no usable Nix. Do not retry it. Use `scripts/vm-dev.sh` and `scripts/vm-pytest.sh`, which run Nix inside a VM, or a `nixos/nix` container for evaluation and builds.
 
 ## Change rules
 
@@ -42,12 +41,6 @@ Comments are for constraints that are not obvious from names, types, or control 
 
 Do not use comments to narrate code, preserve review history, list rejected alternatives, or duplicate architecture documentation. Keep machine directives such as shebangs, `noqa`, schema hints, and Renovate annotations intact.
 
-## Packaging
+## Releases
 
-Release archives contain the source tree, `VERSION`, `CHANGELOG.md`, and a regenerated `MANIFEST.sha256`. Human-facing filenames follow [`docs/development/artifact-naming.md`](docs/development/artifact-naming.md); `VERSION` remains canonical. Documentation-only edits and rerunning unchanged packaging may keep the current version, but every code/Nix/script/UI/test/release-tooling behavior change requires the next version before publication. Normal development preflight does not require a current manifest; release validation uses:
-
-```bash
-NAS_PREFLIGHT_VERIFY_MANIFEST=1 ./scripts/preflight.sh
-```
-
-Install-ready packaging additionally requires the exact Cockpit lockfile and compiled distribution plus all qualification evidence in `docs/development/release-checklist.md`.
+`VERSION` is the only source of the version. Every published change of code, Nix, scripts, UI, tests or release tooling needs a new one; documentation does not. After a change of a frontend source or of the version, rebuild and commit both `dist` directories. See [`docs/development/releases.md`](docs/development/releases.md).

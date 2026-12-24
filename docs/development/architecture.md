@@ -84,8 +84,6 @@ A rolled-back activation stops the protected target, and with it Authentik. `nas
 
 `nas-secrets` reads the KDBX password from standard input, stages only required runtime material under `/run/nas-secrets`, validates storage/secrets, and then starts the protected target.
 
-No long-running service should need broad read access to the whole secret tree when an exact credential or read-only path is sufficient.
-
 The unlock control plane is system-partition state: KeePassXC, Authentik, and
 PostgreSQL live under `/var/lib/nas-control-plane`. First start may discard and
 regenerate the temporary identity databases in that same location, but never
@@ -93,13 +91,28 @@ moves them to ZFS. Permanent Linux homes and user/application data are ZFS-backe
 
 ## Mutable state and recovery
 
-Mutable application state remains with the owning service. `nas-state` exports a versioned, signed bundle according to the state-authority registry, quiesces writers where required, validates/diffs before restore, and retains rollback material. This is coordinated recovery, not a substitute for native application consistency mechanisms.
+Mutable application state remains with the owning service, and each kind has one way back:
 
-ZFS snapshots/replication and Restic cover different failure domains; neither should be described as universally replacing the other.
+- `nas-state` moves the small configuration that can be edited at run time: the desired state of the applications, the CopyParty configuration of the administrator, and the NetworkManager profiles. It signs the bundle, validates and compares it before a restore, and keeps rollback material. Databases, caches, secrets and VM disks do not belong in it. Changed network settings need `--allow-network-disconnect`.
+- Restic saves the boot and recovery files and what V2 applications declare.
+- Native dumps save the databases.
+- ZFS snapshots and replication save the datasets.
+
+These layers cover different failures; none replaces the others.
+
+## Setup
+
+`nas-setup` parses arguments and dispatches. `go/internal/setupconfig` owns the setup document and the first-start request, `go/internal/setupkp` the KeePass database, and `go/internal/nassetup` the order of the steps, the journal and the effects. The browser wizard collects input and shows results; the commands authorize, validate, lock and recover. Do not add a setup daemon or a second store for the desired state.
 
 ## Privilege boundaries
 
-Most long-running helpers should be unprivileged and hardened with systemd. Root is reserved for operations that actually require storage, ownership, service-control, Nix activation, or similar host authority. See [privileged-service audit](root-service-audit.md).
+Most long-running helpers run without privileges and are hardened with systemd. Root is reserved for storage, ownership, service control and the activation of a system. Rules for a new unit:
+
+1. Use a static or dynamic user of its own.
+2. Declare `StateDirectory`, `RuntimeDirectory` or `CacheDirectory` instead of writable trees.
+3. Read secrets through systemd credentials or an exact read-only path, never the whole secret tree.
+4. Set `NoNewPrivileges=true`, `ProtectSystem=strict`, `ProtectHome=true`, an empty capability set and limited address families, unless the operation needs an exception.
+5. Test every exception, above all devices, sudo, writable paths and namespaces.
 
 ## Observability
 

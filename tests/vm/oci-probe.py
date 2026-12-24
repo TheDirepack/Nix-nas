@@ -44,7 +44,7 @@ def command(*argv: str, input_text: str | None = None, timeout: float = 120) -> 
 
 
 def v2_command(*args: str, input_text: str) -> str:
-    return command(os.environ.get("NAS_V2_GO_BIN", "nas-v2"), *args, input_text=input_text)
+    return command("nas-v2", *args, input_text=input_text)
 
 
 def replace_document(desired: dict, revision: str) -> None:
@@ -425,26 +425,12 @@ def remove() -> None:
     print("PASS: OCI removal cleaned projections and retained application data", flush=True)
 
 
-def configure_v2_binary() -> None:
-    if os.environ.get("NAS_V2_GO_BIN"):
-        return
-    environment = command("systemctl", "show", "nas-managed-services-reconcile.service", "-p", "Environment", "--value")
-    for setting in shlex.split(environment):
-        key, _, value = setting.partition("=")
-        if key == "NAS_V2_GO_BIN" and pathlib.Path(value).is_absolute():
-            os.environ[key] = value
-            return
-    raise RuntimeError("Managed services reconciler has no native binary configured")
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("create", "verify", "locked", "remove"))
     parser.add_argument("--stage", default="installed lifecycle")
     args = parser.parse_args()
     try:
-        if args.mode != "locked":
-            configure_v2_binary()
         if args.mode == "verify":
             verify(args.stage)
         else:

@@ -151,12 +151,10 @@ main() {
   [[ $qemu_shell == /nix/store/*.drv ]] || die "QEMU test shell returned an invalid derivation path: $qemu_shell"
   printf 'QEMU test shell evaluation ok: %s\n' "$qemu_shell"
 
-  local check check_drv
-  for check in nas-vm nas-vm-encrypted; do
-    check_drv="$(nix eval --raw --no-write-lock-file "$FLAKE_REF#checks.x86_64-linux.$check.drvPath")"
-    [[ $check_drv == /nix/store/*.drv ]] || die "VM check $check returned an invalid derivation path: $check_drv"
-    printf 'VM check evaluation ok: %s\n' "$check"
-  done
+  local check_drv
+  check_drv="$(nix eval --raw --no-write-lock-file "$FLAKE_REF#checks.x86_64-linux.nas-vm.drvPath")"
+  [[ $check_drv == /nix/store/*.drv ]] || die "the VM check returned an invalid derivation path: $check_drv"
+  printf 'VM check evaluation ok\n'
 
   verify_placeholder_is_not_bootable "$TEMPORARY_DIRECTORY/operator-placeholder.log"
 

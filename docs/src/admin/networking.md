@@ -30,10 +30,6 @@ Cockpit is served only at `/cockpit/`; it has no TCP listener and no other
 route. CopyParty share links stay at `/share/` because CopyParty requires its
 share folder at the top level.
 
-Releases before this layout used `/console/` for Cockpit and `/dav/` for
-WebDAV. An unmodified seeded route in the desired state moves to the new path on
-upgrade. Update bookmarks and WebDAV clients.
-
 ## Locked-state recovery
 
 Locked boot exposes no browser management endpoint. It serves only Authentik sign-in and the `nas_admin`-gated `https://<nas-hostname>.local/unlock/` page. If that is unavailable, use the local console, SSH with a provisioned recovery key, or hardware KVM to run `sudo nas-secrets activate`. After activation, sign in again through the normal Caddy route.
@@ -133,7 +129,7 @@ Without remapping, routes retain same-port publication.
 
 Choose unused host ports explicitly; there is no automatic port allocator.
 Do not use 2443 while ntfy is enabled. Validation rejects isolated route publications overlapping another V2 service's
-declared listener or local route backend, including disabled declarations.
+declared listener or local route backend. An application that is off blocks nothing.
 Save through the existing revision-checked editor so concurrent edits cannot
 silently replace one another. Ports occupied by software outside V2 are not
 discovered by offline validation; a runtime bind failure must be repaired by

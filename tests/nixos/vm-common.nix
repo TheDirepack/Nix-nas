@@ -11,7 +11,6 @@ let
         || lib.hasSuffix ".pyc" name
       );
   };
-  authentikProxy = pkgs.authentik-outposts.proxy;
   testOciImage = tag: body: pkgs.dockerTools.buildLayeredImage {
     name = "localhost/nas-v2-vm-probe";
     inherit tag;
@@ -84,7 +83,6 @@ let
       systemd
       util-linux
       zfs
-      authentikProxy
     ];
     text = ''
       ${builtins.readFile ../../scripts/lib/nas-vm-report.sh}

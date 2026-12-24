@@ -65,6 +65,18 @@ func TestRunInterruptedByARebootImportsItsPoolAndFinishes(t *testing.T) {
 	f.args.ConfirmStorageDevice, f.args.AllowDestructiveStorage = []string{"/dev/vdb"}, true
 	_, err = f.s.FirstRun(f.args)
 	mustErr(t, err, "power lost")
+	// Nothing is activated before the database holds its secrets.
+	order := ""
+	for _, line := range f.runner.lines() {
+		for name, part := range map[string]string{"adopt ": "adopt-authentik-bootstrap-stdin", "init ": "nas-secrets init", "setup ": "activate-setup-stdin", "activate ": "nas-secrets activate-stdin"} {
+			if strings.Contains(line, part) {
+				order += name
+			}
+		}
+	}
+	if order != "adopt init adopt setup activate " {
+		t.Fatalf("secret steps ran in the order %q", order)
+	}
 
 	poolPresent, mounted, activated, stop = false, false, false, false
 	reviewedDisk(t, f.s, f.root, "/dev/vdb", 8, 48, "7", "2048")

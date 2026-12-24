@@ -33,6 +33,7 @@ An Authentik administrator is not automatically a Linux/PAM administrator. Brows
 - Authentik and the identity synchronizer own disabled-account enforcement; retired allow/deny groups are not V2 route grants.
 - Caddy strips client-supplied identity headers before trusted forward-auth headers are used.
 - Cockpit privileged actions use a fixed allow-list and validated arguments.
+- `nas-v2` is one binary with several names. Nix grants each caller one name with fixed arguments; a sudo or Cockpit entry for one of them must never allow another subcommand.
 - Caddy's admin API listens only on a Unix socket in a caddy-only runtime directory, never on TCP.
 - The browser front door is one hostname (`nas.identity.publicHost`) with each interface under its own path. Additional names exist only as explicit V2 `hostname` routes.
 - Cockpit's root bridge is reachable only through the appliance's own Caddy page at `/cockpit`, for members of `nas_admin`. The V2 compiler rejects every route to its socket and every route under `/cockpit`; cockpit-ws accepts only the site origin and never binds TCP.
