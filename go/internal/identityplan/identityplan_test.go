@@ -31,9 +31,6 @@ func check(t *testing.T, name string, decide decision, want Refusal, kind Kind) 
 	if _, again := ap.Take(kind); again {
 		t.Fatalf("%s: an approval was spent twice", name)
 	}
-	if read.Serial() != 7 {
-		t.Fatalf("%s: serial = %d", name, read.Serial())
-	}
 }
 
 func TestAccountDecisions(t *testing.T) {

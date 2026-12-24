@@ -68,13 +68,6 @@ type Read struct {
 // @ decreases
 func NewRead(serial uint64) (r *Read) { return &Read{serial: serial} }
 
-// Serial identifies the reading.
-//
-// @ preserves acc(r, 1/2)
-// @ ensures res == r.serial
-// @ decreases
-func (r *Read) Serial() (res uint64) { return r.serial }
-
 // Target is what an approval authorizes. Its zero value authorizes nothing.
 type Target struct {
 	kind    Kind
