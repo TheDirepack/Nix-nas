@@ -1,4 +1,4 @@
-package main
+package systemd
 
 import (
 	"encoding/json"
@@ -13,26 +13,26 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/unittext"
 )
 
-type systemdSchedule struct {
+type Schedule struct {
 	Calendar               *string
 	IntervalSeconds        json.Number
 	RandomizedDelaySeconds json.Number
 	Persistent             *bool
 }
 
-type systemdRuntime struct {
+type Runtime struct {
 	Type, Unit, Image, Source string
 	appmodel.PythonRuntime
 }
 
-type systemdService struct {
+type Service struct {
 	Name             string
 	Enabled, Managed *bool
-	Runtime          systemdRuntime
+	Runtime          Runtime
 	Workload         struct {
 		Kind, Activation string
 		IdleSeconds      int
-		Schedules        []systemdSchedule
+		Schedules        []Schedule
 	}
 	Dependencies []appmodel.Dependency
 	Readiness    *readiness.Descriptor
@@ -41,11 +41,11 @@ type systemdService struct {
 	Sandbox      appmodel.Sandbox
 }
 
-func (service systemdService) onDemand() bool {
+func (service Service) OnDemand() bool {
 	return appmodel.Enabled(service.Managed) && service.Workload.Kind == "daemon" && service.Workload.Activation == "on-demand"
 }
 
-func sandboxDirectives(sandbox appmodel.Sandbox) ([]string, error) {
+func SandboxLines(sandbox appmodel.Sandbox) ([]string, error) {
 	if sandbox.Mode == "inherit" {
 		return nil, nil
 	}
@@ -98,14 +98,14 @@ func sandboxDirectives(sandbox appmodel.Sandbox) ([]string, error) {
 	return lines, nil
 }
 
-// workloadRestart leaves a failed job for its next schedule, unless the
+// RestartLines leaves a failed job for its next schedule, unless the
 // application asks for more.
-func workloadRestart(service systemdService) ([]string, error) {
+func RestartLines(service Service) ([]string, error) {
 	restart := service.Runtime.Restart
 	if restart == "" && service.Workload.Kind != "job" {
 		restart = "on-failure"
 	}
-	if service.onDemand() || restart == "" || restart == "no" {
+	if service.OnDemand() || restart == "" || restart == "no" {
 		return nil, nil
 	}
 	if restart == "always" && service.Workload.Kind == "job" {
@@ -117,7 +117,7 @@ func workloadRestart(service systemdService) ([]string, error) {
 	return []string{"Restart=" + restart, appmodel.RestartDelay}, nil
 }
 
-func renderProjectionTimer(id, owner string, index int, schedule systemdSchedule, managed bool) (string, []byte, error) {
+func Timer(id, owner string, index int, schedule Schedule, managed bool) (string, []byte, error) {
 	name := fmt.Sprintf("nas-v2-timer-%s-%d.timer", id, index)
 	header := []string{"[Unit]", fmt.Sprintf("Description=Managed Services V2 schedule %d for %s", index, id)}
 	if managed {

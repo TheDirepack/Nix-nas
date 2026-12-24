@@ -18,6 +18,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/rootedfs"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
+	"github.com/TheDirepack/Nix-nas/go/internal/systemd"
 	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
 
@@ -196,16 +197,18 @@ func sortProjectionLinks(links []unitplan.Link) {
 }
 
 func applySourceWatches(ctx context.Context, projection *systemdProjection, networkRaw []byte, options systemdProjectionOptions, analyzer string) error {
-	var state struct{ Services map[string]sourceWatchService }
+	var state struct {
+		Services map[string]systemd.WatchedService
+	}
 	if err := json.Unmarshal(networkRaw, &state); err != nil {
 		return err
 	}
-	watches, err := sourceWatchUnits(options.appRoot, state.Services, projection.Manifest.Skipped)
+	watches, err := systemd.SourceWatches(options.appRoot, state.Services, projection.Manifest.Skipped)
 	if err != nil {
 		return err
 	}
 	if analyzer != "" {
-		if err := verifySourceWatchUnits(ctx, analyzer, watches); err != nil {
+		if err := systemd.VerifySourceWatches(ctx, analyzer, watches); err != nil {
 			return err
 		}
 	}

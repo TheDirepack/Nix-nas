@@ -13,6 +13,7 @@ import (
 
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 	"github.com/TheDirepack/Nix-nas/go/internal/podman"
+	"github.com/TheDirepack/Nix-nas/go/internal/systemd"
 	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
 
@@ -85,7 +86,7 @@ func TestUnicodeChildMatcherPrecedesPublicParent(t *testing.T) {
 func TestActivationProjectionCLI(t *testing.T) {
 	const packet = `{"owner":"demo.service","service":"demo","idleSeconds":60,"hasReadiness":true,"routeIDs":{"web":{}},"derivedRoutes":[{"service":"demo","route":"web","authMode":"identity","target":{"type":"http","host":"127.0.0.1","port":8080}}]}`
 	args := []string{"activation-project", "--systemctl", "/usr/bin/systemctl"}
-	var units []activationUnits
+	var units []systemd.ActivationUnits
 	raw := projectionOutput(t, 0, packet, args...)
 	if err := json.Unmarshal([]byte(raw), &units); err != nil || len(units) != 1 || !strings.Contains(units[0].Socket, "ListenStream=/run/nas-control/activate/demo-web.sock") || !strings.Contains(units[0].Proxy, "Requires=demo.service nas-v2-activate-demo-web.socket nas-v2-ready-demo.service") || !strings.Contains(units[0].Proxy, "--exit-idle-time=60s") {
 		t.Fatal(raw, err)

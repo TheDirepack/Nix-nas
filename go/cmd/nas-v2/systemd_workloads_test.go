@@ -6,70 +6,14 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
 	"github.com/TheDirepack/Nix-nas/go/internal/appspec"
 	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 	"github.com/TheDirepack/Nix-nas/go/internal/unittext"
 )
-
-func TestManagedTimersCarryTheProtectedScope(t *testing.T) {
-	var schedule systemdSchedule
-	schedule.Calendar = sp("daily")
-	managed, content, err := renderProjectionTimer("job", "nas-v2-job.service", 0, schedule, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if managed != "nas-v2-timer-job-0.timer" {
-		t.Fatalf("timer name = %q", managed)
-	}
-	rendered := strings.SplitN(string(content), "[Timer]", 2)[0]
-	for _, line := range unittext.ProtectedLines {
-		if !slices.Contains(strings.Split(rendered, "\n"), line) {
-			t.Errorf("managed timer omitted %q:\n%s", line, rendered)
-		}
-	}
-	// No V2 owner restores an unmanaged timer after unlock, so it keeps its
-	// NixOS lifecycle.
-	_, content, err = renderProjectionTimer("job", "nas-v2-job.service", 0, schedule, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.SplitN(string(content), "[Timer]", 2)[0]; strings.Contains(got, "PartOf=") ||
-		strings.Contains(got, "ConditionPathExists=") {
-		t.Errorf("unmanaged timer gained the protected scope:\n%s", content)
-	}
-}
-
-func TestActivationSocketsCarryTheProtectedScope(t *testing.T) {
-	var input activationInput
-	input.Service, input.Owner = "demo-web", "nas-v2-demo.service"
-	input.IdleSeconds = 90
-	input.RouteIDs = map[string]json.RawMessage{"root": nil}
-	var route appmodel.Route
-	route.Service, route.Route = "demo-web", "root"
-	route.Target.Type, route.Target.Host, route.Target.Port = "http", "127.0.0.1", 8080
-	input.DerivedRoutes = []appmodel.Route{route}
-	units, err := projectActivation(input, "/usr/bin/systemctl")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(units) != 1 {
-		t.Fatalf("units = %+v", units)
-	}
-	// A listening socket would otherwise accept requests and start the owner's
-	// dependencies while locked; it stops and gates like its owner.
-	socket := strings.SplitN(units[0].Socket, "[Socket]", 2)[0]
-	for _, line := range unittext.ProtectedLines {
-		if !slices.Contains(strings.Split(socket, "\n"), line) {
-			t.Errorf("activation socket omitted %q:\n%s", line, units[0].Socket)
-		}
-	}
-}
-
-func sp(value string) *string { return &value }
 
 // protectedScopeFixture compiles a desired document covering every generated
 // workload adapter, so the protected stop and unlock scope can be checked where
@@ -133,15 +77,6 @@ func unitSection(text, section string) string {
 	return strings.Join(strings.Split(head, "\n")[1:], "\n")
 }
 
-func assertProtectedScope(t *testing.T, label, text string) {
-	t.Helper()
-	for _, line := range unittext.ProtectedLines {
-		if !slices.Contains(strings.Split(text, "\n"), line) {
-			t.Errorf("%s omitted %q:\n%s", label, line, text)
-		}
-	}
-}
-
 func TestGeneratedTimersAndQuadletCarryTheProtectedScope(t *testing.T) {
 	output, projection := protectedScopeFixture(t)
 	timer := string(projection.Files[filepath.Join(output, "units", "nas-v2-timer-job-0.timer")])
@@ -190,16 +125,22 @@ func TestVMUnitCarriesTheProtectedScope(t *testing.T) {
 		readiness: map[string]string{}, fingerprints: map[string]string{},
 		owned: unitplan.Set{}, start: unitplan.Set{}, stop: unitplan.Set{}, protected: unitplan.Set{},
 	}
-	projector.vm.Services = map[string]vmProjectService{
-		"demo": {
-			Runtime:  struct{ Type, Source string }{Type: "vm", Source: source},
-			Workload: struct{ Kind string }{Kind: "daemon"},
-			Sandbox:  struct{ Mode string }{Mode: "inherit"},
-		},
+	if err := json.Unmarshal([]byte(`{"services":{"demo":{"runtime":{"type":"vm","source":`+strconv.Quote(source)+`},
+		"workload":{"kind":"daemon"},"sandbox":{"mode":"inherit"}}}}`), &projector.vm); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := projector.vmUnit("demo", "nas-v2-demo.service", "Description=Demo VM", nil); err != nil {
 		t.Fatal(err)
 	}
 	rendered := string(projector.files[filepath.Join(projector.options.output, "units", "nas-v2-demo.service")])
 	assertProtectedScope(t, "VM workload", unitSection(rendered, "[Service]"))
+}
+
+func assertProtectedScope(t *testing.T, label, text string) {
+	t.Helper()
+	for _, line := range unittext.ProtectedLines {
+		if !slices.Contains(strings.Split(text, "\n"), line) {
+			t.Errorf("%s omitted %q:\n%s", label, line, text)
+		}
+	}
 }

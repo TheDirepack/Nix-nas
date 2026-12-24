@@ -19,6 +19,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/readiness"
 	"github.com/TheDirepack/Nix-nas/go/internal/routerule"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
+	"github.com/TheDirepack/Nix-nas/go/internal/systemd"
 	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 	"github.com/TheDirepack/Nix-nas/go/internal/unittext"
 )
@@ -57,7 +58,7 @@ type systemdProjector struct {
 	vm                                           vmProjectEffective
 	network                                      appmodel.Network
 	quadlet                                      podman.QuadletInput
-	attachments                                  systemdAttachmentInput
+	attachments                                  systemd.AttachmentInput
 }
 
 func (projector *systemdProjector) owner(id string) (string, error) {
@@ -107,7 +108,7 @@ func projectionFingerprint(value any) (string, error) {
 	return fmt.Sprintf("%x", sha256.Sum256(raw)), nil
 }
 
-func (projector *systemdProjector) dependencies(service systemdService, entries ...string) ([]string, error) {
+func (projector *systemdProjector) dependencies(service systemd.Service, entries ...string) ([]string, error) {
 	requiredUnits, after := unitplan.Set{}, unitplan.Set{}
 	for i := 0; i < len(entries); i++ {
 		entry := entries[i]
@@ -133,7 +134,7 @@ func (projector *systemdProjector) dependencies(service systemdService, entries 
 		}
 	}
 	var result []string
-	if service.onDemand() {
+	if service.OnDemand() {
 		result = append(result, "StopWhenUnneeded=yes")
 	}
 	if len(requiredUnits) != 0 {
@@ -150,7 +151,7 @@ func (projector *systemdProjector) serviceAttachments(raw json.RawMessage) ([]st
 	if err := json.Unmarshal(raw, &input.Service); err != nil {
 		return nil, err
 	}
-	return input.directives()
+	return input.Lines()
 }
 
 func (projector *systemdProjector) vmUnit(id, owner, description string, dependencies []string) (string, error) {
@@ -188,7 +189,7 @@ func (projector *systemdProjector) vmUnit(id, owner, description string, depende
 	return fmt.Sprintf("%x", sha256.Sum256(vm.XML)), nil
 }
 
-func (projector *systemdProjector) composeFiles(id, owner string, service systemdService) error {
+func (projector *systemdProjector) composeFiles(id, owner string, service systemd.Service) error {
 	model, err := appsource.ReadCompose(projector.options.appRoot, id, service.Runtime.Source)
 	if err != nil {
 		return err
@@ -230,7 +231,7 @@ func (projector *systemdProjector) composeFiles(id, owner string, service system
 
 // pythonBuild adds the image build of a Python application and returns the hash
 // of its source, which restarts the application when it changes.
-func (projector *systemdProjector) pythonBuild(id string, runtime systemdRuntime) (string, error) {
+func (projector *systemdProjector) pythonBuild(id string, runtime systemd.Runtime) (string, error) {
 	// Quadlet names the unit of nas-v2-<id>.build nas-v2-<id>-build.service.
 	if _, taken := projector.effective.Services[id+"-build"]; taken {
 		return "", fmt.Errorf("service %q takes the unit name of the image build of Python service %q", id+"-build", id)
@@ -255,7 +256,7 @@ func (projector *systemdProjector) pythonBuild(id string, runtime systemdRuntime
 	return fmt.Sprintf("%x", hash), projector.link("nas-v2-"+id+".build", []byte(unit), true)
 }
 
-func (projector *systemdProjector) runtimeFiles(id, owner string, service systemdService, raw json.RawMessage) (map[string]any, error) {
+func (projector *systemdProjector) runtimeFiles(id, owner string, service systemd.Service, raw json.RawMessage) (map[string]any, error) {
 	extra := map[string]any{}
 	if service.Runtime.Type == "compose" {
 		return extra, projector.composeFiles(id, owner, service)
@@ -278,7 +279,7 @@ func (projector *systemdProjector) runtimeFiles(id, owner string, service system
 		}
 		lines := slices.Concat(unittext.ResourceLines(service.Resources), attachments)
 		if service.Sandbox.Mode == "strict" {
-			sandbox, err := sandboxDirectives(service.Sandbox)
+			sandbox, err := systemd.SandboxLines(service.Sandbox)
 			if err != nil {
 				return nil, err
 			}
@@ -305,7 +306,7 @@ func (projector *systemdProjector) runtimeFiles(id, owner string, service system
 			extra["runtimeSourceSha256"] = hash
 		}
 		if service.Runtime.Type != "quadlet" {
-			restart, err := workloadRestart(service)
+			restart, err := systemd.RestartLines(service)
 			if err != nil {
 				return nil, err
 			}
@@ -325,7 +326,7 @@ func (projector *systemdProjector) runtimeFiles(id, owner string, service system
 	}
 }
 
-func (projector *systemdProjector) readinessUnit(id, owner string, service systemdService) (string, error) {
+func (projector *systemdProjector) readinessUnit(id, owner string, service systemd.Service) (string, error) {
 	if service.Readiness == nil {
 		return "", nil
 	}
@@ -382,15 +383,15 @@ func (projector *systemdProjector) readinessUnit(id, owner string, service syste
 	return ready, err
 }
 
-func (projector *systemdProjector) activationUnits(id, owner string, service systemdService, ready string) error {
-	if !service.onDemand() {
+func (projector *systemdProjector) activationUnits(id, owner string, service systemd.Service, ready string) error {
+	if !service.OnDemand() {
 		return nil
 	}
-	request := activationInput{
+	request := systemd.ActivationInput{
 		Owner: owner, Service: id, IdleSeconds: service.Workload.IdleSeconds, RouteIDs: service.Routes,
 		HasReadiness: ready != "", DerivedRoutes: projector.effective.Derived.Routes,
 	}
-	units, err := projectActivation(request, projector.options.systemctl)
+	units, err := systemd.ProjectActivation(request, projector.options.systemctl)
 	if err != nil {
 		return err
 	}
@@ -415,7 +416,7 @@ func (projector *systemdProjector) addService(id string, raw json.RawMessage) er
 	if !routerule.ValidID(id) {
 		return fmt.Errorf("invalid V2 systemd service identifier %q", id)
 	}
-	var service systemdService
+	var service systemd.Service
 	if err := json.Unmarshal(raw, &service); err != nil {
 		return err
 	}
@@ -440,7 +441,7 @@ func (projector *systemdProjector) addService(id string, raw json.RawMessage) er
 	managed, enabled := appmodel.Enabled(service.Managed), appmodel.Enabled(service.Enabled)
 	if service.Workload.Kind == "job" {
 		for index, schedule := range service.Workload.Schedules {
-			name, content, err := renderProjectionTimer(id, owner, index, schedule, managed)
+			name, content, err := systemd.Timer(id, owner, index, schedule, managed)
 			if err != nil {
 				return err
 			}
@@ -473,7 +474,7 @@ func (projector *systemdProjector) addService(id string, raw json.RawMessage) er
 	return err
 }
 
-func (projector *systemdProjector) recordLifecycle(owner, ready string, service systemdService, enabled bool) {
+func (projector *systemdProjector) recordLifecycle(owner, ready string, service systemd.Service, enabled bool) {
 	projector.owned[owner] = true
 	if !enabled {
 		projector.stop[owner] = true
@@ -509,7 +510,7 @@ func orderedProjectionLinks(links map[string]string) []unitplan.Link {
 // no units, exactly like a removed one, so a broken source cannot stop the apply
 // that turns it off.
 func (projector *systemdProjector) absent(id string) bool {
-	var service systemdService
+	var service systemd.Service
 	return json.Unmarshal(projector.effective.Services[id], &service) == nil &&
 		!appmodel.Enabled(service.Enabled) && service.Runtime.Type != "systemd"
 }
