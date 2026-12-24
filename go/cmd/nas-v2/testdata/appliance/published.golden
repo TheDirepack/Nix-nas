@@ -70,6 +70,7 @@
       request_header Remote-Name {http.request.header.X-Authentik-Name}
       request_header Remote-Email {http.request.header.X-Authentik-Email}
       request_header Remote-UID {http.request.header.X-Authentik-Uid}
+      import nas_strip_session
       reverse_proxy 127.0.0.1:8081 {
         stream_timeout 8h
       }
@@ -143,6 +144,7 @@
       request_header Remote-Name {http.request.header.X-Authentik-Name}
       request_header Remote-Email {http.request.header.X-Authentik-Email}
       request_header Remote-UID {http.request.header.X-Authentik-Uid}
+      import nas_strip_session
       reverse_proxy 127.0.0.1:8070 {
         stream_timeout 8h
       }
@@ -216,6 +218,7 @@
       request_header Remote-Name {http.request.header.X-Authentik-Name}
       request_header Remote-Email {http.request.header.X-Authentik-Email}
       request_header Remote-UID {http.request.header.X-Authentik-Uid}
+      import nas_strip_session
       reverse_proxy unix//run/nas-control/activate/office-main.sock {
         stream_timeout 8h
       }
@@ -289,6 +292,7 @@
       request_header Remote-Name {http.request.header.X-Authentik-Name}
       request_header Remote-Email {http.request.header.X-Authentik-Email}
       request_header Remote-UID {http.request.header.X-Authentik-Uid}
+      import nas_strip_session
       request_header X-Script-Name "/photos"
       uri strip_prefix "/photos"
       reverse_proxy 127.0.0.1:8080 {
@@ -305,12 +309,7 @@ https://console.nas.test {
     -Server
     ?X-Content-Type-Options "nosniff"
   }
-  # A top-level route sorts after redir, so canonical redirects would answer
-  # probes first. Matching handle blocks run in source order; keep this before them.
-  @nas_probe expression `{method} == "TRACE" || {method} == "TRACK" || ({method} == "OPTIONS" && {header.Max-Forwards} != "")`
-  handle @nas_probe {
-    respond 405
-  }
+  import nas_site_policy
   @v2_console_main_hostpath_0 path "/*"
   handle @v2_console_main_hostpath_0 {
     route {
@@ -337,6 +336,7 @@ https://console.nas.test {
       request_header -X-Authentik-Meta-Version
       request_header -Remote_*
       request_header -X_Authentik_*
+      import nas_strip_session
       reverse_proxy 127.0.0.1:9090 {
       }
     }
@@ -349,12 +349,7 @@ https://share.nas.test {
     -Server
     ?X-Content-Type-Options "nosniff"
   }
-  # A top-level route sorts after redir, so canonical redirects would answer
-  # probes first. Matching handle blocks run in source order; keep this before them.
-  @nas_probe expression `{method} == "TRACE" || {method} == "TRACK" || ({method} == "OPTIONS" && {header.Max-Forwards} != "")`
-  handle @nas_probe {
-    respond 405
-  }
+  import nas_site_policy
   @v2_photos_share_hostpath_1 path "/*"
   handle @v2_photos_share_hostpath_1 {
     route {
@@ -381,6 +376,7 @@ https://share.nas.test {
       request_header -X-Authentik-Meta-Version
       request_header -Remote_*
       request_header -X_Authentik_*
+      import nas_strip_session
       reverse_proxy 127.0.0.1:8080 {
       }
     }

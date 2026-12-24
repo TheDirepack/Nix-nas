@@ -21,7 +21,9 @@ TESTS = ROOT / "tests"
 MAY_SKIP = (
     frozenset()
     if os.environ.get("NAS_REQUIRE_GO_BINARIES") == "1"
-    else frozenset({"test_setup_admin_gate.py", "test_v2_caddy_validate.py"})
+    else frozenset(
+        {"test_caddy_sites.py", "test_proxy_policy.py", "test_setup_admin_gate.py", "test_v2_caddy_validate.py"}
+    )
 )
 
 

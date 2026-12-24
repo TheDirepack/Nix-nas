@@ -8,24 +8,15 @@ import pathlib
 import re
 import subprocess
 import tempfile
-import textwrap
 import unittest
 
+from tests.caddy_site import BOOTSTRAP_NIX, nix_string
 from tests.go_binaries import binary
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-BOOTSTRAP_NIX = ROOT / "modules/nas/config/caddy-bootstrap.nix"
 NOTICE = ROOT / "web/locked/index.html"
 UNLOCK_PAGE = ROOT / "web/unlock/index.html"
 UNLOCK_SCRIPT = ROOT / "web/unlock/unlock.js"
-
-
-def nix_string(source: str, start_marker: str) -> str:
-    """Return the dedented body of the Nix indented string opened after start_marker."""
-    start = source.index("''\n", source.index(start_marker)) + 3
-    match = re.compile(r"\n *'';").search(source, start)
-    assert match is not None
-    return textwrap.dedent(source[start : match.start()])
 
 
 class SelectorHarness:
@@ -253,65 +244,6 @@ class LockedNoticeContentTests(unittest.TestCase):
         self.assertLess(script.index('form.addEventListener("submit"'), script.index("controls.disabled = false;"))
         for forbidden in ("localStorage", "sessionStorage", "innerHTML", "eval(", "document.cookie"):
             self.assertNotIn(forbidden, script)
-
-    def locked(self) -> str:
-        return nix_string(BOOTSTRAP_NIX.read_text(encoding="utf-8"), 'writeText "locked-caddyfile"')
-
-    def test_unlock_csp_blocks_native_form_submission(self) -> None:
-        unlock_page = self.locked().split("handle /unlock/* {", 1)[1].split("file_server", 1)[0]
-        self.assertIn("form-action 'none'", unlock_page)
-        self.assertIn("connect-src 'self'", unlock_page)
-
-    def test_locked_configuration_proxies_only_sign_in_and_the_gated_unlock_api(self) -> None:
-        locked = self.locked()
-        self.assertEqual(
-            sorted(set(re.findall(r"reverse_proxy (\$\{[^}]+\}|\S+)", locked.replace("127.0.0.1:", "")))),
-            ["${toString authentikOutpostPort}", "unix//run/nas-unlock/unlock.sock"],
-        )
-        for absent in ("/cockpit", "/setup", "nas-setup-api", "nas-cockpit-sso", "caddy_config", "/shares"):
-            self.assertNotIn(absent, locked)
-        self.assertIn("redir * /unlock/ 303", locked)
-        self.assertIn('Cache-Control "no-store"', locked)
-        self.assertIn("${caddySiteHeaders}", locked)
-
-    def test_unlock_routes_require_forward_auth_and_nas_admin(self) -> None:
-        locked = self.locked()
-        for route in ("handle /unlock/api/* {", "handle /unlock/* {"):
-            block = locked[locked.index(route) :]
-            block = block[: block.index("\n  }\n")]
-            with self.subTest(route=route):
-                auth = block.index("${caddyForwardAuth}")
-                gate = block.index("not header_regexp Remote-Groups ${adminGroupPattern}")
-                self.assertLess(auth, gate)
-                self.assertRegex(block, r"(respond|error) @missingUnlock\w+ 403")
-                served = block.index("reverse_proxy") if "reverse_proxy" in block else block.index("file_server")
-                self.assertLess(gate, served)
-
-    def test_authentik_interfaces_are_withheld_until_unlock(self) -> None:
-        locked = self.locked()
-        interfaces = locked.index("handle @authentikInterfaces {")
-        self.assertLess(interfaces, locked.index("${authentikRoutes { }}"), "the interface redirect must win")
-        self.assertIn("if/admin*", locked)
-        self.assertIn("if/user*", locked)
-
-    def test_upstream_failures_fall_back_to_the_static_notice(self) -> None:
-        locked = self.locked()
-        errors = locked[locked.index("handle_errors 502 503 504 {") :]
-        self.assertIn("root * ${lockedNotice}/share/nas-locked", errors)
-        self.assertIn("rewrite * /index.html", errors)
-        self.assertIn("status 503", errors)
-        self.assertIn("disable_canonical_uris", errors)
-        self.assertIn("form-action 'none'", errors)
-
-    def test_unlock_page_csp_forbids_inline_and_foreign_code(self) -> None:
-        locked = self.locked()
-        csp = re.search(r'handle /unlock/\* \{.*?Content-Security-Policy "([^"]+)"', locked, re.S)
-        assert csp is not None
-        policy = csp.group(1)
-        self.assertIn("default-src 'none'", policy)
-        self.assertIn("script-src 'self'", policy)
-        self.assertIn("frame-ancestors 'none'", policy)
-        self.assertNotIn("unsafe", policy)
 
 
 if __name__ == "__main__":

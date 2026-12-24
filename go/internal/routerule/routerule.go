@@ -32,6 +32,7 @@ const (
 	StaticHeader          Kind = 7
 	StripPrefix           Kind = 8
 	Proxy                 Kind = 9
+	StripSession          Kind = 10
 )
 
 // Step is one directive. Index selects the Index-th required, removed or static
@@ -81,11 +82,18 @@ pure func validShape(s Shape) bool {
 		(s.Auth == Identity || s.Auth == Public || s.Auth == Upstream)
 }
 
-// baseSpec is the position after the header gates and the identity block.
+// sessionSpec is the position after the header gates and the identity block,
+// where the session of the browser is dropped.
+ghost
+decreases
+pure func sessionSpec(s Shape) int {
+	return s.Auth == Identity ? s.Require + 6 : s.Require + 1
+}
+
 ghost
 decreases
 pure func baseSpec(s Shape) int {
-	return s.Auth == Identity ? s.Require + 6 : s.Require + 1
+	return sessionSpec(s) + 1
 }
 
 ghost
@@ -119,13 +127,16 @@ decreases
 pure func atSpec(s Shape, k int) Step {
 	return k == 0 ? Step{StripIdentity, 0} :
 		k <= s.Require ? Step{RequireHeader, k - 1} :
-		s.Auth == Identity && k < baseSpec(s) ? blockSpec(s, k) :
+		k == sessionSpec(s) ? Step{StripSession, 0} :
+		s.Auth == Identity && k < sessionSpec(s) ? blockSpec(s, k) :
 		tailSpec(s, k)
 }
 
 // Plan facts. Every route strips identity first and proxies last, exactly once;
 // the identity directives exist only on identity routes, once each, in the
-// order forward-auth, both denials, remote headers, all before the proxy.
+// order forward-auth, both denials, remote headers, all before the proxy. Every
+// route drops the sign-in session exactly once, after forward-auth and before
+// the proxy.
 ghost
 requires validShape(s)
 ensures lenSpec(s) >= 2
@@ -142,6 +153,10 @@ ensures forall k int :: { atSpec(s, k) } 0 <= k && k < lenSpec(s) ==>
 ensures s.Auth == Identity ==> atSpec(s, s.Require + 2).Kind == ForwardAuth && atSpec(s, s.Require + 3).Kind == DenyWithoutIdentity
 ensures s.Auth == Identity ==> atSpec(s, s.Require + 4).Kind == DenyWithoutCapability && atSpec(s, s.Require + 5).Kind == SetRemoteHeaders
 ensures s.Auth == Identity ==> s.Require + 5 < lenSpec(s) - 1
+ensures s.Require < sessionSpec(s) && sessionSpec(s) < lenSpec(s) - 1
+ensures s.Auth == Identity ==> s.Require + 2 < sessionSpec(s)
+ensures forall k int :: { atSpec(s, k) } 0 <= k && k < lenSpec(s) ==>
+	((atSpec(s, k).Kind == StripSession) == (k == sessionSpec(s)))
 decreases
 func planFacts(s Shape) {}
 
@@ -245,7 +260,7 @@ func ParseAuth(mode string) (res Auth, ok bool) {
 // @ ensures res == lenSpec(s)
 // @ decreases
 func Len(s Shape) (res int) {
-	res = s.Require + 1
+	res = s.Require + 2
 	if s.Auth == Identity {
 		res += 5
 	}
@@ -258,8 +273,8 @@ func Len(s Shape) (res int) {
 
 // At is the k-th directive of a route, for k below Len. planFacts proves the
 // order for every shape: identity is stripped first, the proxy comes last and
-// exactly once, and the identity directives exist only on identity routes,
-// once each, before the proxy.
+// exactly once, the identity directives exist only on identity routes, once
+// each, before the proxy, and the session is dropped between the two.
 //
 // @ requires validShape(s) && 0 <= k && k < lenSpec(s)
 // @ ensures res == atSpec(s, k)
@@ -288,6 +303,10 @@ func At(s Shape, k int) (res Step) {
 			return Step{SetRemoteHeaders, 0}
 		}
 	}
+	if k == base {
+		return Step{StripSession, 0}
+	}
+	base++
 	if k < base+s.Remove {
 		return Step{RemoveHeader, k - base}
 	}

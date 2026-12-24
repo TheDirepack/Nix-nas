@@ -97,6 +97,11 @@ let
 
     exec ${pkgs.smartmontools}/bin/smartctl "$@"
   '';
+  upsWebSecrets = "/run/nut-webgui-secrets";
+  staticAccount = name: id: {
+    users.${name} = { isSystemUser = true; uid = id; group = name; };
+    groups.${name}.gid = id;
+  };
   victoriaMetricsUrl = "http://127.0.0.1:${toString obs.victoriaMetricsPort}/victoriametrics";
   dashboardJson = builtins.toJSON {
     annotations.list = [ ];
@@ -472,8 +477,11 @@ in
         declarativePlugins = [ pkgs.grafanaPlugins.victoriametrics-metrics-datasource ];
         settings = {
           server = {
-            http_addr = "127.0.0.1";
-            http_port = grafana.port;
+            # Grafana believes the identity headers of whoever connects. Only its
+            # group, which Caddy joins, may open this socket.
+            protocol = "socket";
+            socket = "/run/grafana/grafana.sock";
+            socket_mode = "0660";
             domain = siteHost;
             root_url = "${siteOrigin}/metrics/";
             serve_from_sub_path = true;
@@ -499,7 +507,6 @@ in
             auto_sign_up = true;
             sync_ttl = 5;
             headers = "Name:X-WEBAUTH-NAME Email:X-WEBAUTH-EMAIL Role:X-WEBAUTH-ROLE";
-            whitelist = "127.0.0.1";
             enable_login_token = false;
           };
           analytics = {
@@ -563,6 +570,18 @@ in
       };
     })
 
+    (lib.mkIf obs.enable {
+      # The loopback guard names users by number, so services with a dynamic user
+      # get a fixed one. systemd needs the same number for the group.
+      users = lib.mkMerge (lib.mapAttrsToList staticAccount ({
+        victoriametrics = 370;
+      } // lib.optionalAttrs cfg.alerting.enable {
+        vmalert-nas = 371;
+        alertmanager = 372;
+      }));
+      systemd.services.caddy.serviceConfig.SupplementaryGroups = lib.mkIf grafana.enable [ "grafana" ];
+    })
+
     (lib.mkIf (obs.enable || obs.ntfy.enable) {
       users.groups.nas-observability.gid = obs.serviceGid;
       users.users.nas-observability = {
@@ -575,6 +594,21 @@ in
     })
 
     (lib.mkIf (cfg.power.ups.enable && cfg.power.ups.web.enable) {
+      users = staticAccount "nut-webgui" 373;
+      # The secrets are readable by root only and the program runs as its own user.
+      systemd.services.podman-nut-webgui.serviceConfig = {
+        ExecStartPre = lib.mkAfter [
+          (pkgs.writeShellScript "nut-webgui-secrets" ''
+            set -euo pipefail
+            ${pkgs.coreutils}/bin/install -d -m 0700 -o nut-webgui -g nut-webgui ${upsWebSecrets}
+            ${pkgs.coreutils}/bin/install -m 0400 -o nut-webgui -g nut-webgui \
+              ${lib.escapeShellArg cfg.power.ups.passwordFile} ${upsWebSecrets}/nut-password
+            ${pkgs.coreutils}/bin/install -m 0400 -o nut-webgui -g nut-webgui \
+              ${powerSecretDir}/nut-webgui-server-key ${upsWebSecrets}/server-key
+          '')
+        ];
+        ExecStopPost = [ "${pkgs.coreutils}/bin/rm -rf -- ${upsWebSecrets}" ];
+      };
       virtualisation.oci-containers.containers.nut-webgui = {
         autoStart = false;
         image = cfg.power.ups.web.image;
@@ -583,10 +617,8 @@ in
         # come from the environment, so start the program directly.
         entrypoint = "/usr/local/bin/nut_webgui";
         cmd = [ "--allow-env" ];
-        volumes = [
-          "${cfg.power.ups.passwordFile}:/run/secrets/nut-password:ro"
-          "${powerSecretDir}/nut-webgui-server-key:/run/secrets/nut-webgui-server-key:ro"
-        ];
+        user = "${toString config.users.users.nut-webgui.uid}:${toString config.users.groups.nut-webgui.gid}";
+        volumes = [ "${upsWebSecrets}:/run/secrets:ro" ];
         environment = {
           NUTWG__HTTP_SERVER__BASE_PATH = "/ups";
           NUTWG__HTTP_SERVER__LISTEN = "127.0.0.1";
@@ -602,11 +634,13 @@ in
           NUTWG__UPSD__PASSWORD = "/run/secrets/nut-password";
           NUTWG__UPSD__POLL_INTERVAL = "2";
           NUTWG__UPSD__POLL_FREQ = "30";
-          NUTWG__SERVER_KEY = "/run/secrets/nut-webgui-server-key";
+          NUTWG__SERVER_KEY = "/run/secrets/server-key";
           NUTWG__LOG_LEVEL = "info";
         };
         capabilities.ALL = false;
         extraOptions = [
+          # upsd listens on the loopback of the host. The loopback guard lets this
+          # user connect to upsd alone.
           "--network=host"
           "--security-opt=no-new-privileges"
           "--read-only"

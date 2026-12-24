@@ -204,7 +204,7 @@
     {
       "id": "encrypted-reactivation",
       "label": "Lock the dataset and prove reactivation restores it",
-      "ordinaryWaits": 2,
+      "ordinaryWaits": 4,
       "fixedSeconds": 60,
       "timeoutKeys": [
         "secretActivation"

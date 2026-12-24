@@ -24,7 +24,7 @@ in
   title = "Grafana";
   handler = adminPage {
     name = "metrics";
-    upstream = loopback obs.grafana.port;
+    upstream = "unix//run/grafana/grafana.sock";
     proxy = ''
       header_up X-WEBAUTH-USER {http.request.header.Remote-User}
       header_up X-WEBAUTH-NAME {http.request.header.Remote-Name}

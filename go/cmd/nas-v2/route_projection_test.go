@@ -41,7 +41,7 @@ const routeFixture = `{
 
 func TestRouteProjections(t *testing.T) {
 	dir := v2TestFixturePath(t, "NAS_V2_TEST_POLICY_DIR", "services/nas_policy")
-	args := []string{"caddy-project", "--identity-headers", filepath.Join(dir, "identity-headers.json"), "--probe-policy", filepath.Join(dir, "proxy-probes.caddy")}
+	args := []string{"caddy-project", "--identity-headers", filepath.Join(dir, "identity-headers.json")}
 	rendered := projectionOutput(t, 0, routeFixture, args...)
 	for _, part := range []string{`path "/demo/admin/" "/demo/admin" "/demo/admin/*"`, "request_header -Remote-User", "forward_auth 127.0.0.1:1022", "not header_regexp X-Authentik-Groups", "reverse_proxy [::1]:8443", "transport http", "https://ui.example.test", "reverse_proxy unix//run/demo.sock", "request_header -X-Untrusted", `header_down X-Frame-Options "DENY"`, `not header X-Test "yes"`} {
 		if !strings.Contains(rendered, part) {
@@ -70,8 +70,7 @@ func TestUnicodeChildMatcherPrecedesPublicParent(t *testing.T) {
 {"service":"demo","route":"staff","authMode":"identity","requiredCapability":"application.demo.access","exposure":{"type":"path","paths":["/demo/café"]},"target":{"type":"http","host":"127.0.0.1","port":8081}}]}}`
 	dir := v2TestFixturePath(t, "NAS_V2_TEST_POLICY_DIR", "services/nas_policy")
 	output := projectionOutput(t, 0, packet, "caddy-project",
-		"--identity-headers", filepath.Join(dir, "identity-headers.json"),
-		"--probe-policy", filepath.Join(dir, "proxy-probes.caddy"))
+		"--identity-headers", filepath.Join(dir, "identity-headers.json"))
 	child := strings.Index(output, `path "/demo/café" "/demo/café/*"`)
 	parent := strings.Index(output, `path "/demo" "/demo/*"`)
 	if child < 0 || parent <= child || !strings.Contains(output[child:parent], "forward_auth") {
@@ -131,8 +130,7 @@ func TestCompiledExamplesShareActivationAndNetworkTargets(t *testing.T) {
 		t.Fatalf("unexpected boot units %v", system.Manifest.StartUnits)
 	}
 	socket := string(system.Files[filepath.Join(root, "units", want[1])])
-	caddy := projectionOutput(t, 0, effective, "caddy-project", "--identity-headers", filepath.Join(policy, "identity-headers.json"),
-		"--probe-policy", filepath.Join(policy, "proxy-probes.caddy"))
+	caddy := projectionOutput(t, 0, effective, "caddy-project", "--identity-headers", filepath.Join(policy, "identity-headers.json"))
 	const path = "/run/nas-control/activate/web-main.sock"
 	if !strings.Contains(socket, "ListenStream="+path+"\n") || !strings.Contains(caddy, "reverse_proxy unix/"+path+" {") {
 		t.Fatalf("activation socket and Caddy disagree:\n%s\n%s", socket, caddy)

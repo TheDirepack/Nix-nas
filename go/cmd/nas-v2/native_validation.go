@@ -17,7 +17,7 @@ import (
 	"github.com/TheDirepack/Nix-nas/go/internal/syspath"
 )
 
-func prepareCaddyValidation(dir *os.Root, hostname string, probes, content []byte) error {
+func prepareCaddyValidation(dir *os.Root, hostname string, shared, content []byte) error {
 	if !inputrule.Hostname(hostname) {
 		return fmt.Errorf("invalid appliance hostname %q", hostname)
 	}
@@ -29,7 +29,8 @@ func prepareCaddyValidation(dir *os.Root, hostname string, probes, content []byt
 	if err := dir.WriteFile("caddy-managed.conf", content, 0o600); err != nil {
 		return err
 	}
-	wrapper := fmt.Sprintf("{\n  admin off\n}\nimport caddy-managed.conf\nhttps://%s {\n  tls internal\n%s  import %s\n}\n", hostname, probes, caddyPathSnippet)
+	wrapper := fmt.Sprintf("{\n  admin off\n}\n%s\nimport caddy-managed.conf\nhttps://%s {\n  tls internal\n  import %s\n  import %s\n}\n",
+		shared, hostname, caddySiteSnippet, caddyPathSnippet)
 	return dir.WriteFile("Caddyfile", []byte(wrapper), 0o600)
 }
 
@@ -42,7 +43,7 @@ func (out *validatorDiagnostic) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
-func validateNativeArtifact(ctx context.Context, binary, command, hostname string, probes, content []byte) (err error) {
+func validateNativeArtifact(ctx context.Context, binary, command, hostname string, shared, content []byte) (err error) {
 	dir, err := os.MkdirTemp("", "nas-v2-validate-")
 	if err != nil {
 		return err
@@ -57,7 +58,7 @@ func validateNativeArtifact(ctx context.Context, binary, command, hostname strin
 	var args []string
 	var label string
 	if command == "caddy-validate" {
-		if err := prepareCaddyValidation(root, hostname, probes, content); err != nil {
+		if err := prepareCaddyValidation(root, hostname, shared, content); err != nil {
 			return err
 		}
 		args = []string{"validate", "--config", filepath.Join(dir, "Caddyfile"), "--adapter", "caddyfile"}
@@ -102,7 +103,7 @@ func runNativeValidation(ctx context.Context, command string, args []string, inp
 	flags.SetOutput(stderr)
 	binary := flags.String("binary", "", "absolute path to the native validator")
 	hostname := flags.String("lan-host", "nas.local", "appliance hostname")
-	probePath := flags.String("probe-policy", "", "installed Caddy probe policy")
+	policyPath := flags.String("proxy-policy", "", "installed Caddy proxy policy")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *binary == "" {
 		if !errors.Is(err, flag.ErrHelp) {
 			fmt.Fprintln(stderr, "native validator requires --binary and accepts no positional arguments")
@@ -110,12 +111,12 @@ func runNativeValidation(ctx context.Context, command string, args []string, inp
 		}
 		return 0
 	}
-	var probes []byte
+	var shared []byte
 	if command == "caddy-validate" {
 		var err error
-		probes, err = os.ReadFile(*probePath) // #nosec G304 G703 -- caller-selectable installed probe policy, like caddy-project
+		shared, err = os.ReadFile(*policyPath) // #nosec G304 G703 -- caller-selectable installed proxy policy, like caddy-project
 		if err != nil {
-			fmt.Fprintf(stderr, "read Caddy probe policy: %v\n", err)
+			fmt.Fprintf(stderr, "read Caddy proxy policy: %v\n", err)
 			return 1
 		}
 	}
@@ -124,7 +125,7 @@ func runNativeValidation(ctx context.Context, command string, args []string, inp
 		err = errors.New("generated validation input exceeds its size limit")
 	}
 	if err == nil {
-		err = validateNativeArtifact(ctx, *binary, command, *hostname, probes, content)
+		err = validateNativeArtifact(ctx, *binary, command, *hostname, shared, content)
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, err)

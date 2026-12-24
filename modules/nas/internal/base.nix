@@ -54,6 +54,9 @@ let
   authentikPort = 1021;
   authentikOutpostPort = cfg.identity.authentikOutpostPort;
   authentikOutpostPath = "/outpost.goauthentik.io/auth/caddy";
+  # Caddy connects to Authentik from this address, which the loopback guard
+  # keeps from every other local user. Authentik trusts no other proxy.
+  caddyLoopbackAddress = "127.0.0.2";
   cockpitPort = 9092;
 
   v2Ports = import ./v2-ports.nix { inherit lib config; };
@@ -122,7 +125,6 @@ let
     ++ lib.optional (cfg.observability.enable && cfg.alerting.enable) cfg.observability.vmalertPort
     ++ lib.optional (cfg.observability.enable && cfg.alerting.enable) cfg.observability.alertmanagerPort
     ++ lib.optional (cfg.observability.enable && cfg.alerting.enable && cfg.observability.ntfy.enable) cfg.observability.alertNtfyBridgePort
-    ++ lib.optional (cfg.observability.enable && cfg.observability.grafana.enable) cfg.observability.grafana.port
     ++ lib.optional (cfg.observability.ntfy.enable) cfg.observability.ntfy.port
     ++ lib.optional (cfg.power.ups.enable && cfg.power.ups.web.enable) cfg.power.ups.web.port;
   loopbackServicePorts = [
@@ -147,7 +149,7 @@ in
     authentikUnlockedEnvironmentFile
     authentikApiTokenFile authentikBootstrapTokenFile authentikOutpostTokenFile copypartyUserConfigDir copypartyDataDir
     authentikPort cockpitPort syncthingGuiPort syncthingSyncPort syncthingDiscoveryPort vaultwardenPort nutUpsdPort
-    authentikOutpostPort authentikOutpostPath
+    authentikOutpostPort authentikOutpostPath caddyLoopbackAddress
     bootstrapRuntimeRoot bootstrapAuthentikDataDir bootstrapAuthentikCredentialDir bootstrapPostgresqlDataDir bootstrapSecretsDir
     bootstrapUsername bootstrapPassword
     authentikDataDir postgresqlDataDir vaultwardenDataDir vaultwardenStateDirectory

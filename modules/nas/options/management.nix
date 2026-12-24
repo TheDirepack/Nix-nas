@@ -78,11 +78,6 @@
           default = false;
           description = "Enable Grafana for historical NAS dashboards.";
         };
-        port = lib.mkOption {
-          type = lib.types.port;
-          default = 3000;
-          description = "Loopback Grafana HTTP port.";
-        };
       };
       ntfy = {
         enable = lib.mkOption {
