@@ -213,13 +213,15 @@ func NewPlan(root, stage, previous syspath.Abs, dir *syspath.Abs, target syspath
 }
 
 type core struct {
-	fs     FS
-	sd     Systemd
-	log    io.Writer
-	plan   Plan
-	phase  Phase
-	prior  priorActivity
-	swap   bool
+	fs    FS
+	sd    Systemd
+	log   io.Writer
+	plan  Plan
+	phase Phase
+	prior priorActivity
+	swap  bool
+	// oldMv and newIn are set before the move: a move that was stopped by a
+	// signal can fail although the tree has its new name.
 	oldMv  bool
 	newIn  bool
 	commit bool
@@ -465,12 +467,12 @@ func (s *Staged) Swap(ctx context.Context) (res *Swapped, err error) {
 	c.phase = PhaseStopped
 	if fs.IsDir(ctx, p.root) {
 		// @ assert c.swap && c.phase == PhaseStopped && c.stopConfirmed()
+		c.oldMv = true
 		if err := fs.Move(ctx, p.root, p.previous); err != nil {
 			// @ fold c.Mem()
 			// @ fold s.Token()
 			return nil, err
 		}
-		c.oldMv = true
 	}
 	c.phase = PhaseOldMoved
 	// @ assert c.swap && c.phase == PhaseOldMoved && c.stopConfirmed()
@@ -481,12 +483,12 @@ func (s *Staged) Swap(ctx context.Context) (res *Swapped, err error) {
 		// @ fold s.Token()
 		return nil, err
 	}
+	c.newIn = true
 	if err := fs.Move(ctx, p.stage, p.root); err != nil {
 		// @ fold c.Mem()
 		// @ fold s.Token()
 		return nil, err
 	}
-	c.newIn = true
 	c.phase = PhaseNewInstalled
 	if err := c.validatePostSwap(ctx); err != nil {
 		// @ fold c.Mem()
@@ -543,14 +545,18 @@ func (c *core) rollbackPostSwap(ctx context.Context) bool {
 		return false
 	}
 	// @ assert !c.commit && c.prior != priorUnknown && c.stopConfirmed()
-	if c.newIn && fs.RemoveAll(ctx, p.root) != nil {
+	if c.newIn && !fs.IsDir(ctx, p.stage) && fs.RemoveAll(ctx, p.root) != nil {
 		return false
 	}
-	if c.oldMv {
-		if !fs.IsDir(ctx, p.previous) || fs.IsSymlink(ctx, p.previous) {
+	aside := c.oldMv && fs.IsDir(ctx, p.previous) && !fs.IsSymlink(ctx, p.previous)
+	if c.oldMv && !aside {
+		// The live tree must still be there: its move failed.
+		if !fs.IsDir(ctx, p.root) || fs.IsSymlink(ctx, p.root) {
 			_ = c.report("previous secret tree disappeared or became unsafe during rollback: " + p.previous.String())
 			return false
 		}
+	}
+	if aside {
 		// @ assert !c.commit && c.prior != priorUnknown && c.stopConfirmed()
 		if fs.Move(ctx, p.previous, p.root) != nil {
 			return false
