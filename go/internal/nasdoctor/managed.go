@@ -36,7 +36,7 @@ func (d *Doctor) compileManaged() (json.RawMessage, error) {
 	if _, err := os.Stat(d.cfg.ManagedSpec); err != nil {
 		return nil, err
 	}
-	result, err := d.run(append(args, "--spec", d.cfg.ManagedSpec), "", 30*time.Second)
+	result, err := d.run(append(args, "--spec", d.cfg.ManagedSpec), 30*time.Second)
 	if err != nil {
 		return nil, err
 	}
@@ -169,7 +169,7 @@ func (d *Doctor) applicationChecks() (applications, access Check) {
 		return applications.observed(MissingObservation), access.observed(MissingObservation)
 	}
 	var status applicationStatus
-	result, err := d.run([]string{d.cfg.CompilerPath, "control", "status"}, "", time.Minute)
+	result, err := d.run([]string{d.cfg.CompilerPath, "control", "status"}, time.Minute)
 	if err == nil && result.ReturnCode != 0 {
 		err = errors.New(strings.TrimSpace(result.Stderr))
 	}

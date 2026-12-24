@@ -111,7 +111,7 @@ func ConfigFromEnv(getenv Getenv) (Config, error) {
 // checks can be exercised without a host.
 type Doctor struct {
 	cfg            Config
-	run            func(argv []string, input string, timeout time.Duration) (nascommon.CommandResult, error)
+	run            func(argv []string, timeout time.Duration) (nascommon.CommandResult, error)
 	operationState func() (oplock.State, error)
 	operationRoot  func() string
 	backup         func() backupstatus.Status
@@ -123,13 +123,19 @@ type Doctor struct {
 func New(cfg Config) *Doctor {
 	return &Doctor{
 		cfg:            cfg,
-		run:            runWithInput,
+		run:            runBounded,
 		operationState: oplock.OperationState,
 		operationRoot:  func() string { return oplock.OperationRoot },
 		backup:         backupstatus.StatusFromEnvironment,
 		freePercent:    freePercent,
 		now:            time.Now,
 	}
+}
+
+// runBounded runs a command without input. The answer of the compiler can be
+// larger than the default bound.
+func runBounded(argv []string, timeout time.Duration) (nascommon.CommandResult, error) {
+	return nascommon.RunCommand(argv, nascommon.RunOptions{Timeout: timeout, HasInput: true, ShowErrors: true, MaxOutputBytes: 16 << 20})
 }
 
 func (d *Doctor) versionCheck() Check {

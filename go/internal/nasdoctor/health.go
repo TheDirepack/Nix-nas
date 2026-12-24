@@ -43,7 +43,7 @@ func (d *Doctor) storageChecks() []Check {
 
 // output runs a fixed command and returns its trimmed standard output.
 func (d *Doctor) output(argv ...string) (string, error) {
-	result, err := d.run(argv, "", 30*time.Second)
+	result, err := d.run(argv, 30*time.Second)
 	if err != nil {
 		return "", err
 	}
