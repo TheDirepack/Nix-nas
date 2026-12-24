@@ -325,23 +325,33 @@ func (h *setupHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	fail := func(err error) { send(errorStatus(err), errorBody{err.Error()}) }
 
-	auth, ok := r.Context().Value(authorizedKey{}).(Authorized)
-	if !ok || !auth.valid {
-		send(http.StatusForbidden, errorBody{"Peer is not authorized"})
-		return
-	}
+	auth, _ := r.Context().Value(authorizedKey{}).(Authorized)
 	// The server would otherwise wait for a body that nobody will read, and
 	// keep the connection's slot until the deadline.
 	refuse := func(err error) {
 		_ = control.SetReadDeadline(time.Now())
 		fail(err)
 	}
-	if !h.surface.serves(r.RequestURI) {
+	switch decision := admit(auth, h.surface, r.Method, r.RequestURI, r.Host, r.Header.Values("Origin")); decision {
+	case refusePeer:
+		send(http.StatusForbidden, errorBody{"Peer is not authorized"})
+	case refuseRoute:
 		refuse(statusError(http.StatusNotFound, "Not found"))
-		return
-	}
-	if h.surface == capabilitySurface {
-		action, err := a.admitCapability(r)
+	case refuseMethod:
+		if h.surface == capabilitySurface {
+			refuse(statusError(http.StatusMethodNotAllowed, "Unsupported method"))
+			return
+		}
+		send(http.StatusNotImplemented, errorBody{"Unsupported method"})
+	case refuseOrigin:
+		err := statusError(http.StatusForbidden, "Cross-origin setup requests are not permitted")
+		if h.surface == capabilitySurface {
+			refuse(err)
+			return
+		}
+		fail(err)
+	case admitJob, admitReboot:
+		action, err := a.admitCapability(r, decision)
 		if err != nil {
 			refuse(err)
 			return
@@ -353,10 +363,7 @@ func (h *setupHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		send(status, payload)
-		return
-	}
-	switch r.Method {
-	case http.MethodGet:
+	case admitRead:
 		body, err := readBody(r)
 		if err == nil && len(body) != 0 {
 			err = apiErrorf("GET requests must not carry a message body")
@@ -374,11 +381,7 @@ func (h *setupHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		send(status, payload)
-	case http.MethodPost:
-		if !OriginPermitted(r.Host, r.Header.Values("Origin")) {
-			fail(statusError(403, "Cross-origin setup requests are not permitted"))
-			return
-		}
+	case admitWrite:
 		body, err := readBody(r)
 		if err != nil {
 			fail(err)
@@ -397,17 +400,14 @@ func (h *setupHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		send(status, payload)
-	default:
-		send(http.StatusNotImplemented, errorBody{"Unsupported method"})
 	}
 }
 
-// admitCapability decides on a request of the capability surface from its head
+// admitCapability checks the capability of an admitted request from its head
 // alone. The body is never read: no action of this surface takes one.
-func (a *App) admitCapability(r *http.Request) (func(Authorized) (int, any, error), error) {
+func (a *App) admitCapability(r *http.Request, decision verdict) (func(Authorized) (int, any, error), error) {
 	var action func(Authorized) (int, any, error)
-	switch {
-	case r.Method == http.MethodGet && r.RequestURI == routeJob:
+	if decision == admitJob {
 		authority, err := a.authorizedJob(r)
 		if err != nil {
 			return nil, err
@@ -416,10 +416,7 @@ func (a *App) admitCapability(r *http.Request) (func(Authorized) (int, any, erro
 			status, err := a.liveJobStatus(authority.Job())
 			return 200, status, err
 		}
-	case r.Method == http.MethodPost && r.RequestURI == routeReboot:
-		if !OriginPermitted(r.Host, r.Header.Values("Origin")) {
-			return nil, statusError(403, "Cross-origin setup requests are not permitted")
-		}
+	} else {
 		authority, err := a.authorizeReboot(r)
 		if err != nil {
 			return nil, err
@@ -432,8 +429,6 @@ func (a *App) admitCapability(r *http.Request) (func(Authorized) (int, any, erro
 			defer release()
 			return a.handleReboot(auth, authority)
 		}
-	default:
-		return nil, statusError(http.StatusMethodNotAllowed, "Unsupported method")
 	}
 	if r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
 		return nil, apiErrorf("This request takes no message body")

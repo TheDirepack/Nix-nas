@@ -70,62 +70,6 @@ func TestIdentifierErrorsNameTheInput(t *testing.T) {
 	wantError(t, err, "plan digest")
 }
 
-func TestPeerPolicyAdmitsOnlyRootAndCaddy(t *testing.T) {
-	policy := NewPeerPolicy(995, true)
-	if _, ok := policy.Authorize(PeerCredential{}); ok {
-		t.Fatal("missing peer credentials were treated as root")
-	}
-	for uid, want := range map[uint32]bool{0: true, 995: true, 1000: false, 994: false, 4294967295: false} {
-		if _, ok := policy.Authorize(NewPeerCredential(uid)); ok != want {
-			t.Errorf("uid %d: %v", uid, ok)
-		}
-	}
-	noCaddy := NewPeerPolicy(995, false)
-	if _, ok := noCaddy.Authorize(NewPeerCredential(995)); ok {
-		t.Fatal("caddy uid admitted without a caddy account")
-	}
-	if _, ok := noCaddy.Authorize(NewPeerCredential(0)); !ok {
-		t.Fatal("root refused")
-	}
-}
-
-func TestOriginPermitted(t *testing.T) {
-	for _, test := range []struct {
-		host    string
-		origins []string
-		want    bool
-	}{
-		{"setup", nil, true},
-		{"setup", []string{"https://setup"}, true},
-		{"setup", []string{"https://SETUP"}, true},
-		{"setup:443", []string{"https://setup"}, true},
-		{"setup", []string{"https://setup:443"}, true},
-		{"[2001:db8::1]:443", []string{"https://[2001:db8::1]"}, true},
-		{"[2001:db8::443]", []string{"https://[2001:db8::443]"}, true},
-		{"setup:8443", []string{"https://setup:8443"}, true},
-		{"setup", []string{"https://untrusted.setup"}, false},
-		{"setup", []string{"null"}, false},
-		{"setup", []string{"http://setup"}, false},
-		{"setup", []string{"https://setup.evil"}, false},
-		{"setup", []string{"https://setup:8443"}, false},
-		{"setup:443", []string{"https://setup:8443"}, false},
-		{"setup:8443", []string{"https://setup"}, false},
-		{"setup:8443", []string{"https://setup:8443:443"}, false},
-		{"setup", []string{"https://setup/"}, false},
-		{"setup", []string{"https://setup", "https://setup"}, false},
-		{"", []string{"https://setup"}, false},
-		{"set up", []string{"https://set up"}, false},
-		{"setup:", []string{"https://setup"}, false},
-		{"setup:44x", []string{"https://setup:44x"}, false},
-		{"[]", []string{"https://[]"}, false},
-		{"[zz]", []string{"https://[zz]"}, false},
-	} {
-		if got := OriginPermitted(test.host, test.origins); got != test.want {
-			t.Errorf("host %q origins %q: %v", test.host, test.origins, got)
-		}
-	}
-}
-
 func TestValidSurrogateEscapes(t *testing.T) {
 	for text, want := range map[string]bool{
 		`{"a":"plain"}`:   true,

@@ -2,6 +2,8 @@
 
 package cockpitapi
 
+import "net/http"
+
 // PeerCredential is the kernel-reported identity of a connected socket peer.
 type PeerCredential struct {
 	uid   uint32
@@ -28,9 +30,9 @@ type Authorized struct {
 
 // Authorize admits a peer allowed by the policy.
 //
-// @ ensures ok ==> c.uid == 0 || (p.haveCaddy && c.uid == p.caddyUID)
+// @ ensures ok == (c.known && (c.uid == 0 || (p.haveCaddy && c.uid == p.caddyUID)))
 // @ ensures res.valid == ok
-// @ ensures ok ==> c.known && res.uid == c.uid
+// @ ensures ok ==> res.uid == c.uid
 // @ decreases
 func (p PeerPolicy) Authorize(c PeerCredential) (res Authorized, ok bool) {
 	if !c.known {
@@ -83,97 +85,272 @@ func jobReboot(a JobAuthority) RebootAuthority { return RebootAuthority{job: a.j
 
 func completedReboot() RebootAuthority { return RebootAuthority{completed: true} }
 
-// OriginPermitted reports whether a browser Origin header matches the single
-// Host header. Caddy preserves the public Host on the Unix hop; browser
-// origins omit the default HTTPS port even when Host includes it. No Origin
-// header means a non-browser client.
+// verdict is the decision on one request from its head and its peer.
+type verdict int
+
+const (
+	admitRead verdict = iota
+	admitWrite
+	// admitJob and admitReboot still need the capability in the request.
+	admitJob
+	admitReboot
+	refusePeer
+	refuseRoute
+	refuseMethod
+	refuseOrigin
+)
+
+// admit decides which requests may go on. A request that changes something
+// needs a permitted origin, and only the capability surface serves the job and
+// reboot routes.
 //
-// @ requires forall j int :: { &origins[j] } 0 <= j && j < len(origins) ==> acc(&origins[j], _)
+// @ requires s == forwardAuthSurface || s == capabilitySurface
+// @ preserves forall j int :: { &origins[j] } 0 <= j && j < len(origins) ==> acc(&origins[j], _)
+// @ ensures (res == refusePeer) == !peer.valid
+// @ ensures (res == admitRead) == (peer.valid && s == forwardAuthSurface && target != routeJob && target != routeReboot && method == http.MethodGet)
+// @ ensures (res == admitWrite) == (peer.valid && s == forwardAuthSurface && target != routeJob && target != routeReboot && method == http.MethodPost && OriginSpec(host, seq(origins)))
+// @ ensures (res == admitJob) == (peer.valid && s == capabilitySurface && target == routeJob && method == http.MethodGet)
+// @ ensures (res == admitReboot) == (peer.valid && s == capabilitySurface && target == routeReboot && method == http.MethodPost && OriginSpec(host, seq(origins)))
 // @ decreases
-func OriginPermitted(host string, origins []string) bool {
+func admit(peer Authorized, s surface, method, target, host string, origins []string) (res verdict) {
+	switch {
+	case !peer.valid:
+		return refusePeer
+	case !s.serves(target):
+		return refuseRoute
+	case s == forwardAuthSurface && method == http.MethodGet:
+		return admitRead
+	case s == capabilitySurface && target == routeJob && method == http.MethodGet:
+		return admitJob
+	case method != http.MethodPost || target == routeJob:
+		return refuseMethod
+	case !originPermitted(host, origins):
+		return refuseOrigin
+	case s == capabilitySurface:
+		return admitReboot
+	}
+	return admitWrite
+}
+
+const (
+	capabilityInactivity = 30 * 60 * 1000000000
+	capabilityLifetime   = 24 * 60 * 60 * 1000000000
+)
+
+// capabilityLive limits a capability to its scope, its lifetime and the time
+// since its last use. All times are nanoseconds of the monotonic clock, so a
+// time in the future means a damaged record.
+//
+// @ ensures res == (scope == wanted && 0 <= issued && issued <= used && used <= now && now-issued <= capabilityLifetime && now-used <= capabilityInactivity)
+// @ decreases
+func capabilityLive(scope, wanted string, now, issued, used int64) (res bool) {
+	return scope == wanted && 0 <= issued && issued <= used && used <= now &&
+		now-issued <= capabilityLifetime && now-used <= capabilityInactivity
+}
+
+/*@
+// OriginSpec holds without an Origin header, which means a client that is no
+// browser, or for one origin that names the host with HTTPS and the same port.
+ghost
+decreases
+pure func OriginSpec(host string, origins seq[string]) bool {
+	return len(origins) == 0 || len(origins) == 1 &&
+		(exists end int :: { AuthoritySpec(host, end) } AuthoritySpec(host, end) && sameOriginSpec(origins[0], host, end))
+}
+
+// AuthoritySpec holds when the first end bytes of s are a host name or an IPv6
+// literal in brackets, and nothing or a decimal port follows.
+ghost
+decreases
+pure func AuthoritySpec(s string, end int) bool {
+	return 0 < end && end <= len(s) &&
+		(s[0] == '[' ? literalSpec(s, end) : nameSpec(s, end)) &&
+		(end == len(s) || s[end] == ':' && end+1 < len(s) && digitsFrom(s, end+1))
+}
+
+ghost
+requires 0 < end && end <= len(s)
+decreases
+pure func literalSpec(s string, end int) bool {
+	return end >= 3 && s[end-1] == ']' && forall j int :: { s[j] } 1 <= j && j < end-1 ==> literalByte(s[j])
+}
+
+ghost
+requires 0 < end && end <= len(s)
+decreases
+pure func nameSpec(s string, end int) bool {
+	return forall j int :: { s[j] } 0 <= j && j < end ==> nameByte(s[j])
+}
+
+ghost
+requires 0 <= from
+decreases
+pure func digitsFrom(s string, from int) bool {
+	return forall j int :: { s[j] } from <= j && j < len(s) ==> '0' <= s[j] && s[j] <= '9'
+}
+
+ghost
+requires 0 <= from && 0 <= at && 0 <= n && from+n <= len(a) && at+n <= len(b)
+decreases
+pure func foldSpec(a string, from int, b string, at, n int) bool {
+	return forall j int :: { b[j] } at <= j && j < at+n ==> sameFold(a[from+j-at], b[j])
+}
+
+ghost
+requires 0 <= end && end <= len(host)
+decreases
+pure func sameOriginSpec(origin, host string, end int) bool {
+	return httpsScheme(origin) && 8+end <= len(origin) && foldSpec(origin, 8, host, 0, end) &&
+		(defaultPort(host, end) ? defaultPort(origin, 8+end) :
+			len(origin) == 8+len(host) && foldSpec(origin, 8+end, host, end, len(host)-end))
+}
+@*/
+
+// originPermitted compares the Origin header of a browser with the Host header.
+// Caddy preserves the public Host on the Unix hop; browser origins omit the
+// default HTTPS port even when Host includes it.
+//
+// @ preserves forall j int :: { &origins[j] } 0 <= j && j < len(origins) ==> acc(&origins[j], _)
+// @ ensures res == OriginSpec(host, seq(origins))
+// @ decreases
+func originPermitted(host string, origins []string) (res bool) {
 	if len(origins) == 0 {
 		return true
 	}
 	if len(origins) != 1 {
 		return false
 	}
-	name, port, ok := splitAuthority(lowerASCII(host))
-	if !ok {
+	end := authorityEnd(host)
+	if end < 0 {
 		return false
 	}
-	expected := "https://" + name
-	origin := lowerASCII(origins[0])
-	if port == "" || port == "443" {
-		return origin == expected || origin == expected+":443"
-	}
-	return origin == expected+":"+port
+	return sameOrigin(origins[0], host, end)
 }
 
-// @ decreases
-func lowerASCII(s string) string {
-	b := []byte(s)
-	// @ invariant 0 <= i && i <= len(b)
-	// @ invariant forall j int :: { &b[j] } 0 <= j && j < len(b) ==> acc(&b[j])
-	// @ decreases len(b) - i
-	for i := 0; i < len(b); i++ {
-		if 'A' <= b[i] && b[i] <= 'Z' {
-			b[i] += 'a' - 'A'
-		}
-	}
-	return string(b)
-}
-
-// splitAuthority splits a lowercase host[:port] with a DNS-style name or a
-// bracketed IPv6 literal.
+// authorityEnd returns the length of the host in host[:port], or -1 when s has
+// another form.
 //
+// @ ensures res >= 0 ==> AuthoritySpec(s, res)
+// @ ensures forall end int :: { AuthoritySpec(s, end) } AuthoritySpec(s, end) ==> end == res
 // @ decreases
-func splitAuthority(s string) (name, port string, ok bool) {
+func authorityEnd(s string) (res int) {
 	if len(s) == 0 {
-		return "", "", false
+		return -1
 	}
 	end := 0
 	if s[0] == '[' {
 		end = 1
 		// @ invariant 1 <= end && end <= len(s)
+		// @ invariant forall j int :: { s[j] } 1 <= j && j < end ==> literalByte(s[j])
 		// @ decreases len(s) - end
-		for end < len(s) && (isHex(s[end]) || s[end] == ':' || s[end] == '.') {
+		for end < len(s) && literalByte(s[end]) {
 			end++
 		}
 		if end == 1 || end >= len(s) || s[end] != ']' {
-			return "", "", false
+			return -1
 		}
 		end++
 	} else {
 		// @ invariant 0 <= end && end <= len(s)
+		// @ invariant forall j int :: { s[j] } 0 <= j && j < end ==> nameByte(s[j])
 		// @ decreases len(s) - end
-		for end < len(s) && (s[end] >= 'a' && s[end] <= 'z' || s[end] >= '0' && s[end] <= '9' || s[end] == '_' || s[end] == '.' || s[end] == '-') {
+		for end < len(s) && nameByte(s[end]) {
 			end++
 		}
 		if end == 0 {
-			return "", "", false
+			return -1
 		}
 	}
-	name = s[:end]
 	if end == len(s) {
-		return name, "", true
+		return end
 	}
-	if s[end] != ':' || end+1 == len(s) {
-		return "", "", false
+	if s[end] != ':' || end+1 == len(s) || !digits(s, end+1) {
+		return -1
 	}
-	port = s[end+1:]
-	// @ invariant 0 <= i && i <= len(port)
-	// @ decreases len(port) - i
-	for i := 0; i < len(port); i++ {
-		if port[i] < '0' || port[i] > '9' {
-			return "", "", false
+	return end
+}
+
+// @ requires 0 <= from
+// @ ensures res == digitsFrom(s, from)
+// @ decreases
+func digits(s string, from int) (res bool) {
+	// @ invariant from <= i
+	// @ invariant forall j int :: { s[j] } from <= j && j < i && j < len(s) ==> '0' <= s[j] && s[j] <= '9'
+	// @ decreases len(s) - i
+	for i := from; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
 		}
 	}
-	return name, port, true
+	return true
+}
+
+// sameOrigin compares an origin with https:// and the authority of host, whose
+// name has end bytes.
+//
+// @ requires 0 <= end && end <= len(host)
+// @ ensures res == sameOriginSpec(origin, host, end)
+// @ decreases
+func sameOrigin(origin, host string, end int) (res bool) {
+	if !httpsScheme(origin) || 8+end > len(origin) || !foldEqual(origin, 8, host, 0, end) {
+		return false
+	}
+	if defaultPort(host, end) {
+		return defaultPort(origin, 8+end)
+	}
+	return len(origin) == 8+len(host) && foldEqual(origin, 8+end, host, end, len(host)-end)
+}
+
+// foldEqual compares n bytes without regard to ASCII case.
+//
+// @ requires 0 <= from && 0 <= at && 0 <= n && from+n <= len(a) && at+n <= len(b)
+// @ ensures res == foldSpec(a, from, b, at, n)
+// @ decreases
+func foldEqual(a string, from int, b string, at, n int) (res bool) {
+	// @ invariant at <= i && i <= at+n
+	// @ invariant forall j int :: { b[j] } at <= j && j < i ==> sameFold(a[from+j-at], b[j])
+	// @ decreases at + n - i
+	for i := at; i < at+n; i++ {
+		if !sameFold(a[from+i-at], b[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 // @ pure
 // @ decreases
-func isHex(c byte) bool { return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' }
+func httpsScheme(s string) bool {
+	return len(s) >= 8 && sameFold(s[0], 'h') && sameFold(s[1], 't') && sameFold(s[2], 't') && sameFold(s[3], 'p') &&
+		sameFold(s[4], 's') && s[5] == ':' && s[6] == '/' && s[7] == '/'
+}
+
+// defaultPort reports whether nothing or :443 follows the first end bytes.
+//
+// @ requires 0 <= end && end <= len(s)
+// @ pure
+// @ decreases
+func defaultPort(s string, end int) bool {
+	return len(s) == end || len(s) == end+4 && s[end] == ':' && s[end+1] == '4' && s[end+2] == '4' && s[end+3] == '3'
+}
+
+// @ pure
+// @ decreases
+func sameFold(a, b byte) bool {
+	return a == b || 'A' <= a && a <= 'Z' && b == a+32 || 'A' <= b && b <= 'Z' && a == b+32
+}
+
+// @ pure
+// @ decreases
+func nameByte(c byte) bool {
+	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '_' || c == '.' || c == '-'
+}
+
+// @ pure
+// @ decreases
+func literalByte(c byte) bool {
+	return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F' || c == ':' || c == '.'
+}
 
 // ValidSurrogateEscapes reports whether every \uD800-\uDFFF escape in valid
 // JSON text forms a high/low pair. encoding/json would otherwise replace an
