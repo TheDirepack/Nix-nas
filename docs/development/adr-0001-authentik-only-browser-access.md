@@ -56,7 +56,7 @@ mode. Caddy's authentication and authorization checks protect access to it.
   authorized SSH, or hardware KVM.
 
 Implementation authority lives in `application-services.nix`,
-`caddy-bootstrap.nix`, `caddy-helpers.nix`, `appliance-pages.nix`, and
+`caddy-select.nix`, `caddy-helpers.nix`, `appliance-pages.nix`, and
 `go/internal/cockpitgate`, whose decisions are in `go/internal/cockpitgaterule`. The behavioral Cockpit and Caddy tests cover their boundaries.
 
 ## Consequences

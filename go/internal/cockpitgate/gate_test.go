@@ -30,7 +30,10 @@ type idp struct {
 	revoked  bool
 	groups   []string
 	inactive bool
-	sessions map[string]string
+	// holder is the user of the access token, and tokenDown breaks only its check.
+	holder    string
+	tokenDown bool
+	sessions  map[string]string
 }
 
 func (a *idp) set(change func(*idp)) {
@@ -51,11 +54,15 @@ func (a *idp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var answer any
 	switch login := r.Header.Get("Authorization"); r.URL.Path {
 	case "/application/o/userinfo/":
+		if a.tokenDown {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		if login != "Bearer token" || a.revoked {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		answer = map[string]any{"preferred_username": "ada", "groups": a.groups}
+		answer = map[string]any{"preferred_username": a.holder, "groups": a.groups}
 	case "/api/v3/core/users/":
 		results := []any{}
 		if admin && login == "Bearer "+applianceToken && query.Get("username") == "ada" && query.Get("is_active") == "true" && query.Get("groups_by_name") == "nas_admin" {
@@ -84,7 +91,7 @@ func (a *idp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func start(t *testing.T, grace time.Duration) (*idp, string) {
 	t.Helper()
 	later := time.Now().Add(time.Hour).Format(time.RFC3339)
-	authentik := &idp{groups: []string{"family", "nas_admin"}, sessions: map[string]string{"laptop": later, "phone": later}}
+	authentik := &idp{holder: "ada", groups: []string{"family", "nas_admin"}, sessions: map[string]string{"laptop": later, "phone": later}}
 	idpServer := httptest.NewServer(authentik)
 	t.Cleanup(idpServer.Close)
 
@@ -237,6 +244,8 @@ func TestOnlyAConfirmedAdministratorIsForwarded(t *testing.T) {
 		"another group": func(a *idp) { a.groups = []string{"nas_admin|x", "NAS_ADMIN"} },
 		"disabled":      func(a *idp) { a.inactive = true },
 		"no session":    func(a *idp) { a.sessions = nil },
+		"other token":   func(a *idp) { a.holder = "bob" },
+		"token unknown": func(a *idp) { a.tokenDown = true },
 		"down":          func(a *idp) { a.down = true },
 	} {
 		authentik, address := start(t, time.Hour)

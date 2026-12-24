@@ -34,10 +34,8 @@ func Both(a, b Verdict) (res Verdict) {
 		return Admin
 	case a == Refused || b == Refused:
 		return Refused
-	case a == Unknown || b == Unknown:
-		return Unknown
 	}
-	return Refused
+	return Unknown
 }
 
 // Member reports whether one group is exactly the administrator group.
