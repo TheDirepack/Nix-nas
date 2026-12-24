@@ -11,7 +11,7 @@ import (
 
 func TestCheckSourcesReportsEveryRefusedService(t *testing.T) {
 	options, effective := referenceAppliance(t)
-	root := options.systemd.AppRoot
+	root := options.Systemd.AppRoot
 	if err := projection.CheckSources(effective, root); err != nil {
 		t.Fatal(err)
 	}

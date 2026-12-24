@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/apply"
 	"github.com/TheDirepack/Nix-nas/go/internal/compiler"
 )
 
@@ -53,7 +54,7 @@ func TestCLIUsesDesiredAuthorityPrecedence(t *testing.T) {
 		if got := compiler.InstalledOptions().Spec; got != tc.want {
 			t.Errorf("offline authority = %q, want %q", got, tc.want)
 		}
-		if got := defaultManagedApply().Spec; got != tc.want {
+		if got := apply.Installed().Spec; got != tc.want {
 			t.Errorf("reconcile authority = %q, want %q", got, tc.want)
 		}
 	}
@@ -284,8 +285,8 @@ func TestApplyCLIUsesConfiguredFirewalldAndPlatformParent(t *testing.T) {
 	for _, enabled := range []string{"0", "1"} {
 		t.Run(enabled, func(t *testing.T) {
 			t.Setenv("NAS_V2_FIREWALLD_ENABLED", enabled)
-			options := defaultManagedApply()
-			if options.vlanParent != "eno2" || options.lanZone != "fixture-lan" || options.output.firewalld != firewall {
+			options := apply.Installed()
+			if options.VLANParent != "eno2" || options.LANZone != "fixture-lan" || options.Output.Firewalld != firewall {
 				t.Fatalf("configuration merged unexpected host settings: %+v", options)
 			}
 			var stdout, stderr bytes.Buffer

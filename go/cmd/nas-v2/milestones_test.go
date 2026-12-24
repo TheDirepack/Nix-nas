@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/apply"
 	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
 	"github.com/TheDirepack/Nix-nas/go/internal/editor"
 	"github.com/TheDirepack/Nix-nas/go/internal/generation"
@@ -29,8 +30,8 @@ type observedAppliance struct {
 func applied(t *testing.T) *observedAppliance {
 	t.Helper()
 	options, installed := referenceAppliance(t)
-	options.Spec = filepath.Join(filepath.Dir(options.systemd.AppRoot), "services.yaml")
-	files, err := collectApplyFiles(t.Context(), options, installed)
+	options.Spec = filepath.Join(filepath.Dir(options.Systemd.AppRoot), "services.yaml")
+	files, err := apply.Files(t.Context(), options, installed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +39,7 @@ func applied(t *testing.T) *observedAppliance {
 	if err != nil {
 		t.Fatal(err)
 	}
-	effective, _, err := compileApplySnapshot(snapshot, options.Options, options.tolerate(&unitplan.State{}))
+	effective, _, err := apply.Compile(snapshot, options.Options, options.Tolerate(&unitplan.State{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +69,7 @@ func applied(t *testing.T) *observedAppliance {
 		t.Fatal(err)
 	}
 	appliance.control = managedControl{options: options.Options, effective: filepath.Join(run, "effective.json"),
-		reconciled: filepath.Join(run, appliedStateName), systemctl: systemctl}
+		reconciled: filepath.Join(run, apply.AppliedStateName), systemctl: systemctl}
 	for _, unit := range appliance.state.OwnedUnits {
 		appliance.units[unit] = map[string]string{"LoadState": "loaded", "ActiveState": "inactive", "Result": "success",
 			"ConditionResult": "no", "AssertResult": "no"}

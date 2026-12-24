@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/apply"
 	"github.com/TheDirepack/Nix-nas/go/internal/generation"
 	"github.com/TheDirepack/Nix-nas/go/internal/nascommon"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
@@ -24,14 +25,14 @@ func TestApplyKeepsASelectionThatIsNotSyncedAndStartsFromTheLastApplied(t *testi
 	if err := os.WriteFile(platform, []byte(`{"schemaVersion":1,"capabilities":{}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	options := defaultManagedApply()
-	options.Spec, options.Schema, options.Platform, options.output.effective = desired, schema, platform, effective
+	options := apply.Installed()
+	options.Spec, options.Schema, options.Platform, options.Output.Effective = desired, schema, platform, effective
 	runtime := filepath.Dir(effective)
 	current, applied := filepath.Join(runtime, "current"), filepath.Join(runtime, generation.AppliedLink)
 	apply := func() (string, string) {
 		t.Helper()
 		var stderr bytes.Buffer
-		if err := options.run(t.Context(), &stderr); err != nil {
+		if err := options.Run(t.Context(), &stderr); err != nil {
 			t.Fatal(err)
 		}
 		selected, err := generation.Selected(current, true)
@@ -45,7 +46,7 @@ func TestApplyKeepsASelectionThatIsNotSyncedAndStartsFromTheLastApplied(t *testi
 		t.Fatal(err)
 	}
 
-	options.syncDirectory = func(path string) error {
+	options.SyncDirectory = func(path string) error {
 		if path == runtime {
 			return errors.New("injected sync failure")
 		}
@@ -57,12 +58,12 @@ func TestApplyKeepsASelectionThatIsNotSyncedAndStartsFromTheLastApplied(t *testi
 	}
 
 	// The second apply was never confirmed, as after a crash of the unit.
-	options.syncDirectory = nascommon.FsyncDirectory
+	options.SyncDirectory = nascommon.FsyncDirectory
 	if err := os.WriteFile(desired, []byte("schemaVersion: 99\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var stderr bytes.Buffer
-	if err := options.run(t.Context(), &stderr); err == nil {
+	if err := options.Run(t.Context(), &stderr); err == nil {
 		t.Fatal("applied an invalid desired state")
 	}
 	if selected, err := generation.Selected(current, true); err != nil || selected != first ||

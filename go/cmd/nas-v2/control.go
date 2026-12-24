@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/apply"
 	"github.com/TheDirepack/Nix-nas/go/internal/authentik"
 	"github.com/TheDirepack/Nix-nas/go/internal/compiler"
 	"github.com/TheDirepack/Nix-nas/go/internal/editor"
@@ -68,7 +69,7 @@ func (control managedControl) systemd(ctx context.Context, duration time.Duratio
 }
 
 func (control managedControl) reconcileTimeout() time.Duration {
-	budget, err := readDesiredBudget(control.options.Spec, control.reconciled)
+	budget, err := apply.ReadBudget(control.options.Spec, control.reconciled)
 	if err != nil {
 		return 330 * time.Second
 	}

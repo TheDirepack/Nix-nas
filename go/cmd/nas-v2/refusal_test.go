@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TheDirepack/Nix-nas/go/internal/apply"
 	"github.com/TheDirepack/Nix-nas/go/internal/authentik"
 	"github.com/TheDirepack/Nix-nas/go/internal/projection"
 )
@@ -39,13 +40,13 @@ type fields = map[string]any
 func TestProjectionsRefuseAlteredEffectiveState(t *testing.T) {
 	options, effective := referenceAppliance(t)
 	accept := v2TestExecutable(t, "true")
-	options.validators = projection.ValidationTools{Analyzer: accept, Quadlet: accept, Libvirt: accept}
-	options.caddy.Executable = accept
+	options.Validators = projection.ValidationTools{Analyzer: accept, Quadlet: accept, Libvirt: accept}
+	options.Caddy.Executable = accept
 	pristine, err := json.Marshal(effective)
 	if err != nil {
 		t.Fatal(err)
 	}
-	outside, apps := t.TempDir(), options.systemd.AppRoot
+	outside, apps := t.TempDir(), options.Systemd.AppRoot
 	for _, name := range []string{"database/database.container", "media/compose.yaml", "sensor/domain.xml"} {
 		data, err := os.ReadFile(filepath.Join(apps, name))
 		if err != nil {
@@ -121,7 +122,7 @@ func TestProjectionsRefuseAlteredEffectiveState(t *testing.T) {
 				t.Fatal(err)
 			}
 			mutateDocument(t, altered, tc.path, tc.value)
-			_, err := collectApplyFiles(t.Context(), options, altered)
+			_, err := apply.Files(t.Context(), options, altered)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("%v: error = %v, want %q", tc.value, err, tc.want)
 			}

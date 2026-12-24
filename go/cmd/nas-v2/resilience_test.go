@@ -4,55 +4,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
 	"github.com/TheDirepack/Nix-nas/go/internal/editor"
-	"github.com/TheDirepack/Nix-nas/go/internal/projection"
-	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
-
-const resilienceInput = `{"services":{
-"good":{"name":"Good","enabled":true,"managed":true,"runtime":{"type":"oci","image":"docker.io/library/nginx:1"},
-"workload":{"kind":"daemon","activation":"persistent"}},
-"broken":{"name":"Broken","enabled":true,"managed":true,"runtime":{"type":"compose","source":"/nonexistent/compose.yaml"},
-"workload":{"kind":"daemon","activation":"persistent"}}},
-"derived":{"runtime":{"good":{"ownerUnit":"nas-v2-good.service"},"broken":{"ownerUnit":"nas-v2-broken.target"}}}}`
-
-func TestBrokenApplicationIsLeftOutOnlyWhereItIsTolerated(t *testing.T) {
-	options := projection.Options{Output: t.TempDir(), AppRoot: t.TempDir(), Runner: "/bin/nas-v2", Systemctl: "/bin/systemctl"}
-	if _, err := projection.ProjectSystemd([]byte(resilienceInput), options); err == nil || !strings.Contains(err.Error(), `service "broken"`) {
-		t.Fatalf("a change that breaks an application must be refused: %v", err)
-	}
-	for _, tc := range []struct {
-		name    string
-		applied *unitplan.State
-		allowed bool
-	}{
-		{"first apply after a boot", nil, true},
-		{"left out by the boot", &unitplan.State{Lifecycle: unitplan.Lifecycle{Skipped: map[string]string{"broken": "x"}}}, true},
-		{"ran before", &unitplan.State{}, false},
-	} {
-		apply := managedApply{systemd: options}
-		apply.tolerate(tc.applied)
-		projection, err := projection.ProjectSystemd([]byte(resilienceInput), apply.systemd)
-		if (err == nil) != tc.allowed {
-			t.Fatalf("%s: %v", tc.name, err)
-		}
-		if err != nil {
-			continue
-		}
-		if !slices.Equal(projection.Manifest.StartUnits, []string{"nas-v2-good.service"}) || projection.Manifest.Skipped["broken"] == "" {
-			t.Fatalf("%s: manifest %+v", tc.name, projection.Manifest)
-		}
-		for path := range projection.Files {
-			if strings.Contains(path, "broken") {
-				t.Fatalf("%s: a partial projection was kept: %s", tc.name, path)
-			}
-		}
-	}
-}
 
 func TestFailedApplyReportsItsCause(t *testing.T) {
 	dir := t.TempDir()

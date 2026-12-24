@@ -6,49 +6,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
 
-	"github.com/TheDirepack/Nix-nas/go/internal/appmodel"
-	"github.com/TheDirepack/Nix-nas/go/internal/desiredstate"
+	"github.com/TheDirepack/Nix-nas/go/internal/apply"
 	"github.com/TheDirepack/Nix-nas/go/internal/statefile"
 	"github.com/TheDirepack/Nix-nas/go/internal/unitplan"
 )
-
-func budgetServices(snapshot desiredstate.Snapshot) (map[string]unitplan.BudgetService, error) {
-	document, err := snapshot.Document()
-	if err != nil {
-		return nil, err
-	}
-	raw, err := json.Marshal(document)
-	if err != nil {
-		return nil, err
-	}
-	var state struct {
-		Services map[string]unitplan.BudgetService
-	}
-	return state.Services, json.Unmarshal(raw, &state)
-}
-
-func readDesiredBudget(desired, statePath string) (unitplan.Budget, error) {
-	snapshot, err := desiredstate.Read(desired)
-	if err != nil {
-		return unitplan.Budget{}, err
-	}
-	services, invalid := budgetServices(snapshot)
-	var previous unitplan.PreviousBudget
-	if err := statefile.ReadDescriptor(statePath, &previous); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return unitplan.Budget{}, fmt.Errorf("invalid previous activation budget: %w", err)
-	}
-	budget, err := unitplan.CalculateBudget(services, previous)
-	if invalid != nil || err != nil {
-		// The compiler refuses these files with its own message. That has to
-		// happen under the guard, which then restores the ones before them.
-		budget, err = unitplan.CalculateBudget(nil, previous)
-		budget.TransactionSeconds = appmodel.GuardLimitSeconds
-	}
-	budget.DesiredSHA256 = snapshot.Revision()
-	return budget, err
-}
 
 func runApplyBudget(args []string, input io.Reader, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("apply-budget", flag.ContinueOnError)
@@ -78,7 +40,7 @@ func runApplyBudget(args []string, input io.Reader, stdout, stderr io.Writer) in
 			budget, err = unitplan.CalculateBudget(packet.Document.Services, packet.Previous)
 		}
 	case !*stdin && *desired != "" && *state != "":
-		budget, err = readDesiredBudget(*desired, *state)
+		budget, err = apply.ReadBudget(*desired, *state)
 	default:
 		fmt.Fprintln(stderr, "apply-budget requires --desired and --state or --document-stdin")
 		return 2
