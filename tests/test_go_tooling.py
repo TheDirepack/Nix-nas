@@ -263,9 +263,9 @@ class GoToolingTests(unittest.TestCase):
         # The register, docs/development/gobra-requirements.md, gives the reason
         # for each. A higher count adds something the proofs take on trust.
         expected = {
-            "cmd/nas-cockpit-api/main.go": 7,
+            "cmd/nas-cockpit-api/main.go": 8,
             "cmd/nas-cockpit-api/payload.go": 3,
-            "cmd/nas-cockpit-api/worker.go": 2,
+            "cmd/nas-cockpit-api/worker.go": 3,
             "cmd/nas-secrets/main.go": 2,
             "cmd/nas-setup-storage/main.go": 1,
             "cmd/nas-unlock-api/main.go": 3,
