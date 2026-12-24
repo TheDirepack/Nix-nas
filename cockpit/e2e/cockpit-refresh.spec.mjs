@@ -29,6 +29,13 @@ async function openServices(page, behavior) {
               schema: {type: "object"},
             });
           }
+          if (["review-json-document", "review-document"].includes(command)) {
+            const review =
+              behavior === "public"
+                ? [{service: "music", kind: "public-route", text: "Everyone can open /music."}]
+                : [];
+            return JSON.stringify({ok: true, review});
+          }
           if (
             ["replace-json-document", "replace-document", "remove-application"].includes(command)
           ) {
@@ -112,6 +119,19 @@ test("a refused change keeps the edits and can be corrected at once", async ({pa
   await save.click();
   await expect(page.getByText("Operation completed.")).toBeVisible();
   expect(await page.evaluate(() => window.saveAttempts)).toBe(2);
+});
+
+test("a change that adds access is saved only after a confirmation", async ({page}) => {
+  const save = await openServices(page, "public");
+  const dialog = page.getByRole("dialog");
+  await save.click();
+  await expect(dialog).toContainText("music: Everyone can open /music.");
+  await dialog.getByRole("button", {name: "Cancel"}).click();
+  expect(await page.evaluate(() => window.saveAttempts)).toBe(0);
+  await save.click();
+  await dialog.getByRole("button", {name: "Confirm"}).click();
+  await expect(page.getByText("Operation completed.")).toBeVisible();
+  expect(await page.evaluate(() => window.saveAttempts)).toBe(1);
 });
 
 test("unsaved edits survive other pages and are discarded only on request", async ({page}) => {

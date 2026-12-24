@@ -32,7 +32,7 @@ services:
       noNewPrivileges: true
       tmpfs: [{path: /tmp, sizeBytes: 1048576}]
       dropCapabilities: [CAP_SYS_ADMIN]
-      addCapabilities: [CAP_NET_BIND_SERVICE]
+      addCapabilities: [bind-low-ports]
     storage:
       - {resource: photos, mountPath: /photos, access: write}
       - {resource: catalogue, mountPath: /catalogue, access: read}
@@ -130,7 +130,7 @@ services:
     runtime: {type: oci, image: "example.invalid/desk:1", command: [desk]}
     dependencies: [{service: photos, condition: ready}]
     resources: {memoryMaxBytes: 4000000, pidsMax: 128, accelerators: [{kind: gpu, vendor: AMD, device: /dev/dri/renderD128, target: /dev/dri/renderD129}]}
-    sandbox: {mode: strict, readOnlyRoot: true, noNewPrivileges: true, tmpfs: [{path: /tmp}], addCapabilities: [CAP_CHOWN], dropCapabilities: [CAP_NET_RAW]}
+    sandbox: {mode: strict, readOnlyRoot: true, noNewPrivileges: true, tmpfs: [{path: /tmp}], addCapabilities: [own-files], dropCapabilities: [CAP_NET_RAW]}
     credentials: [{credential: api-key, use: file, mountPath: /run/secrets/api-key}]
     storage: [{resource: homes, mountPath: /home, access: write}, {resource: catalogue, mountPath: /catalogue}]
     network: {mode: isolated, outboundDefault: deny, lanAccess: false}

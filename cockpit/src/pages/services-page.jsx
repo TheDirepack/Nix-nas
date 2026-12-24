@@ -20,6 +20,7 @@ import {
   removeManagedServicesApplication,
   replaceManagedServicesDocument,
   replaceManagedServicesJsonDocument,
+  reviewManagedServicesDocument,
   setManagedServiceMode,
   splitManagedServices,
 } from "../api.js";
@@ -137,13 +138,45 @@ export function ServicesPage({data, mutate, busy}) {
     }
   };
 
+  const draft = () => [
+    editorMode === "form" ? formValue : yaml,
+    document.revision,
+    document.split ? application : null,
+  ];
+
   const saveDocument = () => {
-    const name = document.split ? application : null;
-    return submit(
-      editorMode === "form"
-        ? () => replaceManagedServicesJsonDocument(formValue, document.revision, name)
-        : () => replaceManagedServicesDocument(yaml, document.revision, name),
-    );
+    const replace =
+      editorMode === "form" ? replaceManagedServicesJsonDocument : replaceManagedServicesDocument;
+    return submit(() => replace(...draft()));
+  };
+
+  // The compiler names the access that the change adds. Without any, it saves.
+  const reviewDocument = async () => {
+    if (editorRequest.current || needsReload || serviceBusy) return;
+    editorRequest.current = true;
+    setSaving(true);
+    setEditorError("");
+    let review;
+    try {
+      ({review} = await reviewManagedServicesDocument(...draft()));
+      if (!Array.isArray(review)) throw new Error("The server did not return a review.");
+    } catch (reason) {
+      setEditorError(`${REJECTED} ${message(reason)}`);
+      return;
+    } finally {
+      editorRequest.current = false;
+      setSaving(false);
+    }
+    if (review.length === 0) {
+      await saveDocument();
+      return;
+    }
+    setQuestion({
+      title: "Allow this access?",
+      text: "This change opens an application or gives it more rights:",
+      facts: review.map((fact) => `${fact.service}: ${fact.text}`),
+      action: saveDocument,
+    });
   };
 
   const removeApplication = () => {
@@ -201,6 +234,13 @@ export function ServicesPage({data, mutate, busy}) {
           onCancel={() => setQuestion(null)}
         >
           <p>{question.text}</p>
+          {question.facts ? (
+            <ul>
+              {question.facts.map((fact) => (
+                <li key={fact}>{fact}</li>
+              ))}
+            </ul>
+          ) : null}
         </ConfirmDialog>
       ) : null}
       {data?.managedServices?.error ? (
@@ -351,7 +391,7 @@ export function ServicesPage({data, mutate, busy}) {
             )}
             <div className="nas-actions">
               <Button
-                onClick={saveDocument}
+                onClick={reviewDocument}
                 isLoading={saving}
                 isDisabled={
                   saving ||

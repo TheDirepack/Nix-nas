@@ -97,6 +97,24 @@ export function replaceManagedServicesJsonDocument(
   return jsonResult(process);
 }
 
+// Checks a change without saving it and returns the access that it adds. The
+// content is YAML text or the value of the schema form.
+export function reviewManagedServicesDocument(
+  content,
+  revision,
+  application,
+  spawn = globalThis.cockpit?.spawn,
+) {
+  const yaml = typeof content === "string";
+  const command = yaml ? "review-document" : "review-json-document";
+  const process = requireSpawn(spawn)(replaceArguments(command, revision, application), {
+    superuser: "require",
+    err: "message",
+  });
+  process.input(yaml ? content : JSON.stringify(content));
+  return jsonResult(process);
+}
+
 // Status 1 means that the command refused the change or failed. Any other
 // failure, such as a lost connection, leaves the outcome open.
 export function changeRejected(reason) {

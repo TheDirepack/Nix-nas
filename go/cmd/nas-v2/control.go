@@ -333,9 +333,16 @@ func (control managedControl) command(ctx context.Context, args []string, stdin 
 	if inputFile != nil {
 		defer inputFile.Close()
 	}
-	request := documentInput{revision: args[2], json: action == "replace-json-document"}
+	request := documentInput{revision: args[2], json: strings.HasSuffix(action, "-json-document")}
 	if len(args) == 4 {
 		request.application = args[3]
+	}
+	if strings.HasPrefix(action, "review-") {
+		change, err := replacement(input, control.options, request)
+		if err != nil {
+			return nil, err
+		}
+		return reviewDesiredChange(control.options, request.revision, change)
 	}
 	result, err := replaceDesiredInput(input, control.options, request)
 	if err != nil {
@@ -353,6 +360,10 @@ const controlUsage = `usage: nas-managed-services-control COMMAND
   replace-document FILE REVISION [APPLICATION]     replace the YAML of one application
   replace-json-document FILE REVISION [APPLICATION]
                                                    replace one application, or everything, from JSON
+  review-document FILE REVISION [APPLICATION]
+  review-json-document FILE REVISION [APPLICATION]
+                                                   check a replacement without saving it and list
+                                                   the exposure and the rights that it adds
   remove-application REVISION APPLICATION          remove one application file
   split REVISION                                   give each service its own file
 
@@ -368,6 +379,7 @@ var controlArguments = map[string]struct {
 	"status": {1, 1, 0, false}, "document": {1, 1, 0, false},
 	"reconcile": {1, 1, 0, true}, "apply": {1, 1, 0, true}, "set": {3, 3, 0, true},
 	"replace-document": {3, 4, 2, true}, "replace-json-document": {3, 4, 2, true},
+	"review-document": {3, 4, 2, false}, "review-json-document": {3, 4, 2, false},
 	"remove-application": {3, 3, 1, true}, "split": {2, 2, 1, true},
 }
 

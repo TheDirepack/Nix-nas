@@ -189,7 +189,7 @@ func runOffline(command string, args []string, input io.Reader, stdout, stderr i
 		output := effective
 		switch command {
 		case "validate":
-			output = map[string]any{"ok": true, "schemaVersion": effective["schemaVersion"]}
+			output = map[string]any{"ok": true, "schemaVersion": effective["schemaVersion"], "review": v2spec.Review(effective)}
 		case "plan":
 			output = v2spec.Plan(effective)
 		case "compile-snapshot":

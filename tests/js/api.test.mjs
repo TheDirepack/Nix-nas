@@ -8,6 +8,7 @@ import {
   parseJsonOutput,
   replaceManagedServicesDocument,
   replaceManagedServicesJsonDocument,
+  reviewManagedServicesDocument,
   setManagedServiceMode,
   splitManagedServices,
 } from "../../cockpit/src/api.js";
@@ -117,6 +118,26 @@ test("schema editor replacement sends only the JSON document over stdin with rev
     () => replaceManagedServicesJsonDocument([], "b".repeat(64), null, spawn),
     /must be an object/,
   );
+});
+
+test("a review sends the unsaved content and never the replace command", async () => {
+  for (const [content, command, input] of [
+    ["services: {}\n", "review-document", "services: {}\n"],
+    [{services: {}}, "review-json-document", '{"services":{}}'],
+  ]) {
+    const calls = [];
+    const spawn = (argv) => {
+      const process = Promise.resolve('{"ok":true,"review":[]}');
+      process.input = (value) => calls.push(value);
+      calls.push(argv);
+      return process;
+    };
+    await reviewManagedServicesDocument(content, "a".repeat(64), "photos", spawn);
+    assert.deepEqual(calls, [
+      ["nas-managed-services-control", command, "-", "a".repeat(64), "photos"],
+      input,
+    ]);
+  }
 });
 
 test("managed service mode validates identifiers and fixed modes before spawning", async () => {

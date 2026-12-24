@@ -810,7 +810,7 @@ func TestNetworkRouteFirewallPorts(t *testing.T) {
       "metrics":{"target":{"type":"https","host":"::1","port":9443}},
       "dns":{"target":{"type":"http","host":"127.0.0.1","port":9000}}}}`)
 	ports, err := service.firewallRoutes()
-	if err != nil || !slices.Equal(ports, [][2]string{{"8443", "tcp"}, {"9000", "tcp"}}) {
+	if err != nil || !slices.Equal(ports, [][2]string{{"9000", "tcp"}, {"9443", "tcp"}}) {
 		t.Fatalf("route ports = %v (%v)", ports, err)
 	}
 	for _, tc := range []struct{ raw, want string }{
@@ -989,7 +989,27 @@ func TestFirewallObjectNamesFollowNativeConvention(t *testing.T) {
 }
 
 func TestPodmanNetworkUnitsAndVRF(t *testing.T) {
-	unit := podmanNetworkUnit("app", "nas-v2-app.service", "nas-v2-app", "", true)
+	network := func(vrf, service, policy string) string {
+		var state struct {
+			Service networkService
+			Policy  networkPolicy
+		}
+		if err := json.Unmarshal([]byte(`{"service":`+service+`,"policy":`+policy+`}`), &state); err != nil {
+			t.Fatal(err)
+		}
+		return podmanNetworkUnit("app", "nas-v2-app.service", "nas-v2-app", vrf, state.Service, state.Policy)
+	}
+	const route, listener, deny = `"routes":{"web":{}}`, `"listeners":{"api":{}}`, `{"outboundDefault":"deny"}`
+	for service, want := range map[string]string{
+		"{" + route + "}":                  "Internal=false\nOptions=isolate=strict\nDNS=127.200.0.53\nOptions=no_default_route=true\nNetworkDeleteOnStop=true\n",
+		"{" + route + "," + listener + "}": "Internal=false\nOptions=isolate=strict\nDNS=127.200.0.53\nNetworkDeleteOnStop=true\n",
+	} {
+		// Podman publishes no port of an internal network.
+		if unit := network("", service, deny); !strings.HasSuffix(unit, want) {
+			t.Errorf("network of %s without egress = %q", service, unit)
+		}
+	}
+	unit := network("", "{}", deny)
 	if !strings.HasPrefix(unit, "[Unit]\nDescription=Managed Services V2 isolated network for app\nPartOf=nas-v2-app.service\n\n[Network]\n") ||
 		!strings.Contains(unit, "InterfaceName="+bridgeName("app")+"\n") ||
 		!strings.HasSuffix(unit, "Internal=true\nOptions=isolate=strict\nNetworkDeleteOnStop=true\n") ||
@@ -997,7 +1017,7 @@ func TestPodmanNetworkUnitsAndVRF(t *testing.T) {
 		t.Fatalf("unit without VRF = %q", unit)
 	}
 	vrf := "nv2vrf" + vlanKey("enp1s0", 42)[:7]
-	routed := podmanNetworkUnit("app", "nas-v2-app.service", "nas-v2-app", vrf, false)
+	routed := network(vrf, "{"+route+"}", "{}")
 	if !strings.Contains(routed, "Internal=false\nOptions=isolate=strict\nOptions=vrf="+vrf+"\nNetworkDeleteOnStop=true\n") {
 		t.Fatalf("unit with VRF = %q", routed)
 	}

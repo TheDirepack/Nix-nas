@@ -154,16 +154,6 @@ func TestComposePolicyRefusals(t *testing.T) {
 			})},
 		"route target": {pair, `route main of Compose application "app" names container "x"`,
 			network(func(value *networkService) { value.Routes["main"] = route("x", 80) })},
-		"shared route port": {pair, "publish port 80",
-			network(func(value *networkService) { value.Routes["a"], value.Routes["b"] = route("web", 80), route("db", 80) })},
-		"shared listener port": {pair, "publish port 80",
-			network(func(value *networkService) {
-				value.Routes["a"] = route("web", 80)
-				listener := networkListener{Protocol: "tcp", RuntimeTarget: "db"}
-				port := 80
-				listener.Exposure.Port = &port
-				value.Listeners["b"] = listener
-			})},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := projectComposeSource(t, test.source, test.change)

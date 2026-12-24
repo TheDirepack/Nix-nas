@@ -27,94 +27,56 @@ type quadletProjectionInput struct {
 	UnitLines, ServiceLines []string
 }
 
-var quadletLoopback = map[string]string{"127.0.0.1": "127.0.0.1", "localhost": "127.0.0.1", "::1": "[::1]"}
-
-type quadletPort struct {
-	protocol string
-	port     int
-}
-
-type quadletPublication struct {
-	lines     []string
-	bindHost  map[quadletPort]string
-	published map[quadletPort]bool
-}
-
-func (p *quadletPublication) addListener(id string, listener networkListener) error {
-	protocol := listener.Protocol
-	if protocol != "tcp" && protocol != "udp" {
-		return fmt.Errorf("listener %q protocol is invalid", id)
+func listenerPublication(id string, listener networkListener) (string, error) {
+	port, err := listener.port()
+	if err != nil {
+		return "", fmt.Errorf("listener %q exposure or protocol is invalid: %w", id, err)
 	}
-	exposure := listener.Exposure
-	var value string
-	if exposure.Port != nil {
-		host, target := *exposure.Port, *exposure.Port
-		if listener.TargetPort != nil {
-			target = *listener.TargetPort
+	target := port
+	if listener.TargetPort != nil {
+		if listener.Exposure.Port == nil {
+			return "", fmt.Errorf("listener %q targetPort is valid only with a single exposed port", id)
 		}
-		if host < 1 || host > 65535 || target < 1 || target > 65535 {
-			return fmt.Errorf("listener %q targetPort or exposure port is invalid", id)
+		if *listener.TargetPort < 1 || *listener.TargetPort > 65535 {
+			return "", fmt.Errorf("listener %q targetPort is invalid", id)
 		}
-		key := quadletPort{protocol, host}
-		var prefix string
-		if bind := p.bindHost[key]; bind != "" {
-			prefix = bind + ":"
-		}
-		value = fmt.Sprintf("%s%d:%d/%s", prefix, host, target, protocol)
-		p.published[key] = true
-	} else {
-		if listener.TargetPort != nil {
-			return fmt.Errorf("listener %q targetPort is valid only with a single exposed port", id)
-		}
-		if exposure.Start == nil || exposure.End == nil || *exposure.Start < 1 || *exposure.End > 65535 || *exposure.Start > *exposure.End {
-			return fmt.Errorf("listener %q exposure range is invalid", id)
-		}
-		first, last := *exposure.Start, *exposure.End
-		for port := first; port <= last; port++ {
-			p.published[quadletPort{protocol, port}] = true
-		}
-		value = fmt.Sprintf("%d-%d:%d-%d/%s", first, last, first, last, protocol)
+		target = strconv.Itoa(*listener.TargetPort)
 	}
-	p.lines = append(p.lines, "PublishPort="+value)
-	return nil
+	return port + ":" + target + "/" + listener.Protocol, nil
 }
 
-func quadletPublishLines(service networkService, policy networkPolicy) ([]string, error) {
+// quadletPublishLines publishes each listener on every address of the host, and
+// each container port that a route names on a loopback address of its own.
+func quadletPublishLines(service string, network networkService, policy networkPolicy) ([]string, error) {
 	if policy.mode() != "isolated" {
 		return nil, nil
 	}
-	p := quadletPublication{bindHost: map[quadletPort]string{}, published: map[quadletPort]bool{}}
-	routeIDs := service.routeIDs()
-	for _, id := range routeIDs {
-		target := service.Routes[id].Target
+	var lines []string
+	for _, id := range network.listenerIDs() {
+		value, err := listenerPublication(id, network.Listeners[id])
+		if err != nil {
+			return nil, err
+		}
+		lines = append(lines, "PublishPort="+value)
+	}
+	for _, id := range network.routeIDs() {
+		route := network.Routes[id]
+		target := route.Target
 		if target.Type == "unix-http" {
 			return nil, fmt.Errorf("isolated container route %q cannot target a host Unix socket; use a TCP route target", id)
 		}
-		bind := quadletLoopback[cmp.Or(target.Host, "127.0.0.1")]
-		if bind == "" {
+		if target.Host != "" && !v2spec.Loopback(target.Host) {
 			return nil, fmt.Errorf("isolated container route %q must use a loopback host target so Caddy cannot expose an unintended bind", id)
 		}
 		if target.Port < 1 || target.Port > 65535 {
 			return nil, fmt.Errorf("isolated container route %q is missing its TCP target port", id)
 		}
-		p.bindHost[quadletPort{"tcp", target.Port}] = bind
-	}
-	for _, id := range service.listenerIDs() {
-		if err := p.addListener(id, service.Listeners[id]); err != nil {
-			return nil, err
+		line := fmt.Sprintf("PublishPort=%s:%d:%d/tcp", v2spec.Publication(service, route.RuntimeTarget, target.Port), v2spec.PublicationPort, target.Port)
+		if !slices.Contains(lines, line) { // two routes can lead to one port
+			lines = append(lines, line)
 		}
 	}
-	for _, id := range routeIDs {
-		target := service.Routes[id].Target
-		key := quadletPort{"tcp", target.Port}
-		if p.published[key] {
-			continue
-		}
-		bind := quadletLoopback[cmp.Or(target.Host, "127.0.0.1")]
-		p.lines = append(p.lines, fmt.Sprintf("PublishPort=%s:%d:%d/tcp", bind, target.Port, target.Port))
-		p.published[key] = true
-	}
-	return p.lines, nil
+	return lines, nil
 }
 
 func quadletValue(value, field string) (string, error) {
@@ -233,7 +195,7 @@ func quadletResourceLines(resources sessionResources) []string {
 	return lines
 }
 
-func quadletSandboxLines(sandbox sessionSandbox) ([]string, error) {
+func quadletSandboxLines(sandbox sessionSandbox, isolated bool) ([]string, error) {
 	if sandbox.Mode == "inherit" {
 		return nil, nil
 	}
@@ -247,10 +209,14 @@ func quadletSandboxLines(sandbox sessionSandbox) ([]string, error) {
 	if sandbox.NoNewPrivileges == nil || *sandbox.NoNewPrivileges {
 		lines = append(lines, "NoNewPrivileges=true")
 	}
+	added, err := sandbox.capabilities(true, isolated)
+	if err != nil {
+		return nil, err
+	}
 	for _, entry := range []struct {
 		key    string
 		values []string
-	}{{"AddCapability", sandbox.AddCapabilities}, {"DropCapability", sandbox.DropCapabilities}} {
+	}{{"AddCapability", added}, {"DropCapability", sandbox.DropCapabilities}} {
 		if len(entry.values) == 0 {
 			continue
 		}
@@ -343,7 +309,7 @@ func quadletPolicyLines(state quadletProjectionInput, network networkEffective, 
 	if err != nil {
 		return nil, err
 	}
-	publication, err := quadletPublishLines(networkService, policy)
+	publication, err := quadletPublishLines(id, networkService, policy)
 	if err != nil {
 		return nil, err
 	}
@@ -355,7 +321,7 @@ func quadletPolicyLines(state quadletProjectionInput, network networkEffective, 
 	if err != nil {
 		return nil, err
 	}
-	sandbox, err := quadletSandboxLines(service.Sandbox)
+	sandbox, err := quadletSandboxLines(service.Sandbox, policy.mode() == "isolated")
 	if err != nil {
 		return nil, err
 	}

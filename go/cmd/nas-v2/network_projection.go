@@ -326,7 +326,6 @@ func (service networkService) firewallListeners(host bool) ([][2]string, [][3]st
 
 func (service networkService) firewallRoutes() ([][2]string, error) {
 	ports := [][2]string{}
-	listeners := service.listenerIDs()
 	for _, id := range service.routeIDs() {
 		target := service.Routes[id].Target
 		if target.Type == "unix-http" {
@@ -335,17 +334,8 @@ func (service networkService) firewallRoutes() ([][2]string, error) {
 		if target.Port < 1 || target.Port > 65535 {
 			return nil, fmt.Errorf("compiled route %q is missing a TCP port", id)
 		}
-		port := target.Port
-		for _, listenerID := range listeners {
-			listener := service.Listeners[listenerID]
-			if listener.Protocol == "tcp" && listener.Exposure.Port != nil && *listener.Exposure.Port == port {
-				if listener.TargetPort != nil {
-					port = *listener.TargetPort
-				}
-				break
-			}
-		}
-		ports = append(ports, [2]string{strconv.Itoa(port), "tcp"})
+		// Podman redirects the publication before the policy sees the packet.
+		ports = append(ports, [2]string{strconv.Itoa(target.Port), "tcp"})
 	}
 	return uniquePortPairs(ports), nil
 }

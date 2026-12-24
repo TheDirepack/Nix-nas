@@ -73,6 +73,21 @@ let
   upsWebRules = lib.optionalString (cfg.power.ups.enable && upsWeb.enable) ''
     meta skuid ${uidOf "nut-webgui"} ct state new meta l4proto . th dport != { tcp . ${toString upsWeb.upsdPort}${lib.optionalString upsWebNeedsDns ", udp . 53, tcp . 53"} } reject
   '';
+  # Caddy reaches a V2 container on a loopback address that v2spec.Publication
+  # derives in Go. That address and the container's own skip the sign-in, so no
+  # other local user may open them. Listeners stay open: Podman redirects them.
+  publicationClients = "{ 0, ${uidOf caddyUser} }";
+  publicationRules = ''
+    chain publications {
+      type filter hook output priority mangle; policy accept;
+      ip daddr 127.128.0.0/9 tcp dport 1000 meta skuid != ${publicationClients} reject with tcp reset
+    }
+    chain containers {
+      type filter hook output priority filter; policy accept;
+      oifname "nv2*" ct status dnat accept
+      oifname "nv2*" meta l4proto tcp ct state new meta skuid != ${publicationClients} reject with tcp reset
+    }
+  '';
   copypartyUserSeed = pkgs.writeText "00-local-overrides.conf" ''
     # Mutable seed; edit through /shares/admin/copyparty-config and reload CopyParty.
 
@@ -137,6 +152,7 @@ in
           ${authentikProxyRule}
           ${upsWebRules}
         }
+        ${publicationRules}
       '';
     };
 

@@ -107,12 +107,11 @@ def fixture_document() -> dict:
         "storage": [{"resource": RESOURCE, "mountPath": "/data", "access": "write"}],
         "resources": {"cpuQuotaPercent": 25, "memoryMaxBytes": 134217728, "pidsMax": 64},
         "network": {"mode": "isolated"},
-        "listeners": {"http": {"protocol": "tcp", "exposure": {"port": 18089}, "targetPort": 8080, "firewall": False}},
-        "readiness": {"timeoutSeconds": 30, "probes": [{"type": "http", "url": "http://127.0.0.1:18089/"}]},
+        "readiness": {"timeoutSeconds": 30, "probes": [{"type": "http", "url": "http://127.0.0.1:8080/"}]},
         "authorization": {"capabilities": [{"id": "access", "title": "Access persistence probe"}]},
         "routes": {
             "web": {
-                "target": {"type": "http", "host": "127.0.0.1", "port": 18089},
+                "target": {"type": "http", "port": 8080},
                 "exposure": {"type": "path", "paths": ["/vm-oci-persist/"]},
                 "proxy": {"stripPrefix": "/vm-oci-persist"},
                 "auth": {"mode": "identity", "capability": "access"},
@@ -260,14 +259,27 @@ def read_baseline() -> dict:
     return baseline
 
 
-def wait_ready(stage: str, timeout: float = 60.0) -> None:
+def compiled(baseline: dict) -> dict:
+    desired = {
+        "schemaVersion": 3,
+        "services": {SERVICE: baseline["service"]},
+        "storageResources": {RESOURCE: baseline["resource"]},
+    }
+    return json.loads(v2_command("compile-snapshot", "--no-platform", input_text=json.dumps(desired)))["effective"]
+
+
+def publication(baseline: dict) -> str:
+    """The loopback address on which Caddy reaches the container."""
+    target = compiled(baseline)["derived"]["routes"][0]["target"]
+    return f"{target['host']}:{target['port']}"
+
+
+def wait_ready(stage: str, backend: str, timeout: float = 60.0) -> None:
     deadline = time.monotonic() + timeout
     while True:
         try:
             command("systemctl", "is-active", "--quiet", UNIT, timeout=5)
-            command(
-                "curl", "--fail", "--silent", "--show-error", "--max-time", "2", "http://127.0.0.1:18089/", timeout=5
-            )
+            command("curl", "--fail", "--silent", "--show-error", "--max-time", "2", f"http://{backend}/", timeout=5)
             return
         except (RuntimeError, subprocess.TimeoutExpired) as error:
             if time.monotonic() >= deadline:
@@ -276,18 +288,11 @@ def wait_ready(stage: str, timeout: float = 60.0) -> None:
 
 
 def expected_route(baseline: dict) -> list[str]:
-    desired = {
-        "schemaVersion": 3,
-        "services": {SERVICE: baseline["service"]},
-        "storageResources": {RESOURCE: baseline["resource"]},
-    }
-    snapshot = v2_command("compile-snapshot", "--no-platform", input_text=json.dumps(desired))
-    effective = json.loads(snapshot)["effective"]
     lines = v2_command(
         "caddy-project",
         "--identity-headers",
         "/etc/nas-control/identity-headers.json",
-        input_text=json.dumps(effective),
+        input_text=json.dumps(compiled(baseline)),
     ).splitlines()
     first = next(index for index, line in enumerate(lines) if line.startswith("  @"))
     return lines[first:-1]
@@ -303,7 +308,7 @@ def verify_route(baseline: dict, stage: str) -> None:
         if separator and any(path.rstrip("/*") == "/vm-oci-persist" for path in shlex.split(paths)):
             matches.append((index, candidate, paths))
     require(len(matches) == 1, f"OCI route missing or duplicated after {stage}")
-    backend = "127.0.0.1:18089"
+    backend = publication(baseline)
     backend_routes = [
         line
         for line in actual
@@ -334,13 +339,14 @@ def verify(stage: str) -> None:
         f"OCI data is not on its declared ZFS dataset after {stage}: {mount!r}",
     )
     require(data_state() == baseline["data"], f"OCI data or ownership changed after {stage}")
-    wait_ready(stage)
+    backend = publication(baseline)
+    wait_ready(stage, backend)
     require(
         command("podman", "inspect", "--format", "{{.ImageName}}", CONTAINER) == "localhost/nas-v2-vm-probe:v2",
         f"wrong OCI image is running after {stage}",
     )
     require(
-        command("curl", "--fail", "--silent", "--show-error", "--max-time", "10", "http://127.0.0.1:18089/")
+        command("curl", "--fail", "--silent", "--show-error", "--max-time", "10", f"http://{backend}/")
         == "nas-v2-oci-v2",
         f"wrong live OCI response after {stage}",
     )
@@ -371,7 +377,7 @@ def locked() -> None:
         time.sleep(1)
     require(state == "inactive", f"OCI service remained {state} while secrets are locked")
     result = subprocess.run(
-        ["curl", "--silent", "--max-time", "5", "http://127.0.0.1:18089/"],
+        ["curl", "--silent", "--max-time", "5", f"http://{publication(read_baseline())}/"],
         capture_output=True,
         timeout=10,
         check=False,
@@ -392,6 +398,7 @@ def remove() -> None:
     for kind, name in (("container", CONTAINER), ("network", "nas-v2-vm-oci-persist")):
         result = subprocess.run(["podman", kind, "exists", name], capture_output=True, timeout=30, check=False)
         require(result.returncode == 1, f"removed OCI {kind} remains or inspection failed")
+    backend = publication(baseline)
     for line in CADDY.read_text().splitlines():
         tokens = shlex.split(line, comments=True)
         require(
@@ -400,7 +407,7 @@ def remove() -> None:
                 and tokens[1] == "path"
                 and any(path.rstrip("/*") == "/vm-oci-persist" for path in tokens[2:])
             )
-            and not (tokens[:1] == ["reverse_proxy"] and "127.0.0.1:18089" in tokens[1:]),
+            and not (tokens[:1] == ["reverse_proxy"] and backend in tokens[1:]),
             "removed OCI route remains",
         )
     manifest = MANIFEST

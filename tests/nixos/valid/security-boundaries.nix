@@ -49,7 +49,8 @@ in
         && admits obs.vmalertPort [ ]
         && admits obs.alertmanagerPort [ "caddy" "vmalert-nas" ]
         && admits obs.alertNtfyBridgePort [ "alertmanager" ]
-        && admits config.nas.power.ups.web.port [ "caddy" ];
+        && admits config.nas.power.ups.web.port [ "caddy" ]
+        && lib.hasInfix "ip daddr 127.128.0.0/9 tcp dport 1000 meta skuid != { 0, ${uid "caddy"} } reject" guard;
       message = "boundary: loopback services without a login must refuse other local users.";
     }
     {

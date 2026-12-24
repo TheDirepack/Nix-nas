@@ -33,6 +33,14 @@ let
     fi
     ${firewallCmd} --zone=${lib.escapeShellArg zone} --change-interface="$interface"
   '';
+  podmanHelpers = "${config.virtualisation.podman.package}/libexec/podman";
+  # Netavark puts each container subnet into firewalld's trusted zone when it
+  # finds firewalld on the bus. That zone wins over the zone of the bridge, so
+  # no policy of an application would apply.
+  netavarkWithoutFirewalld = pkgs.writeShellScriptBin "netavark" ''
+    export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/var/empty/no-bus
+    exec ${podmanHelpers}/netavark "$@"
+  '';
   trustedInterfacesArgs = lib.concatMapStringsSep " " lib.escapeShellArg cfg.trustedInterfaces;
   ownedServices = [ "ssh" "http" "https" "mdns" ];
   # The NAS-owned zone exposes SSH, mDNS, the Caddy front door (port 80 only
@@ -110,6 +118,9 @@ in
       allowedUDPPorts = [ ];
       interfaces = { };
     };
+
+    virtualisation.containers.containersConf.settings.engine.helper_binaries_dir =
+      lib.mkIf cfg.networking.firewall.enable [ "${netavarkWithoutFirewalld}/bin" podmanHelpers ];
 
     systemd.services.firewalld = lib.mkIf cfg.networking.firewall.enable {
       restartTriggers = [ firewalldSeedConfig zoneXml ];
