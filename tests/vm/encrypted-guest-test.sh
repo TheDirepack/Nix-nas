@@ -213,7 +213,7 @@ job_deadline=$((SECONDS + $(nas_vm_timeout_value encryptedFirstRun)))
 job_status=pending job_result=""
 while ((SECONDS < job_deadline)); do
   if job_result="$(printf 'header = "X-NAS-Setup-Capability: %s"\n' "$job_capability" | \
-    curl --config - --fail-with-body --silent --show-error --max-time 30 --unix-socket "$setup_sock" \
+    curl --config - --fail-with-body --silent --show-error --max-time 30 --unix-socket "${setup_sock%/*}/capability.sock" \
       "$setup_api/first-start/job" 2>&1)"; then
     job_status="$(jq -er .status <<<"$job_result")"
     [[ "$job_status" == complete || "$job_status" == failed ]] && break

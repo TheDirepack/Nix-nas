@@ -42,6 +42,31 @@ func (p PeerPolicy) Authorize(c PeerCredential) (res Authorized, ok bool) {
 	return Authorized{}, false
 }
 
+const (
+	routeJob    = "/setup/api/first-start/job"
+	routeReboot = "/setup/api/reboot"
+)
+
+// surface is what one socket of the setup API serves.
+type surface int
+
+const (
+	// forwardAuthSurface takes the requests that Authentik admitted.
+	forwardAuthSurface surface = iota
+	// capabilitySurface takes requests from anyone; the capability in the
+	// request is their only authority. Its connections are counted apart, so
+	// they cannot take a slot from the other surface.
+	capabilitySurface
+)
+
+// serves assigns every request target to exactly one surface.
+//
+// @ ensures res == ((s == capabilitySurface) == (target == routeJob || target == routeReboot))
+// @ decreases
+func (s surface) serves(target string) (res bool) {
+	return (s == capabilitySurface) == (target == routeJob || target == routeReboot)
+}
+
 // JobAuthority proves a valid, unexpired job capability for one job.
 type JobAuthority struct{ job JobID }
 

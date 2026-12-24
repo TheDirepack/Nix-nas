@@ -14,6 +14,7 @@ let
     siteHost
     secretRoot
   ;
+  setupApi = import ../internal/setup-api-routes.nix;
   activeCaddyPath = "/run/nas-control/caddy-active.conf";
   inherit (nasInternal) caddyAdminAddress;
   caddyGlobalOptions = ''
@@ -130,20 +131,8 @@ ${caddySiteHeaders}
   handle /setup {
     redir /setup /setup/ 308
   }
-  # Rebuilding Authentik invalidates the temporary session while the detached
-  # job is still running. Job status and completed-job reboot authenticate
-  # with a server-issued header capability, never a job id in the URL, so the
-  # capability never reaches proxy logs. Submission and resume stay
-  # Authentik-gated through the route below.
-  # The socket path must match nas-setup-api.service (application-services.nix).
-  handle /setup/api/first-start/job {
-    reverse_proxy unix//run/nas-setup-api/setup.sock
-  }
-  handle /setup/api/reboot {
-    reverse_proxy unix//run/nas-setup-api/setup.sock
-  }
-  # The wizard's submission API. Authentik-gated like the page itself; the
-  # socket path must match nas-setup-api.service (application-services.nix).
+  ${setupApi.capabilityRoutes}
+  # The wizard's submission API. Authentik-gated like the page itself.
   handle /setup/api/* {
     route {
       ${caddyForwardAuth}
@@ -151,7 +140,7 @@ ${caddySiteHeaders}
       # a later bootstrap fallback must still enforce appliance administration.
       @missingSetupApiAdmin not header_regexp Remote-Groups ${adminGroupPattern}
       respond @missingSetupApiAdmin 403
-      reverse_proxy unix//run/nas-setup-api/setup.sock
+      ${setupApi.submissionProxy}
     }
   }
   handle /setup/* {

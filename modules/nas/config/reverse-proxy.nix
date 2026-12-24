@@ -15,6 +15,7 @@ let
     siteHost
     siteOrigin
   ;
+  setupApi = import ../internal/setup-api-routes.nix;
 in
 {
   config.services.caddy = {
@@ -70,19 +71,14 @@ in
       ${lib.concatMapStringsSep "\n" (page: page.handler) appliancePages}
       # Keep the setup job of the open wizard page usable across the final Caddy
       # transition. The setup service is absent after the subsequent reboot.
-      handle /setup/api/first-start/job {
-        reverse_proxy unix//run/nas-setup-api/setup.sock
-      }
-      handle /setup/api/reboot {
-        reverse_proxy unix//run/nas-setup-api/setup.sock
-      }
+      ${setupApi.capabilityRoutes}
       # A page that lost its capability asks for a new one here.
       handle /setup/api/first-start/resume {
         route {
           ${caddyForwardAuth}
           @missingSetupResumeAdmin not header_regexp Remote-Groups ${adminGroupPattern}
           respond @missingSetupResumeAdmin 403
-          reverse_proxy unix//run/nas-setup-api/setup.sock
+          ${setupApi.submissionProxy}
         }
       }
       handle /settings/syncthing {

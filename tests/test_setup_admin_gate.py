@@ -62,7 +62,12 @@ class SetupAdministratorGateTests(unittest.TestCase):
         source = BOOTSTRAP_NIX.read_text()
         bootstrap = nix_string(source, 'writeShellScript "bootstrap-caddyfile-gen"')
         bootstrap = bootstrap.split("cat <<'EOCF'\n", 1)[1].rsplit("\nEOCF", 1)[0]
+        setup_api = (ROOT / "modules/nas/internal/setup-api-routes.nix").read_text()
         substitutions = {
+            "${setupApi.capabilityRoutes}": nix_string(setup_api, "capabilityRoutes =").replace(
+                "${capabilityProxy}", nix_string(setup_api, "capabilityProxy =")
+            ),
+            "${setupApi.submissionProxy}": nix_string(setup_api, "submissionProxy ="),
             '${(lib.findFirst (page: page.name == "cockpit") null appliancePages).handler}': page,
             "${caddyGlobalOptions}": "{\n admin off\n auto_https off\n}",
             "https://${siteHost}": f"http://127.0.0.1:{self.port}",
@@ -79,6 +84,7 @@ class SetupAdministratorGateTests(unittest.TestCase):
             "${firstRunWizardStatic}": str(root),
             "${builtins.toJSON wizardCsp}": "\"default-src 'none'\"",
             "unix//run/nas-setup-api/setup.sock": f"127.0.0.1:{backend_port}",
+            "unix//run/nas-setup-api/capability.sock": f"127.0.0.1:{backend_port}",
         }
         for key, value in substitutions.items():
             bootstrap = bootstrap.replace(key, value)
@@ -124,10 +130,18 @@ class SetupAdministratorGateTests(unittest.TestCase):
         self.process.terminate()
         self.process.wait(timeout=5)
 
-    def request(self, path: str, *, groups: str = "nas_users", method: str = "GET", **headers: str) -> int:
+    def request(
+        self,
+        path: str,
+        *,
+        groups: str = "nas_users",
+        method: str = "GET",
+        body: bytes | str | None = None,
+        **headers: str,
+    ) -> int:
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=2)
         try:
-            connection.request(method, path, headers={"X-Test-Groups": groups, **headers})
+            connection.request(method, path, body, headers={"X-Test-Groups": groups, **headers})
             response = connection.getresponse()
             response.read()
             return response.status
@@ -219,6 +233,12 @@ class SetupAdministratorGateTests(unittest.TestCase):
         for path, method in (("/setup/api/first-start/job", "GET"), ("/setup/api/reboot", "POST")):
             with self.subTest(path=path):
                 self.assertEqual(self.request(path, method=method, **{"X-Test-Anonymous": "yes"}), 200)
+
+    def test_setup_routes_refuse_bodies_the_api_never_takes(self) -> None:
+        administrator = {"groups": "nas_admin", "method": "POST"}
+        self.assertEqual(self.request("/setup/api/first-run", body=b"x" * 128 * 1024, **administrator), 200)
+        self.assertEqual(self.request("/setup/api/first-run", body=b"x" * (128 * 1024 + 1), **administrator), 413)
+        self.assertEqual(self.request("/setup/api/reboot", method="POST", body=b"{}"), 413)
 
 
 if __name__ == "__main__":

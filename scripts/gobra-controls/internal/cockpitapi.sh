@@ -1,5 +1,6 @@
 # shellcheck shell=bash
 check_mutation auth '/^func (p PeerPolicy) Authorize/,/^}/ s/p\.haveCaddy && c\.uid == p\.caddyUID/c.uid == p.caddyUID/' 'c.uid == 0 || (p.haveCaddy && c.uid == p.caddyUID)'
+check_mutation auth '/^func (s surface) serves/,/^}/ s/target == routeJob || target == routeReboot)/target == routeJob)/' 'target == routeJob || target == routeReboot'
 check_mutation ids 's/Exact(s, inputrule.LowerHex, 24)/Exact(s, inputrule.Hex, 24)/' 'inputrule.ExactSpec(s, inputrule.LowerHex, 24)'
 check_mutation ids 's/Exact(s, inputrule.LowerHex, 64)/Exact(s, inputrule.Hex, 64)/' 'inputrule.ExactSpec(s, inputrule.LowerHex, 64)'
 check_mutation ids 's/Exact(s, inputrule.LowerHex, 48)/Exact(s, inputrule.LowerHex, 47)/' 'inputrule.ExactSpec(s, inputrule.LowerHex, 48)'

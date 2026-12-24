@@ -137,8 +137,7 @@ export const useSetupJob = () => {
       try {
         await fetchJson('api/reboot', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', [CAPABILITY_HEADER]: capability },
-          body: JSON.stringify({}),
+          headers: { [CAPABILITY_HEADER]: capability },
         });
       } catch (reason) {
         // An expired authorization offers the button that requests a new one.
