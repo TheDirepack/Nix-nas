@@ -37,6 +37,7 @@ An Authentik administrator is not automatically a Linux/PAM administrator. Brows
 - Caddy's admin API listens only on a Unix socket in a caddy-only runtime directory, never on TCP.
 - The browser front door is one hostname (`nas.identity.publicHost`) with each interface under its own path. Additional names exist only as explicit V2 `hostname` routes.
 - Cockpit's root bridge is reachable only through the appliance's own Caddy page at `/cockpit`, for members of `nas_admin`. The V2 compiler rejects every route to its socket and every route under `/cockpit`; cockpit-ws accepts only the site origin and never binds TCP.
+- Setup routes that a capability alone authorizes (job status and reboot) have a socket and connection slots of their own, are decided from the request head, and take no body. Caddy forward-authenticates every other setup route and limits its body before the setup API sees the request.
 - Listeners whose answers or clients are trusted by source address stay out of reach of other local users: forward-auth and Authentik bind ports below 1024, and the `nas-loopback-guard` nftables table limits who may connect to credential-less loopback admin APIs.
 - Direct OCI and Quadlet services default to an isolated Podman network; a host-network container is trusted like a local root process and must be requested explicitly.
 
@@ -44,14 +45,16 @@ An Authentik administrator is not automatically a Linux/PAM administrator. Brows
 
 - Secrets must not appear in Nix store paths, command arguments, URLs, persistent JSON, browser storage, or environment variables. Upstream services that read secrets only from `EnvironmentFile=` (Authentik and its proxy outpost, Vaultwarden, ntfy) are the exception; their files are rendered under `/run` from KeePass, or per boot for the locked Authentik key.
 - After setup, the only Authentik credential on the system partition is the embedded-outpost token. The superuser API token and the Authentik secret key resolve through the KeePass tree; activation retires the first-boot plaintext copies.
-- The KeePass database password is at least 16 characters, uses at least 6 distinct characters, and differs from the administrator password. Setup never deletes an existing KDBX: it moves it aside, and refuses outright when the managed dataset is already encrypted.
-- Resumable setup journals bind passwords only through a per-journal salted scrypt verifier, which completion removes.
+- The KeePass database password is at least 16 characters, uses at least 6 distinct characters, and differs from the administrator password. Setup never deletes an existing KDBX: it keeps it under another name, and refuses outright when the managed dataset is already encrypted.
+- Resumable setup journals bind passwords only through a per-journal salted scrypt verifier (N = 2^17), which completion removes. The verifier always covers an account password as well, so it never helps to guess the KeePass password alone.
 - Secret stdin is one bounded nonempty line.
 - Password files are absolute, private, regular, non-symlink files and are opened once.
 - Root never follows a path inside a directory that a less-privileged service owns. Root-consumed credentials live in root-owned directories, and root reads of service-owned trees use descriptor walks with `O_NOFOLLOW` or drop to the owning account first.
 - Long setup operations use pre-authorized, noninteractive sudo; payload stdin must never be consumed by sudo.
 - Root activation opens transaction parents without following symlinks and swaps entries with `renameat2(RENAME_NOREPLACE)`. If rollback cannot remove the live tree, it preserves recovery material and exits 125.
-- Setup moves a KDBX aside with `RENAME_NOREPLACE`. A destination collision aborts setup. On `EINVAL` or `ENOSYS`, the serialized setup worker reports the fallback and creates a non-replacing hard link before unlinking the old name. An interrupted fallback can leave both names in place.
+- Activation and `nas-secrets stop` remove, under the activation lock, the staging and transaction trees that an interrupted activation left. A transaction directory that still holds the tree `previous` was kept for recovery: it stays, and both commands name it.
+- No password is published or shared by installations. Until its owner chose a password, each start gives the disposable console login a new random one that must be changed at the first login. Only the local consoles show it; it is never on a disk, in the journal or in a process argument.
+- Setup creates and opens a new KDBX as `NAS.kdbx.new` before it touches `NAS.kdbx`. It then links the existing database to its `.replaced-` name, which must be free, and renames the new one over `NAS.kdbx`. The name `NAS.kdbx` therefore always holds a complete database, whatever interrupts setup.
 - The Go KeePass commands disable process dumps and set the soft and hard core limits to zero before reading secret input.
 
 ## Storage
