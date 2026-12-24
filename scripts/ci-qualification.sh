@@ -56,6 +56,13 @@ case "$section" in
     # controls, so a new package cannot be left out.
     check "gobra-shard-${GOBRA_SHARD/\//-of-}" \
       env NAS_GOBRA_RUNTIME=docker ./scripts/gobra-check.sh --shard "$GOBRA_SHARD"
+    if [[ -s "${NAS_GOBRA_REPORT:-}" ]]; then
+      {
+        printf '### Gobra shard %s\n\n' "$GOBRA_SHARD"
+        printf '| Unit | Result | Seconds | Proved | Inputs |\n|---|---|---|---|---|\n'
+        awk -F '\t' '{ printf "| %s %s | %s | %s | %s | `%.12s` |\n", $1, $2, $3, $4, $6, $5 }' "$NAS_GOBRA_REPORT"
+      } >>"${GITHUB_STEP_SUMMARY:-/dev/stderr}"
+    fi
     ;;
   unit)
     # The black-box suites need the Go toolchain and count for the coverage floors.

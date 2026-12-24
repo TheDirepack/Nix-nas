@@ -48,7 +48,7 @@ go -C go test ./...
 
 The script uses a native `gobra` or runs the pinned image with Podman or Docker, without network and with read-only source. `NAS_GOBRA_RUNTIME` selects `native`, `podman` or `docker`.
 
-A package takes part when it has a `gobra.json`; CI needs no other line. Its controls are in `scripts/gobra-controls/PACKAGE.sh`: each `check_mutation` breaks one security property and must fail with exactly the expected error. A control verifies only the function that it changes, and the whole package when that is not enough or with `NAS_GOBRA_MUTATION_SCOPE=package`, as every night.
+A package takes part when it has a `gobra.json`; CI needs no other line. Its controls are in `scripts/gobra-controls/PACKAGE.sh`: each `check_mutation` breaks one security property and must fail with exactly the expected error. `scripts/gobra-controls/required` names the functions that may not lose their last control; add a line for a new critical contract. A control verifies only the function that it changes, and the whole package when that is not enough or with `NAS_GOBRA_MUTATION_SCOPE=package`, as every night.
 
 One proof may take `NAS_GOBRA_TIMEOUT` seconds (1500). `assert_timeout` in `go/gobra-mod.json` limits a single solver query to 10 seconds; a query that times out counts as unproved. [The register](gobra-requirements.md) lists what is proved, what is trusted, and the rules for changing a verified package.
 
